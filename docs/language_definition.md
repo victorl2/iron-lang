@@ -2186,8 +2186,9 @@ constrained by the built-in `[T: ThreadSafe]` requires a thread-safe
 concrete type at each call or construction. These promises are part of a
 library's public signatures. A failed promise is `E0840`.<!-- unreleased --> A function
 type in a parameter of an `extern func`, or in a field or an enum payload
-of what the parameter hands over, must carry the promise (`E0841`,
-section 5.8).<!-- /unreleased -->
+of what the parameter hands over, must carry the promise, and an
+interface type there must be a `threadsafe interface` or the type of a
+field that carries it (`E0841`, section 5.8).<!-- /unreleased -->
 
 ```iron
 threadsafe interface Job { func run() -> Int }
@@ -2635,8 +2636,19 @@ the payload of an enum, through the objects and enums those hold in
 turn. The error is reported at the parameter and names the field or the
 variant where `threadsafe` is missing. The rule does not cover the
 parameters of a function type or the result of the `extern func`: those
-values come from the foreign side. It does not look into an interface
-value, whose type does not say what it holds.
+values come from the foreign side.
+
+An interface value hands over whatever the object behind it holds, and
+its type does not say what that is. So an interface type the parameter
+hands over, written in it or reached in any of the ways above, must be a
+`threadsafe interface`, or be the type of a field that carries the
+promise (`val listener: threadsafe Listener`; the promise counts when the
+field's type is the interface itself, not an optional or a list of it).
+Otherwise it is an error (`E0841`), reported at the parameter, that names
+the interface and the field or the variant. Every object that implements
+a `threadsafe interface`, and every value stored in such a field, is then
+checked (`E0840`, section 5.3.1): one with a plain `func` field is
+rejected.
 <!-- /unreleased -->
 <!-- released:
 Foreign code may call a function it is given from any thread, and may go
@@ -2664,6 +2676,15 @@ object Hooks {
     val onClose: func() -> Void
 }
 extern func feedOpenHooks(hooks: Hooks) -> Bool   -- E0841: the field `Hooks.onClose`
+
+interface Listener { func id() -> Int }
+threadsafe interface SafeListener { func id() -> Int }
+object Registration {
+    val listener: threadsafe Listener
+}
+extern func feedAttach(listener: Listener) -> Bool       -- E0841: `Listener`
+extern func feedAttachSafe(listener: SafeListener) -> Bool
+extern func feedAttachAll(r: Registration) -> Bool
 ```
 <!-- /unreleased -->
 
@@ -9269,7 +9290,7 @@ codes cited in this manual:
 | E0273, E0297, E0298 | `heap`/`shared`/`pool` in an invalid position |
 | E0278 | I/O in a `readonly` method |
 | E0840 | a written thread-safety promise fails (5.3.1) |
-| <!-- unreleased -->E0841 | a function type in a parameter of an `extern func`, or in a field or an enum payload of what the parameter hands over, is not `threadsafe` (5.8)<!-- /unreleased --> |
+| <!-- unreleased -->E0841 | a function type or an interface type in a parameter of an `extern func`, or in a field or an enum payload of what the parameter hands over, is not `threadsafe` (5.8)<!-- /unreleased --> |
 | E0284 to E0288 | duplicate `drop`/`copy`; copy of a `nocopy` value (also a capture that is not a borrow, 6.7); `readonly drop`; early return in `drop` |
 | E0289 | checked/unchecked pointer mismatch |
 | E0292 | a literal or constant expression that does not fit the type it takes |

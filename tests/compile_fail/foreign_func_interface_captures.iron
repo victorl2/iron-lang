@@ -1,0 +1,89 @@
+-- #2001: once the interface is `threadsafe`, or the field that holds it
+-- carries the promise, what the object behind the value holds is checked
+-- where the object is declared and where the value is stored, as a
+-- handler is where it is made. Each object below would hand foreign code
+-- a function, or state, that races with the thread that registered it.
+import atomic
+
+threadsafe interface Listener {
+    func id() -> Int
+}
+interface Plain {
+    func id() -> Int
+}
+object Hooks impl Listener { // E0840
+    val onQuote: func(Int) -> Void
+    func id() -> Int { return 1 }
+}
+object Nested impl Listener { // E0840
+    val inner: Plain
+    func id() -> Int { return 2 }
+}
+object Pointing impl Listener { // E0840
+    val total: *Int
+    func id() -> Int { return 3 }
+}
+object Counting impl Listener {
+    val seen: shared AtomicInt
+    val onQuote: threadsafe func(Int) -> Void
+    func id() -> Int { return self.seen.get() }
+}
+object PlainHooks impl Plain {
+    val onQuote: func(Int) -> Void
+    func id() -> Int { return 4 }
+}
+object PlainCount impl Plain {
+    val n: Int
+    func id() -> Int { return self.n }
+}
+object Registration {
+    var listener: threadsafe Plain
+    init(listener: PlainCount) { self.listener = listener }
+    func replace(hooks: PlainHooks) { self.listener = hooks } // E0840
+}
+extern func feedRegisterListener(listener: Listener) -> Bool
+extern func feedRegister(r: Registration) -> Bool
+
+//iron:noborrow: The stand-in joins its threads before it returns.
+object Feed {
+    static func listener(l: Listener) -> Bool { return feedRegisterListener(l) }
+    static func registration(r: Registration) -> Bool { return feedRegister(r) }
+}
+
+//iron:borrow
+func counting() -> Int {
+    var total = 0
+    val seen = shared AtomicInt.new(0)
+    Feed.listener(Counting(seen, func(seq: Int) { total += seq })) // E0840
+    return total
+}
+
+//iron:borrow
+func stored() -> Int {
+    var total = 0
+    var r = Registration(PlainCount(1))
+    r.listener = PlainHooks(func(seq: Int) { total += seq }) // E0840
+    Feed.registration(r)
+    return total
+}
+
+//iron:borrow
+func forwarded(p: Plain) -> Bool {
+    var r = Registration(PlainCount(1))
+    r.listener = p.copy() // E0840
+    return Feed.registration(r)
+}
+
+//iron:borrow
+func safe() -> Int {
+    val seen = shared AtomicInt.new(0)
+    Feed.listener(Counting(seen, func(seq: Int) { seen.add(seq) }))
+    var r = Registration(PlainCount(1))
+    r.listener = PlainCount(2)
+    Feed.registration(r)
+    return seen.get()
+}
+
+func main() {
+    println("{counting()} {stored()} {safe()}")
+}

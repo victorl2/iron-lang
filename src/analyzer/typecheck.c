@@ -16100,8 +16100,17 @@ static void check_foreign_func_types(TypeCtx *ctx, const Iron_FuncDecl *fd,
  * enum, at any depth. The walk follows resolved types, so a field of a
  * generic instance is read with its type arguments in place. It is
  * reported at the parameter and names the field or the variant, which is
- * where `threadsafe` has to be written. An interface value is not looked
- * into: its type does not say what it holds. */
+ * where `threadsafe` has to be written.
+ *
+ * An interface value hands over whatever the object behind it holds, and
+ * its methods, and its type does not say what that is (#2001). So an
+ * interface type the parameter hands over, written in it or reached the
+ * same way, must be a `threadsafe interface`, or be the type of a field
+ * that carries the promise (`val l: threadsafe Listener`): every object
+ * that implements the one, and every value stored in the other, is then
+ * proved thread-safe (E0840), which a plain `func` field is not. The
+ * promise counts on a field whose type is the interface itself, as it
+ * does for the thread rule (thread_safety.c, part_of_object). */
 typedef struct {
     TypeCtx *ctx;
     const Iron_FuncDecl *fd;
@@ -16123,6 +16132,31 @@ static void foreign_walk_report(ForeignWalk *w, const char *where) {
     w->found++;
 }
 
+static void foreign_walk_report_interface(ForeignWalk *w, const Iron_Type *t, const char *where) {
+    const char *name = t->interface.decl && t->interface.decl->name ? t->interface.decl->name : "?";
+    char msg[512], help[512];
+    if (where)
+        snprintf(msg, sizeof(msg),
+                 "parameter '%s' of extern func '%s' takes an interface value that is not "
+                 "`threadsafe`: `%s`, in %s",
+                 w->p->name ? w->p->name : "?", w->fd->name ? w->fd->name : "?", name, where);
+    else
+        snprintf(msg, sizeof(msg),
+                 "parameter '%s' of extern func '%s' takes an interface value that is not "
+                 "`threadsafe`: `%s`",
+                 w->p->name ? w->p->name : "?", w->fd->name ? w->fd->name : "?", name);
+    snprintf(help, sizeof(help),
+             "declare `threadsafe interface %s`%s: foreign code may call the value's methods, "
+             "and a function it holds, from any thread, so what is behind it must be safe to share",
+             name, where && strncmp(where, "the field", 9) == 0
+                       ? ", or write `threadsafe` before the field's type when the field holds the interface itself"
+                       : "");
+    emit_error(w->ctx, IRON_ERR_FOREIGN_FUNC_NOT_THREADSAFE,
+               w->p->type_ann ? w->p->type_ann->span : w->p->span, msg,
+               iron_arena_strdup(w->ctx->arena, help, strlen(help)));
+    w->found++;
+}
+
 /* `where` is NULL until the walk has entered a declaration: a function
  * type met before that is written in the parameter and is reported there
  * by check_foreign_func_types. */
@@ -16133,6 +16167,10 @@ static void foreign_walk(ForeignWalk *w, const Iron_Type *t, const char *where, 
         case IRON_TYPE_FUNC:
             if (!t->func.is_threadsafe && where) foreign_walk_report(w, where);
             foreign_walk(w, t->func.return_type, where, depth + 1);
+            return;
+        case IRON_TYPE_INTERFACE:
+            if (!t->interface.decl || !t->interface.decl->is_threadsafe)
+                foreign_walk_report_interface(w, t, where);
             return;
         case IRON_TYPE_NULLABLE: foreign_walk(w, t->nullable.inner, where, depth + 1); return;
         case IRON_TYPE_RC:       foreign_walk(w, t->rc.inner, where, depth + 1); return;
@@ -16175,6 +16213,9 @@ static void foreign_walk(ForeignWalk *w, const Iron_Type *t, const char *where, 
                 const Iron_Field *f = (const Iron_Field *)od->fields[i];
                 if (!f) continue;
                 char at[256];
+                /* The field's promise: every value stored there is proved. */
+                if (f->is_threadsafe && f->resolved_type &&
+                    f->resolved_type->kind == IRON_TYPE_INTERFACE) continue;
                 snprintf(at, sizeof(at), "the field `%s.%s`", owner ? owner : "?",
                          f->name ? f->name : "?");
                 foreign_walk(w, f->resolved_type, at, depth + 1);

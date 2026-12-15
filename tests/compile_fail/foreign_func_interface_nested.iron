@@ -1,0 +1,103 @@
+-- #2001: the rule for an interface value follows the types a parameter of
+-- an `extern func` names, as the rule for a function type does (#1981):
+-- written in the parameter, behind a pointer or a handle, optional, in a
+-- list, a tuple, a map or a type argument, in a field of an object or in
+-- the payload of an enum, and through the objects and enums those hold in
+-- turn. A field's `threadsafe` promise counts when the field's type is
+-- the interface itself, as it does for the thread rule. Not covered, as
+-- for a function type: the parameters of a function type and the result
+-- of the `extern func`, which come from the foreign side.
+extern func declaredLater(listener: Listener) -> Bool // E0841
+
+interface Listener {
+    func id() -> Int
+}
+interface Sink {
+    func put(n: Int) -> Void
+}
+object Wrap {
+    val name: String
+    val listener: Listener
+}
+object Outer {
+    val wrap: Wrap
+}
+object Chain {
+    val next: shared Chain?
+    val sink: Sink
+}
+object Holder[T] {
+    val held: T
+}
+object OptionalPromise {
+    val listener: threadsafe Listener?
+}
+object ListPromise {
+    val listeners: threadsafe [Listener]
+}
+object Returning {
+    val make: threadsafe func() -> Listener
+}
+enum Event {
+    Idle,
+    Attach(Int, Listener),
+}
+enum Slot[T] {
+    Empty,
+    Full(T),
+}
+enum Tree {
+    Leaf(Wrap),
+    Fork(Tree, Tree),
+}
+
+extern func byValue(listener: Listener) -> Bool // E0841
+extern func behindUnchecked(listener: *unchecked Listener) -> Bool // E0841
+extern func behindChecked(listener: *Listener) -> Bool // E0841
+extern func behindHandle(listener: shared Listener) -> Bool // E0841
+extern func behindWeak(listener: weak Listener) -> Bool // E0841
+extern func optional(listener: Listener?) -> Bool // E0841
+extern func inList(listeners: [Listener]) -> Bool // E0841
+extern func inFixedList(listeners: [Listener; 2]) -> Bool // E0841
+extern func inTuple(pair: (Int, Listener)) -> Bool // E0841
+extern func inMap(listeners: Map[String, Listener]) -> Bool // E0841
+extern func inField(wrap: Wrap) -> Bool // E0841
+extern func inFieldBehindPointer(wrap: *unchecked Wrap) -> Bool // E0841
+extern func inNestedField(outer: Outer) -> Bool // E0841
+extern func inListInObject(outer: Holder[[Outer]]) -> Bool // E0841
+extern func recursive(chain: Chain) -> Bool // E0841
+extern func inInstance(holder: Holder[Listener]) -> Bool // E0841
+extern func promiseOnOptional(o: OptionalPromise) -> Bool // E0841
+extern func promiseOnList(o: ListPromise) -> Bool // E0841
+extern func resultOfField(r: Returning) -> Bool // E0841
+extern func inPayload(event: Event) -> Bool // E0841
+extern func inPayloadOfInstance(slot: Slot[Listener]) -> Bool // E0841
+extern func inRecursiveEnum(tree: Tree) -> Bool // E0841
+extern func second(id: Int, sink: Sink, name: String) -> Bool // E0841
+extern func resultOfParameter(make: threadsafe func() -> Listener) -> Bool // E0841
+
+threadsafe interface SafeListener {
+    func id() -> Int
+}
+object SafeWrap {
+    val a: SafeListener
+    val b: SafeListener?
+    val c: [SafeListener]
+    val promised: threadsafe Listener
+    val takes: threadsafe func(Listener) -> Void
+}
+object SafeHolder[T] {
+    val held: threadsafe T
+}
+enum SafeEvent {
+    Idle,
+    Attach(Int, SafeListener),
+    Nested(SafeWrap),
+}
+extern func ok(a: SafeListener, b: *unchecked SafeListener, c: [SafeListener?],
+               d: SafeWrap, e: shared SafeWrap, f: SafeEvent, g: Holder[SafeListener],
+               h: Slot[SafeEvent], i: (Int, SafeListener), j: SafeHolder[Listener],
+               k: threadsafe func(Listener) -> SafeListener) -> Bool
+extern func current() -> Listener
+
+func main() {}
