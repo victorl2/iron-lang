@@ -2668,6 +2668,10 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_executable(test_raylib_scratch tests/unit/test_raylib_scratch.c)
     target_link_libraries(test_raylib_scratch PRIVATE raylib_headless)
     add_test(NAME test_stdlib_raylib_scratch COMMAND test_raylib_scratch)
+    # What a program can hand a shim: formats, indexes, a material without maps (#1923).
+    add_executable(test_raylib_shims tests/unit/test_raylib_shims.c)
+    target_link_libraries(test_raylib_shims PRIVATE raylib_headless)
+    add_test(NAME test_stdlib_raylib_shims COMMAND test_raylib_shims)
     set_tests_properties(test_stdlib_raylib_audio_threads test_stdlib_raylib_audio_threads_wav PROPERTIES TIMEOUT 30)
 endif()
 
@@ -2678,6 +2682,13 @@ add_test(NAME test_raylib_shim_abi
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/raylib/check_shim_abi.py
             ${CMAKE_SOURCE_DIR})
 set_tests_properties(test_raylib_shim_abi PROPERTIES LABELS "unit;raylib" TIMEOUT 60)
+# The same comparison with the compiler's own output: the prototypes ironc
+# emits for a program that names all of the binding's methods (#1923).
+add_test(NAME test_raylib_stub_prototypes
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/raylib/check_stub_prototypes.py
+            $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
+set_tests_properties(test_raylib_stub_prototypes PROPERTIES
+    PASS_REGULAR_EXPRESSION "raylib_stub_prototypes OK" LABELS "integration;raylib" TIMEOUT 300)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT IRON_ENABLE_SANITIZERS)
     # Programs that need no window, then programs and every example under a
     # headless X display with software OpenGL; the last two skip without Xvfb.

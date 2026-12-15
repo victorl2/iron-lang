@@ -1,0 +1,19 @@
+Collision.circles: true false
+Collision.point_circle: true false
+Collision.circle_line: true false
+Collision.lines: true 1 2
+Collision.lines parallel: false
+Collision.spheres: true false
+format_i: [0042] [ff] [50%] [plain]
+format_f: [2.50] [   3.142]
+format_s: [<ok>] [ab  |]
+format_i, not an integer format: [] [] []
+format_f, not a float format: [] []
+format_s, not a string format: [] []
+two conversions: [] []
+width from an argument: [] []
+write through an argument: [] []
+unfinished: [] [] []
+too wide: [] []
+FilePathList.get: true true [] [] []
+Gamepad.get_name: [] [] []
