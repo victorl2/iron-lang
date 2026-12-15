@@ -128,7 +128,10 @@ numbers of the release (`8.1.0` for `v8.1.0-alpha`): `npm run package` fails
 when it differs from `VERSION`. The numbers must be higher than those of
 every earlier tag, and no earlier tag may have the same numbers with another
 suffix: the Marketplace takes a number once
-([Versioning](../versioning.md#the-vs-code-marketplace-version)).
+([Versioning](../versioning.md#the-vs-code-marketplace-version)). A patch
+release also goes above the repackagings of the release before it
+(`repackagings` in `editors/vscode/marketplace.mjs`): after 8.0.1 repackaged
+`v8.0.0-alpha`, the next patch release is `v8.0.2-alpha`.
 
 ```sh
 git tag -l 'v8.1.0*'      # must print nothing before v8.1.0-alpha is cut
@@ -213,7 +216,9 @@ release was published without them, build them from its own assets with
 `gh release upload <tag> dist/vscode/*` (never `--clobber`). When the Release
 workflow has finished successfully, `publish-extension.yml` uploads the four
 files to the Marketplace (8.0.0, the first version, is uploaded by hand on
-the management page). A version number cannot
+the management page). To change only the extension of a
+release that is already uploaded, repackage it under the next patch number
+([Repackage a release](vscode-marketplace.md#repackage-a-release)). A version number cannot
 be uploaded twice and a removed extension name is reserved for ever: read
 [Publishing the VS Code extension](vscode-marketplace.md) before the first
 upload of a release.

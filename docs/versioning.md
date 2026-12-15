@@ -32,23 +32,54 @@ version. A version number can be uploaded once, for ever.
 - **Tags only go up.** VS Code installs the highest version the Marketplace
   has, so a release with lower numbers than one already uploaded would reach
   nobody; it is not uploaded.
-- **A package cannot be corrected under the same number.** A defect in an
-  uploaded package is fixed by the next Iron release (a patch release if it
-  cannot wait).
+- **A package cannot be corrected under the same number.** A defect in the
+  `ironls` or the standard library of an uploaded package is fixed by the
+  next Iron release (a patch release if it cannot wait). A change of the
+  extension alone is a repackaging.
+- **A repackaging of the same Iron release takes the next patch number.**
+  A repackaging changes only the extension (its icon, README, manifest or
+  own code): the bundled `ironls` and standard library stay those of the
+  release, byte for byte, and the extension still reports that Iron version.
+  `v8.0.0-alpha` was uploaded as `8.0.0`; its first repackaging (the icon)
+  is `8.0.1`, a second would be `8.0.2`. A repackaging keeps the pre-release
+  flag of its release.
+  - Every repackaging is recorded in `repackagings` in
+    `editors/vscode/marketplace.mjs` (Iron release, how many) before it is
+    built. `packageVersion` gives the latest one, so the record decides the
+    number wherever a package is built or checked, and a repackaging that is
+    not recorded cannot be built.
+  - **The Iron release that follows goes above the repackagings.** After
+    `8.0.1` was used for `v8.0.0-alpha`, a patch release of Iron 8.0 is
+    `v8.0.2-alpha` at the lowest: `v8.0.1-alpha` would need `8.0.1` a second
+    time. A minor or major release (`v8.1.0-alpha`, `v9.0.0-alpha`) is not
+    affected. `packageVersion` and
+    `scripts/update_changelog_from_release.py` refuse a tag whose numbers a
+    repackaging has.
+  - Only the latest release is repackaged: a repackaging of an older release
+    would be lower than what the Marketplace has, and reach nobody.
+  - The files are attached to the release they repackage, beside the ones
+    they replace (`iron-lsp-<target>-8.0.1.vsix` beside
+    `iron-lsp-<target>-8.0.0.vsix` on `v8.0.0-alpha`). What is on the
+    Marketplace is never deleted from the release.
 - **Development builds are never uploaded.** Their packages keep the
   development version (`8.0.0-alpha.dev.13.g93780c6c`), are installed from
   the `dev` release by the extension itself, and VS Code does not replace
   an extension installed from a file with a Marketplace version.
-- `editors/vscode/package.json` holds the Marketplace version of the release
-  in `VERSION` (`8.0.0` for `8.0.0-alpha`); the release preparation changes
-  both, and `npm run package` fails when they disagree. The package build
+- `editors/vscode/package.json` holds the latest Marketplace version of the
+  release in `VERSION` (`8.0.1` for `8.0.0-alpha` since its repackaging); the
+  release preparation changes both, a repackaging changes it together with
+  the record, and `npm run package` fails when they disagree. The package build
   takes the version from the `ironls` it bundles
   (`editors/vscode/marketplace.mjs`), so a package can never claim a release
   its server is not from.
 
 The versions the extension accepts for `ironls` and the Iron CLI
 (`ironLspCompatibleIronlsRange`) and the version in the status bar are those
-of Iron (`8.0.0-alpha`), not of the package.
+of Iron (`8.0.0-alpha`), not of the package, so a repackaging changes neither.
+The development channel compares Iron builds (the running `ironls` against
+the `dev` release), never the package's own number, and is not affected
+either. **Iron: Diagnose** prints both: `Extension version: 8.0.1` and the
+version the server reports.
 [Publishing the VS Code extension](dev/vscode-marketplace.md) has the
 procedure.
 

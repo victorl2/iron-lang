@@ -65,35 +65,64 @@ test('a package says who it is in its manifest', () => {
 test('only the four packages of the tag, each matching its checksum and the tag, are accepted', () => {
   const directory = mkdtempSync(join(tmpdir(), 'iron-plan-'));
   try {
-    // The file's content stands for the manifest it would hold.
-    const write = (target, options, name = `iron-lsp-${target}-8.0.0.vsix`) => {
-      const text = manifest(target, options);
+    // The file's content stands for the manifest it would hold. v8.1.0-alpha has no repackaging.
+    const write = (target, options = {}, name = `iron-lsp-${target}-8.1.0.vsix`) => {
+      const text = manifest(target, { version: '8.1.0', ...options });
       writeFileSync(join(directory, name), text);
       writeFileSync(join(directory, name + '.sha256'), createHash('sha256').update(text).digest('hex') + '  ' + name + '\n');
     };
     const read = (file) => readFileSync(file, 'utf8');
-    const check = (tag = 'v8.0.0-alpha') => packages(tag, directory, read);
+    const check = (tag = 'v8.1.0-alpha') => packages(tag, directory, read);
     for (const target of targets.slice(1)) write(target);
     assert.throws(() => check(), /Expected exactly/, 'three packages');
     write('linux-x64');
     assert.deepEqual(Object.keys(check().files).sort(), [...targets].sort());
-    assert.equal(check().version, '8.0.0');
-    assert.throws(() => check('v8.0.0'), /preRelease is true/, 'a pre-release package for a tag without a suffix');
-    assert.throws(() => check('v8.1.0-alpha'), /Expected exactly/, 'the packages of another tag');
-    assert.throws(() => check('v8.0.0-alpha.dev.3+g1234567'), /development build/);
+    assert.equal(check().version, '8.1.0');
+    assert.throws(() => check('v8.1.0'), /preRelease is true/, 'a pre-release package for a tag without a suffix');
+    assert.throws(() => check('v8.2.0-alpha'), /Expected exactly/, 'the packages of another tag');
+    assert.throws(() => check('v8.1.0-alpha.dev.3+g1234567'), /development build/);
     assert.throws(() => check('dev'), /Not a release tag/);
     write('linux-x64', { publisher: 'iron-lang' });
     assert.throws(() => check(), /publisher is iron-lang/);
-    write('linux-x64', { version: '8.0.1' });
-    assert.throws(() => check(), /version is 8\.0\.1/);
-    write('darwin-x64', {}, 'iron-lsp-linux-x64-8.0.0.vsix');
+    write('linux-x64', { version: '8.1.1' });
+    assert.throws(() => check(), /version is 8\.1\.1/);
+    write('darwin-x64', {}, 'iron-lsp-linux-x64-8.1.0.vsix');
     assert.throws(() => check(), /target is darwin-x64/);
     write('linux-x64');
-    writeFileSync(join(directory, 'iron-lsp-linux-x64-8.0.0.vsix.sha256'), '0'.repeat(64) + '  iron-lsp-linux-x64-8.0.0.vsix\n');
+    writeFileSync(join(directory, 'iron-lsp-linux-x64-8.1.0.vsix.sha256'), '0'.repeat(64) + '  iron-lsp-linux-x64-8.1.0.vsix\n');
     assert.throws(() => check(), /SHA-256/);
     write('linux-x64');
-    write('linux-x64', {}, 'iron-lsp-linux-arm64-8.0.0.vsix');
+    write('linux-x64', {}, 'iron-lsp-linux-arm64-8.1.0.vsix');
     assert.throws(() => check(), /Expected exactly/, 'a fifth package');
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('a repackaged release is published as its latest repackaging, beside the packages it replaces', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'iron-plan-'));
+  try {
+    const write = (target, version) => {
+      const name = `iron-lsp-${target}-${version}.vsix`;
+      const text = manifest(target, { version });
+      writeFileSync(join(directory, name), text);
+      writeFileSync(join(directory, name + '.sha256'), createHash('sha256').update(text).digest('hex') + '  ' + name + '\n');
+    };
+    const check = () => packages('v8.0.0-alpha', directory, (file) => readFileSync(file, 'utf8'));
+    // What the release held before the repackaging is not what is published now.
+    for (const target of targets) write(target, '8.0.0');
+    assert.throws(() => check(), /Expected exactly iron-lsp-darwin-arm64-8\.0\.1\.vsix/);
+    for (const target of targets) write(target, '8.0.1');
+    const found = check();
+    assert.equal(found.version, '8.0.1');
+    assert.deepEqual(Object.values(found.files).map(file => file.slice(directory.length + 1)).sort(),
+      targets.map(target => `iron-lsp-${target}-8.0.1.vsix`).sort());
+    // With 8.0.0 on the Marketplace, all four are uploaded; a rerun finishes what is missing.
+    assert.deepEqual(plan(found.version, targets, listed('8.0.0', ...targets)), { highest: '8.0.0', upload: targets, skip: [] });
+    assert.deepEqual(plan(found.version, targets, [...listed('8.0.0', ...targets), ...listed('8.0.1', 'linux-x64')]).upload, targets.slice(1));
+    // A package of a repackaging nobody recorded is refused.
+    write('linux-x64', '8.0.2');
+    assert.throws(() => check(), /Expected exactly/);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

@@ -3,7 +3,7 @@
   "displayName": "Iron Language",
   "description": "Basic language support for the Iron programming language. IntelliSense, Debugging, linting, formatting, unit tests, and more",
   "publisher": "IronLanguage",
-  "version": "8.0.0",
+  "version": "8.0.1",
   "license": "Apache-2.0",
   "icon": "icon.png",
   "repository": {

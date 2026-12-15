@@ -4,13 +4,15 @@
 //   node publish-plan.mjs <tag> <directory> [listing.json]
 //
 // <directory> holds the release's four iron-lsp-<target>-X.Y.Z.vsix files and
-// their .sha256 files. The listing is the Marketplace's public answer for the
+// their .sha256 files. X.Y.Z is the release's latest Marketplace version: the
+// numbers of the tag, or its latest repackaging (marketplace.mjs). The files
+// of the release's earlier versions may be there too and are ignored. The listing is the Marketplace's public answer for the
 // extension (asked here, without credentials, unless a file is given).
 //
 // A version number can be uploaded once, so this is strict:
 // - every package must match its checksum and be the package of this tag:
-//   publisher, name, the tag's Marketplace version, its target, and the
-//   pre-release flag the tag implies;
+//   publisher, name, the tag's latest Marketplace version, its target, and
+//   the pre-release flag the tag implies;
 // - the version must be higher than every version listed. When it is the
 //   highest one listed, only the targets that are not listed yet are
 //   uploaded, which is how a rerun finishes a partial upload;
@@ -63,9 +65,14 @@ export function identity(manifest) {
 // The four packages of <tag> in <directory>, checked. Returns { version, files: { target: path } }.
 export function packages(tag, directory, read = (file) => execFileSync('unzip', ['-p', file, 'extension.vsixmanifest'], { encoding: 'utf8' })) {
   if (!/^v\d/.test(tag)) throw new Error('Not a release tag: ' + tag);
-  const { version, preRelease, marketplace } = packageVersion(tag.slice(1));
+  const { version, preRelease, marketplace, repackaging } = packageVersion(tag.slice(1));
   if (!marketplace) throw new Error(tag + ' is a development build: never uploaded');
-  const found = readdirSync(directory).filter(name => name.endsWith('.vsix')).sort();
+  // The release keeps the packages of its earlier Marketplace versions beside
+  // the latest repackaging: they are already uploaded and are left alone.
+  const earlier = [];
+  for (let which = 0; which < repackaging; which++)
+    for (const target of Object.keys(platforms)) earlier.push(`iron-lsp-${target}-${packageVersion(tag.slice(1), which).version}.vsix`);
+  const found = readdirSync(directory).filter(name => name.endsWith('.vsix') && !earlier.includes(name)).sort();
   const expected = Object.keys(platforms).map(target => `iron-lsp-${target}-${version}.vsix`).sort();
   if (found.join() !== expected.join()) throw new Error(`Expected exactly ${expected.join(', ')}; found ${found.join(', ') || 'nothing'}`);
   const files = {};
