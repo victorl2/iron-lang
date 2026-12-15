@@ -927,6 +927,14 @@ static void builtin_changes(const Operands *c, const Iron_BorrowSummaries *table
     const Iron_Type *rt = expr_type(mc->object);
     int recv = builtin_recv(rt);
     Path p;
+    if (mc->moves_binding || mc->take_rejected) {
+        /* `x.take()` moves the value out (#1473): the whole place is
+         * written, as by an assignment, and runs no code of the program.
+         * One that was rejected moves nothing. */
+        if (mc->moves_binding && path_of(c, table, mc->object, &p))
+            emit_place(sink, ctx, &p, n, NULL, (Iron_Span){0});
+        return;
+    }
     if (recv < 0) {
         /* A function kept in a field is run; a method of a type that is
          * not known may also change its receiver. */
@@ -964,7 +972,7 @@ static bool unknown_method(const Iron_MethodCallExpr *mc, bool *field) {
     *field = false;
     if (builtin_recv(rt) >= 0) return false;
     if (mc->intrinsic || mc->is_builtin_copy || mc->is_builtin_to_string || mc->is_builtin_len ||
-        mc->is_memberwise || mc->is_task_take)
+        mc->is_memberwise || mc->is_task_take || (mc->moves_binding || mc->take_rejected))
         return false;
     if (t && (iron_type_is_numeric(t) || t->kind == IRON_TYPE_BOOL || t->kind == IRON_TYPE_ENUM ||
               t->kind == IRON_TYPE_TUPLE))

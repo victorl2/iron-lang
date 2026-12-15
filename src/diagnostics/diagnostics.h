@@ -727,6 +727,8 @@ void iron_diag_set_user_start_line(uint32_t line);
 #define IRON_ERR_CTOR_SPELLING            333   /* `Channel.new(4)` / `Arena.with_capacity(n)`: containers are constructed as `Channel[Int](4)` / `Arena(n)` */
 #define IRON_ERR_LOOP_JUMP_OUTSIDE        335   /* `break` / `continue` outside a loop, in a lambda, defer or spawn body inside one, or in a parallel for */
 #define IRON_ERR_RETURN_IN_DEFER          336   /* `return` inside a defer body */
+#define IRON_ERR_USE_AFTER_TAKE           337   /* a local binding used after `take()` moved its value out, in every build (#1473) */
+#define IRON_ERR_TAKE_SOURCE              338   /* `take()` of a place whose value cannot be moved out: a lent parameter, a field with no empty state, a view, a binding a closure mentions (#1473) */
 #define IRON_ERR_LIST_CHANGED_IN_LOOP     346   /* a `for` loop body adds to, removes from or replaces the list it iterates (#734) */
 #define IRON_ERR_SIMD_LANE_COUNT        362   /* literal count differs from vector width */
 #define IRON_ERR_SIMD_DIVISION          363   /* numeric division is only defined on float vectors */

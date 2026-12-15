@@ -2815,6 +2815,38 @@ a valgrind error or the pin's panic, and runs the accepted near misses
 clean; the generated test's `matchview` area (`prog_fuzz_borrow_matchview`,
 seeds of its own).
 
+### A `take()` of a local binding (#1473)
+
+`x.take()` on a local binding of a type that is never copied implicitly
+(`Iron_MethodCallExpr.moves_binding`, set by
+`typecheck.c`) moves the value out and ends the binding. It runs no code
+of the program and is not a call: `iron_borrow_callee_of` and the reach
+walk skip it.
+
+What keeps the moved place unread is `take_check.c`, which is not a
+borrow rule and runs on every build: the flow of moved bindings (E0337),
+and the places a `take()` may not be written (E0338: a binding a closure,
+a task or a pointer shares, an expression that already read the binding,
+a `for` loop over the binding or a part of it). A parameter, a field, an
+element and a global cannot be taken from, so no summary has to say that
+a callee moved something out of its caller's storage.
+
+For the rules here a `take()` is a write of the whole place:
+
+| Rule | What reads the take |
+|---|---|
+| Operands in use, and the match arm that views its subject (`borrow_operands.c`) | `builtin_changes` emits the binding as a changed place |
+| B3 (`borrow_structural.c`) | `effect_visit` records a replaced place, `direct_change` reports it under a loop that holds it |
+| B1 (`borrow_loans.c`) | `call_effect`: the result holds what the receiver held, with everything it borrows |
+| The always-on view check (`view_check.c`) | a take of a binding with a live view of a list inside it is E0370 |
+
+A `take()` that `typecheck.c` rejected is marked `take_rejected`: it moves
+nothing, and no rule reads it as an unknown method.
+
+Not done: the reference models and the generators do not write `take()`
+of these types, so the table above is held by fixed fixtures only
+(`tests/compile_fail/take_*`, `tests/integration/v4/regressions/take_*`).
+
 ### Globals of a library in its consumers (#1612)
 
 A stub declares the `pub` globals of its library, so a consumer names

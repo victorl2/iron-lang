@@ -1,0 +1,33 @@
+-- Moved in one arm of a match, the binding is unusable after it (#1473).
+interface Shape {
+    readonly func area() -> Int
+}
+
+object Square impl Shape {
+    val side: Int
+    readonly func area() -> Int {
+        return self.side * self.side
+    }
+}
+
+func make(n: Int) -> Shape {
+    return Square(n)
+}
+
+func sink(s: Shape) -> Int {
+    return s.area()
+}
+
+func wrap(s: Shape) -> [Int] {
+    return [s.area()]
+}
+
+func main() {
+    val s = make(1)
+    val k = 2
+    match k {
+        1 -> println("{sink(s.take())}")
+        else -> println("other")
+    }
+    println("{s.area()}")
+}

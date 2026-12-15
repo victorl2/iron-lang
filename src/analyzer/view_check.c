@@ -299,7 +299,12 @@ static void collect_changes(FnCtx *f, Iron_Node *n) {
             Iron_Type *rt = expr_type(mc->object);
             const char *m = mc->method ? mc->method : "";
             bool mutates = false;
-            if (mc->intrinsic) {
+            if (mc->take_rejected) {
+                /* Reported already; it moves nothing. */
+            } else if (mc->moves_binding) {
+                /* The value moves out of the place (#1473). */
+                mutates = true;
+            } else if (mc->intrinsic) {
                 switch (mc->intrinsic) {
                     case IRON_INTR_LIST_SPARE: case IRON_INTR_LIST_COMMIT:
                     case IRON_INTR_SB_PUSH_BYTE:

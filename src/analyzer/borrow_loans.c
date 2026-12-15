@@ -908,6 +908,12 @@ static Iron_LoanCallEffect call_effect(Loans *c, const Iron_Node *call, int arg)
             e.to_result = e.plain = arg != IRON_LOAN_RECEIVER;
             return e;
         }
+        if (mc->moves_binding || mc->take_rejected) {
+            /* `x.take()` (#1473): the result is the value x held, with
+             * everything it borrows. */
+            e.to_result = e.plain = arg == IRON_LOAN_RECEIVER;
+            return e;
+        }
         const Iron_Type *rt = mc->object ? strip(expr_type(mc->object)) : NULL;
         if (rt && rt->kind == IRON_TYPE_ARRAY && mc->method) {
             if (arg == mc->arg_count - 1 && arg >= 0 &&

@@ -1,0 +1,81 @@
+-- take() on an optional local, whole and where a null test narrowed it
+-- (#1473).
+interface Shape {
+    readonly func area() -> Int
+}
+
+object Square impl Shape {
+    val side: Int
+    init(side: Int) {
+        self.side = side
+    }
+    readonly func area() -> Int {
+        return self.side * self.side
+    }
+    drop {
+        println("  drop {self.side}")
+    }
+}
+
+object Bag {
+    var items: [Shape]
+    init() {
+        self.items = []
+    }
+}
+
+func find(n: Int) -> Shape? {
+    if n < 0 {
+        return null
+    }
+    return Square(n)
+}
+
+func narrowed(n: Int) -> Int {
+    var kept: [Shape] = []
+    val s = find(n)
+    if s != null {
+        kept.push(s.take())
+    }
+    return kept.len()
+}
+
+func whole(n: Int) -> Int {
+    val s = find(n)
+    val t = s.take()
+    if t != null {
+        return t.area()
+    }
+    return -1
+}
+
+func reassigned() -> Int {
+    var kept: [Shape] = []
+    var s = find(5)
+    if s != null {
+        kept.push(s.take())
+    }
+    s = find(6)
+    var total = kept.len()
+    if s != null {
+        total += s.area()
+    }
+    return total
+}
+
+func into_field() -> Int {
+    var bag = Bag()
+    val s = find(7)
+    if s != null {
+        bag.items.push(s.take())
+    }
+    val moved = bag.take()
+    return moved.items.len()
+}
+
+func main() {
+    println("narrowed {narrowed(2)} {narrowed(-1)}")
+    println("whole {whole(3)} {whole(-1)}")
+    println("reassigned {reassigned()}")
+    println("field {into_field()}")
+}

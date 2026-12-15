@@ -1,0 +1,28 @@
+-- A take() in the test of an if moves the binding for both branches (#1473).
+interface Shape {
+    readonly func area() -> Int
+}
+
+object Square impl Shape {
+    val side: Int
+    readonly func area() -> Int {
+        return self.side * self.side
+    }
+}
+
+func make(n: Int) -> Shape {
+    return Square(n)
+}
+
+func sink(s: Shape) -> Int {
+    return s.area()
+}
+
+func wrap(s: Shape) -> [Int] {
+    return [s.area()]
+}
+
+func main() {
+    val s = make(1)
+    if sink(s.take()) > 0 { println("a") } else { println("{s.area()}") }
+}

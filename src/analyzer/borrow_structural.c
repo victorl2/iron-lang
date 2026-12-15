@@ -1488,6 +1488,19 @@ static bool effect_visit(Iron_Visitor *v, Iron_Node *n) {
         add_effect(&w->found, &e);
         return true;
     }
+    if (n->kind == IRON_NODE_METHOD_CALL &&
+        ((const Iron_MethodCallExpr *)n)->moves_binding) {
+        /* `p.take()` moves the value out of the place (#1473): everything
+         * under it changes, as when the place is assigned. */
+        Place place;
+        if (!place_of(((const Iron_MethodCallExpr *)n)->object, &place)) return true;
+        if (!effect_root(&place, w->decl, &e)) return true;
+        e.depth = place.depth;
+        for (int i = 0; i < place.depth; i++) e.path[i] = place.path[i];
+        e.replaced = true;
+        add_effect(&w->found, &e);
+        return true;
+    }
     if (n->kind != IRON_NODE_CALL && n->kind != IRON_NODE_METHOD_CALL &&
         n->kind != IRON_NODE_CONSTRUCT)
         return true;
@@ -3274,6 +3287,14 @@ static void direct_change(Structural *c, Iron_Node *n) {
         case IRON_NODE_METHOD_CALL: {
             const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)n;
             if (!mc->object || !mc->method || (int)arrlen(c->holds) <= c->barrier) break;
+            if (mc->take_rejected) break;
+            if (mc->moves_binding) {
+                /* The value is moved out of the place (#1473). */
+                Place taken;
+                if (local_place(c, mc->object, &taken))
+                    changed(c, n, &taken, true, false, false, "replace");
+                break;
+            }
             const Iron_Type *t = expr_type(mc->object);
             bool table = is_table(t);
             if ((!table && !is_growable_list(t)) || !is_change(mc->method, table)) break;

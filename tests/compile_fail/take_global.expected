@@ -1,0 +1,1 @@
+cannot take() 'current': a global is reachable from every function
