@@ -152,9 +152,13 @@ for mode in dev release; do
 
     # The archive defines the pub globals for its consumers and keeps the
     # private ones to itself.
+    # nm's letter for a defined external datum: B, D or R on ELF; Mach-O
+    # also says S (a section other than text, data and bss, where a
+    # zero-initialized global goes) and C (common). On macOS `counter` was
+    # S and the test failed (#1904).
     syms="$(nm lib/target/libwares-2.a 2>/dev/null)"
     for name in limit words N counter label log bare unread res shape items steady handle first second twin twin_n; do
-        grep -qE " [BDR] _?Iron_g_${name}$" <<< "${syms}" ||
+        grep -qE " [BDRSC] _?Iron_g_${name}$" <<< "${syms}" ||
             fail "${mode}: the archive does not define Iron_g_${name} for its consumers"
     done
     for name in hidden names quiet; do

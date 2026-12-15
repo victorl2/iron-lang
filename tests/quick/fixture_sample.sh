@@ -22,9 +22,14 @@ unset IRON_TEST_SHARD IRON_TEST_SAMPLE IRON_TEST_SAMPLE_PINS
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
+# The runner wants a program for its compiler argument and runs none when
+# it only lists. `true` is /bin/true on Linux and /usr/bin/true on macOS,
+# where this test failed with "iron binary not found" (#1904).
+TRUE_BIN="$(type -P true)" || fail "no \`true\` program on PATH"
+
 # list [env...]: the fixtures the runner would run, sorted.
 list() {
-    env "$@" IRON_TEST_LIST_ONLY=1 "${RUNNER}" v4 /bin/true | sed -n 's/^FIXTURE //p' | sort
+    env "$@" IRON_TEST_LIST_ONLY=1 "${RUNNER}" v4 "${TRUE_BIN}" | sed -n 's/^FIXTURE //p' | sort
 }
 
 list > "${SANDBOX}/corpus"
@@ -80,16 +85,16 @@ sort "${SANDBOX}/shards" | cmp -s - "${SANDBOX}/sample" || fail "the four shards
 # A pin that names no fixture, and a size that is no number, are errors.
 echo "regressions/no_such_fixture.iron" > "${SANDBOX}/bad_pins"
 if env IRON_TEST_LIST_ONLY=1 IRON_TEST_SAMPLE="${N}" IRON_TEST_SAMPLE_PINS="${SANDBOX}/bad_pins" \
-        "${RUNNER}" v4 /bin/true > /dev/null 2> "${SANDBOX}/err"; then
+        "${RUNNER}" v4 "${TRUE_BIN}" > /dev/null 2> "${SANDBOX}/err"; then
     fail "a pin that names no fixture was accepted"
 fi
 grep -q "no such fixture" "${SANDBOX}/err" || fail "a missing pin is not named: $(cat "${SANDBOX}/err")"
 if env IRON_TEST_LIST_ONLY=1 IRON_TEST_SAMPLE="${N}" IRON_TEST_SAMPLE_PINS="${SANDBOX}/absent" \
-        "${RUNNER}" v4 /bin/true > /dev/null 2>&1; then
+        "${RUNNER}" v4 "${TRUE_BIN}" > /dev/null 2>&1; then
     fail "an unreadable pin file was accepted"
 fi
 for bad in 0 x 4x -1; do
-    if env IRON_TEST_LIST_ONLY=1 IRON_TEST_SAMPLE="${bad}" "${RUNNER}" v4 /bin/true > /dev/null 2>&1; then
+    if env IRON_TEST_LIST_ONLY=1 IRON_TEST_SAMPLE="${bad}" "${RUNNER}" v4 "${TRUE_BIN}" > /dev/null 2>&1; then
         fail "IRON_TEST_SAMPLE=${bad} was accepted"
     fi
 done
