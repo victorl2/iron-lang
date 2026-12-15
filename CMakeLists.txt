@@ -2657,7 +2657,7 @@ if(Python3_FOUND AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_test(
         NAME test_windows_broker_standin
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/windows/broker/run.py
-                $<TARGET_FILE:ironc> --fetch-runtime ${CMAKE_BINARY_DIR}/windows-runtime
+                $<TARGET_FILE:ironc> --runtime-cache ${CMAKE_BINARY_DIR}/windows-runtime
     )
     set_tests_properties(test_windows_broker_standin PROPERTIES
         LABELS "integration"
@@ -2667,7 +2667,7 @@ if(Python3_FOUND AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     )
     iron_perf_manual_test(perf_windows_broker_rate
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/windows/broker/run.py
-                $<TARGET_FILE:ironc> --fetch-runtime ${CMAKE_BINARY_DIR}/windows-runtime)
+                $<TARGET_FILE:ironc> --runtime-cache ${CMAKE_BINARY_DIR}/windows-runtime)
     if(IRON_PERF_TESTS)
         set_tests_properties(perf_windows_broker_rate PROPERTIES SKIP_RETURN_CODE 77)
     endif()
