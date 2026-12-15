@@ -1647,6 +1647,33 @@ scenario('task_global_pool', '''
     return use(a)
 ''', when=capturable, slow=True)
 
+scenario('task_outlives_function', '''
+    val h = launch_$ID(i)
+    val k = launch_var_$ID(i + 1)
+    val a = await h
+    val n = await k
+    return use(a) + n
+''', decls='''
+func launch_$ID(i: Int) -> Task[$T] {
+    val a = mk(i)
+    val spare = mk(i + 1)
+    val h = spawn("outlives") {
+        val n = use(spare)
+        return a
+    }
+    return h.take()
+}
+
+func launch_var_$ID(i: Int) -> Task[Int] {
+    var a = mk(i)
+    val h = spawn("outlives-var") {
+        a = mk(i + 1)
+        return use(a)
+    }
+    return h.take()
+}
+''', when=capturable, slow=True)
+
 scenario('task_mutex', '''
     val m = Mutex(mk(i))
     val h = spawn("writer") {

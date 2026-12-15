@@ -27,8 +27,12 @@ what to use when measuring one kind closely.
 --quick     the kinds of `leak_gen.py --quick-list`, few iterations: fits
             the quick subset. Resident memory cannot show a small leak in a
             run this short; the counts and valgrind do.
---suite     every fixed program, 2000 iterations and a run under valgrind:
-            what the full test suite runs.
+--suite     every fixed program and every module program, 2000 iterations
+            and a run under valgrind: what the full test suite runs.
+--modules   the programs of leak_modules.py (files, sockets, HTTP, TLS,
+            WebSocket, JSON, time, ml on the CPU). One that lacks what it
+            needs (openssl for the certificate, the ml backend) is skipped
+            and named.
 --nightly   every fixed kind and 40 random ones, 200000 iterations each
             (several million create, use, store, replace and drop steps per
             scenario family), valgrind on a short run of each.
@@ -47,6 +51,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import leak_gen  # noqa: E402
+import leak_modules  # noqa: E402
 
 PAGE = os.sysconf('SC_PAGE_SIZE') if hasattr(os, 'sysconf') else 4096
 
@@ -60,10 +65,13 @@ RSS_ALLOWANCE = 1024 * 1024
 LINE = re.compile(r'LEAKRUN iters=(\d+) early=(-?\d+) late=(-?\d+) made=(\d+) dropped=(\d+) acc=(-?\d+)')
 
 
+ENV = dict(os.environ)
+
+
 def sh(cmd, timeout):
     try:
         p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                           timeout=timeout)
+                           timeout=timeout, env=ENV)
         return p.returncode, p.stdout.decode('utf-8', 'replace'), p.stderr.decode('utf-8', 'replace')
     except subprocess.TimeoutExpired as e:
         out = (e.stdout or b'').decode('utf-8', 'replace')
@@ -127,7 +135,15 @@ def valgrind(binary, iters, which):
 def one_program(ironc, outdir, name, iters, viters, use_valgrind, each):
     """(name, list of failure lines)."""
     fails = []
-    text, manifest = leak_gen.program_by_name(name)
+    if name in leak_modules.MODS:
+        text, manifest = leak_modules.program(name)
+        missing = leak_modules.prepare(name, ENV['LEAK_TMP'])
+        if missing is None and 'ml' in manifest['needs'] and not ml_installed(ironc):
+            missing = 'the ml backend is not installed (ironc ml status)'
+        if missing:
+            return name, ['SKIP %s: %s' % (name, missing)]
+    else:
+        text, manifest = leak_gen.program_by_name(name)
     src = os.path.join(outdir, name + '.iron')
     binary = os.path.join(outdir, name)
     with open(src, 'w') as f:
@@ -174,6 +190,16 @@ def one_program(ironc, outdir, name, iters, viters, use_valgrind, each):
             except OSError:
                 pass
     return name, fails
+
+
+_ml = []
+
+
+def ml_installed(ironc):
+    if not _ml:
+        rc, out, err = sh([ironc, 'ml', 'status'], 300)
+        _ml.append(rc == 0 and re.search(r'^selected: .*installed', out + err, re.M) is not None)
+    return _ml[0]
 
 
 def shown(name):
@@ -224,10 +250,12 @@ def main(argv):
             names += leak_gen.QUICK
             iters, viters = 3000, 12
         elif a == '--suite':
-            names += leak_gen.feature_names() + leak_gen.FIXED
+            names += leak_gen.feature_names() + leak_gen.FIXED + leak_modules.MODULES
+        elif a == '--modules':
+            names += leak_modules.MODULES
             iters, viters = 2000, 24
         elif a == '--nightly':
-            names += leak_gen.feature_names() + leak_gen.FIXED
+            names += leak_gen.feature_names() + leak_gen.FIXED + leak_modules.MODULES
             seeds += list(range(1, 41))
             iters, viters = 200000, 24
         elif a == '--kinds':
@@ -271,18 +299,26 @@ def main(argv):
     for n in names + ['seed%d' % s for s in seeds]:
         if n not in work:
             work.append(n)
+    ENV['LEAK_TMP'] = os.path.join(outdir, 'tmp')
+    os.makedirs(ENV['LEAK_TMP'], exist_ok=True)
     failed = 0
+    skipped = 0
     with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
         futs = [pool.submit(one_program, ironc, outdir, n, iters, viters, use_valgrind, each)
                 for n in work]
         for f in futs:
             name, fails = f.result()
-            if fails:
+            if fails and fails[0].startswith('SKIP'):
+                skipped += 1
+                print(fails[0])
+            elif fails:
                 failed += 1
                 print('\n'.join(fails))
             else:
                 print('ok   %s' % shown(name))
             sys.stdout.flush()
+    if skipped:
+        print('leak_run: skipped %d programs, which checked nothing here' % skipped)
     how = 'valgrind' if use_valgrind else 'no valgrind here: resident memory and drop counts only'
     if failed:
         print('leak_run: %d of %d programs FAILED (%d iterations, %s)' % (failed, len(work), iters, how))
