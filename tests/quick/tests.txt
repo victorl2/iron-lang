@@ -476,6 +476,8 @@ test_stdlib_private
 test_stdlib_raylib_audio_threads
 test_stdlib_raylib_audio_threads_wav
 test_stdlib_raylib_scratch
+test_stdlib_raylib_shims
+test_raylib_stub_prototypes
 test_stdlib_static_calls_smoke
 test_stdlib_tls
 test_stdlib_websocket

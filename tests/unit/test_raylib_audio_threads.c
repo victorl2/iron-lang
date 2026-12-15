@@ -67,6 +67,62 @@ static void *run(void *arg) {
     return NULL;
 }
 
+/* A sound or music that is unloaded, and a device that is closed, leave
+ * nothing in the play registry: detach_all stops each entry through the
+ * copy stored at play, whose buffer the unload freed (#1923). */
+static void unload_leaves_registry(struct Iron_Wave *wave, Iron_String music_path) {
+    struct Iron_Sound none = {0};
+    struct Iron_Sound sound = Iron_sound_from_wave(none, wave);
+    for (int i = 0; i < 3; i++)
+        assert(Iron_sound_play(sound).tag == Iron_Result_void_AudioError_TAG_Ok);
+    assert(Iron_audio_active_slot_count() == 3);
+    /* One stop ends every play of the sound. */
+    Iron_sound_stop(sound);
+    assert(Iron_audio_active_slot_count() == 0);
+    for (int i = 0; i < 3; i++)
+        assert(Iron_sound_play(sound).tag == Iron_Result_void_AudioError_TAG_Ok);
+    Iron_sound_unload(sound);
+    assert(Iron_audio_active_slot_count() == 0);
+    Iron_audio_detach_all();
+
+    sound = Iron_sound_from_wave(none, wave);
+    struct Iron_Sound alias = Iron_sound_alias(sound);
+    assert(Iron_sound_play(alias).tag == Iron_Result_void_AudioError_TAG_Ok);
+    assert(Iron_sound_play(sound).tag == Iron_Result_void_AudioError_TAG_Ok);
+    Iron_sound_unload_alias(alias);
+    assert(Iron_audio_active_slot_count() == 1);
+    Iron_sound_unload(sound);
+    assert(Iron_audio_active_slot_count() == 0);
+    Iron_audio_detach_all();
+
+    struct Iron_Music music = Iron_music_load((struct Iron_Music){0}, music_path);
+    assert(Iron_music_is_valid(music));
+    assert(Iron_music_play(music).tag == Iron_Result_void_AudioError_TAG_Ok);
+    assert(Iron_audio_active_slot_count() == 1);
+    Iron_music_unload(music);
+    assert(Iron_audio_active_slot_count() == 0);
+    Iron_audio_detach_all();
+
+    /* Unload, then load: the registry is full of sounds that are gone unless
+     * each left it, and a play would report NoFreeSlot. */
+    for (int i = 0; i < 40; i++) {
+        sound = Iron_sound_from_wave(none, wave);
+        assert(Iron_sound_play(sound).tag == Iron_Result_void_AudioError_TAG_Ok);
+        Iron_sound_unload(sound);
+    }
+    assert(Iron_audio_active_slot_count() == 0);
+
+    sound = Iron_sound_from_wave(none, wave);
+    assert(Iron_sound_play(sound).tag == Iron_Result_void_AudioError_TAG_Ok);
+    Iron_audio_close();
+    assert(Iron_audio_active_slot_count() == 0);
+    Iron_audio_detach_all();
+    Iron_audio_init();
+    assert(Iron_audio_is_ready());
+    Iron_sound_unload(sound);
+    Iron_audio_detach_all();
+}
+
 int main(int argc, char **argv) {
     assert(argc == 2);
     Iron_String music_path = iron_string_from_cstr(argv[1], strlen(argv[1]));
@@ -76,6 +132,7 @@ int main(int argc, char **argv) {
     pthread_t threads[workers];
     Iron_audio_init();
     assert(Iron_audio_is_ready());
+    unload_leaves_registry(&wave, music_path);
     pthread_barrier_init(&barrier, NULL, workers);
     for (int i = 0; i < workers; i++) {
         w[i].sound = Iron_sound_from_wave((struct Iron_Sound){0}, &wave);

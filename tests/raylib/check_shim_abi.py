@@ -3,8 +3,12 @@
 
 src/stdlib/raylib.iron declares each binding method with an empty body and
 the compiler calls `Iron_<type>_<method>` for it, passing the receiver as
-the first argument unless the method is a `static func` or the type is a
-namespace (an object with no fields); a parameter of a `nocopy` type is passed by address. The generated C carries its own prototype for the callee, so
+the first argument unless the method is a `static func` or the type is one
+of the namespaces the compiler lists (k_no_self_prefixes in
+src/hir/hir_lower.c, read from there). An object without fields that is not
+in that list still gets a receiver, an empty value, which takes an argument
+place on Windows (#1923). A parameter of a `nocopy` type is passed by
+address. The generated C carries its own prototype for the callee, so
 nothing in a build compares that prototype with the definition in
 src/stdlib/iron_raylib.c: a shim written with the wrong parameters links
 and then reads its arguments from the wrong registers. This script makes
@@ -101,6 +105,16 @@ def norm_c(ty):
     return ty
 
 
+def no_receiver_objects(root):
+    """The lower-case names of the objects whose methods take no receiver."""
+    text = (root / "src/hir/hir_lower.c").read_text()
+    m = re.search(r"k_no_self_prefixes\[\]\s*=\s*\{(.*?)NULL", text, re.S)
+    if not m:
+        sys.exit("check_shim_abi: k_no_self_prefixes not found in src/hir/hir_lower.c")
+    body = re.sub(r"/\*.*?\*/", "", m.group(1), flags=re.S)
+    return {name.rstrip("_") for name in re.findall(r'"(\w+)"', body)}
+
+
 def parse_header(path):
     text = re.sub(r"/\*.*?\*/", "", path.read_text(), flags=re.S)
     text = re.sub(r"//[^\n]*", "", text)
@@ -172,6 +186,7 @@ def main():
         return check_emitted(root, sys.argv[3])
     fields, enums, methods, nocopy = parse_iron(root / "src/stdlib/raylib.iron")
     protos = parse_header(root / "src/stdlib/iron_raylib.h")
+    namespaces = no_receiver_objects(root)
     bad, checked, missing = [], 0, []
     for obj, name, params, ret, static in methods:
         sym = "Iron_%s_%s" % (obj.lower(), name)
@@ -180,7 +195,7 @@ def main():
             continue
         checked += 1
         expected = []
-        if fields.get(obj, 0) > 0 and not static:
+        if obj.lower() not in namespaces and not static:
             expected.append("struct Iron_" + obj)
         for _, t in params:
             ct = c_type(t, fields, enums)

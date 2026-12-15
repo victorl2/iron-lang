@@ -228,7 +228,7 @@ if Text.is_equal(a, b) { }
 
 Category: [Strings](#strings) · raylib: `TextFormat`
 
-printf-style formatters for Int32, Float32, String. `fmt` uses `%i / %f / %s`.
+printf-style formatters for Int32, Float32, String. `fmt` holds at most one conversion, of the kind of the value: `%d %i %u %x %X %o %c` for `format_i`, `%f %e %g %a` for `format_f`, `%s` for `format_s`, with optional flags, width and precision as numbers below 1024 (`%04d`, `%8.3f`, `%-8s`); `%%` is a percent sign. Any other format gives the empty string.
 
 ```iron
 val s = Text.format_i("score: %i", Int32(score))

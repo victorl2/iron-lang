@@ -1838,9 +1838,14 @@ patch object Text {
 
 -- TextFormat -> 3 fixed-arity overloads (scalar-only). Pick the
 -- overload matching the single interpolated value's type:
---   format_i for %d / %u / %x / %o integer formats
---   format_f for %f / %.Nf float formats (promoted to double internally)
+--   format_i for %d / %i / %u / %x / %X / %o / %c integer formats
+--   format_f for %f / %e / %g / %a float formats (promoted to double internally)
 --   format_s for %s string formats
+-- The format holds at most one conversion, of the overload's kind, with
+-- optional flags, width and precision written as numbers below 1024
+-- (`%04d`, `%-8s`, `%8.3f`); `%%` is a percent sign. Any other format
+-- (a second conversion, a conversion of another kind, `*`, `%n`, a format
+-- that ends inside a conversion) gives the empty string.
 
 
 -- [String] INPUT / RETURN — first Iron_List_Iron_String crossing the
@@ -1915,7 +1920,7 @@ val RAYWHITE   = Color(245, 245, 245, 255)
 //iron:caps io
 patch object Window {
     //iron:summary main-thread
-    func init(w: Int32, h: Int32, title: String) {}
+    readonly func init(w: Int32, h: Int32, title: String) {}
     //iron:summary main-thread
     readonly func close() {}
     //iron:summary main-thread
@@ -2236,6 +2241,8 @@ patch object Mouse {
 -- `set_vibration` drives both motors with duration in seconds;
 -- `set_mappings` installs a SDL_GameControllerDB-format mapping
 -- string and returns the count of new mappings registered.
+-- `get_name` is the empty string for a gamepad raylib has no name for,
+-- and for a number outside 0..3.
 //iron:caps io
 patch object Gamepad {
     //iron:summary main-thread
@@ -2836,12 +2843,14 @@ patch object Rectangle {
 
 -- Collision namespace (4 pair-based 2D tests)
 //iron:caps none
+-- `static`: the shims take no receiver. `Collision` has no fields, and an
+-- empty receiver still takes an argument place on Windows (#1923).
 patch object Collision {
-    readonly func circles(c1: Vector2, r1: Float32, c2: Vector2, r2: Float32) -> Bool {}
-    readonly func circle_line(center: Vector2, radius: Float32, p1: Vector2, p2: Vector2) -> Bool {}
-    readonly func point_circle(point: Vector2, center: Vector2, radius: Float32) -> Bool {}
-    readonly func lines(start_a: Vector2, end_a: Vector2, start_b: Vector2, end_b: Vector2) -> (Bool, Vector2) {}
-    readonly func spheres(c1: Vector3, r1: Float32, c2: Vector3, r2: Float32) -> Bool {}
+    static func circles(c1: Vector2, r1: Float32, c2: Vector2, r2: Float32) -> Bool {}
+    static func circle_line(center: Vector2, radius: Float32, p1: Vector2, p2: Vector2) -> Bool {}
+    static func point_circle(point: Vector2, center: Vector2, radius: Float32) -> Bool {}
+    static func lines(start_a: Vector2, end_a: Vector2, start_b: Vector2, end_b: Vector2) -> (Bool, Vector2) {}
+    static func spheres(c1: Vector3, r1: Float32, c2: Vector3, r2: Float32) -> Bool {}
 }
 
 -- 3D (COLL-02) — 8 functions across BoundingBox / Ray / Collision
@@ -2886,7 +2895,7 @@ patch object Ray {
 -- Audio.is_ready() for graceful headless / CI degradation.
 //iron:caps io
 patch object Audio {
-    func init() {}
+    readonly func init() {}
     readonly func close() {}
     readonly func is_ready() -> Bool {}
     readonly func set_master_volume(volume: Float32) {}

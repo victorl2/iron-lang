@@ -472,16 +472,17 @@ bool Iron_gamepad_is_available(int32_t gamepad) {
     return IsGamepadAvailable((int)gamepad);
 }
 
-/* Returns raylib's internal gamepad-name string. The pointer is
- * stable for the lifetime of the raylib session; Iron's runtime
- * copies on the receiving side via the same helper used by
- * Iron_window_get_monitor_name. Returns NULL / empty string when
- * the gamepad index is out of range (raylib returns a literal
- * "UNKNOWN" string in practice — pass it through unmodified). */
+/* A copy of raylib's name for the gamepad, and the empty string where
+ * raylib has none. GetGamepadName indexes raylib's table of MAX_GAMEPADS
+ * (4) names with the number it is given, so a number outside it stops
+ * here (#1923). */
 Iron_String Iron_gamepad_get_name(int32_t gamepad) {
+    if (gamepad < 0 || gamepad >= 4) {
+        return iron_string_from_cstr("", 0);
+    }
     const char *name = GetGamepadName((int)gamepad);
     if (!name) {
-        return iron_string_from_literal("", 0);
+        return iron_string_from_cstr("", 0);
     }
     return iron_string_from_cstr(name, strlen(name));
 }
@@ -632,23 +633,19 @@ void Iron_files_unload_dropped(struct Iron_FilePathList list) {
  * `count` is a plain field read — exposed as a method for API
  * symmetry with other namespaces.
  *
- * `get(i)` returns the i-th path as a `const char *`; Iron's
- * runtime copies into an Iron-owned String on the receiving side
- * (same helper used by Iron_window_get_clipboard_text /
- * Iron_window_get_monitor_name). Bounds check against `count`
- * defensively — OOB returns an empty string literal instead of
- * segfaulting. */
+ * `get(i)` returns a copy of the i-th path, which stays valid after the
+ * list is unloaded, and the empty string for an index outside the list. */
 int32_t Iron_filepathlist_count(struct Iron_FilePathList list) {
     return (int32_t)list.count;
 }
 
 Iron_String Iron_filepathlist_get(struct Iron_FilePathList list, int32_t index) {
     if (index < 0 || (uint32_t)index >= list.count || list._paths == NULL) {
-        return iron_string_from_literal("", 0);
+        return iron_string_from_cstr("", 0);
     }
     const char *path = ((const char **)list._paths)[index];
     if (!path) {
-        return iron_string_from_literal("", 0);
+        return iron_string_from_cstr("", 0);
     }
     return iron_string_from_cstr(path, strlen(path));
 }
@@ -4503,6 +4500,39 @@ int32_t Iron_text_length(Iron_String text) {
  * replace return an empty string when the nominal result reaches 1023 bytes. */
 enum { text_capacity = 1024, split_capacity = 128 };
 
+/* Whether `fmt` can be given to printf with one argument of a known type:
+ * it has at most one conversion, that conversion ends in one of
+ * `conversions`, and its width and precision are numbers below the buffer
+ * size. `%%` is text. `*`, `%n`, a second conversion and a conversion for
+ * another type would make printf read arguments that were not passed, or
+ * write through one (#1923). `lengths` names the length modifiers that
+ * leave the argument type as it is ("h" also allows "hh"). */
+static bool text_format_takes(const char *fmt, const char *conversions, const char *lengths) {
+    int count = 0;
+    for (const char *p = fmt; *p; p++) {
+        if (*p != '%') continue;
+        p++;
+        if (*p == '%') continue;
+        if (++count > 1) return false;
+        while (*p && strchr("-+ #0", *p)) p++;
+        for (int part = 0; part < 2; part++) {
+            int value = 0;
+            for (; *p >= '0' && *p <= '9'; p++) {
+                value = value * 10 + (*p - '0');
+                if (value >= text_capacity) return false;
+            }
+            if (part == 1 || *p != '.') break;
+            p++;
+        }
+        if (*p && strchr(lengths, *p)) {
+            char length = *p++;
+            if (length == 'h' && *p == 'h') p++;
+        }
+        if (*p == 0 || !strchr(conversions, *p)) return false;
+    }
+    return true;
+}
+
 static Iron_String text_format(const char *fmt, ...) {
     char buf[text_capacity] = {0};
     va_list args;
@@ -4514,16 +4544,25 @@ static Iron_String text_format(const char *fmt, ...) {
     return iron_string_from_cstr(buf, strlen(buf));
 }
 
+/* The format comes from the program. One that does not fit the value
+ * gives the empty string, as the other Text functions do for a request
+ * they cannot serve. */
 Iron_String Iron_text_format_i(Iron_String fmt, int32_t value) {
-    return text_format(iron_string_cstr(&fmt), (int)value);
+    const char *f = iron_string_cstr(&fmt);
+    if (!text_format_takes(f, "diuxXoc", "h")) return iron_string_from_cstr("", 0);
+    return text_format(f, (int)value);
 }
 
 Iron_String Iron_text_format_f(Iron_String fmt, float value) {
-    return text_format(iron_string_cstr(&fmt), (double)value);
+    const char *f = iron_string_cstr(&fmt);
+    if (!text_format_takes(f, "fFeEgGaA", "l")) return iron_string_from_cstr("", 0);
+    return text_format(f, (double)value);
 }
 
 Iron_String Iron_text_format_s(Iron_String fmt, Iron_String value) {
-    return text_format(iron_string_cstr(&fmt), iron_string_cstr(&value));
+    const char *f = iron_string_cstr(&fmt);
+    if (!text_format_takes(f, "s", "")) return iron_string_from_cstr("", 0);
+    return text_format(f, iron_string_cstr(&value));
 }
 
 Iron_String Iron_text_subtext(Iron_String text, int32_t position, int32_t length) {
@@ -4821,14 +4860,18 @@ static int play_slot_find_by_buffer(void *buffer_ptr) {
     return -1;
 }
 
-/* Free a slot by buffer pointer; no-op if not found (idempotent stop). */
+/* Free every slot of a buffer; no-op if there is none (idempotent stop).
+ * A sound played several times holds one slot per play, all with the same
+ * buffer, and none of them may outlive it: detach_all stops each slot
+ * through its stored copy (#1923). */
 static void play_slot_free_by_buffer(void *buffer_ptr) {
-    int i = play_slot_find_by_buffer(buffer_ptr);
-    if (i < 0) return;
-    g_play_slots[i].kind = PLAY_SLOT_NONE;
-    g_play_slots[i].buffer_ptr = NULL;
-    /* Leave sound_copy/music_copy zeroing implicit — next alloc overwrites. */
-    g_play_slots_used--;
+    int i;
+    while ((i = play_slot_find_by_buffer(buffer_ptr)) >= 0) {
+        g_play_slots[i].kind = PLAY_SLOT_NONE;
+        g_play_slots[i].buffer_ptr = NULL;
+        /* Leave sound_copy/music_copy zeroing implicit — next alloc overwrites. */
+        g_play_slots_used--;
+    }
 }
 
 /* ── AUDIO-01 Audio device lifecycle (5 shims) ─────────────────────── */
@@ -4847,7 +4890,15 @@ void Iron_audio_init(void) {
     InitAudioDevice();
 }
 
+/* Nothing plays once the device is closed: the registry is emptied with it. */
 void Iron_audio_close(void) {
+    lock_audio_registry(&play_lock);
+    for (int i = 0; i < IRON_PLAY_SLOTS; i++) {
+        g_play_slots[i].kind = PLAY_SLOT_NONE;
+        g_play_slots[i].buffer_ptr = NULL;
+    }
+    g_play_slots_used = 0;
+    iron_mutex_unlock(&play_lock);
     CloseAudioDevice();
 }
 
@@ -5074,16 +5125,25 @@ bool Iron_sound_is_valid(struct Iron_Sound sound) {
     return (bool)(IsSoundValid(rl) != 0);
 }
 
+/* Unloading frees the buffer the registry's copy of the sound points to,
+ * so the sound leaves the registry first, under the lock that orders the
+ * registry with play, stop and detach_all. */
 void Iron_sound_unload(struct Iron_Sound sound) {
+    lock_audio_registry(&play_lock);
+    play_slot_free_by_buffer(sound.stream._buffer);
     Sound rl;
     memcpy(&rl, &sound, sizeof(Sound));
     UnloadSound(rl);
+    iron_mutex_unlock(&play_lock);
 }
 
 void Iron_sound_unload_alias(struct Iron_Sound alias) {
+    lock_audio_registry(&play_lock);
+    play_slot_free_by_buffer(alias.stream._buffer);
     Sound rl;
     memcpy(&rl, &alias, sizeof(Sound));
     UnloadSoundAlias(rl);
+    iron_mutex_unlock(&play_lock);
 }
 
 /* ── AUDIO-03 bridge: wave.to_sound() forwards to Iron_sound_from_wave */
@@ -5275,9 +5335,12 @@ bool Iron_music_is_valid(struct Iron_Music music) {
 }
 
 void Iron_music_unload(struct Iron_Music music) {
+    lock_audio_registry(&play_lock);
+    play_slot_free_by_buffer(music.stream._buffer);
     Music rl;
     memcpy(&rl, &music, sizeof(Music));
     UnloadMusicStream(rl);
+    iron_mutex_unlock(&play_lock);
 }
 
 /*
@@ -6418,6 +6481,15 @@ struct Iron_Material Iron_material_set_texture(struct Iron_Material self, const 
     Texture  tex;
     memcpy(&local, material, sizeof(Material));
     memcpy(&tex,   texture,  sizeof(Texture));
+    /* A material without maps (a Material that no loader made) and an index
+     * outside raylib's MAX_MATERIAL_MAPS (12) have no slot to install into.
+     * The call consumed the texture, so it is released here. */
+    if (local.maps == NULL || map_type < 0 || map_type >= 12) {
+        if (tex.id && tex.id != rlGetTextureIdDefault()) UnloadTexture(tex);
+        struct Iron_Material same;
+        memcpy(&same, &local, sizeof(struct Iron_Material));
+        return same;
+    }
     /* The material owns an installed texture. Release the displaced owner
      * when replacing a map, preserving raylib's shared default texture. */
     Texture previous = local.maps[map_type].texture;

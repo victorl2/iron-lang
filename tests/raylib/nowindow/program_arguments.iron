@@ -1,0 +1,45 @@
+-- What a program can hand the binding (#1923): the five `Collision`
+-- functions, whose arguments arrived one place late where an empty receiver
+-- takes an argument place; a format that does not fit the value, which went
+-- to printf as it was; an index outside a list of paths or the gamepads.
+
+import raylib
+
+func main() -> Int32 {
+    val origin = Vector2.of(Float32(0.0), Float32(0.0))
+    val near = Vector2.of(Float32(1.5), Float32(0.0))
+    val far = Vector2.of(Float32(10.0), Float32(0.0))
+    println("Collision.circles: {Collision.circles(origin, Float32(1.0), near, Float32(1.0))} {Collision.circles(origin, Float32(1.0), far, Float32(1.0))}")
+    println("Collision.point_circle: {Collision.point_circle(near, origin, Float32(2.0))} {Collision.point_circle(far, origin, Float32(2.0))}")
+    val left = Vector2.of(Float32(-5.0), Float32(0.5))
+    val right = Vector2.of(Float32(5.0), Float32(0.5))
+    println("Collision.circle_line: {Collision.circle_line(origin, Float32(1.0), left, right)} {Collision.circle_line(far, Float32(1.0), left, origin)}")
+    val (hit, point) = Collision.lines(Vector2.of(Float32(-1.0), Float32(2.0)), Vector2.of(Float32(3.0), Float32(2.0)),
+                                       Vector2.of(Float32(1.0), Float32(0.0)), Vector2.of(Float32(1.0), Float32(4.0)))
+    println("Collision.lines: {hit} {point.x} {point.y}")
+    val (miss, _) = Collision.lines(Vector2.of(Float32(-1.0), Float32(2.0)), Vector2.of(Float32(3.0), Float32(2.0)),
+                                    Vector2.of(Float32(-1.0), Float32(3.0)), Vector2.of(Float32(3.0), Float32(3.0)))
+    println("Collision.lines parallel: {miss}")
+    println("Collision.spheres: {Collision.spheres(Vector3.zero(), Float32(1.0), Vector3.of(Float32(1.5), Float32(0.0), Float32(0.0)), Float32(1.0))} {Collision.spheres(Vector3.zero(), Float32(1.0), Vector3.of(Float32(9.0), Float32(0.0), Float32(0.0)), Float32(1.0))}")
+
+    println("format_i: [{Text.format_i("%04d", Int32(42))}] [{Text.format_i("%x", Int32(255))}] [{Text.format_i("%d%%", Int32(50))}] [{Text.format_i("plain", Int32(1))}]")
+    println("format_f: [{Text.format_f("%.2f", Float32(2.5))}] [{Text.format_f("%8.3f", Float32(3.14159))}]")
+    println("format_s: [{Text.format_s("<%s>", "ok")}] [{Text.format_s("%-4s|", "ab")}]")
+    println("format_i, not an integer format: [{Text.format_i("%s", Int32(42))}] [{Text.format_i("%f", Int32(42))}] [{Text.format_i("%ld", Int32(42))}]")
+    println("format_f, not a float format: [{Text.format_f("%d", Float32(1.0))}] [{Text.format_f("%s", Float32(1.0))}]")
+    println("format_s, not a string format: [{Text.format_s("%d", "x")}] [{Text.format_s("%c", "x")}]")
+    println("two conversions: [{Text.format_i("%d %d", Int32(1))}] [{Text.format_s("%s%s%s%s", "x")}]")
+    println("width from an argument: [{Text.format_i("%*d", Int32(1))}] [{Text.format_f("%.*f", Float32(1.0))}]")
+    println("write through an argument: [{Text.format_i("%n", Int32(1))}] [{Text.format_s("%s%n", "x")}]")
+    println("unfinished: [{Text.format_i("%", Int32(1))}] [{Text.format_i("50%", Int32(1))}] [{Text.format_i("%5.", Int32(1))}]")
+    println("too wide: [{Text.format_i("%1024d", Int32(1))}] [{Text.format_s("%99999999999s", "x")}]")
+
+    val width = Int32(4)
+    val list = Files.list(".")
+    val count = list.count()
+    println("FilePathList.get: {count > Int32(0)} {list.get(Int32(0)).len() > 0} [{list.get(count)}] [{list.get(Int32(-1))}] [{list.get(Int32(2147483647))}]")
+    Files.unload_list(list)
+
+    println("Gamepad.get_name: [{Gamepad.get_name(Int32(-1))}] [{Gamepad.get_name(width)}] [{Gamepad.get_name(Int32(100000000))}]")
+    return Int32(0)
+}
