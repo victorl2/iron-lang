@@ -5023,6 +5023,10 @@ static Iron_Type *check_parameter_value(TypeCtx *ctx, Iron_Node **slot, Iron_Typ
 
 static void check_var_param_arg(TypeCtx *ctx, Iron_Param *pp, Iron_Node *arg) {
     if (!pp || pp->kind != IRON_NODE_PARAM || !pp->is_var || !arg) return;
+    /* For the passes that count this as a write of the place (E0208). */
+    if (arg->kind == IRON_NODE_IDENT) ((Iron_Ident *)arg)->is_var_arg = true;
+    else if (arg->kind == IRON_NODE_FIELD_ACCESS) ((Iron_FieldAccess *)arg)->is_var_arg = true;
+    else if (arg->kind == IRON_NODE_INDEX) ((Iron_IndexExpr *)arg)->is_var_arg = true;
     if (arg->kind == IRON_NODE_INDEX) {
         Iron_Type *indexed = check_expr(ctx, ((Iron_IndexExpr *)arg)->object);
         if (indexed && indexed->kind == IRON_TYPE_SIMD) {

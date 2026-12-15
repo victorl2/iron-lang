@@ -81,4 +81,16 @@ if(NOT WIN32)
     )
     set_tests_properties(test_pure_write_positions PROPERTIES
         LABELS "integration;compile-fail")
+    # E0208: an outer binding given to a `var` parameter in a parallel
+    # `for`, and a mutating call on one in any expression position, in
+    # every mode; the same on a local and on the iteration's own element
+    # stays accepted, and so does the loop without `parallel` (#2016).
+    add_test(
+        NAME test_parallel_write_positions
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/compile_fail/parallel_write_positions.sh
+                ${CMAKE_BINARY_DIR}/ironc
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+    )
+    set_tests_properties(test_parallel_write_positions PROPERTIES
+        LABELS "integration;compile-fail")
 endif()

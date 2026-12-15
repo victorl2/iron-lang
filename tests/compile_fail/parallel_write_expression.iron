@@ -1,0 +1,63 @@
+// The body of a parallel `for` may not call a method that changes a
+// binding of the enclosing scope (E0208, manual 7.4), wherever the call
+// stands: in a condition, in a list or tuple literal, in an argument of a
+// constructor, in the iterable of an inner loop, in a `defer` (#2016).
+object Q {
+    var y: Int
+    init() { self.y = 0 }
+    func bump() -> Int {
+        self.y = self.y + 1
+        return 1
+    }
+    readonly func get() -> Int { return self.y }
+}
+object Pair {
+    val a: Int
+    val b: Int
+    init(a: Int, b: Int) {
+        self.a = a
+        self.b = b
+    }
+}
+func id(n: Int) -> Int { return n }
+
+func main() {
+    var q = Q()
+    var xs = [1, 2, 3]
+    var qs = [Q(), Q(), Q(), Q()]
+    for i in range(4) parallel {
+        q.bump() // E0208
+        val a = id(q.bump()) // E0208
+        val b = [q.bump(), 2] // E0208
+        val c = (q.bump(), 2) // E0208
+        val d = Pair(q.bump(), 2) // E0208
+        if q.bump() > 0 { // E0208
+            val z = 1
+        } elif xs.pop() > 0 { // E0208
+            val z = 2
+        }
+        while q.bump() > 5 { // E0208
+            val z = 3
+        }
+        for e in [q.bump()] { // E0208
+            val z = e
+        }
+        defer q.bump() // E0208
+        defer {
+            xs.push(1) // E0208
+        }
+        val s = "{q.bump()}" // E0208
+
+        var own = Q()
+        val f = [own.bump(), qs[i].bump()]
+        if own.bump() > 0 {
+            val z = Pair(own.bump(), q.get())
+        }
+        while own.bump() > 5 {
+            val z = 4
+        }
+        defer own.bump()
+        val t = a + b.len() + d.a + f.len() + s.len() + xs.len() + q.get()
+    }
+    println("{q.y} {xs.len()}")
+}

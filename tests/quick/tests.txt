@@ -168,6 +168,7 @@ test_diagnostics
 test_enum_eq_positions
 test_interface_name_positions
 test_match_arm_positions
+test_parallel_write_positions
 test_pure_write_positions
 test_v4_acceptance_fail
 test_void_positions

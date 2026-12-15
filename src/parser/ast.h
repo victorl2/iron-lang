@@ -977,6 +977,9 @@ typedef struct {
     /* The type checker resolved this use to an integer parameter. */
     bool                integer_value_arg;
     bool                integer_writeback_arg;
+    /* Set by the type checker on a place given to a `var` parameter (an
+     * identifier, a field access or an index): the call may write it. */
+    bool                is_var_arg;
     /* Cloned from the body of a reflection loop (expand.c): the span is the
      * reflected field's, which may be in another file than the code. What
      * is visible is decided by the file of the enclosing function (#1539). */
@@ -1131,6 +1134,7 @@ typedef struct {
     const char        *target_text; /* constant platform name when reading Target.arch or Target.os */
     int                simd_query; /* Positive = target query, negative = CPU feature bit. */
     bool               is_enum_candidate;
+    bool               is_var_arg; /* given to a `var` parameter (see Iron_Ident) */
 } Iron_FieldAccess;
 
 typedef struct {
@@ -1145,6 +1149,7 @@ typedef struct {
      * single-index form. */
     Iron_Node        **type_args;
     int                type_arg_count;
+    bool               is_var_arg; /* given to a `var` parameter (see Iron_Ident) */
 } Iron_IndexExpr;
 
 typedef struct {
