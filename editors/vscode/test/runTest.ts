@@ -122,30 +122,7 @@ async function main(): Promise<void> {
   }
 }
 
-// TEMPORARY (#1975): after the normal run, test the candidate package of this
-// platform as VS Code installs it, with the CLI of the real v8.0.0-alpha
-// release first on PATH. The real dev release is not followed here: its
-// packages still carry the old publisher (#2004).
-async function candidate(): Promise<void> {
-  const file = path.resolve(__dirname, '..', '..', 'test', 'candidate', `iron-lsp-${process.platform}-${process.arch}-8.0.0.vsix`);
-  if (process.env.IRON_VSCODE_VSIX || !fs.existsSync(file)) return;
-  const host = (process.platform === 'darwin' ? 'macos' : 'linux') + '-' + (process.arch === 'x64' ? 'x86_64' : 'arm64');
-  const prefix = fs.mkdtempSync(path.join(os.tmpdir(), 'iron-release-'));
-  const base = 'https://github.com/victorl2/iron-lang/releases/download/v8.0.0-alpha/';
-  const sh = (command: string) => { const r = spawnSync('bash', ['-c', command], { stdio: 'inherit', cwd: prefix }); if (r.status !== 0) throw new Error(command); };
-  sh(`curl -fsSL --retry 3 -O ${base}iron-8.0.0-alpha-${host}.tar.gz -O ${base}iron-rt-8.0.0-alpha-${host}.tar.gz`);
-  sh(`tar -xzf iron-8.0.0-alpha-${host}.tar.gz && mkdir -p lib/iron/rt/${host} && tar -xzf iron-rt-8.0.0-alpha-${host}.tar.gz --strip-components=1 -C lib/iron/rt/${host} && bin/iron --version`);
-  sh(`(sha256sum ${file} || shasum -a 256 ${file})`);
-  process.env.PATH = path.join(prefix, 'bin') + path.delimiter + process.env.PATH;
-  delete process.env.IRON_PATH;
-  process.env.IRON_VSCODE_VSIX = file;
-  process.env.IRON_E2E_EXPECT_IRON = '8.0.0-alpha';
-  console.log('CANDIDATE PACKAGE RUN: ' + file);
-  await main();
-  console.log('CANDIDATE PACKAGE RUN PASSED: ' + file);
-}
-
-main().then(candidate).catch((err) => {
+main().catch((err) => {
   // eslint-disable-next-line no-console
   console.error('vscode-e2e runTest failed:', err);
   process.exit(1);
