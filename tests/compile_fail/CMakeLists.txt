@@ -70,4 +70,15 @@ if(NOT WIN32)
     )
     set_tests_properties(test_var_param_value_positions PROPERTIES
         LABELS "integration;compile-fail")
+    # E0243 and E0242: what a pure method may not write, its `var`
+    # parameters and, through the functions it calls, globals; in every
+    # mode, with the reads next to each write accepted (#1987).
+    add_test(
+        NAME test_pure_write_positions
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/compile_fail/pure_write_positions.sh
+                ${CMAKE_BINARY_DIR}/ironc
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+    )
+    set_tests_properties(test_pure_write_positions PROPERTIES
+        LABELS "integration;compile-fail")
 endif()

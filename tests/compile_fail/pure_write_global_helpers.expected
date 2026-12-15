@@ -1,0 +1,1 @@
+error[E0242]: cannot call 'var_arg' from a pure method: it writes global state

@@ -72,7 +72,7 @@ the invalid internal state being reported.
 | E0240 | `IRON_ERR_PURE_IO` | Pure method performs I/O. | Call `println` in a `pure func`. | emitted |
 | E0241 | `IRON_ERR_PURE_MUTABLE_GLOBAL` | Pure method reads mutable global state. | Read a top-level `var` in a pure method. | emitted |
 | E0242 | `IRON_ERR_PURE_NON_PURE_CALL` | Pure method calls a non-pure function. | Call an ordinary method from a pure method. | emitted |
-| E0243 | `IRON_ERR_PURE_PARAM_WRITE` | Pure method writes a parameter. | Assign a `var` parameter in a pure method. | emitted |
+| E0243 | `IRON_ERR_PURE_PARAM_WRITE` | Pure method writes a parameter. | Assign a `var` parameter in a pure method, or a field or an element of it; change it with a method; give it to another `var` parameter. | emitted |
 | E0244 | `IRON_ERR_PURE_WRITE_SELF` | Pure method writes `self`. | Assign `self.x` in a pure method. | emitted |
 | E0245 | `IRON_ERR_TIER_MODIFIER_PLACEMENT` | `static`, `readonly` or `pure` is misplaced or combined illegally. | Write `readonly func` at top level. | emitted |
 | E0246 | `IRON_ERR_INIT_READ_BEFORE_ASSIGN` | `init` reads a field before assigning it. | Read `self.x` before its initialization. | emitted |
