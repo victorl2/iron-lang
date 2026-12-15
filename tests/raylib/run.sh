@@ -11,7 +11,9 @@
 #                           window, input, drawing, text, textures, shaders,
 #                           timing, resource lifetimes.
 #   run.sh IRONC examples   every example listed in tests/raylib/examples.txt,
-#                           run for one frame under the same display; its
+#                           run for one frame under the same display (or
+#                           for the frames a line gives, with the input it
+#                           gives); its
 #                           screenshot is compared with the stored
 #                           docs/site/public/raylib/examples/screenshots/
 #                           <name>.png, the picture the guide shows.
@@ -174,16 +176,30 @@ EOF
     PASS=$((PASS + 1))
 }
 
-run_example() {  # run_example NAME
-    local name="$1" src="${ROOT}/examples/$1/$1.iron"
+run_example() {  # run_example EXAMPLE [PICTURE FRAMES ACTION...]
+    local example="$1" src="${ROOT}/examples/$1/$1.iron"
+    local name="${2:-$1}" frames="${3:-1}"
+    local inject=""
+    if [ "$#" -gt 3 ]; then shift 3; inject="$*"; fi
     local stored="${SHOTS}/${name}.png" shot="${WORK}/${name}.png"
-    if ! build "${src}" "${name}"; then FAIL=$((FAIL + 1)); return; fi
-    local status=0
-    (cd "${ROOT}" && IRON_RAYLIB_SCREENSHOT="${shot}" timeout "${TIMEOUT_S}" \
-        xvfb-run -a -s "${SCREEN}" "${WORK}/${name}/${name}" >"${WORK}/${name}/stdout" 2>"${WORK}/${name}/stderr") || status=$?
+    if [ ! -x "${WORK}/${example}/${example}" ]; then
+        if ! build "${src}" "${example}"; then FAIL=$((FAIL + 1)); return; fi
+    fi
+    local status=0 runner="${WORK}/${example}/${example}"
+    if [ -n "${inject}" ]; then
+        cat > "${WORK}/${example}/with_input.sh" <<EOF
+#!/bin/sh
+"${WORK}/xinject" ${inject} &
+exec "\$@"
+EOF
+        chmod +x "${WORK}/${example}/with_input.sh"
+        runner="${WORK}/${example}/with_input.sh ${WORK}/${example}/${example}"
+    fi
+    (cd "${ROOT}" && IRON_RAYLIB_EXIT_AFTER_FRAMES="${frames}" IRON_RAYLIB_SCREENSHOT="${shot}" timeout "${TIMEOUT_S}" \
+        xvfb-run -a -s "${SCREEN}" ${runner} >"${WORK}/${example}/stdout" 2>"${WORK}/${example}/stderr") || status=$?
     if [ "${status}" != "0" ] || [ ! -s "${shot}" ]; then
         echo "FAIL ${name}: exit status ${status}, screenshot $([ -s "${shot}" ] && echo written || echo missing)"
-        tail -15 "${WORK}/${name}/stdout" "${WORK}/${name}/stderr" | sed 's/^/    /'
+        tail -15 "${WORK}/${example}/stdout" "${WORK}/${example}/stderr" | sed 's/^/    /'
         FAIL=$((FAIL + 1)); return
     fi
     if [ "${UPDATE_SCREENSHOTS:-0}" = "1" ]; then cp "${shot}" "${stored}"; fi
@@ -202,6 +218,13 @@ run_example() {  # run_example NAME
     PASS=$((PASS + 1))
 }
 
+build_xinject() {
+    if ! ${CC:-cc} -O1 -o "${WORK}/xinject" "${HERE}/xinject.c" -lX11 >"${WORK}/xinject.log" 2>&1; then
+        echo "FAIL xinject: does not build"; sed 's/^/    /' "${WORK}/xinject.log" | head -20
+        FAIL=$((FAIL + 1))
+    fi
+}
+
 case "${MODE}" in
     nowindow)
         for src in "${HERE}"/nowindow/*.iron; do
@@ -209,23 +232,22 @@ case "${MODE}" in
         done ;;
     window)
         need_display
-        if ! ${CC:-cc} -O1 -o "${WORK}/xinject" "${HERE}/xinject.c" -lX11 >"${WORK}/xinject.log" 2>&1; then
-            echo "FAIL xinject: does not build"; sed 's/^/    /' "${WORK}/xinject.log" | head -20
-            FAIL=$((FAIL + 1))
-        fi
+        build_xinject
         for src in "${HERE}"/window/*.iron; do
             case "$(basename "${src}")" in *"${FILTER}"*) run_program window "${src}";; esac
         done ;;
     examples)
         need_display
-        while read -r name; do
+        build_xinject
+        while read -r name rest; do
             case "${name}" in ''|'#'*) continue;; esac
-            case "${name}" in *"${FILTER}"*) run_example "${name}";; esac
+            # shellcheck disable=SC2086
+            case "${name} ${rest}" in *"${FILTER}"*) run_example "${name}" ${rest};; esac
         done < "${HERE}/examples.txt"
         # An example that imports raylib and is not listed is not covered.
         for src in "${ROOT}"/examples/*/*.iron; do
             name="$(basename "${src}" .iron)"
-            if grep -q '^import raylib' "${src}" && ! grep -q -x "${name}" "${HERE}/examples.txt"; then
+            if grep -q '^import raylib' "${src}" && ! grep -q -E "^${name}( |\$)" "${HERE}/examples.txt"; then
                 echo "FAIL ${name}: imports raylib and is not listed in tests/raylib/examples.txt"
                 FAIL=$((FAIL + 1))
             fi

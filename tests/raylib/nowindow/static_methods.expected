@@ -35,5 +35,8 @@ Camera3D.update_pro: true
 cam.update_pro: true
 Camera3D.world_to_screen_ex: true
 Camera3D.screen_to_world_ray_ex: from true towards -z true
+Camera.world_to_screen: true
+Camera.screen_to_world: true
+Camera.matrix: true
 Gamepad.get_name: ''
 Gamepad.set_mappings: 0

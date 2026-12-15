@@ -1,0 +1,391 @@
+-- examples/trading_ui/trading_ui.iron
+-- The kind of screen a trading tool needs, drawn with raylib from Iron:
+--
+--   - a watchlist: a table of rows that change every tick, coloured by
+--     direction, filtered by a text field and selected with the mouse;
+--   - a chart of the selected instrument over 50,000 points, as a line or
+--     as candles, zoomed with the wheel or the buttons and panned by
+--     dragging;
+--   - buttons, a text field with a caret, and a status line with the frame
+--     time.
+--
+-- Everything shown is made up: prices are a seeded random walk, generated
+-- here. Nothing is read from a market, a broker or a file.
+--
+-- Build and run from the repository root:
+--   iron build examples/trading_ui/trading_ui.iron && ./trading_ui
+--
+-- Keys: type to filter the watchlist once the field is clicked, Backspace
+-- deletes, Escape quits. Wheel over the chart zooms, dragging pans.
+--
+-- Prices are Int counted in hundredths, so every sum is exact. The state
+-- advances by ticks (one every third frame), never by the clock: the same
+-- frame number always shows the same picture.
+--
+-- TRADING_UI_STATS=SECONDS prints, every SECONDS seconds, the frames
+-- drawn, the mean and the largest frame time of the interval, the time
+-- spent in this program's own update and draw calls, and the resident
+-- memory (Linux; 0 elsewhere).
+
+import raylib
+import io
+import os
+
+val SCREEN_W = 1280
+val SCREEN_H = 720
+val POINTS = 50000
+val SYMBOLS = 24
+val ROW_H = 24
+val TABLE_X = 12
+val TABLE_Y = 92
+val TABLE_W = 388
+val CHART_X = 416
+val CHART_Y = 92
+val CHART_W = 852
+val CHART_H = 560
+
+-- A small linear congruential generator: the data are the same on every
+-- machine and in every run.
+func next_random(seed: Int) -> Int {
+    return (seed * 1103515245 + 12345) % 2147483648
+}
+
+-- Hundredths as text with two decimals: 1234567 is "12345.67".
+func money(hundredths: Int) -> String {
+    var v = hundredths
+    var sign = ""
+    if v < 0 {
+        sign = "-"
+        v = 0 - v
+    }
+    val cents = v % 100
+    if cents < 10 {
+        return "{sign}{v / 100}.0{cents}"
+    }
+    return "{sign}{v / 100}.{cents}"
+}
+
+func i32(v: Int) -> Int32 {
+    return Int32(v)
+}
+
+func f32(v: Int) -> Float32 {
+    return Float32(Float(v))
+}
+
+func inside(px: Int, py: Int, x: Int, y: Int, w: Int, h: Int) -> Bool {
+    return px >= x and px < x + w and py >= y and py < y + h
+}
+
+-- A button: drawn, and true on the frame it is clicked.
+func button(label: String, x: Int, y: Int, w: Int, active: Bool, mx: Int, my: Int, clicked: Bool) -> Bool {
+    val hover = inside(mx, my, x, y, w, 28)
+    var fill = Color.rgb(UInt8(44), UInt8(50), UInt8(62))
+    if active {
+        fill = Color.rgb(UInt8(40), UInt8(96), UInt8(160))
+    } elif hover {
+        fill = Color.rgb(UInt8(62), UInt8(70), UInt8(86))
+    }
+    Draw.rectangle(i32(x), i32(y), i32(w), Int32(28), fill)
+    Draw.rectangle_lines(i32(x), i32(y), i32(w), Int32(28), Color.rgb(UInt8(90), UInt8(98), UInt8(116)))
+    val tw = Int(Text.measure(label, Int32(16)))
+    Draw.text(label, i32(x + (w - tw) / 2), i32(y + 6), Int32(16), RAYWHITE)
+    return hover and clicked
+}
+
+-- Resident memory in kB (Linux), 0 where /proc is not there.
+func resident_kb() -> Int {
+    val text = IO.read_file("/proc/self/statm").value_or("")
+    val fields = text.split(" ")
+    if fields.len() < 2 { return 0 }
+    return fields[1].to_int_or(0) * 4
+}
+
+func main() -> Int32 {
+    Window.init(Int32(SCREEN_W), Int32(SCREEN_H), "Trading UI: Iron + raylib")
+    Window.set_target_fps(Int32(60))
+
+    val bg = Color.rgb(UInt8(18), UInt8(20), UInt8(26))
+    val panel = Color.rgb(UInt8(26), UInt8(29), UInt8(37))
+    val grid = Color.rgb(UInt8(46), UInt8(51), UInt8(63))
+    val dim = Color.rgb(UInt8(140), UInt8(148), UInt8(164))
+    val up = Color.rgb(UInt8(38), UInt8(166), UInt8(120))
+    val down = Color.rgb(UInt8(226), UInt8(74), UInt8(86))
+    val accent = Color.rgb(UInt8(80), UInt8(160), UInt8(240))
+
+    -- The watchlist: symbol, last price, the day's opening price, volume.
+    var symbols: [String] = []
+    var last: [Int] = []
+    var opened: [Int] = []
+    var volume: [Int] = []
+    val letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    var seed = 20261214
+    for i in range(SYMBOLS) {
+        seed = next_random(seed)
+        val a = seed % 26
+        seed = next_random(seed)
+        val b = seed % 26
+        seed = next_random(seed)
+        val c = seed % 26
+        symbols.push("{letters.substring(a, a + 1)}{letters.substring(b, b + 1)}{letters.substring(c, c + 1)}{i % 10}")
+        seed = next_random(seed)
+        val price = 2000 + seed % 48000
+        last.push(price)
+        opened.push(price)
+        seed = next_random(seed)
+        volume.push(1000 + seed % 900000)
+    }
+
+    -- The chart's series: POINTS prices in a ring, so that appending the
+    -- newest point drops the oldest and memory does not grow.
+    var series: [Int] = []
+    var price = 250000
+    for i in range(POINTS) {
+        seed = next_random(seed)
+        price = price + seed % 201 - 100
+        if price < 1000 { price = 1000 }
+        series.push(price)
+    }
+    var head = 0            -- index of the oldest point
+
+    var selected = 0
+    var candles = false
+    var visible = 2000      -- points on screen
+    var offset = 0          -- points between the right edge and the newest
+    var paused = false
+    var filter = ""
+    var editing = false
+    var frame = 0
+    var drag_x = -1
+
+    val stats_every = OS.env_or("TRADING_UI_STATS", "0").to_int_or(0)
+    var stats_start = Window.get_time()
+    var stats_frames = 0
+    var stats_sum = 0.0
+    var stats_max = 0.0
+    var stats_work = 0.0
+
+    while not Window.should_close() {
+        val work_start = Window.get_time()
+        frame = frame + 1
+        val mx = Int(Mouse.get_x())
+        val my = Int(Mouse.get_y())
+        val clicked = Mouse.is_button_pressed(MouseButton.LEFT)
+
+        -- ── Update: one tick every third frame ───────────────────────
+        if not paused and frame % 3 == 0 {
+            for i in range(SYMBOLS) {
+                seed = next_random(seed)
+                val step = seed % 41 - 20
+                var p = last[i] + step
+                if p < 100 { p = 100 }
+                last[i] = p
+                seed = next_random(seed)
+                volume[i] = volume[i] + seed % 500
+            }
+            seed = next_random(seed)
+            price = price + seed % 201 - 100
+            if price < 1000 { price = 1000 }
+            series[head] = price
+            head = (head + 1) % POINTS
+        }
+
+        -- ── Input: the text field ────────────────────────────────────
+        if clicked {
+            editing = inside(mx, my, TABLE_X, 52, TABLE_W, 28)
+        }
+        if editing {
+            var ch = Keyboard.get_char_pressed()
+            while ch > Int32(0) {
+                if filter.len() < 12 {
+                    filter = filter + Text.to_upper(Text.codepoint_to_utf8(ch))
+                }
+                ch = Keyboard.get_char_pressed()
+            }
+            if (Keyboard.is_pressed(KeyboardKey.BACKSPACE) or Keyboard.is_pressed_repeat(KeyboardKey.BACKSPACE)) and filter.len() > 0 {
+                filter = filter.substring(0, filter.len() - 1)
+            }
+        }
+
+        -- ── Input: the chart ─────────────────────────────────────────
+        val over_chart = inside(mx, my, CHART_X, CHART_Y, CHART_W, CHART_H)
+        val wheel = Mouse.get_wheel_move()
+        if over_chart and wheel > Float32(0.0) { visible = visible * 4 / 5 }
+        if over_chart and wheel < Float32(0.0) { visible = visible * 5 / 4 }
+        if over_chart and clicked { drag_x = mx }
+        if not Mouse.is_button_down(MouseButton.LEFT) { drag_x = -1 }
+        if drag_x >= 0 and mx != drag_x {
+            offset = offset + (mx - drag_x) * visible / CHART_W
+            drag_x = mx
+        }
+
+        Draw.begin()
+        Draw.clear(bg)
+
+        -- ── Buttons ──────────────────────────────────────────────────
+        Draw.text("TRADING UI", Int32(12), Int32(14), Int32(24), RAYWHITE)
+        Draw.text("synthetic data", Int32(170), Int32(22), Int32(14), dim)
+        if button("Line", CHART_X, 12, 80, not candles, mx, my, clicked) { candles = false }
+        if button("Candles", CHART_X + 88, 12, 96, candles, mx, my, clicked) { candles = true }
+        if button("Zoom +", CHART_X + 200, 12, 84, false, mx, my, clicked) { visible = visible / 2 }
+        if button("Zoom -", CHART_X + 292, 12, 84, false, mx, my, clicked) { visible = visible * 2 }
+        if button("Latest", CHART_X + 384, 12, 84, offset == 0, mx, my, clicked) { offset = 0 }
+        if button("Pause", CHART_X + 476, 12, 84, paused, mx, my, clicked) { paused = not paused }
+        if visible < 50 { visible = 50 }
+        if visible > POINTS { visible = POINTS }
+        if offset < 0 { offset = 0 }
+        if offset > POINTS - visible { offset = POINTS - visible }
+
+        -- ── Text field ───────────────────────────────────────────────
+        Draw.rectangle(i32(TABLE_X), Int32(52), i32(TABLE_W), Int32(28), panel)
+        var border = grid
+        if editing { border = accent }
+        Draw.rectangle_lines(i32(TABLE_X), Int32(52), i32(TABLE_W), Int32(28), border)
+        if filter.len() == 0 and not editing {
+            Draw.text("filter symbols", i32(TABLE_X + 8), Int32(58), Int32(16), dim)
+        } else {
+            Draw.text(filter, i32(TABLE_X + 8), Int32(58), Int32(16), RAYWHITE)
+            if editing and (frame / 30) % 2 == 0 {
+                val caret = TABLE_X + 10 + Int(Text.measure(filter, Int32(16)))
+                Draw.rectangle(i32(caret), Int32(57), Int32(2), Int32(18), accent)
+            }
+        }
+
+        -- ── Watchlist ────────────────────────────────────────────────
+        Draw.rectangle(i32(TABLE_X), i32(TABLE_Y), i32(TABLE_W), i32(CHART_H), panel)
+        Draw.text("SYMBOL", i32(TABLE_X + 8), i32(TABLE_Y + 6), Int32(14), dim)
+        Draw.text("LAST", i32(TABLE_X + 122), i32(TABLE_Y + 6), Int32(14), dim)
+        Draw.text("CHG %", i32(TABLE_X + 212), i32(TABLE_Y + 6), Int32(14), dim)
+        Draw.text("VOLUME", i32(TABLE_X + 296), i32(TABLE_Y + 6), Int32(14), dim)
+        var shown = 0
+        for i in range(SYMBOLS) {
+            if filter.len() > 0 and not symbols[i].contains(filter) { continue }
+            val y = TABLE_Y + 28 + shown * ROW_H
+            shown = shown + 1
+            if y + ROW_H > TABLE_Y + CHART_H { continue }
+            if clicked and inside(mx, my, TABLE_X, y, TABLE_W, ROW_H) { selected = i }
+            if i == selected {
+                Draw.rectangle(i32(TABLE_X), i32(y), i32(TABLE_W), i32(ROW_H), Color.rgb(UInt8(40), UInt8(52), UInt8(74)))
+            } elif inside(mx, my, TABLE_X, y, TABLE_W, ROW_H) {
+                Draw.rectangle(i32(TABLE_X), i32(y), i32(TABLE_W), i32(ROW_H), Color.rgb(UInt8(34), UInt8(38), UInt8(48)))
+            }
+            val change = (last[i] - opened[i]) * 10000 / opened[i]
+            var tone = up
+            if change < 0 { tone = down }
+            Draw.text(symbols[i], i32(TABLE_X + 8), i32(y + 4), Int32(16), RAYWHITE)
+            Draw.text(money(last[i]), i32(TABLE_X + 122), i32(y + 4), Int32(16), tone)
+            Draw.text(money(change), i32(TABLE_X + 212), i32(y + 4), Int32(16), tone)
+            Draw.text("{volume[i]}", i32(TABLE_X + 296), i32(y + 4), Int32(16), dim)
+        }
+
+        -- ── Chart ────────────────────────────────────────────────────
+        Draw.rectangle(i32(CHART_X), i32(CHART_Y), i32(CHART_W), i32(CHART_H), panel)
+        -- The window of the series on screen: [first, first + visible).
+        val first = POINTS - visible - offset
+        var lo = 2000000000
+        var hi = 0
+        for k in range(visible) {
+            val v = series[(head + first + k) % POINTS]
+            if v < lo { lo = v }
+            if v > hi { hi = v }
+        }
+        if hi == lo { hi = lo + 1 }
+        val span = hi - lo
+        val plot_h = CHART_H - 24
+        for g in range(5) {
+            val gy = CHART_Y + 12 + g * plot_h / 4
+            Draw.line(i32(CHART_X), i32(gy), i32(CHART_X + CHART_W), i32(gy), grid)
+            Draw.text(money(hi - g * span / 4), i32(CHART_X + 6), i32(gy - 14), Int32(12), dim)
+        }
+        if candles {
+            -- One candle per 8 pixels: open, high, low and close of the
+            -- points that fall in it.
+            val count = CHART_W / 8
+            for c in range(count) {
+                val from = c * visible / count
+                var to = (c + 1) * visible / count
+                if to <= from { to = from + 1 }
+                val o = series[(head + first + from) % POINTS]
+                val cl = series[(head + first + to - 1) % POINTS]
+                var ch_hi = o
+                var ch_lo = o
+                for k in range(to - from) {
+                    val v = series[(head + first + from + k) % POINTS]
+                    if v > ch_hi { ch_hi = v }
+                    if v < ch_lo { ch_lo = v }
+                }
+                val x = CHART_X + c * 8
+                val y_hi = CHART_Y + 12 + (hi - ch_hi) * plot_h / span
+                val y_lo = CHART_Y + 12 + (hi - ch_lo) * plot_h / span
+                val y_o = CHART_Y + 12 + (hi - o) * plot_h / span
+                val y_c = CHART_Y + 12 + (hi - cl) * plot_h / span
+                var tone = up
+                var top = y_c
+                var body = y_o - y_c
+                if cl < o {
+                    tone = down
+                    top = y_o
+                    body = y_c - y_o
+                }
+                if body < 1 { body = 1 }
+                Draw.line(i32(x + 3), i32(y_hi), i32(x + 3), i32(y_lo), tone)
+                Draw.rectangle(i32(x + 1), i32(top), Int32(5), i32(body), tone)
+            }
+        } else {
+            -- One vertical span per pixel column, from the lowest to the
+            -- highest point that falls in it: every point is on screen
+            -- however many there are per pixel.
+            var prev_y = -1
+            for px in range(CHART_W) {
+                val from = px * visible / CHART_W
+                var to = (px + 1) * visible / CHART_W
+                if to <= from { to = from + 1 }
+                var c_hi = 0
+                var c_lo = 2000000000
+                for k in range(to - from) {
+                    val v = series[(head + first + from + k) % POINTS]
+                    if v > c_hi { c_hi = v }
+                    if v < c_lo { c_lo = v }
+                }
+                var y0 = CHART_Y + 12 + (hi - c_hi) * plot_h / span
+                var y1 = CHART_Y + 12 + (hi - c_lo) * plot_h / span
+                -- Join with the previous column so the line has no gaps.
+                if prev_y >= 0 and prev_y < y0 { y0 = prev_y }
+                if prev_y >= 0 and prev_y > y1 { y1 = prev_y }
+                Draw.line(i32(CHART_X + px), i32(y0), i32(CHART_X + px), i32(y1 + 1), accent)
+                prev_y = CHART_Y + 12 + (hi - series[(head + first + to - 1) % POINTS]) * plot_h / span
+            }
+        }
+        val title = "{symbols[selected]}  {visible} of {POINTS} points"
+        Draw.text(title, i32(CHART_X + CHART_W - 12 - Int(Text.measure(title, Int32(16)))), i32(CHART_Y + CHART_H + 8), Int32(16), RAYWHITE)
+
+        -- ── Status line ──────────────────────────────────────────────
+        val frame_ms = Int(Window.get_frame_time() * Float32(100000.0))
+        Draw.text("frame {money(frame_ms)} ms   {Window.get_fps()} fps   tick {frame / 3}", Int32(12), i32(SCREEN_H - 28), Int32(16), dim)
+        val work = Window.get_time() - work_start
+        Draw.end()
+
+        if stats_every > 0 {
+            val ft = Float(Window.get_frame_time())
+            stats_frames = stats_frames + 1
+            stats_sum = stats_sum + ft
+            stats_work = stats_work + work
+            if ft > stats_max { stats_max = ft }
+            val now = Window.get_time()
+            if now - stats_start >= Float(stats_every) {
+                val mean_us = Int(stats_sum / Float(stats_frames) * 1000000.0)
+                val max_us = Int(stats_max * 1000000.0)
+                val work_us = Int(stats_work / Float(stats_frames) * 1000000.0)
+                println("stats t={Int(now)}s frames={stats_frames} mean_frame_us={mean_us} max_frame_us={max_us} mean_work_us={work_us} resident_kb={resident_kb()}")
+                stats_start = now
+                stats_frames = 0
+                stats_sum = 0.0
+                stats_max = 0.0
+                stats_work = 0.0
+            }
+        }
+    }
+
+    Window.close()
+    return Int32(0)
+}

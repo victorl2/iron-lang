@@ -2702,6 +2702,11 @@ add_test(NAME test_raylib_stub_prototypes
             $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
 set_tests_properties(test_raylib_stub_prototypes PROPERTIES
     PASS_REGULAR_EXPRESSION "raylib_stub_prototypes OK" LABELS "integration;raylib" TIMEOUT 300)
+# docs/dev/raylib-coverage.md lists what of raylib.h is bound and what is not.
+add_test(NAME test_raylib_coverage_doc
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/raylib_coverage.py --check)
+set_tests_properties(test_raylib_coverage_doc PROPERTIES LABELS "unit;raylib" TIMEOUT 60
+    PASS_REGULAR_EXPRESSION "raylib_coverage OK")
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     # Every shim that reaches raylib's window state (OpenGL, the window
     # handle, the default font) stops the program when no window is open;

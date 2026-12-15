@@ -47,6 +47,20 @@ Draw.end_mode_2d()
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L2213) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/draw2d/draw2d_test.iron)
 
+### `Camera.world_to_screen(position: Vector2) -> Vector2 / screen_to_world(position) / matrix() -> Matrix` {#camera-2d-space}
+
+Category: [Modes](#modes) · raylib: `GetWorldToScreen2D / GetScreenToWorld2D / GetCameraMatrix2D`
+
+Where a world position lands on the screen under a 2D camera, and back: which point of a chart or a map that pans and zooms is under the pointer. Arithmetic on the camera only; no window is needed.
+
+```iron
+val cam2 = Camera(Vector2.of(Float32(400.0), Float32(300.0)), Vector2.zero(), Float32(0.0), Float32(2.0))
+val under_pointer = cam2.screen_to_world(Mouse.get_position())
+val on_screen = cam2.world_to_screen(under_pointer)
+```
+
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L3217) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/raylib/nowindow/static_methods.iron)
+
 ### `Draw.begin_texture_mode(target: RenderTexture) / end_texture_mode()` {#draw-texture-mode}
 
 Category: [Modes](#modes) · raylib: `BeginTextureMode / EndTextureMode`
