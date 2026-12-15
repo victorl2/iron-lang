@@ -1,0 +1,13 @@
+-- #1522: `xs[f(xs)]` reads the element through the list as it was read
+-- before `f` ran; the list is pinned while the index is evaluated.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func pick(var xs: [String]) -> Int {
+    xs = [name(7)]
+    return 0
+}
+func main() {
+    var xs = [name(1), name(2)]
+    println("before")
+    println(xs[pick(xs)])
+    println("not reached")
+}

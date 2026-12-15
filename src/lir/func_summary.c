@@ -234,7 +234,9 @@ IronLIR_FuncSummaryEntry *iron_lir_compute_func_summaries(IronLIR_Module *module
                     const char *callee = resolve_callee_name(fn, in);
                     /* A for loop's pin on its list (#734) frees nothing. */
                     if (callee && (strcmp(callee, "$iter_pin") == 0 ||
-                                   strcmp(callee, "$iter_unpin") == 0))
+                                   strcmp(callee, "$iter_unpin") == 0 ||
+                                   strcmp(callee, "$hold_pin") == 0 ||
+                                   strcmp(callee, "$hold_unpin") == 0))
                         continue;
                     if (!callee) {
                         /* extern / indirect-unresolved → fully pessimistic. */

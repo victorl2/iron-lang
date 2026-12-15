@@ -1,0 +1,36 @@
+# Rejected fixtures of tests/compile_fail/borrow/operand_*.iron that still
+# read freed memory when built with the checker off (#1522): the keep-alive
+# of hir_to_lir.c ("Operands in use") covers an operand given by value that
+# a later operand, or a function value the callee runs, frees. One line per
+# fixture: its name and why it is not covered. borrow_operands_memcheck.sh
+# fails when a fixture listed here stops reading freed memory, so the list
+# only shrinks.
+#
+# The callee itself, by name, changes the place it was lent (no later
+# operand, no function value): the caller would have to know what the
+# callee changes.
+operand_callee_assigns_global callee
+operand_callee_call_result_receiver callee
+operand_callee_callback_field callee
+operand_callee_holds_element callee
+operand_drop_in_callee callee
+operand_receiver_behind_handle callee
+# The operand is given by address (a `var` argument, the receiver of a
+# method that changes it): there is no value to keep, the place is gone.
+operand_deep_receiver address
+operand_deep_var_argument address
+operand_deep_var_argument_alias address
+operand_receiver_element address
+operand_receiver_through_call_result address
+operand_var_element address
+# A built-in operation runs a `drop` or `copy` block that changes the
+# collection it is working on.
+operand_clear_runs_drop block
+operand_copy_block_of_stored_name block
+operand_map_remove_runs_drop block
+operand_shared_map_remove_runs_drop block
+operand_shared_set_remove_runs_drop block
+operand_slice_runs_copy block
+# `forEach` lends each element to the function, which replaces it (the
+# loop of #1538 inside the runtime).
+operand_for_each_element element

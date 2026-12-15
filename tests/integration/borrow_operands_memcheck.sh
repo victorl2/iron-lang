@@ -1,17 +1,32 @@
 #!/usr/bin/env bash
-# An operand read in place and changed by a later operand (#1522), under
-# valgrind:
-#   compile_fail/borrow/operand_*.iron  each is rejected (E0377), and the
-#       same program built with the checker off reads freed memory, or is
-#       stopped by the run-time pin of the list it changes: the rejection
-#       stands for a real failure. If code generation comes to
-#       keep such an operand alive, this fails and the rule can be relaxed.
+# An operand read in place and changed before its operation uses it (#1522,
+# #1534, #1542), under valgrind. Two things answer it: the checker rejects
+# the program where it runs and sees the change (E0377), and the generated
+# code keeps the operand for the operation whatever the mode.
+#
+#   compile_fail/borrow/operand_*.iron  each is rejected (E0377) in the
+#       three modes. Built with the checker off, it no longer reads freed
+#       memory: the operand is kept and the program runs, or the pin of the
+#       list or map it changes stops it. The fixtures the keep-alive does
+#       not cover are listed in borrow_operands_unkept.txt with the reason,
+#       and those must still read freed memory (the list only shrinks).
 #   borrow_accept/operand_*.iron        accepted under --borrow-check=strict,
 #       prints its expected output and runs without a memory error.
-#   borrow_operand_gaps/*.iron          known gaps (BORROW-CHECK.md, "Not
-#       followed"): accepted under --borrow-check=strict and reading freed
-#       memory all the same. When one is rejected the gap is closed: move it
-#       to compile_fail/borrow and take it off the list of gaps.
+#   borrow_operand_gaps/*.iron          known gaps of the static rule
+#       (BORROW-CHECK.md, "Not followed"): accepted under
+#       --borrow-check=strict. The keep-alive is not dropped where the
+#       checker runs, so each is memory-safe built in the default mode and
+#       with --borrow-check=strict. When one is rejected the gap is closed:
+#       move it to compile_fail/borrow.
+#   operand_kept/kept_*.iron            the shapes of the issues, built in
+#       the default mode: no memory error and the expected output, which
+#       shows the value read before the later operand ran.
+#   operand_kept/stopped_*.iron         a list or a map lent by value is
+#       pinned, never copied: the change stops the program with the pin's
+#       panic after printing "before", without a memory error.
+#   operand_kept_cost.iron              where nothing can free the operand
+#       the generated C has no retain and no pin (functions quiet_*), and
+#       where something can it has one (functions kept_*).
 # Usage: borrow_operands_memcheck.sh IRONC_BIN TESTS_DIR
 set -uo pipefail
 IRONC="$1"
@@ -20,9 +35,27 @@ fail() { echo "FAIL: $*"; exit 1; }
 command -v valgrind > /dev/null 2>&1 || { echo "borrow_operands_memcheck SKIPPED (no valgrind)"; exit 0; }
 work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT
+ulimit -c 0
+PIN_MESSAGE='list changed while a pointer to one of its elements is in use'
+UNKEPT="${TESTS}/integration/borrow_operands_unkept.txt"
+
+# run NAME: valgrind on ${work}/NAME.bin; sets rc.
+run() {
+    valgrind -q --error-exitcode=77 "${work}/$1.bin" > "${work}/$1.out" 2> "${work}/$1.vg"
+    rc=$?
+}
+# Neither an invalid access nor anything else valgrind reports.
+no_memory_error() {
+    ! grep -qE '^==[0-9]+== ' "${work}/$1.vg"
+}
+stopped_by_pin() {
+    [ "${rc}" -eq 134 ] && grep -q "${PIN_MESSAGE}" "${work}/$1.vg" && no_memory_error "$1"
+}
 
 rejected=0
+kept=0
 pinned=0
+unkept=0
 for f in "${TESTS}"/compile_fail/borrow/operand_*.iron; do
     name="$(basename "${f}" .iron)"
     for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
@@ -33,20 +66,23 @@ for f in "${TESTS}"/compile_fail/borrow/operand_*.iron; do
     grep -v '^ *//iron:borrow' "${f}" > "${work}/${name}.iron"
     (cd "${work}" && "${IRONC}" build "${name}.iron" -o "${name}.bin" > "${name}.log" 2>&1) ||
         { cat "${work}/${name}.log"; fail "does not build with the checker off: ${f}"; }
-    valgrind -q --error-exitcode=77 "${work}/${name}.bin" > "${work}/${name}.out" 2> "${work}/${name}.vg"
-    rc=$?
-    if [ "${rc}" -eq 134 ] && grep -q 'list changed while a pointer to one of its elements is in use' "${work}/${name}.vg"; then
-        # The run-time pin of the list stops the program at the change
-        # (a list of interface values has one since #1562).
+    run "${name}"
+    if grep -q "^${name} " "${UNKEPT}"; then
+        { [ "${rc}" -eq 77 ] && grep -qE 'Invalid (read|write)' "${work}/${name}.vg"; } ||
+            { cat "${work}/${name}.vg"; fail "listed in borrow_operands_unkept.txt and no longer reads freed memory (exit ${rc}), take it off the list: ${f}"; }
+        unkept=$((unkept + 1))
+    elif stopped_by_pin "${name}"; then
         pinned=$((pinned + 1))
     else
-        [ "${rc}" -eq 77 ] || { cat "${work}/${name}.vg"; fail "no memory error at run time (exit ${rc}): ${f}"; }
-        grep -qE 'Invalid (read|write)' "${work}/${name}.vg" ||
-            { cat "${work}/${name}.vg"; fail "valgrind reports something other than an invalid access: ${f}"; }
+        { [ "${rc}" -eq 0 ] && no_memory_error "${name}"; } ||
+            { cat "${work}/${name}.vg"; fail "memory error or failure with the checker off (exit ${rc}): ${f}"; }
+        kept=$((kept + 1))
     fi
     rejected=$((rejected + 1))
 done
 [ "${rejected}" -ge 30 ] || fail "only ${rejected} rejected fixtures found"
+listed="$(grep -c '^operand_' "${UNKEPT}")"
+[ "${listed}" -eq "${unkept}" ] || fail "borrow_operands_unkept.txt lists ${listed} fixtures, ${unkept} of them exist"
 
 accepted=0
 for f in "${TESTS}"/integration/borrow_accept/operand_*.iron; do
@@ -54,26 +90,79 @@ for f in "${TESTS}"/integration/borrow_accept/operand_*.iron; do
     out="$("${IRONC}" check "${f}" --borrow-check=strict 2>&1)" || { echo "${out}"; fail "rejected: ${f}"; }
     (cd "${work}" && "${IRONC}" build "${f}" -o "${name}.bin" > "${name}.log" 2>&1) ||
         { cat "${work}/${name}.log"; fail "does not build: ${f}"; }
-    valgrind -q --error-exitcode=77 "${work}/${name}.bin" > "${work}/${name}.out" 2> "${work}/${name}.vg"
-    rc=$?
+    run "${name}"
     [ "${rc}" -eq 0 ] || { cat "${work}/${name}.vg"; fail "memory error or failure at run time (exit ${rc}): ${f}"; }
     cmp -s "${work}/${name}.out" "${f%.iron}.expected" ||
         { diff "${work}/${name}.out" "${f%.iron}.expected"; fail "output differs: ${f}"; }
     accepted=$((accepted + 1))
 done
 [ "${accepted}" -gt 0 ] || fail "no accepted fixtures found"
+
 gaps=0
 for f in "${TESTS}"/integration/borrow_operand_gaps/*.iron; do
     [ -e "${f}" ] || continue
-    name="gap_$(basename "${f}" .iron)"
     out="$("${IRONC}" check "${f}" --borrow-check=strict 2>&1)" ||
         { echo "${out}"; fail "a known gap is closed, move the fixture to compile_fail/borrow: ${f}"; }
-    (cd "${work}" && "${IRONC}" build "${f}" -o "${name}.bin" > "${name}.log" 2>&1) ||
-        { cat "${work}/${name}.log"; fail "does not build: ${f}"; }
-    valgrind -q --error-exitcode=77 "${work}/${name}.bin" > "${work}/${name}.out" 2> "${work}/${name}.vg"
-    rc=$?
-    { [ "${rc}" -eq 77 ] && grep -qE 'Invalid (read|write)' "${work}/${name}.vg"; } ||
-        { cat "${work}/${name}.vg"; fail "a known gap no longer reads freed memory (exit ${rc}): ${f}"; }
+    for mode in "" "--borrow-check=strict"; do
+        name="gap_$(basename "${f}" .iron)${mode:+_strict}"
+        (cd "${work}" && "${IRONC}" build "${f}" ${mode} -o "${name}.bin" > "${name}.log" 2>&1) ||
+            { cat "${work}/${name}.log"; fail "does not build (${mode:-default}): ${f}"; }
+        run "${name}"
+        stopped_by_pin "${name}" || { [ "${rc}" -eq 0 ] && no_memory_error "${name}"; } ||
+            { cat "${work}/${name}.vg"; fail "a program the rule misses is not memory-safe (${mode:-default}, exit ${rc}): ${f}"; }
+    done
     gaps=$((gaps + 1))
 done
-echo "borrow_operands_memcheck OK (${rejected} rejected read freed memory or were stopped by a list pin (${pinned}) with the checker off, ${accepted} accepted ran clean, ${gaps} known gaps accepted and reading freed memory)"
+
+shapes=0
+for f in "${TESTS}"/integration/operand_kept/kept_*.iron; do
+    name="$(basename "${f}" .iron)"
+    (cd "${work}" && "${IRONC}" build "${f}" -o "${name}.bin" > "${name}.log" 2>&1) ||
+        { cat "${work}/${name}.log"; fail "does not build: ${f}"; }
+    run "${name}"
+    { [ "${rc}" -eq 0 ] && no_memory_error "${name}"; } ||
+        { cat "${work}/${name}.vg"; fail "memory error or failure at run time (exit ${rc}): ${f}"; }
+    cmp -s "${work}/${name}.out" "${f%.iron}.expected" ||
+        { diff "${work}/${name}.out" "${f%.iron}.expected"; fail "output differs: ${f}"; }
+    shapes=$((shapes + 1))
+done
+[ "${shapes}" -ge 5 ] || fail "only ${shapes} kept fixtures found"
+stopped=0
+for f in "${TESTS}"/integration/operand_kept/stopped_*.iron; do
+    name="$(basename "${f}" .iron)"
+    (cd "${work}" && "${IRONC}" build "${f}" -o "${name}.bin" > "${name}.log" 2>&1) ||
+        { cat "${work}/${name}.log"; fail "does not build: ${f}"; }
+    run "${name}"
+    stopped_by_pin "${name}" || { cat "${work}/${name}.vg"; fail "not stopped by the pin (exit ${rc}): ${f}"; }
+    [ "$(tail -n 1 "${work}/${name}.out")" = "before" ] ||
+        { cat "${work}/${name}.out"; fail "stopped somewhere else: ${f}"; }
+    stopped=$((stopped + 1))
+done
+[ "${stopped}" -ge 4 ] || fail "only ${stopped} stopped fixtures found"
+
+# The cost: a retain or a pin only where something can free the operand.
+cost="${TESTS}/integration/operand_kept_cost.iron"
+(cd "${work}" && cp "${cost}" cost.iron && "${IRONC}" build cost.iron --emit-c > cost.log 2>&1) ||
+    { cat "${work}/cost.log"; fail "does not build: ${cost}"; }
+body() {   # the C function Iron_$1 of the program
+    awk -v f="Iron_$1" '$0 ~ ("^[A-Za-z_][A-Za-z0-9_ *]* " f "\\(.*\\) \\{$") { on = 1 } on { print } on && /^}/ { exit }' \
+        "${work}/.iron-build/cost.c"
+}
+KEEPS='iron_string_retain|iron_rc_retain|iron_closure_retain|iron_list_iter_pin|_pin\(&'
+quiet=0
+for fn in $(grep -oE '^func quiet_[a-z0-9_]+' "${cost}" | cut -d' ' -f2); do
+    b="$(body "${fn}")"
+    [ -n "${b}" ] || fail "no C function for ${fn}"
+    if grep -qE "${KEEPS}" <<< "${b}"; then echo "${b}"; fail "${fn} keeps an operand that nothing can free"; fi
+    quiet=$((quiet + 1))
+done
+costly=0
+for fn in $(grep -oE '^func kept_[a-z0-9_]+' "${cost}" | cut -d' ' -f2); do
+    b="$(body "${fn}")"
+    [ -n "${b}" ] || fail "no C function for ${fn}"
+    grep -qE "${KEEPS}" <<< "${b}" || { echo "${b}"; fail "${fn} does not keep its operand"; }
+    costly=$((costly + 1))
+done
+{ [ "${quiet}" -ge 6 ] && [ "${costly}" -ge 4 ]; } || fail "cost fixture: ${quiet} quiet and ${costly} kept functions found"
+
+echo "borrow_operands_memcheck OK (${rejected} rejected; with the checker off ${kept} run clean, ${pinned} are stopped by a pin, ${unkept} listed as not kept read freed memory; ${accepted} accepted ran clean; ${gaps} known gaps memory-safe in both modes; ${shapes} kept and ${stopped} stopped shapes; ${quiet} quiet and ${costly} kept call sites)"

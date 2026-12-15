@@ -12,6 +12,14 @@
 #   over-rejection         the program is correct: a precision gap in the checker
 #   needs-summaries        correct, and accepted once summaries cover the call
 tests/integration/debug/panic_null.iron | E0374 | raw-memory
+tests/integration/operand_kept/kept_function_values.iron | E0377 | correct-rejection
+tests/integration/operand_kept/kept_handles_and_values.iron | E0377 | correct-rejection
+tests/integration/operand_kept/kept_map_lookup.iron | E0377 | correct-rejection
+tests/integration/operand_kept/kept_operators.iron | E0377 | correct-rejection
+tests/integration/operand_kept/kept_string_argument.iron | E0377 | correct-rejection
+tests/integration/operand_kept/stopped_list_argument.iron | E0377 | correct-rejection
+tests/integration/operand_kept/stopped_list_subscript.iron | E0377 | correct-rejection
+tests/integration/operand_kept/stopped_map_argument.iron | E0377 | correct-rejection
 tests/integration/ordering/calls_order.iron | E0374 | raw-memory
 tests/integration/v3-archive/extern_basic.iron | E0374 | raw-memory
 tests/integration/v3-archive/hir_extern_call.iron | E0374 | raw-memory

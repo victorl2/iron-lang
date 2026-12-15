@@ -1,0 +1,79 @@
+-- #1522: where the keep-alive of an operand costs something and where it
+-- does not. borrow_operands_memcheck.sh reads the generated C: a function
+-- named quiet_* has no retain and no pin, a function named kept_* has one.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func width(k: String, n: Int) -> Int { return k.len() + n }
+func total(xs: [String], n: Int) -> Int { return xs.len() + n }
+func key_of(n: Int) -> Int { return n * 2 }
+func after(s: String, f: func() -> Void) -> Int {
+    f()
+    return s.len()
+}
+object Shelf {
+    var label: String
+    var items: [String]
+    var count: Int
+    init() {
+        self.label = name(1)
+        self.items = [name(1), name(2)]
+        self.count = 0
+    }
+    func next() -> Int {
+        self.count += 1
+        return self.count
+    }
+}
+var g = name(3)
+
+-- Later operands that are constants, locals or field reads run nothing.
+func quiet_constant(h: shared Shelf) -> Int { return width(h.label, 1) }
+func quiet_local(h: shared Shelf, n: Int) -> Int { return width(h.label, n) }
+func quiet_field(h: shared Shelf) -> Int { return width(h.label, h.count) }
+func quiet_arithmetic(h: shared Shelf, n: Int) -> Int { return width(g, n * 2 + h.count) }
+func quiet_length(h: shared Shelf) -> Int { return total(h.items, h.items.len()) }
+func quiet_no_later(h: shared Shelf) -> Int { return width(h.label, 0) + total(h.items, 0) }
+-- A binding of the function itself that the later operand does not name:
+-- nothing else can reach it.
+func quiet_private_string(n: Int) -> Int {
+    val s = name(n)
+    return width(s, key_of(n))
+}
+func quiet_private_list(n: Int) -> Int {
+    val xs = [name(n)]
+    return total(xs, key_of(n))
+}
+func quiet_parameter(s: String, xs: [String], n: Int) -> Int {
+    return width(s, key_of(n)) + total(xs, key_of(n))
+}
+func quiet_private_function_value(n: Int, f: func() -> Void) -> Int {
+    val s = name(n)
+    return after(s, f)
+}
+-- A method of String that the runtime implements, and a lookup in a Map
+-- with a plain key and a number for value, run no code of the program.
+func quiet_string_method(h: shared Shelf, s: String) -> Int { return width(h.label, s.index_of("n")) }
+func quiet_map_lookup(h: shared Shelf, m: Map[String, Int], k: String) -> Int { return width(h.items[m.get(k)], 0) }
+-- A list pinned while its subscript runs a call: the pin is taken away
+-- when the summary of the callee shows that it frees nothing.
+func quiet_subscript_proved(h: shared Shelf) -> Int { return width(h.items[h.next() % 2], 0) }
+
+-- A later operand that is a call, on a place other code can reach.
+func kept_field_behind_handle(h: shared Shelf) -> Int { return width(h.label, h.next()) }
+func kept_global(h: shared Shelf) -> Int { return width(g, h.next()) }
+func kept_list_behind_handle(h: shared Shelf) -> Int { return total(h.items, h.next()) }
+func kept_function_value(h: shared Shelf, f: func() -> Void) -> Int { return after(h.label, f) }
+func kept_interpolation(h: shared Shelf) -> String { return "{h.label} {h.next()}" }
+func kept_operator(h: shared Shelf) -> String { return h.label + name(h.next()) }
+
+func main() {
+    val h = shared Shelf()
+    var idx: Map[String, Int] = Map()
+    idx.put("a", 1)
+    val n = quiet_constant(h) + quiet_local(h, 1) + quiet_field(h) + quiet_arithmetic(h, 1) +
+            quiet_length(h) + quiet_no_later(h) + quiet_private_string(1) + quiet_private_list(1) +
+            quiet_parameter(g, h.items, 1) + quiet_private_function_value(1, func() {}) +
+            kept_field_behind_handle(h) + kept_global(h) + kept_list_behind_handle(h) +
+            kept_function_value(h, func() {}) + quiet_string_method(h, g) + quiet_map_lookup(h, idx, "a") +
+            quiet_subscript_proved(h)
+    println("{n} {kept_interpolation(h)} {kept_operator(h)}")
+}

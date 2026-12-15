@@ -2436,6 +2436,73 @@ has no element, optional or handle step is not affected either
 (`p.bump(f(p))`, `xs.push(f(xs))`): the callee sees the place as the later
 operand left it.
 
+**Kept in generated code (owner decision on #1522, 2026-12-14).** The rule
+rejects where the checker runs. Where it does not, and where the rule
+misses the change (see "Not followed"), the generated code keeps the
+operand for the operation: `hir_to_lir.c`, "Operands in use". The keep is
+decided from the source of the operation alone and does not depend on the
+mode, so a function marked `//iron:borrow` gets the same code.
+
+| What | How | Where |
+|---|---|---|
+| a `String`, a function value, an object, tuple, optional or enum that may be copied implicitly | the copy of a `val` binding into a slot (`__held`, the `$copy` glue: a retain for each counted part), dropped after the operation with the owned temporaries of the call | `note_operand`, `HOLD_COPY` |
+| a `shared` / `weak` handle | a retain, released after the operation | `HOLD_RC` |
+| a list | `$hold_pin` / `$hold_unpin`: the pin of a `for` loop (`iron_list_iter_pin` on `items`, or on `_tracked` for a list of interface values) under a name of its own, so that `--elide-checks` does not remove it with the loop pins | `HOLD_PIN` |
+| a map | `__hash.pin` and the unpin of its token, as for a value a getter lends | `HOLD_MAP` |
+
+The sites: the arguments of a call and of a method call, the receiver of a
+method that is given the value (a handle whatever the method), a callee
+that is a function value read from a place, the arguments of an intrinsic,
+the key of a map or set lookup, the receiver and the lent arguments of a
+reading list method, the parts of an interpolation, the left operand of an
+operator, the list of a subscript.
+
+When an operand is not kept (`operand_needs_hold`), each fact read from the
+operation's own source:
+
+1. *Nothing runs.* No later operand runs code (`operand_scan`: literals,
+   bindings, field and element reads, casts, null tests, arithmetic and
+   comparison of numbers, Booleans and strings, `len()` / `is_empty()` of a
+   list or a string, a method of `String` that the runtime implements given
+   plain values (`string_method_reads_values`: the stub `string_<method>`,
+   so a method a `patch` adds is not one), `get` / `has` / `len` /
+   `is_empty` of a `Map` or `Set` whose key is a number, a Bool or a
+   `String` and whose result is a number or a Bool
+   (`hash_method_reads_values`); everything else runs code), no operand is
+   a function value, the callee is not one, and no later operand given by
+   address may overlap the place (`places_may_overlap`; this applies to the
+   copied and retained kinds only: a pin is never taken because of an
+   operand given by address, since a pin would stop the callee's own
+   legitimate change of the list).
+2. *Nothing else reaches the place* (`place_is_private`). The root is a
+   binding of the function that owns its value (a `val` / `var` that is not
+   a match pattern's view, a parameter taken by value other than `self` and
+   one lent by address), is not a `for` variable, is not boxed for a closure,
+   has no address taken, is not a capture, is not a `heap` or arena handle,
+   and the path from it has field and element steps only. Then only a later
+   operand that names the binding can change it, and the operand is kept
+   only for such a later operand. A read of the binding that ends in a
+   number or a Bool (`p.count`, `xs[i].price`, `xs.len()`) hands the
+   binding to nobody and is no mention (`operand_scan_plain_read`).
+3. *The pin of a list is removed* by `prune_iter_pins` when no instruction
+   between the pin and the unpin frees, releases, spawns, or calls a
+   function whose summary says it may (the fact that removes a loop pin).
+   For an operand's pin a `map` / `filter` / `reduce` / `forEach` / `sum`
+   stage given a function whose summary neither frees nor spawns is quiet
+   as well (`list_stage_is_quiet`), so that the stages still fuse.
+
+No omission depends on the checker's result: the rule is known to be
+incomplete, and `tests/integration/borrow_operand_gaps/` (programs the rule
+accepts) are run built with `--borrow-check=strict` to show the keep is
+still there.
+
+What the keep does not cover is listed, fixture by fixture, in
+`tests/integration/borrow_operands_unkept.txt`: a place the named callee
+itself changes, an operand given by address, a collection changed by the
+`drop` or `copy` block of its elements, an element `forEach` lends. An
+interface value, a set and an object that owns a list or holds an
+interface value are not kept either (no implicit copy, no pin).
+
 The parts:
 
 | Part | Where | What it keeps |
