@@ -261,6 +261,7 @@ def main(argv):
             iters, viters = 3000, 12
         elif a == '--suite':
             names += leak_gen.feature_names() + leak_gen.FIXED + leak_modules.MODULES
+            iters, viters = 2000, 24
         elif a == '--modules':
             names += leak_modules.MODULES
             iters, viters = 2000, 24

@@ -1533,7 +1533,7 @@ func tcp_open() -> TcpEnv {
         }
     }
     println("LEAKSKIP no free port")
-    return TcpEnv(TcpListener(-1), 0)
+    return TcpEnv(TcpListener(-1, 0), 0)
 }
 
 val TCP = tcp_open()
@@ -1790,7 +1790,7 @@ func udp_open() -> UdpEnv {
         }
     }
     println("LEAKSKIP no free port")
-    return UdpEnv(UdpSocket(-1), 0)
+    return UdpEnv(UdpSocket(-1, 0), 0)
 }
 
 val UDP = udp_open()
@@ -1875,7 +1875,7 @@ udp.add('recv_timeout', '''
 ''', slow=True)
 udp.add('recv_invalid_size', '''
     val p = UdpSocket.recvfrom(UDP.receiver, 0, 10)
-    val q = UdpSocket.recvfrom(UdpSocket(-1), 64, 10)
+    val q = UdpSocket.recvfrom(UdpSocket(-1, 0), 64, 10)
     return p.error.code + q.error.code + p.data.len()
 ''')
 udp.add('send_too_large', '''
@@ -2044,7 +2044,7 @@ func raw_open() -> RawEnv {
         }
     }
     println("LEAKSKIP no free port")
-    return RawEnv(TcpListener(-1), 0)
+    return RawEnv(TcpListener(-1, 0), 0)
 }
 
 val RAW = raw_open()
