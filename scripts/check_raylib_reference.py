@@ -352,7 +352,7 @@ def released_view(repo: Path, f: Path) -> str:
 
 def check_static(args) -> int:
     repo = Path(args.repo).resolve()
-    ref = repo / "docs" / "site" / "content" / "raylib-reference"
+    ref = Path(args.reference).resolve() if args.reference else repo / "docs" / "site" / "content" / "raylib-reference"
     files = sorted(ref.glob("*.md"))
     if args.released_binding:
         rel_text = Path(args.released_binding).read_text(encoding="utf-8")
@@ -701,6 +701,7 @@ def check_blocks(args) -> int:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--repo", default=str(Path(__file__).resolve().parent.parent))
+    ap.add_argument("--reference", help="the directory of reference pages (default: the repository's)")
     ap.add_argument("--released-binding")
     ap.add_argument("--main-binding")
     ap.add_argument("--fix-links", action="store_true")

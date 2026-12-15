@@ -50,13 +50,23 @@ ONLY_BARS = re.compile(r"^[|\s]*$")
 
 
 def site_sources() -> list[Path]:
-    """Every Markdown file the site or the llms files publish."""
+    """Every Markdown file the site or the llms files publish.
+
+    The pages are read from the site's own table (docs/site/src/site.ts), so
+    a page added there is checked without being listed here as well.
+    """
     docs = REPO / "docs"
-    names = ["language_definition.md", "networking.md", "crypto.md", "borrow-checking.md",
-             "mysql.md", "guide.md", "raylib.md", "json.md", "llms/iron.md"]
+    table = (docs / "site" / "src" / "site.ts").read_text(encoding="utf-8")
+    names = re.findall(r"^\s*source: '([^']+\.md)'", table, re.MULTILINE)
+    if not names:
+        raise SystemExit("released_docs: docs/site/src/site.ts names no page source")
+    names.append("llms/iron.md")
     names += sorted(str(p.relative_to(docs)) for p in docs.glob("*.md")
                     if OPEN in p.read_text(encoding="utf-8") and str(p.relative_to(docs)) not in names)
-    files = [docs / name for name in names if (docs / name).is_file()]
+    missing = [name for name in names if not (docs / name).is_file()]
+    if missing:
+        raise SystemExit(f"released_docs: docs/site/src/site.ts names {', '.join(missing)}, which docs/ does not have")
+    files = [docs / name for name in names]
     files += sorted((docs / "site" / "content" / "raylib-reference").glob("*.md"))
     return files
 
