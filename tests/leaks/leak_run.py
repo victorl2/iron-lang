@@ -345,7 +345,7 @@ def main(argv):
     if failed:
         print('leak_run: %d of %d programs FAILED (%d iterations, %s)' % (failed, len(work), iters, how))
         return 1
-    print('leak_run OK: %d programs, %d iterations each, %s' % (len(work), iters, how))
+    print('leak_run OK: %d programs, %d iterations each (a tenth for the module programs), %s' % (len(work), iters, how))
     return 0
 
 
