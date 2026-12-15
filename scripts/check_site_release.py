@@ -83,9 +83,12 @@ def highlighter_keywords() -> set[str]:
     return set(" ".join(re.findall(r"'([^']*)'", block.group(1))).split())
 
 
-def keyword_errors(manual: set[str], lexer: set[str], highlighter: set[str]) -> list[str]:
+def keyword_errors(manual: set[str], lexer: set[str], highlighter: set[str], grammar: set[str] | None = None) -> list[str]:
     errors = []
-    for name, words in (("the manual (section 1.3)", manual), ("the highlighter (docs/site/src/ironLanguage.ts)", highlighter)):
+    sets = [("the manual (section 1.3)", manual), ("the highlighter (docs/site/src/ironLanguage.ts)", highlighter)]
+    if grammar is not None:
+        sets.append(("the grammar check (scripts/grammar_check.py)", grammar))
+    for name, words in sets:
         if words != lexer:
             missing = ", ".join(sorted(lexer - words)) or "nothing"
             extra = ", ".join(sorted(words - lexer)) or "nothing"
@@ -172,7 +175,8 @@ def marker_errors() -> list[str]:
 
 def static_errors(site: Path | None) -> list[str]:
     errors = marker_errors()
-    errors += keyword_errors(manual_keywords(), lexer_keywords(), highlighter_keywords())
+    from grammar_check import KEYWORDS as grammar_keywords
+    errors += keyword_errors(manual_keywords(), lexer_keywords(), highlighter_keywords(), set(grammar_keywords))
     errors += output_errors(shown_outputs())
     if site is not None:
         errors += site_errors(site, reachable_tag())

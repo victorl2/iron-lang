@@ -31,14 +31,15 @@ from typing import Dict, FrozenSet, List, Optional, Set, Tuple
 
 # ---------------------------------------------------------------- lexer --
 
+# The keywords of the lexer (src/lexer/lexer.c) and of manual section 1.3.
 KEYWORDS = {
-    "and", "await", "comptime", "copy", "defer", "drop", "elif", "else",
-    "enum", "extends", "extern", "false", "for", "free", "func", "heap",
-    "if", "impl", "import", "in", "init", "interface", "is", "leak",
-    "match", "mut", "nocopy", "not", "null", "object", "or", "parallel",
-    "patch", "pool", "private", "pub", "pure", "rc", "readonly", "return",
-    "self", "shared", "spawn", "super", "threadsafe", "true", "unchecked", "val", "var", "weak",
-    "while",
+    "and", "await", "break", "comptime", "continue", "copy", "defer", "drop",
+    "elif", "else", "enum", "extends", "extern", "false", "for", "free",
+    "func", "heap", "if", "impl", "import", "in", "init", "interface", "is",
+    "leak", "match", "mut", "nocopy", "not", "null", "object", "or",
+    "parallel", "patch", "pool", "private", "pub", "pure", "readonly",
+    "return", "self", "shared", "spawn", "static", "super", "threadsafe",
+    "true", "unchecked", "val", "var", "weak", "while",
 }
 
 # Longest punctuation first.
