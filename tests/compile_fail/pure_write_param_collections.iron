@@ -1,0 +1,144 @@
+// A pure method may not change a list, a map, a set or a StringBuilder it
+// is given as a `var` parameter, nor one inside such a parameter (E0243,
+// manual 5.3, #1987).
+object Box2 {
+    var xs: [Int]
+    var m: Map[Int, Int]
+    init() {
+        self.xs = [1, 2]
+        self.m = Map[Int, Int]()
+    }
+}
+func grow(var xs: [Int]) { xs.push(1) }
+
+object P {
+    val k: Int
+    init() { self.k = 1 }
+
+    pure func push(var xs: [Int]) -> Int {
+        xs.push(1) // E0243
+        return 1
+    }
+    pure func pop(var xs: [Int]) -> Int {
+        return xs.pop() // E0243
+    }
+    pure func set(var xs: [Int]) -> Int {
+        xs.set(0, 4) // E0243
+        return 1
+    }
+    pure func insert(var xs: [Int]) -> Int {
+        xs.insert(0, 4) // E0243
+        return 1
+    }
+    pure func remove(var xs: [Int]) -> Int {
+        xs.remove(0) // E0243
+        return 1
+    }
+    pure func clear(var xs: [Int]) -> Int {
+        xs.clear() // E0243
+        return 1
+    }
+    pure func reverse(var xs: [Int]) -> Int {
+        xs.reverse() // E0243
+        return 1
+    }
+    pure func sort(var xs: [Int]) -> Int {
+        xs.sort() // E0243
+        return 1
+    }
+    pure func take(var xs: [Int]) -> Int {
+        val t = xs.take() // E0243
+        return t.len()
+    }
+    pure func index(var xs: [Int]) -> Int {
+        xs[0] = 9 // E0243
+        return 1
+    }
+    pure func index_compound(var xs: [Int]) -> Int {
+        xs[0] += 9 // E0243
+        return 1
+    }
+    pure func fixed(var xs: [Int; 2]) -> Int {
+        xs[0] = 9 // E0243
+        return 1
+    }
+    pure func nested_list(var xss: [[Int]]) -> Int {
+        xss[0].push(1) // E0243
+        return 1
+    }
+    pure func field_list(var b: Box2) -> Int {
+        b.xs.push(1) // E0243
+        return 1
+    }
+    pure func field_list_index(var b: Box2) -> Int {
+        b.xs[0] = 1 // E0243
+        return 1
+    }
+    pure func field_list_to_func(var b: Box2) -> Int {
+        grow(b.xs) // E0243
+        return 1
+    }
+    pure func field_map(var b: Box2) -> Int {
+        b.m.put(1, 1) // E0243
+        return 1
+    }
+    pure func map_put(var m: Map[Int, Int]) -> Int {
+        m.put(1, 2) // E0243
+        return 1
+    }
+    pure func map_remove(var m: Map[Int, Int]) -> Int {
+        m.remove(1) // E0243
+        return 1
+    }
+    pure func map_clear(var m: Map[Int, Int]) -> Int {
+        m.clear() // E0243
+        return 1
+    }
+    pure func set_add(var s: Set[Int]) -> Int {
+        s.add(1) // E0243
+        return 1
+    }
+    pure func set_remove(var s: Set[Int]) -> Int {
+        s.remove(1) // E0243
+        return 1
+    }
+    pure func set_clear(var s: Set[Int]) -> Int {
+        s.clear() // E0243
+        return 1
+    }
+    pure func builder(var sb: StringBuilder) -> Int {
+        sb.push_str("x") // E0243
+        return 1
+    }
+
+    pure func reads(var xs: [Int], var m: Map[Int, Int], var s: Set[Int], var b: Box2) -> Int {
+        var dup = xs.copy()
+        dup.push(xs[0])
+        dup[0] = xs.len()
+        dup.sort()
+        grow(dup)
+        var total = 0
+        for x in xs {
+            total += x
+        }
+        return total + dup.len() + m.len() + s.len() + b.xs.len() + b.m.len()
+    }
+}
+
+func main() {
+    var xs = [3, 1, 2]
+    var fx: [Int; 2] = [1, 2]
+    var xss = [[1]]
+    var b = Box2()
+    var m = Map[Int, Int]()
+    var s = Set[Int]()
+    var sb = StringBuilder.new()
+    var p = P()
+    println("{p.push(xs)} {p.pop(xs)} {p.set(xs)} {p.insert(xs)} {p.remove(xs)}")
+    println("{p.reverse(xs)} {p.sort(xs)} {p.index(xs)} {p.index_compound(xs)} {p.fixed(fx)}")
+    println("{p.nested_list(xss)} {p.field_list(b)} {p.field_list_index(b)} {p.field_list_to_func(b)}")
+    println("{p.field_map(b)} {p.map_put(m)} {p.map_remove(m)} {p.map_clear(m)}")
+    println("{p.set_add(s)} {p.set_remove(s)} {p.set_clear(s)} {p.builder(sb)}")
+    println("{p.reads(xs, m, s, b)} {xs.len()} {sb.len()}")
+    println("{p.clear(xs)} {p.take(xs)}")
+}
