@@ -30,6 +30,11 @@
 
 #define IO_TIMEOUT_MS 5000
 
+/* macOS has no MSG_NOSIGNAL; main() ignores SIGPIPE for every send. */
+#ifndef MSG_NOSIGNAL
+#define MSG_NOSIGNAL 0
+#endif
+
 static char dir[256];
 static char ca_pem[320], good_pem[320], good_key[320], expired_pem[320], expired_key[320];
 static char selfsigned_pem[320], selfsigned_key[320], otherca_pem[320], otherca_key[320];

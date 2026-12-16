@@ -1,9 +1,0 @@
-nothing recorded: Context(code 0, text '')
-certificate missing: 3005 Certificate(/iron-no-such-dir/cert.pem, code set: true, text set: true)
-certificate not PEM: 3005 Certificate names the file: true, code and text set: true
-certificate name empty: 3010 InvalidArgument(certificate_file)
-key name empty: 3010 InvalidArgument(private_key_file)
-CA file missing: 3002 TrustStore(/iron-no-such-dir/ca.pem, code set: true, text set: true)
-handshake timeout: 1004 TimedOut(handshake)
-peer speaks no TLS: 3003 Handshake(code set: true, text set: true, errno 0)
-the plain server refused the ClientHello: true

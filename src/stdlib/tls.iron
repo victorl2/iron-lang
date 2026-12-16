@@ -60,6 +60,8 @@ enum TlsError {
 -- thread (iron_tls.c). The operation that failed calls it at once: a
 -- later TLS failure on the thread replaces the record, a success leaves
 -- it. When nothing was recorded the result is Context(0, "").
+-- Private to the library (manual 5.10): http and websocket call it for
+-- the TlsError their own errors carry.
 //iron:caps none
 func __tls_error() -> TlsError {
     val kind = TlsNative._error_kind()

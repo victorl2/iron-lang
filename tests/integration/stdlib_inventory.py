@@ -60,5 +60,6 @@ def inventory():
 
 
 def module_of(stem):
-    module = "ml" if stem.startswith("ml") else stem
+    # tls.iron (TlsError) has no import of its own: it comes with http.
+    module = "ml" if stem.startswith("ml") else "http" if stem == "tls" else stem
     return module if module in MODULES else None
