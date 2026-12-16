@@ -117,9 +117,12 @@ jobs:
       - name: Build
         run: cmake --build build
 
+      # A release runs every test: none is skipped as unchanged since it
+      # last passed (docs/dev/test-result-cache.md).
       - name: Run unit tests
         env:
           ASAN_OPTIONS: detect_leaks=0
+          IRON_TEST_NO_RESULT_CACHE: "1"
         run: ulimit -c 0 && ctest --test-dir build --output-on-failure -j4 -E "benchmark"
 
       - name: Run integration tests

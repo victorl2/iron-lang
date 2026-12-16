@@ -37,7 +37,8 @@ jobs:
       - name: Install dependencies
         run: |
           (sudo apt-get update -o Acquire::Retries=3 || true)
-          sudo apt-get install -y cmake ninja-build clang gdb valgrind \
+          # mingw-w64: the cross compiler of test_windows_syntax.
+          sudo apt-get install -y cmake ninja-build clang gdb valgrind mingw-w64 \
             openssl libssl-dev \
             libgl1-mesa-dev libx11-dev libxrandr-dev libxinerama-dev \
             libxcursor-dev libxi-dev libasound2-dev
@@ -60,6 +61,7 @@ jobs:
       - name: Run the quick subset
         env:
           QUICK_REQUIRE_BASE: "1" # a missing origin/main is an error, not a skipped check
+          IRON_REQUIRE_WINDOWS_SYNTAX: "1" # a missing cross compiler is an error, not a skipped check
         run: scripts/ci/quick.sh --jobs 4
 
       - name: Upload the logs
