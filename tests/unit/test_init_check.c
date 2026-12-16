@@ -254,8 +254,8 @@ void test_match_without_else_all_arms_assign(void) {
         "  var x: Int\n"
         "  val v = 1\n"
         "  match v {\n"
-        "    1 { x = 10 }\n"
-        "    2 { x = 20 }\n"
+        "    1 -> x = 10\n"
+        "    2 -> x = 20\n"
         "  }\n"
         "  val y = x\n"
         "}");
@@ -269,8 +269,8 @@ void test_match_without_else_arm_missing(void) {
         "  var x: Int\n"
         "  val v = 1\n"
         "  match v {\n"
-        "    1 { x = 10 }\n"
-        "    2 { val z = 0 }\n"
+        "    1 -> x = 10\n"
+        "    2 -> println(\"z\")\n"
         "  }\n"
         "  val y = x\n"
         "}");
