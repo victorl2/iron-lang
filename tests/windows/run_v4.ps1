@@ -39,12 +39,31 @@ Get-ChildItem -Path $Corpus -Recurse -Filter *.iron | Sort-Object FullName | For
         $fail++; Write-Output ("[FAIL] " + $name + " (build)"); Write-Output (($build -split "`n" | Where-Object { $_ -match 'error' } | Select-Object -First 3) -join "`n"); return
     }
     if ($compileOnly) { $pass++; return }
-    # Capture through a file: the console pipeline would re-decode UTF-8 as ANSI.
-    $outFile = Join-Path $work ($name + ".out")
-    $errFile = Join-Path $work ($name + ".err")
-    $p = Start-Process -FilePath $exe -RedirectStandardOutput $outFile -RedirectStandardError $errFile -NoNewWindow -Wait -PassThru
-    $stdout = [IO.File]::ReadAllText($outFile, [Text.Encoding]::UTF8) -replace "`r", ""
-    $stderr = [IO.File]::ReadAllText($errFile, [Text.Encoding]::UTF8) -replace "`r", ""
+    # Start the program with its handle kept and read its two streams as
+    # UTF-8 through pipes (the console pipeline would re-decode UTF-8 as
+    # ANSI). Start-Process -Wait looks the process up again after creating
+    # it: a program that had already exited made it fail with "the process
+    # has exited" and leave the output file open, and the fixture was then
+    # judged by the output and exit status of the fixture before it (#2025).
+    $psi = New-Object Diagnostics.ProcessStartInfo
+    $psi.FileName = $exe
+    $psi.WorkingDirectory = (Get-Location).Path
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.StandardOutputEncoding = [Text.Encoding]::UTF8
+    $psi.StandardErrorEncoding = [Text.Encoding]::UTF8
+    $p = $null; $stdout = $null; $stderr = $null
+    try {
+        $p = [Diagnostics.Process]::Start($psi)
+        $readOut = $p.StandardOutput.ReadToEndAsync()
+        $readErr = $p.StandardError.ReadToEndAsync()
+        $p.WaitForExit()
+        $stdout = $readOut.Result -replace "`r", ""
+        $stderr = $readErr.Result -replace "`r", ""
+    } catch {
+        $fail++; Write-Output ("[FAIL] " + $name + " (could not be run: " + $_.Exception.Message + ")"); return
+    }
     if ($panic) {
         if ($p.ExitCode -ne 0 -and $stderr.Contains($panic)) { $pass++ } else {
             $fail++; Write-Output ("[FAIL] " + $name + " (@expect-panic: exit " + $p.ExitCode + ", stderr missing '" + $panic + "')")
