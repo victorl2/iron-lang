@@ -2703,13 +2703,26 @@ static Iron_Node *iron_parse_primary(Iron_Parser *p) {
             break;
     }
 
+    if (t->kind == IRON_TOK_MATCH) {
+        /* `match` where a value is expected (manual 4.7.1): the same arms
+         * as the statement, each ending in its value. */
+        Iron_Node *ms = iron_parse_match_stmt(p);
+        if (!ms || ms->kind != IRON_NODE_MATCH) return ms ? ms : iron_make_error(p);
+        Iron_MatchExpr *me = ARENA_ALLOC(p->arena, Iron_MatchExpr);
+        if (!me) { p->in_error_recovery = true; return iron_make_error(p); }
+        me->kind          = IRON_NODE_MATCH_EXPR;
+        me->span          = ms->span;
+        me->resolved_type = NULL;
+        me->match         = ms;
+        return (Iron_Node *)me;
+    }
+
     /* Unexpected token in expression position */
-    if (t->kind == IRON_TOK_MATCH || t->kind == IRON_TOK_IF || t->kind == IRON_TOK_SPAWN) {
+    if (t->kind == IRON_TOK_IF || t->kind == IRON_TOK_SPAWN) {
         /* `val s = match x { ... }` / `val s = if c { a } else { b }`: both
          * are statements (manual 4.7). Say so once and skip the whole
          * construct; parsing its arms as statements reported more errors
          * and left the binding undeclared. */
-        bool is_match = t->kind == IRON_TOK_MATCH;
         if (t->kind == IRON_TOK_SPAWN)
             /* `[spawn("w") { ... }]`: a spawn starts a binding (manual 3.10,
              * `init_expr`); elsewhere it gave "expected expression" and
@@ -2719,13 +2732,9 @@ static Iron_Node *iron_parse_primary(Iron_Parser *p) {
                                 "bind it first: `val h = spawn(\"name\") { ... }`, then use h");
         else
         iron_emit_diag_help(p, IRON_ERR_EXPECTED_EXPR, iron_token_span(p, t),
-                            is_match ? "'match' is a statement, not an expression"
-                                     : "'if' is a statement, not an expression",
-                            is_match ? "declare the binding with `var` first and assign it in "
-                                       "each arm, or move the match into a function that returns "
-                                       "the value"
-                                     : "declare the binding with `var` first and assign it in "
-                                       "each branch");
+                            "'if' is a statement, not an expression",
+                            "declare the binding with `var` first and assign it in "
+                            "each branch, or use a `match`, which gives a value");
         for (;;) {
             while (!iron_check(p, IRON_TOK_LBRACE) && !iron_check(p, IRON_TOK_EOF))
                 iron_advance(p);
@@ -2739,7 +2748,7 @@ static Iron_Node *iron_parse_primary(Iron_Parser *p) {
             /* `} else {` / `} elif c {` continue an if chain. */
             int save = p->pos;
             iron_skip_newlines(p);
-            if (!is_match && (iron_check(p, IRON_TOK_ELSE) || iron_check(p, IRON_TOK_ELIF))) {
+            if (iron_check(p, IRON_TOK_ELSE) || iron_check(p, IRON_TOK_ELIF)) {
                 iron_advance(p);
                 continue;
             }

@@ -90,6 +90,7 @@ typedef enum {
     IRON_NODE_CONSTRUCT,
     IRON_NODE_ARRAY_LIT,
     IRON_NODE_AWAIT,
+    IRON_NODE_MATCH_EXPR,    /* `match` where a value is expected (manual 4.7.1); gone after iron_match_value_lower */
 
     /* Error recovery */
     IRON_NODE_ERROR,
@@ -263,6 +264,9 @@ typedef struct {
      * position; a stdlib method or type they resolve to is still reachable
      * here. 0 everywhere else. */
     int           prelude_decl_count;
+    /* decls[0 .. match_lowered_count) have been through
+     * iron_match_value_lower; generic instances added since have not. */
+    int           match_lowered_count;
     Iron_Node **generic_templates; /* excluded from lowering, retained for task summaries and stubs */
     int generic_template_count;
     struct Iron_ThreadSafetyCheck *thread_checks; /* pending capture analysis */
@@ -464,6 +468,13 @@ typedef struct {
      * as the effects pass inferred it (caps_known), for the stub writer. */
     uint8_t            caps;
     bool               caps_known;
+    /* The body as it was written, kept by iron_match_value_lower before it
+     * rewrites a value match in `body`. The printer prints this one: a
+     * generic instance and a library stub are parsed again from the printed
+     * text, where the rewritten statements would no longer say what they
+     * are. NULL when the body held no value match. Not a child: no walk or
+     * clone descends into it. */
+    Iron_Node         *source_body;
 } Iron_FuncDecl;
 
 typedef struct {
@@ -559,6 +570,13 @@ typedef struct {
     bool               body_elided;  /* as Iron_FuncDecl.body_elided */
     uint8_t            caps;         /* as Iron_FuncDecl.caps */
     bool               caps_known;
+    /* The body as it was written, kept by iron_match_value_lower before it
+     * rewrites a value match in `body`. The printer prints this one: a
+     * generic instance and a library stub are parsed again from the printed
+     * text, where the rewritten statements would no longer say what they
+     * are. NULL when the body held no value match. Not a child: no walk or
+     * clone descends into it. */
+    Iron_Node         *source_body;
 } Iron_MethodDecl;
 
 /* Number of leading entries of md->params that are the receiver: 1 for a
@@ -787,6 +805,17 @@ typedef struct {
     /* A top-level binding (a global), and whether it was declared `pub`. */
     bool               is_global;
     bool               is_pub;
+    /* Made by iron_match_value_lower (manual 4.7.1): the binding that
+     * receives the value of a `match`. It has no initializer; each arm
+     * assigns it once (Iron_AssignStmt.match_arm_value) and, without a
+     * type annotation, the first arm that gives a value gives its type. */
+    bool               match_result;
+    /* With match_result: the binding was written `val name = match ...`
+     * and is immutable once the match has run. */
+    bool               match_val;
+    /* With match_result: an arm was rejected (E0397) and stores nothing,
+     * so the binding is not reported as possibly unset as well. */
+    bool               match_arm_error;
 } Iron_VarDecl;
 
 typedef struct {
@@ -795,6 +824,10 @@ typedef struct {
     Iron_Node    *target;
     Iron_Node    *value;
     Iron_OpKind   op;  /* ASSIGN, PLUS_ASSIGN, etc. */
+    /* The value of an arm of a value `match`, stored in the binding that
+     * receives it (Iron_VarDecl.match_result): an initialization, not a
+     * reassignment. */
+    bool          match_arm_value;
     /* Phase 83-02 ACCESS-05: set to true by the typechecker when the LHS is
      * a field access on a `pub var` field. HIR reads this bit to lower the
      * assign as a `set_<field>(value)` method call against the synthesized
@@ -1097,6 +1130,11 @@ typedef struct {
     /* A take() of such a type that was reported (E0338): it moves
      * nothing, and no rule reads it as an unknown method. */
     bool               take_rejected : 1;
+    /* Set by iron_match_value_lower: a value match among the arguments runs
+     * before this call's statement and may change the receiver. That keeps
+     * program order only for a receiver the method uses where it lives, so
+     * the type checker requires one (E0399). */
+    bool               receiver_before_match : 1;
     /* Keep pointer-aligned fields after the compact flags above. Besides
      * saving tail padding, this preserves the resolver's checked in-place
      * rewrite from Iron_EnumConstruct as these nodes gain flags. */
@@ -1242,6 +1280,20 @@ typedef struct {
     Iron_Node         *handle;
 } Iron_AwaitExpr;
 
+/* `match` where a value is expected. The parser makes it; the analyzer
+ * never sees it: iron_match_value_lower rewrites it into the statement
+ * match that assigns each arm's value (manual 4.7.1). */
+typedef struct {
+    Iron_Span          span;
+    Iron_NodeKind      kind;           /* IRON_NODE_MATCH_EXPR */
+    struct Iron_Type  *resolved_type;
+    Iron_Node         *match;          /* Iron_MatchStmt */
+    /* Left in the tree by iron_match_value_lower with an error reported
+     * (E0398). One the type checker meets without this was never offered
+     * to the pass: it reports that itself. */
+    bool               reported;
+} Iron_MatchExpr;
+
 typedef struct {
     Iron_Span          span;
     Iron_NodeKind      kind;           /* IRON_NODE_CONSTRUCT */
@@ -1279,6 +1331,14 @@ typedef struct {
      * this slot that read ran past the node. */
     struct Iron_Type *resolved_type;
 } Iron_ErrorNode;
+
+/* The name of a binding iron_match_value_lower makes for a value match
+ * used as an operand (`__match_N`): it is not written in the source, so
+ * editors and messages do not show it. */
+static inline bool iron_is_match_result_name(const char *name) {
+    return name && name[0] == '_' && name[1] == '_' && name[2] == 'm' && name[3] == 'a' &&
+           name[4] == 't' && name[5] == 'c' && name[6] == 'h' && name[7] == '_';
+}
 
 /* ── Visitor pattern ─────────────────────────────────────────────────────── */
 
@@ -1368,6 +1428,7 @@ IRON_ASSERT_EXPR_PREFIX(Iron_WeakRcNullExpr);  /* Phase 27 POL-08 (Plan 27-02) *
 IRON_ASSERT_EXPR_PREFIX(Iron_ComptimeExpr);
 IRON_ASSERT_EXPR_PREFIX(Iron_IsExpr);
 IRON_ASSERT_EXPR_PREFIX(Iron_AwaitExpr);
+IRON_ASSERT_EXPR_PREFIX(Iron_MatchExpr);
 IRON_ASSERT_EXPR_PREFIX(Iron_ConstructExpr);
 IRON_ASSERT_EXPR_PREFIX(Iron_ArrayLit);
 IRON_ASSERT_EXPR_PREFIX(Iron_EnumConstruct);

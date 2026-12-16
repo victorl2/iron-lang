@@ -1,0 +1,59 @@
+// The rules of the statement match and of assignment hold for a match that
+// gives a value: every case covered (E0224), a val stays a val (E0203), an
+// interface value is not copied implicitly (E0328), a binding that may be
+// left unset has no destructor (E0327), and a value without a type of its
+// own needs one (E0229).
+interface Animal {
+    readonly func sound() -> String
+}
+
+object Dog impl Animal {
+    val name: String
+    readonly func sound() -> String {
+        return "woof"
+    }
+}
+
+object Lease {
+    var id: Int
+    init(id: Int) {
+        self.id = id
+    }
+    drop {
+        println("drop")
+    }
+}
+
+enum Slot { Full(Animal), Empty }
+enum Side { Buy, Sell }
+
+func f(s: Side, slot: Slot, n: Int) -> Int {
+    val a = match s { // E0224
+        Side.Buy -> 1
+    }
+    val b = match n { // E0224
+        0 -> 1
+    }
+    val c = match s {
+        Side.Buy -> 1
+        Side.Sell -> 2
+    }
+    c = 3 // E0203
+    val d: Animal = match slot {
+        Slot.Full(x) -> x // E0328
+        Slot.Empty -> Dog("none")
+    }
+    val e = match s {
+        Side.Buy -> Lease(1) // E0327
+        Side.Sell -> Lease(2)
+    }
+    val g = match s {
+        Side.Buy -> null // E0229
+        Side.Sell -> 2
+    }
+    return a + b + c
+}
+
+func main() {
+    println("{f(Side.Buy, Slot.Empty, 0)}")
+}

@@ -16,6 +16,7 @@
 #include "analyzer/borrow.h"
 #include "analyzer/effects.h"
 #include "analyzer/unused_var.h"
+#include "analyzer/match_value.h"
 #include "analyzer/escape.h"
 #include "analyzer/concurrency.h"
 #include "analyzer/guard_rules.h"
@@ -180,6 +181,16 @@ void iron_analysis_thread_release(void) {
     iron_type_set_program(NULL);
 }
 
+static Iron_AnalyzeResult analyze_with_mode(Iron_Program *program,
+                                            IronAnalysisMode mode,
+                                            Iron_Arena *arena,
+                                            Iron_DiagList *diags,
+                                            const char *source_file_dir,
+                                            const char *source_text, size_t source_len,
+                                            bool force_comptime,
+                                            IronBuildTarget target,
+                                            const _Atomic bool *cancel_flag);
+
 Iron_AnalyzeResult iron_analyze_with_mode(Iron_Program *program,
                                            IronAnalysisMode mode,
                                            Iron_Arena *arena,
@@ -189,6 +200,24 @@ Iron_AnalyzeResult iron_analyze_with_mode(Iron_Program *program,
                                            bool force_comptime,
                                            IronBuildTarget target,
                                            const _Atomic bool *cancel_flag) {
+    int first = diags->count;
+    Iron_AnalyzeResult result = analyze_with_mode(program, mode, arena, diags, source_file_dir,
+                                                  source_text, source_len, force_comptime,
+                                                  target, cancel_flag);
+    /* A message never names the hidden binding of a value match. */
+    iron_match_value_present(diags, arena, first);
+    return result;
+}
+
+static Iron_AnalyzeResult analyze_with_mode(Iron_Program *program,
+                                            IronAnalysisMode mode,
+                                            Iron_Arena *arena,
+                                            Iron_DiagList *diags,
+                                            const char *source_file_dir,
+                                            const char *source_text, size_t source_len,
+                                            bool force_comptime,
+                                            IronBuildTarget target,
+                                            const _Atomic bool *cancel_flag) {
     Iron_AnalyzeResult result = { .global_scope = NULL, .has_errors = false,
                                    .program = program };
 
@@ -228,15 +257,28 @@ Iron_AnalyzeResult iron_analyze_with_mode(Iron_Program *program,
         g_analysis_token = token;
     }
     int diag_mark = diags->count;
+    /* What iron_match_value_lower reports, kept apart: each declaration is
+     * lowered once, and a later round drops the diagnostics of the one
+     * before. */
+    Iron_DiagList match_diags = iron_diaglist_create();
     for (int round = 0; ; round++) {
         /* Reflection is source expansion. Run it before each resolve round so
          * newly materialised generic instances are expanded with concrete
          * type arguments, while generic templates remain intact. */
         iron_expand_reflection(program, arena, diags);
+        /* A match that gives a value becomes the statement match it stands
+         * for (manual 4.7.1): after the expansion, which prints a loop body
+         * and parses it again, and for the instances the round before
+         * added. */
+        iron_match_value_lower(program, arena, &match_diags);
         /* Step 2: Name resolution */
         result.global_scope = iron_resolve(program, arena, diags, cancel_flag);
 
-        if (iron_cancel_requested(cancel_flag)) { result.has_errors = (diags->error_count > 0); return result; }
+        if (iron_cancel_requested(cancel_flag)) {
+            iron_diaglist_free(&match_diags);
+            result.has_errors = (diags->error_count > 0);
+            return result;
+        }
 
         /* Step 3: Type checking — runs regardless of resolve errors (HARD-03) */
         program->thread_checks = NULL;
@@ -249,6 +291,8 @@ Iron_AnalyzeResult iron_analyze_with_mode(Iron_Program *program,
         if (diags->count != before) break;
         iron_diaglist_truncate(diags, diag_mark);
     }
+    iron_match_value_flush(&match_diags, diags, arena);
+    iron_diaglist_free(&match_diags);
     /* Later passes and lowering see only instances. The LSP keeps the
      * templates for navigation and hover, but runs the later passes on the
      * instances alone too: on a template body they report what ironc check

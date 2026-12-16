@@ -9,6 +9,7 @@
   (interface_declaration)
   (enum_declaration)
   (match_statement)
+  (match_expression)
   (array_literal)
   (parameter_list)
   (call_expression)

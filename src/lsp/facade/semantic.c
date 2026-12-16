@@ -203,7 +203,11 @@ static int decl_token(const Iron_Node *decl, uint32_t *mods) {
         case IRON_NODE_FUNC_DECL:      return TOK_FUNCTION;
         case IRON_NODE_METHOD_DECL:    return TOK_METHOD;
         case IRON_NODE_VAL_DECL:       *mods |= MOD_READONLY; return TOK_VARIABLE;
-        case IRON_NODE_VAR_DECL:       return TOK_VARIABLE;
+        case IRON_NODE_VAR_DECL:
+            /* `val n = match ...`, lowered to a var its match sets. */
+            if (((const Iron_VarDecl *)decl)->match_result && ((const Iron_VarDecl *)decl)->match_val)
+                *mods |= MOD_READONLY;
+            return TOK_VARIABLE;
         default:                       return -1;
     }
 }
@@ -246,7 +250,7 @@ static void add_decl_name(TokCtx *c, Iron_Node *n) {
         case IRON_NODE_VAR_DECL:       name = ((Iron_VarDecl *)n)->name; break;
         default: return;
     }
-    if (!name || strcmp(name, "self") == 0) return;
+    if (!name || strcmp(name, "self") == 0 || iron_is_match_result_name(name)) return;
     uint32_t mods = MOD_DECLARATION;
     int type = decl_token(n, &mods);
     if (type < 0) return;
@@ -266,7 +270,8 @@ static bool tok_visit(Iron_Visitor *v, Iron_Node *n) {
     switch ((int)n->kind) {
         case IRON_NODE_IDENT: {
             Iron_Ident *id = (Iron_Ident *)n;
-            if (!id->name || !id->resolved_sym || strcmp(id->name, "self") == 0) break;
+            if (!id->name || !id->resolved_sym || strcmp(id->name, "self") == 0 ||
+                iron_is_match_result_name(id->name)) break;
             uint32_t mods = 0;
             int type = symbol_token(id->resolved_sym, &mods);
             if (type < 0) break;

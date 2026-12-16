@@ -768,6 +768,11 @@ void iron_diag_set_user_start_line(uint32_t line);
  * are `var`, so a call through the value passes a copy of the argument's
  * header and the callee replaces or grows a list the caller still owns. */
 #define IRON_ERR_VAR_PARAM_FUNC_VALUE     395
+/* `match` as an expression (#2036, manual 4.7.1). */
+#define IRON_ERR_MATCH_ARM_TYPES          396   /* the arms of a match that gives a value give different types */
+#define IRON_ERR_MATCH_ARM_NO_VALUE       397   /* an arm of a match that gives a value ends in a statement, is empty, or gives nothing */
+#define IRON_ERR_MATCH_VALUE_PLACE        398   /* a match gives a value where it cannot: right of and/or, a while or elif condition, a deferred expression, outside a function body */
+#define IRON_ERR_MATCH_VALUE_ORDER        399   /* an operand evaluated before a value match in the same statement could be changed by the match */
 #define IRON_ERR_GLOBAL_INIT_CYCLE        345   /* a global depends on itself through its initializer */
 #define IRON_ERR_NOT_STRINGABLE           334   /* `{x}` where x has no text form: not a number, Bool, String, enum, their nullable, or an object with to_string() */
 /* Static functions and `Self` in interfaces (#455). */

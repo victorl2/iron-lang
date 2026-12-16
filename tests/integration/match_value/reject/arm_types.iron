@@ -1,0 +1,42 @@
+// E0396, the arms of a match that gives a value give one type, the type of
+// the first arm that gives a value (manual 4.7.1).
+enum Side { Buy, Sell, Hold }
+
+func f(s: Side) -> Int {
+    val a = match s {
+        Side.Buy -> 1
+        Side.Sell -> "x" // E0396
+        Side.Hold -> 3
+    }
+    val b = match s {
+        Side.Buy -> return 0
+        Side.Sell -> 2.5
+        Side.Hold -> 3 // E0396
+    }
+    val c = match s {
+        Side.Buy -> 2
+        Side.Sell -> null // E0396
+        Side.Hold -> 3
+    }
+    val d = two(1, match s {
+        Side.Buy -> "one"
+        Side.Sell -> 2 // E0396
+        Side.Hold -> "three"
+    })
+    val e = match s {
+        Side.Buy -> 1
+        else -> match s {
+            Side.Sell -> 2
+            else -> true // E0396
+        }
+    }
+    return a
+}
+
+func two(a: Int, b: String) -> Int {
+    return a
+}
+
+func main() {
+    println("{f(Side.Buy)}")
+}

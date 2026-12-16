@@ -98,7 +98,20 @@
             "end": "\\}",
             "beginCaptures": { "0": { "name": "punctuation.section.interpolation.begin.iron" } },
             "endCaptures": { "0": { "name": "punctuation.section.interpolation.end.iron" } },
-            "patterns": [ { "include": "$self" } ]
+            "patterns": [
+                { "include": "#interpolation-braces" },
+                { "include": "$self" }
+            ]
+        },
+        "interpolation-braces": {
+            "begin": "\\{",
+            "end": "\\}",
+            "beginCaptures": { "0": { "name": "punctuation.section.iron" } },
+            "endCaptures": { "0": { "name": "punctuation.section.iron" } },
+            "patterns": [
+                { "include": "#interpolation-braces" },
+                { "include": "$self" }
+            ]
         },
         "numbers": {
             "patterns": [

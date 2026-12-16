@@ -441,6 +441,8 @@ static void check_function_body(UnusedVarCtx *ctx,
                     t.was_reassigned = false;
                     t.requires_mutable = vd->requires_mutable ||
                                          vd->is_reflection_builder ||
+                                         /* written by a value match's arms */
+                                         vd->match_result ||
                                          is_fields_builder_init(vd->init);
                     arrput(ctx->trackers, t);
                 }

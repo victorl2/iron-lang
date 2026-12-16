@@ -413,10 +413,40 @@ static void drop_generic_params(SpanCollect *c, Iron_Node *decl) {
     }
 }
 
+/* A function whose value matches were rewritten into statements keeps its
+ * body as written (source_body, match_value.c), and that is what the
+ * instance was printed from: exchange the two for the walk, and back. */
+static bool written_body_visit(Iron_Visitor *v, Iron_Node *n) {
+    (void)v;
+    Iron_Node **body = NULL, **written = NULL;
+    if (n->kind == IRON_NODE_FUNC_DECL) {
+        body = &((Iron_FuncDecl *)n)->body;
+        written = &((Iron_FuncDecl *)n)->source_body;
+    } else if (n->kind == IRON_NODE_METHOD_DECL) {
+        body = &((Iron_MethodDecl *)n)->body;
+        written = &((Iron_MethodDecl *)n)->source_body;
+    } else {
+        return true;
+    }
+    if (*written) {
+        Iron_Node *t = *body;
+        *body = *written;
+        *written = t;
+    }
+    return false;
+}
+
+static void exchange_written_bodies(Iron_Node *root) {
+    Iron_Visitor v = { .ctx = NULL, .visit_node = written_body_visit, .post_visit = NULL };
+    iron_ast_walk(root, &v);
+}
+
 static void copy_spans(Iron_Node *inst, Iron_Node *tmpl) {
     SpanCollect a = { NULL }, b = { NULL };
     collect_nodes(inst, &a);
+    exchange_written_bodies(tmpl);
     collect_nodes(tmpl, &b);
+    exchange_written_bodies(tmpl);
     /* The template's `[T]` has no node in the instance: without this every
      * statement of a generic function's instance took the declaration's
      * line, and a debugger stepped through it on one line (#722). */

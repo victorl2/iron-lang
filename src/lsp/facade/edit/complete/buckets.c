@@ -440,9 +440,13 @@ static bool locals_visit(Iron_Visitor *v, Iron_Node *n) {
                 }
             } else {
                 Iron_VarDecl *vd = (Iron_VarDecl *)n;
-                if (vd->name) add_local(c, vd->name,
-                                        typed_detail(c, "var ", vd->name, vd->declared_type),
-                                        LSP_CK_VARIABLE);
+                /* A value match's binding (match_value.c): the val that
+                 * was written, or a hidden one that has no name to offer. */
+                bool is_val = vd->match_result && vd->match_val;
+                if (vd->name && !iron_is_match_result_name(vd->name))
+                    add_local(c, vd->name,
+                              typed_detail(c, is_val ? "val " : "var ", vd->name, vd->declared_type),
+                              is_val ? LSP_CK_CONSTANT : LSP_CK_VARIABLE);
             }
             break;
         }

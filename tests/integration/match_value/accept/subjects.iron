@@ -1,0 +1,157 @@
+// A match that gives a value (manual 4.7.1): every kind of subject and
+// every form of arm.
+
+enum Side { Buy, Sell }
+
+enum Shape {
+    Circle(Float),
+    Rect(Float, Float),
+    Empty,
+}
+
+interface Animal {
+    readonly func sound() -> String
+}
+
+object Dog impl Animal {
+    val name: String
+    readonly func sound() -> String {
+        return "woof"
+    }
+}
+
+object Cat impl Animal {
+    val lives: Int
+    readonly func sound() -> String {
+        return "meow"
+    }
+}
+
+func parse(n: Int) -> Result[Int, String] {
+    if n > 0 {
+        return Result.Ok(n)
+    }
+    return Result.Err("not positive")
+}
+
+// An enum without payload, one expression per arm.
+func sign(s: Side) -> Int {
+    return match s {
+        Side.Buy -> 1
+        Side.Sell -> -1
+    }
+}
+
+// Payloads, a block arm whose last line is its value, unqualified patterns.
+func area(s: Shape) -> Float {
+    val a = match s {
+        Circle(r) -> 3.0 * r * r
+        Shape.Rect(w, h) -> {
+            val x = w * h
+            x
+        }
+        Shape.Empty -> 0.0
+    }
+    return a
+}
+
+// An integer subject needs its else arm, as the statement does.
+func name(n: Int) -> String {
+    val s = match n {
+        0 -> "zero"
+        1 -> "one"
+        else -> "many"
+    }
+    return s
+}
+
+// A Result, with an arm that returns instead of giving a value.
+func twice(n: Int) -> Int {
+    val v = match parse(n) {
+        Ok(v) -> v
+        Err(e) -> return -1
+    }
+    return v * 2
+}
+
+// An interface subject: the arm's binding is the object.
+func describe(a: Animal) -> String {
+    return match a {
+        Dog(d) -> "dog {d.name}"
+        Cat(c) -> "cat with {c.lives} lives"
+    }
+}
+
+// An arm that is a match gives what its arms give.
+func nested(s: Side, n: Int) -> String {
+    val t = match s {
+        Side.Buy -> match n {
+            0 -> "buy nothing"
+            else -> "buy {n}"
+        }
+        Side.Sell -> {
+            val m = n * 2
+            match parse(m) {
+                Ok(v) -> "sell {v}"
+                Err(e) -> e
+            }
+        }
+    }
+    return t
+}
+
+// A value match inside the subject of a value match.
+func of_match(n: Int) -> String {
+    return match match n { 0 -> Side.Buy else -> Side.Sell } {
+        Side.Buy -> "b"
+        Side.Sell -> "s"
+    }
+}
+
+// break and continue leave the loop from inside the match.
+func loop_sum(limit: Int) -> Int {
+    var total = 0
+    for i in range(limit) {
+        val step = match i {
+            1 -> continue
+            3 -> {
+                total += 100
+                continue
+            }
+            6 -> break
+            else -> i
+        }
+        total += step
+    }
+    return total
+}
+
+// else with a block.
+func bucket(n: Int) -> Int {
+    val b = match n {
+        0 -> 0
+        else -> {
+            var k = n
+            while k > 9 {
+                k = k / 10
+            }
+            k
+        }
+    }
+    return b
+}
+
+func main() {
+    println("{sign(Side.Buy)} {sign(Side.Sell)}")
+    println("{area(Shape.Circle(1.0))} {area(Shape.Rect(2.0, 3.0))} {area(Shape.Empty)}")
+    println("{name(0)} {name(1)} {name(7)}")
+    println("{twice(4)} {twice(-4)}")
+    val pets: [Animal] = [Dog("Rex"), Cat(9)]
+    for p in pets {
+        println(describe(p))
+    }
+    println("{nested(Side.Buy, 0)}; {nested(Side.Buy, 3)}; {nested(Side.Sell, 3)}; {nested(Side.Sell, 0)}")
+    println("{of_match(0)}{of_match(5)}")
+    println("{loop_sum(10)}")
+    println("{bucket(0)} {bucket(7)} {bucket(4321)}")
+}

@@ -271,6 +271,12 @@ static const char *op_str(Iron_OpKind op) {
 }
 
 /* Forward-declare so print_node can be called recursively */
+/* The body of a function or method as it was written: the one kept aside
+ * when a value match in it was rewritten into statements (match_value.c,
+ * Iron_FuncDecl.source_body). What is printed here is parsed again, as a
+ * generic instance or from a library stub. */
+#define WRITTEN_BODY(d) ((d)->source_body ? (d)->source_body : (d)->body)
+
 static void print_node(PrintCtx *ctx, Iron_Node *node);
 
 /* The parser stores string literals with their escapes decoded: write the
@@ -505,7 +511,7 @@ static void print_method_in_block(PrintCtx *ctx, Iron_MethodDecl *m) {
         }
         if (m->body) {
             iron_strbuf_appendf(ctx->sb, " ");
-            print_block(ctx, m->body);
+            print_block(ctx, WRITTEN_BODY(m));
         }
         return;
     }
@@ -516,7 +522,7 @@ static void print_method_in_block(PrintCtx *ctx, Iron_MethodDecl *m) {
     if (m->is_drop || m->is_copy) {
         if (m->is_readonly) iron_strbuf_appendf(ctx->sb, "readonly ");
         iron_strbuf_appendf(ctx->sb, "%s ", m->is_drop ? "drop" : "copy");
-        if (m->body) print_block(ctx, m->body);
+        if (m->body) print_block(ctx, WRITTEN_BODY(m));
         else iron_strbuf_appendf(ctx->sb, "{\n}");
         return;
     }
@@ -550,7 +556,7 @@ static void print_method_in_block(PrintCtx *ctx, Iron_MethodDecl *m) {
     }
     if (m->body) {
         iron_strbuf_appendf(ctx->sb, " ");
-        print_block(ctx, m->body);
+        print_block(ctx, WRITTEN_BODY(m));
     } else {
         print_trailing_directives(ctx, m->directives, m->directive_count);
     }
@@ -756,7 +762,7 @@ static void print_node(PrintCtx *ctx, Iron_Node *node) {
             }
             if (n->body) {
                 iron_strbuf_appendf(ctx->sb, " ");
-                print_block(ctx, n->body);
+                print_block(ctx, WRITTEN_BODY(n));
             } else {
                 print_trailing_directives(ctx, n->directives, n->directive_count);
             }
@@ -821,7 +827,7 @@ static void print_node(PrintCtx *ctx, Iron_Node *node) {
             }
             if (n->body) {
                 iron_strbuf_appendf(ctx->sb, " ");
-                print_block(ctx, n->body);
+                print_block(ctx, WRITTEN_BODY(n));
             } else {
                 print_trailing_directives(ctx, n->directives, n->directive_count);
             }
@@ -948,6 +954,10 @@ static void print_node(PrintCtx *ctx, Iron_Node *node) {
             print_block(ctx, n->body);
             break;
         }
+
+        case IRON_NODE_MATCH_EXPR:
+            print_node(ctx, ((Iron_MatchExpr *)node)->match);
+            break;
 
         case IRON_NODE_MATCH: {
             Iron_MatchStmt *n = (Iron_MatchStmt *)node;

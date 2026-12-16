@@ -310,6 +310,7 @@ add_library(iron_compiler STATIC
     src/analyzer/web_top_level_loader_check.c
     src/analyzer/init_check.c
     src/analyzer/take_check.c
+    src/analyzer/match_value.c
     src/analyzer/global_order.c
     src/analyzer/list_ownership.c
     src/analyzer/view_check.c
@@ -3111,6 +3112,13 @@ if(Python3_EXECUTABLE)
                 $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
         set_tests_properties(test_result_convention PROPERTIES
             LABELS "stdlib" TIMEOUT 600 PASS_REGULAR_EXPRESSION "result_convention OK")
+        # A match that gives a value: subjects, arm forms, positions,
+        # program order, ownership, and what is rejected (#2036).
+        add_test(NAME test_match_value
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/match_value.sh
+                $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
+        set_tests_properties(test_match_value PROPERTIES
+            LABELS "integration" TIMEOUT 600 PASS_REGULAR_EXPRESSION "match_value OK")
         # The configuration loader example: a missing file, an empty file,
         # a malformed number and an overflow are four different errors
         # (#1868).

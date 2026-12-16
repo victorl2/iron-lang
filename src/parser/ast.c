@@ -52,6 +52,7 @@ static const char *s_node_kind_names[IRON_NODE_COUNT] = {
     [IRON_NODE_CONSTRUCT]       = "ConstructExpr",
     [IRON_NODE_ARRAY_LIT]       = "ArrayLit",
     [IRON_NODE_AWAIT]           = "AwaitExpr",
+    [IRON_NODE_MATCH_EXPR]      = "MatchExpr",
     [IRON_NODE_ERROR]           = "ErrorNode",
     [IRON_NODE_PARAM]           = "Param",
     [IRON_NODE_FIELD]           = "Field",
@@ -334,6 +335,11 @@ void iron_ast_walk(Iron_Node *root, Iron_Visitor *v) {
             walk_child(n->handle, v);
             break;
         }
+        case IRON_NODE_MATCH_EXPR: {
+            Iron_MatchExpr *n = (Iron_MatchExpr *)root;
+            walk_child(n->match, v);
+            break;
+        }
         case IRON_NODE_CONSTRUCT: {
             Iron_ConstructExpr *n = (Iron_ConstructExpr *)root;
             walk_children(n->args, n->arg_count, v);
@@ -438,7 +444,7 @@ typedef struct {
     bool generated;
 } Cloner;
 
-_Static_assert(IRON_NODE_COUNT == 54, "iron_ast_clone: a new node kind needs a case");
+_Static_assert(IRON_NODE_COUNT == 55, "iron_ast_clone: a new node kind needs a case");
 
 static size_t node_size(Iron_NodeKind k) {
     switch (k) {
@@ -488,6 +494,7 @@ static size_t node_size(Iron_NodeKind k) {
         case IRON_NODE_CONSTRUCT:       return sizeof(Iron_ConstructExpr);
         case IRON_NODE_ARRAY_LIT:       return sizeof(Iron_ArrayLit);
         case IRON_NODE_AWAIT:           return sizeof(Iron_AwaitExpr);
+        case IRON_NODE_MATCH_EXPR:      return sizeof(Iron_MatchExpr);
         case IRON_NODE_ERROR:           return sizeof(Iron_ErrorNode);
         case IRON_NODE_PARAM:           return sizeof(Iron_Param);
         case IRON_NODE_FIELD:           return sizeof(Iron_Field);
@@ -780,6 +787,11 @@ static Iron_Node *cl_node(Cloner *c, const Iron_Node *src) {
         case IRON_NODE_AWAIT: {
             Iron_AwaitExpr *n = (Iron_AwaitExpr *)copy;
             CL(handle);
+            break;
+        }
+        case IRON_NODE_MATCH_EXPR: {
+            Iron_MatchExpr *n = (Iron_MatchExpr *)copy;
+            CL(match);
             break;
         }
         case IRON_NODE_CONSTRUCT: {

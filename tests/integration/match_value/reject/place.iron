@@ -1,0 +1,24 @@
+// E0398, where a match cannot give a value (manual 4.7.1).
+enum Side { Buy, Sell }
+
+val top = match 1 { 1 -> 2 else -> 3 } // E0398
+
+func f(s: Side, n: Int) -> Int {
+    val a = n > 0 and match s { Side.Buy -> true Side.Sell -> false } // E0398
+    val b = n > 0 or match s { Side.Buy -> true Side.Sell -> false } // E0398
+    var k = n
+    while match s { Side.Buy -> k > 0 Side.Sell -> false } { // E0398
+        k -= 1
+    }
+    if k > 5 {
+        k = 5
+    } elif match s { Side.Buy -> true Side.Sell -> false } { // E0398
+        k = 6
+    }
+    defer println("{match s { Side.Buy -> 1 Side.Sell -> 2 }}") // E0398
+    return k
+}
+
+func main() {
+    println("{f(Side.Buy, 1)}")
+}

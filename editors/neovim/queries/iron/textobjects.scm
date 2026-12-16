@@ -28,6 +28,7 @@
 [
   (if_statement)
   (match_statement)
+  (match_expression)
 ] @conditional.outer
 
 [

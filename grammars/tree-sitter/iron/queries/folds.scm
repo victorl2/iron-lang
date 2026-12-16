@@ -17,6 +17,7 @@
 (copy_block)               @fold
 (block)                    @fold
 (match_statement)          @fold
+(match_expression)         @fold
 (arena_block)              @fold
 (spawn_expression)         @fold
 (defer_statement)          @fold
