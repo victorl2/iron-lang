@@ -42,7 +42,7 @@ if [ "$got" != "$sha" ]; then
     exit 1
 fi
 mkdir "$work/out"
-tar -xzf "$work/$name" -C "$work/out" --strip-components=1 --wildcards \
+tar --no-same-owner -xzf "$work/$name" -C "$work/out" --strip-components=1 --wildcards \
     '*/toolchain.txt' '*/lib/clang/*/lib/windows/clang_rt.builtins-x86_64.lib'
 ls "$work"/out/lib/clang/*/lib/windows/clang_rt.builtins-x86_64.lib >/dev/null
 grep -q "^llvm $llvm\$" "$work/out/toolchain.txt" && grep -q "^bundle $bundle\$" "$work/out/toolchain.txt" \

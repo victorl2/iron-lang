@@ -67,7 +67,7 @@ echo "downloading xwin $xwin_version"
 curl -fsSL --retry 3 -o "$work/xwin.tar.gz" "https://github.com/Jake-Shadle/xwin/releases/download/$xwin_version/$name.tar.gz"
 verify "$work/xwin.tar.gz" "$xwin_sha" "xwin $xwin_version"
 mkdir "$work/xwin"
-tar -xzf "$work/xwin.tar.gz" -C "$work/xwin" --strip-components=1 "$name/xwin"
+tar --no-same-owner -xzf "$work/xwin.tar.gz" -C "$work/xwin" --strip-components=1 "$name/xwin"
 curl -fsSL --retry 3 -o "$work/channel.json" "$manifest_url"
 verify "$work/channel.json" "$manifest_sha" "the Visual Studio channel manifest"
 
