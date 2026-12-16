@@ -110,7 +110,7 @@ def main():
                        "evaluate", 30)
         return (r.get("body") or {}).get("result") if r.get("success") else "error: %s" % r.get("message")
     for expr, w in [("i32", "-70000"), ("u8 + 100", "44"), ("5 / 0", "error: integer division by zero"),
-                    ("f / 2.0", "0.05"), ('uni == "héllo"', "true"), ("s[10]", '""'),
+                    ("f / 2.0", "0.05"), ('uni == "héllo"', "true"), ("s[10]", "error: index out of bounds (index 10, bound 5)"),
                     ("m.has(31)", "false"), ("-7.5 % 2.0", "-1.5"), ("2.5 * 2.0", "5"),
                     ("counter", "4"), ("color == Color.Green", "true"),
                     ('m.get("zed")', "error: key not found in map"),
