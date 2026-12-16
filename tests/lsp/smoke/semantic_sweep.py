@@ -79,7 +79,8 @@ for k, path in enumerate(files):
             ch += dc
         text = lines[line][ch:ch + ln] if line < len(lines) else ""
         tokens += 1
-        if not ident.match(text) or (line, ch) <= prev:
+        # `try` is a keyword (#2037): the grammar colors it, no token names it.
+        if not ident.match(text) or text == "try" or (line, ch) <= prev:
             bad += 1
             print(f"bad token {path}:{line + 1}:{ch + 1} {text!r}")
         prev = (line, ch)

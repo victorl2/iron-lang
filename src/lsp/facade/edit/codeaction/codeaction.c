@@ -21,6 +21,7 @@
 #include "lsp/facade/edit/codeaction/codeaction.h"
 #include "lsp/facade/edit/codeaction/registry.h"
 #include "lsp/facade/edit/codeaction/organize_imports.h"
+#include "lsp/facade/edit/codeaction/rewrite_try.h"
 #include "lsp/facade/compile.h"
 #include "lsp/store/document.h"
 #include "lsp/server/server.h"
@@ -105,9 +106,14 @@ void ilsp_facade_code_action(struct IronLsp_Server         *server,
 
     bool emit_quickfixes     = only_allows_quickfix(only);
     bool emit_organize       = only_explicitly_requests_organize_imports(only);
+    /* "Rewrite with 'try'" (#2037) has no diagnostic: it is offered on a
+     * match the range touches, as a refactoring, and as a quick fix to a
+     * client that asks for quick fixes only. */
+    const char *try_kind     = ilsp_try_rewrite_kind(only ? only->kinds : NULL,
+                                                     only ? only->kind_n : 0);
 
-    /* Nothing to compute when both paths are filtered out. */
-    if (!emit_quickfixes && !emit_organize) return;
+    /* Nothing to compute when every path is filtered out. */
+    if (!emit_quickfixes && !emit_organize && !try_kind) return;
 
     if (cancel && atomic_load(cancel)) return;
 
@@ -130,7 +136,7 @@ void ilsp_facade_code_action(struct IronLsp_Server         *server,
      * data_variant_idx on each emission so resolve.c can dispatch to
      * the correct slot of the handler's multi-action output. */
     size_t cap = (size_t)(walk_diags.count > 0 ? walk_diags.count : 0)
-                 * ILSP_QUICKFIX_MAX_VARIANTS + 1;
+                 * ILSP_QUICKFIX_MAX_VARIANTS + 1 + ILSP_QUICKFIX_MAX_VARIANTS;
     arr = (IronLsp_CodeAction *)iron_arena_alloc(
         arena, cap * sizeof(IronLsp_CodeAction),
         _Alignof(IronLsp_CodeAction));
@@ -164,6 +170,30 @@ void ilsp_facade_code_action(struct IronLsp_Server         *server,
                 variants[v].data_variant_idx    = (int)v;
                 if (n < cap) arr[n++] = variants[v];
             }
+        }
+    }
+
+    /* Rewrite-with-try path: one lightweight action per hand-written
+     * propagation the range touches. The edit is computed again by
+     * codeAction/resolve, which finds the match by where it starts. */
+    if (try_kind && !(cancel && atomic_load(cancel)) && program) {
+        IronLsp_TryRewrite found[ILSP_QUICKFIX_MAX_VARIANTS];
+        size_t found_n = ilsp_try_rewrites(program, doc, &walk_diags,
+                                           range.start.line + 1, range.end.line + 1,
+                                           arena, found, ILSP_QUICKFIX_MAX_VARIANTS);
+        for (size_t t = 0; t < found_n && n < cap; t++) {
+            IronLsp_CodeAction act;
+            memset(&act, 0, sizeof(act));
+            act.title               = ILSP_REWRITE_TRY_TITLE;
+            act.kind                = try_kind;
+            /* Non-NULL so the action is not taken for a refusal; the
+             * edit itself goes out on resolve only. */
+            act.edit_new_text       = "";
+            act.data_file_version   = doc->version;
+            act.data_code           = ILSP_REWRITE_TRY_SENTINEL;
+            act.data_diagnostic_idx = (int)found[t].span.line;
+            act.data_variant_idx    = (int)found[t].span.col;
+            arr[n++] = act;
         }
     }
 

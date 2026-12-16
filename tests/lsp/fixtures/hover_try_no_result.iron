@@ -1,0 +1,13 @@
+-- Hover on a `try` the checker rejects (E0342: main returns no Result)
+-- names no function to return to.
+--
+-- HOVER@11:14
+
+func num(n: Int) -> Result[Int, String] {
+    return Result.Ok(n)
+}
+
+func main() {
+    val v = try num(1)
+    println("{v}")
+}

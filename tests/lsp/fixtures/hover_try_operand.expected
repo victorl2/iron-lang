@@ -1,0 +1,5 @@
+```iron
+func load(path: String) -> Result[Config, String]
+```
+
+borrow check: verified (fully)

@@ -165,6 +165,13 @@ static void test_hover_body_builtin_method(void)  { test_hover_fixture("hover_bo
 static void test_hover_body_intrinsic_method(void) { test_hover_fixture("hover_body_intrinsic_method"); }
 static void test_hover_static_call(void)          { test_hover_fixture("hover_static_call"); }
 
+/* `try` (#2037): the keyword explains itself, the operand hovers as ever. */
+static void test_hover_try_value(void)     { test_hover_fixture("hover_try_value"); }
+static void test_hover_try_void(void)      { test_hover_fixture("hover_try_void"); }
+static void test_hover_try_lambda(void)    { test_hover_fixture("hover_try_lambda"); }
+static void test_hover_try_no_result(void) { test_hover_fixture("hover_try_no_result"); }
+static void test_hover_try_operand(void)   { test_hover_fixture("hover_try_operand"); }
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_hover_policy_heap);
@@ -182,5 +189,10 @@ int main(void) {
     RUN_TEST(test_hover_body_builtin_method);
     RUN_TEST(test_hover_body_intrinsic_method);
     RUN_TEST(test_hover_static_call);
+    RUN_TEST(test_hover_try_value);
+    RUN_TEST(test_hover_try_void);
+    RUN_TEST(test_hover_try_lambda);
+    RUN_TEST(test_hover_try_no_result);
+    RUN_TEST(test_hover_try_operand);
     return UNITY_END();
 }

@@ -28,6 +28,7 @@
 #include "analyzer/types.h"
 #include "parser/ast.h"
 #include "parser/printer.h"
+#include "lexer/lexer.h"
 #include "diagnostics/diagnostics.h"
 #include "util/arena.h"
 
@@ -958,6 +959,141 @@ static const char *expression_type_markdown(Iron_Node *node, Iron_Arena *arena) 
     return sb.buf;
 }
 
+/* ── `try` (#2037) ────────────────────────────────────────────────── */
+
+/* The Result[T, E] a `try` works on: the prelude's enum of two type
+ * arguments. A program cannot declare another type of that name (E0201). */
+static bool hover_is_result(const Iron_Type *t) {
+    return t && t->kind == IRON_TYPE_ENUM && t->enu.decl && t->enu.decl->name &&
+           strcmp(t->enu.decl->name, "Result") == 0 && t->enu.type_arg_count == 2 &&
+           t->enu.type_args && t->enu.type_args[0] && t->enu.type_args[1];
+}
+
+typedef struct {
+    const Iron_Node *target;
+    const Iron_Node *funcs[64];   /* the functions and lambdas around the walk */
+    int              depth;
+    const Iron_Node *found;       /* the innermost one around `target` */
+    bool             done;
+} TryOwner;
+
+static bool is_function_node(const Iron_Node *n) {
+    return n->kind == IRON_NODE_FUNC_DECL || n->kind == IRON_NODE_METHOD_DECL ||
+           n->kind == IRON_NODE_LAMBDA;
+}
+
+static bool try_owner_visit(Iron_Visitor *v, Iron_Node *n) {
+    TryOwner *o = (TryOwner *)v->ctx;
+    if (o->done) return false;
+    if (n == o->target) {
+        o->found = (o->depth > 0 && o->depth <= 64) ? o->funcs[o->depth - 1] : NULL;
+        o->done = true;
+        return false;
+    }
+    if (is_function_node(n)) {
+        if (o->depth < 64) o->funcs[o->depth] = n;
+        o->depth++;
+    }
+    return true;
+}
+
+static void try_owner_leave(Iron_Visitor *v, Iron_Node *n) {
+    TryOwner *o = (TryOwner *)v->ctx;
+    if (!o->done && is_function_node(n)) o->depth--;
+}
+
+/* Hover on the `try` keyword: what the expression gives and where an Err
+ * goes, with the types of this site when the checker resolved them. NULL
+ * when (line, col) is not on the keyword; the hover of the expression
+ * shows then. */
+static const char *try_keyword_markdown(const IronLsp_Document *doc, Iron_Program *program,
+                                        Iron_Node *node, uint32_t line, uint32_t col,
+                                        Iron_Arena *arena, Iron_Span *out_span) {
+    if (node->kind != IRON_NODE_UNARY) return NULL;
+    Iron_UnaryExpr *ue = (Iron_UnaryExpr *)node;
+    if ((int)ue->op != (int)IRON_TOK_TRY) return NULL;
+    if (line != node->span.line || col < node->span.col || col > node->span.col + 2) return NULL;
+    size_t off = ilsp_byte_of_line(&doc->line_idx, line - 1) + (node->span.col - 1);
+    if (off + 3 > doc->text_len || memcmp(doc->text + off, "try", 3) != 0) return NULL;
+    *out_span = iron_span_make(node->span.filename, line, node->span.col,
+                               line, node->span.col + 2);
+
+    SB sb; sb_init(&sb, arena);
+    const Iron_Type *ot = ue->operand
+        ? ((Iron_ExprNode *)ue->operand)->resolved_type : NULL;
+    if (!hover_is_result(ot) || ot->enu.type_args[0]->kind == IRON_TYPE_ERROR ||
+        ot->enu.type_args[1]->kind == IRON_TYPE_ERROR) {
+        sb_append(&sb, "`try e` takes a `Result[T, E]`: it gives the `T` of an `Ok`, and "
+                       "an `Err` is returned from the enclosing function at once.");
+        return sb.buf;
+    }
+    const Iron_Type *T = ot->enu.type_args[0];
+    const char *ts = iron_type_to_string(T, arena);
+    const char *es = iron_type_to_string(ot->enu.type_args[1], arena);
+    sb_append(&sb, "```iron\ntry: ");
+    sb_append(&sb, ts ? ts : "?");
+    sb_append(&sb, "\n```\n\n");
+    if (T->kind == IRON_TYPE_VOID) {
+        sb_append(&sb, "Goes on after an `Ok`.");
+    } else {
+        sb_append(&sb, "The `");
+        sb_append(&sb, ts ? ts : "?");
+        sb_append(&sb, "` of an `Ok`.");
+    }
+
+    /* Where the Err goes: the innermost function or lambda, when it
+     * returns a Result. Anything else is an error the checker reports. */
+    TryOwner owner = { .target = node };
+    Iron_Visitor v = { .ctx = &owner, .visit_node = try_owner_visit,
+                       .post_visit = try_owner_leave };
+    for (int i = 0; i < program->decl_count && !owner.done; i++) {
+        Iron_Node *d = program->decls[i];
+        if (!d || !hover_span_covers(&d->span, line, col)) continue;
+        owner.depth = 0;
+        iron_ast_walk(d, &v);
+    }
+    const Iron_Type *rt = NULL;
+    const char *type_name = NULL, *name = NULL;
+    if (owner.found && owner.found->kind == IRON_NODE_FUNC_DECL) {
+        const Iron_FuncDecl *fd = (const Iron_FuncDecl *)owner.found;
+        rt = fd->resolved_return_type;
+        name = fd->name;
+    } else if (owner.found && owner.found->kind == IRON_NODE_METHOD_DECL) {
+        const Iron_MethodDecl *md = (const Iron_MethodDecl *)owner.found;
+        rt = md->resolved_return_type;
+        type_name = md->type_name;
+        name = md->method_name;
+    } else if (owner.found) {
+        const Iron_Type *lt = ((const Iron_LambdaExpr *)owner.found)->resolved_type;
+        rt = lt && lt->kind == IRON_TYPE_FUNC ? lt->func.return_type : NULL;
+    }
+    if (owner.found && hover_is_result(rt) && (name || owner.found->kind == IRON_NODE_LAMBDA)) {
+        const char *rs = iron_type_to_string(rt, arena);
+        sb_append(&sb, " An `Err(");
+        sb_append(&sb, es ? es : "?");
+        sb_append(&sb, ")` is returned at once from ");
+        if (name) {
+            sb_append(&sb, "`");
+            if (type_name) {
+                sb_append(&sb, type_name);
+                sb_append(&sb, ".");
+            }
+            sb_append(&sb, name);
+            sb_append(&sb, "`");
+        } else {
+            sb_append(&sb, "the lambda");
+        }
+        sb_append(&sb, ", as the `Err` of its `");
+        sb_append(&sb, rs ? rs : "?");
+        sb_append(&sb, "`.");
+    } else {
+        sb_append(&sb, " An `Err(");
+        sb_append(&sb, es ? es : "?");
+        sb_append(&sb, ")` is returned at once from the enclosing function.");
+    }
+    return sb.buf;
+}
+
 /* The borrow checker's record of a function or method declaration. */
 static const Iron_BorrowFunc *borrow_func_of(const struct Iron_BorrowResult *borrow,
                                              const Iron_Node *decl) {
@@ -1129,6 +1265,21 @@ void ilsp_facade_hover(struct IronLsp_Server   *server,
         if (hover_pos_to_line_col(doc, pos, enc, &line, &col)) {
             Iron_Node *inner = hover_descend_into_func_body(node, line, col);
             if (inner) node = inner;
+        }
+    }
+
+    /* The `try` keyword explains itself; its operand hovers as ever. */
+    {
+        uint32_t tl = 0, tc = 0;
+        Iron_Span range;
+        const char *md = hover_pos_to_line_col(doc, pos, enc, &tl, &tc)
+                             ? try_keyword_markdown(doc, program, node, tl, tc, arena, &range)
+                             : NULL;
+        if (md) {
+            out->markdown = md;
+            out->range = ilsp_span_to_lsp_range(range, doc, enc);
+            out->has_range = true;
+            goto done;
         }
     }
 

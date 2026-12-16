@@ -1078,6 +1078,9 @@ if(IRON_BUILD_LSP)
         # Classifies + sorts + dedups + optionally unused-removes the leading
         # Iron_ImportDecl run and emits a single TextEdit replacing its span.
         src/lsp/facade/edit/codeaction/organize_imports.c
+        # "Rewrite with 'try'" (#2037): the refactoring offered on a
+        # hand-written `match` that returns the Err of a Result.
+        src/lsp/facade/edit/codeaction/rewrite_try.c
         # Phase 4 Plan 04-06 (EDIT-10, EDIT-11, EDIT-12, D-09, D-10, D-11):
         # rename surface. prepare.c classifies the cursor (6-category reject
         # + 4-category accept); collision.c wraps iron_scope_lookup + keyword

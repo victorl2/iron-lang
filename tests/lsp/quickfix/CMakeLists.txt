@@ -90,4 +90,22 @@ foreach(slug
         TIMEOUT 60)
 endforeach()
 
+# "Rewrite with 'try'" (#2037): the refactoring offered on a hand-written
+# propagation of a Result's Err, driven on sources analyzed by the facade.
+add_executable(test_rewrite_try
+    test_rewrite_try.c
+    ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/rewrite_try.c
+    ${_PHASE34_QF_CODEACTION_SRC})
+target_include_directories(test_rewrite_try PRIVATE
+    ${CMAKE_SOURCE_DIR}/src
+    ${CMAKE_SOURCE_DIR}/src/vendor
+    ${CMAKE_BINARY_DIR}/generated)
+target_compile_definitions(test_rewrite_try PRIVATE _GNU_SOURCE)
+target_link_libraries(test_rewrite_try
+    iron_compiler iron_runtime iron_stdlib unity pthread m)
+add_test(NAME test_rewrite_try COMMAND test_rewrite_try)
+set_tests_properties(test_rewrite_try PROPERTIES
+    LABELS "quickfix;lsp-unit"
+    TIMEOUT 120)
+
 endif() # IRON_BUILD_LSP

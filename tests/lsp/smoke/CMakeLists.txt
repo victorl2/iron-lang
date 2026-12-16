@@ -25,6 +25,16 @@ if(Python3_FOUND AND IRON_BUILD_LSP)
         LABELS "smoke;lsp_smoke"
         TIMEOUT 300)
 
+    # The `try` keyword (#2037): the "Rewrite with 'try'" action, hover,
+    # keyword completion and semantic tokens. Plain Python as well.
+    add_test(
+        NAME lsp_try_keyword
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/try_keyword.py
+            $<TARGET_FILE:ironls>)
+    set_tests_properties(lsp_try_keyword PROPERTIES
+        LABELS "smoke;lsp_smoke"
+        TIMEOUT 120)
+
     # A package's files are analyzed together: names of the other files
     # resolve, visibility between files is checked, references and
     # workspace symbols cross files. Plain Python as well.

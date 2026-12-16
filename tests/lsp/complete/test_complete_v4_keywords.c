@@ -21,6 +21,7 @@
 #include "lsp/facade/edit/complete/keyword_filter.h"
 #include "lsp/facade/edit/complete/context_classify.h"
 #include "lsp/store/document.h"
+#include "keyword_mirror.h"
 #include "analyzer/analyzer.h"
 #include "diagnostics/diagnostics.h"
 #include "parser/ast.h"
@@ -289,6 +290,34 @@ static void test_keyword_in(void) {
     run_keyword_pair("in", src, 2, 11, 5, 5);
 }
 
+/* `try` (#2037) is in the list the lexer's table generates, and is
+ * offered where `await` is: where an expression or a statement starts,
+ * not where a type or a member is written. */
+static void test_keyword_try(void) {
+    bool listed = false;
+    for (size_t i = 0; i < ILSP_COMPLETION_KEYWORD_COUNT; i++) {
+        if (strcmp(ILSP_COMPLETION_KEYWORDS[i], "try") == 0) listed = true;
+    }
+    TEST_ASSERT_TRUE_MESSAGE(listed, "`try` is not in the completion keyword list");
+
+    const char *src =
+        "func num(n: Int) -> Result[Int, String] { return Result.Ok(n) }\n"
+        "func twice(n: Int) -> Result[Int, String] {\n"
+        "    val a = num(n)\n"
+        "    \n"
+        "    val b: Int = 2\n"
+        "    return a.\n"
+        "}\n";
+    /* VISIBLE: line 3 col 13 (after `= `, where an expression starts). */
+    /* HIDDEN:  line 5 col 12 (after `:`, a type). */
+    run_keyword_pair("try", src, 3, 13, 5, 12);
+    run_keyword_pair("await", src, 3, 13, 5, 12);
+    /* VISIBLE: line 4 col 5 (a statement starts: `try step()`). */
+    /* HIDDEN:  line 6 col 14 (after `a.`, a member). */
+    run_keyword_pair("try", src, 4, 5, 6, 14);
+    run_keyword_pair("await", src, 4, 5, 6, 14);
+}
+
 /* ── Driver ───────────────────────────────────────────────────────── */
 
 int main(void) {
@@ -304,5 +333,6 @@ int main(void) {
     RUN_TEST(test_keyword_threadsafe);
     RUN_TEST(test_keyword_leak);
     RUN_TEST(test_keyword_in);
+    RUN_TEST(test_keyword_try);
     return UNITY_END();
 }
