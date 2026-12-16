@@ -7489,6 +7489,9 @@ written as a statement of its own, like a call of a function that returns
 nothing (`E0388` when it is used as a value, section 2.1.1). `Task[Void]`
 is written wherever a handle type is: a binding, a parameter, a result, a
 field, a `[Task[Void]]` list.
+A body that returns a value returns one on every path: a bare `return`
+beside a `return value` is `E0215`, and a body that can reach its end
+after a `return value` is `E0293`, as for a function with a result type.
 A handle can be awaited once (`E0325`). Its `take()` method transfers the
 right to await to a new handle. This lets a function return a handle or
 store it in a field or a list. For example, `jobs.push(h.take())` moves a

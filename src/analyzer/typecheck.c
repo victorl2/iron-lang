@@ -4810,30 +4810,36 @@ static int classify_null_check(TypeCtx *ctx, Iron_Node *expr, const char **out_n
  * return statement to suppress). Never returns true on ambiguous code. */
 /* The `return value` statements of a spawn body, at any depth but not in a
  * nested lambda or spawn (those return for themselves), in source order. */
+static void spawn_returns_of(Iron_Node *n, bool bare, Iron_ReturnStmt ***out);
 static void spawn_returns(Iron_Node *n, Iron_ReturnStmt ***out) {
+    spawn_returns_of(n, false, out);
+}
+
+/* The same for the bare `return`s when `bare`. */
+static void spawn_returns_of(Iron_Node *n, bool bare, Iron_ReturnStmt ***out) {
     if (!n) return;
     if (n->kind == IRON_NODE_RETURN) {
-        if (((Iron_ReturnStmt *)n)->value) arrput(*out, (Iron_ReturnStmt *)n);
+        if ((((Iron_ReturnStmt *)n)->value == NULL) == bare) arrput(*out, (Iron_ReturnStmt *)n);
     } else if (n->kind == IRON_NODE_BLOCK) {
         Iron_Block *b = (Iron_Block *)n;
-        for (int i = 0; i < b->stmt_count; i++) spawn_returns(b->stmts[i], out);
+        for (int i = 0; i < b->stmt_count; i++) spawn_returns_of(b->stmts[i], bare, out);
     } else if (n->kind == IRON_NODE_IF) {
         Iron_IfStmt *is = (Iron_IfStmt *)n;
-        spawn_returns(is->body, out);
-        for (int i = 0; i < is->elif_count; i++) spawn_returns(is->elif_bodies[i], out);
-        spawn_returns(is->else_body, out);
+        spawn_returns_of(is->body, bare, out);
+        for (int i = 0; i < is->elif_count; i++) spawn_returns_of(is->elif_bodies[i], bare, out);
+        spawn_returns_of(is->else_body, bare, out);
     } else if (n->kind == IRON_NODE_WHILE) {
-        spawn_returns(((Iron_WhileStmt *)n)->body, out);
+        spawn_returns_of(((Iron_WhileStmt *)n)->body, bare, out);
     } else if (n->kind == IRON_NODE_FOR && !((Iron_ForStmt *)n)->is_parallel) {
-        spawn_returns(((Iron_ForStmt *)n)->body, out);
+        spawn_returns_of(((Iron_ForStmt *)n)->body, bare, out);
     } else if (n->kind == IRON_NODE_IN_ARENA) {
-        spawn_returns(((Iron_InArenaBlock *)n)->body, out);
+        spawn_returns_of(((Iron_InArenaBlock *)n)->body, bare, out);
     } else if (n->kind == IRON_NODE_MATCH) {
         Iron_MatchStmt *ms = (Iron_MatchStmt *)n;
         for (int i = 0; i < ms->case_count; i++)
             if (ms->cases[i] && ms->cases[i]->kind == IRON_NODE_MATCH_CASE)
-                spawn_returns(((Iron_MatchCase *)ms->cases[i])->body, out);
-        spawn_returns(ms->else_body, out);
+                spawn_returns_of(((Iron_MatchCase *)ms->cases[i])->body, bare, out);
+        spawn_returns_of(ms->else_body, bare, out);
     }
 }
 
@@ -4869,6 +4875,45 @@ static bool stmt_always_returns(Iron_Node *node) {
                 if (!mc || !stmt_always_returns(mc->body)) return false;
             }
             return !ms->else_body || stmt_always_returns(ms->else_body);
+        }
+        default:
+            return false;
+    }
+}
+
+/* Does a spawn body end in a `return` on every path? As the lowering sees
+ * it: a `return` anywhere in a block ends the block (what follows is dead),
+ * and a loop may run no times. */
+static bool spawn_body_returns(Iron_Node *node) {
+    if (!node) return false;
+    switch ((int)node->kind) {
+        case IRON_NODE_RETURN:
+        case IRON_NODE_ERROR:
+            return true;
+        case IRON_NODE_BLOCK: {
+            Iron_Block *b = (Iron_Block *)node;
+            for (int i = 0; i < b->stmt_count; i++)
+                if (spawn_body_returns(b->stmts[i])) return true;
+            return false;
+        }
+        case IRON_NODE_IN_ARENA:
+            return spawn_body_returns(((Iron_InArenaBlock *)node)->body);
+        case IRON_NODE_IF: {
+            Iron_IfStmt *is = (Iron_IfStmt *)node;
+            if (!is->else_body) return false;
+            for (int i = 0; i < is->elif_count; i++)
+                if (!spawn_body_returns(is->elif_bodies[i])) return false;
+            return spawn_body_returns(is->body) && spawn_body_returns(is->else_body);
+        }
+        case IRON_NODE_MATCH: {
+            Iron_MatchStmt *ms = (Iron_MatchStmt *)node;
+            if (ms->case_count == 0 && !ms->else_body) return false;
+            for (int i = 0; i < ms->case_count; i++) {
+                Iron_MatchCase *mc = (Iron_MatchCase *)ms->cases[i];
+                if (!mc || mc->kind != IRON_NODE_MATCH_CASE || !spawn_body_returns(mc->body))
+                    return false;
+            }
+            return !ms->else_body || spawn_body_returns(ms->else_body);
         }
         default:
             return false;
@@ -17009,6 +17054,27 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                         emit_error(ctx, IRON_ERR_RETURN_TYPE, rets[i]->span, msg,
                                    "every return of a spawn body gives the value await yields: return one type");
                     }
+                }
+                /* A body that returns a value returns one on every path
+                 * (#1545): a bare `return`, or the end of the body, beside a
+                 * `return value` passed checking and failed in the build
+                 * (E0905, an internal error of the lowering). */
+                if (arrlen(rets) > 0) {
+                    Iron_ReturnStmt **bare = NULL;
+                    spawn_returns_of(ss->body, true, &bare);
+                    for (int i = 0; i < (int)arrlen(bare); i++)
+                        emit_error(ctx, IRON_ERR_RETURN_TYPE, bare[i]->span,
+                                   "return type mismatch: the spawn body returns a value, "
+                                   "and this `return` gives none",
+                                   "every return of a spawn body gives the value await yields; "
+                                   "a body that returns nothing has no `return value` at all");
+                    if (arrlen(bare) == 0 && !spawn_body_returns(ss->body))
+                        emit_error(ctx, IRON_ERR_MISSING_RETURN, rets[0]->span,
+                                   "the spawn body returns a value here and may reach its "
+                                   "end without returning one",
+                                   "return a value on every path: await yields what the body "
+                                   "returns");
+                    arrfree(bare);
                 }
                 arrfree(rets);
                 /* no `return value`: the task returns nothing (lowered as a

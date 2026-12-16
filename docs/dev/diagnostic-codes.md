@@ -124,7 +124,7 @@ the invalid internal state being reported.
 | E0290 | `IRON_ERR_CANCELLED` | Analysis was cancelled by the language-server client. | Cancel an in-flight analysis request. | emitted |
 | E0291 | `IRON_ERR_COMPTIME_FS_DISABLED_IN_LSP_MODE` | LSP analysis refuses compile-time filesystem access. | Call `read_file` during editor analysis. | emitted |
 | E0292 | `IRON_ERR_TYPE_MISMATCH_LITERAL` | Literal cannot be adapted to the required type. | Assign `300` to `Int8`. | emitted |
-| E0293 | `IRON_ERR_MISSING_RETURN` | Value-returning function has a path with no return. | End `func f() -> Int` without returning. | emitted |
+| E0293 | `IRON_ERR_MISSING_RETURN` | Value-returning function, or spawn body that returns a value, has a path with no return. | End `func f() -> Int` without returning; `spawn("a") { if c { return 1 } }`. | emitted |
 | E0294 | `IRON_ERR_PTR_ADDRESS_NOT_UNCHECKED` | Address-of cannot create an unchecked pointer. | Initialize `*unchecked Int` with `x`. | emitted |
 | E0295 | `IRON_ERR_PTR_ARITH_CHECKED` | Pointer arithmetic helper requires an unchecked pointer. | Pass `*Int` to `Ptr.offset`. | emitted |
 | E0383 | `IRON_ERR_OPAQUE_POINTER` | An access or arithmetic operation on an opaque unchecked pointer. | Read `p.field` through `*unchecked Void`, or call `Ptr.offset(p, 1)` on it. | emitted |

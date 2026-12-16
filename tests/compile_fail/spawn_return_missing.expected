@@ -1,0 +1,1 @@
+error[E0293]: the spawn body returns a value here and may reach its end without returning one
