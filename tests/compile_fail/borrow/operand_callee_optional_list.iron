@@ -1,0 +1,14 @@
+-- #2007, not kept: an optional list is neither held by the callee nor
+-- pinned by the caller. The callee clears the global it was lent.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var g: [String]? = [name(1), name(2)]
+func cl(p: [String]?) -> Int {
+    g = null
+    if p != null { return p[0].upper().len() }
+    return 0
+}
+
+//iron:borrow
+func main() {
+    println("{cl(g)}")
+}

@@ -1,0 +1,17 @@
+-- #2007, not kept: an optional map is neither held by the callee nor
+-- pinned by the caller. The callee clears the global it was lent.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var gm: Map[String, String]? = null
+func cl(p: Map[String, String]?) -> Int {
+    gm = null
+    if p != null { return p.get_or("k", "none").upper().len() }
+    return 0
+}
+
+//iron:borrow
+func main() {
+    var m = Map[String, String]()
+    m.put("k", name(1))
+    gm = m.take()
+    println("{cl(gm)}")
+}

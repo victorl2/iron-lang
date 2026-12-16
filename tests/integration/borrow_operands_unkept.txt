@@ -6,15 +6,6 @@
 # fails when a fixture listed here stops reading freed memory, so the list
 # only shrinks.
 #
-# The callee itself, by name, changes the place it was lent (no later
-# operand, no function value): the caller would have to know what the
-# callee changes.
-operand_callee_assigns_global callee
-operand_callee_call_result_receiver callee
-operand_callee_callback_field callee
-operand_callee_holds_element callee
-operand_drop_in_callee callee
-operand_receiver_behind_handle callee
 # The operand is given by address (a `var` argument, the receiver of a
 # method that changes it): there is no value to keep, the place is gone.
 operand_deep_receiver address
@@ -31,9 +22,6 @@ operand_map_remove_runs_drop block
 operand_shared_map_remove_runs_drop block
 operand_shared_set_remove_runs_drop block
 operand_slice_runs_copy block
-# `forEach` lends each element to the function, which replaces it (the
-# loop of #1538 inside the runtime).
-operand_for_each_element element
 # An interface value is changed where it is by a method of the interface
 # (a list it owns grows): nothing is released at the place, so the hold of
 # the place (#2023) has nothing to park (#2032).
@@ -49,3 +37,15 @@ operand_interface_element_reversed reversed
 # an object given beside it: the keep looks at the types of the operands
 # and does not see it, for any kind of operand (#2050).
 operand_interface_function_in_object carried
+# The callee changes the place it was lent (#2007) and the parameter is of a
+# kind that is neither held by the callee nor pinned by the caller: holding
+# it would copy a list or a map, or run a `copy` block, on every call, and
+# an optional list, an optional map and a set have no pin (#2027, which
+# covers the interface value as well).
+operand_callee_copy_block kind
+operand_callee_interface_value kind
+operand_callee_object_fields kind
+operand_callee_optional_list kind
+operand_callee_optional_map kind
+operand_callee_readonly_self kind
+operand_callee_set kind

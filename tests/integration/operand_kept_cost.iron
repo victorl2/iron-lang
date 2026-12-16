@@ -22,6 +22,10 @@ object Shelf {
         self.count += 1
         return self.count
     }
+    func rename() -> Int {
+        self.label = name(self.count)
+        return self.count
+    }
 }
 var g = name(3)
 
@@ -45,9 +49,9 @@ func quiet_private_list(n: Int) -> Int {
 func quiet_parameter(s: String, xs: [String], n: Int) -> Int {
     return width(s, key_of(n)) + total(xs, key_of(n))
 }
-func quiet_private_function_value(n: Int, f: func() -> Void) -> Int {
+func quiet_private_function_value(n: Int) -> Int {
     val s = name(n)
-    return after(s, f)
+    return after(s, func() {})
 }
 -- A method of String that the runtime implements, and a lookup in a Map
 -- with a plain key and a number for value, run no code of the program.
@@ -126,10 +130,54 @@ func kept_interface_receiver(p: shared Panel, f: func() -> Void) -> Int { return
 -- A later operand that is a call, on a place other code can reach.
 func kept_field_behind_handle(h: shared Shelf) -> Int { return width(h.label, h.next()) }
 func kept_global(h: shared Shelf) -> Int { return width(g, h.next()) }
-func kept_list_behind_handle(h: shared Shelf) -> Int { return total(h.items, h.next()) }
+-- (For a list the later operand has to change a place that owns memory:
+-- one that only counts leaves every list where it is, and the pin goes.)
+func kept_list_behind_handle(h: shared Shelf) -> Int { return total(h.items, h.rename()) }
 func kept_function_value(h: shared Shelf, f: func() -> Void) -> Int { return after(h.label, f) }
 func kept_interpolation(h: shared Shelf) -> String { return "{h.label} {h.next()}" }
 func kept_operator(h: shared Shelf) -> String { return h.label + name(h.next()) }
+
+-- What a function was lent (#2007). A function that changes no place but
+-- its own locals holds nothing, whatever it frees of its own; one that
+-- may change a place somebody else can reach holds its parameter.
+func quiet_callee_reads(s: String, n: Int) -> Int {
+    val u = s.upper()
+    println("{u} {n}")
+    return u.len() + s.index_of("n")
+}
+func quiet_callee_counts(h: shared Shelf, s: String) -> Int {
+    h.count = h.count + s.len()
+    return h.count
+}
+func quiet_callee_local_values(s: String, n: Int) -> Int {
+    var best = s.upper()
+    if n > 2 { best = s.lower() }
+    return best.len()
+}
+func kept_callee_assigns_global(s: String) -> Int {
+    g = name(4)
+    return s.len()
+}
+func kept_callee_assigns_field(h: shared Shelf, s: String) -> Int {
+    h.label = name(5)
+    return s.len()
+}
+func kept_callee_runs_function(s: String, f: func() -> Void) -> Int {
+    f()
+    return s.len()
+}
+-- A list lent to a function is pinned by the caller, and the pin is taken
+-- away when the function changes no place but its own locals.
+func summarize(xs: [String]) -> Int {
+    val u = xs[0].upper()
+    return u.len()
+}
+func relabel(xs: [String]) -> Int {
+    g = name(6)
+    return xs.len()
+}
+func quiet_list_to_reader(h: shared Shelf) -> Int { return summarize(h.items) }
+func kept_list_to_writer(h: shared Shelf) -> Int { return relabel(h.items) }
 
 func main() {
     val h = shared Shelf()
@@ -137,7 +185,7 @@ func main() {
     idx.put("a", 1)
     val n = quiet_constant(h) + quiet_local(h, 1) + quiet_field(h) + quiet_arithmetic(h, 1) +
             quiet_length(h) + quiet_no_later(h) + quiet_private_string(1) + quiet_private_list(1) +
-            quiet_parameter(g, h.items, 1) + quiet_private_function_value(1, func() {}) +
+            quiet_parameter(g, h.items, 1) + quiet_private_function_value(1) +
             kept_field_behind_handle(h) + kept_global(h) + kept_list_behind_handle(h) +
             kept_function_value(h, func() {}) + quiet_string_method(h, g) + quiet_map_lookup(h, idx, "a") +
             quiet_subscript_proved(h)
@@ -146,5 +194,8 @@ func main() {
             quiet_interface_owns_nothing(p, func() {}) + kept_interface_function_value(p, func() {}) +
             kept_interface_later_operand(p) + kept_interface_receiver(p, func() {})
     println("{m}")
-    println("{n} {kept_interpolation(h)} {kept_operator(h)}")
+    val c = quiet_callee_reads(g, 1) + quiet_callee_counts(h, g) + quiet_callee_local_values(g, 3) +
+            kept_callee_assigns_global(g) + kept_callee_assigns_field(h, h.label) +
+            kept_callee_runs_function(g, func() {}) + quiet_list_to_reader(h) + kept_list_to_writer(h)
+    println("{n} {c} {kept_interpolation(h)} {kept_operator(h)}")
 }

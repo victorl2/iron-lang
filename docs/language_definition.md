@@ -5138,6 +5138,19 @@ keeps an operand that is in use by value, in every mode:
   its receiver, called on the place while the value is lent, can still
   free what the operation reads.
 <!-- /unreleased -->
+<!-- unreleased -->
+- A function holds what it was lent for as long as it runs when its own
+  body may change a place that is not its own (it assigns a global, a
+  field or an element of something it did not create, or calls a function
+  that does): a parameter taken by value that is a `String`, a function
+  value, a `shared` or `weak` handle, or an object, tuple, optional or enum
+  made of such parts and of plain values only. The parameter keeps the
+  value it was given: with `func f(k: String)` that assigns the global `g`
+  and then reads `k`, `f(g)` reads the string `g` held when the call was
+  made. Nothing is retained at the call. A list or a map lent to such a
+  function is pinned by the caller for the call, and the function stops
+  with the same panic when it changes that list or map.
+<!-- /unreleased -->
 
 An operand is kept when something that runs before the operation is done
 could free it: a later operand that is a call, a construction or anything
@@ -5157,11 +5170,10 @@ can change it.
 
 Not kept, and so not protected where the checker does not run: an operand
 in use by address (a `var` argument, the receiver of a method that changes
-it), <!-- released: an interface value, --><!-- unreleased -->an interface value that is an element of a list, that lies in an element moved inside its buffer, or that is changed where it is by one of its methods,<!-- /unreleased --> a set, an object that owns a list or holds an
-interface value, a place that the function called changes by itself (`f(g)`
-where `f` assigns the global `g`), and a collection changed by the `drop`
-or `copy` block of its own elements while a built-in works on it. The
-checker rejects each of these where it runs.
+it), <!-- released: an interface value, --><!-- unreleased -->an interface value that is an element of a list, that lies in an element moved inside its buffer, or that is changed where it is by one of its methods,<!-- /unreleased --> a set, <!-- released: an object that owns a list or holds an interface value, a place that the function called changes by itself (`f(g)` where `f` assigns the global `g`), --><!-- unreleased -->an optional list or map, an object that owns a list or a map, holds an interface value or has a `copy` or `drop` block (also as the receiver of a `readonly` method), an enum whose payload is recursive or holds a list or a map, a fixed array of values that own memory, an interface value lent to a function that itself changes the place it was read from (`f(g)` where `f` assigns the global `g`),<!-- /unreleased -->
+and a collection changed by the `drop` or `copy` block of its own elements
+while a built-in works on it. The checker rejects each of these where it
+runs.
 
 Write the later operand first to fix such a call (`val n = drain(xs)`,
 then `width(xs[0], n)`), or pass a copy (`xs[0].copy()`).

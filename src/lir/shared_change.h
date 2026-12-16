@@ -1,0 +1,65 @@
+#ifndef IRON_LIR_SHARED_CHANGE_H
+#define IRON_LIR_SHARED_CHANGE_H
+
+/* Which functions may change a place that is not their own (#2007).
+ *
+ * A function is handed its by-value arguments as they sit in the caller's
+ * places: no copy, no retain. What it was lent stays good as long as the
+ * place it was read from is not replaced. The place is the caller's, or
+ * reachable from a global, a handle or an address: only a write to memory
+ * that is not a local of the running function, or code this module cannot
+ * see, can replace it.
+ *
+ * `true` for a function means it may, itself or through what it calls:
+ *   - store a value that owns memory anywhere but in a local slot of its
+ *     own (a global, a field behind `self`, a handle or a pointer, an
+ *     element, a `var` parameter, a variable a closure shares);
+ *   - drop or release a value it did not read from a local slot of its own;
+ *   - run a `drop` or `copy` block, or drop a value whose type hides what
+ *     dropping it runs (an interface value, a function value);
+ *   - call a function value, an interface method, a foreign function, a
+ *     function of a library, or a runtime function given anything but
+ *     numbers, Booleans and strings;
+ *   - spawn, await, or free.
+ * `false` means none of these can happen while the function runs, so
+ * whatever it was lent outlives the call. Every instruction kind and every
+ * type not listed as harmless counts as a change: the table errs towards
+ * `true`. A function missing from the map is `true`. */
+
+#include "lir/lir.h"
+#include <stdbool.h>
+
+typedef struct { char *key; bool value; } IronLIR_SharedChangeEntry;
+
+/* The table for every function of `module` that has a body. Free it with
+ * iron_lir_shared_change_free. */
+IronLIR_SharedChangeEntry *iron_lir_shared_change_compute(IronLIR_Module *module);
+void iron_lir_shared_change_free(IronLIR_SharedChangeEntry *map);
+bool iron_lir_shared_change_lookup(IronLIR_SharedChangeEntry *map, const char *name);
+
+/* Whether `in` of `fn` may change a place that is not a local of `fn`.
+ * `own_locals` says a drop or a store that touches only a local slot of
+ * `fn` is no change (the question a callee asks about what it was lent);
+ * without it only a local String slot is left out (the question a pin on a
+ * list asks: a local list may be the pinned one). */
+bool iron_lir_instr_changes_shared(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Instr *in,
+                                   IronLIR_SharedChangeEntry *map, bool own_locals);
+
+/* Whether the copy a `val` binding makes of a value of type `t` only
+ * retains what the value shares (a String, a function value, a handle, and
+ * an object, tuple, optional or enum made of these and of numbers, with no
+ * `copy` block): the copy is the same value and costs a count. Needs
+ * IronLIR_Module.user_glue. */
+bool iron_lir_copy_is_retain(IronLIR_Module *module, const Iron_Type *t);
+
+/* A function is lent its by-value arguments. Where its body may change a
+ * place that is not its own (the table above), each parameter marked in
+ * IronLIR_Func.param_hold is held for the body: a handle is retained on
+ * entry and released before every return; any other value gets the copy a
+ * `val` binding makes, in the parameter's own slot, dropped before every
+ * return (only values for which iron_lir_copy_is_retain holds are marked). A function that changes nothing is left as it is, and its marks
+ * are cleared. Runs once, on the functions as hir_to_lir flattened them,
+ * before SSA construction. Returns the number of parameters held. */
+int iron_lir_hold_lent_params(IronLIR_Module *module);
+
+#endif /* IRON_LIR_SHARED_CHANGE_H */

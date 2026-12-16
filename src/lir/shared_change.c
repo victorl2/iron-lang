@@ -1,0 +1,738 @@
+/* shared_change.c: which functions may change a place that is not their
+ * own (#2007). The contract is in shared_change.h.
+ *
+ * A seed per function from its own instructions, then a fixpoint over the
+ * calls of functions that have a body. Everything that is not known to be
+ * harmless counts as a change. */
+
+#include "lir/shared_change.h"
+#include "parser/ast.h"
+#include "vendor/stb_ds.h"
+
+#include <string.h>
+
+/* ── Types ───────────────────────────────────────────────────────────────── */
+
+#define TYPE_DEPTH 12
+
+static bool type_is_scalar(const Iron_Type *t) {
+    return t && (iron_type_is_numeric(t) || t->kind == IRON_TYPE_BOOL ||
+                 t->kind == IRON_TYPE_NULL || t->kind == IRON_TYPE_VOID);
+}
+
+/* A number, a Bool, a String, a view of bytes, or an optional of one: a
+ * runtime function given only these has no way to a place of the program. */
+static bool type_is_plain_value(const Iron_Type *t) {
+    if (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+    return type_is_scalar(t) || (t && (t->kind == IRON_TYPE_STRING || t->kind == IRON_TYPE_VIEW));
+}
+
+static Iron_Type *field_type(const Iron_Node *f) {
+    const Iron_Field *fd = (const Iron_Field *)f;
+    if (!fd) return NULL;
+    return fd->resolved_type ? fd->resolved_type : fd->field_type_cached;
+}
+
+/* The objects the runtime implements: what dropping one runs is decided by
+ * its type arguments, which only Map, Set and Box carry in the type. */
+static bool object_is_plain_decl(const Iron_ObjectDecl *od) {
+    return od && od->name && !od->extends_name && od->generic_param_count == 0;
+}
+
+/* Whether a value of type `t` may own memory, so that replacing it frees
+ * something. Unknown types do. */
+static bool type_may_own(const Iron_Type *t, int depth) {
+    if (!t || depth > TYPE_DEPTH) return true;
+    if (type_is_scalar(t)) return false;
+    switch ((int)t->kind) {
+    case IRON_TYPE_PTR:
+    case IRON_TYPE_VIEW:
+    case IRON_TYPE_SIMD:
+        return false;
+    case IRON_TYPE_NULLABLE:
+        return type_may_own(t->nullable.inner, depth + 1);
+    case IRON_TYPE_TUPLE:
+        for (int i = 0; i < t->tuple.elem_count; i++)
+            if (!t->tuple.elem_types || type_may_own(t->tuple.elem_types[i], depth + 1)) return true;
+        return false;
+    case IRON_TYPE_ARRAY:
+        if (t->array.is_bounded || t->array.size >= 0) return type_may_own(t->array.elem, depth + 1);
+        return true;
+    case IRON_TYPE_ENUM: {
+        const Iron_EnumDecl *ed = t->enu.decl;
+        if (!ed) return true;
+        if (!ed->has_payloads) return false;
+        return true;
+    }
+    case IRON_TYPE_OBJECT: {
+        const Iron_ObjectDecl *od = t->object.decl;
+        if (!object_is_plain_decl(od) || t->object.elem || t->object.elem2) return true;
+        if (od->field_count == 0) return true;      /* a type of the runtime, or nothing known */
+        for (int i = 0; i < od->field_count; i++)
+            if (type_may_own(field_type(od->fields[i]), depth + 1)) return true;
+        return false;
+    }
+    default:
+        return true;
+    }
+}
+
+/* Bits of IronLIR_Module.user_glue. */
+#define GLUE_DROP 1
+#define GLUE_COPY 2
+
+typedef struct {
+    IronLIR_Module *module;
+    const Iron_ObjectDecl *open[TYPE_DEPTH + 2];   /* objects being looked at */
+    int open_count;
+} GlueWalk;
+
+/* Whether dropping (or, with `copy`, copying) a value of type `t` may run
+ * code of the program, or code whose effect is not known here: a `drop` or
+ * `copy` block, the drop of an interface value or of what a function value
+ * captured. An object met again while it is being looked at adds nothing
+ * to what its first visit finds. */
+static bool glue_runs_code(GlueWalk *w, const Iron_Type *t, bool copy, int depth) {
+    if (!t || depth > TYPE_DEPTH) return true;
+    if (type_is_scalar(t)) return false;
+    switch ((int)t->kind) {
+    case IRON_TYPE_STRING:
+    case IRON_TYPE_PTR:
+    case IRON_TYPE_VIEW:
+    case IRON_TYPE_SIMD:
+        return false;
+    case IRON_TYPE_FUNC:
+        return !copy;                     /* a copy retains the env; a drop may free it */
+    case IRON_TYPE_WEAK_RC:
+        return false;                     /* never runs the drop of what it refers to */
+    case IRON_TYPE_RC:
+        return copy ? false : glue_runs_code(w, t->rc.inner, false, depth + 1);
+    case IRON_TYPE_NULLABLE:
+        return glue_runs_code(w, t->nullable.inner, copy, depth + 1);
+    case IRON_TYPE_TUPLE:
+        for (int i = 0; i < t->tuple.elem_count; i++)
+            if (!t->tuple.elem_types || glue_runs_code(w, t->tuple.elem_types[i], copy, depth + 1))
+                return true;
+        return false;
+    case IRON_TYPE_ARRAY:
+        return glue_runs_code(w, t->array.elem, copy, depth + 1);
+    case IRON_TYPE_ENUM: {
+        const Iron_EnumDecl *ed = t->enu.decl;
+        if (!ed) return true;
+        if (!ed->has_payloads) return false;
+        if (!t->enu.variant_payload_types) return true;
+        for (int j = 0; j < ed->variant_count; j++) {
+            const Iron_EnumVariant *ev = (const Iron_EnumVariant *)ed->variants[j];
+            if (!ev) return true;
+            if (ev->payload_count > 0 && !t->enu.variant_payload_types[j]) return true;
+            for (int k = 0; k < ev->payload_count; k++) {
+                const Iron_Type *pt = t->enu.variant_payload_types[j][k];
+                if (pt == t || (pt && pt->kind == IRON_TYPE_ENUM && pt->enu.decl == ed &&
+                                (pt->enu.mangled_name == t->enu.mangled_name ||
+                                 (pt->enu.mangled_name && t->enu.mangled_name &&
+                                  strcmp(pt->enu.mangled_name, t->enu.mangled_name) == 0))))
+                    continue;             /* the enum itself, in a cell */
+                if (glue_runs_code(w, pt, copy, depth + 1)) return true;
+            }
+        }
+        return false;
+    }
+    case IRON_TYPE_OBJECT: {
+        const Iron_ObjectDecl *od = t->object.decl;
+        if (!od || !od->name) return true;
+        if (strcmp(od->name, "Map") == 0 || strcmp(od->name, "Set") == 0) {
+            if (!t->object.elem || glue_runs_code(w, t->object.elem, copy, depth + 1)) return true;
+            if (strcmp(od->name, "Map") == 0 &&
+                (!t->object.elem2 || glue_runs_code(w, t->object.elem2, copy, depth + 1)))
+                return true;
+            return false;
+        }
+        if (!object_is_plain_decl(od) || t->object.elem || t->object.elem2) return true;
+        if (!w->module || !w->module->user_glue_known) return true;
+        ptrdiff_t gi = shgeti(w->module->user_glue, od->name);
+        if (gi >= 0 && (w->module->user_glue[gi].value & (copy ? GLUE_COPY : GLUE_DROP))) return true;
+        for (int i = 0; i < w->open_count; i++)
+            if (w->open[i] == od) return false;
+        if (w->open_count >= TYPE_DEPTH + 2) return true;
+        w->open[w->open_count++] = od;
+        bool runs = false;
+        for (int i = 0; i < od->field_count && !runs; i++)
+            runs = glue_runs_code(w, field_type(od->fields[i]), copy, depth + 1);
+        w->open_count--;
+        return runs;
+    }
+    default:
+        return true;                      /* an interface value, a generic parameter, anything else */
+    }
+}
+
+static bool type_glue_runs_code(IronLIR_Module *module, const Iron_Type *t, bool copy) {
+    GlueWalk w = { module, { NULL }, 0 };
+    return glue_runs_code(&w, t, copy, 0);
+}
+
+/* ── Values ──────────────────────────────────────────────────────────────── */
+
+static IronLIR_Instr *value_def(IronLIR_Func *fn, IronLIR_ValueId v) {
+    if (v == IRON_LIR_VALUE_INVALID || v >= (IronLIR_ValueId)arrlen(fn->value_table)) return NULL;
+    return fn->value_table[v];
+}
+
+static Iron_Type *value_type(IronLIR_Func *fn, IronLIR_ValueId v) {
+    IronLIR_Instr *d = value_def(fn, v);
+    if (d) return d->kind == IRON_LIR_ALLOCA ? d->alloca.alloc_type : d->type;
+    if (v >= 1 && v <= (IronLIR_ValueId)fn->param_count) return fn->params[v - 1].type;
+    return NULL;
+}
+
+/* A slot of the function's own: not a global, not the place a `var`
+ * parameter refers to, not a variable a closure shares. */
+static bool own_slot(IronLIR_Func *fn, IronLIR_ValueId v) {
+    IronLIR_Instr *d = value_def(fn, v);
+    return d && d->kind == IRON_LIR_ALLOCA && !d->alloca.global_name &&
+           d->alloca.reference_param == 0 && !d->alloca.is_boxed &&
+           !(d->alloca.alloc_type && d->alloca.alloc_type->kind == IRON_TYPE_PTR);
+}
+
+/* A slot of a local of the function: the slot of a parameter (flatten_func
+ * gives parameter p the slot param_count + p + 1) holds what the caller
+ * lent, and only the store that fills it on entry is the function's own. */
+static bool own_local_slot(IronLIR_Func *fn, IronLIR_ValueId v) {
+    return own_slot(fn, v) && v > (IronLIR_ValueId)(2 * fn->param_count);
+}
+
+/* A slot of the function's own that holds a value in place (not a handle
+ * to one): a field or an element written through it is the function's. */
+static bool own_value_slot(IronLIR_Func *fn, IronLIR_ValueId v) {
+    if (!own_local_slot(fn, v)) return false;
+    const Iron_Type *t = value_def(fn, v)->alloca.alloc_type;
+    if (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+    return t && t->kind != IRON_TYPE_RC && t->kind != IRON_TYPE_WEAK_RC;
+}
+
+/* Whether the block that computes `v` goes on to retain it: every path
+ * to a later use of `v` then runs that retain first. */
+static bool retained_where_made(IronLIR_Func *fn, IronLIR_ValueId v) {
+    for (int bi = 0; bi < fn->block_count; bi++) {
+        IronLIR_Block *blk = fn->blocks[bi];
+        bool made = false;
+        for (int ii = 0; ii < blk->instr_count; ii++) {
+            IronLIR_Instr *in = blk->instrs[ii];
+            if (in->id == v) { made = true; continue; }
+            if (made && in->kind == IRON_LIR_RC_RETAIN && in->rc_retain.target == v) return true;
+        }
+        if (made) return false;
+    }
+    return false;
+}
+
+/* A handle this function made, read out of a slot of its own, or retained
+ * where it read it (the handle a match arm binds out of its subject): the
+ * release gives back a count the function itself took. */
+static bool own_handle(IronLIR_Func *fn, IronLIR_ValueId v) {
+    IronLIR_Instr *d = value_def(fn, v);
+    if (!d) return false;
+    if (retained_where_made(fn, v)) return true;
+    switch ((int)d->kind) {
+    case IRON_LIR_RC_ALLOC:
+    case IRON_LIR_CALL:
+    case IRON_LIR_WEAK_RC_UPGRADE:
+    case IRON_LIR_WEAK_RC_DOWNGRADE:
+        return true;
+    case IRON_LIR_LOAD:
+        return own_local_slot(fn, d->load.ptr);
+    default:
+        return false;
+    }
+}
+
+static const char *callee_name(IronLIR_Func *fn, IronLIR_Instr *in) {
+    if (in->call.func_decl) return in->call.func_decl->name;
+    IronLIR_Instr *d = value_def(fn, in->call.func_ptr);
+    return d && d->kind == IRON_LIR_FUNC_REF ? d->func_ref.func_name : NULL;
+}
+
+static IronLIR_Func *find_func(IronLIR_Module *module, const char *name) {
+    if (!name) return NULL;
+    for (int i = 0; i < module->func_count; i++)
+        if (module->funcs[i]->name && strcmp(module->funcs[i]->name, name) == 0)
+            return module->funcs[i];
+    return NULL;
+}
+
+static bool has_suffix(const char *s, const char *suffix) {
+    size_t n = strlen(s), m = strlen(suffix);
+    return n >= m && strcmp(s + n - m, suffix) == 0;
+}
+
+/* A function of the runtime that changes nothing a program can name. The
+ * list is by name and short on purpose: a native may run a function value
+ * it was given earlier (a hook, an audio callback), so "implemented by the
+ * runtime" alone says nothing.
+ *   - printing, `range`, the methods of String (`string_<m>` stubs), the
+ *     string helpers of the runtime (`iron_string_<f>`) and the natives of
+ *     json and time, given numbers, Booleans, strings and views only: they
+ *     have no way to a place of the program;
+ *   - the count of a list, a map or a set: one read of a header;
+ *   - a lookup in a map or a set with a plain key that gives a number or a
+ *     Bool;
+ *   - the intrinsics that read the bytes of a string or of a view. */
+static bool runtime_reads_values(IronLIR_Module *fn_module, IronLIR_Func *fn, IronLIR_Instr *in,
+                                 const char *name, IronLIR_Func *cf, bool own_locals) {
+    if (!name || in->call.func_decl) return false;
+    /* Taking and letting go of the pin of a map (a held operand, a value a
+     * getter lends) changes the pin table and no place of the program. */
+    if (in->call.arg_count == 1 &&
+        (strcmp(name, "__hash.pin") == 0 || strcmp(name, "iron_list_iter_unpin") == 0))
+        return true;
+    if (in->call.arg_count == 1 &&
+        ((strncmp(name, "Iron_List_", 10) == 0 &&
+          (has_suffix(name, "_len") || has_suffix(name, "_is_empty"))) ||
+         strcmp(name, "__hash.len") == 0))
+        return true;
+    /* `m.get(k)`, `m.has(k)` with a plain key and a number or a Bool for
+     * result: the runtime hashes and compares the key itself and copies a
+     * plain result. */
+    if ((strcmp(name, "__hash.get") == 0 || strcmp(name, "__hash.has") == 0 ||
+         strcmp(name, "__hash.is_empty") == 0) &&
+        in->call.arg_count >= 1 && type_is_scalar(in->type) && in->type->kind != IRON_TYPE_VOID) {
+        Iron_Type *mt = value_type(fn, in->call.args[0]);
+        if (mt && mt->kind == IRON_TYPE_RC) mt = mt->rc.inner;
+        if (!mt || mt->kind != IRON_TYPE_OBJECT || !type_is_plain_value(mt->object.elem)) return false;
+        for (int i = 1; i < in->call.arg_count; i++)
+            if (!type_is_plain_value(value_type(fn, in->call.args[i]))) return false;
+        return true;
+    }
+    /* Intrinsics that read bytes through a view or a string, or make a
+     * window on them (hir_to_lir.c, lower_intrinsic). */
+    if (!cf && (strcmp(name, "iron_string_bytes") == 0 || strcmp(name, "iron_view_slice") == 0 ||
+                strcmp(name, "iron_view_as_read") == 0 || strcmp(name, "iron_view_equals") == 0 ||
+                strcmp(name, "iron_view_index_of") == 0 || strcmp(name, "iron_view_starts_with") == 0 ||
+                strcmp(name, "iron_view_ends_with") == 0 || strcmp(name, "iron_sb_len") == 0 ||
+                strncmp(name, "iron_view_load_", 15) == 0 || strncmp(name, "iron_hint_", 10) == 0))
+        return true;
+    /* Arithmetic the runtime does on numbers, lanes and the bytes of a
+     * view (hir_to_lir.c, lower_intrinsic). */
+    if (!cf && (strncmp(name, "iron_simd_", 10) == 0 || strncmp(name, "iron_t_simd_", 12) == 0 ||
+                strncmp(name, "iron_ctz_", 9) == 0 || strncmp(name, "iron_clz_", 9) == 0 ||
+                strncmp(name, "iron_popcount_", 14) == 0 || strncmp(name, "iron_rotl_", 10) == 0 ||
+                strncmp(name, "iron_rotr_", 10) == 0 || strncmp(name, "iron_f64_", 9) == 0 ||
+                strncmp(name, "iron_clear_lowest_", 18) == 0)) {
+        if (in->call.self_by_addr || in->call.args_by_addr) return false;
+        for (int i = 0; i < in->call.arg_count; i++) {
+            const Iron_Type *at = value_type(fn, in->call.args[i]);
+            if (!type_is_plain_value(at) && !(at && at->kind == IRON_TYPE_SIMD)) return false;
+        }
+        return true;
+    }
+    /* A new empty map or set, and `fill(n, v)`, which copies `v`. */
+    if (!cf && strcmp(name, "__hash.create") == 0) return true;
+    if (!cf && strcmp(name, "__builtin_fill") == 0 && in->call.arg_count == 2)
+        return !type_glue_runs_code(fn_module, value_type(fn, in->call.args[1]), true);
+    /* The natives of json.iron and time.iron (iron_json.c, iron_time.c)
+     * keep no function value: borrow_operands_memcheck.sh reads the two
+     * files for one. */
+    bool known = strcmp(name, "println") == 0 || strcmp(name, "print") == 0 ||
+                 (!cf && strcmp(name, "range") == 0) ||
+                 (!cf && strncmp(name, "iron_string_", 12) == 0) ||
+                 (cf && cf->is_runtime_stub &&
+                  (strncmp(name, "string_", 7) == 0 || strncmp(name, "jsonnative_", 11) == 0 ||
+                   strncmp(name, "time_", 5) == 0));
+    if (!known) return false;
+    if (in->call.self_by_addr || in->call.self_through_handle) return false;
+    for (int i = 0; i < in->call.arg_count; i++) {
+        /* What a native changes it is given by address (a `var`
+         * parameter): a local of this function is this function's. */
+        if (in->call.args_by_addr && in->call.args_by_addr[i]) {
+            if (!own_locals || !own_local_slot(fn, in->call.args[i])) return false;
+            continue;
+        }
+        /* A handle to an object that owns nothing (the storage of a
+         * native): nothing reached through it can be freed. */
+        Iron_Type *at = value_type(fn, in->call.args[i]);
+        if (at && at->kind == IRON_TYPE_NULLABLE) at = at->nullable.inner;
+        if (at && at->kind == IRON_TYPE_RC && !type_may_own(at->rc.inner, 0)) continue;
+        if (!type_is_plain_value(value_type(fn, in->call.args[i]))) return false;
+    }
+    return true;
+}
+
+/* ── Instructions ────────────────────────────────────────────────────────── */
+
+/* Storing `value` where `target` says: a change of a place of somebody
+ * else when the slot is not this function's and the value owns memory. */
+static bool store_changes(IronLIR_Func *fn, IronLIR_ValueId target, IronLIR_ValueId value,
+                          bool own_locals, bool part) {
+    if (own_locals && (part ? own_value_slot(fn, target) : own_slot(fn, target))) return false;
+    /* A null written over a value that owns memory ends that value: the
+     * type of the constant does not say what was there. */
+    Iron_Type *vt = value_type(fn, value);
+    if (vt && vt->kind == IRON_TYPE_NULL) return true;
+    return type_may_own(vt, 0);
+}
+
+bool iron_lir_instr_changes_shared(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Instr *in,
+                                   IronLIR_SharedChangeEntry *map, bool own_locals) {
+    switch (in->kind) {
+    case IRON_LIR_STORE:
+        return store_changes(fn, in->store.ptr, in->store.value, own_locals, false);
+    case IRON_LIR_SET_FIELD:
+        /* An `init` writes the fields of the object it is making, which
+         * nothing else has yet, and drops no earlier value of a field
+         * (hir_to_lir.c, cur_is_init). */
+        if (own_locals && fn->is_init && fn->param_count >= 1 && in->field.object == 1)
+            return false;
+        return store_changes(fn, in->field.object, in->field.value, own_locals, true);
+    case IRON_LIR_SET_INDEX: {
+        /* An element of a list of interface values is appended to the
+         * array of the new value's implementor, which may grow (#1562). */
+        Iron_Type *at = value_type(fn, in->index.array);
+        if (at && at->kind == IRON_TYPE_PTR) at = at->ptr.pointee;
+        if (!at || at->kind != IRON_TYPE_ARRAY ||
+            (at->array.elem && at->array.elem->kind == IRON_TYPE_INTERFACE))
+            return true;
+        return store_changes(fn, in->index.array, in->index.value, own_locals, true);
+    }
+    case IRON_LIR_PTR_STORE:
+        return type_may_own(value_type(fn, in->ptr_store.value), 0);
+
+    case IRON_LIR_RC_RELEASE: {
+        Iron_Type *t = value_type(fn, in->rc_release.target);
+        if (!own_locals || !own_handle(fn, in->rc_release.target)) return true;
+        return type_glue_runs_code(module, t, false);
+    }
+    case IRON_LIR_WEAK_RC_RELEASE:
+        return !own_locals || !own_handle(fn, in->weak_rc_release.target);
+
+    case IRON_LIR_FREE:
+    case IRON_LIR_ARENA_POP:
+    case IRON_LIR_SPAWN:
+    case IRON_LIR_PARALLEL_FOR:
+    case IRON_LIR_AWAIT:
+        return true;
+
+    case IRON_LIR_INTERP_STRING:
+        /* A part that is not a plain value is turned into text by code of
+         * its type. */
+        for (int i = 0; i < in->interp_string.part_count; i++)
+            if (!type_is_plain_value(value_type(fn, in->interp_string.parts[i]))) return true;
+        return false;
+
+    case IRON_LIR_SLICE:
+        /* A slice copies the elements it takes. */
+        return type_glue_runs_code(module, in->type, true);
+
+    case IRON_LIR_CALL: {
+        const char *name = callee_name(fn, in);
+        if (!name) return true;                                   /* a function value */
+        if (name[0] == '$') {
+            if (in->call.func_decl) return true;
+            if (strcmp(name, "$iter_pin") == 0 || strcmp(name, "$iter_unpin") == 0 ||
+                strcmp(name, "$hold_pin") == 0 || strcmp(name, "$hold_unpin") == 0 ||
+                strcmp(name, "$cell_new") == 0 || strncmp(name, "$is:", 4) == 0)
+                return false;
+            bool drop = strcmp(name, "$drop") == 0;
+            if ((!drop && strcmp(name, "$copy") != 0) || in->call.arg_count != 1) return true;
+            IronLIR_ValueId slot = in->call.args[0];
+            Iron_Type *t = value_type(fn, slot);
+            if (type_glue_runs_code(module, t, !drop)) return true;
+            if (!drop) return false;       /* a copy without a block retains what the slot holds */
+            if (!own_local_slot(fn, slot)) return true;
+            if (own_locals) return false;
+            return !(t && (t->kind == IRON_TYPE_STRING ||
+                           (t->kind == IRON_TYPE_NULLABLE && t->nullable.inner &&
+                            t->nullable.inner->kind == IRON_TYPE_STRING)));
+        }
+        IronLIR_Func *cf = find_func(module, name);
+        if (!cf || cf->is_extern || cf->block_count == 0)
+            return !runtime_reads_values(module, fn, in, name, cf, own_locals);
+        return iron_lir_shared_change_lookup(map, name);
+    }
+
+    /* Reads, arithmetic, control flow, and what builds a new value. */
+    case IRON_LIR_CONST_INT:
+    case IRON_LIR_CONST_FLOAT:
+    case IRON_LIR_CONST_BOOL:
+    case IRON_LIR_CONST_STRING:
+    case IRON_LIR_CONST_NULL:
+    case IRON_LIR_ADD:
+    case IRON_LIR_SUB:
+    case IRON_LIR_MUL:
+    case IRON_LIR_DIV:
+    case IRON_LIR_MOD:
+    case IRON_LIR_EQ:
+    case IRON_LIR_NEQ:
+    case IRON_LIR_LT:
+    case IRON_LIR_LTE:
+    case IRON_LIR_GT:
+    case IRON_LIR_GTE:
+    case IRON_LIR_AND:
+    case IRON_LIR_OR:
+    case IRON_LIR_SHL:
+    case IRON_LIR_SHR:
+    case IRON_LIR_BAND:
+    case IRON_LIR_BOR:
+    case IRON_LIR_BXOR:
+    case IRON_LIR_NEG:
+    case IRON_LIR_NOT:
+    case IRON_LIR_BNOT:
+    case IRON_LIR_ALLOCA:
+    case IRON_LIR_LOAD:
+    case IRON_LIR_GET_FIELD:
+    case IRON_LIR_GET_INDEX:
+    case IRON_LIR_JUMP:
+    case IRON_LIR_BRANCH:
+    case IRON_LIR_SWITCH:
+    case IRON_LIR_RETURN:
+    case IRON_LIR_CAST:
+    case IRON_LIR_CONSTRUCT:
+    case IRON_LIR_ARRAY_LIT:
+    case IRON_LIR_IS_NULL:
+    case IRON_LIR_IS_NOT_NULL:
+    case IRON_LIR_HEAP_ALLOC:
+    case IRON_LIR_RC_ALLOC:
+    case IRON_LIR_ARENA_ALLOC:
+    case IRON_LIR_ARENA_PUSH:
+    case IRON_LIR_SCOPE_ENTER:
+    case IRON_LIR_SCOPE_LEAVE:
+    case IRON_LIR_RC_RETAIN:
+    case IRON_LIR_WEAK_RC_RETAIN:
+    case IRON_LIR_WEAK_RC_DOWNGRADE:
+    case IRON_LIR_WEAK_RC_UPGRADE:
+    case IRON_LIR_MAKE_CLOSURE:
+    case IRON_LIR_FUNC_REF:
+    case IRON_LIR_PHI:
+    case IRON_LIR_POISON:
+    case IRON_LIR_ADDR_OF:
+    case IRON_LIR_PTR_LOAD:
+    case IRON_LIR_PTR_OFFSET:
+    case IRON_LIR_PTR_DIFF:
+    case IRON_LIR_GENCHECK:
+    case IRON_LIR_INSTR_COUNT:
+        return false;
+    }
+    return true;
+}
+
+/* ── The table ───────────────────────────────────────────────────────────── */
+
+bool iron_lir_shared_change_lookup(IronLIR_SharedChangeEntry *map, const char *name) {
+    if (!map || !name) return true;
+    IronLIR_SharedChangeEntry *e = shgetp_null(map, name);
+    return e ? e->value : true;
+}
+
+void iron_lir_shared_change_free(IronLIR_SharedChangeEntry *map) {
+    if (map) shfree(map);
+}
+
+IronLIR_SharedChangeEntry *iron_lir_shared_change_compute(IronLIR_Module *module) {
+    IronLIR_SharedChangeEntry *map = NULL;
+    if (!module) return map;
+    /* Start from "changes nothing" for every function with a body; a call
+     * of one reads the table, so each round can only turn entries on. */
+    for (int fi = 0; fi < module->func_count; fi++) {
+        IronLIR_Func *fn = module->funcs[fi];
+        if (fn->is_extern || fn->block_count == 0 || !fn->name) continue;
+        shput(map, (char *)fn->name, false);
+    }
+    bool changed = true;
+    for (int round = 0; changed && round <= module->func_count + 1; round++) {
+        changed = false;
+        for (int fi = 0; fi < module->func_count; fi++) {
+            IronLIR_Func *fn = module->funcs[fi];
+            if (fn->is_extern || fn->block_count == 0 || !fn->name) continue;
+            IronLIR_SharedChangeEntry *e = shgetp_null(map, fn->name);
+            if (!e || e->value) continue;
+            bool changes = false;
+            for (int bi = 0; bi < fn->block_count && !changes; bi++) {
+                IronLIR_Block *blk = fn->blocks[bi];
+                for (int ii = 0; ii < blk->instr_count && !changes; ii++)
+                    changes = iron_lir_instr_changes_shared(module, fn, blk->instrs[ii], map, true);
+            }
+            if (changes) {
+                e->value = true;
+                changed = true;
+            }
+        }
+    }
+    return map;
+}
+
+/* ── What a function was lent (#2007) ────────────────────────────────────── */
+
+/* Move the instructions appended to `blk` since it had `before` of them to
+ * position `at`. */
+static void move_appended(IronLIR_Block *blk, int before, int at) {
+    int added = blk->instr_count - before;
+    if (added <= 0 || at >= before) return;
+    IronLIR_Instr **tmp = NULL;
+    for (int i = 0; i < added; i++) arrput(tmp, blk->instrs[before + i]);
+    memmove(&blk->instrs[at + added], &blk->instrs[at], (size_t)(before - at) * sizeof(*blk->instrs));
+    for (int i = 0; i < added; i++) blk->instrs[at + i] = tmp[i];
+    arrfree(tmp);
+}
+
+/* A copy that only retains what the value shares leaves the value as it
+ * was and costs a count, and dropping it gives the count back. One that
+ * clones a list or a table, gives a recursive enum cells of its own or
+ * runs a `copy` block makes another value and costs its size; an object
+ * with a `drop` block is not one of these either. */
+static bool copy_keeps_value(IronLIR_Module *module, const Iron_Type *t, int depth) {
+    if (!t || depth > TYPE_DEPTH) return false;
+    if (type_is_scalar(t)) return true;
+    switch ((int)t->kind) {
+    case IRON_TYPE_ENUM: {
+        const Iron_EnumDecl *ed = t->enu.decl;
+        if (!ed) return false;
+        if (!ed->has_payloads) return true;
+        /* A recursive payload lives in a cell, and a copy gets cells of
+         * its own. */
+        if (iron_type_enum_has_boxed_payload(t) || !t->enu.variant_payload_types) return false;
+        for (int j = 0; j < ed->variant_count; j++) {
+            const Iron_EnumVariant *ev = (const Iron_EnumVariant *)ed->variants[j];
+            if (!ev) return false;
+            if (ev->payload_count > 0 && !t->enu.variant_payload_types[j]) return false;
+            for (int k = 0; k < ev->payload_count; k++)
+                if (!copy_keeps_value(module, t->enu.variant_payload_types[j][k], depth + 1))
+                    return false;
+        }
+        return true;
+    }
+    case IRON_TYPE_STRING:
+    case IRON_TYPE_FUNC:
+    case IRON_TYPE_RC:
+    case IRON_TYPE_WEAK_RC:
+    case IRON_TYPE_PTR:
+        return true;
+    case IRON_TYPE_NULLABLE:
+        return copy_keeps_value(module, t->nullable.inner, depth + 1);
+    case IRON_TYPE_TUPLE:
+        for (int i = 0; i < t->tuple.elem_count; i++)
+            if (!t->tuple.elem_types || !copy_keeps_value(module, t->tuple.elem_types[i], depth + 1))
+                return false;
+        return true;
+    case IRON_TYPE_OBJECT: {
+        const Iron_ObjectDecl *od = t->object.decl;
+        if (!object_is_plain_decl(od) || t->object.elem || t->object.elem2 || od->field_count == 0)
+            return false;
+        if (!module->user_glue_known) return false;
+        /* A `copy` block makes another value; a `drop` block would run
+         * once more for a copy the program never made (it may close a
+         * file). An object parameter is not copied and neither block runs
+         * in the callee (manual, "Parameters"). */
+        if (shgeti(module->user_glue, od->name) >= 0) return false;
+        for (int i = 0; i < od->field_count; i++)
+            if (!copy_keeps_value(module, field_type(od->fields[i]), depth + 1)) return false;
+        return true;
+    }
+    default:
+        return false;
+    }
+}
+
+bool iron_lir_copy_is_retain(IronLIR_Module *module, const Iron_Type *t) {
+    return module && copy_keeps_value(module, t, 0);
+}
+
+static void emit_glue(IronLIR_Func *fn, IronLIR_Block *blk, const char *name, IronLIR_ValueId slot) {
+    Iron_Span span = {0};
+    IronLIR_Instr *ref = iron_lir_func_ref(fn, blk, name, NULL, span);
+    IronLIR_ValueId args[1] = { slot };
+    IronLIR_Instr *call = iron_lir_call(fn, blk, NULL, ref->id, args, 1, NULL, span);
+    call->call.self_by_addr = true;
+}
+
+static void emit_hold(IronLIR_Func *fn, IronLIR_Block *blk, int p, bool release) {
+    Iron_Span span = {0};
+    IronLIR_ValueId pv = (IronLIR_ValueId)(p + 1);
+    IronLIR_ValueId slot = (IronLIR_ValueId)(fn->param_count + p + 1);
+    Iron_Type *t = fn->params[p].type;
+    if (fn->param_hold[p] == IRON_LIR_PARAM_HOLD_COPY) {
+        emit_glue(fn, blk, release ? "$drop" : "$copy", slot);
+        return;
+    }
+    IronLIR_Instr *in;
+    if (t->kind == IRON_TYPE_WEAK_RC)
+        in = release ? iron_lir_weak_rc_release(fn, blk, pv, span) : iron_lir_weak_rc_retain(fn, blk, pv, span);
+    else
+        in = release ? iron_lir_rc_release(fn, blk, pv, span) : iron_lir_rc_retain(fn, blk, pv, span);
+    if (in && t->kind == IRON_TYPE_NULLABLE) in->type = t;   /* released only when it holds a handle */
+}
+
+/* The slot hir_to_lir stored parameter `p` in (flatten_func, Phase B). */
+static bool param_slot_ok(IronLIR_Func *fn, int p) {
+    IronLIR_ValueId slot = (IronLIR_ValueId)(fn->param_count + p + 1);
+    IronLIR_Instr *d = value_def(fn, slot);
+    return d && d->kind == IRON_LIR_ALLOCA && d->alloca.reference_param == 0 &&
+           !d->alloca.global_name && !d->alloca.is_boxed;
+}
+
+int iron_lir_hold_lent_params(IronLIR_Module *module) {
+    if (!module) return 0;
+    IronLIR_SharedChangeEntry *map = NULL;
+    bool computed = false;
+    int held = 0;
+    for (int fi = 0; fi < module->func_count; fi++) {
+        IronLIR_Func *fn = module->funcs[fi];
+        if (fn->is_extern || fn->block_count == 0 || !fn->param_hold || !fn->name) continue;
+        bool any = false;
+        for (int p = 0; p < fn->param_count; p++)
+            if (fn->param_hold[p] != IRON_LIR_PARAM_HOLD_NONE) any = true;
+        if (!any) continue;
+        if (!computed) {
+            map = iron_lir_shared_change_compute(module);
+            computed = true;
+        }
+        if (!iron_lir_shared_change_lookup(map, fn->name)) {
+            for (int p = 0; p < fn->param_count; p++) fn->param_hold[p] = IRON_LIR_PARAM_HOLD_NONE;
+            continue;
+        }
+        IronLIR_Block *entry = fn->blocks[0];
+        /* After the stores that fill the parameters' slots. */
+        int at = 0;
+        for (int ii = 0; ii < entry->instr_count; ii++) {
+            IronLIR_Instr *in = entry->instrs[ii];
+            if (in->kind == IRON_LIR_STORE && in->store.value >= 1 &&
+                in->store.value <= (IronLIR_ValueId)fn->param_count &&
+                in->store.ptr == in->store.value + (IronLIR_ValueId)fn->param_count)
+                at = ii + 1;
+        }
+        for (int p = 0; p < fn->param_count; p++) {
+            if (fn->param_hold[p] == IRON_LIR_PARAM_HOLD_NONE) continue;
+            if (fn->param_hold[p] == IRON_LIR_PARAM_HOLD_COPY && !param_slot_ok(fn, p)) {
+                fn->param_hold[p] = IRON_LIR_PARAM_HOLD_NONE;
+                continue;
+            }
+            /* The body reads the parameter itself, and the copy is made in
+             * the parameter's slot: that is one value only when the copy
+             * leaves the value as it was. */
+            if (fn->param_hold[p] == IRON_LIR_PARAM_HOLD_COPY &&
+                !copy_keeps_value(module, fn->params[p].type, 0)) {
+                fn->param_hold[p] = IRON_LIR_PARAM_HOLD_NONE;
+                continue;
+            }
+            int before = entry->instr_count;
+            emit_hold(fn, entry, p, false);
+            int added = entry->instr_count - before;
+            move_appended(entry, before, at);
+            at += added;
+            held++;
+        }
+        for (int bi = 0; bi < fn->block_count; bi++) {
+            IronLIR_Block *blk = fn->blocks[bi];
+            for (int ii = 0; ii < blk->instr_count; ii++) {
+                if (blk->instrs[ii]->kind != IRON_LIR_RETURN) continue;
+                int before = blk->instr_count;
+                /* Released in the reverse of the order they were held. */
+                for (int p = fn->param_count - 1; p >= 0; p--)
+                    if (fn->param_hold[p] != IRON_LIR_PARAM_HOLD_NONE) emit_hold(fn, blk, p, true);
+                int added = blk->instr_count - before;
+                move_appended(blk, before, ii);
+                ii += added;
+            }
+        }
+    }
+    iron_lir_shared_change_free(map);
+    return held;
+}

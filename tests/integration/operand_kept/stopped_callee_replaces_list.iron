@@ -1,0 +1,24 @@
+-- #2007: a list lent by value is never copied, so the caller pins it for
+-- the call when the function may change a place that is not its own. The
+-- function replaces the list it was lent through another name: that stops
+-- the program instead of leaving the function a freed list.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Holder {
+    var items: [String]
+    init() { self.items = [name(1), name(2)] }
+    func reset() -> Int {
+        self.items = [name(7)]
+        return 1
+    }
+}
+var gh: shared Holder = shared Holder()
+func pick() -> shared Holder { return gh }
+func show(xs: [String]) -> Int {
+    val n = pick().reset()
+    return xs[0].upper().len() + n
+}
+func main() {
+    println("before")
+    println("{show(gh.items)}")
+    println("not reached")
+}

@@ -2492,18 +2492,71 @@ operation's own source:
    stage given a function whose summary neither frees nor spawns is quiet
    as well (`list_stage_is_quiet`), so that the stages still fuse.
 
+**What the callee changes by itself (#2007).** The keep above is decided
+at the operation, from its operands. A callee that frees the place it was
+lent (`f(g)` where `f` assigns the global `g`, or drops the element, or
+runs a function value stored in a field that does) is answered in the
+callee, so that a call site pays nothing:
+
+- `shared_change.c` computes one bit per function on the LIR before SSA
+  construction: *may change a place that is not its own*. An instruction
+  sets it when it stores a value that may own memory anywhere but in a
+  local slot of the function (a global, a field or element behind a
+  parameter, a pointer), releases a handle whose pointee runs code, frees,
+  spawns, awaits, runs `$drop` / `$copy` glue that runs code on anything
+  but a local, calls a function value, or calls a function whose bit is
+  set (fixpoint over the module). A function without a body sets it unless
+  it is on a short list of runtime functions that read values and cannot
+  run program code (`runtime_reads_values`: `len` / `is_empty` of a list,
+  `len` / `get` / `has` of a map with a plain key, `println`, the
+  `string_*`, `jsonnative_*` and `time_*` stubs given plain values or
+  local slots, bit and SIMD arithmetic). Runtime functions that keep
+  closures (ml hooks, audio callbacks) are not on it, and
+  `borrow_operands_memcheck.sh` fails if a file whose stubs are on the
+  list starts to store a closure.
+- `iron_lir_hold_lent_params` (Pass 1.6 of `hir_to_lir.c`): in a function
+  whose bit is set, each parameter taken by value whose copy is a retain
+  and nothing else (`String`, function value, handle, and an object,
+  tuple, optional or enum whose parts are those or plain, without a user
+  `copy` or `drop` block: `iron_lir_copy_is_retain`) is retained at entry
+  (`$copy` of the parameter's slot, or `iron_rc_retain` for a handle) and
+  let go before every return. A function whose bit is clear is unchanged.
+- A parameter that is not held (a list, a map, an object whose copy is a
+  clone) is no longer private in the callee (`place_is_private`,
+  `owned_vars`): an element or field read from it is kept by the #1522
+  keep when a later operand runs code.
+- A list or a map given by value to a function of the program is pinned by
+  the caller (`operand_needs_hold`, `callee_runs`), and `prune_iter_pins`
+  removes the pin when every instruction between pin and unpin is quiet by
+  the bit above (`iter_instr_may_change_list`), which is stricter than the
+  "may free" summary and knows the runtime list.
+- The receiver of a method given by address that lies behind a handle read
+  from a place (`g.item.rename()`): `emit_c.c` retains the handle for the
+  call (`_rchold`), as `emit_rc_receiver_needs_pin` already decided for the
+  `var` argument.
+- rc pair elimination (`rcpe_instr_is_barrier`) treats every release as a
+  barrier: the pair `retain p ... release p` of a held parameter is not
+  redundant when a release in between is of another name of the same
+  object.
+
+Cost: a call of a function whose bit is clear generates the same code as
+before. A function whose bit is set pays one retain and release per held
+parameter per call (`tests/integration/operand_kept_cost.iron`,
+`quiet_callee_*` and `kept_callee_*`).
+
 No omission depends on the checker's result: the rule is known to be
 incomplete, and `tests/integration/borrow_operand_gaps/` (programs the rule
 accepts) are run built with `--borrow-check=strict` to show the keep is
 still there.
 
 What the keep does not cover is listed, fixture by fixture, in
-`tests/integration/borrow_operands_unkept.txt`: a place the named callee
-itself changes, an operand given by address, a collection changed by the
-`drop` or `copy` block of its elements, an element `forEach` lends, an
-interface value changed where it is. A set and an object that owns a list
-or holds an interface value are not kept either (no implicit copy, no
-pin).
+`tests/integration/borrow_operands_unkept.txt`: an operand given by
+address, a collection changed by the `drop` or `copy` block of its
+elements, an interface value changed where it is, and the kinds the callee
+does not hold and the caller does not pin (`kind`: an interface value, a
+set, an optional list or map, an object that owns a list or a map, holds
+an interface value or has a `copy` or `drop` block, also as the receiver
+of a `readonly` method; #2027).
 
 **An interface value (#2023).** It is lent as the bytes of the place, like
 an object, and may not be copied implicitly, so before #2023 nothing kept

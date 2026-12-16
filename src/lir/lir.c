@@ -118,6 +118,7 @@ void iron_lir_module_destroy(IronLIR_Module *mod) {
     arrfree(mod->type_decls);
     arrfree(mod->extern_decls);
     shfree(mod->mono_registry);
+    shfree(mod->user_glue);
     /* Caller is responsible for iron_arena_free() on the arena */
 }
 

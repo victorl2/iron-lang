@@ -1,0 +1,96 @@
+-- #2007: the same for a handle, an object, an enum, a function value and
+-- the receiver of a method that only reads: the function replaces the
+-- global it was lent and then reads its parameter.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+
+object P {
+    var nm: String
+    var n: Int
+    init(nm: String, n: Int) {
+        self.nm = nm
+        self.n = n
+    }
+    readonly func shown() -> Int {
+        gp = P(name(20), 20)
+        return self.nm.upper().len() + self.n
+    }
+}
+
+var gh = shared P(name(1), 1)
+var other = shared P(name(2), 2)
+func handle(h: shared P) -> Int {
+    gh = shared P(name(3), 3)
+    return h.nm.upper().len() + h.n
+}
+-- Nothing between the two is a call: the hold is not taken for a pair of
+-- retain and release with nothing to protect.
+func handle_swapped(h: shared P) -> Int {
+    gh = other
+    return h.n
+}
+
+var gp = P(name(4), 4)
+func object_value(p: P) -> Int {
+    gp = P(name(5), 5)
+    return p.nm.upper().len() + p.n
+}
+
+enum E { A(String), B }
+var ge = E.A(name(6))
+func enum_value(e: E) -> Int {
+    ge = E.B
+    match e {
+        E.A(s) -> { return s.upper().len() }
+        E.B -> { return 0 }
+    }
+}
+
+var gf: func() -> Int = func() -> Int { return 1 }
+func counter(s: String) -> func() -> Int { return func() -> Int { return s.len() } }
+func function_value(c: func() -> Int) -> Int {
+    gf = counter(name(7))
+    return c()
+}
+
+-- A `drop` block run inside the function replaces the list the argument
+-- is an element of.
+var gs = [name(8), name(9)]
+object D {
+    var n: Int
+    init(n: Int) { self.n = n }
+    drop { gs = [name(30)] }
+}
+func drops(s: String) -> Int {
+    var d = D(1)
+    d = D(2)
+    return s.upper().len() + d.n
+}
+
+-- The receiver is a part of an object behind a handle, and the method
+-- replaces the handle.
+object Q {
+    var nm: String
+    init(nm: String) { self.nm = nm }
+    func bump() -> Int {
+        gq = shared Holder(Q(name(41)))
+        self.nm = self.nm + "x"
+        return self.nm.len()
+    }
+}
+object Holder {
+    var q: Q
+    init(q: Q) { self.q = q }
+}
+var gq = shared Holder(Q(name(40)))
+
+func main() {
+    println("{handle(gh)} {gh.n}")
+    println("{handle_swapped(gh)} {gh.n}")
+    println("{object_value(gp)} {gp.n}")
+    println("{gp.shown()} {gp.n}")
+    println("{enum_value(ge)}")
+    gf = counter(name(1))
+    println("{function_value(gf)} {gf()}")
+    println("{drops(gs[0])} {gs.len()}")
+    println("{gq.q.bump()} {gq.q.nm.len()}")
+}

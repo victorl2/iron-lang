@@ -1,0 +1,18 @@
+-- #2007, not kept: holding an object with a copy block would run the
+-- block on every call. The callee replaces the global it was lent.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Tok {
+    var a: String
+    init(i: Int) { self.a = name(i) }
+    copy { println("copy {self.a}") }
+}
+var g = Tok(1)
+func cl(p: Tok) -> Int {
+    g = Tok(9)
+    return p.a.upper().len()
+}
+
+//iron:borrow
+func main() {
+    println("{cl(g)}")
+}
