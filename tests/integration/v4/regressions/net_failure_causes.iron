@@ -10,6 +10,11 @@
 import net
 import time
 
+-- The limit of every wait that is meant to end: it ends a hang and is far
+-- from what any machine takes (#1825). A wait that is meant to run out is
+-- short.
+val WAIT = 120000
+
 -- Error numbers differ between systems: Linux, macOS, Windows.
 func is_errno(n: Int, linux: Int, mac: Int, windows: Int) -> Bool {
     return n == linux or n == mac or n == windows
@@ -85,12 +90,12 @@ func dial_and_listen() {
     println("dial, port out of range: {outcome(Net.tcp_dial("127.0.0.1", 65536, 500))}")
     println("listen, port out of range: {outcome(Net.tcp_listen("127.0.0.1", -1))}")
     println("dial, host with a zero byte: {outcome(Net.tcp_dial("127.0.0.1" + String.from_byte(0), 80, 500))}")
-    println("dial, host that does not resolve: {outcome(Net.tcp_dial("no-such-host.invalid", 80, 500))}")
+    println("dial, host that does not resolve: {outcome(Net.tcp_dial("no-such-host.invalid", 80, WAIT))}")
     println("listen, host that does not resolve: {outcome(Net.tcp_listen("no-such-host.invalid", 0))}")
     -- Windows answers a refused connection after about two seconds (it
     -- sends the request again before it gives up), so the limit is far from
     -- that: at 2000 the dial timed out there instead (#2025).
-    println("dial, nothing listens: {outcome(Net.tcp_dial("127.0.0.1", 1, 30000))}")
+    println("dial, nothing listens: {outcome(Net.tcp_dial("127.0.0.1", 1, WAIT))}")
     -- TEST-NET-1 (RFC 5737) answers nothing
     println("dial, no answer: {outcome(Net.tcp_dial("192.0.2.1", 80, 300))}")
 }
@@ -109,8 +114,8 @@ func accepting(l: TcpListener, port: Int) {
 }
 
 func reading(l: TcpListener, port: Int) {
-    val client = Net.tcp_dial("127.0.0.1", port, 5000).expect("dial")
-    val server = TcpListener.accept(l, 5000).expect("accept")
+    val client = Net.tcp_dial("127.0.0.1", port, WAIT).expect("dial")
+    val server = TcpListener.accept(l, WAIT).expect("accept")
     println("read, invalid max_bytes: {read(client, -1, 100)}")
     println("read, zero bytes: {read(client, 0, 100)}")
     match TcpSocket.read(client, 16, 50) {
@@ -122,9 +127,9 @@ func reading(l: TcpListener, port: Int) {
             }
         }
     }
-    println("write: {sent(TcpSocket.write(server, "bye", 1000))}")
+    println("write: {sent(TcpSocket.write(server, "bye", WAIT))}")
     TcpSocket.close(server)
-    println("read, data then the end: {read(client, 16, 5000)} {read(client, 16, 5000)}")
+    println("read, data then the end: {read(client, 16, WAIT)} {read(client, 16, WAIT)}")
     TcpSocket.close(client)
     println("read, closed socket: {read(client, 16, 100)}")
     println("write, closed socket: {sent(TcpSocket.write(client, "x", 100))}")
@@ -132,17 +137,17 @@ func reading(l: TcpListener, port: Int) {
 
 -- The peer closes with unread data: the connection is reset.
 func resetting(l: TcpListener, port: Int) {
-    val client = Net.tcp_dial("127.0.0.1", port, 5000).expect("dial")
-    val server = TcpListener.accept(l, 5000).expect("accept")
-    println("write: {sent(TcpSocket.write(client, "unread", 1000))}")
+    val client = Net.tcp_dial("127.0.0.1", port, WAIT).expect("dial")
+    val server = TcpListener.accept(l, WAIT).expect("accept")
+    println("write: {sent(TcpSocket.write(client, "unread", WAIT))}")
     Time.sleep(100)
     TcpSocket.close(server)
-    println("read, after a reset: {read(client, 16, 5000)}")
+    println("read, after a reset: {read(client, 16, WAIT)}")
     -- the reset was reported; the connection is gone for a write too
     var result = "ok"
     var tries = 0
     while result == "ok" and tries < 50 {
-        result = sent(TcpSocket.write(client, "more", 1000))
+        result = sent(TcpSocket.write(client, "more", WAIT))
         tries += 1
         if result == "ok" { Time.sleep(10) }
     }
@@ -152,8 +157,8 @@ func resetting(l: TcpListener, port: Int) {
 
 -- The peer never reads: the write fills the buffers and its budget ends.
 func write_timeout(l: TcpListener, port: Int) {
-    val client = Net.tcp_dial("127.0.0.1", port, 5000).expect("dial")
-    val server = TcpListener.accept(l, 5000).expect("accept")
+    val client = Net.tcp_dial("127.0.0.1", port, WAIT).expect("dial")
+    val server = TcpListener.accept(l, WAIT).expect("accept")
     val big = "0123456789abcdef".repeat(4194304)
     match TcpSocket.write(client, big, 300) {
         Result.Ok(_) -> println("write, peer does not read: ok")
@@ -191,13 +196,13 @@ func datagrams() {
             }
         }
     }
-    println("send: {sent(Net.udp_sendto_v4(tx, "abcdefgh", lo, port, 1000))}")
-    match UdpSocket.recvfrom(rx, 4, 5000) {
+    println("send: {sent(Net.udp_sendto_v4(tx, "abcdefgh", lo, port, WAIT))}")
+    match UdpSocket.recvfrom(rx, 4, WAIT) {
         Result.Ok(packet) -> println("receive, datagram longer than max_bytes: <{packet.data}> truncated {packet.truncated} from {packet.address}")
         Result.Err(e) -> println("receive, datagram longer than max_bytes: {show(e)}")
     }
-    println("send: {sent(Net.udp_sendto_v4(tx, "", lo, port, 1000))}")
-    match UdpSocket.recvfrom(rx, 4, 5000) {
+    println("send: {sent(Net.udp_sendto_v4(tx, "", lo, port, WAIT))}")
+    match UdpSocket.recvfrom(rx, 4, WAIT) {
         Result.Ok(packet) -> println("receive, empty datagram: <{packet.data}> truncated {packet.truncated}")
         Result.Err(e) -> println("receive, empty datagram: {show(e)}")
     }
@@ -254,11 +259,11 @@ func addresses() {
 }
 
 func names() {
-    println("lookup, a name that does not exist: {outcome(Net.lookup_host("no-such-host.invalid", 5000))}")
-    println("lookup, a name with a zero byte: {outcome(Net.lookup_host("localhost" + String.from_byte(0), 5000))}")
+    println("lookup, a name that does not exist: {outcome(Net.lookup_host("no-such-host.invalid", WAIT))}")
+    println("lookup, a name with a zero byte: {outcome(Net.lookup_host("localhost" + String.from_byte(0), WAIT))}")
     -- no budget at all: the answer cannot be there yet
     println("lookup, no answer in time: {outcome(Net.lookup_host("localhost", 0))}")
-    println("lookup, an address: {outcome(Net.lookup_host("127.0.0.1", 5000))}")
+    println("lookup, an address: {outcome(Net.lookup_host("127.0.0.1", WAIT))}")
 }
 
 func main() {

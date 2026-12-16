@@ -151,6 +151,14 @@ What holds it:
   changes that list in the same commit, where it is checked against this
   rule: the time may bound a hang, be a lower bound on a wait or be printed,
   and may not decide the result.
+  It holds the sources that sleep the same way, in `tests/ci/sleepers.txt`:
+  a sleep may pace a loop that polls for a condition and may be a lower
+  bound on a wait; it may not put two threads in order, and it may not stand
+  for "long enough" where the result changes when it was not. The other
+  thread is waited for instead: a channel it sends on when it is there, a
+  join, the end of a stream. A wait that is meant to end gets one generous
+  limit (the network fixtures use 120 s); a wait that is meant to run out
+  stays short, and the peer it waits for is held until the result is in.
 - `scripts/ci/load_check.sh` runs the quick subset (`--full`: the whole
   suite) once as it is and then three times with every processor it runs
   on kept busy by three loops, without retries, and fails when a test fails

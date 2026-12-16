@@ -28,7 +28,10 @@
 #include <openssl/ssl.h>
 #include <openssl/x509v3.h>
 
-#define IO_TIMEOUT_MS 5000
+/* The limit of every wait that is meant to end: it ends a hang and is far
+ * from what any machine takes (#1825). A wait that is meant to run out is
+ * short, and the peer it waits for is held until it is released. */
+#define IO_TIMEOUT_MS 120000
 
 /* macOS has no MSG_NOSIGNAL; main() ignores SIGPIPE for every send. */
 #ifndef MSG_NOSIGNAL
@@ -199,7 +202,7 @@ typedef struct Peer {
 } Peer;
 
 static void hold(Peer *peer) {
-    for (int i = 0; i < 4000 && !atomic_load(&peer->release); i++) usleep(5000);
+    for (int i = 0; i < IO_TIMEOUT_MS / 5 && !atomic_load(&peer->release); i++) usleep(5000);
 }
 
 static void reset_and_close(int fd) {
@@ -789,7 +792,8 @@ void test_write_to_a_peer_that_dropped_the_connection(void) {
     static uint8_t chunk[1024];
     Iron_TlsIoResult result;
     memset(&result, 0, sizeof(result));
-    for (int i = 0; i < 500; i++) {
+    /* Until the peer's close has arrived, however long its thread takes. */
+    for (int i = 0; i < IO_TIMEOUT_MS / 2; i++) {
         result = iron_tls_write(stream, chunk, sizeof(chunk),
                                 Iron_deadline_from_timeout_ms(IO_TIMEOUT_MS));
         if (result.error.kind != IRON_TLS_OK) break;
@@ -847,7 +851,7 @@ static long alert_bytes_after_a_full_socket(int wait_ms) {
     Peer peer;
     Iron_TcpSocket socket_value;
     Iron_TlsStream *stream = connect_good(&peer, PEER_TLS_COUNT_RAW, 1, &socket_value);
-    for (int i = 0; i < 1000 && atomic_load(&peer.handshake) == 0; i++) usleep(2000);
+    for (int i = 0; i < IO_TIMEOUT_MS / 2 && atomic_load(&peer.handshake) == 0; i++) usleep(2000);
     TEST_ASSERT_EQUAL_INT(1, atomic_load(&peer.handshake));
     static char zeros[4096];
     long filled = 0;
@@ -862,10 +866,16 @@ static long alert_bytes_after_a_full_socket(int wait_ms) {
             filled += n;
         }
     }
+    /* Without a wait the peer is released after the close, by
+     * peer_finish: the one attempt finds the socket full however slowly
+     * this thread runs. With one, the peer starts to read while the close
+     * waits, or before it: the alert leaves either way. */
     pthread_t releaser;
-    TEST_ASSERT_EQUAL_INT(0, pthread_create(&releaser, NULL, release_soon, &peer));
+    if (wait_ms > 0) {
+        TEST_ASSERT_EQUAL_INT(0, pthread_create(&releaser, NULL, release_soon, &peer));
+    }
     iron_tls_stream_close_within(stream, wait_ms);
-    pthread_join(releaser, NULL);
+    if (wait_ms > 0) pthread_join(releaser, NULL);
     close((int)socket_value.fd);
     peer_finish(&peer);
     return peer.raw_bytes - filled;

@@ -12,7 +12,13 @@ import http
 import websocket
 import crypto
 import encoding
-import time
+
+-- The limit of every wait that is meant to end: it ends a hang and is far
+-- from what any machine takes (#1825). A wait that is meant to run out is
+-- short, and the peer it waits for is held by a gate or by the end of the
+-- stream, not by a sleep, so no thread is ordered by how long another one
+-- takes.
+val WAIT = 120000
 
 -- ── the raw side: sockets of net ─────────────────────────────────────────
 
@@ -29,7 +35,7 @@ func raw_listen(first: Int) -> (TcpListener, Int) {
 }
 
 func raw_accept(l: TcpListener) -> TcpSocket {
-    match TcpListener.accept(l, 10000) {
+    match TcpListener.accept(l, WAIT) {
         Result.Ok(s) -> return s
         Result.Err(_) -> {}
     }
@@ -37,7 +43,7 @@ func raw_accept(l: TcpListener) -> TcpSocket {
 }
 
 func raw_dial(port: Int) -> TcpSocket {
-    match Net.tcp_dial("127.0.0.1", port, 10000) {
+    match Net.tcp_dial("127.0.0.1", port, WAIT) {
         Result.Ok(s) -> return s
         Result.Err(_) -> {}
     }
@@ -57,14 +63,14 @@ func raw_read(s: TcpSocket, timeout: Int) -> String {
 }
 
 func raw_write(s: TcpSocket, data: String) {
-    val sent = TcpSocket.write(s, data, 10000)
+    val sent = TcpSocket.write(s, data, WAIT)
 }
 
 -- Reads until the blank line that ends an HTTP head.
 func raw_read_head(s: TcpSocket) -> String {
     var head = ""
     while not head.contains("\r\n\r\n") {
-        val part = raw_read(s, 10000)
+        val part = raw_read(s, WAIT)
         if part.byte_len() == 0 { return head }
         head = head + part
     }
@@ -195,7 +201,9 @@ func stand_in_server(l: TcpListener, answer: String, bytes: String, then: String
     }
     val accept = Base64.encode(Crypto.sha1(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"))
     val good = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n"
-    if answer == "ok" { raw_write(s, good + "\r\n") }
+    -- the correct answer and the bytes after it are one write: what the
+    -- client receives first does not depend on when a second write is made
+    if answer == "ok" { raw_write(s, good + "\r\n" + bytes) }
     if answer == "200" { raw_write(s, "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n") }
     if answer == "403" { raw_write(s, "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n") }
     if answer == "bare" { raw_write(s, "HTTP/1.1 200 OK\r\n\r\n") }
@@ -207,14 +215,13 @@ func stand_in_server(l: TcpListener, answer: String, bytes: String, then: String
     if answer == "no connection" { raw_write(s, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: {accept}\r\n\r\n") }
     if answer == "huge" { raw_write(s, "HTTP/1.1 101 Switching Protocols\r\nX-Fill: " + "x".repeat(17000)) }
     if answer == "ok" {
-        if bytes.byte_len() > 0 { raw_write(s, bytes) }
         if then == "echo" {
-            val got = raw_read(s, 10000)
+            val got = raw_read(s, WAIT)
             raw_write(s, late)
         }
     }
     if then != "drop" {
-        val ended = raw_wait_end(s, 10000)
+        val ended = raw_wait_end(s, WAIT)
     }
     TcpSocket.close(s)
     return 0
@@ -227,7 +234,7 @@ func handshake_case(l: TcpListener, port: Int, answer: String) {
         return stand_in_server(l, answer, "", "drop", "")
     }
     val offered: [String] = ["chat"]
-    val r = WebSocket.connect_with_protocols("ws://127.0.0.1:{port}/", "", offered, 4096, 5000)
+    val r = WebSocket.connect_with_protocols("ws://127.0.0.1:{port}/", "", offered, 4096, WAIT)
     println("handshake, {answer}: {opened(r)}")
     val n = await server
 }
@@ -238,10 +245,10 @@ func receive_case(l: TcpListener, port: Int, name: String, bytes: String, then: 
     val server = spawn("stand-in") {
         return stand_in_server(l, "ok", bytes, then, "")
     }
-    match WebSocket.connect("ws://127.0.0.1:{port}/", "", 16, 5000) {
+    match WebSocket.connect("ws://127.0.0.1:{port}/", "", 16, WAIT) {
         Result.Ok(s) -> {
-            val first = received(WebSocket.receive(s, 2000))
-            val second = received(WebSocket.receive(s, 2000))
+            val first = received(WebSocket.receive(s, WAIT))
+            val second = received(WebSocket.receive(s, WAIT))
             println("{name}: {first}; then {second}; open {WebSocket.is_open(s)}")
             WebSocket.abort(s)
         }
@@ -262,7 +269,7 @@ val GOOD_UPGRADE = "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-V
 -- Answers 400 on a connection that was not upgraded, which is still the
 -- server's, and closes it; the client reads the answer.
 func refuse(connection: HttpConnection) {
-    val sent = HttpConnection.send_response(connection, Http.text_response(400, "no upgrade"), 5000)
+    val sent = HttpConnection.send_response(connection, Http.text_response(400, "no upgrade"), WAIT)
     HttpConnection.close(connection)
 }
 
@@ -272,11 +279,11 @@ func refuse(connection: HttpConnection) {
 -- upgrade, so that case is reported here, with the words of a refused
 -- handshake.
 func accept_upgrade(server: HttpServer, protocol: String, max_message_bytes: Int) -> Result[WebSocket, WebSocketError] {
-    match HttpServer.accept(server, 10000) {
+    match HttpServer.accept(server, WAIT) {
         Result.Ok(connection) -> {
-            match HttpConnection.read_request(connection, 16384, 1024, 10000) {
+            match HttpConnection.read_request(connection, 16384, 1024, WAIT) {
                 Result.Ok(request) -> {
-                    val upgraded = HttpConnection.upgrade_websocket_protocol(connection, request, protocol, max_message_bytes, 5000)
+                    val upgraded = HttpConnection.upgrade_websocket_protocol(connection, request, protocol, max_message_bytes, WAIT)
                     if upgraded.is_err() { refuse(connection) }
                     return upgraded
                 }
@@ -297,7 +304,7 @@ func upgrade_case(server: HttpServer, port: Int, name: String, request: String, 
         val c = raw_dial(port)
         raw_write(c, request)
         val answer = raw_read_head(c)
-        val ended = raw_wait_end(c, 10000)
+        val ended = raw_wait_end(c, WAIT)
         TcpSocket.close(c)
         if answer.starts_with("HTTP/1.1 400") { return 1 }
         return 0
@@ -308,18 +315,19 @@ func upgrade_case(server: HttpServer, port: Int, name: String, request: String, 
 }
 
 -- A raw client that upgrades correctly, then follows `script`: "silent"
--- (never reads: the server's writes fill the buffers), "end" (waits for
--- the server to close and says whether it saw the end of the stream).
-func raw_client(port: Int, script: String) -> Int {
+-- (never reads: the server's writes fill the buffers, until it is
+-- released), "end" (waits for the server to close and says whether it saw
+-- the end of the stream).
+func raw_client(port: Int, script: String, released: shared Channel[Int]) -> Int {
     val c = raw_dial(port)
     raw_write(c, upgrade_request("GET", "HTTP/1.1", GOOD_UPGRADE + GOOD_KEY))
     val head = raw_read_head(c)
     var result = 0
     if script == "silent" {
-        Time.sleep(1500)
+        released.recv()
     }
     if script == "end" {
-        if raw_wait_end(c, 10000) { result = 1 }
+        if raw_wait_end(c, WAIT) { result = 1 }
     }
     TcpSocket.close(c)
     return result
@@ -349,10 +357,10 @@ func main() {
     println("url: {opened(WebSocket.connect("wss://example.com/a#b", "", 1024, 100))}")
 
     -- The server cannot be reached.
-    println("resolve: {opened(WebSocket.connect("ws://no-such-host.invalid/", "", 1024, 5000))}")
+    println("resolve: {opened(WebSocket.connect("ws://no-such-host.invalid/", "", 1024, WAIT))}")
     val (gone, free_port) = raw_listen(46400)
     TcpListener.close(gone)
-    println("refused: {opened(WebSocket.connect("ws://127.0.0.1:{free_port}/", "", 1024, 5000))}")
+    println("refused: {opened(WebSocket.connect("ws://127.0.0.1:{free_port}/", "", 1024, WAIT))}")
 
     -- The opening handshake is refused: the status and what was wrong.
     handshake_case(l, port, "200")
@@ -370,13 +378,13 @@ func main() {
     -- A server that does not speak TLS.
     val not_tls = spawn("stand-in") {
         val s = raw_accept(l)
-        val hello = raw_read(s, 10000)
+        val hello = raw_read(s, WAIT)
         raw_write(s, "this is not TLS\r\n\r\n")
-        val ended = raw_wait_end(s, 10000)
+        val ended = raw_wait_end(s, WAIT)
         TcpSocket.close(s)
         return 0
     }
-    match WebSocket.connect_insecure("wss://127.0.0.1:{port}/", "", 4096, 5000) {
+    match WebSocket.connect_insecure("wss://127.0.0.1:{port}/", "", 4096, WAIT) {
         Result.Ok(s) -> println("tls: connected")
         Result.Err(e) -> {
             match e {
@@ -431,12 +439,12 @@ func main() {
     val quiet = spawn("stand-in") {
         return stand_in_server(l, "ok", "", "echo", frame(129, "late", false))
     }
-    match WebSocket.connect("ws://127.0.0.1:{port}/", "", 16, 5000) {
+    match WebSocket.connect("ws://127.0.0.1:{port}/", "", 16, WAIT) {
         Result.Ok(s) -> {
             val first = received(WebSocket.receive(s, 100))
             val open = WebSocket.is_open(s)
-            val sent = done(WebSocket.send_text(s, "go", 5000))
-            println("timeout between frames: {first}; open {open}; send {sent}; then {received(WebSocket.receive(s, 5000))}")
+            val sent = done(WebSocket.send_text(s, "go", WAIT))
+            println("timeout between frames: {first}; open {open}; send {sent}; then {received(WebSocket.receive(s, WAIT))}")
             WebSocket.abort(s)
         }
         Result.Err(e) -> println("timeout between frames: no connection: {show(e)}")
@@ -447,7 +455,7 @@ func main() {
     val half = spawn("stand-in") {
         return stand_in_server(l, "ok", bytes2(129, 5) + "tw", "hold", "")
     }
-    match WebSocket.connect("ws://127.0.0.1:{port}/", "", 16, 5000) {
+    match WebSocket.connect("ws://127.0.0.1:{port}/", "", 16, WAIT) {
         Result.Ok(s) -> {
             val first = received(WebSocket.receive(s, 300))
             val second = received(WebSocket.receive(s, 300))
@@ -476,8 +484,9 @@ func main() {
 
     -- A send whose deadline passes inside the frame fails the socket: the
     -- next send does not start a frame in the middle of the first.
+    val released = shared Channel[Int](1)
     val silent = spawn("raw-client") {
-        return raw_client(http_port, "silent")
+        return raw_client(http_port, "silent", released)
     }
     match accept_upgrade(server, "", 134217728) {
         Result.Ok(s) -> {
@@ -489,22 +498,23 @@ func main() {
         }
         Result.Err(e) -> println("send cut by the deadline: no upgrade: {show(e)}")
     }
+    released.send(1)
     val silent_done = await silent
 
     -- Send arguments and limits, and a send after this program closed.
     val closer = spawn("raw-client") {
-        return raw_client(http_port, "end")
+        return raw_client(http_port, "end", released)
     }
     match accept_upgrade(server, "", 8) {
         Result.Ok(s) -> {
             println("send, timeout: {done(WebSocket.send_text(s, "x", -1))}")
-            println("send, ping data: {done(WebSocket.ping(s, "p".repeat(126), 1000))}")
-            println("send, not UTF-8: {done(WebSocket.send_text(s, bytes2(192, 175), 1000))}")
-            println("send, over the limit: {done(WebSocket.send_bytes(s, "123456789", 1000))}")
+            println("send, ping data: {done(WebSocket.ping(s, "p".repeat(126), WAIT))}")
+            println("send, not UTF-8: {done(WebSocket.send_text(s, bytes2(192, 175), WAIT))}")
+            println("send, over the limit: {done(WebSocket.send_bytes(s, "123456789", WAIT))}")
             -- close with a code that may not be sent: the error names the
             -- argument, and the transport is closed all the same.
-            println("close, bad code: {done(WebSocket.close(s, 1005, "", 1000))}; open {WebSocket.is_open(s)}")
-            println("after close: send {done(WebSocket.send_text(s, "x", 1000))}; receive {received(WebSocket.receive(s, 100))}; close {done(WebSocket.close(s, 1000, "", 100))}")
+            println("close, bad code: {done(WebSocket.close(s, 1005, "", WAIT))}; open {WebSocket.is_open(s)}")
+            println("after close: send {done(WebSocket.send_text(s, "x", WAIT))}; receive {received(WebSocket.receive(s, 100))}; close {done(WebSocket.close(s, 1000, "", 100))}")
         }
         Result.Err(e) -> println("send arguments: no upgrade: {show(e)}")
     }

@@ -1,0 +1,64 @@
+# The test sources that sleep, and on how many lines (#1825).
+# Held by test_clock_readers; written by
+#   python3 tests/ci/test_clock_readers.py . --write
+# Before a line is added or its number changed, the file is checked against
+# docs/dev/ci-gates.md, "No test asserts on wall-clock time": a sleep may
+# pace a loop that polls for a condition and may be a lower bound on a
+# wait; it may not put two threads in order, and it may not stand for "long
+# enough" where the result changes when it was not.
+tests/ci/test_opt_parity_scheduling.py 5
+tests/compile_fail/borrow/match_view_task_reads.iron 1
+tests/fuzz/lsp_fuzz.py 2
+tests/fuzz/pf_http.py 1
+tests/fuzz/pf_mathlib.py 2
+tests/fuzz/pf_net.py 2
+tests/fuzz/pf_ws.py 1
+tests/http/conformance.c 2
+tests/integration/cli_args_smoke.sh 3
+tests/integration/debug/debug_panic_smoke.sh 1
+tests/integration/debug/test_dap_setup.py 1
+tests/integration/foreign_callbacks/adapter.c 2
+tests/integration/ml/data_workers.iron 3
+tests/integration/v4/regressions/globals_wait_for_global_pool.iron 2
+tests/integration/v4/regressions/http_close_wakes_accept.iron 1
+tests/integration/v4/regressions/http_failure_causes.iron 1
+tests/integration/v4/regressions/net_close_owns_descriptor.iron 3
+tests/integration/v4/regressions/net_failure_causes.iron 2
+tests/integration/v4-fail/regressions/stdlib_float_to_int_arg.iron 2
+tests/leaks/leak_gen.py 2
+tests/leaks/leak_modules.py 11
+tests/lsp/invariant/test_crash_dump_written.sh 4
+tests/lsp/invariant/test_parent_death_detection.sh 3
+tests/lsp/invariant/test_rss_cap_trips_exit_42.sh 1
+tests/lsp/smoke/test_cancel.py 1
+tests/lsp/smoke/test_fuzz_regressions.py 1
+tests/lsp/smoke/test_pull_push_exclusive.py 2
+tests/lsp/smoke/test_supervised.py 1
+tests/lsp/soak/harness.py 3
+tests/lsp/tsan/driver.py 1
+tests/lsp/unit/test_lsp_cancel_request_e2e.c 1
+tests/lsp/unit/test_lsp_diagnostic_debounce.c 1
+tests/lsp/unit/test_lsp_pull_diagnostics.c 1
+tests/lsp/unit/test_lsp_sigabrt_boundary.c 1
+tests/lsp/unit/test_lsp_sigpipe_shutdown.c 1
+tests/lsp/unit/test_workspace_index.c 1
+tests/mysql/manual/restart.iron 2
+tests/mysql/manual/restart_check.sh 1
+tests/mysql/pool.iron 3
+tests/mysql/recovery.iron 2
+tests/raylib/xinject.c 1
+tests/unit/lsp/obs/test_parent_watch_prctl.c 3
+tests/unit/test_cancel_latency.c 1
+tests/unit/test_raylib_audio_threads.c 1
+tests/unit/test_runtime_elastic_pool.c 1
+tests/unit/test_stdlib_http.c 2
+tests/unit/test_stdlib_net_dns.c 2
+tests/unit/test_stdlib_net_tcp.c 6
+tests/unit/test_stdlib_tls.c 2
+tests/unit/test_stdlib_tls_errors.c 4
+tests/unit/test_weak_rc_upgrade_race.c 1
+tests/windows/adapter_imports.c 2
+tests/windows/broker/client/src/main.iron 2
+tests/windows/broker/run.py 1
+tests/windows/broker/standin.c 2
+tests/windows/callbacks/adapter.c 1
