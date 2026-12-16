@@ -2308,7 +2308,7 @@ int64_t Iron_net__error_kind(void) {
     if (code == 0) return 0;
     if (code == IRON_NET_LAST_END) return -1;
     if (net_last.resolve) return 3;                   /* Resolve */
-    if (net_last.argument[0] != '\0') return 1;       /* InvalidArgument */
+    if (net_last.argument && net_last.argument[0] != '\0') return 1; /* InvalidArgument */
     switch (code) {
         case IRON_ERR_NET_INVALID_ARGUMENT: return 1;
         case IRON_ERR_NET_BAD_IP:           return 2; /* BadAddress */
