@@ -1,0 +1,40 @@
+-- The right operand of `and`, and the code after an early return, are
+-- narrowed like the block of an `if`: not for a `var` a closure captures
+-- (#2022).
+interface Shape {
+    readonly func area() -> Int
+}
+object Circle impl Shape {
+    val r: Int
+    val marks: [Int]
+    readonly func area() -> Int { return self.r }
+}
+object Square impl Shape {
+    val s: Int
+    val t: Int
+    val u: Int
+    readonly func area() -> Int { return self.s }
+}
+func ran(f: func() -> Void) -> Bool {
+    f()
+    return true
+}
+func show(first: Bool) {
+    var sh: Shape = Circle(3, [1, 2, 3])
+    val f = func() { sh = Square(2, 4096, 4096) }
+    if first {
+        if sh is Circle and ran(f) and sh.marks.sum() > 0 {
+            println("big")
+        }
+        return
+    }
+    if not (sh is Circle) {
+        return
+    }
+    f()
+    println("{sh.marks.sum()} {sh.r}")
+}
+func main() {
+    show(true)
+    show(false)
+}

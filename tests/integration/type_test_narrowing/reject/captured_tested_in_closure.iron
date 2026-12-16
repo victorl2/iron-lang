@@ -1,0 +1,29 @@
+-- The test is in a closure and another closure hands the variable to a
+-- `var` parameter (#2022): no closure assigns it by name, and the block
+-- still read the Square as a Circle.
+interface Shape {
+    readonly func area() -> Int
+}
+object Circle impl Shape {
+    val r: Int
+    val marks: [Int]
+    readonly func area() -> Int { return self.r }
+}
+object Square impl Shape {
+    val s: Int
+    val t: Int
+    val u: Int
+    readonly func area() -> Int { return self.s }
+}
+func replace(var s: Shape) { s = Square(2, 4096, 4096) }
+func main() {
+    var sh: Shape = Circle(3, [1, 2, 3])
+    val swap = func() { replace(sh) }
+    val show = func() {
+        if sh is Circle {
+            swap()
+            println("{sh.marks.sum()} {sh.r}")
+        }
+    }
+    show()
+}

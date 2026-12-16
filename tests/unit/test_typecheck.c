@@ -486,6 +486,97 @@ void test_interface_complete_no_error(void) {
     TEST_ASSERT_FALSE(has_error(IRON_ERR_MISSING_IFACE_METHOD));
 }
 
+/* ── `is` does not narrow a binding other code can replace (#2022) ─────── */
+
+#define NARROW_SHAPES \
+    "interface Shape { readonly func area() -> Int }\n" \
+    "object Circle impl Shape {\n" \
+    "  val r: Int\n" \
+    "  readonly func area() -> Int { return self.r }\n" \
+    "}\n" \
+    "object Square impl Shape {\n" \
+    "  val s: Int\n" \
+    "  readonly func area() -> Int { return self.s }\n" \
+    "}\n"
+
+void test_is_not_narrowing_global_var(void) {
+    const char *src = NARROW_SHAPES
+        "var g: Shape = Circle(1)\n"
+        "func foo() -> Int {\n"
+        "  if g is Circle { return g.r }\n"
+        "  return 0\n"
+        "}\n";
+    parse_and_resolve(src);
+    TEST_ASSERT_TRUE(has_error(IRON_ERR_TYPE_TEST_NOT_NARROWED));
+    TEST_ASSERT_TRUE(has_error_msg_substring("global `var`"));
+}
+
+void test_is_not_narrowing_captured_var(void) {
+    const char *src = NARROW_SHAPES
+        "func foo() -> Int {\n"
+        "  var sh: Shape = Circle(1)\n"
+        "  val f = func() { sh = Square(2) }\n"
+        "  f()\n"
+        "  if sh is Circle { return sh.r }\n"
+        "  return 0\n"
+        "}\n";
+    parse_and_resolve(src);
+    TEST_ASSERT_TRUE(has_error(IRON_ERR_TYPE_TEST_NOT_NARROWED));
+    TEST_ASSERT_TRUE(has_error_msg_substring("a closure captures"));
+}
+
+void test_is_not_narrowing_var_param_reached(void) {
+    const char *src = NARROW_SHAPES
+        "func foo(var a: Shape, var b: Shape) -> Int {\n"
+        "  if a is Circle { return a.r }\n"
+        "  return 0\n"
+        "}\n";
+    parse_and_resolve(src);
+    TEST_ASSERT_TRUE(has_error(IRON_ERR_TYPE_TEST_NOT_NARROWED));
+    TEST_ASSERT_TRUE(has_error_msg_substring("reached through 'b'"));
+}
+
+void test_is_not_narrowing_var_param_function_value(void) {
+    const char *src = NARROW_SHAPES
+        "func foo(var a: Shape, f: func() -> Void) -> Int {\n"
+        "  f()\n"
+        "  if a is Circle { return a.r }\n"
+        "  return 0\n"
+        "}\n";
+    parse_and_resolve(src);
+    TEST_ASSERT_TRUE(has_error(IRON_ERR_TYPE_TEST_NOT_NARROWED));
+    TEST_ASSERT_TRUE(has_error_msg_substring("calls a function value"));
+}
+
+/* What stays narrowed: a `var` parameter alone or beside one that cannot
+ * hold a Shape, a `var` local no closure captures, a read-only parameter;
+ * and the interface's own method needs no narrowing anywhere. */
+void test_is_narrowing_kept(void) {
+    const char *src = NARROW_SHAPES
+        "func alone(var a: Shape, var n: Int, var names: [String]) -> Int {\n"
+        "  if a is Circle { return a.r }\n"
+        "  return 0\n"
+        "}\n"
+        "func local() -> Int {\n"
+        "  var sh: Shape = Circle(1)\n"
+        "  sh = Circle(2)\n"
+        "  if sh is Circle { return sh.r }\n"
+        "  return 0\n"
+        "}\n"
+        "func read_only(a: Shape, var b: Shape) -> Int {\n"
+        "  if a is Circle { return a.r }\n"
+        "  return 0\n"
+        "}\n"
+        "func own_method(var a: Shape, var b: Shape) -> Int {\n"
+        "  if a is Circle { return a.area() }\n"
+        "  return 0\n"
+        "}\n";
+    parse_and_resolve(src);
+    TEST_ASSERT_FALSE(has_error(IRON_ERR_TYPE_TEST_NOT_NARROWED));
+    TEST_ASSERT_FALSE(has_error(IRON_ERR_NO_SUCH_FIELD));
+    TEST_ASSERT_EQUAL_INT(0, g_diags.error_count);
+}
+
 /* ── Test 23: val x: Int32 = 42 => no error (literal narrowing allowed) ─────── */
 
 void test_int32_literal_narrowing_no_error(void) {
@@ -3833,6 +3924,11 @@ int main(void) {
     RUN_TEST(test_nullable_access_no_check);
     RUN_TEST(test_nullable_narrowing_neq_null);
     RUN_TEST(test_nullable_early_return_narrowing);
+    RUN_TEST(test_is_not_narrowing_global_var);
+    RUN_TEST(test_is_not_narrowing_captured_var);
+    RUN_TEST(test_is_not_narrowing_var_param_reached);
+    RUN_TEST(test_is_not_narrowing_var_param_function_value);
+    RUN_TEST(test_is_narrowing_kept);
     RUN_TEST(test_interface_missing_method);
     RUN_TEST(test_binary_int_type);
     RUN_TEST(test_comparison_expr_type);

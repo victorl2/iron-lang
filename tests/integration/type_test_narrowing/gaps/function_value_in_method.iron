@@ -1,0 +1,31 @@
+-- KNOWN GAP (#2022, open): a method of a parameter calls the function value
+-- it holds.
+interface Shape {
+    readonly func area() -> Int
+}
+object Circle impl Shape {
+    val r: Int
+    val marks: [Int]
+    readonly func area() -> Int { return self.r }
+}
+object Square impl Shape {
+    val s: Int
+    val t: Int
+    val u: Int
+    readonly func area() -> Int { return self.s }
+}
+object Runner {
+    val f: func() -> Void
+    readonly func fire() { self.f() }
+}
+func go(var a: Shape, r: Runner) {
+    if a is Circle {
+        r.fire()
+        println("{a.marks.sum()} {a.r}")
+    }
+}
+func main() {
+    var sh: Shape = Circle(3, [1, 2, 3])
+    val r = Runner(func() { sh = Square(2, 4096, 4096) })
+    go(sh, r)
+}

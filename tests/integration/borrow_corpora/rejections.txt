@@ -64,6 +64,7 @@ tests/integration/type_match_view/plain_data.iron | E0377 | correct-rejection
 tests/integration/type_match_view/pointer_after_replacement.iron | E0377 | correct-rejection
 tests/integration/type_match_view/var_parameter_twice.iron | E0377 | correct-rejection
 tests/integration/type_match_view_stale.iron | E0376 E0377 | correct-rejection
+tests/integration/type_test_narrowing/match_form/var_param_same_type.iron | E0377 | correct-rejection
 tests/integration/v3-archive/extern_basic.iron | E0374 | raw-memory
 tests/integration/v3-archive/hir_extern_call.iron | E0374 | raw-memory
 tests/integration/v3-archive/hir_extern_strlen.iron | E0374 | raw-memory
