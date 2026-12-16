@@ -2276,21 +2276,21 @@ static void emit_place_gen(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
          * long as the cell (it dangled as soon as the lambda returned). */
         if (in->alloca.reference_param && emit_def_instr(fn, in->alloca.reference_param)) {
             /* The view of a type match arm (#2019). While it is at the
-             * subject the place is the subject's; once the subject was
-             * replaced it is the parked value, which lives until the arm
-             * ends: the scope of the view. */
+             * subject the place is the subject's, read as the type the arm
+             * matched: a pointer to it is good until the subject takes
+             * another value or the arm ends, whichever is first, which is
+             * the generation the view keeps for its pointers (#2024; the
+             * subject's own generation outlives both). Once the subject
+             * was replaced the place is the parked value, which lives
+             * until the arm ends: the scope of the view. */
             IronLIR_Instr *vc = emit_def_instr(fn, in->alloca.reference_param);
             if (vc->kind == IRON_LIR_CALL && vc->call.arg_count == 1) {
                 const char *arm_gen = emit_scope_gen(fn, g_addr_scope);
-                iron_strbuf_appendf(sb, "((const void *)%s == (const void *)",
-                                    emit_vname(in->alloca.reference_param));
+                const char *vn = emit_vname(in->alloca.reference_param);
+                iron_strbuf_appendf(sb, "((const void *)%s == (const void *)", vn);
                 emit_receiver_addr(sb, fn, ctx, vc->call.args[0], ctx->current_block_id);
-                iron_strbuf_appendf(sb, " ? ");
-                int arm_scope = g_addr_scope;
-                g_addr_scope = 0;
-                emit_place_gen(sb, fn, ctx, vc->call.args[0], depth + 1);
-                g_addr_scope = arm_scope;
-                iron_strbuf_appendf(sb, " : %s)", arm_gen);
+                iron_strbuf_appendf(sb, " ? iron_match_view_gen(&%s_vg) : %s)",
+                                    emit_vname(in->alloca.reference_param), arm_gen);
                 return;
             }
         }
@@ -5205,6 +5205,11 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 emit_indent(sb, ind);
                 iron_strbuf_appendf(sb, "%s *%s = NULL;\n", emit_type_to_c(type, ctx),
                                     emit_vname(instr->alloca.reference_param));
+                /* The generation of the pointers made from the view while
+                 * it is at the subject (#2024): none until one is made. */
+                emit_indent(sb, ind);
+                iron_strbuf_appendf(sb, "uint64_t %s_vg = 0;\n",
+                                    emit_vname(instr->alloca.reference_param));
             }
             if (row)
                 iron_strbuf_appendf(sb, "#define %s Iron_List_%s_read_ref(%s)\n", emit_vname(instr->id),
@@ -6617,12 +6622,13 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                  * parks it (emit_split.c, <I>_view_place). */
                 if (vt->kind != IRON_TYPE_NULLABLE && shgeti(ctx->iface_elem_lent, vc) >= 0)
                     iron_strbuf_appendf(sb, "iron_match_hold_view(%s_view_place(%s), (void **)&%s, "
-                                            "(const void *)%s, sizeof(%s));\n", vc, vn, vn, vn, vc);
+                                            "(const void *)%s, sizeof(%s), &%s_vg);\n",
+                                        vc, vn, vn, vn, vc, vn);
                 else
                 iron_strbuf_appendf(sb, "iron_match_hold_view((const void *)%s%s%s, (void **)&%s, "
-                                        "(const void *)%s, sizeof(%s));\n",
+                                        "(const void *)%s, sizeof(%s), &%s_vg);\n",
                                     vt->kind == IRON_TYPE_NULLABLE ? "&" : "", vn,
-                                    vt->kind == IRON_TYPE_NULLABLE ? "->value" : "", vn, vn, vc);
+                                    vt->kind == IRON_TYPE_NULLABLE ? "->value" : "", vn, vn, vc, vn);
                 break;
             }
             if (gname && strcmp(gname, "$match_unview") == 0 && instr->call.arg_count == 1) {
@@ -6642,6 +6648,10 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     if (vt->kind == IRON_TYPE_NULLABLE) emit_ensure_optional_glue(ctx, vt, true);
                     else emit_ensure_iface_glue(ctx, vt, true);
                 }
+                emit_indent(sb, ind);
+                /* The pointers made from the view while it was at the
+                 * subject end with the arm (#2024). */
+                iron_strbuf_appendf(sb, "iron_match_view_gen_end(&%s_vg);\n", emit_vname(pv));
                 emit_indent(sb, ind);
                 iron_strbuf_appendf(sb, "{ void *_mp = iron_match_unhold((const void *)&%s); if (_mp) { ",
                                     emit_vname(pv));

@@ -79,6 +79,7 @@ pointer was taken from has not ended".
 | a growable list element (call argument only, E0330) | a generation made for the call and ended when it returns; the list is pinned meanwhile |
 
 | the payload of a narrowed `T?` or interface `var` that is assigned again, closure-shared or global (call argument only, E0270) | a generation made for the call and ended when it returns |
+| the binding of a type match arm that reads its subject through a view (a `var` parameter, a variable a closure writes, a capture; #2019) | while the view is at the subject: a generation of the view's own, made for the first pointer, ended when the subject is replaced (the value is parked) and when the arm ends (#2024). Once the value was parked: the scope of the arm |
 
 `&` of a temporary or of a place inside one is rejected (E0270). The
 variable of a `for` loop belongs to the scope of the iteration.
@@ -241,6 +242,24 @@ its implementor's array and moves that array's last element into the slot,
 so `set` checks the receiver pin of both and panics ("an interface value
 was replaced while one of its methods is running") when either is the
 receiver of a running method.
+
+## I9. A call that can end storage is never taken for one that cannot
+
+The dominated and hoisted cases of I6 and the pins of I7 and I8 ask the
+summary of a known callee (`func_summary.c`, `may_free`) whether it can
+end storage. The summary is built from the instructions of the function:
+an allocation, a free, a release, and every call (a callee without a
+summary, such as the drop glue `$drop`, counts as able to). So every
+release must be an instruction the summary counts. One was not: the
+assignment of an element of a growable list of interface values is a
+`SET_INDEX`, and the release of the old element happens inside the list's
+`set` (`Iron_SplitList_<I>_set`), which the C emitter calls for it. Such a
+`SET_INDEX` counts as able to free (#2082): before, a caller's second
+check with only that call between two reads was removed, and the read
+was of a shared object the element had held the last handle of
+(`ptr_iface_list_set_by_known_function`), or went through a pointer made
+from the view of a type match arm on that element (#2024). A new way of
+releasing that is emitted only as C needs the same entry.
 
 ## The checks as the borrow checker's oracle
 

@@ -3345,6 +3345,22 @@ if(Python3_EXECUTABLE)
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             ENVIRONMENT "PF_BORROW_AREAS=typeview;PF_BORROW_MEMCHECK=1")
     endif()
+    # A checked pointer made from the binding of such an arm (#2024): made
+    # before or after the subject is replaced, read in the arm, by a
+    # function it is handed to, in a loop, after the arm; the subject
+    # replaced by a function value or by a function the compiler knows. A
+    # read through a pointer that ended stops at its check, every other
+    # read gives the number the arm matched, and no run reads invalid
+    # memory. Seeds of their own.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME prog_fuzz_borrow_typeptr
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+                borrow $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_typeptr 1 200 -j4
+                --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_typeptr_runtime)
+        set_tests_properties(prog_fuzz_borrow_typeptr PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            ENVIRONMENT "PF_BORROW_AREAS=typeptr;PF_BORROW_MEMCHECK=1")
+    endif()
     # An interface value lent by value to an operation that runs code which
     # replaces the place it was read from (#2023): an argument, a receiver,
     # an optional, from a local a closure shares, a global, a field behind

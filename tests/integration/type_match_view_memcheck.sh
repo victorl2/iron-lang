@@ -24,6 +24,16 @@
 #       the replacement and read after the arm: the program stops at the
 #       read (a dangling pointer), it does not read the parked value after
 #       it was released.
+#   type_match_view_pointer/*.iron    a checked pointer made from the
+#       binding (#2024). stops_*: the pointer was made while the binding
+#       was the variable, and is read after the variable was replaced or
+#       after the arm: the program stops at the read with the message in
+#       the .stops file, after printing the .expected lines, and reads no
+#       invalid memory (before, it read the new value as the old type).
+#       runs_*: the pointer is good where it is read (made after the
+#       replacement and read in the arm; no replacement; a subject nothing
+#       else can reach, read after the arm). Each in the default build and
+#       with --release, --debug and --no-optimize.
 # Usage: type_match_view_memcheck.sh IRONC_BIN TESTS_DIR
 set -uo pipefail
 IRONC="$1"
@@ -93,6 +103,37 @@ grep -qE 'Invalid (read|write)' "${work}/stale.vg" &&
 printf '6\n' | cmp -s - "${work}/stale.out" ||
     { cat "${work}/stale.out"; fail "unexpected output: ${stale}"; }
 
+pointers=0
+for f in "${TESTS}"/integration/type_match_view_pointer/*.iron; do
+    name="$(basename "${f}" .iron)"
+    out="$("${IRONC}" check "${f}" 2>&1)" || { echo "${out}"; fail "rejected in the default mode: ${f}"; }
+    for flavor in "" "--release" "--debug" "--no-optimize"; do
+        (cd "${work}" && "${IRONC}" build ${flavor} "${f}" -o "${name}.bin" > "${name}.log" 2>&1) ||
+            { cat "${work}/${name}.log"; fail "does not build (${flavor:-default}): ${f}"; }
+        if [ -f "${f%.iron}.stops" ]; then
+            (valgrind -q --error-exitcode=77 "${work}/${name}.bin" > "${work}/${name}.out" 2> "${work}/${name}.vg"
+             echo $? > "${work}/${name}.rc") 2> /dev/null
+            rc="$(cat "${work}/${name}.rc")"
+            [ "${rc}" -eq 134 ] ||
+                { cat "${work}/${name}.out" "${work}/${name}.vg"; fail "not stopped at the read through the pointer (${flavor:-default}, exit ${rc}): ${f}"; }
+            grep -qF "$(cat "${f%.iron}.stops")" "${work}/${name}.vg" ||
+                { cat "${work}/${name}.vg"; fail "not the message of ${name}.stops (${flavor:-default}): ${f}"; }
+            grep -qE 'Invalid (read|write)|uninitialised' "${work}/${name}.vg" &&
+                { cat "${work}/${name}.vg"; fail "invalid access at run time (${flavor:-default}): ${f}"; }
+        else
+            valgrind -q --error-exitcode=77 --leak-check=full --errors-for-leak-kinds=definite \
+                "${work}/${name}.bin" > "${work}/${name}.out" 2> "${work}/${name}.vg"
+            rc=$?
+            [ "${rc}" -eq 0 ] && [ ! -s "${work}/${name}.vg" ] ||
+                { cat "${work}/${name}.vg"; fail "memory error or failure at run time (${flavor:-default}, exit ${rc}): ${f}"; }
+        fi
+        cmp -s "${work}/${name}.out" "${f%.iron}.expected" ||
+            { diff "${work}/${name}.out" "${f%.iron}.expected"; fail "unexpected output (${flavor:-default}): ${f}"; }
+    done
+    pointers=$((pointers + 1))
+done
+[ "${pointers}" -ge 15 ] || fail "only ${pointers} pointer fixtures found"
+
 # A library replaces the value: the library and the program are two builds,
 # and the release in the library's code parks the value for the arm in the
 # program's (before, the arm read 777 888).
@@ -159,4 +200,4 @@ else
     fail "no iron next to ${IRONC}"
 fi
 
-echo "type_match_view_memcheck OK (${viewed} viewed subjects of a default build run clean in three builds, the private subjects take no view, a pointer kept past the arm stops the program, a library's release parks the value)"
+echo "type_match_view_memcheck OK (${viewed} viewed subjects of a default build run clean in three builds, the private subjects take no view, a pointer kept past the arm stops the program, ${pointers} programs with a pointer made from the binding stop or run as written in four builds, a library's release parks the value)"

@@ -7946,10 +7946,10 @@ static IronLIR_ValueId var_param_root(IronLIR_Func *fn, IronLIR_ValueId v, int d
         switch ((int)d->kind) {
         case IRON_LIR_ALLOCA: {
             /* A pointer made from the view of a type match arm on a var
-             * parameter takes that parameter's generation while the view
-             * is at the parameter. */
-            IronLIR_ValueId subj = lir_type_view_subject(fn, d);
-            if (subj != IRON_LIR_VALUE_INVALID) { v = subj; break; }
+             * parameter takes the generation of the view, not the
+             * parameter's (#2024): the view is no var parameter. */
+            if (lir_type_view_subject(fn, d) != IRON_LIR_VALUE_INVALID)
+                return IRON_LIR_VALUE_INVALID;
             return d->alloca.reference_param ? v : IRON_LIR_VALUE_INVALID;
         }
         case IRON_LIR_LOAD:      v = d->load.ptr; break;

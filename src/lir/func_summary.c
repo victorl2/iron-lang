@@ -74,6 +74,21 @@ static const char *resolve_callee_name(IronLIR_Func *fn, IronLIR_Instr *call) {
     return NULL;
 }
 
+/* Whether `in` (a SET_INDEX) assigns an element of a growable list of
+ * interface values: the condition under which emit_c.c calls the list's
+ * set instead of storing into its buffer. */
+static bool set_index_is_iface_list(IronLIR_Func *fn, IronLIR_Instr *in) {
+    IronLIR_ValueId a = in->index.array;
+    Iron_Type *t = NULL;
+    if (a == IRON_LIR_VALUE_INVALID) return false;
+    if (a < (IronLIR_ValueId)arrlen(fn->value_table) && fn->value_table[a])
+        t = fn->value_table[a]->type;
+    else if (a >= 1 && a <= (IronLIR_ValueId)fn->param_count)
+        t = fn->params[a - 1].type;
+    return t && t->kind == IRON_TYPE_ARRAY && !t->array.is_bounded && t->array.elem &&
+           t->array.elem->kind == IRON_TYPE_INTERFACE;
+}
+
 /* OR-fold `src` into `*dst`, returning true if any bit was newly set. */
 static bool summary_or_into(IronLIR_FuncSummary *dst, IronLIR_FuncSummary src) {
     bool changed = false;
@@ -113,9 +128,20 @@ static void seed_func(IronLIR_Func *fn, IronLIR_FuncSummary *out) {
                 /* Stores / returns / closures → coarse escape (v1). */
                 case IRON_LIR_STORE:
                 case IRON_LIR_SET_FIELD:
-                case IRON_LIR_SET_INDEX:
                 case IRON_LIR_MAKE_CLOSURE:
                     out->escapes_rc_args = true;
+                    break;
+                case IRON_LIR_SET_INDEX:
+                    out->escapes_rc_args = true;
+                    /* An element of a list of interface values is replaced
+                     * by the list's own set (emit_c.c, Iron_SplitList_<I>_set),
+                     * which releases the old element there: no instruction
+                     * of the function shows it, unlike the release of every
+                     * other element, field or binding. What the element
+                     * owned is released, or the element is parked for an
+                     * arm that views it and the pointers made from that
+                     * view end (#2024, #2082). */
+                    if (set_index_is_iface_list(fn, in)) out->may_free = true;
                     break;
                 case IRON_LIR_RETURN:
                     if (!in->ret.is_void) out->escapes_rc_args = true;

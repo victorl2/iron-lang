@@ -4148,6 +4148,192 @@ def area_ifaceheld(g):
     return b
 
 
+def area_typeptr(g):
+    """A checked pointer made from the binding of an arm of a type match
+    whose subject, a local binding, other code can replace (#2024). The
+    binding is the variable itself until the variable is replaced, and the
+    value the arm matched from then on (area_typeview), so a pointer made
+    from it refers to one or to the other, by when it was made:
+
+      before the replacement  it refers to the variable. It is good until
+                the variable takes another value or the arm ends, whichever
+                is first; a read after that stops ("stale pointer
+                dereference"). Before #2024 it carried the generation of the
+                variable, which outlives both: the read gave the new value
+                as the old type.
+      after the replacement   it refers to the parked value, which lives
+                until the arm ends; a read after the arm stops ("dangling
+                stack pointer").
+
+    `payload`, `opt`, `route` and `op` are those of area_typeview. `made` is
+    when the pointer is made (`before`, `after` the change). `use` is the
+    read: through a pointer of the arm (`local`), by a function the pointer
+    is handed to (`call`), by a function that is handed the pointer and the
+    function value that makes the change, and reads after running it
+    (`lent`: made before, by construction), after the arm through a pointer
+    the function kept (`kept`), twice in a loop that changes the variable
+    between the two (`loop`: made before). `near` is None, or the change is
+    of another variable (`other`), or there is none (`none`). `known`: the
+    change is made by a function the compiler knows and calls by its name
+    (the second `var` parameter handed on, the function that assigns the
+    element), with no other statement between two reads through the
+    pointer: the second check is one the compiler may drop only when the
+    callee cannot release anything.
+    With `boxed` and `other` no closure writes the subject: it is a private
+    local, which takes no view, and a pointer to it outlives the arm.
+
+    The model: the read stops iff it is after the arm, or the pointer was
+    made before a change of the subject that comes before the read. Every
+    read that is to pass is checked against the number the arm matched,
+    before the change too, and the test runs under valgrind: a read of
+    freed memory fails whatever the exit. A program that is to stop and
+    runs to its end is `missed`; one that is to pass and stops fails too
+    (`disagree` or `missed`)."""
+    g.family = 'typeptr'
+    payload = g.pick('list', 'list', 'plain')
+    opt = g.pick(False, False, True)
+    route = g.pick('vartwin', 'boxed', 'captured', 'held', 'elem')
+    op = g.pick('other', 'other', 'same', 'null')
+    made = g.pick('before', 'before', 'after')
+    use = g.pick('local', 'call', 'lent', 'kept', 'loop')
+    near = g.pick(None, None, None, 'other', 'none')
+    known = g.pick(False, False, True)
+    if op == 'null' and not opt:
+        op = 'other'
+    if near == 'other' and route == 'captured':
+        near = 'none'
+    if route not in ('vartwin', 'elem'):
+        known = False
+    if use == 'lent' and (route == 'vartwin' or known):
+        use = 'call'            # the change is a statement of the arm there
+    if use in ('lent', 'loop'):
+        made = 'before'
+
+    g.tops.append('interface TShape {\n    readonly func first() -> Int\n}')
+    if payload == 'list':
+        g.tops.append('object TRound impl TShape {\n    var n: Int\n    var parts: [Int]\n'
+                      '    init(n: Int, parts: [Int]) {\n        self.n = n\n        self.parts = parts.copy()\n    }\n'
+                      '    readonly func first() -> Int { return self.parts[0] }\n}')
+        full = lambda k: f'TRound(1, [{k}, 2, 3])'
+        got = lambda v: f'{v}.parts[0]'
+    else:
+        g.tops.append('object TRound impl TShape {\n    var n: Int\n    var k: Int\n'
+                      '    init(n: Int, k: Int) {\n        self.n = n\n        self.k = k\n    }\n'
+                      '    readonly func first() -> Int { return self.k }\n}')
+        full = lambda k: f'TRound(1, {k})'
+        got = lambda v: f'{v}.k'
+    g.tops.append('object TFlat impl TShape {\n    var a: Int\n    var b: Int\n    var c: Int\n'
+                  '    init(a: Int) {\n        self.a = a\n        self.b = 4096\n        self.c = 4096\n    }\n'
+                  '    readonly func first() -> Int { return self.a }\n}')
+    g.tops.append('var tnone: [Int] = []')
+    g.tops.append('func tbeat(n: Int, want: Int) {\n    if n != want {\n        println("{tnone[5]}")\n    }\n}')
+    g.tops.append('func trun(f: func() -> Void) {\n    f()\n}')
+    g.tops.append(f'func tpeek(p: *TRound) -> Int {{\n    return {got("p")}\n}}')
+    g.tops.append('func tlend(p: *TRound, f: func() -> Void) -> Int {\n'
+                  f'    tbeat({got("p")}, 1)\n    f()\n    return {got("p")}\n}}')
+    ty = 'TShape?' if opt else 'TShape'
+    fresh = {'other': 'TFlat(4096)', 'same': full(50), 'null': 'null'}[op]
+    tail = ['else -> tbeat(0, 0)'] if opt else []
+    b = Body()
+    params, change, call, pre = '', None, None, []
+    if route == 'vartwin':
+        params, change = f'var ts: {ty}, var tq: {ty}', f'tq = {fresh}'
+        if known:
+            g.tops.append(f'func tset(var s: {ty}) {{\n    s = {fresh}\n}}')
+            change = 'tset(tq)'
+        b.line(f'var ta: {ty} = {full(1)}')
+        b.line(f'var tb: {ty} = {full(1)}')
+        call = 'tscene(ta, tb)' if near == 'other' else 'tscene(ta, ta)'
+    elif route == 'held':
+        g.tops.append(f'object TBox {{\n    var s: {ty}\n    init(s: TShape) {{\n        self.s = s.copy()\n    }}\n}}')
+        params, change = f'var ts: {ty}, tf: func() -> Void', 'trun(tf)'
+        b.line(f'var tbox = TBox({full(1)})')
+        b.line(f'var tzed = TBox({full(1)})')
+        tgt = 'tzed' if near == 'other' else 'tbox'
+        b.line(f'val tf = func() {{\n    ' +
+               (f'{tgt}.s = null' if op == 'null' else f'{tgt} = TBox({fresh})') + '\n}')
+        call = 'tscene(tbox.s, tf)'
+    elif route == 'elem':
+        params, change = f'var ts: {ty}, tf: func() -> Void', 'trun(tf)'
+        g.tops.append(f'var tlist: [{ty}] = [{full(1)}, TFlat(4096), {full(1)}]')
+        g.tops.append(f'func tswap() {{\n    tlist[{2 if near == "other" else 0}] = {fresh}\n}}')
+        call = 'tscene(tlist[0], tswap)'
+        if known:
+            change = 'tswap()'
+    else:
+        params, change = '', 'trun(tf)'
+        pre = [f'var ts: {ty} = {full(1)}', f'var tz: {ty} = {full(1)}',
+               f'val tf = func() {{\n    {"tz" if near == "other" else "ts"} = {fresh}\n}}']
+        call = 'tscene()'
+    fval = 'tf' if change == 'trun(tf)' else None
+    changed = near is None
+    if near == 'none':
+        change = 'tbeat(1, 1)'
+        if fval:
+            pre.append('val tidle = func() {\n    tbeat(1, 1)\n}')
+            fval = 'tidle'
+
+    g.tag(payload, 'opt' if opt else 'plainsubj', route, op, made, use, near or 'breaks',
+          'known' if known else 'unseen')
+    L = Body(1)
+    for x in pre:
+        L.line(x)
+    if route == 'captured':
+        L.open('val tg = func()')
+    if use == 'kept':
+        L.line('var tkeep: ?*TRound = null')
+    arm = []
+    stops = False
+    if use == 'kept':
+        # read after the arm: the pointer ended with the arm either way
+        arm = [change, 'tkeep = v'] if made == 'after' else ['tkeep = v', f'tbeat({got("v")}, 1)', change]
+        # (a local no closure writes is private: its arm reads it in place
+        # without a view, the pointer is to the local and outlives the arm)
+        stops = not (route == 'boxed' and near == 'other')
+    elif use == 'lent':
+        arm = [f'tbeat(tlend(v, {fval}), 1)']
+        stops = changed
+    elif use == 'loop':
+        arm = ['val tp: *TRound = v', 'var ti = 0', 'while ti < 2 {',
+               f'    tbeat({got("tp")}, 1)', f'    {change}', '    ti += 1', '}']
+        stops = changed
+    else:
+        read = f'tbeat({got("tp")}, 1)' if use == 'local' else 'tbeat(tpeek(tp), 1)'
+        if made == 'before':
+            arm = ['val tp: *TRound = v', read, change, read]
+            if known and use == 'local':
+                # two reads of one pointer value with the call alone between
+                arm = ['val tp: *TRound = v', f'val t1 = {got("tp")}', change,
+                       f'tbeat(t1 + {got("tp")}, 2)']
+            stops = changed
+        else:
+            arm = [change, 'val tp: *TRound = v', read, f'tbeat({got("v")}, 1)']
+    L.open('match ts')
+    L.open('TRound(v) ->')
+    for x in arm:
+        L.line(x)
+    L.close()
+    L.line('TFlat(w) -> tbeat(w.b, 4096)')
+    for x in tail:
+        L.line(x)
+    L.close()
+    if use == 'kept':
+        L.open('if tkeep != null')
+        L.line(f'tbeat({got("tkeep")}, 1)')
+        L.close()
+    if route == 'captured':
+        L.close()
+        L.line('tg()')
+    L.line('return 0')
+    body = '\n'.join(L.lines)
+    g.tops.append(f'func tscene({params}) -> Int {{\n{body}\n}}')
+    b.line(f'tbeat({call}, 0)')
+    b.line('println("done")')
+    g.safe = not stops
+    g.must = False
+    return b
+
+
 AREAS = {'lang': area_lang, 'iter2': area_iter, 'conc': area_conc, 'shapes': area_shapes,
          'views': area_views, 'comptime': area_comptime, 'stdlib': area_stdlib}
 # against the 11 of pf_borrow's own families (life 5, iter 3, consume 2,
@@ -4159,7 +4345,8 @@ OLD = {'life': 5, 'iter': 3, 'consume': 2, 'pinned': 1}
 OWN = {'operand': area_operand, 'chanlocal': area_chanlocal, 'chanreach': area_chanreach,
        'wide': area_wide, 'blocks': area_blocks, 'clash': area_clash, 'values': area_values,
        'elempath': area_elempath, 'hcopy': area_hcopy, 'matchview': area_matchview,
-       'matchheld': area_matchheld, 'typeview': area_typeview, 'ifaceheld': area_ifaceheld}
+       'matchheld': area_matchheld, 'typeview': area_typeview, 'ifaceheld': area_ifaceheld,
+       'typeptr': area_typeptr}
 
 
 def choose(g):
@@ -4258,6 +4445,30 @@ def settle(g, res):
         elif st != 'missed':
             res['detail'] = f'a held subject: {st} ({",".join(g.tags)}): {res.get("detail", "")}'
             st = res['status'] = 'over_reject' if st == 'rejected' else 'missed'
+    if g.family == 'typeptr':
+        # accepted without a flag, and the run does what the model says
+        # (area_typeptr): a read that is to stop stops at the pointer's
+        # check, and every other read gives the number the arm matched.
+        # What the checker says is not this area's subject (the pointer
+        # that outlives the arm is E0376, the change the arm may see is
+        # E0377 and covers near misses too): the run is.
+        ended = res.get('panic') in ('stale pointer dereference', 'dangling stack pointer to frame')
+        if g.safe:
+            if st in ('clean', 'false_reject'):
+                st = res['status'] = 'agree'
+            elif st != 'missed':
+                res['detail'] = f'a pointer that is good and the run stopped: {st} ({",".join(g.tags)}): {res.get("detail", "")}'
+                st = res['status'] = 'missed'
+        elif st in ('agree', 'disagree', 'site_verified', 'vouched') and ended:
+            st = res['status'] = 'agree'
+        elif st == 'rejected' and res.get('code') == 'E0377':
+            # the change is one the arm's own function shows (a closure of
+            # the function that writes the subject, run while a pointer the
+            # function kept is still to be read): an error on every build
+            st = res['status'] = 'agree'
+        elif st != 'missed':
+            res['detail'] = f'a pointer that ended and the read did not stop at its check: {st} ({",".join(g.tags)}): {res.get("detail", "")}'
+            st = res['status'] = 'missed'
     if g.family == 'ifaceheld':
         # accepted without a flag, and the run goes to its end with the
         # numbers the callee was lent (area_ifaceheld): the hold kept the

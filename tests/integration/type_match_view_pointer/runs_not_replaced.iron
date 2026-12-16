@@ -1,0 +1,44 @@
+-- #2024: pointers made from the binding of an arm whose subject is not
+-- replaced while the arm runs are good for the arm, round after round.
+interface Shape {
+    readonly func area() -> Int
+}
+object Dot impl Shape {
+    val x: Int
+    readonly func area() -> Int { return self.x }
+}
+object Crate impl Shape {
+    val a: Int
+    val b: Int
+    val c: Int
+    readonly func area() -> Int { return self.a }
+}
+func run(f: func() -> Void) {
+    f()
+}
+func set(var s: Shape) {
+    s = Crate(77, 78, 79)
+}
+func peek(p: *Dot) -> Int {
+    return p.x
+}
+func main() {
+    var sh: Shape = Dot(5)
+    val f = func() { sh = Dot(6) }
+    var total = 0
+    for i in range(3) {
+        match sh {
+            Dot(d) -> {
+                val p: *Dot = d
+                total = total + peek(p) + p.x
+            }
+            Crate(q) -> total = total + q.a
+        }
+    }
+    run(f)
+    match sh {
+        Dot(d) -> total = total + peek(d)
+        Crate(q) -> total = total + q.a
+    }
+    println("{total}")
+}

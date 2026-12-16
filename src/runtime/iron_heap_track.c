@@ -340,11 +340,14 @@ static struct {
     const void *place; const void *key; IronMatchParked *parked;
     /* A view of a type match arm (iron_match_hold_view), else NULL and 0. */
     void **view; const void *base; size_t size;
+    /* Where the view keeps the generation of the pointers made from it
+     * while it is at the subject (#2024); 0 there until one is made. */
+    uint64_t *gen;
 } *s_holds;
 static size_t s_nholds, s_holdcap;
 
 static void match_hold_add(const void *place, const void *key, void **view,
-                           const void *base, size_t size) {
+                           const void *base, size_t size, uint64_t *gen) {
     pin_lock();
     if (s_nholds == s_holdcap) {
         size_t cap = s_holdcap ? s_holdcap * 2 : 16;
@@ -359,17 +362,39 @@ static void match_hold_add(const void *place, const void *key, void **view,
     s_holds[s_nholds].view = view;
     s_holds[s_nholds].base = base;
     s_holds[s_nholds].size = size;
+    s_holds[s_nholds].gen = gen;
     s_nholds++;
     atomic_fetch_add_explicit(&iron_match_hold_count, 1, memory_order_relaxed);
     pin_unlock();
 }
 
 void iron_match_hold(const void *place, const void *key) {
-    match_hold_add(place, key, NULL, NULL, 0);
+    match_hold_add(place, key, NULL, NULL, 0, NULL);
 }
 
-void iron_match_hold_view(const void *place, void **view, const void *base, size_t size) {
-    match_hold_add(place, view, view, base, size);
+void iron_match_hold_view(const void *place, void **view, const void *base, size_t size,
+                          uint64_t *gen) {
+    match_hold_add(place, view, view, base, size, gen);
+}
+
+/* The generation of the pointers made from a view while it is at its
+ * subject (#2024, iron_runtime.h), made for the first of them. The cell is
+ * written under the lock the parking takes. */
+uint64_t iron_match_view_gen_new(uint64_t *gen) {
+    pin_lock();
+    if (!*gen) *gen = iron_gen_new(false);
+    uint64_t g = *gen;
+    pin_unlock();
+    return g;
+}
+
+void iron_match_view_gen_end(uint64_t *gen) {
+    if (!*gen) return;
+    pin_lock();
+    uint64_t g = *gen;
+    *gen = 0;
+    pin_unlock();
+    if (g) (void)iron_gen_end(g);
 }
 
 void *iron_match_unhold(const void *key) {
@@ -445,13 +470,34 @@ static bool match_park(void *place, const void *value, size_t size, size_t align
     p->refs = 0;
     p->bytes = bytes;
     memcpy(bytes, from, size);
+    /* A pointer made from a view while it was at the place refers to the
+     * place, which now takes another value: its generation ends here
+     * (#2024). The generations are ended after the lock is given back,
+     * since ending one a running method has pinned panics. */
+    uint64_t  few[8];
+    uint64_t *ended = few;
+    size_t    nended = 0, endcap = sizeof(few) / sizeof(few[0]);
     for (size_t i = first; i < s_nholds; i++) {
         if (s_holds[i].place != place || s_holds[i].parked) continue;
         s_holds[i].parked = p;
         if (s_holds[i].view) *s_holds[i].view = bytes;
+        if (s_holds[i].gen && *s_holds[i].gen) {
+            if (nended == endcap) {
+                uint64_t *n = malloc(endcap * 2 * sizeof(uint64_t));
+                if (!n) { pin_unlock(); iron_oom_abort("match hold"); }
+                memcpy(n, ended, nended * sizeof(uint64_t));
+                if (ended != few) free(ended);
+                ended = n;
+                endcap *= 2;
+            }
+            ended[nended++] = *s_holds[i].gen;
+            *s_holds[i].gen = 0;
+        }
         p->refs++;
     }
     pin_unlock();
+    for (size_t i = 0; i < nended; i++) (void)iron_gen_end(ended[i]);
+    if (ended != few) free(ended);
     return true;
 }
 

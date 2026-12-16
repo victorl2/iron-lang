@@ -1,0 +1,40 @@
+-- #2024: the match is in a closure that captured the variable.
+interface Shape {
+    readonly func area() -> Int
+}
+object Dot impl Shape {
+    val x: Int
+    readonly func area() -> Int { return self.x }
+}
+object Crate impl Shape {
+    val a: Int
+    val b: Int
+    val c: Int
+    readonly func area() -> Int { return self.a }
+}
+func run(f: func() -> Void) {
+    f()
+}
+func set(var s: Shape) {
+    s = Crate(77, 78, 79)
+}
+func peek(p: *Dot) -> Int {
+    return p.x
+}
+func main() {
+    var sh: Shape = Dot(5)
+    val f = func() { sh = Crate(1, 2, 3) }
+    val g = func() -> Int {
+        match sh {
+            Dot(d) -> {
+                val before: *Dot = d
+                println("{peek(before)}")
+                run(f)
+                return peek(before)
+            }
+            Crate(q) -> return q.a
+        }
+        return 0
+    }
+    println("{g()}")
+}

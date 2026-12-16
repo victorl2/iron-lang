@@ -173,9 +173,23 @@ void  *iron_match_unhold(const void *key);
  * the address its release goes by). When the value is parked, the whole
  * of the binding is copied and `*view` is moved to the copy, so the arm
  * goes on reading the value it matched as the type it matched. The key of
- * the hold is `view`. */
-void   iron_match_hold_view(const void *place, void **view, const void *base, size_t size);
+ * the hold is `view`.
+ *
+ * `*gen` is the generation of the checked pointers made from the view
+ * while it is at the subject (#2024): 0 until the first one is made
+ * (iron_match_view_gen), ended and set back to 0 when the value is parked,
+ * since such a pointer refers to the place, which then holds another value,
+ * and ended by the arm when it ends (iron_match_view_gen_end). A pointer
+ * made from the view after the value was parked refers to the parked
+ * value and takes the generation of the arm's scope. */
+void   iron_match_hold_view(const void *place, void **view, const void *base, size_t size,
+                            uint64_t *gen);
 void   iron_match_parked_free(void *parked, size_t align);
+uint64_t iron_match_view_gen_new(uint64_t *gen);
+static inline uint64_t iron_match_view_gen(uint64_t *gen) {
+    return *gen ? *gen : iron_match_view_gen_new(gen);
+}
+void   iron_match_view_gen_end(uint64_t *gen);
 bool   iron_match_park_slow(void *place, size_t size, size_t align);
 static inline bool iron_match_park(void *place, size_t size, size_t align) {
     return atomic_load_explicit(&iron_match_hold_count, memory_order_relaxed) &&

@@ -63,6 +63,20 @@ tests/integration/type_match_view/optional_subject.iron | E0377 | correct-reject
 tests/integration/type_match_view/plain_data.iron | E0377 | correct-rejection
 tests/integration/type_match_view/pointer_after_replacement.iron | E0377 | correct-rejection
 tests/integration/type_match_view/var_parameter_twice.iron | E0377 | correct-rejection
+tests/integration/type_match_view_pointer/runs_made_after.iron | E0377 | correct-rejection
+tests/integration/type_match_view_pointer/runs_private_subject.iron | E0376 | over-rejection
+tests/integration/type_match_view_pointer/stops_after_the_arm.iron | E0376 E0377 | correct-rejection
+tests/integration/type_match_view_pointer/stops_captured_subject.iron | E0377 | correct-rejection
+tests/integration/type_match_view_pointer/stops_closure_shared.iron | E0377 | correct-rejection
+tests/integration/type_match_view_pointer/stops_in_a_loop.iron | E0377 | correct-rejection
+tests/integration/type_match_view_pointer/stops_kept_in_an_object.iron | E0376 | correct-rejection
+tests/integration/type_match_view_pointer/stops_list_element.iron | E0377 | correct-rejection
+tests/integration/type_match_view_pointer/stops_made_before.iron | E0377 | correct-rejection
+tests/integration/type_match_view_pointer/stops_not_replaced_after_the_arm.iron | E0376 | correct-rejection
+tests/integration/type_match_view_pointer/stops_optional_subject.iron | E0377 | correct-rejection
+tests/integration/type_match_view_pointer/stops_pointer_parameter.iron | E0377 | correct-rejection
+tests/integration/type_match_view_pointer/stops_same_implementor.iron | E0377 | correct-rejection
+tests/integration/type_match_view_pointer/stops_var_parameter_twice.iron | E0377 | correct-rejection
 tests/integration/type_match_view_stale.iron | E0376 E0377 | correct-rejection
 tests/integration/type_test_narrowing/match_form/var_param_same_type.iron | E0377 | correct-rejection
 tests/integration/v3-archive/extern_basic.iron | E0374 | raw-memory
