@@ -1,0 +1,72 @@
+name: leaks
+
+# The leak programs at their long size (#1785, docs/dev/leak-programs.md):
+# every kind of value and every standard library module in loops of
+# create, use, store, replace and drop, with resident memory compared
+# between a quarter of the run and its end, the objects made counted
+# against the objects dropped, and valgrind on a short run of each.
+#
+# Two jobs:
+#   nightly: cron, 200000 iterations of every fixed kind and of forty
+#            random ones, 20000 rounds of every module program. This is
+#            what test_leak_programs_nightly runs (ctest -C Nightly).
+#   pr:      a pull request that touches the leak programs or this file
+#            runs the size of the full suite's test_leak_programs.
+#
+# The short version runs on every pull request in the quick subset
+# (test_leak_programs_quick).
+
+on:
+  schedule:
+    - cron: '30 3 * * *'   # 03:30 UTC nightly
+  pull_request:
+    paths:
+      - 'tests/leaks/**'
+      - '.github/workflows/leaks.yml'
+  workflow_dispatch: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  leak-programs:
+    runs-on: ubuntu-latest
+    # The nightly size took 19 minutes for the language programs with six
+    # workers; the module programs add the time their sockets take.
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 45 || 300 }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/toolchain
+
+      - name: Install dependencies
+        run: |
+          (sudo apt-get update -o Acquire::Retries=3 || true)
+          sudo apt-get install -y cmake ninja-build clang valgrind openssl libssl-dev
+
+      - name: Build the compiler
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j4 --target ironc
+
+      - name: Run the leak programs (the size of the full suite)
+        if: github.event_name == 'pull_request'
+        run: python3 tests/leaks/leak_run.py build/ironc leak-out --self-test --suite -j 4
+
+      - name: Run the leak programs (the nightly size)
+        if: github.event_name != 'pull_request'
+        run: python3 tests/leaks/leak_run.py build/ironc leak-out --self-test --nightly -j 4
+
+      # A program that failed is left in leak-out with its source.
+      - name: Upload the programs that failed
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: leak-programs
+          path: leak-out
+          if-no-files-found: ignore
+          retention-days: 14
