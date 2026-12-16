@@ -8939,6 +8939,12 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
             for (int i = 0; i < n->part_count; i++) {
                 reject_type_as_value(ctx, n->parts[i]);
                 Iron_Type *part_type = check_expr(ctx, n->parts[i]);
+                /* The text of an object is what its to_string() returns:
+                 * code written elsewhere (see "Field paths"). */
+                if (n->parts[i]->kind != IRON_NODE_STRING_LIT &&
+                    !type_runs_no_user_code(part_type, 0))
+                    narrowing_end_paths(ctx, n->parts[i]->span, "this interpolation",
+                                        n->parts[i]);
                 if (reject_opaque_access(ctx, part_type, n->parts[i]->span)) continue;
                 /* Skip string literals -- they are always stringifiable */
                 if (n->parts[i]->kind == IRON_NODE_STRING_LIT || !part_type ||
@@ -15922,7 +15928,12 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
             }
             if (all_exit) {
                 if (!is_s->else_body || !stmt_always_exits(is_s->else_body)) {
-                    for (int i = 0; i < n_conds; i++) narrow_for_cond(ctx, conds[i], false);
+                    for (int i = 0; i < n_conds; i++) {
+                        /* A later condition ran after the tests of the
+                         * earlier ones: what it runs may replace a field. */
+                        if (i > 0 && cond_has_path_ender(conds[i])) narrowing_forget_paths(ctx);
+                        narrow_for_cond(ctx, conds[i], false);
+                    }
                 }
             } else if (n_conds == 1 && is_s->else_body &&
                        stmt_always_exits(is_s->else_body)) {
