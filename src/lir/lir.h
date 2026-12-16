@@ -355,6 +355,12 @@ struct IronLIR_Instr {
              * if a future extern happens to share a prefix but takes its
              * receiver by value. */
             bool            self_by_addr;
+            /* A `$copy` or `$drop` of an operand kept only because the
+             * function named here may change the place it was read from
+             * (#2050): iron_lir_hold_lent_params removes the pair when that
+             * function changes no place that is not its own. NULL on every
+             * other call. */
+            const char     *hold_for;
             /* The receiver is a `shared` handle to an interface value (an
              * Iron_I * in C) and the callee, the interface's dispatcher,
              * takes the value: the emitter passes `(*args[0])` (#1202). */
@@ -874,6 +880,8 @@ struct IronLIR_Module {
      * for a module built by hand: every object is then taken to have both. */
     struct { char *key; uint8_t value; } *user_glue;
     bool               user_glue_known;
+    /* Some call carries IronLIR_Instr.call.hold_for. */
+    bool               has_callee_holds;
 
     /* Monomorphization registry: maps mangled name -> seen */
     struct { char *key; bool value; } *mono_registry; /* stb_ds string map */

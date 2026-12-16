@@ -635,6 +635,10 @@ bool iron_lir_copy_is_retain(IronLIR_Module *module, const Iron_Type *t) {
     return module && copy_keeps_value(module, t, 0);
 }
 
+bool iron_lir_copy_runs_code(IronLIR_Module *module, const Iron_Type *t) {
+    return !module || !module->user_glue_known || type_glue_runs_code(module, t, true);
+}
+
 static void emit_glue(IronLIR_Func *fn, IronLIR_Block *blk, const char *name, IronLIR_ValueId slot) {
     Iron_Span span = {0};
     IronLIR_Instr *ref = iron_lir_func_ref(fn, blk, name, NULL, span);
@@ -731,6 +735,27 @@ int iron_lir_hold_lent_params(IronLIR_Module *module) {
                 move_appended(blk, before, ii);
                 ii += added;
             }
+        }
+    }
+    /* The copies made at a call for the callee's sake (#2050). */
+    for (int fi = 0; module->has_callee_holds && fi < module->func_count; fi++) {
+        IronLIR_Func *fn = module->funcs[fi];
+        if (fn->is_extern || fn->block_count == 0) continue;
+        for (int bi = 0; bi < fn->block_count; bi++) {
+            IronLIR_Block *blk = fn->blocks[bi];
+            int kept = 0;
+            for (int ii = 0; ii < blk->instr_count; ii++) {
+                IronLIR_Instr *in = blk->instrs[ii];
+                if (in->kind == IRON_LIR_CALL && in->call.hold_for) {
+                    if (!computed) {
+                        map = iron_lir_shared_change_compute(module);
+                        computed = true;
+                    }
+                    if (!iron_lir_shared_change_lookup(map, in->call.hold_for)) continue;
+                }
+                blk->instrs[kept++] = in;
+            }
+            blk->instr_count = kept;
         }
     }
     iron_lir_shared_change_free(map);
