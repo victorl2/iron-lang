@@ -1014,7 +1014,7 @@ pub func json_unescaped_quote(data: Bytes, start: Int) -> Int {
     var p = start + 1
     while p < n {
         val found = data.slice(p, n).index_of(UInt8(34))
-        if found < 0 { return n }
+        if found == null { return n }
         p += found
         var slash = p
         while slash > start and data[slash - 1] == 92 { slash -= 1 }

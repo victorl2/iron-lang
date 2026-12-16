@@ -63,12 +63,13 @@ static void test_alloc_and_seal_bytes(void) {
     TEST_ASSERT_EQUAL_UINT64(40, iron_string_byte_len(&s));
     TEST_ASSERT_EQUAL_CHAR(0, iron_string_cstr(&s)[40]);
     iron_string_release(&s);
-    /* byte_slice clamps */
+    /* byte_slice: up to the end, and an empty range at the end (a range
+     * outside the string is a panic: tests/integration/string_bounds) */
     Iron_String src = text("abcdef");
-    Iron_String sl = Iron_string_byte_slice(src, 2, 99);
+    Iron_String sl = Iron_string_byte_slice(src, 2, 6);
     TEST_ASSERT_EQUAL_STRING("cdef", iron_string_cstr(&sl));
     iron_string_release(&sl);
-    sl = Iron_string_byte_slice(src, 4, 1);
+    sl = Iron_string_byte_slice(src, 6, 6);
     TEST_ASSERT_EQUAL_UINT64(0, iron_string_byte_len(&sl));
     iron_string_release(&sl);
     iron_string_release(&src);

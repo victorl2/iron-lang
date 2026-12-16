@@ -15,8 +15,21 @@ patch object String {
     -- Each character as its own String (what `for c in s` iterates).
     readonly func chars() -> [String] {}
     readonly func replace(old: String, new: String) -> String {}
+    -- Characters [start, end). The range must lie inside the text,
+    -- 0 <= start <= end <= len(), as a slice of a list must: anything
+    -- else is a panic (range out of bounds). `s[a..b]` is the same call.
     readonly func substring(start: Int, end: Int) -> String {}
-    readonly func index_of(sub: String) -> Int {}
+    -- `s[a..]`: the characters from `start` to the end.
+    readonly func _substring_from(start: Int) -> String {}
+    -- The position of the first occurrence of `sub`, in characters, or
+    -- null when it does not occur. An empty `sub` is found at 0.
+    readonly func index_of(sub: String) -> Int? {
+        val at = self._index_of(sub)
+        if at < 0 { return null }
+        return at
+    }
+    -- The character at position `i` (also `s[i]`). A position outside
+    -- 0 ..< len() is a panic (index out of bounds), as on a list.
     readonly func char_at(i: Int) -> String {}
     -- The text as a number (manual 9.2). Whitespace around the number is
     -- skipped; anything else that is not entirely a number is an error
@@ -43,14 +56,31 @@ patch object String {
     readonly func _parse_float() -> Float {}
     static func _parse_status() -> Int {}
     readonly func join(parts: [String]) -> String {}
+    -- The text `n` times; a negative count is a panic.
     readonly func repeat(n: Int) -> String {}
     readonly func pad_left(width: Int, ch: String) -> String {}
     readonly func pad_right(width: Int, ch: String) -> String {}
     readonly func count(sub: String) -> Int {}
-    readonly func rindex_of(sub: String) -> Int {}
+    -- The position of the last occurrence of `sub`, in characters, or
+    -- null when it does not occur. An empty `sub` is found at len().
+    readonly func rindex_of(sub: String) -> Int? {
+        val at = self._rindex_of(sub)
+        if at < 0 { return null }
+        return at
+    }
+    -- The runtime's searches: the position, or -1.
+    readonly func _index_of(sub: String) -> Int {}
+    readonly func _rindex_of(sub: String) -> Int {}
+    -- The byte at index `i`, 0 to 255. An index outside 0 ..< byte_len()
+    -- is a panic (index out of bounds), as on a list.
     readonly func byte_at(i: Int) -> Int {}
+    -- The byte at index `i`, or `default` when `i` is outside the text:
+    -- what a scanner that looks one byte past its input asks for.
+    readonly func byte_at_or(i: Int, default: Int) -> Int {}
+    -- The one-byte text of a byte value; a value outside 0..255 is a panic.
     readonly func from_byte(b: Int) -> String {}
-    -- Bytes [start, end) (clamped like substring): slicing for binary data.
+    -- Bytes [start, end): slicing for binary data. The range must lie
+    -- inside the text, 0 <= start <= end <= byte_len(), else a panic.
     readonly func byte_slice(start: Int, end: Int) -> String {}
     /// Kept for source compatibility: a string is freed with its owners,
     /// so this does nothing.

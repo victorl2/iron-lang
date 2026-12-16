@@ -246,27 +246,26 @@ void test_iron_string_contains_starts_ends(void) {
 void test_iron_string_index_of_rindex_of_char_at(void) {
     Iron_String s = make_str("foo.bar.baz");
     Iron_String dot = make_str(".");
-    TEST_ASSERT_EQUAL_INT64(3,  Iron_string_index_of(s, dot));
-    TEST_ASSERT_EQUAL_INT64(7,  Iron_string_rindex_of(s, dot));
+    TEST_ASSERT_EQUAL_INT64(3,  Iron_string__index_of(s, dot));
+    TEST_ASSERT_EQUAL_INT64(7,  Iron_string__rindex_of(s, dot));
 
     Iron_String miss = make_str("?");
-    TEST_ASSERT_EQUAL_INT64(-1, Iron_string_index_of(s, miss));
-    TEST_ASSERT_EQUAL_INT64(-1, Iron_string_rindex_of(s, miss));
+    TEST_ASSERT_EQUAL_INT64(-1, Iron_string__index_of(s, miss));
+    TEST_ASSERT_EQUAL_INT64(-1, Iron_string__rindex_of(s, miss));
 
     /* rindex_of: an empty needle is found at the end (as index_of finds it
      * at 0); a needle longer than the haystack is -1 */
     Iron_String empty_sub = make_str("");
-    TEST_ASSERT_EQUAL_INT64(Iron_string_len(s), Iron_string_rindex_of(s, empty_sub));
+    TEST_ASSERT_EQUAL_INT64(Iron_string_len(s), Iron_string__rindex_of(s, empty_sub));
     Iron_String long_sub = make_str("this is much longer than the haystack");
-    TEST_ASSERT_EQUAL_INT64(-1, Iron_string_rindex_of(s, long_sub));
+    TEST_ASSERT_EQUAL_INT64(-1, Iron_string__rindex_of(s, long_sub));
 
-    /* char_at: in-range and out-of-range */
+    /* char_at: the first and the last position. A position outside the
+     * string is a panic (tests/integration/string_bounds). */
     Iron_String ch0 = Iron_string_char_at(s, 0);
     TEST_ASSERT_EQUAL_STRING("f", iron_string_cstr(&ch0));
-    Iron_String oob_neg = Iron_string_char_at(s, -1);
-    Iron_String oob_pos = Iron_string_char_at(s, 9999);
-    TEST_ASSERT_EQUAL_size_t(0, iron_string_byte_len(&oob_neg));
-    TEST_ASSERT_EQUAL_size_t(0, iron_string_byte_len(&oob_pos));
+    Iron_String last = Iron_string_char_at(s, Iron_string_len(s) - 1);
+    TEST_ASSERT_EQUAL_STRING("z", iron_string_cstr(&last));
 }
 
 void test_iron_string_count_and_len(void) {
@@ -318,17 +317,22 @@ void test_iron_string_replace_substring(void) {
     Iron_String same = Iron_string_replace(s, empty, shark);
     TEST_ASSERT_EQUAL_STRING("one fish two fish", iron_string_cstr(&same));
 
-    /* Substring clamping: start negative and end past length */
-    Iron_String substr = Iron_string_substring(s, -5, 100);
+    /* The whole string is the widest range. A range outside the string is
+     * a panic (tests/integration/string_bounds). */
+    Iron_String substr = Iron_string_substring(s, 0, Iron_string_len(s));
     TEST_ASSERT_EQUAL_STRING("one fish two fish", iron_string_cstr(&substr));
+    Iron_String from = Iron_string__substring_from(s, 13);
+    TEST_ASSERT_EQUAL_STRING("fish", iron_string_cstr(&from));
 
     /* Substring normal */
     Iron_String middle = Iron_string_substring(s, 4, 8);
     TEST_ASSERT_EQUAL_STRING("fish", iron_string_cstr(&middle));
 
-    /* Start > end collapses to empty */
-    Iron_String collapsed = Iron_string_substring(s, 10, 5);
+    /* An empty range is allowed at every position, the end included */
+    Iron_String collapsed = Iron_string_substring(s, 10, 10);
     TEST_ASSERT_EQUAL_size_t(0, iron_string_byte_len(&collapsed));
+    Iron_String at_end = Iron_string_substring(s, Iron_string_len(s), Iron_string_len(s));
+    TEST_ASSERT_EQUAL_size_t(0, iron_string_byte_len(&at_end));
 }
 
 void test_iron_string_to_int_to_float(void) {
@@ -443,9 +447,10 @@ void test_iron_string_to_number_or_fallback(void) {
 }
 
 void test_iron_string_repeat_pad(void) {
-    /* repeat n<=0 returns empty string */
-    Iron_String neg = Iron_string_repeat(make_str("abc"), -2);
-    TEST_ASSERT_EQUAL_size_t(0, iron_string_byte_len(&neg));
+    /* repeat 0 times is the empty string (a negative count is a panic:
+     * tests/integration/string_bounds) */
+    Iron_String zero = Iron_string_repeat(make_str("abc"), 0);
+    TEST_ASSERT_EQUAL_size_t(0, iron_string_byte_len(&zero));
 
     /* repeat len==0 returns empty string */
     Iron_String empty_rep = Iron_string_repeat(make_str(""), 5);
@@ -482,9 +487,11 @@ void test_iron_string_byte_at_from_byte(void) {
     Iron_String s = make_str("abc");
     TEST_ASSERT_EQUAL_INT64((int64_t)'a', Iron_string_byte_at(s, 0));
     TEST_ASSERT_EQUAL_INT64((int64_t)'c', Iron_string_byte_at(s, 2));
-    /* Out-of-range guards */
-    TEST_ASSERT_EQUAL_INT64(-1, Iron_string_byte_at(s, -1));
-    TEST_ASSERT_EQUAL_INT64(-1, Iron_string_byte_at(s, 10));
+    /* Out of range: byte_at panics (tests/integration/string_bounds);
+     * byte_at_or gives the fallback it was asked for */
+    TEST_ASSERT_EQUAL_INT64(-1, Iron_string_byte_at_or(s, -1, -1));
+    TEST_ASSERT_EQUAL_INT64(0, Iron_string_byte_at_or(s, 10, 0));
+    TEST_ASSERT_EQUAL_INT64((int64_t)'b', Iron_string_byte_at_or(s, 1, -1));
 
     Iron_String ch = Iron_string_from_byte(0x41);  /* 'A' */
     TEST_ASSERT_EQUAL_STRING("A", iron_string_cstr(&ch));

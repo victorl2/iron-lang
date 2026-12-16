@@ -2617,7 +2617,7 @@ static bool emit_bvec_method(Iron_StrBuf *sb, IronLIR_Instr *instr,
     return true;
 }
 
-/* `s.byte_at(i)`, `s.byte_len()` and `s.len()` on a named string: the
+/* `s.byte_at(i)`, `s.byte_at_or(i, d)`, `s.byte_len()` and `s.len()` on a named string: the
  * by-address inline accessors of iron_runtime.h, so a scanning loop reads
  * the string where it lives. The by-value Iron_string_* forms are inline
  * too, but clang re-materializes the by-value copy on every iteration. A
@@ -2640,6 +2640,8 @@ static bool emit_inline_string_accessor(Iron_StrBuf *sb, IronLIR_Instr *instr,
     const char *pform = NULL;
     if (strcmp(name, "Iron_string_byte_at") == 0 && instr->call.arg_count == 2)
         pform = "iron_string_byte_at_p";
+    else if (strcmp(name, "Iron_string_byte_at_or") == 0 && instr->call.arg_count == 3)
+        pform = "iron_string_byte_at_or_p";
     else if (strcmp(name, "Iron_string_byte_len") == 0 && instr->call.arg_count == 1)
         pform = "iron_string_byte_len_p";
     else if (strcmp(name, "Iron_string_len") == 0 && instr->call.arg_count == 1)
@@ -2657,9 +2659,9 @@ static bool emit_inline_string_accessor(Iron_StrBuf *sb, IronLIR_Instr *instr,
     emit_val(sb, instr->id);
     iron_strbuf_appendf(sb, " = %s(&", pform);
     emit_val(sb, a0);
-    if (instr->call.arg_count == 2) {
+    for (int ai = 1; ai < instr->call.arg_count; ai++) {
         iron_strbuf_appendf(sb, ", ");
-        emit_expr_to_buf(sb, instr->call.args[1], fn, ctx, ctx->current_block_id, 0);
+        emit_expr_to_buf(sb, instr->call.args[ai], fn, ctx, ctx->current_block_id, 0);
     }
     iron_strbuf_appendf(sb, ");\n");
     return true;

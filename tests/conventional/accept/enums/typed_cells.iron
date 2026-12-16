@@ -40,7 +40,7 @@ func parse_cell(raw: String) -> Cell {
         }
     }
     val dot = t.index_of(".")
-    if dot > 0 and t.len() - dot == 3 {
+    if dot != null and dot > 0 and t.len() - dot == 3 {
         val units = t.substring(0, dot)
         val cents = t.substring(dot + 1, t.len())
         if all_digits(units) and all_digits(cents) {

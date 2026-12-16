@@ -63,6 +63,14 @@ void iron_panic_negative_shift(const char *site_file, int site_line, int64_t cou
 __attribute__((noreturn))
 #endif
 void iron_panic_fill_count(const char *site_file, int site_line, int64_t count);
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noreturn))
+#endif
+void iron_panic_repeat_count(const char *site_file, int site_line, int64_t count);
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noreturn))
+#endif
+void iron_panic_byte_value(const char *site_file, int site_line, int64_t value);
 
 /* Interface `var` parameter boundary: a concrete `var` binding was passed
  * to a `var <Interface>` parameter (the call site wrapped it into a

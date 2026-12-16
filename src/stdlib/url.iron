@@ -320,27 +320,20 @@ patch object Url {
         val first_slash = rest.index_of("/")
         val first_qm = rest.index_of("?")
         val first_hash = rest.index_of("#")
-        var has_scheme = false
-        if colon >= 0 {
-            has_scheme = true
-            if first_slash >= 0 {
-                if first_slash < colon { has_scheme = false }
+        if colon != null {
+            var has_scheme = true
+            if first_slash != null and first_slash < colon { has_scheme = false }
+            if first_qm != null and first_qm < colon { has_scheme = false }
+            if first_hash != null and first_hash < colon { has_scheme = false }
+            -- RFC 3986 section 3.1: scheme = ALPHA *( ALPHA / DIGIT / "+" / "-" / "." ).
+            -- Text before ':' that is not a scheme makes a relative reference.
+            if has_scheme {
+                has_scheme = Url.valid_scheme(rest.substring(0, colon))
             }
-            if first_qm >= 0 {
-                if first_qm < colon { has_scheme = false }
+            if has_scheme {
+                scheme = rest.substring(0, colon)
+                rest = rest.substring(colon + 1, rest.len())
             }
-            if first_hash >= 0 {
-                if first_hash < colon { has_scheme = false }
-            }
-        }
-        -- RFC 3986 section 3.1: scheme = ALPHA *( ALPHA / DIGIT / "+" / "-" / "." ).
-        -- Text before ':' that is not a scheme makes a relative reference.
-        if has_scheme {
-            has_scheme = Url.valid_scheme(rest.substring(0, colon))
-        }
-        if has_scheme {
-            scheme = rest.substring(0, colon)
-            rest = rest.substring(colon + 1, rest.len())
         }
 
         -- Step 2: optional authority (introduced by "//"). Authority runs
@@ -350,17 +343,11 @@ patch object Url {
 
             var end_auth = rest.len()
             val ps = rest.index_of("/")
-            if ps >= 0 {
-                if ps < end_auth { end_auth = ps }
-            }
+            if ps != null and ps < end_auth { end_auth = ps }
             val qs = rest.index_of("?")
-            if qs >= 0 {
-                if qs < end_auth { end_auth = qs }
-            }
+            if qs != null and qs < end_auth { end_auth = qs }
             val hs = rest.index_of("#")
-            if hs >= 0 {
-                if hs < end_auth { end_auth = hs }
-            }
+            if hs != null and hs < end_auth { end_auth = hs }
 
             val auth = rest.substring(0, end_auth)
             rest = rest.substring(end_auth, rest.len())
@@ -368,7 +355,7 @@ patch object Url {
             -- userinfo (everything before the rightmost '@' in authority)
             var host_part = auth
             val at_sign = auth.rindex_of("@")
-            if at_sign >= 0 {
+            if at_sign != null {
                 userinfo = auth.substring(0, at_sign)
                 host_part = auth.substring(at_sign + 1, auth.len())
             }
@@ -379,7 +366,7 @@ patch object Url {
             var port_str = ""
             if host_part.starts_with("[") {
                 val rb = host_part.index_of("]")
-                if rb < 0 {
+                if rb == null {
                     return (Url.empty(), UrlError(2004))
                 }
                 host = host_part.substring(1, rb)
@@ -392,7 +379,7 @@ patch object Url {
                 }
             } else {
                 val lc = host_part.rindex_of(":")
-                if lc >= 0 {
+                if lc != null {
                     host = host_part.substring(0, lc)
                     port_str = host_part.substring(lc + 1, host_part.len())
                 } else {
@@ -415,18 +402,14 @@ patch object Url {
         val q2 = rest.index_of("?")
         val h2 = rest.index_of("#")
         var path_end = rest.len()
-        if q2 >= 0 {
-            if q2 < path_end { path_end = q2 }
-        }
-        if h2 >= 0 {
-            if h2 < path_end { path_end = h2 }
-        }
+        if q2 != null and q2 < path_end { path_end = q2 }
+        if h2 != null and h2 < path_end { path_end = h2 }
         path = rest.substring(0, path_end)
 
         val after_path = rest.substring(path_end, rest.len())
         if after_path.starts_with("?") {
             val fh = after_path.index_of("#")
-            if fh >= 0 {
+            if fh != null {
                 query = after_path.substring(1, fh)
                 fragment = after_path.substring(fh + 1, after_path.len())
             } else {
@@ -567,7 +550,7 @@ patch object Url {
                                 val tail2 = rest.substring(4, rest.len())
                                 rest = "/{tail2}"
                                 val ls = out.rindex_of("/")
-                                if ls >= 0 {
+                                if ls != null {
                                     out = out.substring(0, ls)
                                 } else {
                                     out = ""
@@ -576,7 +559,7 @@ patch object Url {
                                 if rest == "/.." {
                                     rest = "/"
                                     val ls2 = out.rindex_of("/")
-                                    if ls2 >= 0 {
+                                    if ls2 != null {
                                         out = out.substring(0, ls2)
                                     } else {
                                         out = ""
@@ -595,7 +578,7 @@ patch object Url {
                                             -- here cut multi-byte segments wrongly)
                                             var seg_end = rest.len()
                                             val next_slash = rest.substring(1, rest.len()).index_of("/")
-                                            if next_slash >= 0 { seg_end = next_slash + 1 }
+                                            if next_slash != null { seg_end = next_slash + 1 }
                                             val seg = rest.substring(0, seg_end)
                                             out += seg
                                             rest = rest.substring(seg_end, rest.len())
@@ -619,7 +602,7 @@ patch object Url {
             }
         }
         val ls = base.path.rindex_of("/")
-        if ls < 0 {
+        if ls == null {
             return ref_path
         }
         val prefix = base.path.substring(0, ls + 1)

@@ -97,7 +97,7 @@ func raw_exchange(port: Int, request: String, timeout: Int) -> String {
     val head_end = got.index_of("\\u{d}\\n\\u{d}\\n")
     val line = got.split("\\u{d}\\n")[0]
     val parts = line.split(" ")
-    if parts.len() < 2 or head_end < 0 {
+    if parts.len() < 2 or head_end == null {
         return "garbled"
     }
     val body = got.byte_slice(got.split("\\u{d}\\n\\u{d}\\n")[0].byte_len() + 4, got.byte_len())

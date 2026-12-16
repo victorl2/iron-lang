@@ -62,7 +62,7 @@ func group_sha_1_nist_cavp() {
         var at = 0
         var step = 1
         while at < m.byte_len() {
-            hs.update(m.byte_slice(at, at + step))
+            hs.update(m.byte_slice(at, min(at + step, m.byte_len())))
             at += step
             step = step * 3 + 1
         }
@@ -77,7 +77,7 @@ func group_sha_1_nist_cavp() {
         var at = 0
         var step = 1
         while at < m.byte_len() {
-            hs.update(m.byte_slice(at, at + step))
+            hs.update(m.byte_slice(at, min(at + step, m.byte_len())))
             at += step
             step = step * 3 + 1
         }
@@ -122,7 +122,7 @@ func group_sha_224_nist_cavp() {
         var at = 0
         var step = 1
         while at < m.byte_len() {
-            hs.update(m.byte_slice(at, at + step))
+            hs.update(m.byte_slice(at, min(at + step, m.byte_len())))
             at += step
             step = step * 3 + 1
         }
@@ -137,7 +137,7 @@ func group_sha_224_nist_cavp() {
         var at = 0
         var step = 1
         while at < m.byte_len() {
-            hs.update(m.byte_slice(at, at + step))
+            hs.update(m.byte_slice(at, min(at + step, m.byte_len())))
             at += step
             step = step * 3 + 1
         }
@@ -182,7 +182,7 @@ func group_sha_256_nist_cavp() {
         var at = 0
         var step = 1
         while at < m.byte_len() {
-            hs.update(m.byte_slice(at, at + step))
+            hs.update(m.byte_slice(at, min(at + step, m.byte_len())))
             at += step
             step = step * 3 + 1
         }
@@ -197,7 +197,7 @@ func group_sha_256_nist_cavp() {
         var at = 0
         var step = 1
         while at < m.byte_len() {
-            hs.update(m.byte_slice(at, at + step))
+            hs.update(m.byte_slice(at, min(at + step, m.byte_len())))
             at += step
             step = step * 3 + 1
         }
@@ -242,7 +242,7 @@ func group_sha_384_nist_cavp() {
         var at = 0
         var step = 1
         while at < m.byte_len() {
-            hs.update(m.byte_slice(at, at + step))
+            hs.update(m.byte_slice(at, min(at + step, m.byte_len())))
             at += step
             step = step * 3 + 1
         }
@@ -257,7 +257,7 @@ func group_sha_384_nist_cavp() {
         var at = 0
         var step = 1
         while at < m.byte_len() {
-            hs.update(m.byte_slice(at, at + step))
+            hs.update(m.byte_slice(at, min(at + step, m.byte_len())))
             at += step
             step = step * 3 + 1
         }
@@ -302,7 +302,7 @@ func group_sha_512_nist_cavp() {
         var at = 0
         var step = 1
         while at < m.byte_len() {
-            hs.update(m.byte_slice(at, at + step))
+            hs.update(m.byte_slice(at, min(at + step, m.byte_len())))
             at += step
             step = step * 3 + 1
         }
@@ -317,7 +317,7 @@ func group_sha_512_nist_cavp() {
         var at = 0
         var step = 1
         while at < m.byte_len() {
-            hs.update(m.byte_slice(at, at + step))
+            hs.update(m.byte_slice(at, min(at + step, m.byte_len())))
             at += step
             step = step * 3 + 1
         }
@@ -362,7 +362,7 @@ func group_sha3_256_nist_cavp() {
         var at = 0
         var step = 1
         while at < m.byte_len() {
-            hs.update(m.byte_slice(at, at + step))
+            hs.update(m.byte_slice(at, min(at + step, m.byte_len())))
             at += step
             step = step * 3 + 1
         }
@@ -377,7 +377,7 @@ func group_sha3_256_nist_cavp() {
         var at = 0
         var step = 1
         while at < m.byte_len() {
-            hs.update(m.byte_slice(at, at + step))
+            hs.update(m.byte_slice(at, min(at + step, m.byte_len())))
             at += step
             step = step * 3 + 1
         }
@@ -422,7 +422,7 @@ func group_sha3_512_nist_cavp() {
         var at = 0
         var step = 1
         while at < m.byte_len() {
-            hs.update(m.byte_slice(at, at + step))
+            hs.update(m.byte_slice(at, min(at + step, m.byte_len())))
             at += step
             step = step * 3 + 1
         }
@@ -437,7 +437,7 @@ func group_sha3_512_nist_cavp() {
         var at = 0
         var step = 1
         while at < m.byte_len() {
-            hs.update(m.byte_slice(at, at + step))
+            hs.update(m.byte_slice(at, min(at + step, m.byte_len())))
             at += step
             step = step * 3 + 1
         }

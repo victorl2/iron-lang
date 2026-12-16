@@ -80,7 +80,7 @@ func parse_config_text(text: String, var errors: [String]) -> Map[String, String
             continue
         }
         val eq = line.index_of("=")
-        if eq <= 0 {
+        if eq == null or eq == 0 {
             errors.push("config line {line_no}: expected key = value")
             continue
         }

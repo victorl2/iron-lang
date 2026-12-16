@@ -5,11 +5,11 @@ func placeholders(template: String) -> [String] {
     var rest = template
     while true {
         val open = rest.index_of("<<")
-        if open < 0 {
+        if open == null {
             break
         }
         val close = rest.index_of(">>")
-        if close < open {
+        if close == null or close < open {
             break
         }
         val name = rest.substring(open + 2, close)

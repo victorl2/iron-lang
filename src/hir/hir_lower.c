@@ -3014,12 +3014,17 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
         IronHIR_Expr *start = sl->start ? lower_expr_hir(ctx, sl->start) : NULL;
         IronHIR_Expr *end   = sl->end   ? lower_expr_hir(ctx, sl->end)   : NULL;
         if (arr && arr->type && arr->type->kind == IRON_TYPE_STRING) {
-            /* s[a..b] is s.substring(a, b) (code point positions; an open
-             * end runs to the end: substring clamps). */
+            /* s[a..b] is s.substring(a, b) (code point positions), and
+             * s[a..] is the hidden s._substring_from(a), which runs to
+             * the end: substring checks its range, so no constant can
+             * stand for an open end. */
             Iron_Type *int_ty = iron_type_make_primitive(IRON_TYPE_INT);
             IronHIR_Expr **cargs = NULL;
             arrput(cargs, start ? start : iron_hir_expr_int_lit(mod, 0, int_ty, span));
-            arrput(cargs, end ? end : iron_hir_expr_int_lit(mod, INT64_MAX, int_ty, span));
+            if (!end)
+                return iron_hir_expr_method_call(mod, arr, "_substring_from", cargs, 1,
+                                                 arr->type, span);
+            arrput(cargs, end);
             return iron_hir_expr_method_call(mod, arr, "substring", cargs, 2,
                                              arr->type, span);
         }

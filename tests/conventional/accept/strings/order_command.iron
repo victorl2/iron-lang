@@ -31,7 +31,7 @@ func is_digits(s: String) -> Bool {
 
 func parse_price(s: String) -> Int? {
     val dot = s.index_of(".")
-    if dot < 0 {
+    if dot == null {
         if not is_digits(s) {
             return null
         }

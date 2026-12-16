@@ -69,8 +69,10 @@ func run(line: String) -> String {
         var h = Hasher.new(hash_alg(kind[1]))
         var at = 0
         for size in f[2].split(",") {
-            h.update(data.byte_slice(at, at + num(size)))
-            at += num(size)
+            -- the pieces may ask for more than the data holds
+            val end = min(at + num(size), data.byte_len())
+            h.update(data.byte_slice(at, end))
+            at = end
         }
         h.update(data.byte_slice(at, data.byte_len()))
         return Hex.encode(h.finish())
@@ -79,8 +81,10 @@ func run(line: String) -> String {
         var h = Hasher.hmac(hash_alg(kind[1]), arg(f, 1))
         var at = 0
         for size in f[3].split(",") {
-            h.update(data.byte_slice(at, at + num(size)))
-            at += num(size)
+            -- the pieces may ask for more than the data holds
+            val end = min(at + num(size), data.byte_len())
+            h.update(data.byte_slice(at, end))
+            at = end
         }
         h.update(data.byte_slice(at, data.byte_len()))
         return Hex.encode(h.finish())

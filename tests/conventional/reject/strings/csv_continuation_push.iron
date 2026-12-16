@@ -17,7 +17,7 @@ object Sheet {
         var added = 0
         for row in self.rows {
             val semi = row.index_of(";")
-            if semi >= 0 {
+            if semi != null {
                 self.add_row(row.substring(semi + 1, row.len()))
                 added += 1
             }

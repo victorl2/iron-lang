@@ -662,6 +662,58 @@ void iron_panic_fill_count(const char *site_file, int site_line, int64_t count) 
     abort();
 }
 
+/* s.repeat(n) with a negative count: a text cannot be repeated fewer than
+ * zero times, and the caller could have ruled the count out (#1874).
+ * JSON channel:  {"panic":"repeat_negative_count","site":{...},"count":N}
+ * Text channel:  iron: repeat with a negative count
+ *                  site: <file>:<line>
+ *                  count: <N> */
+void iron_panic_repeat_count(const char *site_file, int site_line, int64_t count) {
+    fflush(stdout);  /* the program's earlier output comes first */
+    if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
+    if (iron_in_destructor) {
+        iron_destructor_panic("repeat with a negative count", site_file, site_line);
+    }
+    const char *sf = site_file ? site_file : "<unknown>";
+    if (s_iron_panic_format == 1) {
+        fputs("{\"panic\":\"repeat_negative_count\",\"site\":", stderr);
+        write_json_site(sf, site_line);
+        fprintf(stderr, ",\"count\":%lld}\n", (long long)count);
+    } else {
+        fputs("iron: repeat with a negative count\n", stderr);
+        fprintf(stderr, "  site: %s:%d\n  count: %lld\n", sf, site_line, (long long)count);
+    }
+    fflush(stdout);
+    fflush(stderr);
+    abort();
+}
+
+/* String.from_byte(b) with a value outside 0..255: no byte has that value,
+ * and the caller could have ruled it out (#1874).
+ * JSON channel:  {"panic":"from_byte_range","site":{...},"value":N}
+ * Text channel:  iron: from_byte of a value that is not a byte (0 to 255)
+ *                  site: <file>:<line>
+ *                  value: <N> */
+void iron_panic_byte_value(const char *site_file, int site_line, int64_t value) {
+    fflush(stdout);  /* the program's earlier output comes first */
+    if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
+    if (iron_in_destructor) {
+        iron_destructor_panic("from_byte of a value that is not a byte", site_file, site_line);
+    }
+    const char *sf = site_file ? site_file : "<unknown>";
+    if (s_iron_panic_format == 1) {
+        fputs("{\"panic\":\"from_byte_range\",\"site\":", stderr);
+        write_json_site(sf, site_line);
+        fprintf(stderr, ",\"value\":%lld}\n", (long long)value);
+    } else {
+        fputs("iron: from_byte of a value that is not a byte (0 to 255)\n", stderr);
+        fprintf(stderr, "  site: %s:%d\n  value: %lld\n", sf, site_line, (long long)value);
+    }
+    fflush(stdout);
+    fflush(stderr);
+    abort();
+}
+
 /* Phase 24 DROP-04 (Plan 24-03): partial-init cleanup helpers.
  *
  * iron_init_cleanup_register: push a cleanup entry (stack-allocated by caller)

@@ -902,7 +902,7 @@ bool Iron_string_ends_with(Iron_String self, Iron_String suffix) {
     return memcmp(s + slen - sfxlen, sfx, sfxlen) == 0;
 }
 
-int64_t Iron_string_index_of(Iron_String self, Iron_String sub) {
+int64_t Iron_string__index_of(Iron_String self, Iron_String sub) {
     const char *s   = iron_string_cstr(&self);
     const char *hit = iron__memfind(s, iron_string_byte_len(&self),
                                     iron_string_cstr(&sub), iron_string_byte_len(&sub));
@@ -910,13 +910,17 @@ int64_t Iron_string_index_of(Iron_String self, Iron_String sub) {
     return utf8_byte_to_cp(s, (size_t)(hit - s));
 }
 
-/* The character (code point) at position i, or "" when out of range. */
-Iron_String Iron_string_char_at(Iron_String self, int64_t i) {
+/* The character (code point) at position i. A position outside the string
+ * is an index out of bounds, as on a list: a panic with the Iron line, the
+ * position and the length in characters (#1874). */
+Iron_String (Iron_string_char_at)(Iron_String self, int64_t i,
+                                  const char *site_file, int site_line) {
     const char *s   = iron_string_cstr(&self);
     size_t      len = iron_string_byte_len(&self);
-    if (i < 0) return iron_string_from_cstr("", 0);
+    if (i < 0 || (uint64_t)i >= (uint64_t)len)
+        iron_panic_index_oob(site_file, site_line, i, iron_string_len_p(&self));
     size_t b = utf8_cp_to_byte(s, len, i);
-    if (b >= len) return iron_string_from_cstr("", 0);
+    if (b >= len) iron_panic_index_oob(site_file, site_line, i, iron_string_len_p(&self));
     size_t n = utf8_seq_len((unsigned char)s[b]);
     if (b + n > len) n = len - b;
     return iron_string_from_cstr(s + b, n);
@@ -1054,15 +1058,28 @@ Iron_String Iron_string_replace(Iron_String self, Iron_String old_s, Iron_String
     return result;
 }
 
-/* Characters [start, end_idx) by code point position, clamped. */
-Iron_String Iron_string_substring(Iron_String self, int64_t start, int64_t end_idx) {
+/* Characters [start, end_idx) by code point position. The range must lie
+ * inside the string, 0 <= start <= end_idx <= length in characters, as a
+ * slice of a list must: anything else is a panic with the Iron line, the
+ * range and the length (#1874). */
+Iron_String (Iron_string_substring)(Iron_String self, int64_t start, int64_t end_idx,
+                                    const char *site_file, int site_line) {
     const char *s   = iron_string_cstr(&self);
     size_t      len = iron_string_byte_len(&self);
-    if (start < 0) start = 0;
-    if (end_idx < start) end_idx = start;
+    /* A position past the byte length is past the character length too, so
+     * the characters are only counted for a range that may be valid. */
+    if (start < 0 || end_idx < start || (uint64_t)end_idx > (uint64_t)len ||
+        end_idx > iron_string_len_p(&self))
+        iron_panic_view_range(site_file, site_line, start, end_idx, iron_string_len_p(&self));
     size_t bs = utf8_cp_to_byte(s, len, start);
     size_t be = utf8_cp_to_byte(s, len, end_idx);
     return iron_string_from_cstr(s + bs, be - bs);
+}
+
+/* `s[a..]`: the characters from position `start` to the end. */
+Iron_String (Iron_string__substring_from)(Iron_String self, int64_t start,
+                                          const char *site_file, int site_line) {
+    return (Iron_string_substring)(self, start, iron_string_len_p(&self), site_file, site_line);
 }
 
 /* ── Text to number (manual 9.2, #1868) ──────────────────────────────────
@@ -1195,10 +1212,14 @@ double Iron_string_to_float_or(Iron_String self, double fallback) {
     return status == IRON_PARSE_OK ? v : fallback;
 }
 
-Iron_String Iron_string_repeat(Iron_String self, int64_t n) {
+/* The string n times. A count of zero is the empty string; a negative count
+ * is a panic with the Iron line and the count, as for fill(n, v) (#1874). */
+Iron_String (Iron_string_repeat)(Iron_String self, int64_t n,
+                                 const char *site_file, int site_line) {
     const char *s   = iron_string_cstr(&self);
     size_t      len = iron_string_byte_len(&self);
-    if (n <= 0 || len == 0) return iron_string_from_cstr("", 0);
+    if (n < 0) iron_panic_repeat_count(site_file, site_line, n);
+    if (n == 0 || len == 0) return iron_string_from_cstr("", 0);
     if ((uint64_t)n > (uint64_t)((SIZE_MAX - 1) / len))
         iron_oom_abort("iron_string.c:Iron_string_repeat");
     size_t total = len * (size_t)n;
@@ -1274,7 +1295,7 @@ Iron_String Iron_string_pad_right(Iron_String self, int64_t width, Iron_String c
 /* Character position of the rightmost occurrence of `sub` in `self`, or -1.
  * An empty `sub` occurs at every position, the last being the end of the
  * string, as index_of("") finds it at 0. */
-int64_t Iron_string_rindex_of(Iron_String self, Iron_String sub) {
+int64_t Iron_string__rindex_of(Iron_String self, Iron_String sub) {
     const char *s    = iron_string_cstr(&self);
     const char *d    = iron_string_cstr(&sub);
     size_t      slen = iron_string_byte_len(&self);
@@ -1291,23 +1312,23 @@ int64_t Iron_string_rindex_of(Iron_String self, Iron_String sub) {
 /* Iron_string_byte_at is inline in iron_runtime.h. */
 
 /* Bytes [start, end) of the string, the byte counterpart of substring for
- * binary data (digests, ciphertexts, packets). Both ends are clamped to the
- * string like substring's, so it never panics. */
-Iron_String Iron_string_byte_slice(Iron_String self, int64_t start, int64_t end_idx) {
+ * binary data (digests, ciphertexts, packets). The range must lie inside
+ * the string, 0 <= start <= end_idx <= byte length, else a panic with the
+ * Iron line, the range and the length (#1874). */
+Iron_String (Iron_string_byte_slice)(Iron_String self, int64_t start, int64_t end_idx,
+                                     const char *site_file, int site_line) {
     size_t len = iron_string_byte_len(&self);
-    if (start < 0) start = 0;
-    if ((uint64_t)start > len) start = (int64_t)len;
-    if (end_idx < start) end_idx = start;
-    if ((uint64_t)end_idx > len) end_idx = (int64_t)len;
+    if (start < 0 || end_idx < start || (uint64_t)end_idx > (uint64_t)len)
+        iron_panic_view_range(site_file, site_line, start, end_idx, (int64_t)len);
     return iron_string_from_cstr(iron_string_cstr(&self) + start, (size_t)(end_idx - start));
 }
 
 /* Build a 1-byte string from `b` (0..255). Caller is responsible for any
  * UTF-8 validity concerns — this is a byte constructor, not a codepoint
- * constructor. A value outside 0..255 is no byte: "" (it used to keep the
- * low 8 bits, so from_byte(256) was a zero byte and from_byte(-1) 0xFF). */
-Iron_String Iron_string_from_byte(int64_t b) {
-    if (b < 0 || b > 255) return iron_string_from_cstr("", 0);
+ * constructor. A value outside 0..255 is no byte: a panic with the Iron
+ * line and the value (#1874). */
+Iron_String (Iron_string_from_byte)(int64_t b, const char *site_file, int site_line) {
+    if (b < 0 || b > 255) iron_panic_byte_value(site_file, site_line, b);
     char buf[1];
     buf[0] = (char)(b & 0xff);
     return iron_string_from_cstr(buf, 1);

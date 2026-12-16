@@ -15,7 +15,7 @@ object Config {
                 continue
             }
             val eq = line.index_of("=")
-            if eq < 0 {
+            if eq == null {
                 bad += 1
                 continue
             }

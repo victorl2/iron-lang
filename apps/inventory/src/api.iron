@@ -53,7 +53,7 @@ func hex_value(b: Int) -> Int {
 -- Decode application/x-www-form-urlencoded text ('+' is a space). null
 -- when a percent escape is malformed.
 pub func form_decode(s: String) -> String? {
-    if s.index_of("%") < 0 and s.index_of("+") < 0 {
+    if not s.contains("%") and not s.contains("+") {
         return s
     }
     var parts: [String] = []
@@ -113,7 +113,7 @@ pub func parse_query(raw: String) -> Query {
         val eq = part.index_of("=")
         var k = part
         var v = ""
-        if eq >= 0 {
+        if eq != null {
             k = part.substring(0, eq)
             v = part.substring(eq + 1, part.len())
         }

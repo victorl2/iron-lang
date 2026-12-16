@@ -222,7 +222,7 @@ type and children; anything else is computed by the adapter with Iron's
 rules: integer arithmetic wraps at the width of its operands (a literal
 takes its partner's type), `Int` and `Float` or two widths do not mix,
 `/` truncates, float division by zero gives `inf` or `NaN` and `%` on
-floats is `fmod`, `s[i]` is `s.char_at(i)` (`""` out of range), string
+floats is `fmod`, `s[i]` is `s.char_at(i)` (<!-- unreleased -->an error out of range, as `substring` is; `index_of` gives `null` for text that does not occur<!-- /unreleased --><!-- released: `""` out of range -->), string
 literals take Iron's escapes and `{expr}` interpolation, a map's `has`
 looks at its keys, a set's at its items, and a global is found by its
 Iron name. The list, map, set and string methods `len`, `is_empty`,

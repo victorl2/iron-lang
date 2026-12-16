@@ -19,7 +19,7 @@ pub object Settings {
                 continue
             }
             val eq = line.index_of("=")
-            if eq <= 0 {
+            if eq == null or eq == 0 {
                 self.ignored += 1
                 continue
             }
@@ -80,7 +80,7 @@ pub object Settings {
         }
         for item in v.split(";") {
             val eq = item.index_of("=")
-            if eq <= 0 {
+            if eq == null or eq == 0 {
                 continue
             }
             val cents = parse_cents(item.substring(eq + 1, item.len()))

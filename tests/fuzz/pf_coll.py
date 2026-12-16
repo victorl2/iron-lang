@@ -39,9 +39,38 @@ def pad_right(s, w, ch):
 
 
 def substring(s, a, b):
+    """The helpers `cut`, `cut_slice` and `cut_from` of the program: the
+    part of [a, b) that lies inside s. substring and s[a..b] themselves
+    panic on a range outside the text, so the helpers clamp first."""
     n = len(s)
     a, b = max(0, min(a, n)), max(0, min(b, n))
     return s[a:b] if a < b else ''
+
+
+# What every generated program declares: `num` hides a constant from the
+# compiler, the `cut` helpers and `char_or` / `index_or` reach substring,
+# s[a..b], s[a..], char_at and s[i] with positions inside the text only
+# (a position outside is a panic), and `pos` turns the Int? of index_of
+# and rindex_of into a number.
+HELPERS = [
+    'func num(n: Int) -> Int {', '    return n', '}', '',
+    'func inside(n: Int, len: Int) -> Int {',
+    '    if n < 0 { return 0 }', '    if n > len { return len }', '    return n', '}', '',
+    'func cut(s: String, a: Int, b: Int) -> String {',
+    '    val lo = inside(a, s.len())', '    val hi = inside(b, s.len())',
+    '    if lo >= hi { return "" }', '    return s.substring(lo, hi)', '}', '',
+    'func cut_slice(s: String, a: Int, b: Int) -> String {',
+    '    val lo = inside(a, s.len())', '    val hi = inside(b, s.len())',
+    '    if lo >= hi { return "" }', '    return s[lo..hi]', '}', '',
+    'func cut_from(s: String, a: Int) -> String {',
+    '    return s[inside(a, s.len())..]', '}', '',
+    'func char_or(s: String, i: Int) -> String {',
+    '    if i < 0 or i >= s.len() { return "" }', '    return s.char_at(i)', '}', '',
+    'func index_or(s: String, i: Int) -> String {',
+    '    if i < 0 or i >= s.len() { return "" }', '    return s[i]', '}', '',
+    'func pos(i: Int?) -> Int {',
+    '    if i == null { return -1 }', '    return i', '}', '',
+]
 
 
 def list_insert(lst, i, v):
@@ -145,7 +174,7 @@ class CollGen(Gen):
         return ['Int', 'Int', 'Bool', S, S, LI, LI, LS]
 
     def top_lines(self):
-        return ['func num(n: Int) -> Int {', '    return n', '}', '']
+        return list(HELPERS)
 
     def call_args(self, fd, ctx):
         """A list passed to a var parameter may not be passed again in the
@@ -195,24 +224,21 @@ class CollGen(Gen):
                               lambda m, f, s, x: s.replace(x[0], x[1]))
         if c < 0.54:
             return MethodCall(a(), 'repeat', [Lit(r.randint(0, 3))],
-                              lambda m, f, s, x: s * max(0, x[0]))
+                              lambda m, f, s, x: s * x[0])
         if c < 0.64:
             lo = r.randint(-1, 5)
             hi = r.choice([None, r.randint(-1, 7)])
-            # A constant slice that is negative or reversed is a compile
-            # error (E0313): those bounds go through num() so they reach
-            # the clamping at run time.
-            bad = lo < 0 or (hi is not None and (hi < 0 or hi < lo))
-            wrapn = (lambda k: Builtin('num', [Lit(k)], lambda v: v)) if bad else Lit
-            return Slice(a(), wrapn(lo), wrapn(hi) if hi is not None else None)
+            if hi is None:
+                return Builtin('cut_from', [a(), Lit(lo)], lambda s, x: substring(s, x, len(s)))
+            return Builtin('cut_slice', [a(), Lit(lo), Lit(hi)], substring)
         if c < 0.68:
-            return MethodCall(a(), 'substring', [Lit(r.randint(0, 4)), Lit(r.randint(0, 6))],
-                              lambda m, f, s, x: substring(s, x[0], x[1]))
+            return Builtin('cut', [a(), Lit(r.randint(0, 4)), Lit(r.randint(0, 6))], substring)
         if c < 0.74:
-            return Index(a(), Lit(r.randint(-1, 5)))
+            return Builtin('index_or', [a(), Lit(r.randint(-1, 5))],
+                           lambda s, x: s[x] if 0 <= x < len(s) else '')
         if c < 0.77:
-            return MethodCall(a(), 'char_at', [Lit(r.randint(-1, 5))],
-                              lambda m, f, s, x: s[x[0]] if 0 <= x[0] < len(s) else '')
+            return Builtin('char_or', [a(), Lit(r.randint(-1, 5))],
+                           lambda s, x: s[x] if 0 <= x < len(s) else '')
         if c < 0.82:
             ls = self.names(LS)
             if ls:
@@ -254,11 +280,11 @@ class CollGen(Gen):
             if k < 0.45:
                 return MethodCall(s, 'byte_len', [], lambda m, f, s, x: len(s.encode()))
             if k < 0.6:
-                return MethodCall(s, 'index_of', [Lit(r.choice([p for p in PIECES if p]))],
-                                  lambda m, f, s, x: s.find(x[0]))
+                return Builtin('pos', [MethodCall(s, 'index_of', [Lit(r.choice([p for p in PIECES if p]))],
+                                                  lambda m, f, s, x: s.find(x[0]))], lambda v: v)
             if k < 0.7:
-                return MethodCall(s, 'rindex_of', [Lit(r.choice([p for p in PIECES if p]))],
-                                  lambda m, f, s, x: s.rfind(x[0]))
+                return Builtin('pos', [MethodCall(s, 'rindex_of', [Lit(r.choice([p for p in PIECES if p]))],
+                                                  lambda m, f, s, x: s.rfind(x[0]))], lambda v: v)
             if k < 0.8:
                 return MethodCall(s, 'count', [Lit(r.choice([p for p in PIECES if p]))],
                                   lambda m, f, s, x: s.count(x[0]))

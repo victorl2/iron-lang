@@ -55,7 +55,7 @@ func quiet_private_function_value(n: Int) -> Int {
 }
 -- A method of String that the runtime implements, and a lookup in a Map
 -- with a plain key and a number for value, run no code of the program.
-func quiet_string_method(h: shared Shelf, s: String) -> Int { return width(h.label, s.index_of("n")) }
+func quiet_string_method(h: shared Shelf, s: String) -> Int { return width(h.label, s.count("n")) }
 func quiet_map_lookup(h: shared Shelf, m: Map[String, Int], k: String) -> Int { return width(h.items[m.get(k)], 0) }
 -- A list pinned while its subscript runs a call: the pin is taken away
 -- when the summary of the callee shows that it frees nothing.
@@ -143,7 +143,7 @@ func kept_operator(h: shared Shelf) -> String { return h.label + name(h.next()) 
 func quiet_callee_reads(s: String, n: Int) -> Int {
     val u = s.upper()
     println("{u} {n}")
-    return u.len() + s.index_of("n")
+    return u.len() + s.count("n")
 }
 func quiet_callee_counts(h: shared Shelf, s: String) -> Int {
     h.count = h.count + s.len()

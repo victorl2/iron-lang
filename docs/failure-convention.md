@@ -68,7 +68,8 @@ of range apart.
 ## Every operation of the standard library that can fail
 
 Number parsing, `io` and `FileHandle.open` follow the rule (#1868), and
-so does `net` (#1879). Every
+so do `net` (#1879) and `String` and the views (#1874; `Map.get` is the
+one row of the core types still open there). Every
 other module reports failure as it did before, and has an issue that
 lists what changes and what its error must keep; the "Status" column of
 the summary names it. The "Under the rule" column of each table is the
@@ -80,7 +81,7 @@ Each table lists the operations of one module that can fail or report absence: t
 
 | Module | Fallible operations | Follow the rule | Do not | of which borderline | Status |
 |---|---|---|---|---|---|
-| Core types (String, views, lists, Map, Set, scalars, Box, Ptr, Arena, built-ins) | 59 | 44 | 15 | 10 | number parsing converted; the rest not: #1874 |
+| Core types (String, views, lists, Map, Set, scalars, Box, Ptr, Arena, built-ins) | 60 | 54 | 6 | 5 | converted, except `Map.get` (a decision is open on #1874); the 5 borderline rows are left as they are on purpose |
 | IO and FileHandle | 18 | 15 | 3 | 3 | converted |
 | Math | 9 | 6 | 3 | 2 | not converted: #1875 |
 | Time | 8 | 0 | 8 | 3 | not converted: #1877 |
@@ -101,44 +102,47 @@ Each table lists the operations of one module that can fail or report absence: t
 | Raylib | 180 | 2 | 178 | 53 | not converted: #1888 |
 | ml | 3384 | 24 | 3360 | 27 | not converted: #1889 |
 | SIMD | 5 | 5 | 0 | 0 | nothing to convert |
-| Total (TLS not added) | 3911 | 160 | 3751 | 157 | |
+| Total (TLS not added) | 3912 | 170 | 3742 | 152 | |
 
 Of the 3360 ml operations that do not follow the rule, 3090 are the generated operators of `ml_ops.iron`, and almost all 3360 fail it in form only: they return the module's own `MlResult[T]` or `MlError?`, where a failure is already a separate case.
 
 ### Core types (`src/stdlib/string.iron`, `list.iron`, `map.iron`, `set.iron`, `int.iron`, `float.iron`, `box.iron`, `ptr.iron`, `arena.iron`; bodies in `src/runtime/`)
 
-Fallible operations: 59. Follow the rule: 44. Do not: 15.
+Fallible operations: 60. Follow the rule: 54. Do not: 6.
 
-Of the 15, 10 are borderline (`index_of`, `rindex_of`, `byte_at`, `repeat`, `View.index_of`, `Bytes.to_string`, float to integer conversion, `abs`, `print`, `println`) and 5 are plain violations (`char_at`, `substring`, `byte_slice`, `String.from_byte`, `Map.get`). Two more rows are "not determined" and are not counted.
+Of the 6, 5 are borderline and stay as they are (`Bytes.to_string`, float to integer conversion, `abs`, `print`, `println`) and 1 is a plain violation whose form is not decided yet (`Map.get`, #1874). The positions, ranges and counts of `String` and `View.index_of` were converted by #1874: `char_at`, `substring`, `byte_slice`, `byte_at`, `String.from_byte` and `repeat` panic, `index_of` and `rindex_of` return `Int?`, and `byte_at_or` is the fallback asked for by name. Two more rows are "not determined" and are not counted.
 
 Two conditions hold for the whole runtime and have no rows: an allocation that fails stops the program with `iron: out of memory at <where>` (`iron_oom_abort`, `src/runtime/iron_oom.c`), and a `String` of 4 GiB - 1 bytes or more, however it is made (`+`, `repeat`, `join`, interpolation, a `StringBuilder`), stops it through the same function with `string longer than 4 GiB` (`src/runtime/iron_string.c:32`, `:274`, `:1373`).
 
 #### String (`src/stdlib/string.iron`, `src/runtime/iron_string.c`)
 
-Fallible operations: 13. Follow the rule: 5. Do not: 8 (4 borderline).
+Fallible operations: 14. Follow the rule: 14. Do not: 0.
+
+A panic of this table reports the Iron file and line of the call, with the index or the range and the length (`iron: index out of bounds`, `iron: range out of bounds`), the count (`iron: repeat with a negative count`) or the value (`iron: from_byte of a value that is not a byte (0 to 255)`).
 
 | Operation | Failure today | Verdict | Under the rule |
 |---|---|---|---|
 | `readonly func to_int() -> Result[Int, ParseError]`, `readonly func to_float() -> Result[Float, ParseError]` (2) | Converted (#1868). `Err(ParseError.Empty)`, `Err(ParseError.Invalid(position))`, `Err(ParseError.OutOfRange)`. | fine: Result | unchanged |
 | `readonly func to_int_or(default: Int) -> Int`, `readonly func to_float_or(default: Float) -> Float` (2) | `default` for every text that is not a number of the type. | fine: the fallback is asked for by name | unchanged |
-| `readonly func index_of(sub: String) -> Int`, `readonly func rindex_of(sub: String) -> Int` (2) | -1 when `sub` does not occur (`iron_string.c:901`, `:1275`, `:1280`). An empty `sub` is found at 0 (`index_of`) or at the length (`rindex_of`). | borderline: -1 where an index is expected, for an absence | `-> Int?` |
-| `readonly func char_at(i: Int) -> String` (also `s[i]`) | `""` when `i` is negative or past the last character (`iron_string.c:909`, `:911`). No panic. | violates: failure is a valid success value | signature unchanged; panic with the index out of bounds message, as `xs[i]` on a list |
-| `readonly func byte_at(i: Int) -> Int` | -1 when `i` is outside `0 ..< byte_len()` (`iron_string_byte_at_p` in `iron_runtime.h`). No panic. | borderline: -1 where a byte is expected (never a valid byte, but an out-of-range index is a broken invariant everywhere else) | signature unchanged; panic out of range, plus `byte_at_or(i: Int, default: Int) -> Int` for scanners that rely on the sentinel |
-| `readonly func substring(start: Int, end: Int) -> String` (also `s[a..b]`), `readonly func byte_slice(start: Int, end: Int) -> String` (2) | Never fails: a negative `start` becomes 0, an `end` before `start` becomes `start`, and both are clamped to the length, so a range outside the string gives a shorter or empty string (`iron_string.c:1053`, `:1290`). | violates: failure is a valid success value (an out-of-range position reads as a shorter text) | signature unchanged; panic unless `0 <= start <= end <= length`, as `xs[a..b]` on a list |
-| `readonly func from_byte(b: Int) -> String` (called as `String.from_byte(b)`) | `""` when `b` is outside 0..255 (`iron_string.c:1302`). | violates: failure is a valid success value | signature unchanged; panic on a value outside 0..255 |
-| `readonly func repeat(n: Int) -> String` | `""` for `n <= 0`, a negative count included (`iron_string.c:1193`). | borderline: a negative count is a caller error that reads as an empty text | signature unchanged; panic on a negative count |
+| `readonly func index_of(sub: String) -> Int?`, `readonly func rindex_of(sub: String) -> Int?` (2) | Converted (#1874). `null` when `sub` does not occur (`src/stdlib/string.iron`). An empty `sub` is found at 0 (`index_of`) or at the length (`rindex_of`). | fine: absence as T? | unchanged |
+| `readonly func char_at(i: Int) -> String` (also `s[i]`) | Converted (#1874). Panic `iron: index out of bounds` with the Iron line, the position and the length in characters when `i` is outside `0 ..< len()` (`Iron_string_char_at` in `iron_string.c`). | fine: panic on a broken invariant | unchanged |
+| `readonly func byte_at(i: Int) -> Int` | Converted (#1874). Panic `iron: index out of bounds` with the Iron line, the index and the byte length when `i` is outside `0 ..< byte_len()` (`iron_string_byte_at_p` in `iron_runtime.h`). | fine: panic on a broken invariant | unchanged |
+| `readonly func byte_at_or(i: Int, default: Int) -> Int` | New (#1874). `default` when `i` is outside `0 ..< byte_len()`. | fine: the fallback is asked for by name | unchanged |
+| `readonly func substring(start: Int, end: Int) -> String` (also `s[a..b]` and `s[a..]`), `readonly func byte_slice(start: Int, end: Int) -> String` (2) | Converted (#1874). Panic `iron: range out of bounds` with the Iron line, the range and the length unless `0 <= start <= end <= length` (characters for `substring`, bytes for `byte_slice`; `Iron_string_substring`, `Iron_string_byte_slice` in `iron_string.c`). An empty range is allowed at every position, the end included. | fine: panic on a broken invariant | unchanged |
+| `readonly func from_byte(b: Int) -> String` (called as `String.from_byte(b)`) | Converted (#1874). Panic `iron: from_byte of a value that is not a byte (0 to 255)` with the Iron line and the value (`iron_panic_byte_value` in `iron_panic.c`). | fine: panic on a broken invariant | unchanged |
+| `readonly func repeat(n: Int) -> String` | Converted (#1874). `""` for `n == 0`; panic `iron: repeat with a negative count` with the Iron line and the count (`iron_panic_repeat_count` in `iron_panic.c`). | fine: panic on a broken invariant | unchanged |
 | `String.from_utf8(bytes) -> String?` (compiler intrinsic) | `null` when the bytes are not valid UTF-8 (overlong forms, surrogates and code points above U+10FFFF included). | fine: absence as T? (one cause) | unchanged |
 
 #### StringBuilder and views (compiler intrinsics, `src/runtime/iron_intrinsics.h`)
 
-Fallible operations: 8. Follow the rule: 6. Do not: 2 (both borderline). One row not determined.
+Fallible operations: 8. Follow the rule: 7. Do not: 1 (borderline). One row not determined.
 
 | Operation | Failure today | Verdict | Under the rule |
 |---|---|---|---|
 | `StringBuilder.spare(n) -> ViewMut[UInt8]`, `StringBuilder.commit(k)` (2) | Panic `iron: range out of bounds` with the Iron line when `n` is negative, when `k` is larger than the reservation, or when `commit` is called with no reservation (`iron_intrinsics.h:476`, `:491`). | fine: panic on a broken invariant | unchanged |
 | `StringBuilder.with_capacity(n)` with a negative `n` | not determined | not determined | not determined |
 | `v.slice(start, end)`, `v[i]`, `ViewMut.copy_from(v)` (3) | Panic: `slice` unless `0 <= start <= end <= v.len()`, indexing out of range, `copy_from` when the source is longer than the destination (`iron_intrinsics.h:386`, `:621`, `:635`). | fine: panic on a broken invariant | unchanged |
-| `View.index_of(x) -> Int` | -1 when `x` does not occur (`iron_intrinsics.h:411`). | borderline: -1 where an index is expected, for an absence | `-> Int?` |
+| `View.index_of(x) -> Int?` | Converted (#1874). `null` when no element equals `x` (`iron_t_view_index_of` in `iron_intrinsics.h`). | fine: absence as T? | unchanged |
 | `Bytes.to_string() -> String` | Never fails: each byte that starts no valid UTF-8 sequence is replaced by U+FFFD (`iron_string.c:1352`). The caller cannot tell that bytes were replaced. | borderline: invalid input is repaired silently; `String.from_utf8` is the checked form | unchanged |
 | `Bytes.load_u64_le_or(i, fill)` | Panic (index out of bounds) when `i` is outside the view; bytes past the end are `fill`. | fine: panic on a broken invariant, fallback by name | unchanged |
 
@@ -164,7 +168,7 @@ Fallible operations: 6. Follow the rule: 5. Do not: 1.
 
 | Operation | Failure today | Verdict | Under the rule |
 |---|---|---|---|
-| `m.get(key: K) -> V` | Panic `iron: key not found in map` with the Iron line and the hint to use `has` or `get_or` (`IRON_HMAP_DEFINE` in `iron_runtime.h`, `iron_panic_key_missing` at `iron_panic.c:426`). | violates: an absent key is an ordinary outcome and is reported as a panic | `-> V?` |
+| `m.get(key: K) -> V` | Panic `iron: key not found in map` with the Iron line and the hint to use `has` or `get_or` (`IRON_HMAP_DEFINE` in `iron_runtime.h`, `iron_panic_key_missing` in `iron_panic.c`). | violates: an absent key is an ordinary outcome and is reported as a panic | not decided: `-> V?` cannot hold a value that `get` lends (an interface value or a `nocopy` part); the options are on #1874 |
 | `m.get_or(key: K, default: V) -> V` | `default` when the key is absent. | fine: the fallback is asked for by name | unchanged |
 | `m.remove(key: K) -> Bool`, `s.add(item: T) -> Bool`, `s.remove(item: T) -> Bool` (3) | The Bool says whether the key was present (`remove`) or the item was new (`add`). Nothing fails. | fine: the Bool is the answer, not a failure | unchanged |
 | `put`, `remove` or `clear` of a table while it lends a value (section 9.10 of the manual) | Panic `list changed while a pointer to one of its elements is in use`. | fine: panic on a broken invariant | unchanged |

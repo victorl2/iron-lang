@@ -116,7 +116,7 @@ func rates_body(base: String, generation: Int) -> String {
 func query_param(query: String, name: String) -> String {
     for part in query.split("&") {
         val eq = part.index_of("=")
-        if eq > 0 and part.substring(0, eq) == name {
+        if eq != null and eq > 0 and part.substring(0, eq) == name {
             return part.substring(eq + 1, part.len())
         }
     }

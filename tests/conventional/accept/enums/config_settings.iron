@@ -57,7 +57,7 @@ func load(text: String, var into: Map[String, Setting]) -> Int {
             continue
         }
         val eq = t.index_of("=")
-        if eq <= 0 {
+        if eq == null or eq == 0 {
             bad += 1
             continue
         }

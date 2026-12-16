@@ -951,6 +951,17 @@ IRON_CHECK_FN IRON_NORETURN void iron_dbg_panic_fill_count(const char *f, int l,
 #define iron_panic_fill_count(...) iron_dbg_panic_fill_count(__VA_ARGS__)
 #endif
 
+/* s.repeat(n) with a negative count, and String.from_byte(b) with a value
+ * outside 0..255. Definitions in iron_panic.c. */
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noreturn))
+#endif
+void iron_panic_repeat_count(const char *site_file, int site_line, int64_t count);
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noreturn))
+#endif
+void iron_panic_byte_value(const char *site_file, int site_line, int64_t value);
+
 /* The count of a fill(n, v), checked once before anything is allocated: a
  * negative count panics, and a count whose elements cannot be addressed is
  * an allocation failure rather than a size that wraps to a small one. */
@@ -2788,9 +2799,23 @@ bool                  Iron_string_ends_with(Iron_String self, Iron_String suffix
 Iron_List_Iron_String Iron_string_split(Iron_String self, Iron_String sep);
 Iron_List_Iron_String Iron_string_chars(Iron_String self);
 Iron_String           Iron_string_replace(Iron_String self, Iron_String old_s, Iron_String new_s);
-Iron_String           Iron_string_substring(Iron_String self, int64_t start, int64_t end_idx);
-int64_t               Iron_string_index_of(Iron_String self, Iron_String sub);
-Iron_String           Iron_string_char_at(Iron_String self, int64_t i);
+/* Positions and counts that a String operation checks (#1874): a position
+ * or a range outside the string, a value that is no byte and a negative
+ * count are panics that name the Iron line, so each of these takes the
+ * site last and is called through a macro that supplies `IRON_SITE`, as a
+ * map's `get` is. `(Iron_string_char_at)(s, i, file, line)` calls the
+ * function itself. */
+Iron_String           (Iron_string_substring)(Iron_String self, int64_t start, int64_t end_idx,
+                                              const char *site_file, int site_line);
+Iron_String           (Iron_string__substring_from)(Iron_String self, int64_t start,
+                                                    const char *site_file, int site_line);
+Iron_String           (Iron_string_char_at)(Iron_String self, int64_t i,
+                                            const char *site_file, int site_line);
+#define Iron_string_substring(...)       (Iron_string_substring)(__VA_ARGS__, IRON_SITE)
+#define Iron_string__substring_from(...) (Iron_string__substring_from)(__VA_ARGS__, IRON_SITE)
+#define Iron_string_char_at(...)         (Iron_string_char_at)(__VA_ARGS__, IRON_SITE)
+/* index_of and rindex_of of string.iron: the position, or -1. */
+int64_t               Iron_string__index_of(Iron_String self, Iron_String sub);
 int64_t               Iron_filehandle__open_fd(Iron_String path);
 int64_t               Iron_filehandle__error_code(void);
 int64_t               Iron_filehandle__error_errno(void);
@@ -2802,7 +2827,9 @@ int64_t               Iron_string__parse_status(void);
 int64_t               Iron_string_to_int_or(Iron_String self, int64_t fallback);
 double                Iron_string_to_float_or(Iron_String self, double fallback);
 Iron_String           Iron_string_join(Iron_String self, Iron_List_Iron_String parts);
-Iron_String           Iron_string_repeat(Iron_String self, int64_t n);
+Iron_String           (Iron_string_repeat)(Iron_String self, int64_t n,
+                                           const char *site_file, int site_line);
+#define Iron_string_repeat(...)          (Iron_string_repeat)(__VA_ARGS__, IRON_SITE)
 Iron_String           Iron_string_pad_left(Iron_String self, int64_t width, Iron_String ch);
 Iron_String           Iron_string_pad_right(Iron_String self, int64_t width, Iron_String ch);
 int64_t               Iron_string_count(Iron_String self, Iron_String sub);
@@ -2813,9 +2840,12 @@ int64_t               Iron_string_count(Iron_String self, Iron_String sub);
  * (instead of landing in P05) so all three primitives arrive in one coherent
  * edit to string.iron.
  */
-int64_t               Iron_string_rindex_of(Iron_String self, Iron_String sub);
-Iron_String           Iron_string_from_byte(int64_t b);
-Iron_String           Iron_string_byte_slice(Iron_String self, int64_t start, int64_t end_idx);
+int64_t               Iron_string__rindex_of(Iron_String self, Iron_String sub);
+Iron_String           (Iron_string_from_byte)(int64_t b, const char *site_file, int site_line);
+Iron_String           (Iron_string_byte_slice)(Iron_String self, int64_t start, int64_t end_idx,
+                                               const char *site_file, int site_line);
+#define Iron_string_from_byte(...)       (Iron_string_from_byte)(__VA_ARGS__, IRON_SITE)
+#define Iron_string_byte_slice(...)      (Iron_string_byte_slice)(__VA_ARGS__, IRON_SITE)
 
 /* Length and byte accessors used in scanning loops are defined here, inline,
  * so a loop over `s.byte_at(i)` or bounded by `s.len()` / `s.byte_len()`
@@ -2844,15 +2874,31 @@ static inline int64_t Iron_string_byte_len(Iron_String self) {
     return iron_string_byte_len_p(&self);
 }
 
-/* Byte value at index `i` (0..byte_len-1). Returns -1 for out-of-range
- * indices so callers can branch on the negative result without a separate
- * length check. */
-static inline int64_t iron_string_byte_at_p(const Iron_String *s, int64_t i) {
-    if ((uint64_t)i >= (uint64_t)iron_string_byte_len_p(s)) return -1;
+/* Byte value at index `i` (0..byte_len-1). An index outside the string is
+ * an index out of bounds, as on a list: a panic with the Iron line, the
+ * index and the byte length (#1874). */
+IRON_CHECK_FN int64_t (iron_string_byte_at_p)(const Iron_String *s, int64_t i,
+                                              const char *site_file, int site_line) {
+    int64_t n = iron_string_byte_len_p(s);
+    if ((uint64_t)i >= (uint64_t)n) iron_panic_index_oob(site_file, site_line, i, n);
     return (int64_t)(unsigned char)iron_string_data_p(s)[i];
 }
-static inline int64_t Iron_string_byte_at(Iron_String self, int64_t i) {
-    return iron_string_byte_at_p(&self, i);
+IRON_CHECK_FN int64_t (Iron_string_byte_at)(Iron_String self, int64_t i,
+                                            const char *site_file, int site_line) {
+    return (iron_string_byte_at_p)(&self, i, site_file, site_line);
+}
+#define iron_string_byte_at_p(...) (iron_string_byte_at_p)(__VA_ARGS__, IRON_SITE)
+#define Iron_string_byte_at(...)   (Iron_string_byte_at)(__VA_ARGS__, IRON_SITE)
+
+/* `s.byte_at_or(i, default)`: the byte at `i`, or `default` when `i` is
+ * outside the string. The fallback is asked for by name: a scanner that
+ * reads one byte past its input passes the value that ends its loop. */
+static inline int64_t iron_string_byte_at_or_p(const Iron_String *s, int64_t i, int64_t dflt) {
+    if ((uint64_t)i >= (uint64_t)iron_string_byte_len_p(s)) return dflt;
+    return (int64_t)(unsigned char)iron_string_data_p(s)[i];
+}
+static inline int64_t Iron_string_byte_at_or(Iron_String self, int64_t i, int64_t dflt) {
+    return iron_string_byte_at_or_p(&self, i, dflt);
 }
 
 /* Length in characters (code points): the cached count of a heap string,
