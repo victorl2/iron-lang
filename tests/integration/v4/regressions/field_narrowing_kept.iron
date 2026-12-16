@@ -1,0 +1,82 @@
+-- What a null check or a type test on a field path still covers after
+-- #2080: reads up to the next call, writes to other fields of the same
+-- object and to locals, an assignment of a value of the narrowed type, a
+-- second test after a call, and everything for a path in a `val` local.
+interface Shape {
+    readonly func area() -> Int
+}
+object Circle impl Shape {
+    val r: Int
+    val marks: [Int]
+    readonly func area() -> Int { return self.r * 3 }
+}
+object Square impl Shape {
+    val s: Int
+    readonly func area() -> Int { return self.s * self.s }
+}
+object Desk {
+    var shape: Shape
+    var note: String?
+    var limit: Int?
+    var count: Int
+    var seen: [Int]
+    init(s: Shape) {
+        self.shape = s.copy()
+        self.note = "first note, long enough to live on the heap"
+        self.limit = 4
+        self.count = 0
+        self.seen = []
+    }
+    func bump() { self.count += 1 }
+    func work() -> Int {
+        var total = 0
+        if self.shape is Circle {
+            -- Other fields of self and locals are other storage.
+            self.count += 1
+            self.seen = [self.shape.r]
+            total += self.shape.r + self.shape.marks[1]
+            val r = self.shape.r
+            self.bump()
+            total += r
+            -- Tested again after the call.
+            if self.shape is Circle {
+                total += self.shape.marks[0]
+            }
+        }
+        if self.note != null and self.limit != null {
+            self.limit += 1
+            self.limit = self.limit * 2
+            self.note = "second"
+            total += self.limit
+            val n = self.note
+            self.bump()
+            total += n.len()
+        }
+        -- Replacing the tested field is an assignment to a Shape and to a
+        -- String?, whatever the test found.
+        if self.shape is Circle {
+            self.shape = Square(3)
+        }
+        if self.note != null {
+            self.note = null
+        }
+        return total + self.shape.area() + self.count
+    }
+}
+func show(d: Desk) -> String {
+    if d.note != null {
+        return d.note
+    }
+    return "none"
+}
+func main() {
+    var d = Desk(Circle(2, [5, 7]))
+    println("{d.work()}")
+    println(show(d))
+    -- A val of this function: nothing else can write its fields.
+    val fixed = Desk(Circle(4, [1]))
+    if fixed.shape is Circle and fixed.note != null {
+        println("{fixed.shape.r} {fixed.note.len()}")
+        println("{fixed.shape.marks.len()} {fixed.note.upper()}")
+    }
+}

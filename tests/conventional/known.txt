@@ -23,9 +23,6 @@ accept/closures/readonly_summaries.iron rejected:strict:E0277 #1836
 accept/enums/quote_cache.iron rejected:default:E0202 #1695
 accept/enums/quote_cache.iron rejected:on:E0202 #1695
 accept/enums/quote_cache.iron rejected:strict:E0202 #1695
-accept/strings/pending_flush.iron rejected:default:E0202 #1837
-accept/strings/pending_flush.iron rejected:on:E0202 #1837
-accept/strings/pending_flush.iron rejected:strict:E0202 #1837
 accept/strings/var_field_narrowing.iron rejected:default:E0202 #1838
 accept/strings/var_field_narrowing.iron rejected:on:E0202 #1838
 accept/strings/var_field_narrowing.iron rejected:strict:E0202 #1838
@@ -47,8 +44,6 @@ reject/objects/lost_update_map_value.iron accepted:on #1831
 reject/objects/lost_update_map_value.iron accepted:strict #1831
 reject/collections/add_alerts_in_map_loop.iron accepted:on #1833
 reject/collections/add_alerts_in_map_loop.iron accepted:strict #1833
-reject/strings/narrowed_field_cleared_by_call.iron accepted:on #1672
-reject/strings/narrowed_field_cleared_by_call.iron accepted:strict #1672
 reject/closures/handler_subscribes_during_emit.iron accepted:on #1740
 reject/closures/handler_subscribes_during_emit.iron accepted:strict #1740
 reject/closures/price_callback_clears_feed.iron accepted:on #1740

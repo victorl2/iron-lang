@@ -1,0 +1,21 @@
+-- @expected-error: E0204
+-- Assigning null to a field that a null check narrowed is accepted (the
+-- field is a P?) and ends the narrowing (#2080).
+object P {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+object H {
+    var p: P?
+    init() { self.p = P(3) }
+    func go() {
+        if self.p != null {
+            self.p = null
+            println("{self.p.n}")
+        }
+    }
+}
+func main() {
+    var h = H()
+    h.go()
+}

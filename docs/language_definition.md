@@ -448,7 +448,32 @@ Comparing a `T?` that was not checked with a value (`x == 3`, `s < "a"`)
 is an error (`E0204`; `E0202` for `<`, `>`, `<=` and `>=`): check it first, as in `x != null and x == 3`. A
 binding assigned inside a loop or a closure is not
 narrowed there by an outer check, since the assignment may already have
-run. Comparing a value whose type is not nullable with `null` warns
+run. <!-- unreleased -->A check also narrows a path of fields (`p.f`, `self.a.b`) from a `val`,
+a read-only parameter or `self`. A field is not the block's own, so the
+narrowing of a path ends where other code may have replaced the field:
+
+- at a call, and at anything else that runs code written elsewhere (a
+  construction, a list literal, a map subscript, a closure, and the `copy`,
+  `drop` or `equals` block of a value that is bound, replaced or compared);
+- at an assignment to a place that may be the field or contain it: the
+  path itself (unless the value is of the narrowed type and has no `drop`
+  block), a part of it, a field of another parameter, a `var` parameter, a
+  place behind a shared handle or a pointer. An assignment to another
+  field of the same object, or to a `var` declared in the function, ends
+  nothing;
+- at the start of the body of a loop, a closure, a `defer` and a `spawn`,
+  which run again or later.
+
+The read that follows is the error it would be without the check, with a
+note at the place where the narrowing ended. An operand used in place
+through a narrowed path cannot be followed, in the same call, operator,
+literal or assignment, by an operand that ends the narrowing (`E0377`): a
+number, a `Bool` or a plain enum value is copied out and may be. A path
+that stays inside a `val` declared in the function (it passes through no
+shared handle and no pointer) stays narrowed to the end of the block, as
+nothing else can write there. To keep what a check found across a call,
+read what is needed before the call, or bind the field first
+(`val note = self.note`) and check the binding.<!-- /unreleased --> Comparing a value whose type is not nullable with `null` warns
 (`W0616`): the answer is known before the program runs.
 
 ```iron
@@ -1404,7 +1429,11 @@ collection allocation; `heap` of a number or `Bool` is a type mismatch
 of type `T`. Inside the `if` block guarded by `x is T` (and after an early
 return in the other branch), `x` is narrowed and the fields and methods of
 `T` are available. The operand must be an interface or object value
-(`E0322`).
+(`E0322`).<!-- unreleased --> A test on a path of fields (`if self.shape is Circle`) narrows
+the path, and that narrowing ends as the narrowing of a null check on a
+path does (section 2.2): at the next call, among others. To work on an
+interface value held in a field across calls, use `match`: an arm keeps
+the value it matched.<!-- /unreleased -->
 
 <!-- unreleased -->
 The test narrows a binding only while nothing the block cannot see can
@@ -9956,7 +9985,7 @@ codes cited in this manual:
 | E0374 | an unchecked pointer or a direct `extern` call in a borrow-checked function |
 | E0375 | a resource used after a consuming call; a binding used after it was freed, or freed twice; a task handle used after `await` or `take()`; a `Box` unwrapped after `free()`, in a borrow-checked function |
 | E0376 | a pointer, or a value holding one, used or returned after the storage it points to is gone, or stored in storage of the caller that outlives it, in a borrow-checked function |
-| E0377 | a list added to, removed from or replaced, directly or by a function that is called, while a `for` loop over it runs or a call holds a pointer to one of its elements; a map or set losing entries in a loop over it; an operand read in place and changed by a later operand of the same call, construction, operator, interpolation, subscript or compound assignment, or lent to a call that changes it; <!-- unreleased -->the subject of a `match` replaced while an arm reads its payload in place (an error on every build when the subject is a variable or a path of fields); <!-- /unreleased -->a pointer into a nullable used after it was set to a value that may be null, in a borrow-checked function |
+| E0377 | a list added to, removed from or replaced, directly or by a function that is called, while a `for` loop over it runs or a call holds a pointer to one of its elements; a map or set losing entries in a loop over it; an operand read in place and changed by a later operand of the same call, construction, operator, interpolation, subscript or compound assignment, or lent to a call that changes it; <!-- unreleased -->an operand used in place through a narrowed path of fields and followed, in the same operation, by an operand that may replace the field (an error on every build); the subject of a `match` replaced while an arm reads its payload in place (an error on every build when the subject is a variable or a path of fields); <!-- /unreleased -->a pointer into a nullable used after it was set to a value that may be null, in a borrow-checked function |
 | E0378 | a value that borrows from a local stored in a global or in a `shared` object, or passed to a function that keeps its argument in such a place, in a borrow-checked function |
 | E0379 | a task captures, a callee gives to a task, or a channel is sent, a value that is not safe to share between threads, or a captured `var` is written while the other thread may use it, in a borrow-checked function |
 | E0380 | a task writes a global, or reads one that a function writes, without a lock, or reads one that holds a value hiding state (6.9.8), in a borrow-checked function |
