@@ -33,16 +33,20 @@ func main() {
         "POST / HTTP/1.1\u{d}\nHost: x\u{d}\nContent-Length: 1\u{d}\nContent-Length: 2\u{d}\n\u{d}\n" + "c".repeat(30000),
     ]
     for req in requests {
-        val (sock, de) = Net.tcp_dial("127.0.0.1", port, 5000)
-        val (n, we) = TcpSocket.write(sock, req, 5000)
+        val sock = Net.tcp_dial("127.0.0.1", port, 5000).expect("dial")
+        val written = TcpSocket.write(sock, req, 5000)
         var got = ""
         var reading = true
         while reading {
-            val (part, re) = TcpSocket.read(sock, 65536, 5000)
-            if re.code != 0 or part.byte_len() == 0 {
-                reading = false
-            } else {
-                got = got + part
+            match TcpSocket.read(sock, 65536, 5000) {
+                Result.Ok(part) -> {
+                    if part != null {
+                        got = got + part
+                    } else {
+                        reading = false
+                    }
+                }
+                Result.Err(_) -> { reading = false }
             }
         }
         TcpSocket.close(sock)

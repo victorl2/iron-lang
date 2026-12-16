@@ -347,7 +347,7 @@ void test_websocket_client_server_text_binary_ping_close(void) {
 }
 
 static Iron_TcpSocket raw_send_upgrade(int64_t port, const char *key) {
-    Iron_Result_TcpSocket_Error dial = Iron_net_tcp_dial(
+    Iron_Result_TcpSocket_Error dial = Iron_Net_tcp_dial_result(
         istr("127.0.0.1"), port, TEST_IO_TIMEOUT_MS);
     TEST_ASSERT_EQUAL_INT64(0, dial.v1.code);
     char request[512];

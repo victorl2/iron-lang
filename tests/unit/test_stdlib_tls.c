@@ -354,7 +354,7 @@ void test_https_stalled_tcp_does_not_block_next_client(void) {
     int64_t port = 0;
     Iron_HttpsServer server = make_tls_server(&port);
 
-    Iron_Result_TcpSocket_Error raw = Iron_net_tcp_dial(
+    Iron_Result_TcpSocket_Error raw = Iron_Net_tcp_dial_result(
         istr("127.0.0.1"), port, TEST_IO_TIMEOUT_MS);
     TEST_ASSERT_EQUAL_INT64(0, raw.v1.code);
     Iron_HttpsPendingConnectionResult stalled =
@@ -462,7 +462,7 @@ void test_https_server_closed_twice_then_used(void) {
 void test_https_pending_closed_twice_then_handshake(void) {
     int64_t port = 0;
     Iron_HttpsServer server = make_tls_server(&port);
-    Iron_Result_TcpSocket_Error raw = Iron_net_tcp_dial(
+    Iron_Result_TcpSocket_Error raw = Iron_Net_tcp_dial_result(
         istr("127.0.0.1"), port, TEST_IO_TIMEOUT_MS);
     TEST_ASSERT_EQUAL_INT64(0, raw.v1.code);
     Iron_HttpsPendingConnectionResult pending =
@@ -480,7 +480,7 @@ void test_https_pending_closed_twice_then_handshake(void) {
 
     /* A handshake consumes the pending connection too: a close or a
      * second handshake afterwards finds nothing. */
-    raw = Iron_net_tcp_dial(istr("127.0.0.1"), port, TEST_IO_TIMEOUT_MS);
+    raw = Iron_Net_tcp_dial_result(istr("127.0.0.1"), port, TEST_IO_TIMEOUT_MS);
     TEST_ASSERT_EQUAL_INT64(0, raw.v1.code);
     pending = Iron_httpsserver_accept_tcp(server, TEST_IO_TIMEOUT_MS);
     TEST_ASSERT_EQUAL_INT64(0, pending.error);

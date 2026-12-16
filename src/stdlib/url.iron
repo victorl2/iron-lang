@@ -20,9 +20,9 @@
 
 -- ── Types ─────────────────────────────────────────────────────────────────
 
--- The error channel for URL operations. Mirrors the NetError convention
--- from Phase 59 P02: a single-field object carrying an integer code. A
--- code of 0 means "no error". Iron has no C-side `Iron_Error`, so this
+-- The error channel for URL operations: a single-field object carrying
+-- an integer code. A code of 0 means "no error" (not yet converted to the
+-- failure convention, #1883). Iron has no C-side `Iron_Error`, so this
 -- wrapper is the pure-Iron stand-in.
 object UrlError {
     val code: Int

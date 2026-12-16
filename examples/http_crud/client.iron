@@ -36,11 +36,12 @@ func byte_index_of(s: String, needle: String) -> Int {
 
 // One full request/response cycle; returns the raw response ("" on error).
 func http_request(method: String, path: String, body: String) -> String {
-    val (sock, derr) = Net.tcp_dial(g_host, g_port, 3000)
-    if derr.code != 0 {
-        println("dial failed: {derr.code}")
+    val dialed = Net.tcp_dial(g_host, g_port, 3000)
+    if dialed.is_err() {
+        println("dial failed")
         return ""
     }
+    val sock = dialed.expect("dial")
     val blen = body.byte_len()
     val req = "{method} {path} HTTP/1.1\u{D}\n"
         + "Host: {g_host}\u{D}\n"
@@ -48,20 +49,25 @@ func http_request(method: String, path: String, body: String) -> String {
         + "Connection: close\u{D}\n"
         + "\u{D}\n"
         + body
-    val (nw, werr) = TcpSocket.write(sock, req, 3000)
-    if werr.code != 0 or nw != req.byte_len() {
-        println("send failed: {werr.code} sent={nw}")
+    if TcpSocket.write(sock, req, 3000).is_err() {
+        println("send failed")
         TcpSocket.close(sock)
         return ""
     }
     // The server closes the connection after responding: read until EOF.
     var chunks: [String] = []
-    while true {
-        val (chunk, rerr) = TcpSocket.read(sock, 65536, 5000)
-        if rerr.code != 0 or chunk.byte_len() == 0 {
-            break
+    var reading = true
+    while reading {
+        match TcpSocket.read(sock, 65536, 5000) {
+            Result.Ok(chunk) -> {
+                if chunk != null {
+                    chunks.push(chunk)
+                } else {
+                    reading = false
+                }
+            }
+            Result.Err(_) -> { reading = false }
         }
-        chunks.push(chunk)
     }
     TcpSocket.close(sock)
     return "".join(chunks)

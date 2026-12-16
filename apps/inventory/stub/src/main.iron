@@ -124,8 +124,7 @@ func query_param(query: String, name: String) -> String {
 }
 
 func raw_write(connection: HttpConnection, text: String) -> Bool {
-    val (n, err) = TcpSocket.write(TcpSocket(connection.fd, 0), text, 5000)
-    return err.code == 0
+    return TcpSocket.write(TcpSocket(connection.fd, 0), text, 5000).is_ok()
 }
 
 -- Answer one /latest request according to the plan. Returns true when the

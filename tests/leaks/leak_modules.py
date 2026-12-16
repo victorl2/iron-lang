@@ -35,8 +35,8 @@ The manifest names what a program needs to run in "needs":
     net      loopback sockets. Listeners take the port the system gives
              them where the API tells the port (HTTP); TCP and UDP take one
              derived from the process id, different for any two processes
-             alive at once (net binds a UDP port that is in use without an
-             error, so a search for a free one would find a taken one).
+             alive at once, and search upwards from it for a free one (net
+             tells no port of a socket it opened on port 0).
 
 Servers: an HTTP, HTTPS or WebSocket scenario starts its server side as a
 bound task (`val h = spawn("server") {...}`) for the one connection it
@@ -1512,10 +1512,87 @@ crypto.add('base64_decode_error', '''
 
 # --------------------------------------------------------------- tcp, udp
 
+# What every program that opens a socket does with a Result of net: the
+# value when there is one, and the error read to its last field when there
+# is not, so that the strings an error holds are made and dropped inside
+# the scenario. A failure leaves a socket value that names no socket
+# (descriptor -1), on which every operation fails with NetError.Closed.
+NET_DECLS = '''
+-- An error, read: a number for which failure it was, the lengths of its
+-- texts and the bytes written before it.
+func net_err(e: NetError) -> Int {
+    match e {
+        NetError.InvalidArgument(a) -> { return 1 + a.len() }
+        NetError.BadAddress(t) -> { return 2 + t.len() }
+        NetError.Resolve(h, c, m) -> { return 3 + h.len() + m.len() }
+        NetError.Refused(ep, n) -> { return 4 + ep.len() }
+        NetError.Unreachable(ep, n) -> { return 5 + ep.len() }
+        NetError.AddressInUse(ep, n) -> { return 6 + ep.len() }
+        NetError.AddressNotAvailable(ep, n) -> { return 7 + ep.len() }
+        NetError.PermissionDenied(ep, n) -> { return 8 + ep.len() }
+        NetError.Reset(ep, n, w) -> { return 9 + ep.len() + w }
+        NetError.TimedOut(ep, t, w) -> { return 10 + ep.len() + w }
+        NetError.MessageTooLarge(ep, n) -> { return 11 + ep.len() }
+        NetError.OutOfMemory -> { return 12 }
+        NetError.Closed -> { return 13 }
+        NetError.Other(ep, n, m) -> { return 14 + ep.len() + m.len() }
+    }
+    return 0
+}
+
+-- The socket of a dial or an accept and 0, or no socket and the error.
+func tcp_of(r: Result[TcpSocket, NetError]) -> (TcpSocket, Int) {
+    match r {
+        Result.Ok(s) -> { return (s, 0) }
+        Result.Err(e) -> { return (TcpSocket(-1, 0), net_err(e)) }
+    }
+    return (TcpSocket(-1, 0), 0)
+}
+
+func listener_of(r: Result[TcpListener, NetError]) -> (TcpListener, Int) {
+    match r {
+        Result.Ok(l) -> { return (l, 0) }
+        Result.Err(e) -> { return (TcpListener(-1, 0), net_err(e)) }
+    }
+    return (TcpListener(-1, 0), 0)
+}
+
+func udp_of(r: Result[UdpSocket, NetError]) -> (UdpSocket, Int) {
+    match r {
+        Result.Ok(s) -> { return (s, 0) }
+        Result.Err(e) -> { return (UdpSocket(-1, 0), net_err(e)) }
+    }
+    return (UdpSocket(-1, 0), 0)
+}
+
+-- A write or a send: 0, or the error.
+func done(r: Result[Void, NetError]) -> Int {
+    match r {
+        Result.Ok(_) -> { return 0 }
+        Result.Err(e) -> { return net_err(e) }
+    }
+    return 0
+}
+
+-- What a read gave ("" at the end of the stream) and 0, or the error.
+func data_of(r: Result[String?, NetError]) -> (String, Int) {
+    match r {
+        Result.Ok(d) -> {
+            if d != null {
+                return (d, 0)
+            }
+            return ("", 0)
+        }
+        Result.Err(e) -> { return ("", net_err(e)) }
+    }
+    return ("", 0)
+}
+'''
+
 # net tells no port of a listener it opened on port 0, so the listeners
 # look for a free port from one derived from the process id (programs that
 # run side by side start their searches apart).
-TCP_DECLS = PORT_DECLS + '''
+TCP_DECLS = PORT_DECLS + NET_DECLS + '''
 object TcpEnv {
     val listener: TcpListener
     val port: Int
@@ -1526,8 +1603,8 @@ object TcpEnv {
 func tcp_open() -> TcpEnv {
     val p = first_port()
     for k in range(200) {
-        val (l, e) = Net.tcp_listen("127.0.0.1", p + k)
-        if e.code == 0 {
+        val (l, e) = listener_of(Net.tcp_listen("127.0.0.1", p + k))
+        if e == 0 {
             return TcpEnv(l, p + k)
         }
     }
@@ -1539,183 +1616,233 @@ val TCP = tcp_open()
 
 -- A connected pair: dialing a listening loopback socket completes before
 -- the accept, so one task holds both ends.
-func pair_code(de: NetError, ae: NetError) -> Int {
-    return de.code * 10000 + ae.code
+func pair_code(de: Int, ae: Int) -> Int {
+    return de * 10000 + ae
+}
+
+-- A parsed address written out again, or the error of the parse.
+func v4_size(r: Result[IPv4Addr, NetError]) -> Int {
+    match r {
+        Result.Ok(a) -> { return IPv4Addr.format(a).len() }
+        Result.Err(e) -> { return net_err(e) }
+    }
+    return 0
+}
+
+func v6_size(r: Result[IPv6Addr, NetError]) -> Int {
+    match r {
+        Result.Ok(a) -> { return IPv6Addr.format(a).len() + a.zone.len() }
+        Result.Err(e) -> { return net_err(e) }
+    }
+    return 0
+}
+
+func address_size(a: Address) -> Int {
+    match a {
+        Address.V4(x) -> { return IPv4Addr.format(x).len() }
+        Address.V6(x) -> { return IPv6Addr.format(x).len() }
+    }
+    return 0
 }
 '''
 
 tcp = module('tcp', ['net', 'os'], TCP_DECLS, needs=['net'])
 tcp.add('dial_accept_close', '''
-    val (c, de) = Net.tcp_dial("127.0.0.1", TCP.port, 5000)
-    val (s, ae) = TcpListener.accept(TCP.listener, 5000)
+    val (c, de) = tcp_of(Net.tcp_dial("127.0.0.1", TCP.port, 5000))
+    val (s, ae) = tcp_of(TcpListener.accept(TCP.listener, 5000))
     TcpSocket.close(s)
     TcpSocket.close(c)
     return pair_code(de, ae)
 ''')
 tcp.add('send_recv_small', '''
-    val (c, de) = Net.tcp_dial("127.0.0.1", TCP.port, 5000)
-    val (s, ae) = TcpListener.accept(TCP.listener, 5000)
-    val (w, we) = TcpSocket.write(c, text(i), 5000)
-    val (got, re) = TcpSocket.read(s, 4096, 5000)
-    val (w2, we2) = TcpSocket.write(s, "echo " + got, 5000)
-    val (back, re2) = TcpSocket.read(c, 4096, 5000)
+    val (c, de) = tcp_of(Net.tcp_dial("127.0.0.1", TCP.port, 5000))
+    val (s, ae) = tcp_of(TcpListener.accept(TCP.listener, 5000))
+    val we = done(TcpSocket.write(c, text(i), 5000))
+    val (got, re) = data_of(TcpSocket.read(s, 4096, 5000))
+    val we2 = done(TcpSocket.write(s, "echo " + got, 5000))
+    val (back, re2) = data_of(TcpSocket.read(c, 4096, 5000))
     TcpSocket.close(s)
     TcpSocket.close(c)
-    return pair_code(de, ae) + w + w2 + back.len() + we.code + re.code + we2.code + re2.code
+    return pair_code(de, ae) + back.len() + we + re + we2 + re2
 ''')
 tcp.add('send_recv_many_small', '''
-    val (c, de) = Net.tcp_dial("127.0.0.1", TCP.port, 5000)
-    val (s, ae) = TcpListener.accept(TCP.listener, 5000)
+    val (c, de) = tcp_of(Net.tcp_dial("127.0.0.1", TCP.port, 5000))
+    val (s, ae) = tcp_of(TcpListener.accept(TCP.listener, 5000))
     var n = pair_code(de, ae)
     for k in range(10) {
-        val (w, we) = TcpSocket.write(c, "message {k} of {i}", 5000)
-        val (got, re) = TcpSocket.read(s, 64, 5000)
-        n += w + got.len() + we.code + re.code
+        val we = done(TcpSocket.write(c, "message {k} of {i}", 5000))
+        val (got, re) = data_of(TcpSocket.read(s, 64, 5000))
+        n += got.len() + we + re
     }
     TcpSocket.close(c)
     TcpSocket.close(s)
     return n
 ''')
 tcp.add('send_recv_binary', '''
-    val (c, de) = Net.tcp_dial("127.0.0.1", TCP.port, 5000)
-    val (s, ae) = TcpListener.accept(TCP.listener, 5000)
+    val (c, de) = tcp_of(Net.tcp_dial("127.0.0.1", TCP.port, 5000))
+    val (s, ae) = tcp_of(TcpListener.accept(TCP.listener, 5000))
     val data = String.from_byte(0) + text(i) + String.from_byte(0) + String.from_byte(255)
-    val (w, we) = TcpSocket.write(c, data, 5000)
-    val (got, re) = TcpSocket.read(s, 4096, 5000)
+    val we = done(TcpSocket.write(c, data, 5000))
+    val (got, re) = data_of(TcpSocket.read(s, 4096, 5000))
     TcpSocket.close(s)
     TcpSocket.close(c)
-    var n = pair_code(de, ae) + w + we.code + re.code
+    var n = pair_code(de, ae) + we + re
     if got == data {
         n += 1
     }
     return n
 ''')
 # The reader is a task of its own: 1 MiB does not fit the socket buffers.
+# It reads until the end of the stream, which is a null and no error.
 tcp.add('send_recv_large_task', '''
     val drain = spawn("drain") {
-        val (s, ae) = TcpListener.accept(TCP.listener, 5000)
+        val (s, ae) = tcp_of(TcpListener.accept(TCP.listener, 5000))
         var total = 0
-        var going = ae.code == 0
+        var going = ae == 0
         while going {
-            val (d, re) = TcpSocket.read(s, 65536, 5000)
-            total += d.byte_len()
-            going = re.code == 0 and d.byte_len() > 0
+            match TcpSocket.read(s, 65536, 5000) {
+                Result.Ok(d) -> {
+                    if d != null {
+                        total += d.byte_len()
+                    } else {
+                        going = false
+                    }
+                }
+                Result.Err(e) -> {
+                    total -= net_err(e)
+                    going = false
+                }
+            }
         }
         TcpSocket.close(s)
         return total
     }
-    val (c, de) = Net.tcp_dial("127.0.0.1", TCP.port, 5000)
-    val (w, we) = TcpSocket.write(c, "0123456789abcdef".repeat(65536), 20000)
+    val (c, de) = tcp_of(Net.tcp_dial("127.0.0.1", TCP.port, 5000))
+    val we = done(TcpSocket.write(c, "0123456789abcdef".repeat(65536), 20000))
     TcpSocket.close(c)
     val total = await drain
-    return de.code + we.code + w - total
+    return de + we + 1048576 - total
 ''', slow=True)
 tcp.add('echo_task', '''
     val server = spawn("echo") {
-        val (s, ae) = TcpListener.accept(TCP.listener, 5000)
-        val (got, re) = TcpSocket.read(s, 4096, 5000)
-        val (w, we) = TcpSocket.write(s, got, 5000)
+        val (s, ae) = tcp_of(TcpListener.accept(TCP.listener, 5000))
+        val (got, re) = data_of(TcpSocket.read(s, 4096, 5000))
+        val we = done(TcpSocket.write(s, got, 5000))
         TcpSocket.close(s)
-        return ae.code + re.code + we.code + w
+        return ae + re + we
     }
-    val (c, de) = Net.tcp_dial("127.0.0.1", TCP.port, 5000)
-    val (w, we) = TcpSocket.write(c, text(i), 5000)
-    val (back, re) = TcpSocket.read(c, 4096, 5000)
+    val (c, de) = tcp_of(Net.tcp_dial("127.0.0.1", TCP.port, 5000))
+    val we = done(TcpSocket.write(c, text(i), 5000))
+    val (back, re) = data_of(TcpSocket.read(c, 4096, 5000))
     TcpSocket.close(c)
     val served = await server
-    return de.code + we.code + re.code + w + back.len() + served
+    return de + we + re + back.len() + served
 ''')
 tcp.add('read_end_of_stream', '''
-    val (c, de) = Net.tcp_dial("127.0.0.1", TCP.port, 5000)
-    val (s, ae) = TcpListener.accept(TCP.listener, 5000)
+    val (c, de) = tcp_of(Net.tcp_dial("127.0.0.1", TCP.port, 5000))
+    val (s, ae) = tcp_of(TcpListener.accept(TCP.listener, 5000))
     TcpSocket.close(c)
-    val (got, re) = TcpSocket.read(s, 4096, 5000)
+    var n = pair_code(de, ae)
+    match TcpSocket.read(s, 4096, 5000) {
+        Result.Ok(got) -> {
+            if got != null {
+                n += 1 + got.len()
+            }
+        }
+        Result.Err(e) -> { n += net_err(e) }
+    }
     TcpSocket.close(s)
-    return pair_code(de, ae) + got.len() + re.code
+    return n
 ''')
 tcp.add('read_timeout', '''
-    val (c, de) = Net.tcp_dial("127.0.0.1", TCP.port, 5000)
-    val (s, ae) = TcpListener.accept(TCP.listener, 5000)
-    val (got, re) = TcpSocket.read(s, 4096, 1)
+    val (c, de) = tcp_of(Net.tcp_dial("127.0.0.1", TCP.port, 5000))
+    val (s, ae) = tcp_of(TcpListener.accept(TCP.listener, 5000))
+    val (got, re) = data_of(TcpSocket.read(s, 4096, 1))
     TcpSocket.close(s)
     TcpSocket.close(c)
-    return pair_code(de, ae) + got.len() + re.code
+    return pair_code(de, ae) + got.len() + re
 ''', slow=True)
 tcp.add('read_zero_bytes_wanted', '''
-    val (c, de) = Net.tcp_dial("127.0.0.1", TCP.port, 5000)
-    val (s, ae) = TcpListener.accept(TCP.listener, 5000)
-    val (w, we) = TcpSocket.write(c, text(i), 5000)
-    val (got, re) = TcpSocket.read(s, 0, 100)
-    val (neg, re2) = TcpSocket.read(s, -5, 100)
+    val (c, de) = tcp_of(Net.tcp_dial("127.0.0.1", TCP.port, 5000))
+    val (s, ae) = tcp_of(TcpListener.accept(TCP.listener, 5000))
+    val we = done(TcpSocket.write(c, text(i), 5000))
+    val (got, re) = data_of(TcpSocket.read(s, 0, 100))
+    val (neg, re2) = data_of(TcpSocket.read(s, -5, 100))
     TcpSocket.close(s)
     TcpSocket.close(c)
-    return pair_code(de, ae) + w + we.code + got.len() + neg.len() + re.code + re2.code
+    return pair_code(de, ae) + we + got.len() + neg.len() + re + re2
 ''')
 tcp.add('write_after_peer_close', '''
-    val (c, de) = Net.tcp_dial("127.0.0.1", TCP.port, 5000)
-    val (s, ae) = TcpListener.accept(TCP.listener, 5000)
+    val (c, de) = tcp_of(Net.tcp_dial("127.0.0.1", TCP.port, 5000))
+    val (s, ae) = tcp_of(TcpListener.accept(TCP.listener, 5000))
     TcpSocket.close(s)
     var n = pair_code(de, ae)
     for k in range(3) {
-        val (w, we) = TcpSocket.write(c, text(i), 1000)
-        n += w + we.code
+        n += done(TcpSocket.write(c, text(i), 1000))
     }
     TcpSocket.close(c)
     return n
 ''')
 tcp.add('use_after_close', '''
-    val (c, de) = Net.tcp_dial("127.0.0.1", TCP.port, 5000)
-    val (s, ae) = TcpListener.accept(TCP.listener, 5000)
+    val (c, de) = tcp_of(Net.tcp_dial("127.0.0.1", TCP.port, 5000))
+    val (s, ae) = tcp_of(TcpListener.accept(TCP.listener, 5000))
     TcpSocket.close(c)
     TcpSocket.close(c)
     TcpSocket.close(s)
-    val (w, we) = TcpSocket.write(c, text(i), 100)
-    val (got, re) = TcpSocket.read(c, 64, 100)
-    return pair_code(de, ae) + w + we.code + got.len() + re.code
+    val we = done(TcpSocket.write(c, text(i), 100))
+    val (got, re) = data_of(TcpSocket.read(c, 64, 100))
+    return pair_code(de, ae) + we + got.len() + re
 ''')
 tcp.add('dial_refused', '''
-    val (c, de) = Net.tcp_dial("127.0.0.1", 1, 2000)
+    val (c, de) = tcp_of(Net.tcp_dial("127.0.0.1", 1, 2000))
     TcpSocket.close(c)
-    return de.code
+    return de
 ''')
 tcp.add('dial_invalid_arguments', '''
-    val (a, e1) = Net.tcp_dial("127.0.0.1", 70000, 500)
-    val (b, e2) = Net.tcp_dial("127.0.0.1", -1, 500)
-    val (c, e3) = Net.tcp_dial("", TCP.port, 500)
-    val (d, e4) = Net.tcp_dial("127.0.0.1" + String.from_byte(0) + "x{i}", TCP.port, 500)
-    return e1.code + e2.code + e3.code + e4.code
+    val (a, e1) = tcp_of(Net.tcp_dial("127.0.0.1", 70000, 500))
+    val (b, e2) = tcp_of(Net.tcp_dial("127.0.0.1", -1, 500))
+    val (c, e3) = tcp_of(Net.tcp_dial("", TCP.port, 500))
+    val (d, e4) = tcp_of(Net.tcp_dial("127.0.0.1" + String.from_byte(0) + "x{i}", TCP.port, 500))
+    TcpSocket.close(a)
+    TcpSocket.close(b)
+    TcpSocket.close(c)
+    TcpSocket.close(d)
+    return e1 + e2 + e3 + e4
 ''')
 tcp.add('listen_close', '''
     var n = 0
     for k in range(3) {
-        val (l, e) = Net.tcp_listen("127.0.0.1", TCP.port + 300 + (i + k) % 100)
-        n += e.code
+        val (l, e) = listener_of(Net.tcp_listen("127.0.0.1", TCP.port + 300 + (i + k) % 100))
+        n += e
         TcpListener.close(l)
     }
     return n
 ''')
 tcp.add('listen_address_in_use', '''
-    val (l, e) = Net.tcp_listen("127.0.0.1", TCP.port)
-    val (m, e2) = Net.tcp_listen("127.0.0.1", 70000 + i)
-    val (o, e3) = Net.tcp_listen("not an address {i}" + String.from_byte(0), 0)
-    return e.code + e2.code + e3.code
+    val (l, e) = listener_of(Net.tcp_listen("127.0.0.1", TCP.port))
+    val (m, e2) = listener_of(Net.tcp_listen("127.0.0.1", 70000 + i))
+    val (o, e3) = listener_of(Net.tcp_listen("not an address {i}" + String.from_byte(0), 0))
+    TcpListener.close(l)
+    TcpListener.close(m)
+    TcpListener.close(o)
+    return e + e2 + e3
 ''')
 tcp.add('accept_timeout', '''
-    val (s, ae) = TcpListener.accept(TCP.listener, 1)
+    val (s, ae) = tcp_of(TcpListener.accept(TCP.listener, 1))
     TcpSocket.close(s)
-    return ae.code
+    return ae
 ''', slow=True)
 tcp.add('accept_backlog_of_five', '''
     var clients: [TcpSocket] = []
     var n = 0
     for k in range(5) {
-        val (c, de) = Net.tcp_dial("127.0.0.1", TCP.port, 5000)
-        n += de.code
+        val (c, de) = tcp_of(Net.tcp_dial("127.0.0.1", TCP.port, 5000))
+        n += de
         clients.push(c)
     }
     for k in range(5) {
-        val (s, ae) = TcpListener.accept(TCP.listener, 5000)
-        n += ae.code
+        val (s, ae) = tcp_of(TcpListener.accept(TCP.listener, 5000))
+        n += ae
         TcpSocket.close(s)
     }
     for c in clients {
@@ -1724,56 +1851,67 @@ tcp.add('accept_backlog_of_five', '''
     return n
 ''')
 tcp.add('dropped_unread_data', '''
-    val (c, de) = Net.tcp_dial("127.0.0.1", TCP.port, 5000)
-    val (s, ae) = TcpListener.accept(TCP.listener, 5000)
-    val (w, we) = TcpSocket.write(c, text(i).repeat(50), 5000)
+    val (c, de) = tcp_of(Net.tcp_dial("127.0.0.1", TCP.port, 5000))
+    val (s, ae) = tcp_of(TcpListener.accept(TCP.listener, 5000))
+    val we = done(TcpSocket.write(c, text(i).repeat(50), 5000))
     TcpSocket.close(s)
     TcpSocket.close(c)
-    return pair_code(de, ae) + w + we.code
+    return pair_code(de, ae) + we
 ''')
 tcp.add('address_parse_format', '''
-    val (a, e) = IPv4Addr.parse("192.168.{i % 256}.7")
-    val (b, e2) = IPv6Addr.parse("2001:db8::{i % 9}")
-    val (z, e3) = IPv6Addr.parse("fe80::1%25eth{i % 4}")
-    return IPv4Addr.format(a).len() + IPv6Addr.format(b).len() + IPv6Addr.format(z).len() + z.zone.len() + e.code + e2.code + e3.code
+    return v4_size(IPv4Addr.parse("192.168.{i % 256}.7")) + v6_size(IPv6Addr.parse("2001:db8::{i % 9}")) + v6_size(IPv6Addr.parse("fe80::1%25eth{i % 4}"))
 ''')
+# An address value that names no address cannot be written out (`format`
+# stops the program); a send to one is the error that carries its text.
 tcp.add('address_parse_error', '''
-    val (a, e) = IPv4Addr.parse("300.1.1.{i}")
-    val (b, e2) = IPv6Addr.parse("::g{i}")
-    val (c, e3) = IPv6Addr.parse("fe80::1%")
-    val (d, e4) = IPv4Addr.parse("")
-    return e.code + e2.code + e3.code + e4.code + IPv4Addr.format(IPv4Addr(256, 0, 0, 1)).len()
+    val none = UdpSocket(-1, 0)
+    var n = v4_size(IPv4Addr.parse("300.1.1.{i}")) + v6_size(IPv6Addr.parse("::g{i}")) + v6_size(IPv6Addr.parse("fe80::1%")) + v4_size(IPv4Addr.parse(""))
+    n += done(Net.udp_sendto_v4(none, "x", IPv4Addr(256, 0, 0, 1 + i % 200), 9, 10))
+    n += done(Net.udp_sendto_v6(none, "x", IPv6Addr("short {i}", ""), 9, 10))
+    return n
 ''')
 # Address literals and localhost (the hosts file): no resolver is asked.
 tcp.add('lookup_host_literal', '''
-    val (v4, e) = Net.lookup_host("127.0.0.{1 + i % 200}", 5000)
-    val (v6, e2) = Net.lookup_host("2001:0db8:0000:0000:0000:0000:0000:{1000 + i % 1000}", 5000)
-    var n = e.code + e2.code + v4.len() + v6.len()
-    for a in v4 {
-        match a {
-            Address.V4(x) -> n += IPv4Addr.format(x).len()
-            Address.V6(x) -> n += IPv6Addr.format(x).len()
+    var n = 0
+    match Net.lookup_host("127.0.0.{1 + i % 200}", 5000) {
+        Result.Ok(v4) -> {
+            for a in v4 {
+                n += address_size(a)
+            }
         }
+        Result.Err(e) -> { n += net_err(e) }
     }
-    for a in v6 {
-        match a {
-            Address.V4(x) -> n += IPv4Addr.format(x).len()
-            Address.V6(x) -> n += IPv6Addr.format(x).len()
+    match Net.lookup_host("2001:0db8:0000:0000:0000:0000:0000:{1000 + i % 1000}", 5000) {
+        Result.Ok(v6) -> {
+            for a in v6 {
+                n += address_size(a)
+            }
         }
+        Result.Err(e) -> { n += net_err(e) }
     }
     return n
 ''')
 tcp.add('lookup_host_localhost', '''
-    val (addrs, e) = Net.lookup_host("localhost", 5000)
-    return e.code + addrs.len()
+    match Net.lookup_host("localhost", 5000) {
+        Result.Ok(addrs) -> { return addrs.len() }
+        Result.Err(e) -> { return net_err(e) }
+    }
+    return 0
 ''')
 tcp.add('lookup_host_error', '''
-    val (a, e) = Net.lookup_host("", 1000)
-    val (b, e2) = Net.lookup_host("127.0.0.1" + String.from_byte(0) + "evil{i}", 1000)
-    return e.code + e2.code + a.len() + b.len()
+    var n = 0
+    match Net.lookup_host("", 1000) {
+        Result.Ok(a) -> { n += a.len() }
+        Result.Err(e) -> { n += net_err(e) }
+    }
+    match Net.lookup_host("127.0.0.1" + String.from_byte(0) + "evil{i}", 1000) {
+        Result.Ok(b) -> { n += b.len() }
+        Result.Err(e) -> { n += net_err(e) }
+    }
+    return n
 ''')
 
-UDP_DECLS = PORT_DECLS + NEVER_CAME + '''
+UDP_DECLS = PORT_DECLS + NEVER_CAME + NET_DECLS + '''
 object UdpEnv {
     val receiver: UdpSocket
     val port: Int
@@ -1783,8 +1921,8 @@ object UdpEnv {
 func udp_open() -> UdpEnv {
     val p = first_port()
     for k in range(200) {
-        val (s, e) = Net.udp_bind("127.0.0.1", p + k)
-        if e.code == 0 {
+        val (s, e) = udp_of(Net.udp_bind("127.0.0.1", p + k))
+        if e == 0 {
             return UdpEnv(s, p + k)
         }
     }
@@ -1794,137 +1932,172 @@ func udp_open() -> UdpEnv {
 
 val UDP = udp_open()
 
+-- The datagram of a receive and 0, or an empty one and the error.
+func packet_of(r: Result[UdpPacket, NetError]) -> (UdpPacket, Int) {
+    match r {
+        Result.Ok(p) -> { return (p, 0) }
+        Result.Err(e) -> { return (UdpPacket("", "", 0, false), net_err(e)) }
+    }
+    return (UdpPacket("", "", 0, false), 0)
+}
+
+func timed_out(e: NetError) -> Bool {
+    match e {
+        NetError.TimedOut(ep, t, w) -> { return true }
+        else -> { return false }
+    }
+    return false
+}
+
 -- A datagram a scenario has just sent to the receiver.
 func expect_packet(max_bytes: Int) -> UdpPacket {
-    val p = UdpSocket.recvfrom(UDP.receiver, max_bytes, 1000)
-    if p.error.code == 1004 {
-        never_came("recvfrom")
+    match UdpSocket.recvfrom(UDP.receiver, max_bytes, 1000) {
+        Result.Ok(p) -> { return p }
+        Result.Err(e) -> {
+            if timed_out(e) {
+                never_came("recvfrom")
+            }
+        }
     }
-    return p
+    return UdpPacket("", "", 0, false)
 }
 
 func loopback() -> IPv4Addr {
-    val (a, e) = IPv4Addr.parse("127.0.0.1")
-    return a
+    return IPv4Addr.parse("127.0.0.1").value_or(IPv4Addr(127, 0, 0, 1))
 }
 '''
 
 udp = module('udp', ['net', 'os'], UDP_DECLS, needs=['net'])
 udp.add('bind_close', '''
-    val (s, e) = Net.udp_bind("127.0.0.1", 0)
+    val (s, e) = udp_of(Net.udp_bind("127.0.0.1", 0))
     UdpSocket.close(s)
     UdpSocket.close(s)
-    return e.code
+    return e
 ''')
 udp.add('send_recv', '''
-    val (s, e) = Net.udp_bind("127.0.0.1", 0)
-    val (sent, se) = Net.udp_sendto_v4(s, text(i), loopback(), UDP.port, 1000)
+    val (s, e) = udp_of(Net.udp_bind("127.0.0.1", 0))
+    val se = done(Net.udp_sendto_v4(s, text(i), loopback(), UDP.port, 1000))
     val p = expect_packet(2048)
     UdpSocket.close(s)
-    return e.code + se.code + sent + p.data.len() + p.address.len() + p.port % 2 + p.truncated + p.error.code
+    var n = e + se + p.data.len() + p.address.len() + p.port % 2
+    if p.truncated {
+        n += 1
+    }
+    return n
 ''')
 udp.add('send_recv_reply', '''
-    val (s, e) = Net.udp_bind("127.0.0.1", 0)
-    val (sent, se) = Net.udp_sendto_v4(s, "ping {i}", loopback(), UDP.port, 1000)
+    val (s, e) = udp_of(Net.udp_bind("127.0.0.1", 0))
+    val se = done(Net.udp_sendto_v4(s, "ping {i}", loopback(), UDP.port, 1000))
     val p = expect_packet(2048)
-    val (from, pe) = IPv4Addr.parse(p.address)
-    val (sent2, se2) = Net.udp_sendto_v4(UDP.receiver, "pong " + p.data, from, p.port, 1000)
-    val q = UdpSocket.recvfrom(s, 2048, 1000)
+    val from = IPv4Addr.parse(p.address).value_or(IPv4Addr(0, 0, 0, 0))
+    val se2 = done(Net.udp_sendto_v4(UDP.receiver, "pong " + p.data, from, p.port, 1000))
+    val (q, qe) = packet_of(UdpSocket.recvfrom(s, 2048, 1000))
     UdpSocket.close(s)
-    return e.code + se.code + pe.code + se2.code + sent + sent2 + q.data.len() + q.error.code
+    return e + se + se2 + q.data.len() + qe
 ''')
 udp.add('send_recv_burst', '''
-    val (s, e) = Net.udp_bind("127.0.0.1", 0)
-    var n = e.code
+    val (s, e) = udp_of(Net.udp_bind("127.0.0.1", 0))
+    var n = e
     for k in range(8) {
-        val (sent, se) = Net.udp_sendto_v4(s, "datagram {k} of {i}", loopback(), UDP.port, 1000)
-        n += sent + se.code
+        n += done(Net.udp_sendto_v4(s, "datagram {k} of {i}", loopback(), UDP.port, 1000))
     }
     for k in range(8) {
         val p = expect_packet(2048)
-        n += p.data.len() + p.error.code
+        n += p.data.len()
     }
     UdpSocket.close(s)
     return n
 ''')
 udp.add('recv_empty_datagram', '''
-    val (s, e) = Net.udp_bind("127.0.0.1", 0)
-    val (sent, se) = Net.udp_sendto_v4(s, "", loopback(), UDP.port, 1000)
+    val (s, e) = udp_of(Net.udp_bind("127.0.0.1", 0))
+    val se = done(Net.udp_sendto_v4(s, "", loopback(), UDP.port, 1000))
     val p = expect_packet(2048)
     UdpSocket.close(s)
-    return e.code + se.code + sent + p.data.len() + p.error.code
+    return e + se + p.data.len()
 ''')
+# A datagram longer than the receive asks for is a datagram, cut, and no
+# error.
 udp.add('recv_truncated', '''
-    val (s, e) = Net.udp_bind("127.0.0.1", 0)
-    val (sent, se) = Net.udp_sendto_v4(s, text(i).repeat(20), loopback(), UDP.port, 1000)
+    val (s, e) = udp_of(Net.udp_bind("127.0.0.1", 0))
+    val se = done(Net.udp_sendto_v4(s, text(i).repeat(20), loopback(), UDP.port, 1000))
     val p = expect_packet(16)
     UdpSocket.close(s)
-    return e.code + se.code + sent + p.data.len() + p.truncated + p.error.code
+    var n = e + se + p.data.len()
+    if p.truncated {
+        n += 1
+    }
+    return n
 ''')
 udp.add('recv_large', '''
-    val (s, e) = Net.udp_bind("127.0.0.1", 0)
-    val (sent, se) = Net.udp_sendto_v4(s, "0123456789abcdef".repeat(2048), loopback(), UDP.port, 1000)
+    val (s, e) = udp_of(Net.udp_bind("127.0.0.1", 0))
+    val se = done(Net.udp_sendto_v4(s, "0123456789abcdef".repeat(2048), loopback(), UDP.port, 1000))
     val p = expect_packet(65536)
     UdpSocket.close(s)
-    return e.code + se.code + sent - p.data.byte_len() + p.error.code
+    return e + se + 32768 - p.data.byte_len()
 ''')
 udp.add('recv_timeout', '''
-    val p = UdpSocket.recvfrom(UDP.receiver, 2048, 1)
-    return p.data.len() + p.address.len() + p.error.code
+    val (p, pe) = packet_of(UdpSocket.recvfrom(UDP.receiver, 2048, 1))
+    return p.data.len() + p.address.len() + pe
 ''', slow=True)
 udp.add('recv_invalid_size', '''
-    val p = UdpSocket.recvfrom(UDP.receiver, 0, 10)
-    val q = UdpSocket.recvfrom(UdpSocket(-1, 0), 64, 10)
-    return p.error.code + q.error.code + p.data.len()
+    val (p, pe) = packet_of(UdpSocket.recvfrom(UDP.receiver, 0, 10))
+    val (q, qe) = packet_of(UdpSocket.recvfrom(UdpSocket(-1, 0), 64, 10))
+    return pe + qe + p.data.len()
 ''')
 udp.add('send_too_large', '''
-    val (s, e) = Net.udp_bind("127.0.0.1", 0)
-    val (sent, se) = Net.udp_sendto_v4(s, "x".repeat(70000), loopback(), UDP.port, 1000)
+    val (s, e) = udp_of(Net.udp_bind("127.0.0.1", 0))
+    val se = done(Net.udp_sendto_v4(s, "x".repeat(70000), loopback(), UDP.port, 1000))
     UdpSocket.close(s)
-    return e.code + se.code + sent
+    return e + se
 ''')
 udp.add('send_invalid_arguments', '''
-    val (s, e) = Net.udp_bind("127.0.0.1", 0)
-    val (n1, e1) = Net.udp_sendto_v4(s, "x{i}", loopback(), 70000, 100)
-    val (n2, e2) = Net.udp_sendto_v4(s, "x{i}", IPv4Addr(127, 0, 0, 300), 9, 100)
+    val (s, e) = udp_of(Net.udp_bind("127.0.0.1", 0))
+    val e1 = done(Net.udp_sendto_v4(s, "x{i}", loopback(), 70000, 100))
+    val e2 = done(Net.udp_sendto_v4(s, "x{i}", IPv4Addr(127, 0, 0, 300), 9, 100))
     UdpSocket.close(s)
-    val (n3, e3) = Net.udp_sendto_v4(s, "after close {i}", loopback(), UDP.port, 100)
-    return e.code + e1.code + e2.code + e3.code + n1 + n2 + n3
+    val e3 = done(Net.udp_sendto_v4(s, "after close {i}", loopback(), UDP.port, 100))
+    return e + e1 + e2 + e3
 ''')
 udp.add('bind_error', '''
-    -- (binding the receiver's port again succeeds: net sets SO_REUSEADDR
-    -- on a UDP socket. The second socket is closed at once, since it would
-    -- take the receiver's datagrams.)
-    val (a, e) = Net.udp_bind("127.0.0.1", UDP.port)
+    -- The receiver's port is in use: NetError.AddressInUse. (The close is
+    -- of a value that names no socket, and does nothing.)
+    val (a, e) = udp_of(Net.udp_bind("127.0.0.1", UDP.port))
     UdpSocket.close(a)
-    val (b, e2) = Net.udp_bind("127.0.0.1", 65536 + i)
-    val (c, e3) = Net.udp_bind("no address {i}" + String.from_byte(0), 0)
-    return e.code + e2.code + e3.code
+    val (b, e2) = udp_of(Net.udp_bind("127.0.0.1", 65536 + i))
+    val (c, e3) = udp_of(Net.udp_bind("no address {i}" + String.from_byte(0), 0))
+    UdpSocket.close(b)
+    UdpSocket.close(c)
+    return e + e2 + e3
 ''')
 # IPv6 loopback, where the machine has one; an error path where not.
 udp.add('send_recv_ipv6', '''
-    val (r, e) = Net.udp_bind("::1", UDP.port)
-    val (s, e2) = Net.udp_bind("::1", 0)
-    val (six, pe) = IPv6Addr.parse("::1")
-    val (sent, se) = Net.udp_sendto_v6(s, text(i), six, UDP.port, 1000)
-    var n = e.code + e2.code + pe.code + se.code + sent
-    if e.code == 0 and se.code == 0 {
-        val p = UdpSocket.recvfrom(r, 2048, 1000)
-        n += p.data.len() + p.address.len() + p.error.code
+    val (r, e) = udp_of(Net.udp_bind("::1", UDP.port))
+    val (s, e2) = udp_of(Net.udp_bind("::1", 0))
+    var n = e + e2
+    match IPv6Addr.parse("::1") {
+        Result.Ok(six) -> {
+            val se = done(Net.udp_sendto_v6(s, text(i), six, UDP.port, 1000))
+            n += se
+            if e == 0 and se == 0 {
+                val (p, pe) = packet_of(UdpSocket.recvfrom(r, 2048, 1000))
+                n += p.data.len() + p.address.len() + pe
+            }
+        }
+        Result.Err(pe) -> { n += net_err(pe) }
     }
     UdpSocket.close(s)
     UdpSocket.close(r)
     return n
 ''')
 udp.add('packets_in_list', '''
-    val (s, e) = Net.udp_bind("127.0.0.1", 0)
+    val (s, e) = udp_of(Net.udp_bind("127.0.0.1", 0))
     var got: [UdpPacket] = []
+    var n = e
     for k in range(4) {
-        val (sent, se) = Net.udp_sendto_v4(s, text(i + k), loopback(), UDP.port, 1000)
+        n += done(Net.udp_sendto_v4(s, text(i + k), loopback(), UDP.port, 1000))
         got.push(expect_packet(2048))
     }
     UdpSocket.close(s)
-    var n = e.code
     for p in got {
         n += p.data.len() + p.address.len()
     }
@@ -1937,7 +2110,7 @@ udp.add('packets_in_list', '''
 # The server side of the HTTP programs. `serve_connection` is what a
 # scenario runs as its bound task: one accepted connection, answered until
 # the client closes it or asks for no keep-alive.
-HTTP_SERVER_DECLS = TMP_DECLS + NEVER_CAME + r'''
+HTTP_SERVER_DECLS = TMP_DECLS + NEVER_CAME + NET_DECLS + r'''
 object HttpEnv {
     val server: HttpServer
     val port: Int
@@ -2037,8 +2210,8 @@ object RawEnv {
 func raw_open() -> RawEnv {
     val p = first_port()
     for k in range(200) {
-        val (l, e) = Net.tcp_listen("127.0.0.1", p + k)
-        if e.code == 0 {
+        val (l, e) = listener_of(Net.tcp_listen("127.0.0.1", p + k))
+        if e == 0 {
             return RawEnv(l, p + k)
         }
     }
@@ -2050,15 +2223,15 @@ val RAW = raw_open()
 
 -- Reads one request off a TCP connection and writes `answer` as it is.
 func raw_answer(answer: String) -> Int {
-    val (s, ae) = TcpListener.accept(RAW.listener, 5000)
-    if ae.code != 0 {
+    val (s, ae) = tcp_of(TcpListener.accept(RAW.listener, 5000))
+    if ae != 0 {
         never_came("accept")
-        return 0 - ae.code
+        return 0 - ae
     }
-    val (request, re) = TcpSocket.read(s, 16384, 5000)
-    val (w, we) = TcpSocket.write(s, answer, 5000)
+    val (request, re) = data_of(TcpSocket.read(s, 16384, 5000))
+    val we = done(TcpSocket.write(s, answer, 5000))
     TcpSocket.close(s)
-    return request.len() + w + re.code + we.code
+    return request.len() + re + we
 }
 '''
 
@@ -2205,13 +2378,13 @@ http.add('server_accept_times_out', '''
     return accepted.error + accepted.error_message.len()
 ''', slow=True)
 http.add('server_read_times_out', '''
-    val (c, de) = Net.tcp_dial("127.0.0.1", HTTP.port, 5000)
+    val (c, de) = tcp_of(Net.tcp_dial("127.0.0.1", HTTP.port, 5000))
     val accepted = HttpServer.accept(HTTP.server, 5000)
-    val (w, we) = TcpSocket.write(c, "GET /partial HTTP/1.1\\r\\nHost: x", 1000)
+    val we = done(TcpSocket.write(c, "GET /partial HTTP/1.1\\r\\nHost: x", 1000))
     val request = HttpConnection.read_request(accepted.connection, 16384, 1024, 2)
     HttpConnection.close(accepted.connection)
     TcpSocket.close(c)
-    return de.code + accepted.error + w + we.code + request.error + request.error_message.len()
+    return de + accepted.error + we + request.error + request.error_message.len()
 ''', slow=True)
 # A request written on a plain socket; the accept completes after the dial
 # on loopback, so one task plays both sides.
@@ -2225,35 +2398,35 @@ for name, raw in (
         ('closed_at_once', ''),
 ):
     http.add('server_reads_%s' % name, '''
-    val (c, de) = Net.tcp_dial("127.0.0.1", HTTP.port, 5000)
+    val (c, de) = tcp_of(Net.tcp_dial("127.0.0.1", HTTP.port, 5000))
     val accepted = HttpServer.accept(HTTP.server, 5000)
-    val (w, we) = TcpSocket.write(c, "%s", 1000)
+    val we = done(TcpSocket.write(c, "%s", 1000))
     TcpSocket.close(c)
     val request = HttpConnection.read_request(accepted.connection, 16384, 1024, 1000)
     HttpConnection.close(accepted.connection)
-    return de.code + accepted.error + w + we.code + request.error + request.error_message.len() + request.method.len() + request.body.len()
+    return de + accepted.error + we + request.error + request.error_message.len() + request.method.len() + request.body.len()
 ''' % raw)
 http.add('server_reads_chunked_request', '''
-    val (c, de) = Net.tcp_dial("127.0.0.1", HTTP.port, 5000)
+    val (c, de) = tcp_of(Net.tcp_dial("127.0.0.1", HTTP.port, 5000))
     val accepted = HttpServer.accept(HTTP.server, 5000)
-    val (w, we) = TcpSocket.write(c, "POST /echo?k={i} HTTP/1.1\\r\\nHost: x\\r\\nTransfer-Encoding: chunked\\r\\n\\r\\n5\\r\\nhello\\r\\n6\\r\\n world\\r\\n0\\r\\nX-Trailer: {i}\\r\\n\\r\\n", 1000)
+    val we = done(TcpSocket.write(c, "POST /echo?k={i} HTTP/1.1\\r\\nHost: x\\r\\nTransfer-Encoding: chunked\\r\\n\\r\\n5\\r\\nhello\\r\\n6\\r\\n world\\r\\n0\\r\\nX-Trailer: {i}\\r\\n\\r\\n", 1000))
     val request = HttpConnection.read_request(accepted.connection, 16384, 1024, 1000)
     val sent = HttpConnection.send_response(accepted.connection, route(request), 1000)
-    val (answer, re) = TcpSocket.read(c, 4096, 1000)
+    val (answer, re) = data_of(TcpSocket.read(c, 4096, 1000))
     HttpConnection.close(accepted.connection)
     TcpSocket.close(c)
-    return de.code + accepted.error + w + we.code + request.error + request.body.len() + request.query.len() + request.version.len() + request.headers.len() + sent + answer.len() + re.code
+    return de + accepted.error + we + request.error + request.body.len() + request.query.len() + request.version.len() + request.headers.len() + sent + answer.len() + re
 ''', slow=True)
 http.add('server_sends_to_closed_client', '''
-    val (c, de) = Net.tcp_dial("127.0.0.1", HTTP.port, 5000)
+    val (c, de) = tcp_of(Net.tcp_dial("127.0.0.1", HTTP.port, 5000))
     val accepted = HttpServer.accept(HTTP.server, 5000)
-    val (w, we) = TcpSocket.write(c, "GET /big HTTP/1.1\\r\\nHost: x\\r\\n\\r\\n", 1000)
+    val we = done(TcpSocket.write(c, "GET /big HTTP/1.1\\r\\nHost: x\\r\\n\\r\\n", 1000))
     val request = HttpConnection.read_request(accepted.connection, 16384, 1024, 1000)
     TcpSocket.close(c)
     val sent = HttpConnection.send_response(accepted.connection, route(request), 1000)
     val again = HttpConnection.send_response(accepted.connection, route(request), 1000)
     HttpConnection.close(accepted.connection)
-    return de.code + accepted.error + w + we.code + request.error + sent % 2 + again % 2
+    return de + accepted.error + we + request.error + sent % 2 + again % 2
 ''')
 # Answers written by hand on the TCP listener.
 for name, answer in (
@@ -2288,11 +2461,11 @@ http.add('listen_error', '''
     return a.error + a.error_message.len() + b.error + b.error_message.len() + c.error + c.error_message.len()
 ''')
 http.add('accept_then_close_unread', '''
-    val (c, de) = Net.tcp_dial("127.0.0.1", HTTP.port, 5000)
+    val (c, de) = tcp_of(Net.tcp_dial("127.0.0.1", HTTP.port, 5000))
     val accepted = HttpServer.accept(HTTP.server, 5000)
     TcpSocket.close(c)
     HttpConnection.close(accepted.connection)
-    return de.code + accepted.error
+    return de + accepted.error
 ''')
 
 
@@ -2428,26 +2601,26 @@ keep.add('client_response_over_limit', '''
     return n + served
 ''')
 keep.add('server_keep_alive_by_hand', '''
-    val (c, de) = Net.tcp_dial("127.0.0.1", HTTP.port, 5000)
+    val (c, de) = tcp_of(Net.tcp_dial("127.0.0.1", HTTP.port, 5000))
     val accepted = HttpServer.accept(HTTP.server, 5000)
-    var n = de.code + accepted.error
+    var n = de + accepted.error
     for k in range(4) {
-        val (w, we) = TcpSocket.write(c, "GET /text?k={k} HTTP/1.1\\r\\nHost: x\\r\\n\\r\\n", 1000)
+        val we = done(TcpSocket.write(c, "GET /text?k={k} HTTP/1.1\\r\\nHost: x\\r\\n\\r\\n", 1000))
         val request = HttpConnection.read_request(accepted.connection, 16384, 1024, 1000)
         val sent = HttpConnection.send_response_keep_alive(accepted.connection, route(request), request.keep_alive, 1000)
-        val (answer, re) = TcpSocket.read(c, 4096, 1000)
-        n += w + we.code + request.error + sent + answer.len() + re.code
+        val (answer, re) = data_of(TcpSocket.read(c, 4096, 1000))
+        n += we + request.error + sent + answer.len() + re
     }
-    val (w, we) = TcpSocket.write(c, "GET /text HTTP/1.0\\r\\n\\r\\n", 1000)
+    val we = done(TcpSocket.write(c, "GET /text HTTP/1.0\\r\\n\\r\\n", 1000))
     val last = HttpConnection.read_request(accepted.connection, 16384, 1024, 1000)
     if last.keep_alive {
         n += 1000
     }
     n += HttpConnection.send_response(accepted.connection, route(last), 1000)
     HttpConnection.close(accepted.connection)
-    val (answer, re) = TcpSocket.read(c, 4096, 1000)
+    val (answer, re) = data_of(TcpSocket.read(c, 4096, 1000))
     TcpSocket.close(c)
-    return n + w + we.code + answer.len() + re.code
+    return n + we + answer.len() + re
 ''', slow=True)
 
 
@@ -2458,7 +2631,7 @@ keep.add('server_keep_alive_by_hand', '''
 # others, with a poller of its own for every scenario. (A listener for
 # every scenario would use up the ports of the machine: a closed
 # connection keeps its port for a minute.)
-POLLER_DECLS = NEVER_CAME + r'''
+POLLER_DECLS = NEVER_CAME + NET_DECLS + r'''
 object PollEnv {
     val server: HttpServer
     val poller: HttpPoller
@@ -2610,8 +2783,8 @@ poll.add('poller_closed_with_waiting_connections', '''
     var n = 0
     var socks: [TcpSocket] = []
     for k in range(3) {
-        val (c, de) = Net.tcp_dial("127.0.0.1", HttpServer.port(env.server), 5000)
-        n += de.code
+        val (c, de) = tcp_of(Net.tcp_dial("127.0.0.1", HttpServer.port(env.server), 5000))
+        n += de
         socks.push(c)
     }
     val none = env.poller.next(5)
@@ -2624,10 +2797,10 @@ poll.add('poller_closed_with_waiting_connections', '''
 ''', slow=True)
 poll.add('poller_malformed_request_discarded', '''
     val env = poll_open(60000)
-    val (c, de) = Net.tcp_dial("127.0.0.1", HttpServer.port(env.server), 5000)
-    val (w, we) = TcpSocket.write(c, "not http at all {i}\\r\\n\\r\\n", 1000)
+    val (c, de) = tcp_of(Net.tcp_dial("127.0.0.1", HttpServer.port(env.server), 5000))
+    val we = done(TcpSocket.write(c, "not http at all {i}\\r\\n\\r\\n", 1000))
     val ready = env.poller.next(2000)
-    var n = de.code + w + we.code + ready.error
+    var n = de + we + ready.error
     if ready.error == 0 {
         val request = HttpConnection.read_request(ready.connection, 16384, 1024, 1000)
         n += request.error + request.error_message.len()
@@ -2648,9 +2821,9 @@ poll.add('poller_next_times_out', '''
 poll.add('poller_idle_connection_expires', '''
     val env = poll_open(5)
     val opened = HttpClient.open(env.base, "", false, 1, 30000)
-    val (c, de) = Net.tcp_dial("127.0.0.1", HttpServer.port(env.server), 5000)
+    val (c, de) = tcp_of(Net.tcp_dial("127.0.0.1", HttpServer.port(env.server), 5000))
     val a = env.poller.next(30)
-    val n = opened.error + de.code + a.error + env.poller.expired() + env.poller.accepted()
+    val n = opened.error + de + a.error + env.poller.expired() + env.poller.accepted()
     TcpSocket.close(c)
     HttpClient.close(opened.client)
     poll_close(env)
@@ -2674,7 +2847,7 @@ poll.add('poller_handle_copies', '''
 
 # -------------------------------------------------------------- websocket
 
-WS_DECLS = NEVER_CAME + r'''
+WS_DECLS = NEVER_CAME + NET_DECLS + r'''
 object WsEnv {
     val server: HttpServer
     val port: Int
@@ -3003,7 +3176,7 @@ ws.add('ws_receive_times_out', '''
     return n + await server
 ''', slow=True)
 ws.add('ws_connect_times_out', '''
-    val (raw, de) = Net.tcp_dial("127.0.0.1", WS.port, 5000)
+    val (raw, de) = tcp_of(Net.tcp_dial("127.0.0.1", WS.port, 5000))
     val accepted = HttpServer.accept(WS.server, 5000)
     val server = spawn("silent") {
         val late = HttpServer.accept(WS.server, 5000)
@@ -3012,7 +3185,7 @@ ws.add('ws_connect_times_out', '''
         return late.error
     }
     val c = WebSocket.connect(WS.url, "", 65536, 5)
-    val n = c.error + c.error_message.len() + de.code + accepted.error
+    val n = c.error + c.error_message.len() + de + accepted.error
     HttpConnection.close(accepted.connection)
     TcpSocket.close(raw)
     return n + await server
@@ -3041,7 +3214,7 @@ ws.add('ws_messages_in_list', '''
 # HTTPS and secure WebSocket. The certificate is the one prepare() wrote
 # into LEAK_TMP: it names localhost and 127.0.0.1 and is its own root, so
 # it is also the CA file the clients are given.
-TLS_DECLS = TMP_DECLS + NEVER_CAME + r'''
+TLS_DECLS = TMP_DECLS + NEVER_CAME + NET_DECLS + r'''
 val CERT = "{TMP}/leak_cert.pem"
 val KEY = "{TMP}/leak_key.pem"
 
@@ -3266,10 +3439,10 @@ tls_add('https_pending_connection_closed', '''
     return resp(r) + served
 ''')
 tls_add('https_plain_client_fails_handshake', '''
-    val (c, de) = Net.tcp_dial("127.0.0.1", TLS.port, 5000)
-    val (w, we) = TcpSocket.write(c, "GET / HTTP/1.1\\r\\nHost: plain{i}\\r\\n\\r\\n", 1000)
+    val (c, de) = tcp_of(Net.tcp_dial("127.0.0.1", TLS.port, 5000))
+    val we = done(TcpSocket.write(c, "GET / HTTP/1.1\\r\\nHost: plain{i}\\r\\n\\r\\n", 1000))
     val accepted = HttpsServer.accept(TLS.server, 2000)
-    val n = de.code + w + we.code + accepted.error + accepted.error_message.len()
+    val n = de + we + accepted.error + accepted.error_message.len()
     if accepted.error == 0 {
         HttpsConnection.close(accepted.connection)
     }
@@ -3277,21 +3450,21 @@ tls_add('https_plain_client_fails_handshake', '''
     return n
 ''')
 tls_add('https_client_closes_before_handshake', '''
-    val (c, de) = Net.tcp_dial("127.0.0.1", TLS.port, 5000)
+    val (c, de) = tcp_of(Net.tcp_dial("127.0.0.1", TLS.port, 5000))
     val pending = HttpsServer.accept_tcp(TLS.server, 2000)
     TcpSocket.close(c)
     val secure = HttpsPendingConnection.handshake(pending.connection, 2000)
-    val n = de.code + pending.error + secure.error + secure.error_message.len()
+    val n = de + pending.error + secure.error + secure.error_message.len()
     if secure.error == 0 {
         HttpsConnection.close(secure.connection)
     }
     return n
 ''')
 tls_add('https_handshake_times_out', '''
-    val (c, de) = Net.tcp_dial("127.0.0.1", TLS.port, 5000)
+    val (c, de) = tcp_of(Net.tcp_dial("127.0.0.1", TLS.port, 5000))
     val pending = HttpsServer.accept_tcp(TLS.server, 2000)
     val secure = HttpsPendingConnection.handshake(pending.connection, 2)
-    val n = de.code + pending.error + secure.error + secure.error_message.len()
+    val n = de + pending.error + secure.error + secure.error_message.len()
     if secure.error == 0 {
         HttpsConnection.close(secure.connection)
     }
@@ -4365,7 +4538,7 @@ ml.add('data_loader_epoch', '''
 # program from writing these; they must be errors, not memory errors.
 # This program is kept apart from the others because a failure here ends
 # the process (a double free) rather than growing it.
-CLOSED_DECLS = TMP_DECLS + r'''
+CLOSED_DECLS = TMP_DECLS + NET_DECLS + r'''
 val CERT = "{TMP}/leak_cert.pem"
 val KEY = "{TMP}/leak_key.pem"
 
@@ -4411,25 +4584,28 @@ func ws_echo(server: HttpServer) -> Int {
 closed = module('closed_handles', ['http', 'websocket', 'net', 'os'], CLOSED_DECLS,
                 needs=['net', 'tmpdir', 'tls'])
 closed.add('tcp_socket_closed_twice_then_used', '''
-    val (l, le) = Net.tcp_listen("127.0.0.1", 20000 + (OS.pid() + i) % 20000)
+    val (l, le) = listener_of(Net.tcp_listen("127.0.0.1", 20000 + (OS.pid() + i) % 20000))
     TcpListener.close(l)
     TcpListener.close(l)
-    val (s, ae) = TcpListener.accept(l, 10)
-    val (c, de) = Net.tcp_dial("127.0.0.1", 1, 200)
+    val (s, ae) = tcp_of(TcpListener.accept(l, 10))
+    val (c, de) = tcp_of(Net.tcp_dial("127.0.0.1", 1, 200))
     TcpSocket.close(c)
     TcpSocket.close(c)
-    val (w, we) = TcpSocket.write(c, text(i), 10)
-    val (got, re) = TcpSocket.read(c, 64, 10)
-    return ae.code + de.code + we.code + re.code + w + got.len() + le.code % 2
+    val we = done(TcpSocket.write(c, text(i), 10))
+    val (got, re) = data_of(TcpSocket.read(c, 64, 10))
+    return ae + de + we + re + got.len() + le % 2
 ''')
 closed.add('udp_socket_closed_twice_then_used', '''
-    val (s, e) = Net.udp_bind("127.0.0.1", 0)
+    val (s, e) = udp_of(Net.udp_bind("127.0.0.1", 0))
     UdpSocket.close(s)
     UdpSocket.close(s)
-    val p = UdpSocket.recvfrom(s, 64, 10)
-    val (lo, pe) = IPv4Addr.parse("127.0.0.1")
-    val (n, se) = Net.udp_sendto_v4(s, text(i), lo, 9, 10)
-    return e.code + p.error.code + se.code + n
+    var n = e
+    match UdpSocket.recvfrom(s, 64, 10) {
+        Result.Ok(p) -> { n += p.data.len() }
+        Result.Err(re) -> { n += net_err(re) }
+    }
+    val lo = IPv4Addr.parse("127.0.0.1").value_or(IPv4Addr(127, 0, 0, 1))
+    return n + done(Net.udp_sendto_v4(s, text(i), lo, 9, 10))
 ''')
 closed.add('http_server_closed_twice_then_used', '''
     val listening = Http.listen("127.0.0.1", 0)
@@ -4440,7 +4616,7 @@ closed.add('http_server_closed_twice_then_used', '''
 ''', slow=True)
 closed.add('http_connection_closed_twice_then_used', '''
     val listening = Http.listen("127.0.0.1", 0)
-    val (c, de) = Net.tcp_dial("127.0.0.1", HttpServer.port(listening.server), 5000)
+    val (c, de) = tcp_of(Net.tcp_dial("127.0.0.1", HttpServer.port(listening.server), 5000))
     val accepted = HttpServer.accept(listening.server, 5000)
     HttpConnection.close(accepted.connection)
     HttpConnection.close(accepted.connection)
@@ -4448,7 +4624,7 @@ closed.add('http_connection_closed_twice_then_used', '''
     val sent = HttpConnection.send_response(accepted.connection, Http.text_response(200, text(i)), 10)
     TcpSocket.close(c)
     HttpServer.close(listening.server)
-    return de.code + accepted.error + request.error + sent % 2
+    return de + accepted.error + request.error + sent % 2
 ''', slow=True)
 closed.add('http_client_request_after_close', '''
     val opened = HttpClient.open("http://127.0.0.1:1", "", false, 2, 1000)
@@ -4464,12 +4640,12 @@ closed.add('http_client_closed_twice', '''
 closed.add('http_poller_used_after_close', '''
     val listening = Http.listen("127.0.0.1", 0)
     val poller = Http.poller(listening.server, 1000)
-    val (c, de) = Net.tcp_dial("127.0.0.1", HttpServer.port(listening.server), 5000)
-    val (w, we) = TcpSocket.write(c, "GET / HTTP/1.1\\r\\nHost: x\\r\\n\\r\\n", 1000)
+    val (c, de) = tcp_of(Net.tcp_dial("127.0.0.1", HttpServer.port(listening.server), 5000))
+    val we = done(TcpSocket.write(c, "GET / HTTP/1.1\\r\\nHost: x\\r\\n\\r\\n", 1000))
     val ready = poller.next(2000)
     poller.close()
     poller.close()
-    var n = de.code + w + we.code + ready.error
+    var n = de + we + ready.error
     if ready.error == 0 {
         poller.park(ready.connection)
         poller.discard(ready.connection)
@@ -4555,14 +4731,14 @@ closed.add('https_pending_closed_twice_then_handshake', '''
     if listening.error != 0 {
         return 0
     }
-    val (c, de) = Net.tcp_dial("127.0.0.1", HttpsServer.port(listening.server), 5000)
+    val (c, de) = tcp_of(Net.tcp_dial("127.0.0.1", HttpsServer.port(listening.server), 5000))
     val pending = HttpsServer.accept_tcp(listening.server, 5000)
     HttpsPendingConnection.close(pending.connection)
     HttpsPendingConnection.close(pending.connection)
     val secure = HttpsPendingConnection.handshake(pending.connection, 10)
     TcpSocket.close(c)
     HttpsServer.close(listening.server)
-    return de.code + pending.error + secure.error
+    return de + pending.error + secure.error
 ''', slow=True)
 
 

@@ -501,22 +501,94 @@ client/session handles. See
 
 ## TCP
 
+<!-- unreleased -->
+Every `net` operation that can fail returns a `Result` whose error is a
+`NetError`: which failure it was, the address it concerns and the system's
+error number. Nothing reports failure as a socket that is not one, an empty
+string or a zero count, so the data cannot be read without the error having
+been looked at.
+
 `Net.tcp_dial` connects with a deadline; `TcpSocket.read` returns up to the
-caller's limit as a binary-safe `String` (embedded zero bytes are preserved):
+caller's limit as a binary-safe `String` (embedded zero bytes are
+preserved), and `null` once the peer has closed the stream:
 
 ```iron
 import net
 
-val (socket, dial_error) = Net.tcp_dial("127.0.0.1", 9000, 2000)
-if dial_error.code != 0 { return }
-
-val (written, write_error) = TcpSocket.write(socket, "ping", 1000)
-val (payload, read_error) = TcpSocket.read(socket, 65536, 1000)
-if read_error.code == 0 {
-    println(payload)
+func describe(e: NetError) -> String {
+    match e {
+        NetError.Refused(endpoint, errno) -> return "nothing listens on {endpoint}"
+        NetError.TimedOut(endpoint, timeout, written) -> return "{endpoint} did not answer in {timeout} ms"
+        NetError.Resolve(host, code, message) -> return "{host}: {message}"
+        else -> return "{e}"
+    }
+    return ""
 }
-TcpSocket.close(socket)
+
+func main() {
+    match Net.tcp_dial("127.0.0.1", 9000, 2000) {
+        Result.Ok(socket) -> {
+            if TcpSocket.write(socket, "ping", 1000).is_ok() {
+                match TcpSocket.read(socket, 65536, 1000) {
+                    Result.Ok(payload) -> {
+                        if payload != null {
+                            println(payload)
+                        } else {
+                            println("the peer closed the connection")
+                        }
+                    }
+                    Result.Err(e) -> println(describe(e))
+                }
+            }
+            TcpSocket.close(socket)
+        }
+        Result.Err(e) -> println(describe(e))
+    }
+}
 ```
+
+TCP is a byte stream: one write does not guarantee one read. Loop until the
+protocol's delimiter or expected length is complete; a read of `null` is the
+end of the stream. `TcpSocket.write` writes the whole buffer within its
+deadline; a read returns what one receive gives, never more than `max_bytes`
+(a large limit does not allocate a large buffer).
+
+The variants of `NetError`, each with what the failure knows:
+
+| Variant | When |
+|---|---|
+| `InvalidArgument(name)` | An argument the call cannot use; `name` is the parameter: `"port"` (outside 0..65535, never clamped or wrapped), `"max_bytes"`, `"host"` or `"name"` (holds a zero byte), `"zone"` (names no interface). |
+| `BadAddress(text)` | Text that is not an IP address, or an address value that names none. |
+| `Resolve(host, code, message)` | The name did not resolve: the `getaddrinfo` code and its text. |
+| `Refused(endpoint, errno)` | Nothing accepts connections there. |
+| `Unreachable(endpoint, errno)` | No route to the host or the network. |
+| `AddressInUse(endpoint, errno)` | A listen or a UDP bind on an address that is taken. |
+| `AddressNotAvailable(endpoint, errno)` | The address is not one of this machine. |
+| `PermissionDenied(endpoint, errno)` | The system refused, for example a privileged port. |
+| `Reset(endpoint, errno, written)` | The connection was reset or aborted, or the peer no longer reads; `written` is the bytes a write got out before it. |
+| `TimedOut(endpoint, timeout, written)` | The budget of `timeout` milliseconds ended; `written` as for `Reset`. |
+| `MessageTooLarge(endpoint, length)` | A datagram of `length` bytes is larger than can be sent. |
+| `OutOfMemory` | |
+| `Closed` | The program closed the socket, before the call or while it waited. |
+| `Other(endpoint, errno, message)` | Anything else, with the system's message. |
+
+An endpoint is an address and a port as text, `127.0.0.1:9000` or
+`[::1]:9000`: the address a connection was tried to, the peer of a
+connection, the address a listener or a UDP socket is bound to, the
+destination of a datagram. When no address is known yet it is the host and
+port as given (`example.com:80`). An error number is the system's, so its
+values differ between Linux, macOS and Windows. A dial tries every address
+of a name within the one budget and reports the failure of the last one
+tried.
+<!-- /unreleased -->
+<!-- released:
+`Net.tcp_dial` connects with a deadline; `TcpSocket.read` returns up to the
+caller's limit as a binary-safe `String` (embedded zero bytes are preserved).
+Each call returns a tuple whose second element is a `NetError` with a `code`
+field, 0 on success: `val (socket, dial_error) = Net.tcp_dial("127.0.0.1", 9000, 2000)`,
+`val (written, write_error) = TcpSocket.write(socket, "ping", 1000)`,
+`val (payload, read_error) = TcpSocket.read(socket, 65536, 1000)`, then
+`TcpSocket.close(socket)`.
 
 TCP is a byte stream: one write does not guarantee one read. Loop until the
 protocol's delimiter or expected length is complete, and treat an empty
@@ -525,16 +597,18 @@ within its deadline (on a timeout or error the count is what was written
 before it); a read returns what one receive gives, never more than
 `max_bytes` (a large limit does not allocate a large buffer). Ports outside
 0..65535 are invalid arguments (1024), never clamped or wrapped.
+-->
 
 <!-- unreleased -->
 A `TcpSocket`, `TcpListener` or `UdpSocket` is a small value that copies
 freely, into a task or a list; every copy names the same socket. Closing
 it through any copy closes it for all of them: a second close does
 nothing, and a read, write, accept, send or receive through any copy fails
-with code `1013`, also one that another task had in progress (it returns
-within a tenth of a second). None of them can reach a file or socket the
-program opened since, even when the system gave it the same descriptor
-number.
+with `NetError.Closed`, also one that another task had in progress (it
+returns within a tenth of a second). None of them can reach a file or
+socket the program opened since, even when the system gave it the same
+descriptor number. Closing a listener is how an accept loop in another task
+is told to stop.
 <!-- /unreleased -->
 <!-- released:
 A `TcpSocket`, `TcpListener` or `UdpSocket` holds only its descriptor number,
@@ -547,6 +621,7 @@ progress; it returns at its timeout.
 
 ## UDP
 
+<!-- unreleased -->
 Bind datagram sockets, send to typed IPv4 or IPv6 addresses, and receive a
 bounded `UdpPacket` with the binary-safe payload and the sender's numeric
 address and port:
@@ -554,18 +629,42 @@ address and port:
 ```iron
 import net
 
-val (receiver, bind_error) = Net.udp_bind("127.0.0.1", 5353)
-val (sender, sender_error) = Net.udp_bind("127.0.0.1", 0)
-val (target, parse_error) = IPv4Addr.parse("127.0.0.1")
-val (sent, send_error) = Net.udp_sendto_v4(sender, "ping", target, 5353, 1000)
+func main() {
+    val receiver = Net.udp_bind("127.0.0.1", 5353).expect("bind the receiver")
+    val sender = Net.udp_bind("127.0.0.1", 0).expect("bind the sender")
+    val target = IPv4Addr.parse("127.0.0.1").expect("a literal address")
 
-val packet = UdpSocket.recvfrom(receiver, 65536, 1000)
-if packet.error.code == 0 {
-    println("{packet.address}:{packet.port} {packet.data}")
+    match Net.udp_sendto_v4(sender, "ping", target, 5353, 1000) {
+        Result.Ok(_) -> {
+            match UdpSocket.recvfrom(receiver, 65536, 1000) {
+                Result.Ok(packet) -> println("{packet.address}:{packet.port} {packet.data}")
+                Result.Err(e) -> println("receive failed: {e}")
+            }
+        }
+        Result.Err(e) -> println("send failed: {e}")
+    }
+    UdpSocket.close(sender)
+    UdpSocket.close(receiver)
 }
-UdpSocket.close(sender)
-UdpSocket.close(receiver)
 ```
+
+Datagram boundaries are preserved: one successful receive consumes one
+packet. A datagram longer than `max_bytes` is still a packet: `data` holds
+its first `max_bytes` bytes and `truncated` is `true`. A datagram of length
+zero is a packet whose `data` is empty; no datagram within the budget is
+`NetError.TimedOut`. Sending a datagram larger than the system allows is
+`NetError.MessageTooLarge` (65507 bytes over IPv4; macOS limits UDP sends
+to 9216 bytes by default, `net.inet.udp.maxdgram`). Binding a port that
+another socket has bound is `NetError.AddressInUse`.
+<!-- /unreleased -->
+<!-- released:
+Bind datagram sockets, send to typed IPv4 or IPv6 addresses, and receive a
+bounded `UdpPacket` with the binary-safe payload and the sender's numeric
+address and port. `Net.udp_bind(host, port)`, `IPv4Addr.parse(text)` and
+`Net.udp_sendto_v4(socket, data, address, port, timeout)` return a tuple
+whose second element is a `NetError` with a `code` field, 0 on success;
+`UdpSocket.recvfrom(socket, max_bytes, timeout)` returns a `UdpPacket` with
+`data`, `address`, `port`, `truncated` and an `error` field.
 
 Datagram boundaries are preserved: one successful receive consumes one
 packet. If a datagram exceeds `max_bytes`, the captured prefix is returned
@@ -573,23 +672,50 @@ with `truncated == 1` and error code `1018`. A successful zero-length
 datagram has empty data and error code `0`; a timeout has code `1004`. Sending a datagram larger
 than the system allows is error `1018` too (65507 bytes over IPv4; macOS
 limits UDP sends to 9216 bytes by default, `net.inet.udp.maxdgram`).
+-->
 
 ## DNS and addresses
 
+<!-- unreleased -->
 ```iron
-val (addresses, error) = Net.lookup_host("example.com", 2000)
-if error.code != 0 {
-    println("DNS failed: {error.code}")
-    return
-}
+import net
 
-for address in addresses {
-    match address {
-        Address.V4(v4) -> println(IPv4Addr.format(v4))
-        Address.V6(v6) -> println(IPv6Addr.format(v6))
+func main() {
+    match Net.lookup_host("example.com", 2000) {
+        Result.Ok(addresses) -> {
+            for address in addresses {
+                match address {
+                    Address.V4(v4) -> println(IPv4Addr.format(v4))
+                    Address.V6(v6) -> println(IPv6Addr.format(v6))
+                }
+            }
+        }
+        Result.Err(e) -> {
+            match e {
+                NetError.Resolve(host, code, message) -> println("DNS failed for {host}: {message} ({code})")
+                else -> println("DNS failed: {e}")
+            }
+        }
     }
 }
 ```
+
+`IPv4Addr.parse` and `IPv6Addr.parse` return a `Result`: text that is not an
+address is `NetError.BadAddress` with the text, and the zero address is an
+address like any other. The matching `format` functions give the text of an
+address; asked for the text of a value that is not an address (an
+`IPv4Addr` with an octet outside 0..255, an `IPv6Addr` whose `bytes` is not
+16 bytes long) they stop the program.
+
+An address literal resolves to itself without a resolver query. A name that
+holds a zero byte is `NetError.InvalidArgument("name")` (it is never looked
+up as the text before the zero byte), and a name that does not resolve,
+the empty name included, is `NetError.Resolve`.
+<!-- /unreleased -->
+<!-- released:
+`Net.lookup_host(name, timeout)` returns a tuple of the list of `Address`
+values (`Address.V4(v4)` or `Address.V6(v6)`) and a `NetError` with a `code`
+field, 0 on success.
 
 `IPv4Addr.parse`, `IPv6Addr.parse` and the matching `format` functions
 convert between text and the typed addresses the socket calls take.
@@ -597,6 +723,7 @@ convert between text and the typed addresses the socket calls take.
 An address literal resolves to itself without a resolver query. A name that
 is empty or holds a zero byte is error `1009` (it is never looked up as the
 text before the zero byte).
+-->
 
 ## Concurrency
 

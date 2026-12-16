@@ -406,32 +406,11 @@ static void types_visit_func(TypeReach *tr, const IronLIR_Func *fn) {
 /* The types the functions marked in `live` (all when NULL), the globals,
  * the extern declarations and the interfaces use. */
 static void types_collect(TypeReach *tr, const IronLIR_Module *module, const bool *live) {
-    bool net = false;
-    char buf[512];
     for (int fi = 0; fi < module->func_count; fi++) {
         const IronLIR_Func *f = module->funcs[fi];
         if (!f || (live && !live[fi])) continue;
         types_visit_func(tr, f);
-        if (f->is_extern && f->name) {
-            const char *key = reach_key(f->name, buf, sizeof(buf));
-            net = net || strncmp(key, "net_", 4) == 0 || strncmp(key, "tcp", 3) == 0 ||
-                  strncmp(key, "udp", 3) == 0 || strncmp(key, "ipv", 3) == 0;
-        }
     }
-    /* With any of the net stubs, the emitter declares their prototypes and
-     * result tuples by hand (emit_c.c), naming the whole net surface. */
-    static const char *const k_net_types[] = {
-        "NetError", "TcpSocket", "TcpListener", "UdpSocket", "UdpPacket",
-        "IPv4Addr", "IPv6Addr", "Address",
-    };
-    for (size_t k = 0; net && k < sizeof(k_net_types) / sizeof(k_net_types[0]); k++)
-        for (int i = 0; i < module->type_decl_count; i++) {
-            const IronLIR_TypeDecl *td = module->type_decls[i];
-            if (td && td->name && strcmp(td->name, k_net_types[k]) == 0) {
-                if (td->type) types_visit(tr, td->type);
-                else types_mark_name(tr, td->name);
-            }
-        }
     for (int g = 0; g < module->global_count; g++) types_visit(tr, module->globals[g].type);
     for (int e = 0; e < module->extern_decl_count; e++) {
         const IronLIR_ExternDecl *ed = module->extern_decls[e];

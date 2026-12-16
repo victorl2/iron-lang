@@ -1,19 +1,19 @@
 listening: true
 TcpSocket: a file took the closed socket's number: true
 TcpSocket: a second close spares the file: true
-TcpSocket: read and write after close: 1013 0 1013 0
+TcpSocket: read and write after close: Closed Closed
 TcpSocket: they left the file open: true
 TcpSocket: a new connection took the number: true
-TcpSocket: the stale copy wrote 0 (1013), the new socket 5 (0), the peer read <fresh>
+TcpSocket: the stale copy's write: Closed, the new socket's: ok, the peer read <fresh>
 TcpListener: a file took the closed listener's number: true
 TcpListener: a second close spares the file: true
-TcpListener: accept after close: 1013 -1
+TcpListener: accept after close: Closed
 UdpSocket: a file took the closed socket's number: true
 UdpSocket: a second close spares the file: true
-UdpSocket: sendto and recvfrom after close: 1013 0 1013 0
-task: a read on a socket closed meanwhile: 1013
-task: an accept on a listener closed meanwhile: 1013
-task: a recvfrom on a socket closed meanwhile: 1013
+UdpSocket: sendto and recvfrom after close: Closed Closed
+task: a read on a socket closed meanwhile: Closed
+task: an accept on a listener closed meanwhile: Closed
+task: a recvfrom on a socket closed meanwhile: Closed
 reuse: wrong results in 200 rounds: 0
-no socket: 1015
-the listener, closed: 1013
+no socket: Closed
+the listener, closed: Closed

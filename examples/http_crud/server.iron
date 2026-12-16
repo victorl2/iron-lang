@@ -242,13 +242,17 @@ func read_request(conn: TcpSocket) -> String {
     var head_end = -1
     var need = 0
     while true {
-        val (chunk, rerr) = TcpSocket.read(conn, 65536, 5000)
-        if rerr.code != 0 {
-            return ""
-        }
-        if chunk.byte_len() == 0 {
-            // peer closed before completing the request
-            break
+        var chunk = ""
+        match TcpSocket.read(conn, 65536, 5000) {
+            Result.Ok(data) -> {
+                if data != null {
+                    chunk = data
+                } else {
+                    // the peer closed before completing the request
+                    break
+                }
+            }
+            Result.Err(_) -> { return "" }
         }
         chunks.push(chunk)
         have = have + chunk.byte_len()
@@ -411,19 +415,21 @@ func main() {
     store_load()
     println("store: {live_count()} records loaded, next id {g_next_id}")
 
-    val (listener, lerr) = Net.tcp_listen("127.0.0.1", g_port)
-    if lerr.code != 0 {
-        println("listen failed: {lerr.code}")
+    val listening = Net.tcp_listen("127.0.0.1", g_port)
+    if listening.is_err() {
+        println("listen failed")
         return
     }
+    val listener = listening.expect("listen")
     println("listening on 127.0.0.1:{g_port}")
 
     while g_running {
-        val (conn, aerr) = TcpListener.accept(listener, 1000)
-        if aerr.code != 0 {
+        val accepted = TcpListener.accept(listener, 1000)
+        if accepted.is_err() {
             // accept timeout: re-check g_running
             continue
         }
+        val conn = accepted.expect("accept")
         val req = read_request(conn)
         var resp = ""
         if req == "" {
@@ -431,9 +437,8 @@ func main() {
         } else {
             resp = route_request(req)
         }
-        val (_, werr) = TcpSocket.write(conn, resp, 5000)
-        if werr.code != 0 {
-            println("response write failed: {werr.code}")
+        if TcpSocket.write(conn, resp, 5000).is_err() {
+            println("response write failed")
         }
         TcpSocket.close(conn)
     }

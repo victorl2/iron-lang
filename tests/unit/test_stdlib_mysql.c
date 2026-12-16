@@ -522,7 +522,7 @@ static void serve_scenario(Fake *f, Iron_TcpSocket c) {
 
 static void *fake_main(void *arg) {
     Fake *f = (Fake *)arg;
-    Iron_Result_TcpSocket_Error a = Iron_tcplistener_accept(f->listener, TEST_IO_TIMEOUT_MS);
+    Iron_Result_TcpSocket_Error a = Iron_TcpListener_accept_result(f->listener, TEST_IO_TIMEOUT_MS);
     if (a.v1.code == 0) {
         serve_scenario(f, a.v0);
         Iron_tcpsocket_close(a.v0);
@@ -537,7 +537,7 @@ static DWORD WINAPI fake_trampoline(LPVOID p) { fake_main(p); return 0; }
 static int start_fake(Fake *f, int scenario, SRV_THREAD *t, int64_t *port) {
     memset(f, 0, sizeof(*f));
     f->scenario = scenario;
-    Iron_Result_TcpListener_Error l = Iron_net_tcp_listen(S("127.0.0.1"), 0);
+    Iron_Result_TcpListener_Error l = Iron_Net_tcp_listen_result(S("127.0.0.1"), 0);
     if (l.v1.code) return 0;
     f->listener = l.v0;
     struct sockaddr_storage ss;

@@ -8,25 +8,37 @@ messages of random sizes (0 bytes to 300 KB of binary data with zero
 bytes), written whole or in random fragments and read back in random read
 sizes, sequentially or from up to 12 concurrent client tasks. Single writes
 of up to 2 MB must be written whole within the deadline. Edge cases: a
-port nobody listens on (1001), reads and accepts that time out (1004), end
-of stream ("" with code 0), a peer that resets with unread data (1002),
-invalid sizes and ports (1024), hosts holding a zero byte, reading from an
-invalid descriptor (1015).
+port nobody listens on (Refused), reads and accepts that time out
+(TimedOut, with the budget of the call and 0 bytes written), end of stream
+(Ok(null), again on the next read), a peer that resets with unread data
+(Reset, 0 bytes written), invalid sizes and ports (InvalidArgument with
+the parameter's name; a max_bytes of 0 is Ok("")), hosts holding a zero
+byte (InvalidArgument("host")), reading from and writing to a socket value
+that holds no socket (Closed).
 
 UDP: datagrams of 0 .. 65507 bytes to a bound receiver, received with
-limits above and below their size (truncated, 1018), timeouts (1004),
-invalid limits (1024), a datagram too large to send (1018), invalid ports
-(1024) and octets outside 0..255 (1008); the same over the IPv6 loopback
-(Net.udp_sendto_v6) where there is one.
+limits above and below their size (a packet with `truncated` set, not an
+error), timeouts (TimedOut), invalid limits (InvalidArgument("max_bytes")),
+a datagram too large to send (MessageTooLarge with its length), invalid
+ports (InvalidArgument("port")) and octets outside 0..255 (BadAddress with
+the octets as given); the same over the IPv6 loopback (Net.udp_sendto_v6)
+where there is one, with address values whose bytes are not 16 long
+(BadAddress) and zones that name no interface (InvalidArgument("zone")).
 
 DNS: Net.lookup_host on address literals, which need no resolver (one
-address, the literal), and on the empty name and names holding a zero
-byte (1009).
+address, the literal), on the empty name (Resolve) and on names holding a
+zero byte (InvalidArgument("name")).
 
 Addresses: IPv4Addr / IPv6Addr parse against the platform inet_pton
 (socket.inet_pton in Python), zone identifiers (with the %25 URL form), and
 format against inet_ntop; a zero byte, an empty zone or a zone over 63
-bytes is 1008.
+bytes is BadAddress with the text as given. `format` of a value that is no
+address (an octet outside 0..255, bytes not 16 long) stops the program, so
+no program calls it: those values are covered through the sends above.
+
+Every operation returns a Result; the programs print "ok" or the error
+through `ne`, which gives the variant and the fields that are the same on
+every platform (not error numbers, endpoints or system messages).
 """
 import socket
 import sys
@@ -59,32 +71,99 @@ func blob(n: Int, seed: Int) -> String {
     return chunk.repeat(n / 997) + chunk.byte_slice(0, n % 997)
 }
 
-func listen_any() -> (TcpListener, Int) {
-    var p = 20000 + (Time.now_ns() / 1000) % 40000
-    var tries = 0
-    while tries < 300 {
-        val (l, e) = Net.tcp_listen("127.0.0.1", p)
-        if e.code == 0 {
-            return (l, p)
-        }
-        p = 20000 + (p - 20000 + 7919) % 40000
-        tries += 1
+-- A NetError as a tag that is the same on every platform: the variant
+-- and the fields a model can predict (not error numbers, endpoints with
+-- ephemeral ports or system messages).
+func ne(e: NetError) -> String {
+    match e {
+        NetError.InvalidArgument(a) -> { return "InvalidArgument(" + a + ")" }
+        NetError.BadAddress(t) -> { return "BadAddress(" + q(t) + ")" }
+        NetError.Resolve(h, c, m) -> { return "Resolve(" + q(h) + ")" }
+        NetError.Refused(ep, n) -> { return "Refused" }
+        NetError.Unreachable(ep, n) -> { return "Unreachable" }
+        NetError.AddressInUse(ep, n) -> { return "AddressInUse" }
+        NetError.AddressNotAvailable(ep, n) -> { return "AddressNotAvailable" }
+        NetError.PermissionDenied(ep, n) -> { return "PermissionDenied" }
+        NetError.Reset(ep, n, w) -> { return "Reset({w})" }
+        NetError.TimedOut(ep, t, w) -> { return "TimedOut({t},{w})" }
+        NetError.MessageTooLarge(ep, n) -> { return "MessageTooLarge({n})" }
+        NetError.OutOfMemory -> { return "OutOfMemory" }
+        NetError.Closed -> { return "Closed" }
+        NetError.Other(ep, n, m) -> { return "Other" }
     }
-    return (TcpListener(-1, 0), -1)
+    return "?"
 }
 
-func udp_any() -> (UdpSocket, Int) {
-    var p = 20000 + (Time.now_ns() / 1000 + 17) % 40000
-    var tries = 0
-    while tries < 300 {
-        val (u, e) = Net.udp_bind("127.0.0.1", p)
-        if e.code == 0 {
-            return (u, p)
-        }
-        p = 20000 + (p - 20000 + 7919) % 40000
-        tries += 1
+-- Each *_of takes a Result apart into the value and "ok" or the error's
+-- tag; on an error the value is a placeholder nothing reads.
+func sock_of(r: Result[TcpSocket, NetError]) -> (TcpSocket, String) {
+    match r {
+        Result.Ok(s) -> { return (s, "ok") }
+        Result.Err(e) -> { return (TcpSocket(-1, 0), ne(e)) }
     }
-    return (UdpSocket(-1, 0), -1)
+    return (TcpSocket(-1, 0), "?")
+}
+
+func lis_of(r: Result[TcpListener, NetError]) -> (TcpListener, String) {
+    match r {
+        Result.Ok(l) -> { return (l, "ok") }
+        Result.Err(e) -> { return (TcpListener(-1, 0), ne(e)) }
+    }
+    return (TcpListener(-1, 0), "?")
+}
+
+func udp_of(r: Result[UdpSocket, NetError]) -> (UdpSocket, String) {
+    match r {
+        Result.Ok(u) -> { return (u, "ok") }
+        Result.Err(e) -> { return (UdpSocket(-1, 0), ne(e)) }
+    }
+    return (UdpSocket(-1, 0), "?")
+}
+
+-- "ok" with the data, "eof" at the end of the stream, or the error's tag.
+func read_of(r: Result[String?, NetError]) -> (String, String) {
+    match r {
+        Result.Ok(d) -> {
+            if d != null {
+                return (d, "ok")
+            }
+            return ("", "eof")
+        }
+        Result.Err(e) -> { return ("", ne(e)) }
+    }
+    return ("", "?")
+}
+
+func void_of(r: Result[Void, NetError]) -> String {
+    match r {
+        Result.Ok(_) -> { return "ok" }
+        Result.Err(e) -> { return ne(e) }
+    }
+    return "?"
+}
+
+func pkt_of(r: Result[UdpPacket, NetError]) -> (UdpPacket, String) {
+    match r {
+        Result.Ok(p) -> { return (p, "ok") }
+        Result.Err(e) -> { return (UdpPacket("", "", 0, false), ne(e)) }
+    }
+    return (UdpPacket("", "", 0, false), "?")
+}
+
+func v4_of(r: Result[IPv4Addr, NetError]) -> (IPv4Addr, String) {
+    match r {
+        Result.Ok(a) -> { return (a, "ok") }
+        Result.Err(e) -> { return (IPv4Addr(0, 0, 0, 0), ne(e)) }
+    }
+    return (IPv4Addr(0, 0, 0, 0), "?")
+}
+
+func v6_of(r: Result[IPv6Addr, NetError]) -> (IPv6Addr, String) {
+    match r {
+        Result.Ok(a) -> { return (a, "ok") }
+        Result.Err(e) -> { return (IPv6Addr("", ""), ne(e)) }
+    }
+    return (IPv6Addr("", ""), "?")
 }
 
 func addrs_text(addrs: [Address]) -> String {
@@ -98,12 +177,35 @@ func addrs_text(addrs: [Address]) -> String {
     return t
 }
 
-func udp6_any() -> (UdpSocket, Int) {
-    var p = 20000 + (Time.now_ns() / 1000 + 29) % 40000
+-- "ok", the number of addresses and their text, or the error's tag.
+func lookup_text(r: Result[[Address], NetError]) -> String {
+    match r {
+        Result.Ok(addrs) -> { return "ok {addrs.len()}" + addrs_text(addrs) }
+        Result.Err(e) -> { return ne(e) }
+    }
+    return "?"
+}
+
+func listen_any() -> (TcpListener, Int) {
+    var p = 20000 + (Time.now_ns() / 1000) % 40000
     var tries = 0
     while tries < 300 {
-        val (u, e) = Net.udp_bind("::1", p)
-        if e.code == 0 {
+        val (l, e) = lis_of(Net.tcp_listen("127.0.0.1", p))
+        if e == "ok" {
+            return (l, p)
+        }
+        p = 20000 + (p - 20000 + 7919) % 40000
+        tries += 1
+    }
+    return (TcpListener(-1, 0), -1)
+}
+
+func udp_any() -> (UdpSocket, Int) {
+    var p = 20000 + (Time.now_ns() / 1000 + 17) % 40000
+    var tries = 0
+    while tries < 300 {
+        val (u, e) = udp_of(Net.udp_bind("127.0.0.1", p))
+        if e == "ok" {
             return (u, p)
         }
         p = 20000 + (p - 20000 + 7919) % 40000
@@ -112,7 +214,22 @@ func udp6_any() -> (UdpSocket, Int) {
     return (UdpSocket(-1, 0), -1)
 }
 
-func write_all(s: TcpSocket, data: String, chunk: Int) -> Int {
+func udp6_any() -> (UdpSocket, Int) {
+    var p = 20000 + (Time.now_ns() / 1000 + 29) % 40000
+    var tries = 0
+    while tries < 300 {
+        val (u, e) = udp_of(Net.udp_bind("::1", p))
+        if e == "ok" {
+            return (u, p)
+        }
+        p = 20000 + (p - 20000 + 7919) % 40000
+        tries += 1
+    }
+    return (UdpSocket(-1, 0), -1)
+}
+
+-- "ok", or the tag of the write that failed.
+func write_all(s: TcpSocket, data: String, chunk: Int) -> String {
     var off = 0
     val n = data.byte_len()
     while off < n {
@@ -120,31 +237,27 @@ func write_all(s: TcpSocket, data: String, chunk: Int) -> Int {
         if chunk > 0 and off + chunk < n {
             end = off + chunk
         }
-        val (w, e) = TcpSocket.write(s, data.byte_slice(off, end), 10000)
-        if e.code != 0 {
-            return e.code
-        }
-        if w != end - off {
-            return -2
+        val w = void_of(TcpSocket.write(s, data.byte_slice(off, end), 10000))
+        if w != "ok" {
+            return w
         }
         off = end
     }
-    return 0
+    return "ok"
 }
 
-func read_exact(s: TcpSocket, n: Int, maxr: Int) -> (String, Int) {
+-- The bytes read and "ok", "eof" when the stream ended first, or the tag
+-- of the read that failed.
+func read_exact(s: TcpSocket, n: Int, maxr: Int) -> (String, String) {
     var out = ""
     while out.byte_len() < n {
-        val (d, e) = TcpSocket.read(s, min(maxr, n - out.byte_len()), 10000)
-        if e.code != 0 {
-            return (out, e.code)
-        }
-        if d.byte_len() == 0 {
-            return (out, -1)
+        val (d, e) = read_of(TcpSocket.read(s, min(maxr, n - out.byte_len()), 10000))
+        if e != "ok" {
+            return (out, e)
         }
         out += d
     }
-    return (out, 0)
+    return (out, "ok")
 }
 
 func frame(n: Int) -> String {
@@ -156,7 +269,7 @@ func echo_conn(s: TcpSocket) -> Int {
     var going = true
     while going {
         val (h, e) = read_exact(s, 10, 10)
-        if e != 0 {
+        if e != "ok" {
             going = false
             served = -100 - served
         } else {
@@ -165,11 +278,11 @@ func echo_conn(s: TcpSocket) -> Int {
                 going = false
             } else {
                 val (body, e2) = read_exact(s, n, 65536)
-                if e2 != 0 {
+                if e2 != "ok" {
                     going = false
                     served = -100 - served
                 } else {
-                    if write_all(s, h + body, 0) != 0 {
+                    if write_all(s, h + body, 0) != "ok" {
                         going = false
                     }
                     served += 1
@@ -184,9 +297,9 @@ func echo_conn(s: TcpSocket) -> Int {
 func serve(l: TcpListener, conns: Int) -> Int {
     var total = 0
     for i in range(conns) {
-        val (c, e) = TcpListener.accept(l, 20000)
-        if e.code != 0 {
-            return -1000 - e.code
+        val (c, e) = sock_of(TcpListener.accept(l, 20000))
+        if e != "ok" {
+            return -1000
         }
         total += echo_conn(c)
     }
@@ -195,8 +308,8 @@ func serve(l: TcpListener, conns: Int) -> Int {
 }
 
 func drain(l: TcpListener, n: Int) -> Int {
-    val (c, e) = TcpListener.accept(l, 20000)
-    if e.code != 0 {
+    val (c, e) = sock_of(TcpListener.accept(l, 20000))
+    if e != "ok" {
         return -1
     }
     val (d, e2) = read_exact(c, n, 1048576)
@@ -255,8 +368,8 @@ class NetGen(StdGen):
             msgs = [m for m in (self.msg() for _ in range(r.randint(0, 4))) if m]
             if conc:
                 msgs = [m for m in msgs if m[0] <= 60000]   # all fit the socket buffers
-            body = [f'val (c, e) = Net.tcp_dial("127.0.0.1", port, 5000)', 'var res = "{e.code}"']
-            exp = '0'
+            body = [f'val (c, e) = sock_of(Net.tcp_dial("127.0.0.1", port, 5000))', 'var res = e']
+            exp = 'ok'
             for (n, seed) in msgs:
                 chunk = r.choice([0, 0, 1, 7, 1000, 4096])
                 if n > 20000 and chunk in (1, 7):
@@ -269,9 +382,9 @@ class NetGen(StdGen):
                          f'    val (back, rerr) = read_exact(c, {n + 10}, {rd})',
                          '    res += " {werr} {rerr} {back.byte_len()} {digest(back)}"', '}']
                 b = frame(n) + blob(n, seed)
-                exp += f' 0 0 {n + 10} {digest(b)}'
+                exp += f' ok ok {n + 10} {digest(b)}'
             body += ['res += " {write_all(c, frame(0), 0)}"', 'TcpSocket.close(c)']
-            exp += ' 0'
+            exp += ' ok'
             total += len(msgs)
             summaries.append((body, exp))
         for k, (body, exp) in enumerate(summaries):
@@ -296,10 +409,10 @@ class NetGen(StdGen):
         seed = r.randint(1, 10**6)
         code += ['val (l, port) = listen_any()', f'val dr = spawn("drain") {{',
                  f'    return drain(l, {n})', '}',
-                 'val (c, e) = Net.tcp_dial("127.0.0.1", port, 5000)',
-                 f'val big = blob({n}, {seed})', 'val (w, we) = TcpSocket.write(c, big, 20000)',
+                 'val (c, e) = sock_of(Net.tcp_dial("127.0.0.1", port, 5000))',
+                 f'val big = blob({n}, {seed})', 'val we = void_of(TcpSocket.write(c, big, 20000))',
                  'TcpSocket.close(c)']
-        self.raw(code, out, ['e.code', 'w', 'we.code', 'await dr'], [0, n, 0, digest(blob(n, seed))])
+        self.raw(code, out, ['e', 'we', 'await dr'], ['ok', 'ok', digest(blob(n, seed))])
         return Probe(code, out)
 
     def p_many(self):
@@ -311,12 +424,12 @@ class NetGen(StdGen):
         for k in range(n):
             sz = r.choice([1, 10, 500, 3000])
             seed = r.randint(1, 10**6)
-            code += [f'val m{k} = spawn("m{k}") {{', '    val (c, e) = Net.tcp_dial("127.0.0.1", port, 10000)',
+            code += [f'val m{k} = spawn("m{k}") {{', '    val (c, e) = sock_of(Net.tcp_dial("127.0.0.1", port, 10000))',
                      f'    val werr = write_all(c, frame({sz}) + blob({sz}, {seed}) + frame(0), 0)',
                      f'    val (back, rerr) = read_exact(c, {sz + 10}, 4096)',
                      '    TcpSocket.close(c)',
-                     '    return "{e.code} {werr} {rerr} {digest(back)}"', '}']
-            exps.append(f'0 0 0 {digest(frame(sz) + blob(sz, seed))}')
+                     '    return "{e} {werr} {rerr} {digest(back)}"', '}']
+            exps.append(f'ok ok ok {digest(frame(sz) + blob(sz, seed))}')
         for k in range(n):
             tag = self.fresh('t')
             code.append(f'println("{tag} " + await m{k})')
@@ -329,113 +442,116 @@ class NetGen(StdGen):
         code, out = [], []
         k = r.choice(['refused', 'read_timeout', 'accept_timeout', 'eof', 'reset', 'badargs',
                       'badfd', 'badhost'])
+        DIAL = 'val (c, e) = sock_of(Net.tcp_dial("127.0.0.1", port, 2000))'
+        ACCEPT = 'val (sc, ae) = sock_of(TcpListener.accept(l, 2000))'
         if k == 'refused':
-            code += ['val (l, port) = listen_any()', 'TcpListener.close(l)',
-                     'val (c, e) = Net.tcp_dial("127.0.0.1", port, 2000)']
-            self.raw(code, out, ['e.code'], [1001])
+            code += ['val (l, port) = listen_any()', 'TcpListener.close(l)', DIAL]
+            self.raw(code, out, ['e'], ['Refused'])
         elif k == 'read_timeout':
             to = r.choice([0, 1, 30])
-            code += ['val (l, port) = listen_any()', 'val (c, e) = Net.tcp_dial("127.0.0.1", port, 2000)',
-                     'val (sc, ae) = TcpListener.accept(l, 2000)',
-                     f'val (d, re) = TcpSocket.read(c, 100, {to})',
-                     f'val (d2, re2) = TcpSocket.read(sc, 100, {to})',
+            code += ['val (l, port) = listen_any()', DIAL, ACCEPT,
+                     f'val (d, re) = read_of(TcpSocket.read(c, 100, {to}))',
+                     f'val (d2, re2) = read_of(TcpSocket.read(sc, 100, {to}))',
                      'TcpSocket.close(c)', 'TcpSocket.close(sc)', 'TcpListener.close(l)']
-            self.raw(code, out, ['e.code', 'ae.code', 're.code', 'd.byte_len()', 're2.code'],
-                     [0, 0, 1004, 0, 1004])
+            self.raw(code, out, ['e', 'ae', 're', 'd.byte_len()', 're2'],
+                     ['ok', 'ok', f'TimedOut({to},0)', 0, f'TimedOut({to},0)'])
         elif k == 'accept_timeout':
             to = r.choice([0, 1, 25])
-            code += ['val (l, port) = listen_any()', f'val (c, e) = TcpListener.accept(l, {to})',
+            code += ['val (l, port) = listen_any()', f'val (c, e) = sock_of(TcpListener.accept(l, {to}))',
                      'TcpListener.close(l)']
-            self.raw(code, out, ['e.code', 'c.fd'], [1004, -1])
+            self.raw(code, out, ['e'], [f'TimedOut({to},0)'])
         elif k == 'eof':
-            code += ['val (l, port) = listen_any()', 'val (c, e) = Net.tcp_dial("127.0.0.1", port, 2000)',
-                     'val (sc, ae) = TcpListener.accept(l, 2000)',
-                     'val (w, we) = TcpSocket.write(sc, "bye", 1000)', 'TcpSocket.close(sc)',
-                     'val (d, re) = read_exact(c, 3, 100)', 'val (d2, re2) = TcpSocket.read(c, 100, 2000)',
+            # the end of the stream is Ok(null) ("eof"), and stays so
+            code += ['val (l, port) = listen_any()', DIAL, ACCEPT,
+                     'val we = void_of(TcpSocket.write(sc, "bye", 1000))', 'TcpSocket.close(sc)',
+                     'val (d, re) = read_exact(c, 3, 100)',
+                     'val (d2, re2) = read_of(TcpSocket.read(c, 100, 2000))',
+                     'val (d3, re3) = read_of(TcpSocket.read(c, 100, 2000))',
                      'TcpSocket.close(c)', 'TcpListener.close(l)']
-            self.raw(code, out, ['w', 'we.code', 'd', 're', 'd2.byte_len()', 're2.code'],
-                     [3, 0, 'bye', 0, 0, 0])
+            self.raw(code, out, ['we', 'd', 're', 'd2.byte_len()', 're2', 're3'],
+                     ['ok', 'bye', 'ok', 0, 'eof', 'eof'])
         elif k == 'reset':
-            code += ['val (l, port) = listen_any()', 'val (c, e) = Net.tcp_dial("127.0.0.1", port, 2000)',
-                     'val (sc, ae) = TcpListener.accept(l, 2000)',
-                     'val (w, we) = TcpSocket.write(c, "unread data", 1000)', 'Time.sleep(20)',
+            # (the write that fails wrote nothing: Reset(0))
+            code += ['val (l, port) = listen_any()', DIAL, ACCEPT,
+                     'val we = void_of(TcpSocket.write(c, "unread data", 1000))', 'Time.sleep(20)',
                      'TcpSocket.close(sc)', 'Time.sleep(20)',
-                     'val (d, re) = TcpSocket.read(c, 100, 2000)',
-                     'var werr = 0', 'for i in range(50) {', '    if werr == 0 {',
-                     '        val (w2, we2) = TcpSocket.write(c, "more", 500)', '        werr = we2.code',
+                     'val (d, re) = read_of(TcpSocket.read(c, 100, 2000))',
+                     'var werr = "ok"', 'for i in range(50) {', '    if werr == "ok" {',
+                     '        werr = void_of(TcpSocket.write(c, "more", 500))',
                      '    }', '}', 'TcpSocket.close(c)', 'TcpListener.close(l)']
-            self.raw(code, out, ['re.code', 'd.byte_len()', 'werr'], [1002, 0, 1002])
+            self.raw(code, out, ['we', 're', 'd.byte_len()', 'werr'], ['ok', 'Reset(0)', 0, 'Reset(0)'])
         elif k == 'badargs':
             mx = r.choice([-1, -100, -9223372036854775807])
             port = r.choice([-1, 65536, 70000, 9223372036854775807])
-            code += ['val (l, lport) = listen_any()', 'val (c, e) = Net.tcp_dial("127.0.0.1", lport, 2000)',
-                     'val (sc, ae) = TcpListener.accept(l, 2000)',
-                     f'val (d, re) = TcpSocket.read(c, {mx}, 100)', 'val (d0, re0) = TcpSocket.read(c, 0, 100)',
-                     'val (w0, we0) = TcpSocket.write(c, "", 100)',
-                     f'val (c2, de) = Net.tcp_dial("127.0.0.1", {port}, 500)',
-                     f'val (l2, le) = Net.tcp_listen("127.0.0.1", {port})',
-                     'val (big, be) = TcpSocket.read(sc, 9223372036854775806, 10)',
+            code += ['val (l, lport) = listen_any()',
+                     'val (c, e) = sock_of(Net.tcp_dial("127.0.0.1", lport, 2000))', ACCEPT,
+                     f'val (d, re) = read_of(TcpSocket.read(c, {mx}, 100))',
+                     'val (d0, re0) = read_of(TcpSocket.read(c, 0, 100))',
+                     'val we0 = void_of(TcpSocket.write(c, "", 100))',
+                     f'val (c2, de) = sock_of(Net.tcp_dial("127.0.0.1", {port}, 500))',
+                     f'val (l2, le) = lis_of(Net.tcp_listen("127.0.0.1", {port}))',
+                     'val (big, be) = read_of(TcpSocket.read(sc, 9223372036854775806, 10))',
                      'TcpSocket.close(c)', 'TcpSocket.close(sc)', 'TcpListener.close(l)']
-            self.raw(code, out, ['re.code', 'd.byte_len()', 're0.code', 'w0', 'we0.code', 'de.code', 'c2.fd',
-                                 'le.code', 'be.code'],
-                     [1024, 0, 0, 0, 0, 1024, -1, 1024, 1004])
+            # (a max_bytes of 0 is Ok(""), which is not the end of the stream)
+            self.raw(code, out, ['re', 'd.byte_len()', 're0', 'd0.byte_len()', 'we0', 'de', 'le', 'be'],
+                     ['InvalidArgument(max_bytes)', 0, 'ok', 0, 'ok', 'InvalidArgument(port)',
+                      'InvalidArgument(port)', 'TimedOut(10,0)'])
         elif k == 'badfd':
-            code += ['val s = TcpSocket(-1, 0)', 'val (d, re) = TcpSocket.read(s, 10, 10)',
-                     'val (w, we) = TcpSocket.write(s, "x", 10)', 'TcpSocket.close(s)']
-            self.raw(code, out, ['re.code', 'we.code'], [1015, 1015])
+            code += ['val s = TcpSocket(-1, 0)', 'val (d, re) = read_of(TcpSocket.read(s, 10, 10))',
+                     'val we = void_of(TcpSocket.write(s, "x", 10))', 'TcpSocket.close(s)']
+            self.raw(code, out, ['re', 'we'], ['Closed', 'Closed'])
         else:
             h = r.choice(['127.0.0.1' + '\x00' + 'evil', '\x00'])
             code += ['val (l, port) = listen_any()',
-                     f'val (c, e) = Net.tcp_dial({lit(h)}, port, 500)',
-                     f'val (l2, le) = Net.tcp_listen({lit(h)}, 0)', 'TcpListener.close(l)']
-            self.raw(code, out, ['e.code', 'le.code'], [1007, 1007])
+                     f'val (c, e) = sock_of(Net.tcp_dial({lit(h)}, port, 500))',
+                     f'val (l2, le) = lis_of(Net.tcp_listen({lit(h)}, 0))', 'TcpListener.close(l)']
+            self.raw(code, out, ['e', 'le'], ['InvalidArgument(host)', 'InvalidArgument(host)'])
         return Probe(code, out)
 
     def p_udp(self):
         r = self.r
         code, out = [], []
-        code += ['val (rx, rport) = udp_any()', 'val (tx, te) = Net.udp_bind("127.0.0.1", 0)',
-                 'val (lo, pe) = IPv4Addr.parse("127.0.0.1")']
+        code += ['val (rx, rport) = udp_any()', 'val (tx, te) = udp_of(Net.udp_bind("127.0.0.1", 0))',
+                 'val (lo, pe) = v4_of(IPv4Addr.parse("127.0.0.1"))']
         for _ in range(r.randint(1, 4)):
             k = r.random()
+            pk = self.fresh('pk')
             if k < 0.6:
                 # (macOS sends at most net.inet.udp.maxdgram = 9216 bytes
-                # by default: larger datagrams fail with 1018 there)
+                # by default: larger datagrams are MessageTooLarge there)
                 n = r.choice([0, 1, 100, 1472, 8192, MAX_DATAGRAM])
                 seed = r.randint(1, 10**6)
                 mx = max(1, r.choice([n, n + 1, 65536, 1000000, n - 1, 1]))
                 d = blob(n, seed)
                 got = d[:mx]
                 trunc = len(d) > mx
-                pk = self.fresh('pk')
-                code += [f'val (sn{pk}, se{pk}) = Net.udp_sendto_v4(tx, blob({n}, {seed}), lo, rport, 1000)',
-                         f'val {pk} = UdpSocket.recvfrom(rx, {mx}, 2000)']
-                self.raw(code, out, [f'sn{pk}', f'se{pk}.code', f'{pk}.error.code', f'{pk}.truncated',
+                code += [f'val se{pk} = void_of(Net.udp_sendto_v4(tx, blob({n}, {seed}), lo, rport, 1000))',
+                         f'val ({pk}, re{pk}) = pkt_of(UdpSocket.recvfrom(rx, {mx}, 2000))']
+                # a datagram longer than the limit is a packet, truncated
+                self.raw(code, out, [f'se{pk}', f're{pk}', f'{pk}.truncated',
                                      f'{pk}.data.byte_len()', f'digest({pk}.data)', f'{pk}.address'],
-                         [n, 0, 1018 if trunc else 0, 1 if trunc else 0, len(got), digest(got), '127.0.0.1'])
+                         ['ok', 'ok', b2s(trunc), len(got), digest(got), '127.0.0.1'])
             elif k < 0.7:
-                pk = self.fresh('pk')
-                code.append(f'val {pk} = UdpSocket.recvfrom(rx, 100, {r.choice([0, 1, 20])})')
-                self.raw(code, out, [f'{pk}.error.code', f'{pk}.data.byte_len()'], [1004, 0])
+                to = r.choice([0, 1, 20])
+                code.append(f'val ({pk}, re{pk}) = pkt_of(UdpSocket.recvfrom(rx, 100, {to}))')
+                self.raw(code, out, [f're{pk}'], [f'TimedOut({to},0)'])
             elif k < 0.8:
-                pk = self.fresh('pk')
-                code.append(f'val {pk} = UdpSocket.recvfrom(rx, {r.choice([0, -1, 2147483648])}, 10)')
-                self.raw(code, out, [f'{pk}.error.code'], [1024])
+                code.append(f'val ({pk}, re{pk}) = pkt_of(UdpSocket.recvfrom(rx, {r.choice([0, -1, 2147483648])}, 10))')
+                self.raw(code, out, [f're{pk}'], ['InvalidArgument(max_bytes)'])
             elif k < 0.88:
-                pk = self.fresh('pk')
-                code.append(f'val (sn{pk}, se{pk}) = Net.udp_sendto_v4(tx, blob(65508, 1), lo, rport, 1000)')
-                self.raw(code, out, [f'se{pk}.code'], [1018])
+                code.append(f'val se{pk} = void_of(Net.udp_sendto_v4(tx, blob(65508, 1), lo, rport, 1000))')
+                self.raw(code, out, [f'se{pk}'], ['MessageTooLarge(65508)'])
             elif k < 0.95:
-                pk = self.fresh('pk')
                 port = r.choice([-1, 65536, 70000])
-                code.append(f'val (sn{pk}, se{pk}) = Net.udp_sendto_v4(tx, "x", lo, {port}, 100)')
-                code.append(f'val (ub{pk}, ue{pk}) = Net.udp_bind("127.0.0.1", {port})')
-                self.raw(code, out, [f'se{pk}.code', f'ue{pk}.code'], [1024, 1024])
+                code.append(f'val se{pk} = void_of(Net.udp_sendto_v4(tx, "x", lo, {port}, 100))')
+                code.append(f'val (ub{pk}, ue{pk}) = udp_of(Net.udp_bind("127.0.0.1", {port}))')
+                self.raw(code, out, [f'se{pk}', f'ue{pk}'], ['InvalidArgument(port)', 'InvalidArgument(port)'])
             else:
-                pk = self.fresh('pk')
+                # an octet outside 0..255 (IPv4Addr.format of such a value
+                # stops the program, so it is not generated)
                 o = r.choice([256, -1, 1000])
-                code.append(f'val (sn{pk}, se{pk}) = Net.udp_sendto_v4(tx, "x", IPv4Addr(127, 0, 0, {o}), rport, 100)')
-                self.raw(code, out, [f'se{pk}.code', f'q(IPv4Addr.format(IPv4Addr({o}, 0, 0, 1)))'], [1008, ''])
+                code.append(f'val se{pk} = void_of(Net.udp_sendto_v4(tx, "x", IPv4Addr(127, 0, 0, {o}), rport, 100))')
+                self.raw(code, out, [f'se{pk}'], [f'BadAddress(127.0.0.{o})'])
         code += ['UdpSocket.close(tx)', 'UdpSocket.close(rx)']
         return Probe(code, out)
 
@@ -444,11 +560,11 @@ class NetGen(StdGen):
         program has one)."""
         r = self.r
         code, out = [], []
-        code += ['val (rx, re) = Net.udp_bind("::1", 0)', 'val (tx, te) = Net.udp_bind("::1", 0)',
-                 'val (lo, pe) = IPv6Addr.parse("::1")']
+        code += ['val (rx, re) = udp_of(Net.udp_bind("::1", 0))', 'val (tx, te) = udp_of(Net.udp_bind("::1", 0))',
+                 'val (lo, pe) = v6_of(IPv6Addr.parse("::1"))']
         if not HAVE_V6:
             code += ['UdpSocket.close(tx)', 'UdpSocket.close(rx)']
-            self.raw(code, out, ['pe.code', 'q(IPv6Addr.format(lo))'], [0, '::1'])
+            self.raw(code, out, ['pe', 'q(IPv6Addr.format(lo))'], ['ok', '::1'])
             return Probe(code, out)
         # the receiver's port: found by sending to candidate ports is not
         # possible, so bind the receiver on a searched port instead
@@ -463,21 +579,27 @@ class NetGen(StdGen):
                 d = blob(n, seed)
                 got = d[:mx]
                 trunc = len(d) > mx
-                code += [f'val (sn{pk}, se{pk}) = Net.udp_sendto_v6(tx, blob({n}, {seed}), lo, rport, 1000)',
-                         f'val {pk} = UdpSocket.recvfrom(rx, {mx}, 2000)']
-                self.raw(code, out, [f'sn{pk}', f'se{pk}.code', f'{pk}.error.code', f'{pk}.truncated',
+                code += [f'val se{pk} = void_of(Net.udp_sendto_v6(tx, blob({n}, {seed}), lo, rport, 1000))',
+                         f'val ({pk}, re{pk}) = pkt_of(UdpSocket.recvfrom(rx, {mx}, 2000))']
+                self.raw(code, out, [f'se{pk}', f're{pk}', f'{pk}.truncated',
                                      f'{pk}.data.byte_len()', f'digest({pk}.data)', f'{pk}.address'],
-                         [n, 0, 1018 if trunc else 0, 1 if trunc else 0, len(got), digest(got), '::1'])
+                         ['ok', 'ok', b2s(trunc), len(got), digest(got), '::1'])
             elif k < 0.85:
                 port = r.choice([-1, 65536, 70000])
-                code.append(f'val (sn{pk}, se{pk}) = Net.udp_sendto_v6(tx, "x", lo, {port}, 100)')
-                code.append(f'val (ub{pk}, ue{pk}) = Net.udp_bind("::1", {port})')
-                self.raw(code, out, [f'se{pk}.code', f'ue{pk}.code'], [1024, 1024])
+                code.append(f'val se{pk} = void_of(Net.udp_sendto_v6(tx, "x", lo, {port}, 100))')
+                code.append(f'val (ub{pk}, ue{pk}) = udp_of(Net.udp_bind("::1", {port}))')
+                self.raw(code, out, [f'se{pk}', f'ue{pk}'], ['InvalidArgument(port)', 'InvalidArgument(port)'])
+            elif k < 0.93:
+                # a zone that names no interface (a name nothing has, the
+                # number 0, a name longer than any interface's)
+                z = r.choice(['nosuchif7', 'x y', '0', 'z' * 20])
+                code.append(f'val se{pk} = void_of(Net.udp_sendto_v6(tx, "x", IPv6Addr(lo.bytes, "{z}"), rport, 100))')
+                self.raw(code, out, [f'se{pk}'], ['InvalidArgument(zone)'])
             else:
                 # 16 raw bytes make an address; any other length does not
                 n = r.choice([0, 4, 15, 17])
-                code.append(f'val (sn{pk}, se{pk}) = Net.udp_sendto_v6(tx, "x", IPv6Addr("a".repeat({n}), ""), rport, 100)')
-                self.raw(code, out, [f'se{pk}.code'], [1008])
+                code.append(f'val se{pk} = void_of(Net.udp_sendto_v6(tx, "x", IPv6Addr("a".repeat({n}), ""), rport, 100))')
+                self.raw(code, out, [f'se{pk}'], [f'BadAddress(an IPv6 address of {n} bytes)'])
         code += ['UdpSocket.close(tx)', 'UdpSocket.close(rx)']
         return Probe(code, out)
 
@@ -485,29 +607,28 @@ class NetGen(StdGen):
     def p_lookup(self):
         """Net.lookup_host on names that need no resolver: address
         literals (one address, the literal), the empty name and names
-        holding a zero byte (1009)."""
+        holding a zero byte (InvalidArgument("name"))."""
         r = self.r
         code, out = [], []
         for _ in range(r.randint(1, 4)):
             k = r.random()
-            a, e = self.fresh('la'), self.fresh('le')
+            a = self.fresh('la')
             if k < 0.35:
                 s = '.'.join(str(r.choice([0, 1, 10, 127, 192, 255])) for _ in range(4))
-                want = [0, 1, ' v4=' + s]
+                want = 'ok 1 v4=' + s
             elif k < 0.6:
                 s = r.choice(['::1', '::', '2001:db8::7', '1:2:3:4:5:6:7:8', '::ffff:1.2.3.4',
                               '2001:0db8:0000:0000:0000:0000:0000:0007', 'FE80::ABCD'])
-                want = [0, 1, ' v6=' + socket.inet_ntop(socket.AF_INET6, socket.inet_pton(socket.AF_INET6, s))]
+                want = 'ok 1 v6=' + socket.inet_ntop(socket.AF_INET6, socket.inet_pton(socket.AF_INET6, s))
             elif k < 0.7:
                 s = ''
-                want = [1009, 0, '']
+                want = 'Resolve()'
             else:
                 s = r.choice(['127.0.0.1\x00evil', '\x00', '::1\x00', 'localhost\x00.example',
                               '10.0.0.1\x00', 'a\x00b'])
-                want = [1009, 0, '']
-            code.append(f'val ({a}, {e}) = Net.lookup_host({lit(s)}, 5000)')
-            self.raw(code, out, [f'{e}.code', f'{a}.len()', f'q(addrs_text({a}))'],
-                     [want[0], want[1], qtext(want[2].encode())])
+                want = 'InvalidArgument(name)'
+            code.append(f'val {a} = lookup_text(Net.lookup_host({lit(s)}, 5000))')
+            self.raw(code, out, [a], [want])
         return Probe(code, out)
 
     # ------------------------------------------------------------ addresses
@@ -559,27 +680,28 @@ class NetGen(StdGen):
                                  for _ in range(4))
                 v = self.v4_model(s)
                 a, e = self.fresh('a'), self.fresh('e')
-                code.append(f'val ({a}, {e}) = IPv4Addr.parse({lit(s)})')
+                code.append(f'val ({a}, {e}) = v4_of(IPv4Addr.parse({lit(s)}))')
                 if v is None:
-                    self.raw(code, out, [f'{e}.code', f'{a}.a + {a}.b + {a}.c + {a}.d'], [1008, 0])
+                    # the error carries the text as it was given
+                    self.raw(code, out, [e], [f'BadAddress({qtext(s)})'])
                 else:
-                    self.raw(code, out, [f'{e}.code', f'{a}.a', f'{a}.b', f'{a}.c', f'{a}.d',
+                    self.raw(code, out, [e, f'{a}.a', f'{a}.b', f'{a}.c', f'{a}.d',
                                          f'IPv4Addr.format({a})'],
-                             [0, v[0], v[1], v[2], v[3], socket.inet_ntop(socket.AF_INET, v)])
+                             ['ok', v[0], v[1], v[2], v[3], socket.inet_ntop(socket.AF_INET, v)])
             else:
                 s = r.choice(self.V6)
                 v = self.v6_model(s)
                 a, e = self.fresh('a'), self.fresh('e')
-                code.append(f'val ({a}, {e}) = IPv6Addr.parse({lit(s)})')
+                code.append(f'val ({a}, {e}) = v6_of(IPv6Addr.parse({lit(s)}))')
                 if v is None:
-                    self.raw(code, out, [f'{e}.code', f'{a}.bytes.byte_len()'], [1008, 0])
+                    self.raw(code, out, [e], [f'BadAddress({qtext(s)})'])
                 else:
                     raw, zone = v
                     txt = socket.inet_ntop(socket.AF_INET6, raw)
                     if zone:
                         txt += '%' + zone.decode('latin-1')
-                    self.raw(code, out, [f'{e}.code', f'q({a}.bytes)', f'q({a}.zone)', f'q(IPv6Addr.format({a}))'],
-                             [0, qtext(raw), qtext(zone), qtext(txt.encode('latin-1'))])
+                    self.raw(code, out, [e, f'q({a}.bytes)', f'q({a}.zone)', f'q(IPv6Addr.format({a}))'],
+                             ['ok', qtext(raw), qtext(zone), qtext(txt.encode('latin-1'))])
         return Probe(code, out)
 
     def probe_kinds(self):

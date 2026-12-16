@@ -22,20 +22,24 @@ func main() {
         HttpConnection.close(acc.connection)
         val acc2 = HttpServer.accept(srv, 10000)
         val req2 = HttpConnection.read_request(acc2.connection, 8192, 8192, 5000)
-        val (n, we) = TcpSocket.write(TcpSocket(acc2.connection.fd, 0), "HTTP/1.0 200 OK\u{d}\n\u{d}\nno headers", 5000)
+        val written = TcpSocket.write(TcpSocket(acc2.connection.fd, 0), "HTTP/1.0 200 OK\u{d}\n\u{d}\nno headers", 5000)
         HttpConnection.close(acc2.connection)
         return req2.error
     }
-    val (sock, de) = Net.tcp_dial("127.0.0.1", port, 5000)
-    val (n, we) = TcpSocket.write(sock, "GET /x HTTP/1.0\u{d}\n\u{d}\n", 5000)
+    val sock = Net.tcp_dial("127.0.0.1", port, 5000).expect("dial")
+    val written = TcpSocket.write(sock, "GET /x HTTP/1.0\u{d}\n\u{d}\n", 5000)
     var got = ""
     var reading = true
     while reading {
-        val (part, re) = TcpSocket.read(sock, 65536, 5000)
-        if re.code != 0 or part.byte_len() == 0 {
-            reading = false
-        } else {
-            got = got + part
+        match TcpSocket.read(sock, 65536, 5000) {
+            Result.Ok(part) -> {
+                if part != null {
+                    got = got + part
+                } else {
+                    reading = false
+                }
+            }
+            Result.Err(_) -> { reading = false }
         }
     }
     TcpSocket.close(sock)

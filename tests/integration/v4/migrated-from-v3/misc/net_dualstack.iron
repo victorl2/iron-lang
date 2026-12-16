@@ -10,26 +10,34 @@
 -- This Iron-level fixture just exercises the Iron-source dual-stack
 -- listen path ("::" → AF_INET6 + IPV6_V6ONLY=0) and confirms the
 -- listener is non-blocking by asserting a short-timeout accept fires
--- IRON_ERR_NET_TIMEOUT (1004) promptly. If the listen path were broken
+-- NetError.TimedOut promptly. If the listen path were broken
 -- (wrong family, bind failure, V6ONLY=1 breaking dual-stack setup)
 -- this fixture would surface it immediately in Iron source.
 import net
+
+func timed_out(e: NetError) -> Bool {
+    match e {
+        NetError.TimedOut(_, _, _) -> return true
+        else -> return false
+    }
+    return false
+}
 
 func main() {
     -- Port 0: the system picks a free port. Nothing dials this listener,
     -- and a fixed number collides with whatever else runs on the machine
     -- (another copy of this fixture in a parallel job gave ADDR_IN_USE,
     -- #1904).
-    val (listener, lerr) = Net.tcp_listen("::", 0)
-    if lerr.code != 0 {
-        println("listen failed: {lerr.code}")
-        return
+    match Net.tcp_listen("::", 0) {
+        Result.Ok(listener) -> {
+            match TcpListener.accept(listener, 50) {
+                Result.Ok(_) -> println("unexpected")
+                Result.Err(e) -> {
+                    if timed_out(e) { println("dualstack listener ok") } else { println("unexpected") }
+                }
+            }
+            TcpListener.close(listener)
+        }
+        Result.Err(_) -> println("listen failed")
     }
-    val (sock, aerr) = TcpListener.accept(listener, 50)
-    if aerr.code == 1004 {
-        println("dualstack listener ok")
-    } else {
-        println("unexpected: {aerr.code}")
-    }
-    TcpListener.close(listener)
 }

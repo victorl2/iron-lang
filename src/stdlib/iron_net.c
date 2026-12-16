@@ -27,6 +27,7 @@
 #include <limits.h>
 #include <stdint.h>
 #include <stdbool.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdatomic.h>
@@ -137,27 +138,115 @@ static int iron_net_translate_errno(int e) {
 }
 #endif
 
+/* ── What the last failed operation of this thread knew (#1879) ─────────
+ *
+ * An engine below answers with a code of iron_errors.h, which is all the
+ * other modules of the library (http, websocket, mysql) use. The Iron
+ * side of `net` reports a NetError enum that keeps the cause: the
+ * system's error number, the getaddrinfo code, the address, the bytes
+ * written. The engines leave those here as they fail, the functions the
+ * Iron wrappers call (Iron_net__*, further down) clear the record before
+ * the operation and set its code after it, and the wrapper in net.iron
+ * reads it at once, as `io` does with the thread's last file error. */
+
+#define IRON_NET_ENDPOINT_CAP 128
+#define IRON_NET_LAST_END     (-1)   /* read: the peer closed the stream */
+
+typedef struct IronNetLast {
+    int64_t     code;       /* IRON_ERR_NET_*, 0, or IRON_NET_LAST_END */
+    int64_t     sys;        /* errno or WSA error of the failure, 0: none */
+    int64_t     eai;        /* getaddrinfo code when `resolve` */
+    bool        resolve;    /* the failure is one of name resolution */
+    int64_t     count;      /* bytes written before it; datagram length */
+    const char *argument;   /* the parameter an invalid argument names */
+    int64_t     iron_code;  /* the code the Iron side goes by when it is not
+                             * the engine's answer (tcp_dial), 0: the same */
+    char        endpoint[IRON_NET_ENDPOINT_CAP]; /* numeric address, "": not known */
+} IronNetLast;
+
+static _Thread_local IronNetLast net_last;
+
+static void net_last_begin(void) {
+    net_last.code = 0;
+    net_last.sys = 0;
+    net_last.eai = 0;
+    net_last.resolve = false;
+    net_last.count = 0;
+    net_last.argument = "";
+    net_last.iron_code = 0;
+    net_last.endpoint[0] = '\0';
+}
+
+static int iron_net_translate_sys(int e) {
+#ifdef _WIN32
+    return iron_net_translate_wsa(e);
+#else
+    return iron_net_translate_errno(e);
+#endif
+}
+
 static Iron_NetError iron_net_err_code(int code) {
     Iron_NetError e;
     e.code = code;
     return e;
 }
 
-static Iron_NetError iron_net_err_from_last(void) {
-#ifdef _WIN32
-    return iron_net_err_code(iron_net_translate_wsa(IRON_NET_LAST_ERR()));
-#else
-    return iron_net_err_code(iron_net_translate_errno(IRON_NET_LAST_ERR()));
-#endif
+/* The error for a system error number read earlier with
+ * IRON_NET_LAST_ERR; the number is kept for the Iron side. */
+static Iron_NetError iron_net_err_of(int e) {
+    net_last.sys = e;
+    return iron_net_err_code(iron_net_translate_sys(e));
 }
 
-/* The error for a system error number read earlier with IRON_NET_LAST_ERR. */
-static Iron_NetError iron_net_err_of(int e) {
-#ifdef _WIN32
-    return iron_net_err_code(iron_net_translate_wsa(e));
-#else
-    return iron_net_err_code(iron_net_translate_errno(e));
-#endif
+static Iron_NetError iron_net_err_from_last(void) {
+    return iron_net_err_of(IRON_NET_LAST_ERR());
+}
+
+/* An argument the call cannot use: `name` is the parameter. */
+static Iron_NetError iron_net_err_argument(const char *name) {
+    net_last.argument = name;
+    return iron_net_err_code(IRON_ERR_NET_INVALID_ARGUMENT);
+}
+
+/* getaddrinfo failed with `eai`; `code` is what the engine answers. */
+static Iron_NetError iron_net_err_resolve(int eai, int code) {
+    net_last.resolve = true;
+    net_last.eai = eai;
+    return iron_net_err_code(code);
+}
+
+/* "1.2.3.4:80" or "[::1%zone]:80" for a socket address, "" for another
+ * family. */
+static void iron_net_format_sockaddr(const struct sockaddr *sa, char *out, size_t cap) {
+    char text[INET6_ADDRSTRLEN];
+    out[0] = '\0';
+    if (!sa) return;
+    if (sa->sa_family == AF_INET) {
+        const struct sockaddr_in *sin = (const struct sockaddr_in *)sa;
+        if (!inet_ntop(AF_INET, (const void *)&sin->sin_addr, text, sizeof(text))) return;
+        snprintf(out, cap, "%s:%u", text, (unsigned)ntohs(sin->sin_port));
+    } else if (sa->sa_family == AF_INET6) {
+        const struct sockaddr_in6 *sin6 = (const struct sockaddr_in6 *)sa;
+        if (!inet_ntop(AF_INET6, (const void *)&sin6->sin6_addr, text, sizeof(text))) return;
+        if (sin6->sin6_scope_id != 0) {
+            snprintf(out, cap, "[%s%%%u]:%u", text, (unsigned)sin6->sin6_scope_id,
+                     (unsigned)ntohs(sin6->sin6_port));
+        } else {
+            snprintf(out, cap, "[%s]:%u", text, (unsigned)ntohs(sin6->sin6_port));
+        }
+    }
+}
+
+/* The address a descriptor is connected to (`peer`) or bound to. */
+static void iron_net_format_fd(int64_t fd, bool peer, char *out, size_t cap) {
+    struct sockaddr_storage ss;
+    socklen_t len = sizeof(ss);
+    out[0] = '\0';
+    if (fd < 0) return;
+    memset(&ss, 0, sizeof(ss));
+    int rc = peer ? getpeername((iron_sock_t)fd, (struct sockaddr *)&ss, &len)
+                  : getsockname((iron_sock_t)fd, (struct sockaddr *)&ss, &len);
+    if (rc == 0) iron_net_format_sockaddr((const struct sockaddr *)&ss, out, cap);
 }
 
 static Iron_NetError iron_net_err_none(void) {
@@ -255,6 +344,9 @@ typedef struct IronNetOwned {
     int64_t    users;     /* operations in progress (under the lock) */
     atomic_int closing;   /* close was called; the descriptor closes when users is 0 */
     int64_t    next_free; /* slot index, -1: none */
+    /* The peer of a connection, the bound address of a listener or a UDP
+     * socket, as text: what an error of an operation on it names. */
+    char       endpoint[IRON_NET_ENDPOINT_CAP];
 } IronNetOwned;
 
 static atomic_flag    g_net_lock = ATOMIC_FLAG_INIT;
@@ -278,10 +370,13 @@ static void net_unlock(void) {
 }
 
 /* Registers a descriptor this module just opened: its stamp, or 0 when
- * there is no memory for the entry (the caller closes the descriptor). */
-static int64_t iron_net_own(int64_t fd) {
+ * there is no memory for the entry (the caller closes the descriptor).
+ * `peer`: the socket is a connection, its endpoint is the other side. */
+static int64_t iron_net_own(int64_t fd, bool peer) {
     if (fd < 0) return 0;
     int64_t stamp = 0;
+    char endpoint[IRON_NET_ENDPOINT_CAP];
+    iron_net_format_fd(fd, peer, endpoint, sizeof(endpoint));
     net_lock();
     int64_t slot = g_net_free;
     if (slot >= 0) {
@@ -312,6 +407,7 @@ static int64_t iron_net_own(int64_t fd) {
         e->stamp = stamp;
         e->users = 0;
         e->next_free = -1;
+        memcpy(e->endpoint, endpoint, sizeof(e->endpoint));
         atomic_store_explicit(&e->closing, 0, memory_order_release);
     }
     net_unlock();
@@ -369,6 +465,21 @@ static void iron_net_unpin(IronNetOwned *own) {
     }
     net_unlock();
     if (to_close >= 0) IRON_NET_CLOSE(to_close);
+}
+
+/* Leaves the endpoint of a socket value in the thread's last error: the
+ * one its registration keeps, or, for a value that owns nothing, what the
+ * system says of the descriptor. */
+static void iron_net_last_endpoint_of(int64_t fd, int64_t stamp, bool peer) {
+    if (fd < 0) return;
+    if (stamp == 0) {
+        iron_net_format_fd(fd, peer, net_last.endpoint, sizeof(net_last.endpoint));
+        return;
+    }
+    net_lock();
+    IronNetOwned *e = net_find_locked(fd, stamp);
+    if (e) memcpy(net_last.endpoint, e->endpoint, sizeof(net_last.endpoint));
+    net_unlock();
 }
 
 static bool iron_net_closing(const IronNetOwned *own) {
@@ -481,10 +592,11 @@ Iron_Result_TcpListener_Error iron_net_tcp_listen_raw(Iron_String host, int64_t 
     out.v1    = iron_net_err_none();
 
     if (!iron_net_port_ok(port)) {
-        out.v1 = iron_net_err_code(IRON_ERR_NET_INVALID_ARGUMENT);
+        out.v1 = iron_net_err_argument("port");
         return out;
     }
     if (!iron_net_host_ok(&host)) {
+        net_last.argument = "host";
         out.v1 = iron_net_err_code(IRON_ERR_NET_ADDR_NOT_AVAIL);
         return out;
     }
@@ -503,13 +615,16 @@ Iron_Result_TcpListener_Error iron_net_tcp_listen_raw(Iron_String host, int64_t 
     struct addrinfo *res = NULL;
     int gai = getaddrinfo(host_c[0] ? host_c : NULL, service, &hints, &res);
     if (gai != 0 || !res) {
-        out.v1 = iron_net_err_code(IRON_ERR_NET_ADDR_NOT_AVAIL);
+        if (res) freeaddrinfo(res);
+        out.v1 = iron_net_err_resolve(gai, IRON_ERR_NET_ADDR_NOT_AVAIL);
         return out;
     }
 
     iron_sock_t listen_fd = IRON_INVALID_SOCK;
     int last_err = 0;
     for (struct addrinfo *ai = res; ai != NULL; ai = ai->ai_next) {
+        /* The address this candidate names: what a failure reports. */
+        iron_net_format_sockaddr(ai->ai_addr, net_last.endpoint, sizeof(net_last.endpoint));
         iron_sock_t s = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
         if (s == IRON_INVALID_SOCK) { last_err = IRON_NET_LAST_ERR(); continue; }
 
@@ -545,15 +660,8 @@ Iron_Result_TcpListener_Error iron_net_tcp_listen_raw(Iron_String host, int64_t 
     freeaddrinfo(res);
 
     if (listen_fd == IRON_INVALID_SOCK) {
-        if (last_err == 0) {
-            out.v1 = iron_net_err_code(IRON_ERR_NET_UNKNOWN);
-        } else {
-#ifdef _WIN32
-            out.v1 = iron_net_err_code(iron_net_translate_wsa(last_err));
-#else
-            out.v1 = iron_net_err_code(iron_net_translate_errno(last_err));
-#endif
-        }
+        out.v1 = last_err == 0 ? iron_net_err_code(IRON_ERR_NET_UNKNOWN)
+                               : iron_net_err_of(last_err);
         return out;
     }
 
@@ -562,10 +670,10 @@ Iron_Result_TcpListener_Error iron_net_tcp_listen_raw(Iron_String host, int64_t 
     return out;
 }
 
-Iron_Result_TcpListener_Error Iron_net_tcp_listen(Iron_String host, int64_t port) {
+Iron_Result_TcpListener_Error Iron_Net_tcp_listen_result(Iron_String host, int64_t port) {
     Iron_Result_TcpListener_Error out = iron_net_tcp_listen_raw(host, port);
     if (out.v0.fd < 0) return out;
-    out.v0.stamp = iron_net_own(out.v0.fd);
+    out.v0.stamp = iron_net_own(out.v0.fd, false);
     if (out.v0.stamp == 0) {
         IRON_NET_CLOSE(out.v0.fd);
         out.v0.fd = -1;
@@ -583,10 +691,11 @@ Iron_Result_TcpSocket_Error iron_net_tcp_dial_raw(Iron_String host, int64_t port
     out.v1    = iron_net_err_none();
 
     if (!iron_net_port_ok(port)) {
-        out.v1 = iron_net_err_code(IRON_ERR_NET_INVALID_ARGUMENT);
+        out.v1 = iron_net_err_argument("port");
         return out;
     }
     if (!iron_net_host_ok(&host)) {
+        net_last.argument = "host";
         out.v1 = iron_net_err_code(IRON_ERR_NET_ADDR_NOT_AVAIL);
         return out;
     }
@@ -608,24 +717,34 @@ Iron_Result_TcpSocket_Error iron_net_tcp_dial_raw(Iron_String host, int64_t port
     struct addrinfo *res = NULL;
     int gai = getaddrinfo(host_c, service, &hints, &res);
     if (gai != 0 || !res) {
-        out.v1 = iron_net_err_code(IRON_ERR_NET_ADDR_NOT_AVAIL);
+        if (res) freeaddrinfo(res);
+        out.v1 = iron_net_err_resolve(gai, IRON_ERR_NET_ADDR_NOT_AVAIL);
         return out;
     }
 
+    /* Every address is tried in turn. When none connects, the failure
+     * reported is that of the last one tried, with its address: a system
+     * error number, or the end of the budget (`fail_sys` 0). The code the
+     * other modules see keeps its old precedence: a timeout only when no
+     * address failed for another reason, "refused" when nothing was
+     * recorded. */
     int  last_translated = 0;
     bool any_timeout     = false;
+    int  fail_sys        = 0;
+    bool fail_timeout    = false;
 
     for (struct addrinfo *ai = res; ai != NULL; ai = ai->ai_next) {
+        iron_net_format_sockaddr(ai->ai_addr, net_last.endpoint, sizeof(net_last.endpoint));
+        fail_sys = 0;
+        fail_timeout = false;
         iron_sock_t s = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
         if (s == IRON_INVALID_SOCK) {
-#ifdef _WIN32
-            last_translated = iron_net_translate_wsa(IRON_NET_LAST_ERR());
-#else
-            last_translated = iron_net_translate_errno(IRON_NET_LAST_ERR());
-#endif
+            fail_sys = IRON_NET_LAST_ERR();
+            last_translated = iron_net_translate_sys(fail_sys);
             continue;
         }
         if (iron_net_set_nonblocking((int64_t)s) != 0) {
+            fail_sys = IRON_NET_LAST_ERR();
             IRON_NET_CLOSE((int64_t)s);
             continue;
         }
@@ -639,11 +758,8 @@ Iron_Result_TcpSocket_Error iron_net_tcp_dial_raw(Iron_String host, int64_t port
         }
         int cerr = IRON_NET_LAST_ERR();
         if (cerr != IRON_NET_EINPROGRESS && cerr != IRON_NET_EWOULDBLOCK) {
-#ifdef _WIN32
-            last_translated = iron_net_translate_wsa(cerr);
-#else
-            last_translated = iron_net_translate_errno(cerr);
-#endif
+            fail_sys = cerr;
+            last_translated = iron_net_translate_sys(cerr);
             IRON_NET_CLOSE((int64_t)s);
             continue;
         }
@@ -653,20 +769,19 @@ Iron_Result_TcpSocket_Error iron_net_tcp_dial_raw(Iron_String host, int64_t port
         if (rem <= 0) {
             IRON_NET_CLOSE((int64_t)s);
             any_timeout = true;
+            fail_timeout = true;
             continue;
         }
         int pr = iron_net_poll((int64_t)s, POLLOUT, rem);
         if (pr == 0) {
             IRON_NET_CLOSE((int64_t)s);
             any_timeout = true;
+            fail_timeout = true;
             continue;
         }
         if (pr < 0) {
-#ifdef _WIN32
-            last_translated = iron_net_translate_wsa(IRON_NET_LAST_ERR());
-#else
-            last_translated = iron_net_translate_errno(IRON_NET_LAST_ERR());
-#endif
+            fail_sys = IRON_NET_LAST_ERR();
+            last_translated = iron_net_translate_sys(fail_sys);
             IRON_NET_CLOSE((int64_t)s);
             continue;
         }
@@ -676,20 +791,14 @@ Iron_Result_TcpSocket_Error iron_net_tcp_dial_raw(Iron_String host, int64_t port
         int so_err = 0;
         socklen_t so_len = sizeof(so_err);
         if (getsockopt(s, SOL_SOCKET, SO_ERROR, (char*)&so_err, &so_len) != 0) {
-#ifdef _WIN32
-            last_translated = iron_net_translate_wsa(IRON_NET_LAST_ERR());
-#else
-            last_translated = iron_net_translate_errno(IRON_NET_LAST_ERR());
-#endif
+            fail_sys = IRON_NET_LAST_ERR();
+            last_translated = iron_net_translate_sys(fail_sys);
             IRON_NET_CLOSE((int64_t)s);
             continue;
         }
         if (so_err != 0) {
-#ifdef _WIN32
-            last_translated = iron_net_translate_wsa(so_err);
-#else
-            last_translated = iron_net_translate_errno(so_err);
-#endif
+            fail_sys = so_err;
+            last_translated = iron_net_translate_sys(so_err);
             IRON_NET_CLOSE((int64_t)s);
             continue;
         }
@@ -710,13 +819,18 @@ Iron_Result_TcpSocket_Error iron_net_tcp_dial_raw(Iron_String host, int64_t port
     } else {
         out.v1 = iron_net_err_code(IRON_ERR_NET_CONN_REFUSED);
     }
+    /* What the Iron side reports: the last address tried. */
+    net_last.sys = fail_sys;
+    net_last.iron_code = fail_timeout ? IRON_ERR_NET_TIMEOUT
+                       : fail_sys != 0 ? iron_net_translate_sys(fail_sys)
+                       : IRON_ERR_NET_UNKNOWN;
     return out;
 }
 
 /* A connection this module opened becomes a TcpSocket that owns it. */
 static Iron_Result_TcpSocket_Error iron_net_own_socket(Iron_Result_TcpSocket_Error out) {
     if (out.v0.fd < 0) return out;
-    out.v0.stamp = iron_net_own(out.v0.fd);
+    out.v0.stamp = iron_net_own(out.v0.fd, true);
     if (out.v0.stamp == 0) {
         IRON_NET_CLOSE(out.v0.fd);
         out.v0.fd = -1;
@@ -725,7 +839,7 @@ static Iron_Result_TcpSocket_Error iron_net_own_socket(Iron_Result_TcpSocket_Err
     return out;
 }
 
-Iron_Result_TcpSocket_Error Iron_net_tcp_dial(Iron_String host, int64_t port, int64_t timeout) {
+Iron_Result_TcpSocket_Error Iron_Net_tcp_dial_result(Iron_String host, int64_t port, int64_t timeout) {
     return iron_net_own_socket(iron_net_tcp_dial_raw(host, port, timeout));
 }
 
@@ -786,7 +900,7 @@ static Iron_Result_TcpSocket_Error iron_net_accept_engine(int64_t lfd,
     }
 }
 
-Iron_Result_TcpSocket_Error Iron_tcplistener_accept(Iron_TcpListener l, int64_t timeout) {
+Iron_Result_TcpSocket_Error Iron_TcpListener_accept_result(Iron_TcpListener l, int64_t timeout) {
     IronNetOwned *own;
     int refused = iron_net_pin(l.fd, l.stamp, &own);
     if (refused) {
@@ -974,16 +1088,18 @@ static Iron_Result_Int_Error iron_net_send_engine(int64_t fd,
     }
 }
 
-/* ── Iron-facing read/write that take Iron_String buffers ────────────── */
+/* ── read/write on Iron_String buffers ───────────────────────────────── */
 
-Iron_Result_String_NetError Iron_tcpsocket_read(Iron_TcpSocket s,
-                                                 int64_t max_bytes,
-                                                 int64_t timeout) {
+/* One read of up to `max_bytes`. *ended is set when the peer closed the
+ * stream (which is not what an empty result for max_bytes 0 means). */
+static Iron_Result_String_NetError iron_net_read_string(Iron_TcpSocket s, int64_t max_bytes,
+                                                        int64_t timeout, bool *ended) {
     Iron_Result_String_NetError out;
     out.v0 = iron_string_from_literal("", 0);
     out.v1 = iron_net_err_none();
+    *ended = false;
     if (max_bytes < 0 || (uint64_t)max_bytes > (uint64_t)(SIZE_MAX - 1)) {
-        out.v1 = iron_net_err_code(IRON_ERR_NET_INVALID_ARGUMENT);
+        out.v1 = iron_net_err_argument("max_bytes");
         return out;
     }
     if (max_bytes == 0) return out;
@@ -1001,16 +1117,25 @@ Iron_Result_String_NetError Iron_tcpsocket_read(Iron_TcpSocket s,
     if (received.v1.code == 0 && received.v0 > 0) {
         out.v0 = iron_string_from_cstr((const char *)buffer, (size_t)received.v0);
     }
+    if (received.v1.code == 0 && received.v0 == 0) *ended = true;
     out.v1 = received.v1;
     free(buffer);
     return out;
+}
+
+Iron_Result_String_NetError Iron_TcpSocket_read_string_result(Iron_TcpSocket s,
+                                                               int64_t max_bytes,
+                                                               int64_t timeout) {
+    bool ended;
+    return iron_net_read_string(s, max_bytes, timeout, &ended);
 }
 
 /* Writes the whole buffer within one deadline (the sockets are
  * non-blocking, so one send may take only part of it): the result is the
  * byte count, equal to the length on success; on an error or timeout it
  * is what was written before it (#602). */
-Iron_Result_Int_Error Iron_tcpsocket_write(Iron_TcpSocket s, Iron_String buf, int64_t timeout) {
+Iron_Result_Int_Error Iron_TcpSocket_write_string_result(Iron_TcpSocket s, Iron_String buf,
+                                                          int64_t timeout) {
     const uint8_t *base = (const uint8_t *)iron_string_cstr(&buf);
     int64_t        len  = (int64_t)iron_string_byte_len(&buf);
     Iron_Deadline  dl   = Iron_deadline_from_timeout_ms(timeout);
@@ -1112,7 +1237,7 @@ static void ipv4_octets_to_bytes(Iron_IPv4Addr a, uint8_t octets[4]) {
     octets[3] = (uint8_t)(a.d & 0xff);
 }
 
-Iron_Result_IPv4Addr_NetError Iron_ipv4addr_parse(Iron_String s) {
+Iron_Result_IPv4Addr_NetError Iron_Net_ipv4addr_parse_result(Iron_String s) {
     Iron_Result_IPv4Addr_NetError out;
     out.v0.a = 0;
     out.v0.b = 0;
@@ -1140,7 +1265,7 @@ Iron_Result_IPv4Addr_NetError Iron_ipv4addr_parse(Iron_String s) {
     return out;
 }
 
-Iron_String Iron_ipv4addr_format(Iron_IPv4Addr a) {
+Iron_String Iron_Net_ipv4addr_format(Iron_IPv4Addr a) {
     /* An octet outside 0..255 has no text form (it was masked to its
      * low byte, naming a different address). */
     if (a.a < 0 || a.a > 255 || a.b < 0 || a.b > 255 || a.c < 0 || a.c > 255 ||
@@ -1165,7 +1290,7 @@ Iron_String Iron_ipv4addr_format(Iron_IPv4Addr a) {
  * The Iron-side `object IPv6Addr { val bytes: String; val zone: String }`
  * stores the 16 raw octets as an Iron_String payload — the C side
  * creates a fresh Iron_String from the inet_pton output. */
-Iron_Result_IPv6Addr_NetError Iron_ipv6addr_parse(Iron_String s) {
+Iron_Result_IPv6Addr_NetError Iron_Net_ipv6addr_parse_result(Iron_String s) {
     Iron_Result_IPv6Addr_NetError out;
     out.v0.bytes = iron_string_from_literal("", 0);
     out.v0.zone  = iron_string_from_literal("", 0);
@@ -1220,7 +1345,7 @@ Iron_Result_IPv6Addr_NetError Iron_ipv6addr_parse(Iron_String s) {
     return out;
 }
 
-Iron_String Iron_ipv6addr_format(Iron_IPv6Addr a) {
+Iron_String Iron_Net_ipv6addr_format(Iron_IPv6Addr a) {
     size_t blen = iron_string_byte_len(&a.bytes);
     if (blen != 16) {
         return iron_string_from_literal("", 0);
@@ -1246,18 +1371,20 @@ Iron_String Iron_ipv6addr_format(Iron_IPv6Addr a) {
 
 /* ── UDP bind ─────────────────────────────────────────────────────────── */
 
-Iron_Result_UdpSocket_NetError Iron_net_udp_bind(Iron_String host, int64_t port) {
+Iron_Result_UdpSocket_NetError Iron_Net_udp_bind_result(Iron_String host, int64_t port) {
     Iron_Result_UdpSocket_NetError out;
     out.v0.fd = -1;
     out.v0.stamp = 0;
     out.v1    = iron_net_err_none();
 
+    /* A host that cannot be used is reported as tcp_listen reports it. */
     if (!iron_net_port_ok(port)) {
-        out.v1 = iron_net_err_code(IRON_ERR_NET_INVALID_ARGUMENT);
+        out.v1 = iron_net_err_argument("port");
         return out;
     }
     if (!iron_net_host_ok(&host)) {
-        out.v1 = iron_net_err_code(IRON_ERR_NET_BAD_IP);
+        net_last.argument = "host";
+        out.v1 = iron_net_err_code(IRON_ERR_NET_ADDR_NOT_AVAIL);
         return out;
     }
 
@@ -1276,13 +1403,15 @@ Iron_Result_UdpSocket_NetError Iron_net_udp_bind(Iron_String host, int64_t port)
     struct addrinfo *res = NULL;
     int gai = getaddrinfo(host_c[0] ? host_c : NULL, service, &hints, &res);
     if (gai != 0 || !res) {
-        out.v1 = iron_net_err_code(IRON_ERR_NET_BAD_IP);
+        if (res) freeaddrinfo(res);
+        out.v1 = iron_net_err_resolve(gai, IRON_ERR_NET_ADDR_NOT_AVAIL);
         return out;
     }
 
     iron_sock_t bound_fd = IRON_INVALID_SOCK;
     int last_err = 0;
     for (struct addrinfo *ai = res; ai != NULL; ai = ai->ai_next) {
+        iron_net_format_sockaddr(ai->ai_addr, net_last.endpoint, sizeof(net_last.endpoint));
         iron_sock_t s = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
         if (s == IRON_INVALID_SOCK) {
             last_err = IRON_NET_LAST_ERR();
@@ -1298,9 +1427,9 @@ Iron_Result_UdpSocket_NetError Iron_net_udp_bind(Iron_String host, int64_t port)
                        (const char *)&v6only, sizeof(v6only));
         }
 
-        int one = 1;
-        setsockopt(s, SOL_SOCKET, SO_REUSEADDR,
-                   (const char *)&one, sizeof(one));
+        /* No SO_REUSEADDR: on a UDP socket it lets a second socket bind
+         * an address and port that are in use, and the datagrams then
+         * reach only one of the two. A bind of a port in use fails. */
 
         if (bind(s, ai->ai_addr, (socklen_t)ai->ai_addrlen) != 0) {
             last_err = IRON_NET_LAST_ERR();
@@ -1316,19 +1445,12 @@ Iron_Result_UdpSocket_NetError Iron_net_udp_bind(Iron_String host, int64_t port)
     freeaddrinfo(res);
 
     if (bound_fd == IRON_INVALID_SOCK) {
-        if (last_err == 0) {
-            out.v1 = iron_net_err_code(IRON_ERR_NET_UNKNOWN);
-        } else {
-#ifdef _WIN32
-            out.v1 = iron_net_err_code(iron_net_translate_wsa(last_err));
-#else
-            out.v1 = iron_net_err_code(iron_net_translate_errno(last_err));
-#endif
-        }
+        out.v1 = last_err == 0 ? iron_net_err_code(IRON_ERR_NET_UNKNOWN)
+                               : iron_net_err_of(last_err);
         return out;
     }
 
-    out.v0.stamp = iron_net_own((int64_t)bound_fd);
+    out.v0.stamp = iron_net_own((int64_t)bound_fd, false);
     if (out.v0.stamp == 0) {
         IRON_NET_CLOSE((int64_t)bound_fd);
         out.v1 = iron_net_err_code(IRON_ERR_NET_NO_MEMORY);
@@ -1358,7 +1480,7 @@ static Iron_Result_Int_NetError iron_udp_sendto_flat(Iron_UdpSocket s,
     out.v1 = iron_net_err_none();
 
     if (!iron_net_port_ok(port)) {
-        out.v1 = iron_net_err_code(IRON_ERR_NET_INVALID_ARGUMENT);
+        out.v1 = iron_net_err_argument("port");
         return out;
     }
 
@@ -1387,17 +1509,32 @@ static Iron_Result_Int_NetError iron_udp_sendto_flat(Iron_UdpSocket s,
         sin6->sin6_family = AF_INET6;
         sin6->sin6_port   = htons((uint16_t)port);
         memcpy(&sin6->sin6_addr, addr_bytes, 16);
-#ifndef _WIN32
+        /* The zone is an interface: its number, or (not on Windows) its
+         * name. One that names no interface is an error; it used to be
+         * sent with scope 0, to whatever the system chose. */
         size_t zlen = iron_string_byte_len(&addr_zone);
-        if (zlen > 0 && zlen < IF_NAMESIZE) {
-            char zbuf[IF_NAMESIZE];
-            memcpy(zbuf, iron_string_cstr(&addr_zone), zlen);
-            zbuf[zlen] = '\0';
-            sin6->sin6_scope_id = if_nametoindex(zbuf);
-        }
-#else
-        (void)addr_zone;
+        if (zlen > 0) {
+            const char *zone = iron_string_cstr(&addr_zone);
+            uint32_t scope = 0;
+            bool digits = zlen <= 9;
+            for (size_t zi = 0; digits && zi < zlen; zi++) {
+                if (zone[zi] < '0' || zone[zi] > '9') digits = false;
+                else scope = scope * 10 + (uint32_t)(zone[zi] - '0');
+            }
+#ifndef _WIN32
+            if (!digits && zlen < IF_NAMESIZE && memchr(zone, '\0', zlen) == NULL) {
+                char zbuf[IF_NAMESIZE];
+                memcpy(zbuf, zone, zlen);
+                zbuf[zlen] = '\0';
+                scope = (uint32_t)if_nametoindex(zbuf);
+            }
 #endif
+            if (scope == 0) {
+                out.v1 = iron_net_err_argument("zone");
+                return out;
+            }
+            sin6->sin6_scope_id = scope;
+        }
         dst_len = sizeof(*sin6);
     } else {
         out.v1 = iron_net_err_code(IRON_ERR_NET_AF_NOT_SUPPORTED);
@@ -1406,6 +1543,11 @@ static Iron_Result_Int_NetError iron_udp_sendto_flat(Iron_UdpSocket s,
 
     size_t      blen  = iron_string_byte_len(&buf);
     const char *bytes = iron_string_cstr(&buf);
+
+    /* What a failure names: the destination, and the datagram's length. */
+    iron_net_format_sockaddr((const struct sockaddr *)&dst, net_last.endpoint,
+                             sizeof(net_last.endpoint));
+    net_last.count = (int64_t)blen;
 
     IronNetOwned *own;
     int refused = iron_net_pin(s.fd, s.stamp, &own);
@@ -1466,7 +1608,7 @@ static Iron_Result_Int_NetError iron_udp_sendto_flat(Iron_UdpSocket s,
     return out;
 }
 
-Iron_Result_Int_NetError Iron_net_udp_sendto_v4(Iron_UdpSocket s,
+Iron_Result_Int_NetError Iron_Net_udp_sendto_v4_result(Iron_UdpSocket s,
                                                   Iron_String    buf,
                                                   Iron_IPv4Addr  addr,
                                                   int64_t        port,
@@ -1485,7 +1627,7 @@ Iron_Result_Int_NetError Iron_net_udp_sendto_v4(Iron_UdpSocket s,
                                  port, timeout);
 }
 
-Iron_Result_Int_NetError Iron_net_udp_sendto_v6(Iron_UdpSocket s,
+Iron_Result_Int_NetError Iron_Net_udp_sendto_v6_result(Iron_UdpSocket s,
                                                   Iron_String    buf,
                                                   Iron_IPv6Addr  addr,
                                                   int64_t        port,
@@ -1572,7 +1714,7 @@ static Iron_UdpRecvResult iron_net_udp_recv_engine(Iron_UdpSocket s,
     out.err         = iron_net_err_none();
 
     if (!buf || cap <= 0 || (uint64_t)cap > (uint64_t)INT_MAX) {
-        out.err = iron_net_err_code(IRON_ERR_NET_INVALID_ARGUMENT);
+        out.err = iron_net_err_argument("max_bytes");
         return out;
     }
 
@@ -1683,18 +1825,19 @@ static Iron_String iron_udp_format_sender(const Iron_UdpRecvResult *raw) {
     return iron_string_from_cstr(text, address_len);
 }
 
-Iron_UdpPacket Iron_udpsocket_recvfrom(Iron_UdpSocket s,
-                                        int64_t max_bytes,
-                                        int64_t timeout) {
+/* One datagram as the record of net.iron. A datagram longer than
+ * `max_bytes` is a success: `data` is its first `max_bytes` bytes and
+ * `truncated` is set. *code is the error, 0 for a datagram. */
+Iron_UdpPacket Iron_UdpSocket_recvfrom_packet_result(Iron_UdpSocket s, int64_t max_bytes,
+                                                     int64_t timeout, int64_t *code) {
     Iron_UdpPacket out;
     out.data = iron_string_from_literal("", 0);
     out.address = iron_string_from_literal("", 0);
     out.port = 0;
-    out.truncated = 0;
-    out.error = iron_net_err_none();
+    out.truncated = false;
 
     if (max_bytes <= 0 || (uint64_t)max_bytes > (uint64_t)INT_MAX) {
-        out.error = iron_net_err_code(IRON_ERR_NET_INVALID_ARGUMENT);
+        *code = iron_net_err_argument("max_bytes").code;
         return out;
     }
     /* No datagram is larger than 65535 bytes: a larger max_bytes does not
@@ -1702,7 +1845,7 @@ Iron_UdpPacket Iron_udpsocket_recvfrom(Iron_UdpSocket s,
     if (max_bytes > 65536) max_bytes = 65536;
     uint8_t *buffer = (uint8_t *)malloc((size_t)max_bytes);
     if (!buffer) {
-        out.error = iron_net_err_code(IRON_ERR_NET_NO_MEMORY);
+        *code = IRON_ERR_NET_NO_MEMORY;
         return out;
     }
 
@@ -1714,8 +1857,8 @@ Iron_UdpPacket Iron_udpsocket_recvfrom(Iron_UdpSocket s,
     }
     out.address = iron_udp_format_sender(&raw);
     out.port = raw.port;
-    out.truncated = raw.err.code == IRON_ERR_NET_MSG_TOO_LARGE ? 1 : 0;
-    out.error = raw.err;
+    out.truncated = raw.err.code == IRON_ERR_NET_MSG_TOO_LARGE;
+    *code = out.truncated ? 0 : raw.err.code;
     free(buffer);
     return out;
 }
@@ -1898,16 +2041,17 @@ static Iron_List_Iron_Address build_address_list_from_addrinfo(
     return list;
 }
 
-Iron_Tuple__Address__NetError Iron_net_lookup_host(Iron_String name,
-                                                    int64_t timeout_ms)
+Iron_Result_AddressList_NetError Iron_Net_lookup_host_result(Iron_String name,
+                                                             int64_t timeout_ms)
 {
-    Iron_Tuple__Address__NetError out;
+    Iron_Result_AddressList_NetError out;
     memset(&out, 0, sizeof(out));
     out.v1 = iron_net_err_none();
 
     /* A name holding a zero byte is no host name: getaddrinfo would look
      * up its prefix ("127.0.0.1\0evil" resolved to 127.0.0.1). */
     if (!iron_net_host_ok(&name)) {
+        net_last.argument = "name";
         out.v1 = iron_net_err_code(IRON_ERR_NET_BAD_HOST);
         return out;
     }
@@ -2002,7 +2146,7 @@ Iron_Tuple__Address__NetError Iron_net_lookup_host(Iron_String name,
         Iron_poolwait_destroy(job->wait);
         iron_string_release(&job->name_copy);
         free(job);
-        out.v1 = iron_net_err_code(code);
+        out.v1 = iron_net_err_resolve(eai, code);
         return out;
     }
 
@@ -2019,4 +2163,217 @@ Iron_Tuple__Address__NetError Iron_net_lookup_host(Iron_String name,
 
     out.v1 = iron_net_err_none();
     return out;
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+ * The Iron side of the module (#1879)
+ *
+ * net.iron declares these as private functions (`Net._tcp_dial` is
+ * Iron_net__tcp_dial, and so on) and wraps each in the public operation
+ * that returns a Result. Each one runs the engine above, answers with the
+ * value alone and leaves the failure in the thread's last error, which
+ * the wrapper turns into a NetError at once.
+ * ═══════════════════════════════════════════════════════════════════════════ */
+
+/* Ends an operation on a socket value: the code, and on a failure the
+ * endpoint the value names unless the engine already left one. */
+static void net_last_end_socket(int64_t code, int64_t fd, int64_t stamp, bool peer) {
+    net_last.code = code;
+    if (code != 0 && net_last.endpoint[0] == '\0') {
+        iron_net_last_endpoint_of(fd, stamp, peer);
+    }
+}
+
+Iron_TcpSocket Iron_net__tcp_dial(Iron_String host, int64_t port, int64_t timeout) {
+    net_last_begin();
+    Iron_Result_TcpSocket_Error r = Iron_Net_tcp_dial_result(host, port, timeout);
+    net_last.code = r.v1.code != 0 && net_last.iron_code != 0 ? net_last.iron_code : r.v1.code;
+    return r.v0;
+}
+
+Iron_TcpListener Iron_net__tcp_listen(Iron_String host, int64_t port) {
+    net_last_begin();
+    Iron_Result_TcpListener_Error r = Iron_Net_tcp_listen_result(host, port);
+    net_last.code = r.v1.code;
+    return r.v0;
+}
+
+Iron_TcpSocket Iron_tcplistener__accept(Iron_TcpListener l, int64_t timeout) {
+    net_last_begin();
+    Iron_Result_TcpSocket_Error r = Iron_TcpListener_accept_result(l, timeout);
+    net_last_end_socket(r.v1.code, l.fd, l.stamp, false);
+    return r.v0;
+}
+
+Iron_String Iron_tcpsocket__read(Iron_TcpSocket s, int64_t max_bytes, int64_t timeout) {
+    net_last_begin();
+    bool ended = false;
+    Iron_Result_String_NetError r = iron_net_read_string(s, max_bytes, timeout, &ended);
+    net_last_end_socket(r.v1.code, s.fd, s.stamp, true);
+    if (ended) net_last.code = IRON_NET_LAST_END;
+    return r.v0;
+}
+
+/* 0 when the whole buffer was written; otherwise the count of the last
+ * error is what was written before the failure. */
+int64_t Iron_tcpsocket__write(Iron_TcpSocket s, Iron_String buf, int64_t timeout) {
+    net_last_begin();
+    Iron_Result_Int_Error r = Iron_TcpSocket_write_string_result(s, buf, timeout);
+    net_last_end_socket(r.v1.code, s.fd, s.stamp, true);
+    net_last.count = r.v0;
+    return r.v1.code;
+}
+
+Iron_UdpSocket Iron_net__udp_bind(Iron_String host, int64_t port) {
+    net_last_begin();
+    Iron_Result_UdpSocket_NetError r = Iron_Net_udp_bind_result(host, port);
+    net_last.code = r.v1.code;
+    return r.v0;
+}
+
+int64_t Iron_net__udp_sendto_v4(Iron_UdpSocket s, Iron_String buf, Iron_IPv4Addr addr,
+                                int64_t port, int64_t timeout) {
+    net_last_begin();
+    Iron_Result_Int_NetError r = Iron_Net_udp_sendto_v4_result(s, buf, addr, port, timeout);
+    net_last.code = r.v1.code;
+    return r.v1.code;
+}
+
+int64_t Iron_net__udp_sendto_v6(Iron_UdpSocket s, Iron_String buf, Iron_IPv6Addr addr,
+                                int64_t port, int64_t timeout) {
+    net_last_begin();
+    Iron_Result_Int_NetError r = Iron_Net_udp_sendto_v6_result(s, buf, addr, port, timeout);
+    net_last.code = r.v1.code;
+    return r.v1.code;
+}
+
+Iron_UdpPacket Iron_udpsocket__recvfrom(Iron_UdpSocket s, int64_t max_bytes, int64_t timeout) {
+    net_last_begin();
+    int64_t code = 0;
+    Iron_UdpPacket packet = Iron_UdpSocket_recvfrom_packet_result(s, max_bytes, timeout, &code);
+    net_last_end_socket(code, s.fd, s.stamp, false);
+    return packet;
+}
+
+Iron_IPv4Addr Iron_ipv4addr__parse(Iron_String s) {
+    net_last_begin();
+    Iron_Result_IPv4Addr_NetError r = Iron_Net_ipv4addr_parse_result(s);
+    net_last.code = r.v1.code;
+    return r.v0;
+}
+
+Iron_IPv6Addr Iron_ipv6addr__parse(Iron_String s) {
+    net_last_begin();
+    Iron_Result_IPv6Addr_NetError r = Iron_Net_ipv6addr_parse_result(s);
+    net_last.code = r.v1.code;
+    return r.v0;
+}
+
+/* `IPv4Addr.format` and `IPv6Addr.format` of net.iron. A value that names
+ * no address broke the invariant of its type: the program stops, as it
+ * does on an index out of range (it used to get ""). */
+static IRON_NORETURN void iron_net_panic_address(const char *what) {
+    fflush(stdout);
+    fprintf(stderr, "iron: panic: %s\n", what);
+    fflush(stderr);
+    abort();
+}
+
+Iron_String Iron_ipv4addr_format(Iron_IPv4Addr a) {
+    if (a.a < 0 || a.a > 255 || a.b < 0 || a.b > 255 || a.c < 0 || a.c > 255 ||
+        a.d < 0 || a.d > 255) {
+        iron_net_panic_address("IPv4Addr.format: an octet is outside 0..255");
+    }
+    return Iron_Net_ipv4addr_format(a);
+}
+
+Iron_String Iron_ipv6addr_format(Iron_IPv6Addr a) {
+    if (iron_string_byte_len(&a.bytes) != 16) {
+        iron_net_panic_address("IPv6Addr.format: bytes is not 16 bytes long");
+    }
+    return Iron_Net_ipv6addr_format(a);
+}
+
+Iron_List_Iron_Address Iron_net__lookup_host(Iron_String name, int64_t timeout) {
+    net_last_begin();
+    Iron_Result_AddressList_NetError r = Iron_Net_lookup_host_result(name, timeout);
+    net_last.code = r.v1.code;
+    return r.v0;
+}
+
+/* Which NetError variant the last failure is; the numbers are those
+ * `Net._error` of net.iron goes by. 0: no failure, -1: end of stream. */
+int64_t Iron_net__error_kind(void) {
+    int64_t code = net_last.code;
+    if (code == 0) return 0;
+    if (code == IRON_NET_LAST_END) return -1;
+    if (net_last.resolve) return 3;                   /* Resolve */
+    if (net_last.argument && net_last.argument[0] != '\0') return 1; /* InvalidArgument */
+    switch (code) {
+        case IRON_ERR_NET_INVALID_ARGUMENT: return 1;
+        case IRON_ERR_NET_BAD_IP:           return 2; /* BadAddress */
+        case IRON_ERR_NET_CONN_REFUSED:     return 4; /* Refused */
+        case IRON_ERR_NET_UNREACHABLE:      return 5; /* Unreachable */
+        case IRON_ERR_NET_ADDR_IN_USE:      return 6; /* AddressInUse */
+        case IRON_ERR_NET_ADDR_NOT_AVAIL:   return 7; /* AddressNotAvailable */
+        case IRON_ERR_NET_PERMISSION:       return 8; /* PermissionDenied */
+        case IRON_ERR_NET_CONN_RESET:
+        case IRON_ERR_NET_CONN_ABORTED:     return 9; /* Reset */
+        case IRON_ERR_NET_TIMEOUT:          return 10; /* TimedOut */
+        case IRON_ERR_NET_MSG_TOO_LARGE:    return 11; /* MessageTooLarge */
+        case IRON_ERR_NET_NO_MEMORY:        return 12; /* OutOfMemory */
+        /* The program closed the socket, or the value never held one.
+         * With a system error number it is the system that refused the
+         * descriptor, which is reported as such. */
+        case IRON_ERR_NET_CLOSED:
+        case IRON_ERR_NET_BAD_FD:           return net_last.sys == 0 ? 13 : 14; /* Closed */
+        default:                            return 14; /* Other */
+    }
+}
+
+/* The system's error number, or the getaddrinfo code of a Resolve. */
+int64_t Iron_net__error_errno(void) {
+    return net_last.resolve ? net_last.eai : net_last.sys;
+}
+
+int64_t Iron_net__error_count(void) { return net_last.count; }
+
+Iron_String Iron_net__error_argument(void) {
+    const char *a = net_last.argument ? net_last.argument : "";
+    return iron_string_from_cstr(a, strlen(a));
+}
+
+Iron_String Iron_net__error_endpoint(void) {
+    return iron_string_from_cstr(net_last.endpoint, strlen(net_last.endpoint));
+}
+
+/* The text of the cause: gai_strerror, the system's message for the error
+ * number, or a description of a failure that has no number. */
+Iron_String Iron_net__error_message(void) {
+    const char *text = NULL;
+#ifdef _WIN32
+    char buf[256];
+#endif
+    if (net_last.resolve) {
+        text = net_last.eai != 0 ? gai_strerror((int)net_last.eai)
+                                 : "the name has no address";
+    } else if (net_last.sys != 0) {
+#ifdef _WIN32
+        DWORD n = FormatMessageA(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
+                                 NULL, (DWORD)net_last.sys, 0, buf, (DWORD)sizeof(buf), NULL);
+        while (n > 0 && (buf[n - 1] == '\r' || buf[n - 1] == '\n' || buf[n - 1] == ' ')) n--;
+        buf[n] = '\0';
+        text = n > 0 ? buf : "unknown system error";
+#else
+        text = strerror((int)net_last.sys);
+#endif
+    } else {
+        switch (net_last.code) {
+            case IRON_ERR_NET_AF_NOT_SUPPORTED: text = "address family not supported"; break;
+            case IRON_ERR_NET_NOT_CONNECTED:    text = "the socket is not connected"; break;
+            default:                            text = "the operation failed without a system error"; break;
+        }
+    }
+    if (!text) text = "";
+    return iron_string_from_cstr(text, strlen(text));
 }

@@ -1,32 +1,27 @@
 #ifndef IRON_NET_H
 #define IRON_NET_H
 
-/* iron_net.h — Phase 59 P02/P03 TCP + UDP + IP stdlib surface.
+/* iron_net.h: the C side of the `net` module.
  *
- * This header is consumed by:
- *   - src/stdlib/iron_net.c (the C implementation)
- *   - tests/unit/test_stdlib_net_tcp.c (the P02 TCP Unity tests)
- *   - tests/unit/test_stdlib_net_udp.c (the P03 UDP Unity tests)
- *   - tests/unit/test_stdlib_net_ip.c  (the P03 IP address Unity tests)
+ * Included by iron_net.c, by the modules of the library built on it
+ * (http, websocket, mysql, tls) and by the unit tests. Generated C does
+ * not include it: the compiler declares the functions net.iron names.
  *
- * It is intentionally NOT included by the Iron codegen output. Generated
- * C files receive extern prototypes for the stub functions through the
- * emit_c.c Phase 3 "is_extern && !extern_c_name" branch, which lands the
- * prototypes in ctx.prototypes AFTER the compiler's own struct body
- * emission — avoiding the double-definition conflict that arises when
- * both the header and the compiler declare struct Iron_NetError etc.
+ * Two layers:
  *
- * All blocking operations take an Int millisecond timeout and honour it
- * via Iron_Deadline (P01a) + iron_net_poll (non-blocking socket +
- * poll/WSAPoll). Error codes come from iron_errors.h (P01a).
+ *   - The engines (`Iron_Net_*_result`, `Iron_TcpSocket_*_result`, ...)
+ *     answer with a value and an Iron_NetError code of iron_errors.h.
+ *     They are what the other C modules and the unit tests call.
+ *   - The Iron side (`Iron_net__tcp_dial` for `Net._tcp_dial`, and so on)
+ *     answers with the value alone and leaves the cause of a failure in
+ *     the thread's last error, read through `Iron_net__error_*`. net.iron
+ *     wraps each in the public operation that returns
+ *     Result[T, NetError] (#1879). The public operations are Iron
+ *     functions, so no C function may be named as one would be
+ *     (`Iron_net_tcp_dial`, `Iron_tcpsocket_read`, ...).
  *
- * Phase 59 P03 addendum: UDP socket primitives (Iron_UdpSocket), typed
- * IPv4/IPv6 address types, and IP parse/format wrappers. See iron_net.c
- * for the zone-identifier handling and dual-stack bind policy. The Iron
- * frontend has no `variant` keyword, so the Iron-side enum lives in
- * stdlib/net.iron as `enum Address { V4(IPv4Addr), V6(IPv6Addr) }` — the
- * C side exposes flat v4/v6 sendto helpers that the Iron wrapper
- * dispatches into via `match`.
+ * All blocking operations take an Int millisecond timeout, one budget for
+ * the whole call.
  */
 
 #include <stdint.h>
@@ -34,11 +29,13 @@
 #include "runtime/iron_runtime.h"
 #include "runtime/iron_errors.h"
 
-/* ── Object types — must stay layout-compatible with the Iron-side
- * `object NetError { val code: Int }`,
+/* ── Object types. Iron_TcpSocket and Iron_TcpListener must stay
+ * layout-compatible with the Iron-side
  * `object TcpSocket { val fd: Int  val stamp: Int }`,
  * `object TcpListener { val fd: Int  val stamp: Int }`
- * declared in src/stdlib/net.iron.
+ * declared in src/stdlib/net.iron. Iron_NetError here is the code an
+ * engine answers with (0: success); it is not the Iron enum NetError,
+ * which only generated code defines.
  *
  * `stamp` says which socket the value owns: the registration iron_net.c
  * made when it opened the descriptor. An operation acts on `fd` only
@@ -49,8 +46,7 @@ typedef struct Iron_NetError    { int64_t code; } Iron_NetError;
 typedef struct Iron_TcpSocket   { int64_t fd; int64_t stamp; } Iron_TcpSocket;
 typedef struct Iron_TcpListener { int64_t fd; int64_t stamp; } Iron_TcpListener;
 
-/* ── Tuple typedefs — layout-compatible with emit_ensure_tuple output
- * for (TcpSocket, NetError), (TcpListener, NetError), (Int, NetError). */
+/* ── What an engine answers with: the value and the code. */
 typedef struct {
     Iron_TcpSocket v0;
     Iron_NetError  v1;
@@ -77,18 +73,12 @@ typedef Iron_Tuple_TcpListener_NetError Iron_Result_TcpListener_Error;
 typedef Iron_Tuple_Int_NetError         Iron_Result_Int_Error;
 typedef Iron_Tuple_String_NetError      Iron_Result_String_NetError;
 
-/* ── C wrapper functions.
- *
- * The Iron compiler lowers `Net.tcp_dial(...)` etc. via hir_to_lir's
- * method-call mangling (lowercase type name) to `Iron_net_tcp_dial(...)`.
- * The symbols below must spell `Iron_net_*` / `Iron_tcpsocket_*` /
- * `Iron_tcplistener_*` exactly. */
+/* ── TCP engines ───────────────────────────────────────────────────────── */
 
-Iron_Result_TcpSocket_Error   Iron_net_tcp_dial(Iron_String host, int64_t port, int64_t timeout);
-Iron_Result_TcpListener_Error Iron_net_tcp_listen(Iron_String host, int64_t port);
+Iron_Result_TcpSocket_Error   Iron_Net_tcp_dial_result(Iron_String host, int64_t port, int64_t timeout);
+Iron_Result_TcpListener_Error Iron_Net_tcp_listen_result(Iron_String host, int64_t port);
 
-Iron_Result_TcpSocket_Error Iron_tcplistener_accept(Iron_TcpListener l, int64_t timeout);
-void                         Iron_tcplistener_close(Iron_TcpListener l);
+Iron_Result_TcpSocket_Error Iron_TcpListener_accept_result(Iron_TcpListener l, int64_t timeout);
 
 /* dial and listen for a module of the library that manages the descriptor
  * itself (http, websocket, mysql): the result owns nothing (stamp 0), the
@@ -97,13 +87,15 @@ void                         Iron_tcplistener_close(Iron_TcpListener l);
 Iron_Result_TcpSocket_Error   iron_net_tcp_dial_raw(Iron_String host, int64_t port, int64_t timeout);
 Iron_Result_TcpListener_Error iron_net_tcp_listen_raw(Iron_String host, int64_t port);
 
-Iron_Result_String_NetError Iron_tcpsocket_read(Iron_TcpSocket s, int64_t max_bytes,
-                                                 int64_t timeout);
-Iron_Result_Int_Error Iron_tcpsocket_write(Iron_TcpSocket s, Iron_String buf, int64_t timeout);
-void                  Iron_tcpsocket_close(Iron_TcpSocket s);
+/* One read of up to max_bytes as a String ("" with code 0 at end of
+ * stream), and a write of the whole buffer (the count is what was
+ * written, also on a failure). */
+Iron_Result_String_NetError Iron_TcpSocket_read_string_result(Iron_TcpSocket s, int64_t max_bytes,
+                                                               int64_t timeout);
+Iron_Result_Int_Error Iron_TcpSocket_write_string_result(Iron_TcpSocket s, Iron_String buf,
+                                                          int64_t timeout);
 
-/* Raw work-engine declarations used by the Unity tests. These funnel to
- * the same recv()/send() path as the Iron_String-facing wrappers. */
+/* The same on byte buffers: one recv, one send. */
 Iron_Result_Int_Error Iron_net_tcp_recv_bytes(Iron_TcpSocket s,
                                                 uint8_t *buf,
                                                 int64_t cap,
@@ -113,22 +105,10 @@ Iron_Result_Int_Error Iron_net_tcp_send_bytes(Iron_TcpSocket s,
                                                 int64_t len,
                                                 int64_t timeout);
 
-/* ── Capital-first aliases used by the Unity tests so callers can spell
- * Iron_Net_tcp_listen_result() etc. in the Iron_io_read_file_result style
- * the plan's "contains" references expect. These are static-inline
- * forwarders. */
-static inline Iron_Result_TcpSocket_Error
-Iron_Net_tcp_dial_result(Iron_String host, int64_t port, int64_t timeout) {
-    return Iron_net_tcp_dial(host, port, timeout);
-}
-static inline Iron_Result_TcpListener_Error
-Iron_Net_tcp_listen_result(Iron_String host, int64_t port) {
-    return Iron_net_tcp_listen(host, port);
-}
-static inline Iron_Result_TcpSocket_Error
-Iron_TcpListener_accept_result(Iron_TcpListener l, int64_t timeout) {
-    return Iron_tcplistener_accept(l, timeout);
-}
+/* `TcpSocket.close` and `TcpListener.close` of net.iron. */
+void Iron_tcpsocket_close(Iron_TcpSocket s);
+void Iron_tcplistener_close(Iron_TcpListener l);
+
 static inline Iron_Result_Int_Error
 Iron_TcpSocket_read_result(Iron_TcpSocket s, uint8_t *buf, int64_t cap, int64_t timeout) {
     return Iron_net_tcp_recv_bytes(s, buf, cap, timeout);
@@ -154,8 +134,7 @@ typedef struct Iron_UdpSocket { int64_t fd; int64_t stamp; } Iron_UdpSocket;
  * `struct Iron_IPv4Addr { int64_t a, b, c, d; }`.
  *
  * Rationale: the Iron-side `object IPv4Addr { val a, b, c, d: Int }` is
- * the canonical layout because it flows through Iron functions by value
- * and through the Iron tuple-return code path. The C side must match
+ * the canonical layout because it flows through Iron functions by value. The C side must match
  * byte-for-byte — same struct, same order, same int64_t fields. The C
  * wrappers (inet_pton/inet_ntop helpers) convert between the 4 int64
  * octet-in-low-byte representation and the contiguous uint8_t[4] that
@@ -201,25 +180,23 @@ typedef Iron_Tuple_IPv4Addr_NetError  Iron_Result_IPv4Addr_NetError;
 typedef Iron_Tuple_IPv6Addr_NetError  Iron_Result_IPv6Addr_NetError;
 typedef Iron_Tuple_Int_NetError       Iron_Result_Int_NetError;  /* shared with TCP */
 
-/* ── UDP wrappers ──────────────────────────────────────────────────────── */
-Iron_Result_UdpSocket_NetError Iron_net_udp_bind(Iron_String host, int64_t port);
+/* ── UDP engines ───────────────────────────────────────────────────────── */
+Iron_Result_UdpSocket_NetError Iron_Net_udp_bind_result(Iron_String host, int64_t port);
 
-/* Flat v4 / v6 sendto helpers. The Iron-side `UdpSocket.sendto(addr: Address, ...)`
- * stub pattern-matches and dispatches into one of these. */
-Iron_Result_Int_NetError Iron_net_udp_sendto_v4(Iron_UdpSocket s,
-                                                 Iron_String    buf,
-                                                 Iron_IPv4Addr  addr,
-                                                 int64_t        port,
-                                                 int64_t        timeout);
+Iron_Result_Int_NetError Iron_Net_udp_sendto_v4_result(Iron_UdpSocket s,
+                                                        Iron_String    buf,
+                                                        Iron_IPv4Addr  addr,
+                                                        int64_t        port,
+                                                        int64_t        timeout);
 
-Iron_Result_Int_NetError Iron_net_udp_sendto_v6(Iron_UdpSocket s,
-                                                 Iron_String    buf,
-                                                 Iron_IPv6Addr  addr,
-                                                 int64_t        port,
-                                                 int64_t        timeout);
+Iron_Result_Int_NetError Iron_Net_udp_sendto_v6_result(Iron_UdpSocket s,
+                                                        Iron_String    buf,
+                                                        Iron_IPv6Addr  addr,
+                                                        int64_t        port,
+                                                        int64_t        timeout);
 
-/* The byte-buffer form is retained for the C-level networking tests and as
- * the allocation-free engine beneath the Iron-facing UdpPacket wrapper. */
+/* The byte-buffer receive: the allocation-free engine beneath the
+ * UdpPacket form. */
 typedef struct {
     int64_t       nbytes;
     int64_t       addr_family;  /* 4 = AF_INET, 6 = AF_INET6, 0 on error */
@@ -239,29 +216,29 @@ typedef struct Iron_UdpPacket {
     Iron_String   data;
     Iron_String   address;
     int64_t       port;
-    int64_t       truncated;
-    Iron_NetError error;
+    bool          truncated;
 } Iron_UdpPacket;
 
-Iron_UdpPacket Iron_udpsocket_recvfrom(Iron_UdpSocket s,
-                                        int64_t max_bytes,
-                                        int64_t timeout);
+/* One datagram as a UdpPacket; *code is the error, 0 for a datagram. A
+ * datagram longer than max_bytes is a datagram: `truncated` is set. */
+Iron_UdpPacket Iron_UdpSocket_recvfrom_packet_result(Iron_UdpSocket s, int64_t max_bytes,
+                                                     int64_t timeout, int64_t *code);
 
+/* `UdpSocket.close` of net.iron. */
 void Iron_udpsocket_close(Iron_UdpSocket s);
 
 /* ── IP address parse/format ───────────────────────────────────────────── */
-/* Names match the hir_to_lir method-call mangling so the generated C
- * can call them as-is. `Iron_ipv4addr_parse` is the mangled form of
- * `IPv4Addr.parse` produced by hir_to_lir.c. */
-Iron_Result_IPv4Addr_NetError Iron_ipv4addr_parse(Iron_String s);
-Iron_String                    Iron_ipv4addr_format(Iron_IPv4Addr a);
-Iron_Result_IPv6Addr_NetError Iron_ipv6addr_parse(Iron_String s);
-Iron_String                    Iron_ipv6addr_format(Iron_IPv6Addr a);
+Iron_Result_IPv4Addr_NetError Iron_Net_ipv4addr_parse_result(Iron_String s);
+Iron_Result_IPv6Addr_NetError Iron_Net_ipv6addr_parse_result(Iron_String s);
+/* "" for a value that names no address (an octet outside 0..255, bytes
+ * that are not 16 long). */
+Iron_String Iron_Net_ipv4addr_format(Iron_IPv4Addr a);
+Iron_String Iron_Net_ipv6addr_format(Iron_IPv6Addr a);
 
 /* ── Phase 59 P04: DNS lookup_host ────────────────────────────────────────
  *
- * Iron-side signature:
- *   func Net.lookup_host(name: String, timeout: Int) -> ([Address], NetError)
+ * Iron-side signature of the private function:
+ *   func Net._lookup_host(name: String, timeout: Int) -> [Address]
  *
  * The `Address` type is an Iron ADT: `enum Address { V4(IPv4Addr), V6(IPv6Addr) }`.
  * The compiler emits:
@@ -309,56 +286,15 @@ typedef struct Iron_List_Iron_Address {
 } Iron_List_Iron_Address;
 #endif
 
-/* The tuple type name MUST match what the Iron compiler emits for
- * `([Address], NetError)` through tuple_build_mangled_name in
- * analyzer/types.c. The tuple mangling algorithm runs iron_type_to_string
- * on each element then sanitizes non-identifier characters to `_`:
- *
- *   [Address]  →  "[Address]"  →  "_Address_"
- *   NetError   →  "NetError"
- *
- * Final:  Iron_Tuple + _ + _Address_ + _ + NetError
- *       = Iron_Tuple__Address__NetError
- *
- * iron_net.c, emit_c.c, and the Unity tests must all reference this
- * exact name or the C linker will see two distinct struct types with
- * compatible layouts but incompatible names. */
-#ifndef IRON_TUPLE_ADDRESS_LIST_NETERROR_DEFINED
-#define IRON_TUPLE_ADDRESS_LIST_NETERROR_DEFINED
 typedef struct {
     Iron_List_Iron_Address v0;
     Iron_NetError          v1;
-} Iron_Tuple__Address__NetError;
-#endif
+} Iron_Result_AddressList_NetError;
 
-typedef Iron_Tuple__Address__NetError Iron_Result_AddressList_NetError;
+/* Resolves a name on the I/O pool within the budget; the list is empty on
+ * a failure. */
+Iron_Result_AddressList_NetError Iron_Net_lookup_host_result(Iron_String name, int64_t timeout_ms);
 
-/* Iron_net_lookup_host — the C impl invoked from the Iron side via
- * hir_to_lir method-call mangling (Net.lookup_host → Iron_net_lookup_host).
- * The capital-first `Iron_Net_lookup_host_result` alias below is the
- * Unity-test-facing spelling. */
-Iron_Tuple__Address__NetError Iron_net_lookup_host(Iron_String name, int64_t timeout_ms);
-
-static inline Iron_Result_AddressList_NetError
-Iron_Net_lookup_host_result(Iron_String name, int64_t timeout_ms) {
-    return Iron_net_lookup_host(name, timeout_ms);
-}
-
-/* ── Capital-first aliases for the Unity tests ─────────────────────────── */
-static inline Iron_Result_UdpSocket_NetError
-Iron_Net_udp_bind_result(Iron_String host, int64_t port) {
-    return Iron_net_udp_bind(host, port);
-}
-static inline Iron_Result_Int_NetError
-Iron_Net_udp_sendto_v4_result(Iron_UdpSocket s, Iron_String buf,
-                                Iron_IPv4Addr addr, int64_t port, int64_t timeout) {
-    return Iron_net_udp_sendto_v4(s, buf, addr, port, timeout);
-}
-static inline Iron_Result_Int_NetError
-Iron_Net_udp_sendto_v6_result(Iron_UdpSocket s, Iron_String buf,
-                                Iron_IPv6Addr addr, int64_t port, int64_t timeout) {
-    return Iron_net_udp_sendto_v6(s, buf, addr, port, timeout);
-}
 static inline Iron_UdpRecvResult
 Iron_UdpSocket_recvfrom_result(Iron_UdpSocket s, uint8_t *buf,
                                  int64_t cap, int64_t timeout) {
@@ -367,22 +303,40 @@ Iron_UdpSocket_recvfrom_result(Iron_UdpSocket s, uint8_t *buf,
 static inline void Iron_UdpSocket_close(Iron_UdpSocket s) {
     Iron_udpsocket_close(s);
 }
-static inline Iron_Result_IPv4Addr_NetError
-Iron_Net_ipv4addr_parse_result(Iron_String s) {
-    return Iron_ipv4addr_parse(s);
-}
-static inline Iron_String
-Iron_Net_ipv4addr_format(Iron_IPv4Addr a) {
-    return Iron_ipv4addr_format(a);
-}
-static inline Iron_Result_IPv6Addr_NetError
-Iron_Net_ipv6addr_parse_result(Iron_String s) {
-    return Iron_ipv6addr_parse(s);
-}
-static inline Iron_String
-Iron_Net_ipv6addr_format(Iron_IPv6Addr a) {
-    return Iron_ipv6addr_format(a);
-}
+
+/* ── The Iron side (#1879): the private functions of net.iron ────────────
+ *
+ * Each answers with the value alone (a socket with fd -1, "", an empty
+ * list on a failure) and leaves the cause in the thread's last error. */
+Iron_TcpSocket   Iron_net__tcp_dial(Iron_String host, int64_t port, int64_t timeout);
+Iron_TcpListener Iron_net__tcp_listen(Iron_String host, int64_t port);
+Iron_TcpSocket   Iron_tcplistener__accept(Iron_TcpListener l, int64_t timeout);
+Iron_String      Iron_tcpsocket__read(Iron_TcpSocket s, int64_t max_bytes, int64_t timeout);
+int64_t          Iron_tcpsocket__write(Iron_TcpSocket s, Iron_String buf, int64_t timeout);
+Iron_UdpSocket   Iron_net__udp_bind(Iron_String host, int64_t port);
+int64_t          Iron_net__udp_sendto_v4(Iron_UdpSocket s, Iron_String buf, Iron_IPv4Addr addr,
+                                         int64_t port, int64_t timeout);
+int64_t          Iron_net__udp_sendto_v6(Iron_UdpSocket s, Iron_String buf, Iron_IPv6Addr addr,
+                                         int64_t port, int64_t timeout);
+Iron_UdpPacket   Iron_udpsocket__recvfrom(Iron_UdpSocket s, int64_t max_bytes, int64_t timeout);
+Iron_IPv4Addr    Iron_ipv4addr__parse(Iron_String s);
+Iron_IPv6Addr    Iron_ipv6addr__parse(Iron_String s);
+/* `IPv4Addr.format`, `IPv6Addr.format`: stop the program on a value that
+ * names no address. */
+Iron_String      Iron_ipv4addr_format(Iron_IPv4Addr a);
+Iron_String      Iron_ipv6addr_format(Iron_IPv6Addr a);
+Iron_List_Iron_Address Iron_net__lookup_host(Iron_String name, int64_t timeout);
+
+/* The last error of this thread. `kind` is the NetError variant (see
+ * Iron_net__error_kind in iron_net.c), 0 for none, -1 for the end of the
+ * stream on a read. `errno` is the system's error number or, for a name
+ * that did not resolve, the getaddrinfo code. */
+int64_t     Iron_net__error_kind(void);
+int64_t     Iron_net__error_errno(void);
+int64_t     Iron_net__error_count(void);
+Iron_String Iron_net__error_argument(void);
+Iron_String Iron_net__error_endpoint(void);
+Iron_String Iron_net__error_message(void);
 
 /* Close a server-side connection without resetting it while the peer is
  * still sending (see iron_net.c). */
