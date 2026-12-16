@@ -637,9 +637,21 @@ Iron_Result_TcpListener_Error iron_net_tcp_listen_raw(Iron_String host, int64_t 
                        (const char*)&v6only, sizeof(v6only));
         }
 
+        /* On POSIX SO_REUSEADDR lets a listener take a port whose earlier
+         * connections are still in TIME_WAIT (a server that restarts); a
+         * port that has a listener is still refused with EADDRINUSE.
+         *
+         * On Windows the option means something else: the bind succeeds on
+         * a port that already has a listener, and which of the two then
+         * gets a connection is not defined. A listen on a port in use
+         * returned a listener there instead of NetError.AddressInUse
+         * (#2025). Windows needs no option to bind a port right after its
+         * listener closed, so none is set. */
+#ifndef _WIN32
         int one = 1;
         setsockopt((iron_sock_t)s, SOL_SOCKET, SO_REUSEADDR,
                    (const char*)&one, sizeof(one));
+#endif
 
         if (bind(s, ai->ai_addr, (socklen_t)ai->ai_addrlen) != 0) {
             last_err = IRON_NET_LAST_ERR();
@@ -1029,6 +1041,10 @@ Iron_Result_Int_Error Iron_net_tcp_send_bytes(Iron_TcpSocket s,
     return out;
 }
 
+#ifdef _WIN32
+#define IRON_NET_WIN_SEND_MAX (64 * 1024)
+#endif
+
 static Iron_Result_Int_Error iron_net_send_engine(int64_t fd,
                                                   const IronNetOwned *own,
                                                   const uint8_t *buf,
@@ -1042,7 +1058,19 @@ static Iron_Result_Int_Error iron_net_send_engine(int64_t fd,
 
     for (;;) {
 #ifdef _WIN32
-        int n = send((SOCKET)fd, (const char*)buf, (int)len, 0);
+        /* One send takes at most IRON_NET_WIN_SEND_MAX bytes. Windows
+         * accepts the whole buffer of a send on a non-blocking socket as
+         * soon as the socket's send buffer has any room, whatever the size:
+         * a write of 64 MiB to a peer that reads nothing returned at once
+         * with all of it held by the system, where POSIX takes what fits
+         * and the write then waits and ends with its time limit (#2025).
+         * In pieces of the send buffer's default size, the system holds at
+         * most that buffer and one piece, the next send waits for room, and
+         * the limit of a write means the same on every system. The callers
+         * already continue after a partial send. It also keeps the length
+         * within the int that send takes. */
+        int piece = len > IRON_NET_WIN_SEND_MAX ? IRON_NET_WIN_SEND_MAX : (int)len;
+        int n = send((SOCKET)fd, (const char*)buf, piece, 0);
 #else
         ssize_t n = send((int)fd, (const char*)buf, (size_t)len, 0);
 #endif

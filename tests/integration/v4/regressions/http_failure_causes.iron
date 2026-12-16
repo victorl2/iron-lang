@@ -189,7 +189,9 @@ func urls_and_arguments() {
 
 func connecting() {
     println("host that does not resolve: {response(Http.get("http://no-such-host.invalid/", 2000))}")
-    println("nothing listens: {response(Http.get("http://127.0.0.1:1/", 2000))}")
+    -- Windows answers a refused connection after about two seconds, so the
+    -- limit is far from that: at 2000 the request timed out there (#2025).
+    println("nothing listens: {response(Http.get("http://127.0.0.1:1/", 30000))}")
     -- TEST-NET-1 (RFC 5737) answers nothing
     println("no answer: {response(Http.get("http://192.0.2.1/", 300))}")
 }
