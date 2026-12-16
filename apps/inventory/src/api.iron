@@ -183,8 +183,9 @@ func has_control(s: String) -> Bool {
     return false
 }
 
-func check_name(v: Json, var errors: [FieldError]) -> String {
-    val s = v.as_string()
+-- The three checks below take the member as read with get_string or get_int:
+-- null when the member is absent or has another type.
+func check_name(s: String?, var errors: [FieldError]) -> String {
     if s == null {
         errors.push(FieldError("name", "must be a string"))
         return ""
@@ -198,8 +199,7 @@ func check_name(v: Json, var errors: [FieldError]) -> String {
     return t
 }
 
-func check_category(v: Json, var errors: [FieldError]) -> String {
-    val s = v.as_string()
+func check_category(s: String?, var errors: [FieldError]) -> String {
     if s == null {
         errors.push(FieldError("category", "must be a string"))
         return ""
@@ -210,8 +210,7 @@ func check_category(v: Json, var errors: [FieldError]) -> String {
     return s
 }
 
-func check_price(v: Json, var errors: [FieldError]) -> Int {
-    val p = v.as_int()
+func check_price(p: Int?, var errors: [FieldError]) -> Int {
     if p == null {
         errors.push(FieldError("price_cents", "must be an integer"))
         return 0
@@ -251,14 +250,15 @@ func json_body(route: Route, request: HttpRequest) -> BodyResult {
     if ct.len() > 0 and not ct.starts_with("application/json") {
         return BodyResult(Json.null(), false, error_reply(route, 415, "expected Content-Type: application/json"))
     }
-    val parsed = Json.parse_with(request.body, JsonLimits(16, 1048576))
-    if parsed.error != 0 {
-        return BodyResult(Json.null(), false, error_reply(route, 400, "malformed JSON: {parsed.error_message}"))
+    match Json.parse_with(request.body, JsonLimits(16, 1048576)) {
+        Result.Err(e) -> return BodyResult(Json.null(), false, error_reply(route, 400, "malformed JSON: {Json.describe(e)}"))
+        Result.Ok(doc) -> {
+            if doc.is_object() {
+                return BodyResult(doc, true, json_reply(route, 200, ""))
+            }
+        }
     }
-    if not parsed.value.is_object() {
-        return BodyResult(Json.null(), false, error_reply(route, 400, "expected a JSON object"))
-    }
-    return BodyResult(parsed.value, true, json_reply(route, 200, ""))
+    return BodyResult(Json.null(), false, error_reply(route, 400, "expected a JSON object"))
 }
 
 -- ── Writing items ─────────────────────────────────────────────────────────
@@ -352,7 +352,7 @@ func create_item_handler(app: shared App, wk: *Worker, request: HttpRequest) -> 
     }
     val doc = body.doc
     var errors: [FieldError] = []
-    val sku_v = doc.get("sku").as_string()
+    val sku_v = doc.get_string("sku")
     var sku = ""
     if sku_v == null {
         errors.push(FieldError("sku", "must be a string"))
@@ -362,12 +362,12 @@ func create_item_handler(app: shared App, wk: *Worker, request: HttpRequest) -> 
             errors.push(FieldError("sku", "must be 1 to 64 of A-Z, a-z, 0-9, -, _ and ."))
         }
     }
-    val name = check_name(doc.get("name"), errors)
-    val category = check_category(doc.get("category"), errors)
-    val price = check_price(doc.get("price_cents"), errors)
+    val name = check_name(doc.get_string("name"), errors)
+    val category = check_category(doc.get_string("category"), errors)
+    val price = check_price(doc.get_int("price_cents"), errors)
     var quantity = 0
     if doc.has("quantity") {
-        val qv = doc.get("quantity").as_int()
+        val qv = doc.get_int("quantity")
         if qv == null or qv < 0 or qv > 1000000000 {
             errors.push(FieldError("quantity", "must be an integer between 0 and 1000000000"))
         } else {
@@ -457,24 +457,21 @@ func update_item_handler(app: shared App, wk: *Worker, id: Int, request: HttpReq
     var p = ItemPatch()
     var fields = 0
     if doc.has("name") {
-        p.name = check_name(doc.get("name"), errors)
+        p.name = check_name(doc.get_string("name"), errors)
         fields += 1
     }
     if doc.has("category") {
-        p.category = check_category(doc.get("category"), errors)
+        p.category = check_category(doc.get_string("category"), errors)
         fields += 1
     }
     if doc.has("price_cents") {
-        p.price_cents = check_price(doc.get("price_cents"), errors)
+        p.price_cents = check_price(doc.get_int("price_cents"), errors)
         fields += 1
     }
-    var i = 0
-    while i < doc.len() {
-        val k = doc.key_at(i)
+    for k in doc.keys() {
         if k != "name" and k != "category" and k != "price_cents" {
             errors.push(FieldError(k, "cannot be changed"))
         }
-        i += 1
     }
     if fields == 0 and errors.len() == 0 {
         errors.push(FieldError("", "nothing to change: give name, category or price_cents"))
@@ -499,13 +496,13 @@ func stock_handler(app: shared App, wk: *Worker, id: Int, request: HttpRequest) 
     }
     val doc = body.doc
     var errors: [FieldError] = []
-    val delta = doc.get("delta").as_int()
+    val delta = doc.get_int("delta")
     if delta == null or delta == 0 or delta < -1000000000 or delta > 1000000000 {
         errors.push(FieldError("delta", "must be a non-zero integer between -1000000000 and 1000000000"))
     }
     var reason = "adjustment"
     if doc.has("reason") {
-        val rv = doc.get("reason").as_string()
+        val rv = doc.get_string("reason")
         if rv == null or rv.len() == 0 or rv.len() > 64 or not all_bytes(rv, false) {
             errors.push(FieldError("reason", "must be 1 to 64 of a-z, 0-9, - and _"))
         } else {

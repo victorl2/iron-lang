@@ -5,7 +5,7 @@ ok true kind object len 7
 "a" "c" true true
 Ann é😀 -1 42
 pointer "b" 1 path 42 missing true
-user,tags,nothing,big,huge,neg,a/b | 3 | name="Ann é😀"
+user,tags,nothing,big,huge,neg,a/b | 3 | name="Ann é😀" | true true true
 [a][b][c]
 {"n":true,"list":["first",1,2,2.5]} len 2
 {"n":true,"list":["first",1,2,2.5]} vs {"n":true,"list":[],"extra":null}

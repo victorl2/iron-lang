@@ -9212,6 +9212,28 @@ return 6005; `is_open` is false once a close frame was received.
 
 ### 9.11.1 `json` (import)
 
+<!-- unreleased -->
+The `json` module is documented in [docs/json.md](json.md). `Json` is a
+JSON value: match on `v.node` (`JsonNode.Null`, `Bool`, `Int`, `Float`,
+`Str`, `Arr`, `Obj`) or use the typed accessors (`as_int() -> Int?`,
+`get(key) -> Json?`, `at(i) -> Json?`, `get_string(key)`,
+`pointer("/a/0")`, `path("a.0")`), which return `null` where nothing is
+there. Arrays and objects are shared between copies of a `Json` (`clone()`
+makes a deep copy) and keep their insertion order; integers that fit in 64
+bits stay `Int`. `Json.parse(text)` is a strict RFC 8259 parser that
+returns a `Result[Json, JsonError]` (section 9.1.1); a `JsonError` says
+which failure it was (`Expected`, `Syntax`, `TooDeep`, `TooLarge`,
+`BadUtf8`, `BadString`, `BadNumber`) and keeps what was expected or what
+is wrong and a `JsonPosition` (`offset`, `line`, `column`), and
+`Json.describe(error)` is the error as one line of text.
+`Json.parse_with(text, JsonLimits(max_depth, max_bytes))` bounds untrusted
+input. `to_string()`, `pretty()` and `format(indent, sort_keys)` serialize
+with shortest round-trip floats. `JsonWriter` streams JSON into a native
+buffer, and `JsonDoc.parse(text)` and `JsonReader.parse(text)` (both a
+`Result` with the same `JsonError`) read a document without building a
+tree.
+<!-- /unreleased -->
+<!-- released:
 The `json` module is documented in [docs/json.md](json.md). `Json` is a
 JSON value: match on `v.node` (`JsonNode.Null`, `Bool`, `Int`, `Float`,
 `Str`, `Arr`, `Obj`) or use the typed accessors (`as_int() -> Int?`,
@@ -9225,15 +9247,27 @@ JsonLimits(max_depth, max_bytes))` bounds untrusted input.
 `to_string()`, `pretty()` and `format(indent, sort_keys)` serialize with
 shortest round-trip floats. `JsonWriter` streams JSON into a native buffer
 and `JsonReader` walks a document without building a tree.
+-->
 
+<!-- unreleased -->
 ```iron
 import json
 
 func main() {
-    val r = Json.parse("\{\"id\": 7, \"tags\": [\"a\"], \"price\": 9.5}")
-    val doc = r.value
-    doc.get("tags").push(Json.str("b"))
-    println("{r.error} {doc.get_int("id")} {doc.get("price").as_float()} {doc}")
+    match Json.parse("\{\"id\": 7, \"tags\": [\"a\"], \"price\": 9.5}") {
+        Result.Ok(doc) -> {
+            val tags = doc.get("tags")
+            if tags != null {
+                tags.push(Json.str("b"))
+            }
+            println("{doc.get_int("id")} {doc.get_float("price")} {doc.get("missing") == null} {doc}")
+        }
+        Result.Err(e) -> println(Json.describe(e))
+    }
+    match Json.parse("[1, 2,]") {
+        Result.Ok(doc) -> println("{doc}")
+        Result.Err(e) -> println(Json.describe(e))
+    }
     val w = JsonWriter.compact()
     w.begin_object()
     w.field_string("name", "Ann")
@@ -9244,9 +9278,11 @@ func main() {
 ```
 
 ```output
-0 7 9.5 {"id":7,"tags":["a","b"],"price":9.5}
+7 9.5 true {"id":7,"tags":["a","b"],"price":9.5}
+trailing comma before closing bracket at line 1, column 6
 {"name":"Ann","visits":3}
 ```
+<!-- /unreleased -->
 
 ### 9.11.2 `mysql` (import)
 

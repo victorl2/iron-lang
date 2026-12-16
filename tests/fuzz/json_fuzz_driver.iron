@@ -3,7 +3,9 @@
 -- Parses every file in the directory given as the first argument (in the
 -- order of the list file given as the second) and prints one line per
 -- file: "<name> accept <canonical JSON>" (compact, keys sorted, duplicate
--- keys collapsed to the last) or "<name> reject <code> <line> <column>".
+-- keys collapsed to the last) or "<name> reject <kind> <line> <column>"
+-- (the kind is the name of the JsonError variant; a text over the size limit
+-- has no position and prints 0 0).
 -- Accepted documents must also survive a round trip through compact and
 -- pretty output; a failure prints "<name> roundtrip <what>". A file that
 -- cannot be read prints "<name> unreadable"; without the list the driver
@@ -12,28 +14,58 @@ import io
 import json
 import os
 
-func check(name: String, document: String) {
-    val res = Json.parse(document)
-    if res.error != 0 {
-        println("{name} reject {res.error} {res.line} {res.column}")
-        return
+func rejected(name: String, kind: String, line: Int, column: Int) {
+    println("{name} reject {kind} {line} {column}")
+}
+
+func reject(name: String, e: JsonError) {
+    match e {
+        JsonError.Expected(_, _, at) -> rejected(name, "Expected", at.line, at.column)
+        JsonError.Syntax(_, at) -> rejected(name, "Syntax", at.line, at.column)
+        JsonError.TooDeep(_, at) -> rejected(name, "TooDeep", at.line, at.column)
+        JsonError.TooLarge(_, _) -> rejected(name, "TooLarge", 0, 0)
+        JsonError.BadUtf8(at) -> rejected(name, "BadUtf8", at.line, at.column)
+        JsonError.BadString(_, at) -> rejected(name, "BadString", at.line, at.column)
+        JsonError.BadNumber(_, at) -> rejected(name, "BadNumber", at.line, at.column)
     }
-    val text = res.value.to_string()
-    val again = Json.parse(text)
-    if again.error != 0 or not again.value.equals(res.value) {
+}
+
+-- Whether `text` parses to a value equal to `value`.
+func reads_back(text: String, value: Json) -> Bool {
+    match Json.parse(text) {
+        Result.Ok(again) -> return again.equals(value)
+        Result.Err(_) -> return false
+    }
+    return false
+}
+
+func accepted(name: String, value: Json) {
+    val text = value.to_string()
+    if not reads_back(text, value) {
         println("{name} roundtrip compact")
         return
     }
-    if again.value.to_string() != text {
-        println("{name} roundtrip unstable")
-        return
+    match Json.parse(text) {
+        Result.Ok(again) -> {
+            if again.to_string() != text {
+                println("{name} roundtrip unstable")
+                return
+            }
+        }
+        Result.Err(_) -> {}
     }
-    val pretty = Json.parse(res.value.pretty())
-    if pretty.error != 0 or not pretty.value.equals(res.value) {
+    if not reads_back(value.pretty(), value) {
         println("{name} roundtrip pretty")
         return
     }
-    println("{name} accept {res.value.format(0, true)}")
+    println("{name} accept {value.format(0, true)}")
+}
+
+func check(name: String, document: String) {
+    match Json.parse(document) {
+        Result.Ok(value) -> accepted(name, value)
+        Result.Err(e) -> reject(name, e)
+    }
 }
 
 func main(args: [String]) {

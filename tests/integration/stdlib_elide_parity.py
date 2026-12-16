@@ -214,7 +214,7 @@ def main():
         prog = os.path.join(cwd, "uses_json.iron")
         with open(prog, "w") as f:
             f.write("import json\n\nfunc main() {\n"
-                    "    val j = Json.parse(\"[1, 2]\")\n"
+                    "    val j = Json.parse(\"[1, 2]\").expect(\"valid JSON\")\n"
                     "    println(\"{j}\")\n}\n")
         whole = run(ironc, ["--borrow-check=on"], prog, {"IRON_STDLIB_WHOLE": "1"}, cwd)
         rc, out, err = run(ironc, ["--borrow-check=on"], prog,

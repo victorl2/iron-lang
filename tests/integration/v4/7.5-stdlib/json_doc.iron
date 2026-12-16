@@ -1,7 +1,7 @@
 import json
 
 func select() -> JsonDoc? {
-    val doc = JsonDoc("""\{"k": [1.5, "ignored"], "k": [null, \{"long-name": "a long string shared by a surviving child"}, 3.25, true]}""")
+    val doc = JsonDoc.parse("""\{"k": [1.5, "ignored"], "k": [null, \{"long-name": "a long string shared by a surviving child"}, 3.25, true]}""").expect("a constant document")
     return doc.get("k")
 }
 
@@ -22,7 +22,15 @@ func main() {
         if b != null { println("{b.bool()}") }
         println(array.value().to_string())
     }
-    val bad = JsonDoc.with_limits("[[]]", JsonLimits(1, 10))
-    println("{bad.error()} {bad.offset()} {bad.at(0) == null}")
+    match JsonDoc.with_limits("[[]]", JsonLimits(1, 10)) {
+        Result.Ok(_) -> println("accepted nesting deeper than the limit")
+        Result.Err(e) -> {
+            match e {
+                JsonError.TooDeep(limit, at) -> println("TooDeep {limit} {at.offset} {at.line}:{at.column}")
+                else -> println("another error")
+            }
+            println(Json.describe(e))
+        }
+    }
     println("{Json.validate("1.7976931348623157e308")} {Json.validate("1.7976931348623159e308")}")
 }

@@ -1,0 +1,234 @@
+-- Every cause of a JsonError (#1884): the variant, what it keeps, and the
+-- position (0-based byte offset, 1-based line and column in characters),
+-- with the text Json.describe gives. Each text goes through the five ways
+-- to read a document (Json.parse_with, JsonDoc.with_limits,
+-- JsonDoc.vector_with_limits, JsonReader.with_limits and, when the limits
+-- are the default ones, the forms without limits), which must report the
+-- same error. Then the lookups that return null where nothing is there.
+import json
+
+func place(at: JsonPosition) -> String {
+    return "@{at.offset} {at.line}:{at.column}"
+}
+
+func found_byte(found: Int?) -> String {
+    if found == null {
+        return "end"
+    }
+    return "{found}"
+}
+
+func spell(e: JsonError) -> String {
+    match e {
+        JsonError.Expected(what, found, at) -> return "Expected({what} | {found_byte(found)}) {place(at)}"
+        JsonError.Syntax(what, at) -> return "Syntax({what}) {place(at)}"
+        JsonError.TooDeep(limit, at) -> return "TooDeep({limit}) {place(at)}"
+        JsonError.TooLarge(size, limit) -> return "TooLarge({size}, {limit})"
+        JsonError.BadUtf8(at) -> return "BadUtf8 {place(at)}"
+        JsonError.BadString(what, at) -> return "BadString({what}) {place(at)}"
+        JsonError.BadNumber(what, at) -> return "BadNumber({what}) {place(at)}"
+    }
+    return "?"
+}
+
+func line_of(e: JsonError) -> String {
+    return "{spell(e)} | {Json.describe(e)}"
+}
+
+func tree_line(text: String, limits: JsonLimits) -> String {
+    match Json.parse_with(text, limits) {
+        Result.Ok(v) -> return "accepted {v}"
+        Result.Err(e) -> return line_of(e)
+    }
+    return "?"
+}
+
+func doc_line(text: String, limits: JsonLimits) -> String {
+    match JsonDoc.with_limits(text, limits) {
+        Result.Ok(d) -> return "accepted {d.value()}"
+        Result.Err(e) -> return line_of(e)
+    }
+    return "?"
+}
+
+func vector_line(text: String, limits: JsonLimits) -> String {
+    match JsonDoc.vector_with_limits(text, limits) {
+        Result.Ok(d) -> return "accepted {d.value()}"
+        Result.Err(e) -> return line_of(e)
+    }
+    return "?"
+}
+
+func reader_line(text: String, limits: JsonLimits) -> String {
+    match JsonReader.with_limits(text, limits) {
+        Result.Ok(parsed) -> {
+            var r = parsed
+            return "accepted {opt(r.value())}"
+        }
+        Result.Err(e) -> return line_of(e)
+    }
+    return "?"
+}
+
+func plain_lines(text: String) -> [String] {
+    var lines: [String] = []
+    match Json.parse(text) {
+        Result.Ok(v) -> lines.push("accepted {v}")
+        Result.Err(e) -> lines.push(line_of(e))
+    }
+    match JsonDoc.parse(text) {
+        Result.Ok(d) -> lines.push("accepted {d.value()}")
+        Result.Err(e) -> lines.push(line_of(e))
+    }
+    match JsonDoc.vector(text) {
+        Result.Ok(d) -> lines.push("accepted {d.value()}")
+        Result.Err(e) -> lines.push(line_of(e))
+    }
+    match JsonReader.parse(text) {
+        Result.Ok(parsed) -> {
+            var r = parsed
+            lines.push("accepted {opt(r.value())}")
+        }
+        Result.Err(e) -> lines.push(line_of(e))
+    }
+    return lines
+}
+
+func limited(label: String, text: String, limits: JsonLimits) {
+    val tree = tree_line(text, limits)
+    println("{label}: {tree}")
+    val doc = doc_line(text, limits)
+    val vector = vector_line(text, limits)
+    val reader = reader_line(text, limits)
+    if doc != tree { println("  JsonDoc.with_limits differs: {doc}") }
+    if vector != tree { println("  JsonDoc.vector_with_limits differs: {vector}") }
+    if reader != tree { println("  JsonReader.with_limits differs: {reader}") }
+}
+
+func cause(label: String, text: String) {
+    limited(label, text, Json.default_limits())
+    val tree = tree_line(text, Json.default_limits())
+    for line in plain_lines(text) {
+        if line != tree { println("  a form without limits differs: {line}") }
+    }
+}
+
+func opt(v: Json?) -> String {
+    if v == null {
+        return "none"
+    }
+    return v.to_string()
+}
+
+func opt_key(k: String?) -> String {
+    if k == null {
+        return "none"
+    }
+    return "'{k}'"
+}
+
+func opt_index(i: Int?) -> String {
+    if i == null {
+        return "none"
+    }
+    return "{i}"
+}
+
+func member(v: Json, key: String) -> Json {
+    val found = v.get(key)
+    if found != null {
+        return found
+    }
+    assert(false, "no member {key}")
+    return Json.null()
+}
+
+func main() {
+    -- The six expectations, with the byte found.
+    cause("expected a value", "\{\"a\":}")
+    cause("expected a key", "\{1}")
+    cause("expected a colon", "\{\"a\" 1}")
+    cause("expected , or }", "\{\"a\":1 \"b\"}")
+    cause("expected , or ]", "[1 2]")
+    cause("expected the end", "1 2")
+    cause("found a byte that is not printable", "[" + String.from_byte(1) + "]")
+    -- The end of the input in the middle of a value: nothing is found.
+    cause("ends in an array", "[1, 2")
+    cause("ends after a colon", "\{\"a\":")
+    cause("ends after a key", "\{\"a\"")
+    -- Other grammar errors.
+    cause("empty", "")
+    cause("only whitespace", " \n\t ")
+    cause("literal cut short", "[tru]")
+    cause("literal misspelt", "nul")
+    cause("comma before ]", "[1,]")
+    cause("comma before }", "\{\"a\":1,}")
+    cause("unterminated string", "[1, \"abc")
+    cause("unterminated string after an escape", "[\"a\\n")
+    -- Strings.
+    cause("ill-formed UTF-8", "[\"ok\", \"" + String.from_byte(255) + "\"]")
+    cause("a continuation byte cut off", "[\"" + String.from_byte(195) + "\"]")
+    cause("control character", "[\"a" + String.from_byte(9) + "\"]")
+    cause("invalid escape", "[\"\\q\"]")
+    cause("short \\u", "[\"\\u12\"]")
+    cause("lone high surrogate", "[\"\\ud800\"]")
+    cause("lone low surrogate", "[\"\\udc00\"]")
+    -- Numbers, positioned at their first byte.
+    cause("leading zero", "[1, 01]")
+    cause("no digit after -", "[-]")
+    cause("no digit after .", "[1.]")
+    cause("no digit in the exponent", "[1e+]")
+    cause("out of range", "[1, 1e400]")
+    -- Lines, and columns that count characters: é and 日 are two and three
+    -- bytes and one column each.
+    cause("second line", "[1,\n 2,\n  x]")
+    cause("after multi-byte characters", "\{\"é\": \"日本\", \"k\": tru}")
+    cause("multi-byte characters on an earlier line", "\{\"é日\": 1,\n\"ü\": \"ö\" 2}")
+    cause("carriage return and line feed", "[1,\r\n2,\r\n,]")
+    -- Limits: the limit applied, and for the size both numbers and no position.
+    limited("depth one over the limit", "[[[1]]]", JsonLimits(2, -1))
+    limited("depth at the limit", "[[[1]]]", JsonLimits(3, -1))
+    limited("depth over the limit in an object", "\{\"a\": \{\"b\": [\{}]}}", JsonLimits(3, -1))
+    limited("a limit below one is one", "[[]]", JsonLimits(0, -1))
+    limited("size over the limit", "[1, 2, 3]", JsonLimits(64, 8))
+    limited("size at the limit", "[1, 2, 3]", JsonLimits(64, 9))
+    limited("size is checked before the text", "[1, 2, x]", JsonLimits(64, 8))
+
+    -- Lookups: null where nothing is there, and a member that is a JSON
+    -- null is a value.
+    val doc = Json.parse("\{\"a\": 1, \"none\": null, \"list\": [10, 20, 30]}").expect("a constant document")
+    val list = member(doc, "list")
+    println("get: {opt(doc.get("a"))} {opt(doc.get("none"))} {opt(doc.get("missing"))} {opt(list.get("a"))} {opt(Json.int(1).get("a"))}")
+    println("at: {opt(list.at(0))} {opt(list.at(2))} {opt(list.at(3))} {opt(list.at(-1))} {opt(list.at(-3))} {opt(list.at(-4))} {opt(doc.at(0))} {opt(Json.str("s").at(0))}")
+    println("key_at: {opt_key(doc.key_at(0))} {opt_key(doc.key_at(2))} {opt_key(doc.key_at(3))} {opt_key(doc.key_at(-1))} {opt_key(list.key_at(0))} {opt_key(Json.null().key_at(0))}")
+    println("value_at: {opt(doc.value_at(1))} {opt(doc.value_at(3))} {opt(doc.value_at(-1))} {opt(list.value_at(1))} {opt(list.value_at(3))} {opt(list.value_at(-1))} {opt(Json.bool(true).value_at(0))}")
+    println("typed: {doc.get_int("a")} {doc.get_int("none")} {doc.get_int("missing")} {doc.get_string("a")} {list.get_int("a")}")
+    println("index_of_key: {opt_index(Json.index_of_key(["a", "b", "a"], "a"))} {opt_index(Json.index_of_key(["a", "b"], "c"))}")
+    println("parse_index: {opt_index(Json.parse_index("0"))} {opt_index(Json.parse_index("12"))} {opt_index(Json.parse_index("01"))} {opt_index(Json.parse_index("-1"))} {opt_index(Json.parse_index(""))} {opt_index(Json.parse_index("1x"))}")
+
+    -- JsonReader.value(): null at the end of an array, of an object and of
+    -- the document; a JSON null in the text is a value.
+    var r = JsonReader.parse("[null, [1], \{\"k\": 2}]").expect("a constant document")
+    val entered = r.begin_array()
+    println("reader in array: {entered} {opt(r.value())} {opt(r.value())}")
+    val in_object = r.begin_object()
+    val key = r.next_key()
+    println("reader in object: {in_object} {opt_key(key)} {opt(r.value())} {opt(r.value())}")
+    val closed = r.next_key()
+    println("reader at the end of the array: {opt_key(closed)} {opt(r.value())} {r.next_item()}")
+    println("reader at the end of the document: {opt(r.value())} {opt(r.value())}")
+    var whole = JsonReader.parse("7").expect("a constant document")
+    println("reader over a scalar: {opt(whole.value())} {opt(whole.value())}")
+    -- A copy of a reader has its own position in the same document.
+    var first = JsonReader.parse("[1, 2]").expect("a constant document")
+    val began = first.begin_array()
+    var second = first
+    println("reader copies: {began} {first.int_or(0)} {first.int_or(0)} {second.int_or(0)}")
+
+    -- Json.decode_list is the one form: null for a value that is not an array.
+    val decoded = Json.decode_list(list, func(v: Json) -> Int { return v.int_or(0) })
+    val not_a_list = Json.decode_list(doc, func(v: Json) -> Int { return v.int_or(0) })
+    if decoded != null {
+        println("decode_list: {decoded.len()} {decoded[2]} {not_a_list == null}")
+    }
+}

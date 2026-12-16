@@ -111,16 +111,18 @@ func main(args: [String]) {
     }
     var tree = Json.null()
     if mode == "serialize" {
-        val r = Json.parse(text)
-        require_valid(r.error == 0, path)
-        tree = r.value
+        match Json.parse(text) {
+            Result.Ok(v) -> tree = v
+            Result.Err(_) -> require_valid(false, path)
+        }
     }
     var smalltrees: [Json] = []
     if mode == "small_serialize" {
         for d in docs {
-            val r = Json.parse(d)
-            require_valid(r.error == 0, path)
-            smalltrees.push(r.value)
+            match Json.parse(d) {
+                Result.Ok(v) -> smalltrees.push(v)
+                Result.Err(_) -> require_valid(false, path)
+            }
         }
     }
     if mode == "structurals" { require_valid(Json.validate(text), path) }
@@ -132,20 +134,25 @@ func main(args: [String]) {
         }
         val t0 = Time.now_ns()
         if mode == "parse" {
-            val r = Json.parse(text)
-            require_valid(r.error == 0, path)
-            check += r.value.len()
+            match Json.parse(text) {
+                Result.Ok(v) -> check += v.len()
+                Result.Err(_) -> require_valid(false, path)
+            }
         } elif mode == "tape" {
-            val doc = JsonDoc(text)
-            require_valid(doc.error() == 0, path)
-            check += Int(doc.kind() != JsonKind.Null)
+            match JsonDoc.parse(text) {
+                Result.Ok(doc) -> check += Int(doc.kind() != JsonKind.Null)
+                Result.Err(_) -> require_valid(false, path)
+            }
         } elif mode == "tape_vector" or mode == "parse_vector" {
-            val doc = JsonDoc.vector(text)
-            require_valid(doc.error() == 0, path)
-            if mode == "parse_vector" {
-                check += doc.value().len()
-            } else {
-                check += Int(doc.kind() != JsonKind.Null)
+            match JsonDoc.vector(text) {
+                Result.Ok(doc) -> {
+                    if mode == "parse_vector" {
+                        check += doc.value().len()
+                    } else {
+                        check += Int(doc.kind() != JsonKind.Null)
+                    }
+                }
+                Result.Err(_) -> require_valid(false, path)
             }
         } elif mode == "structurals" {
             check += count_structurals(text.bytes())
@@ -155,14 +162,16 @@ func main(args: [String]) {
         } elif mode == "serialize" {
             check += tree.to_string().byte_len()
         } elif mode == "traverse" {
-            val r = Json.parse(text)
-            require_valid(r.error == 0, path)
-            check += traverse(r.value)
+            match Json.parse(text) {
+                Result.Ok(v) -> check += traverse(v)
+                Result.Err(_) -> require_valid(false, path)
+            }
         } elif mode == "small_parse" {
             for d in docs {
-                val r = Json.parse(d)
-                require_valid(r.error == 0, path)
-                check += r.value.len()
+                match Json.parse(d) {
+                    Result.Ok(v) -> check += v.len()
+                    Result.Err(_) -> require_valid(false, path)
+                }
             }
         } elif mode == "small_validate" {
             for d in docs {
@@ -171,22 +180,25 @@ func main(args: [String]) {
             }
         } elif mode == "small_select" {
             for d in docs {
-                val doc = JsonDoc(d)
-                require_valid(doc.error() == 0, path)
-                val id = doc.get("id")
-                if id != null {
-                    val n = id.int()
-                    if n != null { check += n & 1023 }
-                }
-                val email = doc.get("email")
-                if email != null {
-                    val s = email.string()
-                    if s != null { check += s.byte_len() }
-                }
-                val active = doc.get("active")
-                if active != null {
-                    val enabled = active.bool()
-                    if enabled != null and enabled { check += 1 }
+                match JsonDoc.parse(d) {
+                    Result.Ok(doc) -> {
+                        val id = doc.get("id")
+                        if id != null {
+                            val n = id.int()
+                            if n != null { check += n & 1023 }
+                        }
+                        val email = doc.get("email")
+                        if email != null {
+                            val s = email.string()
+                            if s != null { check += s.byte_len() }
+                        }
+                        val active = doc.get("active")
+                        if active != null {
+                            val enabled = active.bool()
+                            if enabled != null and enabled { check += 1 }
+                        }
+                    }
+                    Result.Err(_) -> require_valid(false, path)
                 }
             }
         } elif mode == "small_serialize" {

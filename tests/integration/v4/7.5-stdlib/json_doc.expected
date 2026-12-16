@@ -4,5 +4,6 @@ a long string shared by a surviving child true
 3.25
 true
 [null,{"long-name":"a long string shared by a surviving child"},3.25,true]
-4001 1 true
+TooDeep 1 1 1:2
+nesting is deeper than the depth limit of 1 at line 1, column 2
 true false

@@ -21,19 +21,38 @@ func use_test_decimal_comma() -> Bool { return json_test_decimal_comma() }
 //iron:noborrow
 func flush_test_subnormals() { json_test_flush_subnormals() }
 
+func must(v: Json?) -> Json {
+    if v != null { return v }
+    assert(false, "a member or element of a test document is missing")
+    return Json.null()
+}
+
 func check_number(token: String, expected: UInt64, mode: Int) {
-    val eager = Json.parse(token)
-    assert(eager.error == 0 and eager.value.float_or(0.0).to_bits() == expected, "eager {token}, mode {mode}")
+    match Json.parse(token) {
+        Result.Ok(eager) -> assert(eager.float_or(0.0).to_bits() == expected, "eager {token}, mode {mode}")
+        Result.Err(e) -> assert(false, "eager {token}, mode {mode}: {Json.describe(e)}")
+    }
     assert(test_environment_matches(mode), "eager changed the floating-point environment")
-    val doc = JsonDoc(token)
-    val number = doc.float()
-    assert(doc.error() == 0 and number != null and number.to_bits() == expected, "document {token}, mode {mode}")
+    match JsonDoc.parse(token) {
+        Result.Ok(doc) -> {
+            val number = doc.float()
+            assert(number != null and number.to_bits() == expected, "document {token}, mode {mode}")
+        }
+        Result.Err(e) -> assert(false, "document {token}, mode {mode}: {Json.describe(e)}")
+    }
     assert(test_environment_matches(mode), "document changed the floating-point environment")
-    val tape = JsonDoc.vector(token)
-    assert(tape.error() == 0 and tape.value().float_or(0.0).to_bits() == expected, "vector {token}, mode {mode}")
+    match JsonDoc.vector(token) {
+        Result.Ok(tape) -> assert(tape.value().float_or(0.0).to_bits() == expected, "vector {token}, mode {mode}")
+        Result.Err(e) -> assert(false, "vector {token}, mode {mode}: {Json.describe(e)}")
+    }
     assert(test_environment_matches(mode), "vector reader changed the floating-point environment")
-    var reader = JsonReader(token)
-    assert(reader.error == 0 and reader.float_or(0.0).to_bits() == expected, "reader {token}, mode {mode}")
+    match JsonReader.parse(token) {
+        Result.Ok(parsed) -> {
+            var reader = parsed
+            assert(reader.float_or(0.0).to_bits() == expected, "reader {token}, mode {mode}")
+        }
+        Result.Err(e) -> assert(false, "reader {token}, mode {mode}: {Json.describe(e)}")
+    }
     assert(test_environment_matches(mode), "pull reader changed the floating-point environment")
     assert(Json.validate(token) and test_environment_matches(mode), "validator {token}, mode {mode}")
 }
@@ -54,15 +73,17 @@ func check_modes() {
         check_number("-0.0", 0x8000000000000000, mode)
         check_number("1.7976931348623157e308", 0x7fefffffffffffff, mode)
         for token in ["1.7976931348623159e+308", "-1e9999", "1e+"] {
-            assert(Json.parse(token).error != 0 and JsonDoc(token).error() != 0 and
-                   JsonDoc.vector(token).error() != 0 and JsonReader(token).error != 0 and
+            assert(Json.parse(token).is_err() and JsonDoc.parse(token).is_err() and
+                   JsonDoc.vector(token).is_err() and JsonReader.parse(token).is_err() and
                    not Json.validate(token), "invalid number {token}, mode {mode}")
             assert(test_environment_matches(mode), "invalid number changed the floating-point environment")
         }
         val text = "[" + "\{\"v\":0.1,\"flag\":true},".repeat(200) + "\{\"v\":-0.1,\"flag\":true}]"
-        val records = Json.parse(text)
-        assert(records.error == 0 and records.value.at(120).get("v").float_or(0.0).to_bits() == 0x3fb999999999999a and
-               records.value.at(200).get("v").float_or(0.0).to_bits() == 0xbfb999999999999a, "record decimals, mode {mode}")
+        match Json.parse(text) {
+            Result.Ok(records) -> assert(must(must(records.at(120)).get("v")).float_or(0.0).to_bits() == 0x3fb999999999999a and
+                                         must(must(records.at(200)).get("v")).float_or(0.0).to_bits() == 0xbfb999999999999a, "record decimals, mode {mode}")
+            Result.Err(e) -> assert(false, "record decimals, mode {mode}: {Json.describe(e)}")
+        }
         assert(test_environment_matches(mode), "record reader changed the floating-point environment")
     }
 }
@@ -71,10 +92,10 @@ func main() {
     check_modes()
     if use_test_decimal_comma() { check_modes() }
 
-    val pairs = Json.parse("[[1,0.0],[1,0.0],[1,0.0],[1,0.0]]").value
+    val pairs = Json.parse("[[1,0.0],[1,0.0],[1,0.0],[1,0.0]]").expect("a constant document")
     val tiny = Float.from_bits(UInt64(1))
     val negative = Float.from_bits(UInt64(0x8000000000000001))
-    pairs.at(0).set_at(1, Json.float(tiny))
+    must(pairs.at(0)).set_at(1, Json.float(tiny))
     flush_test_subnormals()
     val writer = JsonWriter.compact()
     writer.float(negative)

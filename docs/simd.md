@@ -226,35 +226,56 @@ CPU target boundaries.
 
 ## Parsing JSON
 
+<!-- unreleased -->
+Use `Json.parse(text)` for a mutable tree. The eager reader selects its
+SIMD kernels automatically for supported inputs and CPUs. The result is a
+`Result[Json, JsonError]`: the tree is in its `Ok`. Changes through a child
+handle appear in the parent's compact output.
+<!-- /unreleased -->
+<!-- released:
 Use `Json.parse(text)` for a mutable tree. The eager reader selects its
 SIMD kernels automatically for supported inputs and CPUs. Check the result
 before accessing `value`. Changes through a child handle appear in the
 parent's compact output.
+-->
 
+<!-- unreleased -->
 ```iron
 import json
 
 func main() {
-    val result = Json.parse("[[1.0,0],[2.5,3]]")
-    if result.error != 0 {
-        println(result.error_message)
-        return
+    match Json.parse("[[1.0,0],[2.5,3]]") {
+        Result.Err(e) -> println(Json.describe(e))
+        Result.Ok(tree) -> {
+            val first = tree.at(0)
+            if first != null {
+                first.set_at(1, Json.int(7))
+            }
+            println(tree.to_string())
+        }
     }
-    val first = result.value.at(0)
-    first.set_at(1, Json.int(7))
-    println(result.value.to_string())
 }
 ```
 
 ```output
 [[1.0,7],[2.5,3]]
 ```
+<!-- /unreleased -->
 
+<!-- unreleased -->
+Import `json` and call `JsonDoc.vector(text)` to use the vector parser. It
+returns a `Result[JsonDoc, JsonError]`. Use `doc.get(key)` or
+`doc.at(index)` to read a field from the tape. Call `doc.value()` when you
+need a mutable tree. The JSON guide includes a complete lookup example.
+[JSON validation and tape-backed access](json.md#validation-and-tape-backed-access)
+<!-- /unreleased -->
+<!-- released:
 Import `json` and call `JsonDoc.vector(text)` to use the vector parser. Check
 `doc.error()` before reading from the document. Use `doc.get(key)` or
 `doc.at(index)` to read a field from the tape. Call `doc.value()` when you
 need a mutable tree. The JSON guide includes a complete lookup example.
 [JSON validation and tape-backed access](json.md#validation-and-tape-backed-access)
+-->
 
 ## Using the HTTP and MySQL scanners
 

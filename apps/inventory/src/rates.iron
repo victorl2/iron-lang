@@ -140,30 +140,46 @@ pub func seed_rates(svc: shared RateService, stored: [StoredRate]) -> Int {
 -- Parse an upstream body. Every rate must be a positive number.
 func parse_rates(body: String, base: String) -> Fetched {
     var rates = Map[String, Float]()
-    val parsed = Json.parse_with(body, JsonLimits(8, 1048576))
-    if parsed.error != 0 {
-        return Fetched(false, rates.take(), "", 3, "malformed JSON: {parsed.error_message}")
+    match Json.parse_with(body, JsonLimits(8, 1048576)) {
+        Result.Err(e) -> return Fetched(false, rates.take(), "", 3, "malformed JSON: {Json.describe(e)}")
+        Result.Ok(doc) -> return read_rates(doc, base)
     }
-    val doc = parsed.value
+}
+
+-- A missing member is treated like one of the wrong type: no "rates" object
+-- is an error, "base" defaults to the base asked for and "date" to "".
+func read_rates(doc: Json, base: String) -> Fetched {
+    var rates = Map[String, Float]()
     val table = doc.get("rates")
-    if not table.is_object() or table.len() == 0 {
+    if table == null or not table.is_object() or table.len() == 0 {
         return Fetched(false, rates.take(), "", 3, "response has no rates object")
     }
-    val got_base = doc.get("base").string_or(base)
+    var got_base = base
+    val base_v = doc.get_string("base")
+    if base_v != null {
+        got_base = base_v
+    }
     if got_base.upper() != base {
         return Fetched(false, rates.take(), "", 3, "response base {got_base} is not {base}")
     }
+    val codes = table.keys()
+    val values = table.items()
     var i = 0
-    while i < table.len() {
-        val code = table.key_at(i)
-        val v = table.value_at(i).as_float()
+    while i < codes.len() {
+        val code = codes[i]
+        val v = values[i].as_float()
         if v == null or v <= 0.0 or code.len() != 3 {
             return Fetched(false, rates.take(), "", 3, "bad rate for {code}")
         }
         rates.put(code.upper(), v)
         i += 1
     }
-    return Fetched(true, rates.take(), doc.get("date").string_or(""), 0, "")
+    var as_of = ""
+    val date_v = doc.get_string("date")
+    if date_v != null {
+        as_of = date_v
+    }
+    return Fetched(true, rates.take(), as_of, 0, "")
 }
 
 -- One refresh: up to 1 + retries attempts with exponential backoff and

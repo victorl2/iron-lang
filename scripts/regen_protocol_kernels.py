@@ -27,7 +27,7 @@ def json_dom_declarations(ironc, src):
         (path / "dom.iron").write_text(
             "import json\nfunc main() {\n"
             "    println(Json.null().to_string())\n"
-            "    println(Json.parse(\"[1, 2]\").value.to_string())\n}\n")
+            "    println(Json.parse(\"[1, 2]\").expect(\"valid JSON\").to_string())\n}\n")
         subprocess.run([ironc, "build", "--emit-c", "dom.iron"], cwd=tmp,
                        env={**os.environ, "IRON_LIB_DIR": str(src)}, check=True)
         generated = (path / ".iron-build/dom.c").read_text()

@@ -180,25 +180,42 @@ func serve_rates(connection: HttpConnection, request: HttpRequest, plan: Plan) -
 }
 
 func control(state: Mutex[shared StubState], body: String) -> String {
-    val parsed = Json.parse(body)
-    if parsed.error != 0 or not parsed.value.is_object() {
-        return ""
+    match Json.parse(body) {
+        Result.Err(e) -> return ""
+        Result.Ok(v) -> {
+            if v.is_object() {
+                return apply_control(state, v)
+            }
+        }
     }
-    val v = parsed.value
+    return ""
+}
+
+-- A member that is absent or of the wrong type takes its default.
+func member_int(v: Json, key: String, fallback: Int) -> Int {
+    val i = v.get_int(key)
+    if i != null {
+        return i
+    }
+    return fallback
+}
+
+func apply_control(state: Mutex[shared StubState], v: Json) -> String {
     val g = state.lock()
     val st = g.get()
-    val mode = v.get("mode").string_or("")
-    if mode.len() > 0 {
+    val mode = v.get_string("mode")
+    if mode != null and mode.len() > 0 {
         st.mode = mode
-        st.remaining = v.get("count").int_or(-1)
+        st.remaining = member_int(v, "count", -1)
     }
     if v.has("latency_ms") {
-        st.latency_ms = v.get("latency_ms").int_or(0)
+        st.latency_ms = member_int(v, "latency_ms", 0)
     }
     if v.has("status") {
-        st.status = v.get("status").int_or(503)
+        st.status = member_int(v, "status", 503)
     }
-    if v.get("bump").bool_or(false) {
+    val bump = v.get_bool("bump")
+    if bump != null and bump {
         st.generation += 1
     }
     return stats_json(st)

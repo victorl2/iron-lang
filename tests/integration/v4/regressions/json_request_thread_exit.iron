@@ -5,22 +5,36 @@ import json
 func short_request_children() -> Json {
     val input = "\{\"name\":\"a separately retained long request string\",\"pair\":[3,4]}"
     var owners: [Json] = []
-    for i in range(320) { owners.push(Json.parse(input).value) }
+    for i in range(320) { owners.push(Json.parse(input).expect("the request is valid JSON")) }
     val result = Json.array()
-    result.push(owners[75].get("name"))
-    result.push(owners[75].get("pair"))
+    result.push(member(owners[75], "name"))
+    result.push(member(owners[75], "pair"))
     result.push(owners[319])
-    result.push(owners[319].get("pair"))
+    result.push(member(owners[319], "pair"))
     return result
+}
+
+func member(v: Json, key: String) -> Json {
+    val found = v.get(key)
+    if found != null { return found }
+    assert(false, "the request has no member {key}")
+    return Json.null()
+}
+
+func element(v: Json, index: Int) -> Json {
+    val found = v.at(index)
+    if found != null { return found }
+    assert(false, "the result has no element {index}")
+    return Json.null()
 }
 
 func main() {
     val task = spawn("JSON requests") { return short_request_children() }
     val result = await task
-    result.at(1).push(Json.int(5))
-    result.at(3).push(Json.int(6))
-    val retained = result.at(0).string_or("") == "a separately retained long request string" and
-       result.at(1).to_string() == "[3,4,5]" and
-       result.at(2).get("pair").to_string() == "[3,4,6]"
+    element(result, 1).push(Json.int(5))
+    element(result, 3).push(Json.int(6))
+    val retained = element(result, 0).string_or("") == "a separately retained long request string" and
+       element(result, 1).to_string() == "[3,4,5]" and
+       member(element(result, 2), "pair").to_string() == "[3,4,6]"
     println("{retained}")
 }

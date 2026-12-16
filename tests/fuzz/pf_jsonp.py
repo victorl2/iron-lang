@@ -42,6 +42,72 @@ func opt_str(v: String?) -> String {
     return v
 }
 
+func type_of(j: Json?) -> String {
+    if j == null {
+        return "none"
+    }
+    return j.type_name()
+}
+
+func kind_of(e: JsonError) -> String {
+    match e {
+        JsonError.Expected(_, _, _) -> return "syntax"
+        JsonError.Syntax(_, _) -> return "syntax"
+        JsonError.TooDeep(_, _) -> return "depth"
+        JsonError.TooLarge(_, _) -> return "size"
+        JsonError.BadUtf8(_) -> return "utf8"
+        JsonError.BadString(_, _) -> return "string"
+        JsonError.BadNumber(_, _) -> return "number"
+    }
+    return "?"
+}
+
+func offset_of(e: JsonError) -> Int {
+    match e {
+        JsonError.Expected(_, _, at) -> return at.offset
+        JsonError.Syntax(_, at) -> return at.offset
+        JsonError.TooDeep(_, at) -> return at.offset
+        JsonError.TooLarge(_, _) -> return -1
+        JsonError.BadUtf8(at) -> return at.offset
+        JsonError.BadString(_, at) -> return at.offset
+        JsonError.BadNumber(_, at) -> return at.offset
+    }
+    return -1
+}
+
+func outcome(r: Result[Json, JsonError]) -> String {
+    match r {
+        Result.Ok(_) -> return "ok"
+        Result.Err(e) -> return kind_of(e)
+    }
+    return "?"
+}
+
+func shape(r: Result[Json, JsonError]) -> String {
+    match r {
+        Result.Ok(v) -> return "{v.type_name()} {v.to_string()}"
+        Result.Err(_) -> return "none"
+    }
+    return "?"
+}
+
+func tree(r: Result[Json, JsonError]) -> Json {
+    return r.value_or(Json.null())
+}
+
+func same_failure(a: Result[JsonReader, JsonError], b: Result[Json, JsonError]) -> Bool {
+    match a {
+        Result.Ok(_) -> return b.is_ok()
+        Result.Err(ea) -> {
+            match b {
+                Result.Ok(_) -> return false
+                Result.Err(eb) -> return Json.describe(ea) == Json.describe(eb) and offset_of(ea) == offset_of(eb)
+            }
+        }
+    }
+    return false
+}
+
 func echo(var r: JsonReader, w: JsonWriter) {
     match r.peek() {
         JsonKind.Object -> {
@@ -554,9 +620,9 @@ class JsonGen(SegProgram):
         # parse it back
         b = self.fresh('b')
         lines += [f'val {b} = Json.parse({t})',
-                  f'println("back {{{b}.error}} {{{b}.value.equals({rn})}} {{{b}.value.to_string() == {t}}}")']
+                  f'println("back {{outcome({b})}} {{tree({b}).equals({rn})}} {{tree({b}).to_string() == {t}}}")']
         rp = reparse(root)
-        out.append(f'back 0 {"true" if deep_eq(rp, root) else "false"} true')
+        out.append(f'back ok {"true" if deep_eq(rp, root) else "false"} true')
         # interpolation is to_string
         eq = self.fresh('eq')
         lines += [f'val {eq} = "{{{rn}}}" == {t}', f'println("{{{eq}}}")']
@@ -590,7 +656,7 @@ class JsonGen(SegProgram):
         if r.random() < 0.5:
             rd, w = self.fresh('rd'), self.fresh('w')
             k = r.choice([0, 0, 2])
-            lines += [f'var {rd} = JsonReader({rn}.to_string())',
+            lines += [f'var {rd} = JsonReader.parse({rn}.to_string()).expect("its own text is valid JSON")',
                       f'val {w} = {"JsonWriter.compact()" if k == 0 else f"JsonWriter.pretty({k})"}',
                       f'echo({rd}, {w})', f'println({w}.finish())']
             out += ser(reparse(root), k).split('\n')
@@ -641,9 +707,9 @@ class JsonGen(SegProgram):
                 gi = v if (isinstance(v, int) and not isinstance(v, bool)) else None
                 gs = v.b.decode('utf-8', 'replace') if isinstance(v, JStr) else None
                 lines.append(f'println("get {{{rn}.has({kl})}} {{show({rn}.find({kl}))}} '
-                             f'{{opt_int({rn}.get_int({kl}))}} {{{rn}.get({kl}).type_name()}}")')
+                             f'{{opt_int({rn}.get_int({kl}))}} {{type_of({rn}.get({kl}))}}")')
                 out.append(f'get {"true" if i >= 0 else "false"} {self.show(v) if i >= 0 else "none"} '
-                           f'{gi if gi is not None else "none"} {self.type_name(v) if i >= 0 else "null"}')
+                           f'{gi if gi is not None else "none"} {self.type_name(v) if i >= 0 else "none"}')
                 if gs is not None and not any(c in gs for c in '\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029'):
                     lines.append(f'println("str " + opt_str({rn}.get_string({kl})))')
                     out.append('str ' + gs)
@@ -652,8 +718,8 @@ class JsonGen(SegProgram):
                 i = r.randint(-len(root.items) - 1, len(root.items))
                 j = i + len(root.items) if i < 0 else i
                 v = root.items[j] if 0 <= j < len(root.items) else None
-                lines.append(f'println("at {{{rn}.at({i}).to_string()}} {{{rn}.len()}}")')
-                out.append(f'at {ser(v) if 0 <= j < len(root.items) else "null"} {len(root.items)}')
+                lines.append(f'println("at {{show({rn}.at({i}))}} {{{rn}.len()}}")')
+                out.append(f'at {ser(v) if 0 <= j < len(root.items) else "none"} {len(root.items)}')
         return lines, out
 
     @staticmethod
@@ -782,11 +848,11 @@ class JsonGen(SegProgram):
             lines.append(f'val {res} = Json.parse({t})')
         else:
             lines.append(f'val {res} = Json.parse_with({t}, JsonLimits({lim}, -1))')
-        lines.append(f'println("deep {{{res}.error}}")')
-        err = 4001 if d > lim else 0
+        lines.append(f'println("deep {{outcome({res})}}")')
+        err = 'depth' if d > lim else 'ok'
         out = [f'deep {err}']
-        if err == 0:
-            lines.append(f'println("same {{{res}.value.to_string() == {t}}}")')
+        if err == 'ok':
+            lines.append(f'println("same {{tree({res}).to_string() == {t}}}")')
             out.append('same true')
         # a tree built deeper than the parser allows still serializes
         n = r.choice([10, 100, 600, 2000])
@@ -819,30 +885,31 @@ class JsonGen(SegProgram):
         for txt in cases:
             res = self.fresh('res')
             lines += [f'val {res} = Json.parse({iron_lit(txt)})',
-                      f'println("num {{{res}.error}} {{{res}.value.type_name()}} {{{res}.value.to_string()}}")']
+                      f'println("num {{outcome({res})}} {{shape({res})}}")']
             out.append('num ' + self.num_expect(txt))
         return Seg(lines, out)
 
-    # malformed numbers: 4005 when a number starts but is not well formed,
-    # 4000 when the text is not a number at all or a number has junk after it
-    MALFORMED = {'01': 4005, '1.': 4005, '.5': 4000, '-': 4005, '1e': 4005, '0x10': 4000,
-                 '1_0': 4000, '+1': 4000, '-01': 4005, '00': 4005, '1e-': 4005, '--1': 4005,
-                 '1.e3': 4005, '1e5.5': 4000}
+    # malformed numbers: BadNumber when a number starts but is not well
+    # formed, a grammar error (Expected or Syntax) when the text is not a
+    # number at all or a number has junk after it
+    MALFORMED = {'01': 'number', '1.': 'number', '.5': 'syntax', '-': 'number', '1e': 'number',
+                 '0x10': 'syntax', '1_0': 'syntax', '+1': 'syntax', '-01': 'number', '00': 'number',
+                 '1e-': 'number', '--1': 'number', '1.e3': 'number', '1e5.5': 'syntax'}
 
     @classmethod
     def num_expect(cls, txt):
         if txt in cls.MALFORMED:
-            return f'{cls.MALFORMED[txt]} null null'
+            return f'{cls.MALFORMED[txt]} none'
         import re
         if re.fullmatch(r'-?(0|[1-9][0-9]*)', txt):
             v = int(txt)
             if INT_MIN <= v <= INT_MAX:
-                return f'0 int {v}'
-            return f'0 float {fmt_float(float(v))}'
+                return f'ok int {v}'
+            return f'ok float {fmt_float(float(v))}'
         v = float(txt)
         if v in (float('inf'), float('-inf')):
-            return '4005 null null'
-        return f'0 float {fmt_float(v)}'
+            return 'number none'
+        return f'ok float {fmt_float(v)}'
 
     # ------------------------------------------------------------ parse
     def seg_parse(self):
@@ -860,21 +927,21 @@ class JsonGen(SegProgram):
             text = text[:-1] + (',' if len(text) > 2 else '') + quote(fix_utf8(k)) + ':' + dup + '}'
             res = self.fresh('res')
             lines += [f'val {res} = Json.parse({iron_lit(text)})',
-                      f'println("dup {{{res}.error}} {{{res}.value.len()}} {{{res}.value.distinct_keys()}} '
-                      f'{{show({res}.value.find({iron_bytes(fix_utf8(k))}))}}")',
-                      f'println({res}.value.format(0, true))']
+                      f'println("dup {{outcome({res})}} {{tree({res}).len()}} {{tree({res}).distinct_keys()}} '
+                      f'{{show(tree({res}).find({iron_bytes(fix_utf8(k))}))}}")',
+                      f'println(tree({res}).format(0, true))']
             rr = reparse(root)
             rr.keys.append(fix_utf8(k))
             import json as pj
             dv = pj.loads(dup)
             dmodel = self.from_py(dv)
             rr.vals.append(dmodel)
-            out += [f'dup 0 {len(rr.keys)} {len(set(rr.keys))} {ser(dmodel)}', ser(rr, 0, True)]
+            out += [f'dup ok {len(rr.keys)} {len(set(rr.keys))} {ser(dmodel)}', ser(rr, 0, True)]
             return Seg(lines, out)
         res = self.fresh('res')
         lines += [f'val {res} = Json.parse({iron_lit(text)})',
-                  f'println("parse {{{res}.error}} {{{res}.value.to_string()}}")']
-        out.append(f'parse 0 {ser(reparse(root))}')
+                  f'println("parse {{outcome({res})}} {{tree({res}).to_string()}}")']
+        out.append(f'parse ok {ser(reparse(root))}')
         return Seg(lines, out)
 
     # ---------------------------------------------------------- threads
@@ -951,8 +1018,8 @@ class JsonGen(SegProgram):
 
     # -------------------------------------------------------- badreader
     def seg_badreader(self):
-        """A JsonReader reports the same error, line and column as
-        Json.parse on broken text, and walks valid text to the same tree."""
+        """A JsonReader reports the same JsonError as Json.parse on broken
+        text, and walks valid text to the same tree."""
         r = self.r
         pool = []
         root = self.tree(r.randint(1, 3), [r.randint(2, 12)], pool)
@@ -969,15 +1036,15 @@ class JsonGen(SegProgram):
                 t = t[:r.randrange(len(t))]
             tt = ''.join(t)
             rd, pr = self.fresh('rd'), self.fresh('pr')
-            lines += [f'var {rd} = JsonReader({iron_lit(tt)})', f'val {pr} = Json.parse({iron_lit(tt)})',
-                      f'println("reader {{{rd}.error == {pr}.error}} {{{rd}.line == {pr}.line}} '
-                      f'{{{rd}.column == {pr}.column}} {{{rd}.error == 0 or {rd}.error_message == {pr}.error_message}}")']
-            out.append('reader true true true true')
+            lines += [f'val {rd} = JsonReader.parse({iron_lit(tt)})', f'val {pr} = Json.parse({iron_lit(tt)})',
+                      f'println("reader {{same_failure({rd}, {pr})}}")']
+            out.append('reader true')
             if r.random() < 0.5:
-                w = self.fresh('w')
-                lines += [f'val {w} = JsonWriter.compact()', f'if {rd}.error == 0 {{', f'    echo({rd}, {w})',
-                          f'    println("{{{w}.finish() == {pr}.value.to_string()}}")', '} else {',
-                          '    println("true")', '}']
+                w, c = self.fresh('w'), self.fresh('c')
+                lines += [f'val {w} = JsonWriter.compact()', f'match {rd} {{',
+                          f'    Result.Ok({c}r) -> {{', f'        var {c} = {c}r', f'        echo({c}, {w})',
+                          f'        println("{{{w}.finish() == tree({pr}).to_string()}}")', '    }',
+                          '    Result.Err(_) -> println("true")', '}']
                 out.append('true')
         return Seg(lines, out)
 

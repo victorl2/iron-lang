@@ -1,0 +1,55 @@
+expected a value: Expected(a value | 125) @5 1:6 | expected a value, found '}' at line 1, column 6
+expected a key: Expected(a string key | 49) @1 1:2 | expected a string key, found '1' at line 1, column 2
+expected a colon: Expected(':' after object key | 49) @5 1:6 | expected ':' after object key, found '1' at line 1, column 6
+expected , or }: Expected(',' or '}' | 34) @7 1:8 | expected ',' or '}', found '"' at line 1, column 8
+expected , or ]: Expected(',' or ']' | 50) @3 1:4 | expected ',' or ']', found '2' at line 1, column 4
+expected the end: Expected(end of input after the top-level value | 50) @2 1:3 | expected end of input after the top-level value, found '2' at line 1, column 3
+found a byte that is not printable: Expected(a value | 1) @1 1:2 | expected a value, found byte 0x01 at line 1, column 2
+ends in an array: Expected(',' or ']' | end) @5 1:6 | expected ',' or ']', found end of input at line 1, column 6
+ends after a colon: Expected(a value | end) @5 1:6 | expected a value, found end of input at line 1, column 6
+ends after a key: Expected(':' after object key | end) @4 1:5 | expected ':' after object key, found end of input at line 1, column 5
+empty: Syntax(empty input) @0 1:1 | empty input at line 1, column 1
+only whitespace: Syntax(empty input) @4 2:3 | empty input at line 2, column 3
+literal cut short: Syntax(invalid literal) @1 1:2 | invalid literal at line 1, column 2
+literal misspelt: Syntax(invalid literal) @0 1:1 | invalid literal at line 1, column 1
+comma before ]: Syntax(trailing comma before closing bracket) @2 1:3 | trailing comma before closing bracket at line 1, column 3
+comma before }: Syntax(trailing comma before closing brace) @7 1:8 | trailing comma before closing brace at line 1, column 8
+unterminated string: Syntax(unterminated string) @4 1:5 | unterminated string at line 1, column 5
+unterminated string after an escape: Syntax(unterminated string) @1 1:2 | unterminated string at line 1, column 2
+ill-formed UTF-8: BadUtf8 @8 1:9 | invalid UTF-8 in string at line 1, column 9
+a continuation byte cut off: BadUtf8 @2 1:3 | invalid UTF-8 in string at line 1, column 3
+control character: BadString(control character) @3 1:4 | control character in string at line 1, column 4
+invalid escape: BadString(invalid escape) @2 1:3 | invalid escape in string at line 1, column 3
+short \u: BadString(\u needs four hex digits) @2 1:3 | \u needs four hex digits in string at line 1, column 3
+lone high surrogate: BadString(lone high surrogate) @2 1:3 | lone high surrogate in string at line 1, column 3
+lone low surrogate: BadString(lone low surrogate) @2 1:3 | lone low surrogate in string at line 1, column 3
+leading zero: BadNumber(leading zero) @4 1:5 | invalid number (leading zero) at line 1, column 5
+no digit after -: BadNumber(no digit after '-') @1 1:2 | invalid number (no digit after '-') at line 1, column 2
+no digit after .: BadNumber(no digit after '.') @1 1:2 | invalid number (no digit after '.') at line 1, column 2
+no digit in the exponent: BadNumber(no digit in the exponent) @1 1:2 | invalid number (no digit in the exponent) at line 1, column 2
+out of range: BadNumber(out of range) @4 1:5 | invalid number (out of range) at line 1, column 5
+second line: Expected(a value | 120) @10 3:3 | expected a value, found 'x' at line 3, column 3
+after multi-byte characters: Syntax(invalid literal) @22 1:18 | invalid literal at line 1, column 18
+multi-byte characters on an earlier line: Expected(',' or '}' | 50) @24 2:10 | expected ',' or '}', found '2' at line 2, column 10
+carriage return and line feed: Expected(a value | 44) @9 3:1 | expected a value, found ',' at line 3, column 1
+depth one over the limit: TooDeep(2) @2 1:3 | nesting is deeper than the depth limit of 2 at line 1, column 3
+depth at the limit: accepted [[[1]]]
+depth over the limit in an object: TooDeep(3) @13 1:14 | nesting is deeper than the depth limit of 3 at line 1, column 14
+a limit below one is one: TooDeep(1) @1 1:2 | nesting is deeper than the depth limit of 1 at line 1, column 2
+size over the limit: TooLarge(9, 8) | input of 9 bytes is larger than the size limit of 8 bytes
+size at the limit: accepted [1,2,3]
+size is checked before the text: TooLarge(9, 8) | input of 9 bytes is larger than the size limit of 8 bytes
+get: 1 null none none none
+at: 10 30 none 30 10 none none none
+key_at: 'a' 'list' none none none none
+value_at: null none none 20 none none none
+typed: 1 null null null null
+index_of_key: 2 none
+parse_index: 0 12 none none none none
+reader in array: true null [1]
+reader in object: true 'k' 2 none
+reader at the end of the array: none none false
+reader at the end of the document: none none
+reader over a scalar: 7 none
+reader copies: true 1 2 1
+decode_list: 3 30 true
