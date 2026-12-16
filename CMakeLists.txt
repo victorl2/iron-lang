@@ -5255,3 +5255,7 @@ include(cmake/QuickTests.cmake)
 # The floor under every test's time limit (#1825): after the last test is
 # registered.
 include(cmake/TestTimeouts.cmake)
+
+# Python in a test reads and writes UTF-8 on Windows whatever the machine's
+# code page (#2025): after the last test is registered.
+include(cmake/TestEncoding.cmake)
