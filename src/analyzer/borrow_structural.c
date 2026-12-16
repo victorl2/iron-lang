@@ -1171,7 +1171,8 @@ static void call_args(const Iron_Node *call, const Iron_Node **receiver, Iron_No
 static bool same_effect(const Effect *a, const Effect *b) {
     if (a->root != b->root || a->global != b->global || a->depth != b->depth ||
         a->replaced != b->replaced || a->is_table != b->is_table || a->whole != b->whole ||
-        a->handle != b->handle || a->shrinks != b->shrinks || a->inside != b->inside)
+        a->handle != b->handle || a->shrinks != b->shrinks || a->inside != b->inside ||
+        a->owned != b->owned || a->stored != b->stored)
         return false;
     if (a->root == ROOT_SHARED && !iron_type_equals(a->elem, b->elem)) return false;
     for (int i = 0; i < a->depth; i++)
