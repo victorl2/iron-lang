@@ -1,0 +1,22 @@
+-- A method the interface does not declare, called on a binding of interface
+-- type where a value is expected: the call was typed Void and reported as
+-- E0388 "Void is not allowed here", which says nothing about the method.
+-- It is E0220, as on any other receiver.
+interface Shape {
+    readonly func area() -> Int
+}
+object Circle impl Shape {
+    val r: Int
+    readonly func area() -> Int { return self.r }
+    readonly func rim() -> Int { return self.r * 6 }
+}
+func through(s: Shape) -> Int {
+    return s.area()
+}
+func main() {
+    val plain: Shape = Circle(1)
+    val n = plain.rim() // E0220
+    println("{plain.rim()} {n}") // E0220
+    val c = Circle(3)
+    println("{c.rim()} {plain.area()} {through(c)}")
+}

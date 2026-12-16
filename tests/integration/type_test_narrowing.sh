@@ -7,6 +7,10 @@
 #       of T. Each is E0348, and nothing else, in the default mode, with
 #       --borrow-check=on and with --borrow-check=strict. Before, each was
 #       accepted in every mode and read the new value as the old type.
+#       The forms_*.iron fixtures (#2031) hold several cases each (the
+#       forms of the test, the kinds of closure, bodies the compiler
+#       copies) and mark every line that must be reported with `// E0348`:
+#       E0348 is reported on exactly those lines.
 #   type_test_narrowing/accept/*.iron   what the rule leaves alone (a `val`,
 #       a `var` nothing else reaches, a `var` parameter alone, the test
 #       itself, the interface's own methods) and the `match` form: accepted
@@ -31,6 +35,7 @@ work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT
 
 rejected=0
+marked=0
 for f in "${dir}"/reject/*.iron; do
     for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
         out="$("${IRONC}" check "${f}" ${mode} 2>&1)" && fail "accepted (${mode:-default}): ${f}"
@@ -38,10 +43,25 @@ for f in "${dir}"/reject/*.iron; do
         grep 'error\[' <<< "${out}" | grep -qv 'error\[E0348\]' &&
             { echo "${out}"; fail "an error other than E0348 (${mode:-default}): ${f}"; }
         grep -q 'help: use `match ' <<< "${out}" || { echo "${out}"; fail "the help does not name match (${mode:-default}): ${f}"; }
+        # A fixture that marks lines with `// E0348` (one code for each
+        # error on the line) is reported on exactly those lines: the
+        # unmarked lines beside them read the same binding through the
+        # interface, or narrow a binding nothing can replace.
+        if grep -q '// E0348' "${f}"; then
+            want="$(grep -n '// E0348' "${f}" | while IFS=: read -r line text; do
+                        for code in $(grep -oE 'E[0-9]{4}' <<< "${text##*//}"); do echo "${line}"; done
+                    done | sort -n | paste -sd' ')"
+            got="$(grep -A1 '^error\[E0348\]' <<< "${out}" | grep -oE '\.iron:[0-9]+:' |
+                   grep -oE '[0-9]+' | sort -n | paste -sd' ')"
+            [ "${got}" = "${want}" ] ||
+                fail "E0348 on lines [${got}], marked [${want}] (${mode:-default}): ${f}"
+            marked=$((marked + 1))
+        fi
     done
     rejected=$((rejected + 1))
 done
-[ "${rejected}" -ge 12 ] || fail "only ${rejected} rejected fixtures found"
+[ "${rejected}" -ge 17 ] || fail "only ${rejected} rejected fixtures found"
+[ "${marked}" -ge 15 ] || fail "only ${marked} runs compared line by line"
 
 have_valgrind=0
 command -v valgrind > /dev/null 2>&1 && have_valgrind=1
@@ -77,7 +97,7 @@ for f in "${dir}"/accept/*.iron "${dir}"/match_form/*.iron; do
     done
     accepted=$((accepted + 1))
 done
-[ "${accepted}" -ge 2 ] || fail "only ${accepted} accepted fixtures found"
+[ "${accepted}" -ge 3 ] || fail "only ${accepted} accepted fixtures found"
 
 gaps=0
 for f in "${dir}"/gaps/*.iron; do

@@ -11226,11 +11226,13 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                      * method signatures and resolve the return type (also
                      * through a pointer to an interface value). */
                     Iron_InterfaceDecl *iface_mc = eff_recv_t->interface.decl;
+                    bool found_mc = false;
                     for (int mi = 0; mi < iface_mc->method_count; mi++) {
                         Iron_Node *msig = iface_mc->method_sigs[mi];
                         if (!msig || msig->kind != IRON_NODE_FUNC_DECL) continue;
                         Iron_FuncDecl *fd = (Iron_FuncDecl *)msig;
                         if (strcmp(fd->name, mc->method) != 0) continue;
+                        found_mc = true;
                         if (!check_iface_value_call(ctx, mc, iface_mc, fd)) {
                             result = iron_type_make_primitive(IRON_TYPE_ERROR);
                             break;
@@ -11252,6 +11254,17 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                             if (resolved_rt) result = resolved_rt;
                         }
                         break;
+                    }
+                    if (!found_mc && mc->method) {
+                        /* A method the interface does not declare was typed
+                         * Void here and failed in the generated C; any other
+                         * receiver already reports it. */
+                        char msg[256];
+                        snprintf(msg, sizeof(msg), "no method '%s' on interface '%s'",
+                                 mc->method, iface_mc->name ? iface_mc->name : "?");
+                        emit_error(ctx, IRON_ERR_NO_SUCH_METHOD, mc->span, msg,
+                                   iface_method_help(ctx, iface_mc, mc->method));
+                        result = iron_type_make_primitive(IRON_TYPE_ERROR);
                     }
                     mc->resolved_type = result;
                     break;
