@@ -17076,6 +17076,11 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                                    "returns");
                     arrfree(bare);
                 }
+                /* A `return value` whose value did not check: the result is
+                 * not known, and it is not nothing (an `await` of the handle
+                 * as a value was reported a second time, as E0388). */
+                if (arrlen(rets) > 0 && !body_ret)
+                    body_ret = iron_type_make_primitive(IRON_TYPE_ERROR);
                 arrfree(rets);
                 /* no `return value`: the task returns nothing (lowered as a
                  * void function) and its handle is a Task[Void] */
