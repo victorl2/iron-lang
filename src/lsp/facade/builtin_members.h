@@ -53,6 +53,7 @@ static const IronLsp_BuiltinMember ilsp_list_builtins[] = {
 static const IronLsp_BuiltinMember ilsp_map_builtins[] = {
     { "put", "func put(key: K, value: V)" }, { "get", "func get(key: K) -> V" },
     { "get_or", "func get_or(key: K, default: V) -> V" },
+    { "find", "func find(key: K) -> V?" },
     { "has", "func has(key: K) -> Bool" },   { "remove", "func remove(key: K) -> Bool" },
     { "len", "func len() -> Int" },          { "clear", "func clear()" },
     { "keys", "func keys() -> [K]" },        { "values", "func values() -> [V]" },

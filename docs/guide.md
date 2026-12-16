@@ -226,7 +226,7 @@ floats is `fmod`, `s[i]` is `s.char_at(i)` (<!-- unreleased -->an error out of r
 literals take Iron's escapes and `{expr}` interpolation, a map's `has`
 looks at its keys, a set's at its items, and a global is found by its
 Iron name. The list, map, set and string methods `len`, `is_empty`,
-`has`, `get`, `get_or`, `contains`, `starts_with`, `ends_with`,
+`has`, `get`, `get_or`, <!-- unreleased -->`find`, <!-- /unreleased -->`contains`, `starts_with`, `ends_with`,
 `index_of`, `substring`, `char_at`, `upper`, `lower`, `trim`, `replace`,
 `repeat` and `String.from_byte` are available, as are the conversions
 `Int(x)`, `UInt8(x)`, `Float(x)` and the like. An expression that fails

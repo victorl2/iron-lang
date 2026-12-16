@@ -48,6 +48,7 @@ CASES = [
     ("name.len()", "4"), ('name == "iron"', "true"), ('name != "x"', "true"), ("name[1]", '"r"'),
     ('name + "!"', '"iron!"'), ('name.starts_with("ir")', "true"),
     ('ages.get("ann")', "31"), ('ages.has("bob")', "false"), ('ages.get_or("bob", 0)', "0"),
+    ('ages.find("ann")', "31"), ('ages.find("bob")', "null"), ('ages.find("bob") == null', "true"),
     ("p", "Point {x = 3, y = 4}"), ("p.x + p.y * 2", "11"), ("(p.x + p.y) * 2", "14"),
     ("p.x > 2 and flag", "true"), ("not flag", "false"), ("flag or 1 / 0 == 1", "true"),
     ("p.x > 2 && !flag", "false"), ("-7 / 2", "-3"), ("-7 % 2", "-1"), ("7 % -2", "1"),

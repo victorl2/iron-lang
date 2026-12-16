@@ -438,7 +438,7 @@ void iron_panic_key_missing(const char *site_file, int site_line) {
     } else {
         fputs("iron: key not found in map\n", stderr);
         fprintf(stderr, "  site: %s:%d\n", sf, site_line);
-        fputs("  hint: check with has(key) first or use get_or(key, default)\n", stderr);
+        fputs("  hint: check with has(key) first, or use find(key) or get_or(key, default)\n", stderr);
     }
     fflush(stdout);
     fflush(stderr);

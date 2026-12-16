@@ -69,8 +69,7 @@ of range apart.
 
 Number parsing, `io` and `FileHandle.open` follow the rule (#1868), and
 so do `net` (#1879), `http` (#1881), `websocket` (#1882), `json` (#1884)
-and `String` and the views (#1874; `Map.get` is the one row of the core
-types still open there). Every
+and `String`, the views and `Map` (#1874). Every
 other module reports failure as it did before, and has an issue that
 lists what changes and what its error must keep; the "Status" column of
 the summary names it. The "Under the rule" column of each table is the
@@ -82,7 +81,7 @@ Each table lists the operations of one module that can fail or report absence: t
 
 | Module | Fallible operations | Follow the rule | Do not | of which borderline | Status |
 |---|---|---|---|---|---|
-| Core types (String, views, lists, Map, Set, scalars, Box, Ptr, Arena, built-ins) | 60 | 54 | 6 | 5 | converted, except `Map.get` (a decision is open on #1874); the 5 borderline rows are left as they are on purpose |
+| Core types (String, views, lists, Map, Set, scalars, Box, Ptr, Arena, built-ins) | 61 | 56 | 5 | 5 | converted; the 5 borderline rows are left as they are on purpose |
 | IO and FileHandle | 18 | 15 | 3 | 3 | converted |
 | Math | 9 | 6 | 3 | 2 | not converted: #1875 |
 | Time | 8 | 0 | 8 | 3 | not converted: #1877 |
@@ -103,15 +102,15 @@ Each table lists the operations of one module that can fail or report absence: t
 | Raylib | 180 | 2 | 178 | 53 | not converted: #1888 |
 | ml | 3384 | 24 | 3360 | 27 | not converted: #1889 |
 | SIMD | 5 | 5 | 0 | 0 | nothing to convert |
-| Total (TLS not added) | 3912 | 233 | 3679 | 149 | |
+| Total (TLS not added) | 3913 | 235 | 3678 | 149 | |
 
 Of the 3360 ml operations that do not follow the rule, 3090 are the generated operators of `ml_ops.iron`, and almost all 3360 fail it in form only: they return the module's own `MlResult[T]` or `MlError?`, where a failure is already a separate case.
 
 ### Core types (`src/stdlib/string.iron`, `list.iron`, `map.iron`, `set.iron`, `int.iron`, `float.iron`, `box.iron`, `ptr.iron`, `arena.iron`; bodies in `src/runtime/`)
 
-Fallible operations: 60. Follow the rule: 54. Do not: 6.
+Fallible operations: 61. Follow the rule: 56. Do not: 5.
 
-Of the 6, 5 are borderline and stay as they are (`Bytes.to_string`, float to integer conversion, `abs`, `print`, `println`) and 1 is a plain violation whose form is not decided yet (`Map.get`, #1874). The positions, ranges and counts of `String` and `View.index_of` were converted by #1874: `char_at`, `substring`, `byte_slice`, `byte_at`, `String.from_byte` and `repeat` panic, `index_of` and `rindex_of` return `Int?`, and `byte_at_or` is the fallback asked for by name. Two more rows are "not determined" and are not counted.
+The 5 are borderline and stay as they are (`Bytes.to_string`, float to integer conversion, `abs`, `print`, `println`). A missing key of a `Map` was decided on #1874: `get` is the accessor of a key the program knows is there and panics, and `find(key) -> V?` was added for an ordinary absence. The positions, ranges and counts of `String` and `View.index_of` were converted by #1874: `char_at`, `substring`, `byte_slice`, `byte_at`, `String.from_byte` and `repeat` panic, `index_of` and `rindex_of` return `Int?`, and `byte_at_or` is the fallback asked for by name. Two more rows are "not determined" and are not counted.
 
 Two conditions hold for the whole runtime and have no rows: an allocation that fails stops the program with `iron: out of memory at <where>` (`iron_oom_abort`, `src/runtime/iron_oom.c`), and a `String` of 4 GiB - 1 bytes or more, however it is made (`+`, `repeat`, `join`, interpolation, a `StringBuilder`), stops it through the same function with `string longer than 4 GiB` (`src/runtime/iron_string.c:32`, `:274`, `:1373`).
 
@@ -165,11 +164,12 @@ Fallible operations: 13. Follow the rule: 13. Do not: 0. One behaviour not deter
 
 #### Map and Set (`src/stdlib/map.iron`, `src/stdlib/set.iron`, `IRON_HMAP_DEFINE` and `IRON_HSET_DEFINE` in `src/runtime/iron_runtime.h`)
 
-Fallible operations: 6. Follow the rule: 5. Do not: 1.
+Fallible operations: 7. Follow the rule: 7. Do not: 0.
 
 | Operation | Failure today | Verdict | Under the rule |
 |---|---|---|---|
-| `m.get(key: K) -> V` | Panic `iron: key not found in map` with the Iron line and the hint to use `has` or `get_or` (`IRON_HMAP_DEFINE` in `iron_runtime.h`, `iron_panic_key_missing` in `iron_panic.c`). | violates: an absent key is an ordinary outcome and is reported as a panic | not decided: `-> V?` cannot hold a value that `get` lends (an interface value or a `nocopy` part); the options are on #1874 |
+| `m.get(key: K) -> V` | Panic `iron: key not found in map` with the Iron line and the hint to use `has`, `find` or `get_or` (`IRON_HMAP_DEFINE` in `iron_runtime.h`, `iron_panic_key_missing` in `iron_panic.c`). `get` is the accessor of a key the program knows is there, as `xs[i]` is of an index (decided on #1874). | fine: panic on a broken invariant; `find` for an ordinary absence | unchanged |
+| `m.find(key: K) -> V?` | `null` when the key is absent, a copy of the value otherwise. Not available (`E0220`, naming `has` and `get`) on a map that lends its values (an interface value or a `nocopy` part: no optional holds a loan) or whose value type is already optional (`null` would answer for an absent key and for a key mapped to `null`). | fine: absence as T? | unchanged |
 | `m.get_or(key: K, default: V) -> V` | `default` when the key is absent. | fine: the fallback is asked for by name | unchanged |
 | `m.remove(key: K) -> Bool`, `s.add(item: T) -> Bool`, `s.remove(item: T) -> Bool` (3) | The Bool says whether the key was present (`remove`) or the item was new (`add`). Nothing fails. | fine: the Bool is the answer, not a failure | unchanged |
 | `put`, `remove` or `clear` of a table while it lends a value (section 9.10 of the manual) | Panic `list changed while a pointer to one of its elements is in use`. | fine: panic on a broken invariant | unchanged |

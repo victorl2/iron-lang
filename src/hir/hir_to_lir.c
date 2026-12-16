@@ -3098,13 +3098,14 @@ static void keep_getter_temps(HIR_to_LIR_Ctx *ctx, TempOwned *temps, bool scoped
     }
 }
 
-/* The key of a read by key on a Map or Set (get, get_or, has, remove) is
+/* The key of a read by key on a Map or Set (get, get_or, find, has, remove) is
  * lent to the table for the call (#1485): the caller's value is not copied,
  * and a temporary is the caller's to drop. Insertion (put, add) and the
  * default of get_or hand their arguments to the table. */
 static bool hash_method_lends_arg(const char *method, int arg_index) {
     return arg_index == 0 && method &&
            (strcmp(method, "get") == 0 || strcmp(method, "get_or") == 0 ||
+            strcmp(method, "find") == 0 ||
             strcmp(method, "has") == 0 || strcmp(method, "remove") == 0);
 }
 
@@ -4206,7 +4207,8 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
             const char *m = expr->method_call.method;
             /* A map lends values holding an interface or nocopy part. */
             const char *tm = strcmp(m, "copy") == 0 ? "clone"
-                           : iron_hir_map_get_lends(expr) ? "lend" : m;
+                           : iron_hir_map_get_lends(expr) ? "lend"
+                               : strcmp(m, "find") == 0 ? "lookup" : m;
             size_t nl = strlen(tm) + 8;
             char *fn = (char *)iron_arena_alloc(ctx->lir_arena, nl, 1);
             if (!fn) iron_oom_abort("hir_to_lir.c:rc_hash_method_name");
@@ -4284,7 +4286,8 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                  * per-type table function once the emitter knows the C names
                  * (emit_resolve_hash_calls). copy() is the table's clone. */
                 const char *tm = strcmp(m, "copy") == 0 ? "clone"
-                               : iron_hir_map_get_lends(expr) ? "lend" : m;
+                               : iron_hir_map_get_lends(expr) ? "lend"
+                               : strcmp(m, "find") == 0 ? "lookup" : m;
                 size_t nl = strlen(tm) + 8;
                 char *fn = (char *)iron_arena_alloc(ctx->lir_arena, nl, 1);
                 if (!fn) iron_oom_abort("hir_to_lir.c:hash_method_name");

@@ -2473,7 +2473,8 @@ static inline int64_t iron_list_growth_capacity(int64_t capacity, size_t element
  * drops are what scope exit runs. Keys and values are owned by the table:
  * put and add take ownership of their arguments, remove and free drop what
  * they remove, get and get_or hand out a fixed-up copy. Every read by key
- * (has, get, lend, get_or, remove) borrows the key: the caller keeps it,
+ * (has, get, lend, get_or, remove, and the `<table>_lookup` of find that
+ * emit_hash_lookup writes) borrows the key: the caller keeps it,
  * and drops it after the call when it is a temporary (#1485). get_or still
  * owns its default. lend is get for a value
  * that holds a nocopy part: the table keeps it, and the caller reads it in

@@ -1,0 +1,245 @@
+-- Map.find(key) -> V?: the lookup whose absent key is an ordinary outcome
+-- (#1874). A copy of the value when the key is present, null when it is
+-- not, for every kind of value a map copies out: numbers, text, objects,
+-- lists, maps, tuples, enums and shared handles. The copy is the caller's:
+-- changing it leaves the map as it was, and the map may change or go away
+-- while the copy is still in use.
+object Quote {
+    val symbol: String
+    val bid: Float
+    val ask: Float
+}
+
+object Level impl Hashable {
+    val price: Int
+    val side: String
+
+    pure func hash() -> Int {
+        return self.price * 31 + self.side.len()
+    }
+
+    pure func equals(other: Hashable) -> Bool {
+        if other is Level {
+            return self.price == other.price and self.side == other.side
+        }
+        return false
+    }
+}
+
+enum Side {
+    Buy,
+    Sell,
+}
+
+object Book {
+    val quotes: Map[String, Quote]
+
+    readonly func mid(symbol: String) -> Float? {
+        val q = self.quotes.find(symbol)
+        if q != null {
+            return (q.bid + q.ask) / 2.0
+        }
+        return null
+    }
+}
+
+func lookup[K: Hashable, V](m: Map[K, V], k: K) -> V? {
+    return m.find(k)
+}
+
+func describe(v: Int?) -> String {
+    if v != null {
+        return "some {v}"
+    }
+    return "none"
+}
+
+func long_text(tag: String) -> String {
+    return "{tag}: a text long enough to live on the heap and not inline"
+}
+
+func last_price(history: Map[String, [Float]], symbol: String) -> Float? {
+    val prices = history.find(symbol)
+    if prices != null {
+        if prices.len() > 0 {
+            return prices[prices.len() - 1]
+        }
+    }
+    return null
+}
+
+func main() {
+    -- Numbers.
+    var counts = Map[String, Int]()
+    counts.put("PETR4", 3)
+    counts.put("zero", 0)
+    println(describe(counts.find("PETR4")))
+    println(describe(counts.find("VALE3")))
+    -- A value that is 0 is found: it is not the answer of an absent key.
+    println(describe(counts.find("zero")))
+    val c = counts.find("PETR4")
+    if c != null {
+        println("count {c + 1}")
+    }
+    if counts.find("nothing") == null {
+        println("nothing is absent")
+    }
+
+    var prices = Map[Int, Float]()
+    prices.put(7, 38.5)
+    val p = prices.find(7)
+    if p != null {
+        println("price {p}")
+    }
+    println("{prices.find(8) == null}")
+
+    -- Text, with a key that is a temporary and a key that has an owner.
+    var names = Map[String, String]()
+    names.put(long_text("key"), long_text("value"))
+    val n = names.find(long_text("key"))
+    if n != null {
+        println(n)
+    }
+    val key = long_text("other")
+    if names.find(key) == null {
+        println("{key} is absent")
+    }
+    -- The key is still the caller's after the call.
+    println(key)
+
+    -- Objects.
+    var quotes = Map[String, Quote]()
+    quotes.put("PETR4", Quote(long_text("PETR4"), 38.4, 38.6))
+    val q = quotes.find("PETR4")
+    quotes.put("PETR4", Quote("replaced", 1.0, 2.0))
+    if q != null {
+        -- The copy taken before the entry was replaced.
+        println("{q.symbol} {q.bid} {q.ask}")
+    }
+    quotes.clear()
+    if q != null {
+        println(q.symbol)
+    }
+    if quotes.find("PETR4") == null {
+        println("cleared")
+    }
+
+    -- A field of an object, read in a method.
+    var listed = Map[String, Quote]()
+    listed.put("VALE3", Quote("VALE3", 60.0, 61.0))
+    val book = Book(listed.take())
+    val m = book.mid("VALE3")
+    if m != null {
+        println("mid {m}")
+    }
+    if book.mid("ABEV3") == null {
+        println("no mid")
+    }
+
+    -- Lists: the copy is independent of the entry.
+    var history = Map[String, [Float]]()
+    history.put("PETR4", [38.1, 38.2, 38.3])
+    val h = history.find("PETR4")
+    if h != null {
+        var mine = h.copy()
+        mine.push(99.0)
+        println("copy {mine.len()} entry {history.get("PETR4").len()}")
+    }
+    val lp = last_price(history, "PETR4")
+    if lp != null {
+        println("last {lp}")
+    }
+    if last_price(history, "VALE3") == null {
+        println("no last")
+    }
+
+    var words = Map[Int, [String]]()
+    words.put(1, [long_text("a"), long_text("b")])
+    val w = words.find(1)
+    if w != null {
+        println("{w.len()} {w[1]}")
+    }
+    if words.find(2) == null {
+        println("no words")
+    }
+
+    -- A map of maps.
+    var nested = Map[String, Map[String, Int]]()
+    var inner = Map[String, Int]()
+    inner.put("x", 1)
+    nested.put("outer", inner.take())
+    val found = nested.find("outer")
+    if found != null {
+        val x = found.find("x")
+        if x != null {
+            println("nested {x}")
+        }
+        println("{found.find("y") == null}")
+    }
+
+    -- Tuples.
+    var pairs = Map[String, (Int, String)]()
+    pairs.put("a", (1, long_text("one")))
+    val pair = pairs.find("a")
+    if pair != null {
+        val (num, text) = pair
+        println("{num} {text}")
+    }
+    println("{pairs.find("b") == null}")
+
+    -- Enums and shared handles.
+    var sides = Map[String, Side]()
+    sides.put("order-1", Side.Sell)
+    val s = sides.find("order-1")
+    if s != null {
+        match s {
+            Side.Buy -> println("buy")
+            Side.Sell -> println("sell")
+        }
+    }
+    println("{sides.find("order-2") == null}")
+
+    var handles = Map[String, shared Quote]()
+    val first = shared Quote(long_text("shared"), 1.0, 2.0)
+    handles.put("a", first)
+    val again = handles.find("a")
+    if again != null {
+        println("{again.symbol} {again.ask}")
+    }
+    println("{handles.find("b") == null}")
+
+    -- An object as the key.
+    var depth = Map[Level, Int]()
+    depth.put(Level(100, "bid"), 500)
+    val d = depth.find(Level(100, "bid"))
+    if d != null {
+        println("depth {d}")
+    }
+    println(describe(depth.find(Level(101, "bid"))))
+
+    -- Through a shared handle to the map, and in a generic function.
+    val shared_counts = shared counts
+    println(describe(shared_counts.find("PETR4")))
+    println(describe(shared_counts.find("missing")))
+    println(describe(lookup(counts, "PETR4")))
+    println(describe(lookup(counts, "missing")))
+    val t = lookup(names, long_text("key"))
+    if t != null {
+        println(t)
+    }
+
+    -- While a loop reads the map, and with the result not used.
+    var total = 0
+    for (k, v) in counts {
+        val same = counts.find(k)
+        if same != null {
+            total = total + same + v
+        }
+    }
+    println("total {total}")
+    val _ = names.find(long_text("key"))
+
+    -- An empty map.
+    val empty = Map[String, String]()
+    println("{empty.find("x") == null}")
+}

@@ -1,0 +1,21 @@
+-- expect: E0220
+-- A map lends an interface value and never copies it, so there is no
+-- optional of one: has and get are the way to read it (#1874).
+interface Shape {
+    readonly func area() -> Float
+}
+
+object Square impl Shape {
+    val side: Float
+
+    readonly func area() -> Float {
+        return self.side * self.side
+    }
+}
+
+func main() {
+    var shapes = Map[String, Shape]()
+    shapes.put("unit", Square(1.0))
+    val s = shapes.find("unit")
+    println("{s == null}")
+}

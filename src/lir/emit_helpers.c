@@ -3244,6 +3244,41 @@ static void emit_hash_list_builder(EmitCtx *ctx, const char *table, const Iron_T
     iron_strbuf_appendf(&ctx->struct_bodies, "static %s %s(const %s *t);\n", list_c, key, table);
 }
 
+/* `<table>_lookup`, the C name of `m.find(k)` (`<table>_find` is the
+ * table's own slot search): a copy of the value as a `V?`, or null when
+ * the key is absent (#1874). Emitted the first time a program calls it,
+ * because the optional's C type may exist nowhere else in the program. */
+static void emit_hash_lookup(EmitCtx *ctx, const char *table, const Iron_Type *t) {
+    const Iron_Type *K = t->object.elem, *V = t->object.elem2;
+    if (!K || !V || strcmp(t->object.decl->name, "Map") != 0) return;
+    char key[512];
+    snprintf(key, sizeof(key), "%s_lookup", table);
+    for (int i = 0; i < (int)arrlen(ctx->emitted_hash_lists); i++)
+        if (strcmp(ctx->emitted_hash_lists[i], key) == 0) return;
+    char *kcopy = iron_arena_strdup(ctx->arena, key, strlen(key));
+    if (!kcopy) iron_oom_abort("emit_helpers.c:emit_hash_lookup");
+    arrput(ctx->emitted_hash_lists, kcopy);
+
+    emit_ensure_optional(ctx, V);
+    const char *opt_c = emit_optional_struct_name(V, ctx);
+    const char *k_c = emit_type_to_c(K, ctx);
+    iron_strbuf_appendf(&ctx->lifted_funcs,
+        "static %s %s(const %s *m, %s key) {\n"
+        "    %s out;\n"
+        "    iron_mem_set(&out, 0, sizeof out);\n"
+        "    int64_t at = %s_find(m, &key);\n"
+        "    if (at < 0) return out;\n"
+        "    out.value = m->vals[at];\n"
+        "    %s_vcopy(&out.value);\n"
+        "    out.has_value = true;\n"
+        "    return out;\n"
+        "}\n\n",
+        opt_c, key, table, k_c, opt_c, table, table);
+    /* The call sites precede the definition in the file: declare it. */
+    iron_strbuf_appendf(&ctx->struct_bodies, "static %s %s(const %s *m, %s key);\n",
+                        opt_c, key, table, k_c);
+}
+
 void emit_resolve_hash_calls(EmitCtx *ctx) {
     if (!ctx || !ctx->module) return;
     for (int fi = 0; fi < ctx->module->func_count; fi++) {
@@ -3266,6 +3301,7 @@ void emit_resolve_hash_calls(EmitCtx *ctx) {
             if (!tc) continue;
             if (strcmp(method, "keys") == 0 || strcmp(method, "values") == 0)
                 emit_hash_list_builder(ctx, tc, recv, method);
+            if (strcmp(method, "lookup") == 0) emit_hash_lookup(ctx, tc, recv);
             size_t n = strlen(tc) + strlen(method) + 2;
             char *out = (char *)iron_arena_alloc(ctx->arena, n, 1);
             if (!out) iron_oom_abort("emit_helpers.c:emit_resolve_hash_calls");
