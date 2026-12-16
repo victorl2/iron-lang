@@ -642,6 +642,44 @@ uint64_t iron_gen_new(bool arena);
 bool     iron_gen_end(uint64_t gen);
 /* Give a thread's cached free slots back (thread exit). */
 void     iron_gen_thread_exit(void);
+/* ── The payload of an interface value (#2105) ───────────────────────────
+ *
+ * A method called on a place of interface type runs on the payload of the
+ * value the place holds, and a pointer it makes into `self` refers to that
+ * payload. The place outlives the payload: when it takes another value the
+ * same bytes are the payload of another implementor (or a box that was
+ * freed), so such a pointer may not carry the place's own generation. It
+ * carries a payload generation instead, kept here by the address of the
+ * place and by the generation of the storage the place is in (`owner`):
+ *
+ *   iron_payload_gen       the generation for (place, owner), made on the
+ *       first call and the same one until it ends. An owner that is no
+ *       longer live is returned as it is: the pointer is as dead as its
+ *       storage.
+ *   iron_payload_replaced  the `size` bytes at `place` take another value:
+ *       every payload generation of a place inside them ends.
+ *   the owner ends         a slot generation in iron_gen_end, a scope in
+ *       iron_stack_leave: the payload generations it owns end with it. A
+ *       global never ends.
+ *
+ * So a payload generation is live exactly while the storage of its place
+ * is and the place still holds the value the pointer was made into.
+ * iron_payload_gen_count is the number of payload generations alive, read
+ * without the lock on every store of an interface value and every end of
+ * a generation; a thread's payload_depth bounds the depth of the scopes of
+ * that thread that own one, so that leaving a deeper scope looks nothing
+ * up. */
+extern _Atomic uint64_t iron_payload_gen_count;
+uint64_t iron_payload_gen(const void *place, uint64_t owner);
+void     iron_payload_replaced_slow(const void *place, size_t size);
+void     iron_payload_owner_ended(uint64_t owner);
+void     iron_payload_scope_left(uint64_t scope_gen, uint32_t depth);
+static inline void iron_payload_replaced(const void *place, size_t size) {
+    if (atomic_load_explicit(&iron_payload_gen_count, memory_order_relaxed))
+        iron_payload_replaced_slow(place, size);
+}
+#define IRON_PAYLOAD_REPLACED(p) iron_payload_replaced((const void *)(p), sizeof(*(p)))
+
 /* Receiver pins: a method running on a value reached through a heap or
  * arena handle or a pointer pins the value's generation; ending a pinned
  * generation (free, reset, restore, the last rc handle) panics, since the
@@ -762,6 +800,7 @@ typedef struct IronStackTLS {
     const uint64_t  *var_gens;     /* generations lent by the immediate caller */
     uint64_t         self_gen;     /* receiver handoff (#542) */
     _Atomic uint32_t depth;        /* written by the owner only */
+    _Atomic uint32_t payload_depth; /* deepest scope that may own a payload generation (#2105) */
     uint32_t         tno;          /* thread number, 0 until the first scope */
     uint64_t         next_id;      /* last id given out */
     bool             renumbered;   /* took a second thread number (ids used up) */
@@ -806,7 +845,12 @@ IRON_CHECK_FN void iron_stack_leave(uint64_t saved) {
     if (d < IRON_STACK_CHUNK) atomic_store_explicit(&t->ids[d], 0, memory_order_relaxed);
     else iron_stack_set_deep(d, 0);
     atomic_store_explicit(&t->depth, d - 1, memory_order_relaxed);
+    uint64_t left = t->gen;
     t->gen = saved;
+    /* The payload generations of the interface values this scope held end
+     * with it (#2105). */
+    if (!IRON_LIKELY(d > atomic_load_explicit(&t->payload_depth, memory_order_relaxed)))
+        iron_payload_scope_left(left, d);
 }
 
 /* Whether the scope a stack-form gen names is still live. A gen without the

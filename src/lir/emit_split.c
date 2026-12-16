@@ -475,6 +475,21 @@ static void emit_split_edit_helpers(EmitCtx *ctx, Iron_StrBuf *sb, const char *i
                             impl2->tag, ln, ln, ln);
     }
     iron_strbuf_appendf(sb, "    default: break;\n    }\n");
+    /* The pointers a method made into the element, called on it while it
+     * was lent by position, end where the element is replaced (#2105), and
+     * so do those into the last element of the array when it moves into
+     * the slot of an element that leaves for another implementor. */
+    iron_strbuf_appendf(sb, "    if (atomic_load_explicit(&iron_payload_gen_count, memory_order_relaxed)) "
+                            "switch (_ot) {\n");
+    for (int j = 0; j < entry->impl_count; j++) {
+        Iron_IfaceImpl *impl2 = &entry->impls[j];
+        if (!impl2->is_alive) continue;
+        const char *ln = lower_impl_name(ctx, impl2->type_name);
+        iron_strbuf_appendf(sb, "    case %d: IRON_PAYLOAD_REPLACED(&_sl->%s_items[_oi]); "
+                            "if (_ot != _val.tag) IRON_PAYLOAD_REPLACED(&_sl->%s_items[_sl->%s_count - 1]); "
+                            "break;\n", impl2->tag, ln, ln, ln);
+    }
+    iron_strbuf_appendf(sb, "    default: break;\n    }\n");
     /* An arm of a type match that views this element (a `var` parameter
      * given the element, #2019) goes on reading the value it matched: the
      * element leaves the list as an interface value that owns it and is

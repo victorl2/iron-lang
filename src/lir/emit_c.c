@@ -4332,11 +4332,32 @@ static void emit_end_row_refs(Iron_StrBuf *sb, IronLIR_Instr *instr,
     }
 }
 
+/* Whether `instr` writes a value whose bytes include an interface value (an
+ * interface value, or an object, a tuple, an optional, a fixed array or an
+ * enum that keeps one): the interface values that were in the target are
+ * replaced, and the pointers made into their payloads end
+ * (iron_payload_replaced, #2105). */
+static bool emit_store_replaces_iface(IronLIR_Func *fn, IronLIR_Instr *instr) {
+    IronLIR_ValueId v = IRON_LIR_VALUE_INVALID, dst = IRON_LIR_VALUE_INVALID;
+    if (instr->kind == IRON_LIR_STORE) { v = instr->store.value; dst = instr->store.ptr; }
+    else if (instr->kind == IRON_LIR_SET_FIELD) v = instr->field.value;
+    else if (instr->kind == IRON_LIR_SET_INDEX) v = instr->index.value;
+    else return false;
+    if (iron_type_stores_interface(emit_get_value_type(fn, v))) return true;
+    if (dst != IRON_LIR_VALUE_INVALID) {
+        IronLIR_Instr *d = emit_def_instr(fn, dst);
+        Iron_Type *dt = (d && d->kind == IRON_LIR_ALLOCA) ? d->alloca.alloc_type : NULL;
+        if (iron_type_stores_interface(dt)) return true;
+    }
+    return false;
+}
+
 void emit_instr(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 IronLIR_Func *fn, EmitCtx *ctx) {
     bool list_site = emit_call_is_checked_list_method(fn, ctx, instr);
     ptrdiff_t lent_before = arrlen(ctx->soa_borrows);
-    if (emit_stores_iface(fn, instr)) {
+    bool pin_check = emit_stores_iface(fn, instr);
+    if (pin_check || emit_store_replaces_iface(fn, instr)) {
         /* Replacing an interface value whose payload a running method is
          * using as its receiver panics (iron_recv_pin): check the address of
          * the assignment's target before the assignment. */
@@ -4363,8 +4384,14 @@ void emit_instr(Iron_StrBuf *sb, IronLIR_Instr *instr,
             while (*t == ' ') t++;
             const char *eq = strstr(t, " = ");
             iron_strbuf_appendf(sb, "%.*s", (int)(assign - text), text);
+            if (pin_check) {
+                emit_indent(sb, ctx->indent);
+                iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK(&(%.*s));\n", (int)(eq - t), t);
+            }
+            /* The pointers made into the payload of an interface value in
+             * the target end before it takes the new value (#2105). */
             emit_indent(sb, ctx->indent);
-            iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK(&(%.*s));\n", (int)(eq - t), t);
+            iron_strbuf_appendf(sb, "IRON_PAYLOAD_REPLACED(&(%.*s));\n", (int)(eq - t), t);
             iron_strbuf_appendf(sb, "%s", assign);
         } else {
             iron_strbuf_appendf(sb, "%s", text);
@@ -8029,6 +8056,31 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             else
                 emit_container_gen(sb, fn, ctx, instr->call.args[0], 0);
             iron_strbuf_appendf(sb, ";\n");
+            /* A method dispatched on a place of interface type runs on the
+             * payload of the value the place holds now: a pointer it makes
+             * into `self` is good until the place takes another value or
+             * the storage of the place ends, whichever is first, which is
+             * the payload generation of the place (#2105; the generation
+             * of the place itself outlives the value). A value that only
+             * refers to a concrete object (a `var` parameter given one)
+             * cannot take another implementor, and an element of a list
+             * lent for this call ends with the call. An element lent by
+             * position is known by its place in its implementor's array,
+             * as its receiver pin is. */
+            Iron_Type *srt = emit_get_value_type(fn, instr->call.args[0]);
+            if (srt && srt->kind == IRON_TYPE_PTR) srt = srt->ptr.pointee;
+            if (srt && srt->kind == IRON_TYPE_INTERFACE && !lpinned[0]) {
+                const char *sic = emit_type_to_c(srt, ctx);
+                bool rows = shgeti(ctx->iface_elem_lent, sic) >= 0;
+                emit_indent(sb, ind);
+                iron_strbuf_appendf(sb, "{ %s *_pl%u = (%s *)(", sic, (unsigned)instr->id, sic);
+                emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
+                iron_strbuf_appendf(sb, "); if (!(_pl%u->tag & IRON_IFACE_REF)) iron_self_gen = "
+                                        "iron_payload_gen(", (unsigned)instr->id);
+                if (rows) iron_strbuf_appendf(sb, "%s_pin_place(_pl%u)", sic, (unsigned)instr->id);
+                else iron_strbuf_appendf(sb, "_pl%u", (unsigned)instr->id);
+                iron_strbuf_appendf(sb, ", iron_self_gen); }\n");
+            }
         }
         /* Determine if this is a true C extern call — only those need Iron_String
          * arguments converted to const char* via iron_string_cstr().

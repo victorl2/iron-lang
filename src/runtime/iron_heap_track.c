@@ -182,6 +182,10 @@ bool iron_gen_end(uint64_t gen) {
                                                  memory_order_release, memory_order_relaxed))
         return false;
     if ((gen & IRON_GEN_SEQ_MASK) < IRON_GEN_SEQ_MASK) gen_give_slot(s);
+    /* The payload generations of the interface values this storage held
+     * end with it (#2105). */
+    if (atomic_load_explicit(&iron_payload_gen_count, memory_order_relaxed))
+        iron_payload_owner_ended(gen);
     return true;
 }
 
@@ -622,6 +626,7 @@ void iron_stack_thread_exit(void) {
     t->tno = 0;
     t->renumbered = false;
     atomic_store_explicit(&t->depth, 0, memory_order_relaxed);
+    atomic_store_explicit(&t->payload_depth, 0, memory_order_relaxed);
     t->gen = IRON_STACK_GEN_INIT;
 }
 
@@ -668,6 +673,196 @@ bool iron_stack_live_slow(uint64_t gen) {
     }
     stack_unlock();
     return live;
+}
+
+/* ── Payload generations of interface values (iron_runtime.h, #2105) ─────
+ * One entry per (place, owner) with a live generation, in two chained hash
+ * tables under one spin lock: by the 64-byte block the place is in, so that
+ * a store of `size` bytes finds the places inside it, and by the owner, so
+ * that the end of a generation or of a scope finds what it owns. A
+ * generation is ended after the lock is given back: ending one ends what
+ * it owns in turn, and ending one a running method has pinned panics. */
+typedef struct IronPayloadGen {
+    const void *place;
+    uint64_t gen, owner;
+    struct IronPayloadGen *pnext;   /* same block of places */
+    struct IronPayloadGen *onext;   /* same owner bucket */
+} IronPayloadGen;
+_Atomic uint64_t iron_payload_gen_count;
+static atomic_flag s_pl_lock = ATOMIC_FLAG_INIT;
+static IronPayloadGen **s_pl_places, **s_pl_owners;
+static size_t s_pl_buckets, s_pl_count;
+
+static void pl_lock(void)   { while (atomic_flag_test_and_set_explicit(&s_pl_lock, memory_order_acquire)) { } }
+static void pl_unlock(void) { atomic_flag_clear_explicit(&s_pl_lock, memory_order_release); }
+
+#define IRON_PAYLOAD_BLOCK_SHIFT 6
+static size_t pl_mix(uint64_t x) {
+    x ^= x >> 33; x *= 0xff51afd7ed558ccdULL; x ^= x >> 33;
+    return (size_t)x;
+}
+static size_t pl_place_bucket(const void *place) {
+    return pl_mix((uint64_t)(uintptr_t)place >> IRON_PAYLOAD_BLOCK_SHIFT) & (s_pl_buckets - 1);
+}
+static size_t pl_owner_bucket(uint64_t owner) { return pl_mix(owner) & (s_pl_buckets - 1); }
+
+/* Under the lock: room for one more entry. */
+static void pl_reserve(void) {
+    if (s_pl_count < s_pl_buckets) return;
+    size_t old = s_pl_buckets, cap = old ? old * 2 : 64;
+    IronPayloadGen **places = (IronPayloadGen **)calloc(cap, sizeof(*places));
+    IronPayloadGen **owners = (IronPayloadGen **)calloc(cap, sizeof(*owners));
+    if (!places || !owners) { pl_unlock(); iron_oom_abort("payload generations"); }
+    IronPayloadGen **was = s_pl_places;
+    free(s_pl_owners);
+    s_pl_places = places;
+    s_pl_owners = owners;
+    s_pl_buckets = cap;
+    for (size_t b = 0; b < old; b++) {
+        for (IronPayloadGen *e = was[b], *next; e; e = next) {
+            next = e->pnext;
+            size_t pb = pl_place_bucket(e->place), ob = pl_owner_bucket(e->owner);
+            e->pnext = s_pl_places[pb]; s_pl_places[pb] = e;
+            e->onext = s_pl_owners[ob]; s_pl_owners[ob] = e;
+        }
+    }
+    free(was);
+}
+
+/* Under the lock: take `e` out of the chain of its owner. */
+static void pl_unlink_owner(IronPayloadGen *e) {
+    IronPayloadGen **at = &s_pl_owners[pl_owner_bucket(e->owner)];
+    while (*at && *at != e) at = &(*at)->onext;
+    if (*at) *at = e->onext;
+}
+
+/* Under the lock: take `e` out of the chain of its place. */
+static void pl_unlink_place(IronPayloadGen *e) {
+    IronPayloadGen **at = &s_pl_places[pl_place_bucket(e->place)];
+    while (*at && *at != e) at = &(*at)->pnext;
+    if (*at) *at = e->pnext;
+}
+
+/* End the generations of a list of entries taken out of both tables
+ * (linked by pnext), without the lock. */
+static void pl_end_all(IronPayloadGen *ended) {
+    for (IronPayloadGen *e = ended, *next; e; e = next) {
+        next = e->pnext;
+        uint64_t g = e->gen;
+        free(e);
+        (void)iron_gen_end(g);
+    }
+}
+
+/* The deepest scope of the thread that owns `owner` that may own a payload
+ * generation is at least the scope of `owner`. False when that thread is
+ * gone. */
+static bool pl_note_scope(uint64_t owner) {
+    uint32_t n = IRON_STACK_THREAD(owner), d = IRON_STACK_DEPTH(owner);
+    if (d == 0) return true;                       /* static storage never ends */
+    if (n == 0 || n >= IRON_STACK_THREADS) return false;
+    if (d >= 0xFFFF) d = UINT32_MAX;               /* the real depth is not in the gen */
+    bool found = false;
+    stack_lock();
+    IronStackTLS *t = s_stack_reg[n].tls;
+    if (t) {
+        found = true;
+        if (atomic_load_explicit(&t->payload_depth, memory_order_relaxed) < d)
+            atomic_store_explicit(&t->payload_depth, d, memory_order_relaxed);
+    }
+    stack_unlock();
+    return found;
+}
+
+uint64_t iron_payload_gen(const void *place, uint64_t owner) {
+    if (!place) return owner;
+    bool stack = (owner & IRON_STACK_TAG) != 0;
+    if (stack ? !iron_stack_gen_live(owner) : !iron_gen_live(owner)) return owner;
+    pl_lock();
+    if (s_pl_buckets) {
+        for (IronPayloadGen *e = s_pl_places[pl_place_bucket(place)]; e; e = e->pnext) {
+            if (e->place == place && e->owner == owner) {
+                uint64_t g = e->gen;
+                pl_unlock();
+                return g;
+            }
+        }
+    }
+    if (stack && !pl_note_scope(owner)) { pl_unlock(); return owner; }
+    pl_reserve();
+    IronPayloadGen *e = (IronPayloadGen *)malloc(sizeof(*e));
+    if (!e) { pl_unlock(); iron_oom_abort("payload generations"); }
+    e->place = place;
+    e->owner = owner;
+    e->gen = iron_gen_new(false);
+    size_t pb = pl_place_bucket(place), ob = pl_owner_bucket(owner);
+    e->pnext = s_pl_places[pb]; s_pl_places[pb] = e;
+    e->onext = s_pl_owners[ob]; s_pl_owners[ob] = e;
+    s_pl_count++;
+    atomic_fetch_add_explicit(&iron_payload_gen_count, 1, memory_order_relaxed);
+    uint64_t g = e->gen;
+    pl_unlock();
+    return g;
+}
+
+void iron_payload_replaced_slow(const void *place, size_t size) {
+    if (!place || size == 0) return;
+    uintptr_t lo = (uintptr_t)place, hi = lo + (size - 1);
+    IronPayloadGen *ended = NULL;
+    pl_lock();
+    if (s_pl_count) {
+        uintptr_t first = lo >> IRON_PAYLOAD_BLOCK_SHIFT, last = hi >> IRON_PAYLOAD_BLOCK_SHIFT;
+        bool every = last - first >= s_pl_buckets;      /* fewer buckets than blocks */
+        size_t steps = every ? s_pl_buckets : (size_t)(last - first) + 1;
+        for (size_t k = 0; k < steps; k++) {
+            size_t b = every ? k : pl_mix((uint64_t)(first + k)) & (s_pl_buckets - 1);
+            IronPayloadGen **at = &s_pl_places[b];
+            while (*at) {
+                IronPayloadGen *e = *at;
+                uintptr_t a = (uintptr_t)e->place;
+                if (a < lo || a > hi) { at = &e->pnext; continue; }
+                *at = e->pnext;
+                pl_unlink_owner(e);
+                e->pnext = ended;
+                ended = e;
+                s_pl_count--;
+                atomic_fetch_sub_explicit(&iron_payload_gen_count, 1, memory_order_relaxed);
+            }
+        }
+    }
+    pl_unlock();
+    pl_end_all(ended);
+}
+
+void iron_payload_owner_ended(uint64_t owner) {
+    IronPayloadGen *ended = NULL;
+    pl_lock();
+    if (s_pl_count) {
+        IronPayloadGen **at = &s_pl_owners[pl_owner_bucket(owner)];
+        while (*at) {
+            IronPayloadGen *e = *at;
+            if (e->owner != owner) { at = &e->onext; continue; }
+            *at = e->onext;
+            pl_unlink_place(e);
+            e->pnext = ended;
+            ended = e;
+            s_pl_count--;
+            atomic_fetch_sub_explicit(&iron_payload_gen_count, 1, memory_order_relaxed);
+        }
+    }
+    pl_unlock();
+    pl_end_all(ended);
+}
+
+/* The scope `scope_gen`, at depth `depth` of this thread, was left. Every
+ * deeper scope was left before it, so no scope from this depth on owns a
+ * payload generation any more. */
+void iron_payload_scope_left(uint64_t scope_gen, uint32_t depth) {
+    if (atomic_load_explicit(&iron_payload_gen_count, memory_order_relaxed))
+        iron_payload_owner_ended(scope_gen);
+    stack_lock();
+    atomic_store_explicit(&iron_stk.payload_depth, depth - 1, memory_order_relaxed);
+    stack_unlock();
 }
 
 /* The out-of-line rest of iron_check_ptr (iron_runtime.h). */
