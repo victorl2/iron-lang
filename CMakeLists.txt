@@ -2953,6 +2953,13 @@ if(UNIX)
     set_tests_properties(test_timeout_policy PROPERTIES
         LABELS "unit;ci" PASS_REGULAR_EXPRESSION "timeout_policy OK")
 
+    add_test(NAME test_clock_readers
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_SOURCE_DIR}/tests/ci/test_clock_readers.py
+            ${CMAKE_SOURCE_DIR})
+    set_tests_properties(test_clock_readers PROPERTIES
+        LABELS "unit;ci" PASS_REGULAR_EXPRESSION "clock_readers OK")
+
     add_test(NAME test_aggregate_scheduling
         COMMAND ${Python3_EXECUTABLE}
             ${CMAKE_SOURCE_DIR}/tests/ci/test_aggregate_scheduling.py

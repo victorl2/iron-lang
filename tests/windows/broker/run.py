@@ -60,7 +60,7 @@ class Fixture:
             return
         quiet = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         subprocess.run(["wineserver", "-p"], env=self.env, **quiet)
-        subprocess.run(["wine", "wineboot", "--init"], env=self.env, timeout=300, **quiet)
+        subprocess.run(["wine", "wineboot", "--init"], env=self.env, timeout=HANG_SECONDS, **quiet)
 
     def build(self):
         args, work = self.args, self.work
@@ -306,7 +306,7 @@ def main():
                 # Wine's server and services outlive the program by a few
                 # seconds; stop them so nothing is left running.
                 subprocess.run(["wineserver", "-k"], env=fx.env, capture_output=True)
-                subprocess.run(["wineserver", "-w"], env=fx.env, capture_output=True, timeout=60)
+                subprocess.run(["wineserver", "-w"], env=fx.env, capture_output=True, timeout=HANG_SECONDS)
     print("broker stand-in: all cases passed")
     return 0
 
