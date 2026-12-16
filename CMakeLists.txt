@@ -2599,6 +2599,14 @@ if(Python3_FOUND)
         add_test(NAME test_git_version COMMAND ${Python3_EXECUTABLE}
                  ${CMAKE_SOURCE_DIR}/tests/ci/test_git_version.py)
     endif()
+    # The C of a program is .iron-build/<name>.c, also where the program
+    # is <name>.exe (#2025).
+    add_test(NAME test_emit_c_name
+             COMMAND ${Python3_EXECUTABLE}
+                     ${CMAKE_SOURCE_DIR}/tests/integration/emit_c_name.py
+                     $<TARGET_FILE:ironc>)
+    set_tests_properties(test_emit_c_name PROPERTIES
+        PASS_REGULAR_EXPRESSION "emit_c_name OK" LABELS "integration" TIMEOUT 300)
     add_test(NAME test_stdlib_scope
              COMMAND ${Python3_EXECUTABLE}
                      ${CMAKE_SOURCE_DIR}/tests/integration/stdlib_scope.py
