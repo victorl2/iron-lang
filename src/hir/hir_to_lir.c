@@ -1560,15 +1560,41 @@ static bool operand_place_has_address(const IronHIR_Expr *e) {
     return false;
 }
 
+/* Whether the place `e` is, or lies in, an element of a list that is not
+ * a fixed array: the element moves when the list grows or shifts. */
+static bool operand_place_in_list_element(const IronHIR_Expr *e) {
+    for (int guard = 0; e && guard < 256; guard++) {
+        if (e->kind == IRON_HIR_EXPR_FIELD_ACCESS) {
+            e = e->field_access.object;
+        } else if (e->kind == IRON_HIR_EXPR_INDEX) {
+            const Iron_Type *at = e->index.array ? e->index.array->type : NULL;
+            if (!at || at->kind != IRON_TYPE_ARRAY || at->array.size < 0 || at->array.is_bounded)
+                return true;
+            e = e->index.array;
+        } else {
+            return e->kind != IRON_HIR_EXPR_IDENT;
+        }
+    }
+    return true;
+}
+
 /* How operand `e` is kept: by its type, and for a held place only where
- * the place has one address. An enum read from any other place is kept by
- * the copy a `val` binding makes, where it may be copied implicitly. */
+ * the place has one address. An enum may be copied implicitly where an
+ * interface value may not: one read from a place without one address, or
+ * from an element of a list, is kept by the copy a `val` binding makes, as
+ * it was before #2050. Holding the place in an element would pin the list
+ * and stop a callee that grows it, which runs with a copy. */
 static HoldKind operand_hold_kind(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *e) {
     Iron_Type *t = e ? e->type : NULL;
     HoldKind kind = hold_kind(ctx, t);
-    if (kind != HOLD_PLACE || operand_place_has_address(e)) return kind;
-    if (t->kind != IRON_TYPE_ENUM || iron_type_owns_list(t) || iron_type_held_interface(t))
-        return HOLD_NONE;
+    if (kind != HOLD_PLACE) return kind;
+    if (t->kind != IRON_TYPE_ENUM) return operand_place_has_address(e) ? kind : HOLD_NONE;
+    /* The hold of an enum is keyed by a slot of the enum's type: a
+     * narrowed optional binding is a place of another type. */
+    if (operand_place_has_address(e) && !narrowed_optional_binding(e) &&
+        !operand_place_in_list_element(e))
+        return kind;
+    if (iron_type_owns_list(t) || iron_type_held_interface(t)) return HOLD_NONE;
     return type_needs_copy_fixup(t, ctx->program) ? HOLD_COPY : HOLD_NONE;
 }
 
