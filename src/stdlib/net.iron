@@ -63,30 +63,6 @@ enum NetError {
     Other(String, Int, String),
 }
 
--- The NetError for the failure the runtime recorded last on this thread;
--- the operation that failed calls it at once. `host` is what a Resolve
--- names, `given` the endpoint when the runtime knows no address, and
--- `timeout` the budget of the call.
-func __net_error(host: String, given: String, timeout: Int) -> NetError {
-    val kind = Net._error_kind()
-    if kind == 1 { return NetError.InvalidArgument(Net._error_argument()) }
-    if kind == 3 { return NetError.Resolve(host, Net._error_errno(), Net._error_message()) }
-    if kind == 12 { return NetError.OutOfMemory }
-    if kind == 13 { return NetError.Closed }
-    var endpoint = Net._error_endpoint()
-    if endpoint == "" { endpoint = given }
-    if kind == 2 { return NetError.BadAddress(endpoint) }
-    if kind == 4 { return NetError.Refused(endpoint, Net._error_errno()) }
-    if kind == 5 { return NetError.Unreachable(endpoint, Net._error_errno()) }
-    if kind == 6 { return NetError.AddressInUse(endpoint, Net._error_errno()) }
-    if kind == 7 { return NetError.AddressNotAvailable(endpoint, Net._error_errno()) }
-    if kind == 8 { return NetError.PermissionDenied(endpoint, Net._error_errno()) }
-    if kind == 9 { return NetError.Reset(endpoint, Net._error_errno(), Net._error_count()) }
-    if kind == 10 { return NetError.TimedOut(endpoint, timeout, Net._error_count()) }
-    if kind == 11 { return NetError.MessageTooLarge(endpoint, Net._error_count()) }
-    return NetError.Other(endpoint, Net._error_errno(), Net._error_message())
-}
-
 -- A socket value is a small record that copies freely (into a task, a
 -- list, another variable); every copy names the same socket. `fd` is the
 -- descriptor. `stamp` says which socket the value owns: the library sets
@@ -115,13 +91,37 @@ object TcpListener {
 object Net {}
 
 patch object Net {
+    -- The NetError for the failure the runtime recorded last on this thread;
+    -- the operation that failed calls it at once. `host` is what a Resolve
+    -- names, `given` the endpoint when the runtime knows no address, and
+    -- `timeout` the budget of the call.
+    static func _error(host: String, given: String, timeout: Int) -> NetError {
+        val kind = Net._error_kind()
+        if kind == 1 { return NetError.InvalidArgument(Net._error_argument()) }
+        if kind == 3 { return NetError.Resolve(host, Net._error_errno(), Net._error_message()) }
+        if kind == 12 { return NetError.OutOfMemory }
+        if kind == 13 { return NetError.Closed }
+        var endpoint = Net._error_endpoint()
+        if endpoint == "" { endpoint = given }
+        if kind == 2 { return NetError.BadAddress(endpoint) }
+        if kind == 4 { return NetError.Refused(endpoint, Net._error_errno()) }
+        if kind == 5 { return NetError.Unreachable(endpoint, Net._error_errno()) }
+        if kind == 6 { return NetError.AddressInUse(endpoint, Net._error_errno()) }
+        if kind == 7 { return NetError.AddressNotAvailable(endpoint, Net._error_errno()) }
+        if kind == 8 { return NetError.PermissionDenied(endpoint, Net._error_errno()) }
+        if kind == 9 { return NetError.Reset(endpoint, Net._error_errno(), Net._error_count()) }
+        if kind == 10 { return NetError.TimedOut(endpoint, timeout, Net._error_count()) }
+        if kind == 11 { return NetError.MessageTooLarge(endpoint, Net._error_count()) }
+        return NetError.Other(endpoint, Net._error_errno(), Net._error_message())
+    }
+
     -- Connects to host:port. The host is an address or a name; every
     -- address the name has is tried in turn within the one budget, and
     -- when none connects the error is that of the last one tried, with
     -- its address. Name resolution itself is not bounded by `timeout`.
     static func tcp_dial(host: String, port: Int, timeout: Int) -> Result[TcpSocket, NetError] {
         val socket = Net._tcp_dial(host, port, timeout)
-        if Net._error_kind() != 0 { return Result.Err(__net_error(host, "{host}:{port}", timeout)) }
+        if Net._error_kind() != 0 { return Result.Err(Net._error(host, "{host}:{port}", timeout)) }
         return Result.Ok(socket)
     }
 
@@ -129,7 +129,7 @@ patch object Net {
     -- the system for a free port.
     static func tcp_listen(host: String, port: Int) -> Result[TcpListener, NetError] {
         val listener = Net._tcp_listen(host, port)
-        if Net._error_kind() != 0 { return Result.Err(__net_error(host, "{host}:{port}", 0)) }
+        if Net._error_kind() != 0 { return Result.Err(Net._error(host, "{host}:{port}", 0)) }
         return Result.Ok(listener)
     }
 
@@ -157,7 +157,7 @@ patch object TcpListener {
     -- NetError.Closed, which is how an accept loop is told to stop.
     static func accept(l: TcpListener, timeout: Int) -> Result[TcpSocket, NetError] {
         val socket = TcpListener._accept(l, timeout)
-        if Net._error_kind() != 0 { return Result.Err(__net_error("", "", timeout)) }
+        if Net._error_kind() != 0 { return Result.Err(Net._error("", "", timeout)) }
         return Result.Ok(socket)
     }
 
@@ -177,7 +177,7 @@ patch object TcpSocket {
         val data = TcpSocket._read(s, max_bytes, timeout)
         val kind = Net._error_kind()
         if kind == -1 { return Result.Ok(null) }
-        if kind != 0 { return Result.Err(__net_error("", "", timeout)) }
+        if kind != 0 { return Result.Err(Net._error("", "", timeout)) }
         return Result.Ok(data)
     }
 
@@ -185,7 +185,7 @@ patch object TcpSocket {
     -- NetError.Reset the last value is the number of bytes that were
     -- written before the failure.
     static func write(s: TcpSocket, buf: String, timeout: Int) -> Result[Void, NetError] {
-        if TcpSocket._write(s, buf, timeout) != 0 { return Result.Err(__net_error("", "", timeout)) }
+        if TcpSocket._write(s, buf, timeout) != 0 { return Result.Err(Net._error("", "", timeout)) }
         return Result.Ok()
     }
 
@@ -245,17 +245,17 @@ patch object Net {
     -- port. When host is "::" the socket also receives IPv4 datagrams.
     static func udp_bind(host: String, port: Int) -> Result[UdpSocket, NetError] {
         val socket = Net._udp_bind(host, port)
-        if Net._error_kind() != 0 { return Result.Err(__net_error(host, "{host}:{port}", 0)) }
+        if Net._error_kind() != 0 { return Result.Err(Net._error(host, "{host}:{port}", 0)) }
         return Result.Ok(socket)
     }
 
     -- Sends `buf` as one datagram to addr:port. The endpoint of an error
     -- is the destination.
     static func udp_sendto_v4(s: UdpSocket, buf: String, addr: IPv4Addr, port: Int, timeout: Int) -> Result[Void, NetError] {
-        if not __ipv4_valid(addr) {
+        if not IPv4Addr._valid(addr) {
             return Result.Err(NetError.BadAddress("{addr.a}.{addr.b}.{addr.c}.{addr.d}"))
         }
-        if Net._udp_sendto_v4(s, buf, addr, port, timeout) != 0 { return Result.Err(__net_error("", "", timeout)) }
+        if Net._udp_sendto_v4(s, buf, addr, port, timeout) != 0 { return Result.Err(Net._error("", "", timeout)) }
         return Result.Ok()
     }
 
@@ -266,7 +266,7 @@ patch object Net {
         if addr.bytes.byte_len() != 16 {
             return Result.Err(NetError.BadAddress("an IPv6 address of {addr.bytes.byte_len()} bytes"))
         }
-        if Net._udp_sendto_v6(s, buf, addr, port, timeout) != 0 { return Result.Err(__net_error("", "", timeout)) }
+        if Net._udp_sendto_v6(s, buf, addr, port, timeout) != 0 { return Result.Err(Net._error("", "", timeout)) }
         return Result.Ok()
     }
 
@@ -281,7 +281,7 @@ patch object UdpSocket {
     -- is a packet whose `data` is "".
     static func recvfrom(s: UdpSocket, max_bytes: Int, timeout: Int) -> Result[UdpPacket, NetError] {
         val packet = UdpSocket._recvfrom(s, max_bytes, timeout)
-        if Net._error_kind() != 0 { return Result.Err(__net_error("", "", timeout)) }
+        if Net._error_kind() != 0 { return Result.Err(Net._error("", "", timeout)) }
         return Result.Ok(packet)
     }
 
@@ -292,12 +292,12 @@ patch object UdpSocket {
     static func _recvfrom(s: UdpSocket, max_bytes: Int, timeout: Int) -> UdpPacket {}
 }
 
--- Whether every octet is 0..255.
-func __ipv4_valid(a: IPv4Addr) -> Bool {
-    return a.a >= 0 and a.a <= 255 and a.b >= 0 and a.b <= 255 and a.c >= 0 and a.c <= 255 and a.d >= 0 and a.d <= 255
-}
-
 patch object IPv4Addr {
+    -- Whether every octet is 0..255.
+    static func _valid(a: IPv4Addr) -> Bool {
+        return a.a >= 0 and a.a <= 255 and a.b >= 0 and a.b <= 255 and a.c >= 0 and a.c <= 255 and a.d >= 0 and a.d <= 255
+    }
+
     -- The address written as "a.b.c.d". Any other text is
     -- NetError.BadAddress with that text.
     static func parse(s: String) -> Result[IPv4Addr, NetError] {
@@ -338,7 +338,7 @@ patch object Net {
     -- is NetError.Resolve.
     static func lookup_host(name: String, timeout: Int) -> Result[[Address], NetError] {
         var addresses = Net._lookup_host(name, timeout)
-        if Net._error_kind() != 0 { return Result.Err(__net_error(name, name, timeout)) }
+        if Net._error_kind() != 0 { return Result.Err(Net._error(name, name, timeout)) }
         return Result.Ok(addresses.take())
     }
 

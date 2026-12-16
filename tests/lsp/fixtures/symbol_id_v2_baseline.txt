@@ -702,12 +702,16 @@ nested_generics.iron	nested_generics.area	FUNCTION
 nested_generics.iron	nested_generics.main	FUNCTION
 nested_generics.iron	nested_generics.perimeter	FUNCTION
 net_dualstack.iron	net_dualstack.main	FUNCTION
+net_dualstack.iron	net_dualstack.timed_out	FUNCTION
 net_full_roundtrip.iron	net_full_roundtrip.main	FUNCTION
+net_full_roundtrip.iron	net_full_roundtrip.roundtrip	FUNCTION
 net_ip_parse.iron	net_ip_parse.main	FUNCTION
 net_lookup_host.iron	net_lookup_host.main	FUNCTION
 net_lookup_host_timeout.iron	net_lookup_host_timeout.main	FUNCTION
 net_tcp_loopback.iron	net_tcp_loopback.main	FUNCTION
+net_tcp_loopback.iron	net_tcp_loopback.timed_out	FUNCTION
 net_tcp_timeout.iron	net_tcp_timeout.main	FUNCTION
+net_tcp_timeout.iron	net_tcp_timeout.timed_out	FUNCTION
 null_heap_alloc_malloc.iron	null_heap_alloc_malloc.Point	TYPE
 null_heap_alloc_malloc.iron	null_heap_alloc_malloc.main	FUNCTION
 null_rc_alloc_malloc.iron	null_rc_alloc_malloc.Config	TYPE

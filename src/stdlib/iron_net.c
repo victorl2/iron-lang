@@ -2302,7 +2302,7 @@ Iron_List_Iron_Address Iron_net__lookup_host(Iron_String name, int64_t timeout) 
 }
 
 /* Which NetError variant the last failure is; the numbers are those
- * `__net_error` of net.iron goes by. 0: no failure, -1: end of stream. */
+ * `Net._error` of net.iron goes by. 0: no failure, -1: end of stream. */
 int64_t Iron_net__error_kind(void) {
     int64_t code = net_last.code;
     if (code == 0) return 0;
