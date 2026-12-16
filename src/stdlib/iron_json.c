@@ -796,21 +796,6 @@ Iron_Json Iron_jsonnative_own_object(Iron_List_Iron_String *keys, Iron_List_Iron
     return (Iron_Json){.node = {.tag = Iron_JsonNode_TAG_Obj, .data.Obj._0 = object}};
 }
 
-Iron_String Iron_jsonnative_error_text(int64_t code) {
-    switch (code) {
-        case 0: return json_cstr("");
-        case IRON_ERR_JSON_SYNTAX: return json_cstr("malformed JSON");
-        case IRON_ERR_JSON_DEPTH: return json_cstr("JSON nesting exceeds the depth limit");
-        case IRON_ERR_JSON_TOO_LARGE: return json_cstr("JSON input exceeds the size limit");
-        case IRON_ERR_JSON_BAD_UTF8: return json_cstr("invalid UTF-8 in JSON input");
-        case IRON_ERR_JSON_BAD_STRING: return json_cstr("invalid JSON string");
-        case IRON_ERR_JSON_BAD_NUMBER: return json_cstr("invalid JSON number");
-        case IRON_ERR_JSON_TYPE: return json_cstr("JSON value has another type");
-        case IRON_ERR_JSON_MISSING: return json_cstr("JSON value not present");
-        default: return json_cstr("JSON error");
-    }
-}
-
 /* ── UTF-8 ──────────────────────────────────────────────────────────────── */
 
 static int64_t Iron_json_utf8_width(Iron_View_uint8_t data, int64_t position, int64_t limit);
@@ -838,16 +823,19 @@ typedef struct {
     char *scratch;  size_t capscratch;
     Iron_String *decoded; /* direct destination when decoding one bounded token */
 
+    /* The first failure: its kind (an Iron_JsonFailure), where, and what
+     * that kind keeps. `err_what` is a string literal. */
     int64_t err;
     size_t err_pos;
-    char err_msg[200];
+    const char *err_what;
+    int64_t err_found, err_limit, err_size;
 } JsonScan;
 
-static void js_fail(JsonScan *j, int64_t code, size_t pos, const char *msg) {
+static void js_fail(JsonScan *j, int64_t kind, size_t pos, const char *what) {
     if (j->err) return;
-    j->err = code;
+    j->err = kind;
     j->err_pos = pos;
-    snprintf(j->err_msg, sizeof(j->err_msg), "%s", msg);
+    j->err_what = what;
 }
 
 static inline void js_op(JsonScan *j, int64_t op) {
@@ -913,7 +901,7 @@ static int js_string(JsonScan *j, int64_t op) {
             if (Iron_json_special_word(w)) break;
             i += 8;
         }
-        if (i >= len) { js_fail(j, IRON_ERR_JSON_SYNTAX, j->pos, "unterminated string"); return 0; }
+        if (i >= len) { js_fail(j, IRON_JSON_FAIL_SYNTAX, j->pos, "unterminated string"); return 0; }
         unsigned char c = p[i];
         if (c == '"') {
             js_str(j, op, (const char *)p + start, i - start, true);
@@ -922,12 +910,12 @@ static int js_string(JsonScan *j, int64_t op) {
         }
         if (c == '\\') break;
         if (c < 0x20) {
-            js_fail(j, IRON_ERR_JSON_BAD_STRING, i, "control character in string (escape it)");
+            js_fail(j, IRON_JSON_FAIL_BAD_STRING, i, "control character");
             return 0;
         }
         if (c >= 0x80) {
             size_t n = json_utf8_len(p, i, len);
-            if (!n) { js_fail(j, IRON_ERR_JSON_BAD_UTF8, i, "invalid UTF-8 in string"); return 0; }
+            if (!n) { js_fail(j, IRON_JSON_FAIL_BAD_UTF8, i, ""); return 0; }
             i += n;
             continue;
         }
@@ -948,7 +936,7 @@ static int js_string(JsonScan *j, int64_t op) {
     size_t on = i - start;
     memcpy(o, p + start, on);
     for (;;) {
-        if (i >= len) { js_fail(j, IRON_ERR_JSON_SYNTAX, j->pos, "unterminated string"); return 0; }
+        if (i >= len) { js_fail(j, IRON_JSON_FAIL_SYNTAX, j->pos, "unterminated string"); return 0; }
         unsigned char c = p[i];
         if (c == '"') break;
         if (c == '\\') {
@@ -957,12 +945,11 @@ static int js_string(JsonScan *j, int64_t op) {
             int64_t cp = Iron_json_escape_scalar(data, (int64_t)i, data.len, &next);
             if (cp < 0) {
                 switch (cp) {
-                case -2: js_fail(j, IRON_ERR_JSON_SYNTAX, j->pos, "unterminated string"); break;
-                case -3: js_fail(j, IRON_ERR_JSON_BAD_STRING, i, "\\u must be followed by four hex digits"); break;
-                case -4: js_fail(j, IRON_ERR_JSON_BAD_STRING, i,
-                                 "lone high surrogate (\\uD800-\\uDBFF must be followed by a low surrogate)"); break;
-                case -5: js_fail(j, IRON_ERR_JSON_BAD_STRING, i, "lone low surrogate"); break;
-                default: js_fail(j, IRON_ERR_JSON_BAD_STRING, i, "invalid escape sequence"); break;
+                case -2: js_fail(j, IRON_JSON_FAIL_SYNTAX, j->pos, "unterminated string"); break;
+                case -3: js_fail(j, IRON_JSON_FAIL_BAD_STRING, i, "\\u needs four hex digits"); break;
+                case -4: js_fail(j, IRON_JSON_FAIL_BAD_STRING, i, "lone high surrogate"); break;
+                case -5: js_fail(j, IRON_JSON_FAIL_BAD_STRING, i, "lone low surrogate"); break;
+                default: js_fail(j, IRON_JSON_FAIL_BAD_STRING, i, "invalid escape"); break;
                 }
                 return 0;
             }
@@ -972,12 +959,12 @@ static int js_string(JsonScan *j, int64_t op) {
             continue;
         }
         if (c < 0x20) {
-            js_fail(j, IRON_ERR_JSON_BAD_STRING, i, "control character in string (escape it)");
+            js_fail(j, IRON_JSON_FAIL_BAD_STRING, i, "control character");
             return 0;
         }
         if (c >= 0x80) {
             size_t n = json_utf8_len(p, i, len);
-            if (!n) { js_fail(j, IRON_ERR_JSON_BAD_UTF8, i, "invalid UTF-8 in string"); return 0; }
+            if (!n) { js_fail(j, IRON_JSON_FAIL_BAD_UTF8, i, ""); return 0; }
             memcpy(o + on, p + i, n);
             on += n;
             i += n;
@@ -1730,7 +1717,8 @@ static int js_number(JsonScan *j, Iron_Json *value);
 
 static int js_push(JsonScan *j, unsigned char kind) {
     if ((int64_t)j->depth >= j->max_depth) {
-        js_fail(j, IRON_ERR_JSON_DEPTH, j->pos, "nesting is deeper than the depth limit");
+        js_fail(j, IRON_JSON_FAIL_TOO_DEEP, j->pos, "");
+        j->err_limit = j->max_depth;
         return 0;
     }
     if (j->depth == j->capstack)
@@ -1739,18 +1727,13 @@ static int js_push(JsonScan *j, unsigned char kind) {
     return 1;
 }
 
-static void js_describe(char *out, size_t cap, const unsigned char *p, size_t len, size_t pos) {
-    if (pos >= len) { snprintf(out, cap, "end of input"); return; }
-    unsigned char c = p[pos];
-    if (c >= 0x20 && c < 0x7F) snprintf(out, cap, "'%c'", c);
-    else snprintf(out, cap, "byte 0x%02X", c);
-}
-
+/* A token other than the one the grammar needs at the current position:
+ * keeps the expectation and the byte found there (-1 at the end of the
+ * input). */
 static void js_expected(JsonScan *j, const char *what) {
-    char got[32], msg[160];
-    js_describe(got, sizeof(got), j->p, j->len, j->pos);
-    snprintf(msg, sizeof(msg), "expected %s, found %s", what, got);
-    js_fail(j, IRON_ERR_JSON_SYNTAX, j->pos, msg);
+    if (j->err) return;
+    js_fail(j, IRON_JSON_FAIL_EXPECTED, j->pos, what);
+    j->err_found = j->pos < j->len ? (int64_t)j->p[j->pos] : -1;
 }
 
 static void js_run(JsonScan *j);
@@ -1781,7 +1764,9 @@ Iron_JsonTape Iron_jsonnative_scan(Iron_String text, int64_t max_depth, int64_t 
     if (j.max_depth > IRON_JSON_MAX_DEPTH) j.max_depth = IRON_JSON_MAX_DEPTH;
 
     if (max_bytes >= 0 && (int64_t)j.len > max_bytes) {
-        js_fail(&j, IRON_ERR_JSON_TOO_LARGE, 0, "input is larger than the size limit");
+        js_fail(&j, IRON_JSON_FAIL_TOO_LARGE, 0, "");
+        j.err_size = (int64_t)j.len;
+        j.err_limit = max_bytes;
     } else {
         /* First reservation: one tape word per 4 input bytes covers most
          * documents without a grow (a grow copies the whole tape). */
@@ -1799,11 +1784,11 @@ Iron_JsonTape Iron_jsonnative_scan(Iron_String text, int64_t max_depth, int64_t 
         iron_mem_free(j.strs);
         int64_t line = 1, col = 1;
         js_locate(j.p, j.len, j.err_pos, &line, &col);
-        char msg[300];
-        snprintf(msg, sizeof(msg), "%s at line %lld, column %lld", j.err_msg,
-                 (long long)line, (long long)col);
         t.error = j.err;
-        t.error_message = json_cstr(msg);
+        t.what = json_cstr(j.err_what ? j.err_what : "");
+        t.found = j.err_found;
+        t.limit = j.err_limit;
+        t.size = j.err_size;
         t.line = line;
         t.column = col;
         t.offset = (int64_t)j.err_pos;
@@ -1817,7 +1802,7 @@ Iron_JsonTape Iron_jsonnative_scan(Iron_String text, int64_t max_depth, int64_t 
         t.strs.items = j.strs;
         t.strs.count = (int64_t)j.nstrs;
         t.strs.capacity = (int64_t)j.capstrs;
-        t.error_message = json_cstr("");
+        t.what = json_cstr("");
     }
     iron_mem_free(j.stack);
     iron_mem_free(j.scratch);
@@ -3173,16 +3158,16 @@ static int js_number(JsonScan *j, Iron_Json *value) {
     Iron_JsonNumberToken token = Iron_json_number_token(data, (int64_t)start);
     const char *error = NULL;
     switch (token.kind) {
-    case Iron_JsonNumberKind_MissingFirstDigit: error = "expected a digit after '-'"; break;
-    case Iron_JsonNumberKind_LeadingZero: error = "leading zeros are not allowed"; break;
-    case Iron_JsonNumberKind_MissingFraction: error = "expected a digit after '.'"; break;
-    case Iron_JsonNumberKind_MissingExponent: error = "expected a digit in the exponent"; break;
+    case Iron_JsonNumberKind_MissingFirstDigit: error = "no digit after '-'"; break;
+    case Iron_JsonNumberKind_LeadingZero: error = "leading zero"; break;
+    case Iron_JsonNumberKind_MissingFraction: error = "no digit after '.'"; break;
+    case Iron_JsonNumberKind_MissingExponent: error = "no digit in the exponent"; break;
     case Iron_JsonNumberKind_Integer:
     case Iron_JsonNumberKind_Decimal:
         break;
     }
     if (error) {
-        js_fail(j, IRON_ERR_JSON_BAD_NUMBER, start, error);
+        js_fail(j, IRON_JSON_FAIL_BAD_NUMBER, start, error);
         return 0;
     }
     j->pos = (size_t)token.end;
@@ -3219,7 +3204,7 @@ static int js_number(JsonScan *j, Iron_Json *value) {
         }
     }
     if (!isfinite(d)) {
-        js_fail(j, IRON_ERR_JSON_BAD_NUMBER, start, "number is out of the range of a 64-bit float");
+        js_fail(j, IRON_JSON_FAIL_BAD_NUMBER, start, "out of range");
         return 0;
     }
     if (value) {
@@ -3273,16 +3258,16 @@ static void js_run(JsonScan *j) {
         case Iron_JsonTapeAction_ExpectedArrayEnd: js_expected(j, "',' or ']'"); return;
         case Iron_JsonTapeAction_ExpectedEnd: js_expected(j, "end of input after the top-level value"); return;
         case Iron_JsonTapeAction_EmptyInput:
-            js_fail(j, IRON_ERR_JSON_SYNTAX, j->pos, "empty input (expected a JSON value)");
+            js_fail(j, IRON_JSON_FAIL_SYNTAX, j->pos, "empty input");
             return;
         case Iron_JsonTapeAction_InvalidLiteral:
-            js_fail(j, IRON_ERR_JSON_SYNTAX, j->pos, "invalid literal (expected true, false or null)");
+            js_fail(j, IRON_JSON_FAIL_SYNTAX, j->pos, "invalid literal");
             return;
         case Iron_JsonTapeAction_TrailingArrayComma:
-            js_fail(j, IRON_ERR_JSON_SYNTAX, j->pos, "trailing comma before closing bracket");
+            js_fail(j, IRON_JSON_FAIL_SYNTAX, j->pos, "trailing comma before closing bracket");
             return;
         case Iron_JsonTapeAction_TrailingObjectComma:
-            js_fail(j, IRON_ERR_JSON_SYNTAX, j->pos, "trailing comma before closing brace");
+            js_fail(j, IRON_JSON_FAIL_SYNTAX, j->pos, "trailing comma before closing brace");
             return;
         case Iron_JsonTapeAction_Begin:
         case Iron_JsonTapeAction_Done:

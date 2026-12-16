@@ -28,13 +28,29 @@ enum {
     IRON_JSON_OP_KEY   = 9
 };
 
+/* Why a scan failed: one kind per variant of `enum JsonError` in
+ * src/stdlib/json.iron, which builds the variant from the tape. */
+enum Iron_JsonFailure {
+    IRON_JSON_FAIL_NONE       = 0,
+    IRON_JSON_FAIL_EXPECTED   = 1, /* what: the expectation; found: the byte, -1 at the end */
+    IRON_JSON_FAIL_SYNTAX     = 2, /* what: the name of the grammar error */
+    IRON_JSON_FAIL_TOO_DEEP   = 3, /* limit: the depth limit applied */
+    IRON_JSON_FAIL_TOO_LARGE  = 4, /* size: the input's bytes; limit: max_bytes */
+    IRON_JSON_FAIL_BAD_UTF8   = 5,
+    IRON_JSON_FAIL_BAD_STRING = 6, /* what: the name of the string error */
+    IRON_JSON_FAIL_BAD_NUMBER = 7  /* what: the name of the number error */
+};
+
 /* Must match `object JsonTape` in src/stdlib/json.iron field for field. */
 typedef struct Iron_JsonTape {
     Iron_List_int64_t ops;
     Iron_List_double floats;
     Iron_List_Iron_String strs;
-    int64_t error;
-    Iron_String error_message;
+    int64_t error;      /* an Iron_JsonFailure; 0 when the scan succeeded */
+    Iron_String what;
+    int64_t found;
+    int64_t limit;
+    int64_t size;
     int64_t line;
     int64_t column;
     int64_t offset;
@@ -46,9 +62,10 @@ typedef struct Iron_JsonTape {
  * runs on (the 1 MiB main thread on Windows). */
 #define IRON_JSON_MAX_DEPTH 4096
 
-/* Parse `text` (strict RFC 8259). On failure `error` is an IRON_ERR_JSON_*
- * code, the lists are empty and line/column (1-based, column in characters)
- * and offset (0-based byte) locate the problem. */
+/* Parse `text` (strict RFC 8259). On failure `error` is an Iron_JsonFailure,
+ * the lists are empty, `what`, `found`, `limit` and `size` hold what that
+ * kind keeps, and line/column (1-based, column in characters) and offset
+ * (0-based byte) locate the problem. */
 Iron_JsonTape Iron_jsonnative_scan(Iron_String text, int64_t max_depth, int64_t max_bytes);
 
 int64_t Iron_jsonnative_escape_scalar(Iron_View_uint8_t data, int64_t slash, int64_t limit, int64_t *next);
@@ -77,9 +94,6 @@ uint64_t Iron_jsonnative_decimal_bits(uint64_t significand, int64_t exponent, bo
 uint64_t Iron_jsonnative_slow_decimal_bits(Iron_View_uint8_t token);
 uint64_t Iron_jsonnative_begin_numbers(void);
 void Iron_jsonnative_end_numbers(uint64_t saved);
-
-/* The message for an IRON_ERR_JSON_* code. */
-Iron_String Iron_jsonnative_error_text(int64_t code);
 
 /* `s` encoded as a JSON string literal, quotes included. */
 Iron_String Iron_jsonnative_quote(Iron_String s);
