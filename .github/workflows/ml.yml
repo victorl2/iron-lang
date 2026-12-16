@@ -25,22 +25,6 @@ name: ml
 # RTX 4080 (driver 580, CUDA 13.0) in podman with --device nvidia.com/gpu=all.
 
 on:
-  pull_request:
-    paths: &suite_paths
-      - 'src/stdlib/ml.iron'
-      - 'src/stdlib/ml_ops.iron'
-      - 'src/stdlib/iron_ml*'
-      - 'src/ml/**'
-      - 'src/cli/ml_backend.*'
-      - 'src/cli/toolchain.*'
-      - 'src/cli/build.c'
-      - 'src/analyzer/stdlib_prepend.c'
-      - 'tests/integration/ml/**'
-      - 'CMakeLists.txt'
-      - '.github/workflows/ml.yml'
-  push:
-    branches: [main]
-    paths: *suite_paths
   workflow_dispatch: {}
 
 concurrency:

@@ -1,9 +1,9 @@
 # The quick subset: what every pull request runs before it merges
 
 The full suite takes most of an hour, and pull requests merge without
-waiting for the full CI; the nightly release window verifies main. In
-exchange one thing always runs: a subset of the suite that finishes within
-five minutes (#1730). It is the CTest label `quick`, and one script runs it:
+running it: the full CI runs by hand and before every release
+([ci-gates.md](ci-gates.md)). In exchange one thing always runs: a subset
+of the suite that finishes within five minutes (#1730). It is the CTest label `quick`, and one script runs it:
 
 ```sh
 scripts/ci/quick.sh
@@ -25,9 +25,10 @@ merged:
 2. in the pull request's `quick` check, on that same commit.
 
 A push or a rebase after a pass means running it again: the pass belongs to
-the commit, not to the branch. The full suite is still run once per pull
-request, as before; `quick` does not replace it, and the full CI is not
-waited for.
+the commit, not to the branch. `quick` is the only CI a pull request runs.
+Before pushing, run the tests of what the change touches as well, on your
+own machine; a test workflow can also be started by hand on the branch
+([ci-gates.md](ci-gates.md)).
 
 When `quick` fails, the pull request does not merge. A test that fails on
 unchanged main as well is a bug of main: file it and fix it first, do not
@@ -352,10 +353,10 @@ record.
 ## The pull request check
 
 The job `quick` of `.github/workflows/quick.yml` runs `scripts/ci/quick.sh`
-on a GitHub-hosted Linux runner for every pull request. It does not use the
-self-hosted runners, whose queue can be an hour deep, and it has its own
-concurrency group, so only a newer push to the same pull request cancels
-it. It keeps the record of passes between runs in the Actions cache. It
+on a GitHub-hosted Linux runner for every pull request, with a job limit of
+ten minutes. It does not use the self-hosted runners, whose queue can be an
+hour deep, and it has its own concurrency group, so only a newer push to
+the same pull request cancels it. It keeps the record of passes between runs in the Actions cache. It
 checks out the history of the pull request and of `origin/main`
 (`fetch-depth: 0`) and sets `QUICK_REQUIRE_BASE=1`, so that the file-list
 check runs and is not skipped.

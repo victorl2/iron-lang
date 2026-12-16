@@ -6,9 +6,10 @@
 
 ## Purpose
 
-**The Core Value is enforced by branch protection.** A PR that would cause
-LSP diagnostics, formatting, or any other facade output to diverge from
-what `ironc` produces on the CLI cannot merge. Every other gate (build,
+**The Core Value is enforced on every pull request.** The CLI/LSP parity
+tests are in the quick subset, so a PR that would cause LSP diagnostics,
+formatting, or any other facade output to diverge from what `ironc`
+produces on the CLI cannot merge. Every other gate (build,
 sanitizers, SLOs, fuzzing, editor e2e) protects secondary invariants;
 `parity` protects the *defining property* of the project.
 
@@ -18,43 +19,52 @@ Quoting CONTEXT §D-11 verbatim:
 > scenario where merging a divergent change is correct. If you think
 > there is, open an issue explaining why; don't bypass the gate.
 
-## Selecting checks for a change
+## When CI runs
 
-CI compares a pull request’s tested merge tree with its base. A push to main
-compares the trees before and after the entire push. The changed components
-determine which jobs run, regardless of the author or number of changed lines.
-A rename includes both paths. Mixed changes run the union of their suites.
-Unknown paths, an unavailable diff, releases and manual dispatches select all
-suites in the workflows that were triggered. Pushing a new commit to an open
-PR cancels superseded runs.
-
-| Change | Work selected by the shared planner |
+| Event | What runs |
 |---|---|
-| VS Code dependency manifest or lockfile | Install dependencies, build and package the extension, and run its Ubuntu end-to-end test |
-| VS Code source or editor fixtures | Run the affected editor checks, including the macOS VS Code test |
-| Zed dependency manifest or lockfile | Build and validate the Zed extension |
-| Neovim plugin | Run the Neovim editor tests |
-| Tree-sitter grammar | Build and test the grammar and check its Neovim and Zed consumers |
-| TextMate grammar | Check for unsafe regexes, test grammar snapshots, and exercise the VS Code extension |
-| Documentation | Existing documentation, link, site and executable-example checks select their own inputs |
-| Compiler or runtime | Run native tests, CLI/LSP parity, acceptance and coverage checks. Runtime and packaging inputs also exercise release bundles |
-| Windows test harness | Run the Windows CI suite |
-| OS-specific runtime bundle recipe | Build and smoke-test that platform’s bundle, including both cross-build directions for Linux |
-| Language server | Run native tests, parity, coverage and editor integration checks |
+| Pull request | `quick` only (`.github/workflows/quick.yml`), on a GitHub-hosted runner, at most ten minutes |
+| Push to `main` | Delivery only: the development build of `release.yml` and its publication, the site (`pages.yml`), and what follows a Release run (`recover-development-release.yml`, `publish-extension.yml`) |
+| By hand | Any test workflow, with its whole suite; Full CI (`full-ci.yml`) starts all of them |
+| Release | Full CI on the commit to release, then the published release runs `release.yml` with its own `test` job and package checks ([release-runbook.md](release-runbook.md)) |
+| Nightly | `soak`, `fuzz` and `leaks` |
 
-Release dry runs build and exercise the selected archives immediately. Published releases and manual release runs also execute the complete release preflight.
+A pull request or a push uses no self-hosted runner (silvaserver). Before
+pushing, run the tests of what you changed on your own machine:
+`scripts/ci/quick.sh`, then the suites of the change (`ctest --test-dir
+build -R ...`), or the whole Linux suite on the build server
+([local-ci.md](local-ci.md)). Any test workflow can be started on a pushed
+branch or tag:
 
-The complete path rules live in [ci_scope.py](../../scripts/ci/ci_scope.py).
-The `Select suites from the tested diff` step prints its decision in each
-participating workflow. Installation, web and documentation workflows also
-have their own path filters.
+```sh
+gh workflow run ci.yml --ref <branch>                  # one workflow
+gh workflow run full-ci.yml -f ref=<branch>            # every test workflow
+gh workflow run full-ci.yml -f ref=<branch> -f long=true   # and soak, fuzz and leaks
+```
+
+Full CI lists the workflows it started in its run summary, with the
+command that shows their results for the commit.
+
+## A manual run selects every suite
+
+Path filters under `on:` do not apply to `workflow_dispatch`. The
+workflows that consult the shared planner (`ci`, `coverage`, `parity`,
+`v4-acceptance`, and the release-only `release` and `benchmark`) call
+`ci-scope.yml`, and [ci_scope.py](../../scripts/ci/ci_scope.py) selects
+every suite for any event other than a pull request or a push: the `Select
+suites from the tested diff` step prints `A workflow_dispatch run selects
+every suite`. Its path rules choose suites from a diff and apply only to a
+pull request or a push event; the push run of `release.yml` passes
+`full_release` and does not consult them. The other test workflows have no
+selection of their own.
 
 ## The quick check
 
 Every pull request runs the quick subset: the check `quick` of the workflow
 `Quick` (`.github/workflows/quick.yml`, since #1791), on a GitHub-hosted
-Linux runner, within five minutes of tests. It is not selected by the diff:
-it runs for every change.
+Linux runner, within five minutes of tests and a job limit of ten minutes.
+It is not selected by the diff: it runs for every change. It is the only
+CI a pull request runs.
 
 **The `Quick` check must be green on the exact commit before a pull request
 merges.** That holds for every merge, `gh pr merge --admin` included:
@@ -77,14 +87,14 @@ merges.** That holds for every merge, `gh pr merge --admin` included:
 - Read the `quick: skipped` lines of a green run: a skipped test is not a
   failure, and it checked nothing in that run (#1792).
 
-The other checks below are not waited for; the nightly release window
-verifies main with the full CI. The script first reads the file list of the
+The full suite runs by hand and in every release (Full CI, above). The
+script first reads the file list of the
 branch and fails when the branch takes back what main merged shortly before
 it (#1778). [quick-tests.md](quick-tests.md) has the subset, its limit, the
 rule and the times measured on the hosted runner.
 
-`quick` is not yet one of the required status checks of the `main` ruleset
-below, so GitHub itself does not refuse the merge: the rule is held by
+`quick` is the required status check of the `main` ruleset (below). A
+merge with `--admin` passes over the ruleset; the rule is then held by
 whoever merges.
 
 ## No test asserts on wall-clock time
@@ -211,8 +221,7 @@ every run, about 40 seconds, and the tests use it (#1797). The workflows
 set `IRON_WINDOWS_TESTS_REQUIRED=1` there: a Wine test that cannot run
 fails instead of being skipped.
 
-Where there is no SDK (a pull request from a fork on GitHub's runner, a
-developer's machine) the tests use the development release's bundle when
+Where there is no SDK (GitHub's hosted runners, a developer's machine) the tests use the development release's bundle when
 the checkout's runtime sources are the ones it was built from, and are
 skipped otherwise. Three things differ between the bundle built on Linux
 and the published one, built on Windows; the header of
@@ -230,18 +239,16 @@ helper, the pins and, on a machine with the SDK, that it is the pinned one.
 
 ## Required status checks
 
-The current `main` ruleset requires these six names. They appear on every
-pull request. Jobs report an out-of-scope native build on a Linux runner.
-The release checks verify the result of their selected platform matrix. The native release check also verifies the selected editor and grammar
-checks. A classifier error or failed required workload blocks the merge.
+The `main` ruleset requires one check, the only one a pull request
+reports:
 
 | Workflow | Required checks |
 |---|---|
-| CI | `build-and-test (ubuntu-latest)`, `build-and-test (macos-latest)`, `build-and-test-release` |
-| Release | `build (ubuntu-24.04, linux-x86_64)`, `build (macos-26, macos-arm64)`, `build (macos-26-intel, macos-x86_64)` |
+| Quick | `quick` |
 
-`parity` and `v4-acceptance` keep stable names and run when their components
-change. Review a failing applicable check before merging.
+The other test workflows (CI, Release's build matrix, `parity`,
+`v4-acceptance`, `tsan` and the rest) run in Full CI. Review a failing run
+of any of them before a release.
 
 Performance is measured after a release is published, or by hand: the
 Benchmark, SLO and build-time workflows. They are informational: the release
@@ -258,8 +265,8 @@ fails the release.
    - Sub-check: **Dismiss stale pull request approvals when new commits are pushed**.
 4. Check **Require status checks to pass before merging**.
    - Sub-check: **Require branches to be up to date before merging**.
-   - In the search box, add each of the 8 names from the table above. Copy
-     them verbatim — spelling must match exactly.
+   - In the search box, add the name from the table above. Copy it
+     verbatim — spelling must match exactly.
 5. Check **Require conversation resolution before merging**.
 6. Check **Require signed commits** (optional v1; recommended v1.x).
 7. **Do not allow bypassing the above settings** — **MUST be checked**.
@@ -288,7 +295,7 @@ If `parity` fires and you believe it is a false positive:
 ## Drift monitoring
 
 `tests/lsp/invariant/test_phase7_audit.sh` runs as a ctest invariant on
-every PR (label `phase-m6-invariant`). It verifies:
+every PR, in the quick subset (label `phase-m6-invariant`). It verifies:
 
 - `.github/workflows/parity.yml` still exists and is a regular file.
 - Every Phase 7 artifact from D-14 (supervisor.c, crash_dump.c, rss.c,
@@ -300,8 +307,7 @@ every PR (label `phase-m6-invariant`). It verifies:
   original labels).
 
 If somebody deletes `parity.yml` in a PR, `test_phase7_audit` fires red
-and the PR cannot merge — even before branch protection would catch the
-missing check, the audit's own gate blocks it.
+and the PR cannot merge.
 
 ## Adding a new required check
 

@@ -3,32 +3,7 @@ name: Documentation checks
 # Static documentation checks need no compiler, C toolchain, or graphics libs.
 # Executable examples use the existing Doc Test workflow and its compiler build.
 on:
-  pull_request:
-    branches: [main]
-    paths:
-      - '*.md'
-      - 'docs/**'
-      - 'scripts/check_branding.py'
-      - 'scripts/check_site.py'
-      - 'scripts/check_site_release.py'
-      - 'scripts/released_docs.py'
-      - 'scripts/test_branding.py'
-      - 'scripts/build_llms.py'
-      - 'src/stdlib/*.iron'
-      - '.github/workflows/docs-check.yml'
-  push:
-    branches: [main]
-    paths:
-      - '*.md'
-      - 'docs/**'
-      - 'scripts/check_branding.py'
-      - 'scripts/check_site.py'
-      - 'scripts/check_site_release.py'
-      - 'scripts/released_docs.py'
-      - 'scripts/test_branding.py'
-      - 'scripts/build_llms.py'
-      - 'src/stdlib/*.iron'
-      - '.github/workflows/docs-check.yml'
+  workflow_dispatch: {}
 
 permissions:
   contents: read

@@ -16,26 +16,10 @@ name: tsan
 # on any match.
 
 on:
-  pull_request:
-    paths: &suite_paths
-      - 'src/lsp/**'
-      - 'src/**/*.c'
-      - 'src/**/*.h'
-      - 'tests/lsp/tsan/**'
-      - 'tests/integration/borrow_tsan.sh'
-      - 'tests/integration/borrow_accept/thread_*.iron'
-      - 'tests/integration/ordering/**'
-      - 'CMakeLists.txt'
-      - '.github/workflows/tsan.yml'
-      - '.github/workflows/ci-scope.yml'
-      - 'scripts/ci/ci_scope.py'
-  push:
-    branches: [main]
-    paths: *suite_paths
   workflow_dispatch: {}
 
 concurrency:
-  # A newer push to the same branch or pull request supersedes this run.
+  # A newer run on the same ref supersedes this one.
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 

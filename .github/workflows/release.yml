@@ -5,10 +5,6 @@ on:
     branches: [main]
   release:
     types: [published]
-  # The three build matrix jobs are required status checks. Keep this trigger
-  # unconditional so every pull request emits those contexts (see #111).
-  pull_request:
-    branches: [main]
   workflow_dispatch:
     inputs:
       tag:
@@ -73,7 +69,7 @@ jobs:
             channel=$SCRATCH
           fi
           version=$(cmake -P cmake/IronVersion.cmake)
-          if [[ -z $channel && $GITHUB_EVENT_NAME != pull_request && $DRY_RUN != true ]]; then
+          if [[ -z $channel && $DRY_RUN != true ]]; then
             [[ $RELEASE_TAG == "v$version" ]]
           fi
           echo "artifact_tag=v$version" >> "$GITHUB_OUTPUT"
@@ -84,10 +80,10 @@ jobs:
   test:
     needs: [scope, stamp]
     # Toolchain bundle releases (toolchain.yml, tags toolchain-*) carry no
-    # compiler build. PRs test actual archives and executables below; the
-    # native CI jobs already run CTest and the integration suite.
+    # compiler build. Development builds (a push to main) skip it and test
+    # the archives and executables below.
     if: >-
-      github.event_name != 'pull_request' && needs.stamp.outputs.channel == '' &&
+      needs.stamp.outputs.channel == '' &&
       !startsWith(github.event.release.tag_name || inputs.tag, 'toolchain-') &&
       contains(fromJSON(needs.scope.outputs.suites), 'release')
     runs-on: ubuntu-latest
@@ -136,7 +132,7 @@ jobs:
     needs: [scope, stamp, test]
     if: >-
       !cancelled() && needs.scope.result == 'success' && needs.stamp.result == 'success' &&
-      (needs.test.result == 'success' || ((github.event_name == 'pull_request' || needs.stamp.outputs.channel != '') && needs.test.result == 'skipped')) &&
+      (needs.test.result == 'success' || (needs.stamp.outputs.channel != '' && needs.test.result == 'skipped')) &&
       contains(fromJSON(needs.scope.outputs.suites), 'release')
     strategy:
       matrix: &release-platforms
@@ -319,7 +315,7 @@ jobs:
       # upload the ironls tarball + .sha256 directly (no signing flow
       # on Linux in v1).
       - name: Upload release asset (Linux — iron bundle + ironls signed/unsigned)
-        if: needs.stamp.outputs.channel == '' && github.event_name != 'pull_request' && !inputs.dry_run && runner.os == 'Linux'
+        if: needs.stamp.outputs.channel == '' && !inputs.dry_run && runner.os == 'Linux'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
@@ -333,7 +329,7 @@ jobs:
       # (iron + ironc + stdlib/runtime sources). The ironls tarball +
       # .sha256 are handed off to the signing job below.
       - name: Upload release asset (macOS — iron bundle only; ironls deferred to signing job)
-        if: needs.stamp.outputs.channel == '' && github.event_name != 'pull_request' && !inputs.dry_run && runner.os == 'macOS'
+        if: needs.stamp.outputs.channel == '' && !inputs.dry_run && runner.os == 'macOS'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
@@ -353,8 +349,8 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # Branch protection requires these platform names on every pull request.
-  # Validate both the plan and the native workload before reporting success.
+  # One result per platform: validate both the plan and the native workload
+  # before reporting success.
   build:
     needs: [scope, package, build-windows, runtime-bundles]
     if: ${{ !cancelled() && github.event_name != 'push' && !inputs.scratch_tag && (github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v')) }}
@@ -390,7 +386,7 @@ jobs:
     needs: [scope, stamp, test]
     if: >-
       !cancelled() && needs.scope.result == 'success' && needs.stamp.result == 'success' &&
-      (needs.test.result == 'success' || ((github.event_name == 'pull_request' || needs.stamp.outputs.channel != '') && needs.test.result == 'skipped')) &&
+      (needs.test.result == 'success' || (needs.stamp.outputs.channel != '' && needs.test.result == 'skipped')) &&
       (contains(fromJSON(needs.scope.outputs.suites), 'release') ||
        contains(fromJSON(needs.scope.outputs.suites), 'bundle_windows'))
     runs-on: windows-2025
@@ -440,7 +436,7 @@ jobs:
         run: |
           set -euo pipefail
           VERSION=$(./build/ironc.exe --version | tr -d '\r' | sed -n '1s/^ironc \([^ ]*\).*/\1/p')
-          if [ "${{ github.event_name }}" != "pull_request" ] && [ "${{ inputs.dry_run }}" != true ] && [ "v${VERSION}" != "${RELEASE_TAG}" ]; then
+          if [ "${{ inputs.dry_run }}" != true ] && [ "v${VERSION}" != "${RELEASE_TAG}" ]; then
             echo "release tag ${RELEASE_TAG} does not match the compiler version ${VERSION}" >&2
             exit 1
           fi
@@ -513,7 +509,7 @@ jobs:
             ${{ env.RT_ARCHIVE }}.sha256
 
       - name: Upload release asset (Windows)
-        if: needs.stamp.outputs.channel == '' && github.event_name != 'pull_request' && !inputs.dry_run
+        if: needs.stamp.outputs.channel == '' && !inputs.dry_run
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
@@ -538,7 +534,7 @@ jobs:
     needs: [scope, stamp, test]
     if: >-
       !cancelled() && needs.scope.result == 'success' && needs.stamp.result == 'success' &&
-      (needs.test.result == 'success' || ((github.event_name == 'pull_request' || needs.stamp.outputs.channel != '') && needs.test.result == 'skipped')) &&
+      (needs.test.result == 'success' || (needs.stamp.outputs.channel != '' && needs.test.result == 'skipped')) &&
       (contains(fromJSON(needs.scope.outputs.suites), 'release') ||
        contains(fromJSON(needs.scope.outputs.suites), 'bundle_linux') ||
        contains(fromJSON(needs.scope.outputs.suites), 'bundle_macos'))
@@ -593,7 +589,7 @@ jobs:
           # what ironc asks the release for; a release tag that disagrees
           # with the stamped version would publish a bundle nobody downloads.
           VERSION=$(./build/ironc --version | sed -n '1s/^ironc \([^ ]*\).*/\1/p')
-          if [ "${{ github.event_name }}" != "pull_request" ] && [ "${{ inputs.dry_run }}" != true ] && [ "v${VERSION}" != "${RELEASE_TAG}" ]; then
+          if [ "${{ inputs.dry_run }}" != true ] && [ "v${VERSION}" != "${RELEASE_TAG}" ]; then
             echo "release tag ${RELEASE_TAG} does not match the compiler version ${VERSION}" >&2
             exit 1
           fi
@@ -646,7 +642,7 @@ jobs:
             ${{ env.RT_ARCHIVE }}.sha256
 
       - name: Upload release asset (runtime bundle)
-        if: needs.stamp.outputs.channel == '' && github.event_name != 'pull_request' && !inputs.dry_run
+        if: needs.stamp.outputs.channel == '' && !inputs.dry_run
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
@@ -668,14 +664,13 @@ jobs:
   # The smoke test installs the bridge the way a user's compiler does, from
   # a local copy of the assets and the downloaded archive, and builds and
   # runs a program that imports ml (on the CPU: there is no GPU here).
-  # Releases and dispatches only: pull requests build the bridge from
-  # source in the ml workflow. It does not wait for the compiler's test
-  # job: the bridge is built from the bridge sources alone, and the smoke
-  # test checks it with the compiler of the same commit.
+  # The ml workflow builds the bridge from source instead. It does not wait
+  # for the compiler's test job: the bridge is built from the bridge sources
+  # alone, and the smoke test checks it with the compiler of the same commit.
   ml-bridges:
     needs: [scope, stamp]
     if: >-
-      !cancelled() && github.event_name != 'pull_request' &&
+      !cancelled() &&
       needs.scope.result == 'success' && needs.stamp.result == 'success' &&
       !startsWith(github.event.release.tag_name || inputs.tag, 'toolchain-') &&
       contains(fromJSON(needs.scope.outputs.suites), 'release')
@@ -789,7 +784,7 @@ jobs:
           retention-days: 1
 
       - name: Upload release asset (ml bridge)
-        if: needs.stamp.outputs.channel == '' && github.event_name != 'pull_request' && !inputs.dry_run
+        if: needs.stamp.outputs.channel == '' && !inputs.dry_run
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
@@ -820,7 +815,7 @@ jobs:
   # block and referenced indirectly (`${!var}`) inside the script —
   # never interpolated into `run:` scripts directly.
   sign-and-notarize-macos:
-    if: needs.stamp.outputs.channel == '' && github.event_name != 'pull_request' && !inputs.dry_run
+    if: needs.stamp.outputs.channel == '' && !inputs.dry_run
     needs: [scope, stamp, package]
     strategy:
       matrix:
@@ -915,7 +910,7 @@ jobs:
   # after signing. Development builds get theirs from package-dev-vsix.
   vscode-packages:
     if: >-
-      !cancelled() && needs.stamp.outputs.channel == '' && github.event_name != 'pull_request' && !inputs.dry_run &&
+      !cancelled() && needs.stamp.outputs.channel == '' && !inputs.dry_run &&
       needs.package.result == 'success' && needs.build-windows.result == 'success' &&
       needs.sign-and-notarize-macos.result == 'success'
     needs: [stamp, package, build-windows, sign-and-notarize-macos]
@@ -949,7 +944,7 @@ jobs:
             dist/vscode/iron-lsp-*.vsix.sha256
 
   upload-install-script:
-    if: needs.stamp.outputs.channel == '' && github.event_name != 'pull_request' && !inputs.dry_run
+    if: needs.stamp.outputs.channel == '' && !inputs.dry_run
     needs: [scope, stamp, test]
     runs-on: ubuntu-latest
     steps:
@@ -976,7 +971,7 @@ jobs:
   # the existing tree-sitter-wasm CI job in ci.yml.
   release-wasm:
     if: >-
-      !cancelled() && needs.scope.result == 'success' && needs.stamp.result == 'success' && github.event_name != 'pull_request' && !inputs.dry_run &&
+      !cancelled() && needs.scope.result == 'success' && needs.stamp.result == 'success' && !inputs.dry_run &&
       (needs.test.result == 'success' || needs.stamp.outputs.channel != '')
     needs: [scope, stamp, test]
     runs-on: ubuntu-latest
@@ -1050,7 +1045,7 @@ jobs:
         run: python3 scripts/ci/publish_development.py
 
   deploy-pages:
-    if: needs.stamp.outputs.channel == '' && github.event_name != 'pull_request' && !inputs.dry_run
+    if: needs.stamp.outputs.channel == '' && !inputs.dry_run
     needs: [scope, stamp, test]
     runs-on: ubuntu-latest
     steps:

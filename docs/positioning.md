@@ -56,7 +56,7 @@ To compile and run all four featured examples and verify their output:
 python3 scripts/check_branding.py --compiler ./build/iron
 ```
 
-Documentation checks run on documentation PRs. The existing Doc Test build also
-executes these examples when their source or the compiler changes; Pages validates
-the site before publishing. Prose-only changes do not need a compiler for the new
+The documentation checks and the Doc Test build, which executes these examples,
+run in the full CI before every release; Pages validates the site before
+publishing. Prose-only changes do not need a compiler for the new
 static checks.

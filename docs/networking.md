@@ -772,8 +772,8 @@ timeouts. One task may receive from a WebSocket while several tasks send
 
 ## Verified status
 
-Every example in this guide is compiled by the Doc Test workflow on every
-change, with the pinned toolchain. The networking, TLS, WebSocket and file
+Every example in this guide is compiled by the Doc Test workflow before
+every release, with the pinned toolchain. The networking, TLS, WebSocket and file
 suites (`test_stdlib_net_*`, `test_stdlib_http`, the chunked decoding,
 concurrent client, HTTPS and WSS roundtrip tests, and the pure Iron
 fixtures and examples under `examples/networking`) run in CI on Linux and

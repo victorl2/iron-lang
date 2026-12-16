@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Guard required PR checks against docs-only deadlocks (#116).
+"""Guard the CI trigger rules and the shared suite planner.
+
+A pull request runs the quick check only, a push to main runs delivery
+only, and every test workflow runs its whole suite when started by hand,
+as the Full CI workflow starts them (docs/dev/ci-gates.md).
 
 Run with: python -m pip install PyYAML==6.0.2
           python tests/ci/test_required_workflows.py
@@ -33,6 +37,14 @@ def read_workflow(name):
     )
 
 
+# What the Full CI workflow starts; the long runs only when asked to.
+FULL_CI_WORKFLOWS = {
+    "ci.yml", "coverage.yml", "doc-test.yml", "docs-check.yml", "install-smoke.yml",
+    "ml.yml", "parity.yml", "quick.yml", "tsan.yml", "v4-acceptance.yml", "web.yml",
+}
+LONG_WORKFLOWS = {"soak.yml", "fuzz.yml", "leaks.yml"}
+
+
 class RequiredWorkflowTests(unittest.TestCase):
     def test_zed_grammar_pin_is_a_real_commit_with_generated_sources(self):
         extension = tomllib.loads(
@@ -58,16 +70,35 @@ class RequiredWorkflowTests(unittest.TestCase):
         self.assertIn("grammars/tree-sitter/iron/grammar.js", tree)
         self.assertIn("grammars/tree-sitter/iron/src/parser.c", tree)
 
-    def test_required_workflows_accept_every_main_pr_change(self):
-        for name in ("ci.yml", "release.yml"):
+    def test_pull_requests_run_the_quick_check_only(self):
+        for path in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
+            events = read_workflow(path.name)["on"]
+            with self.subTest(workflow=path.name):
+                if "pull_request" in events:
+                    self.assertEqual("quick.yml", path.name)
+                if "push" in events:
+                    # A push to main builds and publishes; it tests nothing more.
+                    self.assertIn(path.name, {"release.yml", "pages.yml"})
+        quick = read_workflow("quick.yml")
+        trigger = quick["on"]["pull_request"] or {}
+        # No paths, paths-ignore, activity-type filters, or exclusions.
+        self.assertLessEqual(set(trigger), {"branches"})
+        self.assertIn("main", trigger["branches"])
+        job = quick["jobs"]["quick"]
+        self.assertEqual("ubuntu-latest", job["runs-on"])
+        self.assertLessEqual(int(job["timeout-minutes"]), 10)
+
+    def test_full_ci_starts_every_test_workflow(self):
+        workflow = read_workflow("full-ci.yml")
+        self.assertEqual({"workflow_dispatch"}, set(workflow["on"]))
+        self.assertEqual("main", workflow["on"]["workflow_dispatch"]["inputs"]["ref"]["default"])
+        self.assertEqual("false", workflow["on"]["workflow_dispatch"]["inputs"]["long"]["default"])
+        script = workflow["jobs"]["start"]["steps"][0]["run"]
+        started = set(re.findall(r"[a-z0-9-]+\.yml", script))
+        self.assertEqual(FULL_CI_WORKFLOWS | LONG_WORKFLOWS, started)
+        for name in FULL_CI_WORKFLOWS | LONG_WORKFLOWS:
             with self.subTest(workflow=name):
-                events = read_workflow(name)["on"]
-                self.assertIn("pull_request", events)
-                trigger = events["pull_request"] or {}
-                # No paths, paths-ignore, activity-type filters, or exclusions.
-                self.assertLessEqual(set(trigger), {"branches"})
-                if "branches" in trigger:
-                    self.assertIn("main", trigger["branches"])
+                self.assertIn("workflow_dispatch", read_workflow(name)["on"])
 
     def test_selected_suites_match_owners_and_union_mixed_changes(self):
         cases = (
@@ -115,11 +146,13 @@ class RequiredWorkflowTests(unittest.TestCase):
             with self.subTest(paths=paths):
                 self.assertEqual(expected, ci_scope.classify(paths))
 
-    def test_independent_workflows_watch_their_own_files(self):
+    def test_independent_workflows_run_their_whole_suite(self):
         for name in ci_scope.SELF_TRIGGERED_WORKFLOWS:
             with self.subTest(workflow=name):
-                paths = read_workflow(name)["on"]["pull_request"]["paths"]
-                self.assertIn(f".github/workflows/{name}", paths)
+                workflow = read_workflow(name)
+                self.assertIn("workflow_dispatch", workflow["on"])
+                for job in workflow["jobs"].values():
+                    self.assertNotIn("ci-scope.yml", job.get("uses", ""))
 
     def test_real_git_diff_includes_renames_and_all_commits(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -209,7 +242,7 @@ class RequiredWorkflowTests(unittest.TestCase):
 
     def test_single_bundle_requires_its_own_platform(self):
         jobs = read_workflow("release.yml")["jobs"]
-        self.assertIn("github.event_name != 'pull_request'", jobs["test"]["if"])
+        self.assertIn("needs.stamp.outputs.channel == ''", jobs["test"]["if"])
         command = jobs["build"]["steps"][0]["run"]
         for suites, windows, unix, success in (
             (["bundle_linux"], "skipped", "success", True),
@@ -271,14 +304,14 @@ class RequiredWorkflowTests(unittest.TestCase):
             with self.subTest(package=package):
                 self.assertIn(package, install)
 
-    def test_superseded_pr_commits_share_a_cancellable_group(self):
-        for name in ("soak",):
+    def test_superseded_runs_share_a_cancellable_group(self):
+        # The long runs are never cancelled by another run.
+        for name in ("soak", "leaks"):
             with self.subTest(workflow=name):
                 concurrency = read_workflow(name + ".yml")["concurrency"]
-                self.assertIn("github.ref", concurrency["group"])
-                self.assertIn("github.event_name == 'pull_request'", concurrency["cancel-in-progress"])
-        # These run on every push as well; a newer commit on the same ref,
-        # main included, replaces the older run.
+                self.assertIn("github.run_id", concurrency["group"])
+                self.assertEqual("false", str(concurrency["cancel-in-progress"]).lower())
+        # A newer manual run on the same ref replaces the older one.
         for name in ("parity", "v4-acceptance", "tsan"):
             with self.subTest(workflow=name):
                 concurrency = read_workflow(name + ".yml")["concurrency"]

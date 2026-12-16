@@ -2,22 +2,15 @@ name: parity
 
 # HARD-24 (Phase 7 Plan 07-08) — dedicated Core-Value parity gate.
 #
-# The test job produces a stable GitHub-status-check name (`parity`)
-# that can be wired into branch protection as a required status check. This
-# is intentionally NOT a matrix: branch-protection required-check names match
-# exactly, so `parity` is load-bearing — do not rename, do not introduce a
-# matrix, do not wrap in a containing job. See docs/dev/ci-gates.md.
-#
 # Divergence between `ironc` CLI output and `ironls` facade output means the
-# LSP would lie to the user. This gate exists to prevent that PR from merging.
+# LSP would lie to the user. Started by hand or by the Full CI workflow
+# (full-ci.yml); see docs/dev/ci-gates.md.
 
 on:
-  pull_request:
-  push:
-    branches: [main]
+  workflow_dispatch: {}
 
 concurrency:
-  # A newer push to the same branch or pull request supersedes this run.
+  # A newer run on the same ref supersedes this one.
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 

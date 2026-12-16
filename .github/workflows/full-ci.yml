@@ -1,0 +1,72 @@
+name: Full CI
+
+# Starts every test workflow on one branch or tag, each with its whole
+# suite (docs/dev/ci-gates.md). A pull request runs the quick check only
+# and a push to main builds and publishes the development release, so the
+# full suite runs when someone starts this: by hand, and as a step of every
+# release, before it is published (docs/dev/release-runbook.md). The runs
+# it starts report on their own; this run lists them.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch or tag to test
+        required: true
+        default: main
+      long:
+        description: Also start the long runs (soak, fuzz, leaks)
+        type: boolean
+        default: false
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  start:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Start the test workflows
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          REF: ${{ inputs.ref }}
+          LONG: ${{ inputs.long }}
+        run: |
+          set -euo pipefail
+          if [[ $REF =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::workflow_dispatch takes a branch or tag name, not a commit: push a branch or tag at $REF"
+            exit 1
+          fi
+          sha=$(gh api "repos/$GH_REPO/commits/$REF" --jq .sha)
+          workflows=(ci.yml coverage.yml doc-test.yml docs-check.yml install-smoke.yml
+                     ml.yml parity.yml quick.yml tsan.yml v4-acceptance.yml web.yml)
+          if [[ $LONG == true ]]; then
+            workflows+=(soak.yml fuzz.yml leaks.yml)
+          fi
+          {
+            echo "## Full CI of \`$REF\` at \`$sha\`"
+            echo
+            echo "| Workflow | Started |"
+            echo "|---|---|"
+          } >> "$GITHUB_STEP_SUMMARY"
+          failed=0
+          for workflow in "${workflows[@]}"; do
+            if gh workflow run "$workflow" --ref "$REF"; then
+              started=yes
+            else
+              started="**no**"
+              failed=1
+            fi
+            echo "| [\`$workflow\`]($GITHUB_SERVER_URL/$GH_REPO/actions/workflows/$workflow) | $started |" >> "$GITHUB_STEP_SUMMARY"
+          done
+          {
+            echo
+            echo "Each workflow reports in its own run, on the commit \`$REF\` named when it started. Their results:"
+            echo
+            echo '```sh'
+            echo "gh run list --repo $GH_REPO --commit $sha --event workflow_dispatch"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$failed"

@@ -7,30 +7,7 @@ name: Install Smoke
 # and every fresh "curl ... | sh" install failed at the C compile step.
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'CMakeLists.txt'
-      - 'src/runtime/**'
-      - 'src/diagnostics/**'
-      - 'src/stdlib/**'
-      - 'src/util/**'
-      - 'src/vendor/**'
-      - 'src/cli/**'
-      - 'src/project/**'
-      - '.github/workflows/install-smoke.yml'
-  pull_request:
-    branches: [main]
-    paths:
-      - 'CMakeLists.txt'
-      - 'src/runtime/**'
-      - 'src/diagnostics/**'
-      - 'src/stdlib/**'
-      - 'src/util/**'
-      - 'src/vendor/**'
-      - 'src/cli/**'
-      - 'src/project/**'
-      - '.github/workflows/install-smoke.yml'
+  workflow_dispatch: {}
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
