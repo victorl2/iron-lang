@@ -5370,11 +5370,22 @@ keeps an operand that is in use by value, in every mode:
   function is pinned by the caller for the call, and the function stops
   with the same panic when it changes that list or map.
 <!-- /unreleased -->
+<!-- unreleased -->
+- The other values lent to such a function are kept by the caller for the
+  call, whatever the operands of the call are: the function may assign the
+  place itself, or run a function value it finds in an object, a list, a
+  global or its receiver. The place of an interface value, of an optional
+  one, and of an enum whose payload is recursive or holds a list is held
+  as described above. An optional or an object that holds such an enum, a
+  fixed array of values that own memory, and such an enum read from an
+  element of a list are held as a `val` binding would hold them. A call of
+  a function that changes no place but its own variables keeps nothing.
+<!-- /unreleased -->
 
 An operand is kept when something that runs before the operation is done
 could free it: a later operand that is a call, a construction or anything
 else that runs code of the program; a function value among the operands of
-a call, which the callee may run; a call of a function value, for the
+a call, which the callee may run; <!-- unreleased -->a call of a function of the program that may change a place that is not its own, as described above; <!-- /unreleased -->a call of a function value, for the
 function value itself when it is read from a field, a global or an element
 (the function may replace the place it is kept in while it runs). It is
 not kept, and costs nothing, when the later operands are constants,
@@ -5389,7 +5400,7 @@ can change it.
 
 Not kept, and so not protected where the checker does not run: an operand
 in use by address (a `var` argument, the receiver of a method that changes
-it), <!-- released: an interface value, --><!-- unreleased -->an interface value that is an element of a list, that lies in an element moved inside its buffer, or that is changed where it is by one of its methods,<!-- /unreleased --> a set, <!-- released: an object that owns a list or holds an interface value, a place that the function called changes by itself (`f(g)` where `f` assigns the global `g`), --><!-- unreleased -->an optional list or map, an object that owns a list or a map, holds an interface value or has a `copy` or `drop` block (also as the receiver of a `readonly` method), an enum whose payload is recursive or holds a list or a map, a fixed array of values that own memory, an interface value lent to a function that itself changes the place it was read from (`f(g)` where `f` assigns the global `g`),<!-- /unreleased -->
+it), <!-- released: an interface value, --><!-- unreleased -->an interface value that is an element of a list, that lies in an element moved inside its buffer, or that is changed where it is by one of its methods,<!-- /unreleased --> a set, <!-- released: an object that owns a list or holds an interface value, a place that the function called changes by itself (`f(g)` where `f` assigns the global `g`), --><!-- unreleased -->an optional list or map, an object that owns a list or a map, holds an interface value or has a `copy` or `drop` block (also as the receiver of a `readonly` method), an enum whose payload holds a list or an interface value when it is an element of a list,<!-- /unreleased -->
 and a collection changed by the `drop` or `copy` block of its own elements
 while a built-in works on it. The checker rejects each of these where it
 runs.

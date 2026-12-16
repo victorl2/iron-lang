@@ -2449,7 +2449,7 @@ mode, so a function marked `//iron:borrow` gets the same code.
 | a `shared` / `weak` handle | a retain, released after the operation | `HOLD_RC` |
 | a list | `$hold_pin` / `$hold_unpin`: the pin of a `for` loop (`iron_list_iter_pin` on `items`, or on `_tracked` for a list of interface values) under a name of its own, so that `--elide-checks` does not remove it with the loop pins | `HOLD_PIN` |
 | a map | `__hash.pin` and the unpin of its token, as for a value a getter lends | `HOLD_MAP` |
-| an interface value, an optional one (#2023) | the place is held, not the value: `$match_hold(place, key)` where the operand is read and `$match_unhold(key)` with the temporaries of the operation, the hold of a match subject (#1994, "The subject of a match held in generated code"). `Iron_<Iface>_drop` parks the value it is asked to release at a held address, and the end of the hold drops what was parked. No copy is made, so nothing of the value runs (`copy` block) | `HOLD_PLACE` |
+| an interface value, an optional one (#2023); an enum whose copy is not a retain (a recursive payload, a list payload), read from a place outside the elements of a list (#2050) | the place is held, not the value: `$match_hold(place, key)` where the operand is read and `$match_unhold(key)` with the temporaries of the operation, the hold of a match subject (#1994, "The subject of a match held in generated code"). `Iron_<Iface>_drop` (`<Enum>_free` for an enum) parks the value it is asked to release at a held address, and the end of the hold drops what was parked. No copy is made, so nothing of the value runs (`copy` block) and a recursive enum is not cloned | `HOLD_PLACE` |
 
 The sites: the arguments of a call and of a method call, the receiver of a
 method that is given the value (a handle whatever the method), a callee
@@ -2492,11 +2492,33 @@ operation's own source:
    stage given a function whose summary neither frees nor spawns is quiet
    as well (`list_stage_is_quiet`), so that the stages still fuse.
 
-**What the callee changes by itself (#2007).** The keep above is decided
-at the operation, from its operands. A callee that frees the place it was
-lent (`f(g)` where `f` assigns the global `g`, or drops the element, or
-runs a function value stored in a field that does) is answered in the
-callee, so that a call site pays nothing:
+**What the callee changes by itself (#2007, #2050).** The keep above is
+decided at the operation, from its operands. A callee that frees the place
+it was lent (`f(g)` where `f` assigns the global `g`, or drops the element,
+or runs a function value that does and that it found in a field of an
+object, in a list, behind a handle, in a global or in `self`) shows
+nothing at the call: no operand has a function type. What decides is
+whether the callee is code of the program (`callee_runs`), for every kind
+of operand, and each kind is then taken out again where the callee
+changes nothing:
+
+| Kind of operand | Kept by | Taken out when |
+|---|---|---|
+| a `String`, a function value, a handle, a value whose copy is a retain | the callee, on entry (`iron_lir_hold_lent_params`) | the callee's bit (below) is clear: nothing is added |
+| a list, a map | the caller, a pin | `prune_iter_pins`: every instruction between pin and unpin is quiet by the bit |
+| an interface value, an optional one, an enum whose copy is not a retain | the caller, a hold of the place (`HOLD_PLACE`) | `prune_match_holds`: a callee whose bit is clear, or whose summary frees nothing |
+| any other value that may be copied implicitly and whose copy runs no `copy` block (an optional or an object holding a recursive enum, a fixed array of strings, an enum read from an element of a list) | the caller, the copy of a `val` binding; the `$copy` and the `$drop` carry the callee's name (`IronLIR_Instr.call.hold_for`) | `iron_lir_hold_lent_params`: the named callee's bit is clear; the slot then holds the bits of the place and owns nothing |
+
+A callee reached through an interface or through a function value has no
+one name: its hold or copy stays. A part of a view (the payload an arm of
+a match reads in place, a `for` variable) reached through no handle or
+pointer is not kept for the callee's sake: it lies in the place the view
+was read out of, and the hold or the pin of that place covers it
+(`match_subject_needs_hold`). A parameter of an enum type whose place the
+caller holds counts as the callee's own (`place_is_private`), as it did
+when it was copied.
+
+The parts:
 
 - `shared_change.c` computes one bit per function on the LIR before SSA
   construction: *may change a place that is not its own*. An instruction
@@ -2525,6 +2547,12 @@ callee, so that a call site pays nothing:
   clone) is no longer private in the callee (`place_is_private`,
   `owned_vars`): an element or field read from it is kept by the #1522
   keep when a later operand runs code.
+- Taking a hold and ending it (`$match_hold`, `$match_unhold`) set no
+  bit: the end releases a value only when it was parked, and a value is
+  parked by a release at the held place while the hold lasts, which is an
+  instruction of the same function or of what it calls and sets the bit
+  itself. Without this a function that lends an interface value to a
+  reader would count as changing a place and hold its own parameters.
 - A list or a map given by value to a function of the program is pinned by
   the caller (`operand_needs_hold`, `callee_runs`), and `prune_iter_pins`
   removes the pin when every instruction between pin and unpin is quiet by
@@ -2542,7 +2570,13 @@ callee, so that a call site pays nothing:
 Cost: a call of a function whose bit is clear generates the same code as
 before. A function whose bit is set pays one retain and release per held
 parameter per call (`tests/integration/operand_kept_cost.iron`,
-`quiet_callee_*` and `kept_callee_*`).
+`quiet_callee_*` and `kept_callee_*`), a call that lends it an interface
+value or an enum from a place somebody else can reach pays a hold (two
+short critical sections of the pin lock), and one that lends it another
+value it does not hold pays the copy (`quiet_enum_*`, `kept_enum_*`,
+`quiet_copy_*`, `kept_copy_*`). A function that calls a method through an
+interface has its bit set, so lending it an interface value from such a
+place always pays the hold (`kept_interface_callee_dispatches`).
 
 No omission depends on the checker's result: the rule is known to be
 incomplete, and `tests/integration/borrow_operand_gaps/` (programs the rule
@@ -2553,10 +2587,12 @@ What the keep does not cover is listed, fixture by fixture, in
 `tests/integration/borrow_operands_unkept.txt`: an operand given by
 address, a collection changed by the `drop` or `copy` block of its
 elements, an interface value changed where it is, and the kinds the callee
-does not hold and the caller does not pin (`kind`: an interface value, a
+does not hold and the caller neither pins, holds nor copies (`kind`: a
 set, an optional list or map, an object that owns a list or a map, holds
 an interface value or has a `copy` or `drop` block, also as the receiver
-of a `readonly` method; #2027).
+of a `readonly` method; #2027). For these it makes no difference whether
+the callee assigns the place itself or runs a function value it was
+handed inside an object (`operand_carried_copy_block`).
 
 **An interface value (#2023).** It is lent as the bytes of the place, like
 an object, and may not be copied implicitly, so before #2023 nothing kept
@@ -2569,8 +2605,9 @@ the address `Iron_Optional_<Iface>_drop` hands to `Iron_<Iface>_drop`).
 
 - When: the conditions of every other kind (`operand_needs_hold`): a
   later operand that runs code, a function value among the operands, a
-  callee that is one, an operand given by address that may overlap; never
-  for a private place unless a later operand names it.
+  callee that is one, an operand given by address that may overlap, and a
+  callee that is code of the program (#2050, above); never for a private
+  place unless a later operand names it.
 - Which places (`operand_place_has_address`): a binding, a field of one
   through any number of fields, handles and pointers, an element of a
   fixed array or of a list of whole elements, and an optional binding
@@ -2616,14 +2653,16 @@ Not covered, each pinned or filed:
   them (`operand_interface_bounded_shift`, `shift` in the unkept list;
   #2045), and `reverse()` and the sorts of a list do not look at the pin
   (`operand_interface_element_reversed`, `reversed`; #2020);
-- the function value that replaces the place reaches the callee inside
-  an object or a list given beside it, or through a global: the "when"
-  above looks at the types of the operands, for every kind of keep
-  (`operand_interface_function_in_object`, `carried` in the unkept list;
-  #2050);
-- a place the callee changes by itself, by name (`go(g)` where `go`
-  assigns the global `g`): the callee shape of #2007, whose fix does not
-  hold an interface value (#2027).
+
+Covered since #2050 (both were on this list): the function value that
+replaces the place reaches the callee inside an object or a list given
+beside it, or through a global (`operand_interface_function_in_object`,
+`operand_carried_*`, `kept_interface_carried`), and a place the callee
+changes by itself, by name (`operand_callee_interface_value`). The
+generated test's `carried` area (`prog_fuzz_borrow_carried`, seeds 1-150
+under valgrind) draws the kinds, the carriers and the places: 95 of the
+150 programs read freed memory built by the compiler before the change,
+none after.
 
 Evidence at the time of the change: `operand_kept/kept_interface_values`,
 `kept_interface_nested` and `kept_interface_in_element` (main's compiler,
