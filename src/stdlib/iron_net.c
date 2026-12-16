@@ -1041,6 +1041,10 @@ Iron_Result_Int_Error Iron_net_tcp_send_bytes(Iron_TcpSocket s,
     return out;
 }
 
+#ifdef _WIN32
+#define IRON_NET_WIN_SEND_MAX (64 * 1024)
+#endif
+
 static Iron_Result_Int_Error iron_net_send_engine(int64_t fd,
                                                   const IronNetOwned *own,
                                                   const uint8_t *buf,
@@ -1054,7 +1058,19 @@ static Iron_Result_Int_Error iron_net_send_engine(int64_t fd,
 
     for (;;) {
 #ifdef _WIN32
-        int n = send((SOCKET)fd, (const char*)buf, (int)len, 0);
+        /* One send takes at most IRON_NET_WIN_SEND_MAX bytes. Windows
+         * accepts the whole buffer of a send on a non-blocking socket as
+         * soon as the socket's send buffer has any room, whatever the size:
+         * a write of 64 MiB to a peer that reads nothing returned at once
+         * with all of it held by the system, where POSIX takes what fits
+         * and the write then waits and ends with its time limit (#2025).
+         * In pieces of the send buffer's default size, the system holds at
+         * most that buffer and one piece, the next send waits for room, and
+         * the limit of a write means the same on every system. The callers
+         * already continue after a partial send. It also keeps the length
+         * within the int that send takes. */
+        int piece = len > IRON_NET_WIN_SEND_MAX ? IRON_NET_WIN_SEND_MAX : (int)len;
+        int n = send((SOCKET)fd, (const char*)buf, piece, 0);
 #else
         ssize_t n = send((int)fd, (const char*)buf, (size_t)len, 0);
 #endif
