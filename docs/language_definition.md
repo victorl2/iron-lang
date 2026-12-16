@@ -5495,12 +5495,18 @@ copy what is needed (`val kept = steps.copy()`). The rule in full:
   variable is seen through the binding; from the replacement on, the
   binding is the value the arm matched, read as the type the arm names,
   and the variable is the new value. A checked pointer made from such a
-  binding after the replacement is valid until the arm ends. The hold
-  does not cover an element that `reverse()` or a sort moved inside its
-  list before it was assigned, nor an element of a list kept in columns
-  (`layout: soa`), nor a checked pointer that was made from the binding
-  of a type match before the variable was replaced: it goes on referring
-  to the variable.
+  binding refers to what the binding is when the pointer is made. Made
+  before the replacement it refers to the variable, and is valid until
+  the variable is replaced or the arm ends, whichever comes first; made
+  after the replacement it refers to the value the arm matched, and is
+  valid until the arm ends. A read through it after that stops the
+  program like any read through a checked pointer whose storage has
+  ended (6.4); it never reads the new value as the type the arm matched.
+  (The binding of a type match on a variable nothing else can reach is
+  the variable for the whole arm, and a pointer made from it is valid
+  as long as the variable.) The hold does not cover an element that
+  `reverse()` or a sort moved inside its list before it was assigned,
+  nor an element of a list kept in columns (`layout: soa`).
 <!-- /unreleased -->
 
 #### 6.9.8 A task shares only what is safe to share

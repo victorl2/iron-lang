@@ -3216,12 +3216,54 @@ its address, `c.marks.sum()`, read the descriptor as the object: 0 for
 `clear` of such a list stop at the pin the caller holds
 (`list_element.iron`).
 
-**A pointer made from the view** (`emit_place_gen`) takes the generation
-of the subject while the view is at the subject, and of the arm's scope
-once it was moved: the parked value lives until the arm ends, and a read
-after that stops as a dangling pointer (`type_match_view_stale.iron`).
-`scope_place_root` gives the view the scope of its arm, and
-`var_param_root` follows it to the parameter it starts at.
+**A pointer made from the view** (`emit_place_gen`) refers to what the
+view is at when the pointer is made, and its generation says how long
+that lasts (#2024):
+
+- made while the view is at the subject, it refers to the subject, read
+  as the type the arm matched. That is good until the subject takes
+  another value or the arm ends, whichever is first, and no generation
+  that existed says so: the subject's own (the cell of a variable a
+  closure writes, the caller's place for a `var` parameter) outlives both,
+  and a pointer that carried it read the new value as the old type, in
+  the arm after the replacement and after the arm too (the subject is
+  replaced when no arm holds it). So the view keeps a generation of its
+  own for these pointers (`uint64_t _vN_vg`, next to `_vN`): made for
+  the first of them (`iron_match_view_gen`, a slot of the generation
+  table, nothing for an arm that makes no pointer), ended by the runtime
+  where the value is parked (`match_park` ends it for every armed view of
+  the place, after it gave the lock back, since ending a generation a
+  running method pinned panics) and by the arm when it ends
+  (`iron_match_view_gen_end`, first thing in `$match_unview`). The next
+  read through such a pointer stops with "stale pointer dereference";
+- made after the value was parked, it refers to the parked value and
+  takes the generation of the arm's scope: the parked value lives until
+  the arm ends, and a read after that stops as a dangling pointer
+  (`type_match_view_stale.iron`). `scope_place_root` gives the view the
+  scope of its arm.
+
+`var_param_root` does not follow a view to the parameter it starts at:
+the pointer no longer takes the parameter's generation, so the caller
+hands none over for it.
+
+What this changes for a program that never replaces the subject: a
+pointer made from the binding of an arm with a view and read after the
+arm stops, where it read the variable before. The binding is the arm's;
+with the checker on the read is E0376 as before. A subject nothing else
+can reach takes no view, and a pointer made from its arm's binding is a
+pointer to the variable, good as long as the variable
+(`runs_private_subject.iron`); a statement that replaces the variable
+while the pointer is still read is the every-build E0377.
+
+The checks of such a pointer are kept by the rules that keep any check
+(`POINTER-SAFETY.md` I6): the place is a cast of the view, which is no
+own-frame place, and a second check is dropped only when nothing between
+the two can end storage. A replacement is a store of an interface value
+or of a value that holds one (a barrier in the function itself) or a
+call; a known callee counts by its summary, which sees the `$drop` call
+of the release. The one release the summary did not see, the assignment
+of an element of a list of interface values, is fixed with this (#2082,
+`POINTER-SAFETY.md` I9).
 
 **When no view is taken**, each a fact of the source alone: the subject is
 no local binding (the match reads a temporary of its own); the binding is
@@ -3235,9 +3277,6 @@ enum. An arm with a view: two short critical sections of the pin lock.
 
 **Not covered**, each filed:
 
-- a checked pointer made from the binding before the replacement goes on
-  referring to the variable, and reads the new value as the old type
-  (#2024);
 - `if x is T` on such a variable narrows the variable itself: no arm, no
   binding and no view (#2022);
 - a subject that is a parameter taken by value is a copy of the caller's
@@ -3255,6 +3294,15 @@ debug build under valgrind with leak checking by
 `type_match_view_private.iron` takes no view; the generated test's
 `typeview` area (`prog_fuzz_borrow_typeview`, seeds of its own, run under
 valgrind), whose programs check the numbers they read.
+
+Evidence for the pointers (#2024): `tests/integration/type_match_view_pointer/`
+(12 programs that stop at the read through a pointer that ended, each of
+which read a wrong value or invalid memory before, and 3 that run), in the
+default, release, debug and unoptimized builds under valgrind by the same
+script; `test_runtime_match_hold` for the generation of a view; the
+generated test's `typeptr` area (`prog_fuzz_borrow_typeptr`, seeds of its
+own under valgrind), whose model says for each read whether it stops, and
+which also draws a replacement made by a function the compiler knows.
 
 ### A `take()` of a local binding (#1473)
 

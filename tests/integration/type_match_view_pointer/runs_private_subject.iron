@@ -1,0 +1,35 @@
+-- #2024: a subject nothing else can reach takes no view, and a pointer made
+-- from the binding is a pointer to the variable: good after the arm. (A
+-- statement that replaces the variable while the pointer is still read is
+-- E0377 on every build.)
+interface Shape {
+    readonly func area() -> Int
+}
+object Circle impl Shape {
+    val r: Int
+    val marks: [Int]
+    readonly func area() -> Int { return self.r }
+}
+object Square impl Shape {
+    val s: Int
+    val t: Int
+    val u: Int
+    readonly func area() -> Int { return self.s }
+}
+func run(f: func() -> Void) {
+    f()
+}
+func main() {
+    val sh: Shape = Circle(3, [1, 2, 3])
+    var keep: ?*Circle = null
+    match sh {
+        Circle(c) -> {
+            keep = c
+            println("{c.marks.sum()}")
+        }
+        Square(q) -> println("{q.s}")
+    }
+    if keep != null {
+        println("{keep.marks.sum()}")
+    }
+}

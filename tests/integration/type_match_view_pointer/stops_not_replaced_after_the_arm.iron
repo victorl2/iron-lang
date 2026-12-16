@@ -1,0 +1,37 @@
+-- #2024: a pointer made from the binding of an arm on a variable other code
+-- can reach ends with the arm, replaced or not: the binding is the arm's.
+-- (A variable nothing else can reach takes no view, and a pointer to it
+-- lives as long as the variable: runs_private_subject.iron.)
+interface Shape {
+    readonly func area() -> Int
+}
+object Circle impl Shape {
+    val r: Int
+    val marks: [Int]
+    readonly func area() -> Int { return self.r }
+}
+object Square impl Shape {
+    val s: Int
+    val t: Int
+    val u: Int
+    readonly func area() -> Int { return self.s }
+}
+func run(f: func() -> Void) {
+    f()
+}
+func main() {
+    var sh: Shape = Circle(3, [1, 2, 3])
+    var keep: ?*Circle = null
+    val f = func() { sh = Square(2, 4096, 4096) }
+    match sh {
+        Circle(c) -> {
+            keep = c
+            println("{c.marks.sum()}")
+        }
+        Square(q) -> println("{q.s}")
+    }
+    if keep != null {
+        println("{keep.marks.sum()}")
+    }
+    run(f)
+}
