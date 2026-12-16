@@ -2127,6 +2127,8 @@ if(NOT WIN32)
     # of tests/integration/type_test_narrowing/reject are E0348 in every
     # mode, those of accept print their expected output and run clean, and
     # those of gaps are the shapes still accepted.
+    # The field path fixtures of #2080 (v4-fail/regressions/field_*) are
+    # rejected in every mode too, and accept/field_path_kept runs clean.
     if(NOT WIN32)
         add_test(
             NAME test_type_test_narrowing

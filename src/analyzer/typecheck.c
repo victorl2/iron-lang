@@ -135,6 +135,7 @@ typedef struct {
     bool        leaves_root;  /* crosses a shared handle or a pointer */
     bool        fixed;        /* in the storage of a `val` of this function */
     bool        type_test;    /* narrowed by `is`, not by a null check */
+    bool        shadowed;     /* two bindings of this function share the root's name */
     bool        ended;        /* the narrowing was ended by other code */
     Iron_Span   ended_at;     /* the call or write that ended it */
     const char *ended_by;     /* "this call", "this assignment", ... */
@@ -815,6 +816,17 @@ static Iron_Symbol *tc_define(TypeCtx *ctx, const char *name, Iron_SymbolKind ki
             if (strncmp(k, name, nl) == 0 && k[nl] == '.') {
                 (void)shdel(ctx->narrowed, k);
                 i = (int)shlenu(ctx->narrowed);   /* the map moved: start over */
+            }
+        }
+        /* What is known of a path is kept by its spelling. From here on the
+         * spelling names two bindings: a path under it is taken for one
+         * other code can write, whichever binding it starts from. */
+        for (int i = 0; i < (int)shlenu(ctx->narrow_paths); i++) {
+            const char *k = ctx->narrow_paths[i].key;
+            if (strncmp(k, name, nl) == 0 && k[nl] == '.') {
+                ctx->narrow_paths[i].value.shadowed = true;
+                ctx->narrow_paths[i].value.fixed = false;
+                ctx->narrow_paths[i].value.leaves_root = true;
             }
         }
     }
@@ -3090,8 +3102,8 @@ static void narrowing_set_place(TypeCtx *ctx, const char *key, Iron_Node *place,
     PlacePath pp;
     bool is_path = place_path(place, &pp);
     NarrowPathFacts *f = narrow_path_facts(ctx, key);
-    f->leaves_root = !is_path || pp.leaves_root;
-    f->fixed = is_path && !pp.leaves_root && is_own_local_val(ctx, pp.root);
+    f->leaves_root = !is_path || pp.leaves_root || f->shadowed;
+    f->fixed = is_path && !pp.leaves_root && !f->shadowed && is_own_local_val(ctx, pp.root);
     f->type_test = type_test;
     f->ended = false;
     f->ended_node = NULL;
