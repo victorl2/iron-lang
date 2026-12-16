@@ -315,6 +315,16 @@ static int64_t tls_system_error(void) {
 #endif
 }
 
+/* Before a call whose socket error is read afterwards: OpenSSL 1.1.1
+ * reports a peer that went away as a socket failure with no error number. */
+static void tls_system_error_clear(void) {
+#ifdef _WIN32
+    WSASetLastError(0);
+#else
+    errno = 0;
+#endif
+}
+
 /* The system's message for a socket error number. */
 static void tls_system_text(int64_t code, char *out, size_t size) {
 #ifdef _WIN32
@@ -418,9 +428,7 @@ static Iron_TlsError tls_handshake(Iron_TlsStream *stream, int server,
                                    Iron_Deadline deadline) {
     for (;;) {
         ERR_clear_error();
-#ifndef _WIN32
-        errno = 0;
-#endif
+        tls_system_error_clear();
         int result = server ? SSL_accept(stream->ssl) : SSL_connect(stream->ssl);
         if (result == 1) return iron_tls_error_of_kind(IRON_TLS_OK);
         int error = SSL_get_error(stream->ssl, result);
@@ -824,9 +832,7 @@ Iron_TlsIoResult iron_tls_read(Iron_TlsStream *stream, uint8_t *buffer,
         size_t count = 0;
         tls_lock(stream);
         ERR_clear_error();
-#ifndef _WIN32
-        errno = 0;
-#endif
+        tls_system_error_clear();
         int result = SSL_read_ex(stream->ssl, buffer, (size_t)capacity, &count);
         if (result == 1) {
             tls_unlock(stream);
@@ -874,9 +880,7 @@ Iron_TlsIoResult iron_tls_write(Iron_TlsStream *stream,
         size_t count = 0;
         tls_lock(stream);
         ERR_clear_error();
-#ifndef _WIN32
-        errno = 0;
-#endif
+        tls_system_error_clear();
         int result = SSL_write_ex(stream->ssl, buffer, (size_t)length, &count);
         if (result == 1) {
             tls_unlock(stream);

@@ -1,0 +1,108 @@
+-- A TLS failure reached a program as a bare number of the 3000 range:
+-- which file, which OpenSSL reason and which phase were dropped in
+-- iron_tls.c. The runtime now records the cause, and __tls_error (tls.iron,
+-- seated with `import http` and `import websocket`) gives it as a TlsError
+-- (#1880). The http operations still answer with their `error` number
+-- until they return Result (#1881); this fixture reads the cause behind
+-- that number for the failures that need no certificate. Every cause,
+-- with certificates made for the purpose, is in
+-- tests/unit/test_stdlib_tls_errors.c.
+--
+-- OpenSSL's codes and texts differ between versions and the system's
+-- error text between systems, so only what does not differ is printed.
+import http
+import net
+import io
+import os
+
+func describe(e: TlsError) -> String {
+    match e {
+        TlsError.Unavailable -> { return "Unavailable" }
+        TlsError.InvalidArgument(name) -> { return "InvalidArgument({name})" }
+        TlsError.Context(code, text) -> { return "Context(code {code}, text '{text}')" }
+        TlsError.TrustStore(file, code, text) -> {
+            return "TrustStore({file}, code set: {code != 0}, text set: {text != ""})"
+        }
+        TlsError.Certificate(file, code, text) -> {
+            return "Certificate({file}, code set: {code != 0}, text set: {text != ""})"
+        }
+        TlsError.PrivateKey(file, code, text) -> {
+            return "PrivateKey({file}, code set: {code != 0}, text set: {text != ""})"
+        }
+        TlsError.Handshake(code, text, errno) -> {
+            return "Handshake(code set: {code != 0}, text set: {text != ""}, errno {errno})"
+        }
+        TlsError.Verify(name, result, text) -> { return "Verify({name}, {result}, {text})" }
+        TlsError.Read(code, text, errno) -> { return "Read(text set: {text != ""})" }
+        TlsError.Write(code, text, errno) -> { return "Write(text set: {text != ""})" }
+        TlsError.ClosedByPeer(phase) -> { return "ClosedByPeer({phase})" }
+        TlsError.TimedOut(phase) -> { return "TimedOut({phase})" }
+        TlsError.OutOfMemory -> { return "OutOfMemory" }
+    }
+    return "?"
+}
+
+func main() {
+    -- Nothing failed yet on this thread.
+    println("nothing recorded: {describe(__tls_error())}")
+
+    -- The server's certificate and key.
+    val missing = Http.listen_tls("127.0.0.1", 0, "/iron-no-such-dir/cert.pem", "/iron-no-such-dir/key.pem")
+    println("certificate missing: {missing.error} {describe(__tls_error())}")
+
+    val not_pem = IO.join_path(OS.env_or("TEMP", "/tmp"), "iron_tls_error_causes_not_pem.pem")
+    IO.write_file(not_pem, "this is not a certificate\n").expect("the file can be written")
+    val garbage = Http.listen_tls("127.0.0.1", 0, not_pem, "/iron-no-such-dir/key.pem")
+    var same_file = false
+    var set = false
+    match __tls_error() {
+        TlsError.Certificate(file, code, text) -> {
+            same_file = file == not_pem
+            set = code != 0 and text != ""
+        }
+        else -> {}
+    }
+    println("certificate not PEM: {garbage.error} Certificate names the file: {same_file}, code and text set: {set}")
+    IO.delete_file(not_pem).expect("the file can be deleted")
+
+    val unnamed = Http.listen_tls("127.0.0.1", 0, "", "/iron-no-such-dir/key.pem")
+    println("certificate name empty: {unnamed.error} {describe(__tls_error())}")
+    val no_key = Http.listen_tls("127.0.0.1", 0, "/iron-no-such-dir/cert.pem", "")
+    println("key name empty: {no_key.error} {describe(__tls_error())}")
+
+    -- A peer that accepts connections and never answers: a listener
+    -- nobody accepts from.
+    val quiet = Http.listen("127.0.0.1", 0)
+    if quiet.error != 0 {
+        println("listen failed")
+        return
+    }
+    val quiet_port = HttpServer.port(quiet.server)
+
+    val no_ca = Http.get_with_ca("https://127.0.0.1:{quiet_port}/", "/iron-no-such-dir/ca.pem", 5000)
+    println("CA file missing: {no_ca.error} {describe(__tls_error())}")
+
+    val slow = Http.get_insecure("https://127.0.0.1:{quiet_port}/", 300)
+    println("handshake timeout: {slow.error} {describe(__tls_error())}")
+    HttpServer.close(quiet.server)
+
+    -- A peer that speaks HTTP, not TLS.
+    val plain = Http.listen("127.0.0.1", 0)
+    if plain.error != 0 {
+        println("listen failed")
+        return
+    }
+    val plain_port = HttpServer.port(plain.server)
+    val srv = plain.server
+    val h = spawn("plain-server") {
+        val acc = HttpServer.accept(srv, 10000)
+        val req = HttpConnection.read_request(acc.connection, 8192, 1024, 2000)
+        val s = HttpConnection.send_response(acc.connection, Http.text_response(400, "not TLS"), 2000)
+        HttpConnection.close(acc.connection)
+        return req.error != 0
+    }
+    val wrong = Http.get_insecure("https://127.0.0.1:{plain_port}/", 5000)
+    println("peer speaks no TLS: {wrong.error} {describe(__tls_error())}")
+    println("the plain server refused the ClientHello: {await h}")
+    HttpServer.close(srv)
+}

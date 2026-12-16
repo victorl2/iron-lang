@@ -209,7 +209,7 @@ response.
 The source build enables the secure backend when CMake finds the OpenSSL
 development headers and libraries. Without them, HTTP/WS and all plain socket
 features still work; HTTPS/WSS calls return typed error `3000`
-(`IRON_ERR_TLS_UNAVAILABLE`) instead of silently using plaintext.
+(`TlsError.Unavailable`) instead of silently using plaintext.
 Linux and macOS CI install OpenSSL explicitly, require the verified TLS test,
 and compile an HTTPS program with a cleanly installed `ironc`. CMake passes the
 exact include and library paths it validated to that compiler, including
@@ -243,6 +243,36 @@ val created = Http.request_with_ca(
 `Http.get_insecure` and `Http.request_insecure` are explicitly unsafe
 development escape hatches for local development only. They must not be used
 with production credentials.
+
+### What a TLS failure knows
+
+The runtime keeps the cause of every TLS failure as a `TlsError`, an enum
+that comes with `import http` and `import websocket`:
+
+| `TlsError` | Cause | `error` today |
+|---|---|---|
+| `Unavailable` | The program was built without OpenSSL. | 3000 |
+| `InvalidArgument(name)` | An argument that is empty or holds a zero byte: `"host"`, `"ca_file"`, `"certificate_file"`, `"private_key_file"`. | 3010 |
+| `Context(code, text)` | The TLS context could not be created or configured. | 3001 |
+| `TrustStore(file, code, text)` | The CA file (`""` for the system's roots) could not be loaded. | 3002 |
+| `Certificate(file, code, text)` | The server's certificate chain could not be loaded: a missing file and a file that is not PEM have different codes. | 3005 |
+| `PrivateKey(file, code, text)` | The key could not be loaded, or it is not the certificate's key. | 3006 |
+| `Handshake(code, text, errno)` | The handshake failed: a peer that speaks no TLS, no common version or cipher, an alert from the peer, a reset connection (`errno`). | 3003 |
+| `Verify(name, result, text)` | The peer's certificate was refused. `result` is the X509 verify result: 10 expired, 18 self signed, 20 unknown issuer, 62 host name mismatch, 64 IP address mismatch. `name` is the name it was checked against. | 3004 |
+| `Read(code, text, errno)`, `Write(code, text, errno)` | A failure after the handshake: a damaged record, a reset, a peer that went away without closing the TLS session. | 3009 |
+| `ClosedByPeer(phase)` | The peer closed the connection during the `"handshake"` or a `"write"`. | 3008 |
+| `TimedOut(phase)` | The deadline passed in the `"handshake"`, a `"read"` or a `"write"`. | 1004 |
+| `OutOfMemory` | | 1019 |
+
+`code` and `text` are OpenSSL's packed error code and its text
+(`error:0A00010B:SSL routines::wrong version number`); `code` is 0 and
+`text` is the system's message when the socket failed and not TLS. `errno`
+is the system's error number (the Winsock error on Windows), 0 when the
+socket did not fail.
+
+The `http` and `websocket` operations do not return the `TlsError` yet: they
+report the number in the last column in their `error` field, and will carry
+the `TlsError` inside their own error when they return `Result`.
 Serve HTTPS with
 `Http.listen_tls(host, port, certificate_chain_pem, private_key_pem)`, then use
 the `HttpsServer` and `HttpsConnection` methods. See

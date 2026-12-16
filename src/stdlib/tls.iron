@@ -3,7 +3,7 @@
 -- TLS has no operations of its own in Iron. It is what `https://` and
 -- `wss://` run on, so this file comes with `import http` and
 -- `import websocket`, and the errors of those modules carry a TlsError
--- when the cause is TLS (manual 9.12).
+-- when the cause is TLS (manual 9.11).
 
 -- What a failed TLS operation knows.
 --
