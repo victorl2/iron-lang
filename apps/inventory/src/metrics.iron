@@ -24,22 +24,21 @@ pub enum Route {
 val ROUTE_COUNT = 13
 
 pub func route_index(r: Route) -> Int {
-    match r {
-        Route.Health -> return 0
-        Route.Ready -> return 1
-        Route.MetricsPage -> return 2
-        Route.ItemCreate -> return 3
-        Route.ItemGet -> return 4
-        Route.ItemList -> return 5
-        Route.ItemUpdate -> return 6
-        Route.ItemStock -> return 7
-        Route.ItemMovements -> return 8
-        Route.Report -> return 9
-        Route.RateGet -> return 10
-        Route.NotFound -> return 11
-        Route.BadRequest -> return 12
+    return match r {
+        Route.Health -> 0
+        Route.Ready -> 1
+        Route.MetricsPage -> 2
+        Route.ItemCreate -> 3
+        Route.ItemGet -> 4
+        Route.ItemList -> 5
+        Route.ItemUpdate -> 6
+        Route.ItemStock -> 7
+        Route.ItemMovements -> 8
+        Route.Report -> 9
+        Route.RateGet -> 10
+        Route.NotFound -> 11
+        Route.BadRequest -> 12
     }
-    return 12
 }
 
 val STATUS_CODES = [200, 201, 400, 404, 405, 409, 413, 415, 422, 500, 502, 503, 504]
