@@ -1,0 +1,7 @@
+enum A { X }
+enum B { Y }
+func g() -> Result[Int, A] { return Result.Ok(1) }
+func f() -> Result[Int, B] {
+    return Result.Ok(try g())
+}
+func main() { f() }

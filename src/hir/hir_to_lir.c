@@ -5663,7 +5663,14 @@ static void emit_defer_cleanup(HIR_to_LIR_Ctx *ctx, IronLIR_Block *after_block,
 
 static void try_unsupported(HIR_to_LIR_Ctx *ctx, Iron_Span span) {
     if (!ctx->diags) return;
-    iron_diag_emit(ctx->diags, ctx->lir_arena, IRON_DIAG_ERROR, IRON_ERR_LOWER_UNSUPPORTED, span,
+    /* Once per line: the statement and the 'try' in it are both met. */
+    for (int i = ctx->diags->count - 1; i >= 0; i--) {
+        const Iron_Diagnostic *d = &ctx->diags->items[i];
+        if (d->code == IRON_ERR_TRY_POSITION && d->span.line == span.line &&
+            d->span.filename && span.filename && strcmp(d->span.filename, span.filename) == 0)
+            return;
+    }
+    iron_diag_emit(ctx->diags, ctx->lir_arena, IRON_DIAG_ERROR, IRON_ERR_TRY_POSITION, span,
                    "'try' is not supported in this position",
                    "bind the value first: `val x = try ...` on a line of its own, then use x");
 }

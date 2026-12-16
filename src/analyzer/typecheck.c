@@ -80,6 +80,8 @@
 #define VOID_HELP_PTR   "a pointer to Void is opaque: write `*unchecked Void`"
 #define VOID_HELP_VALUE "this call returns nothing, so it has no value to use; " \
                         "call it as a statement of its own"
+#define VOID_HELP_TRY   "the Ok of this Result carries nothing, so `try` has no value " \
+                        "to use here; write it as a statement of its own"
 #define VOID_HELP_INFER "the type inferred here has Void where a value is held; " \
                         "Void is only a result type, the pointee of `*unchecked Void` " \
                         "or a type argument of an enum"
@@ -234,6 +236,7 @@ typedef struct {
      * innermost function is a lambda, and the return type of the function
      * around that lambda, a spawn body or a parallel for body. */
     const char        *try_fn_name;
+    const Iron_Node   *try_chain_recv;       /* receiver of the chain a 'try' is applied to */
     bool               try_in_lambda;
     Iron_Type         *try_outer_return;
     MonoRegistryEntry *mono_registry;        /* stb_ds map: mangled_name -> mono Iron_Type* (cycle detection + caching) */
@@ -7198,7 +7201,17 @@ static Iron_Type *result_error_type(const Iron_Type *t) {
  * function value: a lambda, not the function the lambda is written in. */
 static Iron_Type *check_try(TypeCtx *ctx, Iron_UnaryExpr *ue) {
     Iron_Type *bad = iron_type_make_primitive(IRON_TYPE_ERROR);
+    /* The receiver of a call or field read under the 'try', taken before
+     * the check rewrites a Result method into a prelude call. */
+    const Iron_Node *recv = NULL;
+    if (ue->operand && ue->operand->kind == IRON_NODE_METHOD_CALL)
+        recv = ((const Iron_MethodCallExpr *)ue->operand)->object;
+    else if (ue->operand && ue->operand->kind == IRON_NODE_FIELD_ACCESS)
+        recv = ((const Iron_FieldAccess *)ue->operand)->object;
+    const Iron_Node *saved_recv = ctx->try_chain_recv;
+    ctx->try_chain_recv = recv;
     Iron_Type *ot = check_expr(ctx, ue->operand);
+    ctx->try_chain_recv = saved_recv;
     if (!ot || ot->kind == IRON_TYPE_ERROR) return bad;
     char msg[512], help[512];
     if (ot->kind == IRON_TYPE_NULLABLE) {
@@ -7322,7 +7335,12 @@ static bool rewrite_result_method(TypeCtx *ctx, Iron_Node *node, Iron_Type *recv
     if (which < 0) {
         char msg[256];
         snprintf(msg, sizeof(msg), "no method '%s' on a Result", mc->method);
-        emit_error(ctx, IRON_ERR_NO_SUCH_METHOD, mc->span, msg, RESULT_METHODS_HELP);
+        emit_error(ctx, IRON_ERR_NO_SUCH_METHOD, mc->span, msg,
+                   ctx->try_chain_recv && ctx->try_chain_recv == mc->object
+                       ? "'try' takes everything after it, up to the next operator, so this "
+                         "method is called on the Result: to call it on the value of the Ok, "
+                         "put the 'try' in parentheses, as in `(try f()).len()`"
+                       : RESULT_METHODS_HELP);
         return false;
     }
     if (mc->arg_count != k_result_methods[which].args) {
@@ -7753,6 +7771,9 @@ static bool is_void_source(const Iron_Node *node) {
         case IRON_NODE_CALL: case IRON_NODE_METHOD_CALL: case IRON_NODE_AWAIT:
         case IRON_NODE_ARRAY_LIT: case IRON_NODE_CONSTRUCT: case IRON_NODE_ENUM_CONSTRUCT:
             return true;
+        /* `try e` on a Result[Void, E] gives nothing. */
+        case IRON_NODE_UNARY:
+            return (int)((const Iron_UnaryExpr *)node)->op == IRON_TOK_TRY;
         default:
             return false;
     }
@@ -7791,7 +7812,8 @@ static Iron_Type *check_expr(TypeCtx *ctx, Iron_Node *node) {
          * operand, an argument, an element, the value of a binding. */
         if (t->kind == IRON_TYPE_VOID) {
             if (!is_stmt) {
-                report_void(ctx, node->span, VOID_HELP_VALUE);
+                report_void(ctx, node->span,
+                            node->kind == IRON_NODE_UNARY ? VOID_HELP_TRY : VOID_HELP_VALUE);
                 t = iron_type_make_primitive(IRON_TYPE_ERROR);
                 ((Iron_ExprNode *)node)->resolved_type = t;
             }

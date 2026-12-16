@@ -2420,6 +2420,11 @@ if(NOT WIN32)
         TIMEOUT 300
     )
     add_test(
+        NAME test_try_position
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/try_position.sh $<TARGET_FILE:ironc>
+    )
+    set_tests_properties(test_try_position PROPERTIES LABELS "integration" TIMEOUT 300)
+    add_test(
         NAME test_borrow_contracts
         COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/borrow_contracts.sh $<TARGET_FILE:iron>
     )

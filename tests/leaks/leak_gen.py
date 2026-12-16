@@ -861,6 +861,65 @@ func checked2_$ID(i: Int) -> Result[$T, String] {
 }
 ''')
 
+# `try` (#2037): the Err leaves in the middle of an expression. What was
+# evaluated before it (an argument, a part of an interpolation, the value
+# of an earlier `try`) and every binding in scope is dropped on that path.
+scenario('try_propagates', '''
+    var t = 0
+    match try_chain_$ID(i) {
+        Result.Ok(n) -> t += n
+        Result.Err(why) -> t += why.len()
+    }
+    match try_operands_$ID(i) {
+        Result.Ok(n) -> t += n
+        Result.Err(why) -> t += why.len()
+    }
+    match try_loop_$ID(i) {
+        Result.Ok(n) -> t += n
+        Result.Err(why) -> t += why.len()
+    }
+    return t
+''', decls='''
+func try_source_$ID(i: Int) -> Result[$T, String] {
+    val scratch = mk(i + 1)
+    if i % 3 == 0 {
+        return Result.Err("refused {text(i)}")
+    }
+    return Result.Ok(mk(i))
+}
+
+func try_pair_$ID(a: $T, b: $T) -> Int {
+    return use(a) + use(b)
+}
+
+func try_chain_$ID(i: Int) -> Result[Int, String] {
+    val before = mk(i)
+    val v = try try_source_$ID(i)
+    val after = mk(i + 2)
+    val w = try try_source_$ID(i + 1)
+    return Result.Ok(use(v) + use(w) + use(after) + use(before))
+}
+
+func try_operands_$ID(i: Int) -> Result[Int, String] {
+    val held = mk(i)
+    val n = try_pair_$ID(mk(i + 1), try try_source_$ID(i + 1)) + try_pair_$ID(try try_source_$ID(i + 2), try try_source_$ID(i))
+    return Result.Ok(n + use(held) + "{text(i)}{use(try try_source_$ID(i + 4))}".len())
+}
+
+func try_loop_$ID(i: Int) -> Result[Int, String] {
+    var t = 0
+    for j in range(4) {
+        val a = mk(i + j)
+        var kept = try try_source_$ID(i + j + 1)
+        if j == 2 {
+            kept = try try_source_$ID(i + j)
+        }
+        t += use(a) + use(kept)
+    }
+    return Result.Ok(t)
+}
+''')
+
 scenario('defer', '''
     val a = mk(i)
     defer note_$ID(a)

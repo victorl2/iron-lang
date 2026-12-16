@@ -1,0 +1,44 @@
+arithmetic 3: Ok 13
+arithmetic -1: Err Bad negative -1
+chains: Ok 7
+chains empty: Err Empty
+chains limit: Err Bad end at 0
+  step 0
+  step 1
+steps 2: Ok 2
+  step 0
+  step 1
+  step 2
+steps 5: Err Bad step 3
+arms 0: Ok 10
+arms 1: Err Bad step 5
+arms 2: Err Bad negative -2
+  drop iter 0
+  drop iter 1
+  drop iter 2
+  drop iter 3
+loops: Ok 3
+  drop iter 0
+  drop iter 1
+loops err: Err Bad negative -4
+  defer 1
+  drop outer
+deferred 0: Ok 0
+  got 4
+  defer 2
+  drop inner
+  defer 1
+  drop outer
+deferred 4: Ok 4
+  defer 2
+  drop inner
+  defer 1
+  drop outer
+deferred -4: Err Bad negative -4
+  the lambda returned its own Err
+lambdas 4: Ok 8
+lambdas -4: Err Bad negative -4
+task 4: Ok 5
+task -4: Err Bad negative -4
+method: Ok 12
+method err: Err Bad end at 3

@@ -1,0 +1,151 @@
+enum MyErr { Bad(String), Code(Int) }
+
+object Tracker {
+    val name: String
+    drop { println("drop {self.name}") }
+}
+
+object Config {
+    val name: String
+    val port: Int
+    val tags: [String]
+}
+
+func fail(why: String) -> Result[Int, MyErr] { return Result.Err(MyErr.Bad("bad " + why)) }
+func ok(n: Int) -> Result[Int, MyErr] { return Result.Ok(n) }
+func oks(s: String) -> Result[String, MyErr] { return Result.Ok(s + "!") }
+func fails(s: String) -> Result[String, MyErr] { return Result.Err(MyErr.Bad("no " + s)) }
+func okl(n: Int) -> Result[[String], MyErr] {
+    var xs: [String] = []
+    for i in range(n) { xs.push("item {i}") }
+    return Result.Ok(xs.take())
+}
+func faill() -> Result[[String], MyErr] { return Result.Err(MyErr.Code(7)) }
+func okv() -> Result[Void, MyErr] { return Result.Ok() }
+func failv() -> Result[Void, MyErr] { return Result.Err(MyErr.Code(9)) }
+func mk(s: String) -> String { return s + "+" }
+func add(a: Int, b: Int) -> Int { return a + b }
+func cat(a: String, b: String) -> String { return a + b }
+func mkt(s: String) -> Tracker { return Tracker(s) }
+func use(t: Tracker, n: Int) -> Int { return n + t.name.len() }
+
+func a1(f: Bool) -> Result[Int, MyErr] {
+    val x = add(try ok(1), try (if_fail(f)))
+    return Result.Ok(x)
+}
+func if_fail(f: Bool) -> Result[Int, MyErr] {
+    if f { return fail("if_fail") }
+    return ok(2)
+}
+func a2(f: Bool) -> Result[String, MyErr] {
+    val s = cat(mk("left"), try pick(f))
+    return Result.Ok(s)
+}
+func pick(f: Bool) -> Result[String, MyErr] {
+    if f { return fails("pick") }
+    return oks("picked")
+}
+func a3(f: Bool) -> Result[Config, MyErr] {
+    val c = Config(mk("cfg"), try if_fail(f), try pickl(f))
+    return Result.Ok(Config(mk("cfg"), try if_fail(f), try pickl(f)))
+}
+func pickl(f: Bool) -> Result[[String], MyErr] {
+    if f { return faill() }
+    return okl(3)
+}
+func a4(f: Bool) -> Result[Int, MyErr] {
+    val xs = [mk("a"), try pick(false), mk("c"), try pick(f)]
+    return Result.Ok(xs.len())
+}
+func a5(f: Bool) -> Result[String, MyErr] {
+    val s = mk("x") + try pick(f)
+    val t = "{mk("i")} and {try pick(f)} and {s}"
+    return Result.Ok(t)
+}
+func a6(f: Bool) -> Result[Int, MyErr] {
+    val t = mkt("a6-local")
+    defer println("defer a6")
+    val n = use(mkt("a6-temp"), try if_fail(f))
+    return Result.Ok(n)
+}
+func a7(f: Bool) -> Result[Int, MyErr] {
+    var xs: [String] = []
+    xs.push(try pick(false))
+    xs.push(mk("q"))
+    xs.push(try pick(f))
+    try okv()
+    if f { try failv() }
+    return Result.Ok(xs.len())
+}
+func a8(f: Bool) -> Result[Int, MyErr] {
+    var total = 0
+    for s in try pickl(false) {
+        total = total + s.len()
+        if total > 1000 and try if_fail(f) > 0 { total = 0 }
+    }
+    var i = 0
+    while i < try if_fail(false) {
+        i = i + 1
+        if i == 2 and f { val z = try if_fail(f)  println("{z}") }
+    }
+    match try if_fail(false) {
+        2 -> total = total + 100
+        else -> total = 0
+    }
+    if try if_fail(false) == 2 or try if_fail(f) == 3 { total = total + 1 }
+    return Result.Ok(total + try if_fail(f))
+}
+func a9(f: Bool) -> Result[Int, MyErr] {
+    val g = func(b: Bool) -> Result[Int, MyErr] {
+        val v = try if_fail(b)
+        return Result.Ok(v * 10)
+    }
+    val r = try g(false)
+    return Result.Ok(r + try g(f))
+}
+func a10(f: Bool) -> Result[Void, MyErr] {
+    val t = mkt("a10")
+    val n = try ok(try if_fail(f))
+    println("a10 {n}")
+    return Result.Ok()
+}
+
+func show(what: String, r: Result[Int, MyErr]) {
+    match r {
+        Result.Ok(n) -> println("{what}: ok {n}")
+        Result.Err(e) -> match e {
+            MyErr.Bad(m) -> println("{what}: bad {m}")
+            MyErr.Code(c) -> println("{what}: code {c}")
+        }
+    }
+}
+func shows(what: String, r: Result[String, MyErr]) {
+    match r {
+        Result.Ok(n) -> println("{what}: ok {n}")
+        Result.Err(e) -> match e {
+            MyErr.Bad(m) -> println("{what}: bad {m}")
+            MyErr.Code(c) -> println("{what}: code {c}")
+        }
+    }
+}
+
+func main() {
+    for f in [false, true] {
+        show("a1", a1(f))
+        shows("a2", a2(f))
+        match a3(f) {
+            Result.Ok(c) -> println("a3: ok {c.name} {c.port} {c.tags.len()}")
+            Result.Err(e) -> println("a3: err")
+        }
+        show("a4", a4(f))
+        shows("a5", a5(f))
+        show("a6", a6(f))
+        show("a7", a7(f))
+        show("a8", a8(f))
+        show("a9", a9(f))
+        match a10(f) {
+            Result.Ok(_) -> println("a10: ok")
+            Result.Err(e) -> println("a10: err")
+        }
+    }
+}

@@ -1,0 +1,34 @@
+drop node n1
+drop node n1
+drop node n1
+drop node n1
+drop node n1
+drop node s
+step 0: ok 48
+step 1: missing shared
+drop node s
+step 2: bad 1
+drop node s
+step 3: bad 2
+drop node s
+step 4: bad 3
+drop node s
+step 5: bad 4
+drop node s
+step 6: bad 5
+drop node s
+step 7: bad 6
+drop node s
+step 8: missing node!
+drop node n1
+drop node s
+step 9: missing node!
+drop node n1
+drop node n1
+drop node s
+step 10: missing node!
+drop node n1
+drop node n1
+drop node n1
+drop node s
+step 11: missing node!

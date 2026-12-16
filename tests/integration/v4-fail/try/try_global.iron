@@ -1,0 +1,3 @@
+func g() -> Result[Int, String] { return Result.Ok(1) }
+val top = try g()
+func main() { println("{top}") }

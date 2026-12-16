@@ -1,0 +1,42 @@
+-- try (#2037): an early return through 'try' ends the borrows of the
+-- function like a `return` does; a pointer taken before a 'try' is used
+-- after it, and the owner is changed once the pointer is done.
+object Node {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+func read(p: *Node) -> Result[Int, String] {
+    if p.n < 0 { return Result.Err("negative {p.n}") }
+    return Result.Ok(p.n)
+}
+func bump(var p: Node) -> Result[Void, String] {
+    if p.n > 100 { return Result.Err("too large") }
+    p.n += 1
+    return Result.Ok()
+}
+func sum(start: Int) -> Result[Int, String] {
+    var a = Node(start)
+    val p: *Node = a
+    val first = try read(p)
+    val again = try read(p) + p.n
+    try bump(a)
+    var total = first + again
+    for i in range(3) {
+        var b = Node(i + total)
+        val q: *Node = b
+        total += try read(q)
+        try bump(b)
+    }
+    return Result.Ok(total + a.n)
+}
+func show(r: Result[Int, String]) {
+    match r {
+        Result.Ok(v) -> { println("Ok {v}") }
+        Result.Err(e) -> { println("Err {e}") }
+    }
+}
+func main() {
+    show(sum(1))
+    show(sum(-1))
+    show(sum(101))
+}

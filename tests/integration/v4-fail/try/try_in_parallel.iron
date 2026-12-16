@@ -1,0 +1,8 @@
+func g(i: Int) -> Result[Int, String] { return Result.Ok(i) }
+func f() -> Result[Int, String] {
+    for i in range(4) parallel {
+        val x = try g(i)
+    }
+    return Result.Ok(1)
+}
+func main() { f() }

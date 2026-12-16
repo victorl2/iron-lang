@@ -734,6 +734,7 @@ void iron_diag_set_user_start_line(uint32_t line);
 #define IRON_ERR_TRY_NO_RESULT_RETURN     342   /* `try` where the Err has nowhere to go: the enclosing function (the innermost lambda) does not return a Result, or it is main, an init, drop or copy body, a spawn body, a parallel for body or a global's initializer */
 #define IRON_ERR_TRY_ERROR_TYPE           343   /* `try` on a Result[T, E1] in a function that returns a Result[U, E2] */
 #define IRON_ERR_TRY_IN_DEFER             344   /* `try` inside a defer body */
+#define IRON_ERR_TRY_POSITION             345   /* `try` in a position the code generator does not order yet: bind the value first */
 #define IRON_ERR_LIST_CHANGED_IN_LOOP     346   /* a `for` loop body adds to, removes from or replaces the list it iterates (#734) */
 #define IRON_ERR_SIMD_LANE_COUNT        362   /* literal count differs from vector width */
 #define IRON_ERR_SIMD_DIVISION          363   /* numeric division is only defined on float vectors */

@@ -1,0 +1,9 @@
+-- 'try' covers the whole method chain after it: `try f().len()` is
+-- `try (f().len())`, and a Result has no len. The value of the Ok is
+-- reached with `(try f()).len()`; the help says so.
+func f() -> Result[String, String] { return Result.Ok("abc") }
+func g() -> Result[Int, String] {
+    val n = try f().len()
+    return Result.Ok(n)
+}
+func main() { g() }

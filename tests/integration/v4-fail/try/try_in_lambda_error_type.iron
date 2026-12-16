@@ -1,0 +1,11 @@
+-- The lambda's own result type decides, not the function around it.
+enum A { X }
+func g() -> Result[Int, String] { return Result.Ok(1) }
+func f() -> Result[Int, String] {
+    val k = func() -> Result[Int, A] { return Result.Ok(try g()) }
+    match k() {
+        Result.Ok(v) -> { return Result.Ok(v) }
+        Result.Err(e) -> { return Result.Err("a") }
+    }
+}
+func main() { f() }
