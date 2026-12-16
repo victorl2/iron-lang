@@ -64,7 +64,7 @@ tests/unit/lsp/obs/test_parent_watch_prctl.c 2
 tests/unit/lsp/obs/test_rss_current_bytes.c 1
 tests/unit/test_runtime_deadline.c 6
 tests/unit/test_runtime_elastic_pool.c 4
-tests/unit/test_stdlib_net_dns.c 4
+tests/unit/test_stdlib_net_dns.c 6
 tests/unit/test_stdlib_net_tcp.c 4
 tests/unit/test_stdlib_net_udp.c 2
 tests/unit/test_string_intern_race.c 3

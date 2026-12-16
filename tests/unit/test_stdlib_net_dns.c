@@ -157,15 +157,22 @@ void test_dns_timeout_synthetic(void) {
 /* Holds the caller of a lookup until its worker has finished, which is the
  * schedule a busy machine produces by itself: the lookup then finds its
  * time up with the answer already handed over. */
+static atomic_int g_worker_hung;
+
 static void wait_for_the_worker(Iron_PoolWait *w) {
     uint64_t t0 = Iron_monotonic_now_ms();
-    while (!Iron_poolwait_completed(w) && Iron_monotonic_now_ms() - t0 < 120000) {
+    while (!Iron_poolwait_completed(w)) {
+        if (Iron_monotonic_now_ms() - t0 >= 120000) {
+            atomic_store(&g_worker_hung, 1);
+            return;
+        }
         test_pause_ms(1);
     }
 }
 
 void test_dns_worker_finished_at_the_deadline(void) {
     int leaked_before = Iron_pool_leaked_count(Iron_io_pool);
+    atomic_store(&g_worker_hung, 0);
     iron_net_test_before_dns_deadline(wait_for_the_worker);
     for (int i = 0; i < 8; i++) {
         Iron_Result_AddressList_NetError r =
@@ -176,6 +183,8 @@ void test_dns_worker_finished_at_the_deadline(void) {
             "a timeout carries no addresses");
     }
     iron_net_test_before_dns_deadline(NULL);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, atomic_load(&g_worker_hung),
+        "hung: a lookup of localhost did not finish within 120 s");
     /* No worker was stuck, so none is counted as leaked; before the fix
      * each of these lookups counted one and freed neither its job, its
      * wait nor its addresses (the leak detectors of test_leak_check and
