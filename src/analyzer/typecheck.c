@@ -133,6 +133,8 @@ typedef struct {
 
 typedef struct {
     bool        leaves_root;  /* crosses a shared handle or a pointer */
+    bool        may_point;    /* crosses something other than a shared handle:
+                               * a pointer or a view, which can name a local */
     bool        fixed;        /* in the storage of a `val` of this function */
     bool        type_test;    /* narrowed by `is`, not by a null check */
     bool        shadowed;     /* two bindings of this function share the root's name */
@@ -827,6 +829,7 @@ static Iron_Symbol *tc_define(TypeCtx *ctx, const char *name, Iron_SymbolKind ki
                 ctx->narrow_paths[i].value.shadowed = true;
                 ctx->narrow_paths[i].value.fixed = false;
                 ctx->narrow_paths[i].value.leaves_root = true;
+                ctx->narrow_paths[i].value.may_point = true;
             }
         }
     }
@@ -3042,6 +3045,7 @@ typedef struct {
     char        key[512];
     Iron_Ident *root;
     bool        leaves_root;
+    bool        may_point;   /* leaves it by a step that is not a shared handle */
 } PlacePath;
 
 static bool place_path(Iron_Node *place, PlacePath *out) {
@@ -3057,6 +3061,7 @@ static bool place_path(Iron_Node *place, PlacePath *out) {
     if (!cur || cur->kind != IRON_NODE_IDENT || !((Iron_Ident *)cur)->name) return false;
     out->root = (Iron_Ident *)cur;
     out->leaves_root = false;
+    out->may_point = false;
     size_t pos = (size_t)snprintf(out->key, sizeof(out->key), "%s", out->root->name);
     if (pos >= sizeof(out->key)) return false;
     /* Every value a step is taken from, the root included (the type of the
@@ -3066,7 +3071,12 @@ static bool place_path(Iron_Node *place, PlacePath *out) {
         Iron_Node *obj = steps[i]->kind == IRON_NODE_FIELD_ACCESS
             ? ((Iron_FieldAccess *)steps[i])->object : ((Iron_IndexExpr *)steps[i])->object;
         Iron_Type *ot = obj ? ((Iron_ExprNode *)obj)->resolved_type : NULL;
-        if (!type_is_stored_in_place(ot)) out->leaves_root = true;
+        if (!type_is_stored_in_place(ot)) {
+            out->leaves_root = true;
+            const Iron_Type *ht = ot && ot->kind == IRON_TYPE_NULLABLE ? ot->nullable.inner : ot;
+            if (!ht || (ht->kind != IRON_TYPE_RC && ht->kind != IRON_TYPE_WEAK_RC))
+                out->may_point = true;
+        }
         const char *part = steps[i]->kind == IRON_NODE_FIELD_ACCESS
             ? ((Iron_FieldAccess *)steps[i])->field : "[]";
         pos += (size_t)snprintf(out->key + pos, sizeof(out->key) - pos, ".%s", part ? part : "");
@@ -3103,6 +3113,7 @@ static void narrowing_set_place(TypeCtx *ctx, const char *key, Iron_Node *place,
     bool is_path = place_path(place, &pp);
     NarrowPathFacts *f = narrow_path_facts(ctx, key);
     f->leaves_root = !is_path || pp.leaves_root || f->shadowed;
+    f->may_point = !is_path || pp.may_point || f->shadowed;
     f->fixed = is_path && !pp.leaves_root && !f->shadowed && is_own_local_val(ctx, pp.root);
     f->type_test = type_test;
     f->ended = false;
@@ -3236,11 +3247,14 @@ static void narrowing_end_paths_for_write(TypeCtx *ctx, Iron_Node *target,
         bool apart;
         if (same_root)
             /* Two paths from one binding that stay in its storage are the
-             * same storage only when one contains the other. */
-            apart = !leaves && !tp.leaves_root &&
-                    !path_contains(k, tp.key) && !path_contains(tp.key, k);
+             * same storage only when one contains the other, and a write
+             * to a part of the tested value (`p.f.n = 1` under a test of
+             * `p.f`) replaces that part, not the value. */
+            apart = !leaves && !tp.leaves_root && !path_contains(tp.key, k);
         else
-            apart = own && !leaves;
+            /* A `var` of this function is on its stack: a path that leaves
+             * its root only through shared handles ends in the heap. */
+            apart = own && (!leaves || !narrow_path_facts(ctx, k)->may_point);
         if (!apart) arrput(keys, k);
     }
     for (ptrdiff_t i = 0; i < arrlen(keys); i++) {

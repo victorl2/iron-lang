@@ -14,8 +14,20 @@ object Square impl Shape {
     val s: Int
     readonly func area() -> Int { return self.s * self.s }
 }
+object Leg {
+    var qty: Int
+    init(q: Int) { self.qty = q }
+}
+object Book {
+    var best: Int?
+    init() { self.best = 9 }
+}
+object Feed {
+    val book: shared Book
+}
 object Desk {
     var shape: Shape
+    var leg: Leg?
     var note: String?
     var limit: Int?
     var count: Int
@@ -26,6 +38,7 @@ object Desk {
         self.limit = 4
         self.count = 0
         self.seen = []
+        self.leg = Leg(1)
     }
     func bump() { self.count += 1 }
     func work() -> Int {
@@ -52,6 +65,12 @@ object Desk {
             self.bump()
             total += n.len()
         }
+        -- A write to a part of the tested value replaces the part.
+        if self.leg != null {
+            self.leg.qty = 7
+            self.leg.qty += 1
+            total += self.leg.qty
+        }
         -- Replacing the tested field is an assignment to a Shape and to a
         -- String?, whatever the test found.
         if self.shape is Circle {
@@ -69,10 +88,23 @@ func show(d: Desk) -> String {
     }
     return "none"
 }
+-- A `var` of the function is on its stack: a write to it is not a write
+-- behind the shared handle the tested path goes through.
+func peek(f: Feed) -> Int {
+    var seen = 0
+    var leg = Leg(0)
+    if f.book.best != null {
+        seen = 1
+        leg.qty = 2
+        seen += f.book.best + leg.qty
+    }
+    return seen
+}
 func main() {
     var d = Desk(Circle(2, [5, 7]))
     println("{d.work()}")
     println(show(d))
+    println("{peek(Feed(shared Book()))}")
     -- A val of this function: nothing else can write its fields.
     val fixed = Desk(Circle(4, [1]))
     if fixed.shape is Circle and fixed.note != null {

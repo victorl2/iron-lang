@@ -453,14 +453,21 @@ a read-only parameter or `self`. A field is not the block's own, so the
 narrowing of a path ends where other code may have replaced the field:
 
 - at a call, and at anything else that runs code written elsewhere (a
-  construction, a list literal, a map subscript, a closure, and the `copy`,
-  `drop` or `equals` block of a value that is bound, replaced or compared);
+  construction, a list literal, a map subscript, a closure, an object
+  written into a string by interpolation, and the `copy`, `drop` or
+  `equals` block of a value that is bound, replaced or compared), so also
+  at a condition joined with `and` whose later part calls
+  (`p.tag != null and p.tag.len() > 0` leaves `p.tag` unchecked in the
+  block);
 - at an assignment to a place that may be the field or contain it: the
   path itself (unless the value is of the narrowed type and has no `drop`
-  block), a part of it, a field of another parameter, a `var` parameter, a
+  block), what it is a field of (`self.inner = v` under a check of
+  `self.inner.note`), a field of another parameter, a `var` parameter, a
   place behind a shared handle or a pointer. An assignment to another
-  field of the same object, or to a `var` declared in the function, ends
-  nothing;
+  field of the same object, to a part of the checked value
+  (`self.leg.qty = 1` under a check of `self.leg`), or to a `var` declared
+  in the function (unless the path crosses a pointer or a view, which may
+  name that `var`), ends nothing;
 - at the start of the body of a loop, a closure, a `defer` and a `spawn`,
   which run again or later.
 

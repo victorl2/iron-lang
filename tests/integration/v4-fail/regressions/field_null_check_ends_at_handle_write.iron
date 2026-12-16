@@ -1,0 +1,33 @@
+-- @expected-error: E0204
+-- A write through a shared handle held by a local ends the narrowing of a
+-- path that reaches the same object through another copy of the handle
+-- (#2080). A write to the local itself (`l.n = 3`) does not: see
+-- type_test_narrowing/accept/field_path_kept.iron.
+object P {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+object H {
+    var p: P?
+    init() { self.p = P(3) }
+}
+object O { val h: shared H }
+object L {
+    var n: Int
+    var h: shared H
+    init(h: shared H) {
+        self.n = 0
+        self.h = h
+    }
+}
+func go(o: O) {
+    var l = L(o.h)
+    if o.h.p != null {
+        l.n = 3
+        l.h.p = null
+        println("{o.h.p.n} {l.n}")
+    }
+}
+func main() {
+    go(O(shared H()))
+}

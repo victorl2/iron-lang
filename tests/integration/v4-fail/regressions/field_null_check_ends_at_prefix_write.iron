@@ -1,0 +1,23 @@
+-- @expected-error: E0204
+-- Replacing what contains the tested field ends the narrowing (#1837,
+-- #2080). A write to a part of the tested value (`self.inner.note = ...`
+-- under a test of `self.inner`) does not: see
+-- type_test_narrowing/accept/field_path_kept.iron.
+object Inner {
+    var note: String?
+    init(n: String?) { self.note = n }
+}
+object Desk {
+    var inner: Inner
+    init() { self.inner = Inner("x") }
+    func a() {
+        if self.inner.note != null {
+            self.inner = Inner(null)
+            println(self.inner.note.upper())
+        }
+    }
+}
+func main() {
+    var d = Desk()
+    d.a()
+}
