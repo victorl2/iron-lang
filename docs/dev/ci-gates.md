@@ -198,6 +198,14 @@ What holds it:
   scripts/ci/load_check.sh --full --build-dir build         # the whole suite
   ```
 
+  On a machine that others share, or one that moves busy loops away from
+  the processors they were started on (the loops then slow nothing, and
+  the factor it prints shows it), take processors away instead:
+  `--restrict 1 --load-jobs 3` holds the runs under load to one processor
+  with three workers and starts no loop. That slows what runs in parallel;
+  a test that runs alone on one thread is not slowed, so the busy loops are
+  the stronger check where they can be used.
+
 - `scripts/ci/timeout_margin.py BUILD_DIR JUNIT.xml` names the tests of any
   run that took more than a tenth of their limit.
 
