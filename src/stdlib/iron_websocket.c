@@ -483,11 +483,21 @@ static void websocket_accept(const char *key, size_t key_length, char output[29]
     base64_encode(digest, sizeof(digest), output);
 }
 
+/* A TLS read or write as the count and the code of iron_errors.h this
+ * module reports (the record itself stays the thread's last TLS error). */
+static Iron_Result_Int_Error transport_tls_result(Iron_TlsIoResult tls) {
+    Iron_Result_Int_Error out;
+    out.v0 = tls.count;
+    out.v1.code = iron_tls_error_code(&tls.error);
+    return out;
+}
+
 static Iron_Result_Int_Error transport_read(WsTransport transport,
                                              uint8_t *buffer, int64_t capacity,
                                              Iron_Deadline deadline) {
     if (transport.tls)
-        return iron_tls_read(transport.tls, buffer, capacity, deadline);
+        return transport_tls_result(
+            iron_tls_read(transport.tls, buffer, capacity, deadline));
     return Iron_net_tcp_recv_bytes(transport.socket, buffer, capacity,
                                     Iron_deadline_remaining_ms(deadline));
 }
@@ -497,7 +507,8 @@ static Iron_Result_Int_Error transport_write(WsTransport transport,
                                               int64_t length,
                                               Iron_Deadline deadline) {
     if (transport.tls)
-        return iron_tls_write(transport.tls, buffer, length, deadline);
+        return transport_tls_result(
+            iron_tls_write(transport.tls, buffer, length, deadline));
     return Iron_net_tcp_send_bytes(transport.socket, buffer, length,
                                     Iron_deadline_remaining_ms(deadline));
 }
@@ -1133,9 +1144,9 @@ static Iron_WebSocketResult websocket_connect_options(
     if (parsed.secure) {
         Iron_TlsStreamResult tls = iron_tls_client_connect(
             dial.v0, host, ca_file, insecure != 0, deadline);
-        if (tls.error.code != 0) {
+        if (tls.error.kind != IRON_TLS_OK) {
             Iron_tcpsocket_close(dial.v0);
-            return ws_result_error(tls.error.code);
+            return ws_result_error(iron_tls_error_code(&tls.error));
         }
         transport.tls = tls.stream;
     }

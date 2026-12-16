@@ -913,11 +913,11 @@ static int conn_write(MyConn *c, const uint8_t *p, size_t n) {
     while (n > 0) {
         if (c->tls) {
             int64_t chunk = n > (size_t)INT_MAX ? INT_MAX : (int64_t)n;
-            Iron_Result_Int_Error w = iron_tls_write(c->tls, p, chunk, c->deadline);
-            if (w.v1.code != 0) return (int)w.v1.code;
-            if (w.v0 <= 0) return IRON_ERR_TLS_CLOSED;
-            p += w.v0;
-            n -= (size_t)w.v0;
+            Iron_TlsIoResult w = iron_tls_write(c->tls, p, chunk, c->deadline);
+            if (w.error.kind != IRON_TLS_OK) return (int)iron_tls_error_code(&w.error);
+            if (w.count <= 0) return IRON_ERR_TLS_CLOSED;
+            p += w.count;
+            n -= (size_t)w.count;
             continue;
         }
 #ifdef _WIN32
@@ -966,11 +966,11 @@ static int64_t conn_read_some(MyConn *c, uint8_t *p, size_t cap) {
     }
     for (;;) {
         if (c->tls) {
-            Iron_Result_Int_Error rd = iron_tls_read(c->tls, p, (int64_t)cap, c->deadline);
-            if (rd.v1.code != 0) return -rd.v1.code;
-            if (rd.v0 == 0) return -IRON_ERR_NET_CLOSED;
-            c->cmd_rx += (uint64_t)rd.v0;
-            return rd.v0;
+            Iron_TlsIoResult rd = iron_tls_read(c->tls, p, (int64_t)cap, c->deadline);
+            if (rd.error.kind != IRON_TLS_OK) return -iron_tls_error_code(&rd.error);
+            if (rd.count == 0) return -IRON_ERR_NET_CLOSED;
+            c->cmd_rx += (uint64_t)rd.count;
+            return rd.count;
         }
 #ifdef _WIN32
         int k = recv((SOCKET)c->fd, (char *)p, (int)cap, 0);
@@ -1622,10 +1622,20 @@ static int conn_handshake(MyConn *c, const MyCfg *k, MyErr *e) {
         Iron_TlsStreamResult t = iron_tls_client_connect_mode(sock, host, ca, mode, c->deadline);
         iron_string_release(&host);
         iron_string_release(&ca);
-        if (t.error.code != 0) {
-            err_setf(e, t.error.code, "TLS: %s", client_message(t.error.code));
+        if (t.error.kind != IRON_TLS_OK) {
+            /* The code is the one MysqlError has always carried; the
+             * message adds what TLS knows (the X509 verify result, the
+             * OpenSSL reason, the system's message). */
+            int64_t tls_code = iron_tls_error_code(&t.error);
+            if (t.error.text[0] != '\0') {
+                err_setf(e, tls_code, "TLS: %s: %s", client_message(tls_code), t.error.text);
+            } else if (t.error.detail && t.error.detail[0] != '\0') {
+                err_setf(e, tls_code, "TLS: %s (%s)", client_message(tls_code), t.error.detail);
+            } else {
+                err_setf(e, tls_code, "TLS: %s", client_message(tls_code));
+            }
             c->broken = 1;
-            return (int)t.error.code;
+            return (int)tls_code;
         }
         c->tls = t.stream;
     }

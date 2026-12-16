@@ -488,6 +488,8 @@ test_stdlib_raylib_shims
 test_raylib_stub_prototypes
 test_stdlib_static_calls_smoke
 test_stdlib_tls
+test_stdlib_tls_errors
+test_stdlib_tls_unavailable
 test_stdlib_websocket
 test_string_concat
 test_temporary_drops
