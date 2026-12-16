@@ -1,0 +1,40 @@
+// @expect-panic: stale pointer dereference
+// #2082, another route to the list: the list is a `var` parameter of the function.
+// The list releases the old element inside its own set, which no
+// instruction of the function shows; its summary must still say it can
+// free, or the check before the second read through `p` is removed and
+// the read is of freed memory (148).
+object Cell {
+    val v: Int
+    val pad: [Int]
+}
+object Pair {
+    val c: Cell
+}
+interface Shape {
+    readonly func area() -> Int
+}
+object Circle impl Shape {
+    val pair: shared Pair
+    readonly func area() -> Int { return 1 }
+}
+object Square impl Shape {
+    val s: Int
+    readonly func area() -> Int { return self.s }
+}
+func ptr(p: *Cell) -> *Cell {
+    return p
+}
+func swap(var xs: [Shape]) {
+    xs[0] = Square(4)
+}
+func main() {
+    var s = shared Pair(Cell(74, [1, 2, 3]))
+    val p = ptr(s.c)
+    var shapes: [Shape] = []
+    shapes.push(Circle(s))
+    s = shared Pair(Cell(0, [9]))
+    val a = p.v
+    swap(shapes)
+    println("{a + p.v}")
+}
