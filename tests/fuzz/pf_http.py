@@ -71,21 +71,23 @@ func handle(c: HttpConnection) -> Int {
 }
 
 func raw_exchange(port: Int, request: String, timeout: Int) -> String {
-    val (sock, de) = Net.tcp_dial("127.0.0.1", port, 2000)
-    if de.code != 0 {
-        return "dial {de.code}"
+    val dialed = Net.tcp_dial("127.0.0.1", port, 2000)
+    if dialed.is_err() {
+        return "dial failed"
     }
+    val sock = dialed.expect("dialed")
     if request.byte_len() > 0 {
-        val (w, we) = TcpSocket.write(sock, request, 2000)
+        val w = TcpSocket.write(sock, request, 2000)
     }
     var got = ""
     var reading = true
     while reading {
-        val (part, re) = TcpSocket.read(sock, 65536, timeout)
-        if re.code != 0 or part.byte_len() == 0 {
-            reading = false
-        } else {
+        -- an error and the end of the stream (null) both end the reading
+        val part = TcpSocket.read(sock, 65536, timeout).value_or(null)
+        if part != null {
             got = got + part
+        } else {
+            reading = false
         }
     }
     TcpSocket.close(sock)
@@ -480,8 +482,9 @@ class HttpGen(SegProgram):
                  f'    val acc = HttpServer.accept({srv2}, 10000)',
                  '    if acc.error != 0 {', '        return acc.error', '    }',
                  '    val req = HttpConnection.read_request(acc.connection, 8192, 8192, 5000)',
-                 f'    val (n, we) = TcpSocket.write(TcpSocket(acc.connection.fd, 0), {self.raw_lit(resp)}, 5000)',
-                 '    HttpConnection.close(acc.connection)', '    return we.code', '}',
+                 f'    val wrote = TcpSocket.write(TcpSocket(acc.connection.fd, 0), {self.raw_lit(resp)}, 5000).is_ok()',
+                 '    HttpConnection.close(acc.connection)', '    if wrote {', '        return 0', '    }',
+                 '    return 1', '}',
                  f'val {v} = Http.request("GET", "http://127.0.0.1:{{HttpServer.port({srv2})}}/raw", "", "", 1048576, 5000)']
         if valid:
             lines.append(f'println("rawserver {{{v}.error}} {{{v}.status}} {{Http.header({v}.headers, "x-reply")}} {{{v}.body == {self.body_expr(body)}}} {{{v}.body.byte_len()}}")')

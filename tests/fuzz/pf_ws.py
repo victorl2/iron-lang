@@ -42,7 +42,7 @@ import time
 import zlib
 
 from stdfz_common import StdGen, Probe, lit, b2s
-from pf_net import HELPERS as NET_HELPERS  # noqa: F401  (digest / blob)
+from pf_net import HELPERS as NET_HELPERS  # noqa: F401  (digest / blob, sock_of / read_of / void_of)
 from pf_iofs import blob, digest
 
 GUID = b'258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
@@ -517,16 +517,16 @@ class WsModel:
 # --------------------------------------------------------------- generator
 
 HELPERS = r'''func ws_report(nonce: String) -> String {
-    val (c, e) = Net.tcp_dial("127.0.0.1", OS.env_or("IRONFZ_WS_CTL", "1").to_int_or(0), 5000)
-    if e.code != 0 {
-        return "noctl {e.code}"
+    val (c, e) = sock_of(Net.tcp_dial("127.0.0.1", OS.env_or("IRONFZ_WS_CTL", "1").to_int_or(0), 5000))
+    if e != "ok" {
+        return "noctl " + e
     }
-    val (w, we) = TcpSocket.write(c, "REPORT " + nonce + "\n", 5000)
+    val w = void_of(TcpSocket.write(c, "REPORT " + nonce + "\n", 5000))
     var line = ""
     var going = true
     while going {
-        val (d, re) = TcpSocket.read(c, 4096, 30000)
-        if re.code != 0 or d.byte_len() == 0 {
+        val (d, re) = read_of(TcpSocket.read(c, 4096, 30000))
+        if re != "ok" {
             going = false
         } else {
             line += d
@@ -540,14 +540,18 @@ HELPERS = r'''func ws_report(nonce: String) -> String {
 }
 
 func ws_serve(port: Int, script: String, nonce: String) -> Int {
-    val (c, e) = Net.tcp_dial("127.0.0.1", OS.env_or("IRONFZ_WS_CTL", "1").to_int_or(0), 5000)
-    if e.code != 0 {
-        return e.code
+    val (c, e) = sock_of(Net.tcp_dial("127.0.0.1", OS.env_or("IRONFZ_WS_CTL", "1").to_int_or(0), 5000))
+    if e != "ok" {
+        return 1
     }
-    val (w, we) = TcpSocket.write(c, "SERVE {port} " + script + " " + nonce + "\n", 5000)
-    val (d, re) = TcpSocket.read(c, 16, 5000)
+    val w = void_of(TcpSocket.write(c, "SERVE {port} " + script + " " + nonce + "\n", 5000))
+    val (d, re) = read_of(TcpSocket.read(c, 16, 5000))
     TcpSocket.close(c)
-    return re.code
+    -- 0 when the control server answered
+    if re == "ok" {
+        return 0
+    }
+    return 1
 }
 
 func show(m: WebSocketMessage) -> String {

@@ -38,10 +38,10 @@
 #define IRON_ERR_NET_DNS_FAIL          1011   /* getaddrinfo EAI_FAIL */
 #define IRON_ERR_NET_DNS_OTHER         1012   /* other EAI_* */
 #define IRON_ERR_NET_CLOSED            1013   /* operation on a closed socket */
-#define IRON_ERR_NET_WOULD_BLOCK       1014   /* timeout:0 and operation not ready */
+#define IRON_ERR_NET_WOULD_BLOCK       1014   /* not returned: an operation that is not ready waits, or ends with 1004 when the budget is 0 */
 #define IRON_ERR_NET_BAD_FD            1015   /* EBADF / WSAENOTSOCK */
 #define IRON_ERR_NET_PERMISSION        1016   /* EACCES / EPERM (privileged ports) */
-#define IRON_ERR_NET_INTERRUPTED       1017   /* EINTR not already retried */
+#define IRON_ERR_NET_INTERRUPTED       1017   /* not returned: EINTR is retried */
 #define IRON_ERR_NET_MSG_TOO_LARGE     1018   /* EMSGSIZE — UDP-specific */
 #define IRON_ERR_NET_NO_MEMORY         1019   /* ENOBUFS */
 #define IRON_ERR_NET_PROTO             1020   /* EPROTO / EPROTOTYPE */

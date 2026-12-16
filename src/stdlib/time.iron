@@ -44,7 +44,7 @@ object Duration {
 
 patch object Duration {
     -- Positional construction: Iron's object literal syntax is positional
-    -- (e.g. `NetError(0)`, `Url(scheme, userinfo, ...)`), not the brace-field
+    -- (e.g. `UrlError(0)`, `Url(scheme, userinfo, ...)`), not the brace-field
     -- `Duration { ms: n }` form that was in the first draft of this file and
     -- which the parser has never supported. Since Duration has a single Int
     -- field, `Duration(n)` cleanly binds `n` to `ms`.

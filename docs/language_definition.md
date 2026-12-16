@@ -8773,10 +8773,25 @@ In summary: `net` provides `Net.tcp_dial(host, port, timeout)`,
 `Net.tcp_listen(host, port)`, `TcpListener.accept`, `TcpSocket.read`,
 `TcpSocket.write`, `close`, UDP (`Net.udp_bind`, `Net.udp_sendto_v4`,
 `Net.udp_sendto_v6`, `UdpSocket.recvfrom`), `IPv4Addr` / `IPv6Addr`
-parsing and formatting and `Net.lookup_host`; every fallible call returns a
+parsing and formatting and `Net.lookup_host`; <!-- unreleased -->every operation that can
+fail returns a `Result` whose error is the enum `NetError` (section 9.1.1):
+`Net.tcp_dial -> Result[TcpSocket, NetError]`, `TcpSocket.read ->
+Result[String?, NetError]` (null once the peer has closed the stream),
+`TcpSocket.write` and the UDP sends `-> Result[Void, NetError]`,
+`UdpSocket.recvfrom -> Result[UdpPacket, NetError]` (a datagram longer than
+`max_bytes` is a packet with `truncated` true), `IPv4Addr.parse`,
+`IPv6Addr.parse` and `Net.lookup_host -> Result[[Address], NetError]`. The
+variants of `NetError` keep what the failure knows: `InvalidArgument(name)`,
+`BadAddress(text)`, `Resolve(host, code, message)`, `Refused`,
+`Unreachable`, `AddressInUse`, `AddressNotAvailable` and `PermissionDenied`
+(the endpoint and the system's error number), `Reset(endpoint, errno,
+bytes_written)`, `TimedOut(endpoint, timeout, bytes_written)`,
+`MessageTooLarge(endpoint, length)`, `OutOfMemory`, `Closed` (the program
+closed the socket) and `Other(endpoint, errno, message)`. `format` of an
+address value that names no address stops the program.<!-- /unreleased --><!-- released: every fallible call returns a
 tuple whose second element is a `NetError { code: Int }` (0 on success),
 except `UdpSocket.recvfrom`, which returns a `UdpPacket` with an `error`
-field.
+field. -->
 `http` provides a server (`Http.listen`, `HttpServer.accept`,
 `HttpConnection.read_request`, `send_response`, `Http.listen_tls`), a
 client (`Http.get`, `Http.post_json`, `Http.request`, `HttpClient.open`)
@@ -8806,9 +8821,12 @@ reference back so that `Url.parse` of the result gives the same fields.
 `Url.resolve` follows RFC 3986 section 5.2; an empty query or authority
 counts as absent (a `Url` cannot tell them apart).
 
-A port outside 0..65535 given to `net` is an invalid argument (1024).
+<!-- unreleased -->A port outside 0..65535 given to `net` is
+`NetError.InvalidArgument("port")`. `TcpSocket.write` writes the whole
+buffer within its deadline (on `TimedOut` and `Reset` the error carries what
+was written before it);<!-- /unreleased --><!-- released: A port outside 0..65535 given to `net` is an invalid argument (1024).
 `TcpSocket.write` writes the whole buffer within its deadline and returns
-the byte count (on an error, what was written before it); `TcpSocket.read`
+the byte count (on an error, what was written before it); --> `TcpSocket.read`
 returns what one receive gives, at most `max_bytes`. A `WebSocket` value
 names its connection: after `close` or `abort` every copy of it is stale
 (`is_open` is false, the other calls return 6005); after a receive fails
