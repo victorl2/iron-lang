@@ -2376,7 +2376,11 @@ int iron_build(const char *source_path, const char *output_path,
     }
 
     /* 1h. Phase 59 02: detect "import net" and prepend net.iron */
-    if (iron_detect_import(source, source_path, "net", &detect_arena)) {
+    /* websocket.iron names NetError (WebSocketError.Connect), so importing
+     * websocket seats net.iron too, exactly once. */
+    bool imports_websocket = iron_detect_import(
+        source, source_path, "websocket", &detect_arena);
+    if (iron_detect_import(source, source_path, "net", &detect_arena) || imports_websocket) {
         stdlib_prepended_lines +=
             prepend_marked_file(&source, base_dir, "stdlib/net.iron",
                                 line_markers);
@@ -2386,8 +2390,6 @@ int iron_build(const char *source_path, const char *output_path,
      * http.iron exactly once. crypto needs libcrypto, which comes with the
      * same OpenSSL link (and, in a runtime bundle, the same libiron_tls). */
     bool imports_http = iron_detect_import(source, source_path, "http", &detect_arena);
-    bool imports_websocket = iron_detect_import(
-        source, source_path, "websocket", &detect_arena);
     bool imports_crypto = iron_detect_import(source, source_path, "crypto", &detect_arena);
     if (imports_http || imports_websocket || imports_crypto) {
         opts.wants_tls = true;

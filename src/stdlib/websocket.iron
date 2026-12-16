@@ -1,67 +1,206 @@
 -- websocket.iron -- bounded RFC 6455 WebSocket client/server support.
 --
+-- An operation that can fail returns a Result whose error is a
+-- WebSocketError: which failure it was and what is known about it.
+-- Nothing here reports failure as a number, as a socket that is not one,
+-- or as an empty message (manual 9.11).
+--
 -- String values carry exact bytes in Iron, so binary messages use String too.
 -- A socket supports one receiving task and any number of sending tasks; frame
 -- writes are serialized. Timeouts are milliseconds and cover the complete
 -- operation rather than restarting after each partial read/write.
 --
--- The server side upgrades a connection of the http module, so this file
--- imports it for itself. A program that names HttpConnection, HttpRequest or
--- anything else of http imports http too (manual 5.9).
+-- The server side upgrades a connection of the http module, and a failed
+-- connect is reported as the NetError of the net module, so this file
+-- imports both for itself. A program that names HttpConnection,
+-- HttpRequest or anything else of http imports http too, and one that
+-- names NetError imports net (manual 5.9).
+--
+-- A TLS failure is reported as the TlsError of tls.iron, which comes with
+-- this import: a program names its variants without another import.
+--
+-- The functions whose name starts with `_` are the runtime's side of the
+-- operations (iron_websocket.c). Each answers with the value alone and
+-- leaves the cause of a failure in the thread's last WebSocket error,
+-- which the operation reads at once.
 
+import net
 import http
 
+-- A connection. The value is a small record that copies freely; every
+-- copy names the same connection, and once it is closed or aborted,
+-- through any copy, every operation on it fails with
+-- WebSocketError.Closed.
 //iron:caps net
 object WebSocket {
     val handle: Int
 }
 
-//iron:caps none
-object WebSocketResult {
-    val socket: WebSocket
-    val error: Int
-    val error_message: String
-    -- The negotiated subprotocol, or "" when neither endpoint selected one.
-    val protocol: String
+-- One message. A data message split over several frames arrives whole.
+-- A ping was answered before it is returned. A close frame is a message
+-- like the others: the peer's code (1005 when the frame carries none) and
+-- its reason. What comes after it is not a message: the next receive
+-- fails with WebSocketError.ClosedByPeer.
+enum WebSocketMessage {
+    Text(String),
+    Binary(String),
+    Ping(String),
+    Pong(String),
+    Close(Int, String),
 }
 
--- kind is 1=text, 2=binary, 8=close, 9=ping, or 10=pong. Ping frames are
--- answered automatically before being returned. Fragmented data messages are
--- reassembled before kind 1/2 is returned.
-//iron:caps none
-object WebSocketMessage {
-    val kind: Int
-    val data: String
-    val close_code: Int
-    val error: Int
-    val error_message: String
+-- What a failed WebSocket operation knows.
+enum WebSocketError {
+    -- An argument the call cannot use; the value is the parameter's name:
+    -- "timeout", "max_message_bytes", "headers", "protocols", "protocol",
+    -- "code", "reason", "data".
+    InvalidArgument(String),
+    -- The URL, and the byte position where it stops being a ws:// or
+    -- wss:// URL.
+    BadUrl(String, Int),
+    -- The server could not be reached: the NetError of the connect
+    -- (Resolve, Refused, Unreachable, TimedOut, ...), with the host of
+    -- the URL or the address that was tried.
+    Connect(NetError),
+    -- TLS failed (wss://, or the upgrade of an HttpsConnection): the
+    -- TlsError says why (Handshake, Verify, TrustStore, Read, Write, ...).
+    -- A deadline is not here but in TimedOut, and a peer that ended the
+    -- TLS stream is a Transport like any other end of the stream.
+    Tls(TlsError),
+    -- The opening handshake was refused. For a client: the HTTP status
+    -- of the answer (0 when there was none) and what was wrong with it:
+    -- "status", "headers", "upgrade", "connection", "accept",
+    -- "extensions", "protocol", "body", "head too large", "closed". For
+    -- a server the status is 0 and the text says what makes the request
+    -- no upgrade request: "request", "method", "http version", "body",
+    -- "upgrade", "connection", "version", "key", "protocol".
+    Handshake(Int, String),
+    -- The peer broke the protocol: the violation ("reserved bits",
+    -- "masking", "opcode", "control frame fragmented", "control frame
+    -- too long", "unexpected continuation", "message inside message",
+    -- "length encoding", "close payload", "close code") and the close
+    -- code sent back (1002).
+    Protocol(String, Int),
+    -- A message over the limit of the socket: the limit, and the length
+    -- of the message as far as the peer announced it.
+    MessageTooLarge(Int, Int),
+    -- Text, or the reason of a close, that is not UTF-8.
+    InvalidUtf8,
+    -- The peer closed the connection with a close frame earlier: its
+    -- code and reason.
+    ClosedByPeer(Int, String),
+    -- The socket was closed or aborted by this program, or this program
+    -- already sent its close frame.
+    Closed,
+    -- The connection ended or failed without a close frame: the system's
+    -- error number (0 for a plain end of the stream), its text, and
+    -- whether a frame or a message of several frames was cut. Also when
+    -- the system gives no random bytes for a key or a mask.
+    Transport(Int, String, Bool),
+    -- The deadline passed. True when the socket is still usable: nothing
+    -- of a frame was read or written, and the call can be made again.
+    TimedOut(Bool),
+    -- An earlier receive or send stopped inside a frame: the stream is
+    -- out of step and the socket can only be closed or aborted.
+    Failed,
+    OutOfMemory,
 }
 
-patch object WebSocketResult {
-    -- Kept for source compatibility: strings are freed with the value that
-    -- holds them, so these do nothing.
-    static func release(result: WebSocketResult) {}
-}
-patch object WebSocketMessage {
-    static func release(message: WebSocketMessage) {}
+patch object WebSocket {
+    -- The WebSocketError for the failure the runtime recorded last on
+    -- this thread; the operation that failed calls it at once. `url` is
+    -- what a BadUrl names and `timeout` the budget of the call.
+    //iron:caps none
+    static func _error(url: String, timeout: Int) -> WebSocketError {
+        val kind = WebSocket._error_kind()
+        if kind == 1 { return WebSocketError.InvalidArgument(WebSocket._error_text()) }
+        if kind == 2 { return WebSocketError.BadUrl(url, WebSocket._error_number()) }
+        if kind == 3 {
+            val host = WebSocket._error_text()
+            return WebSocketError.Connect(Net._error(host, "{host}:{WebSocket._error_extra()}", timeout))
+        }
+        if kind == 4 { return WebSocketError.Tls(__tls_error()) }
+        if kind == 5 { return WebSocketError.Handshake(WebSocket._error_number(), WebSocket._error_text()) }
+        if kind == 6 { return WebSocketError.Protocol(WebSocket._error_text(), WebSocket._error_number()) }
+        if kind == 7 { return WebSocketError.MessageTooLarge(WebSocket._error_number(), WebSocket._error_extra()) }
+        if kind == 8 { return WebSocketError.InvalidUtf8 }
+        if kind == 9 { return WebSocketError.ClosedByPeer(WebSocket._error_number(), WebSocket._error_text()) }
+        if kind == 10 { return WebSocketError.Closed }
+        if kind == 11 { return WebSocketError.Transport(WebSocket._error_number(), WebSocket._error_text(), WebSocket._error_flag()) }
+        if kind == 12 { return WebSocketError.TimedOut(WebSocket._error_flag()) }
+        if kind == 13 { return WebSocketError.Failed }
+        return WebSocketError.OutOfMemory
+    }
+
+    -- The result of an operation that opens a socket: handle 0 is the
+    -- runtime's answer for a failure.
+    //iron:caps none
+    static func _opened(socket: WebSocket, url: String, timeout: Int) -> Result[WebSocket, WebSocketError] {
+        if socket.handle == 0 { return Result.Err(WebSocket._error(url, timeout)) }
+        return Result.Ok(socket)
+    }
+
+    -- The result of an operation that returns nothing: `kind` is the
+    -- runtime's answer, 0 for done.
+    //iron:caps none
+    static func _done(kind: Int) -> Result[Void, WebSocketError] {
+        if kind != 0 { return Result.Err(WebSocket._error("", 0)) }
+        return Result.Ok()
+    }
 }
 
 patch object WebSocket {
     -- `connect` accepts ws:// and wss://. WSS verifies the certificate chain and
     -- hostname using system roots. Custom headers are useful for Authorization or
     -- Cookie; handshake-owned headers cannot be overridden.
-    static func connect(url: String, headers: String, max_message_bytes: Int, timeout: Int) -> WebSocketResult {}
+    static func connect(url: String, headers: String, max_message_bytes: Int, timeout: Int) -> Result[WebSocket, WebSocketError] {
+        val none: [String] = []
+        return WebSocket._opened(WebSocket._connect(url, headers, "", 0, none, max_message_bytes, timeout), url, timeout)
+    }
+    -- The same, trusting the certificate authorities of `ca_file` instead
+    -- of the system's.
     //iron:caps io net
-    static func connect_with_ca(url: String, headers: String, ca_file: String, max_message_bytes: Int, timeout: Int) -> WebSocketResult {}
-    static func connect_insecure(url: String, headers: String, max_message_bytes: Int, timeout: Int) -> WebSocketResult {}
+    static func connect_with_ca(url: String, headers: String, ca_file: String, max_message_bytes: Int, timeout: Int) -> Result[WebSocket, WebSocketError] {
+        val none: [String] = []
+        return WebSocket._opened(WebSocket._connect(url, headers, ca_file, 0, none, max_message_bytes, timeout), url, timeout)
+    }
+    -- The same without verifying the server's certificate.
+    static func connect_insecure(url: String, headers: String, max_message_bytes: Int, timeout: Int) -> Result[WebSocket, WebSocketError] {
+        val none: [String] = []
+        return WebSocket._opened(WebSocket._connect(url, headers, "", 1, none, max_message_bytes, timeout), url, timeout)
+    }
 
     -- Request subprotocols in preference order. The server may select zero or one;
     -- a multiple or unsolicited response is rejected. Handshake-owned raw headers
     -- remain forbidden. The CA/insecure variants mirror the basic connect calls.
-    static func connect_with_protocols(url: String, headers: String, protocols: [String], max_message_bytes: Int, timeout: Int) -> WebSocketResult {}
+    -- `WebSocket.protocol` tells which one the server selected.
+    static func connect_with_protocols(url: String, headers: String, protocols: [String], max_message_bytes: Int, timeout: Int) -> Result[WebSocket, WebSocketError] {
+        return WebSocket._opened(WebSocket._connect(url, headers, "", 0, protocols, max_message_bytes, timeout), url, timeout)
+    }
     //iron:caps io net
-    static func connect_with_ca_and_protocols(url: String, headers: String, ca_file: String, protocols: [String], max_message_bytes: Int, timeout: Int) -> WebSocketResult {}
-    static func connect_insecure_with_protocols(url: String, headers: String, protocols: [String], max_message_bytes: Int, timeout: Int) -> WebSocketResult {}
+    static func connect_with_ca_and_protocols(url: String, headers: String, ca_file: String, protocols: [String], max_message_bytes: Int, timeout: Int) -> Result[WebSocket, WebSocketError] {
+        return WebSocket._opened(WebSocket._connect(url, headers, ca_file, 0, protocols, max_message_bytes, timeout), url, timeout)
+    }
+    static func connect_insecure_with_protocols(url: String, headers: String, protocols: [String], max_message_bytes: Int, timeout: Int) -> Result[WebSocket, WebSocketError] {
+        return WebSocket._opened(WebSocket._connect(url, headers, "", 1, protocols, max_message_bytes, timeout), url, timeout)
+    }
+
+    -- `verify` is 0 to check the server's certificate and name, 1 to
+    -- check nothing; `ca_file` "" is the system's trust roots.
+    //iron:caps io net
+    static func _connect(url: String, headers: String, ca_file: String, verify: Int, protocols: [String], max_message_bytes: Int, timeout: Int) -> WebSocket {}
+
+    -- The thread's last WebSocket error (iron_websocket.c).
+    //iron:caps none
+    static func _error_kind() -> Int {}
+    //iron:caps none
+    static func _error_number() -> Int {}
+    //iron:caps none
+    static func _error_extra() -> Int {}
+    //iron:caps none
+    static func _error_flag() -> Bool {}
+    //iron:caps none
+    static func _error_text() -> String {}
 }
 
 patch object HttpConnection {
@@ -69,33 +208,93 @@ patch object HttpConnection {
     -- upgrade_websocket. On success, do not close the original HTTP connection;
     -- the WebSocket owns it. On failure, ownership stays with the caller.
     //iron:caps net
-    static func upgrade_websocket(connection: HttpConnection, request: HttpRequest, max_message_bytes: Int, timeout: Int) -> WebSocketResult {}
-}
-patch object HttpsConnection {
-    //iron:caps net
-    static func upgrade_websocket(connection: HttpsConnection, request: HttpRequest, max_message_bytes: Int, timeout: Int) -> WebSocketResult {}
-}
+    static func upgrade_websocket(connection: HttpConnection, request: HttpRequest, max_message_bytes: Int, timeout: Int) -> Result[WebSocket, WebSocketError] {
+        return WebSocket._opened(HttpConnection._upgrade_websocket(connection, request, "", max_message_bytes, timeout), "", timeout)
+    }
 
-patch object HttpConnection {
     -- Select exactly one protocol offered by the client, or pass "" to select
     -- none. Unsupported extension offers are ignored and never negotiated.
     //iron:caps net
-    static func upgrade_websocket_protocol(connection: HttpConnection, request: HttpRequest, protocol: String, max_message_bytes: Int, timeout: Int) -> WebSocketResult {}
+    static func upgrade_websocket_protocol(connection: HttpConnection, request: HttpRequest, protocol: String, max_message_bytes: Int, timeout: Int) -> Result[WebSocket, WebSocketError] {
+        return WebSocket._opened(HttpConnection._upgrade_websocket(connection, request, protocol, max_message_bytes, timeout), "", timeout)
+    }
+
+    //iron:caps net
+    static func _upgrade_websocket(connection: HttpConnection, request: HttpRequest, protocol: String, max_message_bytes: Int, timeout: Int) -> WebSocket {}
 }
 patch object HttpsConnection {
     //iron:caps net
-    static func upgrade_websocket_protocol(connection: HttpsConnection, request: HttpRequest, protocol: String, max_message_bytes: Int, timeout: Int) -> WebSocketResult {}
+    static func upgrade_websocket(connection: HttpsConnection, request: HttpRequest, max_message_bytes: Int, timeout: Int) -> Result[WebSocket, WebSocketError] {
+        return WebSocket._opened(HttpsConnection._upgrade_websocket(connection, request, "", max_message_bytes, timeout), "", timeout)
+    }
+
+    //iron:caps net
+    static func upgrade_websocket_protocol(connection: HttpsConnection, request: HttpRequest, protocol: String, max_message_bytes: Int, timeout: Int) -> Result[WebSocket, WebSocketError] {
+        return WebSocket._opened(HttpsConnection._upgrade_websocket(connection, request, protocol, max_message_bytes, timeout), "", timeout)
+    }
+
+    //iron:caps net
+    static func _upgrade_websocket(connection: HttpsConnection, request: HttpRequest, protocol: String, max_message_bytes: Int, timeout: Int) -> WebSocket {}
 }
 
 patch object WebSocket {
-    static func send_text(socket: WebSocket, data: String, timeout: Int) -> Int {}
-    static func send_bytes(socket: WebSocket, data: String, timeout: Int) -> Int {}
-    static func ping(socket: WebSocket, data: String, timeout: Int) -> Int {}
-    static func receive(socket: WebSocket, timeout: Int) -> WebSocketMessage {}
+    -- One text message; `data` must be UTF-8. A deadline that passed
+    -- before any byte went out is TimedOut(true) and the call can be made
+    -- again; a send that stopped inside the frame fails the socket.
+    static func send_text(socket: WebSocket, data: String, timeout: Int) -> Result[Void, WebSocketError] {
+        return WebSocket._done(WebSocket._send_text(socket, data, timeout))
+    }
+    -- One binary message: the exact bytes of `data`.
+    static func send_bytes(socket: WebSocket, data: String, timeout: Int) -> Result[Void, WebSocketError] {
+        return WebSocket._done(WebSocket._send_bytes(socket, data, timeout))
+    }
+    -- A ping carrying at most 125 bytes; the peer's pong arrives as a
+    -- message.
+    static func ping(socket: WebSocket, data: String, timeout: Int) -> Result[Void, WebSocketError] {
+        return WebSocket._done(WebSocket._ping(socket, data, timeout))
+    }
 
-    -- close performs the closing handshake until the deadline, then always closes
-    -- the transport. abort closes immediately. Use either operation exactly once.
-    static func close(socket: WebSocket, code: Int, reason: String, timeout: Int) -> Int {}
+    -- The next message. When nothing arrived in the budget the error is
+    -- TimedOut(true) and the socket is as it was; a deadline or a failure
+    -- inside a frame fails the socket, and the receives after it report
+    -- Failed. After the peer's close frame was returned they report
+    -- ClosedByPeer with its code and reason.
+    static func receive(socket: WebSocket, timeout: Int) -> Result[WebSocketMessage, WebSocketError] {
+        val data = WebSocket._receive(socket, timeout)
+        if WebSocket._error_kind() != 0 { return Result.Err(WebSocket._error("", 0)) }
+        val kind = WebSocket._received_kind()
+        if kind == 1 { return Result.Ok(WebSocketMessage.Text(data)) }
+        if kind == 2 { return Result.Ok(WebSocketMessage.Binary(data)) }
+        if kind == 9 { return Result.Ok(WebSocketMessage.Ping(data)) }
+        if kind == 10 { return Result.Ok(WebSocketMessage.Pong(data)) }
+        return Result.Ok(WebSocketMessage.Close(WebSocket._received_code(), data))
+    }
+
+    -- close performs the closing handshake until the deadline, then always
+    -- closes the transport and frees the socket: also when an argument
+    -- cannot be used (the error then names it, and no close frame was
+    -- sent), when the peer did not answer in the budget (TimedOut) and on
+    -- a socket that had failed (Failed). abort closes immediately. Use
+    -- either operation once; the socket is closed after it whatever the
+    -- result says.
+    static func close(socket: WebSocket, code: Int, reason: String, timeout: Int) -> Result[Void, WebSocketError] {
+        return WebSocket._done(WebSocket._close(socket, code, reason, timeout))
+    }
     static func abort(socket: WebSocket) {}
     static func is_open(socket: WebSocket) -> Bool {}
+
+    -- The subprotocol the opening handshake selected, "" when neither
+    -- endpoint selected one.
+    //iron:caps none
+    static func protocol(socket: WebSocket) -> String {}
+
+    static func _send_text(socket: WebSocket, data: String, timeout: Int) -> Int {}
+    static func _send_bytes(socket: WebSocket, data: String, timeout: Int) -> Int {}
+    static func _ping(socket: WebSocket, data: String, timeout: Int) -> Int {}
+    static func _receive(socket: WebSocket, timeout: Int) -> String {}
+    static func _close(socket: WebSocket, code: Int, reason: String, timeout: Int) -> Int {}
+    //iron:caps none
+    static func _received_kind() -> Int {}
+    //iron:caps none
+    static func _received_code() -> Int {}
 }

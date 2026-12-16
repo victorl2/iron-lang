@@ -2960,10 +2960,11 @@ by one file of a package is usable in every file of it, and the other
 files need not repeat the import.
 
 An import gives the declarations of the module it names and of no other.
-A module may depend on another one (`websocket` on `http`); that stays
+A module may depend on another one (`websocket` on `http`<!-- unreleased --> and on `net`<!-- /unreleased -->); that stays
 the library's own: a program that names
 `HttpConnection` or `HttpRequest` writes `import http`, also when it
-already imports `websocket`.
+already imports `websocket`<!-- unreleased -->, and one that names a variant of the `NetError`
+inside a `WebSocketError.Connect` writes `import net`<!-- /unreleased -->.
 
 ### 5.10 Visibility
 
@@ -9173,12 +9174,15 @@ a program that imports `http` or `websocket`: `Unavailable`,
 `InvalidArgument`, `Context`, `TrustStore`, `Certificate`, `PrivateKey`,
 `Handshake`, `Verify` (with the X509 verify result), `Read`, `Write`,
 `ClosedByPeer`, `TimedOut` (with the phase) and `OutOfMemory`; the
-operations still report it as a number of the 3000 range in `error`.
+<!-- unreleased -->`websocket` operations return it inside `WebSocketError.Tls`, the `http`
+operations still report it as a number of the 3000 range in `error`.<!-- /unreleased --><!-- released: operations still report it as a number of the 3000 range in `error`. -->
 `websocket` provides `WebSocket.connect` (and the `_with_ca`,
 `_insecure` and `_with_protocols` variants), `send_text`, `send_bytes`,
-`ping`, `receive`, `close`, `abort`, `is_open` and the server side
+`ping`, `receive`, `close`, `abort`, `is_open`<!-- unreleased -->, `protocol`<!-- /unreleased --> and the server side
 `HttpConnection.upgrade_websocket` (a server imports `http` too: section
-5.9). `url` provides `Url.parse(s) ->
+5.9)<!-- unreleased -->; every operation of it that can fail returns a
+`Result[T, WebSocketError]`, and `receive` gives a `WebSocketMessage`
+(`Text`, `Binary`, `Ping`, `Pong` or `Close(code, reason)`)<!-- /unreleased -->. `url` provides `Url.parse(s) ->
 (Url, UrlError)`, `Url.build(u)`, `Url.resolve(base, ref)`,
 `Url.percent_encode`, `Url.percent_decode` and a `Url.builder()`.
 All timeouts are integer milliseconds.
@@ -9205,10 +9209,25 @@ was written before it);<!-- /unreleased --><!-- released: A port outside 0..6553
 the byte count (on an error, what was written before it); --> `TcpSocket.read`
 returns what one receive gives, at most `max_bytes`. A `WebSocket` value
 names its connection: after `close` or `abort` every copy of it is stale
-(`is_open` is false, the other calls return 6005); after a receive fails
+<!-- unreleased -->(`is_open` is false, the other calls fail with `WebSocketError.Closed`).
+A `WebSocketError` says which failure it was and keeps what is known:
+`InvalidArgument(name)`, `BadUrl(url, position)`, `Connect(NetError)`,
+`Tls(TlsError)`,
+`Handshake(status, what)`, `Protocol(violation, close_code)`,
+`MessageTooLarge(limit, length)`, `InvalidUtf8`,
+`ClosedByPeer(code, reason)`, `Closed`, `Transport(number, text, inside)`,
+`TimedOut(usable)`, `Failed` and `OutOfMemory`. A close frame is a message,
+not a failure; the calls after it fail with `ClosedByPeer` and its code and
+reason, and `is_open` is false. A deadline that passed before any byte of a
+frame was read or written is `TimedOut(true)` and leaves the socket usable.
+After a receive fails any other way (a protocol violation, a message over
+the limit, invalid UTF-8, the stream ending, a deadline inside a frame), or
+a send stops inside its frame, the connection is failed and later receives
+and sends fail with `Failed`. `close` always closes the transport, also
+when it reports an argument it cannot use.<!-- /unreleased --><!-- released: (`is_open` is false, the other calls return 6005); after a receive fails
 (6002 framing, 6003 too large, 6004 invalid UTF-8, or the stream ending
 inside a frame) the connection is failed and later receives and sends
-return 6005; `is_open` is false once a close frame was received.
+return 6005; `is_open` is false once a close frame was received. -->
 
 ### 9.11.1 `json` (import)
 

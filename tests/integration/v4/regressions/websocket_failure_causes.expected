@@ -1,0 +1,71 @@
+argument: InvalidArgument(max_message_bytes)
+argument: InvalidArgument(timeout)
+argument: InvalidArgument(headers)
+argument: InvalidArgument(protocols)
+url: BadUrl(<>, 0)
+url: BadUrl(<http://example.com/>, 0)
+url: BadUrl(<ws:/example.com/>, 4)
+url: BadUrl(<ws://>, 5)
+url: BadUrl(<ws://user@example.com/>, 9)
+url: BadUrl(<ws://exa mple.com/>, 8)
+url: BadUrl(<ws://example.com:99999/>, 21)
+url: BadUrl(<ws://example.com:80x/>, 19)
+url: BadUrl(<ws://example.com:/>, 17)
+url: BadUrl(<ws://[::1/>, 9)
+url: BadUrl(<wss://example.com/a#b>, 19)
+resolve: Connect(Resolve(no-such-host.invalid, code true, message true))
+refused: Connect(Refused(127.0.0.1 true, ECONNREFUSED true))
+handshake, 200: Handshake(200, status)
+handshake, 403: Handshake(403, status)
+handshake, bare: Handshake(200, status)
+handshake, accept: Handshake(101, accept)
+handshake, no upgrade: Handshake(101, upgrade)
+handshake, no connection: Handshake(101, connection)
+handshake, extensions: Handshake(101, extensions)
+handshake, protocol: Handshake(101, protocol)
+handshake, body: Handshake(101, body)
+handshake, closed: Handshake(0, closed)
+handshake, huge: Handshake(0, head too large)
+tls: Tls(Handshake(an OpenSSL code true, its text true))
+reserved bits: Protocol(reserved bits, 1002); then Failed; open false
+masking: Protocol(masking, 1002); then Failed; open false
+opcode: Protocol(opcode, 1002); then Failed; open false
+control frame fragmented: Protocol(control frame fragmented, 1002); then Failed; open false
+control frame too long: Protocol(control frame too long, 1002); then Failed; open false
+unexpected continuation: Protocol(unexpected continuation, 1002); then Failed; open false
+message inside message: Protocol(message inside message, 1002); then Failed; open false
+length encoding, 16 bits: Protocol(length encoding, 1002); then Failed; open false
+length encoding, 64 bits: Protocol(length encoding, 1002); then Failed; open false
+length encoding, top bit: Protocol(length encoding, 1002); then Failed; open false
+close payload: Protocol(close payload, 1002); then Failed; open false
+close code: Protocol(close code, 1002); then Failed; open false
+too large: MessageTooLarge(16, 256); then Failed; open false
+too large in two frames: MessageTooLarge(16, 20); then Failed; open false
+text not UTF-8: InvalidUtf8; then Failed; open false
+reason not UTF-8: InvalidUtf8; then Failed; open false
+close: Close(1001, going away); then ClosedByPeer(1001, going away); open false
+close without a code: Close(1005, ); then ClosedByPeer(1005, ); open false
+dropped between frames: Text(one); then Transport(0, end of stream, false); open false
+dropped inside a frame: Text(one); then Transport(0, end of stream, true); open false
+dropped inside a message: Text(one); then Transport(0, end of stream, true); open false
+timeout between frames: TimedOut(true); open true; send ok; then Text(late)
+timeout inside a frame: TimedOut(false); then Failed; send Failed; open false; close Failed
+upgrade, method: Handshake(0, method); the connection answered 400: true
+upgrade, http version: Handshake(0, http version); the connection answered 400: true
+upgrade, body: Handshake(0, body); the connection answered 400: true
+upgrade, upgrade: Handshake(0, upgrade); the connection answered 400: true
+upgrade, connection: Handshake(0, connection); the connection answered 400: true
+upgrade, version: Handshake(0, version); the connection answered 400: true
+upgrade, no key: Handshake(0, key); the connection answered 400: true
+upgrade, short key: Handshake(0, key); the connection answered 400: true
+upgrade, protocol not offered: Handshake(0, protocol); the connection answered 400: true
+upgrade, protocol argument: InvalidArgument(protocol); the connection answered 400: true
+upgrade, not a request: Handshake(0, request); the connection answered 400: true
+send cut by the deadline: TimedOut(false); then Failed; receive Failed; open false
+send, timeout: InvalidArgument(timeout)
+send, ping data: InvalidArgument(data)
+send, not UTF-8: InvalidUtf8
+send, over the limit: MessageTooLarge(8, 9)
+close, bad code: InvalidArgument(code); open false
+after close: send Closed; receive Closed; close Closed
+the peer saw the end of the stream: true

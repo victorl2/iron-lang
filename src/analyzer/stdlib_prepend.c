@@ -482,14 +482,16 @@ int iron_stdlib_prepend_mode(char **source_io, const char *source_path,
     /* Phase 59 02: detect "import net" and prepend net.iron so `iron check`
      * sees the Net/TcpSocket/TcpListener/NetError decls that live in stdlib
      * rather than in user source. */
-    if (prelude_imports(&pre, "net")) {
+    /* websocket.iron names NetError (WebSocketError.Connect), so importing
+     * websocket seats net.iron too, exactly once. */
+    bool imports_http = prelude_imports(&pre, "http");
+    bool imports_websocket = prelude_imports(&pre, "websocket");
+    if (prelude_imports(&pre, "net") || imports_websocket) {
         stdlib_prepended_lines +=
             prelude_add(&pre, base_dir, "stdlib/net.iron",
                                       line_markers);
     }
 
-    bool imports_http = prelude_imports(&pre, "http");
-    bool imports_websocket = prelude_imports(&pre, "websocket");
     if (imports_http || imports_websocket) {
         /* TlsError, which the errors of both modules carry: no module of
          * its own, so the program names it under either import. */

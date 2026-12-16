@@ -7,30 +7,43 @@ module is imported and publishes its ports in IRONFZ_WS_PORT and
 IRONFZ_WS_CTL). A program either connects to it as a client (the URL path
 carries the peer's script) or serves a connection it asks the peer to open
 (`SERVE port script nonce` on the control port). The script fixes the
-handshake (valid, a wrong accept key, a 200 status, a missing Upgrade, an
-extension or unsolicited protocol, the response split byte by byte or sent
-together with the first frames; on the server side a wrong version, a bad
-or missing key) and the frames: text (valid and invalid UTF-8) and binary
+handshake (valid, a wrong or repeated accept key, a 200 status, a status
+line that is not HTTP/1.1, a missing Upgrade or Connection, a malformed
+header line, a body, an extension or unsolicited protocol, a head that ends
+early or never ends, the response split byte by byte or sent together with
+the first frames; on the server side a wrong version, a bad, missing or
+repeated key, another method or HTTP version, a body, a subprotocol offer)
+and the frames: text (valid and invalid UTF-8) and binary
 messages of 0 bytes to 200 KB, fragmented with pings and pongs between the
 fragments, close frames with valid and invalid codes and reasons, and every
 framing error (RSV bits, reserved opcodes, fragmented or oversized control
 frames, a continuation with nothing to continue, a new message inside a
 fragmented one, the wrong mask bit, non-minimal lengths, a 64-bit length
 with the top bit set, messages over max_message_bytes, a stream cut in the
-middle of a frame). The bytes go out in random chunks.
+middle of a frame, between two frames or between the fragments of a
+message, a peer that stops sending there without closing). The bytes go
+out in random chunks.
 
-The model (receive) follows RFC 6455 and the limits websocket.iron
-documents: each receive returns the next message or control frame, a ping is
-answered with a pong, a close is answered with a close; a framing error is
-6002 (and a close 1002), too large 6003 (close 1009), invalid UTF-8 6004
-(close 1007), a cut stream 6005. After a failed receive the connection is
-failed: later receives and sends give 6005 (the stream would be out of
-step), as do all calls after close / abort (the handle is stale: #607).
+The model follows RFC 6455 and what websocket.iron documents, and predicts
+the WebSocketError of every failure with its payload (#1882): each receive
+returns the next message or control frame, a ping is answered with a pong,
+a close is answered with a close; a framing error is Protocol(what, 1002)
+with the first violation in the order the frame is read (and a close
+1002), too large MessageTooLarge(limit, announced) (close 1009), invalid
+UTF-8 InvalidUtf8 (close 1007), a cut stream Transport(0, "end of stream",
+inside), a peer that stopped sending TimedOut(usable). After a failed
+receive the connection is failed: later receives and sends give Failed
+(the stream would be out of step); after the peer's close frame they give
+ClosedByPeer(code, reason); all calls after close / abort give Closed (the
+handle is stale: #607). Arguments, URLs and both sides of the opening
+handshake are checked in the documented order. Of Connect only the
+variant is compared.
 The peer reports the frames the program sent it (pongs, closes and their
 codes, data, pings, and whether every frame was masked as the role
 requires), and the program prints that report.
 """
 import base64
+import copy
 import hashlib
 import json
 import os
@@ -41,11 +54,26 @@ import threading
 import time
 import zlib
 
-from stdfz_common import StdGen, Probe, lit, b2s
+from stdfz_common import StdGen, Probe, lit, b2s, qtext
 from pf_net import HELPERS as NET_HELPERS  # noqa: F401  (digest / blob, sock_of / read_of / void_of)
 from pf_iofs import blob, digest
 
 GUID = b'258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
+
+# The client handshakes the peer answers wrongly, with the status and the
+# first failing check WebSocketError.Handshake names.
+CLIENT_HS_FAIL = {
+    'status200': (200, 'status'), 'garbage': (0, 'status'), 'http10': (101, 'status'),
+    'badhdr': (101, 'headers'), 'noupgrade': (101, 'upgrade'), 'noconn': (101, 'connection'),
+    'badkey': (101, 'accept'), 'twoaccept': (101, 'accept'), 'ext': (101, 'extensions'),
+    'proto': (101, 'protocol'), 'body': (101, 'body'), 'toolarge': (0, 'head too large'),
+    'closed': (0, 'closed'),
+}
+# The upgrade requests the peer gets wrong, with what Handshake(0, ...) names.
+SERVER_HS_FAIL = {
+    'post': 'method', 'http10': 'http version', 'body': 'body', 'noupgrade': 'upgrade',
+    'noconn': 'connection', 'version': 'version', 'badkey': 'key', 'nokey': 'key', 'twokeys': 'key',
+}
 
 
 def accept_key(key):
@@ -167,7 +195,7 @@ class Peer:
         out = b''.join(frame_bytes(f, mask_it, rng) for f in script['frames'])
         if script.get('prefix'):
             out = script['prefix_bytes'] + out
-        cut = any(f.get('cut') is not None for f in script['frames'])
+        cut = any(f.get('cut') is not None and not f.get('stall') for f in script['frames'])
         done = threading.Event()
         state = {'peer_closed': any(f['op'] == 8 for f in script['frames'])}
         wlock = threading.Lock()
@@ -288,17 +316,32 @@ class Peer:
             acc = accept_key(key)
             if hs == 'badkey':
                 acc = accept_key(key + b'x')
-            status = 'HTTP/1.1 200 OK' if hs == 'status200' else 'HTTP/1.1 101 Switching Protocols'
+            status = {'status200': 'HTTP/1.1 200 OK', 'garbage': 'HELLO',
+                      'http10': 'HTTP/1.0 101 Switching Protocols'}.get(hs, 'HTTP/1.1 101 Switching Protocols')
             lines = [status]
+            if hs == 'badhdr':
+                lines.append('no colon here')
             if hs != 'noupgrade':
                 lines.append('Upgrade: websocket')
-            lines.append('Connection: Upgrade')
+            if hs != 'noconn':
+                lines.append('Connection: Upgrade')
             lines.append('Sec-WebSocket-Accept: ' + acc.decode())
+            if hs == 'twoaccept':
+                lines.append('Sec-WebSocket-Accept: ' + acc.decode())
             if hs == 'ext':
                 lines.append('Sec-WebSocket-Extensions: permessage-deflate')
-            if hs == 'proto':
+            if hs in ('proto', 'protook'):
                 lines.append('Sec-WebSocket-Protocol: chat')
+            if hs == 'body':
+                lines.append('Content-Length: 0')
+            if hs == 'toolarge':
+                lines += ['X-Pad: ' + 'p' * 990] * 17
             resp = ('\r\n'.join(lines) + '\r\n\r\n').encode()
+            if hs in ('closed', 'toolarge'):
+                resp = resp[:-2]               # the head never ends
+            if hs == 'closed':
+                c.sendall(resp)
+                return
             if hs == 'slow':
                 for b in resp:
                     c.sendall(bytes([b]))
@@ -307,7 +350,7 @@ class Peer:
                 script['prefix_bytes'] = resp
             else:
                 c.sendall(resp)
-            if hs in ('badkey', 'status200', 'noupgrade', 'ext', 'proto'):
+            if hs in CLIENT_HS_FAIL:
                 try:
                     c.recv(1)
                 except OSError:
@@ -333,16 +376,24 @@ class Peer:
             c = socket.create_connection(('127.0.0.1', port), timeout=30)
             key = base64.b64encode(os.urandom(16))
             hs = script.get('hs', 'ok')
-            hdrs = ['GET /x HTTP/1.1', 'Host: 127.0.0.1']
+            hdrs = [{'post': 'POST /x HTTP/1.1', 'http10': 'GET /x HTTP/1.0'}.get(hs, 'GET /x HTTP/1.1'),
+                    'Host: 127.0.0.1']
             if hs != 'noupgrade':
                 hdrs.append('Upgrade: websocket')
-            hdrs.append('Connection: Upgrade')
+            if hs != 'noconn':
+                hdrs.append('Connection: Upgrade')
             if hs == 'badkey':
                 hdrs.append('Sec-WebSocket-Key: c2hvcnQ=')
             elif hs != 'nokey':
                 hdrs.append('Sec-WebSocket-Key: ' + key.decode())
+            if hs == 'twokeys':
+                hdrs.append('Sec-WebSocket-Key: ' + key.decode())
             hdrs.append('Sec-WebSocket-Version: ' + ('12' if hs == 'version' else '13'))
-            c.sendall(('\r\n'.join(hdrs) + '\r\n\r\n').encode())
+            if script.get('offer'):
+                hdrs.append('Sec-WebSocket-Protocol: ' + script['offer'])
+            if hs == 'body':
+                hdrs.append('Content-Length: 3')
+            c.sendall(('\r\n'.join(hdrs) + '\r\n\r\n').encode() + (b'abc' if hs == 'body' else b''))
             head = b''
             while b'\r\n\r\n' not in head:
                 d = c.recv(1)
@@ -384,10 +435,93 @@ def utf8_ok(b):
 VALID_CLOSE = set(range(3000, 5000)) | {1000, 1001, 1002, 1003, 1007, 1008, 1009, 1010, 1011,
                                          1012, 1013, 1014}
 
+KINDS = {1: 'Text', 2: 'Binary', 9: 'Ping', 10: 'Pong'}
+
+
+def message_text(kind, code, data):
+    """What show() prints for a message."""
+    return f'{kind} {code} {len(data)} {digest(data)}'
+
+
+def bad_url_at(url):
+    """The byte where url (bytes) stops being a ws:// or wss:// URL, None
+    when it is one (parse_ws_url of iron_websocket.c)."""
+    n = len(url)
+    if n == 0:
+        return 0
+    if n > 8192:
+        return 8192
+    if 0 in url:
+        return url.index(0)
+    low = url.lower()
+    if low.startswith(b'ws://'):
+        pos = 5
+    elif low.startswith(b'wss://'):
+        pos = 6
+    else:
+        best = 0
+        for scheme in (b'ws://', b'wss://'):
+            k = 0
+            while k < n and k < len(scheme) and low[k] == scheme[k]:
+                k += 1
+            best = max(best, k)
+        return best
+    end = pos
+    while end < n and url[end] not in b'/?#':
+        end += 1
+    if end == pos:
+        return pos
+    if end < n and url[end] == 35:
+        return end
+    host_start, host_end, port_start = pos, end, None
+    if url[pos] == 91:                      # [
+        host_start = host_end = pos + 1
+        while host_end < end and url[host_end] != 93:
+            host_end += 1
+        if host_end == end or host_end == host_start:
+            return host_end
+        if host_end + 1 < end:
+            if url[host_end + 1] != 58:
+                return host_end + 1
+            port_start = host_end + 2
+    else:
+        colon = False
+        for i in range(pos, end):
+            if url[i] == 64 or url[i] <= 32:
+                return i
+            if url[i] == 58:
+                if colon:
+                    return i
+                colon, host_end, port_start = True, i, i + 1
+    if host_end == host_start:
+        return host_start
+    if host_end - host_start > 1024:
+        return host_start + 1024
+    if port_start is not None:
+        if port_start >= end:
+            return port_start
+        port = 0
+        for i in range(port_start, end):
+            if not 48 <= url[i] <= 57:
+                return i
+            port = port * 10 + url[i] - 48
+            if port > 65535:
+                return i
+        if port == 0:
+            return port_start
+    frag = url.find(b'#', end)
+    return frag if frag >= 0 else None
+
+
+def token_ok(t):
+    return len(t) > 0 and all(c.isalnum() and c.isascii() or c in "!#$%&'*+-.^_`|~" for c in t)
+
 
 class WsModel:
     """Iron's side of one connection (is_client: the program is the
-    client, so frames it receives must not be masked)."""
+    client, so frames it receives must not be masked). Results are the
+    texts the programs print: `ok`, a message (message_text) or the
+    WebSocketError as ws_err() writes it."""
 
     def __init__(self, is_client, max_message):
         self.is_client = is_client
@@ -398,7 +532,7 @@ class WsModel:
         self.frag = b''
         self.failed = False
         self.close_sent = False
-        self.close_received = False
+        self.peer_close = None  # (code, reason) of the peer's close frame
         self.alive = True       # the handle (close / abort end it)
         self.sent = []          # what the peer records
 
@@ -407,67 +541,109 @@ class WsModel:
             self.close_sent = True
             self.sent.append(f'C{code}')
         self.failed = True
-        return (err, 0, 0, b'')
+        return err
 
-    def receive(self):
-        """(error, kind, close_code, data)."""
-        if not self.alive or self.failed:
-            return (6005, 0, 0, b'')
+    def protocol(self, what):
+        return self.fail(f'Protocol({what},1002)', 1002)
+
+    def closed_by_peer(self):
+        code, reason = self.peer_close
+        return f'ClosedByPeer({code},{qtext(reason)})'
+
+    def no_more(self, f, used):
+        """The stream gives no further byte where one is read: it ended
+        (a frame with `cut`), or the peer stopped sending (`stall`) and
+        the deadline passes. used: bytes of the frame were read."""
+        inside = used or self.frag_op != 0
+        if f is None or f.get('stall'):
+            if not inside:
+                return 'TimedOut(true)'             # and the socket is as it was
+            return self.fail('TimedOut(false)')
+        return self.fail(f'Transport(0,end of stream,{b2s(inside)})')
+
+    def receive(self, timeout=10000):
+        if not self.alive:
+            return 'Closed'
+        if timeout < 0:
+            return 'InvalidArgument(timeout)'
+        if self.failed:
+            return 'Failed'
+        if self.peer_close:
+            return self.closed_by_peer()
         while True:
             if self.pos >= len(self.frames):
-                raise AssertionError('receive past the frames')
+                # after the last frame the stream ends if the script cut
+                # it, and nothing more comes otherwise
+                ended = [f for f in self.frames if f.get('cut') is not None and not f.get('stall')]
+                return self.no_more(ended[0] if ended else None, False)
             f = self.frames[self.pos]
-            self.pos += 1
             data = payload_of(f['p'])
-            cut = f.get('cut')
-            if cut is not None:
-                # the stream ends in this frame: an incomplete header is
-                # 6005; a complete one is checked first (a too large
-                # length fails before the payload is read)
-                n0 = len(data)
-                hlen = 2 + (2 if 126 <= n0 <= 0xffff else 8 if n0 > 0xffff else 0)
-                if cut < hlen:
-                    return self.fail(6005)
-                if n0 > self.max - len(self.frag):
-                    return self.fail(6003, 1009)
-                return self.fail(6005)
             fin, op, n = f.get('fin', 1), f['op'], len(data)
             masked = f.get('mask', not self.is_client)
             control = op & 8
-            if (f.get('rsv', 0) or masked != (not self.is_client) or op not in (0, 1, 2, 8, 9, 10) or
-                    (control and (not fin or n > 125)) or (op == 0 and self.frag_op == 0) or
-                    (op in (1, 2) and self.frag_op != 0)):
-                return self.fail(6002, 1002)
-            if f.get('top'):
-                return self.fail(6002, 1002)
-            if f.get('enc') == 126 and n < 126 or f.get('enc') == 127 and n <= 0xffff:
-                return self.fail(6002, 1002)
+            # the length form frame_bytes writes, and the bytes that arrive
+            form = 126 if f.get('enc') == 126 or (126 <= n <= 0xffff and f.get('enc') != 127) else \
+                127 if f.get('enc') == 127 or n > 0xffff else 7
+            total = 2 + {7: 0, 126: 2, 127: 8}[form] + (4 if masked else 0) + n
+            avail = total if f.get('cut') is None else min(f['cut'], total)
+            if avail == 0 and f.get('stall') and self.frag_op == 0:
+                return self.no_more(f, False)       # the frame stays where it is
+            self.pos += 1
+            if avail < 2:
+                return self.no_more(f, avail > 0)
+            # the checks, in the order ws_receive_frames makes them
+            if f.get('rsv', 0):
+                return self.protocol('reserved bits')
+            if masked != (not self.is_client):
+                return self.protocol('masking')
+            if op not in (0, 1, 2, 8, 9, 10):
+                return self.protocol('opcode')
+            if control and not fin:
+                return self.protocol('control frame fragmented')
+            if control and form != 7:
+                return self.protocol('control frame too long')
+            if op == 0 and self.frag_op == 0:
+                return self.protocol('unexpected continuation')
+            if op in (1, 2) and self.frag_op != 0:
+                return self.protocol('message inside message')
+            if form == 126:
+                if avail < 4:
+                    return self.no_more(f, True)
+                if n < 126:
+                    return self.protocol('length encoding')
+            elif form == 127:
+                if avail < 10:
+                    return self.no_more(f, True)
+                if f.get('top') or n <= 0xffff:
+                    return self.protocol('length encoding')
             if not control and (n > self.max or n > self.max - len(self.frag)):
-                return self.fail(6003, 1009)
+                return self.fail(f'MessageTooLarge({self.max},{n + len(self.frag)})', 1009)
+            if avail < total:
+                return self.no_more(f, True)
             if control:
                 if op == 8:
                     if n == 1:
-                        return self.fail(6002, 1002)
+                        return self.protocol('close payload')
                     code, reason = 1005, data
                     if n >= 2:
                         code = struct.unpack('>H', data[:2])[0]
                         reason = data[2:]
                         if code not in VALID_CLOSE:
-                            return self.fail(6002, 1002)
+                            return self.protocol('close code')
                     if not utf8_ok(reason):
-                        return self.fail(6004, 1007)
-                    self.close_received = True
+                        return self.fail('InvalidUtf8', 1007)
+                    self.peer_close = (code, reason)
                     if not self.close_sent:
                         self.close_sent = True
                         self.sent.append(f'C{code}')
-                    return (0, 8, code, reason)
+                    return message_text('Close', code, reason)
                 if op == 9 and not self.close_sent:
                     self.sent.append(f'P{n}')
-                return (0, op, 0, data)
+                return message_text(KINDS[op], 0, data)
             if op in (1, 2) and fin:
                 if op == 1 and not utf8_ok(data):
-                    return self.fail(6004, 1007)
-                return (0, op, 0, data)
+                    return self.fail('InvalidUtf8', 1007)
+                return message_text(KINDS[op], 0, data)
             if op in (1, 2):
                 self.frag_op = op
             self.frag += data
@@ -476,47 +652,63 @@ class WsModel:
             msg, kind = self.frag, self.frag_op
             self.frag, self.frag_op = b'', 0
             if kind == 1 and not utf8_ok(msg):
-                return self.fail(6004, 1007)
-            return (0, kind, 0, msg)
+                return self.fail('InvalidUtf8', 1007)
+            return message_text(KINDS[kind], 0, msg)
 
-    def send(self, kind, data):
+    def send(self, kind, data, timeout=5000):
         """WebSocket.send_text (kind 1), send_bytes (2), ping (9)."""
         if not self.alive:
-            return 6005
+            return 'Closed'
+        if timeout < 0:
+            return 'InvalidArgument(timeout)'
         if kind == 9 and len(data) > 125:
-            return 6006
+            return 'InvalidArgument(data)'
         if kind == 1 and not utf8_ok(data):
-            return 6004
-        if self.failed or self.close_sent:
-            return 6005
+            return 'InvalidUtf8'
         if kind != 9 and len(data) > self.max:
-            return 6003
+            return f'MessageTooLarge({self.max},{len(data)})'
+        if self.failed:
+            return 'Failed'
+        if self.peer_close:
+            return self.closed_by_peer()
+        if self.close_sent:
+            return 'Closed'
         self.sent.append({1: 'T', 2: 'B', 9: 'I'}[kind] + (f'{len(data)}:{digest(data)}' if kind != 9
                                                             else str(len(data))))
-        return 0
+        return 'ok'
 
-    def close(self, code=1000):
+    def close(self, code=1000, reason=b'bye', timeout=5000):
         if not self.alive:
-            return 6005
-        self.alive = False
-        if self.failed:
-            if not self.close_sent:
-                self.sent.append(f'C{code}')
-            return 6005
-        if self.close_received:
-            return 0
+            return 'Closed'
+        self.alive = False      # whatever the result says
+        # an argument that cannot be used: no close frame goes out
+        if timeout < 0:
+            return 'InvalidArgument(timeout)'
+        if code not in VALID_CLOSE:
+            return 'InvalidArgument(code)'
+        if len(reason) > 123:
+            return 'InvalidArgument(reason)'
+        if not utf8_ok(reason):
+            return 'InvalidUtf8'
+        # a failed receive still allows the close frame
         if not self.close_sent:
             self.close_sent = True
             self.sent.append(f'C{code}')
-        return 0
+        if self.peer_close or timeout == 0:
+            return 'ok'
+        if self.failed:
+            return 'Failed'     # the wait for the peer's close cannot read
+        # the peer answers the close: nothing else is on its way
+        assert all(f.get('stall') and f.get('cut') == 0 for f in self.frames[self.pos:])
+        return 'ok'
 
     def is_open(self):
-        return self.alive and not self.failed and not self.close_received
+        return self.alive and not self.failed and not self.peer_close
 
 
 # --------------------------------------------------------------- generator
 
-HELPERS = r'''func ws_report(nonce: String) -> String {
+HELPERS = r"""func ws_report(nonce: String) -> String {
     val (c, e) = sock_of(Net.tcp_dial("127.0.0.1", OS.env_or("IRONFZ_WS_CTL", "1").to_int_or(0), 5000))
     if e != "ok" {
         return "noctl " + e
@@ -554,12 +746,76 @@ func ws_serve(port: Int, script: String, nonce: String) -> Int {
     return 1
 }
 
-func show(m: WebSocketMessage) -> String {
-    return "{m.error} {m.kind} {m.close_code} {m.data.byte_len()} {digest(m.data)}"
-}'''
+-- The error with everything it carries. (Of Connect and Tls the variant
+-- alone: the system's words for a refused connection are not the test's.)
+func ws_err(e: WebSocketError) -> String {
+    match e {
+        WebSocketError.InvalidArgument(name) -> { return "InvalidArgument({name})" }
+        WebSocketError.BadUrl(url, at) -> { return "BadUrl({digest(url)},{at})" }
+        WebSocketError.Connect(cause) -> { return "Connect" }
+        WebSocketError.Tls(cause) -> { return "Tls" }
+        WebSocketError.Handshake(status, what) -> { return "Handshake({status},{what})" }
+        WebSocketError.Protocol(what, code) -> { return "Protocol({what},{code})" }
+        WebSocketError.MessageTooLarge(limit, announced) -> { return "MessageTooLarge({limit},{announced})" }
+        WebSocketError.InvalidUtf8 -> { return "InvalidUtf8" }
+        WebSocketError.ClosedByPeer(code, reason) -> { return "ClosedByPeer({code},{q(reason)})" }
+        WebSocketError.Closed -> { return "Closed" }
+        WebSocketError.Transport(number, text, inside) -> { return "Transport({number},{q(text)},{inside})" }
+        WebSocketError.TimedOut(usable) -> { return "TimedOut({usable})" }
+        WebSocketError.Failed -> { return "Failed" }
+        WebSocketError.OutOfMemory -> { return "OutOfMemory" }
+    }
+    return "?"
+}
+
+func show(r: Result[WebSocketMessage, WebSocketError]) -> String {
+    match r {
+        Result.Ok(m) -> {
+            match m {
+                WebSocketMessage.Text(data) -> { return "Text 0 {data.byte_len()} {digest(data)}" }
+                WebSocketMessage.Binary(data) -> { return "Binary 0 {data.byte_len()} {digest(data)}" }
+                WebSocketMessage.Ping(data) -> { return "Ping 0 {data.byte_len()} {digest(data)}" }
+                WebSocketMessage.Pong(data) -> { return "Pong 0 {data.byte_len()} {digest(data)}" }
+                WebSocketMessage.Close(code, reason) -> { return "Close {code} {reason.byte_len()} {digest(reason)}" }
+            }
+        }
+        Result.Err(e) -> { return ws_err(e) }
+    }
+    return "?"
+}
+
+func done(r: Result[Void, WebSocketError]) -> String {
+    match r {
+        Result.Ok(_) -> { return "ok" }
+        Result.Err(e) -> { return ws_err(e) }
+    }
+    return "?"
+}
+
+func opened(r: Result[WebSocket, WebSocketError]) -> String {
+    match r {
+        Result.Ok(s) -> { return "ok" }
+        Result.Err(e) -> { return ws_err(e) }
+    }
+    return "?"
+}
+
+-- The socket of a connect or an upgrade, a handle that names none when
+-- it failed.
+func socket_of(r: Result[WebSocket, WebSocketError]) -> WebSocket {
+    match r {
+        Result.Ok(s) -> { return s }
+        Result.Err(e) -> { return WebSocket(0) }
+    }
+    return WebSocket(0)
+}"""
 
 TEXTS = ['', 'hello', 'café', '日本語', '\U0001F600', 'a' * 125, 'x' * 126]
 BAD_UTF8 = ['ff', 'c0af', 'eda080', 'f4908080', 'e282', 'c3', '80', 'f8888080', 'efbfbd' + 'c328']
+
+# A deadline that is expected to pass, in milliseconds: everything the peer
+# sends before it stops has long arrived.
+WAIT = 1000
 
 
 class WsGen(StdGen):
@@ -610,7 +866,7 @@ class WsGen(StdGen):
                 frames.append({'op': r.choice([9, 10]), 'p': r.choice([['t', ''], ['t', 'ping'], ['b', 125, 3]])})
             elif k < 0.75:
                 bad = r.choice(['rsv', 'opcode', 'ctl_frag', 'ctl_big', 'cont', 'newmsg', 'mask',
-                                'enc126', 'enc127', 'top', 'cut', 'big'])
+                                'enc126', 'enc127', 'top', 'cut', 'big', 'cut', 'stall', 'bigfrag'])
                 if bad == 'rsv':
                     frames.append({'op': 1, 'rsv': r.choice([1, 2, 4, 7]), 'p': ['t', 'x']})
                 elif bad == 'opcode':
@@ -632,11 +888,22 @@ class WsGen(StdGen):
                     frames.append({'op': 2, 'enc': 127, 'p': ['b', r.choice([0, 126, 65535]), 2]})
                 elif bad == 'top':
                     frames.append({'op': 2, 'enc': 127, 'top': 1, 'p': ['b', 70000, 2]})
-                elif bad == 'cut':
+                elif bad in ('cut', 'stall'):
+                    # the stream ends (cut) or goes silent (stall): before
+                    # a frame, inside one, or between two fragments
                     f = {'op': 2, 'p': ['b', r.choice([10, 1000]), 4]}
-                    f['cut'] = r.choice([1, 2, 5])
+                    if r.random() < 0.3:
+                        frames.append({'op': 2, 'fin': 0, 'p': ['t', 'first']})
+                        f['op'] = 0
+                    f['cut'] = r.choice([0, 1, 2, 3, 5])
+                    if bad == 'stall':
+                        f['stall'] = 1
                     frames.append(f)
                     break
+                elif bad == 'bigfrag':
+                    # over the limit only with what the message holds already
+                    frames.append({'op': 2, 'fin': 0, 'p': ['b', r.choice([1, 100]), 6]})
+                    frames.append({'op': 0, 'p': ['b', maxm, 7]})
                 else:
                     frames.append({'op': 2, 'p': ['b', maxm + r.choice([1, 100]), 5]})
             elif k < 0.85:
@@ -663,105 +930,179 @@ class WsGen(StdGen):
             frames.pop()                       # the script travels in the URL
         return maxm, frames
 
+    def send_probe(self, code, out, sock, m):
+        r = self.r
+        k = r.choice([1, 2, 9, 1, 9])
+        t = -1 if r.random() < 0.05 else 5000
+        if k == 1:
+            s = r.choice(TEXTS + [None])
+            data = bytes.fromhex(r.choice(BAD_UTF8)) if s is None else s.encode()
+            expr = f'WebSocket.send_text({sock}, {lit(data)}, {t})'
+        elif k == 2:
+            n = r.choice([0, 10, 1000, m.max, m.max + 1])
+            seed = r.randint(1, 1000)
+            data = blob(n, seed)
+            expr = f'WebSocket.send_bytes({sock}, blob({n}, {seed}), {t})'
+        else:
+            data = b'p' * r.choice([0, 4, 125, 126])
+            expr = f'WebSocket.ping({sock}, {lit(data)}, {t})'
+        self.raw(code, out, [f'done({expr})'], [m.send(k, data, t)])
+
+    def receive_probe(self, code, out, sock, m):
+        # a short deadline where the model says the deadline is the answer
+        timeout = WAIT if copy.deepcopy(m).receive().startswith('TimedOut') else 10000
+        v = self.fresh('m')
+        code.append(f'val {v} = WebSocket.receive({sock}, {timeout})')
+        self.raw(code, out, [f'show({v})'], [m.receive(timeout)])
+
     def drive(self, code, out, sock, m, nrecv):
-        """Receives and sends between them; then close or abort and the
-        calls on the stale handle."""
+        """Receives and sends between them; then the calls after the last
+        frame, the failure or the peer's close; then close or abort and
+        the calls on the stale handle."""
         r = self.r
         received = 0
         while received < nrecv:
             if r.random() < 0.2:
-                k = r.choice([1, 2, 9, 1, 9])
-                if k == 1:
-                    s = r.choice(TEXTS + [None])
-                    data = bytes.fromhex(r.choice(BAD_UTF8)) if s is None else s.encode()
-                    expr = f'WebSocket.send_text({sock}, {lit(data)}, 5000)'
-                elif k == 2:
-                    n = r.choice([0, 10, 1000, m.max, m.max + 1])
-                    seed = r.randint(1, 1000)
-                    data = blob(n, seed)
-                    expr = f'WebSocket.send_bytes({sock}, blob({n}, {seed}), 5000)'
-                else:
-                    data = b'p' * r.choice([0, 4, 125, 126])
-                    expr = f'WebSocket.ping({sock}, {lit(data)}, 5000)'
-                self.raw(code, out, [expr], [m.send(k, data)])
+                self.send_probe(code, out, sock, m)
                 continue
-            v = self.fresh('m')
-            code.append(f'val {v} = WebSocket.receive({sock}, 10000)')
-            e, kind, cc, data = m.receive()
-            self.raw(code, out, [f'show({v})'], [f'{e} {kind} {cc} {len(data)} {digest(data)}'])
+            if r.random() < 0.04:
+                self.raw(code, out, [f'show(WebSocket.receive({sock}, -1))'], [m.receive(-1)])
+            self.receive_probe(code, out, sock, m)
             received += 1
+        # Failed after a failure, ClosedByPeer after the peer's close, and
+        # a deadline that leaves the socket usable when nothing comes
+        for _ in range(r.randint(0, 2)):
+            if r.random() < 0.5:
+                self.receive_probe(code, out, sock, m)
+            else:
+                self.send_probe(code, out, sock, m)
+        self.raw(code, out, [f'WebSocket.is_open({sock})'], [b2s(m.is_open())])
         # (abort is abrupt: after a failure the peer may still be sending,
-        # and the reset can destroy the close frame it has not read)
+        # and the reset can destroy the close frame it has not read; so is
+        # a close that cannot use its arguments, or that does not wait)
         if m.failed or r.random() < 0.7:
-            self.raw(code, out, [f'WebSocket.close({sock}, 1000, "bye", 5000)'], [m.close()])
+            ccode, reason, timeout = 1000, b'bye', 5000
+            if not m.failed and r.random() < 0.3:
+                ccode, reason, timeout = r.choice([
+                    (1005, b'bye', 5000), (999, b'', 5000), (70000, b'bye', 5000), (-1, b'bye', 5000),
+                    (1000, b'r' * 124, 5000), (1000, b'bad \xff', 5000), (1000, b'bye', -1),
+                    (-1, b'r' * 124, -1), (1006, b'\xff', 5000),
+                    (1000, b'bye', 0), (3000, b'', 5000), (4999, 'é'.encode() * 61 + b'r', 5000)])
+            self.raw(code, out, [f'done(WebSocket.close({sock}, {ccode}, {lit(reason)}, {timeout}))'],
+                     [m.close(ccode, reason, timeout)])
         else:
             code.append(f'WebSocket.abort({sock})')
             m.alive = False
         # the handle is stale now
-        self.raw(code, out, [f'WebSocket.is_open({sock})', f'WebSocket.send_text({sock}, "late", 100)',
-                             f'WebSocket.receive({sock}, 100).error',
-                             f'WebSocket.close({sock}, 1000, "", 100)'],
-                 ['false', 6005, 6005, 6005])
+        self.raw(code, out, [f'WebSocket.is_open({sock})', f'done(WebSocket.send_text({sock}, "late", 100))',
+                             f'show(WebSocket.receive({sock}, 100))',
+                             f'done(WebSocket.close({sock}, 1000, "", 100))'],
+                 ['false', m.send(1, b'late', 100), m.receive(100), m.close(1000, b'', 100)])
         code.append(f'WebSocket.abort({sock})')
 
     def count_receives(self, is_client, maxm, frames):
         """How many receives the frames answer (the last receive may be
-        the error), on a scratch model."""
+        the error, or the deadline where the peer goes silent), on a
+        scratch model."""
         m = WsModel(is_client, maxm)
         m.frames = frames
         n = 0
         while m.pos < len(frames) and not m.failed:
-            m.receive()
             n += 1
+            if m.receive().startswith('TimedOut'):
+                break
         return n
 
     def p_client(self):
         r = self.r
         code, out = [], []
-        hs = r.choice(['ok'] * 6 + ['badkey', 'status200', 'noupgrade', 'ext', 'proto', 'slow', 'glued'])
+        hs = r.choice(['ok'] * 14 + ['slow', 'glued', 'protook'] + sorted(CLIENT_HS_FAIL))
         maxm, frames = self.build(True)
-        if hs in ('badkey', 'status200', 'noupgrade', 'ext', 'proto'):
+        if hs in CLIENT_HS_FAIL:
             frames = []
         script = enc_script({'hs': hs, 'frames': frames})
-        nonce, res = self.fresh('nonce'), self.fresh('ws')
+        nonce, res, sock = self.fresh('nonce'), self.fresh('ws'), self.fresh('sk')
+        url = f'"ws://127.0.0.1:" + OS.env_or("IRONFZ_WS_PORT", "1") + "/{script}/" + {nonce}'
+        if hs == 'protook' or r.random() < 0.15:
+            offer = r.choice([['chat'], ['v1', 'chat'], ['chat', 'v1']]) if hs == 'protook' else \
+                r.choice([['v1'], ['Chat', 'chat2']])
+            connect = (f'WebSocket.connect_with_protocols({url}, "", [' + ', '.join(f'"{p}"' for p in offer) +
+                       f'], {maxm}, 10000)')
+        else:
+            connect = f'WebSocket.connect({url}, "", {maxm}, 10000)'
         code += [f'val {nonce} = "{{Time.now_ns()}}"',
-                 f'val {res} = WebSocket.connect("ws://127.0.0.1:" + OS.env_or("IRONFZ_WS_PORT", "1") + '
-                 f'"/{script}/" + {nonce}, "", {maxm}, 10000)']
-        ok = hs in ('ok', 'slow', 'glued')
-        self.raw(code, out, [f'{res}.error', f'WebSocket.is_open({res}.socket)'],
-                 [0 if ok else 6001, b2s(ok)])
+                 f'val {res} = {connect}',
+                 f'val {sock} = socket_of({res})']
+        ok = hs not in CLIENT_HS_FAIL
+        self.raw(code, out, [f'opened({res})', f'WebSocket.is_open({sock})'],
+                 ['ok' if ok else 'Handshake(%d,%s)' % CLIENT_HS_FAIL[hs], b2s(ok)])
+        self.line(code, out, [f'WebSocket.protocol({sock})'], ['chat' if hs == 'protook' else ''])
         m = WsModel(True, maxm)
         m.frames = frames
         if ok:
             n = self.count_receives(True, maxm, frames)
-            self.drive(code, out, f'{res}.socket', m, n)
+            self.drive(code, out, sock, m, n)
         self.line(code, out, [f'ws_report({nonce})'], [' '.join(m.sent) or '-'])
         return Probe(code, out)
 
     def p_server(self):
         r = self.r
         code, out = [], []
-        hs = r.choice(['ok'] * 6 + ['badkey', 'nokey', 'version', 'noupgrade'])
+        hs = r.choice(['ok'] * 22 + sorted(SERVER_HS_FAIL))
         maxm, frames = self.build(False)
-        if hs != 'ok':
+        # the subprotocols the peer offers and the one the program selects
+        offer, select = None, None
+        if r.random() < 0.25:
+            offer = r.choice([None, 'chat', 'chat, v2', 'v1,v2 ,chat', 'chat,', 'a b, v2'])
+            select = r.choice([None, '', 'v2', 'chat', 'v2', 'zz', 'b d', 'V2'])
+        umax, utimeout = maxm, 10000
+        if r.random() < 0.06:
+            umax, utimeout = r.choice([(0, 10000), (-5, -1), (4294967296, 10000), (maxm, -1)])
+        # the first thing wrong, in the order the upgrade looks
+        if umax <= 0 or umax > 4294967295:
+            expect = 'InvalidArgument(max_message_bytes)'
+        elif utimeout < 0:
+            expect = 'InvalidArgument(timeout)'
+        elif select and not token_ok(select):
+            expect = 'InvalidArgument(protocol)'
+        elif hs != 'ok':
+            expect = f'Handshake(0,{SERVER_HS_FAIL[hs]})'
+        else:
+            offered = [t.strip(' \t') for t in offer.split(',')] if offer is not None else []
+            if not all(token_ok(t) for t in offered) or (select and select not in offered):
+                expect = 'Handshake(0,protocol)'
+            else:
+                expect = 'ok'
+        ok = expect == 'ok'
+        if not ok:
             frames = []
-        script = enc_script({'hs': hs, 'frames': frames})
-        nonce, ls, conn, req, up = (self.fresh('nonce'), self.fresh('ls'), self.fresh('cn'),
-                                    self.fresh('rq'), self.fresh('up'))
+        script = {'hs': hs, 'frames': frames}
+        if offer is not None:
+            script['offer'] = offer
+        script = enc_script(script)
+        nonce, ls, conn, req, up, sock = (self.fresh('nonce'), self.fresh('ls'), self.fresh('cn'),
+                                          self.fresh('rq'), self.fresh('up'), self.fresh('sk'))
+        if select is None:
+            upgrade = f'HttpConnection.upgrade_websocket({conn}.connection, {req}, {umax}, {utimeout})'
+        else:
+            upgrade = (f'HttpConnection.upgrade_websocket_protocol({conn}.connection, {req}, "{select}", '
+                       f'{umax}, {utimeout})')
         code += [f'val {nonce} = "{{Time.now_ns()}}"',
                  f'val {ls} = Http.listen("127.0.0.1", 0)',
                  f'val {ls}s = ws_serve(HttpServer.port({ls}.server), "{script}", {nonce})',
                  f'val {conn} = HttpServer.accept({ls}.server, 10000)',
                  f'val {req} = HttpConnection.read_request({conn}.connection, 16384, 1024, 10000)',
-                 f'val {up} = HttpConnection.upgrade_websocket({conn}.connection, {req}, {maxm}, 10000)']
-        ok = hs == 'ok'
-        self.raw(code, out, [f'{ls}.error', f'{ls}s', f'{conn}.error', f'{req}.error', f'{up}.error'],
-                 [0, 0, 0, 0, 0 if ok else 6001])
+                 f'val {up} = {upgrade}',
+                 f'val {sock} = socket_of({up})']
+        self.raw(code, out, [f'{ls}.error', f'{ls}s', f'{conn}.error', f'{req}.error', f'opened({up})',
+                             f'WebSocket.is_open({sock})'],
+                 [0, 0, 0, 0, expect, b2s(ok)])
+        self.line(code, out, [f'WebSocket.protocol({sock})'], [select if ok and select else ''])
         m = WsModel(False, maxm)
         m.frames = frames
         if ok:
             n = self.count_receives(False, maxm, frames)
-            self.drive(code, out, f'{up}.socket', m, n)
+            self.drive(code, out, sock, m, n)
         else:
             code.append(f'HttpConnection.close({conn}.connection)')
         code.append(f'HttpServer.close({ls}.server)')
@@ -774,16 +1115,40 @@ class WsGen(StdGen):
         code, out = [], []
         url = r.choice(['', 'http://x/', 'ws://', 'ws://h:0/', 'ws://h:65536/', 'ws://u@h/', 'ws://h#f',
                         'ws://[::1/', 'ws://h:8a/', 'ws://h h/', 'ws://' + 'h' * 1100 + '/',
-                        'ws://h/' + chr(0)])
+                        'ws://h/' + chr(0), 'w', 'wss:/h/', 'WSS://h:1/p?q#f', 'ws://h::1/', 'ws://[]/',
+                        'ws://[::1]x/', 'wss://[::1]:/', 'ws://h:/', 'ws://:80/', 'ws:///p', 'wsx://h/',
+                        'ws://h:99999999999999999999/', 'ws://é\th/', 'ws://' + 'p' * 8200])
         mx = r.choice([0, -1, 4294967296, 1000])
         to = r.choice([-1, 1000])
-        e = 6006 if (mx <= 0 or mx > 4294967295 or to < 0) else 6000
-        self.raw(code, out, [f'WebSocket.connect({lit(url)}, "", {mx}, {to}).error'], [e])
+        if mx <= 0 or mx > 4294967295:
+            e = 'InvalidArgument(max_message_bytes)'
+        elif to < 0:
+            e = 'InvalidArgument(timeout)'
+        else:
+            e = f'BadUrl({digest(url.encode())},{bad_url_at(url.encode())})'
+        u = self.fresh('url')
+        code.append(f'val {u} = {lit(url)}')
+        self.raw(code, out, [f'opened(WebSocket.connect({u}, "", {mx}, {to}))'], [e])
         hdr = r.choice(['Host: x', 'Upgrade: y', 'bad header', 'X-Ok: 1\r\nSec-WebSocket-Key: k',
                         'X: \x01'])
-        self.raw(code, out, [f'WebSocket.connect("ws://127.0.0.1:1/", {lit(hdr)}, 100, 100).error'], [6006])
-        self.raw(code, out, ['WebSocket.is_open(WebSocket(0))', 'WebSocket.receive(WebSocket(12345), 10).error',
-                             'WebSocket.send_text(WebSocket(-7), "x", 10)'], ['false', 6005, 6005])
+        self.raw(code, out, [f'opened(WebSocket.connect("ws://127.0.0.1:1/", {lit(hdr)}, 100, 100))'],
+                 ['InvalidArgument(headers)'])
+        # the arguments are looked at in the order of the parameters'
+        # checks, the URL last
+        protos = r.choice([['a', 'a'], ['b d'], [''], ['ok', 'a,b'], ['x', 'y', 'x']])
+        hdr2, to2 = r.choice(['', 'X-Ok: 1', 'Connection: close']), r.choice([-1, 100, 100])
+        e = 'InvalidArgument(timeout)' if to2 < 0 else 'InvalidArgument(headers)' if 'Conn' in hdr2 else \
+            'InvalidArgument(protocols)'
+        self.raw(code, out, ['opened(WebSocket.connect_with_protocols("ws://h h/", ' + lit(hdr2) + ', [' +
+                             ', '.join(lit(p) for p in protos) + f'], 100, {to2}))'], [e])
+        self.raw(code, out, ['opened(WebSocket.connect("ws://127.0.0.1:1/x", "", 100, 2000))'], ['Connect'])
+        self.raw(code, out, ['WebSocket.is_open(WebSocket(0))', 'show(WebSocket.receive(WebSocket(12345), 10))',
+                             'done(WebSocket.send_text(WebSocket(-7), "x", 10))',
+                             'show(WebSocket.receive(WebSocket(0), -1))',
+                             'done(WebSocket.ping(WebSocket(4242), "' + 'p' * 126 + '", -1))',
+                             'done(WebSocket.close(WebSocket(99999), 99, "", -1))'],
+                 ['false', 'Closed', 'Closed', 'Closed', 'Closed', 'Closed'])
+        self.line(code, out, ['WebSocket.protocol(WebSocket(31337))'], [''])
         return Probe(code, out)
 
     def probe_kinds(self):

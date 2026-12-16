@@ -87,6 +87,11 @@ Iron_Result_TcpSocket_Error Iron_TcpListener_accept_result(Iron_TcpListener l, i
 Iron_Result_TcpSocket_Error   iron_net_tcp_dial_raw(Iron_String host, int64_t port, int64_t timeout);
 Iron_Result_TcpListener_Error iron_net_tcp_listen_raw(Iron_String host, int64_t port);
 
+/* The same dial for a module whose Iron side reports a failed connect as
+ * a NetError (websocket: `WebSocketError.Connect`): the thread's last
+ * error is left as `Net._tcp_dial` leaves it, for `Net._error` to read. */
+Iron_Result_TcpSocket_Error   iron_net_tcp_dial_raw_reported(Iron_String host, int64_t port, int64_t timeout);
+
 /* One read of up to max_bytes as a String ("" with code 0 at end of
  * stream), and a write of the whole buffer (the count is what was
  * written, also on a failure). */

@@ -4,7 +4,9 @@
 #include "runtime/iron_errors.h"
 #include "stdlib/iron_http.h"
 #include "stdlib/iron_net.h"
+#include "stdlib/iron_tls.h"
 #include "stdlib/iron_websocket.h"
+#include "support/websocket_test.h"
 
 #include <stdint.h>
 #include <stdio.h>
@@ -133,11 +135,11 @@ static void *serve_wss_once(void *pointer) {
         Iron_httpsconnectionresult_dispose(accepted);
         return NULL;
     }
-    Iron_WebSocketResult upgraded = Iron_httpsconnection_upgrade_websocket(
-        accepted.connection, request, 1024, TEST_IO_TIMEOUT_MS);
+    WsOpened upgraded = ws_upgrade_tls(
+        accepted.connection, request, istr(""), 1024, TEST_IO_TIMEOUT_MS);
     if (upgraded.error != 0) {
         test->error = upgraded.error;
-        Iron_websocketresult_release(upgraded);
+        ws_opened_release(upgraded);
         Iron_httprequest_dispose(request);
         Iron_httpsconnection_close(accepted.connection);
         Iron_httpsconnectionresult_dispose(accepted);
@@ -149,21 +151,21 @@ static void *serve_wss_once(void *pointer) {
     Iron_httpsconnection_close(accepted.connection);
     Iron_httpsconnection_close(accepted.connection);
     Iron_httpsconnectionresult_dispose(accepted);
-    Iron_WebSocketMessage message = Iron_websocket_receive(upgraded.socket, TEST_IO_TIMEOUT_MS);
+    WsReceived message = ws_receive(upgraded.socket, TEST_IO_TIMEOUT_MS);
     if (message.error != 0 || message.kind != IRON_WEBSOCKET_TEXT) {
         test->error = message.error ? message.error : -1;
     } else {
-        test->error = Iron_websocket_send_text(upgraded.socket, message.data, TEST_IO_TIMEOUT_MS);
+        test->error = Iron_websocket__send_text(upgraded.socket, message.data, TEST_IO_TIMEOUT_MS);
     }
-    Iron_websocketmessage_release(message);
+    ws_received_release(message);
     if (!test->error) {
-        Iron_WebSocketMessage close = Iron_websocket_receive(upgraded.socket, TEST_IO_TIMEOUT_MS);
+        WsReceived close = ws_receive(upgraded.socket, TEST_IO_TIMEOUT_MS);
         if (close.error != 0 || close.kind != IRON_WEBSOCKET_CLOSE)
             test->error = close.error ? close.error : -2;
-        Iron_websocketmessage_release(close);
+        ws_received_release(close);
     }
     Iron_websocket_abort(upgraded.socket);
-    Iron_websocketresult_release(upgraded);
+    ws_opened_release(upgraded);
     return NULL;
 }
 
@@ -184,11 +186,11 @@ static void *serve_wss_concurrent(void *pointer) {
         Iron_httpsconnectionresult_dispose(accepted);
         return NULL;
     }
-    Iron_WebSocketResult upgraded = Iron_httpsconnection_upgrade_websocket(
-        accepted.connection, request, 1024, TEST_IO_TIMEOUT_MS);
+    WsOpened upgraded = ws_upgrade_tls(
+        accepted.connection, request, istr(""), 1024, TEST_IO_TIMEOUT_MS);
     if (upgraded.error != 0) {
         test->error = upgraded.error;
-        Iron_websocketresult_release(upgraded);
+        ws_opened_release(upgraded);
         Iron_httprequest_dispose(request);
         Iron_httpsconnection_close(accepted.connection);
         Iron_httpsconnectionresult_dispose(accepted);
@@ -197,23 +199,23 @@ static void *serve_wss_concurrent(void *pointer) {
     Iron_httprequest_dispose(request);
     Iron_httpsconnectionresult_dispose(accepted);
     for (int i = 0; i < WSS_WRITERS && test->error == 0; i++) {
-        Iron_WebSocketMessage message = Iron_websocket_receive(upgraded.socket, TEST_IO_TIMEOUT_MS);
+        WsReceived message = ws_receive(upgraded.socket, TEST_IO_TIMEOUT_MS);
         if (message.error != 0 || message.kind != IRON_WEBSOCKET_TEXT) {
             test->error = message.error ? message.error : -10;
-            Iron_websocketmessage_release(message);
+            ws_received_release(message);
             break;
         }
-        test->error = Iron_websocket_send_text(upgraded.socket, message.data, TEST_IO_TIMEOUT_MS);
-        Iron_websocketmessage_release(message);
+        test->error = Iron_websocket__send_text(upgraded.socket, message.data, TEST_IO_TIMEOUT_MS);
+        ws_received_release(message);
     }
     if (test->error == 0) {
-        Iron_WebSocketMessage close = Iron_websocket_receive(upgraded.socket, TEST_IO_TIMEOUT_MS);
+        WsReceived close = ws_receive(upgraded.socket, TEST_IO_TIMEOUT_MS);
         if (close.error != 0 || close.kind != IRON_WEBSOCKET_CLOSE)
             test->error = close.error ? close.error : -11;
-        Iron_websocketmessage_release(close);
+        ws_received_release(close);
     }
     Iron_websocket_abort(upgraded.socket);
-    Iron_websocketresult_release(upgraded);
+    ws_opened_release(upgraded);
     return NULL;
 }
 
@@ -230,7 +232,7 @@ typedef struct WssReaderCase {
 
 static void *send_wss_message(void *pointer) {
     WssWriterCase *writer = (WssWriterCase *)pointer;
-    writer->error = Iron_websocket_send_text(
+    writer->error = Iron_websocket__send_text(
         writer->socket, writer->payload, TEST_IO_TIMEOUT_MS);
     return NULL;
 }
@@ -238,13 +240,13 @@ static void *send_wss_message(void *pointer) {
 static void *receive_wss_echoes(void *pointer) {
     WssReaderCase *reader = (WssReaderCase *)pointer;
     for (int i = 0; i < WSS_WRITERS; i++) {
-        Iron_WebSocketMessage message = Iron_websocket_receive(reader->socket, TEST_IO_TIMEOUT_MS);
+        WsReceived message = ws_receive(reader->socket, TEST_IO_TIMEOUT_MS);
         if (message.error != 0 || message.kind != IRON_WEBSOCKET_TEXT) {
             reader->error = message.error ? message.error : -20;
-            Iron_websocketmessage_release(message);
+            ws_received_release(message);
             return NULL;
         }
-        Iron_websocketmessage_release(message);
+        ws_received_release(message);
     }
     return NULL;
 }
@@ -535,10 +537,10 @@ static void *serve_then_use_closed_connection(void *pointer) {
     test->late_send = Iron_httpsconnection_send_response(copy, response, 10);
     test->late_keep_alive = Iron_httpsconnection_send_response_keep_alive(
         copy, response, true, 10);
-    Iron_WebSocketResult upgraded = Iron_httpsconnection_upgrade_websocket(
-        copy, request, 1024, 10);
+    WsOpened upgraded = ws_upgrade_tls(
+        copy, request, istr(""), 1024, 10);
     test->late_upgrade = upgraded.error;
-    Iron_websocketresult_release(upgraded);
+    ws_opened_release(upgraded);
     Iron_httpresponse_dispose(response);
     Iron_httprequest_dispose(request);
     Iron_httpsconnectionresult_dispose(accepted);
@@ -681,22 +683,47 @@ void test_wss_verified_upgrade_and_message_roundtrip(void) {
     TEST_ASSERT_EQUAL_INT(0, thread_start(&thread, serve_wss_once, &server));
     char url[128];
     snprintf(url, sizeof(url), "wss://localhost:%lld/events", (long long)port);
-    Iron_WebSocketResult connected = Iron_websocket_connect_with_ca(
+    WsOpened connected = ws_connect_with_ca(
         istr(url), istr(""), istr(certificate_path), 1024, TEST_IO_TIMEOUT_MS);
     TEST_ASSERT_EQUAL_INT64(0, connected.error);
-    TEST_ASSERT_EQUAL_INT64(0, Iron_websocket_send_text(
+    TEST_ASSERT_EQUAL_INT64(0, Iron_websocket__send_text(
         connected.socket, istr("secure websocket"), TEST_IO_TIMEOUT_MS));
-    Iron_WebSocketMessage echoed = Iron_websocket_receive(connected.socket, TEST_IO_TIMEOUT_MS);
+    WsReceived echoed = ws_receive(connected.socket, TEST_IO_TIMEOUT_MS);
     TEST_ASSERT_EQUAL_INT64(0, echoed.error);
     TEST_ASSERT_EQUAL_INT64(IRON_WEBSOCKET_TEXT, echoed.kind);
     TEST_ASSERT_EQUAL_STRING_LEN("secure websocket",
         iron_string_cstr(&echoed.data), strlen("secure websocket"));
-    TEST_ASSERT_EQUAL_INT64(0, Iron_websocket_close(
+    TEST_ASSERT_EQUAL_INT64(0, Iron_websocket__close(
         connected.socket, 1000, istr("done"), TEST_IO_TIMEOUT_MS));
     TEST_ASSERT_EQUAL_INT(0, thread_join(thread));
     TEST_ASSERT_EQUAL_INT64(0, server.error);
-    Iron_websocketmessage_release(echoed);
-    Iron_websocketresult_release(connected);
+    ws_received_release(echoed);
+    ws_opened_release(connected);
+    Iron_httpsserver_close(server.server);
+}
+
+/* #1882: a wss connect that TLS refuses is IRON_WS_ERROR_TLS, and what the
+ * Iron side reads is the TLS layer's record of that failure, also when
+ * other TLS work replaced the thread's last TLS error in between. */
+void test_wss_untrusted_certificate_keeps_the_tls_cause(void) {
+    int64_t port = 0;
+    TlsServerCase server;
+    TLS_THREAD thread;
+    start_case(&server, &thread, 0, &port);
+    char url[128];
+    snprintf(url, sizeof(url), "wss://localhost:%lld/", (long long)port);
+    WsOpened connected = ws_connect(istr(url), istr(""), 1024, TEST_IO_TIMEOUT_MS);
+    TEST_ASSERT_EQUAL_INT64(IRON_WS_ERROR_TLS, connected.error);
+    TEST_ASSERT_EQUAL_INT64(0, connected.socket.handle);
+    TEST_ASSERT_EQUAL_INT(IRON_TLS_VERIFY, iron_tls_last_error()->kind);
+    Iron_TlsError other = iron_tls_error_of_kind(IRON_TLS_CONTEXT);
+    iron_tls_remember_error(&other, "");
+    TEST_ASSERT_EQUAL_INT(IRON_TLS_CONTEXT, iron_tls_last_error()->kind);
+    TEST_ASSERT_EQUAL_INT64(IRON_WS_ERROR_TLS, Iron_websocket__error_kind());
+    TEST_ASSERT_EQUAL_INT(IRON_TLS_VERIFY, iron_tls_last_error()->kind);
+    TEST_ASSERT_EQUAL_STRING("localhost", iron_tls_last_error_name());
+    TEST_ASSERT_EQUAL_INT(0, thread_join(thread));
+    ws_opened_release(connected);
     Iron_httpsserver_close(server.server);
 }
 
@@ -711,7 +738,7 @@ void test_wss_concurrent_reader_and_writers(void) {
     char url[128];
     snprintf(url, sizeof(url), "wss://localhost:%lld/concurrent",
              (long long)port);
-    Iron_WebSocketResult connected = Iron_websocket_connect_with_ca(
+    WsOpened connected = ws_connect_with_ca(
         istr(url), istr(""), istr(certificate_path), 1024, TEST_IO_TIMEOUT_MS);
     TEST_ASSERT_EQUAL_INT64(0, connected.error);
 
@@ -736,11 +763,11 @@ void test_wss_concurrent_reader_and_writers(void) {
     }
     TEST_ASSERT_EQUAL_INT(0, thread_join(reader_thread));
     TEST_ASSERT_EQUAL_INT64(0, reader.error);
-    TEST_ASSERT_EQUAL_INT64(0, Iron_websocket_close(
+    TEST_ASSERT_EQUAL_INT64(0, Iron_websocket__close(
         connected.socket, 1000, istr("concurrency done"), TEST_IO_TIMEOUT_MS));
     TEST_ASSERT_EQUAL_INT(0, thread_join(server_thread));
     TEST_ASSERT_EQUAL_INT64(0, server.error);
-    Iron_websocketresult_release(connected);
+    ws_opened_release(connected);
     Iron_httpsserver_close(server.server);
 }
 
@@ -765,5 +792,6 @@ int main(void) {
     RUN_TEST(test_https_connection_close_under_a_read_in_another_thread);
     RUN_TEST(test_wss_verified_upgrade_and_message_roundtrip);
     RUN_TEST(test_wss_concurrent_reader_and_writers);
+    RUN_TEST(test_wss_untrusted_certificate_keeps_the_tls_cause);
     return UNITY_END();
 }
