@@ -42,9 +42,9 @@ cd "${WORK}"
 FIX="${ROOT}/tests/integration/diagnostics/result_discarded.iron"
 passes "${IRONC}" check "${FIX}"
 got="$(grep -A1 '^warning\[W0620\]' <<< "${out}" | sed -n 's/^ *--> .*:\([0-9]*:[0-9]*\)$/\1/p' | tr '\n' ' ')"
-want="25:5 26:5 27:5 29:5 30:5 31:11 32:19 32:35 33:19 34:25 35:26 38:25 39:28 "
+want="25:5 26:5 27:5 29:5 30:5 31:11 32:19 32:35 33:19 34:25 35:26 38:25 39:28 76:5 "
 [ "${got}" = "${want}" ] || { echo "${out}"; fail "W0620 at '${got}', wanted '${want}'"; }
-[ "$(grep -c '^warning' <<< "${out}")" = 13 ] || fail "the fixture has a warning that is not W0620"
+[ "$(grep -c '^warning' <<< "${out}")" = 14 ] || fail "the fixture has a warning that is not W0620"
 
 # 2. The flag of ironc.
 cat > drops.iron <<'IRON'

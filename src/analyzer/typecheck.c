@@ -16314,7 +16314,22 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
                  * carry is lost without a trace. Only Result; `val _ = e`
                  * is the way to drop one on purpose. */
                 Iron_Type *st = check_expr(ctx, node);
-                if (is_prelude_result(st)) {
+                /* One warning for a statement: the body of a generic
+                 * function is checked once for each instance, and each
+                 * names another Result. The first one is kept. */
+                bool reported = false;
+                for (int i = 0; st && i < ctx->diags->count && !reported; i++) {
+                    const Iron_Diagnostic *o = &ctx->diags->items[i];
+                    reported = o->code == IRON_WARN_RESULT_DISCARDED &&
+                               o->level == IRON_DIAG_WARNING &&
+                               o->span.line == node->span.line && o->span.col == node->span.col &&
+                               o->span.end_line == node->span.end_line &&
+                               o->span.end_col == node->span.end_col &&
+                               (o->span.filename == node->span.filename ||
+                                (o->span.filename && node->span.filename &&
+                                 strcmp(o->span.filename, node->span.filename) == 0));
+                }
+                if (!reported && is_prelude_result(st)) {
                     bool call = node->kind == IRON_NODE_CALL || node->kind == IRON_NODE_METHOD_CALL;
                     char msg[512];
                     snprintf(msg, sizeof(msg),

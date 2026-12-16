@@ -68,8 +68,7 @@ extern char **environ;
 
 /* ── Runtime path resolution ─────────────────────────────────────────────── */
 
-/* resolve_self_dir: fills buf with the directory containing this binary.
-   Returns 0 on success, -1 on error. */
+/* --warnings-as-errors (#2078); see build.h. */
 static bool g_warnings_as_errors = false;
 
 void iron_warnings_as_errors_set(bool on) { g_warnings_as_errors = on; }
@@ -84,11 +83,15 @@ int iron_warnings_as_errors_count(const Iron_DiagList *diags) {
         n++;
     }
     if (n > 0)
-        fprintf(stderr, "error: %d warning%s treated as %s (--warnings-as-errors, or warnings_as_errors = \"on\" in iron.toml)\n",
+        fprintf(stderr,
+                "error: %d warning%s treated as %s (--warnings-as-errors, or "
+                "warnings_as_errors = \"on\" in iron.toml)\n",
                 n, n == 1 ? "" : "s", n == 1 ? "an error" : "errors");
     return n;
 }
 
+/* resolve_self_dir: fills buf with the directory containing this binary.
+   Returns 0 on success, -1 on error. */
 static int resolve_self_dir(char *buf, size_t buf_size) {
 #ifdef __APPLE__
     uint32_t size = (uint32_t)buf_size;

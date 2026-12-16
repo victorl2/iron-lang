@@ -68,3 +68,15 @@ func main() {
     val _ = every_position(c)
     val _ = used(c)
 }
+
+-- One warning for the statement of a generic body, whatever the number of
+-- instances.
+func wrap[T](x: T) -> Result[T, String] { return Result.Ok(x) }
+func generic_drop[T](x: T) {
+    wrap(x)
+}
+func instances() {
+    generic_drop(1)
+    generic_drop("a")
+    generic_drop(Loud(2))
+}

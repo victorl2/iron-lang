@@ -144,7 +144,7 @@ static void pop_scope(ResolveCtx *ctx) {
 static void define_sym(ResolveCtx *ctx, const char *name, Iron_SymbolKind kind,
                         Iron_Node *decl_node, Iron_Span span, bool is_mutable,
                         bool is_private) {
-    /* `val _ = e` evaluates e and discards it (manual 4.1): `_` names
+    /* `val _ = e` evaluates e and discards it (manual 4.2): `_` names
      * nothing, so a scope may hold any number of them. */
     if (kind == IRON_SYM_VARIABLE && name && strcmp(name, "_") == 0) return;
     Iron_Symbol *sym = iron_symbol_create(ctx->arena, name, kind, decl_node, span);
