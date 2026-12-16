@@ -530,7 +530,8 @@ element read out of the collection is a `T?` that is checked with
 `!= null` before use like any other, and `xs.contains(null)` finds a
 null element. A map key mapped to `null` is present: `m.has(k)` is
 `true` and `m.get(k)` returns `null`, while `get` on an absent key still
-panics. Map keys and set items must be `Hashable`, which a nullable type
+panics<!-- unreleased --> (such a map has no `find`, section 9.10: `null` would answer for
+both)<!-- /unreleased -->. Map keys and set items must be `Hashable`, which a nullable type
 is not (`E0206`). In expression position the type argument is written
 the same way: `Map[String, Int?]()`, `Map[String, [Int?]]()`.
 
@@ -4026,7 +4027,7 @@ The rules, all enforced at compile time with `E0328`:
   cannot change meanwhile: a `put`, `remove` or `clear` of it in the
   body is a panic. The key of a map or set lookup
   is lent for the call, whatever its type: `m.get(k)`, `m.get_or(k, d)`,
-  `m.has(k)`, `m.remove(k)`, `s.has(x)` and `s.remove(x)` read a key that
+  <!-- unreleased -->`m.find(k)`, <!-- /unreleased -->`m.has(k)`, `m.remove(k)`, `s.has(x)` and `s.remove(x)` read a key that
   is a binding, a parameter, a field or an element where it is and never
   copy it, and a key that is a fresh value is dropped when the call
   returns. Insertion takes ownership: the key and the value of `put`, the
@@ -9062,6 +9063,7 @@ false 2
 | `m.put(k, v)` | insert or overwrite; the old value is dropped; takes ownership of `k` and `v` |
 | `m.get(k) -> V` | the value; panics when the key is absent; borrows `k` |
 | `m.get_or(k, d) -> V` | the value, or `d` when the key is absent; borrows `k`, takes ownership of `d` |
+| <!-- unreleased -->`m.find(k) -> V?` | a copy of the value, or `null` when the key is absent; borrows `k`<!-- /unreleased --> |
 | `m.has(k) -> Bool` | whether the key is present; borrows `k` |
 | `m.remove(k) -> Bool` | drop the entry; whether it was present; borrows `k` |
 | `m.len() -> Int`, `m.clear()` | entry count; drop every entry |
@@ -9077,7 +9079,7 @@ as well as the value (a value copied out of a binding is retained or
 cloned first; for a list, an interface value or a value holding one the
 copy is written, `E0328`, and a `nocopy` value cannot be inserted from a
 binding, `E0286`). Every read by key borrows the key: `get`, `get_or`,
-`has` and `remove` on a map, `has` and `remove` on a set, on a table held
+<!-- unreleased -->`find`, <!-- /unreleased -->`has` and `remove` on a map, `has` and `remove` on a set, on a table held
 by value or behind a `shared` handle. The key is compared where it is. A
 key that is a binding, a parameter, a field or an element stays with its
 owner, with no copy and no `copy` block run, also when the key is an
@@ -9117,8 +9119,39 @@ request their snapshot explicitly with `m.keys()` or `s.values()`
 (`E0328`).
 Iterating a map or set whose keys hold a `nocopy` value, and `keys()` of one, is `E0286`. Iteration order is unspecified,
 and the loop body must not add or remove entries of the map it iterates.
-`get` on a missing key is a panic ("key not found in map"), so test with
-`has` or use `get_or` when the key may be absent.
+<!-- unreleased -->`get` is the accessor of a key the program knows is there, as `xs[i]` is
+of an index: on a missing key it is a panic ("key not found in map", with
+the line of the call). When a missing key is an ordinary outcome, `find`
+returns a `V?`, a copy of the value or `null`, to check with `!= null`
+like any other optional; `get_or` names a fallback, and `has` only asks.
+
+```iron
+func main() {
+    var prices = Map[String, Float]()
+    prices.put("PETR4", 38.5)
+    val p = prices.find("PETR4")
+    if p != null {
+        println("PETR4 {p}")
+    }
+    if prices.find("VALE3") == null {
+        println("no price for VALE3")
+    }
+}
+```
+
+```output
+PETR4 38.5
+no price for VALE3
+```
+
+`find` exists where it can give that answer. A map that lends its values
+(an interface value, a value holding one, or a `nocopy` part, above) never
+copies them, and no optional holds a loan; a map whose value type is
+already optional (`Map[String, Int?]`) would answer `null` both for an
+absent key and for a key mapped to `null`. `find` on either is `E0220`:
+test `has(k)`, then read the value with `get(k)`.
+<!-- /unreleased --><!-- released: `get` on a missing key is a panic ("key not found in map"), so test with
+`has` or use `get_or` when the key may be absent. -->
 Maps and sets can be elements of a list (`[Map[String, Int]]`,
 `[Set[String]]`): the list owns its tables, `copy()` clones each one, and
 `ms[i].put(k, v)` changes the table in place. A list of channels

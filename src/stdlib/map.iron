@@ -15,6 +15,7 @@
 --   m.put(key: K, value: V)          insert or overwrite; needs var
 --   m.get(key: K) -> V               panics when the key is absent
 --   m.get_or(key: K, default: V) -> V
+--   m.find(key: K) -> V?             null when the key is absent
 --   m.has(key: K) -> Bool
 --   m.remove(key: K) -> Bool         whether the key was present; needs var
 --   m.len() -> Int
@@ -26,7 +27,7 @@
 --   for (k, v) in m { ... }          read-only key and value (see below)
 --
 -- put takes ownership of its key and value. Every read by key (get,
--- get_or, has, remove) borrows the key: a key with an owner is not copied,
+-- get_or, find, has, remove) borrows the key: a key with an owner is not copied,
 -- and a temporary key is dropped after the call. get_or takes ownership of
 -- its default.
 --
@@ -34,6 +35,12 @@
 -- part. For interface values get_or requires an explicit .copy(); for a
 -- nocopy part, get_or, values and copy are E0286. An interface key needs
 -- an explicit keys() snapshot for iteration. See manual sections 6.8 and 9.10.
+--
+-- get is the accessor of a key the program knows is there; find is the
+-- lookup whose absent key is an ordinary outcome (#1874). find is E0220 on
+-- a map that lends its values (no optional holds a loan) and on a map
+-- whose value type is already optional (null would answer for an absent
+-- key and for a key mapped to null): has and get read those.
 
 object Map[K: Hashable, V] {
     val inner: Int  -- opaque storage; the C runtime holds the real Iron_Map_<K>_<V>

@@ -644,7 +644,9 @@ true false
 type arguments written out, or taken from the expected type
 (`var counts: Map[String, Int] = Map()`). Keys must be `Int`, `Bool`, `String` or an
 object that implements `Hashable` (`hash()` and `equals()`). `get` panics
-on a missing key, so use `has` or `get_or`; `put`, `remove`, `clear` and
+on a missing key, so use `has` or `get_or`<!-- unreleased -->, or `find(k)`, which returns a
+`V?` (`null` when the key is absent; not available when the value is an
+interface value, holds a `Box`, or is already optional)<!-- /unreleased -->; `put`, `remove`, `clear` and
 `add` need a `var` binding; a map is never duplicated implicitly (`copy()`
 or `take()` it); iterate with `for (k, v) in m` or `for x in s`.
 

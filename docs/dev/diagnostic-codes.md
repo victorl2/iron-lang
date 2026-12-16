@@ -49,7 +49,7 @@ the invalid internal state being reported.
 | E0217 | `IRON_ERR_ARG_TYPE` | Call argument has the wrong type. | Pass `String` to an `Int` parameter. | emitted |
 | E0218 | `IRON_ERR_NOT_CALLABLE` | Expression cannot be called. | `val n = 1` then `n()`. | emitted |
 | E0219 | `IRON_ERR_NO_SUCH_FIELD` | Type has no requested field. | Read `p.missing`. | emitted |
-| E0220 | `IRON_ERR_NO_SUCH_METHOD` | Type has no requested method. | Call `p.missing()`, or index a collection through a pointer. | emitted |
+| E0220 | `IRON_ERR_NO_SUCH_METHOD` | Type has no requested method. Also `find` on a map that has no answer to give: one that lends its values, or whose value type is already optional. | Call `p.missing()`, or index a collection through a pointer; `m.find(k)` with `m: Map[String, Int?]`. | emitted |
 | E0221 | `IRON_ERR_PRIVATE_ACCESS` | Legacy private-access diagnostic. | No current trigger; cross-file access uses E0320. | retired |
 | E0222 | `IRON_ERR_NUMERIC_CONVERSION` | Numeric kinds cannot be mixed implicitly. | Add an `Int` and a `Float`. | emitted |
 | E0223 | `IRON_ERR_CIRCULAR_TYPE` | By-value type recursively contains itself: through fields, `T?`, tuples, fixed arrays, enum payloads (other than the enum itself) or an interface's implementors. The message names the cycle. | `object Node { val next: Node }`, `object B impl I { val inner: I }` | emitted |
