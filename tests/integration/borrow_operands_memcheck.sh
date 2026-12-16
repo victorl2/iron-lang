@@ -157,7 +157,7 @@ for f in "${TESTS}"/integration/operand_kept/stopped_*.iron; do
         { cat "${work}/${name}.out"; fail "stopped somewhere else: ${f}"; }
     stopped=$((stopped + 1))
 done
-[ "${stopped}" -ge 7 ] || fail "only ${stopped} stopped fixtures found"
+[ "${stopped}" -ge 9 ] || fail "only ${stopped} stopped fixtures found"
 
 # The cost: a retain or a pin only where something can free the operand.
 cost="${TESTS}/integration/operand_kept_cost.iron"

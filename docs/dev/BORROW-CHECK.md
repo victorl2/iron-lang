@@ -2518,6 +2518,19 @@ was read out of, and the hold or the pin of that place covers it
 caller holds counts as the callee's own (`place_is_private`), as it did
 when it was copied.
 
+A hold of a place inside an element of a list pins that list
+(`match_subject_lists`), as it does for an operand beside a function value
+(#2023). So a callee that grows the list it was lent an interface value
+out of stops with the pin's panic, also when it does not read the
+parameter again; main's compiler ran such a program and read freed memory
+when it did read (`operand_kept/stopped_interface_callee_grows`). The
+checker rejects the call with E0377 where it runs. An enum in an element
+is copied instead and its callee may grow the list.
+
+The loop variable of a `for` over a list whose element the callee replaces
+where it is (`ts[0] = ...`) is not covered by the pin, which only stops a
+change of the list: that is #1538, decided as a rule of the language.
+
 The parts:
 
 - `shared_change.c` computes one bit per function on the LIR before SSA
