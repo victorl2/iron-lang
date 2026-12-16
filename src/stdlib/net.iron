@@ -308,13 +308,9 @@ patch object IPv4Addr {
 
     -- The text form. An octet outside 0..255 stops the program: such a
     -- value is not an address.
-    static func format(a: IPv4Addr) -> String {
-        assert(__ipv4_valid(a), "IPv4Addr.format: an octet is outside 0..255")
-        return IPv4Addr._format(a)
-    }
+    static func format(a: IPv4Addr) -> String {}
 
     static func _parse(s: String) -> IPv4Addr {}
-    static func _format(a: IPv4Addr) -> String {}
 }
 
 patch object IPv6Addr {
@@ -330,13 +326,9 @@ patch object IPv6Addr {
     -- The text form, with `%zone` when the address has one. `bytes` that
     -- is not 16 bytes long stops the program: such a value is not an
     -- address.
-    static func format(a: IPv6Addr) -> String {
-        assert(a.bytes.byte_len() == 16, "IPv6Addr.format: bytes is not 16 bytes long")
-        return IPv6Addr._format(a)
-    }
+    static func format(a: IPv6Addr) -> String {}
 
     static func _parse(s: String) -> IPv6Addr {}
-    static func _format(a: IPv6Addr) -> String {}
 }
 
 patch object Net {

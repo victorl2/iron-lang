@@ -1,0 +1,11 @@
+-- @expect-panic: IPv4Addr.format: an octet is outside 0..255
+-- An IPv4Addr with an octet outside 0..255 is not an address. Its text
+-- form used to be "", a failure reported as a valid String; asking for it
+-- now stops the program (#1879).
+import net
+
+func main() {
+    println(IPv4Addr.format(IPv4Addr(10, 0, 0, 1)))
+    println(IPv4Addr.format(IPv4Addr(256, 0, 0, 1)))
+    println("not reached")
+}

@@ -1427,9 +1427,9 @@ Iron_Result_UdpSocket_NetError Iron_Net_udp_bind_result(Iron_String host, int64_
                        (const char *)&v6only, sizeof(v6only));
         }
 
-        int one = 1;
-        setsockopt(s, SOL_SOCKET, SO_REUSEADDR,
-                   (const char *)&one, sizeof(one));
+        /* No SO_REUSEADDR: on a UDP socket it lets a second socket bind
+         * an address and port that are in use, and the datagrams then
+         * reach only one of the two. A bind of a port in use fails. */
 
         if (bind(s, ai->ai_addr, (socklen_t)ai->ai_addrlen) != 0) {
             last_err = IRON_NET_LAST_ERR();
@@ -2269,10 +2269,30 @@ Iron_IPv6Addr Iron_ipv6addr__parse(Iron_String s) {
     return r.v0;
 }
 
-/* The wrappers stop the program on an address value that has no text
- * form before they call these. */
-Iron_String Iron_ipv4addr__format(Iron_IPv4Addr a) { return Iron_Net_ipv4addr_format(a); }
-Iron_String Iron_ipv6addr__format(Iron_IPv6Addr a) { return Iron_Net_ipv6addr_format(a); }
+/* `IPv4Addr.format` and `IPv6Addr.format` of net.iron. A value that names
+ * no address broke the invariant of its type: the program stops, as it
+ * does on an index out of range (it used to get ""). */
+static IRON_NORETURN void iron_net_panic_address(const char *what) {
+    fflush(stdout);
+    fprintf(stderr, "iron: panic: %s\n", what);
+    fflush(stderr);
+    abort();
+}
+
+Iron_String Iron_ipv4addr_format(Iron_IPv4Addr a) {
+    if (a.a < 0 || a.a > 255 || a.b < 0 || a.b > 255 || a.c < 0 || a.c > 255 ||
+        a.d < 0 || a.d > 255) {
+        iron_net_panic_address("IPv4Addr.format: an octet is outside 0..255");
+    }
+    return Iron_Net_ipv4addr_format(a);
+}
+
+Iron_String Iron_ipv6addr_format(Iron_IPv6Addr a) {
+    if (iron_string_byte_len(&a.bytes) != 16) {
+        iron_net_panic_address("IPv6Addr.format: bytes is not 16 bytes long");
+    }
+    return Iron_Net_ipv6addr_format(a);
+}
 
 Iron_List_Iron_Address Iron_net__lookup_host(Iron_String name, int64_t timeout) {
     net_last_begin();

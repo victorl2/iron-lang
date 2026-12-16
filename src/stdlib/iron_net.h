@@ -321,8 +321,10 @@ int64_t          Iron_net__udp_sendto_v6(Iron_UdpSocket s, Iron_String buf, Iron
 Iron_UdpPacket   Iron_udpsocket__recvfrom(Iron_UdpSocket s, int64_t max_bytes, int64_t timeout);
 Iron_IPv4Addr    Iron_ipv4addr__parse(Iron_String s);
 Iron_IPv6Addr    Iron_ipv6addr__parse(Iron_String s);
-Iron_String      Iron_ipv4addr__format(Iron_IPv4Addr a);
-Iron_String      Iron_ipv6addr__format(Iron_IPv6Addr a);
+/* `IPv4Addr.format`, `IPv6Addr.format`: stop the program on a value that
+ * names no address. */
+Iron_String      Iron_ipv4addr_format(Iron_IPv4Addr a);
+Iron_String      Iron_ipv6addr_format(Iron_IPv6Addr a);
 Iron_List_Iron_Address Iron_net__lookup_host(Iron_String name, int64_t timeout);
 
 /* The last error of this thread. `kind` is the NetError variant (see

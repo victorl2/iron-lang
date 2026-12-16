@@ -1,0 +1,273 @@
+-- Every way a net operation fails, and what the error keeps (#1879).
+--
+-- net used to return (value, NetError) tuples: the value could be read
+-- without looking at the error (a socket with fd -1, "", the address
+-- 0.0.0.0), the end of a stream was ("", 0), the same as a read of zero
+-- bytes, and the error was a translated code without the system's error
+-- number, the address or the bytes written. Each operation now returns a
+-- Result whose NetError says which failure it was and keeps what is
+-- known. One line of output per cause.
+import net
+import time
+
+-- Error numbers differ between systems: Linux, macOS, Windows.
+func is_errno(n: Int, linux: Int, mac: Int, windows: Int) -> Bool {
+    return n == linux or n == mac or n == windows
+}
+
+func show(e: NetError) -> String {
+    match e {
+        NetError.InvalidArgument(name) -> return "InvalidArgument({name})"
+        NetError.BadAddress(text) -> return "BadAddress({text})"
+        NetError.Resolve(host, code, message) -> return "Resolve({host}, code {code != 0}, message {message != ""})"
+        NetError.Refused(endpoint, n) -> return "Refused({endpoint}, ECONNREFUSED {is_errno(n, 111, 61, 10061)})"
+        NetError.AddressInUse(endpoint, n) -> return "AddressInUse(endpoint {endpoint.starts_with("127.0.0.1:")}, EADDRINUSE {is_errno(n, 98, 48, 10048)})"
+        NetError.Reset(endpoint, n, written) -> return "Reset(endpoint {endpoint.starts_with("127.0.0.1:")}, errno {n != 0}, {written})"
+        NetError.TimedOut(endpoint, timeout, written) -> return "TimedOut({endpoint}, {timeout}, {written})"
+        NetError.MessageTooLarge(endpoint, length) -> return "MessageTooLarge({endpoint}, {length})"
+        else -> return "{e}"
+    }
+    return ""
+}
+
+func outcome[T](r: Result[T, NetError]) -> String {
+    match r {
+        Result.Ok(_) -> return "ok"
+        Result.Err(e) -> return show(e)
+    }
+    return ""
+}
+
+func sent(r: Result[Void, NetError]) -> String {
+    match r {
+        Result.Ok(_) -> return "ok"
+        Result.Err(e) -> return show(e)
+    }
+    return ""
+}
+
+func read(s: TcpSocket, max_bytes: Int, timeout: Int) -> String {
+    match TcpSocket.read(s, max_bytes, timeout) {
+        Result.Ok(data) -> {
+            if data != null { return "<{data}>" }
+            return "end of stream"
+        }
+        Result.Err(e) -> return show(e)
+    }
+    return ""
+}
+
+func listen_from(first: Int) -> (TcpListener, Int) {
+    var p = first
+    while p < first + 100 {
+        match Net.tcp_listen("127.0.0.1", p) {
+            Result.Ok(cand) -> return (cand, p)
+            Result.Err(_) -> {}
+        }
+        p += 1
+    }
+    return (TcpListener(-1, 0), 0)
+}
+
+func bind_from(first: Int) -> (UdpSocket, Int) {
+    var p = first
+    while p < first + 100 {
+        match Net.udp_bind("127.0.0.1", p) {
+            Result.Ok(cand) -> return (cand, p)
+            Result.Err(_) -> {}
+        }
+        p += 1
+    }
+    return (UdpSocket(-1, 0), 0)
+}
+
+func dial_and_listen() {
+    println("dial, port out of range: {outcome(Net.tcp_dial("127.0.0.1", 65536, 500))}")
+    println("listen, port out of range: {outcome(Net.tcp_listen("127.0.0.1", -1))}")
+    println("dial, host with a zero byte: {outcome(Net.tcp_dial("127.0.0.1" + String.from_byte(0), 80, 500))}")
+    println("dial, host that does not resolve: {outcome(Net.tcp_dial("no-such-host.invalid", 80, 500))}")
+    println("listen, host that does not resolve: {outcome(Net.tcp_listen("no-such-host.invalid", 0))}")
+    println("dial, nothing listens: {outcome(Net.tcp_dial("127.0.0.1", 1, 2000))}")
+    -- TEST-NET-1 (RFC 5737) answers nothing
+    println("dial, no answer: {outcome(Net.tcp_dial("192.0.2.1", 80, 300))}")
+}
+
+func accepting(l: TcpListener, port: Int) {
+    println("listen, port in use: {outcome(Net.tcp_listen("127.0.0.1", port))}")
+    match TcpListener.accept(l, 50) {
+        Result.Ok(_) -> println("accept, no client: ok")
+        Result.Err(e) -> {
+            match e {
+                NetError.TimedOut(endpoint, timeout, written) -> println("accept, no client: TimedOut(the listener {endpoint == "127.0.0.1:{port}"}, {timeout}, {written})")
+                else -> println("accept, no client: {e}")
+            }
+        }
+    }
+}
+
+func reading(l: TcpListener, port: Int) {
+    val client = Net.tcp_dial("127.0.0.1", port, 5000).expect("dial")
+    val server = TcpListener.accept(l, 5000).expect("accept")
+    println("read, invalid max_bytes: {read(client, -1, 100)}")
+    println("read, zero bytes: {read(client, 0, 100)}")
+    match TcpSocket.read(client, 16, 50) {
+        Result.Ok(_) -> println("read, nothing sent: ok")
+        Result.Err(e) -> {
+            match e {
+                NetError.TimedOut(endpoint, timeout, written) -> println("read, nothing sent: TimedOut(the peer {endpoint == "127.0.0.1:{port}"}, {timeout}, {written})")
+                else -> println("read, nothing sent: {e}")
+            }
+        }
+    }
+    println("write: {sent(TcpSocket.write(server, "bye", 1000))}")
+    TcpSocket.close(server)
+    println("read, data then the end: {read(client, 16, 5000)} {read(client, 16, 5000)}")
+    TcpSocket.close(client)
+    println("read, closed socket: {read(client, 16, 100)}")
+    println("write, closed socket: {sent(TcpSocket.write(client, "x", 100))}")
+}
+
+-- The peer closes with unread data: the connection is reset.
+func resetting(l: TcpListener, port: Int) {
+    val client = Net.tcp_dial("127.0.0.1", port, 5000).expect("dial")
+    val server = TcpListener.accept(l, 5000).expect("accept")
+    println("write: {sent(TcpSocket.write(client, "unread", 1000))}")
+    Time.sleep(100)
+    TcpSocket.close(server)
+    println("read, after a reset: {read(client, 16, 5000)}")
+    -- the reset was reported; the connection is gone for a write too
+    var result = "ok"
+    var tries = 0
+    while result == "ok" and tries < 50 {
+        result = sent(TcpSocket.write(client, "more", 1000))
+        tries += 1
+        if result == "ok" { Time.sleep(10) }
+    }
+    println("write, peer gone: {result}")
+    TcpSocket.close(client)
+}
+
+-- The peer never reads: the write fills the buffers and its budget ends.
+func write_timeout(l: TcpListener, port: Int) {
+    val client = Net.tcp_dial("127.0.0.1", port, 5000).expect("dial")
+    val server = TcpListener.accept(l, 5000).expect("accept")
+    val big = "0123456789abcdef".repeat(4194304)
+    match TcpSocket.write(client, big, 300) {
+        Result.Ok(_) -> println("write, peer does not read: ok")
+        Result.Err(e) -> {
+            match e {
+                NetError.TimedOut(endpoint, timeout, written) -> println("write, peer does not read: TimedOut(the peer {endpoint == "127.0.0.1:{port}"}, {timeout}, some bytes {written > 0 and written < big.byte_len()})")
+                else -> println("write, peer does not read: {e}")
+            }
+        }
+    }
+    TcpSocket.close(client)
+    TcpSocket.close(server)
+}
+
+func datagrams() {
+    println("bind, port out of range: {outcome(Net.udp_bind("127.0.0.1", 70000))}")
+    println("bind, host that does not resolve: {outcome(Net.udp_bind("no-such-host.invalid", 0))}")
+    val (rx, port) = bind_from(34940)
+    println("bind, port in use: {outcome(Net.udp_bind("127.0.0.1", port))}")
+    val tx = Net.udp_bind("127.0.0.1", 0).expect("bind")
+    val lo = IPv4Addr.parse("127.0.0.1").expect("address")
+    println("send, too large: {sent(Net.udp_sendto_v4(tx, "x".repeat(70000), lo, 9, 100))}")
+    println("send, port out of range: {sent(Net.udp_sendto_v4(tx, "x", lo, 65536, 100))}")
+    println("send, an address value that names none: {sent(Net.udp_sendto_v4(tx, "x", IPv4Addr(127, 0, 0, 300), 9, 100))}")
+    println("send, IPv6 bytes that are not 16: {sent(Net.udp_sendto_v6(tx, "x", IPv6Addr("abc", ""), 9, 100))}")
+    val scoped = IPv6Addr.parse("fe80::1%no-such-interface").expect("address")
+    println("send, a zone that names no interface: {sent(Net.udp_sendto_v6(tx, "x", scoped, 9, 100))}")
+    println("receive, invalid max_bytes: {outcome(UdpSocket.recvfrom(rx, 0, 100))}")
+    match UdpSocket.recvfrom(rx, 16, 50) {
+        Result.Ok(_) -> println("receive, nothing sent: ok")
+        Result.Err(e) -> {
+            match e {
+                NetError.TimedOut(endpoint, timeout, written) -> println("receive, nothing sent: TimedOut(the socket {endpoint == "127.0.0.1:{port}"}, {timeout}, {written})")
+                else -> println("receive, nothing sent: {e}")
+            }
+        }
+    }
+    println("send: {sent(Net.udp_sendto_v4(tx, "abcdefgh", lo, port, 1000))}")
+    match UdpSocket.recvfrom(rx, 4, 5000) {
+        Result.Ok(packet) -> println("receive, datagram longer than max_bytes: <{packet.data}> truncated {packet.truncated} from {packet.address}")
+        Result.Err(e) -> println("receive, datagram longer than max_bytes: {show(e)}")
+    }
+    println("send: {sent(Net.udp_sendto_v4(tx, "", lo, port, 1000))}")
+    match UdpSocket.recvfrom(rx, 4, 5000) {
+        Result.Ok(packet) -> println("receive, empty datagram: <{packet.data}> truncated {packet.truncated}")
+        Result.Err(e) -> println("receive, empty datagram: {show(e)}")
+    }
+    UdpSocket.close(rx)
+    UdpSocket.close(tx)
+    println("receive, closed socket: {outcome(UdpSocket.recvfrom(rx, 16, 100))}")
+    println("send, closed socket: {sent(Net.udp_sendto_v4(tx, "x", lo, port, 100))}")
+}
+
+-- The error keeps the text, whatever is wrong with it.
+func bad_v4(text: String) -> Bool {
+    match IPv4Addr.parse(text) {
+        Result.Ok(_) -> return false
+        Result.Err(e) -> {
+            match e {
+                NetError.BadAddress(kept) -> return kept == text
+                else -> return false
+            }
+        }
+    }
+    return false
+}
+
+func bad_v6(text: String) -> Bool {
+    match IPv6Addr.parse(text) {
+        Result.Ok(_) -> return false
+        Result.Err(e) -> {
+            match e {
+                NetError.BadAddress(kept) -> return kept == text
+                else -> return false
+            }
+        }
+    }
+    return false
+}
+
+func addresses() {
+    val nul = String.from_byte(0)
+    var rejected = 0
+    val v4 = ["", "1.2.3", "1.2.3.4.5", "256.1.1.1", "a.b.c.d", " 1.2.3.4", "1.2.3.4 ",
+              "1.2.3.4" + nul, "1.2.3.4" + nul + "x", "::1", "1".repeat(40)]
+    for text in v4 {
+        if bad_v4(text) { rejected += 1 }
+    }
+    println("IPv4 texts rejected with their text: {rejected} of {v4.len()}")
+    rejected = 0
+    val v6 = ["", ":::", "1::2::3", "gggg::1", "1.2.3.4", "fe80::1%", "::1" + nul, "::1" + nul + "x",
+              "fe80::1%" + "z".repeat(64), "1:2:3:4:5:6:7:8:9", "f".repeat(120)]
+    for text in v6 {
+        if bad_v6(text) { rejected += 1 }
+    }
+    println("IPv6 texts rejected with their text: {rejected} of {v6.len()}")
+    println("the zero address is an address: {outcome(IPv4Addr.parse("0.0.0.0"))} {outcome(IPv6Addr.parse("::"))}")
+}
+
+func names() {
+    println("lookup, a name that does not exist: {outcome(Net.lookup_host("no-such-host.invalid", 5000))}")
+    println("lookup, a name with a zero byte: {outcome(Net.lookup_host("localhost" + String.from_byte(0), 5000))}")
+    -- no budget at all: the answer cannot be there yet
+    println("lookup, no answer in time: {outcome(Net.lookup_host("localhost", 0))}")
+    println("lookup, an address: {outcome(Net.lookup_host("127.0.0.1", 5000))}")
+}
+
+func main() {
+    dial_and_listen()
+    val (l, port) = listen_from(34900)
+    accepting(l, port)
+    reading(l, port)
+    resetting(l, port)
+    write_timeout(l, port)
+    TcpListener.close(l)
+    println("accept, closed listener: {outcome(TcpListener.accept(l, 100))}")
+    datagrams()
+    addresses()
+    names()
+}

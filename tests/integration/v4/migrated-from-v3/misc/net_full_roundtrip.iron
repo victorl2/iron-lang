@@ -1,85 +1,57 @@
--- net_full_roundtrip.iron — Phase 59 P06 end-to-end TCP composition test.
+-- net_full_roundtrip.iron: end-to-end TCP composition test.
 --
 -- Single-process sequential pattern:
---   listen → dial → accept → write → close
+--   listen, dial, accept, write, read, close
 --
 -- On loopback the kernel SYN queue holds the pending TCP connection
 -- between `dial` returning (SYN-ACK complete) and the subsequent
 -- `accept` call, so this sequential form works without spawn and is
 -- deterministic on every supported OS.
 --
--- The `write` step exercises the Iron-level `TcpSocket.write` stub and
--- proves that payloads pushed from Iron source make it through the C
--- send engine and land in the kernel socket buffer without an errno.
---
--- The read step returns an immutable binary-safe String, so this fixture
--- validates payload transfer entirely from Iron source.
+-- The read step returns a binary-safe String, so this fixture validates
+-- payload transfer entirely from Iron source.
 import net
 
-func main() {
-    val (listener, lerr) = Net.tcp_listen("127.0.0.1", 34503)
-    if lerr.code != 0 {
-        println("listen failed: {lerr.code}")
-        return
-    }
+func roundtrip(listener: TcpListener) -> String {
+    -- dial before accept: the accept queue is primed as soon as the TCP
+    -- handshake completes; the accept below dequeues it immediately.
+    val dialed = Net.tcp_dial("127.0.0.1", 34503, 2000)
+    if dialed.is_err() { return "dial failed" }
+    val client = dialed.expect("dial")
 
-    -- dial before accept: loopback SYN buffer briefly holds the pending
-    -- connection. This works reliably on all supported OSes because the
-    -- kernel accept queue is primed as soon as the TCP handshake
-    -- completes; the subsequent accept(1000) dequeues it immediately.
-    val (client, derr) = Net.tcp_dial("127.0.0.1", 34503, 2000)
-    if derr.code != 0 {
-        println("dial failed: {derr.code}")
-        TcpListener.close(listener)
-        return
+    val accepted = TcpListener.accept(listener, 1000)
+    if accepted.is_err() {
+        TcpSocket.close(client)
+        return "accept failed"
     }
+    val server_side = accepted.expect("accept")
 
-    val (server_side, aerr) = TcpListener.accept(listener, 1000)
-    if aerr.code != 0 {
-        println("accept failed: {aerr.code}")
-        TcpSocket.close(client)
-        TcpListener.close(listener)
-        return
+    var outcome = "roundtrip ok"
+    if TcpSocket.write(client, "ping", 1000).is_err() {
+        outcome = "write failed"
+    } else {
+        match TcpSocket.read(server_side, 4, 1000) {
+            Result.Ok(payload) -> {
+                if payload == null {
+                    outcome = "end of stream"
+                } elif payload != "ping" {
+                    outcome = "payload mismatch"
+                }
+            }
+            Result.Err(_) -> { outcome = "read failed" }
+        }
     }
-
-    -- Exercise the Iron-side write path. "ping" is a 4-byte literal;
-    -- iron_tcpsocket_write reads its bytes via iron_string_cstr and
-    -- pushes them through Iron_net_tcp_send_bytes. On loopback the
-    -- kernel buffer will accept all 4 bytes synchronously.
-    val (nw, werr) = TcpSocket.write(client, "ping", 1000)
-    if werr.code != 0 {
-        println("write failed: {werr.code}")
-        TcpSocket.close(client)
-        TcpSocket.close(server_side)
-        TcpListener.close(listener)
-        return
-    }
-    if nw != 4 {
-        println("short write: {nw}")
-        TcpSocket.close(client)
-        TcpSocket.close(server_side)
-        TcpListener.close(listener)
-        return
-    }
-
-    val (payload, rerr) = TcpSocket.read(server_side, 4, 1000)
-    if rerr.code != 0 {
-        println("read failed: {rerr.code}")
-        TcpSocket.close(client)
-        TcpSocket.close(server_side)
-        TcpListener.close(listener)
-        return
-    }
-    if payload != "ping" {
-        println("payload mismatch")
-        TcpSocket.close(client)
-        TcpSocket.close(server_side)
-        TcpListener.close(listener)
-        return
-    }
-
-    println("roundtrip ok")
     TcpSocket.close(client)
     TcpSocket.close(server_side)
-    TcpListener.close(listener)
+    return outcome
+}
+
+func main() {
+    match Net.tcp_listen("127.0.0.1", 34503) {
+        Result.Ok(listener) -> {
+            println(roundtrip(listener))
+            TcpListener.close(listener)
+        }
+        Result.Err(_) -> println("listen failed")
+    }
 }
