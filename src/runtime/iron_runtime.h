@@ -140,12 +140,24 @@ bool     iron_list_is_pinned(const void *buf);
 void     iron_recv_pin(const void *addr);
 void     iron_recv_unpin(const void *addr);
 bool     iron_recv_is_pinned(const void *addr);
+bool     iron_recv_pinned_in(const void *place, size_t size);
 void     iron_recv_pinned_panic(void);
 #define IRON_RECV_PIN_CHECK(p)                                                      \
     do {                                                                            \
         const void *_rc = (const void *)(p);                                        \
         if (atomic_load_explicit(&iron_list_pin_count, memory_order_relaxed) &&     \
             iron_recv_is_pinned(_rc))                                               \
+            iron_recv_pinned_panic();                                               \
+    } while (0)
+/* The same for a write of `n` bytes at `p` that may hold a pinned interface
+ * value anywhere in them: an object, an optional, a fixed array or an enum
+ * that keeps one, or a place of interface type written with a concrete
+ * object (#2105). */
+#define IRON_RECV_PIN_CHECK_IN(p, n)                                                \
+    do {                                                                            \
+        const void *_rc = (const void *)(p);                                        \
+        if (atomic_load_explicit(&iron_list_pin_count, memory_order_relaxed) &&     \
+            iron_recv_pinned_in(_rc, (n)))                                          \
             iron_recv_pinned_panic();                                               \
     } while (0)
 #define IRON_LIST_PIN_CHECK(p)                                                      \

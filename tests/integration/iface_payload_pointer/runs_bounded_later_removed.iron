@@ -1,0 +1,22 @@
+-- #2105: a later element of a bounded vector is removed: the pointer into an
+-- earlier one is good.
+interface Shape {
+    func first() -> *Int
+}
+object Dot impl Shape {
+    val x: Int
+    func first() -> *Int { return self.x }
+}
+object Crate impl Shape {
+    val a: Int
+    val b: Int
+    func first() -> *Int { return self.b }
+}
+
+-- val x = arr.remove(1)
+func main() {
+    var arr: [Shape; <=4] = [Dot(5), Crate(77, 78), Dot(6)]
+    val p = arr[0].first()
+    val x = arr.remove(1)
+    println("{p}")
+}

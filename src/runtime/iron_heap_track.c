@@ -325,6 +325,16 @@ void iron_list_iter_unpin(const void *buf) { if (buf) addr_unpin(buf, 0); }
 void iron_recv_pin(const void *addr) { if (addr) addr_pin(addr, 1); }
 void iron_recv_unpin(const void *addr) { if (addr) addr_unpin(addr, 1); }
 bool iron_recv_is_pinned(const void *addr) { return addr_is_pinned(addr, 1); }
+bool iron_recv_pinned_in(const void *place, size_t size) {
+    uintptr_t lo = (uintptr_t)place;
+    bool pinned = false;
+    if (!place || size == 0) return false;
+    pin_lock();
+    for (size_t i = 0; i < s_npins && !pinned; i++)
+        pinned = s_pins[i].kind == 1 && (uintptr_t)s_pins[i].buf - lo < size;
+    pin_unlock();
+    return pinned;
+}
 
 /* ── Match subjects held for an arm (iron_runtime.h, #1994) ──────────────
  * One entry for each arm that is running with a hold, in the order the

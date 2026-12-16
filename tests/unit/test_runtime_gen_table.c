@@ -267,6 +267,161 @@ void test_stack_ids_never_repeat(void) {
     }
 }
 
+/* Payload generations of interface values (#2105): one per place and
+ * owner, live while the owner is and the place was not written. */
+void test_payload_gen_replaced_and_owner(void) {
+    char place[64];
+    uint64_t owner = iron_gen_new(false);
+    uint64_t g = iron_payload_gen(place, owner);
+    TEST_ASSERT_TRUE(g != owner && iron_gen_live(g));
+    TEST_ASSERT_EQUAL_UINT64(g, iron_payload_gen(place, owner));     /* the same one until it ends */
+    /* a write next to the place leaves it alone, a write of it ends it */
+    iron_payload_replaced(place + 1, 63);
+    iron_payload_replaced(place - 8, 8);
+    TEST_ASSERT_TRUE(iron_gen_live(g));
+    iron_payload_replaced(place, 16);
+    TEST_ASSERT_FALSE(iron_gen_live(g));
+    uint64_t g2 = iron_payload_gen(place, owner);
+    TEST_ASSERT_TRUE(g2 != g && iron_gen_live(g2));
+    /* a second owner of the same address has its own; a write ends both */
+    uint64_t other = iron_gen_new(false);
+    uint64_t g3 = iron_payload_gen(place, other);
+    TEST_ASSERT_TRUE(g3 != g2 && iron_gen_live(g3));
+    /* the end of the owner ends what it owns and nothing else */
+    TEST_ASSERT_TRUE(iron_gen_end(owner));
+    TEST_ASSERT_FALSE(iron_gen_live(g2));
+    TEST_ASSERT_TRUE(iron_gen_live(g3));
+    /* an owner that ended is returned as it is: the pointer is as dead */
+    TEST_ASSERT_EQUAL_UINT64(owner, iron_payload_gen(place, owner));
+    iron_payload_replaced(place, 1);
+    TEST_ASSERT_FALSE(iron_gen_live(g3));
+    TEST_ASSERT_TRUE(iron_gen_end(other));
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_payload_gen_count));
+}
+
+/* A write of many bytes finds every place inside it, in a table that grew,
+ * and a generation that is itself an owner takes what it owns with it. */
+void test_payload_gen_ranges_and_chains(void) {
+    enum { N = 3000 };
+    static char block[N * 24];
+    static uint64_t gens[N];
+    uint64_t owner = iron_gen_new(false);
+    for (int i = 0; i < N; i++) gens[i] = iron_payload_gen(block + i * 24, owner);
+    TEST_ASSERT_EQUAL_UINT64(N, atomic_load(&iron_payload_gen_count));
+    iron_payload_replaced(block + 10 * 24, 5 * 24);                  /* places 10..14 */
+    for (int i = 0; i < 20; i++)
+        TEST_ASSERT_EQUAL_INT(i < 10 || i > 14, iron_gen_live(gens[i]));
+    iron_payload_replaced(block + 100 * 24 + 1, 24);                 /* starts inside 100: only 101 */
+    TEST_ASSERT_TRUE(iron_gen_live(gens[100]));
+    TEST_ASSERT_FALSE(iron_gen_live(gens[101]));
+    TEST_ASSERT_TRUE(iron_gen_live(gens[102]));
+    /* a place inside the payload of another: owned by its generation */
+    char inner[8];
+    uint64_t chained = iron_payload_gen(inner, gens[200]);
+    uint64_t deeper = iron_payload_gen(inner + 4, chained);
+    TEST_ASSERT_TRUE(iron_gen_live(chained) && iron_gen_live(deeper));
+    iron_payload_replaced(block + 200 * 24, 1);
+    TEST_ASSERT_FALSE(iron_gen_live(gens[200]));
+    TEST_ASSERT_FALSE(iron_gen_live(chained));
+    TEST_ASSERT_FALSE(iron_gen_live(deeper));
+    /* the whole block, more 64-byte blocks than the table has buckets */
+    iron_payload_replaced(block, sizeof(block));
+    for (int i = 0; i < N; i++) TEST_ASSERT_FALSE(iron_gen_live(gens[i]));
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_payload_gen_count));
+    TEST_ASSERT_TRUE(iron_gen_end(owner));
+}
+
+/* A place in a scope: its payload generation ends with the scope, at every
+ * depth, and leaving deeper scopes that own none looks nothing up. */
+void test_payload_gen_scopes(void) {
+    char place[4][16];
+    uint64_t glob = iron_payload_gen(place[3], IRON_STACK_GEN_INIT);  /* a global */
+    uint64_t s0 = iron_stack_enter();
+    uint64_t g0 = iron_payload_gen(place[0], iron_stack_gen);
+    uint64_t s1 = iron_stack_enter();
+    uint64_t g1 = iron_payload_gen(place[1], iron_stack_gen);
+    uint64_t outer_seen_inside = iron_payload_gen(place[0], iron_stack_gen);
+    TEST_ASSERT_TRUE(outer_seen_inside != g0);          /* another owner: the inner scope */
+    uint64_t s2 = iron_stack_enter();                   /* owns none */
+    iron_stack_leave(s2);
+    TEST_ASSERT_TRUE(iron_gen_live(g0) && iron_gen_live(g1));
+    iron_stack_leave(s1);
+    TEST_ASSERT_FALSE(iron_gen_live(g1));
+    TEST_ASSERT_FALSE(iron_gen_live(outer_seen_inside));
+    TEST_ASSERT_TRUE(iron_gen_live(g0));
+    /* the same depth again: a new scope, a new generation, the old one dead */
+    s1 = iron_stack_enter();
+    uint64_t g1b = iron_payload_gen(place[1], iron_stack_gen);
+    TEST_ASSERT_TRUE(g1b != g1 && iron_gen_live(g1b));
+    iron_stack_leave(s1);
+    TEST_ASSERT_FALSE(iron_gen_live(g1b));
+    iron_stack_leave(s0);
+    TEST_ASSERT_FALSE(iron_gen_live(g0));
+    TEST_ASSERT_TRUE(iron_gen_live(glob));              /* static storage never ends */
+    iron_payload_replaced(place[3], 1);
+    TEST_ASSERT_FALSE(iron_gen_live(glob));
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_payload_gen_count));
+
+    /* past the 1024 inline depths and past the saturated depth field */
+    const int depth = 66000;
+    uint64_t *saved = (uint64_t *)malloc(sizeof(uint64_t) * depth);
+    uint64_t *gens = (uint64_t *)malloc(sizeof(uint64_t) * depth);
+    TEST_ASSERT_NOT_NULL(saved);
+    TEST_ASSERT_NOT_NULL(gens);
+    static char deep[66000];
+    for (int d = 0; d < depth; d++) {
+        saved[d] = iron_stack_enter();
+        gens[d] = (d % 500 == 0 || d > 65990) ? iron_payload_gen(deep + d, iron_stack_gen) : 0;
+    }
+    TEST_ASSERT_TRUE(iron_gen_live(gens[0]) && iron_gen_live(gens[1500]) && iron_gen_live(gens[65995]));
+    for (int d = depth - 1; d >= 1500; d--) {
+        iron_stack_leave(saved[d]);
+        if (gens[d]) TEST_ASSERT_FALSE(iron_gen_live(gens[d]));
+    }
+    TEST_ASSERT_TRUE(iron_gen_live(gens[1000]));
+    for (int d = 1499; d >= 0; d--) iron_stack_leave(saved[d]);
+    TEST_ASSERT_FALSE(iron_gen_live(gens[1000]));
+    TEST_ASSERT_FALSE(iron_gen_live(gens[0]));
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_payload_gen_count));
+    free(saved);
+    free(gens);
+}
+
+/* A payload generation asked for on another thread for a place in this
+ * thread's scope ends when this thread leaves the scope. */
+typedef struct { const void *place; uint64_t owner, gen; } PayloadCase;
+
+static void *worker_payload(void *arg) {
+    PayloadCase *c = (PayloadCase *)arg;
+    c->gen = iron_payload_gen(c->place, c->owner);
+    return NULL;
+}
+
+void test_payload_gen_cross_thread(void) {
+    char place[8];
+    uint64_t s = iron_stack_enter();
+    PayloadCase c = { place, iron_stack_gen, 0 };
+    iron_thread_t t;
+    TEST_ASSERT_EQUAL_INT(0, iron_thread_create(&t, worker_payload, &c));
+    iron_thread_join(t);
+    TEST_ASSERT_TRUE(c.gen != c.owner && iron_gen_live(c.gen));
+    iron_stack_leave(s);
+    TEST_ASSERT_FALSE(iron_gen_live(c.gen));
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_payload_gen_count));
+}
+
+/* A receiver pin is found by a write of the bytes it lies in. */
+void test_recv_pin_in_range(void) {
+    char obj[48];
+    iron_recv_pin(obj + 16);
+    TEST_ASSERT_TRUE(iron_recv_pinned_in(obj, sizeof(obj)));
+    TEST_ASSERT_TRUE(iron_recv_pinned_in(obj + 16, 1));
+    TEST_ASSERT_FALSE(iron_recv_pinned_in(obj, 16));
+    TEST_ASSERT_FALSE(iron_recv_pinned_in(obj + 17, 31));
+    iron_recv_unpin(obj + 16);
+    TEST_ASSERT_FALSE(iron_recv_pinned_in(obj, sizeof(obj)));
+}
+
 int main(void) {
     iron_runtime_init(0, NULL);
     UNITY_BEGIN();
@@ -279,5 +434,10 @@ int main(void) {
     RUN_TEST(test_stack_cross_thread);
     RUN_TEST(test_list_pins);
     RUN_TEST(test_stack_ids_never_repeat);
+    RUN_TEST(test_payload_gen_replaced_and_owner);
+    RUN_TEST(test_payload_gen_ranges_and_chains);
+    RUN_TEST(test_payload_gen_scopes);
+    RUN_TEST(test_payload_gen_cross_thread);
+    RUN_TEST(test_recv_pin_in_range);
     return UNITY_END();
 }

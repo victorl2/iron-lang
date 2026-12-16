@@ -1,0 +1,20 @@
+-- #2105: the second program of the issue: implementors that own nothing.
+-- Before, the pointer made to Dot.x read Crate.a and the program printed 77.
+interface Shape {
+    func first() -> *Int
+}
+object Dot impl Shape {
+    val x: Int
+    func first() -> *Int { return self.x }
+}
+object Crate impl Shape {
+    val a: Int
+    val b: Int
+    func first() -> *Int { return self.b }
+}
+func main() {
+    var sh: Shape = Dot(5)
+    val p = sh.first()
+    sh = Crate(77, 78)
+    println("{p}")
+}

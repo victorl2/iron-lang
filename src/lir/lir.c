@@ -1045,3 +1045,47 @@ IronLIR_Operands iron_lir_operands(const IronLIR_Instr *instr) {
 
     return ops;
 }
+
+/* ── Stores that replace an interface value (#2105) ───────────────────── */
+
+static Iron_Type *replaced_value_type(IronLIR_Func *fn, IronLIR_ValueId v, bool *known) {
+    *known = true;
+    if (v != IRON_LIR_VALUE_INVALID && v < (IronLIR_ValueId)arrlen(fn->value_table) &&
+        fn->value_table[v]) {
+        IronLIR_Instr *d = fn->value_table[v];
+        if (d->kind == IRON_LIR_ALLOCA && d->alloca.alloc_type) return d->alloca.alloc_type;
+        return d->type;
+    }
+    if (v >= 1 && v <= (IronLIR_ValueId)fn->param_count) return fn->params[v - 1].type;
+    *known = false;
+    return NULL;
+}
+
+/* The type of what a place reached through `t` holds: the pointee of a
+ * pointer, the object of a shared handle, the value of an optional. */
+static Iron_Type *replaced_through(Iron_Type *t) {
+    for (int i = 0; t && i < 8; i++) {
+        if (t->kind == IRON_TYPE_PTR) t = t->ptr.pointee;
+        else if (t->kind == IRON_TYPE_RC) t = t->rc.inner;
+        else if (t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+        else break;
+    }
+    return t;
+}
+
+bool iron_lir_store_replaces_iface(IronLIR_Func *fn, IronLIR_Instr *in) {
+    IronLIR_ValueId value, place;
+    if (in->kind == IRON_LIR_STORE) { value = in->store.value; place = in->store.ptr; }
+    else if (in->kind == IRON_LIR_SET_FIELD) { value = in->field.value; place = in->field.object; }
+    else if (in->kind == IRON_LIR_SET_INDEX) { value = in->index.value; place = in->index.array; }
+    else return false;
+    bool known = false;
+    Iron_Type *vt = replaced_value_type(fn, value, &known);
+    if (!known || !vt || iron_type_stores_interface(vt)) return true;
+    Iron_Type *pt = replaced_through(replaced_value_type(fn, place, &known));
+    if (!known || !pt) return true;
+    /* An element of a list is in the list's own storage. */
+    if (in->kind == IRON_LIR_SET_INDEX && pt->kind == IRON_TYPE_ARRAY)
+        return iron_type_stores_interface(pt->array.elem);
+    return iron_type_stores_interface(pt);
+}

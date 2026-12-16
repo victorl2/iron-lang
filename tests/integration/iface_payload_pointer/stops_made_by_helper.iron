@@ -1,0 +1,28 @@
+-- #2105: the pointer is made by a function that was handed the variable as
+-- `var`.
+interface Shape {
+    func cell() -> *Cell
+}
+object Cell {
+    val v: Int
+    val marks: [Int]
+}
+object Circle impl Shape {
+    val r: Int
+    val c: Cell
+    func cell() -> *Cell { return self.c }
+}
+object Square impl Shape {
+    val s: Int
+    val t: Int
+    val k: Cell
+    func cell() -> *Cell { return self.k }
+}
+
+func get(var s: Shape) -> *Cell { return s.cell() }
+func main() {
+    var sh: Shape = Circle(3, Cell(5, [1, 2, 3]))
+    val p = get(sh)
+    sh = Square(2, 4096, Cell(9, [9]))
+    println("{p.marks.sum()}")
+}

@@ -1,0 +1,38 @@
+-- #2105: every frame of a recursion has its own variable and pointer, read
+-- after the frames above returned.
+interface Shape {
+    func cell() -> *Cell
+    func first() -> *Int
+}
+object Cell {
+    val v: Int
+    val marks: [Int]
+}
+object Circle impl Shape {
+    val r: Int
+    val c: Cell
+    func cell() -> *Cell { return self.c }
+    func first() -> *Int { return self.r }
+}
+object Square impl Shape {
+    val s: Int
+    val t: Int
+    val k: Cell
+    func cell() -> *Cell { return self.k }
+    func first() -> *Int { return self.t }
+}
+func mk(n: Int) -> Shape {
+    if n % 2 == 0 { return Circle(n, Cell(n, [n, n])) }
+    return Square(n, 4096, Cell(n, [n]))
+}
+
+func depth(n: Int) -> Int {
+    var sh: Shape = mk(n)
+    val p = sh.cell()
+    if n == 0 { return p.v }
+    val below = depth(n - 1)
+    return below + p.v
+}
+func main() {
+    println("{depth(50)}")
+}

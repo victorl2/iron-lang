@@ -1,0 +1,27 @@
+-- #2105: the first program of the issue: a private local, replaced by a
+-- direct assignment. Before, the read gave three integers as a list header
+-- (invalid read of 16 bytes).
+interface Shape {
+    func cell() -> *Cell
+}
+object Cell {
+    val v: Int
+    val marks: [Int]
+}
+object Circle impl Shape {
+    val r: Int
+    val c: Cell
+    func cell() -> *Cell { return self.c }
+}
+object Square impl Shape {
+    val s: Int
+    val t: Int
+    val k: Cell
+    func cell() -> *Cell { return self.k }
+}
+func main() {
+    var sh: Shape = Circle(3, Cell(5, [1, 2, 3]))
+    val p = sh.cell()
+    sh = Square(2, 4096, Cell(9, [9]))
+    println("{p.marks.sum()}")
+}

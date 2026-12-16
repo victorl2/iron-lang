@@ -1,0 +1,22 @@
+-- #2105: a method is running on an element of a fixed array when a function
+-- it calls reverses the array.
+interface S {
+    func go() -> Int
+}
+object Dot impl S {
+    val x: Int
+    func go() -> Int {
+        change()
+        return self.x
+    }
+}
+object Crate impl S {
+    val a: Int
+    val b: Int
+    func go() -> Int { return self.b }
+}
+var arr: [S; 2] = [Dot(5), Crate(77, 78)]
+func change() { arr.reverse() }
+func main() {
+    println("{arr[0].go()}")
+}

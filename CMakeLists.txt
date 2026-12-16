@@ -2168,6 +2168,21 @@ if(NOT WIN32)
             LABELS "integration;borrow" TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "type_match_view_memcheck (OK|SKIPPED)")
     endif()
+    # A pointer a method makes into the payload of an interface value ends
+    # when the place it was made into takes another value or its storage
+    # ends (#2105): the programs of tests/integration/iface_payload_pointer
+    # stop at the read (before, they read the new value as the old type) or
+    # run clean, in four builds, and a write that replaces the receiver of
+    # a running method stops the program.
+    if(NOT WIN32)
+        add_test(
+            NAME test_iface_payload_pointer_memcheck
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/iface_payload_pointer_memcheck.sh $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
+        )
+        set_tests_properties(test_iface_payload_pointer_memcheck PROPERTIES
+            LABELS "integration;borrow" TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "iface_payload_pointer_memcheck (OK|SKIPPED)")
+    endif()
     # `x is T` does not narrow a binding other code can replace (#2022): a
     # global `var`, a `var` a closure captures, a `var` parameter of a
     # function that has another parameter through which the caller's
@@ -3623,6 +3638,19 @@ if(Python3_EXECUTABLE)
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
             --suite $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_ptrlife_opts --opts ptrlife_opts)
     set_tests_properties(prog_fuzz_ptrlife_opts PROPERTIES
+        LABELS "codegen" PROCESSORS 4 TIMEOUT 1800)
+    # Pointers into the payload of an interface value (pf_ifaceptr, #2105):
+    # the model decides which read stops; the --opts run requires the same
+    # outcome from the default pipeline, --no-optimize and --debug.
+    add_test(NAME prog_fuzz_ifaceptr
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+            --suite $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_ifaceptr ifaceptr)
+    set_tests_properties(prog_fuzz_ifaceptr PROPERTIES
+        LABELS "codegen" PROCESSORS 4 TIMEOUT 1800)
+    add_test(NAME prog_fuzz_ifaceptr_opts
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+            --suite $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_ifaceptr_opts --opts ifaceptr_opts)
+    set_tests_properties(prog_fuzz_ifaceptr_opts PROPERTIES
         LABELS "codegen" PROCESSORS 4 TIMEOUT 1800)
     # The json module against Python's json on random and corrupted
     # documents (tests/fuzz/json_fuzz.py). Fixed seeds.

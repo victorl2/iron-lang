@@ -1,0 +1,22 @@
+-- #2105: an element is pushed onto a bounded vector: the pointers into its
+-- elements are good.
+interface Shape {
+    func first() -> *Int
+}
+object Dot impl Shape {
+    val x: Int
+    func first() -> *Int { return self.x }
+}
+object Crate impl Shape {
+    val a: Int
+    val b: Int
+    func first() -> *Int { return self.b }
+}
+
+-- arr.push(Crate(1, 2))
+func main() {
+    var arr: [Shape; <=4] = [Dot(5), Crate(77, 78), Dot(6)]
+    val p = arr[0].first()
+    arr.push(Crate(1, 2))
+    println("{p}")
+}

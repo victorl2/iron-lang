@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# A pointer a method makes into the payload of an interface value (#2105),
+# under valgrind. tests/integration/iface_payload_pointer/*.iron:
+#   stops_*     the pointer is read after the place it was made into took
+#       another value (by a direct assignment, a closure, a function handed
+#       the place as `var`, a function that assigns the global, the
+#       assignment of the object or the reversal of the array the value is
+#       in, a concrete object written into the place, take()), or after the
+#       storage of the place ended (its block, the free of its heap
+#       object). The program prints its .expected lines, stops at the read
+#       with the message in its .stops file and reads no invalid memory.
+#       Before, the read gave the new value as the old type: three integers
+#       as a list header, a field of another object.
+#   runs_*      the pointer is good where it is read: nothing replaced the
+#       place, or another place was written, or the pointer was made again.
+#       The program prints its .expected lines, runs clean and leaks nothing.
+#   receiver_*  a method is running on an interface value when a function
+#       it calls replaces the value by a write the receiver check did not
+#       see (a concrete object written into the place, the object or the
+#       array the value is in replaced or reversed): the program stops at
+#       the write with the message in its .stops file. Before, the method
+#       went on and read the new value as its own type.
+# Each in the default build and with --release, --debug and --no-optimize.
+# Usage: iface_payload_pointer_memcheck.sh IRONC_BIN TESTS_DIR
+set -uo pipefail
+IRONC="$1"
+TESTS="$2"
+fail() { echo "FAIL: $*"; exit 1; }
+command -v valgrind > /dev/null 2>&1 || { echo "iface_payload_pointer_memcheck SKIPPED (no valgrind)"; exit 0; }
+work="$(mktemp -d)"
+trap 'rm -rf "${work}"' EXIT
+
+stops=0
+runs=0
+for f in "${TESTS}"/integration/iface_payload_pointer/*.iron; do
+    name="$(basename "${f}" .iron)"
+    out="$("${IRONC}" check "${f}" 2>&1)" || { echo "${out}"; fail "rejected in the default mode: ${f}"; }
+    for flavor in "" "--release" "--debug" "--no-optimize"; do
+        (cd "${work}" && "${IRONC}" build ${flavor} "${f}" -o "${name}.bin" > "${name}.log" 2>&1) ||
+            { cat "${work}/${name}.log"; fail "does not build (${flavor:-default}): ${f}"; }
+        if [ -f "${f%.iron}.stops" ]; then
+            (valgrind -q --error-exitcode=77 "${work}/${name}.bin" > "${work}/${name}.out" 2> "${work}/${name}.vg"
+             echo $? > "${work}/${name}.rc") 2> /dev/null
+            rc="$(cat "${work}/${name}.rc")"
+            [ "${rc}" -eq 134 ] ||
+                { cat "${work}/${name}.out" "${work}/${name}.vg"; fail "not stopped (${flavor:-default}, exit ${rc}): ${f}"; }
+            grep -qF "$(cat "${f%.iron}.stops")" "${work}/${name}.vg" ||
+                { cat "${work}/${name}.vg"; fail "not the message of ${name}.stops (${flavor:-default}): ${f}"; }
+            grep -qE 'Invalid (read|write)|uninitialised' "${work}/${name}.vg" &&
+                { cat "${work}/${name}.vg"; fail "invalid access at run time (${flavor:-default}): ${f}"; }
+        else
+            valgrind -q --error-exitcode=77 --leak-check=full --errors-for-leak-kinds=definite \
+                "${work}/${name}.bin" > "${work}/${name}.out" 2> "${work}/${name}.vg"
+            rc=$?
+            [ "${rc}" -eq 0 ] && [ ! -s "${work}/${name}.vg" ] ||
+                { cat "${work}/${name}.vg"; fail "memory error or failure at run time (${flavor:-default}, exit ${rc}): ${f}"; }
+        fi
+        cmp -s "${work}/${name}.out" "${f%.iron}.expected" ||
+            { diff "${work}/${name}.out" "${f%.iron}.expected"; fail "unexpected output (${flavor:-default}): ${f}"; }
+    done
+    if [ -f "${f%.iron}.stops" ]; then stops=$((stops + 1)); else runs=$((runs + 1)); fi
+done
+[ "${stops}" -ge 24 ] || fail "only ${stops} programs that stop found"
+[ "${runs}" -ge 11 ] || fail "only ${runs} programs that run found"
+
+# The generated code asks the runtime for the payload generation where a
+# method is dispatched on a place of interface type, and tells it where a
+# value that is or holds an interface value is written.
+(cd "${work}" && cp "${TESTS}/integration/iface_payload_pointer/stops_field_of_local.iron" shape.iron &&
+    "${IRONC}" build --emit-c shape.iron > shape.log 2>&1) ||
+    { cat "${work}/shape.log"; fail "does not build: stops_field_of_local.iron"; }
+grep -q 'iron_payload_gen(' "${work}/.iron-build/shape.c" ||
+    fail "the dispatched call takes no payload generation"
+grep -q 'IRON_PAYLOAD_REPLACED(' "${work}/.iron-build/shape.c" ||
+    fail "the write of an object that holds an interface value ends no payload generation"
+
+echo "iface_payload_pointer_memcheck OK (${stops} programs stop at the read or the write, ${runs} run clean, each in four builds)"

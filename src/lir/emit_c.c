@@ -2531,10 +2531,20 @@ static bool emit_bvec_method(Iron_StrBuf *sb, IronLIR_Instr *instr,
     emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
     iron_strbuf_appendf(sb, ";\n");
     emit_indent(sb, ind + 1);
+    /* An element that leaves its slot, or whose slot takes another element,
+     * is an interface value replaced where it is: it may not be the
+     * receiver of a running method, and the pointers made into its payload
+     * end (#2105). */
+    bool ends_payloads = iron_type_stores_interface(bt->array.elem);
     if (strcmp(m, "pop") == 0) {
         iron_strbuf_appendf(sb,
             "if (_bv->len <= 0) iron_panic_bvec_oob(IRON_SITE, -1, _bv->len);\n");
         emit_indent(sb, ind + 1);
+        if (ends_payloads) {
+iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK_IN(&_bv->data[_bv->len - 1], sizeof(%s)); "
+                                    "IRON_PAYLOAD_REPLACED(&_bv->data[_bv->len - 1]);\n", elem_c);
+            emit_indent(sb, ind + 1);
+        }
         emit_val(sb, instr->id);
         iron_strbuf_appendf(sb, " = _bv->data[--_bv->len];\n");
     } else if (strcmp(m, "clear") == 0) {
@@ -2542,6 +2552,10 @@ static bool emit_bvec_method(Iron_StrBuf *sb, IronLIR_Instr *instr,
          * the length was reset, so the strings, handles and objects of a
          * cleared vector were never released and their drop blocks never
          * ran. */
+        if (ends_payloads) {
+            iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK_IN(_bv, sizeof(*_bv)); IRON_PAYLOAD_REPLACED(_bv);\n");
+            emit_indent(sb, ind + 1);
+        }
         if (bvec_needs_glue(ctx, bt, false)) {
             emit_ensure_bvec_glue(ctx, bt, true);
             iron_strbuf_appendf(sb, "%s_drop(_bv);\n", bv_c);
@@ -2557,6 +2571,13 @@ static bool emit_bvec_method(Iron_StrBuf *sb, IronLIR_Instr *instr,
         iron_strbuf_appendf(sb,
             "if ((uint64_t)_bi >= (uint64_t)_bv->len) "
             "iron_panic_bvec_oob(IRON_SITE, _bi, _bv->len);\n");
+        if (ends_payloads) {
+            emit_indent(sb, ind + 1);
+            iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK_IN(&_bv->data[_bi], "
+                                    "(size_t)(_bv->len - _bi) * sizeof(%s)); "
+                                    "iron_payload_replaced(&_bv->data[_bi], "
+                                    "(size_t)(_bv->len - _bi) * sizeof(%s));\n", elem_c, elem_c);
+        }
         emit_indent(sb, ind + 1);
         emit_val(sb, instr->id);
         iron_strbuf_appendf(sb, " = _bv->data[_bi];\n");
@@ -2583,6 +2604,13 @@ static bool emit_bvec_method(Iron_StrBuf *sb, IronLIR_Instr *instr,
         iron_strbuf_appendf(sb,
             "if ((uint64_t)_bi > (uint64_t)_bv->len) "
             "iron_panic_bvec_oob(IRON_SITE, _bi, _bv->len + 1);\n");
+        if (ends_payloads) {
+            emit_indent(sb, ind + 1);
+            iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK_IN(&_bv->data[_bi], "
+                                    "(size_t)(_bv->len - _bi) * sizeof(%s)); "
+                                    "iron_payload_replaced(&_bv->data[_bi], "
+                                    "(size_t)(_bv->len - _bi) * sizeof(%s));\n", elem_c, elem_c);
+        }
         emit_indent(sb, ind + 1);
         iron_strbuf_appendf(sb,
             "iron_mem_move(&_bv->data[_bi + 1], &_bv->data[_bi], "
@@ -2590,11 +2618,19 @@ static bool emit_bvec_method(Iron_StrBuf *sb, IronLIR_Instr *instr,
         emit_indent(sb, ind + 1);
         iron_strbuf_appendf(sb, "_bv->data[_bi] = _bx; _bv->len++;\n");
     } else if (strcmp(m, "reverse") == 0) {
+        if (ends_payloads) {
+            iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK_IN(_bv, sizeof(*_bv)); IRON_PAYLOAD_REPLACED(_bv);\n");
+            emit_indent(sb, ind + 1);
+        }
         iron_strbuf_appendf(sb,
             "for (int64_t _i = 0, _j = _bv->len - 1; _i < _j; _i++, _j--) { "
             "%s _t = _bv->data[_i]; _bv->data[_i] = _bv->data[_j]; _bv->data[_j] = _t; }\n",
             elem_c);
     } else if (strcmp(m, "sort") == 0) {
+        if (ends_payloads) {
+            iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK_IN(_bv, sizeof(*_bv)); IRON_PAYLOAD_REPLACED(_bv);\n");
+            emit_indent(sb, ind + 1);
+        }
         iron_strbuf_appendf(sb,
             "if (_bv->len > 1) iron_sort(_bv->data, (size_t)_bv->len, sizeof(%s), "
             "iron_sort_cmp_%s);\n", elem_c, elem_c);
@@ -4332,32 +4368,12 @@ static void emit_end_row_refs(Iron_StrBuf *sb, IronLIR_Instr *instr,
     }
 }
 
-/* Whether `instr` writes a value whose bytes include an interface value (an
- * interface value, or an object, a tuple, an optional, a fixed array or an
- * enum that keeps one): the interface values that were in the target are
- * replaced, and the pointers made into their payloads end
- * (iron_payload_replaced, #2105). */
-static bool emit_store_replaces_iface(IronLIR_Func *fn, IronLIR_Instr *instr) {
-    IronLIR_ValueId v = IRON_LIR_VALUE_INVALID, dst = IRON_LIR_VALUE_INVALID;
-    if (instr->kind == IRON_LIR_STORE) { v = instr->store.value; dst = instr->store.ptr; }
-    else if (instr->kind == IRON_LIR_SET_FIELD) v = instr->field.value;
-    else if (instr->kind == IRON_LIR_SET_INDEX) v = instr->index.value;
-    else return false;
-    if (iron_type_stores_interface(emit_get_value_type(fn, v))) return true;
-    if (dst != IRON_LIR_VALUE_INVALID) {
-        IronLIR_Instr *d = emit_def_instr(fn, dst);
-        Iron_Type *dt = (d && d->kind == IRON_LIR_ALLOCA) ? d->alloca.alloc_type : NULL;
-        if (iron_type_stores_interface(dt)) return true;
-    }
-    return false;
-}
-
 void emit_instr(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 IronLIR_Func *fn, EmitCtx *ctx) {
     bool list_site = emit_call_is_checked_list_method(fn, ctx, instr);
     ptrdiff_t lent_before = arrlen(ctx->soa_borrows);
     bool pin_check = emit_stores_iface(fn, instr);
-    if (pin_check || emit_store_replaces_iface(fn, instr)) {
+    if (pin_check || iron_lir_store_replaces_iface(fn, instr)) {
         /* Replacing an interface value whose payload a running method is
          * using as its receiver panics (iron_recv_pin): check the address of
          * the assignment's target before the assignment. */
@@ -4384,10 +4400,17 @@ void emit_instr(Iron_StrBuf *sb, IronLIR_Instr *instr,
             while (*t == ' ') t++;
             const char *eq = strstr(t, " = ");
             iron_strbuf_appendf(sb, "%.*s", (int)(assign - text), text);
-            if (pin_check) {
-                emit_indent(sb, ctx->indent);
+            emit_indent(sb, ctx->indent);
+            if (pin_check)
                 iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK(&(%.*s));\n", (int)(eq - t), t);
-            }
+            else
+                /* A place that holds an interface value, or one written
+                 * with a concrete object: the same check for a value a
+                 * running method is using anywhere in the bytes written
+                 * (before, such a write went unnoticed and the method read
+                 * the new value as its own type). */
+                iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK_IN(&(%.*s), sizeof(%.*s));\n",
+                                    (int)(eq - t), t, (int)(eq - t), t);
             /* The pointers made into the payload of an interface value in
              * the target end before it takes the new value (#2105). */
             emit_indent(sb, ctx->indent);
