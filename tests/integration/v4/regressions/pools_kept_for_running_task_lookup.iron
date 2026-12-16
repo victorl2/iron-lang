@@ -4,6 +4,10 @@
 -- (#2049): a task that resolved a name at that moment wrote into the
 -- freed pool. Nothing of the runtime is released under a running task
 -- now.
+-- @leaks-by-design: the program ends in the middle of a name lookup, and
+-- what the C library's resolver allocated for that lookup (120 bytes) is
+-- then never freed. tasks_at_exit_memcheck.sh runs this program for
+-- memory errors.
 import atomic
 import net
 
