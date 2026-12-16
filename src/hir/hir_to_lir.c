@@ -1145,6 +1145,7 @@ static void release_owned_temps(HIR_to_LIR_Ctx *ctx, TempOwned **temps,
 typedef enum { HOLD_NONE, HOLD_RC, HOLD_PIN, HOLD_MAP, HOLD_COPY, HOLD_PLACE } HoldKind;
 
 static bool lent_parameter(const IronHIR_Func *f, int i);
+static int match_subject_lists(IronHIR_Expr *e, IronHIR_Expr **out, int max);
 
 static HoldKind hold_kind(HIR_to_LIR_Ctx *ctx, Iron_Type *t) {
     if (!t) return HOLD_NONE;
@@ -1617,6 +1618,24 @@ static IronLIR_ValueId note_operand(HIR_to_LIR_Ctx *ctx, TempOwned **temps, Iron
             if (place == IRON_LIR_VALUE_INVALID || !ctx->current_block ||
                 block_is_terminated(ctx->current_block))
                 return av;
+        }
+        /* A place inside an element of a growable list moves with the
+         * buffer, and the hold goes by the address: the lists it is read
+         * out of are pinned for the operation, as they are for the arm of
+         * a match on such an element (match_subject_lists), so growing
+         * the list past its capacity, removing from it or freeing it
+         * stops the program instead of leaving the hold on an address
+         * the value has left. */
+        IronHIR_Expr *lists[4];
+        int list_count = match_subject_lists(ae, lists, 4);
+        for (int li = 0; li < list_count; li++) {
+            IronLIR_ValueId lv = lower_expr(ctx, lists[li]);
+            if (lv == IRON_LIR_VALUE_INVALID || !ctx->current_block ||
+                block_is_terminated(ctx->current_block))
+                return av;
+            emit_hold_pin(ctx, "$hold_pin", lv, span);
+            TempOwned lp = { lv, lists[li]->type, false, false, true, false };
+            arrput(*temps, lp);
         }
         IronLIR_ValueId key = emit_alloca_in_entry(ctx, at, "__held_at", span);
         IronLIR_ValueId hargs[2] = { place, key };

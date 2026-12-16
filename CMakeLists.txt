@@ -3296,7 +3296,8 @@ if(Python3_EXECUTABLE)
     # An interface value lent by value to an operation that runs code which
     # replaces the place it was read from (#2023): an argument, a receiver,
     # an optional, from a local a closure shares, a global, a field behind
-    # a handle, an element of a fixed array. A default build accepts each
+    # a handle, an element of a fixed array, a field of an element of a
+    # list. A default build accepts each
     # program, and the generated code holds the place for the operation.
     # Every program checks the numbers it reads and runs under valgrind.
     # Seeds of their own.

@@ -2526,6 +2526,19 @@ the address `Iron_Optional_<Iface>_drop` hands to `Iron_<Iface>_drop`).
   list keeps a column for each type and releases the element in its
   column, not through `Iron_<Iface>_drop` at one address. Not what a
   getter lends.
+- A place inside an element of a growable list (`xs[i].s`) moves with the
+  buffer, and the hold goes by the address. The lists the place is read
+  out of are pinned for the operation (`$hold_pin`, found by
+  `match_subject_lists` as for the arm of a match on such an element):
+  growing the list past its capacity, removing from it, clearing or
+  freeing it under the call stops the program with the pin's panic
+  (`stopped_interface_in_element`). Replacing the field or the whole
+  element where it is, and a push within the capacity, go on
+  (`kept_interface_in_element`). Before the pin, a function value that
+  grew the list and then assigned the field released the value at the new
+  address, which nothing held. As for a match, a list that cannot be read
+  again without running code (an element at a computed index of another
+  list) is not pinned.
 - The receiver of a method that is given the value (`readonly`) is an
   operand like the arguments; a method that changes its receiver is given
   the address and is not held (the `address` lines of the unkept list).
@@ -2545,17 +2558,22 @@ Not covered, each pinned or filed:
   nothing is parked (`operand_interface_changed_in_place`, `inplace` in
   the unkept list; #2032);
 - an element of a list of interface values (#2033);
+- a place in an element that is moved inside its buffer: `remove` and
+  `insert` on a bounded vector shift the elements with no pin to stop
+  them (`operand_interface_bounded_shift`, `shift` in the unkept list;
+  #2045), and `reverse()` and the sorts of a list do not look at the pin
+  (`operand_interface_element_reversed`, `reversed`; #2020);
 - a place the callee changes by itself, by name (`go(g)` where `go`
   assigns the global `g`): the callee shape of #2007, whose fix does not
   hold an interface value (#2027).
 
-Evidence at the time of the change: `operand_kept/kept_interface_values`
-and `kept_interface_nested` (16 call shapes; main's compiler builds them
-into 30 and 14 invalid reads) run under valgrind with leak checking in the
-default and the release build by `borrow_operands_memcheck.sh`; the
-generated test's `ifaceheld` area (`prog_fuzz_borrow_ifaceheld`, seeds
-1-150 under valgrind: 117 of the 150 programs read freed memory built by
-main's compiler, none with the hold).
+Evidence at the time of the change: `operand_kept/kept_interface_values`,
+`kept_interface_nested` and `kept_interface_in_element` (main's compiler,
+af3f2b3e, builds them into 33, 14 and 11 invalid reads) run under valgrind
+with leak checking in the default and the release build by
+`borrow_operands_memcheck.sh`; the generated test's `ifaceheld` area
+(`prog_fuzz_borrow_ifaceheld`, seeds 1-150 under valgrind: 118 of the 150
+programs read freed memory built by main's compiler, none with the hold).
 
 The parts:
 

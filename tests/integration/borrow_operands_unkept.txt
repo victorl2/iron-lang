@@ -38,3 +38,10 @@ operand_for_each_element element
 # (a list it owns grows): nothing is released at the place, so the hold of
 # the place (#2023) has nothing to park (#2032).
 operand_interface_changed_in_place inplace
+# The place of a lent interface value lies in an element that is moved
+# inside its buffer, so the value is released at another address than the
+# held one: `remove` on a bounded vector shifts the elements without a pin
+# to stop it (#2045); `reverse()` on a list does not look at the pin
+# (#2020).
+operand_interface_bounded_shift shift
+operand_interface_element_reversed reversed

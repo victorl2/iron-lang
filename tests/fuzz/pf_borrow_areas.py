@@ -3999,7 +3999,8 @@ def area_ifaceheld(g):
     argument beside a `var` parameter given the same variable (`twin`).
     `route` is where the place is: a local a closure shares (`boxed`), a
     global, a field behind a handle (`field`), a field of the receiver
-    (`selfmeth`), an element of a fixed array (`fixed`). `op` is what the
+    (`selfmeth`), an element of a fixed array (`fixed`), a field of an
+    element of a list (`elem`; the list is pinned for the operation). `op` is what the
     place holds afterwards: a value of another type that owns nothing
     (`dot`), another value of the same type (`refill`), `null`. `how`:
     once (`direct`) or in a loop of three rounds, each reading what the
@@ -4013,7 +4014,7 @@ def area_ifaceheld(g):
     g.family = 'ifaceheld'
     kind = g.pick('plain', 'plain', 'plain', 'opt', 'narrow')
     site = g.pick('arg', 'arg', 'match', 'recv', 'later', 'twin')
-    route = g.pick('boxed', 'boxed', 'global', 'field', 'selfmeth', 'fixed')
+    route = g.pick('boxed', 'boxed', 'global', 'field', 'selfmeth', 'fixed', 'elem')
     op = g.pick('dot', 'refill', 'null')
     how = g.pick('direct', 'direct', 'loop')
     near = g.pick(None, None, None, 'other')
@@ -4082,10 +4083,20 @@ def area_ifaceheld(g):
         params, call = 'f: func() -> Void', f'ih.iscene(func() {{\n    ih.s = {fresh}\n}})'
         b.line('val ih = shared IHold()')
         place, target = 'self.s', None
+    elif route == 'elem':
+        g.tops.append(hold + '}')
+        g.tops.append('var gxs: [IHold] = []')
+        b.line('gxs.push(IHold())')
+        b.line('gxs.push(IHold())')
+        place, target = 'gxs[1].s', 'gxs[1].o' if near == 'other' else 'gxs[1].s'
     else:
         g.tops.append(f'var gfx: [{T}; 2] = [{full(1)}, {full(2)}]')
         place, target = 'gfx[0]', 'gfx[1]' if near == 'other' else 'gfx[0]'
-    if target:
+    if route == 'elem':
+        # a closure may not capture the list: a function of the program
+        g.tops.append(f'func ielem() {{\n    {target} = {fresh}\n}}')
+        fv = 'ielem'
+    elif target:
         L.line(f'val mf = func() {{\n    {target} = {fresh}\n}}')
         fv = 'mf'
     else:

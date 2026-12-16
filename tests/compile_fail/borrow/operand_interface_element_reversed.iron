@@ -1,0 +1,49 @@
+-- #2023: an interface value in a field of an element of a list, lent by
+-- value. The list is pinned for the call, and `reverse()` moves elements
+-- inside the buffer without looking at the pin (#2020): the value is then
+-- released at another address than the held one. Listed in
+-- borrow_operands_unkept.txt.
+interface Shape {
+    readonly func area() -> Int
+}
+object Circle impl Shape {
+    val r: Int
+    val marks: [Int]
+    readonly func area() -> Int { return self.r }
+}
+object Square impl Shape {
+    val s: Int
+    val t: Int
+    val u: Int
+    readonly func area() -> Int { return self.s }
+}
+object Slot {
+    var s: Shape
+    init(k: Int) {
+        if k == 0 { self.s = Circle(3, [1, 2, 3]) } else { self.s = Square(k, 1, 1) }
+    }
+}
+func run(f: func() -> Void) { f() }
+func go(a: Shape, f: func() -> Void) {
+    match a {
+        Circle(c) -> {
+            run(f)
+            println("circle {c.marks.sum()} {c.r}")
+        }
+        Square(q) -> {
+            run(f)
+            println("square {q.s}")
+        }
+    }
+}
+var xs: [Slot] = []
+func change() {
+    xs.reverse()
+    xs[1].s = Square(2, 4096, 4096)
+}
+//iron:borrow
+func main() {
+    xs.push(Slot(0))
+    xs.push(Slot(1))
+    go(xs[0].s, change)
+}

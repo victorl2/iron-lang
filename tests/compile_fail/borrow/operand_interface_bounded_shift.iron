@@ -1,0 +1,49 @@
+-- #2023: an interface value in a field of an element of a bounded vector,
+-- lent by value. `remove` shifts the elements where they are, without a
+-- pin to stop it and without moving the hold of the place, so the value
+-- is released at another address than the held one (#2045): listed in
+-- borrow_operands_unkept.txt.
+interface Shape {
+    readonly func area() -> Int
+}
+object Circle impl Shape {
+    val r: Int
+    val marks: [Int]
+    readonly func area() -> Int { return self.r }
+}
+object Square impl Shape {
+    val s: Int
+    val t: Int
+    val u: Int
+    readonly func area() -> Int { return self.s }
+}
+object Slot {
+    var s: Shape
+    init(k: Int) {
+        if k == 0 { self.s = Circle(3, [1, 2, 3]) } else { self.s = Square(k, 1, 1) }
+    }
+}
+func run(f: func() -> Void) { f() }
+func go(a: Shape, f: func() -> Void) {
+    match a {
+        Circle(c) -> {
+            run(f)
+            println("circle {c.marks.sum()} {c.r}")
+        }
+        Square(q) -> {
+            run(f)
+            println("square {q.s}")
+        }
+    }
+}
+var bv: [Slot; <=4] = []
+func change() {
+    bv.remove(0)
+    bv[0].s = Square(2, 4096, 4096)
+}
+//iron:borrow
+func main() {
+    bv.push(Slot(1))
+    bv.push(Slot(0))
+    go(bv[1].s, change)
+}
