@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # An operand read in place and changed before its operation uses it (#1522,
-# #1534, #1542), under valgrind. Two things answer it: the checker rejects
+# #1534, #1542), or by the function it was lent to (#2007), under valgrind. Two things answer it: the checker rejects
 # the program where it runs and sees the change (E0377), and the generated
 # code keeps the operand for the operation whatever the mode.
 #
 #   compile_fail/borrow/operand_*.iron  each is rejected (E0377) in the
 #       three modes. Built with the checker off, it no longer reads freed
-#       memory: the operand is kept and the program runs, or the pin of the
-#       list or map it changes stops it. The fixtures the keep-alive does
+#       memory: the operand is kept (by the caller, or by the callee when
+#       its body may change a place that is not its own) and the program
+#       runs, or the pin of the list or map it changes stops it. The fixtures the keep-alive does
 #       not cover are listed in borrow_operands_unkept.txt with the reason,
 #       and those must still read freed memory (the list only shrinks).
 #   borrow_accept/operand_*.iron        accepted under --borrow-check=strict,
@@ -141,7 +142,7 @@ for f in "${TESTS}"/integration/operand_kept/kept_*.iron; do
     esac
     shapes=$((shapes + 1))
 done
-[ "${shapes}" -ge 5 ] || fail "only ${shapes} kept fixtures found"
+[ "${shapes}" -ge 9 ] || fail "only ${shapes} kept fixtures found"
 stopped=0
 for f in "${TESTS}"/integration/operand_kept/stopped_*.iron; do
     name="$(basename "${f}" .iron)"
@@ -153,7 +154,7 @@ for f in "${TESTS}"/integration/operand_kept/stopped_*.iron; do
         { cat "${work}/${name}.out"; fail "stopped somewhere else: ${f}"; }
     stopped=$((stopped + 1))
 done
-[ "${stopped}" -ge 4 ] || fail "only ${stopped} stopped fixtures found"
+[ "${stopped}" -ge 7 ] || fail "only ${stopped} stopped fixtures found"
 
 # The cost: a retain or a pin only where something can free the operand.
 cost="${TESTS}/integration/operand_kept_cost.iron"
@@ -164,11 +165,19 @@ body() {   # the C function Iron_$1 of the program
         "${work}/.iron-build/cost.c"
 }
 KEEPS='iron_string_retain|iron_rc_retain|iron_closure_retain|iron_list_iter_pin|_pin\(&|iron_match_hold'
+PLACE_KEEPS='iron_list_iter_pin|_pin\(&|iron_match_hold'
 quiet=0
 for fn in $(grep -oE '^func quiet_[a-z0-9_]+' "${cost}" | cut -d' ' -f2); do
     b="$(body "${fn}")"
     [ -n "${b}" ] || fail "no C function for ${fn}"
-    if grep -qE "${KEEPS}" <<< "${b}"; then echo "${b}"; fail "${fn} keeps an operand that nothing can free"; fi
+    # A function that calls a method through an interface, or is given a
+    # function value, holds its own parameters (#2007): what the interface
+    # fixtures measure is the hold of the interface value at the call.
+    case "${fn}" in
+        quiet_interface_*) pat="${PLACE_KEEPS}" ;;
+        *) pat="${KEEPS}" ;;
+    esac
+    if grep -qE "${pat}" <<< "${b}"; then echo "${b}"; fail "${fn} keeps an operand that nothing can free"; fi
     quiet=$((quiet + 1))
 done
 costly=0
@@ -178,6 +187,15 @@ for fn in $(grep -oE '^func kept_[a-z0-9_]+' "${cost}" | cut -d' ' -f2); do
     grep -qE "${KEEPS}" <<< "${b}" || { echo "${b}"; fail "${fn} does not keep its operand"; }
     costly=$((costly + 1))
 done
-{ [ "${quiet}" -ge 6 ] && [ "${costly}" -ge 4 ]; } || fail "cost fixture: ${quiet} quiet and ${costly} kept functions found"
+{ [ "${quiet}" -ge 17 ] && [ "${costly}" -ge 10 ]; } || fail "cost fixture: ${quiet} quiet and ${costly} kept functions found"
+
+# shared_change.c takes the natives of json and time to run no function
+# value of the program: none of them is given one or keeps one.
+for src in iron_json.c iron_time.c; do
+    [ -f "${TESTS}/../src/stdlib/${src}" ] || fail "src/stdlib/${src} not found"
+    if grep -q 'Iron_Closure' "${TESTS}/../src/stdlib/${src}"; then
+        fail "src/stdlib/${src} handles a function value: take its natives off the list in shared_change.c (runtime_reads_values)"
+    fi
+done
 
 echo "borrow_operands_memcheck OK (${rejected} rejected; with the checker off ${kept} run clean, ${pinned} are stopped by a pin, ${unkept} listed as not kept read freed memory; ${accepted} accepted ran clean; ${gaps} known gaps memory-safe in both modes; ${shapes} kept and ${stopped} stopped shapes; ${quiet} quiet and ${costly} kept call sites)"

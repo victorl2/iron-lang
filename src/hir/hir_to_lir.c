@@ -16,6 +16,7 @@
 #include "hir/hir_to_lir.h"
 #include "lir/verify.h"
 #include "lir/lir_optimize.h"
+#include "lir/shared_change.h"
 #include "lir/emit_c.h"
 #include "lir/c_names.h"
 #include "diagnostics/diagnostics.h"
@@ -1147,6 +1148,14 @@ typedef enum { HOLD_NONE, HOLD_RC, HOLD_PIN, HOLD_MAP, HOLD_COPY, HOLD_PLACE } H
 static bool lent_parameter(const IronHIR_Func *f, int i);
 static int match_subject_lists(IronHIR_Expr *e, IronHIR_Expr **out, int max);
 
+/* A function whose body is Iron code, here or in a library: not one the
+ * runtime implements in C, and not a foreign one. */
+static bool func_runs_program_code(const IronHIR_Func *f) {
+    if (!f || f->is_extern) return false;
+    if (f->is_library_decl) return true;
+    return !(f->is_runtime_stub && (!f->body || f->body->stmt_count == 0));
+}
+
 static HoldKind hold_kind(HIR_to_LIR_Ctx *ctx, Iron_Type *t) {
     if (!t) return HOLD_NONE;
     if (type_is_rc_like(t)) return HOLD_RC;
@@ -1516,11 +1525,12 @@ static bool operand_place_has_address(const IronHIR_Expr *e) {
 
 /* Whether operand `i` of an operation is kept for it. `ops` are the
  * operands in the order they are evaluated (NULL entries are skipped);
- * `unknown_code` says the operation itself runs a function value, and
+ * `unknown_code` says the operation itself runs a function value,
  * `by_addr` (or NULL) which operands the callee is given the address of
- * and may change. */
+ * and may change, and `callee_runs` that the operation calls a function
+ * or a method of the program or of a library. */
 static bool operand_needs_hold(HIR_to_LIR_Ctx *ctx, IronHIR_Expr **ops, int n, int i,
-                               bool unknown_code, const bool *by_addr) {
+                               bool unknown_code, const bool *by_addr, bool callee_runs) {
     IronHIR_Expr *e = i >= 0 && i < n ? ops[i] : NULL;
     if (!e || !e->type || e->kind == IRON_HIR_EXPR_STRING_LIT || !iron_hir_expr_is_place(e))
         return false;
@@ -1535,6 +1545,12 @@ static bool operand_needs_hold(HIR_to_LIR_Ctx *ctx, IronHIR_Expr **ops, int n, i
     bool is_private = place_is_private(ctx, e, &root);
     if (!is_private) {
         if (unknown_code) return true;
+        /* The callee is code of the program: it may itself change the list
+         * or the map it was lent (#2007). The pin is removed again where
+         * the callee changes no place that is not its own. A string, a
+         * handle and a copyable value are held by the callee instead
+         * (iron_lir_hold_lent_params), so nothing is added at the call. */
+        if (pins && callee_runs) return true;
         for (int k = 0; k < n; k++)
             if (k != i && ops[k] &&
                 (ops[k]->kind == IRON_HIR_EXPR_CLOSURE || type_gives_function(ops[k]->type)))
@@ -3115,7 +3131,7 @@ static IronLIR_ValueId lower_intrinsic(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr,
         IronLIR_ValueId av = lower_expr(ctx, ae);
         av = note_operand(ctx, &temps, ae, av,
                           operand_needs_hold(ctx, expr->method_call.args, expr->method_call.arg_count,
-                                             i, false, NULL),
+                                             i, false, NULL, false),
                           NULL, span);
         arrput(args, av);
     }
@@ -3415,7 +3431,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
              * (#1522). */
             pv = note_operand(ctx, &part_temps, pe, pv,
                               operand_needs_hold(ctx, expr->interp_string.parts,
-                                                 expr->interp_string.part_count, i, false, NULL),
+                                                 expr->interp_string.part_count, i, false, NULL, false),
                               NULL, span);
             arrput(parts, pv);
         }
@@ -3507,7 +3523,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
         TempOwned *left_temps = NULL;
         {
             IronHIR_Expr *bops[2] = { expr->binop.left, expr->binop.right };
-            if (operand_needs_hold(ctx, bops, 2, 0, false, NULL))
+            if (operand_needs_hold(ctx, bops, 2, 0, false, NULL, false))
                 left = note_operand(ctx, &left_temps, expr->binop.left, left, true, NULL, span);
         }
         IronLIR_ValueId right = lower_expr(ctx, expr->binop.right);
@@ -3693,7 +3709,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
         if (expr->call.callee && expr->call.callee->kind == IRON_HIR_EXPR_FIELD_ACCESS) {
             field_callee = lower_expr(ctx, expr->call.callee);
             field_callee = note_operand(ctx, &temps, expr->call.callee, field_callee,
-                                        operand_needs_hold(ctx, ops, op_count, 0, true, NULL), NULL, span);
+                                        operand_needs_hold(ctx, ops, op_count, 0, true, NULL, false), NULL, span);
         }
         for (int i = 0; i < expr->call.arg_count; i++) {
             bool is_var = callee_hf && callee_hf->param_is_var && i < callee_hf->param_count &&
@@ -3715,7 +3731,8 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
             bool lent = lent_parameter(callee_hf, i) || (indirect && iron_type_lent_part(pt));
             IronLIR_ValueId slot = av;
             av = note_operand(ctx, &temps, expr->call.args[i], av,
-                              operand_needs_hold(ctx, ops, op_count, i + 1, callee_is_value, op_by_addr),
+                              operand_needs_hold(ctx, ops, op_count, i + 1, callee_is_value, op_by_addr,
+                                                 func_runs_program_code(callee_hf)),
                               &slot, span);
             IronLIR_ValueId wrapped = coerce_to_optional(ctx, av, pt, span);
             if (lent) mark_address_argument(ctx, &by_addr_flags, expr->call.arg_count, i);
@@ -3785,7 +3802,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
              * call: it may replace the place it is in (#1542). */
             IronHIR_Expr *cops[1] = { expr->call.callee };
             func_ptr = note_operand(ctx, &temps, expr->call.callee, func_ptr,
-                                    operand_needs_hold(ctx, cops, 1, 0, true, NULL), NULL, span);
+                                    operand_needs_hold(ctx, cops, 1, 0, true, NULL, false), NULL, span);
         }
 
         IronLIR_Instr *call = iron_lir_call(ctx->current_func, ctx->current_block,
@@ -4185,7 +4202,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                      * runs (the default of `get_or`, #1522). */
                     av = note_operand(ctx, &htemps, ae, av,
                                       operand_needs_hold(ctx, expr->method_call.args,
-                                                         expr->method_call.arg_count, i, false, NULL),
+                                                         expr->method_call.arg_count, i, false, NULL, false),
                                       NULL, span);
                 } else if (ae && ae->type) {
                     if (type_is_rc_like(ae->type)) {
@@ -4303,7 +4320,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                     if (lends)
                         av = note_operand(ctx, &htemps, ae, av,
                                           operand_needs_hold(ctx, expr->method_call.args,
-                                                             expr->method_call.arg_count, i, false, NULL),
+                                                             expr->method_call.arg_count, i, false, NULL, false),
                                           NULL, span);
                     if (takes && ae && ae->type) {
                         if (type_is_rc_like(ae->type)) {
@@ -4612,7 +4629,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                      * given the place and sees what the arguments left. */
                     if (reads_only && ro)
                         note_operand(ctx, &coll_temps, ro, self_val,
-                                     operand_needs_hold(ctx, coll_ops, coll_op_count, 0, false, NULL),
+                                     operand_needs_hold(ctx, coll_ops, coll_op_count, 0, false, NULL, false),
                                      NULL, span);
                 }
                 /* push / insert store their element argument: the list owns
@@ -4636,7 +4653,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                     } else {
                         av = note_operand(ctx, &coll_temps, ae, av,
                                           operand_needs_hold(ctx, coll_ops, coll_op_count, i + 1,
-                                                             false, NULL),
+                                                             false, NULL, false),
                                           NULL, span);
                     }
                     /* A `T?` list's element argument: a T value or a null
@@ -4856,6 +4873,9 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
          * the callee is given the address of, for the ones to keep for the
          * call (#1522). */
         int mop_count = expr->method_call.arg_count + 1;
+        /* A method of the program or of a library, or one reached through
+         * an interface: it may change what it was lent (#2007). */
+        bool method_runs = callee_tf ? func_runs_program_code(callee_tf) : iface_sig != NULL;
         IronHIR_Expr **mops = NULL;
         bool *mop_by_addr = NULL;
         arrsetlen(mops, mop_count);
@@ -4936,7 +4956,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                  * free it (#1522): a handle whatever the method, a value
                  * when the method is given the value and not its place. */
                 bool hold_recv =
-                    operand_needs_hold(ctx, mops, mop_count, 0, false, mop_by_addr) &&
+                    operand_needs_hold(ctx, mops, mop_count, 0, false, mop_by_addr, method_runs) &&
                     (!pointer_receiver_callee ||
                      hold_kind(ctx, expr->method_call.object->type) == HOLD_RC);
                 IronLIR_ValueId slot = self_val;
@@ -4998,7 +5018,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
             av = lower_expr(ctx, ae);
             IronLIR_ValueId slot = av;
             av = note_operand(ctx, &temps, ae, av,
-                              operand_needs_hold(ctx, mops, mop_count, i + 1, false, mop_by_addr),
+                              operand_needs_hold(ctx, mops, mop_count, i + 1, false, mop_by_addr, method_runs),
                               &slot, span);
             IronLIR_ValueId original = av;
             /* A `T?` parameter takes a T argument (or null) wrapped, as a
@@ -5093,7 +5113,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
         IronHIR_Expr *iops[2] = { expr->index.array, expr->index.index };
         bool hold_list = arrlen(temps) == 0 && expr->index.array &&
                          type_is_owned_list(expr->index.array->type) &&
-                         operand_needs_hold(ctx, iops, 2, 0, false, NULL);
+                         operand_needs_hold(ctx, iops, 2, 0, false, NULL, false);
         if (hold_list) emit_hold_pin(ctx, "$hold_pin", arr, span);
         IronLIR_ValueId idx = lower_expr(ctx, expr->index.index);
         if (expr->index.array->type && expr->index.array->type->kind == IRON_TYPE_SIMD) {
@@ -7623,9 +7643,11 @@ static void flatten_func(HIR_to_LIR_Ctx *ctx, IronHIR_Func *hir_func) {
         lir_func->param_is_lent[p] = true;
     }
     lir_func->param_is_var = lir_param_is_var;
+    lir_func->is_init = !is_lifted && hir_func->is_init;
     if (!is_lifted && hir_func->is_runtime_stub &&
         hir_func->body && hir_func->body->stmt_count == 0) {
         lir_func->is_extern = true;
+        lir_func->is_runtime_stub = true;
         return;
     }
     if (!is_lifted && hir_func->is_library_decl) {
@@ -7772,7 +7794,34 @@ static void flatten_func(HIR_to_LIR_Ctx *ctx, IronHIR_Func *hir_func) {
             /* A parameter taken by value is the callee's own for the call
              * (place_is_private); `self` and a parameter lent by address
              * are the caller's place. */
-            if (!lent_parameter(hir_func, p) && !(pname && strcmp(pname, "self") == 0))
+            bool is_self = pname && strcmp(pname, "self") == 0;
+            bool by_value = !lent_parameter(hir_func, p) &&
+                            !(p == 0 && (hir_func->is_mut_receiver_method || hir_func->is_init));
+            /* What the function was lent is the caller's until the function
+             * holds it (#2007): a handle and a value a `val` binding may
+             * copy are held for the body when the body may change the
+             * place they were read from (iron_lir_hold_lent_params). A
+             * list, a map and a value that may not be copied stay the
+             * caller's: the caller pins the first two, and what is read
+             * out of any of them is kept like an operand read from any
+             * other place somebody else can reach. */
+            HoldKind hk = by_value ? hold_kind(ctx, pt) : HOLD_NONE;
+            bool held = hk == HOLD_RC || hk == HOLD_COPY;
+            /* A value whose copy is not a retain (it owns a table, a
+             * recursive enum, a `copy` block) would be cloned on every
+             * call: it is not held, and stays as it was before #2007. */
+            bool cheap = hk == HOLD_RC ||
+                         (hk == HOLD_COPY && iron_lir_copy_is_retain(ctx->lir_module, pt));
+            if (cheap && !hir_func->is_extern) {
+                if (!lir_func->param_hold) {
+                    lir_func->param_hold = iron_arena_alloc(ctx->lir_arena, (size_t)param_count, 1);
+                    if (!lir_func->param_hold) iron_oom_abort("hir_to_lir: held parameters");
+                    memset(lir_func->param_hold, 0, (size_t)param_count);
+                }
+                lir_func->param_hold[p] = hk == HOLD_RC ? IRON_LIR_PARAM_HOLD_RC
+                                                        : IRON_LIR_PARAM_HOLD_COPY;
+            }
+            if (by_value && !is_self && (held || !type_needs_drop(pt, ctx->program)))
                 hmput(ctx->owned_vars, hir_func->params[p].var_id, 1);
         }
     }
@@ -8558,6 +8607,20 @@ IronLIR_Module *iron_hir_to_lir(IronHIR_Module *hir, Iron_Program *program,
     /* ── Pass 0: Register type declarations from AST ── */
     lower_type_decls_from_ast(&ctx);
 
+    /* The objects that have a `drop` or a `copy` block, for what a
+     * function was lent (#2007, shared_change.h). */
+    for (int i = 0; program && i < program->decl_count; i++) {
+        Iron_Node *d = program->decls[i];
+        if (!d || d->kind != IRON_NODE_METHOD_DECL) continue;
+        Iron_MethodDecl *m = (Iron_MethodDecl *)d;
+        if (!m->type_name || !(m->is_drop || m->is_copy)) continue;
+        ptrdiff_t gi = shgeti(lir_module->user_glue, m->type_name);
+        uint8_t bits = (uint8_t)((gi >= 0 ? lir_module->user_glue[gi].value : 0) |
+                                 (m->is_drop ? 1 : 0) | (m->is_copy ? 2 : 0));
+        shput(lir_module->user_glue, (char *)m->type_name, bits);
+    }
+    lir_module->user_glue_known = program != NULL;
+
     /* ── Pass 1: Flatten HIR functions to pre-SSA CFG ── */
     for (int fi = 0; fi < hir->func_count; fi++) {
         IronHIR_Func *hir_func = hir->funcs[fi];
@@ -8594,6 +8657,9 @@ IronLIR_Module *iron_hir_to_lir(IronHIR_Module *hir, Iron_Program *program,
         memcpy(lir_module->library_inits, hir->library_inits, n * sizeof(const char *));
         lir_module->library_init_count = (int)n;
     }
+
+    /* ── Pass 1.6: what each function was lent (#2007) ── */
+    iron_lir_hold_lent_params(lir_module);
 
     /* ── Pass 2: SSA construction for each function ── */
     for (int fi = 0; fi < lir_module->func_count; fi++) {

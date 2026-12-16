@@ -7943,6 +7943,19 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
         }
         bool rc_pin = instr->call.self_by_addr && instr->call.arg_count > 0 &&
                       emit_rc_receiver_needs_pin(fn, instr->call.args[0], 0);
+        /* A receiver that is a part of an object behind such a handle
+         * (`h.p.bump()`, #2007): a callee that may free could replace the
+         * handle, which frees the object its receiver is in. The call
+         * holds a reference to the object, as for the handle itself. */
+        IronLIR_ValueId rc_holder = IRON_LIR_VALUE_INVALID;
+        if (instr->call.self_by_addr && instr->call.arg_count > 0 && !rc_pin &&
+            instr->call.pin_gen_recv && !lpinned[0]) {
+            int holder_kind = 0;
+            IronLIR_ValueId hv = emit_place_holder(fn, instr->call.args[0], &holder_kind, 0);
+            if (hv != IRON_LIR_VALUE_INVALID && holder_kind == 2 &&
+                emit_rc_receiver_needs_pin(fn, hv, 0))
+                rc_holder = hv;
+        }
         /* Receiver pins: a receiver reached through a heap or arena handle
          * or a checked pointer, when the callee might free or reset. */
         bool gen_pin = instr->call.self_by_addr && instr->call.pin_gen_recv &&
@@ -7974,6 +7987,12 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             iron_strbuf_appendf(sb, "void *_rcpin%u = (void *)(", (unsigned)instr->id);
             emit_expr_to_buf(sb, instr->call.args[0], fn, ctx, ctx->current_block_id, 0);
             iron_strbuf_appendf(sb, "); iron_rc_retain(_rcpin%u);\n", (unsigned)instr->id);
+        }
+        if (rc_holder != IRON_LIR_VALUE_INVALID) {
+            emit_indent(sb, ind);
+            iron_strbuf_appendf(sb, "void *_rchold%u = (void *)(", (unsigned)instr->id);
+            emit_expr_to_buf(sb, rc_holder, fn, ctx, ctx->current_block_id, 0);
+            iron_strbuf_appendf(sb, "); iron_rc_retain(_rchold%u);\n", (unsigned)instr->id);
         }
         if (emit_call_hands_var_gens(instr)) {
             emit_indent(sb, ind);
@@ -8656,6 +8675,10 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             iron_strbuf_appendf(sb, "iron_string_from_cstr(_cstr%u ? _cstr%u : \"\", "
                                 "_cstr%u ? iron_cstr_len(_cstr%u) : 0)", id, id, id, id);
             iron_strbuf_appendf(sb, optional ? " };\n" : ";\n");
+        }
+        if (rc_holder != IRON_LIR_VALUE_INVALID) {
+            emit_indent(sb, ind);
+            iron_strbuf_appendf(sb, "iron_rc_release(_rchold%u);\n", (unsigned)instr->id);
         }
         if (rc_pin) {
             emit_indent(sb, ind);

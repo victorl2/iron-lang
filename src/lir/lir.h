@@ -679,6 +679,11 @@ typedef struct {
     Iron_Type   *return_type;
 } IronLIR_ExternDecl;
 
+/* IronLIR_Func.param_hold. */
+#define IRON_LIR_PARAM_HOLD_NONE 0
+#define IRON_LIR_PARAM_HOLD_RC   1   /* a `shared` / `weak` handle: a retain */
+#define IRON_LIR_PARAM_HOLD_COPY 2   /* the copy of a `val` binding into a slot */
+
 /* ── Function ─────────────────────────────────────────────────────────────── */
 
 struct IronLIR_Func {
@@ -694,6 +699,15 @@ struct IronLIR_Func {
     bool               is_library_decl;
     const char        *extern_c_name;
     bool               ssa_done;     /* true if ssa_construct_func already ran */
+    /* A function the runtime implements in C (IronHIR_Func.is_runtime_stub
+     * with no body): is_extern is set as well. */
+    bool               is_runtime_stub;
+    /* An `init`: parameter 1 is the object being made (#2007). */
+    bool               is_init;
+    /* Per parameter, how the function holds what it was lent when its body
+     * may change the place the argument was read from (#2007,
+     * iron_lir_hold_lent_params): IRON_LIR_PARAM_HOLD_*. NULL: none. */
+    uint8_t           *param_hold;
 
     IronLIR_Block    **blocks;          /* stb_ds array */
     int               block_count;
@@ -854,6 +868,12 @@ struct IronLIR_Module {
     /* Mirror of IronHIR_Module.library_inits (arena-owned). */
     const char       **library_inits;
     int                library_init_count;
+
+    /* The objects that have a `drop` block (bit 1) or a `copy` block
+     * (bit 2), by name (stb_ds string map), for shared_change.c. Not known
+     * for a module built by hand: every object is then taken to have both. */
+    struct { char *key; uint8_t value; } *user_glue;
+    bool               user_glue_known;
 
     /* Monomorphization registry: maps mangled name -> seen */
     struct { char *key; bool value; } *mono_registry; /* stb_ds string map */

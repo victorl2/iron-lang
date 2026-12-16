@@ -15,6 +15,7 @@
 
 #include "hir/stdlib_origin.h"
 #include "lir/lir_optimize.h"
+#include "lir/shared_change.h"
 #include "lir/print.h"
 #include "lir/verify.h"
 #include "diagnostics/diagnostics.h"
@@ -4067,7 +4068,11 @@ static bool rcpe_instr_is_barrier(IronLIR_Func *fn, IronLIR_Instr *in,
         case IRON_LIR_RC_RETAIN:
             return in->rc_retain.target == target;
         case IRON_LIR_RC_RELEASE:
-            return in->rc_release.target == target;
+            /* The release of any handle: another value may refer to the
+             * same object (a handle read from a global that the code
+             * between replaces, #2007), and the pair is what keeps the
+             * object when that reference goes. */
+            return true;
         case IRON_LIR_FREE:
             return in->free_instr.value == target;
         case IRON_LIR_RETURN:
@@ -7560,6 +7565,14 @@ static const char *iter_pin_glue(IronLIR_Func *fn, IronLIR_Instr *in) {
     return NULL;
 }
 
+/* The call that pins a map (`__hash.pin`) or lets its token go
+ * (`iron_list_iter_unpin`). */
+static bool hash_pin_call(IronLIR_Func *fn, IronLIR_Instr *in, const char *name) {
+    if (in->kind != IRON_LIR_CALL || in->call.func_decl || in->call.arg_count != 1) return false;
+    const char *n = call_callee_name(fn, in);
+    return n && strcmp(n, name) == 0;
+}
+
 /* A stage of a list pipeline (`map`, `filter`, `reduce`, `forEach`, `sum`)
  * changes no list itself: only the function it is given could. True when
  * every function it is given is made or named right here and its summary
@@ -7596,7 +7609,7 @@ static bool list_stage_is_quiet(IronLIR_Module *module, IronLIR_Func *fn, IronLI
 
 static bool iter_instr_may_change_list(IronLIR_Module *module, IronLIR_Func *fn,
                                        IronLIR_Instr *in, IronLIR_FuncSummaryEntry *summaries,
-                                       bool held) {
+                                       IronLIR_SharedChangeEntry *shared, bool held) {
     switch ((int)in->kind) {
     case IRON_LIR_FREE:
     case IRON_LIR_RC_RELEASE:
@@ -7617,8 +7630,17 @@ static bool iter_instr_may_change_list(IronLIR_Module *module, IronLIR_Func *fn,
              * stage given a lambda that does nothing of the kind, and the
              * pin would keep the stages from being fused. */
             if (held && list_stage_is_quiet(module, fn, in, cname, summaries)) return false;
+            /* For an operand's pin: a runtime function that reads the
+             * values it is given, and the drop of a String temporary of
+             * the call, change no list either (shared_change.h). */
+            if (held) return iron_lir_instr_changes_shared(module, fn, in, shared, false);
             return !(cname && (strcmp(cname, "println") == 0 || strcmp(cname, "print") == 0));
         }
+        /* A list lent to a call is pinned because the callee may be the
+         * one that changes it (#2007): a callee that changes no place but
+         * its own locals, itself or through what it calls, cannot. That it
+         * frees a temporary of its own is no reason to keep the pin. */
+        if (held) return iron_lir_shared_change_lookup(shared, cname);
         IronLIR_FuncSummary sm = iron_lir_func_summary_lookup(summaries, cname);
         return sm.may_free || sm.may_spawn;
     }
@@ -7644,6 +7666,7 @@ static bool iter_instr_may_change_list(IronLIR_Module *module, IronLIR_Func *fn,
 
 static void prune_iter_pins(IronLIR_Module *module) {
     IronLIR_FuncSummaryEntry *summaries = NULL;
+    IronLIR_SharedChangeEntry *shared = NULL;
     for (int fi = 0; fi < module->func_count; fi++) {
         IronLIR_Func *fn = module->funcs[fi];
         if (fn->is_extern || fn->block_count == 0) continue;
@@ -7653,10 +7676,18 @@ static void prune_iter_pins(IronLIR_Module *module) {
             for (int pi = 0; pi < pb->instr_count; pi++) {
                 IronLIR_Instr *pin = pb->instrs[pi];
                 const char *g = iter_pin_glue(fn, pin);
-                if (!g || (strcmp(g, "$iter_pin") != 0 && strcmp(g, "$hold_pin") != 0)) continue;
-                const char *unpin_name = g[1] == 'i' ? "$iter_unpin" : "$hold_unpin";
+                /* The pin of a map held for an operation (`__hash.pin`,
+                 * whose token `iron_list_iter_unpin` lets go) is removed by
+                 * the fact that removes the pin of a held list. */
+                bool map_pin = !g && hash_pin_call(fn, pin, "__hash.pin");
+                if (!map_pin &&
+                    (!g || (strcmp(g, "$iter_pin") != 0 && strcmp(g, "$hold_pin") != 0))) continue;
+                bool held = map_pin || g[1] == 'h';
+                const char *unpin_name = map_pin ? "iron_list_iter_unpin"
+                                         : g[1] == 'i' ? "$iter_unpin" : "$hold_unpin";
                 if (!summaries) summaries = iron_lir_compute_func_summaries(module);
-                IronLIR_ValueId list = pin->call.args[0];
+                if (held && !shared) shared = iron_lir_shared_change_compute(module);
+                IronLIR_ValueId list = map_pin ? pin->id : pin->call.args[0];
                 /* The region: everything reachable from the pin up to an
                  * unpin of the same list. */
                 bool may = false;
@@ -7669,13 +7700,14 @@ static void prune_iter_pins(IronLIR_Module *module) {
                     bool stopped = false;
                     for (int ii = item.from; ii < item.blk->instr_count && !may; ii++) {
                         IronLIR_Instr *in = item.blk->instrs[ii];
-                        const char *ug = iter_pin_glue(fn, in);
+                        const char *ug = map_pin ? (hash_pin_call(fn, in, unpin_name) ? unpin_name : NULL)
+                                                 : iter_pin_glue(fn, in);
                         if (ug && strcmp(ug, unpin_name) == 0 && in->call.args[0] == list) {
                             arrput(unpins, in);
                             stopped = true;
                             break;
                         }
-                        if (iter_instr_may_change_list(module, fn, in, summaries, g[1] == 'h')) may = true;
+                        if (iter_instr_may_change_list(module, fn, in, summaries, shared, held)) may = true;
                         if (in->kind == IRON_LIR_JUMP || in->kind == IRON_LIR_BRANCH ||
                             in->kind == IRON_LIR_SWITCH) {
                             IronLIR_BlockId succ[64];
@@ -7699,6 +7731,21 @@ static void prune_iter_pins(IronLIR_Module *module) {
                         }
                     }
                     (void)stopped;
+                }
+                if (!may && map_pin) {
+                    /* The token goes with the pin: every use of it must be
+                     * an unpin, and each of those is removed with it. */
+                    arrsetlen(unpins, 0);
+                    for (int ub = 0; ub < fn->block_count && !may; ub++) {
+                        IronLIR_Block *ublk = fn->blocks[ub];
+                        for (int ui = 0; ui < ublk->instr_count; ui++) {
+                            IronLIR_Instr *use = ublk->instrs[ui];
+                            if (use == pin) continue;
+                            if (hash_pin_call(fn, use, unpin_name) && use->call.args[0] == list)
+                                arrput(unpins, use);
+                            else if (instr_uses_value(use, list)) { may = true; break; }
+                        }
+                    }
                 }
                 if (!may) {
                     hmput(dead, pin, true);
@@ -7726,6 +7773,7 @@ static void prune_iter_pins(IronLIR_Module *module) {
         hmfree(dead);
     }
     if (summaries) iron_lir_func_summaries_free(summaries);
+    iron_lir_shared_change_free(shared);
 }
 
 /* ── Match subject holds (#1994) ──────────────────────────────────────────
@@ -7816,7 +7864,7 @@ static void prune_match_holds(IronLIR_Module *module) {
                             break;
                         }
                         if (match_hold_string_glue(fn, in) || match_hold_quiet_call(module, fn, in)) continue;
-                        if (ug || iter_instr_may_change_list(module, fn, in, summaries, false)) {
+                        if (ug || iter_instr_may_change_list(module, fn, in, summaries, NULL, false)) {
                             may = true;         /* another arm's hold or end counts as glue */
                             break;
                         }

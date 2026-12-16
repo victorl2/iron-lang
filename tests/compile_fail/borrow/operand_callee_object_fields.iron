@@ -1,0 +1,21 @@
+-- #2007, not kept: holding an object that owns a list would copy the
+-- list on every call. The callee replaces the global it was lent.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Crate {
+    var items: [String]
+    var tag: String
+    init(i: Int) {
+        self.items = [name(i), name(i + 1)]
+        self.tag = name(i + 2)
+    }
+}
+var g = Crate(1)
+func cl(p: Crate) -> Int {
+    g = Crate(5)
+    return p.items[0].upper().len() + p.tag.upper().len()
+}
+
+//iron:borrow
+func main() {
+    println("{cl(g)}")
+}

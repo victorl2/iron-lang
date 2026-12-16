@@ -1,0 +1,17 @@
+-- #2007, not kept: a set is neither held by the callee nor pinned by the
+-- caller. The callee replaces the global it was lent.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var gs = Set[String]()
+func cl(p: Set[String]) -> Int {
+    gs = Set[String]()
+    var n = 0
+    if p.has(name(1)) { n += 1 }
+    return n + p.len()
+}
+
+//iron:borrow
+func main() {
+    gs.add(name(1))
+    gs.add(name(2))
+    println("{cl(gs)}")
+}

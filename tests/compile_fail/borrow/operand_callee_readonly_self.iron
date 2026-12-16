@@ -1,0 +1,21 @@
+-- #2007, not kept: the receiver of a readonly method is an object that
+-- owns a list, and the method replaces the global it was called on.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Crate {
+    var items: [String]
+    var tag: String
+    init(i: Int) {
+        self.items = [name(i), name(i + 1)]
+        self.tag = name(i + 2)
+    }
+    readonly func first() -> Int {
+        g = Crate(5)
+        return self.tag.upper().len()
+    }
+}
+var g = Crate(1)
+
+//iron:borrow
+func main() {
+    println("{g.first()}")
+}
