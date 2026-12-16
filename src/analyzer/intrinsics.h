@@ -68,7 +68,7 @@ typedef enum {
     IRON_INTR_VIEW_LEN,          /* v.len() -> Int                         */
     IRON_INTR_VIEW_BLOCKS,
     IRON_INTR_VIEW_SLICE,        /* v.slice(a, z) -> same view type        */
-    IRON_INTR_VIEW_INDEX_OF,     /* v.index_of(x) -> Int                   */
+    IRON_INTR_VIEW_INDEX_OF,     /* v.index_of(x) -> Int?                  */
     IRON_INTR_VIEW_STARTS_WITH,  /* v.starts_with(other) -> Bool           */
     IRON_INTR_VIEW_ENDS_WITH,    /* v.ends_with(other) -> Bool             */
     IRON_INTR_VIEW_EQUALS,       /* v.equals(other) -> Bool                */
@@ -336,8 +336,8 @@ static const Iron_IntrinsicInfo iron_intrinsic_table[] = {
       "func slice(start: Int, end: Int) -> Self",
       "The elements [start, end) as a view of the same kind; checked once, no copy." },
     { "index_of", IRON_INTR_VIEW_INDEX_OF, IRON_INTR_RECV_VIEW,
-      "func index_of(x: E) -> Int",
-      "Position of the first element equal to x, or -1." },
+      "func index_of(x: E) -> Int?",
+      "Position of the first element equal to x, or null when no element is." },
     { "starts_with", IRON_INTR_VIEW_STARTS_WITH, IRON_INTR_RECV_VIEW,
       "func starts_with(prefix: View[E]) -> Bool",
       "Whether the view begins with the elements of prefix." },

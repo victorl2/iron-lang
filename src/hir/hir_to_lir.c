@@ -3246,7 +3246,7 @@ static IronLIR_ValueId lower_intrinsic(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr,
                                    type, span)->id;
             break;
         case IRON_INTR_VIEW_SLICE:    r = intr_call(ctx, "iron_view_slice", NULL, args, argc, type, false, span); break;
-        case IRON_INTR_VIEW_INDEX_OF: r = intr_call(ctx, "iron_view_index_of", NULL, args, argc, type, false, span); break;
+        case IRON_INTR_VIEW_INDEX_OF: r = intr_call(ctx, "iron_t_view_index_of", NULL, args, argc, type, false, span); break;
         case IRON_INTR_VIEW_STARTS_WITH: r = intr_call(ctx, "iron_view_starts_with", NULL, args, argc, type, false, span); break;
         case IRON_INTR_VIEW_ENDS_WITH: r = intr_call(ctx, "iron_view_ends_with", NULL, args, argc, type, false, span); break;
         case IRON_INTR_VIEW_EQUALS:   r = intr_call(ctx, "iron_view_equals", NULL, args, argc, type, false, span); break;

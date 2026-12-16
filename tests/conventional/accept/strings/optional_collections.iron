@@ -39,7 +39,7 @@ func best(prices: [Int], sizes: [Int]) -> (Int, Int)? {
 
 func split_pair(text: String) -> (String, String)? {
     val slash = text.index_of("/")
-    if slash <= 0 or slash == text.len() - 1 {
+    if slash == null or slash == 0 or slash == text.len() - 1 {
         return null
     }
     return (text.substring(0, slash), text.substring(slash + 1, text.len()))

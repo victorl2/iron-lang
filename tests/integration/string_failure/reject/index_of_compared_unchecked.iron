@@ -1,0 +1,9 @@
+-- expect: E0202
+-- The -1 that index_of used to give is gone: ordering an Int? that was
+-- not checked against a number is an error, not a test that is never true.
+func main() {
+    val at = "limit=10".index_of("=")
+    if at < 0 {
+        println("no separator")
+    }
+}

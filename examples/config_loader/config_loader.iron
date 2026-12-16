@@ -63,7 +63,7 @@ func read_settings(path: String) -> Result[[Setting], ConfigError] {
                 val trimmed = line.trim()
                 if trimmed.len() == 0 or trimmed.starts_with("#") { continue }
                 val at = trimmed.index_of("=")
-                if at <= 0 {
+                if at == null or at == 0 {
                     return Result.Err(ConfigError.BadLine(number, trimmed))
                 }
                 val name = trimmed.substring(0, at).trim()

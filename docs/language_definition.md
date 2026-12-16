@@ -773,7 +773,7 @@ Views have these methods:
 | Method | Description |
 |---|---|
 | `len() -> Int`, `slice(a, b) -> Self` | length and checked subview |
-| `index_of(x) -> Int` | first index, or `-1` |
+| <!-- unreleased -->`index_of(x) -> Int?`<!-- /unreleased --><!-- released: `index_of(x) -> Int` --> | first index, or <!-- unreleased -->`null` when no element equals `x`<!-- /unreleased --><!-- released: `-1` --> |
 | `starts_with(v)`, `ends_with(v)`, `equals(v)` | comparison with a read-only view |
 | `to_list() -> [T]` | copy the elements |
 | `fill(x)`, `copy_from(v)` | write a `ViewMut`; the source must fit |
@@ -1284,7 +1284,8 @@ from left to right, after the receiver of a method call (section 7.5.1).
 array or string (a string index yields a one-character string), and
 `xs[a..b]` takes the characters `a` (inclusive) to `b` (exclusive) of a
 string; `xs[a..]` runs to the end. On a list, `xs[a..b]` and `xs[a..]`
-return a new list of those elements.
+return a new list of those elements.<!-- unreleased --> An index or a range outside the
+string or the list is a panic (sections 9.2 and 9.3).<!-- /unreleased -->
 
 A pointer, `shared` handle, `heap` value or `Box` cell is accessed with the
 same `.` syntax as the value it refers to (auto-dereference); there is no
@@ -8082,11 +8083,27 @@ and how it will.
 
 ### 9.2 `String` methods
 
-All string methods are `readonly`; indexes count characters from 0 and a
+All string methods are `readonly`; indexes count characters from 0<!-- unreleased -->.
+`index_of` and `rindex_of` return an `Int?`: the position, or `null` when
+the text does not occur. A position outside the string is a panic, as on a
+list (section 9.3), and never a shorter or empty text: `char_at(i)` and
+`s[i]` need `0 <= i < len()` and `byte_at(i)` needs `0 <= i < byte_len()`
+("index out of bounds", with the line, the index and the length);
+`substring(start, end)` and `s[a..b]` need `0 <= start <= end <= len()`,
+`s[a..]` needs `0 <= a <= len()` and `byte_slice(start, end)` needs
+`0 <= start <= end <= byte_len()` ("range out of bounds", with the line,
+the range and the length). An empty range is allowed at every position,
+the end included: `"hello".substring(5, 5)` is `""`, and
+`"hello".substring(3, 10)` is a panic. `byte_at_or(i, default)` gives
+`default` for an `i` outside the string: it is what a scanner that looks
+one byte past its input asks for. `repeat(n)` gives `""` for `n == 0` and
+panics for a negative `n` ("repeat with a negative count").
+<!-- /unreleased --><!-- released: and a
 missing substring gives `-1`. Unlike list indexing, string positions never
 panic: `substring(start, end)` clamps both ends to the string
 (`"hello".substring(3, 10)` is `"lo"`, an empty range gives `""`),
 `char_at(i)` out of range is `""` and `byte_at(i)` out of range is `-1`.
+-->
 `to_int()` and `to_float()` return a `Result` (section 9.1.1): the number,
 or a `ParseError` that says why the text is not one. They accept ASCII
 whitespace around the number (`" 42\n".to_int()` is `Ok(42)`) and nothing
@@ -8109,15 +8126,16 @@ characters (`ß`) keeps its case. With an empty pattern, `split("")` gives
 the characters, `replace("", x)` returns the string unchanged and
 `count("")` is `0`. `pad_left` and `pad_right` pad with the first
 character of `ch`, or with spaces when `ch` is empty.
-`String.from_byte(b)` is the one-byte string for `b` in `0..255` and `""`
-for any other value.
+`String.from_byte(b)` is the one-byte string for `b` in `0..255`<!-- unreleased -->; any
+other value is a panic ("from_byte of a value that is not a byte")<!-- /unreleased --><!-- released: and `""`
+for any other value -->.
 
 | Method | Description |
 |---|---|
 | `len() -> Int`, `byte_len() -> Int` | characters, bytes |
 | `upper() -> String`, `lower() -> String`, `trim() -> String` | case and whitespace |
 | `contains(sub) -> Bool`, `starts_with(p) -> Bool`, `ends_with(s) -> Bool` | tests |
-| `index_of(sub) -> Int`, `rindex_of(sub) -> Int`, `count(sub) -> Int` | search |
+| <!-- unreleased -->`index_of(sub) -> Int?`, `rindex_of(sub) -> Int?`<!-- /unreleased --><!-- released: `index_of(sub) -> Int`, `rindex_of(sub) -> Int` -->, `count(sub) -> Int` | search<!-- unreleased -->: the first or last position, or `null`; the number of occurrences<!-- /unreleased --> |
 | `split(sep: String) -> [String]`, `chars() -> [String]` | split into parts or characters |
 | `join(parts: [String]) -> String` | join `parts` with the receiver as separator |
 | `replace(old, new) -> String`, `repeat(n) -> String` | rewriting |
@@ -8125,13 +8143,14 @@ for any other value.
 | `pad_left(width, ch) -> String`, `pad_right(width, ch) -> String` | padding |
 | `to_int() -> Result[Int, ParseError]`, `to_float() -> Result[Float, ParseError]` | parsing: the number, or why the text is not one |
 | `to_int_or(default: Int) -> Int`, `to_float_or(default: Float) -> Float` | parsing with a fallback |
-| `byte_at(i) -> Int`, `String.from_byte(b: Int) -> String` | byte access |
-| `byte_slice(start, end) -> String` | bytes `[start, end)`, clamped like `substring` (for binary data) |
+| `byte_at(i) -> Int`, <!-- unreleased -->`byte_at_or(i, default: Int) -> Int`, <!-- /unreleased -->`String.from_byte(b: Int) -> String` | byte access |
+| `byte_slice(start, end) -> String` | bytes `[start, end)`, <!-- unreleased -->checked<!-- /unreleased --><!-- released: clamped --> like `substring` (for binary data) |
 | `bytes() -> Bytes`, `String.from_utf8(bytes) -> String?` | the bytes as a borrowed view; a `String` copied from valid UTF-8 bytes, or `null` (section 2.3.1) |
 | `release()` | does nothing (kept for source compatibility) |
 
 `Int`, `Int32` and `Float` have a `to_string() -> String` method. `s[i]`
-is `s.char_at(i)` and `s[a..b]` is `s.substring(a, b)`.
+is `s.char_at(i)` and `s[a..b]` is `s.substring(a, b)`<!-- unreleased -->; `s[a..]` is
+`s.substring(a, s.len())`<!-- /unreleased -->.
 
 #### 9.2.1 Scalar bit and overflow operations
 
@@ -9259,7 +9278,7 @@ substring of the names, left tests out) and fails when a test failed.
 <!-- doctest-test -->
 ```iron
 func parse_digit(c: String) -> Int {
-    return "0123456789".index_of(c)
+    return c.to_int_or(-1)
 }
 
 test "digits parse" {

@@ -1215,8 +1215,8 @@ class IronEval:
             if not isinstance(idx, int) or isinstance(idx, bool):
                 raise IronEvalError("an index must be an Int")
             if isinstance(base, str):
-                # s[i] is s.char_at(i): "" out of range (manual 9.2)
-                return base[idx] if 0 <= idx < len(base) else ""
+                # s[i] is s.char_at(i): a panic out of range (manual 9.2)
+                return self.string_method(base, "char_at", [idx])
             if not isinstance(base, Ref):
                 raise IronEvalError("`%s` cannot be indexed" % fmt(base))
             return self.element(base, idx)
@@ -1241,7 +1241,9 @@ class IronEval:
             if e[1] == "len" and len(args) == 1:
                 return self.length(args[0])
             if e[1] == "String.from_byte" and len(args) == 1 and isinstance(args[0], int):
-                b = int(args[0]) & 0xff
+                b = int(args[0])
+                if not 0 <= b <= 255:
+                    raise IronEvalError("from_byte of a value that is not a byte (value %d)" % b)
                 return chr(b) if b < 0x80 else "\ufffd"
             if len(args) == 1 and e[1] in CONVERSIONS:
                 v = args[0]
@@ -1433,21 +1435,27 @@ class IronEval:
                 return s.startswith(x)
             if name == "ends_with":
                 return s.endswith(x)
-            if name == "index_of":
-                return IInt(s.find(x))
+            if name == "index_of":      # an Int?: null when x does not occur
+                return IInt(s.find(x)) if x in s else None
             if name == "rindex_of":
-                return IInt(s.rfind(x))
+                return IInt(s.rfind(x)) if x in s else None
             if name == "count":
                 return IInt(s.count(x) if x else 0)
         if name == "char_at" and len(a) == 1 and isinstance(a[0], int):
-            return s[a[0]] if 0 <= a[0] < len(s) else ""
+            if not 0 <= a[0] < len(s):
+                raise IronEvalError("index out of bounds (index %d, bound %d)" % (a[0], len(s)))
+            return s[a[0]]
         if name == "substring" and len(a) == 2 and all(isinstance(x, int) for x in a):
-            lo, hi = max(0, min(a[0], len(s))), max(0, min(a[1], len(s)))
-            return s[lo:hi] if lo < hi else ""
+            if not 0 <= a[0] <= a[1] <= len(s):
+                raise IronEvalError("range out of bounds (start %d, end %d, length %d)"
+                                    % (a[0], a[1], len(s)))
+            return s[a[0]:a[1]]
         if name == "replace" and len(a) == 2 and all(isinstance(x, str) for x in a):
             return s.replace(a[0], a[1]) if a[0] else s
         if name == "repeat" and len(a) == 1 and isinstance(a[0], int):
-            return s * max(0, a[0])
+            if a[0] < 0:
+                raise IronEvalError("repeat with a negative count (%d)" % a[0])
+            return s * a[0]
         raise IronEvalError("`.%s()` is not available while debugging" % name)
 
 

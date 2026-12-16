@@ -2,7 +2,7 @@
 -- (manual 9.2): surrounding whitespace is allowed, anything else after the
 -- number is Invalid at its position, no text is Empty, and an Int that does
 -- not fit in 64 bits is OutOfRange. An empty substring is found at the start
--- by index_of and at the end by rindex_of.
+-- by index_of and at the end by rindex_of; text that does not occur is null.
 func why(e: ParseError) -> String {
     match e {
         ParseError.Empty -> { return "Empty" }

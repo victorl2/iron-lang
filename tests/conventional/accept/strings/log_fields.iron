@@ -16,7 +16,7 @@ func parse_entry(line: String) -> Entry? {
     var i = 3
     while i < words.len() {
         val eq = words[i].index_of("=")
-        if eq > 0 {
+        if eq != null and eq > 0 {
             fields.put(words[i].substring(0, eq), words[i].substring(eq + 1, words[i].len()))
         }
         i += 1

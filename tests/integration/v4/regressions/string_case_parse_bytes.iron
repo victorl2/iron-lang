@@ -1,7 +1,8 @@
 -- upper / lower use the simple Unicode case mapping (#637), to_float
 -- takes decimal numbers only (no hexadecimal, inf or nan, and a number past
--- the largest Float is OutOfRange), from_byte of a value outside 0..255 is
--- "", and the empty-pattern and pad rules.
+-- the largest Float is OutOfRange), from_byte takes every value of 0..255
+-- (any other is a panic: tests/integration/string_failure), and the
+-- empty-pattern and pad rules.
 
 func why(e: ParseError) -> String {
     match e {
@@ -30,7 +31,7 @@ func main() {
     println("{"Armenian Ա ա".lower()} {"ა".upper()} {"Ꭰ".lower()}")
     println("[{float_of("0x1p3")}] [{float_of("inf")}] [{float_of("nan")}] [{float_of(" -1.5e2 ")}] [{float_of(".5")}] [{float_of("5.")}] [{float_of("1e")}] [{float_of("+.5E+1")}] [{float_of("1e400")}]")
     println("[{int_of("+5")}] [{int_of(" -7 ")}] [{int_of("0x10")}] [{int_of("9223372036854775808")}] [{int_of("1e3")}]")
-    println("[{String.from_byte(256)}] [{String.from_byte(-1).byte_len()}] [{String.from_byte(255).byte_at(0)}]")
+    println("[{String.from_byte(65)}] [{String.from_byte(0).byte_len()}] [{String.from_byte(255).byte_at(0)}]")
     println("{"abc".split("").len()} {"".split("").len()} [{"abc".replace("", "-")}] {"abc".count("")}")
     println("[{"7".pad_left(4, "ab")}] [{"7".pad_left(4, "")}] [{"7".pad_right(3, "日本")}]")
 }

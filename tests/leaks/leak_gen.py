@@ -1757,7 +1757,18 @@ object Line {
     val a = text(i)
     val b = a.substring(2, 9) + a[1..4] + a.char_at(3) + a[0]
     val c = a.byte_slice(0, 5) + String.from_byte(65 + i % 20)
-    var t = a.index_of("number") + a.rindex_of("-") + a.count("-")
+    var t = a.count("-")
+    val first = a.index_of("number")
+    if first != null {
+        t += first
+    }
+    val last = a.rindex_of("-")
+    if last != null {
+        t += last
+    }
+    if a.index_of("absent") == null {
+        t += 1
+    }
     if a.contains("string") and a.starts_with("pay") and not a.ends_with("zz") {
         t += 1
     }

@@ -17,7 +17,7 @@ object Ini {
             number += 1
             var line = raw
             val hash = line.index_of("#")
-            if hash >= 0 {
+            if hash != null {
                 line = line.substring(0, hash)
             }
             line = line.trim()
@@ -33,7 +33,7 @@ object Ini {
                 continue
             }
             val eq = line.index_of("=")
-            if eq <= 0 {
+            if eq == null or eq == 0 {
                 problems.push("line {number}: expected key = value")
                 continue
             }

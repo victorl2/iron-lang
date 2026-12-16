@@ -812,14 +812,15 @@ class ExprGen:
                 return Ex(n, t, lambda env, n=n: env.get(n).v)
             s = r.choice(WORDS[:12])
             return Ex(iron_lit(s), t, lambda env, s=s: s, literal=True)
+        # s[i] outside the text is a panic (manual 9.2), so the program
+        # only indexes inside it; a var String only grows (change()).
+        vars_ = [(n, v) for n, v in vars_ if v.v]
         if c < 0.7 or not vars_:
             a, b = self.str_expr(depth + 1), self.str_expr(depth + 1)
             return Ex("(%s + %s)" % (a.src, b.src), t, lambda env, a=a, b=b: a.ev(env) + b.ev(env))
         n, v = r.choice(vars_)
-        i = r.randint(-1, len(v.v) + 1)
-        src_i = str(i) if i >= 0 else "(%d)" % i
-        return Ex("%s[%s]" % (n, src_i), t,
-                  lambda env, n=n, i=i: env.get(n).v[i] if 0 <= i < len(env.get(n).v) else "")
+        i = r.randint(0, len(v.v) - 1)
+        return Ex("%s[%d]" % (n, i), t, lambda env, n=n, i=i: idx(env.get(n).v, i))
 
     def bool_expr(self, depth=0):
         r = self.r
@@ -958,6 +959,9 @@ class ExprGen:
                 i = len(v.items) + r.randint(0, 3)
                 out.append(Ex("%s[%d]" % (n, i), v.t.args[0],
                               lambda env, n=n, i=i: idx(env.get(n).items, i).v))
+            if isinstance(v, VStr):
+                i = len(v.v) + r.randint(0, 3)
+                out.append(Ex("%s[%d]" % (n, i), v.t, lambda env, n=n, i=i: idx(env.get(n).v, i)))
             if isinstance(v, VMap) and v.t.args[0].kind == "str" and \
                     v.t.args[1].kind in ("int", "str", "bool"):
                 missing = VStr("no such key \u2603")

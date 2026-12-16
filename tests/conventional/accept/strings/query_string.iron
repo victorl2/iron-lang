@@ -2,7 +2,7 @@
 // decoding done by hand, typed lookups that may miss.
 func hex_value(ch: String) -> Int? {
     val at = "0123456789abcdef".index_of(ch.lower())
-    if at < 0 or ch.len() != 1 {
+    if at == null or ch.len() != 1 {
         return null
     }
     return at
@@ -39,7 +39,7 @@ func parse_query(query: String) -> Map[String, String] {
             continue
         }
         val eq = pair.index_of("=")
-        if eq < 0 {
+        if eq == null {
             params.put(decode(pair), "")
         } else {
             params.put(decode(pair.substring(0, eq)), decode(pair.substring(eq + 1, pair.len())))

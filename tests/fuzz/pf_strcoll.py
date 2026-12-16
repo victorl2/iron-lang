@@ -1,8 +1,10 @@
 """String and collection edge cases (manual 2.1, 2.3, 3.3, 3.4, 6.8, 9.2,
 9.3, 9.10): every String method on empty strings, multi-byte characters
 (2, 3 and 4 byte UTF-8, written raw or as \\u{H} escapes), strings holding
-the zero byte (String.from_byte(0)), out of range positions (clamped, never
-a panic), separators and patterns that overlap, repeat, pad with wide
+the zero byte (String.from_byte(0)), positions at both ends of the text
+(a position outside it is a panic: see below), index_of and rindex_of of
+text that does not occur (null), byte_at_or outside the text, separators
+and patterns that overlap, repeat, pad with wide
 characters, to_int / to_float on numbers with surrounding whitespace and
 on text that is not a number (the Result and its ParseError, and the
 defaults of to_int_or / to_float_or: the model is pf_parse.py);
@@ -13,7 +15,10 @@ entries, removal and re-insertion, overwrite, copy and take, empty and
 zero-byte keys, maps of lists and maps of maps, lists of maps changed in
 place, iteration (whose order is unspecified: the probes print only
 order-independent results); and the panics: get on a missing key, pop of
-an empty list, an index out of range.
+an empty list, an index out of range, and on a String a position or a
+range outside the text (char_at, s[i], byte_at, substring, s[a..b],
+byte_slice), repeat with a negative count and from_byte of a value that
+is not a byte.
 
 Left out where the manual says nothing (see the report): split / replace
 with an empty pattern, count of "", a pad of several characters or none,
@@ -69,10 +74,15 @@ def lit_of(s, rng=None):
 
 
 def substring(s, a, b):
-    n = len(s)
-    a = max(0, min(a, n))
-    b = max(0, min(b, n))
-    return s[a:b] if a < b else ''
+    """s.substring(a, b) for a range inside s; None for one that panics."""
+    if not 0 <= a <= b <= len(s):
+        return None
+    return s[a:b]
+
+
+def position(i):
+    """The text of an Int? that index_of and rindex_of print."""
+    return 'null' if i < 0 else str(i)
 
 
 def pad_left(s, w, ch):
@@ -207,9 +217,9 @@ class StrCollGen(ProbeGen):
                  'ends_with': s.endswith(sub)}[k]
             return f'{n}.{k}({ls})', 'true' if v else 'false'
         if k == 'index_of':
-            return f'{n}.index_of({ls})', str(s.find(sub))
+            return f'{n}.index_of({ls})', position(s.find(sub))
         if k == 'rindex_of':
-            return f'{n}.rindex_of({ls})', str(s.rfind(sub))
+            return f'{n}.rindex_of({ls})', position(s.rfind(sub))
         if k == 'count':
             if not sub:
                 return None
@@ -231,18 +241,24 @@ class StrCollGen(ProbeGen):
             new = self.rstr(maxp=2)
             return f'"<" + {n}.replace({ls}, {lit_of(new, r)}) + ">"', f'<{s.replace(sub, new)}>'
         if k == 'repeat':
-            c = r.choice([-3, -1, 0, 1, 2, 5])
-            return f'"<" + {n}.repeat({c}) + ">"', f'<{s * max(0, c)}>'
+            c = r.choice([0, 1, 2, 5])
+            return f'"<" + {n}.repeat({c}) + ">"', f'<{s * c}>'
         if k == 'substring':
+            if substring(s, i, j) is None:
+                return None     # a panic: p_string_oob
             return f'"<" + {n}.substring({i}, {j}) + ">"', f'<{substring(s, i, j)}>'
         if k == 'slice':
-            if i < 0 or j < 0:
-                return None     # a constant negative bound
             if r.random() < 0.5:
+                if substring(s, i, L) is None:
+                    return None
                 return f'"<" + {n}[pk({i})..] + ">"', f'<{substring(s, i, L)}>'
+            if substring(s, i, j) is None:
+                return None
             return f'"<" + {n}[pk({i})..pk({j})] + ">"', f'<{substring(s, i, j)}>'
         if k in ('char_at', 'index'):
-            v = s[i] if 0 <= i < L else ''
+            if not 0 <= i < L:
+                return None     # a panic: p_string_oob
+            v = s[i]
             if k == 'index':
                 return f'"<" + {n}[pk({i})] + ">"', f'<{v}>'
             return f'"<" + {n}.char_at({i}) + ">"', f'<{v}>'
@@ -254,7 +270,10 @@ class StrCollGen(ProbeGen):
         if k == 'byte_at':
             b = s.encode()
             bi = r.choice([-1, 0, 1, len(b) - 1, len(b), len(b) + 2])
-            return f'{n}.byte_at({bi})', str(b[bi] if 0 <= bi < len(b) else -1)
+            if 0 <= bi < len(b) and r.random() < 0.5:
+                return f'{n}.byte_at({bi})', str(b[bi])
+            d = r.choice([-1, 0, 256])
+            return f'{n}.byte_at_or({bi}, {d})', str(b[bi] if 0 <= bi < len(b) else d)
         if k == 'concat':
             t = self.rstr(maxp=2)
             return f'({n} + {lit_of(t, r)}).len()', str(len(s + t))
@@ -324,7 +343,7 @@ class StrCollGen(ProbeGen):
         sub = piece[:1] or 'q'
         self.emit(code, out, [(f'{n}.len()', str(len(s))), (f'{n}.byte_len()', str(len(s.encode()))),
                               (f'{n}.count({lit_of(sub)})', str(s.count(sub))),
-                              (f'{n}.rindex_of({lit_of(sub)})', str(s.rfind(sub)))])
+                              (f'{n}.rindex_of({lit_of(sub)})', position(s.rfind(sub)))])
         return Probe(code, out)
 
     def p_print(self):
@@ -738,13 +757,52 @@ class StrCollGen(ProbeGen):
             code.append(f'{n}[pk({i})] = 5')
         return Probe(code, [f'{tag} {L}'], panic='index out of bounds')
 
+    def p_string_oob(self):
+        """A position, a range, a count or a byte value that a String
+        operation refuses: each is a panic, never a shorter text."""
+        r = self.r
+        n = self.fresh('w')
+        tag = self.fresh('z')
+        s = self.rstr() or 'a'
+        L = len(s)
+        B = len(s.encode())
+        code = [f'val {n} = {lit_of(s, r)}', f'println("{tag} {{{n}.len()}}")']
+        k = r.choice(['char_at', 'index', 'byte_at', 'substring', 'slice', 'slice_from',
+                      'byte_slice', 'repeat', 'from_byte'])
+        if k in ('char_at', 'index', 'byte_at'):
+            bound = B if k == 'byte_at' else L
+            i = r.choice([bound, bound + 1, -1, 100])
+            e = {'char_at': f'{n}.char_at(pk({i}))', 'index': f'{n}[pk({i})]',
+                 'byte_at': f'{n}.byte_at(pk({i}))'}[k]
+            panic = 'index out of bounds'
+        elif k in ('substring', 'slice', 'byte_slice'):
+            bound = B if k == 'byte_slice' else L
+            a, b = r.choice([(0, bound + 1), (bound + 1, bound + 1), (-1, bound), (bound, 0),
+                             (bound + 2, bound + 5)])
+            if (a, b) == (bound, 0) and bound == 0:
+                a, b = 1, 0
+            e = {'substring': f'{n}.substring(pk({a}), pk({b}))', 'slice': f'{n}[pk({a})..pk({b})]',
+                 'byte_slice': f'{n}.byte_slice(pk({a}), pk({b}))'}[k]
+            panic = 'range out of bounds'
+        elif k == 'slice_from':
+            e = f'{n}[pk({r.choice([L + 1, -1, 100])})..]'
+            panic = 'range out of bounds'
+        elif k == 'repeat':
+            e = f'{n}.repeat(pk({r.choice([-1, -3])}))'
+            panic = 'repeat with a negative count'
+        else:
+            e = f'String.from_byte(pk({r.choice([-1, 256, 1000])})).byte_len()'
+            panic = 'from_byte of a value that is not a byte'
+        code.append(f'println("{{{e}}}")')
+        return Probe(code, [f'{tag} {L}'], panic=panic)
+
     def probe_kinds(self):
         return [(8, self.p_string), (2, self.p_parse), (1, self.p_build), (2, self.p_print),
                 (4, self.p_list), (2, self.p_slist), (1, self.p_flist), (4, self.p_map),
                 (1, self.p_bigmap), (2, self.p_set), (2, self.p_nested)]
 
     def panic_kinds(self):
-        return [self.p_missing_key, self.p_pop_empty, self.p_oob]
+        return [self.p_missing_key, self.p_pop_empty, self.p_oob, self.p_string_oob, self.p_string_oob]
 
 
 def generate(rng):

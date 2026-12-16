@@ -20,7 +20,7 @@ func parse_version(text: String) -> Version? {
     var core = text.trim()
     var tag: String? = null
     val dash = core.index_of("-")
-    if dash >= 0 {
+    if dash != null {
         tag = core.substring(dash + 1, core.len())
         core = core.substring(0, dash)
     }

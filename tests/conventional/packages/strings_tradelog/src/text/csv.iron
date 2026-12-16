@@ -63,7 +63,7 @@ pub func parse_count(text: String) -> Int? {
 pub func parse_cents(text: String) -> Int? {
     val t = text.trim()
     val dot = t.index_of(".")
-    if dot < 0 {
+    if dot == null {
         val whole = parse_count(t)
         if whole == null {
             return null

@@ -1,0 +1,7 @@
+-- expect: E0202
+-- A view's index_of gives an Int? as well.
+func main() {
+    val xs: [UInt8] = [1, 2, 3]
+    val at: Int = xs.view().index_of(UInt8(2))
+    println("{at}")
+}

@@ -1859,10 +1859,12 @@ static const char *conversion_hint(TypeCtx *ctx, Iron_Type *expected, Iron_Type 
         return NULL;
     char buf[320];
     /* [Named] vs [Dog]: the hint is about the elements. */
+    bool elements = false;
     while (expected->kind == IRON_TYPE_ARRAY && got->kind == IRON_TYPE_ARRAY &&
            expected->array.elem && got->array.elem) {
         expected = expected->array.elem;
         got = got->array.elem;
+        elements = true;
     }
     const char *es = iron_type_to_string(expected, ctx->arena);
     if (expected->kind == IRON_TYPE_INTERFACE && expected->interface.decl &&
@@ -1899,6 +1901,15 @@ static const char *conversion_hint(TypeCtx *ctx, Iron_Type *expected, Iron_Type 
     } else if (got->kind == IRON_TYPE_WEAK_RC && expected->kind == IRON_TYPE_RC) {
         snprintf(buf, sizeof(buf),
                  "call w.shared() first to obtain a shared handle or null");
+    } else if (!elements && expected->kind == IRON_TYPE_NULLABLE && expected->nullable.inner &&
+               (iron_type_is_numeric(got) || got->kind == IRON_TYPE_STRING) &&
+               iron_type_equals(expected->nullable.inner, got)) {
+        /* `at + 1` where `at` is the Int? of index_of: a plain value is
+         * accepted wherever its optional is expected, so this mismatch is
+         * an operator whose other operand was not checked. */
+        snprintf(buf, sizeof(buf),
+                 "the other operand may be null: check it first (`if x != null { ... }` makes it '%s' inside)",
+                 iron_type_to_string(got, ctx->arena));
     } else {
         return NULL;
     }
@@ -6052,7 +6063,10 @@ static Iron_Type *check_intrinsic_method(TypeCtx *ctx, Iron_MethodCallExpr *mc,
             Iron_Type *res = bool_t;
             if (info->id == IRON_INTR_VIEW_INDEX_OF || info->id == IRON_INTR_VIEW_FILL) {
                 intr_arg(ctx, mc, 0, elem);
-                res = info->id == IRON_INTR_VIEW_INDEX_OF ? int_t : void_t;
+                /* index_of reports an absent element as null (#1874). */
+                res = info->id == IRON_INTR_VIEW_INDEX_OF
+                          ? iron_type_make_nullable(ctx->arena, int_t) : void_t;
+                if (!res) res = iron_type_make_primitive(IRON_TYPE_ERROR);
             } else if (info->id == IRON_INTR_VIEW_TO_LIST) {
                 res = iron_type_make_array(ctx->arena, elem, -1, false);
             } else {
@@ -8225,7 +8239,17 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                                  "ordered comparison requires numeric operands or two Strings, got '%s' and '%s'",
                                  iron_type_to_string(lt, ctx->arena),
                                  iron_type_to_string(rt, ctx->arena));
-                        emit_error(ctx, IRON_ERR_TYPE_MISMATCH, be->span, msg, NULL);
+                        /* An Int? or String? against its own kind of value
+                         * (`s.index_of(x) < 0`): the comparison is right once
+                         * the optional is known to hold a value. */
+                        const Iron_Type *other = opt_side == lt ? rt : lt;
+                        bool optional_of_ordered = opt_inner && other &&
+                            ((iron_type_is_numeric(opt_inner) && iron_type_is_numeric(other)) ||
+                             (opt_inner->kind == IRON_TYPE_STRING && other->kind == IRON_TYPE_STRING));
+                        emit_error(ctx, IRON_ERR_TYPE_MISMATCH, be->span, msg,
+                                   optional_of_ordered
+                                       ? "the nullable side may be null: check it first, as in `x != null and x < v`"
+                                       : NULL);
                     } else if (comparable && opt_side && lt->kind != IRON_TYPE_NULL &&
                         rt->kind != IRON_TYPE_NULL && opt_inner &&
                         opt_inner->kind != IRON_TYPE_PTR && opt_inner->kind != IRON_TYPE_RC &&

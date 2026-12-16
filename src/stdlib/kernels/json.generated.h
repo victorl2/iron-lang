@@ -189,6 +189,7 @@ typedef struct { uint64_t data[2]; } Iron_Simd_uint64_tx2;
 #else
 typedef uint64_t Iron_Simd_uint64_tx2 __attribute__((ext_vector_type(2), aligned(1)));
 #endif
+typedef struct { int64_t value; bool has_value; } Iron_Optional_int64_t;
 #ifdef IRON_SIMD_SCALAR
 typedef struct { int8_t data[64]; } Iron_Simd_int8_tx64;
 #else
@@ -12542,10 +12543,10 @@ while_body_5_b7:;
 #undef IRON_SITE
 #define IRON_SITE "json.iron", 1016
     Iron_View_uint8_t _v18 = iron_view_slice(_v1, _v11, _v5);
-    int64_t _v22 = iron_view_index_of(_v18, (/* cast */ (uint8_t)((int64_t)34LL)));
+    Iron_Optional_int64_t _v22 = iron_t_view_index_of(Iron_Optional_int64_t, _v18, (/* cast */ (uint8_t)((int64_t)34LL)));
 #undef IRON_SITE
 #define IRON_SITE "json.iron", 1017
-    if (_v22 < ((int64_t)0LL)) goto if_then_7_b9; else goto if_merge_8_b10;
+    if ((!_v22.has_value)) goto if_then_7_b9; else goto if_merge_8_b10;
 while_exit_6_b8:;
 #undef IRON_SITE
 #define IRON_SITE "json.iron", 1024
@@ -12557,7 +12558,7 @@ if_then_7_b9:;
 if_merge_8_b10:;
 #undef IRON_SITE
 #define IRON_SITE "json.iron", 1018
-    int64_t _v28 = _v11 + _v22;
+    int64_t _v28 = _v11 + (_v22).value;
     _v11 = _v28;
 #undef IRON_SITE
 #define IRON_SITE "json.iron", 1019

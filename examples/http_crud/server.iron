@@ -369,7 +369,17 @@ func route_request(req: String) -> String {
     }
     val head = req.byte_slice(0, head_end)
     val body_start = head_end + 4
-    val body = req.byte_slice(body_start, body_start + content_length_of(head))
+    // A request cut short by the peer holds less than its Content-Length
+    // announced: the body is what arrived.
+    val announced = content_length_of(head)
+    if announced < 0 {
+        return http_response(400, "Bad Request", "malformed Content-Length\n")
+    }
+    var body_end = body_start + announced
+    if body_end > req.byte_len() {
+        body_end = req.byte_len()
+    }
+    val body = req.byte_slice(body_start, body_end)
     val lines = head.split("\u{D}\n")
     val parts = lines[0].split(" ")
     if parts.len() < 2 {

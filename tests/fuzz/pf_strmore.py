@@ -3,7 +3,8 @@ upper / lower on every script with simple case forms (accented Greek,
 Cyrillic, Armenian, Georgian, Cherokee, letters whose case form is several
 characters and keep theirs), to_int / to_float on signed, exponent,
 fraction-only, hexadecimal, inf / nan, out of range and malformed text,
-String.from_byte outside 0..255, byte_slice at every clamp, split /
+String.from_byte at both ends of 0..255, byte_slice at both ends of the
+text (a value or a range outside is a panic: pf_strcoll has those), split /
 replace / count with an empty pattern, pad_left / pad_right with a pad of
 several characters or none, Float lists sorted with NaN and signed zeros,
 contains(NaN), list slices and inserts at the ends.
@@ -15,8 +16,8 @@ optional fraction or a fraction alone, an optional exponent, and nothing
 else; to_int takes a sign and decimal digits; both give a Result whose
 error is ParseError.Empty, Invalid(position) or OutOfRange (an Int past 64
 bits, a value past the Float range), and to_int_or / to_float_or give
-their default instead (the model is pf_parse.py); from_byte of a
-value outside 0..255 is ""; split("") gives the characters, replace("",
+their default instead (the model is pf_parse.py); split("") gives the
+characters, replace("",
 x) leaves the string as it is, count("") is 0; a pad takes the first
 character of `ch`, and an empty `ch` pads with spaces; sort puts NaN last.
 """
@@ -147,20 +148,19 @@ class StrMoreGen(StdGen):
         for _ in range(r.randint(1, 5)):
             k = r.random()
             if k < 0.4:
-                n = r.choice([-1, -255, 0, 1, 65, 127, 128, 255, 256, 1000, -9223372036854775807])
-                ok = 0 <= n <= 255
+                n = r.choice([0, 1, 65, 127, 128, 255])
                 exprs.append(f'String.from_byte({n}).byte_len()')
-                texts.append(1 if ok else 0)
-                if ok:
-                    exprs.append(f'String.from_byte({n}).byte_at(0)')
-                    texts.append(n)
+                texts.append(1)
+                exprs.append(f'String.from_byte({n}).byte_at(0)')
+                texts.append(n)
             else:
                 b = ''.join(r.choice(['a', 'é', '日', '\x00', '😀', 'z']) for _ in range(r.randint(0, 5))).encode()
                 L = len(b)
-                a = r.choice([-5, -1, 0, 1, 2, L - 1, L, L + 3, 100])
-                c = r.choice([-1, 0, 1, a, a + 1, L, L + 5])
-                aa, cc = max(0, min(a, L)), max(0, min(c, L))
-                self.line(code, out, [f'{lit(b)}.byte_slice({a}, {c})'], [b[aa:cc] if aa < cc else b''])
+                a = r.choice([0, 1, 2, L - 1, L])
+                c = r.choice([0, 1, a, a + 1, L])
+                if not 0 <= a <= c <= L:
+                    a, c = 0, L
+                self.line(code, out, [f'{lit(b)}.byte_slice({a}, {c})'], [b[a:c]])
         if exprs:
             self.raw(code, out, exprs, texts)
         return Probe(code, out)

@@ -20,5 +20,5 @@ b64url round trip: true 342
 b64 vs url: false false true
 | +g==|-g +vs=|-vs +vv8|-vv8 +vv8/Q==|-vv8_Q +vv8/f4=|-vv8_f4 +vv8/f7/|-vv8_f7_ 
 byte_slice: [hé] [é] 6 5
-byte_slice clamp: [h] [lo] [] []
+byte_slice ends: [h] [lo] [] []
 zero bytes: 4 006200

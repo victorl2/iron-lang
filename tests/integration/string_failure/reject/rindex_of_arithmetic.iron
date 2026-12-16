@@ -1,0 +1,7 @@
+-- expect: E0202
+-- rindex_of gives an Int?: arithmetic on a position that may be absent is
+-- an error.
+func main() {
+    val dot = "report.csv".rindex_of(".")
+    println("{"report.csv".substring(0, dot + 1)}")
+}

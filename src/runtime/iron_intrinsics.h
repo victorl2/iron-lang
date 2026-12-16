@@ -586,6 +586,12 @@ IRON_INTR_FN void *iron_list_spare_marker(void *items, int64_t count,
 /* Element equality: bit equality for integers and Bool, == for floats
  * (so -0.0 equals 0.0 and NaN equals nothing, as with ==). */
 #define IRON_VIEW_IS_FLOAT(v) _Generic((v).ptr, float *: 1, double *: 1, default: 0)
+/* v.index_of(x): the position as an Int? (OT), null when no element equals x. */
+#define iron_t_view_index_of(OT, v, x)                                                     \
+    ({ int64_t _at = iron_view_index_of((v), (x)); OT _o;                                  \
+       iron_mem_set(&_o, 0, sizeof _o);                                                    \
+       if (_at >= 0) { _o.value = _at; _o.has_value = true; }                              \
+       _o; })
 #define iron_view_index_of(v, x)                                                           \
     ({ __typeof__(v) _v = (v); __typeof__(*_v.ptr) _x = (x); int64_t _r = -1;              \
        if (sizeof(_x) == 1 && _v.len > 0) {                                                \

@@ -1,0 +1,45 @@
+-- Every position, range, count and byte value that a String operation
+-- refuses (#1874). Each case used to give a shorter or empty text, or -1;
+-- each is now a panic that names this file and the line of the call, with
+-- the index or the range and the length, the count, or the value.
+--
+-- string_failure_convention.sh runs the program once per case. A case is a
+-- line that ends in `-- @case NAME | HEADLINE | DETAIL`: the program run
+-- with NAME must print "before", stop with HEADLINE, the line of the case
+-- as its site and DETAIL, and never print "after".
+func pick(n: Int) -> Int {
+    return n
+}
+
+func main(args: [String]) {
+    val s = "héllo"
+    val name = args[0]
+    var out = ""
+    println("before")
+    if name == "char_at_end" { out = s.char_at(pick(5)) }                 -- @case char_at_end | index out of bounds | index: 5 bound: 5
+    if name == "char_at_negative" { out = s.char_at(pick(-1)) }           -- @case char_at_negative | index out of bounds | index: -1 bound: 5
+    if name == "char_at_empty" { out = "".char_at(pick(0)) }              -- @case char_at_empty | index out of bounds | index: 0 bound: 0
+    if name == "index_end" { out = s[pick(5)] }                           -- @case index_end | index out of bounds | index: 5 bound: 5
+    if name == "index_negative" { out = s[pick(-2)] }                     -- @case index_negative | index out of bounds | index: -2 bound: 5
+    if name == "index_byte_length" { out = s[pick(5)] + s[pick(6)] }      -- @case index_byte_length | index out of bounds | index: 5 bound: 5
+    if name == "substring_end" { out = s.substring(pick(3), pick(10)) }   -- @case substring_end | range out of bounds | start: 3 end: 10 length: 5
+    if name == "substring_byte_length" { out = s.substring(0, pick(6)) }  -- @case substring_byte_length | range out of bounds | start: 0 end: 6 length: 5
+    if name == "substring_negative" { out = s.substring(pick(-1), 2) }    -- @case substring_negative | range out of bounds | start: -1 end: 2 length: 5
+    if name == "substring_reversed" { out = s.substring(pick(3), 1) }     -- @case substring_reversed | range out of bounds | start: 3 end: 1 length: 5
+    if name == "substring_past" { out = s.substring(pick(6), pick(6)) }   -- @case substring_past | range out of bounds | start: 6 end: 6 length: 5
+    if name == "slice_end" { out = s[pick(2)..pick(9)] }                  -- @case slice_end | range out of bounds | start: 2 end: 9 length: 5
+    if name == "slice_reversed" { out = s[pick(4)..pick(2)] }             -- @case slice_reversed | range out of bounds | start: 4 end: 2 length: 5
+    if name == "slice_from_past" { out = s[pick(6)..] }                   -- @case slice_from_past | range out of bounds | start: 6 end: 5 length: 5
+    if name == "slice_from_negative" { out = s[pick(-1)..] }              -- @case slice_from_negative | range out of bounds | start: -1 end: 5 length: 5
+    if name == "byte_slice_end" { out = s.byte_slice(pick(2), pick(7)) }  -- @case byte_slice_end | range out of bounds | start: 2 end: 7 length: 6
+    if name == "byte_slice_negative" { out = s.byte_slice(pick(-1), 2) }  -- @case byte_slice_negative | range out of bounds | start: -1 end: 2 length: 6
+    if name == "byte_slice_reversed" { out = s.byte_slice(pick(4), 3) }   -- @case byte_slice_reversed | range out of bounds | start: 4 end: 3 length: 6
+    if name == "byte_at_end" { out = "{s.byte_at(pick(6))}" }             -- @case byte_at_end | index out of bounds | index: 6 bound: 6
+    if name == "byte_at_negative" { out = "{s.byte_at(pick(-1))}" }       -- @case byte_at_negative | index out of bounds | index: -1 bound: 6
+    if name == "byte_at_empty" { out = "{"".byte_at(pick(0))}" }          -- @case byte_at_empty | index out of bounds | index: 0 bound: 0
+    if name == "from_byte_256" { out = String.from_byte(pick(256)) }      -- @case from_byte_256 | from_byte of a value that is not a byte (0 to 255) | value: 256
+    if name == "from_byte_negative" { out = String.from_byte(pick(-1)) }  -- @case from_byte_negative | from_byte of a value that is not a byte (0 to 255) | value: -1
+    if name == "repeat_negative" { out = s.repeat(pick(-1)) }             -- @case repeat_negative | repeat with a negative count | count: -1
+    if name == "repeat_empty_negative" { out = "".repeat(pick(-3)) }      -- @case repeat_empty_negative | repeat with a negative count | count: -3
+    println("after {out}")
+}

@@ -502,7 +502,9 @@ class Index(Expr):
         a = self.a.ev(m, f)
         i = self.i.ev(m, f)
         if isinstance(a, str):
-            return a[i] if 0 <= i < len(a) else ''
+            if not 0 <= i < len(a):
+                raise Bail('string index out of range')     # a panic
+            return a[i]
         if not 0 <= i < len(a.items):
             raise Bail('index out of range')
         return a.items[i]
@@ -522,8 +524,9 @@ class Slice(Expr):
         if isinstance(a, str):
             n = len(a)
             hi = self.hi.ev(m, f) if self.hi is not None else n
-            lo, hi = max(0, min(lo, n)), max(0, min(hi, n))
-            return a[lo:hi] if lo < hi else ''
+            if not 0 <= lo <= hi <= n:
+                raise Bail('string slice out of range')     # a panic
+            return a[lo:hi]
         n = len(a.items)
         hi = self.hi.ev(m, f) if self.hi is not None else n
         if not (0 <= lo <= hi <= n):

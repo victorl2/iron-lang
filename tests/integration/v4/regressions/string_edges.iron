@@ -1,4 +1,6 @@
--- String positions clamp instead of panicking, and to_int / to_float accept
+-- String positions at the ends of the text (a position outside it is a
+-- panic, #1874: tests/integration/string_failure), byte_at_or outside the
+-- text, and to_int / to_float accept
 -- surrounding whitespace but not whitespace inside the number (manual 9.2,
 -- #323).
 func why(e: ParseError) -> String {
@@ -25,7 +27,7 @@ func float_of(text: String) -> String {
 
 func main() {
     val s = "hello"
-    println("[{s.substring(3, 10)}] [{s.substring(-2, 2)}] [{s.substring(4, 1)}] [{s.char_at(9)}] [{s.char_at(-1)}]")
+    println("[{s.substring(3, 5)}] [{s.substring(0, 2)}] [{s.substring(4, 4)}] [{s.substring(5, 5)}] [{s.char_at(4)}]")
     println("{int_of(" 42 ")} {int_of("4 2")} {int_of("\t7\n")} {float_of(" 2.5 ")}")
-    println("{s.byte_at(99)}")
+    println("{s.byte_at_or(99, -1)}")
 }

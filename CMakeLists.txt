@@ -3119,6 +3119,15 @@ if(Python3_EXECUTABLE)
                 $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
         set_tests_properties(test_match_value PROPERTIES
             LABELS "integration" TIMEOUT 600 PASS_REGULAR_EXPRESSION "match_value OK")
+        # String and the views under the failure convention: positions and
+        # ranges at their ends, the Int? of index_of, byte_at_or, and a
+        # panic with the Iron line for every position, range, count and
+        # byte value that is refused (#1874).
+        add_test(NAME test_string_failure_convention
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/string_failure_convention.sh
+                $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
+        set_tests_properties(test_string_failure_convention PROPERTIES
+            LABELS "stdlib" TIMEOUT 600 PASS_REGULAR_EXPRESSION "string_failure_convention OK")
         # The configuration loader example: a missing file, an empty file,
         # a malformed number and an overflow are four different errors
         # (#1868).
