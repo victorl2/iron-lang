@@ -7,3 +7,7 @@ gen 6
 gen s
 gen 9
 pt 3
+value 2 7 0
+list 2 ab
+str on the heap 3
+empty

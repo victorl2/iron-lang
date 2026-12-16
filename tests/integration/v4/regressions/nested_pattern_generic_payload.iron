@@ -26,6 +26,22 @@ func unwrap[T](g: Gen[T], d: T) -> T {
   }
 }
 
+func value(o: Out) -> Int {
+  return match o {
+    Out.A(Wrap1.W(v)) -> v + 1
+    Out.B(Wrap1.W(_), Pair2.P(n, _)) -> n
+    Out.C -> 0
+  }
+}
+
+enum Owned { L(Wrap1[[String]]), S(Pair2[String, [Int]]), E }
+
+func owned(n: Int) -> Owned {
+  if n == 0 { return Owned.L(Wrap1.W(["a" + "b", "c" + "d"])) }
+  if n == 1 { return Owned.S(Pair2.P("on the " + "heap", [1, 2, 3])) }
+  return Owned.E
+}
+
 func main() {
   show(Out.A(Wrap1.W(4)))
   show(Out.B(Wrap1.W("hi"), Pair2.P(21, "there")))
@@ -47,5 +63,13 @@ func main() {
   match p {
     Res.Ok(Wrap1.W(pt)) -> { println("pt {pt.x + pt.y}") }
     Res.Err(e) -> { println("err {e}") }
+  }
+  println("value {value(Out.A(Wrap1.W(1)))} {value(Out.B(Wrap1.W("s"), Pair2.P(7, "t")))} {value(Out.C)}")
+  for i in range(3) {
+    match owned(i) {
+      Owned.L(Wrap1.W(xs)) -> { println("list {xs.len()} {xs[0]}") }
+      Owned.S(Pair2.P(s, ns)) -> { println("str {s} {ns.len()}") }
+      Owned.E -> { println("empty") }
+    }
   }
 }
