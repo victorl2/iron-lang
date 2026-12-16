@@ -1,19 +1,16 @@
 name: Quick
 
-# The quick subset (#1730, docs/dev/quick-tests.md): what every pull request
-# runs before it merges. At most five minutes of tests; scripts/ci/quick.sh
-# fails the job when the run takes longer.
+# The quick subset (#1730, docs/dev/quick-tests.md): the one check a pull
+# request runs, and waits for, before it merges. At most five minutes of
+# tests; scripts/ci/quick.sh fails the job when the run takes longer. The
+# Full CI workflow (full-ci.yml) also starts it by hand.
 on:
   pull_request:
     branches: [main]
-  # A run on main after each merge keeps the record of passes that the pull
-  # request runs start from: a pull request can restore a cache saved on
-  # main, not one saved by another pull request.
-  push:
-    branches: [main]
+  workflow_dispatch: {}
 
 # Its own group: nothing cancels a run but a newer push to the same pull
-# request. A run on main is never cancelled.
+# request. A manual run is never cancelled.
 concurrency:
   group: quick-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -26,7 +23,8 @@ jobs:
     # A GitHub-hosted runner, not the self-hosted ones: their queue can be
     # an hour deep, and this check must report within minutes.
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # A pull request waits at most ten minutes for its CI.
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:

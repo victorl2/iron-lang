@@ -4,6 +4,12 @@
 > an iron-lang release. The tag cut itself is human-gated; everything
 > else is automated via `.github/workflows/release.yml`.
 
+A release is the one place the full CI runs as part of the procedure: start
+Full CI on the commit to release, wait until every run it started is green,
+then publish (steps 5 and 6). Pull requests run only the quick check, and a
+push to main only builds and publishes the development release
+([ci-gates.md](ci-gates.md)).
+
 ## Versions
 
 CMake follows the first-parent history to the nearest `vX.Y.Z[-pre]` release
@@ -55,9 +61,8 @@ gh release delete dev-test --cleanup-tag --yes
 ## v1.2.0-alpha.7 — first Core-Value-gated release
 
 This is the first release cut after the full LSP + editors stack lands.
-It is tagged from a `main` SHA where all 8 required status checks
-(see `docs/dev/ci-gates.md`) are green, including the new `parity`
-blocking gate.
+It is published from a `main` SHA where Full CI is green
+(see `docs/dev/ci-gates.md`), including the `parity` gate.
 
 ## Prerequisites (one-time per maintainer)
 
@@ -71,7 +76,7 @@ blocking gate.
       and the Zed Registry namespace is claimed per
       `docs/dev/publisher-namespace-checklist.md`.
 - [ ] Branch protection configured on `main` per
-      `docs/dev/ci-gates.md` — all 8 required status checks wired,
+      `docs/dev/ci-gates.md` — the required status check wired,
       "Do not allow bypassing the above settings" checked.
 - [ ] Local clone has push access to `origin`. Release tags push
       directly to `origin` — do not push tags from a fork.
@@ -80,29 +85,18 @@ blocking gate.
 
 Checklist; each line is a step below.
 
-- [ ] `main` is green (1)
+- [ ] the local checks pass (1)
 - [ ] `VERSION`, the CMake version, `CHANGELOG.md` and the release notes are merged (2 to 4)
-- [ ] the tag is pushed and `release.yml` has published every asset (5 to 8)
+- [ ] Full CI is green on the commit to release, its tag is pushed and the release is published (5 to 6)
+- [ ] `release.yml` has published every asset (6 to 8)
 - [ ] the extensions are published (9)
 - [ ] the site describes this release: `python3 scripts/check_site_release.py --no-markers`
       passes and `python3 scripts/check_site_release.py --live` shows the new version (10)
 - [ ] announced (11)
 
-### 1. Verify `main` is green
+### 1. Run the local checks
 
-On the GitHub PR page for `main`, the latest commit must show all 8
-required checks green:
-
-1. `build-and-test (ubuntu-latest)`
-2. `build-and-test (macos-latest)`
-3. `vscode-e2e`
-4. `neovim-e2e`
-5. `zed-package-validate`
-6. `parity`
-7. `tsan`
-8. `slos`
-
-Also verify locally:
+The full CI runs in step 5. Before that, verify locally:
 
 ```
 cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DIRON_BUILD_LSP=ON
@@ -146,27 +140,50 @@ matching CHANGELOG section when building the GitHub Release body.
 
 ### 4. Merge the version-bump PR
 
-- Requires: all 8 required checks green.
+- Requires: the `quick` check green.
 - Squash-merge into `main`.
 
-### 5. Cut the tag
+### 5. Run Full CI, then cut the tag
 
-From a clean local checkout of `main`:
+From a clean local checkout of `main`, start Full CI on it:
 
 ```
 git checkout main
 git pull --ff-only
-git tag -a v1.2.0-alpha.7 -m "Release v1.2.0-alpha.7"
+gh workflow run full-ci.yml -f ref=main    # -f long=true adds soak, fuzz and leaks
+```
+
+Full CI starts every test workflow on `main`, each with its whole suite,
+and its run summary names the commit they test and the workflows it
+started. Wait until every one of them has finished green:
+
+```
+gh run list --commit <sha> --event workflow_dispatch
+```
+
+A red run stops the release: fix it on `main` and run Full CI again. When
+all are green, tag that commit, not a later `main`:
+
+```
+git tag -a v1.2.0-alpha.7 -m "Release v1.2.0-alpha.7" <sha>
 git push origin v1.2.0-alpha.7
 ```
 
 **Do not force-push tags.** Once published, a tag is immutable —
 see rollback section.
 
-### 6. Monitor `release.yml`
+### 6. Publish the release and monitor `release.yml`
 
-The tag push triggers `.github/workflows/release.yml`. Expected duration
-is ~30-45 minutes end-to-end, dominated by:
+Only when Full CI is green, publish the release of the tag:
+
+```
+gh release create v1.2.0-alpha.7 --verify-tag --title "<title>" \
+  --notes-file docs/release/v1.2.0-alpha.7.md
+```
+
+Publishing it triggers `.github/workflows/release.yml`, which runs its own
+`test` job and the package checks before it uploads anything. Expected
+duration is ~30-45 minutes end-to-end, dominated by:
 
 - macOS notarization wait: 5-20 minutes per `ironls` tarball while
   Apple's staple step polls the notarization service.
@@ -274,7 +291,8 @@ python3 scripts/check_site_release.py --live         # the deployed site shows t
 ## Operating costs to track
 
 - Apple Developer Program: $99/year (HARD-21 unblocks macOS signing).
-- GitHub Actions minutes: 8-hour nightly soak × 2 runners + 30-minute
-  PR short soak + parity/tsan/slos on every PR. Fits within the
+- GitHub Actions minutes: 8-hour nightly soak × 2 runners, nightly fuzz
+  and leak runs, the quick check on every PR, the development build on
+  every push to main, and Full CI once per release. Fits within the
   free-tier allowance for alpha-stage projects, but watch for creep
   as test matrix expands.

@@ -22,7 +22,7 @@ WORKFLOW_SUITES = {
     "release.yml": "release",
     "v4-acceptance.yml": "acceptance",
 }
-# These workflows select their own PR inputs and include their own file.
+# These workflows do not consult this planner: they always run every check.
 SELF_TRIGGERED_WORKFLOWS = {
     "doc-test.yml", "docs-check.yml", "install-smoke.yml",
     "ml.yml", "soak.yml", "tsan.yml", "web.yml",
@@ -174,15 +174,23 @@ def changed_paths(event, head, before):
 
 
 def main():
-    try:
-        paths = changed_paths(os.environ["GITHUB_EVENT_NAME"], os.environ["GITHUB_SHA"],
-                              os.environ.get("PUSH_BEFORE", ""))
-    except subprocess.CalledProcessError as exc:
-        print(f"Cannot resolve the tested diff ({exc}). Running all suites.", file=sys.stderr)
-        paths = []
-    suites = sorted(classify(paths))
-    result = json.dumps(suites)
-    print(f"{len(paths)} changed paths. Selected suites: {result}")
+    event = os.environ["GITHUB_EVENT_NAME"]
+    if event not in {"pull_request", "push"}:
+        # A manual run (workflow_dispatch, as the Full CI workflow starts
+        # them) and a release run every suite: no diff is consulted.
+        suites = sorted(ALL)
+        result = json.dumps(suites)
+        print(f"A {event} run selects every suite: {result}")
+    else:
+        try:
+            paths = changed_paths(event, os.environ["GITHUB_SHA"],
+                                  os.environ.get("PUSH_BEFORE", ""))
+        except subprocess.CalledProcessError as exc:
+            print(f"Cannot resolve the tested diff ({exc}). Running all suites.", file=sys.stderr)
+            paths = []
+        suites = sorted(classify(paths))
+        result = json.dumps(suites)
+        print(f"{len(paths)} changed paths. Selected suites: {result}")
     with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
         print(f"suites={result}", file=output)
 

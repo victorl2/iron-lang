@@ -7,9 +7,9 @@
 #   build-cov/coverage/index.html    - human-readable HTML report
 #   build-cov/coverage/summary.json  - machine-readable per-file totals
 #
-# The summary.json schema is consumed by .github/workflows/coverage.yml
-# (Plan 02) for PR delta comments and by COV-04's baseline generation
-# (Plan 03) for the per-file coverage table.
+# .github/workflows/coverage.yml uploads the report as an artifact. The
+# summary.json schema is consumed by COV-04's baseline generation (Plan 03)
+# for the per-file coverage table.
 #
 # Usage:
 #   bash scripts/coverage.sh                    # full pipeline

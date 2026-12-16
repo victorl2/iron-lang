@@ -53,7 +53,7 @@ Both are checked against thresholds. Nightly thresholds:
 - peak ≤ 800 MiB = 838,860,800 bytes
 - growth ≤ 5 MiB/hr = 5,242,880 bytes/hr
 
-Per-PR short-soak thresholds (scaled because 30min < 1hr warmup):
+Short-soak thresholds, for the run by hand above (scaled because 30min < 1hr warmup):
 
 - peak ≤ 400 MiB  (the short-soak only enforces peak; growth is not
   meaningful in a sub-warmup-length run)
@@ -131,9 +131,9 @@ runs show a new baseline peak/growth:
 - GitHub-hosted runner CPU variance introduces ~10% noise into
   growth measurements. The 1.2× multiplier when recalibrating is
   intentional headroom.
-- The short-soak PR job cannot enforce a meaningful growth threshold
+- The short soak cannot enforce a meaningful growth threshold
   (30 minutes < 1 hour warmup-exclusion window). The 5 MiB/hr flag
-  is advisory in that job; peak is the real per-PR gate.
+  is advisory there; peak is what it checks.
 - `IRON_LSP_RSS_CAP_BYTES=0` (the escape hatch documented in D-03)
   is what the harness sets to prevent `_exit(42)` during soak; do
   NOT set this in production — see `src/lsp/obs/rss.c` comments

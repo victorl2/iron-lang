@@ -1,22 +1,12 @@
 name: CI
 
+# Started by hand or by the Full CI workflow (full-ci.yml), which a release
+# runs before it is published. A manual run selects every suite.
 on:
-  push:
-    branches: [main]
-  # These build jobs are required checks. Always create their check contexts
-  # for PRs; the changes job below decides whether build steps are needed.
-  # Workflow-level path filters leave docs-only PRs waiting forever (#116).
-  pull_request:
-    branches: [main]
-  # A manual run selects every suite, for a release candidate whose last
-  # push changed only workflows or documentation.
   workflow_dispatch: {}
 
-# A manual run has its own group, so pushes to the branch do not cancel it.
-# While merges land faster than a run takes, a push-triggered run never
-# finishes; a manual run is then the only one that reports on main.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && 'manual' || 'auto' }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -65,8 +55,7 @@ jobs:
         os: [ubuntu-latest, macos-latest]
       fail-fast: false
 
-    # Keep both branch-protection context names without allocating a Mac
-    # for a result that only needs reporting.
+    # Do not allocate a Mac for a result that only needs reporting.
     runs-on: ${{ startsWith((needs.changes.result == 'success' && needs.changes.outputs.ci == 'true' && matrix.os || 'ubuntu-latest'), 'ubuntu') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","iron"]') || (needs.changes.result == 'success' && needs.changes.outputs.ci == 'true' && matrix.os || 'ubuntu-latest') }}
 
     steps:
@@ -432,8 +421,8 @@ jobs:
             test "$actual" = "true false" || { echo "Unexpected output [$actual]"; exit 1; }
           done
 
-  # This exact check name is required by branch protection. Include each
-  # selected owner's result so package-only changes are gated by their tests.
+  # Include each selected owner's result so package-only changes are gated
+  # by their tests.
   build-and-test-release:
     if: ${{ always() }}
     needs: [scope, changes, native-release, build-and-test-windows, tree-sitter-wasm, textmate, vscode-package-dryrun, vscode-e2e, neovim-e2e, zed-package-validate, zed-e2e]

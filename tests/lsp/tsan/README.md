@@ -114,7 +114,7 @@ When CI reports a finding:
 
 ## Related files
 
-- `.github/workflows/tsan.yml` — per-PR CI job that runs this harness.
+- `.github/workflows/tsan.yml` — the CI job that runs this harness (by hand or in Full CI).
 - `CMakeLists.txt` — `IRON_SANITIZER` selector + compile-flag mapping.
 - `tests/lsp/invariant/CMakeLists.txt` — `test_tsan_driver_self_test`
   registration.

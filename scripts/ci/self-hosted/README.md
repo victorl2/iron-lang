@@ -1,9 +1,11 @@
 # Self-hosted Linux runners
 
-Linux jobs of pushes to `main`, scheduled runs and pull requests from branches
-of this repository run on runners labelled `iron` (silvaserver). Pull
-requests from forks keep GitHub's `ubuntu-latest`, so code from outside the
-repository never runs on them. Each workflow says so in its `runs-on`:
+Linux jobs of the test workflows run on runners labelled `iron`
+(silvaserver) when they are started by hand (Full CI included) or on a
+schedule. A pull request or a push to `main` uses none of them: the quick
+check and the delivery workflows run on GitHub's runners. Each workflow
+names the runner in its `runs-on`; the expression would keep a run for a
+pull request from a fork on GitHub's `ubuntu-latest`:
 
 ```yaml
 runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","iron"]') || 'ubuntu-latest' }}
