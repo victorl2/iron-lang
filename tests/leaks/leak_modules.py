@@ -2981,7 +2981,95 @@ poll.add('poller_handle_copies', '''
 
 # -------------------------------------------------------------- websocket
 
-WS_DECLS = NEVER_CAME + NET_DECLS + r'''
+# What every program with a WebSocket reads a result with (after NET_DECLS:
+# a failed connect holds a NetError).
+WS_RESULTS = r'''
+-- A failure as a number, with everything the error carries read once.
+func ws_error(e: WebSocketError) -> Int {
+    match e {
+        WebSocketError.InvalidArgument(name) -> { return 1 + name.len() }
+        WebSocketError.BadUrl(url, at) -> { return 2 + url.len() + at }
+        WebSocketError.Connect(cause) -> { return 3 + net_err(cause) }
+        WebSocketError.Tls(cause) -> {
+            match cause {
+                TlsError.Handshake(code, what, number) -> { return 4 + what.len() }
+                TlsError.Verify(name, result, what) -> { return 4 + name.len() + what.len() }
+                TlsError.TrustStore(file, code, what) -> { return 4 + file.len() + what.len() }
+                TlsError.Read(code, what, number) -> { return 4 + what.len() }
+                TlsError.Write(code, what, number) -> { return 4 + what.len() }
+                else -> { return 4 }
+            }
+        }
+        WebSocketError.Handshake(status, what) -> { return 5 + status + what.len() }
+        WebSocketError.Protocol(what, code) -> { return 6 + what.len() + code }
+        WebSocketError.MessageTooLarge(limit, announced) -> { return 7 + limit + announced }
+        WebSocketError.InvalidUtf8 -> { return 8 }
+        WebSocketError.ClosedByPeer(code, reason) -> { return 9 + code + reason.len() }
+        WebSocketError.Closed -> { return 10 }
+        WebSocketError.Transport(number, what, inside) -> {
+            if inside {
+                return 12 + number + what.len()
+            }
+            return 11 + number + what.len()
+        }
+        WebSocketError.TimedOut(usable) -> {
+            if usable {
+                return 14
+            }
+            return 13
+        }
+        WebSocketError.Failed -> { return 15 }
+        WebSocketError.OutOfMemory -> { return 16 }
+    }
+    return 0
+}
+
+-- 0 when the operation succeeded.
+func ws_done(r: Result[Void, WebSocketError]) -> Int {
+    match r {
+        Result.Ok(_) -> { return 0 }
+        Result.Err(e) -> { return ws_error(e) }
+    }
+    return 0
+}
+
+-- 0 when the connect or the upgrade gave a socket.
+func ws_opened(r: Result[WebSocket, WebSocketError]) -> Int {
+    match r {
+        Result.Ok(socket) -> { return 0 }
+        Result.Err(e) -> { return ws_error(e) }
+    }
+    return 0
+}
+
+-- The socket of a connect; when it failed, a handle that names no
+-- socket, on which every operation fails as closed.
+func ws_socket(r: Result[WebSocket, WebSocketError]) -> WebSocket {
+    match r {
+        Result.Ok(socket) -> { return socket }
+        Result.Err(e) -> { return WebSocket(0) }
+    }
+    return WebSocket(0)
+}
+
+func msg(r: Result[WebSocketMessage, WebSocketError]) -> Int {
+    match r {
+        Result.Ok(m) -> {
+            match m {
+                WebSocketMessage.Text(data) -> { return 1 + data.byte_len() }
+                WebSocketMessage.Binary(data) -> { return 2 + data.byte_len() }
+                WebSocketMessage.Ping(data) -> { return 9 + data.byte_len() }
+                WebSocketMessage.Pong(data) -> { return 10 + data.byte_len() }
+                WebSocketMessage.Close(code, reason) -> { return 8 + code + reason.byte_len() }
+            }
+        }
+        Result.Err(e) -> { return ws_error(e) }
+    }
+    return 0
+}
+'''
+
+WS_DECLS = NEVER_CAME + NET_DECLS + WS_RESULTS + r'''
 object WsEnv {
     val server: HttpServer
     val port: Int
@@ -3007,11 +3095,45 @@ func ws_open() -> WsEnv {
 
 val WS = ws_open()
 
-func ws_upgrade(connection: HttpConnection, request: HttpRequest, mode: Int) -> WebSocketResult {
+func ws_upgrade(connection: HttpConnection, request: HttpRequest, mode: Int) -> Result[WebSocket, WebSocketError] {
     if mode == 2 {
         return HttpConnection.upgrade_websocket_protocol(connection, request, "v2", 65536, 5000)
     }
     return HttpConnection.upgrade_websocket(connection, request, 65536, 5000)
+}
+
+-- What the server does on its socket, by mode (ws_serve).
+func ws_session(socket: WebSocket, mode: Int) -> Int {
+    if mode == 6 {
+        WebSocket.abort(socket)
+        return 1
+    }
+    if mode == 3 {
+        return ws_done(WebSocket.close(socket, 1001, "going away", 2000)) + 1
+    }
+    var n = 0
+    if mode == 4 {
+        n += ws_done(WebSocket.ping(socket, "are you there", 5000))
+    }
+    if mode == 5 {
+        n += ws_done(WebSocket.send_text(socket, "x".repeat(8000), 5000))
+    }
+    var running = true
+    while running {
+        match WebSocket.receive(socket, 5000) {
+            Result.Ok(m) -> {
+                match m {
+                    WebSocketMessage.Text(data) -> { n += 1 + ws_done(WebSocket.send_text(socket, data, 5000)) }
+                    WebSocketMessage.Binary(data) -> { n += 1 + ws_done(WebSocket.send_bytes(socket, data, 5000)) }
+                    WebSocketMessage.Close(code, reason) -> { running = false }
+                    else -> {}
+                }
+            }
+            Result.Err(e) -> { running = false }
+        }
+    }
+    WebSocket.abort(socket)
+    return n
 }
 
 -- The server side of one connection, run as the scenario's bound task.
@@ -3038,43 +3160,15 @@ func ws_serve(mode: Int) -> Int {
         HttpConnection.close(accepted.connection)
         return sent
     }
-    val upgraded = ws_upgrade(accepted.connection, request, mode)
-    if upgraded.error != 0 {
-        HttpConnection.close(accepted.connection)
-        return 0 - upgraded.error
-    }
-    val socket = upgraded.socket
-    if mode == 6 {
-        WebSocket.abort(socket)
-        return 1
-    }
-    if mode == 3 {
-        return WebSocket.close(socket, 1001, "going away", 2000) + 1
-    }
-    var n = 0
-    if mode == 4 {
-        n += WebSocket.ping(socket, "are you there", 5000)
-    }
-    if mode == 5 {
-        n += WebSocket.send_text(socket, "x".repeat(8000), 5000)
-    }
-    var running = true
-    while running {
-        val m = WebSocket.receive(socket, 5000)
-        if m.error != 0 or m.kind == 8 {
-            running = false
-        } elif m.kind == 1 {
-            n += 1 + WebSocket.send_text(socket, m.data, 5000)
-        } elif m.kind == 2 {
-            n += 1 + WebSocket.send_bytes(socket, m.data, 5000)
+    match ws_upgrade(accepted.connection, request, mode) {
+        Result.Ok(socket) -> { return ws_session(socket, mode) }
+        Result.Err(e) -> {
+            -- the connection stays the server's to close
+            HttpConnection.close(accepted.connection)
+            return 0 - ws_error(e)
         }
     }
-    WebSocket.abort(socket)
-    return n
-}
-
-func msg(m: WebSocketMessage) -> Int {
-    return m.kind + m.data.byte_len() + m.close_code + m.error + m.error_message.len()
+    return 0
 }
 '''
 
@@ -3086,10 +3180,11 @@ ws.add('ws_echo_text', '''
         return ws_serve(0)
     }
     val c = WebSocket.connect(WS.url, "", 65536, 5000)
-    var n = c.error + c.error_message.len() + c.protocol.len()
-    n += WebSocket.send_text(c.socket, text(i), 5000)
-    n += msg(WebSocket.receive(c.socket, 5000))
-    n += WebSocket.close(c.socket, 1000, "done", 5000)
+    val socket = ws_socket(c)
+    var n = ws_opened(c) + WebSocket.protocol(socket).len()
+    n += ws_done(WebSocket.send_text(socket, text(i), 5000))
+    n += msg(WebSocket.receive(socket, 5000))
+    n += ws_done(WebSocket.close(socket, 1000, "done", 5000))
     return n + await server
 ''')
 ws.add('ws_echo_binary', '''
@@ -3097,10 +3192,11 @@ ws.add('ws_echo_binary', '''
         return ws_serve(0)
     }
     val c = WebSocket.connect(WS.url, "", 65536, 5000)
-    var n = c.error
-    n += WebSocket.send_bytes(c.socket, String.from_byte(0) + text(i) + String.from_byte(255), 5000)
-    n += msg(WebSocket.receive(c.socket, 5000))
-    n += WebSocket.close(c.socket, 1000, "", 5000)
+    val socket = ws_socket(c)
+    var n = ws_opened(c)
+    n += ws_done(WebSocket.send_bytes(socket, String.from_byte(0) + text(i) + String.from_byte(255), 5000))
+    n += msg(WebSocket.receive(socket, 5000))
+    n += ws_done(WebSocket.close(socket, 1000, "", 5000))
     return n + await server
 ''', slow=True)
 ws.add('ws_echo_twenty_messages', '''
@@ -3108,12 +3204,13 @@ ws.add('ws_echo_twenty_messages', '''
         return ws_serve(0)
     }
     val c = WebSocket.connect(WS.url, "X-Client: leak-{i}", 65536, 5000)
-    var n = c.error
+    val socket = ws_socket(c)
+    var n = ws_opened(c)
     for k in range(20) {
-        n += WebSocket.send_text(c.socket, "tick {k} {text(i)}", 5000)
-        n += msg(WebSocket.receive(c.socket, 5000))
+        n += ws_done(WebSocket.send_text(socket, "tick {k} {text(i)}", 5000))
+        n += msg(WebSocket.receive(socket, 5000))
     }
-    n += WebSocket.close(c.socket, 1000, "done", 5000)
+    n += ws_done(WebSocket.close(socket, 1000, "done", 5000))
     return n + await server
 ''', slow=True)
 ws.add('ws_echo_large_message', '''
@@ -3121,10 +3218,11 @@ ws.add('ws_echo_large_message', '''
         return ws_serve(0)
     }
     val c = WebSocket.connect(WS.url, "", 1048576, 5000)
-    var n = c.error
-    n += WebSocket.send_bytes(c.socket, "0123456789abcdef".repeat(3750), 5000)
-    n += msg(WebSocket.receive(c.socket, 5000))
-    n += WebSocket.close(c.socket, 1000, "done", 5000)
+    val socket = ws_socket(c)
+    var n = ws_opened(c)
+    n += ws_done(WebSocket.send_bytes(socket, "0123456789abcdef".repeat(3750), 5000))
+    n += msg(WebSocket.receive(socket, 5000))
+    n += ws_done(WebSocket.close(socket, 1000, "done", 5000))
     return n + await server
 ''', slow=True)
 ws.add('ws_client_ping', '''
@@ -3132,14 +3230,15 @@ ws.add('ws_client_ping', '''
         return ws_serve(0)
     }
     val c = WebSocket.connect(WS.url, "", 65536, 5000)
-    var n = c.error
-    n += WebSocket.ping(c.socket, "ping {i}", 5000)
-    n += msg(WebSocket.receive(c.socket, 5000))
-    if WebSocket.is_open(c.socket) {
+    val socket = ws_socket(c)
+    var n = ws_opened(c)
+    n += ws_done(WebSocket.ping(socket, "ping {i}", 5000))
+    n += msg(WebSocket.receive(socket, 5000))
+    if WebSocket.is_open(socket) {
         n += 1
     }
-    n += WebSocket.close(c.socket, 1000, "done", 5000)
-    if WebSocket.is_open(c.socket) {
+    n += ws_done(WebSocket.close(socket, 1000, "done", 5000))
+    if WebSocket.is_open(socket) {
         n += 100
     }
     return n + await server
@@ -3149,11 +3248,12 @@ ws.add('ws_server_ping', '''
         return ws_serve(4)
     }
     val c = WebSocket.connect(WS.url, "", 65536, 5000)
-    var n = c.error
-    n += msg(WebSocket.receive(c.socket, 5000))
-    n += WebSocket.send_text(c.socket, text(i), 5000)
-    n += msg(WebSocket.receive(c.socket, 5000))
-    n += WebSocket.close(c.socket, 1000, "done", 5000)
+    val socket = ws_socket(c)
+    var n = ws_opened(c)
+    n += msg(WebSocket.receive(socket, 5000))
+    n += ws_done(WebSocket.send_text(socket, text(i), 5000))
+    n += msg(WebSocket.receive(socket, 5000))
+    n += ws_done(WebSocket.close(socket, 1000, "done", 5000))
     return n + await server
 ''', slow=True)
 ws.add('ws_client_aborts', '''
@@ -3161,9 +3261,10 @@ ws.add('ws_client_aborts', '''
         return ws_serve(0)
     }
     val c = WebSocket.connect(WS.url, "", 65536, 5000)
-    var n = c.error
-    n += WebSocket.send_text(c.socket, text(i), 5000)
-    WebSocket.abort(c.socket)
+    val socket = ws_socket(c)
+    var n = ws_opened(c)
+    n += ws_done(WebSocket.send_text(socket, text(i), 5000))
+    WebSocket.abort(socket)
     return n + await server
 ''', slow=True)
 ws.add('ws_client_aborts_unread_messages', '''
@@ -3171,23 +3272,29 @@ ws.add('ws_client_aborts_unread_messages', '''
         return ws_serve(5)
     }
     val c = WebSocket.connect(WS.url, "", 65536, 5000)
-    var n = c.error
+    val socket = ws_socket(c)
+    var n = ws_opened(c)
     for k in range(5) {
-        n += WebSocket.send_text(c.socket, text(i + k), 5000)
+        n += ws_done(WebSocket.send_text(socket, text(i + k), 5000))
     }
     Time.sleep(1)
-    WebSocket.abort(c.socket)
+    WebSocket.abort(socket)
     val served = await server
     return n + served % 2
 ''', slow=True)
+# After the peer's close frame the receives and the sends fail with
+# ClosedByPeer, which carries its code and reason.
 ws.add('ws_server_closes_first', '''
     val server = spawn("server") {
         return ws_serve(3)
     }
     val c = WebSocket.connect(WS.url, "", 65536, 5000)
-    var n = c.error
-    n += msg(WebSocket.receive(c.socket, 5000))
-    n += WebSocket.close(c.socket, 1000, "bye", 5000) % 2
+    val socket = ws_socket(c)
+    var n = ws_opened(c)
+    n += msg(WebSocket.receive(socket, 5000))
+    n += msg(WebSocket.receive(socket, 5000)) % 2
+    n += ws_done(WebSocket.send_text(socket, text(i), 1000)) % 2
+    n += ws_done(WebSocket.close(socket, 1000, "bye", 5000)) % 2
     return n + await server
 ''', slow=True)
 ws.add('ws_server_aborts', '''
@@ -3195,10 +3302,12 @@ ws.add('ws_server_aborts', '''
         return ws_serve(6)
     }
     val c = WebSocket.connect(WS.url, "", 65536, 5000)
-    var n = c.error
-    n += msg(WebSocket.receive(c.socket, 5000))
-    n += WebSocket.send_text(c.socket, text(i), 1000) % 2
-    WebSocket.abort(c.socket)
+    val socket = ws_socket(c)
+    var n = ws_opened(c)
+    n += msg(WebSocket.receive(socket, 5000)) % 2
+    n += msg(WebSocket.receive(socket, 5000)) % 2
+    n += ws_done(WebSocket.send_text(socket, text(i), 1000)) % 2
+    WebSocket.abort(socket)
     return n + await server
 ''', slow=True)
 ws.add('ws_connect_not_a_websocket', '''
@@ -3206,10 +3315,8 @@ ws.add('ws_connect_not_a_websocket', '''
         return ws_serve(1)
     }
     val c = WebSocket.connect(WS.url, "", 65536, 5000)
-    val n = c.error + c.error_message.len()
-    if c.error == 0 {
-        WebSocket.abort(c.socket)
-    }
+    val n = ws_opened(c)
+    WebSocket.abort(ws_socket(c))
     return n + await server
 ''', slow=True)
 ws.add('ws_message_over_client_limit', '''
@@ -3217,10 +3324,11 @@ ws.add('ws_message_over_client_limit', '''
         return ws_serve(5)
     }
     val c = WebSocket.connect(WS.url, "", 1024, 5000)
-    var n = c.error
-    n += msg(WebSocket.receive(c.socket, 5000))
-    n += msg(WebSocket.receive(c.socket, 1000))
-    WebSocket.abort(c.socket)
+    val socket = ws_socket(c)
+    var n = ws_opened(c)
+    n += msg(WebSocket.receive(socket, 5000))
+    n += msg(WebSocket.receive(socket, 1000))
+    WebSocket.abort(socket)
     return n + await server
 ''', slow=True)
 ws.add('ws_message_over_server_limit', '''
@@ -3228,10 +3336,11 @@ ws.add('ws_message_over_server_limit', '''
         return ws_serve(0)
     }
     val c = WebSocket.connect(WS.url, "", 1048576, 5000)
-    var n = c.error
-    n += WebSocket.send_text(c.socket, "y".repeat(100000), 5000)
-    n += msg(WebSocket.receive(c.socket, 5000))
-    WebSocket.abort(c.socket)
+    val socket = ws_socket(c)
+    var n = ws_opened(c)
+    n += ws_done(WebSocket.send_text(socket, "y".repeat(100000), 5000))
+    n += msg(WebSocket.receive(socket, 5000))
+    WebSocket.abort(socket)
     return n + await server
 ''', slow=True)
 ws.add('ws_invalid_utf8_text', '''
@@ -3239,14 +3348,15 @@ ws.add('ws_invalid_utf8_text', '''
         return ws_serve(0)
     }
     val c = WebSocket.connect(WS.url, "", 65536, 5000)
-    var n = c.error
+    val socket = ws_socket(c)
+    var n = ws_opened(c)
     -- (send_text refuses text that is not UTF-8; binary frames carry it)
-    val refused = WebSocket.send_text(c.socket, "bad " + String.from_byte(255) + text(i), 5000)
+    val refused = ws_done(WebSocket.send_text(socket, "bad " + String.from_byte(255) + text(i), 5000))
     if refused == 0 {
-        n += msg(WebSocket.receive(c.socket, 5000)) % 2
+        n += msg(WebSocket.receive(socket, 5000)) % 2
     }
     n += refused % 2
-    WebSocket.abort(c.socket)
+    WebSocket.abort(socket)
     val served = await server
     return n + served
 ''', slow=True)
@@ -3255,10 +3365,11 @@ ws.add('ws_protocol_selected', '''
         return ws_serve(2)
     }
     val c = WebSocket.connect_with_protocols(WS.url, "", ["v1", "v2", "x{i}"], 65536, 5000)
-    var n = c.error + c.protocol.len()
-    n += WebSocket.send_text(c.socket, text(i), 5000)
-    n += msg(WebSocket.receive(c.socket, 5000))
-    n += WebSocket.close(c.socket, 1000, "done", 5000)
+    val socket = ws_socket(c)
+    var n = ws_opened(c) + WebSocket.protocol(socket).len()
+    n += ws_done(WebSocket.send_text(socket, text(i), 5000))
+    n += msg(WebSocket.receive(socket, 5000))
+    n += ws_done(WebSocket.close(socket, 1000, "done", 5000))
     return n + await server
 ''', slow=True)
 ws.add('ws_protocol_not_offered', '''
@@ -3266,10 +3377,8 @@ ws.add('ws_protocol_not_offered', '''
         return ws_serve(2)
     }
     val c = WebSocket.connect_with_protocols(WS.url, "", ["only-this-{i}"], 65536, 5000)
-    val n = c.error + c.error_message.len()
-    if c.error == 0 {
-        WebSocket.abort(c.socket)
-    }
+    val n = ws_opened(c)
+    WebSocket.abort(ws_socket(c))
     val served = await server
     return n + served
 ''', slow=True)
@@ -3285,7 +3394,13 @@ ws.add('ws_upgrade_of_plain_request', '''
 ''')
 ws.add('ws_connect_refused', '''
     val c = WebSocket.connect("ws://127.0.0.1:1/x{i}", "", 65536, 2000)
-    return c.error + c.error_message.len()
+    return ws_opened(c)
+''')
+# A host too long for a short string: the connect holds it on the heap
+# (#1912). Nothing listens on port 1.
+ws.add('ws_connect_refused_long_host', '''
+    val c = WebSocket.connect("ws://[0000:0000:0000:0000:0000:0000:0000:0001]:1/x{i}", "", 65536, 2000)
+    return ws_opened(c)
 ''')
 ws.add('ws_connect_bad_arguments', r'''
     val a = WebSocket.connect("http://127.0.0.1:{WS.port}/", "", 65536, 500)
@@ -3295,18 +3410,28 @@ ws.add('ws_connect_bad_arguments', r'''
     val e = WebSocket.connect(WS.url, "", 0, 500)
     val f = WebSocket.connect_with_protocols(WS.url, "", ["bad protocol name {i}", ""], 65536, 500)
     val g = WebSocket.connect("", "", 65536, 500)
-    return a.error + b.error + c.error + d.error + e.error + f.error + g.error + a.error_message.len() + f.error_message.len()
+    return ws_opened(a) + ws_opened(b) + ws_opened(c) + ws_opened(d) + ws_opened(e) + ws_opened(f) + ws_opened(g)
+''')
+# On a handle that names no socket every operation fails as closed.
+ws.add('ws_no_socket', '''
+    val none = WebSocket(0)
+    var n = ws_done(WebSocket.send_text(none, text(i), 100)) + ws_done(WebSocket.send_bytes(none, text(i), 100))
+    n += ws_done(WebSocket.ping(none, "p", 100)) + msg(WebSocket.receive(none, 100))
+    n += ws_done(WebSocket.close(none, 1000, text(i), 100)) + WebSocket.protocol(none).len()
+    WebSocket.abort(none)
+    return n
 ''')
 ws.add('ws_receive_times_out', '''
     val server = spawn("server") {
         return ws_serve(0)
     }
     val c = WebSocket.connect(WS.url, "", 65536, 5000)
-    var n = c.error
-    n += msg(WebSocket.receive(c.socket, 2))
-    n += WebSocket.send_text(c.socket, text(i), 5000)
-    n += msg(WebSocket.receive(c.socket, 5000))
-    n += WebSocket.close(c.socket, 1000, "done", 5000)
+    val socket = ws_socket(c)
+    var n = ws_opened(c)
+    n += msg(WebSocket.receive(socket, 2))
+    n += ws_done(WebSocket.send_text(socket, text(i), 5000))
+    n += msg(WebSocket.receive(socket, 5000))
+    n += ws_done(WebSocket.close(socket, 1000, "done", 5000))
     return n + await server
 ''', slow=True)
 ws.add('ws_connect_times_out', '''
@@ -3319,23 +3444,28 @@ ws.add('ws_connect_times_out', '''
         return late.error
     }
     val c = WebSocket.connect(WS.url, "", 65536, 5)
-    val n = c.error + c.error_message.len() + de + accepted.error
+    val n = ws_opened(c) + de + accepted.error
+    WebSocket.abort(ws_socket(c))
     HttpConnection.close(accepted.connection)
     TcpSocket.close(raw)
     return n + await server
 ''', slow=True)
+# The results of the receives, kept: each holds its message.
 ws.add('ws_messages_in_list', '''
     val server = spawn("server") {
         return ws_serve(0)
     }
     val c = WebSocket.connect(WS.url, "", 65536, 5000)
-    var got: [WebSocketMessage] = []
-    var n = c.error
+    val socket = ws_socket(c)
+    var got: [Result[WebSocketMessage, WebSocketError]] = []
+    var n = ws_opened(c)
     for k in range(6) {
-        n += WebSocket.send_text(c.socket, text(i + k), 5000)
-        got.push(WebSocket.receive(c.socket, 5000))
+        n += ws_done(WebSocket.send_text(socket, text(i + k), 5000))
+        got.push(WebSocket.receive(socket, 5000))
     }
-    n += WebSocket.close(c.socket, 1000, "done", 5000)
+    n += ws_done(WebSocket.close(socket, 1000, "done", 5000))
+    -- and after the close: an error in the list
+    got.push(WebSocket.receive(socket, 100))
     for m in got {
         n += msg(m)
     }
@@ -3348,7 +3478,7 @@ ws.add('ws_messages_in_list', '''
 # HTTPS and secure WebSocket. The certificate is the one prepare() wrote
 # into LEAK_TMP: it names localhost and 127.0.0.1 and is its own root, so
 # it is also the CA file the clients are given.
-TLS_DECLS = TMP_DECLS + NEVER_CAME + NET_DECLS + r'''
+TLS_DECLS = TMP_DECLS + NEVER_CAME + NET_DECLS + WS_RESULTS + r'''
 val CERT = "{TMP}/leak_cert.pem"
 val KEY = "{TMP}/leak_key.pem"
 
@@ -3447,32 +3577,32 @@ func wss_serve() -> Int {
         return 0 - request.error
     }
     val upgraded = HttpsConnection.upgrade_websocket(accepted.connection, request, 65536, 5000)
-    if upgraded.error != 0 {
+    if upgraded.is_err() {
         HttpsConnection.close(accepted.connection)
-        return 0 - upgraded.error
+        return 0 - ws_opened(upgraded)
     }
+    val socket = ws_socket(upgraded)
     var n = 0
     var running = true
     while running {
-        val m = WebSocket.receive(upgraded.socket, 5000)
-        if m.error != 0 or m.kind == 8 {
-            running = false
-        } elif m.kind == 1 {
-            n += 1 + WebSocket.send_text(upgraded.socket, m.data, 5000)
-        } elif m.kind == 2 {
-            n += 1 + WebSocket.send_bytes(upgraded.socket, m.data, 5000)
+        match WebSocket.receive(socket, 5000) {
+            Result.Ok(m) -> {
+                match m {
+                    WebSocketMessage.Text(data) -> { n += 1 + ws_done(WebSocket.send_text(socket, data, 5000)) }
+                    WebSocketMessage.Binary(data) -> { n += 1 + ws_done(WebSocket.send_bytes(socket, data, 5000)) }
+                    WebSocketMessage.Close(code, reason) -> { running = false }
+                    else -> {}
+                }
+            }
+            Result.Err(e) -> { running = false }
         }
     }
-    WebSocket.abort(upgraded.socket)
+    WebSocket.abort(socket)
     return n
 }
 
 func resp(r: HttpResponse) -> Int {
     return r.status + r.reason.len() + r.headers.len() + r.body.byte_len() + r.error + r.error_message.len()
-}
-
-func msg(m: WebSocketMessage) -> Int {
-    return m.kind + m.data.byte_len() + m.close_code + m.error + m.error_message.len()
 }
 '''
 
@@ -3712,12 +3842,13 @@ tls_add('wss_echo_with_ca', '''
         return wss_serve()
     }
     val c = WebSocket.connect_with_ca("wss://127.0.0.1:{TLS.port}/stream", "", CERT, 65536, 5000)
-    var n = c.error + c.error_message.len()
-    n += WebSocket.send_text(c.socket, "tick {text(i)}", 5000)
-    n += msg(WebSocket.receive(c.socket, 5000))
-    n += WebSocket.send_bytes(c.socket, String.from_byte(0) + text(i), 5000)
-    n += msg(WebSocket.receive(c.socket, 5000))
-    n += WebSocket.close(c.socket, 1000, "done", 5000)
+    val socket = ws_socket(c)
+    var n = ws_opened(c)
+    n += ws_done(WebSocket.send_text(socket, "tick {text(i)}", 5000))
+    n += msg(WebSocket.receive(socket, 5000))
+    n += ws_done(WebSocket.send_bytes(socket, String.from_byte(0) + text(i), 5000))
+    n += msg(WebSocket.receive(socket, 5000))
+    n += ws_done(WebSocket.close(socket, 1000, "done", 5000))
     return n + await server
 ''', slow=True)
 tls_add('wss_echo_insecure', '''
@@ -3725,10 +3856,11 @@ tls_add('wss_echo_insecure', '''
         return wss_serve()
     }
     val c = WebSocket.connect_insecure("wss://127.0.0.1:{TLS.port}/stream", "X-I: {i}", 65536, 5000)
-    var n = c.error
-    n += WebSocket.send_text(c.socket, text(i), 5000)
-    n += msg(WebSocket.receive(c.socket, 5000))
-    n += WebSocket.close(c.socket, 1000, "done", 5000)
+    val socket = ws_socket(c)
+    var n = ws_opened(c)
+    n += ws_done(WebSocket.send_text(socket, text(i), 5000))
+    n += msg(WebSocket.receive(socket, 5000))
+    n += ws_done(WebSocket.close(socket, 1000, "done", 5000))
     return n + await server
 ''', slow=True)
 tls_add('wss_with_ca_and_protocols', '''
@@ -3736,10 +3868,11 @@ tls_add('wss_with_ca_and_protocols', '''
         return wss_serve()
     }
     val c = WebSocket.connect_with_ca_and_protocols("wss://127.0.0.1:{TLS.port}/stream", "", CERT, ["v1", "w{i}"], 65536, 5000)
-    var n = c.error + c.protocol.len()
-    n += WebSocket.send_text(c.socket, text(i), 5000)
-    n += msg(WebSocket.receive(c.socket, 5000))
-    n += WebSocket.close(c.socket, 1000, "done", 5000)
+    val socket = ws_socket(c)
+    var n = ws_opened(c) + WebSocket.protocol(socket).len()
+    n += ws_done(WebSocket.send_text(socket, text(i), 5000))
+    n += msg(WebSocket.receive(socket, 5000))
+    n += ws_done(WebSocket.close(socket, 1000, "done", 5000))
     return n + await server
 ''', slow=True)
 tls_add('wss_client_aborts', '''
@@ -3747,9 +3880,10 @@ tls_add('wss_client_aborts', '''
         return wss_serve()
     }
     val c = WebSocket.connect_insecure_with_protocols("wss://127.0.0.1:{TLS.port}/stream", "", ["v1"], 65536, 5000)
-    var n = c.error
-    n += WebSocket.send_text(c.socket, text(i), 5000)
-    WebSocket.abort(c.socket)
+    val socket = ws_socket(c)
+    var n = ws_opened(c)
+    n += ws_done(WebSocket.send_text(socket, text(i), 5000))
+    WebSocket.abort(socket)
     return n + await server
 ''', slow=True)
 tls_add('wss_untrusted_certificate', '''
@@ -3757,10 +3891,8 @@ tls_add('wss_untrusted_certificate', '''
         return wss_serve()
     }
     val c = WebSocket.connect("wss://127.0.0.1:{TLS.port}/stream", "", 65536, 5000)
-    val n = c.error + c.error_message.len()
-    if c.error == 0 {
-        WebSocket.abort(c.socket)
-    }
+    val n = ws_opened(c)
+    WebSocket.abort(ws_socket(c))
     val served = await server
     return n + served % 2
 ''', slow=True)
@@ -4672,16 +4804,12 @@ ml.add('data_loader_epoch', '''
 # program from writing these; they must be errors, not memory errors.
 # This program is kept apart from the others because a failure here ends
 # the process (a double free) rather than growing it.
-CLOSED_DECLS = TMP_DECLS + NET_DECLS + r'''
+CLOSED_DECLS = TMP_DECLS + NET_DECLS + WS_RESULTS + r'''
 val CERT = "{TMP}/leak_cert.pem"
 val KEY = "{TMP}/leak_key.pem"
 
 func resp(r: HttpResponse) -> Int {
     return r.status + r.body.byte_len() + r.error + r.error_message.len()
-}
-
-func msg(m: WebSocketMessage) -> Int {
-    return m.kind + m.data.byte_len() + m.close_code + m.error + m.error_message.len()
 }
 
 -- One WebSocket connection served until the client closes it.
@@ -4692,25 +4820,30 @@ func ws_echo(server: HttpServer) -> Int {
     }
     val request = HttpConnection.read_request(accepted.connection, 16384, 1024, 5000)
     val upgraded = HttpConnection.upgrade_websocket(accepted.connection, request, 65536, 5000)
-    if upgraded.error != 0 {
+    if upgraded.is_err() {
         HttpConnection.close(accepted.connection)
-        return 0 - upgraded.error
+        return 0 - ws_opened(upgraded)
     }
+    val socket = ws_socket(upgraded)
     var n = 0
     var running = true
     while running {
-        val m = WebSocket.receive(upgraded.socket, 5000)
-        if m.error != 0 or m.kind == 8 {
-            running = false
-        } else {
-            n += 1 + WebSocket.send_text(upgraded.socket, m.data, 5000)
+        match WebSocket.receive(socket, 5000) {
+            Result.Ok(m) -> {
+                match m {
+                    WebSocketMessage.Text(data) -> { n += 1 + ws_done(WebSocket.send_text(socket, data, 5000)) }
+                    WebSocketMessage.Binary(data) -> { n += 1 + ws_done(WebSocket.send_bytes(socket, data, 5000)) }
+                    else -> { running = false }
+                }
+            }
+            Result.Err(e) -> { running = false }
         }
     }
-    WebSocket.abort(upgraded.socket)
+    WebSocket.abort(socket)
     -- The handle is stale now: every call must say so.
-    n += WebSocket.send_text(upgraded.socket, "late", 100) % 2
-    n += msg(WebSocket.receive(upgraded.socket, 100)) % 2
-    WebSocket.abort(upgraded.socket)
+    n += ws_done(WebSocket.send_text(socket, "late", 100)) % 2
+    n += msg(WebSocket.receive(socket, 100)) % 2
+    WebSocket.abort(socket)
     return n
 }
 '''
@@ -4798,16 +4931,17 @@ closed.add('websocket_used_after_close', '''
         return ws_echo(own)
     }
     val c = WebSocket.connect("ws://127.0.0.1:{HttpServer.port(own)}/x", "", 65536, 5000)
-    var n = c.error + WebSocket.send_text(c.socket, text(i), 5000) + msg(WebSocket.receive(c.socket, 5000))
-    val second = c.socket
-    n += WebSocket.close(c.socket, 1000, "done", 5000)
-    n += WebSocket.close(c.socket, 1000, "again", 100) % 2
-    n += WebSocket.send_text(second, "late", 100) % 2
-    n += WebSocket.send_bytes(second, "late", 100) % 2
-    n += WebSocket.ping(second, "late", 100) % 2
+    val socket = ws_socket(c)
+    var n = ws_opened(c) + ws_done(WebSocket.send_text(socket, text(i), 5000)) + msg(WebSocket.receive(socket, 5000))
+    val second = socket
+    n += ws_done(WebSocket.close(socket, 1000, "done", 5000))
+    n += ws_done(WebSocket.close(socket, 1000, "again", 100)) % 2
+    n += ws_done(WebSocket.send_text(second, "late", 100)) % 2
+    n += ws_done(WebSocket.send_bytes(second, "late", 100)) % 2
+    n += ws_done(WebSocket.ping(second, "late", 100)) % 2
     n += msg(WebSocket.receive(second, 100)) % 2
     WebSocket.abort(second)
-    WebSocket.abort(c.socket)
+    WebSocket.abort(socket)
     if WebSocket.is_open(second) {
         n += 1000
     }
@@ -4817,10 +4951,11 @@ closed.add('websocket_used_after_close', '''
 ''', slow=True)
 closed.add('websocket_never_connected', '''
     val c = WebSocket.connect("ws://127.0.0.1:1/x{i}", "", 65536, 500)
-    var n = c.error + WebSocket.send_text(c.socket, "x", 100) % 2 + msg(WebSocket.receive(c.socket, 100)) % 2
-    n += WebSocket.close(c.socket, 1000, "", 100) % 2
-    WebSocket.abort(c.socket)
-    if WebSocket.is_open(c.socket) {
+    val socket = ws_socket(c)
+    var n = ws_opened(c) + ws_done(WebSocket.send_text(socket, "x", 100)) % 2 + msg(WebSocket.receive(socket, 100)) % 2
+    n += ws_done(WebSocket.close(socket, 1000, "", 100)) % 2
+    WebSocket.abort(socket)
+    if WebSocket.is_open(socket) {
         n += 1000
     }
     return n

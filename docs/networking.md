@@ -20,9 +20,12 @@ live in [examples/networking](../examples/networking/).
 Timeouts are integer milliseconds. A timeout is a single monotonic budget for
 the complete operation, including connect, TLS handshake, all partial writes,
 header parsing, and body/frame decoding. Transport errors use codes
-`1000..1999`, TLS uses `3000..3099`, HTTP uses `5000..5099` and WebSocket
+`1000..1999`, TLS uses `3000..3099`<!-- unreleased --> and HTTP uses `5000..5099`. WebSocket
+and file operations do not use codes: they return a `Result` with a
+`WebSocketError` (see [What a failure says](#what-a-failure-says)) or an
+`IOError` (see [Text and binary file operations](#text-and-binary-file-operations)).<!-- /unreleased --><!-- released: , HTTP uses `5000..5099` and WebSocket
 uses `6000..6099`. File operations do not use codes: they return a `Result`
-with an `IOError` (see [Text and binary file operations](#text-and-binary-file-operations)).
+with an `IOError` (see [Text and binary file operations](#text-and-binary-file-operations)). -->
 
 ## Your first HTTP client
 
@@ -270,9 +273,12 @@ that comes with `import http` and `import websocket`:
 is the system's error number (the Winsock error on Windows), 0 when the
 socket did not fail.
 
-The `http` and `websocket` operations do not return the `TlsError` yet: they
+<!-- unreleased -->The `websocket` operations return the `TlsError` inside
+`WebSocketError.Tls`. The `http` operations do not return it yet: they
 report the number in the last column in their `error` field, and will carry
-the `TlsError` inside their own error when they return `Result`.
+the `TlsError` inside their own error when they return `Result`.<!-- /unreleased --><!-- released: The `http` and `websocket` operations do not return the `TlsError` yet: they
+report the number in the last column in their `error` field, and will carry
+the `TlsError` inside their own error when they return `Result`. -->
 Serve HTTPS with
 `Http.listen_tls(host, port, certificate_chain_pem, private_key_pem)`, then use
 the `HttpsServer` and `HttpsConnection` methods. See
@@ -318,49 +324,95 @@ awaited, so production servers that require draining should retain task handles.
 
 ## WebSocket and secure WebSocket
 
-Connect with a message allocation limit and one deadline:
+<!-- unreleased -->
+Every operation that can fail returns a `Result` whose error is a
+`WebSocketError`: which failure it was and what is known about it. Connect
+with a message allocation limit and one deadline:
 
 ```iron
 import websocket
 
-val connected = WebSocket.connect(
-    "wss://events.example.com/v1",
-    "Authorization: Bearer token",
-    1048576,
-    5000,
-)
-if connected.error == 0 {
-    val sent = WebSocket.send_text(connected.socket, "subscribe", 5000)
-    val message = WebSocket.receive(connected.socket, 30000)
-    if message.error == 0 and message.kind == 1 {
-        println(message.data)
+func main() {
+    match WebSocket.connect("wss://events.example.com/v1", "Authorization: Bearer token", 1048576, 5000) {
+        Result.Ok(socket) -> {
+            WebSocket.send_text(socket, "subscribe", 5000).expect("the subscription is sent")
+            match WebSocket.receive(socket, 30000) {
+                Result.Ok(message) -> {
+                    match message {
+                        WebSocketMessage.Text(data) -> println(data)
+                        WebSocketMessage.Close(code, reason) -> println("the server closed: {code} {reason}")
+                        else -> {}
+                    }
+                }
+                Result.Err(e) -> println("receive failed: {e}")
+            }
+            val closed = WebSocket.close(socket, 1000, "done", 5000)
+        }
+        Result.Err(e) -> {
+            match e {
+                WebSocketError.BadUrl(url, at) -> println("{url} is not a WebSocket URL from byte {at}")
+                WebSocketError.Handshake(status, what) -> println("refused with HTTP {status}: {what}")
+                else -> println("connect failed: {e}")
+            }
+        }
     }
-    val closed = WebSocket.close(connected.socket, 1000, "done", 5000)
 }
 ```
+<!-- /unreleased -->
+<!-- released:
+Connect with a message allocation limit and one deadline:
+`val connected = WebSocket.connect("wss://events.example.com/v1", "Authorization: Bearer token", 1048576, 5000)`
+returns a `WebSocketResult` with `socket`, `protocol`, `error` and
+`error_message` fields, where `error` is 0 on success. Then
+`WebSocket.send_text(connected.socket, "subscribe", 5000)` and
+`WebSocket.close(connected.socket, 1000, "done", 5000)` return a code, 0 on
+success, and `WebSocket.receive(connected.socket, 30000)` returns a
+`WebSocketMessage` with `kind`, `data`, `close_code`, `error` and
+`error_message` fields.
+-->
 
 Use `connect_with_ca` for a private root. The explicitly named
-`connect_insecure` variant is development-only. `WebSocketMessage.kind` is
-`1` for text, `2` for binary, `8` for close, `9` for ping, and `10` for pong.
+`connect_insecure` variant is development-only. <!-- unreleased -->A message is one of
+`WebSocketMessage.Text(data)`, `Binary(data)`, `Ping(data)`, `Pong(data)`
+and `Close(code, reason)`.<!-- /unreleased --><!-- released: `WebSocketMessage.kind` is
+`1` for text, `2` for binary, `8` for close, `9` for ping, and `10` for pong. -->
 Ping is answered automatically before it is returned. Fragmented messages are
 reassembled and checked against `max_message_bytes`; text and close reasons
 are UTF-8 validated.
 
+<!-- unreleased -->
 Services such as GraphQL or MQTT can request subprotocols in preference order
-without overriding handshake-owned headers:
+without overriding handshake-owned headers; `WebSocket.protocol` tells which
+one the server selected (`""` when none):
 
 ```iron
-val connected = WebSocket.connect_with_protocols(
-    "wss://events.example.com/graphql",
-    "Authorization: Bearer token",
-    ["graphql-transport-ws", "graphql-ws"],
-    1048576,
-    5000,
-)
-if connected.error == 0 {
-    println("selected {connected.protocol}")
+import websocket
+
+func main() {
+    val connected = WebSocket.connect_with_protocols(
+        "wss://events.example.com/graphql",
+        "Authorization: Bearer token",
+        ["graphql-transport-ws", "graphql-ws"],
+        1048576,
+        5000,
+    )
+    match connected {
+        Result.Ok(socket) -> {
+            println("selected {WebSocket.protocol(socket)}")
+            WebSocket.abort(socket)
+        }
+        Result.Err(e) -> println("connect failed: {e}")
+    }
 }
 ```
+<!-- /unreleased -->
+<!-- released:
+Services such as GraphQL or MQTT can request subprotocols in preference order
+without overriding handshake-owned headers:
+`WebSocket.connect_with_protocols("wss://events.example.com/graphql", "Authorization: Bearer token", ["graphql-transport-ws", "graphql-ws"], 1048576, 5000)`
+returns a `WebSocketResult` whose `protocol` field is the one the server
+selected.
+-->
 
 Servers use `upgrade_websocket_protocol(..., selected_protocol, ...)` with
 exactly one protocol offered by the request, or use the original upgrade call
@@ -384,6 +436,86 @@ One task may receive from a socket while multiple tasks send; complete frame
 writes are serialized. There must be only one receiving task, and close/abort
 must not race other operations.
 
+<!-- unreleased -->
+### What a failure says
+
+| `WebSocketError` | When | What it keeps |
+|---|---|---|
+| `InvalidArgument(name)` | an argument the call cannot use | the parameter: `"timeout"`, `"max_message_bytes"`, `"headers"`, `"protocols"`, `"protocol"`, `"code"`, `"reason"`, `"data"` |
+| `BadUrl(url, at)` | the text is not a `ws://` or `wss://` URL | the URL and the byte where it stops being one |
+| `Connect(error)` | the server could not be reached | the `NetError` of the dial (`Resolve`, `Refused`, `Unreachable`, `TimedOut`, ...: see [TCP](#tcp)), with the host of the URL or the address that was tried; a program that names its variants imports `net` too |
+| `Tls(error)` | TLS failed on a `wss://` connection | the `TlsError` (see [What a TLS failure knows](#what-a-tls-failure-knows)): `Handshake(code, text, errno)`, `Verify(name, result, text)` for a certificate that was refused, `TrustStore(file, code, text)`, `Read`, `Write`, ...; a deadline is `TimedOut(usable)` below, and a peer that ended the TLS stream is `Transport` |
+| `Handshake(status, what)` | the opening handshake was refused | client: the HTTP status of the answer (0 when there was none) and what was wrong with it (`"status"`, `"headers"`, `"upgrade"`, `"connection"`, `"accept"`, `"extensions"`, `"protocol"`, `"body"`, `"head too large"`, `"closed"`); server: 0 and what makes the request no upgrade request (`"request"`, `"method"`, `"http version"`, `"body"`, `"upgrade"`, `"connection"`, `"version"`, `"key"`, `"protocol"`) |
+| `Protocol(what, code)` | the peer broke the protocol | the violation (`"reserved bits"`, `"masking"`, `"opcode"`, `"control frame fragmented"`, `"control frame too long"`, `"unexpected continuation"`, `"message inside message"`, `"length encoding"`, `"close payload"`, `"close code"`) and the close code sent back (1002) |
+| `MessageTooLarge(limit, length)` | a message over `max_message_bytes`, received (close 1009 is sent back) or about to be sent | the limit, and the length as far as it was announced |
+| `InvalidUtf8` | text or a close reason that is not UTF-8, received (close 1007 is sent back) or about to be sent | |
+| `ClosedByPeer(code, reason)` | the peer's close frame was received earlier | its code and reason |
+| `Closed` | this program closed or aborted the socket, or already sent its close frame | |
+| `Transport(number, text, inside)` | the connection ended or failed without a close frame | the system's error number (0 for a plain end of the stream), its text, and whether a frame or a message of several frames was cut |
+| `TimedOut(usable)` | the deadline passed | whether the socket is still usable |
+| `Failed` | an earlier receive or send stopped inside a frame | |
+| `OutOfMemory` | | |
+
+A close frame is not a failure: `receive` returns
+`Ok(WebSocketMessage.Close(code, reason))`, with code 1005 when the frame
+carries none. What comes after it is: the next `receive`, and every send,
+fails with `ClosedByPeer` and the same code and reason.
+
+A deadline tells whether the socket survived it. `receive` with nothing
+arriving in its budget fails with `TimedOut(true)`: nothing of a frame was
+read, the socket is as it was, and the call can be made again, which is how
+a program waits for messages while doing something else:
+
+```iron
+func poll(socket: WebSocket) -> Bool {
+    match WebSocket.receive(socket, 50) {
+        Result.Ok(message) -> println("{message}")
+        Result.Err(e) -> {
+            match e {
+                WebSocketError.TimedOut(usable) -> return usable
+                else -> return false
+            }
+        }
+    }
+    return true
+}
+
+func main() {
+    match WebSocket.connect("ws://127.0.0.1:8081/echo", "", 65536, 5000) {
+        Result.Ok(socket) -> {
+            while poll(socket) {}
+            WebSocket.abort(socket)
+        }
+        Result.Err(e) -> println("connect failed: {e}")
+    }
+}
+```
+
+A deadline that passes inside a frame, or between the frames of one
+message, is `TimedOut(false)`. The same holds for a send: a deadline before
+any byte of the frame went out is `TimedOut(true)`, one that cut the frame
+is `TimedOut(false)`.
+
+A receive that fails with a framing error (`Protocol`), a message over the
+limit, invalid UTF-8, a stream that ends (`Transport`) or a deadline inside
+a frame fails the connection, and so does a send that stopped inside its
+frame: the stream is no longer at a frame boundary, and later receives and
+sends fail with `Failed` instead of reading or writing in the middle of a
+frame. Nothing is sent after a close frame.
+
+`close` performs the closing handshake within its deadline and then always
+closes the transport and frees the socket, whatever it returns: an argument
+that cannot be used (`InvalidArgument("code")`, `("reason")`, `("timeout")`,
+or `InvalidUtf8` for the reason; no close frame is sent then), a peer that
+did not answer in the budget (`TimedOut(false)`), a socket that had failed
+(`Failed`). It stops sending after the closing handshake and drains what the
+peer still sends (at most a second) before closing, so the peer reads the
+close frame instead of a reset. After `close` or `abort`, every copy of the
+`WebSocket` value is stale: `is_open` is false and the other calls fail with
+`Closed`. `is_open` is also false once a close frame was received or the
+connection failed.
+<!-- /unreleased -->
+<!-- released:
 A receive that fails with a framing error (6002, after sending close 1002),
 a message over the limit (6003, close 1009), invalid UTF-8 (6004, close
 1007) or a stream that ends inside a frame (6005) fails the connection:
@@ -394,6 +526,7 @@ a second) before closing, so the peer reads the close frame instead of a
 reset. After `close` or `abort`, every copy of the `WebSocket` value is
 stale: `is_open` is false and the other calls return 6005. `is_open` is
 also false once a close frame was received or a receive failed.
+-->
 
 ## Text and binary file operations
 

@@ -14,7 +14,7 @@
  *   3000..3999 tls
  *   4000..4999 json     (reserved for Phase 61)
  *   5000..5999 http
- *   6000..6999 ws
+ *   6000..6999 unused (was ws; a WebSocketError has no code)
  *   7000..7999 internal (runtime invariant violations)
  *   8000..8999 file I/O
  *   9000..9999 crypto (9000..9099) and encoding (9100..9199)
@@ -94,16 +94,8 @@
 #define IRON_ERR_HTTP_FILE                 5009
 /* 5010..5099 reserved for future HTTP additions */
 
-/* ── WebSocket (6000..6999) ─────────────────────────────────────────────── */
-#define IRON_ERR_WS_BAD_URL                6000
-#define IRON_ERR_WS_HANDSHAKE              6001
-#define IRON_ERR_WS_PROTOCOL               6002
-#define IRON_ERR_WS_MESSAGE_TOO_LARGE      6003
-#define IRON_ERR_WS_INVALID_UTF8           6004
-#define IRON_ERR_WS_CLOSED                 6005
-#define IRON_ERR_WS_INVALID_ARGUMENT       6006
-#define IRON_ERR_WS_NO_MEMORY              6007
-/* 6008..6099 reserved for future WebSocket additions */
+/* 6000..6999 was WebSocket. The module reports a WebSocketError now
+ * (iron_websocket.h) and has no codes; the range is not reused. */
 
 /* ── File I/O (8000..8999) ──────────────────────────────────────────────── */
 #define IRON_ERR_IO_NOT_FOUND              8000

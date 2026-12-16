@@ -2191,6 +2191,13 @@ Iron_TcpSocket Iron_net__tcp_dial(Iron_String host, int64_t port, int64_t timeou
     return r.v0;
 }
 
+Iron_Result_TcpSocket_Error iron_net_tcp_dial_raw_reported(Iron_String host, int64_t port, int64_t timeout) {
+    net_last_begin();
+    Iron_Result_TcpSocket_Error r = iron_net_tcp_dial_raw(host, port, timeout);
+    net_last.code = r.v1.code != 0 && net_last.iron_code != 0 ? net_last.iron_code : r.v1.code;
+    return r;
+}
+
 Iron_TcpListener Iron_net__tcp_listen(Iron_String host, int64_t port) {
     net_last_begin();
     Iron_Result_TcpListener_Error r = Iron_Net_tcp_listen_result(host, port);

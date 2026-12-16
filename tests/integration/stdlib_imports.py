@@ -177,13 +177,13 @@ def test(work):
         raise SystemExit(f"check exited {p.returncode}\n{p.stderr[:3000]}")
     path.write_text("import websocket\nfunc main() {\n"
                     "    val r = WebSocket.connect(\"ws://127.0.0.1:1\", \"\", 1024, 200)\n"
-                    "    println(\"{r.error != 0} {WebSocket.is_open(r.socket)}\")\n}\n")
+                    "    println(\"{r.is_err()} {WebSocket.is_open(WebSocket(0))}\")\n}\n")
     p = subprocess.run([CC, "run", path.name], cwd=work, env=ENV, capture_output=True, text=True)
     if p.returncode != 0 or p.stdout != "true false\n":
         raise SystemExit(f"run exited {p.returncode}: {p.stdout!r}\n{p.stderr[:3000]}")
     path.write_text("import websocket\nimport http\n"
                     "func upgrade(c: HttpConnection, r: HttpRequest) -> Bool {\n"
-                    "    return HttpConnection.upgrade_websocket(c, r, 1024, 200).error == 0\n}\n"
+                    "    return HttpConnection.upgrade_websocket(c, r, 1024, 200).is_ok()\n}\n"
                     "func main() { println(\"{Http.get(\"http://127.0.0.1:1/\", 200).error != 0}\") }\n")
     p = subprocess.run([CC, "run", path.name], cwd=work, env=ENV, capture_output=True, text=True)
     if p.returncode != 0 or p.stdout != "true\n":

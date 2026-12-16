@@ -25,7 +25,9 @@
 enum {
     WS_MAX_HEADER = 16 * 1024,
     WS_MAX_URL = 8192,
-    WS_MAX_HOST = 1024
+    WS_MAX_HOST = 1024,
+    WS_MAX_REASON = 123,     /* a close frame holds 125 bytes: code + reason */
+    WS_ERROR_TEXT = 160
 };
 
 typedef struct WsTransport {
@@ -37,12 +39,22 @@ typedef struct WsSession {
     WsTransport transport;
     size_t max_message;
     int is_client;
+    int open;
+    /* What the two directions know of each other, under state_lock: a
+     * sender reads what the receiving task wrote and the reverse. */
+    iron_mutex_t state_lock;
     int close_sent;
     int close_received;
-    int open;
-    int failed;      /* a receive failed: the stream is out of step */
-    int clean_timeout;   /* the last receive timed out between frames */
-    size_t bytes_read;   /* frame bytes consumed so far (to tell the two apart) */
+    int failed;      /* a receive or a frame write failed part way: the
+                      * stream is out of step */
+    int send_broken; /* part of a frame was written: nothing more may be */
+    uint16_t peer_code;          /* the peer's close frame, once received */
+    size_t peer_reason_len;
+    uint8_t peer_reason[WS_MAX_REASON];
+    size_t bytes_read;   /* frame bytes consumed so far (to tell a timeout
+                          * between frames from one inside a frame) */
+    char *protocol;      /* the subprotocol selected, NULL: none */
+    size_t protocol_len;
     uint8_t *fragment;
     size_t fragment_len;
     size_t fragment_cap;
@@ -63,7 +75,8 @@ typedef struct WsUrl {
     char target[WS_MAX_URL + 1];
     int64_t port;
     int secure;
-    int64_t error;
+    int bad;            /* not a ws or wss URL ... */
+    size_t bad_at;      /* ... from this byte on */
 } WsUrl;
 
 static Iron_String ws_string(const char *text, size_t length) {
@@ -74,63 +87,161 @@ static Iron_String ws_cstr(const char *text) {
     return ws_string(text, text ? strlen(text) : 0);
 }
 
-static const char *ws_error_message(int64_t error) {
-    switch (error) {
-        case 0: return "";
-        case IRON_ERR_WS_BAD_URL: return "invalid WebSocket URL";
-        case IRON_ERR_WS_HANDSHAKE: return "WebSocket opening handshake failed";
-        case IRON_ERR_WS_PROTOCOL: return "WebSocket protocol error";
-        case IRON_ERR_WS_MESSAGE_TOO_LARGE: return "WebSocket message exceeds limit";
-        case IRON_ERR_WS_INVALID_UTF8: return "WebSocket text is not valid UTF-8";
-        case IRON_ERR_WS_CLOSED: return "WebSocket is closed";
-        case IRON_ERR_WS_INVALID_ARGUMENT: return "invalid WebSocket argument";
-        case IRON_ERR_WS_NO_MEMORY: return "WebSocket allocation failed";
-        case IRON_ERR_TLS_UNAVAILABLE: return "TLS backend is unavailable";
-        case IRON_ERR_TLS_TRUST_STORE: return "could not load TLS trust roots";
-        case IRON_ERR_TLS_HANDSHAKE: return "TLS handshake failed";
-        case IRON_ERR_TLS_VERIFY: return "TLS certificate or hostname verification failed";
-        case IRON_ERR_NET_TIMEOUT: return "network timeout";
-        case IRON_ERR_NET_CONN_REFUSED: return "connection refused";
-        case IRON_ERR_NET_CONN_RESET: return "connection reset";
-        default: return "WebSocket transport error";
+#define WS_TLS_NAME 1024
+
+/* ── The last error of this thread (see iron_websocket.h) ───────────────────
+ * Every operation clears it on entry; a failure fills it where the cause is
+ * known and the function returns its kind up the calls. */
+typedef struct WsLast {
+    int64_t kind;
+    int64_t number;
+    int64_t extra;
+    bool flag;
+    size_t text_len;
+    char text[WS_ERROR_TEXT];
+    int64_t received_kind;
+    int64_t received_code;
+    /* IRON_WS_ERROR_TLS: the record of the TLS layer for the failure and
+     * the name it concerns, taken when it failed. */
+    Iron_TlsError tls;
+    char tls_name[WS_TLS_NAME];
+} WsLast;
+
+static _Thread_local WsLast ws_last;
+
+static void ws_last_clear(void) {
+    ws_last.kind = 0;
+    ws_last.number = 0;
+    ws_last.extra = 0;
+    ws_last.flag = false;
+    ws_last.text_len = 0;
+    ws_last.received_kind = 0;
+    ws_last.received_code = 0;
+}
+
+static int64_t ws_fail_full(int64_t kind, int64_t number, int64_t extra,
+                            bool flag, const char *text, size_t length) {
+    ws_last.kind = kind;
+    ws_last.number = number;
+    ws_last.extra = extra;
+    ws_last.flag = flag;
+    if (length > sizeof(ws_last.text)) length = sizeof(ws_last.text);
+    if (length) memcpy(ws_last.text, text, length);
+    ws_last.text_len = length;
+    return kind;
+}
+
+static int64_t ws_fail(int64_t kind) {
+    return ws_fail_full(kind, 0, 0, false, NULL, 0);
+}
+
+static int64_t ws_fail_text(int64_t kind, int64_t number, const char *text) {
+    return ws_fail_full(kind, number, 0, false, text, strlen(text));
+}
+
+/* TLS failed. What it knows is the TLS layer's last error of this thread;
+ * it is copied here because this module may do more TLS work (a close
+ * frame, the shutdown) before the Iron side reads it. `inside` says
+ * whether a frame was cut. */
+static int64_t ws_fail_tls(bool inside) {
+    ws_last.tls = *iron_tls_last_error();
+    snprintf(ws_last.tls_name, sizeof(ws_last.tls_name), "%s",
+             iron_tls_last_error_name());
+    return ws_fail_full(IRON_WS_ERROR_TLS, 0, 0, inside, NULL, 0);
+}
+
+/* An argument the call cannot use: `name` is the parameter. */
+static int64_t ws_fail_argument(const char *name) {
+    return ws_fail_text(IRON_WS_ERROR_INVALID_ARGUMENT, 0, name);
+}
+
+/* The peer broke the protocol; `code` is the close code sent back. */
+static int64_t ws_fail_protocol(const char *what, uint16_t code) {
+    return ws_fail_text(IRON_WS_ERROR_PROTOCOL, code, what);
+}
+
+static int64_t ws_fail_handshake(int64_t status, const char *what) {
+    return ws_fail_text(IRON_WS_ERROR_HANDSHAKE, status, what);
+}
+
+/* The system's error number of the call that just failed on this thread. */
+static int64_t ws_system_error(void) {
+#ifdef _WIN32
+    return (int64_t)WSAGetLastError();
+#else
+    return (int64_t)errno;
+#endif
+}
+
+/* The connection failed or ended without a close frame. `system` is the
+ * error number (0 for a plain end of stream), `inside` whether a frame or
+ * a fragmented message was cut. */
+static int64_t ws_fail_transport(int64_t system, bool inside) {
+    char text[WS_ERROR_TEXT];
+    if (system == 0) {
+        snprintf(text, sizeof(text), "end of stream");
+    } else {
+#ifdef _WIN32
+        text[0] = '\0';
+        DWORD n = FormatMessageA(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
+                                 NULL, (DWORD)system, 0, text, (DWORD)sizeof(text), NULL);
+        while (n > 0 && (text[n - 1] == '\r' || text[n - 1] == '\n' ||
+                         text[n - 1] == ' ' || text[n - 1] == '.')) text[--n] = '\0';
+        if (n == 0) snprintf(text, sizeof(text), "system error %lld", (long long)system);
+#else
+        snprintf(text, sizeof(text), "%s", strerror((int)system));
+#endif
     }
+    return ws_fail_full(IRON_WS_ERROR_TRANSPORT, system, 0, inside, text, strlen(text));
 }
 
-static Iron_WebSocketResult ws_result_error(int64_t error) {
-    Iron_WebSocketResult result;
-    memset(&result, 0, sizeof(result));
-    result.error = error;
-    result.error_message = ws_cstr(ws_error_message(error));
-    result.protocol = ws_cstr("");
-    return result;
+/* The deadline passed; `usable` says the socket can still be used (no
+ * frame was cut). */
+static int64_t ws_fail_timeout(bool usable) {
+    return ws_fail_full(IRON_WS_ERROR_TIMED_OUT, 0, 0, usable, NULL, 0);
 }
 
-static Iron_WebSocketMessage ws_message_empty(void) {
-    Iron_WebSocketMessage message;
-    memset(&message, 0, sizeof(message));
-    message.data = ws_cstr("");
-    message.error_message = ws_cstr("");
-    return message;
+/* The system gave no random bytes for the key of a handshake or the mask
+ * of a frame. Nothing was sent. */
+static int64_t ws_fail_random(void) {
+    static const char text[] = "no random bytes from the system";
+    return ws_fail_full(IRON_WS_ERROR_TRANSPORT, ws_system_error(), 0, false,
+                        text, sizeof(text) - 1);
 }
 
-static Iron_WebSocketMessage ws_message_error(int64_t error) {
-    Iron_WebSocketMessage message = ws_message_empty();
-    message.error = error;
-    message.error_message = ws_cstr(ws_error_message(error));
-    return message;
+/* A read or write of the transport answered with `code` of iron_errors.h.
+ * `system` is the error number taken right after the call. */
+static int64_t ws_fail_io(int64_t code, int64_t system, bool tls,
+                          bool inside) {
+    if (code == IRON_ERR_NET_TIMEOUT) return ws_fail_timeout(!inside);
+    if (code == IRON_ERR_NET_NO_MEMORY) return ws_fail(IRON_WS_ERROR_OUT_OF_MEMORY);
+    /* The descriptor was closed under the call: this program closed or
+     * aborted the socket from another task. */
+    if (code == IRON_ERR_NET_CLOSED || code == IRON_ERR_NET_BAD_FD)
+        return ws_fail(IRON_WS_ERROR_CLOSED);
+    if (tls) {
+        /* The peer ended the TLS stream: an end of stream like any other. */
+        if (code == IRON_ERR_TLS_CLOSED) return ws_fail_transport(0, inside);
+        return ws_fail_tls(inside);
+    }
+    return ws_fail_transport(system, inside);
 }
 
-void Iron_websocketresult_release(Iron_WebSocketResult result) {
-    /* Strings are released by the value's own drop glue (#182); kept
-     * for source compatibility. */
-    (void)result;
+int64_t Iron_websocket__error_kind(void) {
+    /* The Iron side builds the TlsError from the TLS layer's last error
+     * (`__tls_error`, tls.iron): make it the one of this failure again. */
+    if (ws_last.kind == IRON_WS_ERROR_TLS)
+        iron_tls_remember_error(&ws_last.tls, ws_last.tls_name);
+    return ws_last.kind;
 }
-
-void Iron_websocketmessage_release(Iron_WebSocketMessage message) {
-    /* Strings are released by the value's own drop glue (#182); kept
-     * for source compatibility. */
-    (void)message;
+int64_t Iron_websocket__error_number(void) { return ws_last.number; }
+int64_t Iron_websocket__error_extra(void) { return ws_last.extra; }
+bool Iron_websocket__error_flag(void) { return ws_last.flag; }
+Iron_String Iron_websocket__error_text(void) {
+    return ws_string(ws_last.text, ws_last.text_len);
 }
+int64_t Iron_websocket__received_kind(void) { return ws_last.received_kind; }
+int64_t Iron_websocket__received_code(void) { return ws_last.received_code; }
 
 static int ascii_equal(const char *left, size_t left_len,
                        const char *right, size_t right_len) {
@@ -518,9 +629,13 @@ static void transport_close(WsTransport transport) {
     Iron_tcpsocket_close(transport.socket);
 }
 
+/* Reads exactly `length` bytes of a frame. `inside` says bytes of the
+ * frame were consumed before this read; a failure inside a frame, or
+ * between the fragments of a message, leaves the stream out of step. */
 static int64_t read_exact(WsSession *session, uint8_t *buffer, size_t length,
-                          Iron_Deadline deadline) {
+                          bool inside, Iron_Deadline deadline) {
     size_t used = 0;
+    if (session->fragment_opcode != 0) inside = true;
     if (session->prefetch_pos < session->prefetch_len) {
         size_t available = session->prefetch_len - session->prefetch_pos;
         size_t count = available < length ? available : length;
@@ -539,25 +654,42 @@ static int64_t read_exact(WsSession *session, uint8_t *buffer, size_t length,
         int64_t request = remaining > INT_MAX ? INT_MAX : (int64_t)remaining;
         Iron_Result_Int_Error read = transport_read(
             session->transport, buffer + used, request, deadline);
-        if (read.v1.code != 0) return read.v1.code;
-        if (read.v0 <= 0) return IRON_ERR_WS_CLOSED;
+        if (read.v1.code != 0)
+            return ws_fail_io(read.v1.code, ws_system_error(),
+                              session->transport.tls != NULL,
+                              inside || used > 0);
+        if (read.v0 <= 0) return ws_fail_transport(0, inside || used > 0);
         used += (size_t)read.v0;
         session->bytes_read += (size_t)read.v0;
     }
     return 0;
 }
 
+/* Writes all of `bytes`; *written grows by what went out, also on a
+ * failure. */
 static int64_t write_all(WsTransport transport, const uint8_t *bytes,
-                         size_t length, Iron_Deadline deadline) {
+                         size_t length, Iron_Deadline deadline,
+                         size_t *written) {
     size_t sent = 0;
     while (sent < length) {
         size_t remaining = length - sent;
         int64_t request = remaining > INT_MAX ? INT_MAX : (int64_t)remaining;
         Iron_Result_Int_Error write = transport_write(
             transport, bytes + sent, request, deadline);
-        if (write.v1.code != 0) return write.v1.code;
-        if (write.v0 <= 0) return IRON_ERR_WS_CLOSED;
-        sent += (size_t)write.v0;
+        if (write.v0 > 0) {
+            sent += (size_t)write.v0;
+            if (written) *written += (size_t)write.v0;
+        }
+        if (write.v1.code != 0) {
+            bool inside = written ? *written > 0 : sent > 0;
+            /* A TLS record that could not go out whole may be part on the
+             * wire: nothing tells, so the stream counts as cut. */
+            if (transport.tls) inside = true;
+            return ws_fail_io(write.v1.code, ws_system_error(),
+                              transport.tls != NULL, inside);
+        }
+        if (write.v0 <= 0)
+            return ws_fail_transport(0, written ? *written > 0 : sent > 0);
     }
     return 0;
 }
@@ -594,6 +726,7 @@ static WsSession *session_new(WsTransport transport, int is_client,
         return NULL;
     }
 #endif
+    iron_mutex_init(&session->state_lock);
     return session;
 }
 
@@ -601,6 +734,8 @@ static void session_free(WsSession *session) {
     if (!session) return;
     free(session->fragment);
     free(session->prefetch);
+    free(session->protocol);
+    iron_mutex_destroy(&session->state_lock);
 #ifdef _WIN32
     DeleteCriticalSection(&session->send_lock);
 #else
@@ -614,7 +749,7 @@ static void session_free(WsSession *session) {
  * pointer: close and abort free the session, and a later call through a
  * copy of the old value (is_open after close, a second close) found freed
  * memory (#607). A stale handle now resolves to no session: is_open is
- * false and the other calls return IRON_ERR_WS_CLOSED. */
+ * false and the other calls fail as closed. */
 typedef struct WsSlot { WsSession *session; uint32_t generation; } WsSlot;
 static WsSlot *ws_slots;
 static uint32_t ws_slot_count, ws_slot_cap;
@@ -664,26 +799,86 @@ static WsSession *ws_lookup(int64_t handle) {
     return session;
 }
 
-static void ws_unregister(int64_t handle) {
+/* Takes the session out of the table: the caller is the one that frees
+ * it. NULL when the handle is stale, so of two closes one does nothing. */
+static WsSession *ws_take(int64_t handle) {
+    if (handle <= 0) return NULL;
     uint32_t index = (uint32_t)(handle & 0xffffffff);
+    uint32_t generation = (uint32_t)(handle >> 32);
+    if (index == 0) return NULL;
+    iron_once(&ws_slots_once, ws_slots_init);
     iron_mutex_lock(&ws_slots_lock);
-    if (index >= 1 && index <= ws_slot_count) {
+    WsSession *session = NULL;
+    if (index <= ws_slot_count && ws_slots[index - 1].session &&
+        (ws_slots[index - 1].generation & 0x7fffffffu) == generation) {
+        session = ws_slots[index - 1].session;
         ws_slots[index - 1].session = NULL;
         ws_slots[index - 1].generation++;
     }
     iron_mutex_unlock(&ws_slots_lock);
+    return session;
 }
 
+/* Why nothing can be sent or received on the session, 0 when it can.
+ * `sending` is 1 for a data frame or a ping, 2 for a close frame (which a
+ * failed receive still allows, and the answer to the peer's close). */
+static int64_t session_refusal(WsSession *session, int sending) {
+    int64_t kind = 0;
+    iron_mutex_lock(&session->state_lock);
+    if (session->send_broken && sending) {
+        kind = ws_fail(IRON_WS_ERROR_FAILED);
+    } else if (session->failed && sending != 2) {
+        kind = ws_fail(IRON_WS_ERROR_FAILED);
+    } else if (session->close_received && sending != 2) {
+        kind = ws_fail_full(IRON_WS_ERROR_CLOSED_BY_PEER, session->peer_code, 0,
+                            false, (const char *)session->peer_reason,
+                            session->peer_reason_len);
+    } else if (session->close_sent && sending) {
+        /* After its close frame an endpoint sends nothing more (RFC 6455
+         * section 5.5.1). */
+        kind = ws_fail(IRON_WS_ERROR_CLOSED);
+    }
+    iron_mutex_unlock(&session->state_lock);
+    return kind;
+}
+
+static void session_fail(WsSession *session, int send_broken) {
+    iron_mutex_lock(&session->state_lock);
+    session->failed = 1;
+    if (send_broken) session->send_broken = 1;
+    iron_mutex_unlock(&session->state_lock);
+}
+
+static int session_close_sent(WsSession *session) {
+    iron_mutex_lock(&session->state_lock);
+    int sent = session->close_sent;
+    iron_mutex_unlock(&session->state_lock);
+    return sent;
+}
+
+static int session_close_received(WsSession *session) {
+    iron_mutex_lock(&session->state_lock);
+    int received = session->close_received;
+    iron_mutex_unlock(&session->state_lock);
+    return received;
+}
+
+/* Sends one frame. Frame writes are serialized, and what may be sent is
+ * decided inside the same section, so nothing follows a close frame.
+ *
+ * A write that fails after part of the frame went out leaves the peer in
+ * the middle of a frame: the session is failed and every later send
+ * reports that, instead of starting a new frame inside the old one. A
+ * deadline that passed before any byte went out leaves the socket usable. */
 static int64_t send_frame(WsSession *session, uint8_t opcode,
                           const uint8_t *payload, size_t length,
                           Iron_Deadline deadline) {
-    if (!session || !session->open) return IRON_ERR_WS_CLOSED;
-    /* After its close frame an endpoint sends nothing more (RFC 6455
-     * section 5.5.1); a failed connection sends nothing at all. */
-    if (session->close_sent || (session->failed && opcode != 8)) return IRON_ERR_WS_CLOSED;
-    if ((opcode & 0x08) && length > 125) return IRON_ERR_WS_INVALID_ARGUMENT;
+    if (!session || !session->open) return ws_fail(IRON_WS_ERROR_CLOSED);
+    if ((opcode & 0x08) && length > 125) return ws_fail_argument("data");
     if (!(opcode & 0x08) && length > session->max_message)
-        return IRON_ERR_WS_MESSAGE_TOO_LARGE;
+        return ws_fail_full(IRON_WS_ERROR_MESSAGE_TOO_LARGE,
+                            (int64_t)session->max_message, (int64_t)length,
+                            false, NULL, 0);
     uint8_t header[14];
     size_t header_length = 2;
     header[0] = (uint8_t)(0x80 | opcode);
@@ -702,15 +897,21 @@ static int64_t send_frame(WsSession *session, uint8_t opcode,
     }
     uint8_t mask[4];
     if (session->is_client) {
-        if (!secure_random(mask, sizeof(mask))) return IRON_ERR_WS_PROTOCOL;
+        if (!secure_random(mask, sizeof(mask))) return ws_fail_random();
         memcpy(header + header_length, mask, sizeof(mask));
         header_length += sizeof(mask);
     }
     lock_send(session);
-    int64_t error = write_all(session->transport, header, header_length, deadline);
+    int64_t error = session_refusal(session, opcode == 8 ? 2 : 1);
+    if (error) {
+        unlock_send(session);
+        return error;
+    }
+    size_t written = 0;
+    error = write_all(session->transport, header, header_length, deadline, &written);
     if (!error && length > 0) {
         if (!session->is_client) {
-            error = write_all(session->transport, payload, length, deadline);
+            error = write_all(session->transport, payload, length, deadline, &written);
         } else {
             uint8_t buffer[4096];
             size_t offset = 0;
@@ -719,10 +920,19 @@ static int64_t send_frame(WsSession *session, uint8_t opcode,
                 if (count > sizeof(buffer)) count = sizeof(buffer);
                 for (size_t i = 0; i < count; i++)
                     buffer[i] = payload[offset + i] ^ mask[(offset + i) & 3];
-                error = write_all(session->transport, buffer, count, deadline);
+                error = write_all(session->transport, buffer, count, deadline, &written);
                 offset += count;
             }
         }
+    }
+    if (error) {
+        /* Only a deadline that cut nothing leaves the socket as it was. */
+        if (!(error == IRON_WS_ERROR_TIMED_OUT && ws_last.flag))
+            session_fail(session, written > 0 || session->transport.tls != NULL);
+    } else if (opcode == 8) {
+        iron_mutex_lock(&session->state_lock);
+        session->close_sent = 1;
+        iron_mutex_unlock(&session->state_lock);
     }
     unlock_send(session);
     return error;
@@ -758,116 +968,147 @@ static int fragment_append(WsSession *session, const uint8_t *bytes,
     return 1;
 }
 
-static void best_effort_protocol_close(WsSession *session, uint16_t code,
-                                       Iron_Deadline deadline) {
-    if (!session->close_sent && session->open) {
-        uint8_t payload[2] = { (uint8_t)(code >> 8), (uint8_t)code };
-        if (send_frame(session, 8, payload, sizeof(payload), deadline) == 0)
-            session->close_sent = 1;
-    }
+/* Tells the peer why the connection is being failed, when a close frame
+ * can still go out. What the caller reports is its own error, not what
+ * became of this frame. */
+static void best_effort_close(WsSession *session, uint16_t code,
+                              Iron_Deadline deadline) {
+    WsLast saved = ws_last;
+    uint8_t payload[2] = { (uint8_t)(code >> 8), (uint8_t)code };
+    (void)send_frame(session, 8, payload, sizeof(payload), deadline);
+    ws_last = saved;
 }
 
-static Iron_WebSocketMessage ws_receive_frames(WsSession *session, int64_t timeout);
+/* The peer broke the protocol: close 1002 goes back and the error names
+ * the violation. */
+static int64_t protocol_violation(WsSession *session, const char *what,
+                                  Iron_Deadline deadline) {
+    best_effort_close(session, 1002, deadline);
+    return ws_fail_protocol(what, 1002);
+}
 
-Iron_WebSocketMessage Iron_websocket_receive(Iron_WebSocket socket,
-                                              int64_t timeout) {
-    WsSession *session = ws_lookup(socket.handle);
-    if (!session) return ws_message_error(IRON_ERR_WS_CLOSED);
-    if (timeout < 0) return ws_message_error(IRON_ERR_WS_INVALID_ARGUMENT);
-    if (!session->open || session->failed) return ws_message_error(IRON_ERR_WS_CLOSED);
-    Iron_WebSocketMessage message = ws_receive_frames(session, timeout);
+static int64_t message_too_large(WsSession *session, uint64_t length,
+                                 Iron_Deadline deadline) {
+    best_effort_close(session, 1009, deadline);
+    int64_t announced = length > (uint64_t)INT64_MAX ? INT64_MAX : (int64_t)length;
+    return ws_fail_full(IRON_WS_ERROR_MESSAGE_TOO_LARGE,
+                        (int64_t)session->max_message, announced, false, NULL, 0);
+}
+
+static int64_t invalid_utf8(WsSession *session, Iron_Deadline deadline) {
+    best_effort_close(session, 1007, deadline);
+    return ws_fail(IRON_WS_ERROR_INVALID_UTF8);
+}
+
+static int64_t ws_receive_frames(WsSession *session, int64_t timeout,
+                                 Iron_String *data);
+
+/* One message of the session: 0 with *data, the kind and the close code
+ * set, or the error kind. */
+static int64_t session_receive(WsSession *session, int64_t timeout,
+                               Iron_String *data) {
+    ws_last_clear();
+    if (timeout < 0) return ws_fail_argument("timeout");
+    if (!session->open) return ws_fail(IRON_WS_ERROR_CLOSED);
+    int64_t refused = session_refusal(session, 0);
+    if (refused) return refused;
+    int64_t error = ws_receive_frames(session, timeout, data);
     /* A failed receive (a protocol error, a message too large, invalid
-     * UTF-8, a transport error part way through a frame) leaves the byte
-     * stream out of step: the connection is failed and later receives
-     * report IRON_ERR_WS_CLOSED instead of reading frame data as headers.
-     * A timeout before any byte of a frame arrived keeps it usable. */
-    if (message.error != 0 && !(message.error == IRON_ERR_NET_TIMEOUT && session->clean_timeout))
-        session->failed = 1;
-    session->clean_timeout = 0;
-    return message;
+     * UTF-8, a transport error or a deadline part way through a frame)
+     * leaves the byte stream out of step: the connection is failed and
+     * later receives say so instead of reading frame data as headers. A
+     * deadline before any byte of a frame arrived keeps it usable. */
+    if (error != 0 && !(error == IRON_WS_ERROR_TIMED_OUT && ws_last.flag))
+        session_fail(session, 0);
+    return error;
 }
 
-static Iron_WebSocketMessage ws_receive_frames(WsSession *session, int64_t timeout) {
+Iron_String Iron_websocket__receive(Iron_WebSocket socket, int64_t timeout) {
+    ws_last_clear();
+    Iron_String data = ws_cstr("");
+    WsSession *session = ws_lookup(socket.handle);
+    if (!session) {
+        ws_fail(IRON_WS_ERROR_CLOSED);
+        return data;
+    }
+    (void)session_receive(session, timeout, &data);
+    return data;
+}
+
+static int64_t ws_receive_frames(WsSession *session, int64_t timeout,
+                                 Iron_String *data) {
     Iron_Deadline deadline = Iron_deadline_from_timeout_ms(timeout);
 next_frame: ;
     uint8_t head[2];
-    size_t before = session->bytes_read;
-    int64_t error = read_exact(session, head, sizeof(head), deadline);
-    if (error) {
-        session->clean_timeout = session->bytes_read == before && session->fragment_opcode == 0;
-        return ws_message_error(error);
-    }
+    int64_t error = read_exact(session, head, sizeof(head), false, deadline);
+    if (error) return error;
     int fin = (head[0] & 0x80) != 0;
     uint8_t opcode = head[0] & 0x0f;
     int masked = (head[1] & 0x80) != 0;
     uint64_t length = head[1] & 0x7f;
     int control = (opcode & 0x08) != 0;
-    if ((head[0] & 0x70) != 0 || (masked != !session->is_client) ||
-        !(opcode == 0 || opcode == 1 || opcode == 2 || opcode == 8 ||
-          opcode == 9 || opcode == 10) ||
-        (control && (!fin || length > 125)) ||
-        (opcode == 0 && session->fragment_opcode == 0) ||
-        ((opcode == 1 || opcode == 2) && session->fragment_opcode != 0)) {
-        best_effort_protocol_close(session, 1002, deadline);
-        return ws_message_error(IRON_ERR_WS_PROTOCOL);
-    }
+    if ((head[0] & 0x70) != 0)
+        return protocol_violation(session, "reserved bits", deadline);
+    if (masked != !session->is_client)
+        return protocol_violation(session, "masking", deadline);
+    if (!(opcode == 0 || opcode == 1 || opcode == 2 || opcode == 8 ||
+          opcode == 9 || opcode == 10))
+        return protocol_violation(session, "opcode", deadline);
+    if (control && !fin)
+        return protocol_violation(session, "control frame fragmented", deadline);
+    if (control && length > 125)
+        return protocol_violation(session, "control frame too long", deadline);
+    if (opcode == 0 && session->fragment_opcode == 0)
+        return protocol_violation(session, "unexpected continuation", deadline);
+    if ((opcode == 1 || opcode == 2) && session->fragment_opcode != 0)
+        return protocol_violation(session, "message inside message", deadline);
     if (length == 126) {
         uint8_t extended[2];
-        error = read_exact(session, extended, sizeof(extended), deadline);
-        if (error) return ws_message_error(error);
+        error = read_exact(session, extended, sizeof(extended), true, deadline);
+        if (error) return error;
         length = ((uint64_t)extended[0] << 8) | extended[1];
-        if (length < 126) {
-            best_effort_protocol_close(session, 1002, deadline);
-            return ws_message_error(IRON_ERR_WS_PROTOCOL);
-        }
+        if (length < 126)
+            return protocol_violation(session, "length encoding", deadline);
     } else if (length == 127) {
         uint8_t extended[8];
-        error = read_exact(session, extended, sizeof(extended), deadline);
-        if (error) return ws_message_error(error);
-        if ((extended[0] & 0x80) != 0) {
-            best_effort_protocol_close(session, 1002, deadline);
-            return ws_message_error(IRON_ERR_WS_PROTOCOL);
-        }
+        error = read_exact(session, extended, sizeof(extended), true, deadline);
+        if (error) return error;
+        if ((extended[0] & 0x80) != 0)
+            return protocol_violation(session, "length encoding", deadline);
         length = 0;
         for (int i = 0; i < 8; i++) length = (length << 8) | extended[i];
-        if (length <= 0xffff) {
-            best_effort_protocol_close(session, 1002, deadline);
-            return ws_message_error(IRON_ERR_WS_PROTOCOL);
-        }
-    }
-    if (control && length > 125) {
-        best_effort_protocol_close(session, 1002, deadline);
-        return ws_message_error(IRON_ERR_WS_PROTOCOL);
+        if (length <= 0xffff)
+            return protocol_violation(session, "length encoding", deadline);
     }
     if (length > SIZE_MAX || (!control && length > session->max_message) ||
         (!control && length > session->max_message - session->fragment_len)) {
-        best_effort_protocol_close(session, 1009, deadline);
-        return ws_message_error(IRON_ERR_WS_MESSAGE_TOO_LARGE);
+        /* The length of the whole message as far as it is announced. */
+        uint64_t announced = length;
+        if (!control && announced <= UINT64_MAX - session->fragment_len)
+            announced += session->fragment_len;
+        return message_too_large(session, announced, deadline);
     }
     uint8_t mask[4] = {0};
     if (masked) {
-        error = read_exact(session, mask, sizeof(mask), deadline);
-        if (error) return ws_message_error(error);
+        error = read_exact(session, mask, sizeof(mask), true, deadline);
+        if (error) return error;
     }
     uint8_t *payload = NULL;
     if (length > 0) {
         payload = (uint8_t *)malloc((size_t)length);
-        if (!payload) return ws_message_error(IRON_ERR_WS_NO_MEMORY);
-        error = read_exact(session, payload, (size_t)length, deadline);
-        if (error) { free(payload); return ws_message_error(error); }
+        if (!payload) return ws_fail(IRON_WS_ERROR_OUT_OF_MEMORY);
+        error = read_exact(session, payload, (size_t)length, true, deadline);
+        if (error) { free(payload); return error; }
         if (masked) {
             for (size_t i = 0; i < (size_t)length; i++) payload[i] ^= mask[i & 3];
         }
     }
 
-    Iron_WebSocketMessage message = ws_message_empty();
     if (control) {
-        message.kind = opcode;
         if (opcode == 8) {
             if (length == 1) {
                 free(payload);
-                best_effort_protocol_close(session, 1002, deadline);
-                return ws_message_error(IRON_ERR_WS_PROTOCOL);
+                return protocol_violation(session, "close payload", deadline);
             }
             uint16_t code = 1005;
             const uint8_t *reason = payload;
@@ -878,60 +1119,70 @@ next_frame: ;
                 reason_length -= 2;
                 if (!close_code_valid(code)) {
                     free(payload);
-                    best_effort_protocol_close(session, 1002, deadline);
-                    return ws_message_error(IRON_ERR_WS_PROTOCOL);
+                    return protocol_violation(session, "close code", deadline);
                 }
             }
             if (!utf8_valid(reason, reason_length)) {
                 free(payload);
-                best_effort_protocol_close(session, 1007, deadline);
-                return ws_message_error(IRON_ERR_WS_INVALID_UTF8);
+                return invalid_utf8(session, deadline);
             }
+            /* Kept for the calls that come after: they report that the
+             * peer closed, with this code and reason. */
+            iron_mutex_lock(&session->state_lock);
             session->close_received = 1;
-            message.close_code = code;
-            message.data = ws_string((const char *)reason, reason_length);
-            if (!session->close_sent) {
-                if (send_frame(session, 8, payload, (size_t)length, deadline) == 0)
-                    session->close_sent = 1;
+            session->peer_code = code;
+            session->peer_reason_len = reason_length;
+            if (reason_length) memcpy(session->peer_reason, reason, reason_length);
+            iron_mutex_unlock(&session->state_lock);
+            iron_string_release(data);
+            *data = ws_string((const char *)reason, reason_length);
+            if (!session_close_sent(session)) {
+                /* The answer is owed, but the message is the peer's close
+                 * whether or not it can still be sent. */
+                WsLast saved = ws_last;
+                (void)send_frame(session, 8, payload, (size_t)length, deadline);
+                ws_last = saved;
             }
+            ws_last.received_kind = IRON_WEBSOCKET_CLOSE;
+            ws_last.received_code = code;
         } else {
-            message.data = ws_string((const char *)payload, (size_t)length);
-            if (opcode == 9 && !session->close_sent) {
+            if (opcode == 9 && !session_close_sent(session)) {
                 error = send_frame(session, 10, payload, (size_t)length, deadline);
                 if (error) {
-                    /* (the ping's data was already copied into the message) */
-                    iron_string_release(&message.data);
-                    iron_string_release(&message.error_message);
+                    /* The ping is not handed over without its pong, so
+                     * the session does not go on from here. */
+                    ws_last.flag = false;
                     free(payload);
-                    return ws_message_error(error);
+                    return error;
                 }
             }
+            iron_string_release(data);
+            *data = ws_string((const char *)payload, (size_t)length);
+            ws_last.received_kind = opcode;
         }
         free(payload);
-        return message;
+        return 0;
     }
 
     if (opcode == 1 || opcode == 2) {
         if (fin) {
             if (opcode == 1 && !utf8_valid(payload, (size_t)length)) {
                 free(payload);
-                best_effort_protocol_close(session, 1007, deadline);
-                return ws_message_error(IRON_ERR_WS_INVALID_UTF8);
+                return invalid_utf8(session, deadline);
             }
-            message.kind = opcode;
-            message.data = ws_string((const char *)payload, (size_t)length);
+            iron_string_release(data);
+            *data = ws_string((const char *)payload, (size_t)length);
+            ws_last.received_kind = opcode;
             free(payload);
-            return message;
+            return 0;
         }
         session->fragment_opcode = opcode;
     }
     int append = fragment_append(session, payload, (size_t)length);
     free(payload);
-    if (append == 0) {
-        best_effort_protocol_close(session, 1009, deadline);
-        return ws_message_error(IRON_ERR_WS_MESSAGE_TOO_LARGE);
-    }
-    if (append < 0) return ws_message_error(IRON_ERR_WS_NO_MEMORY);
+    if (append == 0)
+        return message_too_large(session, (uint64_t)session->fragment_len + length, deadline);
+    if (append < 0) return ws_fail(IRON_WS_ERROR_OUT_OF_MEMORY);
     if (!fin) goto next_frame;
 
     uint8_t message_opcode = session->fragment_opcode;
@@ -939,14 +1190,14 @@ next_frame: ;
         !utf8_valid(session->fragment, session->fragment_len)) {
         session->fragment_len = 0;
         session->fragment_opcode = 0;
-        best_effort_protocol_close(session, 1007, deadline);
-        return ws_message_error(IRON_ERR_WS_INVALID_UTF8);
+        return invalid_utf8(session, deadline);
     }
-    message.kind = message_opcode;
-    message.data = ws_string((const char *)session->fragment, session->fragment_len);
+    iron_string_release(data);
+    *data = ws_string((const char *)session->fragment, session->fragment_len);
+    ws_last.received_kind = message_opcode;
     session->fragment_len = 0;
     session->fragment_opcode = 0;
-    return message;
+    return 0;
 }
 
 static int custom_headers_valid(Iron_String headers) {
@@ -1004,68 +1255,78 @@ static int response_headers_valid(const char *headers, size_t length) {
     return 1;
 }
 
+/* `at` is the byte where the text stops being a ws or wss URL. */
+static WsUrl ws_url_bad(WsUrl parsed, size_t at) {
+    parsed.bad = 1;
+    parsed.bad_at = at;
+    return parsed;
+}
+
 static WsUrl parse_ws_url(Iron_String url) {
     WsUrl parsed;
     memset(&parsed, 0, sizeof(parsed));
     const char *bytes = iron_string_cstr(&url);
     size_t length = iron_string_byte_len(&url);
-    if (length == 0 || length > WS_MAX_URL ||
-        memchr(bytes, '\0', length) != NULL) {
-        parsed.error = IRON_ERR_WS_BAD_URL;
-        return parsed;
-    }
+    if (length == 0) return ws_url_bad(parsed, 0);
+    if (length > WS_MAX_URL) return ws_url_bad(parsed, WS_MAX_URL);
+    const char *zero = (const char *)memchr(bytes, '\0', length);
+    if (zero) return ws_url_bad(parsed, (size_t)(zero - bytes));
     size_t pos;
     if (length >= 5 && ascii_equal(bytes, 5, "ws://", 5)) pos = 5;
     else if (length >= 6 && ascii_equal(bytes, 6, "wss://", 6)) {
         pos = 6; parsed.secure = 1;
-    } else { parsed.error = IRON_ERR_WS_BAD_URL; return parsed; }
+    } else {
+        /* The first byte that fits neither of the two schemes. */
+        size_t plain = 0, secure = 0;
+        while (plain < length && plain < 5 &&
+               tolower((unsigned char)bytes[plain]) == "ws://"[plain]) plain++;
+        while (secure < length && secure < 6 &&
+               tolower((unsigned char)bytes[secure]) == "wss://"[secure]) secure++;
+        return ws_url_bad(parsed, plain > secure ? plain : secure);
+    }
     size_t authority_end = pos;
     while (authority_end < length && bytes[authority_end] != '/' &&
            bytes[authority_end] != '?' && bytes[authority_end] != '#') authority_end++;
-    if (authority_end == pos ||
-        (authority_end < length && bytes[authority_end] == '#')) {
-        parsed.error = IRON_ERR_WS_BAD_URL; return parsed;
-    }
+    if (authority_end == pos) return ws_url_bad(parsed, pos);
+    if (authority_end < length && bytes[authority_end] == '#')
+        return ws_url_bad(parsed, authority_end);
     size_t host_start = pos, host_end = authority_end, port_start = SIZE_MAX;
     int bracketed = 0;
     if (bytes[pos] == '[') {
         bracketed = 1; host_start = ++pos; host_end = pos;
         while (host_end < authority_end && bytes[host_end] != ']') host_end++;
-        if (host_end == authority_end || host_end == host_start) {
-            parsed.error = IRON_ERR_WS_BAD_URL; return parsed;
-        }
+        if (host_end == authority_end || host_end == host_start)
+            return ws_url_bad(parsed, host_end);
         if (host_end + 1 < authority_end) {
-            if (bytes[host_end + 1] != ':') { parsed.error = IRON_ERR_WS_BAD_URL; return parsed; }
+            if (bytes[host_end + 1] != ':') return ws_url_bad(parsed, host_end + 1);
             port_start = host_end + 2;
         }
     } else {
         int colon_seen = 0;
         for (size_t i = pos; i < authority_end; i++) {
-            if (bytes[i] == '@' || (unsigned char)bytes[i] <= 32) {
-                parsed.error = IRON_ERR_WS_BAD_URL; return parsed;
-            }
+            if (bytes[i] == '@' || (unsigned char)bytes[i] <= 32)
+                return ws_url_bad(parsed, i);
             if (bytes[i] == ':') {
-                if (colon_seen) { parsed.error = IRON_ERR_WS_BAD_URL; return parsed; }
+                if (colon_seen) return ws_url_bad(parsed, i);
                 colon_seen = 1; host_end = i; port_start = i + 1;
             }
         }
     }
     size_t host_length = host_end - host_start;
-    if (host_length == 0 || host_length > WS_MAX_HOST) {
-        parsed.error = IRON_ERR_WS_BAD_URL; return parsed;
-    }
+    if (host_length == 0) return ws_url_bad(parsed, host_start);
+    if (host_length > WS_MAX_HOST) return ws_url_bad(parsed, host_start + WS_MAX_HOST);
     memcpy(parsed.host, bytes + host_start, host_length);
     parsed.host[host_length] = '\0';
     parsed.port = parsed.secure ? 443 : 80;
     if (port_start != SIZE_MAX) {
-        if (port_start >= authority_end) { parsed.error = IRON_ERR_WS_BAD_URL; return parsed; }
+        if (port_start >= authority_end) return ws_url_bad(parsed, port_start);
         int64_t port = 0;
         for (size_t i = port_start; i < authority_end; i++) {
-            if (!isdigit((unsigned char)bytes[i])) { parsed.error = IRON_ERR_WS_BAD_URL; return parsed; }
+            if (!isdigit((unsigned char)bytes[i])) return ws_url_bad(parsed, i);
             port = port * 10 + bytes[i] - '0';
-            if (port > 65535) { parsed.error = IRON_ERR_WS_BAD_URL; return parsed; }
+            if (port > 65535) return ws_url_bad(parsed, i);
         }
-        if (port == 0) { parsed.error = IRON_ERR_WS_BAD_URL; return parsed; }
+        if (port == 0) return ws_url_bad(parsed, port_start);
         parsed.port = port;
     }
     int default_port = (!parsed.secure && parsed.port == 80) ||
@@ -1077,9 +1338,8 @@ static WsUrl parse_ws_url(Iron_String url) {
     size_t target_length = length - authority_end;
     if (target_length == 0) strcpy(parsed.target, "/");
     else {
-        if (memchr(bytes + authority_end, '#', target_length) != NULL) {
-            parsed.error = IRON_ERR_WS_BAD_URL; return parsed;
-        }
+        const char *fragment = (const char *)memchr(bytes + authority_end, '#', target_length);
+        if (fragment) return ws_url_bad(parsed, (size_t)(fragment - bytes));
         if (bytes[authority_end] == '?') {
             parsed.target[0] = '/';
             memcpy(parsed.target + 1, bytes + authority_end, target_length);
@@ -1092,12 +1352,13 @@ static WsUrl parse_ws_url(Iron_String url) {
     return parsed;
 }
 
+/* Reads the head of the answer to the opening handshake. */
 static int64_t receive_http_head(WsTransport transport, uint8_t **bytes_out,
                                  size_t *length_out, size_t *marker_out,
                                  Iron_Deadline deadline) {
     size_t capacity = 1024, used = 0;
     uint8_t *bytes = (uint8_t *)malloc(capacity);
-    if (!bytes) return IRON_ERR_WS_NO_MEMORY;
+    if (!bytes) return ws_fail(IRON_WS_ERROR_OUT_OF_MEMORY);
     for (;;) {
         for (size_t i = 0; i + 3 < used; i++) {
             if (memcmp(bytes + i, "\r\n\r\n", 4) == 0) {
@@ -1105,55 +1366,107 @@ static int64_t receive_http_head(WsTransport transport, uint8_t **bytes_out,
                 return 0;
             }
         }
-        if (used == WS_MAX_HEADER) { free(bytes); return IRON_ERR_WS_HANDSHAKE; }
+        if (used == WS_MAX_HEADER) {
+            free(bytes);
+            return ws_fail_handshake(0, "head too large");
+        }
         if (used == capacity) {
             size_t next = capacity * 2;
             if (next > WS_MAX_HEADER) next = WS_MAX_HEADER;
             uint8_t *grown = (uint8_t *)realloc(bytes, next);
-            if (!grown) { free(bytes); return IRON_ERR_WS_NO_MEMORY; }
+            if (!grown) { free(bytes); return ws_fail(IRON_WS_ERROR_OUT_OF_MEMORY); }
             bytes = grown; capacity = next;
         }
         Iron_Result_Int_Error read = transport_read(
             transport, bytes + used, (int64_t)(capacity - used), deadline);
-        if (read.v1.code != 0) { free(bytes); return read.v1.code; }
-        if (read.v0 <= 0) { free(bytes); return IRON_ERR_WS_HANDSHAKE; }
+        if (read.v1.code != 0) {
+            int64_t system = ws_system_error();
+            free(bytes);
+            /* No session exists yet, so a deadline here leaves nothing
+             * usable. */
+            return ws_fail_io(read.v1.code, system, transport.tls != NULL,
+                              true);
+        }
+        if (read.v0 <= 0) {
+            free(bytes);
+            return ws_fail_handshake(0, "closed");
+        }
         used += (size_t)read.v0;
     }
 }
 
-static Iron_WebSocketResult websocket_connect_options(
-    Iron_String url, Iron_String headers, Iron_String ca_file, int insecure,
+/* The status of an HTTP/1.x status line, 0 when the line is not one. */
+static int64_t status_of(const uint8_t *line, size_t length) {
+    if (length < 12 || memcmp(line, "HTTP/1.", 7) != 0 ||
+        !isdigit(line[7]) || line[8] != ' ' ||
+        !isdigit(line[9]) || !isdigit(line[10]) || !isdigit(line[11]) ||
+        (length > 12 && line[12] != ' ')) return 0;
+    return (line[9] - '0') * 100 + (line[10] - '0') * 10 + (line[11] - '0');
+}
+
+static Iron_WebSocket ws_none(void) {
+    Iron_WebSocket none = { 0 };
+    return none;
+}
+
+Iron_WebSocket Iron_websocket__connect(
+    Iron_String url, Iron_String headers, Iron_String ca_file, int64_t verify,
     Iron_List_Iron_String protocols, int64_t max_message_bytes,
     int64_t timeout) {
+    ws_last_clear();
     char protocol_header[WS_MAX_HEADER + 1];
     size_t protocol_header_length = 0;
-    if (max_message_bytes <= 0 || max_message_bytes > UINT32_MAX || timeout < 0 ||
-        !custom_headers_valid(headers) ||
-        !protocol_list_build(protocols, protocol_header,
-                             sizeof(protocol_header),
-                             &protocol_header_length))
-        return ws_result_error(IRON_ERR_WS_INVALID_ARGUMENT);
+    if (max_message_bytes <= 0 || max_message_bytes > UINT32_MAX) {
+        ws_fail_argument("max_message_bytes");
+        return ws_none();
+    }
+    if (timeout < 0) { ws_fail_argument("timeout"); return ws_none(); }
+    if (!custom_headers_valid(headers)) { ws_fail_argument("headers"); return ws_none(); }
+    if (!protocol_list_build(protocols, protocol_header, sizeof(protocol_header),
+                             &protocol_header_length)) {
+        ws_fail_argument("protocols");
+        return ws_none();
+    }
     WsUrl parsed = parse_ws_url(url);
-    if (parsed.error) return ws_result_error(parsed.error);
+    if (parsed.bad) {
+        ws_fail_full(IRON_WS_ERROR_BAD_URL, (int64_t)parsed.bad_at, 0, false, NULL, 0);
+        return ws_none();
+    }
     Iron_Deadline deadline = Iron_deadline_from_timeout_ms(timeout);
     Iron_String host = ws_cstr(parsed.host);
-    Iron_Result_TcpSocket_Error dial = iron_net_tcp_dial_raw(
+    /* A failed connect is reported as the NetError of the dial: the net
+     * module's last error of this thread says why, and the Iron side
+     * builds the error from it with this host and port. */
+    Iron_Result_TcpSocket_Error dial = iron_net_tcp_dial_raw_reported(
         host, parsed.port, Iron_deadline_remaining_ms(deadline));
-    if (dial.v1.code != 0) return ws_result_error(dial.v1.code);
+    if (dial.v1.code != 0) {
+        iron_string_release(&host);
+        ws_fail_full(IRON_WS_ERROR_CONNECT, 0, parsed.port, false,
+                     parsed.host, strlen(parsed.host));
+        return ws_none();
+    }
     WsTransport transport = { dial.v0, NULL };
     if (parsed.secure) {
         Iron_TlsStreamResult tls = iron_tls_client_connect(
-            dial.v0, host, ca_file, insecure != 0, deadline);
+            dial.v0, host, ca_file, verify == IRON_WEBSOCKET_INSECURE, deadline);
         if (tls.error.kind != IRON_TLS_OK) {
+            iron_string_release(&host);
             Iron_tcpsocket_close(dial.v0);
-            return ws_result_error(iron_tls_error_code(&tls.error));
+            /* The budget is the connect's: a handshake that runs out of
+             * it is this module's TimedOut, like every other deadline. */
+            if (tls.error.kind == IRON_TLS_TIMED_OUT) ws_fail_timeout(false);
+            else if (tls.error.kind == IRON_TLS_OUT_OF_MEMORY) ws_fail(IRON_WS_ERROR_OUT_OF_MEMORY);
+            else ws_fail_tls(false);
+            return ws_none();
         }
         transport.tls = tls.stream;
     }
+    iron_string_release(&host);
     uint8_t nonce[16];
     if (!secure_random(nonce, sizeof(nonce))) {
+        ws_fail_random();
         transport_close(transport);
-        return ws_result_error(IRON_ERR_WS_HANDSHAKE);
+        return ws_none();
     }
     char key[25], expected_accept[29];
     base64_encode(nonce, sizeof(nonce), key);
@@ -1163,15 +1476,21 @@ static Iron_WebSocketResult websocket_connect_options(
     size_t capacity = strlen(parsed.target) + strlen(parsed.host_header) +
                       custom_length + protocol_header_length + 544;
     char *request = (char *)malloc(capacity);
-    if (!request) { transport_close(transport); return ws_result_error(IRON_ERR_WS_NO_MEMORY); }
+    if (!request) {
+        transport_close(transport);
+        ws_fail(IRON_WS_ERROR_OUT_OF_MEMORY);
+        return ws_none();
+    }
     int request_length = snprintf(request, capacity,
         "GET %s HTTP/1.1\r\nHost: %s\r\nUpgrade: websocket\r\n"
         "Connection: Upgrade\r\nSec-WebSocket-Key: %s\r\n"
         "Sec-WebSocket-Version: 13\r\n",
         parsed.target, parsed.host_header, key);
     if (request_length < 0 || (size_t)request_length >= capacity) {
+        /* The buffer is sized for the request: not reached. */
         free(request); transport_close(transport);
-        return ws_result_error(IRON_ERR_WS_HANDSHAKE);
+        ws_fail(IRON_WS_ERROR_OUT_OF_MEMORY);
+        return ws_none();
     }
     size_t used = (size_t)request_length;
     if (protocol_header_length) {
@@ -1191,19 +1510,27 @@ static Iron_WebSocketResult websocket_connect_options(
         }
     }
     memcpy(request + used, "\r\n", 2); used += 2;
-    int64_t error = write_all(transport, (const uint8_t *)request, used, deadline);
+    size_t written = 0;
+    int64_t error = write_all(transport, (const uint8_t *)request, used, deadline, &written);
     free(request);
-    if (error) { transport_close(transport); return ws_result_error(error); }
+    if (error) {
+        /* Nothing of the connection is left to use, whatever was sent. */
+        if (error == IRON_WS_ERROR_TIMED_OUT) ws_last.flag = false;
+        transport_close(transport);
+        return ws_none();
+    }
 
     uint8_t *response = NULL;
     size_t response_length = 0, marker = 0;
     error = receive_http_head(transport, &response, &response_length, &marker, deadline);
-    if (error) { transport_close(transport); return ws_result_error(error); }
+    if (error) { transport_close(transport); return ws_none(); }
     size_t line_end = 0;
     while (line_end + 1 < marker &&
            !(response[line_end] == '\r' && response[line_end + 1] == '\n')) line_end++;
-    const char *header_bytes = (const char *)response + line_end + 2;
-    size_t header_length = marker - (line_end + 2);
+    if (line_end + 1 >= marker) line_end = marker;   /* a head of one line */
+    const char *header_bytes = line_end < marker ? (const char *)response + line_end + 2
+                                                 : (const char *)response + marker;
+    size_t header_length = line_end < marker ? marker - (line_end + 2) : 0;
     const char *accept = NULL;
     size_t accept_length = 0;
     const char *selected_protocol = NULL;
@@ -1217,29 +1544,38 @@ static Iron_WebSocketResult websocket_connect_options(
          protocol_token_valid(selected_protocol, selected_protocol_length) &&
          protocol_list_contains(protocols, selected_protocol,
                                 selected_protocol_length));
-    int valid = line_end >= 13 &&
-        (memcmp(response, "HTTP/1.1 101", 12) == 0) &&
-        response[12] == ' ' &&
-        response_headers_valid(header_bytes, header_length) &&
-        header_has_token(header_bytes, header_length, "Upgrade", "websocket") &&
-        header_has_token(header_bytes, header_length, "Connection", "Upgrade") &&
-        header_span(header_bytes, header_length, "Sec-WebSocket-Accept",
-                    &accept, &accept_length) &&
-        header_count(header_bytes, header_length, "Sec-WebSocket-Accept") == 1 &&
-        header_count(header_bytes, header_length, "Sec-WebSocket-Extensions") == 0 &&
-        protocol_response_valid &&
-        header_count(header_bytes, header_length, "Content-Length") == 0 &&
-        header_count(header_bytes, header_length, "Transfer-Encoding") == 0 &&
-        accept_length == strlen(expected_accept) &&
-        memcmp(accept, expected_accept, accept_length) == 0;
-    if (!valid) {
+    /* What was wrong with the answer, in the order a reader of the answer
+     * meets it; the status is reported with each. */
+    int64_t status = status_of(response, line_end);
+    const char *wrong = NULL;
+    if (!(line_end >= 13 && memcmp(response, "HTTP/1.1 101", 12) == 0 &&
+          response[12] == ' ')) wrong = "status";
+    else if (!response_headers_valid(header_bytes, header_length)) wrong = "headers";
+    else if (!header_has_token(header_bytes, header_length, "Upgrade", "websocket"))
+        wrong = "upgrade";
+    else if (!header_has_token(header_bytes, header_length, "Connection", "Upgrade"))
+        wrong = "connection";
+    else if (!header_span(header_bytes, header_length, "Sec-WebSocket-Accept",
+                          &accept, &accept_length) ||
+             header_count(header_bytes, header_length, "Sec-WebSocket-Accept") != 1 ||
+             accept_length != strlen(expected_accept) ||
+             memcmp(accept, expected_accept, accept_length) != 0) wrong = "accept";
+    else if (header_count(header_bytes, header_length, "Sec-WebSocket-Extensions") != 0)
+        wrong = "extensions";
+    else if (!protocol_response_valid) wrong = "protocol";
+    else if (header_count(header_bytes, header_length, "Content-Length") != 0 ||
+             header_count(header_bytes, header_length, "Transfer-Encoding") != 0)
+        wrong = "body";
+    if (wrong) {
         free(response); transport_close(transport);
-        return ws_result_error(IRON_ERR_WS_HANDSHAKE);
+        ws_fail_handshake(status, wrong);
+        return ws_none();
     }
     WsSession *session = session_new(transport, 1, (size_t)max_message_bytes);
     if (!session) {
         free(response); transport_close(transport);
-        return ws_result_error(IRON_ERR_WS_NO_MEMORY);
+        ws_fail(IRON_WS_ERROR_OUT_OF_MEMORY);
+        return ws_none();
     }
     size_t extra_start = marker + 4;
     if (response_length > extra_start) {
@@ -1247,82 +1583,45 @@ static Iron_WebSocketResult websocket_connect_options(
         session->prefetch = (uint8_t *)malloc(session->prefetch_len);
         if (!session->prefetch) {
             free(response); transport_close(transport); session_free(session);
-            return ws_result_error(IRON_ERR_WS_NO_MEMORY);
+            ws_fail(IRON_WS_ERROR_OUT_OF_MEMORY);
+            return ws_none();
         }
         memcpy(session->prefetch, response + extra_start, session->prefetch_len);
     }
-    Iron_String negotiated_protocol = selected_protocol
-        ? ws_string(selected_protocol, selected_protocol_length)
-        : ws_cstr("");
-    free(response);
-    Iron_WebSocketResult result = ws_result_error(0);
-    result.socket.handle = ws_register(session);
-    if (result.socket.handle == 0) {
-        /* The connection stays the caller's on every failure. */
-        session_free(session);
-        return ws_result_error(IRON_ERR_WS_NO_MEMORY);
+    if (selected_protocol && selected_protocol_length) {
+        session->protocol = (char *)malloc(selected_protocol_length);
+        if (!session->protocol) {
+            free(response); transport_close(transport); session_free(session);
+            ws_fail(IRON_WS_ERROR_OUT_OF_MEMORY);
+            return ws_none();
+        }
+        memcpy(session->protocol, selected_protocol, selected_protocol_length);
+        session->protocol_len = selected_protocol_length;
     }
-    result.protocol = negotiated_protocol;
-    return result;
+    free(response);
+    Iron_WebSocket socket = { ws_register(session) };
+    if (socket.handle == 0) {
+        transport_close(transport);
+        session_free(session);
+        ws_fail(IRON_WS_ERROR_OUT_OF_MEMORY);
+        return ws_none();
+    }
+    return socket;
 }
 
-Iron_WebSocketResult Iron_websocket_connect(Iron_String url,
-                                             Iron_String headers,
-                                             int64_t max_message_bytes,
-                                             int64_t timeout) {
-    Iron_List_Iron_String protocols = {0};
-    return websocket_connect_options(url, headers, ws_cstr(""), 0, protocols,
-                                     max_message_bytes, timeout);
-}
-
-Iron_WebSocketResult Iron_websocket_connect_with_ca(Iron_String url,
-                                                     Iron_String headers,
-                                                     Iron_String ca_file,
-                                                     int64_t max_message_bytes,
-                                                     int64_t timeout) {
-    Iron_List_Iron_String protocols = {0};
-    return websocket_connect_options(url, headers, ca_file, 0, protocols,
-                                     max_message_bytes, timeout);
-}
-
-Iron_WebSocketResult Iron_websocket_connect_insecure(Iron_String url,
-                                                      Iron_String headers,
-                                                      int64_t max_message_bytes,
-                                                      int64_t timeout) {
-    Iron_List_Iron_String protocols = {0};
-    return websocket_connect_options(url, headers, ws_cstr(""), 1, protocols,
-                                     max_message_bytes, timeout);
-}
-
-Iron_WebSocketResult Iron_websocket_connect_with_protocols(
-    Iron_String url, Iron_String headers, Iron_List_Iron_String protocols,
-    int64_t max_message_bytes, int64_t timeout) {
-    return websocket_connect_options(url, headers, ws_cstr(""), 0, protocols,
-                                     max_message_bytes, timeout);
-}
-
-Iron_WebSocketResult Iron_websocket_connect_with_ca_and_protocols(
-    Iron_String url, Iron_String headers, Iron_String ca_file,
-    Iron_List_Iron_String protocols, int64_t max_message_bytes,
-    int64_t timeout) {
-    return websocket_connect_options(url, headers, ca_file, 0, protocols,
-                                     max_message_bytes, timeout);
-}
-
-Iron_WebSocketResult Iron_websocket_connect_insecure_with_protocols(
-    Iron_String url, Iron_String headers, Iron_List_Iron_String protocols,
-    int64_t max_message_bytes, int64_t timeout) {
-    return websocket_connect_options(url, headers, ws_cstr(""), 1, protocols,
-                                     max_message_bytes, timeout);
-}
-
-static Iron_WebSocketResult upgrade_server(WsTransport transport,
-                                            Iron_HttpRequest request,
-                                            Iron_String protocol,
-                                            int64_t max_message_bytes,
-                                            int64_t timeout) {
-    if (max_message_bytes <= 0 || max_message_bytes > UINT32_MAX || timeout < 0)
-        return ws_result_error(IRON_ERR_WS_INVALID_ARGUMENT);
+/* Answers an upgrade request on `transport`. On a failure the connection
+ * stays the caller's. */
+static Iron_WebSocket upgrade_server(WsTransport transport,
+                                     Iron_HttpRequest request,
+                                     Iron_String protocol,
+                                     int64_t max_message_bytes,
+                                     int64_t timeout) {
+    ws_last_clear();
+    if (max_message_bytes <= 0 || max_message_bytes > UINT32_MAX) {
+        ws_fail_argument("max_message_bytes");
+        return ws_none();
+    }
+    if (timeout < 0) { ws_fail_argument("timeout"); return ws_none(); }
     const char *method = iron_string_cstr(&request.method);
     size_t method_length = iron_string_byte_len(&request.method);
     const char *version = iron_string_cstr(&request.version);
@@ -1334,29 +1633,41 @@ static Iron_WebSocketResult upgrade_server(WsTransport transport,
     size_t selected_protocol_length = iron_string_byte_len(&protocol);
     const char *key = NULL, *ws_version = NULL;
     size_t key_length = 0, ws_version_length = 0;
-    if (request.error != 0 || body_length != 0 ||
-        !ascii_equal(method, method_length, "GET", 3) ||
-        !ascii_equal(version, version_length, "HTTP/1.1", 8) ||
-        !header_has_token(headers, headers_length, "Upgrade", "websocket") ||
-        !header_has_token(headers, headers_length, "Connection", "Upgrade") ||
-        !header_span(headers, headers_length, "Sec-WebSocket-Version",
-                     &ws_version, &ws_version_length) ||
-        header_count(headers, headers_length, "Sec-WebSocket-Version") != 1 ||
-        !ascii_equal(ws_version, ws_version_length, "13", 2) ||
-        !header_span(headers, headers_length, "Sec-WebSocket-Key",
-                     &key, &key_length) ||
-        header_count(headers, headers_length, "Sec-WebSocket-Key") != 1 ||
-        !websocket_key_valid(key, key_length) ||
-        (selected_protocol_length > 0 &&
-         !protocol_token_valid(selected_protocol, selected_protocol_length)) ||
-        !request_protocol_allows(headers, headers_length, selected_protocol,
-                                 selected_protocol_length))
-        return ws_result_error(IRON_ERR_WS_HANDSHAKE);
+    if (selected_protocol_length > 0 &&
+        !protocol_token_valid(selected_protocol, selected_protocol_length)) {
+        ws_fail_argument("protocol");
+        return ws_none();
+    }
+    /* What makes the request no upgrade request. The status is 0: on
+     * this side none was received. */
+    const char *wrong = NULL;
+    if (request.error != 0) wrong = "request";
+    else if (!ascii_equal(method, method_length, "GET", 3)) wrong = "method";
+    else if (!ascii_equal(version, version_length, "HTTP/1.1", 8)) wrong = "http version";
+    else if (body_length != 0) wrong = "body";
+    else if (!header_has_token(headers, headers_length, "Upgrade", "websocket"))
+        wrong = "upgrade";
+    else if (!header_has_token(headers, headers_length, "Connection", "Upgrade"))
+        wrong = "connection";
+    else if (!header_span(headers, headers_length, "Sec-WebSocket-Version",
+                          &ws_version, &ws_version_length) ||
+             header_count(headers, headers_length, "Sec-WebSocket-Version") != 1 ||
+             !ascii_equal(ws_version, ws_version_length, "13", 2)) wrong = "version";
+    else if (!header_span(headers, headers_length, "Sec-WebSocket-Key",
+                          &key, &key_length) ||
+             header_count(headers, headers_length, "Sec-WebSocket-Key") != 1 ||
+             !websocket_key_valid(key, key_length)) wrong = "key";
+    else if (!request_protocol_allows(headers, headers_length, selected_protocol,
+                                      selected_protocol_length)) wrong = "protocol";
+    if (wrong) {
+        ws_fail_handshake(0, wrong);
+        return ws_none();
+    }
     char accept[29];
     websocket_accept(key, key_length, accept);
     size_t response_capacity = selected_protocol_length + 320;
     char *response = (char *)malloc(response_capacity);
-    if (!response) return ws_result_error(IRON_ERR_WS_NO_MEMORY);
+    if (!response) { ws_fail(IRON_WS_ERROR_OUT_OF_MEMORY); return ws_none(); }
     int length = snprintf(response, response_capacity,
         "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n"
         "Connection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n%s%s%s",
@@ -1365,31 +1676,50 @@ static Iron_WebSocketResult upgrade_server(WsTransport transport,
         selected_protocol_length ? selected_protocol : "",
         selected_protocol_length ? "\r\n\r\n" : "\r\n");
     if (length < 0 || (size_t)length >= response_capacity) {
+        /* The buffer is sized for the response: not reached. */
         free(response);
-        return ws_result_error(IRON_ERR_WS_HANDSHAKE);
+        ws_fail(IRON_WS_ERROR_OUT_OF_MEMORY);
+        return ws_none();
     }
     WsSession *session = session_new(transport, 0, (size_t)max_message_bytes);
+    if (session && selected_protocol_length) {
+        session->protocol = (char *)malloc(selected_protocol_length);
+        if (session->protocol) {
+            memcpy(session->protocol, selected_protocol, selected_protocol_length);
+            session->protocol_len = selected_protocol_length;
+        } else {
+            session_free(session);
+            session = NULL;
+        }
+    }
     if (!session) {
         free(response);
-        return ws_result_error(IRON_ERR_WS_NO_MEMORY);
+        ws_fail(IRON_WS_ERROR_OUT_OF_MEMORY);
+        return ws_none();
+    }
+    /* The slot is taken before the answer goes out, so that nothing can
+     * fail once the peer has been told the upgrade happened. */
+    Iron_WebSocket socket = { ws_register(session) };
+    if (socket.handle == 0) {
+        free(response);
+        session_free(session);
+        ws_fail(IRON_WS_ERROR_OUT_OF_MEMORY);
+        return ws_none();
     }
     Iron_Deadline deadline = Iron_deadline_from_timeout_ms(timeout);
+    size_t written = 0;
     int64_t error = write_all(transport, (const uint8_t *)response,
-                              (size_t)length, deadline);
+                              (size_t)length, deadline, &written);
     free(response);
     if (error) {
-        session_free(session);
-        return ws_result_error(error);
+        /* The connection goes back to the caller, with part of an answer
+         * on it when the deadline cut the write. */
+        if (error == IRON_WS_ERROR_TIMED_OUT) ws_last.flag = written == 0 && !transport.tls;
+        WsSession *taken = ws_take(socket.handle);
+        session_free(taken);
+        return ws_none();
     }
-    Iron_WebSocketResult result = ws_result_error(0);
-    result.socket.handle = ws_register(session);
-    if (result.socket.handle == 0) {
-        transport_close(transport);
-        session_free(session);
-        return ws_result_error(IRON_ERR_WS_NO_MEMORY);
-    }
-    result.protocol = ws_string(selected_protocol, selected_protocol_length);
-    return result;
+    return socket;
 }
 
 /* The HttpsConnection holds a handle, not the stream (iron_http.c,
@@ -1397,39 +1727,25 @@ static Iron_WebSocketResult upgrade_server(WsTransport transport,
  * it, so a later HttpsConnection.close through any copy of the value does
  * nothing to the session's transport; a failed one leaves the connection
  * with the caller, and a connection already closed fails as closed. */
-static Iron_WebSocketResult upgrade_tls_server(Iron_HttpsConnection connection,
-                                                Iron_HttpRequest request,
-                                                Iron_String protocol,
-                                                int64_t max_message_bytes,
-                                                int64_t timeout) {
+Iron_WebSocket Iron_httpsconnection__upgrade_websocket(
+    Iron_HttpsConnection connection, Iron_HttpRequest request,
+    Iron_String protocol, int64_t max_message_bytes, int64_t timeout) {
+    ws_last_clear();
     Iron_TlsStream *tls = NULL;
     int64_t fd = -1;
-    if (!iron_http_tls_connection_take(connection, &fd, &tls))
-        return ws_result_error(IRON_ERR_WS_CLOSED);
+    if (!iron_http_tls_connection_take(connection, &fd, &tls)) {
+        ws_fail(IRON_WS_ERROR_CLOSED);
+        return ws_none();
+    }
     WsTransport transport = { { fd, 0 }, tls };
-    Iron_WebSocketResult result = upgrade_server(
+    Iron_WebSocket socket = upgrade_server(
         transport, request, protocol, max_message_bytes, timeout);
-    if (result.error == 0) iron_http_tls_connection_taken(connection);
+    if (socket.handle != 0) iron_http_tls_connection_taken(connection);
     else iron_http_tls_connection_give_back(connection);
-    return result;
+    return socket;
 }
 
-Iron_WebSocketResult Iron_httpconnection_upgrade_websocket(
-    Iron_HttpConnection connection, Iron_HttpRequest request,
-    int64_t max_message_bytes, int64_t timeout) {
-    WsTransport transport = { { connection.fd, 0 }, NULL };
-    return upgrade_server(transport, request, ws_cstr(""),
-                          max_message_bytes, timeout);
-}
-
-Iron_WebSocketResult Iron_httpsconnection_upgrade_websocket(
-    Iron_HttpsConnection connection, Iron_HttpRequest request,
-    int64_t max_message_bytes, int64_t timeout) {
-    return upgrade_tls_server(connection, request, ws_cstr(""),
-                              max_message_bytes, timeout);
-}
-
-Iron_WebSocketResult Iron_httpconnection_upgrade_websocket_protocol(
+Iron_WebSocket Iron_httpconnection__upgrade_websocket(
     Iron_HttpConnection connection, Iron_HttpRequest request,
     Iron_String protocol, int64_t max_message_bytes, int64_t timeout) {
     WsTransport transport = { { connection.fd, 0 }, NULL };
@@ -1437,79 +1753,51 @@ Iron_WebSocketResult Iron_httpconnection_upgrade_websocket_protocol(
                           max_message_bytes, timeout);
 }
 
-Iron_WebSocketResult Iron_httpsconnection_upgrade_websocket_protocol(
-    Iron_HttpsConnection connection, Iron_HttpRequest request,
-    Iron_String protocol, int64_t max_message_bytes, int64_t timeout) {
-    return upgrade_tls_server(connection, request, protocol,
-                              max_message_bytes, timeout);
-}
-
-int64_t Iron_websocket_send_text(Iron_WebSocket socket, Iron_String data,
+int64_t Iron_websocket__send_text(Iron_WebSocket socket, Iron_String data,
                                   int64_t timeout) {
+    ws_last_clear();
     WsSession *session = ws_lookup(socket.handle);
     const uint8_t *bytes = (const uint8_t *)iron_string_cstr(&data);
     size_t length = iron_string_byte_len(&data);
-    if (!session) return IRON_ERR_WS_CLOSED;
-    if (timeout < 0) return IRON_ERR_WS_INVALID_ARGUMENT;
-    if (!utf8_valid(bytes, length)) return IRON_ERR_WS_INVALID_UTF8;
+    if (!session) return ws_fail(IRON_WS_ERROR_CLOSED);
+    if (timeout < 0) return ws_fail_argument("timeout");
+    if (!utf8_valid(bytes, length)) return ws_fail(IRON_WS_ERROR_INVALID_UTF8);
     return send_frame(session, 1, bytes, length,
                       Iron_deadline_from_timeout_ms(timeout));
 }
 
-int64_t Iron_websocket_send_bytes(Iron_WebSocket socket, Iron_String data,
+int64_t Iron_websocket__send_bytes(Iron_WebSocket socket, Iron_String data,
                                    int64_t timeout) {
+    ws_last_clear();
     WsSession *session = ws_lookup(socket.handle);
-    if (!session) return IRON_ERR_WS_CLOSED;
-    if (timeout < 0) return IRON_ERR_WS_INVALID_ARGUMENT;
+    if (!session) return ws_fail(IRON_WS_ERROR_CLOSED);
+    if (timeout < 0) return ws_fail_argument("timeout");
     return send_frame(session, 2,
         (const uint8_t *)iron_string_cstr(&data), iron_string_byte_len(&data),
         Iron_deadline_from_timeout_ms(timeout));
 }
 
-int64_t Iron_websocket_ping(Iron_WebSocket socket, Iron_String data,
-                            int64_t timeout) {
+int64_t Iron_websocket__ping(Iron_WebSocket socket, Iron_String data,
+                             int64_t timeout) {
+    ws_last_clear();
     WsSession *session = ws_lookup(socket.handle);
     size_t length = iron_string_byte_len(&data);
-    if (!session) return IRON_ERR_WS_CLOSED;
-    if (timeout < 0 || length > 125) return IRON_ERR_WS_INVALID_ARGUMENT;
+    if (!session) return ws_fail(IRON_WS_ERROR_CLOSED);
+    if (timeout < 0) return ws_fail_argument("timeout");
+    if (length > 125) return ws_fail_argument("data");
     return send_frame(session, 9,
         (const uint8_t *)iron_string_cstr(&data), length,
         Iron_deadline_from_timeout_ms(timeout));
 }
 
-int64_t Iron_websocket_close(Iron_WebSocket socket, int64_t code,
-                              Iron_String reason, int64_t timeout) {
-    WsSession *session = ws_lookup(socket.handle);
-    const uint8_t *reason_bytes = (const uint8_t *)iron_string_cstr(&reason);
-    size_t reason_length = iron_string_byte_len(&reason);
-    if (!session) return IRON_ERR_WS_CLOSED;
-    if (timeout < 0 || !close_code_valid((uint16_t)code) ||
-        code < 0 || code > UINT16_MAX || reason_length > 123)
-        return IRON_ERR_WS_INVALID_ARGUMENT;
-    if (!utf8_valid(reason_bytes, reason_length)) return IRON_ERR_WS_INVALID_UTF8;
-    Iron_Deadline deadline = Iron_deadline_from_timeout_ms(timeout);
-    int64_t error = 0;
-    if (session->open && !session->close_sent) {
-        uint8_t payload[125];
-        payload[0] = (uint8_t)((uint16_t)code >> 8);
-        payload[1] = (uint8_t)code;
-        if (reason_length) memcpy(payload + 2, reason_bytes, reason_length);
-        error = send_frame(session, 8, payload, reason_length + 2, deadline);
-        if (!error) session->close_sent = 1;
-    }
-    while (!error && session->open && !session->close_received &&
-           Iron_deadline_remaining_ms(deadline) > 0) {
-        Iron_WebSocketMessage message = Iron_websocket_receive(
-            socket, Iron_deadline_remaining_ms(deadline));
-        if (message.error != 0) { error = message.error; break; }
-        if (message.kind == IRON_WEBSOCKET_CLOSE) break;
-    }
-    ws_unregister(socket.handle);
+/* Closes the transport and frees the session; `drain` says our close
+ * frame went out and the peer may still be sending. */
+static void session_end(WsSession *session, Iron_Deadline deadline, int drain) {
     /* Closing a socket that still has unread input sends a reset, which
      * can destroy the close frame (and data) the peer has not read yet.
      * After our close frame, stop sending and drain what the peer still
      * sends until it closes or the deadline (at most a second) passes. */
-    if (!session->transport.tls && session->close_sent && session->open) {
+    if (drain && !session->transport.tls) {
         int64_t fd = session->transport.socket.fd;
 #ifdef _WIN32
         shutdown((SOCKET)fd, SD_SEND);
@@ -1531,13 +1819,59 @@ int64_t Iron_websocket_close(Iron_WebSocket socket, int64_t code,
     session->open = 0;
     transport_close(session->transport);
     session_free(session);
+}
+
+int64_t Iron_websocket__close(Iron_WebSocket socket, int64_t code,
+                              Iron_String reason, int64_t timeout) {
+    ws_last_clear();
+    /* From here the socket is this call's: a second close, or an abort,
+     * through a copy of the value finds nothing. */
+    WsSession *session = ws_take(socket.handle);
+    const uint8_t *reason_bytes = (const uint8_t *)iron_string_cstr(&reason);
+    size_t reason_length = iron_string_byte_len(&reason);
+    if (!session) return ws_fail(IRON_WS_ERROR_CLOSED);
+    /* An argument that cannot be used is reported, and the transport is
+     * closed all the same: close always closes. No close frame is sent,
+     * since there is no valid one to send. */
+    const char *argument = NULL;
+    if (timeout < 0) argument = "timeout";
+    else if (code < 0 || code > UINT16_MAX || !close_code_valid((uint16_t)code))
+        argument = "code";
+    else if (reason_length > WS_MAX_REASON) argument = "reason";
+    if (argument || !utf8_valid(reason_bytes, reason_length)) {
+        session_end(session, Iron_deadline_from_timeout_ms(0), 0);
+        return argument ? ws_fail_argument(argument)
+                        : ws_fail(IRON_WS_ERROR_INVALID_UTF8);
+    }
+    Iron_Deadline deadline = Iron_deadline_from_timeout_ms(timeout);
+    int64_t error = 0;
+    if (!session_close_sent(session)) {
+        uint8_t payload[125];
+        payload[0] = (uint8_t)((uint16_t)code >> 8);
+        payload[1] = (uint8_t)code;
+        if (reason_length) memcpy(payload + 2, reason_bytes, reason_length);
+        error = send_frame(session, 8, payload, reason_length + 2, deadline);
+        /* The transport is closed next either way. */
+        if (error == IRON_WS_ERROR_TIMED_OUT) ws_last.flag = false;
+    }
+    /* Wait for the peer's close frame; what else arrives is dropped. */
+    while (!error && !session_close_received(session) &&
+           Iron_deadline_remaining_ms(deadline) > 0) {
+        Iron_String data = ws_cstr("");
+        error = session_receive(session, Iron_deadline_remaining_ms(deadline), &data);
+        iron_string_release(&data);
+        if (error == IRON_WS_ERROR_TIMED_OUT) ws_last.flag = false;
+    }
+    WsLast verdict = ws_last;
+    session_end(session, deadline, session_close_sent(session));
+    ws_last = verdict;
+    if (!error) ws_last_clear();
     return error;
 }
 
 void Iron_websocket_abort(Iron_WebSocket socket) {
-    WsSession *session = ws_lookup(socket.handle);
+    WsSession *session = ws_take(socket.handle);
     if (!session) return;
-    ws_unregister(socket.handle);
     if (session->open) transport_close(session->transport);
     session->open = 0;
     session_free(session);
@@ -1545,7 +1879,17 @@ void Iron_websocket_abort(Iron_WebSocket socket) {
 
 bool Iron_websocket_is_open(Iron_WebSocket socket) {
     WsSession *session = ws_lookup(socket.handle);
-    return session && session->open && !session->failed && !session->close_received;
+    if (!session || !session->open) return false;
+    iron_mutex_lock(&session->state_lock);
+    bool open = !session->failed && !session->close_received;
+    iron_mutex_unlock(&session->state_lock);
+    return open;
+}
+
+Iron_String Iron_websocket_protocol(Iron_WebSocket socket) {
+    WsSession *session = ws_lookup(socket.handle);
+    if (!session || !session->protocol) return ws_cstr("");
+    return ws_string(session->protocol, session->protocol_len);
 }
 
 int64_t iron_websocket_fuzz_frames(const uint8_t *data, size_t length,
@@ -1574,11 +1918,9 @@ int64_t iron_websocket_fuzz_frames(const uint8_t *data, size_t length,
     Iron_WebSocket socket = { handle };
     int64_t received = 0;
     for (int i = 0; i < 4096; i++) {
-        Iron_WebSocketMessage m = Iron_websocket_receive(socket, 0);
-        int64_t error = m.error;
-        iron_string_release(&m.data);
-        iron_string_release(&m.error_message);
-        if (error != 0) break;
+        Iron_String m = Iron_websocket__receive(socket, 0);
+        iron_string_release(&m);
+        if (Iron_websocket__error_kind() != 0) break;
         received++;
     }
     Iron_websocket_abort(socket);
