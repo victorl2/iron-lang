@@ -4368,6 +4368,27 @@ static void emit_end_row_refs(Iron_StrBuf *sb, IronLIR_Instr *instr,
     }
 }
 
+/* The ` = ` of an assignment statement on the line that starts at `t` and
+ * ends at `end` (NULL: the end of the text): the first one outside every
+ * bracket and string. An ` = ` inside the arguments of a call (a designated
+ * initializer of an object built there) is not the statement's. */
+static const char *emit_top_level_assign(const char *t, const char *end) {
+    int depth = 0;
+    for (const char *c = t; *c && (!end || c < end); c++) {
+        if (*c == '"' || *c == '\'') {
+            char q = *c;
+            for (c++; *c && (!end || c < end) && *c != q; c++)
+                if (*c == '\\' && c[1]) c++;
+            if (!*c || (end && c >= end)) return NULL;
+            continue;
+        }
+        if (*c == '(' || *c == '[' || *c == '{') depth++;
+        else if (*c == ')' || *c == ']' || *c == '}') depth--;
+        else if (depth == 0 && c[0] == ' ' && c[1] == '=' && c[2] == ' ') return c;
+    }
+    return NULL;
+}
+
 void emit_instr(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 IronLIR_Func *fn, EmitCtx *ctx) {
     bool list_site = emit_call_is_checked_list_method(fn, ctx, instr);
@@ -4386,7 +4407,7 @@ void emit_instr(Iron_StrBuf *sb, IronLIR_Instr *instr,
             const char *t = ln;
             while (*t == ' ') t++;
             if (*t != '#') {
-                const char *eq = strstr(t, " = ");
+                const char *eq = emit_top_level_assign(t, nl);
                 /* not a declaration (`Type name = ...`) */
                 const char *w = t;
                 while (*w && (isalnum((unsigned char)*w) || *w == '_')) w++;
@@ -4398,7 +4419,7 @@ void emit_instr(Iron_StrBuf *sb, IronLIR_Instr *instr,
         if (assign) {
             const char *t = assign;
             while (*t == ' ') t++;
-            const char *eq = strstr(t, " = ");
+            const char *eq = emit_top_level_assign(t, strchr(t, '\n'));
             iron_strbuf_appendf(sb, "%.*s", (int)(assign - text), text);
             emit_indent(sb, ctx->indent);
             if (pin_check)
