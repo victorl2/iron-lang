@@ -1289,37 +1289,19 @@ void iron_threads_init(void) {
 
 /* At program end (manual 7.1) a thread that is still running is stopped
  * with the program: a fire-and-forget spawn blocked on a channel nobody
- * feeds (or merely still working) must not keep the process alive. When
- * the global pool (where those spawns run) still has work queued or
- * running, its queued items are dropped without running and the pool is
- * left to the process exit (its workers keep pointers to it, so it is not
- * freed); otherwise it is idle and is destroyed as usual. Returns whether
- * the pool is idle. */
-static bool pool_shutdown_idle(Iron_Pool *pool) {
-    IRON_MUTEX_LOCK(pool->lock);
-    bool idle = pool->pending <= 0;
-    if (!idle) {
-        pool->shutdown = true;
-        pool->queue_count = 0;   /* never start what has not started */
-        IRON_COND_BROADCAST(pool->work_ready);
-        /* Nobody joins the workers now: detach them, so the idle ones that
-         * return are not left as zombie (leaked) threads. */
-        if (pool->is_elastic) {
-            for (int i = 0; i < pool->thread_slots_cap; i++) {
-                if (pool->threads[i].handle != 0) {
-                    iron_thread_detach(pool->threads[i]);
-                    pool->threads[i].handle = 0;
-                }
-            }
-        } else if (pool->started) {
-            for (int i = 0; i < pool->thread_count; i++) iron_thread_detach(pool->threads[i]);
-            pool->started = false;
-        }
-    }
-    IRON_MUTEX_UNLOCK(pool->lock);
-    return idle;
-}
-
+ * feeds (or merely still working) must not keep the process alive, and it
+ * uses the runtime until the process ends. It may be a worker of the
+ * global pool, and it may be a spawn on its own thread that hands work to
+ * either pool: a parallel for goes to the global pool and a name lookup
+ * to the io pool (#2049). So while a task is still running neither pool
+ * is stopped, joined or freed, whether or not it has work at this moment:
+ * both are left as they are to the process exit.
+ *
+ * With no task running nothing can reach the pools any more. A worker of
+ * the global pool may still be between the end of its last item and its
+ * return to the queue, and a job of the io pool (a lookup its caller gave
+ * up on, bounded by the system's timeouts) may still be running: the
+ * destructor joins the workers, so both finish first. */
 void iron_threads_shutdown(void) {
 #ifndef __EMSCRIPTEN__
     /* WEB-RUNTIME-02: Cannot join workers from the browser main thread.
@@ -1329,14 +1311,14 @@ void iron_threads_shutdown(void) {
      * ALLOW_BLOCKING_ON_MAIN_THREAD=0 setting. The browser reclaims
      * worker memory at page unload, so leaking here is acceptable on
      * web; the alternative is a guaranteed crash. */
-    /* The io pool runs the runtime's own blocking calls (DNS lookups), each
-     * bounded by the system's timeouts: it is joined as before, so a
-     * lookup the caller gave up on still frees its job. */
+    /* iron_runtime_shutdown has asked already; a caller that has not is
+     * answered here without waiting for the jobs of the program's pools. */
+    if (atomic_load(&s_tasks_other) != 0 || atomic_load(&s_tasks_pool_jobs) != 0) return;
     if (Iron_io_pool) {
         Iron_pool_destroy(Iron_io_pool);
         Iron_io_pool = NULL;
     }
-    if (Iron_global_pool && pool_shutdown_idle(Iron_global_pool)) {
+    if (Iron_global_pool) {
         Iron_pool_destroy(Iron_global_pool);
         Iron_global_pool = NULL;
     }

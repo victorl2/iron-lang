@@ -2090,6 +2090,19 @@ if(NOT WIN32)
             LABELS "integration;borrow" TIMEOUT 900
             PASS_REGULAR_EXPRESSION "borrow_operands_memcheck (OK|SKIPPED)")
     endif()
+    # A task that is still running when main returns uses the globals and
+    # the runtime's worker pools until the process ends (#1929, #2049):
+    # the programs of the issues run several times under valgrind, where
+    # it is installed, and none reads or writes freed memory.
+    if(NOT WIN32)
+        add_test(
+            NAME test_tasks_at_exit_memcheck
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/tasks_at_exit_memcheck.sh $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
+        )
+        set_tests_properties(test_tasks_at_exit_memcheck PROPERTIES
+            LABELS "integration" TIMEOUT 900
+            PASS_REGULAR_EXPRESSION "tasks_at_exit_memcheck (OK|SKIPPED)")
+    endif()
     # A match arm that reads a payload in place after its subject was
     # replaced (#1571): rejected on every build, and the same programs read
     # freed memory, or stop at a run-time pin, when built with

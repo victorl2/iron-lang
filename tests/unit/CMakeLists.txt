@@ -281,6 +281,12 @@ target_link_libraries(test_runtime_elastic_pool iron_runtime unity)
 add_test(NAME test_runtime_elastic_pool COMMAND test_runtime_elastic_pool)
 set_tests_properties(test_runtime_elastic_pool PROPERTIES LABELS "unit")
 
+# The worker pools at program end while a task is still running (#2049).
+add_executable(test_runtime_shutdown_with_task test_runtime_shutdown_with_task.c)
+target_link_libraries(test_runtime_shutdown_with_task iron_runtime unity)
+add_test(NAME test_runtime_shutdown_with_task COMMAND test_runtime_shutdown_with_task)
+set_tests_properties(test_runtime_shutdown_with_task PROPERTIES LABELS "unit" TIMEOUT 120)
+
 add_executable(test_runtime_net_init test_runtime_net_init.c)
 target_link_libraries(test_runtime_net_init iron_runtime unity)
 add_test(NAME test_runtime_net_init COMMAND test_runtime_net_init)

@@ -1,0 +1,27 @@
+-- A task that is still running when main returns is stopped with the
+-- program (manual 7.1) and uses the runtime until then. The runtime's io
+-- pool, which runs name lookups, was joined and freed when main returned
+-- (#2049): a task that resolved a name at that moment wrote into the
+-- freed pool. Nothing of the runtime is released under a running task
+-- now.
+import atomic
+import net
+
+val go = AtomicInt.new(0)
+
+func main() {
+    val h = spawn("late") {
+        var n = 0
+        while true {
+            match Net.lookup_host("localhost", 2000) {
+                Result.Ok(addrs) -> { n = n + addrs.len() }
+                Result.Err(_) -> { n = n + 1 }
+            }
+            go.add(1)
+        }
+        return n
+    }
+    while go.get() < 3 {
+    }
+    println("main ends")
+}
