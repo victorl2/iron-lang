@@ -156,6 +156,60 @@ void test_summary_pessimistic_default(void) {
     iron_lir_module_destroy(mod);
 }
 
+/* ── Test F: the assignment of an element of a list of interface values ───
+ * The C emitter turns such a SET_INDEX into a call of the list's own set,
+ * which releases the old element there: no other instruction of the
+ * function shows the release, so the SET_INDEX itself must count as able
+ * to free (#2082). The list is reached as a value of the function and as
+ * a parameter; a list of integers and a bounded list of interface values
+ * (stored in place, the release is an instruction of its own) do not. */
+
+static bool set_index_may_free(IronLIR_Module *mod, const char *name, Iron_Type *list_t,
+                               bool as_param) {
+    Iron_Type *int_type = iron_type_make_primitive(IRON_TYPE_INT);
+    IronLIR_Param params[1] = { { "xs", list_t } };
+    IronLIR_Func *fn = iron_lir_func_create(mod, name, as_param ? params : NULL,
+                                            as_param ? 1 : 0, NULL);
+    IronLIR_Block *entry = iron_lir_block_create(fn, "entry");
+    IronLIR_ValueId list;
+    if (as_param) {
+        /* As the lowering does: a parameter takes the next id and has no
+         * instruction in the value table. */
+        list = fn->next_value_id++;
+        while (arrlen(fn->value_table) <= (ptrdiff_t)list) arrput(fn->value_table, NULL);
+    } else {
+        list = iron_lir_const_null(fn, entry, list_t, sp())->id;
+    }
+    IronLIR_Instr *idx = iron_lir_const_int(fn, entry, 0, int_type, sp());
+    IronLIR_Instr *val = iron_lir_const_int(fn, entry, 4, int_type, sp());
+    iron_lir_set_index(fn, entry, list, idx->id, val->id, sp());
+    iron_lir_return(fn, entry, IRON_LIR_VALUE_INVALID, true, NULL, sp());
+
+    IronLIR_FuncSummaryEntry *map = iron_lir_compute_func_summaries(mod);
+    IronLIR_FuncSummary s = lookup(map, name);
+    TEST_ASSERT_TRUE(s.escapes_rc_args);
+    bool may_free = s.may_free;
+    iron_lir_func_summaries_free(map);
+    return may_free;
+}
+
+void test_summary_iface_list_set_index_sets_may_free(void) {
+    IronLIR_Module *mod = iron_lir_module_create(&g_arena, "m_set_index");
+    Iron_Type *int_type = iron_type_make_primitive(IRON_TYPE_INT);
+    Iron_Type *iface = iron_type_make_interface(&g_arena, NULL);
+    Iron_Type *iface_list = iron_type_make_array(&g_arena, iface, -1, false);
+    Iron_Type *iface_bounded = iron_type_make_array(&g_arena, iface, 2, true);
+    Iron_Type *int_list = iron_type_make_array(&g_arena, int_type, -1, false);
+
+    TEST_ASSERT_TRUE(set_index_may_free(mod, "Iron_set_value", iface_list, false));
+    TEST_ASSERT_TRUE(set_index_may_free(mod, "Iron_set_param", iface_list, true));
+    TEST_ASSERT_FALSE(set_index_may_free(mod, "Iron_set_ints", int_list, false));
+    TEST_ASSERT_FALSE(set_index_may_free(mod, "Iron_set_ints_param", int_list, true));
+    TEST_ASSERT_FALSE(set_index_may_free(mod, "Iron_set_bounded", iface_bounded, false));
+
+    iron_lir_module_destroy(mod);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_summary_spawn_sets_may_spawn);
@@ -163,5 +217,6 @@ int main(void) {
     RUN_TEST(test_summary_fixpoint_propagates_to_caller);
     RUN_TEST(test_summary_recursion_is_conservative);
     RUN_TEST(test_summary_pessimistic_default);
+    RUN_TEST(test_summary_iface_list_set_index_sets_may_free);
     return UNITY_END();
 }

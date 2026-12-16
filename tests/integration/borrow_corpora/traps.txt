@@ -138,6 +138,10 @@ tests/integration/v4/regressions/ptr_heap_in_field_callee.iron | stale | E0376
 tests/integration/v4/regressions/ptr_heap_interior_after_free.iron | stale | E0376
 tests/integration/v4/regressions/ptr_iface_block_local_dangling.iron | dangling | E0376
 tests/integration/v4/regressions/ptr_iface_list_set_by_known_function.iron | stale | missed: needs-call-effects
+tests/integration/v4/regressions/ptr_iface_list_set_by_known_function_field.iron | stale | missed: needs-call-effects
+tests/integration/v4/regressions/ptr_iface_list_set_by_known_function_method.iron | stale | missed: needs-call-effects
+tests/integration/v4/regressions/ptr_iface_list_set_by_known_function_nested.iron | stale | missed: needs-call-effects
+tests/integration/v4/regressions/ptr_iface_list_set_by_known_function_parameter.iron | stale | missed: needs-call-effects
 tests/integration/v4/regressions/ptr_list_aos_auto_addr_kept.iron | stale | E0376
 tests/integration/v4/regressions/ptr_list_aos_elem_clear.iron | list-changed | E0377
 tests/integration/v4/regressions/ptr_list_aos_elem_grow.iron | list-changed | E0377
