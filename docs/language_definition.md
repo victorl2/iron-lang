@@ -3261,7 +3261,7 @@ object Neg impl Expr {
 
 func main() {
     val one: Expr = Num(1)
-    val e: Expr = Neg(shared one.take())
+    val e: Expr = Neg(shared one.copy())
     println("{e.eval()}")
 }
 ```
@@ -3269,6 +3269,11 @@ func main() {
 ```output
 -1
 ```
+
+<!-- unreleased -->
+Since `one` is not used again, `shared one.take()` moves the value into
+the allocation instead of copying it (6.8.1).
+<!-- /unreleased -->
 
 ```iron
 object Res {
@@ -3374,9 +3379,10 @@ are not nullable (`?shared T` is rejected, `E0297`) and cannot be `leak`ed
 
 A `shared` allocation copies an object read from an existing binding, field
 or list element; a list or an interface value read from one is copied
-explicitly first (`shared xs.copy()`, `shared s.copy()`, section 6.8) or,
-when the binding is not used again, moved (`shared xs.take()`,
-`shared s.take()` of a local, 6.8.1). To share a `nocopy` object, construct it directly in the
+explicitly first (`shared xs.copy()`, `shared s.copy()`, section 6.8).
+<!-- unreleased -->A local binding that is not used again can be moved instead
+(`shared xs.take()`, `shared s.take()`, 6.8.1).<!-- /unreleased -->
+To share a `nocopy` object, construct it directly in the
 allocation with `shared T(args)`. Copying an existing one is `E0286`.
 
 `weak T` is a handle that does not keep the object alive. It is obtained
@@ -3999,8 +4005,9 @@ The rules, all enforced at compile time with `E0328`:
   field, list, map, set, tuple, optional or enum payload, returning a
   parameter, a field or an element, sending it on a channel, `shared x`
   of one, and destructuring a tuple binding that holds one are rejected.
-  Write `x.copy()`, or `x.take()` to move the value out of a local
-  binding (6.8.1). A fresh value moves: a
+  Write `x.copy()`<!-- released: ; there is no `take()` -->.
+  <!-- unreleased -->`x.take()` moves the value out of a local binding (6.8.1).<!-- /unreleased -->
+  A fresh value moves: a
   construction (`val s: Shape = Circle(2)`), a call's result, a local
   that is returned. A `for` loop over a list of interface values lends
   each element, as it does for a list of lists, and a `match` arm views
@@ -4115,6 +4122,7 @@ checker can see the change (`E0377`, section 6.9.7).
 An operand that names a place is read where it is, and the same section
 rejects a later operand of the same operation that changes the place.
 
+<!-- unreleased -->
 #### 6.8.1 Moving a value: `take()`
 
 `x.take()` moves the value out of `x` and gives it to whatever receives
@@ -4221,6 +4229,7 @@ A `take()` that cannot be written is `E0338`:
 While a view of a list inside the binding is in use the move is `E0370`,
 and in a `match` arm that reads the payload of a part of the binding it is
 `E0377`, as an assignment of the binding would be.
+<!-- /unreleased -->
 
 ### 6.9 Borrow checking
 
@@ -9939,8 +9948,8 @@ codes cited in this manual:
 | <!-- unreleased -->E0399 | something a statement evaluates before a value match in it could be changed by the match (4.7.1)<!-- /unreleased --> |
 | E0335 | `break` / `continue` outside a loop, in a lambda, `defer` or `spawn` body inside one, or in a `parallel` loop |
 | E0336 | `return` inside a `defer` body |
-| E0337 | a local binding used after `take()` moved its value out, on every path or on some (6.8.1) |
-| E0338 | `take()` of a value that cannot be moved from where it is: a parameter, a field, an element, a view, a global, a binding a closure or a pointer shares (6.8.1) |
+| <!-- unreleased -->E0337 | a local binding used after `take()` moved its value out, on every path or on some (6.8.1)<!-- /unreleased --> |
+| <!-- unreleased -->E0338 | `take()` of a value that cannot be moved from where it is: a parameter, a field, an element, a view, a global, a binding a closure or a pointer shares (6.8.1)<!-- /unreleased --> |
 | <!-- unreleased -->E0340, E0341 | `try` on a value that is not a `Result`; `try` on an optional (9.1.2)<!-- /unreleased --> |
 | <!-- unreleased -->E0342 | `try` where the error has nowhere to go: the function (the innermost lambda) does not return a `Result`, or it is `main`, an `init`, `drop` or `copy` body, a `spawn` or `parallel for` body, or a global's initializer (9.1.2)<!-- /unreleased --> |
 | <!-- unreleased -->E0343, E0344 | `try` on a `Result` whose error type is not the one the function returns; `try` in a `defer` body (9.1.2)<!-- /unreleased --> |

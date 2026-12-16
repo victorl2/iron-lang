@@ -14,7 +14,8 @@ yet is marked, and the site leaves it out until the next release.
 | `docs/language_definition.md`, `guide.md`, `borrow-checking.md`, `networking.md`, `json.md`, `crypto.md`, `mysql.md`, `simd.md`, `ml.md`, `foreign-libraries.md`, `raylib.md` | one page each (`GUIDE_PAGES` in `docs/site/src/site.ts`) and a Markdown copy under `/llms/` |
 | `docs/site/content/raylib-reference/*.md` | `/raylib/reference/<name>.html` |
 | `docs/llms/iron.md` | `/llms/iron.md` and `llms-full.txt` |
-| `docs/examples/*.iron`, `docs/site/content/samples/*.iron`, `docs/site/content/hero/*` | the landing page, `/llms/examples.md` |
+| `docs/examples/*.iron`, `docs/site/content/hero/*` | the landing page, `/llms/examples.md` |
+| `docs/site/content/samples/*.iron` **as of the release tag** | the landing page |
 | `src/stdlib/*.iron` **as of the release tag** | `/llms/stdlib/<module>.md` |
 | `scripts/install.sh`, `scripts/install.ps1` | `/install.sh`, `/install.ps1` |
 | `docs/site/src/pages/*.tsx` | the landing, install and LSP pages |
@@ -52,6 +53,11 @@ bars and spaces is dropped:
 ```
 
 A marker inside a code fence is an error: mark the whole block from outside.
+A site sample (`docs/site/content/samples/*.iron`) cannot carry markers, so
+the site shows it as the latest release tag has it (`released_docs.py view`
+of a `.iron` file; a sample the tag does not have is shown as main has it). A
+change to a sample therefore reaches the site with the next release, and
+nothing has to be done for it when the release is cut.
 A correction of text that was simply wrong about the release is not marked:
 it should reach the site at once.
 
@@ -96,6 +102,11 @@ release:
 
 A sample that passes with main and fails with the release is either about
 something unreleased (mark the passage) or wrong for the release (fix it).
+
+The released pass does not run for a pull request: the Doc Test workflow is
+part of Full CI, started by hand, and a pull request runs only `quick`. So a
+pull request that changes a published document, an example or a sample runs
+`python3 scripts/check_site_release.py` before it is merged and says so.
 `scripts/build_llms.py --check` fails when a module of `src/stdlib` or a
 page of the site has no llms copy.
 

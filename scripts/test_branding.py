@@ -9,7 +9,7 @@ from unittest.mock import patch
 from check_branding import EXAMPLES, run_examples, validate_page, validate_repository
 # The docs-check workflow runs this file: the tests of the released view and
 # of the site-and-release checks run with it.
-from site_release_tests import RaylibReferenceTests, ReleasedViewTests, SiteReleaseTests  # noqa: F401
+from site_release_tests import RaylibReferenceTests, ReleasedSampleTests, ReleasedViewTests, SiteReleaseTests  # noqa: F401
 
 
 class BrandingTests(unittest.TestCase):
