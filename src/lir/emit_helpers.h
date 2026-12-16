@@ -336,6 +336,9 @@ const char *emit_mangle_func_name(const char *name, Iron_Arena *arena);
  * library headers; iron_lir_emit_c renames a colliding free function. */
 void iron_lir_emit_add_reserved_c_name(const char *name);
 void emit_plan_func_renames(IronLIR_Module *module);
+/* Mark the interfaces whose values an arm of a type match views (#2019,
+ * emit_c.c); every emitter runs it before it emits a type. */
+void emit_mark_viewed_ifaces(EmitCtx *ctx, IronLIR_Module *module);
 const char *emit_resolve_func_c_name(EmitCtx *ctx, const char *ir_name);
 const char *emit_sanitize_label(const char *label, Iron_Arena *arena);
 
@@ -384,6 +387,7 @@ bool od_needs_copy_fixup(EmitCtx *ctx, struct Iron_ObjectDecl *od);
 /* Interface value glue (#180): does the interface need drop (want_copy
  * false) / copy glue, and emit `<Iface>_drop` / `<Iface>_copied`. */
 bool iface_needs_glue(EmitCtx *ctx, const Iron_Type *it, bool want_copy);
+bool iface_entry_needs_glue(EmitCtx *ctx, Iron_IfaceEntry *e, bool want_copy);
 void emit_ensure_iface_glue(EmitCtx *ctx, const Iron_Type *it, bool drop);
 
 /* Synthesize `static void <T>_copied(<T> *self)`, the fixup run on a fresh

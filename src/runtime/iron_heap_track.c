@@ -336,10 +336,15 @@ typedef struct IronMatchParked {
     void    *bytes;
 } IronMatchParked;
 _Atomic uint64_t iron_match_hold_count;
-static struct { const void *place; const void *key; IronMatchParked *parked; } *s_holds;
+static struct {
+    const void *place; const void *key; IronMatchParked *parked;
+    /* A view of a type match arm (iron_match_hold_view), else NULL and 0. */
+    void **view; const void *base; size_t size;
+} *s_holds;
 static size_t s_nholds, s_holdcap;
 
-void iron_match_hold(const void *place, const void *key) {
+static void match_hold_add(const void *place, const void *key, void **view,
+                           const void *base, size_t size) {
     pin_lock();
     if (s_nholds == s_holdcap) {
         size_t cap = s_holdcap ? s_holdcap * 2 : 16;
@@ -351,9 +356,20 @@ void iron_match_hold(const void *place, const void *key) {
     s_holds[s_nholds].place = place;
     s_holds[s_nholds].key = key;
     s_holds[s_nholds].parked = NULL;
+    s_holds[s_nholds].view = view;
+    s_holds[s_nholds].base = base;
+    s_holds[s_nholds].size = size;
     s_nholds++;
     atomic_fetch_add_explicit(&iron_match_hold_count, 1, memory_order_relaxed);
     pin_unlock();
+}
+
+void iron_match_hold(const void *place, const void *key) {
+    match_hold_add(place, key, NULL, NULL, 0);
+}
+
+void iron_match_hold_view(const void *place, void **view, const void *base, size_t size) {
+    match_hold_add(place, view, view, base, size);
 }
 
 void *iron_match_unhold(const void *key) {
@@ -391,30 +407,60 @@ void iron_match_moved_slow(const void *from, const void *to, size_t size) {
         uintptr_t at = (uintptr_t)s_holds[i].place;
         if (s_holds[i].parked || at < (uintptr_t)from || at - (uintptr_t)from >= size) continue;
         s_holds[i].place = (const void *)((uintptr_t)to + (at - (uintptr_t)from));
+        /* The binding a view reads holds the place and lies in the value
+         * that moved, or is it: what is parked is read out of the copy.
+         * The view itself stays where it is until then (the bytes it
+         * reads there are those of the copy until the store). */
+        if (s_holds[i].view)
+            s_holds[i].base = (const void *)((uintptr_t)s_holds[i].base +
+                                             ((uintptr_t)to - (uintptr_t)from));
     }
     pin_unlock();
 }
 
-bool iron_match_park_slow(void *place, size_t size, size_t align) {
+/* Park the value released at `place` for the armed holds of the place.
+ * `value`, when given, is the value as the arms are to read it (an element
+ * of a list of interface values, which the list keeps in another form);
+ * otherwise it is read at the place, or at the binding of a view. */
+static bool match_park(void *place, const void *value, size_t size, size_t align) {
     pin_lock();
     size_t first = s_nholds;
     for (size_t i = 0; i < s_nholds; i++) {
         if (s_holds[i].place == place && !s_holds[i].parked) { first = i; break; }
     }
     if (first == s_nholds) { pin_unlock(); return false; }
+    /* A view reads the whole of its binding, which the value released
+     * here lies in (an optional): the binding is what is parked. Every
+     * view of one place is a view of the same binding. */
+    const void *from = value ? value : place;
+    for (size_t i = first; !value && i < s_nholds; i++) {
+        if (s_holds[i].place != place || s_holds[i].parked || !s_holds[i].view) continue;
+        from = s_holds[i].base;
+        size = s_holds[i].size;
+        break;
+    }
     IronMatchParked *p = malloc(sizeof(IronMatchParked));
     void *bytes = align > 16 ? iron_mem_alloc_aligned(size, align) : malloc(size);
     if (!p || !bytes) { pin_unlock(); iron_oom_abort("match hold"); }
     p->refs = 0;
     p->bytes = bytes;
-    memcpy(bytes, place, size);
+    memcpy(bytes, from, size);
     for (size_t i = first; i < s_nholds; i++) {
         if (s_holds[i].place != place || s_holds[i].parked) continue;
         s_holds[i].parked = p;
+        if (s_holds[i].view) *s_holds[i].view = bytes;
         p->refs++;
     }
     pin_unlock();
     return true;
+}
+
+bool iron_match_park_slow(void *place, size_t size, size_t align) {
+    return match_park(place, NULL, size, align);
+}
+
+bool iron_match_park_value_slow(void *place, const void *value, size_t size, size_t align) {
+    return match_park(place, value, size, align);
 }
 
 /* ── Stack scopes (iron_runtime.h, #471 #537 #538 #541) ──────────────────

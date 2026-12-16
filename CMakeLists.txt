@@ -2101,6 +2101,20 @@ if(NOT WIN32)
             LABELS "integration;borrow" TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "borrow_match_view_memcheck (OK|SKIPPED)")
     endif()
+    # An arm of a type match whose subject, a local binding other code can
+    # reach, is replaced while the arm runs (#2019): the arm reads the value
+    # it matched through a view of its own. A default build accepts the
+    # programs of tests/integration/type_match_view; each prints its
+    # expected output and runs clean and leaks nothing, in three builds.
+    if(NOT WIN32)
+        add_test(
+            NAME test_type_match_view_memcheck
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/type_match_view_memcheck.sh $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
+        )
+        set_tests_properties(test_type_match_view_memcheck PROPERTIES
+            LABELS "integration;borrow" TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "type_match_view_memcheck (OK|SKIPPED)")
+    endif()
     # What the thread rule accepts runs clean under the thread sanitizer
     # (#967). Skipped where the C compiler has no usable libtsan.
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
@@ -3263,6 +3277,21 @@ if(Python3_EXECUTABLE)
         set_tests_properties(prog_fuzz_borrow_matchheld PROPERTIES
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             ENVIRONMENT "PF_BORROW_AREAS=matchheld;PF_BORROW_MEMCHECK=1")
+    endif()
+    # An arm of a type match whose subject, a local binding other code can
+    # reach, is replaced while the arm runs (#2019): a `var` parameter
+    # given twice, a variable a closure writes, a match in a closure that
+    # captured it; an interface value or an optional of one, with and
+    # without memory of its own. Checked and run like the area above.
+    # Seeds of their own.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME prog_fuzz_borrow_typeview
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+                borrow $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_typeview 1 150 -j4
+                --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_typeview_runtime)
+        set_tests_properties(prog_fuzz_borrow_typeview PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            ENVIRONMENT "PF_BORROW_AREAS=typeview;PF_BORROW_MEMCHECK=1")
     endif()
     # The same pointer with more drawn (#1639): where the channel reaches
     # (another task, a closure, a callee), a `shared` handle, an object that

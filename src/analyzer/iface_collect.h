@@ -27,6 +27,13 @@ typedef struct {
     int                  alive_count;  /* number of live (instantiated) implementors */
     bool                 library_abi;  /* its values cross a library boundary
                                         * (iron_iface_fix_library_abi) */
+    bool                 viewed;       /* an arm of a type match reads a value
+                                        * of it through a view of its own
+                                        * (#2019): a release of the value is
+                                        * where the view is told, so the
+                                        * interface has drop glue whatever its
+                                        * implementors own (set by the
+                                        * emitter, emit_mark_viewed_ifaces) */
 } Iron_IfaceEntry;
 
 /* stb_ds string-keyed hashmap entry */

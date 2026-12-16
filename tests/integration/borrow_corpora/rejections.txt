@@ -40,6 +40,19 @@ tests/integration/operand_kept/stopped_list_argument.iron | E0377 | correct-reje
 tests/integration/operand_kept/stopped_list_subscript.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_map_argument.iron | E0377 | correct-rejection
 tests/integration/ordering/calls_order.iron | E0374 | raw-memory
+tests/integration/type_match_view/captured_subject.iron | E0377 | correct-rejection
+tests/integration/type_match_view/closure_shared.iron | E0377 | correct-rejection
+tests/integration/type_match_view/control_flow.iron | E0377 | correct-rejection
+tests/integration/type_match_view/defer_and_nested.iron | E0377 | correct-rejection
+tests/integration/type_match_view/held_in_a_value.iron | E0377 | correct-rejection
+tests/integration/type_match_view/in_place_change.iron | E0377 | correct-rejection
+tests/integration/type_match_view/list_element.iron | E0377 | correct-rejection
+tests/integration/type_match_view/operands.iron | E0377 | correct-rejection
+tests/integration/type_match_view/optional_subject.iron | E0377 | correct-rejection
+tests/integration/type_match_view/plain_data.iron | E0377 | correct-rejection
+tests/integration/type_match_view/pointer_after_replacement.iron | E0377 | correct-rejection
+tests/integration/type_match_view/var_parameter_twice.iron | E0377 | correct-rejection
+tests/integration/type_match_view_stale.iron | E0376 E0377 | correct-rejection
 tests/integration/v3-archive/extern_basic.iron | E0374 | raw-memory
 tests/integration/v3-archive/hir_extern_call.iron | E0374 | raw-memory
 tests/integration/v3-archive/hir_extern_strlen.iron | E0374 | raw-memory

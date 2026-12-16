@@ -1,0 +1,30 @@
+-- #2019: the subject of a type match is a `var` parameter, and another
+-- `var` parameter given the same variable is assigned under the arm.
+interface Shape {
+    readonly func area() -> Int
+}
+object Circle impl Shape {
+    val r: Int
+    val marks: [Int]
+    readonly func area() -> Int { return self.r }
+}
+object Square impl Shape {
+    val s: Int
+    val t: Int
+    val u: Int
+    readonly func area() -> Int { return self.s }
+}
+func go(var a: Shape, var b: Shape) {
+    match a {
+        Circle(c) -> {
+            b = Square(2, 4096, 4096)
+            println("{c.marks.sum()} {c.r} {a.area()} {b.area()}")
+        }
+        Square(q) -> println("{q.s}")
+    }
+}
+func main() {
+    var sh: Shape = Circle(3, [1, 2, 3])
+    go(sh, sh)
+    println("{sh.area()}")
+}

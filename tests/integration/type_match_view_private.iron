@@ -1,0 +1,58 @@
+-- #2019: where an arm of a type match takes no view of its own. The subject
+-- is a local or a parameter taken by value that no closure writes: nothing
+-- but a statement of the arm that names it can replace it, and reading the
+-- binding after such a statement is E0377 on every build. The subject is
+-- not a local binding (a field, a call's result): the match reads a
+-- temporary of its own. The generated code of this file holds nothing
+-- (type_match_view_memcheck.sh).
+interface Shape {
+    readonly func area() -> Int
+}
+object Circle impl Shape {
+    val r: Int
+    val marks: [Int]
+    readonly func area() -> Int { return self.r }
+}
+object Square impl Shape {
+    val s: Int
+    val t: Int
+    val u: Int
+    readonly func area() -> Int { return self.s }
+}
+object Holder {
+    var sh: Shape
+    init(sh: Shape) {
+        self.sh = sh.copy()
+    }
+}
+func make() -> Shape {
+    return Circle(5, [5, 5])
+}
+func by_value(a: Shape) -> Int {
+    match a {
+        Circle(c) -> return c.marks.sum()
+        Square(q) -> return q.s
+    }
+}
+func main() {
+    var sh: Shape = Circle(3, [1, 2, 3])
+    match sh {
+        Circle(c) -> println("{c.marks.sum()} {c.r}")
+        Square(q) -> println("{q.s}")
+    }
+    sh = Square(2, 4096, 4096)
+    match sh {
+        Circle(c) -> println("{c.r}")
+        Square(q) -> println("{q.s} {q.t}")
+    }
+    val h = Holder(Circle(4, [4, 4]))
+    match h.sh {
+        Circle(c) -> println("{c.marks.sum()}")
+        Square(q) -> println("{q.s}")
+    }
+    match make() {
+        Circle(c) -> println("{c.marks.sum()}")
+        Square(q) -> println("{q.s}")
+    }
+    println("{by_value(sh)}")
+}

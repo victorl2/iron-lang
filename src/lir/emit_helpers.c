@@ -1959,8 +1959,19 @@ static bool iface_variant_indirect(EmitCtx *ctx, const char *iface_c,
 }
 
 bool iface_needs_glue(EmitCtx *ctx, const Iron_Type *it, bool want_copy) {
-    Iron_IfaceEntry *e = iface_entry_of(ctx, it);
+    return iface_entry_needs_glue(ctx, iface_entry_of(ctx, it), want_copy);
+}
+
+bool iface_entry_needs_glue(EmitCtx *ctx, Iron_IfaceEntry *e, bool want_copy) {
     if (!e) return false;
+    /* A value some arm of a type match views is parked for the arm where
+     * it is released (#2019): by its drop glue, which every way of
+     * releasing it runs (a store to the binding, to the field or the
+     * element that holds it, the drop of the object it lies in). A
+     * library and the program that links it are two builds and neither
+     * sees the arms of the other, so an interface both know has the glue
+     * in both. */
+    if (!want_copy && (e->viewed || e->library_abi)) return true;
     const char *ic = emit_mangle_name(e->iface_name, ctx->arena);
     for (int j = 0; j < e->impl_count; j++) {
         Iron_IfaceImpl *im = &e->impls[j];
@@ -1995,7 +2006,10 @@ void emit_ensure_iface_glue(EmitCtx *ctx, const Iron_Type *it, bool drop) {
     }
     Iron_StrBuf *sb = &ctx->lifted_funcs;
     iron_strbuf_appendf(sb, "static void %s_%s(%s *self) {\n", ic, drop ? "drop" : "copied", ic);
-    if (drop) iron_strbuf_appendf(sb, "    IRON_RECV_PIN_CHECK(self);\n");
+    if (drop) iron_strbuf_appendf(sb, "    IRON_RECV_PIN_CHECK(self);\n"
+        /* An arm of a type match that views the value at this address
+         * goes on reading it: it is parked for the arm (#2019). */
+        "    if (iron_match_park(self, sizeof(*self), _Alignof(__typeof__(*self)))) return;\n");
     iron_strbuf_appendf(sb, "    switch (self->tag) {\n");
     for (int j = 0; j < e->impl_count; j++) {
         Iron_IfaceImpl *im = &e->impls[j];

@@ -1,0 +1,39 @@
+-- #2019: a checked pointer made from the binding of a type match arm after
+-- the subject was replaced refers to the value the arm matched, which
+-- lives until the arm ends. Read after the arm it is a dangling pointer,
+-- and the program stops (type_match_view_memcheck.sh).
+interface Shape {
+    readonly func area() -> Int
+}
+object Circle impl Shape {
+    val r: Int
+    val marks: [Int]
+    readonly func area() -> Int { return self.r }
+}
+object Square impl Shape {
+    val s: Int
+    val t: Int
+    val u: Int
+    readonly func area() -> Int { return self.s }
+}
+func run(f: func() -> Void) {
+    f()
+}
+func main() {
+    var sh: Shape = Circle(3, [1, 2, 3])
+    var keep: ?*Circle = null
+    val f = func() { sh = Square(2, 4096, 4096) }
+    match sh {
+        Circle(c) -> {
+            run(f)
+            keep = c
+            if keep != null {
+                println("{keep.marks.sum()}")
+            }
+        }
+        Square(q) -> println("{q.s}")
+    }
+    if keep != null {
+        println("{keep.marks.sum()}")
+    }
+}

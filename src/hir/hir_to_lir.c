@@ -374,6 +374,7 @@ typedef struct IronLIR_DropEntry_s {
 #define DROP_ENTRY_ITER_UNPIN (-1)
 #define DROP_ENTRY_MAP_UNPIN (-2)
 #define DROP_ENTRY_MATCH_UNHOLD (-3)
+#define DROP_ENTRY_VIEW_UNHOLD (-4)
 
 /* An owned temporary passed as a call argument, released / dropped after
  * the call (value is the rc value, or the slot holding the object). */
@@ -1680,6 +1681,17 @@ static void emit_drop_entry(HIR_to_LIR_Ctx *ctx, IronLIR_DropEntry *entry, Iron_
         if (!ctx->current_block || block_is_terminated(ctx->current_block)) return;
         IronLIR_Instr *uref = iron_lir_func_ref(ctx->current_func, ctx->current_block,
                                                 "$match_unhold", NULL, span);
+        if (!uref) return;
+        IronLIR_ValueId uargs[1] = { entry->alloca_id };
+        iron_lir_call(ctx->current_func, ctx->current_block, NULL, uref->id, uargs, 1, NULL, span);
+        return;
+    }
+    /* The end of an arm's view of the subject of its type match (#2019);
+     * alloca_id is the view's pointer. */
+    if (entry->scope_leave == DROP_ENTRY_VIEW_UNHOLD) {
+        if (!ctx->current_block || block_is_terminated(ctx->current_block)) return;
+        IronLIR_Instr *uref = iron_lir_func_ref(ctx->current_func, ctx->current_block,
+                                                "$match_unview", NULL, span);
         if (!uref) return;
         IronLIR_ValueId uargs[1] = { entry->alloca_id };
         iron_lir_call(ctx->current_func, ctx->current_block, NULL, uref->id, uargs, 1, NULL, span);
@@ -5749,6 +5761,63 @@ static IronHIR_Expr *match_hold_place(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e, int 
     return e;
 }
 
+/* Whether an arm of a type match on the local binding `vid` needs a view
+ * of its own (#2019). The arm's binding is the subject itself, read as the
+ * type the arm names. A subject that code the arm cannot see into can
+ * replace (a `var` parameter, which may be given the same variable as
+ * another one; a variable a closure writes, in the function that declares
+ * it and in a closure that captured it; a binding whose address is taken)
+ * would be read as the old type after the replacement. Each a fact of the
+ * source alone, none of the checker's result. A subject that only a
+ * statement of this function that names it can replace needs no view:
+ * reading the binding after such a statement is E0377 on every build. */
+static bool type_view_needed(HIR_to_LIR_Ctx *ctx, IronHIR_VarId vid) {
+    if (vid == IRON_HIR_VAR_INVALID || (ptrdiff_t)vid >= arrlen(ctx->hir->name_table)) return false;
+    return hmgeti(ctx->var_param_ids, vid) >= 0 || ctx->hir->name_table[vid].is_boxed ||
+           ctx->hir->name_table[vid].needs_storage || var_is_capture(ctx, vid);
+}
+
+/* The view an arm of a type match has of its subject (IronHIR_Stmt
+ * let.type_view). Where one is needed the arm reads its binding through a
+ * pointer of its own, which starts at the subject and which the runtime
+ * moves to the parked value when the subject is replaced while the arm
+ * runs (iron_match_hold_view): the arm goes on reading the value it
+ * matched, in place until then, so a change a method makes inside the
+ * subject is still seen. The view is a slot that refers to the pointer the
+ * way the slot of a `var` parameter refers to the caller's variable, and
+ * its hold ends last on every way out of the arm. */
+static void lower_type_view(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
+    IronHIR_Expr *subj = stmt->let.init;
+    Iron_Span span = stmt->span;
+    if (!subj || subj->kind != IRON_HIR_EXPR_IDENT || !stmt->let.type) return;
+    /* An arm that never reads its binding reads nothing in place. */
+    if (!stmt->let.view_uses) return;
+    if (!type_view_needed(ctx, subj->ident.var_id)) return;
+    ptrdiff_t ai = hmgeti(ctx->var_alloca_map, subj->ident.var_id);
+    if (ai < 0 || !ctx->current_block || block_is_terminated(ctx->current_block)) return;
+    IronLIR_Instr *ref = iron_lir_func_ref(ctx->current_func, ctx->current_block,
+                                           "$match_view", NULL, span);
+    if (!ref) return;
+    IronLIR_ValueId args[1] = { ctx->var_alloca_map[ai].value };
+    IronLIR_Instr *ptr = iron_lir_call(ctx->current_func, ctx->current_block, NULL, ref->id,
+                                       args, 1, NULL, span);
+    if (!ptr) return;
+    IronLIR_ValueId slot = emit_alloca_in_entry(ctx, stmt->let.type, "__type_view", span);
+    ctx->current_func->value_table[slot]->alloca.reference_param = ptr->id;
+    ctx->current_func->has_type_view = true;
+    IronHIR_VarId vv = stmt->let.var_id;
+    hmput(ctx->var_alloca_map, vv, slot);
+    hmput(ctx->var_param_ids, vv, ptr->id);
+    for (IronHIR_ViewUse *use = stmt->let.view_uses; use; use = use->next) {
+        use->expr->ident.var_id = vv;
+        use->expr->ident.name = iron_hir_var_name(ctx->hir, vv);
+    }
+    IronLIR_DropEntry ve = {0};
+    ve.alloca_id = ptr->id;
+    ve.scope_leave = DROP_ENTRY_VIEW_UNHOLD;
+    arrput(ctx->drop_stacks[ctx->defer_depth - 1], ve);
+}
+
 static bool match_views_payload(const IronHIR_Stmt *stmt) {
     for (int i = 0; i < stmt->match_stmt.arm_count; i++)
         if (match_arm_views_payload(&stmt->match_stmt.arms[i])) return true;
@@ -5768,6 +5837,10 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
 
     switch (stmt->kind) {
     case IRON_HIR_STMT_LET: {
+        if (stmt->let.type_view) {
+            lower_type_view(ctx, stmt);
+            break;
+        }
         IronHIR_VarId vid  = stmt->let.var_id;
         Iron_Type    *type = stmt->let.type;
         bool is_mut        = stmt->let.is_mutable;

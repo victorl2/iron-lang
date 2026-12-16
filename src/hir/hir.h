@@ -239,6 +239,12 @@ struct IronHIR_Block {
 
 /* ── Statement (tagged union) ────────────────────────────────────────────── */
 
+/* A read of the binding of a type match arm (IronHIR_Stmt.let.view_uses). */
+typedef struct IronHIR_ViewUse {
+    IronHIR_Expr           *expr;
+    struct IronHIR_ViewUse *next;
+} IronHIR_ViewUse;
+
 struct IronHIR_Stmt {
     IronHIR_StmtKind kind;
     Iron_Span        span;
@@ -258,6 +264,15 @@ struct IronHIR_Stmt {
             /* A match pattern's payload binding: a view of the subject's
              * payload, which the subject keeps owning. */
             bool           borrows;
+            /* The view an arm of a type match has of its subject (#2019):
+             * `init` names the subject, a local binding, and `view_uses`
+             * are the reads of the arm's binding, each an identifier of
+             * the subject. When code the arm cannot see into can replace
+             * the subject, hir_to_lir gives the view a place of its own
+             * and points the reads at it (type_view_needed); otherwise
+             * the statement lowers to nothing. */
+            bool           type_view;
+            struct IronHIR_ViewUse *view_uses;
             /* `//iron:align=N` on the binding (IRON_ALIGN_CACHELINE for
              * cacheline); 0 = natural. The binding gets a stack slot. */
             uint16_t       align;

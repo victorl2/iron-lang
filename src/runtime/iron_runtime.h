@@ -167,11 +167,29 @@ void     iron_recv_pinned_panic(void);
 extern _Atomic uint64_t iron_match_hold_count;
 void   iron_match_hold(const void *place, const void *key);
 void  *iron_match_unhold(const void *key);
+/* The same hold for an arm of a type match that reads its subject, a local
+ * binding, through a view of its own (#2019). `*view` points at the
+ * binding (`base`, `size` bytes; `place` is the interface value in it,
+ * the address its release goes by). When the value is parked, the whole
+ * of the binding is copied and `*view` is moved to the copy, so the arm
+ * goes on reading the value it matched as the type it matched. The key of
+ * the hold is `view`. */
+void   iron_match_hold_view(const void *place, void **view, const void *base, size_t size);
 void   iron_match_parked_free(void *parked, size_t align);
 bool   iron_match_park_slow(void *place, size_t size, size_t align);
 static inline bool iron_match_park(void *place, size_t size, size_t align) {
     return atomic_load_explicit(&iron_match_hold_count, memory_order_relaxed) &&
            iron_match_park_slow(place, size, align);
+}
+/* The same for a value that is not kept at `place` in the form the arms
+ * read (an element of a list of interface values, kept in the array of its
+ * implementor; `place` is its entry in the list's order, the address a
+ * view of the element is held by): `value` is the element as an interface
+ * value that owns it, and a copy of those bytes is what is parked. False
+ * when no arm holds the place: the caller still owns `value`. */
+bool   iron_match_park_value_slow(void *place, const void *value, size_t size, size_t align);
+static inline bool iron_match_held_any(void) {
+    return atomic_load_explicit(&iron_match_hold_count, memory_order_relaxed) != 0;
 }
 /* A value of `size` bytes at `from` was copied to `to` and will be
  * released there (the element an assignment replaces): the holds on it

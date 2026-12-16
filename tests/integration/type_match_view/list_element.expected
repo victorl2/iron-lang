@@ -1,0 +1,23 @@
+3 6
+3 6 30
+now circle 30 30 3
+30 30
+30 30 2
+now square 2 4096 30 30
+5 5
+5 5 5
+now circle 5 5 5
+5 5
+5 5 9
+now square 9 9 5 5
+tree 7 1 70
+4226
+4 2 1 9 70
+6 3
+5 5
+none
+6 6
+6 6 2
+now square 2 4096 6 6
+6 7
+3 2

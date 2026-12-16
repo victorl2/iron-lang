@@ -3780,6 +3780,210 @@ def area_matchheld(g):
     return b
 
 
+def area_typeview(g):
+    """An arm of a type match whose subject, a local binding, is replaced by
+    code the arm cannot see into (#2019). The binding of such an arm is the
+    variable itself, read as the type the arm names: a default build accepts
+    the program, and the arm reads its binding through a view of its own,
+    which goes to the parked value when the variable is replaced.
+
+    `payload` is what the implementor the arm names owns: a list (`list`),
+    nothing (`plain`: the interface has no drop, the store parks). `opt`
+    makes the subject an optional of the interface. `route` is how the
+    subject is reached and replaced:
+
+      vartwin   a `var` parameter, replaced through another `var`
+                parameter that is given the same variable
+      boxed     a local a closure writes, replaced by that closure
+      captured  the match is in a closure that captured the local, and
+                another closure replaces it
+      held      a `var` parameter given a field of an object, replaced by
+                a function value that assigns the whole object (the
+                field, for null) and names neither
+      elem      a `var` parameter given an element of a global list,
+                replaced by a function value that assigns that element:
+                a list of interface values keeps its elements by
+                implementor and lends one by its position, a list of
+                optionals releases the old element out of a copy
+
+    `op` is what the variable holds afterwards: another implementor
+    (`other`), the same one with other numbers (`same`), null (`null`,
+    optional only). `how` is the arm: it reads after the change
+    (`direct`), after two changes (`twice`), after a method changed the
+    variable in place and then after the replacement (`inplace`, list
+    only), returns the number (`ret`), runs in a loop of three rounds
+    (`loop`), leaves the loop by `break` (`brk`), matches the variable
+    again after the change (`nest`).
+
+    Every program checks what it reads against what the arm matched (a
+    wrong number stops the run at an index out of range), and the test
+    runs it under valgrind (PF_BORROW_MEMCHECK). Near misses (`g.safe`):
+    the change is of another variable (`other`), comes after the match
+    (`after`), or is the last thing the arm does (`last`)."""
+    g.family = 'typeview'
+    payload = g.pick('list', 'list', 'plain')
+    opt = g.pick(False, False, True)
+    route = g.pick('vartwin', 'boxed', 'captured', 'held', 'elem')
+    op = g.pick('other', 'other', 'same', 'null')
+    how = g.pick('direct', 'direct', 'twice', 'inplace', 'ret', 'loop', 'brk', 'nest')
+    near = g.pick(None, None, None, None, 'other', 'after', 'last')
+    if op == 'null' and not opt:
+        op = 'other'
+    if how == 'inplace' and payload != 'list':
+        how = 'direct'
+    if near == 'other' and route == 'captured':
+        near = None
+    if near is not None and how != 'direct':
+        how = 'direct'
+    if route == 'captured' and how in ('ret', 'brk'):
+        how = 'direct'
+    if route in ('held', 'elem') and how == 'inplace':
+        how = 'direct'
+
+    g.tops.append('interface TShape {\n    readonly func first() -> Int\n    func bump()\n}')
+    if payload == 'list':
+        g.tops.append('object TRound impl TShape {\n    var n: Int\n    var parts: [Int]\n'
+                      '    init(n: Int, parts: [Int]) {\n        self.n = n\n        self.parts = parts.copy()\n    }\n'
+                      '    readonly func first() -> Int { return self.parts[0] }\n'
+                      '    func bump() {\n        self.n = self.n + 1\n        var i = 0\n'
+                      '        while i < 40 {\n            self.parts.push(self.n)\n            i += 1\n        }\n    }\n}')
+        full = lambda k: f'TRound(1, [{k}, 2, 3])'
+        got = lambda v: f'{v}.parts[0]'
+    else:
+        g.tops.append('object TRound impl TShape {\n    var n: Int\n    var k: Int\n'
+                      '    init(n: Int, k: Int) {\n        self.n = n\n        self.k = k\n    }\n'
+                      '    readonly func first() -> Int { return self.k }\n'
+                      '    func bump() { self.n = self.n + 1 }\n}')
+        full = lambda k: f'TRound(1, {k})'
+        got = lambda v: f'{v}.k'
+    g.tops.append('object TFlat impl TShape {\n    var a: Int\n    var b: Int\n    var c: Int\n'
+                  '    init(a: Int) {\n        self.a = a\n        self.b = 4096\n        self.c = 4096\n    }\n'
+                  '    readonly func first() -> Int { return self.a }\n'
+                  '    func bump() { self.a = self.a + 1 }\n}')
+    g.tops.append('var tnone: [Int] = []')
+    g.tops.append('func tbeat(n: Int, want: Int) {\n    if n != want {\n        println("{tnone[5]}")\n    }\n}')
+    g.tops.append('func trun(f: func() -> Void) {\n    f()\n}')
+    ty = 'TShape?' if opt else 'TShape'
+    fresh = {'other': 'TFlat(4096)', 'same': full(50), 'null': 'null'}[op]
+    later = 50 if op == 'same' else None        # what a new arm of TRound reads
+    tail = ['else -> tbeat(0, 0)'] if opt else []
+    b = Body()
+    params, change, call, pre = '', None, None, []
+    if route == 'vartwin':
+        params, change = f'var ts: {ty}, var tq: {ty}', f'tq = {fresh}'
+        b.line(f'var ta: {ty} = {full(1)}')
+        b.line(f'var tb: {ty} = {full(1)}')
+        call = 'tscene(ta, tb)' if near == 'other' else 'tscene(ta, ta)'
+    elif route == 'held':
+        g.tops.append(f'object TBox {{\n    var s: {ty}\n    init(s: TShape) {{\n        self.s = s.copy()\n    }}\n}}')
+        params, change = f'var ts: {ty}, tf: func() -> Void', 'trun(tf)'
+        b.line(f'var tbox = TBox({full(1)})')
+        b.line(f'var tzed = TBox({full(1)})')
+        tgt = 'tzed' if near == 'other' else 'tbox'
+        b.line(f'val tf = func() {{\n    ' +
+               (f'{tgt}.s = null' if op == 'null' else f'{tgt} = TBox({fresh})') + '\n}')
+        call = 'tscene(tbox.s, tf)'
+    elif route == 'elem':
+        params, change = f'var ts: {ty}, tf: func() -> Void', 'trun(tf)'
+        g.tops.append(f'var tlist: [{ty}] = [{full(1)}, TFlat(4096), {full(1)}]')
+        g.tops.append(f'func tswap() {{\n    tlist[{2 if near == "other" else 0}] = {fresh}\n}}')
+        call = 'tscene(tlist[0], tswap)'
+    else:
+        params, change = '', 'trun(tf)'
+        pre = [f'var ts: {ty} = {full(1)}', f'var tz: {ty} = {full(1)}',
+               f'val tf = func() {{\n    {"tz" if near == "other" else "ts"} = {fresh}\n}}']
+        call = 'tscene()'
+        if how == 'inplace':
+            pre.append('val tb2 = func() {\n    ' +
+                       ('if ts != null {\n        ts.bump()\n    }' if opt else 'ts.bump()') + '\n}')
+    changed = near != 'other'
+
+    g.tag(payload, 'opt' if opt else 'plainsubj', route, op, how, near or 'breaks')
+    L = Body(1)
+    for x in pre:
+        L.line(x)
+    L.line('var twant = 1')
+    L.line('var thits = 0')
+    hits = 1
+    if route == 'captured':
+        L.open('val tg = func()')
+    def arm(body_lines):
+        L.open('match ts')
+        L.open('TRound(v) ->')
+        L.line('thits += 1')
+        for x in body_lines:
+            L.line(x)
+        L.close()
+        L.line('TFlat(w) -> tbeat(w.b, 4096)')
+        for x in tail:
+            L.line(x)
+        L.close()
+    read = f'tbeat({got("v")}, twant)'
+    if near == 'after':
+        arm([read])
+        L.line(change)
+    elif near == 'last':
+        arm([read, change])
+    elif how == 'direct':
+        arm([change, read, 'tbeat(v.n, 1)'])
+    elif how == 'twice':
+        arm([change, read, change, read])
+    elif how == 'inplace':
+        bump = 'if ts != null {\n    ts.bump()\n}' if opt else 'ts.bump()'
+        bump = bump.replace('ts', 'tq') if route == 'vartwin' else 'trun(tb2)'
+        # the in-place change is of the variable the arm reads, whichever
+        # variable the replacement is of
+        arm([bump, 'tbeat(v.n, 2)', 'tbeat(v.parts.len(), 43)', change, read, 'tbeat(v.n, 2)'])
+    elif how == 'ret':
+        arm([change, f'return {got("v")}'])
+    elif how in ('loop', 'brk'):
+        L.line('var ti = 0')
+        L.open('while ti < 3')
+        body = [change, read]
+        if changed and later is not None:
+            body.append(f'twant = {later}')
+        if how == 'brk':
+            body += ['if ti == 1 {', '    break', '}']
+        arm(body)
+        L.line('ti += 1')
+        L.close()
+        rounds = 2 if how == 'brk' else 3
+        hits = rounds if (not changed or later is not None) else 1
+    else:
+        L.open('match ts')
+        L.open('TRound(v) ->')
+        L.line('thits += 1')
+        L.line(change)
+        L.open('match ts')
+        L.open('TRound(u) ->')
+        L.line('thits += 1')
+        L.line(f'tbeat({got("u")}, {later if changed and later is not None else 1})')
+        L.close()
+        L.line('TFlat(w) -> tbeat(w.b, 4096)')
+        for x in tail:
+            L.line(x)
+        L.close()
+        L.line(read)
+        L.close()
+        L.line('TFlat(w) -> tbeat(w.b, 4096)')
+        for x in tail:
+            L.line(x)
+        L.close()
+        hits = 2 if (not changed or later is not None) else 1
+    if route == 'captured':
+        L.close()
+        L.line('tg()')
+    L.line(f'tbeat(thits, {hits})')
+    L.line('return 0')
+    body = '\n'.join(L.lines)
+    g.tops.append(f'func tscene({params}) -> Int {{\n{body}\n}}')
+    b.line(f'tbeat({call}, {1 if how == "ret" else 0})')
+    b.line('println("done")')
+    g.safe = near is not None
+    g.must = False
+    return b
+
+
 AREAS = {'lang': area_lang, 'iter2': area_iter, 'conc': area_conc, 'shapes': area_shapes,
          'views': area_views, 'comptime': area_comptime, 'stdlib': area_stdlib}
 # against the 11 of pf_borrow's own families (life 5, iter 3, consume 2,
@@ -3791,7 +3995,7 @@ OLD = {'life': 5, 'iter': 3, 'consume': 2, 'pinned': 1}
 OWN = {'operand': area_operand, 'chanlocal': area_chanlocal, 'chanreach': area_chanreach,
        'wide': area_wide, 'blocks': area_blocks, 'clash': area_clash, 'values': area_values,
        'elempath': area_elempath, 'hcopy': area_hcopy, 'matchview': area_matchview,
-       'matchheld': area_matchheld}
+       'matchheld': area_matchheld, 'typeview': area_typeview}
 
 
 def choose(g):
@@ -3874,10 +4078,10 @@ def settle(g, res):
             # run stops at the pin of the list
             res['detail'] = f'built to stop at the pin of the list and did not ({",".join(g.tags)}): {st}'
             st = res['status'] = 'missed'
-    if g.family == 'matchheld':
+    if g.family in ('matchheld', 'typeview'):
         # accepted without a flag, and the run goes to its end with the
-        # numbers the arm matched (area_matchheld): the hold kept the
-        # payload. With the checker the change that may reach the subject
+        # numbers the arm matched (area_matchheld, area_typeview): the hold
+        # kept the payload, or the arm's view went to the parked value. With the checker the change that may reach the subject
         # is E0377 (`reject_ran`; `false_reject` for a near miss the "may"
         # also covers), and a break the checker accepts fails.
         if st in ('clean', 'false_reject') and g.safe:

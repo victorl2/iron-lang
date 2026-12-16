@@ -5247,11 +5247,19 @@ copy what is needed (`val kept = steps.copy()`). The rule in full:
   for every subject that other code can reach (a field of the receiver or
   behind a handle or a pointer, a global, a `var` parameter, a variable a
   closure shares, an element of a list or of a fixed array) and costs
-  nothing for a subject that is a local of the function. It does not
-  cover the binding of a type match on such a variable, which is the
-  variable itself, nor an element that `reverse()` or a sort moved
-  inside its list before it was assigned, nor an element of a list kept
-  in columns (`layout: soa`).
+  nothing for a subject that is a local of the function. The binding of
+  a type match on a local variable that other code can reach (a `var`
+  parameter, a variable a closure writes) is the variable itself until
+  the variable is replaced, so a change a method makes inside the
+  variable is seen through the binding; from the replacement on, the
+  binding is the value the arm matched, read as the type the arm names,
+  and the variable is the new value. A checked pointer made from such a
+  binding after the replacement is valid until the arm ends. The hold
+  does not cover an element that `reverse()` or a sort moved inside its
+  list before it was assigned, nor an element of a list kept in columns
+  (`layout: soa`), nor a checked pointer that was made from the binding
+  of a type match before the variable was replaced: it goes on referring
+  to the variable.
 <!-- /unreleased -->
 
 #### 6.9.8 A task shares only what is safe to share

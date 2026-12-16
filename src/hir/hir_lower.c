@@ -105,7 +105,10 @@ typedef struct {
     /* Type match bindings (#179): a binding var that is a read-only view
      * of the subject's payload. Each use lowers to CAST(subject, T). */
     struct { IronHIR_VarId key; struct { IronHIR_VarId subj; const char *subj_name;
-             Iron_Type *subj_type; Iron_Type *target; } value; } *type_views;
+             Iron_Type *subj_type; Iron_Type *target;
+             /* The arm's view statement when the subject is a local
+              * binding (#2019): it collects the reads. */
+             IronHIR_Stmt *view; } value; } *type_views;
 
     /* ── Module-level globals (2026-07 remediation: true module storage) ──
      * Replaces the old per-function materialization scheme (immutable
@@ -1919,6 +1922,7 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
                 subj = lookup_var(ctx, ((Iron_Ident *)ms->subject)->name);
                 subj_name = ((Iron_Ident *)ms->subject)->name;
             }
+            bool subj_is_local = subj != IRON_HIR_VAR_INVALID;
             if (subj == IRON_HIR_VAR_INVALID) {
                 subj_name = "__type_match";
                 subj = iron_hir_alloc_var(mod, subj_name, scrut_ty, false);
@@ -1958,7 +1962,17 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
                 if (bname) {
                     IronHIR_VarId bv = iron_hir_alloc_var(mod, hir_local_name(ctx, bname), tt, false);
                     declare_var(ctx, bname, bv);
-                    __typeof__(ctx->type_views[0].value) tv = { subj, subj_name, scrut_ty, tt };
+                    __typeof__(ctx->type_views[0].value) tv = { subj, subj_name, scrut_ty, tt, NULL };
+                    /* The subject is read in place: the arm states its
+                     * view of it first, for a subject that other code can
+                     * replace while the arm runs (#2019). */
+                    if (subject_block == blk && subj_is_local) {
+                        IronHIR_VarId vv = iron_hir_alloc_var(mod, "__type_view", scrut_ty, false);
+                        IronHIR_Expr *sref = iron_hir_expr_ident(mod, subj, subj_name, scrut_ty, span);
+                        tv.view = iron_hir_stmt_let(mod, vv, scrut_ty, sref, false, span);
+                        tv.view->let.type_view = true;
+                        iron_hir_block_add_stmt(then_blk, tv.view);
+                    }
                     hmput(ctx->type_views, bv, tv);
                 }
                 lower_block_hir(ctx, (Iron_Block *)mc->body, then_blk);
@@ -2470,6 +2484,14 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
             IronHIR_Expr *subj = iron_hir_expr_ident(mod, ctx->type_views[tvi].value.subj,
                                                      ctx->type_views[tvi].value.subj_name,
                                                      ctx->type_views[tvi].value.subj_type, span);
+            if (ctx->type_views[tvi].value.view) {
+                IronHIR_Stmt *view = ctx->type_views[tvi].value.view;
+                IronHIR_ViewUse *use = iron_arena_alloc(mod->arena, sizeof(*use), _Alignof(IronHIR_ViewUse));
+                if (!use) iron_oom_abort("hir_lower.c: type view use");
+                use->expr = subj;
+                use->next = view->let.view_uses;
+                view->let.view_uses = use;
+            }
             return iron_hir_expr_cast(mod, subj, ctx->type_views[tvi].value.target, span);
         }
         if (var_id != IRON_HIR_VAR_INVALID) {
