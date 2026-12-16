@@ -89,25 +89,23 @@ patch object Crypto {
     static func _rsa_decrypt_oaep(private_key_pem: String, alg: Int, ciphertext: String) -> CryptoResult {}
 
     static func _hash_id(algorithm: HashAlgorithm) -> Int {
-        match algorithm {
-            HashAlgorithm.Sha1 -> return 1
-            HashAlgorithm.Sha224 -> return 2
-            HashAlgorithm.Sha256 -> return 3
-            HashAlgorithm.Sha384 -> return 4
-            HashAlgorithm.Sha512 -> return 5
-            HashAlgorithm.Sha3_256 -> return 6
-            HashAlgorithm.Sha3_512 -> return 7
-            HashAlgorithm.Md5 -> return 8
+        return match algorithm {
+            HashAlgorithm.Sha1 -> 1
+            HashAlgorithm.Sha224 -> 2
+            HashAlgorithm.Sha256 -> 3
+            HashAlgorithm.Sha384 -> 4
+            HashAlgorithm.Sha512 -> 5
+            HashAlgorithm.Sha3_256 -> 6
+            HashAlgorithm.Sha3_512 -> 7
+            HashAlgorithm.Md5 -> 8
         }
-        return 0
     }
 
     static func _aead_id(algorithm: AeadAlgorithm) -> Int {
-        match algorithm {
-            AeadAlgorithm.Aes256Gcm -> return 1
-            AeadAlgorithm.ChaCha20Poly1305 -> return 2
+        return match algorithm {
+            AeadAlgorithm.Aes256Gcm -> 1
+            AeadAlgorithm.ChaCha20Poly1305 -> 2
         }
-        return 0
     }
 
     -- ── Hashing ───────────────────────────────────────────────────────────
@@ -119,17 +117,16 @@ patch object Crypto {
 
     -- Digest size in bytes: 16 (MD5), 20 (SHA-1), 28, 32, 48 or 64.
     static func hash_size(algorithm: HashAlgorithm) -> Int {
-        match algorithm {
-            HashAlgorithm.Sha1 -> return 20
-            HashAlgorithm.Sha224 -> return 28
-            HashAlgorithm.Sha256 -> return 32
-            HashAlgorithm.Sha384 -> return 48
-            HashAlgorithm.Sha512 -> return 64
-            HashAlgorithm.Sha3_256 -> return 32
-            HashAlgorithm.Sha3_512 -> return 64
-            HashAlgorithm.Md5 -> return 16
+        return match algorithm {
+            HashAlgorithm.Sha1 -> 20
+            HashAlgorithm.Sha224 -> 28
+            HashAlgorithm.Sha256 -> 32
+            HashAlgorithm.Sha384 -> 48
+            HashAlgorithm.Sha512 -> 64
+            HashAlgorithm.Sha3_256 -> 32
+            HashAlgorithm.Sha3_512 -> 64
+            HashAlgorithm.Md5 -> 16
         }
-        return 0
     }
 
     static func sha1(data: String) -> String {

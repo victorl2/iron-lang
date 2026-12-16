@@ -79,29 +79,25 @@ func read_settings(path: String) -> Result[[Setting], ConfigError] {
 }
 
 func int_setting(s: Setting, least: Int, most: Int) -> Result[Int, ConfigError] {
-    match s.text.to_int() {
+    val n = match s.text.to_int() {
+        Result.Ok(n) -> n
         Result.Err(why) -> return Result.Err(ConfigError.BadNumber(s.line, s.name, s.text, why))
-        Result.Ok(n) -> {
-            if n < least or n > most {
-                return Result.Err(ConfigError.BadValue(s.line, s.name, "between {least} and {most}"))
-            }
-            return Result.Ok(n)
-        }
     }
-    return Result.Ok(0)
+    if n < least or n > most {
+        return Result.Err(ConfigError.BadValue(s.line, s.name, "between {least} and {most}"))
+    }
+    return Result.Ok(n)
 }
 
 func float_setting(s: Setting) -> Result[Float, ConfigError] {
-    match s.text.to_float() {
+    val x = match s.text.to_float() {
+        Result.Ok(x) -> x
         Result.Err(why) -> return Result.Err(ConfigError.BadNumber(s.line, s.name, s.text, why))
-        Result.Ok(x) -> {
-            if x <= 0.0 {
-                return Result.Err(ConfigError.BadValue(s.line, s.name, "greater than 0"))
-            }
-            return Result.Ok(x)
-        }
     }
-    return Result.Ok(0.0)
+    if x <= 0.0 {
+        return Result.Err(ConfigError.BadValue(s.line, s.name, "greater than 0"))
+    }
+    return Result.Ok(x)
 }
 
 func load(path: String) -> Result[Config, ConfigError] {
@@ -131,40 +127,37 @@ func load(path: String) -> Result[Config, ConfigError] {
 }
 
 func describe_io(e: IOError) -> String {
-    match e {
-        IOError.NotFound(path) -> return "{path}: no such file"
-        IOError.PermissionDenied(path) -> return "{path}: permission denied"
-        IOError.IsDirectory(path) -> return "{path}: is a directory"
-        IOError.NotDirectory(path) -> return "{path}: a part of the path is not a directory"
-        IOError.AlreadyExists(path) -> return "{path}: already exists"
-        IOError.InvalidPath(path) -> return "'{path}': not a usable path"
-        IOError.TooLarge(path, limit) -> return "{path}: larger than {limit} bytes"
-        IOError.DiskFull(path, written) -> return "{path}: no space left after {written} bytes"
-        IOError.Other(path, code, message) -> return "{path}: {message} (system error {code})"
+    return match e {
+        IOError.NotFound(path) -> "{path}: no such file"
+        IOError.PermissionDenied(path) -> "{path}: permission denied"
+        IOError.IsDirectory(path) -> "{path}: is a directory"
+        IOError.NotDirectory(path) -> "{path}: a part of the path is not a directory"
+        IOError.AlreadyExists(path) -> "{path}: already exists"
+        IOError.InvalidPath(path) -> "'{path}': not a usable path"
+        IOError.TooLarge(path, limit) -> "{path}: larger than {limit} bytes"
+        IOError.DiskFull(path, written) -> "{path}: no space left after {written} bytes"
+        IOError.Other(path, code, message) -> "{path}: {message} (system error {code})"
     }
-    return ""
 }
 
 func describe_number(e: ParseError) -> String {
-    match e {
-        ParseError.Empty -> return "no value"
-        ParseError.Invalid(at) -> return "not a number at character {at + 1}"
-        ParseError.OutOfRange -> return "out of range"
+    return match e {
+        ParseError.Empty -> "no value"
+        ParseError.Invalid(at) -> "not a number at character {at + 1}"
+        ParseError.OutOfRange -> "out of range"
     }
-    return ""
 }
 
 func describe(e: ConfigError) -> String {
-    match e {
-        ConfigError.Unreadable(why) -> return "cannot read {describe_io(why)}"
-        ConfigError.Empty(path) -> return "{path}: no settings"
-        ConfigError.BadLine(line, text) -> return "line {line}: expected name = value, found '{text}'"
-        ConfigError.UnknownName(line, name) -> return "line {line}: unknown setting '{name}'"
-        ConfigError.BadNumber(line, name, text, why) -> return "line {line}: {name} = '{text}': {describe_number(why)}"
-        ConfigError.BadValue(line, name, required) -> return "line {line}: {name} must be {required}"
-        ConfigError.Missing(name) -> return "missing setting '{name}'"
+    return match e {
+        ConfigError.Unreadable(why) -> "cannot read {describe_io(why)}"
+        ConfigError.Empty(path) -> "{path}: no settings"
+        ConfigError.BadLine(line, text) -> "line {line}: expected name = value, found '{text}'"
+        ConfigError.UnknownName(line, name) -> "line {line}: unknown setting '{name}'"
+        ConfigError.BadNumber(line, name, text, why) -> "line {line}: {name} = '{text}': {describe_number(why)}"
+        ConfigError.BadValue(line, name, required) -> "line {line}: {name} must be {required}"
+        ConfigError.Missing(name) -> "missing setting '{name}'"
     }
-    return ""
 }
 
 func main(args: [String]) {

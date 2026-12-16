@@ -118,15 +118,13 @@ func parse_ticks(b: Bytes, start: Int, end: Int) -> Result[Int, ParseError] {
     if digits < 1 {
         return Result.Err(ParseError.Invalid(end - start))
     }
-    var fraction = 0
-    match parse_digits(b, dot + 1, min(end, dot + 5)) {
-        Result.Ok(n) -> { fraction = n }
-        Result.Err(why) -> {
-            match why {
-                ParseError.Invalid(at) -> { return Result.Err(ParseError.Invalid(dot + 1 - start + at)) }
-                else -> { return Result.Err(why) }
-            }
-        }
+    -- a bad character is reported at its place in the whole price
+    var fraction = match parse_digits(b, dot + 1, min(end, dot + 5)) {
+        Result.Ok(n) -> n
+        Result.Err(why) -> return Result.Err(match why {
+            ParseError.Invalid(at) -> ParseError.Invalid(dot + 1 - start + at)
+            else -> why
+        })
     }
     if digits > 4 {
         return Result.Err(ParseError.Invalid(dot + 5 - start))
@@ -183,33 +181,33 @@ func fail(message: String) {
 -- The path and what the system refused, for "cannot read ..." and
 -- "cannot write ...".
 func io_reason(e: IOError) -> String {
-    match e {
-        IOError.NotFound(path) -> { return "{path}: file not found" }
-        IOError.PermissionDenied(path) -> { return "{path}: permission denied" }
-        IOError.IsDirectory(path) -> { return "{path}: path is a directory" }
-        IOError.NotDirectory(path) -> { return "{path}: a part of the path is not a directory" }
-        IOError.AlreadyExists(path) -> { return "{path}: already exists" }
-        IOError.InvalidPath(path) -> { return "'{path}': not a usable path" }
-        IOError.TooLarge(path, limit) -> { return "{path}: the file is larger than {limit} bytes" }
-        IOError.DiskFull(path, reached) -> { return "{path}: the disk is full after {reached} bytes" }
-        IOError.Other(path, code, message) -> { return "{path}: {message} (system error {code})" }
+    return match e {
+        IOError.NotFound(path) -> "{path}: file not found"
+        IOError.PermissionDenied(path) -> "{path}: permission denied"
+        IOError.IsDirectory(path) -> "{path}: path is a directory"
+        IOError.NotDirectory(path) -> "{path}: a part of the path is not a directory"
+        IOError.AlreadyExists(path) -> "{path}: already exists"
+        IOError.InvalidPath(path) -> "'{path}': not a usable path"
+        IOError.TooLarge(path, limit) -> "{path}: the file is larger than {limit} bytes"
+        IOError.DiskFull(path, reached) -> "{path}: the disk is full after {reached} bytes"
+        IOError.Other(path, code, message) -> "{path}: {message} (system error {code})"
     }
 }
 
 -- What is wrong with `text` as a number, to follow the name of the thing.
 func number_problem(text: String, why: ParseError) -> String {
-    match why {
-        ParseError.Empty -> { return "is empty" }
-        ParseError.Invalid(at) -> { return "is not a number: character {at + 1} of '{text}'" }
-        ParseError.OutOfRange -> { return "is out of range: '{text}'" }
+    return match why {
+        ParseError.Empty -> "is empty"
+        ParseError.Invalid(at) -> "is not a number: character {at + 1} of '{text}'"
+        ParseError.OutOfRange -> "is out of range: '{text}'"
     }
 }
 
 func load_problem(e: LoadError) -> String {
-    match e {
-        LoadError.Unreadable(why) -> { return "cannot read {io_reason(why)}" }
-        LoadError.BadNumber(path, line, field, text, why) -> { return "{path}:{line}: field {field} {number_problem(text, why)}" }
-        LoadError.BadBars(place, what) -> { return "{place}: {what}" }
+    return match e {
+        LoadError.Unreadable(why) -> "cannot read {io_reason(why)}"
+        LoadError.BadNumber(path, line, field, text, why) -> "{path}:{line}: field {field} {number_problem(text, why)}"
+        LoadError.BadBars(place, what) -> "{place}: {what}"
     }
 }
 
@@ -314,11 +312,9 @@ func load_csv(path: String, text: String) -> Result[[Bar], LoadError] {
                 if column > 5 {
                     return Result.Err(LoadError.BadBars("{path}:{line}", "more than 6 fields"))
                 }
-                match parse_field(b, column, start, i) {
-                    Result.Ok(value) -> { field[column] = value }
-                    Result.Err(why) -> {
-                        return Result.Err(LoadError.BadNumber(path, line, column + 1, text.byte_slice(start, i), why))
-                    }
+                field[column] = match parse_field(b, column, start, i) {
+                    Result.Ok(value) -> value
+                    Result.Err(why) -> return Result.Err(LoadError.BadNumber(path, line, column + 1, text.byte_slice(start, i), why))
                 }
                 column += 1
                 start = i + 1
