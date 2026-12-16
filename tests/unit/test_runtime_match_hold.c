@@ -5,7 +5,12 @@
  * put off and the value handed to the last arm that was reading it, once;
  * a place nobody holds is released at once; an arm entered after the
  * replacement holds the new value; a hold follows an element that is
- * copied out to be released; an over-aligned value is parked aligned. */
+ * copied out to be released; an over-aligned value is parked aligned.
+ *
+ * The view of a type match arm (#2019): the whole binding is parked and
+ * the arm's pointer goes to the copy; a view of an element that was copied
+ * out to be released parks that copy, not what was stored in its place; an
+ * element a list keeps in another form is parked as the value it is given. */
 #include "unity.h"
 #include "runtime/iron_runtime.h"
 
@@ -135,6 +140,80 @@ void test_hold_follows_a_moved_element(void) {
     TEST_ASSERT_EQUAL_INT(3, released);
 }
 
+/* The binding a view reads: an optional, whose value is the held place. */
+typedef struct { Val value; int64_t has_value; } Opt;
+
+void test_view_goes_to_the_parked_binding(void) {
+    Opt binding = { { 1, 10 }, 1 };
+    Opt *view = &binding, *again = &binding;
+    released = 0;
+    iron_match_hold_view(&binding.value, (void **)&view, &binding, sizeof(binding));
+    iron_match_hold_view(&binding.value, (void **)&again, &binding, sizeof(binding));
+    TEST_ASSERT_EQUAL_PTR(&binding, view);
+    binding.value.payload = 11;             /* a change in place is seen */
+    TEST_ASSERT_EQUAL_INT64(11, view->value.payload);
+    val_free(&binding.value);               /* `binding = ...` */
+    binding = (Opt){ { 2, 99 }, 0 };
+    TEST_ASSERT_EQUAL_INT(0, released);
+    TEST_ASSERT_TRUE(view != &binding);
+    TEST_ASSERT_EQUAL_PTR(view, again);     /* one parked value for both arms */
+    TEST_ASSERT_EQUAL_INT64(11, view->value.payload);
+    TEST_ASSERT_EQUAL_INT64(1, view->has_value);
+    val_free(&binding.value);               /* the new value is not held */
+    TEST_ASSERT_EQUAL_INT(1, released);
+    TEST_ASSERT_NULL(iron_match_unhold(&again));
+    Opt *p = iron_match_unhold(&view);
+    TEST_ASSERT_EQUAL_PTR(view, p);
+    val_free(&p->value);
+    iron_match_parked_free(p, _Alignof(Opt));
+    TEST_ASSERT_EQUAL_INT(2, released);
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_match_hold_count));
+}
+
+void test_view_of_a_moved_element_parks_the_copy(void) {
+    /* `elems[0] = ...` with a view of elems[0].o: the old element is
+     * copied out, the new one stored, the old one released from the copy. */
+    struct { int64_t n; Opt o; } elems[1] = { { 1, { { 1, 10 }, 1 } } }, old;
+    Opt *view = &elems[0].o;
+    released = 0;
+    iron_match_hold_view(&elems[0].o.value, (void **)&view, &elems[0].o, sizeof(Opt));
+    old = elems[0];
+    IRON_MATCH_MOVED(&elems[0], &old, sizeof(old));
+    elems[0].o = (Opt){ { 2, 99 }, 1 };
+    val_free(&old.o.value);
+    TEST_ASSERT_EQUAL_INT(0, released);
+    TEST_ASSERT_EQUAL_INT64(10, view->value.payload);   /* not 99 */
+    TEST_ASSERT_EQUAL_INT64(1, view->value.tag);
+    Opt *p = iron_match_unhold(&view);
+    TEST_ASSERT_NOT_NULL(p);
+    val_free(&p->value);
+    iron_match_parked_free(p, _Alignof(Opt));
+    TEST_ASSERT_EQUAL_INT(1, released);
+}
+
+void test_value_given_for_a_place_is_what_is_parked(void) {
+    /* An element lent by its position: the view is held by the element's
+     * entry in the order of its list, and the list hands over the element
+     * as a value when it replaces it. */
+    int64_t order_entry = 0;
+    Val descriptor = { 77, 0 }, element = { 1, 10 };
+    Val *view = &descriptor;
+    TEST_ASSERT_FALSE(iron_match_held_any());
+    TEST_ASSERT_FALSE(iron_match_park_value_slow(&order_entry, &element, sizeof(element), _Alignof(Val)));
+    iron_match_hold_view(&order_entry, (void **)&view, &descriptor, sizeof(descriptor));
+    TEST_ASSERT_TRUE(iron_match_held_any());
+    TEST_ASSERT_TRUE(iron_match_park_value_slow(&order_entry, &element, sizeof(element), _Alignof(Val)));
+    TEST_ASSERT_TRUE(view != &descriptor);
+    TEST_ASSERT_EQUAL_INT64(1, view->tag);
+    TEST_ASSERT_EQUAL_INT64(10, view->payload);
+    /* a second replacement of the element is of a value the arm does not read */
+    TEST_ASSERT_FALSE(iron_match_park_value_slow(&order_entry, &element, sizeof(element), _Alignof(Val)));
+    Val *p = iron_match_unhold(&view);
+    TEST_ASSERT_EQUAL_PTR(view, p);
+    iron_match_parked_free(p, _Alignof(Val));
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_match_hold_count));
+}
+
 void test_over_aligned_value_is_parked_aligned(void) {
     typedef struct { _Alignas(64) int64_t x[8]; } Wide;
     Wide place, copy;
@@ -174,6 +253,9 @@ int main(void) {
     RUN_TEST(test_arm_entered_after_the_change_holds_the_new_value);
     RUN_TEST(test_same_key_twice_ends_the_newest);
     RUN_TEST(test_hold_follows_a_moved_element);
+    RUN_TEST(test_view_goes_to_the_parked_binding);
+    RUN_TEST(test_view_of_a_moved_element_parks_the_copy);
+    RUN_TEST(test_value_given_for_a_place_is_what_is_parked);
     RUN_TEST(test_over_aligned_value_is_parked_aligned);
     RUN_TEST(test_many_holds);
     return UNITY_END();

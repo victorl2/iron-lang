@@ -1,0 +1,114 @@
+-- #2019: the variable a `var` parameter stands for is an element of a
+-- list, and a function value replaces that element while the arm runs. A
+-- list of interface values keeps its elements by implementor and lends one
+-- by its position: the arm reads the element where the list keeps it
+-- (before: `3 0`, the descriptor read as the object), and goes on reading
+-- the value it matched when the element is replaced by the same
+-- implementor, by another one, twice, or when another element's
+-- replacement moves it inside the list (before: `2 0`, the new value read
+-- as the old type). An element of a list of optionals, and a field of an
+-- element, are released out of a copy of the old element: what the arm
+-- reads next is that copy (before: the new element's bytes).
+interface Shape {
+    readonly func area() -> Int
+}
+object Circle impl Shape {
+    val r: Int
+    val marks: [Int]
+    readonly func area() -> Int { return self.r }
+}
+object Square impl Shape {
+    val s: Int
+    val t: Int
+    val u: Int
+    readonly func area() -> Int { return self.s }
+}
+func run(f: func() -> Void) { f() }
+object Tree impl Shape {
+    val n: Int
+    val kids: [Shape]
+    readonly func area() -> Int { return self.n }
+}
+var gxs: [Shape] = [Circle(3, [1, 2, 3]), Square(1, 1, 1), Circle(5, [5]), Tree(7, [Circle(1, [1])])]
+func same() { gxs[0] = Circle(30, [10, 20]) }
+func other() { gxs[0] = Square(2, 4096, 4096) }
+func last() { gxs[0] = Square(2, 4096, 4096) }
+func twice() { gxs[2] = Square(8, 8, 8)
+    gxs[2] = Circle(50, [50])
+    gxs[2] = Square(9, 9, 9) }
+func tree() { gxs[3] = Circle(70, [70]) }
+func go(var a: Shape, f: func() -> Void) {
+    match a {
+        Circle(c) -> {
+            println("{c.r} {c.marks.sum()}")
+            run(f)
+            println("{c.r} {c.marks.sum()} {a.area()}")
+            match a {
+                Circle(d) -> println("now circle {d.r} {d.marks.sum()} {c.r}")
+                Square(q) -> println("now square {q.s} {q.t} {c.r} {c.marks.sum()}")
+                else -> println("now other")
+            }
+        }
+        Square(q) -> println("square {q.s}")
+        Tree(t) -> {
+            run(f)
+            println("tree {t.n} {t.kids.len()} {a.area()}")
+        }
+    }
+}
+func loop(var a: Shape) -> Int {
+    var total = 0
+    for i in range(4) {
+        match a {
+            Circle(c) -> {
+                if i % 2 == 0 { same() } else { last() }
+                total = total + c.r + c.marks.sum()
+            }
+            Square(q) -> {
+                same()
+                total = total + q.s + q.t
+            }
+            else -> {}
+        }
+    }
+    return total
+}
+var gos: [Shape?] = [Circle(3, [1, 2, 3]), null, Circle(5, [5])]
+func oset() { gos[0] = Square(2, 4096, 4096) }
+func onull() { gos[2] = null }
+object Book {
+    var sh: Shape
+    var maybe: Shape?
+    init(sh: Shape) { self.sh = sh.copy()
+        self.maybe = sh.copy() }
+}
+var gbks: [Book] = [Book(Circle(6, [1, 2, 3])), Book(Circle(7, [1, 2, 3]))]
+func setb() { gbks[0] = Book(Square(2, 4096, 4096)) }
+func setb1() { gbks[1] = Book(Square(2, 4096, 4096)) }
+func gom(var a: Shape?, f: func() -> Void) {
+    match a {
+        Circle(c) -> {
+            run(f)
+            println("{c.marks.sum()} {c.r}")
+        }
+        Square(q) -> println("{q.s}")
+        else -> println("none")
+    }
+}
+func main() {
+    go(gxs[0], same)
+    go(gxs[0], other)
+    gxs[0] = Circle(4, [4])
+    go(gxs[2], last)
+    go(gxs[2], twice)
+    go(gxs[3], tree)
+    gxs[0] = Circle(4, [4])
+    println("{loop(gxs[0])}")
+    println("{gxs.len()} {gxs[0].area()} {gxs[1].area()} {gxs[2].area()} {gxs[3].area()}")
+    gom(gos[0], oset)
+    gom(gos[2], onull)
+    gom(gos[2], onull)
+    go(gbks[0].sh, setb)
+    gom(gbks[1].maybe, setb1)
+    println("{gos.len()} {gbks.len()}")
+}

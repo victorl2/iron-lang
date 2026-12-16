@@ -2984,8 +2984,8 @@ arms that only compute: that loop is back at 38,204,894.
 **Not covered**, each filed:
 
 - the binding of a type match on a local that a closure shares or that is
-  a `var` parameter is the local itself, not a copy of its bytes: after
-  the replacement the arm reads the new value as the old type (#2019);
+  a `var` parameter is the local itself, not a copy of its bytes: it has
+  a hold of its own kind (#2019, next section);
 - `reverse()` and the sorts move elements inside the buffer without
   looking at the pin: the matched element is then released at another
   address (#2020);
@@ -3007,6 +3007,124 @@ by `borrow_match_view_memcheck.sh`, which also requires that
 `match_held_private.iron` takes no hold; the generated test's `matchheld`
 area (`prog_fuzz_borrow_matchheld`, seeds of its own, run under valgrind:
 `PF_BORROW_MEMCHECK`), whose programs check the numbers they read.
+
+### The view an arm of a type match has of its subject (#2019)
+
+The binding of an arm of a type match on a local binding is the binding
+itself, read as the type the arm names (`hir_lower.c` lowers each use to
+`CAST(subject)`): nothing is copied, so parking the replaced value is not
+enough. After the replacement the arm would read the new value as the old
+type: a list header out of three integers.
+
+**What is generated.** `hir_lower.c` puts a statement first in each arm
+that binds (`let.type_view`), which names the subject and lists the reads
+of the binding. `hir_to_lir.c` (`lower_type_view`) lowers it to nothing
+unless the subject needs a view (`type_view_needed`): a `var` parameter, a
+binding a closure writes (`is_boxed`), a capture, a binding whose address
+is taken. Then the arm gets
+
+    T *_vN = <address of the subject>;                 ($match_view)
+    iron_match_hold_view(_vN, &_vN, _vN, sizeof(T));
+    ...
+    { void *p = iron_match_unhold(&_vN);                ($match_unview)
+      if (p) { T_drop(p); iron_match_parked_free(p, _Alignof(T)); } }
+
+and a slot that refers to `_vN` the way the slot of a `var` parameter
+refers to the caller's variable (`alloca.reference_param`, here the value
+of the `$match_view` call and not a parameter), and the reads of the
+binding are pointed at that slot. Everything a `var` parameter can do as a
+place the view can do: a read, a field's address, a readonly method. `T`
+is the interface type or its optional.
+
+**The runtime.** A view is an entry of the table of #1994 with the address
+of `_vN` as its key and as the pointer to move. When the interface value
+at the held address is released (`Iron_<I>_drop` starts with
+`iron_match_park`; an optional's drop goes through it, and its value is
+its first member), the whole binding is copied into the parked block and
+`_vN` of every armed view of that place is moved to the block. So:
+
+- until the replacement the arm reads the variable in place: a change a
+  method makes inside it is seen through the binding, as the manual says;
+- from the replacement on the arm reads the value it matched, as the type
+  it matched; a new read of the variable sees the new value;
+- the parked value is released when the last arm that read it ends.
+
+An interface none of whose implementors releases anything has no drop
+glue of its own, and neither has an object that holds one: nothing would
+run where the value is released. So an interface that some arm of the
+program views has drop glue whatever its implementors own
+(`Iron_IfaceEntry.viewed`, set by `emit_mark_viewed_ifaces` before any type
+is emitted, read by `iface_entry_needs_glue`), and so has every type that
+holds one. The release is then one path for every route to the value: an
+assignment of the binding, of the field, the global or the fixed array
+element a `var` parameter was given, of the whole object, tuple or array
+around it. An arm reads `5 100` and not the fields of the new value under
+the old names (`plain_data.iron`, `held_in_a_value.iron`). A program
+without a view is generated as before. A library and the program that
+links it are two builds, and neither sees the arms of the other: an
+interface both know (`library_abi`) has the glue in both, so a release in
+the library's code parks the value for an arm of the program's.
+
+**An element of a list.** A `var` parameter may be given an element, and
+a function value may assign that element. A list of optionals, or of
+objects that hold the value, releases the old element out of a copy
+(`$match_moved`): the hold follows it there and so does the binding the
+view parks (`iron_match_moved_slow` moves `base` with the place; before,
+the bytes parked were those of the new element). A list of interface
+values keeps its elements by implementor and lends one by its position
+(`IronIfaceRow`): there is no address the release goes by. The view of
+such a subject is held by the element's entry in the order of its list
+(`<I>_view_place`), which stays where it is while the list is lent, and
+`Iron_SplitList_<I>_set` hands the element over as an interface value
+that owns it (`iron_match_park_value_slow`) instead of releasing it; the
+text is generated only for an interface some arm views and whose elements
+are lent. Until then the arm reads the element where the list keeps it,
+also after another element's replacement moved it. `<I>_ref_<T>` resolves
+a position to the element (before, a field of the binding read through
+its address, `c.marks.sum()`, read the descriptor as the object: 0 for
+6, with or without a replacement). `reverse()`, `insert`, `remove`, `pop` and
+`clear` of such a list stop at the pin the caller holds
+(`list_element.iron`).
+
+**A pointer made from the view** (`emit_place_gen`) takes the generation
+of the subject while the view is at the subject, and of the arm's scope
+once it was moved: the parked value lives until the arm ends, and a read
+after that stops as a dangling pointer (`type_match_view_stale.iron`).
+`scope_place_root` gives the view the scope of its arm, and
+`var_param_root` follows it to the parameter it starts at.
+
+**When no view is taken**, each a fact of the source alone: the subject is
+no local binding (the match reads a temporary of its own); the binding is
+private (a local or a parameter by value that no closure writes and whose
+address is not taken): reading the arm's binding after a statement that
+names the subject is the every-build `E0377`. A function with a view is
+not inlined (`has_type_view`): the inliner does not rename the pointer.
+
+**Cost.** A release of an interface value: one relaxed load, as for an
+enum. An arm with a view: two short critical sections of the pin lock.
+
+**Not covered**, each filed:
+
+- a checked pointer made from the binding before the replacement goes on
+  referring to the variable, and reads the new value as the old type
+  (#2024);
+- `if x is T` on such a variable narrows the variable itself: no arm, no
+  binding and no view (#2022);
+- a subject that is a parameter taken by value is a copy of the caller's
+  bytes: a function value that replaces the caller's variable frees what
+  the callee reads, match or no match (#2023);
+- a closure that captures the binding of a type match arm does not
+  compile (#1930);
+- the variable of a `for` loop as the subject (#1538).
+
+Evidence at the time of the change: `tests/integration/type_match_view/`
+(12 programs, each a shape the compiler before built into a read of freed
+memory or of the wrong fields) run in the default, the release and the
+debug build under valgrind with leak checking by
+`type_match_view_memcheck.sh`, which also requires that
+`type_match_view_private.iron` takes no view; the generated test's
+`typeview` area (`prog_fuzz_borrow_typeview`, seeds of its own, run under
+valgrind), whose programs check the numbers they read.
 
 ### A `take()` of a local binding (#1473)
 

@@ -346,6 +346,7 @@ const char *emit_web_module(IronLIR_Module *module, Iron_Arena *arena,
     ctx.next_type_tag      = 1;
     ctx.opt_info           = opt_info;
     ctx.iface_reg          = iface_reg;
+    emit_mark_viewed_ifaces(&ctx, module);
     ctx.warn_fusion_break  = warn_fusion_break;
     ctx.report_compression = report_compression;
 

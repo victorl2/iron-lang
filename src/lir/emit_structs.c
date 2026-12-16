@@ -2214,9 +2214,15 @@ static void emit_iface_union(EmitCtx *ctx, Iron_IfaceEntry *entry) {
         char key[512];
         snprintf(key, sizeof(key), "%s:%s", iface_mangled, im->type_name);
         bool boxed = shgeti(ctx->indirect_variants, key) >= 0;
-        iron_strbuf_appendf(sb, "static inline %s *%s_ref_%s(%s *p) {"
+        /* An element lent by its position is read where its list keeps
+         * it: the descriptor holds the list and the position, no payload. */
+        iron_strbuf_appendf(sb, "static inline %s *%s_ref_%s(%s *p) {", type, iface_mangled, member, iface_mangled);
+        if (lent_rows)
+            iron_strbuf_appendf(sb, " if (p->tag == IRON_IFACE_ROW) return (%s *)%s_project_row("
+                "p->data._iron_source).data._iron_source;", type, iface_mangled);
+        iron_strbuf_appendf(sb,
             " return p->tag & IRON_IFACE_REF ? (%s *)p->data._iron_source : %sp->data.%s; }\n",
-            type, iface_mangled, member, iface_mangled, type, boxed ? "" : "&", member);
+            type, boxed ? "" : "&", member);
     }
     iron_strbuf_appendf(sb, "static inline %s %s_read_ref(%s *p) { ",
                         iface_mangled, iface_mangled, iface_mangled);

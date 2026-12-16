@@ -6864,6 +6864,9 @@ static void run_function_inlining(IronLIR_Module *module,
             }
             if (has_var_param) continue;
         }
+        /* The view of a type match arm is a reference slot too, on a
+         * pointer that is a value of the function (#2019). */
+        if (fn->has_type_view) continue;
         if (count_func_instructions(fn) > 30) continue;  /* threshold: 30 (phi-eliminate adds ~9 instrs for param allocas) */
         if (shgeti(local_purity, (char*)fn->name) < 0) continue;
         if (func_has_self_call(fn)) continue;
@@ -7040,6 +7043,18 @@ static int optimize_verify_error_count(IronLIR_Module *module, Iron_Arena *arena
  * or copies instructions. A function with any `&` gets its own scope
  * (takes_local_addr). */
 
+/* The slot of the subject a type match arm's view starts at (#2019), when
+ * `slot` is such a view: a reference slot whose pointer is the value of a
+ * `$match_view` call, not a parameter. INVALID otherwise. */
+static IronLIR_ValueId lir_type_view_subject(IronLIR_Func *fn, IronLIR_Instr *slot) {
+    if (!slot || slot->kind != IRON_LIR_ALLOCA || !slot->alloca.reference_param ||
+        slot->alloca.reference_param >= (IronLIR_ValueId)arrlen(fn->value_table))
+        return IRON_LIR_VALUE_INVALID;
+    IronLIR_Instr *c = fn->value_table[slot->alloca.reference_param];
+    if (!c || c->kind != IRON_LIR_CALL || c->call.arg_count != 1) return IRON_LIR_VALUE_INVALID;
+    return c->call.args[0];
+}
+
 /* The local slot place `v` lives in, or INVALID when the place is not a
  * local's storage (a global, a heap/arena/rc allocation, memory reached
  * through a pointer, a list element, the receiver of a pointer method). */
@@ -7050,6 +7065,10 @@ static IronLIR_ValueId scope_place_root(IronLIR_Func *fn, IronLIR_ValueId v, int
     if (!d) return IRON_LIR_VALUE_INVALID;
     switch ((int)d->kind) {
     case IRON_LIR_ALLOCA:
+        /* The view of a type match arm (#2019) is a local of the arm: once
+         * the subject was replaced, what it reads lives until the arm
+         * ends. */
+        if (lir_type_view_subject(fn, d) != IRON_LIR_VALUE_INVALID) return v;
         return (d->alloca.global_name || d->alloca.reference_param) ? IRON_LIR_VALUE_INVALID : v;
     case IRON_LIR_LOAD: {
         IronLIR_Instr *a = (d->load.ptr < (IronLIR_ValueId)arrlen(fn->value_table))
@@ -7877,8 +7896,14 @@ static IronLIR_ValueId var_param_root(IronLIR_Func *fn, IronLIR_ValueId v, int d
         IronLIR_Instr *d = fn->value_table[v];
         if (!d) break;
         switch ((int)d->kind) {
-        case IRON_LIR_ALLOCA:
+        case IRON_LIR_ALLOCA: {
+            /* A pointer made from the view of a type match arm on a var
+             * parameter takes that parameter's generation while the view
+             * is at the parameter. */
+            IronLIR_ValueId subj = lir_type_view_subject(fn, d);
+            if (subj != IRON_LIR_VALUE_INVALID) { v = subj; break; }
             return d->alloca.reference_param ? v : IRON_LIR_VALUE_INVALID;
+        }
         case IRON_LIR_LOAD:      v = d->load.ptr; break;
         case IRON_LIR_GET_FIELD: v = d->field.object; break;
         case IRON_LIR_GET_INDEX: v = d->index.array; break;

@@ -474,7 +474,42 @@ static void emit_split_edit_helpers(EmitCtx *ctx, Iron_StrBuf *sb, const char *i
                             "IRON_RECV_PIN_CHECK(&_sl->%s_items[_sl->%s_count - 1]); break;\n",
                             impl2->tag, ln, ln, ln);
     }
-    iron_strbuf_appendf(sb, "    default: break;\n    }\n    switch (_ot) {\n");
+    iron_strbuf_appendf(sb, "    default: break;\n    }\n");
+    /* An arm of a type match that views this element (a `var` parameter
+     * given the element, #2019) goes on reading the value it matched: the
+     * element leaves the list as an interface value that owns it and is
+     * parked for the arm instead of being released. The view is held by
+     * the element's entry in the order, which stays where it is while the
+     * list is lent. Only a program with such an arm has this text. */
+    bool row_views = entry->viewed && shgeti(ctx->iface_elem_lent, iface_mangled) >= 0;
+    if (row_views) {
+        iron_strbuf_appendf(sb, "    bool _parked = false;\n"
+                                "    if (iron_match_held_any()) {\n"
+                                "        %s _old; iron_mem_set(&_old, 0, sizeof(_old));\n"
+                                "        switch (_ot) {\n", iface_mangled);
+        for (int j = 0; j < entry->impl_count; j++) {
+            Iron_IfaceImpl *impl2 = &entry->impls[j];
+            if (!impl2->is_alive) continue;
+            iron_strbuf_appendf(sb, "        case %d: _old = %s_from_%s(_sl->%s_items[_oi]); break;\n",
+                                impl2->tag, iface_mangled,
+                                emit_c_user_identifier(impl2->type_name, ctx->arena),
+                                lower_impl_name(ctx, impl2->type_name));
+        }
+        iron_strbuf_appendf(sb, "        default: break;\n        }\n"
+                                "        _parked = iron_match_park_value_slow(&_sl->_order[_i], &_old, "
+                                "sizeof(_old), _Alignof(%s));\n"
+                                "        if (!_parked) switch (_ot) {\n", iface_mangled);
+        /* Nothing reads it: only the box the value was put in goes; the
+         * element is released below, where it is. */
+        for (int j = 0; j < entry->impl_count; j++) {
+            Iron_IfaceImpl *impl2 = &entry->impls[j];
+            if (!impl2->is_alive || !iface_variant_is_boxed(ctx, iface_mangled, impl2->type_name)) continue;
+            iron_strbuf_appendf(sb, "        case %d: iron_mem_free(_old.data.%s); break;\n", impl2->tag,
+                                emit_c_user_identifier(impl2->type_name, ctx->arena));
+        }
+        iron_strbuf_appendf(sb, "        default: break;\n        }\n    }\n");
+    }
+    iron_strbuf_appendf(sb, "    %sswitch (_ot) {\n", row_views ? "if (!_parked) " : "");
     for (int j = 0; j < entry->impl_count; j++) {
         Iron_IfaceImpl *impl2 = &entry->impls[j];
         if (!impl2->is_alive || !impl2->decl || !od_needs_drop(ctx, impl2->decl)) continue;
@@ -1099,6 +1134,14 @@ void emit_split_collection_for_iface(EmitCtx *ctx, const char *iface_mangled,
             "IRON_RECV_PIN_CHECK(%s_project_row(row).data._iron_source); "
             "Iron_SplitList_%s_set(row->list, row->index, value); }\n",
             iface_mangled, iface_mangled, iface_mangled, iface_mangled);
+        /* The address a view of a type match arm is held by (#2019): the
+         * value itself, or for an element lent by position its entry in
+         * the order of its list (Iron_SplitList_<I>_set parks by it). */
+        iron_strbuf_appendf(sb, "static inline const void *%s_view_place(%s *p) { "
+            "if (p->tag != IRON_IFACE_ROW) return p; IronIfaceRow *row = p->data._iron_source; "
+            "Iron_SplitList_%s *list = row->list; "
+            "return &list->_order[iron_bounds_idx(row->index, list->_order_count, IRON_SITE)]; }\n",
+            iface_mangled, iface_mangled, iface_mangled);
         iron_strbuf_appendf(sb, "static inline const void *%s_pin_place(%s *p) { "
             "return p->tag == IRON_IFACE_ROW ? %s_project_row(p->data._iron_source).data._iron_source : p; }\n",
             iface_mangled, iface_mangled, iface_mangled);

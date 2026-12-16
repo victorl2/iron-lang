@@ -2169,6 +2169,51 @@ static bool emit_call_hands_var_gens(const IronLIR_Instr *instr) {
     return false;
 }
 /* The scope stamped on the ADDR_OF being emitted (addr_of.scope_id). */
+/* The type of the view a `$match_view` call sets the pointer of: the
+ * reference slot of the function that names the call's value (#2019). NULL
+ * when there is none. */
+static Iron_Type *emit_type_view_type(IronLIR_Func *fn, IronLIR_ValueId ptr) {
+    for (int bi = 0; bi < fn->block_count; bi++) {
+        IronLIR_Block *blk = fn->blocks[bi];
+        for (int ii = 0; ii < blk->instr_count; ii++) {
+            IronLIR_Instr *in = blk->instrs[ii];
+            if (in->kind != IRON_LIR_ALLOCA || in->alloca.reference_param != ptr) continue;
+            Iron_Type *t = in->alloca.alloc_type;
+            const Iron_Type *v = t && t->kind == IRON_TYPE_NULLABLE ? t->nullable.inner : t;
+            return v && v->kind == IRON_TYPE_INTERFACE ? t : NULL;
+        }
+    }
+    return NULL;
+}
+
+/* Mark the interfaces whose values some arm of a type match views
+ * (Iron_IfaceEntry.viewed), before any type or glue is emitted: every
+ * question about the drop glue of such an interface, or of a type that
+ * holds one, has the same answer for the whole of the program. */
+void emit_mark_viewed_ifaces(EmitCtx *ctx, IronLIR_Module *module) {
+    if (!ctx->iface_reg) return;
+    for (int fi = 0; fi < module->func_count; fi++) {
+        IronLIR_Func *fn = module->funcs[fi];
+        if (!fn || !fn->has_type_view) continue;
+        for (int bi = 0; bi < fn->block_count; bi++) {
+            IronLIR_Block *blk = fn->blocks[bi];
+            for (int ii = 0; ii < blk->instr_count; ii++) {
+                IronLIR_Instr *in = blk->instrs[ii];
+                if (in->kind != IRON_LIR_ALLOCA || !in->alloca.reference_param ||
+                    !emit_def_instr(fn, in->alloca.reference_param))
+                    continue;
+                const Iron_Type *t = in->alloca.alloc_type;
+                if (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+                if (!t || t->kind != IRON_TYPE_INTERFACE || !t->interface.decl ||
+                    !t->interface.decl->name)
+                    continue;
+                Iron_IfaceEntry *e = iron_iface_lookup(ctx->iface_reg, t->interface.decl->name);
+                if (e) e->viewed = true;
+            }
+        }
+    }
+}
+
 static int g_addr_scope;
 
 /* The generation of the storage behind `obj` when a field or inline element
@@ -2229,7 +2274,27 @@ static void emit_place_gen(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
         /* A `var` a closure captured lives in a counted cell, in the frame
          * that declared it and in the lambda alike: the pointer lives as
          * long as the cell (it dangled as soon as the lambda returned). */
-        if (in->alloca.reference_param) {
+        if (in->alloca.reference_param && emit_def_instr(fn, in->alloca.reference_param)) {
+            /* The view of a type match arm (#2019). While it is at the
+             * subject the place is the subject's; once the subject was
+             * replaced it is the parked value, which lives until the arm
+             * ends: the scope of the view. */
+            IronLIR_Instr *vc = emit_def_instr(fn, in->alloca.reference_param);
+            if (vc->kind == IRON_LIR_CALL && vc->call.arg_count == 1) {
+                const char *arm_gen = emit_scope_gen(fn, g_addr_scope);
+                iron_strbuf_appendf(sb, "((const void *)%s == (const void *)",
+                                    emit_vname(in->alloca.reference_param));
+                emit_receiver_addr(sb, fn, ctx, vc->call.args[0], ctx->current_block_id);
+                iron_strbuf_appendf(sb, " ? ");
+                int arm_scope = g_addr_scope;
+                g_addr_scope = 0;
+                emit_place_gen(sb, fn, ctx, vc->call.args[0], depth + 1);
+                g_addr_scope = arm_scope;
+                iron_strbuf_appendf(sb, " : %s)", arm_gen);
+                return;
+            }
+        }
+        if (in->alloca.reference_param && !emit_def_instr(fn, in->alloca.reference_param)) {
             iron_strbuf_appendf(sb, "(_iron_var_gens ? _iron_var_gens[%u] : %s)",
                                 (unsigned)in->alloca.reference_param - 1, emit_scope_gen(fn, g_addr_scope));
             return;
@@ -5131,6 +5196,14 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                                     "#else\n%s *_ref_%s = %s;\n#endif\n",
                                     value_type, name, arg, value_type, name, arg);
             }
+            if (emit_def_instr(fn, instr->alloca.reference_param)) {
+                /* The view of a type match arm (#2019): its pointer is a
+                 * variable of this function, set where the arm starts
+                 * ($match_view). */
+                emit_indent(sb, ind);
+                iron_strbuf_appendf(sb, "%s *%s = NULL;\n", emit_type_to_c(type, ctx),
+                                    emit_vname(instr->alloca.reference_param));
+            }
             if (row)
                 iron_strbuf_appendf(sb, "#define %s Iron_List_%s_read_ref(%s)\n", emit_vname(instr->id),
                                     row, emit_vname(instr->alloca.reference_param));
@@ -6505,6 +6578,65 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                                             "iron_match_parked_free(_mp, _Alignof(%s)); } }\n",
                                         kc, kc, kc);
                 }
+                break;
+            }
+            if (gname && strcmp(gname, "$match_view") == 0 && instr->call.arg_count == 1) {
+                /* The view an arm of a type match has of its subject starts
+                 * at the subject and is held there (#2019, iron_runtime.h):
+                 * a release of the interface value at that address parks
+                 * the value and moves the view to it. */
+                Iron_Type *vt = emit_type_view_type(fn, instr->id);
+                if (!vt) {
+                    /* The view's slot is gone (a pass took it for dead): a
+                     * view that is never set is a read through NULL, so the
+                     * build fails here. */
+                    emit_indent(sb, ind);
+                    iron_strbuf_appendf(sb, "#error \"type match view without its slot\"\n");
+                    break;
+                }
+                const char *vc = emit_type_to_c(vt, ctx);
+                emit_indent(sb, ind);
+                iron_strbuf_appendf(sb, "%s = (%s *)", emit_vname(instr->id), vc);
+                emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
+                iron_strbuf_appendf(sb, ";\n");
+                emit_indent(sb, ind);
+                const char *vn = emit_vname(instr->id);
+                /* An element of a list of interface values is lent by its
+                 * position: the view is held by the element's entry in the
+                 * order of the list, where a replacement of the element
+                 * parks it (emit_split.c, <I>_view_place). */
+                if (vt->kind != IRON_TYPE_NULLABLE && shgeti(ctx->iface_elem_lent, vc) >= 0)
+                    iron_strbuf_appendf(sb, "iron_match_hold_view(%s_view_place(%s), (void **)&%s, "
+                                            "(const void *)%s, sizeof(%s));\n", vc, vn, vn, vn, vc);
+                else
+                iron_strbuf_appendf(sb, "iron_match_hold_view((const void *)%s%s%s, (void **)&%s, "
+                                        "(const void *)%s, sizeof(%s));\n",
+                                    vt->kind == IRON_TYPE_NULLABLE ? "&" : "", vn,
+                                    vt->kind == IRON_TYPE_NULLABLE ? "->value" : "", vn, vn, vc);
+                break;
+            }
+            if (gname && strcmp(gname, "$match_unview") == 0 && instr->call.arg_count == 1) {
+                /* The end of that view: the value that was parked for it is
+                 * released when this arm was the last one reading it. */
+                IronLIR_ValueId pv = instr->call.args[0];
+                Iron_Type *vt = emit_type_view_type(fn, pv);
+                if (!vt) {
+                    emit_indent(sb, ind);
+                    iron_strbuf_appendf(sb, "#error \"type match view without its slot\"\n");
+                    break;
+                }
+                const char *vc = emit_type_to_c(vt, ctx);
+                bool glue = vt->kind == IRON_TYPE_NULLABLE ? optional_needs_glue(ctx, vt, false)
+                                                           : iface_needs_glue(ctx, vt, false);
+                if (glue) {
+                    if (vt->kind == IRON_TYPE_NULLABLE) emit_ensure_optional_glue(ctx, vt, true);
+                    else emit_ensure_iface_glue(ctx, vt, true);
+                }
+                emit_indent(sb, ind);
+                iron_strbuf_appendf(sb, "{ void *_mp = iron_match_unhold((const void *)&%s); if (_mp) { ",
+                                    emit_vname(pv));
+                if (glue) iron_strbuf_appendf(sb, "%s_drop((%s *)_mp); ", vc, vc);
+                iron_strbuf_appendf(sb, "iron_match_parked_free(_mp, _Alignof(%s)); } }\n", vc);
                 break;
             }
             if (gname && strcmp(gname, "$cell_new") == 0 && instr->call.arg_count == 1) {
@@ -14892,6 +15024,7 @@ const char *iron_lir_emit_c(IronLIR_Module *module, Iron_Arena *arena,
     ctx.next_type_tag = 1;
     ctx.opt_info      = opt_info;
     ctx.iface_reg     = iface_reg;
+    emit_mark_viewed_ifaces(&ctx, module);
     ctx.warn_fusion_break = warn_fusion_break;
     ctx.report_compression = report_compression;
 

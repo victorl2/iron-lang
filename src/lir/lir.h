@@ -719,6 +719,10 @@ struct IronLIR_Func {
      * through the receiver persist to the caller's binding — the MUT-07
      * mutation-persistence contract. Default false via lir.c memset. */
     bool               is_mut_receiver_method;
+    /* An arm of a type match in this function reads its subject through a
+     * view of its own (#2019): a reference slot whose pointer is a value of
+     * the function, not a parameter. Such a function is not inlined. */
+    bool               has_type_view;
     /* Receiver provenance (#542): a pointer-receiver method whose body
      * takes the address of (a part of) self, directly or by passing self
      * on to such a method. Its prologue takes the receiver's generation
