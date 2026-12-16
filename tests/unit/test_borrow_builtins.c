@@ -39,6 +39,8 @@ static void test_map_set_and_views(void) {
                              summary_of(IRON_BORROW_BUILTIN_MAP, "put"));
     TEST_ASSERT_EQUAL_STRING("self>result, default>result",
                              summary_of(IRON_BORROW_BUILTIN_MAP, "get_or"));
+    /* find hands out a copy of the value, as get does (#1874). */
+    TEST_ASSERT_EQUAL_STRING("self>result", summary_of(IRON_BORROW_BUILTIN_MAP, "find"));
     TEST_ASSERT_EQUAL_STRING("none", summary_of(IRON_BORROW_BUILTIN_MAP, "has"));
     TEST_ASSERT_EQUAL_STRING("item>self, restructures(self)",
                              summary_of(IRON_BORROW_BUILTIN_SET, "add"));
@@ -71,7 +73,7 @@ static bool names_param(const char *params, const char *name, size_t len) {
 static void test_table_is_well_formed(void) {
     int count = 0;
     const Iron_BorrowBuiltin *all = iron_borrow_builtins(&count);
-    TEST_ASSERT_EQUAL_INT(45, count);
+    TEST_ASSERT_EQUAL_INT(46, count);
     for (int i = 0; i < count; i++) {
         const Iron_BorrowBuiltin *b = &all[i];
         TEST_ASSERT_TRUE(b->recv < IRON_BORROW_BUILTIN_RECV_COUNT);
