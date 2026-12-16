@@ -1,0 +1,18 @@
+-- B3 (#1538): an array of fixed size stored in the element: its elements are in the
+-- copy the loop variable is.
+-- An error of every build: nothing stops this program at run time.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Pair {
+    var two: [String; 2]
+    init(i: Int) {
+        self.two = [name(i), name(i + 1)]
+    }
+}
+func main() {
+    var ps = [Pair(1), Pair(3)]
+    for p in ps {
+        ps[0].two[0] = name(7)
+        ps[1].two[0] = name(8)
+        println(p.two[0].upper())
+    }
+}

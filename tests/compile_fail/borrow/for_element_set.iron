@@ -1,0 +1,11 @@
+-- B3 (#1538): `set` writes the element as an assignment does.
+-- An error of every build: nothing stops this program at run time.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func main() {
+    var xs = [name(1), name(2)]
+    for s in xs {
+        xs.set(0, name(9))
+        xs.set(1, name(8))
+        println(s.upper())
+    }
+}

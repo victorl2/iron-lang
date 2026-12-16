@@ -2140,6 +2140,20 @@ if(NOT WIN32)
             LABELS "integration;borrow" TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "borrow_match_view_memcheck (OK|SKIPPED)")
     endif()
+    # An element changed under the `for` loop that reads it (#1538): each
+    # program of tests/compile_fail/borrow/for_element_* is rejected in the
+    # three modes, and fails at run time (a read of freed memory under
+    # valgrind, or a stop at a bounds check) when built without the rule;
+    # the near misses run clean and leak nothing.
+    if(NOT WIN32)
+        add_test(
+            NAME test_borrow_for_element_memcheck
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/borrow_for_element_memcheck.sh $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
+        )
+        set_tests_properties(test_borrow_for_element_memcheck PROPERTIES
+            LABELS "integration;borrow" TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "borrow_for_element_memcheck (OK|SKIPPED)")
+    endif()
     # An arm of a type match whose subject, a local binding other code can
     # reach, is replaced while the arm runs (#2019): the arm reads the value
     # it matched through a view of its own. A default build accepts the
@@ -3412,6 +3426,23 @@ if(Python3_EXECUTABLE)
         set_tests_properties(prog_fuzz_borrow_typeptr PROPERTIES
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             ENVIRONMENT "PF_BORROW_AREAS=typeptr;PF_BORROW_MEMCHECK=1")
+    endif()
+    # An element changed under the `for` loop that reads it (#1538): the
+    # elements strings, optionals, objects, enums, handles; the list a
+    # local, a global, a field, an array of fixed size; the change in the
+    # body of the loop (an error of every build) or made by a function, a
+    # method, a `var` parameter or a closure (an error with the checker,
+    # and a read of freed memory under valgrind when it is run). A break
+    # that is accepted, a break that valgrind does not see and a near miss
+    # that is rejected or does not run clean all fail. Seeds of their own.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME prog_fuzz_borrow_elemwrite
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+                borrow $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_elemwrite 1 150 -j4
+                --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_elemwrite_runtime)
+        set_tests_properties(prog_fuzz_borrow_elemwrite PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            ENVIRONMENT "PF_BORROW_AREAS=elemwrite;PF_BORROW_MEMCHECK=1")
     endif()
     # An interface value lent by value to an operation that runs code which
     # replaces the place it was read from (#2023): an argument, a receiver,

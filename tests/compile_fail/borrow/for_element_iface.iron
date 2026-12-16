@@ -1,0 +1,23 @@
+-- B3 (#1538): the element is an interface value (the note from #1562).
+-- An error of every build: nothing stops this program at run time.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape {
+    readonly func area() -> Int
+}
+object Sq impl Shape {
+    var n: String
+    init(n: String) {
+        self.n = n
+    }
+    readonly func area() -> Int {
+        return self.n.upper().len()
+    }
+}
+func main() {
+    var xs: [Shape] = [Sq(name(1)), Sq(name(2))]
+    for b in xs {
+        xs[0] = Sq(name(9))
+        xs[1] = Sq(name(8))
+        println("{b.area()}")
+    }
+}

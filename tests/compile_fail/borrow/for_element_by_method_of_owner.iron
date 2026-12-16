@@ -1,0 +1,47 @@
+-- B3 (#1538): a method of the object that owns the list replaces a part of an element.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object In {
+    var label: String
+    var list: [Int]
+    var tags: [String]
+    var n: Int
+    init(i: Int) {
+        self.label = name(i)
+        self.list = [i, i + 1]
+        self.tags = [name(i)]
+        self.n = i
+    }
+    func rename(i: Int) {
+        self.label = name(i)
+    }
+    func grow(i: Int) {
+        self.list.push(i)
+    }
+    func retag(i: Int) {
+        self.tags[0] = name(i)
+    }
+    func count(i: Int) {
+        self.n = i
+    }
+}
+object Book {
+    var items: [In]
+    init() {
+        self.items = [In(1), In(2)]
+    }
+    func touch() {
+        self.items[0].label = name(7)
+        self.items[1].label = name(8)
+    }
+    //iron:borrow
+    func show() {
+        for it in self.items {
+            self.touch()
+            println(it.label.upper())
+        }
+    }
+}
+func main() {
+    var b = Book()
+    b.show()
+}

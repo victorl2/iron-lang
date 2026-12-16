@@ -1,0 +1,10 @@
+-- B3 (#1538): an array of fixed size given another value in the loop over it.
+-- An error of every build: nothing stops this program at run time.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func main() {
+    var a: [String; 2] = [name(1), name(2)]
+    for s in a {
+        a = [name(5), name(6)]
+        println(s.upper())
+    }
+}

@@ -1,0 +1,1 @@
+error[E0377]: cannot replace an element of array `a` while a `for` loop over it is running

@@ -1,0 +1,14 @@
+-- B3 (#1538): an array of fixed size whose element a called function replaces.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var a: [String; 2] = [name(1), name(2)]
+func chg() {
+    a[0] = name(9)
+    a[1] = name(8)
+}
+//iron:borrow
+func main() {
+    for s in a {
+        chg()
+        println(s.upper())
+    }
+}

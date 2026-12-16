@@ -1,0 +1,1 @@
+error[E0377]: cannot call `Book.touch`, which replaces a part of an element of list `self.items`, while a `for` loop over it is running

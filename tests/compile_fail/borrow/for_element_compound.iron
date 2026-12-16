@@ -1,0 +1,11 @@
+-- B3 (#1538): `+=` on a string frees the text that was there.
+-- An error of every build: nothing stops this program at run time.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func main() {
+    var xs = [name(1), name(2)]
+    for s in xs {
+        xs[0] += " and more text, so that it has to move"
+        xs[1] += " and more text, so that it has to move"
+        println(s.upper())
+    }
+}

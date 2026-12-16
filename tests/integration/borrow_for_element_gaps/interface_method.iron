@@ -1,0 +1,26 @@
+-- B3 (#1538), not followed: the element is replaced by a method called
+-- through an interface. What an interface method changes is not read at
+-- the call ("Not followed", a list changed through an interface).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Change {
+    func go() -> Void
+}
+var xs: [String] = [name(1), name(2)]
+object Swap impl Change {
+    var k: Int
+    init() {
+        self.k = 1
+    }
+    func go() -> Void {
+        xs[0] = name(9)
+        xs[1] = name(8)
+    }
+}
+//iron:borrow
+func main() {
+    var c: Change = Swap()
+    for s in xs {
+        c.go()
+        println(s.upper())
+    }
+}

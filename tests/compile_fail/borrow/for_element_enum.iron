@@ -1,0 +1,18 @@
+-- B3 (#1538): the element is an enum whose payload is a string.
+-- An error of every build: nothing stops this program at run time.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+enum Slot { Full(String), Empty }
+func show(s: Slot) -> String {
+    match s {
+        Slot.Full(t) -> { return t.upper() }
+        Slot.Empty -> { return "empty" }
+    }
+}
+func main() {
+    var xs = [Slot.Full(name(1)), Slot.Full(name(2))]
+    for s in xs {
+        xs[0] = Slot.Empty
+        xs[1] = Slot.Empty
+        println(show(s))
+    }
+}

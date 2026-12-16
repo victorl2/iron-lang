@@ -535,7 +535,11 @@ pointers short-lived: pass them down to calls, or store a value or an
 of declaration, so a `drop` block may read a pointer to a local declared
 before its value, not after. A list or `Map` cannot be used through a
 pointer to it (E0220): go through a field (`p.items.len()`). A `for`
-loop body must not add to or remove from the list it iterates (E0346).
+loop body must not add to or remove from the list it iterates (E0346), nor
+replace one of its elements when the element owns memory (a string, a
+list, an object that holds one; E0377): the loop variable is the element
+in place. To edit elements, loop over indices:
+`for i in range(xs.len()) { xs[i] = f(xs[i]) }`.
 
 ```iron
 object Player {

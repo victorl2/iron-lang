@@ -6474,7 +6474,9 @@ static bool match_arm_views_payload(const IronHIR_MatchArm *arm) {
  *     payload after such a statement is E0377 on every build;
  *   - a part of a view (a binding of an outer arm, a `for` variable)
  *     reached through no handle or pointer: it lies in the place the view
- *     was read out of, and the hold or the pin of that place covers it. */
+ *     was read out of. For an outer arm the hold of that place covers
+ *     it. For a `for` variable nothing does: the checker rejects the
+ *     replacement of an element under its loop instead (#1538). */
 static bool match_subject_needs_hold(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *subject) {
     IronHIR_VarId root = IRON_HIR_VAR_INVALID;
     if (!subject || !iron_hir_expr_is_place(subject)) return false;
