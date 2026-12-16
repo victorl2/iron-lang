@@ -27,12 +27,12 @@ cd "${WORK}"
 
 fail() { echo "FAIL: $*"; exit 1; }
 
-"${IRONC}" build "${SRC}/examples/backtester/backtester.iron" -o bt_debug >build_debug.log 2>&1 \
+"${IRONC}" build --warnings-as-errors "${SRC}/examples/backtester/backtester.iron" -o bt_debug >build_debug.log 2>&1 \
     || { cat build_debug.log; fail "debug build"; }
 if grep -E "^(warning|error)" build_debug.log; then
     fail "the example builds with a diagnostic"
 fi
-"${IRONC}" build --release "${SRC}/examples/backtester/backtester.iron" -o bt_release >build_release.log 2>&1 \
+"${IRONC}" build --release --warnings-as-errors "${SRC}/examples/backtester/backtester.iron" -o bt_release >build_release.log 2>&1 \
     || { cat build_release.log; fail "release build"; }
 
 ./bt_debug gen bars.csv 20000 7 >/dev/null

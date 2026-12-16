@@ -19,9 +19,9 @@ WORK="$(mktemp -d -t iron-config-loader-XXXXXX)"
 trap 'rm -rf "${WORK}"' EXIT
 cd "${WORK}"
 
-"${IRONC}" build "${ROOT}/examples/config_loader/config_loader.iron" -o "${WORK}/loader_debug" > build.log 2>&1 \
+"${IRONC}" build --warnings-as-errors "${ROOT}/examples/config_loader/config_loader.iron" -o "${WORK}/loader_debug" > build.log 2>&1 \
     || { cat build.log; echo "FAIL: debug build"; exit 1; }
-"${IRONC}" build --release "${ROOT}/examples/config_loader/config_loader.iron" -o "${WORK}/loader_release" > build.log 2>&1 \
+"${IRONC}" build --release --warnings-as-errors "${ROOT}/examples/config_loader/config_loader.iron" -o "${WORK}/loader_release" > build.log 2>&1 \
     || { cat build.log; echo "FAIL: release build"; exit 1; }
 if grep -E "^(warning|error)" build.log; then echo "FAIL: the example builds with a diagnostic"; exit 1; fi
 

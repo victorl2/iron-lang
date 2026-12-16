@@ -70,6 +70,25 @@ extern char **environ;
 
 /* resolve_self_dir: fills buf with the directory containing this binary.
    Returns 0 on success, -1 on error. */
+static bool g_warnings_as_errors = false;
+
+void iron_warnings_as_errors_set(bool on) { g_warnings_as_errors = on; }
+
+int iron_warnings_as_errors_count(const Iron_DiagList *diags) {
+    if (!g_warnings_as_errors || !diags) return 0;
+    int n = 0;
+    for (int i = 0; i < diags->count; i++) {
+        const Iron_Diagnostic *d = &diags->items[i];
+        if (d->level != IRON_DIAG_WARNING) continue;
+        if (d->span.filename && iron_stdlib_origin_classify(d->span.filename) != 0) continue;
+        n++;
+    }
+    if (n > 0)
+        fprintf(stderr, "error: %d warning%s treated as %s (--warnings-as-errors, or warnings_as_errors = \"on\" in iron.toml)\n",
+                n, n == 1 ? "" : "s", n == 1 ? "an error" : "errors");
+    return n;
+}
+
 static int resolve_self_dir(char *buf, size_t buf_size) {
 #ifdef __APPLE__
     uint32_t size = (uint32_t)buf_size;
@@ -2983,6 +3002,23 @@ int iron_build(const char *source_path, const char *output_path,
         free(source);
         free(base_dir);
         return 1;
+    }
+
+    /* --warnings-as-errors: every pass that warns has run; nothing is
+     * compiled or written for a program that has a warning. */
+    if (diags.warning_count > 0 && g_warnings_as_errors) {
+        iron_diag_print_all(&diags, source);
+        if (iron_warnings_as_errors_count(&diags) > 0) {
+            iron_diaglist_free(&diags);
+            iron_lir_optimize_info_free(&optimize_info);
+            iron_arena_free(&arena);
+            free(source);
+            free(base_dir);
+            return 1;
+        }
+        /* Only the standard library warned: they were printed; go on
+         * without printing them a second time. */
+        iron_diaglist_truncate(&diags, 0);
     }
 
     iron_lir_optimize_info_free(&optimize_info);

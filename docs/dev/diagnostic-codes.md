@@ -241,6 +241,7 @@ the invalid internal state being reported.
 | W0617 | `IRON_WARN_UNKNOWN_IRON_HINT` | Compiler hint is unknown or does not apply to that declaration. | Put `//iron:fusable` above a function. | emitted |
 | W0618 | `IRON_WARN_FUSIBLE_HINT_UNMET` | `//iron:fusible` is on a function that has an effect or can panic. | A `//iron:fusible` function that prints. | emitted |
 | W0619 | `IRON_WARN_BORROW_EMPTY_LIST` | Read from a list known to be empty after `take()` or `clear()`. | With borrow checking on, read `xs[0]` immediately after `xs.take()`. | emitted |
+| W0620 | `IRON_WARN_RESULT_DISCARDED` | A `Result` used as a statement: the `Err` it may carry is dropped. | `IO.delete_file(path)` on a line of its own. | emitted |
 | W0625 | `IRON_WARN_BORROW_CONTRACT_STALE` | `iron.borrow` is out of date (`E0391` under `iron check`); also a vendored package's contract file written for other borrow rules. | `iron build` after a body edit that narrows a contract. | emitted |
 | W0630 | `IRON_WARN_SIMD_EMULATED` | A byte-table lookup uses scalar emulation for the selected target. | Call `lookup` with `--simd=off` or in a baseline x86-64 kernel. | emitted |
 | W0631 | `IRON_WARN_INLINE_NOT_HONORED` | `//iron:inline` cannot be honored. | A recursive function marked `//iron:inline`. | emitted |

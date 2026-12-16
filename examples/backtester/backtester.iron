@@ -173,7 +173,8 @@ func push_i64_le(var out: StringBuilder, value: Int) {
 }
 
 func fail(message: String) {
-    IO.write_stderr("backtester: {message}\n")
+    -- The exit status reports the failure; if standard error is closed there is nowhere left to say so.
+    val _ = IO.write_stderr("backtester: {message}\n")
     OS.exit(1)
 }
 
@@ -624,7 +625,8 @@ func number_argument(name: String, text: String) -> Int {
     match text.to_int() {
         Result.Ok(n) -> { return n }
         Result.Err(why) -> {
-            IO.write_stderr("backtester: {name} {number_problem(text, why)}\n")
+            -- The exit status reports the failure; if standard error is closed there is nowhere left to say so.
+            val _ = IO.write_stderr("backtester: {name} {number_problem(text, why)}\n")
             usage()
         }
     }
@@ -632,7 +634,8 @@ func number_argument(name: String, text: String) -> Int {
 }
 
 func usage() {
-    IO.write_stderr("usage: backtester gen BARS.csv ROWS [SEED]\n       backtester pack BARS.csv BARS.bin\n       backtester run BARS.csv|BARS.bin OUT_DIR [FAST SLOW]\n")
+    -- The exit status reports the failure; if standard error is closed there is nowhere left to say so.
+    val _ = IO.write_stderr("usage: backtester gen BARS.csv ROWS [SEED]\n       backtester pack BARS.csv BARS.bin\n       backtester run BARS.csv|BARS.bin OUT_DIR [FAST SLOW]\n")
     OS.exit(2)
 }
 

@@ -318,7 +318,7 @@ func main(args: [String]) {
         return
     }
     val server = listening.expect("listen")
-    IO.write_stdout("listening {HttpServer.port(server).expect("port of the open server")}\n")
+    IO.write_stdout("listening {HttpServer.port(server).expect("port of the open server")}\n").expect("standard output is writable")
     val st = Mutex(shared StubState())
     val poller = Http.poller(server, 30000).expect("poller")
     while OS.shutdown_signal() == 0 {

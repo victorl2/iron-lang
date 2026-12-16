@@ -16309,7 +16309,24 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
         default:
             /* Expression used as statement */
             ctx->stmt_expr = node;
-            check_expr(ctx, node);
+            {
+                /* A Result that nothing reads (#2078): the failure it may
+                 * carry is lost without a trace. Only Result; `val _ = e`
+                 * is the way to drop one on purpose. */
+                Iron_Type *st = check_expr(ctx, node);
+                if (is_prelude_result(st)) {
+                    bool call = node->kind == IRON_NODE_CALL || node->kind == IRON_NODE_METHOD_CALL;
+                    char msg[512];
+                    snprintf(msg, sizeof(msg),
+                             call ? "the '%s' this call returns is not used"
+                                  : "this '%s' value is not used",
+                             iron_type_to_string(st, ctx->arena));
+                    emit_warning(ctx, IRON_WARN_RESULT_DISCARDED, node->span, msg,
+                                 "an Err is dropped here without a trace: handle it with `match`, "
+                                 "`try` or `.expect(message)`, or write `val _ = ...` to discard "
+                                 "it on purpose");
+                }
+            }
             break;
     }
 }

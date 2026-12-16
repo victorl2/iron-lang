@@ -11,7 +11,8 @@ import time
 val VERSION = "0.1.0"
 
 func usage() {
-    IO.write_stderr("usage: inventory [--config FILE] [--check-config] [--version]\n")
+    -- Best effort: the caller exits with a failure status whether or not this is written.
+    val _ = IO.write_stderr("usage: inventory [--config FILE] [--check-config] [--version]\n")
 }
 
 func main(args: [String]) {
@@ -26,7 +27,7 @@ func main(args: [String]) {
         } elif a == "--check-config" {
             check_only = true
         } elif a == "--version" {
-            IO.write_stdout("inventory {VERSION}\n")
+            IO.write_stdout("inventory {VERSION}\n").expect("standard output is writable")
             return
         } else {
             usage()
@@ -50,7 +51,7 @@ func main(args: [String]) {
         OS.exit(2)
     }
     if check_only {
-        IO.write_stdout("configuration ok ({cfg.source})\n")
+        IO.write_stdout("configuration ok ({cfg.source})\n").expect("standard output is writable")
         return
     }
 

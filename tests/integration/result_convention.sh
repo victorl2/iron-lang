@@ -17,6 +17,9 @@
 #   accept/io_errors   every IO operation and FileHandle.open: which
 #                      IOError, with the path (Linux: it also needs
 #                      /dev/full and /proc)
+#   accept/discard     `val _ = call()` drops a Result on purpose: any
+#                      number of them in one scope, no W0620, each value
+#                      freed once (#2078)
 #   reject/*           what is not accepted, by error code (first line of
 #                      each file: `-- expect: E0NNN`)
 #
@@ -44,11 +47,24 @@ if [ "$(uname -s)" = "Linux" ] && [ -e /dev/full ] && [ -r /proc/self/status ]; 
 have_valgrind=0
 if command -v valgrind > /dev/null 2>&1; then have_valgrind=1; fi
 
-for name in methods ownership parse handles io_errors; do
+# The diagnostics of an accepted program: none, except W0620 at the
+# statements that drop a Result on purpose to show that the unused value is
+# freed there (#2078), as many as the program has such statements.
+only_dropped() {
+    local all w
+    all="$(grep -cE '^(warning|error)' "$1" || true)"
+    w="$(grep -cE '^warning\[W0620\]' "$1" || true)"
+    [ "${all}" = "${dropped}" ] && [ "${w}" = "${dropped}" ]
+}
+
+for name in methods ownership parse handles io_errors discard; do
     file="${SRC}/accept/${name}.iron"
+    dropped=0
+    if [ "${name}" = "ownership" ]; then dropped=4; fi
+    if [ "${name}" = "handles" ]; then dropped=1; fi
     if [ "${name}" = "io_errors" ] && [ "${linux}" = "0" ]; then continue; fi
     for mode in on strict; do
-        if ! "${IRONC}" check "--borrow-check=${mode}" "${file}" > check.log 2>&1 || [ -s check.log ]; then
+        if ! "${IRONC}" check "--borrow-check=${mode}" "${file}" > check.log 2>&1 || ! only_dropped check.log; then
             note "${name}: --borrow-check=${mode} reports"; head -20 check.log
         fi
     done
@@ -57,7 +73,9 @@ for name in methods ownership parse handles io_errors; do
         if ! "${IRONC}" build ${flag} "${file}" -o "${WORK}/${name}_${build}" > build.log 2>&1; then
             note "${name}: ${build} build"; head -20 build.log; continue
         fi
-        if grep -E "^(warning|error)" build.log; then note "${name}: ${build} build has a diagnostic"; fi
+        if ! only_dropped build.log; then
+            grep -E "^(warning|error)" build.log; note "${name}: ${build} build has a diagnostic"
+        fi
         rm -rf run && mkdir run
         if [ "${name}" = "io_errors" ]; then
             (cd run && printf 'first\n\nlast without newline' | "../${name}_${build}" linux) > out.txt 2>&1 || note "${name}: ${build} exits non-zero"

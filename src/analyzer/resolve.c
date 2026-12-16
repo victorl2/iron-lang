@@ -50,6 +50,8 @@ typedef struct {
      * and silently aliased to the current scope. pop_scope must skip the
      * same number of pops so the scope stack stays balanced. */
     int skipped_scope_pushes;
+    /* Top-level `val _ = e` declarations named so far (discard_global_name). */
+    int discard_globals;
     /* HARD-09 CR-03: set true when an OOM path was taken so diagnostics
      * can be suppressed cascades-style without aborting. Mirrors the
      * parser's p->in_error_recovery flag. */
@@ -142,6 +144,9 @@ static void pop_scope(ResolveCtx *ctx) {
 static void define_sym(ResolveCtx *ctx, const char *name, Iron_SymbolKind kind,
                         Iron_Node *decl_node, Iron_Span span, bool is_mutable,
                         bool is_private) {
+    /* `val _ = e` evaluates e and discards it (manual 4.1): `_` names
+     * nothing, so a scope may hold any number of them. */
+    if (kind == IRON_SYM_VARIABLE && name && strcmp(name, "_") == 0) return;
     Iron_Symbol *sym = iron_symbol_create(ctx->arena, name, kind, decl_node, span);
     /* HARD-09 CR-03: iron_symbol_create may return NULL on arena OOM.
      * Skip insertion; subsequent lookups emit "undefined identifier" which
@@ -154,6 +159,18 @@ static void define_sym(ResolveCtx *ctx, const char *name, Iron_SymbolKind kind,
                        IRON_ERR_DUPLICATE_DECL, span,
                        "duplicate declaration", NULL);
     }
+}
+
+/* A top-level `val _ = e` runs e when the program starts and keeps what it
+ * gave until the program ends, like any global, but under a name of its
+ * own: `_` names nothing, so a file may hold several, and each is a
+ * separate global of the generated program. */
+static const char *discard_global_name(ResolveCtx *ctx, const char *name) {
+    if (!name || strcmp(name, "_") != 0) return name;
+    char buf[40];
+    snprintf(buf, sizeof(buf), "__discard_%d", ++ctx->discard_globals);
+    const char *copy = iron_arena_strdup(ctx->arena, buf, strlen(buf));
+    return copy ? copy : name;
 }
 
 /* A top-level binding Pass 1a defined already (this very declaration). */
@@ -585,6 +602,7 @@ static void collect_decl(ResolveCtx *ctx, Iron_Node *node) {
                 }
             }
             if (vd->name && vd->binding_count == 0) {
+                vd->name = discard_global_name(ctx, vd->name);
                 define_sym(ctx, vd->name, IRON_SYM_VARIABLE, node, vd->span,
                            /*is_mutable=*/false, /*is_private=*/false);
                 if (vd->is_pub) {
@@ -597,6 +615,7 @@ static void collect_decl(ResolveCtx *ctx, Iron_Node *node) {
         case IRON_NODE_VAR_DECL: {
             Iron_VarDecl *vd = (Iron_VarDecl *)node;
             if (vd->name) {
+                vd->name = discard_global_name(ctx, vd->name);
                 define_sym(ctx, vd->name, IRON_SYM_VARIABLE, node, vd->span,
                            /*is_mutable=*/true, /*is_private=*/false);
                 if (vd->is_pub) {
