@@ -155,8 +155,10 @@ void test_udp_sendto_closed_socket(void) {
     uint8_t bytes[8];
     Iron_UdpRecvResult rr = Iron_UdpSocket_recvfrom_result(r.v0, bytes, sizeof(bytes), 50);
     TEST_ASSERT_EQUAL_INT(IRON_ERR_NET_CLOSED, rr.err.code);
-    Iron_UdpPacket packet = Iron_udpsocket_recvfrom(r.v0, 8, 50);
-    TEST_ASSERT_EQUAL_INT(IRON_ERR_NET_CLOSED, packet.error.code);
+    /* the Iron side: the packet alone, the cause in the last error */
+    Iron_UdpPacket packet = Iron_udpsocket__recvfrom(r.v0, 8, 50);
+    TEST_ASSERT_EQUAL_INT(0, (int)iron_string_byte_len(&packet.data));
+    TEST_ASSERT_EQUAL_INT(13 /* Closed */, (int)Iron_net__error_kind());
     /* still open: it waits for a datagram instead of failing */
     rr = Iron_UdpSocket_recvfrom_result(next.v0, bytes, sizeof(bytes), 50);
     TEST_ASSERT_EQUAL_INT(IRON_ERR_NET_TIMEOUT, rr.err.code);
@@ -205,9 +207,9 @@ void test_udp_iron_packet_roundtrip(void) {
     TEST_ASSERT_EQUAL_INT(0, sent.v1.code);
     TEST_ASSERT_EQUAL_INT((int)sizeof(payload), (int)sent.v0);
 
-    Iron_UdpPacket packet = Iron_udpsocket_recvfrom(receiver.v0, 64, TEST_IO_TIMEOUT_MS);
-    TEST_ASSERT_EQUAL_INT(0, packet.error.code);
-    TEST_ASSERT_EQUAL_INT(0, packet.truncated);
+    Iron_UdpPacket packet = Iron_udpsocket__recvfrom(receiver.v0, 64, TEST_IO_TIMEOUT_MS);
+    TEST_ASSERT_EQUAL_INT(0, (int)Iron_net__error_kind());
+    TEST_ASSERT_FALSE(packet.truncated);
     TEST_ASSERT_EQUAL_INT((int)sizeof(payload),
                           (int)iron_string_byte_len(&packet.data));
     TEST_ASSERT_EQUAL_MEMORY(payload, iron_string_cstr(&packet.data), sizeof(payload));
@@ -233,9 +235,10 @@ void test_udp_iron_packet_truncation(void) {
         udp_bound_port(receiver.v0), TEST_IO_TIMEOUT_MS);
     TEST_ASSERT_EQUAL_INT(0, sent.v1.code);
 
-    Iron_UdpPacket packet = Iron_udpsocket_recvfrom(receiver.v0, 4, TEST_IO_TIMEOUT_MS);
-    TEST_ASSERT_EQUAL_INT(IRON_ERR_NET_MSG_TOO_LARGE, packet.error.code);
-    TEST_ASSERT_EQUAL_INT(1, packet.truncated);
+    /* a datagram longer than max_bytes is a datagram, marked truncated */
+    Iron_UdpPacket packet = Iron_udpsocket__recvfrom(receiver.v0, 4, TEST_IO_TIMEOUT_MS);
+    TEST_ASSERT_EQUAL_INT(0, (int)Iron_net__error_kind());
+    TEST_ASSERT_TRUE(packet.truncated);
     TEST_ASSERT_EQUAL_INT(4, (int)iron_string_byte_len(&packet.data));
     TEST_ASSERT_EQUAL_MEMORY("abcd", iron_string_cstr(&packet.data), 4);
     TEST_ASSERT_EQUAL_MEMORY("127.0.0.1", iron_string_cstr(&packet.address), 9);
@@ -258,8 +261,9 @@ void test_udp_iron_zero_length_packet(void) {
         udp_bound_port(receiver.v0), TEST_IO_TIMEOUT_MS);
     TEST_ASSERT_EQUAL_INT(0, sent.v1.code);
 
-    Iron_UdpPacket packet = Iron_udpsocket_recvfrom(receiver.v0, 4, TEST_IO_TIMEOUT_MS);
-    TEST_ASSERT_EQUAL_INT(0, packet.error.code);
+    Iron_UdpPacket packet = Iron_udpsocket__recvfrom(receiver.v0, 4, TEST_IO_TIMEOUT_MS);
+    TEST_ASSERT_EQUAL_INT(0, (int)Iron_net__error_kind());
+    TEST_ASSERT_FALSE(packet.truncated);
     TEST_ASSERT_EQUAL_INT(0, (int)iron_string_byte_len(&packet.data));
     TEST_ASSERT_EQUAL_INT(9, (int)iron_string_byte_len(&packet.address));
 

@@ -463,12 +463,12 @@ void test_tcp_iron_read_returns_binary_string(void) {
     TEST_ASSERT_EQUAL_INT(0, sent.v1.code);
     TEST_ASSERT_EQUAL_INT64(4, sent.v0);
 
-    Iron_Result_String_NetError received = Iron_tcpsocket_read(server.v0, 4, TEST_IO_TIMEOUT_MS);
+    Iron_Result_String_NetError received = Iron_TcpSocket_read_string_result(server.v0, 4, TEST_IO_TIMEOUT_MS);
     TEST_ASSERT_EQUAL_INT(0, received.v1.code);
     TEST_ASSERT_EQUAL_size_t(4, iron_string_byte_len(&received.v0));
     TEST_ASSERT_EQUAL_MEMORY(binary, iron_string_cstr(&received.v0), sizeof(binary));
 
-    Iron_Result_String_NetError invalid = Iron_tcpsocket_read(server.v0, -1, TEST_IO_TIMEOUT_MS);
+    Iron_Result_String_NetError invalid = Iron_TcpSocket_read_string_result(server.v0, -1, TEST_IO_TIMEOUT_MS);
     TEST_ASSERT_EQUAL_INT(IRON_ERR_NET_INVALID_ARGUMENT, invalid.v1.code);
 
     Iron_TcpSocket_close(server.v0);
@@ -522,9 +522,9 @@ void test_tcp_stale_value_reaches_no_other_socket(void) {
     TEST_ASSERT_EQUAL_INT64(0, w.v0);
     Iron_Result_Int_Error r = Iron_TcpSocket_read_result(stale, buf, sizeof(buf), 100);
     TEST_ASSERT_EQUAL_INT(IRON_ERR_NET_CLOSED, r.v1.code);
-    Iron_Result_Int_Error whole = Iron_tcpsocket_write(stale, make_iron_string("stale"), 100);
+    Iron_Result_Int_Error whole = Iron_TcpSocket_write_string_result(stale, make_iron_string("stale"), 100);
     TEST_ASSERT_EQUAL_INT(IRON_ERR_NET_CLOSED, whole.v1.code);
-    Iron_Result_String_NetError text = Iron_tcpsocket_read(stale, 16, 100);
+    Iron_Result_String_NetError text = Iron_TcpSocket_read_string_result(stale, 16, 100);
     TEST_ASSERT_EQUAL_INT(IRON_ERR_NET_CLOSED, text.v1.code);
     Iron_TcpSocket_close(stale);
     Iron_TcpSocket_close(first.v0);

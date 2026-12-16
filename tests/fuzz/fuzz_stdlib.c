@@ -134,18 +134,18 @@ static void fuzz_numbers(const uint8_t *data, size_t n) {
 
 static void fuzz_addresses(const uint8_t *data, size_t n) {
     Iron_String s = iron_string_from_cstr((const char *)data, n);
-    Iron_Result_IPv4Addr_NetError a = Iron_ipv4addr_parse(s);
+    Iron_Result_IPv4Addr_NetError a = Iron_Net_ipv4addr_parse_result(s);
     if (a.v1.code == 0) {
-        Iron_String t = Iron_ipv4addr_format(a.v0);
-        Iron_Result_IPv4Addr_NetError b = Iron_ipv4addr_parse(t);
+        Iron_String t = Iron_Net_ipv4addr_format(a.v0);
+        Iron_Result_IPv4Addr_NetError b = Iron_Net_ipv4addr_parse_result(t);
         CHECK(b.v1.code == 0 && b.v0.a == a.v0.a && b.v0.b == a.v0.b &&
               b.v0.c == a.v0.c && b.v0.d == a.v0.d);
         iron_string_release(&t);
     }
-    Iron_Result_IPv6Addr_NetError c = Iron_ipv6addr_parse(s);
+    Iron_Result_IPv6Addr_NetError c = Iron_Net_ipv6addr_parse_result(s);
     if (c.v1.code == 0) {
-        Iron_String t = Iron_ipv6addr_format(c.v0);
-        Iron_Result_IPv6Addr_NetError d = Iron_ipv6addr_parse(t);
+        Iron_String t = Iron_Net_ipv6addr_format(c.v0);
+        Iron_Result_IPv6Addr_NetError d = Iron_Net_ipv6addr_parse_result(t);
         bool zone_pct = iron_string_byte_len(&c.v0.zone) >= 2 &&
                         memcmp(iron_string_cstr(&c.v0.zone), "25", 2) == 0;
         /* (a zone starting with "25" reads back as the %25 URL form) */

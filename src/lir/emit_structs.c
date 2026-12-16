@@ -1027,7 +1027,6 @@ static void emit_ensure_enum_list(EmitCtx *ctx, const Iron_Type *et) {
                                                : emit_mangle_name(et->enu.decl->name, ctx->arena);
     if (shgeti(ctx->emitted_mono_list_types, mangled) >= 0) return;
     shput(ctx->emitted_mono_list_types, mangled, true);
-    if (et->enu.decl->name && strcmp(et->enu.decl->name, "Address") == 0) return;
     /* The struct is defined with the enum's forward declaration; an enum
      * payload may have declared the prototypes already (emit_enum_decl). */
     char early[256];
@@ -1177,9 +1176,7 @@ static void early_nested_list_decls(EmitCtx *ctx, const Iron_Type *t, int depth)
             }
             if (x->kind == IRON_TYPE_ARRAY && x->array.size < 0 && !x->array.is_bounded &&
                 x->array.elem && x->array.elem->kind == IRON_TYPE_ENUM &&
-                x->array.elem->enu.decl && x->array.elem->enu.decl->has_payloads &&
-                !(x->array.elem->enu.decl->name &&
-                  strcmp(x->array.elem->enu.decl->name, "Address") == 0)) {
+                x->array.elem->enu.decl && x->array.elem->enu.decl->has_payloads) {
                 const Iron_Type *el = x->array.elem;
                 const char *em = el->enu.mangled_name ? el->enu.mangled_name
                                                       : emit_mangle_name(el->enu.decl->name, ctx->arena);
@@ -1701,14 +1698,13 @@ static void emit_enum_decl(EmitCtx *ctx, IronLIR_TypeDecl *td) {
          * an object may then have a [Enum] field (it used the type before
          * its definition and the C did not compile). The prototypes and
          * the implementation still go where the list is needed. */
-        if (!ed->name || strcmp(ed->name, "Address") != 0)
-            iron_strbuf_appendf(&ctx->forward_decls,
-                "typedef struct Iron_List_%s {\n"
-                "    %s *items;\n"
-                "    int64_t count;\n"
-                "    int64_t capacity;\n    uint16_t storage_align;\n"
-                "} Iron_List_%s;\n",
-                mangled, mangled, mangled);
+        iron_strbuf_appendf(&ctx->forward_decls,
+            "typedef struct Iron_List_%s {\n"
+            "    %s *items;\n"
+            "    int64_t count;\n"
+            "    int64_t capacity;\n    uint16_t storage_align;\n"
+            "} Iron_List_%s;\n",
+            mangled, mangled, mangled);
 
         /* Tag enum */
         iron_strbuf_appendf(&ctx->struct_bodies, "typedef enum %s_Tag {\n", mangled);
@@ -1745,8 +1741,7 @@ static void emit_enum_decl(EmitCtx *ctx, IronLIR_TypeDecl *td) {
                 if (!ft || ft->kind != IRON_TYPE_ARRAY || ft->array.size >= 0 ||
                     ft->array.is_bounded || !ft->array.elem) continue;
                 Iron_Type *el = ft->array.elem;
-                if (el->kind != IRON_TYPE_ENUM || !el->enu.decl || !el->enu.decl->has_payloads ||
-                    (el->enu.decl->name && strcmp(el->enu.decl->name, "Address") == 0))
+                if (el->kind != IRON_TYPE_ENUM || !el->enu.decl || !el->enu.decl->has_payloads)
                     continue;
                 const char *em = el->enu.mangled_name ? el->enu.mangled_name
                                                       : emit_mangle_name(el->enu.decl->name, ctx->arena);

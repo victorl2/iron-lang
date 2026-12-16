@@ -401,7 +401,7 @@ static Iron_HttpRequest parse_raw_request(const char *wire, int64_t max_body) {
     memset(&out, 0, sizeof(out));
     int64_t port = 0;
     Iron_HttpServer server = make_server(&port);
-    Iron_Result_TcpSocket_Error dial = Iron_net_tcp_dial(
+    Iron_Result_TcpSocket_Error dial = Iron_Net_tcp_dial_result(
         istr("127.0.0.1"), port, TEST_IO_TIMEOUT_MS);
     if (dial.v1.code != 0) {
         out.error = dial.v1.code;

@@ -1501,7 +1501,7 @@ Iron_HttpConnectionResult Iron_httpserver_accept(Iron_HttpServer server,
     out.connection.fd = -1;
     out.error_message = http_str("");
     Iron_TcpListener listener = { server.fd, 0 };
-    Iron_Result_TcpSocket_Error ar = Iron_tcplistener_accept(listener, timeout);
+    Iron_Result_TcpSocket_Error ar = Iron_TcpListener_accept_result(listener, timeout);
     out.connection.fd = ar.v0.fd;
     out.error = ar.v1.code;
     if (out.error) out.error_message = http_str(http_error_message(out.error));
@@ -1618,7 +1618,7 @@ Iron_HttpsPendingConnectionResult Iron_httpsserver_accept_tcp(
         int remaining = Iron_deadline_remaining_ms(deadline);
         if (remaining < 0) remaining = 0;
         int slice = remaining > 100 ? 100 : remaining;
-        accepted = Iron_tcplistener_accept(listener, slice);
+        accepted = Iron_TcpListener_accept_result(listener, slice);
         if (http_handle_closing(server.context)) {
             if (accepted.v1.code == 0) Iron_tcpsocket_close(accepted.v0);
             accepted.v0.fd = -1;

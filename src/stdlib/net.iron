@@ -1,35 +1,101 @@
--- stdlib/net.iron -- Iron-side TCP surface for Phase 59 P02.
+-- net.iron -- TCP, UDP, IP addresses and name resolution.
 --
--- All timeouts are Int milliseconds (NOT Duration). Per the 2026-04-10
--- CONTEXT.md revision, Iron does not support function overloading and
--- adding it is out of scope for the Networking milestone, so the net
--- stdlib intentionally takes plain Int rather than a Duration value
--- type. Duration (declared in stdlib/time.iron) is still available for
--- future phases but is NOT used in net.* signatures.
+-- An operation that can fail returns a Result whose error is a NetError:
+-- which failure it was, the address it concerns and the system's error
+-- number. Nothing here reports failure as a socket that is not one, an
+-- empty string, a zero count or a zero address (manual 9.11).
 --
--- The empty-body `{}` stubs are recognised by the Iron compiler as
--- foreign-method stubs: they lower to a direct call to
---   Iron_<typename_lowercased>_<method> (args...)
--- at the C level. The implementations live in src/stdlib/iron_net.c.
+-- Every timeout is an Int in milliseconds and is one budget for the whole
+-- call; 0 or less means "try once, do not wait".
 --
--- Tuple returns (sock, err) are legal since Phase 59 P01d shipped full
--- tuple codegen. The NetError object below pairs with the C
--- Iron_NetError struct and carries the IRON_ERR_NET_* code from
--- iron_errors.h.
+-- The functions whose name starts with `_` are the runtime's side of the
+-- operations (iron_net.c). Each answers with the value alone and leaves
+-- the cause of a failure in the thread's last network error, which the
+-- operation reads at once.
 
-object NetError {
-    val code: Int
+-- What a failed network operation knows.
+--
+-- An endpoint is an address and a port as text, "127.0.0.1:8080" or
+-- "[::1]:8080": the address a connection was tried to, the peer of a
+-- connection, the address a listener or a UDP socket is bound to, the
+-- destination of a datagram. When no address is known yet it is the host
+-- and port as they were given ("example.com:80"), and it is "" for a
+-- socket value the library did not make whose address the system does
+-- not tell.
+--
+-- An error number is the system's (errno; the Winsock error on Windows),
+-- so its values differ between systems.
+enum NetError {
+    -- An argument the call cannot use; the value is the parameter's name:
+    -- "port", "max_bytes", "host", "name", "zone".
+    InvalidArgument(String),
+    -- Text that is not an IP address (parse), or an address value that
+    -- names none, written out (a send to IPv4Addr(127, 0, 0, 300)).
+    BadAddress(String),
+    -- Name resolution failed: the host, the getaddrinfo code and its text.
+    Resolve(String, Int, String),
+    -- Nothing accepts connections there: endpoint, error number.
+    Refused(String, Int),
+    -- No route to the host or the network: endpoint, error number.
+    Unreachable(String, Int),
+    -- The address is already bound: endpoint, error number.
+    AddressInUse(String, Int),
+    -- The address is not one of this machine: endpoint, error number.
+    AddressNotAvailable(String, Int),
+    -- The system refused (a privileged port): endpoint, error number.
+    PermissionDenied(String, Int),
+    -- The connection was reset or aborted, or the peer no longer reads
+    -- (a broken pipe): endpoint, error number, and the bytes written
+    -- before it (0 outside write).
+    Reset(String, Int, Int),
+    -- The budget ended: endpoint, the timeout in milliseconds, and the
+    -- bytes written before it (0 outside write).
+    TimedOut(String, Int, Int),
+    -- The datagram is larger than can be sent: endpoint, its length.
+    MessageTooLarge(String, Int),
+    OutOfMemory,
+    -- The socket is not open: the program closed it, through this value
+    -- or a copy, before the call or while it waited; or the value never
+    -- held a socket.
+    Closed,
+    -- Anything else: endpoint, error number (0 when the system gave
+    -- none) and the message.
+    Other(String, Int, String),
+}
+
+-- The NetError for the failure the runtime recorded last on this thread;
+-- the operation that failed calls it at once. `host` is what a Resolve
+-- names, `given` the endpoint when the runtime knows no address, and
+-- `timeout` the budget of the call.
+func __net_error(host: String, given: String, timeout: Int) -> NetError {
+    val kind = Net._error_kind()
+    if kind == 1 { return NetError.InvalidArgument(Net._error_argument()) }
+    if kind == 3 { return NetError.Resolve(host, Net._error_errno(), Net._error_message()) }
+    if kind == 12 { return NetError.OutOfMemory }
+    if kind == 13 { return NetError.Closed }
+    var endpoint = Net._error_endpoint()
+    if endpoint == "" { endpoint = given }
+    if kind == 2 { return NetError.BadAddress(endpoint) }
+    if kind == 4 { return NetError.Refused(endpoint, Net._error_errno()) }
+    if kind == 5 { return NetError.Unreachable(endpoint, Net._error_errno()) }
+    if kind == 6 { return NetError.AddressInUse(endpoint, Net._error_errno()) }
+    if kind == 7 { return NetError.AddressNotAvailable(endpoint, Net._error_errno()) }
+    if kind == 8 { return NetError.PermissionDenied(endpoint, Net._error_errno()) }
+    if kind == 9 { return NetError.Reset(endpoint, Net._error_errno(), Net._error_count()) }
+    if kind == 10 { return NetError.TimedOut(endpoint, timeout, Net._error_count()) }
+    if kind == 11 { return NetError.MessageTooLarge(endpoint, Net._error_count()) }
+    return NetError.Other(endpoint, Net._error_errno(), Net._error_message())
 }
 
 -- A socket value is a small record that copies freely (into a task, a
 -- list, another variable); every copy names the same socket. `fd` is the
--- descriptor, -1 when the operation that returned the value failed.
--- `stamp` says which socket the value owns: the library sets it when it
--- opens the socket, and an operation acts on the descriptor only while
--- the socket is still open under that stamp. So once a socket is closed,
--- through any copy, a second close does nothing and a read, write or
--- accept through any copy fails with code 1013; none of them can reach a
--- file or socket the program opened under the same number since.
+-- descriptor. `stamp` says which socket the value owns: the library sets
+-- it when it opens the socket, and an operation acts on the descriptor
+-- only while the socket is still open under that stamp. So once a socket
+-- is closed, through any copy, a second close does nothing and a read,
+-- write or accept through any copy fails with NetError.Closed; none of
+-- them can reach a file or socket the program opened under the same
+-- number since.
 --
 -- A value written by hand takes stamp 0: it owns nothing, and an
 -- operation on it acts on whatever descriptor has the number `fd`.
@@ -49,66 +115,109 @@ object TcpListener {
 object Net {}
 
 patch object Net {
-    -- TCP client / server
-    static func tcp_dial(host: String, port: Int, timeout: Int) -> (TcpSocket, NetError) {}
-    static func tcp_listen(host: String, port: Int) -> (TcpListener, NetError) {}
+    -- Connects to host:port. The host is an address or a name; every
+    -- address the name has is tried in turn within the one budget, and
+    -- when none connects the error is that of the last one tried, with
+    -- its address. Name resolution itself is not bounded by `timeout`.
+    static func tcp_dial(host: String, port: Int, timeout: Int) -> Result[TcpSocket, NetError] {
+        val socket = Net._tcp_dial(host, port, timeout)
+        if Net._error_kind() != 0 { return Result.Err(__net_error(host, "{host}:{port}", timeout)) }
+        return Result.Ok(socket)
+    }
+
+    -- Listens on host:port. An empty host is every address; port 0 asks
+    -- the system for a free port.
+    static func tcp_listen(host: String, port: Int) -> Result[TcpListener, NetError] {
+        val listener = Net._tcp_listen(host, port)
+        if Net._error_kind() != 0 { return Result.Err(__net_error(host, "{host}:{port}", 0)) }
+        return Result.Ok(listener)
+    }
+
+    static func _tcp_dial(host: String, port: Int, timeout: Int) -> TcpSocket {}
+    static func _tcp_listen(host: String, port: Int) -> TcpListener {}
+
+    -- The thread's last network error (iron_net.c).
+    //iron:caps none
+    static func _error_kind() -> Int {}
+    //iron:caps none
+    static func _error_errno() -> Int {}
+    //iron:caps none
+    static func _error_count() -> Int {}
+    //iron:caps none
+    static func _error_argument() -> String {}
+    //iron:caps none
+    static func _error_endpoint() -> String {}
+    //iron:caps none
+    static func _error_message() -> String {}
 }
 
 patch object TcpListener {
-    -- Listener accept / close. Closing a listener another task is
-    -- accepting on makes that accept return code 1013; a second close,
-    -- through this value or a copy, does nothing.
-    static func accept(l: TcpListener, timeout: Int) -> (TcpSocket, NetError) {}
+    -- The next connection. No client within the budget is
+    -- NetError.TimedOut; a listener another task closed meanwhile is
+    -- NetError.Closed, which is how an accept loop is told to stop.
+    static func accept(l: TcpListener, timeout: Int) -> Result[TcpSocket, NetError] {
+        val socket = TcpListener._accept(l, timeout)
+        if Net._error_kind() != 0 { return Result.Err(__net_error("", "", timeout)) }
+        return Result.Ok(socket)
+    }
+
+    -- Closes the listener. A second close, through this value or a copy,
+    -- does nothing. Nothing a caller could act on can fail here.
     static func close(l: TcpListener) {}
+
+    static func _accept(l: TcpListener, timeout: Int) -> TcpSocket {}
 }
 
 patch object TcpSocket {
-    -- Socket read / write / close. `read` returns up to `max_bytes` as an
-    -- immutable, binary-safe String; embedded zero bytes are preserved.
-    static func read(s: TcpSocket, max_bytes: Int, timeout: Int) -> (String, NetError) {}
-    static func write(s: TcpSocket, buf: String, timeout: Int) -> (Int, NetError) {}
+    -- What one read gives, up to `max_bytes`, as a binary-safe String
+    -- (zero bytes are kept); null once the peer has closed the stream.
+    -- Nothing to read within the budget is NetError.TimedOut. A
+    -- `max_bytes` of 0 reads nothing and is "".
+    static func read(s: TcpSocket, max_bytes: Int, timeout: Int) -> Result[String?, NetError] {
+        val data = TcpSocket._read(s, max_bytes, timeout)
+        val kind = Net._error_kind()
+        if kind == -1 { return Result.Ok(null) }
+        if kind != 0 { return Result.Err(__net_error("", "", timeout)) }
+        return Result.Ok(data)
+    }
+
+    -- Writes all of `buf` within the budget. On NetError.TimedOut and
+    -- NetError.Reset the last value is the number of bytes that were
+    -- written before the failure.
+    static func write(s: TcpSocket, buf: String, timeout: Int) -> Result[Void, NetError] {
+        if TcpSocket._write(s, buf, timeout) != 0 { return Result.Err(__net_error("", "", timeout)) }
+        return Result.Ok()
+    }
+
     -- Closes the socket. A second close, through this value or a copy,
-    -- does nothing; a read or write through one fails with code 1013, as
-    -- does one another task had in progress.
+    -- does nothing; a read or write through one fails with
+    -- NetError.Closed, as does one another task had in progress. Nothing
+    -- a caller could act on can fail here.
     static func close(s: TcpSocket) {}
+
+    static func _read(s: TcpSocket, max_bytes: Int, timeout: Int) -> String {}
+    static func _write(s: TcpSocket, buf: String, timeout: Int) -> Int {}
 }
 
--- ── Phase 59 P03: UDP + IP address types ──────────────────────────────
---
--- UDP socket handle. Layout matches Iron_UdpSocket in iron_net.h; `stamp`
--- is as for TcpSocket.
+-- A UDP socket; `fd` and `stamp` are as for TcpSocket.
 //iron:caps net
 object UdpSocket {
     val fd: Int
     val stamp: Int
 }
 
--- A received datagram and its sender. `data` is binary-safe, `address` is
--- numeric (with `%zone` on scoped IPv6), and `truncated` is 1 when the
--- datagram exceeded the caller's `max_bytes` buffer. In that case `data`
--- contains the captured prefix and `error.code` is NET_MSG_TOO_LARGE (1018).
+-- A received datagram and its sender. `data` is binary-safe and `address`
+-- is numeric (with `%zone` on scoped IPv6). A datagram longer than the
+-- `max_bytes` of the receive is still a datagram: `data` holds its first
+-- `max_bytes` bytes and `truncated` is true.
 object UdpPacket {
     val data: String
     val address: String
     val port: Int
-    val truncated: Int
-    val error: NetError
+    val truncated: Bool
 }
 
--- IPv4 address. The C side stores 4 raw octets in a uint8_t[4]; the Iron
--- side exposes them as four Int fields for ergonomic pattern access and
--- because Iron has no fixed-size byte-array type. The compiler lowers
--- each `val` to a 64-bit field. This is NOT layout-compatible with the
--- raw Iron_IPv4Addr C struct — the Iron-side wrapper is a wider mirror
--- of the C payload, and parse/format go through the C helpers by value.
--- For tuple returns, the IPv4 value flows end-to-end only via the C
--- Iron_Net_ipv4addr_parse path which is an extern declaration in the
--- generated C (it returns the C struct directly and the Iron side
--- accesses the fields through a mirrored object).
---
--- For Phase 59 P03, Iron code never constructs IPv4Addr by hand — it
--- always receives one from parse() or as a sender in UdpRecv. If a
--- future phase needs literal construction, it can add a helper.
+-- An IPv4 address: its four octets, each 0..255.
 //iron:caps none
 object IPv4Addr {
     val a: Int
@@ -117,69 +226,129 @@ object IPv4Addr {
     val d: Int
 }
 
--- IPv6 address. `bytes` is a 16-octet String (raw bytes). `zone` is the
--- zone identifier (empty when absent). Stored via String to keep the
--- wrapper free of Iron array quirks.
+-- An IPv6 address. `bytes` is its 16 octets as a String of raw bytes;
+-- `zone` is the zone identifier, empty when absent.
 //iron:caps none
 object IPv6Addr {
     val bytes: String
     val zone: String
 }
 
--- Address ADT (the Iron frontend keyword is `enum`, not `variant`;
--- this is the tagged union that Phase 59 P04 DNS will return as
--- `[Address]`).
+-- An address of either family, as name resolution returns them.
 enum Address {
     V4(IPv4Addr),
     V6(IPv6Addr),
 }
 
 patch object Net {
-    -- UDP bind on host:port. A port of 0 asks the OS to assign an ephemeral
-    -- port. When host is "::" the socket is dual-stack (IPV6_V6ONLY=0).
-    static func udp_bind(host: String, port: Int) -> (UdpSocket, NetError) {}
+    -- Binds a UDP socket to host:port. Port 0 asks the system for a free
+    -- port. When host is "::" the socket also receives IPv4 datagrams.
+    static func udp_bind(host: String, port: Int) -> Result[UdpSocket, NetError] {
+        val socket = Net._udp_bind(host, port)
+        if Net._error_kind() != 0 { return Result.Err(__net_error(host, "{host}:{port}", 0)) }
+        return Result.Ok(socket)
+    }
 
-    -- Flat UDP sendto helpers. The Iron-side `UdpSocket.sendto(addr: Address,
-    -- ...)` stub pattern-matches and dispatches into one of these. Tests and
-    -- downstream code that already know the address family can call the flat
-    -- helpers directly.
-    static func udp_sendto_v4(s: UdpSocket, buf: String, addr: IPv4Addr, port: Int, timeout: Int) -> (Int, NetError) {}
-    static func udp_sendto_v6(s: UdpSocket, buf: String, addr: IPv6Addr, port: Int, timeout: Int) -> (Int, NetError) {}
+    -- Sends `buf` as one datagram to addr:port. The endpoint of an error
+    -- is the destination.
+    static func udp_sendto_v4(s: UdpSocket, buf: String, addr: IPv4Addr, port: Int, timeout: Int) -> Result[Void, NetError] {
+        if not __ipv4_valid(addr) {
+            return Result.Err(NetError.BadAddress("{addr.a}.{addr.b}.{addr.c}.{addr.d}"))
+        }
+        if Net._udp_sendto_v4(s, buf, addr, port, timeout) != 0 { return Result.Err(__net_error("", "", timeout)) }
+        return Result.Ok()
+    }
+
+    -- The same for an IPv6 destination. A zone is the name or the number
+    -- of an interface; one that names none is
+    -- NetError.InvalidArgument("zone").
+    static func udp_sendto_v6(s: UdpSocket, buf: String, addr: IPv6Addr, port: Int, timeout: Int) -> Result[Void, NetError] {
+        if addr.bytes.byte_len() != 16 {
+            return Result.Err(NetError.BadAddress("an IPv6 address of {addr.bytes.byte_len()} bytes"))
+        }
+        if Net._udp_sendto_v6(s, buf, addr, port, timeout) != 0 { return Result.Err(__net_error("", "", timeout)) }
+        return Result.Ok()
+    }
+
+    static func _udp_bind(host: String, port: Int) -> UdpSocket {}
+    static func _udp_sendto_v4(s: UdpSocket, buf: String, addr: IPv4Addr, port: Int, timeout: Int) -> Int {}
+    static func _udp_sendto_v6(s: UdpSocket, buf: String, addr: IPv6Addr, port: Int, timeout: Int) -> Int {}
 }
 
 patch object UdpSocket {
-    -- Receive one datagram. A successful zero-length datagram has empty `data`
-    -- and error.code == 0; a timeout has error.code == 1004. `max_bytes` must be
-    -- positive, and the timeout is a single deadline budget in milliseconds.
-    static func recvfrom(s: UdpSocket, max_bytes: Int, timeout: Int) -> UdpPacket {}
+    -- Receives one datagram. `max_bytes` must be positive. No datagram
+    -- within the budget is NetError.TimedOut; a datagram of length zero
+    -- is a packet whose `data` is "".
+    static func recvfrom(s: UdpSocket, max_bytes: Int, timeout: Int) -> Result[UdpPacket, NetError] {
+        val packet = UdpSocket._recvfrom(s, max_bytes, timeout)
+        if Net._error_kind() != 0 { return Result.Err(__net_error("", "", timeout)) }
+        return Result.Ok(packet)
+    }
 
     -- Closes the socket. A second close, through this value or a copy,
-    -- does nothing.
+    -- does nothing. Nothing a caller could act on can fail here.
     static func close(s: UdpSocket) {}
+
+    static func _recvfrom(s: UdpSocket, max_bytes: Int, timeout: Int) -> UdpPacket {}
+}
+
+-- Whether every octet is 0..255.
+func __ipv4_valid(a: IPv4Addr) -> Bool {
+    return a.a >= 0 and a.a <= 255 and a.b >= 0 and a.b <= 255 and a.c >= 0 and a.c <= 255 and a.d >= 0 and a.d <= 255
 }
 
 patch object IPv4Addr {
-    -- ── IP address parse / format ──────────────────────────────────────────
-    static func parse(s: String) -> (IPv4Addr, NetError) {}
-    static func format(a: IPv4Addr) -> String {}
+    -- The address written as "a.b.c.d". Any other text is
+    -- NetError.BadAddress with that text.
+    static func parse(s: String) -> Result[IPv4Addr, NetError] {
+        val address = IPv4Addr._parse(s)
+        if Net._error_kind() != 0 { return Result.Err(NetError.BadAddress(s)) }
+        return Result.Ok(address)
+    }
+
+    -- The text form. An octet outside 0..255 stops the program: such a
+    -- value is not an address.
+    static func format(a: IPv4Addr) -> String {
+        assert(__ipv4_valid(a), "IPv4Addr.format: an octet is outside 0..255")
+        return IPv4Addr._format(a)
+    }
+
+    static func _parse(s: String) -> IPv4Addr {}
+    static func _format(a: IPv4Addr) -> String {}
 }
+
 patch object IPv6Addr {
-    static func parse(s: String) -> (IPv6Addr, NetError) {}
-    static func format(a: IPv6Addr) -> String {}
+    -- The address in any of its text forms, with an optional `%zone`
+    -- (also written `%25zone`, as in a URL). Any other text is
+    -- NetError.BadAddress with that text.
+    static func parse(s: String) -> Result[IPv6Addr, NetError] {
+        val address = IPv6Addr._parse(s)
+        if Net._error_kind() != 0 { return Result.Err(NetError.BadAddress(s)) }
+        return Result.Ok(address)
+    }
+
+    -- The text form, with `%zone` when the address has one. `bytes` that
+    -- is not 16 bytes long stops the program: such a value is not an
+    -- address.
+    static func format(a: IPv6Addr) -> String {
+        assert(a.bytes.byte_len() == 16, "IPv6Addr.format: bytes is not 16 bytes long")
+        return IPv6Addr._format(a)
+    }
+
+    static func _parse(s: String) -> IPv6Addr {}
+    static func _format(a: IPv6Addr) -> String {}
 }
 
 patch object Net {
-    -- ── Phase 59 P04: DNS ──────────────────────────────────────────────────
-    --
-    -- Resolves a hostname to a list of Address values. The resolver runs
-    -- asynchronously on Iron_io_pool (an elastic thread pool); on timeout
-    -- the worker is marked "leaked" (abandoned-flag variant) so a
-    -- replacement thread is spawned on demand and the caller returns
-    -- promptly with a typed IRON_ERR_NET_TIMEOUT instead of hanging.
-    --
-    -- Example:
-    --   val (addrs, err) = Net.lookup_host("example.com", 2000)
-    --   if err.code != 0 { ... handle error ... }
-    --   for a in addrs { match a { ... } }
-    static func lookup_host(name: String, timeout: Int) -> ([Address], NetError) {}
+    -- The addresses of a host name, or of an address written as text.
+    -- The lookup runs on another thread, so the budget bounds it: no
+    -- answer in time is NetError.TimedOut. A name that does not resolve
+    -- is NetError.Resolve.
+    static func lookup_host(name: String, timeout: Int) -> Result[[Address], NetError] {
+        var addresses = Net._lookup_host(name, timeout)
+        if Net._error_kind() != 0 { return Result.Err(__net_error(name, name, timeout)) }
+        return Result.Ok(addresses.take())
+    }
+
+    static func _lookup_host(name: String, timeout: Int) -> [Address] {}
 }
