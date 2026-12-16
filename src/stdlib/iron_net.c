@@ -2338,6 +2338,41 @@ int64_t Iron_net__error_kind(void) {
     }
 }
 
+/* ── For the modules of the library built on the engines (http) ──────────
+ *
+ * An engine answers with a code; what it knew when it failed stays in the
+ * thread's record. A module that reports its own error enum clears the
+ * record before the engine call and reads it after a failure. */
+void iron_net_last_begin(void) { net_last_begin(); }
+
+/* The system's error number of the failure, 0 when the system gave none. */
+int64_t iron_net_last_sys(void) { return net_last.sys; }
+
+/* Whether the failure was one of name resolution; *eai is the getaddrinfo
+ * code then. */
+bool iron_net_last_resolve(int64_t *eai) {
+    if (eai) *eai = net_last.eai;
+    return net_last.resolve;
+}
+
+/* The code that goes with iron_net_last_sys after a dial: that of the last
+ * address tried, which is not always the engine's answer. 0: the same. */
+int64_t iron_net_last_dial_code(void) { return net_last.iron_code; }
+
+/* The code of iron_errors.h for a system error number a module read from
+ * a call of its own. */
+int64_t iron_net_code_of_sys(int64_t e) { return iron_net_translate_sys((int)e); }
+
+/* The parameter an invalid argument names, "" for none. */
+const char *iron_net_last_argument(void) {
+    return net_last.argument ? net_last.argument : "";
+}
+
+/* The text of a getaddrinfo code. */
+const char *iron_net_resolve_text(int64_t eai) {
+    return eai != 0 ? gai_strerror((int)eai) : "the name has no address";
+}
+
 /* The system's error number, or the getaddrinfo code of a Resolve. */
 int64_t Iron_net__error_errno(void) {
     return net_last.resolve ? net_last.eai : net_last.sys;

@@ -46,58 +46,55 @@ func echo(socket: WebSocket) {
 }
 
 func handle_secure_websocket(connection: HttpsConnection) -> Int {
-    val request = HttpsConnection.read_request(connection, 16384, 1024, 5000)
-    if request.error != 0 {
-        val error = request.error
-        HttpRequest.release(request)
-        HttpsConnection.close(connection)
-        return error
-    }
-    val upgraded = HttpsConnection.upgrade_websocket(connection, request, 1048576, 5000)
-    HttpRequest.release(request)
-    match upgraded {
-        Result.Ok(socket) -> {
-            echo(socket)
-            WebSocket.abort(socket)
-            return 0
+    match HttpsConnection.read_request(connection, 16384, 1024, 5000) {
+        Result.Ok(request) -> {
+            match HttpsConnection.upgrade_websocket(connection, request, 1048576, 5000) {
+                Result.Ok(socket) -> {
+                    echo(socket)
+                    WebSocket.abort(socket)
+                    return 0
+                }
+                Result.Err(e) -> {
+                    -- A failed upgrade leaves the connection with its caller.
+                    println("upgrade failed: {e}")
+                    HttpsConnection.close(connection)
+                }
+            }
         }
         Result.Err(e) -> {
-            -- A failed upgrade leaves the connection with its caller.
-            println("upgrade failed: {e}")
+            println("no request: {e}")
             HttpsConnection.close(connection)
         }
     }
     return 1
 }
 
-func main() {
-    val listening = Http.listen_tls("127.0.0.1", 8444, "cert.pem", "key.pem")
-    if listening.error != 0 {
-        println("WSS listen failed: {listening.error} {listening.error_message}")
-        HttpsServerResult.release(listening)
-        return
-    }
-    val server = listening.server
-    HttpsServerResult.release(listening)
+func serve(server: HttpsServer) {
     println("Secure WebSocket echo server: wss://localhost:8444/echo")
     while true {
-        val accepted = HttpsServer.accept_tcp(server, 60000)
-        if accepted.error == 0 {
-            val pending = accepted.connection
-            HttpsPendingConnectionResult.release(accepted)
-            spawn("secure-websocket-client") {
-                val secure = HttpsPendingConnection.handshake(pending, 5000)
-                if secure.error != 0 {
-                    val error = secure.error
-                    HttpsConnectionResult.release(secure)
-                    return error
+        match HttpsServer.accept_tcp(server, 60000) {
+            Result.Ok(pending) -> {
+                spawn("secure-websocket-client") {
+                    match HttpsPendingConnection.handshake(pending, 5000) {
+                        Result.Ok(secure) -> return handle_secure_websocket(secure)
+                        Result.Err(_) -> return 1
+                    }
                 }
-                val result = handle_secure_websocket(secure.connection)
-                HttpsConnectionResult.release(secure)
-                return result
             }
-        } else {
-            HttpsPendingConnectionResult.release(accepted)
+            Result.Err(_) -> {}
+        }
+    }
+}
+
+func main() {
+    match Http.listen_tls("127.0.0.1", 8444, "cert.pem", "key.pem") {
+        Result.Ok(server) -> serve(server)
+        Result.Err(e) -> {
+            match e {
+                HttpError.Connect(host, port, _, message) -> println("WSS listen failed: {host}:{port}: {message}")
+                HttpError.Tls(cause) -> println("WSS listen failed: {cause}")
+                else -> println("WSS listen failed: {e}")
+            }
         }
     }
 }

@@ -16,6 +16,10 @@
   typedef HANDLE HTTP_THREAD;
 #else
   #include <pthread.h>
+  #include <errno.h>
+  #include <fcntl.h>
+  #include <sys/resource.h>
+  #include <unistd.h>
   typedef pthread_t HTTP_THREAD;
 #endif
 
@@ -63,6 +67,23 @@ static void assert_istr(const char *expected, Iron_String actual) {
     TEST_ASSERT_EQUAL_MEMORY(expected, iron_string_cstr(&actual), len);
 }
 
+/* `Http.get` and `Http.post_json` are Iron functions over the one-shot
+ * request; these are the same calls for a C caller. */
+enum { HTTP_TEST_MAX_BODY = 8 * 1024 * 1024 };
+
+static Iron_HttpResponse http_get(Iron_String url, int64_t timeout) {
+    return Iron_http__request(istr("GET"), url, istr(""), istr(""),
+                              HTTP_TEST_MAX_BODY, false, timeout);
+}
+
+static Iron_HttpResponse http_post_json(Iron_String url, Iron_String body,
+                                        int64_t timeout) {
+    return Iron_http__request(
+        istr("POST"), url,
+        istr("Content-Type: application/json; charset=utf-8"), body,
+        HTTP_TEST_MAX_BODY, false, timeout);
+}
+
 typedef struct ServerCase {
     Iron_HttpServer server;
     int mode;
@@ -72,22 +93,22 @@ typedef struct ServerCase {
 
 static void *serve_one(void *arg) {
     ServerCase *ctx = (ServerCase *)arg;
-    Iron_HttpConnectionResult accepted = Iron_httpserver_accept(ctx->server, TEST_IO_TIMEOUT_MS);
-    if (accepted.error) {
-        ctx->error = accepted.error;
-        Iron_httpconnectionresult_dispose(accepted);
+    Iron_HttpConnection accepted = Iron_httpserver__accept(ctx->server, TEST_IO_TIMEOUT_MS);
+    int64_t accepted_error = iron_http_last_code();
+    if (accepted_error) {
+        ctx->error = accepted_error;
         return NULL;
     }
     if (ctx->mode == 2 || ctx->mode == 3 || ctx->mode == 4 || ctx->mode == 5) {
         /* Consume the request before closing. Closing a TCP socket with unread
          * request bytes may produce a legal RST on Linux and make this raw
          * mock flaky even though the response bytes were already sent. */
-        ctx->request = Iron_httpconnection_read_request(
-            accepted.connection, 16384, 1024, TEST_IO_TIMEOUT_MS);
-        if (ctx->request.error) {
-            ctx->error = ctx->request.error;
-            Iron_httpconnection_close(accepted.connection);
-            Iron_httpconnectionresult_dispose(accepted);
+        ctx->request = Iron_httpconnection__read_request(
+            accepted, 16384, 1024, TEST_IO_TIMEOUT_MS);
+        int64_t request_error = iron_http_last_code();
+        if (request_error) {
+            ctx->error = request_error;
+            Iron_httpconnection_close(accepted);
             return NULL;
         }
         const char *wire;
@@ -103,64 +124,66 @@ static void *serve_one(void *arg) {
             wire = "HTTP/1.1 200 OK\r\nContent-Length: 123\r\n"
                    "Connection: close\r\n\r\n";
         }
-        Iron_TcpSocket socket = { accepted.connection.fd, 0 };
+        Iron_TcpSocket socket = { accepted.fd, 0 };
         Iron_Result_Int_Error wr = Iron_net_tcp_send_bytes(
             socket, (const uint8_t *)wire, (int64_t)strlen(wire), TEST_IO_TIMEOUT_MS);
         ctx->error = wr.v1.code;
-        Iron_httpconnection_close(accepted.connection);
-        Iron_httpconnectionresult_dispose(accepted);
+        Iron_httpconnection_close(accepted);
         return NULL;
     }
-    ctx->request = Iron_httpconnection_read_request(
-        accepted.connection, 16384, 1024 * 1024, TEST_IO_TIMEOUT_MS);
-    if (ctx->request.error) {
-        ctx->error = ctx->request.error;
-        Iron_httpconnection_close(accepted.connection);
-        Iron_httpconnectionresult_dispose(accepted);
+    ctx->request = Iron_httpconnection__read_request(
+        accepted, 16384, 1024 * 1024, TEST_IO_TIMEOUT_MS);
+    int64_t request_error = iron_http_last_code();
+    if (request_error) {
+        ctx->error = request_error;
+        Iron_httpconnection_close(accepted);
         return NULL;
     }
     Iron_HttpResponse response;
     if (ctx->mode == 0) {
-        response = Iron_http_html_response(200,
+        response = Iron_http__html_response(200,
             istr("<!doctype html><title>Iron</title><h1>networking works</h1>"));
     } else {
-        response = Iron_http_json_response(201, istr("{\"created\":true}"));
+        response = Iron_http__json_response(201, istr("{\"created\":true}"));
     }
-    ctx->error = Iron_httpconnection_send_response(accepted.connection, response, TEST_IO_TIMEOUT_MS);
+    ctx->error = Iron_httpconnection__send(accepted, response, false, TEST_IO_TIMEOUT_MS);
     Iron_httpresponse_dispose(response);
-    Iron_httpconnection_close(accepted.connection);
-    Iron_httpconnectionresult_dispose(accepted);
+    Iron_httpconnection_close(accepted);
     return NULL;
 }
 
 static Iron_HttpServer make_server(int64_t *port_out) {
-    Iron_HttpServerResult listen = Iron_http_listen(istr("127.0.0.1"), 0);
-    TEST_ASSERT_EQUAL_INT64(0, listen.error);
-    *port_out = Iron_httpserver_port(listen.server);
+    Iron_HttpServer listen = Iron_http__listen(istr("127.0.0.1"), 0);
+    int64_t listen_error = iron_http_last_code();
+    TEST_ASSERT_EQUAL_INT64(0, listen_error);
+    *port_out = Iron_httpserver__port(listen);
+    TEST_ASSERT_EQUAL_INT64(0, iron_http_last_code());
     TEST_ASSERT_GREATER_THAN_INT64(0, *port_out);
-    Iron_HttpServer server = listen.server;
-    Iron_httpserverresult_dispose(listen);
-    return server;
+    return listen;
 }
 
 void test_http_response_models_and_header_lookup(void) {
-    Iron_HttpResponse response = Iron_http_json_response(201, istr("{\"ok\":true}"));
+    Iron_HttpResponse response = Iron_http__json_response(201, istr("{\"ok\":true}"));
     TEST_ASSERT_EQUAL_INT64(201, response.status);
     assert_istr("Created", response.reason);
     assert_istr("{\"ok\":true}", response.body);
-    Iron_String ct = Iron_http_header(response.headers, istr("content-type"));
+    Iron_String ct = Iron_http__header(response.headers, istr("content-type"));
+    TEST_ASSERT_FALSE(Iron_http__header_absent());
     assert_istr("application/json; charset=utf-8", ct);
     const char name_bytes[] = "Content-Type\0extra";
     Iron_String name = iron_string_from_cstr(name_bytes, sizeof(name_bytes) - 1);
-    Iron_String missing = Iron_http_header(response.headers, name);
+    Iron_String missing = Iron_http__header(response.headers, name);
+    TEST_ASSERT_TRUE(Iron_http__header_absent());
     TEST_ASSERT_EQUAL_size_t(0, iron_string_byte_len(&missing));
     iron_string_release(&missing);
     iron_string_release(&name);
 
-    Iron_HttpResponse invalid = Iron_http_response(99, istr(""), istr(""));
-    TEST_ASSERT_EQUAL_INT64(IRON_ERR_HTTP_INVALID_ARGUMENT, invalid.error);
-    Iron_HttpResponse malformed = Iron_http_response(200, istr("Broken Header"), istr(""));
-    TEST_ASSERT_EQUAL_INT64(IRON_ERR_HTTP_INVALID_ARGUMENT, malformed.error);
+    Iron_HttpResponse invalid = Iron_http__response(99, istr(""), istr(""));
+    int64_t invalid_error = iron_http_last_code();
+    TEST_ASSERT_EQUAL_INT64(IRON_ERR_HTTP_INVALID_ARGUMENT, invalid_error);
+    Iron_HttpResponse malformed = Iron_http__response(200, istr("Broken Header"), istr(""));
+    int64_t malformed_error = iron_http_last_code();
+    TEST_ASSERT_EQUAL_INT64(IRON_ERR_HTTP_INVALID_ARGUMENT, malformed_error);
 
     const char *caller_headers =
         "X-Caller-Owned: this header remains valid after response release";
@@ -170,47 +193,20 @@ void test_http_response_models_and_header_lookup(void) {
         caller_headers, strlen(caller_headers));
     Iron_String dynamic_body = iron_string_from_cstr(
         caller_body, strlen(caller_body));
-    Iron_HttpResponse cloned = Iron_http_response(
+    Iron_HttpResponse cloned = Iron_http__response(
         200, dynamic_headers, dynamic_body);
-    TEST_ASSERT_EQUAL_INT64(0, cloned.error);
+    int64_t cloned_error = iron_http_last_code();
+    TEST_ASSERT_EQUAL_INT64(0, cloned_error);
     Iron_httpresponse_dispose(cloned);
     assert_istr(caller_headers, dynamic_headers);
     assert_istr(caller_body, dynamic_body);
 
-    Iron_HttpResponse file = Iron_http_file_response(
-        200, istr(__FILE__), istr("text/plain"), 1024 * 1024);
-    TEST_ASSERT_EQUAL_INT64(0, file.error);
-    TEST_ASSERT_TRUE(strstr(iron_string_cstr(&file.body),
-                            "test_http_response_models_and_header_lookup") != NULL);
-    Iron_String file_type = Iron_http_header(file.headers, istr("Content-Type"));
-    assert_istr("text/plain", file_type);
-    Iron_HttpResponse file_too_large = Iron_http_file_response(
-        200, istr(__FILE__), istr("text/plain"), 1);
-    TEST_ASSERT_EQUAL_INT64(IRON_ERR_HTTP_BODY_TOO_LARGE, file_too_large.error);
     iron_string_release(&ct);
-    iron_string_release(&file_type);
     Iron_httpresponse_dispose(response);
     Iron_httpresponse_dispose(invalid);
     Iron_httpresponse_dispose(malformed);
-    Iron_httpresponse_dispose(file);
-    Iron_httpresponse_dispose(file_too_large);
     iron_string_release(&dynamic_headers);
     iron_string_release(&dynamic_body);
-}
-
-void test_http_c_dispose_is_separate_from_iron_release_hook(void) {
-    Iron_HttpResponse response = Iron_http_json_response(
-        200, istr("{\"ownership\":\"c caller\"}"));
-    TEST_ASSERT_EQUAL_INT64(0, response.error);
-
-    /* Generated Iron calls the compatibility hook before its drop glue. It
-     * must not consume fields that the drop glue will release. */
-    Iron_httpresponse_release(response);
-    assert_istr("OK", response.reason);
-    assert_istr("{\"ownership\":\"c caller\"}", response.body);
-
-    /* Direct C callers do not have drop glue and explicitly dispose once. */
-    Iron_httpresponse_dispose(response);
 }
 
 void test_http_serves_webpage_and_client_gets_it(void) {
@@ -225,11 +221,12 @@ void test_http_serves_webpage_and_client_gets_it(void) {
 
     char url[128];
     snprintf(url, sizeof(url), "http://127.0.0.1:%lld/", (long long)port);
-    Iron_HttpResponse response = Iron_http_get(istr(url), TEST_IO_TIMEOUT_MS);
-    TEST_ASSERT_EQUAL_INT64(0, response.error);
+    Iron_HttpResponse response = http_get(istr(url), TEST_IO_TIMEOUT_MS);
+    int64_t response_error = iron_http_last_code();
+    TEST_ASSERT_EQUAL_INT64(0, response_error);
     TEST_ASSERT_EQUAL_INT64(200, response.status);
     TEST_ASSERT_TRUE(strstr(iron_string_cstr(&response.body), "networking works") != NULL);
-    Iron_String content_type = Iron_http_header(
+    Iron_String content_type = Iron_http__header(
         response.headers, istr("Content-Type"));
     assert_istr("text/html; charset=utf-8", content_type);
 
@@ -255,9 +252,10 @@ void test_http_rest_json_post_roundtrip(void) {
 
     char url[160];
     snprintf(url, sizeof(url), "http://127.0.0.1:%lld/api/items?draft=1", (long long)port);
-    Iron_HttpResponse response = Iron_http_post_json(
+    Iron_HttpResponse response = http_post_json(
         istr(url), istr("{\"name\":\"anvil\"}"), TEST_IO_TIMEOUT_MS);
-    TEST_ASSERT_EQUAL_INT64(0, response.error);
+    int64_t response_error = iron_http_last_code();
+    TEST_ASSERT_EQUAL_INT64(0, response_error);
     TEST_ASSERT_EQUAL_INT64(201, response.status);
     assert_istr("{\"created\":true}", response.body);
 
@@ -267,7 +265,7 @@ void test_http_rest_json_post_roundtrip(void) {
     assert_istr("/api/items", ctx.request.path);
     assert_istr("draft=1", ctx.request.query);
     assert_istr("{\"name\":\"anvil\"}", ctx.request.body);
-    Iron_String content_type = Iron_http_header(
+    Iron_String content_type = Iron_http__header(
         ctx.request.headers, istr("content-type"));
     assert_istr("application/json; charset=utf-8", content_type);
     iron_string_release(&content_type);
@@ -287,8 +285,9 @@ void test_http_client_decodes_chunked_response(void) {
     TEST_ASSERT_EQUAL_INT(0, thread_start(&thread, serve_one, &ctx));
     char url[128];
     snprintf(url, sizeof(url), "http://127.0.0.1:%lld/chunked", (long long)port);
-    Iron_HttpResponse response = Iron_http_get(istr(url), TEST_IO_TIMEOUT_MS);
-    TEST_ASSERT_EQUAL_INT64(0, response.error);
+    Iron_HttpResponse response = http_get(istr(url), TEST_IO_TIMEOUT_MS);
+    int64_t response_error = iron_http_last_code();
+    TEST_ASSERT_EQUAL_INT64(0, response_error);
     TEST_ASSERT_EQUAL_INT64(200, response.status);
     assert_istr("Wikipedia", response.body);
     TEST_ASSERT_EQUAL_INT(0, thread_join(thread));
@@ -309,8 +308,9 @@ void test_http_client_accepts_http_1_0_response(void) {
     TEST_ASSERT_EQUAL_INT(0, thread_start(&thread, serve_one, &ctx));
     char url[128];
     snprintf(url, sizeof(url), "http://127.0.0.1:%lld/legacy", (long long)port);
-    Iron_HttpResponse response = Iron_http_get(istr(url), TEST_IO_TIMEOUT_MS);
-    TEST_ASSERT_EQUAL_INT64(0, response.error);
+    Iron_HttpResponse response = http_get(istr(url), TEST_IO_TIMEOUT_MS);
+    int64_t response_error = iron_http_last_code();
+    TEST_ASSERT_EQUAL_INT64(0, response_error);
     TEST_ASSERT_EQUAL_INT64(200, response.status);
     assert_istr("legacy", response.body);
     TEST_ASSERT_EQUAL_INT(0, thread_join(thread));
@@ -332,9 +332,11 @@ void test_http_client_head_does_not_read_declared_body(void) {
     char url[128];
     snprintf(url, sizeof(url), "http://127.0.0.1:%lld/metadata",
              (long long)port);
-    Iron_HttpResponse response = Iron_http_request(
-        istr("HEAD"), istr(url), istr(""), istr(""), 1024, TEST_IO_TIMEOUT_MS);
-    TEST_ASSERT_EQUAL_INT64(0, response.error);
+    Iron_HttpResponse response = Iron_http__request(
+        istr("HEAD"), istr(url), istr(""), istr(""), 1024, false,
+        TEST_IO_TIMEOUT_MS);
+    int64_t response_error = iron_http_last_code();
+    TEST_ASSERT_EQUAL_INT64(0, response_error);
     TEST_ASSERT_EQUAL_INT64(200, response.status);
     TEST_ASSERT_EQUAL_size_t(0, iron_string_byte_len(&response.body));
     TEST_ASSERT_EQUAL_INT(0, thread_join(thread));
@@ -346,128 +348,151 @@ void test_http_client_head_does_not_read_declared_body(void) {
 }
 
 void test_http_rejects_unsupported_and_ambiguous_inputs(void) {
-    Iron_HttpResponse unsupported = Iron_http_get(istr("ftp://example.com/"), 1000);
-    TEST_ASSERT_EQUAL_INT64(IRON_ERR_HTTP_UNSUPPORTED_SCHEME, unsupported.error);
+    Iron_HttpResponse unsupported = http_get(istr("ftp://example.com/"), 1000);
+    int64_t unsupported_error = iron_http_last_code();
+    TEST_ASSERT_EQUAL_INT64(IRON_ERR_HTTP_UNSUPPORTED_SCHEME, unsupported_error);
 
-    Iron_HttpResponse framed = Iron_http_request(
+    Iron_HttpResponse framed = Iron_http__request(
         istr("POST"), istr("http://127.0.0.1:1/"),
-        istr("Content-Length: 999"), istr("x"), 1024, 100);
-    TEST_ASSERT_EQUAL_INT64(IRON_ERR_HTTP_INVALID_ARGUMENT, framed.error);
+        istr("Content-Length: 999"), istr("x"), 1024, false, 100);
+    int64_t framed_error = iron_http_last_code();
+    TEST_ASSERT_EQUAL_INT64(IRON_ERR_HTTP_INVALID_ARGUMENT, framed_error);
 
-    Iron_HttpResponse control = Iron_http_response(
+    Iron_HttpResponse control = Iron_http__response(
         200, istr("X-Test: bad\x7f"), istr(""));
-    TEST_ASSERT_EQUAL_INT64(IRON_ERR_HTTP_INVALID_ARGUMENT, control.error);
+    int64_t control_error = iron_http_last_code();
+    TEST_ASSERT_EQUAL_INT64(IRON_ERR_HTTP_INVALID_ARGUMENT, control_error);
 
     const char nul_url[] = "http://localhost/\0hidden";
     Iron_String nul_input = iron_string_from_cstr(
         nul_url, sizeof(nul_url) - 1);
-    Iron_HttpResponse embedded_nul = Iron_http_get(nul_input, 100);
-    TEST_ASSERT_EQUAL_INT64(IRON_ERR_HTTP_BAD_URL, embedded_nul.error);
+    Iron_HttpResponse embedded_nul = http_get(nul_input, 100);
+    int64_t embedded_nul_error = iron_http_last_code();
+    TEST_ASSERT_EQUAL_INT64(IRON_ERR_HTTP_BAD_URL, embedded_nul_error);
 
-    Iron_HttpClientResult path_origin = Iron_httpclient_open(
+    Iron_HttpClient path_origin = Iron_httpclient__open(
         istr("http://example.com/api"), istr(""), false, 1, 1000);
+    int64_t path_origin_error = iron_http_last_code();
     TEST_ASSERT_EQUAL_INT64(IRON_ERR_HTTP_INVALID_ARGUMENT,
-                            path_origin.error);
-    Iron_HttpClientResult query_origin = Iron_httpclient_open(
+                            path_origin_error);
+    TEST_ASSERT_EQUAL_INT64(0, path_origin.handle);
+    Iron_HttpClient query_origin = Iron_httpclient__open(
         istr("http://example.com?tenant=one"), istr(""), false, 1, 1000);
+    int64_t query_origin_error = iron_http_last_code();
     TEST_ASSERT_EQUAL_INT64(IRON_ERR_HTTP_INVALID_ARGUMENT,
-                            query_origin.error);
-    Iron_HttpClientResult fragment_origin = Iron_httpclient_open(
+                            query_origin_error);
+    TEST_ASSERT_EQUAL_INT64(0, query_origin.handle);
+    Iron_HttpClient fragment_origin = Iron_httpclient__open(
         istr("http://example.com/#section"), istr(""), false, 1, 1000);
+    int64_t fragment_origin_error = iron_http_last_code();
     TEST_ASSERT_EQUAL_INT64(IRON_ERR_HTTP_INVALID_ARGUMENT,
-                            fragment_origin.error);
-    Iron_HttpClientResult plain_tls_options = Iron_httpclient_open(
+                            fragment_origin_error);
+    TEST_ASSERT_EQUAL_INT64(0, fragment_origin.handle);
+    Iron_HttpClient plain_tls_options = Iron_httpclient__open(
         istr("http://example.com"), istr("ca.pem"), false, 1, 1000);
+    int64_t plain_tls_options_error = iron_http_last_code();
     TEST_ASSERT_EQUAL_INT64(IRON_ERR_HTTP_INVALID_ARGUMENT,
-                            plain_tls_options.error);
-    Iron_HttpClientResult trailing_slash = Iron_httpclient_open(
+                            plain_tls_options_error);
+    TEST_ASSERT_EQUAL_INT64(0, plain_tls_options.handle);
+    Iron_HttpClient trailing_slash = Iron_httpclient__open(
         istr("http://example.com/"), istr(""), false, 1, 1000);
-    TEST_ASSERT_EQUAL_INT64(0, trailing_slash.error);
-    Iron_httpclient_close(trailing_slash.client);
+    int64_t trailing_slash_error = iron_http_last_code();
+    TEST_ASSERT_EQUAL_INT64(0, trailing_slash_error);
+    Iron_httpclient_close(trailing_slash);
     iron_string_release(&nul_input);
     Iron_httpresponse_dispose(unsupported);
     Iron_httpresponse_dispose(framed);
     Iron_httpresponse_dispose(control);
     Iron_httpresponse_dispose(embedded_nul);
-    Iron_httpclientresult_dispose(path_origin);
-    Iron_httpclientresult_dispose(query_origin);
-    Iron_httpclientresult_dispose(fragment_origin);
-    Iron_httpclientresult_dispose(plain_tls_options);
-    Iron_httpclientresult_dispose(trailing_slash);
 }
 
-static Iron_HttpRequest parse_raw_request(const char *wire, int64_t max_body) {
+/* The request a server reads from `wire` and, in *error, the code of the
+ * read (or of the step of the harness that failed before it). */
+static Iron_HttpRequest parse_raw_request(const char *wire, int64_t max_body,
+                                          int64_t *error) {
     Iron_HttpRequest out;
     memset(&out, 0, sizeof(out));
+    *error = 0;
     int64_t port = 0;
     Iron_HttpServer server = make_server(&port);
     Iron_Result_TcpSocket_Error dial = Iron_Net_tcp_dial_result(
         istr("127.0.0.1"), port, TEST_IO_TIMEOUT_MS);
     if (dial.v1.code != 0) {
-        out.error = dial.v1.code;
+        *error = dial.v1.code;
         Iron_httpserver_close(server);
         return out;
     }
-    Iron_HttpConnectionResult accepted = Iron_httpserver_accept(server, TEST_IO_TIMEOUT_MS);
-    if (accepted.error != 0) {
-        out.error = accepted.error;
-        Iron_httpconnectionresult_dispose(accepted);
+    Iron_HttpConnection accepted = Iron_httpserver__accept(server, TEST_IO_TIMEOUT_MS);
+    int64_t accepted_error = iron_http_last_code();
+    if (accepted_error != 0) {
+        *error = accepted_error;
         Iron_tcpsocket_close(dial.v0);
         Iron_httpserver_close(server);
         return out;
     }
     Iron_Result_Int_Error sent = Iron_net_tcp_send_bytes(
         dial.v0, (const uint8_t *)wire, (int64_t)strlen(wire), TEST_IO_TIMEOUT_MS);
-    if (sent.v1.code != 0) out.error = sent.v1.code;
-    else out = Iron_httpconnection_read_request(
-        accepted.connection, 16384, max_body, TEST_IO_TIMEOUT_MS);
-    Iron_httpconnection_close(accepted.connection);
-    Iron_httpconnectionresult_dispose(accepted);
+    if (sent.v1.code != 0) {
+        *error = sent.v1.code;
+    } else {
+        out = Iron_httpconnection__read_request(
+            accepted, 16384, max_body, TEST_IO_TIMEOUT_MS);
+        *error = iron_http_last_code();
+    }
+    Iron_httpconnection_close(accepted);
     Iron_tcpsocket_close(dial.v0);
     Iron_httpserver_close(server);
     return out;
 }
 
 void test_http_server_rejects_ambiguous_and_bounded_requests(void) {
+    int64_t empty_host_error = 0;
     Iron_HttpRequest empty_host = parse_raw_request(
-        "GET / HTTP/1.1\r\nHost: \r\n\r\n", 1024);
-    TEST_ASSERT_EQUAL_INT64(IRON_ERR_HTTP_MALFORMED_MESSAGE, empty_host.error);
+        "GET / HTTP/1.1\r\nHost: \r\n\r\n", 1024, &empty_host_error);
+    TEST_ASSERT_EQUAL_INT64(IRON_ERR_HTTP_MALFORMED_MESSAGE, empty_host_error);
 
+    int64_t ambiguous_error = 0;
     Iron_HttpRequest ambiguous = parse_raw_request(
         "POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 4\r\n"
-        "Transfer-Encoding: chunked\r\n\r\n", 1024);
-    TEST_ASSERT_EQUAL_INT64(IRON_ERR_HTTP_MALFORMED_MESSAGE, ambiguous.error);
+        "Transfer-Encoding: chunked\r\n\r\n", 1024, &ambiguous_error);
+    TEST_ASSERT_EQUAL_INT64(IRON_ERR_HTTP_MALFORMED_MESSAGE, ambiguous_error);
 
+    int64_t bad_length_error = 0;
     Iron_HttpRequest bad_length = parse_raw_request(
         "POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: nope\r\n\r\n",
-        1024);
-    TEST_ASSERT_EQUAL_INT64(IRON_ERR_HTTP_BAD_CONTENT_LENGTH, bad_length.error);
+        1024, &bad_length_error);
+    TEST_ASSERT_EQUAL_INT64(IRON_ERR_HTTP_BAD_CONTENT_LENGTH, bad_length_error);
 
+    int64_t oversized_error = 0;
     Iron_HttpRequest oversized = parse_raw_request(
         "POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 5\r\n\r\nhello",
-        4);
-    TEST_ASSERT_EQUAL_INT64(IRON_ERR_HTTP_BODY_TOO_LARGE, oversized.error);
+        4, &oversized_error);
+    TEST_ASSERT_EQUAL_INT64(IRON_ERR_HTTP_BODY_TOO_LARGE, oversized_error);
 
+    int64_t chunked_error = 0;
     Iron_HttpRequest chunked = parse_raw_request(
         "POST / HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n"
-        "4\r\nping\r\n0\r\nX-Checksum: ok\r\n\r\n", 1024);
-    TEST_ASSERT_EQUAL_INT64(0, chunked.error);
+        "4\r\nping\r\n0\r\nX-Checksum: ok\r\n\r\n", 1024, &chunked_error);
+    TEST_ASSERT_EQUAL_INT64(0, chunked_error);
     assert_istr("ping", chunked.body);
 
+    int64_t bad_trailer_error = 0;
     Iron_HttpRequest bad_trailer = parse_raw_request(
         "POST / HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n"
-        "1\r\nx\r\n0\r\nContent-Length: 9\r\n\r\n", 1024);
-    TEST_ASSERT_EQUAL_INT64(IRON_ERR_HTTP_MALFORMED_MESSAGE, bad_trailer.error);
+        "1\r\nx\r\n0\r\nContent-Length: 9\r\n\r\n", 1024, &bad_trailer_error);
+    TEST_ASSERT_EQUAL_INT64(IRON_ERR_HTTP_MALFORMED_MESSAGE, bad_trailer_error);
 
+    int64_t legacy_keep_alive_error = 0;
     Iron_HttpRequest legacy_keep_alive = parse_raw_request(
-        "GET /legacy HTTP/1.0\r\nConnection: keep-alive\r\n\r\n", 1024);
-    TEST_ASSERT_EQUAL_INT64(0, legacy_keep_alive.error);
+        "GET /legacy HTTP/1.0\r\nConnection: keep-alive\r\n\r\n", 1024, &legacy_keep_alive_error);
+    TEST_ASSERT_EQUAL_INT64(0, legacy_keep_alive_error);
     TEST_ASSERT_TRUE(legacy_keep_alive.keep_alive);
 
+    int64_t explicit_close_error = 0;
     Iron_HttpRequest explicit_close = parse_raw_request(
         "GET /close HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
-        1024);
-    TEST_ASSERT_EQUAL_INT64(0, explicit_close.error);
+        1024, &explicit_close_error);
+    TEST_ASSERT_EQUAL_INT64(0, explicit_close_error);
     TEST_ASSERT_FALSE(explicit_close.keep_alive);
     Iron_httprequest_dispose(empty_host);
     Iron_httprequest_dispose(ambiguous);
@@ -490,8 +515,9 @@ void test_http_client_rejects_transfer_coding_chain(void) {
     TEST_ASSERT_EQUAL_INT(0, thread_start(&thread, serve_one, &ctx));
     char url[128];
     snprintf(url, sizeof(url), "http://127.0.0.1:%lld/coding", (long long)port);
-    Iron_HttpResponse response = Iron_http_get(istr(url), TEST_IO_TIMEOUT_MS);
-    TEST_ASSERT_EQUAL_INT64(IRON_ERR_HTTP_UNSUPPORTED_TRANSFER, response.error);
+    Iron_HttpResponse response = http_get(istr(url), TEST_IO_TIMEOUT_MS);
+    int64_t response_error = iron_http_last_code();
+    TEST_ASSERT_EQUAL_INT64(IRON_ERR_HTTP_UNSUPPORTED_TRANSFER, response_error);
     TEST_ASSERT_EQUAL_INT(0, thread_join(thread));
     TEST_ASSERT_EQUAL_INT64(0, ctx.error);
     Iron_httpresponse_dispose(response);
@@ -508,23 +534,23 @@ typedef struct StressServer {
 static void *stress_server(void *arg) {
     StressServer *ctx = (StressServer *)arg;
     for (int i = 0; i < STRESS_CLIENTS; i++) {
-        Iron_HttpConnectionResult accepted = Iron_httpserver_accept(ctx->server, TEST_IO_TIMEOUT_MS);
-        if (accepted.error) {
+        Iron_HttpConnection accepted = Iron_httpserver__accept(ctx->server, TEST_IO_TIMEOUT_MS);
+        int64_t accepted_error = iron_http_last_code();
+        if (accepted_error) {
             ctx->errors++;
-            Iron_httpconnectionresult_dispose(accepted);
             continue;
         }
-        Iron_HttpRequest request = Iron_httpconnection_read_request(
-            accepted.connection, 16384, 1024, TEST_IO_TIMEOUT_MS);
-        if (request.error) ctx->errors++;
+        Iron_HttpRequest request = Iron_httpconnection__read_request(
+            accepted, 16384, 1024, TEST_IO_TIMEOUT_MS);
+        int64_t request_error = iron_http_last_code();
+        if (request_error) ctx->errors++;
         else {
-            Iron_HttpResponse response = Iron_http_json_response(200, istr("{\"ok\":true}"));
-            if (Iron_httpconnection_send_response(accepted.connection, response, TEST_IO_TIMEOUT_MS)) ctx->errors++;
+            Iron_HttpResponse response = Iron_http__json_response(200, istr("{\"ok\":true}"));
+            if (Iron_httpconnection__send(accepted, response, false, TEST_IO_TIMEOUT_MS)) ctx->errors++;
             Iron_httpresponse_dispose(response);
         }
         Iron_httprequest_dispose(request);
-        Iron_httpconnection_close(accepted.connection);
-        Iron_httpconnectionresult_dispose(accepted);
+        Iron_httpconnection_close(accepted);
     }
     return NULL;
 }
@@ -532,8 +558,9 @@ static void *stress_server(void *arg) {
 typedef struct StressClient { char url[128]; int64_t error; } StressClient;
 static void *stress_client(void *arg) {
     StressClient *ctx = (StressClient *)arg;
-    Iron_HttpResponse response = Iron_http_get(istr(ctx->url), TEST_IO_TIMEOUT_MS);
-    ctx->error = response.error != 0 ? response.error : (response.status == 200 ? 0 : -1);
+    Iron_HttpResponse response = http_get(istr(ctx->url), TEST_IO_TIMEOUT_MS);
+    int64_t response_error = iron_http_last_code();
+    ctx->error = response_error != 0 ? response_error : (response.status == 200 ? 0 : -1);
     Iron_httpresponse_dispose(response);
     return NULL;
 }
@@ -572,32 +599,32 @@ typedef struct PersistentServer {
 
 static void *persistent_server(void *arg) {
     PersistentServer *ctx = (PersistentServer *)arg;
-    Iron_HttpConnectionResult accepted = Iron_httpserver_accept(ctx->server, TEST_IO_TIMEOUT_MS);
-    if (accepted.error) {
-        ctx->error = accepted.error;
-        Iron_httpconnectionresult_dispose(accepted);
+    Iron_HttpConnection accepted = Iron_httpserver__accept(ctx->server, TEST_IO_TIMEOUT_MS);
+    int64_t accepted_error = iron_http_last_code();
+    if (accepted_error) {
+        ctx->error = accepted_error;
         return NULL;
     }
     ctx->accepts++;
     for (int i = 0; i < 3; i++) {
-        Iron_HttpRequest request = Iron_httpconnection_read_request(
-            accepted.connection, 16384, 1024, TEST_IO_TIMEOUT_MS);
-        if (request.error) {
-            ctx->error = request.error;
+        Iron_HttpRequest request = Iron_httpconnection__read_request(
+            accepted, 16384, 1024, TEST_IO_TIMEOUT_MS);
+        int64_t request_error = iron_http_last_code();
+        if (request_error) {
+            ctx->error = request_error;
             Iron_httprequest_dispose(request);
             break;
         }
         ctx->requests++;
         int keep = i < 2;
-        Iron_HttpResponse response = Iron_http_text_response(200, request.path);
-        ctx->error = Iron_httpconnection_send_response_keep_alive(
-            accepted.connection, response, keep, TEST_IO_TIMEOUT_MS);
+        Iron_HttpResponse response = Iron_http__text_response(200, request.path);
+        ctx->error = Iron_httpconnection__send(
+            accepted, response, keep, TEST_IO_TIMEOUT_MS);
         Iron_httpresponse_dispose(response);
         Iron_httprequest_dispose(request);
         if (ctx->error) break;
     }
-    Iron_httpconnection_close(accepted.connection);
-    Iron_httpconnectionresult_dispose(accepted);
+    Iron_httpconnection_close(accepted);
     return NULL;
 }
 
@@ -609,58 +636,58 @@ void test_http_client_reuses_one_connection_sequentially(void) {
     char origin[128];
     snprintf(origin, sizeof(origin), "http://127.0.0.1:%lld",
              (long long)port);
-    Iron_HttpClientResult opened = Iron_httpclient_open(
+    Iron_HttpClient opened = Iron_httpclient__open(
         istr(origin), istr(""), false, 1, TEST_IO_TIMEOUT_MS);
-    TEST_ASSERT_EQUAL_INT64(0, opened.error);
+    int64_t opened_error = iron_http_last_code();
+    TEST_ASSERT_EQUAL_INT64(0, opened_error);
     const char *targets[] = { "/one", "/two", "/three" };
     for (int i = 0; i < 3; i++) {
-        Iron_HttpResponse response = Iron_httpclient_request(
-            opened.client, istr("GET"), istr(targets[i]), istr(""), istr(""),
+        Iron_HttpResponse response = Iron_httpclient__request(
+            opened, istr("GET"), istr(targets[i]), istr(""), istr(""),
             1024, TEST_IO_TIMEOUT_MS);
-        TEST_ASSERT_EQUAL_INT64(0, response.error);
+        int64_t response_error = iron_http_last_code();
+        TEST_ASSERT_EQUAL_INT64(0, response_error);
         TEST_ASSERT_EQUAL_INT64(200, response.status);
         assert_istr(targets[i], response.body);
         TEST_ASSERT_EQUAL_INT(i < 2, response.keep_alive);
         Iron_httpresponse_dispose(response);
     }
-    Iron_httpclient_close(opened.client);
+    Iron_httpclient_close(opened);
     TEST_ASSERT_EQUAL_INT(0, thread_join(thread));
     TEST_ASSERT_EQUAL_INT64(0, server.error);
     TEST_ASSERT_EQUAL_INT(1, server.accepts);
     TEST_ASSERT_EQUAL_INT(3, server.requests);
-    Iron_httpclientresult_dispose(opened);
     Iron_httpserver_close(server.server);
 }
 
 static void *stale_retry_server(void *arg) {
     PersistentServer *ctx = (PersistentServer *)arg;
     for (int connection_index = 0; connection_index < 2; connection_index++) {
-        Iron_HttpConnectionResult accepted = Iron_httpserver_accept(
+        Iron_HttpConnection accepted = Iron_httpserver__accept(
             ctx->server, TEST_IO_TIMEOUT_MS);
-        if (accepted.error) {
-            ctx->error = accepted.error;
-            Iron_httpconnectionresult_dispose(accepted);
+        int64_t accepted_error = iron_http_last_code();
+        if (accepted_error) {
+            ctx->error = accepted_error;
             return NULL;
         }
         ctx->accepts++;
-        Iron_HttpRequest request = Iron_httpconnection_read_request(
-            accepted.connection, 16384, 1024, TEST_IO_TIMEOUT_MS);
-        if (request.error) {
-            ctx->error = request.error;
+        Iron_HttpRequest request = Iron_httpconnection__read_request(
+            accepted, 16384, 1024, TEST_IO_TIMEOUT_MS);
+        int64_t request_error = iron_http_last_code();
+        if (request_error) {
+            ctx->error = request_error;
             Iron_httprequest_dispose(request);
-            Iron_httpconnection_close(accepted.connection);
-            Iron_httpconnectionresult_dispose(accepted);
+            Iron_httpconnection_close(accepted);
             return NULL;
         }
         ctx->requests++;
-        Iron_HttpResponse response = Iron_http_text_response(
+        Iron_HttpResponse response = Iron_http__text_response(
             200, istr(connection_index == 0 ? "first" : "retried"));
-        ctx->error = Iron_httpconnection_send_response_keep_alive(
-            accepted.connection, response, connection_index == 0, TEST_IO_TIMEOUT_MS);
+        ctx->error = Iron_httpconnection__send(
+            accepted, response, connection_index == 0, TEST_IO_TIMEOUT_MS);
         Iron_httpresponse_dispose(response);
         Iron_httprequest_dispose(request);
-        Iron_httpconnection_close(accepted.connection);
-        Iron_httpconnectionresult_dispose(accepted);
+        Iron_httpconnection_close(accepted);
         if (ctx->error) return NULL;
     }
     return NULL;
@@ -674,67 +701,68 @@ void test_http_client_retries_stale_get_connection(void) {
     char origin[128];
     snprintf(origin, sizeof(origin), "http://127.0.0.1:%lld",
              (long long)port);
-    Iron_HttpClientResult opened = Iron_httpclient_open(
+    Iron_HttpClient opened = Iron_httpclient__open(
         istr(origin), istr(""), false, 1, TEST_IO_TIMEOUT_MS);
-    TEST_ASSERT_EQUAL_INT64(0, opened.error);
-    Iron_HttpResponse first = Iron_httpclient_request(
-        opened.client, istr("GET"), istr("/first"), istr(""), istr(""),
+    int64_t opened_error = iron_http_last_code();
+    TEST_ASSERT_EQUAL_INT64(0, opened_error);
+    Iron_HttpResponse first = Iron_httpclient__request(
+        opened, istr("GET"), istr("/first"), istr(""), istr(""),
         1024, TEST_IO_TIMEOUT_MS);
-    TEST_ASSERT_EQUAL_INT64(0, first.error);
+    int64_t first_error = iron_http_last_code();
+    TEST_ASSERT_EQUAL_INT64(0, first_error);
     assert_istr("first", first.body);
-    Iron_HttpResponse second = Iron_httpclient_request(
-        opened.client, istr("GET"), istr("/second"), istr(""), istr(""),
+    Iron_HttpResponse second = Iron_httpclient__request(
+        opened, istr("GET"), istr("/second"), istr(""), istr(""),
         1024, TEST_IO_TIMEOUT_MS);
-    TEST_ASSERT_EQUAL_INT64(0, second.error);
+    int64_t second_error = iron_http_last_code();
+    TEST_ASSERT_EQUAL_INT64(0, second_error);
     assert_istr("retried", second.body);
-    Iron_httpclient_close(opened.client);
+    Iron_httpclient_close(opened);
     TEST_ASSERT_EQUAL_INT(0, thread_join(thread));
     TEST_ASSERT_EQUAL_INT64(0, server.error);
     TEST_ASSERT_EQUAL_INT(2, server.accepts);
     Iron_httpresponse_dispose(first);
     Iron_httpresponse_dispose(second);
-    Iron_httpclientresult_dispose(opened);
     Iron_httpserver_close(server.server);
 }
 
 static void *stale_post_server(void *arg) {
     PersistentServer *ctx = (PersistentServer *)arg;
-    Iron_HttpConnectionResult accepted = Iron_httpserver_accept(ctx->server, TEST_IO_TIMEOUT_MS);
-    if (accepted.error) {
-        ctx->error = accepted.error;
-        Iron_httpconnectionresult_dispose(accepted);
+    Iron_HttpConnection accepted = Iron_httpserver__accept(ctx->server, TEST_IO_TIMEOUT_MS);
+    int64_t accepted_error = iron_http_last_code();
+    if (accepted_error) {
+        ctx->error = accepted_error;
         return NULL;
     }
     ctx->accepts++;
-    Iron_HttpRequest request = Iron_httpconnection_read_request(
-        accepted.connection, 16384, 1024, TEST_IO_TIMEOUT_MS);
-    if (request.error) {
-        ctx->error = request.error;
+    Iron_HttpRequest request = Iron_httpconnection__read_request(
+        accepted, 16384, 1024, TEST_IO_TIMEOUT_MS);
+    int64_t request_error = iron_http_last_code();
+    if (request_error) {
+        ctx->error = request_error;
         Iron_httprequest_dispose(request);
-        Iron_httpconnection_close(accepted.connection);
-        Iron_httpconnectionresult_dispose(accepted);
+        Iron_httpconnection_close(accepted);
         return NULL;
     }
     ctx->requests++;
-    Iron_HttpResponse response = Iron_http_text_response(200, istr("primed"));
-    ctx->error = Iron_httpconnection_send_response_keep_alive(
-        accepted.connection, response, true, TEST_IO_TIMEOUT_MS);
+    Iron_HttpResponse response = Iron_http__text_response(200, istr("primed"));
+    ctx->error = Iron_httpconnection__send(
+        accepted, response, true, TEST_IO_TIMEOUT_MS);
     Iron_httpresponse_dispose(response);
     Iron_httprequest_dispose(request);
-    Iron_httpconnection_close(accepted.connection);
-    Iron_httpconnectionresult_dispose(accepted);
+    Iron_httpconnection_close(accepted);
     if (ctx->error) return NULL;
 
     /* A POST attempted on the stale pooled socket must not be replayed onto a
      * new connection. A short accept timeout provides the negative oracle. */
-    Iron_HttpConnectionResult replay = Iron_httpserver_accept(ctx->server, 300);
-    if (replay.error == 0) {
+    Iron_HttpConnection replay = Iron_httpserver__accept(ctx->server, 300);
+    int64_t replay_error = iron_http_last_code();
+    if (replay_error == 0) {
         ctx->error = -90;
-        Iron_httpconnection_close(replay.connection);
-    } else if (replay.error != IRON_ERR_NET_TIMEOUT) {
-        ctx->error = replay.error;
+        Iron_httpconnection_close(replay);
+    } else if (replay_error != IRON_ERR_NET_TIMEOUT) {
+        ctx->error = replay_error;
     }
-    Iron_httpconnectionresult_dispose(replay);
     return NULL;
 }
 
@@ -746,24 +774,26 @@ void test_http_client_does_not_retry_stale_post(void) {
     char origin[128];
     snprintf(origin, sizeof(origin), "http://127.0.0.1:%lld",
              (long long)port);
-    Iron_HttpClientResult opened = Iron_httpclient_open(
+    Iron_HttpClient opened = Iron_httpclient__open(
         istr(origin), istr(""), false, 1, TEST_IO_TIMEOUT_MS);
-    TEST_ASSERT_EQUAL_INT64(0, opened.error);
-    Iron_HttpResponse primed = Iron_httpclient_request(
-        opened.client, istr("GET"), istr("/prime"), istr(""), istr(""),
+    int64_t opened_error = iron_http_last_code();
+    TEST_ASSERT_EQUAL_INT64(0, opened_error);
+    Iron_HttpResponse primed = Iron_httpclient__request(
+        opened, istr("GET"), istr("/prime"), istr(""), istr(""),
         1024, TEST_IO_TIMEOUT_MS);
-    TEST_ASSERT_EQUAL_INT64(0, primed.error);
-    Iron_HttpResponse post = Iron_httpclient_request(
-        opened.client, istr("POST"), istr("/side-effect"),
+    int64_t primed_error = iron_http_last_code();
+    TEST_ASSERT_EQUAL_INT64(0, primed_error);
+    Iron_HttpResponse post = Iron_httpclient__request(
+        opened, istr("POST"), istr("/side-effect"),
         istr("Content-Type: text/plain"), istr("create"), 1024, TEST_IO_TIMEOUT_MS);
-    TEST_ASSERT_NOT_EQUAL(0, post.error);
-    Iron_httpclient_close(opened.client);
+    int64_t post_error = iron_http_last_code();
+    TEST_ASSERT_NOT_EQUAL(0, post_error);
+    Iron_httpclient_close(opened);
     TEST_ASSERT_EQUAL_INT(0, thread_join(thread));
     TEST_ASSERT_EQUAL_INT64(0, server.error);
     TEST_ASSERT_EQUAL_INT(1, server.accepts);
     Iron_httpresponse_dispose(primed);
     Iron_httpresponse_dispose(post);
-    Iron_httpclientresult_dispose(opened);
     Iron_httpserver_close(server.server);
 }
 
@@ -802,11 +832,12 @@ static void *pool_handler(void *arg) {
     while (!atomic_load_explicit(&handler->server->release_first_wave,
                                  memory_order_acquire))
         pool_pause_one_millisecond();
-    Iron_HttpRequest request = Iron_httpconnection_read_request(
+    Iron_HttpRequest request = Iron_httpconnection__read_request(
         handler->connection, 16384, 1024, TEST_IO_TIMEOUT_MS);
-    Iron_HttpResponse response = Iron_http_text_response(200, istr("pooled"));
-    if (request.error || Iron_httpconnection_send_response(
-            handler->connection, response, TEST_IO_TIMEOUT_MS))
+    int64_t request_error = iron_http_last_code();
+    Iron_HttpResponse response = Iron_http__text_response(200, istr("pooled"));
+    if (request_error || Iron_httpconnection__send(
+            handler->connection, response, false, TEST_IO_TIMEOUT_MS))
         atomic_fetch_add(&handler->server->errors, 1);
     Iron_httpresponse_dispose(response);
     Iron_httprequest_dispose(request);
@@ -821,22 +852,20 @@ static void *pool_server(void *arg) {
     PoolHandler cases[POOLED_REQUESTS];
     int started = 0;
     for (int i = 0; i < POOLED_REQUESTS; i++) {
-        Iron_HttpConnectionResult accepted = Iron_httpserver_accept(
+        Iron_HttpConnection accepted = Iron_httpserver__accept(
             ctx->server, TEST_IO_TIMEOUT_MS);
-        if (accepted.error) {
+        int64_t accepted_error = iron_http_last_code();
+        if (accepted_error) {
             atomic_fetch_add(&ctx->errors, 1);
-            Iron_httpconnectionresult_dispose(accepted);
             break;
         }
         cases[i].server = ctx;
-        cases[i].connection = accepted.connection;
+        cases[i].connection = accepted;
         if (thread_start(&handlers[i], pool_handler, &cases[i]) != 0) {
             atomic_fetch_add(&ctx->errors, 1);
-            Iron_httpconnection_close(accepted.connection);
-            Iron_httpconnectionresult_dispose(accepted);
+            Iron_httpconnection_close(accepted);
             break;
         }
-        Iron_httpconnectionresult_dispose(accepted);
         started++;
     }
     for (int i = 0; i < started; i++)
@@ -851,10 +880,11 @@ typedef struct PoolClient {
 
 static void *pool_client(void *arg) {
     PoolClient *test = (PoolClient *)arg;
-    Iron_HttpResponse response = Iron_httpclient_request(
+    Iron_HttpResponse response = Iron_httpclient__request(
         test->client, istr("GET"), istr("/pool"), istr(""), istr(""),
         1024, TEST_IO_TIMEOUT_MS);
-    test->error = response.error;
+    int64_t response_error = iron_http_last_code();
+    test->error = response_error;
     Iron_httpresponse_dispose(response);
     return NULL;
 }
@@ -873,13 +903,14 @@ void test_http_client_pool_bounds_concurrent_connections(void) {
     char origin[128];
     snprintf(origin, sizeof(origin), "http://127.0.0.1:%lld",
              (long long)port);
-    Iron_HttpClientResult opened = Iron_httpclient_open(
+    Iron_HttpClient opened = Iron_httpclient__open(
         istr(origin), istr(""), false, POOL_LIMIT, TEST_IO_TIMEOUT_MS);
-    TEST_ASSERT_EQUAL_INT64(0, opened.error);
+    int64_t opened_error = iron_http_last_code();
+    TEST_ASSERT_EQUAL_INT64(0, opened_error);
     HTTP_THREAD threads[POOLED_REQUESTS];
     PoolClient clients[POOLED_REQUESTS];
     for (int i = 0; i < POOLED_REQUESTS; i++) {
-        clients[i].client = opened.client;
+        clients[i].client = opened;
         clients[i].error = 0;
         TEST_ASSERT_EQUAL_INT(0, thread_start(
             &threads[i], pool_client, &clients[i]));
@@ -900,58 +931,61 @@ void test_http_client_pool_bounds_concurrent_connections(void) {
         TEST_ASSERT_EQUAL_INT(0, thread_join(threads[i]));
         TEST_ASSERT_EQUAL_INT64(0, clients[i].error);
     }
-    Iron_httpclient_close(opened.client);
+    Iron_httpclient_close(opened);
     TEST_ASSERT_EQUAL_INT(0, thread_join(server_thread));
     TEST_ASSERT_EQUAL_INT(0, atomic_load(&server.errors));
     TEST_ASSERT_EQUAL_INT(POOL_LIMIT, first_wave_peak);
-    Iron_httpclientresult_dispose(opened);
     Iron_httpserver_close(server.server);
 }
 
 /* ── #1909: an HttpClient is the number of a registration, not an address ── */
 
 void test_http_client_closed_twice_then_used(void) {
-    Iron_HttpClientResult opened = Iron_httpclient_open(
+    Iron_HttpClient opened = Iron_httpclient__open(
         istr("http://127.0.0.1:1"), istr(""), false, 2, 1000);
-    TEST_ASSERT_EQUAL_INT64(0, opened.error);
-    TEST_ASSERT_NOT_EQUAL(0, opened.client.handle);
-    Iron_HttpClient copy = opened.client;
-    Iron_httpclient_close(opened.client);
+    int64_t opened_error = iron_http_last_code();
+    TEST_ASSERT_EQUAL_INT64(0, opened_error);
+    TEST_ASSERT_NOT_EQUAL(0, opened.handle);
+    Iron_HttpClient copy = opened;
+    Iron_httpclient_close(opened);
     Iron_httpclient_close(copy);
-    Iron_httpclient_close(opened.client);
-    Iron_HttpResponse late = Iron_httpclient_request(
+    Iron_httpclient_close(opened);
+    Iron_HttpResponse late = Iron_httpclient__request(
         copy, istr("GET"), istr("/late"), istr(""), istr(""), 1024, 200);
-    TEST_ASSERT_EQUAL_INT64(IRON_ERR_NET_CLOSED, late.error);
+    int64_t late_error = iron_http_last_code();
+    TEST_ASSERT_EQUAL_INT64(IRON_ERR_NET_CLOSED, late_error);
     Iron_httpresponse_dispose(late);
 
     /* A client opened afterwards takes the freed entry: the stale value
      * names neither it nor anything else, and closing the stale value
      * again leaves the new client open. */
-    Iron_HttpClientResult second = Iron_httpclient_open(
+    Iron_HttpClient second = Iron_httpclient__open(
         istr("http://127.0.0.1:1"), istr(""), false, 2, 1000);
-    TEST_ASSERT_EQUAL_INT64(0, second.error);
-    TEST_ASSERT_NOT_EQUAL(copy.handle, second.client.handle);
+    int64_t second_error = iron_http_last_code();
+    TEST_ASSERT_EQUAL_INT64(0, second_error);
+    TEST_ASSERT_NOT_EQUAL(copy.handle, second.handle);
     Iron_httpclient_close(copy);
-    late = Iron_httpclient_request(
+    late = Iron_httpclient__request(
         copy, istr("GET"), istr("/late"), istr(""), istr(""), 1024, 200);
-    TEST_ASSERT_EQUAL_INT64(IRON_ERR_NET_CLOSED, late.error);
+    late_error = iron_http_last_code();
+    TEST_ASSERT_EQUAL_INT64(IRON_ERR_NET_CLOSED, late_error);
     Iron_httpresponse_dispose(late);
-    Iron_HttpResponse refused = Iron_httpclient_request(
-        second.client, istr("GET"), istr("/x"), istr(""), istr(""), 1024, 1000);
-    TEST_ASSERT_NOT_EQUAL(0, refused.error);
-    TEST_ASSERT_NOT_EQUAL(IRON_ERR_NET_CLOSED, refused.error);
+    Iron_HttpResponse refused = Iron_httpclient__request(
+        second, istr("GET"), istr("/x"), istr(""), istr(""), 1024, 1000);
+    int64_t refused_error = iron_http_last_code();
+    TEST_ASSERT_NOT_EQUAL(0, refused_error);
+    TEST_ASSERT_NOT_EQUAL(IRON_ERR_NET_CLOSED, refused_error);
     Iron_httpresponse_dispose(refused);
-    Iron_httpclient_close(second.client);
-    Iron_httpclient_close(second.client);
-    Iron_httpclientresult_dispose(second);
-    Iron_httpclientresult_dispose(opened);
+    Iron_httpclient_close(second);
+    Iron_httpclient_close(second);
 
     /* A value that never held a client. */
     Iron_HttpClient never = { 0 };
     Iron_httpclient_close(never);
-    late = Iron_httpclient_request(
+    late = Iron_httpclient__request(
         never, istr("GET"), istr("/"), istr(""), istr(""), 1024, 200);
-    TEST_ASSERT_EQUAL_INT64(IRON_ERR_HTTP_INVALID_ARGUMENT, late.error);
+    late_error = iron_http_last_code();
+    TEST_ASSERT_EQUAL_INT64(IRON_ERR_NET_CLOSED, late_error);
     Iron_httpresponse_dispose(late);
 }
 
@@ -962,10 +996,11 @@ typedef struct ClosedPoolRequest {
 
 static void *request_on_closing_client(void *pointer) {
     ClosedPoolRequest *request = (ClosedPoolRequest *)pointer;
-    Iron_HttpResponse response = Iron_httpclient_request(
+    Iron_HttpResponse response = Iron_httpclient__request(
         request->client, istr("GET"), istr("/stalled"), istr(""), istr(""),
         1024, TEST_IO_TIMEOUT_MS);
-    request->error = response.error;
+    int64_t response_error = iron_http_last_code();
+    request->error = response_error;
     Iron_httpresponse_dispose(response);
     return NULL;
 }
@@ -999,19 +1034,21 @@ void test_http_client_close_under_requests_in_other_threads(void) {
     Iron_HttpServer server = make_server(&port);
     char origin[128];
     snprintf(origin, sizeof(origin), "http://127.0.0.1:%lld", (long long)port);
-    Iron_HttpClientResult opened = Iron_httpclient_open(
+    Iron_HttpClient opened = Iron_httpclient__open(
         istr(origin), istr(""), false, 1, TEST_IO_TIMEOUT_MS);
-    TEST_ASSERT_EQUAL_INT64(0, opened.error);
-    ClosedPoolRequest inside = { opened.client, 0 };
-    ClosedPoolRequest waiting = { opened.client, 0 };
-    ClientCloser closer = { opened.client, 0 };
+    int64_t opened_error = iron_http_last_code();
+    TEST_ASSERT_EQUAL_INT64(0, opened_error);
+    ClosedPoolRequest inside = { opened, 0 };
+    ClosedPoolRequest waiting = { opened, 0 };
+    ClientCloser closer = { opened, 0 };
     HTTP_THREAD inside_thread, waiting_thread, closer_thread;
     TEST_ASSERT_EQUAL_INT(0, thread_start(
         &inside_thread, request_on_closing_client, &inside));
     /* The first request has the pool's only connection once the server
      * holds its other end. The request is never answered. */
-    Iron_HttpConnectionResult held = Iron_httpserver_accept(server, TEST_IO_TIMEOUT_MS);
-    TEST_ASSERT_EQUAL_INT64(0, held.error);
+    Iron_HttpConnection held = Iron_httpserver__accept(server, TEST_IO_TIMEOUT_MS);
+    int64_t held_error = iron_http_last_code();
+    TEST_ASSERT_EQUAL_INT64(0, held_error);
     TEST_ASSERT_EQUAL_INT(0, thread_start(
         &waiting_thread, request_on_closing_client, &waiting));
     /* Lets the third reach its wait for the connection, the case this
@@ -1022,21 +1059,81 @@ void test_http_client_close_under_requests_in_other_threads(void) {
     TEST_ASSERT_EQUAL_INT64(IRON_ERR_NET_CLOSED, waiting.error);
     /* The first request is still inside, so the close has not returned. */
     TEST_ASSERT_EQUAL_INT(0, __atomic_load_n(&closer.returned, __ATOMIC_ACQUIRE));
-    Iron_httpconnection_close(held.connection);
-    Iron_httpconnectionresult_dispose(held);
+    Iron_httpconnection_close(held);
     TEST_ASSERT_EQUAL_INT(0, thread_join(inside_thread));
     TEST_ASSERT_EQUAL_INT(0, thread_join(closer_thread));
     TEST_ASSERT_NOT_EQUAL(0, inside.error);
     TEST_ASSERT_NOT_EQUAL(IRON_ERR_NET_TIMEOUT, inside.error);
-    Iron_httpclient_close(opened.client);
-    Iron_httpclientresult_dispose(opened);
+    Iron_httpclient_close(opened);
     Iron_httpserver_close(server);
 }
+
+#ifndef _WIN32
+/* The descriptor limit is reached while a client waits in the listen
+ * queue. accept fails, the listener stays ready, and next() used to
+ * swallow the failure and spin on it until its timeout, then say "timed
+ * out". It now returns the system's error at once (#1881). */
+void test_http_poller_next_reports_a_refused_accept(void) {
+    int64_t port = 0;
+    Iron_HttpServer server = make_server(&port);
+    int64_t poller = Iron_httppollernative_open(server.fd, 0);
+    TEST_ASSERT_NOT_EQUAL(0, poller);
+    Iron_Result_TcpSocket_Error client = Iron_Net_tcp_dial_result(
+        istr("127.0.0.1"), port, TEST_IO_TIMEOUT_MS);
+    TEST_ASSERT_EQUAL_INT64(0, client.v1.code);
+
+    /* The lowest free descriptor becomes the limit: none is left. */
+    struct rlimit before;
+    TEST_ASSERT_EQUAL_INT(0, getrlimit(RLIMIT_NOFILE, &before));
+    int lowest = open("/dev/null", O_RDONLY);
+    TEST_ASSERT_TRUE(lowest >= 0);
+    close(lowest);
+    struct rlimit none = before;
+    none.rlim_cur = (rlim_t)lowest;
+    TEST_ASSERT_EQUAL_INT(0, setrlimit(RLIMIT_NOFILE, &none));
+
+    /* No elapsed time is asserted: waiting for the timeout would end in
+     * a timeout code, which is what the kind below rules out. */
+    int64_t refused = Iron_httppollernative_next(poller, 3000);
+    int64_t code = iron_http_last_code();
+    int64_t kind = Iron_http__error_kind();
+    int64_t sys = Iron_http__error_errno();
+    int64_t kept_port = Iron_http__error_port();
+    /* The limit is put back before anything is asserted. */
+    int restored = setrlimit(RLIMIT_NOFILE, &before);
+
+    TEST_ASSERT_EQUAL_INT(0, restored);
+    TEST_ASSERT_EQUAL_INT64(-1, refused);
+    TEST_ASSERT_NOT_EQUAL(IRON_ERR_NET_TIMEOUT, code);
+    TEST_ASSERT_NOT_EQUAL(0, code);
+    TEST_ASSERT_EQUAL_INT64(5, kind);          /* HttpError.Connect */
+    TEST_ASSERT_EQUAL_INT64(EMFILE, sys);
+    TEST_ASSERT_EQUAL_INT64(port, kept_port);
+
+    /* With descriptors again the same client is accepted and handed out
+     * once its request arrives. */
+    Iron_Result_Int_Error sent = Iron_net_tcp_send_bytes(
+        client.v0, (const uint8_t *)"GET / HTTP/1.1\r\nHost: a\r\n\r\n", 27,
+        TEST_IO_TIMEOUT_MS);
+    TEST_ASSERT_EQUAL_INT64(0, sent.v1.code);
+    int64_t ready = Iron_httppollernative_next(poller, TEST_IO_TIMEOUT_MS);
+    TEST_ASSERT_EQUAL_INT64(0, iron_http_last_code());
+    TEST_ASSERT_TRUE(ready >= 0);
+
+    /* park on a closed poller closes the connection and says so. */
+    Iron_httppollernative_close(poller);
+    TEST_ASSERT_EQUAL_INT64(IRON_ERR_NET_CLOSED,
+                            Iron_httppollernative_park(poller, ready));
+    TEST_ASSERT_EQUAL_INT64(16, Iron_http__error_kind());   /* HttpError.Closed */
+    Iron_httppollernative_free(poller);
+    Iron_tcpsocket_close(client.v0);
+    Iron_httpserver_close(server);
+}
+#endif
 
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_http_response_models_and_header_lookup);
-    RUN_TEST(test_http_c_dispose_is_separate_from_iron_release_hook);
     RUN_TEST(test_http_serves_webpage_and_client_gets_it);
     RUN_TEST(test_http_rest_json_post_roundtrip);
     RUN_TEST(test_http_client_decodes_chunked_response);
@@ -1052,5 +1149,8 @@ int main(void) {
     RUN_TEST(test_http_client_pool_bounds_concurrent_connections);
     RUN_TEST(test_http_client_closed_twice_then_used);
     RUN_TEST(test_http_client_close_under_requests_in_other_threads);
+#ifndef _WIN32
+    RUN_TEST(test_http_poller_next_reports_a_refused_accept);
+#endif
     return UNITY_END();
 }

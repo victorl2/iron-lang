@@ -21,9 +21,11 @@ must be awaited; leave it standalone for an intentionally detached handler.
 
 The complete practical guide is published at
 [ironlang.dev/networking](https://ironlang.dev/networking/).
-Every example also demonstrates the consuming `release` calls required for
-HTTP result strings. Close or transfer a resource handle
-first, then release its result model; never reuse a by-value alias afterwards.
+The HTTP examples take every result apart with `match`: an operation that
+can fail returns a `Result` whose error is an `HttpError`, and the server,
+connection, request or response exists only in the `Ok` arm. Close or
+transfer a resource handle when you are done with it; strings are freed
+with the value that holds them.
 The WebSocket examples have nothing to release: each operation returns a
 `Result`, and `close` or `abort` ends the socket.
 

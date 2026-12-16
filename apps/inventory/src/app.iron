@@ -4,6 +4,34 @@ import mysql
 
 val STATE_LOCK = Mutex(0)
 
+-- A failed HTTP operation as one line for the log: which failure it was
+-- and what it knows.
+pub func http_error_text(e: HttpError) -> String {
+    match e {
+        HttpError.InvalidArgument(name) -> return "invalid argument: {name}"
+        HttpError.BadUrl(url, at) -> return "bad URL {url} at byte {at}"
+        HttpError.UnsupportedScheme(scheme) -> return "unsupported scheme {scheme}"
+        HttpError.Resolve(host, _, message) -> return "cannot resolve {host}: {message}"
+        HttpError.Connect(host, port, _, message) -> return "no connection on {host}:{port}: {message}"
+        HttpError.Tls(cause) -> return "TLS: {cause}"
+        HttpError.Send(_, message, _) -> return "send failed: {message}"
+        HttpError.Receive(_, _, message) -> return "receive failed: {message}"
+        HttpError.TimedOut(phase, _, timeout) -> return "{phase} timed out after {timeout} ms"
+        HttpError.Truncated(_, received) -> return "connection closed after {received} bytes of the message"
+        HttpError.Malformed(_, part) -> return "malformed {part}"
+        HttpError.BodyTooLarge(_, limit, _) -> return "body larger than {limit} bytes"
+        else -> return "{e}"
+    }
+}
+
+-- The text of the failure of `r`, "" when it did not fail.
+pub func http_failure[T](r: Result[T, HttpError]) -> String {
+    match r {
+        Result.Ok(_) -> return ""
+        Result.Err(e) -> return http_error_text(e)
+    }
+}
+
 -- Lifecycle state guarded by STATE_LOCK: whether the schema is ready and
 -- how many serving threads are still running (shutdown waits for them).
 pub object ServiceState {

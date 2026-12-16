@@ -1,0 +1,413 @@
+-- Every way an http operation fails, and what the error keeps (#1881).
+--
+-- http used to report failure through `error` and `error_message` fields
+-- that sat next to the data (a response whose `status` was 200 and whose
+-- `error` was set at the same time, a request with some fields filled),
+-- through a number (`send_response`), or through "" (`Http.header` for a
+-- field that is absent, the same as one that is empty). The message was a
+-- fixed text per code: a timeout was the same whether it was the connect,
+-- the wait for a free connection or the body; a malformed message did not
+-- say what was wrong with it; no limit, count or system error was kept.
+-- Each operation now returns a Result whose HttpError says which failure
+-- it was and keeps what is known. One line of output per cause, against
+-- stand-in peers made of plain sockets.
+import http
+import net
+import time
+import io
+
+-- Error numbers differ between systems: Linux, macOS, Windows.
+func errno_name(n: Int) -> String {
+    if n == 111 or n == 61 or n == 10061 { return "ECONNREFUSED" }
+    if n == 98 or n == 48 or n == 10048 { return "EADDRINUSE" }
+    if n == 2 { return "ENOENT" }
+    if n == 21 { return "EISDIR" }
+    -- a peer that went away: EPIPE, ECONNRESET, or the Winsock abort
+    if n == 32 or n == 104 or n == 54 or n == 10054 or n == 10053 { return "peer gone" }
+    return "errno {n}"
+}
+
+func show(e: HttpError) -> String {
+    match e {
+        HttpError.InvalidArgument(name) -> return "InvalidArgument({name})"
+        HttpError.BadUrl(url, position) -> return "BadUrl({url}, {position})"
+        HttpError.UnsupportedScheme(scheme) -> return "UnsupportedScheme({scheme})"
+        HttpError.Resolve(host, code, message) -> return "Resolve({host}, code {code != 0}, message {message != ""})"
+        HttpError.Connect(host, port, n, message) -> return "Connect({host}, port {port > 0}, {errno_name(n)}, message {message != ""})"
+        HttpError.Tls(_) -> return "Tls"
+        HttpError.Send(n, message, sent) -> return "Send({errno_name(n)}, message {message != ""}, sent {sent >= 0})"
+        HttpError.Receive(status, n, message) -> return "Receive({status}, {errno_name(n)}, message {message != ""})"
+        HttpError.TimedOut(phase, status, timeout) -> return "TimedOut({phase}, {status}, {timeout})"
+        HttpError.Truncated(status, received) -> return "Truncated({status}, {received})"
+        HttpError.Malformed(status, what) -> return "Malformed({status}, {what})"
+        HttpError.UnsupportedTransfer(status) -> return "UnsupportedTransfer({status})"
+        HttpError.HeadersTooLarge(limit) -> return "HeadersTooLarge({limit})"
+        HttpError.BodyTooLarge(status, limit, declared) -> return "BodyTooLarge({status}, {limit}, {declared})"
+        HttpError.File(path, n, message) -> return "File({path}, {errno_name(n)}, message {message != ""})"
+        HttpError.Closed -> return "Closed"
+        HttpError.OutOfMemory -> return "OutOfMemory"
+    }
+    return ""
+}
+
+func response(r: Result[HttpResponse, HttpError]) -> String {
+    match r {
+        Result.Ok(got) -> return "ok {got.status} <{got.body}>"
+        Result.Err(e) -> return show(e)
+    }
+    return ""
+}
+
+func request(r: Result[HttpRequest, HttpError]) -> String {
+    match r {
+        Result.Ok(got) -> return "ok {got.method} {got.target} <{got.body}>"
+        Result.Err(e) -> return show(e)
+    }
+    return ""
+}
+
+func done(r: Result[Void, HttpError]) -> String {
+    match r {
+        Result.Ok(_) -> return "ok"
+        Result.Err(e) -> return show(e)
+    }
+    return ""
+}
+
+func failed[T](r: Result[T, HttpError]) -> String {
+    match r {
+        Result.Ok(_) -> return "ok"
+        Result.Err(e) -> return show(e)
+    }
+    return ""
+}
+
+-- A TLS argument is refused before the TLS library is asked for anything,
+-- so what this prints is the same in a build without one.
+func tls_argument[T](r: Result[T, HttpError]) -> String {
+    match r {
+        Result.Ok(_) -> return "ok"
+        Result.Err(e) -> {
+            match e {
+                HttpError.Tls(t) -> {
+                    match t {
+                        TlsError.InvalidArgument(name) -> return "Tls(InvalidArgument({name}))"
+                        else -> return "Tls"
+                    }
+                }
+                else -> return show(e)
+            }
+        }
+    }
+    return ""
+}
+
+func listen_from(first: Int) -> (TcpListener, Int) {
+    var p = first
+    while p < first + 100 {
+        match Net.tcp_listen("127.0.0.1", p) {
+            Result.Ok(cand) -> return (cand, p)
+            Result.Err(_) -> {}
+        }
+        p += 1
+    }
+    return (TcpListener(-1, 0), 0)
+}
+
+-- What a peer sent, up to the blank line that ends a head.
+func read_head(s: TcpSocket) -> String {
+    var got = ""
+    while not got.contains("\r\n\r\n") {
+        match TcpSocket.read(s, 4096, 2000) {
+            Result.Ok(data) -> {
+                if data == null { return got }
+                if data != null { got = got + data }
+            }
+            Result.Err(_) -> return got
+        }
+    }
+    return got
+}
+
+-- A stand-in server for one connection: it reads the request head (unless
+-- `unread`), answers with `reply`, keeps the connection for `hold`
+-- milliseconds and closes it.
+func stand_in(l: TcpListener, reply: String, hold: Int, unread: Bool) -> Int {
+    match TcpListener.accept(l, 5000) {
+        Result.Ok(s) -> {
+            if not unread { read_head(s) }
+            if reply != "" { TcpSocket.write(s, reply, 2000) }
+            if hold > 0 { Time.sleep(hold) }
+            TcpSocket.close(s)
+        }
+        Result.Err(_) -> {}
+    }
+    return 0
+}
+
+-- A stand-in that makes the client wait `wait` milliseconds for `reply`.
+func slow_stand_in(l: TcpListener, wait: Int, reply: String) -> Int {
+    match TcpListener.accept(l, 5000) {
+        Result.Ok(s) -> {
+            read_head(s)
+            Time.sleep(wait)
+            TcpSocket.write(s, reply, 2000)
+            TcpSocket.close(s)
+        }
+        Result.Err(_) -> {}
+    }
+    return 0
+}
+
+-- One GET against a stand-in that answers with `reply`.
+func client_case(l: TcpListener, port: Int, name: String, reply: String, hold: Int, max_body: Int, timeout: Int) {
+    val peer = spawn("stand-in") { return stand_in(l, reply, hold, false) }
+    println("{name}: {response(Http.request("GET", "http://127.0.0.1:{port}/", "", "", max_body, timeout))}")
+    await peer
+}
+
+func urls_and_arguments() {
+    println("url, empty: {response(Http.get("", 500))}")
+    println("url, no scheme: {response(Http.get("example.com/x", 500))}")
+    println("url, no host: {response(Http.get("http:///x", 500))}")
+    println("url, space in the host: {response(Http.get("http://exa mple.com/x", 500))}")
+    println("url, user info: {response(Http.get("http://user@example.com/", 500))}")
+    println("url, port that is not a number: {response(Http.get("http://example.com:8o/", 500))}")
+    println("url, port out of range: {response(Http.get("http://example.com:65536/", 500))}")
+    println("url, port zero: {response(Http.get("http://example.com:0/", 500))}")
+    println("url, bracket not closed: {response(Http.get("http://[::1/x", 500))}")
+    println("url, space in the path: {response(Http.get("http://example.com/a b", 500))}")
+    println("url, space in the query: {response(Http.get("http://example.com?a b", 500))}")
+    println("url, zero byte: {response(Http.get("http://example.com/" + String.from_byte(0), 500)) == "BadUrl(http://example.com/" + String.from_byte(0) + ", 19)"}")
+    println("scheme: {response(Http.get("ftp://example.com/x", 500))}")
+    println("method: {response(Http.request("G ET", "http://127.0.0.1:1/", "", "", 100, 500))}")
+    println("header lines: {response(Http.request("GET", "http://127.0.0.1:1/", "not a header line", "", 100, 500))}")
+    println("framing header: {response(Http.request("GET", "http://127.0.0.1:1/", "Content-Length: 3", "", 100, 500))}")
+    println("max_body_bytes: {response(Http.request("GET", "http://127.0.0.1:1/", "", "", -1, 500))}")
+    println("timeout: {response(Http.request("GET", "http://127.0.0.1:1/", "", "", 100, -1))}")
+}
+
+func connecting() {
+    println("host that does not resolve: {response(Http.get("http://no-such-host.invalid/", 2000))}")
+    println("nothing listens: {response(Http.get("http://127.0.0.1:1/", 2000))}")
+    -- TEST-NET-1 (RFC 5737) answers nothing
+    println("no answer: {response(Http.get("http://192.0.2.1/", 300))}")
+}
+
+func responses(l: TcpListener, port: Int) {
+    val ok = "HTTP/1.1 200 OK\r\n"
+    client_case(l, port, "a response", ok + "Content-Length: 2\r\n\r\nhi", 0, 100, 2000)
+    client_case(l, port, "a status outside 2xx is a response", "HTTP/1.1 404 Not Found\r\nContent-Length: 4\r\n\r\ngone", 0, 100, 2000)
+    client_case(l, port, "status line", "HELLO\r\n\r\n", 0, 100, 2000)
+    client_case(l, port, "header", ok + "not a header line\r\n\r\n", 0, 100, 2000)
+    client_case(l, port, "content-length", ok + "Content-Length: 1, 2\r\n\r\nx", 0, 100, 2000)
+    client_case(l, port, "transfer-encoding, with a length", ok + "Transfer-Encoding: chunked\r\nContent-Length: 1\r\n\r\n", 0, 100, 2000)
+    client_case(l, port, "transfer-encoding, empty coding", ok + "Transfer-Encoding: ,chunked\r\n\r\n", 0, 100, 2000)
+    client_case(l, port, "a body where none can be", "HTTP/1.1 204 No Content\r\nContent-Length: 1\r\n\r\nx", 0, 100, 2000)
+    client_case(l, port, "chunk size", ok + "Transfer-Encoding: chunked\r\n\r\nzz\r\nab\r\n0\r\n\r\n", 0, 100, 2000)
+    client_case(l, port, "chunk end", ok + "Transfer-Encoding: chunked\r\n\r\n2\r\nabXX0\r\n\r\n", 0, 100, 2000)
+    client_case(l, port, "trailer", ok + "Transfer-Encoding: chunked\r\n\r\n2\r\nab\r\n0\r\nnot a trailer\r\n\r\n", 0, 100, 2000)
+    client_case(l, port, "informational without end", "HTTP/1.1 100 Continue\r\n\r\n".repeat(16), 0, 100, 2000)
+    client_case(l, port, "transfer coding", ok + "Transfer-Encoding: gzip\r\n\r\n", 0, 100, 2000)
+    client_case(l, port, "head over the limit", ok + "X-Fill: " + "a".repeat(70000) + "\r\n\r\n", 0, 100, 2000)
+    client_case(l, port, "trailer over the limit", ok + "Transfer-Encoding: chunked\r\n\r\n0\r\n" + "X-A: 1234567890123456789012345678901234567890\r\n".repeat(2000) + "\r\n", 0, 100, 2000)
+    client_case(l, port, "body over the limit, declared", "HTTP/1.1 201 Created\r\nContent-Length: 20\r\n\r\n" + "b".repeat(20), 0, 10, 2000)
+    client_case(l, port, "body over the limit, chunked", "HTTP/1.1 201 Created\r\nTransfer-Encoding: chunked\r\n\r\n14\r\n" + "b".repeat(20) + "\r\n0\r\n\r\n", 0, 10, 2000)
+    client_case(l, port, "body over the limit, to the close", "HTTP/1.1 201 Created\r\n\r\n" + "b".repeat(20), 0, 10, 2000)
+    client_case(l, port, "closed without a byte", "", 0, 100, 2000)
+    client_case(l, port, "head cut short", "HTTP/1.1 200 O", 0, 100, 2000)
+    val cut = "HTTP/1.1 203 Partial\r\nContent-Length: 10\r\n\r\nabc"
+    client_case(l, port, "body cut short, {cut.byte_len()} bytes sent", cut, 0, 100, 2000)
+    client_case(l, port, "chunk cut short", ok + "Transfer-Encoding: chunked\r\n\r\n5\r\nab", 0, 100, 2000)
+    client_case(l, port, "no answer in time", "", 600, 100, 200)
+    client_case(l, port, "body not in time", "HTTP/1.1 202 Accepted\r\nContent-Length: 10\r\n\r\nabc", 600, 100, 200)
+}
+
+-- The peer closes without reading: a large request cannot be sent.
+func sending(l: TcpListener, port: Int) {
+    val peer = spawn("stand-in") { return stand_in(l, "", 0, true) }
+    val big = "0123456789abcdef".repeat(2097152)
+    println("send, peer gone: {response(Http.request("POST", "http://127.0.0.1:{port}/", "", big, 100, 5000))}")
+    await peer
+}
+
+func slow_request(client: HttpClient) -> Int {
+    HttpClient.request(client, "GET", "/slow", "", "", 100, 5000)
+    return 0
+}
+
+func pooled(l: TcpListener, port: Int) {
+    println("open, max_connections: {failed(HttpClient.open("http://127.0.0.1:{port}", "", false, 0, 0))}")
+    println("open, idle_timeout: {failed(HttpClient.open("http://127.0.0.1:{port}", "", false, 1, -1))}")
+    println("open, origin with a path: {failed(HttpClient.open("http://127.0.0.1:{port}/api", "", false, 1, 0))}")
+    println("open, insecure without TLS: {failed(HttpClient.open("http://127.0.0.1:{port}", "", true, 1, 0))}")
+    println("open, CA file without TLS: {failed(HttpClient.open("http://127.0.0.1:{port}", "roots.pem", false, 1, 0))}")
+    println("open, url: {failed(HttpClient.open("http://127.0.0.1:port", "", false, 1, 0))}")
+    println("open, scheme: {failed(HttpClient.open("gopher://127.0.0.1", "", false, 1, 0))}")
+    val client = HttpClient.open("http://127.0.0.1:{port}", "", false, 1, 0).expect("open")
+    println("request, target: {response(HttpClient.request(client, "GET", "no-slash", "", "", 100, 500))}")
+    -- the one connection is busy for 600 ms
+    val peer = spawn("stand-in") { return slow_stand_in(l, 600, "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n") }
+    val busy = spawn("busy") { return slow_request(client) }
+    Time.sleep(200)
+    println("request, no free connection: {response(HttpClient.request(client, "GET", "/", "", "", 100, 100))}")
+    await busy
+    await peer
+    HttpClient.close(client)
+    println("request, closed client: {response(HttpClient.request(client, "GET", "/", "", "", 100, 500))}")
+}
+
+-- One request text sent by a plain socket, read by the server.
+func server_case(server: HttpServer, port: Int, name: String, text: String, close_first: Bool, max_header: Int, max_body: Int, timeout: Int) {
+    val client = Net.tcp_dial("127.0.0.1", port, 2000).expect("dial")
+    if text != "" { TcpSocket.write(client, text, 2000).expect("write") }
+    if close_first { TcpSocket.close(client) }
+    val connection = HttpServer.accept(server, 2000).expect("accept")
+    println("{name}: {request(HttpConnection.read_request(connection, max_header, max_body, timeout))}")
+    HttpConnection.close(connection)
+    if not close_first { TcpSocket.close(client) }
+}
+
+func requests(server: HttpServer, port: Int) {
+    val get = "GET /x HTTP/1.1\r\nHost: a\r\n"
+    server_case(server, port, "a request", "POST /x HTTP/1.1\r\nHost: a\r\nContent-Length: 2\r\n\r\nhi", false, 8192, 100, 2000)
+    server_case(server, port, "request line", "HELLO\r\n\r\n", false, 8192, 100, 2000)
+    server_case(server, port, "target", "GET no-slash HTTP/1.1\r\nHost: a\r\n\r\n", false, 8192, 100, 2000)
+    server_case(server, port, "host, none", "GET /x HTTP/1.1\r\n\r\n", false, 8192, 100, 2000)
+    server_case(server, port, "host, two", get + "Host: b\r\n\r\n", false, 8192, 100, 2000)
+    server_case(server, port, "host, empty", "GET /x HTTP/1.1\r\nHost:\r\n\r\n", false, 8192, 100, 2000)
+    server_case(server, port, "header", get + "not a header line\r\n\r\n", false, 8192, 100, 2000)
+    server_case(server, port, "content-length", get + "Content-Length: 1, 2\r\n\r\nx", false, 8192, 100, 2000)
+    server_case(server, port, "transfer-encoding, with a length", get + "Transfer-Encoding: chunked\r\nContent-Length: 1\r\n\r\n", false, 8192, 100, 2000)
+    server_case(server, port, "expect", get + "Expect: something-else\r\n\r\n", false, 8192, 100, 2000)
+    server_case(server, port, "chunk size", get + "Transfer-Encoding: chunked\r\n\r\nzz\r\nab\r\n0\r\n\r\n", false, 8192, 100, 2000)
+    server_case(server, port, "trailer", get + "Transfer-Encoding: chunked\r\n\r\n0\r\nHost: b\r\n\r\n", false, 8192, 100, 2000)
+    server_case(server, port, "transfer coding", get + "Transfer-Encoding: gzip\r\n\r\n", false, 8192, 100, 2000)
+    server_case(server, port, "head over the limit", get + "X-Fill: " + "a".repeat(200) + "\r\n\r\n", false, 64, 100, 2000)
+    server_case(server, port, "body over the limit, declared", get + "Content-Length: 100\r\n\r\n", false, 8192, 10, 2000)
+    server_case(server, port, "body over the limit, chunked", get + "Transfer-Encoding: chunked\r\n\r\n14\r\n" + "b".repeat(20) + "\r\n0\r\n\r\n", false, 8192, 10, 2000)
+    server_case(server, port, "closed without a byte", "", true, 8192, 100, 2000)
+    server_case(server, port, "head cut short", "GET /x HT", true, 8192, 100, 2000)
+    val cut = get + "Content-Length: 10\r\n\r\nabc"
+    server_case(server, port, "body cut short, {cut.byte_len()} bytes sent", cut, true, 8192, 100, 2000)
+    server_case(server, port, "no request in time", "", false, 8192, 100, 50)
+    server_case(server, port, "body not in time", cut, false, 8192, 100, 50)
+    server_case(server, port, "max_header_bytes", get + "\r\n", false, 8, 100, 2000)
+    server_case(server, port, "max_body_bytes", get + "\r\n", false, 8192, -1, 2000)
+    server_case(server, port, "timeout", get + "\r\n", false, 8192, 100, -1)
+}
+
+func answering(server: HttpServer, port: Int) {
+    val client = Net.tcp_dial("127.0.0.1", port, 2000).expect("dial")
+    val connection = HttpServer.accept(server, 2000).expect("accept")
+    println("send, status: {done(HttpConnection.send_response(connection, HttpResponse(99, "Low", "", "", false), 1000))}")
+    println("send, header lines: {done(HttpConnection.send_response(connection, HttpResponse(200, "OK", "not a header line", "", false), 1000))}")
+    println("send, framing header: {done(HttpConnection.send_response(connection, HttpResponse(200, "OK", "Content-Length: 1", "x", false), 1000))}")
+    println("send, reason: {done(HttpConnection.send_response(connection, HttpResponse(200, "O\nK", "", "", false), 1000))}")
+    println("send, timeout: {done(HttpConnection.send_response(connection, Http.text_response(200, "x"), -1))}")
+    println("send: {done(HttpConnection.send_response_keep_alive(connection, Http.text_response(200, "x"), true, 1000))}")
+    -- the client goes away with the answer unread: the next one cannot be sent
+    TcpSocket.close(client)
+    Time.sleep(100)
+    val big = Http.text_response(200, "0123456789abcdef".repeat(2097152))
+    println("send, peer gone: {done(HttpConnection.send_response(connection, big, 5000))}")
+    HttpConnection.close(connection)
+    println("send, closed connection: {done(HttpConnection.send_response(connection, Http.text_response(200, "x"), 1000))}")
+    println("read, closed connection: {request(HttpConnection.read_request(connection, 8192, 100, 1000))}")
+}
+
+func building() {
+    println("response, status: {response(Http.response(99, "", ""))}")
+    println("response, status: {response(Http.response(1000, "", ""))}")
+    println("response, header lines: {response(Http.response(200, "not a header line", ""))}")
+    println("response: {response(Http.response(200, "X-A: 1", "body"))}")
+    val nul = String.from_byte(0)
+    IO.write_file("iron_http_causes_probe.txt", "twelve bytes").expect("the probe file is writable")
+    println("file: {response(Http.file_response(200, "iron_http_causes_probe.txt", "text/plain", 100))}")
+    println("file, over the limit: {response(Http.file_response(200, "iron_http_causes_probe.txt", "text/plain", 5))}")
+    println("file, max_body_bytes: {response(Http.file_response(200, "iron_http_causes_probe.txt", "text/plain", -1))}")
+    println("file, status: {response(Http.file_response(42, "iron_http_causes_probe.txt", "text/plain", 100))}")
+    println("file, missing: {response(Http.file_response(200, "iron_http_causes_missing.txt", "text/plain", 100))}")
+    println("file, a directory: {response(Http.file_response(200, ".", "text/plain", 100))}")
+    match Http.file_response(200, ".", "text/plain", 100) {
+        Result.Ok(_) -> println("file, a directory: read")
+        Result.Err(e) -> {
+            match e {
+                HttpError.File(_, _, message) -> println("file, a directory, the system's text: {message != "the operation failed"}")
+                else -> println("file, a directory: not a File error")
+            }
+        }
+    }
+    -- a line end in the content type would have added a header field
+    println("file, content type with a line end: {response(Http.file_response(200, "iron_http_causes_probe.txt", "text/plain\r\nX-Added: 1", 100))}")
+    println("file, content type with a tab: {response(Http.file_response(200, "iron_http_causes_probe.txt", "text/plain;\tcharset=utf-8", 100))}")
+    -- a zero byte would have opened the file named by the prefix
+    println("file, zero byte in the path: {response(Http.file_response(200, "iron_http_causes_probe.txt" + nul + ".x", "text/plain", 100)).starts_with("File(")}")
+    IO.delete_file("iron_http_causes_probe.txt").expect("the probe file can be removed")
+}
+
+func headers() {
+    val lines = "Content-Type: text/plain\r\nX-Empty:\r\nX-Spaces:   \r\n"
+    for name in ["content-type", "X-Empty", "X-Spaces", "X-Absent"] {
+        val value = Http.header(lines, name)
+        if value == null { println("header {name}: absent") }
+        if value != null { println("header {name}: <{value}>") }
+    }
+}
+
+func serving() {
+    val server = Http.listen("127.0.0.1", 0).expect("listen")
+    val port = HttpServer.port(server).expect("port")
+    println("listen, port in use: {failed(Http.listen("127.0.0.1", port))}")
+    println("listen, port out of range: {failed(Http.listen("127.0.0.1", 65536))}")
+    println("listen, host that does not resolve: {failed(Http.listen("no-such-host.invalid", 0))}")
+    println("accept, no client: {failed(HttpServer.accept(server, 50))}")
+    println("accept, timeout: {failed(HttpServer.accept(server, -1))}")
+    requests(server, port)
+    answering(server, port)
+
+    println("poller, idle_timeout: {failed(Http.poller(server, -1))}")
+    val poller = Http.poller(server, 0).expect("poller")
+    println("next, no request: {failed(poller.next(50))}")
+    println("next, timeout: {failed(poller.next(-1))}")
+    println("park, no connection: {done(poller.park(HttpConnection(-1)))}")
+    val client = Net.tcp_dial("127.0.0.1", port, 2000).expect("dial")
+    TcpSocket.write(client, "GET /x HTTP/1.1\r\nHost: a\r\n\r\n", 2000).expect("write")
+    val connection = poller.next(2000).expect("next")
+    println("next: {request(HttpConnection.read_request(connection, 8192, 100, 2000))}")
+    println("park: {done(poller.park(connection))}")
+    TcpSocket.write(client, "GET /y HTTP/1.1\r\nHost: a\r\n\r\n", 2000).expect("write")
+    val again = poller.next(2000).expect("next")
+    println("next: {request(HttpConnection.read_request(again, 8192, 100, 2000))}")
+    poller.close()
+    println("next, closed poller: {failed(poller.next(50))}")
+    -- the connection is closed with the poller that can no longer watch it
+    println("park, closed poller: {done(poller.park(again))}")
+    println("read, connection closed by park: {request(HttpConnection.read_request(again, 8192, 100, 200))}")
+    TcpSocket.close(client)
+
+    HttpServer.close(server)
+    println("accept, closed server: {failed(HttpServer.accept(server, 50))}")
+    println("port, closed server: {failed(HttpServer.port(server))}")
+    println("poller, closed server: {failed(Http.poller(server, 0))}")
+}
+
+func main() {
+    urls_and_arguments()
+    connecting()
+    val (l, port) = listen_from(35100)
+    responses(l, port)
+    sending(l, port)
+    pooled(l, port)
+    -- a server that does not speak TLS
+    val peer = spawn("stand-in") { return stand_in(l, "HTTP/1.1 400 Bad Request\r\n\r\n", 0, true) }
+    println("https to a plain server: {response(Http.request("GET", "https://127.0.0.1:{port}/", "", "", 100, 2000))}")
+    await peer
+    TcpListener.close(l)
+    println("listen_tls, certificate file missing: {failed(Http.listen_tls("127.0.0.1", 0, "iron_http_causes_missing.pem", "iron_http_causes_missing.key"))}")
+    println("listen_tls, no certificate file name: {tls_argument(Http.listen_tls("127.0.0.1", 0, "", "iron_http_causes_missing.key"))}")
+    println("listen_tls, no key file name: {tls_argument(Http.listen_tls("127.0.0.1", 0, "iron_http_causes_missing.pem", ""))}")
+    building()
+    headers()
+    serving()
+}

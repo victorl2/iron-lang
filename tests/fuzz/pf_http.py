@@ -38,36 +38,108 @@ func status_of(path: String) -> Int {
     return 200
 }
 
+-- The value of a header, "" when the message has none of that name.
+func header_of(headers: String, name: String) -> String {
+    val value = Http.header(headers, name)
+    if value != null {
+        return value
+    }
+    return ""
+}
+
+-- Whether the wait for the next request ran out.
+func idle(e: HttpError) -> Bool {
+    match e {
+        HttpError.TimedOut(_, _, _) -> return true
+        else -> return false
+    }
+}
+
+-- Answers one request. Returns whether the connection goes on.
+func answer(c: HttpConnection, req: HttpRequest) -> Bool {
+    if req.path.starts_with("/slow/") {
+        Time.sleep(req.path.substring(6, req.path.len()).to_int_or(0))
+    }
+    var body = "{req.method} {req.path} q={req.query} n={req.body.byte_len()} c={checksum(req.body)} x={header_of(req.headers, "x-echo")}"
+    if req.path.starts_with("/big/") {
+        body = "z".repeat(req.path.substring(5, req.path.len()).to_int_or(0))
+    }
+    val st = status_of(req.path)
+    -- /bye answers and ends the session (Connection: close)
+    val keep = req.keep_alive and not req.path.starts_with("/bye")
+    match Http.response(st, "Content-Type: text/plain\\u{d}\\nX-Reply: r{st}", body) {
+        Result.Ok(resp) -> return HttpConnection.send_response_keep_alive(c, resp, keep, 3000).is_ok() and keep
+        -- a status the path asked for that is none: no answer
+        Result.Err(_) -> return false
+    }
+}
+
 func handle(c: HttpConnection) -> Int {
     var running = true
     var n = 0
     while running {
-        val req = HttpConnection.read_request(c, 8192, 2097152, 3000)
-        if req.error != 0 {
-            if req.error != 1004 or n == 0 {
-                val bad = Http.text_response(400, "bad")
-                val s = HttpConnection.send_response(c, bad, 2000)
+        match HttpConnection.read_request(c, 8192, 2097152, 3000) {
+            Result.Ok(req) -> {
+                n += 1
+                running = answer(c, req)
             }
-            running = false
-        } else {
-            n += 1
-            if req.path.starts_with("/slow/") {
-                Time.sleep(req.path.substring(6, req.path.len()).to_int_or(0))
+            Result.Err(e) -> {
+                if not idle(e) or n == 0 {
+                    val bad = Http.text_response(400, "bad")
+                    val s = HttpConnection.send_response(c, bad, 2000)
+                }
+                running = false
             }
-            var body = "{req.method} {req.path} q={req.query} n={req.body.byte_len()} c={checksum(req.body)} x={Http.header(req.headers, "x-echo")}"
-            if req.path.starts_with("/big/") {
-                body = "z".repeat(req.path.substring(5, req.path.len()).to_int_or(0))
-            }
-            val st = status_of(req.path)
-            val resp = Http.response(st, "Content-Type: text/plain\\u{d}\\nX-Reply: r{st}", body)
-            -- /bye answers and ends the session (Connection: close)
-            val keep = req.keep_alive and not req.path.starts_with("/bye")
-            val s = HttpConnection.send_response_keep_alive(c, resp, keep, 3000)
-            running = keep and s == 0
         }
     }
     HttpConnection.close(c)
     return n
+}
+
+-- Why a client call failed, with what the error knows that is the same
+-- on every run.
+func cause(e: HttpError) -> String {
+    match e {
+        HttpError.InvalidArgument(name) -> return "InvalidArgument({name})"
+        HttpError.TimedOut(phase, status, timeout) -> return "TimedOut({phase}, {status}, {timeout})"
+        HttpError.Truncated(status, _) -> return "Truncated({status})"
+        HttpError.Malformed(status, part) -> return "Malformed({status}, {part})"
+        HttpError.UnsupportedTransfer(status) -> return "UnsupportedTransfer({status})"
+        HttpError.BodyTooLarge(status, limit, declared) -> return "BodyTooLarge({status}, {limit}, {declared})"
+        else -> return "{e}"
+    }
+}
+
+-- What a client call got: the status and the body, or the failure.
+func got(r: Result[HttpResponse, HttpError]) -> String {
+    match r {
+        Result.Ok(resp) -> return "{resp.status} {resp.body}"
+        Result.Err(e) -> return "failed {cause(e)}"
+    }
+}
+
+-- The same with the X-Reply header between the status and the body.
+func got_reply(r: Result[HttpResponse, HttpError]) -> String {
+    match r {
+        Result.Ok(resp) -> return "{resp.status} {header_of(resp.headers, "x-reply")} {resp.body}"
+        Result.Err(e) -> return "failed {cause(e)}"
+    }
+}
+
+-- The status, X-Reply, whether the body is `want`, and its length.
+func got_body(r: Result[HttpResponse, HttpError], want: String) -> String {
+    match r {
+        Result.Ok(resp) -> return "{resp.status} {header_of(resp.headers, "x-reply")} {resp.body == want} {resp.body.byte_len()}"
+        Result.Err(e) -> return "failed {cause(e)}"
+    }
+}
+
+-- The length of the body, or the failure.
+func got_length(r: Result[HttpResponse, HttpError]) -> String {
+    match r {
+        Result.Ok(resp) -> return "{resp.body.byte_len()}"
+        Result.Err(e) -> return "failed {cause(e)}"
+    }
 }
 
 func raw_exchange(port: Int, request: String, timeout: Int) -> String {
@@ -124,16 +196,17 @@ class HttpGen(SegProgram):
     def program(self):
         r = self.r
         lines, out = [], []
-        lines += ['val l = Http.listen("127.0.0.1", 0)', 'if l.error != 0 {',
-                  '    println("listen failed {l.error} {l.error_message}")', '    return', '}',
-                  'val port = HttpServer.port(l.server)', 'val srv = l.server',
+        lines += ['val srv = Http.listen("127.0.0.1", 0).expect("listen")',
+                  'val port = HttpServer.port(srv).expect("port")',
                   'val done = Channel[Int](1024)',
                   'val server = spawn("server") {', '    var conns = 0', '    var open = true',
-                  '    while open {', '        val acc = HttpServer.accept(srv, 20000)',
-                  '        if acc.error != 0 {', '            open = false', '        } else {',
-                  '            conns += 1', '            val c = acc.connection',
-                  '            spawn("conn") {', '                val n = handle(c)',
-                  '                done.send(n)', '                return n', '            }',
+                  '    while open {', '        match HttpServer.accept(srv, 20000) {',
+                  '            Result.Ok(c) -> {', '                conns += 1',
+                  '                spawn("conn") {', '                    val n = handle(c)',
+                  '                    done.send(n)', '                    return n', '                }',
+                  '            }',
+                  '            -- the listener was closed, or nobody came for 20 seconds',
+                  '            Result.Err(_) -> { open = false }',
                   '        }', '    }', '    return conns', '}',
                   'val base = "http://127.0.0.1:{port}"']
         self.conns = 0          # connections the clients open
@@ -198,11 +271,11 @@ class HttpGen(SegProgram):
         v = self.fresh('r')
         url = p + ('?' + q if q else '')
         lines = [f'val {v} = Http.request("{method}", base + {iron_lit(url)}, "{hdr}", {self.body_expr(b)}, 4194304, 10000)',
-                 f'println("{{{v}.error}} {{{v}.status}} {{Http.header({v}.headers, "x-reply")}} {{{v}.body}}")']
+                 f'println(got_reply({v}))']
         self.conns += 1
         self.reqs += 1
         body = '' if method == 'HEAD' else self.echo(method, p, q, b, xe)
-        return lines, [f'0 {st} r{st} {body}']
+        return lines, [f'{st} r{st} {body}']
 
     def c_get(self):
         p, q, st = self.path()
@@ -211,8 +284,8 @@ class HttpGen(SegProgram):
         self.conns += 1
         self.reqs += 1
         return ([f'val {v} = Http.get(base + {iron_lit(url)}, 10000)',
-                 f'println("{{{v}.error}} {{{v}.status}} {{{v}.body}}")'],
-                [f'0 {st} {self.echo("GET", p, q, "", "")}'])
+                 f'println(got({v}))'],
+                [f'{st} {self.echo("GET", p, q, "", "")}'])
 
     def c_post(self):
         r = self.r
@@ -223,15 +296,16 @@ class HttpGen(SegProgram):
         self.conns += 1
         self.reqs += 1
         return ([f'val {v} = Http.post_json(base + {iron_lit(url)}, {iron_lit(b)}, 10000)',
-                 f'println("{{{v}.error}} {{{v}.status}} {{{v}.body}}")'],
-                [f'0 {st} {self.echo("POST", p, q, b, "")}'])
+                 f'println(got({v}))'],
+                [f'{st} {self.echo("POST", p, q, b, "")}'])
 
     def c_session(self):
         r = self.r
         cl = self.fresh('cl')
-        lines = [f'val {cl} = HttpClient.open(base, "", false, 1, 30000)',
-                 f'println("session {{{cl}.error}}")']
-        out = ['session 0']
+        lines = [f'val {cl}r = HttpClient.open(base, "", false, 1, 30000)',
+                 f'println("session {{{cl}r.is_ok()}}")',
+                 f'val {cl} = {cl}r.expect("session")']
+        out = ['session true']
         bye = False
         for _ in range(r.randint(1, 5)):
             method = r.choice(['GET', 'POST', 'PUT', 'DELETE'])
@@ -248,11 +322,11 @@ class HttpGen(SegProgram):
                 b = b[:5000]
             v = self.fresh('r')
             url = p + ('?' + q if q else '')
-            lines += [f'val {v} = HttpClient.request({cl}.client, "{method}", {iron_lit(url)}, "X-Echo: s", {self.body_expr(b)}, 4194304, 10000)',
-                      f'println("{{{v}.error}} {{{v}.status}} {{{v}.body}}")']
-            out.append(f'0 {st} {self.echo(method, p, q, b, "s")}')
+            lines += [f'val {v} = HttpClient.request({cl}, "{method}", {iron_lit(url)}, "X-Echo: s", {self.body_expr(b)}, 4194304, 10000)',
+                      f'println(got({v}))']
+            out.append(f'{st} {self.echo(method, p, q, b, "s")}')
             self.reqs += 1
-        lines.append(f'HttpClient.close({cl}.client)')
+        lines.append(f'HttpClient.close({cl})')
         self.conns += 1
         return lines, out
 
@@ -270,9 +344,9 @@ class HttpGen(SegProgram):
             url = p + ('?' + q if q else '')
             lines += [f'val {h} = spawn("client{t}") {{',
                       f'    val rr = Http.request("PUT", base + {iron_lit(url)}, "X-Echo: t{t}", {self.body_expr(b)}, 4194304, 10000)',
-                      f'    return "{{rr.error}} {{rr.status}} {{rr.body}}"', '}']
+                      f'    return got(rr)', '}']
             hs.append(h)
-            outs.append(f'0 {st} {self.echo("PUT", p, q, b, f"t{t}")}')
+            outs.append(f'{st} {self.echo("PUT", p, q, b, f"t{t}")}')
             self.conns += 1
             self.reqs += 1
         got = self.fresh('got')
@@ -404,8 +478,8 @@ class HttpGen(SegProgram):
         self.reqs += 2
         return ([f'val {v} = Http.request("GET", base + "/big/{n}", "", "", {lim}, 10000)',
                  f'val {v}ok = Http.request("GET", base + "/big/{n}", "", "", {n}, 10000)',
-                 f'println("{{{v}.error != 0}} {{{v}.body.byte_len()}} {{{v}ok.error}} {{{v}ok.body.byte_len()}}")'],
-                [f'true 0 0 {n}'])
+                 f'println("{{got_length({v})}} {{got_length({v}ok)}}")'],
+                [f'failed BodyTooLarge(200, {lim}, {n}) {n}'])
 
     def c_forbidden(self):
         """Framing headers the client owns are rejected before sending."""
@@ -414,7 +488,7 @@ class HttpGen(SegProgram):
                       'X-A: b\\u{d}\\nHost: y'])
         v = self.fresh('r')
         return ([f'val {v} = Http.request("POST", base + "/f", "{h}", "body", 1024, 5000)',
-                 f'println("{{{v}.error != 0}} {{{v}.status}}")'], ['true 0'])
+                 f'println(got({v}))'], ['failed InvalidArgument(headers)'])
 
     def c_rawserver(self):
         """The client parses a response written byte by byte by a server
@@ -476,24 +550,31 @@ class HttpGen(SegProgram):
         else:   # short_cl: the body ends before Content-Length says
             resp = head.encode() + f'Content-Length: {len(bb) + 5}\r\n\r\n'.encode() + bb
             valid = False
+        # what the client says of each response it rejects
+        why = {'bad_chunk': f'Malformed({st}, chunk)', 'two_cl': f'Malformed({st}, content-length)',
+               'cl_te': f'Malformed({st}, transfer-encoding)', 'fold': f'Malformed({st}, header)',
+               'ctl': f'Malformed({st}, header)', 'bad_name': f'Malformed({st}, header)',
+               'bad_status': 'Malformed(0, status line)', 'te_other': f'UnsupportedTransfer({st})',
+               'short_cl': f'Truncated({st})'}.get(kind)
         ls, srv2, h, v = self.fresh('ls'), self.fresh('srv'), self.fresh('h'), self.fresh('r')
-        lines = [f'val {ls} = Http.listen("127.0.0.1", 0)', f'val {srv2} = {ls}.server',
+        lines = [f'val {srv2} = Http.listen("127.0.0.1", 0).expect("listen")',
+                 f'val {ls} = HttpServer.port({srv2}).expect("port")',
                  f'val {h} = spawn("rawsrv") {{',
-                 f'    val acc = HttpServer.accept({srv2}, 10000)',
-                 '    if acc.error != 0 {', '        return acc.error', '    }',
-                 '    val req = HttpConnection.read_request(acc.connection, 8192, 8192, 5000)',
-                 f'    val wrote = TcpSocket.write(TcpSocket(acc.connection.fd, 0), {self.raw_lit(resp)}, 5000).is_ok()',
-                 '    HttpConnection.close(acc.connection)', '    if wrote {', '        return 0', '    }',
+                 f'    val accepted = HttpServer.accept({srv2}, 10000)',
+                 '    if accepted.is_err() {', '        return 2', '    }',
+                 '    val acc = accepted.expect("accepted")',
+                 '    val req = HttpConnection.read_request(acc, 8192, 8192, 5000)',
+                 f'    val wrote = TcpSocket.write(TcpSocket(acc.fd, 0), {self.raw_lit(resp)}, 5000).is_ok()',
+                 '    HttpConnection.close(acc)', '    if wrote {', '        return 0', '    }',
                  '    return 1', '}',
-                 f'val {v} = Http.request("GET", "http://127.0.0.1:{{HttpServer.port({srv2})}}/raw", "", "", 1048576, 5000)']
+                 f'val {v} = Http.request("GET", "http://127.0.0.1:{{{ls}}}/raw", "", "", 1048576, 5000)']
         if valid:
-            lines.append(f'println("rawserver {{{v}.error}} {{{v}.status}} {{Http.header({v}.headers, "x-reply")}} {{{v}.body == {self.body_expr(body)}}} {{{v}.body.byte_len()}}")')
+            lines.append(f'println("rawserver {{got_body({v}, {self.body_expr(body)})}}")')
             xr = '' if kind == 'http10' else 'raw'
-            out = [f'rawserver 0 {st} {xr} true {len(bb)}']
+            out = [f'rawserver {st} {xr} true {len(bb)}']
         else:
-            # (status means nothing when error != 0)
-            lines.append(f'println("rawserver {{{v}.error != 0}}")')
-            out = ['rawserver true']
+            lines.append(f'println("rawserver {{got({v})}}")')
+            out = [f'rawserver failed {why}']
         lines += [f'val {self.fresh("z")} = await {h}', f'HttpServer.close({srv2})']
         return lines, out
 
@@ -503,7 +584,7 @@ class HttpGen(SegProgram):
         self.conns += 1
         self.reqs += 1
         return ([f'val {v} = Http.request("GET", base + "/slow/800", "", "", 1024, 200)',
-                 f'println("{{{v}.error}} {{{v}.status}}")'], ['1004 0'])
+                 f'println(got({v}))'], ['failed TimedOut(receive, 0, 200)'])
 
 
 def generate(rng):

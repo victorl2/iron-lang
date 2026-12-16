@@ -1,0 +1,129 @@
+url, empty: BadUrl(, 0)
+url, no scheme: BadUrl(example.com/x, 0)
+url, no host: BadUrl(http:///x, 7)
+url, space in the host: BadUrl(http://exa mple.com/x, 10)
+url, user info: BadUrl(http://user@example.com/, 11)
+url, port that is not a number: BadUrl(http://example.com:8o/, 20)
+url, port out of range: BadUrl(http://example.com:65536/, 23)
+url, port zero: BadUrl(http://example.com:0/, 19)
+url, bracket not closed: BadUrl(http://[::1/x, 11)
+url, space in the path: BadUrl(http://example.com/a b, 20)
+url, space in the query: BadUrl(http://example.com?a b, 20)
+url, zero byte: true
+scheme: UnsupportedScheme(ftp)
+method: InvalidArgument(method)
+header lines: InvalidArgument(headers)
+framing header: InvalidArgument(headers)
+max_body_bytes: InvalidArgument(max_body_bytes)
+timeout: InvalidArgument(timeout)
+host that does not resolve: Resolve(no-such-host.invalid, code true, message true)
+nothing listens: Connect(127.0.0.1, port true, ECONNREFUSED, message true)
+no answer: TimedOut(connect, 0, 300)
+a response: ok 200 <hi>
+a status outside 2xx is a response: ok 404 <gone>
+status line: Malformed(0, status line)
+header: Malformed(200, header)
+content-length: Malformed(200, content-length)
+transfer-encoding, with a length: Malformed(200, transfer-encoding)
+transfer-encoding, empty coding: Malformed(200, transfer-encoding)
+a body where none can be: Malformed(204, content-length)
+chunk size: Malformed(200, chunk)
+chunk end: Malformed(200, chunk)
+trailer: Malformed(200, trailer)
+informational without end: Malformed(100, informational)
+transfer coding: UnsupportedTransfer(200)
+head over the limit: HeadersTooLarge(65536)
+trailer over the limit: HeadersTooLarge(65536)
+body over the limit, declared: BodyTooLarge(201, 10, 20)
+body over the limit, chunked: BodyTooLarge(201, 10, -1)
+body over the limit, to the close: BodyTooLarge(201, 10, -1)
+closed without a byte: Truncated(0, 0)
+head cut short: Truncated(0, 14)
+body cut short, 47 bytes sent: Truncated(203, 47)
+chunk cut short: Truncated(200, 52)
+no answer in time: TimedOut(receive, 0, 200)
+body not in time: TimedOut(receive, 202, 200)
+send, peer gone: Send(peer gone, message true, sent true)
+open, max_connections: InvalidArgument(max_connections)
+open, idle_timeout: InvalidArgument(idle_timeout)
+open, origin with a path: InvalidArgument(origin)
+open, insecure without TLS: InvalidArgument(insecure)
+open, CA file without TLS: InvalidArgument(ca_file)
+open, url: BadUrl(http://127.0.0.1:port, 17)
+open, scheme: UnsupportedScheme(gopher)
+request, target: InvalidArgument(target)
+request, no free connection: TimedOut(pool, 0, 100)
+request, closed client: Closed
+https to a plain server: Tls
+listen_tls, certificate file missing: Tls
+listen_tls, no certificate file name: Tls(InvalidArgument(certificate_file))
+listen_tls, no key file name: Tls(InvalidArgument(private_key_file))
+response, status: InvalidArgument(status)
+response, status: InvalidArgument(status)
+response, header lines: InvalidArgument(headers)
+response: ok 200 <body>
+file: ok 200 <twelve bytes>
+file, over the limit: BodyTooLarge(0, 5, 12)
+file, max_body_bytes: InvalidArgument(max_body_bytes)
+file, status: InvalidArgument(status)
+file, missing: File(iron_http_causes_missing.txt, ENOENT, message true)
+file, a directory: File(., EISDIR, message true)
+file, a directory, the system's text: true
+file, content type with a line end: InvalidArgument(content_type)
+file, content type with a tab: ok 200 <twelve bytes>
+file, zero byte in the path: true
+header content-type: <text/plain>
+header X-Empty: <>
+header X-Spaces: <>
+header X-Absent: absent
+listen, port in use: Connect(127.0.0.1, port true, EADDRINUSE, message true)
+listen, port out of range: InvalidArgument(port)
+listen, host that does not resolve: Resolve(no-such-host.invalid, code true, message true)
+accept, no client: TimedOut(accept, 0, 50)
+accept, timeout: InvalidArgument(timeout)
+a request: ok POST /x <hi>
+request line: Malformed(0, request line)
+target: Malformed(0, target)
+host, none: Malformed(0, host)
+host, two: Malformed(0, host)
+host, empty: Malformed(0, host)
+header: Malformed(0, header)
+content-length: Malformed(0, content-length)
+transfer-encoding, with a length: Malformed(0, transfer-encoding)
+expect: Malformed(0, expect)
+chunk size: Malformed(0, chunk)
+trailer: Malformed(0, trailer)
+transfer coding: UnsupportedTransfer(0)
+head over the limit: HeadersTooLarge(64)
+body over the limit, declared: BodyTooLarge(0, 10, 100)
+body over the limit, chunked: BodyTooLarge(0, 10, -1)
+closed without a byte: Truncated(0, 0)
+head cut short: Truncated(0, 9)
+body cut short, 51 bytes sent: Truncated(0, 51)
+no request in time: TimedOut(receive, 0, 50)
+body not in time: TimedOut(receive, 0, 50)
+max_header_bytes: InvalidArgument(max_header_bytes)
+max_body_bytes: InvalidArgument(max_body_bytes)
+timeout: InvalidArgument(timeout)
+send, status: InvalidArgument(status)
+send, header lines: InvalidArgument(headers)
+send, framing header: InvalidArgument(headers)
+send, reason: InvalidArgument(reason)
+send, timeout: InvalidArgument(timeout)
+send: ok
+send, peer gone: Send(peer gone, message true, sent true)
+send, closed connection: Closed
+read, closed connection: Closed
+poller, idle_timeout: InvalidArgument(idle_timeout)
+next, no request: TimedOut(accept, 0, 50)
+next, timeout: InvalidArgument(timeout)
+park, no connection: InvalidArgument(connection)
+next: ok GET /x <>
+park: ok
+next: ok GET /y <>
+next, closed poller: Closed
+park, closed poller: Closed
+read, connection closed by park: Closed
+accept, closed server: Closed
+port, closed server: Closed
+poller, closed server: Closed

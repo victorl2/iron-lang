@@ -6,24 +6,28 @@
 import http
 import net
 
-func main() {
-    val l = Http.listen("127.0.0.1", 0)
-    if l.error != 0 {
-        println("listen failed")
-        return
+func cause(e: HttpError) -> String {
+    match e {
+        HttpError.HeadersTooLarge(limit) -> return "HeadersTooLarge({limit})"
+        HttpError.BodyTooLarge(status, limit, declared) -> return "BodyTooLarge({status}, {limit}, {declared})"
+        HttpError.Malformed(status, part) -> return "Malformed({status}, {part})"
+        else -> return "{e}"
     }
-    val port = HttpServer.port(l.server)
-    val srv = l.server
+}
+
+func main() {
+    val srv = Http.listen("127.0.0.1", 0).expect("listen")
+    val port = HttpServer.port(srv).expect("port")
     val h = spawn("server") {
-        var errors = 0
+        var errors = ""
         for i in range(3) {
-            val acc = HttpServer.accept(srv, 10000)
-            val req = HttpConnection.read_request(acc.connection, 8192, 1024, 5000)
-            if req.error != 0 {
-                errors += 1
+            val acc = HttpServer.accept(srv, 10000).expect("accept")
+            match HttpConnection.read_request(acc, 8192, 1024, 5000) {
+                Result.Ok(_) -> { errors = errors + " ok" }
+                Result.Err(e) -> { errors = errors + " " + cause(e) }
             }
-            val s = HttpConnection.send_response(acc.connection, Http.text_response(400, "rejected"), 5000)
-            HttpConnection.close(acc.connection)
+            val s = HttpConnection.send_response(acc, Http.text_response(400, "rejected"), 5000)
+            HttpConnection.close(acc)
         }
         return errors
     }
@@ -52,6 +56,6 @@ func main() {
         TcpSocket.close(sock)
         println("{got.starts_with("HTTP/1.1 400")} {got.ends_with("rejected")}")
     }
-    println("{await h}")
+    println("causes:{await h}")
     HttpServer.close(srv)
 }

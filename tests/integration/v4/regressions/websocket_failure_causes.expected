@@ -60,7 +60,7 @@ upgrade, no key: Handshake(0, key); the connection answered 400: true
 upgrade, short key: Handshake(0, key); the connection answered 400: true
 upgrade, protocol not offered: Handshake(0, protocol); the connection answered 400: true
 upgrade, protocol argument: InvalidArgument(protocol); the connection answered 400: true
-upgrade, not a request: Handshake(0, request); the connection answered 400: true
+upgrade, not a request: Handshake(0, no request was read: Malformed); the connection answered 400: true
 send cut by the deadline: TimedOut(false); then Failed; receive Failed; open false
 send, timeout: InvalidArgument(timeout)
 send, ping data: InvalidArgument(data)

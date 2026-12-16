@@ -79,29 +79,31 @@ func main(args: [String]) {
     }
 
     val listening = Http.listen(cfg.host, cfg.port)
-    if listening.error != 0 {
-        logger_error("cannot listen").str("host", cfg.host).int("port", cfg.port).str("error", listening.error_message).emit()
+    if listening.is_err() {
+        logger_error("cannot listen").str("host", cfg.host).int("port", cfg.port).str("error", http_failure(listening)).emit()
         OS.exit(1)
     }
-    val server = listening.server
-    val poller = Http.poller(server, cfg.idle_timeout_ms)
-    if not poller.ok() {
-        logger_error("cannot start the connection poller").str("error", poller.error_message).emit()
+    val server = listening.expect("listen")
+    val polling = Http.poller(server, cfg.idle_timeout_ms)
+    if polling.is_err() {
+        logger_error("cannot start the connection poller").str("error", http_failure(polling)).emit()
         OS.exit(1)
     }
+    val poller = polling.expect("poller")
 
     val metrics_set = shared MetricsSet(Time.now_ms())
     val metrics = metrics_set.new_shard()
-    val rates = shared RateService(cfg.rates_url, cfg.rates_base, cfg.rates_ttl_ms, cfg.rates_timeout_ms,
-        cfg.rates_retries, cfg.rates_backoff_ms, cfg.breaker_threshold, cfg.breaker_cooldown_ms)
-    if not rates.client_ok {
-        logger_error("invalid rates_url").str("error", rates.client_error).emit()
+    val upstream = HttpClient.open(cfg.rates_url, "", false, 8, 30000)
+    if upstream.is_err() {
+        logger_error("invalid rates_url").str("error", http_failure(upstream)).emit()
         OS.exit(2)
     }
+    val rates = shared RateService(upstream.expect("rates client"), cfg.rates_base, cfg.rates_ttl_ms, cfg.rates_timeout_ms,
+        cfg.rates_retries, cfg.rates_backoff_ms, cfg.breaker_threshold, cfg.breaker_cooldown_ms)
     val state = shared ServiceState()
     val app = shared App(cfg, db, rates, metrics_set, metrics, state, poller, shared ReportCache(cfg.report_cache_ms))
 
-    logger_info("listening").str("host", cfg.host).int("port", HttpServer.port(server))
+    logger_info("listening").str("host", cfg.host).int("port", HttpServer.port(server).expect("port of the open server"))
         .str("version", VERSION).str("config", cfg.source).int("pid", OS.pid()).emit()
 
     -- Background work runs on threads of its own, not on the request pool.

@@ -2241,10 +2241,177 @@ udp.add('packets_in_list', '''
 
 # ------------------------------------------------------------------- http
 
+# What the HTTP programs do with a Result of http: read every part of the
+# error (which failure it was as a number, the lengths of its texts), and
+# take the value out where a scenario goes on without it. A server, a
+# connection, a request and a response have a stand-in that names nothing
+# (the calls on it fail); a client, a poller and the TLS values have none,
+# so the helpers for those take the Result.
+HTTP_ERR_DECLS = r'''
+func tls_err(e: TlsError) -> Int {
+    match e {
+        TlsError.Unavailable -> { return 1 }
+        TlsError.InvalidArgument(a) -> { return 2 + a.len() }
+        TlsError.Context(_, t) -> { return 3 + t.len() }
+        TlsError.TrustStore(f, _, t) -> { return 4 + f.len() + t.len() }
+        TlsError.Certificate(f, _, t) -> { return 5 + f.len() + t.len() }
+        TlsError.PrivateKey(f, _, t) -> { return 6 + f.len() + t.len() }
+        TlsError.Handshake(_, t, _) -> { return 7 + t.len() }
+        TlsError.Verify(name, _, t) -> { return 8 + name.len() + t.len() }
+        TlsError.Read(_, t, _) -> { return 9 + t.len() }
+        TlsError.Write(_, t, _) -> { return 10 + t.len() }
+        TlsError.ClosedByPeer(phase) -> { return 11 + phase.len() }
+        TlsError.TimedOut(phase) -> { return 12 + phase.len() }
+        TlsError.OutOfMemory -> { return 13 }
+    }
+    return 0
+}
+
+func http_err(e: HttpError) -> Int {
+    match e {
+        HttpError.InvalidArgument(a) -> { return 101 + a.len() }
+        HttpError.BadUrl(u, _) -> { return 102 + u.len() }
+        HttpError.UnsupportedScheme(s) -> { return 103 + s.len() }
+        HttpError.Resolve(h, _, m) -> { return 104 + h.len() + m.len() }
+        HttpError.Connect(h, _, _, m) -> { return 105 + h.len() + m.len() }
+        HttpError.Tls(t) -> { return 106 + tls_err(t) }
+        HttpError.Send(_, m, _) -> { return 107 + m.len() }
+        HttpError.Receive(_, _, m) -> { return 108 + m.len() }
+        HttpError.TimedOut(phase, _, _) -> { return 109 + phase.len() }
+        HttpError.Truncated(_, _) -> { return 110 }
+        HttpError.Malformed(_, part) -> { return 111 + part.len() }
+        HttpError.UnsupportedTransfer(_) -> { return 112 }
+        HttpError.HeadersTooLarge(_) -> { return 113 }
+        HttpError.BodyTooLarge(_, _, _) -> { return 114 }
+        HttpError.File(path, _, m) -> { return 115 + path.len() + m.len() }
+        HttpError.Closed -> { return 116 }
+        HttpError.OutOfMemory -> { return 117 }
+    }
+    return 0
+}
+
+-- Why a listener did not open, for the LEAKSKIP line.
+func why(e: HttpError) -> String {
+    match e {
+        HttpError.Connect(_, _, _, m) -> { return m }
+        HttpError.Resolve(_, _, m) -> { return m }
+        else -> { return "{e}" }
+    }
+    return ""
+}
+
+func timed_out(e: HttpError) -> Bool {
+    match e {
+        HttpError.TimedOut(_, _, _) -> { return true }
+        else -> { return false }
+    }
+    return false
+}
+
+-- 0, or the error.
+func err_of[T](r: Result[T, HttpError]) -> Int {
+    match r {
+        Result.Ok(_) -> { return 0 }
+        Result.Err(e) -> { return http_err(e) }
+    }
+    return 0
+}
+
+-- The server of a listen and 0, or a server that names nothing and the
+-- error.
+func server_of(r: Result[HttpServer, HttpError]) -> (HttpServer, Int) {
+    match r {
+        Result.Ok(s) -> { return (s, 0) }
+        Result.Err(e) -> { return (HttpServer(-1), http_err(e)) }
+    }
+    return (HttpServer(-1), 0)
+}
+
+func conn_of(r: Result[HttpConnection, HttpError]) -> (HttpConnection, Int) {
+    match r {
+        Result.Ok(c) -> { return (c, 0) }
+        Result.Err(e) -> { return (HttpConnection(-1), http_err(e)) }
+    }
+    return (HttpConnection(-1), 0)
+}
+
+-- The request and 0, or an empty request and the error.
+func request_of(r: Result[HttpRequest, HttpError]) -> (HttpRequest, Int) {
+    match r {
+        Result.Ok(q) -> { return (q, 0) }
+        Result.Err(e) -> { return (HttpRequest("", "", "", "", "", "", "", false), http_err(e)) }
+    }
+    return (HttpRequest("", "", "", "", "", "", "", false), 0)
+}
+
+-- The port, 0 when the server has none.
+func port_of(r: Result[Int, HttpError]) -> Int {
+    match r {
+        Result.Ok(p) -> { return p }
+        Result.Err(_) -> { return 0 }
+    }
+    return 0
+}
+
+-- A send or a park: 0, or the error.
+func sent(r: Result[Void, HttpError]) -> Int {
+    match r {
+        Result.Ok(_) -> { return 0 }
+        Result.Err(e) -> { return http_err(e) }
+    }
+    return 0
+}
+
+-- A response, read; or the error.
+func resp(r: Result[HttpResponse, HttpError]) -> Int {
+    match r {
+        Result.Ok(a) -> { return a.status + a.reason.len() + a.headers.len() + a.body.byte_len() }
+        Result.Err(e) -> { return http_err(e) }
+    }
+    return 0
+}
+
+-- Sends what a handler made; 0, or the error of the making or of the
+-- sending (a response that was not made is not sent).
+func respond(connection: HttpConnection, made: Result[HttpResponse, HttpError], keep: Bool, timeout: Int) -> Int {
+    match made {
+        Result.Ok(response) -> { return sent(HttpConnection.send_response_keep_alive(connection, response, keep, timeout)) }
+        Result.Err(e) -> { return http_err(e) }
+    }
+    return 0
+}
+
+-- The value of a header, "" when there is none of that name.
+func header_text(headers: String, name: String) -> String {
+    val value = Http.header(headers, name)
+    if value != null {
+        return value
+    }
+    return ""
+}
+
+-- A request on a client that may not have opened: the response read, or
+-- the error of the request, or the error of the open.
+func client_request(opened: Result[HttpClient, HttpError], method: String, target: String, headers: String, body: String, max_body_bytes: Int, timeout: Int) -> Int {
+    match opened {
+        Result.Ok(client) -> { return resp(HttpClient.request(client, method, target, headers, body, max_body_bytes, timeout)) }
+        Result.Err(e) -> { return http_err(e) }
+    }
+    return 0
+}
+
+func client_close(opened: Result[HttpClient, HttpError]) {
+    match opened {
+        Result.Ok(client) -> { HttpClient.close(client) }
+        Result.Err(_) -> {}
+    }
+}
+'''
+
 # The server side of the HTTP programs. `serve_connection` is what a
 # scenario runs as its bound task: one accepted connection, answered until
 # the client closes it or asks for no keep-alive.
-HTTP_SERVER_DECLS = TMP_DECLS + NEVER_CAME + NET_DECLS + r'''
+HTTP_SERVER_DECLS = TMP_DECLS + NEVER_CAME + NET_DECLS + HTTP_ERR_DECLS + r'''
 object HttpEnv {
     val server: HttpServer
     val port: Int
@@ -2256,40 +2423,47 @@ object HttpEnv {
 func http_open() -> HttpEnv {
     var listening = Http.listen("127.0.0.1", 0)
     var tries = 0
-    while listening.error != 0 and tries < 90 {
+    while listening.is_err() and tries < 90 {
         Time.sleep(1000)
         listening = Http.listen("127.0.0.1", 0)
         tries += 1
     }
-    if listening.error != 0 {
-        println("LEAKSKIP no listener: {listening.error_message}")
-        return HttpEnv(listening.server, 0, "")
+    match listening {
+        Result.Ok(server) -> {
+            val port = port_of(HttpServer.port(server))
+            return HttpEnv(server, port, "http://127.0.0.1:{port}")
+        }
+        Result.Err(e) -> {
+            println("LEAKSKIP no listener: {why(e)}")
+            return HttpEnv(HttpServer(-1), 0, "")
+        }
     }
-    val port = HttpServer.port(listening.server)
-    return HttpEnv(listening.server, port, "http://127.0.0.1:{port}")
+    return HttpEnv(HttpServer(-1), 0, "")
 }
 
 val HTTP = http_open()
 
-func route(request: HttpRequest) -> HttpResponse {
+-- What the server answers: a response, or why it could not make one (the
+-- file of /no-file is not there).
+func route(request: HttpRequest) -> Result[HttpResponse, HttpError] {
     if request.method == "HEAD" {
         -- (a kept connection must carry no body after the answer to a HEAD)
         return Http.response(200, "X-Head: {request.path}", "")
     }
     if request.path == "/text" {
-        return Http.text_response(200, "plain text for {request.query}")
+        return Result.Ok(Http.text_response(200, "plain text for {request.query}"))
     }
     if request.path == "/json" {
-        return Http.json_response(200, "\{\"method\": \"{request.method}\", \"length\": {request.body.byte_len()}}")
+        return Result.Ok(Http.json_response(200, "\{\"method\": \"{request.method}\", \"length\": {request.body.byte_len()}}"))
     }
     if request.path == "/html" {
-        return Http.html_response(200, "<html><body><h1>{request.target}</h1></body></html>")
+        return Result.Ok(Http.html_response(200, "<html><body><h1>{request.target}</h1></body></html>"))
     }
     if request.path == "/echo" {
-        return Http.response(201, "Content-Type: application/octet-stream\r\nX-Echo-Agent: {Http.header(request.headers, "user-agent")}\r\nX-Token: {Http.header(request.headers, "X-Token")}", request.body)
+        return Http.response(201, "Content-Type: application/octet-stream\r\nX-Echo-Agent: {header_text(request.headers, "user-agent")}\r\nX-Token: {header_text(request.headers, "X-Token")}", request.body)
     }
     if request.path == "/big" {
-        return Http.text_response(200, "0123456789abcdef".repeat(16384))
+        return Result.Ok(Http.text_response(200, "0123456789abcdef".repeat(16384)))
     }
     if request.path == "/empty" {
         return Http.response(204, "", "")
@@ -2300,36 +2474,31 @@ func route(request: HttpRequest) -> HttpResponse {
     if request.path == "/no-file" {
         return Http.file_response(200, tmp_path("not-there.txt"), "text/plain", 1048576)
     }
-    return Http.json_response(404, "\{\"error\": \"no route {request.path}\"}")
+    return Result.Ok(Http.json_response(404, "\{\"error\": \"no route {request.path}\"}"))
 }
 
 -- Answers the requests of one connection; the number answered, or the
 -- accept error negated.
 func serve_connection(limit: Int) -> Int {
-    val accepted = HttpServer.accept(HTTP.server, 5000)
-    if accepted.error != 0 {
+    val (connection, ae) = conn_of(HttpServer.accept(HTTP.server, 5000))
+    if ae != 0 {
         never_came("accept")
-        return 0 - accepted.error
+        return 0 - ae
     }
     var served = 0
     var running = true
     while running {
-        val request = HttpConnection.read_request(accepted.connection, 16384, 1048576, 5000)
-        if request.error != 0 {
+        val (request, re) = request_of(HttpConnection.read_request(connection, 16384, 1048576, 5000))
+        if re != 0 {
             running = false
         } else {
             served += 1
             val keep = request.keep_alive and served < limit
-            val sent = HttpConnection.send_response_keep_alive(accepted.connection, route(request), keep, 5000)
-            running = sent == 0 and keep
+            running = respond(connection, route(request), keep, 5000) == 0 and keep
         }
     }
-    HttpConnection.close(accepted.connection)
+    HttpConnection.close(connection)
     return served
-}
-
-func resp(r: HttpResponse) -> Int {
-    return r.status + r.reason.len() + r.headers.len() + r.body.byte_len() + r.error + r.error_message.len()
 }
 '''
 
@@ -2396,7 +2565,12 @@ http.add('request_put_with_headers', r'''
     }
     val r = Http.request("PUT", "{HTTP.base}/echo", "X-Token: {text(i)}\r\nUser-Agent: leak/{i}\r\nContent-Type: text/plain", text(i).repeat(10), 1048576, 5000)
     val served = await server
-    return resp(r) + served + Http.header(r.headers, "x-token").len() + Http.header(r.headers, "X-Absent").len()
+    var n = resp(r) + served
+    match r {
+        Result.Ok(answer) -> { n += header_text(answer.headers, "x-token").len() + header_text(answer.headers, "X-Absent").len() }
+        Result.Err(_) -> {}
+    }
+    return n
 ''')
 http.add('request_head', '''
     val server = spawn("server") {
@@ -2424,14 +2598,14 @@ http.add('response_over_body_limit', '''
 ''')
 http.add('request_body_over_server_limit', '''
     val server = spawn("server") {
-        val accepted = HttpServer.accept(HTTP.server, 5000)
-        if accepted.error != 0 {
-            return 0 - accepted.error
+        val (connection, ae) = conn_of(HttpServer.accept(HTTP.server, 5000))
+        if ae != 0 {
+            return 0 - ae
         }
-        val request = HttpConnection.read_request(accepted.connection, 16384, 100, 5000)
-        val sent = HttpConnection.send_response(accepted.connection, Http.text_response(413, "too large"), 5000)
-        HttpConnection.close(accepted.connection)
-        return request.error + request.error_message.len() + sent
+        val (request, re) = request_of(HttpConnection.read_request(connection, 16384, 100, 5000))
+        val se = sent(HttpConnection.send_response(connection, Http.text_response(413, "too large"), 5000))
+        HttpConnection.close(connection)
+        return re + se
     }
     val r = Http.request("POST", "{HTTP.base}/echo", "", text(i).repeat(100), 1048576, 5000)
     val served = await server
@@ -2467,11 +2641,12 @@ http.add('response_constructors_unsent', r'''
     val d = Http.text_response(404, text(i))
     val e = Http.file_response(200, tmp_path("not-there.txt"), "text/plain", 100)
     val f = Http.response(200, "Bad Header Line {i}", "")
-    return resp(a) + resp(b) + resp(c) + resp(d) + resp(e) + resp(f)
+    val g = Http.response(99, "", text(i))
+    return resp(a) + b.status + b.headers.len() + b.body.byte_len() + c.status + c.reason.len() + c.body.byte_len() + d.status + d.body.byte_len() + resp(e) + resp(f) + resp(g)
 ''')
 http.add('header_lookup', r'''
     val block = "Content-Type: application/json\r\nX-Request-Id: {text(i)}\r\nSet-Cookie: a={i}\r\nSet-Cookie: b=2"
-    return Http.header(block, "content-type").len() + Http.header(block, "X-REQUEST-ID").len() + Http.header(block, "set-cookie").len() + Http.header(block, "absent").len() + Http.header("", "x").len()
+    return header_text(block, "content-type").len() + header_text(block, "X-REQUEST-ID").len() + header_text(block, "set-cookie").len() + header_text(block, "absent").len() + header_text("", "x").len()
 ''')
 http.add('get_connection_refused', '''
     val r = Http.get("http://127.0.0.1:1/x{i}", 2000)
@@ -2494,31 +2669,34 @@ http.add('request_rejected_headers', r'''
 ''')
 http.add('client_times_out', '''
     val server = spawn("server") {
-        val accepted = HttpServer.accept(HTTP.server, 5000)
-        if accepted.error != 0 {
-            return 0 - accepted.error
+        val (connection, ae) = conn_of(HttpServer.accept(HTTP.server, 5000))
+        if ae != 0 {
+            return 0 - ae
         }
-        val request = HttpConnection.read_request(accepted.connection, 16384, 1024, 5000)
+        val (request, re) = request_of(HttpConnection.read_request(connection, 16384, 1024, 5000))
         Time.sleep(30)
-        HttpConnection.close(accepted.connection)
-        return request.error
+        HttpConnection.close(connection)
+        return re
     }
     val r = Http.get("{HTTP.base}/text", 10)
     val served = await server
     return resp(r) + served
 ''', slow=True)
 http.add('server_accept_times_out', '''
-    val accepted = HttpServer.accept(HTTP.server, 1)
-    return accepted.error + accepted.error_message.len()
+    val (connection, ae) = conn_of(HttpServer.accept(HTTP.server, 1))
+    if ae == 0 {
+        HttpConnection.close(connection)
+    }
+    return ae
 ''', slow=True)
 http.add('server_read_times_out', '''
     val (c, de) = tcp_of(Net.tcp_dial("127.0.0.1", HTTP.port, 5000))
-    val accepted = HttpServer.accept(HTTP.server, 5000)
+    val (connection, ae) = conn_of(HttpServer.accept(HTTP.server, 5000))
     val we = done(TcpSocket.write(c, "GET /partial HTTP/1.1\\r\\nHost: x", 1000))
-    val request = HttpConnection.read_request(accepted.connection, 16384, 1024, 2)
-    HttpConnection.close(accepted.connection)
+    val (request, re) = request_of(HttpConnection.read_request(connection, 16384, 1024, 2))
+    HttpConnection.close(connection)
     TcpSocket.close(c)
-    return de + accepted.error + we + request.error + request.error_message.len()
+    return de + ae + we + re
 ''', slow=True)
 # A request written on a plain socket; the accept completes after the dial
 # on loopback, so one task plays both sides.
@@ -2533,34 +2711,34 @@ for name, raw in (
 ):
     http.add('server_reads_%s' % name, '''
     val (c, de) = tcp_of(Net.tcp_dial("127.0.0.1", HTTP.port, 5000))
-    val accepted = HttpServer.accept(HTTP.server, 5000)
+    val (connection, ae) = conn_of(HttpServer.accept(HTTP.server, 5000))
     val we = done(TcpSocket.write(c, "%s", 1000))
     TcpSocket.close(c)
-    val request = HttpConnection.read_request(accepted.connection, 16384, 1024, 1000)
-    HttpConnection.close(accepted.connection)
-    return de + accepted.error + we + request.error + request.error_message.len() + request.method.len() + request.body.len()
+    val (request, re) = request_of(HttpConnection.read_request(connection, 16384, 1024, 1000))
+    HttpConnection.close(connection)
+    return de + ae + we + re + request.method.len() + request.body.len()
 ''' % raw)
 http.add('server_reads_chunked_request', '''
     val (c, de) = tcp_of(Net.tcp_dial("127.0.0.1", HTTP.port, 5000))
-    val accepted = HttpServer.accept(HTTP.server, 5000)
+    val (connection, ae) = conn_of(HttpServer.accept(HTTP.server, 5000))
     val we = done(TcpSocket.write(c, "POST /echo?k={i} HTTP/1.1\\r\\nHost: x\\r\\nTransfer-Encoding: chunked\\r\\n\\r\\n5\\r\\nhello\\r\\n6\\r\\n world\\r\\n0\\r\\nX-Trailer: {i}\\r\\n\\r\\n", 1000))
-    val request = HttpConnection.read_request(accepted.connection, 16384, 1024, 1000)
-    val sent = HttpConnection.send_response(accepted.connection, route(request), 1000)
+    val (request, qe) = request_of(HttpConnection.read_request(connection, 16384, 1024, 1000))
+    val se = respond(connection, route(request), false, 1000)
     val (answer, re) = data_of(TcpSocket.read(c, 4096, 1000))
-    HttpConnection.close(accepted.connection)
+    HttpConnection.close(connection)
     TcpSocket.close(c)
-    return de + accepted.error + we + request.error + request.body.len() + request.query.len() + request.version.len() + request.headers.len() + sent + answer.len() + re
+    return de + ae + we + qe + request.body.len() + request.query.len() + request.version.len() + request.headers.len() + se + answer.len() + re
 ''', slow=True)
 http.add('server_sends_to_closed_client', '''
     val (c, de) = tcp_of(Net.tcp_dial("127.0.0.1", HTTP.port, 5000))
-    val accepted = HttpServer.accept(HTTP.server, 5000)
+    val (connection, ae) = conn_of(HttpServer.accept(HTTP.server, 5000))
     val we = done(TcpSocket.write(c, "GET /big HTTP/1.1\\r\\nHost: x\\r\\n\\r\\n", 1000))
-    val request = HttpConnection.read_request(accepted.connection, 16384, 1024, 1000)
+    val (request, qe) = request_of(HttpConnection.read_request(connection, 16384, 1024, 1000))
     TcpSocket.close(c)
-    val sent = HttpConnection.send_response(accepted.connection, route(request), 1000)
-    val again = HttpConnection.send_response(accepted.connection, route(request), 1000)
-    HttpConnection.close(accepted.connection)
-    return de + accepted.error + we + request.error + sent % 2 + again % 2
+    val se = respond(connection, route(request), false, 1000)
+    val again = respond(connection, route(request), false, 1000)
+    HttpConnection.close(connection)
+    return de + ae + we + qe + se % 2 + again % 2
 ''')
 # Answers written by hand on the TCP listener.
 for name, answer in (
@@ -2583,23 +2761,24 @@ for name, answer in (
     return resp(r) + served
 ''' % answer)
 http.add('listen_close', '''
-    val listening = Http.listen("127.0.0.1", 0)
-    val port = HttpServer.port(listening.server)
-    HttpServer.close(listening.server)
-    return listening.error + port % 2
+    val (server, le) = server_of(Http.listen("127.0.0.1", 0))
+    val port = port_of(HttpServer.port(server))
+    HttpServer.close(server)
+    return le + port % 2
 ''', slow=True)
 http.add('listen_error', '''
     val a = Http.listen("127.0.0.1", HTTP.port)
     val b = Http.listen("127.0.0.1", 70000 + i)
     val c = Http.listen("not an address {i}" + String.from_byte(0), 0)
-    return a.error + a.error_message.len() + b.error + b.error_message.len() + c.error + c.error_message.len()
+    return err_of(a) + err_of(b) + err_of(c)
 ''')
 http.add('accept_then_close_unread', '''
     val (c, de) = tcp_of(Net.tcp_dial("127.0.0.1", HTTP.port, 5000))
-    val accepted = HttpServer.accept(HTTP.server, 5000)
+    val (connection, ae) = conn_of(HttpServer.accept(HTTP.server, 5000))
     TcpSocket.close(c)
-    HttpConnection.close(accepted.connection)
-    return de + accepted.error
+    HttpConnection.close(connection)
+    return de + ae
+
 ''')
 
 
@@ -2611,11 +2790,11 @@ keep.add('client_five_requests_one_connection', r'''
         return serve_connection(100)
     }
     val opened = HttpClient.open(HTTP.base, "", false, 1, 30000)
-    var n = opened.error
+    var n = err_of(opened)
     for k in range(5) {
-        n += resp(HttpClient.request(opened.client, "GET", "/text?k={k}&i={i}", "", "", 1048576, 5000))
+        n += client_request(opened, "GET", "/text?k={k}&i={i}", "", "", 1048576, 5000)
     }
-    HttpClient.close(opened.client)
+    client_close(opened)
     val served = await server
     return n + served
 ''')
@@ -2624,21 +2803,21 @@ keep.add('client_mixed_methods', r'''
         return serve_connection(100)
     }
     val opened = HttpClient.open(HTTP.base + "/", "", false, 2, 30000)
-    var n = opened.error
-    n += resp(HttpClient.request(opened.client, "POST", "/json", "Content-Type: application/json", "\{\"i\": {i}}", 1048576, 5000))
-    n += resp(HttpClient.request(opened.client, "PUT", "/echo", "X-Token: {text(i)}", text(i), 1048576, 5000))
-    n += resp(HttpClient.request(opened.client, "HEAD", "/big", "", "", 1048576, 5000))
-    n += resp(HttpClient.request(opened.client, "GET", "/big", "", "", 1048576, 5000))
-    n += resp(HttpClient.request(opened.client, "DELETE", "/nothing", "", "", 1048576, 5000))
-    n += resp(HttpClient.request(opened.client, "GET", "/empty", "", "", 1048576, 5000))
-    HttpClient.close(opened.client)
+    var n = err_of(opened)
+    n += client_request(opened, "POST", "/json", "Content-Type: application/json", "\{\"i\": {i}}", 1048576, 5000)
+    n += client_request(opened, "PUT", "/echo", "X-Token: {text(i)}", text(i), 1048576, 5000)
+    n += client_request(opened, "HEAD", "/big", "", "", 1048576, 5000)
+    n += client_request(opened, "GET", "/big", "", "", 1048576, 5000)
+    n += client_request(opened, "DELETE", "/nothing", "", "", 1048576, 5000)
+    n += client_request(opened, "GET", "/empty", "", "", 1048576, 5000)
+    client_close(opened)
     val served = await server
     return n + served
 ''')
 keep.add('client_open_close_unused', '''
     val opened = HttpClient.open(HTTP.base, "", false, 4, 30000)
-    HttpClient.close(opened.client)
-    return opened.error + opened.error_message.len()
+    client_close(opened)
+    return err_of(opened)
 ''')
 keep.add('client_open_error', '''
     val a = HttpClient.open(HTTP.base + "/path/{i}", "", false, 1, 1000)
@@ -2647,32 +2826,31 @@ keep.add('client_open_error', '''
     val d = HttpClient.open("gopher://127.0.0.1:{i % 1000}", "", false, 1, 1000)
     val e = HttpClient.open(HTTP.base, "", false, 0, 1000)
     val f = HttpClient.open("", "", false, 1, 1000)
-    var n = a.error + b.error + c.error + d.error + e.error + f.error
-    n += a.error_message.len() + b.error_message.len() + c.error_message.len() + d.error_message.len() + e.error_message.len() + f.error_message.len()
-    if a.error == 0 { HttpClient.close(a.client) }
-    if b.error == 0 { HttpClient.close(b.client) }
-    if c.error == 0 { HttpClient.close(c.client) }
-    if d.error == 0 { HttpClient.close(d.client) }
-    if e.error == 0 { HttpClient.close(e.client) }
-    if f.error == 0 { HttpClient.close(f.client) }
+    val n = err_of(a) + err_of(b) + err_of(c) + err_of(d) + err_of(e) + err_of(f)
+    client_close(a)
+    client_close(b)
+    client_close(c)
+    client_close(d)
+    client_close(e)
+    client_close(f)
     return n
 ''')
 keep.add('client_request_refused', '''
     val opened = HttpClient.open("http://127.0.0.1:1", "", false, 1, 1000)
-    var n = opened.error
-    n += resp(HttpClient.request(opened.client, "GET", "/x{i}", "", "", 1000, 1000))
-    n += resp(HttpClient.request(opened.client, "POST", "/x{i}", "", text(i), 1000, 1000))
-    HttpClient.close(opened.client)
+    var n = err_of(opened)
+    n += client_request(opened, "GET", "/x{i}", "", "", 1000, 1000)
+    n += client_request(opened, "POST", "/x{i}", "", text(i), 1000, 1000)
+    client_close(opened)
     return n
 ''')
 keep.add('client_bad_target_and_headers', r'''
     val opened = HttpClient.open(HTTP.base, "", false, 1, 1000)
-    var n = opened.error
-    n += resp(HttpClient.request(opened.client, "GET", "no-slash/{i}", "", "", 1000, 500))
-    n += resp(HttpClient.request(opened.client, "GET", "", "", "", 1000, 500))
-    n += resp(HttpClient.request(opened.client, "GET", "/x", "Host: evil{i}", "", 1000, 500))
-    n += resp(HttpClient.request(opened.client, "GET", "/x", "Connection: close\r\nX-A: 1", "", 1000, 500))
-    HttpClient.close(opened.client)
+    var n = err_of(opened)
+    n += client_request(opened, "GET", "no-slash/{i}", "", "", 1000, 500)
+    n += client_request(opened, "GET", "", "", "", 1000, 500)
+    n += client_request(opened, "GET", "/x", "Host: evil{i}", "", 1000, 500)
+    n += client_request(opened, "GET", "/x", "Connection: close\r\nX-A: 1", "", 1000, 500)
+    client_close(opened)
     return n
 ''')
 # The server closes after one answer that promised keep-alive: the client
@@ -2681,23 +2859,23 @@ keep.add('client_retries_stale_connection', '''
     val server = spawn("server") {
         var served = 0
         for k in range(2) {
-            val accepted = HttpServer.accept(HTTP.server, 5000)
-            if accepted.error == 0 {
-                val request = HttpConnection.read_request(accepted.connection, 16384, 1024, 5000)
-                if request.error == 0 and HttpConnection.send_response_keep_alive(accepted.connection, route(request), true, 5000) == 0 {
+            val (connection, ae) = conn_of(HttpServer.accept(HTTP.server, 5000))
+            if ae == 0 {
+                val (request, re) = request_of(HttpConnection.read_request(connection, 16384, 1024, 5000))
+                if re == 0 and respond(connection, route(request), true, 5000) == 0 {
                     served += 1
                 }
-                HttpConnection.close(accepted.connection)
+                HttpConnection.close(connection)
             }
         }
         return served
     }
     val opened = HttpClient.open(HTTP.base, "", false, 1, 30000)
-    var n = opened.error
-    n += resp(HttpClient.request(opened.client, "GET", "/text?first={i}", "", "", 1048576, 5000))
+    var n = err_of(opened)
+    n += client_request(opened, "GET", "/text?first={i}", "", "", 1048576, 5000)
     Time.sleep(2)
-    n += resp(HttpClient.request(opened.client, "GET", "/text?second={i}", "", "", 1048576, 5000))
-    HttpClient.close(opened.client)
+    n += client_request(opened, "GET", "/text?second={i}", "", "", 1048576, 5000)
+    client_close(opened)
     val served = await server
     return n + served
 ''', slow=True)
@@ -2706,10 +2884,10 @@ keep.add('client_server_says_close', '''
         return serve_connection(1) + serve_connection(1)
     }
     val opened = HttpClient.open(HTTP.base, "", false, 1, 30000)
-    var n = opened.error
-    n += resp(HttpClient.request(opened.client, "GET", "/text?first={i}", "", "", 1048576, 5000))
-    n += resp(HttpClient.request(opened.client, "GET", "/json", "", "", 1048576, 5000))
-    HttpClient.close(opened.client)
+    var n = err_of(opened)
+    n += client_request(opened, "GET", "/text?first={i}", "", "", 1048576, 5000)
+    n += client_request(opened, "GET", "/json", "", "", 1048576, 5000)
+    client_close(opened)
     val served = await server
     return n + served
 ''')
@@ -2718,8 +2896,8 @@ keep.add('client_closed_with_idle_connection', '''
         return serve_connection(100)
     }
     val opened = HttpClient.open(HTTP.base, "", false, 4, 30000)
-    val n = opened.error + resp(HttpClient.request(opened.client, "GET", "/big", "", "", 1048576, 5000))
-    HttpClient.close(opened.client)
+    val n = err_of(opened) + client_request(opened, "GET", "/big", "", "", 1048576, 5000)
+    client_close(opened)
     val served = await server
     return n + served
 ''')
@@ -2728,30 +2906,30 @@ keep.add('client_response_over_limit', '''
         return serve_connection(100)
     }
     val opened = HttpClient.open(HTTP.base, "", false, 1, 30000)
-    var n = opened.error
-    n += resp(HttpClient.request(opened.client, "GET", "/big", "", "", 100, 5000))
-    HttpClient.close(opened.client)
+    var n = err_of(opened)
+    n += client_request(opened, "GET", "/big", "", "", 100, 5000)
+    client_close(opened)
     val served = await server
     return n + served
 ''')
 keep.add('server_keep_alive_by_hand', '''
     val (c, de) = tcp_of(Net.tcp_dial("127.0.0.1", HTTP.port, 5000))
-    val accepted = HttpServer.accept(HTTP.server, 5000)
-    var n = de + accepted.error
+    val (connection, ae) = conn_of(HttpServer.accept(HTTP.server, 5000))
+    var n = de + ae
     for k in range(4) {
         val we = done(TcpSocket.write(c, "GET /text?k={k} HTTP/1.1\\r\\nHost: x\\r\\n\\r\\n", 1000))
-        val request = HttpConnection.read_request(accepted.connection, 16384, 1024, 1000)
-        val sent = HttpConnection.send_response_keep_alive(accepted.connection, route(request), request.keep_alive, 1000)
+        val (request, qe) = request_of(HttpConnection.read_request(connection, 16384, 1024, 1000))
+        val se = respond(connection, route(request), request.keep_alive, 1000)
         val (answer, re) = data_of(TcpSocket.read(c, 4096, 1000))
-        n += we + request.error + sent + answer.len() + re
+        n += we + qe + se + answer.len() + re
     }
     val we = done(TcpSocket.write(c, "GET /text HTTP/1.0\\r\\n\\r\\n", 1000))
-    val last = HttpConnection.read_request(accepted.connection, 16384, 1024, 1000)
+    val (last, le) = request_of(HttpConnection.read_request(connection, 16384, 1024, 1000))
     if last.keep_alive {
         n += 1000
     }
-    n += HttpConnection.send_response(accepted.connection, route(last), 1000)
-    HttpConnection.close(accepted.connection)
+    n += le + respond(connection, route(last), false, 1000)
+    HttpConnection.close(connection)
     val (answer, re) = data_of(TcpSocket.read(c, 4096, 1000))
     TcpSocket.close(c)
     return n + we + answer.len() + re
@@ -2765,32 +2943,39 @@ keep.add('server_keep_alive_by_hand', '''
 # others, with a poller of its own for every scenario. (A listener for
 # every scenario would use up the ports of the machine: a closed
 # connection keeps its port for a minute.)
-POLLER_DECLS = NEVER_CAME + NET_DECLS + r'''
+POLLER_DECLS = NEVER_CAME + NET_DECLS + HTTP_ERR_DECLS + r'''
 object PollEnv {
     val server: HttpServer
     val poller: HttpPoller
+    val port: Int
     val base: String
 }
 
 func poll_listen() -> HttpServer {
     var listening = Http.listen("127.0.0.1", 0)
     var tries = 0
-    while listening.error != 0 and tries < 90 {
+    while listening.is_err() and tries < 90 {
         Time.sleep(1000)
         listening = Http.listen("127.0.0.1", 0)
         tries += 1
     }
-    if listening.error != 0 {
-        println("LEAKSKIP no listener: {listening.error_message}")
+    match listening {
+        Result.Ok(server) -> { return server }
+        Result.Err(e) -> { println("LEAKSKIP no listener: {why(e)}") }
     }
-    return listening.server
+    return HttpServer(-1)
 }
 
 val LISTENER = poll_listen()
 
+-- Without a listener there is no poller, and no value to stand in for
+-- one: the scenarios do nothing (the LEAKSKIP line says why).
+val LISTENING = HttpServer.port(LISTENER).is_ok()
+
 func poll_open(idle_timeout: Int) -> PollEnv {
-    val poller = Http.poller(LISTENER, idle_timeout)
-    return PollEnv(LISTENER, poller, "http://127.0.0.1:{HttpServer.port(LISTENER)}")
+    val poller = Http.poller(LISTENER, idle_timeout).expect("a poller on the open listener")
+    val port = port_of(HttpServer.port(LISTENER))
+    return PollEnv(LISTENER, poller, port, "http://127.0.0.1:{port}")
 }
 
 func poll_close(env: PollEnv) {
@@ -2804,21 +2989,24 @@ func poll_serve(poller: HttpPoller, count: Int, park: Bool) -> Int {
     var tries = 0
     while served < count and tries < 200 {
         tries += 1
-        val ready = poller.next(100)
-        if ready.error == 0 {
-            val request = HttpConnection.read_request(ready.connection, 16384, 65536, 5000)
-            if request.error != 0 {
-                poller.discard(ready.connection)
-            } else {
-                val body = "\{\"len\": {request.body.len()}, \"path\": \"{request.path}\"}"
-                val sent = HttpConnection.send_response_keep_alive(ready.connection, Http.json_response(200, body), request.keep_alive and park, 5000)
-                if sent == 0 and request.keep_alive and park {
-                    poller.park(ready.connection)
+        match poller.next(100) {
+            Result.Ok(connection) -> {
+                val (request, re) = request_of(HttpConnection.read_request(connection, 16384, 65536, 5000))
+                if re != 0 {
+                    poller.discard(connection)
                 } else {
-                    poller.discard(ready.connection)
+                    val body = "\{\"len\": {request.body.len()}, \"path\": \"{request.path}\"}"
+                    val se = sent(HttpConnection.send_response_keep_alive(connection, Http.json_response(200, body), request.keep_alive and park, 5000))
+                    if se == 0 and request.keep_alive and park {
+                        -- (a connection the poller cannot take back is closed by park)
+                        val pe = sent(poller.park(connection))
+                    } else {
+                        poller.discard(connection)
+                    }
+                    served += 1
                 }
-                served += 1
             }
+            Result.Err(_) -> {}
         }
     }
     if served < count {
@@ -2826,17 +3014,23 @@ func poll_serve(poller: HttpPoller, count: Int, park: Bool) -> Int {
     }
     return served
 }
-
-func resp(r: HttpResponse) -> Int {
-    return r.status + r.reason.len() + r.headers.len() + r.body.byte_len() + r.error + r.error_message.len()
-}
 '''
 
 poll = module('http_poller', ['http', 'net', 'os'], POLLER_DECLS, needs=['net'])
-poll.add('poller_open_close_unused', '''
+POLL_GUARD = '''    if not LISTENING {
+        return 0
+    }
+'''
+
+
+def poll_add(name, body, slow=False):
+    poll.add(name, POLL_GUARD + body.strip('\n'), slow)
+
+
+poll_add('poller_open_close_unused', '''
     val env = poll_open(1000)
-    var n = env.poller.error + env.poller.error_message.len() + env.poller.parked() + env.poller.waiting() + env.poller.accepted() + env.poller.expired()
-    if env.poller.ok() and not env.poller.closed() {
+    var n = env.poller.parked() + env.poller.waiting() + env.poller.accepted() + env.poller.expired()
+    if not env.poller.closed() {
         n += 1
     }
     poll_close(env)
@@ -2845,24 +3039,24 @@ poll.add('poller_open_close_unused', '''
     }
     return n
 ''')
-poll.add('poller_keep_alive_six_requests', '''
+poll_add('poller_keep_alive_six_requests', '''
     val env = poll_open(60000)
     val poller = env.poller
     val server = spawn("server") {
         return poll_serve(poller, 6, true)
     }
     val opened = HttpClient.open(env.base, "", false, 1, 30000)
-    var n = opened.error
+    var n = err_of(opened)
     for k in range(6) {
-        n += resp(HttpClient.request(opened.client, "POST", "/echo/{k}", "Content-Type: text/plain", text(i + k), 65536, 5000))
+        n += client_request(opened, "POST", "/echo/{k}", "Content-Type: text/plain", text(i + k), 65536, 5000)
     }
     val served = await server
     n += env.poller.parked() + env.poller.accepted()
-    HttpClient.close(opened.client)
+    client_close(opened)
     poll_close(env)
     return n + served
 ''')
-poll.add('poller_one_shot_clients', '''
+poll_add('poller_one_shot_clients', '''
     val env = poll_open(60000)
     val poller = env.poller
     val server = spawn("server") {
@@ -2876,94 +3070,101 @@ poll.add('poller_one_shot_clients', '''
     poll_close(env)
     return n + served
 ''')
-poll.add('poller_discard_after_answer', '''
+poll_add('poller_discard_after_answer', '''
     val env = poll_open(60000)
     val poller = env.poller
     val server = spawn("server") {
         return poll_serve(poller, 2, false)
     }
     val opened = HttpClient.open(env.base, "", false, 1, 30000)
-    var n = opened.error
-    n += resp(HttpClient.request(opened.client, "GET", "/a/{i}", "", "", 65536, 5000))
-    n += resp(HttpClient.request(opened.client, "GET", "/b/{i}", "", "", 65536, 5000))
+    var n = err_of(opened)
+    n += client_request(opened, "GET", "/a/{i}", "", "", 65536, 5000)
+    n += client_request(opened, "GET", "/b/{i}", "", "", 65536, 5000)
     val served = await server
-    HttpClient.close(opened.client)
+    client_close(opened)
     poll_close(env)
     return n + served
 ''')
-poll.add('poller_closed_with_parked_connections', '''
+poll_add('poller_closed_with_parked_connections', '''
     val env = poll_open(60000)
     val poller = env.poller
     val server = spawn("server") {
         return poll_serve(poller, 3, true)
     }
-    var clients: [HttpClient] = []
+    var clients: [Result[HttpClient, HttpError]] = []
     var n = 0
     for k in range(3) {
         val opened = HttpClient.open(env.base, "", false, 1, 30000)
-        n += opened.error + resp(HttpClient.request(opened.client, "GET", "/parked/{k}", "", "", 65536, 5000))
-        clients.push(opened.client)
+        n += err_of(opened) + client_request(opened, "GET", "/parked/{k}", "", "", 65536, 5000)
+        clients.push(opened)
     }
     val served = await server
     n += env.poller.parked()
     poll_close(env)
     for c in clients {
-        HttpClient.close(c)
+        client_close(c)
     }
     return n + served
 ''')
-poll.add('poller_closed_with_waiting_connections', '''
+poll_add('poller_closed_with_waiting_connections', '''
     val env = poll_open(60000)
     var n = 0
     var socks: [TcpSocket] = []
     for k in range(3) {
-        val (c, de) = tcp_of(Net.tcp_dial("127.0.0.1", HttpServer.port(env.server), 5000))
+        val (c, de) = tcp_of(Net.tcp_dial("127.0.0.1", env.port, 5000))
         n += de
         socks.push(c)
     }
-    val none = env.poller.next(5)
-    n += none.error + env.poller.waiting()
+    val (none, ne) = conn_of(env.poller.next(5))
+    if ne == 0 {
+        env.poller.discard(none)
+    }
+    n += ne + env.poller.waiting()
     poll_close(env)
     for c in socks {
         TcpSocket.close(c)
     }
     return n
 ''', slow=True)
-poll.add('poller_malformed_request_discarded', '''
+poll_add('poller_malformed_request_discarded', '''
     val env = poll_open(60000)
-    val (c, de) = tcp_of(Net.tcp_dial("127.0.0.1", HttpServer.port(env.server), 5000))
+    val (c, de) = tcp_of(Net.tcp_dial("127.0.0.1", env.port, 5000))
     val we = done(TcpSocket.write(c, "not http at all {i}\\r\\n\\r\\n", 1000))
-    val ready = env.poller.next(2000)
-    var n = de + we + ready.error
-    if ready.error == 0 {
-        val request = HttpConnection.read_request(ready.connection, 16384, 1024, 1000)
-        n += request.error + request.error_message.len()
-        env.poller.discard(ready.connection)
+    val (ready, pe) = conn_of(env.poller.next(2000))
+    var n = de + we + pe
+    if pe == 0 {
+        val (request, re) = request_of(HttpConnection.read_request(ready, 16384, 1024, 1000))
+        n += re
+        env.poller.discard(ready)
     }
     TcpSocket.close(c)
     poll_close(env)
     return n
 ''')
-poll.add('poller_next_times_out', '''
+poll_add('poller_next_times_out', '''
     val env = poll_open(60000)
-    val a = env.poller.next(1)
-    val b = env.poller.next(0)
+    val a = err_of(env.poller.next(1))
+    val b = err_of(env.poller.next(0))
     poll_close(env)
-    val c = env.poller.next(1)
-    return a.error + a.error_message.len() + b.error + c.error + c.error_message.len()
+    val c = err_of(env.poller.next(1))
+    return a + b + c
 ''', slow=True)
-poll.add('poller_idle_connection_expires', '''
+poll_add('poller_idle_connection_expires', '''
     val env = poll_open(5)
     val opened = HttpClient.open(env.base, "", false, 1, 30000)
-    val (c, de) = tcp_of(Net.tcp_dial("127.0.0.1", HttpServer.port(env.server), 5000))
-    val a = env.poller.next(30)
-    val n = opened.error + de + a.error + env.poller.expired() + env.poller.accepted()
+    val (c, de) = tcp_of(Net.tcp_dial("127.0.0.1", env.port, 5000))
+    val (a, ae) = conn_of(env.poller.next(30))
+    if ae == 0 {
+        env.poller.discard(a)
+    }
+    val n = err_of(opened) + de + ae + env.poller.expired() + env.poller.accepted()
+
     TcpSocket.close(c)
-    HttpClient.close(opened.client)
+    client_close(opened)
     poll_close(env)
     return n
 ''', slow=True)
-poll.add('poller_handle_copies', '''
+poll_add('poller_handle_copies', '''
     val env = poll_open(1000)
     val a = env.poller
     var held: [HttpPoller] = []
@@ -3069,7 +3270,7 @@ func msg(r: Result[WebSocketMessage, WebSocketError]) -> Int {
 }
 '''
 
-WS_DECLS = NEVER_CAME + NET_DECLS + WS_RESULTS + r'''
+WS_DECLS = NEVER_CAME + NET_DECLS + HTTP_ERR_DECLS + WS_RESULTS + r'''
 object WsEnv {
     val server: HttpServer
     val port: Int
@@ -3080,17 +3281,22 @@ object WsEnv {
 func ws_open() -> WsEnv {
     var listening = Http.listen("127.0.0.1", 0)
     var tries = 0
-    while listening.error != 0 and tries < 90 {
+    while listening.is_err() and tries < 90 {
         Time.sleep(1000)
         listening = Http.listen("127.0.0.1", 0)
         tries += 1
     }
-    if listening.error != 0 {
-        println("LEAKSKIP no listener: {listening.error_message}")
-        return WsEnv(listening.server, 0, "")
+    match listening {
+        Result.Ok(server) -> {
+            val port = port_of(HttpServer.port(server))
+            return WsEnv(server, port, "ws://127.0.0.1:{port}/stream")
+        }
+        Result.Err(e) -> {
+            println("LEAKSKIP no listener: {why(e)}")
+            return WsEnv(HttpServer(-1), 0, "")
+        }
     }
-    val port = HttpServer.port(listening.server)
-    return WsEnv(listening.server, port, "ws://127.0.0.1:{port}/stream")
+    return WsEnv(HttpServer(-1), 0, "")
 }
 
 val WS = ws_open()
@@ -3145,26 +3351,26 @@ func ws_session(socket: WebSocket, mode: Int) -> Int {
 --   5  send 8000 bytes, then echo
 --   6  abort straight after the upgrade
 func ws_serve(mode: Int) -> Int {
-    val accepted = HttpServer.accept(WS.server, 5000)
-    if accepted.error != 0 {
+    val (connection, ae) = conn_of(HttpServer.accept(WS.server, 5000))
+    if ae != 0 {
         never_came("accept")
-        return 0 - accepted.error
+        return 0 - ae
     }
-    val request = HttpConnection.read_request(accepted.connection, 16384, 1024, 5000)
-    if request.error != 0 {
-        HttpConnection.close(accepted.connection)
-        return 0 - request.error
+    val (request, re) = request_of(HttpConnection.read_request(connection, 16384, 1024, 5000))
+    if re != 0 {
+        HttpConnection.close(connection)
+        return 0 - re
     }
     if mode == 1 {
-        val sent = HttpConnection.send_response(accepted.connection, Http.text_response(200, "not a websocket"), 5000)
-        HttpConnection.close(accepted.connection)
-        return sent
+        val se = sent(HttpConnection.send_response(connection, Http.text_response(200, "not a websocket"), 5000))
+        HttpConnection.close(connection)
+        return se
     }
-    match ws_upgrade(accepted.connection, request, mode) {
+    match ws_upgrade(connection, request, mode) {
         Result.Ok(socket) -> { return ws_session(socket, mode) }
         Result.Err(e) -> {
             -- the connection stays the server's to close
-            HttpConnection.close(accepted.connection)
+            HttpConnection.close(connection)
             return 0 - ws_error(e)
         }
     }
@@ -3390,7 +3596,7 @@ ws.add('ws_upgrade_of_plain_request', '''
     }
     val r = Http.get("http://127.0.0.1:{WS.port}/stream", 5000)
     val served = await server
-    return r.status + r.error + r.body.len() + served
+    return resp(r) + served
 ''')
 ws.add('ws_connect_refused', '''
     val c = WebSocket.connect("ws://127.0.0.1:1/x{i}", "", 65536, 2000)
@@ -3436,17 +3642,17 @@ ws.add('ws_receive_times_out', '''
 ''', slow=True)
 ws.add('ws_connect_times_out', '''
     val (raw, de) = tcp_of(Net.tcp_dial("127.0.0.1", WS.port, 5000))
-    val accepted = HttpServer.accept(WS.server, 5000)
+    val (accepted, ae) = conn_of(HttpServer.accept(WS.server, 5000))
     val server = spawn("silent") {
-        val late = HttpServer.accept(WS.server, 5000)
+        val (late, le) = conn_of(HttpServer.accept(WS.server, 5000))
         Time.sleep(20)
-        HttpConnection.close(late.connection)
-        return late.error
+        HttpConnection.close(late)
+        return le
     }
     val c = WebSocket.connect(WS.url, "", 65536, 5)
-    val n = ws_opened(c) + de + accepted.error
+    val n = ws_opened(c) + de + ae
     WebSocket.abort(ws_socket(c))
-    HttpConnection.close(accepted.connection)
+    HttpConnection.close(accepted)
     TcpSocket.close(raw)
     return n + await server
 ''', slow=True)
@@ -3478,46 +3684,72 @@ ws.add('ws_messages_in_list', '''
 # HTTPS and secure WebSocket. The certificate is the one prepare() wrote
 # into LEAK_TMP: it names localhost and 127.0.0.1 and is its own root, so
 # it is also the CA file the clients are given.
-TLS_DECLS = TMP_DECLS + NEVER_CAME + NET_DECLS + WS_RESULTS + r'''
+TLS_DECLS = TMP_DECLS + NEVER_CAME + NET_DECLS + HTTP_ERR_DECLS + WS_RESULTS + r'''
 val CERT = "{TMP}/leak_cert.pem"
 val KEY = "{TMP}/leak_key.pem"
 
+-- An HttpsServer has no stand-in, so the environment keeps what the listen
+-- returned; `ok` says whether it is a listener.
 object TlsEnv {
-    val server: HttpsServer
+    val listening: Result[HttpsServer, HttpError]
     val port: Int
     val base: String
     val ok: Bool
+}
+
+-- Whether the listen failed for want of an address (every port of the
+-- machine is in TIME_WAIT), which a later try may not.
+func no_address(r: Result[HttpsServer, HttpError]) -> Bool {
+    match r {
+        Result.Ok(_) -> { return false }
+        Result.Err(e) -> {
+            match e {
+                HttpError.Connect(_, _, _, _) -> { return true }
+                else -> { return false }
+            }
+        }
+    }
+    return false
 }
 
 -- The listener of every scenario: opened once, here.
 func tls_open() -> TlsEnv {
     var listening = Http.listen_tls("127.0.0.1", 0, CERT, KEY)
     var tries = 0
-    while listening.error == 1006 and tries < 90 {
+    while no_address(listening) and tries < 90 {
         Time.sleep(1000)
         listening = Http.listen_tls("127.0.0.1", 0, CERT, KEY)
         tries += 1
     }
-    if listening.error != 0 {
-        if IO.file_exists(CERT) and IO.file_exists(KEY) {
-            println("LEAKSKIP no TLS listener: {listening.error_message}")
-        } else {
-            println("LEAKSKIP no certificate")
+    match listening {
+        Result.Ok(server) -> {
+            val port = port_of(HttpsServer.port(server))
+            return TlsEnv(listening, port, "https://127.0.0.1:{port}", true)
         }
-        return TlsEnv(listening.server, 0, "", false)
+        Result.Err(e) -> {
+            if IO.file_exists(CERT) and IO.file_exists(KEY) {
+                println("LEAKSKIP no TLS listener: {why(e)}")
+            } else {
+                println("LEAKSKIP no certificate")
+            }
+        }
     }
-    val port = HttpsServer.port(listening.server)
-    return TlsEnv(listening.server, port, "https://127.0.0.1:{port}", true)
+    return TlsEnv(listening, 0, "", false)
 }
 
 val TLS = tls_open()
+
+-- The listener; the scenarios ask for it only when TLS.ok.
+func tls_server() -> HttpsServer {
+    return TLS.listening.expect("the TLS listener")
+}
 
 func tls_answer(connection: HttpsConnection, limit: Int) -> Int {
     var served = 0
     var running = true
     while running {
-        val request = HttpsConnection.read_request(connection, 16384, 1048576, 5000)
-        if request.error != 0 {
+        val (request, re) = request_of(HttpsConnection.read_request(connection, 16384, 1048576, 5000))
+        if re != 0 {
             running = false
         } else {
             served += 1
@@ -3526,8 +3758,8 @@ func tls_answer(connection: HttpsConnection, limit: Int) -> Int {
             if request.path == "/big" {
                 body = "0123456789abcdef".repeat(8192)
             }
-            val sent = HttpsConnection.send_response_keep_alive(connection, Http.json_response(200, body), keep, 5000)
-            running = sent == 0 and keep
+            val se = sent(HttpsConnection.send_response_keep_alive(connection, Http.json_response(200, body), keep, 5000))
+            running = se == 0 and keep
         }
     }
     HttpsConnection.close(connection)
@@ -3536,49 +3768,111 @@ func tls_answer(connection: HttpsConnection, limit: Int) -> Int {
 
 -- One connection, accepted and shaken hands with in one step.
 func tls_serve(limit: Int) -> Int {
-    val accepted = HttpsServer.accept(TLS.server, 5000)
-    if accepted.error != 0 {
-        if accepted.error == 1004 {
-            -- (a handshake that failed is what some scenarios are for)
-            never_came("accept")
+    match HttpsServer.accept(tls_server(), 5000) {
+        Result.Ok(connection) -> { return tls_answer(connection, limit) }
+        Result.Err(e) -> {
+            if timed_out(e) {
+                -- (a handshake that failed is what some scenarios are for)
+                never_came("accept")
+            }
+            return 0 - http_err(e)
         }
-        return 0 - accepted.error
     }
-    return tls_answer(accepted.connection, limit)
+    return 0
 }
 
 -- The same in two steps: the TCP accept, then the handshake.
 func tls_serve_two_step(limit: Int) -> Int {
-    val pending = HttpsServer.accept_tcp(TLS.server, 5000)
-    if pending.error != 0 {
-        never_came("accept_tcp")
-        return 0 - pending.error
+    match HttpsServer.accept_tcp(tls_server(), 5000) {
+        Result.Ok(pending) -> {
+            match HttpsPendingConnection.handshake(pending, 5000) {
+                Result.Ok(secure) -> { return tls_answer(secure, limit) }
+                Result.Err(e) -> { return 0 - http_err(e) }
+            }
+        }
+        Result.Err(e) -> {
+            never_came("accept_tcp")
+            return 0 - http_err(e)
+        }
     }
-    val secure = HttpsPendingConnection.handshake(pending.connection, 5000)
-    if secure.error != 0 {
-        return 0 - secure.error
+    return 0
+}
+
+-- Closes a connection that was accepted; 0, or why none was.
+func drop_pending(r: Result[HttpsPendingConnection, HttpError]) -> Int {
+    match r {
+        Result.Ok(pending) -> { HttpsPendingConnection.close(pending) }
+        Result.Err(e) -> { return http_err(e) }
     }
-    return tls_answer(secure.connection, limit)
+    return 0
+}
+
+func drop_secure(r: Result[HttpsConnection, HttpError]) -> Int {
+    match r {
+        Result.Ok(secure) -> { HttpsConnection.close(secure) }
+        Result.Err(e) -> { return http_err(e) }
+    }
+    return 0
+}
+
+func drop_listener(r: Result[HttpsServer, HttpError]) -> Int {
+    match r {
+        Result.Ok(server) -> { HttpsServer.close(server) }
+        Result.Err(e) -> { return http_err(e) }
+    }
+    return 0
+}
+
+-- The handshake of a connection that was accepted, or why none was.
+func handshake_of(r: Result[HttpsPendingConnection, HttpError], timeout: Int) -> Result[HttpsConnection, HttpError] {
+    match r {
+        Result.Ok(pending) -> { return HttpsPendingConnection.handshake(pending, timeout) }
+        Result.Err(e) -> { return Result.Err(e) }
+    }
+    return Result.Err(HttpError.Closed)
+}
+
+-- Closes the connections waiting at the listener (a client that got as
+-- far as connecting leaves one behind); how many there were.
+func drain_pending() -> Int {
+    var n = 0
+    var more = true
+    while more {
+        match HttpsServer.accept_tcp(tls_server(), 1) {
+            Result.Ok(pending) -> {
+                HttpsPendingConnection.close(pending)
+                n += 1
+            }
+            Result.Err(_) -> { more = false }
+        }
+    }
+    return n
 }
 
 -- A secure WebSocket echo of one connection.
 func wss_serve() -> Int {
-    val accepted = HttpsServer.accept(TLS.server, 5000)
-    if accepted.error != 0 {
-        if accepted.error == 1004 {
-            -- (a handshake that failed is what some scenarios are for)
-            never_came("accept")
+    match HttpsServer.accept(tls_server(), 5000) {
+        Result.Ok(connection) -> { return wss_echo(connection) }
+        Result.Err(e) -> {
+            if timed_out(e) {
+                -- (a handshake that failed is what some scenarios are for)
+                never_came("accept")
+            }
+            return 0 - http_err(e)
         }
-        return 0 - accepted.error
     }
-    val request = HttpsConnection.read_request(accepted.connection, 16384, 1024, 5000)
-    if request.error != 0 {
-        HttpsConnection.close(accepted.connection)
-        return 0 - request.error
+    return 0
+}
+
+func wss_echo(connection: HttpsConnection) -> Int {
+    val (request, re) = request_of(HttpsConnection.read_request(connection, 16384, 1024, 5000))
+    if re != 0 {
+        HttpsConnection.close(connection)
+        return 0 - re
     }
-    val upgraded = HttpsConnection.upgrade_websocket(accepted.connection, request, 65536, 5000)
+    val upgraded = HttpsConnection.upgrade_websocket(connection, request, 65536, 5000)
     if upgraded.is_err() {
-        HttpsConnection.close(accepted.connection)
+        HttpsConnection.close(connection)
         return 0 - ws_opened(upgraded)
     }
     val socket = ws_socket(upgraded)
@@ -3601,9 +3895,6 @@ func wss_serve() -> Int {
     return n
 }
 
-func resp(r: HttpResponse) -> Int {
-    return r.status + r.reason.len() + r.headers.len() + r.body.byte_len() + r.error + r.error_message.len()
-}
 '''
 
 # A handshake costs about a millisecond: 8 iterations of the others for one
@@ -3667,15 +3958,7 @@ tls_add('https_get_untrusted_certificate', '''
 tls_add('https_get_bad_ca_file', '''
     val a = Http.get_with_ca("{TLS.base}/item/{i}", "{TMP}/no_such_ca_{i % 3}.pem", 1000)
     val b = Http.get_with_ca("{TLS.base}/item/{i}", KEY, 1000)
-    var n = resp(a) + resp(b)
-    -- (a client that got as far as connecting leaves a connection behind)
-    var pending = HttpsServer.accept_tcp(TLS.server, 1)
-    while pending.error == 0 {
-        HttpsPendingConnection.close(pending.connection)
-        n += 1
-        pending = HttpsServer.accept_tcp(TLS.server, 1)
-    }
-    return n
+    return resp(a) + resp(b) + drain_pending()
 ''', slow=True)
 tls_add('https_response_over_limit', '''
     val server = spawn("server") {
@@ -3694,9 +3977,7 @@ tls_add('https_two_step_accept', '''
 ''')
 tls_add('https_pending_connection_closed', '''
     val server = spawn("server") {
-        val pending = HttpsServer.accept_tcp(TLS.server, 5000)
-        HttpsPendingConnection.close(pending.connection)
-        return pending.error
+        return drop_pending(HttpsServer.accept_tcp(tls_server(), 5000))
     }
     val r = Http.get_with_ca("{TLS.base}/never", CERT, 5000)
     val served = await server
@@ -3705,51 +3986,36 @@ tls_add('https_pending_connection_closed', '''
 tls_add('https_plain_client_fails_handshake', '''
     val (c, de) = tcp_of(Net.tcp_dial("127.0.0.1", TLS.port, 5000))
     val we = done(TcpSocket.write(c, "GET / HTTP/1.1\\r\\nHost: plain{i}\\r\\n\\r\\n", 1000))
-    val accepted = HttpsServer.accept(TLS.server, 2000)
-    val n = de + we + accepted.error + accepted.error_message.len()
-    if accepted.error == 0 {
-        HttpsConnection.close(accepted.connection)
-    }
+    val n = de + we + drop_secure(HttpsServer.accept(tls_server(), 2000))
     TcpSocket.close(c)
     return n
 ''')
 tls_add('https_client_closes_before_handshake', '''
     val (c, de) = tcp_of(Net.tcp_dial("127.0.0.1", TLS.port, 5000))
-    val pending = HttpsServer.accept_tcp(TLS.server, 2000)
+    val pending = HttpsServer.accept_tcp(tls_server(), 2000)
     TcpSocket.close(c)
-    val secure = HttpsPendingConnection.handshake(pending.connection, 2000)
-    val n = de + pending.error + secure.error + secure.error_message.len()
-    if secure.error == 0 {
-        HttpsConnection.close(secure.connection)
-    }
-    return n
+    return de + err_of(pending) + drop_secure(handshake_of(pending, 2000))
 ''')
 tls_add('https_handshake_times_out', '''
     val (c, de) = tcp_of(Net.tcp_dial("127.0.0.1", TLS.port, 5000))
-    val pending = HttpsServer.accept_tcp(TLS.server, 2000)
-    val secure = HttpsPendingConnection.handshake(pending.connection, 2)
-    val n = de + pending.error + secure.error + secure.error_message.len()
-    if secure.error == 0 {
-        HttpsConnection.close(secure.connection)
-    }
+    val pending = HttpsServer.accept_tcp(tls_server(), 2000)
+    val n = de + err_of(pending) + drop_secure(handshake_of(pending, 2))
     TcpSocket.close(c)
     return n
 ''', slow=True)
 tls_add('https_accept_times_out', '''
-    val a = HttpsServer.accept(TLS.server, 1)
-    val b = HttpsServer.accept_tcp(TLS.server, 1)
-    return a.error + a.error_message.len() + b.error + b.error_message.len()
+    return drop_secure(HttpsServer.accept(tls_server(), 1)) + drop_pending(HttpsServer.accept_tcp(tls_server(), 1))
 ''', slow=True)
 tls_add('https_client_keep_alive', r'''
     val server = spawn("server") {
         return tls_serve(100)
     }
     val opened = HttpClient.open(TLS.base, CERT, false, 1, 30000)
-    var n = opened.error + opened.error_message.len()
+    var n = err_of(opened)
     for k in range(4) {
-        n += resp(HttpClient.request(opened.client, "POST", "/order/{k}", "Content-Type: application/json", "\{\"i\": {i}}", 1048576, 5000))
+        n += client_request(opened, "POST", "/order/{k}", "Content-Type: application/json", "\{\"i\": {i}}", 1048576, 5000)
     }
-    HttpClient.close(opened.client)
+    client_close(opened)
     return n + await server
 ''', slow=True)
 tls_add('https_client_keep_alive_insecure', '''
@@ -3757,10 +4023,10 @@ tls_add('https_client_keep_alive_insecure', '''
         return tls_serve(100)
     }
     val opened = HttpClient.open(TLS.base, "", true, 2, 30000)
-    var n = opened.error
-    n += resp(HttpClient.request(opened.client, "GET", "/a/{i}", "", "", 1048576, 5000))
-    n += resp(HttpClient.request(opened.client, "GET", "/big", "", "", 1048576, 5000))
-    HttpClient.close(opened.client)
+    var n = err_of(opened)
+    n += client_request(opened, "GET", "/a/{i}", "", "", 1048576, 5000)
+    n += client_request(opened, "GET", "/big", "", "", 1048576, 5000)
+    client_close(opened)
     return n + await server
 ''', slow=True)
 tls_add('https_client_untrusted', '''
@@ -3768,63 +4034,61 @@ tls_add('https_client_untrusted', '''
         return tls_serve(100)
     }
     val opened = HttpClient.open(TLS.base, "", false, 1, 30000)
-    var n = opened.error
-    n += resp(HttpClient.request(opened.client, "GET", "/a/{i}", "", "", 1048576, 5000))
-    HttpClient.close(opened.client)
+    var n = err_of(opened)
+    n += client_request(opened, "GET", "/a/{i}", "", "", 1048576, 5000)
+    client_close(opened)
     val served = await server
     return n + served % 2
 ''', slow=True)
 tls_add('https_client_open_bad_ca', '''
     val opened = HttpClient.open(TLS.base, "{TMP}/no_such_ca_{i % 3}.pem", false, 1, 1000)
-    val n = opened.error + opened.error_message.len()
-    if opened.error == 0 {
-        val r = HttpClient.request(opened.client, "GET", "/a", "", "", 1000, 1000)
-        HttpClient.close(opened.client)
-        var pending = HttpsServer.accept_tcp(TLS.server, 1)
-        while pending.error == 0 {
-            HttpsPendingConnection.close(pending.connection)
-            pending = HttpsServer.accept_tcp(TLS.server, 1)
-        }
-        return n + resp(r)
+    val n = err_of(opened)
+    if opened.is_ok() {
+        val r = client_request(opened, "GET", "/a", "", "", 1000, 1000)
+        client_close(opened)
+        return n + r + drain_pending() % 1
     }
     return n
 ''', slow=True)
 tls_add('https_to_plain_http_port', '''
-    val plain = Http.listen("127.0.0.1", 0)
-    val port = HttpServer.port(plain.server)
+    val (plain, pe) = server_of(Http.listen("127.0.0.1", 0))
+    val port = port_of(HttpServer.port(plain))
     val server = spawn("plain") {
-        val accepted = HttpServer.accept(plain.server, 5000)
-        val request = HttpConnection.read_request(accepted.connection, 16384, 1024, 100)
-        HttpConnection.close(accepted.connection)
-        return accepted.error + request.error
+        val (connection, ae) = conn_of(HttpServer.accept(plain, 5000))
+        val (request, re) = request_of(HttpConnection.read_request(connection, 16384, 1024, 100))
+        HttpConnection.close(connection)
+        return ae + re
     }
     val r = Http.get_insecure("https://127.0.0.1:{port}/x{i}", 3000)
     val served = await server
-    HttpServer.close(plain.server)
-    return plain.error + resp(r) + served
+    HttpServer.close(plain)
+    return pe + resp(r) + served
 ''', slow=True)
 tls_add('listen_tls_close', '''
-    val listening = Http.listen_tls("127.0.0.1", 0, CERT, KEY)
-    val port = HttpsServer.port(listening.server)
-    if listening.error == 0 {
-        HttpsServer.close(listening.server)
+    match Http.listen_tls("127.0.0.1", 0, CERT, KEY) {
+        Result.Ok(own) -> {
+            val port = port_of(HttpsServer.port(own))
+            HttpsServer.close(own)
+            return port % 2
+        }
+        Result.Err(e) -> { return http_err(e) }
     }
-    return listening.error + port % 2
+    return 0
 ''', slow=True)
 tls_add('listen_tls_served_once_then_closed', '''
     val listening = Http.listen_tls("127.0.0.1", 0, CERT, KEY)
-    if listening.error != 0 {
-        return 0 - listening.error
+    if listening.is_err() {
+        return 0 - err_of(listening)
     }
-    val own = listening.server
+    val own = listening.expect("listener")
     val server = spawn("server") {
-        val accepted = HttpsServer.accept(own, 5000)
-        if accepted.error != 0 {
-            return 0 - accepted.error
+        match HttpsServer.accept(own, 5000) {
+            Result.Ok(connection) -> { return tls_answer(connection, 1) }
+            Result.Err(e) -> { return 0 - http_err(e) }
         }
-        return tls_answer(accepted.connection, 1)
+        return 0
     }
-    val r = Http.get_with_ca("https://127.0.0.1:{HttpsServer.port(own)}/x{i}", CERT, 5000)
+    val r = Http.get_with_ca("https://127.0.0.1:{port_of(HttpsServer.port(own))}/x{i}", CERT, 5000)
     val served = await server
     HttpsServer.close(own)
     return resp(r) + served
@@ -3835,7 +4099,7 @@ tls_add('listen_tls_error', '''
     val c = Http.listen_tls("127.0.0.1", 0, KEY, CERT)
     val d = Http.listen_tls("127.0.0.1", TLS.port, CERT, KEY)
     val e = Http.listen_tls("127.0.0.1", 70000, CERT, KEY)
-    return a.error + b.error + c.error + d.error + e.error + a.error_message.len() + c.error_message.len() + d.error_message.len()
+    return drop_listener(a) + drop_listener(b) + drop_listener(c) + drop_listener(d) + drop_listener(e)
 ''')
 tls_add('wss_echo_with_ca', '''
     val server = spawn("server") {
@@ -3902,7 +4166,8 @@ tls_add('wss_upgrade_of_plain_request', '''
     }
     val r = Http.get_with_ca("{TLS.base}/stream", CERT, 5000)
     val served = await server
-    return r.status + r.error + r.body.len() + served
+    return resp(r) + served
+
 ''', slow=True)
 
 
@@ -4804,24 +5069,20 @@ ml.add('data_loader_epoch', '''
 # program from writing these; they must be errors, not memory errors.
 # This program is kept apart from the others because a failure here ends
 # the process (a double free) rather than growing it.
-CLOSED_DECLS = TMP_DECLS + NET_DECLS + WS_RESULTS + r'''
+CLOSED_DECLS = TMP_DECLS + NET_DECLS + HTTP_ERR_DECLS + WS_RESULTS + r'''
 val CERT = "{TMP}/leak_cert.pem"
 val KEY = "{TMP}/leak_key.pem"
 
-func resp(r: HttpResponse) -> Int {
-    return r.status + r.body.byte_len() + r.error + r.error_message.len()
-}
-
 -- One WebSocket connection served until the client closes it.
 func ws_echo(server: HttpServer) -> Int {
-    val accepted = HttpServer.accept(server, 5000)
-    if accepted.error != 0 {
-        return 0 - accepted.error
+    val (connection, ae) = conn_of(HttpServer.accept(server, 5000))
+    if ae != 0 {
+        return 0 - ae
     }
-    val request = HttpConnection.read_request(accepted.connection, 16384, 1024, 5000)
-    val upgraded = HttpConnection.upgrade_websocket(accepted.connection, request, 65536, 5000)
+    val (request, re) = request_of(HttpConnection.read_request(connection, 16384, 1024, 5000))
+    val upgraded = HttpConnection.upgrade_websocket(connection, request, 65536, 5000)
     if upgraded.is_err() {
-        HttpConnection.close(accepted.connection)
+        HttpConnection.close(connection)
         return 0 - ws_opened(upgraded)
     }
     val socket = ws_socket(upgraded)
@@ -4875,62 +5136,66 @@ closed.add('udp_socket_closed_twice_then_used', '''
     return n + done(Net.udp_sendto_v4(s, text(i), lo, 9, 10))
 ''')
 closed.add('http_server_closed_twice_then_used', '''
-    val listening = Http.listen("127.0.0.1", 0)
-    HttpServer.close(listening.server)
-    HttpServer.close(listening.server)
-    val accepted = HttpServer.accept(listening.server, 10)
-    return listening.error + accepted.error + accepted.error_message.len() + HttpServer.port(listening.server) % 1
+    val (server, le) = server_of(Http.listen("127.0.0.1", 0))
+    HttpServer.close(server)
+    HttpServer.close(server)
+    val (late, ae) = conn_of(HttpServer.accept(server, 10))
+    return le + ae + err_of(HttpServer.port(server)) % 2
 ''', slow=True)
 closed.add('http_connection_closed_twice_then_used', '''
-    val listening = Http.listen("127.0.0.1", 0)
-    val (c, de) = tcp_of(Net.tcp_dial("127.0.0.1", HttpServer.port(listening.server), 5000))
-    val accepted = HttpServer.accept(listening.server, 5000)
-    HttpConnection.close(accepted.connection)
-    HttpConnection.close(accepted.connection)
-    val request = HttpConnection.read_request(accepted.connection, 16384, 1024, 10)
-    val sent = HttpConnection.send_response(accepted.connection, Http.text_response(200, text(i)), 10)
+    val (server, le) = server_of(Http.listen("127.0.0.1", 0))
+    val (c, de) = tcp_of(Net.tcp_dial("127.0.0.1", port_of(HttpServer.port(server)), 5000))
+    val (connection, ae) = conn_of(HttpServer.accept(server, 5000))
+    HttpConnection.close(connection)
+    HttpConnection.close(connection)
+    val (request, re) = request_of(HttpConnection.read_request(connection, 16384, 1024, 10))
+    val se = sent(HttpConnection.send_response(connection, Http.text_response(200, text(i)), 10))
     TcpSocket.close(c)
-    HttpServer.close(listening.server)
-    return de + accepted.error + request.error + sent % 2
+    HttpServer.close(server)
+    return le + de + ae + re + se % 2
 ''', slow=True)
 closed.add('http_client_request_after_close', '''
     val opened = HttpClient.open("http://127.0.0.1:1", "", false, 2, 1000)
-    HttpClient.close(opened.client)
-    return opened.error + resp(HttpClient.request(opened.client, "GET", "/x{i}", "", "", 1000, 200))
+    client_close(opened)
+    return err_of(opened) + client_request(opened, "GET", "/x{i}", "", "", 1000, 200)
 ''')
 closed.add('http_client_closed_twice', '''
     val opened = HttpClient.open("http://127.0.0.1:1", "", false, 2, 1000)
-    HttpClient.close(opened.client)
-    HttpClient.close(opened.client)
-    return opened.error
+    client_close(opened)
+    client_close(opened)
+    return err_of(opened)
 ''')
 closed.add('http_poller_used_after_close', '''
-    val listening = Http.listen("127.0.0.1", 0)
-    val poller = Http.poller(listening.server, 1000)
-    val (c, de) = tcp_of(Net.tcp_dial("127.0.0.1", HttpServer.port(listening.server), 5000))
-    val we = done(TcpSocket.write(c, "GET / HTTP/1.1\\r\\nHost: x\\r\\n\\r\\n", 1000))
-    val ready = poller.next(2000)
-    poller.close()
-    poller.close()
-    var n = de + we + ready.error
-    if ready.error == 0 {
-        poller.park(ready.connection)
-        poller.discard(ready.connection)
-        poller.discard(ready.connection)
+    val (server, le) = server_of(Http.listen("127.0.0.1", 0))
+    val polling = Http.poller(server, 1000)
+    if polling.is_err() {
+        -- (no listener, so no poller, and nothing to use after its close)
+        HttpServer.close(server)
+        return le + err_of(polling)
     }
-    val late = poller.next(10)
-    n += late.error + poller.parked() + poller.waiting() + poller.accepted()
+    val poller = polling.expect("poller")
+    val (c, de) = tcp_of(Net.tcp_dial("127.0.0.1", port_of(HttpServer.port(server)), 5000))
+    val we = done(TcpSocket.write(c, "GET / HTTP/1.1\\r\\nHost: x\\r\\n\\r\\n", 1000))
+    val (ready, pe) = conn_of(poller.next(2000))
+    poller.close()
+    poller.close()
+    var n = le + de + we + pe
+    if pe == 0 {
+        n += sent(poller.park(ready)) % 2
+        poller.discard(ready)
+        poller.discard(ready)
+    }
+    n += err_of(poller.next(10)) + poller.parked() + poller.waiting() + poller.accepted()
     TcpSocket.close(c)
-    HttpServer.close(listening.server)
+    HttpServer.close(server)
     return n
 ''', slow=True)
 closed.add('websocket_used_after_close', '''
-    val listening = Http.listen("127.0.0.1", 0)
-    val own = listening.server
+    val (own, le) = server_of(Http.listen("127.0.0.1", 0))
     val server = spawn("server") {
         return ws_echo(own)
     }
-    val c = WebSocket.connect("ws://127.0.0.1:{HttpServer.port(own)}/x", "", 65536, 5000)
+    val c = WebSocket.connect("ws://127.0.0.1:{port_of(HttpServer.port(own))}/x", "", 65536, 5000)
     val socket = ws_socket(c)
     var n = ws_opened(c) + ws_done(WebSocket.send_text(socket, text(i), 5000)) + msg(WebSocket.receive(socket, 5000))
     val second = socket
@@ -4962,52 +5227,72 @@ closed.add('websocket_never_connected', '''
 ''')
 closed.add('https_server_closed_twice_then_used', '''
     val listening = Http.listen_tls("127.0.0.1", 0, CERT, KEY)
-    if listening.error != 0 {
+    if listening.is_err() {
         return 0
     }
-    HttpsServer.close(listening.server)
-    HttpsServer.close(listening.server)
-    val a = HttpsServer.accept(listening.server, 10)
-    val b = HttpsServer.accept_tcp(listening.server, 10)
-    return a.error + b.error
+    val own = listening.expect("listener")
+    HttpsServer.close(own)
+    HttpsServer.close(own)
+    var n = 0
+    match HttpsServer.accept(own, 10) {
+        Result.Ok(connection) -> { HttpsConnection.close(connection) }
+        Result.Err(e) -> { n += http_err(e) }
+    }
+    match HttpsServer.accept_tcp(own, 10) {
+        Result.Ok(pending) -> { HttpsPendingConnection.close(pending) }
+        Result.Err(e) -> { n += http_err(e) }
+    }
+    return n + err_of(HttpsServer.port(own)) % 2
 ''', slow=True)
 closed.add('https_connection_closed_twice_then_used', '''
     val listening = Http.listen_tls("127.0.0.1", 0, CERT, KEY)
-    if listening.error != 0 {
+    if listening.is_err() {
         return 0
     }
-    val own = listening.server
+    val own = listening.expect("listener")
     val server = spawn("server") {
-        val accepted = HttpsServer.accept(own, 5000)
-        if accepted.error != 0 {
-            return 0 - accepted.error
+        match HttpsServer.accept(own, 5000) {
+            Result.Ok(connection) -> {
+                val (request, re) = request_of(HttpsConnection.read_request(connection, 16384, 1024, 5000))
+                val se = sent(HttpsConnection.send_response(connection, Http.text_response(200, "ok"), 5000))
+                HttpsConnection.close(connection)
+                HttpsConnection.close(connection)
+                val (late, le) = request_of(HttpsConnection.read_request(connection, 16384, 1024, 10))
+                val late_sent = sent(HttpsConnection.send_response(connection, Http.text_response(200, "late"), 10))
+                return re + se + le % 2 + late_sent % 2
+            }
+            Result.Err(e) -> { return 0 - http_err(e) }
         }
-        val request = HttpsConnection.read_request(accepted.connection, 16384, 1024, 5000)
-        val sent = HttpsConnection.send_response(accepted.connection, Http.text_response(200, "ok"), 5000)
-        HttpsConnection.close(accepted.connection)
-        HttpsConnection.close(accepted.connection)
-        val late = HttpsConnection.read_request(accepted.connection, 16384, 1024, 10)
-        val late_sent = HttpsConnection.send_response(accepted.connection, Http.text_response(200, "late"), 10)
-        return request.error + sent + late.error % 2 + late_sent % 2
+        return 0
     }
-    val r = Http.get_with_ca("https://127.0.0.1:{HttpsServer.port(own)}/x{i}", CERT, 5000)
+    val r = Http.get_with_ca("https://127.0.0.1:{port_of(HttpsServer.port(own))}/x{i}", CERT, 5000)
     val served = await server
     HttpsServer.close(own)
     return resp(r) + served
 ''', slow=True)
 closed.add('https_pending_closed_twice_then_handshake', '''
     val listening = Http.listen_tls("127.0.0.1", 0, CERT, KEY)
-    if listening.error != 0 {
+    if listening.is_err() {
         return 0
     }
-    val (c, de) = tcp_of(Net.tcp_dial("127.0.0.1", HttpsServer.port(listening.server), 5000))
-    val pending = HttpsServer.accept_tcp(listening.server, 5000)
-    HttpsPendingConnection.close(pending.connection)
-    HttpsPendingConnection.close(pending.connection)
-    val secure = HttpsPendingConnection.handshake(pending.connection, 10)
+    val own = listening.expect("listener")
+    val (c, de) = tcp_of(Net.tcp_dial("127.0.0.1", port_of(HttpsServer.port(own)), 5000))
+    var n = de
+    match HttpsServer.accept_tcp(own, 5000) {
+        Result.Ok(pending) -> {
+            HttpsPendingConnection.close(pending)
+            HttpsPendingConnection.close(pending)
+            match HttpsPendingConnection.handshake(pending, 10) {
+                Result.Ok(secure) -> { HttpsConnection.close(secure) }
+                Result.Err(e) -> { n += http_err(e) }
+            }
+        }
+        Result.Err(e) -> { n += http_err(e) }
+    }
     TcpSocket.close(c)
-    HttpsServer.close(listening.server)
-    return de + pending.error + secure.error
+    HttpsServer.close(own)
+    return n
+
 ''', slow=True)
 
 

@@ -12,11 +12,15 @@ func main() {
         "cert.pem",
         5000,
     )
-    if response.error != 0 {
-        println("HTTPS request failed: {response.error} {response.error_message}")
-        HttpResponse.release(response)
-        return
+    match response {
+        Result.Ok(answer) -> println("HTTPS {answer.status}: {answer.body}")
+        Result.Err(e) -> {
+            match e {
+                HttpError.Connect(host, port, _, message) -> println("HTTPS request failed: no connection to {host}:{port}: {message}")
+                HttpError.TimedOut(phase, _, timeout) -> println("HTTPS request failed: {phase} took longer than {timeout} ms")
+                HttpError.Tls(cause) -> println("HTTPS request failed: TLS: {cause}")
+                else -> println("HTTPS request failed: {e}")
+            }
+        }
     }
-    println("HTTPS {response.status}: {response.body}")
-    HttpResponse.release(response)
 }

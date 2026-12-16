@@ -75,31 +75,30 @@ enum { WS_WRITERS = 24 };
 
 static int server_upgrade(WsServerCase *test, Iron_WebSocket *socket,
                           int64_t max_message) {
-    Iron_HttpConnectionResult accepted = Iron_httpserver_accept(test->server, TEST_IO_TIMEOUT_MS);
-    if (accepted.error != 0) {
-        int error = (int)accepted.error;
-        Iron_httpconnectionresult_dispose(accepted);
+    Iron_HttpConnection accepted = Iron_httpserver__accept(test->server, TEST_IO_TIMEOUT_MS);
+    int64_t accepted_error = iron_http_last_code();
+    if (accepted_error != 0) {
+        int error = (int)accepted_error;
         return error;
     }
-    Iron_HttpRequest request = Iron_httpconnection_read_request(
-        accepted.connection, 16384, 1024, TEST_IO_TIMEOUT_MS);
-    if (request.error != 0) {
-        int error = (int)request.error;
+    Iron_HttpRequest request = Iron_httpconnection__read_request(
+        accepted, 16384, 1024, TEST_IO_TIMEOUT_MS);
+    int64_t request_error = iron_http_last_code();
+    if (request_error != 0) {
+        int error = (int)request_error;
         Iron_httprequest_dispose(request);
-        Iron_httpconnection_close(accepted.connection);
-        Iron_httpconnectionresult_dispose(accepted);
+        Iron_httpconnection_close(accepted);
         return error;
     }
     WsOpened upgraded = ws_upgrade(
-        accepted.connection, request,
+        accepted, request,
         istr(test->mode == 7 ? "graphql-transport-ws" : test->mode == 8 ? "mqtt" : ""),
         max_message, TEST_IO_TIMEOUT_MS);
     if (upgraded.error != 0) {
         int error = (int)upgraded.error;
         ws_opened_release(upgraded);
         Iron_httprequest_dispose(request);
-        Iron_httpconnection_close(accepted.connection);
-        Iron_httpconnectionresult_dispose(accepted);
+        Iron_httpconnection_close(accepted);
         return error;
     }
     *socket = upgraded.socket;
@@ -108,7 +107,6 @@ static int server_upgrade(WsServerCase *test, Iron_WebSocket *socket,
         iron_string_byte_len(&upgraded.protocol));
     ws_opened_release(upgraded);
     Iron_httprequest_dispose(request);
-    Iron_httpconnectionresult_dispose(accepted);
     return 0;
 }
 
@@ -278,13 +276,12 @@ static void *send_from_writer(void *pointer) {
 }
 
 static Iron_HttpServer make_server(int64_t *port) {
-    Iron_HttpServerResult result = Iron_http_listen(istr("127.0.0.1"), 0);
-    TEST_ASSERT_EQUAL_INT64(0, result.error);
-    *port = Iron_httpserver_port(result.server);
+    Iron_HttpServer result = Iron_http__listen(istr("127.0.0.1"), 0);
+    int64_t result_error = iron_http_last_code();
+    TEST_ASSERT_EQUAL_INT64(0, result_error);
+    *port = Iron_httpserver__port(result);
     TEST_ASSERT_GREATER_THAN_INT64(0, *port);
-    Iron_HttpServer server = result.server;
-    Iron_httpserverresult_dispose(result);
-    return server;
+    return result;
 }
 
 static void start_server_case(WsServerCase *test, WS_THREAD *thread,
@@ -750,22 +747,20 @@ typedef struct RawAnswerCase {
 
 static void *serve_raw_answer(void *pointer) {
     RawAnswerCase *test = (RawAnswerCase *)pointer;
-    Iron_HttpConnectionResult accepted = Iron_httpserver_accept(test->server, TEST_IO_TIMEOUT_MS);
-    if (accepted.error != 0) {
-        test->error = accepted.error;
-        Iron_httpconnectionresult_dispose(accepted);
+    Iron_HttpConnection accepted = Iron_httpserver__accept(test->server, TEST_IO_TIMEOUT_MS);
+    if (iron_http_last_code() != 0) {
+        test->error = iron_http_last_code();
         return NULL;
     }
-    Iron_HttpRequest request = Iron_httpconnection_read_request(
-        accepted.connection, 16384, 1024, TEST_IO_TIMEOUT_MS);
-    test->error = request.error;
+    Iron_HttpRequest request = Iron_httpconnection__read_request(
+        accepted, 16384, 1024, TEST_IO_TIMEOUT_MS);
+    test->error = iron_http_last_code();
     Iron_httprequest_dispose(request);
-    Iron_TcpSocket raw = { accepted.connection.fd, 0 };
+    Iron_TcpSocket raw = { accepted.fd, 0 };
     Iron_Result_Int_Error sent = Iron_net_tcp_send_bytes(
         raw, (const uint8_t *)test->answer, (int64_t)strlen(test->answer), TEST_IO_TIMEOUT_MS);
     if (!test->error) test->error = sent.v1.code;
-    Iron_httpconnection_close(accepted.connection);
-    Iron_httpconnectionresult_dispose(accepted);
+    Iron_httpconnection_close(accepted);
     return NULL;
 }
 

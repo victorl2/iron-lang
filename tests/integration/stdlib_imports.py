@@ -184,7 +184,7 @@ def test(work):
     path.write_text("import websocket\nimport http\n"
                     "func upgrade(c: HttpConnection, r: HttpRequest) -> Bool {\n"
                     "    return HttpConnection.upgrade_websocket(c, r, 1024, 200).is_ok()\n}\n"
-                    "func main() { println(\"{Http.get(\"http://127.0.0.1:1/\", 200).error != 0}\") }\n")
+                    "func main() { println(\"{Http.get(\"http://127.0.0.1:1/\", 200).is_err()}\") }\n")
     p = subprocess.run([CC, "run", path.name], cwd=work, env=ENV, capture_output=True, text=True)
     if p.returncode != 0 or p.stdout != "true\n":
         raise SystemExit(f"run exited {p.returncode}: {p.stdout!r}\n{p.stderr[:3000]}")
@@ -202,7 +202,7 @@ def test(work):
     (shared / "src/root.iron").write_text(
         "pub func root(x: Float) -> Float { return Math.sqrt(x) }\n")
     served = "pub func served() -> Bool {\n    val r: HttpRequest? = null\n" \
-             "    return Http.get(\"http://127.0.0.1:1/\", 200).error != 0 and r == null\n}\n"
+             "    return Http.get(\"http://127.0.0.1:1/\", 200).is_err() and r == null\n}\n"
     (shared / "src/served.iron").write_text("pub func served() -> Bool { return true }\n")
     p = subprocess.run([IRON, "run"], cwd=shared, env=ENV, capture_output=True, text=True)
     if p.returncode != 0 or p.stdout != "4 true true\n":

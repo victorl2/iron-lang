@@ -262,13 +262,13 @@ static int serve_iron(int listener, size_t total) {
     int fd = accept(listener, NULL, NULL);
     if (fd < 0) return 1;
     Iron_HttpConnection connection = {fd};
-    Iron_HttpResponse response = Iron_http_text_response(
+    Iron_HttpResponse response = Iron_http__text_response(
         200, iron_string_from_literal("ok", 2));
     for (size_t i = 0; i < total; i++) {
-        Iron_HttpRequest request = Iron_httpconnection_read_request(
+        Iron_HttpRequest request = Iron_httpconnection__read_request(
             connection, 65536, 1024, 10000);
-        if (request.error != 0 ||
-            Iron_httpconnection_send_response_keep_alive(
+        if (iron_http_last_code() != 0 ||
+            Iron_httpconnection__send(
                 connection, response, true, 10000) != 0) {
             Iron_httprequest_dispose(request);
             Iron_httpresponse_dispose(response);

@@ -141,17 +141,17 @@ func serve_rates(connection: HttpConnection, request: HttpRequest, plan: Plan) -
     if mode == "error" {
         val sent = HttpConnection.send_response_keep_alive(connection,
             Http.json_response(plan.status, "\{\"message\":\"injected failure\"}"), request.keep_alive, 5000)
-        return sent == 0 and request.keep_alive
+        return sent.is_ok() and request.keep_alive
     }
     if mode == "malformed" {
         val sent = HttpConnection.send_response_keep_alive(connection,
             Http.json_response(200, "\{\"amount\":1.0,\"base\":\"" + base + "\",\"rates\":\{\"EUR\":0.92,"), request.keep_alive, 5000)
-        return sent == 0 and request.keep_alive
+        return sent.is_ok() and request.keep_alive
     }
     if mode == "wrong_shape" {
         val sent = HttpConnection.send_response_keep_alive(connection,
             Http.json_response(200, "\{\"amount\":1.0,\"base\":\"" + base + "\",\"error\":\"no rates today\"}"), request.keep_alive, 5000)
-        return sent == 0 and request.keep_alive
+        return sent.is_ok() and request.keep_alive
     }
     if mode == "partial" {
         val body = rates_body(base, plan.generation)
@@ -176,7 +176,7 @@ func serve_rates(connection: HttpConnection, request: HttpRequest, plan: Plan) -
     }
     val sent = HttpConnection.send_response_keep_alive(connection,
         Http.json_response(200, rates_body(base, plan.generation)), request.keep_alive, 5000)
-    return sent == 0 and request.keep_alive
+    return sent.is_ok() and request.keep_alive
 }
 
 func control(state: Mutex[shared StubState], body: String) -> String {
@@ -247,11 +247,12 @@ func reset(state: Mutex[shared StubState]) {
 }
 
 func serve_one(st: Mutex[shared StubState], poller: HttpPoller, connection: HttpConnection) -> Int {
-    val request = HttpConnection.read_request(connection, 16384, 65536, 5000)
-    if request.error != 0 {
+    val read = HttpConnection.read_request(connection, 16384, 65536, 5000)
+    if read.is_err() {
         poller.discard(connection)
         return 0
     }
+    val request = read.expect("request")
     var keep = request.keep_alive
     if request.path == "/latest" and request.method == "GET" {
         keep = serve_rates(connection, request, take_plan(st))
@@ -261,27 +262,42 @@ func serve_one(st: Mutex[shared StubState], poller: HttpPoller, connection: Http
         if out.len() == 0 {
             response = Http.json_response(400, "\{\"error\":\"expected a JSON object\"}")
         }
-        keep = HttpConnection.send_response_keep_alive(connection, response, keep, 5000) == 0 and keep
+        keep = HttpConnection.send_response_keep_alive(connection, response, keep, 5000).is_ok() and keep
     } elif request.path == "/_stats" {
         var out = ""
         if true {
             val g = st.lock()
             out = stats_json(g.get())
         }
-        keep = HttpConnection.send_response_keep_alive(connection, Http.json_response(200, out), keep, 5000) == 0 and keep
+        keep = HttpConnection.send_response_keep_alive(connection, Http.json_response(200, out), keep, 5000).is_ok() and keep
     } elif request.path == "/_reset" and request.method == "POST" {
         reset(st)
-        keep = HttpConnection.send_response_keep_alive(connection, Http.json_response(200, "\{\"ok\":true}"), keep, 5000) == 0 and keep
+        keep = HttpConnection.send_response_keep_alive(connection, Http.json_response(200, "\{\"ok\":true}"), keep, 5000).is_ok() and keep
     } else {
         keep = HttpConnection.send_response_keep_alive(connection,
-            Http.json_response(404, "\{\"error\":\"not found\"}"), keep, 5000) == 0 and keep
+            Http.json_response(404, "\{\"error\":\"not found\"}"), keep, 5000).is_ok() and keep
     }
     if keep {
-        poller.park(connection)
+        -- A connection the poller cannot take back is closed by park.
+        val parked = poller.park(connection)
     } else {
         poller.discard(connection)
     }
     return 0
+}
+
+-- Why the listener did not open.
+func failure(r: Result[HttpServer, HttpError]) -> String {
+    match r {
+        Result.Ok(_) -> return ""
+        Result.Err(e) -> {
+            match e {
+                HttpError.Connect(host, port, _, message) -> return "{host}:{port}: {message}"
+                HttpError.Resolve(host, _, message) -> return "{host}: {message}"
+                else -> return "{e}"
+            }
+        }
+    }
 }
 
 func main(args: [String]) {
@@ -297,21 +313,22 @@ func main(args: [String]) {
     }
     OS.trap_shutdown_signals()
     val listening = Http.listen(OS.env_or("FXSTUB_HOST", "127.0.0.1"), port)
-    if listening.error != 0 {
-        println("fxstub: listen failed: {listening.error_message}")
+    if listening.is_err() {
+        println("fxstub: listen failed: {failure(listening)}")
         return
     }
-    val server = listening.server
-    IO.write_stdout("listening {HttpServer.port(server)}\n")
+    val server = listening.expect("listen")
+    IO.write_stdout("listening {HttpServer.port(server).expect("port of the open server")}\n")
     val st = Mutex(shared StubState())
-    val poller = Http.poller(server, 30000)
+    val poller = Http.poller(server, 30000).expect("poller")
     while OS.shutdown_signal() == 0 {
-        val ready = poller.next(250)
-        if ready.error == 0 {
-            val c = ready.connection
-            spawn("stub-request") {
-                return serve_one(st, poller, c)
+        match poller.next(250) {
+            Result.Ok(c) -> {
+                spawn("stub-request") {
+                    return serve_one(st, poller, c)
+                }
             }
+            Result.Err(_) -> {}
         }
     }
     poller.close()

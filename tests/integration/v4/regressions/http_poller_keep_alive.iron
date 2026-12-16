@@ -22,17 +22,18 @@ func stopped(f: shared Flag) -> Bool {
 }
 
 func serve_one(poller: HttpPoller, connection: HttpConnection) -> Int {
-    val request = HttpConnection.read_request(connection, 16384, 65536, 120000)
-    if request.error != 0 {
-        poller.discard(connection)
-        return 0
-    }
-    val body = "\{\"len\":{request.body.len()}}"
-    val sent = HttpConnection.send_response_keep_alive(connection, Http.json_response(200, body), request.keep_alive, 120000)
-    if sent == 0 and request.keep_alive {
-        poller.park(connection)
-    } else {
-        poller.discard(connection)
+    match HttpConnection.read_request(connection, 16384, 65536, 120000) {
+        Result.Ok(request) -> {
+            val body = "\{\"len\":{request.body.len()}}"
+            val sent = HttpConnection.send_response_keep_alive(connection, Http.json_response(200, body), request.keep_alive, 120000)
+            if sent.is_ok() and request.keep_alive {
+                -- a connection the poller cannot take back is closed by park
+                val parked = poller.park(connection)
+            } else {
+                poller.discard(connection)
+            }
+        }
+        Result.Err(_) -> poller.discard(connection)
     }
     return 0
 }
@@ -40,39 +41,48 @@ func serve_one(poller: HttpPoller, connection: HttpConnection) -> Int {
 -- One client: its own persistent connection, `n` POSTs. Returns the number
 -- answered correctly.
 func client(port: Int, n: Int) -> Int {
-    val opened = HttpClient.open("http://127.0.0.1:{port}", "", false, 1, 120000)
-    if opened.error != 0 {
-        return 0
-    }
-    var ok = 0
-    for i in range(n) {
-        val r = HttpClient.request(opened.client, "POST", "/echo", "Content-Type: application/json", "\{\"i\":{i}}", 65536, 120000)
-        if r.error == 0 and r.status == 200 and r.body.starts_with("\{\"len\":") {
-            ok += 1
+    match HttpClient.open("http://127.0.0.1:{port}", "", false, 1, 120000) {
+        Result.Ok(opened) -> {
+            var ok = 0
+            for i in range(n) {
+                match HttpClient.request(opened, "POST", "/echo", "Content-Type: application/json", "\{\"i\":{i}}", 65536, 120000) {
+                    Result.Ok(r) -> {
+                        if r.status == 200 and r.body.starts_with("\{\"len\":") {
+                            ok += 1
+                        }
+                    }
+                    Result.Err(_) -> {}
+                }
+            }
+            HttpClient.close(opened)
+            return ok
         }
+        Result.Err(_) -> return 0
     }
-    HttpClient.close(opened.client)
-    return ok
+}
+
+-- Whether the request was answered with status 200.
+func answered(r: Result[HttpResponse, HttpError]) -> Bool {
+    match r {
+        Result.Ok(response) -> return response.status == 200
+        Result.Err(_) -> return false
+    }
 }
 
 func main() {
-    val listening = Http.listen("127.0.0.1", 0)
-    if listening.error != 0 {
-        println("listen failed")
-        return
-    }
-    val server = listening.server
-    val port = HttpServer.port(server)
-    val poller = Http.poller(server, 600000)
+    val server = Http.listen("127.0.0.1", 0).expect("listen")
+    val port = HttpServer.port(server).expect("port")
+    val poller = Http.poller(server, 600000).expect("poller")
     val flag = shared Flag()
     val loop = spawn("accept") {
         while not stopped(flag) {
-            val ready = poller.next(50)
-            if ready.error == 0 {
-                val c = ready.connection
-                spawn("request") {
-                    return serve_one(poller, c)
+            match poller.next(50) {
+                Result.Ok(c) -> {
+                    spawn("request") {
+                        return serve_one(poller, c)
+                    }
                 }
+                Result.Err(_) -> {}
             }
         }
         return 0
@@ -97,16 +107,14 @@ func main() {
     -- Idle connections stay parked off the workers while many more open.
     var opened: [HttpClient] = []
     for i in range(40) {
-        val o = HttpClient.open("http://127.0.0.1:{port}", "", false, 1, 120000)
-        val r = HttpClient.request(o.client, "GET", "/", "", "", 65536, 120000)
-        if r.error == 0 and r.status == 200 {
+        val o = HttpClient.open("http://127.0.0.1:{port}", "", false, 1, 120000).expect("open")
+        if answered(HttpClient.request(o, "GET", "/", "", "", 65536, 120000)) {
             total += 1
         }
-        opened.push(o.client)
+        opened.push(o)
     }
     for o in opened {
-        val r = HttpClient.request(o, "GET", "/", "", "", 65536, 120000)
-        if r.error == 0 and r.status == 200 {
+        if answered(HttpClient.request(o, "GET", "/", "", "", 65536, 120000)) {
             total += 1
         }
         HttpClient.close(o)

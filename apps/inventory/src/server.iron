@@ -13,72 +13,99 @@ val JSON_HEADERS = "Content-Type: application/json"
 val TEXT_HEADERS = "Content-Type: text/plain; version=0.0.4; charset=utf-8"
 val RETRY_HEADERS = JSON_HEADERS + crlf() + "Retry-After: 1"
 
+-- The response with these header lines. The lines and the status are the
+-- program's own, so a failure is a mistake in a handler: it is logged and
+-- the client gets a 500.
+func response_with(status: Int, headers: String, body: String) -> HttpResponse {
+    match Http.response(status, headers, body) {
+        Result.Ok(response) -> return response
+        Result.Err(e) -> {
+            logger_error("cannot build the response").int("status", status).str("error", http_error_text(e)).emit()
+            return Http.json_response(500, "\{\"error\":\"internal error\"}")
+        }
+    }
+}
+
 func build_response(reply: Reply) -> HttpResponse {
     if reply.allow.len() > 0 {
-        return Http.response(reply.status, JSON_HEADERS + crlf() + "Allow: " + reply.allow, reply.body)
+        return response_with(reply.status, JSON_HEADERS + crlf() + "Allow: " + reply.allow, reply.body)
     }
     if reply.status == 503 {
-        return Http.response(reply.status, RETRY_HEADERS, reply.body)
+        return response_with(reply.status, RETRY_HEADERS, reply.body)
     }
     if reply.text {
-        return Http.response(reply.status, TEXT_HEADERS, reply.body)
+        return response_with(reply.status, TEXT_HEADERS, reply.body)
     }
-    return Http.response(reply.status, JSON_HEADERS, reply.body)
+    return response_with(reply.status, JSON_HEADERS, reply.body)
 }
 
 -- Answer a request that could not be read, when the client can still
 -- hear it, and close.
-func reject_unreadable(wk: *Worker, connection: HttpConnection, error: Int) {
+func reject_unreadable(wk: *Worker, connection: HttpConnection, error: HttpError) {
     var status = 0
     var message = ""
-    if error == 5004 {
-        status = 413
-        message = "request body too large"
-    } elif error == 5003 {
-        status = 431
-        message = "request headers too large"
-    } elif error == 5002 or error == 5005 or error == 5007 {
-        status = 400
-        message = "malformed request"
+    match error {
+        HttpError.BodyTooLarge(_, _, _) -> {
+            status = 413
+            message = "request body too large"
+        }
+        HttpError.HeadersTooLarge(_) -> {
+            status = 431
+            message = "request headers too large"
+        }
+        HttpError.Malformed(_, _) -> {
+            status = 400
+            message = "malformed request"
+        }
+        HttpError.UnsupportedTransfer(_) -> {
+            status = 400
+            message = "malformed request"
+        }
+        else -> {}
     }
     if status != 0 {
         val reply = error_reply(Route.BadRequest, status, message)
-        HttpConnection.send_response(connection, build_response(reply), 1000)
+        -- The connection is closed next, whether the client heard this or not.
+        val sent = HttpConnection.send_response(connection, build_response(reply), 1000)
         wk.metrics.request_finished(Route.BadRequest, status, 0)
     }
 }
 
 pub func serve_one(app: shared App, wk: *Worker, connection: HttpConnection) -> Int {
-    val request = HttpConnection.read_request(connection, wk.max_header_bytes, wk.max_body_bytes, wk.request_timeout_ms)
-    if request.error != 0 {
-        -- A peer that went away between requests (EOF, reset, timeout)
-        -- needs no answer.
-        reject_unreadable(wk, connection, request.error)
-        app.poller.discard(connection)
-        return 0
+    match HttpConnection.read_request(connection, wk.max_header_bytes, wk.max_body_bytes, wk.request_timeout_ms) {
+        Result.Ok(request) -> answer(app, wk, connection, request)
+        Result.Err(e) -> {
+            -- A peer that went away between requests (EOF, reset, timeout)
+            -- needs no answer.
+            reject_unreadable(wk, connection, e)
+            app.poller.discard(connection)
+        }
     }
+    return 0
+}
+
+func answer(app: shared App, wk: *Worker, connection: HttpConnection, request: HttpRequest) {
     val started = Time.now_ns()
     val reply = dispatch(app, wk, request)
     -- While draining (the poller is closed) answers close the connection.
     val keep = request.keep_alive and not app.poller.closed()
-    var sent = 0
+    var response = build_response(reply)
     if request.method == "HEAD" {
-        sent = HttpConnection.send_response_keep_alive(connection, Http.response(reply.status, JSON_HEADERS, ""), keep, wk.request_timeout_ms)
-    } else {
-        sent = HttpConnection.send_response_keep_alive(connection, build_response(reply), keep, wk.request_timeout_ms)
+        response = response_with(reply.status, JSON_HEADERS, "")
     }
+    val sent = HttpConnection.send_response_keep_alive(connection, response, keep, wk.request_timeout_ms)
     val us = (Time.now_ns() - started) / 1000
     wk.metrics.request_finished(reply.route, reply.status, us)
     if wk.log_requests {
         logger_info("request").str("method", request.method).str("path", request.path)
             .int("status", reply.status).int("duration_us", us).str("route", route_name(route_index(reply.route))).emit()
     }
-    if sent == 0 and keep {
-        app.poller.park(connection)
+    if sent.is_ok() and keep {
+        -- A connection the poller cannot take back is closed by park.
+        val parked = app.poller.park(connection)
     } else {
         app.poller.discard(connection)
     }
-    return 0
 }
 
 -- One serving thread: take a connection whose request has arrived, serve
@@ -91,16 +118,26 @@ func serve_loop(app: shared App) -> Int {
     app.state.worker_started()
     var served = 0
     while true {
-        val ready = poller.next(1000)
-        if ready.error == 0 {
-            serve_one(app, wk, ready.connection)
-            served += 1
-        } elif ready.error == 1013 {
-            app.state.worker_stopped()
-            return served
-        } elif ready.error != 1004 {
-            logger_error("connection poller failed").int("code", ready.error).str("error", ready.error_message).emit()
-            Time.sleep(100)
+        match poller.next(1000) {
+            Result.Ok(connection) -> {
+                serve_one(app, wk, connection)
+                served += 1
+            }
+            Result.Err(e) -> {
+                match e {
+                    -- The poller was closed: the service is shutting down.
+                    HttpError.Closed -> {
+                        app.state.worker_stopped()
+                        return served
+                    }
+                    -- Nothing arrived within the second.
+                    HttpError.TimedOut(_, _, _) -> {}
+                    else -> {
+                        logger_error("connection poller failed").str("error", http_error_text(e)).emit()
+                        Time.sleep(100)
+                    }
+                }
+            }
         }
     }
     return served

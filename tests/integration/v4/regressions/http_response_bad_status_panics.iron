@@ -1,0 +1,14 @@
+-- @expect-panic: Http.json_response: status 42 is outside 100..999
+-- Http.json_response, html_response and text_response write their own
+-- header line, so the only thing that can be wrong is the status, and a
+-- status outside 100..999 is a mistake of the program. They used to hand
+-- back a response whose `error` was 5008 next to its body; asking for one
+-- now stops the program (#1881). Http.response, which takes header lines
+-- the caller wrote, returns a Result instead.
+import http
+
+func main() {
+    println("{Http.text_response(200, "fine").status}")
+    println("{Http.json_response(42, "null").status}")
+    println("not reached")
+}
