@@ -455,6 +455,13 @@ static void flow_expr(Iron_Flow *f, Iron_Node *n, St *s) {
         }
         case IRON_NODE_UNARY:
             flow_expr(f, ((Iron_UnaryExpr *)n)->operand, s);
+            /* `try x` returns from the function when x is an Err: that
+             * path leaves every scope here, as a `return` would. */
+            if ((int)((Iron_UnaryExpr *)n)->op == IRON_TOK_TRY && s->live && f->in_defer == 0) {
+                St left = st_dup(f, s);
+                unwind(f, &left, f->func_base, IRON_FLOW_EXIT_RETURN);
+                st_join(f, f->ret, &left);
+            }
             break;
         case IRON_NODE_CALL: {
             Iron_CallExpr *c = (Iron_CallExpr *)n;

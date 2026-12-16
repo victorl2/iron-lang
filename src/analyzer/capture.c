@@ -540,6 +540,10 @@ static bool exit_visit(Iron_Visitor *v, Iron_Node *n) {
     if (e->found) return false;
     switch ((int)n->kind) {
         case IRON_NODE_RETURN: e->found = true; return false;
+        case IRON_NODE_UNARY:
+            /* `try x` returns from the function on an Err. */
+            if ((int)((Iron_UnaryExpr *)n)->op == IRON_TOK_TRY) { e->found = true; return false; }
+            return true;
         case IRON_NODE_BREAK: case IRON_NODE_CONTINUE:
             if (!e->in_loop) e->found = true;
             return false;
@@ -561,11 +565,41 @@ static bool stmt_may_exit(Iron_Node *st, bool in_loop) {
     return e.found;
 }
 
+/* Can `st` return through a `try` before it has awaited `name`? Operands
+ * are evaluated before the operation that uses them, so the order of the
+ * walk's post visits is the order of evaluation: `f(try g(), await h)`
+ * may leave before the await, `try await h` and `f(await h, try g())`
+ * may not. */
+typedef struct { const char *name; bool awaited; bool exits_first; } TryAwaitWalk;
+static bool try_await_visit(Iron_Visitor *v, Iron_Node *n) {
+    (void)v;
+    return n->kind != IRON_NODE_LAMBDA && n->kind != IRON_NODE_SPAWN;
+}
+static void try_await_post(Iron_Visitor *v, Iron_Node *n) {
+    TryAwaitWalk *w = (TryAwaitWalk *)v->ctx;
+    if (n->kind == IRON_NODE_AWAIT) {
+        Iron_AwaitExpr *ae = (Iron_AwaitExpr *)n;
+        if (ae->handle && ae->handle->kind == IRON_NODE_IDENT &&
+            strcmp(((Iron_Ident *)ae->handle)->name, w->name) == 0)
+            w->awaited = true;
+    } else if (n->kind == IRON_NODE_UNARY && (int)((Iron_UnaryExpr *)n)->op == IRON_TOK_TRY) {
+        if (!w->awaited) w->exits_first = true;
+    }
+}
+static bool try_exits_before_await(Iron_Node *st, const char *name) {
+    TryAwaitWalk w = { name, false, false };
+    Iron_Visitor v = { &w, try_await_visit, try_await_post };
+    iron_ast_walk(st, &v);
+    return w.exits_first;
+}
+
 /* The spawn bound by stmts[i] (`val h = spawn ...`) is awaited by a later
  * statement of the same block that always runs once the spawn has. */
 static bool spawn_surely_awaited(Iron_Block *blk, int i, const char *name) {
     for (int j = i + 1; j < blk->stmt_count; j++) {
-        if (stmt_surely_awaits(blk->stmts[j], name)) return true;
+        if (stmt_surely_awaits(blk->stmts[j], name) &&
+            !try_exits_before_await(blk->stmts[j], name))
+            return true;
         if (stmt_may_exit(blk->stmts[j], false)) return false;
     }
     return false;

@@ -242,6 +242,7 @@ static TkFlow flow_dead(void) {
 
 static void tk_stmt(Tk *c, Iron_Node *n, TkFlow *f);
 static void tk_expr(Tk *c, Iron_Node *n, TkFlow *f);
+static void run_defers(Tk *c, ptrdiff_t base, TkFlow *f);
 
 static void use_binding(Tk *c, Iron_Node *ident, TkFlow *f, bool taking) {
     const Iron_Node *d = ident_decl(ident);
@@ -332,6 +333,19 @@ static bool expr_visit(Iron_Visitor *v, Iron_Node *n) {
             tk_expr(c, be->right, &right);
             flow_join(f, &right);
             arrfree(right.slots);
+            return false;
+        }
+        case IRON_NODE_UNARY: {
+            /* `try x` may return once x is evaluated: the deferred bodies
+             * run on that path with what has been taken so far. */
+            Iron_UnaryExpr *ue = (Iron_UnaryExpr *)n;
+            if ((int)ue->op != (int)IRON_TOK_TRY) return true;
+            tk_expr(c, ue->operand, f);
+            if (!f->dead) {
+                TkFlow left = flow_copy(f);
+                run_defers(c, 0, &left);
+                arrfree(left.slots);
+            }
             return false;
         }
         default:

@@ -660,6 +660,13 @@ static bool visit(Iron_Visitor *v, Iron_Node *n) {
         case IRON_NODE_RETURN:
             check_return(c, ((Iron_ReturnStmt *)n)->value);
             break;
+        /* `try r` takes the value or the error out of r: of a Result that
+         * has an owner (a binding, a field, an element) it takes them out
+         * of a copy, which is refused like any other implicit copy. */
+        case IRON_NODE_UNARY:
+            if ((int)((Iron_UnaryExpr *)n)->op == IRON_TOK_TRY)
+                require_fresh(c, ((Iron_UnaryExpr *)n)->operand, "try");
+            break;
         case IRON_NODE_HEAP:
             if (!iron_report_lent_use(c->arena, c->diags, ((Iron_HeapExpr *)n)->inner, "storing it on the heap", "copy"))
                 require_fresh_interface(c, ((Iron_HeapExpr *)n)->inner);
