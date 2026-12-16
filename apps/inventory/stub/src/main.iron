@@ -247,12 +247,13 @@ func reset(state: Mutex[shared StubState]) {
 }
 
 func serve_one(st: Mutex[shared StubState], poller: HttpPoller, connection: HttpConnection) -> Int {
-    val read = HttpConnection.read_request(connection, 16384, 65536, 5000)
-    if read.is_err() {
-        poller.discard(connection)
-        return 0
+    val request = match HttpConnection.read_request(connection, 16384, 65536, 5000) {
+        Result.Ok(r) -> r
+        Result.Err(_) -> {
+            poller.discard(connection)
+            return 0
+        }
     }
-    val request = read.expect("request")
     var keep = request.keep_alive
     if request.path == "/latest" and request.method == "GET" {
         keep = serve_rates(connection, request, take_plan(st))
@@ -287,16 +288,11 @@ func serve_one(st: Mutex[shared StubState], poller: HttpPoller, connection: Http
 }
 
 -- Why the listener did not open.
-func failure(r: Result[HttpServer, HttpError]) -> String {
-    match r {
-        Result.Ok(_) -> return ""
-        Result.Err(e) -> {
-            match e {
-                HttpError.Connect(host, port, _, message) -> return "{host}:{port}: {message}"
-                HttpError.Resolve(host, _, message) -> return "{host}: {message}"
-                else -> return "{e}"
-            }
-        }
+func failure(e: HttpError) -> String {
+    return match e {
+        HttpError.Connect(host, port, _, message) -> "{host}:{port}: {message}"
+        HttpError.Resolve(host, _, message) -> "{host}: {message}"
+        else -> "{e}"
     }
 }
 
@@ -312,12 +308,13 @@ func main(args: [String]) {
         }
     }
     OS.trap_shutdown_signals()
-    val listening = Http.listen(OS.env_or("FXSTUB_HOST", "127.0.0.1"), port)
-    if listening.is_err() {
-        println("fxstub: listen failed: {failure(listening)}")
-        return
+    val server = match Http.listen(OS.env_or("FXSTUB_HOST", "127.0.0.1"), port) {
+        Result.Ok(s) -> s
+        Result.Err(e) -> {
+            println("fxstub: listen failed: {failure(e)}")
+            return
+        }
     }
-    val server = listening.expect("listen")
     IO.write_stdout("listening {HttpServer.port(server).expect("port of the open server")}\n").expect("standard output is writable")
     val st = Mutex(shared StubState())
     val poller = Http.poller(server, 30000).expect("poller")

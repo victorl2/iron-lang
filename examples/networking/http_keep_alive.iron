@@ -30,9 +30,9 @@ func handle_session(connection: HttpConnection) -> Result[Void, HttpError] {
 }
 
 func status(response: Result[HttpResponse, HttpError]) -> String {
-    match response {
-        Result.Ok(answer) -> return "{answer.status}"
-        Result.Err(e) -> return "{e}"
+    return match response {
+        Result.Ok(answer) -> "{answer.status}"
+        Result.Err(e) -> "{e}"
     }
 }
 

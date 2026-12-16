@@ -75,9 +75,9 @@ func serve(server: HttpsServer) {
         match HttpsServer.accept_tcp(server, 60000) {
             Result.Ok(pending) -> {
                 spawn("secure-websocket-client") {
-                    match HttpsPendingConnection.handshake(pending, 5000) {
-                        Result.Ok(secure) -> return handle_secure_websocket(secure)
-                        Result.Err(_) -> return 1
+                    return match HttpsPendingConnection.handshake(pending, 5000) {
+                        Result.Ok(secure) -> handle_secure_websocket(secure)
+                        Result.Err(_) -> 1
                     }
                 }
             }
