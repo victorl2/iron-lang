@@ -125,22 +125,32 @@ def same(stub, shim, enums):
 
 def main():
     ironc, root = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
-    with open(os.path.join(root, "src/stdlib/raylib.iron")) as f:
+    with open(os.path.join(root, "src/stdlib/raylib.iron"), encoding="utf-8") as f:
         found = stubs(f.read())
-    with open(os.path.join(root, "src/stdlib/iron_raylib.h")) as f:
+    with open(os.path.join(root, "src/stdlib/iron_raylib.h"), encoding="utf-8") as f:
         shims = prototypes(f.read())
 
     with tempfile.TemporaryDirectory(prefix="iron-raylib-sig-") as work:
-        with open(os.path.join(work, "probe.iron"), "w") as f:
+        with open(os.path.join(work, "probe.iron"), "w", encoding="utf-8") as f:
             f.write(probe_program(found))
         run = subprocess.run([ironc, "build", "--emit-c", "probe.iron"], cwd=work,
-                             capture_output=True, text=True)
+                             capture_output=True, text=True,
+                             encoding="utf-8", errors="replace")
         generated = os.path.join(work, ".iron-build", "probe.c")
-        if run.returncode != 0 or not os.path.exists(generated):
+        if run.returncode != 0:
             print(run.stdout[-4000:], run.stderr[-4000:])
-            print("FAIL: the program that calls every raylib stub does not compile")
+            print(f"FAIL: the program that calls every raylib stub does not compile "
+                  f"(ironc exit status {run.returncode})")
             return 1
-        with open(generated) as f:
+        if not os.path.exists(generated):
+            # Say what is there instead: a compiler that succeeds prints nothing.
+            print(run.stdout[-4000:], run.stderr[-4000:])
+            build_dir = os.path.join(work, ".iron-build")
+            wrote = sorted(os.listdir(build_dir)) if os.path.isdir(build_dir) else None
+            print(f"FAIL: ironc build --emit-c probe.iron succeeded and wrote no "
+                  f".iron-build/probe.c (.iron-build holds: {wrote})")
+            return 1
+        with open(generated, encoding="utf-8") as f:
             text = f.read()
     emitted = prototypes(text)
     enums = {c_type(e) for e in re.findall(r"typedef enum (Iron_\w+)", text)}

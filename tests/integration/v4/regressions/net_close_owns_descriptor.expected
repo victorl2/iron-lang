@@ -1,16 +1,10 @@
 listening: true
-TcpSocket: a file took the closed socket's number: true
-TcpSocket: a second close spares the file: true
 TcpSocket: read and write after close: Closed Closed
-TcpSocket: they left the file open: true
-TcpSocket: a new connection took the number: true
-TcpSocket: the stale copy's write: Closed, the new socket's: ok, the peer read <fresh>
-TcpListener: a file took the closed listener's number: true
-TcpListener: a second close spares the file: true
+TcpSocket: connections opened since the close, intact: 8 of 8
 TcpListener: accept after close: Closed
-UdpSocket: a file took the closed socket's number: true
-UdpSocket: a second close spares the file: true
+TcpListener: listeners opened since the close, intact: 8 of 8
 UdpSocket: sendto and recvfrom after close: Closed Closed
+UdpSocket: sockets bound since the close, intact: 8 of 8
 task: a read on a socket closed meanwhile: Closed
 task: an accept on a listener closed meanwhile: Closed
 task: a recvfrom on a socket closed meanwhile: Closed

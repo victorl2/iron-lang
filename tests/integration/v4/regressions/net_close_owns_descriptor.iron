@@ -2,28 +2,22 @@
 --
 -- TcpSocket, TcpListener and UdpSocket copy freely, and used to be the
 -- descriptor number alone. After a close the system hands that number to
--- the next file or socket the program opens, so a second close (or a
--- read, write or accept through a copy) acted on that other file or
--- socket. Now the value also says which socket it owns, and once that
--- socket is closed every operation through any copy touches nothing: a
--- close does nothing, the others fail with NetError.Closed.
+-- a socket the program opens later, so a second close (or a read, write
+-- or accept through a copy) acted on that other socket. Now the value
+-- also says which socket it owns, and once that socket is closed every
+-- operation through any copy touches nothing: a close does nothing, the
+-- others fail with NetError.Closed.
 --
--- The system hands out the lowest free descriptor number, so a file
--- opened right after a close takes the closed socket's number, and a
--- file that is still open keeps its number away from the next open.
+-- This fixture runs on every system, so it does not say which number the
+-- system hands out next (#2025). On POSIX the first socket opened after a
+-- close takes the closed socket's number; on Windows a socket is a handle,
+-- and a later socket may get the closed one's. Either way: several sockets
+-- are opened after the close and kept, the stale value is closed and used
+-- again, and every socket opened since must still be open and must have
+-- received nothing. The POSIX fact, and a file in place of the sockets, is
+-- net_close_descriptor_number_posix.iron.
 import net
-import io
 import time
-
--- The descriptor a fresh open gets right now (closed again at once).
-func next_fd(path: String) -> Int {
-    var fd = -1
-    match FileHandle.open(path) {
-        Result.Ok(h) -> { fd = h.fd }
-        Result.Err(_) -> {}
-    }
-    return fd
-}
 
 -- "ok", or the variant of the error.
 func outcome[T](r: Result[T, NetError]) -> String {
@@ -92,80 +86,110 @@ func read_all(s: TcpSocket) -> String {
     return got
 }
 
--- close, open a file, close again: the file stays open.
-func tcp_socket_second_close(l: TcpListener, port: Int, p: String, q: String) {
+-- Sockets opened after a close and kept while the stale value is used.
+val LATER = 8
+
+-- close, open connections, close again and write through the stale copy:
+-- the connections opened since stay open and carry only their own bytes.
+func tcp_socket_stale(l: TcpListener, port: Int) {
     val c = dial(port)
     val s = accept(l)
     val other = c
     TcpSocket.close(c)
-    match FileHandle.open(p) {
-        Result.Ok(kept) -> {
-            println("TcpSocket: a file took the closed socket's number: {kept.fd == c.fd}")
-            TcpSocket.close(c)
-            TcpSocket.close(other)
-            println("TcpSocket: a second close spares the file: {next_fd(q) != kept.fd}")
-            val read = outcome(TcpSocket.read(other, 16, 100))
-            val written = sent(TcpSocket.write(other, "stale", 100))
-            println("TcpSocket: read and write after close: {read} {written}")
-            println("TcpSocket: they left the file open: {next_fd(q) != kept.fd}")
-        }
-        Result.Err(_) -> println("TcpSocket: open failed")
+    var near: [TcpSocket] = []
+    var far: [TcpSocket] = []
+    for i in range(LATER) {
+        near.push(dial(port))
+        far.push(accept(l))
     }
-    TcpSocket.close(s)
-}
-
--- close, dial again: what a stale copy writes does not reach the new
--- connection, and its close does not end it.
-func tcp_socket_stale_write(l: TcpListener, port: Int) {
-    val c = dial(port)
-    val s = accept(l)
-    val stale = c
     TcpSocket.close(c)
+    TcpSocket.close(other)
+    val read = outcome(TcpSocket.read(other, 16, 100))
+    val written = sent(TcpSocket.write(other, "stale", 100))
+    println("TcpSocket: read and write after close: {read} {written}")
+    var intact = 0
+    for i in range(LATER) {
+        val out = sent(TcpSocket.write(near[i], "near {i}", 1000))
+        TcpSocket.close(near[i])
+        val got = read_all(far[i])
+        TcpSocket.close(far[i])
+        if out == "ok" and got == "near {i}" {
+            intact += 1
+        }
+    }
+    println("TcpSocket: connections opened since the close, intact: {intact} of {LATER}")
     TcpSocket.close(s)
-    val c2 = dial(port)
-    val s2 = accept(l)
-    println("TcpSocket: a new connection took the number: {c2.fd == stale.fd}")
-    val stale_write = sent(TcpSocket.write(stale, "stale", 1000))
-    TcpSocket.close(stale)
-    val fresh_write = sent(TcpSocket.write(c2, "fresh", 1000))
-    TcpSocket.close(c2)
-    println("TcpSocket: the stale copy's write: {stale_write}, the new socket's: {fresh_write}, the peer read <{read_all(s2)}>")
-    TcpSocket.close(s2)
 }
 
-func tcp_listener_second_close(p: String, q: String) {
+-- close, open listeners, close again and accept through the stale copy:
+-- the listeners opened since still accept.
+func tcp_listener_stale() {
     val (l, port) = listen_from(34880)
     val other = l
     TcpListener.close(l)
-    match FileHandle.open(p) {
-        Result.Ok(kept) -> {
-            println("TcpListener: a file took the closed listener's number: {kept.fd == l.fd}")
-            TcpListener.close(l)
-            TcpListener.close(other)
-            println("TcpListener: a second close spares the file: {next_fd(q) != kept.fd}")
-            println("TcpListener: accept after close: {outcome(TcpListener.accept(other, 100))}")
-        }
-        Result.Err(_) -> println("TcpListener: open failed")
+    var later: [TcpListener] = []
+    var ports: [Int] = []
+    for i in range(LATER) {
+        val (cand, p) = listen_from(34880)
+        later.push(cand)
+        ports.push(p)
     }
+    TcpListener.close(l)
+    TcpListener.close(other)
+    println("TcpListener: accept after close: {outcome(TcpListener.accept(other, 100))}")
+    var intact = 0
+    for i in range(LATER) {
+        if ports[i] != 0 {
+            val c = dial(ports[i])
+            val accepted = TcpListener.accept(later[i], 5000)
+            match accepted {
+                Result.Ok(s) -> {
+                    intact += 1
+                    TcpSocket.close(s)
+                }
+                Result.Err(_) -> {}
+            }
+            TcpSocket.close(c)
+        }
+        TcpListener.close(later[i])
+    }
+    println("TcpListener: listeners opened since the close, intact: {intact} of {LATER}")
 }
 
-func udp_socket_second_close(p: String, q: String) {
+-- close, bind sockets, close again and send through the stale copy: the
+-- sockets bound since still send and receive, and only their own datagram.
+func udp_socket_stale() {
     val (u, port) = bind_from(34880)
     val lo = IPv4Addr.parse("127.0.0.1").expect("address")
     val other = u
     UdpSocket.close(u)
-    match FileHandle.open(p) {
-        Result.Ok(kept) -> {
-            println("UdpSocket: a file took the closed socket's number: {kept.fd == u.fd}")
-            UdpSocket.close(u)
-            UdpSocket.close(other)
-            println("UdpSocket: a second close spares the file: {next_fd(q) != kept.fd}")
-            val send = sent(Net.udp_sendto_v4(other, "stale", lo, port, 100))
-            val receive = outcome(UdpSocket.recvfrom(other, 16, 100))
-            println("UdpSocket: sendto and recvfrom after close: {send} {receive}")
-        }
-        Result.Err(_) -> println("UdpSocket: open failed")
+    var later: [UdpSocket] = []
+    var ports: [Int] = []
+    for i in range(LATER) {
+        val (cand, p) = bind_from(34880)
+        later.push(cand)
+        ports.push(p)
     }
+    UdpSocket.close(u)
+    UdpSocket.close(other)
+    val send = sent(Net.udp_sendto_v4(other, "stale", lo, port, 100))
+    val receive = outcome(UdpSocket.recvfrom(other, 16, 100))
+    println("UdpSocket: sendto and recvfrom after close: {send} {receive}")
+    var intact = 0
+    for i in range(LATER) {
+        if ports[i] != 0 and sent(Net.udp_sendto_v4(later[i], "own {i}", lo, ports[i], 1000)) == "ok" {
+            match UdpSocket.recvfrom(later[i], 16, 5000) {
+                Result.Ok(packet) -> {
+                    if packet.data == "own {i}" {
+                        intact += 1
+                    }
+                }
+                Result.Err(_) -> {}
+            }
+        }
+        UdpSocket.close(later[i])
+    }
+    println("UdpSocket: sockets bound since the close, intact: {intact} of {LATER}")
 }
 
 -- A task waits on a socket and another closes it: the wait ends with
@@ -229,15 +253,12 @@ func reuse(l: TcpListener, port: Int) {
 }
 
 func main() {
-    val p = "net_close_owns_descriptor_a.txt"
-    val q = "net_close_owns_descriptor_b.txt"
     val (l, port) = listen_from(34780)
     println("listening: {port != 0}")
 
-    tcp_socket_second_close(l, port, p, q)
-    tcp_socket_stale_write(l, port)
-    tcp_listener_second_close(p, q)
-    udp_socket_second_close(p, q)
+    tcp_socket_stale(l, port)
+    tcp_listener_stale()
+    udp_socket_stale()
     closed_under_a_task(l, port)
     reuse(l, port)
 
@@ -251,6 +272,4 @@ func main() {
 
     TcpListener.close(l)
     println("the listener, closed: {outcome(TcpListener.accept(l, 100))}")
-    val removed_a = IO.delete_file(p)
-    val removed_b = IO.delete_file(q)
 }

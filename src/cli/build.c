@@ -365,10 +365,19 @@ static char *write_temp_c(const char *c_src, bool debug_build,
         const char *base = binary_name;
         for (const char *c = binary_name; *c; c++)
             if (*c == '/' || *c == '\\') base = c + 1;
-        size_t plen = strlen(base) + 32;
+        /* The file is named after the program, not after the file the
+         * program is linked into: a Windows executable is <name>.exe (the
+         * name a build derives there, and what a cross build is given),
+         * and its C is .iron-build/<name>.c as on every other host. */
+        size_t blen = strlen(base);
+        if (blen > 4 && base[blen - 4] == '.' &&
+            (base[blen - 3] | 0x20) == 'e' && (base[blen - 2] | 0x20) == 'x' &&
+            (base[blen - 1] | 0x20) == 'e')
+            blen -= 4;
+        size_t plen = blen + 32;
         path = (char *)malloc(plen);
         if (!path) return NULL;
-        snprintf(path, plen, ".iron-build/%s.c", base);
+        snprintf(path, plen, ".iron-build/%.*s.c", (int)blen, base);
 
         FILE *f = fopen(path, "w");
         if (!f) {
