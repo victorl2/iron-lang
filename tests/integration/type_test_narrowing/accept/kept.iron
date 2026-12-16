@@ -1,0 +1,83 @@
+-- What the rule of #2022 leaves alone, and what a program writes instead
+-- of a narrowed read: each case prints the value that is there.
+interface Shape {
+    readonly func area() -> Int
+}
+object Circle impl Shape {
+    val r: Int
+    val marks: [Int]
+    readonly func area() -> Int { return self.r }
+}
+object Square impl Shape {
+    val s: Int
+    val t: Int
+    val u: Int
+    readonly func area() -> Int { return self.s }
+}
+val fixed: Shape = Circle(7, [7])
+func run(f: func() -> Void) { f() }
+func helper() -> Int { return 1 }
+
+-- A `var` parameter alone: nothing else in the function reaches the
+-- caller's variable.
+func radius(var a: Shape) -> Int {
+    if a is Circle {
+        return a.r + helper()
+    }
+    return 0
+}
+-- Another `var` parameter of a type that cannot hold a Shape.
+func tally(var a: Shape, var total: Int, var names: [String]) {
+    if a is Circle {
+        total += a.marks.sum()
+        names.push("circle")
+    }
+}
+-- Two `var` parameters of the type: the test alone, and the interface's
+-- own method, need no narrowing.
+func both(var a: Shape, var b: Shape) -> Int {
+    var n = 0
+    if a is Circle {
+        b = Square(2, 4096, 4096)
+        n = a.area()
+    }
+    return n
+}
+func main() {
+    -- A `var` no closure captures, across a call.
+    var plain: Shape = Circle(3, [1, 2, 3])
+    if plain is Circle {
+        run(func() { println("call") })
+        println("plain {plain.marks.sum()} {plain.r}")
+    }
+
+    -- A `val` a closure captures cannot be replaced.
+    val kept: Shape = Circle(4, [4, 4])
+    run(func() {
+        if kept is Circle { println("val {kept.marks.sum()} {kept.r}") }
+    })
+
+    -- A global `val`.
+    if fixed is Circle { println("global {fixed.r}") }
+
+    -- A `var` a closure captures: the test and the interface's method.
+    var sh: Shape = Circle(3, [1, 2, 3])
+    val f = func() { sh = Square(2, 4096, 4096) }
+    var circles = 0
+    if sh is Circle {
+        circles += 1
+        run(f)
+        println("captured {circles} {sh.area()}")
+    }
+
+    var c: Shape = Circle(5, [1])
+    println("alone {radius(c)}")
+
+    var total = 0
+    var names: [String] = []
+    tally(c, total, names)
+    println("tally {total} {names.len()}")
+
+    var twice: Shape = Circle(3, [1, 2, 3])
+    println("both {both(twice, twice)}")
+}

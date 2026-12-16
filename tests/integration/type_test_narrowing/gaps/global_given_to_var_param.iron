@@ -1,0 +1,29 @@
+-- KNOWN GAP (#2022, open): a global given to a `var` parameter and replaced
+-- by a named function. The function has no other `var` parameter and
+-- calls no function value, so the parameter is narrowed, and the block
+-- reads the Square as a Circle.
+interface Shape {
+    readonly func area() -> Int
+}
+object Circle impl Shape {
+    val r: Int
+    val marks: [Int]
+    readonly func area() -> Int { return self.r }
+}
+object Square impl Shape {
+    val s: Int
+    val t: Int
+    val u: Int
+    readonly func area() -> Int { return self.s }
+}
+var g: Shape = Circle(3, [1, 2, 3])
+func swap() { g = Square(2, 4096, 4096) }
+func go(var a: Shape) {
+    if a is Circle {
+        swap()
+        println("{a.marks.sum()} {a.r}")
+    }
+}
+func main() {
+    go(g)
+}

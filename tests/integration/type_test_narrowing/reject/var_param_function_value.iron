@@ -1,0 +1,27 @@
+-- A `var` parameter is not narrowed by `is` in a function that calls a
+-- function value (#2022): the closure replaces the variable the caller
+-- gave.
+interface Shape {
+    readonly func area() -> Int
+}
+object Circle impl Shape {
+    val r: Int
+    val marks: [Int]
+    readonly func area() -> Int { return self.r }
+}
+object Square impl Shape {
+    val s: Int
+    val t: Int
+    val u: Int
+    readonly func area() -> Int { return self.s }
+}
+func go(var a: Shape, f: func() -> Void) {
+    if a is Circle {
+        f()
+        println("{a.marks.sum()} {a.r}")
+    }
+}
+func main() {
+    var sh: Shape = Circle(3, [1, 2, 3])
+    go(sh, func() { sh = Square(2, 4096, 4096) })
+}

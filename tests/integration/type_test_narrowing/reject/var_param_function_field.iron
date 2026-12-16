@@ -1,0 +1,32 @@
+-- The function value is a field, called as `r.f()` after the parameter
+-- was read as a Circle and again before the second read (#2022): both
+-- reads are reported.
+interface Shape {
+    readonly func area() -> Int
+}
+object Circle impl Shape {
+    val r: Int
+    val marks: [Int]
+    readonly func area() -> Int { return self.r }
+}
+object Square impl Shape {
+    val s: Int
+    val t: Int
+    val u: Int
+    readonly func area() -> Int { return self.s }
+}
+object Runner {
+    val f: func() -> Void
+}
+func go(var a: Shape, r: Runner) {
+    if a is Circle {
+        println("{a.r}")
+        r.f()
+        println("{a.marks.sum()} {a.r}")
+    }
+}
+func main() {
+    var sh: Shape = Circle(3, [1, 2, 3])
+    val r = Runner(func() { sh = Square(2, 4096, 4096) })
+    go(sh, r)
+}

@@ -1,0 +1,24 @@
+-- A global `var` is not narrowed by `is` (#2022): any function may assign
+-- it.
+interface Shape {
+    readonly func area() -> Int
+}
+object Circle impl Shape {
+    val r: Int
+    val marks: [Int]
+    readonly func area() -> Int { return self.r }
+}
+object Square impl Shape {
+    val s: Int
+    val t: Int
+    val u: Int
+    readonly func area() -> Int { return self.s }
+}
+var g: Shape = Circle(3, [1, 2, 3])
+func replace() { g = Square(2, 4096, 4096) }
+func main() {
+    if g is Circle {
+        replace()
+        println("{g.marks.sum()} {g.r}")
+    }
+}

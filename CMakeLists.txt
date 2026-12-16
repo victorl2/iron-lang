@@ -2120,6 +2120,22 @@ if(NOT WIN32)
             LABELS "integration;borrow" TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "type_match_view_memcheck (OK|SKIPPED)")
     endif()
+    # `x is T` does not narrow a binding other code can replace (#2022): a
+    # global `var`, a `var` a closure captures, a `var` parameter of a
+    # function that has another parameter through which the caller's
+    # variable can be reached or that calls a function value. The programs
+    # of tests/integration/type_test_narrowing/reject are E0348 in every
+    # mode, those of accept print their expected output and run clean, and
+    # those of gaps are the shapes still accepted.
+    if(NOT WIN32)
+        add_test(
+            NAME test_type_test_narrowing
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/type_test_narrowing.sh $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
+        )
+        set_tests_properties(test_type_test_narrowing PROPERTIES
+            LABELS "integration" TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "type_test_narrowing OK")
+    endif()
     # What the thread rule accepts runs clean under the thread sanitizer
     # (#967). Skipped where the C compiler has no usable libtsan.
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")

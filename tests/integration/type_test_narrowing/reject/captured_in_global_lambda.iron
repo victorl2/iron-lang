@@ -1,0 +1,28 @@
+-- The lambda is the initializer of a global, so no function encloses the
+-- `var` and the closure that captures it (#2022).
+interface Shape {
+    readonly func area() -> Int
+}
+object Circle impl Shape {
+    val r: Int
+    val marks: [Int]
+    readonly func area() -> Int { return self.r }
+}
+object Square impl Shape {
+    val s: Int
+    val t: Int
+    val u: Int
+    readonly func area() -> Int { return self.s }
+}
+func run(f: func() -> Void) { f() }
+val show: func() -> Void = func() {
+    var sh: Shape = Circle(3, [1, 2, 3])
+    val f = func() { sh = Square(2, 4096, 4096) }
+    if sh is Circle {
+        run(f)
+        println("{sh.marks.sum()} {sh.r}")
+    }
+}
+func main() {
+    show()
+}
