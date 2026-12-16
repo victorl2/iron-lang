@@ -1,0 +1,57 @@
+the callee read
+  text number 10 long enough for the heap
+  text number 11 long enough for the heap
+  text number 12 long enough for the heap
+  10 text number 13 long enough for the heap
+  text number 14 long enough for the heap
+  text number 15 long enough for the heap
+  text number 16 long enough for the heap
+  10
+  text number 17 long enough for the heap text number 18 long enough for the heap
+  36 10
+the place holds
+  text number 31 long enough for the heap
+  text number 32 long enough for the heap
+  text number 33 long enough for the heap
+  31 text number 34 long enough for the heap
+  text number 35 long enough for the heap
+  text number 36 long enough for the heap
+  text number 37 long enough for the heap
+  31
+  text number 38 long enough for the heap text number 18 long enough for the heap
+  36 10
+the callee read
+  text number 31 long enough for the heap
+  text number 32 long enough for the heap
+  text number 33 long enough for the heap
+  31 text number 34 long enough for the heap
+  text number 35 long enough for the heap
+  text number 36 long enough for the heap
+  text number 37 long enough for the heap
+  31
+  text number 38 long enough for the heap text number 18 long enough for the heap
+  45 10
+the place holds square 7 a
+the callee read
+  text number 50 long enough for the heap
+  text number 51 long enough for the heap
+  text number 52 long enough for the heap
+  50 text number 53 long enough for the heap
+  text number 54 long enough for the heap
+  text number 55 long enough for the heap
+  text number 56 long enough for the heap
+  50
+  text number 57 long enough for the heap text number 58 long enough for the heap
+  56 50
+the callee read
+  text number 60 long enough for the heap
+  text number 61 long enough for the heap
+  text number 62 long enough for the heap
+  60 text number 63 long enough for the heap
+  text number 64 long enough for the heap
+  text number 65 long enough for the heap
+  text number 66 long enough for the heap
+  60
+  text number 67 long enough for the heap text number 68 long enough for the heap
+  6 60
+the place holds square 9 a

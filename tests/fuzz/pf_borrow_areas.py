@@ -4907,6 +4907,229 @@ def area_operandlent(g):
     b.line(f'println("{{total}} {{{name}.items.len()}} {{{name}.other.len()}} {{{name}.counts[0]}}")')
     g.safe = near is not None
     g.must = near is None
+
+
+def area_ifaceowned(g):
+    """An interface value lent by value to an operation while code the
+    operation runs changes it where it is (#2032): a method of the
+    interface that changes its receiver replaces a part of the value or
+    grows a buffer it owns. Nothing is released at the place, so the hold
+    of the place (#2023) parks nothing: the hold keeps what the value
+    owns, a counted part by a retain and a buffer by a pin.
+
+    `part` is what the value owns. Counted (`KEPT`): a String (`str`), an
+    optional one (`optstr`), a handle (`handle`), a function value (`fn`),
+    a String in an object it holds (`obj`), in a tuple (`tuple`), in the
+    payload of an enum (`enum`), in an interface value it holds
+    (`nested`). The program runs to its end and the callee read what it
+    was lent. Buffers: a list (`list`), a map, a set, an optional list
+    (`optlist`), a list in an object (`objlist`), in the payload of an enum
+    (`enumlist`), in an interface value it holds (`nestedlist`), a box.
+    The change moves or frees the buffer and the run stops at the pin.
+
+    `site`, `route` and `kind` are those of area_ifaceheld (an argument, a
+    type match, a receiver that is given the value, an argument before a
+    later one that runs the change; a local a closure shares, a global, a
+    field behind a handle, an element of a fixed array; plain or
+    optional). `how`: the change alone (`inplace`), or the change and then
+    a replacement of the whole value (`inthen`: the parts are retained and
+    the value is parked). In a loop of three rounds each round reads what
+    the round before left.
+
+    Near misses (`g.safe`, run to the end): the change is of another place
+    of the same type (`other`), or of a buffer it leaves where it is
+    (`within`, a list: an element is written).
+
+    The test runs every program under valgrind (PF_BORROW_MEMCHECK): a
+    read of freed memory, a leak, a wrong number, a run that goes on past
+    a buffer that moved and a stop where nothing moved all fail."""
+    g.family = 'ifaceowned'
+    KEPT = ('str', 'optstr', 'handle', 'fn', 'obj', 'tuple', 'enum', 'nested')
+    BUFS = ('list', 'map', 'set', 'optlist', 'objlist', 'enumlist', 'nestedlist', 'box')
+    part = g.pick(*(KEPT + BUFS))
+    kind = g.pick('plain', 'plain', 'plain', 'opt')
+    site = g.pick('arg', 'arg', 'match', 'recv', 'later')
+    route = g.pick('boxed', 'boxed', 'global', 'field', 'fixed')
+    how = g.pick('inplace', 'inplace', 'inthen')
+    rounds = g.pick('direct', 'direct', 'loop')
+    near = g.pick(None, None, None, 'other', 'within')
+    if near == 'within' and part != 'list':
+        near = 'other'
+    if kind == 'opt':
+        if site not in ('arg', 'match'):
+            site = 'arg'
+        if route not in ('boxed', 'global'):
+            route = 'boxed'
+
+    opt = kind == 'opt'
+    T = 'OShow?' if opt else 'OShow'
+    text = lambda e: f'"y".repeat(40 + {e})'
+    # the field, how `init(k)` fills it, the number a value built from k
+    # gives back, the change by `bump(k)`, declarations
+    decl = []
+    if part == 'str':
+        field, init, read, bump = 'var s: String', f'self.s = {text("k")}', \
+            'return self.s.len() - 40', f'self.s = {text("k")}'
+    elif part == 'optstr':
+        field, init, bump = 'var s: String?', f'self.s = {text("k")}', f'self.s = {text("k")}'
+        read = 'val t = self.s\n        if t != null {\n            return t.len() - 40\n        }\n        return -1'
+    elif part == 'handle':
+        decl.append('object OCell {\n    val v: Int\n    val pad: [Int]\n}')
+        field, init, read, bump = 'var h: shared OCell', 'self.h = shared OCell(k, [k, k])', \
+            'return self.h.v', 'self.h = shared OCell(k, [k])'
+    elif part == 'fn':
+        field, init, read, bump = 'var f: func() -> Int', 'self.f = func() -> Int { return k }', \
+            'return self.f()', 'self.f = func() -> Int { return k }'
+    elif part == 'obj':
+        decl.append('object OTag {\n    var name: String\n    init(k: Int) {\n'
+                    f'        self.name = {text("k")}\n    }}\n}}')
+        field, init, read = 'var o: OTag', 'self.o = OTag(k)', 'return self.o.name.len() - 40'
+        bump = g.pick(f'self.o.name = {text("k")}', 'self.o = OTag(k)')
+    elif part == 'tuple':
+        field, init, bump = 'var p: (Int, String)', f'self.p = (k, {text("k")})', f'self.p = (k, {text("k")})'
+        read = 'val (a, b) = self.p\n        return b.len() - 40 + a - a'
+    elif part == 'enum':
+        decl.append('enum ONote {\n    Text(String),\n    Num(Int),\n}')
+        field, init = 'var e: ONote', f'self.e = ONote.Text({text("k")})'
+        read = ('match self.e {\n            ONote.Text(t) -> return t.len() - 40\n'
+                '            ONote.Num(m) -> return m\n        }\n        return -1')
+        bump = g.pick(f'self.e = ONote.Text({text("k")})', 'self.e = ONote.Num(k)')
+    elif part == 'nested':
+        decl.append('interface OInner {\n    readonly func size() -> Int\n}')
+        decl.append('object OWord impl OInner {\n    val w: String\n'
+                    '    readonly func size() -> Int { return self.w.len() - 40 }\n}')
+        decl.append('object ONum impl OInner {\n    val m: Int\n'
+                    '    readonly func size() -> Int { return self.m }\n}')
+        field, init, read = 'var t: OInner', f'self.t = OWord({text("k")})', 'return self.t.size()'
+        bump = g.pick(f'self.t = OWord({text("k")})', 'self.t = ONum(k)')
+    elif part == 'list':
+        field, init, read = 'var parts: [Int]', 'self.parts = [k, 2, 3]', 'return self.parts[0]'
+        bump = g.pick('for i in range(64) {\n            self.parts.push(k + i)\n        }',
+                      'self.parts = [k, k, k, k, k, k, k, k, k]')
+        if near == 'within':
+            bump = 'self.parts[1] = k'
+    elif part == 'map':
+        field, init = 'var m: Map[Int, Int]', 'self.m = Map[Int, Int]()\n        self.m.put(0, k)'
+        read = 'return self.m.get_or(0, -1)'
+        bump = 'for i in range(64) {\n            self.m.put(i + 1, k)\n        }\n        self.m.put(0, k)'
+    elif part == 'set':
+        field, init = 'var m: Set[Int]', 'self.m = Set[Int]()\n        self.m.add(k)'
+        read = 'if self.m.has(self.n) {\n            return self.n\n        }\n        return -1'
+        bump = 'for i in range(64) {\n            self.m.add(k + i + 100)\n        }'
+    elif part == 'optlist':
+        field, init, bump = 'var parts: [Int]?', 'self.parts = [k, 2, 3]', \
+            'self.parts = [k, k, k, k, k, k, k, k, k]'
+        read = 'if self.parts != null {\n            return self.parts[0]\n        }\n        return -1'
+    elif part == 'objlist':
+        decl.append('object OBag {\n    var xs: [Int]\n    init(k: Int) {\n        self.xs = [k, 2, 3]\n    }\n}')
+        field, init, read = 'var o: OBag', 'self.o = OBag(k)', 'return self.o.xs[0]'
+        bump = g.pick('for i in range(64) {\n            self.o.xs.push(k + i)\n        }', 'self.o = OBag(k)')
+    elif part == 'enumlist':
+        decl.append('enum OMany {\n    Many([Int]),\n    One(Int),\n}')
+        field, init = 'var e: OMany', 'self.e = OMany.Many([k, 2, 3])'
+        read = ('match self.e {\n            OMany.Many(xs) -> return xs[0]\n'
+                '            OMany.One(m) -> return m\n        }\n        return -1')
+        bump = 'self.e = OMany.One(k)'
+    elif part == 'nestedlist':
+        decl.append('interface OInner {\n    readonly func size() -> Int\n}')
+        decl.append('object ORow impl OInner {\n    val xs: [Int]\n'
+                    '    readonly func size() -> Int { return self.xs[0] }\n}')
+        decl.append('object ONum impl OInner {\n    val m: Int\n'
+                    '    readonly func size() -> Int { return self.m }\n}')
+        field, init, read, bump = 'var t: OInner', 'self.t = ORow([k, 2, 3])', 'return self.t.size()', \
+            'self.t = ONum(k)'
+    else:
+        decl.append('object OPay {\n    val v: Int\n}')
+        field, init, read, bump = 'var b: Box[OPay]', 'self.b = Box[OPay](OPay(k))', \
+            'return self.b.unwrap().v', 'self.b = Box[OPay](OPay(k))'
+    stops = part in BUFS and near is None
+
+    for x in decl:
+        g.tops.append(x)
+    g.tops.append('interface OShow {\n    readonly func first() -> Int\n'
+                  '    readonly func first_after(f: func() -> Void) -> Int\n    func bump(k: Int)\n}')
+    g.tops.append(f'object OLab impl OShow {{\n    val n: Int\n    {field}\n    init(k: Int) {{\n'
+                  f'        self.n = k\n        {init}\n    }}\n'
+                  f'    readonly func first() -> Int {{\n        {read}\n    }}\n'
+                  '    readonly func first_after(f: func() -> Void) -> Int {\n        f()\n'
+                  f'        {read}\n    }}\n'
+                  f'    func bump(k: Int) {{\n        {bump}\n    }}\n}}')
+    g.tops.append('object ODot impl OShow {\n    val n: Int\n'
+                  '    readonly func first() -> Int { return self.n }\n'
+                  '    readonly func first_after(f: func() -> Void) -> Int {\n        f()\n'
+                  '        return self.n\n    }\n    func bump(k: Int) {}\n}')
+    g.tops.append('var onone: [Int] = []')
+    g.tops.append('func obeat(n: Int, want: Int) {\n    if n != want {\n        println("{onone[5]}")\n    }\n}')
+    g.tops.append('func orun(f: func() -> Void) {\n    f()\n}')
+    g.tops.append('func ocall(f: func() -> Void) -> Int {\n    f()\n    return 0\n}')
+    if site == 'match':
+        g.tops.append('func oread(a: OShow, f: func() -> Void) -> Int {\n    match a {\n'
+                      '        OLab(l) -> {\n            orun(f)\n            return l.first()\n        }\n'
+                      '        ODot(d) -> {\n            orun(f)\n            return d.n\n        }\n    }\n'
+                      '    return 0\n}')
+    else:
+        g.tops.append('func oread(a: OShow, f: func() -> Void) -> Int {\n    orun(f)\n    return a.first()\n}')
+    g.tops.append('func oread_opt(a: OShow?, f: func() -> Void) -> Int {\n    if a != null {\n'
+                  '        return oread(a, f)\n    }\n    orun(f)\n    return -1\n}')
+    g.tops.append('func opair(a: OShow, n: Int) -> Int {\n    return a.first() + n\n}')
+    hold = ('object OHold {\n    var s: ' + T + '\n    var o: ' + T + '\n    init() {\n'
+            '        self.s = OLab(1)\n        self.o = OLab(2)\n    }\n}')
+
+    b = Body()
+    L = Body(1)
+    params, call = '', 'oscene()'
+    if route == 'boxed':
+        L.line(f'var ms: {T} = OLab(1)')
+        L.line(f'var mo: {T} = OLab(2)')
+        place, target = 'ms', 'mo' if near == 'other' else 'ms'
+    elif route == 'global':
+        g.tops.append(f'var gos: {T} = OLab(1)')
+        g.tops.append(f'var goo: {T} = OLab(2)')
+        place, target = 'gos', 'goo' if near == 'other' else 'gos'
+    elif route == 'field':
+        g.tops.append(hold)
+        params, call = 'a: shared OHold', 'oscene(oh)'
+        b.line('val oh = shared OHold()')
+        place, target = 'a.s', 'a.o' if near == 'other' else 'a.s'
+    else:
+        g.tops.append(f'var gof: [{T}; 2] = [OLab(1), OLab(2)]')
+        place, target = 'gof[0]', 'gof[1]' if near == 'other' else 'gof[0]'
+    change = [f'if {target} != null {{', f'    {target}.bump(50)', '}'] if opt else [f'{target}.bump(50)']
+    if how == 'inthen':
+        change.append(f'{target} = ODot(50)')
+    L.line('val mf = func() {\n' + '\n'.join('    ' + x for x in change) + '\n}')
+    changed = near != 'other'
+    # what a read of the place gives after the change
+    later = 50 if (how == 'inthen' or near != 'within') else 1
+    g.tag(part, kind, site, route, how, rounds, near or 'breaks')
+
+    if site == 'recv':
+        use = f'{place}.first_after(mf)'
+    elif site == 'later':
+        use = f'opair({place}, ocall(mf))'
+    elif opt:
+        use = f'oread_opt({place}, mf)'
+    else:
+        use = f'oread({place}, mf)'
+    L.line('var mwant = 1')
+    if rounds == 'loop':
+        L.line('var mi = 0')
+        L.open('while mi < 3')
+        L.line(f'obeat({use}, mwant)')
+        if changed:
+            L.line(f'mwant = {later}')
+        L.line('mi += 1')
+        L.close()
+    else:
+        L.line(f'obeat({use}, mwant)')
+    L.line('return 0')
+    body = '\n'.join(L.lines)
+    g.tops.append(f'func oscene({params}) -> Int {{\n{body}\n}}')
+    b.line(f'obeat({call}, 0)')
+    b.line('println("done")')
+    g.safe = not stops
+    g.must = False
+    g.expect = 'stop' if stops else 'kept'
     return b
 
 
@@ -4923,7 +5146,8 @@ OWN = {'operand': area_operand, 'chanlocal': area_chanlocal, 'chanreach': area_c
        'elempath': area_elempath, 'hcopy': area_hcopy, 'matchview': area_matchview,
        'matchheld': area_matchheld, 'typeview': area_typeview, 'ifaceheld': area_ifaceheld,
        'typeptr': area_typeptr, 'carried': area_carried,
-       'elemwrite': area_elemwrite, 'operandlent': area_operandlent}
+       'elemwrite': area_elemwrite, 'operandlent': area_operandlent,
+       'ifaceowned': area_ifaceowned}
 
 
 def choose(g):
@@ -5086,6 +5310,26 @@ def settle(g, res):
             st = res['status'] = 'agree'
         elif st != 'missed':
             res['detail'] = f'a kept operand: {st} ({",".join(g.tags)}): {res.get("detail", "")}'
+            st = res['status'] = 'missed'
+    if g.family == 'ifaceowned':
+        # accepted without a flag (area_ifaceowned). A counted part is
+        # retained: the run goes to its end with the numbers the callee was
+        # lent. A buffer that moves or is freed is pinned: the run stops at
+        # the pin. What the checker says of the call is not this area's
+        # subject; a build that fails, a wrong number, a memory error, a
+        # leak, a run past a moved buffer and a stop where nothing moved
+        # all fail.
+        stopped = res.get('panic') == 'list changed while'
+        if getattr(g, 'expect', None) == 'stop':
+            if stopped:
+                st = res['status'] = 'agree'
+            elif st != 'missed':
+                res['detail'] = f'built to stop at the pin of what the value owns and did not ({",".join(g.tags)}): {st}: {res.get("detail", "")}'
+                st = res['status'] = 'missed'
+        elif st in ('clean', 'reject_ran', 'false_reject'):
+            st = res['status'] = 'agree'
+        elif st != 'missed':
+            res['detail'] = f'an interface value changed where it is: {st} ({",".join(g.tags)}): {res.get("detail", "")}'
             st = res['status'] = 'missed'
     if g.family == 'chanreach' and g.safe and st == 'false_reject' and 'chan_outlives' not in g.tags:
         # the near misses are exact: the local outlives the channel

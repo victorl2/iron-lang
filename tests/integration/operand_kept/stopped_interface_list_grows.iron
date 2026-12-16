@@ -1,0 +1,48 @@
+-- #2032: an interface value lent by value owns a list.
+-- A function value the callee runs changes the value where it is, through
+-- a method of the interface. What the value owns is pinned for the call,
+-- as a lent list is: a change that leaves the buffer where it is goes on,
+-- and one that would move or free it stops the program instead of leaving
+-- the callee a buffer that was freed.
+interface Shape {
+    readonly func area() -> Int
+    func quiet(x: Int)
+    func change(x: Int)
+}
+object Circle impl Shape {
+    val r: Int
+    var marks: [Int]
+    init(r: Int) {
+        self.r = r
+        self.marks = [1, 2, 3]
+    }
+    readonly func area() -> Int { return self.r }
+    func quiet(x: Int) { self.marks[0] = x }
+    func change(x: Int) { self.marks.push(x) }
+}
+object Square impl Shape {
+    val s: Int
+    readonly func area() -> Int { return self.s }
+    func quiet(x: Int) {}
+    func change(x: Int) {}
+}
+func run(f: func() -> Void) { f() }
+func go(a: Shape, f: func() -> Void) {
+    match a {
+        Circle(c) -> {
+            run(f)
+            println("marks {c.marks.sum()}")
+            println("circle {c.area()}")
+        }
+        Square(q) -> println("square {q.s}")
+    }
+}
+func main() {
+    var sh: Shape = Circle(3)
+    go(sh, func() { sh.quiet(7) })
+    println("before")
+    go(sh, func() {
+        for i in range(100) { sh.change(i) }
+    })
+    println("not reached")
+}

@@ -1,0 +1,43 @@
+-- #2032: an interface value lent by value, and a function value that
+-- replaces a String it owns through a method of the interface. The String
+-- is released by the assignment, not at the place the value was lent
+-- from: the hold of the place retains every counted part of the value for
+-- the call, so built with the checker off the callee reads the String it
+-- was given.
+interface Shape {
+    readonly func area() -> Int
+    func rename(x: Int)
+}
+object Circle impl Shape {
+    val r: Int
+    var name: String
+    init(r: Int) {
+        self.r = r
+        self.name = "circle number {r} long enough for the heap"
+    }
+    readonly func area() -> Int { return self.r }
+    func rename(x: Int) { self.name = "renamed {x} and long enough for the heap" }
+}
+object Square impl Shape {
+    val s: Int
+    readonly func area() -> Int { return self.s }
+    func rename(x: Int) {}
+}
+func run(f: func() -> Void) { f() }
+func go(a: Shape, f: func() -> Void) {
+    match a {
+        Circle(c) -> {
+            run(f)
+            println("{c.name} {c.name.len()} {c.r}")
+        }
+        Square(q) -> println("{q.s}")
+    }
+}
+//iron:borrow
+func main() {
+    var sh: Shape = Circle(3)
+    val f = func() {
+        for i in range(10) { sh.rename(i) }
+    }
+    go(sh, f)
+}

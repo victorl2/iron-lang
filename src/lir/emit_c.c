@@ -6648,6 +6648,31 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 if (iface ? !iface_needs_glue(ctx, kit, false) : !enum_needs_glue(ctx, kt, false)) break;
                 if (iface) emit_ensure_iface_glue(ctx, kit, true);
                 const char *kc = emit_type_to_c(iface ? kit : kt, ctx);
+                if (iface) {
+                    /* What the lent value owns is kept with the hold
+                     * (#2032): the key takes the bytes of the place when
+                     * the hold starts, and the parts are retained or
+                     * pinned, and let go, from that copy. */
+                    emit_ensure_iface_lent_glue(ctx, kit);
+                    const char *ktc = emit_type_to_c(kt, ctx);
+                    emit_indent(sb, ind);
+                    if (hold) {
+                        iron_strbuf_appendf(sb, "*(%s *)", ktc);
+                        emit_receiver_addr(sb, fn, ctx, ka, ctx->current_block_id);
+                        iron_strbuf_appendf(sb, " = *(const %s *)", ktc);
+                        emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
+                        iron_strbuf_appendf(sb, ";\n");
+                        emit_indent(sb, ind);
+                    }
+                    if (kt != kit) {
+                        iron_strbuf_appendf(sb, "if ((*(%s *)", ktc);
+                        emit_receiver_addr(sb, fn, ctx, ka, ctx->current_block_id);
+                        iron_strbuf_appendf(sb, ").has_value) ");
+                    }
+                    iron_strbuf_appendf(sb, "%s_lent_%s(&(*(%s *)", kc, hold ? "pin" : "unpin", ktc);
+                    emit_receiver_addr(sb, fn, ctx, ka, ctx->current_block_id);
+                    iron_strbuf_appendf(sb, ")%s);\n", kt != kit ? ".value" : "");
+                }
                 emit_indent(sb, ind);
                 if (hold) {
                     iron_strbuf_appendf(sb, "iron_match_hold((const void *)");

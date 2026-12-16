@@ -1,8 +1,8 @@
 -- #2023: an interface value in a field of an element of a bounded vector,
--- lent by value. `remove` shifts the elements where they are, without a
--- pin to stop it and without moving the hold of the place, so the value
--- is released at another address than the held one (#2045): listed in
--- borrow_operands_unkept.txt.
+-- lent by value. `remove` shifts the elements where they are and the
+-- value is released at another address than the held one (#2045). The
+-- hold pins what the value owns (#2032), so the release stops the program
+-- with the pin's panic when the checker is off.
 interface Shape {
     readonly func area() -> Int
 }

@@ -899,7 +899,8 @@ void iron_list_pinned_panic(const void *buf) {
               "  its elements, a for loop over the list or a match arm that reads the payload\n"
               "  of one of its elements is still running; the list cannot grow past its\n"
               "  capacity, lose elements or be freed until it is done\n"
-              "  (a list or a map given to a call is held the same way while the other\n"
+              "  (a list or a map given to a call, and every list, map and set owned by an\n"
+              "  interface value given to a call, is held the same way while the other\n"
               "  arguments of the call are evaluated and while a function given to the\n"
               "  call runs)\n", stderr);
     }

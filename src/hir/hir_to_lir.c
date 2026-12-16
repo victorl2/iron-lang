@@ -1158,6 +1158,10 @@ static void release_owned_temps(HIR_to_LIR_Ctx *ctx, TempOwned **temps,
  *     (#2023). An interface value is never copied implicitly, and a hold
  *     needs no copy. Only a place that has one address is held
  *     (operand_place_has_address).
+ *     What the value owns is kept with the hold (#2032): emit_c.c copies
+ *     the bytes of the place into the key and retains or pins every part
+ *     from that copy (emit_ensure_iface_lent_glue), so a value that is
+ *     changed where it is does not free what the callee reads.
  * Any other value that may not be copied implicitly (an object that owns a
  * list or holds an interface value, a set) is not kept.
  *

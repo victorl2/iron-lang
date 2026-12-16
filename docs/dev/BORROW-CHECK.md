@@ -2556,7 +2556,7 @@ mode, so a function marked `//iron:borrow` gets the same code.
 | a `shared` / `weak` handle | a retain, released after the operation | `HOLD_RC` |
 | a list | `$hold_pin` / `$hold_unpin`: the pin of a `for` loop (`iron_list_iter_pin` on `items`, or on `_tracked` for a list of interface values) under a name of its own, so that `--elide-checks` does not remove it with the loop pins | `HOLD_PIN` |
 | a map | `__hash.pin` and the unpin of its token, as for a value a getter lends | `HOLD_MAP` |
-| an interface value, an optional one (#2023); an enum whose copy is not a retain (a recursive payload, a list payload), read from a place outside the elements of a list (#2050) | the place is held, not the value: `$match_hold(place, key)` where the operand is read and `$match_unhold(key)` with the temporaries of the operation, the hold of a match subject (#1994, "The subject of a match held in generated code"). `Iron_<Iface>_drop` (`<Enum>_free` for an enum) parks the value it is asked to release at a held address, and the end of the hold drops what was parked. No copy is made, so nothing of the value runs (`copy` block) and a recursive enum is not cloned | `HOLD_PLACE` |
+| an interface value, an optional one (#2023); an enum whose copy is not a retain (a recursive payload, a list payload), read from a place outside the elements of a list (#2050) | the place is held, not the value: `$match_hold(place, key)` where the operand is read and `$match_unhold(key)` with the temporaries of the operation, the hold of a match subject (#1994, "The subject of a match held in generated code"). `Iron_<Iface>_drop` (`<Enum>_free` for an enum) parks the value it is asked to release at a held address, and the end of the hold drops what was parked. No copy is made, so nothing of the value runs (`copy` block) and a recursive enum is not cloned. What an interface value owns is kept with the hold (#2032): counted parts are retained and buffers are pinned (`Iron_<Iface>_lent_pin` / `_lent_unpin`, see "What a lent interface value owns") | `HOLD_PLACE` |
 
 The sites: the arguments of a call and of a method call, the receiver of a
 method that is given the value (a handle whatever the method), a callee
@@ -2708,7 +2708,7 @@ still there.
 What the keep does not cover is listed, fixture by fixture, in
 `tests/integration/borrow_operands_unkept.txt`: an operand given by
 address, a collection changed by the `drop` or `copy` block of its
-elements, an interface value changed where it is, and the kinds the callee
+elements, and the kinds the callee
 does not hold and the caller neither pins, holds nor copies (`kind`: a
 set, an optional list or map, an object that owns a list or a map, holds
 an interface value or has a `copy` or `drop` block, also as the receiver
@@ -2767,17 +2767,8 @@ the address `Iron_Optional_<Iface>_drop` hands to `Iron_<Iface>_drop`).
 
 Not covered, each pinned or filed:
 
-- the value is changed where it is: a method of the interface that
-  changes its receiver, called on the place by the function value, grows
-  or replaces a list the value owns. Nothing is released at the place, so
-  nothing is parked (`operand_interface_changed_in_place`, `inplace` in
-  the unkept list; #2032);
-- an element of a list of interface values (#2033);
-- a place in an element that is moved inside its buffer: `remove` and
-  `insert` on a bounded vector shift the elements with no pin to stop
-  them (`operand_interface_bounded_shift`, `shift` in the unkept list;
-  #2045), and `reverse()` and the sorts of a list do not look at the pin
-  (`operand_interface_element_reversed`, `reversed`; #2020);
+- an element of a list of interface values (#2033): it has no one
+  address, is not held, and so what it owns is not kept either.
 
 Covered since #2050 (both were on this list): the function value that
 replaces the place reaches the callee inside an object or a list given
@@ -2788,6 +2779,70 @@ generated test's `carried` area (`prog_fuzz_borrow_carried`, seeds 1-150
 under valgrind) draws the kinds, the carriers and the places: 95 of the
 150 programs read freed memory built by the compiler before the change,
 none after.
+
+**What a lent interface value owns (#2032, operator decision of
+2026-12-15).** The hold of the place answers a value that is *replaced*
+there. A value that is *changed where it is* releases a part of itself,
+not the value: a method of the interface that changes its receiver, called
+on the place by a function value the callee runs, assigns a `String`
+field, grows a list, replaces the payload of an enum. Nothing is released
+at the place, nothing is parked, and the callee's bytes go on naming the
+part that was freed. So the hold also keeps every part the value owns,
+for as long as the place is held:
+
+- When the hold starts, the bytes of the place are copied into the key of
+  the hold (`__held_at`, a slot of the operand's type that existed only
+  for its address), and `Iron_<Iface>_lent_pin(&key)` walks the copy by
+  its tag. When the hold ends, `Iron_<Iface>_lent_unpin(&key)` walks the
+  same copy before the parked value, if there is one, is dropped. The
+  walk is over the copy, not the place, so the same pointers are let go
+  that were kept, whatever the place holds by then.
+- A `String`, a `shared` or `weak` handle, a function value: retained and
+  released. The assignment that replaces one releases a count the hold
+  still has, and the callee reads the value it was lent.
+- A list, a map, a set, the cell of a `Box`: pinned
+  (`iron_list_iter_pin`, the pin of a lent list, #1522). A push past the
+  capacity, a `remove`, a `clear`, a replacement of the collection or of
+  what holds it stops the program with the pin's panic. A change that
+  leaves the buffer where it is (an element is written, a push within
+  the capacity) goes on. A list of interface values is pinned on its
+  registry (`_tracked`), a map and a set on their state array (`st`),
+  a box on its cell (`Iron_Box_<T>_free` looks at the pins).
+- The cell of a variant kept behind a pointer (a variant that is large
+  beside the others) and of a boxed payload of a recursive enum: pinned
+  (`iron_mem_free` looks at the pins), and what lies behind the cell is
+  not walked. The callee was lent the pointer with the bytes and reads
+  the value where it is, so it sees each change and reads nothing that
+  was freed (`kept_interface_changed_in_cell`). That the callee sees the
+  change for a large variant and not for a small one is #2088.
+- The walk goes through an object, a tuple, an optional, a fixed array
+  and a bounded vector, an enum (by its tag) and an interface value held
+  in a field (its own `_lent_pin`): the parts the drop glue releases,
+  kind for kind (`emit_lent_stmt` in `emit_helpers.c` beside
+  `emit_elem_lifecycle_stmt`). Not walked: a `Mutex`, an `RWLock`, a
+  `Channel` and a `FileHandle`.
+- It is emitted with the hold (`emit_c.c`, `$match_hold` with a key of
+  interface type), so `prune_match_holds` removes both together and a
+  call that is proved quiet pays nothing (`quiet_interface_proved`).
+- A value released at another address than the held one, because the
+  element it lies in was moved inside its buffer (`remove` and `insert`
+  on a bounded vector, #2045; `reverse()` and the sorts of a list,
+  #2020), is not parked. What it owns is kept all the same: its strings
+  outlive the call, and the release of a list it owns stops the program
+  at the pin (`operand_interface_bounded_shift`,
+  `operand_interface_element_reversed`, both off the unkept list).
+
+Fixtures: `operand_kept/kept_interface_changed_in_place` (every counted
+kind, changed twice, then replaced, and an optional; main's compiler,
+8c933b7f, builds it into 69 invalid reads),
+`operand_kept/stopped_interface_*` (13 programs, one for each kind of
+buffer and each way to hold one; 11 of the 12 that read the part after
+the change read freed memory built by main's compiler),
+`compile_fail/borrow/operand_interface_changed_in_place` and
+`operand_interface_part_replaced_in_place`, and the generated test's
+`ifaceowned` area (`prog_fuzz_borrow_ifaceowned`, seeds 1-200 under
+valgrind: 100 of the 200 programs read freed memory built by main's
+compiler, none with the pins).
 
 Evidence at the time of the change: `operand_kept/kept_interface_values`,
 `kept_interface_nested` and `kept_interface_in_element` (main's compiler,
