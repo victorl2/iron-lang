@@ -491,6 +491,11 @@ int iron_stdlib_prepend_mode(char **source_io, const char *source_path,
     bool imports_http = prelude_imports(&pre, "http");
     bool imports_websocket = prelude_imports(&pre, "websocket");
     if (imports_http || imports_websocket) {
+        /* TlsError, which the errors of both modules carry: no module of
+         * its own, so the program names it under either import. */
+        stdlib_prepended_lines +=
+            prelude_add(&pre, base_dir, "stdlib/tls.iron",
+                                      line_markers);
         stdlib_prepended_lines +=
             prelude_add(&pre, base_dir, "stdlib/http.iron",
                                       line_markers);

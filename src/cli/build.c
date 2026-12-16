@@ -2398,6 +2398,10 @@ int iron_build(const char *source_path, const char *output_path,
 #endif
     }
     if (imports_http || imports_websocket) {
+        /* TlsError (see stdlib_prepend.c). */
+        stdlib_prepended_lines +=
+            prepend_marked_file(&source, base_dir, "stdlib/tls.iron",
+                                line_markers);
         stdlib_prepended_lines +=
             prepend_marked_file(&source, base_dir, "stdlib/http.iron",
                                 line_markers);

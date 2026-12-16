@@ -60,7 +60,8 @@ def test(work):
             # Top-level declarations share a namespace. A second definition
             # is illegal, even for an unmarked stdlib function. Exercise these
             # names with the other imports as well as checking the rejection.
-            excluded = {"raylib"} if file == "all_modules.iron" else {"json", "ml"}
+            # (tls.iron comes with http and websocket only)
+            excluded = {"raylib"} if file == "all_modules.iron" else {"json", "ml", "tls"}
             reserved = set().union(*(v for k, v in helpers.items() if k not in excluded))
             duplicate = words & reserved
             if file == "raylib.iron" and form.startswith(("func", "var")):

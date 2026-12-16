@@ -9167,7 +9167,14 @@ client (`Http.get`, `Http.post_json`, `Http.request`, `HttpClient.open`)
 and response builders (`Http.response`, `json_response`, `html_response`,
 `text_response`, `file_response`, `Http.header`); requests and responses
 are objects with `headers`, `body`, `error` and `error_message` fields,
-and a response has a `status`. `websocket` provides `WebSocket.connect` (and the `_with_ca`,
+and a response has a `status`. The cause of a TLS failure (`https://`,
+`wss://`, `Http.listen_tls`) is kept as a `TlsError`, an enum declared for
+a program that imports `http` or `websocket`: `Unavailable`,
+`InvalidArgument`, `Context`, `TrustStore`, `Certificate`, `PrivateKey`,
+`Handshake`, `Verify` (with the X509 verify result), `Read`, `Write`,
+`ClosedByPeer`, `TimedOut` (with the phase) and `OutOfMemory`; the
+operations still report it as a number of the 3000 range in `error`.
+`websocket` provides `WebSocket.connect` (and the `_with_ca`,
 `_insecure` and `_with_protocols` variants), `send_text`, `send_bytes`,
 `ping`, `receive`, `close`, `abort`, `is_open` and the server side
 `HttpConnection.upgrade_websocket` (a server imports `http` too: section

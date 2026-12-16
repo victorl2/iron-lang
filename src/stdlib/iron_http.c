@@ -135,7 +135,6 @@ static const char *http_error_message(int64_t code) {
         case IRON_ERR_TLS_VERIFY: return "TLS certificate or hostname verification failed";
         case IRON_ERR_TLS_CERTIFICATE: return "could not load TLS certificate chain";
         case IRON_ERR_TLS_PRIVATE_KEY: return "could not load or verify TLS private key";
-        case IRON_ERR_TLS_PROTOCOL: return "TLS protocol error";
         case IRON_ERR_TLS_CLOSED: return "TLS connection closed";
         case IRON_ERR_TLS_IO: return "TLS input/output error";
         case IRON_ERR_TLS_INVALID_ARGUMENT: return "invalid TLS argument";
@@ -569,6 +568,15 @@ static void http_pending_clear(int64_t fd) {
 /* Plain sockets are non-blocking: try the call first and only consult the
  * clock (for the remaining budget) when it would block, which on a busy
  * keep-alive server is rare. */
+/* A TLS read or write as the count and the code of iron_errors.h this
+ * module reports (the record itself stays the thread's last TLS error). */
+static Iron_Result_Int_Error transport_tls_result(Iron_TlsIoResult tls) {
+    Iron_Result_Int_Error out;
+    out.v0 = tls.count;
+    out.v1.code = iron_tls_error_code(&tls.error);
+    return out;
+}
+
 static Iron_Result_Int_Error transport_read(HttpTransport transport,
                                              uint8_t *buffer, int64_t capacity,
                                              Iron_Deadline deadline) {
@@ -587,7 +595,8 @@ static Iron_Result_Int_Error transport_read(HttpTransport transport,
         return out;
     }
     if (transport.tls) {
-        return iron_tls_read(transport.tls, buffer, capacity, deadline);
+        return transport_tls_result(
+            iron_tls_read(transport.tls, buffer, capacity, deadline));
     }
 #ifndef _WIN32
     if (capacity > 0) {
@@ -624,7 +633,8 @@ static Iron_Result_Int_Error transport_write(HttpTransport transport,
         return out;
     }
     if (transport.tls) {
-        return iron_tls_write(transport.tls, buffer, length, deadline);
+        return transport_tls_result(
+            iron_tls_write(transport.tls, buffer, length, deadline));
     }
 #ifndef _WIN32
     if (length > 0) {
@@ -1568,7 +1578,8 @@ Iron_HttpsServerResult Iron_http_listen_tls(Iron_String host, int64_t port,
                                              Iron_String private_key_file) {
     Iron_TlsContextResult tls = iron_tls_server_context_new(
         certificate_file, private_key_file);
-    if (tls.error.code != 0) return https_server_error(tls.error.code);
+    if (tls.error.kind != IRON_TLS_OK)
+        return https_server_error(iron_tls_error_code(&tls.error));
     Iron_Result_TcpListener_Error listener = iron_net_tcp_listen_raw(host, port);
     if (listener.v1.code != 0) {
         iron_tls_server_context_free(tls.context);
@@ -1679,9 +1690,9 @@ Iron_HttpsConnectionResult Iron_httpspendingconnection_handshake(
     Iron_TlsStreamResult tls = iron_tls_server_accept(
         context, socket, deadline);
     iron_tls_server_context_free(context);
-    if (tls.error.code != 0) {
+    if (tls.error.kind != IRON_TLS_OK) {
         Iron_tcpsocket_close(socket);
-        return https_connection_error(tls.error.code);
+        return https_connection_error(iron_tls_error_code(&tls.error));
     }
     HttpTlsConnection *state = (HttpTlsConnection *)calloc(1, sizeof(*state));
     int64_t handle = 0;
@@ -2418,9 +2429,9 @@ static Iron_HttpResponse http_request_tls_options(
         Iron_TlsStreamResult tls = iron_tls_client_connect(
             dr.v0, host, ca_file, insecure, deadline);
         iron_string_release(&host);
-        if (tls.error.code != 0) {
+        if (tls.error.kind != IRON_TLS_OK) {
             Iron_tcpsocket_close(dr.v0);
-            http_response_error(&out, tls.error.code);
+            http_response_error(&out, iron_tls_error_code(&tls.error));
             return out;
         }
         transport.tls = tls.stream;
@@ -2674,10 +2685,10 @@ static int64_t http_client_connect_slot(HttpClientState *client,
             dial.v0, host, ca, client->insecure != 0, deadline);
         iron_string_release(&ca);
         iron_string_release(&host);
-        if (tls.error.code != 0) {
+        if (tls.error.kind != IRON_TLS_OK) {
             Iron_tcpsocket_close(dial.v0);
             slot->transport.socket.fd = -1;
-            return tls.error.code;
+            return iron_tls_error_code(&tls.error);
         }
         slot->transport.tls = tls.stream;
     } else {
@@ -2736,8 +2747,11 @@ Iron_HttpClientResult Iron_httpclient_open(
     if (!parsed.origin_only ||
         (!parsed.secure && (insecure || ca_length != 0)))
         return http_client_result_error(IRON_ERR_HTTP_INVALID_ARGUMENT);
-    if (parsed.secure && !iron_tls_is_available())
+    if (parsed.secure && !iron_tls_is_available()) {
+        Iron_TlsError unavailable = iron_tls_error_of_kind(IRON_TLS_UNAVAILABLE);
+        iron_tls_remember_error(&unavailable, "");
         return http_client_result_error(IRON_ERR_TLS_UNAVAILABLE);
+    }
     const char *ca_bytes = iron_string_cstr(&ca_file);
     if (memchr(ca_bytes, '\0', ca_length) != NULL)
         return http_client_result_error(IRON_ERR_HTTP_INVALID_ARGUMENT);

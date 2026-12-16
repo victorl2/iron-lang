@@ -72,7 +72,6 @@
 #define IRON_ERR_TLS_VERIFY             3004
 #define IRON_ERR_TLS_CERTIFICATE        3005
 #define IRON_ERR_TLS_PRIVATE_KEY        3006
-#define IRON_ERR_TLS_PROTOCOL           3007
 #define IRON_ERR_TLS_CLOSED             3008
 #define IRON_ERR_TLS_IO                 3009
 #define IRON_ERR_TLS_INVALID_ARGUMENT   3010

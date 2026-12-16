@@ -469,6 +469,27 @@ if(OpenSSL_FOUND AND NOT WIN32)
         LABELS "unit;networking;tls" TIMEOUT 60)
 endif()
 
+# What iron_tls.c reports for each cause of a failure (#1880), against
+# stand-in peers on the loopback interface. The certificates are made by
+# the test itself.
+if(OpenSSL_FOUND AND NOT WIN32)
+    add_executable(test_stdlib_tls_errors test_stdlib_tls_errors.c)
+    target_link_libraries(test_stdlib_tls_errors iron_stdlib iron_runtime unity
+        OpenSSL::SSL OpenSSL::Crypto)
+    add_test(NAME test_stdlib_tls_errors COMMAND test_stdlib_tls_errors)
+    set_tests_properties(test_stdlib_tls_errors PROPERTIES
+        LABELS "unit;networking;tls" TIMEOUT 120)
+endif()
+
+# The same file built without OpenSSL, on every platform.
+add_executable(test_stdlib_tls_unavailable test_stdlib_tls_unavailable.c
+    ${CMAKE_SOURCE_DIR}/src/stdlib/iron_tls.c)
+target_include_directories(test_stdlib_tls_unavailable PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(test_stdlib_tls_unavailable iron_runtime unity)
+add_test(NAME test_stdlib_tls_unavailable COMMAND test_stdlib_tls_unavailable)
+set_tests_properties(test_stdlib_tls_unavailable PROPERTIES
+    LABELS "unit;networking;tls" TIMEOUT 60)
+
 if(NOT WIN32)
     add_test(
         NAME test_http_iron_concurrency

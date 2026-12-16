@@ -2601,6 +2601,16 @@ if(Python3_FOUND)
                      $<TARGET_FILE:ironc> $<TARGET_FILE:iron>)
     set_tests_properties(test_stdlib_private PROPERTIES
         LABELS "integration" TIMEOUT 600)
+    # The TlsError a program gets for a real TLS failure (#1880), read
+    # through a copy of the library (links: not on Windows).
+    if(OpenSSL_FOUND AND NOT WIN32)
+        add_test(NAME test_tls_error_causes
+                 COMMAND ${Python3_EXECUTABLE}
+                         ${CMAKE_SOURCE_DIR}/tests/integration/tls_error_causes.py
+                         $<TARGET_FILE:ironc>)
+        set_tests_properties(test_tls_error_causes PROPERTIES
+            LABELS "integration;networking;tls" TIMEOUT 300)
+    endif()
     # The body of a reflection loop is the code of the file it is written
     # in, whatever file declares the reflected type (#1539).
     add_test(NAME test_reflection_visibility
