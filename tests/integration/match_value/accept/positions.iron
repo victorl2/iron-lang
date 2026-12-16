@@ -1,0 +1,120 @@
+// A match that gives a value (manual 4.7.1): every place a value goes, and
+// the order in which a statement with a match in it runs (7.5.1).
+
+enum Side { Buy, Sell }
+
+object Order {
+    var qty: Int
+    var tags: [String]
+    init(qty: Int) {
+        self.qty = qty
+        self.tags = []
+    }
+    func next() -> Int {
+        return self.tags.len() + 1
+    }
+    // The receiver is where the value goes; the arm calls a method of it.
+    func tag(s: Side) {
+        self.tags.push(match s {
+            Side.Buy -> "buy {self.next()}"
+            Side.Sell -> "sell {self.next()}"
+        })
+    }
+    readonly func signed(s: Side) -> Int {
+        return self.qty * match s {
+            Side.Buy -> 1
+            Side.Sell -> -1
+        }
+    }
+}
+
+object Pair {
+    val a: Int
+    val b: String
+}
+
+func say(s: String, v: Int) -> Int {
+    println(s)
+    return v
+}
+
+func two(a: Int, b: Int) -> Int {
+    return a * 100 + b
+}
+
+func side(n: Int) -> Side {
+    if n % 2 == 0 {
+        return Side.Buy
+    }
+    return Side.Sell
+}
+
+func main() {
+    val s = Side.Sell
+
+    // Initializers: val, var, with and without a type.
+    val a = match s { Side.Buy -> 1 Side.Sell -> 2 }
+    var b = match s { Side.Buy -> "b" Side.Sell -> "s" }
+    val c: Float = match s { Side.Buy -> 1.5 Side.Sell -> 2.5 }
+    var d: Int? = match s { Side.Buy -> 7 Side.Sell -> null }
+    b = b + "!"
+    println("{a} {b} {c} {d == null}")
+
+    // The name being declared, used inside its own match: the outer one.
+    val n = 5
+    if a == 2 {
+        val n = match n { 5 -> n * 10 else -> 0 }
+        println("{n}")
+    }
+
+    // Assignment to a binding, a field and an element; compound assignment.
+    var x = 0
+    x = match s { Side.Buy -> 10 Side.Sell -> 20 }
+    var o = Order(3)
+    o.qty = match s { Side.Buy -> 4 Side.Sell -> 5 }
+    var xs = [0, 0, 0]
+    xs[say("index", 1)] = match side(say("value", 1)) { Side.Buy -> 8 Side.Sell -> 9 }
+    x += match s { Side.Buy -> 1 Side.Sell -> 2 }
+    x -= 2 * match s { Side.Buy -> 1 Side.Sell -> 2 }
+    println("{x} {o.qty} {xs[0]}{xs[1]}{xs[2]}")
+
+    // Arguments, in order, and a method's argument.
+    println("{two(a, match s { Side.Buy -> 3 Side.Sell -> 4 })}")
+    println("{two(match side(say("first", 0)) { Side.Buy -> 1 Side.Sell -> 2 }, match side(say("second", 1)) { Side.Buy -> 3 Side.Sell -> 4 })}")
+    o.tag(Side.Buy)
+    o.tag(Side.Sell)
+    println("{o.tags[0]}, {o.tags[1]}, {o.signed(Side.Sell)}")
+
+    // Operands, a list, a construction, an interpolation, a condition, the
+    // list of a loop, the subject of a statement match.
+    val sum = a + match s { Side.Buy -> 1 Side.Sell -> 2 } * 10
+    val ys = [match s { Side.Buy -> 1 Side.Sell -> 2 }, a, match side(0) { Side.Buy -> 1 Side.Sell -> 2 }]
+    val p = Pair(match s { Side.Buy -> 1 Side.Sell -> 2 }, match side(2) { Side.Buy -> "b" Side.Sell -> "s" })
+    println("{ys[0]}{ys[1]}{ys[2]}")
+    println("{sum} {p.a}{p.b} {match a { 2 -> "two" else -> "other" }}")
+    if match s { Side.Buy -> false Side.Sell -> true } {
+        println("condition")
+    }
+    for i in range(match s { Side.Buy -> 1 Side.Sell -> 2 }) {
+        println("pass {i}")
+    }
+    match match a { 2 -> Side.Buy else -> Side.Sell } {
+        Side.Buy -> println("subject buy")
+        Side.Sell -> println("subject sell")
+    }
+
+    // In a lambda, and as the receiver of a call.
+    val f = func(k: Int) -> Int {
+        return k + match side(k) { Side.Buy -> 100 Side.Sell -> 200 }
+    }
+    println("{f(1)} {f(2)}")
+    println("{match s { Side.Buy -> "buy" Side.Sell -> "sell" }.len()}")
+
+    // The subject runs once, before the arm; the arm that is not taken
+    // does not run.
+    val once = match side(say("subject", 3)) {
+        Side.Buy -> say("buy arm", 1)
+        Side.Sell -> say("sell arm", 2)
+    }
+    println("{once}")
+}

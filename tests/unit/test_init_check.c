@@ -244,15 +244,33 @@ void test_nested_if_inner_only(void) {
     TEST_ASSERT_TRUE(has_error(IRON_ERR_POSSIBLY_UNINITIALIZED));
 }
 
-/* Test 17: Match without else clause, assignments not trusted => ERROR */
-void test_match_without_else_not_definite(void) {
+/* Test 17: Match without else clause. One arm always runs: a match without
+ * else covers every case or is rejected by the type checker (E0224), so a
+ * binding every arm sets is set after it. A match that gives a value relies
+ * on this. */
+void test_match_without_else_all_arms_assign(void) {
     run_init_check(
         "func main() {\n"
         "  var x: Int\n"
         "  val v = 1\n"
         "  match v {\n"
-        "    1 { x = 10 }\n"
-        "    2 { x = 20 }\n"
+        "    1 -> x = 10\n"
+        "    2 -> x = 20\n"
+        "  }\n"
+        "  val y = x\n"
+        "}");
+    TEST_ASSERT_FALSE(has_error(IRON_ERR_POSSIBLY_UNINITIALIZED));
+}
+
+/* Test 17b: Match without else clause, one arm does not assign => ERROR */
+void test_match_without_else_arm_missing(void) {
+    run_init_check(
+        "func main() {\n"
+        "  var x: Int\n"
+        "  val v = 1\n"
+        "  match v {\n"
+        "    1 -> x = 10\n"
+        "    2 -> println(\"z\")\n"
         "  }\n"
         "  val y = x\n"
         "}");
@@ -361,7 +379,8 @@ int main(void) {
     RUN_TEST(test_assigned_before_if_stays_assigned);
     RUN_TEST(test_nested_if_else_both_assign);
     RUN_TEST(test_nested_if_inner_only);
-    RUN_TEST(test_match_without_else_not_definite);
+    RUN_TEST(test_match_without_else_all_arms_assign);
+    RUN_TEST(test_match_without_else_arm_missing);
     RUN_TEST(test_match_some_arms_missing_assignment);
     RUN_TEST(test_if_return_in_both_branches);
     RUN_TEST(test_for_loop_assign_before_loop);

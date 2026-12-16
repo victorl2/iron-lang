@@ -261,6 +261,9 @@ static void check_stmt_init(InitCheckCtx *ctx, Iron_Node *node) {
                 /* Skip uninit registration — bvec is implicitly zero-init. */
                 break;
             }
+            /* The binding of a value match with a rejected arm (E0397):
+             * that arm is the error, not the reads after it. */
+            if (vd->match_arm_error) break;
             /* Register as potentially uninitialized */
             if (vd->name && ctx->uninit_count < MAX_UNINIT_VARS) {
                 ctx->uninit_vars[ctx->uninit_count] = vd->name;
@@ -437,8 +440,11 @@ static void check_stmt_init(InitCheckCtx *ctx, Iron_Node *node) {
         Iron_MatchStmt *ms = (Iron_MatchStmt *)node;
         check_expr_uses(ctx, ms->subject);
 
-        /* Match is exhaustive only if it has an else clause */
-        if (ms->else_body && ms->case_count > 0) {
+        /* One arm always runs: a match without an else arm covers every
+         * case or is an error (E0224), so a binding every arm sets is set
+         * after it. A match that gives a value relies on this (manual
+         * 4.7.1). */
+        if (ms->case_count > 0 && !ms->is_comptime) {
             bool before[MAX_UNINIT_VARS];
             save_assigned(ctx, before);
 
@@ -466,19 +472,21 @@ static void check_stmt_init(InitCheckCtx *ctx, Iron_Node *node) {
             }
 
             /* Walk else body */
-            restore_assigned(ctx, before);
-            ctx->has_return = false;
-            check_stmt_init(ctx, ms->else_body);
-            save_assigned(ctx, arm_snap);
-            if (!ctx->has_return) {
-                if (first_non_return) {
-                    memcpy(result, arm_snap, sizeof(bool) * MAX_UNINIT_VARS);
-                    first_non_return = false;
-                } else {
-                    intersect_assigned_pair(result, arm_snap, ctx->uninit_count);
+            if (ms->else_body) {
+                restore_assigned(ctx, before);
+                ctx->has_return = false;
+                check_stmt_init(ctx, ms->else_body);
+                save_assigned(ctx, arm_snap);
+                if (!ctx->has_return) {
+                    if (first_non_return) {
+                        memcpy(result, arm_snap, sizeof(bool) * MAX_UNINIT_VARS);
+                        first_non_return = false;
+                    } else {
+                        intersect_assigned_pair(result, arm_snap, ctx->uninit_count);
+                    }
                 }
+                all_return = all_return && ctx->has_return;
             }
-            all_return = all_return && ctx->has_return;
 
             if (all_return) {
                 ctx->has_return = true;

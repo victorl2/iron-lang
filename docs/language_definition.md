@@ -1626,8 +1626,9 @@ match subject {
 The subject must be an enum value, an integer, or an interface value
 (`E0323`; `String`, `Bool` and `Float` subjects are rejected). Each arm is
 a pattern, `->`, and either a single statement or a block. The optional
-`else` arm must come last. `match` is a statement; arms usually `return` or
-print.
+`else` arm must come last. <!-- unreleased -->A `match` that starts a statement is a statement, and its arms
+usually `return` or print; a `match` written where a value is expected
+gives a value (section 4.7.1).<!-- /unreleased --><!-- released: `match` is a statement; arms usually `return` or print. -->
 
 Patterns:
 
@@ -1763,6 +1764,155 @@ func main() {
 ```output
 error: not positive
 ```
+
+<!-- unreleased -->
+#### 4.7.1 A match that gives a value
+
+A `match` written where a value is expected gives the value of the arm
+that runs: in the initializer of a `val` or `var`, on the right of an
+assignment, as an argument, an operand, an element, a part of a string
+interpolation, a condition, or after `return`. A `match` that starts a
+statement is the statement of section 4.7 and gives nothing: where it
+stands decides, never what its arms look like. Subjects, patterns,
+bindings and exhaustiveness (`E0224`) are those of the statement, so a
+value match never lacks a value: a case without an arm is an error.
+
+```text
+val name = match subject {
+    pattern -> expression
+    pattern -> {
+        statements
+        expression
+    }
+    pattern -> return expression
+    else -> expression
+}
+```
+
+**Arms.** Each arm ends in its value or leaves:
+
+- an expression after `->` is the arm's value;
+- in a block, the last statement is an expression on its own line, and it
+  is the arm's value (nowhere else is the last expression of a block a
+  value);
+- an arm, or the last statement of a block arm, that is a `match` gives
+  what its own arms give;
+- `return`, `break` and `continue` leave, as they do in a statement
+  `match`; such an arm gives no value and needs none.
+
+An arm that ends in anything else (a declaration, an assignment, an `if`,
+a loop), an empty arm, and a match of which no arm gives a value are
+errors (`E0397`). A call that returns nothing is not a value (`E0388`).
+
+**Type.** When the match initializes a binding with a declared type, is
+assigned to a place, or is returned, that type is the one every arm must
+give, by the rules of assignment (section 4.3): `val q: Int? = match ...`
+takes an `Int` from one arm and `null` from another (`E0202` otherwise,
+`E0215` under `return`). Anywhere else the first arm that gives a value
+gives the type, and every other arm must be assignable to it (`E0396`);
+when that first value has no type of its own (`null`, `[]`), declare the
+type (`E0229`).
+
+**What an arm's value is.** A value match means what the statement match
+with an assignment in each arm means, and the compiler builds exactly
+that:
+
+```text
+val n = match r {          var n            // a val once the match ran
+    Ok(v) -> v             match r {
+    Err(e) -> 0                Ok(v) -> n = v
+}                              Err(e) -> n = 0
+                           }
+```
+
+so `return match ...` returns from each arm, `place = match ...` stores
+from each arm, and in any other position a hidden binding receives the
+value and is read where the match was written. The value of an arm is
+therefore copied or moved as that assignment does it: a fresh value (a
+call's result, a construction, a literal) moves, a number or a string
+read from a binding or a payload is copied, and a value that is never
+copied implicitly (a list, an interface value, section 6.7) needs
+`.copy()` (`E0328`), also when it is a payload of the subject. Read from
+the hidden binding, such a value can be lent (an argument) but not stored
+(an element of a list, a field of a construction): initialize a `val` with
+the match and move it with `take()`. The
+bindings of an arm are views or copies of the subject exactly as in the
+statement (section 6.9.7), and the subject and the temporaries of the
+arms are dropped as they are there. A binding declared with `val` cannot
+be assigned after its match (`E0203`). Two limits follow from the binding
+being unset until an arm has run: its type cannot have a destructor
+(`E0327`; `return match ...` has no such binding and no such limit), and
+a match is not a place: nothing can be stored into it.
+
+**Order.** The subject is evaluated once, then the one arm that matches.
+A match that is the whole initializer, the whole right side of `=` or the
+whole operand of `return` runs where it is written. In any other position
+the match runs before the rest of its statement, and the compiler accepts
+the statement only when that is the order section 7.5.1 gives anyway:
+whatever the statement evaluates before the match must be a literal, a
+`val` or a parameter, another value match, or a binding or field the match
+cannot change; a method's receiver may always be a name or a field when
+the method works on it in place (an object, a list, a handle). A call, an
+element read or an operator evaluated before the match, or a binding the
+match may assign, is `E0399`: bind it, or the match, to a `val` first. A
+match cannot give a value in the right operand of `and` or `or`, in a
+`while` or `elif` condition, in a deferred expression, or outside a
+function body (`E0398`).
+
+```iron
+enum Side {
+    Buy,
+    Sell,
+}
+
+func parse(text: String) -> Result[Int, String] {
+    if text == "" {
+        return Result.Err("empty")
+    }
+    return Result.Ok(text.len())
+}
+
+func sign(s: Side) -> Int {
+    return match s {
+        Side.Buy -> 1
+        Side.Sell -> -1
+    }
+}
+
+func total(words: [String]) -> Int {
+    var sum = 0
+    for w in words {
+        val n = match parse(w) {
+            Ok(v) -> v
+            Err(e) -> {
+                if e == "empty" {
+                    continue
+                }
+                0
+            }
+        }
+        sum += n * match n {
+            1 -> 10
+            else -> 1
+        }
+    }
+    return sum
+}
+
+func main() {
+    val label: String = match sign(Side.Sell) {
+        1 -> "long"
+        else -> "short"
+    }
+    val sum = total(["a", "", "abc"])
+    println("{label} {sum} {match sign(Side.Buy) { 1 -> "up" else -> "down" }}")
+}
+```
+
+```output
+short 13 up
+```
+<!-- /unreleased -->
 
 ### 4.8 `return`
 
@@ -7903,9 +8053,9 @@ no quantity
 An error is passed to the caller by returning it from the `Err` arm, as
 `quantity` does: there is no shorter form for it yet, and nothing reports
 a `Result` that a statement ignores (`IO.delete_file(path)` on a line of
-its own compiles). A `match` is a statement, so each arm that produces a
-value either returns it or assigns it to a `var` declared before the
-`match`.
+its own compiles). <!-- unreleased -->A `match` gives a value where one is expected (section 4.7.1):
+`val n = match text.to_int() { Ok(v) -> v Err(e) -> return Result.Err(e) }`
+takes the number or returns the error.<!-- /unreleased --><!-- released: A `match` is a statement, so each arm that produces a value either returns it or assigns it to a `var` declared before the `match`. -->
 
 **Rule for library authors.** A function of a library (the standard
 library's modules, and any package meant for others) follows the table
@@ -9403,6 +9553,10 @@ codes cited in this manual:
 | E0393 | a `//iron:noborrow` without the reason, or the issue, the package asks for (6.9.18) |
 | E0394 | under the ratchet, a `//iron:noborrow` on code the checker finds nothing in (6.9.18) |
 | <!-- unreleased -->E0395 | a function with a `var` parameter used as a value, or a lambda with a `var` parameter (2.5, 5.2)<!-- /unreleased --> |
+| <!-- unreleased -->E0396 | the arms of a match that gives a value give different types (4.7.1)<!-- /unreleased --> |
+| <!-- unreleased -->E0397 | an arm of a match that gives a value ends in a statement or is empty, or no arm gives a value (4.7.1)<!-- /unreleased --> |
+| <!-- unreleased -->E0398 | a match gives a value where it cannot: right of `and` / `or`, a `while` or `elif` condition, a deferred expression, outside a function body (4.7.1)<!-- /unreleased --> |
+| <!-- unreleased -->E0399 | something a statement evaluates before a value match in it could be changed by the match (4.7.1)<!-- /unreleased --> |
 | E0335 | `break` / `continue` outside a loop, in a lambda, `defer` or `spawn` body inside one, or in a `parallel` loop |
 | E0336 | `return` inside a `defer` body |
 | E0337 | a local binding used after `take()` moved its value out, on every path or on some (6.8.1) |

@@ -161,6 +161,8 @@ func main() {
 
 `if` / `elif` / `else`, `while`, and `for x in iterable` (lists and
 `range(n)`). `match` arms use `->`; an arm is an expression or a braced block.
+<!-- unreleased -->A `match` written where a value goes (an initializer, an argument, an operand, after
+`return`) gives the value its arm ends in: `val fee = match side { Side.Buy -> 1 Side.Sell -> 2 }`.<!-- /unreleased -->
 
 ```iron
 enum Shape {

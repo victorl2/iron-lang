@@ -500,6 +500,19 @@ module.exports = grammar({
       optional($.match_else_arm),
       '}',
     ),
+    // `match` where a value is expected (`val n = match r { ... }`, an
+    // argument, an operand, an interpolation; parser.c iron_parse_primary):
+    // the same arms as the statement, each ending in its value. A match
+    // that starts a statement or an arm body is the statement, as in the
+    // parser, so match_statement wins over this rule there (prec -1).
+    match_expression: $ => prec(-1, seq(
+      'match',
+      field('subject', $._expression),
+      '{',
+      repeat($.match_arm),
+      optional($.match_else_arm),
+      '}',
+    )),
     match_arm: $ => seq(
       field('pattern', $._pattern),
       '->',
@@ -600,6 +613,7 @@ module.exports = grammar({
       $.comptime_expression,
       $.await_expression,
       $.spawn_expression,
+      $.match_expression,
       $.string_literal,
       $.integer_literal,
       $.float_literal,

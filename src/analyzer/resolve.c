@@ -1109,7 +1109,9 @@ static void resolve_node(ResolveCtx *ctx, Iron_Node *node) {
             if (vd->init) resolve_expr(ctx, vd->init);
             if (!global_predefined(ctx, vd->name, node))
                 define_sym(ctx, vd->name, IRON_SYM_VARIABLE, node, vd->span,
-                           /*is_mutable=*/true, /*is_private=*/false);
+                           /* `val x = match ...`: a val once its match has run. */
+                           /*is_mutable=*/!(vd->match_result && vd->match_val),
+                           /*is_private=*/false);
             if (vd->is_pub) {
                 Iron_Symbol *ds = iron_scope_lookup_local(ctx->current_scope, vd->name);
                 if (ds) ds->is_pub = true;
@@ -1768,6 +1770,7 @@ static void resolve_node(ResolveCtx *ctx, Iron_Node *node) {
             /* No identifier resolution needed inside these */
             break;
 
+        case IRON_NODE_MATCH_EXPR:  /* reported by iron_match_value_lower */
         case IRON_NODE_ERROR:
         case IRON_NODE_PROGRAM:
             /* Should not appear in isolation; handled at entry point */

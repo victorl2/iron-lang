@@ -1,0 +1,19 @@
+// A call that returns nothing is not a value (E0388), in the first arm and
+// in a later one.
+enum Side { Buy, Sell }
+
+func f(s: Side) -> Int {
+    val a = match s {
+        Side.Buy -> println("x") // E0388
+        Side.Sell -> 2
+    }
+    val b = match s {
+        Side.Buy -> 2
+        Side.Sell -> println("x") // E0388
+    }
+    return b
+}
+
+func main() {
+    println("{f(Side.Buy)}")
+}

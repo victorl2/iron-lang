@@ -483,7 +483,9 @@ static const char *signature_var(Iron_VarDecl *vd,
                                     const Iron_Symbol *sym,
                                     Iron_Arena *arena) {
     SB sb; sb_init(&sb, arena);
-    sb_append(&sb, "var ");
+    /* `val n = match ...` is lowered to a var the match's arms set
+     * (match_value.c): it is the val that was written. */
+    sb_append(&sb, vd->match_result && vd->match_val ? "val " : "var ");
     sb_append(&sb, vd->name ? vd->name : "_");
     sb_append(&sb, ": ");
     sb_append(&sb, render_decl_type(vd->type_ann, vd->declared_type, sym, arena));
@@ -1151,6 +1153,17 @@ void ilsp_facade_hover(struct IronLsp_Server   *server,
         out->markdown = sb.buf;
         out->range = ilsp_span_to_lsp_range(target_span, doc, enc);
         out->has_range = true;
+        goto done;
+    } else if (node->kind == IRON_NODE_IDENT &&
+               iron_is_match_result_name(((Iron_Ident *)node)->name)) {
+        /* A value match used as an operand: the type it gives. */
+        out->markdown = expression_type_markdown(node, arena);
+        if (!out->markdown) goto done;
+        out->range = ilsp_span_to_lsp_range(target_span, doc, enc);
+        out->has_range = true;
+        goto done;
+    } else if (node->kind == IRON_NODE_VAR_DECL &&
+               iron_is_match_result_name(((Iron_VarDecl *)node)->name)) {
         goto done;
     } else if (node->kind == IRON_NODE_IDENT) {
         Iron_Ident *id = (Iron_Ident *)node;

@@ -1,0 +1,78 @@
+// E0399, what a statement evaluates before a match in it must read the
+// same after the match has run, since the match runs first (manual 4.7.1).
+enum Side { Buy, Sell }
+
+var counter: Int = 0
+
+func bump() -> Int {
+    counter += 1
+    return counter
+}
+
+func two(a: Int, b: Int) -> Int {
+    return a * 100 + b
+}
+
+object Acc {
+    var name: String
+    var n: Int
+    init(name: String) {
+        self.name = name
+        self.n = 0
+    }
+    func rename() -> String {
+        self.name = "renamed"
+        return "re"
+    }
+    func bad(s: Side) -> Bool {
+        return self.name.contains(match s { // E0399
+            Side.Buy -> "x"
+            Side.Sell -> self.rename()
+        })
+    }
+    func bad_field(s: Side) -> Int {
+        return self.n + match s { // E0399
+            Side.Buy -> 1
+            Side.Sell -> self.rename().len()
+        }
+    }
+}
+
+func f(s: Side, xs: [Int]) -> Int {
+    // A call, an element read and arithmetic happen before the match.
+    val a = two(bump(), match s { Side.Buy -> 1 Side.Sell -> 2 }) // E0399
+    val b = xs[0] + match s { Side.Buy -> 1 Side.Sell -> 2 } // E0399
+    val c = (a + b) * match s { Side.Buy -> 1 Side.Sell -> 2 } // E0399
+    // A global the match may change through a call.
+    val d = counter + match s { Side.Buy -> bump() Side.Sell -> 2 } // E0399
+    // A local the match assigns.
+    var k = 1
+    val e = k + match s { // E0399
+        Side.Buy -> {
+            k = 5
+            1
+        }
+        Side.Sell -> 2
+    }
+    // A local a closure holds.
+    var m = 1
+    val inc = func() -> Int {
+        m += 1
+        return m
+    }
+    val g = m + match s { Side.Buy -> inc() Side.Sell -> 2 } // E0399
+    // A match in the subject of a match runs first of the two, and after
+    // what the statement read before both.
+    var w = 1
+    val h = two(w, match (match w { 1 -> 2 else -> 3 }) { 2 -> 20 else -> 30 })
+    val i = two(w, match (match bump() { 1 -> { // E0399
+            w = 5
+            2
+        } else -> 3 }) { 2 -> 20 else -> 30 })
+    val j = two(counter, match (match bump() { 1 -> 2 else -> 3 }) { 2 -> 20 else -> 30 }) // E0399
+    return a + b + c + d + e + g + h + i + j
+}
+
+func main() {
+    println("{f(Side.Buy, [1])}")
+}

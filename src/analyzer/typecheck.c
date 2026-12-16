@@ -180,6 +180,9 @@ typedef struct {
      * self-writes, so the self-write check branches on `in_readonly_method`
      * and picks the tier-specific error code based on `in_pure_method`. */
     bool               in_readonly_method;
+    /* Checking an arm value of a value match as an assignment
+     * (check_match_arm_value). */
+    bool               in_match_arm_value;
     bool               in_pure_method;
     /* Phase 85 INIT-04/05/06/09/10/11/12/14: true when the enclosing method
      * is an is_init=true MethodDecl. Plan 85-02 reads this bit to drive the
@@ -7614,6 +7617,27 @@ static Iron_Type *check_expr(TypeCtx *ctx, Iron_Node *node) {
      * statements of its own. */
     bool is_stmt = node && (ctx->stmt_expr == node || ctx->void_receiver == node);
     Iron_Type *t = check_expr_impl(ctx, node);
+    /* A value match among the arguments was moved in front of this call's
+     * statement and may change the receiver (match_value.c). Program order
+     * holds when the method works on the receiver where it lives; a
+     * receiver passed by value was to be read before the match. */
+    if (node && node->kind == IRON_NODE_METHOD_CALL &&
+        ((Iron_MethodCallExpr *)node)->receiver_before_match) {
+        Iron_Node *recv = ((Iron_MethodCallExpr *)node)->object;
+        Iron_Type *rt = recv ? ((Iron_ExprNode *)recv)->resolved_type : NULL;
+        Iron_Symbol *rs = recv && recv->kind == IRON_NODE_IDENT
+            ? ((Iron_Ident *)recv)->resolved_sym : NULL;
+        bool is_value = !rs || rs->sym_kind == IRON_SYM_VARIABLE || rs->sym_kind == IRON_SYM_PARAM;
+        if (rt && rt->kind == IRON_TYPE_NULLABLE) rt = rt->nullable.inner;
+        if (is_value && rt && rt->kind != IRON_TYPE_OBJECT && rt->kind != IRON_TYPE_ARRAY &&
+            rt->kind != IRON_TYPE_INTERFACE && rt->kind != IRON_TYPE_RC &&
+            rt->kind != IRON_TYPE_PTR && rt->kind != IRON_TYPE_ERROR)
+            emit_error(ctx, IRON_ERR_MATCH_VALUE_ORDER, recv->span,
+                       "this is evaluated before the match in the same statement, and the "
+                       "match may change it",
+                       "bind it to a `val` before this statement, or bind the value of the "
+                       "match first: `val m = match ...`");
+    }
     /* Void where no annotation names it (E0388). Only where the value is
      * made: a name or a field has its type from a declaration. */
     if (node && t && is_void_source(node)) {
@@ -12700,6 +12724,17 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
             result = iron_type_make_primitive(IRON_TYPE_ERROR);
             break;
 
+        /* A value match that could not be lowered: reported there (E0398,
+         * match_value.c). One that pass never saw must not go on to
+         * lowering as a value of no type. */
+        case IRON_NODE_MATCH_EXPR:
+            if (!((Iron_MatchExpr *)node)->reported)
+                emit_error(ctx, IRON_ERR_MATCH_VALUE_PLACE, node->span,
+                           "a match cannot give a value here",
+                           "bind the value of the match in a function body first");
+            result = iron_type_make_primitive(IRON_TYPE_ERROR);
+            break;
+
         /* A nullable type written where a value goes (`val x = [Int?]`):
          * the parser reads `T?` between brackets as a type (#289). */
         case IRON_NODE_TYPE_ANNOTATION:
@@ -13145,6 +13180,94 @@ static Iron_Type *define_destructured(TypeCtx *ctx, Iron_ValDecl *vd,
     return result;
 }
 
+/* `name = value` written by iron_match_value_lower for an arm of a match
+ * that gives a value (manual 4.7.1). The binding has the type of its
+ * annotation, or of the first arm that gives a value; every other arm is
+ * an assignment to a binding of that type, with the rules of assignment. */
+static void check_match_arm_value(TypeCtx *ctx, Iron_AssignStmt *as) {
+    Iron_Symbol *sym = as->target && as->target->kind == IRON_NODE_IDENT
+        ? tc_lookup(ctx, ((Iron_Ident *)as->target)->name) : NULL;
+    Iron_VarDecl *vd = sym && sym->decl_node && sym->decl_node->kind == IRON_NODE_VAR_DECL &&
+                       ((Iron_VarDecl *)sym->decl_node)->match_result
+        ? (Iron_VarDecl *)sym->decl_node : NULL;
+    int first = ctx->diags->count;
+    bool inferred = vd && !vd->type_ann;
+    if (vd && !vd->declared_type) {
+        /* The first arm that gives a value: as `var name = value`. */
+        int errs_before = ctx->diags->error_count;
+        reject_type_as_value(ctx, as->value);
+        Iron_Type *vt = check_expected(ctx, &as->value, NULL, vd->name, false);
+        if (vt && vt->kind == IRON_TYPE_VOID) {
+            emit_error(ctx, IRON_ERR_MATCH_ARM_NO_VALUE, as->value->span,
+                       "this arm of a match that gives a value gives nothing",
+                       "end the arm in a value, or leave with `return`, `break` or `continue`");
+            vt = iron_type_make_primitive(IRON_TYPE_ERROR);
+        }
+        if (vt && type_has_hole(vt) && strncmp(vd->name, "__match_", 8) == 0) {
+            if (ctx->diags->error_count == errs_before)
+                emit_error(ctx, IRON_ERR_EMPTY_LITERAL_NO_TYPE, as->value->span,
+                           "cannot infer the type of the value of this match",
+                           "the first arm's value (`null`, `[]`, `weak null` or a variant "
+                           "without payload) has no type of its own: bind the match with a "
+                           "type, `val m: T = match ...`");
+            vt = iron_type_make_primitive(IRON_TYPE_ERROR);
+        } else if (vt) {
+            vt = binding_type_complete(ctx, vt, as->value->span, vd->match_val ? "val" : "var",
+                                       vd->name, NULL, errs_before);
+        }
+        if (vt && type_has_destructor(ctx, vt, 0)) {
+            emit_error(ctx, IRON_ERR_DROP_BINDING_UNINIT, as->value->span,
+                       "a match cannot give a value of a type with a destructor",
+                       "a destructor must never run on an unset binding, and an arm "
+                       "may leave before the value exists: return the match from a "
+                       "function (`return match ...`) and bind the call");
+        }
+        if (vt && vt->kind == IRON_TYPE_OBJECT && vt->object.decl && vt->object.decl->is_nocopy &&
+            (as->value->kind == IRON_NODE_IDENT || as->value->kind == IRON_NODE_INDEX ||
+             as->value->kind == IRON_NODE_FIELD_ACCESS) && !iron_lent_parameter(as->value))
+            iron_report_nocopy(ctx->diags, ctx->arena, as->value, as->value->span, true, vt,
+                               "assignment",
+                               "read the original value through a pointer (`*T`), or allocate it with `shared`");
+        vd->declared_type = vt;
+        sym->type = vt;
+        if (as->target->kind == IRON_NODE_IDENT) {
+            Iron_Ident *tid = (Iron_Ident *)as->target;
+            if (tid->resolved_sym) tid->resolved_sym->type = vt;
+            tid->resolved_type = vt;
+        }
+        return;
+    }
+    Iron_Type *want = vd ? vd->declared_type : NULL;
+    ctx->in_match_arm_value = true;
+    check_stmt(ctx, (Iron_Node *)as);
+    ctx->in_match_arm_value = false;
+    Iron_Type *got = as->value ? ((Iron_ExprNode *)as->value)->resolved_type : NULL;
+    /* A mismatch against a type the arms chose themselves is a
+     * disagreement between arms, not with a declaration. */
+    for (int i = first; i < ctx->diags->count; i++) {
+        Iron_Diagnostic *d = &ctx->diags->items[i];
+        if (d->level != IRON_DIAG_ERROR) continue;
+        if (d->code != IRON_ERR_TYPE_MISMATCH && d->code != IRON_ERR_TYPE_MISMATCH_LITERAL) continue;
+        if (got && got->kind == IRON_TYPE_VOID) {
+            d->code = IRON_ERR_MATCH_ARM_NO_VALUE;
+            d->message = "this arm of a match that gives a value gives nothing";
+            d->suggestion = "end the arm in a value, or leave with `return`, `break` or `continue`";
+        } else if (inferred && want && got) {
+            char msg[384];
+            snprintf(msg, sizeof msg,
+                     "the arms of this match give different types: this arm gives '%s', "
+                     "the first gives '%s'",
+                     iron_type_to_string(got, ctx->arena), iron_type_to_string(want, ctx->arena));
+            const char *m = iron_arena_strdup(ctx->arena, msg, strlen(msg));
+            if (!m) continue;
+            d->code = IRON_ERR_MATCH_ARM_TYPES;
+            d->message = m;
+            d->suggestion = "every arm gives a value of the type of the first; for a wider type "
+                            "(an optional, an interface), declare it: `val x: T = match ...`";
+        }
+    }
+}
+
 static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
     if (!node) return;
     /* HARD-05: cancel poll at recursive statement walker entry. */
@@ -13373,6 +13496,22 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
             if (vd->type_ann) {
                 decl_type = resolve_type_annotation(ctx, vd->type_ann);
             }
+            if (vd->match_result) {
+                /* The binding a value match stores into (manual 4.7.1). An
+                 * arm may leave before it is set, so its type cannot have a
+                 * destructor; without an annotation the first arm that
+                 * gives a value gives the type (the ASSIGN case). */
+                if (decl_type && type_has_destructor(ctx, decl_type, 0))
+                    emit_error(ctx, IRON_ERR_DROP_BINDING_UNINIT, vd->span,
+                               "a match cannot give a value of a type with a destructor",
+                               "a destructor must never run on an unset binding, and an arm "
+                               "may leave before the value exists: return the match from a "
+                               "function (`return match ...`) and bind the call");
+                vd->declared_type = decl_type;
+                tc_define(ctx, vd->name, IRON_SYM_VARIABLE, (Iron_Node *)vd, vd->span,
+                          !vd->match_val, decl_type);
+                break;
+            }
             /* The destructor runs at scope exit and on every reassignment,
              * so such a binding must hold a value from its declaration on. */
             if (!vd->init && decl_type && type_has_destructor(ctx, decl_type, 0)) {
@@ -13546,6 +13685,16 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
 
         case IRON_NODE_ASSIGN: {
             Iron_AssignStmt *as = (Iron_AssignStmt *)node;
+
+            bool arm_init = false;
+            if (as->match_arm_value) {
+                if (!ctx->in_match_arm_value) {
+                    check_match_arm_value(ctx, as);
+                    break;
+                }
+                arm_init = true;
+                ctx->in_match_arm_value = false;
+            }
 
             /* Only a variable, a field or an element is a place to store
              * into. Any other target (a tuple of names, a call result, a
@@ -13833,6 +13982,8 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
                 }
             }
 
+            /* The value of a match arm initializes its binding. */
+            if (arm_init) is_immutable = false;
             if (is_immutable) {
                 /* Phase 18 PARM-01: when the immutable target is a function
                  * parameter (read-only by default per spec §5.3), redirect

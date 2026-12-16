@@ -1,0 +1,154 @@
+// A match that gives a value (manual 4.7.1): what an arm's value is for
+// each kind of payload, and that nothing is lost or freed twice when an arm
+// leaves before the value exists. Run under valgrind by match_value.sh.
+
+interface Animal {
+    readonly func sound() -> String
+}
+
+object Dog impl Animal {
+    val name: String
+    readonly func sound() -> String {
+        return "woof from {self.name}"
+    }
+}
+
+enum Tok {
+    Word(String),
+    Num(Int),
+    List([String]),
+    Pet(Animal),
+    End,
+}
+
+object Res {
+    var name: String
+    var parts: [String]
+    init(name: String) {
+        self.name = name
+        self.parts = [name, name + "!"]
+    }
+}
+
+// A resource: it says when it is dropped.
+object Lease {
+    var id: Int
+    init(id: Int) {
+        self.id = id
+    }
+    drop {
+        println("drop {self.id}")
+    }
+}
+
+func mk(i: Int) -> Tok {
+    if i % 5 == 0 { return Tok.Word("word{i}") }
+    if i % 5 == 1 { return Tok.Num(i) }
+    if i % 5 == 2 { return Tok.List(["a{i}", "b{i}"]) }
+    if i % 5 == 3 { return Tok.Pet(Dog("rex{i}")) }
+    return Tok.End
+}
+
+// A string payload is copied out; an arm that returns leaves the binding
+// unset, and nothing is dropped for it.
+func text(t: Tok) -> String {
+    val s = match t {
+        Tok.Word(w) -> w
+        Tok.Num(n) -> "n{n}"
+        Tok.List(xs) -> {
+            if xs.len() == 0 {
+                return "empty"
+            }
+            xs[0] + xs[1]
+        }
+        Tok.Pet(p) -> p.sound()
+        Tok.End -> return "end"
+    }
+    return s + "."
+}
+
+// A fresh object from each arm, returned.
+func build(t: Tok) -> Res {
+    return match t {
+        Tok.Word(w) -> Res(w)
+        Tok.Num(n) -> Res("num{n}")
+        else -> Res("other")
+    }
+}
+
+// A list is never copied implicitly: the arm says copy().
+func lists(t: Tok) -> [String] {
+    val xs: [String] = match t {
+        Tok.List(l) -> l.copy()
+        Tok.Word(w) -> [w]
+        else -> []
+    }
+    return xs
+}
+
+// An optional, with its type declared.
+func opt(t: Tok) -> String? {
+    val r: String? = match t {
+        Tok.Word(w) -> w
+        else -> null
+    }
+    return r
+}
+
+// An interface value is never copied implicitly either.
+func pet(t: Tok) -> Animal {
+    val a: Animal = match t {
+        Tok.Pet(p) -> p.copy()
+        else -> Dog("nobody")
+    }
+    return a
+}
+
+// A value with a destructor: returned from the match, dropped once by
+// whoever holds it.
+func open(n: Int) -> Lease {
+    return match n {
+        0 -> Lease(100)
+        else -> Lease(n)
+    }
+}
+
+func main() {
+    var total = 0
+    for i in range(40) {
+        val t = mk(i)
+        total += text(t).len()
+        total += build(mk(i)).parts.len()
+        total += lists(mk(i)).len()
+        val o = opt(mk(i))
+        if o != null {
+            total += o.len()
+        }
+        total += pet(mk(i)).sound().len()
+        val inner = match mk(i) {
+            Tok.Word(w) -> w + "x"
+            Tok.Num(n) -> continue
+            Tok.List(xs) -> {
+                if i > 30 {
+                    break
+                }
+                match mk(i + 3) {
+                    Tok.Word(w2) -> w2 + xs[0]
+                    else -> "none"
+                }
+            }
+            Tok.Pet(p) -> p.sound()
+            Tok.End -> "end"
+        }
+        total += inner.len()
+        var acc: [String] = []
+        acc.push(match t { Tok.Word(w) -> w else -> "z" })
+        total += acc[0].len()
+    }
+    println("{total}")
+    println(text(Tok.List([])))
+    val h = open(0)
+    println("holding {h.id}")
+    val k = open(7).id
+    println("read {k}")
+}

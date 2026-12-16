@@ -1,0 +1,18 @@
+# match_value.iron expected-scopes reference.
+Token                 | Scope
+----------------------|--------------------------------
+val                   | keyword.declaration.iron
+match                 | keyword.control.iron (in a binding, a return, an operand, an argument, an interpolation)
+->                    | keyword.operator.iron
+else continue break   | keyword.control.iron
+0 1 10 12             | constant.numeric.integer.iron
+{ } of the match      | punctuation.section.iron
+"twelve" "a"          | string.quoted.double.iron (meta.interpolation.iron when inside "{...}")
+{ } of a match or of  | meta.interpolation.iron punctuation.section.iron: braces nest inside an
+a block arm inside an | interpolation, so the interpolation ends at its own closing brace
+interpolation         |
+last } of "{match..}" | punctuation.section.interpolation.end.iron
+
+Covers a match where a value is expected (#2036): the keyword scopes are those
+of the statement form, and the braces of a match inside a string interpolation
+do not end the interpolation.
