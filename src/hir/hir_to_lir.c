@@ -1175,6 +1175,7 @@ typedef enum { HOLD_NONE, HOLD_RC, HOLD_PIN, HOLD_MAP, HOLD_COPY, HOLD_PLACE } H
 
 static bool lent_parameter(const IronHIR_Func *f, int i);
 static int match_subject_lists(IronHIR_Expr *e, IronHIR_Expr **out, int max);
+static bool match_subject_needs_hold(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *subject);
 
 /* A function whose body is Iron code, here or in a library: not one the
  * runtime implements in C, and not a foreign one. */
@@ -1618,7 +1619,7 @@ static int operand_needs_hold_for(HIR_to_LIR_Ctx *ctx, IronHIR_Expr **ops, int n
          * or the map it was lent (#2007), or the place of an interface
          * value or of an enum (#2050). The pin or the hold is removed
          * again where the callee changes no place that is not its own. */
-        if ((pins || kind == HOLD_PLACE) && callee_runs) return HOLD_YES;
+        if (pins && callee_runs) return HOLD_YES;
         for (int k = 0; k < n; k++)
             if (k != i && ops[k] &&
                 (ops[k]->kind == IRON_HIR_EXPR_CLOSURE || type_gives_function(ops[k]->type)))
@@ -1638,11 +1639,16 @@ static int operand_needs_hold_for(HIR_to_LIR_Ctx *ctx, IronHIR_Expr **ops, int n
         if (s.runs && (!is_private || s.mentions)) return HOLD_YES;
     }
     /* Nothing at the call frees the operand: what is left is the callee.
-     * A value the callee holds itself needs nothing here. One it does not
+     * A part of a view (the payload an arm of a match reads in place, a
+     * `for` variable) reached through no handle or pointer lies in the
+     * place the view was read out of, and the hold or the pin of that
+     * place covers it (match_subject_needs_hold). */
+    if (is_private || !callee_runs || !match_subject_needs_hold(ctx, e)) return HOLD_NO;
+    if (kind == HOLD_PLACE) return HOLD_YES;
+    /* A value the callee holds itself needs nothing here. One it does not
      * hold (its copy is not a retain) is copied, unless the copy would run
      * a `copy` block of the program, which a call does not do (#2027). */
-    if (!is_private && callee_runs && kind == HOLD_COPY &&
-        !iron_lir_copy_is_retain(ctx->lir_module, e->type) &&
+    if (kind == HOLD_COPY && !iron_lir_copy_is_retain(ctx->lir_module, e->type) &&
         !iron_lir_copy_runs_code(ctx->lir_module, e->type)) {
         ctx->hold_callee = callee;
         return callee ? HOLD_FOR_CALLEE : HOLD_YES;
@@ -8457,7 +8463,10 @@ static void flatten_func(HIR_to_LIR_Ctx *ctx, IronHIR_Func *hir_func) {
              * out of any of them is kept like an operand read from any
              * other place somebody else can reach. */
             HoldKind hk = by_value ? hold_kind(ctx, pt) : HOLD_NONE;
-            bool held = hk == HOLD_RC || hk == HOLD_COPY;
+            /* An enum whose place is held is held by the caller for the
+             * call, wherever the callee may change it (#2050). */
+            bool held = hk == HOLD_RC || hk == HOLD_COPY ||
+                        (hk == HOLD_PLACE && pt && pt->kind == IRON_TYPE_ENUM);
             /* A value whose copy is not a retain (it owns a table, a
              * recursive enum, a `copy` block) would be cloned on every
              * call: it is not held, and stays as it was before #2007. */

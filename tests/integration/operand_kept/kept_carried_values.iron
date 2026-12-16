@@ -1,0 +1,156 @@
+-- #2050: values the callee does not hold itself, because their copy is not
+-- a retain (a recursive enum, an enum with a list payload, an optional or
+-- an object holding one, a fixed array of strings), lent by value while
+-- the function value that replaces the place they were read from reaches
+-- the callee inside an object, a list, a global or `self`, or the callee
+-- assigns the place itself. The place of an enum is held for the call;
+-- the others are copied for it. Each line is what the callee read after
+-- the replacement, then what the place holds now.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+enum Tree { Leaf(String), Fork(Tree, Tree) }
+enum Bag { Many([String]), One(String) }
+object Grove {
+    val t: Tree
+    val n: Int
+}
+object Bx { val f: func() -> Void }
+func tree_len(t: Tree) -> Int {
+    match t {
+        Tree.Leaf(s) -> { return s.upper().len() }
+        Tree.Fork(l, r) -> { return tree_len(l) + tree_len(r) }
+    }
+}
+func bag_len(b: Bag) -> Int {
+    match b {
+        Bag.Many(xs) -> { return xs[0].upper().len() + xs.len() }
+        Bag.One(s) -> { return s.upper().len() }
+    }
+}
+func opt_len(t: Tree?) -> Int {
+    if t != null { return tree_len(t) }
+    return 0
+}
+func pair() -> Tree { return Tree.Fork(Tree.Leaf(name(1)), Tree.Leaf(name(2))) }
+var cb: func() -> Void = func() {}
+var gt: Tree = pair()
+object Host {
+    val f: func() -> Void
+    readonly func tree(a: Tree) -> Int {
+        self.f()
+        return tree_len(a)
+    }
+    readonly func fixed(a: [String; 2]) -> Int {
+        self.f()
+        return a[0].upper().len() + a[1].upper().len()
+    }
+}
+func tree_in_object(a: Tree, b: Bx) -> Int {
+    b.f()
+    return tree_len(a)
+}
+func tree_in_list(a: Tree, fs: [func() -> Void]) -> Int {
+    for f in fs { f() }
+    return tree_len(a)
+}
+func tree_in_global(a: Tree) -> Int {
+    cb()
+    return tree_len(a)
+}
+func tree_assigned(a: Tree) -> Int {
+    gt = Tree.Leaf("short")
+    return tree_len(a)
+}
+func bag_in_object(a: Bag, b: Bx) -> Int {
+    b.f()
+    return bag_len(a)
+}
+func bag_in_global(a: Bag) -> Int {
+    cb()
+    return bag_len(a)
+}
+func optional_in_object(a: Tree?, b: Bx) -> Int {
+    b.f()
+    return opt_len(a)
+}
+func optional_in_global(a: Tree?) -> Int {
+    cb()
+    return opt_len(a)
+}
+func grove_in_object(a: Grove, b: Bx) -> Int {
+    b.f()
+    return tree_len(a.t) + a.n
+}
+func grove_in_global(a: Grove) -> Int {
+    cb()
+    return tree_len(a.t) + a.n
+}
+func fixed_in_object(a: [String; 2], b: Bx) -> Int {
+    b.f()
+    return a[0].upper().len() + a[1].upper().len()
+}
+func fixed_in_global(a: [String; 2]) -> Int {
+    cb()
+    return a[0].upper().len() + a[1].upper().len()
+}
+func main() {
+    var t: Tree = pair()
+    val bt = Bx(func() { t = Tree.Leaf("x") })
+    println("tree, object {tree_in_object(t, bt)}")
+    println("now {tree_len(t)}")
+    t = pair()
+    println("tree, list {tree_in_list(t, [func() { t = Tree.Leaf("xy") }])}")
+    println("now {tree_len(t)}")
+    t = pair()
+    cb = func() { t = Tree.Leaf("xyz") }
+    println("tree, global {tree_in_global(t)}")
+    println("now {tree_len(t)}")
+    t = pair()
+    val host = Host(func() { t = Tree.Leaf("wxyz") })
+    val n = host.tree(t)
+    println("tree, self {n}")
+    println("now {tree_len(t)}")
+    println("tree, assigned {tree_assigned(gt)}")
+    println("now {tree_len(gt)}")
+
+    var b: Bag = Bag.Many([name(1), name(2)])
+    val bb = Bx(func() { b = Bag.One("x") })
+    println("bag, object {bag_in_object(b, bb)}")
+    println("now {bag_len(b)}")
+    b = Bag.One(name(3))
+    cb = func() { b = Bag.Many(["xy"]) }
+    println("bag, global {bag_in_global(b)}")
+    println("now {bag_len(b)}")
+
+    var o: Tree? = pair()
+    val bo = Bx(func() { o = null })
+    println("optional, object {optional_in_object(o, bo)}")
+    println("now {opt_len(o)}")
+    o = pair()
+    cb = func() { o = Tree.Leaf("x") }
+    println("optional, global {optional_in_global(o)}")
+    println("now {opt_len(o)}")
+
+    var g = Grove(pair(), 1)
+    val bg = Bx(func() { g = Grove(Tree.Leaf("x"), 2) })
+    println("object, object {grove_in_object(g, bg)}")
+    println("now {tree_len(g.t) + g.n}")
+    g = Grove(pair(), 3)
+    cb = func() { g = Grove(Tree.Leaf("xy"), 4) }
+    println("object, global {grove_in_global(g)}")
+    println("now {tree_len(g.t) + g.n}")
+
+    var a: [String; 2] = [name(1), name(2)]
+    val ba = Bx(func() { a = ["x", "y"] })
+    println("fixed, object {fixed_in_object(a, ba)}")
+    println("now {a[0].len() + a[1].len()}")
+    a = [name(3), name(4)]
+    cb = func() { a = ["xx", "yy"] }
+    println("fixed, global {fixed_in_global(a)}")
+    println("now {a[0].len() + a[1].len()}")
+    a = [name(5), name(6)]
+    val hf = Host(func() { a = ["xxx", "yyy"] })
+    val m = hf.fixed(a)
+    println("fixed, self {m}")
+    println("now {a[0].len() + a[1].len()}")
+    cb = func() {}
+}

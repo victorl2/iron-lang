@@ -431,6 +431,13 @@ bool iron_lir_instr_changes_shared(IronLIR_Module *module, IronLIR_Func *fn, Iro
                 strcmp(name, "$hold_pin") == 0 || strcmp(name, "$hold_unpin") == 0 ||
                 strcmp(name, "$cell_new") == 0 || strncmp(name, "$is:", 4) == 0)
                 return false;
+            /* Holding a place and ending the hold (#1994, #2023). The end
+             * releases a value only when it was parked, and a value is
+             * parked by a release at the held place while the hold lasts:
+             * that release is an instruction of this function or of what
+             * it calls, and is the change. The hold adds none. */
+            if (strcmp(name, "$match_hold") == 0 || strcmp(name, "$match_unhold") == 0)
+                return false;
             bool drop = strcmp(name, "$drop") == 0;
             if ((!drop && strcmp(name, "$copy") != 0) || in->call.arg_count != 1) return true;
             IronLIR_ValueId slot = in->call.args[0];
@@ -755,7 +762,10 @@ int iron_lir_hold_lent_params(IronLIR_Module *module) {
                 }
                 blk->instrs[kept++] = in;
             }
-            blk->instr_count = kept;
+            if (kept != blk->instr_count) {
+                arrsetlen(blk->instrs, kept);
+                blk->instr_count = kept;
+            }
         }
     }
     iron_lir_shared_change_free(map);

@@ -7831,6 +7831,7 @@ static bool match_hold_quiet_call(IronLIR_Module *module, IronLIR_Func *fn, Iron
 
 static void prune_match_holds(IronLIR_Module *module) {
     IronLIR_FuncSummaryEntry *summaries = NULL;
+    IronLIR_SharedChangeEntry *shared = NULL;
     for (int fi = 0; fi < module->func_count; fi++) {
         IronLIR_Func *fn = module->funcs[fi];
         if (fn->is_extern || fn->block_count == 0) continue;
@@ -7864,6 +7865,21 @@ static void prune_match_holds(IronLIR_Module *module) {
                             break;
                         }
                         if (match_hold_string_glue(fn, in) || match_hold_quiet_call(module, fn, in)) continue;
+                        /* A function of the program that changes no place
+                         * but its own locals, itself or through what it
+                         * calls, releases nothing at the held place, which
+                         * is never a local of its own (shared_change.h):
+                         * that it frees a temporary or drops a String
+                         * binding of its own is no reason to keep the hold
+                         * of an operand lent to it (#2050). */
+                        if (!ug && in->kind == IRON_LIR_CALL) {
+                            const char *cn = call_callee_name(fn, in);
+                            IronLIR_Func *cf = gencheck_find_func(module, cn);
+                            if (cf && !cf->is_extern && cf->block_count > 0) {
+                                if (!shared) shared = iron_lir_shared_change_compute(module);
+                                if (!iron_lir_shared_change_lookup(shared, cn)) continue;
+                            }
+                        }
                         if (ug || iter_instr_may_change_list(module, fn, in, summaries, NULL, false)) {
                             may = true;         /* another arm's hold or end counts as glue */
                             break;
@@ -7923,6 +7939,7 @@ static void prune_match_holds(IronLIR_Module *module) {
         hmfree(dead);
     }
     if (summaries) iron_lir_func_summaries_free(summaries);
+    iron_lir_shared_change_free(shared);
 }
 
 /* ── Var parameter generations ────────────────────────────────────────────

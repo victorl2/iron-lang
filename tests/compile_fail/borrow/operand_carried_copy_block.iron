@@ -1,0 +1,20 @@
+-- #2050, not kept: an object with a `copy` block lent by value, and the
+-- function value that replaces it carried inside an object given beside
+-- it. Keeping it would run the block at a call, which a call does not do
+-- (#2027): listed in borrow_operands_unkept.txt.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Blk {
+    val t: String
+    copy { }
+}
+object Carrier { val f: func() -> Void }
+func go(a: Blk, b: Carrier) {
+    b.f()
+    println("{a.t.upper().len()}")
+}
+//iron:borrow
+func main() {
+    var s = Blk(name(1))
+    val b = Carrier(func() { s = Blk(name(2)) })
+    go(s, b)
+}

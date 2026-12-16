@@ -1,0 +1,38 @@
+released circle 1
+object 7
+now 20
+released circle 2
+deep 8
+now 20
+released circle 3
+list 9
+now 21
+released circle 4
+handle 10
+now 22
+released circle 5
+optional 11
+now 23
+released circle 6
+tuple 12
+now 24
+released circle 7
+runner 13
+now 25
+released circle 8
+global 14
+now 26
+released circle 9
+nested 15
+now 20
+released circle 10
+self 16
+now 27
+released circle 11
+interface 17
+now 28
+released circle 12
+optional value 18
+optional value, global 29
+released circle 13
+optional value, self 28
