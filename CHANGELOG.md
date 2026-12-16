@@ -3,6 +3,24 @@
 All notable changes to Iron are published as [GitHub releases](https://github.com/victorl2/iron-lang/releases).
 This file is generated from those release notes automatically on each publish.
 
+## Unreleased
+
+- **Breaking, for every program:** `try` is a keyword and can no longer
+  name a binding, a function, a field or a type (E0175, E0102). There is
+  no other spelling for such a name: rename it.
+- `try expr`, for an `expr` of type `Result[T, E]`, is the value of the
+  `Ok`; on an `Err` the function returns that `Err` to its caller after
+  the drops and the `defer` blocks a `return` would run. The function,
+  method or lambda must return a `Result` with the same error type
+  (E0342, E0343); there is no conversion between error types. `try` takes
+  a `Result` only (E0340; E0341 on an optional), is not allowed in a
+  `defer` body (E0344), in `main`, in a `spawn` or `parallel for` body, or
+  in an `init`, `drop` or `copy` body (E0342), and a few positions are
+  rejected when the program is built (E0347). Manual section 9.1.2.
+- The language server explains `try` on hover, completes it, and offers
+  "Rewrite with 'try'" on a `match` whose `Err` arm returns the error as
+  it is.
+
 ## v8.0.0-alpha: `Result` for Parsing and Files, `Simd[T, N]` Written Out, and Library Globals That Work (2026-12-15)
 
 - **Breaking, for every program:** `String.to_int()` and `to_float()`

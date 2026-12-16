@@ -107,11 +107,7 @@ func parse_ticks(b: Bytes, start: Int, end: Int) -> Result[Int, ParseError] {
     if dot == start and dot < end {
         return Result.Err(ParseError.Invalid(0))
     }
-    var whole = 0
-    match parse_digits(b, start, dot) {
-        Result.Ok(n) -> { whole = n }
-        Result.Err(why) -> { return Result.Err(why) }
-    }
+    val whole = try parse_digits(b, start, dot)
     if whole > 900000000000000 {
         return Result.Err(ParseError.OutOfRange)
     }

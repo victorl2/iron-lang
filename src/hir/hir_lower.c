@@ -920,6 +920,8 @@ static bool ast_expr_is_pure(Iron_Node *n) {
     case IRON_NODE_IDENT:
         return true;
     case IRON_NODE_UNARY:
+        /* `try x` may return from the function: it is evaluated once. */
+        if ((int)((Iron_UnaryExpr *)n)->op == IRON_TOK_TRY) return false;
         return ast_expr_is_pure(((Iron_UnaryExpr *)n)->operand);
     case IRON_NODE_BINARY: {
         Iron_BinaryExpr *b = (Iron_BinaryExpr *)n;
@@ -1084,7 +1086,7 @@ static bool match_subject_is_temporary(const IronHIR_Expr *e) {
     }
     if (!e) return false;
     if (e->kind == IRON_HIR_EXPR_CALL || e->kind == IRON_HIR_EXPR_AWAIT ||
-        e->kind == IRON_HIR_EXPR_ENUM_CONSTRUCT)
+        e->kind == IRON_HIR_EXPR_ENUM_CONSTRUCT || e->kind == IRON_HIR_EXPR_TRY)
         return true;
     if (e->kind != IRON_HIR_EXPR_METHOD_CALL || !e->method_call.method) return false;
     if (iron_hir_map_get_lends(e)) return false;   /* the table's own value (#1313) */
@@ -2683,6 +2685,11 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
             return iron_hir_expr_addr_of(mod, target,
                                          addr_gen_source(un->operand),
                                          un->resolved_type, span);
+        }
+
+        if ((int)un->op == IRON_TOK_TRY) {
+            IronHIR_Expr *operand = lower_expr_hir(ctx, un->operand);
+            return iron_hir_expr_try(mod, operand, un->resolved_type, span);
         }
 
         IronHIR_UnOp hop;

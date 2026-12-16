@@ -39,7 +39,7 @@ KEYWORDS = {
     "leak", "match", "mut", "nocopy", "not", "null", "object", "or",
     "parallel", "patch", "pool", "private", "pub", "pure", "readonly",
     "return", "self", "shared", "spawn", "static", "super", "threadsafe",
-    "true", "unchecked", "val", "var", "weak", "while",
+    "true", "try", "unchecked", "val", "var", "weak", "while",
 }
 
 # Longest punctuation first.

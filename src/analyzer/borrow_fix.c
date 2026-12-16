@@ -2000,6 +2000,22 @@ static bool fixed_stmt(const Iron_Node *n) {
            n->kind == IRON_NODE_CONTINUE || n->kind == IRON_NODE_DEFER;
 }
 
+static bool moved_try_visit(Iron_Visitor *v, Iron_Node *n) {
+    if (n->kind == IRON_NODE_UNARY && (int)((const Iron_UnaryExpr *)n)->op == IRON_TOK_TRY)
+        *(bool *)v->ctx = true;
+    return !*(bool *)v->ctx;
+}
+
+/* A statement a fix may not move past another: a fixed one, and one that
+ * holds a `try`, which may return from the function (#2037). */
+static bool unmovable_stmt(const Iron_Node *n) {
+    if (fixed_stmt(n)) return true;
+    bool has_try = false;
+    Iron_Visitor v = { .ctx = &has_try, .visit_node = moved_try_visit };
+    iron_ast_walk((Iron_Node *)n, &v);
+    return has_try;
+}
+
 /* Is the text balanced in its brackets and quotes? (A span that is a
  * little off, as the span of a field access can be, is left alone.) */
 static bool balanced(const char *p, size_t n) {
@@ -2232,14 +2248,14 @@ static void gen_reorder(Cands *c, const Tree *t, const Iron_Diagnostic *d) {
                 const char *ti = node_text(c->src, si, c->arena);
                 const char *tj = node_text(c->src, sj, c->arena);
                 /* The earlier statement after the later one. */
-                if (!fixed_stmt(si) && independent(c->src, b, i, i + 1, j, j, c->arena))
+                if (!unmovable_stmt(si) && independent(c->src, b, i, i + 1, j, j, c->arena))
                     move_after_new(c, si, sj, "move",
                                    fmt(c->arena, "Move `%s` after line %u", ti,
                                        (unsigned)end_line_of(sj->span)),
                                    fmt(c->arena, "`%s` runs after line %u instead of before it",
                                        ti, (unsigned)sj->span.line), 0);
                 /* The later statement before the earlier one. */
-                if (!fixed_stmt(sj) && independent(c->src, b, j, i, j - 1, i, c->arena))
+                if (!unmovable_stmt(sj) && independent(c->src, b, j, i, j - 1, i, c->arena))
                     move_before_new(c, sj, si, "move",
                                     fmt(c->arena, "Move `%s` before line %u", tj,
                                         (unsigned)si->span.line),

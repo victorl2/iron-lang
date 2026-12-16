@@ -680,6 +680,19 @@ IronHIR_Expr *iron_hir_expr_await(IronHIR_Module *mod, IronHIR_Expr *handle,
     return e;
 }
 
+IronHIR_Expr *iron_hir_expr_try(IronHIR_Module *mod, IronHIR_Expr *operand,
+                                Iron_Type *type, Iron_Span span) {
+    IronHIR_Expr *e = ARENA_ALLOC(mod->arena, IronHIR_Expr);
+    if (!e) iron_oom_abort("hir.c:iron_hir_expr_try");
+    memset(e, 0, sizeof(*e));
+    e->kind             = IRON_HIR_EXPR_TRY;
+    e->span             = span;
+    e->type             = type;
+    e->try_expr.operand = operand;
+    mod->try_count++;
+    return e;
+}
+
 IronHIR_Expr *iron_hir_expr_cast(IronHIR_Module *mod, IronHIR_Expr *value,
                                    Iron_Type *target_type, Iron_Span span) {
     IronHIR_Expr *e = ARENA_ALLOC(mod->arena, IronHIR_Expr);

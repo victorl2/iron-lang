@@ -25,6 +25,7 @@
 #include "lsp/facade/edit/codeaction/codeaction.h"
 #include "lsp/facade/edit/codeaction/registry.h"
 #include "lsp/facade/edit/codeaction/organize_imports.h"
+#include "lsp/facade/edit/codeaction/rewrite_try.h"
 #include "lsp/facade/compile.h"
 #include "lsp/facade/span.h"
 #include "lsp/store/document.h"
@@ -100,6 +101,49 @@ void ilsp_facade_code_action_resolve(struct IronLsp_Server   *server,
                 "or re-run organizeImports later.");
         }
 
+        iron_diaglist_free(&walk_diags);
+        iron_arena_free(&walk_arena);
+        return;
+    }
+
+    /* "Rewrite with 'try'" (#2037): the data names the match by the line
+     * and column it starts at. The match is looked for again in the fresh
+     * analysis and must still pass every condition; otherwise no edit. */
+    if (data_code == ILSP_REWRITE_TRY_SENTINEL) {
+        if (data_diagnostic_idx < 1 || data_variant_idx < 1) return;
+        Iron_Arena    walk_arena = iron_arena_create(64 * 1024);
+        Iron_DiagList walk_diags = iron_diaglist_create();
+        IronLsp_CompileRequest req = { .version = doc->version,
+                                         .cancel_flag = cancel };
+        Iron_Program *program = ilsp_facade_compile_for_nav(
+            doc, &req, &walk_arena, &walk_diags);
+        if (program && !(cancel && atomic_load(cancel))) {
+            IronLsp_TryRewrite found[ILSP_QUICKFIX_MAX_VARIANTS];
+            size_t found_n = ilsp_try_rewrites(program, doc, &walk_diags,
+                                               (uint32_t)data_diagnostic_idx,
+                                               (uint32_t)data_diagnostic_idx,
+                                               arena, found, ILSP_QUICKFIX_MAX_VARIANTS);
+            for (size_t t = 0; t < found_n; t++) {
+                if (found[t].span.line != (uint32_t)data_diagnostic_idx ||
+                    found[t].span.col != (uint32_t)data_variant_idx)
+                    continue;
+                Iron_Span sp = found[t].span;
+                sp.filename = NULL;
+                IronLsp_Range r = ilsp_span_to_lsp_range(sp, doc, server->position_encoding);
+                out->title               = ILSP_REWRITE_TRY_TITLE;
+                out->kind                = ILSP_REWRITE_TRY_KIND;
+                out->edit_start_line     = r.start.line;
+                out->edit_start_char     = r.start.character;
+                out->edit_end_line       = r.end.line;
+                out->edit_end_char       = r.end.character;
+                out->edit_new_text       = found[t].new_text;
+                out->data_file_version   = data_file_version;
+                out->data_code           = ILSP_REWRITE_TRY_SENTINEL;
+                out->data_diagnostic_idx = data_diagnostic_idx;
+                out->data_variant_idx    = data_variant_idx;
+                break;
+            }
+        }
         iron_diaglist_free(&walk_diags);
         iron_arena_free(&walk_arena);
         return;

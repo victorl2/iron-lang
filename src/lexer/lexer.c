@@ -75,6 +75,7 @@ static const KeywordEntry kw_table[] = {
     { "super",      IRON_TOK_SUPER      },
     { "threadsafe", IRON_TOK_THREADSAFE },
     { "true",       IRON_TOK_TRUE       },
+    { "try",        IRON_TOK_TRY        },  /* `try expr`: the Ok value, or return the Err (#2037) */
     { "unchecked",  IRON_TOK_UNCHECKED  },  /* Phase 16: v4 unchecked pointer regime keyword */
     { "val",        IRON_TOK_VAL        },
     { "var",        IRON_TOK_VAR        },
@@ -103,6 +104,7 @@ static const char *kw_kind_names[IRON_TOK_COUNT] = {
     [IRON_TOK_INTERP_STRING] = "IRON_TOK_INTERP_STRING",
     [IRON_TOK_AND]           = "IRON_TOK_AND",
     [IRON_TOK_AWAIT]         = "IRON_TOK_AWAIT",
+    [IRON_TOK_TRY]           = "IRON_TOK_TRY",
     [IRON_TOK_BREAK]         = "IRON_TOK_BREAK",
     [IRON_TOK_COMPTIME]      = "IRON_TOK_COMPTIME",
     [IRON_TOK_CONTINUE]      = "IRON_TOK_CONTINUE",

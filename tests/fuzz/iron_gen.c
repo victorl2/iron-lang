@@ -300,6 +300,7 @@ static const char *iron_gen_keyword_lit(Iron_TokenKind kind) {
         case IRON_TOK_FUNC:      return "func";
         case IRON_TOK_RETURN:    return "return";
         case IRON_TOK_TRUE:      return "true";
+        case IRON_TOK_TRY:       return "try";
         case IRON_TOK_FALSE:     return "false";
         case IRON_TOK_NULL_KW:   return "null";
         case IRON_TOK_SPAWN:     return "spawn";

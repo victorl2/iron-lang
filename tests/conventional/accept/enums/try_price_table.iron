@@ -1,0 +1,81 @@
+// The price table of result_combinators, written with try: generic
+// helpers over a result, a list collected up to its first error, and
+// parsing steps that pass the error on.
+func map_ok[T, U, E](r: Result[T, E], f: func(T) -> U) -> Result[U, E] {
+    return Result.Ok(f(try r))
+}
+
+func and_then[T, U, E](r: Result[T, E], f: func(T) -> Result[U, E]) -> Result[U, E] {
+    return f(try r)
+}
+
+// All the values, or the first error.
+func collect(rs: [Result[Int, String]]) -> Result[[Int], String] {
+    var out: [Int] = []
+    for r in rs {
+        out.push(try r)
+    }
+    return Result.Ok(out.take())
+}
+
+func digits(text: String, whole: String) -> Result[Int, String] {
+    match text.to_int() {
+        Result.Ok(n) -> return Result.Ok(n)
+        Result.Err(_) -> return Result.Err("'{whole}' is not a price")
+    }
+}
+
+func parse_cents(text: String) -> Result[Int, String] {
+    val parts = text.split(".")
+    if parts.len() != 2 or parts[1].len() != 2 {
+        return Result.Err("'{text}' is not a price")
+    }
+    return Result.Ok(try digits(parts[0], text) * 100 + try digits(parts[1], text))
+}
+
+func positive(n: Int) -> Result[Int, String] {
+    if n <= 0 {
+        return Result.Err("price must be positive")
+    }
+    return Result.Ok(n)
+}
+
+func read_price(text: String) -> Result[Int, String] {
+    return positive(try parse_cents(text))
+}
+
+func total(texts: [String]) -> Result[Int, String] {
+    var sum = 0
+    for t in texts {
+        sum += try read_price(t)
+    }
+    return Result.Ok(sum)
+}
+
+func show(r: Result[Int, String]) -> String {
+    match r {
+        Result.Ok(v) -> return "ok {v}"
+        Result.Err(e) -> return "error {e}"
+    }
+}
+
+func main() {
+    println(show(read_price("12.50")))
+    println(show(read_price("12.5")))
+    println(show(read_price("0.00")))
+    println(show(read_price("x.10")))
+    println(show(map_ok(read_price("3.25"), func(c: Int) -> Int { return c * 2 })))
+    println(show(map_ok(read_price("3"), func(c: Int) -> Int { return c * 2 })))
+    println(show(and_then(read_price("1.00"), positive)))
+    println(show(and_then(read_price("-1.00"), positive)))
+    println(show(total(["1.00", "2.50", "0.25"])))
+    println(show(total(["1.00", "2.5", "nope"])))
+    match collect([read_price("1.00"), read_price("2.00")]) {
+        Result.Ok(xs) -> println("collected {xs.len()}")
+        Result.Err(e) -> println("error {e}")
+    }
+    match collect([read_price("1.00"), read_price("2"), read_price("z")]) {
+        Result.Ok(xs) -> println("collected {xs.len()}")
+        Result.Err(e) -> println("error {e}")
+    }
+}

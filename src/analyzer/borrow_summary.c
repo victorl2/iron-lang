@@ -694,7 +694,8 @@ const char *iron_borrow_direct_store_field(const Iron_Node *decl) {
  * `defer`, a lambda or a task? */
 static bool leaves_or_defers(Iron_Visitor *v, Iron_Node *n) {
     if (n->kind == IRON_NODE_RETURN || n->kind == IRON_NODE_DEFER ||
-        n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_SPAWN) {
+        n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_SPAWN ||
+        (n->kind == IRON_NODE_UNARY && (int)((const Iron_UnaryExpr *)n)->op == IRON_TOK_TRY)) {
         *(bool *)v->ctx = true;
         return false;
     }

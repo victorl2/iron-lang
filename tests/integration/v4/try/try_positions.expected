@@ -1,0 +1,29 @@
+a1: ok 3
+a2: ok left+picked!
+a3: ok cfg+ 2 3
+a4: ok 4
+a5: ok i+ and picked! and x+picked!
+drop a6-temp
+defer a6
+drop a6-local
+a6: ok 9
+a7: ok 3
+a8: ok 121
+a9: ok 40
+a10 2
+drop a10
+a10: ok
+a1: bad bad if_fail
+a2: bad no pick
+a3: err
+a4: bad no pick
+a5: bad no pick
+drop a6-temp
+defer a6
+drop a6-local
+a6: bad bad if_fail
+a7: bad no pick
+a8: bad bad if_fail
+a9: bad bad if_fail
+drop a10
+a10: err

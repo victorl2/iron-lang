@@ -1,0 +1,6 @@
+func g() -> Result[Void, String] { return Result.Ok() }
+func f() -> Result[Int, String] {
+    defer { try g() }
+    return Result.Ok(1)
+}
+func main() { f() }

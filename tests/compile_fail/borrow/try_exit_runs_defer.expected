@@ -1,0 +1,1 @@
+error[E0375]: `p` is freed while a closure that uses it may still run

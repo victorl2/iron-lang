@@ -455,6 +455,13 @@ static void flow_expr(Iron_Flow *f, Iron_Node *n, St *s) {
         }
         case IRON_NODE_UNARY:
             flow_expr(f, ((Iron_UnaryExpr *)n)->operand, s);
+            /* `try x` returns from the function when x is an Err: that
+             * path leaves every scope here, as a `return` would. */
+            if ((int)((Iron_UnaryExpr *)n)->op == IRON_TOK_TRY && s->live && f->in_defer == 0) {
+                St left = st_dup(f, s);
+                unwind(f, &left, f->func_base, IRON_FLOW_EXIT_RETURN);
+                st_join(f, f->ret, &left);
+            }
             break;
         case IRON_NODE_CALL: {
             Iron_CallExpr *c = (Iron_CallExpr *)n;
@@ -832,6 +839,7 @@ typedef struct {
     uint64_t          **exits;      /* stb_ds stack: what leaving each open block uses */
     LiveLoop           *loops;      /* stb_ds stack */
     bool                failed;
+    bool                has_try;    /* the body has a `try` of its own */
 } Live;
 
 static void tb_add(Iron_FlowBinding **list, const Iron_Node *decl, const char *name) {
@@ -1008,6 +1016,56 @@ static void add_exits(Live *L, uint64_t *set, int base) {
     for (int i = (int)arrlen(L->exits) - 1; i >= base; i--) set_or(L->lv, set, L->exits[i]);
 }
 
+/* A `try` (#2037) may leave the function where it stands, so what the
+ * deferred statements and the drops of every open block read is live
+ * there, as at a `return`. */
+static bool try_visit(Iron_Visitor *v, Iron_Node *n) {
+    if (n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_SPAWN) return false;
+    if (n->kind == IRON_NODE_UNARY && (int)((Iron_UnaryExpr *)n)->op == IRON_TOK_TRY)
+        *(bool *)v->ctx = true;
+    return !*(bool *)v->ctx;
+}
+
+static bool expr_has_try(Iron_Node *n) {
+    if (!n) return false;
+    bool found = false;
+    Iron_Visitor v = { &found, try_visit, NULL };
+    iron_ast_walk(n, &v);
+    return found;
+}
+
+/* Whether the expressions of the statement itself, not of the statements
+ * nested in it, hold a `try`. */
+static bool stmt_has_try(const Live *L, Iron_Node *n) {
+    if (!L->has_try || !n) return false;
+    switch ((int)n->kind) {
+        case IRON_NODE_VAL_DECL: return expr_has_try(((Iron_ValDecl *)n)->init);
+        case IRON_NODE_VAR_DECL: return expr_has_try(((Iron_VarDecl *)n)->init);
+        case IRON_NODE_ASSIGN:
+            return expr_has_try(((Iron_AssignStmt *)n)->target) ||
+                   expr_has_try(((Iron_AssignStmt *)n)->value);
+        case IRON_NODE_RETURN: return expr_has_try(((Iron_ReturnStmt *)n)->value);
+        case IRON_NODE_IF: {
+            Iron_IfStmt *is = (Iron_IfStmt *)n;
+            if (expr_has_try(is->condition)) return true;
+            for (int i = 0; i < is->elif_count; i++)
+                if (expr_has_try(is->elif_conds[i])) return true;
+            return false;
+        }
+        case IRON_NODE_WHILE: return expr_has_try(((Iron_WhileStmt *)n)->condition);
+        case IRON_NODE_FOR:
+            return expr_has_try(((Iron_ForStmt *)n)->iterable) ||
+                   expr_has_try(((Iron_ForStmt *)n)->pool_expr);
+        case IRON_NODE_MATCH: return expr_has_try(((Iron_MatchStmt *)n)->subject);
+        case IRON_NODE_IN_ARENA: return expr_has_try(((Iron_InArenaBlock *)n)->arena_expr);
+        case IRON_NODE_BLOCK: case IRON_NODE_DEFER: case IRON_NODE_SPAWN:
+        case IRON_NODE_BREAK: case IRON_NODE_CONTINUE:
+            return false;
+        default:
+            return expr_has_try(n);
+    }
+}
+
 /* `out` is what is live after `n`; the result is what is live before it.
  * Never modifies `out`. */
 static uint64_t *live_node(Live *L, Iron_Node *n, const uint64_t *out);
@@ -1038,7 +1096,15 @@ static uint64_t *live_block(Live *L, Iron_Node *n, const uint64_t *out) {
     set_or(lv, cur, exit_uses);
     for (int i = b->stmt_count - 1; i >= 0 && !L->failed; i--) {
         if (!b->stmts[i]) continue;
-        live_record(L, b->stmts[i], cur);
+        if (stmt_has_try(L, b->stmts[i])) {
+            /* What runs before the `try` in the same statement is followed
+             * by the exit too. */
+            uint64_t *after = set_dup(lv, cur);
+            add_exits(L, after, 0);
+            live_record(L, b->stmts[i], after);
+        } else {
+            live_record(L, b->stmts[i], cur);
+        }
         cur = live_node(L, b->stmts[i], cur);
     }
     (void)arrpop(L->exits);
@@ -1140,6 +1206,7 @@ static uint64_t *live_node(Live *L, Iron_Node *n, const uint64_t *out) {
                 /* `head` is what is live where an iteration starts. */
                 uint64_t *head = cur;
                 add_uses(lv, head, cond);
+                if (L->has_try && expr_has_try(cond)) add_exits(L, head, 0);
                 LiveLoop lp = { (int)arrlen(L->exits), set_dup(lv, out), head };
                 arrput(L->loops, lp);
                 for (int pass = 0; !L->failed; pass++) {
@@ -1204,6 +1271,7 @@ static uint64_t *live_node(Live *L, Iron_Node *n, const uint64_t *out) {
             add_uses(lv, cur, n);
             break;
     }
+    if (stmt_has_try(L, n)) add_exits(L, cur, 0);
     return cur;
 }
 
@@ -1252,6 +1320,7 @@ Iron_FlowLiveness *iron_flow_liveness(Iron_Node *root, const char *const *drop_t
     memset(&L, 0, sizeof(L));
     L.lv = lv;
     L.cancel = cancel_flag;
+    L.has_try = expr_has_try(body);
     uint64_t *none = set_new(lv);
     if (body && none) (void)live_node(&L, body, none);
     arrfree(L.exits);

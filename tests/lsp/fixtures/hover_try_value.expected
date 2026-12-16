@@ -1,0 +1,5 @@
+```iron
+try: Config
+```
+
+The `Config` of an `Ok`. An `Err(String)` is returned at once from `open`, as the `Err` of its `Result[Int, String]`.

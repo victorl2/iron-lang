@@ -1,0 +1,10 @@
+-- The target of an assignment is found after its value is evaluated, so a
+-- target that runs code would run it after the 'try'.
+func g(n: Int) -> Result[Int, String] { return Result.Ok(n) }
+func idx(xs: [Int]) -> Int { println("idx")  return 0 }
+func f() -> Result[Int, String] {
+    var xs = [1, 2, 3]
+    xs[idx(xs)] = try g(1)
+    return Result.Ok(xs[1])
+}
+func main() { f() }

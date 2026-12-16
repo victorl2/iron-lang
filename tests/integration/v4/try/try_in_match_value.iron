@@ -1,0 +1,90 @@
+-- try (#2037) with a match that gives a value (#2036): a try in an arm runs
+-- only when the arm is taken, a try can be the subject, and a match
+-- written before a try in the same statement runs before it.
+enum Fail { Bad(String) }
+object Log {
+    val name: String
+    drop { println("  drop {self.name}") }
+}
+func num(n: Int) -> Result[Int, Fail] {
+    println("  num({n})")
+    if n < 0 { return Result.Err(Fail.Bad("negative {n}")) }
+    return Result.Ok(n)
+}
+func word(n: Int) -> Result[String, Fail] {
+    println("  word({n})")
+    if n < 0 { return Result.Err(Fail.Bad("no word {n}")) }
+    return Result.Ok("w{n}")
+}
+-- a try in an arm runs only when the arm is taken
+func arms(k: Int) -> Result[Int, Fail] {
+    val l = Log("arms {k}")
+    val v = match k {
+        0 -> try num(10)
+        1 -> try num(-1)
+        else -> 7
+    }
+    return Result.Ok(v)
+}
+-- a try as the subject of a match expression
+func subject(k: Int) -> Result[String, Fail] {
+    val s = match try num(k) {
+        0 -> "zero"
+        1 -> try word(-5)
+        else -> try word(k)
+    }
+    return Result.Ok(s)
+}
+-- the match expression that returns the error by hand, beside a try
+func mixed(k: Int) -> Result[Int, Fail] {
+    val a = match num(k) {
+        Result.Ok(v) -> v
+        Result.Err(e) -> return Result.Err(e)
+    }
+    val b = match word(k) {
+        Result.Ok(w) -> w.len()
+        Result.Err(e) -> return Result.Err(Fail.Bad("mixed"))
+    } + try num(k - 1)
+    return Result.Ok(a + b)
+}
+-- a value match as an argument before a try, and inside one
+func nested(k: Int) -> Result[Int, Fail] {
+    val l = Log("nested {k}")
+    val t = add(match k {
+        2 -> try num(20)
+        else -> 1
+    }, try num(k))
+    return Result.Ok(try num(match k {
+        3 -> -3
+        else -> t
+    }))
+}
+func add(a: Int, b: Int) -> Int { return a + b }
+func show(what: String, r: Result[Int, Fail]) {
+    match r {
+        Result.Ok(v) -> println("{what}: Ok {v}")
+        Result.Err(e) -> { match e { Fail.Bad(m) -> println("{what}: Err {m}") } }
+    }
+}
+func shows(what: String, r: Result[String, Fail]) {
+    match r {
+        Result.Ok(v) -> println("{what}: Ok {v}")
+        Result.Err(e) -> { match e { Fail.Bad(m) -> println("{what}: Err {m}") } }
+    }
+}
+func main() {
+    show("arms 0", arms(0))
+    show("arms 1", arms(1))
+    show("arms 2", arms(2))
+    shows("subject 0", subject(0))
+    shows("subject 1", subject(1))
+    shows("subject 2", subject(2))
+    shows("subject -1", subject(-1))
+    show("mixed 2", mixed(2))
+    show("mixed 0", mixed(0))
+    show("mixed -1", mixed(-1))
+    show("nested 1", nested(1))
+    show("nested 2", nested(2))
+    show("nested 3", nested(3))
+    show("nested -1", nested(-1))
+}

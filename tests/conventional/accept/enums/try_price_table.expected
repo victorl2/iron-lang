@@ -1,0 +1,12 @@
+ok 1250
+error '12.5' is not a price
+error price must be positive
+error 'x.10' is not a price
+ok 650
+error '3' is not a price
+ok 100
+error price must be positive
+ok 375
+error '2.5' is not a price
+collected 2
+error '2' is not a price

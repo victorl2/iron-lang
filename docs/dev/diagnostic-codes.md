@@ -166,8 +166,14 @@ the invalid internal state being reported.
 | E0336 | `IRON_ERR_RETURN_IN_DEFER` | `return` appears directly in deferred work. | `defer { return }` | emitted |
 | E0337 | `IRON_ERR_USE_AFTER_TAKE` | A local binding is used after `take()` moved its value out, on every path to the use or on some. | `val t = s.take()` then `s.area()`. | emitted |
 | E0338 | `IRON_ERR_TAKE_SOURCE` | `take()` names a value that cannot be moved from where it is. | `p.take()` on an interface parameter. | emitted |
+| E0340 | `IRON_ERR_TRY_NOT_RESULT` | `try` is applied to a value that is not a `Result`. | `try count()` for a `count` that returns `Int`. | emitted |
+| E0341 | `IRON_ERR_TRY_OPTIONAL` | `try` is applied to an optional: absence is not an error and is tested, not propagated. | `try xs.first()` for a `T?`. | emitted |
+| E0342 | `IRON_ERR_TRY_NO_RESULT_RETURN` | `try` where the `Err` has nowhere to go: the enclosing function (the innermost lambda) does not return a `Result`, or it is `main`, an `init`, `drop` or `copy` body, a `spawn` body, a `parallel for` body or the initializer of a global. | `func f() -> Int { return try g() }` | emitted |
+| E0343 | `IRON_ERR_TRY_ERROR_TYPE` | `try` on a `Result[T, E1]` in a function that returns a `Result[U, E2]`: the error is returned as it is, so the two error types must be the same. | `try read()` with `Result[Int, IoError]` in a function that returns `Result[Int, ParseError]`. | emitted |
+| E0344 | `IRON_ERR_TRY_IN_DEFER` | `try` appears in a `defer` body, which runs while its scope exits and cannot return. | `defer { try close() }` | emitted |
 | E0345 | `IRON_ERR_GLOBAL_INIT_CYCLE` | Global initialization dependency graph has a cycle. | `val a = b` and `val b = a`. | emitted |
 | E0346 | `IRON_ERR_LIST_CHANGED_IN_LOOP` | A `for` loop body adds to, removes from or replaces the list it iterates (a lambda in the body is covered by the loop's run-time pin instead). | `for x in xs { xs.push(x) }` | emitted |
+| E0347 | `IRON_ERR_TRY_POSITION` | `try` in a position whose order of evaluation the code generator does not keep yet, or to the right of a string, list or object operand that the tried call could change; reported when the program is built, not by `check`. | `xs[next()] = try g()`, `f(heap P(1), try g())`, `label(o.symbol, try price(o))`. | emitted |
 | E0350 | `IRON_ERR_STATIC_ON_VALUE` | Static function is called through a value. | `value.parse(text)` for a static `parse`. | emitted |
 | E0351 | `IRON_ERR_METHOD_ON_TYPE` | Instance method is called through a type. | `Point.move()` when `move` uses `self`. | emitted |
 | E0352 | `IRON_ERR_IFACE_STATIC_MISMATCH` | Interface and implementor disagree about `static`. | Static interface function implemented as a method. | emitted |

@@ -80,6 +80,8 @@
 #define VOID_HELP_PTR   "a pointer to Void is opaque: write `*unchecked Void`"
 #define VOID_HELP_VALUE "this call returns nothing, so it has no value to use; " \
                         "call it as a statement of its own"
+#define VOID_HELP_TRY   "the Ok of this Result carries nothing, so `try` has no value " \
+                        "to use here; write it as a statement of its own"
 #define VOID_HELP_INFER "the type inferred here has Void where a value is held; " \
                         "Void is only a result type, the pointee of `*unchecked Void` " \
                         "or a type argument of an enum"
@@ -229,6 +231,14 @@ typedef struct {
     Iron_Program      *program;              /* for method return type lookup */
     unsigned           target_features;
     ReturnTarget       return_target;
+    /* Where a `try` would return to (#2037): the declared function or
+     * method being checked (NULL in a global's initializer), whether the
+     * innermost function is a lambda, and the return type of the function
+     * around that lambda, a spawn body or a parallel for body. */
+    const char        *try_fn_name;
+    const Iron_Node   *try_chain_recv;       /* receiver of the chain a 'try' is applied to */
+    bool               try_in_lambda;
+    Iron_Type         *try_outer_return;
     MonoRegistryEntry *mono_registry;        /* stb_ds map: mangled_name -> mono Iron_Type* (cycle detection + caching) */
     /* Phase 87-02 SELF-01/02/03: name of the enclosing ObjectDecl when
      * checking a method body or resolving a method's return type. Set at
@@ -7178,6 +7188,141 @@ static bool is_prelude_result(const Iron_Type *t) {
     return iron_stdlib_origin_classify(t->enu.decl->span.filename) != 0;
 }
 
+static Iron_Type *check_expr(TypeCtx *ctx, Iron_Node *node);
+
+/* The error type of a function result that is a Result, else NULL. */
+static Iron_Type *result_error_type(const Iron_Type *t) {
+    return is_prelude_result(t) && t->enu.type_arg_count == 2 ? t->enu.type_args[1] : NULL;
+}
+
+/* `try expr` (#2037). The operand is a Result[T, E]; the value is the T of
+ * its Ok. On an Err the enclosing function returns that Err, so it must
+ * return a Result with the same E. "Enclosing function" is the innermost
+ * function value: a lambda, not the function the lambda is written in. */
+static Iron_Type *check_try(TypeCtx *ctx, Iron_UnaryExpr *ue) {
+    Iron_Type *bad = iron_type_make_primitive(IRON_TYPE_ERROR);
+    /* The receiver of a call or field read under the 'try', taken before
+     * the check rewrites a Result method into a prelude call. */
+    const Iron_Node *recv = NULL;
+    if (ue->operand && ue->operand->kind == IRON_NODE_METHOD_CALL)
+        recv = ((const Iron_MethodCallExpr *)ue->operand)->object;
+    else if (ue->operand && ue->operand->kind == IRON_NODE_FIELD_ACCESS)
+        recv = ((const Iron_FieldAccess *)ue->operand)->object;
+    const Iron_Node *saved_recv = ctx->try_chain_recv;
+    ctx->try_chain_recv = recv;
+    Iron_Type *ot = check_expr(ctx, ue->operand);
+    ctx->try_chain_recv = saved_recv;
+    if (!ot || ot->kind == IRON_TYPE_ERROR) return bad;
+    char msg[512], help[512];
+    if (ot->kind == IRON_TYPE_NULLABLE) {
+        snprintf(msg, sizeof(msg), "'try' takes a Result, and this is an optional '%s'",
+                 iron_type_to_string(ot, ctx->arena));
+        emit_error(ctx, IRON_ERR_TRY_OPTIONAL, ue->span, msg,
+                   "a missing value is not an error: test it with `if x != null { ... }`, "
+                   "or return early with `if x == null { return ... }`");
+        return bad;
+    }
+    Iron_Type *E = result_error_type(ot);
+    if (!E) {
+        snprintf(msg, sizeof(msg), "'try' takes a Result, got '%s'",
+                 iron_type_to_string(ot, ctx->arena));
+        emit_error(ctx, IRON_ERR_TRY_NOT_RESULT, ue->span, msg,
+                   "'try' gives the value of an Ok and returns an Err to the caller; "
+                   "remove it from a value that cannot fail");
+        return bad;
+    }
+    Iron_Type *T = ot->enu.type_args[0];
+    Iron_Type *value = T ? T : bad;
+    const char *fn = ctx->try_fn_name;
+    const char *handle = "handle the failure here with `match`, or stop the program "
+                         "with `.expect(\"message\")`";
+    if (ctx->defer_depth > 0) {
+        emit_error(ctx, IRON_ERR_TRY_IN_DEFER, ue->span,
+                   "'try' inside a defer body",
+                   "a defer body runs while its scope exits and cannot return an error; "
+                   "`match` on the Result in the defer body");
+        return value;
+    }
+    if (ctx->return_target == RETURN_FROM_ITERATION) {
+        snprintf(msg, sizeof(msg), "'try' in a parallel for body: an iteration cannot return "
+                 "an error%s%s%s", fn ? " to '" : "", fn ? fn : "", fn ? "'" : "");
+        emit_error(ctx, IRON_ERR_TRY_NO_RESULT_RETURN, ue->span, msg,
+                   "`match` on the Result in the body; to stop on the first failure, "
+                   "use an ordinary `for`");
+        return value;
+    }
+    if (ctx->return_target == RETURN_TO_SPAWN) {
+        snprintf(msg, sizeof(msg), "'try' in a spawn body would end the task, not return "
+                 "an error%s%s%s", fn ? " from '" : "", fn ? fn : "", fn ? "'" : "");
+        emit_error(ctx, IRON_ERR_TRY_NO_RESULT_RETURN, ue->span, msg,
+                   "return the Result from the task (`return f()`) and write "
+                   "`try await handle` where the task is awaited");
+        return value;
+    }
+    if (!ctx->try_in_lambda && (ctx->in_init_method || ctx->in_drop_method || ctx->in_copy_method)) {
+        snprintf(msg, sizeof(msg), "'try' in %s body, which returns nothing",
+                 ctx->in_init_method ? "an init" : ctx->in_drop_method ? "a drop" : "a copy");
+        emit_error(ctx, IRON_ERR_TRY_NO_RESULT_RETURN, ue->span, msg, handle);
+        return value;
+    }
+    if (!fn) {
+        emit_error(ctx, IRON_ERR_TRY_NO_RESULT_RETURN, ue->span,
+                   "'try' outside a function: there is no caller to return the error to",
+                   handle);
+        return value;
+    }
+    if (!ctx->try_in_lambda && strcmp(fn, "main") == 0 && !ctx->current_method_type) {
+        emit_error(ctx, IRON_ERR_TRY_NO_RESULT_RETURN, ue->span,
+                   "'try' in main: main has no caller to return the error to", handle);
+        return value;
+    }
+    Iron_Type *rt = ctx->current_return_type;
+    Iron_Type *RE = result_error_type(rt);
+    /* The function around a lambda is what the programmer may have meant. */
+    Iron_Type *outer_E = ctx->try_in_lambda ? result_error_type(ctx->try_outer_return) : NULL;
+    if (!RE) {
+        if (ctx->try_in_lambda) {
+            snprintf(msg, sizeof(msg), "'try' in a lambda that %s%s%s: 'try' returns the "
+                     "error from the innermost function, here the lambda%s%s%s",
+                     rt ? "returns '" : "returns nothing",
+                     rt ? iron_type_to_string(rt, ctx->arena) : "", rt ? "'" : "",
+                     outer_E ? ", not from '" : "", outer_E ? fn : "", outer_E ? "'" : "");
+            snprintf(help, sizeof(help), "give the lambda the result type `-> Result[T, %s]`, "
+                     "or `match` on the Result in the lambda",
+                     iron_type_to_string(E, ctx->arena));
+        } else {
+            snprintf(msg, sizeof(msg), "'try' in '%s', which %s%s%s: the enclosing function "
+                     "must return a Result to pass the error on", fn,
+                     rt ? "returns '" : "returns nothing",
+                     rt ? iron_type_to_string(rt, ctx->arena) : "", rt ? "'" : "");
+            snprintf(help, sizeof(help), "declare `-> Result[T, %s]` on '%s', or %s",
+                     iron_type_to_string(E, ctx->arena), fn, handle);
+        }
+        emit_error(ctx, IRON_ERR_TRY_NO_RESULT_RETURN, ue->span,
+                   iron_arena_strdup(ctx->arena, msg, strlen(msg)),
+                   iron_arena_strdup(ctx->arena, help, strlen(help)));
+        return value;
+    }
+    if (E->kind != IRON_TYPE_ERROR && RE->kind != IRON_TYPE_ERROR && !iron_type_equals(E, RE)) {
+        snprintf(msg, sizeof(msg), "'try' on a '%s' in %s%s%s, which returns '%s': the error "
+                 "types '%s' and '%s' differ%s",
+                 iron_type_to_string(ot, ctx->arena),
+                 ctx->try_in_lambda ? "a lambda" : "'", ctx->try_in_lambda ? "" : fn,
+                 ctx->try_in_lambda ? "" : "'",
+                 iron_type_to_string(rt, ctx->arena),
+                 iron_type_to_string(E, ctx->arena), iron_type_to_string(RE, ctx->arena),
+                 outer_E && iron_type_equals(E, outer_E)
+                     ? " ('try' returns from the innermost function, here the lambda)" : "");
+        snprintf(help, sizeof(help), "'try' returns the Err as it is; `match` on the Result "
+                 "and return `Result.Err(...)` with a '%s' built from the '%s'",
+                 iron_type_to_string(RE, ctx->arena), iron_type_to_string(E, ctx->arena));
+        emit_error(ctx, IRON_ERR_TRY_ERROR_TYPE, ue->span,
+                   iron_arena_strdup(ctx->arena, msg, strlen(msg)),
+                   iron_arena_strdup(ctx->arena, help, strlen(help)));
+    }
+    return value;
+}
+
 /* `mc` is a method call on a Result: rewrite the node in place into the
  * call of the prelude function. Returns false, with the error reported,
  * when the method is not one of a Result or cannot be used on this one;
@@ -7190,7 +7335,12 @@ static bool rewrite_result_method(TypeCtx *ctx, Iron_Node *node, Iron_Type *recv
     if (which < 0) {
         char msg[256];
         snprintf(msg, sizeof(msg), "no method '%s' on a Result", mc->method);
-        emit_error(ctx, IRON_ERR_NO_SUCH_METHOD, mc->span, msg, RESULT_METHODS_HELP);
+        emit_error(ctx, IRON_ERR_NO_SUCH_METHOD, mc->span, msg,
+                   ctx->try_chain_recv && ctx->try_chain_recv == mc->object
+                       ? "'try' takes everything after it, up to the next operator, so this "
+                         "method is called on the Result: to call it on the value of the Ok, "
+                         "put the 'try' in parentheses, as in `(try f()).len()`"
+                       : RESULT_METHODS_HELP);
         return false;
     }
     if (mc->arg_count != k_result_methods[which].args) {
@@ -7621,6 +7771,9 @@ static bool is_void_source(const Iron_Node *node) {
         case IRON_NODE_CALL: case IRON_NODE_METHOD_CALL: case IRON_NODE_AWAIT:
         case IRON_NODE_ARRAY_LIT: case IRON_NODE_CONSTRUCT: case IRON_NODE_ENUM_CONSTRUCT:
             return true;
+        /* `try e` on a Result[Void, E] gives nothing. */
+        case IRON_NODE_UNARY:
+            return (int)((const Iron_UnaryExpr *)node)->op == IRON_TOK_TRY;
         default:
             return false;
     }
@@ -7659,7 +7812,8 @@ static Iron_Type *check_expr(TypeCtx *ctx, Iron_Node *node) {
          * operand, an argument, an element, the value of a binding. */
         if (t->kind == IRON_TYPE_VOID) {
             if (!is_stmt) {
-                report_void(ctx, node->span, VOID_HELP_VALUE);
+                report_void(ctx, node->span,
+                            node->kind == IRON_NODE_UNARY ? VOID_HELP_TRY : VOID_HELP_VALUE);
                 t = iron_type_make_primitive(IRON_TYPE_ERROR);
                 ((Iron_ExprNode *)node)->resolved_type = t;
             }
@@ -8426,6 +8580,11 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                 ctx->int_lit_negated = true;
             if (ue->op == IRON_OP_IMPLICIT_ADDRESS) {
                 result = ue->resolved_type;
+                break;
+            }
+            if ((int)ue->op == IRON_TOK_TRY) {
+                result = check_try(ctx, ue);
+                ue->resolved_type = result;
                 break;
             }
             Iron_Type *ot = check_expr(ctx, ue->operand);
@@ -12143,6 +12302,10 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
             /* Push a function scope and declare lambda params so the body
              * can type-check variable references correctly. */
             Iron_Type *prev_ret = ctx->current_return_type;
+            bool prev_try_lambda = ctx->try_in_lambda;
+            Iron_Type *prev_try_outer = ctx->try_outer_return;
+            if (!ctx->try_in_lambda) ctx->try_outer_return = prev_ret;
+            ctx->try_in_lambda = true;
             ctx->current_return_type = ret_t;
             tc_push_scope(ctx, IRON_SCOPE_FUNCTION);
             for (int p = 0; p < le->param_count; p++) {
@@ -12180,6 +12343,8 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
             check_missing_return_body(ctx, ret_t, le->body, NULL);
             tc_pop_scope(ctx);
             ctx->current_return_type = prev_ret;
+            ctx->try_in_lambda = prev_try_lambda;
+            ctx->try_outer_return = prev_try_outer;
             result = iron_type_make_func(ctx->arena, param_types, le->param_count, ret_t);
             le->resolved_type = result;
             break;
@@ -16535,6 +16700,10 @@ static void check_func_decl(TypeCtx *ctx, Iron_FuncDecl *fd) {
     /* Set return type context and check body */
     Iron_Type *prev_ret = ctx->current_return_type;
     ctx->current_return_type = (ret_type->kind != IRON_TYPE_VOID) ? ret_type : NULL;
+    const char *prev_try_fn = ctx->try_fn_name;
+    bool prev_try_lambda = ctx->try_in_lambda;
+    ctx->try_fn_name = fd->name ? fd->name : "?";
+    ctx->try_in_lambda = false;
 
     /* Push function scope, define params */
     tc_push_scope(ctx, IRON_SCOPE_FUNCTION);
@@ -16560,6 +16729,8 @@ static void check_func_decl(TypeCtx *ctx, Iron_FuncDecl *fd) {
 
     tc_pop_scope(ctx);
     ctx->current_return_type = prev_ret;
+    ctx->try_fn_name = prev_try_fn;
+    ctx->try_in_lambda = prev_try_lambda;
 }
 
 static void check_method_decl_inner(TypeCtx *ctx, Iron_MethodDecl *md);
@@ -16712,6 +16883,10 @@ static void check_method_decl_inner(TypeCtx *ctx, Iron_MethodDecl *md) {
 
     Iron_Type *prev_ret = ctx->current_return_type;
     const char *prev_type_name = ctx->current_method_type;
+    const char *prev_try_fn = ctx->try_fn_name;
+    bool prev_try_lambda = ctx->try_in_lambda;
+    ctx->try_fn_name = md->method_name ? md->method_name : "?";
+    ctx->try_in_lambda = false;
     /* NOTE: enclosing_type_name already saved as prev_enclosing_early above
      * and ctx->enclosing_type_name already set to md->type_name. */
     bool prev_in_synth    = ctx->in_synth_accessor;
@@ -16819,6 +16994,8 @@ static void check_method_decl_inner(TypeCtx *ctx, Iron_MethodDecl *md) {
     ctx->in_copy_method      = prev_in_copy;
     ctx->current_return_type = prev_ret;
     ctx->current_method_type = prev_type_name;
+    ctx->try_fn_name         = prev_try_fn;
+    ctx->try_in_lambda       = prev_try_lambda;
     ctx->enclosing_type_name  = prev_enclosing_early;
     ctx->in_synth_accessor   = prev_in_synth;
     ctx->in_readonly_method  = prev_in_readonly;

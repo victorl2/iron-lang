@@ -1272,6 +1272,8 @@ static bool aw_lambda_visit(Iron_Visitor *v, Iron_Node *node) {
     return true;
 }
 
+static void aw_run_defers(ConcurrencyCtx *ctx, ptrdiff_t base, AwaitState *s,
+                          AwaitReported **reported);
 static void aw_expr(ConcurrencyCtx *ctx, Iron_Node *n, AwaitState *s,
                     AwaitReported **reported) {
     if (!n || s->dead) return;
@@ -1309,7 +1311,16 @@ static void aw_expr(ConcurrencyCtx *ctx, Iron_Node *n, AwaitState *s,
             aw_expr(ctx, ((Iron_BinaryExpr *)n)->left, s, reported);
             aw_expr(ctx, ((Iron_BinaryExpr *)n)->right, s, reported);
             break;
-        case IRON_NODE_UNARY: aw_expr(ctx, ((Iron_UnaryExpr *)n)->operand, s, reported); break;
+        case IRON_NODE_UNARY:
+            aw_expr(ctx, ((Iron_UnaryExpr *)n)->operand, s, reported);
+            /* `try x` may return here: the deferred bodies run on that
+             * path with the handles as they are now. */
+            if ((int)((Iron_UnaryExpr *)n)->op == IRON_TOK_TRY && !s->dead) {
+                AwaitState left = aw_copy(s);
+                aw_run_defers(ctx, 0, &left, reported);
+                arrfree(left.origins);
+            }
+            break;
         case IRON_NODE_CALL: {
             Iron_CallExpr *c = (Iron_CallExpr *)n;
             for (int i = 0; i < c->arg_count; i++) aw_expr(ctx, c->args[i], s, reported);

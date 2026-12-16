@@ -109,31 +109,18 @@ func load(path: String) -> Result[Config, ConfigError] {
     var port: Int? = null
     var max_position: Int? = null
     var tick_size: Float? = null
-    match read_settings(path) {
-        Result.Err(why) -> return Result.Err(why)
-        Result.Ok(settings) -> {
-            for s in settings {
-                if s.name == "host" {
-                    host = s.text
-                } elif s.name == "port" {
-                    match int_setting(s, 1, 65535) {
-                        Result.Err(why) -> return Result.Err(why)
-                        Result.Ok(n) -> { port = n }
-                    }
-                } elif s.name == "max_position" {
-                    match int_setting(s, 0, 9223372036854775807) {
-                        Result.Err(why) -> return Result.Err(why)
-                        Result.Ok(n) -> { max_position = n }
-                    }
-                } elif s.name == "tick_size" {
-                    match float_setting(s) {
-                        Result.Err(why) -> return Result.Err(why)
-                        Result.Ok(x) -> { tick_size = x }
-                    }
-                } else {
-                    return Result.Err(ConfigError.UnknownName(s.line, s.name))
-                }
-            }
+    val settings = try read_settings(path)
+    for s in settings {
+        if s.name == "host" {
+            host = s.text
+        } elif s.name == "port" {
+            port = try int_setting(s, 1, 65535)
+        } elif s.name == "max_position" {
+            max_position = try int_setting(s, 0, 9223372036854775807)
+        } elif s.name == "tick_size" {
+            tick_size = try float_setting(s)
+        } else {
+            return Result.Err(ConfigError.UnknownName(s.line, s.name))
         }
     }
     if host == null { return Result.Err(ConfigError.Missing("host")) }

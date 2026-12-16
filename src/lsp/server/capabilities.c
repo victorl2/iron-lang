@@ -129,7 +129,8 @@ static void caps_add(yyjson_mut_doc *d, yyjson_mut_val *caps,
 
     /* Phase 4 Plan 04-04 (D-07): codeActionProvider expects
      *   { resolveProvider: true,
-     *     codeActionKinds: ["quickfix", "source.organizeImports"] }.
+     *     codeActionKinds: ["quickfix", "source.organizeImports",
+     *                       "refactor.rewrite"] }.
      * resolveProvider=true gates the lazy codeAction/resolve flow
      * (EDIT-08). codeActionKinds advertises both "quickfix" (this plan)
      * and "source.organizeImports" (forward-advertised for Plan 04-05;
@@ -141,6 +142,8 @@ static void caps_add(yyjson_mut_doc *d, yyjson_mut_val *caps,
         yyjson_mut_val *kinds = yyjson_mut_arr(d);
         yyjson_mut_arr_add_strcpy(d, kinds, "quickfix");
         yyjson_mut_arr_add_strcpy(d, kinds, "source.organizeImports");
+        /* "Rewrite with 'try'" (#2037). */
+        yyjson_mut_arr_add_strcpy(d, kinds, "refactor.rewrite");
         yyjson_mut_obj_add_val(d, cap, "codeActionKinds", kinds);
         yyjson_mut_obj_add_val(d, caps, name, cap);
         return;

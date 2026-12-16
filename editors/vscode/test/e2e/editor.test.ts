@@ -251,6 +251,39 @@ suite('Iron editor providers', () => {
     assert.match(edit!.get(file)[0].newText, /import io\nimport math/);
   });
 
+  test("a hand-written error propagation is rewritten with 'try'", async () => {
+    const file = vscode.Uri.file(path.join(dir, 'propagate.iron'));
+    await fs.writeFile(file.fsPath, [
+      'func num(n: Int) -> Result[Int, String] {',
+      '    return Result.Ok(n)',
+      '}',
+      'func twice(k: Int) -> Result[Int, String] {',
+      '    var n = 0',
+      '    match num(k) {',
+      '        Result.Ok(v) -> { n = v }',
+      '        Result.Err(e) -> { return Result.Err(e) }',
+      '    }',
+      '    return Result.Ok(n * 2)',
+      '}',
+      '',
+    ].join('\n'));
+    const document = await vscode.workspace.openTextDocument(file);
+    await vscode.window.showTextDocument(document);
+    const at = new vscode.Range(5, 4, 5, 4);
+    for (const kind of ['refactor.rewrite', 'quickfix']) {
+      const actions = await command<vscode.CodeAction[]>('vscode.executeCodeActionProvider', file, at, kind, 8);
+      const rewrite = actions.find(a => a.title === "Rewrite with 'try'");
+      assert.ok(rewrite, kind);
+      const [edit] = rewrite.edit!.get(file);
+      assert.equal(edit.newText, 'n = try num(k)');
+      assert.deepEqual([edit.range.start.line, edit.range.start.character, edit.range.end.line, edit.range.end.character],
+        [5, 4, 8, 5]);
+    }
+    const keywords = await command<vscode.CompletionList>('vscode.executeCompletionItemProvider', file,
+      new vscode.Position(4, 12));
+    assert.ok(keywords.items.some(i => i.label === 'try' && i.kind === vscode.CompletionItemKind.Keyword));
+  });
+
   test('restart, output, diagnose, main lenses and borrow commands', async () => {
     await command('iron-lsp.showOutput');
     await command('iron-lsp.restartServer');

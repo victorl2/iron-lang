@@ -193,6 +193,7 @@ if(IRON_BUILD_LSP)
         ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/registry.c
         ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/resolve.c
         ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/organize_imports.c
+        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/rewrite_try.c
         ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_undefined_var.c
         ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_unused_import.c
         ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_missing_return.c
@@ -1443,6 +1444,7 @@ if(IRON_BUILD_LSP)
         ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/registry.c
         ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/resolve.c
         ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/organize_imports.c
+        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/rewrite_try.c
         ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_undefined_var.c
         ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_unused_import.c
         ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_missing_return.c

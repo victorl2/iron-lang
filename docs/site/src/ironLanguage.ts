@@ -9,7 +9,7 @@ const KEYWORDS = new Set(
     'and await break comptime continue copy defer drop elif else enum extends extern false for ' +
     'free func heap if impl import in init interface is leak match mut nocopy not null object ' +
     'or parallel patch pool private pub pure readonly return self shared spawn static super ' +
-    'threadsafe true unchecked val var weak while'
+    'threadsafe true try unchecked val var weak while'
   ).split(' '),
 );
 

@@ -46,7 +46,7 @@
             "patterns": [
                 {
                     "name": "keyword.control.iron",
-                    "match": "\\b(break|continue|defer|elif|else|for|if|in|match|return|while)\\b"
+                    "match": "\\b(break|continue|defer|elif|else|for|if|in|match|return|try|while)\\b"
                 },
                 {
                     "name": "keyword.declaration.iron",

@@ -1,0 +1,13 @@
+-- Program order: `name` is evaluated before the tried call, which changes
+-- it. Reading it afterwards would hand `join` the new name, so the
+-- statement is refused.
+var name = "a"
+func rename() -> Result[String, String] {
+    name = "b"
+    return Result.Ok("!")
+}
+func join(x: String, y: String) -> String { return x + y }
+func f() -> Result[String, String] {
+    return Result.Ok(join(name, try rename()))
+}
+func main() { f() }

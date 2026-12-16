@@ -13,7 +13,7 @@ endif
 
 syn keyword ironConditional if elif else match
 syn keyword ironRepeat      while for in break continue parallel
-syn keyword ironStatement   return defer free leak spawn await
+syn keyword ironStatement   return defer free leak spawn await try
 syn keyword ironKeyword     func val var init object interface enum patch impl extends extern import
 syn keyword ironKeyword     drop copy heap shared weak pool comptime super
 syn keyword ironModifier    pub private static pure readonly mut nocopy threadsafe unchecked

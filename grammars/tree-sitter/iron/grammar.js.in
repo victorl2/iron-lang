@@ -612,6 +612,7 @@ module.exports = grammar({
       $.weak_rc_expression,
       $.comptime_expression,
       $.await_expression,
+      $.try_expression,
       $.spawn_expression,
       $.match_expression,
       $.string_literal,
@@ -783,6 +784,11 @@ module.exports = grammar({
     // tree-sitter grammar matches ironc's surface here.
     comptime_expression: $ => prec.right(13, seq('comptime', $._expression)),
     await_expression:    $ => prec.right(13, seq('await',    $._expression)),
+
+    // try expr (#2037): the value of an Ok, or the Err returned to the
+    // caller. A prefix operator like `-` and `not`: it takes the postfix
+    // chain after it and stops at a binary operator.
+    try_expression:      $ => prec.right(13, seq('try',      $._expression)),
 
     // spawn("name" [, pool]) { body }
     spawn_expression: $ => seq(

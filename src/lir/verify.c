@@ -199,6 +199,16 @@ static void verify_func(const IronLIR_Func *fn, const IronLIR_Module *module,
         for (int ii = 0; ii < block->instr_count; ii++) {
             const IronLIR_Instr *instr = block->instrs[ii];
             if (instr->kind == IRON_LIR_POISON) {
+                /* The lowering that left the placeholder reported why, on
+                 * this line: do not add a second error to it. */
+                bool reported = false;
+                for (int di = 0; di < diags->count && !reported; di++) {
+                    const Iron_Diagnostic *d = &diags->items[di];
+                    reported = d->level == IRON_DIAG_ERROR && d->span.line == instr->span.line &&
+                               d->span.filename && instr->span.filename &&
+                               strcmp(d->span.filename, instr->span.filename) == 0;
+                }
+                if (reported) continue;
                 char msg[256];
                 snprintf(msg, sizeof(msg),
                          "Poison instruction found in block '%s' (lowering error placeholder)",
