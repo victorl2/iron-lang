@@ -1,0 +1,88 @@
+// A task whose body returns nothing has the handle type Task[Void], and
+// `await` of it is a statement with no value (#1545). The handle is
+// written, returned, stored in a field and in a list like any other.
+object Pending {
+    var job: Task[Void]
+    init(c: Channel[Int]) { self.job = start(c, 5) }
+}
+
+func send(c: Channel[Int], n: Int) { c.send(n) }
+
+func start(c: Channel[Int], n: Int) -> Task[Void] {
+    val h = spawn("job") { send(c, n) }
+    return h.take()
+}
+
+func wait_all(jobs: [Task[Void]]) {
+    for i in range(len(jobs)) { await jobs[i] }
+}
+
+func main() {
+    val c = Channel[Int](16)
+
+    // inferred, awaited as a statement
+    val a = spawn("a") { send(c, 1) }
+    await a
+    println("a {c.recv()}")
+
+    // written
+    val b: Task[Void] = spawn("b") { c.send(2) }
+    await b
+    println("b {c.recv()}")
+
+    // a bare return, on some paths only
+    val skip = false
+    val d = spawn("d") {
+        if skip { return }
+        send(c, 3)
+    }
+    await d
+    println("d {c.recv()}")
+
+    // returned from a function and from a lambda
+    val e = start(c, 4)
+    await e
+    println("e {c.recv()}")
+    val make = func() -> Task[Void] {
+        val q = spawn("q") { send(c, 40) }
+        return q.take()
+    }
+    val q = make()
+    await q
+    println("q {c.recv()}")
+
+    // in a field
+    val p = Pending(c)
+    await p.job
+    println("p {c.recv()}")
+
+    // in a list
+    var jobs: [Task[Void]] = []
+    for i in range(3) { jobs.push(start(c, 10)) }
+    wait_all(jobs)
+    println("jobs {c.recv() + c.recv() + c.recv()}")
+    var more: [Task[Void]] = []
+    more.push(start(c, 6))
+    await more.pop()
+    println("pop {c.recv()}")
+
+    // a task that awaits one, and a task whose value is a handle
+    val outer = spawn("outer") {
+        val inner = spawn("inner") { send(c, 7) }
+        await inner
+    }
+    await outer
+    println("outer {c.recv()}")
+    val giver = spawn("giver") {
+        val inner = spawn("inner") { send(c, 8) }
+        return inner.take()
+    }
+    val given = await giver
+    await given
+    println("given {c.recv()}")
+
+    // beside a task with a value
+    val n = spawn("n") { return 9 }
+    val v = await n
+    println("n {v}")
+}

@@ -1,0 +1,11 @@
+// A type parameter that a Task[Void] would make Void (#1545).
+func f() {}
+func finish[T](h: Task[T]) -> T { return await h }
+func keep[T](h: Task[T]) {}
+
+func main() {
+    val a = spawn("a") { f() }
+    finish(a)                                        // E0388
+    val b = spawn("b") { f() }
+    keep(b)                                          // E0388
+}

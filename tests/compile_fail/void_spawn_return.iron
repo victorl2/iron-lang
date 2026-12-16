@@ -1,0 +1,12 @@
+// A spawn body that returns a call that returns nothing, or the await of
+// a task that returns nothing (#1545): it passed checking and failed in
+// the build.
+func f() {}
+
+func main() {
+    val a = spawn("a") { return f() }                // E0388
+    await a
+    val b = spawn("b") { f() }
+    val c = spawn("c") { return await b }            // E0388
+    await c
+}

@@ -377,9 +377,10 @@ Iterating a string with `for` yields one-character strings.
 written in three places only:
 
 - **As a result type**: of a function, a method, a lambda, an interface
-  method and a function type (`func() -> Void`, section 2.5). The result is
-  `Void` itself: `-> Void?`, `-> [Void]` and `-> (Void, Int)` are not
-  results of type `Void`.
+  method and a function type (`func() -> Void`, section 2.5), and of a
+  task: `Task[Void]` is the handle of a `spawn` whose body returns nothing
+  (section 7.1). The result is `Void` itself: `-> Void?`, `-> [Void]`,
+  `-> (Void, Int)` and `Task[Void?]` are not results of type `Void`.
 - **As the pointee of an opaque unchecked pointer**: `*unchecked Void`,
   its nullable form `?*unchecked Void`, and `Ptr.cast[Void](p)`
   (section 6.5).
@@ -400,19 +401,22 @@ where the code is written:
   field, an enum payload, a tuple element, `Void?`, a list or fixed array
   of `Void`, a checked pointer `*Void`, `shared Void` and `weak Void`, and
   a type argument of anything that is not an enum (`Map[String, Void]`,
-  `Set[Void]`, `Channel[Void]`, `Box[Void]`, `Mutex[Void]`, `Task[Void]`,
+  `Set[Void]`, `Channel[Void]`, `Box[Void]`, `Mutex[Void]`,
   `View[Void]`, `Simd[Void, 4]`, a generic object `Cell[Void]`, a generic
   function `f[Void](...)`);
-- a call that returns nothing, used as a value: the initializer of a
-  binding (`val x = f()`), an argument, an operand (`f() == f()`), an
+- a call that returns nothing, or the `await` of a task that returns
+  nothing, used as a value: the initializer of a binding (`val x = f()`,
+  `val x = await h`), an argument, an operand (`f() == f()`), an
   element of a list or tuple, the right side of an assignment, a
   condition, the operand of `heap` or `shared`, a part of an interpolated
-  string. Such a call is a statement of its own;
+  string, the value of a `return` in a `spawn` body. Such a call or
+  `await` is a statement of its own;
 - a type parameter of a generic function, method or object that inference
   would make `Void`: `apply(f)` for `func apply[U](g: func() -> U) -> U`
   and an `f` that returns nothing, `count(r)` for
   `func count[T](r: Result[T, Int])` and a `Result[Void, Int]`, and
-  `xs.map(log)` for a `log` that returns nothing (a list of `Void`).
+  `xs.map(log)` for a `log` that returns nothing (a list of `Void`), and
+  `finish(h)` for `func finish[T](h: Task[T]) -> T` and a `Task[Void]`.
 
 The lowercase word `void` is not a type: it is an ordinary identifier.
 
@@ -7479,6 +7483,12 @@ which order.
 `spawn("name") { body }` runs the body concurrently and evaluates to a
 handle of type `Task[T]`, where `T` is the type of the returned value.
 `await handle` blocks until the task finishes and yields that value.
+A body that returns nothing (no `return`, or only bare `return`s) gives a
+`Task[Void]`: `await` of it waits for the task and has no value, so it is
+written as a statement of its own, like a call of a function that returns
+nothing (`E0388` when it is used as a value, section 2.1.1). `Task[Void]`
+is written wherever a handle type is: a binding, a parameter, a result, a
+field, a `[Task[Void]]` list.
 A handle can be awaited once (`E0325`). Its `take()` method transfers the
 right to await to a new handle. This lets a function return a handle or
 store it in a field or a list. For example, `jobs.push(h.take())` moves a
@@ -10169,7 +10179,7 @@ codes cited in this manual:
 | E0381 | a call in a function checked as `strict` can reach a function that is not verified and not enforced |
 | E0382 | `//iron:summary` outside the standard library and library stubs (summaries are inferred for Iron code and declared only by the standard library); in those, a malformed one, or one above a declaration that is not a function without an Iron body; a malformed `//iron:stamp`, or one outside a library stub; `//iron:changes` outside a library stub, or not above a function or method |
 | E0383 | pointee access or arithmetic on an opaque unchecked pointer |
-| E0388 | `Void` outside a result type, `*unchecked Void` and a type argument of an enum (2.1.1) |
+| E0388 | `Void` outside a result type (of a function or of a task, `Task[Void]`), `*unchecked Void` and a type argument of an enum; a call or an `await` that gives nothing, used as a value (2.1.1) |
 | E0389 | an assignment whose target is not a variable, a field or an element (4.3) |
 | E0390 | a public function does more with what it is given than its contract in `iron.borrow` states, or has a lower stamp (6.9.17); as a note, each difference that makes the file out of date |
 | E0391 | `iron.borrow` has a line the compiler does not write, cannot be read or written, or, under `iron check`, is out of date |
