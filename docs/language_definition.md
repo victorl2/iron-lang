@@ -8217,15 +8217,61 @@ implicitly (`E0328`, `E0286`): write `try r.take()` or `try r.copy()`.
 left to right, and a `try` returns before anything to its right is
 evaluated: in `f(a(), try b(), c())`, `a` and `b` are called, and `c`
 only when `b` gave an `Ok`; what `a` returned is dropped on the early
-return. There is one exception: a string, list, map or object that the
-statement reads from a binding or a field to the left of a `try` is read
-when the operation that uses it runs, after the `try`. It is visible only
-when the tried call itself changes that binding or field: in
-`join(name, try rename())` with a `rename` that assigns the `var name`,
-`join` receives the new name. Numbers and Booleans are read in order.
+return. A number or a Boolean read to the left of a `try` has the value
+it had when it was read. A string, a list, a map or an object to the left
+of a `try` is read where it is used, after the tried call, so the
+statement is refused (`E0347`, when the program is built) unless it reads
+the same value there: a literal, a `val`, a parameter, a global `val`, a
+local `var` that no closure or pointer shares and that the rest of the
+statement does not name, or a value built from these. A field or an
+element is not one of them, because the tried call could reach it through
+a handle or a pointer; the receiver of a method call and the list of an
+index are places, read when the call or the read runs. The help says what
+to do: bind the operand, or the value of the `try`, to a `val` first.
 
-**Positions not available yet.** A few positions are rejected when the
-program is built (`E0347`), with the help to bind the value first
+```iron
+object Order {
+    val symbol: String
+    val quantity: Int
+}
+
+func price(o: Order) -> Result[Float, String] {
+    if o.quantity <= 0 { return Result.Err("{o.symbol}: no quantity") }
+    return Result.Ok(101.5)
+}
+
+func label(symbol: String, price: Float) -> String {
+    return "{symbol} at {price}"
+}
+
+func describe(o: Order) -> Result[String, String] {
+    val p = try price(o)          -- label(o.symbol, try price(o)) is E0347
+    return Result.Ok(label(o.symbol, p))
+}
+
+func main() {
+    match describe(Order("ES", 2)) {
+        Result.Ok(text) -> println(text)
+        Result.Err(why) -> println(why)
+    }
+    match describe(Order("NQ", 0)) {
+        Result.Ok(text) -> println(text)
+        Result.Err(why) -> println(why)
+    }
+}
+```
+
+```output
+ES at 101.5
+NQ: no quantity
+```
+
+A `try` written before a `match` that gives a value in the same statement
+is `E0399` (section 4.7.1): the match is evaluated first. The other way
+round, and a `try` in an arm or as the subject, are fine.
+
+**Positions not available yet.** A few more positions are rejected when
+the program is built (`E0347`), with the help to bind the value first
 (`val x = try f()` on a line of its own): a `try` in the value of an
 assignment whose target runs code (`xs[next()] = try f()`), a `try` after
 a `heap` or arena allocation, a slice or a lambda that captures in the
@@ -9738,7 +9784,7 @@ codes cited in this manual:
 | <!-- unreleased -->E0342 | `try` where the error has nowhere to go: the function (the innermost lambda) does not return a `Result`, or it is `main`, an `init`, `drop` or `copy` body, a `spawn` or `parallel for` body, or a global's initializer (9.1.2)<!-- /unreleased --> |
 | <!-- unreleased -->E0343, E0344 | `try` on a `Result` whose error type is not the one the function returns; `try` in a `defer` body (9.1.2)<!-- /unreleased --> |
 | E0346 | a `for` loop body adds to, removes from or replaces the list it iterates |
-| <!-- unreleased -->E0347 | `try` in a position that is not available yet, reported when the program is built (9.1.2)<!-- /unreleased --> |
+| <!-- unreleased -->E0347 | `try` in a position that is not available yet, or after an operand that the tried call could change; reported when the program is built (9.1.2)<!-- /unreleased --> |
 | E0350, E0351 | static function called on a value; method called through the type name |
 | E0352, E0353 | implementor's function static where the interface's is not (or the reverse); implementor's parameters or result differ from the interface signature |
 | E0354 | static function, or method built from `Self`, called through an interface value |

@@ -426,6 +426,7 @@ typedef struct {
      * and the temporaries an earlier statement carried over to this one
      * when they are not in statement_temps. */
     struct TryHoist *try_hoists;
+    IronHIR_Expr    *try_root;       /* the expression whose `try`s are being evaluated ahead */
     StatementTemp   *try_carried;
 
     /* Current function state */
@@ -5675,6 +5676,22 @@ static void try_unsupported(HIR_to_LIR_Ctx *ctx, Iron_Span span) {
                    "bind the value first: `val x = try ...` on a line of its own, then use x");
 }
 
+/* An operand to the left of a `try` that is read after it. */
+static void try_order_error(HIR_to_LIR_Ctx *ctx, Iron_Span span) {
+    if (!ctx->diags) return;
+    for (int i = ctx->diags->count - 1; i >= 0; i--) {
+        const Iron_Diagnostic *d = &ctx->diags->items[i];
+        if (d->code == IRON_ERR_TRY_POSITION && d->span.line == span.line &&
+            d->span.filename && span.filename && strcmp(d->span.filename, span.filename) == 0)
+            return;
+    }
+    iron_diag_emit(ctx->diags, ctx->lir_arena, IRON_DIAG_ERROR, IRON_ERR_TRY_POSITION, span,
+                   "this is evaluated before a 'try' in the same statement, and the tried "
+                   "expression may change it",
+                   "bind it to a `val` before this statement, or bind the value of the 'try' "
+                   "first: `val x = try ...`");
+}
+
 /* The operands of `e` in the order they are evaluated (an stb_ds array
  * the caller frees). *ordered is false for a kind whose order of
  * evaluation is not relied on here. */
@@ -5945,7 +5962,65 @@ static void try_eval(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e) {
 /* Evaluate now, in the order of the program, what `e` evaluates up to and
  * including its last `try`; with `whole`, everything of `e` that runs
  * code. */
+static bool type_view_needed(HIR_to_LIR_Ctx *ctx, IronHIR_VarId vid);
+
+/* How often `e` names the binding `vid`. */
+static int try_names(IronHIR_Expr *e, IronHIR_VarId vid, int depth) {
+    if (!e || depth > 256) return 2;
+    if (e->kind == IRON_HIR_EXPR_IDENT) return e->ident.var_id == vid ? 1 : 0;
+    bool ordered;
+    IronHIR_Expr **ops = try_operands(e, &ordered);
+    int n = 0;
+    for (int i = 0; i < (int)arrlen(ops) && n < 2; i++) n += try_names(ops[i], vid, depth + 1);
+    arrfree(ops);
+    return n > 2 ? 2 : n;
+}
+
+/* `e` runs no code and is read where it is used, after the `try`s to its
+ * right. Program order (manual 7.5.1) holds when it reads the same value
+ * there: a literal, a binding that nothing but a statement naming it can
+ * change and that the rest of the statement does not name, or a value
+ * built from such parts. A field or an element can be reached through a
+ * handle or a pointer the tried call does not name, as for a value match
+ * (E0399), so it is not one. */
+static bool try_stable(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e, int depth) {
+    if (!e) return true;
+    if (depth > 64) return false;
+    switch ((int)e->kind) {
+    case IRON_HIR_EXPR_INT_LIT: case IRON_HIR_EXPR_FLOAT_LIT: case IRON_HIR_EXPR_STRING_LIT:
+    case IRON_HIR_EXPR_BOOL_LIT: case IRON_HIR_EXPR_NULL_LIT: case IRON_HIR_EXPR_FUNC_REF:
+        return true;
+    case IRON_HIR_EXPR_IDENT: {
+        IronHIR_VarId vid = e->ident.var_id;
+        if (vid == IRON_HIR_VAR_INVALID) {
+            const IronHIR_Global *g = find_module_global(ctx, e->ident.name);
+            return g && !g->is_mutable;
+        }
+        if ((ptrdiff_t)vid >= arrlen(ctx->hir->name_table)) return false;
+        if (type_view_needed(ctx, vid)) return false;
+        if (!ctx->hir->name_table[vid].is_mutable) return true;
+        return ctx->try_root && try_names(ctx->try_root, vid, 0) == 1;
+    }
+    default: break;
+    }
+    if (iron_hir_expr_is_place(e)) return false;
+    bool ordered;
+    IronHIR_Expr **ops = try_operands(e, &ordered);
+    bool stable = ordered && arrlen(ops) > 0;
+    for (int i = 0; i < (int)arrlen(ops) && stable; i++) stable = try_stable(ctx, ops[i], depth + 1);
+    arrfree(ops);
+    return stable;
+}
+
+static void try_walk_operand(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e, bool whole, bool as_place);
+
 static void try_walk(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e, bool whole) {
+    try_walk_operand(ctx, e, whole, false);
+}
+
+/* `as_place`: the expression is a receiver, an indexed list or the object
+ * of a field read, which is a place, read when the call or the read runs. */
+static void try_walk_operand(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e, bool whole, bool as_place) {
     if (!e || !ctx->current_block || block_is_terminated(ctx->current_block)) return;
     bool has = expr_has_try(e);
     if (!has && !whole) return;
@@ -5963,11 +6038,20 @@ static void try_walk(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e, bool whole) {
         OperandScan scan = { IRON_HIR_VAR_INVALID, false, false, ctx };
         operand_scan(e, &scan, 0);
         if (!scan.runs) {
-            /* A number or a Bool read from a place is copied in order. */
-            if (place && e->type && (e->type->kind == IRON_TYPE_BOOL || iron_type_is_numeric(e->type))) {
+            bool scalar = e->type && (e->type->kind == IRON_TYPE_BOOL || iron_type_is_numeric(e->type));
+            if (try_stable(ctx, e, 0)) return;
+            if (scalar && place) {
+                /* A number or a Bool read from a place is copied in order. */
                 IronLIR_ValueId v = lower_expr(ctx, e);
                 if (ctx->current_block && !block_is_terminated(ctx->current_block))
                     try_wait(ctx, e, v, e->type, false, false, e->span);
+            } else if (scalar) {
+                /* Arithmetic over places: its value is taken in order. */
+                try_hoist_value(ctx, e);
+            } else if (!as_place) {
+                /* A string, a list or an object that could change before
+                 * it is read: refused rather than read out of order. */
+                try_order_error(ctx, e->span);
             }
             return;
         }
@@ -5986,7 +6070,13 @@ static void try_walk(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e, bool whole) {
     if (!ordered) {
         try_unsupported(ctx, e->span);
     } else {
-        for (int i = 0; i < n; i++) try_walk(ctx, ops[i], whole || i < last);
+        for (int i = 0; i < n; i++) {
+            bool object = i == 0 &&
+                          (e->kind == IRON_HIR_EXPR_METHOD_CALL || e->kind == IRON_HIR_EXPR_FIELD_ACCESS ||
+                           e->kind == IRON_HIR_EXPR_INDEX || e->kind == IRON_HIR_EXPR_SLICE ||
+                           (e->kind == IRON_HIR_EXPR_CALL && e->call.callee == ops[0]));
+            try_walk_operand(ctx, ops[i], whole || i < last, object);
+        }
         if (whole && has && !place && ctx->current_block && !block_is_terminated(ctx->current_block))
             try_hoist_value(ctx, e);
     }
@@ -6008,7 +6098,10 @@ static void try_region_end(HIR_to_LIR_Ctx *ctx, ptrdiff_t mark, Iron_Span span) 
 static IronLIR_ValueId lower_expr_region(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e) {
     if (!ctx->hir->try_count || !expr_has_try(e)) return lower_expr(ctx, e);
     ptrdiff_t mark = arrlen(ctx->try_hoists);
+    IronHIR_Expr *outer_root = ctx->try_root;
+    ctx->try_root = e;
     try_walk(ctx, e, false);
+    ctx->try_root = outer_root;
     IronLIR_ValueId v = IRON_LIR_VALUE_INVALID;
     if (ctx->current_block && !block_is_terminated(ctx->current_block)) v = lower_expr(ctx, e);
     try_region_end(ctx, mark, e->span);
@@ -6415,7 +6508,12 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
     if (ctx->hir->try_count) {
         ctx->try_carried = stmt->temps_to_next ? carried : NULL;
         IronHIR_Expr *try_root = try_stmt_root(ctx, stmt);
-        if (try_root && expr_has_try(try_root)) try_walk(ctx, try_root, false);
+        if (try_root && expr_has_try(try_root)) {
+            IronHIR_Expr *outer_root = ctx->try_root;
+            ctx->try_root = try_root;
+            try_walk(ctx, try_root, false);
+            ctx->try_root = outer_root;
+        }
     }
 
     if (ctx->current_block && !block_is_terminated(ctx->current_block))

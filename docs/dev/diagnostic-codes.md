@@ -173,7 +173,7 @@ the invalid internal state being reported.
 | E0344 | `IRON_ERR_TRY_IN_DEFER` | `try` appears in a `defer` body, which runs while its scope exits and cannot return. | `defer { try close() }` | emitted |
 | E0345 | `IRON_ERR_GLOBAL_INIT_CYCLE` | Global initialization dependency graph has a cycle. | `val a = b` and `val b = a`. | emitted |
 | E0346 | `IRON_ERR_LIST_CHANGED_IN_LOOP` | A `for` loop body adds to, removes from or replaces the list it iterates (a lambda in the body is covered by the loop's run-time pin instead). | `for x in xs { xs.push(x) }` | emitted |
-| E0347 | `IRON_ERR_TRY_POSITION` | `try` in a position whose order of evaluation the code generator does not keep yet; reported when the program is built, not by `check`. | `xs[next()] = try g()`, `f(heap P(1), try g())`. | emitted |
+| E0347 | `IRON_ERR_TRY_POSITION` | `try` in a position whose order of evaluation the code generator does not keep yet, or to the right of a string, list or object operand that the tried call could change; reported when the program is built, not by `check`. | `xs[next()] = try g()`, `f(heap P(1), try g())`, `label(o.symbol, try price(o))`. | emitted |
 | E0350 | `IRON_ERR_STATIC_ON_VALUE` | Static function is called through a value. | `value.parse(text)` for a static `parse`. | emitted |
 | E0351 | `IRON_ERR_METHOD_ON_TYPE` | Instance method is called through a type. | `Point.move()` when `move` uses `self`. | emitted |
 | E0352 | `IRON_ERR_IFACE_STATIC_MISMATCH` | Interface and implementor disagree about `static`. | Static interface function implemented as a method. | emitted |

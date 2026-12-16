@@ -1,0 +1,88 @@
+-- try (#2037): operands are evaluated from left to right around a try.
+-- A number read before a try keeps the value it had; a call written
+-- before a try runs before it and its result is dropped when the try
+-- returns; nothing written after a failing try runs.
+var count = 1
+val prefix = "id"
+
+object Log {
+    val name: String
+    drop { println("  drop {self.name}") }
+}
+
+func bump() -> Result[Int, String] {
+    count += 10
+    return Result.Ok(count)
+}
+func fail(why: String) -> Result[Int, String] {
+    println("  fail {why}")
+    return Result.Err(why)
+}
+func say(what: String) -> Int {
+    println("  say {what}")
+    return what.len()
+}
+func mk(name: String) -> Log {
+    println("  make {name}")
+    return Log(name)
+}
+func add(a: Int, b: Int) -> Int { return a + b }
+func add3(a: Int, b: Int, c: Int) -> Int { return a + b + c }
+func tag(s: String, n: Int) -> String { return "{s}-{n}" }
+func keep(l: Log, n: Int) -> Int { return n + l.name.len() }
+
+-- `count` is 1 when it is read, 11 after the tried call.
+func number_before() -> Result[Int, String] {
+    return Result.Ok(add(count, try bump()))
+}
+-- The sum is taken before the tried call as well.
+func arithmetic_before() -> Result[Int, String] {
+    return Result.Ok(add(count + 1, try bump()))
+}
+-- A global val, a parameter, a local val and a local var named once
+-- cannot change while the tried call runs.
+func stable(p: String) -> Result[String, String] {
+    val local = p + "!"
+    var once = "v"
+    val a = tag(prefix, try bump())
+    val b = tag(p, try bump())
+    val c = tag(local, try bump())
+    val d = tag(once, try bump())
+    once = "w"
+    return Result.Ok("{a} {b} {c} {d} {once}")
+}
+-- Calls run in the order written; the third is not reached.
+func calls(stop: Bool) -> Result[Int, String] {
+    if stop {
+        return Result.Ok(add3(say("first"), try fail("second"), say("third")))
+    }
+    return Result.Ok(add3(say("first"), try bump(), say("third")))
+}
+-- A value made before a failing try is dropped by the early return.
+func made_before(stop: Bool) -> Result[Int, String] {
+    if stop {
+        return Result.Ok(keep(mk("early"), try fail("stop")))
+    }
+    return Result.Ok(keep(mk("kept"), try bump()))
+}
+
+func show(what: String, r: Result[Int, String]) {
+    match r {
+        Result.Ok(v) -> println("{what}: Ok {v}")
+        Result.Err(e) -> println("{what}: Err {e}")
+    }
+}
+
+func main() {
+    show("number_before", number_before())
+    show("arithmetic_before", arithmetic_before())
+    match stable("p") {
+        Result.Ok(s) -> println("stable: {s}")
+        Result.Err(e) -> println("stable: Err {e}")
+    }
+    show("calls", calls(false))
+    show("calls stop", calls(true))
+    show("made_before", made_before(false))
+    show("made_before stop", made_before(true))
+    println("count {count}")
+}

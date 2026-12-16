@@ -1,0 +1,17 @@
+number_before: Ok 12
+arithmetic_before: Ok 33
+stable: id-31 p-41 p!-51 v-61 w
+  say first
+  say third
+calls: Ok 81
+  say first
+  fail second
+calls stop: Err second
+  make kept
+  drop kept
+made_before: Ok 85
+  make early
+  fail stop
+  drop early
+made_before stop: Err stop
+count 81
