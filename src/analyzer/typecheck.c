@@ -16317,8 +16317,8 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
                 /* One warning for a statement: the body of a generic
                  * function is checked once for each instance, and each
                  * names another Result. The first one is kept. */
-                bool reported = false;
-                for (int i = 0; st && i < ctx->diags->count && !reported; i++) {
+                bool reported = !is_prelude_result(st);
+                for (int i = 0; i < ctx->diags->count && !reported; i++) {
                     const Iron_Diagnostic *o = &ctx->diags->items[i];
                     reported = o->code == IRON_WARN_RESULT_DISCARDED &&
                                o->level == IRON_DIAG_WARNING &&
@@ -16329,7 +16329,7 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
                                 (o->span.filename && node->span.filename &&
                                  strcmp(o->span.filename, node->span.filename) == 0));
                 }
-                if (!reported && is_prelude_result(st)) {
+                if (!reported) {
                     bool call = node->kind == IRON_NODE_CALL || node->kind == IRON_NODE_METHOD_CALL;
                     char msg[512];
                     snprintf(msg, sizeof(msg),
