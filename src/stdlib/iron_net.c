@@ -2007,6 +2007,33 @@ static void dns_worker_fn(void *arg) {
      * will access it from another thread. */
 }
 
+/* Test hook (iron_net_test_before_dns_deadline): called with the wait of a
+ * lookup after its job is submitted and before its deadline is first
+ * looked at, so that a test can hold the caller until the worker has
+ * finished. NULL outside that test. */
+static void (*_Atomic g_test_before_dns_deadline)(Iron_PoolWait *);
+
+void iron_net_test_before_dns_deadline(void (*hook)(Iron_PoolWait *)) {
+    atomic_store(&g_test_before_dns_deadline, hook);
+}
+
+/* The caller of a lookup stops waiting (its time is up, or the wait
+ * failed). A worker that is still in getaddrinfo owns the job from here
+ * and is counted as leaked so that the pool can start another. A worker
+ * that finished between the caller's last wait and this call handed the
+ * job to the caller and frees nothing: the job is freed here, and no
+ * worker is counted as leaked, because none is stuck (#1852). */
+static void dns_give_up(DnsJob *job) {
+    if (Iron_poolwait_set_abandoned(job->wait)) {
+        Iron_pool_mark_one_leaked(Iron_io_pool);
+        return;
+    }
+    if (job->result) freeaddrinfo(job->result);
+    Iron_poolwait_destroy(job->wait);
+    iron_string_release(&job->name_copy);
+    free(job);
+}
+
 /* Convert a linked list of addrinfo results into an Iron_List_Iron_Address.
  * Malloc-backed: items buffer is freed by the caller (Iron runtime or
  * the Unity test's direct free(r.v0.items)). */
@@ -2128,6 +2155,8 @@ Iron_Result_AddressList_NetError Iron_Net_lookup_host_result(Iron_String name,
     Iron_pool_submit(Iron_io_pool, dns_worker_fn, job);
 
     Iron_Deadline dl = Iron_deadline_from_timeout_ms(timeout_ms);
+    void (*before_deadline)(Iron_PoolWait *) = atomic_load(&g_test_before_dns_deadline);
+    if (before_deadline) before_deadline(job->wait);
     bool completed = false;
     while (!completed) {
         int rem = Iron_deadline_remaining_ms(dl);
@@ -2138,9 +2167,11 @@ Iron_Result_AddressList_NetError Iron_Net_lookup_host_result(Iron_String name,
              * Iron_poolwait_worker_finish which sees w->abandoned and
              * runs dns_abandoned_destructor → freeaddrinfo(job->result),
              * Iron_poolwait_destroy(job->wait), free(job). The caller
-             * never touches job/wait again. */
-            Iron_poolwait_set_abandoned(job->wait);
-            Iron_pool_mark_one_leaked(Iron_io_pool);
+             * never touches job/wait again. A worker that finished just
+             * before this is not stuck and frees nothing: dns_give_up
+             * frees its job here. The lookup is a timeout all the same,
+             * its time was up. */
+            dns_give_up(job);
             out.v1 = iron_net_err_timeout();
             return out;
         }
@@ -2152,8 +2183,7 @@ Iron_Result_AddressList_NetError Iron_Net_lookup_host_result(Iron_String name,
             continue;
         } else {
             /* Error path — treat as abandon so the worker cleans up. */
-            Iron_poolwait_set_abandoned(job->wait);
-            Iron_pool_mark_one_leaked(Iron_io_pool);
+            dns_give_up(job);
             out.v1 = iron_net_err_code(IRON_ERR_NET_UNKNOWN);
             return out;
         }

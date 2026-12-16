@@ -1873,6 +1873,12 @@ extern Iron_Pool *Iron_io_pool;
  * result and must destroy it; otherwise the result is stored on the wait
  * struct and the caller is signalled.
  *
+ * The worker may finish between the caller's last wait and its
+ * set_abandoned. set_abandoned decides that under the lock of the wait and
+ * says who owns the result: true, the worker (it has not finished, and
+ * destroys the result when it does); false, the caller (the worker has
+ * finished and handed the result over, as on the path without a timeout).
+ *
  * The wait struct is allocated by the caller via Iron_poolwait_create and
  * always freed by the caller via Iron_poolwait_destroy. The abandoned-flag
  * variant avoids a refcount at the cost of the caller owning the struct's
@@ -1886,7 +1892,7 @@ bool           Iron_poolwait_completed(Iron_PoolWait *w);
 /* Block until the worker signals completion, the timeout expires, or an
  * error occurs. Returns 1 on completed, 0 on timeout, -1 on error. */
 int            Iron_poolwait_wait_ms(Iron_PoolWait *w, int timeout_ms);
-void           Iron_poolwait_set_abandoned(Iron_PoolWait *w);
+bool           Iron_poolwait_set_abandoned(Iron_PoolWait *w);
 void           Iron_poolwait_worker_finish(Iron_PoolWait *w,
                                            void *result,
                                            void (*result_destructor)(void*));

@@ -300,6 +300,11 @@ typedef struct {
  * a failure. */
 Iron_Result_AddressList_NetError Iron_Net_lookup_host_result(Iron_String name, int64_t timeout_ms);
 
+/* Test hook: `hook` is called with the wait of each lookup after its job
+ * is submitted and before its deadline is first looked at; NULL removes
+ * it. A test holds the caller there until the worker has finished. */
+void iron_net_test_before_dns_deadline(void (*hook)(Iron_PoolWait *));
+
 static inline Iron_UdpRecvResult
 Iron_UdpSocket_recvfrom_result(Iron_UdpSocket s, uint8_t *buf,
                                  int64_t cap, int64_t timeout) {

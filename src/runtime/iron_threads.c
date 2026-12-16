@@ -803,11 +803,16 @@ int Iron_poolwait_wait_ms(Iron_PoolWait *w, int timeout_ms) {
     return rc;
 }
 
-void Iron_poolwait_set_abandoned(Iron_PoolWait *w) {
-    if (!w) return;
+bool Iron_poolwait_set_abandoned(Iron_PoolWait *w) {
+    if (!w) return false;
     IRON_MUTEX_LOCK(w->lock);
-    w->abandoned = true;
+    /* A worker that has finished took the branch that hands the result to
+     * the caller and will not look at the flag again: setting it now would
+     * leave the result with nobody (#1852). */
+    bool abandoned = !w->completed;
+    if (abandoned) w->abandoned = true;
     IRON_MUTEX_UNLOCK(w->lock);
+    return abandoned;
 }
 
 void Iron_poolwait_worker_finish(Iron_PoolWait *w,
