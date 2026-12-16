@@ -109,7 +109,11 @@ typedef enum {
 
     /* Contextual address of a place or dereference of a pointer receiver. */
     IRON_HIR_EXPR_ADDR_OF,
-    IRON_HIR_EXPR_DEREF
+    IRON_HIR_EXPR_DEREF,
+    /* `try operand` (#2037): the operand is a Result[T, E]; the value is
+     * the T moved out of its Ok. On an Err the function returns that Err,
+     * as a `return` at that point would. */
+    IRON_HIR_EXPR_TRY
 } IronHIR_ExprKind;
 
 /* ── Binary operator ────────────────────────────────────────────────────── */
@@ -370,6 +374,9 @@ struct IronHIR_Expr {
     IronHIR_ExprKind kind;
     Iron_Span        span;
     Iron_Type       *type;  /* resolved type; NULL before type-checking */
+    /* Whether a `try` is evaluated as part of this expression (not inside
+     * a closure it makes): 0 not computed, 1 no, 2 yes. hir_to_lir.c. */
+    unsigned char    try_state;
 
     union {
         /* IRON_HIR_EXPR_INT_LIT */
@@ -588,6 +595,11 @@ struct IronHIR_Expr {
             IronHIR_Expr     *target;       /* the *T value being deref'd */
             IronHIR_GenSource gen_source;   /* propagated to LIR */
         } deref;
+
+        /* IRON_HIR_EXPR_TRY */
+        struct {
+            IronHIR_Expr *operand;          /* a Result[T, E] */
+        } try_expr;
     };
 };
 
@@ -691,6 +703,9 @@ struct IronHIR_Module {
      * top-level bindings (iron_hir_module_create memsets the struct). */
     IronHIR_Global  *globals;
     int              global_count;
+
+    /* How many `try` expressions the module has (iron_hir_expr_try). */
+    int              try_count;
 
     /* The package words of the library stubs the program was given, in
      * their order (arena-owned array of AST-owned strings): each
@@ -862,6 +877,8 @@ IronHIR_Expr *iron_hir_expr_construct(IronHIR_Module *mod, Iron_Type *type,
 IronHIR_Expr *iron_hir_expr_array_lit(IronHIR_Module *mod, Iron_Type *elem_type,
                                        IronHIR_Expr **elements, int element_count,
                                        Iron_Type *type, Iron_Span span);
+IronHIR_Expr *iron_hir_expr_try(IronHIR_Module *mod, IronHIR_Expr *operand,
+                                Iron_Type *type, Iron_Span span);
 IronHIR_Expr *iron_hir_expr_await(IronHIR_Module *mod, IronHIR_Expr *handle,
                                    Iron_Type *type, Iron_Span span);
 IronHIR_Expr *iron_hir_expr_cast(IronHIR_Module *mod, IronHIR_Expr *value,

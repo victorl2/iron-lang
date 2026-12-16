@@ -67,6 +67,7 @@ typedef enum {
     IRON_TOK_STATIC,     /* `static func`: a function of a type, called as Type.f() (#455). */
     IRON_TOK_SUPER,
     IRON_TOK_TRUE,
+    IRON_TOK_TRY,        /* `try expr`: the Ok value of a Result, or return its Err (#2037). */
     IRON_TOK_UNCHECKED,  /* Phase 16: v4 unchecked pointer-regime keyword (semantics: Phase 25) */
     IRON_TOK_VAL,
     IRON_TOK_VAR,

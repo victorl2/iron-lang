@@ -2223,6 +2223,21 @@ static Iron_Node *iron_parse_primary(Iron_Parser *p) {
             n->operand         = operand;
             return (Iron_Node *)n;
         }
+        /* `try expr` (#2037): the value of an Ok, or return the Err to the
+         * caller. A prefix operator with the binding of the other unary
+         * operators: it takes the postfix chain after it (`try a.b().c()`)
+         * and stops at a binary operator (`try f() + 1` is `(try f()) + 1`). */
+        case IRON_TOK_TRY: {
+            iron_advance(p);
+            Iron_Node *operand = iron_parse_expr_prec(p, PREC_UNARY);
+            Iron_UnaryExpr *n  = ARENA_ALLOC(p->arena, Iron_UnaryExpr);
+            if (!n) { p->in_error_recovery = true; return iron_make_error(p); }
+            n->kind            = IRON_NODE_UNARY;
+            n->span            = iron_span_merge(iron_token_span(p, t), operand->span);
+            n->op              = (Iron_OpKind)IRON_TOK_TRY;
+            n->operand         = operand;
+            return (Iron_Node *)n;
+        }
         /* Unary bitwise NOT (Phase 59) */
         case IRON_TOK_TILDE: {
             iron_advance(p);

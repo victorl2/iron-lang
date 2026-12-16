@@ -1115,6 +1115,8 @@ static void print_node(PrintCtx *ctx, Iron_Node *node) {
             }
             if ((Iron_TokenKind)n->op == IRON_TOK_NOT) {
                 iron_strbuf_appendf(ctx->sb, "not ");
+            } else if ((Iron_TokenKind)n->op == IRON_TOK_TRY) {
+                iron_strbuf_appendf(ctx->sb, "try ");
             } else {
                 iron_strbuf_appendf(ctx->sb, "%s", op_str(n->op));
             }

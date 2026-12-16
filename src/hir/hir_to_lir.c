@@ -330,6 +330,7 @@ static bool rc_expr_transfers_ownership(IronHIR_Expr *e) {
            e->kind == IRON_HIR_EXPR_CALL ||
            e->kind == IRON_HIR_EXPR_METHOD_CALL ||
            e->kind == IRON_HIR_EXPR_AWAIT ||
+           e->kind == IRON_HIR_EXPR_TRY ||     /* moved out of the Ok */
            e->kind == IRON_HIR_EXPR_WEAK_RC_NULL ||
            e->kind == IRON_HIR_EXPR_WEAK_RC_DOWNGRADE ||
            e->kind == IRON_HIR_EXPR_WEAK_RC_UPGRADE;
@@ -394,6 +395,17 @@ typedef struct {
     IronLIR_ValueId active;  /* only needed for a short-circuited operand */
 } StatementTemp;
 
+/* An expression evaluated ahead of the statement it is part of: its value
+ * waits in `slot` until the expression that uses it is lowered. */
+typedef struct TryHoist {
+    IronHIR_Expr   *expr;
+    IronLIR_ValueId slot;      /* IRON_LIR_VALUE_INVALID: no value (Void) */
+    Iron_Type      *type;      /* the type of the stored value */
+    bool            owned;     /* dropped on an early return while it waits */
+    bool            required;  /* the statement must use it: it ran code */
+    bool            used;
+} TryHoist;
+
 /* ── Lowering context ────────────────────────────────────────────────────── */
 typedef struct {
     IronHIR_Module  *hir;
@@ -408,6 +420,13 @@ typedef struct {
      * the first statement after them that is not marked. */
     StatementTemp *carried_temps;
     bool conditional_operand;
+
+    /* `try` (#2037). The expressions of the statement being lowered that
+     * were evaluated ahead of it, innermost region last (see try_walk),
+     * and the temporaries an earlier statement carried over to this one
+     * when they are not in statement_temps. */
+    struct TryHoist *try_hoists;
+    StatementTemp   *try_carried;
 
     /* Current function state */
     IronLIR_Func    *current_func;
@@ -497,6 +516,8 @@ static bool var_is_capture(HIR_to_LIR_Ctx *ctx, IronHIR_VarId vid);
 
 /* ── Forward declarations ────────────────────────────────────────────────── */
 static IronLIR_ValueId lower_expr(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr);
+static IronLIR_ValueId lower_expr_region(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e);
+static void try_unsupported(HIR_to_LIR_Ctx *ctx, Iron_Span span);
 static const char *box_helper_name(HIR_to_LIR_Ctx *ctx, const Iron_Type *elem,
                                    const char *suffix, const Iron_Type **res_elem);
 static void lower_block_stmts(HIR_to_LIR_Ctx *ctx, IronHIR_Block *block);
@@ -2747,7 +2768,7 @@ static IronLIR_ValueId lower_short_circuit_and(HIR_to_LIR_Ctx *ctx,
     Iron_Type *bool_type = iron_type_make_primitive(IRON_TYPE_BOOL);
 
     /* Evaluate left operand in current block */
-    IronLIR_ValueId left_val = lower_expr(ctx, expr->binop.left);
+    IronLIR_ValueId left_val = lower_expr_region(ctx, expr->binop.left);
     IronLIR_Block   *left_block = ctx->current_block;
 
     /* Create rhs_block and merge_block */
@@ -2764,7 +2785,7 @@ static IronLIR_ValueId lower_short_circuit_and(HIR_to_LIR_Ctx *ctx,
     switch_block(ctx, rhs_block);
     bool outer_conditional = ctx->conditional_operand;
     ctx->conditional_operand = true;
-    IronLIR_ValueId right_val = lower_expr(ctx, expr->binop.right);
+    IronLIR_ValueId right_val = lower_expr_region(ctx, expr->binop.right);
     ctx->conditional_operand = outer_conditional;
     IronLIR_Block   *rhs_end_block = ctx->current_block;
     if (!block_is_terminated(rhs_end_block)) {
@@ -2788,7 +2809,7 @@ static IronLIR_ValueId lower_short_circuit_or(HIR_to_LIR_Ctx *ctx,
     Iron_Span span = expr->span;
     Iron_Type *bool_type = iron_type_make_primitive(IRON_TYPE_BOOL);
 
-    IronLIR_ValueId left_val  = lower_expr(ctx, expr->binop.left);
+    IronLIR_ValueId left_val  = lower_expr_region(ctx, expr->binop.left);
     IronLIR_Block   *left_block = ctx->current_block;
 
     IronLIR_Block *rhs_block   = new_block(ctx, make_label(ctx, "or_rhs"));
@@ -2804,7 +2825,7 @@ static IronLIR_ValueId lower_short_circuit_or(HIR_to_LIR_Ctx *ctx,
     switch_block(ctx, rhs_block);
     bool outer_conditional = ctx->conditional_operand;
     ctx->conditional_operand = true;
-    IronLIR_ValueId right_val = lower_expr(ctx, expr->binop.right);
+    IronLIR_ValueId right_val = lower_expr_region(ctx, expr->binop.right);
     ctx->conditional_operand = outer_conditional;
     IronLIR_Block   *rhs_end_block = ctx->current_block;
     if (!block_is_terminated(rhs_end_block)) {
@@ -5498,6 +5519,13 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
         return instr->id;
     }
 
+    case IRON_HIR_EXPR_TRY:
+        /* Every `try` is evaluated ahead of its statement (try_walk) and
+         * read from its slot; one that arrives here stands where that is
+         * not done. */
+        try_unsupported(ctx, span);
+        return iron_lir_poison(ctx->current_func, ctx->current_block, type, span)->id;
+
     case IRON_HIR_EXPR_PATTERN:
         /* Patterns are used as match arm conditions, not standalone expressions.
          * If somehow reached as an expression, emit poison. */
@@ -5594,7 +5622,433 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
 /* A scalar read or an explicit copy has consumed its operand. Release the
  * pins from that operand before a sibling expression can mutate the map.
  * A pin for an outer argument remains live across the consuming call. */
+/* ── try (#2037) ─────────────────────────────────────────────────────────
+ * `try r` gives the value of an Ok and returns an Err to the caller. The
+ * return leaves in the middle of an expression, and the expressions
+ * around it keep what they have evaluated so far in places only they know
+ * (an argument waiting for its call, the fields of an object not built
+ * yet, a pinned list). Nothing here reaches into them. Instead every `try`
+ * of a statement is evaluated before the statement starts:
+ *
+ *   val c = Config(name(), try port(text), try limit(text))
+ *
+ * runs name(), port(text) and its test, limit(text) and its test, in that
+ * order, each into a slot of its own, and then lowers the statement as it
+ * is written, with the three expressions reading their slots (lower_expr
+ * hands a waiting value out in place of lowering the expression again).
+ * So when a `try` returns early, the only values in flight are the ones
+ * waiting in slots (try_hoists) and the statement's temporaries, both
+ * known here, and the scopes, which a `return` unwinds already.
+ *
+ * What is evaluated ahead (try_walk): each `try`, and each operand that is
+ * evaluated before a `try` of the same expression and runs code (a call,
+ * a construction). The order of evaluation of a program stays the one it
+ * is written in, with one exception: a binding, field or element read by
+ * an operation that also has a later `try` operand is read when the
+ * operation runs, after the `try`, unless it is a number or a Bool, which
+ * is copied in order (`f(s, try g())` gives f the text s has after g()).
+ *
+ * `a and try b()` evaluates its right side only sometimes: an `and` / `or`
+ * with a `try` inside is evaluated ahead as a whole, and each of its sides
+ * is a region of its own.
+ *
+ * A position this does not cover is an error (IRON_ERR_LOWER_UNSUPPORTED),
+ * never a guess: a `try` reached by ordinary lowering, a value that waited
+ * and was not used exactly once, an operand kind whose order is not known
+ * here. */
+
+static bool block_is_terminated(IronLIR_Block *block);
+static void emit_defer_cleanup(HIR_to_LIR_Ctx *ctx, IronLIR_Block *after_block,
+                               Iron_Span span);
+
+static void try_unsupported(HIR_to_LIR_Ctx *ctx, Iron_Span span) {
+    if (!ctx->diags) return;
+    iron_diag_emit(ctx->diags, ctx->lir_arena, IRON_DIAG_ERROR, IRON_ERR_LOWER_UNSUPPORTED, span,
+                   "'try' is not supported in this position",
+                   "bind the value first: `val x = try ...` on a line of its own, then use x");
+}
+
+/* The operands of `e` in the order they are evaluated (an stb_ds array
+ * the caller frees). *ordered is false for a kind whose order of
+ * evaluation is not relied on here. */
+static IronHIR_Expr **try_operands(IronHIR_Expr *e, bool *ordered) {
+    IronHIR_Expr **out = NULL;
+    *ordered = true;
+    switch ((int)e->kind) {
+    case IRON_HIR_EXPR_INTERP_STRING:
+        for (int i = 0; i < e->interp_string.part_count; i++) arrput(out, e->interp_string.parts[i]);
+        break;
+    case IRON_HIR_EXPR_BINOP:
+        arrput(out, e->binop.left);
+        arrput(out, e->binop.right);
+        break;
+    case IRON_HIR_EXPR_UNOP: arrput(out, e->unop.operand); break;
+    case IRON_HIR_EXPR_CALL: {
+        /* A callee read from a field comes before the arguments, any
+         * other callee expression after them (see the CALL arm). */
+        IronHIR_Expr *callee = e->call.callee;
+        bool field = callee && callee->kind == IRON_HIR_EXPR_FIELD_ACCESS;
+        if (field) arrput(out, callee);
+        for (int i = 0; i < e->call.arg_count; i++) arrput(out, e->call.args[i]);
+        if (callee && !field) arrput(out, callee);
+        break;
+    }
+    case IRON_HIR_EXPR_METHOD_CALL:
+        arrput(out, e->method_call.object);
+        for (int i = 0; i < e->method_call.arg_count; i++) arrput(out, e->method_call.args[i]);
+        break;
+    case IRON_HIR_EXPR_FIELD_ACCESS: arrput(out, e->field_access.object); break;
+    case IRON_HIR_EXPR_INDEX:
+        arrput(out, e->index.array);
+        arrput(out, e->index.index);
+        break;
+    case IRON_HIR_EXPR_SLICE:
+        arrput(out, e->slice.array);
+        arrput(out, e->slice.start);
+        arrput(out, e->slice.end);
+        break;
+    case IRON_HIR_EXPR_HEAP: arrput(out, e->heap.inner); break;
+    case IRON_HIR_EXPR_RC: arrput(out, e->rc.inner); break;
+    case IRON_HIR_EXPR_ARENA_ALLOC:
+        *ordered = false;
+        arrput(out, e->arena_alloc.inner);
+        arrput(out, e->arena_alloc.arena);
+        break;
+    case IRON_HIR_EXPR_WEAK_RC_DOWNGRADE: arrput(out, e->weak_rc_downgrade.strong_rc_val); break;
+    case IRON_HIR_EXPR_WEAK_RC_UPGRADE: arrput(out, e->weak_rc_upgrade.weak_rc_val); break;
+    case IRON_HIR_EXPR_CONSTRUCT:
+        for (int i = 0; i < e->construct.field_count; i++) arrput(out, e->construct.field_values[i]);
+        break;
+    case IRON_HIR_EXPR_ARRAY_LIT:
+        for (int i = 0; i < e->array_lit.element_count; i++) arrput(out, e->array_lit.elements[i]);
+        break;
+    case IRON_HIR_EXPR_ENUM_CONSTRUCT:
+        for (int i = 0; i < e->enum_construct.arg_count; i++) arrput(out, e->enum_construct.args[i]);
+        break;
+    case IRON_HIR_EXPR_AWAIT: arrput(out, e->await_expr.handle); break;
+    case IRON_HIR_EXPR_CAST: arrput(out, e->cast.value); break;
+    case IRON_HIR_EXPR_IS_NULL: case IRON_HIR_EXPR_IS_NOT_NULL:
+        arrput(out, e->null_check.value);
+        break;
+    case IRON_HIR_EXPR_IS: arrput(out, e->is_check.value); break;
+    case IRON_HIR_EXPR_PARALLEL_FOR:
+        *ordered = false;
+        arrput(out, e->parallel_for.pool);
+        arrput(out, e->parallel_for.range);
+        break;
+    case IRON_HIR_EXPR_COMPTIME: arrput(out, e->comptime.inner); break;
+    case IRON_HIR_EXPR_ADDR_OF:
+        *ordered = false;
+        arrput(out, e->addr_of.target);
+        break;
+    case IRON_HIR_EXPR_DEREF:
+        *ordered = false;
+        arrput(out, e->deref.target);
+        break;
+    case IRON_HIR_EXPR_TRY: arrput(out, e->try_expr.operand); break;
+    default:
+        /* Literals, names, function values: no operand evaluated here. */
+        break;
+    }
+    return out;
+}
+
+/* Is a `try` evaluated as part of `e`? */
+static bool expr_has_try(IronHIR_Expr *e) {
+    if (!e) return false;
+    if (e->try_state) return e->try_state == 2;
+    bool has = e->kind == IRON_HIR_EXPR_TRY;
+    if (!has) {
+        bool ordered;
+        IronHIR_Expr **ops = try_operands(e, &ordered);
+        for (int i = 0; i < (int)arrlen(ops) && !has; i++) has = expr_has_try(ops[i]);
+        arrfree(ops);
+    }
+    e->try_state = has ? 2 : 1;
+    return has;
+}
+
+static bool try_is_short_circuit(const IronHIR_Expr *e) {
+    return e->kind == IRON_HIR_EXPR_BINOP &&
+           (e->binop.op == IRON_HIR_BINOP_AND || e->binop.op == IRON_HIR_BINOP_OR);
+}
+
+/* Record `v`, the value of `e`, as waiting for the expression that uses
+ * `e`. The slot has the type the value has in LIR (a `heap` value is its
+ * handle there, not the HIR type). */
+static void try_wait(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e, IronLIR_ValueId v,
+                     Iron_Type *type, bool owned, bool required, Iron_Span span) {
+    TryHoist h = { e, IRON_LIR_VALUE_INVALID, type, owned, required, false };
+    if (v != IRON_LIR_VALUE_INVALID && type && type->kind != IRON_TYPE_VOID &&
+        ctx->current_block && !block_is_terminated(ctx->current_block)) {
+        h.slot = emit_alloca_in_entry(ctx, type, "__try_wait", span);
+        iron_lir_store(ctx->current_func, ctx->current_block, h.slot, v, span);
+    } else {
+        h.owned = false;
+    }
+    arrput(ctx->try_hoists, h);
+}
+
+/* Evaluate `e` now and let its value wait. */
+static void try_hoist_value(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e) {
+    switch ((int)e->kind) {
+    case IRON_HIR_EXPR_HEAP: case IRON_HIR_EXPR_ARENA_ALLOC: case IRON_HIR_EXPR_SLICE:
+    case IRON_HIR_EXPR_PARALLEL_FOR: case IRON_HIR_EXPR_ADDR_OF: case IRON_HIR_EXPR_DEREF:
+    case IRON_HIR_EXPR_CLOSURE: case IRON_HIR_EXPR_PATTERN:
+        try_unsupported(ctx, e->span);
+        return;
+    default: break;
+    }
+    IronLIR_ValueId v = lower_expr(ctx, e);
+    if (!ctx->current_block || block_is_terminated(ctx->current_block)) return;
+    Iron_Type *vt = e->type;
+    if (v != IRON_LIR_VALUE_INVALID && v < (IronLIR_ValueId)arrlen(ctx->current_func->value_table) &&
+        ctx->current_func->value_table[v] && ctx->current_func->value_table[v]->type)
+        vt = ctx->current_func->value_table[v]->type;
+    /* Whoever uses the value treats it by the expression's kind, as it
+     * would the expression lowered in place: this decides only what an
+     * early return does with it while it waits. */
+    bool owned = e->type && (type_is_rc_like(e->type)
+                                 ? rc_expr_transfers_ownership(e)
+                                 : (!iron_hir_expr_is_place(e) &&
+                                    e->kind != IRON_HIR_EXPR_STRING_LIT &&
+                                    (type_needs_drop(e->type, ctx->program) ||
+                                     resource_destroy_helper(ctx, e->type, &(const Iron_Type *){NULL}))));
+    /* The value as stored must be what the drop is given. */
+    if (owned && vt != e->type && !iron_type_equals(vt, e->type)) {
+        try_unsupported(ctx, e->span);
+        return;
+    }
+    try_wait(ctx, e, v, vt, owned, true, e->span);
+}
+
+/* Drop what waits and the statement's temporaries, then return `ret_slot`
+ * as a `return` statement at this point would. */
+static void try_emit_return(HIR_to_LIR_Ctx *ctx, IronLIR_ValueId ret_slot, Iron_Type *ret_type,
+                            Iron_Span span) {
+    for (ptrdiff_t i = arrlen(ctx->try_hoists); i-- > 0;) {
+        TryHoist *h = &ctx->try_hoists[i];
+        if (!h->owned || h->used || h->slot == IRON_LIR_VALUE_INVALID) continue;
+        if (type_is_rc_like(h->type)) {
+            IronLIR_ValueId hv = iron_lir_load(ctx->current_func, ctx->current_block,
+                                               h->slot, h->type, span)->id;
+            emit_rc_release_for_type(ctx, h->type, hv, span);
+        } else {
+            emit_owned_drop(ctx, h->slot, h->type, span);
+        }
+    }
+    for (ptrdiff_t i = arrlen(ctx->statement_temps); i-- > 0;)
+        finish_statement_temp(ctx, ctx->statement_temps[i], span);
+    for (ptrdiff_t i = arrlen(ctx->try_carried); i-- > 0;)
+        finish_statement_temp(ctx, ctx->try_carried[i], span);
+    if (!ctx->current_block || block_is_terminated(ctx->current_block)) return;
+    IronLIR_Block *exit_block = new_block(ctx, make_label(ctx, "try_return"));
+    ctx->moved_slot = IRON_LIR_VALUE_INVALID;
+    emit_defer_cleanup(ctx, exit_block, span);
+    switch_block(ctx, exit_block);
+    if (!block_is_terminated(ctx->current_block)) {
+        IronLIR_ValueId rv = iron_lir_load(ctx->current_func, ctx->current_block,
+                                           ret_slot, ret_type, span)->id;
+        iron_lir_return(ctx->current_func, ctx->current_block, rv, false, ret_type, span);
+    }
+}
+
+static int try_variant_index(const Iron_Type *t, const char *name) {
+    const Iron_EnumDecl *ed = t && t->kind == IRON_TYPE_ENUM ? t->enu.decl : NULL;
+    for (int i = 0; ed && i < ed->variant_count; i++) {
+        const Iron_EnumVariant *ev = (const Iron_EnumVariant *)ed->variants[i];
+        if (ev && ev->name && strcmp(ev->name, name) == 0) return i;
+    }
+    return -1;
+}
+
+/* Evaluate `try operand`: the value of the Ok waits; on an Err the
+ * function returns it. Every `try` inside the operand was evaluated
+ * before (try_walk), so lowering the operand here leaves nothing behind
+ * that this does not know. */
+static void try_eval(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e) {
+    Iron_Span span = e->span;
+    IronHIR_Expr *op = e->try_expr.operand;
+    Iron_Type *rt = op ? op->type : NULL;                 /* Result[T, E] */
+    Iron_Type *ft = ctx->current_func->return_type;       /* Result[U, E] */
+    int ok_i = try_variant_index(rt, "Ok"), err_i = try_variant_index(rt, "Err");
+    int ret_err_i = try_variant_index(ft, "Err");
+    if (ok_i < 0 || err_i < 0 || ret_err_i < 0 || !rt->enu.variant_payload_types ||
+        !rt->enu.variant_payload_types[err_i] ||
+        enum_has_boxed_payload(rt) || enum_has_boxed_payload(ft)) {
+        try_unsupported(ctx, span);
+        return;
+    }
+    Iron_Type *err_t = rt->enu.variant_payload_types[err_i][0];
+    Iron_Type *ok_t = e->type && e->type->kind != IRON_TYPE_VOID ? e->type : NULL;
+    if (!err_t) { try_unsupported(ctx, span); return; }
+
+    IronLIR_ValueId rv = lower_expr(ctx, op);
+    if (!ctx->current_block || block_is_terminated(ctx->current_block)) return;
+    /* A Result read from a place is copied: the place keeps its own, and
+     * the value and the error leave the copy. */
+    rv = copy_for_new_owner(ctx, op, rv, rt, span);
+    IronLIR_ValueId subj = emit_alloca_in_entry(ctx, rt, "__try_subj", span);
+    iron_lir_store(ctx->current_func, ctx->current_block, subj, rv, span);
+    Iron_Type *int_type = iron_type_make_primitive(IRON_TYPE_INT);
+    IronLIR_ValueId loaded = iron_lir_load(ctx->current_func, ctx->current_block, subj, rt, span)->id;
+    IronLIR_ValueId tag = iron_lir_get_field(ctx->current_func, ctx->current_block,
+                                             loaded, "tag", int_type, span)->id;
+    IronLIR_Block *err_b = new_block(ctx, make_label(ctx, "try_err"));
+    IronLIR_Block *ok_b = new_block(ctx, make_label(ctx, "try_ok"));
+    int64_t *case_values = NULL;
+    IronLIR_BlockId *case_blocks = NULL;
+    arrput(case_values, enum_variant_runtime_value(rt, err_i));
+    arrput(case_blocks, err_b->id);
+    iron_lir_switch(ctx->current_func, ctx->current_block, tag, ok_b->id,
+                    case_values, case_blocks, 1, span);
+    arrfree(case_values);
+    arrfree(case_blocks);
+
+    /* Err: the error moves out of the operand into the function's result. */
+    switch_block(ctx, err_b);
+    {
+        IronLIR_ValueId el = iron_lir_load(ctx->current_func, ctx->current_block, subj, rt, span)->id;
+        IronLIR_ValueId ev = iron_lir_get_field(ctx->current_func, ctx->current_block, el,
+                                                "data.Err._0", err_t, span)->id;
+        IronLIR_ValueId vals[2];
+        vals[0] = iron_lir_const_int(ctx->current_func, ctx->current_block,
+                                     enum_variant_runtime_value(ft, ret_err_i), int_type, span)->id;
+        vals[1] = ev;
+        IronLIR_ValueId res = iron_lir_construct(ctx->current_func, ctx->current_block,
+                                                 ft, vals, 2, span)->id;
+        IronLIR_ValueId ret_slot = emit_alloca_in_entry(ctx, ft, "__try_ret", span);
+        iron_lir_store(ctx->current_func, ctx->current_block, ret_slot, res, span);
+        try_emit_return(ctx, ret_slot, ft, span);
+    }
+
+    /* Ok: the value moves out of the operand and waits for its user. */
+    switch_block(ctx, ok_b);
+    IronLIR_ValueId ov = IRON_LIR_VALUE_INVALID;
+    if (ok_t) {
+        IronLIR_ValueId ol = iron_lir_load(ctx->current_func, ctx->current_block, subj, rt, span)->id;
+        ov = iron_lir_get_field(ctx->current_func, ctx->current_block, ol,
+                                "data.Ok._0", ok_t, span)->id;
+    }
+    bool owned = ok_t && (type_is_rc_like(ok_t) || type_needs_drop(ok_t, ctx->program) ||
+                          resource_destroy_helper(ctx, ok_t, &(const Iron_Type *){NULL}));
+    try_wait(ctx, e, ov, ok_t, owned, true, span);
+}
+
+/* Evaluate now, in the order of the program, what `e` evaluates up to and
+ * including its last `try`; with `whole`, everything of `e` that runs
+ * code. */
+static void try_walk(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e, bool whole) {
+    if (!e || !ctx->current_block || block_is_terminated(ctx->current_block)) return;
+    bool has = expr_has_try(e);
+    if (!has && !whole) return;
+    if (e->kind == IRON_HIR_EXPR_TRY) {
+        try_walk(ctx, e->try_expr.operand, false);
+        if (ctx->current_block && !block_is_terminated(ctx->current_block)) try_eval(ctx, e);
+        return;
+    }
+    if (has && try_is_short_circuit(e)) {
+        try_hoist_value(ctx, e);   /* each side is a region of its own */
+        return;
+    }
+    bool place = iron_hir_expr_is_place(e);
+    if (!has) {
+        OperandScan scan = { IRON_HIR_VAR_INVALID, false, false, ctx };
+        operand_scan(e, &scan, 0);
+        if (!scan.runs) {
+            /* A number or a Bool read from a place is copied in order. */
+            if (place && e->type && (e->type->kind == IRON_TYPE_BOOL || iron_type_is_numeric(e->type))) {
+                IronLIR_ValueId v = lower_expr(ctx, e);
+                if (ctx->current_block && !block_is_terminated(ctx->current_block))
+                    try_wait(ctx, e, v, e->type, false, false, e->span);
+            }
+            return;
+        }
+        if (!place) {
+            try_hoist_value(ctx, e);
+            return;
+        }
+        /* A read through a list, a table or a pointer: what it evaluates
+         * on the way runs now, the read itself where it is used. */
+    }
+    bool ordered;
+    IronHIR_Expr **ops = try_operands(e, &ordered);
+    int n = (int)arrlen(ops), last = -1;
+    for (int i = 0; i < n; i++)
+        if (expr_has_try(ops[i])) last = i;
+    if (!ordered) {
+        try_unsupported(ctx, e->span);
+    } else {
+        for (int i = 0; i < n; i++) try_walk(ctx, ops[i], whole || i < last);
+        if (whole && has && !place && ctx->current_block && !block_is_terminated(ctx->current_block))
+            try_hoist_value(ctx, e);
+    }
+    arrfree(ops);
+}
+
+/* The values evaluated ahead since `mark` have been used by now. */
+static void try_region_end(HIR_to_LIR_Ctx *ctx, ptrdiff_t mark, Iron_Span span) {
+    bool live = ctx->current_block && !block_is_terminated(ctx->current_block);
+    for (ptrdiff_t i = mark; i < arrlen(ctx->try_hoists); i++)
+        if (live && ctx->try_hoists[i].required && !ctx->try_hoists[i].used) {
+            try_unsupported(ctx, ctx->try_hoists[i].expr ? ctx->try_hoists[i].expr->span : span);
+            break;
+        }
+    if (mark < arrlen(ctx->try_hoists)) arrsetlen(ctx->try_hoists, mark);
+}
+
+/* Lower `e` as a region of its own: one side of an `and` / `or`. */
+static IronLIR_ValueId lower_expr_region(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e) {
+    if (!ctx->hir->try_count || !expr_has_try(e)) return lower_expr(ctx, e);
+    ptrdiff_t mark = arrlen(ctx->try_hoists);
+    try_walk(ctx, e, false);
+    IronLIR_ValueId v = IRON_LIR_VALUE_INVALID;
+    if (ctx->current_block && !block_is_terminated(ctx->current_block)) v = lower_expr(ctx, e);
+    try_region_end(ctx, mark, e->span);
+    return v;
+}
+
+/* The expression of `stmt` that is evaluated once, first, when the
+ * statement starts. */
+static IronHIR_Expr *try_stmt_root(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
+    switch ((int)stmt->kind) {
+    case IRON_HIR_STMT_LET:    return stmt->let.init;
+    case IRON_HIR_STMT_RETURN: return stmt->return_stmt.value;
+    case IRON_HIR_STMT_EXPR:   return stmt->expr_stmt.expr;
+    case IRON_HIR_STMT_IF:     return stmt->if_else.condition;
+    case IRON_HIR_STMT_ASSIGN: {
+        /* The target is found after the value here; one that runs code
+         * would run it after the `try`. */
+        OperandScan scan = { IRON_HIR_VAR_INVALID, false, false, ctx };
+        if (expr_has_try(stmt->assign.value)) operand_scan(stmt->assign.target, &scan, 0);
+        if (scan.runs) { try_unsupported(ctx, stmt->span); return NULL; }
+        return stmt->assign.value;
+    }
+    case IRON_HIR_STMT_MATCH:
+    case IRON_HIR_STMT_FOR: {
+        IronHIR_Expr *e = stmt->kind == IRON_HIR_STMT_MATCH ? stmt->match_stmt.scrutinee
+                                                            : stmt->for_loop.iterable;
+        /* A loan kept for the arms or the body belongs to their scope. */
+        if (expr_has_try(e) && iron_hir_scope_map_loans(e)) { try_unsupported(ctx, stmt->span); return NULL; }
+        return e;
+    }
+    default: return NULL;
+    }
+}
+
 static IronLIR_ValueId lower_expr(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
+    /* A value evaluated ahead of its statement (try_walk). */
+    for (ptrdiff_t i = arrlen(ctx->try_hoists); i-- > 0;) {
+        TryHoist *h = &ctx->try_hoists[i];
+        if (h->expr != expr) continue;
+        if (h->used && h->required) try_unsupported(ctx, expr->span);
+        h->used = true;
+        if (h->slot == IRON_LIR_VALUE_INVALID || !ctx->current_block ||
+            block_is_terminated(ctx->current_block))
+            return IRON_LIR_VALUE_INVALID;
+        return iron_lir_load(ctx->current_func, ctx->current_block, h->slot, h->type,
+                             expr->span)->id;
+    }
     ptrdiff_t first = arrlen(ctx->statement_temps);
     IronLIR_ValueId result = lower_expr_inner(ctx, expr);
     if (arrlen(ctx->statement_temps) <= first || !expr || !expr->type) return result;
@@ -5948,6 +6402,16 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
     ctx->carried_temps = NULL;
     ctx->statement_temps = stmt->temps_to_next ? NULL : carried;
 
+    /* The `try` expressions of the statement are evaluated before it. */
+    ptrdiff_t try_mark = arrlen(ctx->try_hoists);
+    StatementTemp *outer_try_carried = ctx->try_carried;
+    if (ctx->hir->try_count) {
+        ctx->try_carried = stmt->temps_to_next ? carried : NULL;
+        IronHIR_Expr *try_root = try_stmt_root(ctx, stmt);
+        if (try_root && expr_has_try(try_root)) try_walk(ctx, try_root, false);
+    }
+
+    if (ctx->current_block && !block_is_terminated(ctx->current_block))
     switch (stmt->kind) {
     case IRON_HIR_STMT_LET: {
         if (stmt->let.type_view) {
@@ -6671,7 +7135,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
 
         /* Header: evaluate condition, branch to body or exit */
         switch_block(ctx, header_block);
-        IronLIR_ValueId cond = lower_expr(ctx, stmt->while_loop.condition);
+        IronLIR_ValueId cond = lower_expr_region(ctx, stmt->while_loop.condition);
         finish_statement_temps(ctx, span);
         if (!block_is_terminated(ctx->current_block)) {
             iron_lir_branch(ctx->current_func, ctx->current_block, cond,
@@ -7550,6 +8014,8 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
     default:
         break;
     }
+    try_region_end(ctx, try_mark, span);
+    ctx->try_carried = outer_try_carried;
     if (stmt->temps_to_next) {
         if (ctx->current_block && !block_is_terminated(ctx->current_block)) {
             for (ptrdiff_t i = 0; i < arrlen(ctx->statement_temps); i++)
@@ -7710,6 +8176,9 @@ static void flatten_func(HIR_to_LIR_Ctx *ctx, IronHIR_Func *hir_func) {
 
     /* Reset per-function maps */
     hmfree(ctx->var_alloca_map);
+    arrfree(ctx->try_hoists);
+    ctx->try_hoists = NULL;
+    ctx->try_carried = NULL;
     hmfree(ctx->take_flags);
     hmfree(ctx->val_binding_map);
     hmfree(ctx->payload_aliases);

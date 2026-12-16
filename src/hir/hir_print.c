@@ -525,6 +525,14 @@ static void print_expr(Iron_StrBuf *sb, const IronHIR_Expr *expr,
         }
         break;
 
+    case IRON_HIR_EXPR_TRY:
+        do_indent(sb, depth);
+        iron_strbuf_appendf(sb, "Try\n");
+        if (expr->try_expr.operand) {
+            print_expr(sb, expr->try_expr.operand, mod, depth + 1, tmp);
+        }
+        break;
+
     case IRON_HIR_EXPR_CAST:
         do_indent(sb, depth);
         iron_strbuf_appendf(sb, "Cast(");
