@@ -72,7 +72,7 @@ enum WebSocketError {
     -- "status", "headers", "upgrade", "connection", "accept",
     -- "extensions", "protocol", "body", "head too large", "closed". For
     -- a server the status is 0 and the text says what makes the request
-    -- no upgrade request: "request", "method", "http version", "body",
+    -- no upgrade request: "method", "http version", "body",
     -- "upgrade", "connection", "version", "key", "protocol".
     Handshake(Int, String),
     -- The peer broke the protocol: the violation ("reserved bits",

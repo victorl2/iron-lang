@@ -1,51 +1,51 @@
 -- Explicit persistent HTTP client and bounded server connection handler.
 import http
 
-func handle_session(connection: HttpConnection) -> Int {
+func handle_session(connection: HttpConnection) -> Result[Void, HttpError] {
     var served = 0
     var running = true
     while running and served < 100 {
         -- 15-second idle deadline for every next request.
-        val request = HttpConnection.read_request(
-            connection, 16384, 1048576, 15000)
-        if request.error != 0 {
-            val error = request.error
-            HttpRequest.release(request)
-            HttpConnection.close(connection)
-            return error
+        match HttpConnection.read_request(connection, 16384, 1048576, 15000) {
+            Result.Ok(request) -> {
+                served += 1
+                val keep = request.keep_alive and served < 100
+                val response = Http.json_response(200, "\{\"status\":\"ok\"\}")
+                val sent = HttpConnection.send_response_keep_alive(
+                    connection, response, keep, 5000)
+                if sent.is_err() {
+                    HttpConnection.close(connection)
+                    return sent
+                }
+                running = keep
+            }
+            Result.Err(e) -> {
+                HttpConnection.close(connection)
+                return Result.Err(e)
+            }
         }
-        served += 1
-        val keep = request.keep_alive and served < 100
-        val response = Http.json_response(200, "\{\"status\":\"ok\"\}")
-        val sent = HttpConnection.send_response_keep_alive(
-            connection, response, keep, 5000)
-        HttpResponse.release(response)
-        HttpRequest.release(request)
-        if sent != 0 {
-            HttpConnection.close(connection)
-            return sent
-        }
-        running = keep
     }
     HttpConnection.close(connection)
-    return 0
+    return Result.Ok()
+}
+
+func status(response: Result[HttpResponse, HttpError]) -> String {
+    match response {
+        Result.Ok(answer) -> return "{answer.status}"
+        Result.Err(e) -> return "{e}"
+    }
 }
 
 func main() {
-    val opened = HttpClient.open(
-        "http://127.0.0.1:8080", "", false, 4, 30000)
-    if opened.error != 0 {
-        println("client failed: {opened.error} {opened.error_message}")
-        HttpClientResult.release(opened)
-        return
+    match HttpClient.open("http://127.0.0.1:8080", "", false, 4, 30000) {
+        Result.Ok(client) -> {
+            val first = HttpClient.request(
+                client, "GET", "/api/status", "", "", 1048576, 5000)
+            val second = HttpClient.request(
+                client, "GET", "/api/status", "", "", 1048576, 5000)
+            println("first={status(first)} second={status(second)}")
+            HttpClient.close(client)
+        }
+        Result.Err(e) -> println("client failed: {e}")
     }
-    val first = HttpClient.request(
-        opened.client, "GET", "/api/status", "", "", 1048576, 5000)
-    val second = HttpClient.request(
-        opened.client, "GET", "/api/status", "", "", 1048576, 5000)
-    println("first={first.status} second={second.status}")
-    HttpClient.close(opened.client)
-    HttpResponse.release(first)
-    HttpResponse.release(second)
-    HttpClientResult.release(opened)
 }

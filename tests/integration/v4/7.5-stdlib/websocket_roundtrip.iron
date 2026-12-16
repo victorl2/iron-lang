@@ -3,32 +3,22 @@ import http
 import websocket
 
 func serve_one(server: HttpServer) -> Int {
-    val accepted = HttpServer.accept(server, 5000)
-    if accepted.error != 0 {
-        val error = accepted.error
-        HttpConnectionResult.release(accepted)
-        return error
-    }
-    val request = HttpConnection.read_request(accepted.connection, 16384, 1024, 5000)
-    if request.error != 0 {
-        val error = request.error
-        HttpRequest.release(request)
-        HttpConnection.close(accepted.connection)
-        HttpConnectionResult.release(accepted)
-        return error
-    }
-    val upgraded = HttpConnection.upgrade_websocket(accepted.connection, request, 4096, 5000)
-    HttpRequest.release(request)
-    match upgraded {
-        Result.Ok(socket) -> {
-            HttpConnectionResult.release(accepted)
-            return echo_one(socket)
+    match HttpServer.accept(server, 5000) {
+        Result.Ok(connection) -> {
+            match HttpConnection.read_request(connection, 16384, 1024, 5000) {
+                Result.Ok(request) -> {
+                    match HttpConnection.upgrade_websocket(connection, request, 4096, 5000) {
+                        Result.Ok(socket) -> return echo_one(socket)
+                        Result.Err(_) -> {
+                            -- The connection is still this function's.
+                            HttpConnection.close(connection)
+                        }
+                    }
+                }
+                Result.Err(_) -> HttpConnection.close(connection)
+            }
         }
-        Result.Err(_) -> {
-            -- The connection is still this function's.
-            HttpConnection.close(accepted.connection)
-            HttpConnectionResult.release(accepted)
-        }
+        Result.Err(_) -> {}
     }
     return -1
 }
@@ -66,15 +56,10 @@ func echo_one(socket: WebSocket) -> Int {
 }
 
 func main() {
-    val listening = Http.listen("127.0.0.1", 0)
-    if listening.error != 0 {
-        println("websocket failed: {listening.error}")
-        HttpServerResult.release(listening)
-        return
-    }
-    val port = HttpServer.port(listening.server)
+    val server = Http.listen("127.0.0.1", 0).expect("the server listens")
+    val port = HttpServer.port(server).expect("the server has a port")
     val server_task = spawn("websocket-server") {
-        return serve_one(listening.server)
+        return serve_one(server)
     }
     val url = "ws://127.0.0.1:{port}/echo"
     var echoed = ""
@@ -99,8 +84,7 @@ func main() {
     }
     url.release()
     val server_error = await server_task
-    HttpServer.close(listening.server)
-    HttpServerResult.release(listening)
+    HttpServer.close(server)
     if closed and echoed == "pure Iron websocket" and server_error == 0 {
         println("websocket roundtrip ok")
     } else {

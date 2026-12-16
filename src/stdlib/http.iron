@@ -3,8 +3,81 @@
 -- The API deliberately exposes accept/read/respond as separate blocking
 -- operations. Iron programs choose their own concurrency policy with
 -- spawn/await instead of the HTTP layer creating an invisible scheduler.
--- All timeouts are milliseconds. Transport failures use the existing
--- IRON_ERR_NET_* range (1000..); HTTP parse/policy failures use 5000...
+-- All timeouts are milliseconds.
+--
+-- An operation that can fail returns a Result whose error is an HttpError:
+-- which failure it was and what is known about it (the phase, the status
+-- read so far, the system's error number, the limit, the count). Nothing
+-- here reports failure through a field that sits next to the data, a
+-- number, or an empty string (manual 9.11). A status outside 2xx is not a
+-- failure: it is `Ok(response)` with `response.status`.
+--
+-- The functions whose name starts with `_` are the runtime's side of the
+-- operations (iron_http.c). Each answers with the value alone and leaves
+-- the cause of a failure in the thread's last HTTP error, which the
+-- operation reads at once.
+
+-- What a failed HTTP operation knows.
+--
+-- A status is the status code of the response the failure happened in, 0
+-- when no status line was read yet (and always 0 on the server side). An
+-- error number is the system's (errno; the Winsock error on Windows), so
+-- its values differ between systems, and it comes with the system's text.
+enum HttpError {
+    -- An argument the call cannot use; the value is the parameter's name:
+    -- "timeout", "max_header_bytes", "max_body_bytes", "method", "headers",
+    -- "status", "reason", "body", "target", "origin", "max_connections",
+    -- "idle_timeout", "insecure", "ca_file", "port", "host", "server",
+    -- "connection".
+    InvalidArgument(String),
+    -- The URL, and the byte position where it stops being one.
+    BadUrl(String, Int),
+    -- The scheme that is not http or https.
+    UnsupportedScheme(String),
+    -- The name did not resolve: the host, the getaddrinfo code, its text.
+    Resolve(String, Int, String),
+    -- No connection: the host and port of a client's connect or of a
+    -- server's listen, error number, its text. For a failed accept the
+    -- host is "" and the port is the listener's.
+    Connect(String, Int, Int, String),
+    -- A TLS failure, whatever the phase (TlsError: tls.iron). A deadline
+    -- that passes inside TLS is TimedOut below, not this.
+    Tls(TlsError),
+    -- Sending failed: error number, its text, the bytes sent before it.
+    Send(Int, String, Int),
+    -- Receiving failed: status, error number, its text.
+    Receive(Int, Int, String),
+    -- The budget ended: the phase ("connect", "tls", "send", "receive",
+    -- "pool" for the wait for a free connection of an HttpClient, "accept"),
+    -- the status, the timeout in milliseconds.
+    TimedOut(String, Int, Int),
+    -- The peer closed before the message was complete: status, and the
+    -- bytes of the message received (0: it closed without sending any,
+    -- as a client does with a connection it no longer uses).
+    Truncated(Int, Int),
+    -- The message is not HTTP: status, and the part that was wrong:
+    -- "status line", "request line", "target", "host", "header",
+    -- "content-length", "transfer-encoding", "chunk", "trailer", "expect",
+    -- "informational" (too many 1xx responses and no final one).
+    Malformed(Int, String),
+    -- A transfer coding other than chunked: status.
+    UnsupportedTransfer(Int),
+    -- The head, or the trailer of a chunked body, is longer than the
+    -- limit: the limit.
+    HeadersTooLarge(Int),
+    -- The body is longer than the limit: status, the limit, and the
+    -- declared Content-Length (-1 when the body is chunked or ends with
+    -- the connection). For file_response: 0, the limit, the file's size.
+    BodyTooLarge(Int, Int, Int),
+    -- file_response could not read the file: the path, error number, its
+    -- text.
+    File(String, Int, String),
+    -- The program closed what the call was made on (a server, a
+    -- connection, a client, a poller), before the call or while it
+    -- waited; or the value never held one.
+    Closed,
+    OutOfMemory,
+}
 
 //iron:caps net
 object HttpServer {
@@ -47,48 +120,6 @@ object HttpsPendingConnection {
 }
 
 //iron:caps none
-object HttpServerResult {
-    val server: HttpServer
-    val error: Int
-    val error_message: String
-}
-
-//iron:caps none
-object HttpConnectionResult {
-    val connection: HttpConnection
-    val error: Int
-    val error_message: String
-}
-
-//iron:caps none
-object HttpsServerResult {
-    val server: HttpsServer
-    val error: Int
-    val error_message: String
-}
-
-//iron:caps none
-object HttpsConnectionResult {
-    val connection: HttpsConnection
-    val error: Int
-    val error_message: String
-}
-
-//iron:caps none
-object HttpsPendingConnectionResult {
-    val connection: HttpsPendingConnection
-    val error: Int
-    val error_message: String
-}
-
-//iron:caps none
-object HttpClientResult {
-    val client: HttpClient
-    val error: Int
-    val error_message: String
-}
-
-//iron:caps none
 object HttpRequest {
     val method: String
     val target: String
@@ -101,8 +132,6 @@ object HttpRequest {
     -- HTTP persistence policy derived from the request version and Connection
     -- tokens. Servers may keep the socket only after a framed response.
     val keep_alive: Bool
-    val error: Int
-    val error_message: String
 }
 
 //iron:caps none
@@ -113,101 +142,233 @@ object HttpResponse {
     val headers: String
     val body: String
     val keep_alive: Bool
-    val error: Int
-    val error_message: String
-}
-
-patch object HttpServerResult {
-    -- Result/model strings are owned by the returned value and freed with it.
-    -- `release` is kept for source compatibility and does nothing.
-    static func release(result: HttpServerResult) {}
-}
-patch object HttpConnectionResult {
-    static func release(result: HttpConnectionResult) {}
-}
-patch object HttpsServerResult {
-    static func release(result: HttpsServerResult) {}
-}
-patch object HttpsConnectionResult {
-    static func release(result: HttpsConnectionResult) {}
-}
-patch object HttpsPendingConnectionResult {
-    static func release(result: HttpsPendingConnectionResult) {}
-}
-patch object HttpClientResult {
-    static func release(result: HttpClientResult) {}
-}
-patch object HttpRequest {
-    static func release(request: HttpRequest) {}
-}
-patch object HttpResponse {
-    static func release(response: HttpResponse) {}
 }
 
 //iron:caps net
 object Http {}
 
 patch object Http {
-    -- Server lifecycle and connection I/O.
-    static func listen(host: String, port: Int) -> HttpServerResult {}
+    -- The HttpError of the failure the runtime recorded last on this thread;
+    -- the operation that failed calls it at once. `url` is what a BadUrl
+    -- names.
+    static func _failure(url: String) -> HttpError {
+        val kind = Http._error_kind()
+        if kind == 1 { return HttpError.InvalidArgument(Http._error_word()) }
+        if kind == 2 { return HttpError.BadUrl(url, Http._error_count()) }
+        if kind == 3 { return HttpError.UnsupportedScheme(Http._error_host()) }
+        if kind == 4 { return HttpError.Resolve(Http._error_host(), Http._error_errno(), Http._error_message()) }
+        if kind == 5 { return HttpError.Connect(Http._error_host(), Http._error_port(), Http._error_errno(), Http._error_message()) }
+        if kind == 6 { return HttpError.Tls(__tls_error()) }
+        if kind == 7 { return HttpError.Send(Http._error_errno(), Http._error_message(), Http._error_count()) }
+        if kind == 8 { return HttpError.Receive(Http._error_status(), Http._error_errno(), Http._error_message()) }
+        if kind == 9 { return HttpError.TimedOut(Http._error_phase(), Http._error_status(), Http._error_timeout()) }
+        if kind == 10 { return HttpError.Truncated(Http._error_status(), Http._error_count()) }
+        if kind == 11 { return HttpError.Malformed(Http._error_status(), Http._error_word()) }
+        if kind == 12 { return HttpError.UnsupportedTransfer(Http._error_status()) }
+        if kind == 13 { return HttpError.HeadersTooLarge(Http._error_limit()) }
+        if kind == 14 { return HttpError.BodyTooLarge(Http._error_status(), Http._error_limit(), Http._error_declared()) }
+        if kind == 16 { return HttpError.Closed }
+        return HttpError.OutOfMemory
+    }
+}
+
+patch object Http {
+    -- Server lifecycle and connection I/O. An empty host is every address;
+    -- port 0 asks the system for a free port (see HttpServer.port).
+    static func listen(host: String, port: Int) -> Result[HttpServer, HttpError] {
+        val server = Http._listen(host, port)
+        if Http._error_kind() != 0 { return Result.Err(Http._failure("")) }
+        return Result.Ok(server)
+    }
+
+    static func _listen(host: String, port: Int) -> HttpServer {}
+
+    -- The thread's last HTTP error (iron_http.c).
+    //iron:caps none
+    static func _error_kind() -> Int {}
+    //iron:caps none
+    static func _error_status() -> Int {}
+    //iron:caps none
+    static func _error_timeout() -> Int {}
+    //iron:caps none
+    static func _error_count() -> Int {}
+    //iron:caps none
+    static func _error_limit() -> Int {}
+    //iron:caps none
+    static func _error_declared() -> Int {}
+    //iron:caps none
+    static func _error_port() -> Int {}
+    //iron:caps none
+    static func _error_errno() -> Int {}
+    //iron:caps none
+    static func _error_phase() -> String {}
+    //iron:caps none
+    static func _error_word() -> String {}
+    //iron:caps none
+    static func _error_host() -> String {}
+    //iron:caps none
+    static func _error_message() -> String {}
 }
 patch object HttpServer {
-    static func accept(server: HttpServer, timeout: Int) -> HttpConnectionResult {}
-    static func port(server: HttpServer) -> Int {}
+    -- The next connection, within `timeout` milliseconds
+    -- (HttpError.TimedOut with the phase "accept" otherwise).
+    static func accept(server: HttpServer, timeout: Int) -> Result[HttpConnection, HttpError] {
+        val connection = HttpServer._accept(server, timeout)
+        if Http._error_kind() != 0 { return Result.Err(Http._failure("")) }
+        return Result.Ok(connection)
+    }
+    -- The port the server listens on.
+    static func port(server: HttpServer) -> Result[Int, HttpError] {
+        val port = HttpServer._port(server)
+        if Http._error_kind() != 0 { return Result.Err(Http._failure("")) }
+        return Result.Ok(port)
+    }
     static func close(server: HttpServer) {}
+
+    static func _accept(server: HttpServer, timeout: Int) -> HttpConnection {}
+    static func _port(server: HttpServer) -> Int {}
 }
 patch object HttpConnection {
-    static func read_request(connection: HttpConnection, max_header_bytes: Int, max_body_bytes: Int, timeout: Int) -> HttpRequest {}
-    static func send_response(connection: HttpConnection, response: HttpResponse, timeout: Int) -> Int {}
-    static func send_response_keep_alive(connection: HttpConnection, response: HttpResponse, keep_alive: Bool, timeout: Int) -> Int {}
+    -- One request. A client that closed the connection without sending
+    -- another request is HttpError.Truncated(0, 0); a head or a body cut
+    -- short is Truncated with the bytes received.
+    static func read_request(connection: HttpConnection, max_header_bytes: Int, max_body_bytes: Int, timeout: Int) -> Result[HttpRequest, HttpError] {
+        val request = HttpConnection._read_request(connection, max_header_bytes, max_body_bytes, timeout)
+        if Http._error_kind() != 0 { return Result.Err(Http._failure("")) }
+        return Result.Ok(request)
+    }
+    -- Sends the response and announces `Connection: close`.
+    static func send_response(connection: HttpConnection, response: HttpResponse, timeout: Int) -> Result[Void, HttpError] {
+        if HttpConnection._send(connection, response, false, timeout) != 0 { return Result.Err(Http._failure("")) }
+        return Result.Ok()
+    }
+    static func send_response_keep_alive(connection: HttpConnection, response: HttpResponse, keep_alive: Bool, timeout: Int) -> Result[Void, HttpError] {
+        if HttpConnection._send(connection, response, keep_alive, timeout) != 0 { return Result.Err(Http._failure("")) }
+        return Result.Ok()
+    }
     static func close(connection: HttpConnection) {}
+
+    static func _read_request(connection: HttpConnection, max_header_bytes: Int, max_body_bytes: Int, timeout: Int) -> HttpRequest {}
+    static func _send(connection: HttpConnection, response: HttpResponse, keep_alive: Bool, timeout: Int) -> Int {}
 }
 
 patch object Http {
     -- HTTPS server lifecycle. The certificate file may contain the leaf plus
     -- intermediates in PEM order. The private key must match the leaf certificate.
     //iron:caps io net
-    static func listen_tls(host: String, port: Int, certificate_file: String, private_key_file: String) -> HttpsServerResult {}
+    static func listen_tls(host: String, port: Int, certificate_file: String, private_key_file: String) -> Result[HttpsServer, HttpError] {
+        val server = Http._listen_tls(host, port, certificate_file, private_key_file)
+        if Http._error_kind() != 0 { return Result.Err(Http._failure("")) }
+        return Result.Ok(server)
+    }
+
+    //iron:caps io net
+    static func _listen_tls(host: String, port: Int, certificate_file: String, private_key_file: String) -> HttpsServer {}
 }
 patch object HttpsServer {
-    static func accept(server: HttpsServer, timeout: Int) -> HttpsConnectionResult {}
+    -- The next connection with its TLS handshake done, both within the one
+    -- `timeout`.
+    static func accept(server: HttpsServer, timeout: Int) -> Result[HttpsConnection, HttpError] {
+        val connection = HttpsServer._accept(server, timeout)
+        if Http._error_kind() != 0 { return Result.Err(Http._failure("")) }
+        return Result.Ok(connection)
+    }
     -- Resilient admission model: accept_tcp is bounded only by the listener
     -- deadline. Move the returned pending connection into a handler task and give
     -- handshake its own shorter deadline. Both handshake and close consume it.
-    static func accept_tcp(server: HttpsServer, timeout: Int) -> HttpsPendingConnectionResult {}
+    static func accept_tcp(server: HttpsServer, timeout: Int) -> Result[HttpsPendingConnection, HttpError] {
+        val connection = HttpsServer._accept_tcp(server, timeout)
+        if Http._error_kind() != 0 { return Result.Err(Http._failure("")) }
+        return Result.Ok(connection)
+    }
+
+    static func _accept(server: HttpsServer, timeout: Int) -> HttpsConnection {}
+    static func _accept_tcp(server: HttpsServer, timeout: Int) -> HttpsPendingConnection {}
 }
 patch object HttpsPendingConnection {
-    static func handshake(connection: HttpsPendingConnection, timeout: Int) -> HttpsConnectionResult {}
+    static func handshake(connection: HttpsPendingConnection, timeout: Int) -> Result[HttpsConnection, HttpError] {
+        val secure = HttpsPendingConnection._handshake(connection, timeout)
+        if Http._error_kind() != 0 { return Result.Err(Http._failure("")) }
+        return Result.Ok(secure)
+    }
     static func close(connection: HttpsPendingConnection) {}
+
+    static func _handshake(connection: HttpsPendingConnection, timeout: Int) -> HttpsConnection {}
 }
 patch object HttpsServer {
-    static func port(server: HttpsServer) -> Int {}
+    static func port(server: HttpsServer) -> Result[Int, HttpError] {
+        val port = HttpsServer._port(server)
+        if Http._error_kind() != 0 { return Result.Err(Http._failure("")) }
+        return Result.Ok(port)
+    }
     static func close(server: HttpsServer) {}
+
+    static func _port(server: HttpsServer) -> Int {}
 }
 patch object HttpsConnection {
-    static func read_request(connection: HttpsConnection, max_header_bytes: Int, max_body_bytes: Int, timeout: Int) -> HttpRequest {}
-    static func send_response(connection: HttpsConnection, response: HttpResponse, timeout: Int) -> Int {}
-    static func send_response_keep_alive(connection: HttpsConnection, response: HttpResponse, keep_alive: Bool, timeout: Int) -> Int {}
+    static func read_request(connection: HttpsConnection, max_header_bytes: Int, max_body_bytes: Int, timeout: Int) -> Result[HttpRequest, HttpError] {
+        val request = HttpsConnection._read_request(connection, max_header_bytes, max_body_bytes, timeout)
+        if Http._error_kind() != 0 { return Result.Err(Http._failure("")) }
+        return Result.Ok(request)
+    }
+    static func send_response(connection: HttpsConnection, response: HttpResponse, timeout: Int) -> Result[Void, HttpError] {
+        if HttpsConnection._send(connection, response, false, timeout) != 0 { return Result.Err(Http._failure("")) }
+        return Result.Ok()
+    }
+    static func send_response_keep_alive(connection: HttpsConnection, response: HttpResponse, keep_alive: Bool, timeout: Int) -> Result[Void, HttpError] {
+        if HttpsConnection._send(connection, response, keep_alive, timeout) != 0 { return Result.Err(Http._failure("")) }
+        return Result.Ok()
+    }
     static func close(connection: HttpsConnection) {}
+
+    static func _read_request(connection: HttpsConnection, max_header_bytes: Int, max_body_bytes: Int, timeout: Int) -> HttpRequest {}
+    static func _send(connection: HttpsConnection, response: HttpResponse, keep_alive: Bool, timeout: Int) -> Int {}
 }
 
 patch object Http {
     -- Client requests transparently support http:// and verified https:// URLs.
     -- `max_body_bytes` bounds the decoded response body, including chunked
     -- responses. HEAD responses never consume the declared representation body.
-    static func request(method: String, url: String, headers: String, body: String, max_body_bytes: Int, timeout: Int) -> HttpResponse {}
-    static func get(url: String, timeout: Int) -> HttpResponse {}
-    static func post_json(url: String, body: String, timeout: Int) -> HttpResponse {}
+    -- A response with a status outside 2xx is Ok: look at `status`.
+    static func request(method: String, url: String, headers: String, body: String, max_body_bytes: Int, timeout: Int) -> Result[HttpResponse, HttpError] {
+        val response = Http._request(method, url, headers, body, max_body_bytes, false, timeout)
+        if Http._error_kind() != 0 { return Result.Err(Http._failure(url)) }
+        return Result.Ok(response)
+    }
+    -- GET with no extra header; the body may hold up to 8 MiB.
+    static func get(url: String, timeout: Int) -> Result[HttpResponse, HttpError] {
+        return Http.request("GET", url, "", "", 8388608, timeout)
+    }
+    -- POST of a JSON document; the response body may hold up to 8 MiB.
+    static func post_json(url: String, body: String, timeout: Int) -> Result[HttpResponse, HttpError] {
+        return Http.request("POST", url, "Content-Type: application/json; charset=utf-8", body, 8388608, timeout)
+    }
 
     -- Certificate verification and hostname/IP matching are enabled by default.
     -- `get_with_ca` is for private PKI/test roots. The explicitly named insecure
     -- variant is development-only and must never be used for production secrets.
     //iron:caps io net
-    static func request_with_ca(method: String, url: String, headers: String, body: String, max_body_bytes: Int, ca_file: String, timeout: Int) -> HttpResponse {}
-    static func request_insecure(method: String, url: String, headers: String, body: String, max_body_bytes: Int, timeout: Int) -> HttpResponse {}
+    static func request_with_ca(method: String, url: String, headers: String, body: String, max_body_bytes: Int, ca_file: String, timeout: Int) -> Result[HttpResponse, HttpError] {
+        val response = Http._request_with_ca(method, url, headers, body, max_body_bytes, ca_file, timeout)
+        if Http._error_kind() != 0 { return Result.Err(Http._failure(url)) }
+        return Result.Ok(response)
+    }
+    static func request_insecure(method: String, url: String, headers: String, body: String, max_body_bytes: Int, timeout: Int) -> Result[HttpResponse, HttpError] {
+        val response = Http._request(method, url, headers, body, max_body_bytes, true, timeout)
+        if Http._error_kind() != 0 { return Result.Err(Http._failure(url)) }
+        return Result.Ok(response)
+    }
     //iron:caps io net
-    static func get_with_ca(url: String, ca_file: String, timeout: Int) -> HttpResponse {}
-    static func get_insecure(url: String, timeout: Int) -> HttpResponse {}
+    static func get_with_ca(url: String, ca_file: String, timeout: Int) -> Result[HttpResponse, HttpError] {
+        return Http.request_with_ca("GET", url, "", "", 8388608, ca_file, timeout)
+    }
+    static func get_insecure(url: String, timeout: Int) -> Result[HttpResponse, HttpError] {
+        return Http.request_insecure("GET", url, "", "", 8388608, timeout)
+    }
+
+    static func _request(method: String, url: String, headers: String, body: String, max_body_bytes: Int, insecure: Bool, timeout: Int) -> HttpResponse {}
+    //iron:caps io net
+    static func _request_with_ca(method: String, url: String, headers: String, body: String, max_body_bytes: Int, ca_file: String, timeout: Int) -> HttpResponse {}
 }
 
 patch object HttpClient {
@@ -218,27 +379,107 @@ patch object HttpClient {
     -- max_connections bounds concurrent sockets. Idle connections older than
     -- idle_timeout milliseconds are closed before reuse. For HTTPS, ca_file=""
     -- uses system roots; insecure=true is development-only.
-    static func open(origin: String, ca_file: String, insecure: Bool, max_connections: Int, idle_timeout: Int) -> HttpClientResult {}
-    static func request(client: HttpClient, method: String, target: String, headers: String, body: String, max_body_bytes: Int, timeout: Int) -> HttpResponse {}
+    static func open(origin: String, ca_file: String, insecure: Bool, max_connections: Int, idle_timeout: Int) -> Result[HttpClient, HttpError] {
+        val client = HttpClient._open(origin, ca_file, insecure, max_connections, idle_timeout)
+        if Http._error_kind() != 0 { return Result.Err(Http._failure(origin)) }
+        return Result.Ok(client)
+    }
+    -- One request on a connection of the pool. Waiting for a free
+    -- connection counts against `timeout` (HttpError.TimedOut with the
+    -- phase "pool"); a client that was closed is HttpError.Closed.
+    static func request(client: HttpClient, method: String, target: String, headers: String, body: String, max_body_bytes: Int, timeout: Int) -> Result[HttpResponse, HttpError] {
+        val response = HttpClient._request(client, method, target, headers, body, max_body_bytes, timeout)
+        if Http._error_kind() != 0 { return Result.Err(Http._failure(target)) }
+        return Result.Ok(response)
+    }
     static func close(client: HttpClient) {}
+
+    static func _open(origin: String, ca_file: String, insecure: Bool, max_connections: Int, idle_timeout: Int) -> HttpClient {}
+    static func _request(client: HttpClient, method: String, target: String, headers: String, body: String, max_body_bytes: Int, timeout: Int) -> HttpResponse {}
 }
 
 patch object Http {
     -- Response constructors for REST endpoints and webpages.
+    --
+    -- `response` takes header lines the caller wrote, so it can fail: a
+    -- status outside 100..999 is InvalidArgument("status"), header lines
+    -- that are not header lines InvalidArgument("headers").
     //iron:caps none
-    static func response(status: Int, headers: String, body: String) -> HttpResponse {}
-    //iron:caps none
-    static func json_response(status: Int, body: String) -> HttpResponse {}
-    //iron:caps none
-    static func html_response(status: Int, body: String) -> HttpResponse {}
-    //iron:caps none
-    static func text_response(status: Int, body: String) -> HttpResponse {}
+    static func response(status: Int, headers: String, body: String) -> Result[HttpResponse, HttpError] {
+        val made = Http._response(status, headers, body)
+        if Http._error_kind() != 0 { return Result.Err(Http._failure("")) }
+        return Result.Ok(made)
+    }
+    -- The three below write their own header line; a status outside
+    -- 100..999 is a mistake of the program and stops it.
+    //iron:caps panic
+    static func json_response(status: Int, body: String) -> HttpResponse {
+        assert(status >= 100 and status <= 999, "Http.json_response: status {status} is outside 100..999")
+        return Http._json_response(status, body)
+    }
+    //iron:caps panic
+    static func html_response(status: Int, body: String) -> HttpResponse {
+        assert(status >= 100 and status <= 999, "Http.html_response: status {status} is outside 100..999")
+        return Http._html_response(status, body)
+    }
+    //iron:caps panic
+    static func text_response(status: Int, body: String) -> HttpResponse {
+        assert(status >= 100 and status <= 999, "Http.text_response: status {status} is outside 100..999")
+        return Http._text_response(status, body)
+    }
+    -- A response whose body is the file. A file that cannot be read is
+    -- HttpError.File with the path and the system's error; one that holds
+    -- more than `max_body_bytes` is HttpError.BodyTooLarge(0, the limit,
+    -- the file's size), refused before its contents are taken into memory.
     //iron:caps io
-    static func file_response(status: Int, path: String, content_type: String, max_body_bytes: Int) -> HttpResponse {}
+    static func file_response(status: Int, path: String, content_type: String, max_body_bytes: Int) -> Result[HttpResponse, HttpError] {
+        if max_body_bytes < 0 { return Result.Err(HttpError.InvalidArgument("max_body_bytes")) }
+        if not Http._field_value_ok(content_type) { return Result.Err(HttpError.InvalidArgument("content_type")) }
+        val data = Http._read_file(path, max_body_bytes)
+        val code = FileHandle._error_code()
+        if code == 8003 { return Result.Err(HttpError.BodyTooLarge(0, max_body_bytes, Http._file_size())) }
+        if code != 0 {
+            val number = Http._file_errno()
+            if number != 0 { return Result.Err(HttpError.File(path, number, Http._file_text())) }
+            return Result.Err(HttpError.File(path, 0, FileHandle._error_message()))
+        }
+        return Http.response(status, "Content-Type: {content_type}", data)
+    }
 
-    -- Case-insensitive lookup in the raw `headers` field. Returns "" when absent.
+    -- Case-insensitive lookup in the raw `headers` field: the value of the
+    -- first field of that name, or null when there is none. A field that is
+    -- present with an empty value is "".
     //iron:caps none
-    static func header(headers: String, name: String) -> String {}
+    static func header(headers: String, name: String) -> String? {
+        val value = Http._header(headers, name)
+        if Http._header_absent() { return null }
+        return value
+    }
+
+    //iron:caps none
+    static func _response(status: Int, headers: String, body: String) -> HttpResponse {}
+    //iron:caps none
+    static func _json_response(status: Int, body: String) -> HttpResponse {}
+    //iron:caps none
+    static func _html_response(status: Int, body: String) -> HttpResponse {}
+    //iron:caps none
+    static func _text_response(status: Int, body: String) -> HttpResponse {}
+    -- The file as `IO.read_file_max` reads it; the cause of a failure is
+    -- the thread's last file error.
+    //iron:caps io
+    static func _read_file(path: String, max_bytes: Int) -> String {}
+    //iron:caps none
+    static func _file_size() -> Int {}
+    //iron:caps none
+    static func _file_text() -> String {}
+    //iron:caps none
+    static func _field_value_ok(value: String) -> Bool {}
+    //iron:caps none
+    static func _file_errno() -> Int {}
+    //iron:caps none
+    static func _header(headers: String, name: String) -> String {}
+    //iron:caps none
+    static func _header_absent() -> Bool {}
 }
 
 -- ── Readiness-driven serving: HttpPoller ─────────────────────────────────
@@ -251,19 +492,32 @@ patch object Http {
 -- reads and answers that one request, then gives the connection back with
 -- park() (keep-alive) or discard() (close):
 --
---   val poller = Http.poller(server, 30000)
---   while running {
---       val ready = poller.next(1000)
---       if ready.error == 0 {
---           val c = ready.connection
---           spawn("request") { return serve_one(poller, c) }
+--   match Http.poller(server, 30000) {
+--       Result.Ok(poller) -> {
+--           while running {
+--               match poller.next(1000) {
+--                   Result.Ok(c) -> spawn("request") { return serve_one(poller, c) }
+--                   Result.Err(e) -> {
+--                       match e {
+--                           HttpError.TimedOut(_, _, _) -> {}    -- nothing arrived
+--                           HttpError.Closed -> running = false
+--                           else -> Time.sleep(100)    -- the system refused a connection
+--                       }
+--                   }
+--               }
+--           }
 --       }
+--       Result.Err(e) -> println("no poller: {e}")
 --   }
 --
 -- New connections are TCP_NODELAY and non-blocking. Connections waiting
 -- for a first request or parked between requests are closed after
--- idle_timeout milliseconds (0: never). next() returns error 1004 when its
--- timeout passes and 1013 once the poller is closed. close() closes every
+-- idle_timeout milliseconds (0: never). next() fails with
+-- HttpError.TimedOut (phase "accept") when its timeout passes and with
+-- HttpError.Closed once the poller is closed. When the system refuses a
+-- connection (no descriptor left) next() fails with HttpError.Connect at
+-- once, on every call until one can be accepted: pause before asking
+-- again. close() closes every
 -- connection the poller holds and wakes next(); a connection handed out by
 -- next() stays its worker's, and parking it after close() closes it. The
 -- poller does not own the listener: close the HttpServer separately.
@@ -279,8 +533,6 @@ object HttpPollerCore {
 
 object HttpPoller {
     val core: shared HttpPollerCore
-    val error: Int
-    val error_message: String
 }
 
 -- Native entry points (iron_http.c). Not part of the public API.
@@ -289,44 +541,45 @@ object HttpPollerNative {}
 patch object HttpPollerNative {
     static func open(listen_fd: Int, idle_timeout: Int) -> Int {}
     static func next(h: Int, timeout: Int) -> Int {}
-    static func park(h: Int, fd: Int) {}
+    static func park(h: Int, fd: Int) -> Int {}
     static func discard(h: Int, fd: Int) {}
     static func close(h: Int) {}
     static func free(h: Int) {}
     static func count(h: Int, what: Int) -> Int {}
-    static func error_message(code: Int) -> String {}
     static func closed(h: Int) -> Bool {}
 }
 
 patch object Http {
-    static func poller(server: HttpServer, idle_timeout: Int) -> HttpPoller {
+    -- A poller for the connections of `server`. It fails when the system
+    -- gives no descriptor for it (HttpError.Connect with the error number
+    -- and the port of the server) or the server was closed.
+    static func poller(server: HttpServer, idle_timeout: Int) -> Result[HttpPoller, HttpError] {
         val h = HttpPollerNative.open(server.fd, idle_timeout)
-        if h < 0 {
-            return HttpPoller(shared HttpPollerCore(0), 0 - h, HttpPollerNative.error_message(0 - h))
-        }
-        return HttpPoller(shared HttpPollerCore(h), 0, "")
+        if Http._error_kind() != 0 { return Result.Err(Http._failure("")) }
+        return Result.Ok(HttpPoller(shared HttpPollerCore(h)))
     }
 }
 
 patch object HttpPoller {
-    readonly func ok() -> Bool {
-        return self.error == 0
-    }
-
     -- The next connection with request bytes waiting, within `timeout`
-    -- milliseconds (0 polls once).
-    readonly func next(timeout: Int) -> HttpConnectionResult {
+    -- milliseconds (0 polls once). When the system refuses to accept a
+    -- connection (no descriptor left, no memory) the error is
+    -- HttpError.Connect with its error number and the server's port,
+    -- returned at once and not as a timeout.
+    readonly func next(timeout: Int) -> Result[HttpConnection, HttpError] {
         val fd = HttpPollerNative.next(self.core.handle, timeout)
-        if fd < 0 {
-            return HttpConnectionResult(HttpConnection(-1), 0 - fd, HttpPollerNative.error_message(0 - fd))
-        }
-        return HttpConnectionResult(HttpConnection(fd), 0, "")
+        if Http._error_kind() != 0 { return Result.Err(Http._failure("")) }
+        return Result.Ok(HttpConnection(fd))
     }
 
     -- Hand a connection back after a keep-alive response; next() returns it
-    -- again when its next request arrives.
-    readonly func park(connection: HttpConnection) {
-        HttpPollerNative.park(self.core.handle, connection.fd)
+    -- again when its next request arrives. A connection the poller cannot
+    -- watch is closed, and the error says why: HttpError.Closed for a
+    -- poller that was closed, HttpError.Connect with the system's error
+    -- otherwise.
+    readonly func park(connection: HttpConnection) -> Result[Void, HttpError] {
+        if HttpPollerNative.park(self.core.handle, connection.fd) != 0 { return Result.Err(Http._failure("")) }
+        return Result.Ok()
     }
 
     -- Close a connection taken from next(). When the client is still sending
@@ -336,7 +589,8 @@ patch object HttpPoller {
         HttpPollerNative.discard(self.core.handle, connection.fd)
     }
 
-    -- Close every held connection and make next() return 1013.
+    -- Close every held connection and make next() fail with
+    -- HttpError.Closed.
     readonly func close() {
         HttpPollerNative.close(self.core.handle)
     }

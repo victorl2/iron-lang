@@ -246,7 +246,11 @@ object BodyResult {
 }
 
 func json_body(route: Route, request: HttpRequest) -> BodyResult {
-    val ct = Http.header(request.headers, "Content-Type").lower()
+    val content_type = Http.header(request.headers, "Content-Type")
+    var ct = ""
+    if content_type != null {
+        ct = content_type.lower()
+    }
     if ct.len() > 0 and not ct.starts_with("application/json") {
         return BodyResult(Json.null(), false, error_reply(route, 415, "expected Content-Type: application/json"))
     }

@@ -343,6 +343,17 @@ Iron_String Iron_net__error_argument(void);
 Iron_String Iron_net__error_endpoint(void);
 Iron_String Iron_net__error_message(void);
 
+/* What the engines of this thread knew when one failed, for a module of
+ * the library that reports its own error enum (http): clear the record
+ * before the engine call, read it after a failure. */
+void        iron_net_last_begin(void);
+int64_t     iron_net_last_sys(void);
+bool        iron_net_last_resolve(int64_t *eai);
+int64_t     iron_net_last_dial_code(void);
+const char *iron_net_last_argument(void);
+int64_t     iron_net_code_of_sys(int64_t e);
+const char *iron_net_resolve_text(int64_t eai);
+
 /* Close a server-side connection without resetting it while the peer is
  * still sending (see iron_net.c). */
 void iron_net_lingering_close(int64_t fd);

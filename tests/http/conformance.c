@@ -67,14 +67,16 @@ static void *send_fragments(void *arg) {
     return NULL;
 }
 
+/* The request read from `wire` and, in *error, the code of the read (-1
+ * when the harness itself failed). */
 static Iron_HttpRequest parse_request(const char *wire, size_t len,
                                       size_t split, int64_t max_header,
-                                      int64_t max_body) {
+                                      int64_t max_body, int64_t *error) {
     int pair[2] = {-1, -1};
     Iron_HttpRequest out;
     memset(&out, 0, sizeof(out));
     if (socketpair(AF_UNIX, SOCK_STREAM, 0, pair) != 0) {
-        out.error = -1;
+        *error = -1;
         return out;
     }
     Sender sender = {pair[0], (const uint8_t *)wire, len, split};
@@ -82,12 +84,13 @@ static Iron_HttpRequest parse_request(const char *wire, size_t len,
     if (pthread_create(&thread, NULL, send_fragments, &sender) != 0) {
         close(pair[0]);
         close(pair[1]);
-        out.error = -1;
+        *error = -1;
         return out;
     }
     Iron_HttpConnection connection = {pair[1]};
-    out = Iron_httpconnection_read_request(
+    out = Iron_httpconnection__read_request(
         connection, max_header, max_body, IO_TIMEOUT_MS);
+    *error = iron_http_last_code();
     (void)pthread_join(thread, NULL);
     close(pair[0]);
     Iron_httpconnection_close(connection);
@@ -109,11 +112,12 @@ typedef struct RequestCase {
 #define REJECT(n, w, e) {n, w, e, NULL, NULL, NULL, NULL, NULL, 0}
 
 static void check_request_case(const RequestCase *test, size_t split) {
+    int64_t error = 0;
     Iron_HttpRequest out = parse_request(
-        test->wire, strlen(test->wire), split, 65536, 1024 * 1024);
-    CHECK(out.error == test->error, "%s: error %lld, expected %lld",
-          test->name, (long long)out.error, (long long)test->error);
-    if (test->error == 0 && out.error == 0) {
+        test->wire, strlen(test->wire), split, 65536, 1024 * 1024, &error);
+    CHECK(error == test->error, "%s: error %lld, expected %lld",
+          test->name, (long long)error, (long long)test->error);
+    if (test->error == 0 && error == 0) {
         CHECK(string_is(out.method, test->method), "%s: method", test->name);
         CHECK(string_is(out.target, test->target), "%s: target", test->name);
         CHECK(string_is(out.path, test->path), "%s: path", test->name);
@@ -131,18 +135,19 @@ static void test_header_vector_boundaries(void) {
             "GET / HTTP/1.1\r\nHost: test\r\nX-%.*s!: %.*s\t\x80\r\n\r\n",
             16 + offset, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef",
             31, "abcdefghijklmnopqrstuvwxyzABCDEF");
-        Iron_HttpRequest out = parse_request(wire, (size_t)size, (size_t)size - 2, 512, 64);
-        CHECK(out.error == 0, "valid header at lane %d: %lld", offset, (long long)out.error);
+        int64_t error = 0;
+        Iron_HttpRequest out = parse_request(wire, (size_t)size, (size_t)size - 2, 512, 64, &error);
+        CHECK(error == 0, "valid header at lane %d: %lld", offset, (long long)error);
         Iron_httprequest_dispose(out);
         char *punctuation = strchr(wire, '!');
         *punctuation = '(';
-        out = parse_request(wire, (size_t)size, SIZE_MAX, 512, 64);
-        CHECK(out.error == IRON_ERR_HTTP_MALFORMED_MESSAGE, "field name at lane %d", offset);
+        out = parse_request(wire, (size_t)size, SIZE_MAX, 512, 64, &error);
+        CHECK(error == IRON_ERR_HTTP_MALFORMED_MESSAGE, "field name at lane %d", offset);
         Iron_httprequest_dispose(out);
         *punctuation = '!';
         punctuation[3 + 16] = 127;
-        out = parse_request(wire, (size_t)size, SIZE_MAX, 512, 64);
-        CHECK(out.error == IRON_ERR_HTTP_MALFORMED_MESSAGE, "field value at lane %d", offset);
+        out = parse_request(wire, (size_t)size, SIZE_MAX, 512, 64, &error);
+        CHECK(error == IRON_ERR_HTTP_MALFORMED_MESSAGE, "field value at lane %d", offset);
         Iron_httprequest_dispose(out);
     }
     char wire[] = "GET / HTTP/1.1\r\nHost: x\r\nX-abcdefghijklmn?qrstuvwxyz012345: value\r\n\r\n";
@@ -152,8 +157,9 @@ static void test_header_vector_boundaries(void) {
         int allowed = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
                       (c >= '0' && c <= '9') || (c && strchr("!#$%&'*+-.^_`|~", c));
         // A colon here ends the name early and leaves a valid value.
-        Iron_HttpRequest out = parse_request(wire, sizeof(wire) - 1, SIZE_MAX, 512, 64);
-        CHECK((out.error == 0) == (allowed || c == ':'), "tchar byte %d", c);
+        int64_t error = 0;
+        Iron_HttpRequest out = parse_request(wire, sizeof(wire) - 1, SIZE_MAX, 512, 64, &error);
+        CHECK((error == 0) == (allowed || c == ':'), "tchar byte %d", c);
         Iron_httprequest_dispose(out);
     }
 }
@@ -237,16 +243,18 @@ static void test_request_lines_headers_and_framing(void) {
     }
 
     const char *large = "GET / HTTP/1.1\r\nHost: x\r\nX-Large: 1234567890\r\n\r\n";
+    int64_t limited_error = 0;
     Iron_HttpRequest limited = parse_request(
-        large, strlen(large), SIZE_MAX, 32, 1024);
-    CHECK(limited.error == IRON_ERR_HTTP_HEADERS_TOO_LARGE,
-          "header limit: error %lld", (long long)limited.error);
+        large, strlen(large), SIZE_MAX, 32, 1024, &limited_error);
+    CHECK(limited_error == IRON_ERR_HTTP_HEADERS_TOO_LARGE,
+          "header limit: error %lld", (long long)limited_error);
     Iron_httprequest_dispose(limited);
 
     const char *body = "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 5\r\n\r\nhello";
-    limited = parse_request(body, strlen(body), SIZE_MAX, 1024, 4);
-    CHECK(limited.error == IRON_ERR_HTTP_BODY_TOO_LARGE,
-          "body limit: error %lld", (long long)limited.error);
+    limited = parse_request(body, strlen(body), SIZE_MAX, 1024, 4,
+                            &limited_error);
+    CHECK(limited_error == IRON_ERR_HTTP_BODY_TOO_LARGE,
+          "body limit: error %lld", (long long)limited_error);
     Iron_httprequest_dispose(limited);
 }
 
@@ -260,13 +268,16 @@ static void test_pipelined_requests(void) {
     CHECK(write_all(pair[0], (const uint8_t *)wire, strlen(wire)), "pipeline write");
     (void)shutdown(pair[0], SHUT_WR);
     Iron_HttpConnection connection = {pair[1]};
-    Iron_HttpRequest one = Iron_httpconnection_read_request(connection, 4096, 4096, IO_TIMEOUT_MS);
-    Iron_HttpRequest two = Iron_httpconnection_read_request(connection, 4096, 4096, IO_TIMEOUT_MS);
-    Iron_HttpRequest three = Iron_httpconnection_read_request(connection, 4096, 4096, IO_TIMEOUT_MS);
-    CHECK(one.error == 0 && string_is(one.path, "/one"), "pipeline first");
-    CHECK(two.error == 0 && string_is(two.path, "/two") && string_is(two.body, "two"),
+    Iron_HttpRequest one = Iron_httpconnection__read_request(connection, 4096, 4096, IO_TIMEOUT_MS);
+    int64_t one_error = iron_http_last_code();
+    Iron_HttpRequest two = Iron_httpconnection__read_request(connection, 4096, 4096, IO_TIMEOUT_MS);
+    int64_t two_error = iron_http_last_code();
+    Iron_HttpRequest three = Iron_httpconnection__read_request(connection, 4096, 4096, IO_TIMEOUT_MS);
+    int64_t three_error = iron_http_last_code();
+    CHECK(one_error == 0 && string_is(one.path, "/one"), "pipeline first");
+    CHECK(two_error == 0 && string_is(two.path, "/two") && string_is(two.body, "two"),
           "pipeline second");
-    CHECK(three.error == 0 && string_is(three.path, "/three") && !three.keep_alive,
+    CHECK(three_error == 0 && string_is(three.path, "/three") && !three.keep_alive,
           "pipeline third");
     Iron_httprequest_dispose(one);
     Iron_httprequest_dispose(two);
@@ -278,12 +289,15 @@ static void test_pipelined_requests(void) {
 typedef struct ExpectReader {
     Iron_HttpConnection connection;
     Iron_HttpRequest result;
+    int64_t error;
 } ExpectReader;
 
 static void *read_expected_request(void *arg) {
     ExpectReader *reader = (ExpectReader *)arg;
-    reader->result = Iron_httpconnection_read_request(
+    reader->result = Iron_httpconnection__read_request(
         reader->connection, 4096, 4096, IO_TIMEOUT_MS);
+    /* The code belongs to the thread that read. */
+    reader->error = iron_http_last_code();
     return NULL;
 }
 
@@ -305,7 +319,7 @@ static void test_expect_continue(void) {
     CHECK(write_all(pair[0], (const uint8_t *)"body", 4), "expect body write");
     (void)shutdown(pair[0], SHUT_WR);
     (void)pthread_join(thread, NULL);
-    CHECK(reader.result.error == 0 && string_is(reader.result.body, "body"),
+    CHECK(reader.error == 0 && string_is(reader.result.body, "body"),
           "expect parsed body");
     Iron_httprequest_dispose(reader.result);
     close(pair[0]);
@@ -317,11 +331,11 @@ static void test_body_free_serialization(void) {
     for (size_t i = 0; i < sizeof(statuses) / sizeof(statuses[0]); i++) {
         int pair[2];
         CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0, "serialize socketpair");
-        Iron_HttpResponse response = Iron_http_response(
+        Iron_HttpResponse response = Iron_http__response(
             statuses[i], istr("X-Test: yes"), istr("must-not-be-sent"));
         Iron_HttpConnection connection = {pair[1]};
-        int64_t error = Iron_httpconnection_send_response(
-            connection, response, IO_TIMEOUT_MS);
+        int64_t error = Iron_httpconnection__send(
+            connection, response, false, IO_TIMEOUT_MS);
         (void)shutdown(pair[1], SHUT_WR);
         char wire[512];
         ssize_t n = recv(pair[0], wire, sizeof(wire) - 1, 0);
@@ -349,67 +363,72 @@ typedef struct RawResponseServer {
 
 static void *serve_raw_response(void *arg) {
     RawResponseServer *server = (RawResponseServer *)arg;
-    Iron_HttpConnectionResult accepted = Iron_httpserver_accept(server->server, IO_TIMEOUT_MS);
-    if (accepted.error != 0) {
-        server->error = accepted.error;
+    Iron_HttpConnection accepted = Iron_httpserver__accept(server->server, IO_TIMEOUT_MS);
+    int64_t accept_error = iron_http_last_code();
+    if (accept_error != 0) {
+        server->error = accept_error;
         return NULL;
     }
-    Iron_HttpRequest request = Iron_httpconnection_read_request(
-        accepted.connection, 4096, 4096, IO_TIMEOUT_MS);
-    if (request.error != 0) {
-        server->error = request.error;
+    Iron_HttpRequest request = Iron_httpconnection__read_request(
+        accepted, 4096, 4096, IO_TIMEOUT_MS);
+    int64_t read_error = iron_http_last_code();
+    if (read_error != 0) {
+        server->error = read_error;
     } else {
         size_t len = strlen(server->wire);
         size_t first = server->split < len ? server->split : len;
-        if (!write_all((int)accepted.connection.fd,
+        if (!write_all((int)accepted.fd,
                        (const uint8_t *)server->wire, first)) {
             server->error = -1;
         } else {
             if (first < len) usleep(1000);
-            if (!write_all((int)accepted.connection.fd,
+            if (!write_all((int)accepted.fd,
                            (const uint8_t *)server->wire + first,
                            len - first)) server->error = -1;
         }
     }
     Iron_httprequest_dispose(request);
-    Iron_httpconnection_close(accepted.connection);
-    Iron_httpconnectionresult_dispose(accepted);
+    Iron_httpconnection_close(accepted);
     return NULL;
 }
 
+/* The response a client reads from `wire` and, in *error, the code of the
+ * request (-1 when the harness itself failed). */
 static Iron_HttpResponse parse_response_split(
-    const char *method, const char *wire, int64_t max_body, size_t split) {
-    Iron_HttpServerResult listening = Iron_http_listen(istr("127.0.0.1"), 0);
+    const char *method, const char *wire, int64_t max_body, size_t split,
+    int64_t *error) {
+    Iron_HttpServer listening = Iron_http__listen(istr("127.0.0.1"), 0);
+    int64_t listen_error = iron_http_last_code();
     Iron_HttpResponse out;
     memset(&out, 0, sizeof(out));
-    if (listening.error != 0) {
-        out.error = listening.error;
+    if (listen_error != 0) {
+        *error = listen_error;
         return out;
     }
-    int64_t port = Iron_httpserver_port(listening.server);
-    RawResponseServer server = {listening.server, wire, split, 0};
+    int64_t port = Iron_httpserver__port(listening);
+    RawResponseServer server = {listening, wire, split, 0};
     pthread_t thread;
     if (pthread_create(&thread, NULL, serve_raw_response, &server) != 0) {
-        Iron_httpserver_close(listening.server);
-        out.error = -1;
+        Iron_httpserver_close(listening);
+        *error = -1;
         return out;
     }
     char url[128];
     (void)snprintf(url, sizeof(url), "http://127.0.0.1:%lld/test",
                    (long long)port);
-    out = Iron_http_request(istr(method), istr(url), istr(""), istr(""),
-                            max_body, IO_TIMEOUT_MS);
+    out = Iron_http__request(istr(method), istr(url), istr(""), istr(""),
+                             max_body, false, IO_TIMEOUT_MS);
+    *error = iron_http_last_code();
     (void)pthread_join(thread, NULL);
     CHECK(server.error == 0, "raw response server error %lld",
           (long long)server.error);
-    Iron_httpserver_close(listening.server);
-    Iron_httpserverresult_dispose(listening);
+    Iron_httpserver_close(listening);
     return out;
 }
 
 static Iron_HttpResponse parse_response(const char *method, const char *wire,
-                                        int64_t max_body) {
-    return parse_response_split(method, wire, max_body, SIZE_MAX);
+                                        int64_t max_body, int64_t *error) {
+    return parse_response_split(method, wire, max_body, SIZE_MAX, error);
 }
 
 typedef struct ResponseCase {
@@ -499,12 +518,13 @@ static void test_response_lines_headers_and_framing(void) {
                         IRON_ERR_HTTP_MALFORMED_MESSAGE),
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        int64_t error = 0;
         Iron_HttpResponse out = parse_response(
-            cases[i].method, cases[i].wire, 1024 * 1024);
-        CHECK(out.error == cases[i].error,
+            cases[i].method, cases[i].wire, 1024 * 1024, &error);
+        CHECK(error == cases[i].error,
               "%s: response error %lld, expected %lld", cases[i].name,
-              (long long)out.error, (long long)cases[i].error);
-        if (out.error == 0 && cases[i].error == 0) {
+              (long long)error, (long long)cases[i].error);
+        if (error == 0 && cases[i].error == 0) {
             CHECK(out.status == cases[i].status, "%s: response status", cases[i].name);
             CHECK(string_is(out.body, cases[i].body), "%s: response body", cases[i].name);
             CHECK(out.keep_alive == cases[i].keep_alive,
@@ -518,20 +538,23 @@ static void test_response_lines_headers_and_framing(void) {
         const ResponseCase *test = &cases[split_cases[c]];
         size_t len = strlen(test->wire);
         for (size_t split = 0; split <= len; split++) {
+            int64_t error = 0;
             Iron_HttpResponse out = parse_response_split(
-                test->method, test->wire, 1024 * 1024, split);
-            CHECK(out.error == 0 && out.status == test->status &&
+                test->method, test->wire, 1024 * 1024, split, &error);
+            CHECK(error == 0 && out.status == test->status &&
                   string_is(out.body, test->body),
                   "%s split %zu: error %lld", test->name, split,
-                  (long long)out.error);
+                  (long long)error);
             Iron_httpresponse_dispose(out);
         }
     }
 
+    int64_t limited_error = 0;
     Iron_HttpResponse limited = parse_response(
-        "GET", "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello", 4);
-    CHECK(limited.error == IRON_ERR_HTTP_BODY_TOO_LARGE,
-          "response body limit: %lld", (long long)limited.error);
+        "GET", "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello", 4,
+        &limited_error);
+    CHECK(limited_error == IRON_ERR_HTTP_BODY_TOO_LARGE,
+          "response body limit: %lld", (long long)limited_error);
     Iron_httpresponse_dispose(limited);
 }
 

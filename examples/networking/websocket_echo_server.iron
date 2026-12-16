@@ -48,51 +48,52 @@ func echo(socket: WebSocket) {
 }
 
 func handle_websocket(connection: HttpConnection) -> Int {
-    val request = HttpConnection.read_request(connection, 16384, 1024, 5000)
-    if request.error != 0 {
-        val error = request.error
-        HttpRequest.release(request)
-        HttpConnection.close(connection)
-        return error
-    }
-    val upgraded = HttpConnection.upgrade_websocket_protocol(
-        connection, request, "iron.echo.v1", 1048576, 5000)
-    HttpRequest.release(request)
-    match upgraded {
-        Result.Ok(socket) -> {
-            echo(socket)
-            WebSocket.abort(socket)
-            return 0
+    match HttpConnection.read_request(connection, 16384, 1024, 5000) {
+        Result.Ok(request) -> {
+            match HttpConnection.upgrade_websocket_protocol(
+                connection, request, "iron.echo.v1", 1048576, 5000) {
+                Result.Ok(socket) -> {
+                    echo(socket)
+                    WebSocket.abort(socket)
+                    return 0
+                }
+                Result.Err(e) -> {
+                    -- A failed upgrade leaves the connection with its caller.
+                    println("upgrade failed: {e}")
+                    HttpConnection.close(connection)
+                }
+            }
         }
         Result.Err(e) -> {
-            -- A failed upgrade leaves the connection with its caller.
-            println("upgrade failed: {e}")
+            println("no request: {e}")
             HttpConnection.close(connection)
         }
     }
     return 1
 }
 
-func main() {
-    val listening = Http.listen("127.0.0.1", 8081)
-    if listening.error != 0 {
-        println("listen failed: {listening.error} {listening.error_message}")
-        HttpServerResult.release(listening)
-        return
-    }
-    val server = listening.server
-    HttpServerResult.release(listening)
+func serve(server: HttpServer) {
     println("WebSocket echo server: ws://127.0.0.1:8081/echo")
     while true {
-        val accepted = HttpServer.accept(server, 60000)
-        if accepted.error == 0 {
-            val connection = accepted.connection
-            HttpConnectionResult.release(accepted)
-            spawn("websocket-client") {
-                return handle_websocket(connection)
+        match HttpServer.accept(server, 60000) {
+            Result.Ok(connection) -> {
+                spawn("websocket-client") {
+                    return handle_websocket(connection)
+                }
             }
-        } else {
-            HttpConnectionResult.release(accepted)
+            Result.Err(_) -> {}
+        }
+    }
+}
+
+func main() {
+    match Http.listen("127.0.0.1", 8081) {
+        Result.Ok(server) -> serve(server)
+        Result.Err(e) -> {
+            match e {
+                HttpError.Connect(host, port, _, message) -> println("listen failed: {host}:{port}: {message}")
+                else -> println("listen failed: {e}")
+            }
         }
     }
 }

@@ -210,7 +210,7 @@ def main():
           "the held Mutex shows %r" % got["lk"])
     check(kids(shown.get("lk")).get("value") == "9", "the Mutex's value: %s" % kids(shown.get("lk")))
     check(got["g"] == "MutexGuard(9)", "the guard shows %r" % got["g"])
-    client = kids(shown.get("hc")).get("client")
+    client = got["hc"]
     check(client == "HttpClient http://127.0.0.1:9, 0 of 4 connections open, 0 busy",
           "the HttpClient shows %r" % client)
     check(got["conn"] == "MysqlConn closed, last error 7004: connection is closed",

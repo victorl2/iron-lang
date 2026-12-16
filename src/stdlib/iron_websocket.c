@@ -1641,8 +1641,7 @@ static Iron_WebSocket upgrade_server(WsTransport transport,
     /* What makes the request no upgrade request. The status is 0: on
      * this side none was received. */
     const char *wrong = NULL;
-    if (request.error != 0) wrong = "request";
-    else if (!ascii_equal(method, method_length, "GET", 3)) wrong = "method";
+    if (!ascii_equal(method, method_length, "GET", 3)) wrong = "method";
     else if (!ascii_equal(version, version_length, "HTTP/1.1", 8)) wrong = "http version";
     else if (body_length != 0) wrong = "body";
     else if (!header_has_token(headers, headers_length, "Upgrade", "websocket"))

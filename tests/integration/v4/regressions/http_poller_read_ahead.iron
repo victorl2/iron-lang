@@ -1,0 +1,66 @@
+-- A client may send two requests in one write. The server reads both off
+-- the socket with the first, and keeps the second for the next read of
+-- that connection. Two things went wrong with what was kept:
+--   * a connection closed through the poller left it behind under the
+--     connection's number, and the next connection to be given that number
+--     read it as its own request: one client's request, with its headers,
+--     answered to another;
+--   * a connection parked with it was never handed out again, since
+--     nothing more arrives on the socket to announce a request that is
+--     already read.
+import http
+import net
+
+func request(r: Result[HttpRequest, HttpError]) -> String {
+    match r {
+        Result.Ok(got) -> return "{got.method} {got.target} <{got.headers}>"
+        Result.Err(e) -> return "failed: {e}"
+    }
+    return ""
+}
+
+func closed_with_a_request_kept(poller: HttpPoller, port: Int) {
+    val a = Net.tcp_dial("127.0.0.1", port, 2000).expect("the first client connects")
+    TcpSocket.write(a, "GET /a1 HTTP/1.1\r\nHost: a\r\n\r\nPOST /a2 HTTP/1.1\r\nHost: a\r\nAuthorization: of-a\r\n\r\n", 1000).expect("the first client writes")
+    val c = poller.next(2000).expect("the first connection is ready")
+    println("first client: {request(HttpConnection.read_request(c, 8192, 100, 1000))}")
+    HttpConnection.send_response(c, Http.text_response(400, "no"), 1000).expect("the answer is sent")
+    -- The second client connects before the first connection is closed
+    -- and is accepted after it, so its connection is given the number
+    -- that was just freed.
+    val b = Net.tcp_dial("127.0.0.1", port, 2000).expect("the second client connects")
+    TcpSocket.write(b, "GET /b1 HTTP/1.1\r\nHost: b\r\n\r\n", 1000).expect("the second client writes")
+    poller.discard(c)
+    val next = poller.next(2000).expect("the second connection is ready")
+    println("second client: {request(HttpConnection.read_request(next, 8192, 100, 1000))}")
+    poller.discard(next)
+    TcpSocket.close(a)
+    TcpSocket.close(b)
+}
+
+func parked_with_a_request_kept(poller: HttpPoller, port: Int) {
+    val a = Net.tcp_dial("127.0.0.1", port, 2000).expect("the client connects")
+    TcpSocket.write(a, "GET /p1 HTTP/1.1\r\nHost: p\r\n\r\nGET /p2 HTTP/1.1\r\nHost: p\r\n\r\n", 1000).expect("the client writes")
+    val c = poller.next(2000).expect("the connection is ready")
+    println("parked client: {request(HttpConnection.read_request(c, 8192, 100, 1000))}")
+    HttpConnection.send_response_keep_alive(c, Http.text_response(200, "ok"), true, 1000).expect("the answer is sent")
+    poller.park(c).expect("the connection is parked")
+    match poller.next(2000) {
+        Result.Ok(again) -> {
+            println("parked client, second request: {request(HttpConnection.read_request(again, 8192, 100, 1000))}")
+            poller.discard(again)
+        }
+        Result.Err(e) -> println("parked client, second request: never handed out: {e}")
+    }
+    TcpSocket.close(a)
+}
+
+func main() {
+    val server = Http.listen("127.0.0.1", 0).expect("the server listens")
+    val port = HttpServer.port(server).expect("the server has a port")
+    val poller = Http.poller(server, 0).expect("the poller opens")
+    closed_with_a_request_kept(poller, port)
+    parked_with_a_request_kept(poller, port)
+    poller.close()
+    HttpServer.close(server)
+}

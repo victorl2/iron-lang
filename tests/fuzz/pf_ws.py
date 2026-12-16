@@ -1083,20 +1083,20 @@ class WsGen(StdGen):
         nonce, ls, conn, req, up, sock = (self.fresh('nonce'), self.fresh('ls'), self.fresh('cn'),
                                           self.fresh('rq'), self.fresh('up'), self.fresh('sk'))
         if select is None:
-            upgrade = f'HttpConnection.upgrade_websocket({conn}.connection, {req}, {umax}, {utimeout})'
+            upgrade = f'HttpConnection.upgrade_websocket({conn}, {req}, {umax}, {utimeout})'
         else:
-            upgrade = (f'HttpConnection.upgrade_websocket_protocol({conn}.connection, {req}, "{select}", '
+            upgrade = (f'HttpConnection.upgrade_websocket_protocol({conn}, {req}, "{select}", '
                        f'{umax}, {utimeout})')
         code += [f'val {nonce} = "{{Time.now_ns()}}"',
-                 f'val {ls} = Http.listen("127.0.0.1", 0)',
-                 f'val {ls}s = ws_serve(HttpServer.port({ls}.server), "{script}", {nonce})',
-                 f'val {conn} = HttpServer.accept({ls}.server, 10000)',
-                 f'val {req} = HttpConnection.read_request({conn}.connection, 16384, 1024, 10000)',
+                 f'val {ls} = Http.listen("127.0.0.1", 0).expect("listen")',
+                 f'val {ls}s = ws_serve(HttpServer.port({ls}).expect("port"), "{script}", {nonce})',
+                 f'val {conn} = HttpServer.accept({ls}, 10000).expect("accept")',
+                 f'val {req} = HttpConnection.read_request({conn}, 16384, 1024, 10000).expect("request")',
                  f'val {up} = {upgrade}',
                  f'val {sock} = socket_of({up})']
-        self.raw(code, out, [f'{ls}.error', f'{ls}s', f'{conn}.error', f'{req}.error', f'opened({up})',
-                             f'WebSocket.is_open({sock})'],
-                 [0, 0, 0, 0, expect, b2s(ok)])
+        # a listen, an accept or a request that fails stops the program
+        self.raw(code, out, [f'{ls}s', f'opened({up})', f'WebSocket.is_open({sock})'],
+                 [0, expect, b2s(ok)])
         self.line(code, out, [f'WebSocket.protocol({sock})'], [select if ok and select else ''])
         m = WsModel(False, maxm)
         m.frames = frames
@@ -1104,8 +1104,8 @@ class WsGen(StdGen):
             n = self.count_receives(False, maxm, frames)
             self.drive(code, out, sock, m, n)
         else:
-            code.append(f'HttpConnection.close({conn}.connection)')
-        code.append(f'HttpServer.close({ls}.server)')
+            code.append(f'HttpConnection.close({conn})')
+        code.append(f'HttpServer.close({ls})')
         rep = ('H101 ' + (' '.join(m.sent))).strip() if ok else 'H-'
         self.line(code, out, [f'ws_report({nonce})'], [rep])
         return Probe(code, out)

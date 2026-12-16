@@ -259,23 +259,36 @@ func upgrade_request(method: String, version: String, extra: String) -> String {
 val GOOD_KEY = "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
 val GOOD_UPGRADE = "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\n"
 
+-- Answers 400 on a connection that was not upgraded, which is still the
+-- server's, and closes it; the client reads the answer.
+func refuse(connection: HttpConnection) {
+    val sent = HttpConnection.send_response(connection, Http.text_response(400, "no upgrade"), 5000)
+    HttpConnection.close(connection)
+}
+
 -- Accepts one connection, reads its request and upgrades it selecting
--- `protocol`.
+-- `protocol`. A request that cannot be read is no request to upgrade:
+-- `HttpConnection.read_request` fails and there is nothing to hand to the
+-- upgrade, so that case is reported here, with the words of a refused
+-- handshake.
 func accept_upgrade(server: HttpServer, protocol: String, max_message_bytes: Int) -> Result[WebSocket, WebSocketError] {
-    val accepted = HttpServer.accept(server, 10000)
-    if accepted.error != 0 {
-        return Result.Err(WebSocketError.Handshake(0, "no connection"))
+    match HttpServer.accept(server, 10000) {
+        Result.Ok(connection) -> {
+            match HttpConnection.read_request(connection, 16384, 1024, 10000) {
+                Result.Ok(request) -> {
+                    val upgraded = HttpConnection.upgrade_websocket_protocol(connection, request, protocol, max_message_bytes, 5000)
+                    if upgraded.is_err() { refuse(connection) }
+                    return upgraded
+                }
+                Result.Err(e) -> {
+                    refuse(connection)
+                    return Result.Err(WebSocketError.Handshake(0, "no request was read: {e}"))
+                }
+            }
+        }
+        Result.Err(_) -> {}
     }
-    val request = HttpConnection.read_request(accepted.connection, 16384, 1024, 10000)
-    val upgraded = HttpConnection.upgrade_websocket_protocol(accepted.connection, request, protocol, max_message_bytes, 5000)
-    if upgraded.is_err() {
-        -- The connection is still this function's: it answers on it,
-        -- and the client reads the answer.
-        val refusal = Http.response(400, "", "no upgrade")
-        val sent = HttpConnection.send_response(accepted.connection, refusal, 5000)
-        HttpConnection.close(accepted.connection)
-    }
-    return upgraded
+    return Result.Err(WebSocketError.Handshake(0, "no connection"))
 }
 
 -- A raw client sends `request`; says what the upgrade returned.
@@ -447,9 +460,8 @@ func main() {
     TcpListener.close(l)
 
     -- The server side: each request that is no upgrade request.
-    val listening = Http.listen("127.0.0.1", 0)
-    val server = listening.server
-    val http_port = HttpServer.port(server)
+    val server = Http.listen("127.0.0.1", 0).expect("the server listens")
+    val http_port = HttpServer.port(server).expect("the server has a port")
     upgrade_case(server, http_port, "method", upgrade_request("POST", "HTTP/1.1", GOOD_UPGRADE + GOOD_KEY), "")
     upgrade_case(server, http_port, "http version", upgrade_request("GET", "HTTP/1.0", GOOD_UPGRADE + GOOD_KEY), "")
     upgrade_case(server, http_port, "body", upgrade_request("GET", "HTTP/1.1", GOOD_UPGRADE + GOOD_KEY + "Content-Length: 2\r\n") + "hi", "")

@@ -20,42 +20,6 @@ typedef struct Iron_HttpClient { int64_t handle; } Iron_HttpClient;
  * is the number under which iron_http.c registered the native state, so a
  * copy of a value that was closed names nothing (see "Handles" there). */
 
-typedef struct Iron_HttpServerResult {
-    Iron_HttpServer server;
-    int64_t error;
-    Iron_String error_message;
-} Iron_HttpServerResult;
-
-typedef struct Iron_HttpConnectionResult {
-    Iron_HttpConnection connection;
-    int64_t error;
-    Iron_String error_message;
-} Iron_HttpConnectionResult;
-
-typedef struct Iron_HttpsServerResult {
-    Iron_HttpsServer server;
-    int64_t error;
-    Iron_String error_message;
-} Iron_HttpsServerResult;
-
-typedef struct Iron_HttpsConnectionResult {
-    Iron_HttpsConnection connection;
-    int64_t error;
-    Iron_String error_message;
-} Iron_HttpsConnectionResult;
-
-typedef struct Iron_HttpsPendingConnectionResult {
-    Iron_HttpsPendingConnection connection;
-    int64_t error;
-    Iron_String error_message;
-} Iron_HttpsPendingConnectionResult;
-
-typedef struct Iron_HttpClientResult {
-    Iron_HttpClient client;
-    int64_t error;
-    Iron_String error_message;
-} Iron_HttpClientResult;
-
 typedef struct Iron_HttpRequest {
     Iron_String method;
     Iron_String target;
@@ -65,8 +29,6 @@ typedef struct Iron_HttpRequest {
     Iron_String headers;
     Iron_String body;
     bool keep_alive;
-    int64_t error;
-    Iron_String error_message;
 } Iron_HttpRequest;
 
 typedef struct Iron_HttpResponse {
@@ -75,97 +37,94 @@ typedef struct Iron_HttpResponse {
     Iron_String headers;
     Iron_String body;
     bool keep_alive;
-    int64_t error;
-    Iron_String error_message;
 } Iron_HttpResponse;
 
-/* Iron-visible compatibility hooks. Generated Iron code applies automatic
- * drop glue after these return, so direct C callers must use the _dispose
- * functions below instead. Resource handles are not closed by either form. */
-void Iron_httpserverresult_release(Iron_HttpServerResult result);
-void Iron_httpconnectionresult_release(Iron_HttpConnectionResult result);
-void Iron_httpsserverresult_release(Iron_HttpsServerResult result);
-void Iron_httpsconnectionresult_release(Iron_HttpsConnectionResult result);
-void Iron_httpspendingconnectionresult_release(
-    Iron_HttpsPendingConnectionResult result);
-void Iron_httpclientresult_release(Iron_HttpClientResult result);
-void Iron_httprequest_release(Iron_HttpRequest request);
-void Iron_httpresponse_release(Iron_HttpResponse response);
+/* ── How a failure is reported (#1881) ───────────────────────────────────
+ *
+ * The operations of http.iron return Result[T, HttpError]. Each is an
+ * Iron function that calls one of the functions below (the private
+ * `Http._listen`, `HttpServer._accept`, ...), which answers with the value
+ * alone (a descriptor of -1, a handle of 0, an empty request or response)
+ * and leaves the cause of a failure in the thread's last HTTP error. The
+ * wrapper reads it at once through Iron_http__error_* and builds the
+ * enum. The public operations are Iron functions, so no C function may be
+ * named as one would be (`Iron_http_listen`, `Iron_httpserver_accept`).
+ *
+ * A C caller reads iron_http_last_code() after the call: 0, or the code of
+ * iron_errors.h the failure has. */
+int64_t iron_http_last_code(void);
+
+int64_t     Iron_http__error_kind(void);
+int64_t     Iron_http__error_status(void);
+int64_t     Iron_http__error_timeout(void);
+int64_t     Iron_http__error_count(void);
+int64_t     Iron_http__error_limit(void);
+int64_t     Iron_http__error_declared(void);
+int64_t     Iron_http__error_port(void);
+int64_t     Iron_http__error_errno(void);
+Iron_String Iron_http__error_phase(void);
+Iron_String Iron_http__error_word(void);
+Iron_String Iron_http__error_host(void);
+Iron_String Iron_http__error_message(void);
 
 /* Direct C callers do not run Iron's automatic drop glue. Use these
  * disposal functions to release the owned strings in returned values. */
-void Iron_httpserverresult_dispose(Iron_HttpServerResult result);
-void Iron_httpconnectionresult_dispose(Iron_HttpConnectionResult result);
-void Iron_httpsserverresult_dispose(Iron_HttpsServerResult result);
-void Iron_httpsconnectionresult_dispose(Iron_HttpsConnectionResult result);
-void Iron_httpspendingconnectionresult_dispose(
-    Iron_HttpsPendingConnectionResult result);
-void Iron_httpclientresult_dispose(Iron_HttpClientResult result);
 void Iron_httprequest_dispose(Iron_HttpRequest request);
 void Iron_httpresponse_dispose(Iron_HttpResponse response);
 
-Iron_HttpServerResult Iron_http_listen(Iron_String host, int64_t port);
-Iron_HttpConnectionResult Iron_httpserver_accept(Iron_HttpServer server,
-                                                  int64_t timeout);
-int64_t Iron_httpserver_port(Iron_HttpServer server);
+Iron_HttpServer Iron_http__listen(Iron_String host, int64_t port);
+Iron_HttpConnection Iron_httpserver__accept(Iron_HttpServer server,
+                                            int64_t timeout);
+/* The port, or -1. */
+int64_t Iron_httpserver__port(Iron_HttpServer server);
 void Iron_httpserver_close(Iron_HttpServer server);
 
-Iron_HttpRequest Iron_httpconnection_read_request(Iron_HttpConnection connection,
-                                                   int64_t max_header_bytes,
-                                                   int64_t max_body_bytes,
-                                                   int64_t timeout);
-int64_t Iron_httpconnection_send_response(Iron_HttpConnection connection,
-                                           Iron_HttpResponse response,
-                                           int64_t timeout);
-int64_t Iron_httpconnection_send_response_keep_alive(
-    Iron_HttpConnection connection, Iron_HttpResponse response,
-    bool keep_alive, int64_t timeout);
-void Iron_httpconnection_close(Iron_HttpConnection connection);
-
-Iron_HttpsServerResult Iron_http_listen_tls(Iron_String host, int64_t port,
-                                             Iron_String certificate_file,
-                                             Iron_String private_key_file);
-Iron_HttpsConnectionResult Iron_httpsserver_accept(Iron_HttpsServer server,
-                                                    int64_t timeout);
-Iron_HttpsPendingConnectionResult Iron_httpsserver_accept_tcp(
-    Iron_HttpsServer server, int64_t timeout);
-Iron_HttpsConnectionResult Iron_httpspendingconnection_handshake(
-    Iron_HttpsPendingConnection connection, int64_t timeout);
-void Iron_httpspendingconnection_close(Iron_HttpsPendingConnection connection);
-int64_t Iron_httpsserver_port(Iron_HttpsServer server);
-void Iron_httpsserver_close(Iron_HttpsServer server);
-Iron_HttpRequest Iron_httpsconnection_read_request(Iron_HttpsConnection connection,
+Iron_HttpRequest Iron_httpconnection__read_request(Iron_HttpConnection connection,
                                                     int64_t max_header_bytes,
                                                     int64_t max_body_bytes,
                                                     int64_t timeout);
-int64_t Iron_httpsconnection_send_response(Iron_HttpsConnection connection,
-                                            Iron_HttpResponse response,
-                                            int64_t timeout);
-int64_t Iron_httpsconnection_send_response_keep_alive(
-    Iron_HttpsConnection connection, Iron_HttpResponse response,
-    bool keep_alive, int64_t timeout);
+/* 0, or the code. */
+int64_t Iron_httpconnection__send(Iron_HttpConnection connection,
+                                  Iron_HttpResponse response,
+                                  bool keep_alive, int64_t timeout);
+void Iron_httpconnection_close(Iron_HttpConnection connection);
+
+Iron_HttpsServer Iron_http__listen_tls(Iron_String host, int64_t port,
+                                       Iron_String certificate_file,
+                                       Iron_String private_key_file);
+Iron_HttpsConnection Iron_httpsserver__accept(Iron_HttpsServer server,
+                                              int64_t timeout);
+Iron_HttpsPendingConnection Iron_httpsserver__accept_tcp(
+    Iron_HttpsServer server, int64_t timeout);
+Iron_HttpsConnection Iron_httpspendingconnection__handshake(
+    Iron_HttpsPendingConnection connection, int64_t timeout);
+void Iron_httpspendingconnection_close(Iron_HttpsPendingConnection connection);
+int64_t Iron_httpsserver__port(Iron_HttpsServer server);
+void Iron_httpsserver_close(Iron_HttpsServer server);
+Iron_HttpRequest Iron_httpsconnection__read_request(Iron_HttpsConnection connection,
+                                                     int64_t max_header_bytes,
+                                                     int64_t max_body_bytes,
+                                                     int64_t timeout);
+int64_t Iron_httpsconnection__send(Iron_HttpsConnection connection,
+                                   Iron_HttpResponse response,
+                                   bool keep_alive, int64_t timeout);
 void Iron_httpsconnection_close(Iron_HttpsConnection connection);
 
-Iron_HttpResponse Iron_http_request(Iron_String method, Iron_String url,
-                                     Iron_String headers, Iron_String body,
-                                     int64_t max_body_bytes, int64_t timeout);
-Iron_HttpResponse Iron_http_request_with_ca(
+/* One request on a connection of its own. `_request` verifies an https
+ * peer against the system's trust roots unless `insecure`; `_request_with_ca`
+ * verifies it against the roots of `ca_file`. */
+Iron_HttpResponse Iron_http__request(Iron_String method, Iron_String url,
+                                      Iron_String headers, Iron_String body,
+                                      int64_t max_body_bytes, bool insecure,
+                                      int64_t timeout);
+Iron_HttpResponse Iron_http__request_with_ca(
     Iron_String method, Iron_String url, Iron_String headers, Iron_String body,
     int64_t max_body_bytes, Iron_String ca_file, int64_t timeout);
-Iron_HttpResponse Iron_http_request_insecure(
-    Iron_String method, Iron_String url, Iron_String headers, Iron_String body,
-    int64_t max_body_bytes, int64_t timeout);
-Iron_HttpResponse Iron_http_get(Iron_String url, int64_t timeout);
-Iron_HttpResponse Iron_http_post_json(Iron_String url, Iron_String body,
-                                       int64_t timeout);
-Iron_HttpResponse Iron_http_get_with_ca(Iron_String url, Iron_String ca_file,
-                                        int64_t timeout);
-Iron_HttpResponse Iron_http_get_insecure(Iron_String url, int64_t timeout);
 
-Iron_HttpClientResult Iron_httpclient_open(
+Iron_HttpClient Iron_httpclient__open(
     Iron_String origin, Iron_String ca_file, bool insecure,
     int64_t max_connections, int64_t idle_timeout);
-Iron_HttpResponse Iron_httpclient_request(
+Iron_HttpResponse Iron_httpclient__request(
     Iron_HttpClient client, Iron_String method, Iron_String target,
     Iron_String headers, Iron_String body, int64_t max_body_bytes,
     int64_t timeout);
@@ -173,26 +132,34 @@ void Iron_httpclient_close(Iron_HttpClient client);
 /* The debugger's summary of a client (src/debug). */
 const char *iron_http_debug_text(int64_t handle);
 
-Iron_HttpResponse Iron_http_response(int64_t status, Iron_String headers,
-                                      Iron_String body);
-Iron_HttpResponse Iron_http_json_response(int64_t status, Iron_String body);
-Iron_HttpResponse Iron_http_html_response(int64_t status, Iron_String body);
-Iron_HttpResponse Iron_http_text_response(int64_t status, Iron_String body);
-Iron_HttpResponse Iron_http_file_response(int64_t status, Iron_String path,
-                                           Iron_String content_type,
-                                           int64_t max_body_bytes);
-Iron_String Iron_http_header(Iron_String headers, Iron_String name);
+Iron_HttpResponse Iron_http__response(int64_t status, Iron_String headers,
+                                       Iron_String body);
+Iron_HttpResponse Iron_http__json_response(int64_t status, Iron_String body);
+Iron_HttpResponse Iron_http__html_response(int64_t status, Iron_String body);
+Iron_HttpResponse Iron_http__text_response(int64_t status, Iron_String body);
+/* `Http.file_response` reads its file as `io` does. After a failure:
+ * the size of a file over the limit (-1: not known), and the system's
+ * error number. */
+Iron_String Iron_http__read_file(Iron_String path, int64_t max_bytes);
+int64_t Iron_http__file_size(void);
+int64_t Iron_http__file_errno(void);
+Iron_String Iron_http__file_text(void);
+bool Iron_http__field_value_ok(Iron_String value);
+/* The value of a header field, "" when there is none; `_header_absent`
+ * then tells the two apart for the call just made on this thread. */
+Iron_String Iron_http__header(Iron_String headers, Iron_String name);
+bool Iron_http__header_absent(void);
 
-/* HttpPoller (http.iron): readiness-driven keep-alive serving. Handles are
- * opaque pointers; negative results are -(error code). */
+/* HttpPoller (http.iron): readiness-driven keep-alive serving. A handle is
+ * an opaque pointer. open answers 0, next -1 and park a code on a failure,
+ * each with the cause in the thread's last HTTP error. */
 int64_t Iron_httppollernative_open(int64_t listen_fd, int64_t idle_timeout);
 int64_t Iron_httppollernative_next(int64_t h, int64_t timeout);
-void Iron_httppollernative_park(int64_t h, int64_t fd);
+int64_t Iron_httppollernative_park(int64_t h, int64_t fd);
 void Iron_httppollernative_discard(int64_t h, int64_t fd);
 void Iron_httppollernative_close(int64_t h);
 void Iron_httppollernative_free(int64_t h);
 int64_t Iron_httppollernative_count(int64_t h, int64_t what);
-Iron_String Iron_httppollernative_error_message(int64_t code);
 bool Iron_httppollernative_closed(int64_t h);
 
 /* For the WebSocket upgrade of an HTTPS connection (iron_websocket.c).

@@ -268,35 +268,51 @@ func main() {
 A service that handles requests concurrently shares a `shared MysqlPool`. Any
 number of tasks may use it at once; each borrows its own connection.
 
+<!-- unreleased -->
 ```iron
 import http
 
-func handle(db: shared MysqlPool, connection: HttpConnection) -> Int {
-    val request = HttpConnection.read_request(connection, 65536, 1048576, 5000)
-    var status = 404
-    var body = "\{\"error\":\"not found\"\}"
-    if request.error == 0 and request.path == "/user" {
-        match request.query.replace("id=", "").to_int() {
-            Result.Ok(id) -> {
-                val res = db.exec("SELECT name FROM users WHERE id = ?", [MysqlValue.Int(id)])
-                if res.failed() {
-                    status = 500
-                    body = "\{\"error\":\"database\"\}"
-                } elif res.row_count() == 1 {
-                    status = 200
-                    body = "\{\"name\":\"{res.text_or(0, 0, "")}\"\}"
-                }
+func answer(db: shared MysqlPool, request: HttpRequest) -> HttpResponse {
+    if request.path != "/user" {
+        return Http.json_response(404, "\{\"error\":\"not found\"\}")
+    }
+    match request.query.replace("id=", "").to_int() {
+        Result.Ok(id) -> {
+            val res = db.exec("SELECT name FROM users WHERE id = ?", [MysqlValue.Int(id)])
+            if res.failed() {
+                return Http.json_response(500, "\{\"error\":\"database\"\}")
             }
-            Result.Err(_) -> {
-                status = 400
-                body = "\{\"error\":\"id is not a number\"\}"
+            if res.row_count() == 1 {
+                return Http.json_response(200, "\{\"name\":\"{res.text_or(0, 0, "")}\"\}")
             }
         }
+        Result.Err(_) -> return Http.json_response(400, "\{\"error\":\"id is not a number\"\}")
     }
-    val response = Http.json_response(status, body)
+    return Http.json_response(404, "\{\"error\":\"not found\"\}")
+}
+
+func handle(db: shared MysqlPool, connection: HttpConnection) -> Bool {
+    var response = Http.json_response(400, "\{\"error\":\"bad request\"\}")
+    match HttpConnection.read_request(connection, 65536, 1048576, 5000) {
+        Result.Ok(request) -> { response = answer(db, request) }
+        Result.Err(_) -> {}
+    }
     val sent = HttpConnection.send_response(connection, response, 5000)
     HttpConnection.close(connection)
-    return sent
+    return sent.is_ok()
+}
+
+func serve(db: shared MysqlPool, server: HttpServer) {
+    while true {
+        match HttpServer.accept(server, 60000) {
+            Result.Ok(connection) -> {
+                spawn("request") {
+                    return handle(db, connection)
+                }
+            }
+            Result.Err(_) -> {}
+        }
+    }
 }
 
 func main() {
@@ -308,21 +324,20 @@ func main() {
         println("pool: {db.error.message}")
         return
     }
-    val listening = Http.listen("127.0.0.1", 8080)
-    if listening.error != 0 {
-        return
-    }
-    while true {
-        val accepted = HttpServer.accept(listening.server, 60000)
-        if accepted.error == 0 {
-            val connection = accepted.connection
-            spawn("request") {
-                return handle(db, connection)
-            }
-        }
+    match Http.listen("127.0.0.1", 8080) {
+        Result.Ok(server) -> serve(db, server)
+        Result.Err(e) -> println("listen: {e}")
     }
 }
 ```
+<!-- /unreleased -->
+<!-- released:
+Open the pool once with `Mysql.open_pool(cfg, options)` and hand the
+`shared MysqlPool` to the task that serves each connection, for example
+`spawn("request") { return handle(db, connection) }` in an HTTP accept loop
+(see the [networking guide](networking.md)); the handler calls
+`db.exec("SELECT name FROM users WHERE id = ?", [MysqlValue.Int(id)])`.
+-->
 
 `query`, `exec` and `run` on the pool borrow a connection for one statement.
 `acquire()` hands out a `MysqlConn` for several statements, such as a

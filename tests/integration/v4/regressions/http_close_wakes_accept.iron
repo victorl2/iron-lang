@@ -6,19 +6,16 @@ import http
 import time
 
 func main() {
-    val l = Http.listen("127.0.0.1", 0)
-    if l.error != 0 {
-        println("listen failed")
-        return
-    }
-    val srv = l.server
+    val srv = Http.listen("127.0.0.1", 0).expect("listen")
     val h = spawn("server") {
-        val acc = HttpServer.accept(srv, 30000)
-        return acc.error
+        match HttpServer.accept(srv, 30000) {
+            Result.Ok(_) -> return "accepted"
+            Result.Err(e) -> return "{e}"
+        }
     }
     Time.sleep(200)
     val started = Time.now_ms()
     HttpServer.close(srv)
     val e = await h
-    println("{e != 0} {Time.now_ms() - started < 5000}")
+    println("{e} {Time.now_ms() - started < 5000}")
 }

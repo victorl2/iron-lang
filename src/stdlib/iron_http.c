@@ -15,6 +15,7 @@
 #endif
 #include "iron_http.h"
 #include "iron_http_bench.h"
+#include "iron_io.h"
 #include "iron_net.h"
 #include "iron_tls.h"
 #include "runtime/iron_errors.h"
@@ -39,6 +40,7 @@
   #include <netinet/tcp.h>
   #include <pthread.h>
 #endif
+#include <sys/stat.h>
 
 #ifdef MSG_NOSIGNAL
   #define MSG_NOSIGNAL_IF_ANY MSG_NOSIGNAL
@@ -107,49 +109,253 @@ static void http_set_nodelay(int64_t fd) {
 #endif
 }
 
-/* Free the strings of a response being discarded (a retried attempt). */
-static void http_response_dispose(Iron_HttpResponse *r) {
-    iron_string_release(&r->reason);
-    iron_string_release(&r->headers);
-    iron_string_release(&r->body);
-    iron_string_release(&r->error_message);
+/* ── What the last failed operation of this thread knew (#1881) ─────────────
+ *
+ * Inside this file a failure travels as a code of iron_errors.h, as it
+ * always did. The Iron side reports an HttpError enum that keeps the cause:
+ * the phase, the status read so far, the system's error number, the limit,
+ * the count, the name of the argument. Each place that fails leaves what it
+ * knows here; the function an Iron wrapper calls (Iron_http__*,
+ * Iron_httpserver__*, ...) clears the record first and names the failure
+ * last (http_last_end), and the wrapper in http.iron reads it at once, as
+ * `io` does with the thread's last file error.
+ *
+ * The numbers of `kind` are those `Http._failure` of http.iron goes by.
+ * A TLS failure is kept as the record iron_tls.c gave (#1880), and
+ * `__tls_error` of tls.iron builds the TlsError from the thread's last TLS
+ * error, which http_last_end makes that record again: a connection closed
+ * on the way out may have replaced it. */
+enum {
+    HTTP_E_INVALID_ARGUMENT = 1,
+    HTTP_E_BAD_URL = 2,
+    HTTP_E_UNSUPPORTED_SCHEME = 3,
+    HTTP_E_RESOLVE = 4,
+    HTTP_E_CONNECT = 5,
+    HTTP_E_TLS = 6,
+    HTTP_E_SEND = 7,
+    HTTP_E_RECEIVE = 8,
+    HTTP_E_TIMED_OUT = 9,
+    HTTP_E_TRUNCATED = 10,
+    HTTP_E_MALFORMED = 11,
+    HTTP_E_UNSUPPORTED_TRANSFER = 12,
+    HTTP_E_HEADERS_TOO_LARGE = 13,
+    HTTP_E_BODY_TOO_LARGE = 14,
+    HTTP_E_CLOSED = 16,
+    HTTP_E_OUT_OF_MEMORY = 17
+};
+
+#define HTTP_LAST_NAME_CAP 4097
+
+typedef struct HttpLast {
+    int64_t kind;        /* HTTP_E_*, 0: no failure */
+    int64_t code;        /* the code of iron_errors.h, for the C callers */
+    const char *phase;   /* "connect", "tls", "send", "receive", "pool", "accept" */
+    int64_t status;      /* the status read so far, 0 before the status line */
+    int64_t timeout;     /* the budget of the call, milliseconds */
+    int64_t sys;         /* errno (the Winsock error on Windows), 0: none */
+    int64_t eai;         /* the getaddrinfo code of a name that did not resolve */
+    int resolve;         /* the failure is one of name resolution */
+    int64_t count;       /* bytes sent, bytes of the message received, URL position */
+    int64_t limit;       /* the limit that was passed */
+    int64_t declared;    /* the declared Content-Length, -1: none */
+    int64_t port;
+    const char *word;    /* the argument, or what was malformed */
+    int tls_failed;      /* `tls` holds the record of a TLS failure */
+    Iron_TlsError tls;
+    char host[HTTP_MAX_HOST + 1];      /* host, or the scheme of a URL */
+    char tls_name[HTTP_LAST_NAME_CAP]; /* the file or the name checked */
+} HttpLast;
+
+static _Thread_local HttpLast http_last;
+
+static void http_last_begin(int64_t timeout) {
+    http_last.kind = 0;
+    http_last.code = 0;
+    http_last.phase = "";
+    http_last.status = 0;
+    http_last.timeout = timeout;
+    http_last.sys = 0;
+    http_last.eai = 0;
+    http_last.resolve = 0;
+    http_last.count = 0;
+    http_last.limit = 0;
+    http_last.declared = -1;
+    http_last.port = 0;
+    http_last.word = "";
+    http_last.tls_failed = 0;
+    http_last.host[0] = '\0';
+    http_last.tls_name[0] = '\0';
 }
 
-static const char *http_error_message(int64_t code) {
-    switch (code) {
-        case 0: return "";
-        case IRON_ERR_HTTP_BAD_URL: return "invalid HTTP URL";
-        case IRON_ERR_HTTP_UNSUPPORTED_SCHEME: return "unsupported URL scheme";
-        case IRON_ERR_HTTP_MALFORMED_MESSAGE: return "malformed HTTP message";
-        case IRON_ERR_HTTP_HEADERS_TOO_LARGE: return "HTTP headers exceed limit";
-        case IRON_ERR_HTTP_BODY_TOO_LARGE: return "HTTP body exceeds limit";
-        case IRON_ERR_HTTP_BAD_CONTENT_LENGTH: return "invalid Content-Length";
-        case IRON_ERR_HTTP_TRUNCATED_MESSAGE: return "truncated HTTP message";
-        case IRON_ERR_HTTP_UNSUPPORTED_TRANSFER: return "unsupported Transfer-Encoding";
-        case IRON_ERR_HTTP_INVALID_ARGUMENT: return "invalid HTTP argument";
-        case IRON_ERR_HTTP_FILE: return "could not read HTTP response file";
-        case IRON_ERR_TLS_UNAVAILABLE: return "TLS backend is unavailable; install OpenSSL development files";
-        case IRON_ERR_TLS_CONTEXT: return "could not create TLS context";
-        case IRON_ERR_TLS_TRUST_STORE: return "could not load TLS trust roots";
-        case IRON_ERR_TLS_HANDSHAKE: return "TLS handshake failed";
-        case IRON_ERR_TLS_VERIFY: return "TLS certificate or hostname verification failed";
-        case IRON_ERR_TLS_CERTIFICATE: return "could not load TLS certificate chain";
-        case IRON_ERR_TLS_PRIVATE_KEY: return "could not load or verify TLS private key";
-        case IRON_ERR_TLS_CLOSED: return "TLS connection closed";
-        case IRON_ERR_TLS_IO: return "TLS input/output error";
-        case IRON_ERR_TLS_INVALID_ARGUMENT: return "invalid TLS argument";
-        case IRON_ERR_NET_CONN_REFUSED: return "connection refused";
-        case IRON_ERR_NET_CONN_RESET: return "connection reset";
-        case IRON_ERR_NET_CONN_ABORTED: return "connection aborted";
-        case IRON_ERR_NET_TIMEOUT: return "network timeout";
-        case IRON_ERR_NET_UNREACHABLE: return "network unreachable";
-        case IRON_ERR_NET_ADDR_IN_USE: return "address already in use";
-        case IRON_ERR_NET_ADDR_NOT_AVAIL: return "address not available";
-        case IRON_ERR_NET_BAD_HOST: return "host not found";
-        case IRON_ERR_NET_CLOSED: return "connection closed";
-        default: return "network or HTTP error";
-    }
+static void http_last_copy(char *out, size_t cap, const char *text, size_t len) {
+    if (len >= cap) len = cap - 1;
+    if (len) memcpy(out, text, len);
+    out[len] = '\0';
 }
+
+static void http_last_host(const char *host, int64_t port) {
+    http_last_copy(http_last.host, sizeof(http_last.host), host, strlen(host));
+    http_last.port = port;
+}
+
+/* An argument the call cannot use: `name` is the parameter. */
+static int64_t http_bad_argument(const char *name) {
+    http_last.word = name;
+    return IRON_ERR_HTTP_INVALID_ARGUMENT;
+}
+
+/* A message that is not HTTP: `what` is the part that was wrong. */
+static int64_t http_malformed(const char *what) {
+    http_last.word = what;
+    return IRON_ERR_HTTP_MALFORMED_MESSAGE;
+}
+
+/* The system's error number of a failed call made here. */
+static int http_sys_error(void) {
+#ifdef _WIN32
+    return (int)WSAGetLastError();
+#else
+    return errno;
+#endif
+}
+
+/* An engine of iron_net.c is about to run: what it leaves in the net
+ * record is then this call's. */
+static void http_net_begin(void) {
+    iron_net_last_begin();
+}
+
+/* An engine of iron_net.c failed with `code`: keep what it knew. */
+static int64_t http_net_failed(int64_t code) {
+    int64_t eai = 0;
+    http_last.sys = iron_net_last_sys();
+    if (iron_net_last_resolve(&eai)) {
+        http_last.resolve = 1;
+        http_last.eai = eai;
+    }
+    const char *argument = iron_net_last_argument();
+    if (argument[0] != '\0') http_last.word = argument;
+    return code;
+}
+
+/* A TLS call failed with `error`: keeps the record and the name
+ * iron_tls.c kept with it (the file, or the host name checked), and gives
+ * the code of iron_errors.h. A deadline that passed inside TLS and an
+ * allocation that failed there are the call's own TimedOut and
+ * OutOfMemory, as their codes say. */
+static int64_t http_tls_failed(const Iron_TlsError *error) {
+    const char *name = iron_tls_last_error_name();
+    http_last.tls = *error;
+    http_last.tls_failed = 1;
+    http_last_copy(http_last.tls_name, sizeof(http_last.tls_name),
+                   name, strlen(name));
+    return iron_tls_error_code(error);
+}
+
+/* The same for a failure this file finds before it calls into TLS. */
+static int64_t http_tls_failed_kind(int kind) {
+    Iron_TlsError error = iron_tls_error_of_kind(kind);
+    iron_tls_remember_error(&error, "");
+    return http_tls_failed(&error);
+}
+
+#ifdef _WIN32
+#define HTTP_SYS_TIMED_OUT WSAETIMEDOUT
+#else
+#define HTTP_SYS_TIMED_OUT ETIMEDOUT
+#endif
+
+/* Names the failure of the call that is ending: which HttpError variant
+ * `code` is, given the phase the call was in. Returns `code`. */
+static int64_t http_last_end(int64_t code) {
+    http_last.code = code;
+    http_last.kind = 0;
+    if (code == 0) return 0;
+    switch (code) {
+        case IRON_ERR_HTTP_INVALID_ARGUMENT:
+        case IRON_ERR_NET_INVALID_ARGUMENT:
+            http_last.kind = HTTP_E_INVALID_ARGUMENT; return code;
+        case IRON_ERR_HTTP_BAD_URL:
+            http_last.kind = HTTP_E_BAD_URL; return code;
+        case IRON_ERR_HTTP_UNSUPPORTED_SCHEME:
+            http_last.kind = HTTP_E_UNSUPPORTED_SCHEME; return code;
+        case IRON_ERR_HTTP_BAD_CONTENT_LENGTH:
+            http_last.word = "content-length";
+            http_last.kind = HTTP_E_MALFORMED; return code;
+        case IRON_ERR_HTTP_MALFORMED_MESSAGE:
+            http_last.kind = HTTP_E_MALFORMED; return code;
+        case IRON_ERR_HTTP_HEADERS_TOO_LARGE:
+            http_last.kind = HTTP_E_HEADERS_TOO_LARGE; return code;
+        case IRON_ERR_HTTP_BODY_TOO_LARGE:
+            http_last.kind = HTTP_E_BODY_TOO_LARGE; return code;
+        case IRON_ERR_HTTP_TRUNCATED_MESSAGE:
+            http_last.kind = HTTP_E_TRUNCATED; return code;
+        case IRON_ERR_HTTP_UNSUPPORTED_TRANSFER:
+            http_last.kind = HTTP_E_UNSUPPORTED_TRANSFER; return code;
+        case IRON_ERR_NET_TIMEOUT:
+            /* The system's own timeout (a connection attempt or a peer
+             * that stopped acknowledging) is not the budget of the call
+             * ending: it is reported with its error number, below. */
+            if (http_last.sys == HTTP_SYS_TIMED_OUT) break;
+            http_last.kind = HTTP_E_TIMED_OUT; return code;
+        case IRON_ERR_NET_NO_MEMORY:
+            http_last.kind = HTTP_E_OUT_OF_MEMORY; return code;
+        default: break;
+    }
+    if (http_last.tls_failed && iron_tls_error_code(&http_last.tls) == code) {
+        http_last.kind = HTTP_E_TLS;
+        iron_tls_remember_error(&http_last.tls, http_last.tls_name);
+        return code;
+    }
+    /* What is left is a code of iron_net.c. The program closed the handle
+     * or the socket, or the value never held one. */
+    if (code == IRON_ERR_NET_CLOSED || code == IRON_ERR_NET_BAD_FD) {
+        http_last.kind = HTTP_E_CLOSED;
+        return code;
+    }
+    if (http_last.resolve) http_last.kind = HTTP_E_RESOLVE;
+    else if (strcmp(http_last.phase, "send") == 0) http_last.kind = HTTP_E_SEND;
+    else if (strcmp(http_last.phase, "receive") == 0) http_last.kind = HTTP_E_RECEIVE;
+    else http_last.kind = HTTP_E_CONNECT;
+    return code;
+}
+
+int64_t iron_http_last_code(void) { return http_last.code; }
+
+int64_t Iron_http__error_kind(void) { return http_last.kind; }
+int64_t Iron_http__error_status(void) { return http_last.status; }
+int64_t Iron_http__error_timeout(void) { return http_last.timeout; }
+int64_t Iron_http__error_count(void) { return http_last.count; }
+int64_t Iron_http__error_limit(void) { return http_last.limit; }
+int64_t Iron_http__error_declared(void) { return http_last.declared; }
+int64_t Iron_http__error_port(void) { return http_last.port; }
+
+/* The system's error number, or the getaddrinfo code of a Resolve. */
+int64_t Iron_http__error_errno(void) {
+    return http_last.resolve ? http_last.eai : http_last.sys;
+}
+
+Iron_String Iron_http__error_phase(void) { return http_str(http_last.phase); }
+Iron_String Iron_http__error_word(void) { return http_str(http_last.word); }
+Iron_String Iron_http__error_host(void) { return http_str(http_last.host); }
+
+/* The text of the cause: gai_strerror, or the system's message for the
+ * error number; "" when the system gave no number. */
+Iron_String Iron_http__error_message(void) {
+    if (http_last.resolve) return http_str(iron_net_resolve_text(http_last.eai));
+    if (http_last.sys == 0) return http_str("");
+#ifdef _WIN32
+    char buf[256];
+    DWORD n = FormatMessageA(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
+                             NULL, (DWORD)http_last.sys, 0, buf, (DWORD)sizeof(buf), NULL);
+    while (n > 0 && (buf[n - 1] == '\r' || buf[n - 1] == '\n' || buf[n - 1] == ' ')) n--;
+    buf[n] = '\0';
+    return http_str(n > 0 ? buf : "unknown system error");
+#else
+    return http_str(strerror((int)http_last.sys));
+#endif
+}
+
 
 static Iron_HttpRequest http_request_empty(void) {
     Iron_HttpRequest r;
@@ -161,7 +367,6 @@ static Iron_HttpRequest http_request_empty(void) {
     r.version = http_str("");
     r.headers = http_str("");
     r.body = http_str("");
-    r.error_message = http_str("");
     return r;
 }
 
@@ -171,76 +376,10 @@ static Iron_HttpResponse http_response_empty(void) {
     r.reason = http_str("");
     r.headers = http_str("");
     r.body = http_str("");
-    r.error_message = http_str("");
     return r;
 }
 
-static void http_request_error(Iron_HttpRequest *r, int64_t code) {
-    r->error = code;
-    r->error_message = http_str(http_error_message(code));
-}
-
-static void http_response_error(Iron_HttpResponse *r, int64_t code) {
-    r->error = code;
-    r->error_message = http_str(http_error_message(code));
-}
-
-void Iron_httpserverresult_release(Iron_HttpServerResult result) {
-    /* Iron's automatic drop glue releases owned strings after this
-     * compatibility helper returns. Direct C callers use _dispose. */
-    (void)result;
-}
-
-void Iron_httpserverresult_dispose(Iron_HttpServerResult result) {
-    iron_string_release(&result.error_message);
-}
-
-void Iron_httpconnectionresult_release(Iron_HttpConnectionResult result) {
-    (void)result;
-}
-
-void Iron_httpconnectionresult_dispose(Iron_HttpConnectionResult result) {
-    iron_string_release(&result.error_message);
-}
-
-void Iron_httpsserverresult_release(Iron_HttpsServerResult result) {
-    (void)result;
-}
-
-void Iron_httpsserverresult_dispose(Iron_HttpsServerResult result) {
-    iron_string_release(&result.error_message);
-}
-
-void Iron_httpsconnectionresult_release(Iron_HttpsConnectionResult result) {
-    (void)result;
-}
-
-void Iron_httpsconnectionresult_dispose(Iron_HttpsConnectionResult result) {
-    iron_string_release(&result.error_message);
-}
-
-void Iron_httpspendingconnectionresult_release(
-    Iron_HttpsPendingConnectionResult result) {
-    (void)result;
-}
-
-void Iron_httpspendingconnectionresult_dispose(
-    Iron_HttpsPendingConnectionResult result) {
-    iron_string_release(&result.error_message);
-}
-
-void Iron_httpclientresult_release(Iron_HttpClientResult result) {
-    (void)result;
-}
-
-void Iron_httpclientresult_dispose(Iron_HttpClientResult result) {
-    iron_string_release(&result.error_message);
-}
-
-void Iron_httprequest_release(Iron_HttpRequest request) {
-    (void)request;
-}
-
+/* For the C callers, which do not run Iron's drop glue. */
 void Iron_httprequest_dispose(Iron_HttpRequest request) {
     iron_string_release(&request.method);
     iron_string_release(&request.target);
@@ -249,18 +388,18 @@ void Iron_httprequest_dispose(Iron_HttpRequest request) {
     iron_string_release(&request.version);
     iron_string_release(&request.headers);
     iron_string_release(&request.body);
-    iron_string_release(&request.error_message);
-}
-
-void Iron_httpresponse_release(Iron_HttpResponse response) {
-    (void)response;
 }
 
 void Iron_httpresponse_dispose(Iron_HttpResponse response) {
     iron_string_release(&response.reason);
     iron_string_release(&response.headers);
     iron_string_release(&response.body);
-    iron_string_release(&response.error_message);
+}
+
+/* A response that failed part way: nothing of it is handed out. */
+static void http_response_reset(Iron_HttpResponse *r) {
+    Iron_httpresponse_dispose(*r);
+    *r = http_response_empty();
 }
 
 static int ascii_ieq_n(const char *a, size_t an, const char *b, size_t bn) {
@@ -558,6 +697,17 @@ static uint8_t *http_pending_take(int64_t fd, size_t *len) {
     return data;
 }
 
+/* Whether input read ahead on `fd` is waiting for its next reader. */
+static int http_pending_has(int64_t fd) {
+    int found = 0;
+    http_pending_lock_acquire();
+    for (HttpPendingInput *entry = http_pending_inputs; entry; entry = entry->next) {
+        if (entry->fd == fd) { found = 1; break; }
+    }
+    http_pending_lock_release();
+    return found;
+}
+
 static void http_pending_clear(int64_t fd) {
     size_t len = 0;
     uint8_t *data = http_pending_take(fd, &len);
@@ -568,12 +718,13 @@ static void http_pending_clear(int64_t fd) {
 /* Plain sockets are non-blocking: try the call first and only consult the
  * clock (for the remaining budget) when it would block, which on a busy
  * keep-alive server is rare. */
-/* A TLS read or write as the count and the code of iron_errors.h this
- * module reports (the record itself stays the thread's last TLS error). */
+/* A TLS read or write as the count and the code of iron_errors.h, with
+ * the record of a failure kept for the call that is running. */
 static Iron_Result_Int_Error transport_tls_result(Iron_TlsIoResult tls) {
     Iron_Result_Int_Error out;
+    memset(&out, 0, sizeof(out));
     out.v0 = tls.count;
-    out.v1.code = iron_tls_error_code(&tls.error);
+    if (tls.error.kind != IRON_TLS_OK) out.v1.code = http_tls_failed(&tls.error);
     return out;
 }
 
@@ -607,10 +758,23 @@ static Iron_Result_Int_Error transport_read(HttpTransport transport,
             ok.v1.code = 0;
             return ok;
         }
+        /* A failure other than "not ready" is the answer: asking again
+         * would find the error already taken and read an end of stream. */
+        int e = errno;
+        if (e != EAGAIN && e != EWOULDBLOCK && e != EINTR) {
+            Iron_Result_Int_Error failed;
+            failed.v0 = 0;
+            failed.v1.code = iron_net_code_of_sys(e);
+            http_last.sys = e;
+            return failed;
+        }
     }
 #endif
-    return Iron_net_tcp_recv_bytes(transport.socket, buffer, capacity,
-                                    Iron_deadline_remaining_ms(deadline));
+    http_net_begin();
+    Iron_Result_Int_Error rr = Iron_net_tcp_recv_bytes(
+        transport.socket, buffer, capacity, Iron_deadline_remaining_ms(deadline));
+    if (rr.v1.code != 0) http_net_failed(rr.v1.code);
+    return rr;
 }
 
 static Iron_Result_Int_Error transport_write(HttpTransport transport,
@@ -645,10 +809,21 @@ static Iron_Result_Int_Error transport_write(HttpTransport transport,
             ok.v1.code = 0;
             return ok;
         }
+        int e = errno;
+        if (n < 0 && e != EAGAIN && e != EWOULDBLOCK && e != EINTR) {
+            Iron_Result_Int_Error failed;
+            failed.v0 = 0;
+            failed.v1.code = iron_net_code_of_sys(e);
+            http_last.sys = e;
+            return failed;
+        }
     }
 #endif
-    return Iron_net_tcp_send_bytes(transport.socket, buffer, length,
-                                    Iron_deadline_remaining_ms(deadline));
+    http_net_begin();
+    Iron_Result_Int_Error wr = Iron_net_tcp_send_bytes(
+        transport.socket, buffer, length, Iron_deadline_remaining_ms(deadline));
+    if (wr.v1.code != 0) http_net_failed(wr.v1.code);
+    return wr;
 }
 
 static void transport_close(HttpTransport transport) {
@@ -865,11 +1040,6 @@ static void http_handle_restore(int64_t id) {
     iron_mutex_unlock(&http_handle_lock);
 }
 
-/* The error of a call on a handle that could not be pinned. */
-static int64_t http_handle_error(int64_t id, int64_t never_opened) {
-    return id > 0 ? IRON_ERR_NET_CLOSED : never_opened;
-}
-
 static void http_shutdown_fd(int64_t fd) {
     if (fd < 0) return;
 #ifdef _WIN32
@@ -901,9 +1071,10 @@ static HttpHead receive_head(HttpTransport transport, size_t max_header,
     memset(&h, 0, sizeof(h));
     h.marker = SIZE_MAX;
     if (max_header < 16 || max_header > (size_t)INT64_MAX) {
-        h.error = IRON_ERR_HTTP_INVALID_ARGUMENT;
+        h.error = http_bad_argument("max_header_bytes");
         return h;
     }
+    http_last.limit = (int64_t)max_header;
     h.data = http_pending_take(transport.socket.fd, &h.len);
     /* Most heads fit in one small read: start with a buffer for that and
      * grow toward max_header only for the ones that do not. Pending bytes
@@ -954,6 +1125,9 @@ static HttpHead receive_head(HttpTransport transport, size_t max_header,
             return h;
         }
         if (rr.v0 == 0) {
+            /* 0 bytes of it: the peer closed a connection it was not
+             * using. More: the head was cut. */
+            http_last.count = (int64_t)h.len;
             h.error = IRON_ERR_HTTP_TRUNCATED_MESSAGE;
             return h;
         }
@@ -968,8 +1142,10 @@ static int64_t send_all(HttpTransport transport, const uint8_t *data,
     while (sent < len) {
         Iron_Result_Int_Error wr = transport_write(
             transport, data + sent, (int64_t)(len - sent), deadline);
-        if (wr.v1.code != 0) return wr.v1.code;
-        if (wr.v0 <= 0) return IRON_ERR_NET_CLOSED;
+        if (wr.v1.code != 0 || wr.v0 <= 0) {
+            http_last.count = (int64_t)sent;
+            return wr.v1.code != 0 ? wr.v1.code : IRON_ERR_NET_CONN_RESET;
+        }
         sent += (size_t)wr.v0;
     }
     return 0;
@@ -986,7 +1162,17 @@ typedef struct HttpReader {
     Iron_Deadline deadline;
     int64_t error;
     int eof;
+    size_t base;        /* bytes of the message before the body (the head) */
+    size_t taken;       /* bytes of the body handed out */
 } HttpReader;
+
+/* Why a reader gave fewer bytes than asked: its transport failed, or the
+ * peer closed, and then the count of the message received is kept. */
+static int64_t reader_stopped(HttpReader *r) {
+    if (r->error) return r->error;
+    http_last.count = (int64_t)(r->base + r->taken);
+    return IRON_ERR_HTTP_TRUNCATED_MESSAGE;
+}
 
 static int reader_refill(HttpReader *r) {
     if (r->prefix_pos < r->prefix_len) return 1;
@@ -1009,10 +1195,12 @@ static int reader_refill(HttpReader *r) {
 static int reader_byte(HttpReader *r, uint8_t *out) {
     if (r->prefix_pos < r->prefix_len) {
         *out = r->prefix[r->prefix_pos++];
+        r->taken++;
         return 1;
     }
     if (!reader_refill(r)) return 0;
     *out = r->buf[r->pos++];
+    r->taken++;
     return 1;
 }
 
@@ -1034,6 +1222,7 @@ static size_t reader_copy(HttpReader *r, uint8_t *out, size_t want) {
         r->pos += take;
         got += take;
     }
+    r->taken += got;
     return got;
 }
 
@@ -1137,13 +1326,13 @@ static int read_chunked_body(HttpReader *reader, size_t max_body,
         size_t line_len = 0;
         int lr = reader_line(reader, line, sizeof(line), &line_len);
         if (lr <= 0) {
-            *error_out = reader->error ? reader->error : IRON_ERR_HTTP_TRUNCATED_MESSAGE;
+            *error_out = lr < 0 ? http_malformed("chunk") : reader_stopped(reader);
             free(body);
             return 0;
         }
         size_t chunk = 0;
         if (!parse_hex_size(line, line_len, &chunk)) {
-            *error_out = IRON_ERR_HTTP_MALFORMED_MESSAGE;
+            *error_out = http_malformed("chunk");
             free(body);
             return 0;
         }
@@ -1155,12 +1344,14 @@ static int read_chunked_body(HttpReader *reader, size_t max_body,
             for (;;) {
                 lr = reader_line(reader, line, sizeof(line), &line_len);
                 if (lr <= 0) {
-                    *error_out = reader->error ? reader->error : IRON_ERR_HTTP_TRUNCATED_MESSAGE;
+                    *error_out = lr < 0 ? http_malformed("trailer")
+                                        : reader_stopped(reader);
                     free(body);
                     return 0;
                 }
                 if (line_len == 0) break;
                 if (line_len + 2 > max_trailer - trailer_bytes) {
+                    http_last.limit = (int64_t)max_trailer;
                     *error_out = IRON_ERR_HTTP_HEADERS_TOO_LARGE;
                     free(body);
                     return 0;
@@ -1168,7 +1359,7 @@ static int read_chunked_body(HttpReader *reader, size_t max_body,
                 trailer_bytes += line_len + 2;
                 if (!raw_headers_valid(line, line_len) ||
                     headers_have_forbidden_framing(line, line_len)) {
-                    *error_out = IRON_ERR_HTTP_MALFORMED_MESSAGE;
+                    *error_out = http_malformed("trailer");
                     free(body);
                     return 0;
                 }
@@ -1179,19 +1370,26 @@ static int read_chunked_body(HttpReader *reader, size_t max_body,
             return 1;
         }
         if (chunk > max_body - used) {
+            http_last.limit = (int64_t)max_body;
+            http_last.declared = -1;
             *error_out = IRON_ERR_HTTP_BODY_TOO_LARGE;
             free(body);
             return 0;
         }
         if (reader_copy(reader, body + used, chunk) != chunk) {
-            *error_out = reader->error ? reader->error : IRON_ERR_HTTP_TRUNCATED_MESSAGE;
+            *error_out = reader_stopped(reader);
             free(body);
             return 0;
         }
         used += chunk;
         uint8_t crlf[2];
-        if (reader_copy(reader, crlf, 2) != 2 || crlf[0] != '\r' || crlf[1] != '\n') {
-            *error_out = IRON_ERR_HTTP_MALFORMED_MESSAGE;
+        if (reader_copy(reader, crlf, 2) != 2) {
+            *error_out = reader_stopped(reader);
+            free(body);
+            return 0;
+        }
+        if (crlf[0] != '\r' || crlf[1] != '\n') {
+            *error_out = http_malformed("chunk");
             free(body);
             return 0;
         }
@@ -1203,7 +1401,7 @@ static int read_fixed_body(HttpReader *reader, size_t len, Iron_String *body_out
     uint8_t *body = (uint8_t *)malloc(len + 1);
     if (!body) { *error_out = IRON_ERR_NET_NO_MEMORY; return 0; }
     if (reader_copy(reader, body, len) != len) {
-        *error_out = reader->error ? reader->error : IRON_ERR_HTTP_TRUNCATED_MESSAGE;
+        *error_out = reader_stopped(reader);
         free(body);
         return 0;
     }
@@ -1221,6 +1419,8 @@ static int read_close_body(HttpReader *reader, size_t max_body,
     uint8_t b;
     while (reader_byte(reader, &b)) {
         if (used == max_body) {
+            http_last.limit = (int64_t)max_body;
+            http_last.declared = -1;
             *error_out = IRON_ERR_HTTP_BODY_TOO_LARGE;
             free(body);
             return 0;
@@ -1372,24 +1572,28 @@ static void request_target_path_query(const char *method, size_t method_len,
 }
 
 typedef struct ParsedUrl {
-    char host[HTTP_MAX_HOST + 1];
+    char host[HTTP_MAX_HOST + 1];   /* on IRON_ERR_HTTP_UNSUPPORTED_SCHEME: the scheme */
     char host_header[HTTP_MAX_HOST + 16];
     char target[HTTP_MAX_URL + 1];
     int64_t port;
     int secure;
     int origin_only;
     int64_t error;
+    size_t error_at;                /* the byte where the text stops being a URL */
 } ParsedUrl;
+
+#define HTTP_URL_FAIL(at) \
+    do { out.error = IRON_ERR_HTTP_BAD_URL; out.error_at = (at); return out; } while (0)
 
 static ParsedUrl parse_http_url(Iron_String url) {
     ParsedUrl out;
     memset(&out, 0, sizeof(out));
     const char *s = iron_string_cstr(&url);
     size_t n = iron_string_byte_len(&url);
-    if (n == 0 || n > HTTP_MAX_URL || memchr(s, '\0', n) != NULL) {
-        out.error = IRON_ERR_HTTP_BAD_URL;
-        return out;
-    }
+    if (n == 0) HTTP_URL_FAIL(0);
+    if (n > HTTP_MAX_URL) HTTP_URL_FAIL(HTTP_MAX_URL);
+    const char *zero = (const char *)memchr(s, '\0', n);
+    if (zero != NULL) HTTP_URL_FAIL((size_t)(zero - s));
 
     size_t pos = 0;
     if (n >= 7 && ascii_ieq_n(s, 7, "http://", 7)) pos = 7;
@@ -1397,20 +1601,22 @@ static ParsedUrl parse_http_url(Iron_String url) {
         pos = 8;
         out.secure = 1;
     } else {
-        out.error = strstr(s, "://") != NULL
-            ? IRON_ERR_HTTP_UNSUPPORTED_SCHEME : IRON_ERR_HTTP_BAD_URL;
+        const char *scheme_end = strstr(s, "://");
+        if (scheme_end == NULL) HTTP_URL_FAIL(0);
+        size_t scheme_len = (size_t)(scheme_end - s);
+        if (scheme_len > HTTP_MAX_HOST) scheme_len = HTTP_MAX_HOST;
+        memcpy(out.host, s, scheme_len);
+        out.host[scheme_len] = 0;
+        out.error = IRON_ERR_HTTP_UNSUPPORTED_SCHEME;
         return out;
     }
 
     size_t authority_end = pos;
     while (authority_end < n && s[authority_end] != '/' &&
            s[authority_end] != '?' && s[authority_end] != '#') authority_end++;
-    if (authority_end == pos) { out.error = IRON_ERR_HTTP_BAD_URL; return out; }
+    if (authority_end == pos) HTTP_URL_FAIL(pos);
     for (size_t i = pos; i < authority_end; i++) {
-        if (s[i] == '@' || (unsigned char)s[i] <= 32) {
-            out.error = IRON_ERR_HTTP_BAD_URL;
-            return out;
-        }
+        if (s[i] == '@' || (unsigned char)s[i] <= 32) HTTP_URL_FAIL(i);
     }
 
     size_t host_start = pos, host_end = authority_end, port_start = SIZE_MAX;
@@ -1420,37 +1626,35 @@ static ParsedUrl parse_http_url(Iron_String url) {
         host_start = pos + 1;
         host_end = host_start;
         while (host_end < authority_end && s[host_end] != ']') host_end++;
-        if (host_end == authority_end || host_end == host_start) {
-            out.error = IRON_ERR_HTTP_BAD_URL;
-            return out;
-        }
+        if (host_end == authority_end || host_end == host_start) HTTP_URL_FAIL(host_end);
         if (host_end + 1 < authority_end) {
-            if (s[host_end + 1] != ':') { out.error = IRON_ERR_HTTP_BAD_URL; return out; }
+            if (s[host_end + 1] != ':') HTTP_URL_FAIL(host_end + 1);
             port_start = host_end + 2;
         }
     } else {
         for (size_t i = pos; i < authority_end; i++) {
             if (s[i] == ':') {
-                if (port_start != SIZE_MAX) { out.error = IRON_ERR_HTTP_BAD_URL; return out; }
+                if (port_start != SIZE_MAX) HTTP_URL_FAIL(i);
                 host_end = i;
                 port_start = i + 1;
             }
         }
     }
     size_t host_len = host_end - host_start;
-    if (host_len == 0 || host_len > HTTP_MAX_HOST) { out.error = IRON_ERR_HTTP_BAD_URL; return out; }
+    if (host_len == 0) HTTP_URL_FAIL(host_start);
+    if (host_len > HTTP_MAX_HOST) HTTP_URL_FAIL(host_start + HTTP_MAX_HOST);
     memcpy(out.host, s + host_start, host_len);
     out.host[host_len] = 0;
     out.port = out.secure ? 443 : 80;
     if (port_start != SIZE_MAX) {
-        if (port_start >= authority_end) { out.error = IRON_ERR_HTTP_BAD_URL; return out; }
+        if (port_start >= authority_end) HTTP_URL_FAIL(port_start);
         int64_t port = 0;
         for (size_t i = port_start; i < authority_end; i++) {
-            if (s[i] < '0' || s[i] > '9') { out.error = IRON_ERR_HTTP_BAD_URL; return out; }
+            if (s[i] < '0' || s[i] > '9') HTTP_URL_FAIL(i);
             port = port * 10 + (s[i] - '0');
-            if (port > 65535) { out.error = IRON_ERR_HTTP_BAD_URL; return out; }
+            if (port > 65535) HTTP_URL_FAIL(i);
         }
-        if (port == 0) { out.error = IRON_ERR_HTTP_BAD_URL; return out; }
+        if (port == 0) HTTP_URL_FAIL(port_start);
         out.port = port;
     }
 
@@ -1470,67 +1674,145 @@ static ParsedUrl parse_http_url(Iron_String url) {
     size_t fragment = target_start;
     while (fragment < n && s[fragment] != '#') fragment++;
     size_t target_len = fragment - target_start;
+    /* Where target[0] is in the URL: one byte earlier when the "/" before
+     * a query was added here. */
+    size_t target_at = target_start;
     if (target_len == 0) {
         strcpy(out.target, "/");
     } else if (s[target_start] == '?') {
-        if (target_len + 1 > HTTP_MAX_URL) { out.error = IRON_ERR_HTTP_BAD_URL; return out; }
+        if (target_len + 1 > HTTP_MAX_URL) HTTP_URL_FAIL(target_start + HTTP_MAX_URL - 1);
         out.target[0] = '/';
         memcpy(out.target + 1, s + target_start, target_len);
         out.target[target_len + 1] = 0;
+        target_at = target_start - 1;
     } else {
-        if (s[target_start] != '/' || target_len > HTTP_MAX_URL) {
-            out.error = IRON_ERR_HTTP_BAD_URL;
-            return out;
-        }
+        if (s[target_start] != '/') HTTP_URL_FAIL(target_start);
+        if (target_len > HTTP_MAX_URL) HTTP_URL_FAIL(target_start + HTTP_MAX_URL);
         memcpy(out.target, s + target_start, target_len);
         out.target[target_len] = 0;
     }
     for (size_t i = 0; out.target[i]; i++) {
         unsigned char c = (unsigned char)out.target[i];
-        if (c <= 32 || c == 127) { out.error = IRON_ERR_HTTP_BAD_URL; return out; }
+        if (c <= 32 || c == 127) HTTP_URL_FAIL(target_at + i);
     }
     return out;
 }
 
-Iron_HttpServerResult Iron_http_listen(Iron_String host, int64_t port) {
-    Iron_HttpServerResult out;
-    memset(&out, 0, sizeof(out));
-    out.server.fd = -1;
-    out.error_message = http_str("");
-    Iron_Result_TcpListener_Error lr = iron_net_tcp_listen_raw(host, port);
-    out.server.fd = lr.v0.fd;
-    out.error = lr.v1.code;
-    if (out.error) out.error_message = http_str(http_error_message(out.error));
-    return out;
+/* A URL that did not parse: keep where it stopped being one, or the
+ * scheme that is not supported. */
+static int64_t http_url_failed(const ParsedUrl *parsed) {
+    http_last.count = (int64_t)parsed->error_at;
+    if (parsed->error == IRON_ERR_HTTP_UNSUPPORTED_SCHEME)
+        http_last_host(parsed->host, 0);
+    return parsed->error;
 }
 
-Iron_HttpConnectionResult Iron_httpserver_accept(Iron_HttpServer server,
-                                                  int64_t timeout) {
-    Iron_HttpConnectionResult out;
-    memset(&out, 0, sizeof(out));
-    out.connection.fd = -1;
-    out.error_message = http_str("");
-    Iron_TcpListener listener = { server.fd, 0 };
-    Iron_Result_TcpSocket_Error ar = Iron_TcpListener_accept_result(listener, timeout);
-    out.connection.fd = ar.v0.fd;
-    out.error = ar.v1.code;
-    if (out.error) out.error_message = http_str(http_error_message(out.error));
-    return out;
-}
-
-int64_t Iron_httpserver_port(Iron_HttpServer server) {
+/* The port a listening descriptor is bound to, or -1 with the system's
+ * error number in *sys (0: an address family that has no port). */
+static int64_t http_local_port(int64_t fd, int *sys) {
     struct sockaddr_storage ss;
     memset(&ss, 0, sizeof(ss));
+    *sys = 0;
 #ifdef _WIN32
     int len = (int)sizeof(ss);
-    if (getsockname((SOCKET)server.fd, (struct sockaddr *)&ss, &len) != 0) return -1;
+    if (getsockname((SOCKET)fd, (struct sockaddr *)&ss, &len) != 0) {
+        *sys = http_sys_error();
+        return -1;
+    }
 #else
     socklen_t len = (socklen_t)sizeof(ss);
-    if (getsockname((int)server.fd, (struct sockaddr *)&ss, &len) != 0) return -1;
+    if (getsockname((int)fd, (struct sockaddr *)&ss, &len) != 0) {
+        *sys = http_sys_error();
+        return -1;
+    }
 #endif
     if (ss.ss_family == AF_INET) return (int64_t)ntohs(((struct sockaddr_in *)&ss)->sin_port);
     if (ss.ss_family == AF_INET6) return (int64_t)ntohs(((struct sockaddr_in6 *)&ss)->sin6_port);
     return -1;
+}
+
+/* A listen that failed in iron_net.c: an argument, the name, or the
+ * system (address in use, permission), with the host and port asked for. */
+static int64_t http_listen_failed(Iron_String host, int64_t port, int64_t code) {
+    http_last_copy(http_last.host, sizeof(http_last.host),
+                   iron_string_cstr(&host), iron_string_byte_len(&host));
+    http_last.port = port;
+    code = http_net_failed(code);
+    if (http_last.word[0] != '\0') code = IRON_ERR_HTTP_INVALID_ARGUMENT;
+    return code;
+}
+
+/* An accept that failed: the port of the listener goes with a failure of
+ * the system. */
+static int64_t http_accept_failed(int64_t listen_fd, int64_t code) {
+    code = http_net_failed(code);
+    if (code != IRON_ERR_NET_TIMEOUT && http_last.sys != 0) {
+        int ignored = 0;
+        int64_t port = http_local_port(listen_fd, &ignored);
+        http_last.port = port > 0 ? port : 0;
+    }
+    return code;
+}
+
+Iron_HttpServer Iron_http__listen(Iron_String host, int64_t port) {
+    Iron_HttpServer out = { -1 };
+    http_last_begin(0);
+    http_last.phase = "listen";
+    http_net_begin();
+    Iron_Result_TcpListener_Error lr = iron_net_tcp_listen_raw(host, port);
+    if (lr.v1.code != 0) {
+        http_last_end(http_listen_failed(host, port, lr.v1.code));
+        return out;
+    }
+    out.fd = lr.v0.fd;
+    return out;
+}
+
+Iron_HttpConnection Iron_httpserver__accept(Iron_HttpServer server,
+                                            int64_t timeout) {
+    Iron_HttpConnection out = { -1 };
+    http_last_begin(timeout);
+    http_last.phase = "accept";
+    if (timeout < 0) {
+        http_last_end(http_bad_argument("timeout"));
+        return out;
+    }
+    Iron_TcpListener listener = { server.fd, 0 };
+    http_net_begin();
+    Iron_Result_TcpSocket_Error ar = Iron_TcpListener_accept_result(listener, timeout);
+    if (ar.v1.code != 0) {
+        http_last_end(http_accept_failed(server.fd, ar.v1.code));
+        return out;
+    }
+    out.fd = ar.v0.fd;
+    return out;
+}
+
+/* The port of a listening descriptor for the Iron side: -1 and the cause.
+ * A descriptor that is not open is a server the program closed. */
+static int64_t http_port_of(int64_t fd) {
+    int sys = 0;
+    int64_t port = http_local_port(fd, &sys);
+    if (port >= 0) return port;
+    http_last.phase = "listen";
+#ifdef _WIN32
+    int closed = sys == WSAENOTSOCK || sys == WSAEBADF;
+#else
+    int closed = sys == EBADF;
+#endif
+    if (closed) {
+        http_last_end(IRON_ERR_NET_CLOSED);
+    } else {
+        http_last.sys = sys;
+        http_last_end(sys != 0 ? iron_net_code_of_sys(sys)
+                               : IRON_ERR_NET_AF_NOT_SUPPORTED);
+    }
+    return -1;
+}
+
+int64_t Iron_httpserver__port(Iron_HttpServer server) {
+    http_last_begin(0);
+    return http_port_of(server.fd);
 }
 
 void Iron_httpserver_close(Iron_HttpServer server) {
@@ -1546,44 +1828,25 @@ void Iron_httpconnection_close(Iron_HttpConnection connection) {
     iron_net_lingering_close(connection.fd);
 }
 
-static Iron_HttpsServerResult https_server_error(int64_t error) {
-    Iron_HttpsServerResult out;
-    memset(&out, 0, sizeof(out));
-    out.server.fd = -1;
-    out.error = error;
-    out.error_message = http_str(error ? http_error_message(error) : "");
-    return out;
-}
-
-static Iron_HttpsPendingConnectionResult https_pending_error(int64_t error) {
-    Iron_HttpsPendingConnectionResult out;
-    memset(&out, 0, sizeof(out));
-    out.connection.fd = -1;
-    out.error = error;
-    out.error_message = http_str(error ? http_error_message(error) : "");
-    return out;
-}
-
-static Iron_HttpsConnectionResult https_connection_error(int64_t error) {
-    Iron_HttpsConnectionResult out;
-    memset(&out, 0, sizeof(out));
-    out.connection.fd = -1;
-    out.error = error;
-    out.error_message = http_str(error ? http_error_message(error) : "");
-    return out;
-}
-
-Iron_HttpsServerResult Iron_http_listen_tls(Iron_String host, int64_t port,
-                                             Iron_String certificate_file,
-                                             Iron_String private_key_file) {
+Iron_HttpsServer Iron_http__listen_tls(Iron_String host, int64_t port,
+                                       Iron_String certificate_file,
+                                       Iron_String private_key_file) {
+    Iron_HttpsServer out = { -1, 0 };
+    http_last_begin(0);
+    http_last.phase = "tls";
     Iron_TlsContextResult tls = iron_tls_server_context_new(
         certificate_file, private_key_file);
-    if (tls.error.kind != IRON_TLS_OK)
-        return https_server_error(iron_tls_error_code(&tls.error));
+    if (tls.error.kind != IRON_TLS_OK) {
+        http_last_end(http_tls_failed(&tls.error));
+        return out;
+    }
+    http_last.phase = "listen";
+    http_net_begin();
     Iron_Result_TcpListener_Error listener = iron_net_tcp_listen_raw(host, port);
     if (listener.v1.code != 0) {
         iron_tls_server_context_free(tls.context);
-        return https_server_error(listener.v1.code);
+        http_last_end(http_listen_failed(host, port, listener.v1.code));
+        return out;
     }
     HttpTlsServer *state = (HttpTlsServer *)calloc(1, sizeof(*state));
     int64_t handle = 0;
@@ -1596,53 +1859,64 @@ Iron_HttpsServerResult Iron_http_listen_tls(Iron_String host, int64_t port,
         free(state);
         Iron_tcplistener_close(listener.v0);
         iron_tls_server_context_free(tls.context);
-        return https_server_error(IRON_ERR_NET_NO_MEMORY);
+        http_last_end(IRON_ERR_NET_NO_MEMORY);
+        return out;
     }
-    Iron_HttpsServerResult out = https_server_error(0);
-    out.server.fd = listener.v0.fd;
-    out.server.context = handle;
+    out.fd = listener.v0.fd;
+    out.context = handle;
     return out;
 }
 
-Iron_HttpsPendingConnectionResult Iron_httpsserver_accept_tcp(
-    Iron_HttpsServer server, int64_t timeout) {
-    if (timeout < 0) return https_pending_error(IRON_ERR_HTTP_INVALID_ARGUMENT);
+/* The work of accept_tcp; the code, with the cause recorded. */
+static int64_t https_accept_tcp(Iron_HttpsServer server, int64_t timeout,
+                                Iron_HttpsPendingConnection *out) {
+    out->fd = -1;
+    out->context = 0;
+    http_last.phase = "accept";
+    if (timeout < 0) return http_bad_argument("timeout");
     HttpTlsServer *state = (HttpTlsServer *)http_handle_pin(
         HTTP_HANDLE_TLS_SERVER, server.context);
-    if (!state)
-        return https_pending_error(
-            http_handle_error(server.context, IRON_ERR_TLS_CONTEXT));
+    if (!state) return IRON_ERR_NET_CLOSED;
     Iron_TlsServerContext *context = state->context;
     if (!iron_tls_server_context_retain(context)) {
         http_handle_unpin(server.context);
-        return https_pending_error(IRON_ERR_TLS_CONTEXT);
+        return http_tls_failed_kind(IRON_TLS_CONTEXT);
     }
     /* Wait in slices: a server closed by another task (the shutdown
      * pattern of the guide) is noticed within one slice even where
      * shutting the listener down does not wake the wait (macOS). The
      * descriptor stays open, and its number this server's, until this
      * call has left (http_handle_retire in close). */
-    Iron_TcpListener listener = { state->fd, 0 };
+    int64_t listen_fd = state->fd;
+    Iron_TcpListener listener = { listen_fd, 0 };
     Iron_Deadline deadline = Iron_deadline_from_timeout_ms(timeout);
     Iron_Result_TcpSocket_Error accepted;
+    int closed = 0;
     for (;;) {
         int remaining = Iron_deadline_remaining_ms(deadline);
         if (remaining < 0) remaining = 0;
         int slice = remaining > 100 ? 100 : remaining;
+        http_net_begin();
         accepted = Iron_TcpListener_accept_result(listener, slice);
         if (http_handle_closing(server.context)) {
             if (accepted.v1.code == 0) Iron_tcpsocket_close(accepted.v0);
             accepted.v0.fd = -1;
             accepted.v1.code = IRON_ERR_NET_CLOSED;
+            closed = 1;
             break;
         }
         if (accepted.v1.code != IRON_ERR_NET_TIMEOUT || slice == remaining) break;
     }
-    http_handle_unpin(server.context);
     if (accepted.v1.code != 0) {
+        /* A server closed under the wait is closed, whatever the system
+         * said of the descriptor on the way. */
+        int64_t code = closed ? IRON_ERR_NET_CLOSED
+                              : http_accept_failed(listen_fd, accepted.v1.code);
+        http_handle_unpin(server.context);
         iron_tls_server_context_free(context);
-        return https_pending_error(accepted.v1.code);
+        return code;
     }
+    http_handle_unpin(server.context);
     HttpTlsPending *pending = (HttpTlsPending *)calloc(1, sizeof(*pending));
     int64_t handle = 0;
     if (pending) {
@@ -1654,11 +1928,18 @@ Iron_HttpsPendingConnectionResult Iron_httpsserver_accept_tcp(
         free(pending);
         Iron_tcpsocket_close(accepted.v0);
         iron_tls_server_context_free(context);
-        return https_pending_error(IRON_ERR_NET_NO_MEMORY);
+        return IRON_ERR_NET_NO_MEMORY;
     }
-    Iron_HttpsPendingConnectionResult out = https_pending_error(0);
-    out.connection.fd = accepted.v0.fd;
-    out.connection.context = handle;
+    out->fd = accepted.v0.fd;
+    out->context = handle;
+    return 0;
+}
+
+Iron_HttpsPendingConnection Iron_httpsserver__accept_tcp(
+    Iron_HttpsServer server, int64_t timeout) {
+    Iron_HttpsPendingConnection out;
+    http_last_begin(timeout);
+    http_last_end(https_accept_tcp(server, timeout, &out));
     return out;
 }
 
@@ -1672,19 +1953,21 @@ static HttpTlsPending *https_pending_take(Iron_HttpsPendingConnection connection
     return pending;
 }
 
-Iron_HttpsConnectionResult Iron_httpspendingconnection_handshake(
-    Iron_HttpsPendingConnection connection, int64_t timeout) {
+/* The work of handshake; the code, with the cause recorded. */
+static int64_t https_handshake(Iron_HttpsPendingConnection connection,
+                               int64_t timeout, Iron_HttpsConnection *out) {
+    out->fd = -1;
+    out->tls = 0;
+    http_last.phase = "tls";
     HttpTlsPending *pending = https_pending_take(connection);
-    if (!pending)
-        return https_connection_error(
-            http_handle_error(connection.context, IRON_ERR_HTTP_INVALID_ARGUMENT));
+    if (!pending) return IRON_ERR_NET_CLOSED;
     Iron_TcpSocket socket = { pending->fd, 0 };
     Iron_TlsServerContext *context = pending->context;
     free(pending);
     if (timeout < 0) {
         Iron_tcpsocket_close(socket);
         iron_tls_server_context_free(context);
-        return https_connection_error(IRON_ERR_HTTP_INVALID_ARGUMENT);
+        return http_bad_argument("timeout");
     }
     Iron_Deadline deadline = Iron_deadline_from_timeout_ms(timeout);
     Iron_TlsStreamResult tls = iron_tls_server_accept(
@@ -1692,7 +1975,7 @@ Iron_HttpsConnectionResult Iron_httpspendingconnection_handshake(
     iron_tls_server_context_free(context);
     if (tls.error.kind != IRON_TLS_OK) {
         Iron_tcpsocket_close(socket);
-        return https_connection_error(iron_tls_error_code(&tls.error));
+        return http_tls_failed(&tls.error);
     }
     HttpTlsConnection *state = (HttpTlsConnection *)calloc(1, sizeof(*state));
     int64_t handle = 0;
@@ -1705,11 +1988,18 @@ Iron_HttpsConnectionResult Iron_httpspendingconnection_handshake(
         free(state);
         iron_tls_stream_close(tls.stream);
         Iron_tcpsocket_close(socket);
-        return https_connection_error(IRON_ERR_NET_NO_MEMORY);
+        return IRON_ERR_NET_NO_MEMORY;
     }
-    Iron_HttpsConnectionResult out = https_connection_error(0);
-    out.connection.fd = socket.fd;
-    out.connection.tls = handle;
+    out->fd = socket.fd;
+    out->tls = handle;
+    return 0;
+}
+
+Iron_HttpsConnection Iron_httpspendingconnection__handshake(
+    Iron_HttpsPendingConnection connection, int64_t timeout) {
+    Iron_HttpsConnection out;
+    http_last_begin(timeout);
+    http_last_end(https_handshake(connection, timeout, &out));
     return out;
 }
 
@@ -1723,30 +2013,36 @@ void Iron_httpspendingconnection_close(Iron_HttpsPendingConnection connection) {
     free(pending);
 }
 
-Iron_HttpsConnectionResult Iron_httpsserver_accept(Iron_HttpsServer server,
-                                                    int64_t timeout) {
-    if (timeout < 0) return https_connection_error(IRON_ERR_HTTP_INVALID_ARGUMENT);
-    Iron_Deadline deadline = Iron_deadline_from_timeout_ms(timeout);
-    Iron_HttpsPendingConnectionResult accepted = Iron_httpsserver_accept_tcp(
-        server, Iron_deadline_remaining_ms(deadline));
-    if (accepted.error != 0) {
-        Iron_HttpsConnectionResult out = https_connection_error(0);
-        out.error = accepted.error;
-        iron_string_release(&out.error_message);
-        out.error_message = accepted.error_message;
+Iron_HttpsConnection Iron_httpsserver__accept(Iron_HttpsServer server,
+                                              int64_t timeout) {
+    Iron_HttpsConnection out = { -1, 0 };
+    http_last_begin(timeout);
+    if (timeout < 0) {
+        http_last.phase = "accept";
+        http_last_end(http_bad_argument("timeout"));
         return out;
     }
-    iron_string_release(&accepted.error_message);
-    return Iron_httpspendingconnection_handshake(
-        accepted.connection, Iron_deadline_remaining_ms(deadline));
+    /* One budget for the connection and its handshake. */
+    Iron_Deadline deadline = Iron_deadline_from_timeout_ms(timeout);
+    Iron_HttpsPendingConnection pending;
+    int64_t code = https_accept_tcp(server, Iron_deadline_remaining_ms(deadline),
+                                    &pending);
+    if (code == 0)
+        code = https_handshake(pending, Iron_deadline_remaining_ms(deadline), &out);
+    http_last_end(code);
+    return out;
 }
 
-int64_t Iron_httpsserver_port(Iron_HttpsServer server) {
+int64_t Iron_httpsserver__port(Iron_HttpsServer server) {
+    http_last_begin(0);
     HttpTlsServer *state = (HttpTlsServer *)http_handle_pin(
         HTTP_HANDLE_TLS_SERVER, server.context);
-    if (!state) return -1;
-    Iron_HttpServer plain = { state->fd };
-    int64_t port = Iron_httpserver_port(plain);
+    if (!state) {
+        http_last.phase = "listen";
+        http_last_end(IRON_ERR_NET_CLOSED);
+        return -1;
+    }
+    int64_t port = http_port_of(state->fd);
     http_handle_unpin(server.context);
     return port;
 }
@@ -1819,183 +2115,247 @@ void iron_http_tls_connection_give_back(Iron_HttpsConnection connection) {
     http_handle_restore(connection.tls);
 }
 
-Iron_String Iron_http_header(Iron_String headers, Iron_String name) {
+/* `Http.file_response` reads its file as `IO.read_file_max` does, so the
+ * same paths are refused (a zero byte, a directory) and the cause is the
+ * thread's last file error, which http.iron reads. */
+static _Thread_local int64_t http_file_size;   /* of a file over the limit, -1: not known */
+static _Thread_local int64_t http_file_errno;
+
+Iron_String Iron_http__read_file(Iron_String path, int64_t max_bytes) {
+    Iron_String data = Iron_io__read(path, max_bytes);
+    int64_t code = Iron_filehandle__error_code();
+    http_file_size = -1;
+    http_file_errno = Iron_filehandle__error_errno();
+    if (code == IRON_ERR_IO_TOO_LARGE) {
+        /* The limit is what `io` keeps; the size is what a caller of
+         * file_response wants next to it. */
+#ifdef _WIN32
+        struct _stat64 st;
+        if (_stat64(iron_string_cstr(&path), &st) == 0) http_file_size = (int64_t)st.st_size;
+#else
+        struct stat st;
+        if (stat(iron_string_cstr(&path), &st) == 0) http_file_size = (int64_t)st.st_size;
+#endif
+    } else if (code == IRON_ERR_IO_IS_DIRECTORY && http_file_errno == 0) {
+        /* Opening a directory succeeds on POSIX systems, so `io` has no
+         * error number for it: this is the one reading it gives. */
+        http_file_errno = EISDIR;
+    }
+    return data;
+}
+
+int64_t Iron_http__file_size(void) { return http_file_size; }
+int64_t Iron_http__file_errno(void) { return http_file_errno; }
+
+/* The system's text for the error number of the last file_response, or ""
+ * when the failure has none. */
+Iron_String Iron_http__file_text(void) {
+    if (http_file_errno == 0) return http_str("");
+    return http_str(strerror((int)http_file_errno));
+}
+
+/* Whether `value` can be the value of one header field: no control byte
+ * but a tab, so it cannot end the line and start another field. */
+bool Iron_http__field_value_ok(Iron_String value) {
+    const unsigned char *p = (const unsigned char *)iron_string_cstr(&value);
+    size_t n = iron_string_byte_len(&value);
+    for (size_t i = 0; i < n; i++) {
+        if ((p[i] < 0x20 && p[i] != '\t') || p[i] == 0x7f) return false;
+    }
+    return true;
+}
+
+/* Whether the last Iron_http__header found no such field: an absent field
+ * and a field with an empty value both give "". */
+static _Thread_local bool http_header_absent;
+
+Iron_String Iron_http__header(Iron_String headers, Iron_String name) {
     const char *value = NULL;
     size_t value_len = 0;
-    if (!header_value_span(iron_string_cstr(&headers), iron_string_byte_len(&headers),
-                           iron_string_cstr(&name), iron_string_byte_len(&name),
-                           &value, &value_len)) return http_str("");
+    http_header_absent = !header_value_span(
+        iron_string_cstr(&headers), iron_string_byte_len(&headers),
+        iron_string_cstr(&name), iron_string_byte_len(&name),
+        &value, &value_len);
+    if (http_header_absent) return http_str("");
     return http_slice(value, value_len);
 }
 
-static Iron_HttpRequest read_request_transport(HttpTransport transport,
-                                                int64_t max_header_bytes,
-                                                int64_t max_body_bytes,
-                                                int64_t timeout) {
-    Iron_HttpRequest out = http_request_empty();
-    if (max_header_bytes < 16 || max_body_bytes < 0 || timeout < 0 ||
-        (uint64_t)max_header_bytes > (uint64_t)(SIZE_MAX - 1) ||
-        (uint64_t)max_body_bytes > (uint64_t)(SIZE_MAX - 1)) {
-        http_request_error(&out, IRON_ERR_HTTP_INVALID_ARGUMENT);
-        return out;
-    }
+bool Iron_http__header_absent(void) { return http_header_absent; }
+
+/* Reads one request into *out. The code, with the cause recorded; on a
+ * failure *out is left empty. */
+static int64_t read_request_into(HttpTransport transport,
+                                 int64_t max_header_bytes,
+                                 int64_t max_body_bytes,
+                                 int64_t timeout, Iron_HttpRequest *out) {
+    http_last.phase = "receive";
+    if (max_header_bytes < 16 ||
+        (uint64_t)max_header_bytes > (uint64_t)(SIZE_MAX - 1))
+        return http_bad_argument("max_header_bytes");
+    if (max_body_bytes < 0 ||
+        (uint64_t)max_body_bytes > (uint64_t)(SIZE_MAX - 1))
+        return http_bad_argument("max_body_bytes");
+    if (timeout < 0) return http_bad_argument("timeout");
     Iron_Deadline deadline = Iron_deadline_from_timeout_ms(timeout);
     HttpHead h = receive_head(transport, (size_t)max_header_bytes, deadline);
     if (h.error) {
-        http_request_error(&out, h.error);
         free(h.data);
-        return out;
+        return h.error;
     }
     const char *data = (const char *)h.data;
+    int64_t error = 0;
     /* The start line ends at the first CRLF, which is the one at the
      * marker itself when the message has no header lines. */
     size_t line_end = find_crlf(data, 0, h.marker + 2);
     if (line_end == SIZE_MAX) {
-        http_request_error(&out, IRON_ERR_HTTP_MALFORMED_MESSAGE);
         free(h.data);
-        return out;
+        return http_malformed("request line");
     }
     Iron_View_uint8_t line = {h.data, (int64_t)line_end};
     int64_t sp1 = 0, sp2 = 0;
     int64_t version = Iron_http_kernel_request_line(line, &sp1, &sp2);
     int version_11 = version == 11;
     if (!version) {
-        http_request_error(&out, IRON_ERR_HTTP_MALFORMED_MESSAGE);
         free(h.data);
-        return out;
+        return http_malformed("request line");
     }
     size_t target_len = sp2 - sp1 - 1;
     const char *target = data + sp1 + 1;
     if (!valid_request_target(data, sp1, target, target_len)) {
-        http_request_error(&out, IRON_ERR_HTTP_MALFORMED_MESSAGE);
         free(h.data);
-        return out;
+        return http_malformed("target");
     }
-    out.method = http_slice(data, sp1);
-    out.target = http_slice(target, target_len);
-    out.version = http_slice(data + sp2 + 1, line_end - sp2 - 1);
-    size_t path_at = 0, path_len = 0, query_at = 0, query_len = 0;
-    request_target_path_query(data, sp1, target, target_len,
-                              &path_at, &path_len, &query_at, &query_len);
-    out.path = http_slice(target + path_at, path_len);
-    out.query = http_slice(target + query_at, query_len);
-
     size_t headers_start = line_end + 2;
     size_t headers_len = h.marker >= headers_start ? h.marker - headers_start : 0;
+    const char *fields_c = data + headers_start;
     Iron_View_uint8_t fields = {h.data + headers_start, (int64_t)headers_len};
     int64_t host_len = 0;
     int64_t hosts = Iron_http_kernel_headers(fields, false, &host_len);
-    if (hosts < 0 || hosts > 1 || (version_11 && hosts != 1) || (hosts && host_len == 0)) {
-        http_request_error(&out, IRON_ERR_HTTP_MALFORMED_MESSAGE);
-        free(h.data);
-        return out;
-    }
-    out.headers = http_slice(data + headers_start, headers_len);
-    int requests_close = header_has_token(
-        data + headers_start, headers_len, "Connection", "close");
-    int requests_keep_alive = header_has_token(
-        data + headers_start, headers_len, "Connection", "keep-alive");
-    out.keep_alive = version_11 ? !requests_close
-                                : requests_keep_alive && !requests_close;
     size_t content_len = 0;
     int content_present = 0;
-    if (!parse_content_length(data + headers_start, headers_len,
-                              &content_len, &content_present)) {
-        http_request_error(&out, IRON_ERR_HTTP_BAD_CONTENT_LENGTH);
-        free(h.data);
-        return out;
-    }
     int has_te = 0;
     int chunked = 0;
-    if (!parse_transfer_encoding(data + headers_start, headers_len,
-                                 &has_te, &chunked)) {
-        http_request_error(&out, IRON_ERR_HTTP_MALFORMED_MESSAGE);
-        free(h.data);
-        return out;
-    }
-    if (has_te && content_present) {
-        http_request_error(&out, IRON_ERR_HTTP_MALFORMED_MESSAGE);
-        free(h.data);
-        return out;
-    }
-    if (has_te && !chunked) {
-        http_request_error(&out, IRON_ERR_HTTP_UNSUPPORTED_TRANSFER);
-        free(h.data);
-        return out;
-    }
-    if (content_len > (size_t)max_body_bytes) {
-        http_request_error(&out, IRON_ERR_HTTP_BODY_TOO_LARGE);
-        free(h.data);
-        return out;
+    if (hosts < 0) error = http_malformed("header");
+    else if (hosts > 1 || (version_11 && hosts != 1) || (hosts && host_len == 0))
+        error = http_malformed("host");
+    else if (!parse_content_length(fields_c, headers_len,
+                                   &content_len, &content_present))
+        error = IRON_ERR_HTTP_BAD_CONTENT_LENGTH;
+    else if (!parse_transfer_encoding(fields_c, headers_len, &has_te, &chunked))
+        error = http_malformed("transfer-encoding");
+    else if (has_te && content_present)
+        error = http_malformed("transfer-encoding");
+    else if (has_te && !chunked)
+        error = IRON_ERR_HTTP_UNSUPPORTED_TRANSFER;
+    else if (content_len > (size_t)max_body_bytes) {
+        http_last.limit = max_body_bytes;
+        http_last.declared = content_len > (size_t)INT64_MAX
+            ? INT64_MAX : (int64_t)content_len;
+        error = IRON_ERR_HTTP_BODY_TOO_LARGE;
     }
     const char *expect_value = NULL;
     size_t expect_len = 0;
-    int expect_count = header_count(data + headers_start, headers_len, "Expect");
-    int expect_continue = expect_count == 1 &&
-        header_value_span(data + headers_start, headers_len, "Expect", sizeof("Expect") - 1,
-                          &expect_value, &expect_len) &&
-        ascii_ieq_n(expect_value, expect_len,
-                    "100-continue", strlen("100-continue"));
-    if (expect_count > 0 && !expect_continue) {
-        http_request_error(&out, IRON_ERR_HTTP_MALFORMED_MESSAGE);
-        free(h.data);
-        return out;
+    int expect_continue = 0;
+    if (!error) {
+        int expect_count = header_count(fields_c, headers_len, "Expect");
+        expect_continue = expect_count == 1 &&
+            header_value_span(fields_c, headers_len, "Expect", sizeof("Expect") - 1,
+                              &expect_value, &expect_len) &&
+            ascii_ieq_n(expect_value, expect_len,
+                        "100-continue", strlen("100-continue"));
+        if (expect_count > 0 && !expect_continue) error = http_malformed("expect");
     }
-    if (expect_continue && (chunked || (content_present && content_len > 0))) {
-        int64_t send_error = send_all(
+    if (!error && expect_continue &&
+        (chunked || (content_present && content_len > 0))) {
+        http_last.phase = "send";
+        error = send_all(
             transport, (const uint8_t *)"HTTP/1.1 100 Continue\r\n\r\n",
             strlen("HTTP/1.1 100 Continue\r\n\r\n"), deadline);
-        if (send_error != 0) {
-            http_request_error(&out, send_error);
-            free(h.data);
-            return out;
+        http_last.phase = "receive";
+        if (error) {
+            /* The phase of the failure is the one it happened in. */
+            http_last.phase = "send";
         }
     }
+    if (error) {
+        free(h.data);
+        return error;
+    }
+    Iron_String body = http_str("");
     HttpReader reader;
     memset(&reader, 0, sizeof(reader));
     reader.transport = transport;
     reader.prefix = h.data + h.marker + 4;
     reader.prefix_len = h.len - (h.marker + 4);
     reader.deadline = deadline;
-    int64_t read_error = 0;
-    if (chunked &&
-        !read_chunked_body(&reader, (size_t)max_body_bytes,
-                           (size_t)max_header_bytes, &out.body, &read_error)) {
-        http_request_error(&out, read_error);
-    } else if (content_present && content_len > 0 &&
-               !read_fixed_body(&reader, content_len, &out.body, &read_error)) {
-        http_request_error(&out, read_error);
+    reader.base = h.marker + 4;
+    if (chunked) {
+        iron_string_release(&body);
+        if (!read_chunked_body(&reader, (size_t)max_body_bytes,
+                               (size_t)max_header_bytes, &body, &error))
+            body = http_str("");
+    } else if (content_present && content_len > 0) {
+        iron_string_release(&body);
+        if (!read_fixed_body(&reader, content_len, &body, &error))
+            body = http_str("");
     }
-    if (out.error == 0) reader_save_pending(&reader);
+    if (error) {
+        iron_string_release(&body);
+        free(h.data);
+        return error;
+    }
+    reader_save_pending(&reader);
+    Iron_httprequest_dispose(*out);
+    out->method = http_slice(data, sp1);
+    out->target = http_slice(target, target_len);
+    out->version = http_slice(data + sp2 + 1, line_end - sp2 - 1);
+    size_t path_at = 0, path_len = 0, query_at = 0, query_len = 0;
+    request_target_path_query(data, sp1, target, target_len,
+                              &path_at, &path_len, &query_at, &query_len);
+    out->path = http_slice(target + path_at, path_len);
+    out->query = http_slice(target + query_at, query_len);
+    out->headers = http_slice(fields_c, headers_len);
+    out->body = body;
+    int requests_close = header_has_token(
+        fields_c, headers_len, "Connection", "close");
+    int requests_keep_alive = header_has_token(
+        fields_c, headers_len, "Connection", "keep-alive");
+    out->keep_alive = version_11 ? !requests_close
+                                 : requests_keep_alive && !requests_close;
     free(h.data);
-    return out;
+    return 0;
 }
 
-Iron_HttpRequest Iron_httpconnection_read_request(Iron_HttpConnection connection,
-                                                   int64_t max_header_bytes,
-                                                   int64_t max_body_bytes,
-                                                   int64_t timeout) {
-    HttpTransport transport = { { connection.fd, 0 }, NULL, NULL };
-    return read_request_transport(transport, max_header_bytes, max_body_bytes,
-                                  timeout);
-}
-
-Iron_HttpRequest Iron_httpsconnection_read_request(Iron_HttpsConnection connection,
+Iron_HttpRequest Iron_httpconnection__read_request(Iron_HttpConnection connection,
                                                     int64_t max_header_bytes,
                                                     int64_t max_body_bytes,
                                                     int64_t timeout) {
+    Iron_HttpRequest out = http_request_empty();
+    http_last_begin(timeout);
+    HttpTransport transport = { { connection.fd, 0 }, NULL, NULL };
+    http_last_end(read_request_into(transport, max_header_bytes,
+                                    max_body_bytes, timeout, &out));
+    return out;
+}
+
+Iron_HttpRequest Iron_httpsconnection__read_request(Iron_HttpsConnection connection,
+                                                     int64_t max_header_bytes,
+                                                     int64_t max_body_bytes,
+                                                     int64_t timeout) {
+    Iron_HttpRequest out = http_request_empty();
+    http_last_begin(timeout);
     HttpTlsConnection *state = (HttpTlsConnection *)http_handle_pin(
         HTTP_HANDLE_TLS_CONNECTION, connection.tls);
     if (!state) {
-        Iron_HttpRequest out = http_request_empty();
-        http_request_error(&out, http_handle_error(
-            connection.tls, IRON_ERR_NET_BAD_FD));
+        http_last.phase = "receive";
+        http_last_end(IRON_ERR_NET_CLOSED);
         return out;
     }
     HttpTransport transport = { { state->fd, 0 }, state->tls, NULL };
-    Iron_HttpRequest out = read_request_transport(
-        transport, max_header_bytes, max_body_bytes, timeout);
+    int64_t code = read_request_into(transport, max_header_bytes,
+                                     max_body_bytes, timeout, &out);
     http_handle_unpin(connection.tls);
+    http_last_end(code);
     return out;
 }
 
@@ -2031,15 +2391,12 @@ static const char *status_reason(int64_t status) {
 static Iron_HttpResponse http_response_owned(int64_t status,
                                               Iron_String headers,
                                               Iron_String body) {
-    Iron_HttpResponse out = http_response_empty();
+    Iron_HttpResponse out;
+    memset(&out, 0, sizeof(out));
     out.status = status;
     out.reason = http_str(status_reason(status));
     out.headers = headers;
     out.body = body;
-    if (status < 100 || status > 999 ||
-        !raw_headers_valid(iron_string_cstr(&headers), iron_string_byte_len(&headers))) {
-        http_response_error(&out, IRON_ERR_HTTP_INVALID_ARGUMENT);
-    }
     return out;
 }
 
@@ -2051,81 +2408,40 @@ static Iron_String http_share(Iron_String s) {
     return s;
 }
 
-Iron_HttpResponse Iron_http_response(int64_t status, Iron_String headers,
-                                      Iron_String body) {
+/* `Http.response`: a status outside 100..999 or header lines that are not
+ * header lines are refused here, with the cause recorded, and the answer
+ * is then an empty response the wrapper does not hand out. */
+Iron_HttpResponse Iron_http__response(int64_t status, Iron_String headers,
+                                       Iron_String body) {
+    http_last_begin(0);
+    if (status < 100 || status > 999) {
+        http_last_end(http_bad_argument("status"));
+        return http_response_empty();
+    }
+    if (!raw_headers_valid(iron_string_cstr(&headers), iron_string_byte_len(&headers))) {
+        http_last_end(http_bad_argument("headers"));
+        return http_response_empty();
+    }
     return http_response_owned(status, http_share(headers), http_share(body));
 }
 
-Iron_HttpResponse Iron_http_json_response(int64_t status, Iron_String body) {
+/* The three below are called with a status the wrapper has checked. */
+Iron_HttpResponse Iron_http__json_response(int64_t status, Iron_String body) {
     return http_response_owned(
         status, http_str("Content-Type: application/json; charset=utf-8"),
         http_share(body));
 }
 
-Iron_HttpResponse Iron_http_html_response(int64_t status, Iron_String body) {
+Iron_HttpResponse Iron_http__html_response(int64_t status, Iron_String body) {
     return http_response_owned(
         status, http_str("Content-Type: text/html; charset=utf-8"),
         http_share(body));
 }
 
-Iron_HttpResponse Iron_http_text_response(int64_t status, Iron_String body) {
+Iron_HttpResponse Iron_http__text_response(int64_t status, Iron_String body) {
     return http_response_owned(
         status, http_str("Content-Type: text/plain; charset=utf-8"),
         http_share(body));
-}
-
-Iron_HttpResponse Iron_http_file_response(int64_t status, Iron_String path,
-                                           Iron_String content_type,
-                                           int64_t max_body_bytes) {
-    Iron_HttpResponse out = http_response_empty();
-    if (max_body_bytes < 0) {
-        http_response_error(&out, IRON_ERR_HTTP_INVALID_ARGUMENT);
-        return out;
-    }
-    FILE *f = fopen(iron_string_cstr(&path), "rb");
-    if (!f || fseek(f, 0, SEEK_END) != 0) {
-        if (f) fclose(f);
-        http_response_error(&out, IRON_ERR_HTTP_FILE);
-        return out;
-    }
-    long end = ftell(f);
-    if (end < 0 || (uint64_t)end > (uint64_t)max_body_bytes || fseek(f, 0, SEEK_SET) != 0) {
-        fclose(f);
-        http_response_error(&out, end >= 0 ? IRON_ERR_HTTP_BODY_TOO_LARGE : IRON_ERR_HTTP_FILE);
-        return out;
-    }
-    size_t len = (size_t)end;
-    char *buf = (char *)malloc(len + 1);
-    if (!buf) {
-        fclose(f);
-        http_response_error(&out, IRON_ERR_NET_NO_MEMORY);
-        return out;
-    }
-    size_t got = fread(buf, 1, len, f);
-    fclose(f);
-    if (got != len) {
-        free(buf);
-        http_response_error(&out, IRON_ERR_HTTP_FILE);
-        return out;
-    }
-    buf[len] = 0;
-    size_t ct_len = iron_string_byte_len(&content_type);
-    const char *ct = iron_string_cstr(&content_type);
-    size_t header_len = strlen("Content-Type: ") + ct_len;
-    char *header = (char *)malloc(header_len + 1);
-    if (!header) {
-        free(buf);
-        http_response_error(&out, IRON_ERR_NET_NO_MEMORY);
-        return out;
-    }
-    memcpy(header, "Content-Type: ", strlen("Content-Type: "));
-    memcpy(header + strlen("Content-Type: "), ct, ct_len);
-    header[header_len] = 0;
-    Iron_String header_s = http_slice(header, header_len);
-    Iron_String body_s = http_slice(buf, len);
-    free(header);
-    free(buf);
-    return http_response_owned(status, header_s, body_s);
 }
 
 /* Format the generated response fields without snprintf, which showed in
@@ -2166,19 +2482,20 @@ static int64_t send_response_transport(HttpTransport transport,
                                        Iron_HttpResponse response,
                                        bool keep_alive,
                                        int64_t timeout) {
-    if (response.error != 0) return response.error;
-    if (timeout < 0) return IRON_ERR_HTTP_INVALID_ARGUMENT;
+    http_last.phase = "send";
+    if (timeout < 0) return http_bad_argument("timeout");
     const char *headers = iron_string_cstr(&response.headers);
     size_t headers_len = iron_string_byte_len(&response.headers);
-    if (response.status < 100 || response.status > 999 ||
-        !raw_headers_valid(headers, headers_len) ||
-        headers_have_forbidden_framing(headers, headers_len)) {
-        return IRON_ERR_HTTP_INVALID_ARGUMENT;
-    }
+    if (response.status < 100 || response.status > 999)
+        return http_bad_argument("status");
+    if (!raw_headers_valid(headers, headers_len) ||
+        headers_have_forbidden_framing(headers, headers_len))
+        return http_bad_argument("headers");
     const char *reason = iron_string_cstr(&response.reason);
     size_t reason_len = iron_string_byte_len(&response.reason);
     for (size_t i = 0; i < reason_len; i++) {
-        if ((unsigned char)reason[i] < 32 || reason[i] == 127) return IRON_ERR_HTTP_INVALID_ARGUMENT;
+        if ((unsigned char)reason[i] < 32 || reason[i] == 127)
+            return http_bad_argument("reason");
     }
     const char *body = iron_string_cstr(&response.body);
     size_t body_len = iron_string_byte_len(&response.body);
@@ -2192,7 +2509,7 @@ static int64_t send_response_transport(HttpTransport transport,
      * here because GCC 15 does not see it through the call and rejects the
      * copy out of `fixed` below (-Warray-bounds, with _FORTIFY_SOURCE). */
     if (fixed_len < 0 || (size_t)fixed_len > sizeof(fixed))
-        return IRON_ERR_HTTP_INVALID_ARGUMENT;
+        return http_bad_argument("reason");
     /* One write for the whole message: separate small writes for the status
      * line, headers and body meet Nagle's algorithm and the peer's delayed
      * ACK on a keep-alive connection and stall each response by ~40 ms. */
@@ -2200,15 +2517,15 @@ static int64_t send_response_transport(HttpTransport transport,
         (headers_len < 2 || headers[headers_len - 2] != '\r' || headers[headers_len - 1] != '\n');
     size_t sent_body_len = forbids_body ? 0 : body_len;
     size_t total = (size_t)fixed_len;
-    if (headers_len > SIZE_MAX - total) return IRON_ERR_HTTP_INVALID_ARGUMENT;
+    if (headers_len > SIZE_MAX - total) return http_bad_argument("headers");
     total += headers_len;
     if (headers_need_crlf) {
-        if (total > SIZE_MAX - 2) return IRON_ERR_HTTP_INVALID_ARGUMENT;
+        if (total > SIZE_MAX - 2) return http_bad_argument("headers");
         total += 2;
     }
-    if (total > SIZE_MAX - 2) return IRON_ERR_HTTP_INVALID_ARGUMENT;
+    if (total > SIZE_MAX - 2) return http_bad_argument("headers");
     total += 2;
-    if (sent_body_len > SIZE_MAX - total) return IRON_ERR_HTTP_INVALID_ARGUMENT;
+    if (sent_body_len > SIZE_MAX - total) return http_bad_argument("body");
     total += sent_body_len;
     uint8_t stack_buf[16384];
     uint8_t *msg = total <= sizeof(stack_buf) ? stack_buf : (uint8_t *)malloc(total);
@@ -2232,115 +2549,94 @@ static int64_t send_response_transport(HttpTransport transport,
     return err;
 }
 
-int64_t Iron_httpconnection_send_response(Iron_HttpConnection connection,
-                                           Iron_HttpResponse response,
-                                           int64_t timeout) {
+/* `send_response` and `send_response_keep_alive`: 0, or the code with the
+ * cause recorded. */
+int64_t Iron_httpconnection__send(Iron_HttpConnection connection,
+                                  Iron_HttpResponse response,
+                                  bool keep_alive, int64_t timeout) {
+    http_last_begin(timeout);
     HttpTransport transport = { { connection.fd, 0 }, NULL, NULL };
-    return send_response_transport(transport, response, false, timeout);
+    return http_last_end(
+        send_response_transport(transport, response, keep_alive, timeout));
 }
 
-int64_t Iron_httpconnection_send_response_keep_alive(
-    Iron_HttpConnection connection, Iron_HttpResponse response,
-    bool keep_alive, int64_t timeout) {
-    HttpTransport transport = { { connection.fd, 0 }, NULL, NULL };
-    return send_response_transport(transport, response, keep_alive, timeout);
-}
-
-static int64_t https_send_response(Iron_HttpsConnection connection,
+int64_t Iron_httpsconnection__send(Iron_HttpsConnection connection,
                                    Iron_HttpResponse response,
                                    bool keep_alive, int64_t timeout) {
+    http_last_begin(timeout);
     HttpTlsConnection *state = (HttpTlsConnection *)http_handle_pin(
         HTTP_HANDLE_TLS_CONNECTION, connection.tls);
-    if (!state)
-        return http_handle_error(connection.tls, IRON_ERR_NET_BAD_FD);
+    if (!state) {
+        http_last.phase = "send";
+        return http_last_end(IRON_ERR_NET_CLOSED);
+    }
     HttpTransport transport = { { state->fd, 0 }, state->tls, NULL };
     int64_t error = send_response_transport(transport, response, keep_alive,
                                             timeout);
     http_handle_unpin(connection.tls);
-    return error;
+    return http_last_end(error);
 }
 
-int64_t Iron_httpsconnection_send_response(Iron_HttpsConnection connection,
-                                            Iron_HttpResponse response,
-                                            int64_t timeout) {
-    return https_send_response(connection, response, false, timeout);
-}
-
-int64_t Iron_httpsconnection_send_response_keep_alive(
-    Iron_HttpsConnection connection, Iron_HttpResponse response,
-    bool keep_alive, int64_t timeout) {
-    return https_send_response(connection, response, keep_alive, timeout);
-}
-
-static Iron_HttpResponse read_one_client_response(HttpTransport transport,
-                                                   size_t max_body,
-                                                   Iron_Deadline deadline,
-                                                   int suppress_body) {
-    Iron_HttpResponse out = http_response_empty();
+/* Reads one response message into *out. The code, with the cause
+ * recorded; the status read so far is kept for a failure after the status
+ * line. On a failure *out holds nothing to hand out. */
+static int64_t read_one_client_response(HttpTransport transport,
+                                        size_t max_body,
+                                        Iron_Deadline deadline,
+                                        int suppress_body,
+                                        Iron_HttpResponse *out) {
+    http_last.status = 0;
     HttpHead h = receive_head(transport, HTTP_DEFAULT_MAX_HEADER, deadline);
     if (h.error) {
-        http_response_error(&out, h.error);
         free(h.data);
-        return out;
+        return h.error;
     }
     const char *data = (const char *)h.data;
     /* The start line ends at the first CRLF, which is the one at the
      * marker itself when the message has no header lines. */
     size_t line_end = find_crlf(data, 0, h.marker + 2);
     Iron_View_uint8_t line = {h.data, line_end == SIZE_MAX ? 0 : (int64_t)line_end};
-    int64_t version = Iron_http_kernel_status_line(line, &out.status);
+    int64_t status = 0;
+    int64_t version = Iron_http_kernel_status_line(line, &status);
     if (!version) {
-        http_response_error(&out, IRON_ERR_HTTP_MALFORMED_MESSAGE);
         free(h.data);
-        return out;
+        return http_malformed("status line");
     }
+    http_last.status = status;
     int response_version_11 = version == 11;
-    out.reason = http_slice(data + 13, line_end - 13);
     size_t headers_start = line_end + 2;
     size_t headers_len = h.marker >= headers_start ? h.marker - headers_start : 0;
-    if (!raw_headers_valid(data + headers_start, headers_len)) {
-        http_response_error(&out, IRON_ERR_HTTP_MALFORMED_MESSAGE);
-        free(h.data);
-        return out;
-    }
-    out.headers = http_slice(data + headers_start, headers_len);
-
+    const char *fields = data + headers_start;
     size_t content_len = 0;
     int content_present = 0;
-    if (!parse_content_length(data + headers_start, headers_len,
-                              &content_len, &content_present)) {
-        http_response_error(&out, IRON_ERR_HTTP_BAD_CONTENT_LENGTH);
-        free(h.data);
-        return out;
-    }
     int has_te = 0;
     int chunked = 0;
-    if (!parse_transfer_encoding(data + headers_start, headers_len,
-                                 &has_te, &chunked)) {
-        http_response_error(&out, IRON_ERR_HTTP_MALFORMED_MESSAGE);
-        free(h.data);
-        return out;
+    int64_t error = 0;
+    if (!raw_headers_valid(fields, headers_len))
+        error = http_malformed("header");
+    else if (!parse_content_length(fields, headers_len,
+                                   &content_len, &content_present))
+        error = IRON_ERR_HTTP_BAD_CONTENT_LENGTH;
+    else if (!parse_transfer_encoding(fields, headers_len, &has_te, &chunked))
+        error = http_malformed("transfer-encoding");
+    else if (has_te && !chunked)
+        error = IRON_ERR_HTTP_UNSUPPORTED_TRANSFER;
+    else if (chunked && content_present)
+        error = http_malformed("transfer-encoding");
+    else if (((status >= 100 && status < 200) || status == 204) &&
+             (content_present || has_te))
+        /* A message that cannot have a body declares one. */
+        error = http_malformed(content_present ? "content-length"
+                                               : "transfer-encoding");
+    else if (content_present && content_len > max_body) {
+        http_last.limit = (int64_t)max_body;
+        http_last.declared = content_len > (size_t)INT64_MAX
+            ? INT64_MAX : (int64_t)content_len;
+        error = IRON_ERR_HTTP_BODY_TOO_LARGE;
     }
-    if (has_te && !chunked) {
-        http_response_error(&out, IRON_ERR_HTTP_UNSUPPORTED_TRANSFER);
+    if (error) {
         free(h.data);
-        return out;
-    }
-    if (chunked && content_present) {
-        http_response_error(&out, IRON_ERR_HTTP_MALFORMED_MESSAGE);
-        free(h.data);
-        return out;
-    }
-    if (((out.status >= 100 && out.status < 200) || out.status == 204) &&
-        (content_present || has_te)) {
-        http_response_error(&out, IRON_ERR_HTTP_MALFORMED_MESSAGE);
-        free(h.data);
-        return out;
-    }
-    if (content_present && content_len > max_body) {
-        http_response_error(&out, IRON_ERR_HTTP_BODY_TOO_LARGE);
-        free(h.data);
-        return out;
+        return error;
     }
     HttpReader reader;
     memset(&reader, 0, sizeof(reader));
@@ -2348,103 +2644,138 @@ static Iron_HttpResponse read_one_client_response(HttpTransport transport,
     reader.prefix = h.data + h.marker + 4;
     reader.prefix_len = h.len - (h.marker + 4);
     reader.deadline = deadline;
+    reader.base = h.marker + 4;
     int response_closes = header_has_token(
-        data + headers_start, headers_len, "Connection", "close");
+        fields, headers_len, "Connection", "close");
     int response_keeps_alive = header_has_token(
-        data + headers_start, headers_len, "Connection", "keep-alive");
+        fields, headers_len, "Connection", "keep-alive");
     int persistent = response_version_11 ? !response_closes
         : response_keeps_alive && !response_closes;
     int framed_for_reuse = suppress_body || chunked || content_present ||
-        (out.status >= 100 && out.status < 200) || out.status == 204 ||
-        out.status == 304;
-    int64_t read_error = 0;
+        (status >= 100 && status < 200) || status == 204 || status == 304;
+    Iron_String body = http_str("");
     int ok;
-    if (suppress_body || (out.status >= 100 && out.status < 200) ||
-        out.status == 204 || out.status == 304) ok = 1;
-    else if (chunked) ok = read_chunked_body(&reader, max_body,
-                                        HTTP_DEFAULT_MAX_HEADER,
-                                        &out.body, &read_error);
-    else if (content_present) ok = read_fixed_body(&reader, content_len, &out.body, &read_error);
-    else ok = read_close_body(&reader, max_body, &out.body, &read_error);
-    if (!ok) http_response_error(&out, read_error);
+    if (suppress_body || (status >= 100 && status < 200) ||
+        status == 204 || status == 304) ok = 1;
     else {
-        out.keep_alive = persistent && framed_for_reuse;
-        reader_save_pending(&reader);
+        iron_string_release(&body);
+        if (chunked) ok = read_chunked_body(&reader, max_body,
+                                            HTTP_DEFAULT_MAX_HEADER,
+                                            &body, &error);
+        else if (content_present) ok = read_fixed_body(&reader, content_len, &body, &error);
+        else ok = read_close_body(&reader, max_body, &body, &error);
+        if (!ok) body = http_str("");
     }
+    if (!ok) {
+        iron_string_release(&body);
+        free(h.data);
+        return error;
+    }
+    reader_save_pending(&reader);
+    Iron_httpresponse_dispose(*out);
+    out->status = status;
+    out->reason = http_slice(data + 13, line_end - 13);
+    out->headers = http_slice(fields, headers_len);
+    out->body = body;
+    out->keep_alive = persistent && framed_for_reuse;
     free(h.data);
-    return out;
+    return 0;
 }
 
-static Iron_HttpResponse read_client_response(HttpTransport transport,
-                                               size_t max_body,
-                                               Iron_Deadline deadline,
-                                               int suppress_body) {
+static int64_t read_client_response(HttpTransport transport,
+                                    size_t max_body,
+                                    Iron_Deadline deadline,
+                                    int suppress_body,
+                                    Iron_HttpResponse *out) {
+    http_last.phase = "receive";
     for (int informational = 0; informational < 16; informational++) {
-        Iron_HttpResponse out = read_one_client_response(
-            transport, max_body, deadline, suppress_body);
-        if (out.error != 0 || out.status < 100 || out.status >= 200 ||
-            out.status == 101) return out;
-        Iron_httpresponse_dispose(out);
+        int64_t error = read_one_client_response(
+            transport, max_body, deadline, suppress_body, out);
+        if (error != 0 || out->status < 100 || out->status >= 200 ||
+            out->status == 101) return error;
+        http_response_reset(out);
     }
-    Iron_HttpResponse out = http_response_empty();
-    http_response_error(&out, IRON_ERR_HTTP_MALFORMED_MESSAGE);
-    return out;
+    /* Sixteen informational responses and no final one. */
+    return http_malformed("informational");
 }
 
-static Iron_HttpResponse http_request_tls_options(
+/* Dials host:port for a client; the code, with the cause recorded. */
+static int64_t http_dial(const char *host_text, int64_t port,
+                         Iron_Deadline deadline, Iron_TcpSocket *socket) {
+    http_last.phase = "connect";
+    http_last_host(host_text, port);
+    Iron_String host = http_str(host_text);
+    http_net_begin();
+    Iron_Result_TcpSocket_Error dial = iron_net_tcp_dial_raw(
+        host, port, Iron_deadline_remaining_ms(deadline));
+    iron_string_release(&host);
+    if (dial.v1.code != 0) {
+        /* The code and the error number are those of the last address
+         * tried. */
+        int64_t last = iron_net_last_dial_code();
+        return http_net_failed(last != 0 ? last : dial.v1.code);
+    }
+    http_set_nodelay(dial.v0.fd);
+    *socket = dial.v0;
+    return 0;
+}
+
+/* The TLS handshake of a client connection; the code, with the cause
+ * recorded: the CA file for a trust store that did not load, the host for
+ * a certificate that was not accepted. */
+static int64_t http_client_tls(Iron_TcpSocket socket, const char *host_text,
+                               Iron_String ca_file, bool insecure,
+                               Iron_Deadline deadline, Iron_TlsStream **tls) {
+    http_last.phase = "tls";
+    Iron_String host = http_str(host_text);
+    Iron_TlsStreamResult result = iron_tls_client_connect(
+        socket, host, ca_file, insecure, deadline);
+    iron_string_release(&host);
+    if (result.error.kind != IRON_TLS_OK) return http_tls_failed(&result.error);
+    *tls = result.stream;
+    return 0;
+}
+
+/* One request on a connection of its own; the code, with the cause
+ * recorded. */
+static int64_t http_request_once(
     Iron_String method, Iron_String url, Iron_String headers, Iron_String body,
     int64_t max_body_bytes, int64_t timeout, Iron_String ca_file,
-    bool insecure) {
-    Iron_HttpResponse out = http_response_empty();
+    bool insecure, Iron_HttpResponse *out) {
     const char *method_c = iron_string_cstr(&method);
     size_t method_len = iron_string_byte_len(&method);
     const char *headers_c = iron_string_cstr(&headers);
     size_t headers_len = iron_string_byte_len(&headers);
     size_t body_len = iron_string_byte_len(&body);
-    if (max_body_bytes < 0 || timeout < 0 ||
-        (uint64_t)max_body_bytes > (uint64_t)(SIZE_MAX - 1) ||
-        !valid_method(method_c, method_len) ||
-        !raw_headers_valid(headers_c, headers_len) ||
-        headers_have_forbidden_framing(headers_c, headers_len)) {
-        http_response_error(&out, IRON_ERR_HTTP_INVALID_ARGUMENT);
-        return out;
-    }
+    if (max_body_bytes < 0 || (uint64_t)max_body_bytes > (uint64_t)(SIZE_MAX - 1))
+        return http_bad_argument("max_body_bytes");
+    if (timeout < 0) return http_bad_argument("timeout");
+    if (!valid_method(method_c, method_len)) return http_bad_argument("method");
+    if (!raw_headers_valid(headers_c, headers_len) ||
+        headers_have_forbidden_framing(headers_c, headers_len))
+        return http_bad_argument("headers");
     ParsedUrl parsed = parse_http_url(url);
-    if (parsed.error) {
-        http_response_error(&out, parsed.error);
-        return out;
-    }
+    if (parsed.error) return http_url_failed(&parsed);
     Iron_Deadline deadline = Iron_deadline_from_timeout_ms(timeout);
-    Iron_String host = http_str(parsed.host);
-    Iron_Result_TcpSocket_Error dr = iron_net_tcp_dial_raw(
-        host, parsed.port, Iron_deadline_remaining_ms(deadline));
-    if (dr.v1.code != 0) {
-        iron_string_release(&host);
-        http_response_error(&out, dr.v1.code);
-        return out;
-    }
-    http_set_nodelay(dr.v0.fd);
-    HttpTransport transport = { dr.v0, NULL, NULL };
+    Iron_TcpSocket socket = { -1, 0 };
+    int64_t err = http_dial(parsed.host, parsed.port, deadline, &socket);
+    if (err) return err;
+    HttpTransport transport = { socket, NULL, NULL };
     if (parsed.secure) {
-        Iron_TlsStreamResult tls = iron_tls_client_connect(
-            dr.v0, host, ca_file, insecure, deadline);
-        iron_string_release(&host);
-        if (tls.error.kind != IRON_TLS_OK) {
-            Iron_tcpsocket_close(dr.v0);
-            http_response_error(&out, iron_tls_error_code(&tls.error));
-            return out;
+        err = http_client_tls(socket, parsed.host, ca_file, insecure, deadline,
+                              &transport.tls);
+        if (err) {
+            Iron_tcpsocket_close(socket);
+            return err;
         }
-        transport.tls = tls.stream;
-    } else {
-        iron_string_release(&host);
     }
+    http_last.phase = "send";
     size_t prefix_cap = method_len + strlen(parsed.target) + strlen(parsed.host_header) +
                         headers_len + 256;
     char *prefix = (char *)malloc(prefix_cap);
     if (!prefix) {
         transport_close(transport);
-        http_response_error(&out, IRON_ERR_NET_NO_MEMORY);
-        return out;
+        return IRON_ERR_NET_NO_MEMORY;
     }
     int n = snprintf(prefix, prefix_cap,
         "%.*s %s HTTP/1.1\r\nHost: %s\r\nConnection: close\r\nContent-Length: %zu\r\n",
@@ -2452,75 +2783,55 @@ static Iron_HttpResponse http_request_tls_options(
     if (n < 0 || (size_t)n >= prefix_cap) {
         free(prefix);
         transport_close(transport);
-        http_response_error(&out, IRON_ERR_HTTP_INVALID_ARGUMENT);
-        return out;
+        return http_bad_argument("method");
     }
     char *msg = NULL;
     size_t msg_len = 0;
-    int64_t err = http_build_request(&msg, &msg_len, prefix, (size_t)n,
-                                     headers_c, headers_len,
-                                     iron_string_cstr(&body), body_len);
+    err = http_build_request(&msg, &msg_len, prefix, (size_t)n,
+                             headers_c, headers_len,
+                             iron_string_cstr(&body), body_len);
     free(prefix);
     if (!err) err = send_all(transport, (const uint8_t *)msg, msg_len, deadline);
     free(msg);
     if (err) {
         transport_close(transport);
-        http_response_error(&out, err);
-        return out;
+        return err;
     }
-    out = read_client_response(
+    err = read_client_response(
         transport, (size_t)max_body_bytes, deadline,
-        ascii_ieq_n(method_c, method_len, "HEAD", 4));
+        ascii_ieq_n(method_c, method_len, "HEAD", 4), out);
     transport_close(transport);
+    return err;
+}
+
+/* `Http.request` and the calls made of it. An empty `ca_file` is the
+ * system's trust roots. On a failure the answer is an empty response the
+ * wrapper does not hand out. */
+Iron_HttpResponse Iron_http__request(Iron_String method, Iron_String url,
+                                      Iron_String headers, Iron_String body,
+                                      int64_t max_body_bytes, bool insecure,
+                                      int64_t timeout) {
+    Iron_HttpResponse out = http_response_empty();
+    http_last_begin(timeout);
+    Iron_String no_ca = http_str("");
+    if (http_last_end(http_request_once(method, url, headers, body,
+                                        max_body_bytes, timeout, no_ca,
+                                        insecure, &out)) != 0)
+        http_response_reset(&out);
+    iron_string_release(&no_ca);
     return out;
 }
 
-Iron_HttpResponse Iron_http_request(Iron_String method, Iron_String url,
-                                     Iron_String headers, Iron_String body,
-                                     int64_t max_body_bytes, int64_t timeout) {
-    return http_request_tls_options(method, url, headers, body, max_body_bytes,
-                                    timeout, http_str(""), false);
-}
-
-Iron_HttpResponse Iron_http_request_with_ca(
+Iron_HttpResponse Iron_http__request_with_ca(
     Iron_String method, Iron_String url, Iron_String headers, Iron_String body,
     int64_t max_body_bytes, Iron_String ca_file, int64_t timeout) {
-    return http_request_tls_options(method, url, headers, body, max_body_bytes,
-                                    timeout, ca_file, false);
-}
-
-Iron_HttpResponse Iron_http_request_insecure(
-    Iron_String method, Iron_String url, Iron_String headers, Iron_String body,
-    int64_t max_body_bytes, int64_t timeout) {
-    return http_request_tls_options(method, url, headers, body, max_body_bytes,
-                                    timeout, http_str(""), true);
-}
-
-Iron_HttpResponse Iron_http_get(Iron_String url, int64_t timeout) {
-    return Iron_http_request(http_str("GET"), url, http_str(""), http_str(""),
-                             HTTP_DEFAULT_MAX_BODY, timeout);
-}
-
-Iron_HttpResponse Iron_http_post_json(Iron_String url, Iron_String body,
-                                       int64_t timeout) {
-    return Iron_http_request(http_str("POST"), url,
-        iron_string_from_literal(
-            "Content-Type: application/json; charset=utf-8",
-            strlen("Content-Type: application/json; charset=utf-8")), body,
-        HTTP_DEFAULT_MAX_BODY, timeout);
-}
-
-Iron_HttpResponse Iron_http_get_with_ca(Iron_String url, Iron_String ca_file,
-                                        int64_t timeout) {
-    return Iron_http_request_with_ca(
-        http_str("GET"), url, http_str(""), http_str(""),
-        HTTP_DEFAULT_MAX_BODY, ca_file, timeout);
-}
-
-Iron_HttpResponse Iron_http_get_insecure(Iron_String url, int64_t timeout) {
-    return Iron_http_request_insecure(
-        http_str("GET"), url, http_str(""), http_str(""),
-        HTTP_DEFAULT_MAX_BODY, timeout);
+    Iron_HttpResponse out = http_response_empty();
+    http_last_begin(timeout);
+    if (http_last_end(http_request_once(method, url, headers, body,
+                                        max_body_bytes, timeout, ca_file,
+                                        false, &out)) != 0)
+        http_response_reset(&out);
+    return out;
 }
 
 typedef struct HttpClientSlot {
@@ -2626,6 +2937,7 @@ static void http_client_slot_close(HttpClientSlot *slot) {
 static HttpClientSlot *http_client_acquire(HttpClientState *client,
                                            Iron_Deadline deadline,
                                            int64_t *error) {
+    http_last.phase = "pool";
     http_client_lock(client);
     for (;;) {
         if (client->closing) {
@@ -2669,30 +2981,24 @@ static void http_client_release(HttpClientState *client, HttpClientSlot *slot,
 static int64_t http_client_connect_slot(HttpClientState *client,
                                         HttpClientSlot *slot,
                                         Iron_Deadline deadline) {
-    Iron_String host = http_str(client->origin.host);
-    Iron_Result_TcpSocket_Error dial = iron_net_tcp_dial_raw(
-        host, client->origin.port, Iron_deadline_remaining_ms(deadline));
-    if (dial.v1.code != 0) {
-        iron_string_release(&host);
-        return dial.v1.code;
-    }
-    http_set_nodelay(dial.v0.fd);
-    slot->transport.socket = dial.v0;
+    Iron_TcpSocket socket = { -1, 0 };
+    int64_t error = http_dial(client->origin.host, client->origin.port,
+                              deadline, &socket);
+    if (error) return error;
+    slot->transport.socket = socket;
     slot->transport.tls = NULL;
     if (client->origin.secure) {
         Iron_String ca = http_slice(client->ca_file, client->ca_file_length);
-        Iron_TlsStreamResult tls = iron_tls_client_connect(
-            dial.v0, host, ca, client->insecure != 0, deadline);
+        error = http_client_tls(socket, client->origin.host, ca,
+                                client->insecure != 0, deadline,
+                                &slot->transport.tls);
         iron_string_release(&ca);
-        iron_string_release(&host);
-        if (tls.error.kind != IRON_TLS_OK) {
-            Iron_tcpsocket_close(dial.v0);
+        if (error) {
+            Iron_tcpsocket_close(socket);
             slot->transport.socket.fd = -1;
-            return iron_tls_error_code(&tls.error);
+            slot->transport.tls = NULL;
+            return error;
         }
-        slot->transport.tls = tls.stream;
-    } else {
-        iron_string_release(&host);
     }
     slot->connected = 1;
     return 0;
@@ -2704,6 +3010,7 @@ static int64_t http_client_send_request(
     const char *target, size_t target_length,
     const char *headers, size_t headers_length,
     const char *body, size_t body_length, Iron_Deadline deadline) {
+    http_last.phase = "send";
     size_t capacity = method_length + target_length +
         strlen(client->origin.host_header) + 256;
     char *fixed = (char *)malloc(capacity);
@@ -2715,7 +3022,7 @@ static int64_t http_client_send_request(
         client->origin.host_header, body_length);
     if (length < 0 || (size_t)length >= capacity) {
         free(fixed);
-        return IRON_ERR_HTTP_INVALID_ARGUMENT;
+        return http_bad_argument("target");
     }
     char *msg = NULL;
     size_t msg_len = 0;
@@ -2727,36 +3034,29 @@ static int64_t http_client_send_request(
     return error;
 }
 
-static Iron_HttpClientResult http_client_result_error(int64_t error) {
-    Iron_HttpClientResult out;
-    memset(&out, 0, sizeof(out));
-    out.error = error;
-    out.error_message = http_str(http_error_message(error));
-    return out;
-}
-
-Iron_HttpClientResult Iron_httpclient_open(
+/* The work of HttpClient.open; the code, with the cause recorded. */
+static int64_t http_client_open(
     Iron_String origin, Iron_String ca_file, bool insecure,
-    int64_t max_connections, int64_t idle_timeout) {
-    if (max_connections <= 0 || max_connections > 64 || idle_timeout < 0 ||
-        (insecure && iron_string_byte_len(&ca_file) != 0))
-        return http_client_result_error(IRON_ERR_HTTP_INVALID_ARGUMENT);
-    ParsedUrl parsed = parse_http_url(origin);
-    if (parsed.error) return http_client_result_error(parsed.error);
+    int64_t max_connections, int64_t idle_timeout, Iron_HttpClient *out) {
     size_t ca_length = iron_string_byte_len(&ca_file);
-    if (!parsed.origin_only ||
-        (!parsed.secure && (insecure || ca_length != 0)))
-        return http_client_result_error(IRON_ERR_HTTP_INVALID_ARGUMENT);
+    if (max_connections <= 0 || max_connections > 64)
+        return http_bad_argument("max_connections");
+    if (idle_timeout < 0) return http_bad_argument("idle_timeout");
+    if (insecure && ca_length != 0) return http_bad_argument("insecure");
+    ParsedUrl parsed = parse_http_url(origin);
+    if (parsed.error) return http_url_failed(&parsed);
+    if (!parsed.origin_only) return http_bad_argument("origin");
+    if (!parsed.secure && insecure) return http_bad_argument("insecure");
+    if (!parsed.secure && ca_length != 0) return http_bad_argument("ca_file");
     if (parsed.secure && !iron_tls_is_available()) {
-        Iron_TlsError unavailable = iron_tls_error_of_kind(IRON_TLS_UNAVAILABLE);
-        iron_tls_remember_error(&unavailable, "");
-        return http_client_result_error(IRON_ERR_TLS_UNAVAILABLE);
+        http_last.phase = "tls";
+        return http_tls_failed_kind(IRON_TLS_UNAVAILABLE);
     }
     const char *ca_bytes = iron_string_cstr(&ca_file);
     if (memchr(ca_bytes, '\0', ca_length) != NULL)
-        return http_client_result_error(IRON_ERR_HTTP_INVALID_ARGUMENT);
+        return http_bad_argument("ca_file");
     HttpClientState *client = (HttpClientState *)calloc(1, sizeof(*client));
-    if (!client) return http_client_result_error(IRON_ERR_NET_NO_MEMORY);
+    if (!client) return IRON_ERR_NET_NO_MEMORY;
     client->slots = (HttpClientSlot *)calloc(
         (size_t)max_connections, sizeof(*client->slots));
     client->ca_file = (char *)malloc(ca_length + 1);
@@ -2764,7 +3064,7 @@ Iron_HttpClientResult Iron_httpclient_open(
         free(client->slots);
         free(client->ca_file);
         free(client);
-        return http_client_result_error(IRON_ERR_NET_NO_MEMORY);
+        return IRON_ERR_NET_NO_MEMORY;
     }
     memcpy(client->ca_file, ca_bytes, ca_length);
     client->ca_file[ca_length] = '\0';
@@ -2781,18 +3081,26 @@ Iron_HttpClientResult Iron_httpclient_open(
         free(client->slots);
         free(client->ca_file);
         free(client);
-        return http_client_result_error(IRON_ERR_NET_NO_MEMORY);
+        return IRON_ERR_NET_NO_MEMORY;
     }
-    Iron_HttpClientResult out = http_client_result_error(0);
-    out.client.handle = handle;
+    out->handle = handle;
+    return 0;
+}
+
+Iron_HttpClient Iron_httpclient__open(
+    Iron_String origin, Iron_String ca_file, bool insecure,
+    int64_t max_connections, int64_t idle_timeout) {
+    Iron_HttpClient out = { 0 };
+    http_last_begin(0);
+    http_last_end(http_client_open(origin, ca_file, insecure, max_connections,
+                                   idle_timeout, &out));
     return out;
 }
 
-static Iron_HttpResponse http_client_request(
+static int64_t http_client_request(
     HttpClientState *client, Iron_String method_value, Iron_String target_value,
     Iron_String headers_value, Iron_String body_value,
-    int64_t max_body_bytes, int64_t timeout) {
-    Iron_HttpResponse out = http_response_empty();
+    int64_t max_body_bytes, int64_t timeout, Iron_HttpResponse *out) {
     const char *method = iron_string_cstr(&method_value);
     size_t method_length = iron_string_byte_len(&method_value);
     const char *target = iron_string_cstr(&target_value);
@@ -2801,28 +3109,29 @@ static Iron_HttpResponse http_client_request(
     size_t headers_length = iron_string_byte_len(&headers_value);
     const char *body = iron_string_cstr(&body_value);
     size_t body_length = iron_string_byte_len(&body_value);
-    if (!client || timeout < 0 || max_body_bytes < 0 ||
-        (uint64_t)max_body_bytes > (uint64_t)(SIZE_MAX - 1) ||
-        !valid_method(method, method_length) ||
-        !valid_request_target(method, method_length, target, target_length) ||
-        !raw_headers_valid(headers, headers_length) ||
-        headers_have_forbidden_framing(headers, headers_length)) {
-        http_response_error(&out, IRON_ERR_HTTP_INVALID_ARGUMENT);
-        return out;
-    }
+    if (timeout < 0) return http_bad_argument("timeout");
+    if (max_body_bytes < 0 || (uint64_t)max_body_bytes > (uint64_t)(SIZE_MAX - 1))
+        return http_bad_argument("max_body_bytes");
+    if (!valid_method(method, method_length)) return http_bad_argument("method");
+    if (!valid_request_target(method, method_length, target, target_length))
+        return http_bad_argument("target");
+    if (!raw_headers_valid(headers, headers_length) ||
+        headers_have_forbidden_framing(headers, headers_length))
+        return http_bad_argument("headers");
     Iron_Deadline deadline = Iron_deadline_from_timeout_ms(timeout);
     int64_t acquire_error = 0;
     HttpClientSlot *slot = http_client_acquire(client, deadline, &acquire_error);
-    if (!slot) {
-        http_response_error(&out, acquire_error);
-        return out;
-    }
+    if (!slot) return acquire_error;
     int retry_safe = body_length == 0 &&
         (ascii_ieq_n(method, method_length, "GET", 3) ||
          ascii_ieq_n(method, method_length, "HEAD", 4));
+    int64_t error = IRON_ERR_NET_CONN_RESET;
     for (int attempt = 0; attempt < 2; attempt++) {
         int was_reused = slot->connected;
-        int64_t error = slot->connected ? 0
+        /* A second attempt starts from a clean record: what the first one
+         * knew is not the cause of what this one reports. */
+        if (attempt > 0) http_last_begin(timeout);
+        error = slot->connected ? 0
             : http_client_connect_slot(client, slot, deadline);
         if (!error) error = http_client_send_request(
             client, slot, method, method_length, target, target_length,
@@ -2831,57 +3140,53 @@ static Iron_HttpResponse http_client_request(
             http_client_slot_close(slot);
             if (attempt == 0 && retry_safe && was_reused &&
                 Iron_deadline_remaining_ms(deadline) > 0) continue;
-            http_response_error(&out, error);
-            http_client_release(client, slot, 0);
-            return out;
+            break;
         }
-        out = read_client_response(
+        error = read_client_response(
             slot->transport, (size_t)max_body_bytes, deadline,
-            ascii_ieq_n(method, method_length, "HEAD", 4));
-        if (out.error != 0) {
-            int64_t error_code = out.error;
+            ascii_ieq_n(method, method_length, "HEAD", 4), out);
+        if (error != 0) {
             http_client_slot_close(slot);
             int stale_transport =
-                (error_code >= IRON_ERR_NET_UNKNOWN &&
-                 error_code < IRON_ERR_HTTP_BAD_URL) ||
-                error_code == IRON_ERR_TLS_CLOSED ||
-                error_code == IRON_ERR_TLS_IO ||
-                error_code == IRON_ERR_HTTP_TRUNCATED_MESSAGE;
+                (error >= IRON_ERR_NET_UNKNOWN &&
+                 error < IRON_ERR_HTTP_BAD_URL) ||
+                error == IRON_ERR_TLS_CLOSED ||
+                error == IRON_ERR_TLS_IO ||
+                error == IRON_ERR_HTTP_TRUNCATED_MESSAGE;
             if (attempt == 0 && retry_safe && was_reused && stale_transport &&
                 Iron_deadline_remaining_ms(deadline) > 0) {
-                http_response_dispose(&out);
-                out = http_response_empty();
+                http_response_reset(out);
                 continue;
             }
-            http_client_release(client, slot, 0);
-            return out;
+            break;
         }
-        http_client_release(client, slot, out.keep_alive);
-        return out;
+        http_client_release(client, slot, out->keep_alive);
+        return 0;
     }
-    http_response_error(&out, IRON_ERR_NET_CLOSED);
     http_client_release(client, slot, 0);
-    return out;
+    return error;
 }
 
-Iron_HttpResponse Iron_httpclient_request(
+Iron_HttpResponse Iron_httpclient__request(
     Iron_HttpClient handle, Iron_String method_value, Iron_String target_value,
     Iron_String headers_value, Iron_String body_value,
     int64_t max_body_bytes, int64_t timeout) {
+    Iron_HttpResponse out = http_response_empty();
+    http_last_begin(timeout);
     /* Pinned for the whole request: a close in another task waits for it
      * (and makes a request waiting for a connection return at once). */
     HttpClientState *client = (HttpClientState *)http_handle_pin(
         HTTP_HANDLE_CLIENT, handle.handle);
     if (!client) {
-        Iron_HttpResponse out = http_response_empty();
-        http_response_error(&out, http_handle_error(
-            handle.handle, IRON_ERR_HTTP_INVALID_ARGUMENT));
+        http_last.phase = "pool";
+        http_last_end(IRON_ERR_NET_CLOSED);
         return out;
     }
-    Iron_HttpResponse out = http_client_request(
+    int64_t code = http_client_request(
         client, method_value, target_value, headers_value, body_value,
-        max_body_bytes, timeout);
+        max_body_bytes, timeout, &out);
     http_handle_unpin(handle.handle);
+    if (http_last_end(code) != 0) http_response_reset(&out);
     return out;
 }
 
@@ -2899,11 +3204,13 @@ uint64_t iron_http_bench_parse_requests(
         memory.input_len = len;
         HttpTransport transport = {{ memory_fd, 0 }, NULL, &memory};
         for (size_t message = 0; message < message_count; message++) {
-            Iron_HttpRequest request = read_request_transport(
+            Iron_HttpRequest request = http_request_empty();
+            http_last_begin(1000);
+            int64_t request_error = read_request_into(
                 transport, HTTP_DEFAULT_MAX_HEADER, HTTP_DEFAULT_MAX_BODY,
-                1000);
-            if (request.error != 0) {
-                *error_out = request.error;
+                1000, &request);
+            if (request_error != 0) {
+                *error_out = request_error;
                 Iron_httprequest_dispose(request);
                 http_pending_clear(memory_fd);
                 return checksum;
@@ -2938,12 +3245,12 @@ uint64_t iron_http_bench_serialize_response(
     }
     Iron_String header_string = http_slice(headers, headers_len);
     Iron_String body_string = http_slice((const char *)body, body_len);
-    Iron_HttpResponse response = Iron_http_response(
+    Iron_HttpResponse response = Iron_http__response(
         status, header_string, body_string);
     iron_string_release(&header_string);
     iron_string_release(&body_string);
-    if (response.error != 0) {
-        *error_out = response.error;
+    if (iron_http_last_code() != 0) {
+        *error_out = iron_http_last_code();
         Iron_httpresponse_dispose(response);
         free(output);
         return 0;
@@ -3122,6 +3429,8 @@ typedef struct HttpPollerState {
     uint64_t last_sweep_ms;
     int64_t accepted, expired;
     int callers;            /* threads inside next() */
+    int fail_sys;           /* errno of an accept or a wait that failed, for
+                             * the next() that reports it; 0: none */
 } HttpPollerState;
 
 static void http_poller_lock(HttpPollerState *st) {
@@ -3141,6 +3450,9 @@ static void http_poller_unlock(HttpPollerState *st) {
 }
 
 static void http_poller_close_fd(int64_t fd) {
+    /* What was read ahead on this connection goes with it: the number is
+     * given to the next connection, which would read it as its own. */
+    http_pending_clear(fd);
     Iron_TcpSocket s = { fd, 0 };
     Iron_tcpsocket_close(s);
 }
@@ -3327,16 +3639,34 @@ static void http_poller_set_socket_options(int64_t fd) {
     http_set_nodelay(fd);
 }
 
-static int64_t http_poller_accept_one(int64_t listen_fd) {
+/* The next connection of the listen queue, or -1: *sys is 0 when the
+ * queue is empty (or the connection went away before it was taken) and
+ * the system's error number when accept failed (no descriptor left, no
+ * memory). */
+static int64_t http_poller_accept_one(int64_t listen_fd, int *sys) {
+    *sys = 0;
 #if defined(_WIN32)
     SOCKET fd = accept((SOCKET)listen_fd, NULL, NULL);
-    if (fd == INVALID_SOCKET) return -1;
+    if (fd == INVALID_SOCKET) {
+        int e = (int)WSAGetLastError();
+        if (e != WSAEWOULDBLOCK && e != WSAECONNRESET && e != WSAECONNABORTED &&
+            e != WSAEINTR) *sys = e;
+        return -1;
+    }
     u_long mode = 1;
     ioctlsocket(fd, FIONBIO, &mode);
     return (int64_t)fd;
 #else
     int fd = accept((int)listen_fd, NULL, NULL);
-    if (fd < 0) return -1;
+    if (fd < 0) {
+        int e = errno;
+        if (e != EAGAIN && e != EWOULDBLOCK && e != ECONNABORTED && e != EINTR
+#ifdef EPROTO
+            && e != EPROTO
+#endif
+            ) *sys = e;
+        return -1;
+    }
     int flags = fcntl(fd, F_GETFL, 0);
     if (flags >= 0) fcntl(fd, F_SETFL, flags | O_NONBLOCK);
     fcntl(fd, F_SETFD, FD_CLOEXEC);
@@ -3344,11 +3674,18 @@ static int64_t http_poller_accept_one(int64_t listen_fd) {
 #endif
 }
 
-/* Accept what the listen queue holds (bounded per wakeup) and watch each. */
+/* Accept what the listen queue holds (bounded per wakeup) and watch each.
+ * An accept the system refused is kept for next() to report: the listener
+ * stays ready, so swallowing it made next() spin until its timeout and
+ * then say "timed out". */
 static void http_poller_accept_burst(HttpPollerState *st, uint64_t now) {
     for (int i = 0; i < HTTP_POLL_ACCEPT_BURST; i++) {
-        int64_t fd = http_poller_accept_one(st->listen_fd);
-        if (fd < 0) return;
+        int sys = 0;
+        int64_t fd = http_poller_accept_one(st->listen_fd, &sys);
+        if (fd < 0) {
+            if (sys != 0) st->fail_sys = sys;
+            return;
+        }
         http_poller_set_socket_options(fd);
         HttpPollSlot *slot = http_poller_add(st, fd, HTTP_POLL_WAITING, now);
         if (!slot || !http_poller_arm(st, slot)) {
@@ -3411,42 +3748,91 @@ static void http_poller_sweep(HttpPollerState *st, uint64_t now) {
     }
 }
 
+/* `Http.poller`: the handle, or 0 with the cause recorded. */
 int64_t Iron_httppollernative_open(int64_t listen_fd, int64_t idle_timeout) {
-    if (listen_fd < 0 || idle_timeout < 0) return -IRON_ERR_HTTP_INVALID_ARGUMENT;
+    http_last_begin(0);
+    http_last.phase = "listen";
+    if (listen_fd < 0) {
+        http_last_end(http_bad_argument("server"));
+        return 0;
+    }
+    if (idle_timeout < 0) {
+        http_last_end(http_bad_argument("idle_timeout"));
+        return 0;
+    }
+    /* A server the program closed: asked before anything is opened, since
+     * the descriptor opened next could take the number the server had. */
+    {
+        int sys = 0;
+        if (http_local_port(listen_fd, &sys) < 0 && sys != 0) {
+            http_last_end(IRON_ERR_NET_CLOSED);
+            return 0;
+        }
+    }
     HttpPollerState *st = (HttpPollerState *)calloc(1, sizeof(*st));
-    if (!st) return -IRON_ERR_NET_NO_MEMORY;
+    if (!st) {
+        http_last_end(IRON_ERR_NET_NO_MEMORY);
+        return 0;
+    }
+    int fail_sys = 0;
+#if defined(HTTP_POLLER_EPOLL)
+    st->ep = st->wake_fd = -1;
+#elif defined(HTTP_POLLER_KQUEUE)
+    st->kq = -1;
+#endif
     st->listen_fd = listen_fd;
     st->idle_timeout = idle_timeout;
     st->last_sweep_ms = Iron_monotonic_now_ms();
 #if defined(HTTP_POLLER_EPOLL)
     st->ep = epoll_create1(EPOLL_CLOEXEC);
+    if (st->ep < 0) { fail_sys = errno; goto fail; }
     st->wake_fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
-    if (st->ep < 0 || st->wake_fd < 0) goto fail;
+    if (st->wake_fd < 0) { fail_sys = errno; goto fail; }
     struct epoll_event ev;
     memset(&ev, 0, sizeof(ev));
     ev.events = EPOLLIN;
     ev.data.fd = (int)listen_fd;
-    if (epoll_ctl(st->ep, EPOLL_CTL_ADD, (int)listen_fd, &ev) != 0) goto fail;
+    if (epoll_ctl(st->ep, EPOLL_CTL_ADD, (int)listen_fd, &ev) != 0) { fail_sys = errno; goto fail; }
     ev.data.fd = st->wake_fd;
-    if (epoll_ctl(st->ep, EPOLL_CTL_ADD, st->wake_fd, &ev) != 0) goto fail;
+    if (epoll_ctl(st->ep, EPOLL_CTL_ADD, st->wake_fd, &ev) != 0) { fail_sys = errno; goto fail; }
 #elif defined(HTTP_POLLER_KQUEUE)
     st->kq = kqueue();
-    if (st->kq < 0) goto fail;
+    if (st->kq < 0) { fail_sys = errno; goto fail; }
     fcntl(st->kq, F_SETFD, FD_CLOEXEC);
     struct kevent evs[2];
     EV_SET(&evs[0], (uintptr_t)listen_fd, EVFILT_READ, EV_ADD, 0, 0, NULL);
     EV_SET(&evs[1], 1, EVFILT_USER, EV_ADD | EV_CLEAR, 0, 0, NULL);
-    if (kevent(st->kq, evs, 2, NULL, 0, NULL) != 0) goto fail;
+    if (kevent(st->kq, evs, 2, NULL, 0, NULL) != 0) { fail_sys = errno; goto fail; }
 #else
-    if (!http_poller_open_wake(st)) goto fail;
+    if (!http_poller_open_wake(st)) { fail_sys = http_sys_error(); goto fail; }
 #endif
 #ifdef _WIN32
     InitializeCriticalSection(&st->lock);
 #else
-    if (pthread_mutex_init(&st->lock, NULL) != 0) goto fail;
+    {
+        int lock_error = pthread_mutex_init(&st->lock, NULL);
+        if (lock_error != 0) { fail_sys = lock_error; goto fail; }
+    }
 #endif
     return (int64_t)(intptr_t)st;
 fail:
+    /* A descriptor that is not open is a server the program closed; what
+     * else the system refused (no descriptor left, no memory) is reported
+     * with its error number and the port of the listener. */
+#ifndef _WIN32
+    if (fail_sys == EBADF) {
+        fail_sys = 0;
+        http_last_end(IRON_ERR_NET_CLOSED);
+    } else
+#endif
+    {
+        int ignored = 0;
+        int64_t port = http_local_port(listen_fd, &ignored);
+        http_last.port = port > 0 ? port : 0;
+        http_last.sys = fail_sys;
+        http_last_end(fail_sys != 0 ? iron_net_code_of_sys(fail_sys)
+                                    : IRON_ERR_NET_UNKNOWN);
+    }
 #if defined(HTTP_POLLER_EPOLL)
     if (st->ep >= 0) close(st->ep);
     if (st->wake_fd >= 0) close(st->wake_fd);
@@ -3457,7 +3843,7 @@ fail:
     http_poller_close_fd(st->wake_write);
 #endif
     free(st);
-    return -IRON_ERR_NET_UNKNOWN;
+    return 0;
 }
 
 /* Wait for readiness for at most `wait_ms` with the lock released, then
@@ -3472,7 +3858,9 @@ static void http_poller_wait(HttpPollerState *st, int wait_ms) {
     int max_events = st->callers > 1 ? 1 : HTTP_POLL_EVENTS;
     http_poller_unlock(st);
     int n = epoll_wait(st->ep, evs, max_events, wait_ms);
+    int wait_sys = n < 0 ? errno : 0;
     http_poller_lock(st);
+    if (n < 0 && wait_sys != EINTR && !st->closed) st->fail_sys = wait_sys;
     if (n <= 0 || st->closed) return;
     now = Iron_monotonic_now_ms();
     for (int i = 0; i < n; i++) {
@@ -3496,7 +3884,9 @@ static void http_poller_wait(HttpPollerState *st, int wait_ms) {
     int max_events = st->callers > 1 ? 1 : HTTP_POLL_EVENTS;
     http_poller_unlock(st);
     int n = kevent(st->kq, NULL, 0, evs, max_events, wait_ms < 0 ? NULL : &ts);
+    int wait_sys = n < 0 ? errno : 0;
     http_poller_lock(st);
+    if (n < 0 && wait_sys != EINTR && !st->closed) st->fail_sys = wait_sys;
     if (n <= 0 || st->closed) return;
     now = Iron_monotonic_now_ms();
     for (int i = 0; i < n; i++) {
@@ -3543,11 +3933,15 @@ static void http_poller_wait(HttpPollerState *st, int wait_ms) {
     http_poller_unlock(st);
 #ifdef _WIN32
     int n = WSAPoll(pfds, (ULONG)np, slice);
+    int wait_sys = n < 0 ? (int)WSAGetLastError() : 0;
+    if (wait_sys == WSAEINTR) wait_sys = 0;
 #else
     int n = poll(pfds, (nfds_t)np, slice);
+    int wait_sys = n < 0 && errno != EINTR ? errno : 0;
 #endif
     http_poller_lock(st);
     st->poll_waiters--;
+    if (wait_sys != 0 && !st->closed) st->fail_sys = wait_sys;
     /* Retry a notification if a local datagram was dropped under load. */
     if (n == 0) st->wake_pending = 0;
     if (n > 0 && !st->closed) {
@@ -3568,25 +3962,51 @@ static void http_poller_wait(HttpPollerState *st, int wait_ms) {
     (void)now;
 }
 
+/* `HttpPoller.next`: the descriptor of a connection with request bytes
+ * waiting, or -1 with the cause recorded. */
 int64_t Iron_httppollernative_next(int64_t h, int64_t timeout) {
     HttpPollerState *st = (HttpPollerState *)(intptr_t)h;
-    if (!st || timeout < 0) return -IRON_ERR_HTTP_INVALID_ARGUMENT;
+    http_last_begin(timeout);
+    http_last.phase = "accept";
+    if (!st) {
+        http_last_end(IRON_ERR_NET_CLOSED);
+        return -1;
+    }
+    if (timeout < 0) {
+        http_last_end(http_bad_argument("timeout"));
+        return -1;
+    }
     Iron_Deadline deadline = Iron_deadline_from_timeout_ms(timeout);
     http_poller_lock(st);
     st->callers++;
+    int64_t code = 0;
+    int64_t fd = -1;
     for (;;) {
         if (st->closed) {
-            st->callers--;
-            http_poller_unlock(st);
-            return -IRON_ERR_NET_CLOSED;
+            code = IRON_ERR_NET_CLOSED;
+            break;
         }
         if (st->ready_count) {
-            int64_t fd = st->ready[st->ready_head];
+            fd = st->ready[st->ready_head];
             st->ready_head = (st->ready_head + 1) % st->ready_cap;
             st->ready_count--;
-            st->callers--;
-            http_poller_unlock(st);
-            return fd;
+            break;
+        }
+        /* Nothing to hand out, and the system refused an accept or the
+         * wait itself: that is the answer, once. */
+        if (st->fail_sys != 0) {
+            int ignored = 0;
+            int64_t port = http_local_port(st->listen_fd, &ignored);
+            http_last.port = port > 0 ? port : 0;
+            http_last.sys = st->fail_sys;
+            code = iron_net_code_of_sys(st->fail_sys);
+            /* An error number the table does not know still fails. */
+            if (code == 0 || code == IRON_ERR_NET_TIMEOUT ||
+                code == IRON_ERR_NET_CLOSED || code == IRON_ERR_NET_BAD_FD ||
+                code == IRON_ERR_NET_NO_MEMORY)
+                code = IRON_ERR_NET_UNKNOWN;
+            st->fail_sys = 0;
+            break;
         }
         uint64_t now = Iron_monotonic_now_ms();
         uint64_t sweep_every = st->idle_timeout > 0 && st->idle_timeout < 2000
@@ -3594,27 +4014,34 @@ int64_t Iron_httppollernative_next(int64_t h, int64_t timeout) {
         if (now - st->last_sweep_ms >= sweep_every) http_poller_sweep(st, now);
         int remaining = Iron_deadline_remaining_ms(deadline);
         if (remaining <= 0 && timeout > 0) {
-            st->callers--;
-            http_poller_unlock(st);
-            return -IRON_ERR_NET_TIMEOUT;
+            code = IRON_ERR_NET_TIMEOUT;
+            break;
         }
         int wait = remaining;
         if ((uint64_t)wait > sweep_every) wait = (int)sweep_every;
         http_poller_wait(st, wait);
-        if (timeout == 0 && !st->ready_count && !st->closed) {
-            st->callers--;
-            http_poller_unlock(st);
-            return -IRON_ERR_NET_TIMEOUT;
+        if (timeout == 0 && !st->ready_count && !st->closed && st->fail_sys == 0) {
+            code = IRON_ERR_NET_TIMEOUT;
+            break;
         }
     }
+    st->callers--;
+    http_poller_unlock(st);
+    http_last_end(code);
+    return fd;
 }
 
-void Iron_httppollernative_park(int64_t h, int64_t fd) {
+/* `HttpPoller.park`: 0, or the code with the cause recorded. A connection
+ * that cannot be watched is closed, as before, and now the caller is
+ * told. */
+int64_t Iron_httppollernative_park(int64_t h, int64_t fd) {
     HttpPollerState *st = (HttpPollerState *)(intptr_t)h;
-    if (fd < 0) return;
+    http_last_begin(0);
+    http_last.phase = "accept";
+    if (fd < 0) return http_last_end(http_bad_argument("connection"));
     if (!st) {
         http_poller_close_fd(fd);
-        return;
+        return http_last_end(IRON_ERR_NET_CLOSED);
     }
     http_poller_lock(st);
     if (st->closed) {
@@ -3622,7 +4049,7 @@ void Iron_httppollernative_park(int64_t h, int64_t fd) {
         if (at >= 0) http_poller_remove_at(st, (size_t)at);
         http_poller_unlock(st);
         http_poller_close_fd(fd);
-        return;
+        return http_last_end(IRON_ERR_NET_CLOSED);
     }
     uint64_t now = Iron_monotonic_now_ms();
     long at = http_poller_find(st, fd);
@@ -3635,14 +4062,33 @@ void Iron_httppollernative_park(int64_t h, int64_t fd) {
         http_poller_set_socket_options(fd);
         slot = http_poller_add(st, fd, HTTP_POLL_PARKED, now);
     }
-    if (!slot || !http_poller_arm(st, slot)) {
+    int64_t code = 0;
+    if (!slot) {
+        code = IRON_ERR_NET_NO_MEMORY;
+    } else if (http_pending_has(fd)) {
+        /* The next request was read ahead with the last one (the client
+         * sent both at once): nothing more will arrive to announce it, so
+         * the connection is ready now. */
+        http_poller_forget(st, slot);
+        slot->state = HTTP_POLL_ACTIVE;
+        if (http_poller_push_ready(st, fd)) http_poller_wake(st);
+        else code = IRON_ERR_NET_NO_MEMORY;
+    } else {
+        errno = 0;
+        if (!http_poller_arm(st, slot)) {
+            http_last.sys = http_sys_error();
+            code = IRON_ERR_NET_UNKNOWN;
+        }
+    }
+    if (code != 0) {
         at = http_poller_find(st, fd);
         if (at >= 0) http_poller_remove_at(st, (size_t)at);
         http_poller_unlock(st);
         http_poller_close_fd(fd);
-        return;
+        return http_last_end(code);
     }
     http_poller_unlock(st);
+    return 0;
 }
 
 /* Close a connection whose peer may still be sending (a request rejected
@@ -3759,10 +4205,6 @@ bool Iron_httppollernative_closed(int64_t h) {
     HttpPollerState *st = (HttpPollerState *)(intptr_t)h;
     if (!st) return true;
     return __atomic_load_n(&st->closed, __ATOMIC_ACQUIRE) != 0;
-}
-
-Iron_String Iron_httppollernative_error_message(int64_t code) {
-    return http_str(http_error_message(code));
 }
 
 /* The kernel's initialization stays in this file (iron_runtime.h). */

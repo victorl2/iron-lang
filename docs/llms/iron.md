@@ -486,9 +486,15 @@ error: 70000 is not a port
 no such file: /nonexistent/iron_llms.txt
 ```
 
-The network, crypto, JSON and MySQL modules return result objects with
+<!-- unreleased -->`net` and `http` return a `Result` as well, with the error enums `NetError`
+and `HttpError` (`match Http.get(url, 5000) { Result.Ok(response) -> ...
+Result.Err(e) -> ... }`; a status outside 2xx is `Ok`), and
+`Http.header(headers, name)` returns `String?`. The `websocket`, crypto,
+JSON and MySQL modules return result objects with `error` (0 on success)
+and `error_message` fields, or a tuple whose last element is the error; in
+`mysql` the `error` field is a `MysqlError`.<!-- /unreleased --><!-- released: The network, crypto, JSON and MySQL modules return result objects with
 `error` (0 on success) and `error_message` fields, or a tuple whose last
-element is the error; in `mysql` the `error` field is a `MysqlError`.
+element is the error; in `mysql` the `error` field is a `MysqlError`. -->
 
 ## Memory
 

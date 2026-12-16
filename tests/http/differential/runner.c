@@ -92,9 +92,9 @@ static void parse_iron(const uint8_t *message, size_t len) {
     }
     (void)shutdown(pair[0], SHUT_WR);
     Iron_HttpConnection connection = {pair[1]};
-    Iron_HttpRequest request = Iron_httpconnection_read_request(
+    Iron_HttpRequest request = Iron_httpconnection__read_request(
         connection, 16384, 16384, 1000);
-    if (request.error != 0) {
+    if (iron_http_last_code() != 0) {
         puts("ERR");
     } else {
         printf("OK ");

@@ -10,8 +10,11 @@ func main() {
     for i in range(8192) {
         val language = Http.header(headers, "accept-language")
         val content = Http.header(headers, "content-type")
-        if language != "en" or content != "application/json" { OS.exit(1) }
-        total += language.byte_len() + content.byte_len()
+        if language != null and content != null and language == "en" and content == "application/json" {
+            total += language.byte_len() + content.byte_len()
+        } else {
+            OS.exit(1)
+        }
     }
     val elapsed = Time.now_ns() - start
     println("Test 1: {total} (expected 147456)")

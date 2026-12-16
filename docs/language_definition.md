@@ -9223,16 +9223,52 @@ field. -->
 `HttpConnection.read_request`, `send_response`, `Http.listen_tls`), a
 client (`Http.get`, `Http.post_json`, `Http.request`, `HttpClient.open`)
 and response builders (`Http.response`, `json_response`, `html_response`,
-`text_response`, `file_response`, `Http.header`); requests and responses
-are objects with `headers`, `body`, `error` and `error_message` fields,
-and a response has a `status`. The cause of a TLS failure (`https://`,
-`wss://`, `Http.listen_tls`) is kept as a `TlsError`, an enum declared for
-a program that imports `http` or `websocket`: `Unavailable`,
+`text_response`, `file_response`, `Http.header`); <!-- unreleased -->requests and responses
+are objects with `headers` and `body` fields, and a response has a
+`status`. Every operation that can fail returns a `Result` whose error is
+the enum `HttpError` (section 9.1.1): `Http.listen -> Result[HttpServer,
+HttpError]`, `HttpServer.accept -> Result[HttpConnection, HttpError]`,
+`HttpServer.port -> Result[Int, HttpError]`, `read_request ->
+Result[HttpRequest, HttpError]`, `send_response` and
+`send_response_keep_alive -> Result[Void, HttpError]`, the client calls
+(`Http.get`, `Http.post_json`, `Http.request`, the `_with_ca` and
+`_insecure` forms, `HttpClient.request`) `-> Result[HttpResponse,
+HttpError]`, `HttpClient.open -> Result[HttpClient, HttpError]`,
+`Http.listen_tls`, `HttpsServer.accept`, `accept_tcp` and
+`HttpsPendingConnection.handshake` likewise with their value,
+`Http.response` and `Http.file_response -> Result[HttpResponse,
+HttpError]`, `Http.poller -> Result[HttpPoller, HttpError]`,
+`HttpPoller.next -> Result[HttpConnection, HttpError]` and
+`HttpPoller.park -> Result[Void, HttpError]`. A response with a status
+outside 2xx is `Ok`; a failure hands out no request or response, not
+even a partly filled one. `Http.json_response`, `html_response` and
+`text_response` return the response and stop the program on a status
+outside 100..999. `Http.header(headers, name)` returns `String?`: null
+when no field has that name, `""` for a field with an empty value. The
+variants of `HttpError` keep what the failure knows:
+`InvalidArgument(name)`, `BadUrl(url, position)`,
+`UnsupportedScheme(scheme)`, `Resolve(host, code, message)`,
+`Connect(host, port, errno, message)`, `Tls(TlsError)`, `Send(errno,
+message, bytes_sent)`, `Receive(status, errno, message)`,
+`TimedOut(phase, status, timeout)` (the phase is `"connect"`, `"tls"`,
+`"send"`, `"receive"`, `"pool"` or `"accept"`), `Truncated(status,
+bytes_received)`, `Malformed(status, part)`, `UnsupportedTransfer(status)`,
+`HeadersTooLarge(limit)`, `BodyTooLarge(status, limit, declared)`,
+`File(path, errno, message)`, `Closed` (the program closed the server,
+connection, client or poller) and `OutOfMemory`; the status is 0 before a
+status line was read. `TlsError` names the TLS failure (`Unavailable`,
 `InvalidArgument`, `Context`, `TrustStore`, `Certificate`, `PrivateKey`,
-`Handshake`, `Verify` (with the X509 verify result), `Read`, `Write`,
-`ClosedByPeer`, `TimedOut` (with the phase) and `OutOfMemory`; the
-<!-- unreleased -->`websocket` operations return it inside `WebSocketError.Tls`, the `http`
-operations still report it as a number of the 3000 range in `error`.<!-- /unreleased --><!-- released: operations still report it as a number of the 3000 range in `error`. -->
+`Handshake`, `Verify`, `Read`, `Write`, `ClosedByPeer`, `TimedOut`,
+`OutOfMemory`) with the file or host name it concerns, the OpenSSL code
+and its text, the X509 verify result of a `Verify` and the system's error
+number. Both enums
+are listed in [docs/networking.md](networking.md#http-errors).<!-- /unreleased --><!-- released: requests and responses
+are objects with `headers`, `body`, `error` and `error_message` fields,
+and a response has a `status`. --> The cause of a TLS failure (`https://`,
+`wss://`, `Http.listen_tls`) is kept as a `TlsError`, an enum declared for
+a program that imports `http` or `websocket`<!-- unreleased -->; the `http` operations
+return it inside `HttpError.Tls` and the `websocket` operations inside
+`WebSocketError.Tls`.<!-- /unreleased --><!-- released: ; the operations still report it as a number of the 3000 range in `error`. -->
 `websocket` provides `WebSocket.connect` (and the `_with_ca`,
 `_insecure` and `_with_protocols` variants), `send_text`, `send_bytes`,
 `ping`, `receive`, `close`, `abort`, `is_open`<!-- unreleased -->, `protocol`<!-- /unreleased --> and the server side

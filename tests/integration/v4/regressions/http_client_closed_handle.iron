@@ -5,54 +5,87 @@
 -- copy freed the pool; a second close freed it again (the program
 -- aborted) and a request through a copy used the freed memory. The
 -- handle is now the number of a registration: after the close, a close
--- through any copy does nothing and a request returns error 1013, also
--- when a new client has been opened in between.
+-- through any copy does nothing and a request fails with
+-- HttpError.Closed, also when a new client has been opened in between.
 import http
 
-func code(r: HttpResponse) -> Int {
-    return r.error
+func outcome(r: Result[HttpResponse, HttpError]) -> String {
+    match r {
+        Result.Ok(_) -> return "ok"
+        Result.Err(e) -> {
+            match e {
+                HttpError.InvalidArgument(name) -> return "InvalidArgument({name})"
+                else -> return "{e}"
+            }
+        }
+    }
+}
+
+-- Whether the request failed for another reason than a closed client.
+func fails_otherwise(r: Result[HttpResponse, HttpError]) -> Bool {
+    match r {
+        Result.Ok(_) -> return false
+        Result.Err(e) -> {
+            match e {
+                HttpError.Closed -> return false
+                else -> return true
+            }
+        }
+    }
+}
+
+func opening(r: Result[HttpClient, HttpError]) -> String {
+    match r {
+        Result.Ok(_) -> return "ok"
+        Result.Err(e) -> {
+            match e {
+                HttpError.InvalidArgument(name) -> return "InvalidArgument({name})"
+                HttpError.BadUrl(url, at) -> return "BadUrl({url}, {at})"
+                else -> return "{e}"
+            }
+        }
+    }
 }
 
 func main() {
     -- Port 1 has no listener: a request on an open client is refused,
-    -- which is any error but 1013.
+    -- which is not HttpError.Closed.
     val opened = HttpClient.open("http://127.0.0.1:1", "", false, 2, 1000)
-    println("open: {opened.error}")
-    val other = opened.client
-    val refused = code(HttpClient.request(opened.client, "GET", "/", "", "", 1000, 2000))
-    println("request on the open client fails otherwise: {refused != 0 and refused != 1013}")
+    println("open: {opening(opened)}")
+    val client = opened.expect("open")
+    val other = client
+    println("request on the open client fails otherwise: {fails_otherwise(HttpClient.request(client, "GET", "/", "", "", 1000, 2000))}")
 
-    HttpClient.close(opened.client)
-    HttpClient.close(opened.client)
+    HttpClient.close(client)
+    HttpClient.close(client)
     HttpClient.close(other)
     println("closed three times")
-    println("request after close: {code(HttpClient.request(opened.client, "GET", "/", "", "", 1000, 200))}")
-    println("request through the copy: {code(HttpClient.request(other, "GET", "/", "", "", 1000, 200))}")
+    println("request after close: {outcome(HttpClient.request(client, "GET", "/", "", "", 1000, 200))}")
+    println("request through the copy: {outcome(HttpClient.request(other, "GET", "/", "", "", 1000, 200))}")
 
     -- The next client must not be reachable through the old value.
-    val second = HttpClient.open("http://127.0.0.1:1", "", false, 2, 1000)
-    println("second open: {second.error}")
+    val reopened = HttpClient.open("http://127.0.0.1:1", "", false, 2, 1000)
+    println("second open: {opening(reopened)}")
+    val second = reopened.expect("second open")
     HttpClient.close(other)
-    println("stale request with a new client open: {code(HttpClient.request(other, "GET", "/", "", "", 1000, 200))}")
-    val still = code(HttpClient.request(second.client, "GET", "/", "", "", 1000, 2000))
-    println("the stale close left the new client open: {still != 0 and still != 1013}")
-    HttpClient.close(second.client)
-    println("new client after its close: {code(HttpClient.request(second.client, "GET", "/", "", "", 1000, 200))}")
+    println("stale request with a new client open: {outcome(HttpClient.request(other, "GET", "/", "", "", 1000, 200))}")
+    println("the stale close left the new client open: {fails_otherwise(HttpClient.request(second, "GET", "/", "", "", 1000, 2000))}")
+    HttpClient.close(second)
+    println("new client after its close: {outcome(HttpClient.request(second, "GET", "/", "", "", 1000, 200))}")
 
     -- A copy in a task, closed there while this one still holds it.
-    val third = HttpClient.open("http://127.0.0.1:1", "", false, 2, 1000)
-    val mine = third.client
+    val third = HttpClient.open("http://127.0.0.1:1", "", false, 2, 1000).expect("third open")
+    val mine = third
     val closer = spawn("closer") {
         HttpClient.close(mine)
-        return code(HttpClient.request(mine, "GET", "/", "", "", 1000, 200))
+        return outcome(HttpClient.request(mine, "GET", "/", "", "", 1000, 200))
     }
     println("request in the task that closed: {await closer}")
-    println("request here after the task closed: {code(HttpClient.request(third.client, "GET", "/", "", "", 1000, 200))}")
-    HttpClient.close(third.client)
+    println("request here after the task closed: {outcome(HttpClient.request(third, "GET", "/", "", "", 1000, 200))}")
+    HttpClient.close(third)
 
-    -- A client that never opened.
-    val bad = HttpClient.open("http://127.0.0.1:1/path", "", false, 2, 1000)
-    println("bad origin: {bad.error}")
-    HttpClient.close(bad.client)
-    println("request on a client that never opened: {code(HttpClient.request(bad.client, "GET", "/", "", "", 1000, 200))}")
+    -- An origin that is not one opens no client. The failed open used to
+    -- hand back a client value that requests could be made on; now there
+    -- is no value, so nothing to close and nothing to make a request on.
+    println("bad origin: {opening(HttpClient.open("http://127.0.0.1:1/path", "", false, 2, 1000))}")
 }

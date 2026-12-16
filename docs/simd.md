@@ -290,7 +290,7 @@ import mysql
 
 func main() {
     val headers = "Host: example.test\r\nContent-Type: application/json\r\n"
-    println(Http.header(headers, "content-type"))
+    println("{Http.header(headers, "content-type")}")
     println(Mysql.escape("Ada's note"))
 }
 ```

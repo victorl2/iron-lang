@@ -33,8 +33,6 @@ pub object RateService {
     val breaker_threshold: Int
     val breaker_cooldown_ms: Int
     pub val client: HttpClient
-    pub val client_ok: Bool
-    pub val client_error: String
 
     -- Guarded by RATES_RW (read lock to look up, write lock to change).
     var rates: Map[String, Float]
@@ -47,7 +45,7 @@ pub object RateService {
     var last_error: String
     var refreshes: Int
 
-    pub init(origin: String, base: String, ttl_ms: Int, timeout_ms: Int, retries: Int, backoff_ms: Int, threshold: Int, cooldown_ms: Int) {
+    pub init(client: HttpClient, base: String, ttl_ms: Int, timeout_ms: Int, retries: Int, backoff_ms: Int, threshold: Int, cooldown_ms: Int) {
         self.base = base
         self.path = "/latest?from=" + base
         self.ttl_ms = ttl_ms
@@ -56,10 +54,7 @@ pub object RateService {
         self.backoff_ms = backoff_ms
         self.breaker_threshold = threshold
         self.breaker_cooldown_ms = cooldown_ms
-        val opened = HttpClient.open(origin, "", false, 8, 30000)
-        self.client = opened.client
-        self.client_ok = opened.error == 0
-        self.client_error = opened.error_message
+        self.client = client
         self.rates = Map[String, Float]()
         self.as_of = ""
         self.fetched_at = 0
@@ -194,28 +189,33 @@ func fetch_with_retries(svc: shared RateService, metrics: shared Metrics) -> Fet
             Time.sleep(base_delay + Math.random_int(0, max(base_delay / 2, 1)))
         }
         val started = Time.now_ns()
-        val response = HttpClient.request(svc.client, "GET", svc.path, "Accept: application/json", "", 1048576, svc.timeout_ms)
+        val answer = HttpClient.request(svc.client, "GET", svc.path, "Accept: application/json", "", 1048576, svc.timeout_ms)
         val us = (Time.now_ns() - started) / 1000
-        if response.error != 0 {
-            metrics.upstream_call(2, us)
-            last_outcome = 2
-            last_error = "transport: {response.error_message}"
-        } elif response.status != 200 {
-            metrics.upstream_call(1, us)
-            last_outcome = 1
-            last_error = "upstream answered {response.status}"
-            -- A client error will not get better by retrying.
-            if response.status >= 400 and response.status < 500 and response.status != 429 and response.status != 408 {
-                return Fetched(false, Map[String, Float](), "", last_outcome, last_error)
+        match answer {
+            Result.Err(e) -> {
+                metrics.upstream_call(2, us)
+                last_outcome = 2
+                last_error = "transport: {http_error_text(e)}"
             }
-        } else {
-            val parsed = parse_rates(response.body, svc.base)
-            metrics.upstream_call(parsed.outcome, us)
-            if parsed.ok {
-                return parsed
+            Result.Ok(response) -> {
+                if response.status != 200 {
+                    metrics.upstream_call(1, us)
+                    last_outcome = 1
+                    last_error = "upstream answered {response.status}"
+                    -- A client error will not get better by retrying.
+                    if response.status >= 400 and response.status < 500 and response.status != 429 and response.status != 408 {
+                        return Fetched(false, Map[String, Float](), "", last_outcome, last_error)
+                    }
+                } else {
+                    val parsed = parse_rates(response.body, svc.base)
+                    metrics.upstream_call(parsed.outcome, us)
+                    if parsed.ok {
+                        return parsed
+                    }
+                    last_outcome = parsed.outcome
+                    last_error = parsed.error
+                }
             }
-            last_outcome = parsed.outcome
-            last_error = parsed.error
         }
         attempt += 1
     }
