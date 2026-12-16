@@ -84,6 +84,14 @@ jobs:
           TSAN_OPTIONS="halt_on_error=1:suppressions=$PWD/tests/lsp/tsan/suppressions.txt" \
             ctest --test-dir build-tsan -R '^test_types_init_once$' --output-on-failure
 
+      - name: Concurrent hash map creation
+        # Independent stb_ds maps created from several threads share the
+        # seed generator only (#1481). No suppressions on purpose.
+        run: |
+          cmake --build build-tsan -j4 --target test_stb_ds_concurrent_maps
+          TSAN_OPTIONS="halt_on_error=1" \
+            ctest --test-dir build-tsan -R '^test_stb_ds_concurrent_maps$' --output-on-failure
+
       - name: Programs the thread rule accepts, under TSAN
         # The borrow checker's rule B7 (#967): every fixture it accepts is
         # built with -fsanitize=thread (program and runtime) and run. The
