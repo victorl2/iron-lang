@@ -5148,8 +5148,10 @@ vector `xs`, these are `E0377`:
   optional, an object, an array or an enum that holds one;
 - a list, a map or a set stored in an element is added to, removed from
   or replaced (`xs[i].items.push(v)`, `xs[i].index.put(k, v)`);
-- an array of fixed size whose elements own memory is given another
-  value as a whole.
+- an array of fixed size or a bounded vector whose elements own memory
+  is given another value as a whole, or the bounded vector loses elements
+  (`pop`, `remove`, `clear`). Adding to a bounded vector moves nothing
+  and is accepted.
 
 The index is not compared: the loop variable is some element, and an index
 names another element after any change of the order. What lies behind a

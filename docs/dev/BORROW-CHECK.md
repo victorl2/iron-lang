@@ -3451,8 +3451,10 @@ or copy per iteration. The rule, in `borrow_structural.c`:
   count. A write of a number, a Bool or a plain enum is no hit.
 - **A fixed array or a bounded vector.** A loop over one whose elements
   own memory starts a hold too (`Hold.fixed`), hit by the same element
-  changes and by the replacement of the array. It is not hit by what
-  hits a growable list only.
+  changes, by the replacement of the array, by a bounded vector that
+  loses elements (`pop`, `remove`, `clear`: `loses_owned`) and by a list
+  on the way to it that loses the element it is in. Adding to a bounded
+  vector moves nothing and is no hit.
 - **An index is not compared**, as everywhere in B3: `xs[1] = v` in the
   iteration that reads `xs[0]` is rejected.
 - **Where it is an error.** A statement of the body of the loop itself
@@ -3490,11 +3492,11 @@ default build, where the callee holds what it was given (#1522): the
 rule does not know that, and the test that uses the file builds it in
 the default mode). No library file and no example is hit.
 
-Evidence at the time of the change: 34 fixtures
-`tests/compile_fail/borrow/for_element_*.iron` (21 on every build, 13
+Evidence at the time of the change: 36 fixtures
+`tests/compile_fail/borrow/for_element_*.iron` (22 on every build, 14
 `for_element_by_*` with the checker), each of which
 `tests/integration/borrow_for_element_memcheck.sh` builds without the
-rule and runs under valgrind: 33 invalid reads and one stop at a bounds
+rule and runs under valgrind: 35 invalid reads and one stop at a bounds
 check on the stale value; `borrow_accept/for_element_near_misses.iron`,
 accepted in the three modes and clean with leak checking; the `elemwrite`
 area of the generated test (`prog_fuzz_borrow_elemwrite`), which draws

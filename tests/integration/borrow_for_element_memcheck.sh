@@ -68,8 +68,8 @@ for f in "${TESTS}"/compile_fail/borrow/for_element_*.iron; do
         { [ "${rc}" -eq 134 ] && grep -q 'index out of bounds' "${work}/${name}.vg"; } ||
         { cat "${work}/${name}.vg"; fail "no failure at run time (exit ${rc}): ${f}"; }
 done
-[ "${always}" -ge 21 ] || fail "only ${always} fixtures that are errors on every build"
-[ "${called}" -ge 13 ] || fail "only ${called} fixtures of a change made by a callee"
+[ "${always}" -ge 22 ] || fail "only ${always} fixtures that are errors on every build"
+[ "${called}" -ge 14 ] || fail "only ${called} fixtures of a change made by a callee"
 
 f="${TESTS}/integration/borrow_accept/for_element_near_misses.iron"
 [ -f "${f}" ] || fail "missing fixture: ${f}"

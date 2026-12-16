@@ -3115,11 +3115,12 @@ def area_elemwrite(g):
     (an object that owns a string, a list of numbers and a list of
     strings), `enum` (a string payload), `handle` (a `shared` object).
     `place` is the list: `local`, `global`, `field` (of a global object),
-    `fixed` (a global array of fixed size). `change` is what is done to
+    `fixed` (a global array of fixed size), `bounded` (a global bounded
+    vector). `change` is what is done to
     both elements, so that the loop variable is stale whichever it is:
     `elem` (assigned), `set`, `compound` (`+=` on a string), `part` (a
     string stored in it), `inner_replace` and `inner_push` (a list stored
-    in it). `via` is who does it: `body` (a statement of the loop body),
+    in it), `drain` (a bounded vector emptied). `via` is who does it: `body` (a statement of the loop body),
     `callee`, `callee2`, `method` (of the element, or of the object that
     owns the list), `var` (the element given to a `var` parameter),
     `closure` (a lambda given to a function that calls it).
@@ -3134,15 +3135,19 @@ def area_elemwrite(g):
     element), `behind` (an element of a list stored in the element: the
     loop variable reads the buffer that list has now), `copy` (the loop is
     over a copy), `index` (the loop is over indices and reads the element
-    where it is)."""
+    where it is), `grow` (a bounded vector added to, which moves
+    nothing)."""
     g.family = 'elemwrite'
     elem = g.pick('str', 'str', 'obj', 'obj', 'obj', 'opt', 'enum', 'handle')
-    place = g.pick('local', 'global', 'global', 'field', 'fixed')
-    if place == 'fixed' and elem == 'handle':
+    place = g.pick('local', 'global', 'global', 'field', 'fixed', 'bounded')
+    inplace = place in ('fixed', 'bounded')
+    if inplace and elem == 'handle':
         elem = 'str'
     changes = ['elem', 'elem']
-    if place != 'fixed':
+    if not inplace:
         changes.append('set')
+    if place == 'bounded':
+        changes += ['drain', 'drain']
     if elem == 'str':
         changes.append('compound')
     if elem == 'obj':
@@ -3158,16 +3163,24 @@ def area_elemwrite(g):
     if change in ('part', 'inner_push') or (place == 'field' and change in ('elem', 'set')):
         vias.append('method')
     via = g.pick(*vias)
-    if via == 'closure' and place == 'fixed':
+    if via == 'closure' and inplace:
         # a closure that changes an element of a captured array of fixed
         # size is another subject (#1768)
         via = 'body'
     nears = [None, None, None, None, 'other', 'after', 'copy', 'index']
     if elem == 'obj':
         nears += ['plain', 'behind']
+    if place == 'bounded':
+        nears += ['grow', 'grow']
     near = g.pick(*nears)
-    if near == 'copy' and place == 'fixed':
+    if near == 'copy' and inplace:
         near = 'other'
+    if near == 'index' and change == 'drain':
+        near = 'other'
+    if near == 'grow':
+        change = near
+        if via in ('var', 'method'):
+            via = 'body'
     if near in ('plain', 'behind'):
         change = near
         if via == 'var':
@@ -3202,7 +3215,8 @@ def area_elemwrite(g):
                 'enum': f'EWSlot.Full(ewname({i}))', 'handle': f'shared EWBox(ewname({i}))'}[elem]
 
     two = f'[{fresh(1)}, {fresh(2)}]'
-    list_t = f'[{elem_t}; 2]' if place == 'fixed' else f'[{elem_t}]'
+    list_t = (f'[{elem_t}; 2]' if place == 'fixed' else f'[{elem_t}; <=4]' if place == 'bounded'
+              else f'[{elem_t}]')
     b = Body()
     if place == 'field':
         owner_methods = ''
@@ -3229,6 +3243,11 @@ def area_elemwrite(g):
     target = twin if near == 'other' else outer
 
     def stmts_of(t):
+        if change == 'drain':
+            # the loop runs twice: a second pair of pops would stop on its own
+            return [g.pick(f'{t}.clear()', f'if {t}.len() > 1 {{\n    {t}.pop()\n    {t}.pop()\n}}')]
+        if change == 'grow':
+            return [f'if {t}.len() < 4 {{\n    {t}.push({fresh(7)})\n}}']
         out = []
         for k in (0, 1):
             e = f'{t}[{k}]'
@@ -4818,6 +4837,9 @@ def settle(g, res):
             if st in ('rejected', 'false_reject', 'reject_ran'):
                 res['detail'] = f'a near miss that is rejected ({",".join(g.tags)}): {res.get("detail", "")}'
                 st = res['status'] = 'over_reject'
+            elif st != 'clean':
+                res['detail'] = f'a near miss that does not run clean ({",".join(g.tags)}): {st} {res.get("detail", "")}'
+                st = res['status'] = 'missed'
         elif want == 'always':
             # an error on every build: the check without a flag rejects it
             if st != 'rejected' or res.get('code') != 'E0377':

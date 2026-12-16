@@ -1527,6 +1527,15 @@ static bool handle_kept(const EffectWalk *w, const Effect *e, Iron_Span at) {
     return false;
 }
 
+/* A bounded vector whose elements own memory, and a method that takes
+ * elements out of it (`pop`, `remove`, `clear`): they are released where
+ * they sit, under a loop that reads them in place (Hold.fixed). */
+static bool loses_owned(const Iron_Type *t, const char *method) {
+    t = reached(t);
+    return t && method && t->kind == IRON_TYPE_ARRAY && t->array.size >= 0 &&
+           t->array.is_bounded && gives_back(t->array.elem, 0) && is_shrink(method);
+}
+
 static bool has_element_step(const Place *place) {
     for (int i = 0; i < place->depth; i++)
         if (is_element_step(place->path[i])) return true;
@@ -1706,7 +1715,8 @@ static bool effect_visit(Iron_Visitor *v, Iron_Node *n) {
             if (place_of(mc->object, &place) && !(place.depth > 0 && is_handle(t)))
                 inside_effect(w, &place, true, n->span);
         }
-        if (mc->method && (table || is_growable_list(t)) && is_change(mc->method, table) &&
+        if (mc->method && (table || is_growable_list(t) || loses_owned(t, mc->method)) &&
+            is_change(mc->method, table) &&
             place_of(mc->object, &place) && !(place.depth > 0 && is_handle(t)) &&
             effect_root(&place, w->decl, &e)) {
             e.depth = place.depth;
@@ -2800,14 +2810,22 @@ static void changed(Structural *c, const Iron_Node *at, const Place *place, cons
         if (how->inside) continue;
         if (h->fixed) {
             /* The array, or a place it is in, is given another value: the
-             * elements the loop reads are ended, and no pin stops it. */
-            if (!replaced || !is_prefix(place, &h->place)) continue;
+             * elements the loop reads are ended, and no pin stops it.
+             * A bounded vector that loses elements (`pop`, `remove`,
+             * `clear`), or a list on the way to the array that loses the
+             * element it is in, ends them as well. Adding to a bounded
+             * vector moves nothing. */
+            bool same = !replaced && shrinks && !table && same_place(place, &h->place);
+            bool outer = !replaced && shrinks && !table && holds_element_to(place, &h->place);
+            if (!(replaced ? is_prefix(place, &h->place) : same || outer)) continue;
             if (c->collect || hmgeti(c->reported, at) >= 0) return;
             hmput(c->reported, at, 1);
             char name[160], msg[320];
             place_text(&h->place, name, sizeof(name));
             snprintf(msg, sizeof(msg),
-                     "cannot replace array `%s` while a `for` loop over it is running", name);
+                     "cannot %s array `%s` while a `for` loop over it is running",
+                     replaced ? "replace" : same ? "remove from" : "remove an element on the way to",
+                     name);
             if (own_body)
                 iron_borrow_violation_always(c->fn, c->arena, c->diags, IRON_ERR_BORROW_STRUCTURAL,
                                              at->span, msg, NULL, h->span, ELEMENT_LABEL,
@@ -3172,7 +3190,9 @@ static bool effect_hits(const Effect *e, const Place *place, bool table, const H
     if (element_change(place, e->replaced, e->owned, h)) return true;
     if (e->handle || e->inside) return false;    /* no list changes */
     if (e->replaced) return is_prefix(place, &h->place);
-    if (h->fixed) return false;
+    if (h->fixed)
+        return e->shrinks && !table &&
+               (same_place(place, &h->place) || holds_element_to(place, &h->place));
     if (e->shrinks && !table && holds_element_to(place, &h->place)) return true;
     return same_place(place, &h->place) && h->is_table == table;
 }
@@ -3700,7 +3720,9 @@ static void direct_change(Structural *c, Iron_Node *n) {
                     changed(c, n, &place, &how, "add to");
                 break;
             }
-            if ((!table && !is_growable_list(t)) || !is_change(mc->method, table)) break;
+            if ((!table && !is_growable_list(t) && !loses_owned(t, mc->method)) ||
+                !is_change(mc->method, table))
+                break;
             if (!local_place(c, mc->object, &place)) break;
             how.shrinks = is_shrink(mc->method);
             how.is_table = table;
