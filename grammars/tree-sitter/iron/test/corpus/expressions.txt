@@ -269,3 +269,57 @@ func main() {
             property: (identifier))
           (identifier)
           (identifier))))))
+
+================================================================================
+try: a prefix operator that takes the postfix chain and stops at a binary operator
+================================================================================
+
+func f() -> Result[Int, E] {
+    val a = try g() + 1
+    val b = (try g()).len()
+    try h.step()
+    return Result.Ok(a)
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (func_declaration
+    name: (identifier)
+    parameters: (parameter_list)
+    return_type: (generic_type
+      (type_identifier
+        (identifier))
+      (type_identifier
+        (identifier))
+      (type_identifier
+        (identifier)))
+    body: (block
+      (val_declaration
+        binding: (identifier)
+        value: (binary_expression
+          (try_expression
+            (call_expression
+              function: (identifier)))
+          (integer_literal)))
+      (val_declaration
+        binding: (identifier)
+        value: (call_expression
+          function: (member_expression
+            object: (parenthesized_expression
+              (try_expression
+                (call_expression
+                  function: (identifier))))
+            property: (identifier))))
+      (expression_statement
+        (try_expression
+          (call_expression
+            function: (member_expression
+              object: (identifier)
+              property: (identifier)))))
+      (return_statement
+        value: (call_expression
+          function: (member_expression
+            object: (identifier)
+            property: (identifier))
+          (identifier))))))

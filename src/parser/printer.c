@@ -279,6 +279,17 @@ static const char *op_str(Iron_OpKind op) {
 
 static void print_node(PrintCtx *ctx, Iron_Node *node);
 
+/* The receiver of a call, a field or an index. A prefix operator takes the
+ * chain after it, so `(try f()).len()` and `(-x).abs()` keep their
+ * parentheses. */
+static void print_receiver(PrintCtx *ctx, Iron_Node *object) {
+    bool paren = object && object->kind == IRON_NODE_UNARY &&
+                 ((Iron_UnaryExpr *)object)->op != IRON_OP_IMPLICIT_ADDRESS;
+    if (paren) iron_strbuf_appendf(ctx->sb, "(");
+    print_node(ctx, object);
+    if (paren) iron_strbuf_appendf(ctx->sb, ")");
+}
+
 /* The parser stores string literals with their escapes decoded: write the
  * text back so it lexes to the same value. Braces are escaped too, since an
  * unescaped `{` would start an interpolation. (The lexer's escaped-brace
@@ -1146,7 +1157,7 @@ static void print_node(PrintCtx *ctx, Iron_Node *node) {
 
         case IRON_NODE_METHOD_CALL: {
             Iron_MethodCallExpr *n = (Iron_MethodCallExpr *)node;
-            print_node(ctx, n->object);
+            print_receiver(ctx, n->object);
             iron_strbuf_appendf(ctx->sb, ".%s", n->method);
             print_args(ctx, n->args, n->arg_count);
             break;
@@ -1154,7 +1165,7 @@ static void print_node(PrintCtx *ctx, Iron_Node *node) {
 
         case IRON_NODE_FIELD_ACCESS: {
             Iron_FieldAccess *n = (Iron_FieldAccess *)node;
-            print_node(ctx, n->object);
+            print_receiver(ctx, n->object);
             if (n->reflected_field)
                 iron_strbuf_appendf(ctx->sb, ".(%s)", n->reflected_field);
             else
@@ -1164,7 +1175,7 @@ static void print_node(PrintCtx *ctx, Iron_Node *node) {
 
         case IRON_NODE_INDEX: {
             Iron_IndexExpr *n = (Iron_IndexExpr *)node;
-            print_node(ctx, n->object);
+            print_receiver(ctx, n->object);
             iron_strbuf_appendf(ctx->sb, "[");
             if (n->type_args && n->type_arg_count > 0) {
                 /* `Map[K, V]`: every type argument (a generic instance is
@@ -1183,7 +1194,7 @@ static void print_node(PrintCtx *ctx, Iron_Node *node) {
 
         case IRON_NODE_SLICE: {
             Iron_SliceExpr *n = (Iron_SliceExpr *)node;
-            print_node(ctx, n->object);
+            print_receiver(ctx, n->object);
             iron_strbuf_appendf(ctx->sb, "[");
             if (n->start) print_node(ctx, n->start);
             iron_strbuf_appendf(ctx->sb, "..");

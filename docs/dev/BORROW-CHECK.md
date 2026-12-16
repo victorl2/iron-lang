@@ -3288,6 +3288,32 @@ Not done: the reference models and the generators do not write `take()`
 of these types, so the table above is held by fixed fixtures only
 (`tests/compile_fail/take_*`, `tests/integration/v4/regressions/take_*`).
 
+### `try` is an exit in the middle of an expression (#2037)
+
+`try e` is an `Iron_UnaryExpr` whose `op` is `IRON_TOK_TRY`: every walk
+visits its operand as it does the operand of `-`. What is new is that the
+function may return where the `try` stands, after the operand ran and
+before anything to its right does.
+
+| Analysis | What reads the `try` |
+|---|---|
+| The flow engine (`borrow_flow.c`, `flow_expr`) | the state after the operand is duplicated, unwound to the base of the function with `IRON_FLOW_EXIT_RETURN` and joined into the function's return state; the walk goes on with the other copy. Not inside a `defer` body, where a `try` is already E0344 |
+| Liveness (`borrow_flow.c`, `live_node`) | a statement whose own expressions hold a `try` has the exits of every open block live before it and in the set recorded after it: what a deferred statement or a drop reads is live at the `try`, as at a `return` |
+| Moves (`take_check.c`), awaits (`concurrency.c`), surely-awaited tasks (`capture.c`) | each runs its deferred work on a copy of its state at the `try` and counts the `try` as an exit; these run on every build |
+| B1 (`borrow_loans.c`) | nothing follows a borrow from the `Result` into the value yet. A `try` on a `Result` whose type can hold one (a pointer, a view, a function value, an interface value, a type parameter, through enums and objects) is reported (E0376) instead of being read as a value without loans |
+| The guard-setter summary (`borrow_summary.c`) | a `try` before the last statement is a way out, like a `return` |
+| Fix suggestions (`borrow_fix.c`) | a statement with a `try` is not moved |
+
+The shape matchers that look for one exact statement (`borrow_threads.c`,
+`borrow_consume.c`, `borrow_callorder.c`) do not match through a `try`,
+which is the conservative answer.
+
+Not done: the reference models and the generators do not write `try`, so
+the table above is held by fixed fixtures only
+(`tests/compile_fail/borrow/try_*`,
+`tests/integration/borrow_accept/try_with_live_borrow.iron`). Following a
+borrow through `try`, so that the E0376 stop goes away, is open.
+
 ### Globals of a library in its consumers (#1612)
 
 A stub declares the `pub` globals of its library, so a consumer names

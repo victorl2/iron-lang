@@ -745,6 +745,13 @@ Iron_ComptimeVal *iron_comptime_eval_expr(Iron_ComptimeCtx *ctx,
 
         case IRON_NODE_UNARY: {
             Iron_UnaryExpr *un = (Iron_UnaryExpr *)node;
+            /* A Result has no compile-time value, so there is nothing a
+             * `try` could give or return here (#2037). */
+            if ((int)un->op == IRON_TOK_TRY) {
+                emit_error(ctx, IRON_ERR_COMPTIME_RESTRICTION, node->span,
+                           "comptime: 'try' is not available at compile time");
+                return cval_null(ctx);
+            }
             Iron_ComptimeVal *operand = iron_comptime_eval_expr(ctx, un->operand);
             if (ctx->had_error) return cval_null(ctx);
 

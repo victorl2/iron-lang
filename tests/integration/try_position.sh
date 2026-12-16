@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # try (#2037): the positions the code generator does not order yet are a
-# build error with its own code (E0345), reported once, never a wrong
+# build error with its own code (E0347), reported once, never a wrong
 # program. Each file in try_position/ must fail to build with exactly one
-# error, E0345.
+# error, E0347.
 set -u
 IRONC="$1"
 DIR="$(cd "$(dirname "$0")" && pwd)/try_position"
@@ -15,8 +15,8 @@ for f in "${DIR}"/*.iron; do
         echo "FAIL ${name}: built"; fail=1; continue
     fi
     errors=$(grep -c '^error' "${WORK}/${name}.log")
-    if [ "${errors}" != "1" ] || ! grep -q '^error\[E0345\]' "${WORK}/${name}.log"; then
-        echo "FAIL ${name}: expected one error, E0345"; cat "${WORK}/${name}.log"; fail=1; continue
+    if [ "${errors}" != "1" ] || ! grep -q '^error\[E0347\]' "${WORK}/${name}.log"; then
+        echo "FAIL ${name}: expected one error, E0347"; cat "${WORK}/${name}.log"; fail=1; continue
     fi
     echo "ok   ${name}"
 done

@@ -173,7 +173,7 @@ func      heap      if        impl      import    in        init      interface
 is        leak      match     mut       nocopy    not       null      object
 or        parallel  patch     pool      private   pub       pure
 readonly  return    self      shared    spawn     static    super     threadsafe
-true      unchecked val       var       weak      while
+true      try       unchecked val       var       weak      while
 ```
 
 `extends`, `super`, `mut`, `private` and `pool` are reserved but have no
@@ -1205,7 +1205,7 @@ Binary operators are left associative. From lowest to highest precedence:
 | 9 | `<<` `>>` |
 | 10 | `+` `-` |
 | 11 | `*` `/` `%` |
-| 12 | unary `-` `not` `~` `heap` `shared` `weak` `comptime` `await` |
+| 12 | unary `-` `not` `~` `heap` `shared` `weak` `comptime` `await`<!-- unreleased --> `try`<!-- /unreleased --> |
 | 13 | postfix `.name` `[i]` `[a..b]` `(args)` |
 
 `is` binds loosest of all: `not s is Circle` parses as `(not s) is Circle`
@@ -8051,12 +8051,21 @@ no quantity
 64 true 7 -1 -1
 ```
 
-An error is passed to the caller by returning it from the `Err` arm, as
+<!-- unreleased -->
+An error is passed to the caller as it is with `try` (section 9.1.2), and
+by returning it from the `Err` arm, as `quantity` does, when the caller is
+given a different error than the one received. Nothing reports
+a `Result` that a statement ignores (`IO.delete_file(path)` on a line of
+its own compiles). A `match` gives a value where one is expected (section 4.7.1):
+`val n = match text.to_int() { Ok(v) -> v Err(e) -> return Result.Err(e) }`
+takes the number or returns the error.
+<!-- /unreleased -->
+<!-- released: An error is passed to the caller by returning it from the `Err` arm, as
 `quantity` does: there is no shorter form for it yet, and nothing reports
 a `Result` that a statement ignores (`IO.delete_file(path)` on a line of
-its own compiles). <!-- unreleased -->A `match` gives a value where one is expected (section 4.7.1):
-`val n = match text.to_int() { Ok(v) -> v Err(e) -> return Result.Err(e) }`
-takes the number or returns the error.<!-- /unreleased --><!-- released: A `match` is a statement, so each arm that produces a value either returns it or assigns it to a `var` declared before the `match`. -->
+its own compiles). A `match` is a statement, so each arm that produces a
+value either returns it or assigns it to a `var` declared before the
+`match`. -->
 
 **Rule for library authors.** A function of a library (the standard
 library's modules, and any package meant for others) follows the table
@@ -8080,6 +8089,151 @@ each as its own section describes, and are converted one module at a
 time; [the failure convention](failure-convention.md) lists every
 operation of the library that can fail, with how it reports failure now
 and how it will.
+
+<!-- unreleased -->
+#### 9.1.2 `try`
+
+`try e`, for an `e` of type `Result[T, E]`, is the value of the `Ok`. When
+`e` is an `Err`, the function returns that `Err` to its caller at once:
+the bindings in scope are dropped and the `defer` blocks run, innermost
+first, exactly as for a `return` written at that point. It replaces the
+`match` whose `Err` arm is `return Result.Err(e)`.
+
+```iron
+enum ConfigError {
+    Missing(String),
+    NotANumber(String),
+}
+
+func field(text: String, name: String) -> Result[String, ConfigError] {
+    for line in text.split("\n") {
+        val parts = line.split("=")
+        if parts.len() == 2 and parts[0] == name { return Result.Ok(parts[1]) }
+    }
+    return Result.Err(ConfigError.Missing(name))
+}
+
+func number(text: String, name: String) -> Result[Int, ConfigError] {
+    val raw = try field(text, name)
+    match raw.to_int() {
+        Result.Ok(n) -> return Result.Ok(n)
+        Result.Err(why) -> return Result.Err(ConfigError.NotANumber(raw))
+    }
+    return Result.Ok(0)
+}
+
+func check(text: String) -> Result[Void, ConfigError] {
+    if (try number(text, "port")) > 65535 {
+        return Result.Err(ConfigError.NotANumber("port"))
+    }
+    return Result.Ok()
+}
+
+func area(text: String) -> Result[Int, ConfigError] {
+    try check(text)
+    return Result.Ok(try number(text, "width") * try number(text, "height"))
+}
+
+func show(r: Result[Int, ConfigError]) {
+    match r {
+        Result.Ok(n) -> println("area {n}")
+        Result.Err(e) -> {
+            match e {
+                ConfigError.Missing(name) -> println("no '{name}'")
+                ConfigError.NotANumber(what) -> println("'{what}' is not a number")
+            }
+        }
+    }
+}
+
+func main() {
+    show(area("port=80\nwidth=3\nheight=4"))
+    show(area("port=80\nwidth=3"))
+    show(area("port=80\nwidth=3\nheight=tall"))
+    show(area("width=3\nheight=4"))
+}
+```
+
+```output
+area 12
+no 'height'
+'tall' is not a number
+no 'port'
+```
+
+**Where it may stand.** `try` is allowed in a function, a method or a
+lambda whose result type is a `Result` with the same error type `E`; the
+value type may differ (`area` returns an `Int` and tries a
+`Result[Void, ConfigError]`). The error is returned as it is, with no
+conversion: when the two error types differ the program is rejected
+(`E0343`, which names both), and the `Err` arm of a `match` builds the
+caller's error from the one received, as `number` does for a
+`ParseError`. Elsewhere there is nowhere to return the error to, and
+`try` is `E0342`:
+
+- in a function that does not return a `Result`;
+- in `main`, which has no caller: `match` on the `Result`, or stop the
+  program with `expect(message)`;
+- in a lambda that does not itself return a `Result`: `try` returns from
+  the innermost function, which is the lambda, never from the function
+  the lambda is written in;
+- in a `spawn` body and in the body of a `parallel for`: the task returns
+  the `Result` (`spawn("load") { return load(path) }`) and the function
+  that awaits it writes `try await handle`;
+- in an `init`, `drop` or `copy` body and in the initializer of a global.
+
+In a `defer` body it is `E0344`, as `return` is `E0336`. It is not
+available at compile time (`E0231`). `try` takes a `Result` only: on
+anything else it is `E0340`, and on an optional it is `E0341`, because a
+missing value is not an error; test it (`if x != null`) or return early
+(`if x == null { return ... }`).
+
+**How it reads.** `try` is a prefix operator with the precedence of `-`
+and `not` (section 3): it takes the calls, fields and indexes that follow
+it and stops at a binary operator.
+
+| Written | Means |
+|---|---|
+| `try a.b().c()` | `try (a.b().c())`: the whole chain must be a `Result` |
+| `(try f()).len()` | a method of the value of the `Ok` needs the parentheses |
+| `try f() + 1` | `(try f()) + 1` |
+| `try f() * try g()` | both are tried, `f` first |
+| `try await h` | the `Result` a task returned |
+| `try try f()` | for a `Result[Result[T, E], E]` |
+
+`try` on a `Result[Void, E]` has no value and is a statement of its own
+(`try check(text)`); using it as a value is `E0388`.
+
+**Ownership.** The value moves out of the `Result` that `try` is given, so
+`try` works for a value that is never copied implicitly (a list, a map, an
+interface value, a `nocopy` value such as a `FileHandle`), which
+`value_or` and `expect` do not. This holds for a `Result` that the
+expression makes, such as the result of a call. `try r` on a binding, a
+field or an element `r` leaves `r` as it is and gives a copy of its value,
+and is rejected like any other implicit copy when the value is not copied
+implicitly (`E0328`, `E0286`): write `try r.take()` or `try r.copy()`.
+
+**Order of evaluation.** The operands of a statement are evaluated from
+left to right, and a `try` returns before anything to its right is
+evaluated: in `f(a(), try b(), c())`, `a` and `b` are called, and `c`
+only when `b` gave an `Ok`; what `a` returned is dropped on the early
+return. There is one exception: a string, list, map or object that the
+statement reads from a binding or a field to the left of a `try` is read
+when the operation that uses it runs, after the `try`. It is visible only
+when the tried call itself changes that binding or field: in
+`join(name, try rename())` with a `rename` that assigns the `var name`,
+`join` receives the new name. Numbers and Booleans are read in order.
+
+**Positions not available yet.** A few positions are rejected when the
+program is built (`E0347`), with the help to bind the value first
+(`val x = try f()` on a line of its own): a `try` in the value of an
+assignment whose target runs code (`xs[next()] = try f()`), a `try` after
+a `heap` or arena allocation, a slice or a lambda that captures in the
+same call or operator, and a `try` in the subject of a `match` or `for`
+that borrows from a map. With the borrow checker on, `try` on a `Result`
+that can hold a pointer, a function value or an interface value is
+rejected for now (`E0376`): `match` on it instead.
+<!-- /unreleased -->
 
 ### 9.2 `String` methods
 
@@ -9580,7 +9734,11 @@ codes cited in this manual:
 | E0336 | `return` inside a `defer` body |
 | E0337 | a local binding used after `take()` moved its value out, on every path or on some (6.8.1) |
 | E0338 | `take()` of a value that cannot be moved from where it is: a parameter, a field, an element, a view, a global, a binding a closure or a pointer shares (6.8.1) |
+| <!-- unreleased -->E0340, E0341 | `try` on a value that is not a `Result`; `try` on an optional (9.1.2)<!-- /unreleased --> |
+| <!-- unreleased -->E0342 | `try` where the error has nowhere to go: the function (the innermost lambda) does not return a `Result`, or it is `main`, an `init`, `drop` or `copy` body, a `spawn` or `parallel for` body, or a global's initializer (9.1.2)<!-- /unreleased --> |
+| <!-- unreleased -->E0343, E0344 | `try` on a `Result` whose error type is not the one the function returns; `try` in a `defer` body (9.1.2)<!-- /unreleased --> |
 | E0346 | a `for` loop body adds to, removes from or replaces the list it iterates |
+| <!-- unreleased -->E0347 | `try` in a position that is not available yet, reported when the program is built (9.1.2)<!-- /unreleased --> |
 | E0350, E0351 | static function called on a value; method called through the type name |
 | E0352, E0353 | implementor's function static where the interface's is not (or the reverse); implementor's parameters or result differ from the interface signature |
 | E0354 | static function, or method built from `Self`, called through an interface value |
@@ -9731,7 +9889,17 @@ binary_op      ::= 'or' | 'and' | '|' | '^' | '&' | '==' | '!=' | '<' | '>' | '<
                  | '<<' | '>>' | '+' | '-' | '*' | '/' | '%'
 unary          ::= '-' unary | 'not' unary | '~' unary
                  | 'heap' [ heap_opts ] unary | 'shared' unary | 'weak' ( 'null' | unary )
-                 | 'comptime' unary | 'await' unary | postfix
+                 | 'comptime' unary | 'await' unary
+```
+
+<!-- unreleased -->
+```ebnf
+                 | 'try' unary
+```
+<!-- /unreleased -->
+
+```ebnf
+                 | postfix
 heap_opts      ::= '(' heap_opt { ',' heap_opt } ')'
 heap_opt       ::= 'in' ':' expr | 'allow_drop_skip' ':' ( 'true' | 'false' )
 postfix        ::= primary { '.' NAME [ type_args ] [ call_args ]

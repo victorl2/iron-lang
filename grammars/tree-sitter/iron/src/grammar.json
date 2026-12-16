@@ -281,6 +281,10 @@
         },
         {
           "type": "STRING",
+          "value": "try"
+        },
+        {
+          "type": "STRING",
           "value": "unchecked"
         },
         {
@@ -3031,6 +3035,10 @@
         },
         {
           "type": "SYMBOL",
+          "name": "try_expression"
+        },
+        {
+          "type": "SYMBOL",
           "name": "spawn_expression"
         },
         {
@@ -4304,6 +4312,23 @@
           {
             "type": "STRING",
             "value": "await"
+          },
+          {
+            "type": "SYMBOL",
+            "name": "_expression"
+          }
+        ]
+      }
+    },
+    "try_expression": {
+      "type": "PREC_RIGHT",
+      "value": 13,
+      "content": {
+        "type": "SEQ",
+        "members": [
+          {
+            "type": "STRING",
+            "value": "try"
           },
           {
             "type": "SYMBOL",

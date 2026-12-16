@@ -82,6 +82,7 @@
 (break_statement) @keyword.repeat
 (continue_statement) @keyword.repeat
 "return" @keyword.return
+"try" @keyword.return
 
 ["if" "elif" "else" "match"] @keyword.conditional
 ["while" "for"] @keyword.repeat

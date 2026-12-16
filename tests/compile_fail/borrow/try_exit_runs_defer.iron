@@ -1,0 +1,35 @@
+-- try (#2037) may leave the function where it stands: what a deferred
+-- statement reads is live there, as at a return, so the lambda the
+-- registry keeps may still run after p is freed.
+enum MyErr { Bad(String), Code(Int) }
+object Cell {
+    var v: Int
+    init(v: Int) { self.v = v }
+}
+object Reg {
+    var cbs: [func() -> Int]
+    init() { self.cbs = [] }
+    func on(cb: func() -> Int) { self.cbs.push(cb) }
+    func fire() { for cb in self.cbs { println("fire {cb()}") } }
+}
+func g(ok: Bool) -> Result[Int, MyErr] {
+    if ok { return Result.Ok(1) }
+    return Result.Err(MyErr.Code(7))
+}
+//iron:borrow
+func f(b: Bool) -> Result[Int, MyErr] {
+    val p = heap Cell(41)
+    var reg = Reg()
+    defer reg.fire()
+    reg.on(func() -> Int { return p.v })
+    free p
+    val v = try g(b)
+    reg = Reg()
+    return Result.Ok(v)
+}
+func main() {
+    match f(false) {
+        Result.Ok(n) -> println("ok {n}")
+        Result.Err(e) -> println("err")
+    }
+}

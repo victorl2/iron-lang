@@ -52,7 +52,7 @@
 //   13 UNARY           - ! ~ not  (right-associative, prefix)
 //   14 CALL            . [] ()    (left-associative, suffix/member/call)
 //
-// Drift-guard (preserved from Plan 06-01): 'and', 'await', 'break', 'comptime', 'continue', 'copy', 'defer', 'drop', 'elif', 'else', 'enum', 'extends', 'extern', 'false', 'for', 'free', 'func', 'heap', 'if', 'impl', 'import', 'in', 'init', 'interface', 'is', 'leak', 'match', 'mut', 'nocopy', 'not', 'null', 'object', 'or', 'parallel', 'patch', 'pool', 'private', 'pub', 'pure', 'readonly', 'return', 'self', 'shared', 'spawn', 'static', 'super', 'threadsafe', 'true', 'unchecked', 'val', 'var', 'weak', 'while' expands
+// Drift-guard (preserved from Plan 06-01): 'and', 'await', 'break', 'comptime', 'continue', 'copy', 'defer', 'drop', 'elif', 'else', 'enum', 'extends', 'extern', 'false', 'for', 'free', 'func', 'heap', 'if', 'impl', 'import', 'in', 'init', 'interface', 'is', 'leak', 'match', 'mut', 'nocopy', 'not', 'null', 'object', 'or', 'parallel', 'patch', 'pool', 'private', 'pub', 'pure', 'readonly', 'return', 'self', 'shared', 'spawn', 'static', 'super', 'threadsafe', 'true', 'try', 'unchecked', 'val', 'var', 'weak', 'while' expands
 // to the kw_table keywords at configure time; the _keyword rule below
 // still carries it so test_grammar_keyword_drift_tree_sitter remains
 // meaningful.
@@ -134,11 +134,11 @@ module.exports = grammar({
     ),
 
     // Keywords generated from src/lexer/lexer.c kw_table at configure time.
-    // 'and', 'await', 'break', 'comptime', 'continue', 'copy', 'defer', 'drop', 'elif', 'else', 'enum', 'extends', 'extern', 'false', 'for', 'free', 'func', 'heap', 'if', 'impl', 'import', 'in', 'init', 'interface', 'is', 'leak', 'match', 'mut', 'nocopy', 'not', 'null', 'object', 'or', 'parallel', 'patch', 'pool', 'private', 'pub', 'pure', 'readonly', 'return', 'self', 'shared', 'spawn', 'static', 'super', 'threadsafe', 'true', 'unchecked', 'val', 'var', 'weak', 'while' expands to 'and', 'await', ..., 'while'.
+    // 'and', 'await', 'break', 'comptime', 'continue', 'copy', 'defer', 'drop', 'elif', 'else', 'enum', 'extends', 'extern', 'false', 'for', 'free', 'func', 'heap', 'if', 'impl', 'import', 'in', 'init', 'interface', 'is', 'leak', 'match', 'mut', 'nocopy', 'not', 'null', 'object', 'or', 'parallel', 'patch', 'pool', 'private', 'pub', 'pure', 'readonly', 'return', 'self', 'shared', 'spawn', 'static', 'super', 'threadsafe', 'true', 'try', 'unchecked', 'val', 'var', 'weak', 'while' expands to 'and', 'await', ..., 'while'.
     // Present so test_grammar_keyword_drift_tree_sitter has a substitution
     // target even though the full grammar inlines keyword literals in
     // concrete rules.
-    _keyword: $ => choice('and', 'await', 'break', 'comptime', 'continue', 'copy', 'defer', 'drop', 'elif', 'else', 'enum', 'extends', 'extern', 'false', 'for', 'free', 'func', 'heap', 'if', 'impl', 'import', 'in', 'init', 'interface', 'is', 'leak', 'match', 'mut', 'nocopy', 'not', 'null', 'object', 'or', 'parallel', 'patch', 'pool', 'private', 'pub', 'pure', 'readonly', 'return', 'self', 'shared', 'spawn', 'static', 'super', 'threadsafe', 'true', 'unchecked', 'val', 'var', 'weak', 'while'),
+    _keyword: $ => choice('and', 'await', 'break', 'comptime', 'continue', 'copy', 'defer', 'drop', 'elif', 'else', 'enum', 'extends', 'extern', 'false', 'for', 'free', 'func', 'heap', 'if', 'impl', 'import', 'in', 'init', 'interface', 'is', 'leak', 'match', 'mut', 'nocopy', 'not', 'null', 'object', 'or', 'parallel', 'patch', 'pool', 'private', 'pub', 'pure', 'readonly', 'return', 'self', 'shared', 'spawn', 'static', 'super', 'threadsafe', 'true', 'try', 'unchecked', 'val', 'var', 'weak', 'while'),
 
     // ── Declarations ───────────────────────────────────────────────────
 
@@ -612,6 +612,7 @@ module.exports = grammar({
       $.weak_rc_expression,
       $.comptime_expression,
       $.await_expression,
+      $.try_expression,
       $.spawn_expression,
       $.match_expression,
       $.string_literal,
@@ -783,6 +784,11 @@ module.exports = grammar({
     // tree-sitter grammar matches ironc's surface here.
     comptime_expression: $ => prec.right(13, seq('comptime', $._expression)),
     await_expression:    $ => prec.right(13, seq('await',    $._expression)),
+
+    // try expr (#2037): the value of an Ok, or the Err returned to the
+    // caller. A prefix operator like `-` and `not`: it takes the postfix
+    // chain after it and stops at a binary operator.
+    try_expression:      $ => prec.right(13, seq('try',      $._expression)),
 
     // spawn("name" [, pool]) { body }
     spawn_expression: $ => seq(
