@@ -1,0 +1,1 @@
+error[E0220]: no method 'to_pixel_data' on type 'Color'

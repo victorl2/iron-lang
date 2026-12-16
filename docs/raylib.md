@@ -421,6 +421,13 @@ call answers is what the function answers when there is nothing there:
   `Mesh.update_buffer`. A list too short for the request does nothing or
   loads nothing: `Shader.set_value` with fewer bytes than the uniform has,
   `Image.kernel_convolution` with a `kernel_size` larger than the kernel.
+- **The pixels of a texture.** `Texture.update` and `update_rec` take the
+  pixels as a list of bytes and need the whole texture's, or the whole
+  rectangle's, in the texture's format
+  (`Color.pixel_data_size(width, height, format)` bytes). Here a mistake
+  is not answered quietly: a shorter list, or a rectangle that is not
+  inside the texture, stops the program with a message that names the
+  call and the two sizes.
 - **A size raylib computes a buffer from.** An image has at least one
   pixel and at most 536870911 (four bytes each fit `Int32`): the `Image`
   generators return the empty image for any other size, as a load that

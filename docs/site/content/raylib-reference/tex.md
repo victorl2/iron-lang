@@ -301,19 +301,32 @@ val rt = RenderTexture.load(Int32(800), Int32(600))
 
 ## Texture update {#texture-update}
 
-### `Texture.update(tex: Texture, pixels: Int) / update_rec(tex, rec, pixels)` {#texture-update}
+### `Texture.update(tex, pixels) / update_rec(tex, rec, pixels)` {#texture-update}
 
 Category: [Update](#texture-update) · raylib: `UpdateTexture / UpdateTextureRec`
 
 Upload new pixel data to an existing texture — whole texture or a rectangle region.
 
-```iron
-val tex = Texture.load("assets/player.png")
-val buffer_ptr = 0
-Texture.update(tex, buffer_ptr)
-```
+<!-- unreleased -->
+`pixels` is a `[UInt8]`: the bytes of the pixels in the texture's format, row by row from the top, with no padding between rows: `width * height` pixels for `update`, the rectangle's for `update_rec` (`Color.pixel_data_size(width, height, format)` is the number of bytes). A list may be longer than that; one that is shorter stops the program, and so does a rectangle that is not inside the texture. A rectangle's coordinates are whole pixels (the fraction is dropped), and one with no pixels uploads nothing. A texture in a compressed format is not updated: raylib logs a warning.
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1587) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/texture_smoke.iron)
+```iron
+val tex = Image.to_texture(Image.color(Int32(2), Int32(2), BLACK))
+-- 2 x 2 pixels of R8G8B8A8: red, green, blue, white.
+val pixels: [UInt8] = [
+    UInt8(255), UInt8(0), UInt8(0), UInt8(255),
+    UInt8(0), UInt8(255), UInt8(0), UInt8(255),
+    UInt8(0), UInt8(0), UInt8(255), UInt8(255),
+    UInt8(255), UInt8(255), UInt8(255), UInt8(255)
+]
+Texture.update(tex, pixels)
+-- The pixel at 1,1 alone.
+val one: [UInt8] = [UInt8(0), UInt8(0), UInt8(0), UInt8(255)]
+Texture.update_rec(tex, Rectangle(Float32(1.0), Float32(1.0), Float32(1.0), Float32(1.0)), one)
+```
+<!-- /unreleased --><!-- released: In v8.0.0-alpha `pixels` is a memory address given as an `Int`, read without any check, and no Iron value is a valid address: do not call these two functions with that release. -->
+
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1587) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/raylib/window/texture_update.iron)
 
 ### `Texture.set_filter(tex, filter: TextureFilter) / set_wrap(tex, wrap: TextureWrap) / gen_mipmaps(tex)` {#texture-config}
 
@@ -400,19 +413,19 @@ val brighter = Color.brightness(c, Float32(0.2))
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1331) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/texture_smoke.iron)
 
-### `Color.from_pixel_data(data: Int, format: PixelFormat) / to_pixel_data / pixel_data_size(w, h, format)` {#color-pixel}
+### `Color.pixel_data_size(w, h, format)` {#color-pixel}
 
 <!-- released: `Color.pixel_data_size` compiles but returns a wrong value in v8.0.0-alpha: its arguments arrive one place late (the size of a 4 by 4 RGBA image comes back as 0, not 64). -->
 
-Category: [Color math](#color-math) · raylib: `GetPixelColor / SetPixelColor / GetPixelDataSize`
+Category: [Color math](#color-math) · raylib: <!-- unreleased -->`GetPixelDataSize`<!-- /unreleased --><!-- released: `GetPixelColor / SetPixelColor / GetPixelDataSize` -->
 
-Low-level pixel read/write + per-format byte size.
+<!-- unreleased -->The number of bytes of `w` by `h` pixels in a format: the length of the list `Texture.update` takes. raylib's `GetPixelColor` and `SetPixelColor` read and write through a memory address and are not bound: `Image.get_color(x, y)` and `Image.draw_pixel(x, y, color)` read and write a pixel of an image.<!-- /unreleased --><!-- released: Low-level pixel read/write + per-format byte size. In v8.0.0-alpha `Color.from_pixel_data(data: Int, format)` and `Color.to_pixel_data(data: Int, c, format)` take a memory address as an `Int` and read or write there without any check: do not call them; `Image.get_color(x, y)` and `Image.draw_pixel(x, y, color)` read and write a pixel of an image. -->
 
 ```iron
 val bytes = Color.pixel_data_size(Int32(256), Int32(256), PixelFormat.UNCOMPRESSED_R8G8B8A8)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1339) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/texture_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1341) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/texture_smoke.iron)
 
 ## Color palette {#palette}
 

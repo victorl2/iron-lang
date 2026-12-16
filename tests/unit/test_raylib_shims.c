@@ -11,6 +11,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 static Iron_String str(const char *s) { return iron_string_from_cstr(s, strlen(s)); }
 
@@ -933,6 +936,199 @@ static void materials(void) {
     Iron_material_unload(material);
 }
 
+/* Texture.update and update_rec (#1942): the pixels are a list of bytes,
+ * and raylib is handed its pointer only when the list holds what the
+ * upload reads. Every list here is allocated at exactly its count, so a
+ * read past it is an error under AddressSanitizer. The window is raylib's
+ * memory platform with the software renderer: no display is needed. */
+static Iron_List_uint8_t pixel_list(int64_t count, uint8_t value) {
+    Iron_List_uint8_t list = {0};
+    if (count > 0) {
+        list.items = malloc((size_t)count);
+        assert(list.items != NULL);
+        memset(list.items, value, (size_t)count);
+        list.count = count;
+        list.capacity = count;
+    }
+    return list;
+}
+
+typedef void (*texture_call)(struct Iron_Texture, struct Iron_Rectangle, Iron_List_uint8_t);
+
+static void call_update(struct Iron_Texture tex, struct Iron_Rectangle rec, Iron_List_uint8_t pixels) {
+    (void)rec;
+    Iron_texture_update(tex, pixels);
+}
+
+static void call_update_rec(struct Iron_Texture tex, struct Iron_Rectangle rec, Iron_List_uint8_t pixels) {
+    Iron_texture_update_rec(tex, rec, pixels);
+}
+
+/* The call stops the program (abort), and says `message` on the way. */
+static void stops(texture_call call, struct Iron_Texture tex, struct Iron_Rectangle rec,
+                  int64_t count, const char *message) {
+    Iron_List_uint8_t pixels = pixel_list(count, 1);
+    int fds[2];
+    assert(pipe(fds) == 0);
+    fflush(NULL);
+    pid_t child = fork();
+    assert(child >= 0);
+    if (child == 0) {
+        dup2(fds[1], 2);
+        close(fds[0]);
+        close(fds[1]);
+        call(tex, rec, pixels);
+        _exit(0);
+    }
+    close(fds[1]);
+    char said[1024];
+    size_t used = 0;
+    ssize_t got;
+    while (used < sizeof(said) - 1 && (got = read(fds[0], said + used, sizeof(said) - 1 - used)) > 0) used += (size_t)got;
+    said[used] = 0;
+    close(fds[0]);
+    int status = 0;
+    assert(waitpid(child, &status, 0) == child);
+    if (!WIFSIGNALED(status) || WTERMSIG(status) != SIGABRT || !strstr(said, message)) {
+        fprintf(stderr, "expected a stop with [%s], got status %d and [%s]\n", message, status, said);
+        abort();
+    }
+    free(pixels.items);
+}
+
+static struct Iron_Texture texture_of(int width, int height, int format) {
+    /* Pixels of zeros in the format: converting an image to it is not
+     * what is tested here. */
+    Image image = {.width = width, .height = height, .mipmaps = 1, .format = format};
+    image.data = MemAlloc((unsigned int)GetPixelDataSize(width, height, format));
+    assert(image.data != NULL);
+    Texture loaded = LoadTextureFromImage(image);
+    UnloadImage(image);
+    struct Iron_Texture tex;
+    memcpy(&tex, &loaded, sizeof(tex));
+    return tex;
+}
+
+static void textures(void) {
+    SetTraceLogLevel(LOG_NONE);
+    InitWindow(32, 32, "textures");
+    assert(IsWindowReady());
+    struct Iron_Rectangle none = {0};
+    char message[128];
+
+    /* Every uncompressed format the renderer loads: the exact size is
+     * read and no more, one byte less stops the program. 3 x 5 pixels, so
+     * that a row of 1, 2 or 3 bytes a pixel is not a multiple of 4. */
+    static const int bytes_of[] = {0, 1, 2, 2, 3, 2, 2, 4, 4, 12, 16, 2, 6, 8};
+    int loaded = 0;
+    for (int format = 1; format <= 13; format++) {
+        struct Iron_Texture tex = texture_of(3, 5, format);
+        if (tex.id == 0) continue;
+        loaded++;
+        int64_t need = 3 * 5 * bytes_of[format];
+        assert(need == GetPixelDataSize(3, 5, format));
+        Iron_List_uint8_t exact = pixel_list(need, 0x40);
+        Iron_texture_update(tex, exact);
+        free(exact.items);
+        Iron_List_uint8_t longer = pixel_list(need + 5, 0x40);
+        Iron_texture_update(tex, longer);
+        free(longer.items);
+        snprintf(message, sizeof(message), "Texture.update needs %lld bytes of pixels, and the list has %lld",
+                 (long long)need, (long long)(need - 1));
+        stops(call_update, tex, none, need - 1, message);
+        snprintf(message, sizeof(message), "Texture.update needs %lld bytes of pixels, and the list has 0",
+                 (long long)need);
+        stops(call_update, tex, none, 0, message);
+
+        /* The rectangle's pixels: 2 x 3 at 1,2 is the bottom right corner. */
+        struct Iron_Rectangle corner = {1.0f, 2.0f, 2.0f, 3.0f};
+        int64_t part = 2 * 3 * bytes_of[format];
+        Iron_List_uint8_t exact_part = pixel_list(part, 0x50);
+        Iron_texture_update_rec(tex, corner, exact_part);
+        free(exact_part.items);
+        snprintf(message, sizeof(message), "Texture.update_rec needs %lld bytes of pixels, and the list has %lld",
+                 (long long)part, (long long)(part - 1));
+        stops(call_update_rec, tex, corner, part - 1, message);
+        Iron_texture_unload(tex);
+    }
+    assert(loaded == 13);  /* the software renderer loads every one */
+
+    /* What the texture holds afterwards is compared in
+     * tests/raylib/window/texture_update.iron: the software renderer has
+     * no way to read a texture back. */
+    struct Iron_Texture tex = texture_of(4, 4, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
+    assert(tex.id != 0);
+    Iron_List_uint8_t whole = pixel_list(64, 7);
+    Iron_texture_update(tex, whole);
+    free(whole.items);
+    Iron_List_uint8_t middle = pixel_list(16, 200);
+    Iron_texture_update_rec(tex, (struct Iron_Rectangle){1.0f, 1.0f, 2.0f, 2.0f}, middle);
+    free(middle.items);
+
+    /* A rectangle with no pixels reads nothing, with a list of nothing. */
+    Iron_List_uint8_t nothing = {0};
+    Iron_texture_update_rec(tex, (struct Iron_Rectangle){4.0f, 4.0f, 0.0f, 0.0f}, nothing);
+    Iron_texture_update_rec(tex, (struct Iron_Rectangle){0.0f, 0.0f, 0.9f, 4.0f}, nothing);
+    Iron_texture_update_rec(tex, (struct Iron_Rectangle){0.0f, 0.0f, 4.0f, 0.0f}, nothing);
+
+    /* A rectangle that is not inside the texture, whatever the list. */
+    struct { struct Iron_Rectangle rec; const char *message; } outside[] = {
+        {{3.0f, 0.0f, 2.0f, 1.0f}, "the rectangle 3,0 2x1 is not inside the texture (4x4)"},
+        {{0.0f, 4.0f, 1.0f, 1.0f}, "the rectangle 0,4 1x1 is not inside the texture (4x4)"},
+        {{-1.0f, 0.0f, 2.0f, 2.0f}, "the rectangle -1,0 2x2 is not inside the texture (4x4)"},
+        {{0.0f, -1.0f, 2.0f, 2.0f}, "the rectangle 0,-1 2x2 is not inside the texture (4x4)"},
+        {{2.0f, 2.0f, -1.0f, 1.0f}, "the rectangle 2,2 -1x1 is not inside the texture (4x4)"},
+        {{2.0f, 2.0f, 1.0f, -1.0f}, "the rectangle 2,2 1x-1 is not inside the texture (4x4)"},
+        {{0.0f, 0.0f, 5.0f, 5.0f}, "the rectangle 0,0 5x5 is not inside the texture (4x4)"},
+        {{2147483520.0f, 0.0f, 2147483520.0f, 1.0f}, "is not inside the texture (4x4)"},
+        {{NAN, 0.0f, 1.0f, 1.0f}, "a coordinate that is not a number or is out of range"},
+        {{0.0f, 0.0f, 1.0f, NAN}, "a coordinate that is not a number or is out of range"},
+        {{0.0f, INFINITY, 1.0f, 1.0f}, "a coordinate that is not a number or is out of range"},
+        {{0.0f, 0.0f, -INFINITY, 1.0f}, "a coordinate that is not a number or is out of range"},
+        {{0.0f, 0.0f, 3.0e9f, 1.0f}, "a coordinate that is not a number or is out of range"},
+        {{-3.0e9f, 0.0f, 1.0f, 1.0f}, "a coordinate that is not a number or is out of range"},
+        {{0.0f, 0.0f, 2147483648.0f, 1.0f}, "a coordinate that is not a number or is out of range"},
+    };
+    for (size_t i = 0; i < sizeof(outside) / sizeof(outside[0]); i++)
+        stops(call_update_rec, tex, outside[i].rec, 64, outside[i].message);
+
+    /* A texture value a program wrote itself: its fields are public. The
+     * size it claims is the size the list must have, so the largest
+     * claim stops the program and does not wrap round to a small number. */
+    struct Iron_Texture claimed = tex;
+    claimed.width = INT32_MAX;
+    claimed.height = INT32_MAX;
+    stops(call_update, claimed, none, 64, "Texture.update needs 9223372036854775807 bytes");
+    claimed.format = PIXELFORMAT_UNCOMPRESSED_R32G32B32A32;
+    stops(call_update, claimed, none, 64, "Texture.update needs 9223372036854775807 bytes");
+    claimed.format = PIXELFORMAT_UNCOMPRESSED_GRAYSCALE;
+    stops(call_update, claimed, none, 64, "Texture.update needs 4611686014132420609 bytes");
+    claimed = tex;
+    claimed.width = 5;
+    stops(call_update, claimed, none, 64, "Texture.update needs 80 bytes of pixels, and the list has 64");
+    /* No pixels to upload, and formats raylib does not update (compressed
+     * ones and numbers that are no format): nothing is read. */
+    int32_t sizes[][2] = {{0, 4}, {4, 0}, {-4, 4}, {4, -4}, {INT32_MIN, INT32_MIN}, {INT32_MIN, 4}};
+    for (size_t i = 0; i < sizeof(sizes) / sizeof(sizes[0]); i++) {
+        claimed = tex;
+        claimed.width = sizes[i][0];
+        claimed.height = sizes[i][1];
+        Iron_texture_update(claimed, nothing);
+    }
+    int32_t formats[] = {0, -1, 14, 15, 24, 25, 99, INT32_MIN, INT32_MAX};
+    for (size_t i = 0; i < sizeof(formats) / sizeof(formats[0]); i++) {
+        claimed = tex;
+        claimed.format = formats[i];
+        Iron_texture_update(claimed, nothing);
+        Iron_texture_update_rec(claimed, (struct Iron_Rectangle){0.0f, 0.0f, 4.0f, 4.0f}, nothing);
+    }
+    Iron_texture_unload(tex);
+    CloseWindow();
+    /* Without a window the call is stopped before the list is looked at. */
+    stops(call_update, tex, none, 64, "Texture.update needs a window, and none is open");
+    stops(call_update_rec, tex, none, 64, "Texture.update_rec needs a window, and none is open");
+}
+
 /* test_raylib_shims WAV DIR [GROUP]: every group, or the one named. */
 int main(int argc, char **argv) {
     assert(argc == 3 || argc == 4);  /* a WAV file, and a directory to write in */
@@ -951,6 +1147,7 @@ int main(int argc, char **argv) {
     GROUP("mesh_materials", mesh_materials());
     GROUP("images", images(argv[2]));
     GROUP("audio", audio(argv[1]));
+    GROUP("textures", textures());
     iron_runtime_shutdown();
     return 0;
 }

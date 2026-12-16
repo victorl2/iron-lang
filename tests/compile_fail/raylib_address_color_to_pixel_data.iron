@@ -1,0 +1,8 @@
+-- A memory address given as an Int is not an argument of the raylib binding
+-- (#1942): this program was accepted and read or wrote through the number.
+import raylib
+
+func main() -> Int32 {
+    Color.to_pixel_data(12345, RED, PixelFormat.UNCOMPRESSED_R8G8B8A8)
+    return Int32(0)
+}

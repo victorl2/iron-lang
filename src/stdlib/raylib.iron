@@ -1300,7 +1300,7 @@ object Collision {}
 -- Textures & Images (Phase 66) — Color math (TEX-13, Plan 66-01)
 -- ══════════════════════════════════════════════════════════════════════
 --
--- 18 raylib Color-math functions (raylib.h:1437-1453) bound as idiomatic
+-- 16 raylib Color-math functions (raylib.h:1437-1453) bound as idiomatic
 -- Iron methods on the Color namespace. Every stub lowers to
 -- Iron_color_<name>(...) in iron_raylib.c.
 --
@@ -1312,10 +1312,9 @@ object Collision {}
 -- (E0101 reserved). Phase 64-01 precedent.
 --
 -- Color.from_int takes UInt32 to exercise the primitive-arg path with
--- raylib's GetColor. Color.from_pixel_data / Color.to_pixel_data take
--- `data: Int` (Iron int64_t); the shim reinterprets via
--- (void *)(intptr_t)data. First opaque-pointer function argument in
--- the raylib binding.
+-- raylib's GetColor. GetPixelColor and SetPixelColor read and write
+-- through an address and are not bound (#1942): Image.get_color and
+-- Image.draw_pixel read and write a pixel inside an image's bounds.
 --
 -- PixelFormat enum is lowered to int32_t by the Phase 62 enum-cast
 -- convention; the shim casts to raylib's `int` at the boundary.
@@ -1336,8 +1335,6 @@ patch object Color {
     static func from_normalized(v: Vector4) -> Color {}
     static func from_hsv(hue: Float32, saturation: Float32, value: Float32) -> Color {}
     static func from_int(hex_value: UInt32) -> Color {}
-    static func from_pixel_data(data: Int, format: PixelFormat) -> Color {}
-    static func to_pixel_data(data: Int, c: Color, format: PixelFormat) {}
     static func pixel_data_size(width: Int32, height: Int32, format: PixelFormat) -> Int32 {}
     static func rgb(r: UInt8, g: UInt8, b: UInt8) -> Color {}
     static func rgba(r: UInt8, g: UInt8, b: UInt8, a: UInt8) -> Color {}
@@ -1570,8 +1567,10 @@ patch object Image {
 --
 -- First Texture-by-value INPUT at scale in config methods; first
 -- RenderTexture-by-value RETURN (44 B, under Phase 64's 120 B ceiling).
--- Opaque void* args via Int → (void *)(intptr_t) cast (Pattern 4 from
--- Plan 66-01 Color.from_pixel_data probe). TextureCubemap and
+-- Texture.update and update_rec take the pixels as a list of bytes: the
+-- texture's width x height pixels (the rectangle's for update_rec) in the
+-- texture's format, row by row. A list shorter than that, or a rectangle
+-- that is not inside the texture, stops the program (#1942). TextureCubemap and
 -- RenderTexture2D are raylib typedef aliases of Texture / RenderTexture
 -- so the Iron mirror is shared across load_cubemap and RenderTexture.
 
@@ -1584,9 +1583,9 @@ patch object Texture {
     readonly func unload() {}
     readonly func is_valid() -> Bool {}
     //iron:summary main-thread
-    readonly func update(pixels: Int) {}
+    readonly func update(pixels: [UInt8]) {}
     //iron:summary main-thread
-    readonly func update_rec(rec: Rectangle, pixels: Int) {}
+    readonly func update_rec(rec: Rectangle, pixels: [UInt8]) {}
 -- TEX-11 Config (filter / wrap / mipmaps)
     //iron:summary main-thread
     readonly func set_filter(filter: TextureFilter) {}
