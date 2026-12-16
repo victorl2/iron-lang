@@ -35,9 +35,9 @@ func column_total(rows: [[String]], col: Int) -> Result[Int, String] {
 }
 
 func total_text(total: Result[Int, String]) -> String {
-    match total {
-        Result.Ok(n) -> return "total {n}"
-        Result.Err(why) -> return "no total ({why})"
+    return match total {
+        Result.Ok(n) -> "total {n}"
+        Result.Err(why) -> "no total ({why})"
     }
 }
 

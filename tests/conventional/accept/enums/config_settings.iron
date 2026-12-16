@@ -33,10 +33,10 @@ func parse_value(raw: String) -> Setting {
         return Setting.Switch(false)
     }
     if is_number(v) {
-        match v.to_int() {
-            Result.Ok(n) -> return Setting.Number(n)
+        return match v.to_int() {
+            Result.Ok(n) -> Setting.Number(n)
             // digits that do not fit an Int are kept as text
-            Result.Err(_) -> return Setting.Text(v)
+            Result.Err(_) -> Setting.Text(v)
         }
     }
     if v.contains("|") {
@@ -71,9 +71,9 @@ func get_int(m: Map[String, Setting], key: String) -> Int? {
     if not m.has(key) {
         return null
     }
-    match m.get(key) {
-        Setting.Number(n) -> return n
-        else -> return null
+    return match m.get(key) {
+        Setting.Number(n) -> n
+        else -> null
     }
 }
 
@@ -81,18 +81,18 @@ func get_flag(m: Map[String, Setting], key: String, fallback: Bool) -> Bool {
     if not m.has(key) {
         return fallback
     }
-    match m.get(key) {
-        Setting.Switch(b) -> return b
-        else -> return fallback
+    return match m.get(key) {
+        Setting.Switch(b) -> b
+        else -> fallback
     }
 }
 
 func describe(s: Setting) -> String {
-    match s {
-        Setting.Number(n) -> return "number {n}"
-        Setting.Switch(b) -> return "switch {b}"
-        Setting.Text(t) -> return "text '{t}'"
-        Setting.Choices(options) -> return "{options.len()} choices, first '{options[0]}'"
+    return match s {
+        Setting.Number(n) -> "number {n}"
+        Setting.Switch(b) -> "switch {b}"
+        Setting.Text(t) -> "text '{t}'"
+        Setting.Choices(options) -> "{options.len()} choices, first '{options[0]}'"
     }
 }
 

@@ -32,10 +32,7 @@ val SCRIPT = [
 ]
 
 func handle(var desk: Desk, line: String) -> Result[Event, DeskError] {
-    match parse_line(line) {
-        Result.Err(e) -> return Result.Err(e)
-        Result.Ok(cmd) -> return desk.apply(cmd)
-    }
+    return desk.apply(try parse_line(line))
 }
 
 func main() {

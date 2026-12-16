@@ -35,9 +35,9 @@ func parse_price(s: String) -> Int? {
         if not is_digits(s) {
             return null
         }
-        match s.to_int() {
-            Result.Ok(n) -> return n * 100
-            Result.Err(_) -> return null
+        return match s.to_int() {
+            Result.Ok(n) -> n * 100
+            Result.Err(_) -> null
         }
     }
     val whole = s.substring(0, dot)
@@ -45,9 +45,9 @@ func parse_price(s: String) -> Int? {
     if not is_digits(whole) or not is_digits(frac) or frac.len() != 2 {
         return null
     }
-    match whole.to_int() {
-        Result.Ok(n) -> return n * 100 + frac.to_int().expect("two digits")
-        Result.Err(_) -> return null
+    return match whole.to_int() {
+        Result.Ok(n) -> n * 100 + frac.to_int().expect("two digits")
+        Result.Err(_) -> null
     }
 }
 

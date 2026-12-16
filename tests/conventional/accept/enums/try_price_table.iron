@@ -19,9 +19,9 @@ func collect(rs: [Result[Int, String]]) -> Result[[Int], String] {
 }
 
 func digits(text: String, whole: String) -> Result[Int, String] {
-    match text.to_int() {
-        Result.Ok(n) -> return Result.Ok(n)
-        Result.Err(_) -> return Result.Err("'{whole}' is not a price")
+    return match text.to_int() {
+        Result.Ok(n) -> Result.Ok(n)
+        Result.Err(_) -> Result.Err("'{whole}' is not a price")
     }
 }
 
@@ -53,9 +53,9 @@ func total(texts: [String]) -> Result[Int, String] {
 }
 
 func show(r: Result[Int, String]) -> String {
-    match r {
-        Result.Ok(v) -> return "ok {v}"
-        Result.Err(e) -> return "error {e}"
+    return match r {
+        Result.Ok(v) -> "ok {v}"
+        Result.Err(e) -> "error {e}"
     }
 }
 

@@ -60,13 +60,13 @@ KINDS = [
     Kind("side", "Side",
          "enum Side {\n    Buy,\n    Sell,\n    Hold,\n}\n\n",
          ["Side.Buy", "Side.Sell", "Side.Hold"], ["buy", "sell", "hold"],
-         '    match x {\n        Side.Buy -> return "buy"\n        Side.Sell -> return "sell"\n'
-         '        Side.Hold -> return "hold"\n    }\n    return "?"\n'),
+         '    return match x {\n        Side.Buy -> "buy"\n        Side.Sell -> "sell"\n'
+         '        Side.Hold -> "hold"\n    }\n'),
     Kind("figure", "Figure",
          "enum Figure {\n    Circle(Int),\n    Rect(Int, Int),\n    Named(String),\n}\n\n",
          ["Figure.Circle(2)", "Figure.Rect(2, 3)", 'Figure.Named("dot")'], ["circle 2", "rect 2x3", "named dot"],
-         '    match x {\n        Figure.Circle(r) -> return "circle {r}"\n        Figure.Rect(w, h) -> return "rect {w}x{h}"\n'
-         '        Figure.Named(n) -> return "named {n}"\n    }\n    return "?"\n'),
+         '    return match x {\n        Figure.Circle(r) -> "circle {r}"\n        Figure.Rect(w, h) -> "rect {w}x{h}"\n'
+         '        Figure.Named(n) -> "named {n}"\n    }\n'),
     Kind("optint", "Int?", "", ["7", "null", "9"], ["7", "none", "9"],
          '    if x != null {\n        return "{x}"\n    }\n    return "none"\n', nullable=True),
     Kind("intlist", "[Int]", "", ["[1, 2]", "[3]", "[4, 5, 6]"], ["2/3", "1/3", "3/15"],
@@ -389,19 +389,17 @@ func fetch(ok: Bool) -> Outcome[T, String] {
 }
 
 func render(m: Maybe) -> String {
-    match m {
-        Maybe.Just(v) -> return show(v)
-        Maybe.Nothing -> return "nothing"
+    return match m {
+        Maybe.Just(v) -> show(v)
+        Maybe.Nothing -> "nothing"
     }
-    return ""
 }
 
 func report(o: Outcome[T, String]) -> String {
-    match o {
-        Outcome.Ok(v) -> return "ok " + show(v)
-        Outcome.Err(e) -> return "error " + e
+    return match o {
+        Outcome.Ok(v) -> "ok " + show(v)
+        Outcome.Err(e) -> "error " + e
     }
-    return ""
 }
 
 func main() {

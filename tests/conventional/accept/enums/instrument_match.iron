@@ -53,18 +53,18 @@ enum AssetClass {
 }
 
 func class_of(i: Instrument) -> AssetClass {
-    match i {
-        Stock(s) -> return AssetClass.Equity
-        Future(f) -> return AssetClass.Derivative
-        Cash(c) -> return AssetClass.Money
+    return match i {
+        Stock(s) -> AssetClass.Equity
+        Future(f) -> AssetClass.Derivative
+        Cash(c) -> AssetClass.Money
     }
 }
 
 func detail(i: Instrument) -> String {
-    match i {
-        Stock(s) -> return "{s.shares} shares"
-        Future(f) -> return "{f.contracts} x {f.multiplier}, expires {f.expiry}"
-        Cash(c) -> return "{c.amount} {c.currency}"
+    return match i {
+        Stock(s) -> "{s.shares} shares"
+        Future(f) -> "{f.contracts} x {f.multiplier}, expires {f.expiry}"
+        Cash(c) -> "{c.amount} {c.currency}"
     }
 }
 

@@ -66,10 +66,7 @@ func eval(text: String) -> Result[Int, String] {
                 }
                 val b = stack.pop()
                 val a = stack.pop()
-                match apply(op, a, b) {
-                    Result.Ok(v) -> stack.push(v)
-                    Result.Err(e) -> return Result.Err(e)
-                }
+                stack.push(try apply(op, a, b))
             }
         }
     }

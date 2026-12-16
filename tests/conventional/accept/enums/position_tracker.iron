@@ -24,9 +24,9 @@ object Step {
 }
 
 func open(side: Side, qty: Int, price: Int) -> Position {
-    match side {
-        Side.Buy -> return Position.Long(qty, price)
-        Side.Sell -> return Position.Short(qty, price)
+    return match side {
+        Side.Buy -> Position.Long(qty, price)
+        Side.Sell -> Position.Short(qty, price)
     }
 }
 
@@ -67,18 +67,18 @@ func apply(p: Position, f: Fill) -> Step {
 }
 
 func show(p: Position) -> String {
-    match p {
-        Position.Flat -> return "flat"
-        Position.Long(qty, avg) -> return "long {qty} @ {avg}"
-        Position.Short(qty, avg) -> return "short {qty} @ {avg}"
+    return match p {
+        Position.Flat -> "flat"
+        Position.Long(qty, avg) -> "long {qty} @ {avg}"
+        Position.Short(qty, avg) -> "short {qty} @ {avg}"
     }
 }
 
 func unrealised(p: Position, mark: Int) -> Int {
-    match p {
-        Position.Flat -> return 0
-        Position.Long(qty, avg) -> return qty * (mark - avg)
-        Position.Short(qty, avg) -> return qty * (avg - mark)
+    return match p {
+        Position.Flat -> 0
+        Position.Long(qty, avg) -> qty * (mark - avg)
+        Position.Short(qty, avg) -> qty * (avg - mark)
     }
 }
 

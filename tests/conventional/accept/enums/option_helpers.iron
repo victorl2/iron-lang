@@ -6,23 +6,23 @@ enum Option[T] {
 }
 
 func unwrap_or[T](o: Option[T], fallback: T) -> T {
-    match o {
-        Option.Some(v) -> return v
-        Option.None -> return fallback
+    return match o {
+        Option.Some(v) -> v
+        Option.None -> fallback
     }
 }
 
 func is_some[T](o: Option[T]) -> Bool {
-    match o {
-        Option.Some(_) -> return true
-        Option.None -> return false
+    return match o {
+        Option.Some(_) -> true
+        Option.None -> false
     }
 }
 
 func map_int(o: Option[Int], f: func(Int) -> Int) -> Option[Int] {
-    match o {
-        Option.Some(v) -> return Option.Some(f(v))
-        Option.None -> return Option.None
+    return match o {
+        Option.Some(v) -> Option.Some(f(v))
+        Option.None -> Option.None
     }
 }
 
@@ -53,9 +53,9 @@ func nickname(symbol: String) -> Option[String] {
 }
 
 func show(o: Option[Int]) -> String {
-    match o {
-        Option.Some(v) -> return "some({v})"
-        Option.None -> return "none"
+    return match o {
+        Option.Some(v) -> "some({v})"
+        Option.None -> "none"
     }
 }
 

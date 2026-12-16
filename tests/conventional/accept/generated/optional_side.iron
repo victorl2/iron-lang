@@ -6,12 +6,11 @@ enum Side {
 }
 
 func show(x: Side) -> String {
-    match x {
-        Side.Buy -> return "buy"
-        Side.Sell -> return "sell"
-        Side.Hold -> return "hold"
+    return match x {
+        Side.Buy -> "buy"
+        Side.Sell -> "sell"
+        Side.Hold -> "hold"
     }
-    return "?"
 }
 
 func pick(xs: [Side], i: Int) -> Side? {

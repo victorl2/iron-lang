@@ -31,9 +31,9 @@ func parse(line: String) -> Entry? {
     if cols.len() != 4 {
         return null
     }
-    match cols[3].to_int() {
-        Result.Ok(cents) -> return Entry(cols[0].trim(), cols[1].trim(), cols[2].trim(), cents)
-        Result.Err(_) -> return null
+    return match cols[3].to_int() {
+        Result.Ok(cents) -> Entry(cols[0].trim(), cols[1].trim(), cols[2].trim(), cents)
+        Result.Err(_) -> null
     }
 }
 

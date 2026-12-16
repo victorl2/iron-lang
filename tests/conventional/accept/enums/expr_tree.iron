@@ -9,39 +9,39 @@ enum Expr {
 }
 
 func eval(e: Expr, x: Int) -> Int {
-    match e {
-        Expr.Num(n) -> return n
-        Expr.Var(_) -> return x
-        Expr.Add(a, b) -> return eval(a, x) + eval(b, x)
-        Expr.Mul(a, b) -> return eval(a, x) * eval(b, x)
-        Expr.Neg(a) -> return -eval(a, x)
+    return match e {
+        Expr.Num(n) -> n
+        Expr.Var(_) -> x
+        Expr.Add(a, b) -> eval(a, x) + eval(b, x)
+        Expr.Mul(a, b) -> eval(a, x) * eval(b, x)
+        Expr.Neg(a) -> -eval(a, x)
     }
 }
 
 func show(e: Expr) -> String {
-    match e {
-        Expr.Num(n) -> return "{n}"
-        Expr.Var(name) -> return name
-        Expr.Add(a, b) -> return "(" + show(a) + " + " + show(b) + ")"
-        Expr.Mul(a, b) -> return show(a) + " * " + show(b)
-        Expr.Neg(a) -> return "-" + show(a)
+    return match e {
+        Expr.Num(n) -> "{n}"
+        Expr.Var(name) -> name
+        Expr.Add(a, b) -> "(" + show(a) + " + " + show(b) + ")"
+        Expr.Mul(a, b) -> show(a) + " * " + show(b)
+        Expr.Neg(a) -> "-" + show(a)
     }
 }
 
 func size(e: Expr) -> Int {
-    match e {
-        Expr.Num(_) -> return 1
-        Expr.Var(_) -> return 1
-        Expr.Add(a, b) -> return 1 + size(a) + size(b)
-        Expr.Mul(a, b) -> return 1 + size(a) + size(b)
-        Expr.Neg(a) -> return 1 + size(a)
+    return match e {
+        Expr.Num(_) -> 1
+        Expr.Var(_) -> 1
+        Expr.Add(a, b) -> 1 + size(a) + size(b)
+        Expr.Mul(a, b) -> 1 + size(a) + size(b)
+        Expr.Neg(a) -> 1 + size(a)
     }
 }
 
 func is_num(e: Expr, n: Int) -> Bool {
-    match e {
-        Expr.Num(v) -> return v == n
-        else -> return false
+    return match e {
+        Expr.Num(v) -> v == n
+        else -> false
     }
 }
 

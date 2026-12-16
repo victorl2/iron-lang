@@ -7,13 +7,12 @@ enum Event {
 }
 
 func kind(e: Event) -> String {
-    match e {
-        Event.Fill(_, _, _) -> return "fill"
-        Event.Cancel(_) -> return "cancel"
-        Event.Reject(_, _) -> return "reject"
-        Event.Halt -> return "halt"
+    return match e {
+        Event.Fill(_, _, _) -> "fill"
+        Event.Cancel(_) -> "cancel"
+        Event.Reject(_, _) -> "reject"
+        Event.Halt -> "halt"
     }
-    return ""
 }
 
 func count_kinds(events: [Event]) -> Map[String, Int] {

@@ -12,10 +12,10 @@ enum Car {
 }
 
 func floor_of(c: Car) -> Int {
-    match c {
-        Car.Parked(f) -> return f
-        Car.Moving(f, _) -> return f
-        Car.DoorsOpen(f, _) -> return f
+    return match c {
+        Car.Parked(f) -> f
+        Car.Moving(f, _) -> f
+        Car.DoorsOpen(f, _) -> f
     }
 }
 
@@ -36,10 +36,9 @@ func tick(c: Car, var requests: [Int]) -> Car {
             return Car.Moving(f, Direction.Down)
         }
         Car.Moving(f, dir) -> {
-            var next = f
-            match dir {
-                Direction.Up -> next = f + 1
-                Direction.Down -> next = f - 1
+            val next = match dir {
+                Direction.Up -> f + 1
+                Direction.Down -> f - 1
             }
             if next == requests[0] {
                 requests.remove(0)
@@ -57,10 +56,10 @@ func tick(c: Car, var requests: [Int]) -> Car {
 }
 
 func show(c: Car) -> String {
-    match c {
-        Car.Parked(f) -> return "parked at {f}"
-        Car.Moving(f, dir) -> return "at {f} going {dir}"
-        Car.DoorsOpen(f, left) -> return "doors open at {f} ({left})"
+    return match c {
+        Car.Parked(f) -> "parked at {f}"
+        Car.Moving(f, dir) -> "at {f} going {dir}"
+        Car.DoorsOpen(f, left) -> "doors open at {f} ({left})"
     }
 }
 

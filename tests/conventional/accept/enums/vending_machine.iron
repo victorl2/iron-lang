@@ -28,10 +28,10 @@ func price_of(item: String) -> Int? {
 func step(s: State, input: Input) -> State {
     match s {
         State.Idle -> {
-            match input {
-                Input.Coin(c) -> return State.HasMoney(c)
-                Input.Kick -> return State.OutOfOrder("kicked")
-                else -> return s
+            return match input {
+                Input.Coin(c) -> State.HasMoney(c)
+                Input.Kick -> State.OutOfOrder("kicked")
+                else -> s
             }
         }
         State.HasMoney(paid) -> {
@@ -65,11 +65,11 @@ func step(s: State, input: Input) -> State {
 }
 
 func show(s: State) -> String {
-    match s {
-        State.Idle -> return "idle"
-        State.HasMoney(n) -> return "has {n}"
-        State.Dispensing(item, change) -> return "dispensing {item}, change {change}"
-        State.OutOfOrder(why) -> return "out of order ({why})"
+    return match s {
+        State.Idle -> "idle"
+        State.HasMoney(n) -> "has {n}"
+        State.Dispensing(item, change) -> "dispensing {item}, change {change}"
+        State.OutOfOrder(why) -> "out of order ({why})"
     }
 }
 

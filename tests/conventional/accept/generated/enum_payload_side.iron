@@ -6,12 +6,11 @@ enum Side {
 }
 
 func show(x: Side) -> String {
-    match x {
-        Side.Buy -> return "buy"
-        Side.Sell -> return "sell"
-        Side.Hold -> return "hold"
+    return match x {
+        Side.Buy -> "buy"
+        Side.Sell -> "sell"
+        Side.Hold -> "hold"
     }
-    return "?"
 }
 
 enum Maybe {
@@ -39,19 +38,17 @@ func fetch(ok: Bool) -> Outcome[Side, String] {
 }
 
 func render(m: Maybe) -> String {
-    match m {
-        Maybe.Just(v) -> return show(v)
-        Maybe.Nothing -> return "nothing"
+    return match m {
+        Maybe.Just(v) -> show(v)
+        Maybe.Nothing -> "nothing"
     }
-    return ""
 }
 
 func report(o: Outcome[Side, String]) -> String {
-    match o {
-        Outcome.Ok(v) -> return "ok " + show(v)
-        Outcome.Err(e) -> return "error " + e
+    return match o {
+        Outcome.Ok(v) -> "ok " + show(v)
+        Outcome.Err(e) -> "error " + e
     }
-    return ""
 }
 
 func main() {

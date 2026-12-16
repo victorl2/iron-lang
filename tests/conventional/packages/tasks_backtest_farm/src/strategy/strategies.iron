@@ -90,9 +90,9 @@ pub object MeanRevert impl Strategy {
 
 // A parameter of a specification, or null when it is not a number.
 func parameter(text: String) -> Int? {
-    match text.to_int() {
-        Result.Ok(n) -> return n
-        Result.Err(_) -> return null
+    return match text.to_int() {
+        Result.Ok(n) -> n
+        Result.Err(_) -> null
     }
 }
 

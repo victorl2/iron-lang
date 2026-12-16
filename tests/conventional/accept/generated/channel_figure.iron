@@ -6,12 +6,11 @@ enum Figure {
 }
 
 func show(x: Figure) -> String {
-    match x {
-        Figure.Circle(r) -> return "circle {r}"
-        Figure.Rect(w, h) -> return "rect {w}x{h}"
-        Figure.Named(n) -> return "named {n}"
+    return match x {
+        Figure.Circle(r) -> "circle {r}"
+        Figure.Rect(w, h) -> "rect {w}x{h}"
+        Figure.Named(n) -> "named {n}"
     }
-    return "?"
 }
 
 func main() {

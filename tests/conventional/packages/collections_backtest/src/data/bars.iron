@@ -18,9 +18,9 @@ func number(field: String) -> Int? {
     if not is_number(field) {
         return null
     }
-    match field.to_int() {
-        Result.Ok(n) -> return n
-        Result.Err(_) -> return null
+    return match field.to_int() {
+        Result.Ok(n) -> n
+        Result.Err(_) -> null
     }
 }
 

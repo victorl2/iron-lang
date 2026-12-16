@@ -23,11 +23,11 @@ object Totals {
 }
 
 func describe(m: Message) -> String {
-    match m {
-        Message.Deposit(who, n) -> return "{who} +{n}"
-        Message.Withdraw(who, n) -> return "{who} -{n}"
-        Message.Note(text) -> return "note: {text}"
-        Message.Stop -> return "stop"
+    return match m {
+        Message.Deposit(who, n) -> "{who} +{n}"
+        Message.Withdraw(who, n) -> "{who} -{n}"
+        Message.Note(text) -> "note: {text}"
+        Message.Stop -> "stop"
     }
 }
 

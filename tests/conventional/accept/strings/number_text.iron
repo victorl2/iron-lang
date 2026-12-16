@@ -32,10 +32,10 @@ func if_negative(n: Int) -> String {
 }
 
 func reason(e: ParseError) -> String {
-    match e {
-        ParseError.Empty -> return "nothing to read"
-        ParseError.Invalid(at) -> return "character {at} cannot be part of it"
-        ParseError.OutOfRange -> return "too large for an Int"
+    return match e {
+        ParseError.Empty -> "nothing to read"
+        ParseError.Invalid(at) -> "character {at} cannot be part of it"
+        ParseError.OutOfRange -> "too large for an Int"
     }
 }
 

@@ -47,12 +47,11 @@ object Engine {
 }
 
 func describe(a: Ack) -> String {
-    match a {
-        Ack.Placed(id) -> return "placed {id}"
-        Ack.Cancelled(id) -> return "cancelled {id}"
-        Ack.Unknown(id) -> return "unknown {id}"
+    return match a {
+        Ack.Placed(id) -> "placed {id}"
+        Ack.Cancelled(id) -> "cancelled {id}"
+        Ack.Unknown(id) -> "unknown {id}"
     }
-    return "?"
 }
 
 func main() {

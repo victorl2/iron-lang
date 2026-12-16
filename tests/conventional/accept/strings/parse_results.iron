@@ -61,11 +61,10 @@ func parse_row(line: String) -> Result[Row, String] {
     if currency.len() != 3 {
         return Result.Err("bad currency '{currency}'")
     }
-    match parse_amount(cols[1]) {
-        Result.Ok(cents) -> return Result.Ok(Row(account, cents, currency))
-        Result.Err(why) -> return Result.Err("amount: " + why)
+    return match parse_amount(cols[1]) {
+        Result.Ok(cents) -> Result.Ok(Row(account, cents, currency))
+        Result.Err(why) -> Result.Err("amount: " + why)
     }
-    return Result.Err("unreachable")
 }
 
 func main() {

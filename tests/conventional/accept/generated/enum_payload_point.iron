@@ -33,19 +33,17 @@ func fetch(ok: Bool) -> Outcome[Point, String] {
 }
 
 func render(m: Maybe) -> String {
-    match m {
-        Maybe.Just(v) -> return show(v)
-        Maybe.Nothing -> return "nothing"
+    return match m {
+        Maybe.Just(v) -> show(v)
+        Maybe.Nothing -> "nothing"
     }
-    return ""
 }
 
 func report(o: Outcome[Point, String]) -> String {
-    match o {
-        Outcome.Ok(v) -> return "ok " + show(v)
-        Outcome.Err(e) -> return "error " + e
+    return match o {
+        Outcome.Ok(v) -> "ok " + show(v)
+        Outcome.Err(e) -> "error " + e
     }
-    return ""
 }
 
 func main() {

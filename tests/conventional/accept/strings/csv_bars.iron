@@ -20,9 +20,9 @@ func parse_bar(line: String) -> Bar? {
             Result.Err(_) -> return null
         }
     }
-    match cols[5].to_int() {
-        Result.Ok(volume) -> return Bar(cols[0].trim(), prices[0], prices[1], prices[2], prices[3], volume)
-        Result.Err(_) -> return null
+    return match cols[5].to_int() {
+        Result.Ok(volume) -> Bar(cols[0].trim(), prices[0], prices[1], prices[2], prices[3], volume)
+        Result.Err(_) -> null
     }
 }
 

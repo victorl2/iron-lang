@@ -110,10 +110,7 @@ pub object Desk {
             Command.Amend(target, _) -> id = target
             Command.Reject(target, _) -> id = target
         }
-        match self.working(id) {
-            Result.Err(e) -> return Result.Err(e)
-            Result.Ok(at) -> return self.on_order(at, cmd)
-        }
+        return self.on_order(try self.working(id), cmd)
     }
 }
 

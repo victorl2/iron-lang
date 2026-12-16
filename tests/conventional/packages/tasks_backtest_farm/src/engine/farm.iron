@@ -17,11 +17,10 @@ pub enum Outcome {
 }
 
 pub func outcome_id(o: Outcome) -> Int {
-    match o {
-        Outcome.Finished(id, r) -> return id
-        Outcome.Failed(id, why) -> return id
+    return match o {
+        Outcome.Finished(id, r) -> id
+        Outcome.Failed(id, why) -> id
     }
-    return -1
 }
 
 pub object FarmStats {

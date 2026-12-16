@@ -15,16 +15,16 @@ func and_then[T, U, E](r: Result[T, E], f: func(T) -> Result[U, E]) -> Result[U,
 }
 
 func unwrap_or[T, E](r: Result[T, E], fallback: T) -> T {
-    match r {
-        Result.Ok(v) -> return v
-        Result.Err(_) -> return fallback
+    return match r {
+        Result.Ok(v) -> v
+        Result.Err(_) -> fallback
     }
 }
 
 func is_ok[T, E](r: Result[T, E]) -> Bool {
-    match r {
-        Result.Ok(_) -> return true
-        Result.Err(_) -> return false
+    return match r {
+        Result.Ok(_) -> true
+        Result.Err(_) -> false
     }
 }
 
@@ -32,10 +32,7 @@ func is_ok[T, E](r: Result[T, E]) -> Bool {
 func collect(rs: [Result[Int, String]]) -> Result[[Int], String] {
     var out: [Int] = []
     for r in rs {
-        match r {
-            Result.Ok(v) -> out.push(v)
-            Result.Err(e) -> return Result.Err(e)
-        }
+        out.push(try r)
     }
     return Result.Ok(out.take())
 }
@@ -45,15 +42,15 @@ func parse_cents(text: String) -> Result[Int, String] {
     if parts.len() != 2 or parts[1].len() != 2 {
         return Result.Err("'{text}' is not a price")
     }
-    match parts[0].to_int() {
+    val units = match parts[0].to_int() {
+        Result.Ok(n) -> n
         Result.Err(_) -> return Result.Err("'{text}' is not a price")
-        Result.Ok(units) -> {
-            match parts[1].to_int() {
-                Result.Err(_) -> return Result.Err("'{text}' is not a price")
-                Result.Ok(cents) -> return Result.Ok(units * 100 + cents)
-            }
-        }
     }
+    val cents = match parts[1].to_int() {
+        Result.Ok(n) -> n
+        Result.Err(_) -> return Result.Err("'{text}' is not a price")
+    }
+    return Result.Ok(units * 100 + cents)
 }
 
 func positive(n: Int) -> Result[Int, String] {
@@ -68,9 +65,9 @@ func read_price(text: String) -> Result[Int, String] {
 }
 
 func show(r: Result[Int, String]) -> String {
-    match r {
-        Result.Ok(v) -> return "ok {v}"
-        Result.Err(e) -> return "error {e}"
+    return match r {
+        Result.Ok(v) -> "ok {v}"
+        Result.Err(e) -> "error {e}"
     }
 }
 
@@ -79,9 +76,9 @@ func total_of(texts: [String]) -> String {
     for t in texts {
         rs.push(read_price(t))
     }
-    match collect(rs) {
-        Result.Ok(values) -> return "total {values.sum()} of {values.len()}"
-        Result.Err(e) -> return "failed: {e}"
+    return match collect(rs) {
+        Result.Ok(values) -> "total {values.sum()} of {values.len()}"
+        Result.Err(e) -> "failed: {e}"
     }
 }
 

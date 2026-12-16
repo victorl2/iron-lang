@@ -65,20 +65,20 @@ func decide(role: Role, action: Action, limit: Int) -> Verdict {
 }
 
 func action_text(a: Action) -> String {
-    match a {
-        ReadBook -> return "read book"
-        PlaceOrder(n) -> return "place order of {n}"
-        CancelOrder -> return "cancel order"
-        ChangeLimit(n) -> return "change limit to {n}"
-        Shutdown -> return "shutdown"
+    return match a {
+        ReadBook -> "read book"
+        PlaceOrder(n) -> "place order of {n}"
+        CancelOrder -> "cancel order"
+        ChangeLimit(n) -> "change limit to {n}"
+        Shutdown -> "shutdown"
     }
 }
 
 func verdict_text(v: Verdict) -> String {
-    match v {
-        Allow -> return "allowed"
-        Deny(why) -> return "denied: {why}"
-        NeedsApproval(who) -> return "needs approval from {who}"
+    return match v {
+        Allow -> "allowed"
+        Deny(why) -> "denied: {why}"
+        NeedsApproval(who) -> "needs approval from {who}"
     }
 }
 
