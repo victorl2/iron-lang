@@ -1,0 +1,14 @@
+circle 6 3
+now 2
+circle 6 3
+now 4
+circle 6 3
+now 5 4
+8 8
+circle 16 8
+square 4
+square 5
+square 9
+circle 6 3
+square 6
+end 3 6

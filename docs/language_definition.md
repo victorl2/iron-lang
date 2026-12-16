@@ -5118,6 +5118,26 @@ keeps an operand that is in use by value, in every mode:
   `clear`, replacing or freeing the list; for a map, `put`, `remove` and
   `clear` as well) stops the program with a panic. Replacing an element
   where it is, and adding within the capacity, are not stopped.
+<!-- unreleased -->
+- An interface value, and an optional one, is never copied implicitly
+  either. The place it was read from is held for the operation instead:
+  when the value in it is released while the operation runs (the place is
+  assigned, or what it lies in is replaced or freed), the release waits
+  for the end of the operation. The operation goes on reading the value it
+  was given; a new read of the place sees the new value; a `drop` block of
+  the replaced value runs when the operation is done. This holds for a
+  variable, a field (behind a handle or a pointer as well), a global, an
+  element of a fixed array and an optional variable narrowed by a null
+  check. When the place lies in an element of a list (`xs[i].shape`), the
+  list is held as well, like a list in use by value: a change that would
+  move or free its buffer stops the program with a panic. It does not
+  hold for an element of a list of interface values or for a place in an
+  element that `remove` or `insert` shifts inside a bounded vector or
+  that `reverse` or a sort moves inside a list, and it does not cover a
+  change of the value where it is: a method of the interface that changes
+  its receiver, called on the place while the value is lent, can still
+  free what the operation reads.
+<!-- /unreleased -->
 
 An operand is kept when something that runs before the operation is done
 could free it: a later operand that is a call, a construction or anything
@@ -5137,7 +5157,7 @@ can change it.
 
 Not kept, and so not protected where the checker does not run: an operand
 in use by address (a `var` argument, the receiver of a method that changes
-it), an interface value, a set, an object that owns a list or holds an
+it), <!-- released: an interface value, --><!-- unreleased -->an interface value that is an element of a list, that lies in an element moved inside its buffer, or that is changed where it is by one of its methods,<!-- /unreleased --> a set, an object that owns a list or holds an
 interface value, a place that the function called changes by itself (`f(g)`
 where `f` assigns the global `g`), and a collection changed by the `drop`
 or `copy` block of its own elements while a built-in works on it. The

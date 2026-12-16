@@ -3293,6 +3293,23 @@ if(Python3_EXECUTABLE)
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             ENVIRONMENT "PF_BORROW_AREAS=typeview;PF_BORROW_MEMCHECK=1")
     endif()
+    # An interface value lent by value to an operation that runs code which
+    # replaces the place it was read from (#2023): an argument, a receiver,
+    # an optional, from a local a closure shares, a global, a field behind
+    # a handle, an element of a fixed array, a field of an element of a
+    # list. A default build accepts each
+    # program, and the generated code holds the place for the operation.
+    # Every program checks the numbers it reads and runs under valgrind.
+    # Seeds of their own.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME prog_fuzz_borrow_ifaceheld
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+                borrow $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_ifaceheld 1 150 -j4
+                --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_ifaceheld_runtime)
+        set_tests_properties(prog_fuzz_borrow_ifaceheld PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            ENVIRONMENT "PF_BORROW_AREAS=ifaceheld;PF_BORROW_MEMCHECK=1")
+    endif()
     # The same pointer with more drawn (#1639): where the channel reaches
     # (another task, a closure, a callee), a `shared` handle, an object that
     # carries the pointer, bodies inside one another. A program the rule

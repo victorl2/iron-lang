@@ -34,3 +34,18 @@ operand_slice_runs_copy block
 # `forEach` lends each element to the function, which replaces it (the
 # loop of #1538 inside the runtime).
 operand_for_each_element element
+# An interface value is changed where it is by a method of the interface
+# (a list it owns grows): nothing is released at the place, so the hold of
+# the place (#2023) has nothing to park (#2032).
+operand_interface_changed_in_place inplace
+# The place of a lent interface value lies in an element that is moved
+# inside its buffer, so the value is released at another address than the
+# held one: `remove` on a bounded vector shifts the elements without a pin
+# to stop it (#2045); `reverse()` on a list does not look at the pin
+# (#2020).
+operand_interface_bounded_shift shift
+operand_interface_element_reversed reversed
+# The function value that replaces a lent interface value is carried inside
+# an object given beside it: the keep looks at the types of the operands
+# and does not see it, for any kind of operand (#2050).
+operand_interface_function_in_object carried

@@ -1,0 +1,33 @@
+circle 6 1
+released circle 1
+now 4
+circle 6 2
+released circle 2
+nothing
+circle 9 10
+released circle 10
+circle 6 11
+released circle 11
+now 9
+circle 15 12
+released circle 12
+circle 24 13
+released circle 13
+now 25
+released circle 6
+total 24
+now 36
+released circle 11
+total 17
+now 49
+circle 60 21
+released circle 21
+now 64
+circle 3 22
+released circle 22
+circle 27 9
+released circle 9
+now 4
+end
+released circle 13
+released circle 12
