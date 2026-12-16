@@ -6914,6 +6914,7 @@ static Iron_Type *check_hash_method(TypeCtx *ctx, Iron_MethodCallExpr *mc,
     int nwant = 0;
     Iron_Type *result = NULL;
     bool mutator = false;
+    bool find = false;
     Iron_Type *bool_t = iron_type_make_primitive(IRON_TYPE_BOOL);
     Iron_Type *int_t = iron_type_make_primitive(IRON_TYPE_INT);
     Iron_Type *void_t = iron_type_make_primitive(IRON_TYPE_VOID);
@@ -6921,6 +6922,7 @@ static Iron_Type *check_hash_method(TypeCtx *ctx, Iron_MethodCallExpr *mc,
         if (strcmp(m, "put") == 0)         { want[0] = K; want[1] = V; nwant = 2; result = void_t; mutator = true; }
         else if (strcmp(m, "get") == 0)    { want[0] = K; nwant = 1; result = V; }
         else if (strcmp(m, "get_or") == 0) { want[0] = K; want[1] = V; nwant = 2; result = V; }
+        else if (strcmp(m, "find") == 0)   { want[0] = K; nwant = 1; result = V; find = true; }
         else if (strcmp(m, "has") == 0)    { want[0] = K; nwant = 1; result = bool_t; }
         else if (strcmp(m, "remove") == 0) { want[0] = K; nwant = 1; result = bool_t; mutator = true; }
         else if (strcmp(m, "len") == 0)    { result = int_t; }
@@ -6957,6 +6959,29 @@ static Iron_Type *check_hash_method(TypeCtx *ctx, Iron_MethodCallExpr *mc,
             emit_error(ctx, IRON_ERR_TYPE_MISMATCH, mc->args[i]->span, msg, NULL);
             return iron_type_make_primitive(IRON_TYPE_ERROR);
         }
+    }
+    /* `m.find(k) -> V?` is the lookup whose absent key is an ordinary
+     * outcome (#1874): a copy of the value, or null. It exists only where
+     * that answer can be given. A value that is or holds an interface or
+     * a nocopy part is lent by the table and never copied, and no optional
+     * holds a loan. A value type that is already optional would answer
+     * null both for an absent key and for a key mapped to null. Both are
+     * read with has() and get(). */
+    if (find && V && V->kind != IRON_TYPE_ERROR) {
+        const char *why = NULL;
+        if (V->kind == IRON_TYPE_NULLABLE)
+            why = "an absent key and a key mapped to null would both answer null";
+        else if (iron_type_map_value_lends(V))
+            why = "the map lends its values and never copies them, so there is no optional of one";
+        if (why) {
+            char msg[512];
+            snprintf(msg, sizeof(msg), "'find' is not available on '%s': %s",
+                     iron_type_to_string(recv, ctx->arena), why);
+            emit_error(ctx, IRON_ERR_NO_SUCH_METHOD, mc->span, msg,
+                       "test has(key), then read the value with get(key)");
+            return iron_type_make_primitive(IRON_TYPE_ERROR);
+        }
+        result = iron_type_make_nullable(ctx->arena, V);
     }
     if (mutator) {
         (void)iterated_collection_changed(ctx, mc->object, mc->span, "modify");
@@ -10739,7 +10764,7 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                     snprintf(msg, sizeof(msg), "'%s' has no method '%s'",
                              iron_type_to_string(obj_type_mc, ctx->arena), mc->method);
                     emit_error(ctx, IRON_ERR_NO_SUCH_METHOD, mc->span, msg,
-                               hk == 'M' ? "Map methods: put, get, get_or, has, remove, len, clear, keys, values, copy, take"
+                               hk == 'M' ? "Map methods: put, get, get_or, find, has, remove, len, clear, keys, values, copy, take"
                                          : "Set methods: add, has, remove, len, clear, values, copy, take");
                     result = iron_type_make_primitive(IRON_TYPE_ERROR);
                     mc->resolved_type = result;

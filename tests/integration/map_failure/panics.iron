@@ -1,0 +1,63 @@
+-- Map.get(key) is the accessor of a key the program knows is there: a
+-- missing key is a broken invariant and stops the program, naming this
+-- file and the line of the call, for a value the map copies out and for a
+-- value it lends (#1874). find(key) is the form for an ordinary absence.
+--
+-- map_failure_convention.sh runs the program once per case. A case is a
+-- line that ends in `-- @case NAME`: the program run with NAME must print
+-- "before", stop with "key not found in map", the line of the case as its
+-- site and the hint, and never print "after".
+interface Shape {
+    readonly func area() -> Float
+}
+
+object Square impl Shape {
+    val side: Float
+
+    readonly func area() -> Float {
+        return self.side * self.side
+    }
+}
+
+object Order {
+    val id: Int
+    val symbol: String
+}
+
+func main(args: [String]) {
+    val name = args[0]
+    var counts = Map[String, Int]()
+    counts.put("PETR4", 3)
+    var orders = Map[Int, Order]()
+    orders.put(1, Order(1, "PETR4"))
+    var history = Map[String, [Float]]()
+    history.put("PETR4", [38.5])
+    var shapes = Map[String, Shape]()
+    shapes.put("unit", Square(1.0))
+    var groups = Map[String, [Shape]]()
+    groups.put("all", [Square(2.0)])
+    var boxes = Map[String, Box[Order]]()
+    boxes.put("first", Box(Order(2, "VALE3")))
+    val handle = shared counts
+    var total = 0.0
+    println("before")
+    if name == "copied_int" { total = total + Float(counts.get("VALE3")) }        -- @case copied_int
+    if name == "copied_object" { total = total + Float(orders.get(2).id) }        -- @case copied_object
+    if name == "copied_list" { total = total + history.get("VALE3")[0] }          -- @case copied_list
+    if name == "copied_bound" {                                                   -- (the case is the next line)
+        val gone = counts.get("gone")                                             -- @case copied_bound
+        total = total + Float(gone)
+    }
+    if name == "lent_interface" { total = total + shapes.get("round").area() }    -- @case lent_interface
+    if name == "lent_list" { total = total + Float(groups.get("none").len()) }    -- @case lent_list
+    if name == "lent_box" { total = total + Float(boxes.get("second").unwrap().id) } -- @case lent_box
+    if name == "through_handle" { total = total + Float(handle.get("VALE3")) }    -- @case through_handle
+    if name == "after_remove" {                                                   -- (the case is two lines down)
+        val _ = counts.remove("PETR4")
+        total = total + Float(counts.get("PETR4"))                                -- @case after_remove
+    }
+    println("after {total}")
+    for (k, b) in boxes {
+        println("{k} {b.unwrap().id}")
+    }
+}

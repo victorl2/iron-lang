@@ -40,6 +40,7 @@ static const Iron_BorrowBuiltin BUILTINS[] = {
     { M, "put",    "key, value",   "key>self, value>self, restructures(self)" },
     { M, "get",    "key",          "self>result" },
     { M, "get_or", "key, default", "self>result, default>result" },
+    { M, "find",   "key",          "self>result" },
     { M, "remove", "key",          "restructures(self)" },
     { M, "clear",  "",             "restructures(self)" },
     { M, "keys",   "",             "self>result" },

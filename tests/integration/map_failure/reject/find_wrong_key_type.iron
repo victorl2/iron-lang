@@ -1,0 +1,6 @@
+-- expect: E0202
+func main() {
+    var counts = Map[String, Int]()
+    counts.put("PETR4", 3)
+    println("{counts.find(4) == null}")
+}

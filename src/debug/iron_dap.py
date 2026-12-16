@@ -805,7 +805,7 @@ TOKEN = re.compile(r'\s*(?:(\d+\.\d+)|(0[xX][0-9a-fA-F]+|0[bB][01]+|\d+)|("(?:[^
 BINARY = {"or": 1, "and": 2, "==": 3, "!=": 3, "<": 4, ">": 4, "<=": 4, ">=": 4,
           "|": 5, "^": 6, "&": 7, "<<": 8, ">>": 8,
           "+": 9, "-": 9, "*": 10, "/": 10, "%": 10}
-IRON_ONLY = re.compile(r'\b(and|or|not)\b|\.\s*(len|is_empty|has|get|get_or|contains)\s*\(|'
+IRON_ONLY = re.compile(r'\b(and|or|not)\b|\.\s*(len|is_empty|has|get|get_or|find|contains)\s*\(|'
                        r'\blen\s*\(|"')
 
 
@@ -1385,7 +1385,7 @@ class IronEval:
             return self.length(v) == 0
         if name == "to_string" and not args and not isinstance(v, Ref):
             return text_of(v)
-        if isinstance(v, Ref) and name in ("has", "get", "get_or", "contains") and args:
+        if isinstance(v, Ref) and name in ("has", "get", "get_or", "find", "contains") and args:
             kids = self.children(v)
             is_list = v.text.startswith("[")
             # A set's items are named [0], [1]... like a map's integer keys:
@@ -1398,7 +1398,7 @@ class IronEval:
             key = fmt(args[0])
             for c in kids:
                 cname = str(c.get("name", ""))
-                if not is_list and cname == "[%s]" % key and name in ("has", "get", "get_or"):
+                if not is_list and cname == "[%s]" % key and name in ("has", "get", "get_or", "find"):
                     if name == "has":
                         return True
                     return self.value("", str(c.get("value", "")), c.get("variablesReference", 0),
@@ -1412,6 +1412,8 @@ class IronEval:
                 return False
             if name == "get_or" and len(args) == 2:
                 return args[1]
+            if name == "find" and len(args) == 1 and not is_list:
+                return None             # a V?: null when the key is absent
             raise IronEvalError("key not found in map")
         raise IronEvalError("`.%s()` is not available while debugging" % name)
 
