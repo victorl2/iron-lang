@@ -637,9 +637,21 @@ Iron_Result_TcpListener_Error iron_net_tcp_listen_raw(Iron_String host, int64_t 
                        (const char*)&v6only, sizeof(v6only));
         }
 
+        /* On POSIX SO_REUSEADDR lets a listener take a port whose earlier
+         * connections are still in TIME_WAIT (a server that restarts); a
+         * port that has a listener is still refused with EADDRINUSE.
+         *
+         * On Windows the option means something else: the bind succeeds on
+         * a port that already has a listener, and which of the two then
+         * gets a connection is not defined. A listen on a port in use
+         * returned a listener there instead of NetError.AddressInUse
+         * (#2025). Windows needs no option to bind a port right after its
+         * listener closed, so none is set. */
+#ifndef _WIN32
         int one = 1;
         setsockopt((iron_sock_t)s, SOL_SOCKET, SO_REUSEADDR,
                    (const char*)&one, sizeof(one));
+#endif
 
         if (bind(s, ai->ai_addr, (socklen_t)ai->ai_addrlen) != 0) {
             last_err = IRON_NET_LAST_ERR();
