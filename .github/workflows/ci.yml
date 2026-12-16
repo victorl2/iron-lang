@@ -105,6 +105,10 @@ jobs:
             libgl1-mesa-dev libx11-dev libxrandr-dev libxinerama-dev \
             libxcursor-dev libxi-dev libasound2-dev
 
+      - name: Headless display for the raylib tests
+        if: needs.changes.outputs.ci == 'true' && runner.os == 'Linux'
+        run: sudo apt-get install -y --no-install-recommends xvfb libgl1-mesa-dri fonts-dejavu-core
+
       - name: Install dependencies (macOS)
         if: needs.changes.outputs.ci == 'true' && runner.os == 'macOS'
         run: |
@@ -373,6 +377,9 @@ jobs:
             openssl libssl-dev \
             libgl1-mesa-dev libx11-dev libxrandr-dev libxinerama-dev \
             libxcursor-dev libxi-dev libasound2-dev
+
+      - name: Headless display for the raylib tests
+        run: sudo apt-get install -y --no-install-recommends xvfb libgl1-mesa-dri fonts-dejavu-core
 
       - name: Install pytest-lsp
         # Phase 2 M1 LSP Core: Release job mirrors Debug job pytest-lsp
