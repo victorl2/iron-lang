@@ -2088,14 +2088,17 @@ if(NOT WIN32)
     # A match arm that reads a payload in place after its subject was
     # replaced (#1571): rejected on every build, and the same programs read
     # freed memory, or stop at a run-time pin, when built with
-    # --no-borrow-check; the near misses run clean.
+    # --no-borrow-check; the near misses run clean. Where other code can
+    # reach the subject the generated code holds it for the arm (#1994):
+    # those programs, and the shapes a default build accepts
+    # (tests/integration/match_held), run clean and leak nothing.
     if(NOT WIN32)
         add_test(
             NAME test_borrow_match_view_memcheck
             COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/borrow_match_view_memcheck.sh $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
         )
         set_tests_properties(test_borrow_match_view_memcheck PROPERTIES
-            LABELS "integration;borrow" TIMEOUT 900
+            LABELS "integration;borrow" TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "borrow_match_view_memcheck (OK|SKIPPED)")
     endif()
     # What the thread rule accepts runs clean under the thread sanitizer
@@ -3244,6 +3247,23 @@ if(Python3_EXECUTABLE)
     set_tests_properties(prog_fuzz_borrow_matchview PROPERTIES
         LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 600
         ENVIRONMENT "PF_BORROW_AREAS=matchview")
+    # A match arm that reads a payload in place while code it cannot see
+    # into replaces the subject (#1994): through a second handle, a `var`
+    # parameter given the same variable, a function value, an element
+    # assignment. A default build accepts each program, and the generated
+    # code holds the subject for the arm. Every program checks the numbers
+    # it reads and runs under valgrind: a read of freed memory, a leak and
+    # a wrong value fail. Seeds of their own.
+    find_program(IRON_MATCHHELD_VALGRIND valgrind)
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME prog_fuzz_borrow_matchheld
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+                borrow $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_matchheld 1 150 -j4
+                --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_matchheld_runtime)
+        set_tests_properties(prog_fuzz_borrow_matchheld PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            ENVIRONMENT "PF_BORROW_AREAS=matchheld;PF_BORROW_MEMCHECK=1")
+    endif()
     # The same pointer with more drawn (#1639): where the channel reaches
     # (another task, a closure, a callee), a `shared` handle, an object that
     # carries the pointer, bodies inside one another. A program the rule

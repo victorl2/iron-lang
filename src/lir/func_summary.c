@@ -238,6 +238,13 @@ IronLIR_FuncSummaryEntry *iron_lir_compute_func_summaries(IronLIR_Module *module
                                    strcmp(callee, "$hold_pin") == 0 ||
                                    strcmp(callee, "$hold_unpin") == 0))
                         continue;
+                    /* Taking the hold of a match subject, and moving one
+                     * along with a replaced element, frees nothing (#1994);
+                     * its end may release what was parked and stays
+                     * pessimistic like any other glue. */
+                    if (callee && (strcmp(callee, "$match_hold") == 0 ||
+                                   strcmp(callee, "$match_moved") == 0))
+                        continue;
                     if (!callee) {
                         /* extern / indirect-unresolved → fully pessimistic. */
                         summary_or_into(&cur, iron_lir_func_summary_pessimistic());

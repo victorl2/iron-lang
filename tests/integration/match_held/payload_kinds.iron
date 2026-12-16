@@ -1,0 +1,78 @@
+-- #1994: an interface payload, a nocopy payload, an object with a list and a recursive enum are kept as a list is.
+interface Show {
+    readonly func show() -> String
+}
+object Label impl Show {
+    val text: String
+    val parts: [Int]
+    readonly func show() -> String { return "{self.text} {self.parts.len()}" }
+}
+nocopy object Token {
+    val n: Int
+    val xs: [Int]
+}
+object Job {
+    val n: Int
+    val steps: [Int]
+}
+enum Tree {
+    Leaf(Int),
+    Node(Tree, Tree)
+}
+enum Slot {
+    Full(Show),
+    Tok(Token),
+    Run(Job),
+    Sub(Tree),
+    Empty
+}
+object Cell {
+    var s: Slot
+    init() {
+        self.s = Slot.Empty
+    }
+}
+func depth(t: Tree) -> Int {
+    match t {
+        Tree.Leaf(n) -> return 1
+        Tree.Node(l, r) -> return 1 + depth(r)
+    }
+    return 0
+}
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func wipe(c: shared Cell) {
+    c.s = Slot.Empty
+}
+func look(c: shared Cell, k: shared Cell) {
+    match c.s {
+        Slot.Full(v) -> {
+            wipe(k)
+            println(v.show())
+        }
+        Slot.Tok(t) -> {
+            wipe(k)
+            println("{t.xs[0]} {t.n}")
+        }
+        Slot.Run(j) -> {
+            wipe(k)
+            println("{j.steps[2]}")
+        }
+        Slot.Sub(t) -> {
+            wipe(k)
+            println("{depth(t)}")
+        }
+        Slot.Empty -> println("empty")
+    }
+}
+func main() {
+    val c = shared Cell()
+    c.s = Slot.Full(Label(name(1), [1, 2, 3]))
+    look(c, c)
+    c.s = Slot.Tok(Token(4, [5, 6]))
+    look(c, c)
+    c.s = Slot.Run(Job(1, [1, 2, 3]))
+    look(c, c)
+    c.s = Slot.Sub(Tree.Node(Tree.Leaf(1), Tree.Node(Tree.Leaf(2), Tree.Leaf(3))))
+    look(c, c)
+    look(c, c)
+}

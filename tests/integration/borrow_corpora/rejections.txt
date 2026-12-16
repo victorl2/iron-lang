@@ -12,6 +12,25 @@
 #   over-rejection         the program is correct: a precision gap in the checker
 #   needs-summaries        correct, and accepted once summaries cover the call
 tests/integration/debug/panic_null.iron | E0374 | raw-memory
+tests/integration/match_held/break_and_continue.iron | E0377 | correct-rejection
+tests/integration/match_held/closure_in_field.iron | E0377 | correct-rejection
+tests/integration/match_held/element_assigned.iron | E0377 | correct-rejection
+tests/integration/match_held/element_field.iron | E0377 | correct-rejection
+tests/integration/match_held/element_get.iron | E0377 | correct-rejection
+tests/integration/match_held/fixed_array_element.iron | E0377 | correct-rejection
+tests/integration/match_held/function_value.iron | E0377 | correct-rejection
+tests/integration/match_held/handle_released.iron | E0377 | correct-rejection
+tests/integration/match_held/holder_replaced.iron | E0377 | correct-rejection
+tests/integration/match_held/named_like_runtime.iron | E0377 | correct-rejection
+tests/integration/match_held/nested_same_place.iron | E0377 | correct-rejection
+tests/integration/match_held/payload_kinds.iron | E0377 | correct-rejection
+tests/integration/match_held/place_after_store.iron | E0377 | correct-rejection
+tests/integration/match_held/recursion.iron | E0377 | correct-rejection
+tests/integration/match_held/return_in_arm.iron | E0377 | correct-rejection
+tests/integration/match_held/same_handle.iron | E0377 | correct-rejection
+tests/integration/match_held/second_handle.iron | E0377 | correct-rejection
+tests/integration/match_held/var_parameter_twice.iron | E0377 | correct-rejection
+tests/integration/match_held_quiet.iron | E0377 | over-rejection
 tests/integration/operand_kept/kept_function_values.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_handles_and_values.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_map_lookup.iron | E0377 | correct-rejection

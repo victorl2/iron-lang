@@ -1991,6 +1991,7 @@ static void emit_enum_decl(EmitCtx *ctx, IronLIR_TypeDecl *td) {
                 iron_strbuf_appendf(&ctx->struct_bodies,
                     "static void %s_free(%s *v) {\n"
                     "    if (!v) return;\n"
+                    "    if (iron_match_park(v, sizeof(*v), _Alignof(__typeof__(*v)))) return;\n"
                     "    switch (v->tag) {\n%s    default: break;\n    }\n}\n"
                     "static void %s_drop(%s *v) { %s_free(v); }\n\n",
                     mangled, mangled, iron_strbuf_get(&body), mangled, mangled, mangled);

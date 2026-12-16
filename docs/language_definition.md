@@ -5238,8 +5238,20 @@ copy what is needed (`val kept = steps.copy()`). The rule in full:
   pointer to the object that holds it, through a `var` parameter that
   may be given the same variable, or by a function value whose body is
   not known where it is called. This is `E0377` where borrow checking is
-  on. A program built without it is not checked for these and can read
-  freed memory.
+  on. A program built without it is accepted, and the generated code
+  holds the subject for the arm: when the value the arm matched is
+  released while the arm runs, the release waits for the end of the arm.
+  The arm goes on reading the payload it matched; a new read of the
+  subject, in the arm or in what it calls, sees the new value; a `drop`
+  block of the replaced value runs when the arm ends. The hold is taken
+  for every subject that other code can reach (a field of the receiver or
+  behind a handle or a pointer, a global, a `var` parameter, a variable a
+  closure shares, an element of a list or of a fixed array) and costs
+  nothing for a subject that is a local of the function. It does not
+  cover the binding of a type match on such a variable, which is the
+  variable itself, nor an element that `reverse()` or a sort moved
+  inside its list before it was assigned, nor an element of a list kept
+  in columns (`layout: soa`).
 <!-- /unreleased -->
 
 #### 6.9.8 A task shares only what is safe to share

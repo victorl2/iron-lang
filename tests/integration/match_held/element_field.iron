@@ -1,0 +1,40 @@
+-- #1994: the subject is a field of an element and the whole element is
+-- assigned by a function value: the hold on the field follows the element
+-- into the copy it is released from.
+enum Bag {
+    Items([Int]),
+    None
+}
+
+object Shelf {
+    var b: Bag
+    var n: Int
+    init(n: Int) {
+        self.b = Bag.Items([n, n + 1, n + 2])
+        self.n = n
+    }
+}
+
+var shelves: [Shelf] = [Shelf(1), Shelf(10)]
+
+func change() {
+    shelves[0] = Shelf(100)
+}
+
+func run(f: func() -> Void) {
+    match shelves[0].b {
+        Bag.Items(xs) -> {
+            f()
+            println("{xs[0]} {xs[2]}")
+        }
+        Bag.None -> println("none")
+    }
+    match shelves[0].b {
+        Bag.Items(xs) -> println("{xs[0]}")
+        Bag.None -> println("none")
+    }
+}
+
+func main() {
+    run(change)
+}

@@ -3565,6 +3565,221 @@ def area_matchview(g):
     return b
 
 
+def area_matchheld(g):
+    """A match arm that reads a payload in place while its subject is
+    replaced by code the arm cannot see into (#1994): a default build
+    accepts the program, and the generated code holds the place of the
+    subject for the arm, so the release of the replaced value waits for the
+    end of the arm.
+
+    `payload` is what the arm binds and reads in place: a list, an object
+    with a list, a nocopy object, an interface value, a value of a
+    recursive enum. `route` is how the subject is reached and replaced:
+
+      handle2   a field behind a handle, replaced through a second handle
+      handle1   the same, through the handle the match reads through
+      vartwin   a `var` parameter, replaced through another `var`
+                parameter that is given the same variable
+      fnparam   a global, replaced by a function value the arm runs
+      fnfield   a field behind a handle, replaced by a closure kept in a
+                field of another object
+      boxed     a local a closure shares, replaced by that closure
+      selfmeth  a field of the receiver, replaced by a function value
+      holder    the object the subject is a field of is replaced through
+                a second handle
+      elem      an element of a global list (`xs[0]` or `xs.get(0)`),
+                assigned where it is by a function value
+      fixed     the same for an array of fixed size
+
+    `op` is what the place holds afterwards (`empty`, `refill`), `how` is
+    the arm: it reads after the change (`direct`), after two changes
+    (`twice`), returns the payload's number (`ret`), runs in a loop of
+    three rounds (`loop`), leaves the loop by `break` (`brk`), matches the
+    same place again after the change (`nest`).
+
+    Every program checks what it reads against what the arm matched (a
+    wrong number stops the run at an index out of range), and the test
+    runs it under valgrind (PF_BORROW_MEMCHECK): a read of freed memory, a
+    leak of the parked value and a wrong value all fail. Near misses
+    (`g.safe`): the change is of another variable or object (`other`),
+    comes after the match (`after`), or is the last thing the arm does
+    (`last`)."""
+    g.family = 'matchheld'
+    payload = g.pick('list', 'list', 'obj', 'nocopy', 'iface', 'rec')
+    route = g.pick('handle2', 'handle1', 'vartwin', 'fnparam', 'fnfield', 'boxed', 'selfmeth',
+                   'holder', 'elem', 'fixed')
+    op = g.pick('empty', 'refill')
+    how = g.pick('direct', 'direct', 'twice', 'ret', 'loop', 'brk', 'nest')
+    near = g.pick(None, None, None, None, 'other', 'after', 'last')
+    if near == 'other' and route not in ('handle2', 'vartwin', 'fnparam', 'elem'):
+        near = None
+    if near in ('after', 'last') and how in ('ret', 'loop', 'brk', 'nest', 'twice'):
+        how = 'direct'
+
+    if payload == 'list':
+        full = lambda k: f'MBag.Full([{k}, 2, 3])'
+        got = lambda v: f'{v}[0]'
+    elif payload == 'obj':
+        g.tops.append('object MJob {\n    val n: Int\n    val steps: [Int]\n}')
+        full = lambda k: f'MBag.Full(MJob(1, [{k}, 2, 3]))'
+        got = lambda v: f'{v}.steps[0]'
+    elif payload == 'nocopy':
+        g.tops.append('nocopy object MTok {\n    val n: Int\n    val steps: [Int]\n}')
+        full = lambda k: f'MBag.Full(MTok(1, [{k}, 2, 3]))'
+        got = lambda v: f'{v}.steps[0]'
+    elif payload == 'iface':
+        g.tops.append('interface MShow {\n    readonly func first() -> Int\n}')
+        g.tops.append('object MLab impl MShow {\n    val n: Int\n    val parts: [Int]\n'
+                      '    readonly func first() -> Int { return self.parts[0] }\n}')
+        full = lambda k: f'MBag.Full(MLab(1, [{k}, 2, 3]))'
+        got = lambda v: f'{v}.first()'
+    else:
+        full = lambda k: f'MBag.Full(MBag.Full(MBag.Empty, {k}), 7)'
+        got = lambda v: f'mdepth({v})'
+    ptype = {'list': '[Int]', 'obj': 'MJob', 'nocopy': 'MTok', 'iface': 'MShow',
+             'rec': 'MBag, Int'}[payload]
+    g.tops.append(f'enum MBag {{\n    Full({ptype}),\n    Empty\n}}')
+    if payload == 'rec':
+        g.tops.append('func mdepth(b: MBag) -> Int {\n    match b {\n'
+                      '        MBag.Full(inner, n) -> return n + mdepth(inner)\n'
+                      '        MBag.Empty -> return 0\n    }\n    return 0\n}')
+    pat = lambda v: f'MBag.Full({v}, {v}n)' if payload == 'rec' else f'MBag.Full({v})'
+    g.tops.append('var mnone: [Int] = []')
+    g.tops.append('func mbeat(n: Int, want: Int) {\n    if n != want {\n        println("{mnone[5]}")\n    }\n}')
+    g.tops.append('func mrun(f: func() -> Void) {\n    f()\n}')
+    g.tops.append('func mquiet() {\n    mbeat(0, 0)\n}')
+    fresh = 'MBag.Empty' if op == 'empty' else full(50)
+    later = None if op == 'empty' else 50      # what the place holds after the change
+    hold = ('object MHold {\n    var s: MBag\n    init() {\n'
+            f'        self.s = {full(1)}\n    }}\n}}')
+    b = Body()
+    params, subj, change, call, pre = '', None, None, None, []
+
+    if route in ('handle2', 'handle1'):
+        g.tops.append(hold)
+        g.tops.append(f'func mwipe(h: shared MHold) {{\n    h.s = {fresh}\n}}')
+        params, subj, change = 'a: shared MHold, c: shared MHold', 'a.s', 'mwipe(c)'
+        b.line('val mh = shared MHold()')
+        b.line('val mk = shared MHold()' if near == 'other' else 'val mk = mh')
+        call = 'mscene(mh, mh)' if route == 'handle1' else 'mscene(mh, mk)'
+    elif route == 'vartwin':
+        params, subj, change = 'var ms: MBag, var mq: MBag', 'ms', f'mq = {fresh}'
+        b.line(f'var ma = {full(1)}')
+        b.line(f'var mb = {full(1)}')
+        call = 'mscene(ma, mb)' if near == 'other' else 'mscene(ma, ma)'
+    elif route == 'fnparam':
+        g.tops.append(f'var gms = {full(1)}')
+        g.tops.append(f'func mchange() {{\n    gms = {fresh}\n}}')
+        params, subj, change = 'f: func() -> Void', 'gms', 'f()'
+        call = 'mscene(mquiet)' if near == 'other' else 'mscene(mchange)'
+    elif route == 'fnfield':
+        g.tops.append(hold)
+        g.tops.append('object MRun {\n    val f: func() -> Void\n}')
+        params, subj, change = 'a: shared MHold, r: MRun', 'a.s', 'r.f()'
+        b.line('val mh = shared MHold()')
+        b.line(f'val mr = MRun(func() {{\n    mh.s = {fresh}\n}})')
+        call = 'mscene(mh, mr)'
+    elif route == 'boxed':
+        params, subj, change = '', 'ms', 'mrun(mf)'
+        pre = [f'var ms = {full(1)}', f'val mf = func() {{\n    ms = {fresh}\n}}']
+        call = 'mscene()'
+    elif route == 'selfmeth':
+        params, subj, change = 'f: func() -> Void', 'self.s', 'f()'
+        b.line('var mh = MHold()')
+        call = f'mh.mscene(func() {{\n    mh.s = {fresh}\n}})'
+    elif route == 'holder':
+        g.tops.append(hold)
+        g.tops.append('object MTop {\n    var h: MHold\n    init() {\n        self.h = MHold()\n    }\n}')
+        g.tops.append('func mswap(t: shared MTop) {\n    t.h = MHold()\n}')
+        params, subj, change = 'a: shared MTop, c: shared MTop', 'a.h.s', 'mswap(c)'
+        b.line('val mt = shared MTop()')
+        b.line('val mk = mt')
+        call = 'mscene(mt, mk)'
+        later = 1
+    else:
+        if route == 'elem':
+            g.tops.append('var gxs: [MBag] = []')
+            b.line(f'gxs.push({full(1)})')
+            b.line(f'gxs.push({full(2)})')
+        else:
+            g.tops.append(f'var gxs: [MBag; 2] = [{full(1)}, {full(2)}]')
+        g.tops.append(f'func mchange() {{\n    gxs[0] = {fresh}\n}}')
+        params, subj, change = 'f: func() -> Void', g.pick('gxs[0]', 'gxs[0]', 'gxs.get(0)'), 'f()'
+        call = 'mscene(mquiet)' if near == 'other' else 'mscene(mchange)'
+    changed = near != 'other'       # the place holds `later` after `change`
+
+    g.tag(payload, route, op, how, near or 'breaks')
+    L = Body(1 if route != 'selfmeth' else 2)
+    for x in pre:
+        L.line(x)
+    L.line('var mwant = 1')
+    L.line('var mhits = 0')
+    hits = 1
+    def arm(body_lines):
+        L.open(f'match {subj}')
+        L.open(f'{pat("v")} ->')
+        L.line('mhits += 1')
+        for x in body_lines:
+            L.line(x)
+        L.close()
+        L.line('MBag.Empty -> mbeat(0, 0)')
+        L.close()
+    read = f'mbeat({got("v")}, mwant)'
+    if near == 'after':
+        arm([read])
+        L.line(change)
+    elif near == 'last':
+        arm([read, change])
+    elif how == 'direct':
+        arm([change, read])
+    elif how == 'twice':
+        arm([change, read, change, read])
+    elif how == 'ret':
+        arm([change, f'return {got("v")}'])
+    elif how in ('loop', 'brk'):
+        L.line('var mi = 0')
+        L.open('while mi < 3')
+        body = [change, read]
+        if changed and later is not None:
+            body.append(f'mwant = {later}')
+        if how == 'brk':
+            body += ['if mi == 1 {', '    break', '}']
+        arm(body)
+        L.line('mi += 1')
+        L.close()
+        rounds = 2 if how == 'brk' else 3
+        hits = rounds if (not changed or later is not None) else 1
+    else:
+        L.open(f'match {subj}')
+        L.open(f'{pat("v")} ->')
+        L.line('mhits += 1')
+        L.line(change)
+        L.open(f'match {subj}')
+        L.open(f'{pat("w")} ->')
+        L.line('mhits += 1')
+        L.line(f'mbeat({got("w")}, {later if changed and later is not None else 1})')
+        L.close()
+        L.line('MBag.Empty -> mbeat(0, 0)')
+        L.close()
+        L.line(read)
+        L.close()
+        L.line('MBag.Empty -> mbeat(0, 0)')
+        L.close()
+        hits = 2 if (not changed or later is not None) else 1
+    L.line(f'mbeat(mhits, {hits})')
+    L.line('return 0')
+    body = '\n'.join(L.lines)
+    if route == 'selfmeth':
+        g.tops.append(hold[:-1] + f'    func mscene({params}) -> Int {{\n{body}\n    }}\n}}')
+    else:
+        g.tops.append(f'func mscene({params}) -> Int {{\n{body}\n}}')
+    b.line(f'mbeat({call}, {1 if how == "ret" else 0})')
+    b.line('println("done")')
+    g.safe = near is not None
+    g.must = False
+    return b
+
+
 AREAS = {'lang': area_lang, 'iter2': area_iter, 'conc': area_conc, 'shapes': area_shapes,
          'views': area_views, 'comptime': area_comptime, 'stdlib': area_stdlib}
 # against the 11 of pf_borrow's own families (life 5, iter 3, consume 2,
@@ -3575,7 +3790,8 @@ OLD = {'life': 5, 'iter': 3, 'consume': 2, 'pinned': 1}
 # the seeds above stay what they were (the test `prog_fuzz_borrow_operands`).
 OWN = {'operand': area_operand, 'chanlocal': area_chanlocal, 'chanreach': area_chanreach,
        'wide': area_wide, 'blocks': area_blocks, 'clash': area_clash, 'values': area_values,
-       'elempath': area_elempath, 'hcopy': area_hcopy, 'matchview': area_matchview}
+       'elempath': area_elempath, 'hcopy': area_hcopy, 'matchview': area_matchview,
+       'matchheld': area_matchheld}
 
 
 def choose(g):
@@ -3658,6 +3874,22 @@ def settle(g, res):
             # run stops at the pin of the list
             res['detail'] = f'built to stop at the pin of the list and did not ({",".join(g.tags)}): {st}'
             st = res['status'] = 'missed'
+    if g.family == 'matchheld':
+        # accepted without a flag, and the run goes to its end with the
+        # numbers the arm matched (area_matchheld): the hold kept the
+        # payload. With the checker the change that may reach the subject
+        # is E0377 (`reject_ran`; `false_reject` for a near miss the "may"
+        # also covers), and a break the checker accepts fails.
+        if st in ('clean', 'false_reject') and g.safe:
+            st = res['status'] = 'agree'
+        elif st == 'reject_ran' and not g.safe and res.get('code') == 'E0377':
+            st = res['status'] = 'agree'
+        elif st in ('clean', 'reject_ran'):
+            res['detail'] = f'a subject that is replaced under its arm and no E0377 with the checker ({",".join(g.tags)})'
+            st = res['status'] = 'missed'
+        elif st != 'missed':
+            res['detail'] = f'a held subject: {st} ({",".join(g.tags)}): {res.get("detail", "")}'
+            st = res['status'] = 'over_reject' if st == 'rejected' else 'missed'
     if g.family == 'chanreach' and g.safe and st == 'false_reject' and 'chan_outlives' not in g.tags:
         # the near misses are exact: the local outlives the channel
         res['status'] = 'over_reject'
