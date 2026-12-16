@@ -1278,7 +1278,15 @@ static IronLIR_ValueId lir_storage_chain_root(IronLIR_Func *fn, IronLIR_ValueId 
         IronLIR_Instr *cur = fn->value_table[vid];
         if (!cur) break;
         if (cur->kind == IRON_LIR_GET_FIELD) { vid = cur->field.object; continue; }
-        if (cur->kind == IRON_LIR_GET_INDEX && lir_vid_is_bvec(fn, cur->index.array)) {
+        /* An element of a bounded vector is inside the vector's storage.
+         * An element of a list of interface values is addressed by its
+         * list and its position (a row, #1574), and a store through that
+         * address changes the list value itself: another implementor
+         * moves the element between the per-type arrays and changes
+         * their counts. A forwarded copy of the list took that change
+         * and the variable freed the old element again (#2114). */
+        if (cur->kind == IRON_LIR_GET_INDEX &&
+            lir_set_index_writes_slot(fn, cur->index.array)) {
             vid = cur->index.array;
             continue;
         }
