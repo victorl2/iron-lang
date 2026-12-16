@@ -1,0 +1,175 @@
+name: Publish extension
+
+# Uploads the four VS Code packages of a tagged release to the Marketplace
+# with Trusted Publishing: no token is stored anywhere. The Marketplace policy
+# of the publisher IronLanguage trusts exactly this file and the environment
+# `marketplace` (docs/dev/vscode-marketplace.md).
+#
+# It starts when the Release workflow has finished for a published release,
+# and does nothing unless that run succeeded as a whole: the packages were
+# built from the release's own ironls archives, attached, and every build,
+# test and archive check of the release passed. It can also be started by
+# hand, by default as a dry run that prints what would be uploaded.
+#
+# A version number can be uploaded once. `plan` therefore checks everything
+# without any credential, and `publish`, the only job that can reach the
+# Marketplace, runs last, repeats the checks on the files it received, and
+# uploads only what the Marketplace does not have yet, so a rerun after a
+# partial upload finishes it instead of failing.
+
+on:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag whose packages to publish (for example v8.1.0-alpha)'
+        required: true
+      dry_run:
+        description: 'Check everything and print what would be uploaded; upload nothing'
+        type: boolean
+        default: true
+
+# One at a time, and never cancelled halfway through an upload.
+concurrency:
+  group: publish-extension
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  plan:
+    # Release also runs for pushes to main (the dev build), pull requests and
+    # manual runs: only its run for a published release publishes.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.event == 'release' && github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      packages: ${{ steps.plan.outputs.packages }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Resolve the release
+        id: tag
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          # The head branch of a run for a release is the release's tag.
+          RUN_TAG: ${{ github.event.workflow_run.head_branch }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          tag="${INPUT_TAG:-$RUN_TAG}"
+          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::not a release tag: $tag"; exit 1
+          fi
+          # The tag must exist, and be the commit the Release run built.
+          commit="$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" -q .sha)"
+          if [[ -n "${RUN_SHA:-}" && "$commit" != "$RUN_SHA" ]]; then
+            echo "::error::$tag is $commit, the Release run built $RUN_SHA"; exit 1
+          fi
+          # A published release, not a draft.
+          draft="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" -q .draft)"
+          [[ "$draft" == false ]] || { echo "::error::the release $tag is a draft"; exit 1; }
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      # The checks come from the default branch, with this file, not from the tag.
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Download the packages of the release
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          set -euo pipefail
+          mkdir packages
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir packages \
+            --pattern 'iron-lsp-*.vsix' --pattern 'iron-lsp-*.vsix.sha256'
+          ls -l packages
+
+      # Four packages, each matching its checksum and the tag (publisher,
+      # version, target, pre-release flag), and a version higher than every
+      # version on the Marketplace. Refuses otherwise; asks no credential.
+      - name: Plan
+        id: plan
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          set -euo pipefail      # a refusal must fail the step, not only the left side of the pipe
+          node editors/vscode/publish-plan.mjs "$TAG" packages | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Dry run
+        if: github.event_name == 'workflow_dispatch' && inputs.dry_run
+        run: |
+          echo "Dry run, nothing is uploaded. Start the workflow again with dry_run off to upload what the plan lists." | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vscode-packages
+          path: packages/
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: plan
+    # Last, and only from main: the Marketplace credential exists in this job alone.
+    if: >-
+      needs.plan.outputs.packages != '' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_run' || !inputs.dry_run)
+    runs-on: ubuntu-latest
+    environment: marketplace
+    permissions:
+      contents: read
+      id-token: write          # lets vsce ask GitHub for the OIDC token it exchanges
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: editors/vscode/package-lock.json
+      - uses: actions/download-artifact@v4
+        with:
+          name: vscode-packages
+          path: packages
+
+      # vsce as locked in editors/vscode/package-lock.json; no install scripts.
+      - name: Install vsce
+        working-directory: editors/vscode
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts
+          npx vsce --version
+          npx vsce publish --help | grep -q -- '--oidc'
+
+      # Again, on the files this job received and the Marketplace as it is now.
+      - name: Plan
+        id: plan
+        env:
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: node editors/vscode/publish-plan.mjs "$TAG" packages
+
+      # One package at a time: vsce exchanges a new OIDC token for each, since
+      # a token can be exchanged once and the credential lasts 15 minutes. The
+      # target and the pre-release flag are inside each package.
+      # --skip-duplicate: a package the Marketplace already has, but does not
+      # list yet because it is still verifying it, is skipped.
+      - name: Publish
+        working-directory: editors/vscode
+        env:
+          PACKAGES: ${{ steps.plan.outputs.packages }}
+        run: |
+          set -euo pipefail
+          while IFS= read -r file; do
+            [[ -n "$file" ]] || continue
+            echo "::group::$file"
+            npx vsce publish --oidc --skip-duplicate --packagePath "../../packages/$file"
+            echo "::endgroup::"
+            echo "Uploaded $file" >> "$GITHUB_STEP_SUMMARY"
+          done <<< "$PACKAGES"

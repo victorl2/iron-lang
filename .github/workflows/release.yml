@@ -907,6 +907,44 @@ jobs:
             build/ironls-v*-macos-${{ matrix.arch }}.tar.gz
             build/ironls-v*-macos-${{ matrix.arch }}.tar.gz.sha256
 
+  # The four VS Code packages of a tagged release (docs/dev/vscode-marketplace.md),
+  # built from the ironls archives the jobs above attached: the macOS ones
+  # after signing. Development builds get theirs from package-dev-vsix.
+  vscode-packages:
+    if: >-
+      !cancelled() && needs.stamp.outputs.channel == '' && github.event_name != 'pull_request' && !inputs.dry_run &&
+      needs.package.result == 'success' && needs.build-windows.result == 'success' &&
+      needs.sign-and-notarize-macos.result == 'success'
+    needs: [stamp, package, build-windows, sign-and-notarize-macos]
+    runs-on: ubuntu-latest
+    env:
+      RELEASE_TAG: ${{ needs.stamp.outputs.artifact_tag }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0          # the script reads the standard library from the tag
+          ref: ${{ needs.stamp.outputs.revision }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: editors/vscode/package-lock.json
+      - name: Build the packages from the release's own assets
+        run: scripts/vscode-release-packages.sh "$RELEASE_TAG" dist/vscode
+      - name: Four packages, each with its checksum
+        run: |
+          cd dist/vscode
+          test "$(ls iron-lsp-*.vsix | wc -l)" -eq 4
+          sha256sum --check --strict ./*.sha256
+      - name: Attach to the release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          files: |
+            dist/vscode/iron-lsp-*.vsix
+            dist/vscode/iron-lsp-*.vsix.sha256
+
   upload-install-script:
     if: needs.stamp.outputs.channel == '' && github.event_name != 'pull_request' && !inputs.dry_run
     needs: [scope, stamp, test]
