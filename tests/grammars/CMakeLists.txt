@@ -179,7 +179,9 @@ if(IRON_BUILD_GRAMMARS AND IRON_NPM_EXECUTABLE AND IRON_NODE_EXECUTABLE AND BASH
             LABELS "phase-m5-invariant;fuzz"
             FIXTURES_REQUIRED tree_sitter_deps
             SKIP_RETURN_CODE 77
-            TIMEOUT 300)
+            # 15 s alone; 365 to 466 s with 10 to 14 busy loops on the four
+            # processors the suite was held to (#1825).
+            TIMEOUT 3600)
     endif()
 
     # The committed generated parser (read by Zed) matches grammar.js.

@@ -47,14 +47,25 @@ IRONC="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
 MODE="${2:?mode: nowindow, window or examples}"
 FILTER="${3:-}"
 SHOTS="${ROOT}/docs/site/public/raylib/examples/screenshots"
-SCREEN="-screen 0 1280x800x24"
-TIMEOUT_S=120
+# -noreset: without it the server starts over when its last client leaves and
+# signals xvfb-run a second time. On a busy machine the signal arrives while
+# xvfb-run cleans up, and xvfb-run then exits with 5 instead of the program's
+# status (7 of 16 runs of a program that panics, with 16 busy loops on 4
+# processors; 0 of 32 with -noreset, #1825).
+SCREEN="-screen 0 1280x800x24 -noreset"
+# Ends a program that hangs (exit status 124). The longest takes about
+# 15 s on an idle machine; a busy one must not fail the test (#1825).
+TIMEOUT_S=900
 
 WORK="$(mktemp -d -t iron-raylib-XXXXXX)"
 trap 'rm -rf "${WORK}"' EXIT
 # Where a test program writes its files.
 export IRON_RAYLIB_WORK="${WORK}"
 PASS=0; FAIL=0; SKIP=0
+
+hung_note() {  # what exit status 124 of `timeout` means
+    if [ "$1" = "124" ]; then echo " (hung: ended after ${TIMEOUT_S} s)"; fi
+}
 
 need_display() {
     if ! command -v xvfb-run >/dev/null 2>&1 || ! command -v Xvfb >/dev/null 2>&1; then
@@ -160,7 +171,7 @@ EOF
         (cd "${ROOT}" && env -u DISPLAY -u WAYLAND_DISPLAY timeout "${TIMEOUT_S}" "${bin}" >"${out}" 2>"${err}") || status=$?
     fi
     if [ "${status}" != "${want_exit}" ]; then
-        echo "FAIL ${name}: exit status ${status}, expected ${want_exit}"
+        echo "FAIL ${name}: exit status ${status}, expected ${want_exit}$(hung_note "${status}")"
         tail -15 "${out}" "${err}" | sed 's/^/    /'
         FAIL=$((FAIL + 1)); return
     fi
@@ -200,7 +211,7 @@ EOF
     (cd "${ROOT}" && IRON_RAYLIB_EXIT_AFTER_FRAMES="${frames}" IRON_RAYLIB_SCREENSHOT="${shot}" timeout "${TIMEOUT_S}" \
         xvfb-run -a -s "${SCREEN}" ${runner} >"${WORK}/${example}/stdout" 2>"${WORK}/${example}/stderr") || status=$?
     if [ "${status}" != "0" ] || [ ! -s "${shot}" ]; then
-        echo "FAIL ${name}: exit status ${status}, screenshot $([ -s "${shot}" ] && echo written || echo missing)"
+        echo "FAIL ${name}: exit status ${status}$(hung_note "${status}"), screenshot $([ -s "${shot}" ] && echo written || echo missing)"
         tail -15 "${WORK}/${example}/stdout" "${WORK}/${example}/stderr" | sed 's/^/    /'
         FAIL=$((FAIL + 1)); return
     fi

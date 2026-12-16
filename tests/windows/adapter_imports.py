@@ -53,16 +53,21 @@ def guide_list():
     return {n for n in re.findall(r"`(\w+)`", paragraph) if n != "kernel32"}
 
 
+# Ends a program that hangs. The first Wine run sets up its prefix and a
+# busy machine is slower still; neither is a failure (#1825).
+HANG_SECONDS = 600
+
+
 def run_probe(exe, work):
     if WINDOWS:
-        return subprocess.run([str(exe)], timeout=60).returncode
+        return subprocess.run([str(exe)], timeout=HANG_SECONDS).returncode
     prefix = work / "wineprefix"
     env = dict(os.environ, WINEPREFIX=str(prefix), WINEDEBUG="-all", WINEDLLOVERRIDES="mscoree,mshtml=")
     env.pop("DISPLAY", None)
     try:
-        subprocess.run(["wineboot", "-i"], env=env, timeout=240, check=True,
+        subprocess.run(["wineboot", "-i"], env=env, timeout=HANG_SECONDS, check=True,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        return subprocess.run(["wine", str(exe)], env=env, timeout=120).returncode
+        return subprocess.run(["wine", str(exe)], env=env, timeout=HANG_SECONDS).returncode
     finally:
         subprocess.run(["wineserver", "-k"], env=env, stderr=subprocess.DEVNULL)
         subprocess.run(["wineserver", "-w"], env=env, stderr=subprocess.DEVNULL)

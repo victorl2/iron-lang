@@ -463,7 +463,7 @@ Mesa's software OpenGL is a complete display:
 
 ```sh
 iron build examples/pong/pong.iron
-IRON_RAYLIB_SCREENSHOT=pong.png xvfb-run -a -s "-screen 0 1280x800x24" ./pong
+IRON_RAYLIB_SCREENSHOT=pong.png xvfb-run -a -s "-screen 0 1280x800x24 -noreset" ./pong
 ```
 
 This is how the binding itself is tested (`tests/raylib/run.sh`): every

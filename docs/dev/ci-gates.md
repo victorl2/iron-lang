@@ -135,6 +135,12 @@ What holds it:
 - `test_timeout_policy` (in the quick subset) reads the registered tests
   and fails when one has a limit under the floor, or when a performance
   check is registered by default or is in the quick subset.
+- `test_clock_readers` (in the quick subset) fails when a source under
+  `tests/` reads a clock and is not in `tests/ci/clock_readers.txt` with the
+  number of lines that do. A test that starts to measure a time therefore
+  changes that list in the same commit, where it is checked against this
+  rule: the time may bound a hang, be a lower bound on a wait or be printed,
+  and may not decide the result.
 - `scripts/ci/load_check.sh` runs the quick subset (`--full`: the whole
   suite) once as it is and then three times with every processor it runs
   on kept busy by three loops, without retries, and fails when a test fails

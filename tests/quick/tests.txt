@@ -639,6 +639,7 @@ test_cli_strict_args_smoke_compiler
 test_cli_strict_args_smoke_file-flags
 test_cli_strict_args_smoke_manifest
 test_cli_strict_args_smoke_package
+test_clock_readers
 test_composite
 test_core22_single_analyze
 test_ctest_with_retry

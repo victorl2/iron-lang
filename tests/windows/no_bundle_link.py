@@ -46,10 +46,10 @@ def main():
             if "clang-cl invocation" not in result.stderr:
                 print("the build used a runtime bundle; this test is for the build without one", file=sys.stderr)
                 return 1
-            subprocess.run([str(work / exe)], check=True, timeout=60)
+            subprocess.run([str(work / exe)], check=True, timeout=600)
         subprocess.run([str(iron), "build", f"-L{libs}", "-lanswer", "-o", str(work / "pkg.exe")],
                        cwd=package, env=env, check=True)
-        subprocess.run([str(work / "pkg.exe")], check=True, timeout=60)
+        subprocess.run([str(work / "pkg.exe")], check=True, timeout=600)
     print("no-bundle link: a library in a directory with a space links and runs")
     return 0
 

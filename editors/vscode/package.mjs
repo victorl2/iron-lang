@@ -33,9 +33,9 @@ const stdlib = process.env.IRON_VSIX_STDLIB ?? join(repo, 'src/stdlib');
 if (!existsSync(join(stdlib, 'io.iron'))) throw new Error(`No Iron standard library at ${stdlib}`);
 
 function reported() {
-  const report = spawnSync(binary, ['--version', '--json'], { encoding: 'utf8', timeout: 3000 });
+  const report = spawnSync(binary, ['--version', '--json'], { encoding: 'utf8', timeout: 120000 });
   try { return JSON.parse(report.stdout).version; } catch { /* Older ironls supports plain text only. */ }
-  const text = execFileSync(binary, ['--version'], { encoding: 'utf8', timeout: 3000 });
+  const text = execFileSync(binary, ['--version'], { encoding: 'utf8', timeout: 120000 });
   return /^ironls\s+(\S+)/.exec(text)?.[1];
 }
 let iron = process.env.IRON_VSIX_VERSION;

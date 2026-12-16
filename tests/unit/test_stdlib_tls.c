@@ -581,20 +581,19 @@ void test_https_connection_closed_twice_then_used(void) {
 typedef struct AcceptWaitCase {
     Iron_HttpsServer server;
     Iron_HttpsPendingConnectionResult result;
-    uint64_t waited_ms;
 } AcceptWaitCase;
 
 static void *accept_until_closed(void *pointer) {
     AcceptWaitCase *test = (AcceptWaitCase *)pointer;
-    uint64_t start = Iron_monotonic_now_ms();
-    test->result = Iron_httpsserver_accept_tcp(test->server, 20000);
-    test->waited_ms = Iron_monotonic_now_ms() - start;
+    test->result = Iron_httpsserver_accept_tcp(test->server, TEST_IO_TIMEOUT_MS);
     return NULL;
 }
 
 /* The shutdown pattern: a task waits in accept, another closes the
  * server. The close must wake the wait, and must not free the server's
- * state or give its descriptor away while the accept is still inside. */
+ * state or give its descriptor away while the accept is still inside.
+ * A wait that is not woken runs to its limit and ends with
+ * IRON_ERR_NET_TIMEOUT: the error code tells, not the time (#1825). */
 void test_https_server_close_wakes_accept_in_another_thread(void) {
     int64_t port = 0;
     AcceptWaitCase waiter;
@@ -606,7 +605,6 @@ void test_https_server_close_wakes_accept_in_another_thread(void) {
     Iron_httpsserver_close(waiter.server);
     TEST_ASSERT_EQUAL_INT(0, thread_join(thread));
     TEST_ASSERT_EQUAL_INT64(IRON_ERR_NET_CLOSED, waiter.result.error);
-    TEST_ASSERT_LESS_THAN_UINT64(10000, waiter.waited_ms);
     Iron_httpspendingconnectionresult_dispose(waiter.result);
 }
 
@@ -615,7 +613,6 @@ typedef struct ReadWaitCase {
     Iron_HttpsConnection connection;
     int ready;
     int64_t accept_error, first_error, second_error;
-    uint64_t waited_ms;
 } ReadWaitCase;
 
 static void *read_until_closed(void *pointer) {
@@ -635,11 +632,11 @@ static void *read_until_closed(void *pointer) {
     Iron_httprequest_dispose(first);
     __atomic_store_n(&test->ready, 1, __ATOMIC_RELEASE);
     /* The client waits for an answer and sends nothing more: this read
-     * waits until the other thread closes the connection. */
-    uint64_t start = Iron_monotonic_now_ms();
+     * waits until the other thread closes the connection. A read that
+     * the close does not end runs to its limit and ends with
+     * IRON_ERR_NET_TIMEOUT. */
     Iron_HttpRequest second = Iron_httpsconnection_read_request(
-        test->connection, 16384, 1024, 20000);
-    test->waited_ms = Iron_monotonic_now_ms() - start;
+        test->connection, 16384, 1024, TEST_IO_TIMEOUT_MS);
     test->second_error = second.error;
     Iron_httprequest_dispose(second);
     return NULL;
@@ -668,7 +665,7 @@ void test_https_connection_close_under_a_read_in_another_thread(void) {
     Iron_httpsconnection_close(reader.connection);
     TEST_ASSERT_EQUAL_INT(0, thread_join(thread));
     TEST_ASSERT_NOT_EQUAL(0, reader.second_error);
-    TEST_ASSERT_LESS_THAN_UINT64(10000, reader.waited_ms);
+    TEST_ASSERT_NOT_EQUAL(IRON_ERR_NET_TIMEOUT, reader.second_error);
     TEST_ASSERT_EQUAL_INT(0, thread_join(client_thread));
     TEST_ASSERT_NOT_EQUAL(0, client.response.error);
     Iron_httpresponse_dispose(client.response);

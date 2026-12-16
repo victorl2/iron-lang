@@ -1,0 +1,75 @@
+# The test sources that read a clock, and on how many lines (#1825).
+# Held by test_clock_readers; written by
+#   python3 tests/ci/test_clock_readers.py . --write
+# Before a line is added or its number changed, the file is checked against
+# docs/dev/ci-gates.md, "No test asserts on wall-clock time": the time may
+# bound a hang, may be a lower bound on a wait and may be printed; it may
+# not decide whether the test passes.
+tests/benchmark/fusible/fusible_bench.iron 24
+tests/benchmark/reflection_hash_bench.iron 4
+tests/benchmark/soa/soa_bench.iron 28
+tests/compile_fail/caps/time.iron 1
+tests/fuzz/dbg_fuzz.py 5
+tests/fuzz/fmt_fuzz.py 3
+tests/fuzz/lsp_fuzz.py 14
+tests/fuzz/pf_iofs.py 2
+tests/fuzz/pf_mathlib.py 8
+tests/fuzz/pf_net.py 3
+tests/fuzz/pf_ws.py 4
+tests/hir/test_hir_to_lir.c 1
+tests/integration/borrow_corpora.py 4
+tests/integration/borrow_why.py 2
+tests/integration/borrow_why_time.py 2
+tests/integration/caps/bounds.iron 1
+tests/integration/caps_smoke.sh 1
+tests/integration/cli_args_smoke.sh 2
+tests/integration/cli_strict_args_smoke.sh 1
+tests/integration/debug/dap_client.py 2
+tests/integration/debug/debug_panic_smoke.sh 1
+tests/integration/ml/gpu/gpu.iron 4
+tests/integration/ordering/calls_order.iron 1
+tests/integration/result_cache_smoke.sh 1
+tests/integration/v3-archive/smoke_test.iron 1
+tests/integration/v3-archive/test_time.iron 1
+tests/integration/v3-archive/time_additions.iron 2
+tests/integration/v3-archive/time_now_ns.iron 9
+tests/integration/v4/migrated-from-v3/misc/smoke_test.iron 1
+tests/integration/v4/migrated-from-v3/misc/test_time.iron 1
+tests/integration/v4/migrated-from-v3/misc/time_additions.iron 2
+tests/integration/v4/migrated-from-v3/misc/time_now_ns.iron 9
+tests/integration/v4/regressions/http_close_wakes_accept.iron 2
+tests/integration/v4/regressions/os_io_service_basics.iron 2
+tests/integration/v4/regressions/stdlib_calls.iron 1
+tests/leaks/leak_modules.py 8
+tests/lsp/invariant/test_parent_death_detection.sh 2
+tests/lsp/slos/measurement.py 5
+tests/lsp/smoke/package_files.py 4
+tests/lsp/smoke/stdlib_visibility.py 2
+tests/lsp/smoke/test_supervised.py 2
+tests/lsp/soak/harness.py 4
+tests/lsp/tsan/driver.py 2
+tests/lsp/unit/test_lsp_cancel_request_e2e.c 2
+tests/lsp/unit/test_lsp_diagnostic_debounce.c 1
+tests/mysql/bench/bench.iron 5
+tests/mysql/bench/bench_libmysql.c 1
+tests/mysql/manual/restart.iron 3
+tests/mysql/pool.iron 2
+tests/mysql/recovery.iron 4
+tests/mysql/run.sh 2
+tests/oracles/elide_parity.sh 1
+tests/oracles/opt_parity.sh 1
+tests/perf/http_keep_alive_latency.iron 2
+tests/support/result_cache.sh 1
+tests/unit/lsp/obs/test_parent_watch_prctl.c 2
+tests/unit/lsp/obs/test_rss_current_bytes.c 1
+tests/unit/test_runtime_deadline.c 6
+tests/unit/test_runtime_elastic_pool.c 4
+tests/unit/test_stdlib_net_dns.c 4
+tests/unit/test_stdlib_net_tcp.c 4
+tests/unit/test_stdlib_net_udp.c 2
+tests/unit/test_string_intern_race.c 3
+tests/windows/adapter_imports.c 3
+tests/windows/broker/adapter.c 2
+tests/windows/broker/standin.c 2
+tests/windows/callbacks/adapter.c 1
+tests/windows/callbacks/pulse.c 2

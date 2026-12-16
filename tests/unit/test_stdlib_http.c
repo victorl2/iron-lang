@@ -957,7 +957,6 @@ void test_http_client_closed_twice_then_used(void) {
 
 typedef struct ClosedPoolRequest {
     Iron_HttpClient client;
-    int64_t timeout;
     int64_t error;
 } ClosedPoolRequest;
 
@@ -965,43 +964,71 @@ static void *request_on_closing_client(void *pointer) {
     ClosedPoolRequest *request = (ClosedPoolRequest *)pointer;
     Iron_HttpResponse response = Iron_httpclient_request(
         request->client, istr("GET"), istr("/stalled"), istr(""), istr(""),
-        1024, request->timeout);
+        1024, TEST_IO_TIMEOUT_MS);
     request->error = response.error;
     Iron_httpresponse_dispose(response);
     return NULL;
 }
 
+typedef struct ClientCloser {
+    Iron_HttpClient client;
+    int returned;
+} ClientCloser;
+
+static void *close_client(void *pointer) {
+    ClientCloser *closer = (ClientCloser *)pointer;
+    Iron_httpclient_close(closer->client);
+    __atomic_store_n(&closer->returned, 1, __ATOMIC_RELEASE);
+    return NULL;
+}
+
 /* One task closes the client while another is inside a request and a
- * third waits for the pool's only connection. The close waits for the
- * first (its state must not be freed under it) and wakes the third, which
- * finds the client closed instead of waiting out its timeout. */
+ * third waits for the pool's only connection. The close wakes the third,
+ * which finds the client closed instead of waiting out its timeout, and
+ * waits for the first (its state must not be freed under it).
+ *
+ * No step is ordered by a pause and no elapsed time is asserted (#1825):
+ * the accept proves that the first request holds the connection, the
+ * third request returns IRON_ERR_NET_CLOSED whether the close finds it
+ * waiting or comes first, and the first request ends when the server
+ * drops its connection, which happens only after the third returned. A
+ * close that does not wake the third leaves it waiting out the limit and
+ * the test fails on its error code. */
 void test_http_client_close_under_requests_in_other_threads(void) {
     int64_t port = 0;
-    /* Never accepted: the connection completes in the listen queue and
-     * the request waits for an answer that does not come. */
     Iron_HttpServer server = make_server(&port);
     char origin[128];
     snprintf(origin, sizeof(origin), "http://127.0.0.1:%lld", (long long)port);
     Iron_HttpClientResult opened = Iron_httpclient_open(
         istr(origin), istr(""), false, 1, TEST_IO_TIMEOUT_MS);
     TEST_ASSERT_EQUAL_INT64(0, opened.error);
-    ClosedPoolRequest inside = { opened.client, 1500, 0 };
-    ClosedPoolRequest waiting = { opened.client, 20000, 0 };
-    HTTP_THREAD inside_thread, waiting_thread;
+    ClosedPoolRequest inside = { opened.client, 0 };
+    ClosedPoolRequest waiting = { opened.client, 0 };
+    ClientCloser closer = { opened.client, 0 };
+    HTTP_THREAD inside_thread, waiting_thread, closer_thread;
     TEST_ASSERT_EQUAL_INT(0, thread_start(
         &inside_thread, request_on_closing_client, &inside));
-    for (int i = 0; i < 300; i++) pool_pause_one_millisecond();
+    /* The first request has the pool's only connection once the server
+     * holds its other end. The request is never answered. */
+    Iron_HttpConnectionResult held = Iron_httpserver_accept(server, TEST_IO_TIMEOUT_MS);
+    TEST_ASSERT_EQUAL_INT64(0, held.error);
     TEST_ASSERT_EQUAL_INT(0, thread_start(
         &waiting_thread, request_on_closing_client, &waiting));
+    /* Lets the third reach its wait for the connection, the case this
+     * test is about. The result is the same when it does not. */
     for (int i = 0; i < 300; i++) pool_pause_one_millisecond();
-    uint64_t start = Iron_monotonic_now_ms();
-    Iron_httpclient_close(opened.client);
-    Iron_httpclient_close(opened.client);
-    TEST_ASSERT_EQUAL_INT(0, thread_join(inside_thread));
+    TEST_ASSERT_EQUAL_INT(0, thread_start(&closer_thread, close_client, &closer));
     TEST_ASSERT_EQUAL_INT(0, thread_join(waiting_thread));
-    TEST_ASSERT_LESS_THAN_UINT64(10000, Iron_monotonic_now_ms() - start);
-    TEST_ASSERT_EQUAL_INT64(IRON_ERR_NET_TIMEOUT, inside.error);
     TEST_ASSERT_EQUAL_INT64(IRON_ERR_NET_CLOSED, waiting.error);
+    /* The first request is still inside, so the close has not returned. */
+    TEST_ASSERT_EQUAL_INT(0, __atomic_load_n(&closer.returned, __ATOMIC_ACQUIRE));
+    Iron_httpconnection_close(held.connection);
+    Iron_httpconnectionresult_dispose(held);
+    TEST_ASSERT_EQUAL_INT(0, thread_join(inside_thread));
+    TEST_ASSERT_EQUAL_INT(0, thread_join(closer_thread));
+    TEST_ASSERT_NOT_EQUAL(0, inside.error);
+    TEST_ASSERT_NOT_EQUAL(IRON_ERR_NET_TIMEOUT, inside.error);
+    Iron_httpclient_close(opened.client);
     Iron_httpclientresult_dispose(opened);
     Iron_httpserver_close(server);
 }

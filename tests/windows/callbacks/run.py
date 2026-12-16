@@ -133,11 +133,11 @@ if __name__ == "__main__":
             os.environ.setdefault("WINEPREFIX", str(work / "wine prefix"))
             quiet = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             subprocess.run(["wineserver", "-p"], **quiet)
-            subprocess.run(["wine", "wineboot", "--init"], timeout=300, **quiet)
+            subprocess.run(["wine", "wineboot", "--init"], timeout=HANG_SECONDS, **quiet)
         try:
             exercise(args, work)
         finally:
             if not WINDOWS:
                 subprocess.run(["wineserver", "-k"], capture_output=True)
-                subprocess.run(["wineserver", "-w"], capture_output=True, timeout=60)
+                subprocess.run(["wineserver", "-w"], capture_output=True, timeout=HANG_SECONDS)
     print("callbacks: all cases passed")

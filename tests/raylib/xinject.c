@@ -6,7 +6,8 @@
  * included.
  *
  * Usage: xinject ACTION...
- *   wait-window        wait (10 s at most) until a window is on screen
+ *   wait-window        wait until a window is on screen (two minutes at
+ *                      most: the limit ends a hang, a busy machine is not one)
  *   sleep MS           wait
  *   key NAME           press and release a key (X keysym name: a, space, Escape)
  *   keydown NAME / keyup NAME
@@ -72,7 +73,7 @@ static Window find_window(void) {
 }
 
 static int wait_window(void) {
-    for (int i = 0; i < 200; i++) {
+    for (int i = 0; i < 2400; i++) {
         target = find_window();
         if (target != None) {
             /* No window manager runs under Xvfb, so nothing gives the

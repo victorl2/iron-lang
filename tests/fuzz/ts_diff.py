@@ -50,6 +50,9 @@ REPO = os.path.normpath(os.path.join(HERE, '..', '..'))
 GRAMMAR = os.path.join(REPO, 'grammars', 'tree-sitter', 'iron')
 sys.path.insert(0, HERE)
 
+# Ends a parser that hangs; no run comes near it (#1825).
+HANG_SECONDS = 3600
+
 AREAS = ('stmt', 'coll', 'obj', 'closure', 'conc', 'arena', 'num', 'generic', 'ptr', 'comptime',
          'reflect')
 
@@ -106,7 +109,7 @@ def mutate(text, rng):
 
 
 def compiler_accepts(ironc, path):
-    p = subprocess.run([ironc, 'fmt', '--check', path], capture_output=True, timeout=60)
+    p = subprocess.run([ironc, 'fmt', '--check', path], capture_output=True, timeout=HANG_SECONDS)
     if p.returncode < 0:
         raise RuntimeError(f'ironc fmt --check crashed on {path}: {p.stderr[-500:]!r}')
     return p.returncode != 2
@@ -118,7 +121,7 @@ def ts_rejected(ts, paths, workdir):
     with open(lst, 'w') as f:
         f.write('\n'.join(paths) + '\n')
     p = subprocess.run([ts, 'parse', '--quiet', '--paths', lst], capture_output=True,
-                       cwd=GRAMMAR, timeout=600)
+                       cwd=GRAMMAR, timeout=HANG_SECONDS)
     out = p.stdout.decode('utf-8', 'replace') + p.stderr.decode('utf-8', 'replace')
     bad = set()
     known_paths = set(paths)
