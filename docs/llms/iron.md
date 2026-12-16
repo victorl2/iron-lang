@@ -661,22 +661,41 @@ func main() {
 2 2 false 3 true false
 ```
 
+<!-- unreleased -->
+JSON: `Json.parse(text)` returns a `Result[Json, JsonError]`
+(`Json.describe(e)` is the error as text); read with `get`, `at`,
+`get_int(key)` and the `as_int()` style getters (which all return `T?`:
+`null` where nothing is there), build with `Json.obj()`, `set`, `push`, and write a
+response without a tree with `JsonWriter`. Arrays and objects are shared
+between copies of a `Json`. A literal `{` in an Iron string starts an
+interpolation, so JSON written in Iron source escapes it as `\{`.
+<!-- /unreleased -->
+<!-- released:
 JSON: `Json.parse(text)` returns a result with `value`, `error` and
 `error_message`; read with `get`, `at` and the `as_int()` style getters
 (which return `T?`), build with `Json.obj()`, `set`, `push`, and write a
 response without a tree with `JsonWriter`. Arrays and objects are shared
 between copies of a `Json`. A literal `{` in an Iron string starts an
 interpolation, so JSON written in Iron source escapes it as `\{`.
+-->
 
+<!-- unreleased -->
 ```iron
 import json
 
 func main() {
-    val doc = Json.parse("\{\"id\": 7, \"tags\": [\"a\"]}").value
-    doc.get("tags").push(Json.str("b"))
-    val id = doc.get("id").as_int()
-    if id != null {
-        println("{id + 1} {doc}")
+    match Json.parse("\{\"id\": 7, \"tags\": [\"a\"]}") {
+        Result.Ok(doc) -> {
+            val tags = doc.get("tags")
+            if tags != null {
+                tags.push(Json.str("b"))
+            }
+            val id = doc.get_int("id")
+            if id != null {
+                println("{id + 1} {doc}")
+            }
+        }
+        Result.Err(e) -> println(Json.describe(e))
     }
 }
 ```
@@ -684,6 +703,7 @@ func main() {
 ```output
 8 {"id":7,"tags":["a","b"]}
 ```
+<!-- /unreleased -->
 
 ```iron
 import io

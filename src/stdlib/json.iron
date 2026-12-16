@@ -11,15 +11,9 @@
 -- The native scanner supplies diagnostics and handles deeply nested input.
 -- JsonWriter appends encoded JSON straight into a native buffer.
 --
--- Error codes (src/runtime/iron_errors.h, 4000..4099):
---   4000 IRON_ERR_JSON_SYNTAX      malformed JSON text
---   4001 IRON_ERR_JSON_DEPTH       nesting deeper than the limit
---   4002 IRON_ERR_JSON_TOO_LARGE   input larger than the limit
---   4003 IRON_ERR_JSON_BAD_UTF8    invalid UTF-8
---   4004 IRON_ERR_JSON_BAD_STRING  bad escape, control character, lone surrogate
---   4005 IRON_ERR_JSON_BAD_NUMBER  malformed or out-of-range number
---   4006 IRON_ERR_JSON_TYPE        a value has another type than asked for
---   4007 IRON_ERR_JSON_MISSING     a key or index is not present
+-- Failure follows the standard library's convention (docs/failure-convention.md):
+-- parsing returns a Result whose error is a JsonError, a lookup that finds
+-- nothing returns null, and misuse of a value or a writer panics.
 
 
 -- ── Types ──────────────────────────────────────────────────────────────────
@@ -73,27 +67,58 @@ object JsonLimits {
     val max_bytes: Int
 }
 
-/// The result of `Json.parse`. `error` is 0 on success; otherwise
-/// `error_message` says what is wrong and where ("... at line 3, column
-/// 14"), `line` and `column` are 1-based (the column counts characters) and
-/// `offset` is the 0-based byte offset.
-object JsonResult {
-    val value: Json
-    val error: Int
-    val error_message: String
+/// Where in the text: the 0-based byte offset, and the 1-based line and
+/// column (the column counts characters).
+object JsonPosition {
+    val offset: Int
     val line: Int
     val column: Int
-    val offset: Int
+}
+
+/// Why a text is not JSON: what `Json.parse`, `JsonDoc.parse` and
+/// `JsonReader.parse` report. `Json.describe(e)` is the error as one line
+/// of text.
+enum JsonError {
+    /// A token other than the one the grammar needs here: what was
+    /// expected ("a value", "a string key", "':' after object key",
+    /// "',' or '}'", "',' or ']'", "end of input after the top-level
+    /// value"), the byte found (null at the end of the input), and where.
+    Expected(String, Int?, JsonPosition),
+    /// Any other grammar error, named: "empty input", "invalid literal",
+    /// "trailing comma before closing bracket", "trailing comma before
+    /// closing brace", "unterminated string" (positioned at its opening
+    /// quote).
+    Syntax(String, JsonPosition),
+    /// Arrays and objects nested deeper than the limit: the limit, and
+    /// where the container that exceeds it opens.
+    TooDeep(Int, JsonPosition),
+    /// The input is larger than max_bytes: (size, limit).
+    TooLarge(Int, Int),
+    /// Ill-formed UTF-8 inside a string.
+    BadUtf8(JsonPosition),
+    /// A string that is not valid JSON: "control character", "invalid
+    /// escape", "\u needs four hex digits", "lone high surrogate", "lone
+    /// low surrogate".
+    BadString(String, JsonPosition),
+    /// A number that is not valid JSON ("leading zero", "no digit after
+    /// '-'", "no digit after '.'", "no digit in the exponent") or does not
+    /// fit a 64-bit float ("out of range"); positioned at its first byte.
+    BadNumber(String, JsonPosition),
 }
 
 /// The scanner's output (filled in by iron_json.c; the layout must match
-/// Iron_JsonTape in iron_json.h).
+/// Iron_JsonTape in iron_json.h). `error` is 0, or the scanner's kind of
+/// failure (Iron_JsonFailure), with what that kind keeps in `what`,
+/// `found`, `limit` and `size`; `Json.error_of` builds the JsonError.
 object JsonTape {
     val ops: [Int]
     val floats: [Float]
     val strs: [String]
     val error: Int
-    val error_message: String
+    val what: String
+    val found: Int
+    val limit: Int
+    val size: Int
     val line: Int
     val column: Int
     val offset: Int
@@ -168,7 +193,6 @@ patch object JsonNative {
                                  var string_mask: UInt64, var atom: UInt64,
                                  var special: UInt64, var special_quotes: UInt64) -> UInt64 {}
     static func scan(text: String, max_depth: Int, max_bytes: Int) -> JsonTape {}
-    static func error_text(code: Int) -> String {}
     static func ascii_string(bytes: Bytes) -> String {}
     static func copy_string(bytes: Bytes) -> String {}
     static func read_string(bytes: Bytes, var position: Int, var ok: Bool, storage: shared JsonBuildContext?) -> String {}
@@ -1941,7 +1965,7 @@ patch object Json {
                 }
                 ops.commit(total)
             }
-            return JsonTape(ops.take(), floats.take(), strs.take(), 0, "", 0, 0, 0)
+            return JsonTape(ops.take(), floats.take(), strs.take(), 0, "", 0, 0, 0, 0, 0, 0)
         }
         return JsonNative.scan(text, limits.max_depth, limits.max_bytes)
     }
@@ -2760,15 +2784,16 @@ object JsonTreeReader {
 }
 
 patch object Json {
-    /// Parse strict RFC 8259 JSON with the default limits.
-    static func parse(text: String) -> JsonResult {
+    /// Parse strict RFC 8259 JSON with the default limits: the value, or
+    /// why the text is not JSON.
+    static func parse(text: String) -> Result[Json, JsonError] {
         return Json.parse_with(text, Json.default_limits())
     }
 
     /// Parse strict RFC 8259 JSON: no comments, trailing commas, leading
     /// zeros, single quotes, NaN/Infinity or invalid escapes; the input must be
     /// well-formed UTF-8 and \u escapes must pair surrogates.
-    static func parse_with(text: String, limits: JsonLimits) -> JsonResult {
+    static func parse_with(text: String, limits: JsonLimits) -> Result[Json, JsonError] {
         val bytes = text.bytes()
         if limits.max_bytes < 0 or bytes.len() <= limits.max_bytes {
             var depth = limits.max_depth
@@ -2801,15 +2826,58 @@ patch object Json {
             reader.advance(bytes, reader.pos)
             JsonNative.end_numbers(saved)
             if reader.ok and reader.pos == bytes.len() {
-                return JsonResult(value, 0, "", 0, 0, 0)
+                return Result.Ok(value)
             }
         }
+        // The tree reader keeps no reason for a failure: the scanner reads
+        // the same text and is the one source of the error.
         val tape = JsonNative.scan(text, limits.max_depth, limits.max_bytes)
         if tape.error != 0 {
-            return JsonResult(Json.null(), tape.error, tape.error_message,
-                              tape.line, tape.column, tape.offset)
+            return Result.Err(Json.error_of(tape))
         }
-        return JsonResult(Json.from_tape(tape), 0, "", 0, 0, 0)
+        return Result.Ok(Json.from_tape(tape))
+    }
+
+    /// The JsonError of a scan that failed (`t.error` is not 0).
+    static func error_of(t: JsonTape) -> JsonError {
+        val at = JsonPosition(t.offset, t.line, t.column)
+        if t.error == 1 {
+            var found: Int? = null
+            if t.found >= 0 { found = t.found }
+            return JsonError.Expected(t.what, found, at)
+        }
+        if t.error == 3 { return JsonError.TooDeep(t.limit, at) }
+        if t.error == 4 { return JsonError.TooLarge(t.size, t.limit) }
+        if t.error == 5 { return JsonError.BadUtf8(at) }
+        if t.error == 6 { return JsonError.BadString(t.what, at) }
+        if t.error == 7 { return JsonError.BadNumber(t.what, at) }
+        return JsonError.Syntax(t.what, at)
+    }
+
+    /// `e` as one line of text, for a log or a message to a person:
+    /// "expected ',' or '}', found 'x' at line 3, column 14".
+    static func describe(e: JsonError) -> String {
+        match e {
+            JsonError.Expected(what, found, at) -> {
+                var got = "end of input"
+                if found != null {
+                    if found >= 32 and found < 127 {
+                        got = "'{String.from_byte(found)}'"
+                    } else {
+                        val digits = "0123456789ABCDEF"
+                        got = "byte 0x{digits.byte_slice(found / 16, found / 16 + 1)}{digits.byte_slice(found % 16, found % 16 + 1)}"
+                    }
+                }
+                return "expected {what}, found {got} at line {at.line}, column {at.column}"
+            }
+            JsonError.Syntax(what, at) -> return "{what} at line {at.line}, column {at.column}"
+            JsonError.TooDeep(limit, at) -> return "nesting is deeper than the depth limit of {limit} at line {at.line}, column {at.column}"
+            JsonError.TooLarge(size, limit) -> return "input of {size} bytes is larger than the size limit of {limit} bytes"
+            JsonError.BadUtf8(at) -> return "invalid UTF-8 in string at line {at.line}, column {at.column}"
+            JsonError.BadString(what, at) -> return "{what} in string at line {at.line}, column {at.column}"
+            JsonError.BadNumber(what, at) -> return "invalid number ({what}) at line {at.line}, column {at.column}"
+        }
+        return ""
     }
 
     /// Builds the tree for a scanned tape (iron_json.h describes the opcodes).
@@ -3119,7 +3187,7 @@ patch object Json {
     /// Whether this is an object with the member `key`.
     readonly func has(key: String) -> Bool {
         match self.node {
-            JsonNode.Obj(o) -> return Json.index_of_key(o.keys, key) >= 0
+            JsonNode.Obj(o) -> return Json.index_of_key(o.keys, key) != null
             else -> return false
         }
         return false
@@ -3131,7 +3199,7 @@ patch object Json {
         match self.node {
             JsonNode.Obj(o) -> {
                 val i = Json.index_of_key(o.keys, key)
-                if i >= 0 {
+                if i != null {
                     return o.values[i]
                 }
             }
@@ -3140,24 +3208,17 @@ patch object Json {
         return null
     }
 
-    /// The member `key`, or a JSON null when it is absent (so lookups
-    /// chain: `doc.get("user").get("name").as_string()`).
-    readonly func get(key: String) -> Json {
-        match self.node {
-            JsonNode.Obj(o) -> {
-                val i = Json.index_of_key(o.keys, key)
-                if i >= 0 {
-                    return o.values[i]
-                }
-            }
-            else -> return Json.null()
-        }
-        return Json.null()
+    /// The member `key` of an object, or null when this is not an object
+    /// or has no such member (a member whose value is a JSON null is a
+    /// Json, not null). `path("user.name")` and `pointer("/user/name")`
+    /// follow several steps at once.
+    readonly func get(key: String) -> Json? {
+        return self.find(key)
     }
 
-    /// Element `index` of an array (negative counts from the end), or a
-    /// JSON null when out of range or not an array.
-    readonly func at(index: Int) -> Json {
+    /// Element `index` of an array (negative counts from the end), or
+    /// null when out of range or not an array.
+    readonly func at(index: Int) -> Json? {
         match self.node {
             JsonNode.Arr(xs) -> {
                 var i = index
@@ -3168,25 +3229,38 @@ patch object Json {
                     return xs[i]
                 }
             }
-            else -> return Json.null()
+            else -> return null
         }
-        return Json.null()
+        return null
     }
 
+    /// The String member `key`; null when it is absent or not a String.
     readonly func get_string(key: String) -> String? {
-        return self.get(key).as_string()
+        val v = self.find(key)
+        if v != null { return v.as_string() }
+        return null
     }
 
+    /// The Int member `key`; null when it is absent or not an Int.
     readonly func get_int(key: String) -> Int? {
-        return self.get(key).as_int()
+        val v = self.find(key)
+        if v != null { return v.as_int() }
+        return null
     }
 
+    /// The number member `key` as a Float; null when it is absent or not
+    /// a number.
     readonly func get_float(key: String) -> Float? {
-        return self.get(key).as_float()
+        val v = self.find(key)
+        if v != null { return v.as_float() }
+        return null
     }
 
+    /// The Bool member `key`; null when it is absent or not a Bool.
     readonly func get_bool(key: String) -> Bool? {
-        return self.get(key).as_bool()
+        val v = self.find(key)
+        if v != null { return v.as_bool() }
+        return null
     }
 
     /// The keys of an object in order (empty for other values).
@@ -3223,21 +3297,23 @@ patch object Json {
         return empty
     }
 
-    /// Key `index` of an object ("" when out of range).
-    readonly func key_at(index: Int) -> String {
+    /// Key `index` of an object, or null when out of range or not an
+    /// object.
+    readonly func key_at(index: Int) -> String? {
         match self.node {
             JsonNode.Obj(o) -> {
                 if index >= 0 and index < o.keys.len() {
                     return o.keys[index]
                 }
             }
-            else -> return ""
+            else -> return null
         }
-        return ""
+        return null
     }
 
-    /// Value `index` of an object, element `index` of an array, or null.
-    readonly func value_at(index: Int) -> Json {
+    /// Value `index` of an object or element `index` of an array, or null
+    /// when out of range or neither.
+    readonly func value_at(index: Int) -> Json? {
         match self.node {
             JsonNode.Obj(o) -> {
                 if index >= 0 and index < o.values.len() {
@@ -3249,9 +3325,9 @@ patch object Json {
                     return xs[index]
                 }
             }
-            else -> return Json.null()
+            else -> return null
         }
-        return Json.null()
+        return null
     }
 
     /// RFC 6901 JSON Pointer lookup: "" is the value itself, "/a/0/b"
@@ -3300,14 +3376,14 @@ patch object Json {
         match self.node {
             JsonNode.Obj(o) -> {
                 val i = Json.index_of_key(o.keys, tok)
-                if i >= 0 {
+                if i != null {
                     return o.values[i]
                 }
                 return null
             }
             JsonNode.Arr(xs) -> {
                 val i = Json.parse_index(tok)
-                if i >= 0 and i < xs.len() {
+                if i != null and i < xs.len() {
                     return xs[i]
                 }
                 return null
@@ -3325,7 +3401,7 @@ patch object Json {
         match self.node {
             JsonNode.Obj(o) -> {
                 val i = Json.index_of_key(o.keys, key)
-                if i >= 0 {
+                if i != null {
                     o.values[i] = value
                 } else {
                     o.keys.push(key)
@@ -3367,7 +3443,7 @@ patch object Json {
         match self.node {
             JsonNode.Obj(o) -> {
                 var i = Json.index_of_key(o.keys, key)
-                while i >= 0 {
+                while i != null {
                     o.keys.remove(i)
                     o.values.remove(i)
                     found = true
@@ -3406,7 +3482,8 @@ patch object Json {
     }
 
     /// Add a member to an object without looking for an existing one (the
-    /// parser's path; `set` is the general form).
+    /// parser's path; `set` is the general form), or an element to an
+    /// array (`key` is not used). Panics when this is neither.
     readonly func attach(key: String, value: Json) {
         match self.node {
             JsonNode.Arr(xs) -> xs.push(value)
@@ -3414,7 +3491,7 @@ patch object Json {
                 o.keys.push(key)
                 o.values.push(value)
             }
-            else -> {}
+            else -> Json.misuse("attach", self.type_name())
         }
     }
 
@@ -3441,7 +3518,7 @@ patch object Json {
                 continue
             }
             pos[d] = i + 1
-            val child = src.value_at(i)
+            val child = Json.child_at(src, i)
             var dup = child
             if child.is_array() or child.is_object() {
                 dup = Json.empty_like(child)
@@ -3449,7 +3526,7 @@ patch object Json {
                 dsts.push(dup)
                 pos.push(0)
             }
-            dsts[d].attach(src.key_at(i), dup)
+            dsts[d].attach(Json.child_key(src, i), dup)
         }
         return root
     }
@@ -3601,9 +3678,10 @@ patch object Json {
 -- ── Helpers ────────────────────────────────────────────────────────────────
 
 patch object Json {
-    /// Index of the last `key` in `keys`, or -1 (the last one wins for
-    /// duplicate keys, as in JSON.parse and Python's json).
-    static func index_of_key(keys: [String], key: String) -> Int {
+    /// Index of the last `key` in `keys`, or null when there is none (the
+    /// last one wins for duplicate keys, as in JSON.parse and Python's
+    /// json).
+    static func index_of_key(keys: [String], key: String) -> Int? {
         var i = keys.len() - 1
         while i >= 0 {
             if keys[i] == key {
@@ -3611,27 +3689,49 @@ patch object Json {
             }
             i -= 1
         }
-        return -1
+        return null
     }
 
-    /// A non-negative decimal array index without sign or leading zeros, or -1.
-    static func parse_index(tok: String) -> Int {
+    /// A non-negative decimal array index without sign or leading zeros,
+    /// or null when `tok` is not one.
+    static func parse_index(tok: String) -> Int? {
         val n = tok.byte_len()
         if n == 0 or n > 18 {
-            return -1
+            return null
         }
         if n > 1 and tok.byte_at(0) == 48 {
-            return -1
+            return null
         }
         var v = 0
         for i in range(n) {
             val b = tok.byte_at(i)
             if b < 48 or b > 57 {
-                return -1
+                return null
             }
             v = v * 10 + (b - 48)
         }
         return v
+    }
+
+    /// Element or member value `i` of the container `v`; `i` is in range
+    /// (the caller counts up to `v.len()`).
+    static func child_at(v: Json, i: Int) -> Json {
+        match v.node {
+            JsonNode.Arr(xs) -> return xs[i]
+            JsonNode.Obj(o) -> return o.values[i]
+            else -> Json.misuse("child_at", v.type_name())
+        }
+        return Json.null()
+    }
+
+    /// The key of member `i` of the object `v` ("" for an array, whose
+    /// elements have none); `i` is in range.
+    static func child_key(v: Json, i: Int) -> String {
+        match v.node {
+            JsonNode.Obj(o) -> return o.keys[i]
+            else -> return ""
+        }
+        return ""
     }
 
     static func misuse(method: String, type_name: String) {
@@ -3896,12 +3996,6 @@ patch object JsonWriter {
     }
 }
 
-patch object JsonResult {
-    readonly func ok() -> Bool {
-        return self.error == 0
-    }
-}
-
 patch object Json {
     static func kind_from_op(op: Int) -> JsonKind {
         if op == 1 or op == 2 {
@@ -3962,41 +4056,14 @@ object JsonDocStorage {
 
 /// An immutable position in a scanned JSON document. Copies share the
 /// backing tape. A selected child remains valid after its parent goes out
-/// of scope. Materialize a mutable tree with value() when needed.
+/// of scope. Materialize a mutable tree with value() when needed. A
+/// JsonDoc that exists is a parsed document: `JsonDoc.parse` and the other
+/// three constructors return it, or why the text is not JSON.
 object JsonDoc {
     val storage: shared JsonDocStorage
     val pos: Int
     val si: Int
     val fi: Int
-
-    init(text: String) {
-        val limits = Json.default_limits()
-        self.storage = shared JsonDocStorage(JsonNative.scan(text, limits.max_depth, limits.max_bytes))
-        self.pos = 0
-        self.si = 0
-        self.fi = 0
-    }
-
-    init with_limits(text: String, limits: JsonLimits) {
-        self.storage = shared JsonDocStorage(JsonNative.scan(text, limits.max_depth, limits.max_bytes))
-        self.pos = 0
-        self.si = 0
-        self.fi = 0
-    }
-
-    init vector(text: String) {
-        self.storage = shared JsonDocStorage(Json.scan_document(text, Json.default_limits()))
-        self.pos = 0
-        self.si = 0
-        self.fi = 0
-    }
-
-    init vector_with_limits(text: String, limits: JsonLimits) {
-        self.storage = shared JsonDocStorage(Json.scan_document(text, limits))
-        self.pos = 0
-        self.si = 0
-        self.fi = 0
-    }
 
     init at_position(storage: shared JsonDocStorage, pos: Int, si: Int, fi: Int) {
         self.storage = storage
@@ -4005,14 +4072,35 @@ object JsonDoc {
         self.fi = fi
     }
 
-    readonly func error() -> Int { return self.storage.tape.error }
-    readonly func error_message() -> String { return self.storage.tape.error_message }
-    readonly func offset() -> Int { return self.storage.tape.offset }
-    readonly func line() -> Int { return self.storage.tape.line }
-    readonly func column() -> Int { return self.storage.tape.column }
+    /// Scan strict RFC 8259 JSON with the default limits.
+    static func parse(text: String) -> Result[JsonDoc, JsonError] {
+        return JsonDoc.with_limits(text, Json.default_limits())
+    }
+
+    /// Scan strict RFC 8259 JSON within `limits`.
+    static func with_limits(text: String, limits: JsonLimits) -> Result[JsonDoc, JsonError] {
+        val storage = shared JsonDocStorage(JsonNative.scan(text, limits.max_depth, limits.max_bytes))
+        if storage.tape.error != 0 {
+            return Result.Err(Json.error_of(storage.tape))
+        }
+        return Result.Ok(JsonDoc.at_position(storage, 0, 0, 0))
+    }
+
+    /// As `parse`, scanning with the vector kernels.
+    static func vector(text: String) -> Result[JsonDoc, JsonError] {
+        return JsonDoc.vector_with_limits(text, Json.default_limits())
+    }
+
+    /// As `with_limits`, scanning with the vector kernels.
+    static func vector_with_limits(text: String, limits: JsonLimits) -> Result[JsonDoc, JsonError] {
+        val storage = shared JsonDocStorage(Json.scan_document(text, limits))
+        if storage.tape.error != 0 {
+            return Result.Err(Json.error_of(storage.tape))
+        }
+        return Result.Ok(JsonDoc.at_position(storage, 0, 0, 0))
+    }
 
     readonly func kind() -> JsonKind {
-        if self.error() != 0 { return JsonKind.Null }
         return Json.kind_from_op(self.storage.tape.ops[self.pos])
     }
 
@@ -4039,7 +4127,6 @@ object JsonDoc {
     }
 
     readonly func value() -> Json {
-        if self.error() != 0 { return Json.null() }
         val (v, _, _, _) = Json.build_at(self.storage.tape, self.pos, self.si, self.fi)
         return v
     }
@@ -4085,51 +4172,54 @@ object JsonDoc {
 /// Typed reads consume the next value; when it has another type they skip
 /// it and return null, so a decoder can ignore what it does not expect.
 ///
-///     var r = JsonReader(text)
-///     if r.error != 0 { ... r.error_message ... }
-///     if r.begin_object() {
-///         var key = r.next_key()
-///         while key != null {
-///             if key == "id" { id = r.int_or(0) } else { r.skip() }
-///             key = r.next_key()
+/// A JsonReader that exists reads a parsed document: `JsonReader.parse`
+/// returns it, or why the text is not JSON. A copy of a reader reads the
+/// same document from where the original stood, with a position of its
+/// own.
+///
+///     match JsonReader.parse(text) {
+///         Result.Err(e) -> println(Json.describe(e))
+///         Result.Ok(parsed) -> {
+///             var r = parsed
+///             if r.begin_object() {
+///                 var key = r.next_key()
+///                 while key != null {
+///                     if key == "id" { id = r.int_or(0) } else { r.skip() }
+///                     key = r.next_key()
+///                 }
+///             }
 ///         }
 ///     }
 object JsonReader {
-    var tape: JsonTape
+    val storage: shared JsonDocStorage
     var pos: Int
     var si: Int
     var fi: Int
-    val error: Int
-    val error_message: String
-    val line: Int
-    val column: Int
 
-    init(text: String) {
-        val limits = Json.default_limits()
-        self.tape = JsonNative.scan(text, limits.max_depth, limits.max_bytes)
+    init at_start(storage: shared JsonDocStorage) {
+        self.storage = storage
         self.pos = 0
         self.si = 0
         self.fi = 0
-        self.error = self.tape.error
-        self.error_message = self.tape.error_message
-        self.line = self.tape.line
-        self.column = self.tape.column
     }
 
-    init with_limits(text: String, limits: JsonLimits) {
-        self.tape = JsonNative.scan(text, limits.max_depth, limits.max_bytes)
-        self.pos = 0
-        self.si = 0
-        self.fi = 0
-        self.error = self.tape.error
-        self.error_message = self.tape.error_message
-        self.line = self.tape.line
-        self.column = self.tape.column
+    /// Scan strict RFC 8259 JSON with the default limits.
+    static func parse(text: String) -> Result[JsonReader, JsonError] {
+        return JsonReader.with_limits(text, Json.default_limits())
+    }
+
+    /// Scan strict RFC 8259 JSON within `limits`.
+    static func with_limits(text: String, limits: JsonLimits) -> Result[JsonReader, JsonError] {
+        val storage = shared JsonDocStorage(JsonNative.scan(text, limits.max_depth, limits.max_bytes))
+        if storage.tape.error != 0 {
+            return Result.Err(Json.error_of(storage.tape))
+        }
+        return Result.Ok(JsonReader.at_start(storage))
     }
 
     readonly func op() -> Int {
-        if self.pos < self.tape.ops.len() {
-            return self.tape.ops[self.pos]
+        if self.pos < self.storage.tape.ops.len() {
+            return self.storage.tape.ops[self.pos]
         }
         return 8
     }
@@ -4156,7 +4246,7 @@ object JsonReader {
     func next_key() -> String? {
         val op = self.op()
         if op == 9 {
-            val k = self.tape.strs[self.si]
+            val k = self.storage.tape.strs[self.si]
             self.si += 1
             self.pos += 1
             return k
@@ -4186,12 +4276,12 @@ object JsonReader {
             self.pos += 1
             return false
         }
-        return self.pos < self.tape.ops.len()
+        return self.pos < self.storage.tape.ops.len()
     }
 
     func int() -> Int? {
         if self.op() == 3 {
-            val v = self.tape.ops[self.pos + 1]
+            val v = self.storage.tape.ops[self.pos + 1]
             self.pos += 2
             return v
         }
@@ -4203,13 +4293,13 @@ object JsonReader {
     func float() -> Float? {
         val op = self.op()
         if op == 4 {
-            val v = self.tape.floats[self.fi]
+            val v = self.storage.tape.floats[self.fi]
             self.fi += 1
             self.pos += 1
             return v
         }
         if op == 3 {
-            val v = self.tape.ops[self.pos + 1]
+            val v = self.storage.tape.ops[self.pos + 1]
             self.pos += 2
             return Json.integer_float(v)
         }
@@ -4219,7 +4309,7 @@ object JsonReader {
 
     func string() -> String? {
         if self.op() == 5 {
-            val v = self.tape.strs[self.si]
+            val v = self.storage.tape.strs[self.si]
             self.si += 1
             self.pos += 1
             return v
@@ -4270,12 +4360,13 @@ object JsonReader {
         return fallback
     }
 
-    /// The next value as a Json tree.
-    func value() -> Json {
-        if self.op() == 8 or self.pos >= self.tape.ops.len() {
-            return Json.null()
+    /// The next value as a Json tree, or null at the end of an array, of
+    /// an object or of the document.
+    func value() -> Json? {
+        if self.op() == 8 or self.pos >= self.storage.tape.ops.len() {
+            return null
         }
-        val (v, p, s, f) = Json.build_at(self.tape, self.pos, self.si, self.fi)
+        val (v, p, s, f) = Json.build_at(self.storage.tape, self.pos, self.si, self.fi)
         self.pos = p
         self.si = s
         self.fi = f
@@ -4285,7 +4376,7 @@ object JsonReader {
     /// Skip the next value, with everything nested in it. Does nothing at
     /// the end of an array or object.
     func skip() {
-        Json.skip_at(self.tape, self.pos, self.si, self.fi)
+        Json.skip_at(self.storage.tape, self.pos, self.si, self.fi)
     }
 }
 
@@ -4337,14 +4428,14 @@ patch object Json {
         }
         var out: [T] = []
         for i in range(v.len()) {
-            out.push(f(v.at(i)))
+            out.push(f(Json.child_at(v, i)))
         }
         return out
     }
 }
 
--- The earlier top-level forms of the two (from before a module object's
--- functions could take type parameters and lists could be nullable).
+-- The earlier top-level form of `Json.encode_list` (from before a module
+-- object's functions could take type parameters).
 
 /// A JSON array of every element of `xs`, as compact text.
 func json_encode_list[T: JsonEncodable](xs: [T]) -> String {
@@ -4355,16 +4446,4 @@ func json_encode_list[T: JsonEncodable](xs: [T]) -> String {
     }
     w.end_array()
     return w.finish()
-}
-
-/// Decode every element of the array `v` with `f`, appending to `out`;
-/// false (appending nothing) when `v` is not an array.
-func json_decode_list[T](v: Json, f: func(Json) -> T, var out: [T]) -> Bool {
-    if not v.is_array() {
-        return false
-    }
-    for i in range(v.len()) {
-        out.push(f(v.at(i)))
-    }
-    return true
 }

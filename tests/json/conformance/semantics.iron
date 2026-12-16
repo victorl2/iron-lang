@@ -18,30 +18,197 @@ func is_int(v: Int?, want: Int) -> Bool {
     return v != null and v == want
 }
 
-func parsed(text: String) -> Json {
-    val r = Json.parse(text)
-    if r.error != 0 {
-        println("FAIL semantics parse: {r.error_message}")
-    }
-    return r.value
+func is_str(v: String?, want: String) -> Bool {
+    return v != null and v == want
 }
 
-func tape_diagnostic(text: String, code: Int, offset: Int, line: Int, column: Int, message: String, t: Tally) {
-    val doc = JsonDoc(text)
-    val expected = "{message} at line {line}, column {column}"
-    ok(t, "tape diagnostic {message}", doc.error() == code and doc.offset() == offset and
-       doc.line() == line and doc.column() == column and doc.error_message() == expected, doc.error_message())
+func must(v: Json?) -> Json {
+    if v != null {
+        return v
+    }
+    assert(false, "the document has no value there")
+    return Json.null()
+}
+
+-- Lookups in documents that are known to hold what is asked for: a member
+-- or an element that is missing ends the run.
+patch object Json {
+    readonly func member(key: String) -> Json {
+        val v = self.get(key)
+        if v != null {
+            return v
+        }
+        assert(false, "no member {key} in {self.type_name()}")
+        return Json.null()
+    }
+
+    readonly func item(index: Int) -> Json {
+        val v = self.at(index)
+        if v != null {
+            return v
+        }
+        assert(false, "no element {index} in {self.type_name()}")
+        return Json.null()
+    }
+
+    readonly func member_value(index: Int) -> Json {
+        val v = self.value_at(index)
+        if v != null {
+            return v
+        }
+        assert(false, "no member {index} in {self.type_name()}")
+        return Json.null()
+    }
+}
+
+func parsed(text: String) -> Json {
+    match Json.parse(text) {
+        Result.Ok(v) -> return v
+        Result.Err(e) -> println("FAIL semantics parse: {Json.describe(e)}")
+    }
+    return Json.null()
+}
+
+-- A JsonError with its payload spread out, so that two of them compare
+-- field by field: `what` is "" and `found`, `limit`, `size` and the
+-- position are -1 where the variant has none (`found` also at the end of
+-- the input).
+object Failure {
+    val kind: String
+    val what: String
+    val found: Int
+    val limit: Int
+    val size: Int
+    val offset: Int
+    val line: Int
+    val column: Int
+    val text: String
+}
+
+func failure_of(e: JsonError) -> Failure {
+    val text = Json.describe(e)
+    match e {
+        JsonError.Expected(what, found, at) -> {
+            var byte = -1
+            if found != null { byte = found }
+            return Failure("Expected", what, byte, -1, -1, at.offset, at.line, at.column, text)
+        }
+        JsonError.Syntax(what, at) -> return Failure("Syntax", what, -1, -1, -1, at.offset, at.line, at.column, text)
+        JsonError.TooDeep(limit, at) -> return Failure("TooDeep", "", -1, limit, -1, at.offset, at.line, at.column, text)
+        JsonError.TooLarge(size, limit) -> return Failure("TooLarge", "", -1, limit, size, -1, -1, -1, text)
+        JsonError.BadUtf8(at) -> return Failure("BadUtf8", "", -1, -1, -1, at.offset, at.line, at.column, text)
+        JsonError.BadString(what, at) -> return Failure("BadString", what, -1, -1, -1, at.offset, at.line, at.column, text)
+        JsonError.BadNumber(what, at) -> return Failure("BadNumber", what, -1, -1, -1, at.offset, at.line, at.column, text)
+    }
+    return Failure("", "", -1, -1, -1, -1, -1, -1, text)
+}
+
+-- Why `r` failed, or null when it holds a value.
+func failure[T](r: Result[T, JsonError]) -> Failure? {
+    match r {
+        Result.Ok(_) -> return null
+        Result.Err(e) -> return failure_of(e)
+    }
+    return null
+}
+
+-- Both failed, with the same variant, payload, position and description.
+func same_failure(a: Failure?, b: Failure?) -> Bool {
+    if a == null or b == null {
+        return false
+    }
+    return a.kind == b.kind and a.what == b.what and a.found == b.found and a.limit == b.limit and
+           a.size == b.size and a.offset == b.offset and a.line == b.line and a.column == b.column and
+           a.text == b.text
+}
+
+-- The tree parser and the vector scanner reject `text` with the same error.
+func same_rejection(text: String) -> Bool {
+    return same_failure(failure(Json.parse(text)), failure(JsonDoc.vector(text)))
+}
+
+func failed_from(f: Failure?, offset: Int) -> Bool {
+    return f != null and f.offset >= offset
+}
+
+func too_deep(f: Failure?, limit: Int) -> Bool {
+    return f != null and f.kind == "TooDeep" and f.limit == limit
+}
+
+-- "" for a value, the description of the error otherwise.
+func why[T](r: Result[T, JsonError]) -> String {
+    val f = failure(r)
+    if f != null {
+        return f.text
+    }
+    return ""
+}
+
+-- The tree the vector scanner builds for `text`, or null when it rejects it.
+func vector_tree(text: String) -> Json? {
+    match JsonDoc.vector(text) {
+        Result.Ok(doc) -> return doc.value()
+        Result.Err(_) -> return null
+    }
+    return null
+}
+
+func vector_float(text: String) -> Float? {
+    match JsonDoc.vector(text) {
+        Result.Ok(doc) -> return doc.float()
+        Result.Err(_) -> return null
+    }
+    return null
+}
+
+func vector_int(text: String) -> Int? {
+    match JsonDoc.vector(text) {
+        Result.Ok(doc) -> return doc.int()
+        Result.Err(_) -> return null
+    }
+    return null
+}
+
+func vector_string(text: String) -> String? {
+    match JsonDoc.vector(text) {
+        Result.Ok(doc) -> return doc.string()
+        Result.Err(_) -> return null
+    }
+    return null
+}
+
+func equals_vector(v: Json, text: String) -> Bool {
+    val other = vector_tree(text)
+    return other != null and v.equals(other)
+}
+
+func tape_diagnostic(text: String, want: JsonError, message: String, t: Tally) {
+    val expected = failure_of(want)
+    val got = failure(JsonDoc.parse(text))
+    var detail = "accepted"
+    if got != null {
+        detail = "{got.kind} {got.what} {got.found} at {got.offset}: {got.text}"
+    }
+    ok(t, "tape diagnostic {message}", same_failure(got, expected) and expected.text == message, detail)
 }
 
 func tape_diagnostics(t: Tally) {
-    tape_diagnostic("[0,\n }", 4000, 2, 1, 3, "trailing comma before closing bracket", t)
-    tape_diagnostic("\{\"é\":0,\n }", 4000, 10, 2, 2, "trailing comma before closing brace", t)
-    tape_diagnostic("\{\"é\" 1}", 4000, 6, 1, 6, "expected ':' after object key, found '1'", t)
-    tape_diagnostic("[tru]", 4000, 1, 1, 2, "invalid literal (expected true, false or null)", t)
-    tape_diagnostic("[01]", 4005, 1, 1, 2, "leading zeros are not allowed", t)
-    tape_diagnostic("[-]", 4005, 1, 1, 2, "expected a digit after '-'", t)
-    tape_diagnostic("[1.]", 4005, 1, 1, 2, "expected a digit after '.'", t)
-    tape_diagnostic("[1e-]", 4005, 1, 1, 2, "expected a digit in the exponent", t)
+    tape_diagnostic("[0,\n }", JsonError.Syntax("trailing comma before closing bracket", JsonPosition(2, 1, 3)),
+                    "trailing comma before closing bracket at line 1, column 3", t)
+    tape_diagnostic("\{\"é\":0,\n }", JsonError.Syntax("trailing comma before closing brace", JsonPosition(10, 2, 2)),
+                    "trailing comma before closing brace at line 2, column 2", t)
+    tape_diagnostic("\{\"é\" 1}", JsonError.Expected("':' after object key", 49, JsonPosition(6, 1, 6)),
+                    "expected ':' after object key, found '1' at line 1, column 6", t)
+    tape_diagnostic("[tru]", JsonError.Syntax("invalid literal", JsonPosition(1, 1, 2)),
+                    "invalid literal at line 1, column 2", t)
+    tape_diagnostic("[01]", JsonError.BadNumber("leading zero", JsonPosition(1, 1, 2)),
+                    "invalid number (leading zero) at line 1, column 2", t)
+    tape_diagnostic("[-]", JsonError.BadNumber("no digit after '-'", JsonPosition(1, 1, 2)),
+                    "invalid number (no digit after '-') at line 1, column 2", t)
+    tape_diagnostic("[1.]", JsonError.BadNumber("no digit after '.'", JsonPosition(1, 1, 2)),
+                    "invalid number (no digit after '.') at line 1, column 2", t)
+    tape_diagnostic("[1e-]", JsonError.BadNumber("no digit in the exponent", JsonPosition(1, 1, 2)),
+                    "invalid number (no digit in the exponent) at line 1, column 2", t)
 }
 
 func duplicate_keys(t: Tally) {
@@ -61,7 +228,7 @@ func duplicate_keys(t: Tally) {
     ok(t, "nested dup sorted", nested.format(0, true) == opening + v.format(0, true) + closing, "sorted keys")
     ok(t, "dup equals", v.equals(parsed("\{\"b\":2,\"a\":3}")), "equal to the object of the last values")
     ok(t, "dup not equals", not v.equals(parsed("\{\"b\":2,\"a\":1}")), "not equal to the first value")
-    ok(t, "dup pointer", v.path("a") != null and v.get("a").int_or(0) == 3, "pointer finds the last")
+    ok(t, "dup pointer", v.path("a") != null and v.member("a").int_or(0) == 3, "pointer finds the last")
     val w = parsed("\{\"a\":1,\"b\":2,\"a\":3}")
     w.set("a", Json.int(9))
     ok(t, "dup set", w.to_string() == "\{\"a\":1,\"b\":2,\"a\":9}", "set replaces the last member: {w}")
@@ -72,7 +239,7 @@ func duplicate_keys(t: Tally) {
 -- other list and the cell, and grow independently after the move.
 func take_parsed_fields(var keys: [String], var values: [Json]) {
     val root = parsed("[\{\"warm\":0},\{\"dup\":[1,2],\"dup\":3}]")
-    val obj = root.at(1)
+    val obj = root.item(1)
     match obj.node {
         JsonNode.Obj(o) -> {
             keys = o.keys.take()
@@ -84,7 +251,7 @@ func take_parsed_fields(var keys: [String], var values: [Json]) {
 
 func take_parsed_keys() -> [String] {
     val root = parsed("[\{\"warm\":0},\{\"a long key that owns its string storage\":1}]")
-    match root.at(1).node {
+    match root.item(1).node {
         JsonNode.Obj(o) -> { return o.keys.take() }
         else -> { return [] }
     }
@@ -103,13 +270,13 @@ func parsed_container_ownership(t: Tally) {
     values[0].push(Json.int(9))
     ok(t, "moved parsed fields", keys.len() == 3 and keys[0] == "dup" and keys[1] == "dup" and
        values[2].int_or(0) == 7 and copied[2].int_or(0) == 8, "independent storage after growth")
-    ok(t, "retained and reparented parsed child", parent.at(0).to_string() == "[1,2,9]" and
-       copied[0].at(2).int_or(0) == 9, "shallow child identity survives the owner")
+    ok(t, "retained and reparented parsed child", parent.item(0).to_string() == "[1,2,9]" and
+       copied[0].item(2).int_or(0) == 9, "shallow child identity survives the owner")
     val only_keys = take_parsed_keys()
     ok(t, "last surviving parsed keys", only_keys[0] == "a long key that owns its string storage",
        "key remains live after values and object release")
     val root = parsed("[\{\"warm\":0},\{\"x\":1,\"x\":2}]")
-    val alias = root.at(1)
+    val alias = root.item(1)
     match alias.node {
         JsonNode.Obj(o) -> {
             o.keys[0] = "changed"
@@ -119,19 +286,19 @@ func parsed_container_ownership(t: Tally) {
         }
         else -> {}
     }
-    ok(t, "direct parsed fields", root.at(1).to_string() == "\{\"changed\":-0.0,\"x\":2,\"new\":3}",
+    ok(t, "direct parsed fields", root.item(1).to_string() == "\{\"changed\":-0.0,\"x\":2,\"new\":3}",
        "field edits are visible through the original root")
 
     for count in [127, 128, 129, 257] {
         val text = "\{" + "\"dup\":1,".repeat(count - 1) + "\"last\":[2,3]}"
         val nested = parsed("\{\"before\":7,\"child\":" + text + ",\"after\":8}")
-        val child = nested.get("child")
-        val alias = child.get("last")
+        val child = nested.member("child")
+        val alias = child.member("last")
         alias.push(Json.int(4))
-        ok(t, "nested object with {count} members", nested.get("before").int_or(0) == 7 and
-           nested.get("after").int_or(0) == 8 and child.len() == count and
-           child.key_at(0) == "dup" and child.key_at(count - 1) == "last" and
-           nested.get("child").get("last").to_string() == "[2,3,4]", "parent and child slots preserve order and identity")
+        ok(t, "nested object with {count} members", nested.member("before").int_or(0) == 7 and
+           nested.member("after").int_or(0) == 8 and child.len() == count and
+           is_str(child.key_at(0), "dup") and is_str(child.key_at(count - 1), "last") and
+           nested.member("child").member("last").to_string() == "[2,3,4]", "parent and child slots preserve order and identity")
         ok(t, "root object with {count} members", parsed(text).to_string() == text, "all duplicate keys are preserved")
     }
 }
@@ -190,7 +357,7 @@ func scaled_pair_writing(t: Tally) {
     }
 
     val edited = parsed("[[1.25,1.75],[1.5,1.875],[1.625,1.125],[1.25,1.75]]")
-    val alias = edited.at(2)
+    val alias = edited.item(2)
     alias.set_at(1, Json.str("moved"))
     ok(t, "paired writer rechecks mutable element tags",
        edited.to_string() == "[[1.25,1.75],[1.5,1.875],[1.625,\"moved\"],[1.25,1.75]]", edited.to_string())
@@ -219,9 +386,9 @@ func writer_boundaries(t: Tally) {
     val pairs_text = "[[0,-0.0],[99999999.0,-9223372036854775808],[100000000.0,4294967295],[-9,-0.5],[5e-324,0],[999,1000],[9999,10000]]"
     val pairs = parsed(pairs_text)
     ok(t, "mixed numeric pairs", pairs.to_string() == pairs_text, "both number orders, signs and digit boundaries")
-    val held = pairs.at(2)
+    val held = pairs.item(2)
     held.set_at(0, Json.float(1.0 / 0.0))
-    pairs.at(3).set_at(1, Json.str("changed"))
+    pairs.item(3).set_at(1, Json.str("changed"))
     ok(t, "mixed numeric pair fallback", pairs.to_string() ==
        "[[0,-0.0],[99999999.0,-9223372036854775808],[null,4294967295],[-9,\"changed\"],[5e-324,0],[999,1000],[9999,10000]]",
        "live mutation, nonfinite values and the first nonnumeric sibling")
@@ -313,7 +480,7 @@ func writer_boundaries(t: Tally) {
 
 func retained_paged_pair() -> Json {
     val doc = parsed("[" + "[12.75,-1],".repeat(35000) + "[1.5,9]]")
-    return doc.at(12000)
+    return doc.item(12000)
 }
 
 func parsed_page_ownership(t: Tally) {
@@ -328,8 +495,8 @@ func parsed_page_ownership(t: Tally) {
     var observer: weak JsonObject = weak null
     {
         val doc = parsed(input)
-        val first = doc.at(0)
-        val second = doc.at(1)
+        val first = doc.item(0)
+        val second = doc.item(1)
         match first.node {
             JsonNode.Obj(o) -> {
                 observer = o.weak()
@@ -339,8 +506,8 @@ func parsed_page_ownership(t: Tally) {
             else -> {}
         }
         second.set("same", Json.int(99))
-        ok(t, "reused object shape has independent fields", second.get("same").int_or(0) == 99 and
-           doc.at(2).get("same").string_or("") == "long shared-looking string with independent ownership", "independent key and value lists")
+        ok(t, "reused object shape has independent fields", second.member("same").int_or(0) == 99 and
+           doc.item(2).member("same").string_or("") == "long shared-looking string with independent ownership", "independent key and value lists")
     }
     ok(t, "moved fields survive their paged object", observer.shared() == null and keys[0] == "same" and
        values[0].string_or("") == "long shared-looking string with independent ownership", "weak expires while both lists live")
@@ -359,13 +526,13 @@ func parsed_integer_batches(t: Tally) {
     for digits in widths {
         val tail = digits.to_int().expect("digits of an Int")
         val doc = parsed("[0,1,2,3," + (digits + ", ").repeat(201) + digits + ",-1,2.5]")
-        ok(t, "direct integer list writes {digits}", doc.len() == 208 and doc.at(4).int_or(-2) == tail and
-           doc.at(71).int_or(-2) == tail and doc.at(205).int_or(-2) == tail and
-           doc.at(206).int_or(-2) == -1 and doc.at(207).float_or(-1.0) == 2.5,
+        ok(t, "direct integer list writes {digits}", doc.len() == 208 and doc.item(4).int_or(-2) == tail and
+           doc.item(71).int_or(-2) == tail and doc.item(205).int_or(-2) == tail and
+           doc.item(206).int_or(-2) == -1 and doc.item(207).float_or(-1.0) == 2.5,
            "first batch, later batch, final partial batch and mixed values")
         doc.set_at(71, Json.int(-3))
-        ok(t, "direct integer slots remain independent {digits}", doc.at(70).int_or(-2) == tail and
-           doc.at(71).int_or(-2) == -3 and doc.at(72).int_or(-2) == tail, "in-place update")
+        ok(t, "direct integer slots remain independent {digits}", doc.item(70).int_or(-2) == tail and
+           doc.item(71).int_or(-2) == -3 and doc.item(72).int_or(-2) == tail, "in-place update")
     }
 }
 
@@ -382,17 +549,17 @@ func grouped_records(t: Tally) {
     var values: [Json] = []
     {
         val root = parsed(head + different + "," + row + "]")
-        val a = root.at(10).get("groups").at(0).get("items")
-        val b = root.at(11).get("groups").at(0).get("items")
-        kept = a.at(3).value_at(1)
+        val a = root.item(10).member("groups").item(0).member("items")
+        val b = root.item(11).member("groups").item(0).member("items")
+        kept = a.item(3).member_value(1)
         kept.push(Json.str("retained child"))
-        val flat = b.at(1)
+        val flat = b.item(1)
         ok(t, "repeated groups preserve signed zero and independent duplicate child fields",
-           flat.value_at(0).float_or(1.0).to_bits() == (UInt64(1) << 63) and flat.get("score").len() == 0 and
-           a.at(3).get("score").len() == 1 and b.at(3).get("score").len() == 0 and
-           root.at(17).get("groups").at(0).get("items").at(0).get("score").at(0).int_or(0) == 99,
+           flat.member_value(0).float_or(1.0).to_bits() == (UInt64(1) << 63) and flat.member("score").len() == 0 and
+           a.item(3).member("score").len() == 1 and b.item(3).member("score").len() == 0 and
+           root.item(17).member("groups").item(0).member("items").item(0).member("score").item(0).int_or(0) == 99,
            "separate mutable arrays in each eager record")
-        match root.at(8).get("groups").at(0).node {
+        match root.item(8).member("groups").item(0).node {
             JsonNode.Obj(o) -> {
                 keys = o.keys.take()
                 values = o.values.take()
@@ -403,17 +570,14 @@ func grouped_records(t: Tally) {
     keys.push("detached")
     values.push(Json.int(17))
     ok(t, "a single nested child and moved wrapper lists outlive the grouped input",
-       kept.at(0).string_or("") == "retained child" and keys.len() == 3 and keys[1] == "items" and
-       values[1].len() == 41 and values[1].at(40).value_at(0).int_or(0) == 7 and values[2].int_or(0) == 17,
+       kept.item(0).string_or("") == "retained child" and keys.len() == 3 and keys[1] == "items" and
+       values[1].len() == 41 and values[1].item(40).member_value(0).int_or(0) == 7 and values[2].int_or(0) == 17,
        "a retained leaf, a detached key list and a detached value list")
     val bad_text = head + "\{\"groups\":[\{\"tag\":3,\"items\":" + leaves + ",\"bad\":[1,]}]}]"
-    val bad = Json.parse(bad_text)
-    val tape = JsonDoc.vector(bad_text)
-    ok(t, "a malformed wrapper after repeated groups retains its source position", bad.error != 0 and
-       bad.error == tape.error() and bad.offset == tape.offset() and bad.line == tape.line() and
-       bad.column == tape.column(), "nested trailing comma")
+    ok(t, "a malformed wrapper after repeated groups retains its source position", same_rejection(bad_text),
+       "nested trailing comma")
     val limited = Json.parse_with(head + row + "]", JsonLimits(5, -1))
-    ok(t, "nested group replay observes the configured depth limit", limited.error == 4001, "nested empty array")
+    ok(t, "nested group replay observes the configured depth limit", too_deep(failure(limited), 5), "nested empty array")
 }
 
 func learned_records(t: Tally) {
@@ -425,34 +589,34 @@ func learned_records(t: Tally) {
     var survivor = Json.null()
     {
         val array = parsed("[" + (record + ",").repeat(41) + changed + "," + record + "," + other + "]")
-        val a = array.at(39)
-        val b = array.at(40)
-        a.get("items").set_at(0, Json.int(8))
-        a.get("point").set("x", Json.int(3))
+        val a = array.item(39)
+        val b = array.item(40)
+        a.member("items").set_at(0, Json.int(8))
+        a.member("point").set("x", Json.int(3))
         a.set(key, Json.str("updated"))
         survivor = b
-        ok(t, "repeated records own nested lists and fields", a.get("items").at(0).int_or(0) == 8 and
-           b.get("items").at(0).int_or(0) == 1 and b.get("point").get("x").float_or(1.0).to_bits() == 0x8000000000000000
-           and b.get(key).string_or("") == label, "mutations stay with the selected record")
+        ok(t, "repeated records own nested lists and fields", a.member("items").item(0).int_or(0) == 8 and
+           b.member("items").item(0).int_or(0) == 1 and b.member("point").member("x").float_or(1.0).to_bits() == 0x8000000000000000
+           and b.member(key).string_or("") == label, "mutations stay with the selected record")
         ok(t, "record layout resumes after a changed spelling or key", array.len() == 44 and
-           array.at(41).get("items").len() == 0 and array.at(41).get("point").get("x").float_or(0.0) == 19.4 and
-           array.at(42).get("id").int_or(0) == 7 and array.at(43).get("different").bool_or(false),
+           array.item(41).member("items").len() == 0 and array.item(41).member("point").member("x").float_or(0.0) == 19.4 and
+           array.item(42).member("id").int_or(0) == 7 and array.item(43).member("different").bool_or(false),
            "whitespace, variable-length list and new shape")
     }
-    ok(t, "record survives document and source", survivor.get(key).string_or("") == label and
-       survivor.get("point").get("x").float_or(1.0).to_bits() == 0x8000000000000000,
+    ok(t, "record survives document and source", survivor.member(key).string_or("") == label and
+       survivor.member("point").member("x").float_or(1.0).to_bits() == 0x8000000000000000,
        "owned heap strings and nested cells")
     val entry = "\"duplicate\":" + record
     val map = parsed("\{" + (entry + ",").repeat(142) + "\"last\":" + changed + "}")
     ok(t, "record-valued object preserves duplicate keys", map.len() == 143 and
-       map.get("duplicate").get("id").int_or(0) == 7 and map.get("last").get("id").int_or(0) == 19,
+       map.member("duplicate").member("id").int_or(0) == 7 and map.member("last").member("id").int_or(0) == 19,
        "member order, final value and independent key list growth")
     val prefix = "[" + (record + ",").repeat(40)
     val bad = Json.parse(prefix + "\{\"id\":2,\"x\" 2}]")
-    ok(t, "record layout preserves error offsets", bad.error != 0 and bad.offset >= prefix.byte_len(),
+    ok(t, "record layout preserves error offsets", failed_from(failure(bad), prefix.byte_len()),
        "malformed later member")
     val limited = Json.parse_with(prefix + record + "]", JsonLimits(2, -1))
-    ok(t, "record layout enforces nesting limits", limited.error != 0, "nested objects still consume depth")
+    ok(t, "record layout enforces nesting limits", limited.is_err(), "nested objects still consume depth")
 }
 
 func early_record_map(t: Tally) {
@@ -462,19 +626,16 @@ func early_record_map(t: Tally) {
     val padding = " ".repeat(131072)
     val source = first + "\"same\":\{\"different\":true},\"scalar\":-0.0,\"last\":" + row + "}" + padding
     val doc = parsed(source)
-    val first_row = doc.value_at(0).get("items")
+    val first_row = doc.member_value(0).member("items")
     first_row.push(Json.int(9))
     ok(t, "large maps preserve independently owned duplicate entries after a shape change",
-       doc.len() == 12 and doc.key_at(8) == "same" and doc.get("same").get("different").bool_or(false) and
-       doc.value_at(8).get("items").len() == 2 and doc.get("last").get("items").len() == 2 and
-       first_row.at(2).int_or(0) == 9 and doc.get("scalar").float_or(1.0).to_bits() == (UInt64(1) << 63),
+       doc.len() == 12 and is_str(doc.key_at(8), "same") and doc.member("same").member("different").bool_or(false) and
+       doc.member_value(8).member("items").len() == 2 and doc.member("last").member("items").len() == 2 and
+       first_row.item(2).int_or(0) == 9 and doc.member("scalar").float_or(1.0).to_bits() == (UInt64(1) << 63),
        "record, changed object and scalar entries in insertion order")
     val invalid = first + "\n\"same\":\{\"text\":\"bad\",\"items\":[0,]}}" + padding
-    val bad = Json.parse(invalid)
-    val tape = JsonDoc.vector(invalid)
     ok(t, "large maps preserve diagnostics after switching to direct member storage",
-       bad.error != 0 and bad.error == tape.error() and bad.offset == tape.offset() and
-       bad.line == tape.line() and bad.column == tape.column(), "malformed nested list after nine entries")
+       same_rejection(invalid), "malformed nested list after nine entries")
 }
 
 func flat_record_arrays(t: Tally) {
@@ -492,16 +653,16 @@ func flat_record_arrays(t: Tally) {
     {
         val changed = "\{\"id\":7,\"rows\":[\{\"v\":12345678901234,\"empty\":[\"late\"]},\{\"other\":0}],\"costs\":[]}"
         val root = parsed(prefix + changed + "," + group + "]")
-        val first = root.at(51).get("rows")
-        val second = root.at(52).get("rows")
-        live = second.at(4)
-        empty = first.at(2).get("empty")
-        first.at(3).get("empty").push(Json.int(22))
+        val first = root.item(51).member("rows")
+        val second = root.item(52).member("rows")
+        live = second.item(4)
+        empty = first.item(2).member("empty")
+        first.item(3).member("empty").push(Json.int(22))
         first.set_at(6, live)
         first.set_at(1, Json.str("an independently owned changed row"))
         live.set("added", Json.bool(true))
-        second.at(8).set("v", Json.str("an independently owned replacement"))
-        match root.at(52).get("costs").at(1).node {
+        second.item(8).set("v", Json.str("an independently owned replacement"))
+        match root.item(52).member("costs").item(1).node {
             JsonNode.Obj(o) -> {
                 keys = o.keys.take()
                 pairs = o.values.take()
@@ -510,40 +671,40 @@ func flat_record_arrays(t: Tally) {
             else -> {}
         }
         ok(t, "flat record arrays eagerly own every repeated empty child", empty.len() == 0 and
-           first.at(3).get("empty").at(0).int_or(0) == 22 and second.at(3).get("empty").len() == 0 and
-           first.at(6).get("added").bool_or(false), "retained children, replaced strong references and independent siblings")
-        ok(t, "flat record arrays resume on different members and lengths", root.at(65).get("rows").at(0).get("empty").at(0).string_or("") == "late" and
-           root.at(65).get("rows").at(1).get("other").int_or(-1) == 0 and root.at(66).get("rows").len() == 11 and
-           root.at(66).get("costs").at(1).get("v").float_or(1.0).to_bits() == 0x8000000000000000,
+           first.item(3).member("empty").item(0).int_or(0) == 22 and second.item(3).member("empty").len() == 0 and
+           first.item(6).member("added").bool_or(false), "retained children, replaced strong references and independent siblings")
+        ok(t, "flat record arrays resume on different members and lengths", root.item(65).member("rows").item(0).member("empty").item(0).string_or("") == "late" and
+           root.item(65).member("rows").item(1).member("other").int_or(-1) == 0 and root.item(66).member("rows").len() == 11 and
+           root.item(66).member("costs").item(1).member("v").float_or(1.0).to_bits() == 0x8000000000000000,
            "a mismatching row is followed by the original layout")
     }
     empty.push(Json.int(8))
     keys.push("different")
     pairs.push(Json.bool(true))
     live.set("new", Json.int(5))
-    ok(t, "flat row aliases and detached lists survive the outer tree", empty.at(0).int_or(0) == 8 and
+    ok(t, "flat row aliases and detached lists survive the outer tree", empty.item(0).int_or(0) == 8 and
        keys[0] == "v" and keys[1] == "v" and keys.len() == 3 and pairs[1].float_or(1.0).to_bits() == 0x8000000000000000 and
-       pairs[2].bool_or(false) and live.get("new").int_or(0) == 5 and observer.shared() == null,
+       pairs[2].bool_or(false) and live.member("new").int_or(0) == 5 and observer.shared() == null,
        "independent pages, weak expiration, inline storage ownership and growth")
     val malformed = Json.parse(prefix + "\{\"id\":9,\"rows\":[" + a + "," + b + ",],\"costs\":[]}]")
-    ok(t, "flat record arrays reject the current trailing comma", malformed.error != 0 and malformed.offset > prefix.byte_len(),
+    ok(t, "flat record arrays reject the current trailing comma", failed_from(failure(malformed), prefix.byte_len() + 1),
        "a valid preceding row never hides a malformed suffix")
     val x = "\{\"empty\":[],\"n\":-0.0,\"id\":7}"
     val y = "\{\"n\":5,\"empty\":[],\"id\":8,\"v\":-47}"
     val group2 = "\{\"x\":[" + (x + ",").repeat(5) + x + "],\"y\":[" + (y + ",").repeat(5) + y + "]}"
     val packed = parsed("[" + (group2 + ",").repeat(65) + group2 + "]")
-    val x1 = packed.at(63).get("x").at(4)
-    val y1 = packed.at(62).get("y").at(5)
-    x1.get("empty").push(Json.int(81))
-    y1.get("empty").push(Json.int(82))
+    val x1 = packed.item(63).member("x").item(4)
+    val y1 = packed.item(62).member("y").item(5)
+    x1.member("empty").push(Json.int(81))
+    y1.member("empty").push(Json.int(82))
     ok(t, "numeric records place independent empty arrays in any member slot",
-       x1.get("n").float_or(1.0).to_bits() == 0x8000000000000000 and x1.get("id").int_or(0) == 7 and
-       y1.get("n").int_or(0) == 5 and y1.get("id").int_or(0) == 8 and y1.get("v").int_or(0) == -47 and
-       x1.get("empty").at(0).int_or(0) == 81 and y1.get("empty").at(0).int_or(0) == 82 and
-       packed.at(62).get("x").at(4).get("empty").len() == 0 and packed.at(63).get("y").at(5).get("empty").len() == 0,
+       x1.member("n").float_or(1.0).to_bits() == 0x8000000000000000 and x1.member("id").int_or(0) == 7 and
+       y1.member("n").int_or(0) == 5 and y1.member("id").int_or(0) == 8 and y1.member("v").int_or(0) == -47 and
+       x1.member("empty").item(0).int_or(0) == 81 and y1.member("empty").item(0).int_or(0) == 82 and
+       packed.item(62).member("x").item(4).member("empty").len() == 0 and packed.item(63).member("y").item(5).member("empty").len() == 0,
        "current integer and binary64 bits, duplicate layouts and distinct children")
     val deep = Json.parse_with(prefix + group + "]", JsonLimits(4, -1))
-    ok(t, "flat record arrays count empty child depth", deep.error == 4001, "each empty child needs a nesting level")
+    ok(t, "flat record arrays count empty child depth", too_deep(failure(deep), 4), "each empty child needs a nesting level")
 }
 
 
@@ -560,13 +721,13 @@ func full_inline_keys(t: Tally) {
         Json.str(slash).to_string() + ":22," + Json.str(control).to_string() + ":23,\"done\":false}"
     val root = parsed(start + changed + "," + row + "]")
     ok(t, "full inline field spellings keep the C terminator", simple.byte_len() == 23 and
-       root.at(50).get(simple).int_or(0) == 20 and root.at(51).get(simple).int_or(0) == 1,
+       root.item(50).member(simple).int_or(0) == 20 and root.item(51).member(simple).int_or(0) == 1,
        "both literal and escaped spellings yield the complete key")
-    ok(t, "full inline keys still require JSON escaping", root.at(50).get(escaped).int_or(0) == 21 and
-       root.at(51).get(slash).int_or(0) == 3 and root.at(51).get(control).int_or(0) == 4,
+    ok(t, "full inline keys still require JSON escaping", root.item(50).member(escaped).int_or(0) == 21 and
+       root.item(51).member(slash).int_or(0) == 3 and root.item(51).member(control).int_or(0) == 4,
        "a quote, backslash, or control byte in the final inline lane must be decoded")
-    val invalid = Json.parse(start + "\{\"{prefix}\n\":9}]")
-    ok(t, "full inline key rejects an unescaped control", invalid.error != 0 and invalid.offset == start.byte_len() + 24,
+    val invalid = failure(Json.parse(start + "\{\"{prefix}\n\":9}]"))
+    ok(t, "full inline key rejects an unescaped control", invalid != null and invalid.offset == start.byte_len() + 24,
        "the current raw key is lexically validated")
 }
 
@@ -582,24 +743,22 @@ func compiled_string_arrays(t: Tally) {
     var kept = Json.null()
     {
         val res = Json.parse(text)
-        ok(t, "compiled string arrays keep actual lengths and types", res.error == 0 and
-           res.value.equals(JsonDoc.vector(text).value()), "empty, short, grown, escaped and mixed rows")
-        kept = res.value.at(40).get("items")
+        val rows = res.value_or(Json.null())
+        ok(t, "compiled string arrays keep actual lengths and types", res.is_ok() and
+           equals_vector(rows, text), "empty, short, grown, escaped and mixed rows")
+        kept = rows.item(40).member("items")
         kept.set_at(1, Json.obj())
-        kept.at(1).set("changed", Json.int(73))
-        res.value.at(41).get("items").push(kept)
-        ok(t, "compiled string array edits preserve other rows", res.value.at(39).get("items").at(1).string_or("") == "two" and
-           res.value.at(41).get("items").at(3).at(1).get("changed").int_or(0) == 73,
+        kept.item(1).set("changed", Json.int(73))
+        rows.item(41).member("items").push(kept)
+        ok(t, "compiled string array edits preserve other rows", rows.item(39).member("items").item(1).string_or("") == "two" and
+           rows.item(41).member("items").item(3).item(1).member("changed").int_or(0) == 73,
            "new object and independent string storage in adjacent rows")
     }
     kept.push(Json.str("kept after root release"))
-    ok(t, "compiled string array retains its members", kept.len() == 9 and kept.at(1).get("changed").int_or(0) == 73 and
-       kept.at(8).string_or("") == "kept after root release", "separate mutable list lifetime")
+    ok(t, "compiled string array retains its members", kept.len() == 9 and kept.item(1).member("changed").int_or(0) == 73 and
+       kept.item(8).string_or("") == "kept after root release", "separate mutable list lifetime")
     val wrong = prefix + expanded + "," + start + "[\"ok\",\"bad\\xtext\"]}]"
-    val fail = Json.parse(wrong)
-    val tape = JsonDoc.vector(wrong)
-    ok(t, "compiled string array fallback retains exact diagnostics", fail.error != 0 and
-       fail.error == tape.error() and fail.offset == tape.offset() and fail.column == tape.column(),
+    ok(t, "compiled string array fallback retains exact diagnostics", same_rejection(wrong),
        "an invalid escape after an already completed row")
 }
 
@@ -615,10 +774,7 @@ func compiled_records(t: Tally) {
                       row + "x"]
     for suffix in unfinished {
         val text = prefix + suffix + "]"
-        val failed = Json.parse(text)
-        val expected = JsonDoc.vector(text)
-        ok(t, "partial compiled record at {suffix.byte_len()} bytes", failed.error != 0 and
-           failed.error == expected.error() and failed.offset == expected.offset(),
+        ok(t, "partial compiled record at {suffix.byte_len()} bytes", same_rejection(text),
            "completed keys, scalar values and nested cells release at the reported position")
     }
     var retained = Json.null()
@@ -627,18 +783,19 @@ func compiled_records(t: Tally) {
     {
         val changed = start + "\"new\\u0000value\"" + finish
         val result = Json.parse(prefix + changed + "," + row + "]")
-        val a = result.value.at(42)
-        val b = result.value.at(43)
-        val payload = a.get("payload")
-        retained = b.get("payload").get("xy")
-        ok(t, "compiled records preserve each duplicate key", result.error == 0 and payload.len() == 4 and
-           payload.key_at(0) == "id" and payload.key_at(1) == "id" and payload.get("id").int_or(0) == 2,
+        val rows = result.value_or(Json.null())
+        val a = rows.item(42)
+        val b = rows.item(43)
+        val payload = a.member("payload")
+        retained = b.member("payload").member("xy")
+        ok(t, "compiled records preserve each duplicate key", result.is_ok() and payload.len() == 4 and
+           is_str(payload.key_at(0), "id") and is_str(payload.key_at(1), "id") and payload.member("id").int_or(0) == 2,
            "both independently stored member slots remain in source order")
-        ok(t, "compiled records decode current strings and numbers", result.value.at(55).get("payload").get(long_key).string_or("").byte_len() == 9
-           and retained.get("x").float_or(1.0).to_bits() == 0x8000000000000000,
+        ok(t, "compiled records decode current strings and numbers", rows.item(55).member("payload").member(long_key).string_or("").byte_len() == 9
+           and retained.member("x").float_or(1.0).to_bits() == 0x8000000000000000,
            "an escaped NUL and negative zero in the final eager DOM")
-        payload.get("xy").set("y", Json.int(99))
-        a.get("items").push(Json.int(3))
+        payload.member("xy").set("y", Json.int(99))
+        a.member("items").push(Json.int(3))
         match payload.node {
             JsonNode.Obj(o) -> {
                 keys = o.keys.take()
@@ -646,35 +803,39 @@ func compiled_records(t: Tally) {
             }
             else -> {}
         }
-        ok(t, "compiled records preserve nested mutation isolation", retained.get("y").int_or(0) == 21 and
-           b.get("items").len() == 2 and values[3].get("y").int_or(0) == 99, "a sibling and detached lists")
+        ok(t, "compiled records preserve nested mutation isolation", retained.member("y").int_or(0) == 21 and
+           b.member("items").len() == 2 and values[3].member("y").int_or(0) == 99, "a sibling and detached lists")
     }
     keys.push("extra")
     values.push(Json.int(4))
     retained.set("extra", Json.bool(true))
     ok(t, "compiled record members survive the document", keys[2] == long_key and values[2].string_or("") == long_value and
-       keys.len() == 5 and values.len() == 5 and retained.get("extra").bool_or(false), "independent page and string ownership")
+       keys.len() == 5 and values.len() == 5 and retained.member("extra").bool_or(false), "independent page and string ownership")
     val number_prefix = prefix + start + Json.str(long_value).to_string() + ",\"xy\":\{\"x\":"
     val number_suffix = ",\"y\":21}},\"items\":[1,2]}]"
     val numbers = ["-0.0e+003", "9.123456789012345678", "8.12345678901234567e-09",
                    "9.0000000000000E+4", "01.0", "8.e2", "1.8e+", "3.2e-4x"]
     for i in range(numbers.len()) {
         val text = number_prefix + numbers[i] + number_suffix
-        val eager = Json.parse(text)
-        val tape = JsonDoc.vector(text)
-        var agrees = eager.error != 0 and eager.error == tape.error() and eager.offset == tape.offset()
+        var agrees = false
         if i < 4 {
-            val parsed_number = eager.value.at(55).get("payload").get("xy").get("x")
-            val tape_number = tape.value().at(55).get("payload").get("xy").get("x")
-            agrees = eager.error == 0 and tape.error() == 0 and parsed_number.is_float() and tape_number.is_float() and
-                     parsed_number.float_or(0.0).to_bits() == tape_number.float_or(0.0).to_bits()
+            val eager = Json.parse(text)
+            val tape = vector_tree(text)
+            if eager.is_ok() and tape != null {
+                val parsed_number = eager.value_or(Json.null()).item(55).member("payload").member("xy").member("x")
+                val tape_number = tape.item(55).member("payload").member("xy").member("x")
+                agrees = parsed_number.is_float() and tape_number.is_float() and
+                         parsed_number.float_or(0.0).to_bits() == tape_number.float_or(0.0).to_bits()
+            }
+        } else {
+            agrees = same_rejection(text)
         }
         ok(t, "compiled numeric record {numbers[i]}", agrees, "exact binary64 or matching diagnostic")
     }
     val rewritten = "\{ \"a\":true,\"b\":null,\"c\":4,\"s\":\{\"different\":2},\"payload\":false,\"items\":[[1]]}"
     val varied = parsed(prefix + rewritten + "," + row + "]")
-    ok(t, "compiled record falls back at changed punctuation and types", varied.at(55).get("s").get("different").int_or(0) == 2 and
-       varied.at(55).get("items").at(0).at(0).int_or(0) == 1 and varied.at(56).get("payload").get("id").int_or(0) == 2, "a mixed row followed by an unchanged row")
+    ok(t, "compiled record falls back at changed punctuation and types", varied.item(55).member("s").member("different").int_or(0) == 2 and
+       varied.item(55).member("items").item(0).item(0).int_or(0) == 1 and varied.item(56).member("payload").member("id").int_or(0) == 2, "a mixed row followed by an unchanged row")
     val spellings = ["a\\u0000b", "a\\u0000c", "multibyte雪", "a\\\"b", "\\uD83D\\uDE00"]
     val expected = ["a" + String.from_byte(0) + "b", "a" + String.from_byte(0) + "c", "multibyte雪", "a\"b", "😀"]
     var first_rows = "["
@@ -683,22 +844,19 @@ func compiled_records(t: Tally) {
     val text_rows = parsed(first_rows + last)
     var exact = text_rows.len() == 102
     for i in range(101) {
-        exact = exact and text_rows.at(i).get("payload").get(long_key).string_or("bad") == expected[i % 5]
+        exact = exact and text_rows.item(i).member("payload").member(long_key).string_or("bad") == expected[i % 5]
     }
     ok(t, "record fields retain complete decoded spellings with matching byte prefixes",
-       exact and text_rows.at(101).get("payload").get(long_key).string_or("bad") == expected[2],
+       exact and text_rows.item(101).member("payload").member(long_key).string_or("bad") == expected[2],
        "escaped NUL, quotes, surrogate pair and raw UTF-8")
     val truncated = first_rows + start + "\"a\\u0000b\\q\"" + finish + "]"
-    val bad_text = Json.parse(truncated)
-    val bad_tape = JsonDoc.vector(truncated)
-    ok(t, "changed escape after a previously valid prefix is rejected",
-       bad_text.error != 0 and bad_text.error == bad_tape.error() and bad_text.offset == bad_tape.offset(),
+    ok(t, "changed escape after a previously valid prefix is rejected", same_rejection(truncated),
        "complete spelling comparison and original error offset")
     val broken = Json.parse(prefix + start + "\"broken\\q\"" + finish + "]")
-    ok(t, "compiled record reports the bad escape in a partial row", broken.error != 0 and broken.offset >= prefix.byte_len() + start.byte_len(),
+    ok(t, "compiled record reports the bad escape in a partial row", failed_from(failure(broken), prefix.byte_len() + start.byte_len()),
        "the unfinished eager object can release every initialized member")
     val limited = Json.parse_with(prefix + row + "]", JsonLimits(3, -1))
-    ok(t, "compiled nested records enforce depth", limited.error == 4001, "the innermost fixed object consumes depth")
+    ok(t, "compiled nested records enforce depth", too_deep(failure(limited), 3), "the innermost fixed object consumes depth")
     // A nested record array enters the repeated-record reader after ordinary
     // rows have established its shape. Keep objects from two different rows.
     val records = "\{\"records\":[" + (row + ",").repeat(71)
@@ -709,10 +867,10 @@ func compiled_records(t: Tally) {
     var replacement: weak JsonObject = weak null
     {
         val document = parsed(nested)
-        val rows = document.get("records")
-        left = rows.at(38).get("payload").get("xy")
-        right = rows.at(39).get("payload").get("xy")
-        val pair = rows.at(40).get("payload").get("xy")
+        val rows = document.member("records")
+        left = rows.item(38).member("payload").member("xy")
+        right = rows.item(39).member("payload").member("xy")
+        val pair = rows.item(40).member("payload").member("xy")
         val member = Json.obj()
         member.set("marker", Json.int(81))
         match member.node {
@@ -725,24 +883,21 @@ func compiled_records(t: Tally) {
         }
         pair.set(long_key, member)
         ok(t, "numeric record pair accepts a heap key and an object", pair.len() == 2 and
-           pair.get(long_key).get("marker").int_or(0) == 81, "a mutation keeps the original two member slots")
-        val changed_value = rows.at(71).get("payload").get("xy").get("y")
+           pair.member(long_key).member("marker").int_or(0) == 81, "a mutation keeps the original two member slots")
+        val changed_value = rows.item(71).member("payload").member("xy").member("y")
         ok(t, "nested records retain the current type of each child", rows.len() == 73 and
-           changed_value.at(0).get("extra").int_or(0) == 17 and rows.at(72).get("payload").get("xy").get("y").int_or(0) == 21,
+           changed_value.item(0).member("extra").int_or(0) == 17 and rows.item(72).member("payload").member("xy").member("y").int_or(0) == 21,
            "an array in a previously numeric member, followed by the original shape")
     }
     ok(t, "releasing an edited numeric pair releases the replacement", replacement.shared() == null,
        "the pair inspects its current members before releasing their ownership")
     left.set("y", Json.int(47))
     right.set("marker", Json.bool(true))
-    ok(t, "children from different record rows retain their own storage", left.get("y").int_or(0) == 47 and
-       left.get("marker").is_null() and right.get("y").int_or(0) == 21 and right.get("marker").bool_or(false),
+    ok(t, "children from different record rows retain their own storage", left.member("y").int_or(0) == 47 and
+       left.get("marker") == null and right.member("y").int_or(0) == 21 and right.member("marker").bool_or(false),
        "two nested cells stay independently mutable after the outer document is released")
     val invalid = records + start + "\"tail\",\"xy\":\{\"x\":8,\"y\":[1,]}}}]}"
-    val tree_error = Json.parse(invalid)
-    val tape_error = JsonDoc.vector(invalid)
-    ok(t, "partially built nested records preserve error location", tree_error.error != 0 and
-       tree_error.error == tape_error.error() and tree_error.offset == tape_error.offset() and tree_error.column == tape_error.column(),
+    ok(t, "partially built nested records preserve error location", same_rejection(invalid),
        "error after a changed member containing a nested array")
 }
 
@@ -754,18 +909,18 @@ func contextual_objects(t: Tally) {
     val prefix = "[" + ("0," + wrapper + ",").repeat(75)
     val changed = "\{\"area\":[\{\"identifier\":3,\"extra\":false}],\"artist\":[" + left + "]}"
     val root = parsed(prefix + changed + "]")
-    val a = root.at(143).get("area").at(0)
-    val b = root.at(143).get("artist").at(0)
-    ok(t, "contextual object layouts retain order and type", a.len() == 3 and a.get("city").string_or("") == "Lima"
-       and b.get("point").get("x").float_or(1.0).to_bits() == 0x8000000000000000,
+    val a = root.item(143).member("area").item(0)
+    val b = root.item(143).member("artist").item(0)
+    ok(t, "contextual object layouts retain order and type", a.len() == 3 and a.member("city").string_or("") == "Lima"
+       and b.member("point").member("x").float_or(1.0).to_bits() == 0x8000000000000000,
        "same starting key and depth in different array fields")
     a.set("city", Json.str("changed"))
-    ok(t, "contextual object layouts own their fields", root.at(145).get("area").at(0).get("city").string_or("") == "Lima"
-       and b.get("name").string_or("") == "right", "mutating one occurrence preserves its siblings")
-    ok(t, "contextual object layouts validate unexpected keys", root.at(150).get("area").at(0).get("identifier").int_or(0) == 3
-       and root.at(150).get("artist").at(0).get("city").string_or("") == "Lima", "a different shape under the same field")
+    ok(t, "contextual object layouts own their fields", root.item(145).member("area").item(0).member("city").string_or("") == "Lima"
+       and b.member("name").string_or("") == "right", "mutating one occurrence preserves its siblings")
+    ok(t, "contextual object layouts validate unexpected keys", root.item(150).member("area").item(0).member("identifier").int_or(0) == 3
+       and root.item(150).member("artist").item(0).member("city").string_or("") == "Lima", "a different shape under the same field")
     val bad = Json.parse(prefix + "\{\"area\":[\{\"identifier\" 4}]}]")
-    ok(t, "contextual layouts preserve diagnostic offsets", bad.error != 0 and bad.offset >= prefix.byte_len(),
+    ok(t, "contextual layouts preserve diagnostic offsets", failed_from(failure(bad), prefix.byte_len()),
        "malformed punctuation in the final child")
 }
 
@@ -784,13 +939,13 @@ func record_scalars(t: Tally) {
     }
     val tree = parsed(prefix + ",".join(rows) + "]")
     for i in range(spellings.len()) {
-        val row = tree.at(47 + i)
-        ok(t, "record floating point and string {i}", row.get("value").is_float()
-           and row.get("value").float_or(0.0).to_bits() == expected[i] and row.get("text").string_or("missing") == strings[i],
+        val row = tree.item(47 + i)
+        ok(t, "record floating point and string {i}", row.member("value").is_float()
+           and row.member("value").float_or(0.0).to_bits() == expected[i] and row.member("text").string_or("missing") == strings[i],
            "binary64 bit pattern, small and owned strings, escapes and non-ASCII characters")
     }
     val invalid = Json.parse(prefix + "\{\"value\":123.456789012345678,\"text\":\"invalid\\q\"}]")
-    ok(t, "an invalid record string keeps its byte diagnostic", invalid.error != 0 and invalid.offset > prefix.byte_len(),
+    ok(t, "an invalid record string keeps its byte diagnostic", failed_from(failure(invalid), prefix.byte_len() + 1),
        "a bad escape in the final record")
 }
 
@@ -805,19 +960,16 @@ func stream_member_spacing(t: Tally) {
         val member = "\{" + Json.str(key).to_string() + separator + "\"value\",\"next\"" + separator + row + "}"
         val text = prefix + member + "]"
         val eager = Json.parse(text)
-        val tape = JsonDoc.vector(text)
-        val last = eager.value.at(36)
-        ok(t, "stream accepts member separator of length {separator.byte_len()}", eager.error == 0 and tape.error() == 0 and
-           eager.value.equals(tape.value()) and last.get(key).string_or("") == "value" and
-           last.get("next").get("s").string_or("") == long, "indented and minified fields in the same array")
+        val rows = eager.value_or(Json.null())
+        val last = rows.item(36)
+        ok(t, "stream accepts member separator of length {separator.byte_len()}", eager.is_ok() and
+           equals_vector(rows, text) and last.member(key).string_or("") == "value" and
+           last.member("next").member("s").string_or("") == long, "indented and minified fields in the same array")
     }
     for field in ["\"key\"\"value\"", "\"key\"::1", "\"key\":01", "\"key\":" + String.from_byte(11) + "true", "\"key\":falze",
                   "\"key\":\"\\q\"", "\"key\":\{\"child\":[1,]}"] {
         val malformed = prefix + "\{" + field + "}]"
-        val eager = Json.parse(malformed)
-        val tape = JsonDoc.vector(malformed)
-        ok(t, "stream rejects a malformed member after compact rows", eager.error != 0 and eager.error == tape.error() and
-           eager.offset == tape.offset() and eager.line == tape.line() and eager.column == tape.column(), field)
+        ok(t, "stream rejects a malformed member after compact rows", same_rejection(malformed), field)
     }
 }
 
@@ -830,28 +982,26 @@ func nested_stream_records(t: Tally) {
     val full = prefix + "false,\{\"other\":true},3],\"tail\":7}"
     var survivor = Json.null()
     {
-        val parsed = Json.parse(full)
-        val records = parsed.value.get("records")
-        ok(t, "nested object stream resumes at a mixed element", parsed.error == 0 and records.len() == 116 and
-           records.at(113).is_bool() and records.at(115).int_or(0) == 3 and
-           parsed.value.get("tail").int_or(0) == 7 and parsed.value.equals(JsonDoc.vector(full).value()),
+        val result = Json.parse(full)
+        val root = result.value_or(Json.null())
+        val records = root.member("records")
+        ok(t, "nested object stream resumes at a mixed element", result.is_ok() and records.len() == 116 and
+           records.item(113).is_bool() and records.item(115).int_or(0) == 3 and
+           root.member("tail").int_or(0) == 7 and equals_vector(root, full),
            "all preceding records and the following enclosing member are preserved")
-        survivor = records.at(81).get("inner")
-        survivor.get("a").push(Json.int(7))
+        survivor = records.item(81).member("inner")
+        survivor.member("a").push(Json.int(7))
         survivor.set("s", Json.str("updated"))
-        val sibling = records.at(82).get("inner")
-        ok(t, "nested stream repetitions own their mutable cells", sibling.get("a").len() == 3 and
-           sibling.get("s").string_or("") == long and survivor.get("v").float_or(1.0).to_bits() == (UInt64(1) << 63),
+        val sibling = records.item(82).member("inner")
+        ok(t, "nested stream repetitions own their mutable cells", sibling.member("a").len() == 3 and
+           sibling.member("s").string_or("") == long and survivor.member("v").float_or(1.0).to_bits() == (UInt64(1) << 63),
            "adjacent repeated objects and nested arrays can be edited independently")
     }
-    ok(t, "nested stream descendant survives after document release", survivor.get("a").at(3).int_or(0) == 7 and
-       survivor.get("s").string_or("") == "updated", "the saved child remains mutable")
+    ok(t, "nested stream descendant survives after document release", survivor.member("a").item(3).int_or(0) == 7 and
+       survivor.member("s").string_or("") == "updated", "the saved child remains mutable")
     val invalid = prefix + "\n\{\"bad\":[1,]}]}"
-    val error = Json.parse(invalid)
-    val tape = JsonDoc.vector(invalid)
-    ok(t, "nested object stream preserves precise grammar errors", error.error != 0 and
-       error.error == tape.error() and error.line == tape.line() and error.offset == tape.offset() and
-       error.column == tape.column() and Json.parse_with(full, JsonLimits(3, -1)).error != 0,
+    ok(t, "nested object stream preserves precise grammar errors", same_rejection(invalid) and
+       Json.parse_with(full, JsonLimits(3, -1)).is_err(),
        "malformed final objects and depth limits")
 }
 
@@ -873,8 +1023,8 @@ func streamed_key_widths(t: Tally) {
         val member = "\{\"" + boundary_key + "\": \"é\\nvalue\"}"
         val aligned = "[" + spacing + member + "," + row + "," + row + "]"
         val value = Json.parse(aligned)
-        ok(t, "streamed value after long key at {lane}", value.error == 0 and
-           value.value.at(0).get(boundary_key).string_or("") == "é\nvalue",
+        ok(t, "streamed value after long key at {lane}", value.is_ok() and
+           value.value_or(Json.null()).item(0).member(boundary_key).string_or("") == "é\nvalue",
            "the opening value quote and the escaped text retain their own offsets")
     }
     val prefix = "[" + (row + ",").repeat(70)
@@ -883,26 +1033,25 @@ func streamed_key_widths(t: Tally) {
     var names: [String] = []
     {
         val result = Json.parse(text)
-        ok(t, "streamed key widths produce every row", result.error == 0 and result.value.len() == 71,
+        val rows = result.value_or(Json.null())
+        ok(t, "streamed key widths produce every row", result.is_ok() and rows.len() == 71,
            "long keys fit both spaced and compact objects")
-        survivor = result.value.at(38)
+        survivor = rows.item(38)
         names = survivor.keys()
-        survivor.get("k".repeat(53) + "X").push(Json.int(7))
-        ok(t, "streamed long keys own their nested arrays", result.value.at(39).get("k".repeat(53) + "X").len() == 1,
+        survivor.member("k".repeat(53) + "X").push(Json.int(7))
+        ok(t, "streamed long keys own their nested arrays", rows.item(39).member("k".repeat(53) + "X").len() == 1,
            "adjacent equal rows can be changed independently")
     }
     for i in range(widths.len()) {
         val width = widths[i]
         val key = "k".repeat(width)
         ok(t, "streamed key and value across mask boundary {width}", names[1 + i * 2] == key and
-           survivor.get(key).string_or("") == "value{width}" and survivor.get(key + "X").at(0).int_or(-1) == width,
+           survivor.member(key).string_or("") == "value{width}" and survivor.member(key + "X").item(0).int_or(-1) == width,
            "the owned field name, scalar and nested value survive their original document")
     }
     val invalid = prefix + "\{\"" + "k".repeat(63) + "\": [1,]}]"
-    val bad = Json.parse(invalid)
-    val reference = JsonDoc.vector(invalid)
-    ok(t, "streamed long key discarded with an incomplete nested value", bad.error != 0 and
-       bad.error == reference.error() and bad.offset == reference.offset(), "matching error code and byte offset")
+    ok(t, "streamed long key discarded with an incomplete nested value", same_rejection(invalid),
+       "matching error and position")
 }
 
 func streamed_mixed_members(t: Tally) {
@@ -918,23 +1067,21 @@ func streamed_mixed_members(t: Tally) {
         val member = head + "界\\n" + "\",\"" + child_key + "\":[\"" + ascii + "é\\t" + "\"]}"
         val text = member + ",\{\"short\":true}]"
         val tree = Json.parse(text)
-        val child = tree.value.at(tree.value.len() - 2)
-        ok(t, "streamed mixed string at {width}", tree.error == 0 and
-           child.get("name").string_or("") == ascii + "界\n" and
-           child.get(child_key).at(0).string_or("") == ascii + "é\t",
+        val rows = tree.value_or(Json.null())
+        val child = rows.item(rows.len() - 2)
+        ok(t, "streamed mixed string at {width}", tree.is_ok() and
+           child.member("name").string_or("") == ascii + "界\n" and
+           child.member(child_key).item(0).string_or("") == ascii + "é\t",
            "UTF-8 and escapes after a verified ASCII prefix")
-        held.push(child.get(child_key))
+        held.push(child.member(child_key))
         val invalid = head + "界\\uD800\",\"x\":false}]"
-        val error = Json.parse(invalid)
-        val tape = JsonDoc.vector(invalid)
-        ok(t, "streamed mixed string error at {width}", error.error != 0 and error.error == tape.error() and
-           error.offset == tape.offset() and error.column == tape.column(),
+        ok(t, "streamed mixed string error at {width}", same_rejection(invalid),
            "the full parser retains the malformed surrogate offset")
     }
     for i in range(widths.len()) {
         held[i].push(Json.int(i))
         ok(t, "streamed mixed child survives {i}", held[i].len() == 2 and
-           held[i].at(0).string_or("") == "p".repeat(widths[i]) + "é\t" and held[i].at(1).int_or(-1) == i,
+           held[i].item(0).string_or("") == "p".repeat(widths[i]) + "é\t" and held[i].item(1).int_or(-1) == i,
            "decoded strings and mutable child arrays survive independent document drops")
     }
 }
@@ -945,17 +1092,17 @@ func streamed_array_storage(t: Tally) {
     var pair = Json.null()
     {
         val rows = parsed("[" + (row + ",").repeat(60) + row + "]")
-        empty = rows.at(9).get("empty")
-        pair = rows.at(10).get("pair")
+        empty = rows.item(9).member("empty")
+        pair = rows.item(10).member("pair")
         empty.push(Json.bool(true))
-        pair.push(rows.at(11).get("many"))
+        pair.push(rows.item(11).member("many"))
         ok(t, "streamed empty and short arrays grow independently", empty.len() == 1 and
-           rows.at(10).get("empty").len() == 0 and rows.at(11).get("pair").len() == 2,
+           rows.item(10).member("empty").len() == 0 and rows.item(11).member("pair").len() == 2,
            "adjacent record cells keep independent capacity and contents")
     }
     ok(t, "streamed array contents outlive their source and parent",
-       empty.at(0).bool_or(false) and pair.at(0).string_or("") == "owned immutable string longer than inline" and
-       pair.at(1).float_or(1.0).to_bits() == (UInt64(1) << 63) and pair.at(2).at(4).int_or(0) == 5,
+       empty.item(0).bool_or(false) and pair.item(0).string_or("") == "owned immutable string longer than inline" and
+       pair.item(1).float_or(1.0).to_bits() == (UInt64(1) << 63) and pair.item(2).item(4).int_or(0) == 5,
        "owned string, signed zero and reparented child")
 }
 
@@ -972,38 +1119,39 @@ func repeated_nested_objects(t: Tally) {
     var values: [Json] = []
     {
         val doc = parsed(prefix + first + "]")
-        val a = doc.at(64)
-        val b = doc.at(66)
-        kept = doc.at(70).get("nested").get("points").at(0)
-        ok(t, "nested repeated objects compare the entire spelling", a.get("tail").float_or(1.0).to_bits() == 0x8000000000000000
-           and b.get("label").string_or("") == text and doc.at(68).get("tail").float_or(0.0) == 17.5
-           and kept.len() == 2 and kept.key_at(0) == "v" and kept.key_at(1) == "v",
+        val a = doc.item(64)
+        val b = doc.item(66)
+        kept = doc.item(70).member("nested").member("points").item(0)
+        ok(t, "nested repeated objects compare the entire spelling", a.member("tail").float_or(1.0).to_bits() == 0x8000000000000000
+           and b.member("label").string_or("") == text and doc.item(68).member("tail").float_or(0.0) == 17.5
+           and kept.len() == 2 and is_str(kept.key_at(0), "v") and is_str(kept.key_at(1), "v"),
            "equal prefixes with different trailing numbers and ordered duplicate keys")
-        a.get("nested").get("points").at(0).set("v", Json.int(19))
-        a.get("nested").get("points").at(1).push(Json.int(8))
-        match b.get("nested").node {
+        a.member("nested").member("points").item(0).set("v", Json.int(19))
+        a.member("nested").member("points").item(1).push(Json.int(8))
+        match b.member("nested").node {
             JsonNode.Obj(o) -> {
                 keys = o.keys.take()
                 values = o.values.take()
             }
             else -> {}
         }
-        ok(t, "every copied nested object and array is independently mutable", kept.get("v").int_or(0) == 7
-           and values[0].at(0).get("v").int_or(0) == 7 and values[0].at(1).len() == 0
-           and a.get("nested").get("points").at(0).get("v").int_or(0) == 19
-           and a.get("nested").get("points").at(1).at(0).int_or(0) == 8,
+        ok(t, "every copied nested object and array is independently mutable", kept.member("v").int_or(0) == 7
+           and values[0].item(0).member("v").int_or(0) == 7 and values[0].item(1).len() == 0
+           and a.member("nested").member("points").item(0).member("v").int_or(0) == 19
+           and a.member("nested").member("points").item(1).item(0).int_or(0) == 8,
            "changing both types of child and moving one sibling's lists preserves the other siblings")
     }
     keys.push("extra")
     values.push(Json.int(9))
     kept.set("added", Json.bool(true))
     ok(t, "copied members survive input and parent release", keys.len() == 3 and keys[1] == key and values[1].string_or("") == text
-       and values[2].int_or(0) == 9 and kept.get("added").bool_or(false), "detached lists and a retained grandchild can grow")
+       and values[2].int_or(0) == 9 and kept.member("added").bool_or(false), "detached lists and a retained grandchild can grow")
     val bad = Json.parse(prefix + start + "1x.5}]")
-    ok(t, "nested repeated objects check a malformed suffix", bad.error != 0 and bad.offset == prefix.byte_len() + start.byte_len() + 1,
+    val suffix = failure(bad)
+    ok(t, "nested repeated objects check a malformed suffix", suffix != null and suffix.offset == prefix.byte_len() + start.byte_len() + 1,
        "invalid number after a shared prefix")
     val deep = Json.parse_with(prefix + "[" + first + "]]", JsonLimits(5, -1))
-    ok(t, "nested repeated objects respect remaining depth", deep.error == 4001 and deep.offset >= prefix.byte_len(),
+    ok(t, "nested repeated objects respect remaining depth", too_deep(failure(deep), 5) and failed_from(failure(deep), prefix.byte_len()),
        "an object previously allowed at the root array is too deep in the last array")
 }
 
@@ -1017,20 +1165,20 @@ func repeated_flat_records(t: Tally) {
     {
         val input = "[" + (first + "," + second + ",").repeat(100) + first + "]"
         val doc = parsed(input)
-        val a = doc.at(90).get("entry")
-        val b = doc.at(91).get("entry")
-        kept = doc.at(92).get("entry")
-        ok(t, "flat record compares its complete byte spelling", a.get("tail").float_or(1.0).to_bits() == 0x8000000000000000 and
-           b.get("tail").float_or(0.0) == 19.5 and kept.get(name).string_or("") == shared_,
+        val a = doc.item(90).member("entry")
+        val b = doc.item(91).member("entry")
+        kept = doc.item(92).member("entry")
+        ok(t, "flat record compares its complete byte spelling", a.member("tail").float_or(1.0).to_bits() == 0x8000000000000000 and
+           b.member("tail").float_or(0.0) == 19.5 and kept.member(name).string_or("") == shared_,
            "equal prefixes and lengths with different trailing values")
         a.set("tail", Json.int(7))
         a.set(name, Json.str("changed"))
         b.set("extra", Json.bool(true))
-        ok(t, "flat record copies have independently mutable key and value lists", a.get("tail").int_or(0) == 7 and
-           kept.get("tail").float_or(1.0).to_bits() == 0x8000000000000000 and kept.get("extra").is_null() and
-           b.get(name).string_or("") == shared_, "changing one occurrence preserves its siblings")
+        ok(t, "flat record copies have independently mutable key and value lists", a.member("tail").int_or(0) == 7 and
+           kept.member("tail").float_or(1.0).to_bits() == 0x8000000000000000 and kept.get("extra") == null and
+           b.member(name).string_or("") == shared_, "changing one occurrence preserves its siblings")
     }
-    ok(t, "flat record outlives its source and sibling records", kept.get(name).string_or("") == shared_ and kept.len() == 2,
+    ok(t, "flat record outlives its source and sibling records", kept.member(name).string_or("") == shared_ and kept.len() == 2,
        "heap key and escaped heap value remain owned")
 }
 
@@ -1038,17 +1186,17 @@ func nested_numeric_runs(t: Tally) {
     val many = "1234,".repeat(4400)
     val prefix = "[[1,2],[0,1,2,3," + many
     val outer = parsed(prefix + "9000],[7]]")
-    val nums = outer.at(1)
+    val nums = outer.item(1)
     nums.push(Json.int(9001))
-    ok(t, "long nested numeric run stays mutable", outer.at(0).at(1).int_or(0) == 2 and nums.len() == 4406 and
-       nums.at(4404).int_or(0) == 9000 and nums.at(4405).int_or(0) == 9001 and outer.at(2).len() == 1,
+    ok(t, "long nested numeric run stays mutable", outer.item(0).item(1).int_or(0) == 2 and nums.len() == 4406 and
+       nums.item(4404).int_or(0) == 9000 and nums.item(4405).int_or(0) == 9001 and outer.item(2).len() == 1,
        "count, trailing partial block and reallocation")
     val mixed = parsed(prefix + "[4],\{\"a\":5},\"]\"]]")
-    ok(t, "long numeric run before other JSON values", mixed.at(1).at(4404).is_array() and
-       mixed.at(1).at(4405).get("a").int_or(0) == 5 and mixed.at(1).at(4406).string_or("") == "]",
+    ok(t, "long numeric run before other JSON values", mixed.item(1).item(4404).is_array() and
+       mixed.item(1).item(4405).member("a").int_or(0) == 5 and mixed.item(1).item(4406).string_or("") == "]",
        "a nested bracket or a quoted bracket ends the capacity probe")
     val bad = Json.parse(prefix + "01]]")
-    ok(t, "long numeric run still rejects a leading zero", bad.error != 0 and bad.offset >= prefix.byte_len(),
+    ok(t, "long numeric run still rejects a leading zero", failed_from(failure(bad), prefix.byte_len()),
        "a reservation cannot accept a malformed tail")
 }
 
@@ -1057,17 +1205,17 @@ func variable_numeric_rows(t: Tally) {
     val inputs = "[" + (long_row + ",").repeat(64) + "[1, -0.0], [ 8.5, 17 ], " +
                  "[-9223372036854775808,6.25e-4], [true,1], [9,10]]"
     val tree = parsed(inputs)
-    val short = tree.at(64)
-    val precise = tree.at(66)
-    ok(t, "mixed-width numeric rows", tree.len() == 69 and short.at(0).int_or(0) == 1 and
-       short.at(1).float_or(1.0).to_bits() == 0x8000000000000000 and tree.at(65).at(1).int_or(0) == 17 and
-       precise.at(0).to_string() == "-9223372036854775808" and precise.at(1).float_or(0.0) == 0.000625,
+    val short = tree.item(64)
+    val precise = tree.item(66)
+    ok(t, "mixed-width numeric rows", tree.len() == 69 and short.item(0).int_or(0) == 1 and
+       short.item(1).float_or(1.0).to_bits() == 0x8000000000000000 and tree.item(65).item(1).int_or(0) == 17 and
+       precise.item(0).to_string() == "-9223372036854775808" and precise.item(1).float_or(0.0) == 0.000625,
        "integers, negative zero, exponent and whitespace")
-    tree.at(1).set_at(1, Json.int(8))
-    ok(t, "mixed-width numeric row independence", tree.at(0).at(1).is_float() and tree.at(1).at(1).int_or(0) == 8
-       and tree.at(67).at(0).bool_or(false), "unrelated rows and mixed following values survive")
+    tree.item(1).set_at(1, Json.int(8))
+    ok(t, "mixed-width numeric row independence", tree.item(0).item(1).is_float() and tree.item(1).item(1).int_or(0) == 8
+       and tree.item(67).item(0).bool_or(false), "unrelated rows and mixed following values survive")
     val bad = Json.parse("[" + long_row + ",[1,2],[3,04],[5,6]]")
-    ok(t, "mixed-width numeric row diagnostics", bad.error != 0 and bad.offset > long_row.byte_len(),
+    ok(t, "mixed-width numeric row diagnostics", failed_from(failure(bad), long_row.byte_len() + 1),
        "later malformed integer follows a valid pair")
 }
 
@@ -1081,16 +1229,16 @@ func repeated_parsed_text(t: Tally) {
     {
         val text = "[" + (row + ",").repeat(140) + row + "]"
         val doc = parsed(text)
-        val first = doc.at(0)
-        val second = doc.at(1)
-        survivor = second.at(1).string_or("")
+        val first = doc.item(0)
+        val second = doc.item(1)
+        survivor = second.item(1).string_or("")
         first.set_at(0, Json.str("changed"))
-        ok(t, "repeated decoded text has independent fields", first.at(0).string_or("") == "changed" and
-           first.at(1).string_or("") == body and second.at(0).string_or("") == body and
-           second.at(2).string_or("") == other, "same prefix with a different tail")
+        ok(t, "repeated decoded text has independent fields", first.item(0).string_or("") == "changed" and
+           first.item(1).string_or("") == body and second.item(0).string_or("") == body and
+           second.item(2).string_or("") == other, "same prefix with a different tail")
         val corrupt = spelling.byte_slice(0, spelling.byte_len() - 1) + "\\q\""
         val invalid = Json.parse("[" + (row + ",").repeat(140) + corrupt + "]")
-        ok(t, "repeated text validates the entire spelling", invalid.error != 0, "bad escape following a known prefix")
+        ok(t, "repeated text validates the entire spelling", invalid.is_err(), "bad escape following a known prefix")
     }
     var appended = survivor
     appended += "!"
@@ -1104,15 +1252,12 @@ func multibyte_string_blocks(t: Tally) {
     for prefix in ["", "x".repeat(61)] {
         val raw = "\"" + prefix + escapes + "\""
         val eager = Json.parse(raw)
-        val tape = JsonDoc.vector(raw)
-        ok(t, "adjacent escapes after {prefix.byte_len()} bytes", eager.error == 0 and tape.error() == 0 and
-           eager.value.string_or("?") == prefix + decoded and eager.value.equals(tape.value()), "controls, surrogate pair and final slash")
+        val text = eager.value_or(Json.null())
+        ok(t, "adjacent escapes after {prefix.byte_len()} bytes", eager.is_ok() and
+           text.string_or("?") == prefix + decoded and equals_vector(text, raw), "controls, surrogate pair and final slash")
         for suffix in ["\\q", "\\uD800", "\\uDC00", "\\u001"] {
             val invalid = "\"" + prefix + escapes + suffix + "\""
-            val bad = Json.parse(invalid)
-            val bad_tape = JsonDoc.vector(invalid)
-            ok(t, "invalid escape after adjacent escapes {suffix}", bad.error != 0 and bad.error == bad_tape.error() and
-               bad.offset == bad_tape.offset() and bad.line == bad_tape.line() and bad.column == bad_tape.column(), "matching error location")
+            ok(t, "invalid escape after adjacent escapes {suffix}", same_rejection(invalid), "matching error location")
         }
     }
     val e0 = String.from_byte(224)
@@ -1127,13 +1272,10 @@ func multibyte_string_blocks(t: Tally) {
         val legal = prefix + e0 + a + c + ed + String.from_byte(159) + c + f4 + String.from_byte(143) + c + c
         val valid = Json.parse("\"" + legal + "\\n" + rest + "\"")
         ok(t, "mixed UTF-8 and escape across block {boundary}",
-           valid.error == 0 and valid.value.string_or("") == legal + "\n" + rest, "decoded bytes")
+           valid.is_ok() and valid.value_or(Json.null()).string_or("") == legal + "\n" + rest, "decoded bytes")
         for invalid in [c, lead, lead + c, e0 + c + c, ed + a + c, f4 + a + c + c] {
             val raw = "[\n\"" + prefix + invalid + "\\n" + rest + "\"]"
-            val bad = Json.parse(raw)
-            val tape = JsonDoc.vector(raw)
-            ok(t, "invalid continuation at block {boundary}", bad.error != 0 and bad.error == tape.error()
-               and bad.offset == tape.offset() and bad.line == tape.line() and bad.column == tape.column(),
+            ok(t, "invalid continuation at block {boundary}", same_rejection(raw),
                "eager and tape syntax diagnostics")
         }
     }
@@ -1156,38 +1298,40 @@ func vector_stage_two(t: Tally) {
         0x4024000000000000
     ]
     for i in range(decimals.len()) {
-        val doc = JsonDoc.vector(decimals[i])
-        val f = doc.float()
-        ok(t, "vector decimal {decimals[i]}", doc.error() == 0 and f != null and f.to_bits() == expected[i], "binary64 value")
+        val f = vector_float(decimals[i])
+        ok(t, "vector decimal {decimals[i]}", f != null and f.to_bits() == expected[i], "binary64 value")
     }
     // Four leading elements reach the eager reader's numeric-array loop.
     // The punctuation in preceding lanes is outside the token.
     val fixed = Json.parse("[0,1,2,3,9.12345678,-0.00000000000000,7.12345678901234,0.123456789012345]")
-    ok(t, "eager vector fixed-point array", fixed.error == 0 and
-       fixed.value.at(4).float_or(0.0).to_bits() == 9.12345678.to_bits() and
-       fixed.value.at(5).float_or(1.0).to_bits() == 0x8000000000000000 and
-       fixed.value.at(6).float_or(0.0).to_bits() == 7.12345678901234.to_bits() and
-       fixed.value.at(7).float_or(0.0).to_bits() == 0.123456789012345.to_bits(), "rounded binary64 payloads")
+    val numbers = fixed.value_or(Json.null())
+    ok(t, "eager vector fixed-point array", fixed.is_ok() and
+       numbers.item(4).float_or(0.0).to_bits() == 9.12345678.to_bits() and
+       numbers.item(5).float_or(1.0).to_bits() == 0x8000000000000000 and
+       numbers.item(6).float_or(0.0).to_bits() == 7.12345678901234.to_bits() and
+       numbers.item(7).float_or(0.0).to_bits() == 0.123456789012345.to_bits(), "rounded binary64 payloads")
     for invalid in ["1.12345:78901", "3.12345678901x", "6.12345678/901"] {
         val doc = Json.parse("[0,1,2,3," + invalid + "]")
-        ok(t, "eager numeric-array invalid digit {invalid}", doc.error != 0, "bad digit rejected")
+        ok(t, "eager numeric-array invalid digit {invalid}", doc.is_err(), "bad digit rejected")
     }
     val min = -9223372036854775807 - 1
-    ok(t, "vector signed integer payload", is_int(JsonDoc.vector("-9223372036854775808").int(), min), "minimum signed integer")
+    ok(t, "vector signed integer payload", is_int(vector_int("-9223372036854775808"), min), "minimum signed integer")
     for s in ["01", "-01", "-", "-.1", "0.1234567x", "0.12345678x", "0.123456789012345x", "1.12345678e+", "[true,falsee]", "[true,]", "\{\"key\",1}"] {
-        val v = JsonDoc.vector(s)
-        val ref = JsonDoc(s)
-        ok(t, "vector malformed {s}", v.error() != 0 and v.error() == ref.error() and v.offset() == ref.offset(), "diagnostic at byte {v.offset()}")
+        val v = failure(JsonDoc.vector(s))
+        val ref = failure(JsonDoc.parse(s))
+        var at = -1
+        if v != null { at = v.offset }
+        ok(t, "vector malformed {s}", same_failure(v, ref), "diagnostic at byte {at}")
     }
     val ascii = "long ASCII string ".repeat(32)
-    val string_value = JsonDoc.vector("\"" + ascii + "\"").string()
+    val string_value = vector_string("\"" + ascii + "\"")
     ok(t, "vector owned ASCII", string_value != null and string_value == ascii and string_value.len() == ascii.byte_len(), "bytes and character length")
     val mixed = "[1.5,-0.0,2,3.25,\{\"f\":0.125},[2.5,3.5],null,4.75]"
-    val frozen = JsonDoc.vector(mixed)
+    val frozen = JsonDoc.vector(mixed).expect("the mixed document scans")
     val edited = frozen.value()
-    val child = edited.at(5)
+    val child = edited.item(5)
     child.push(Json.int(7))
-    ok(t, "vector materialized float runs", edited.at(5).to_string() == "[2.5,3.5,7]" and
+    ok(t, "vector materialized float runs", edited.item(5).to_string() == "[2.5,3.5,7]" and
        frozen.value().to_string() == mixed, "mixed float and tape cursors, an independent mutable tree")
     for depth in [63, 64, 65, 127, 128, 129] {
         var text = "0"
@@ -1195,27 +1339,27 @@ func vector_stage_two(t: Tally) {
             if (i & 1) == 0 { text = "[0," + text + ",true]" }
             else { text = "\{\"first\":false,\"body\":" + text + ",\"last\":3}" }
         }
-        val v = JsonDoc.vector(text)
-        ok(t, "vector container stack {depth}", v.error() == 0 and v.value().to_string() == text, "matching kinds and siblings after pop")
+        val v = vector_tree(text)
+        ok(t, "vector container stack {depth}", v != null and v.to_string() == text, "matching kinds and siblings after pop")
     }
 }
 
 func tape_word_pages(t: Tally) {
     val member = "\{\"i\":-7,\"f\":1.25,\"s\":\"x\\ny\"}"
     val text = "[" + (member + ",").repeat(1400) + member + "]"
-    val expected = JsonReader(text)
+    val expected = JsonReader.parse(text).expect("the member array scans")
     val actual = Json.scan_document(text, Json.default_limits())
-    var same = actual.error == 0 and actual.ops.len() == expected.tape.ops.len() and
-               actual.strs.len() == expected.tape.strs.len() and actual.floats.len() == expected.tape.floats.len()
+    var same = actual.error == 0 and actual.ops.len() == expected.storage.tape.ops.len() and
+               actual.strs.len() == expected.storage.tape.strs.len() and actual.floats.len() == expected.storage.tape.floats.len()
     if same {
         for i in range(actual.ops.len()) {
-            if actual.ops[i] != expected.tape.ops[i] { same = false }
+            if actual.ops[i] != expected.storage.tape.ops[i] { same = false }
         }
         for i in range(actual.strs.len()) {
-            if actual.strs[i] != expected.tape.strs[i] { same = false }
+            if actual.strs[i] != expected.storage.tape.strs[i] { same = false }
         }
         for i in range(actual.floats.len()) {
-            if actual.floats[i].to_bits() != expected.tape.floats[i].to_bits() { same = false }
+            if actual.floats[i].to_bits() != expected.storage.tape.floats[i].to_bits() { same = false }
         }
     }
     ok(t, "vector contiguous tape pages", same, "opcode words and side tables match the native reader")
@@ -1241,28 +1385,36 @@ func limits(t: Tally) {
         val max = 67108864
         val fits = " ".repeat(max - 2) + "[]"
         val r1 = Json.parse(fits)
-        ok(t, "64 MiB fits", r1.error == 0, "a document of exactly 64 MiB is accepted: {r1.error_message}")
-        val r2 = Json.parse(fits + " ")
-        ok(t, "64 MiB + 1", r2.error == 4002, "one byte more is too large: {r2.error}")
+        ok(t, "64 MiB fits", r1.is_ok(), "a document of exactly 64 MiB is accepted: {why(r1)}")
+        val r2 = failure(Json.parse(fits + " "))
+        ok(t, "64 MiB + 1", r2 != null and r2.kind == "TooLarge" and r2.size == max + 1 and r2.limit == max and
+           r2.text == "input of 67108865 bytes is larger than the size limit of 67108864 bytes",
+           "one byte more is too large: {why(Json.parse(fits + " "))}")
         val r3 = Json.parse_with(fits + " ", JsonLimits(512, -1))
-        ok(t, "no size limit", r3.error == 0, "bytes -1 removes the limit: {r3.error_message}")
+        ok(t, "no size limit", r3.is_ok(), "bytes -1 removes the limit: {why(r3)}")
     }
     val r4 = Json.parse_with("[[1]]", JsonLimits(0, -1))
-    ok(t, "depth 0", r4.error == 4001, "a depth limit below 1 behaves as 1: {r4.error}")
+    ok(t, "depth 0", too_deep(failure(r4), 1), "a depth limit below 1 behaves as 1: {why(r4)}")
     -- Depth limits above the maximum are clamped to it.
     -- Depth limits above the maximum (4096) are clamped to it.
     val deep = "[".repeat(4097) + "]".repeat(4097)
     val r5 = Json.parse_with(deep, JsonLimits(1000000, -1))
-    ok(t, "depth ceiling", r5.error == 4001, "nesting deeper than 4096 is rejected even with a higher limit: {r5.error}")
+    ok(t, "depth ceiling", too_deep(failure(r5), 4096), "nesting deeper than 4096 is rejected even with a higher limit: {why(r5)}")
     val ok_deep = "[".repeat(4096) + "]".repeat(4096)
     val r6 = Json.parse_with(ok_deep, JsonLimits(1000000, -1))
-    ok(t, "depth 4096", r6.error == 0, "4096 levels parse with a raised limit: {r6.error_message}")
-    ok(t, "depth 4096 serialize", r6.value.to_string() == ok_deep, "and serialize")
-    ok(t, "depth 4096 pretty", Json.parse_with(r6.value.pretty(), JsonLimits(4096, -1)).error == 0, "pretty output parses")
-    ok(t, "depth 4096 equals", r6.value.equals(r6.value.clone()), "a deep clone equals the original")
-    var rd = JsonReader.with_limits(ok_deep, JsonLimits(4096, -1))
-    rd.skip()
-    ok(t, "depth 4096 reader", rd.error == 0 and rd.pos == rd.tape.ops.len(), "JsonReader skips it")
+    ok(t, "depth 4096", r6.is_ok(), "4096 levels parse with a raised limit: {why(r6)}")
+    val nest = r6.value_or(Json.null())
+    ok(t, "depth 4096 serialize", nest.to_string() == ok_deep, "and serialize")
+    ok(t, "depth 4096 pretty", Json.parse_with(nest.pretty(), JsonLimits(4096, -1)).is_ok(), "pretty output parses")
+    ok(t, "depth 4096 equals", nest.equals(nest.clone()), "a deep clone equals the original")
+    match JsonReader.with_limits(ok_deep, JsonLimits(4096, -1)) {
+        Result.Ok(scanned) -> {
+            var rd = scanned
+            rd.skip()
+            ok(t, "depth 4096 reader", rd.pos == rd.storage.tape.ops.len(), "JsonReader skips it")
+        }
+        Result.Err(e) -> ok(t, "depth 4096 reader", false, Json.describe(e))
+    }
 }
 
 -- Trees built in code have no depth limit: serializing, comparing and
@@ -1288,13 +1440,13 @@ func built_deep(t: Tally) {
     -- Unlink level by level so dropping does not recurse 200000 times.
     var x = root
     while x.len() > 0 {
-        val next = x.at(0)
+        val next = x.item(0)
         x.clear()
         x = next
     }
     var y = c
     while y.len() > 0 {
-        val next = y.at(0)
+        val next = y.item(0)
         y.clear()
         y = next
     }
@@ -1308,20 +1460,22 @@ func large(t: Tally) {
     }
     val text = arr.to_string()
     val back = Json.parse(text)
-    ok(t, "1M ints", back.error == 0 and back.value.len() == n and back.value.equals(arr), "round trip")
+    val ints = back.value_or(Json.null())
+    ok(t, "1M ints", back.is_ok() and ints.len() == n and ints.equals(arr), "round trip")
     val obj = Json.obj()
     for i in range(100000) {
         obj.attach("key{i}", Json.int(i))
     }
     val otext = obj.to_string()
     val oback = Json.parse(otext)
-    ok(t, "100k keys", oback.error == 0 and oback.value.len() == 100000, "parse")
-    ok(t, "100k keys equal", oback.value.equals(obj), "equals on a large object")
-    ok(t, "100k keys lookup", is_int(oback.value.get_int("key99999"), 99999), "lookup")
+    val members = oback.value_or(Json.null())
+    ok(t, "100k keys", oback.is_ok() and members.len() == 100000, "parse")
+    ok(t, "100k keys equal", members.equals(obj), "equals on a large object")
+    ok(t, "100k keys lookup", is_int(members.get_int("key99999"), 99999), "lookup")
     val long = "ab\"\\é\n".repeat(2000000)
     val sdoc = Json.str(long).to_string()
     val sback = Json.parse(sdoc)
-    ok(t, "16 MB string", sback.error == 0 and sback.value.string_or("") == long, "a long string with escapes")
+    ok(t, "16 MB string", sback.is_ok() and sback.value_or(Json.null()).string_or("") == long, "a long string with escapes")
 }
 
 func repeated_validation(t: Tally) {
@@ -1462,7 +1616,7 @@ func object_string_validation(t: Tally) {
 }
 
 func reader(t: Tally) {
-    var r = JsonReader("\{\"id\": 7, \"tags\": [\"a\", 2, null], \"x\": \{\"y\": [1, \{\"z\": 1}]}, \"f\": 1.5}")
+    var r = JsonReader.parse("\{\"id\": 7, \"tags\": [\"a\", 2, null], \"x\": \{\"y\": [1, \{\"z\": 1}]}, \"f\": 1.5}").expect("the reader's document scans")
     var id = 0
     var tags = 0
     var f = 0.0
@@ -1494,15 +1648,16 @@ func main() {
     for depth in [31, 32, 33, 65] {
         val nested = "[".repeat(depth) + "[\"nested\",1.5]" + "]".repeat(depth)
         val text = "[\"first\",0.5," + nested + ",\"last\",2.5]"
-        var r = JsonReader(text)
+        var r = JsonReader.parse(text).expect("the nested array scans")
         val opened = r.begin_array()
-        val first = r.value().string_or("")
-        val first_float = r.value().float_or(0.0)
-        val subtree = r.value().to_string()
-        val last = r.value().string_or("")
-        val last_float = r.value().float_or(0.0)
+        val first = must(r.value()).string_or("")
+        val first_float = must(r.value()).float_or(0.0)
+        val subtree = must(r.value()).to_string()
+        val last = must(r.value()).string_or("")
+        val last_float = must(r.value()).float_or(0.0)
         ok(t, "subtree cursors {depth}", opened and first == "first" and first_float == 0.5 and
-           subtree == nested and last == "last" and last_float == 2.5, "value() advances all three tape cursors")
+           subtree == nested and last == "last" and last_float == 2.5 and r.value() == null,
+           "value() advances all three tape cursors and is null at the end of the array")
     }
     tape_diagnostics(t)
     duplicate_keys(t)

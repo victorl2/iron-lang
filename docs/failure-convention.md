@@ -68,8 +68,8 @@ of range apart.
 ## Every operation of the standard library that can fail
 
 Number parsing, `io` and `FileHandle.open` follow the rule (#1868), and
-so do `net` (#1879) and `String` and the views (#1874; `Map.get` is the
-one row of the core types still open there). Every
+so do `net` (#1879), `json` (#1884) and `String` and the views (#1874;
+`Map.get` is the one row of the core types still open there). Every
 other module reports failure as it did before, and has an issue that
 lists what changes and what its error must keep; the "Status" column of
 the summary names it. The "Under the rule" column of each table is the
@@ -95,14 +95,14 @@ Each table lists the operations of one module that can fail or report absence: t
 | HTTP | 40 | 0 | 40 | 10 | not converted: #1881 |
 | WebSocket | 16 | 0 | 16 | 1 | not converted: #1882 |
 | URL | 6 | 0 | 6 | 3 | not converted: #1883 |
-| JSON | 75 | 43 | 32 | 17 | not converted: #1884 |
+| JSON | 74 | 59 | 15 | 15 | converted |
 | MySQL | 44 | 0 | 44 | 1 | not converted: #1885 |
 | Crypto | 30 | 0 | 30 | 17 | not converted: #1886 |
 | Encoding | 3 | 0 | 3 | 0 | not converted: #1887 |
 | Raylib | 180 | 2 | 178 | 53 | not converted: #1888 |
 | ml | 3384 | 24 | 3360 | 27 | not converted: #1889 |
 | SIMD | 5 | 5 | 0 | 0 | nothing to convert |
-| Total (TLS not added) | 3912 | 170 | 3742 | 152 | |
+| Total (TLS not added) | 3911 | 186 | 3725 | 150 | |
 
 Of the 3360 ml operations that do not follow the rule, 3090 are the generated operators of `ml_ops.iron`, and almost all 3360 fail it in form only: they return the module's own `MlResult[T]` or `MlError?`, where a failure is already a separate case.
 
@@ -427,42 +427,41 @@ The module is pure Iron. Its error type is `object UrlError { val code: Int }` w
 | `static func default_port(scheme: String) -> Int` | -1 for a scheme without a known port (anything but http, https, ws, wss, ftp, ssh, sftp). | borderline: -1 where a port is expected, for an absence | `-> Int?` |
 | `static func hex_digit_value(b: Int) -> Int` | -1 when the byte is not a hex digit. | borderline: -1 where a digit value is expected, for an absence | `-> Int?` |
 
-### JSON (`src/stdlib/json.iron`, `src/stdlib/iron_json.c`, `src/stdlib/kernels/json.iron`)
+### JSON (`src/stdlib/json.iron`, `src/stdlib/iron_json.c`, `src/stdlib/kernels/json.iron`): converted
 
-Fallible operations: 75. Follow the rule: 43. Do not: 32.
+Fallible operations: 74. Follow the rule: 59. Do not: 15.
 
-Of the 32, 17 are borderline (a scalar answering like an empty container, the two documented substitutions of the serialiser, the reader's `begin_` calls, and two helpers that return -1).
+The 15 are borderline (a scalar answering like an empty container, the two documented substitutions of the serialiser, and the reader's `begin_` calls). The module is converted (#1884): every row with `Result` or `T?` returns it now, `json_decode_list` is removed (it was the 75th operation), and `JsonResult`, the error methods of `JsonDoc`, the error fields of `JsonReader` and the codes 4000..4007 are gone.
 
-The parser's error is produced by one place, the scanner in `iron_json.c`: a code 4000..4005, a message, and the 0-based byte offset of the problem, which is what the scanner tracks; line and column (1-based, the column counting characters) are computed from the offset when the scan fails (`js_locate`, `iron_json.c:1759`). The fast tree builder in `json.iron` keeps only a success flag and hands a failing text to the scanner for the diagnosis. Codes 4006 (another type) and 4007 (not present) are defined but nothing produces them. The `_or` forms (`Json.bool_or`, `int_or`, `float_or`, `string_or` and the same four on `JsonReader`) are fallbacks asked for by name and are not listed. Predicates (`Json.validate`, `validate_with`, `has`, `is_*`, `remove`, `JsonReader.next_item`, `JsonReader.null`) answer a question with a Bool and are not listed; `validate` does not say why a text is invalid. The internal `static` helpers of `Json` and `JsonNative` that work on tapes and byte views are not listed.
+The parser's error is produced by one place, the scanner in `iron_json.c`: the kind of failure, what that kind keeps (the expectation and the byte found, the name of the grammar, string or number error, the depth limit, the size and its limit), and the 0-based byte offset of the problem, which is what the scanner tracks; line and column (1-based, the column counting characters) are computed from the offset when the scan fails (`js_locate`). `Json.error_of` builds the `JsonError` from them, in one place for `Json`, `JsonDoc` and `JsonReader`. The fast tree builder in `json.iron` keeps only a success flag and hands a failing text to the scanner for the error. `Json.describe(error)` is the error as one line of text. The `_or` forms (`Json.bool_or`, `int_or`, `float_or`, `string_or` and the same four on `JsonReader`) are fallbacks asked for by name and are not listed. Predicates (`Json.validate`, `validate_with`, `has`, `is_*`, `remove`, `JsonReader.next_item`, `JsonReader.null`) answer a question with a Bool and are not listed; `validate` does not say why a text is invalid. The internal `static` helpers of `Json` and `JsonNative` that work on tapes and byte views are not listed.
 
 | Operation | Failure today | Verdict | Under the rule |
 |---|---|---|---|
-| `static func parse(text: String) -> JsonResult`, `static func parse_with(text: String, limits: JsonLimits) -> JsonResult`, 2 operations | Record `JsonResult { value, error, error_message, line, column, offset }` with `ok()`. On failure `value` is a JSON null (a valid document), `error` is 4000 syntax, 4001 depth, 4002 size, 4003 UTF-8, 4004 string (escape, control character, lone surrogate) or 4005 number (malformed, or outside the range of a 64-bit float), `error_message` is the specific text plus ` at line L, column C`, and `line`, `column` and `offset` locate it. What was expected and what was found exist only inside the message. | violates: data readable without looking at the error | `-> Result[Json, JsonError]` |
-| `init(text: String)`, `init with_limits(text: String, limits: JsonLimits)`, `init vector(text: String)`, `init vector_with_limits(text: String, limits: JsonLimits)` (on `JsonDoc`), 4 operations | A `JsonDoc` is constructed either way. `error()`, `error_message()`, `offset()`, `line()` and `column()` report the same data as `JsonResult`. On a failed document `kind()` is `Null`, `int()`, `string()`, `float()`, `bool()`, `get()` and `at()` are null, and `value()` is a JSON null. | violates: data readable without looking at the error | static constructors `-> Result[JsonDoc, JsonError]` |
-| `init(text: String)`, `init with_limits(text: String, limits: JsonLimits)` (on `JsonReader`), 2 operations | A `JsonReader` is constructed either way, with fields `error`, `error_message`, `line` and `column` (the offset is only in `tape.offset`). On a failed reader `begin_object()` and `begin_array()` are false, the typed reads are null and `value()` is a JSON null. | violates: data readable without looking at the error | static constructors `-> Result[JsonReader, JsonError]` |
+| `static func parse(text: String) -> Result[Json, JsonError]`, `static func parse_with(text: String, limits: JsonLimits) -> Result[Json, JsonError]`, 2 operations | `Err(JsonError)`: `Expected(what, found, position)` with the byte found (null at the end of the input), `Syntax(what, position)`, `TooDeep(limit, position)`, `TooLarge(size, limit)`, `BadUtf8(position)`, `BadString(what, position)`, `BadNumber(what, position)`; a `JsonPosition` is the byte offset, the line and the column. | fine: Result | unchanged |
+| `static func parse(text: String) -> Result[JsonDoc, JsonError]`, `static func with_limits(text: String, limits: JsonLimits)`, `static func vector(text: String)`, `static func vector_with_limits(text: String, limits: JsonLimits)` (on `JsonDoc`), 4 operations | `Err(JsonError)`, the same error as `Json.parse_with` for the same text. A `JsonDoc` that exists is a parsed document. | fine: Result | unchanged |
+| `static func parse(text: String) -> Result[JsonReader, JsonError]`, `static func with_limits(text: String, limits: JsonLimits)` (on `JsonReader`), 2 operations | `Err(JsonError)`, the same error as `Json.parse_with` for the same text. A `JsonReader` that exists reads a parsed document. | fine: Result | unchanged |
 | `static func decode_list[T](v: Json, f: func(Json) -> T) -> [T]?` | null when `v` is not an array. | fine: absence as T? | unchanged |
-| `func json_decode_list[T](v: Json, f: func(Json) -> T, var out: [T]) -> Bool` | `false`, appending nothing, when `v` is not an array. Kept as "the earlier form" of `Json.decode_list`. | violates: failure silently ignored when the Bool is dropped | removed (`Json.decode_list` replaces it) |
 | `readonly func as_bool() -> Bool?`, `as_int() -> Int?`, `as_float() -> Float?`, `as_string() -> String?`, 4 operations | null when the value has another type (`as_float` converts an Int; `as_int` does not convert a Float). | fine: absence as T? | unchanged |
 | `readonly func find(key: String) -> Json?` | null when the value is not an object or has no such member. | fine: absence as T? | unchanged |
-| `readonly func get(key: String) -> Json` | A JSON null when the member is absent or the value is not an object, so a missing key and a member that is `null` read the same. Documented, to let lookups chain. | violates: failure is a valid success value | `-> Json?` |
-| `readonly func at(index: Int) -> Json` | A JSON null when the index is out of range (negative counts from the end) or the value is not an array. | violates: failure is a valid success value | `-> Json?` |
+| `readonly func get(key: String) -> Json?` | null when the member is absent or the value is not an object (the same answer as `find`); a member that is a JSON null is a `Json`. | fine: absence as T? | unchanged |
+| `readonly func at(index: Int) -> Json?` | null when the index is out of range (negative counts from the end) or the value is not an array. | fine: absence as T? | unchanged |
 | `readonly func get_string(key: String) -> String?`, `get_int`, `get_float`, `get_bool`, 4 operations | null when the member is absent, the value is not an object, or the member has another type. | fine: absence as T? | unchanged |
 | `readonly func len() -> Int`, `keys() -> [String]`, `items() -> [Json]`, `distinct_keys() -> Int`, 4 operations | 0 or an empty list when the value is a scalar (`keys` and `distinct_keys` also for an array). | borderline: a value of the wrong type answers like an empty container | unchanged |
-| `readonly func key_at(index: Int) -> String` | `""` when the index is out of range or the value is not an object; `""` is also a legal key. | violates: failure is a valid success value | `-> String?` |
-| `readonly func value_at(index: Int) -> Json` | A JSON null when the index is out of range or the value is a scalar. | violates: failure is a valid success value | `-> Json?` |
+| `readonly func key_at(index: Int) -> String?` | null when the index is out of range or the value is not an object. | fine: absence as T? | unchanged |
+| `readonly func value_at(index: Int) -> Json?` | null when the index is out of range or the value is a scalar. | fine: absence as T? | unchanged |
 | `readonly func pointer(p: String) -> Json?`, `path(p: String) -> Json?`, `step(tok: String) -> Json?`, 3 operations | null when a step is missing, an index is not a plain decimal number or is out of range, or (for `pointer`) the text does not start with `/`. | fine: absence as T? | unchanged |
 | `readonly func set(key: String, value: Json)`, `push(value: Json)`, `insert(index: Int, value: Json)`, `set_at(index: Int, value: Json)`, 4 operations | Panic through `assert(false, "Json.<method>() on a JSON <type>")` when the value is not the container the method needs; `insert` and `set_at` with an index out of range panic in the list operation. | fine: panic on a broken invariant | unchanged |
 | `readonly func remove_at(index: Int) -> Json?` | null when the index is out of range or the value is not an array. | fine: absence as T? | unchanged |
-| `readonly func attach(key: String, value: Json)` | Does nothing when the value is a scalar (and ignores `key` for an array), where `set` and `push` panic. | violates: failure silently ignored | unchanged signature; panic like `set` and `push` |
+| `readonly func attach(key: String, value: Json)` | Panics like `set` and `push` when the value is a scalar (`key` is not used for an array). | fine: panic on a broken invariant | unchanged |
 | `readonly func to_string() -> String`, `pretty() -> String`, `format(indent: Int, sort_keys: Bool) -> String` (on `Json`), `readonly func float(v: Float)`, `field_float(k: String, v: Float)` (on `JsonWriter`), 5 operations | A NaN or an infinity is written as `null` (`iron_json.c:2009`); documented. `JsonWriter.value` and `field_value` do the same for a Float inside a tree. There is no depth limit on output (deep trees are written iteratively); output beyond what a String can hold aborts. | borderline: a documented substitution, but a number silently becomes null | unchanged |
 | `readonly func string(s: String)`, `key(k: String)`, `field_string(k: String, s: String)` (on `JsonWriter`), `static func quote(s: String) -> String`, 4 operations | A byte sequence that is not well-formed UTF-8 is written as U+FFFD, one per bad byte (`kernels/json.iron:634-642`); documented. The same applies to every string and key written by `to_string`, `pretty` and `format`. `key` also panics on misuse (next row). | borderline: a documented lossy substitution | unchanged |
 | `readonly func begin_object()`, `end_object()`, `begin_array()`, `end_array()`, `int(v: Int)`, `bool(v: Bool)`, `null()`, `raw(json: String)`, `value(v: Json)`, `field_int`, `field_bool`, `field_null`, `field_value`, `finish() -> String` (on `JsonWriter`), 14 operations | Misuse panics through `Iron_assert` with a message naming it: a second top-level value, a value in an object without a key, `key()` outside an object, two keys in a row, an end without a matching begin, `key()` without a value before `end_object()`, `finish()` with something open (`iron_json.c:2962-3030`, `:3134`). `raw` inserts its text unchecked. | fine: panic on a broken invariant | unchanged |
-| `readonly func int() -> Int?`, `string() -> String?`, `float() -> Float?`, `bool() -> Bool?`, `get(key: String) -> JsonDoc?`, `at(index: Int) -> JsonDoc?` (on `JsonDoc`), 6 operations | null when the position holds another type, the key is absent, or the index is negative or out of range. Also null for every call on a document that failed to parse (see the constructors). | fine: absence as T? | unchanged |
+| `readonly func int() -> Int?`, `string() -> String?`, `float() -> Float?`, `bool() -> Bool?`, `get(key: String) -> JsonDoc?`, `at(index: Int) -> JsonDoc?` (on `JsonDoc`), 6 operations | null when the position holds another type, the key is absent, or the index is negative or out of range. | fine: absence as T? | unchanged |
 | `func int() -> Int?`, `float() -> Float?`, `string() -> String?`, `bool() -> Bool?` (on `JsonReader`), 4 operations | null when the next value has another type (it is skipped) or there is no next value in the current container. | fine: absence as T? | unchanged |
 | `func next_key() -> String?` | null at the end of the current object (which leaves it). | fine: absence as T? | unchanged |
 | `func begin_object() -> Bool`, `func begin_array() -> Bool` (on `JsonReader`), 2 operations | `false` when the next value is not an object or array; the value is skipped. If the Bool is dropped, the following `next_key` or `next_item` reads the enclosing container. | borderline: a status Bool that can be dropped | unchanged |
-| `func value() -> Json` (on `JsonReader`) | A JSON null at the end of a container, at the end of the document, and on a failed reader. | violates: failure is a valid success value | `-> Json?` |
-| `static func index_of_key(keys: [String], key: String) -> Int`, `static func parse_index(tok: String) -> Int`, 2 operations | -1 when the key is not in the list, or the token is not a plain decimal index. | borderline: -1 where an index is expected | `-> Int?` |
+| `func value() -> Json?` (on `JsonReader`) | null at the end of a container and at the end of the document. | fine: absence as T? | unchanged |
+| `static func index_of_key(keys: [String], key: String) -> Int?`, `static func parse_index(tok: String) -> Int?`, 2 operations | null when the key is not in the list, or the token is not a plain decimal index. | fine: absence as T? | unchanged |
 
 ### MySQL (`src/stdlib/mysql.iron`, `src/stdlib/iron_mysql.c`)
 

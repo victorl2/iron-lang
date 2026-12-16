@@ -1,12 +1,89 @@
 -- json_suite.iron -- conformance driver for tests/json/run_json_suite.sh.
 --
 -- For every file named on the command line: parse it, print
--- "<file> accept" or "<file> reject <code> <message>", and for accepted
+-- "<file> accept" or "<file> reject <message>", and for accepted
 -- documents check that compact and pretty output parse back to an equal
 -- value and that compact output is stable (serialize(parse(s)) is a fixed
 -- point after one round).
 import io
 import json
+
+// The byte offset of a parse error; -1 for the one error without a position.
+func offset_of(e: JsonError) -> Int {
+    match e {
+        JsonError.Expected(_, _, at) -> return at.offset
+        JsonError.Syntax(_, at) -> return at.offset
+        JsonError.TooDeep(_, at) -> return at.offset
+        JsonError.TooLarge(_, _) -> return -1
+        JsonError.BadUtf8(at) -> return at.offset
+        JsonError.BadString(_, at) -> return at.offset
+        JsonError.BadNumber(_, at) -> return at.offset
+    }
+    return -1
+}
+
+// The round-trip checks of an accepted document: "accept", or what failed.
+func roundtrip(value: Json) -> String {
+    val text = value.to_string()
+    match Json.parse(text) {
+        Result.Err(e) -> return "roundtrip-fail compact output does not parse: {Json.describe(e)}"
+        Result.Ok(again) -> {
+            if not again.equals(value) {
+                return "roundtrip-fail compact output parses to another value"
+            }
+            if again.to_string() != text {
+                return "roundtrip-fail compact output is not stable"
+            }
+        }
+    }
+    match Json.parse(value.pretty()) {
+        Result.Err(_) -> return "roundtrip-fail pretty output"
+        Result.Ok(pretty) -> {
+            if not pretty.equals(value) {
+                return "roundtrip-fail pretty output"
+            }
+        }
+    }
+    return "accept"
+}
+
+// The verdict for one document. The tree parser, the vector scanner and
+// the validator must agree: on acceptance and the value, or on rejection
+// and the error with its position.
+func verdict(source: String) -> String {
+    val doc = JsonDoc.vector(source)
+    match Json.parse(source) {
+        Result.Err(e) -> {
+            match doc {
+                Result.Ok(_) -> return "roundtrip-fail tape differs from tree parser"
+                Result.Err(d) -> {
+                    if Json.describe(d) != Json.describe(e) or offset_of(d) != offset_of(e) {
+                        return "roundtrip-fail tape differs from tree parser"
+                    }
+                }
+            }
+            if Json.validate(source) {
+                return "roundtrip-fail validator disagrees with parser"
+            }
+            return "reject {Json.describe(e)}"
+        }
+        Result.Ok(value) -> {
+            match doc {
+                Result.Err(_) -> return "roundtrip-fail tape differs from tree parser"
+                Result.Ok(d) -> {
+                    if d.value().to_string() != value.to_string() {
+                        return "roundtrip-fail tape differs from tree parser"
+                    }
+                }
+            }
+            if not Json.validate(source) {
+                return "roundtrip-fail validator disagrees with parser"
+            }
+            return roundtrip(value)
+        }
+    }
+    return "roundtrip-fail no verdict"
+}
 
 func main(args: [String]) {
     for path in args {
@@ -19,40 +96,6 @@ func main(args: [String]) {
                 continue
             }
         }
-        val res = Json.parse(source)
-        val doc = JsonDoc.vector(source)
-        if doc.error() != res.error or doc.offset() != res.offset or
-           (res.error == 0 and doc.value().to_string() != res.value.to_string()) {
-            println("{name} roundtrip-fail tape differs from tree parser")
-            continue
-        }
-        if Json.validate(source) != (res.error == 0) {
-            println("{name} roundtrip-fail validator disagrees with parser")
-            continue
-        }
-        if res.error != 0 {
-            println("{name} reject {res.error} {res.error_message}")
-            continue
-        }
-        val text = res.value.to_string()
-        val again = Json.parse(text)
-        if again.error != 0 {
-            println("{name} roundtrip-fail compact output does not parse: {again.error_message}")
-            continue
-        }
-        if not again.value.equals(res.value) {
-            println("{name} roundtrip-fail compact output parses to another value")
-            continue
-        }
-        if again.value.to_string() != text {
-            println("{name} roundtrip-fail compact output is not stable")
-            continue
-        }
-        val pretty = Json.parse(res.value.pretty())
-        if pretty.error != 0 or not pretty.value.equals(res.value) {
-            println("{name} roundtrip-fail pretty output")
-            continue
-        }
-        println("{name} accept")
+        println("{name} {verdict(source)}")
     }
 }

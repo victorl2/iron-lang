@@ -583,7 +583,10 @@ func walk(v: Json) -> Int {
         }
         JsonNode.Obj(o) -> {
             for key in v.keys() {
-                n += key.len() + walk(v.get(key))
+                val member = v.get(key)
+                if member != null {
+                    n += key.len() + walk(member)
+                }
             }
         }
     }
@@ -604,7 +607,41 @@ object Quote impl JsonEncodable {
 }
 
 func quote_from(j: Json) -> Quote {
-    return Quote(j.get("sym").string_or(""), j.get("px").float_or(0.0), j.get("qty").int_or(0))
+    var sym = ""
+    var px = 0.0
+    var qty = 0
+    val s = j.get_string("sym")
+    if s != null { sym = s }
+    val p = j.get_float("px")
+    if p != null { px = p }
+    val q = j.get_int("qty")
+    if q != null { qty = q }
+    return Quote(sym, px, qty)
+}
+
+-- The tree of a document that is valid.
+func tree(text: String) -> Json {
+    return Json.parse(text).expect("the document is valid JSON")
+}
+
+-- Everything a failed parse keeps, each part read.
+func error_size(e: JsonError) -> Int {
+    var n = Json.describe(e).len()
+    match e {
+        JsonError.Expected(what, found, at) -> {
+            n += what.len() + at.offset + at.line + at.column
+            if found != null {
+                n += found
+            }
+        }
+        JsonError.Syntax(what, at) -> n += what.len() + at.offset + at.line + at.column
+        JsonError.TooDeep(limit, at) -> n += limit + at.offset + at.line + at.column
+        JsonError.TooLarge(size, limit) -> n += size + limit
+        JsonError.BadUtf8(at) -> n += at.offset + at.line + at.column
+        JsonError.BadString(what, at) -> n += what.len() + at.offset + at.line + at.column
+        JsonError.BadNumber(what, at) -> n += what.len() + at.offset + at.line + at.column
+    }
+    return n
 }
 '''
 
@@ -613,33 +650,40 @@ jsonm = module('json', ['json'], JSON_DECLS)
 JSON_DOCS = ['flat', 'nested', 'array', 'strings', 'rows', 'scalar']
 JSON_OPS = [
     ('parse_walk', '''
-    val r = Json.parse(doc_%(d)s(i))
-    if not r.ok() {
-        return 0 - r.error
+    match Json.parse(doc_%(d)s(i)) {
+        Result.Ok(v) -> return walk(v) + v.len()
+        Result.Err(e) -> return 0 - error_size(e)
     }
-    return walk(r.value) + r.value.len()
+    return 0
 '''),
     ('parse_drop', '''
     val r = Json.parse(doc_%(d)s(i))
-    return r.error + r.line + r.column + r.offset + r.error_message.len()
+    var n = 0
+    if r.is_ok() {
+        n += 1
+    }
+    if r.is_err() {
+        n += 2
+    }
+    return n
 '''),
     ('parse_with_limits', '''
     val r = Json.parse_with(doc_%(d)s(i), JsonLimits(64, 1048576))
-    return r.error + r.value.len()
+    return r.value_or(Json.null()).len() + r.expect("the document is within the limits").len()
 '''),
     ('to_string', '''
-    val v = Json.parse(doc_%(d)s(i)).value
+    val v = tree(doc_%(d)s(i))
     val interpolated = "{v}"
     return v.to_string().len() + interpolated.len()
 '''),
     ('pretty_format', '''
-    val v = Json.parse(doc_%(d)s(i)).value
+    val v = tree(doc_%(d)s(i))
     return v.pretty().len() + v.format(4, true).len() + v.format(0, true).len()
 '''),
     ('clone_equals', '''
-    val v = Json.parse(doc_%(d)s(i)).value
+    val v = tree(doc_%(d)s(i))
     val c = v.clone()
-    val again = Json.parse(c.to_string()).value
+    val again = tree(c.to_string())
     var n = 0
     if c.equals(v) and again.equals(v) {
         n += 1
@@ -658,52 +702,69 @@ JSON_OPS = [
     return n
 '''),
     ('tape_doc', '''
-    val d = JsonDoc(doc_%(d)s(i))
-    if d.error() != 0 {
-        return 0 - d.error()
-    }
-    var n = d.value().len()
-    val first = d.at(0)
-    if first != null {
-        n += first.value().len() + 1
-    }
-    val user = d.get("user")
-    if user != null {
-        n += 2
-    }
-    val name = d.get("name")
-    if name != null {
-        val s = name.string()
-        if s != null {
-            n += s.len()
+    match JsonDoc.parse(doc_%(d)s(i)) {
+        Result.Ok(d) -> {
+            var n = d.value().len()
+            val first = d.at(0)
+            if first != null {
+                n += first.value().len() + 1
+            }
+            val user = d.get("user")
+            if user != null {
+                n += 2
+            }
+            val name = d.get("name")
+            if name != null {
+                val s = name.string()
+                if s != null {
+                    n += s.len()
+                }
+            }
+            return n
         }
+        Result.Err(e) -> return 0 - error_size(e)
     }
-    return n
+    return 0
 '''),
     ('tape_vector', '''
-    val d = JsonDoc.vector(doc_%(d)s(i))
-    if d.error() != 0 {
-        return 0 - d.error()
-    }
+    val d = JsonDoc.vector(doc_%(d)s(i)).expect("the document is valid JSON")
     var n = d.value().len()
     val last = d.at(-1)
     if last != null {
         n += walk(last.value())
     }
+    val same = JsonDoc.vector_with_limits(doc_%(d)s(i), JsonLimits(64, 1048576))
+    if same.is_ok() {
+        n += 1
+    }
     return n
 '''),
     ('reader_value', '''
-    var r = JsonReader(doc_%(d)s(i))
-    if r.error != 0 {
-        return 0 - r.error
+    match JsonReader.parse(doc_%(d)s(i)) {
+        Result.Ok(parsed) -> {
+            var r = parsed
+            val v = r.value()
+            var n = 0
+            if v != null {
+                n += walk(v)
+            }
+            -- The document is read: there is no second value.
+            if r.value() == null {
+                n += 1
+            }
+            return n
+        }
+        Result.Err(e) -> return 0 - error_size(e)
     }
-    return walk(r.value())
+    return 0
 '''),
     ('reader_skip', '''
-    var r = JsonReader.with_limits(doc_%(d)s(i), JsonLimits(64, 1048576))
-    val n = r.error
+    var r = JsonReader.with_limits(doc_%(d)s(i), JsonLimits(64, 1048576)).expect("the document is within the limits")
     r.skip()
-    return n
+    -- A copy of a reader shares the document and has its own position.
+    var again = r
+    again.skip()
+    return r.pos + again.pos
 '''),
 ]
 for d in JSON_DOCS:
@@ -715,12 +776,23 @@ JSON_BAD = ['trailing_comma', 'missing_colon', 'leading_zero', 'lone_surrogate',
             'trailing_text', 'cut_rows', 'nested_bad_literal']
 JSON_BAD_OPS = [
     ('parse_error', '''
-    val r = Json.parse(bad_doc(i, %(k)d))
-    return r.error + r.line + r.column + r.offset + r.error_message.len() + r.value.len()
+    match Json.parse(bad_doc(i, %(k)d)) {
+        Result.Ok(v) -> return v.len()
+        Result.Err(e) -> return error_size(e)
+    }
+    return 0
 '''),
     ('parse_with_error', '''
     val r = Json.parse_with(bad_doc(i, %(k)d), JsonLimits(8, 300))
-    return r.error + r.error_message.len()
+    var n = r.value_or(Json.null()).len()
+    if r.is_err() {
+        n += 1
+    }
+    match r {
+        Result.Ok(v) -> n += v.len()
+        Result.Err(e) -> n += error_size(e)
+    }
+    return n
 '''),
     ('validate_error', '''
     val t = bad_doc(i, %(k)d)
@@ -734,17 +806,37 @@ JSON_BAD_OPS = [
     return n
 '''),
     ('tape_doc_error', '''
-    val d = JsonDoc(bad_doc(i, %(k)d))
-    return d.error() + d.error_message().len() + d.line() + d.column() + d.offset()
+    match JsonDoc.parse(bad_doc(i, %(k)d)) {
+        Result.Ok(d) -> return d.value().len()
+        Result.Err(e) -> return error_size(e)
+    }
+    return 0
 '''),
     ('tape_vector_error', '''
-    val d = JsonDoc.vector(bad_doc(i, %(k)d))
-    val e = JsonDoc.with_limits(bad_doc(i, %(k)d), JsonLimits(8, 300))
-    return d.error() + d.error_message().len() + e.error()
+    var n = 0
+    match JsonDoc.vector(bad_doc(i, %(k)d)) {
+        Result.Ok(d) -> n += d.value().len()
+        Result.Err(e) -> n += error_size(e)
+    }
+    match JsonDoc.with_limits(bad_doc(i, %(k)d), JsonLimits(8, 300)) {
+        Result.Ok(d) -> n += d.value().len()
+        Result.Err(e) -> n += error_size(e)
+    }
+    if JsonDoc.vector_with_limits(bad_doc(i, %(k)d), JsonLimits(8, 300)).is_err() {
+        n += 1
+    }
+    return n
 '''),
     ('reader_error', '''
-    val r = JsonReader(bad_doc(i, %(k)d))
-    return r.error + r.error_message.len() + r.line + r.column
+    var n = 0
+    match JsonReader.parse(bad_doc(i, %(k)d)) {
+        Result.Ok(r) -> n += r.pos
+        Result.Err(e) -> n += error_size(e)
+    }
+    if JsonReader.with_limits(bad_doc(i, %(k)d), JsonLimits(8, 300)).is_err() {
+        n += 1
+    }
+    return n
 '''),
 ]
 for k, bad in enumerate(JSON_BAD):
@@ -752,13 +844,35 @@ for k, bad in enumerate(JSON_BAD):
         jsonm.add('%s_%s' % (op, bad), body % dict(k=k))
 
 jsonm.add('parse_too_large', '''
-    val r = Json.parse_with(doc_rows(i), JsonLimits(64, 100))
-    return r.error + r.error_message.len()
+    match Json.parse_with(doc_rows(i), JsonLimits(64, 100)) {
+        Result.Ok(v) -> return v.len()
+        Result.Err(e) -> return error_size(e)
+    }
+    return 0
 ''')
 jsonm.add('read_accessors', '''
-    val v = Json.parse(doc_nested(i)).value
-    var n = v.get("user").int_or(0) + v.get("rows").at(-1).get("k").int_or(0)
-    n += v.get("missing").get("deeper").at(3).len()
+    val v = tree(doc_nested(i))
+    var n = 0
+    val user = v.get("user")
+    if user != null {
+        n += user.int_or(0)
+    }
+    val rows = v.get("rows")
+    if rows != null {
+        val last = rows.at(-1)
+        if last != null {
+            val k = last.get("k")
+            if k != null {
+                n += k.int_or(0)
+            }
+        }
+        if rows.at(9) == null and rows.get("k") == null and rows.key_at(0) == null {
+            n += 1
+        }
+    }
+    if v.get("missing") == null and v.at(0) == null and v.key_at(9) == null and v.value_at(9) == null {
+        n += 1
+    }
     val found = v.find("rows")
     if found != null {
         n += found.len()
@@ -766,7 +880,15 @@ jsonm.add('read_accessors', '''
     if v.has("user") and not v.has("nope") {
         n += 1
     }
-    n += v.key_at(0).len() + v.value_at(1).len() + v.type_name().len()
+    val first_key = v.key_at(0)
+    if first_key != null {
+        n += first_key.len()
+    }
+    val second = v.value_at(1)
+    if second != null {
+        n += second.len()
+    }
+    n += v.type_name().len()
     val p = v.pointer("/rows/1/v/0")
     if p != null {
         n += p.len() + 1
@@ -781,7 +903,7 @@ jsonm.add('read_accessors', '''
     return n
 ''')
 jsonm.add('read_typed_getters', '''
-    val v = Json.parse(doc_flat(i)).value
+    val v = tree(doc_flat(i))
     var n = 0
     val name = v.get_string("name")
     if name != null {
@@ -799,9 +921,16 @@ jsonm.add('read_typed_getters', '''
     if ok != null {
         n += 1
     }
-    n += v.get("name").string_or("none").len() + v.get("id").string_or("none").len()
-    val wrong = v.get("id").as_string()
-    if wrong == null {
+    val name_value = v.get("name")
+    val id_value = v.get("id")
+    if name_value != null and id_value != null {
+        n += name_value.string_or("none").len() + id_value.string_or("none").len()
+        val wrong = id_value.as_string()
+        if wrong == null {
+            n += 1
+        }
+    }
+    if v.get_string("id") == null and v.get_int("absent") == null {
         n += 1
     }
     return n
@@ -845,14 +974,16 @@ jsonm.add('build_nested_shared', '''
         row.set("late", Json.bool(true))
     }
     val alias = root.get("rows")
-    alias.push(Json.array_of([Json.int(1), Json.str("x"), Json.null()]))
+    if alias != null {
+        alias.push(Json.array_of([Json.int(1), Json.str("x"), Json.null()]))
+    }
     val snapshot = root.clone()
     rows.clear()
     return root.to_string().len() + snapshot.to_string().len()
 ''')
 jsonm.add('build_replace_subtree', '''
-    val root = Json.parse(doc_nested(i)).value
-    root.set("user", Json.parse(doc_rows(i)).value)
+    val root = tree(doc_nested(i))
+    root.set("user", tree(doc_rows(i)))
     root.set("rows", Json.str(text(i)))
     root.set("user", Json.null())
     return root.to_string().len()
@@ -860,15 +991,15 @@ jsonm.add('build_replace_subtree', '''
 jsonm.add('list_of_json', '''
     var docs: [Json] = []
     for k in range(5) {
-        docs.push(Json.parse(doc_flat(i + k)).value)
+        docs.push(tree(doc_flat(i + k)))
     }
     var n = 0
     for d in docs {
         n += d.len()
     }
     var m: Map[String, Json] = Map()
-    m.put("a", Json.parse(doc_array(i)).value)
-    m.put("a", Json.parse(doc_nested(i)).value)
+    m.put("a", tree(doc_array(i)))
+    m.put("a", tree(doc_nested(i)))
     return n + m.len()
 ''')
 jsonm.add('writer_compact', '''
@@ -900,10 +1031,10 @@ jsonm.add('writer_compact', '''
 jsonm.add('writer_pretty_value_raw', '''
     val w = JsonWriter.pretty(2)
     w.begin_array()
-    w.value(Json.parse(doc_nested(i)).value)
+    w.value(tree(doc_nested(i)))
     w.raw("\\{\\"raw\\": {i}}")
     w.begin_object()
-    w.field_value("doc", Json.parse(doc_flat(i)).value)
+    w.field_value("doc", tree(doc_flat(i)))
     w.end_object()
     w.end_array()
     return w.finish().len()
@@ -934,25 +1065,21 @@ jsonm.add('typed_encode', '''
     return Json.encode(q).len() + Json.encode_list(quotes).len() + json_encode_list(quotes).len()
 ''')
 jsonm.add('typed_decode_list', '''
-    val back = Json.decode_list(Json.parse(doc_rows(i)).value, quote_from)
+    val back = Json.decode_list(tree(doc_rows(i)), quote_from)
     var n = 0
     if back != null {
         n += back.len() + back[3].sym.len() + back[4].qty
     }
-    val not_a_list = Json.decode_list(Json.parse(doc_flat(i)).value, quote_from)
+    val not_a_list = Json.decode_list(tree(doc_flat(i)), quote_from)
     if not_a_list == null {
         n += 1
-    }
-    var out: [Quote] = []
-    if json_decode_list(Json.parse(doc_rows(i)).value, quote_from, out) {
-        n += out.len()
     }
     return n
 ''')
 jsonm.add('typed_reader_decode', '''
     var out: [Quote] = []
-    var r = JsonReader(doc_rows(i))
-    if r.error != 0 or not r.begin_array() {
+    var r = JsonReader.parse(doc_rows(i)).expect("the document is valid JSON")
+    if not r.begin_array() {
         return -1
     }
     while r.next_item() {
@@ -979,7 +1106,7 @@ jsonm.add('typed_reader_decode', '''
     return out.len() + out[7].sym.len()
 ''')
 jsonm.add('reader_wrong_types', '''
-    var r = JsonReader(doc_array(i))
+    var r = JsonReader.parse(doc_array(i)).expect("the document is valid JSON")
     var n = 0
     if r.begin_array() {
         val s = r.string()
@@ -999,15 +1126,22 @@ jsonm.add('reader_wrong_types', '''
         if b != null {
             n += 1
         }
-        n += r.value().len()
+        val nested = r.value()
+        if nested != null {
+            n += nested.len()
+        }
         while r.next_item() {
             r.skip()
+        }
+        -- Past the end of the array there is no value.
+        if r.value() == null {
+            n += 1
         }
     }
     return n
 ''')
 jsonm.add('reader_abandoned_midway', '''
-    var r = JsonReader(doc_nested(i))
+    var r = JsonReader.parse(doc_nested(i)).expect("the document is valid JSON")
     var n = 0
     if r.begin_object() {
         val k = r.next_key()

@@ -1,6 +1,6 @@
 -- jcanon.iron -- the json module's side of the differential fuzzer
 -- (difffuzz.py). Reads a batch file (one document per line, hex encoded)
--- and prints one line per document: "ERR <code>" or "OK <canonical form>".
+-- and prints one line per document: "ERR <kind>" (the name of the JsonError variant) or "OK <canonical form>".
 --
 -- Canonical form: null, true, false; i:<n> for an Int; f:<text> for a
 -- Float (the module's own shortest text, which reads back exactly);
@@ -41,6 +41,19 @@ func canon(v: Json) -> String {
     return "?"
 }
 
+func kind(e: JsonError) -> String {
+    match e {
+        JsonError.Expected(_, _, _) -> return "Expected"
+        JsonError.Syntax(_, _) -> return "Syntax"
+        JsonError.TooDeep(_, _) -> return "TooDeep"
+        JsonError.TooLarge(_, _) -> return "TooLarge"
+        JsonError.BadUtf8(_) -> return "BadUtf8"
+        JsonError.BadString(_, _) -> return "BadString"
+        JsonError.BadNumber(_, _) -> return "BadNumber"
+    }
+    return "?"
+}
+
 func main(args: [String]) {
     val vector = args.len() > 1 and args[0] == "--vector"
     val path = args[args.len() - 1]
@@ -62,22 +75,19 @@ func main(args: [String]) {
         }
         if vector {
             val tape = JsonDoc.vector(doc)
-            if Json.validate(doc) != (tape.error() == 0) {
+            if Json.validate(doc) != tape.is_ok() {
                 println("validator and vector parser disagree: {line}")
                 OS.exit(1)
             }
-            if tape.error() != 0 {
-                println("ERR {tape.error()}")
-            } else {
-                println("OK " + canon(tape.value()))
+            match tape {
+                Result.Ok(parsed) -> println("OK " + canon(parsed.value()))
+                Result.Err(e) -> println("ERR " + kind(e))
             }
             continue
         }
-        val r = Json.parse(doc)
-        if r.error != 0 {
-            println("ERR {r.error}")
-        } else {
-            println("OK " + canon(r.value))
+        match Json.parse(doc) {
+            Result.Ok(v) -> println("OK " + canon(v))
+            Result.Err(e) -> println("ERR " + kind(e))
         }
     }
 }

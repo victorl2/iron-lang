@@ -7,8 +7,8 @@ Every manifest line is one case, tab separated:
 
     expect   input_hex   output_hex   opts   description
 
-expect      accept | reject | reject:<code>   (codes: 4000 syntax, 4001 depth,
-            4002 size, 4003 UTF-8, 4004 string, 4005 number)
+expect      accept | reject | reject:<variant>   (the JsonError variant:
+            Expected, Syntax, TooDeep, TooLarge, BadUtf8, BadString, BadNumber)
 input_hex   the document bytes, hex encoded (so any byte sequence fits)
 output_hex  what Json.to_string() must print for an accepted document, or -
 opts        - or depth=N,bytes=M (Json.parse_with limits)
@@ -188,7 +188,7 @@ def add_number(m, text, desc, contexts=True):
             m.add("accept", "[" + text + "]", desc + " (in an array)", out="[" + out + "]")
             m.add("accept", '{"n":' + text + "}", desc + " (member value)", out='{"n":' + out + "}")
     else:
-        m.add("reject:4005", text, desc + " (rounds to infinity)")
+        m.add("reject:BadNumber", text, desc + " (rounds to infinity)")
 
 # ── numbers ────────────────────────────────────────────────────────────────
 
@@ -421,17 +421,17 @@ def gen_strings():
         ("\\ud800\\uzzzz", "low half not hex"), ("a\\udc00b", "low surrogate between letters"),
         ("\\ud800\\\\udc00", "high surrogate, escaped backslash, text"),
     ]:
-        m.add("reject:4004", jstr(body), desc)
+        m.add("reject:BadString", jstr(body), desc)
     for body, desc in [
         ("\\u12", "short \\u escape"), ("\\u12G4", "non-hex digit"), ("\\u", "bare \\u"), ("\\U0041", "capital U"),
         ("\\x41", "\\x escape"), ("\\'", "escaped single quote"), ("\\a", "\\a"), ("\\0", "\\0"), ("\\v", "\\v"),
         ("\\ ", "escaped space"), ("\\e", "\\e"), ("\\N", "capital N"), ("\\B", "capital B"), ("\\é", "escaped e acute"),
         ("\\\n", "escaped newline"), ("\\u-123", "minus in \\u"), ("\\u 123", "space in \\u"), ("\\u+123", "plus in \\u"),
     ]:
-        m.add("reject:4004", jstr(body), desc)
+        m.add("reject:BadString", jstr(body), desc)
     for c in range(0x20):
-        m.add("reject:4004", jstr(bytes([c])), "raw control character 0x%02X" % c)
-        m.add("reject:4004", jstr(b"abcdefghij" + bytes([c]) + b"klm"), "raw control 0x%02X after 10 bytes" % c)
+        m.add("reject:BadString", jstr(bytes([c])), "raw control character 0x%02X" % c)
+        m.add("reject:BadString", jstr(b"abcdefghij" + bytes([c]) + b"klm"), "raw control 0x%02X after 10 bytes" % c)
     for body, desc in [(b'"abc', "unterminated"), (b'"abc\\"', "unterminated after an escaped quote"), (b'"', "lone quote"),
                        (b'"\\', "backslash at the end"), (b'"\\u00', "cut \\u escape at the end"), (b"'abc'", "single quotes"),
                        (b'["abc', "unterminated in an array"), (b'{"abc', "unterminated key"), (b'{"a":"b', "unterminated member")]:
@@ -443,10 +443,10 @@ def gen_strings():
         m.add("accept", jstr(b"0123456789" + raw + b"abc"), "valid UTF-8 after 10 bytes: " + desc,
               out=iron_quote("0123456789" + text + "abc"))
     for raw, desc in INVALID_UTF8:
-        m.add("reject:4003", jstr(raw), "invalid UTF-8: " + desc)
-        m.add("reject:4003", b'{"' + raw + b'":1}', "invalid UTF-8 in a key: " + desc)
-        m.add("reject:4003", jstr(b"0123456789" + raw + b"abc"), "invalid UTF-8 after 10 bytes: " + desc)
-        m.add("reject:4003", jstr(b"x\\n" + raw), "invalid UTF-8 after an escape: " + desc)
+        m.add("reject:BadUtf8", jstr(raw), "invalid UTF-8: " + desc)
+        m.add("reject:BadUtf8", b'{"' + raw + b'":1}', "invalid UTF-8 in a key: " + desc)
+        m.add("reject:BadUtf8", jstr(b"0123456789" + raw + b"abc"), "invalid UTF-8 after 10 bytes: " + desc)
+        m.add("reject:BadUtf8", jstr(b"x\\n" + raw), "invalid UTF-8 after an escape: " + desc)
         m.add("reject", b"[" + raw + b"]", "invalid UTF-8 outside a string: " + desc)
     big = "".join(chr(c) for c in range(0x20, 0x3000) if not 0xD800 <= c <= 0xDFFF)
     m.add("accept", jstr(big.replace("\\", "\\\\").replace('"', '\\"')), "every code point U+0020..U+2FFF",
@@ -464,9 +464,9 @@ def gen_utf8_sweep():
         except UnicodeDecodeError:
             valid = False
         if any(b < 0x20 for b in body):
-            m.add("reject:4004" if valid else "reject", jstr(body), desc)
+            m.add("reject:BadString" if valid else "reject", jstr(body), desc)
         elif not valid:
-            m.add("reject:4003", jstr(body), desc)
+            m.add("reject:BadUtf8", jstr(body), desc)
         else:
             m.add("accept", jstr(body), desc, out=iron_quote(text))
 
@@ -512,13 +512,13 @@ def gen_string_offsets():
             for sp, desc in specials:
                 body = b"abcdefghijklmnopqrstuvwxyz012345678"[:k] + sp + b"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"[: n - k]
                 if sp == b"\x01":
-                    m.add("reject:4004", jstr(body), "%s at offset %d of %d" % (desc, k, n))
+                    m.add("reject:BadString", jstr(body), "%s at offset %d of %d" % (desc, k, n))
                 elif sp in (b"\x80", b"\xe2\x82"):
-                    m.add("reject:4003", jstr(body), "%s at offset %d of %d" % (desc, k, n))
+                    m.add("reject:BadUtf8", jstr(body), "%s at offset %d of %d" % (desc, k, n))
                 else:
                     m.add("accept", jstr(body), "%s at offset %d of %d" % (desc, k, n))
         # The document ends right after the string body: unterminated.
-        m.add("reject:4000", b'"' + b"x" * n, "unterminated string of %d bytes" % n)
+        m.add("reject:Syntax", b'"' + b"x" * n, "unterminated string of %d bytes" % n)
     # Exercise quote and escape carry between 64-byte SIMD blocks. For
     # odd runs the following quote is data, for even runs it ends the string.
     for boundary in (64, 128, 192):
@@ -534,7 +534,7 @@ def gen_string_offsets():
         prefix = b'["' + b"a" * (offset - 2)
         suffix = b'b' * 129 + b'","ascii",""]'
         for sp, expectation in [(b"\\t", "accept"), (b"\xc3\xa9", "accept"),
-                                (b"\x01", "reject:4004"), (b"\x80", "reject:4003")]:
+                                (b"\x01", "reject:BadString"), (b"\x80", "reject:BadUtf8")]:
             m.add(expectation, prefix + sp + suffix,
                   f"special byte {sp.hex()} at {offset}, closing quote two blocks later")
     return m
@@ -596,7 +596,7 @@ def gen_structure():
         m.add("accept", prefix + token + "]", f"numeric run final token {token}")
     for token in ("-00", "01.25", "0.12a45", "4.", "3.12345678x09", "2.0123456789012x", "3e-"):
         m.add("reject", prefix + token + "]", f"invalid numeric run final token {token}")
-    m.add("reject:4005", "[0,1,2,3,1e1000]", "overflow inside numeric run")
+    m.add("reject:BadNumber", "[0,1,2,3,1e1000]", "overflow inside numeric run")
     m.add("reject", b"\xff\xfe[\x001\x00]\x00", "UTF-16 LE with BOM")
     m.add("reject", b"\x00[\x001\x00]", "UTF-16 BE without BOM")
     m.add("reject", b"\x00\x00\x00[", "UTF-32")
@@ -615,15 +615,15 @@ def gen_structure():
         m.add("accept", d, "%d nested arrays (default limit 512)" % n, out=d)
         d = '{"a":' * n + "1" + "}" * n
         m.add("accept", d, "%d nested objects" % n, out=d)
-    m.add("reject:4001", "[" * 513 + "]" * 513, "513 nested arrays: over the default limit")
-    m.add("reject:4001", '{"a":' * 513 + "1" + "}" * 513, "513 nested objects")
-    m.add("reject:4001", "[" * 100000, "100000 open brackets: depth error, not a crash")
-    m.add("reject:4001", '[{"a":' * 300 + "1" + "}]" * 300, "600 mixed levels")
+    m.add("reject:TooDeep", "[" * 513 + "]" * 513, "513 nested arrays: over the default limit")
+    m.add("reject:TooDeep", '{"a":' * 513 + "1" + "}" * 513, "513 nested objects")
+    m.add("reject:TooDeep", "[" * 100000, "100000 open brackets: depth error, not a crash")
+    m.add("reject:TooDeep", '[{"a":' * 300 + "1" + "}]" * 300, "600 mixed levels")
     d = "[" * 300 + "]" * 300
     m.add("accept", d, "300 levels", out=d, opts="depth=300,bytes=-1")
-    m.add("reject:4001", "[" * 301 + "]" * 301, "301 levels over limit 300", opts="depth=300,bytes=-1")
+    m.add("reject:TooDeep", "[" * 301 + "]" * 301, "301 levels over limit 300", opts="depth=300,bytes=-1")
     m.add("accept", "[]", "depth limit 1 allows one container", opts="depth=1,bytes=-1")
-    m.add("reject:4001", "[[]]", "depth limit 1 rejects two", opts="depth=1,bytes=-1")
+    m.add("reject:TooDeep", "[[]]", "depth limit 1 rejects two", opts="depth=1,bytes=-1")
     m.add("accept", "1", "depth limit 1 allows scalars", opts="depth=1,bytes=-1")
     for n in (1000, 4095):
         d = "[" * n + "]" * n
@@ -633,11 +633,11 @@ def gen_structure():
     # Limits above 4096 are clamped: deeper documents are always rejected.
     d = "[" * 4096 + "]" * 4096
     m.add("accept", d, "4096 levels, the maximum", out=d, opts="depth=1000000,bytes=-1")
-    m.add("reject:4001", "[" * 4097 + "]" * 4097, "4097 levels: over the maximum whatever the limit",
+    m.add("reject:TooDeep", "[" * 4097 + "]" * 4097, "4097 levels: over the maximum whatever the limit",
           opts="depth=1000000,bytes=-1")
     m.add("accept", "[1,2]", "exactly the size limit", opts="depth=512,bytes=5")
-    m.add("reject:4002", "[1,2]", "one byte over the size limit", opts="depth=512,bytes=4")
-    m.add("reject:4000", "", "empty input with a zero size limit", opts="depth=512,bytes=0")
+    m.add("reject:TooLarge", "[1,2]", "one byte over the size limit", opts="depth=512,bytes=4")
+    m.add("reject:Syntax", "", "empty input with a zero size limit", opts="depth=512,bytes=0")
     m.add("accept", "1", "unlimited size", opts="depth=512,bytes=-1")
 
     # Place each grammar transition at either side of a 64-byte block boundary.

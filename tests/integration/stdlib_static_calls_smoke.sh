@@ -30,7 +30,7 @@ func main() {
     println(Url.builder().set_scheme("https").set_host("example.com").set_path("/x").build())
     println("{Hex.encode(\"hi\")} {Base64.encode(\"hello\")}")
     println(Hex.encode(Crypto.hash(HashAlgorithm.Sha256, "abc")))
-    println("{Json.int(7).to_string()} {Json.is_space(32)} {Json.parse(\"[1,2,3]\").ok()}")
+    println("{Json.int(7).to_string()} {Json.is_space(32)} {Json.parse(\"[1,2,3]\").is_ok()}")
 }
 IRON
 fail=0

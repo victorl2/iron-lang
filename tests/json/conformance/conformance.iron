@@ -4,7 +4,7 @@
 -- usage: conformance <manifest.tsv>...
 --
 -- For each case: parse (with the case's limits), compare accept/reject and
--- the error code with the expectation, compare Json.to_string() with the
+-- the JsonError variant with the expectation, compare Json.to_string() with the
 -- expected output, and for every accepted document check that the compact
 -- and the pretty output parse back to an equal value and that the compact
 -- output is a fixed point. Prints "FAIL <category> <line> ..." per failing
@@ -27,6 +27,34 @@ func shown(s: String) -> String {
     return Hex.encode(s)
 }
 
+-- The name of the variant of `e`, as the manifests spell it.
+func variant(e: JsonError) -> String {
+    match e {
+        JsonError.Expected(_, _, _) -> return "Expected"
+        JsonError.Syntax(_, _) -> return "Syntax"
+        JsonError.TooDeep(_, _) -> return "TooDeep"
+        JsonError.TooLarge(_, _) -> return "TooLarge"
+        JsonError.BadUtf8(_) -> return "BadUtf8"
+        JsonError.BadString(_, _) -> return "BadString"
+        JsonError.BadNumber(_, _) -> return "BadNumber"
+    }
+    return ""
+}
+
+-- The byte offset `e` points at, or -1 for the one variant without a position.
+func offset_of(e: JsonError) -> Int {
+    match e {
+        JsonError.Expected(_, _, at) -> return at.offset
+        JsonError.Syntax(_, at) -> return at.offset
+        JsonError.TooDeep(_, at) -> return at.offset
+        JsonError.TooLarge(_, _) -> return -1
+        JsonError.BadUtf8(at) -> return at.offset
+        JsonError.BadString(_, at) -> return at.offset
+        JsonError.BadNumber(_, at) -> return at.offset
+    }
+    return -1
+}
+
 -- "" when the case passes, otherwise what went wrong.
 func check(expect: String, input: String, want_out: String, has_out: Bool, opts: String) -> String {
     var limits = Json.default_limits()
@@ -36,52 +64,75 @@ func check(expect: String, input: String, want_out: String, has_out: Bool, opts:
         val bytes = parts[1].substring(6, parts[1].len()).to_int().expect("a byte limit in the manifest")
         limits = JsonLimits(depth, bytes)
     }
-    val r = Json.parse_with(input, limits)
-    val doc = JsonDoc.vector_with_limits(input, limits)
-    if doc.error() != r.error or doc.offset() != r.offset or doc.error_message() != r.error_message {
-        return "tape scanner and tree parser disagree on diagnostics"
+    var value = Json.null()
+    var rejected = false
+    var kind = ""
+    var offset = -1
+    var message = ""
+    match Json.parse_with(input, limits) {
+        Result.Ok(v) -> value = v
+        Result.Err(e) -> {
+            rejected = true
+            kind = variant(e)
+            offset = offset_of(e)
+            message = Json.describe(e)
+        }
     }
-    if r.error == 0 and doc.value().to_string() != r.value.to_string() {
-        return "tape scanner and tree parser disagree on values"
+    match JsonDoc.vector_with_limits(input, limits) {
+        Result.Ok(doc) -> {
+            if rejected {
+                return "tape scanner and tree parser disagree on diagnostics"
+            }
+            if doc.value().to_string() != value.to_string() {
+                return "tape scanner and tree parser disagree on values"
+            }
+        }
+        Result.Err(e) -> {
+            if not rejected or variant(e) != kind or offset_of(e) != offset or Json.describe(e) != message {
+                return "tape scanner and tree parser disagree on diagnostics"
+            }
+        }
     }
-    if Json.validate_with(input, limits) != (r.error == 0) {
+    if Json.validate_with(input, limits) == rejected {
         return "validator disagrees with parser on {shown(input)}"
     }
     if expect.starts_with("reject") {
-        if r.error == 0 {
-            return "expected reject, accepted as {shown(r.value.to_string())}"
+        if not rejected {
+            return "expected reject, accepted as {shown(value.to_string())}"
         }
         if expect.len() > 6 {
-            val code = expect.substring(7, expect.len()).to_int().expect("an error code in the manifest")
-            if r.error != code {
-                return "expected error {code}, got {r.error} ({r.error_message})"
+            val want = expect.substring(7, expect.len())
+            if kind != want {
+                return "expected {want}, got {kind} ({message})"
             }
         }
         return ""
     }
-    if r.error != 0 {
-        return "expected accept, got {r.error} ({r.error_message})"
+    if rejected {
+        return "expected accept, got {kind} ({message})"
     }
-    val text = r.value.to_string()
+    val text = value.to_string()
     if has_out and text != want_out {
         return "output {shown(text)} expected {shown(want_out)}"
     }
-    val again = Json.parse_with(text, JsonLimits(limits.max_depth, -1))
-    if again.error != 0 {
-        return "compact output does not parse: {again.error_message}"
+    match Json.parse_with(text, JsonLimits(limits.max_depth, -1)) {
+        Result.Err(e) -> return "compact output does not parse: {Json.describe(e)}"
+        Result.Ok(again) -> {
+            if not again.equals(value) {
+                return "compact output parses to another value"
+            }
+            if again.to_string() != text {
+                return "compact output is not a fixed point"
+            }
+        }
     }
-    if not again.value.equals(r.value) {
-        return "compact output parses to another value"
-    }
-    if again.value.to_string() != text {
-        return "compact output is not a fixed point"
-    }
-    val pretty = Json.parse_with(r.value.pretty(), JsonLimits(limits.max_depth, -1))
-    if pretty.error != 0 {
-        return "pretty output does not parse: {pretty.error_message}"
-    }
-    if not pretty.value.equals(r.value) {
-        return "pretty output parses to another value"
+    match Json.parse_with(value.pretty(), JsonLimits(limits.max_depth, -1)) {
+        Result.Err(e) -> return "pretty output does not parse: {Json.describe(e)}"
+        Result.Ok(pretty) -> {
+            if not pretty.equals(value) {
+                return "pretty output parses to another value"
+            }
+        }
     }
     return ""
 }

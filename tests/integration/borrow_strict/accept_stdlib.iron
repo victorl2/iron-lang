@@ -10,6 +10,6 @@ func main() {
     val ys = xs.map(func(x: Int) -> Int {
         return x * 2
     })
-    val doc = Json.parse("[1, 2, 3]")
-    println("{ys.len()} {Math.floor(2.5)} {"abc".upper()} {doc.value.len()}")
+    val doc = Json.parse("[1, 2, 3]").expect("the document is valid JSON")
+    println("{ys.len()} {Math.floor(2.5)} {"abc".upper()} {doc.len()}")
 }

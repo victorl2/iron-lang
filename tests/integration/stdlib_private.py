@@ -21,12 +21,11 @@ IRON = Path(sys.argv[2]).resolve()
 ENV = dict(os.environ, IRON_OFFLINE="1")
 
 # Top-level functions and globals that stay reachable. The documented ones:
-# every global of raylib (colors and constants, docs/raylib.md) and the two
-# earlier list forms of docs/json.md. And two helpers of the json scanner
+# every global of raylib (colors and constants, docs/raylib.md) and the
+# earlier list form of docs/json.md. And two helpers of the json scanner
 # that tests/json/conformance/semantics.iron calls: whether a test may reach
 # an internal is the owner's call, so they are not hidden here.
-OPEN_DECLS = {"json_encode_list", "json_decode_list",
-              "json_matching_prefix", "json_validate_repeated_spans"}
+OPEN_DECLS = {"json_encode_list", "json_matching_prefix", "json_validate_repeated_spans"}
 # Fields that hold a runtime handle and stay reachable because a test or an
 # app of the repository uses them. Descriptors (`fd`) are left as a family:
 # apps/inventory writes to a connection with TcpSocket(connection.fd, 0).
@@ -259,7 +258,7 @@ def test(work):
         odd.write_text("import json\nfunc dump[T](x: T) {\n    comptime for f in fields(T) {\n"
                        "        println(\"{x.(f)}\")\n    }\n}\n"
                        "func main() {\n    val p = Pool(\"x\", 2)\n    iron_worker_pool_close(p.handle)\n"
-                       "    val b = JsonBuffer(4096)\n    dump(p)\n    println(\"{Json.parse(\"[1]\").value}\")\n}\n")
+                       "    val b = JsonBuffer(4096)\n    dump(p)\n    println(\"{Json.parse(\"[1]\").expect(\"valid JSON\")}\")\n}\n")
         for cmd in ("check", "build"):
             p = subprocess.run([CC, cmd, odd.name], cwd=work, env=ENV, capture_output=True, text=True)
             if p.returncode != 1 or p.stderr.count("error[E0320]") != 4 or p.stderr.count("error[") != 4 \
@@ -275,9 +274,9 @@ def test(work):
          "    var sb = StringBuilder.with_capacity(8)\n    sb.push_str(\"sb\")\n"
          "    val m = Mine(3, 4)\n    val r = Json.parse(\"[1, 2.5e3]\")\n"
          "    val b = Box(7)\n    val mu = Mutex(8)\n    val g = mu.lock()\n"
-         "    println(\"{a.used()} {n.get()} {sb.finish()} {m.handle + m.inner} {r.value} {r.error} \"\n"
+         "    println(\"{a.used()} {n.get()} {sb.finish()} {m.handle + m.inner} {r.value_or(Json.null())} {r.is_ok()} \"\n"
          "            + \"{Json.validate(\"[1]\")} {b.unwrap()} {g.get()} {json_validate_block(1)}\")\n}\n",
-         "0 5 sb 7 [1,2500.0] 0 true 7 8 2\n"),
+         "0 5 sb 7 [1,2500.0] true true 7 8 2\n"),
     ):
         path.write_text(text)
         p = subprocess.run([CC, "run", path.name], cwd=work, env=ENV, capture_output=True, text=True)

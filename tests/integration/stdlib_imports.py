@@ -140,10 +140,10 @@ def test(work):
     # need no import, beside a module that uses them itself (json).
     for text, out in (
         ("import json\nobject U8x64 { val n: Int }\nfunc main() {\n"
-         "    val r = Json.parse(\"[1, 2.5]\")\n    println(\"{U8x64(3).n} {r.value}\")\n}\n",
+         "    val r = Json.parse(\"[1, 2.5]\")\n    println(\"{U8x64(3).n} {r.value_or(Json.null())}\")\n}\n",
          "3 [1,2.5]\n"),
         ("import json\nfunc main() {\n    val v: Simd[UInt8, 16] = Simd[UInt8, 16].splat(UInt8(7))\n"
-         "    val r = Json.parse(\"[1, 2.5]\")\n    println(\"{v[3]} {r.value}\")\n}\n",
+         "    val r = Json.parse(\"[1, 2.5]\")\n    println(\"{v[3]} {r.value_or(Json.null())}\")\n}\n",
          "7 [1,2.5]\n"),
     ):
         path.write_text(text)
