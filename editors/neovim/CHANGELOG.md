@@ -3,6 +3,11 @@
 All notable changes to the `iron-lsp` Neovim configuration are
 documented in this file.
 
+## Unreleased
+
+- Snippets `try` (`val value = try call()`) and `valmatch` (a `match` on a
+  `Result` that gives the value of the `Ok` and decides in the `Err` arm).
+
 ## v4.0.0-alpha
 
 - Bumped `IRON_LSP_COMPATIBLE_VERSION_RANGE` to

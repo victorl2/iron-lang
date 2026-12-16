@@ -5,6 +5,9 @@ this file.
 
 ## Unreleased
 
+- Snippets `try` (`val value = try call()`) and `valmatch` (a `match` on a
+  `Result` that gives the value of the `Ok` and decides in the `Err` arm).
+
 - The run buttons on `func main` and on `test "..."` blocks offer
   **debug** next to the run task (the language lists the `Iron` debugger,
   and the locator accepts the tasks' unexpanded `$ZED_FILE`); debugging a

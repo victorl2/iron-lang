@@ -21,6 +21,7 @@ EXAMPLES = {
     "native_concurrency": "total=4950 multiples of 7=143\n",
     "native_comptime": "compile time: fib(40)=102334155\nrun time: fib(10)=55\n",
     "native_collections": "iron=3\nmap=1\nset=1\ndistinct=3 has2=true has9=false\n",
+    "native_failure": "250 lots\n2500 is over the limit\n25o is not a number\n",
     "native_subset_sum": "exactly 9: 2 subsets, best fit under 25: 24\n",
 }
 FEATURED_PAGES = {

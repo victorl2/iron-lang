@@ -1873,6 +1873,7 @@ statement is the statement of section 4.7 and gives nothing: where it
 stands decides, never what its arms look like. Subjects, patterns,
 bindings and exhaustiveness (`E0224`) are those of the statement, so a
 value match never lacks a value: a case without an arm is an error.
+[Handling failure](handling-failure.md) shows its use on a `Result`.
 
 ```text
 val name = match subject {
@@ -8091,6 +8092,10 @@ no newline, then one
 
 #### 9.1.1 `Result` and how the library reports failure
 
+[Handling failure](handling-failure.md) teaches `Result`<!-- unreleased -->, `try`<!-- /unreleased --> and
+`match` together, with a complete program; this section is the reference
+for `Result`.
+
 The standard library reports what goes wrong in one of three ways, and
 which one tells the caller what kind of thing happened:
 
@@ -8205,12 +8210,13 @@ no quantity
 <!-- unreleased -->
 An error is passed to the caller as it is with `try` (section 9.1.2), and
 by returning it from the `Err` arm, as `quantity` does, when the caller is
-given a different error than the one received. A `Result` that a
-statement ignores (`IO.delete_file(path)` on a line of its own) warns
-(`W0620`, section 4.12); `val _ = IO.delete_file(path)` ignores it on
-purpose. A `match` gives a value where one is expected (section 4.7.1):
-`val n = match text.to_int() { Ok(v) -> v Err(e) -> return Result.Err(e) }`
-takes the number or returns the error.
+given a different error than the one received; with a `match` that gives a
+value (section 4.7.1) the `Ok` arm gives the number and the rest of the
+function is not nested. A `Result` that a statement ignores
+(`IO.delete_file(path)` on a line of its own) warns (`W0620`, section
+4.12); `val _ = IO.delete_file(path)` ignores it on purpose.
+[Handling failure](handling-failure.md) shows each form and when to use
+it.
 <!-- /unreleased -->
 <!-- released: An error is passed to the caller by returning it from the `Err` arm, as
 `quantity` does: there is no shorter form for it yet, and nothing reports
@@ -8249,7 +8255,9 @@ and how it will.
 `e` is an `Err`, the function returns that `Err` to its caller at once:
 the bindings in scope are dropped and the `defer` blocks run, innermost
 first, exactly as for a `return` written at that point. It replaces the
-`match` whose `Err` arm is `return Result.Err(e)`.
+`match` whose `Err` arm is `return Result.Err(e)`. This section is the
+reference; [Handling failure](handling-failure.md) shows where `try`
+belongs in a program, next to `Result` and `match`.
 
 ```iron
 enum ConfigError {

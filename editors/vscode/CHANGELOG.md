@@ -6,6 +6,12 @@ the same Iron release inside, takes the next patch number. The changes of the la
 `ironls` are in the
 [Iron changelog](https://github.com/victorl2/iron-lang/blob/main/CHANGELOG.md).
 
+## Unreleased
+
+- Snippets `try` (`val value = try call()`) and `valmatch` (a `match` on a
+  `Result` that gives the value of the `Ok` and decides in the `Err` arm).
+- The README names the **Rewrite with 'try'** quick fix.
+
 ## 8.0.1 (pre-release), 2026-12-15
 
 - The icon is Iron's mark from [ironlang.dev](https://ironlang.dev): `Fe` on

@@ -255,6 +255,17 @@ python3 scripts/check_raylib_reference.py --fix-links  # the raylib reference li
 python3 scripts/check_site_release.py --no-markers   # the site's sources, checked with the new release
 ```
 
+The [Handling failure](../handling-failure.md) guide must match the
+release: after the commands above its page shows every section (`try`,
+a `match` that gives a value, the worked example) and no "arrive with the
+next release" note, and `MD_FILE=docs/handling-failure.md
+scripts/test_doc_examples.sh` passes with the released compiler. The
+landing page's Failure sample (`docs/examples/native_failure.iron`, with
+its output in `scripts/check_branding.py` and `docs/site/src/pages/Home.tsx`)
+and the networking sample (`docs/site/content/samples/http_service.iron`)
+are written with the forms of the release they describe: rewrite them
+with `try` and a `match` that gives a value once the release has both.
+
 Merge the result (the merge deploys the site; with nothing to merge, run
 `gh workflow run pages.yml --ref main`), wait for the `Deploy Website` run,
 then:
