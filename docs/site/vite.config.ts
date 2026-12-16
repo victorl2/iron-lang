@@ -29,15 +29,19 @@ function ironVersion(): string {
  * marked as merged after the latest release is left out
  * (scripts/released_docs.py, docs/dev/site-and-releases.md). One
  * implementation, shared with the llms files and the released doc tests.
+ * A sample of content/samples is the file as of the release tag.
  */
 function releasedDocs(): Plugin {
   const script = path.join(repo, 'scripts', 'released_docs.py');
+  const samples = path.join(repo, 'docs', 'site', 'content', 'samples');
   return {
     name: 'iron-released-docs',
     enforce: 'pre',
     load(id) {
       const [file, query] = id.split('?');
-      if (query !== 'raw' || !file.endsWith('.md')) return null;
+      // A sample of the landing page is shown as the release tag has it.
+      const sample = file.endsWith('.iron') && path.resolve(path.dirname(file)) === samples;
+      if (query !== 'raw' || !(file.endsWith('.md') || sample)) return null;
       this.addWatchFile(file);
       this.addWatchFile(script);
       let text: string;

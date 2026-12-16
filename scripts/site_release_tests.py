@@ -14,8 +14,8 @@ from pathlib import Path
 from check_site_release import (highlighter_keywords, keyword_errors, lexer_keywords, manual_keywords,
                                 output_errors, shown_outputs, without_addresses)
 from check_branding import EXAMPLES
-from check_site_release import raylib_reference_errors, reachable_tag
-from released_docs import REPO, at_release, marked_passages, problems, released_view, site_sources
+from check_site_release import example_errors, raylib_reference_errors, reachable_tag
+from released_docs import REPO, at_release, marked_passages, problems, released_sample, released_view, site_sources
 
 SOURCE = """# Title
 
@@ -60,6 +60,23 @@ class ReleasedViewTests(unittest.TestCase):
         self.assertEqual(len(view), len(source))
         self.assertEqual(view[source.index("val kept = 2")], "val kept = 2")
         self.assertEqual(view[source.index("val x = 1")], "")
+
+    def test_a_marked_sentence_on_its_own_lines_leaves_a_clean_paragraph(self):
+        # The shapes #2048 needed: a sentence marked from the start of a line
+        # between unmarked lines, and the released words kept before the stop.
+        source = ("explicitly first (section 6.8).\n"
+                  "<!-- unreleased -->A binding can be moved instead\n"
+                  "(6.8.1).<!-- /unreleased -->\n"
+                  "To share an object, construct it.\n\n"
+                  "  Write `x.copy()`<!-- released: ; there is no `take()` -->.\n"
+                  "  <!-- unreleased -->`x.take()` moves it (6.8.1).<!-- /unreleased -->\n"
+                  "  A fresh value moves.\n")
+        view = released_view(source)
+        self.assertEqual(view, "explicitly first (section 6.8).\n"
+                               "To share an object, construct it.\n\n"
+                               "  Write `x.copy()`; there is no `take()`.\n"
+                               "  A fresh value moves.\n")
+        self.assertEqual(problems(source), [])
 
     def test_a_document_without_markers_is_unchanged(self):
         plain = "# T\n\ntext <!-- doctest-skip: reason -->\n```iron\nval a = 1\n```\n"
@@ -167,6 +184,47 @@ class RaylibReferenceTests(unittest.TestCase):
             report = self.check(reference)
             self.assertIn("3a. Iron source links that are not the entry's declaration in the release: 1", report)
             self.assertIn("exit 1", report)
+
+
+SAMPLE = REPO / "docs" / "site" / "content" / "samples" / "http_service.iron"
+
+
+@unittest.skipIf(reachable_tag() is None, "no release tag in this checkout")
+class ReleasedSampleTests(unittest.TestCase):
+    """A site sample is published and checked as the release tag has it (#2048)."""
+
+    def at_tag(self, path: Path) -> str:
+        return subprocess.run(["git", "show", f"{reachable_tag()}:{path.relative_to(REPO).as_posix()}"],
+                              cwd=REPO, capture_output=True, text=True, check=True).stdout
+
+    def test_a_sample_is_the_tags_text(self):
+        self.assertEqual(released_sample(SAMPLE), self.at_tag(SAMPLE))
+
+    def test_view_of_a_sample_is_the_tags_text(self):
+        shown = subprocess.run([sys.executable, str(REPO / "scripts" / "released_docs.py"), "view", str(SAMPLE)],
+                               capture_output=True, text=True, check=True).stdout
+        self.assertEqual(shown, self.at_tag(SAMPLE))
+
+    def test_a_sample_the_tag_lacks_is_the_working_tree_text(self):
+        with tempfile.NamedTemporaryFile("w", suffix=".iron", dir=SAMPLE.parent, delete=False) as new:
+            new.write("func main() {\n    println(\"new\")\n}\n")
+        path = Path(new.name)
+        try:
+            self.assertEqual(released_sample(path), path.read_text(encoding="utf-8"))
+        finally:
+            path.unlink()
+
+    def test_the_released_pass_builds_the_tags_sample(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            work = Path(scratch)
+            log = work / "built"
+            compiler = work / "iron"
+            # A stand-in compiler: it records the text of every file it is asked to build.
+            compiler.write_text(f"#!/bin/sh\n[ \"$1\" = build ] && cat \"$2\" >> '{log}' && echo '@@' >> '{log}'\nexit 0\n")
+            compiler.chmod(0o755)
+            example_errors(compiler, work)
+            built = log.read_text(encoding="utf-8").split("@@\n")
+            self.assertIn(self.at_tag(SAMPLE), built)
 
 
 if __name__ == "__main__":

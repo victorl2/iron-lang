@@ -17,7 +17,9 @@ A line that is left with nothing but table bars and spaces after its marked
 part is removed, so a whole table row can be marked from inside its cells.
 
 Usage:
-  released_docs.py view FILE [--keep-lines]   the released view on stdout
+  released_docs.py view FILE [--keep-lines]   the released view on stdout;
+                                              for a site sample (.iron), the
+                                              file as of the release tag
   released_docs.py check [FILE...]            markers are well formed
   released_docs.py list [FILE...]             every marked passage
   released_docs.py release [FILE...]          at a release: keep what was
@@ -79,6 +81,27 @@ def latest_release_tag() -> str:
     if result.returncode != 0:
         raise SystemExit("released_docs: no release tag is reachable (a shallow clone? fetch the tags)")
     return result.stdout.strip()
+
+
+def released_sample(path: Path) -> str:
+    """A sample of the site (docs/site/content/samples) as the release has it.
+
+    A .iron file cannot carry markers, and after a breaking library change no
+    one text builds with both main and the release, so the site shows the
+    file as of the latest release tag, as build_llms.py does for the stdlib.
+    A sample the tag does not have, or a checkout without the tag, gives the
+    working tree's text.
+    """
+    path = path.resolve()
+    text = path.read_text(encoding="utf-8")
+    try:
+        tag = latest_release_tag()
+    except SystemExit as error:
+        print(f"{error}; {path.name} is shown as the working tree has it", file=sys.stderr)
+        return text
+    relative = path.relative_to(REPO).as_posix()
+    shown = subprocess.run(["git", "show", f"{tag}:{relative}"], cwd=REPO, capture_output=True, text=True)
+    return shown.stdout if shown.returncode == 0 else text
 
 
 def problems(text: str) -> list[str]:
@@ -254,7 +277,10 @@ def main() -> int:
         return 0
     if args.command == "view":
         try:
-            sys.stdout.write(released_view(args.file.read_text(encoding="utf-8"), args.keep_lines))
+            if args.file.suffix == ".iron":
+                sys.stdout.write(released_sample(args.file))
+            else:
+                sys.stdout.write(released_view(args.file.read_text(encoding="utf-8"), args.keep_lines))
         except ValueError as error:
             print(f"released_docs: {args.file}: {error}", file=sys.stderr)
             return 1

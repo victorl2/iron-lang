@@ -265,10 +265,14 @@ def example_errors(compiler: Path, work: Path) -> list[str]:
         if result.returncode != 0 or result.stdout != expected:
             errors.append(f"docs/examples/{name}.iron: exit {result.returncode}, printed {result.stdout!r}, "
                           f"the pages show {expected!r}; {result.stderr[-400:]}")
-    others = [path for path in sorted((REPO / "docs" / "examples").glob("*.iron")) if path.stem not in EXAMPLES]
-    others += sorted((SITE / "content" / "samples").glob("*.iron"))
-    for path in others:
-        result = run([str(compiler), "build", str(path), "-o", str(scratch / path.stem)], cwd=scratch, timeout=600)
+    others = [(path, path) for path in sorted((REPO / "docs" / "examples").glob("*.iron")) if path.stem not in EXAMPLES]
+    # The site shows a sample as the release tag has it (released_docs.released_sample).
+    for path in sorted((SITE / "content" / "samples").glob("*.iron")):
+        released = scratch / f"sample_{path.name}"
+        released.write_text(released_docs.released_sample(path), encoding="utf-8")
+        others.append((path, released))
+    for path, source in others:
+        result = run([str(compiler), "build", str(source), "-o", str(scratch / path.stem)], cwd=scratch, timeout=600)
         if result.returncode != 0:
             errors.append(f"{path.relative_to(REPO)}: does not build: {(result.stdout + result.stderr)[-600:]}")
     return errors
