@@ -45,3 +45,7 @@ operand_interface_changed_in_place inplace
 # (#2020).
 operand_interface_bounded_shift shift
 operand_interface_element_reversed reversed
+# The function value that replaces a lent interface value is carried inside
+# an object given beside it: the keep looks at the types of the operands
+# and does not see it, for any kind of operand (#2050).
+operand_interface_function_in_object carried

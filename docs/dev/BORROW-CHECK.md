@@ -2563,6 +2563,11 @@ Not covered, each pinned or filed:
   them (`operand_interface_bounded_shift`, `shift` in the unkept list;
   #2045), and `reverse()` and the sorts of a list do not look at the pin
   (`operand_interface_element_reversed`, `reversed`; #2020);
+- the function value that replaces the place reaches the callee inside
+  an object or a list given beside it, or through a global: the "when"
+  above looks at the types of the operands, for every kind of keep
+  (`operand_interface_function_in_object`, `carried` in the unkept list;
+  #2050);
 - a place the callee changes by itself, by name (`go(g)` where `go`
   assigns the global `g`): the callee shape of #2007, whose fix does not
   hold an interface value (#2027).
