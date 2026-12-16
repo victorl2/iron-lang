@@ -70,6 +70,8 @@ tests/integration/v3-archive/hir_extern_strlen.iron | E0374 | raw-memory
 tests/integration/v3-archive/hir_import_io.iron | E0374 | raw-memory
 tests/integration/v3-archive/hir_import_math.iron | E0374 | raw-memory
 tests/integration/v4-fail/10-tooling/double_free_warning.iron | E0375 | correct-rejection
+tests/integration/try_position/global_read_before_try.iron | E0377 | correct-rejection
+tests/integration/try_position/var_named_twice_before_try.iron | E0377 | correct-rejection
 tests/integration/v4/4.10-rc-elision/extern_pair.iron | E0374 | raw-memory
 tests/integration/v4/4.3-unchecked-ptr/boundary_box_isnull.iron | E0374 | raw-memory
 tests/integration/v4/4.3-unchecked-ptr/boundary_box_unwrap.iron | E0374 | raw-memory
