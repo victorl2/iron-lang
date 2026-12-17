@@ -32,6 +32,11 @@ test_undo_check
 test_fixture_tmp_paths
 test_windows_syntax
 
+# The handoff of the development release (#1904): the release workflow runs
+# this test only at the moment it publishes, which is too late to learn that
+# a change broke the script.
+test_publish_development
+
 # The leak programs (#1785, docs/dev/leak-programs.md): the runner's
 # self-test and six generated programs, each a few thousand rounds of
 # create, store, replace and drop; the counts of drop blocks must agree and

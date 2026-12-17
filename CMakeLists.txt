@@ -3043,6 +3043,16 @@ if(UNIX)
     set_tests_properties(test_fixture_tmp_paths PROPERTIES
         LABELS "unit;ci" TIMEOUT 60)
 
+    # The handoff of the development release (#1904): which build of main
+    # may replace the published one, which failed build is started again,
+    # and what an interrupted handoff leaves public.
+    add_test(NAME test_publish_development
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_SOURCE_DIR}/scripts/ci/test_publish_development.py
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/scripts/ci)
+    set_tests_properties(test_publish_development PROPERTIES
+        LABELS "unit;ci" TIMEOUT 60)
+
     # The download of the Linux bundle's libc: a dead address is passed
     # over, other bytes than the recorded SHA-256 are refused.
     if(NOT WIN32)

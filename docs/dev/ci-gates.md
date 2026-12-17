@@ -45,6 +45,33 @@ gh workflow run full-ci.yml -f ref=<branch> -f long=true   # and soak, fuzz and 
 Full CI lists the workflows it started in its run summary, with the
 command that shows their results for the commit.
 
+## Which build of main becomes the development release
+
+A push to `main` builds the development release (`release.yml`, about a
+quarter of an hour on five platforms) and `scripts/ci/publish_development.py`
+publishes it under the tag `dev`. The script decides which build may replace
+the published one (`Channel.forward`):
+
+- the commit of the build is on `main`, and
+- it is the commit of the published build or one after it.
+
+It does not have to be the newest commit of `main` any more. That was the
+rule until #1904: on a day with a merge every few minutes no build was still
+the newest when it finished, and the channel stood still for hours. What is
+still refused is a build of a commit `main` does not contain and a build of
+an older commit than the published one (an old run started again), so the
+channel never goes back. A published build whose commit `main` no longer
+contains (after a rewrite of `main`) is replaced by any build of `main`.
+
+`publish_development.py --retry RUN ATTEMPT COMMIT` starts the failed jobs of
+a build again when its commit is still the newest of `main` and it has run
+fewer than three times: most failed builds have nothing wrong in the tree (a
+macOS runner GitHub never assigned, a download that did not answer). An
+older build is left alone, the build of the commit after it replaces it.
+
+`test_publish_development` (in the quick subset) tests both rules and what
+an interrupted handoff leaves public.
+
 ## A manual run selects every suite
 
 Path filters under `on:` do not apply to `workflow_dispatch`. The
