@@ -1,0 +1,25 @@
+-- A generic enum instantiated with an interface type holds one too: a Result
+-- bound from a binding (E0328, #1566).
+interface Show {
+    readonly func show() -> Int
+}
+
+object One impl Show {
+    val n: Int
+    readonly func show() -> Int { return self.n }
+}
+
+enum E {
+    A(Show),
+    B,
+}
+
+func get() -> Result[Show, String] {
+    return Result.Ok(One(1))
+}
+
+func main() {
+    val r = get()
+    val r2 = r
+    println("{r2.is_ok()}")
+}

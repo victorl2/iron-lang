@@ -27,6 +27,13 @@ binding instead, which must be rejected with E0328 (#1376). A binding
 whose value has a part with no type of its own (`null`, `[]`, `weak null`,
 `Mb.No`) that nothing else in it decides also gets a variant without its
 annotation, which must be rejected with E0229 (#1208).
+
+A program may end with one more probe, `held` (#1566): a value that holds
+an interface value in an enum payload, a fixed array or a bounded vector is
+given a second owner with `copy()` or `take()`, and the same statement with
+the bare place is a variant that must be rejected with E0328. It is drawn
+from a random stream of its own, so the other probes of a seed are the ones
+the seed always had.
 """
 import os
 import random
@@ -44,7 +51,7 @@ SHAPES = ('scalar', 'list', 'map', 'opt', 'tuple', 'object', 'dropobj', 'enum', 
           'closure', 'shared', 'weak', 'sharedlist', 'generic', 'hkey', 'box', 'vec',
           'bvec')
 OPS = ('literal', 'destructure', 'match', 'dispatch', 'copy', 'move', 'drop', 'push',
-       'return', 'capture', 'defer', 'assign')
+       'return', 'capture', 'defer', 'assign', 'held')
 
 
 # the kind of the ill-typed variant that drops the annotation of a binding
@@ -93,6 +100,8 @@ class Gen:
         self.probes = []
         self.k = 0
         self.uses_generics = False
+        # the random stream of the `held` probe (generate() sets it), or None
+        self.held_rng = None
 
     # ------------------------------------------------------------ helpers
 
@@ -1596,11 +1605,148 @@ class Gen:
              ('move', 2), ('drop', 4), ('push', 3), ('return', 3), ('capture', 3),
              ('defer', 2), ('assign', 3))
 
+    def held_type(self):
+        """A type that holds an interface value by value in an enum payload,
+        a fixed array or a bounded vector (#1566), with copyable implementors."""
+        r = self.r
+        for _ in range(20):
+            it = ('Iface', self.rand_iface(1))
+            if not self.has(it, 'Box'):
+                break
+        else:
+            raise Bail('no copyable interface')
+
+        def enum_of(payload):
+            name = f'E{len(self.enums) + 1}'
+            vs = [('V0', [payload] + ([('Int',)] if r.random() < 0.5 else []))]
+            if r.random() < 0.7:
+                vs.append(('V1', [('String',)] if r.random() < 0.5 else []))
+            if r.random() < 0.3:
+                vs.append(('V2', [payload, payload]))
+            self.enums[name] = vs
+            return ('Enum', name)
+
+        k = r.choice(['enum', 'enum', 'vec', 'bvec', 'vec of enum', 'bvec of enum',
+                      'enum of vec', 'enum of bvec', 'opt enum', 'opt vec', 'generic enum',
+                      'object of enum', 'object of vec'])
+        if k == 'enum':
+            return enum_of(it)
+        if k == 'vec':
+            return ('Vec', it)
+        if k == 'bvec':
+            return ('BVec', it)
+        if k == 'vec of enum':
+            return ('Vec', enum_of(it))
+        if k == 'bvec of enum':
+            return ('BVec', enum_of(it))
+        if k == 'enum of vec':
+            return enum_of(('Vec', it))
+        if k == 'enum of bvec':
+            return enum_of(('BVec', it))
+        if k == 'opt enum':
+            return ('Opt', enum_of(it))
+        if k == 'opt vec':
+            return ('Opt', ('Vec', it))
+        if k == 'generic enum':
+            self.uses_generics = True
+            return ('Mb', it)
+        name = 'P' + str(len(self.objs) + 1)
+        self.objs[name] = {'kind': 'plain', 'fields': [
+            ('val', enum_of(it) if k == 'object of enum' else ('Vec', it)), ('val', ('Int',))]}
+        return ('Obj', name)
+
+    def p_held(self):
+        """A value that holds an interface value in an enum payload, a fixed
+        array or a bounded vector is never copied implicitly (#1566): its
+        second owner is written `copy()` or `take()`, and the bare place in
+        the same statement is E0328."""
+        r = self.r
+        t = self.held_type()
+        v1, v2 = self.rand_val(t), self.rand_val(t)
+        pre = []
+        e1 = self.expr(t, v1, pre)
+        x, y, c = self.fresh('x'), self.fresh('y'), self.fresh('xs')
+        sh, ty = self.show_fn(t), self.syn(t)
+        code = pre + [f'val {x}: {ty} = {e1}']
+        s1, s2 = self.show(t, v1), self.show(t, v2)
+        alts, out = [], []
+        how = r.choice(['bind', 'take', 'assign', 'push', 'element', 'map', 'field', 'loop',
+                        'return', 'argument'])
+        if how == 'bind':
+            alts.append((len(code), f'val {y} = {x}', IMPLICIT_COPY))
+            code += [f'val {y} = {x}.copy()', f'println({sh}({x}))', f'println({sh}({y}))']
+            out = [s1, s1]
+        elif how == 'take':
+            alts.append((len(code), f'val {y} = {x}', IMPLICIT_COPY))
+            code += [f'val {y} = {x}.take()', f'println({sh}({y}))']
+            out = [s1]
+        elif how == 'assign':
+            code.append(f'var {y}: {ty} = {self.expr(t, v2, code)}')
+            code.append(f'println({sh}({y}))')
+            alts.append((len(code), f'{y} = {x}', IMPLICIT_COPY))
+            code += [f'{y} = {x}.copy()', f'println({sh}({y}))', f'println({sh}({x}))']
+            out = [s2, s1, s1]
+        elif how == 'push':
+            code.append(f'var {c}: [{ty}] = []')
+            code.append(f'{c}.push({self.expr(t, v2, code)})')
+            alts.append((len(code), f'{c}.push({x})', IMPLICIT_COPY))
+            code += [f'{c}.push({x}.copy())', f'for q in {c} {{', f'    println({sh}(q))', '}']
+            out = [s2, s1]
+        elif how == 'element':
+            code.append(f'val {c}: [{ty}] = [{self.expr(t, v2, code)}, {x}.copy()]')
+            alts.append((len(code), f'val {y} = {c}[1]', IMPLICIT_COPY))
+            code += [f'val {y} = {c}[1].copy()', f'println({sh}({y}))',
+                     f'println({sh}({c}[0]))', f'println({sh}({c}.get(1)))']
+            out = [s1, s2, s1]
+        elif how == 'map':
+            code.append(f'var {c} = Map[String, {ty}]()')
+            code.append(f'{c}.put("a", {self.expr(t, v2, code)})')
+            alts.append((len(code), f'{c}.put("b", {x})', IMPLICIT_COPY))
+            code.append(f'{c}.put("b", {x}.copy())')
+            alts.append((len(code), f'val {y} = {c}.get("b")', IMPLICIT_COPY))
+            code += [f'val {y} = {c}.get("b").copy()', f'println({sh}({y}))',
+                     f'println({sh}({c}.get("a")))', f'println({sh}({x}))']
+            out = [s1, s2, s1]
+        elif how == 'field':
+            self.uses_generics = True
+            w = self.fresh('w')
+            alts.append((len(code), f'val {w} = Gb[{ty}]({x})', IMPLICIT_COPY))
+            code.append(f'val {w} = Gb[{ty}]({x}.copy())')
+            alts.append((len(code), f'val {y} = {w}.v', IMPLICIT_COPY))
+            code += [f'val {y} = {w}.v.copy()', f'println({sh}({y}))', f'println({sh}({w}.v))']
+            out = [s1, s1]
+        elif how == 'loop':
+            code.append(f'val {c}: [{ty}] = [{x}.copy(), {self.expr(t, v2, code)}]')
+            code.append(f'for q in {c} {{')
+            alts.append((len(code), f'    val {y} = q', IMPLICIT_COPY))
+            code += [f'    val {y} = q.copy()', f'    println({sh}({y}))', '}']
+            out = [s1, s2]
+        elif how == 'argument':
+            # the copy is a value of its own in the positions that lend a
+            # place: an argument, a `match` subject, a loop's sequence
+            f = self.fresh('shown')
+            self.need('fn ' + f, f'func {f}(a: {ty}) -> String {{\n    return {sh}(a)\n}}')
+            code += [f'println({f}({x}.copy()))', f'println({sh}({x}.copy()))',
+                     f'println({f}({x}))']
+            out = [s1, s1, s1]
+        else:
+            f = self.fresh('dup')
+            self.need('fn ' + f, f'func {f}(a: {ty}) -> {ty} {{\n    return a.copy()\n}}')
+            g = self.fresh('dup')
+            alts.append(('decl fn ' + g, f'func {g}(a: {ty}) -> {ty} {{\n    return a\n}}',
+                         IMPLICIT_COPY))
+            self.need('fn ' + g, f'func {g}(a: {ty}) -> {ty} {{\n    return a.copy()\n}}')
+            code += [f'println({sh}({f}({x})))', f'println({sh}({g}({x})))']
+            out = [s1, s1]
+        return Probe('held', [t], code, out, alts)
+
     def program(self, nprobes=None, only=None):
         r = self.r
         kinds = [(k, w) for k, w in self.KINDS if only is None or k in only]
         total = sum(w for _, w in kinds)
         n = nprobes if nprobes is not None else r.randint(3, 7)
+        if not kinds:
+            n = 0
         for _ in range(n):
             x = r.random() * total
             for k, w in kinds:
@@ -1617,6 +1763,24 @@ class Gen:
                 raise Bail('no probe')
             p.name = f'probe{len(self.probes) + 1}'
             self.probes.append(p)
+        # The `held` probe comes last and from its own stream: what the
+        # stream of the seed drew above is what it drew before #1566.
+        hr = self.held_rng
+        if hr is not None and (only is None or 'held' in only) and (
+                not kinds or hr.random() < 0.5):
+            # (an attempt that fails leaves the program as it was)
+            keep = (dict(self.objs), dict(self.enums), dict(self.ifaces), dict(self.decls),
+                    set(self.shows), self.k, self.uses_generics)
+            self.r = hr
+            try:
+                p = self.p_held()
+                p.name = f'probe{len(self.probes) + 1}'
+                self.probes.append(p)
+            except (Bail, RecursionError):
+                (self.objs, self.enums, self.ifaces, self.decls, self.shows, self.k,
+                 self.uses_generics) = keep
+            finally:
+                self.r = r
         self.declare_types()
 
     # ------------------------------------------------------------- render
@@ -1668,6 +1832,7 @@ def generate(seed, maxdepth=3, nprobes=None, only=None):
     only = only or ONLY
     for attempt in range(50):
         g = Gen(random.Random(f'shapes-{seed}-{maxdepth}-{attempt}'), maxdepth)
+        g.held_rng = random.Random(f'shapes-held-{seed}-{maxdepth}-{attempt}')
         try:
             g.program(nprobes, only)
         except (Bail, RecursionError):

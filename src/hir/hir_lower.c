@@ -2848,6 +2848,10 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
             return iron_hir_expr_method_call(mod, place, "$take", NULL, 0, mc->resolved_type,
                                              span);
         }
+        /* `x.copy()` of a value that naming it copies and whose copy the
+         * place that receives it makes (a number, a string, a handle, a
+         * function value): the value itself. An enum, a fixed array and a
+         * bounded vector are not lowered this way (typecheck.c, #1566). */
         if (mc->is_value_copy) return lower_expr_hir(ctx, mc->object);
         if (mc->is_builtin_copy) {
             /* Explicit object duplicate: lowered by hir_to_lir as the

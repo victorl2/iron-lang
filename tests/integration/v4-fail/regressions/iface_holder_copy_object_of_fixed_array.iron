@@ -1,0 +1,25 @@
+-- Binding an object whose field is a fixed array of interface values: the
+-- copy would copy each element (E0328, #1566).
+interface Show {
+    readonly func show() -> Int
+}
+
+object One impl Show {
+    val n: Int
+    readonly func show() -> Int { return self.n }
+}
+
+enum E {
+    A(Show),
+    B,
+}
+
+object Grid {
+    val cells: [Show; 2]
+}
+
+func main() {
+    val g = Grid([One(1), One(2)])
+    val g2 = g
+    println("{g2.cells[0].show()}")
+}

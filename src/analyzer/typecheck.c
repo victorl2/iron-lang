@@ -8575,6 +8575,15 @@ static bool copy_gives_the_value(TypeCtx *ctx, const Iron_Type *t) {
     }
 }
 
+/* An enum, a fixed array or a bounded vector, or an optional of one: a
+ * value made of parts, whose `copy()` copies each part (#1566). */
+static bool copy_is_made_by_glue(const Iron_Type *t) {
+    if (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+    if (!t) return false;
+    if (t->kind == IRON_TYPE_ENUM) return true;
+    return t->kind == IRON_TYPE_ARRAY && (t->array.size >= 0 || t->array.is_bounded);
+}
+
 static bool reject_narrowed_view_write(TypeCtx *ctx, Iron_Node *root, Iron_Span span);
 static Iron_Type *narrowing_get(TypeCtx *ctx, const char *name);
 static void narrowing_kill(TypeCtx *ctx, const char *name);
@@ -8582,7 +8591,9 @@ static bool arg_source_is_mutable(TypeCtx *ctx, Iron_Node *arg);
 static bool is_task_handle(const Iron_Type *type);
 
 /* A value that is never copied implicitly (manual 6.8): one that owns a
- * list, is or holds an interface value, or is or holds a nocopy part. */
+ * list, is or holds an interface value (in a field, a tuple, an optional,
+ * an enum payload, a fixed array or a bounded vector), or is or holds a
+ * nocopy part. */
 static bool never_copied_implicitly(const Iron_Type *t) {
     return t && (iron_type_owns_list(t) || iron_type_holds_interface(t) ||
                  iron_type_nocopy_part(t) != NULL);
@@ -8675,7 +8686,10 @@ static void take_source_error(TypeCtx *ctx, Iron_MethodCallExpr *mc, const char 
  * Returns the result type, or NULL when this is not that take(): a list,
  * a map, a set and a task handle keep theirs, an object or an interface
  * that declares a method named take keeps it, and a type that is copied
- * implicitly has none (E0220 below). */
+ * implicitly has none (E0220 below). An enum, a fixed array and a bounded
+ * vector that hold an interface value are moved here like an object that
+ * holds one (#1566); the enum and array method paths, which have no
+ * take() for them, come after this one. */
 static Iron_Type *check_value_take(TypeCtx *ctx, Iron_MethodCallExpr *mc, Iron_Type *recv_t,
                                    bool *rewritten) {
     *rewritten = false;
@@ -11460,8 +11474,18 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                                                nc == ct, nc, "copy()", NULL);
                     }
                     mc->is_builtin_copy = true;
-                    /* Only an optional list is not copied by naming it. */
-                    mc->is_value_copy = !iron_type_owns_list(ct);
+                    /* The value itself stands for its copy where naming it
+                     * copies it in every position: a number, a string, a
+                     * handle, a function value. An optional list is not
+                     * copied by naming it. Neither is an enum, a fixed
+                     * array or a bounded vector in the positions that lend
+                     * a place (an argument, a receiver, a `match` subject):
+                     * `f(x.copy())` lowered to `f(x)` handed the callee `x`
+                     * itself, so no `copy` block ran and a callee that
+                     * replaced `x` read freed memory in a program every
+                     * mode accepts. Their copy is the copy glue applied to
+                     * the value, as for an object (#1566). */
+                    mc->is_value_copy = !iron_type_owns_list(ct) && !copy_is_made_by_glue(ct);
                     result = ct;
                     mc->resolved_type = result;
                     break;

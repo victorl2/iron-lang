@@ -300,9 +300,11 @@ bool iron_type_is_numeric(const Iron_Type *t);
  * closure or thread holds its own reference to (manual 7.1). */
 bool iron_type_is_shared_handle(const Iron_Type *t);
 
-/* The nocopy object type `t` is or holds by value (through fields, fixed
- * arrays, optionals, tuples and enum payloads), or NULL. Dynamic lists,
- * rc, weak rc, pointers and the shared handles do not count (#512). */
+/* Is `t` an interface value, or does it hold one by value: in an object
+ * field, a tuple part, an optional, an enum payload, or an element of a
+ * fixed array or a bounded vector (#1376, #1566)? Such a value is never
+ * copied implicitly (E0328). Dynamic lists, maps, sets, handles and
+ * pointers do not count: they own or share what they refer to. */
 bool iron_type_holds_interface(const Iron_Type *t);
 /* Whether the bytes of a value of type `t` include an interface value (the
  * type is one, or keeps one in a field, a tuple part, an optional, a fixed

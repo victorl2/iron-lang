@@ -1,0 +1,27 @@
+-- An enum whose payload is a fixed array of interface values, an optional
+-- of it, assigned from a binding (E0328, #1566).
+interface Show {
+    readonly func show() -> Int
+}
+
+object One impl Show {
+    val n: Int
+    readonly func show() -> Int { return self.n }
+}
+
+enum E {
+    A(Show),
+    B,
+}
+
+enum Row {
+    Cells([Show; 2]),
+    Empty,
+}
+
+func main() {
+    val r = Row.Cells([One(1), One(2)])
+    var o: Row? = null
+    o = r
+    println("{o != null}")
+}

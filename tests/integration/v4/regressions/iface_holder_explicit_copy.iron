@@ -1,0 +1,155 @@
+-- #1566: an enum payload, a fixed array and a bounded vector hold an
+-- interface value by value, so such a value is moved, lent or copied with
+-- copy(), like an object or a tuple holding one. The `copy` block prints,
+-- so every line "copied N" below is a copy() the program wrote: nothing
+-- else copies (a fresh value moves; a parameter, a subscript, a `for`, a
+-- map's get and loop, and a `match` lend; take() moves a local binding).
+interface Show {
+    readonly func show() -> Int
+}
+
+object Loud impl Show {
+    val n: Int
+    val name: String
+    copy {
+        println("copied {self.n}")
+    }
+    readonly func show() -> Int { return self.n }
+}
+
+enum E {
+    A(Show),
+    B,
+}
+
+enum Tree {
+    Leaf(Show),
+    Node(Tree, Tree),
+}
+
+object Grid {
+    val cells: [Show; 2]
+}
+
+func mk(n: Int) -> Loud { return Loud(n, "a name long enough for the heap {n}") }
+
+func of(e: E) -> Int {
+    match e {
+        E.A(s) -> { return s.show() }
+        E.B -> { return -1 }
+    }
+}
+
+func total(a: [Show; 2]) -> Int { return a[0].show() + a[1].show() }
+
+func count(b: [Show; <=3]) -> Int {
+    var t = 0
+    for s in b { t = t + s.show() }
+    return t
+}
+
+func sum(t: Tree) -> Int {
+    match t {
+        Tree.Leaf(s) -> { return s.show() }
+        Tree.Node(l, r) -> { return sum(l) + sum(r) }
+    }
+}
+
+func make_e(n: Int) -> E { return E.A(mk(n)) }
+
+func make_a(n: Int) -> [Show; 2] { return [mk(n), mk(n + 1)] }
+
+func parse(n: Int) -> Result[Show, String] {
+    if n < 0 { return Result.Err("negative") }
+    return Result.Ok(mk(n))
+}
+
+func enums() {
+    println("enums")
+    val e = make_e(1)
+    val e2 = e.copy()
+    println("{of(e)} {of(e2)}")
+    var es: [E] = [E.A(mk(2)), E.B]
+    es.push(make_e(3))
+    val first = es[0].copy()
+    println("{of(first)} {of(es[0])} {of(es.get(2))}")
+    for x in es {
+        println("{of(x)}")
+    }
+    match es[2] {
+        E.A(s) -> println("in place {s.show()}")
+        E.B -> println("b")
+    }
+    val moved = e.take()
+    println("{of(moved)}")
+    val last = es.pop()
+    println("{of(last)} {es.len()}")
+    var o: E? = null
+    o = make_e(4)
+    val o2 = o.copy()
+    if o2 != null { println("{of(o2)}") }
+}
+
+func arrays() {
+    println("arrays")
+    val a = make_a(10)
+    val a2 = a.copy()
+    println("{total(a)} {total(a2)}")
+    val g = Grid(make_a(20))
+    val g2 = g.copy()
+    println("{total(g.cells)} {total(g2.cells)}")
+    val one = a[1].copy()
+    println("{one.show()}")
+    val a3 = a.take()
+    println("{total(a3)}")
+    var b: [Show; <=3] = [mk(30)]
+    b.push(mk(31))
+    val b2 = b.copy()
+    b.push(mk(32))
+    println("{count(b)} {count(b2)}")
+    val b3 = b.take()
+    println("{count(b3)}")
+}
+
+func maps() {
+    println("maps")
+    var m = Map[String, E]()
+    m.put("a", make_e(40))
+    match m.get("a") {
+        E.A(s) -> println("lent {s.show()}")
+        E.B -> println("b")
+    }
+    for (k, v) in m {
+        println("{k} {of(v)}")
+    }
+    val kept = m.get("a").copy()
+    println("{of(kept)}")
+    var rows = Map[Int, [Show; 2]]()
+    rows.put(1, make_a(50))
+    println("{total(rows.get(1))}")
+    val row = rows.get(1).copy()
+    println("{total(row)}")
+}
+
+func generic_and_recursive() {
+    println("generic and recursive")
+    val r = parse(60)
+    val r2 = r.copy()
+    match r {
+        Result.Ok(s) -> println("{s.show()}")
+        Result.Err(m) -> println(m)
+    }
+    println("{r2.is_ok()} {parse(-1).is_err()}")
+    val t = Tree.Node(Tree.Leaf(mk(70)), Tree.Node(Tree.Leaf(mk(71)), Tree.Leaf(mk(72))))
+    val u = t.copy()
+    println("{sum(t)} {sum(u)}")
+    val v = t.take()
+    println("{sum(v)}")
+}
+
+func main() {
+    enums()
+    arrays()
+    maps()
+    generic_and_recursive()
+}

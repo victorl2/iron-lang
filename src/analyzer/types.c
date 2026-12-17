@@ -1009,13 +1009,14 @@ static const Iron_Type *nocopy_part(const Iron_Type *t, const Iron_Type **path, 
 }
 
 /* A type that holds an interface value by value (an object field, a tuple
- * part, either through an optional): never copied implicitly (#1376).
+ * part, an element of a fixed array or a bounded vector, an enum payload,
+ * each through an optional): never copied implicitly (#1376).
  * `through_containers` also looks inside what owns its elements and is
  * never copied implicitly itself: a list, a map or a set (#1523). A value
  * of such a type is not an interface holder for the binding rules (a list
  * has its own rule), but handing out a copy of it copies every interface
- * value in it. A fixed array and an enum payload are not looked into:
- * neither has a `copy()` to write. */
+ * value in it. A fixed array, a bounded vector and an enum payload hold
+ * their parts by value like an object field (#1566). */
 static bool holds_interface(const Iron_Type *t, const Iron_Type **path, int depth,
                             bool through_containers) {
     if (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
@@ -1029,9 +1030,26 @@ static bool holds_interface(const Iron_Type *t, const Iron_Type **path, int dept
             if (holds_interface(t->tuple.elem_types[i], path, depth + 1, through_containers)) return true;
         return false;
     }
-    if (t->kind == IRON_TYPE_ARRAY)
-        return through_containers && t->array.size < 0 && !t->array.is_bounded &&
-               holds_interface(t->array.elem, path, depth + 1, true);
+    if (t->kind == IRON_TYPE_ARRAY) {
+        /* A fixed array and a bounded vector keep their elements in the
+         * value itself (#1566); a dynamic list owns them elsewhere. */
+        if (t->array.size >= 0 || t->array.is_bounded)
+            return holds_interface(t->array.elem, path, depth + 1, through_containers);
+        return through_containers && holds_interface(t->array.elem, path, depth + 1, true);
+    }
+    if (t->kind == IRON_TYPE_ENUM) {
+        /* An enum keeps its payloads by value (#1566). */
+        if (!t->enu.decl || !t->enu.variant_payload_types) return false;
+        for (int v = 0; v < t->enu.decl->variant_count; v++) {
+            Iron_EnumVariant *ev = (Iron_EnumVariant *)t->enu.decl->variants[v];
+            if (!ev || !t->enu.variant_payload_types[v]) continue;
+            for (int k = 0; k < ev->payload_count; k++)
+                if (holds_interface(t->enu.variant_payload_types[v][k], path, depth + 1,
+                                    through_containers))
+                    return true;
+        }
+        return false;
+    }
     if (t->kind != IRON_TYPE_OBJECT || !t->object.decl) return false;
     if (t->object.elem && t->object.decl->name &&
         (strcmp(t->object.decl->name, "Map") == 0 || strcmp(t->object.decl->name, "Set") == 0))
