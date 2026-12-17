@@ -109,6 +109,11 @@ Three tests of the subset now find these kinds on Linux:
   build uses: it has a few POSIX names the SDK lacks, so the check can
   pass where the Windows job fails, and `src/util/os.h` leaves three
   declarations to MinGW-w64 that it makes itself for the SDK.
+  One such difference it reads for itself: `__int64` and its like are
+  macros in MinGW-w64 and keywords of an extension to the Windows
+  compiler, which refuses them under `-Wpedantic -Werror` (#2250 stopped
+  the Windows build of main with one cast), so the check fails on the
+  token in any file of the repository that the Windows build compiles.
 - `test_fixture_tmp_paths` fails when a run fixture that Windows runs
   names a path under `/tmp`.
 - `test_node_import_paths` (`tests/ci/test_node_import_paths.py`) fails

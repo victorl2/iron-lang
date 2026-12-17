@@ -611,7 +611,9 @@ Iron_String Iron_io__read_range(Iron_String path, int64_t offset, int64_t max_by
     if (offset > 0) {
         int moved;
 #ifdef _WIN32
-        moved = _fseeki64(file, (__int64)offset, SEEK_SET);
+        /* (`long long`, which is what `__int64` is: the keyword itself is an
+         * extension token, an error under -Wpedantic -Werror, #2250.) */
+        moved = _fseeki64(file, (long long)offset, SEEK_SET);
 #else
         if ((int64_t)(off_t)offset != offset) {
             /* A platform whose file offsets are narrower than Int. */
