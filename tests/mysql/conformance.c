@@ -212,6 +212,35 @@ static void test_packet_header_and_every_read_split(void) {
     free(wire.p);
 }
 
+/* Memory running out at any growth while a result is read (column
+ * definitions, their metadata, the rows) is out of memory, never a
+ * malformed packet: the server sent nothing wrong (#2234). */
+static void test_result_out_of_memory_is_not_protocol(void) {
+    Buf wire = one_text_result();
+    int no_memory = 0;
+    for (int64_t n = 0; ; n++) {
+        TEST_ASSERT_TRUE(n < 64);
+        TEST_ASSERT_EQUAL_INT64(-1, iron_mysql_test_fail_growth(n));
+        int64_t r = iron_mysql_test_decode_result(
+            wire.p, wire.n, wire.n, CLIENT_PROTOCOL_41 | CLIENT_DEPRECATE_EOF, 1, false);
+        int failed = iron_mysql_test_fail_growth(-1) < 0;
+        Iron_MysqlError e = Iron_mysqlnative_res_error(r);
+        int64_t code = e.code;
+        err_free(&e);
+        if (failed) {
+            no_memory++;
+            TEST_ASSERT_EQUAL_INT64(IRON_ERR_MYSQL_NO_MEMORY, code);
+        } else {
+            assert_result_ok(r);
+        }
+        Iron_mysqlnative_res_free(r);
+        if (!failed) break;
+    }
+    /* The column buffer, the metadata copy, its strings and the row. */
+    TEST_ASSERT_TRUE(no_memory >= 3);
+    free(wire.p);
+}
+
 static void test_packet_continuation_and_empty_trailer(void) {
     size_t total = MAX_PACKET_CHUNK + 3;
     Buf wire = { 0 };
@@ -1155,6 +1184,7 @@ static void test_execute_out_of_memory_keeps_the_session_and_the_close(void) {
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_packet_header_and_every_read_split);
+    RUN_TEST(test_result_out_of_memory_is_not_protocol);
     RUN_TEST(test_packet_continuation_and_empty_trailer);
     RUN_TEST(test_length_encoded_string_eight_byte_class);
     RUN_TEST(test_packet_rejects_bad_sequence_truncation_and_limit);

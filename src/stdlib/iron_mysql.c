@@ -1776,41 +1776,47 @@ static MyConn *conn_open(const MyCfg *k) {
 
 /* ── Result sets ────────────────────────────────────────────────────────── */
 
+/* 0, or the code of why the string could not be stored: the strings of one
+ * result's metadata are indexed with 32 bits. */
 static int meta_put(MyMeta *m, const uint8_t *str, size_t n, uint32_t *off, uint32_t *len) {
-    if (m->strings.len > UINT32_MAX - n) return 0;
+    if (m->strings.len > UINT32_MAX - n) return IRON_ERR_MYSQL_RESULT_TOO_LARGE;
     *off = (uint32_t)m->strings.len;
     *len = (uint32_t)n;
-    return buf_put(&m->strings, str, n);
+    return buf_put(&m->strings, str, n) ? 0 : IRON_ERR_MYSQL_NO_MEMORY;
 }
 
+/* 0, IRON_ERR_MYSQL_PROTOCOL for a malformed definition, or meta_put's code. */
 static int parse_column(MyMeta *m, MyCol *col, const uint8_t *p, size_t n) {
     Rd r = { p, n, 0, 0 };
     size_t len;
     const uint8_t *str;
+    uint32_t *offs[5] = { &col->schema, &col->table, &col->org_table, &col->name, &col->org_name };
+    uint32_t *lens[5] = { &col->schema_len, &col->table_len, &col->org_table_len, &col->name_len,
+                          &col->org_name_len };
     (void)rd_lenstr(&r, &len);                       /* catalog */
-    str = rd_lenstr(&r, &len);
-    if (r.bad || !meta_put(m, str, len, &col->schema, &col->schema_len)) return 0;
-    str = rd_lenstr(&r, &len);
-    if (r.bad || !meta_put(m, str, len, &col->table, &col->table_len)) return 0;
-    str = rd_lenstr(&r, &len);
-    if (r.bad || !meta_put(m, str, len, &col->org_table, &col->org_table_len)) return 0;
-    str = rd_lenstr(&r, &len);
-    if (r.bad || !meta_put(m, str, len, &col->name, &col->name_len)) return 0;
-    str = rd_lenstr(&r, &len);
-    if (r.bad || !meta_put(m, str, len, &col->org_name, &col->org_name_len)) return 0;
+    for (int k = 0; k < 5; k++) {
+        str = rd_lenstr(&r, &len);
+        if (r.bad) return IRON_ERR_MYSQL_PROTOCOL;
+        int rc = meta_put(m, str, len, offs[k], lens[k]);
+        if (rc) return rc;
+    }
     uint64_t fixed_len = rd_lenenc(&r, NULL);
-    if (r.bad || fixed_len != 0x0c) return 0;
+    if (r.bad || fixed_len != 0x0c) return IRON_ERR_MYSQL_PROTOCOL;
     col->charset = rd_u16(&r);
     col->length = rd_u32(&r);
     col->type = rd_u8(&r);
     col->flags = rd_u16(&r);
     col->decimals = rd_u8(&r);
     rd_skip(&r, 2);                                  /* filler */
-    return !r.bad && r.i == n;
+    return !r.bad && r.i == n ? 0 : IRON_ERR_MYSQL_PROTOCOL;
 }
 
-/* Build column metadata from length-prefixed definition packets. */
-static MyMeta *meta_build(const uint8_t *raw, size_t raw_len, uint32_t count) {
+/* Build column metadata from length-prefixed definition packets. On NULL,
+ * *why is IRON_ERR_MYSQL_PROTOCOL for a malformed definition and the
+ * allocation's code otherwise, so that running out of memory is not
+ * reported as the server's fault (#2234). */
+static MyMeta *meta_build(const uint8_t *raw, size_t raw_len, uint32_t count, int *why) {
+    *why = IRON_ERR_MYSQL_NO_MEMORY;
     MyMeta *m = (MyMeta *)calloc(1, sizeof(MyMeta));
     if (!m) return NULL;
     atomic_init(&m->refs, 1);
@@ -1819,10 +1825,13 @@ static MyMeta *meta_build(const uint8_t *raw, size_t raw_len, uint32_t count) {
     if (!m->cols || !buf_put(&m->raw, raw, raw_len)) { meta_unref(m); return NULL; }
     size_t off = 0;
     for (uint32_t i = 0; i < count; i++) {
-        if (raw_len - off < 4) { meta_unref(m); return NULL; }
+        if (raw_len - off < 4) { *why = IRON_ERR_MYSQL_PROTOCOL; meta_unref(m); return NULL; }
         uint32_t n = rd32(raw + off);
         off += 4;
-        if (n > raw_len - off || !parse_column(m, &m->cols[i], raw + off, n)) {
+        int rc = n > raw_len - off ? IRON_ERR_MYSQL_PROTOCOL
+                                   : parse_column(m, &m->cols[i], raw + off, n);
+        if (rc) {
+            *why = rc;
             meta_unref(m);
             return NULL;
         }
@@ -1859,8 +1868,9 @@ static int read_columns(MyConn *c, MySet *s, uint32_t count, MyMeta **cache, MyE
         memcmp((*cache)->raw.p, raw->p, raw->len) == 0) {
         m = meta_ref(*cache);
     } else {
-        m = meta_build(raw->p, raw->len, count);
-        if (!m) return conn_fail(c, e, IRON_ERR_MYSQL_PROTOCOL);
+        int why;
+        m = meta_build(raw->p, raw->len, count, &why);
+        if (!m) return conn_fail(c, e, why);
         if (cache) {
             meta_unref(*cache);
             *cache = meta_ref(m);
@@ -2974,9 +2984,16 @@ static void replace_str(Iron_String *dst, Iron_String v) {
     *dst = v;
 }
 
+/* The configuration returned beside a URL error has an empty host and port
+ * 0, which connect and open_pool refuse before opening a socket: a caller
+ * that ignores the error must not reach a server (the default of
+ * 127.0.0.1:3306 would). The other fields keep their defaults so that a
+ * caller who fills in the host does not get TLS turned off. */
 static Iron_MysqlConfigResult url_error(Iron_MysqlConfigResult *r, const char *fmt, const char *detail) {
     config_release(&r->v0);
     r->v0 = default_config();
+    replace_str(&r->v0.host, str_c(""));
+    r->v0.port = 0;
     MyErr e;
     err_setf(&e, IRON_ERR_MYSQL_BAD_URL, fmt, detail);
     r->v1 = err_to_iron(&e);

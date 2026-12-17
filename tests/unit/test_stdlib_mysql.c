@@ -195,9 +195,38 @@ static void test_parse_url(void) {
             snprintf(msg, sizeof(msg), "accepted bad URL %s", bad[i]);
             TEST_FAIL_MESSAGE(msg);
         }
+        /* The configuration beside the error cannot connect anywhere:
+         * a caller that ignores the error must not reach 127.0.0.1:3306
+         * (#1915). */
+        TEST_ASSERT_EQUAL_size_t(0, iron_string_byte_len(&r.v0.host));
+        TEST_ASSERT_EQUAL_INT64(0, r.v0.port);
         config_release(&r.v0);
         error_release(&r.v1);
     }
+}
+
+/* A configuration returned with a parse error is refused by connect and
+ * by the pool before any socket is opened (#1915). */
+static void test_parse_url_error_config_does_not_connect(void) {
+    REQUIRE_OPENSSL();
+    Iron_MysqlConfigResult r = parse("mysql://app:secret@db.internal:33x06/shop");
+    TEST_ASSERT_EQUAL_INT64(IRON_ERR_MYSQL_BAD_URL, r.v1.code);
+    int64_t conn = Iron_mysqlnative_connect(r.v0);
+    Iron_MysqlError e = Iron_mysqlnative_conn_error(conn);
+    TEST_ASSERT_EQUAL_INT64(IRON_ERR_MYSQL_INVALID_ARGUMENT, e.code);
+    error_release(&e);
+    Iron_mysqlnative_conn_free(conn);
+    Iron_MysqlPoolOptions o;
+    memset(&o, 0, sizeof(o));
+    o.min = 1;
+    o.max = 1;
+    int64_t pool = Iron_mysqlnative_pool_open(r.v0, o);
+    e = Iron_mysqlnative_pool_error(pool);
+    TEST_ASSERT_EQUAL_INT64(IRON_ERR_MYSQL_INVALID_ARGUMENT, e.code);
+    error_release(&e);
+    Iron_mysqlnative_pool_free(pool);
+    config_release(&r.v0);
+    error_release(&r.v1);
 }
 
 static void test_format_values(void) {
@@ -777,6 +806,7 @@ int main(void) {
     RUN_TEST(test_escape_vector_blocks_and_tails);
     RUN_TEST(test_escape_retains_unchanged_input);
     RUN_TEST(test_parse_url);
+    RUN_TEST(test_parse_url_error_config_does_not_connect);
     RUN_TEST(test_format_values);
     RUN_TEST(test_zero_handles_are_closed_objects);
     RUN_TEST(test_fake_native_auth_and_text_result);
