@@ -3,8 +3,46 @@
 All notable changes to Iron are published as [GitHub releases](https://github.com/victorl2/iron-lang/releases).
 This file is generated from those release notes automatically on each publish.
 
-## Unreleased
+## v9.0.0-alpha: `Result` Across Networking and JSON, `try`, and a `match` That Gives a Value (2026-12-17)
 
+The full notes, with every breaking change, its diagnostic and what to
+write instead, are in [docs/release/v9.0.0-alpha.md](docs/release/v9.0.0-alpha.md).
+
+- **Breaking, for every program:** a function with a `var` parameter has
+  no function value (E0395); a `match` arm may not replace its subject
+  while it reads the payload, and a `for` body may not replace an element
+  of what it loops over (E0377); `x is T` does not narrow a global `var`,
+  a captured `var` or a `var` parameter of interface type (E0348); the
+  narrowing of a field path ends at a call; a global `var` is not
+  narrowed by a null check; the `await` of a task that returns nothing has
+  no value (`Task[Void]`, E0388); a function type or an interface type
+  handed to an `extern func` must be `threadsafe` (E0841); a `pure`
+  method may not write a `var` parameter in any way (E0243); a parallel
+  `for` body may not give an outer binding to a `var` parameter (E0208).
+- **Breaking, standard library:** `net`, `http`, `websocket` and `json`
+  return `Result[_, NetError]`, `Result[_, HttpError]`,
+  `Result[_, WebSocketError]` and `Result[_, JsonError]`, the errors are
+  enums that keep the cause, and the result records and error numbers
+  are removed; TLS failures are a `TlsError`; `String.index_of` and
+  `rindex_of` return `Int?`, and a position or range outside a `String`
+  panics; sockets written by hand take a stamp (`TcpSocket(fd, 0)`);
+  raylib `Texture.update` takes `[UInt8]`.
+- A `match` written where a value is expected gives the value of the arm
+  that runs (E0396 to E0399). Manual section 4.7.1.
+- `x.take()` moves the value of a local binding that is never copied
+  implicitly (E0337, E0338). Manual section 6.8.1. `copy()` exists on
+  every type. `Map.find(key)` returns `V?`.
+- Default builds keep, pin or stop where an accepted program read freed
+  memory: operands read in place, lent interface values, the subject of
+  a `match` arm, pointers into a replaced interface value.
+- Sockets and HTTP and TLS handles survive a second close and a use
+  after close. Globals and the runtime's pools are not released at exit
+  while a task is still running.
+- raylib: the binding is run by its tests, 41 methods get their
+  arguments, calls without a window stop with a message, indexes and
+  counts are checked, and `examples/trading_ui` is new.
+- The VS Code extension is published on the Marketplace as Iron Language
+  (`IronLanguage.iron-lsp`), by the release workflow.
 - A `Result` used as a statement warns (`W0620`): `IO.delete_file(path)`
   on a line of its own drops the `Err` it may carry. Handle it (`match`,
   `try`, `.expect(message)`) or write `val _ = IO.delete_file(path)` to
