@@ -74,16 +74,17 @@ const EDITORS: LedgerRow[] = [
     icon: <EditorIcon editor="vscode" />,
     body: (
       <>
-        Not in the Marketplace yet; it will be listed there as “Iron Language”. Each release carries one extension file per platform,{' '}
-        <Code size="inherit">{'iron-lsp-<platform>-<version>.vsix'}</Code> for <Code size="inherit">linux-x64</Code>,{' '}
-        <Code size="inherit">darwin-arm64</Code>, <Code size="inherit">darwin-x64</Code> and{' '}
-        <Code size="inherit">win32-x64</Code>, with <Code size="inherit">ironls</Code> and the standard library inside. Download the
-        one for the machine VS Code runs on and install it with{' '}
-        <Code size="inherit">{'code --install-extension <file>'}</Code>. Editing works offline; running and debugging
-        need the Iron CLI.
+        In the Marketplace as “Iron Language”: search for it in the Extensions view and choose Install Pre-Release
+        Version, or run <Code size="inherit">code --install-extension IronLanguage.iron-lsp --pre-release</Code>. While
+        Iron is an alpha every version there is a pre-release. VS Code picks the package for the machine it runs on,{' '}
+        <Code size="inherit">linux-x64</Code>, <Code size="inherit">darwin-arm64</Code>,{' '}
+        <Code size="inherit">darwin-x64</Code> or <Code size="inherit">win32-x64</Code>, with{' '}
+        <Code size="inherit">ironls</Code> and the standard library inside. Each release also carries them as{' '}
+        <Code size="inherit">{'iron-lsp-<platform>-<version>.vsix'}</Code> for an install from a file. Editing works
+        offline; running and debugging need the Iron CLI.
       </>
     ),
-    link: ['Download from the latest release', `${GITHUB_REPO}/releases/latest`],
+    link: ['Iron Language in the Marketplace', 'https://marketplace.visualstudio.com/items?itemName=IronLanguage.iron-lsp'],
   },
   {
     title: 'Neovim',

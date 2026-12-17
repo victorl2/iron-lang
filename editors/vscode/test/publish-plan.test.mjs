@@ -36,7 +36,7 @@ test('a version that is not the highest is refused, even for a target it does no
 });
 
 test('an extension that is not listed, has no version or has a universal package of the version is refused', () => {
-  assert.throws(() => plan('8.0.0', targets, undefined), /first upload is made by hand/);
+  assert.throws(() => plan('8.0.0', targets, undefined), /not listed on the Marketplace: refusing/);
   assert.throws(() => plan('8.0.0', targets, []), /without any version/);
   assert.throws(() => plan('8.0.0', targets, [{ version: '8.0.0' }]), /universal/);
 });

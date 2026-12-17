@@ -72,7 +72,9 @@ It is published from a `main` SHA where Full CI is green
       `APPLE_DEV_ID_APP_IDENTITY`, `APPLE_ID_USERNAME`,
       `APPLE_ID_APP_PASSWORD`, `APPLE_TEAM_ID`.
 - [ ] The Marketplace publisher `IronLanguage` exists and belongs to the
-      owner's account ([Publishing the VS Code extension](vscode-marketplace.md)),
+      owner's account, its Trusted Publishing policy and the GitHub
+      environment `marketplace` exist; no token is needed
+      ([Publishing the VS Code extension](vscode-marketplace.md#what-exists)),
       and the Zed Registry namespace is claimed per
       `docs/dev/publisher-namespace-checklist.md`.
 - [ ] Branch protection configured on `main` per
@@ -225,20 +227,35 @@ announce the release; open an incident.
 
 ### 9. Publish the extensions
 
-**VS Code.** The release has four packages, `iron-lsp-<target>-X.Y.Z.vsix`
-with a `.sha256` each, where `X.Y.Z` is the numbers of the tag
-([Versioning](../versioning.md#the-vs-code-marketplace-version)). If the
-release was published without them, build them from its own assets with
-`scripts/vscode-release-packages.sh <tag>` and attach them with
-`gh release upload <tag> dist/vscode/*` (never `--clobber`). When the Release
-workflow has finished successfully, `publish-extension.yml` uploads the four
-files to the Marketplace (8.0.0, the first version, is uploaded by hand on
-the management page). To change only the extension of a
-release that is already uploaded, repackage it under the next patch number
-([Repackage a release](vscode-marketplace.md#repackage-a-release)). A version number cannot
-be uploaded twice and a removed extension name is reserved for ever: read
-[Publishing the VS Code extension](vscode-marketplace.md) before the first
-upload of a release.
+**VS Code.** Publishing is automatic: nothing is uploaded by hand. After the
+Release run has finished, check:
+
+1. The release has four packages, `iron-lsp-<target>-X.Y.Z.vsix` with a
+   `.sha256` each (job `vscode-packages`), where `X.Y.Z` is the numbers of
+   the tag ([Versioning](../versioning.md#the-vs-code-marketplace-version)).
+2. A **Publish extension** run started by itself when the Release run ended,
+   and its summary lists four `Uploaded` lines.
+3. Some minutes later the listing has X.Y.Z for the four targets. Without
+   any credential:
+
+   ```sh
+   gh release download <tag> --pattern 'iron-lsp-*.vsix*' --dir /tmp/vsix
+   node editors/vscode/publish-plan.mjs <tag> /tmp/vsix    # four skip lines once all are listed
+   ```
+
+If 1 is missing, build the packages from the release's own assets with
+`scripts/vscode-release-packages.sh <tag>`, attach them with
+`gh release upload <tag> dist/vscode/*` (never `--clobber`), then start
+**Publish extension** by hand with the tag. If 2 did not start or failed,
+start it by hand with the tag, first with `dry_run` on (read the plan), then
+off. The release after `v8.0.0-alpha` is the first that is published this
+way: the `workflow_run` start and the `vscode-packages` job have not run
+before it. To change only the extension of a release that is already
+uploaded, repackage it under the next patch number
+([Repackage a release](vscode-marketplace.md#repackage-a-release)). A version
+number cannot be uploaded twice and a removed extension name is reserved for
+ever: [Publishing the VS Code extension](vscode-marketplace.md) has what
+stops automatic publishing and the fallback.
 
 **Zed.** Per `docs/dev/publisher-namespace-checklist.md`, the Zed Registry
 publish is a pull request to the registry, made by hand against the tagged

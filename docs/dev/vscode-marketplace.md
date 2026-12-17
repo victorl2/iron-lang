@@ -1,10 +1,14 @@
 # Publishing the VS Code extension
 
-The extension `IronLanguage.iron-lsp` (`editors/vscode`) is published on the
-Visual Studio Marketplace from the packages attached to each tagged Iron
-release. This page is the whole procedure. It replaces the v4 playbook and the
-Marketplace part of the publisher checklist, which described one universal
-package and a personal access token.
+The extension `IronLanguage.iron-lsp` (`editors/vscode`), listed as **Iron
+Language**, is on the Visual Studio Marketplace:
+<https://marketplace.visualstudio.com/items?itemName=IronLanguage.iron-lsp>.
+The packages attached to each tagged Iron release are published
+automatically by `.github/workflows/publish-extension.yml` once the Release
+workflow of that release has succeeded; the upload on the management page is
+the fallback. This page is the whole procedure. It replaces the v4 playbook
+and the Marketplace part of the publisher checklist, which described one
+universal package and a personal access token.
 
 ## What a release has
 
@@ -85,11 +89,12 @@ icon.
    `gh release upload <tag> dist/vscode/iron-lsp-*-8.0.1.vsix*`, never with
    `--clobber`, and never deleting the files of the version before: they are
    what the Marketplace has.
-4. Upload by hand (**Update** on the extension's row, four files), or start
-   **Publish extension** by hand with the tag and `dry_run` off: no Release
-   run starts it for a repackaging. `publish-plan.mjs` takes the latest
-   repackaging of the tag, ignores the files of its earlier versions, and
-   uploads the four because their number is higher than what is listed.
+4. Start **Publish extension** by hand with the tag, first with `dry_run`
+   on (read the plan), then off: no Release run starts it for a
+   repackaging. `publish-plan.mjs` takes the latest repackaging of the tag,
+   ignores the files of its earlier versions, and uploads the four because
+   their number is higher than what is listed. If the workflow cannot run,
+   [upload by hand](#upload-by-hand-fallback).
 
 The next Iron release must take numbers above the repackaging
 ([Versioning](../versioning.md#the-vs-code-marketplace-version)).
@@ -142,8 +147,127 @@ By hand, on macOS and on Windows, with the release's CLI installed:
    prompt for `ironls.exe`.
 6. Set `iron.channel` to `dev` and run **Iron: Check for Updates**: the
    extension offers the development build, installs it and asks for a reload.
+   Before that, check that the `dev` packages name the same extension
+   (`Publisher="IronLanguage"`, `Id="iron-lsp"`):
 
-## Upload by hand (what is done today)
+   ```sh
+   gh release download dev --pattern 'iron-lsp-linux-x86_64.vsix' &&
+     unzip -p iron-lsp-linux-x86_64.vsix extension.vsixmanifest | grep -o '<Identity[^>]*>'
+   ```
+
+## How a release is published
+
+Personal access tokens for the Marketplace were retired on 2026-12-01. The
+automated path is Trusted Publishing: GitHub Actions proves which repository,
+workflow and environment is running, and the Marketplace gives that run a
+credential that lasts 15 minutes. No secret is stored anywhere.
+
+`.github/workflows/publish-extension.yml` uploads the packages of every
+tagged release. History: 8.0.0 (the packages of `v8.0.0-alpha`) was uploaded
+by hand on 2026-12-15. Of 8.0.1, `darwin-arm64` and `linux-x64` were uploaded
+by hand and `darwin-x64` and `win32-x64` by the workflow, started by hand
+(run 49699754485, 2026-12-16), which proved the token exchange and the
+upload.
+
+### What the workflow does
+
+It starts when the Release workflow has finished for a published release
+(`workflow_run`), and does nothing unless that run succeeded as a whole, so
+nothing is uploaded when a build, a test, an archive check or the packaging
+of the release failed. It is the last thing that happens to a release.
+
+1. `plan`, without any credential: resolves the tag (the tag must be the
+   commit the Release run built, and the release must not be a draft),
+   downloads the packages and their checksums from the release, and runs
+   `editors/vscode/publish-plan.mjs`. That refuses unless there are exactly
+   four packages of the version to publish, each matching its `.sha256` and the tag: publisher
+   `IronLanguage`, name, the tag's Marketplace version (its latest
+   repackaging when it has one; the packages of its earlier versions are
+   ignored), its target, and the pre-release flag the tag implies. It then asks the Marketplace's public
+   listing which versions exist:
+   - the extension is not listed, or the listing cannot be read: refused;
+   - a higher version is listed: refused;
+   - every listed version is lower: all four packages are uploaded;
+   - this version is the highest listed: only the targets that are not listed
+     are uploaded. This is how a rerun finishes a partial upload.
+2. `publish`, in the environment `marketplace`, with `id-token: write`, only
+   on `main`: repeats the plan on the files it received, then runs
+   `vsce publish --oidc --skip-duplicate --packagePath <file>` once per
+   package. `vsce` exchanges a new OIDC token for each package. It is the
+   `vsce` locked in `editors/vscode/package-lock.json` (4.1.1 or later:
+   `--oidc` does not exist before 4.1).
+
+To try the path without uploading, start the workflow by hand
+(**Actions**, **Publish extension**, **Run workflow**) with a tag and
+`dry_run` on, which is the default: `plan` runs and prints what would be
+uploaded, `publish` does not run. A dry run does not exchange a token, so it
+does not prove the policy; the first real run does. With `dry_run` off the
+same manual run publishes, for a release whose automatic run was missed.
+
+### What exists
+
+1. On the management page, the publisher `IronLanguage` has a **Trusted
+   Publishing** policy, active since its first token exchange (2026-12-16).
+   The policy belongs to the publisher, not to an extension.
+
+   | Field | Value |
+   | --- | --- |
+   | Policy name | `iron-lang publish-extension` (free text) |
+   | Provider | GitHub Actions |
+   | Repository owner | `victorl2` |
+   | Repository | `iron-lang` |
+   | Workflow | `publish-extension.yml` |
+   | Environment | `marketplace` |
+
+   The values are compared exactly. The policy trusts one workflow file,
+   which is why publishing is not a job of `release.yml`; renaming the file
+   or the environment stops publishing until the policy is changed to match.
+2. In the repository's settings, **Environments**, `marketplace` exists,
+   with its deployment branches restricted to `main` and no required
+   reviewer, by the owner's decision: publishing is automatic.
+
+Nothing else in the repository can publish: no other workflow has
+`id-token: write` for the Marketplace, and no token exists.
+
+### Not exercised yet
+
+The `workflow_run` start after a real release, and the `vscode-packages` job
+of `release.yml` that builds and attaches the four packages, have never run.
+The first tagged release after `v8.0.0-alpha` is the first run of both; step
+9 of the [release runbook](release-runbook.md) says what to look at.
+
+### What stops automatic publishing
+
+- **The Release run did not end with `success` as a whole.** Any failed or
+  cancelled job counts, including a macOS job that was never given a runner.
+  `plan` does not run, and nothing is published.
+- **Release was started by hand** (`workflow_dispatch`) instead of by
+  publishing the release: only a run for the `release` event starts
+  publishing.
+- **A repackaging**: no Release run happens, so nothing starts the workflow.
+- **`plan` refuses**: a package is missing or does not match its `.sha256`
+  or the tag, the tag is not the commit the Release run built, the release
+  is a draft, or the listing shows a higher version or cannot be read.
+
+In each case: fix the cause or attach the missing packages
+(`scripts/vscode-release-packages.sh <tag>`, then `gh release upload <tag>
+dist/vscode/*`, never `--clobber`), then **Actions**, **Publish extension**,
+**Run workflow** with the tag, first with `dry_run` on (read the plan), then
+off.
+
+### When an upload fails halfway
+
+Run the failed workflow again (or start it by hand with the tag and
+`dry_run` off). Targets the Marketplace lists are skipped by the plan; a
+target that was uploaded a moment ago and is still being verified is not
+listed yet, and `--skip-duplicate` skips it. If the Marketplace refused a
+package for its content, that version is spent for that target: the fix is
+a [repackaging](#repackage-a-release) or the next Iron release.
+
+## Upload by hand (fallback)
+
+Used only when the workflow cannot run (GitHub Actions or the Trusted
+Publishing policy is unavailable) and the release cannot wait.
 
 The owner uploads on the Marketplace's management page,
 <https://marketplace.visualstudio.com/manage>, signed in with the Microsoft
@@ -155,15 +279,18 @@ account that owns the publisher `IronLanguage` (created on 2026-12-15).
    package (`Publisher="IronLanguage"` in `extension.vsixmanifest`), and
    cannot be changed. The Marketplace refuses a package whose publisher is
    not the one it is uploaded to.
-2. **New extension**, **Visual Studio Code**, and upload the first of the four
-   files. Then, on the extension's row, **Update**, and upload the next, until
-   all four are there. Any order. The page shows the version once, with four
-   target platforms.
+2. The extension exists, so every file goes through **Update** on the
+   extension's row, one after the other, until all four are there. Any
+   order. The page shows the version once, with four target platforms.
+   (**New extension** was used once, for the first file of 8.0.0.)
 3. Check each file against its `.sha256` before uploading it.
 4. The Marketplace verifies each upload for a few minutes. Then
    <https://marketplace.visualstudio.com/items?itemName=IronLanguage.iron-lsp>
    shows the README, and `code --install-extension IronLanguage.iron-lsp
    --pre-release` installs it.
+
+After a manual upload, a later run of **Publish extension** for the same tag
+prints `skip` for the targets that are listed.
 
 ### Capitals in the identifier
 
@@ -207,88 +334,3 @@ distinguishes case when it looks an extension up:
   Pre-Release Version**, or `--pre-release` on the command line. The plain
   **Install** of VS Code answers that there is no release version and offers
   the pre-release.
-
-## Automated publishing
-
-Personal access tokens for the Marketplace were retired on 2026-12-01. The
-automated path is Trusted Publishing: GitHub Actions proves which repository,
-workflow and environment is running, and the Marketplace gives that run a
-credential that lasts 15 minutes. No secret is stored anywhere.
-
-The first upload of the extension (8.0.0, the packages of `v8.0.0-alpha`) is
-made by hand as above. From the next release on,
-`.github/workflows/publish-extension.yml` uploads the packages.
-
-### What the workflow does
-
-It starts when the Release workflow has finished for a published release
-(`workflow_run`), and does nothing unless that run succeeded as a whole, so
-nothing is uploaded when a build, a test, an archive check or the packaging
-of the release failed. It is the last thing that happens to a release.
-
-1. `plan`, without any credential: resolves the tag (the tag must be the
-   commit the Release run built, and the release must not be a draft),
-   downloads the packages and their checksums from the release, and runs
-   `editors/vscode/publish-plan.mjs`. That refuses unless there are exactly
-   four packages of the version to publish, each matching its `.sha256` and the tag: publisher
-   `IronLanguage`, name, the tag's Marketplace version (its latest
-   repackaging when it has one; the packages of its earlier versions are
-   ignored), its target, and the pre-release flag the tag implies. It then asks the Marketplace's public
-   listing which versions exist:
-   - the extension is not listed, or the listing cannot be read: refused;
-   - a higher version is listed: refused;
-   - every listed version is lower: all four packages are uploaded;
-   - this version is the highest listed: only the targets that are not listed
-     are uploaded. This is how a rerun finishes a partial upload.
-2. `publish`, in the environment `marketplace`, with `id-token: write`, only
-   on `main`: repeats the plan on the files it received, then runs
-   `vsce publish --oidc --skip-duplicate --packagePath <file>` once per
-   package. `vsce` exchanges a new OIDC token for each package. It is the
-   `vsce` locked in `editors/vscode/package-lock.json` (4.1.1 or later:
-   `--oidc` does not exist before 4.1).
-
-To try the path without uploading, start the workflow by hand
-(**Actions**, **Publish extension**, **Run workflow**) with a tag and
-`dry_run` on, which is the default: `plan` runs and prints what would be
-uploaded, `publish` does not run. A dry run does not exchange a token, so it
-does not prove the policy; the first real run does. With `dry_run` off the
-same manual run publishes, for a release whose automatic run was missed.
-
-### What the operator sets up, once
-
-1. On the management page, the publisher `IronLanguage`, **Trusted
-   Publishing**, **Create**. The policy belongs to the publisher, not to an
-   extension, and can be created before the first upload (read on the
-   management page by the operator on 2026-12-15; the public documentation
-   does not say either way).
-
-   | Field | Value |
-   | --- | --- |
-   | Policy name | `iron-lang publish-extension` (free text) |
-   | Provider | GitHub Actions |
-   | Repository owner | `victorl2` |
-   | Repository | `iron-lang` |
-   | Workflow | `publish-extension.yml` |
-   | Environment | `marketplace` |
-
-   The values are compared exactly. The policy trusts one workflow file,
-   which is why publishing is not a job of `release.yml`.
-2. In the repository's settings, **Environments**, create `marketplace`.
-   Restrict its deployment branches to `main`. Adding the owner as a required
-   reviewer makes every upload wait for an approval, which is a reasonable
-   price for an action that cannot be undone.
-3. The first run that exchanges a token activates the policy for good. For a
-   private repository that run must happen within 48 hours of creating the
-   policy; this repository is public.
-
-Nothing else in the repository can publish: no other workflow has
-`id-token: write` for the Marketplace, and no token exists.
-
-### When an upload fails halfway
-
-Run the failed workflow again (or start it by hand with the tag and
-`dry_run` off). Targets the Marketplace lists are skipped by the plan; a
-target that was uploaded a moment ago and is still being verified is not
-listed yet, and `--skip-duplicate` skips it. If the Marketplace refused a
-package for its content, that version is spent for that target: the fix is
-a [repackaging](#repackage-a-release) or the next Iron release.

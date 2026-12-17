@@ -35,9 +35,10 @@ notarytool hang).
 ## VS Code Marketplace
 
 See [Publishing the VS Code extension](vscode-marketplace.md): four platform
-packages attached to each release, uploaded by the owner on the Marketplace's
-management page, with Trusted Publishing from GitHub Actions as the automated
-path. Personal access tokens for the Marketplace were retired on 2026-12-01;
+packages attached to each release, published by
+`.github/workflows/publish-extension.yml` with Trusted Publishing from GitHub
+Actions; the upload on the Marketplace's management page is the fallback.
+Personal access tokens for the Marketplace were retired on 2026-12-01;
 none is created, stored or used.
 
 ---
@@ -227,8 +228,8 @@ Run this at the close of every Phase that produces a release:
       (`shasum -a 256 <tarball>` output matches sidecar content)
 - [ ] `iron.wasm` asset present on the Release
 - [ ] Zed extension dev-load smoke test passes against the new Release
-- [ ] VSCode extension `npm run package` produces a green `.vsix` (no
-      publish yet)
+- [ ] The four VS Code packages are on the Release (`vscode-packages` job)
+      and `publish-extension.yml` published them to the Marketplace
 - [ ] Announcement drafted
 
 ---
