@@ -25,6 +25,26 @@ func check(label: String, cond: Bool) -> Int {
     return 0
 }
 
+-- A known answer of an operation that can fail: an Err fails the test.
+func kat_result(label: String, got: Result[String, CryptoError], want: String) -> Int {
+    return match got {
+        Result.Ok(data) -> kat(label, data, want)
+        Result.Err(_) -> check("{label}: the operation failed", false)
+    }
+}
+
+-- Whether the operation failed because the tag did not verify, and for
+-- no other reason.
+func authentication_failed(got: Result[String, CryptoError]) -> Bool {
+    return match got {
+        Result.Ok(_) -> false
+        Result.Err(e) -> match e {
+            CryptoError.AuthenticationFailed -> true
+            else -> false
+        }
+    }
+}
+
 func group_hmac_md5_and_hmac_sha_1_rfc_2202() {
     var ok = 0
     var total = 0
@@ -138,19 +158,19 @@ func group_streaming_hmac() {
 func group_hkdf_rfc_5869() {
     var ok = 0
     var total = 0
-    ok += kat("RFC 5869 case 1", Crypto.hkdf(HashAlgorithm.Sha256, h("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"), h("000102030405060708090a0b0c"), h("f0f1f2f3f4f5f6f7f8f9"), 42).data, "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865")
+    ok += kat_result("RFC 5869 case 1", Crypto.hkdf(HashAlgorithm.Sha256, h("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"), h("000102030405060708090a0b0c"), h("f0f1f2f3f4f5f6f7f8f9"), 42), "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865")
     total += 1
-    ok += kat("RFC 5869 case 2", Crypto.hkdf(HashAlgorithm.Sha256, h("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f"), h("606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeaf"), h("b0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff"), 82).data, "b11e398dc80327a1c8e7f78c596a49344f012eda2d4efad8a050cc4c19afa97c59045a99cac7827271cb41c65e590e09da3275600c2f09b8367793a9aca3db71cc30c58179ec3e87c14c01d5c1f3434f1d87")
+    ok += kat_result("RFC 5869 case 2", Crypto.hkdf(HashAlgorithm.Sha256, h("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f"), h("606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeaf"), h("b0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff"), 82), "b11e398dc80327a1c8e7f78c596a49344f012eda2d4efad8a050cc4c19afa97c59045a99cac7827271cb41c65e590e09da3275600c2f09b8367793a9aca3db71cc30c58179ec3e87c14c01d5c1f3434f1d87")
     total += 1
-    ok += kat("RFC 5869 case 3", Crypto.hkdf(HashAlgorithm.Sha256, h("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"), "", "", 42).data, "8da4e775a563c18f715f802a063c5a31b8a11f5c5ee1879ec3454e5f3c738d2d9d201395faa4b61a96c8")
+    ok += kat_result("RFC 5869 case 3", Crypto.hkdf(HashAlgorithm.Sha256, h("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"), "", "", 42), "8da4e775a563c18f715f802a063c5a31b8a11f5c5ee1879ec3454e5f3c738d2d9d201395faa4b61a96c8")
     total += 1
-    ok += kat("RFC 5869 case 4", Crypto.hkdf(HashAlgorithm.Sha1, h("0b0b0b0b0b0b0b0b0b0b0b"), h("000102030405060708090a0b0c"), h("f0f1f2f3f4f5f6f7f8f9"), 42).data, "085a01ea1b10f36933068b56efa5ad81a4f14b822f5b091568a9cdd4f155fda2c22e422478d305f3f896")
+    ok += kat_result("RFC 5869 case 4", Crypto.hkdf(HashAlgorithm.Sha1, h("0b0b0b0b0b0b0b0b0b0b0b"), h("000102030405060708090a0b0c"), h("f0f1f2f3f4f5f6f7f8f9"), 42), "085a01ea1b10f36933068b56efa5ad81a4f14b822f5b091568a9cdd4f155fda2c22e422478d305f3f896")
     total += 1
-    ok += kat("RFC 5869 case 5", Crypto.hkdf(HashAlgorithm.Sha1, h("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f"), h("606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeaf"), h("b0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff"), 82).data, "0bd770a74d1160f7c9f12cd5912a06ebff6adcae899d92191fe4305673ba2ffe8fa3f1a4e5ad79f3f334b3b202b2173c486ea37ce3d397ed034c7f9dfeb15c5e927336d0441f4c4300e2cff0d0900b52d3b4")
+    ok += kat_result("RFC 5869 case 5", Crypto.hkdf(HashAlgorithm.Sha1, h("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f"), h("606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeaf"), h("b0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff"), 82), "0bd770a74d1160f7c9f12cd5912a06ebff6adcae899d92191fe4305673ba2ffe8fa3f1a4e5ad79f3f334b3b202b2173c486ea37ce3d397ed034c7f9dfeb15c5e927336d0441f4c4300e2cff0d0900b52d3b4")
     total += 1
-    ok += kat("RFC 5869 case 6", Crypto.hkdf(HashAlgorithm.Sha1, h("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"), "", "", 42).data, "0ac1af7002b3d761d1e55298da9d0506b9ae52057220a306e07b6b87e8df21d0ea00033de03984d34918")
+    ok += kat_result("RFC 5869 case 6", Crypto.hkdf(HashAlgorithm.Sha1, h("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"), "", "", 42), "0ac1af7002b3d761d1e55298da9d0506b9ae52057220a306e07b6b87e8df21d0ea00033de03984d34918")
     total += 1
-    ok += kat("RFC 5869 case 7", Crypto.hkdf(HashAlgorithm.Sha1, h("0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c"), "", "", 42).data, "2c91117204d745f3500d636a62f64f0ab3bae548aa53d423b0d1f27ebba6f5e5673a081d70cce7acfc48")
+    ok += kat_result("RFC 5869 case 7", Crypto.hkdf(HashAlgorithm.Sha1, h("0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c"), "", "", 42), "2c91117204d745f3500d636a62f64f0ab3bae548aa53d423b0d1f27ebba6f5e5673a081d70cce7acfc48")
     total += 1
     println("HKDF RFC 5869: {ok}/{total}")
 }
@@ -158,15 +178,15 @@ func group_hkdf_rfc_5869() {
 func group_pbkdf2_hmac_sha1_rfc_6070() {
     var ok = 0
     var total = 0
-    ok += kat("RFC 6070 c=1 dkLen=20 P=8 octets", Crypto.pbkdf2(HashAlgorithm.Sha1, h("70617373776f7264"), h("73616c74"), 1, 20).data, "0c60c80f961f0e71f3a9b524af6012062fe037a6")
+    ok += kat_result("RFC 6070 c=1 dkLen=20 P=8 octets", Crypto.pbkdf2(HashAlgorithm.Sha1, h("70617373776f7264"), h("73616c74"), 1, 20), "0c60c80f961f0e71f3a9b524af6012062fe037a6")
     total += 1
-    ok += kat("RFC 6070 c=2 dkLen=20 P=8 octets", Crypto.pbkdf2(HashAlgorithm.Sha1, h("70617373776f7264"), h("73616c74"), 2, 20).data, "ea6c014dc72d6f8ccd1ed92ace1d41f0d8de8957")
+    ok += kat_result("RFC 6070 c=2 dkLen=20 P=8 octets", Crypto.pbkdf2(HashAlgorithm.Sha1, h("70617373776f7264"), h("73616c74"), 2, 20), "ea6c014dc72d6f8ccd1ed92ace1d41f0d8de8957")
     total += 1
-    ok += kat("RFC 6070 c=4096 dkLen=20 P=8 octets", Crypto.pbkdf2(HashAlgorithm.Sha1, h("70617373776f7264"), h("73616c74"), 4096, 20).data, "4b007901b765489abead49d926f721d065a429c1")
+    ok += kat_result("RFC 6070 c=4096 dkLen=20 P=8 octets", Crypto.pbkdf2(HashAlgorithm.Sha1, h("70617373776f7264"), h("73616c74"), 4096, 20), "4b007901b765489abead49d926f721d065a429c1")
     total += 1
-    ok += kat("RFC 6070 c=4096 dkLen=25 P=24 octets", Crypto.pbkdf2(HashAlgorithm.Sha1, h("70617373776f726450415353574f524470617373776f7264"), h("73616c7453414c5473616c7453414c5473616c7453414c5473616c7453414c5473616c74"), 4096, 25).data, "3d2eec4fe41c849b80c8d83662c0e44a8b291a964cf2f07038")
+    ok += kat_result("RFC 6070 c=4096 dkLen=25 P=24 octets", Crypto.pbkdf2(HashAlgorithm.Sha1, h("70617373776f726450415353574f524470617373776f7264"), h("73616c7453414c5473616c7453414c5473616c7453414c5473616c7453414c5473616c74"), 4096, 25), "3d2eec4fe41c849b80c8d83662c0e44a8b291a964cf2f07038")
     total += 1
-    ok += kat("RFC 6070 c=4096 dkLen=16 P=9 octets", Crypto.pbkdf2(HashAlgorithm.Sha1, h("7061737300776f7264"), h("7361006c74"), 4096, 16).data, "56fa6aa75548099dcc37d7f03425e0c3")
+    ok += kat_result("RFC 6070 c=4096 dkLen=16 P=9 octets", Crypto.pbkdf2(HashAlgorithm.Sha1, h("7061737300776f7264"), h("7361006c74"), 4096, 16), "56fa6aa75548099dcc37d7f03425e0c3")
     total += 1
     println("PBKDF2-HMAC-SHA1 RFC 6070: {ok}/{total}")
 }
@@ -174,15 +194,15 @@ func group_pbkdf2_hmac_sha1_rfc_6070() {
 func group_pbkdf2_hmac_sha256_and_scrypt_rfc_7914() {
     var ok = 0
     var total = 0
-    ok += kat("RFC 7914 PBKDF2-SHA256 c=1", Crypto.pbkdf2(HashAlgorithm.Sha256, h("706173737764"), h("73616c74"), 1, 64).data, "55ac046e56e3089fec1691c22544b605f94185216dde0465e68b9d57c20dacbc49ca9cccf179b645991664b39d77ef317c71b845b1e30bd509112041d3a19783")
+    ok += kat_result("RFC 7914 PBKDF2-SHA256 c=1", Crypto.pbkdf2(HashAlgorithm.Sha256, h("706173737764"), h("73616c74"), 1, 64), "55ac046e56e3089fec1691c22544b605f94185216dde0465e68b9d57c20dacbc49ca9cccf179b645991664b39d77ef317c71b845b1e30bd509112041d3a19783")
     total += 1
-    ok += kat("RFC 7914 PBKDF2-SHA256 c=80000", Crypto.pbkdf2(HashAlgorithm.Sha256, h("50617373776f7264"), h("4e61436c"), 80000, 64).data, "4ddcd8f60b98be21830cee5ef22701f9641a4418d04c0414aeff08876b34ab56a1d425a1225833549adb841b51c9b3176a272bdebba1d078478f62b397f33c8d")
+    ok += kat_result("RFC 7914 PBKDF2-SHA256 c=80000", Crypto.pbkdf2(HashAlgorithm.Sha256, h("50617373776f7264"), h("4e61436c"), 80000, 64), "4ddcd8f60b98be21830cee5ef22701f9641a4418d04c0414aeff08876b34ab56a1d425a1225833549adb841b51c9b3176a272bdebba1d078478f62b397f33c8d")
     total += 1
-    ok += kat("RFC 7914 scrypt N=16 r=1 p=1", Crypto.scrypt("", "", 4, 1, 1, 64).data, "77d6576238657b203b19ca42c18a0497f16b4844e3074ae8dfdffa3fede21442fcd0069ded0948f8326a753a0fc81f17e8d3e0fb2e0d3628cf35e20c38d18906")
+    ok += kat_result("RFC 7914 scrypt N=16 r=1 p=1", Crypto.scrypt("", "", 4, 1, 1, 64), "77d6576238657b203b19ca42c18a0497f16b4844e3074ae8dfdffa3fede21442fcd0069ded0948f8326a753a0fc81f17e8d3e0fb2e0d3628cf35e20c38d18906")
     total += 1
-    ok += kat("RFC 7914 scrypt N=1024 r=8 p=16", Crypto.scrypt(h("70617373776f7264"), h("4e61436c"), 10, 8, 16, 64).data, "fdbabe1c9d3472007856e7190d01e9fe7c6ad7cbc8237830e77376634b3731622eaf30d92e22a3886ff109279d9830dac727afb94a83ee6d8360cbdfa2cc0640")
+    ok += kat_result("RFC 7914 scrypt N=1024 r=8 p=16", Crypto.scrypt(h("70617373776f7264"), h("4e61436c"), 10, 8, 16, 64), "fdbabe1c9d3472007856e7190d01e9fe7c6ad7cbc8237830e77376634b3731622eaf30d92e22a3886ff109279d9830dac727afb94a83ee6d8360cbdfa2cc0640")
     total += 1
-    ok += kat("RFC 7914 scrypt N=16384 r=8 p=1", Crypto.scrypt(h("706c656173656c65746d65696e"), h("536f6469756d43686c6f72696465"), 14, 8, 1, 64).data, "7023bdcb3afd7348461c06cd81fd38ebfda8fbba904f8e3ea9b543f6545da1f2d5432955613f0fcf62d49705242a9af9e61e85dc0d651e40dfcf017b45575887")
+    ok += kat_result("RFC 7914 scrypt N=16384 r=8 p=1", Crypto.scrypt(h("706c656173656c65746d65696e"), h("536f6469756d43686c6f72696465"), 14, 8, 1, 64), "7023bdcb3afd7348461c06cd81fd38ebfda8fbba904f8e3ea9b543f6545da1f2d5432955613f0fcf62d49705242a9af9e61e85dc0d651e40dfcf017b45575887")
     total += 1
     println("PBKDF2-HMAC-SHA256 and scrypt RFC 7914: {ok}/{total}")
 }

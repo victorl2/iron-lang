@@ -10523,10 +10523,17 @@ password hashing (`hash_password`, `verify_password`,
 `password_needs_rehash`), `constant_time_equal`, `xor`, `random_bytes`,
 `random_int`, `random_token`, authenticated encryption (`seal`, `open`,
 `encrypt`, `decrypt` with `AeadAlgorithm.Aes256Gcm` or `ChaCha20Poly1305`)
-and RSA-OAEP. Fallible calls return `CryptoResult { data: String, error:
+and RSA-OAEP. <!-- unreleased -->Fallible calls return `Result[String, CryptoError]`
+(`verify_password` a `Result[Bool, CryptoError]`); `CryptoError` is an enum
+that keeps the cause (`KeySize(expected, actual)`, `CostParameter(name,
+value)`, `MalformedHash(offset)`, `Library(operation, code, text)` and nine
+more, listed in the guide). A forged ciphertext is
+`Err(CryptoError.AuthenticationFailed)`, not a panic, and there is no
+plaintext to read from it.<!-- /unreleased --><!-- released: Fallible calls return `CryptoResult { data: String, error:
 Int, error_message: String }`; a forged ciphertext is error 9004, not a
-panic. The module is OpenSSL 3's libcrypto and links it like `http` does.
+panic. --> The module is OpenSSL 3's libcrypto and links it like `http` does.
 
+<!-- unreleased -->
 ```iron
 import crypto
 import encoding
@@ -10534,16 +10541,29 @@ import encoding
 func main() {
     println(Hex.encode(Crypto.sha256("abc")))
     val key = Crypto.random_bytes(32)
-    val box = Crypto.encrypt(AeadAlgorithm.ChaCha20Poly1305, key, "secret", "")
-    val back = Crypto.decrypt(AeadAlgorithm.ChaCha20Poly1305, key, box.data, "")
-    println("{back.error} {back.data} {Base64.url_encode("hi?")}")
+    val box = Crypto.encrypt(AeadAlgorithm.ChaCha20Poly1305, key, "secret", "").expect("a 32-byte key")
+    match Crypto.decrypt(AeadAlgorithm.ChaCha20Poly1305, key, box, "") {
+        Result.Ok(back) -> println("{back} {Base64.url_encode("hi?")}")
+        Result.Err(e) -> println("not decrypted: {e}")
+    }
+    match Crypto.decrypt(AeadAlgorithm.ChaCha20Poly1305, key, box + "x", "") {
+        Result.Ok(back) -> println(back)
+        Result.Err(e) -> println("not decrypted: {e}")
+    }
 }
 ```
 
 ```output
 ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
-0 secret aGk_
+secret aGk_
+not decrypted: AuthenticationFailed
 ```
+<!-- /unreleased -->
+<!-- released:
+`Crypto.encrypt(AeadAlgorithm.ChaCha20Poly1305, key, "secret", "")` gives a
+`CryptoResult` whose `data` is the message; `Crypto.decrypt` of it has
+`error` 0 and the plaintext in `data`.
+-->
 
 ### 9.13 `raylib` (import)
 

@@ -129,16 +129,8 @@
 #define IRON_ERR_MYSQL_UNAVAILABLE         7018   /* built without OpenSSL */
 /* 7019..7099 reserved for future MySQL client additions */
 /* ── Crypto (9000..9099) ────────────────────────────────────────────────── */
-#define IRON_ERR_CRYPTO_UNAVAILABLE        9000   /* built without OpenSSL 3 */
-#define IRON_ERR_CRYPTO_INVALID_ARGUMENT   9001
-#define IRON_ERR_CRYPTO_INVALID_KEY        9002   /* wrong key length, unparsable key */
-#define IRON_ERR_CRYPTO_INVALID_NONCE      9003   /* wrong nonce length */
-#define IRON_ERR_CRYPTO_AUTHENTICATION     9004   /* AEAD tag mismatch: forged or corrupt */
-#define IRON_ERR_CRYPTO_INVALID_LENGTH     9005   /* output length out of range */
-#define IRON_ERR_CRYPTO_INVALID_PARAMETERS 9006   /* KDF cost parameters */
-#define IRON_ERR_CRYPTO_MALFORMED_HASH     9007   /* not a password hash string */
-#define IRON_ERR_CRYPTO_INTERNAL           9008   /* libcrypto reported a failure */
-/* 9009..9099 reserved for future crypto additions */
+/* The crypto module reports failure as a CryptoError (crypto.iron); the
+ * kinds are in stdlib/iron_crypto.h. 9000..9099 are not used. */
 
 /* ── Encoding (9100..9199) ──────────────────────────────────────────────── */
 #define IRON_ERR_ENCODING_INVALID_CHARACTER 9100

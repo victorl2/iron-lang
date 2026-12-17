@@ -1,41 +1,63 @@
-AES-256-GCM sealed: 0 30
-AES-256-GCM opened: 0 attack at dawn
+AES-256-GCM sealed: 30
+AES-256-GCM opened: attack at dawn
 AES-256-GCM forged bytes caught: 30/30
-AES-256-GCM wrong aad: 9004
-AES-256-GCM wrong nonce: 9004
-AES-256-GCM wrong key: 9004
-AES-256-GCM truncated: 9004 9004
-AES-256-GCM short key: 9002 the key must be 32 bytes
-AES-256-GCM long nonce: 9003 the nonce must be 12 bytes
-AES-256-GCM open short key: 9002
-AES-256-GCM encrypt: 0 42 differ=true
-AES-256-GCM decrypt: 0 same plaintext
+AES-256-GCM flipped ciphertext byte: AuthenticationFailed
+AES-256-GCM flipped tag byte: AuthenticationFailed
+AES-256-GCM wrong aad: AuthenticationFailed
+AES-256-GCM wrong nonce: AuthenticationFailed
+AES-256-GCM wrong key: AuthenticationFailed
+AES-256-GCM truncated: MessageTooShort(15, 16) MessageTooShort(0, 16) AuthenticationFailed
+AES-256-GCM seal key: KeySize(32, 16) KeySize(32, 33) KeySize(32, 0)
+AES-256-GCM seal nonce: NonceSize(12, 16) NonceSize(12, 0)
+AES-256-GCM open key: KeySize(32, 1)
+AES-256-GCM open nonce: NonceSize(12, 11)
+AES-256-GCM encrypt key: KeySize(32, 31)
+AES-256-GCM decrypt key: KeySize(32, 64)
+AES-256-GCM key and nonce: KeySize(32, 1)
+AES-256-GCM encrypt: 42 differ=true
+AES-256-GCM decrypt: same plaintext
 AES-256-GCM nonce prefix: same plaintext
-AES-256-GCM decrypt forged: 9004 short=9004
-AES-256-GCM empty plaintext: 28 0
-AES-256-GCM binary: 0 true
-ChaCha20-Poly1305 sealed: 0 30
-ChaCha20-Poly1305 opened: 0 attack at dawn
+AES-256-GCM decrypt forged: nonce AuthenticationFailed ciphertext AuthenticationFailed tag AuthenticationFailed
+AES-256-GCM decrypt wrong key and aad: AuthenticationFailed AuthenticationFailed
+AES-256-GCM decrypt short: MessageTooShort(27, 28) MessageTooShort(0, 28)
+AES-256-GCM empty plaintext: 28 ok 0
+AES-256-GCM binary: true
+ChaCha20-Poly1305 sealed: 30
+ChaCha20-Poly1305 opened: attack at dawn
 ChaCha20-Poly1305 forged bytes caught: 30/30
-ChaCha20-Poly1305 wrong aad: 9004
-ChaCha20-Poly1305 wrong nonce: 9004
-ChaCha20-Poly1305 wrong key: 9004
-ChaCha20-Poly1305 truncated: 9004 9004
-ChaCha20-Poly1305 short key: 9002 the key must be 32 bytes
-ChaCha20-Poly1305 long nonce: 9003 the nonce must be 12 bytes
-ChaCha20-Poly1305 open short key: 9002
-ChaCha20-Poly1305 encrypt: 0 42 differ=true
-ChaCha20-Poly1305 decrypt: 0 same plaintext
+ChaCha20-Poly1305 flipped ciphertext byte: AuthenticationFailed
+ChaCha20-Poly1305 flipped tag byte: AuthenticationFailed
+ChaCha20-Poly1305 wrong aad: AuthenticationFailed
+ChaCha20-Poly1305 wrong nonce: AuthenticationFailed
+ChaCha20-Poly1305 wrong key: AuthenticationFailed
+ChaCha20-Poly1305 truncated: MessageTooShort(15, 16) MessageTooShort(0, 16) AuthenticationFailed
+ChaCha20-Poly1305 seal key: KeySize(32, 16) KeySize(32, 33) KeySize(32, 0)
+ChaCha20-Poly1305 seal nonce: NonceSize(12, 16) NonceSize(12, 0)
+ChaCha20-Poly1305 open key: KeySize(32, 1)
+ChaCha20-Poly1305 open nonce: NonceSize(12, 11)
+ChaCha20-Poly1305 encrypt key: KeySize(32, 31)
+ChaCha20-Poly1305 decrypt key: KeySize(32, 64)
+ChaCha20-Poly1305 key and nonce: KeySize(32, 1)
+ChaCha20-Poly1305 encrypt: 42 differ=true
+ChaCha20-Poly1305 decrypt: same plaintext
 ChaCha20-Poly1305 nonce prefix: same plaintext
-ChaCha20-Poly1305 decrypt forged: 9004 short=9004
-ChaCha20-Poly1305 empty plaintext: 28 0
-ChaCha20-Poly1305 binary: 0 true
+ChaCha20-Poly1305 decrypt forged: nonce AuthenticationFailed ciphertext AuthenticationFailed tag AuthenticationFailed
+ChaCha20-Poly1305 decrypt wrong key and aad: AuthenticationFailed AuthenticationFailed
+ChaCha20-Poly1305 decrypt short: MessageTooShort(27, 28) MessageTooShort(0, 28)
+ChaCha20-Poly1305 empty plaintext: 28 ok 0
+ChaCha20-Poly1305 binary: true
 sizes: 32 12 16
-hkdf length: 9005 9005 8160
-hkdf empty ikm: 9002
-pbkdf2: 9006 9005 32
-scrypt: 9006 9006 9006 9006 9005
-scrypt message: scrypt parameters out of range (log_n 1..30, r * p < 2^30, memory at most 1 GiB)
+try: ok 32 MessageTooShort(9, 28) KeySize(32, 1)
+hkdf length: OutputLength(0, 1, 8160) OutputLength(8161, 1, 8160) ok 8160 OutputLength(16321, 1, 16320) OutputLength(-1, 1, 5100)
+hkdf empty ikm: EmptyKey
+pbkdf2 iterations: CostParameter(iterations, 0) CostParameter(iterations, -5) CostParameter(iterations, 2147483648)
+pbkdf2 length: OutputLength(0, 1, 1048576) OutputLength(1048577, 1, 1048576) ok 32
+scrypt log_n: CostParameter(log_n, 0) CostParameter(log_n, 31)
+scrypt log_n with r = 1: CostParameter(log_n, 16) ok 32 ok 32
+scrypt r: CostParameter(r, 0) CostParameter(r, 1073741824)
+scrypt p: CostParameter(p, 0) CostParameter(p, 32768)
+scrypt memory: CostParameter(memory, 2147484672) CostParameter(memory, 1073758208) OutputLength(0, 1, 1048576)
+scrypt length: OutputLength(0, 1, 1048576) OutputLength(1048577, 1, 1048576) ok 32
 random bytes: 32 32 true 0 100000
 random_int: true true true 7
 random_int full range: true

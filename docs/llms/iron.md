@@ -499,10 +499,11 @@ no such file: /nonexistent/iron_llms.txt
 <!-- unreleased -->`net` and `http` return a `Result` as well, with the error enums `NetError`
 and `HttpError` (`match Http.get(url, 5000) { Result.Ok(response) -> ...
 Result.Err(e) -> ... }`; a status outside 2xx is `Ok`), and
-`Http.header(headers, name)` returns `String?`. The `websocket`, crypto,
-JSON and MySQL modules return result objects with `error` (0 on success)
-and `error_message` fields, or a tuple whose last element is the error; in
-`mysql` the `error` field is a `MysqlError`.<!-- /unreleased --><!-- released: The network, crypto, JSON and MySQL modules return result objects with
+`Http.header(headers, name)` returns `String?`. `websocket`, `json` and
+`crypto` return a `Result` too, with `WebSocketError`, `JsonError` and
+`CryptoError`. The MySQL module returns result objects with `error` (0 on
+success) and `error_message` fields, or a tuple whose last element is the
+error; in `mysql` the `error` field is a `MysqlError`.<!-- /unreleased --><!-- released: The network, crypto, JSON and MySQL modules return result objects with
 `error` (0 on success) and `error_message` fields, or a tuple whose last
 element is the error; in `mysql` the `error` field is a `MysqlError`. -->
 
@@ -627,9 +628,10 @@ Strings have methods such as `upper`, `lower`, `trim`, `split`, `contains`,
 `replace`, `starts_with`, `to_int` (a `Result`, see Errors). Strings also
 carry binary data (file bytes, socket payloads, digests, ciphertexts): use
 `byte_len()` and `byte_slice(start, end)` on them, not `len()` and
-`substring()`, which count characters. In `crypto`, results
-that can fail are objects with `data`, `error` (0 on success) and
-`error_message`:
+`substring()`, which count characters. <!-- unreleased -->In `crypto`, an operation that
+can fail returns `Result[String, CryptoError]` (`verify_password` a
+`Result[Bool, CryptoError]`); a forged message is
+`Err(CryptoError.AuthenticationFailed)`:
 
 ```iron
 import crypto
@@ -637,20 +639,26 @@ import encoding
 
 func main() {
     println(Hex.encode(Crypto.hmac(HashAlgorithm.Sha256, "key", "message")))
-    val stored = Crypto.hash_password_scrypt("hunter2", 10, 8, 1).data
-    println("{Crypto.verify_password("hunter2", stored)} {Crypto.verify_password("nope", stored)}")
+    val stored = Crypto.hash_password_scrypt("hunter2", 10, 8, 1).expect("a password hash")
+    println("{Crypto.verify_password("hunter2", stored).expect("a hash made above")} {Crypto.verify_password("nope", stored).expect("a hash made above")}")
     val key = Crypto.random_bytes(32)
-    val box = Crypto.encrypt(AeadAlgorithm.Aes256Gcm, key, "secret", "")
-    val bad = Crypto.decrypt(AeadAlgorithm.Aes256Gcm, key, box.data, "other aad")
-    println("{bad.error} {Base64.encode(Crypto.sha1("abc").byte_slice(0, 3))}")
+    val box = Crypto.encrypt(AeadAlgorithm.Aes256Gcm, key, "secret", "").expect("a 32-byte key")
+    match Crypto.decrypt(AeadAlgorithm.Aes256Gcm, key, box, "other aad") {
+        Result.Ok(plain) -> println(plain)
+        Result.Err(e) -> println("{e} {Base64.encode(Crypto.sha1("abc").byte_slice(0, 3))}")
+    }
 }
 ```
 
 ```output
 6e9ef29b75fffc5b7abae527d58fdadb2fe42e7219011976917343065f58ed4a
 true false
-9004 qZk+
+AuthenticationFailed qZk+
 ```
+<!-- /unreleased --><!-- released: In `crypto`, results
+that can fail are objects with `data`, `error` (0 on success) and
+`error_message`: `Crypto.encrypt(AeadAlgorithm.Aes256Gcm, key, "secret", "").data`
+is the message, and decrypting it with other associated data has `error` 9004. -->
  Lists have `push`, `map`, `filter`,
 `reduce`, `sum`.
 

@@ -1,9 +1,20 @@
-decrypt python SHA-1: 0 true
-decrypt python SHA-256: 0 true
-round trip SPKI SHA-1: 0 256 true
-round trip PKCS1 SHA-256: 0 256 true
+decrypt python SHA-1: true
+decrypt python SHA-256: true
+round trip SPKI SHA-1: 256 true
+round trip PKCS1 SHA-256: 256 true
 randomized: true
-wrong hash: 9004 []
-bad public key: 9002 not a PEM RSA public key
-public key used to decrypt: 9002
-length limit: 0 9005 the plaintext is too long for this key and hash
+wrong hash: AuthenticationFailed
+corrupted ciphertext: AuthenticationFailed
+truncated ciphertext: AuthenticationFailed
+empty ciphertext: AuthenticationFailed
+not a PEM, encrypt: InvalidKey(RSA public key)
+not a PEM, decrypt: InvalidKey(RSA private key)
+empty key: InvalidKey(RSA public key) InvalidKey(RSA private key)
+public key used to decrypt: InvalidKey(RSA private key)
+EC public key used to encrypt: InvalidKey(RSA public key)
+EC private key used to decrypt: InvalidKey(RSA private key)
+length limit: ok 256 InputTooLong(191, 190)
+length limit SHA-1: ok 256 InputTooLong(215, 214)
+empty plaintext: ok 256
+small key SHA-1: ok 128 InputTooLong(87, 86)
+small key SHA-512: UnsupportedAlgorithm(SHA-512) UnsupportedAlgorithm(SHA-512)

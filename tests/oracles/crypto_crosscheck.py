@@ -124,9 +124,9 @@ def main():
                 if rng.random() < 0.8:
                     i = rng.randrange(len(sealed))
                     forged = sealed[:i] + bytes([sealed[i] ^ (1 << rng.randrange(8))]) + sealed[i + 1:]
-                    add([f"open:{which}", key.hex(), nonce.hex(), forged.hex(), aad.hex()], "ERR9004")
+                    add([f"open:{which}", key.hex(), nonce.hex(), forged.hex(), aad.hex()], "ERR:AuthenticationFailed")
                 else:
-                    add([f"open:{which}", key.hex(), nonce.hex(), sealed.hex(), (aad + b"x").hex()], "ERR9004")
+                    add([f"open:{which}", key.hex(), nonce.hex(), sealed.hex(), (aad + b"x").hex()], "ERR:AuthenticationFailed")
             else:
                 add([f"decrypt:{which}", key.hex(), (nonce + sealed).hex(), aad.hex()], pt.hex())
         elif k < 82:

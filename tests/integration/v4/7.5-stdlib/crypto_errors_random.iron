@@ -1,5 +1,6 @@
--- Error results (never panics) for bad keys, nonces, lengths and forged
--- messages; randomness; constant-time comparison and xor.
+-- Failures as values (never panics, never an empty plaintext) for bad
+-- keys, nonces, lengths, costs and forged messages, each with what the
+-- CryptoError keeps; randomness; constant-time comparison and xor.
 import crypto
 import encoding
 
@@ -12,66 +13,125 @@ func flip_byte(s: String, i: Int) -> String {
     return s.byte_slice(0, i) + String.from_byte(x) + s.byte_slice(i + 1, s.byte_len())
 }
 
+-- The failure as text: the variant and what it carries.
+func describe(e: CryptoError) -> String {
+    return match e {
+        CryptoError.KeySize(expected, actual) -> "KeySize({expected}, {actual})"
+        CryptoError.NonceSize(expected, actual) -> "NonceSize({expected}, {actual})"
+        CryptoError.OutputLength(asked, smallest, largest) -> "OutputLength({asked}, {smallest}, {largest})"
+        CryptoError.InputTooLong(actual, largest) -> "InputTooLong({actual}, {largest})"
+        CryptoError.EmptyKey -> "EmptyKey"
+        CryptoError.CostParameter(name, value) -> "CostParameter({name}, {value})"
+        CryptoError.UnsupportedAlgorithm(name) -> "UnsupportedAlgorithm({name})"
+        CryptoError.InvalidKey(kind) -> "InvalidKey({kind})"
+        CryptoError.MessageTooShort(actual, least) -> "MessageTooShort({actual}, {least})"
+        CryptoError.AuthenticationFailed -> "AuthenticationFailed"
+        CryptoError.MalformedHash(offset) -> "MalformedHash({offset})"
+        CryptoError.Library(operation, code, text) -> "Library({operation}, {code}, {text})"
+        CryptoError.Unavailable -> "Unavailable"
+    }
+}
+
+-- "ok <bytes>" for a value, the failure otherwise.
+func outcome(r: Result[String, CryptoError]) -> String {
+    return match r {
+        Result.Ok(data) -> "ok {data.byte_len()}"
+        Result.Err(e) -> describe(e)
+    }
+}
+
+func is_authentication_failure(r: Result[String, CryptoError]) -> Bool {
+    return match r {
+        Result.Ok(_) -> false
+        Result.Err(e) -> match e {
+            CryptoError.AuthenticationFailed -> true
+            else -> false
+        }
+    }
+}
+
 func aead_errors(alg: AeadAlgorithm, name: String) {
     val key = Crypto.random_bytes(32)
     val nonce = Crypto.random_bytes(12)
-    val sealed = Crypto.seal(alg, key, nonce, "attack at dawn", "v1")
-    println("{name} sealed: {sealed.error} {sealed.data.byte_len()}")
-    val opened = Crypto.open(alg, key, nonce, sealed.data, "v1")
-    println("{name} opened: {opened.error} {opened.data}")
+    val sealed = Crypto.seal(alg, key, nonce, "attack at dawn", "v1").expect("seal")
+    println("{name} sealed: {sealed.byte_len()}")
+    println("{name} opened: {Crypto.open(alg, key, nonce, sealed, "v1").expect("open")}")
 
-    -- Every single-byte change to the message is caught.
+    -- Every single-byte change to the message is caught, in the
+    -- ciphertext (the first 14 bytes) and in the tag (the last 16).
     var caught = 0
-    for i in range(sealed.data.byte_len()) {
-        val forged = Crypto.open(alg, key, nonce, flip_byte(sealed.data, i), "v1")
-        if forged.error == 9004 and forged.data.byte_len() == 0 {
+    for i in range(sealed.byte_len()) {
+        if is_authentication_failure(Crypto.open(alg, key, nonce, flip_byte(sealed, i), "v1")) {
             caught += 1
         }
     }
-    println("{name} forged bytes caught: {caught}/{sealed.data.byte_len()}")
-    println("{name} wrong aad: {Crypto.open(alg, key, nonce, sealed.data, "v2").error}")
-    println("{name} wrong nonce: {Crypto.open(alg, key, Crypto.random_bytes(12), sealed.data, "v1").error}")
-    println("{name} wrong key: {Crypto.open(alg, Crypto.random_bytes(32), nonce, sealed.data, "v1").error}")
-    println("{name} truncated: {Crypto.open(alg, key, nonce, sealed.data.byte_slice(0, 15), "v1").error} {Crypto.open(alg, key, nonce, "", "v1").error}")
-    val short_key = Crypto.seal(alg, key.byte_slice(0, 16), nonce, "x", "")
-    println("{name} short key: {short_key.error} {short_key.error_message}")
-    val long_nonce = Crypto.seal(alg, key, Crypto.random_bytes(16), "x", "")
-    println("{name} long nonce: {long_nonce.error} {long_nonce.error_message}")
-    println("{name} open short key: {Crypto.open(alg, "k", nonce, sealed.data, "v1").error}")
+    println("{name} forged bytes caught: {caught}/{sealed.byte_len()}")
+    println("{name} flipped ciphertext byte: {outcome(Crypto.open(alg, key, nonce, flip_byte(sealed, 0), "v1"))}")
+    println("{name} flipped tag byte: {outcome(Crypto.open(alg, key, nonce, flip_byte(sealed, sealed.byte_len() - 1), "v1"))}")
+    println("{name} wrong aad: {outcome(Crypto.open(alg, key, nonce, sealed, "v2"))}")
+    println("{name} wrong nonce: {outcome(Crypto.open(alg, key, Crypto.random_bytes(12), sealed, "v1"))}")
+    println("{name} wrong key: {outcome(Crypto.open(alg, Crypto.random_bytes(32), nonce, sealed, "v1"))}")
+    println("{name} truncated: {outcome(Crypto.open(alg, key, nonce, sealed.byte_slice(0, 15), "v1"))} {outcome(Crypto.open(alg, key, nonce, "", "v1"))} {outcome(Crypto.open(alg, key, nonce, sealed.byte_slice(0, 16), "v1"))}")
+
+    -- Key and nonce sizes: what is expected and what was given.
+    println("{name} seal key: {outcome(Crypto.seal(alg, key.byte_slice(0, 16), nonce, "x", ""))} {outcome(Crypto.seal(alg, key + "x", nonce, "x", ""))} {outcome(Crypto.seal(alg, "", nonce, "x", ""))}")
+    println("{name} seal nonce: {outcome(Crypto.seal(alg, key, Crypto.random_bytes(16), "x", ""))} {outcome(Crypto.seal(alg, key, "", "x", ""))}")
+    println("{name} open key: {outcome(Crypto.open(alg, "k", nonce, sealed, "v1"))}")
+    println("{name} open nonce: {outcome(Crypto.open(alg, key, nonce.byte_slice(0, 11), sealed, "v1"))}")
+    println("{name} encrypt key: {outcome(Crypto.encrypt(alg, key.byte_slice(0, 31), "x", ""))}")
+    println("{name} decrypt key: {outcome(Crypto.decrypt(alg, key + key, sealed, ""))}")
+    -- The key is looked at first.
+    println("{name} key and nonce: {outcome(Crypto.seal(alg, "k", "n", "x", ""))}")
 
     -- encrypt picks a fresh nonce each time and puts it in front.
-    val m1 = Crypto.encrypt(alg, key, "same plaintext", "")
-    val m2 = Crypto.encrypt(alg, key, "same plaintext", "")
-    println("{name} encrypt: {m1.error} {m1.data.byte_len()} differ={m1.data != m2.data}")
-    val back = Crypto.decrypt(alg, key, m1.data, "")
-    println("{name} decrypt: {back.error} {back.data}")
-    val by_hand = Crypto.open(alg, key, m1.data.byte_slice(0, 12), m1.data.byte_slice(12, m1.data.byte_len()), "")
-    println("{name} nonce prefix: {by_hand.data}")
-    println("{name} decrypt forged: {Crypto.decrypt(alg, key, flip_byte(m1.data, 3), "").error} short={Crypto.decrypt(alg, key, m1.data.byte_slice(0, 27), "").error}")
-    val empty = Crypto.encrypt(alg, key, "", "only aad")
-    println("{name} empty plaintext: {empty.data.byte_len()} {Crypto.decrypt(alg, key, empty.data, "only aad").error}")
+    val m1 = Crypto.encrypt(alg, key, "same plaintext", "").expect("encrypt")
+    val m2 = Crypto.encrypt(alg, key, "same plaintext", "").expect("encrypt")
+    println("{name} encrypt: {m1.byte_len()} differ={m1 != m2}")
+    println("{name} decrypt: {Crypto.decrypt(alg, key, m1, "").expect("decrypt")}")
+    val by_hand = Crypto.open(alg, key, m1.byte_slice(0, 12), m1.byte_slice(12, m1.byte_len()), "").expect("open by hand")
+    println("{name} nonce prefix: {by_hand}")
+    println("{name} decrypt forged: nonce {outcome(Crypto.decrypt(alg, key, flip_byte(m1, 3), ""))} ciphertext {outcome(Crypto.decrypt(alg, key, flip_byte(m1, 12), ""))} tag {outcome(Crypto.decrypt(alg, key, flip_byte(m1, m1.byte_len() - 1), ""))}")
+    println("{name} decrypt wrong key and aad: {outcome(Crypto.decrypt(alg, Crypto.random_bytes(32), m1, ""))} {outcome(Crypto.decrypt(alg, key, m1, "other"))}")
+    println("{name} decrypt short: {outcome(Crypto.decrypt(alg, key, m1.byte_slice(0, 27), ""))} {outcome(Crypto.decrypt(alg, key, "", ""))}")
+    val empty = Crypto.encrypt(alg, key, "", "only aad").expect("encrypt nothing")
+    println("{name} empty plaintext: {empty.byte_len()} {outcome(Crypto.decrypt(alg, key, empty, "only aad"))}")
 
     -- A binary payload with every byte value survives the round trip.
     var all = ""
     for i in range(256) {
         all = all + String.from_byte(i)
     }
-    val bin = Crypto.decrypt(alg, key, Crypto.encrypt(alg, key, all.repeat(300), all).data, all)
-    println("{name} binary: {bin.error} {bin.data == all.repeat(300)}")
+    val bin = Crypto.decrypt(alg, key, Crypto.encrypt(alg, key, all.repeat(300), all).expect("encrypt binary"), all).expect("decrypt binary")
+    println("{name} binary: {bin == all.repeat(300)}")
+}
+
+-- A caller that only passes the failure on writes `try`; one that tells
+-- a forged message from a misuse reads the variant.
+func reopen(key: String, message: String) -> Result[String, CryptoError] {
+    val plain = try Crypto.decrypt(AeadAlgorithm.Aes256Gcm, key, message, "")
+    return Crypto.encrypt(AeadAlgorithm.Aes256Gcm, key, plain + "!", "")
 }
 
 func main() {
     aead_errors(AeadAlgorithm.Aes256Gcm, "AES-256-GCM")
     aead_errors(AeadAlgorithm.ChaCha20Poly1305, "ChaCha20-Poly1305")
     println("sizes: {Crypto.aead_key_size(AeadAlgorithm.Aes256Gcm)} {Crypto.aead_nonce_size(AeadAlgorithm.ChaCha20Poly1305)} {Crypto.aead_tag_size(AeadAlgorithm.Aes256Gcm)}")
+    val k = Crypto.random_bytes(32)
+    println("try: {outcome(reopen(k, Crypto.encrypt(AeadAlgorithm.Aes256Gcm, k, "abc", "").expect("encrypt")))} {outcome(reopen(k, "too short"))} {outcome(reopen("k", "x"))}")
 
     -- KDF argument errors.
-    println("hkdf length: {Crypto.hkdf(HashAlgorithm.Sha256, "ikm", "", "", 0).error} {Crypto.hkdf(HashAlgorithm.Sha256, "ikm", "", "", 8161).error} {Crypto.hkdf(HashAlgorithm.Sha256, "ikm", "", "", 8160).data.byte_len()}")
-    println("hkdf empty ikm: {Crypto.hkdf(HashAlgorithm.Sha256, "", "salt", "", 32).error}")
-    println("pbkdf2: {Crypto.pbkdf2(HashAlgorithm.Sha256, "pw", "salt", 0, 32).error} {Crypto.pbkdf2(HashAlgorithm.Sha256, "pw", "salt", 1, 0).error} {Crypto.pbkdf2(HashAlgorithm.Sha256, "", "", 1, 32).data.byte_len()}")
-    println("scrypt: {Crypto.scrypt("pw", "salt", 0, 8, 1, 32).error} {Crypto.scrypt("pw", "salt", 14, 0, 1, 32).error} {Crypto.scrypt("pw", "salt", 14, 8, 0, 32).error} {Crypto.scrypt("pw", "salt", 21, 8, 1, 32).error} {Crypto.scrypt("pw", "salt", 10, 8, 1, 0).error}")
-    val e = Crypto.scrypt("pw", "salt", 0, 8, 1, 32)
-    println("scrypt message: {e.error_message}")
+    println("hkdf length: {outcome(Crypto.hkdf(HashAlgorithm.Sha256, "ikm", "", "", 0))} {outcome(Crypto.hkdf(HashAlgorithm.Sha256, "ikm", "", "", 8161))} {outcome(Crypto.hkdf(HashAlgorithm.Sha256, "ikm", "", "", 8160))} {outcome(Crypto.hkdf(HashAlgorithm.Sha512, "ikm", "", "", 16321))} {outcome(Crypto.hkdf(HashAlgorithm.Sha1, "ikm", "", "", -1))}")
+    println("hkdf empty ikm: {outcome(Crypto.hkdf(HashAlgorithm.Sha256, "", "salt", "", 32))}")
+    println("pbkdf2 iterations: {outcome(Crypto.pbkdf2(HashAlgorithm.Sha256, "pw", "salt", 0, 32))} {outcome(Crypto.pbkdf2(HashAlgorithm.Sha256, "pw", "salt", -5, 32))} {outcome(Crypto.pbkdf2(HashAlgorithm.Sha256, "pw", "salt", 2147483648, 32))}")
+    println("pbkdf2 length: {outcome(Crypto.pbkdf2(HashAlgorithm.Sha256, "pw", "salt", 1, 0))} {outcome(Crypto.pbkdf2(HashAlgorithm.Sha256, "pw", "salt", 1, 1048577))} {outcome(Crypto.pbkdf2(HashAlgorithm.Sha256, "", "", 1, 32))}")
+    println("scrypt log_n: {outcome(Crypto.scrypt("pw", "salt", 0, 8, 1, 32))} {outcome(Crypto.scrypt("pw", "salt", 31, 8, 1, 32))}")
+    -- N is below 2^(128 * r / 8): with r = 1, log_n stops at 15.
+    println("scrypt log_n with r = 1: {outcome(Crypto.scrypt("pw", "salt", 16, 1, 1, 32))} {outcome(Crypto.scrypt("pw", "salt", 15, 1, 1, 32))} {outcome(Crypto.scrypt("pw", "salt", 16, 2, 1, 32))}")
+    println("scrypt r: {outcome(Crypto.scrypt("pw", "salt", 14, 0, 1, 32))} {outcome(Crypto.scrypt("pw", "salt", 14, 1073741824, 1, 32))}")
+    println("scrypt p: {outcome(Crypto.scrypt("pw", "salt", 14, 8, 0, 32))} {outcome(Crypto.scrypt("pw", "salt", 4, 32768, 32768, 32))}")
+    -- 128 * r * (N + p) bytes, at most 1 GiB: N alone, then p alone.
+    println("scrypt memory: {outcome(Crypto.scrypt("pw", "salt", 21, 8, 1, 32))} {outcome(Crypto.scrypt("pw", "salt", 4, 8, 1048576, 32))} {outcome(Crypto.scrypt("pw", "salt", 20, 8, 1, 0))}")
+    println("scrypt length: {outcome(Crypto.scrypt("pw", "salt", 10, 8, 1, 0))} {outcome(Crypto.scrypt("pw", "salt", 10, 8, 1, 1048577))} {outcome(Crypto.scrypt("pw", "salt", 10, 8, 1, 32))}")
 
     -- Randomness.
     val a = Crypto.random_bytes(32)

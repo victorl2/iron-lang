@@ -75,14 +75,71 @@ first 4 bytes: 2cf24dba
 ## Errors
 
 <!-- unreleased -->
-The decoders of `encoding` follow [the failure convention](failure-convention.md):
-they return a `Result[String, DecodeError]` (see Hex and base64 below).
-The crypto calls that can fail on their input return a `CryptoResult`:
-`data` holds the bytes, `error` is 0 on success and `error_message` says
-what went wrong. A forged<!-- /unreleased --><!-- released: Calls that can fail on their input return a result object, like the rest of
+A crypto operation that can fail returns a `Result[String, CryptoError]`
+(`Crypto.verify_password` a `Result[Bool, CryptoError]`), like the rest of
+the standard library ([Handling failure](handling-failure.md)). The bytes
+exist only in the `Ok` case, so nothing can be read from an operation that
+failed: a forged or corrupted ciphertext is
+`Err(CryptoError.AuthenticationFailed)`, never a panic and never an empty
+plaintext. The error says which failure it was and keeps what the
+operation knew:
+
+| `CryptoError` | Meaning |
+|---|---|
+| `KeySize(expected, actual)` | a key of the wrong size, in bytes |
+| `NonceSize(expected, actual)` | a nonce of the wrong size, in bytes |
+| `OutputLength(asked, smallest, largest)` | the requested output length is outside what the function supports |
+| `InputTooLong(actual, largest)` | the input is longer than the operation can take: the plaintext of `seal`, `encrypt` and RSA-OAEP, the password or salt of PBKDF2 |
+| `EmptyKey` | empty input key material for HKDF |
+| `CostParameter(name, value)` | a cost is out of range: `"iterations"` (1 to 2147483647), `"log_n"` (1 to 30, and below 16 when r is 1), `"r"`, `"p"` (also when r * p is 2^30 or more) or `"memory"` (the value is the bytes of working memory asked for, more than 1 GiB) |
+| `UnsupportedAlgorithm(name)` | the algorithm cannot be used here (a PBKDF2 password hash with SHA-3 or MD5, RSA-OAEP with a hash too large for the key) or the OpenSSL provider does not have it |
+| `InvalidKey(kind)` | the PEM text is not a key of the kind needed: `"RSA public key"` or `"RSA private key"` |
+| `MessageTooShort(actual, least)` | the message is shorter than its tag (`open`: 16 bytes) or its nonce and tag (`decrypt`: 28 bytes) |
+| `AuthenticationFailed` | the tag does not verify: the message, key, nonce or associated data is not what was sealed. Nothing more is known, on purpose. Also an RSA-OAEP ciphertext that does not decrypt |
+| `MalformedHash(offset)` | not a password hash string this module reads; the byte offset where parsing stopped |
+| `Library(operation, code, text)` | libcrypto reported a failure: the operation, OpenSSL's error code and its text |
+| `Unavailable` | built without OpenSSL 3 |
+
+A function that only passes the failure on writes `try`; one that tells
+the cases apart matches on the variant:
+
+```iron
+import crypto
+
+func reseal(key: String, message: String) -> Result[String, CryptoError] {
+    val plain = try Crypto.decrypt(AeadAlgorithm.Aes256Gcm, key, message, "")
+    return Crypto.encrypt(AeadAlgorithm.Aes256Gcm, key, plain, "v2")
+}
+
+func main() {
+    val key = Crypto.random_bytes(32)
+    match reseal(key, "not a message") {
+        Result.Ok(sealed) -> println("resealed {sealed.byte_len()} bytes")
+        Result.Err(e) -> match e {
+            CryptoError.MessageTooShort(actual, least) -> println("{actual} bytes, a message has at least {least}")
+            CryptoError.AuthenticationFailed -> println("forged or corrupted")
+            else -> println("cannot decrypt: {e}")
+        }
+    }
+}
+```
+
+```output
+13 bytes, a message has at least 28
+```
+
+Hashing, HMAC and random bytes return their value directly: they fail only
+when the OpenSSL in use lacks the algorithm or its random generator fails,
+and that stops the program.
+
+The decoders of `encoding` return a `Result[String, DecodeError]` (see Hex
+and base64 below).
+<!-- /unreleased -->
+<!-- released:
+Calls that can fail on their input return a result object, like the rest of
 the standard library: `data` holds the bytes, `error` is 0 on success and
 `error_message` says what went wrong. Decoders return a `DecodeResult`, the
-crypto calls a `CryptoResult`. A forged --> or corrupted ciphertext is an
+crypto calls a `CryptoResult`. A forged or corrupted ciphertext is an
 ordinary result with error 9004, never a panic. Calls that cannot fail on
 valid input (hashing, HMAC, random bytes) return their value directly.
 
@@ -97,7 +154,6 @@ valid input (hashing, HMAC, random bytes) return their value directly.
 | 9006 | invalid cost parameters (iterations, scrypt N, r, p) |
 | 9007 | not a password hash string |
 | 9008 | libcrypto reported a failure |
-<!-- released:
 | 9100 | invalid character (encoding) |
 | 9101 | invalid length (encoding) |
 | 9102 | invalid padding (encoding) |
@@ -259,11 +315,12 @@ tampered: false
 - `Crypto.hkdf(algorithm, ikm, salt, info, length)` (RFC 5869) turns key
   material that is already random, such as a shared secret, into keys for
   separate purposes. `salt` may be `""`; `length` is 1 to 255 times the
-  hash size.
+  hash size<!-- unreleased -->, and the key material may not be empty<!-- /unreleased -->.
 - `Crypto.pbkdf2(algorithm, password, salt, iterations, length)` (RFC 8018)
   and `Crypto.scrypt(password, salt, log_n, r, p, length)` (RFC 7914, with
-  N = 2^log_n) stretch passwords. scrypt's working memory is 128 * r * N
-  bytes and may not exceed 1 GiB.
+  N = 2^log_n) stretch passwords. scrypt's working memory is <!-- unreleased -->128 * r * (N + p)<!-- /unreleased --><!-- released: 128 * r * N -->
+  bytes and may not exceed 1 GiB.<!-- unreleased --> Both give 1 to 1048576 bytes; a cost
+  out of range is `CostParameter` with the name of the parameter.<!-- /unreleased -->
 
 <!-- released:
 ```text
@@ -296,20 +353,25 @@ import encoding
 
 func main() {
     val master = Hex.decode("000102030405060708090a0b0c0d0e0f").expect("valid hex")
-    val enc_key = Crypto.hkdf(HashAlgorithm.Sha256, master, "", "orders/encryption", 32)
-    val mac_key = Crypto.hkdf(HashAlgorithm.Sha256, master, "", "orders/mac", 32)
-    println("{enc_key.error} {enc_key.data.byte_len()} {enc_key.data != mac_key.data}")
-    val dk = Crypto.pbkdf2(HashAlgorithm.Sha1, "password", "salt", 2, 20)
-    println(Hex.encode(dk.data))
-    val too_long = Crypto.hkdf(HashAlgorithm.Sha256, master, "", "", 9000)
-    println("{too_long.error} {too_long.error_message}")
+    val enc_key = Crypto.hkdf(HashAlgorithm.Sha256, master, "", "orders/encryption", 32).expect("a 32-byte key")
+    val mac_key = Crypto.hkdf(HashAlgorithm.Sha256, master, "", "orders/mac", 32).expect("a 32-byte key")
+    println("{enc_key.byte_len()} {enc_key != mac_key}")
+    val dk = Crypto.pbkdf2(HashAlgorithm.Sha1, "password", "salt", 2, 20).expect("a derived key")
+    println(Hex.encode(dk))
+    match Crypto.hkdf(HashAlgorithm.Sha256, master, "", "", 9000) {
+        Result.Ok(key) -> println("{key.byte_len()} bytes")
+        Result.Err(e) -> match e {
+            CryptoError.OutputLength(asked, smallest, largest) -> println("{asked} bytes asked, {smallest} to {largest} possible")
+            else -> println("no key: {e}")
+        }
+    }
 }
 ```
 
 ```output
-0 32 true
+32 true
 ea6c014dc72d6f8ccd1ed92ace1d41f0d8de8957
-9005 HKDF length must be 1 to 255 * the hash size
+9000 bytes asked, 1 to 8160 possible
 ```
 <!-- /unreleased -->
 
@@ -317,7 +379,7 @@ ea6c014dc72d6f8ccd1ed92ace1d41f0d8de8957
 
 `Crypto.hash_password(password)` returns a string to store, in the PHC
 string format, and `Crypto.verify_password(password, stored)` checks a
-login against it in constant time:
+login against it in constant time<!-- unreleased --> (both as a `Result`)<!-- /unreleased -->:
 
 ```text
 $scrypt$ln=15,r=8,p=3$<salt>$<hash>
@@ -334,9 +396,18 @@ replace it right after a successful login.
 `Crypto.hash_password_pbkdf2(password, algorithm, iterations)` produces
 `$pbkdf2-sha256$i=600000$<salt>$<hash>` for deployments that require PBKDF2
 (OWASP suggests 600000 iterations of SHA-256). `verify_password` accepts all
-of them; a malformed string never matches.
+of them<!-- unreleased -->.
 
-```iron
+`verify_password` answers `Ok(false)` for one thing only: the stored
+string is a well-formed hash and the password is not the one it was made
+from. A stored string that is not such a hash is `Err(MalformedHash(offset))`
+with the byte where parsing stopped, costs outside the limits are
+`Err(CostParameter(name, value))`, and a failure of libcrypto is
+`Err(Library(...))`: a damaged record or a server out of memory is not
+shown to the user as a wrong password.<!-- /unreleased --><!-- released: ; a malformed string never matches. -->
+
+<!-- released:
+```text
 import crypto
 
 func main() {
@@ -350,13 +421,55 @@ func main() {
 }
 ```
 
-```output
+```text
 $scrypt$ln=12,r=8,p=1
 true false
 rehash: true
 $pbkdf2-sha256$i=1000$ true
 false
 ```
+-->
+
+<!-- unreleased -->
+```iron
+import crypto
+
+func login(password: String, stored: String) -> String {
+    return match Crypto.verify_password(password, stored) {
+        Result.Ok(matches) -> if_matches(matches)
+        Result.Err(e) -> match e {
+            CryptoError.MalformedHash(offset) -> "the stored hash is damaged at byte {offset}"
+            else -> "cannot check the password: {e}"
+        }
+    }
+}
+
+func if_matches(matches: Bool) -> String {
+    if matches { return "welcome" }
+    return "wrong password"
+}
+
+func main() {
+    val stored = Crypto.hash_password_scrypt("hunter2", 12, 8, 1).expect("a password hash")
+    println(stored.substring(0, 21))
+    println("{login("hunter2", stored)}, {login("hunter3", stored)}")
+    println("rehash: {Crypto.password_needs_rehash(stored)}")
+    val legacy = Crypto.hash_password_pbkdf2("hunter2", HashAlgorithm.Sha256, 1000).expect("a password hash")
+    println("{legacy.substring(0, 22)} {login("hunter2", legacy)}")
+    println(login("hunter2", "not a hash"))
+    println(login("hunter2", stored.substring(0, 30)))
+}
+```
+
+```output
+$scrypt$ln=12,r=8,p=1
+welcome, wrong password
+rehash: true
+$pbkdf2-sha256$i=1000$ welcome
+the stored hash is damaged at byte 0
+the stored hash is damaged at byte 30
+```
+<!-- /unreleased -->
 
 ## Random numbers
 
@@ -394,10 +507,14 @@ returns `nonce || ciphertext || tag`; `Crypto.decrypt` takes that back.
 Use `Crypto.seal` and `Crypto.open` with an explicit nonce only when a
 protocol defines the nonce (a counter, a record sequence number).
 
-Any change to the message, a wrong key, nonce or associated data gives
-error 9004 and no plaintext.
+<!-- unreleased -->Any change to the message, a wrong key, nonce or associated data is
+`Err(CryptoError.AuthenticationFailed)`: there is no plaintext to read. A
+key or a nonce of the wrong size is `KeySize(32, actual)` or
+`NonceSize(12, actual)`.<!-- /unreleased --><!-- released: Any change to the message, a wrong key, nonce or associated data gives
+error 9004 and no plaintext. -->
 
-```iron
+<!-- released:
+```text
 import crypto
 
 func main() {
@@ -416,13 +533,54 @@ func main() {
 }
 ```
 
-```output
+```text
 0 37
 0 card 4242
 9004 authentication failed: the message, nonce, key or associated data do not match
 18 hi
 9002
 ```
+-->
+
+<!-- unreleased -->
+```iron
+import crypto
+
+func main() {
+    val key = Crypto.random_bytes(32)
+    val boxed = Crypto.encrypt(AeadAlgorithm.Aes256Gcm, key, "card 4242", "order-17").expect("a 32-byte key")
+    println("{boxed.byte_len()} bytes")
+    match Crypto.decrypt(AeadAlgorithm.Aes256Gcm, key, boxed, "order-17") {
+        Result.Ok(plain) -> println(plain)
+        Result.Err(e) -> println("not opened: {e}")
+    }
+    -- The same message under another order number does not open.
+    match Crypto.decrypt(AeadAlgorithm.Aes256Gcm, key, boxed, "order-18") {
+        Result.Ok(plain) -> println(plain)
+        Result.Err(e) -> println("not opened: {e}")
+    }
+
+    val nonce = Crypto.random_bytes(12)
+    val sealed = Crypto.seal(AeadAlgorithm.ChaCha20Poly1305, key, nonce, "hi", "").expect("key and nonce sizes")
+    println("{sealed.byte_len()} {Crypto.open(AeadAlgorithm.ChaCha20Poly1305, key, nonce, sealed, "").expect("the message just sealed")}")
+    match Crypto.seal(AeadAlgorithm.Aes256Gcm, "short key", nonce, "x", "") {
+        Result.Ok(_) -> println("sealed")
+        Result.Err(e) -> match e {
+            CryptoError.KeySize(expected, actual) -> println("the key has {actual} bytes, not {expected}")
+            else -> println("not sealed: {e}")
+        }
+    }
+}
+```
+
+```output
+37 bytes
+card 4242
+not opened: AuthenticationFailed
+18 hi
+the key has 9 bytes, not 32
+```
+<!-- /unreleased -->
 
 ## RSA-OAEP and MySQL authentication
 
@@ -433,6 +591,13 @@ short message to an RSA public key in PEM form (`BEGIN PUBLIC KEY` or
 key. MySQL's `caching_sha2_password` uses it with SHA-1 to send a password
 over a connection without TLS: the password, NUL terminated, XOR the
 server's 20-byte nonce (`Crypto.xor` repeats the shorter key).
+<!-- unreleased -->
+The plaintext holds at most key size - 2 * hash size - 2 bytes (190 for a
+2048-bit key and SHA-256); a longer one is `Err(InputTooLong(actual, largest))`.
+Text that is not a key of the kind needed is `Err(InvalidKey(kind))`. A
+ciphertext that does not decrypt is `Err(AuthenticationFailed)` and nothing
+more: telling a padding failure from the others would help an attacker.
+<!-- /unreleased -->
 
 The scrambles of the two MySQL password plugins are a few lines of hashing:
 
@@ -503,7 +668,7 @@ With the runtime bundles (Windows, macOS, `--target=linux-*`) it comes from
 the bundle's static OpenSSL and nothing needs to be installed; a build
 against the system compiler uses the OpenSSL that CMake found when the
 compiler was built. A compiler built without OpenSSL still compiles crypto
-programs: the fallible calls then return error 9000 and the others stop
+programs: the fallible calls then return <!-- unreleased -->`Err(CryptoError.Unavailable)`<!-- /unreleased --><!-- released: error 9000 --> and the others stop
 the program with an explanation. `import encoding` needs nothing.
 
 ## API summary
@@ -516,17 +681,18 @@ the program with an explanation. `import encoding` needs nothing.
 | `Crypto.hash_size(alg)` | `Int` |
 | `Crypto.hmac(alg, key, data)` | `String` |
 | `Hasher.new(alg)`, `Hasher.hmac(alg, key)`; `h.update(data)`, `h.finish()` | `Hasher`; `String` |
-| `Crypto.hkdf(alg, ikm, salt, info, length)` | `CryptoResult` |
-| `Crypto.pbkdf2(alg, password, salt, iterations, length)` | `CryptoResult` |
-| `Crypto.scrypt(password, salt, log_n, r, p, length)` | `CryptoResult` |
-| `Crypto.hash_password(password)` | `String` |
-| `Crypto.hash_password_scrypt(password, log_n, r, p)`, `Crypto.hash_password_pbkdf2(password, alg, iterations)` | `CryptoResult` |
-| `Crypto.verify_password(password, stored)`, `Crypto.password_needs_rehash(stored)` | `Bool` |
+| `Crypto.hkdf(alg, ikm, salt, info, length)` | <!-- unreleased -->`Result[String, CryptoError]`<!-- /unreleased --><!-- released: `CryptoResult` --> |
+| `Crypto.pbkdf2(alg, password, salt, iterations, length)` | <!-- unreleased -->`Result[String, CryptoError]`<!-- /unreleased --><!-- released: `CryptoResult` --> |
+| `Crypto.scrypt(password, salt, log_n, r, p, length)` | <!-- unreleased -->`Result[String, CryptoError]`<!-- /unreleased --><!-- released: `CryptoResult` --> |
+| `Crypto.hash_password(password)` | <!-- unreleased -->`Result[String, CryptoError]`<!-- /unreleased --><!-- released: `String` --> |
+| `Crypto.hash_password_scrypt(password, log_n, r, p)`, `Crypto.hash_password_pbkdf2(password, alg, iterations)` | <!-- unreleased -->`Result[String, CryptoError]`<!-- /unreleased --><!-- released: `CryptoResult` --> |
+| `Crypto.verify_password(password, stored)`<!-- unreleased --> | `Result[Bool, CryptoError]` |
+| `Crypto.password_needs_rehash(stored)`<!-- /unreleased --><!-- released: , `Crypto.password_needs_rehash(stored)` --> | `Bool` |
 | `Crypto.constant_time_equal(a, b)` | `Bool` |
 | `Crypto.xor(data, key)` | `String` |
 | `Crypto.random_bytes(n)`, `Crypto.random_token(n)` | `String` |
 | `Crypto.random_int(low, high)` | `Int` |
-| `Crypto.seal(alg, key, nonce, plaintext, aad)`, `Crypto.open(alg, key, nonce, sealed, aad)` | `CryptoResult` |
-| `Crypto.encrypt(alg, key, plaintext, aad)`, `Crypto.decrypt(alg, key, message, aad)` | `CryptoResult` |
+| `Crypto.seal(alg, key, nonce, plaintext, aad)`, `Crypto.open(alg, key, nonce, sealed, aad)` | <!-- unreleased -->`Result[String, CryptoError]`<!-- /unreleased --><!-- released: `CryptoResult` --> |
+| `Crypto.encrypt(alg, key, plaintext, aad)`, `Crypto.decrypt(alg, key, message, aad)` | <!-- unreleased -->`Result[String, CryptoError]`<!-- /unreleased --><!-- released: `CryptoResult` --> |
 | `Crypto.aead_key_size(alg)`, `aead_nonce_size(alg)`, `aead_tag_size(alg)` | `Int` |
-| `Crypto.rsa_encrypt_oaep(public_pem, alg, plaintext)`, `Crypto.rsa_decrypt_oaep(private_pem, alg, ciphertext)` | `CryptoResult` |
+| `Crypto.rsa_encrypt_oaep(public_pem, alg, plaintext)`, `Crypto.rsa_decrypt_oaep(private_pem, alg, ciphertext)` | <!-- unreleased -->`Result[String, CryptoError]`<!-- /unreleased --><!-- released: `CryptoResult` --> |

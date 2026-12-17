@@ -500,6 +500,15 @@ endif()
 add_test(NAME test_stdlib_crypto COMMAND test_stdlib_crypto)
 set_tests_properties(test_stdlib_crypto PROPERTIES LABELS "unit;crypto" TIMEOUT 120)
 
+# The same module compiled without IRON_HAVE_OPENSSL, as a compiler built
+# without OpenSSL 3 compiles it: the fallible calls fail with Unavailable.
+# It takes its own copy of iron_crypto.c and so does not link iron_stdlib.
+add_executable(test_stdlib_crypto_unavailable test_stdlib_crypto_unavailable.c
+    ${CMAKE_SOURCE_DIR}/src/stdlib/iron_crypto.c)
+target_link_libraries(test_stdlib_crypto_unavailable iron_runtime unity)
+add_test(NAME test_stdlib_crypto_unavailable COMMAND test_stdlib_crypto_unavailable)
+set_tests_properties(test_stdlib_crypto_unavailable PROPERTIES LABELS "unit;crypto" TIMEOUT 60)
+
 if(OpenSSL_FOUND AND NOT WIN32)
     add_executable(test_stdlib_tls test_stdlib_tls.c)
     target_link_libraries(test_stdlib_tls iron_stdlib iron_runtime unity)
