@@ -1,0 +1,23 @@
+-- A zero divisor and a scale outside 0..18 stop the program with a
+-- message (#1900). One run per `-- @case NAME | MESSAGE` line.
+import decimal
+
+func pick(n: Int) -> Int { return n }
+
+func main(args: [String]) {
+    val name = args[0]
+    val price = Decimal.from_scaled(1250, 2)
+    val zero = Decimal.from_int(pick(0))
+    println("before")
+    var out = ""
+    if name == "div_zero" { out = "{price.div(zero, 2, RoundingMode.HalfEven).is_ok()}" }        -- @case div_zero | Decimal: division by zero
+    if name == "div_zero_scaled" { out = "{zero.div(Decimal.from_scaled(0, 18), 2, RoundingMode.HalfEven).is_ok()}" }  -- @case div_zero_scaled | Decimal: division by zero
+    if name == "div_scale" { out = "{price.div(price, pick(19), RoundingMode.HalfEven).is_ok()}" }  -- @case div_scale | Decimal: a scale must be 0 to 18
+    if name == "round_scale" { out = "{price.round(pick(-1), RoundingMode.HalfEven)}" }           -- @case round_scale | Decimal: a scale must be 0 to 18
+    if name == "rescale_scale" { out = "{price.rescale(pick(19), RoundingMode.HalfEven).is_ok()}" }  -- @case rescale_scale | Decimal: a scale must be 0 to 18
+    if name == "mul_to_scale" { out = "{price.mul_to(price, pick(-1), RoundingMode.HalfEven).is_ok()}" }  -- @case mul_to_scale | Decimal: a scale must be 0 to 18
+    if name == "to_scaled_scale" { out = "{price.to_scaled(pick(19), RoundingMode.HalfEven).is_ok()}" }  -- @case to_scaled_scale | Decimal: a scale must be 0 to 18
+    if name == "from_scaled_scale" { out = "{Decimal.from_scaled(1, pick(19))}" }                 -- @case from_scaled_scale | Decimal: a scale must be 0 to 18
+    if name == "from_float_scale" { out = "{Decimal.from_float(1.5, pick(-1), RoundingMode.HalfEven).is_ok()}" }  -- @case from_float_scale | Decimal: a scale must be 0 to 18
+    println("after {out}")
+}

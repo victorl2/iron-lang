@@ -1,0 +1,10 @@
+-- The fields of a Decimal are the library's own: a program cannot build
+-- one field by field or read its parts (#1900). Five E0320.
+import decimal
+
+func main() {
+    val forged = Decimal(5, 40, true)
+    val price = Decimal.from_int(1)
+    println("{forged} {price.coefficient} {price.places} {price.negative}")
+    println("{DECIMAL_POW10[3]}")
+}

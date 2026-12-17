@@ -1,0 +1,104 @@
+-- speed.iron: what a Decimal operation costs next to the same work on an
+-- Int and on a Float (#1900). Usage: speed OPERATION COUNT
+--
+-- Each operation is a loop of COUNT steps over the same eight operands;
+-- measure.sh runs it under callgrind for two counts and reports the
+-- instructions of one step. Nothing here asserts a time.
+import decimal
+
+func main(args: [String]) {
+    val op = args[0]
+    val count = args[1].to_int().expect("COUNT is a number")
+    val texts = ["101.37", "0.25", "99.99", "1250.00", "3.14", "42.00", "7.50", "100.01"]
+    val whole = ["10137", "25", "9999", "125000", "314", "4200", "750", "10001"]
+    var ints: [Int] = []
+    var floats: [Float] = []
+    var decimals: [Decimal] = []
+    var mixed: [Decimal] = []
+    for i in range(8) {
+        ints.push(whole[i].to_int().expect("an operand"))
+        floats.push(texts[i].to_float().expect("an operand"))
+        decimals.push(Decimal.parse(texts[i]).expect("an operand"))
+        mixed.push(Decimal.from_scaled(ints[i], i % 5))
+    }
+    var int_total = 0
+    var float_total = 0.0
+    var total = Decimal.from_int(0)
+    var failures = 0
+    if op == "int_add" {
+        for i in range(count) { int_total += ints[i & 7] }
+    } elif op == "int_add_checked" {
+        for i in range(count) {
+            val (sum, wrapped) = int_total.add_overflow(ints[i & 7])
+            if wrapped { failures += 1 } else { int_total = sum }
+        }
+    } elif op == "int_mul" {
+        for i in range(count) { int_total += ints[i & 7] * ints[(i + 3) & 7] }
+    } elif op == "int_mul_checked" {
+        for i in range(count) {
+            val (product, wrapped) = ints[i & 7].mul_overflow(ints[(i + 3) & 7])
+            if wrapped { failures += 1 } else { int_total += product }
+        }
+    } elif op == "float_add" {
+        for i in range(count) { float_total += floats[i & 7] }
+    } elif op == "float_mul" {
+        for i in range(count) { float_total += floats[i & 7] * floats[(i + 3) & 7] }
+    } elif op == "decimal_add" {
+        for i in range(count) {
+            match total.add(decimals[i & 7]) {
+                Result.Ok(sum) -> total = sum
+                Result.Err(_) -> failures += 1
+            }
+        }
+    } elif op == "decimal_add_mixed_scale" {
+        for i in range(count) {
+            match total.add(mixed[i & 7]) {
+                Result.Ok(sum) -> total = sum
+                Result.Err(_) -> failures += 1
+            }
+        }
+    } elif op == "decimal_mul" {
+        for i in range(count) {
+            match decimals[i & 7].mul(decimals[(i + 3) & 7]) {
+                Result.Ok(product) -> int_total += product.scale()
+                Result.Err(_) -> failures += 1
+            }
+        }
+    } elif op == "decimal_mul_to" {
+        for i in range(count) {
+            match decimals[i & 7].mul_to(decimals[(i + 3) & 7], 2, RoundingMode.HalfEven) {
+                Result.Ok(product) -> int_total += product.scale()
+                Result.Err(_) -> failures += 1
+            }
+        }
+    } elif op == "decimal_div" {
+        for i in range(count) {
+            match decimals[i & 7].div(decimals[(i + 3) & 7], 6, RoundingMode.HalfEven) {
+                Result.Ok(quotient) -> int_total += quotient.scale()
+                Result.Err(_) -> failures += 1
+            }
+        }
+    } elif op == "decimal_compare" {
+        for i in range(count) { int_total += decimals[i & 7].compare(mixed[(i + 3) & 7]) }
+    } elif op == "int_parse" {
+        for i in range(count) { int_total += whole[i & 7].to_int_or(0) }
+    } elif op == "float_parse" {
+        for i in range(count) { float_total += texts[i & 7].to_float_or(0.0) }
+    } elif op == "decimal_parse" {
+        for i in range(count) {
+            match Decimal.parse(texts[i & 7]) {
+                Result.Ok(value) -> int_total += value.scale()
+                Result.Err(_) -> failures += 1
+            }
+        }
+    } elif op == "int_to_string" {
+        for i in range(count) { int_total += ints[i & 7].to_string().byte_len() }
+    } elif op == "float_to_string" {
+        for i in range(count) { int_total += floats[i & 7].to_string().byte_len() }
+    } elif op == "decimal_to_string" {
+        for i in range(count) { int_total += decimals[i & 7].to_string().byte_len() }
+    } else {
+        println("unknown operation {op}")
+    }
+    println("{op} {int_total} {float_total} {total} {failures}")
+}

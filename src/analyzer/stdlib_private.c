@@ -70,6 +70,12 @@ static const char *const k_private_decls[] = {
     "__uint_to_uint_or",
     "__io_error",
     "__tls_error",
+    "DECIMAL_POW10",
+    "__decimal_round_up",
+    "__decimal_half",
+    "__decimal_div_wide",
+    "__decimal_shrink",
+    "__decimal_places",
     /* END PRIVATE DECLS */
     NULL
 };
@@ -84,6 +90,9 @@ static const struct { const char *object, *field; } k_private_fields[] = {
     { "Box", "inner" },
     { "FileHandle", "stamp" },
     { "Channel", "inner" },
+    { "Decimal", "coefficient" },
+    { "Decimal", "places" },
+    { "Decimal", "negative" },
     { "Pool", "handle" },
     { "HttpsServer", "context" },
     { "HttpsConnection", "tls" },

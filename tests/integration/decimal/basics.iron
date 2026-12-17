@@ -1,0 +1,123 @@
+-- basics.iron: the Decimal type as a program uses it (#1900): the limits,
+-- the scale each operation gives, the five rounding modes, a chain with
+-- `try`, a Decimal as the key of a Map and the item of a Set, and every
+-- error. The output is basics.expected.
+import decimal
+
+func show(r: Result[Decimal, DecimalError]) -> String {
+    return match r {
+        Result.Ok(v) -> v.to_string()
+        Result.Err(e) -> match e {
+            DecimalError.Overflow -> "Overflow"
+            DecimalError.NotFinite -> "NotFinite"
+        }
+    }
+}
+
+func show_int(r: Result[Int, DecimalError]) -> String {
+    return match r {
+        Result.Ok(v) -> "{v}"
+        Result.Err(e) -> match e {
+            DecimalError.Overflow -> "Overflow"
+            DecimalError.NotFinite -> "NotFinite"
+        }
+    }
+}
+
+func show_parse(text: String) -> String {
+    return match Decimal.parse(text) {
+        Result.Ok(v) -> "{v} (scale {v.scale()})"
+        Result.Err(e) -> match e {
+            ParseError.Empty -> "Empty"
+            ParseError.Invalid(at) -> "Invalid({at})"
+            ParseError.OutOfRange -> "OutOfRange"
+        }
+    }
+}
+
+func d(text: String) -> Decimal {
+    return Decimal.parse(text).expect("a constant of this test")
+}
+
+-- Price times quantity plus a fee in basis points, in cents: every step
+-- that can fail hands its error to the caller.
+func cost(price: Decimal, quantity: Decimal, fee_bps: Decimal) -> Result[Decimal, DecimalError] {
+    val gross = try price.mul_to(quantity, 2, RoundingMode.HalfEven)
+    val rate = try fee_bps.div(Decimal.from_int(10000), 6, RoundingMode.HalfEven)
+    val fee = try gross.mul_to(rate, 2, RoundingMode.Ceiling)
+    return gross.add(fee)
+}
+
+func main() {
+    println("-- text")
+    println(show_parse("12.50"))
+    println(show_parse("-0.00"))
+    println(show_parse(" +7 "))
+    println(show_parse(".5"))
+    println(show_parse("1.5e-3"))
+    println(show_parse("2.5E2"))
+    println(show_parse("18446744073709551615"))
+    println(show_parse("-18446744073709551615"))
+    println(show_parse("18446744073709551616"))
+    println(show_parse("0.000000000000000001"))
+    println(show_parse("0.0000000000000000001"))
+    println(show_parse(""))
+    println(show_parse("12,50"))
+    println(show_parse("1.2.3"))
+    println(show_parse("NaN"))
+    println(show_parse("1e"))
+    println("{Decimal.from_int(-42)} {Decimal.from_int(0)} {Decimal.from_scaled(12345, 2)} {Decimal.from_scaled(-5, 4)}")
+    println("{Decimal.from_int(9223372036854775807)} {Decimal.from_int(-9223372036854775807 - 1)}")
+
+    println("-- arithmetic")
+    println("{show(d("1.10").add(d("2.205")))} {show(d("1.10").sub(d("2.205")))} {show(d("1.10").mul(d("2.205")))}")
+    println("{show(d("0.1").add(d("0.2")))} {show(d("1.00").sub(d("1")))} {show(d("-1.5").add(d("1.50")))}")
+    println("{show(d("18446744073709551615").add(d("1")))} {show(d("18446744073709551615").add(d("0.5")))}")
+    println("{show(d("1844674407370955162").sub(d("1844674407370955161.5")))}")
+    println("{show(d("0.0000000001").mul(d("0.0000000001")))} {show(d("0.0000000001").mul_to(d("0.0000000001"), 18, RoundingMode.Ceiling))}")
+    println("{show(d("4294967296").mul(d("4294967296")))} {show(d("4294967295").mul(d("4294967297")))}")
+    println("{show(d("1").div(d("3"), 5, RoundingMode.HalfEven))} {show(d("2").div(d("3"), 5, RoundingMode.HalfEven))} {show(d("-2").div(d("3"), 0, RoundingMode.Floor))}")
+    println("{show(d("1").div(d("0.000000000000000001"), 0, RoundingMode.HalfEven))} {show(d("100").div(d("0.000000000000000001"), 0, RoundingMode.HalfEven))}")
+    println("{show(d("0").div(d("7"), 3, RoundingMode.HalfEven))} {show(d("-0.001").div(d("1"), 2, RoundingMode.TowardZero))} {show(d("-0.001").div(d("1"), 2, RoundingMode.Floor))}")
+    println("{d("-2.50").neg()} {d("-2.50").abs()} {d("0.00").neg()} {d("0.00").neg().is_negative()} {d("-0.01").is_negative()} {d("0.000").is_zero()}")
+
+    println("-- rounding 2.5, 3.5, -2.5, 2.51, -2.49 to a whole number")
+    val modes = [RoundingMode.HalfEven, RoundingMode.HalfUp, RoundingMode.TowardZero, RoundingMode.Floor, RoundingMode.Ceiling]
+    val names = ["HalfEven", "HalfUp", "TowardZero", "Floor", "Ceiling"]
+    for i in range(modes.len()) {
+        val m = modes[i]
+        println("{names[i]}: {d("2.5").round(0, m)} {d("3.5").round(0, m)} {d("-2.5").round(0, m)} {d("2.51").round(0, m)} {d("-2.49").round(0, m)}")
+    }
+    println("{d("1.005").round(2, RoundingMode.HalfEven)} {d("1.015").round(2, RoundingMode.HalfEven)} {d("1.5").round(2, RoundingMode.HalfEven)} {d("-0.004").round(2, RoundingMode.HalfEven)}")
+    println("{show(d("1.5").rescale(3, RoundingMode.HalfEven))} {show(d("1.2345").rescale(2, RoundingMode.HalfUp))} {show(d("18446744073709551615").rescale(1, RoundingMode.HalfEven))}")
+
+    println("-- comparison")
+    println("{d("1.0").compare(d("1.00"))} {d("1.0").equals(d("1.00"))} {d("1.0").hash() == d("1.00").hash()} {d("0").equals(d("0.000"))}")
+    println("{d("-1").compare(d("1"))} {d("2").compare(d("1.999999999999999999"))} {d("-2").compare(d("-1.999999999999999999"))}")
+    println("{d("18446744073709551615").compare(d("1844674407370955161.5"))} {d("0.1").compare(d("0.10000000000000001"))}")
+
+    println("-- conversions")
+    println("{show_int(d("2.5").to_int(RoundingMode.HalfEven))} {show_int(d("-2.5").to_int(RoundingMode.HalfUp))} {show_int(d("9223372036854775807").to_int(RoundingMode.HalfEven))}")
+    println("{show_int(d("9223372036854775808").to_int(RoundingMode.HalfEven))} {show_int(d("-9223372036854775808").to_int(RoundingMode.HalfEven))} {show_int(d("-9223372036854775809").to_int(RoundingMode.HalfEven))}")
+    println("{show_int(d("123.456").to_scaled(2, RoundingMode.HalfEven))} {show_int(d("123.4").to_scaled(4, RoundingMode.HalfEven))} {show_int(d("1").to_scaled(18, RoundingMode.HalfEven))} {show_int(d("10").to_scaled(18, RoundingMode.HalfEven))}")
+    println("{d("0.1").to_float()} {d("-12.50").to_float()} {d("18446744073709551615").to_float()} {d("0.000000000000000001").to_float()} {d("-0.00").to_float()}")
+    println("{show(Decimal.from_float(0.1, 18, RoundingMode.HalfEven))} {show(Decimal.from_float(0.1, 2, RoundingMode.HalfEven))} {show(Decimal.from_float(2.675, 2, RoundingMode.HalfEven))} {show(Decimal.from_float(-0.0, 2, RoundingMode.HalfEven))}")
+    val zero = 0.0
+    println("{show(Decimal.from_float(1.0 / zero, 2, RoundingMode.HalfEven))} {show(Decimal.from_float(zero / zero, 2, RoundingMode.HalfEven))} {show(Decimal.from_float(100000000000000000000.0, 0, RoundingMode.HalfEven))}")
+
+    println("-- a chain with try")
+    println("{show(cost(d("101.37"), d("250"), d("3.5")))} {show(cost(d("18446744073709551615"), d("2"), d("3.5")))}")
+
+    println("-- keys")
+    var book = Map[Decimal, Int]()
+    book.put(d("101.50"), 300)
+    book.put(d("101.5"), 500)
+    book.put(d("-101.5"), 7)
+    println("{book.len()} {book.get(d("101.500"))} {book.get(d("-101.50"))} {book.find(d("101.51")) == null}")
+    var seen = Set[Decimal]()
+    seen.add(d("0"))
+    seen.add(d("0.00"))
+    seen.add(d("1e3"))
+    seen.add(d("1000.0"))
+    println("{seen.len()} {seen.has(d("1000"))} {seen.has(d("100"))}")
+}

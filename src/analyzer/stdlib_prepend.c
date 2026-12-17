@@ -558,6 +558,12 @@ int iron_stdlib_prepend_mode(char **source_io, const char *source_path,
                                       line_markers);
     }
 
+    /* decimal.iron is pure Iron (#1900), like url.iron. */
+    if (prelude_imports(&pre, "decimal")) {
+        stdlib_prepended_lines +=
+            prelude_add(&pre, base_dir, "stdlib/decimal.iron",
+                                      line_markers);
+    }
 
     /* Always prepend string.iron — String methods are available without import */
     stdlib_prepended_lines +=

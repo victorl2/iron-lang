@@ -2505,6 +2505,14 @@ int iron_build(const char *source_path, const char *output_path,
                                 line_markers);
     }
 
+    /* decimal.iron is pure Iron (#1900): Decimal is a library object with
+     * no C module and no link dependency. */
+    if (iron_detect_import(source, source_path, "decimal", &detect_arena)) {
+        stdlib_prepended_lines +=
+            prepend_marked_file(&source, base_dir, "stdlib/decimal.iron",
+                                line_markers);
+    }
+
     iron_arena_free(&detect_arena);
 
     /* 1i. Always prepend string.iron — String methods are available on every
