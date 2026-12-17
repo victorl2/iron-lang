@@ -1,0 +1,22 @@
+-- Storing a fixed array of interface values from a binding in a list
+-- (E0328, #1566).
+interface Show {
+    readonly func show() -> Int
+}
+
+object One impl Show {
+    val n: Int
+    readonly func show() -> Int { return self.n }
+}
+
+enum E {
+    A(Show),
+    B,
+}
+
+func main() {
+    val a: [Show; 2] = [One(1), One(2)]
+    var rows: [[Show; 2]] = []
+    rows.push(a)
+    println("{rows.len()}")
+}

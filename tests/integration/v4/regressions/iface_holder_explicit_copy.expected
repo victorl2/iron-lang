@@ -1,0 +1,45 @@
+enums
+copied 1
+1 1
+copied 2
+2 2 3
+2
+-1
+3
+in place 3
+1
+3 2
+copied 4
+4
+arrays
+copied 10
+copied 11
+21 21
+copied 20
+copied 21
+41 41
+copied 11
+11
+21
+copied 30
+copied 31
+93 61
+93
+maps
+lent 40
+a 40
+copied 40
+40
+101
+copied 50
+copied 51
+101
+generic and recursive
+copied 60
+60
+true true
+copied 70
+copied 71
+copied 72
+213 213
+213

@@ -1,0 +1,25 @@
+-- A map lends a value that is an enum holding an interface value: binding
+-- what get lends is E0328 (#1566, as #1523 for an object holding one).
+interface Show {
+    readonly func show() -> Int
+}
+
+object One impl Show {
+    val n: Int
+    readonly func show() -> Int { return self.n }
+}
+
+enum E {
+    A(Show),
+    B,
+}
+
+func main() {
+    var m = Map[String, E]()
+    m.put("a", E.A(One(1)))
+    val e = m.get("a")
+    match e {
+        E.A(s) -> println("{s.show()}")
+        E.B -> println("b")
+    }
+}

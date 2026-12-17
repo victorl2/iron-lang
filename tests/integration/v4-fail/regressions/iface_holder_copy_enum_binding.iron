@@ -1,0 +1,24 @@
+-- Binding an enum whose payload is an interface value from a binding: a value
+-- that holds an interface value is never copied implicitly (E0328, #1566).
+interface Show {
+    readonly func show() -> Int
+}
+
+object One impl Show {
+    val n: Int
+    readonly func show() -> Int { return self.n }
+}
+
+enum E {
+    A(Show),
+    B,
+}
+
+func main() {
+    val e = E.A(One(1))
+    val e2 = e
+    match e2 {
+        E.A(s) -> println("{s.show()}")
+        E.B -> println("b")
+    }
+}

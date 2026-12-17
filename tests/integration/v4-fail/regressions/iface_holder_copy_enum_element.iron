@@ -1,0 +1,25 @@
+-- Binding an element of a list of enums that hold an interface value
+-- (E0328, #1566): write es[0].copy(), or match on the element in place.
+interface Show {
+    readonly func show() -> Int
+}
+
+object One impl Show {
+    val n: Int
+    readonly func show() -> Int { return self.n }
+}
+
+enum E {
+    A(Show),
+    B,
+}
+
+func main() {
+    var es: [E] = []
+    es.push(E.A(One(1)))
+    val e = es[0]
+    match e {
+        E.A(s) -> println("{s.show()}")
+        E.B -> println("b")
+    }
+}
