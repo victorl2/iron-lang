@@ -1150,6 +1150,32 @@ void iron_take_held_panic(void) {
     abort();
 }
 
+/* remove(i) or pop() on a bounded vector hands out an element that an
+ * operation in progress reads where it was (#2045): as for take(), the
+ * new owner may release it before the operation is done, and the release
+ * would not be at the address the reader holds. */
+void iron_element_held_panic(const char *op) {
+    char what[96];
+    fflush(stdout);
+    if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
+    snprintf(what, sizeof(what), "%s() of an element that is in use", op ? op : "remove");
+    if (iron_in_destructor) {
+        iron_destructor_panic_rule(what, NULL, 0, "B3");
+    }
+    if (s_iron_panic_format == 1) {
+        fprintf(stderr, "{\"panic\":\"element_in_use\",\"op\":\"%s\"}\n", op ? op : "remove");
+    } else {
+        fprintf(stderr, "iron: %s\n", what);
+        fputs("  a call that was given the element or a part of it, or a match arm that\n"
+              "  reads it, is still running; the element cannot leave the bounded vector\n"
+              "  until it is done (assign the element instead, or remove it afterwards)\n", stderr);
+    }
+    iron_borrow_audit_note(NULL, 0, "B3");
+    fflush(stdout);
+    fflush(stderr);
+    abort();
+}
+
 /* restore() with a save point that is no longer valid: the arena was reset,
  * or restored to an earlier save point, after it was taken. */
 void iron_panic_arena_stale_save(const char *arena_name) {

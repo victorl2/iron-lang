@@ -226,6 +226,17 @@ void   iron_match_moved_slow(const void *from, const void *to, size_t size);
         if (atomic_load_explicit(&iron_match_hold_count, memory_order_relaxed))     \
             iron_match_moved_slow((const void *)(from), (const void *)(to), (size)); \
     } while (0)
+/* The `size` bytes at `from` were moved to `to` inside the buffer they are
+ * kept in, which stays where it is (`remove` and `insert` on a bounded
+ * vector shift the elements behind the index, #2045): the holds on those
+ * values and on places inside them follow each value to its new address,
+ * and a view that reads one of them there is moved with it. */
+void   iron_match_shifted_slow(const void *from, const void *to, size_t size);
+#define IRON_MATCH_SHIFTED(from, to, size)                                           \
+    do {                                                                            \
+        if (atomic_load_explicit(&iron_match_hold_count, memory_order_relaxed))     \
+            iron_match_shifted_slow((const void *)(from), (const void *)(to), (size)); \
+    } while (0)
 /* `place.take()` on an optional kept in a field, an element, a `var`
  * parameter or a global (#1473) moves the `size` bytes at `place` to a
  * new owner. A hold on the place, or on a place inside it, belongs to an
@@ -239,6 +250,18 @@ bool   iron_match_held_in(const void *place, size_t size);
         if (atomic_load_explicit(&iron_match_hold_count, memory_order_relaxed) &&   \
             iron_match_held_in((const void *)(place), (size)))                      \
             iron_take_held_panic();                                                 \
+    } while (0)
+/* `remove(i)` and `pop()` on a bounded vector hand the element to a new
+ * owner (#2045), which is the same move: a hold on the element, or on a
+ * place inside it, stops the program (iron_element_held_panic; `op` is
+ * the name of the method). The elements that only shift keep their holds
+ * (IRON_MATCH_SHIFTED). */
+void   iron_element_held_panic(const char *op);
+#define IRON_HANDOUT_CHECK(place, size, op)                                         \
+    do {                                                                            \
+        if (atomic_load_explicit(&iron_match_hold_count, memory_order_relaxed) &&   \
+            iron_match_held_in((const void *)(place), (size)))                      \
+            iron_element_held_panic(op);                                            \
     } while (0)
 /* Apply platform allocator defaults before the runtime starts threads. */
 void   iron_allocator_init(void);

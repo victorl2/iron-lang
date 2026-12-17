@@ -2617,10 +2617,21 @@ static bool emit_bvec_method(Iron_StrBuf *sb, IronLIR_Instr *instr,
      * receiver of a running method, and the pointers made into its payload
      * end (#2105). */
     bool ends_payloads = iron_type_stores_interface(bt->array.elem);
+    /* The elements are kept inline and a hold on one goes by its address
+     * (an interface value lent to an operation, #2023; the element a
+     * `for` arm reads, #2019): an element that moves inside the vector
+     * takes its holds along, and one that is handed out may not be held
+     * (#2045). `reverse()` is #2020. */
+    bool held_places = iron_type_stores_held_place(bt->array.elem);
     if (strcmp(m, "pop") == 0) {
         iron_strbuf_appendf(sb,
             "if (_bv->len <= 0) iron_panic_bvec_oob(IRON_SITE, -1, _bv->len);\n");
         emit_indent(sb, ind + 1);
+        if (held_places) {
+            iron_strbuf_appendf(sb, "IRON_HANDOUT_CHECK(&_bv->data[_bv->len - 1], sizeof(%s), "
+                                    "\"pop\");\n", elem_c);
+            emit_indent(sb, ind + 1);
+        }
         if (ends_payloads) {
 iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK_IN(&_bv->data[_bv->len - 1], sizeof(%s)); "
                                     "IRON_PAYLOAD_REPLACED(&_bv->data[_bv->len - 1]);\n", elem_c);
@@ -2659,6 +2670,11 @@ iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK_IN(&_bv->data[_bv->len - 1], sizeof
                                     "iron_payload_replaced(&_bv->data[_bi], "
                                     "(size_t)(_bv->len - _bi) * sizeof(%s));\n", elem_c, elem_c);
         }
+        if (held_places) {
+            emit_indent(sb, ind + 1);
+            iron_strbuf_appendf(sb, "IRON_HANDOUT_CHECK(&_bv->data[_bi], sizeof(%s), "
+                                    "\"remove\");\n", elem_c);
+        }
         emit_indent(sb, ind + 1);
         emit_val(sb, instr->id);
         iron_strbuf_appendf(sb, " = _bv->data[_bi];\n");
@@ -2666,6 +2682,12 @@ iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK_IN(&_bv->data[_bv->len - 1], sizeof
         iron_strbuf_appendf(sb,
             "iron_mem_move(&_bv->data[_bi], &_bv->data[_bi + 1], "
             "(size_t)(_bv->len - _bi - 1) * sizeof(%s));\n", elem_c);
+        if (held_places) {
+            emit_indent(sb, ind + 1);
+            iron_strbuf_appendf(sb,
+                "IRON_MATCH_SHIFTED(&_bv->data[_bi + 1], &_bv->data[_bi], "
+                "(size_t)(_bv->len - _bi - 1) * sizeof(%s));\n", elem_c);
+        }
         emit_indent(sb, ind + 1);
         iron_strbuf_appendf(sb, "_bv->len--;\n");
     } else if (strcmp(m, "insert") == 0) {
@@ -2696,6 +2718,12 @@ iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK_IN(&_bv->data[_bv->len - 1], sizeof
         iron_strbuf_appendf(sb,
             "iron_mem_move(&_bv->data[_bi + 1], &_bv->data[_bi], "
             "(size_t)(_bv->len - _bi) * sizeof(%s));\n", elem_c);
+        if (held_places) {
+            emit_indent(sb, ind + 1);
+            iron_strbuf_appendf(sb,
+                "IRON_MATCH_SHIFTED(&_bv->data[_bi], &_bv->data[_bi + 1], "
+                "(size_t)(_bv->len - _bi) * sizeof(%s));\n", elem_c);
+        }
         emit_indent(sb, ind + 1);
         iron_strbuf_appendf(sb, "_bv->data[_bi] = _bx; _bv->len++;\n");
     } else if (strcmp(m, "reverse") == 0) {

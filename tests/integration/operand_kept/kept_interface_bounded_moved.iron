@@ -1,0 +1,115 @@
+-- #2045: an interface value lent by value out of a bounded vector, as an
+-- element and as a field of an element. `remove` and `insert` shift the
+-- elements where they are: the hold of the lent place goes with its
+-- element, so the assignment that releases the value at its new address
+-- parks it for the callee. Built by main's compiler
+-- (0d7e660f) each call stops at the pin of the list the value owns.
+interface Shape {
+    readonly func area() -> Int
+}
+object Circle impl Shape {
+    val r: Int
+    val marks: [Int]
+    readonly func area() -> Int { return self.marks.sum() }
+}
+object Square impl Shape {
+    val s: Int
+    val t: Int
+    val u: Int
+    readonly func area() -> Int { return self.s }
+}
+object Slot {
+    var s: Shape
+    init(k: Int) {
+        if k == 0 { self.s = Circle(3, [1, 2, 3]) } else { self.s = Square(k, 1, 1) }
+    }
+}
+func run(f: func() -> Void) { f() }
+func go(a: Shape, f: func() -> Void) {
+    match a {
+        Circle(c) -> {
+            run(f)
+            println("circle {c.marks.sum()} {c.r}")
+        }
+        Square(q) -> {
+            run(f)
+            println("square {q.s}")
+        }
+    }
+}
+var bv: [Shape; <=4] = []
+var bs: [Slot; <=4] = []
+func refill() {
+    bv.clear()
+    bs.clear()
+    bv.push(Square(1, 1, 1))
+    bv.push(Circle(3, [1, 2, 3]))
+    bv.push(Circle(4, [4, 5, 6]))
+    bs.push(Slot(1))
+    bs.push(Slot(0))
+    bs.push(Slot(0))
+}
+func removed() {
+    bv.remove(0)
+    bv[0] = Square(2, 4096, 4096)
+}
+func inserted() {
+    bv.insert(0, Square(7, 7, 7))
+    bv[2] = Square(2, 4096, 4096)
+}
+func twice() {
+    bv.insert(1, Square(7, 7, 7))
+    bv.remove(0)
+    bv.remove(0)
+    bv[0] = Square(2, 4096, 4096)
+}
+func last_removed() {
+    -- The lent element is the last one and the one before it leaves.
+    bv.remove(1)
+    bv[1] = Square(2, 4096, 4096)
+}
+func field_removed() {
+    bs.remove(0)
+    bs[0].s = Square(2, 4096, 4096)
+}
+func field_inserted() {
+    bs.insert(1, Slot(8))
+    bs[2].s = Square(2, 4096, 4096)
+}
+func field_cleared() {
+    bs.remove(0)
+    bs.clear()
+}
+func show() {
+    var line = "now"
+    for i in range(bv.len()) { line = "{line} {bv[i].area()}" }
+    println(line)
+}
+func show_slots() {
+    var line = "now"
+    for i in range(bs.len()) { line = "{line} {bs[i].s.area()}" }
+    println(line)
+}
+func main() {
+    refill()
+    go(bv[1], removed)
+    show()
+    refill()
+    go(bv[1], inserted)
+    show()
+    refill()
+    go(bv[1], twice)
+    show()
+    refill()
+    go(bv[2], last_removed)
+    show()
+    refill()
+    go(bs[1].s, field_removed)
+    show_slots()
+    refill()
+    go(bs[1].s, field_inserted)
+    show_slots()
+    refill()
+    go(bs[1].s, field_cleared)
+    show_slots()
+}

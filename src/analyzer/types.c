@@ -1073,7 +1073,8 @@ static bool holds_interface(const Iron_Type *t, const Iron_Type **path, int dept
  * value into a place replaces the interface values that were there
  * (#2105). A payload the enum keeps in a box counts too: saying yes for a
  * place that holds none costs a lookup, saying no would miss one. */
-static bool stores_interface(const Iron_Type *t, const Iron_Type **path, int depth) {
+static bool stores_interface(const Iron_Type *t, const Iron_Type **path, int depth,
+                             bool enums) {
     if (!t || depth >= 64) return false;
     if (t->kind == IRON_TYPE_INTERFACE) return true;
     for (int i = 0; i < depth; i++)
@@ -1081,21 +1082,22 @@ static bool stores_interface(const Iron_Type *t, const Iron_Type **path, int dep
     path[depth] = t;
     switch ((int)t->kind) {
         case IRON_TYPE_NULLABLE:
-            return stores_interface(t->nullable.inner, path, depth + 1);
+            return stores_interface(t->nullable.inner, path, depth + 1, enums);
         case IRON_TYPE_ARRAY:
             if (t->array.size < 0 && !t->array.is_bounded) return false;
-            return stores_interface(t->array.elem, path, depth + 1);
+            return stores_interface(t->array.elem, path, depth + 1, enums);
         case IRON_TYPE_TUPLE:
             for (int i = 0; i < t->tuple.elem_count; i++)
-                if (stores_interface(t->tuple.elem_types[i], path, depth + 1)) return true;
+                if (stores_interface(t->tuple.elem_types[i], path, depth + 1, enums)) return true;
             return false;
         case IRON_TYPE_ENUM:
+            if (enums && t->enu.decl && t->enu.decl->has_payloads) return true;
             if (!t->enu.decl || !t->enu.variant_payload_types) return false;
             for (int v = 0; v < t->enu.decl->variant_count; v++) {
                 Iron_EnumVariant *ev = (Iron_EnumVariant *)t->enu.decl->variants[v];
                 if (!ev || !t->enu.variant_payload_types[v]) continue;
                 for (int k = 0; k < ev->payload_count; k++)
-                    if (stores_interface(t->enu.variant_payload_types[v][k], path, depth + 1))
+                    if (stores_interface(t->enu.variant_payload_types[v][k], path, depth + 1, enums))
                         return true;
             }
             return false;
@@ -1108,7 +1110,7 @@ static bool stores_interface(const Iron_Type *t, const Iron_Type **path, int dep
             for (int i = 0; i < od->field_count; i++) {
                 Iron_Field *f = (Iron_Field *)od->fields[i];
                 Iron_Type *ft = f ? (f->resolved_type ? f->resolved_type : f->field_type_cached) : NULL;
-                if (stores_interface(ft, path, depth + 1)) return true;
+                if (stores_interface(ft, path, depth + 1, enums)) return true;
             }
             return false;
         }
@@ -1119,7 +1121,12 @@ static bool stores_interface(const Iron_Type *t, const Iron_Type **path, int dep
 
 bool iron_type_stores_interface(const Iron_Type *t) {
     const Iron_Type *path[64];
-    return stores_interface(t, path, 0);
+    return stores_interface(t, path, 0, false);
+}
+
+bool iron_type_stores_held_place(const Iron_Type *t) {
+    const Iron_Type *path[64];
+    return stores_interface(t, path, 0, true);
 }
 
 bool iron_type_holds_interface(const Iron_Type *t) {

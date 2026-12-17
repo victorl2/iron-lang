@@ -1,0 +1,24 @@
+items 6
+len 2
+items 6
+len 4
+each 9
+each 6
+each 15
+each 9
+each 6
+each 15
+square 1
+circle 6 3
+circle 15 4
+square 1
+circle 6 3
+circle 15 4
+look circle 6 3
+now 2 15
+look circle 6 3
+now 1 7 2 15
+look circle 6 3
+now 6 15
+look circle 6 3
+now 7 1 6 15
