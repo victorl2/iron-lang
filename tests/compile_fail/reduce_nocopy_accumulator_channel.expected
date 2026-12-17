@@ -1,0 +1,1 @@
+error[E0286]: 'ch' is a nocopy Channel[Int]; reduce() would copy it

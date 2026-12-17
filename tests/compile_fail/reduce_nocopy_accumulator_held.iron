@@ -1,0 +1,12 @@
+object Gate {
+    val lock: Mutex[Int]
+    val name: String
+}
+
+func main() {
+    val xs = [1, 2, 3]
+    val gates = xs.reduce([Gate(Mutex(0), "first")], func(acc: [Gate], x: Int) -> [Gate] {
+        return [Gate(Mutex(x), "next")]
+    })
+    println("{gates.len()}")
+}

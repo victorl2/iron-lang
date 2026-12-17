@@ -9283,7 +9283,13 @@ takes an `Int`, not a `String`, an `Int8` or an `Int?`, and one passed to
 gives it (section 3.7). `reduce`'s `U` is the accumulator type the
 function writes, or the init's type when the function leaves it out; an
 integer literal init takes the written type
-(`reduce(0, func(acc: Int64, x: Int) -> Int64 { ... })`). `map` cannot
+(`reduce(0, func(acc: Int64, x: Int) -> Int64 { ... })`).<!-- unreleased --> The
+accumulator starts as a copy of the init and each step ends the
+accumulator it replaces, so its type must be one that can be copied: an
+accumulator that is or holds a `nocopy` value (a `Mutex`, an `RWLock`, a
+`Channel`, a `nocopy` object, a list of them) is `E0286`. Fold into a
+value that can be copied and build the `nocopy` value from the
+result.<!-- /unreleased --> `map` cannot
 produce tuples (a list cannot hold them, E0202). A chain of these calls may be fused into one loop (section
 9.3.2); that never changes what the program does.
 

@@ -1,0 +1,1 @@
+error[E0286]: '[Gate(Mutex(0), "first")]' holds a nocopy Mutex[Int]; reduce() would copy it
