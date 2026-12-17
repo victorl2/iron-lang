@@ -1202,8 +1202,10 @@ static void release_owned_temps(HIR_to_LIR_Ctx *ctx, TempOwned **temps,
  *     is held ($match_hold, the hold of a match subject, #1994) and what
  *     is released there while the operation runs is parked until its end
  *     (#2023). An interface value is never copied implicitly, and a hold
- *     needs no copy. Only a place that has one address is held
- *     (operand_place_has_address).
+ *     needs no copy. A place that has one address is held
+ *     (operand_place_has_address), and an element of a list of interface
+ *     values, which has none, by its entry in the order of its list
+ *     (operand_split_element, #2033).
  *     What the value owns is kept with the hold (#2032): emit_c.c copies
  *     the bytes of the place into the key and retains or pins every part
  *     from that copy (emit_ensure_iface_lent_glue), so a value that is
@@ -1221,8 +1223,7 @@ static void release_owned_temps(HIR_to_LIR_Ctx *ctx, TempOwned **temps,
  *     parts goes on; one that frees or moves a buffer the operation may
  *     read stops the program with the pin's panic, as for a list.
  * A value that holds a lock, a channel or a file (iron_type_nocopy_part,
- * iron_type_lent_part) and an element of a list of interface values
- * (#2033) are not kept.
+ * iron_type_lent_part) is not kept.
  *
  * When it is not needed, each a fact of the source alone:
  *   - no later operand runs code (operand_scan: no call, no construction,
@@ -1784,6 +1785,33 @@ static bool operand_place_has_address(const IronHIR_Expr *e) {
     return false;
 }
 
+/* Whether operand `e` is an element of a growable list of interface
+ * values that can be held (#2033). Such a list keeps a column for each
+ * implementor and an order of entries that say where each element is: the
+ * element has no one address, and its replacement releases it in its
+ * column. It is held by its entry in the order instead, where
+ * Iron_SplitList_<I>_set looks for a hold and parks the value it would
+ * release (emit_c.c, `$match_hold` of such an element). The entry stays
+ * where it is while the list is pinned, and the hold pins the list it
+ * read the element out of, so the list need not be a place that can be
+ * read again. */
+static bool operand_split_element(const IronHIR_Expr *e) {
+    const IronHIR_Expr *list = NULL;
+    if (e && e->kind == IRON_HIR_EXPR_INDEX) {
+        list = e->index.array;
+    } else if (e && e->kind == IRON_HIR_EXPR_METHOD_CALL && e->method_call.method &&
+               strcmp(e->method_call.method, "get") == 0 && e->method_call.arg_count == 1) {
+        list = e->method_call.object;       /* `xs.get(i)` is `xs[i]` */
+    }
+    if (!list) return false;
+    const Iron_Type *at = list->type;
+    if (!at || at->kind != IRON_TYPE_ARRAY || at->array.size >= 0 || at->array.is_bounded ||
+        !at->array.elem || at->array.elem->kind != IRON_TYPE_INTERFACE ||
+        !at->array.elem->interface.decl)
+        return false;
+    return true;
+}
+
 /* Whether the place `e` is, or lies in, an element of a list that is not
  * a fixed array: the element moves when the list grows or shifts. */
 static bool operand_place_in_list_element(const IronHIR_Expr *e) {
@@ -1812,7 +1840,8 @@ static HoldKind operand_hold_kind(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *e) {
     Iron_Type *t = e ? e->type : NULL;
     HoldKind kind = hold_kind(ctx, t);
     if (kind != HOLD_PLACE) return kind;
-    if (t->kind != IRON_TYPE_ENUM) return operand_place_has_address(e) ? kind : HOLD_NONE;
+    if (t->kind != IRON_TYPE_ENUM)
+        return operand_place_has_address(e) || operand_split_element(e) ? kind : HOLD_NONE;
     /* The hold of an enum is keyed by a slot of the enum's type: a
      * narrowed optional binding is a place of another type. */
     if (operand_place_has_address(e) && !narrowed_optional_binding(e) &&
@@ -1826,15 +1855,32 @@ static HoldKind operand_hold_kind(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *e) {
 
 /* The place operand `e` is kept as: the element a `for` variable copied
  * (for_element_place), `e` itself otherwise. An element that has no one
- * address (one of a list of interface values, kept in the column of its
- * implementor) is kept through the variable exactly as before, beside a
- * function value and not for the callee's sake: nothing more is done for
- * such an element anywhere yet (#2033). */
+ * address and is not one of a list of interface values, which is held by
+ * its entry in the order of the list (operand_split_element, #2033), is
+ * kept through the variable. */
 static IronHIR_Expr *operand_keep_place(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e) {
     IronHIR_Expr *place = for_element_place(ctx, e);
-    if (place != e && hold_kind(ctx, e->type) == HOLD_PLACE && !operand_place_has_address(place))
+    if (place != e && hold_kind(ctx, e->type) == HOLD_PLACE && !operand_place_has_address(place) &&
+        !operand_split_element(place))
         return e;
     return place;
+}
+
+/* Whether `v` is the read of an element of a growable list of interface
+ * values: the variable of a loop over such a list, when nothing but the
+ * loop writes it, is that read. */
+static bool value_reads_split_element(HIR_to_LIR_Ctx *ctx, IronLIR_ValueId v) {
+    IronLIR_Func *fn = ctx->current_func;
+    if (v == IRON_LIR_VALUE_INVALID || v >= (IronLIR_ValueId)arrlen(fn->value_table)) return false;
+    IronLIR_Instr *in = fn->value_table[v];
+    if (!in || in->kind != IRON_LIR_GET_INDEX ||
+        in->index.array >= (IronLIR_ValueId)arrlen(fn->value_table) ||
+        !fn->value_table[in->index.array])
+        return false;
+    const Iron_Type *at = fn->value_table[in->index.array]->type;
+    return at && at->kind == IRON_TYPE_ARRAY && at->array.size < 0 && !at->array.is_bounded &&
+           at->array.elem && at->array.elem->kind == IRON_TYPE_INTERFACE &&
+           at->array.elem->interface.decl;
 }
 
 /* Why an operand is kept. HOLD_FOR_CALLEE: only because the function the
@@ -2041,7 +2087,10 @@ static IronLIR_ValueId note_operand(HIR_to_LIR_Ctx *ctx, TempOwned **temps, Iron
          * stops the program instead of leaving the hold on an address
          * the value has left. */
         IronHIR_Expr *lists[4];
-        int list_count = hold_subject_lists(ctx, ae, lists, 4);
+        /* (An element of a list of interface values is held by its entry
+         * in the order of the list, and that hold pins the list itself:
+         * nothing in the lists around it has to stay where it is.) */
+        int list_count = operand_split_element(ae) ? 0 : hold_subject_lists(ctx, ae, lists, 4);
         for (int li = 0; li < list_count; li++) {
             IronLIR_ValueId lv = lower_expr(ctx, lists[li]);
             if (lv == IRON_LIR_VALUE_INVALID || !ctx->current_block ||
@@ -2052,6 +2101,25 @@ static IronLIR_ValueId note_operand(HIR_to_LIR_Ctx *ctx, TempOwned **temps, Iron
             arrput(*temps, lp);
         }
         IronLIR_ValueId key = emit_alloca_in_entry(ctx, at, "__held_at", span);
+        /* An element of a list of interface values (#2033) is held by its
+         * entry in the order of the list, which `place`, the read of the
+         * element, names. The operation is given the bytes in the key of
+         * the hold: emit_c.c puts a copy of a large implementor there,
+         * which the list lends through a pointer into its column, where
+         * another element moves in when this one leaves. The third
+         * operand says that the hold is of this kind. */
+        if (at->kind == IRON_TYPE_INTERFACE &&
+            (operand_split_element(ae) || value_reads_split_element(ctx, place))) {
+            iron_lir_store(ctx->current_func, ctx->current_block, key, av, span);
+            IronLIR_ValueId eargs[3] = { place, key, av };
+            iron_lir_call(ctx->current_func, ctx->current_block, NULL, href->id, eargs, 3, NULL, span);
+            TempOwned to = { key, at, false, false, false, true, NULL, false };
+            arrput(*temps, to);
+            IronLIR_Instr *lent = iron_lir_load(ctx->current_func, ctx->current_block, key, at, span);
+            if (lent) av = lent->id;
+            if (slot) *slot = av;
+            return av;
+        }
         IronLIR_ValueId hargs[2] = { place, key };
         iron_lir_call(ctx->current_func, ctx->current_block, NULL, href->id, hargs, 2, NULL, span);
         TempOwned to = { key, at, false, false, false, true, NULL, false };
@@ -7056,8 +7124,9 @@ static bool match_arm_views_payload(const IronHIR_MatchArm *arm) {
  *     an element that nothing holds: the callers ask about that element
  *     (for_element_place, #2136). The variable itself, when it is asked
  *     about, is one of a loop that has no element to name
- *     (for_element_note) or whose element has no one address
- *     (operand_keep_place), and is left alone as before. */
+ *     (for_element_note) or whose element has no one address and is
+ *     not held by its entry either (operand_keep_place), and is left
+ *     alone as before. */
 static bool match_subject_needs_hold(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *subject) {
     IronHIR_VarId root = IRON_HIR_VAR_INVALID;
     if (!subject || !iron_hir_expr_is_place(subject)) return false;

@@ -174,6 +174,10 @@ typedef struct {
     /* per function: values that only name the element a `for` variable's
      * view is held at (emit_note_view_places); written where they are used */
     struct { IronLIR_ValueId key; bool value; } *view_place_only;
+    /* the keys of the holds on an element of a list of interface values
+     * (`$match_hold`, #2033), each with the read of its element
+     * (emit_note_held_elements) */
+    struct { IronLIR_ValueId key; IronLIR_ValueId value; } *held_split_keys;
     /* Set by a branch emitter just before it emits `if (cond)`: the top
      * comparison of cond may skip its own parentheses (they would read
      * `if ((a == b))`, -Wparentheses-equality). Consumed on entry to
@@ -253,6 +257,9 @@ typedef struct {
     struct { char *key; bool value; } *iface_elem_lent;
     /* interfaces with a list element some `for` variable's view is held at (#2192) */
     struct { char *key; bool value; } *iface_elem_viewed;
+    /* interfaces with a list element that is held while it is lent by
+     * value to an operation (`$match_hold` of the element, #2033) */
+    struct { char *key; bool value; } *iface_elem_held;
 
     /* Mangled element types that have a list with layout: soa somewhere in
      * the module: their Iron_List_<T> can hold columns (emit_structs.c). */
@@ -407,6 +414,10 @@ void emit_ensure_iface_lent_glue(EmitCtx *ctx, const Iron_Type *it);
  * every part the value at the C lvalue `lv` owns. Nothing is appended for
  * a type that owns nothing. */
 void emit_lent_value(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const char *lv, bool pin);
+/* The same for an element of a list of interface values (#2033):
+ * `<Iface>_lent_pin_elem` and `<Iface>_lent_unpin_elem` walk what a large
+ * implementor owns too, since the operation reads a copy of it. */
+void emit_ensure_iface_lent_elem_glue(EmitCtx *ctx, const Iron_Type *it);
 
 /* Synthesize `static void <T>_copied(<T> *self)`, the fixup run on a fresh
  * bitwise copy (retain rc fields, fix up object fields, user copy body). */

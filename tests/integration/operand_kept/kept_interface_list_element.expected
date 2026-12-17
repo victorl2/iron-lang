@@ -1,0 +1,87 @@
+circle 12 3 circle-3
+area 3
+circle 15 4 circle-4
+area 4
+poly 20 5 5 poly-5
+area 10
+poly 24 6 6 poly-6
+area 12
+now 2 2 1 16 9
+poly 20 5 5 poly-5
+area 10
+circle 12 3 circle-3
+area 3
+now 16 8 1 12 4
+poly 20 5 5 poly-5
+area 10
+now 13 12 1 7 28
+circle 12 3 circle-3
+area 3
+now 23 10 1 12 22
+circle 12 3 circle-3
+area 3
+now 3 12 1 10 2
+poly 20 5 5 poly-5
+area 10
+now 3 2 1 9 4
+poly 20 5 5 poly-5
+area 10
+now 3 61 1 12 60
+12 20 1
+now 40 40 40 12 4
+4 11
+now 100 100 1 12 4
+circle 12 3 circle-3
+area 3
+circle 12 3 circle-3
+area 3
+poly 20 5 5 poly-5
+area 10
+poly 24 6 6 poly-6
+area 12
+now 2 2 1 1 4
+poly 20 5 5 poly-5
+area 10
+deep 1 10
+deep 2 10
+deep 3 10
+now 3 2 1 12 4
+circle 12 3 circle-3
+area 3
+square 2
+area 2
+square 1
+area 1
+poly 24 6 6 poly-6
+area 12
+poly 36 9 9 poly-9
+area 18
+now 3 2 1 12 18
+circle 12 3 circle-3
+area 3
+poly 20 5 5 poly-5
+area 10
+square 1
+area 1
+poly 24 6 6 poly-6
+area 12
+circle 15 4 circle-4
+area 4
+now 50 51 52 53 54
+opt circle 12 circle-3
+opt poly 20 poly-5
+now 2 2 1 12 4
+circle 12 3 circle-3
+area 3
+poly 16 4 4 poly-4
+area 8
+square 2
+area 2
+1 2
+poly 28 7 7 poly-7
+area 14
+circle 27 8 circle-8
+area 8
+circle 6 1 circle-1
+area 1
+4 2 42

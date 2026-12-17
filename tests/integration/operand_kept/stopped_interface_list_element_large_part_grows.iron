@@ -1,0 +1,101 @@
+-- #2033: an element of a list of interface values lent by value; a function
+-- value the callee runs grows a list a large implementor owns, in place.
+-- The call was given a copy of the element, which names the old buffer.
+-- The list is pinned for as long as the element is held, as a list is for
+-- an element lent out of it by address, and what the element owns is
+-- pinned with it (#2032): the change stops the program with the pin's
+-- panic instead of freeing what the callee reads.
+interface Shape {
+    readonly func area() -> Int
+    func grow(n: Int)
+    func rename()
+}
+object Circle impl Shape {
+    val r: Int
+    var marks: [Int]
+    var name: String
+    init(r: Int) {
+        self.r = r
+        self.marks = [r, r + 1, r + 2]
+        self.name = "circle-{r}"
+    }
+    readonly func area() -> Int { return self.r }
+    func grow(n: Int) { for i in range(n) { self.marks.push(i) } }
+    func rename() { self.name = "renamed-{self.r}" }
+}
+object Square impl Shape {
+    val s: Int
+    init(s: Int) { self.s = s }
+    readonly func area() -> Int { return self.s }
+    func grow(n: Int) {}
+    func rename() {}
+}
+object Poly impl Shape {
+    val a: Int
+    val b: Int
+    val c: Int
+    val d: Int
+    val e: Int
+    val f: Int
+    val g: Int
+    val h: Int
+    val i: Int
+    val j: Int
+    val k: Int
+    val l: Int
+    var pts: [Int]
+    var name: String
+    init(n: Int) {
+        self.a = n
+        self.b = n
+        self.c = n
+        self.d = n
+        self.e = n
+        self.f = n
+        self.g = n
+        self.h = n
+        self.i = n
+        self.j = n
+        self.k = n
+        self.l = n
+        self.pts = [n, n, n, n]
+        self.name = "poly-{n}"
+    }
+    readonly func area() -> Int { return self.a + self.l }
+    func grow(n: Int) { for i in range(n) { self.pts.push(i) } }
+    func rename() { self.name = "renamed-{self.a}" }
+}
+func run(f: func() -> Void) { f() }
+func go(a: Shape, f: func() -> Void) {
+    match a {
+        Circle(c) -> {
+            run(f)
+            println("circle {c.marks.sum()} {c.r} {c.name}")
+        }
+        Square(q) -> {
+            run(f)
+            println("square {q.s}")
+        }
+        Poly(p) -> {
+            run(f)
+            println("poly {p.pts.sum()} {p.a} {p.l} {p.name}")
+        }
+    }
+    println("area {a.area()}")
+}
+var xs: [Shape] = []
+func refill() {
+    xs.clear()
+    xs.push(Circle(3))
+    xs.push(Poly(5))
+    xs.push(Square(1))
+    xs.push(Poly(6))
+    xs.push(Circle(4))
+}
+func main() {
+    refill()
+    go(xs[2], func() { xs[2] = Square(2) })
+    println("before")
+    go(xs[1], func() { xs[1].grow(100) })
+    println("not reached")
+}

@@ -1,0 +1,47 @@
+circle 12 3 circle-3
+area 3
+poly 20 5 5 poly-5
+area 10
+circle 15 4 circle-4
+area 4
+poly 24 6 6 poly-6
+area 12
+3
+10
+1
+18
+8
+circle 12 3 circle-3
+area 3
+poly 20 5 5 poly-5
+area 10
+circle 12 3 circle-3
+area 3
+after 3
+poly 20 5 5 poly-5
+area 10
+after 10
+square 1
+area 1
+after 1
+poly 24 6 6 poly-6
+area 12
+after 12
+circle 15 4 circle-4
+area 4
+after 4
+circle 792 3 circle-3
+area 3
+after 3
+poly 800 5 5 poly-5
+area 10
+after 10
+square 77
+area 77
+after 77
+poly 804 6 6 poly-6
+area 12
+after 12
+circle 795 4 circle-4
+area 4
+after 4

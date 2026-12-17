@@ -2661,13 +2661,20 @@ void emit_lent_value(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const ch
     emit_lent_stmt(ctx, sb, t, lv, pin, 0);
 }
 
-void emit_ensure_iface_lent_glue(EmitCtx *ctx, const Iron_Type *it) {
+/* `elem`: the glue of an element of a list of interface values lent to an
+ * operation (#2033), `<Iface>_lent_pin_elem` / `_lent_unpin_elem`. The
+ * operation is given a copy of a large implementor that the caller keeps
+ * (emit_c.c, `$match_hold`), not the cell the element lies in, so what
+ * the copy owns is walked like the fields of a small one. */
+static void ensure_iface_lent_glue(EmitCtx *ctx, const Iron_Type *it, bool elem) {
     Iron_IfaceEntry *e = iface_entry_of(ctx, it);
     if (!e) return;
     const char *ic = emit_mangle_name(e->iface_name, ctx->arena);
+    char seen[512];
+    snprintf(seen, sizeof(seen), "%s%s", ic, elem ? "#elem" : "");
     for (int i = 0; i < (int)arrlen(ctx->emitted_lent); i++)
-        if (strcmp(ctx->emitted_lent[i], ic) == 0) return;
-    char *name_copy = iron_arena_strdup(ctx->arena, ic, strlen(ic));
+        if (strcmp(ctx->emitted_lent[i], seen) == 0) return;
+    char *name_copy = iron_arena_strdup(ctx->arena, seen, strlen(seen));
     if (!name_copy) iron_oom_abort("emit_helpers.c:emit_ensure_iface_lent_glue");
     arrput(ctx->emitted_lent, name_copy);
     for (int pass = 0; pass < 2; pass++) {
@@ -2680,7 +2687,11 @@ void emit_ensure_iface_lent_glue(EmitCtx *ctx, const Iron_Type *it) {
             if (!im->is_alive || !im->decl) continue;
             const char *impl_c = emit_c_user_identifier(im->type_name, ctx->arena);
             Iron_StrBuf arm = iron_strbuf_create(64);
-            if (iface_variant_indirect(ctx, ic, im->type_name)) {
+            if (iface_variant_indirect(ctx, ic, im->type_name) && elem) {
+                char lv[300];
+                snprintf(lv, sizeof(lv), "(*self->data.%s)", impl_c);
+                emit_lent_fields(ctx, &arm, im->decl, lv, pin, 0);
+            } else if (iface_variant_indirect(ctx, ic, im->type_name)) {
                 iron_strbuf_appendf(&arm, "        %s((const void *)self->data.%s);\n",
                                     pin ? "iron_list_iter_pin" : "iron_list_iter_unpin", impl_c);
             } else {
@@ -2694,11 +2705,19 @@ void emit_ensure_iface_lent_glue(EmitCtx *ctx, const Iron_Type *it) {
             iron_strbuf_free(&arm);
         }
         iron_strbuf_appendf(&ctx->lifted_funcs,
-            "static void %s_lent_%s(%s *self) {\n"
+            "static void %s_lent_%s%s(%s *self) {\n"
             "    switch (self->tag) {\n%s    default:\n        break;\n    }\n}\n\n",
-            ic, pin ? "pin" : "unpin", ic, iron_strbuf_get(&body));
+            ic, pin ? "pin" : "unpin", elem ? "_elem" : "", ic, iron_strbuf_get(&body));
         iron_strbuf_free(&body);
     }
+}
+
+void emit_ensure_iface_lent_glue(EmitCtx *ctx, const Iron_Type *it) {
+    ensure_iface_lent_glue(ctx, it, false);
+}
+
+void emit_ensure_iface_lent_elem_glue(EmitCtx *ctx, const Iron_Type *it) {
+    ensure_iface_lent_glue(ctx, it, true);
 }
 
 void emit_ensure_drop(EmitCtx *ctx, const char *obj_c_name,
@@ -3014,7 +3033,9 @@ void emit_ctx_cleanup(EmitCtx *ctx) {
     shfree(ctx->iface_elem_assigned);
     shfree(ctx->iface_elem_lent);
     shfree(ctx->iface_elem_viewed);
+    shfree(ctx->iface_elem_held);
     hmfree(ctx->view_place_only);
+    hmfree(ctx->held_split_keys);
     shfree(ctx->soa_types);
     shfree(ctx->soa_object_types);
     arrfree(ctx->soa_borrows);

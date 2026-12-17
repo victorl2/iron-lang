@@ -130,6 +130,34 @@ func quiet_interface_owns_nothing(p: shared Panel, f: func() -> Void) -> Int { r
 func kept_interface_function_value(p: shared Panel, f: func() -> Void) -> Int { return read_after(p.gauge, f) }
 func kept_interface_later_operand(p: shared Panel) -> Int { return read(p.gauge, p.next()) }
 func kept_interface_receiver(p: shared Panel, f: func() -> Void) -> Int { return p.gauge.level_after(f) }
+-- An element of a list of interface values (#2033) is held by its entry
+-- in the order of the list, under the same conditions: not where the
+-- callee changes nothing, and not for a list of the function's own.
+object Board {
+    var gauges: [Gauge]
+    init() {
+        self.gauges = []
+        self.gauges.push(Tank([1, 2, 3]))
+        self.gauges.push(Dial(2))
+    }
+}
+func quiet_interface_element_constant(b: shared Board) -> Int { return count_only(b.gauges[0], 1) }
+func quiet_interface_element_private(f: func() -> Void) -> Int {
+    var mine: [Gauge] = []
+    mine.push(Tank([4, 5]))
+    return read_after(mine[0], f)
+}
+func kept_interface_element_function_value(b: shared Board, f: func() -> Void) -> Int {
+    return read_after(b.gauges[0], f)
+}
+func kept_interface_element_get(b: shared Board, f: func() -> Void) -> Int {
+    return read_after(b.gauges.get(1), f)
+}
+func kept_interface_element_for_variable(b: shared Board, f: func() -> Void) -> Int {
+    var n = 0
+    for g in b.gauges { n += read_after(g, f) }
+    return n
+}
 
 -- A later operand that is a call, on a place other code can reach.
 func kept_field_behind_handle(h: shared Shelf) -> Int { return width(h.label, h.next()) }
@@ -451,6 +479,12 @@ func main() {
             quiet_interface_owns_nothing(p, func() {}) + kept_interface_function_value(p, func() {}) +
             kept_interface_later_operand(p) + kept_interface_receiver(p, func() {})
     println("{m}")
+    val bd = shared Board()
+    val e = quiet_interface_element_constant(bd) + quiet_interface_element_private(func() {}) +
+            kept_interface_element_function_value(bd, func() { bd.gauges[0] = Dial(7) }) +
+            kept_interface_element_get(bd, func() { bd.gauges[1] = Tank([8, 9]) }) +
+            kept_interface_element_for_variable(bd, func() {})
+    println("{e}")
     val c = quiet_callee_reads(g, 1) + quiet_callee_counts(h, g) + quiet_callee_local_values(g, 3) +
             kept_callee_assigns_global(g) + kept_callee_assigns_field(h, h.label) +
             kept_callee_runs_function(g, func() {}) + quiet_list_to_reader(h) + kept_list_to_writer(h)

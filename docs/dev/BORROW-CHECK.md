@@ -3268,10 +3268,10 @@ What changes against the compiler before, and nothing else does:
 Left exactly as before: a loop over a temporary, which is the loop's
 own; a loop over a view; an array of fixed size that cannot be read
 again (reached through a call or a computed index); the variable inside
-a lambda, where it is a capture; and an interface value out of a list of
-interface values, which has no one address (`operand_keep_place`): it is
-kept through the variable beside a function value and not for the
-callee's sake (#2033).
+a lambda, where it is a capture. An interface value out of a list of
+interface values has no one address and is held by its entry in the
+order of the list (#2033, "An element of a list of interface values",
+below).
 
 What this does not reach, each still accepted by a default build and
 still reading freed memory (the checker rejects all three with the E0377
@@ -3293,11 +3293,10 @@ of #1538):
   (`for_element_by_type_match` now runs clean without the hint;
   POINTER-SAFETY.md).
 
-The kind the operand keep leaves out for any place is left out here
-too: an element of a list of interface values (#2033). A value that is
-not copied for a call (an object that owns a list, #2027) is kept by what
-the variable owns, which is what the element owns. A hold of an element of a list follows
-`reverse()`, here and for `match xs[i]` (#2020, below).
+A value that is not copied for a call (an object that owns a list,
+#2027) is kept by what the variable owns, which is what the element
+owns. A hold of an element of a list follows `reverse()`, here and for
+`match xs[i]` (#2020, below).
 
 Cost, in instructions (callgrind, release build, before and after).
 2000 rounds over 8 elements, with a callee or an arm that assigns a
@@ -3506,7 +3505,7 @@ a call that only lends the value; with the keep none does either (1,308
 run and print what the callee was lent, 1,362 are stopped by a pin).
 The suite runs one program in seven (`test_lent_parts_matrix`).
 
-Not covered: an element of a list of interface values (#2033); an operand
+Not covered: an operand
 given by address and a collection changed by the block of its elements
 (the lines left in `borrow_operands_unkept.txt`); a value of this kind
 read from a local of the caller and lent beside the object it lies in,
@@ -3533,10 +3532,10 @@ the address `Iron_Optional_<Iface>_drop` hands to `Iron_<Iface>_drop`).
   through any number of fields, handles and pointers, an element of a
   fixed array or of a list of whole elements, and an optional binding
   narrowed by a null check (the binding is read again, which runs nothing,
-  to name the place). Not an element of a list of interface values: the
-  list keeps a column for each type and releases the element in its
-  column, not through `Iron_<Iface>_drop` at one address. Not what a
-  getter lends.
+  to name the place). An element of a list of interface values has no
+  such address (the list keeps a column for each type and releases the
+  element in its column, not through `Iron_<Iface>_drop`) and is held in
+  another way, below. Not what a getter lends from any other list.
 - A place inside an element of a growable list (`xs[i].s`) moves with the
   buffer, and the hold goes by the address. The lists the place is read
   out of are pinned for the operation (`$hold_pin`, found by
@@ -3562,10 +3561,111 @@ the address `Iron_Optional_<Iface>_drop` hands to `Iron_<Iface>_drop`).
   lock), paid only at the calls above. `Iron_<Iface>_drop` reads one
   counter more (`iron_match_park`).
 
-Not covered, each pinned or filed:
+**An element of a list of interface values (#2033).** A growable list of
+interface values (`Iron_SplitList_<I>`) keeps a column for each
+implementor and an order of entries, one for each element, that say
+which column the element is in and where. `xs[i]` puts an interface value
+together out of the column: the bytes of a small implementor, a pointer
+into the column for a large one (`indirect_variants`). An assignment of
+the element (`Iron_SplitList_<I>_set`) releases the old value in its
+column, and when the new value has another implementor the last element
+of the old column moves into the slot. So there is no address a hold
+could go by, and before #2033 nothing kept such an element: `go(xs[0], f)`
+with `f` assigning `xs[0]` freed what `go` was reading, and with a large
+implementor `go` went on reading whatever element came to lie in the
+slot.
 
-- an element of a list of interface values (#2033): it has no one
-  address, is not held, and so what it owns is not kept either.
+The element is held by its entry in the order (`&list._order[i]`), the
+place the view of a `for` variable is held by since #2192:
+
+    Iron_Shape _v13 = <xs[0], put together>;
+    _v15 = _v13;                                   /* the key: what the call is given */
+    if (_v15.tag == <large>) { _hb15_<tag> = *_v15.data.<T>; _v15.data.<T> = &_hb15_<tag>; }
+    Iron_Shape_lent_pin_elem(&_v15);               /* what the element owns, #2032 */
+    _hp15 = _v11._tracked; iron_list_iter_pin(_hp15);
+    iron_match_hold(&_v11._order[0], &_v15);
+    Iron_go(_v15, f);
+    Iron_Shape_lent_unpin_elem(&_v15);
+    { void *_mp = iron_match_unhold(&_v15); if (_mp) { Iron_Shape_drop(_mp); ... } }
+    iron_list_iter_unpin(_hp15);
+
+- Lowering (`note_operand`, `operand_split_element`): the operand is
+  `xs[i]`, `xs.get(i)` (the same read under another name), or the
+  variable of a `for` loop over such a list, whose element is
+  `__for_list[__for_at]` (`operand_keep_place`) or, when nothing but the
+  loop writes the variable, the read itself (`value_reads_split_element`).
+  The value is stored in the key, the hold is `$match_hold(read, key,
+  given)`, whose third operand marks it as a hold of this kind, and the
+  operation is given the key's bytes. The conditions are those of every
+  other keep (`operand_needs_hold_for`); `prune_match_holds` removes the
+  hold where the callee changes nothing, with the read that only named
+  the element for it, and what is left is a copy of the bytes. The
+  receiver of a method is an operand like any other: `s.level()` on the
+  variable of a loop over a list the method can reach is held
+  (`kept_interface_list_element_method`).
+- The key holds a copy of a large implementor that the caller keeps
+  (`_hb<key>_<tag>`, declared with the key). The pointer into the column
+  would read the element that moved into the slot. The copy is of bytes
+  only: nothing is retained and no `copy` block runs, and what it owns is
+  kept like the parts of a small implementor (`<I>_lent_pin_elem`, which
+  walks behind the cell where `<I>_lent_pin` pins the cell). The variable
+  of a loop is not touched: after the call it names the element where
+  the list keeps it, as before (#2136).
+- The hold pins the list itself, by the registry of its buffers as the
+  element was read (`_tracked`): growing the list past its capacity,
+  `pop`, `remove`, `insert`, `clear`, and replacing or freeing the list
+  stop the program, so an entry stays where it is while it is held. The
+  lists around it need no pin: the order and the registry do not move
+  with the list header. The list need not be a place that can be read
+  again (`rows[pick()].items[0]`). The read that names the element of a
+  `for` variable is not emitted (`emit_note_held_elements`); the load of
+  the list it reads is, since the hold names the list by it.
+- The variable of a loop over an `[I, unordered]` list that is read one
+  implementor after another (`in_split_loop`) is held by the pin alone:
+  the list may have no order, and the loop does not know the entry of the
+  element it reads. Such a list has no element to assign under its own
+  name (E0329); under a `[I]` name it has, which is #2286.
+- `Iron_SplitList_<I>_set` looks for a hold on the entry and hands the
+  old element over as an interface value that owns it
+  (`iron_match_park_value_slow`, the text #2192 added for a viewed
+  element); the end of the hold drops it. The text is generated for an
+  interface with a held element (`iface_elem_held`, `note_held_element`
+  in `emit_split.c`).
+- `reverse()` swaps entries, and the holds go with them
+  (`IRON_MATCH_REVERSED` over the order, #2020, below). In a program that
+  lends an element of such a list by address, `reverse()` and every `push`
+  of a pinned list stop at the pin, as before (`emit_c.c`, "Any push and a
+  reverse too").
+- What a change of the element where it is would free (a method of the
+  interface called on `xs[i]` by a function value) is kept as for any
+  held place (#2032): a `String` is retained, a list is pinned. For a
+  large implementor this is new: the callee used to read the element
+  through the pointer into the column, so it saw the change, and a list
+  the element owns could grow under it. It now reads the value it was
+  given, like a small one, and such a growth stops at the pin
+  (`stopped_interface_list_element_large_part_grows`).
+
+Evidence: `operand_kept/kept_interface_list_element` (41 invalid reads
+built by main, none with the hold), `kept_interface_list_element_in_place`,
+eight `stopped_interface_list_element_*` programs, the rejected fixture
+`operand_interface_list_element` (the program of the issue), and the
+`kept_interface_list_element_method` (6 invalid reads and a wrong line
+built by main), and the generated area `ifaceelem`
+(`prog_fuzz_borrow_ifaceelem`, seeds 1-300 under valgrind: main's
+compiler fails 150 of them).
+
+Not covered:
+
+- the variable of a loop over an `[I, unordered]` list whose elements are
+  assigned through a `[I]` name while the loop runs (#2286): the loop
+  itself reads freed elements there;
+- an element of a list of interface values that a built-in walks
+  (`xs.map`, `xs.forEach`, `xs.filter` with a function value that assigns
+  an element): the built-in reads the columns itself;
+- a library that assigns an element of a list of interface values while
+  the program holds it: the two are separate builds, and the library's
+  `Iron_SplitList_<I>_set` has the parking text only when the library
+  itself holds or views such an element (as for a view, above).
 
 Covered since #2050 (both were on this list): the function value that
 replaces the place reaches the callee inside an object or a list given
