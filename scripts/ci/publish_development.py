@@ -194,13 +194,52 @@ class Channel:
             if self.find_ref(name):
                 self.api("git/refs/tags/" + name, "-X", "DELETE")
 
-    def current_head(self, commit):
-        if self.name == "dev" and self.api("git/ref/heads/main")["object"]["sha"] != commit:
-            raise RuntimeError("main moved during the build")
+    def follows(self, base, head):
+        """Is `head` the commit `base` or one that comes after it in history?"""
+        return self.api(f"compare/{base}...{head}")["status"] in ("identical", "ahead")
+
+    def forward(self, commit, published):
+        """The dev channel only moves forward along main.
+
+        A build of main takes a quarter of an hour and main gets a commit
+        more often than that on a busy day, so a build is published when
+        its commit is on main and is not older than the published one; it
+        need not still be the newest (#1904: with that rule, and every push
+        cancelling the build before it, 25 of 100 pushes were published and
+        the channel stood still for hours). What stays refused: a commit
+        that main does not contain, and a build of an older commit than the
+        published one (a run of last week started again)."""
+        if self.name != "dev":
+            return
+        if not self.follows(commit, "main"):
+            raise RuntimeError(f"{commit} is not a commit of main")
+        if published and not self.follows(published, commit):
+            raise RuntimeError(f"{commit} is not newer than the published build of {published}")
+
+    def retry(self, run, attempt, commit, limit=3):
+        """Start the failed jobs of a build of main again, and say whether it did.
+
+        Most failed builds of main have nothing wrong in the tree: a macOS
+        runner GitHub never assigned, a download that did not answer
+        (#1904: all 18 failures of 2026-12-15 and 16). Only the build of the
+        newest commit is started again, at most `limit` attempts in all: an
+        older one is replaced by the build of the commit after it, and
+        starting it again would take that build's place in the queue."""
+        if attempt >= limit:
+            print(f"Run {run} failed {attempt} times; not started again")
+            return False
+        head = self.api("git/ref/heads/main")["object"]["sha"]
+        if head != commit:
+            print(f"Run {run} built {commit} and main is at {head}; left to the build of the newer commit")
+            return False
+        self.api(f"actions/runs/{run}/rerun-failed-jobs", "-X", "POST")
+        print(f"Run {run}: failed jobs started again (attempt {attempt + 1} of {limit})")
+        return True
 
     def promote(self, out, version, commit, date):
         previous = self.recover()
-        self.current_head(commit)
+        published = (self.manifest(previous) or {}).get("commit") if previous else None
+        self.forward(commit, published)
         release = self.api("releases", "-f", "tag_name=" + self.pending,
                            "-f", "name=Iron " + version, "-f",
                            f"body=Iron {version} was built from {commit} on {date} (UTC).",
@@ -210,7 +249,7 @@ class Channel:
             staged = self.api(f"releases/{release['id']}")
             if self.manifest(staged) != json.loads((out / "manifest.json").read_bytes()):
                 raise RuntimeError("remote draft differs from the verified build")
-            self.current_head(commit)
+            self.forward(commit, published)
             start = time.monotonic()
             if previous:
                 self.move(previous, self.backup, True)
@@ -234,6 +273,11 @@ def main():
     channel = Channel(os.environ["GITHUB_REPOSITORY"], os.environ["CHANNEL"])
     if sys.argv[1:] == ["--recover"]:
         channel.recover()
+        return
+    if sys.argv[1:2] == ["--retry"]:
+        # --retry RUN ATTEMPT COMMIT: after a failed build of main.
+        run, attempt, commit = sys.argv[2:]
+        channel.retry(int(run), int(attempt), commit)
         return
     commit = os.environ["GITHUB_SHA"]
     version = os.environ["ARTIFACT_TAG"].removeprefix("v")
