@@ -1,0 +1,109 @@
+-- #2088, with the hold of #2033: an element of a list of interface values
+-- lent by value is read by the callee as it was at the call also where the
+-- element holds another interface value, whatever the size of either. The
+-- element is `Big` (kept behind a pointer in the list) or `Small`, and the
+-- interface value in its field is `Wide` (kept behind a pointer in the
+-- field) or `Thin`. A function value the callee runs changes the inner
+-- value where it is, or replaces the element. Each line prints what the
+-- callee read before and after the change (the same number twice) and the
+-- length of the inner value's name; the four blocks differ only in that
+-- length. The callee used to read the changed inner value when it was
+-- `Wide`.
+func text(i: Int) -> String { return "text number {i} long enough for the heap" }
+interface Tag {
+    readonly func val_of() -> Int
+    readonly func name() -> String
+    func set(i: Int)
+}
+object Wide impl Tag {
+    var n: Int
+    var s: String
+    val a: Int
+    val b: Int
+    val c: Int
+    val d: Int
+    val e: Int
+    val f: Int
+    val g: Int
+    val h: Int
+    init(n: Int) { self.n = n  self.s = text(n)  self.a = 0 self.b = 0 self.c = 0 self.d = 0 self.e = 0 self.f = 0 self.g = 0 self.h = 0 }
+    readonly func val_of() -> Int { return self.n }
+    readonly func name() -> String { return self.s }
+    func set(i: Int) { self.n = i  self.s = text(i) }
+}
+object Thin impl Tag {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func val_of() -> Int { return self.n }
+    readonly func name() -> String { return "thin" }
+    func set(i: Int) { self.n = i }
+}
+func mkt(wide: Bool, i: Int) -> Tag {
+    if wide { return Wide(i) }
+    return Thin(i)
+}
+interface Shape {
+    readonly func area() -> Int
+    readonly func label() -> String
+    func touch(i: Int)
+    func swap(wide: Bool, i: Int)
+}
+object Big impl Shape {
+    var t: Tag
+    val a: Int
+    val b: Int
+    val c: Int
+    val d: Int
+    val e: Int
+    val f: Int
+    val g: Int
+    val h: Int
+    val i: Int
+    val j: Int
+    val k: Int
+    val l: Int
+    init(wide: Bool, n: Int) { self.t = mkt(wide, n)  self.a = 0 self.b = 0 self.c = 0 self.d = 0 self.e = 0 self.f = 0 self.g = 0 self.h = 0 self.i = 0 self.j = 0 self.k = 0 self.l = 0 }
+    readonly func area() -> Int { return self.t.val_of() }
+    readonly func label() -> String { return self.t.name() }
+    func touch(i: Int) { self.t.set(i) }
+    func swap(wide: Bool, i: Int) { self.t = mkt(wide, i) }
+}
+object Small impl Shape {
+    var t: Tag
+    init(wide: Bool, n: Int) { self.t = mkt(wide, n) }
+    readonly func area() -> Int { return self.t.val_of() }
+    readonly func label() -> String { return self.t.name() }
+    func touch(i: Int) { self.t.set(i) }
+    func swap(wide: Bool, i: Int) { self.t = mkt(wide, i) }
+}
+func mk(big: Bool, wide: Bool, i: Int) -> Shape {
+    if big { return Big(wide, i) }
+    return Small(wide, i)
+}
+func run(f: func() -> Void) { f() }
+func go(a: Shape, f: func() -> Void) -> Int {
+    val before = a.area()
+    run(f)
+    println("callee {before} {a.area()} {a.label().len()}")
+    return a.area()
+}
+func main() {
+    for big in [true, false] {
+        for wide in [true, false] {
+            println("big {big} wide {wide}")
+            var xs = [mk(big, wide, 40), mk(big, wide, 41), mk(not big, wide, 42)]
+            go(xs[0], func() { xs[0].touch(50) })
+            go(xs[2], func() { xs[2].touch(53) })
+            go(xs[0], func() { xs[0] = mk(not big, wide, 54) })
+            go(xs.get(1), func() { xs[1].touch(55) })
+            for x in xs {
+                go(x, func() { xs[0].touch(60)  xs[1].touch(61)  xs[2].touch(62) })
+            }
+            println("now {xs[0].area()} {xs[1].area()} {xs[2].area()}")
+            var sh: Shape = mk(big, wide, 1)
+            go(sh, func() { sh.touch(2) })
+            go(sh, func() { sh.swap(not wide, 3) })
+            println("now {sh.area()}")
+        }
+    }
+}

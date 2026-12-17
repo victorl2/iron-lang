@@ -1353,7 +1353,7 @@ static LirRecvLoadEntry *lir_collect_receiver_loads(IronLIR_Func *fn) {
                 in->call.arg_count > 0)
                 chain = in->call.args[0];
             else if (in->kind == IRON_LIR_CALL && !in->call.func_decl &&
-                     in->call.arg_count >= 2 &&
+                     (in->call.arg_count == 2 || iron_lir_hold_yields(fn, in)) &&
                      in->call.func_ptr != IRON_LIR_VALUE_INVALID &&
                      (ptrdiff_t)in->call.func_ptr < arrlen(fn->value_table) &&
                      fn->value_table[in->call.func_ptr] &&

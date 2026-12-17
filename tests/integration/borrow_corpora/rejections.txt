@@ -60,6 +60,7 @@ tests/integration/operand_kept/kept_interface_large_variant_cell.iron | E0377 | 
 tests/integration/operand_kept/kept_interface_list_element.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_interface_list_element_in_place.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_interface_list_element_method.iron | E0377 | correct-rejection
+tests/integration/operand_kept/kept_interface_list_element_nested.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_interface_nested.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_interface_values.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_interface_variant_size.iron | E0377 | correct-rejection
