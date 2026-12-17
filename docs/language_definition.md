@@ -9108,7 +9108,8 @@ every platform. The sign is kept when every digit is zero
 (`(-0.001).to_fixed(2)` is `"-0.00"`), NaN and the infinities give `"NaN"`,
 `"inf"` and `"-inf"`, and a negative `decimals` is a panic ("to_fixed with
 a negative number of decimals"). Pad the result for a column:
-`price.to_fixed(2).pad_left(10, " ")`.
+`price.to_fixed(2).pad_left(10, " ")`. For a `Float32`, convert first:
+`Float(x).to_fixed(2)`.
 
 ```iron
 func main() {
