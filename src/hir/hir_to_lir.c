@@ -1880,7 +1880,16 @@ static IronLIR_ValueId note_operand(HIR_to_LIR_Ctx *ctx, TempOwned **temps, Iron
     if (kind != HOLD_NONE && kind != HOLD_RC && fat_handle_value_source(ctx, av, &gen_source))
         kind = HOLD_NONE;
     if (kind == HOLD_NONE) {
+        ptrdiff_t before = arrlen(*temps);
         IronLIR_ValueId s = note_owned_temp(ctx, temps, given, av, span);
+        /* A temporary that is dropped after the operation is dropped from
+         * its slot, so a callee that takes the address is given the slot:
+         * given the address of the value it was stored from, a method
+         * that replaced a field of its receiver (`make().bump()`) changed
+         * one copy and the drop released the other, the old field a
+         * second time and the new one never (#2029). */
+        if (arrlen(*temps) == before + 1 && (*temps)[before].is_slot)
+            s = (*temps)[before].value;
         if (slot) *slot = s;
         return av;
     }
@@ -3722,6 +3731,96 @@ static void mark_address_argument(HIR_to_LIR_Ctx *ctx, bool **flags, int count, 
     (*flags)[i] = true;
 }
 
+/* The `shared` handle a place is reached through when an expression made
+ * that handle for this statement: `f().v`, `m.lock().get().inner.name`,
+ * `f().xs[i]`, `handles()[0].v`. The place is behind the handle, not in a
+ * temporary: a store to it, a method that changes it and a `var` parameter
+ * bound to it must reach the object the handle refers to. Returns where
+ * `place` holds that expression, or NULL when the place starts at a
+ * binding or goes through no such handle. */
+static IronHIR_Expr **place_temp_handle(IronHIR_Expr *place) {
+    IronHIR_Expr *e = place;
+    for (int guard = 0; e && guard < 64; guard++) {
+        IronHIR_Expr **child = e->kind == IRON_HIR_EXPR_FIELD_ACCESS ? &e->field_access.object
+                             : e->kind == IRON_HIR_EXPR_INDEX ? &e->index.array : NULL;
+        if (!child || !*child) break;
+        IronHIR_Expr *c = *child;
+        if (c->type && c->type->kind == IRON_TYPE_RC &&
+            c->kind != IRON_HIR_EXPR_FIELD_ACCESS && c->kind != IRON_HIR_EXPR_INDEX &&
+            c->kind != IRON_HIR_EXPR_IDENT && rc_expr_transfers_ownership(c))
+            return child;
+        e = c;
+    }
+    /* No call made a handle on the way, yet the place may still go through
+     * a handle read out of a temporary value (`handles()[0].v`,
+     * `make().handle.v`): that read is the reader's own count of the
+     * handle, and the place is behind it. The outermost such handle is the
+     * one the place is reached through. */
+    if (!place || iron_hir_expr_is_place(place)) return NULL;
+    e = place;
+    for (int guard = 0; e && guard < 64; guard++) {
+        IronHIR_Expr **child = e->kind == IRON_HIR_EXPR_FIELD_ACCESS ? &e->field_access.object
+                             : e->kind == IRON_HIR_EXPR_INDEX ? &e->index.array : NULL;
+        if (!child || !*child) return NULL;
+        IronHIR_Expr *c = *child;
+        if (c->type && c->type->kind == IRON_TYPE_RC)
+            return (c->kind == IRON_HIR_EXPR_FIELD_ACCESS || c->kind == IRON_HIR_EXPR_INDEX) &&
+                   rc_expr_transfers_ownership(c) ? child : NULL;
+        e = c;
+    }
+    return NULL;
+}
+
+/* A place reached through a handle an expression made (place_temp_handle)
+ * is made to start at a binding for as long as it is lowered: the handle
+ * is evaluated once, here, into a slot of its own, and the place names
+ * that slot. Lowered as a read instead, the object behind the handle was
+ * copied out and the handle released before the operation ran, so a
+ * method that changes its receiver, a `var` parameter and a list or map
+ * that is added to all worked on the copy: the change was lost, and what
+ * the change replaced was released once through the copy and again with
+ * the object (#2029).
+ *
+ * The handle is the caller's until the end of the statement (the scope,
+ * for a loan kept for a body), like any temporary something is lent
+ * from. place_handle_end puts the expression back: the tree is lowered
+ * again where a `defer` runs on another way out. */
+typedef struct { IronHIR_Expr **at; IronHIR_Expr *expr; } PlaceHandle;
+
+static PlaceHandle place_handle_begin(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *place, bool scoped,
+                                      Iron_Span span) {
+    PlaceHandle ph = { NULL, NULL };
+    if (!place || !ctx->current_block || block_is_terminated(ctx->current_block)) return ph;
+    IronHIR_Expr **at = place_temp_handle(place);
+    if (!at) return ph;
+    IronHIR_Expr *he = *at;
+    IronLIR_ValueId hv = lower_expr(ctx, he);
+    if (hv == IRON_LIR_VALUE_INVALID || !ctx->current_block ||
+        block_is_terminated(ctx->current_block))
+        return ph;
+    IronLIR_ValueId slot = emit_alloca_in_entry(ctx, he->type, "__place_handle", span);
+    iron_lir_store(ctx->current_func, ctx->current_block, slot, hv, span);
+    IronHIR_VarId vid = iron_hir_alloc_var(ctx->hir, "__place_handle", he->type, false);
+    hmput(ctx->var_alloca_map, vid, slot);
+    if (scoped && ctx->drop_stacks && ctx->defer_depth > 0) {
+        IronLIR_DropEntry owner = {0};
+        owner.alloca_id = hv;
+        owner.object_type = he->type;
+        owner.is_direct_value = true;
+        arrput(ctx->drop_stacks[ctx->defer_depth - 1], owner);
+    } else {
+        register_statement_temp(ctx, he->type, hv, span);
+    }
+    ph.at = at;
+    ph.expr = he;
+    *at = iron_hir_expr_ident(ctx->hir, vid, iron_hir_var_name(ctx->hir, vid), he->type, he->span);
+    return ph;
+}
+
+static void place_handle_end(PlaceHandle ph) {
+    if (ph.at) *ph.at = ph.expr;
+}
+
 /* A var argument supplies storage. Identifiers use the binding's slot,
  * while the C emitter addresses a field or index through its place chain. */
 static IronLIR_ValueId lower_storage_place(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *arg) {
@@ -3751,7 +3850,11 @@ static IronLIR_ValueId lower_storage_place(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *ar
 static IronLIR_ValueId lower_var_argument(HIR_to_LIR_Ctx *ctx, bool is_var, IronHIR_Expr *arg,
                                           int index, int count, bool **by_addr, int **scopes) {
     if (!is_var || !arg) return IRON_LIR_VALUE_INVALID;
+    /* A place behind a handle that an expression made is bound through
+     * that handle (#2029). */
+    PlaceHandle handle = place_handle_begin(ctx, arg, false, arg->span);
     IronLIR_ValueId place = lower_storage_place(ctx, arg);
+    place_handle_end(handle);
     if (place != IRON_LIR_VALUE_INVALID) {
         mark_address_argument(ctx, by_addr, count, index);
         if (!*scopes) {
@@ -6581,27 +6684,6 @@ static IronHIR_Expr *try_stmt_root(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
     }
 }
 
-/* The `shared` handle an assignment target reaches its place through when
- * an expression made it for this statement: `f().v = 1`,
- * `m.lock().get().inner.name = s`, `f().xs[i] = x`. Returns where the
- * target holds that expression, or NULL when the target starts at a
- * binding or goes through no such handle. */
-static IronHIR_Expr **assign_target_temp_handle(IronHIR_Expr *target) {
-    IronHIR_Expr *e = target;
-    for (int guard = 0; e && guard < 64; guard++) {
-        IronHIR_Expr **child = e->kind == IRON_HIR_EXPR_FIELD_ACCESS ? &e->field_access.object
-                             : e->kind == IRON_HIR_EXPR_INDEX ? &e->index.array : NULL;
-        if (!child || !*child) return NULL;
-        IronHIR_Expr *c = *child;
-        if (c->type && c->type->kind == IRON_TYPE_RC &&
-            c->kind != IRON_HIR_EXPR_FIELD_ACCESS && c->kind != IRON_HIR_EXPR_INDEX &&
-            c->kind != IRON_HIR_EXPR_IDENT && rc_expr_transfers_ownership(c))
-            return child;
-        e = c;
-    }
-    return NULL;
-}
-
 static IronLIR_ValueId lower_expr(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
     /* A value evaluated ahead of its statement (try_walk). */
     for (ptrdiff_t i = arrlen(ctx->try_hoists); i-- > 0;) {
@@ -6615,8 +6697,15 @@ static IronLIR_ValueId lower_expr(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
         return iron_lir_load(ctx->current_func, ctx->current_block, h->slot, h->type,
                              expr->span)->id;
     }
+    /* The receiver of a method is a place: one behind a handle that an
+     * expression made is reached through that handle (#2029). */
+    PlaceHandle recv_handle = { NULL, NULL };
+    if (expr && expr->kind == IRON_HIR_EXPR_METHOD_CALL)
+        recv_handle = place_handle_begin(ctx, expr->method_call.object,
+                                         expr->method_call.scoped_loan, expr->span);
     ptrdiff_t first = arrlen(ctx->statement_temps);
     IronLIR_ValueId result = lower_expr_inner(ctx, expr);
+    place_handle_end(recv_handle);
     if (arrlen(ctx->statement_temps) <= first || !expr || !expr->type) return result;
     bool copy = expr->kind == IRON_HIR_EXPR_METHOD_CALL && expr->method_call.method &&
                 strcmp(expr->method_call.method, "$copy") == 0;
@@ -7438,7 +7527,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
          * ran once for the old value of the field and once for the store,
          * a store below the first field went to a copy and was lost, and
          * the handle was never released (#1861). */
-        IronHIR_Expr **tmp_handle = assign_target_temp_handle(stmt->assign.target);
+        IronHIR_Expr **tmp_handle = place_temp_handle(stmt->assign.target);
         IronHIR_Expr *tmp_handle_expr = NULL;
         IronLIR_ValueId tmp_handle_slot = IRON_LIR_VALUE_INVALID;
         if (tmp_handle) {

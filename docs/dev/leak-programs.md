@@ -32,7 +32,8 @@ nothing alive: bindings and temporaries, calls and results, early returns,
 `break` and `continue`, the `Err` path of a `Result`, `defer`, lists, maps,
 sets, optionals, tuples, fields, `pub var` fields set through their setter,
 a field or an element stored through a handle a call returned (a guard's
-`get()`), `reduce` with an accumulator that owns storage, `heap` and
+`get()`), a field behind such a handle changed by a method, a `var`
+parameter or a `push`, `reduce` with an accumulator that owns storage, `heap` and
 `free`, enum payloads, generic
 objects, interface holders, closures, `shared` and `weak` handles and the
 cycles `weak` breaks, globals, `Mutex`, `RWLock`, `Channel`, tasks (awaited,

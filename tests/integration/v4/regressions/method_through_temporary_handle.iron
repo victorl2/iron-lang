@@ -1,0 +1,200 @@
+// #2029: a place reached through a `shared` handle that an expression made
+// for the statement (`f().leg`, `m.lock().get().fills`, `handles()[0].leg`)
+// is behind the handle, not in a temporary. A method that changes its
+// receiver, a `var` parameter, a list that is added to and a map that is
+// put into reach the shared object; the call runs once and its handle is
+// released at the end of the statement. The field was copied out and the
+// handle released first: the change went to the copy and was lost, and what
+// it replaced was released through the copy and again with the object.
+//
+// A temporary that is not behind a handle (`make().rename()`) is changed
+// and dropped as one value: the method changed one copy and the drop
+// released the other.
+object Leg {
+    var venue: String
+    init(n: Int) {
+        self.venue = "venue number {n} long enough for the heap"
+    }
+    func rename() -> Int {
+        self.venue = self.venue + "x"
+        return self.venue.len()
+    }
+}
+
+interface Tagged {
+    func retag(s: String) -> Int
+}
+
+object Tag impl Tagged {
+    var text: String
+    init(n: Int) {
+        self.text = "tag number {n} long enough for the heap"
+    }
+    func retag(s: String) -> Int {
+        self.text = self.text + s
+        return self.text.len()
+    }
+}
+
+nocopy object Ticket {
+    var note: String
+    init(n: Int) {
+        self.note = "ticket number {n} long enough for the heap"
+    }
+    func stamp() -> Int {
+        self.note = self.note + "s"
+        return self.note.len()
+    }
+    drop {
+        dropped += 1
+    }
+}
+
+object Order {
+    var leg: Leg
+    var legs: [Leg]
+    var by_name: Map[String, Leg]
+    var tag: Tagged
+    var ticket: Ticket
+    init(n: Int) {
+        self.leg = Leg(n)
+        self.legs = [Leg(n + 1)]
+        self.by_name = Map[String, Leg]()
+        self.tag = Tag(n)
+        self.ticket = Ticket(n)
+    }
+}
+
+object Desk {
+    var order: Order
+    var linked: shared Order
+    init(n: Int) {
+        self.order = Order(n)
+        self.linked = shared Order(n + 5)
+    }
+}
+
+var calls = 0
+var dropped = 0
+val book = shared Order(10)
+val desk = shared Desk(20)
+
+func current() -> shared Order {
+    calls += 1
+    return book
+}
+
+func current_desk() -> shared Desk {
+    calls += 1
+    return desk
+}
+
+func fresh(n: Int) -> shared Order {
+    calls += 1
+    return shared Order(n)
+}
+
+func books() -> [shared Order] {
+    calls += 1
+    return [book]
+}
+
+func make_order(n: Int) -> Order {
+    return Order(n)
+}
+
+func make_leg(n: Int) -> Leg {
+    return Leg(n)
+}
+
+func make_ticket(n: Int) -> Ticket {
+    return Ticket(n)
+}
+
+func extend(var leg: Leg) {
+    leg.venue = leg.venue + "v"
+}
+
+func add_leg(var legs: [Leg]) {
+    legs.push(Leg(99))
+}
+
+func on_exit(early: Bool) -> Int {
+    defer { current().leg.rename() }
+    if early { return 1 }
+    return 2
+}
+
+func in_generic[T](x: T) -> T {
+    current().leg.rename()
+    return x
+}
+
+func main() {
+    // A method that replaces a field of its receiver.
+    println("method: {current().leg.rename()} calls {calls} {book.leg.venue.len()}")
+    val n = current().leg.rename()
+    println("bound: {n} calls {calls} {book.leg.venue.len()}")
+    current().leg.rename()
+    println("statement: calls {calls} {book.leg.venue.len()}")
+    println("element: {current().legs[0].rename()} calls {calls} {book.legs[0].venue.len()}")
+    println("below a field: {current_desk().order.leg.rename()} calls {calls} {desk.order.leg.venue.len()}")
+    println("handle in a field: {current_desk().linked.leg.rename()} calls {calls} {desk.linked.leg.venue.len()}")
+    println("handle in a list: {books()[0].leg.rename()} calls {calls} {book.leg.venue.len()}")
+    println("interface: {current().tag.retag("ab")} {current().tag.retag("c")} calls {calls}")
+    println("nocopy: {current().ticket.stamp()} {current().ticket.stamp()} calls {calls}")
+
+    // A `var` parameter, a list and a map.
+    extend(current().leg)
+    println("var parameter: calls {calls} {book.leg.venue.len()}")
+    add_leg(current().legs)
+    current().legs.push(Leg(7))
+    println("list: calls {calls} {book.legs.len()}")
+    current().by_name.put("a", Leg(8))
+    println("map: calls {calls} {book.by_name.len()} {book.by_name.get("a").venue.len()}")
+
+    // Through a guard.
+    val m = Mutex(shared Order(30))
+    println("guard: {m.lock().get().leg.rename()}")
+    println("guard again: {m.lock().get().leg.rename()}")
+    m.lock().get().legs.push(Leg(31))
+    val g = m.lock()
+    println("guard list: {g.get().legs.len()}")
+
+    // Conditions, loops, `defer`, a lambda, a generic function.
+    var rounds = 0
+    while current().leg.rename() < 50 {
+        rounds += 1
+    }
+    println("while: rounds {rounds} {book.leg.venue.len()}")
+    if rounds > 100 and current().leg.rename() > 0 {
+        println("not reached")
+    }
+    println("skipped operand: {book.leg.venue.len()}")
+    println("defer: {on_exit(true)} {on_exit(false)} {book.leg.venue.len()}")
+    val f = func() -> Int { return current().leg.rename() + fresh(1).leg.rename() }
+    println("lambda: {f()} {in_generic(3)} {in_generic("s")} {book.leg.venue.len()}")
+
+    // An object nothing else holds: changed, then released with the handle
+    // at the end of the statement.
+    println("fresh: {fresh(40).leg.rename()} {fresh(41).legs.len()}")
+    println("fresh: dropped {dropped}")
+    println("fresh nocopy: {fresh(42).ticket.stamp()}")
+    println("fresh nocopy: dropped {dropped}")
+    extend(fresh(43).leg)
+    fresh(44).legs.push(Leg(45))
+    var total = 0
+    for i in range(20) {
+        total += fresh(i).leg.rename()
+        if i % 2 == 0 and fresh(i).leg.rename() > 3 { total += 1 }
+        if i % 7 == 0 { continue }
+        fresh(i).legs.push(Leg(i))
+        if i == 18 { break }
+    }
+    println("loop: {total} dropped {dropped}")
+
+    // A temporary that is not behind a handle.
+    println("temporary: {make_leg(50).rename()} {make_order(51).leg.rename()}")
+    println("temporary nocopy: {make_ticket(52).stamp()}")
+    println("end: dropped {dropped}")
+}

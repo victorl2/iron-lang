@@ -1262,6 +1262,71 @@ func tgt_same_$ID(h: shared Tgt_$ID) -> shared Tgt_$ID {
 }
 ''', when=listable)
 
+# A place reached through a `shared` handle that a call made for the
+# statement is the receiver of a method that replaces a field, is bound to
+# a `var` parameter, is a list that is added to (#2029): the change goes to
+# the shared object, what it replaces is released once, and the handle is
+# released at the end of the statement. A temporary that is not behind a
+# handle is changed and dropped as one value.
+scenario('method_through_temporary_handle', '''
+    val h = shared Mth_$ID(i)
+    var n = mth_same_$ID(h).inner.refill(i + 1)
+    mth_same_$ID(h).inner.refill(i + 2)
+    mth_same_$ID(h).items.push(mk(i + 3))
+    mth_var_$ID(mth_same_$ID(h).inner, i + 4)
+    n += mth_fresh_$ID(i).inner.refill(i + 5)
+    mth_fresh_$ID(i).items.push(mk(i + 6))
+    mth_var_$ID(mth_fresh_$ID(i).inner, i + 7)
+    n += mth_make_$ID(i).refill(i + 8)
+    n += mth_whole_$ID(i).inner.refill(i + 9)
+    val m = Mutex(shared Mth_$ID(i + 10))
+    n += m.lock().get().inner.refill(i + 11)
+    m.lock().get().items.push(mk(i + 12))
+    val g = m.lock()
+    val a = g.get()
+    return n + use(h.inner.slot) + h.items.len() + use(a.inner.slot) + a.items.len()
+''', decls='''
+object MthIn_$ID {
+    var slot: $T
+    init(i: Int) {
+        self.slot = mk(i)
+    }
+    func refill(i: Int) -> Int {
+        self.slot = mk(i)
+        return 1
+    }
+}
+
+object Mth_$ID {
+    var inner: MthIn_$ID
+    var items: [$T]
+    init(i: Int) {
+        self.inner = MthIn_$ID(i)
+        self.items = [mk(i + 1)]
+    }
+}
+
+func mth_fresh_$ID(i: Int) -> shared Mth_$ID {
+    return shared Mth_$ID(i)
+}
+
+func mth_same_$ID(h: shared Mth_$ID) -> shared Mth_$ID {
+    return h
+}
+
+func mth_make_$ID(i: Int) -> MthIn_$ID {
+    return MthIn_$ID(i)
+}
+
+func mth_whole_$ID(i: Int) -> Mth_$ID {
+    return Mth_$ID(i)
+}
+
+func mth_var_$ID(var x: MthIn_$ID, i: Int) {
+    x.slot = mk(i)
+}
+''', when=listable)
+
 # A `pub var` field is written through the setter the compiler makes for
 # it, which keeps a copy of its argument (#1827: the copy was missing for a
 # list, and the field and the caller's temporary freed one buffer).
