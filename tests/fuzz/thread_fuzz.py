@@ -2,9 +2,9 @@
 """The thread rule (B7) against its reference model (#1211,
 tests/fuzz/thread_model.py).
 
-    thread_fuzz.py run IRONC OUTDIR FIRST COUNT [-jN] [--reduce] [--handles] [--closures] [--globals] [--blocks] [--values] [--unfollowed] [--deep] [--objects] [--takes]
+    thread_fuzz.py run IRONC OUTDIR FIRST COUNT [-jN] [--reduce] [--handles] [--closures] [--globals] [--blocks] [--values] [--unfollowed] [--deep] [--objects] [--takes] [--places]
     thread_fuzz.py suite IRONC OUTDIR        fixed seeds and the stored cases
-    thread_fuzz.py show SEED [--handles] [--closures] [--globals] [--blocks] [--values] [--unfollowed] [--deep] [--objects] [--takes] [--single]
+    thread_fuzz.py show SEED [--handles] [--closures] [--globals] [--blocks] [--values] [--unfollowed] [--deep] [--objects] [--takes] [--places] [--single]
                                              print the program of a seed
     thread_fuzz.py cases IRONC OUTDIR        the stored cases only
 
@@ -88,6 +88,14 @@ the method named through its type, a function given it, or a field. A
 program with no `var` gets one. A use is the access of the `var` it was.
 Drawn from a stream of its own; goes with any other flag. `suite` runs it
 plain, with `--handles` and with `--closures`.
+
+With `--places` some accesses of a cell, by its handle, a field or a list
+element, are written one step further in or as something other than an
+assignment (#2168): a field of a part the cell holds by value, an element
+of a list it holds, any of them given to a `var` parameter, a method of
+the part called on it or named through its type, a method that changes
+the list. The access is the one it was. Drawn from a stream of its own;
+goes with any other flag. `suite` runs it plain and with `--handles`.
 
 Each program is generated as a tree, written as Iron, and checked with
 `ironc check --borrow-check`. The model runs the tree and lists its data
@@ -841,13 +849,45 @@ def object_forms(prog, seed):
     return tags
 
 
+def place_forms(prog, seed):
+    """The eighth writing (`--places`, #2168): most of the accesses of a
+    cell by its handle, a field or a list element, plain or by a method,
+    are written as one of tm.PLACES. Every one writes or reads the cell the plain access
+    does, so the run, the races and the documented verdict are those of
+    the program of the same seed without the flag, but for a task that
+    signals: only `h.f` before the signal keeps the shape of 6.9.8. Drawn
+    from a stream of its own. Returns the tags."""
+    r = random.Random(seed * 49979687 + 2168)
+    tags = {'places'}
+    hows = sorted(tm.PLACES)
+
+    def go(stmts):
+        res = []
+        for s in stmts:
+            if s[0] == 'acc' and s[1] in tm.PLACE_HANDLES and len(s) == 4 and r.random() < 0.7:
+                how = r.choice(hows)
+                tags.add('p:' + how)
+                s = s + (how,)
+            elif s[0] in ('spawn', 'spawnr'):
+                s = (s[0], s[1], go(s[2])) + tuple(s[3:])
+            elif s[0] in ('loop', 'if0', 'pfor'):
+                s = (s[0], go(s[1]))
+            res.append(s)
+        return res
+
+    prog.body = go(prog.body)
+    return tags
+
+
 def generate(seed, handles=False, closures=False, globals_=False, blocks=False, values=False,
-             deep=False, objects=False, unfollowed=False):
+             deep=False, objects=False, unfollowed=False, places=False):
     blocks = blocks or deep
     g = Gen(seed)
     p = g.program()
     if results_channel(p, seed):
         g.tags.add('results_channel')
+    if places:
+        g.tags |= place_forms(p, seed)
     if objects:
         g.tags |= object_forms(p, seed)
     if closures:
@@ -1348,6 +1388,63 @@ CASES = {
         ('spawn', 't', [('acc', 'vo:method', 'pos', 'w'), ('acc', 'vo:iface', 'meter', 'r')]),
         ('acc', 'vo:iface', 'meter', 'r'), ('await', 't'),
         ('acc', 'vo:static', 'pos', 'w'), ('acc', 'vo:part', 'pos', 'r')),
+    # #2168: a place in an object reached through a handle in a field,
+    # written by a `var` parameter, one step further in, by a method of a
+    # part or of a list, by the code beside a task or by the task.
+    '2168_var_argument': _case(
+        ('decl', 'new', C, None), ('decl', 'holder', 'box', C), ('decl', 'vholder', 'mine', C),
+        ('spawn', 't', [('acc', 'field', 'box', 'r')]),
+        ('acc', 'field', 'mine', 'w', 'arg'), ('await', 't')),
+    '2168_deeper_assignment': _case(
+        ('decl', 'new', C, None), ('decl', 'holder', 'box', C), ('decl', 'vholder', 'mine', C),
+        ('spawn', 't', [('acc', 'field', 'box', 'r', 'deep')]),
+        ('acc', 'field', 'mine', 'w', 'deep'), ('await', 't')),
+    '2168_element_assignment': _case(
+        ('decl', 'new', C, None), ('decl', 'holder', 'box', C), ('decl', 'vholder', 'mine', C),
+        ('spawn', 't', [('acc', 'field', 'box', 'r', 'item')]),
+        ('acc', 'field', 'mine', 'w', 'item'), ('await', 't')),
+    '2168_deeper_var_argument': _case(
+        ('decl', 'new', C, None), ('decl', 'holder', 'box', C), ('decl', 'vholder', 'mine', C),
+        ('spawn', 't', [('acc', 'field', 'box', 'r')]),
+        ('acc', 'field', 'mine', 'w', 'deeparg'), ('acc', 'field', 'mine', 'w', 'itemarg'),
+        ('await', 't')),
+    '2168_task_var_argument': _case(
+        ('decl', 'new', C, None), ('decl', 'holder', 'box', C), ('decl', 'vholder', 'mine', C),
+        ('spawn', 't', [('acc', 'field', 'box', 'w', 'arg')]),
+        ('acc', 'field', 'mine', 'r'), ('await', 't')),
+    '2168_task_capture_var_argument': _case(
+        ('decl', 'new', C, None), ('decl', 'vholder', 'mine', C),
+        ('spawn', 't', [('acc', 'direct', C, 'w', 'arg')]),
+        ('acc', 'field', 'mine', 'r'), ('await', 't')),
+    '2168_part_method': _case(
+        ('decl', 'new', C, None), ('decl', 'holder', 'box', C), ('decl', 'vholder', 'mine', C),
+        ('spawn', 't', [('acc', 'field', 'box', 'r')]),
+        ('acc', 'field', 'mine', 'w', 'part'), ('await', 't')),
+    '2168_list_method': _case(
+        ('decl', 'new', C, None), ('decl', 'holder', 'box', C), ('decl', 'list', 'cells', C),
+        ('spawn', 't', [('acc', 'field', 'box', 'r', 'item')]),
+        ('acc', 'elem', 'cells', 'w', 'push'), ('await', 't')),
+    '2168_task_type_named_method': _case(
+        ('decl', 'new', C, None), ('decl', 'holder', 'box', C), ('decl', 'vholder', 'mine', C),
+        ('spawn', 't', [('acc', 'field', 'box', 'w', 'static')]),
+        ('acc', 'field', 'mine', 'r', 'deep'), ('await', 't')),
+    '2168_alias_part_method': _case(
+        ('decl', 'new', C, None), ('decl', 'alias', 'twin', C),
+        ('spawn', 't', [('acc', 'direct', C, 'w', 'part')]),
+        ('acc', 'direct', 'twin', 'r'), ('await', 't')),
+    '2168_starter_alias_part_method': _case(
+        ('decl', 'new', C, None), ('decl', 'alias', 'twin', C),
+        ('spawn', 't', [('acc', 'direct', C, 'r')]),
+        ('acc', 'direct', 'twin', 'w', 'static'), ('await', 't')),
+    '2168_two_turns_part_method': _case(
+        ('decl', 'new', C, None),
+        ('loop', [('spawn', None, [('acc', 'direct', C, 'w', 'part')])])),
+    '2168_awaited_then_written': _case(
+        ('decl', 'new', C, None), ('decl', 'holder', 'box', C), ('decl', 'vholder', 'mine', C),
+        ('spawn', 't', [('acc', 'field', 'box', 'r', 'deep')]),
+        ('acc', 'field', 'mine', 'r', 'item'), ('await', 't'),
+        ('acc', 'field', 'mine', 'w', 'arg'), ('acc', 'field', 'mine', 'w', 'part'),
+        ('acc', 'field', 'mine', 'w', 'push')),
     # #1731, not closed: a function given the handle a global holds writes
     # through it, which is no write of the global.
     '1731_global_handle_argument': _gcase(
@@ -1465,18 +1562,18 @@ def shrink(ironc, outdir, name, prog, want):
 
 
 def _stem(handles, closures, globals_=False, blocks=False, values=False, deep=False,
-          objects=False, unfollowed=False):
+          objects=False, unfollowed=False, places=False):
     return ('x' if os.environ.get('THREAD_FUZZ_TAKES') == '1' else '') + \
-        ('u' if unfollowed else '') + ('o' if objects else '') + ('d' if deep else '') + ('v' if values else '') + ('b' if blocks else '') + ('g' if globals_ else '') + ('k' if closures else '') + \
+        ('p' if places else '') + ('u' if unfollowed else '') + ('o' if objects else '') + ('d' if deep else '') + ('v' if values else '') + ('b' if blocks else '') + ('g' if globals_ else '') + ('k' if closures else '') + \
         ('h' if handles else 't')
 
 
 def _job(a):
-    ironc, outdir, seed, handles, closures, globals_, blocks, values, deep, objects, unfollowed = a
-    prog = generate(seed, handles, closures, globals_, blocks, values, deep, objects, unfollowed)
+    ironc, outdir, seed, handles, closures, globals_, blocks, values, deep, objects, unfollowed, places = a
+    prog = generate(seed, handles, closures, globals_, blocks, values, deep, objects, unfollowed, places)
     try:
         res = classify(ironc, outdir,
-                       f"{_stem(handles, closures, globals_, blocks, values, deep, objects, unfollowed)}{seed}", prog)
+                       f"{_stem(handles, closures, globals_, blocks, values, deep, objects, unfollowed, places)}{seed}", prog)
     except Exception as e:  # a generator fault: a name out of scope
         res = {'status': 'other', 'why': f'model: {e!r}', 'path': ''}
     res['seed'] = seed
@@ -1485,9 +1582,9 @@ def _job(a):
 
 
 def run(ironc, outdir, seeds, jobs=1, reduce=False, quiet=False, handles=False, closures=False,
-        globals_=False, blocks=False, values=False, deep=False, objects=False, unfollowed=False):
+        globals_=False, blocks=False, values=False, deep=False, objects=False, unfollowed=False, places=False):
     os.makedirs(outdir, exist_ok=True)
-    work = [(ironc, outdir, s, handles, closures, globals_, blocks, values, deep, objects, unfollowed)
+    work = [(ironc, outdir, s, handles, closures, globals_, blocks, values, deep, objects, unfollowed, places)
             for s in seeds]
     if jobs > 1:
         from concurrent.futures import ProcessPoolExecutor
@@ -1513,9 +1610,9 @@ def run(ironc, outdir, seeds, jobs=1, reduce=False, quiet=False, handles=False, 
                 os.remove(r['path'])
         elif r['status'] in ('MISSED', 'SPLIT') and reduce:
             shrink(ironc, outdir,
-                   f"{_stem(handles, closures, globals_, blocks, values, deep, objects, unfollowed)}{r['seed']}",
+                   f"{_stem(handles, closures, globals_, blocks, values, deep, objects, unfollowed, places)}{r['seed']}",
                    generate(r['seed'], handles, closures, globals_, blocks, values, deep, objects,
-                            unfollowed),
+                            unfollowed, places),
                    r['status'])
     for (status, sig), seeds in sorted(groups.items(), key=lambda kv: (kv[0][0], -len(kv[1]))):
         if status not in ('MISSED', 'ELIDE', 'SPLIT') and quiet:
@@ -1528,6 +1625,7 @@ def run(ironc, outdir, seeds, jobs=1, reduce=False, quiet=False, handles=False, 
            ', globals through blocks' if blocks else ', globals' if globals_ and not values and not unfollowed else '') +
           (', values that hide state' if closures else '') +
           (', `var` objects' if objects else '') +
+          (', places in an object' if places else '') +
           (' (shared handles): ' if handles else ': ') + ', '.join(f'{k} {v}' for k, v in sorted(tot.items())), flush=True)
     return results, tot
 
@@ -1540,7 +1638,7 @@ NO_RACE = {'1467_one_thread', 'stored_field_ordered', 'stored_global_ordered', '
            '1505_receiver_beside_new_send', '1505_new_send_after_handle', '1318_readers', '1318_distinct_holders', '1318_signal_then_other_object',
            '1324_lock_holds_holder', '1343_lock_twice', '1722_destructured_sibling',
            '1829_awaited_then_read', '1763_threadsafe_field_under_lock',
-           '1763_unfollowed_first_thread'}
+           '1763_unfollowed_first_thread', '2168_awaited_then_written'}
 GAPS = {'1731_global_handle_argument': 'docs/dev/BORROW-CHECK.md, #1731',
         '1763_threadsafe_function_writes_global': 'docs/dev/BORROW-CHECK.md, #2175'}
 
@@ -1585,9 +1683,10 @@ def main(argv):
     deep = '--deep' in argv
     objects = '--objects' in argv
     unfollowed = '--unfollowed' in argv
+    places = '--places' in argv
     if len(argv) >= 3 and argv[1] == 'show':
         prog = generate(int(argv[2]), handles, closures, globals_, blocks, values, deep, objects,
-                        unfollowed)
+                        unfollowed, places)
         print(tm.render(prog.like(split='--single' not in argv))[0])
         return 0
     if len(argv) < 4:
@@ -1631,12 +1730,16 @@ def main(argv):
             if tot.get('MISSED') or tot.get('ELIDE') or tot.get('loose') or tot.get('other', 0) > 20:
                 bad += 1
         del os.environ['THREAD_FUZZ_TAKES']
+        for h in (False, True):
+            _, tot = run(ironc, outdir, range(1, 401), jobs, handles=h, places=True)
+            if tot.get('MISSED') or tot.get('ELIDE') or tot.get('loose') or tot.get('other', 0) > 20:
+                bad += 1
         return 1 if bad else 0
     if mode == 'run':
         first, count = int(argv[4]), int(argv[5])
         _, tot = run(ironc, outdir, range(first, first + count), jobs, '--reduce' in argv,
                      handles=handles, closures=closures, globals_=globals_, blocks=blocks,
-                     values=values, deep=deep, objects=objects, unfollowed=unfollowed)
+                     values=values, deep=deep, objects=objects, unfollowed=unfollowed, places=places)
         return 1 if tot.get('MISSED') or tot.get('ELIDE') or tot.get('SPLIT') else 0
     print(__doc__)
     return 2

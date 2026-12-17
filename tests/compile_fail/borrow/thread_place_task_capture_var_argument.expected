@@ -1,0 +1,1 @@
+error[E0379]: this `Cell` is reached through a field, so the checker cannot tell it from the `shared Cell` task `t` uses while it may run

@@ -1,0 +1,41 @@
+-- B7: `take()` empties a map the object holds, by the code beside a task
+-- that reads the map through another handle to the object (#2168).
+object Cell {
+    var v: Int
+    var m: Map[Int, Int]
+    init(v: Int) {
+        self.v = v
+        self.m = Map[Int, Int]()
+    }
+}
+
+object Holder {
+    val c: shared Cell
+    init(c: shared Cell) {
+        self.c = c
+    }
+}
+
+func count(m: Map[Int, Int]) -> Int {
+    return m.len()
+}
+
+//iron:borrow
+func main() {
+    val cell = shared Cell(1)
+    for i in range(2000) {
+        cell.m.put(i, i)
+    }
+    val holder = shared Holder(cell)
+    var vh = Holder(cell)
+    val t = spawn("t") {
+        var n = 0
+        for i in range(200000) {
+            n += count(holder.c.m)
+        }
+        return n
+    }
+    val gone = vh.c.m.take()
+    val r = await t
+    println("{gone.len()} {r > 0}")
+}

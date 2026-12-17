@@ -1,0 +1,21 @@
+-- B7: `take()` empties a global map, so a task that takes it writes the
+-- global while the code that started it reads it (#2168).
+var book: Map[Int, Int] = Map[Int, Int]()
+
+//iron:borrow
+func main() {
+    val t = spawn("t") {
+        var n = 0
+        for i in range(200000) {
+            val m = book.take()
+            n += m.len()
+        }
+        return n
+    }
+    var seen = 0
+    for i in range(200000) {
+        seen += book.len()
+    }
+    val r = await t
+    println("{seen} {r}")
+}

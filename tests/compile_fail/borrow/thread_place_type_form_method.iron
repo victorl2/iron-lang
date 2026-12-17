@@ -1,0 +1,43 @@
+-- B7: the task calls a method of a part of the object, named through its
+-- type, while the code beside it reads the object (#2168).
+object Inner {
+    var v: Int
+    init() {
+        self.v = 0
+    }
+    func bump() {
+        self.v += 1
+    }
+}
+
+object Cell {
+    var v: Int
+    var inner: Inner
+    var items: [Int]
+    init(v: Int) {
+        self.v = v
+        self.inner = Inner()
+        self.items = [1, 2]
+    }
+}
+
+object Holder {
+    val c: shared Cell
+    init(c: shared Cell) {
+        self.c = c
+    }
+}
+
+//iron:borrow
+func main() {
+    val cell = shared Cell(0)
+    val holder = shared Holder(cell)
+    var vh = Holder(cell)
+    val t = spawn("t") {
+        Inner.bump(holder.c.inner)
+        return 0
+    }
+    println("{vh.c.inner.v}")
+    await t
+    println("{vh.c.v}")
+}
