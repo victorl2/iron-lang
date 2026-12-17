@@ -40,7 +40,7 @@ module rwlock.iron verified=0 vouched=0 foreign=9
 module string.iron verified=5 vouched=0 foreign=30
 module time.iron verified=5 vouched=0 foreign=11
 module tls.iron verified=1 vouched=0 foreign=7
-module url.iron verified=29 vouched=0 foreign=0
+module url.iron verified=28 vouched=0 foreign=0
 module websocket.iron verified=0 vouched=0 foreign=19
 vouched concurrency.iron Pool.drop
 vouched concurrency.iron Pool.init

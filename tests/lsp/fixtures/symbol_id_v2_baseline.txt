@@ -906,10 +906,12 @@ tuple_return_smoke.iron	tuple_return_smoke.main	FUNCTION
 tuple_wildcard_destructure.iron	tuple_wildcard_destructure.main	FUNCTION
 tuple_wildcard_destructure.iron	tuple_wildcard_destructure.pair	FUNCTION
 url_parse_basic.iron	url_parse_basic.main	FUNCTION
+url_parse_basic.iron	url_parse_basic.port_text	FUNCTION
 url_parse_ipv6.iron	url_parse_ipv6.main	FUNCTION
 url_percent.iron	url_percent.main	FUNCTION
 url_resolve.iron	url_resolve.check_resolve	FUNCTION
 url_resolve.iron	url_resolve.main	FUNCTION
+url_resolve.iron	url_resolve.resolved	FUNCTION
 value_range_compress.iron	value_range_compress.Dot	TYPE
 value_range_compress.iron	value_range_compress.Particle	INTERFACE
 value_range_compress.iron	value_range_compress.Pixel	TYPE
