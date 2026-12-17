@@ -3781,6 +3781,25 @@ the hold instead of the place:
 - So a list owned by a large variant is pinned from the copy, and growing
   it under the call stops the program as it does for a small variant
   (`stopped_interface_large_variant_list_grows`).
+- The hold of an element of a list of interface values (#2033) is
+  `$match_hold(element, key, value)` too, without a result: three operands
+  and no result is that hold, three and a result this one
+  (`iron_lir_hold_yields`), and a hold that goes back to the place loses
+  its third operand. That hold gives the operation the key already, with a
+  copy of a large implementor the function keeps, so the element itself
+  needs nothing more. Its glue (`_lent_pin_elem`) takes an interface value
+  the element holds, in the key or in that copy, as `_lent_take` does:
+  the callee read the inner value where the list keeps it otherwise
+  (`kept_interface_list_element_nested`).
+- An interface with an implementor that is or holds a `nocopy` object
+  (`iron_type_nocopy_part`: a lock, a channel, a file, an object declared
+  `nocopy`) is not taken: `emit_iface_lent_takes` is false for it and the
+  callee is lent the cell where the caller keeps it, as before #2088. The
+  copy would be a second set of bytes of a value there may be one of, and
+  the callee would read it after the `drop` block of the caller's had run
+  (`kept_interface_large_variant_nocopy`). A small variant is lent that
+  way already, by its bytes: that is #2320, and the difference between
+  the sizes stays for such an interface until it is closed.
 - Cost, measured with callgrind on a release build (`--release`), one
   call of `read(l, f)` with a large variant of nine `Int` fields: see the
   pull request of #2088. It falls only on calls that are held and whose

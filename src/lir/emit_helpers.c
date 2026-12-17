@@ -2733,6 +2733,89 @@ static bool lent_fields_take(EmitCtx *ctx, struct Iron_ObjectDecl *od, int depth
     return false;
 }
 
+/* Whether a value of type `t` holds, by value, a part that the keep of a
+ * lent value neither retains nor pins and whose release runs code or
+ * gives a resource back: a lock, a channel, a file, an object declared
+ * `nocopy` (a `Box` aside, whose cell is pinned) or one with a `drop`
+ * block. A copy of the cell of such a value would be a second set of
+ * bytes of that part, read by the callee after the `drop` of the caller's
+ * has run when the caller's variable is changed where it is (#2320).
+ * `seen`: the interfaces on the way (stb_ds), which are not walked again. */
+static bool lent_fields_unkept(EmitCtx *ctx, struct Iron_ObjectDecl *od, const char ***seen,
+                               int depth);
+
+static bool lent_type_unkept(EmitCtx *ctx, const Iron_Type *t, const char ***seen, int depth) {
+    if (!t || depth > 24) return false;
+    if (t->kind == IRON_TYPE_RC || t->kind == IRON_TYPE_WEAK_RC || emit_type_is_rc_like(t) ||
+        t->kind == IRON_TYPE_STRING || emit_type_is_string_like(t) || t->kind == IRON_TYPE_FUNC ||
+        emit_field_is_owned_list(t))
+        return false;
+    if (emit_type_is_bvec(t)) return lent_type_unkept(ctx, t->array.elem, seen, depth + 1);
+    if (t->kind == IRON_TYPE_ARRAY) return lent_type_unkept(ctx, t->array.elem, seen, depth + 1);
+    if (t->kind == IRON_TYPE_NULLABLE) return lent_type_unkept(ctx, t->nullable.inner, seen, depth + 1);
+    if (t->kind == IRON_TYPE_TUPLE) {
+        for (int i = 0; i < t->tuple.elem_count; i++)
+            if (lent_type_unkept(ctx, t->tuple.elem_types ? t->tuple.elem_types[i] : NULL, seen,
+                                 depth + 1))
+                return true;
+        return false;
+    }
+    if (t->kind == IRON_TYPE_ENUM) {
+        Iron_EnumDecl *ed = t->enu.decl;
+        if (!ed || !ed->has_payloads) return false;
+        for (int j = 0; j < ed->variant_count; j++) {
+            Iron_EnumVariant *ev = (Iron_EnumVariant *)ed->variants[j];
+            for (int k = 0; k < ev->payload_count; k++) {
+                if (t->enu.payload_is_boxed && t->enu.payload_is_boxed[j] &&
+                    t->enu.payload_is_boxed[j][k])
+                    continue;
+                Iron_Type *pt = (t->enu.variant_payload_types && t->enu.variant_payload_types[j])
+                                ? t->enu.variant_payload_types[j][k] : NULL;
+                if (pt && pt->kind != IRON_TYPE_VOID && lent_type_unkept(ctx, pt, seen, depth + 1))
+                    return true;
+            }
+        }
+        return false;
+    }
+    if (t->kind == IRON_TYPE_INTERFACE) {
+        Iron_IfaceEntry *e = iface_entry_of(ctx, t);
+        if (!e) return false;
+        for (int i = 0; i < (int)arrlen(*seen); i++)
+            if (strcmp((*seen)[i], e->iface_name) == 0) return false;
+        arrput(*seen, e->iface_name);
+        for (int j = 0; j < e->impl_count; j++) {
+            Iron_IfaceImpl *im = &e->impls[j];
+            if (!im->is_alive || !im->decl) continue;
+            if (im->decl->is_nocopy || od_has_lir_method(ctx, im->decl, "drop", NULL, 0) ||
+                lent_fields_unkept(ctx, im->decl, seen, depth + 1))
+                return true;
+        }
+        return false;
+    }
+    if (t->kind == IRON_TYPE_OBJECT && t->object.decl) {
+        struct Iron_ObjectDecl *od = t->object.decl;
+        if (od->name && (strcmp(od->name, "Map") == 0 || strcmp(od->name, "Set") == 0)) return false;
+        if (emit_field_is_box(t)) return false;
+        if (emit_resource_field_kind(t) || (od->name && strcmp(od->name, "FileHandle") == 0))
+            return true;
+        if (od->is_nocopy || od_has_lir_method(ctx, od, "drop", NULL, 0)) return true;
+        return lent_fields_unkept(ctx, od, seen, depth + 1);
+    }
+    return false;
+}
+
+static bool lent_fields_unkept(EmitCtx *ctx, struct Iron_ObjectDecl *od, const char ***seen,
+                               int depth) {
+    if (!od || depth > 24) return false;
+    for (int i = 0; i < od->field_count; i++) {
+        Iron_Field *f = (Iron_Field *)od->fields[i];
+        Iron_Type *ft = emit_field_type(f);
+        if (!ft || !f->name) continue;
+        if (lent_type_unkept(ctx, ft, seen, depth)) return true;
+    }
+    return false;
+}
+
 bool emit_iface_lent_takes(EmitCtx *ctx, const Iron_Type *it) {
     Iron_IfaceEntry *e = iface_entry_of(ctx, it);
     if (!e) return false;
@@ -2741,6 +2824,15 @@ bool emit_iface_lent_takes(EmitCtx *ctx, const Iron_Type *it) {
     /* An interface reached again while it is looked at lies behind one of
      * its own cells: a value cannot hold itself inline. */
     if (known >= 0) return ctx->lent_takes[known].value != 0;
+    /* A value with a part the keep does not keep is lent where the caller
+     * keeps it, as before (lent_type_unkept). */
+    const char **seen = NULL;
+    bool unkept = lent_type_unkept(ctx, it, &seen, 0);
+    arrfree(seen);
+    if (unkept) {
+        shput(ctx->lent_takes, ic, 0);
+        return false;
+    }
     shput(ctx->lent_takes, ic, 2);
     bool takes = false;
     for (int j = 0; j < e->impl_count && !takes; j++) {

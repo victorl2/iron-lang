@@ -57,6 +57,7 @@ tests/integration/operand_kept/kept_interface_changed_in_cell.iron | E0377 | cor
 tests/integration/operand_kept/kept_interface_changed_in_place.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_interface_in_element.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_interface_large_variant_cell.iron | E0377 | correct-rejection
+tests/integration/operand_kept/kept_interface_large_variant_nocopy.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_interface_list_element.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_interface_list_element_in_place.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_interface_list_element_method.iron | E0377 | correct-rejection
