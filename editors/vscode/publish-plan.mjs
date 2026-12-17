@@ -16,8 +16,8 @@
 // - the version must be higher than every version listed. When it is the
 //   highest one listed, only the targets that are not listed yet are
 //   uploaded, which is how a rerun finishes a partial upload;
-// - a lower version, an extension that is not listed (the first upload is
-//   made by hand) or a listing that cannot be read is refused.
+// - a lower version, an extension that is not listed (which is also how a
+//   wrong identifier looks) or a listing that cannot be read is refused.
 //
 // Prints the plan, and writes `packages` (the files to upload, one per line)
 // to $GITHUB_OUTPUT when it is set. docs/dev/vscode-marketplace.md.
@@ -42,7 +42,7 @@ export function compare(a, b) {
 // listing: the `versions` of the Marketplace's answer, [{ version, targetPlatform }].
 // Returns the targets to upload and the targets already there.
 export function plan(version, targets, listing) {
-  if (!Array.isArray(listing)) throw new Error(`${extensionId} is not listed on the Marketplace: its first upload is made by hand`);
+  if (!Array.isArray(listing)) throw new Error(`${extensionId} is not listed on the Marketplace: refusing (a wrong identifier, or the listing cannot be seen)`);
   if (listing.length === 0) throw new Error(`${extensionId} is listed without any version: refusing to guess`);
   const highest = listing.map(entry => entry.version).reduce((a, b) => (compare(a, b) >= 0 ? a : b));
   const order = compare(version, highest);
