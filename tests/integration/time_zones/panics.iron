@@ -1,0 +1,42 @@
+-- The arithmetic of dates and instants that has no answer stops the
+-- program and says which function refused (manual 9.6.3); so does a Zone
+-- built field by field with a number that is no zone of the table.
+--
+-- time_dates_and_zones.sh runs the program once per case. A case is a line
+-- that ends in `-- @case NAME | MESSAGE`: the program run with NAME must
+-- print "before", stop with MESSAGE and never print "after".
+import time
+
+func pick(n: Int) -> Int {
+    return n
+}
+
+func main(args: [String]) {
+    val name = args[0]
+    println("before")
+    val first = Date.of(1, 1, 1).expect("date")
+    val last = Date.of(9999, 12, 31).expect("date")
+    val lowest = Instant(-9223372036854775807 - 1)
+    val highest = Instant(9223372036854775807)
+    val wrong = Zone(pick(9), 0)
+    if name == "add_days_after" { println("{last.add_days(pick(1))}") }                           -- @case add_days_after | Date.add_days: the result is outside the years 1 to 9999
+    if name == "add_days_before" { println("{first.add_days(pick(-1))}") }                        -- @case add_days_before | Date.add_days: the result is outside the years 1 to 9999
+    if name == "add_days_huge" { println("{first.add_days(pick(9223372036854775807))}") }         -- @case add_days_huge | Date.add_days: the result is outside the years 1 to 9999
+    if name == "add_days_wraps" { println("{Date(pick(5)).add_days(pick(9223372036854775807))}") } -- @case add_days_wraps | Date.add_days: the result is outside the years 1 to 9999
+    if name == "plus_after" { println("{highest.plus(Duration.millis(pick(1)))}") }               -- @case plus_after | Instant.plus: the result is outside the range of an Instant
+    if name == "plus_before" { println("{lowest.plus(Duration.millis(pick(-1)))}") }              -- @case plus_before | Instant.plus: the result is outside the range of an Instant
+    if name == "plus_huge" { println("{Instant(0).plus(Duration.millis(pick(9223372036855)))}") } -- @case plus_huge | Instant.plus: the result is outside the range of an Instant
+    if name == "minus_before" { println("{lowest.minus(Duration.millis(pick(1)))}") }             -- @case minus_before | Instant.minus: the result is outside the range of an Instant
+    if name == "minus_lowest" { println("{Instant(0).minus(Duration.millis(pick(-9223372036854775807 - 1)))}") } -- @case minus_lowest | Instant.minus: the result is outside the range of an Instant
+    if name == "minus_after" { println("{highest.minus(Duration.millis(pick(-1)))}") }            -- @case minus_after | Instant.minus: the result is outside the range of an Instant
+    if name == "since_far" { println("{highest.since(Instant(pick(-1))).to_ms()}") }              -- @case since_far | Instant.since: the two instants are too far apart
+    if name == "since_far_back" { println("{lowest.since(Instant(pick(1))).to_ms()}") }           -- @case since_far_back | Instant.since: the two instants are too far apart
+    if name == "zone_name" { println("{wrong.name()}") }                                          -- @case zone_name | Zone: not a zone of the time zone table
+    if name == "zone_offset" { println("{wrong.offset_at(highest)}") }                            -- @case zone_offset | Zone: not a zone of the time zone table
+    if name == "zone_to_instant" { println("{wrong.to_instant(DateTime(Date(0), TimeOfDay(0))).is_ok()}") } -- @case zone_to_instant | Zone: not a zone of the time zone table
+    -- The largest steps that do have an answer.
+    if name == "none" {
+        println("{first.add_days(pick(3652058))} {lowest.plus(Duration.millis(pick(9223372036854)))} {highest.since(Instant(pick(0))).to_ms()} {lowest.since(Instant(pick(0))).to_ms()} {highest.minus(Duration.millis(pick(9223372036854)))}")
+    }
+    println("after")
+}

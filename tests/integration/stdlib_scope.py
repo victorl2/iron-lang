@@ -63,6 +63,9 @@ def test(work):
             # (tls.iron comes with http and websocket only, and decimal.iron
             # has top-level helpers that only a program importing it holds)
             excluded = {"raylib"} if file == "all_modules.iron" else {"json", "ml", "tls", "decimal"}
+            # (so have time.iron and its zone table, which comes with time)
+            if file != "all_modules.iron":
+                excluded = excluded | {"time", "time_zones"}
             reserved = set().union(*(v for k, v in helpers.items() if k not in excluded))
             duplicate = words & reserved
             if file == "raylib.iron" and form.startswith(("func", "var")):

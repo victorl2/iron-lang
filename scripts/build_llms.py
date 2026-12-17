@@ -72,7 +72,7 @@ STDLIB_DIR = REPO / "src" / "stdlib"
 PRIMARY_MODULES = {
     "io": "Files, directories, and paths: read, write, copy, move, list, file info",
     "math": "Math functions and constants on the Math object",
-    "time": "Clock, sleep, timers, durations",
+    "time": "Clock, sleep, timers, durations; calendar dates, times of day, instants, ISO 8601, time zones",
     "os": "The process environment: environment variables",
     "atomic": "AtomicInt and AtomicBool: lock-free counters and flags shared between tasks",
     "log": "Leveled logging",
@@ -119,6 +119,7 @@ OPTIONAL_MODULES = {
     "ml_optim": "ml: optimizers and learning-rate schedulers",
     "ml_data": "ml: datasets, samplers, transforms and the data loader",
     "ml_serialize": "ml: archives and checkpoints in LibTorch's format",
+    "time_zones": "time: the generated table of the zones Zone.named knows (no declarations to call)",
 }
 
 SUMMARY = (

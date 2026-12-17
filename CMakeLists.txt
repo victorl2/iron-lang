@@ -3350,6 +3350,14 @@ if(Python3_EXECUTABLE)
                 $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
         set_tests_properties(test_decimal PROPERTIES
             LABELS "stdlib" TIMEOUT 900 PASS_REGULAR_EXPRESSION "decimal OK")
+        # Calendar dates, times of day, instants and time zones: the whole
+        # calendar, ISO 8601 text, range ends, and every change of the
+        # clocks of the embedded zones against Python's zoneinfo (#1818).
+        add_test(NAME test_time_dates_and_zones
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/time_dates_and_zones.sh
+                $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
+        set_tests_properties(test_time_dates_and_zones PROPERTIES
+            LABELS "stdlib" TIMEOUT 900 PASS_REGULAR_EXPRESSION "time_dates_and_zones OK")
         # Map and a missing key: find(key) gives a V? for every value a map
         # copies out and is refused where it has no answer, and get(key)
         # stops the program with the Iron line (#1874).
