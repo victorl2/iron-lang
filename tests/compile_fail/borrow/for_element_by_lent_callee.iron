@@ -1,5 +1,5 @@
 -- B3 (#1538): the loop variable is lent to a function that replaces the element
--- (the note from #2050).
+-- A default build keeps the element for the call (#2136); the checker rejects it (from #2050).
 func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 enum Tree { Leaf(String), Fork(Tree, Tree) }
 func tl(t: Tree) -> Int {

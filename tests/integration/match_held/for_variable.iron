@@ -1,0 +1,89 @@
+-- #2136: the subject of the match is the variable of a `for` loop, or a
+-- part of it, and a function the arm calls replaces the element the
+-- variable copied. The hold is taken on the element, so the payload the
+-- arm reads in place is released when the arm ends, on every way out.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+enum Tree { Leaf(String), Fork(Tree, Tree) }
+func tl(t: Tree) -> Int {
+    match t {
+        Tree.Leaf(s) -> { return s.upper().len() }
+        Tree.Fork(l, r) -> { return tl(l) + tl(r) }
+    }
+}
+func pair(i: Int) -> Tree { return Tree.Fork(Tree.Leaf(name(i)), Tree.Leaf(name(i + 1))) }
+object Grove {
+    var t: Tree
+    var n: Int
+    init(i: Int) {
+        self.t = pair(i)
+        self.n = i
+    }
+}
+var at: Int = 0
+var ts: [Tree] = [pair(1), pair(3), pair(5), pair(7)]
+var fs: [Tree; 2] = [pair(1), pair(3)]
+var gs: [Grove] = [Grove(1), Grove(3)]
+func change() {
+    ts[at] = Tree.Leaf(name(9))
+    at += 1
+}
+func change_fixed() {
+    fs[at] = Tree.Leaf(name(9))
+    at += 1
+}
+func change_grove() {
+    gs[at] = Grove(9)
+    at += 1
+}
+func first() -> Int {
+    for t in ts {
+        match t {
+            Tree.Fork(l, r) -> {
+                change()
+                if at == 3 {
+                    return tl(r)
+                }
+                if at == 2 {
+                    continue
+                }
+                println("list {tl(l)}")
+            }
+            Tree.Leaf(s) -> { println("leaf") }
+        }
+    }
+    return 0
+}
+func main() {
+    println("returned {first()}")
+    println("list now {tl(ts[0])} {tl(ts[3])}")
+    at = 0
+    for t in fs {
+        match t {
+            Tree.Fork(l, r) -> {
+                change_fixed()
+                println("fixed {tl(l)}")
+                if at == 1 {
+                    break
+                }
+            }
+            Tree.Leaf(s) -> { println("leaf") }
+        }
+    }
+    at = 0
+    for g in gs {
+        match g.t {
+            Tree.Fork(l, r) -> {
+                match l {
+                    Tree.Leaf(s) -> {
+                        change_grove()
+                        println("part {s.upper().len()}")
+                    }
+                    Tree.Fork(a, b) -> { println("fork") }
+                }
+                println("part {tl(r)}")
+            }
+            Tree.Leaf(s) -> { println("leaf") }
+        }
+    }
+    println("done")
+}

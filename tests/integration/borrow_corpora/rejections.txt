@@ -20,6 +20,7 @@ tests/integration/match_held/element_assigned.iron | E0377 | correct-rejection
 tests/integration/match_held/element_field.iron | E0377 | correct-rejection
 tests/integration/match_held/element_get.iron | E0377 | correct-rejection
 tests/integration/match_held/fixed_array_element.iron | E0377 | correct-rejection
+tests/integration/match_held/for_variable.iron | E0377 | correct-rejection
 tests/integration/match_held/function_value.iron | E0377 | correct-rejection
 tests/integration/match_held/handle_released.iron | E0377 | correct-rejection
 tests/integration/match_held/holder_replaced.iron | E0377 | correct-rejection
@@ -36,6 +37,7 @@ tests/integration/match_held_quiet.iron | E0377 | over-rejection
 tests/integration/operand_kept/kept_callee_list_element.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_callee_strings.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_callee_values.iron | E0377 | correct-rejection
+tests/integration/operand_kept/kept_carried_for_variable.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_carried_values.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_function_values.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_handles_and_values.iron | E0377 | correct-rejection

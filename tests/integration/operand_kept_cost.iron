@@ -229,6 +229,93 @@ func kept_copy_to_writer(y: shared Yard) -> Int { return grove_size_then_rename(
 func quiet_copy_fixed_to_reader(y: shared Yard) -> Int { return pair_size(y.pair) }
 func kept_copy_fixed_to_writer(y: shared Yard) -> Int { return pair_size_then_rename(y.pair) }
 
+-- The variable of a `for` loop is the element it copied (#2136): lent to
+-- a function that changes a place that is not its own, the element is
+-- kept as `ts[i]` would be (a copy out of a list, a hold of the place in
+-- an array of fixed size). Nothing is kept for a function that changes
+-- nothing, nor for a list of the function's own, which the callee cannot
+-- reach.
+var trees: [Tree] = [Tree.Fork(Tree.Leaf(name(1)), Tree.Leaf(name(2))), Tree.Leaf(name(3))]
+var tree_pair: [Tree; 2] = [Tree.Fork(Tree.Leaf(name(1)), Tree.Leaf(name(2))), Tree.Leaf(name(3))]
+var groves: [Grove] = [Grove(Tree.Leaf(name(3)), 1), Grove(Tree.Leaf(name(4)), 2)]
+func quiet_for_reader() -> Int {
+    var n = 0
+    for t in trees {
+        n += leaves(t)
+    }
+    return n
+}
+func kept_for_writer() -> Int {
+    var n = 0
+    for t in trees {
+        n += leaves_then_rename(t)
+    }
+    return n
+}
+func quiet_for_fixed_reader() -> Int {
+    var n = 0
+    for t in tree_pair {
+        n += leaves(t)
+    }
+    return n
+}
+func kept_for_fixed_writer() -> Int {
+    var n = 0
+    for t in tree_pair {
+        n += leaves_then_rename(t)
+    }
+    return n
+}
+func quiet_for_part_reader() -> Int {
+    var n = 0
+    for v in groves {
+        n += leaves(v.t) + grove_size(v)
+    }
+    return n
+}
+func kept_for_part_writer() -> Int {
+    var n = 0
+    for v in groves {
+        n += leaves_then_rename(v.t)
+    }
+    return n
+}
+func kept_for_whole_writer() -> Int {
+    var n = 0
+    for v in groves {
+        n += grove_size_then_rename(v)
+    }
+    return n
+}
+func quiet_for_private_list() -> Int {
+    val mine = [Tree.Fork(Tree.Leaf(name(1)), Tree.Leaf(name(2))), Tree.Leaf(name(3))]
+    var n = 0
+    for t in mine {
+        n += leaves_then_rename(t)
+    }
+    return n
+}
+func quiet_for_match_reader() -> Int {
+    var n = 0
+    for t in trees {
+        match t {
+            Tree.Fork(l, r) -> { n += leaves(l) }
+            Tree.Leaf(s) -> { n += 1 }
+        }
+    }
+    return n
+}
+func kept_for_match_writer() -> Int {
+    var n = 0
+    for t in trees {
+        match t {
+            Tree.Fork(l, r) -> { n += leaves_then_rename(l) }
+            Tree.Leaf(s) -> { n += 1 }
+        }
+    }
+    return n
+}
+
 func main() {
     val h = shared Shelf()
     var idx: Map[String, Int] = Map()
@@ -252,5 +339,9 @@ func main() {
     val v = quiet_enum_to_reader(y) + kept_enum_to_writer(y) + quiet_copy_to_reader(y) +
             kept_copy_to_writer(y) + quiet_copy_fixed_to_reader(y) + kept_copy_fixed_to_writer(y)
     println("{v}")
+    val f = quiet_for_reader() + kept_for_writer() + quiet_for_fixed_reader() + kept_for_fixed_writer() +
+            quiet_for_part_reader() + kept_for_part_writer() + kept_for_whole_writer() +
+            quiet_for_private_list() + quiet_for_match_reader() + kept_for_match_writer()
+    println("{f}")
     println("{n} {c} {kept_interpolation(h)} {kept_operator(h)}")
 }

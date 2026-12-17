@@ -2618,10 +2618,9 @@ changes nothing:
 
 A callee reached through an interface or through a function value has no
 one name: its hold or copy stays. A part of a view (the payload an arm of
-a match reads in place, a `for` variable) reached through no handle or
-pointer is not kept for the callee's sake: it lies in the place the view
-was read out of, and the hold or the pin of that place covers it
-(`match_subject_needs_hold`). A parameter of an enum type whose place the
+a match reads in place) reached through no handle or pointer is not kept
+for the callee's sake: it lies in the place the view was read out of, and
+the hold of that place covers it (`match_subject_needs_hold`). A parameter of an enum type whose place the
 caller holds counts as the callee's own (`place_is_private`), as it did
 when it was copied.
 
@@ -2634,11 +2633,93 @@ when it did read (`operand_kept/stopped_interface_callee_grows`). The
 checker rejects the call with E0377 where it runs. An enum in an element
 is copied instead and its callee may grow the list.
 
-The loop variable of a `for` over a list whose element the callee replaces
-where it is (`ts[0] = ...`) is not covered by the pin, which only stops a
-change of the list. Since #1538 the checker rejects the call (E0377, "An
-element changed under the loop that reads it"); a default build still
-builds it and reads freed memory (#2136).
+**A `for` variable is the element it copied (#2136).** The variable of
+`for t in ts` is the bytes of the element, copied without a retain: what
+it owns is released where the element is, so a keep taken on the variable
+keeps nothing, and the pin of the loop only stops a change of the list. A
+callee that replaces the element where it is (`ts[0] = ...`) freed what
+it was lent, and so did a function an arm of `match t` calls: both keeps
+took the variable to be covered by the pin, and a default build read
+freed memory. Where an operand or the subject of a match is a `for`
+variable, or a part of it reached through fields and elements only, the
+keep is now decided for, and taken on, the element (`for_element_place`
+in `hir_to_lir.c`): `ts[i]` with the list and the counter of the loop, as
+if the program had written that. The kind of the keep, the place that is
+held and the lists that are pinned are those of the element; the value
+that is retained, pinned or copied is the one the operation is given.
+The list of the element (`for_element_note`) is
+
+- the list expression itself when it is private to the function
+  (`place_is_private`);
+- else, for a list that grows, the list value the loop took when it
+  started: the buffer the loop reads and has pinned, whatever the
+  expression names by now;
+- else, for an array of fixed size or a bounded vector, which the loop
+  reads from a copy of its own, the expression read again where that only
+  reads (`match_place_reads_only`).
+
+A hold of the element does not pin the loop's list a second time
+(`hold_subject_lists`).
+
+What changes against the compiler before, and nothing else does:
+
+- the keep for the callee's sake (the table above) and the hold of a
+  match subject are taken for a `for` variable, where they were left
+  out. Not for the element of a list of the function's own: the callee
+  and the arm cannot reach it;
+- a keep that was already taken for a `for` variable (beside a function
+  value, for a later operand that runs code, for an operand given by
+  address) is the keep of the element: an enum out of a list is copied
+  where its variable was held by an address nothing is released at, and
+  an operand given by address is compared with the list the loop is over
+  (`cancel(orders, o.account)` in `for o in orders` keeps `o.account`).
+  A `for` variable still never counts as private for these, as before.
+
+Left exactly as before: a loop over a temporary, which is the loop's
+own; a loop over a view; an array of fixed size that cannot be read
+again (reached through a call or a computed index); the variable inside
+a lambda, where it is a capture; and an interface value out of a list of
+interface values, which has no one address (`operand_keep_place`): it is
+kept through the variable beside a function value and not for the
+callee's sake (#2033).
+
+What this does not reach, each still accepted by a default build and
+still reading freed memory (the checker rejects all three with the E0377
+of #1538):
+
+- the variable read again after the call that replaced its element
+  (`for s in xs { chg(); println(s) }`, `via(t) + via(t)`): the keep
+  lasts for the call, and the variable goes on naming the old bytes. 12
+  of the `for_element_by_*` fixtures are of this kind (#2136 stays open
+  for it);
+- a later round of a loop over an array of fixed size or a bounded
+  vector, which reads the element out of the copy the loop took when it
+  started (#2136 as well);
+- a type match on the variable (`match x { Circle(c) -> ... }`): the
+  arm's view (#2019) is of the variable, not of the element (#2192,
+  `for_element_by_type_match`).
+
+The kinds the operand keep leaves out for any place are left out here
+too: an object that owns a list or a map (#2027), an element of a list
+of interface values (#2033). A hold of an element of a list does not
+follow `reverse()`, here or for `match xs[i]` (#2195).
+
+Cost, in instructions (callgrind, release build, before and after).
+2000 rounds over 8 elements, with a callee or an arm that assigns a
+global `String`: a recursive enum out of a list 5,149,286 and
+20,945,941, where `note(ts[j])` in a `while` loop is 19,187,716; out of
+an array of fixed size 5,016,471 and 19,437,158 (`note(fs[j])`:
+20,291,132); a part of an object (`note(w.t)`) 5,149,278 and 20,945,933
+(`note(ws[j].t)`: 19,187,708); a `match t` whose arm calls such a
+function 2,233,250 and 3,537,490. A callee that changes nothing:
+4,672,037 and 4,744,063 (the slot of the copy that was taken out again).
+A loop over a list of the function's own: 122,895,896 and 122,895,919.
+The copy of an enum out of a list is the whole value, so a recursive
+walk that hands each child to itself and changes a place that is not its
+own (`for c in children { listing(c, depth + 1, out) }` with `out` a
+`var` list it pushes to) copies each subtree once for every level above
+it: 20 walks of a tree of 2047 nodes, 65,325,215 and 169,577,197. A hold
+of the element would cost no copy and is not sound yet (#2195, #2196).
 
 The parts:
 
@@ -3301,11 +3382,12 @@ checker's result:
    every-build `E0377`. This is the one omission that leans on the rule
    above; `--no-borrow-check` waives that error and such a program still
    reads freed memory (the `unkept` fixtures of the memory test show it);
-3. the subject is a part of a view (the binding of an outer arm, a `for`
-   variable) reached through no handle or pointer: it lies in the place
-   the view was read out of. For an outer arm that place is held or
-   private. For a `for` variable it is the element, which nothing holds
-   and which the rule of #1538 does not let the loop replace;
+3. the subject is a part of a view (the binding of an outer arm) reached
+   through no handle or pointer: it lies in the place the view was read
+   out of, which is held or private. A `for` variable is no such view:
+   it is held as the element it copied (#2136, `for_element_place`, in
+   "What the callee changes by itself" above), and only the variable of
+   a loop that has no element to name is left alone;
 4. the enum releases nothing (`enum_needs_glue`).
 
 5. the arm can release nothing (`prune_match_holds`, `lir_optimize.c`,
@@ -3347,8 +3429,9 @@ arms that only compute: that loop is back at 38,204,894.
   and a function value that assigns that element frees what the arm
   reads (#2020). What a map lends is not held either, and needs no hold:
   `m.put(k, v)` under the arm stops at the table's pin;
-- the variable of a `for` loop: no hold, the element is not replaced
-  under its loop (#1538, with the gaps of that rule).
+- the variable of a `for` loop was not held when this was written; it
+  is held as the element since #2136
+  (`tests/integration/match_held/for_variable.iron`).
 
 Evidence at the time of the change: `tests/integration/match_held/` (18
 programs, each a shape main's compiler built into a read of freed memory)
@@ -3507,8 +3590,10 @@ enum. An arm with a view: two short critical sections of the pin lock.
   the callee reads, match or no match (#2023);
 - a closure that captures the binding of a type match arm does not
   compile (#1930);
-- the variable of a `for` loop as the subject: the element is not
-  replaced under its loop (#1538, with the gaps of that rule).
+- the variable of a `for` loop as the subject: the arm's view is of the
+  variable, not of the element, and a function the arm calls that
+  replaces the element frees what the arm reads. The checker rejects the
+  call (#1538); a default build accepts it (#2192).
 
 Evidence at the time of the change: `tests/integration/type_match_view/`
 (12 programs, each a shape the compiler before built into a read of freed
@@ -3733,9 +3818,14 @@ Not closed (accepted and wrong, `tests/integration/borrow_for_element_gaps/`,
 which the memory test pins as accepted with an invalid read):
 
 - a default build checks the body of the loop only. A change by a callee
-  is accepted there and reads freed memory, as every other B3 case is
-  accepted there but, unlike a change of the list, with no pin to stop
-  it at run time (#2136);
+  is accepted there, as every other B3 case is, with no pin to stop it at
+  run time. Since #2136 the generated code keeps the element where the
+  variable is only lent to the call that replaces it or matched by the
+  arm that calls it (`for_element_by_lent_callee`,
+  `for_element_by_match_callee`: the memory test runs both clean without
+  the hint). A variable that is read again after the change still reads
+  freed memory (12 other `for_element_by_*`, for which #2136 stays
+  open, and `for_element_by_type_match`, #2192);
 - a method called through an interface, a function value read out of
   storage, a `shared` list kept in a field: the rows of "Not followed"
   for B3, which for a change of the list end at the pin and for a change

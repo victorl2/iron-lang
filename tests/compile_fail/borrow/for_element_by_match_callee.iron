@@ -1,5 +1,5 @@
--- B3 (#1538): an arm of a match on the loop variable calls the function that
--- replaces the element (the note from #2050).
+-- B3 (#1538): an arm of a match on the loop variable calls the function that replaces the element.
+-- A default build keeps the payload for the arm (#2136); the checker rejects it (from #2050).
 func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 enum Tree { Leaf(String), Fork(Tree, Tree) }
 func tl(t: Tree) -> Int {

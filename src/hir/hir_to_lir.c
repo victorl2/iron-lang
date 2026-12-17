@@ -408,6 +408,10 @@ typedef struct TryHoist {
 } TryHoist;
 
 /* ── Lowering context ────────────────────────────────────────────────────── */
+/* The element a `for` variable copied, in the function that has the loop
+ * (for_element_place). */
+struct ForElement { IronHIR_Expr *place; IronLIR_Func *func; };
+
 typedef struct {
     IronHIR_Module  *hir;
     Iron_Program    *program;
@@ -440,6 +444,10 @@ typedef struct {
     VarValEntry     *loop_vars;       /* for-loop variables: they borrow list elements */
     VarValEntry     *owned_vars;      /* bindings that own their value: see place_is_private */
     VarValEntry     *view_vars;       /* bindings that view another place: see match_subject_needs_hold */
+    /* for-loop variable -> the element it copied, as a place (for_element_place) */
+    struct { IronHIR_VarId key; struct ForElement value; } *for_elements;
+    /* the lists of the loops that pinned them, as for_element_note named them */
+    struct { const IronHIR_Expr *key; int value; } *for_lists;
     /* Method name -> whether String's method of that name is the runtime's
      * (string_method_reads_values). */
     struct { char *key; bool value; } *string_stub_cache;
@@ -1180,6 +1188,7 @@ typedef enum { HOLD_NONE, HOLD_RC, HOLD_PIN, HOLD_MAP, HOLD_COPY, HOLD_PLACE } H
 static bool lent_parameter(const IronHIR_Func *f, int i);
 static int match_subject_lists(IronHIR_Expr *e, IronHIR_Expr **out, int max);
 static bool match_subject_needs_hold(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *subject);
+static bool match_place_reads_only(const IronHIR_Expr *e);
 
 /* A function whose body is Iron code, here or in a library: not one the
  * runtime implements in C, and not a foreign one. */
@@ -1419,6 +1428,112 @@ static void operand_scan(const IronHIR_Expr *e, OperandScan *s, int depth) {
     }
 }
 
+/* The place a `for` variable, or a part of it, was copied from (#2136).
+ * The variable of `for t in ts` is the bytes of the element, copied
+ * without a retain, so what it owns is released where the element is: a
+ * keep taken on the variable keeps nothing. Where an operand or the
+ * subject of a match is such a variable, or a part of it reached through
+ * fields and elements only, the keep is decided for and taken on the
+ * element, `ts[i]` with the loop's own list and index, as if the program
+ * had written that. `e` itself when it is no such place, or when the loop
+ * has no element to name (for_element_note). */
+static IronHIR_Expr *for_element_place(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e) {
+    for (int round = 0; e && round < 8; round++) {
+        IronHIR_Expr *steps[64];
+        int n = 0;
+        IronHIR_Expr *r = e;
+        while (r && n < 64) {
+            const IronHIR_Expr *base = NULL;
+            if (r->kind == IRON_HIR_EXPR_FIELD_ACCESS) {
+                base = r->field_access.object;
+                if (!base || !base->type ||
+                    (base->type->kind != IRON_TYPE_OBJECT && base->type->kind != IRON_TYPE_TUPLE))
+                    return e;
+            } else if (r->kind == IRON_HIR_EXPR_INDEX) {
+                base = r->index.array;
+                if (!base || !base->type || base->type->kind != IRON_TYPE_ARRAY) return e;
+            } else {
+                break;
+            }
+            steps[n++] = r;
+            r = (IronHIR_Expr *)base;
+        }
+        if (!r || r->kind != IRON_HIR_EXPR_IDENT || r->ident.var_id == IRON_HIR_VAR_INVALID) return e;
+        ptrdiff_t fi = hmgeti(ctx->for_elements, r->ident.var_id);
+        /* Inside a lambda the variable is a capture: the loop's list and
+         * counter are values of the function that has the loop. */
+        if (fi < 0 || ctx->for_elements[fi].value.func != ctx->current_func) return e;
+        IronHIR_Expr *place = ctx->for_elements[fi].value.place;
+        for (int k = n - 1; k >= 0; k--) {
+            IronHIR_Expr *st = steps[k];
+            place = st->kind == IRON_HIR_EXPR_FIELD_ACCESS
+                  ? iron_hir_expr_field_access(ctx->hir, place, st->field_access.field, st->type, st->span)
+                  : iron_hir_expr_index(ctx->hir, place, st->index.index, st->type, st->span);
+        }
+        e = place;      /* the list of the loop may itself lie in an outer loop's variable */
+    }
+    return e;
+}
+
+/* Note the element the variable `vid` of a `for` loop is a copy of:
+ * `source[index]`, where `index` is a binding made here for the loop's
+ * counter (`idx_alloca`) and the list is
+ *   - `source` itself when it is private to the function
+ *     (place_is_private): nothing but a statement that names it can
+ *     change it, and the element is then private as well;
+ *   - else, for a list that grows, the list value the loop took when it
+ *     started (`list_val`), which is the buffer the loop reads and has
+ *     pinned (`pinned`), whatever `source` names by now. A hold of the
+ *     element pins that list no second time (hold_subject_lists);
+ *   - else, for a fixed array or a bounded vector, which the loop reads
+ *     from a copy of its own, `source` read again where that only reads.
+ * Nothing is noted for a loop over a temporary, which is the loop's own,
+ * over a view, or over an array that cannot be read again. */
+static bool place_is_private(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *e, IronHIR_VarId *root);
+static void for_element_note(HIR_to_LIR_Ctx *ctx, IronHIR_VarId vid, IronHIR_Expr *source,
+                             IronLIR_ValueId list_val, IronLIR_ValueId idx_alloca, bool own,
+                             bool pinned, Iron_Span span) {
+    Iron_Type *lt = source ? source->type : NULL;
+    if (own || !lt || lt->kind != IRON_TYPE_ARRAY || !lt->array.elem ||
+        list_val == IRON_LIR_VALUE_INVALID || idx_alloca == IRON_LIR_VALUE_INVALID ||
+        !iron_hir_expr_is_place(source))
+        return;
+    IronHIR_Expr *list = NULL;
+    IronHIR_VarId root = IRON_HIR_VAR_INVALID;
+    IronHIR_Expr *whole = for_element_place(ctx, source);
+    if (whole == source && place_is_private(ctx, source, &root)) {
+        list = source;
+    } else if (lt->array.size < 0 && !lt->array.is_bounded) {
+        if (!pinned) return;
+        IronHIR_VarId lv = iron_hir_alloc_var(ctx->hir, "__for_list", lt, false);
+        hmput(ctx->val_binding_map, lv, list_val);
+        list = iron_hir_expr_ident(ctx->hir, lv, iron_hir_var_name(ctx->hir, lv), lt, span);
+    } else if (match_place_reads_only(source)) {
+        list = source;
+    }
+    if (!list) return;
+    if (pinned) hmput(ctx->for_lists, (const IronHIR_Expr *)list, 1);
+    Iron_Type *int_type = iron_type_make_primitive(IRON_TYPE_INT);
+    IronHIR_VarId iv = iron_hir_alloc_var(ctx->hir, "__for_at", int_type, false);
+    hmput(ctx->var_alloca_map, iv, idx_alloca);
+    IronHIR_Expr *ix = iron_hir_expr_ident(ctx->hir, iv, iron_hir_var_name(ctx->hir, iv), int_type, span);
+    struct ForElement fe = { iron_hir_expr_index(ctx->hir, list, ix, lt->array.elem, span),
+                             ctx->current_func };
+    hmput(ctx->for_elements, vid, fe);
+}
+
+/* The lists to pin for a hold of a place (match_subject_lists), without
+ * the list of a `for` loop that the place is an element of: the loop has
+ * that list pinned for the whole of its body. */
+static int hold_subject_lists(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e, IronHIR_Expr **out, int max) {
+    int n = match_subject_lists(e, out, max), kept = 0;
+    for (int i = 0; i < n; i++) {
+        if (hmgeti(ctx->for_lists, (const IronHIR_Expr *)out[i]) >= 0) continue;
+        out[kept++] = out[i];
+    }
+    return kept;
+}
+
 /* Whether the place `e` is a part of a binding of this function that only
  * this function's own code can reach: the binding owns its value (a `val`
  * or `var` with a value of its own, a parameter taken by value), no
@@ -1602,6 +1717,19 @@ static HoldKind operand_hold_kind(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *e) {
     return type_needs_copy_fixup(t, ctx->program) ? HOLD_COPY : HOLD_NONE;
 }
 
+/* The place operand `e` is kept as: the element a `for` variable copied
+ * (for_element_place), `e` itself otherwise. An element that has no one
+ * address (one of a list of interface values, kept in the column of its
+ * implementor) is kept through the variable exactly as before, beside a
+ * function value and not for the callee's sake: nothing more is done for
+ * such an element anywhere yet (#2033). */
+static IronHIR_Expr *operand_keep_place(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e) {
+    IronHIR_Expr *place = for_element_place(ctx, e);
+    if (place != e && hold_kind(ctx, e->type) == HOLD_PLACE && !operand_place_has_address(place))
+        return e;
+    return place;
+}
+
 /* Why an operand is kept. HOLD_FOR_CALLEE: only because the function the
  * operation calls, named in HIR_to_LIR_Ctx.hold_callee, may itself change
  * the place the operand was read from; the copy is taken out again when
@@ -1635,6 +1763,9 @@ static int operand_needs_hold_for(HIR_to_LIR_Ctx *ctx, IronHIR_Expr **ops, int n
     IronHIR_Expr *e = i >= 0 && i < n ? ops[i] : NULL;
     if (!e || !e->type || e->kind == IRON_HIR_EXPR_STRING_LIT || !iron_hir_expr_is_place(e))
         return HOLD_NO;
+    /* A `for` variable is kept as the element it copied (#2136). */
+    IronHIR_Expr *given = e;
+    e = operand_keep_place(ctx, e);
     HoldKind kind = operand_hold_kind(ctx, e);
     if (kind == HOLD_NONE) return HOLD_NO;
     /* A pin stops a program whose callee changes the list after it is done
@@ -1643,6 +1774,16 @@ static int operand_needs_hold_for(HIR_to_LIR_Ctx *ctx, IronHIR_Expr **ops, int n
     bool pins = kind == HOLD_PIN || kind == HOLD_MAP;
     IronHIR_VarId root = IRON_HIR_VAR_INVALID;
     bool is_private = place_is_private(ctx, e, &root);
+    /* The element of a list of the function's own. The variable of its
+     * loop is kept wherever it was before the keep went by the element (a
+     * `for` variable never counted as private); only the keep for the
+     * callee's sake, which is new for a `for` variable, is left out: the
+     * callee cannot reach the list. */
+    bool own_element = e != given && is_private;
+    if (own_element) {
+        is_private = false;
+        root = IRON_HIR_VAR_INVALID;
+    }
     if (!is_private) {
         if (unknown_code) return HOLD_YES;
         /* The callee is code of the program: it may itself change the list
@@ -1669,11 +1810,11 @@ static int operand_needs_hold_for(HIR_to_LIR_Ctx *ctx, IronHIR_Expr **ops, int n
         if (s.runs && (!is_private || s.mentions)) return HOLD_YES;
     }
     /* Nothing at the call frees the operand: what is left is the callee.
-     * A part of a view (the payload an arm of a match reads in place, a
-     * `for` variable) reached through no handle or pointer lies in the
-     * place the view was read out of, and the hold or the pin of that
-     * place covers it (match_subject_needs_hold). */
-    if (is_private || !callee_runs || !match_subject_needs_hold(ctx, e)) return HOLD_NO;
+     * A part of a view (the payload an arm of a match reads in place)
+     * reached through no handle or pointer lies in the place the view was
+     * read out of, and the hold of that place covers it
+     * (match_subject_needs_hold). A `for` variable is the element here. */
+    if (is_private || own_element || !callee_runs || !match_subject_needs_hold(ctx, e)) return HOLD_NO;
     if (kind == HOLD_PLACE) return HOLD_YES;
     /* A value the callee holds itself needs nothing here. One it does not
      * hold (its copy is not a retain) is copied, unless the copy would run
@@ -1707,6 +1848,13 @@ static void emit_hold_pin(HIR_to_LIR_Ctx *ctx, const char *glue, IronLIR_ValueId
 static IronLIR_ValueId note_operand(HIR_to_LIR_Ctx *ctx, TempOwned **temps, IronHIR_Expr *ae,
                                     IronLIR_ValueId av, int hold, IronLIR_ValueId *slot,
                                     Iron_Span span) {
+    /* What a `for` variable owns is released where the element is: the
+     * kind of the keep, the place that is held and the lists that are
+     * pinned are those of the element (for_element_place). The value that
+     * is retained, pinned or copied is the one the operation is given. */
+    IronHIR_Expr *given = ae;
+    if (hold != HOLD_NO && ae) ae = operand_keep_place(ctx, ae);
+    bool of_element = ae != given;
     HoldKind kind = hold != HOLD_NO && ae && av != IRON_LIR_VALUE_INVALID && ctx->current_block &&
                     !block_is_terminated(ctx->current_block)
                     ? operand_hold_kind(ctx, ae) : HOLD_NONE;
@@ -1719,7 +1867,7 @@ static IronLIR_ValueId note_operand(HIR_to_LIR_Ctx *ctx, TempOwned **temps, Iron
     if (kind != HOLD_NONE && kind != HOLD_RC && fat_handle_value_source(ctx, av, &gen_source))
         kind = HOLD_NONE;
     if (kind == HOLD_NONE) {
-        IronLIR_ValueId s = note_owned_temp(ctx, temps, ae, av, span);
+        IronLIR_ValueId s = note_owned_temp(ctx, temps, given, av, span);
         if (slot) *slot = s;
         return av;
     }
@@ -1749,6 +1897,7 @@ static IronLIR_ValueId note_operand(HIR_to_LIR_Ctx *ctx, TempOwned **temps, Iron
          * that is released. */
         IronLIR_ValueId place = av;
         const IronHIR_Expr *whole = narrowed_optional_binding(ae);
+        if (!whole && of_element) whole = ae;   /* the element, read where it is */
         if (whole) {
             place = lower_expr(ctx, (IronHIR_Expr *)whole);
             at = whole->type;
@@ -1764,7 +1913,7 @@ static IronLIR_ValueId note_operand(HIR_to_LIR_Ctx *ctx, TempOwned **temps, Iron
          * stops the program instead of leaving the hold on an address
          * the value has left. */
         IronHIR_Expr *lists[4];
-        int list_count = match_subject_lists(ae, lists, 4);
+        int list_count = hold_subject_lists(ctx, ae, lists, 4);
         for (int li = 0; li < list_count; li++) {
             IronLIR_ValueId lv = lower_expr(ctx, lists[li]);
             if (lv == IRON_LIR_VALUE_INVALID || !ctx->current_block ||
@@ -6508,11 +6657,14 @@ static bool match_arm_views_payload(const IronHIR_MatchArm *arm) {
  *   - a private place (place_is_private): only a statement of this
  *     function that names the binding can change it, and reading the
  *     payload after such a statement is E0377 on every build;
- *   - a part of a view (a binding of an outer arm, a `for` variable)
- *     reached through no handle or pointer: it lies in the place the view
- *     was read out of. For an outer arm the hold of that place covers
- *     it. For a `for` variable nothing does: the checker rejects the
- *     replacement of an element under its loop instead (#1538). */
+ *   - a part of a view (a binding of an outer arm) reached through no
+ *     handle or pointer: it lies in the place the view was read out of,
+ *     and the hold of that place covers it. A `for` variable is a view of
+ *     an element that nothing holds: the callers ask about that element
+ *     (for_element_place, #2136). The variable itself, when it is asked
+ *     about, is one of a loop that has no element to name
+ *     (for_element_note) or whose element has no one address
+ *     (operand_keep_place), and is left alone as before. */
 static bool match_subject_needs_hold(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *subject) {
     IronHIR_VarId root = IRON_HIR_VAR_INVALID;
     if (!subject || !iron_hir_expr_is_place(subject)) return false;
@@ -7586,6 +7738,10 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
         IronLIR_ValueId var_alloca = emit_alloca_in_entry(ctx, elem_type,
                                                           for_name ? for_name : "__for_var", span);
         hmput(ctx->var_alloca_map, stmt->for_loop.var_id, var_alloca);
+        if (!blocks)
+            for_element_note(ctx, stmt->for_loop.var_id, source, iterable_val, idx_alloca,
+                             iter_scope_depth != 0 || arrlen(iter_temps) != 0,
+                             pin_scope_depth != 0, span);
 
         /* Hoist loop bound: evaluate .count once in pre-header */
         IronLIR_ValueId count_alloca = emit_alloca_in_entry(ctx, int_type, "__for_count", span);
@@ -7645,6 +7801,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
         arrput(ctx->loops, flt);
         lower_block_stmts(ctx, stmt->for_loop.body);
         arrpop(ctx->loops);
+        if (ctx->for_elements) (void)hmdel(ctx->for_elements, stmt->for_loop.var_id);
         if (ctx->current_block && !block_is_terminated(ctx->current_block)) {
             emit_scope_defers(ctx, for_base_depth - 1, span);
             if (!block_is_terminated(ctx->current_block))
@@ -7718,9 +7875,14 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
          * (iron_lir_prune_stack_scopes). */
         IronLIR_ValueId match_pin_lists[4];
         int match_pin_count = 0;
+        /* A subject that is a `for` variable or a part of one is the
+         * element the variable copied (for_element_place, #2136): that is
+         * the place held and those are the lists pinned. */
+        IronHIR_Expr *subject_place = subject_is_copy ? stmt->match_stmt.scrutinee
+                                    : for_element_place(ctx, stmt->match_stmt.scrutinee);
         if (!subject_is_copy && match_views_payload(stmt)) {
             IronHIR_Expr *lists[4];
-            int list_count = match_subject_lists(stmt->match_stmt.scrutinee, lists, 4);
+            int list_count = hold_subject_lists(ctx, subject_place, lists, 4);
             for (int li = 0; li < list_count; li++) {
                 IronLIR_ValueId list_val = lower_expr(ctx, lists[li]);
                 if (list_val == IRON_LIR_VALUE_INVALID || !ctx->current_block ||
@@ -7733,10 +7895,10 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
         /* The place the subject was read from is held for each arm that
          * views its payload (match_subject_needs_hold, #1994). */
         bool hold_subject = !subject_is_copy && match_views_payload(stmt) &&
-                            match_subject_needs_hold(ctx, stmt->match_stmt.scrutinee);
+                            match_subject_needs_hold(ctx, subject_place);
         IronLIR_ValueId hold_place = subj;
         if (hold_subject) {
-            IronHIR_Expr *place = match_hold_place(ctx, stmt->match_stmt.scrutinee, 0);
+            IronHIR_Expr *place = match_hold_place(ctx, subject_place, 0);
             if (!place) {
                 hold_subject = false;
             } else if (place != stmt->match_stmt.scrutinee) {
@@ -9436,6 +9598,8 @@ IronLIR_Module *iron_hir_to_lir(IronHIR_Module *hir, Iron_Program *program,
 
     /* ── Cleanup context ── */
     hmfree(ctx.loop_vars);
+    hmfree(ctx.for_elements);
+    hmfree(ctx.for_lists);
     hmfree(ctx.owned_vars);
     shfree(ctx.string_stub_cache);
     hmfree(ctx.var_alloca_map);

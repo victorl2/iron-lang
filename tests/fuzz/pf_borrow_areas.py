@@ -142,6 +142,14 @@ pf_borrow.BorrowGen) that returns the body of `scenario()`:
            miss: another place is changed; drawn only when
            PF_BORROW_AREAS names it.
 
+  forkept   the variable of a `for` loop, or a part of it, lent by value
+           to a function of the program or matched with an arm that reads
+           its payload in place, while the element the variable copied is
+           replaced by the callee, a function it calls or a function value
+           (#2136). The keep and the hold are taken on the element.
+           Accepted in the default mode, run under valgrind with its
+           numbers checked; drawn only when PF_BORROW_AREAS names it.
+
   elemwrite an element changed under the `for` loop that reads it (#1538).
            The loop variable is the element as it sits in the list, so the
            string, the list or the handle in it is the one the list owns.
@@ -4919,6 +4927,205 @@ def area_operandlent(g):
     return b
 
 
+def area_forkept(g):
+    """The variable of a `for` loop, or a part of it, lent by value to a
+    function of the program or matched, while the element the variable
+    copied is replaced (#2136). The variable is the bytes of the element,
+    so the keep of the operand and the hold of the subject are taken on the
+    element. A default build accepts the program and the run reads what
+    the element held when the iteration started.
+
+    `kind` is what the list holds: a recursive enum (`tree`), an object
+    that holds one (`grove`), a `String` (`str`), an interface value
+    (`iface`, in an array of fixed size only: an element of a list of
+    interface values has no one address, #2033). `place` is the list: a
+    global list (`global`), a global array of fixed size (`fixed`), a list
+    in a global object, with the loop in the scenario (`field`) or in a
+    method of the object (`method`), a list behind a `shared` handle
+    (`handle`), a list parameter given the global (`param`), a list in an
+    element of a global list, in a loop inside the loop over that one
+    (`inner`). `shape` is what is done with the variable: lent whole
+    (`lent`), a part of it lent (`part`), matched with an arm that reads
+    its payload after the change (`match`), a part of it matched
+    (`matchpart`). `route` is who replaces the element: the callee itself
+    (`assigns`), a function it calls (`callee2`), a function value given
+    beside the operand (`given`), a function value kept in a global
+    (`global`). `out` is how the arm ends in the first round: `none`,
+    `continue`, `break`.
+
+    Only the element of the round is replaced, and the variable is not
+    read again after the call: a later read of it, and a later round of a
+    loop over an array of fixed size, which is read from a copy, are the
+    part of #2136 that a keep at the call does not reach.
+
+    Every program checks what was read against what the element held, and
+    the test runs it under valgrind (PF_BORROW_MEMCHECK): a read of freed
+    memory, a leak and a wrong value all fail. Near miss (`g.safe`): the
+    twin list is changed (`other`)."""
+    g.family = 'carried'
+    kind = g.pick('tree', 'tree', 'tree', 'grove', 'grove', 'str', 'iface')
+    place = g.pick('global', 'global', 'fixed', 'field', 'method', 'handle', 'param', 'inner')
+    if kind == 'iface':
+        place = 'fixed'
+    shapes = ['lent', 'lent']
+    if kind == 'grove':
+        shapes += ['part', 'part', 'matchpart']
+    if kind == 'tree':
+        shapes += ['match', 'match']
+    shape = g.pick(*shapes)
+    route = g.pick('assigns', 'assigns', 'callee2', 'given', 'global')
+    if shape in ('match', 'matchpart') and route == 'given':
+        route = 'callee2'
+    out = g.pick('none', 'none', 'continue', 'break') if shape in ('match', 'matchpart') else 'none'
+    near = g.pick(None, None, None, 'other')
+
+    T = {'tree': 'FTree', 'grove': 'FGrove', 'str': 'String', 'iface': 'FShow'}[kind]
+
+    def full(k):
+        if kind == 'tree':
+            return f'FTree.Fork(FTree.Leaf("ab".repeat({20 + k})), FTree.Leaf("c"))'
+        if kind == 'grove':
+            return f'FGrove(FTree.Fork(FTree.Leaf("ab".repeat({20 + k})), FTree.Leaf("c")), {k})'
+        if kind == 'str':
+            return f'"ab".repeat({20 + k})'
+        return f'FLab(1, [{k}, 2, 3])'
+
+    def want(k):
+        if kind == 'tree':
+            return 2 * (20 + k) + 1
+        if kind == 'grove':
+            return 2 * (20 + k) + 1 + (k if shape == 'lent' else 0)
+        if kind == 'str':
+            return 2 * (20 + k)
+        return k
+
+    g.tops.append('enum FTree {\n    Leaf(String),\n    Fork(FTree, FTree)\n}')
+    g.tops.append('object FGrove {\n    val t: FTree\n    val n: Int\n}')
+    g.tops.append('interface FShow {\n    readonly func first() -> Int\n}')
+    g.tops.append('object FLab impl FShow {\n    val n: Int\n    val parts: [Int]\n'
+                  '    readonly func first() -> Int { return self.parts[0] }\n}')
+    g.tops.append('func ftree(t: FTree) -> Int {\n    match t {\n'
+                  '        FTree.Leaf(s) -> { return s.len() }\n'
+                  '        FTree.Fork(l, r) -> { return ftree(l) + ftree(r) }\n    }\n}')
+    g.tops.append('var fnone: [Int] = []')
+    g.tops.append('func fbeat(n: Int, want: Int) {\n    if n != want {\n        println("{fnone[5]}")\n    }\n}')
+    g.tops.append('var fat: Int = 0')
+    g.tops.append('var fcb: func() -> Void = func() {}')
+
+    three = f'[{full(1)}, {full(2)}, {full(3)}]'
+    LT = f'[{T}; 3]' if place == 'fixed' else f'[{T}]'
+    # where the list is, as the code that replaces the element names it
+    # (`far`, `far_twin`), and as the loop names it (`here`)
+    b = Body()
+    L = Body(1)
+    params, call = '', 'fscene()'
+    if place in ('global', 'fixed', 'param'):
+        g.tops.append(f'var fxs: {LT} = {three}')
+        g.tops.append(f'var fys: {LT} = {three}')
+        far, far_twin, here = 'fxs', 'fys', 'fxs'
+        if place == 'param':
+            params, call, here = f'xs: {LT}', 'fscene(fxs)', 'xs'
+    elif place in ('field', 'method', 'handle'):
+        g.tops.append('var fbook_methods: Int = 0')
+        book = (f'object FBook {{\n    var items: {LT}\n    var quiet: {LT}\n    init() {{\n'
+                f'        self.items = {three}\n        self.quiet = {three}\n    }}\n%s}}')
+        if place == 'handle':
+            g.tops.append(book % '')
+            g.tops.append('var fbook: shared FBook = shared FBook()')
+            params, call = 'h: shared FBook', 'fscene(fbook)'
+            far, far_twin, here = 'fbook.items', 'fbook.quiet', 'h.items'
+        else:
+            far, far_twin = 'fbook.items', 'fbook.quiet'
+            here = 'self.items' if place == 'method' else 'fbook.items'
+    else:
+        g.tops.append(f'object FRow {{\n    var cells: {LT}\n    var quiet: {LT}\n    init() {{\n'
+                      f'        self.cells = {three}\n        self.quiet = {three}\n    }}\n}}')
+        g.tops.append('var frows: [FRow] = [FRow(), FRow()]')
+        g.tops.append('var frow: Int = 0')
+        far, far_twin, here = 'frows[frow].cells', 'frows[frow].quiet', 'r.cells'
+    target = far_twin if near == 'other' else far
+    change = f'{target}[fat] = {full(50)}'
+    g.tag('for', kind, place, shape, route, out, near or 'breaks')
+
+    # what the callee reads of what it is lent
+    PT = 'FTree' if shape == 'part' else T
+    read = {'FTree': 'ftree(a)', 'FGrove': 'ftree(a.t) + a.n', 'String': 'a.len()',
+            'FShow': 'a.first()'}[PT]
+    g.tops.append(f'func fchange() {{\n    {change}\n}}')
+    g.tops.append('func fchange2() {\n    fchange()\n}')
+    stmt = {'assigns': change, 'callee2': 'fchange2()', 'given': 'f()', 'global': 'fcb()'}[route]
+    sig = f'a: {PT}' + (', f: func() -> Void' if route == 'given' else '')
+    g.tops.append(f'func fvia({sig}) -> Int {{\n    {stmt}\n    return {read}\n}}')
+
+    def loop(B, v):
+        """the loop over `here` with variable `v`, in body B"""
+        B.open(f'for {v} in {here}')
+        B.line('val fk = fat + 1')
+        if shape in ('lent', 'part'):
+            arg = f'{v}.t' if shape == 'part' else v
+            if route == 'given':
+                B.line(f'val fgot = fvia({arg}, func() {{\n    {change}\n}})')
+            else:
+                B.line(f'val fgot = fvia({arg})')
+            B.line(f'fbeat(fgot, {want("fk") if False else "fwant(fk)"})')
+            B.line('fat += 1')
+        else:
+            subj = f'{v}.t' if shape == 'matchpart' else v
+            B.open(f'match {subj}')
+            B.open('FTree.Fork(fl, fr) ->')
+            B.line({'assigns': 'fchange()', 'callee2': 'fchange2()', 'global': 'fcb()'}[route])
+            B.line('fat += 1')
+            B.line('fbeat(ftree(fl) + ftree(fr), fwant(fk))')
+            if out == 'continue':
+                B.line('if fk == 1 {\n    continue\n}')
+            elif out == 'break':
+                B.line('if fk == 2 {\n    break\n}')
+            B.line('fbeat(ftree(fr), 1)')
+            B.close()
+            B.line('FTree.Leaf(fs) -> { fbeat(0, 1) }')
+            B.close()
+        B.close()
+
+    # the number a value built from k gives back, as the program computes it
+    base = {'tree': '2 * (20 + k) + 1', 'grove': '2 * (20 + k) + 1' + (' + k' if shape == 'lent' else ''),
+            'str': '2 * (20 + k)', 'iface': 'k'}[kind]
+    g.tops.append(f'func fwant(k: Int) -> Int {{\n    return {base}\n}}')
+
+    if route == 'global':
+        L.line('fcb = func() {\n    fchange()\n}')
+    L.line('fat = 0')
+    if place == 'inner':
+        L.line('frow = 0')
+        L.open('for r in frows')
+        L.line('fat = 0')
+        loop(L, 'x')
+        L.line('frow += 1')
+        L.close()
+    elif place == 'method':
+        M = Body(2)
+        loop(M, 'x')
+        g.tops.append((f'object FBook {{\n    var items: {LT}\n    var quiet: {LT}\n    init() {{\n'
+                       f'        self.items = {three}\n        self.quiet = {three}\n    }}\n'
+                       '    func walk() {\n' + '\n'.join(M.lines) + '\n    }\n}'))
+        g.tops.append('var fbook: FBook = FBook()')
+        L.line('fbook.walk()')
+    else:
+        if place == 'field':
+            g.tops.append(f'object FBook {{\n    var items: {LT}\n    var quiet: {LT}\n    init() {{\n'
+                          f'        self.items = {three}\n        self.quiet = {three}\n    }}\n}}')
+            g.tops.append('var fbook: FBook = FBook()')
+        loop(L, 'x')
+    if route == 'global':
+        L.line('fcb = func() {}')
+    L.line('return 0')
+    g.tops.append(f'func fscene({params}) -> Int {{\n' + '\n'.join(L.lines) + '\n}')
+    b.line(f'fbeat({call}, 0)')
+    b.line('println("done")')
+    g.safe = near is not None
+    g.must = False
+    return b
+
+
 def area_ifaceowned(g):
     """An interface value lent by value to an operation while code the
     operation runs changes it where it is (#2032): a method of the
@@ -5160,7 +5367,7 @@ OWN = {'operand': area_operand, 'chanlocal': area_chanlocal, 'chanreach': area_c
        'matchheld': area_matchheld, 'typeview': area_typeview, 'ifaceheld': area_ifaceheld,
        'typeptr': area_typeptr, 'carried': area_carried,
        'elemwrite': area_elemwrite, 'operandlent': area_operandlent,
-       'ifaceowned': area_ifaceowned}
+       'ifaceowned': area_ifaceowned, 'forkept': area_forkept}
 
 
 def choose(g):
