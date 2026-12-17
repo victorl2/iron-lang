@@ -408,6 +408,11 @@ struct IronLIR_Instr {
              * var-param callees (see run_function_inlining), so the flags
              * survive to emission untouched. */
             bool           *args_by_addr;
+            /* 1 + the index of the parameter of the function this call
+             * copies whole (`p.copy()`: the copy glue on a slot holding
+             * the parameter, or a list's clone), 0 on every other call.
+             * Set by hir_to_lir for keep_move.c (#2034). */
+            uint8_t         param_copy;
         } call;
 
         /* IRON_LIR_JUMP */

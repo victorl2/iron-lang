@@ -1,6 +1,7 @@
 #ifndef IRON_HIR_TO_LIR_H
 #define IRON_HIR_TO_LIR_H
 
+#include <stdio.h>
 #include "hir/hir.h"
 #include "lir/lir.h"
 #include "parser/ast.h"
@@ -14,6 +15,12 @@
  *
  * Returns a valid IronLIR_Module* on success, or NULL on fatal error.
  * The returned module has passed iron_lir_verify() internally. */
+/* A copy made to keep an argument the caller was about to drop is a move
+ * (#2034, lir/keep_move.c): on in optimized builds, off by default and in
+ * every other caller of iron_hir_to_lir. `report`, when not NULL, gets a
+ * line per call changed. */
+void iron_hir_to_lir_set_keep_move(bool on, FILE *report);
+
 IronLIR_Module *iron_hir_to_lir(IronHIR_Module *hir, Iron_Program *program,
                                 Iron_Scope *global_scope,
                                 Iron_Arena *lir_arena, Iron_DiagList *diags);

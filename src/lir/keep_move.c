@@ -1,0 +1,990 @@
+/* keep_move.c -- a copy made to keep an argument the caller was about to
+ * drop is a move (#2034).
+ *
+ *     func add(r: Row) { self.rows.push(r.copy()) }
+ *     t.add(make_row())            -- the temporary is dropped after the call
+ *
+ * A parameter is lent: the caller owns the argument and drops it. A callee
+ * that keeps the value copies it. When the caller's argument is a
+ * temporary, or a local it never uses again, the program made a copy only
+ * to destroy the original a moment later. This pass makes the callee a
+ * second, owning form in which the copy hands the value over, and makes
+ * such a caller call it.
+ *
+ * It is an optimization: no program prints, returns or drops anything
+ * different. That holds because it is limited to
+ *
+ *   - quiet types (km_quiet): copying and dropping a value runs no code of
+ *     the program and releases nothing a second value could see, so "copy,
+ *     then drop the original" and "move" differ only in work done;
+ *   - copies after which the callee never touches the parameter again, nor
+ *     anything read out of it (km_param_sites);
+ *   - arguments the caller owns, drops, and neither uses nor has lent out
+ *     in a way that outlives the call (km_arg_slot).
+ *
+ * How the two forms meet. The owning form `f__own<mask>` has the C
+ * signature of `f`. Where `f` copies the parameter for the last time, the
+ * owning form takes the bytes as they are and clears its own slot of the
+ * parameter; before every return it drops that slot, which destroys the
+ * value on the paths that did not keep it and does nothing on the paths
+ * that did (dropping a cleared value of a quiet type frees nothing). The
+ * caller clears its slot of the argument right after the call, so its own
+ * drop, wherever it is, does nothing either. Nothing is taken out of the
+ * program: no drop is removed and no flag is added, only a copy is not
+ * made and two slots are cleared.
+ *
+ * The pass runs on the module as hir_to_lir leaves it, before SSA
+ * construction: a parameter is the value `%k`, a local is an alloca, and
+ * the copies of a parameter are the calls hir_to_lir marked
+ * (call.param_copy). docs/dev/KEEP-MOVE.md has the argument in full. */
+
+#include "lir/keep_move.h"
+#include "analyzer/types.h"
+#include "vendor/stb_ds.h"
+
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define KM_MAX_PARAMS 32
+#define KM_SUFFIX "__own"
+
+typedef struct { char *key; bool value; } KmNames;
+typedef struct { char *key; IronLIR_Func *value; } KmFuncs;
+typedef struct { const IronLIR_Func *key; uint8_t value; } KmFlag;
+/* The copies of one parameter that can hand it over (stb_ds), or none. */
+typedef struct { IronLIR_Instr **sites; bool known; } KmParam;
+typedef struct { const IronLIR_Func *key; KmParam *value; } KmParams;
+
+typedef struct {
+    IronLIR_Module       *module;
+    Iron_Program         *program;
+    IronLIR_LowerAgain    lower_again;
+    void                 *lower_ctx;
+    FILE                 *report;
+    IronLIR_KeepMoveStats stats;
+    KmNames              *copy_methods;   /* objects that declare a method `copy` */
+    KmFuncs              *by_name;
+    KmFlag               *may_addr;       /* 1: no, 2: yes */
+    KmParams             *params;
+    KmNames              *failed;         /* owning forms that could not be made */
+} Km;
+
+/* ── Small helpers ───────────────────────────────────────────────────────── */
+
+static IronLIR_Instr *km_def(const IronLIR_Func *fn, IronLIR_ValueId id) {
+    if (id == IRON_LIR_VALUE_INVALID || (ptrdiff_t)id >= arrlen(fn->value_table)) return NULL;
+    return fn->value_table[id];
+}
+
+/* The name a call names its callee by, NULL for a call of a function value. */
+static const char *km_call_name(const IronLIR_Func *fn, const IronLIR_Instr *call) {
+    if (call->kind != IRON_LIR_CALL || call->call.func_decl) return NULL;
+    IronLIR_Instr *f = km_def(fn, call->call.func_ptr);
+    return f && f->kind == IRON_LIR_FUNC_REF ? f->func_ref.func_name : NULL;
+}
+
+static bool km_is_glue(const IronLIR_Func *fn, const IronLIR_Instr *in, const char *glue) {
+    if (in->kind != IRON_LIR_CALL || in->call.arg_count != 1) return false;
+    const char *n = km_call_name(fn, in);
+    return n && strcmp(n, glue) == 0;
+}
+
+/* A local of the function: not a global's slot, not the place a `var`
+ * parameter refers to, not a cell closures share. */
+static bool km_plain_slot(const IronLIR_Instr *a) {
+    return a && a->kind == IRON_LIR_ALLOCA && !a->alloca.global_name &&
+           !a->alloca.reference_param && !a->alloca.is_boxed && a->alloca.alloc_type;
+}
+
+static bool km_scalar(const Iron_Type *t) {
+    return t && (iron_type_is_integer(t) || iron_type_is_float(t) || t->kind == IRON_TYPE_BOOL);
+}
+
+static bool km_no_value(const Iron_Type *t) {
+    return !t || t->kind == IRON_TYPE_VOID || t->kind == IRON_TYPE_NULL;
+}
+
+/* A value of such a type can refer to storage it does not own. */
+static bool km_borrow_type(const Iron_Type *t) {
+    switch ((int)t->kind) {
+    case IRON_TYPE_PTR:
+    case IRON_TYPE_VIEW:
+    case IRON_TYPE_FUNC:
+    case IRON_TYPE_RC:
+    case IRON_TYPE_WEAK_RC:
+    case IRON_TYPE_GENERIC_PARAM:
+    case IRON_TYPE_ERROR:
+        return true;
+    default:
+        return false;
+    }
+}
+
+static IronLIR_Func *km_func(Km *c, const char *name) {
+    if (!name) return NULL;
+    ptrdiff_t i = shgeti(c->by_name, name);
+    return i >= 0 ? c->by_name[i].value : NULL;
+}
+
+static bool km_is_owning_form(const char *name) {
+    return name && strstr(name, KM_SUFFIX) != NULL;
+}
+
+/* ── Quiet types ─────────────────────────────────────────────────────────── */
+
+typedef struct { const Iron_ObjectDecl *seen[16]; int depth; } KmQuiet;
+
+static bool km_quiet_rec(IronLIR_Module *m, KmNames *copy_methods,
+                         const Iron_Type *t, KmQuiet *q) {
+    if (!t) return false;
+    if (km_scalar(t)) return true;
+    switch ((int)t->kind) {
+    case IRON_TYPE_STRING:
+        return true;
+    case IRON_TYPE_NULLABLE:
+        return km_quiet_rec(m, copy_methods, t->nullable.inner, q);
+    case IRON_TYPE_ARRAY:
+        return km_quiet_rec(m, copy_methods, t->array.elem, q);
+    case IRON_TYPE_TUPLE:
+        for (int i = 0; i < t->tuple.elem_count; i++)
+            if (!km_quiet_rec(m, copy_methods, t->tuple.elem_types[i], q)) return false;
+        return t->tuple.elem_count > 0;
+    case IRON_TYPE_ENUM:
+        return t->enu.decl && !t->enu.decl->has_payloads && t->enu.type_arg_count == 0;
+    case IRON_TYPE_OBJECT: {
+        const Iron_ObjectDecl *od = t->object.decl;
+        if (!od || !od->name || od->is_nocopy || od->generic_param_count > 0 ||
+            od->extends_name || t->object.elem || t->object.elem2 || od->field_count == 0)
+            return false;
+        if (!m->user_glue_known || shgeti(m->user_glue, od->name) >= 0) return false;
+        if (shgeti(copy_methods, od->name) >= 0) return false;
+        /* An object that holds itself (in a list, an optional): quiet
+         * unless something else in it is not. */
+        for (int i = 0; i < q->depth; i++)
+            if (q->seen[i] == od) return true;
+        if (q->depth >= 16) return false;
+        q->seen[q->depth++] = od;
+        bool ok = true;
+        for (int i = 0; ok && i < od->field_count; i++) {
+            const Iron_Field *f = (const Iron_Field *)od->fields[i];
+            const Iron_Type *ft = f ? (f->resolved_type ? f->resolved_type : f->field_type_cached)
+                                    : NULL;
+            ok = ft && km_quiet_rec(m, copy_methods, ft, q);
+        }
+        q->depth--;
+        return ok;
+    }
+    default:
+        return false;
+    }
+}
+
+static bool km_quiet(Km *c, const Iron_Type *t) {
+    KmQuiet q = { .depth = 0 };
+    return km_quiet_rec(c->module, c->copy_methods, t, &q);
+}
+
+static KmNames *km_copy_methods(const Iron_Program *program) {
+    KmNames *set = NULL;
+    for (int i = 0; program && i < program->decl_count; i++) {
+        const Iron_Node *d = program->decls[i];
+        if (!d || d->kind != IRON_NODE_METHOD_DECL) continue;
+        const Iron_MethodDecl *md = (const Iron_MethodDecl *)d;
+        if (md->type_name && md->method_name && !md->is_copy &&
+            strcmp(md->method_name, "copy") == 0)
+            shput(set, (char *)md->type_name, true);
+    }
+    return set;
+}
+
+/* ── Functions that may make a pointer ───────────────────────────────────── */
+
+/* The runtime's collection functions take their receiver by address and
+ * keep no pointer to it. */
+static bool km_runtime_name(const char *n) {
+    return strncmp(n, "Iron_List_", 10) == 0 || strncmp(n, "Iron_SplitList_", 15) == 0 ||
+           strncmp(n, "__hash.", 7) == 0;
+}
+
+/* 0: the instruction says nothing; 1: the function may make a pointer;
+ * otherwise *callee is a function of the module it calls. */
+static int km_instr_addr(Km *c, const IronLIR_Func *fn, const IronLIR_Instr *in,
+                         IronLIR_Func **callee) {
+    *callee = NULL;
+    switch ((int)in->kind) {
+    case IRON_LIR_ADDR_OF:
+    case IRON_LIR_PTR_LOAD:
+    case IRON_LIR_PTR_STORE:
+    case IRON_LIR_PTR_OFFSET:
+    case IRON_LIR_PTR_DIFF:
+    case IRON_LIR_MAKE_CLOSURE:
+    case IRON_LIR_SPAWN:
+    case IRON_LIR_PARALLEL_FOR:
+        return 1;
+    case IRON_LIR_CALL: {
+        const char *n = km_call_name(fn, in);
+        if (!n) return 1;                       /* a function value: code not seen */
+        if (n[0] == '$' || km_runtime_name(n)) return 0;
+        IronLIR_Func *f = km_func(c, n);
+        if (!f) return 1;                       /* an interface's dispatcher, a foreign name */
+        if (f->is_extern) return f->is_runtime_stub ? 0 : 1;
+        *callee = f;
+        return 2;
+    }
+    default:
+        return 0;
+    }
+}
+
+static void km_compute_may_addr(Km *c) {
+    IronLIR_Module *m = c->module;
+    for (int fi = 0; fi < m->func_count; fi++) {
+        IronLIR_Func *fn = m->funcs[fi];
+        bool yes = fn->takes_local_addr || fn->has_addr_of || fn->has_type_view;
+        for (int b = 0; !yes && b < fn->block_count; b++) {
+            IronLIR_Block *blk = fn->blocks[b];
+            for (int i = 0; !yes && i < blk->instr_count; i++) {
+                IronLIR_Func *callee;
+                yes = km_instr_addr(c, fn, blk->instrs[i], &callee) == 1;
+            }
+        }
+        hmput(c->may_addr, fn, (uint8_t)(yes ? 2 : 1));
+    }
+    for (bool changed = true; changed;) {
+        changed = false;
+        for (int fi = 0; fi < m->func_count; fi++) {
+            IronLIR_Func *fn = m->funcs[fi];
+            if (hmget(c->may_addr, fn) == 2) continue;
+            bool yes = false;
+            for (int b = 0; !yes && b < fn->block_count; b++) {
+                IronLIR_Block *blk = fn->blocks[b];
+                for (int i = 0; !yes && i < blk->instr_count; i++) {
+                    IronLIR_Func *callee;
+                    if (km_instr_addr(c, fn, blk->instrs[i], &callee) == 2)
+                        yes = hmgeti(c->may_addr, callee) < 0 || hmget(c->may_addr, callee) == 2;
+                }
+            }
+            if (yes) {
+                hmput(c->may_addr, fn, (uint8_t)2);
+                changed = true;
+            }
+        }
+    }
+}
+
+/* May the function named `n`, given the address of a local, keep a pointer
+ * to it or into it? */
+static bool km_keeps_no_pointer(Km *c, const char *n) {
+    if (!n) return false;
+    if (km_runtime_name(n)) return true;
+    IronLIR_Func *f = km_func(c, n);
+    if (!f) return false;
+    if (f->is_extern) return f->is_runtime_stub;
+    ptrdiff_t i = hmgeti(c->may_addr, f);
+    return i >= 0 && c->may_addr[i].value == 1;
+}
+
+/* The call is of a function of the module written in Iron. */
+static bool km_returns_owned(Km *c, const IronLIR_Func *fn, const IronLIR_Instr *call) {
+    const char *n = km_call_name(fn, call);
+    if (!n || n[0] == '$') return false;
+    IronLIR_Func *f = km_func(c, n);
+    return f && !f->is_extern && f->block_count > 0 && strncmp(n, "__", 2) != 0;
+}
+
+/* ── What reads a value ──────────────────────────────────────────────────── */
+
+/* The values of a function through which the bytes of one value, or
+ * anything read out of it, can be reached. */
+typedef struct {
+    IronLIR_Func   *fn;
+    bool           *in;        /* by value id */
+    IronLIR_ValueId owner;     /* the slot whose drop is expected, or INVALID */
+    const IronLIR_Instr *taker; /* the call the value is handed to, or NULL */
+    bool            bad;       /* something keeps a reference: no move */
+} KmReach;
+
+static bool km_reached(const KmReach *r, IronLIR_ValueId id) {
+    return id != IRON_LIR_VALUE_INVALID && (ptrdiff_t)id < arrlen(r->fn->value_table) && r->in[id];
+}
+
+static bool km_reads(const KmReach *r, const IronLIR_Instr *in) {
+    IronLIR_Operands ops = iron_lir_operands(in);
+    IronLIR_ValueId v;
+    while (iron_lir_next_operand(&ops, &v))
+        if (km_reached(r, v)) return true;
+    return false;
+}
+
+/* The store at blk[i] puts a value in `slot`, and the next thing done is
+ * the copy glue on the slot: the slot then holds a value of its own. */
+static bool km_copied_in_place(const IronLIR_Func *fn, const IronLIR_Block *blk, int i,
+                               IronLIR_ValueId slot) {
+    for (int j = i + 1; j < blk->instr_count; j++) {
+        const IronLIR_Instr *n = blk->instrs[j];
+        if (n->kind == IRON_LIR_FUNC_REF) continue;
+        return km_is_glue(fn, n, "$copy") && n->call.args[0] == slot;
+    }
+    return false;
+}
+
+static bool km_pin_glue(const char *n) {
+    return strcmp(n, "$iter_pin") == 0 || strcmp(n, "$iter_unpin") == 0 ||
+           strcmp(n, "$hold_pin") == 0 || strcmp(n, "$hold_unpin") == 0 ||
+           strcmp(n, "$match_hold") == 0 || strcmp(n, "$match_unhold") == 0;
+}
+
+static void km_reach_run(Km *c, KmReach *r) {
+    IronLIR_Func *fn = r->fn;
+    for (bool changed = true; changed && !r->bad;) {
+        changed = false;
+        for (int b = 0; b < fn->block_count && !r->bad; b++) {
+            IronLIR_Block *blk = fn->blocks[b];
+            for (int i = 0; i < blk->instr_count && !r->bad; i++) {
+                IronLIR_Instr *in = blk->instrs[i];
+                /* A value put in a reached slot is the slot's bytes. */
+                if (in->kind == IRON_LIR_STORE && km_reached(r, in->store.ptr) &&
+                    !km_reached(r, in->store.value) &&
+                    in->store.value != IRON_LIR_VALUE_INVALID &&
+                    (ptrdiff_t)in->store.value < arrlen(fn->value_table)) {
+                    r->in[in->store.value] = true;
+                    changed = true;
+                }
+                if (!km_reads(r, in)) continue;
+                switch ((int)in->kind) {
+                case IRON_LIR_STORE:
+                    if (km_reached(r, in->store.value) && !km_reached(r, in->store.ptr)) {
+                        if (!km_plain_slot(km_def(fn, in->store.ptr))) {
+                            r->bad = true;
+                        } else if (!km_copied_in_place(fn, blk, i, in->store.ptr)) {
+                            r->in[in->store.ptr] = true;
+                            changed = true;
+                        }
+                    }
+                    break;
+                case IRON_LIR_SET_FIELD:
+                    if (km_reached(r, in->field.value)) r->bad = true;
+                    break;
+                case IRON_LIR_SET_INDEX:
+                    if (km_reached(r, in->index.value)) r->bad = true;
+                    break;
+                case IRON_LIR_CALL: {
+                    const char *n = km_call_name(fn, in);
+                    if (n && n[0] == '$') {
+                        /* The glue takes the address of a slot. */
+                        bool own = in->call.arg_count == 1 && in->call.args[0] == r->owner &&
+                                   r->owner != IRON_LIR_VALUE_INVALID;
+                        if (strcmp(n, "$drop") == 0 || strcmp(n, "$copy") == 0) {
+                            if (!own) r->bad = true;
+                        } else if (!km_pin_glue(n)) {
+                            r->bad = true;
+                        }
+                        break;
+                    }
+                    for (int a = 0; a < in->call.arg_count && !r->bad; a++) {
+                        IronLIR_ValueId av = in->call.args[a];
+                        if (!km_reached(r, av)) continue;
+                        IronLIR_Instr *ad = km_def(fn, av);
+                        /* A slot given by address (a receiver that is
+                         * changed, a `var` argument, a place lent). */
+                        bool by_addr = (ad && ad->kind == IRON_LIR_ALLOCA) ||
+                                       (in->call.args_by_addr && in->call.args_by_addr[a]);
+                        if (by_addr && !km_keeps_no_pointer(c, n)) r->bad = true;
+                    }
+                    break;
+                }
+                case IRON_LIR_RETURN:
+                case IRON_LIR_MAKE_CLOSURE:
+                case IRON_LIR_SPAWN:
+                case IRON_LIR_PARALLEL_FOR:
+                case IRON_LIR_AWAIT:
+                case IRON_LIR_ADDR_OF:
+                case IRON_LIR_PTR_LOAD:
+                case IRON_LIR_PTR_STORE:
+                case IRON_LIR_PTR_OFFSET:
+                case IRON_LIR_PTR_DIFF:
+                case IRON_LIR_HEAP_ALLOC:
+                case IRON_LIR_RC_ALLOC:
+                case IRON_LIR_ARENA_ALLOC:
+                case IRON_LIR_ARENA_PUSH:
+                case IRON_LIR_FREE:
+                case IRON_LIR_RC_RETAIN:
+                case IRON_LIR_RC_RELEASE:
+                case IRON_LIR_WEAK_RC_RETAIN:
+                case IRON_LIR_WEAK_RC_RELEASE:
+                case IRON_LIR_WEAK_RC_DOWNGRADE:
+                case IRON_LIR_WEAK_RC_UPGRADE:
+                case IRON_LIR_GENCHECK:
+                case IRON_LIR_POISON:
+                    r->bad = true;
+                    break;
+                default:
+                    break;
+                }
+                if (r->bad) break;
+                /* What the instruction makes out of a reached value is
+                 * reached too, unless it is a number or a fresh copy. */
+                if (in->id == IRON_LIR_VALUE_INVALID || in->kind == IRON_LIR_ALLOCA ||
+                    km_reached(r, in->id) || km_no_value(in->type) || km_scalar(in->type))
+                    continue;
+                if (in->kind == IRON_LIR_CALL && in->call.param_copy) continue;
+                if (km_borrow_type(in->type)) {
+                    r->bad = true;
+                    break;
+                }
+                /* What the call that takes the value returns owns what it
+                 * holds, the value included when the callee kept it there. */
+                if (in == r->taker) continue;
+                /* A function of the program returns a value of its own: a
+                 * place it was lent is copied on the way out (E0328), and
+                 * the types that can refer to one were refused above. The
+                 * runtime's accessors and a function value's code are not
+                 * known to. */
+                if (in->kind == IRON_LIR_CALL && km_returns_owned(c, fn, in)) continue;
+                r->in[in->id] = true;
+                changed = true;
+            }
+        }
+    }
+}
+
+static KmReach km_reach_new(IronLIR_Func *fn) {
+    KmReach r = { .fn = fn, .owner = IRON_LIR_VALUE_INVALID, .bad = false };
+    size_t n = (size_t)arrlen(fn->value_table);
+    r.in = calloc(n ? n : 1, sizeof(bool));
+    if (!r.in) r.bad = true;
+    return r;
+}
+
+/* ── Paths ───────────────────────────────────────────────────────────────── */
+
+static int km_block_index(const IronLIR_Func *fn, IronLIR_BlockId id) {
+    for (int i = 0; i < fn->block_count; i++)
+        if (fn->blocks[i]->id == id) return i;
+    return -1;
+}
+
+static bool km_position(const IronLIR_Func *fn, const IronLIR_Instr *in, int *b, int *i) {
+    for (int bi = 0; bi < fn->block_count; bi++) {
+        const IronLIR_Block *blk = fn->blocks[bi];
+        for (int ii = 0; ii < blk->instr_count; ii++) {
+            if (blk->instrs[ii] != in) continue;
+            *b = bi;
+            *i = ii;
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Follows every path from the instruction after blk b, index i.
+ *
+ * With no owner: true when no path reads a reached value.
+ * With an owner slot: true when every path drops the owner before it reads
+ * a reached value and before it returns. */
+static bool km_dead_after(const KmReach *r, int b, int i) {
+    const IronLIR_Func *fn = r->fn;
+    bool *seen = calloc((size_t)fn->block_count + 1, sizeof(bool));
+    int *work = NULL;
+    bool ok = seen != NULL;
+    int from = i + 1;
+    int cur = b;
+    while (ok) {
+        const IronLIR_Block *blk = fn->blocks[cur];
+        bool ended = false;
+        for (int j = from; j < blk->instr_count && ok && !ended; j++) {
+            const IronLIR_Instr *in = blk->instrs[j];
+            if (r->owner != IRON_LIR_VALUE_INVALID && km_is_glue(fn, in, "$drop") &&
+                in->call.args[0] == r->owner) {
+                ended = true;
+                break;
+            }
+            if (km_reads(r, in)) { ok = false; break; }
+            switch ((int)in->kind) {
+            case IRON_LIR_RETURN:
+                if (r->owner != IRON_LIR_VALUE_INVALID) ok = false;
+                ended = true;
+                break;
+            case IRON_LIR_JUMP:
+                arrput(work, km_block_index(fn, in->jump.target));
+                ended = true;
+                break;
+            case IRON_LIR_BRANCH:
+                arrput(work, km_block_index(fn, in->branch.then_block));
+                arrput(work, km_block_index(fn, in->branch.else_block));
+                ended = true;
+                break;
+            case IRON_LIR_SWITCH:
+                arrput(work, km_block_index(fn, in->sw.default_block));
+                for (int k = 0; k < in->sw.case_count; k++)
+                    arrput(work, km_block_index(fn, in->sw.case_blocks[k]));
+                ended = true;
+                break;
+            default:
+                break;
+            }
+        }
+        /* A block that ends without a terminator: nothing is known. */
+        if (ok && !ended) ok = false;
+        if (!ok) break;
+        cur = -1;
+        while (arrlen(work) > 0) {
+            int nb = arrpop(work);
+            if (nb < 0) { ok = false; break; }
+            if (seen[nb]) continue;
+            seen[nb] = true;
+            cur = nb;
+            break;
+        }
+        if (cur < 0) break;
+        from = 0;
+    }
+    arrfree(work);
+    free(seen);
+    return ok;
+}
+
+/* ── The callee ──────────────────────────────────────────────────────────── */
+
+/* The function's own slot of parameter k: the alloca the entry block stores
+ * the parameter in, under the parameter's name. */
+static IronLIR_ValueId km_param_slot(const IronLIR_Func *fn, int k) {
+    if (fn->block_count == 0) return IRON_LIR_VALUE_INVALID;
+    const IronLIR_Block *entry = fn->blocks[0];
+    IronLIR_ValueId pv = (IronLIR_ValueId)(k + 1);
+    IronLIR_ValueId slot = IRON_LIR_VALUE_INVALID;
+    for (int i = 0; i < entry->instr_count; i++) {
+        const IronLIR_Instr *in = entry->instrs[i];
+        if (in->kind != IRON_LIR_STORE || in->store.value != pv) continue;
+        const IronLIR_Instr *a = km_def(fn, in->store.ptr);
+        if (!km_plain_slot(a) || !a->alloca.name_hint || !fn->params[k].name ||
+            strcmp(a->alloca.name_hint, fn->params[k].name) != 0)
+            continue;
+        if (slot != IRON_LIR_VALUE_INVALID) return IRON_LIR_VALUE_INVALID;
+        slot = in->store.ptr;
+    }
+    return slot;
+}
+
+/* The slot is written once, by the entry block. */
+static bool km_slot_written_once(const IronLIR_Func *fn, IronLIR_ValueId slot) {
+    int stores = 0;
+    for (int b = 0; b < fn->block_count; b++) {
+        const IronLIR_Block *blk = fn->blocks[b];
+        for (int i = 0; i < blk->instr_count; i++) {
+            const IronLIR_Instr *in = blk->instrs[i];
+            if (in->kind == IRON_LIR_STORE && in->store.ptr == slot) stores++;
+        }
+    }
+    return stores == 1;
+}
+
+static bool km_param_candidate(Km *c, const IronLIR_Func *fn, int k) {
+    if (!fn || fn->is_extern || fn->block_count == 0 || !fn->name || k < 0 ||
+        k >= fn->param_count || k >= KM_MAX_PARAMS)
+        return false;
+    /* A lifted body is called through a closure; an owning form is not
+     * given another one. */
+    if (strncmp(fn->name, "__", 2) == 0 || km_is_owning_form(fn->name)) return false;
+    if (fn->param_is_var && fn->param_is_var[k]) return false;
+    if (fn->param_is_lent && fn->param_is_lent[k]) return false;
+    if (fn->param_hold && fn->param_hold[k]) return false;
+    if (k == 0 && (fn->is_mut_receiver_method || fn->is_init)) return false;
+    const char *pn = fn->params[k].name;
+    if (!pn || strcmp(pn, "self") == 0) return false;
+    return km_quiet(c, fn->params[k].type);
+}
+
+/* A marked copy of parameter k, in one of the two shapes hir_to_lir makes:
+ *
+ *     store %ts, %k ; call $copy(%ts)        an object, a tuple
+ *     %r = call Iron_List_T_clone(%k)        a list
+ */
+static bool km_copy_shape(const IronLIR_Func *fn, const IronLIR_Block *blk, int i, int k) {
+    const IronLIR_Instr *in = blk->instrs[i];
+    IronLIR_ValueId pv = (IronLIR_ValueId)(k + 1);
+    const Iron_Type *pt = fn->params[k].type;
+    if (in->call.arg_count != 1) return false;
+    if (km_is_glue(fn, in, "$copy")) {
+        const IronLIR_Instr *ts = km_def(fn, in->call.args[0]);
+        if (!km_plain_slot(ts) || !iron_type_equals(ts->alloca.alloc_type, pt)) return false;
+        int stores = 0;
+        for (int b = 0; b < fn->block_count; b++)
+            for (int j = 0; j < fn->blocks[b]->instr_count; j++) {
+                const IronLIR_Instr *s = fn->blocks[b]->instrs[j];
+                if (s->kind == IRON_LIR_STORE && s->store.ptr == in->call.args[0]) stores++;
+            }
+        if (stores != 1) return false;
+        for (int j = i - 1; j >= 0; j--) {
+            const IronLIR_Instr *p = blk->instrs[j];
+            if (p->kind == IRON_LIR_FUNC_REF) continue;
+            return p->kind == IRON_LIR_STORE && p->store.ptr == in->call.args[0] &&
+                   p->store.value == pv;
+        }
+        return false;
+    }
+    const char *n = km_call_name(fn, in);
+    size_t nl = n ? strlen(n) : 0;
+    return n && strncmp(n, "Iron_List_", 10) == 0 && nl > 6 && strcmp(n + nl - 6, "_clone") == 0 &&
+           in->call.args[0] == pv && in->id != IRON_LIR_VALUE_INVALID &&
+           in->type && iron_type_equals(in->type, pt);
+}
+
+/* The copies of parameter k after which the function reads neither the
+ * parameter nor anything it read out of it (stb_ds, NULL for none). */
+static IronLIR_Instr **km_param_sites(Km *c, IronLIR_Func *fn, int k) {
+    if (!km_param_candidate(c, fn, k)) return NULL;
+    IronLIR_ValueId slot = km_param_slot(fn, k);
+    if (slot == IRON_LIR_VALUE_INVALID || !km_slot_written_once(fn, slot)) return NULL;
+    if (!iron_type_equals(km_def(fn, slot)->alloca.alloc_type, fn->params[k].type)) return NULL;
+
+    bool any = false;
+    for (int b = 0; b < fn->block_count && !any; b++)
+        for (int i = 0; i < fn->blocks[b]->instr_count && !any; i++) {
+            const IronLIR_Instr *in = fn->blocks[b]->instrs[i];
+            any = in->kind == IRON_LIR_CALL && in->call.param_copy == k + 1;
+        }
+    if (!any) return NULL;
+
+    KmReach r = km_reach_new(fn);
+    IronLIR_Instr **sites = NULL;
+    if (!r.bad) {
+        r.in[k + 1] = true;
+        km_reach_run(c, &r);
+    }
+    for (int b = 0; !r.bad && b < fn->block_count; b++) {
+        IronLIR_Block *blk = fn->blocks[b];
+        for (int i = 0; i < blk->instr_count; i++) {
+            IronLIR_Instr *in = blk->instrs[i];
+            if (in->kind != IRON_LIR_CALL || in->call.param_copy != k + 1) continue;
+            if (!km_copy_shape(fn, blk, i, k)) continue;
+            if (km_dead_after(&r, b, i)) arrput(sites, in);
+        }
+    }
+    free(r.in);
+    return sites;
+}
+
+static KmParam *km_param(Km *c, IronLIR_Func *fn, int k) {
+    ptrdiff_t pi = hmgeti(c->params, fn);
+    KmParam *ps;
+    if (pi < 0) {
+        ps = calloc((size_t)(fn->param_count > 0 ? fn->param_count : 1), sizeof(KmParam));
+        if (!ps) return NULL;
+        hmput(c->params, fn, ps);
+    } else {
+        ps = c->params[pi].value;
+    }
+    if (!ps[k].known) {
+        ps[k].known = true;
+        ps[k].sites = km_param_sites(c, fn, k);
+        if (ps[k].sites) c->stats.params++;
+    }
+    return &ps[k];
+}
+
+/* ── The caller ──────────────────────────────────────────────────────────── */
+
+/* The slot of the caller that owns argument `a` of the call at blk b,
+ * index i, when the caller drops it on every path from the call and reads
+ * neither it nor anything read out of it before that; INVALID otherwise. */
+static IronLIR_ValueId km_arg_slot(Km *c, IronLIR_Func *fn, int b, int i, int a,
+                                   const Iron_Type *param_type) {
+    IronLIR_Block *blk = fn->blocks[b];
+    IronLIR_Instr *call = blk->instrs[i];
+    if (call->call.args_by_addr && call->call.args_by_addr[a]) return IRON_LIR_VALUE_INVALID;
+    IronLIR_ValueId av = call->call.args[a];
+    IronLIR_Instr *ad = km_def(fn, av);
+    if (!ad || !ad->type || !iron_type_equals(ad->type, param_type)) return IRON_LIR_VALUE_INVALID;
+
+    IronLIR_ValueId slot = IRON_LIR_VALUE_INVALID;
+    if (ad->kind == IRON_LIR_LOAD) {
+        /* A local read where it is. */
+        slot = ad->load.ptr;
+    } else if (ad->kind == IRON_LIR_CALL || ad->kind == IRON_LIR_CONSTRUCT ||
+               ad->kind == IRON_LIR_ARRAY_LIT) {
+        /* A fresh value, kept in a temporary for the call. */
+        if (ad->kind == IRON_LIR_CALL) {
+            const char *n = km_call_name(fn, ad);
+            if (n && n[0] == '$') return IRON_LIR_VALUE_INVALID;
+        }
+        for (int j = 0; j < i; j++) {
+            const IronLIR_Instr *s = blk->instrs[j];
+            if (s->kind != IRON_LIR_STORE || s->store.value != av) continue;
+            if (slot != IRON_LIR_VALUE_INVALID) return IRON_LIR_VALUE_INVALID;
+            slot = s->store.ptr;
+        }
+    }
+    IronLIR_Instr *sd = km_def(fn, slot);
+    if (!km_plain_slot(sd) || !iron_type_equals(sd->alloca.alloc_type, param_type))
+        return IRON_LIR_VALUE_INVALID;
+
+    KmReach r = km_reach_new(fn);
+    bool ok = !r.bad;
+    if (ok) {
+        r.owner = slot;
+        r.taker = call;
+        r.in[slot] = true;
+        r.in[av] = true;
+        km_reach_run(c, &r);
+        ok = !r.bad;
+    }
+    /* The call itself is given the value once. */
+    if (ok) {
+        IronLIR_Operands ops = iron_lir_operands(call);
+        IronLIR_ValueId v;
+        int reads = 0;
+        while (iron_lir_next_operand(&ops, &v))
+            if (km_reached(&r, v)) reads++;
+        ok = reads == 1;
+    }
+    ok = ok && km_dead_after(&r, b, i);
+    free(r.in);
+    return ok ? slot : IRON_LIR_VALUE_INVALID;
+}
+
+/* ── Changing the code ───────────────────────────────────────────────────── */
+
+/* Moves the instruction a builder just appended to blk to index `at`. */
+static void km_place(IronLIR_Block *blk, int at, IronLIR_Instr *in) {
+    (void)arrpop(blk->instrs);
+    arrins(blk->instrs, at, in);
+    blk->instr_count = (int)arrlen(blk->instrs);
+}
+
+/* Clears `slot` at index `at` of blk; returns the index after it. */
+static int km_clear_slot(IronLIR_Func *fn, IronLIR_Block *blk, int at, IronLIR_ValueId slot,
+                         Iron_Span span) {
+    Iron_Type *t = km_def(fn, slot)->alloca.alloc_type;
+    IronLIR_Instr *z = iron_lir_const_null(fn, blk, t, span);
+    km_place(blk, at, z);
+    IronLIR_Instr *st = iron_lir_store(fn, blk, slot, z->id, span);
+    km_place(blk, at + 1, st);
+    return at + 2;
+}
+
+static int km_uses(const IronLIR_Func *fn, IronLIR_ValueId id) {
+    int n = 0;
+    for (int b = 0; b < fn->block_count; b++)
+        for (int i = 0; i < fn->blocks[b]->instr_count; i++) {
+            IronLIR_Operands ops = iron_lir_operands(fn->blocks[b]->instrs[i]);
+            IronLIR_ValueId v;
+            while (iron_lir_next_operand(&ops, &v))
+                if (v == id) n++;
+        }
+    return n;
+}
+
+/* Makes the copy at `site` hand parameter k over. */
+static bool km_patch_site(IronLIR_Func *fn, IronLIR_Instr *site, IronLIR_ValueId slot) {
+    int b, i;
+    if (!km_position(fn, site, &b, &i)) return false;
+    IronLIR_Block *blk = fn->blocks[b];
+    IronLIR_ValueId fref = site->call.func_ptr;
+    Iron_Span span = site->span;
+    if (km_is_glue(fn, site, "$copy")) {
+        /* The bytes stored in the copy's slot are the value: no glue. */
+        arrdel(blk->instrs, i);
+        blk->instr_count = (int)arrlen(blk->instrs);
+        km_clear_slot(fn, blk, i, slot, span);
+    } else {
+        /* The list as it was given, in place of its clone. */
+        Iron_Type *t = site->type;
+        IronLIR_ValueId id = site->id;
+        memset(&site->call, 0, sizeof(site->call));
+        site->kind = IRON_LIR_LOAD;
+        site->id = id;
+        site->type = t;
+        site->load.ptr = slot;
+        km_clear_slot(fn, blk, i + 1, slot, span);
+    }
+    /* The reference to the glue or the clone function named nothing else. */
+    if (km_uses(fn, fref) == 0) {
+        for (int j = 0; j < blk->instr_count; j++) {
+            if (blk->instrs[j]->id != fref || blk->instrs[j]->kind != IRON_LIR_FUNC_REF) continue;
+            arrdel(blk->instrs, j);
+            blk->instr_count = (int)arrlen(blk->instrs);
+            break;
+        }
+    }
+    return true;
+}
+
+/* Drops the function's slot of an owned parameter before every return. */
+static void km_drop_at_returns(IronLIR_Func *fn, IronLIR_ValueId slot) {
+    for (int b = 0; b < fn->block_count; b++) {
+        IronLIR_Block *blk = fn->blocks[b];
+        if (blk->instr_count == 0) continue;
+        IronLIR_Instr *last = blk->instrs[blk->instr_count - 1];
+        if (last->kind != IRON_LIR_RETURN) continue;
+        int at = blk->instr_count - 1;
+        IronLIR_Instr *fr = iron_lir_func_ref(fn, blk, "$drop", NULL, last->span);
+        km_place(blk, at, fr);
+        IronLIR_ValueId args[1] = { slot };
+        IronLIR_Instr *call = iron_lir_call(fn, blk, NULL, fr->id, args, 1, NULL, last->span);
+        call->call.self_by_addr = true;
+        km_place(blk, at + 1, call);
+    }
+}
+
+/* The owning form of fn for the parameters of mask, made on first use. */
+static IronLIR_Func *km_owning_form(Km *c, IronLIR_Func *fn, uint32_t mask) {
+    char suffix[32];
+    snprintf(suffix, sizeof(suffix), KM_SUFFIX "%x", (unsigned)mask);
+    size_t nl = strlen(fn->name) + strlen(suffix) + 1;
+    char *name = iron_arena_alloc(c->module->arena, nl, 1);
+    if (!name) return NULL;
+    snprintf(name, nl, "%s%s", fn->name, suffix);
+    IronLIR_Func *have = km_func(c, name);
+    if (have) return have;
+    if (shgeti(c->failed, name) >= 0) return NULL;
+
+    IronLIR_Func *vf = c->lower_again ? c->lower_again(c->lower_ctx, fn, name) : NULL;
+    bool ok = vf && vf != fn && vf->block_count == fn->block_count &&
+              vf->param_count == fn->param_count;
+    /* The same analysis on the same instructions gives the same copies. */
+    IronLIR_Instr **sites[KM_MAX_PARAMS] = { 0 };
+    IronLIR_ValueId slots[KM_MAX_PARAMS];
+    for (int k = 0; ok && k < fn->param_count && k < KM_MAX_PARAMS; k++) {
+        if (!(mask & (1u << k))) continue;
+        /* (The name of the new function says it is an owning form, which
+         * km_param_candidate refuses: ask under the old one.) */
+        const char *vn = vf->name;
+        vf->name = fn->name;
+        sites[k] = km_param_sites(c, vf, k);
+        vf->name = vn;
+        slots[k] = km_param_slot(vf, k);
+        KmParam *orig = km_param(c, fn, k);
+        ok = sites[k] && orig && orig->sites && arrlen(sites[k]) == arrlen(orig->sites) &&
+             slots[k] != IRON_LIR_VALUE_INVALID;
+    }
+    for (int k = 0; ok && k < fn->param_count && k < KM_MAX_PARAMS; k++) {
+        if (!(mask & (1u << k))) continue;
+        for (int s = 0; ok && s < (int)arrlen(sites[k]); s++)
+            ok = km_patch_site(vf, sites[k][s], slots[k]);
+        if (ok) km_drop_at_returns(vf, slots[k]);
+    }
+    for (int k = 0; k < KM_MAX_PARAMS; k++) arrfree(sites[k]);
+    if (!ok) {
+        if (c->report) fprintf(c->report, "keep-move: no owning form %s\n", name);
+        /* Nothing calls it: it is dropped with the unreachable functions.
+         * (A half-changed body is never called either.) */
+        shput(c->failed, name, true);
+        return NULL;
+    }
+    shput(c->by_name, name, vf);
+    /* It makes a pointer exactly where fn does. */
+    ptrdiff_t ai = hmgeti(c->may_addr, fn);
+    hmput(c->may_addr, vf, (uint8_t)(ai >= 0 ? c->may_addr[ai].value : 2));
+    c->stats.variants++;
+    if (c->report) fprintf(c->report, "keep-move: owning form %s\n", name);
+    return vf;
+}
+
+/* The call at blk b, index i of fn: hand over what the callee would copy
+ * and the caller would drop. Returns the index to go on from. */
+static int km_visit_call(Km *c, IronLIR_Func *fn, int b, int i) {
+    IronLIR_Block *blk = fn->blocks[b];
+    IronLIR_Instr *call = blk->instrs[i];
+    const char *n = km_call_name(fn, call);
+    if (!n || n[0] == '$' || km_is_owning_form(n)) return i + 1;
+    IronLIR_Func *callee = km_func(c, n);
+    if (!callee || callee->is_extern || callee->block_count == 0 ||
+        callee->param_count != call->call.arg_count)
+        return i + 1;
+
+    uint32_t mask = 0;
+    IronLIR_ValueId slots[KM_MAX_PARAMS];
+    for (int k = 0; k < callee->param_count && k < KM_MAX_PARAMS; k++) {
+        if (!km_param_candidate(c, callee, k)) continue;
+        KmParam *p = km_param(c, callee, k);
+        if (!p || !p->sites) continue;
+        slots[k] = km_arg_slot(c, fn, b, i, k, callee->params[k].type);
+        if (slots[k] == IRON_LIR_VALUE_INVALID) continue;
+        /* Two arguments are not handed over out of one slot. */
+        bool twice = false;
+        for (int j = 0; j < k; j++)
+            if ((mask & (1u << j)) && slots[j] == slots[k]) twice = true;
+        if (!twice) mask |= 1u << k;
+    }
+    if (!mask) return i + 1;
+    IronLIR_Func *vf = km_owning_form(c, callee, mask);
+    if (!vf) return i + 1;
+
+    /* The function lowered again is a new entry of the module's list. */
+    blk = fn->blocks[b];
+    IronLIR_Instr *fref = km_def(fn, call->call.func_ptr);
+    if (km_uses(fn, fref->id) == 1) {
+        fref->func_ref.func_name = vf->name;
+    } else {
+        IronLIR_Instr *nf = iron_lir_func_ref(fn, blk, vf->name, fref->type, call->span);
+        km_place(blk, i, nf);
+        call->call.func_ptr = nf->id;
+        i++;
+    }
+    int at = i + 1;
+    for (int k = 0; k < callee->param_count && k < KM_MAX_PARAMS; k++) {
+        if (!(mask & (1u << k))) continue;
+        at = km_clear_slot(fn, blk, at, slots[k], call->span);
+        c->stats.calls++;
+        if (c->report)
+            fprintf(c->report, "keep-move: %s:%u: %s hands `%s` to %s\n",
+                    call->span.filename ? call->span.filename : "?", (unsigned)call->span.line,
+                    fn->name, callee->params[k].name ? callee->params[k].name : "?", n);
+    }
+    return at;
+}
+
+void iron_lir_move_kept_copies(IronLIR_Module *module, Iron_Program *program,
+                               IronLIR_LowerAgain lower_again, void *lower_ctx,
+                               FILE *report, IronLIR_KeepMoveStats *stats) {
+    if (stats) memset(stats, 0, sizeof(*stats));
+    if (!module || !program || !lower_again || !module->user_glue_known) return;
+    Km c;
+    memset(&c, 0, sizeof(c));
+    c.module = module;
+    c.program = program;
+    c.lower_again = lower_again;
+    c.lower_ctx = lower_ctx;
+    c.report = report;
+    c.copy_methods = km_copy_methods(program);
+
+    /* Nothing to do in a program no function of which copies a parameter. */
+    bool any = false;
+    for (int fi = 0; fi < module->func_count; fi++) {
+        IronLIR_Func *fn = module->funcs[fi];
+        if (fn->name) shput(c.by_name, (char *)fn->name, fn);
+        for (int b = 0; !any && b < fn->block_count; b++)
+            for (int i = 0; !any && i < fn->blocks[b]->instr_count; i++) {
+                const IronLIR_Instr *in = fn->blocks[b]->instrs[i];
+                any = in->kind == IRON_LIR_CALL && in->call.param_copy != 0;
+            }
+    }
+    if (any) {
+        km_compute_may_addr(&c);
+        /* The list grows by the owning forms, whose calls are visited too. */
+        for (int fi = 0; fi < module->func_count; fi++) {
+            IronLIR_Func *fn = module->funcs[fi];
+            if (fn->is_extern) continue;
+            for (int b = 0; b < fn->block_count; b++)
+                for (int i = 0; i < fn->blocks[b]->instr_count;) {
+                    if (fn->blocks[b]->instrs[i]->kind == IRON_LIR_CALL)
+                        i = km_visit_call(&c, fn, b, i);
+                    else
+                        i++;
+                }
+        }
+    }
+    if (stats) *stats = c.stats;
+    for (ptrdiff_t i = 0; i < hmlen(c.params); i++) {
+        KmParam *ps = c.params[i].value;
+        for (int k = 0; k < c.params[i].key->param_count; k++) arrfree(ps[k].sites);
+        free(ps);
+    }
+    hmfree(c.params);
+    hmfree(c.may_addr);
+    shfree(c.by_name);
+    shfree(c.copy_methods);
+    shfree(c.failed);
+}

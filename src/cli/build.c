@@ -2868,6 +2868,16 @@ int iron_build(const char *source_path, const char *output_path,
     /* --debug: set before lowering too, which names more bindings then. */
     iron_lir_emit_set_line_directives(opts.target != IRON_TARGET_WEB && opts.debug_info &&
                                       !opts.release);
+    /* A copy made to keep an argument the caller was about to drop is a
+     * move (#2034): with the other optimizations, and left out like them
+     * (IRON_LIR_SKIP=keepmove). IRON_KEEP_MOVE_REPORT=1 lists the calls. */
+    {
+        const char *skip = getenv("IRON_LIR_SKIP");
+        const char *rep = getenv("IRON_KEEP_MOVE_REPORT");
+        bool skipped = skip && (strstr(skip, "keepmove") || strstr(skip, "all"));
+        iron_hir_to_lir_set_keep_move(!opts.no_optimize && !opts.debug_info && !skipped,
+                                      rep && *rep && strcmp(rep, "0") != 0 ? stderr : NULL);
+    }
     IronLIR_Module *ir_module = iron_hir_to_lir(hir_module, (Iron_Program *)ast,
                                                analysis.global_scope,
                                                &ir_arena, &diags);
