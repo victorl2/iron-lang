@@ -4246,11 +4246,7 @@ The rules, all enforced at compile time with `E0328`:
   another list, and returning a list parameter are rejected; write
   `a.copy()` or `a.take()`.
 - The same holds for an interface value, whatever object it holds, and
-  for <!-- unreleased -->a value that holds one by value: an object (in a field), a tuple,
-  an optional, an enum (in a payload), a fixed array and a bounded vector
-  (in an element), nested in any way (`[Shape; 2]`, an `enum E { A(Shape) }`,
-  a `Result[Shape, String]`, an object with a field of one of these).<!-- /unreleased --><!-- released: an object, tuple or optional holding one: -->
-  <!-- unreleased -->For each of them, <!-- /unreleased -->binding or assigning it
+  for <!-- unreleased -->a value that holds one by value, in an object field, a tuple, an optional, an enum payload, or an element of a fixed array or a bounded vector, nested in any way (`[Shape; 2]`, an `enum E { A(Shape) }`, a `Result[Shape, String]`, an object with a field of one of these):<!-- /unreleased --><!-- released: an object, tuple or optional holding one: --> binding or assigning it
   from a binding, parameter, field or element, storing one of those in a
   field, list, map, set, tuple, optional or enum payload, returning a
   parameter, a field or an element, sending it on a channel, `shared x`
@@ -4300,7 +4296,7 @@ The rules, all enforced at compile time with `E0328`:
   block that started it, by a later statement that always runs (no
   `return`, `break` or `continue` before it). `nocopy` values follow the
   same rules (6.7), and so does an interface value in a `val` binding or a
-  parameter, or a value holding one, which any other capture would
+  parameter, or <!-- unreleased -->a value<!-- /unreleased --><!-- released: an object --> holding one, which any other capture would
   copy: the closure or the task borrows it, and no copy is made. A
   captured `var` is shared with the closure and is not copied.
 - To share a list, use `shared [T]`; to share an interface value,
@@ -4403,8 +4399,8 @@ func main() {
     println("{size(d)} {size(all[2])} {pair[0].area() + p2[1].area()}")
 }
 ```
-<!-- /unreleased -->
 
+<!-- /unreleased -->
 ---
 
 With the borrow checker on, a list changed while a call holds one of its
@@ -4428,7 +4424,7 @@ copies it.
 |---|---|---|
 | a list, a map, a set | the empty collection | usable; `x` is any mutable place (9.3, 9.10) |
 | a task handle | an ended handle | consumed (7.1) |
-| an interface value; an object or a tuple that is `nocopy` or holds a list, an interface value or a `nocopy` part; <!-- unreleased -->an enum, a fixed array or a bounded vector that holds an interface value or a `nocopy` part; <!-- /unreleased -->an optional of one of these | nothing | moved: `x` is a local binding, and it cannot be used until it is assigned again |
+| an interface value; an object or a tuple that is `nocopy` or holds a list, an interface value or a `nocopy` part; an enum, a fixed array or a bounded vector that holds an interface value or a `nocopy` part; an optional of one of these | nothing | moved: `x` is a local binding, and it cannot be used until it is assigned again |
 | an optional of one of the types of the row above, where `x` is a field, an element of a list, a `var` parameter or a `var` global | `null` | usable: it holds `null` |
 
 For the types of the third row `x` must be a local binding of the function,
