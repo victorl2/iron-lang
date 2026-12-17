@@ -1,0 +1,1 @@
+error[E0379]: every turn of the parallel `for` holds `ledger`, and a turn may write the `shared Ledger` it shares while another turn uses it

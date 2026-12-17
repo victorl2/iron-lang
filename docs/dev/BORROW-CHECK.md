@@ -1513,7 +1513,8 @@ and handles sent on a channel to a task in view or to one a callee
 started. With `--objects` the `var`s hold objects written through methods
 (#1829, below). With `--places` the accesses of a cell are written one
 step further in, through a `var` parameter or by a method of a part
-(#2168, below).
+(#2168, below). With `--parallel` a program also runs parallel `for`
+loops, whose turns are two threads that run one body (#1830, below).
 
 **Calibration.** The stored cases are the races of #1263, #1268 and
 #1296, one program each. The model finds the race in every one, and each
@@ -2377,6 +2378,176 @@ beside `eat(x.v)`), or did not overlap in the runs made. The nine
 fixtures that main accepted (eight `thread_place_*.iron`, two of them
 the `take()` of a map and of a set, and `thread_global_map_take`) each touch one field or one collection from both threads, and each is
 reported by the sanitizer.
+
+### The turns of a parallel `for` are threads beside each other (#1830)
+
+A parallel `for` was a task to the thread rule in one respect only: what
+its body captures had to be thread-safe (`check_captures`). Its turns
+were never compared with each other. The comment in `threads_visit` gave
+the reason: `E0208` (concurrency.c, every build) rejects a body that
+writes an outer binding. `E0208` reads the body alone, and it did not
+see through a `shared` handle: `method_call_mutates` took the type of the
+receiver, found a handle and not an object, and answered no. So
+
+```
+val ledger = shared Ledger()
+for i in range(100000) parallel {
+    ledger.add(i)
+}
+```
+
+was accepted in all three modes, and every turn pushed to one list
+(`realloc(): invalid old size`, or a wrong count). The same write was
+accepted one step removed, where `E0208` cannot see it at all:
+
+| Shape (all accepted before) | Example | Now |
+|---|---|---|
+| a method through the handle | `ledger.add(i)` | `E0208`, every build |
+| a method of an interface value, a method named through its type | `var c: Meter = Tally()`, `c.tick()`; `Tally.bump(count)` | `E0208`, every build |
+| a function given the handle | `add_to(ledger, i)` | `E0379` |
+| a copy of the handle made in the turn | `val l = ledger`, `l.add(i)` | `E0379` |
+| a handle read from a field, an element, a `weak` handle | `desk.book.add(i)`, `books[0].add(i)`, `w.shared()` | `E0379` |
+| the loop variable of a list of handles | `for b in books parallel { b.add(1) }` with one object twice in the list | `E0379` |
+| a lock the turn declares | `val m = Mutex(ledger)` in the body, then a write under `m.lock()` | `E0379` |
+| a task or a closure of the turn that writes an outer `var` | `spawn { n = n + 1 }` in the body, awaited there | `E0379` |
+| a task the turn starts and does not await | `spawn { ledger.add(i) }` in the body, `ledger` used after the loop | `E0379` |
+
+**`E0208`.** `method_call_mutates` takes `through_handle`: for a parallel
+`for` an optional and a `shared` handle are the object they share. A
+spawn keeps the old answer (the W0604 warning is not widened here). An
+interface receiver is answered as `E0235` and the thread rule answer it
+(the tier of the signature, else `iron_method_index_iface_may_mutate`),
+and `T.m(x, ...)` with `m` a method that is not `static`, `readonly` or
+`pure` is a mutating call on `x`.
+
+**The thread rule.** `check_turns` (borrow_threads.c) runs for each
+parallel `for` after `check_captures`. The two turns are the two tasks
+of one spawn in a loop, and the checks are the ones that pair has:
+
+- *Outer handles.* `TurnWrites` walks the body for writes (`writes_of`,
+  `call_accesses`, `sent_value`: the lists the rest of the rule uses) and
+  keeps those whose root is a binding declared outside the loop that
+  reaches a `shared` object that can be written. One is enough: every
+  turn holds the binding. Not kept: an access under a lock that is the
+  same lock in every turn (`lock_of_every_turn`: `lock_place` names it
+  and its root is declared outside the loop), and the turn's own element
+  (`xs[i]`, `i` the loop variable of a loop over a range, as `E0208`
+  has it).
+- *Outer `var`s.* The body's own writes are `E0208`. A write in a task
+  or a closure of the body is not (E0208 does not enter them), and is
+  reported here.
+- *Objects with no identity.* The holder scan of #1268 (`HolderScan`)
+  runs with `turns` set: the loop variable belongs to the turn
+  (`holder_own`), nothing is private because it is declared once per
+  turn (the other turn declares one too, and both may hold one object),
+  and a pair of uses conflicts when one writes, they are of one type and
+  no lock of every turn orders them. A local of the turn that holds a new
+  object and keeps it (`turn_local_private`, the `Confine` walk with
+  tasks and parallel loops nested in the turn counted as inside) is the
+  turn's own.
+- *A task left running.* `run_window` rooted the window of a task at the
+  innermost thread scope, and the body of a parallel `for` is one, so a
+  task a turn started and did not await was followed to the end of the
+  body and no further. The root is now the innermost scope that is not a
+  parallel `for`: the loop returns when the turns have, not when their
+  tasks have.
+
+**Turns that run one at a time.** `prog_fuzz_sync` writes a `shared Map`
+from every turn under a lock that holds something else:
+
+```
+val lk = Mutex(0)
+for i in range(20) parallel {
+    val g = lk.lock()
+    mp.put(key, mp.get_or(key, 0) + i)
+}
+```
+
+No two turns are beside each other there, main accepted it in every
+mode, and seeing through the handle would have made it `E0208`.
+`iron_parallel_for_one_turn_at_a_time` (concurrency.c) recognises the
+shape exactly: the first statement of the body (after the binding of the
+element, for a loop over a list) is `val g = l.lock()` or `l.write()`
+with `l` a `val` or a parameter that is not the loop variable, `g` is
+named only as the receiver of `get()` and `set()` (so the guard is never
+moved and is held to the end of the turn), and the body has no `spawn`
+and no `defer`. For such a loop the three new cases of `E0208` are off
+and `check_turns` returns at once. What `E0208` rejected before it still
+rejects there (`cell.v = 7`, a write of an outer `var`): race-free, and
+main's answer (#2237). A lock taken after the first statement, a read
+lock, a lock that is an element (`gates[i % 2].lock()`) or the loop
+variable, and a guard given to a call leave the loop checked as any
+other (`parallel_for_lock_not_first`, `parallel_for_lock_of_the_turn`).
+The model has the statement (`('turnlock', lock, guard)`: the run holds
+the lock for the rest of the turn, the verdict does not compare the two
+turns), and the generator makes it the first statement of one loop in
+five that has an outer lock its turns do not name (a stream of its own).
+
+When the body also writes an outer binding itself, `E0208` is the report
+and `check_turns` says nothing (`iron_parallel_for_writes_outer` runs the
+concurrency walk on the loop with a scratch list; the borrow pass runs
+first, and one error for one write is enough).
+
+**The model.** `('pfor', body)` was a statement the generator could
+make, and the model ran it as one thread. It is now two turns: `races`
+runs the body twice as two threads started together and joined at the
+end of the loop, and `verdict` walks it as the two tasks of one spawn
+(rule 3), with the loop variable an object of no identity, a lock
+declared in the turn another lock in each turn, and a task the turn
+leaves running open after the loop. `thread_fuzz.py --parallel` (a
+stream of its own, so the trees of every other writing are the ones they
+were) adds one or two parallel loops to a program, alone or beside its
+tasks, in a loop or not, over a range or over a list of handles. A turn
+uses an outer object by a method, a function given it, a copy, a holder,
+an element, the loop variable, under an outer lock or a lock of its own,
+in a task (awaited or not), a closure or a parallel `for` of its own; or
+it uses only what it declares. Seeds 1 to 6,000:
+
+| Writing | main: accept / reject / accepted with a race / rejected without one | with the fix |
+|---|---|---|
+| plain, `--handles` | 1,491 / 4,509 / 0 / 1,324 | the same, no seed changes |
+| `--closures`, with and without `--handles` | 342 / 5,639 / 0 / 1,727 (19 `other`) | the same, no seed changes |
+| `--globals`, with and without `--handles` | 118 / 5,882 / 0 / 1,637 | the same, no seed changes |
+| `--blocks`, `--deep`, with and without `--handles` | 132 / 5,868 / 0 / 1,623 | the same, no seed changes |
+| `--values`, with and without `--handles` | 116 / 5,884 / 0 / 1,639 | the same, no seed changes |
+| `--unfollowed`, with and without `--handles` | 83 / 5,917 / 0 / 1,672 | the same, no seed changes |
+| `--objects`, with and without `--handles` | 1,208 / 4,792 / 0 / 1,062 | the same, no seed changes |
+| `--objects --closures` | 274 / 5,716 / 0 / 1,455 (10 `other`) | the same, no seed changes |
+| `--places`, with and without `--handles` | 1,482 / 4,518 / 0 / 1,333 | the same, no seed changes |
+| `--places --closures`; `--places --objects` | 339 / 5,642 / 0 / 1,730 (19 `other`); 1,201 / 4,799 / 0 / 1,069 | the same, no seed changes |
+| `--parallel`, with and without `--handles` | 3,038 / 2,962 / 857 / 536 | 1,920 / 4,080 / 0 / 797 |
+| `--parallel --objects` | 2,510 / 3,490 / 698 / 421 | 1,593 / 4,407 / 0 / 640 |
+| `--parallel --places` | 2,966 / 3,034 / 792 / 543 | 1,913 / 4,087 / 0 / 804 |
+
+(`scripts/thread_calibration.py`, which now runs the parallel writings
+too, main at 580b96fe against the fix. The `--takes` writings, new
+compiler only as the script has it: no accepted race.)
+
+The 1,118 programs of `--parallel` whose answer changed are all accepted
+before and rejected now: 857 with a race in the model's run (`MISSED`),
+261 that the documented rule rejects without one in that run (`loose`);
+with `--objects` 698 and 219, with `--places` 792 and 261.
+438 of the 6,000 have turns that run one at a time: 216 are accepted (no
+race), 206 are rejected for what the rest of the program does, and 16
+are `strict` (#2237: `E0208` for a field assignment or an outer `var`
+under the lock, as on main). One more seed (3483) is `strict` on both
+compilers, by a check that was there before: a task outside the loop
+holds a received handle (no identity) while a turn uses an object of its
+own that a task of the turn captured. `--parallel --objects` is what
+found the interface and through-the-type calls `E0208` missed.
+
+**Known over-rejections.** A value the turn makes with a function called
+on a type name (`val j = Json.int(i)`, then `j.int_or(0)`) is not seen as
+new (#2214, `tests/integration/v4/regressions/parallel_for_static_calls.iron`
+is in `rejections.txt` for it), and `len()` of a list field reached
+through a handle with no identity counts as a write (#2180). Both were
+there for a spawn in a loop and now reach the turns too.
+
+**Not closed here.** A default build runs `E0208` and not the thread
+rule, so the shapes of the table that are `E0379` are still accepted
+without `//iron:borrow` or `--borrow-check` (#2216, the owner's). A turn
+that reads another turn's element (`out[i] = out[0] + 1`) is accepted in
+every mode (#2215, the owner's: it changes manual 7.4).
 
 ### Two names of one list across a call (#1765)
 

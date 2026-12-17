@@ -1,0 +1,32 @@
+-- A task a turn starts and does not await runs on after the loop: the loop
+-- waits for its turns, not for what they started. The write after the loop
+-- races with the tasks still writing (#1830).
+object Ledger {
+    var entries: [Int]
+    init() {
+        self.entries = []
+    }
+    func add(x: Int) {
+        self.entries.push(x)
+    }
+    readonly func size() -> Int {
+        return self.entries.len()
+    }
+}
+
+//iron:borrow
+func main() {
+    val ledger = shared Ledger()
+    for i in range(4) parallel {
+        spawn("writer") {
+            for k in range(100000) {
+                ledger.add(k)
+            }
+            return 0
+        }
+    }
+    for i in range(100000) {
+        ledger.add(i)
+    }
+    println("{ledger.size()}")
+}

@@ -1,0 +1,26 @@
+-- The lock orders the turns from where it is taken: the read before it is
+-- beside another turn's write (#1830).
+object Ledger {
+    var entries: [Int]
+    init() {
+        self.entries = []
+    }
+    func add(x: Int) {
+        self.entries.push(x)
+    }
+    readonly func size() -> Int {
+        return self.entries.len()
+    }
+}
+
+//iron:borrow
+func main() {
+    val ledger = shared Ledger()
+    val turn = Mutex(0)
+    for i in range(200000) parallel {
+        val seen = ledger.size()
+        val held = turn.lock()
+        ledger.add(seen)
+    }
+    println("{ledger.size()}")
+}

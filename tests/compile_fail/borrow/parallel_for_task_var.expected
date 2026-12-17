@@ -1,0 +1,1 @@
+error[E0379]: a turn of the parallel `for` writes the `var` `total` while another turn may use it

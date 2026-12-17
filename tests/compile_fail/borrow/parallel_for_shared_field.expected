@@ -1,0 +1,1 @@
+error[E0379]: a turn of the parallel `for` writes a `shared Ledger` it reaches through a field, and the checker cannot tell it from the `Ledger` another turn uses at the same time

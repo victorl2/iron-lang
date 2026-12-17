@@ -83,6 +83,10 @@ typedef struct {
     /* The program's methods by name, for method_call_mutates (built on
      * first use). */
     Iron_MethodIndex *methods;
+
+    /* The turns of the innermost parallel for run one at a time
+     * (iron_parallel_for_one_turn_at_a_time). */
+    bool          turns_locked;
 } ConcurrencyCtx;
 
 /* ── Helpers ─────────────────────────────────────────────────────────────── */
@@ -174,7 +178,7 @@ static void collect_local_names(ConcurrencyCtx *ctx,
 
 #define MAX_SPAWN_CAPTURES 64
 
-static bool method_call_mutates(ConcurrencyCtx *ctx, Iron_MethodCallExpr *mc);
+static bool method_call_mutates(ConcurrencyCtx *ctx, Iron_MethodCallExpr *mc, bool through_handle);
 
 /* Recursively walk a spawn body, recording outer-variable writes and reads. */
 static void collect_spawn_refs(ConcurrencyCtx *ctx, Iron_Node *node) {
@@ -281,7 +285,7 @@ static void collect_spawn_refs(ConcurrencyCtx *ctx, Iron_Node *node) {
                            ((Iron_Ident *)mc->object)->resolved_sym &&
                            ((Iron_Ident *)mc->object)->resolved_sym->sym_kind == IRON_SYM_TYPE;
             if (root && !on_type && !name_is_local(ctx, root) &&
-                method_call_mutates(ctx, mc))
+                method_call_mutates(ctx, mc, false))
                 arrpush(ctx->spawn_writes, root);
             collect_spawn_refs(ctx, mc->object);
             for (int i = 0; i < mc->arg_count; i++) {
@@ -356,11 +360,38 @@ static bool list_method_mutates(const char *m) {
     return false;
 }
 
-/* Whether a method call can mutate its receiver, from the receiver type. */
-static bool method_call_mutates(ConcurrencyCtx *ctx, Iron_MethodCallExpr *mc) {
+/* Whether a method call can mutate its receiver, from the receiver type.
+ * With `through_handle` a `shared` handle (or an optional one) is the
+ * object it shares: a method that changes it changes the one object every
+ * turn of a parallel `for` reaches through the handle (#1830). */
+static bool method_call_mutates(ConcurrencyCtx *ctx, Iron_MethodCallExpr *mc, bool through_handle) {
     Iron_Type *t = mc->object ? ((Iron_ExprNode *)mc->object)->resolved_type : NULL;
+    if (ctx->turns_locked) through_handle = false;
+    if (through_handle && t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+    if (through_handle && t && t->kind == IRON_TYPE_RC) t = t->rc.inner;
     if (!t || !mc->method) return false;
     if (t->kind == IRON_TYPE_ARRAY) return list_method_mutates(mc->method);
+    if (t->kind == IRON_TYPE_INTERFACE && t->interface.decl && through_handle) {
+        /* As E0235 and the thread rule have it: the tier of the signature
+         * decides, and for a signature with none, whether some
+         * implementation in the program is neither `readonly` nor `pure`. */
+        const Iron_InterfaceDecl *iface = t->interface.decl;
+        const Iron_FuncDecl *sig = NULL;
+        for (int i = 0; !sig && i < iface->method_count; i++) {
+            const Iron_Node *m = iface->method_sigs[i];
+            if (m && m->kind == IRON_NODE_FUNC_DECL && ((const Iron_FuncDecl *)m)->name &&
+                strcmp(((const Iron_FuncDecl *)m)->name, mc->method) == 0)
+                sig = (const Iron_FuncDecl *)m;
+        }
+        /* Not a method of the interface: a built-in (`copy()`, `take()`),
+         * which has rules of its own. */
+        if (!sig) return false;
+        if (sig->is_readonly || sig->is_pure) return false;
+        if (!iface->name || !ctx->program) return true;
+        if (!ctx->methods)
+            ctx->methods = iron_method_index_new(ctx->program->decls, ctx->program->decl_count);
+        return iron_method_index_iface_may_mutate(ctx->methods, iface->name, sig->name);
+    }
     if (t->kind != IRON_TYPE_OBJECT || !t->object.decl) return false;
     const char *tn = t->object.decl->name;
     /* Mutex / Channel / RWLock operations synchronize: they are the way to
@@ -466,8 +497,33 @@ static bool par_expr_visit(Iron_Visitor *v, Iron_Node *n) {
             bool on_type = mc->object && mc->object->kind == IRON_NODE_IDENT &&
                            ((Iron_Ident *)mc->object)->resolved_sym &&
                            ((Iron_Ident *)mc->object)->resolved_sym->sym_kind == IRON_SYM_TYPE;
-            if (root && !on_type && !name_is_local(ctx, root) && !is_own_element(ctx, mc->object) &&
-                method_call_mutates(ctx, mc)) {
+            if (on_type) {
+                /* `Tally.bump(count)`: a method named through its type is
+                 * called on its first argument (#1830). */
+                if (ctx->turns_locked) break;
+                Iron_Node *recv = mc->arg_count > 0 ? mc->args[0] : NULL;
+                const char *tn = ((Iron_Ident *)mc->object)->name;
+                const char *rr = recv ? expr_ident_name(recv) : NULL;
+                Iron_MethodDecl *md = NULL;
+                if (rr && tn && mc->method && ctx->program) {
+                    if (!ctx->methods)
+                        ctx->methods = iron_method_index_new(ctx->program->decls,
+                                                             ctx->program->decl_count);
+                    md = iron_method_index_find(ctx->methods, tn, mc->method, NULL);
+                }
+                if (md && !md->is_static && !md->is_readonly && !md->is_pure &&
+                    !name_is_local(ctx, rr) && !is_own_element(ctx, recv)) {
+                    char msg[256];
+                    snprintf(msg, sizeof(msg),
+                             "cannot call mutating method '%s' on outer variable '%s' "
+                             "in parallel for body; use mutex for shared state (E0208)",
+                             mc->method, rr);
+                    emit_err(ctx, IRON_ERR_PARALLEL_MUTATION, mc->span, msg);
+                }
+                break;
+            }
+            if (root && !name_is_local(ctx, root) && !is_own_element(ctx, mc->object) &&
+                method_call_mutates(ctx, mc, true)) {
                 char msg[256];
                 snprintf(msg, sizeof(msg),
                          "cannot call mutating method '%s' on outer variable '%s' "
@@ -734,6 +790,8 @@ static void walk_stmt(ConcurrencyCtx *ctx, Iron_Node *node) {
                 }
                 const char *prev_loop_var = ctx->par_loop_var;
                 ctx->par_loop_var = fs->var_name;
+                bool prev_locked = ctx->turns_locked;
+                ctx->turns_locked = iron_parallel_for_one_turn_at_a_time(node);
 
                 /* Collect all val/var decls inside the body as local */
                 if (fs->body->kind == IRON_NODE_BLOCK) {
@@ -752,6 +810,7 @@ static void walk_stmt(ConcurrencyCtx *ctx, Iron_Node *node) {
                 ctx->local_floor = prev_floor;
                 ctx->in_parallel = prev_in_parallel;
                 ctx->par_loop_var = prev_loop_var;
+                ctx->turns_locked = prev_locked;
             } else {
                 /* Sequential for: walk body recursively for nested parallel fors */
                 if (fs->body) walk_stmt(ctx, fs->body);
@@ -1787,6 +1846,103 @@ static void analyze_function(ConcurrencyCtx *ctx, Iron_Node *body_node) {
 }
 
 /* ── Public API ───────────────────────────────────────────────────────────── */
+
+typedef struct {
+    const char *guard;
+    int         named;      /* times the guard is named */
+    int         used;       /* of them, as the receiver of get() or set() */
+    bool        task;       /* the body starts a task */
+} TurnGuard;
+
+static bool turn_guard_visit(Iron_Visitor *v, Iron_Node *n) {
+    TurnGuard *g = (TurnGuard *)v->ctx;
+    /* (a deferred statement runs as the turn ends: not followed) */
+    if (n->kind == IRON_NODE_SPAWN || n->kind == IRON_NODE_DEFER) g->task = true;
+    if (n->kind == IRON_NODE_IDENT && ((Iron_Ident *)n)->name &&
+        strcmp(((Iron_Ident *)n)->name, g->guard) == 0)
+        g->named++;
+    if (n->kind == IRON_NODE_METHOD_CALL) {
+        Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)n;
+        if (mc->object && mc->object->kind == IRON_NODE_IDENT && mc->method &&
+            ((Iron_Ident *)mc->object)->name &&
+            strcmp(((Iron_Ident *)mc->object)->name, g->guard) == 0 &&
+            (strcmp(mc->method, "get") == 0 || strcmp(mc->method, "set") == 0))
+            g->used++;
+    }
+    return true;
+}
+
+bool iron_parallel_for_one_turn_at_a_time(const Iron_Node *loop) {
+    if (!loop || loop->kind != IRON_NODE_FOR) return false;
+    const Iron_ForStmt *fs = (const Iron_ForStmt *)loop;
+    if (!fs->is_parallel || !fs->body || fs->body->kind != IRON_NODE_BLOCK) return false;
+    const Iron_Block *body = (const Iron_Block *)fs->body;
+    /* A loop over a list is a loop over its indices whose body first binds
+     * the element (`val x = xs[i]`): the lock is taken after that. */
+    int first = 0;
+    const char *element = NULL;
+    if (body->stmt_count > 0 && body->stmts[0] && body->stmts[0]->kind == IRON_NODE_VAL_DECL) {
+        const Iron_ValDecl *ed = (const Iron_ValDecl *)body->stmts[0];
+        const Iron_Node *ix = ed->init && ed->init->kind == IRON_NODE_INDEX
+                                  ? ((const Iron_IndexExpr *)ed->init)->index : NULL;
+        if (ix && ix->kind == IRON_NODE_IDENT && fs->var_name && ((const Iron_Ident *)ix)->name &&
+            strcmp(((const Iron_Ident *)ix)->name, fs->var_name) == 0) {
+            element = ed->name;
+            first = 1;
+        }
+    }
+    if (body->stmt_count <= first || !body->stmts[first] ||
+        body->stmts[first]->kind != IRON_NODE_VAL_DECL)
+        return false;
+    const Iron_ValDecl *vd = (const Iron_ValDecl *)body->stmts[first];
+    if (!vd->name || !vd->init || vd->init->kind != IRON_NODE_METHOD_CALL) return false;
+    const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)vd->init;
+    if (!mc->method || !mc->object || mc->object->kind != IRON_NODE_IDENT) return false;
+    const Iron_Ident *lock = (const Iron_Ident *)mc->object;
+    /* Nothing of the body is declared yet: the lock is the loop variable
+     * (another lock in each turn) or a binding from outside the loop. */
+    if (!lock->name || (fs->var_name && strcmp(lock->name, fs->var_name) == 0) ||
+        (element && strcmp(lock->name, element) == 0))
+        return false;
+    const Iron_Node *d = lock->resolved_sym ? lock->resolved_sym->decl_node : NULL;
+    if (!d || (d->kind != IRON_NODE_VAL_DECL && d->kind != IRON_NODE_PARAM)) return false;
+    const Iron_Type *t = lock->resolved_type;
+    if (t && t->kind == IRON_TYPE_RC) t = t->rc.inner;
+    if (!t || t->kind != IRON_TYPE_OBJECT || !t->object.decl || !t->object.decl->name) return false;
+    const char *tn = t->object.decl->name;
+    if (!((strcmp(tn, "Mutex") == 0 && strcmp(mc->method, "lock") == 0) ||
+          (strcmp(tn, "RWLock") == 0 && strcmp(mc->method, "write") == 0)))
+        return false;
+    TurnGuard g = { .guard = vd->name };
+    Iron_Visitor v = { .ctx = &g, .visit_node = turn_guard_visit, .post_visit = NULL };
+    for (int i = first + 1; i < body->stmt_count; i++)
+        if (body->stmts[i]) iron_ast_walk(body->stmts[i], &v);
+    return !g.task && g.named == g.used;
+}
+
+bool iron_parallel_for_writes_outer(Iron_Program *program, Iron_Node *loop,
+                                    struct Iron_MethodIndex **methods, Iron_Arena *arena) {
+    if (!program || !loop || loop->kind != IRON_NODE_FOR || !arena) return false;
+    Iron_DiagList scratch = iron_diaglist_create();
+    ConcurrencyCtx ctx;
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.arena   = arena;
+    ctx.diags   = &scratch;
+    ctx.program = program;
+    ctx.methods = methods ? *methods : NULL;
+    walk_stmt(&ctx, loop);
+    bool reported = false;
+    for (int i = 0; !reported && i < scratch.count; i++)
+        reported = scratch.items[i].code == IRON_ERR_PARALLEL_MUTATION;
+    if (methods) *methods = ctx.methods;
+    else if (ctx.methods) iron_method_index_free(ctx.methods);
+    arrfree(ctx.local_names);
+    arrfree(ctx.spawn_writes);
+    arrfree(ctx.spawn_reads);
+    arrfree(ctx.spawn_mutable_reads);
+    iron_diaglist_free(&scratch);
+    return reported;
+}
 
 void iron_concurrency_check(Iron_Program *program, Iron_Scope *global_scope,
                             Iron_Arena *arena, Iron_DiagList *diags,

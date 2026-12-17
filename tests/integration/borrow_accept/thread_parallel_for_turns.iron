@@ -1,0 +1,116 @@
+// What the turns of a parallel `for` may do with what they share (#1830):
+// near misses of tests/compile_fail/borrow/parallel_for_*.iron. Nothing
+// here races, and the thread sanitizer must agree.
+import atomic
+
+object Ledger {
+    var entries: [Int]
+    init() {
+        self.entries = []
+    }
+    func add(x: Int) {
+        self.entries.push(x)
+    }
+    readonly func size() -> Int {
+        return self.entries.len()
+    }
+}
+
+object Desk {
+    val ledger: shared Ledger
+}
+
+func count_of(l: shared Ledger) -> Int {
+    return l.size()
+}
+
+func record(l: shared Ledger, x: Int) {
+    l.add(x)
+}
+
+func record_locked(m: Mutex[shared Ledger], x: Int) {
+    val guard = m.lock()
+    val held: shared Ledger = guard.get()
+    held.add(x)
+}
+
+// Every turn reads the one object: through its handle, a `readonly`
+// method, a function that only reads and a second binding.
+//iron:borrow
+func readers() -> Int {
+    val ledger = shared Ledger()
+    ledger.add(7)
+    val seen = AtomicInt.new(0)
+    for i in range(64) parallel {
+        val mine = ledger
+        seen.add(ledger.size() + count_of(ledger) + mine.size())
+    }
+    return seen.get()
+}
+
+// Every turn writes it under the one lock that is declared outside the
+// loop: by a guard it names, in one expression, and in a function given
+// the lock.
+//iron:borrow
+func under_one_lock() -> Int {
+    val book = Mutex(shared Ledger())
+    for i in range(300) parallel {
+        if i % 3 == 0 {
+            val guard = book.lock()
+            val held: shared Ledger = guard.get()
+            held.add(i)
+        } elif i % 3 == 1 {
+            book.lock().get().add(i)
+        } else {
+            record_locked(book, i)
+        }
+    }
+    return book.lock().get().size()
+}
+
+// Each turn makes its own object and writes it any way it likes; a task
+// the turn starts and awaits has an object of its own too.
+//iron:borrow
+func own_objects() -> Int {
+    val total = AtomicInt.new(0)
+    for i in range(64) parallel {
+        val mine = shared Ledger()
+        mine.add(i)
+        record(mine, i)
+        val desk = Desk(shared Ledger())
+        desk.ledger.add(i)
+        val t = spawn("inner") {
+            val theirs = shared Ledger()
+            theirs.add(i)
+            return theirs.size()
+        }
+        val n = await t
+        total.add(mine.size() + desk.ledger.size() + n)
+    }
+    return total.get()
+}
+
+// A task of a turn that only reads what every turn reads, awaited in the
+// turn; and the write comes after the loop, when every turn is over.
+//iron:borrow
+func read_then_write() -> Int {
+    val ledger = shared Ledger()
+    ledger.add(1)
+    val seen = AtomicInt.new(0)
+    for i in range(16) parallel {
+        val t = spawn("look") {
+            return ledger.size()
+        }
+        val n = await t
+        seen.add(n)
+    }
+    ledger.add(2)
+    return seen.get() + ledger.size()
+}
+
+func main() {
+    println("{readers()}")
+    println("{under_one_lock()}")
+    println("{own_objects()}")
+    println("{read_then_write()}")
+}

@@ -1,0 +1,42 @@
+// A turn that takes one lock of the outer block first and holds it to its
+// end runs alone: what it writes through a handle every turn holds is
+// ordered by that lock, whatever the lock holds (#1830). Nothing here
+// races, and the thread sanitizer must agree.
+object Ledger {
+    var entries: [Int]
+    init() {
+        self.entries = []
+    }
+    func add(x: Int) {
+        self.entries.push(x)
+    }
+    readonly func size() -> Int {
+        return self.entries.len()
+    }
+}
+
+func record(l: shared Ledger, x: Int) {
+    l.add(x)
+}
+
+//iron:borrow
+func main() {
+    val ledger = shared Ledger()
+    val counts = shared Map[String, Int]()
+    val turn = Mutex(0)
+    for i in range(2000) parallel {
+        val held = turn.lock()
+        ledger.add(i)
+        record(ledger, i)
+        val key = "k{i % 4}"
+        counts.put(key, counts.get_or(key, 0) + 1)
+        held.set(held.get() + 1)
+    }
+    val gate = RWLock(0)
+    val handles = [ledger, ledger]
+    for l in handles parallel {
+        val held = gate.write()
+        l.add(7)
+    }
+    println("{ledger.size()} {counts.len()} {counts.get_or("k0", 0)} {turn.lock().get()}")
+}
