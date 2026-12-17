@@ -412,16 +412,16 @@ object Decimal impl Hashable {
     }
 
     -- The sum, exactly, with the larger of the two scales.
-    readonly func add(other: Decimal) -> Result[Decimal, DecimalError] {
+    pure func add(other: Decimal) -> Result[Decimal, DecimalError] {
         return self._add_signed(other, other.negative)
     }
 
     -- The difference, exactly, with the larger of the two scales.
-    readonly func sub(other: Decimal) -> Result[Decimal, DecimalError] {
+    pure func sub(other: Decimal) -> Result[Decimal, DecimalError] {
         return self._add_signed(other, not other.negative)
     }
 
-    readonly func _add_signed(other: Decimal, other_negative: Bool) -> Result[Decimal, DecimalError] {
+    pure func _add_signed(other: Decimal, other_negative: Bool) -> Result[Decimal, DecimalError] {
         var a_high: UInt = 0
         var a_low = self.coefficient
         var b_high: UInt = 0
@@ -461,7 +461,7 @@ object Decimal impl Hashable {
     -- The product, exactly: its scale is the sum of the two scales. When
     -- that is above 18, or the digits do not fit, it is Overflow; mul_to
     -- gives the product at a chosen scale.
-    readonly func mul(other: Decimal) -> Result[Decimal, DecimalError] {
+    pure func mul(other: Decimal) -> Result[Decimal, DecimalError] {
         val places = self.places + other.places
         if places > 18 { return Result.Err(DecimalError.Overflow) }
         val (high, low) = self.coefficient.mul_wide(other.coefficient)
@@ -471,7 +471,7 @@ object Decimal impl Hashable {
 
     -- The product with exactly `scale` places, rounded from the exact
     -- product. A scale outside 0..18 is a panic.
-    readonly func mul_to(other: Decimal, scale: Int, mode: RoundingMode) -> Result[Decimal, DecimalError] {
+    pure func mul_to(other: Decimal, scale: Int, mode: RoundingMode) -> Result[Decimal, DecimalError] {
         val places = __decimal_places(scale)
         val negative = self.negative != other.negative
         val (high, low) = self.coefficient.mul_wide(other.coefficient)
@@ -495,7 +495,7 @@ object Decimal impl Hashable {
     -- The quotient with exactly `scale` places, rounded from the exact
     -- quotient. A zero divisor is a panic, as for Int; so is a scale
     -- outside 0..18.
-    readonly func div(other: Decimal, scale: Int, mode: RoundingMode) -> Result[Decimal, DecimalError] {
+    pure func div(other: Decimal, scale: Int, mode: RoundingMode) -> Result[Decimal, DecimalError] {
         val places = __decimal_places(scale)
         assert(other.coefficient != 0, "Decimal: division by zero")
         val negative = self.negative != other.negative
@@ -558,7 +558,7 @@ object Decimal impl Hashable {
     -- At most `scale` places: a value with more is rounded to `scale`
     -- places, any other is returned as it is. It never fails. A scale
     -- outside 0..18 is a panic.
-    readonly func round(scale: Int, mode: RoundingMode) -> Decimal {
+    pure func round(scale: Int, mode: RoundingMode) -> Decimal {
         val places = __decimal_places(scale)
         val k = Int(self.places) - scale
         if k <= 0 { return self }
@@ -574,7 +574,7 @@ object Decimal impl Hashable {
     -- Exactly `scale` places: rounded when the value has more, zeros
     -- appended when it has fewer (Overflow when they do not fit). A scale
     -- outside 0..18 is a panic.
-    readonly func rescale(scale: Int, mode: RoundingMode) -> Result[Decimal, DecimalError] {
+    pure func rescale(scale: Int, mode: RoundingMode) -> Result[Decimal, DecimalError] {
         val places = __decimal_places(scale)
         val k = scale - Int(self.places)
         if k <= 0 { return Result.Ok(self.round(scale, mode)) }
@@ -586,7 +586,7 @@ object Decimal impl Hashable {
     -- The value times 10^scale as a whole number, rounded: the inverse of
     -- from_scaled. Overflow when it is outside Int. A scale outside 0..18
     -- is a panic.
-    readonly func to_scaled(scale: Int, mode: RoundingMode) -> Result[Int, DecimalError] {
+    pure func to_scaled(scale: Int, mode: RoundingMode) -> Result[Int, DecimalError] {
         val exact = try self.rescale(scale, mode)
         val limit: UInt = 9223372036854775808
         if exact.coefficient < limit {
@@ -601,7 +601,7 @@ object Decimal impl Hashable {
     }
 
     -- The value rounded to a whole number. Overflow when it is outside Int.
-    readonly func to_int(mode: RoundingMode) -> Result[Int, DecimalError] {
+    pure func to_int(mode: RoundingMode) -> Result[Int, DecimalError] {
         return self.to_scaled(0, mode)
     }
 
