@@ -1,0 +1,8 @@
+one: 41
+one again: 42
+computed: text
+capacity 1, 100 items: 5050
+capacity 2, 100 items: 5050
+capacity 64, 1000 items: 500500
+capacity 1000000: 499500
+done

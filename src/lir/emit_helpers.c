@@ -1357,15 +1357,8 @@ void emit_ensure_channel(EmitCtx *ctx, const Iron_Type *elem_type) {
     arrput(ctx->emitted_channels, esc_copy);
 
     /* send heap-boxes the value (the runtime ring stores void*); recv unboxes
-     * and frees the box, moving the item out. The element-agnostic
-     * int64->int capacity wrapper is emitted once via the emitted_channels
-     * guard (first instantiation wins). */
-    if (arrlen(ctx->emitted_channels) == 1) {
-        iron_strbuf_appendf(&ctx->lifted_funcs,
-            "static Iron_Channel *Iron_channel_create_i64(int64_t capacity) {\n"
-            "    return Iron_channel_create((int)capacity);\n"
-            "}\n");
-    }
+     * and frees the box, moving the item out. Channel[T](capacity) is the
+     * runtime's Iron_channel_create_i64, which checks the capacity. */
     /* Items still queued when the channel goes away are dropped. */
     const char *drop_v = res_elem_stmt(ctx, elem_type, "(*v)", true);
     if (*drop_v) {
@@ -1388,8 +1381,8 @@ void emit_ensure_channel(EmitCtx *ctx, const Iron_Type *elem_type) {
         "}\n"
         "static %s Iron_Channel_%s_recv(Iron_Channel *const *ch) {\n"
         "    %s *box = (%s *)Iron_channel_recv(*ch);\n"
-        "    %s out; iron_mem_set(&out, 0, sizeof(out));\n"
-        "    if (box) { out = *box; iron_mem_free(box); }\n"
+        "    %s out = *box;\n"
+        "    iron_mem_free(box);\n"
         "    return out;\n"
         "}\n",
         /* comment */ elem_c,

@@ -1,0 +1,58 @@
+-- The capacities Channel[T](capacity) accepts, from the smallest (#1878).
+-- A channel of capacity 1 holds one item: the second send waits for a
+-- recv. Nothing here may change when a wrong capacity became a panic.
+func pick(n: Int) -> Int {
+    return n
+}
+
+func fill_and_drain(capacity: Int, count: Int) -> Int {
+    val ch = Channel[Int](capacity)
+    val producer = spawn("producer") {
+        for i in range(count) {
+            ch.send(i + 1)
+        }
+    }
+    var total = 0
+    for i in range(count) {
+        total += ch.recv()
+    }
+    await producer
+    return total
+}
+
+func main() {
+    -- Capacity 1, the smallest: one item at a time.
+    val one = Channel[Int](1)
+    one.send(41)
+    println("one: {one.recv()}")
+    one.send(42)
+    println("one again: {one.recv()}")
+
+    -- The same capacity computed at run time.
+    val computed = Channel[String](pick(1))
+    computed.send("text")
+    println("computed: {computed.recv()}")
+
+    -- A producer that sends more than the channel holds waits for the
+    -- consumer, at every capacity.
+    println("capacity 1, 100 items: {fill_and_drain(1, 100)}")
+    println("capacity 2, 100 items: {fill_and_drain(2, 100)}")
+    println("capacity 64, 1000 items: {fill_and_drain(64, 1000)}")
+
+    -- A large capacity is taken as given.
+    val wide = Channel[Int](pick(1000000))
+    for i in range(1000) {
+        wide.send(i)
+    }
+    var sum = 0
+    for i in range(1000) {
+        sum += wide.recv()
+    }
+    println("capacity 1000000: {sum}")
+
+    -- Items still queued when the channel goes away are dropped with it.
+    val left = Channel[String](4)
+    left.send("left behind")
+    left.send("and another")
+    println("done")
+}

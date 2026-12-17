@@ -92,6 +92,10 @@ void iron_panic_exit_code(const char *site_file, int site_line, int64_t code);
 __attribute__((noreturn))
 #endif
 void iron_panic_trap_signal(const char *signal_name, long error_code, const char *error_text);
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noreturn))
+#endif
+void iron_panic_channel_capacity(const char *site_file, int site_line, int64_t capacity);
 
 /* Interface `var` parameter boundary: a concrete `var` binding was passed
  * to a `var <Interface>` parameter (the call site wrapped it into a

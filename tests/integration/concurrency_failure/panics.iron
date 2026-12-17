@@ -1,0 +1,47 @@
+-- Every capacity that Channel[T](capacity) refuses (#1878). A capacity
+-- below 1 used to become 1 without a word, and the Int was cast to a C int
+-- first, so 4294967297 made a channel of capacity 1 too. Each is now a
+-- panic that names this file and the line of the call, with the capacity
+-- given.
+--
+-- concurrency_failure_convention.sh runs the program once per case. A case
+-- is a line that ends in `-- @case NAME | HEADLINE | DETAIL`: the program
+-- run with NAME must print "before", stop with HEADLINE, the line of the
+-- case as its site and DETAIL, and never print "after".
+func pick(n: Int) -> Int {
+    return n
+}
+
+func make_queue(capacity: Int) -> Int {
+    val ch = Channel[Int](capacity)                                         -- @case in_function | Channel with a capacity below 1 | capacity: -5
+    ch.send(1)
+    return ch.recv()
+}
+
+func main(args: [String]) {
+    val name = args[0]
+    val lowest = -9223372036854775807 - 1
+    val highest = 9223372036854775807
+    var n = 0
+    println("before")
+    if name == "zero" { val ch = Channel[Int](0)  ch.send(1)  n = ch.recv() }   -- @case zero | Channel with a capacity below 1 | capacity: 0
+    if name == "minus_one" { val ch = Channel[Int](-1)  ch.send(1)  n = ch.recv() } -- @case minus_one | Channel with a capacity below 1 | capacity: -1
+    if name == "computed" { val ch = Channel[Int](pick(3) - 3)  ch.send(1)  n = ch.recv() } -- @case computed | Channel with a capacity below 1 | capacity: 0
+    if name == "lowest" { val ch = Channel[Int](pick(lowest))  ch.send(1)  n = ch.recv() } -- @case lowest | Channel with a capacity below 1 | capacity: -9223372036854775808
+    if name == "in_function" { n = make_queue(pick(-5)) }
+    if name == "text" { val ch = Channel[String](pick(0))  ch.send("a")  n = ch.recv().len() } -- @case text | Channel with a capacity below 1 | capacity: 0
+    if name == "lists" { val ch = Channel[[Int]](pick(0))  ch.send([1, 2])  n = ch.recv().len() } -- @case lists | Channel with a capacity below 1 | capacity: 0
+    if name == "above_int" { val ch = Channel[Int](pick(2147483648))  ch.send(1)  n = ch.recv() } -- @case above_int | Channel with a capacity above 2147483647 | capacity: 2147483648
+    if name == "wraps_to_one" { val ch = Channel[Int](pick(4294967297))  ch.send(1)  n = ch.recv() } -- @case wraps_to_one | Channel with a capacity above 2147483647 | capacity: 4294967297
+    if name == "wraps_to_zero" { val ch = Channel[Int](pick(4294967296))  ch.send(1)  n = ch.recv() } -- @case wraps_to_zero | Channel with a capacity above 2147483647 | capacity: 4294967296
+    if name == "highest" { val ch = Channel[Int](pick(highest))  ch.send(1)  n = ch.recv() } -- @case highest | Channel with a capacity above 2147483647 | capacity: 9223372036854775807
+    if name == "in_task" {
+        val h = spawn("maker") {
+            val ch = Channel[Int](pick(0))                                  -- @case in_task | Channel with a capacity below 1 | capacity: 0
+            ch.send(2)
+            return ch.recv()
+        }
+        n = await h
+    }
+    println("after {n}")
+}

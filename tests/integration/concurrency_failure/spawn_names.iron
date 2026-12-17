@@ -1,0 +1,28 @@
+-- The name of a bound spawn reaches the runtime, which names the task when
+-- the system refuses its thread (#1878). The refusal cannot be produced
+-- from an Iron program (tests/unit/test_runtime_concurrency_failure.c does
+-- it inside the runtime); concurrency_failure_convention.sh checks that the
+-- C generated for each form of bound spawn below passes the name on, and
+-- that the program still runs.
+func main() {
+    val base = 20
+    val counted = Mutex(0)
+    -- No capture, a result.
+    val plain = spawn("plain-task") {
+        return 1
+    }
+    -- A capture, a result.
+    val capturing = spawn("capturing-task") {
+        return base + 1
+    }
+    -- A capture, no result.
+    val silent = spawn("silent \"quoted\" task") {
+        val g = counted.lock()
+        g.set(g.get() + base)
+    }
+    val a = await plain
+    val b = await capturing
+    await silent
+    val g = counted.lock()
+    println("{a} {b} {g.get()}")
+}

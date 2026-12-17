@@ -492,6 +492,43 @@ void iron_panic_lock_failed(const char *kind, const char *what, int code) {
     abort();
 }
 
+/* The system refused a new thread (#1878). `code` is what
+ * iron_thread_create returned: an errno of pthread_create, or the
+ * GetLastError of CreateThread. `kind` is "task" for a bound spawn and
+ * "pool" for a worker of a pool, and `name` is the name the program gave
+ * it. The text is
+ *   iron: cannot start a thread: <system message> (error <code>)
+ *     <kind>: <name>
+ * It is not a panic: the program did nothing wrong, and it is not out of
+ * memory, which is what this condition used to be reported as. */
+void iron_thread_start_message(char *buf, size_t cap, const char *kind,
+                               const char *name, int code) {
+    char text[256];
+#ifdef _WIN32
+    DWORD n = FormatMessageA(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
+                             NULL, (DWORD)code, 0, text, (DWORD)sizeof(text), NULL);
+    while (n > 0 && (text[n - 1] == '\r' || text[n - 1] == '\n' ||
+                     text[n - 1] == ' ' || text[n - 1] == '.')) n--;
+    text[n] = 0;
+    if (n == 0) snprintf(text, sizeof(text), "unknown error");
+#else
+    snprintf(text, sizeof(text), "%s", strerror(code));
+#endif
+    int used = snprintf(buf, cap, "iron: cannot start a thread: %s (error %d)\n", text, code);
+    if (name && *name && used > 0 && (size_t)used < cap) {
+        snprintf(buf + used, cap - (size_t)used, "  %s: %s\n", kind, name);
+    }
+}
+
+void iron_thread_start_failed(const char *kind, const char *name, int code) {
+    char msg[640];
+    iron_thread_start_message(msg, sizeof(msg), kind, name, code);
+    fflush(stdout);
+    fputs(msg, stderr);
+    fflush(stderr);
+    abort();
+}
+
 #ifdef _WIN32
 
 _Static_assert(sizeof(CRITICAL_SECTION) <= sizeof(((iron_mutex_t *)0)->opaque), "iron_mutex_t storage");
@@ -566,13 +603,19 @@ void iron_thread_set_name(const char *name) {
 }
 
 int iron_thread_create(iron_thread_t *t, void *(*fn)(void *), void *arg) {
+    /* A failure is reported as the system's error number (never 0), which
+     * iron_thread_start_failed turns into its message (#1878). */
     iron_thread_start *start = (iron_thread_start *)malloc(sizeof(*start));
-    if (!start) return -1;
+    if (!start) return (int)ERROR_NOT_ENOUGH_MEMORY;
     start->fn = fn;
     start->arg = arg;
     HANDLE h = CreateThread(NULL, IRON_THREAD_STACK_SIZE, iron_thread_proc, start,
                             STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
-    if (!h) { free(start); return -1; }
+    if (!h) {
+        DWORD err = GetLastError();
+        free(start);
+        return err != 0 ? (int)err : (int)ERROR_GEN_FAILURE;
+    }
     t->handle = (uintptr_t)h;
     return 0;
 }
@@ -740,15 +783,18 @@ static void *iron_thread_proc(void *p) {
 }
 
 int iron_thread_create(iron_thread_t *t, void *(*fn)(void *), void *arg) {
+    /* A failure is reported as the system's error number (never 0), which
+     * iron_thread_start_failed turns into its message (#1878). */
     iron_thread_start *start = (iron_thread_start *)malloc(sizeof(*start));
-    if (!start) return -1;
+    if (!start) return ENOMEM;
     start->fn = fn;
     start->arg = arg;
     pthread_attr_t attr;
-    if (pthread_attr_init(&attr) != 0) { free(start); return -1; }
+    int rc = pthread_attr_init(&attr);
+    if (rc != 0) { free(start); return rc; }
     pthread_attr_setstacksize(&attr, IRON_THREAD_STACK_SIZE);
     pthread_t th;
-    int rc = pthread_create(&th, &attr, iron_thread_proc, start);
+    rc = pthread_create(&th, &attr, iron_thread_proc, start);
     pthread_attr_destroy(&attr);
     if (rc != 0) { free(start); return rc; }
     memcpy(&t->handle, &th, sizeof(th));

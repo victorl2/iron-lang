@@ -124,7 +124,7 @@ void test_channel_send_recv(void) {
 
     /* Send from a separate thread, recv on main thread */
     ChanSendArgs args = { ch, &value };
-    Iron_Handle *h = Iron_handle_create(channel_sender_fn, &args);
+    Iron_Handle *h = Iron_handle_create(channel_sender_fn, &args, NULL);
 
     void *received = Iron_channel_recv(ch);
     Iron_handle_wait(h);
@@ -141,8 +141,8 @@ void test_channel_blocking(void) {
     /* Send two items from two threads */
     ChanSendArgs args_a = { ch, &a };
     ChanSendArgs args_b = { ch, &b };
-    Iron_Handle *ha = Iron_handle_create(channel_sender_fn, &args_a);
-    Iron_Handle *hb = Iron_handle_create(channel_sender_fn, &args_b);
+    Iron_Handle *ha = Iron_handle_create(channel_sender_fn, &args_a, NULL);
+    Iron_Handle *hb = Iron_handle_create(channel_sender_fn, &args_b, NULL);
 
     Iron_handle_wait(ha);
     Iron_handle_wait(hb);
@@ -230,7 +230,7 @@ void test_mutex_concurrent(void) {
     for (int i = 0; i < NTHREADS; i++) {
         args[i].mutex      = m;
         args[i].increments = ITERS;
-        handles[i]         = Iron_handle_create(mutex_incr_fn, &args[i]);
+        handles[i]         = Iron_handle_create(mutex_incr_fn, &args[i], NULL);
     }
 
     for (int i = 0; i < NTHREADS; i++) {
@@ -257,7 +257,7 @@ static void handle_task_fn(void *arg) {
 
 void test_handle_create_wait(void) {
     atomic_init(&g_handle_executed, 0);
-    Iron_Handle *h = Iron_handle_create(handle_task_fn, NULL);
+    Iron_Handle *h = Iron_handle_create(handle_task_fn, NULL, NULL);
     TEST_ASSERT_NOT_NULL(h);
     Iron_handle_wait(h);
     TEST_ASSERT_EQUAL_INT(1, atomic_load(&g_handle_executed));
@@ -297,7 +297,7 @@ static void inspect_stack_mapping(void *arg) {
 
 void test_worker_stack_disables_huge_pages(void) {
     atomic_init(&g_stack_nohuge, 0);
-    Iron_Handle *h = Iron_handle_create(inspect_stack_mapping, NULL);
+    Iron_Handle *h = Iron_handle_create(inspect_stack_mapping, NULL, NULL);
     TEST_ASSERT_NOT_NULL(h);
     Iron_handle_wait(h);
     Iron_handle_destroy(h);

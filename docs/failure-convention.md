@@ -72,13 +72,14 @@ of range apart.
 
 Number parsing, `io` and `FileHandle.open` follow the rule (#1868), and
 so do `net` (#1879), `http` (#1881), `websocket` (#1882), `json` (#1884),
-`String`, the views and `Map` (#1874), `Math` (#1875) and `Time` (#1877). Every
+`String`, the views and `Map` (#1874), `Math` (#1875), `Time` (#1877) and the
+concurrency types (#1878). Every
 other module reports failure as it did before, and has an issue that
 lists what changes and what its error must keep; the "Status" column of
 the summary names it. The "Under the rule" column of each table is the
 proposal that issue starts from, not a decision.
 
-Each table lists the operations of one module that can fail or report absence: the signature as declared, how failure is reported today, whether that follows the rule, and the form under the rule. "Borderline" marks a case the rule does not settle by itself (`-1` where an index is expected, a failure that is deliberately ignored); borderline rows are counted under "do not". A family of operations that behave alike is one row with its count. "Not determined" marks what was not established from the code; the tables were established by reading the code; only the rows of the converted modules (number parsing, `io`, `FileHandle`, `net`, `http`, `websocket`, `Math`, `Time`) are also covered by tests.
+Each table lists the operations of one module that can fail or report absence: the signature as declared, how failure is reported today, whether that follows the rule, and the form under the rule. "Borderline" marks a case the rule does not settle by itself (`-1` where an index is expected, a failure that is deliberately ignored); borderline rows are counted under "do not". A family of operations that behave alike is one row with its count. "Not determined" marks what was not established from the code; the tables were established by reading the code; only the rows of the converted modules (number parsing, `io`, `FileHandle`, `net`, `http`, `websocket`, `Math`, `Time`, `Channel` and the refused thread of `spawn`) are also covered by tests.
 
 ### Summary
 
@@ -92,7 +93,7 @@ Each table lists the operations of one module that can fail or report absence: t
 | Log | 4 | 0 | 4 | 4 | left as it is (each row ignores a failed write to stderr on purpose) |
 | Hint | 0 | 0 | 0 | 0 | nothing to convert |
 | Atomic | 0 | 0 | 0 | 0 | nothing to convert |
-| Concurrency (Mutex, RWLock, Channel, Pool, tasks) | 7 | 5 | 2 | 1 | not converted: #1878 |
+| Concurrency (Mutex, RWLock, Channel, Pool, tasks) | 7 | 6 | 1 | 1 | converted; the borderline row (`spawn` when the system refuses a thread) stops the program with the system's reason, and whether the program can be told instead is a language decision |
 | Net | 17 | 14 | 3 | 3 | converted |
 | TLS (same operations as rows of HTTP and WebSocket; not added to the total) | 30 | 29 | 1 | 1 | the cause is kept and `TlsError` exists (#1880); the `http` and the `websocket` operations return it (#1881, #1882) |
 | HTTP | 40 | 32 | 8 | 8 | converted |
@@ -105,7 +106,7 @@ Each table lists the operations of one module that can fail or report absence: t
 | Raylib | 180 | 2 | 178 | 53 | not converted: #1888 |
 | ml | 3384 | 24 | 3360 | 27 | not converted: #1889 |
 | SIMD | 5 | 5 | 0 | 0 | nothing to convert |
-| Total (TLS not added) | 3935 | 267 | 3668 | 147 | |
+| Total (TLS not added) | 3935 | 268 | 3667 | 147 | |
 
 Of the 3360 ml operations that do not follow the rule, 3090 are the generated operators of `ml_ops.iron`, and almost all 3360 fail it in form only: they return the module's own `MlResult[T]` or `MlError?`, where a failure is already a separate case.
 
@@ -302,22 +303,22 @@ Fallible operations: 0. Follow the rule: 0. Do not: 0.
 
 ### Concurrency: Mutex, RWLock, Channel, Pool, tasks (`src/stdlib/mutex.iron`, `rwlock.iron`, `channel.iron`, `concurrency.iron`; `src/runtime/iron_threads.c`, `src/runtime/iron_os.c`, `src/lir/emit_helpers.c`)
 
-Fallible operations: 7. Follow the rule: 5. Do not: 2.
+Fallible operations: 7. Follow the rule: 6. Do not: 1.
 
-Of the 2, 1 is borderline (`spawn`) and 1 is a plain violation (`Channel[T](capacity)`).
+Converted (#1878). The 1 is borderline and stays: `spawn` stops the program when the system refuses a thread, a condition the caller cannot rule out. It now says so (it used to say out of memory); whether `spawn` should report it to the program is a language decision. No operation of these types returns a `Result` or a `T?`.
 
 | Operation | Failure today | Verdict | Under the rule |
 |---|---|---|---|
-| `func lock[T]() -> MutexGuard[T]` (on `Mutex`) | Panic `iron: panic: Mutex lock already held by this thread` when the calling thread holds the lock (`iron_threads.c:1113`); a compile error (`E0387`) where the compiler sees both. A lock held by another thread is waited for without limit. | fine: panic on a broken invariant | unchanged |
+| `func lock[T]() -> MutexGuard[T]` (on `Mutex`) | Panic `iron: panic: Mutex lock already held by this thread` when the calling thread holds the lock (`iron_panic_lock_reentry` in `iron_os.c`); a compile error (`E0387`) where the compiler sees both. A lock held by another thread is waited for without limit. | fine: panic on a broken invariant | unchanged |
 | `func read[T]() -> RWReadGuard[T]`, `func write[T]() -> RWWriteGuard[T]` (on `RWLock`) (2) | Panic `iron: panic: RWLock <read or write> lock already held by this thread` when the thread holds the lock for writing; any other failure of the system lock is a panic `RWLock <what> failed: <system message> (<code>)` (`iron_panic_lock_reentry`, `iron_panic_lock_failed` and `rwlock_fail` in `iron_os.c`). | fine: panic on a broken invariant | unchanged |
-| `static func new[T](capacity: Int) -> Channel[T]` (written `Channel[T](capacity)`) | A capacity below 1 becomes 1 without a word (`iron_threads.c:959`). The capacity is converted from `Int` to a C `int` first (`emit_helpers.c:1348`), so a value above 2147483647 becomes another number. | violates: failure silently ignored (an invalid capacity is replaced) | signature unchanged; panic on a capacity below 1 or above what a channel can hold |
-| `Pool(name: String, workers: Int)` | Prints `panic: Pool worker count out of range` and aborts when `workers` is below 1 or above the C `int` range (`iron_threads.c:786`). | fine: panic on a broken invariant | unchanged |
-| `spawn("name") { ... }`, with or without a pool | When the system refuses a new thread (for a bound spawn at once, for a pool at its first task), the program stops with `iron: out of memory at iron_handle_start thread` or `... Iron_pool_create IRON_THREAD_CREATE` (`iron_threads.c:262`, `:514`, `:822`). | borderline: stops the program on a condition the caller cannot rule out, and names it out of memory | unchanged (the form of `spawn` is a language decision) |
-| `await handle` | A handle that was already awaited or moved is a compile error (`E0325`) where the compiler sees it; at run time `panic: task has already been moved or awaited` and abort (`iron_threads.c:923`). | fine: panic on a broken invariant | unchanged |
+| `static func new[T](capacity: Int) -> Channel[T]` (written `Channel[T](capacity)`) | Converted (#1878). Panic `iron: Channel with a capacity below 1`, or `iron: Channel with a capacity above 2147483647`, with the Iron line and the capacity given (`Iron_channel_create_i64` in `iron_threads.c`, `iron_panic_channel_capacity` in `iron_panic.c`). A capacity below 1 used to become 1 without a word, and the `Int` was cast to a C `int` first, so 4294967297 made a channel of capacity 1. | fine: panic on a broken invariant | unchanged |
+| `Pool(name: String, workers: Int)` | Prints `panic: Pool worker count out of range` and aborts when `workers` is below 1 or above the C `int` range (`IronWorkerPoolOpen` in `iron_threads.c`). | fine: panic on a broken invariant | unchanged |
+| `spawn("name") { ... }`, with or without a pool | When the system refuses a new thread (for a bound spawn at once, for a pool at its first task, for the runtime's elastic pool when it grows), the program stops with `iron: cannot start a thread: <system message> (error <code>)` and a second line `task: <name>` for a bound spawn or `pool: <name>` for a pool (`iron_thread_start_failed` in `iron_os.c`; the code is the one `pthread_create` returned, or `GetLastError` after `CreateThread`). It used to stop with `iron: out of memory at iron_handle_start thread`. | borderline: stops the program on a condition the caller cannot rule out | unchanged (the form of `spawn` is a language decision) |
+| `await handle` | A handle that was already awaited or moved is a compile error (`E0325`) where the compiler sees it; at run time `panic: task has already been moved or awaited` and abort (`claim_ticket` in `iron_threads.c`). | fine: panic on a broken invariant | unchanged |
 
-`ch.send(v)` and `ch.recv()` cannot fail today. There is no way to close a channel from Iron: `Iron_channel_close` exists in the runtime (`iron_threads.c:1029`) and nothing calls it. `send` waits while the channel is full and `recv` waits while it is empty, without limit, so a `recv` with no sender left never returns and nothing reports it. If a channel were closed, `send` would drop the item without a word (`iron_threads.c:985`) and `recv` would return a value of `T` made of zero bytes (`emit_helpers.c:1374`); a close operation must not be added on top of that.
+`ch.send(v)` and `ch.recv()` cannot fail. There is no way to close a channel: `send` waits while the channel is full and `recv` waits while it is empty, without limit, so a `recv` with no sender left never returns and nothing reports it. The runtime used to carry a close that nothing called, after which `send` dropped the item without a word and `recv` returned a value of `T` made of zero bytes; it is removed (#1878). A close, if one is added, makes `recv` a `-> T?` and makes `send` report the closed channel in the same change.
 
-A panic inside a task stops the whole program where it happens; `await` never yields an error. The `panic_msg` field that `Iron_handle_wait` checks (`iron_threads.c:868`) is never set. `guard.get()` and `guard.set(v)` cannot fail.
+A panic inside a task stops the whole program where it happens; `await` never yields an error. `guard.get()` and `guard.set(v)` cannot fail.
 
 ### Net (`src/stdlib/net.iron`, bodies in `src/stdlib/iron_net.c`, init in `src/runtime/iron_net_init.c`): converted
 
