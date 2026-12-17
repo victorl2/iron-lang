@@ -1,0 +1,18 @@
+nocopy object Res {
+    var id: Int
+    init(id: Int) {
+        self.id = id
+    }
+    drop {
+        println("drop {self.id}")
+    }
+}
+
+func main() {
+    val xs = [1, 2, 3]
+    val r = Res(0)
+    val r2 = xs.reduce(r, func(acc: Res, x: Int) -> Res {
+        return Res(acc.id + x)
+    })
+    println("{r2.id} {r.id}")
+}

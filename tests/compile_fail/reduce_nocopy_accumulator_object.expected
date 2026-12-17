@@ -1,0 +1,1 @@
+error[E0286]: 'r' is a nocopy Res; reduce() would copy it

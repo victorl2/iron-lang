@@ -6191,6 +6191,19 @@ static Iron_Type *resolve_array_ext_method(TypeCtx *ctx,
             }
             check_array_ext_args(ctx, mc, ext, elem_type, self_off, bind);
         }
+        /* reduce copies its initial value into the accumulator and ends
+         * each accumulator the next one replaces (#1841). A nocopy value
+         * cannot be copied, so the fold would share the initial value with
+         * its owner: E0286 (#2153). */
+        if (strcmp(method, "reduce") == 0 && mc->arg_count > 0 && mc->args[0]) {
+            const Iron_Type *acc = bind[0] ? bind[0]
+                                           : ((Iron_ExprNode *)mc->args[0])->resolved_type;
+            const Iron_Type *nc = acc ? iron_type_held_nocopy_part(acc) : NULL;
+            if (nc)
+                iron_report_nocopy(ctx->diags, ctx->arena, mc->args[0],
+                                   mc->args[0]->span, nc == acc, nc, "reduce()",
+                                   "fold into a value that can be copied and build the nocopy value from the result");
+        }
         /* Resolve return type. */
 
         /* Type error: sum() on non-numeric arrays */

@@ -1,0 +1,1 @@
+error[E0286]: 'Mutex(0)' is a nocopy Mutex[Int]; reduce() would copy it

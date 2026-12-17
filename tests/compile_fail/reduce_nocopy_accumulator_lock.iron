@@ -1,0 +1,7 @@
+func main() {
+    val xs = [1, 2, 3]
+    val m2 = xs.reduce(Mutex(0), func(acc: Mutex[Int], x: Int) -> Mutex[Int] {
+        return Mutex(acc.lock().get() + x)
+    })
+    println("{m2.lock().get()}")
+}

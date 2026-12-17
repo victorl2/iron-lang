@@ -1,0 +1,9 @@
+func main() {
+    val xs = [1, 2, 3]
+    val ch: Channel[Int] = Channel(4)
+    val out = xs.reduce(ch, func(acc: Channel[Int], x: Int) -> Channel[Int] {
+        acc.send(x)
+        return Channel(4)
+    })
+    out.send(1)
+}
