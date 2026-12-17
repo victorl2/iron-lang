@@ -4907,6 +4907,7 @@ def area_operandlent(g):
     b.line(f'println("{{total}} {{{name}.items.len()}} {{{name}.other.len()}} {{{name}.counts[0]}}")')
     g.safe = near is not None
     g.must = near is None
+    return b
 
 
 def area_ifaceowned(g):
@@ -4958,8 +4959,9 @@ def area_ifaceowned(g):
     if kind == 'opt':
         if site not in ('arg', 'match'):
             site = 'arg'
-        if route not in ('boxed', 'global'):
-            route = 'boxed'
+        # not a global: a null check does not narrow a global `var` (#1588),
+        # so `if goo != null { goo.bump(50) }` cannot be written on one
+        route = 'boxed'
 
     opt = kind == 'opt'
     T = 'OShow?' if opt else 'OShow'
