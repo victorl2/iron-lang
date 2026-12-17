@@ -38,7 +38,7 @@ to_float
   '1E3' -> 1000
   '1e+3' -> 1000
   '0' -> 0
-  '-0.0' -> 0
+  '-0.0' -> -0
   '' -> empty
   '  ' -> empty
   '.' -> invalid at 0
@@ -48,10 +48,10 @@ to_float
   '1e+' -> invalid at 3
   '1.2.3' -> invalid at 3
   '1,5' -> invalid at 1
-  'inf' -> invalid at 0
-  '-inf' -> invalid at 1
+  'inf' -> inf
+  '-inf' -> -inf
   'nan' -> invalid at 0
-  'infinity' -> invalid at 0
+  'infinity' -> invalid at 3
   '0x1p3' -> invalid at 1
   '1.5f' -> invalid at 3
   'ab' -> invalid at 0

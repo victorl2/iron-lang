@@ -1041,6 +1041,11 @@ IRON_CHECK_FN IRON_NORETURN void iron_dbg_panic_fill_count(const char *f, int l,
 __attribute__((noreturn))
 #endif
 void iron_panic_repeat_count(const char *site_file, int site_line, int64_t count);
+/* f.to_fixed(decimals) with a negative number of decimals (#1820). */
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noreturn))
+#endif
+void iron_panic_to_fixed_decimals(const char *site_file, int site_line, int64_t decimals);
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((noreturn))
 #endif
@@ -1821,11 +1826,24 @@ IRON_CHECK_FN Iron_String iron_dbg_read_file(const char *f, int l, Iron_String p
  * Iron_int_to_string   — signed 64-bit decimal (INT64_MIN safe).
  * Iron_int32_to_string — signed 32-bit decimal (INT32_MIN safe).
  * Iron_float_to_string — shortest round-trip digits (iron_fmt_float);
- *                        NaN/±Inf/-0.0 normalize to "NaN"/"inf"/"-inf"/"0".
+ *                        NaN, the infinities and negative zero are
+ *                        "NaN", "inf", "-inf" and "-0".
+ * Iron_float_to_fixed  — a fixed number of decimals, correctly rounded
+ *                        (exact arithmetic, the same text on every
+ *                        platform); a negative count is a panic that
+ *                        names the Iron line, so the site comes last.
  */
 Iron_String Iron_int_to_string(int64_t n);
 Iron_String Iron_int32_to_string(int32_t n);
 Iron_String Iron_float_to_string(double f);
+/* A text can be "NaN" or "inf" (String.to_float reads them, #1820), and
+ * every comparison with NaN is false, so a range check alone lets NaN
+ * through: these are the tests a program makes first. */
+bool Iron_float_is_nan(double f);
+bool Iron_float_is_finite(double f);
+Iron_String (Iron_float_to_fixed)(double f, int64_t decimals,
+                                  const char *site_file, int site_line);
+#define Iron_float_to_fixed(...) (Iron_float_to_fixed)(__VA_ARGS__, IRON_SITE)
 /* Shortest round-trip float formatting shared by to_string and string
  * interpolation; is_f32 picks the shortest form that round-trips as a
  * Float32.  out must hold IRON_FMT_FLOAT_BUF bytes; returns out. */

@@ -69,7 +69,7 @@ def fmt_float(v, is_f32=False):
     if math.isinf(v):
         return 'inf' if v > 0 else '-inf'
     if v == 0.0:
-        return '0'
+        return '-0' if math.copysign(1.0, v) < 0 else '0'
     for p in range(1, (9 if is_f32 else 17) + 1):
         sci = '%.*e' % (p - 1, v)
         back = float(sci)

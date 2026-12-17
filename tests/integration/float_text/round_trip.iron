@@ -1,0 +1,103 @@
+-- Float as text (#1820): negative zero prints its sign, the text of every
+-- Float reads back as the same value, and to_fixed prints a fixed number
+-- of decimals, correctly rounded.
+
+func bits_of(text: String) -> String {
+    match text.to_float() {
+        Result.Ok(v) -> { return "{v} {v.to_bits()}" }
+        Result.Err(e) -> {
+            match e {
+                ParseError.Empty -> { return "Empty" }
+                ParseError.Invalid(p) -> { return "Invalid({p})" }
+                ParseError.OutOfRange -> { return "OutOfRange" }
+            }
+        }
+    }
+    return "?"
+}
+
+-- The text of `v`, read back: the same bits (a NaN reads back as a NaN).
+func reads_back(v: Float) -> Bool {
+    val text = "{v}"
+    if text != v.to_string() { return false }
+    match text.to_float() {
+        Result.Ok(back) -> {
+            if v != v { return back != back }
+            return back.to_bits() == v.to_bits()
+        }
+        Result.Err(e) -> { return false }
+    }
+    return false
+}
+
+-- A price from a file: a finite number above zero, or "refused".
+func price_text(text: String) -> String {
+    val x = text.to_float_or(-1.0)
+    if not x.is_finite() or x <= 0.0 { return "refused" }
+    return x.to_fixed(2)
+}
+
+func main() {
+    val zero = 0.0
+    val neg_zero = -zero
+    val inf = 1.0 / zero
+    val nan = zero / zero
+
+    -- Negative zero keeps its sign in every text form.
+    val narrow: Float32 = Float32(neg_zero)
+    val maybe: Float? = neg_zero
+    println("{neg_zero} {neg_zero.to_string()} {-0.0} {narrow} {maybe} {zero} {0.0 - 0.0}")
+    println("{1.0 / neg_zero} {1.0 / "-0".to_float_or(1.0)} {1.0 / "{neg_zero}".to_float_or(1.0)}")
+
+    -- The four values that did not read back.
+    println("{reads_back(neg_zero)} {reads_back(inf)} {reads_back(-inf)} {reads_back(nan)} {reads_back(zero)}")
+
+    -- Only the spellings the formatter writes are numbers.
+    for text in ["inf", "-inf", "NaN", " inf\n", "-0", "-0.0", "+inf", "Inf", "INF", "infinity", "nan", "-NaN",
+                 "nan(1)", "in", "-i", "NaNx", "inf 1", "1e309", "-1e309"] {
+        println("[{text.trim()}] {bits_of(text)}")
+    }
+    println("{"inf".to_float_or(1.0)} {"-inf".to_float_or(1.0)} {"NaN".to_float_or(1.0)} {"nan".to_float_or(1.0)} {"Infinity".to_float_or(1.0)}")
+
+    -- Every bit pattern reads back: 20000 patterns from a generator, with
+    -- the subnormals, the infinities and the NaNs forced in.
+    var state = UInt64(88172645463325252)
+    val subnormal_mask: UInt64 = 9227875636482146303    -- 0x800fffffffffffff
+    val special_bits: UInt64 = 9218868437227405312      -- 0x7ff0000000000000
+    var failures = 0
+    for i in range(20000) {
+        state = state ^ (state << UInt64(13))
+        state = state ^ (state >> UInt64(7))
+        state = state ^ (state << UInt64(17))
+        var bits = state
+        if i % 16 == 0 { bits = bits & subnormal_mask }
+        if i % 16 == 1 { bits = bits | special_bits }
+        if not reads_back(Float.from_bits(bits)) { failures += 1 }
+    }
+    println("patterns that do not read back: {failures}")
+
+    -- The tests a program makes on a number it read.
+    println("{nan.is_nan()} {inf.is_nan()} {price_text("NaN")} {price_text("inf")} {price_text("-inf")} {price_text("2.5")} {price_text("-0")}")
+    println("{nan.is_finite()} {inf.is_finite()} {(-inf).is_finite()} {neg_zero.is_finite()} {1.5.is_finite()} {1.5.is_nan()}")
+
+    -- to_fixed.
+    val price = 1234.5678
+    println("{price.to_fixed(2)} {price.to_fixed(0)} {price.to_fixed(6)} {(-price).to_fixed(1)}")
+    println("{100.0.to_fixed(2)} {0.1.to_fixed(1)} {0.30000000000000004.to_fixed(2)} {2.5.to_fixed(2)}")
+    -- Exact ties go to the even digit; 1.005 and 0.005 are not ties in binary.
+    println("{0.125.to_fixed(2)} {0.375.to_fixed(2)} {0.5.to_fixed(0)} {1.5.to_fixed(0)} {2.5.to_fixed(0)} {1.005.to_fixed(2)} {0.005.to_fixed(2)}")
+    println("{0.999.to_fixed(2)} {9.9999.to_fixed(3)} {(-0.001).to_fixed(2)} {neg_zero.to_fixed(1)} {zero.to_fixed(0)}")
+    println("{inf.to_fixed(2)} {(-inf).to_fixed(2)} {nan.to_fixed(2)}")
+    println("{0.1.to_fixed(25)}")
+    println("{"1e21".to_float_or(0.0).to_fixed(1)} {"5e-324".to_float_or(0.0).to_fixed(3)}")
+    println("{1.0.to_fixed(40).len()} {"1e308".to_float_or(0.0).to_fixed(0).len()}")
+    -- A column of prices.
+    for p in [9.5, 120.125, 0.07, 15000.0] {
+        println("[{p.to_fixed(2).pad_left(10, " ")}]")
+    }
+    -- The text reads back as a Float.
+    println("{price.to_fixed(2).to_float_or(0.0)} {neg_zero.to_fixed(2).to_float_or(1.0)}")
+    val decimals = 3
+    val count = price.to_fixed(decimals).len() + (1.0 / 3.0).to_fixed(decimals + 1).len()
+    println("{count}")
+}

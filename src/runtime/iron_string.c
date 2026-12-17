@@ -1147,14 +1147,31 @@ static int64_t iron_parse_int(const char *s, const char *end, int64_t *status) {
 }
 
 /* A decimal number: an optional sign, digits with an optional fraction (or
- * a fraction alone), an optional exponent. strtod also takes hexadecimal
- * floats, "inf", "infinity" and "nan(...)", which are not numbers in
- * Iron's text form, so the shape is checked here first. */
+ * a fraction alone), an optional exponent; or one of the three words the
+ * formatter writes for a value that has no digits: "inf", "-inf" and
+ * "NaN", in exactly that spelling, so that the text of every Float reads
+ * back as the same value (#1820). strtod also takes hexadecimal floats,
+ * "infinity", "+inf", "nan(...)" and any letter case, which are not
+ * numbers in Iron's text form, so the shape is checked here first. */
 static double iron_parse_float(const char *s, const char *end, int64_t *status) {
     const char *p = s;
     while (p < end && iron_parse_space(*p)) p++;
     if (p == end) { *status = IRON_PARSE_EMPTY; return 0.0; }
     const char *start = p;
+    {
+        const char *w = p;
+        bool minus = *w == '-';
+        if (minus) w++;
+        bool is_inf = end - w >= 3 && memcmp(w, "inf", 3) == 0;
+        bool is_nan = !minus && end - w >= 3 && memcmp(w, "NaN", 3) == 0;
+        if (is_inf || is_nan) {
+            int64_t tail = iron_parse_tail(s, w + 3, end);
+            if (tail != IRON_PARSE_OK) { *status = tail; return 0.0; }
+            *status = IRON_PARSE_OK;
+            if (is_nan) return (double)NAN;
+            return minus ? -(double)INFINITY : (double)INFINITY;
+        }
+    }
     if (*p == '+' || *p == '-') p++;
     const char *digits = p;
     while (p < end && *p >= '0' && *p <= '9') p++;

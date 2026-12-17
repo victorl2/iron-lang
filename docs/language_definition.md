@@ -1459,7 +1459,9 @@ a value), and the results of calls and field accesses. Interpolating a
 value with no text form, such as an object without `to_string()`, is an
 error (`E0334`). Floats print the shortest
 decimal that reads back to the same value, without a trailing `.0`
-(`3.0` prints as `3`). Two strings are joined with `+`, and `s += t`
+(`3.0` prints as `3`)<!-- unreleased -->; negative zero prints as `-0`, NaN as `NaN` and the
+infinities as `inf` and `-inf`, and `to_float()` reads each of them back
+(section 9.2). `x.to_fixed(2)` gives a fixed number of decimals<!-- /unreleased -->. Two strings are joined with `+`, and `s += t`
 appends to a `var` string.
 
 ```iron
@@ -9036,7 +9038,14 @@ whitespace around the number (`" 42\n".to_int()` is `Ok(42)`) and nothing
 else that is not part of it. `to_int` reads an optional sign and decimal
 digits; `to_float` reads an optional sign, digits with an optional
 fraction or a fraction alone (`".5"`, `"5."`) and an optional exponent
-(`"1e3"`), and nothing else (no hexadecimal, `inf` or `nan`).
+(`"1e3"`), <!-- unreleased -->or one of the three words a `Float` prints as, in exactly
+that spelling: `"inf"`, `"-inf"` and `"NaN"`. Nothing else is a number (no
+hexadecimal, `"+inf"`, `"infinity"`, `"nan"` or `"Inf"`). So the text of
+every `Float` reads back as the same value, negative zero (`"-0"`)
+included; a NaN reads back as a NaN. A program that reads a number from
+a file and needs an ordinary one tests `x.is_finite()` before its range:
+every comparison with NaN is false, so `x <= 0.0` alone lets `"NaN"`
+through.<!-- /unreleased --><!-- released: and nothing else (no hexadecimal, `inf` or `nan`). -->
 
 | `ParseError` | When |
 |---|---|
@@ -9080,6 +9089,45 @@ every integer type has the checked conversions `to_int32()`,
 2.9)<!-- /unreleased -->. `s[i]`
 is `s.char_at(i)` and `s[a..b]` is `s.substring(a, b)`<!-- unreleased -->; `s[a..]` is
 `s.substring(a, s.len())`<!-- /unreleased -->.
+
+<!-- unreleased -->
+`to_string()` gives the text interpolation gives (`"-0"` for negative
+zero). A `Float` also has:
+
+| Method | Description |
+|---|---|
+| `to_fixed(decimals: Int) -> String` | the value with exactly `decimals` digits after the point, and no point for `0`: `2.5.to_fixed(2)` is `"2.50"`, `1234.5678.to_fixed(0)` is `"1235"` |
+| `is_nan() -> Bool`, `is_finite() -> Bool` | whether the value is NaN; whether it is neither NaN nor an infinity |
+
+`to_fixed` rounds correctly: the result is the decimal nearest to the
+exact value of the `Float`, and a value exactly half way between two
+decimals goes to the even one. `0.125.to_fixed(2)` is `"0.12"` and
+`0.375.to_fixed(2)` is `"0.38"`; `1.005.to_fixed(2)` is `"1.00"`, because
+the `Float` nearest to 1.005 is slightly below it. The text is the same on
+every platform. The sign is kept when every digit is zero
+(`(-0.001).to_fixed(2)` is `"-0.00"`), NaN and the infinities give `"NaN"`,
+`"inf"` and `"-inf"`, and a negative `decimals` is a panic ("to_fixed with
+a negative number of decimals"). Pad the result for a column:
+`price.to_fixed(2).pad_left(10, " ")`. For a `Float32`, convert first:
+`Float(x).to_fixed(2)`.
+
+```iron
+func main() {
+    val price = 1234.5678
+    val zero = 0.0
+    println("{price.to_fixed(2)} {price.to_fixed(0)} {0.125.to_fixed(2)} {1.005.to_fixed(2)}")
+    println("[{price.to_fixed(1).pad_left(10, " ")}] {-zero} {1.0 / zero}")
+    println("{"NaN".to_float_or(0.0).is_nan()} {"inf".to_float_or(0.0).is_finite()} {"-0".to_float_or(1.0)}")
+}
+```
+
+```output
+1234.57 1235 0.12 1.00
+[    1234.6] -0 inf
+true false -0
+```
+
+<!-- /unreleased -->
 
 #### 9.2.1 Scalar bit and overflow operations
 

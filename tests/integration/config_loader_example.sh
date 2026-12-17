@@ -77,7 +77,12 @@ tick_size 1'
 expect not_accepted 1 'port = 70000\n' 'config error: line 1: port must be between 1 and 65535'
 expect zero_port 1 'port = 0\n' 'config error: line 1: port must be between 1 and 65535'
 expect negative 1 'max_position = -1\n' 'config error: line 1: max_position must be between 0 and 9223372036854775807'
-expect zero_tick 1 'tick_size = 0\n' 'config error: line 1: tick_size must be greater than 0'
+expect zero_tick 1 'tick_size = 0\n' 'config error: line 1: tick_size must be a number greater than 0'
+# to_float() reads the words the formatter writes; the loader refuses them.
+expect nan_tick 1 'tick_size = NaN\n' 'config error: line 1: tick_size must be a number greater than 0'
+expect inf_tick 1 'tick_size = inf\n' 'config error: line 1: tick_size must be a number greater than 0'
+expect negative_inf_tick 1 'tick_size = -inf\n' 'config error: line 1: tick_size must be a number greater than 0'
+expect other_spelling 1 'tick_size = nan\n' "config error: line 1: tick_size = 'nan': not a number at character 1"
 expect not_given 1 'host = h\nport = 7000\n' "config error: missing setting 'max_position'"
 
 got="$(./loader_debug 2>&1)" && rc=0 || rc=$?

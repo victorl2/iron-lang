@@ -5,7 +5,8 @@ pf_strcoll, pf_coll).
 A number may have whitespace (space, tab, line feed, carriage return,
 vertical tab, form feed) around it and nothing else. to_int reads an
 optional sign and decimal digits; to_float reads an optional sign, digits
-with an optional fraction or a fraction alone, and an optional exponent.
+with an optional fraction or a fraction alone, and an optional exponent,
+or one of the words the formatter writes: "inf", "-inf", "NaN" (#1820).
 The result is Result.Ok(value) or Result.Err of a ParseError:
 
   Empty        no text, or only whitespace
@@ -26,6 +27,8 @@ every Err.
 The probes print a result through pint / pflt (PARSE_HELPERS), whose text
 show() gives for the model's value.
 """
+import math
+
 WS = ' \t\n\r\x0b\x0c'
 DIGITS = '0123456789'
 
@@ -78,6 +81,13 @@ def parse_float(s):
     if p == n:
         return EMPTY
     start = p
+    # The three words the formatter writes, in exactly its spelling (#1820).
+    for word, value in (('-inf', -math.inf), ('inf', math.inf), ('NaN', math.nan)):
+        if s.startswith(word, p):
+            q = p + len(word)
+            while q < n and s[q] in WS:
+                q += 1
+            return ('ok', value) if q == n else _invalid(q)
     if s[p] in '+-':
         p += 1
     first = p
