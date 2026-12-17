@@ -1481,8 +1481,40 @@ func pem(name: String) -> String {
 val RSA_PUBLIC = pem("leak_pub.pem")
 val RSA_PRIVATE = pem("leak_key.pem")
 
-func cr(r: CryptoResult) -> Int {
-    return r.data.byte_len() + r.error + r.error_message.len()
+-- Reads everything a crypto result holds: the value, or each number and
+-- text of the failure.
+func cr(r: Result[String, CryptoError]) -> Int {
+    return match r {
+        Result.Ok(data) -> data.byte_len()
+        Result.Err(e) -> match e {
+            CryptoError.KeySize(want, have) -> want + have
+            CryptoError.NonceSize(want, have) -> want + have
+            CryptoError.OutputLength(asked, least, most) -> asked % 7 + least + most % 7
+            CryptoError.InputTooLong(have, most) -> have + most
+            CryptoError.EmptyKey -> 1
+            CryptoError.CostParameter(which, given) -> which.len() + given % 7
+            CryptoError.UnsupportedAlgorithm(which) -> which.len()
+            CryptoError.InvalidKey(which) -> which.len()
+            CryptoError.MessageTooShort(have, least) -> have + least
+            CryptoError.AuthenticationFailed -> 2
+            CryptoError.MalformedHash(offset) -> offset
+            CryptoError.Library(operation, code, detail) -> operation.len() + code % 7 + detail.len()
+            CryptoError.Unavailable -> 3
+        }
+    }
+}
+
+-- The value of a crypto result, "" for a failure.
+func value(r: Result[String, CryptoError]) -> String {
+    return r.value_or("")
+}
+
+-- Whether the password verified; a failure counts through cr's cases.
+func verified(r: Result[Bool, CryptoError]) -> Bool {
+    return match r {
+        Result.Ok(matches) -> matches
+        Result.Err(e) -> cr(Result.Err(e)) < 0
+    }
 }
 
 func dr(r: Result[String, DecodeError]) -> Int {
@@ -1576,13 +1608,13 @@ crypto.add('scrypt_error', '''
 crypto.add('password_scrypt_verify', '''
     val h = Crypto.hash_password_scrypt("hunter{i}", 4, 8, 1)
     var n = cr(h)
-    if Crypto.verify_password("hunter{i}", h.data) {
+    if verified(Crypto.verify_password("hunter{i}", value(h))) {
         n += 1
     }
-    if Crypto.verify_password("wrong", h.data) {
+    if verified(Crypto.verify_password("wrong", value(h))) {
         n += 100
     }
-    if Crypto.password_needs_rehash(h.data) {
+    if Crypto.password_needs_rehash(value(h)) {
         n += 1
     }
     return n
@@ -1590,22 +1622,26 @@ crypto.add('password_scrypt_verify', '''
 crypto.add('password_pbkdf2_verify', '''
     val h = Crypto.hash_password_pbkdf2("hunter{i}", HashAlgorithm.Sha256, 20)
     var n = cr(h)
-    if Crypto.verify_password("hunter{i}", h.data) {
+    if verified(Crypto.verify_password("hunter{i}", value(h))) {
         n += 1
     }
     return n
 ''')
 crypto.add('password_default_cost', '''
-    val h = Crypto.hash_password("hunter{i}")
-    var n = h.len()
-    if Crypto.verify_password("hunter{i}", h) and not Crypto.password_needs_rehash(h) {
+    val made = Crypto.hash_password("hunter{i}")
+    val h = value(made)
+    var n = cr(made)
+    if verified(Crypto.verify_password("hunter{i}", h)) and not Crypto.password_needs_rehash(h) {
         n += 1
     }
     return n
 ''', slow=True)
 crypto.add('password_error', '''
     var n = cr(Crypto.hash_password_scrypt("p", 0, 0, 0)) + cr(Crypto.hash_password_pbkdf2("p", HashAlgorithm.Md5, 10))
-    if Crypto.verify_password("p", "not a hash {i}") or Crypto.verify_password("p", "$scrypt$ln=4,r=8,p=1$bad$bad") {
+    if verified(Crypto.verify_password("p", "not a hash {i}")) or verified(Crypto.verify_password("p", "$scrypt$ln=4,r=8,p=1$bad$bad")) {
+        n += 100
+    }
+    if verified(Crypto.verify_password("p", "$scrypt$ln=40,r=8,p=1$c2FsdA$AAAAAAAAAAAAAAAAAAAAAA")) or verified(Crypto.verify_password("p", "$pbkdf2-sha256$i=0$c2FsdA$AAAAAAAAAAAAAAAAAAAAAA")) {
         n += 100
     }
     if Crypto.password_needs_rehash("garbage {i}") {
@@ -1634,21 +1670,21 @@ for alg in ('Aes256Gcm', 'ChaCha20Poly1305'):
     val key = Crypto.sha256("key {i}")
     val nonce = Crypto.random_bytes(Crypto.aead_nonce_size(AeadAlgorithm.%(a)s))
     val sealed = Crypto.seal(AeadAlgorithm.%(a)s, key, nonce, text(i).repeat(3), "aad {i}")
-    val opened = Crypto.open(AeadAlgorithm.%(a)s, key, nonce, sealed.data, "aad {i}")
+    val opened = Crypto.open(AeadAlgorithm.%(a)s, key, nonce, value(sealed), "aad {i}")
     return cr(sealed) + cr(opened) + Crypto.aead_key_size(AeadAlgorithm.%(a)s) + Crypto.aead_tag_size(AeadAlgorithm.%(a)s)
 ''' % dict(a=alg))
     crypto.add('encrypt_decrypt_%s' % alg.lower(), '''
     val key = Crypto.sha256("key {i}")
     val message = Crypto.encrypt(AeadAlgorithm.%(a)s, key, text(i), "")
-    val plain = Crypto.decrypt(AeadAlgorithm.%(a)s, key, message.data, "")
+    val plain = Crypto.decrypt(AeadAlgorithm.%(a)s, key, value(message), "")
     return cr(message) + cr(plain)
 ''' % dict(a=alg))
     crypto.add('open_forged_%s' % alg.lower(), '''
     val key = Crypto.sha256("key {i}")
     val message = Crypto.encrypt(AeadAlgorithm.%(a)s, key, text(i), "aad")
-    val wrong_aad = Crypto.decrypt(AeadAlgorithm.%(a)s, key, message.data, "other")
-    val wrong_key = Crypto.decrypt(AeadAlgorithm.%(a)s, Crypto.sha256("no"), message.data, "aad")
-    val cut = Crypto.decrypt(AeadAlgorithm.%(a)s, key, message.data.byte_slice(0, 20), "aad")
+    val wrong_aad = Crypto.decrypt(AeadAlgorithm.%(a)s, key, value(message), "other")
+    val wrong_key = Crypto.decrypt(AeadAlgorithm.%(a)s, Crypto.sha256("no"), value(message), "aad")
+    val cut = Crypto.decrypt(AeadAlgorithm.%(a)s, key, value(message).byte_slice(0, 20), "aad")
     val empty = Crypto.decrypt(AeadAlgorithm.%(a)s, key, "", "aad")
     return cr(wrong_aad) + cr(wrong_key) + cr(cut) + cr(empty)
 ''' % dict(a=alg))
@@ -1666,7 +1702,7 @@ crypto.add('rsa_oaep_round_trip', '''
         return 0
     }
     val sealed = Crypto.rsa_encrypt_oaep(RSA_PUBLIC, HashAlgorithm.Sha256, "secret {i}")
-    val opened = Crypto.rsa_decrypt_oaep(RSA_PRIVATE, HashAlgorithm.Sha256, sealed.data)
+    val opened = Crypto.rsa_decrypt_oaep(RSA_PRIVATE, HashAlgorithm.Sha256, value(sealed))
     return cr(sealed) + cr(opened)
 ''', slow=True)
 crypto.add('rsa_oaep_encrypt', '''

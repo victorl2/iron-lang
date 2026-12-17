@@ -10,33 +10,88 @@ val PRIVATE_PKCS1 = "-----BEGIN RSA PRIVATE KEY-----\nMIIEogIBAAKCAQEA8NkSvdqt4f
 val PUBLIC_SPKI = "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA8NkSvdqt4fnl7uwId5uH\ngdDEHM1TTw6ZPr36mbbfdh+ehLbbv7FCWs/e76bo0VRUGn7UaABPO7HhQc4UJOn0\nvXBGPUEl7DWPOxWC/CTnsOoh5af3GFO6nPpF+39BR/o6H1Zq82WL0NW7WShrNE7m\nxulzVh1mSHuwZXdmkO6g5fDjGUeMshdp1O7RPFOzkOflghacgsJsRwN3AtgLgfF8\nC6PJMJIWHbHdxmPFQnCz/qhREQU1x9eiex03LHym2hJkjvvi9yCytQ8Qlj0XrQIJ\nKBqwwixEf2MyZJbCPUAWoiI1Y03WsTUsnBWlEHGfG7BeSAQ9RQMvw50vQS5NEDMi\nJwIDAQAB\n-----END PUBLIC KEY-----\n"
 val PUBLIC_PKCS1 = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEA8NkSvdqt4fnl7uwId5uHgdDEHM1TTw6ZPr36mbbfdh+ehLbbv7FC\nWs/e76bo0VRUGn7UaABPO7HhQc4UJOn0vXBGPUEl7DWPOxWC/CTnsOoh5af3GFO6\nnPpF+39BR/o6H1Zq82WL0NW7WShrNE7mxulzVh1mSHuwZXdmkO6g5fDjGUeMshdp\n1O7RPFOzkOflghacgsJsRwN3AtgLgfF8C6PJMJIWHbHdxmPFQnCz/qhREQU1x9ei\nex03LHym2hJkjvvi9yCytQ8Qlj0XrQIJKBqwwixEf2MyZJbCPUAWoiI1Y03WsTUs\nnBWlEHGfG7BeSAQ9RQMvw50vQS5NEDMiJwIDAQAB\n-----END RSA PUBLIC KEY-----\n"
 
+-- Throwaway keys of other kinds: a P-256 pair (not RSA at all), and a
+-- 1024-bit RSA pair, too small for OAEP with SHA-512 (2 * 64 + 2 bytes).
+val EC_PRIVATE = "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgGz4Hz91El6WYDNj2\nKFGhjGaAJEf3CH7GbpKH3XiDOByhRANCAAQtkM6Ya4ZQu+NrbH553q2jgpC/6SNC\neAMM8jSDY99pDLH45UG4p0nm1ngZoYlZrkvpKY/dPz9A2AupW0cPIrDe\n-----END PRIVATE KEY-----\n"
+val EC_PUBLIC = "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAELZDOmGuGULvja2x+ed6to4KQv+kj\nQngDDPI0g2PfaQyx+OVBuKdJ5tZ4GaGJWa5L6SmP3T8/QNgLqVtHDyKw3g==\n-----END PUBLIC KEY-----\n"
+val SMALL_PRIVATE = "-----BEGIN PRIVATE KEY-----\nMIICdQIBADANBgkqhkiG9w0BAQEFAASCAl8wggJbAgEAAoGBANmwd4tahwQ+rcXe\n98l7mBIaZ2q4pnDfXwYSqZ9tjQ9EoS4lYU4rTQGfmmiuosMfStVUKRi099+QPXFh\noiGrZKg47vKGKMScWvDok0SJuQVlYKncb1Xm40tOV2J3o6IahCDzZQluwCvhqZIL\nT/TxsPpfAqoqtsGKbQbP+sNlQVWJAgMBAAECgYA4N++XiIiH2xwLltqNKSMLwc/l\nasxpJ/alXdp6dtNQFxw9C6BGjL41Zh99W2RjWch8sWBvpgTBssF7b4hsg5PZt/HD\nTkIvSzyYmNFxupBMlrBnmLBn+7kZkluC7ho+HYZnV53PfogRpux9I4+fqyQ7rq8j\nt/y/Ohe8iBwWmUMmdQJBAO7DJNPfxm54p33dgejKPyqv6Rzz7KMYCrq24QaFfoPz\nvqz545GQV3eQX9YDDcQTE1dy/N2q3Y9W88pLEiIYqBMCQQDpZ9khipGlonWfYGYD\nxxziPH5cSeUkIomQz/ccAO2jiKv/KOV0SFhyDWWx4Mg4QGYhfTe6ZawvYDXX886l\nX3dzAkA78sVhaVNCU4sCYEaI85bumeJ3AYvN23B+NwLDB2ufp+idN9T6rHo5rAdU\nDco8C+oUT+vLoGYm4lct2LGB3Bz/AkBe0dFjzudcYqNmG8NVxY32Wpz64Qo1o9I/\nAj1hIv9ncB5vii2tD7benpKxsJ+mOoNDF5uMHcHVfUBieql4hVABAkB+UmlVtqeA\n+yK9OsI0pEns14z+NJ80sAXHnNu/LP9KCOahAKsaqyYOY1MyKddb8bDkFfnYPGtc\n1SRNXHq62YwI\n-----END PRIVATE KEY-----\n"
+val SMALL_PUBLIC = "-----BEGIN PUBLIC KEY-----\nMIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDZsHeLWocEPq3F3vfJe5gSGmdq\nuKZw318GEqmfbY0PRKEuJWFOK00Bn5porqLDH0rVVCkYtPffkD1xYaIhq2SoOO7y\nhijEnFrw6JNEibkFZWCp3G9V5uNLTldid6OiGoQg82UJbsAr4amSC0/08bD6XwKq\nKrbBim0Gz/rDZUFViQIDAQAB\n-----END PUBLIC KEY-----\n"
+
+-- The failure as text: the variant and what it carries.
+func describe(e: CryptoError) -> String {
+    return match e {
+        CryptoError.KeySize(expected, actual) -> "KeySize({expected}, {actual})"
+        CryptoError.NonceSize(expected, actual) -> "NonceSize({expected}, {actual})"
+        CryptoError.OutputLength(asked, smallest, largest) -> "OutputLength({asked}, {smallest}, {largest})"
+        CryptoError.InputTooLong(actual, largest) -> "InputTooLong({actual}, {largest})"
+        CryptoError.EmptyKey -> "EmptyKey"
+        CryptoError.CostParameter(name, value) -> "CostParameter({name}, {value})"
+        CryptoError.UnsupportedAlgorithm(name) -> "UnsupportedAlgorithm({name})"
+        CryptoError.InvalidKey(kind) -> "InvalidKey({kind})"
+        CryptoError.MessageTooShort(actual, least) -> "MessageTooShort({actual}, {least})"
+        CryptoError.AuthenticationFailed -> "AuthenticationFailed"
+        CryptoError.MalformedHash(offset) -> "MalformedHash({offset})"
+        CryptoError.Library(operation, code, text) -> "Library({operation}, {code}, {text})"
+        CryptoError.Unavailable -> "Unavailable"
+    }
+}
+
+-- "ok <bytes>" for a value, the failure otherwise.
+func outcome(r: Result[String, CryptoError]) -> String {
+    return match r {
+        Result.Ok(data) -> "ok {data.byte_len()}"
+        Result.Err(e) -> describe(e)
+    }
+}
+
+func h(x: String) -> String {
+    return Hex.decode(x).expect("bad hex in fixture")
+}
+
+func flip_byte(s: String, i: Int) -> String {
+    return s.byte_slice(0, i) + String.from_byte((s.byte_at(i) + 1) % 256) + s.byte_slice(i + 1, s.byte_len())
+}
+
 func message() -> String {
     return "mysql password" + String.from_byte(0) + "scramble"
 }
 
 func main() {
-    val sha1 = Crypto.rsa_decrypt_oaep(PRIVATE_PKCS8, HashAlgorithm.Sha1, Hex.decode("e69b5300dd45b3365f8368ced68433eb8dedea06138d93522389c1daa86c0e5717dd188eedbe6164b405bd37ed817bf06c5e90c3918c69676cc1f887ccaf536502f42111c5fcb0fbef1657e32726c27cafeb401f334df602dc6fb5c06fbe6e2e12909e417fb57eb1088d3dad3ac6bb5f293451e6c32bfeb8929c1a01e11c150e5797b9283386cd74f4e9597570f4dbbabbe0e879496c1d96fc0416f3702dcefd266c45cdfe203d15556339e585f517e1efd888dd98ea232620b73c9efb2787cdb9cb93de832c4503f18c997f8c36a1435ce9084d238b1f1fa01f2d3ef281bd3d2c3360285f6878abf7f50757d714423c0ee4f029b7ab9b2d91d53f619ba05e4f").expect("valid hex"))
-    println("decrypt python SHA-1: {sha1.error} {sha1.data == message()}")
-    val sha256 = Crypto.rsa_decrypt_oaep(PRIVATE_PKCS1, HashAlgorithm.Sha256, Hex.decode("a4d4440b7d202336339e16fa14c3183c9f95e9b8dd75d59b697bb3e2bcff7b5998aff535a8912aa66457e2e5160f64d972279d81e8d23f8bc78a186c63dbab7bdca4f65b9dd6599e3b2711a3de183573482f3cae9fe9762bf533ac1ebdc3d6138b37f0564bc6dcdbf8f82d0f73b322073b6c16f11e7addc6d219690ece2ba132f2896d9d7b22c0a820320cf6ea08d23537f5177ef1a6f986041b121e7a9cb2a95b0fb939fd1b46aa88001efa65eb7b0a6cb3c4962f4963dd7289467b5f1402029d08b363c68ba5471423661cb7e569063830a410c55b5a1bf2745e6d1011e79647764ad14f693bf3194d412f0b65854aeeed27249acd633302bb890ff28ccc2c").expect("valid hex"))
-    println("decrypt python SHA-256: {sha256.error} {sha256.data == message()}")
+    val sha1 = Crypto.rsa_decrypt_oaep(PRIVATE_PKCS8, HashAlgorithm.Sha1, h("e69b5300dd45b3365f8368ced68433eb8dedea06138d93522389c1daa86c0e5717dd188eedbe6164b405bd37ed817bf06c5e90c3918c69676cc1f887ccaf536502f42111c5fcb0fbef1657e32726c27cafeb401f334df602dc6fb5c06fbe6e2e12909e417fb57eb1088d3dad3ac6bb5f293451e6c32bfeb8929c1a01e11c150e5797b9283386cd74f4e9597570f4dbbabbe0e879496c1d96fc0416f3702dcefd266c45cdfe203d15556339e585f517e1efd888dd98ea232620b73c9efb2787cdb9cb93de832c4503f18c997f8c36a1435ce9084d238b1f1fa01f2d3ef281bd3d2c3360285f6878abf7f50757d714423c0ee4f029b7ab9b2d91d53f619ba05e4f")).expect("decrypt SHA-1")
+    println("decrypt python SHA-1: {sha1 == message()}")
+    val sha256 = Crypto.rsa_decrypt_oaep(PRIVATE_PKCS1, HashAlgorithm.Sha256, h("a4d4440b7d202336339e16fa14c3183c9f95e9b8dd75d59b697bb3e2bcff7b5998aff535a8912aa66457e2e5160f64d972279d81e8d23f8bc78a186c63dbab7bdca4f65b9dd6599e3b2711a3de183573482f3cae9fe9762bf533ac1ebdc3d6138b37f0564bc6dcdbf8f82d0f73b322073b6c16f11e7addc6d219690ece2ba132f2896d9d7b22c0a820320cf6ea08d23537f5177ef1a6f986041b121e7a9cb2a95b0fb939fd1b46aa88001efa65eb7b0a6cb3c4962f4963dd7289467b5f1402029d08b363c68ba5471423661cb7e569063830a410c55b5a1bf2745e6d1011e79647764ad14f693bf3194d412f0b65854aeeed27249acd633302bb890ff28ccc2c")).expect("decrypt SHA-256")
+    println("decrypt python SHA-256: {sha256 == message()}")
 
-    val e1 = Crypto.rsa_encrypt_oaep(PUBLIC_SPKI, HashAlgorithm.Sha1, message())
-    val d1 = Crypto.rsa_decrypt_oaep(PRIVATE_PKCS1, HashAlgorithm.Sha1, e1.data)
-    println("round trip SPKI SHA-1: {e1.error} {e1.data.byte_len()} {d1.data == message()}")
-    val e2 = Crypto.rsa_encrypt_oaep(PUBLIC_PKCS1, HashAlgorithm.Sha256, message())
-    val d2 = Crypto.rsa_decrypt_oaep(PRIVATE_PKCS8, HashAlgorithm.Sha256, e2.data)
-    println("round trip PKCS1 SHA-256: {e2.error} {e2.data.byte_len()} {d2.data == message()}")
-    val again = Crypto.rsa_encrypt_oaep(PUBLIC_SPKI, HashAlgorithm.Sha1, message())
-    println("randomized: {again.data != e1.data}")
+    val e1 = Crypto.rsa_encrypt_oaep(PUBLIC_SPKI, HashAlgorithm.Sha1, message()).expect("encrypt SPKI")
+    val d1 = Crypto.rsa_decrypt_oaep(PRIVATE_PKCS1, HashAlgorithm.Sha1, e1).expect("decrypt PKCS1")
+    println("round trip SPKI SHA-1: {e1.byte_len()} {d1 == message()}")
+    val e2 = Crypto.rsa_encrypt_oaep(PUBLIC_PKCS1, HashAlgorithm.Sha256, message()).expect("encrypt PKCS1")
+    val d2 = Crypto.rsa_decrypt_oaep(PRIVATE_PKCS8, HashAlgorithm.Sha256, e2).expect("decrypt PKCS8")
+    println("round trip PKCS1 SHA-256: {e2.byte_len()} {d2 == message()}")
+    val again = Crypto.rsa_encrypt_oaep(PUBLIC_SPKI, HashAlgorithm.Sha1, message()).expect("encrypt again")
+    println("randomized: {again != e1}")
 
-    val wrong_hash = Crypto.rsa_decrypt_oaep(PRIVATE_PKCS8, HashAlgorithm.Sha256, e1.data)
-    println("wrong hash: {wrong_hash.error} [{wrong_hash.data}]")
-    val bad_key = Crypto.rsa_encrypt_oaep("not a key", HashAlgorithm.Sha1, message())
-    println("bad public key: {bad_key.error} {bad_key.error_message}")
-    val pub_as_private = Crypto.rsa_decrypt_oaep(PUBLIC_SPKI, HashAlgorithm.Sha1, e1.data)
-    println("public key used to decrypt: {pub_as_private.error}")
+    -- A ciphertext that does not decrypt says nothing about why.
+    println("wrong hash: {outcome(Crypto.rsa_decrypt_oaep(PRIVATE_PKCS8, HashAlgorithm.Sha256, e1))}")
+    println("corrupted ciphertext: {outcome(Crypto.rsa_decrypt_oaep(PRIVATE_PKCS8, HashAlgorithm.Sha1, flip_byte(e1, 100)))}")
+    println("truncated ciphertext: {outcome(Crypto.rsa_decrypt_oaep(PRIVATE_PKCS8, HashAlgorithm.Sha1, e1.byte_slice(0, 255)))}")
+    println("empty ciphertext: {outcome(Crypto.rsa_decrypt_oaep(PRIVATE_PKCS8, HashAlgorithm.Sha1, ""))}")
+
+    -- Text that is not a PEM key, and a PEM key of the wrong kind.
+    println("not a PEM, encrypt: {outcome(Crypto.rsa_encrypt_oaep("not a key", HashAlgorithm.Sha1, message()))}")
+    println("not a PEM, decrypt: {outcome(Crypto.rsa_decrypt_oaep("not a key", HashAlgorithm.Sha1, e1))}")
+    println("empty key: {outcome(Crypto.rsa_encrypt_oaep("", HashAlgorithm.Sha1, message()))} {outcome(Crypto.rsa_decrypt_oaep("", HashAlgorithm.Sha1, e1))}")
+    println("public key used to decrypt: {outcome(Crypto.rsa_decrypt_oaep(PUBLIC_SPKI, HashAlgorithm.Sha1, e1))}")
+    println("EC public key used to encrypt: {outcome(Crypto.rsa_encrypt_oaep(EC_PUBLIC, HashAlgorithm.Sha1, message()))}")
+    println("EC private key used to decrypt: {outcome(Crypto.rsa_decrypt_oaep(EC_PRIVATE, HashAlgorithm.Sha1, e1))}")
+
     -- 2048-bit key, SHA-256 OAEP: at most 256 - 2 * 32 - 2 = 190 bytes.
-    val fits = Crypto.rsa_encrypt_oaep(PUBLIC_SPKI, HashAlgorithm.Sha256, "x".repeat(190))
-    val too_long = Crypto.rsa_encrypt_oaep(PUBLIC_SPKI, HashAlgorithm.Sha256, "x".repeat(191))
-    println("length limit: {fits.error} {too_long.error} {too_long.error_message}")
+    println("length limit: {outcome(Crypto.rsa_encrypt_oaep(PUBLIC_SPKI, HashAlgorithm.Sha256, "x".repeat(190)))} {outcome(Crypto.rsa_encrypt_oaep(PUBLIC_SPKI, HashAlgorithm.Sha256, "x".repeat(191)))}")
+    println("length limit SHA-1: {outcome(Crypto.rsa_encrypt_oaep(PUBLIC_SPKI, HashAlgorithm.Sha1, "x".repeat(214)))} {outcome(Crypto.rsa_encrypt_oaep(PUBLIC_SPKI, HashAlgorithm.Sha1, "x".repeat(215)))}")
+    println("empty plaintext: {outcome(Crypto.rsa_encrypt_oaep(PUBLIC_SPKI, HashAlgorithm.Sha256, ""))}")
+
+    -- A 1024-bit key holds 128 - 2 * 20 - 2 = 86 bytes with SHA-1 and
+    -- nothing at all with SHA-512.
+    println("small key SHA-1: {outcome(Crypto.rsa_encrypt_oaep(SMALL_PUBLIC, HashAlgorithm.Sha1, "x".repeat(86)))} {outcome(Crypto.rsa_encrypt_oaep(SMALL_PUBLIC, HashAlgorithm.Sha1, "x".repeat(87)))}")
+    println("small key SHA-512: {outcome(Crypto.rsa_encrypt_oaep(SMALL_PUBLIC, HashAlgorithm.Sha512, ""))} {outcome(Crypto.rsa_decrypt_oaep(SMALL_PRIVATE, HashAlgorithm.Sha512, "x".repeat(128)))}")
 }

@@ -39,11 +39,26 @@ func aead_alg(name: String) -> AeadAlgorithm {
     return AeadAlgorithm.Aes256Gcm
 }
 
-func result(r: CryptoResult) -> String {
-    if r.error != 0 {
-        return "ERR{r.error}"
+-- The value in hex, or "ERR:" and the variant of the failure.
+func result(r: Result[String, CryptoError]) -> String {
+    return match r {
+        Result.Ok(data) -> Hex.encode(data)
+        Result.Err(e) -> match e {
+            CryptoError.KeySize(_, _) -> "ERR:KeySize"
+            CryptoError.NonceSize(_, _) -> "ERR:NonceSize"
+            CryptoError.OutputLength(_, _, _) -> "ERR:OutputLength"
+            CryptoError.InputTooLong(_, _) -> "ERR:InputTooLong"
+            CryptoError.EmptyKey -> "ERR:EmptyKey"
+            CryptoError.CostParameter(_, _) -> "ERR:CostParameter"
+            CryptoError.UnsupportedAlgorithm(_) -> "ERR:UnsupportedAlgorithm"
+            CryptoError.InvalidKey(_) -> "ERR:InvalidKey"
+            CryptoError.MessageTooShort(_, _) -> "ERR:MessageTooShort"
+            CryptoError.AuthenticationFailed -> "ERR:AuthenticationFailed"
+            CryptoError.MalformedHash(_) -> "ERR:MalformedHash"
+            CryptoError.Library(_, _, _) -> "ERR:Library"
+            CryptoError.Unavailable -> "ERR:Unavailable"
+        }
     }
-    return Hex.encode(r.data)
 }
 
 func decoded(r: Result[String, DecodeError]) -> String {
@@ -103,7 +118,10 @@ func run(line: String) -> String {
     } elif kind[0] == "decrypt" {
         return result(Crypto.decrypt(aead_alg(kind[1]), arg(f, 1), arg(f, 2), arg(f, 3)))
     } elif op == "verify" {
-        return "{Crypto.verify_password(arg(f, 1), arg(f, 2))}"
+        return match Crypto.verify_password(arg(f, 1), arg(f, 2)) {
+            Result.Ok(matches) -> "{matches}"
+            Result.Err(_) -> "ERR"
+        }
     } elif op == "cteq" {
         return "{Crypto.constant_time_equal(arg(f, 1), arg(f, 2))}"
     } elif op == "xor" {

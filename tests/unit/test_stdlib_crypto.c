@@ -134,6 +134,8 @@ static void test_encoding(void) {
 }
 
 #ifdef IRON_HAVE_OPENSSL
+#include <openssl/err.h>
+#include <openssl/evp.h>
 
 /* Hex of a string, released by the caller with free(). */
 static char *hex_of(Iron_String s) {
@@ -152,9 +154,24 @@ static void assert_hex(const char *want, Iron_String got) {
     free(h);
 }
 
-static void release_result(Iron_CryptoResult *r) {
-    iron_string_release(&r->data);
-    iron_string_release(&r->error_message);
+/* The failure the last fallible call recorded: its kind, numbers and texts. */
+static void assert_failed(int64_t kind, int64_t a, int64_t b, int64_t c, const char *name,
+                          Iron_String *result) {
+    TEST_ASSERT_EQUAL_INT64(kind, Iron_crypto__error_kind());
+    TEST_ASSERT_EQUAL_INT64(a, Iron_crypto__error_int(0));
+    TEST_ASSERT_EQUAL_INT64(b, Iron_crypto__error_int(1));
+    TEST_ASSERT_EQUAL_INT64(c, Iron_crypto__error_int(2));
+    TEST_ASSERT_EQUAL_INT64(0, Iron_crypto__error_int(3));
+    Iron_String got = Iron_crypto__error_text(0);
+    TEST_ASSERT_EQUAL_STRING(name, iron_string_cstr(&got));
+    iron_string_release(&got);
+    /* a failed call returns nothing to read */
+    TEST_ASSERT_EQUAL_UINT64(0, iron_string_byte_len(result));
+    iron_string_release(result);
+}
+
+static void assert_ok(void) {
+    TEST_ASSERT_EQUAL_INT64(IRON_CRYPTO_OK, Iron_crypto__error_kind());
 }
 
 static void test_digests(void) {
@@ -205,41 +222,136 @@ static void test_digests(void) {
 
 static void test_kdfs(void) {
     Iron_String pw = text("password"), salt = text("salt"), empty = text("");
-    Iron_CryptoResult r = Iron_crypto__pbkdf2(1, pw, salt, 2, 20);
-    TEST_ASSERT_EQUAL_INT64(0, r.error);
-    assert_hex("ea6c014dc72d6f8ccd1ed92ace1d41f0d8de8957", r.data);
-    release_result(&r);
+    Iron_String r = Iron_crypto__pbkdf2(1, pw, salt, 2, 20);
+    assert_ok();
+    assert_hex("ea6c014dc72d6f8ccd1ed92ace1d41f0d8de8957", r);
+    iron_string_release(&r);
     r = Iron_crypto__pbkdf2(1, pw, salt, 0, 20);
-    TEST_ASSERT_EQUAL_INT64(IRON_ERR_CRYPTO_INVALID_PARAMETERS, r.error);
-    release_result(&r);
+    assert_failed(IRON_CRYPTO_COST_PARAMETER, 0, 0, 0, "iterations", &r);
+    r = Iron_crypto__pbkdf2(1, pw, salt, 2, 1048577);
+    assert_failed(IRON_CRYPTO_OUTPUT_LENGTH, 1048577, 1, 1048576, "", &r);
+    r = Iron_crypto__pbkdf2(99, pw, salt, 2, 20);
+    assert_failed(IRON_CRYPTO_UNSUPPORTED_ALGORITHM, 0, 0, 0, "(unknown)", &r);
     r = Iron_crypto__hkdf(3, pw, empty, empty, 42);
-    TEST_ASSERT_EQUAL_INT64(0, r.error);
-    TEST_ASSERT_EQUAL_UINT64(42, iron_string_byte_len(&r.data));
-    release_result(&r);
+    assert_ok();  /* a success after a failure clears the record */
+    TEST_ASSERT_EQUAL_UINT64(42, iron_string_byte_len(&r));
+    iron_string_release(&r);
     r = Iron_crypto__hkdf(3, pw, salt, empty, 255 * 32 + 1);
-    TEST_ASSERT_EQUAL_INT64(IRON_ERR_CRYPTO_INVALID_LENGTH, r.error);
-    release_result(&r);
-    r = Iron_crypto_scrypt(empty, empty, 4, 1, 1, 64);
-    TEST_ASSERT_EQUAL_INT64(0, r.error);
+    assert_failed(IRON_CRYPTO_OUTPUT_LENGTH, 255 * 32 + 1, 1, 255 * 32, "", &r);
+    r = Iron_crypto__hkdf(3, empty, salt, empty, 32);
+    assert_failed(IRON_CRYPTO_EMPTY_KEY, 0, 0, 0, "", &r);
+    r = Iron_crypto__scrypt(empty, empty, 4, 1, 1, 64);
+    assert_ok();
     assert_hex("77d6576238657b203b19ca42c18a0497f16b4844e3074ae8dfdffa3fede21442"
-               "fcd0069ded0948f8326a753a0fc81f17e8d3e0fb2e0d3628cf35e20c38d18906", r.data);
-    release_result(&r);
-    r = Iron_crypto_scrypt(pw, salt, 25, 8, 1, 32);
-    TEST_ASSERT_EQUAL_INT64(IRON_ERR_CRYPTO_INVALID_PARAMETERS, r.error);
-    release_result(&r);
+               "fcd0069ded0948f8326a753a0fc81f17e8d3e0fb2e0d3628cf35e20c38d18906", r);
+    iron_string_release(&r);
+    /* each cost limit by name */
+    r = Iron_crypto__scrypt(pw, salt, 0, 8, 1, 32);
+    assert_failed(IRON_CRYPTO_COST_PARAMETER, 0, 0, 0, "log_n", &r);
+    r = Iron_crypto__scrypt(pw, salt, 31, 8, 1, 32);
+    assert_failed(IRON_CRYPTO_COST_PARAMETER, 31, 0, 0, "log_n", &r);
+    r = Iron_crypto__scrypt(pw, salt, 4, 0, 1, 32);
+    assert_failed(IRON_CRYPTO_COST_PARAMETER, 0, 0, 0, "r", &r);
+    r = Iron_crypto__scrypt(pw, salt, 4, (int64_t)1 << 30, 1, 32);
+    assert_failed(IRON_CRYPTO_COST_PARAMETER, (int64_t)1 << 30, 0, 0, "r", &r);
+    r = Iron_crypto__scrypt(pw, salt, 4, 8, 0, 32);
+    assert_failed(IRON_CRYPTO_COST_PARAMETER, 0, 0, 0, "p", &r);
+    r = Iron_crypto__scrypt(pw, salt, 4, 1 << 15, 1 << 15, 32);
+    assert_failed(IRON_CRYPTO_COST_PARAMETER, 1 << 15, 0, 0, "p", &r);
+    r = Iron_crypto__scrypt(pw, salt, 25, 8, 1, 32);  /* 128 * 8 * (2^25 + 1): 32 GiB */
+    assert_failed(IRON_CRYPTO_COST_PARAMETER, ((int64_t)1 << 35) + 1024, 0, 0, "memory", &r);
+    /* the p blocks count too: 128 * 8 * (2^4 + 2^20) is just over 1 GiB */
+    r = Iron_crypto__scrypt(pw, salt, 4, 8, 1 << 20, 32);
+    assert_failed(IRON_CRYPTO_COST_PARAMETER, ((int64_t)1 << 30) + (1 << 14), 0, 0, "memory", &r);
+    /* N must be below 2^(128 * r / 8): with r = 1 that is log_n 15 */
+    r = Iron_crypto__scrypt(pw, salt, 16, 1, 1, 32);
+    assert_failed(IRON_CRYPTO_COST_PARAMETER, 16, 0, 0, "log_n", &r);
+    r = Iron_crypto__scrypt(pw, salt, 15, 1, 1, 32);
+    assert_ok();
+    iron_string_release(&r);
+    r = Iron_crypto__scrypt(pw, salt, 16, 2, 1, 32);
+    assert_ok();
+    iron_string_release(&r);
+    /* 128 * r * N does not fit an Int here: the value reported stops at
+     * the largest one */
+    r = Iron_crypto__scrypt(pw, salt, 30, ((int64_t)1 << 30) - 1, 1, 32);
+    assert_failed(IRON_CRYPTO_COST_PARAMETER, INT64_MAX, 0, 0, "memory", &r);
+    r = Iron_crypto__scrypt(pw, salt, 4, 8, 1, 0);
+    assert_failed(IRON_CRYPTO_OUTPUT_LENGTH, 0, 1, 1048576, "", &r);
 
     r = Iron_crypto__hash_password_scrypt(pw, 4, 8, 1);
-    TEST_ASSERT_EQUAL_INT64(0, r.error);
-    TEST_ASSERT_TRUE(Iron_crypto_verify_password(pw, r.data));
-    TEST_ASSERT_FALSE(Iron_crypto_verify_password(salt, r.data));
-    release_result(&r);
+    assert_ok();
+    TEST_ASSERT_TRUE(Iron_crypto__verify_password(pw, r));
+    assert_ok();
+    TEST_ASSERT_FALSE(Iron_crypto__verify_password(salt, r));
+    assert_ok();  /* a wrong password is not a failure */
+    iron_string_release(&r);
+    r = Iron_crypto__hash_password_scrypt(pw, 4, 0, 1);
+    assert_failed(IRON_CRYPTO_COST_PARAMETER, 0, 0, 0, "r", &r);
     r = Iron_crypto__hash_password_pbkdf2(pw, 3, 10);
-    TEST_ASSERT_EQUAL_INT64(0, r.error);
-    TEST_ASSERT_TRUE(Iron_crypto_verify_password(pw, r.data));
-    release_result(&r);
-    Iron_String junk = text("$scrypt$ln=4,r=8,p=1$$");
-    TEST_ASSERT_FALSE(Iron_crypto_verify_password(pw, junk));
-    iron_string_release(&junk);
+    assert_ok();
+    TEST_ASSERT_TRUE(Iron_crypto__verify_password(pw, r));
+    iron_string_release(&r);
+    r = Iron_crypto__hash_password_pbkdf2(pw, 6, 10);
+    assert_failed(IRON_CRYPTO_UNSUPPORTED_ALGORITHM, 0, 0, 0, "SHA3-256", &r);
+    r = Iron_crypto__hash_password_pbkdf2(pw, 3, 0);
+    assert_failed(IRON_CRYPTO_COST_PARAMETER, 0, 0, 0, "iterations", &r);
+
+    /* hash strings that are not hashes: where parsing stopped */
+    static const struct { const char *encoded; int64_t at; } k_malformed[] = {
+        { "", 0 },
+        { "plain", 0 },
+        { "$argon2id$v=19$m=65536,t=3,p=4$c2FsdA$aGFzaA", 0 },
+        { "$scrypt$", 8 },
+        { "$scrypt$ln=x", 11 },
+        { "$scrypt$ln=04,r=8,p=1$c2FsdA$AAAAAAAAAAAAAAAAAAAAAA", 11 },
+        { "$scrypt$ln=4,r=8", 16 },
+        { "$scrypt$ln=4,r=8,p=1$$", 21 },                             /* empty salt */
+        { "$scrypt$ln=4,r=8,p=1$c2FsdA", 27 },                        /* no hash field */
+        { "$scrypt$ln=4,r=8,p=1$c2F!dA$AAAAAAAAAAAAAAAAAAAAAA", 24 }, /* not base64 */
+        { "$scrypt$ln=4,r=8,p=1$c2FsdA$AAAA", 28 },                   /* hash under 16 bytes */
+        { "$scrypt$ln=4,r=8,p=1$c2FsdA$AAAAAAAAAAAAAAAAAAAAAA$x", 50 },
+        { "$scrypt$ln=1234567890123456789,r=8,p=1$c2FsdA$AAAAAAAAAAAAAAAAAAAAAA", 29 },
+        { "$pbkdf2-md5$i=10$c2FsdA$AAAAAAAAAAAAAAAAAAAAAA", 8 },
+        { "$pbkdf2-sha256$j=10$c2FsdA$AAAAAAAAAAAAAAAAAAAAAA", 15 },
+    };
+    for (size_t i = 0; i < sizeof(k_malformed) / sizeof(k_malformed[0]); i++) {
+        Iron_String encoded = text(k_malformed[i].encoded);
+        TEST_ASSERT_FALSE_MESSAGE(Iron_crypto__verify_password(pw, encoded), k_malformed[i].encoded);
+        TEST_ASSERT_EQUAL_INT64_MESSAGE(IRON_CRYPTO_MALFORMED_HASH, Iron_crypto__error_kind(),
+                                        k_malformed[i].encoded);
+        TEST_ASSERT_EQUAL_INT64_MESSAGE(k_malformed[i].at, Iron_crypto__error_int(0),
+                                        k_malformed[i].encoded);
+        iron_string_release(&encoded);
+    }
+    /* well formed, with costs outside the limits */
+    static const struct { const char *encoded; const char *name; int64_t value; } k_costs[] = {
+        { "$scrypt$ln=31,r=8,p=1$c2FsdA$AAAAAAAAAAAAAAAAAAAAAA", "log_n", 31 },
+        { "$scrypt$ln=0,r=8,p=1$c2FsdA$AAAAAAAAAAAAAAAAAAAAAA", "log_n", 0 },
+        { "$scrypt$ln=4,r=0,p=1$c2FsdA$AAAAAAAAAAAAAAAAAAAAAA", "r", 0 },
+        { "$scrypt$ln=4,r=8,p=0$c2FsdA$AAAAAAAAAAAAAAAAAAAAAA", "p", 0 },
+        { "$scrypt$ln=25,r=8,p=1$c2FsdA$AAAAAAAAAAAAAAAAAAAAAA", "memory", ((int64_t)1 << 35) + 1024 },
+        { "$scrypt$ln=16,r=1,p=1$c2FsdA$AAAAAAAAAAAAAAAAAAAAAA", "log_n", 16 },
+        { "$scrypt$ln=1,r=1,p=1000000000$c2FsdA$AAAAAAAAAAAAAAAAAAAAAA", "memory", 128000000256 },
+        { "$pbkdf2-sha256$i=0$c2FsdA$AAAAAAAAAAAAAAAAAAAAAA", "iterations", 0 },
+        { "$pbkdf2-sha256$i=2147483648$c2FsdA$AAAAAAAAAAAAAAAAAAAAAA", "iterations", 2147483648 },
+    };
+    for (size_t i = 0; i < sizeof(k_costs) / sizeof(k_costs[0]); i++) {
+        Iron_String encoded = text(k_costs[i].encoded);
+        TEST_ASSERT_FALSE_MESSAGE(Iron_crypto__verify_password(pw, encoded), k_costs[i].encoded);
+        TEST_ASSERT_EQUAL_INT64_MESSAGE(IRON_CRYPTO_COST_PARAMETER, Iron_crypto__error_kind(),
+                                        k_costs[i].encoded);
+        TEST_ASSERT_EQUAL_INT64_MESSAGE(k_costs[i].value, Iron_crypto__error_int(0), k_costs[i].encoded);
+        Iron_String name = Iron_crypto__error_text(0);
+        TEST_ASSERT_EQUAL_STRING_MESSAGE(k_costs[i].name, iron_string_cstr(&name), k_costs[i].encoded);
+        iron_string_release(&name);
+        iron_string_release(&encoded);
+    }
+    /* well formed and in range, but not this password's hash */
+    Iron_String other = text("$scrypt$ln=4,r=8,p=1$c2FsdA$AAAAAAAAAAAAAAAAAAAAAA");
+    TEST_ASSERT_FALSE(Iron_crypto__verify_password(pw, other));
+    assert_ok();
+    iron_string_release(&other);
     iron_string_release(&pw);
     iron_string_release(&salt);
     iron_string_release(&empty);
@@ -251,46 +363,59 @@ static void test_aead(void) {
         Iron_String nonce = Iron_crypto__random_bytes(12);
         Iron_String pt = repeat("plaintext ", 50);
         Iron_String aad = text("aad");
-        Iron_CryptoResult s = Iron_crypto__seal(alg, key, nonce, pt, aad);
-        TEST_ASSERT_EQUAL_INT64(0, s.error);
-        TEST_ASSERT_EQUAL_UINT64(iron_string_byte_len(&pt) + 16, iron_string_byte_len(&s.data));
-        Iron_CryptoResult o = Iron_crypto__open(alg, key, nonce, s.data, aad);
-        TEST_ASSERT_EQUAL_INT64(0, o.error);
-        TEST_ASSERT_TRUE(iron_string_equals(&o.data, &pt));
-        release_result(&o);
+        Iron_String s = Iron_crypto__seal(alg, key, nonce, pt, aad);
+        assert_ok();
+        TEST_ASSERT_EQUAL_UINT64(iron_string_byte_len(&pt) + 16, iron_string_byte_len(&s));
+        Iron_String o = Iron_crypto__open(alg, key, nonce, s, aad);
+        assert_ok();
+        TEST_ASSERT_TRUE(iron_string_equals(&o, &pt));
+        iron_string_release(&o);
         /* forged: flip the last tag byte */
-        Iron_String forged = iron_string_from_cstr(iron_string_cstr(&s.data), iron_string_byte_len(&s.data));
+        Iron_String forged = iron_string_from_cstr(iron_string_cstr(&s), iron_string_byte_len(&s));
         ((char *)iron_string_cstr(&forged))[iron_string_byte_len(&forged) - 1] ^= 1;
         o = Iron_crypto__open(alg, key, nonce, forged, aad);
-        TEST_ASSERT_EQUAL_INT64(IRON_ERR_CRYPTO_AUTHENTICATION, o.error);
-        TEST_ASSERT_EQUAL_UINT64(0, iron_string_byte_len(&o.data));
-        release_result(&o);
+        assert_failed(IRON_CRYPTO_AUTHENTICATION_FAILED, 0, 0, 0, "", &o);
         iron_string_release(&forged);
-        release_result(&s);
+        /* shorter than the tag */
+        Iron_String stub = text("fifteen bytes..");
+        o = Iron_crypto__open(alg, key, nonce, stub, aad);
+        assert_failed(IRON_CRYPTO_MESSAGE_TOO_SHORT, 15, 16, 0, "", &o);
+        iron_string_release(&s);
 
-        Iron_CryptoResult e = Iron_crypto__encrypt(alg, key, pt, aad);
-        TEST_ASSERT_EQUAL_INT64(0, e.error);
-        Iron_CryptoResult dr = Iron_crypto__decrypt(alg, key, e.data, aad);
-        TEST_ASSERT_TRUE(iron_string_equals(&dr.data, &pt));
-        release_result(&dr);
-        dr = Iron_crypto__decrypt(alg, key, e.data, pt);
-        TEST_ASSERT_EQUAL_INT64(IRON_ERR_CRYPTO_AUTHENTICATION, dr.error);
-        release_result(&dr);
-        release_result(&e);
+        Iron_String e = Iron_crypto__encrypt(alg, key, pt, aad);
+        assert_ok();
+        Iron_String dr = Iron_crypto__decrypt(alg, key, e, aad);
+        assert_ok();
+        TEST_ASSERT_TRUE(iron_string_equals(&dr, &pt));
+        iron_string_release(&dr);
+        dr = Iron_crypto__decrypt(alg, key, e, pt);
+        assert_failed(IRON_CRYPTO_AUTHENTICATION_FAILED, 0, 0, 0, "", &dr);
+        dr = Iron_crypto__decrypt(alg, key, stub, aad);
+        assert_failed(IRON_CRYPTO_MESSAGE_TOO_SHORT, 15, 28, 0, "", &dr);
+        iron_string_release(&stub);
+        iron_string_release(&e);
 
         Iron_String short_key = text("short");
         s = Iron_crypto__seal(alg, short_key, nonce, pt, aad);
-        TEST_ASSERT_EQUAL_INT64(IRON_ERR_CRYPTO_INVALID_KEY, s.error);
-        release_result(&s);
+        assert_failed(IRON_CRYPTO_KEY_SIZE, 32, 5, 0, "", &s);
         s = Iron_crypto__seal(alg, key, short_key, pt, aad);
-        TEST_ASSERT_EQUAL_INT64(IRON_ERR_CRYPTO_INVALID_NONCE, s.error);
-        release_result(&s);
+        assert_failed(IRON_CRYPTO_NONCE_SIZE, 12, 5, 0, "", &s);
+        s = Iron_crypto__open(alg, short_key, nonce, pt, aad);
+        assert_failed(IRON_CRYPTO_KEY_SIZE, 32, 5, 0, "", &s);
+        s = Iron_crypto__encrypt(alg, short_key, pt, aad);
+        assert_failed(IRON_CRYPTO_KEY_SIZE, 32, 5, 0, "", &s);
+        s = Iron_crypto__decrypt(alg, short_key, pt, aad);
+        assert_failed(IRON_CRYPTO_KEY_SIZE, 32, 5, 0, "", &s);
         iron_string_release(&short_key);
         iron_string_release(&key);
         iron_string_release(&nonce);
         iron_string_release(&pt);
         iron_string_release(&aad);
     }
+    Iron_String k = text("k");
+    Iron_String s = Iron_crypto__seal(3, k, k, k, k);
+    assert_failed(IRON_CRYPTO_UNSUPPORTED_ALGORITHM, 0, 0, 0, "(unknown)", &s);
+    iron_string_release(&k);
     TEST_ASSERT_EQUAL_INT64(0, Iron_crypto__random_int(0, 1));
     int64_t r = Iron_crypto__random_int(INT64_MIN, INT64_MAX);
     (void)r;
@@ -302,14 +427,60 @@ static void test_aead(void) {
 static void test_rsa_errors(void) {
     Iron_String junk = text("-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----\n");
     Iron_String msg = text("m");
-    Iron_CryptoResult r = Iron_crypto__rsa_encrypt_oaep(junk, 1, msg);
-    TEST_ASSERT_EQUAL_INT64(IRON_ERR_CRYPTO_INVALID_KEY, r.error);
-    release_result(&r);
+    Iron_String r = Iron_crypto__rsa_encrypt_oaep(junk, 1, msg);
+    assert_failed(IRON_CRYPTO_INVALID_KEY, 0, 0, 0, "RSA public key", &r);
     r = Iron_crypto__rsa_decrypt_oaep(junk, 3, msg);
-    TEST_ASSERT_EQUAL_INT64(IRON_ERR_CRYPTO_INVALID_KEY, r.error);
-    release_result(&r);
+    assert_failed(IRON_CRYPTO_INVALID_KEY, 0, 0, 0, "RSA private key", &r);
+    r = Iron_crypto__rsa_decrypt_oaep(junk, 0, msg);
+    assert_failed(IRON_CRYPTO_UNSUPPORTED_ALGORITHM, 0, 0, 0, "(unknown)", &r);
     iron_string_release(&junk);
     iron_string_release(&msg);
+}
+
+/* A failure inside libcrypto keeps the operation, OpenSSL's code and its
+ * text. PBKDF2 and scrypt look their implementation up at each call, so a
+ * property query that no provider answers makes them fail there, after
+ * every argument passed this module's own checks. Run last: the hashes
+ * are fetched already, and the default properties are put back. */
+static void test_library_failure(void) {
+    TEST_ASSERT_EQUAL_INT64(0, Iron_crypto__error_int(-1));
+    Iron_String t = Iron_crypto__error_text(2);
+    TEST_ASSERT_EQUAL_UINT64(0, iron_string_byte_len(&t));
+    iron_string_release(&t);
+
+    Iron_String pw = text("password"), salt = text("salt");
+    Iron_String r = Iron_crypto__pbkdf2(3, pw, salt, 2, 20);  /* fetches SHA-256 */
+    assert_ok();
+    iron_string_release(&r);
+    TEST_ASSERT_EQUAL_INT(1, EVP_set_default_properties(NULL, "provider=none"));
+    static const char *const k_operations[2] = { "PBKDF2", "scrypt" };
+    for (int i = 0; i < 2; i++) {
+        r = i == 0 ? Iron_crypto__pbkdf2(3, pw, salt, 2, 20)
+                   : Iron_crypto__scrypt(pw, salt, 4, 8, 1, 32);
+        TEST_ASSERT_EQUAL_INT64(IRON_CRYPTO_LIBRARY, Iron_crypto__error_kind());
+        TEST_ASSERT_EQUAL_UINT64(0, iron_string_byte_len(&r));
+        iron_string_release(&r);
+        Iron_String operation = Iron_crypto__error_text(0);
+        TEST_ASSERT_EQUAL_STRING(k_operations[i], iron_string_cstr(&operation));
+        iron_string_release(&operation);
+        TEST_ASSERT_NOT_EQUAL_INT64(0, Iron_crypto__error_int(0));
+        Iron_String detail = Iron_crypto__error_text(1);
+        TEST_ASSERT_NOT_NULL(strstr(iron_string_cstr(&detail), "error:"));
+        iron_string_release(&detail);
+        /* the queue is left empty for the next call and for TLS */
+        TEST_ASSERT_EQUAL_UINT64(0, ERR_peek_error());
+    }
+    /* a password check that libcrypto could not do is not a wrong password */
+    Iron_String stored = text("$pbkdf2-sha256$i=10$c2FsdA$AAAAAAAAAAAAAAAAAAAAAA");
+    TEST_ASSERT_FALSE(Iron_crypto__verify_password(pw, stored));
+    TEST_ASSERT_EQUAL_INT64(IRON_CRYPTO_LIBRARY, Iron_crypto__error_kind());
+    iron_string_release(&stored);
+    TEST_ASSERT_EQUAL_INT(1, EVP_set_default_properties(NULL, ""));
+    r = Iron_crypto__pbkdf2(3, pw, salt, 2, 20);
+    assert_ok();  /* a success clears the record */
+    iron_string_release(&r);
+    iron_string_release(&pw);
+    iron_string_release(&salt);
 }
 
 #endif /* IRON_HAVE_OPENSSL */
@@ -340,6 +511,7 @@ int main(void) {
     RUN_TEST(test_kdfs);
     RUN_TEST(test_aead);
     RUN_TEST(test_rsa_errors);
+    RUN_TEST(test_library_failure);
 #endif
     return UNITY_END();
 }

@@ -8,7 +8,7 @@
  * Built twice, like iron_tls.c: with IRON_HAVE_OPENSSL=1 for programs that
  * import crypto (the bundles link libiron_tls.a, which carries this object,
  * against their static OpenSSL), and without it, where fallible calls
- * report IRON_ERR_CRYPTO_UNAVAILABLE and infallible ones panic.
+ * fail with IRON_CRYPTO_UNAVAILABLE and infallible ones panic.
  *
  * Strings cross the boundary by value and are borrowed: inputs are read in
  * place through iron_string_cstr, never copied, and outputs are written
@@ -16,7 +16,6 @@
 
 #include "iron_crypto.h"
 #include "iron_encoding.h"
-#include "runtime/iron_errors.h"
 
 #include <limits.h>
 #include <stdio.h>
@@ -56,19 +55,82 @@ static inline size_t cr_len(const Iron_String *s) {
     return iron_string_byte_len(s);
 }
 
-static Iron_String cr_cstr(const char *text) {
-    return iron_string_from_cstr(text, strlen(text));
+/* ── The failure of the last fallible call on this thread ─────────────── */
+
+typedef struct {
+    int64_t kind;       /* IRON_CRYPTO_OK or the variant of CryptoError */
+    int64_t n[3];
+    char name[48];      /* text 0: a parameter, an algorithm, a kind of key, an operation */
+    char message[256];  /* text 1: OpenSSL's text for IRON_CRYPTO_LIBRARY */
+} CrLast;
+
+static _Thread_local CrLast cr_last;
+
+/* Every fallible entry point starts here. The OpenSSL error queue is
+ * emptied so that what cr_fail_library reads afterwards belongs to this
+ * call and not to an earlier one (or to TLS). */
+static void cr_begin(void) {
+    cr_last.kind = IRON_CRYPTO_OK;
+#ifdef IRON_CRYPTO_OPENSSL
+    ERR_clear_error();
+#endif
 }
 
-static Iron_CryptoResult cr_fail(int64_t code, const char *message) {
+static Iron_String cr_empty(void) {
+    return iron_string_from_cstr("", 0);
+}
+
+static void cr_set(int64_t kind, const char *name, int64_t a, int64_t b, int64_t c) {
 #ifdef IRON_CRYPTO_OPENSSL
     ERR_clear_error();  /* leave no stale entries for the next call or for TLS */
 #endif
-    Iron_CryptoResult out;
-    out.data = iron_string_from_cstr("", 0);
-    out.error = code;
-    out.error_message = cr_cstr(message);
-    return out;
+    cr_last.kind = kind;
+    cr_last.n[0] = a;
+    cr_last.n[1] = b;
+    cr_last.n[2] = c;
+    snprintf(cr_last.name, sizeof(cr_last.name), "%s", name ? name : "");
+    cr_last.message[0] = 0;
+}
+
+/* Records the failure and gives the empty string a failed call returns. */
+static Iron_String cr_fail(int64_t kind, const char *name, int64_t a, int64_t b, int64_t c) {
+    cr_set(kind, name, a, b, c);
+    return cr_empty();
+}
+
+#ifdef IRON_CRYPTO_OPENSSL
+/* libcrypto reported a failure in `operation`: keeps the code and the text
+ * of the newest entry of its error queue (0 and a fixed text when it
+ * recorded none). */
+static void cr_set_library(const char *operation) {
+    unsigned long code = ERR_peek_last_error();
+    char text[sizeof(cr_last.message)];
+    if (code != 0) {
+        ERR_error_string_n(code, text, sizeof(text));
+    } else {
+        snprintf(text, sizeof(text), "OpenSSL recorded no error");
+    }
+    cr_set(IRON_CRYPTO_LIBRARY, operation, (int64_t)code, 0, 0);
+    memcpy(cr_last.message, text, sizeof(text));
+}
+
+static Iron_String cr_fail_library(const char *operation) {
+    cr_set_library(operation);
+    return cr_empty();
+}
+#endif
+
+int64_t Iron_crypto__error_kind(void) {
+    return cr_last.kind;
+}
+
+int64_t Iron_crypto__error_int(int64_t index) {
+    return (index >= 0 && index < 3) ? cr_last.n[index] : 0;
+}
+
+Iron_String Iron_crypto__error_text(int64_t index) {
+    const char *text = index == 0 ? cr_last.name : index == 1 ? cr_last.message : "";
+    return iron_string_from_cstr(text, strlen(text));
 }
 
 IRON_NORETURN static void cr_panic(const char *message) {
@@ -76,12 +138,6 @@ IRON_NORETURN static void cr_panic(const char *message) {
     fprintf(stderr, "iron: panic: crypto: %s\n", message);
     fflush(stderr);
     iron_abort();
-}
-
-void Iron_cryptoresult_release(Iron_CryptoResult result) {
-    /* Strings are released by the value's own drop glue; kept so the
-     * module matches the other result types. */
-    (void)result;
 }
 
 /* Constant-time comparison and XOR need no OpenSSL. */
@@ -119,20 +175,22 @@ Iron_String Iron_crypto_xor(Iron_String data, Iron_String key) {
 
 #ifdef IRON_CRYPTO_OPENSSL
 
-static Iron_CryptoResult cr_ok(Iron_String data) {
-    Iron_CryptoResult out;
-    out.data = data;
-    out.error = 0;
-    out.error_message = iron_string_from_cstr("", 0);
-    return out;
-}
-
 /* ── Algorithm tables (fetched once, shared by every thread) ──────────── */
 
 #define CR_HASH_COUNT 9
 static const char *const k_hash_names[CR_HASH_COUNT] = {
     NULL, "SHA1", "SHA2-224", "SHA2-256", "SHA2-384", "SHA2-512", "SHA3-256", "SHA3-512", "MD5",
 };
+/* The names an UnsupportedAlgorithm error shows. */
+static const char *const k_hash_display[CR_HASH_COUNT] = {
+    "(unknown)", "SHA-1", "SHA-224", "SHA-256", "SHA-384", "SHA-512", "SHA3-256", "SHA3-512", "MD5",
+};
+static const char *const k_aead_display[3] = { "(unknown)", "AES-256-GCM", "ChaCha20-Poly1305" };
+
+static const char *cr_hash_display(int64_t alg) {
+    return k_hash_display[(alg >= 1 && alg < CR_HASH_COUNT) ? alg : 0];
+}
+
 /* The names PHC-style password hash strings use. */
 static const char *const k_hash_phc[CR_HASH_COUNT] = {
     NULL, "sha1", "sha224", "sha256", "sha384", "sha512", NULL, NULL, NULL,
@@ -289,17 +347,16 @@ void Iron_crypto__hasher_free(int64_t handle) {
 
 /* ── Key derivation ──────────────────────────────────────────────────── */
 
-Iron_CryptoResult Iron_crypto__hkdf(int64_t alg, Iron_String ikm, Iron_String salt,
-                                    Iron_String info, int64_t length) {
+Iron_String Iron_crypto__hkdf(int64_t alg, Iron_String ikm, Iron_String salt, Iron_String info,
+                              int64_t length) {
+    cr_begin();
     const EVP_MD *md = cr_md(alg);
-    if (!md) return cr_fail(IRON_ERR_CRYPTO_INVALID_ARGUMENT, "hash algorithm not available");
+    if (!md) return cr_fail(IRON_CRYPTO_UNSUPPORTED_ALGORITHM, cr_hash_display(alg), 0, 0, 0);
     int64_t max = 255 * (int64_t)EVP_MD_get_size(md);
-    if (length < 1 || length > max)
-        return cr_fail(IRON_ERR_CRYPTO_INVALID_LENGTH, "HKDF length must be 1 to 255 * the hash size");
-    if (cr_len(&ikm) == 0)
-        return cr_fail(IRON_ERR_CRYPTO_INVALID_KEY, "HKDF input key material is empty");
+    if (length < 1 || length > max) return cr_fail(IRON_CRYPTO_OUTPUT_LENGTH, NULL, length, 1, max);
+    if (cr_len(&ikm) == 0) return cr_fail(IRON_CRYPTO_EMPTY_KEY, NULL, 0, 0, 0);
     iron_once(&s_fetch_once, cr_fetch_all);
-    if (!s_hkdf) return cr_fail(IRON_ERR_CRYPTO_INTERNAL, "HKDF is not available in this OpenSSL");
+    if (!s_hkdf) return cr_fail(IRON_CRYPTO_UNSUPPORTED_ALGORITHM, "HKDF", 0, 0, 0);
     EVP_KDF_CTX *kctx = EVP_KDF_CTX_new(s_hkdf);
     if (!kctx) iron_oom_abort("iron_crypto.c:hkdf");
     OSSL_PARAM params[5], *p = params;
@@ -317,96 +374,134 @@ Iron_CryptoResult Iron_crypto__hkdf(int64_t alg, Iron_String ikm, Iron_String sa
     EVP_KDF_CTX_free(kctx);
     if (!ok) {
         iron_string_release(&out);
-        return cr_fail(IRON_ERR_CRYPTO_INTERNAL, "HKDF failed");
+        return cr_fail_library("HKDF");
     }
     iron_string_seal_bytes(&out, (size_t)length);
-    return cr_ok(out);
+    return out;
 }
 
 #define CR_MAX_DERIVED ((int64_t)1 << 20)  /* 1 MiB of derived key is plenty */
 
-static int64_t cr_pbkdf2_into(const EVP_MD *md, const Iron_String *password, const uint8_t *salt,
-                              size_t salt_len, int64_t iterations, uint8_t *out, size_t out_len) {
-    if (cr_len(password) > INT_MAX || salt_len > INT_MAX) return IRON_ERR_CRYPTO_INVALID_ARGUMENT;
+/* The derivations below return true, or false with the failure recorded. */
+
+static bool cr_pbkdf2_into(const EVP_MD *md, const Iron_String *password, const uint8_t *salt,
+                           size_t salt_len, int64_t iterations, uint8_t *out, size_t out_len) {
+    if (iterations < 1 || iterations > INT_MAX) {
+        cr_set(IRON_CRYPTO_COST_PARAMETER, "iterations", iterations, 0, 0);
+        return false;
+    }
+    size_t longest = cr_len(password) > salt_len ? cr_len(password) : salt_len;
+    if (longest > INT_MAX) {
+        cr_set(IRON_CRYPTO_INPUT_TOO_LONG, NULL, (int64_t)longest, INT_MAX, 0);
+        return false;
+    }
     static const char empty = 0;
     const char *pw = cr_len(password) ? (const char *)cr_bytes(password) : &empty;
     if (!PKCS5_PBKDF2_HMAC(pw, (int)cr_len(password), salt_len ? salt : (const uint8_t *)&empty,
-                           (int)salt_len, (int)iterations, md, (int)out_len, out))
-        return IRON_ERR_CRYPTO_INTERNAL;
-    return 0;
+                           (int)salt_len, (int)iterations, md, (int)out_len, out)) {
+        cr_set_library("PBKDF2");
+        return false;
+    }
+    return true;
 }
 
-Iron_CryptoResult Iron_crypto__pbkdf2(int64_t alg, Iron_String password, Iron_String salt,
-                                      int64_t iterations, int64_t length) {
+Iron_String Iron_crypto__pbkdf2(int64_t alg, Iron_String password, Iron_String salt,
+                                int64_t iterations, int64_t length) {
+    cr_begin();
     const EVP_MD *md = cr_md(alg);
-    if (!md) return cr_fail(IRON_ERR_CRYPTO_INVALID_ARGUMENT, "hash algorithm not available");
+    if (!md) return cr_fail(IRON_CRYPTO_UNSUPPORTED_ALGORITHM, cr_hash_display(alg), 0, 0, 0);
     if (iterations < 1 || iterations > INT_MAX)
-        return cr_fail(IRON_ERR_CRYPTO_INVALID_PARAMETERS, "PBKDF2 iterations must be 1 to 2147483647");
+        return cr_fail(IRON_CRYPTO_COST_PARAMETER, "iterations", iterations, 0, 0);
     if (length < 1 || length > CR_MAX_DERIVED)
-        return cr_fail(IRON_ERR_CRYPTO_INVALID_LENGTH, "PBKDF2 length must be 1 to 1048576 bytes");
+        return cr_fail(IRON_CRYPTO_OUTPUT_LENGTH, NULL, length, 1, CR_MAX_DERIVED);
     Iron_String out;
     char *buf;
     iron_string_alloc_bytes(&out, (size_t)length, &buf);
-    int64_t code = cr_pbkdf2_into(md, &password, cr_bytes(&salt), cr_len(&salt), iterations,
-                                  (uint8_t *)buf, (size_t)length);
-    if (code != 0) {
+    if (!cr_pbkdf2_into(md, &password, cr_bytes(&salt), cr_len(&salt), iterations,
+                        (uint8_t *)buf, (size_t)length)) {
         iron_string_release(&out);
-        return cr_fail(code, code == IRON_ERR_CRYPTO_INTERNAL ? "PBKDF2 failed"
-                                                              : "password or salt too long");
+        return cr_empty();
     }
     iron_string_seal_bytes(&out, (size_t)length);
-    return cr_ok(out);
+    return out;
 }
 
-/* scrypt cost limits: N = 2^log_n with log_n in 1..30, r * p < 2^30, and
- * at most 1 GiB of working memory (128 * r * N, plus 128 * r * p). */
+/* scrypt cost limits: N = 2^log_n with log_n in 1..30 and N below
+ * 2^(128 * r / 8) (RFC 7914 section 2: log_n below 16 when r is 1), r and p
+ * at least 1, r * p < 2^30, and at most 1 GiB of working memory
+ * (128 * r * (N + p): the N blocks of the mixing function and the p blocks
+ * it is run on). Each limit is tested by itself so that the failure names
+ * the parameter: "log_n", "r", "p" (also when it is r * p that is too
+ * large) or "memory" with the bytes the parameters ask for. libcrypto
+ * tests the same limits and reports them all as one error. */
 #define CR_SCRYPT_MAX_MEM ((uint64_t)1 << 30)
 
-static int64_t cr_scrypt_check(int64_t log_n, int64_t r, int64_t p, uint64_t *maxmem) {
-    if (log_n < 1 || log_n > 30 || r < 1 || p < 1 || r > (1 << 30) || p > (1 << 30) ||
-        (uint64_t)r * (uint64_t)p >= ((uint64_t)1 << 30))
-        return IRON_ERR_CRYPTO_INVALID_PARAMETERS;
-    uint64_t n = (uint64_t)1 << log_n;
-    uint64_t v = 128 * (uint64_t)r * (n + 2);
-    if (128 * (uint64_t)r * n > CR_SCRYPT_MAX_MEM) return IRON_ERR_CRYPTO_INVALID_PARAMETERS;
-    *maxmem = v + 128 * (uint64_t)r * (uint64_t)p;
-    return 0;
+static bool cr_scrypt_check(int64_t log_n, int64_t r, int64_t p, uint64_t *maxmem) {
+    const char *name = NULL;
+    int64_t value = 0;
+    if (log_n < 1 || log_n > 30) {
+        name = "log_n";
+        value = log_n;
+    } else if (r < 1 || r >= (1 << 30)) {
+        name = "r";
+        value = r;
+    } else if (log_n >= 16 * r) {
+        name = "log_n";
+        value = log_n;
+    } else if (p < 1 || (uint64_t)r * (uint64_t)p >= ((uint64_t)1 << 30)) {
+        name = "p";
+        value = p;
+    } else {
+        /* r < 2^30 and N + p < 2^31, so 128 * r * (N + p) is below 2^68:
+         * compare by division, and report at most the largest Int. */
+        uint64_t blocks = ((uint64_t)1 << log_n) + (uint64_t)p;
+        if ((uint64_t)r > CR_SCRYPT_MAX_MEM / 128 / blocks) {
+            name = "memory";
+            value = (uint64_t)r > (uint64_t)INT64_MAX / 128 / blocks
+                        ? INT64_MAX
+                        : (int64_t)(128 * (uint64_t)r * blocks);
+        } else {
+            /* what libcrypto is allowed: the blocks, its two scratch blocks
+             * of 128 * r bytes and a margin */
+            *maxmem = 128 * (uint64_t)r * (blocks + 2) + 1024;
+            return true;
+        }
+    }
+    cr_set(IRON_CRYPTO_COST_PARAMETER, name, value, 0, 0);
+    return false;
 }
 
-static int64_t cr_scrypt_into(const Iron_String *password, const uint8_t *salt, size_t salt_len,
-                              int64_t log_n, int64_t r, int64_t p, uint8_t *out, size_t out_len) {
+static bool cr_scrypt_into(const Iron_String *password, const uint8_t *salt, size_t salt_len,
+                           int64_t log_n, int64_t r, int64_t p, uint8_t *out, size_t out_len) {
     uint64_t maxmem = 0;
-    int64_t code = cr_scrypt_check(log_n, r, p, &maxmem);
-    if (code != 0) return code;
+    if (!cr_scrypt_check(log_n, r, p, &maxmem)) return false;
     static const char empty = 0;
     const char *pw = cr_len(password) ? (const char *)cr_bytes(password) : &empty;
     if (!EVP_PBE_scrypt(pw, cr_len(password), salt_len ? salt : (const uint8_t *)&empty, salt_len,
-                        (uint64_t)1 << log_n, (uint64_t)r, (uint64_t)p, maxmem, out, out_len))
-        return IRON_ERR_CRYPTO_INTERNAL;
-    return 0;
+                        (uint64_t)1 << log_n, (uint64_t)r, (uint64_t)p, maxmem, out, out_len)) {
+        cr_set_library("scrypt");
+        return false;
+    }
+    return true;
 }
 
-static const char *cr_scrypt_message(int64_t code) {
-    return code == IRON_ERR_CRYPTO_INVALID_PARAMETERS
-               ? "scrypt parameters out of range (log_n 1..30, r * p < 2^30, memory at most 1 GiB)"
-               : "scrypt failed";
-}
-
-Iron_CryptoResult Iron_crypto_scrypt(Iron_String password, Iron_String salt, int64_t log_n,
-                                     int64_t r, int64_t p, int64_t length) {
+Iron_String Iron_crypto__scrypt(Iron_String password, Iron_String salt, int64_t log_n, int64_t r,
+                                int64_t p, int64_t length) {
+    cr_begin();
     if (length < 1 || length > CR_MAX_DERIVED)
-        return cr_fail(IRON_ERR_CRYPTO_INVALID_LENGTH, "scrypt length must be 1 to 1048576 bytes");
+        return cr_fail(IRON_CRYPTO_OUTPUT_LENGTH, NULL, length, 1, CR_MAX_DERIVED);
+    uint64_t maxmem = 0;
+    if (!cr_scrypt_check(log_n, r, p, &maxmem)) return cr_empty();  /* before the output is made */
     Iron_String out;
     char *buf;
     iron_string_alloc_bytes(&out, (size_t)length, &buf);
-    int64_t code = cr_scrypt_into(&password, cr_bytes(&salt), cr_len(&salt), log_n, r, p,
-                                  (uint8_t *)buf, (size_t)length);
-    if (code != 0) {
+    if (!cr_scrypt_into(&password, cr_bytes(&salt), cr_len(&salt), log_n, r, p, (uint8_t *)buf,
+                        (size_t)length)) {
         iron_string_release(&out);
-        return cr_fail(code, cr_scrypt_message(code));
+        return cr_empty();
     }
     iron_string_seal_bytes(&out, (size_t)length);
-    return cr_ok(out);
+    return out;
 }
 
 /* ── Randomness ──────────────────────────────────────────────────────── */
@@ -485,41 +580,46 @@ static Iron_String cr_phc_encode(const char *head, const uint8_t *salt, size_t s
     return out;
 }
 
-Iron_CryptoResult Iron_crypto__hash_password_scrypt(Iron_String password, int64_t log_n,
-                                                    int64_t r, int64_t p) {
+Iron_String Iron_crypto__hash_password_scrypt(Iron_String password, int64_t log_n, int64_t r,
+                                              int64_t p) {
+    cr_begin();
     uint8_t salt[CR_SALT_LEN], dk[CR_SCRYPT_DK_LEN];
+    uint64_t maxmem = 0;
+    if (!cr_scrypt_check(log_n, r, p, &maxmem)) return cr_empty();
     cr_random_fill(salt, sizeof(salt));
-    int64_t code = cr_scrypt_into(&password, salt, sizeof(salt), log_n, r, p, dk, sizeof(dk));
-    if (code != 0) return cr_fail(code, cr_scrypt_message(code));
+    if (!cr_scrypt_into(&password, salt, sizeof(salt), log_n, r, p, dk, sizeof(dk)))
+        return cr_empty();
     char head[96];
     snprintf(head, sizeof(head), "$scrypt$ln=%lld,r=%lld,p=%lld$", (long long)log_n,
              (long long)r, (long long)p);
     Iron_String out = cr_phc_encode(head, salt, sizeof(salt), dk, sizeof(dk));
     OPENSSL_cleanse(dk, sizeof(dk));
-    return cr_ok(out);
+    return out;
 }
 
-Iron_CryptoResult Iron_crypto__hash_password_pbkdf2(Iron_String password, int64_t alg,
-                                                    int64_t iterations) {
+Iron_String Iron_crypto__hash_password_pbkdf2(Iron_String password, int64_t alg,
+                                              int64_t iterations) {
+    cr_begin();
     const EVP_MD *md = cr_md(alg);
     if (!md || !k_hash_phc[alg])
-        return cr_fail(IRON_ERR_CRYPTO_INVALID_ARGUMENT,
-                       "PBKDF2 password hashes use SHA-1, SHA-224, SHA-256, SHA-384 or SHA-512");
+        return cr_fail(IRON_CRYPTO_UNSUPPORTED_ALGORITHM, cr_hash_display(alg), 0, 0, 0);
     if (iterations < 1 || iterations > INT_MAX)
-        return cr_fail(IRON_ERR_CRYPTO_INVALID_PARAMETERS, "PBKDF2 iterations must be 1 to 2147483647");
+        return cr_fail(IRON_CRYPTO_COST_PARAMETER, "iterations", iterations, 0, 0);
     uint8_t salt[CR_SALT_LEN], dk[EVP_MAX_MD_SIZE];
     size_t dk_len = (size_t)EVP_MD_get_size(md);
     cr_random_fill(salt, sizeof(salt));
-    int64_t code = cr_pbkdf2_into(md, &password, salt, sizeof(salt), iterations, dk, dk_len);
-    if (code != 0) return cr_fail(code, "PBKDF2 failed");
+    if (!cr_pbkdf2_into(md, &password, salt, sizeof(salt), iterations, dk, dk_len))
+        return cr_empty();
     char head[96];
     snprintf(head, sizeof(head), "$pbkdf2-%s$i=%lld$", k_hash_phc[alg], (long long)iterations);
     Iron_String out = cr_phc_encode(head, salt, sizeof(salt), dk, dk_len);
     OPENSSL_cleanse(dk, sizeof(dk));
-    return cr_ok(out);
+    return out;
 }
 
-/* A strict little parser for the strings above. */
+/* A strict little parser for the strings above. When a step fails the
+ * cursor is left where parsing stopped: that offset is what
+ * MalformedHash reports. */
 typedef struct { const char *p, *end; } CrCursor;
 
 static bool cr_take(CrCursor *c, const char *lit) {
@@ -529,49 +629,73 @@ static bool cr_take(CrCursor *c, const char *lit) {
     return true;
 }
 
-static bool cr_take_uint(CrCursor *c, int64_t max, int64_t *value) {
+/* A decimal number of at most 18 digits with no leading zero. Whether it
+ * is a cost the derivation accepts is decided there, so that a value out
+ * of range is reported as that and not as a malformed string. */
+static bool cr_take_uint(CrCursor *c, int64_t *value) {
     int64_t v = 0;
     const char *start = c->p;
     while (c->p < c->end && *c->p >= '0' && *c->p <= '9') {
+        if (c->p - start >= 18) return false;
         v = v * 10 + (*c->p - '0');
-        if (v > max) return false;
         c->p++;
     }
-    /* digits required, no leading zeros */
-    if (c->p == start || (c->p - start > 1 && *start == '0')) return false;
+    if (c->p == start) return false;
+    if (c->p - start > 1 && *start == '0') {
+        c->p = start;
+        return false;
+    }
     *value = v;
     return true;
 }
 
-/* Decodes a '$'-terminated (or final) unpadded base64 field. */
-static bool cr_take_b64(CrCursor *c, bool last, uint8_t *out, size_t cap, size_t *out_len) {
+/* Decodes a '$'-terminated (or final) unpadded base64 field of at least
+ * `least` bytes. */
+static bool cr_take_b64(CrCursor *c, bool last, size_t least, uint8_t *out, size_t cap,
+                        size_t *out_len) {
     const char *start = c->p;
-    while (c->p < c->end && *c->p != '$') c->p++;
-    size_t len = (size_t)(c->p - start);
-    if (len == 0 || len / 4 * 3 + 3 > cap) return false;
-    if (last ? c->p != c->end : !cr_take(c, "$")) return false;
+    const char *stop = start;
+    while (stop < c->end && *stop != '$') stop++;
+    size_t len = (size_t)(stop - start);
+    if (len == 0 || len / 4 * 3 + 3 > cap) return false;  /* the cursor stays on the field */
+    if (last ? stop != c->end : stop == c->end) {
+        c->p = stop;  /* text after the hash, or no '$' after the salt */
+        return false;
+    }
     size_t bad = 0;
-    return iron_base64_decode_raw(start, len, false, false, out, out_len, &bad) == 0;
+    if (iron_base64_decode_raw(start, len, false, false, out, out_len, &bad) != 0) {
+        c->p = start + (bad < len ? bad : len);
+        return false;
+    }
+    if (*out_len < least) return false;
+    c->p = last ? stop : stop + 1;
+    return true;
 }
 
 #define CR_MAX_HASH_BYTES 256
+#define CR_MIN_HASH_BYTES 16
 
-bool Iron_crypto_verify_password(Iron_String password, Iron_String encoded) {
-    CrCursor c = { iron_string_cstr(&encoded), iron_string_cstr(&encoded) + cr_len(&encoded) };
+/* True when `password` gives the hash in `encoded`. False with no failure
+ * recorded when the string is well formed and the hash differs; false with
+ * the failure recorded when the string is not a hash this module reads
+ * (MalformedHash with the offset), names costs outside the limits
+ * (CostParameter) or a hash the provider lacks, or libcrypto failed. */
+bool Iron_crypto__verify_password(Iron_String password, Iron_String encoded) {
+    cr_begin();
+    const char *start = iron_string_cstr(&encoded);
+    CrCursor c = { start, start + cr_len(&encoded) };
     uint8_t salt[CR_MAX_HASH_BYTES], want[CR_MAX_HASH_BYTES], got[CR_MAX_HASH_BYTES];
     size_t salt_len = 0, want_len = 0;
-    int64_t code;
+    bool parsed = false, derived = false;
     if (cr_take(&c, "$scrypt$")) {
-        int64_t log_n, r, p;
-        if (!cr_take(&c, "ln=") || !cr_take_uint(&c, 30, &log_n) || !cr_take(&c, ",r=") ||
-            !cr_take_uint(&c, 1 << 30, &r) || !cr_take(&c, ",p=") ||
-            !cr_take_uint(&c, 1 << 30, &p) || !cr_take(&c, "$") ||
-            !cr_take_b64(&c, false, salt, sizeof(salt), &salt_len) ||
-            !cr_take_b64(&c, true, want, sizeof(want), &want_len) || want_len < 16)
-            return false;
-        code = cr_scrypt_into(&password, salt, salt_len, log_n, r, p, got, want_len);
+        int64_t log_n = 0, r = 0, p = 0;
+        parsed = cr_take(&c, "ln=") && cr_take_uint(&c, &log_n) && cr_take(&c, ",r=") &&
+                 cr_take_uint(&c, &r) && cr_take(&c, ",p=") && cr_take_uint(&c, &p) &&
+                 cr_take(&c, "$") && cr_take_b64(&c, false, 1, salt, sizeof(salt), &salt_len) &&
+                 cr_take_b64(&c, true, CR_MIN_HASH_BYTES, want, sizeof(want), &want_len);
+        if (parsed) derived = cr_scrypt_into(&password, salt, salt_len, log_n, r, p, got, want_len);
     } else if (cr_take(&c, "$pbkdf2-")) {
-        int64_t alg = 0, iterations;
+        int64_t alg = 0, iterations = 0;
         for (int64_t i = 1; i < CR_HASH_COUNT; i++) {
             if (!k_hash_phc[i]) continue;
             CrCursor t = c;
@@ -581,40 +705,47 @@ bool Iron_crypto_verify_password(Iron_String password, Iron_String encoded) {
                 break;
             }
         }
-        const EVP_MD *md = cr_md(alg);
-        if (!md || !cr_take(&c, "i=") || !cr_take_uint(&c, INT_MAX, &iterations) ||
-            iterations < 1 || !cr_take(&c, "$") ||
-            !cr_take_b64(&c, false, salt, sizeof(salt), &salt_len) ||
-            !cr_take_b64(&c, true, want, sizeof(want), &want_len) || want_len < 16)
-            return false;
-        code = cr_pbkdf2_into(md, &password, salt, salt_len, iterations, got, want_len);
-    } else {
+        parsed = alg != 0 && cr_take(&c, "i=") && cr_take_uint(&c, &iterations) &&
+                 cr_take(&c, "$") && cr_take_b64(&c, false, 1, salt, sizeof(salt), &salt_len) &&
+                 cr_take_b64(&c, true, CR_MIN_HASH_BYTES, want, sizeof(want), &want_len);
+        if (parsed) {
+            const EVP_MD *md = cr_md(alg);
+            if (!md) {
+                cr_set(IRON_CRYPTO_UNSUPPORTED_ALGORITHM, cr_hash_display(alg), 0, 0, 0);
+            } else {
+                derived = cr_pbkdf2_into(md, &password, salt, salt_len, iterations, got, want_len);
+            }
+        }
+    }
+    if (!parsed) {
+        cr_set(IRON_CRYPTO_MALFORMED_HASH, NULL, (int64_t)(c.p - start), 0, 0);
         return false;
     }
-    bool match = code == 0 && CRYPTO_memcmp(got, want, want_len) == 0;
+    bool match = derived && CRYPTO_memcmp(got, want, want_len) == 0;
     OPENSSL_cleanse(got, sizeof(got));
-    ERR_clear_error();
     return match;
 }
 
 /* ── Authenticated encryption ────────────────────────────────────────── */
 
-static int64_t cr_aead_check(int64_t alg, const Iron_String *key, size_t nonce_len,
-                             const EVP_CIPHER **cipher, const char **message) {
-    *cipher = cr_aead(alg);
-    if (!*cipher) {
-        *message = "AEAD algorithm not available";
-        return IRON_ERR_CRYPTO_INVALID_ARGUMENT;
+/* The cipher for `alg` when the key and nonce have its sizes; NULL with
+ * the failure recorded otherwise. */
+static const EVP_CIPHER *cr_aead_check(int64_t alg, const Iron_String *key, size_t nonce_len) {
+    const EVP_CIPHER *cipher = cr_aead(alg);
+    if (!cipher) {
+        cr_set(IRON_CRYPTO_UNSUPPORTED_ALGORITHM, k_aead_display[(alg == 1 || alg == 2) ? alg : 0],
+               0, 0, 0);
+        return NULL;
     }
     if (cr_len(key) != CR_KEY_LEN) {
-        *message = "the key must be 32 bytes";
-        return IRON_ERR_CRYPTO_INVALID_KEY;
+        cr_set(IRON_CRYPTO_KEY_SIZE, NULL, CR_KEY_LEN, (int64_t)cr_len(key), 0);
+        return NULL;
     }
     if (nonce_len != CR_NONCE_LEN) {
-        *message = "the nonce must be 12 bytes";
-        return IRON_ERR_CRYPTO_INVALID_NONCE;
+        cr_set(IRON_CRYPTO_NONCE_SIZE, NULL, CR_NONCE_LEN, (int64_t)nonce_len, 0);
+        return NULL;
     }
-    return 0;
+    return cipher;
 }
 
 static bool cr_aad(EVP_CIPHER_CTX *ctx, bool enc, const uint8_t *aad, size_t len) {
@@ -644,7 +775,8 @@ static bool cr_crypt(EVP_CIPHER_CTX *ctx, bool enc, const uint8_t *in, size_t le
     return true;
 }
 
-/* Writes ciphertext || tag (len + 16 bytes) to `out`. */
+/* Writes ciphertext || tag (len + 16 bytes) to `out`. False with the
+ * libcrypto failure recorded. */
 static bool cr_seal_into(const EVP_CIPHER *cipher, const uint8_t *key, const uint8_t *nonce,
                          const uint8_t *pt, size_t len, const uint8_t *aad, size_t aad_len,
                          uint8_t *out) {
@@ -655,12 +787,16 @@ static bool cr_seal_into(const EVP_CIPHER *cipher, const uint8_t *key, const uin
               cr_aad(ctx, true, aad, aad_len) && cr_crypt(ctx, true, pt, len, out) &&
               EVP_EncryptFinal_ex(ctx, out + len, &outl) && outl == 0 &&
               EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_AEAD_GET_TAG, CR_TAG_LEN, out + len) > 0;
+    if (!ok) cr_set_library("AEAD encryption");
     EVP_CIPHER_CTX_free(ctx);
     return ok;
 }
 
 /* Verifies the tag of ct || tag (len >= 16) and writes len - 16 bytes of
- * plaintext to `out`. Returns false on a forged or corrupt message. */
+ * plaintext to `out`. False with the failure recorded: AuthenticationFailed
+ * only when every step before the tag comparison worked and the comparison
+ * (EVP_DecryptFinal_ex) said no; a step that libcrypto could not do is a
+ * Library failure, not a forged message. */
 static bool cr_open_into(const EVP_CIPHER *cipher, const uint8_t *key, const uint8_t *nonce,
                          const uint8_t *sealed, size_t len, const uint8_t *aad, size_t aad_len,
                          uint8_t *out) {
@@ -671,70 +807,77 @@ static bool cr_open_into(const EVP_CIPHER *cipher, const uint8_t *key, const uin
     bool ok = EVP_DecryptInit_ex2(ctx, cipher, key, nonce, NULL) &&
               EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_AEAD_SET_TAG, CR_TAG_LEN,
                                   (void *)(sealed + ct_len)) > 0 &&
-              cr_aad(ctx, false, aad, aad_len) && cr_crypt(ctx, false, sealed, ct_len, out) &&
-              EVP_DecryptFinal_ex(ctx, out + ct_len, &outl) > 0 && outl == 0;
+              cr_aad(ctx, false, aad, aad_len) && cr_crypt(ctx, false, sealed, ct_len, out);
+    if (!ok) {
+        cr_set_library("AEAD decryption");
+    } else if (EVP_DecryptFinal_ex(ctx, out + ct_len, &outl) <= 0) {
+        ok = false;
+        cr_set(IRON_CRYPTO_AUTHENTICATION_FAILED, NULL, 0, 0, 0);
+    } else if (outl != 0) {
+        ok = false;
+        cr_set_library("AEAD decryption");
+    }
     EVP_CIPHER_CTX_free(ctx);
     return ok;
 }
 
-Iron_CryptoResult Iron_crypto__seal(int64_t alg, Iron_String key, Iron_String nonce,
-                                    Iron_String plaintext, Iron_String aad) {
-    const EVP_CIPHER *cipher;
-    const char *message;
-    int64_t code = cr_aead_check(alg, &key, cr_len(&nonce), &cipher, &message);
-    if (code != 0) return cr_fail(code, message);
+Iron_String Iron_crypto__seal(int64_t alg, Iron_String key, Iron_String nonce,
+                              Iron_String plaintext, Iron_String aad) {
+    cr_begin();
+    const EVP_CIPHER *cipher = cr_aead_check(alg, &key, cr_len(&nonce));
+    if (!cipher) return cr_empty();
     size_t len = cr_len(&plaintext);
     if (len > CR_MAX_STRING - CR_TAG_LEN)
-        return cr_fail(IRON_ERR_CRYPTO_INVALID_LENGTH, "the plaintext is too long");
+        return cr_fail(IRON_CRYPTO_INPUT_TOO_LONG, NULL, (int64_t)len,
+                       (int64_t)(CR_MAX_STRING - CR_TAG_LEN), 0);
     Iron_String out;
     char *p;
     iron_string_alloc_bytes(&out, len + CR_TAG_LEN, &p);
     if (!cr_seal_into(cipher, cr_bytes(&key), cr_bytes(&nonce), cr_bytes(&plaintext), len,
                       cr_bytes(&aad), cr_len(&aad), (uint8_t *)p)) {
         iron_string_release(&out);
-        return cr_fail(IRON_ERR_CRYPTO_INTERNAL, "encryption failed");
+        return cr_empty();
     }
     iron_string_seal_bytes(&out, len + CR_TAG_LEN);
-    return cr_ok(out);
+    return out;
 }
 
-static Iron_CryptoResult cr_auth_fail(Iron_String *out, size_t len) {
-    /* Never hand back unauthenticated plaintext, not even in freed memory. */
+/* A message that did not open: never hand back unauthenticated plaintext,
+ * not even in freed memory. The failure is already recorded. */
+static Iron_String cr_open_failed(Iron_String *out, size_t len) {
     char *p = (char *)iron_string_cstr(out);
     OPENSSL_cleanse(p, len);
     iron_string_release(out);
-    return cr_fail(IRON_ERR_CRYPTO_AUTHENTICATION,
-                   "authentication failed: the message, nonce, key or associated data do not match");
+    return cr_empty();
 }
 
-Iron_CryptoResult Iron_crypto__open(int64_t alg, Iron_String key, Iron_String nonce,
-                                    Iron_String sealed, Iron_String aad) {
-    const EVP_CIPHER *cipher;
-    const char *message;
-    int64_t code = cr_aead_check(alg, &key, cr_len(&nonce), &cipher, &message);
-    if (code != 0) return cr_fail(code, message);
+Iron_String Iron_crypto__open(int64_t alg, Iron_String key, Iron_String nonce,
+                              Iron_String sealed, Iron_String aad) {
+    cr_begin();
+    const EVP_CIPHER *cipher = cr_aead_check(alg, &key, cr_len(&nonce));
+    if (!cipher) return cr_empty();
     size_t len = cr_len(&sealed);
     if (len < CR_TAG_LEN)
-        return cr_fail(IRON_ERR_CRYPTO_AUTHENTICATION, "authentication failed: the message is shorter than its tag");
+        return cr_fail(IRON_CRYPTO_MESSAGE_TOO_SHORT, NULL, (int64_t)len, CR_TAG_LEN, 0);
     Iron_String out;
     char *p;
     iron_string_alloc_bytes(&out, len - CR_TAG_LEN, &p);
     if (!cr_open_into(cipher, cr_bytes(&key), cr_bytes(&nonce), cr_bytes(&sealed), len,
                       cr_bytes(&aad), cr_len(&aad), (uint8_t *)p))
-        return cr_auth_fail(&out, len - CR_TAG_LEN);
+        return cr_open_failed(&out, len - CR_TAG_LEN);
     iron_string_seal_bytes(&out, len - CR_TAG_LEN);
-    return cr_ok(out);
+    return out;
 }
 
-Iron_CryptoResult Iron_crypto__encrypt(int64_t alg, Iron_String key, Iron_String plaintext,
-                                       Iron_String aad) {
-    const EVP_CIPHER *cipher;
-    const char *message;
-    int64_t code = cr_aead_check(alg, &key, CR_NONCE_LEN, &cipher, &message);
-    if (code != 0) return cr_fail(code, message);
+Iron_String Iron_crypto__encrypt(int64_t alg, Iron_String key, Iron_String plaintext,
+                                 Iron_String aad) {
+    cr_begin();
+    const EVP_CIPHER *cipher = cr_aead_check(alg, &key, CR_NONCE_LEN);
+    if (!cipher) return cr_empty();
     size_t len = cr_len(&plaintext);
     if (len > CR_MAX_STRING - CR_TAG_LEN - CR_NONCE_LEN)
-        return cr_fail(IRON_ERR_CRYPTO_INVALID_LENGTH, "the plaintext is too long");
+        return cr_fail(IRON_CRYPTO_INPUT_TOO_LONG, NULL, (int64_t)len,
+                       (int64_t)(CR_MAX_STRING - CR_TAG_LEN - CR_NONCE_LEN), 0);
     size_t total = CR_NONCE_LEN + len + CR_TAG_LEN;
     Iron_String out;
     char *p;
@@ -743,32 +886,31 @@ Iron_CryptoResult Iron_crypto__encrypt(int64_t alg, Iron_String key, Iron_String
     if (!cr_seal_into(cipher, cr_bytes(&key), (const uint8_t *)p, cr_bytes(&plaintext), len,
                       cr_bytes(&aad), cr_len(&aad), (uint8_t *)p + CR_NONCE_LEN)) {
         iron_string_release(&out);
-        return cr_fail(IRON_ERR_CRYPTO_INTERNAL, "encryption failed");
+        return cr_empty();
     }
     iron_string_seal_bytes(&out, total);
-    return cr_ok(out);
+    return out;
 }
 
-Iron_CryptoResult Iron_crypto__decrypt(int64_t alg, Iron_String key, Iron_String message_in,
-                                       Iron_String aad) {
-    const EVP_CIPHER *cipher;
-    const char *message;
-    int64_t code = cr_aead_check(alg, &key, CR_NONCE_LEN, &cipher, &message);
-    if (code != 0) return cr_fail(code, message);
-    size_t len = cr_len(&message_in);
+Iron_String Iron_crypto__decrypt(int64_t alg, Iron_String key, Iron_String message,
+                                 Iron_String aad) {
+    cr_begin();
+    const EVP_CIPHER *cipher = cr_aead_check(alg, &key, CR_NONCE_LEN);
+    if (!cipher) return cr_empty();
+    size_t len = cr_len(&message);
     if (len < CR_NONCE_LEN + CR_TAG_LEN)
-        return cr_fail(IRON_ERR_CRYPTO_AUTHENTICATION,
-                       "authentication failed: the message is shorter than its nonce and tag");
-    const uint8_t *in = cr_bytes(&message_in);
+        return cr_fail(IRON_CRYPTO_MESSAGE_TOO_SHORT, NULL, (int64_t)len,
+                       CR_NONCE_LEN + CR_TAG_LEN, 0);
+    const uint8_t *in = cr_bytes(&message);
     size_t pt_len = len - CR_NONCE_LEN - CR_TAG_LEN;
     Iron_String out;
     char *p;
     iron_string_alloc_bytes(&out, pt_len, &p);
     if (!cr_open_into(cipher, cr_bytes(&key), in, in + CR_NONCE_LEN, len - CR_NONCE_LEN,
                       cr_bytes(&aad), cr_len(&aad), (uint8_t *)p))
-        return cr_auth_fail(&out, pt_len);
+        return cr_open_failed(&out, pt_len);
     iron_string_seal_bytes(&out, pt_len);
-    return cr_ok(out);
+    return out;
 }
 
 /* ── RSA-OAEP ────────────────────────────────────────────────────────── */
@@ -788,17 +930,34 @@ static EVP_PKEY *cr_load_rsa(const Iron_String *pem, bool private_key) {
     return pkey;
 }
 
-static Iron_CryptoResult cr_rsa_oaep(const Iron_String *pem, int64_t alg, const Iron_String *in,
-                                     bool encrypt) {
+/* What can go wrong, in the order it is tested: the hash is not provided;
+ * the PEM is not a key of the kind needed; the key is too small for OAEP
+ * with this hash at all (UnsupportedAlgorithm); the plaintext is longer
+ * than key size - 2 * hash size - 2 bytes (InputTooLong, checked here so
+ * that OpenSSL's own refusal is not the only report); libcrypto fails.
+ * A decryption that libcrypto refuses is AuthenticationFailed whatever it
+ * said: telling a padding failure from the others is a padding oracle. */
+static Iron_String cr_rsa_oaep(const Iron_String *pem, int64_t alg, const Iron_String *in,
+                               bool encrypt) {
+    cr_begin();
+    const char *operation = encrypt ? "RSA-OAEP encryption" : "RSA-OAEP decryption";
     const EVP_MD *md = cr_md(alg);
-    if (!md) return cr_fail(IRON_ERR_CRYPTO_INVALID_ARGUMENT, "hash algorithm not available");
+    if (!md) return cr_fail(IRON_CRYPTO_UNSUPPORTED_ALGORITHM, cr_hash_display(alg), 0, 0, 0);
     EVP_PKEY *pkey = cr_load_rsa(pem, !encrypt);
     if (!pkey)
-        return cr_fail(IRON_ERR_CRYPTO_INVALID_KEY,
-                       encrypt ? "not a PEM RSA public key" : "not an unencrypted PEM RSA private key");
+        return cr_fail(IRON_CRYPTO_INVALID_KEY, encrypt ? "RSA public key" : "RSA private key", 0, 0, 0);
+    int64_t largest = (int64_t)EVP_PKEY_get_size(pkey) - 2 * (int64_t)EVP_MD_get_size(md) - 2;
+    if (largest < 0) {
+        EVP_PKEY_free(pkey);
+        return cr_fail(IRON_CRYPTO_UNSUPPORTED_ALGORITHM, cr_hash_display(alg), 0, 0, 0);
+    }
+    if (encrypt && (int64_t)cr_len(in) > largest) {
+        EVP_PKEY_free(pkey);
+        return cr_fail(IRON_CRYPTO_INPUT_TOO_LONG, NULL, (int64_t)cr_len(in), largest, 0);
+    }
     EVP_PKEY_CTX *pctx = EVP_PKEY_CTX_new_from_pkey(NULL, pkey, NULL);
     if (!pctx) iron_oom_abort("iron_crypto.c:rsa_oaep");
-    Iron_CryptoResult result;
+    Iron_String result;
     size_t out_len = 0;
     int ok = (encrypt ? EVP_PKEY_encrypt_init(pctx) : EVP_PKEY_decrypt_init(pctx)) > 0 &&
              EVP_PKEY_CTX_set_rsa_padding(pctx, RSA_PKCS1_OAEP_PADDING) > 0 &&
@@ -809,7 +968,7 @@ static Iron_CryptoResult cr_rsa_oaep(const Iron_String *pem, int64_t alg, const 
                       : EVP_PKEY_decrypt(pctx, NULL, &out_len, cr_bytes(in), cr_len(in))) > 0;
     }
     if (!ok) {
-        result = cr_fail(IRON_ERR_CRYPTO_INTERNAL, "RSA-OAEP setup failed");
+        result = cr_fail_library(operation);
     } else {
         Iron_String out;
         char *p;
@@ -818,12 +977,11 @@ static Iron_CryptoResult cr_rsa_oaep(const Iron_String *pem, int64_t alg, const 
                       : EVP_PKEY_decrypt(pctx, (unsigned char *)p, &out_len, cr_bytes(in), cr_len(in))) > 0;
         if (ok) {
             iron_string_seal_bytes(&out, out_len);
-            result = cr_ok(out);
+            result = out;
         } else {
             iron_string_release(&out);
-            result = encrypt ? cr_fail(IRON_ERR_CRYPTO_INVALID_LENGTH,
-                                       "the plaintext is too long for this key and hash")
-                             : cr_fail(IRON_ERR_CRYPTO_AUTHENTICATION, "RSA-OAEP decryption failed");
+            result = encrypt ? cr_fail_library(operation)
+                             : cr_fail(IRON_CRYPTO_AUTHENTICATION_FAILED, NULL, 0, 0, 0);
         }
     }
     EVP_PKEY_CTX_free(pctx);
@@ -831,24 +989,25 @@ static Iron_CryptoResult cr_rsa_oaep(const Iron_String *pem, int64_t alg, const 
     return result;
 }
 
-Iron_CryptoResult Iron_crypto__rsa_encrypt_oaep(Iron_String public_key_pem, int64_t alg,
-                                                Iron_String plaintext) {
+Iron_String Iron_crypto__rsa_encrypt_oaep(Iron_String public_key_pem, int64_t alg,
+                                          Iron_String plaintext) {
     return cr_rsa_oaep(&public_key_pem, alg, &plaintext, true);
 }
 
-Iron_CryptoResult Iron_crypto__rsa_decrypt_oaep(Iron_String private_key_pem, int64_t alg,
-                                                Iron_String ciphertext) {
+Iron_String Iron_crypto__rsa_decrypt_oaep(Iron_String private_key_pem, int64_t alg,
+                                          Iron_String ciphertext) {
     return cr_rsa_oaep(&private_key_pem, alg, &ciphertext, false);
 }
 
 #else /* !IRON_CRYPTO_OPENSSL */
 
-/* Built without OpenSSL 3: the fallible calls say so in their result, the
- * rest stop the program with the same explanation. */
+/* Built without OpenSSL 3: the fallible calls fail with
+ * IRON_CRYPTO_UNAVAILABLE, the rest stop the program with the explanation. */
 #define CR_UNAVAILABLE "this program was built without OpenSSL 3, which the crypto module needs"
 
-static Iron_CryptoResult cr_unavailable(void) {
-    return cr_fail(IRON_ERR_CRYPTO_UNAVAILABLE, CR_UNAVAILABLE);
+static Iron_String cr_unavailable(void) {
+    cr_begin();
+    return cr_fail(IRON_CRYPTO_UNAVAILABLE, NULL, 0, 0, 0);
 }
 
 Iron_String Iron_crypto__digest(int64_t alg, Iron_String data) {
@@ -877,34 +1036,35 @@ Iron_String Iron_crypto__hasher_finish(int64_t handle) {
     return iron_string_from_cstr("", 0);
 }
 void Iron_crypto__hasher_free(int64_t handle) { (void)handle; }
-Iron_CryptoResult Iron_crypto__hkdf(int64_t alg, Iron_String ikm, Iron_String salt,
+Iron_String Iron_crypto__hkdf(int64_t alg, Iron_String ikm, Iron_String salt,
                                     Iron_String info, int64_t length) {
     (void)alg; (void)ikm; (void)salt; (void)info; (void)length;
     return cr_unavailable();
 }
-Iron_CryptoResult Iron_crypto__pbkdf2(int64_t alg, Iron_String password, Iron_String salt,
+Iron_String Iron_crypto__pbkdf2(int64_t alg, Iron_String password, Iron_String salt,
                                       int64_t iterations, int64_t length) {
     (void)alg; (void)password; (void)salt; (void)iterations; (void)length;
     return cr_unavailable();
 }
-Iron_CryptoResult Iron_crypto_scrypt(Iron_String password, Iron_String salt, int64_t log_n,
+Iron_String Iron_crypto__scrypt(Iron_String password, Iron_String salt, int64_t log_n,
                                      int64_t r, int64_t p, int64_t length) {
     (void)password; (void)salt; (void)log_n; (void)r; (void)p; (void)length;
     return cr_unavailable();
 }
-Iron_CryptoResult Iron_crypto__hash_password_scrypt(Iron_String password, int64_t log_n,
+Iron_String Iron_crypto__hash_password_scrypt(Iron_String password, int64_t log_n,
                                                     int64_t r, int64_t p) {
     (void)password; (void)log_n; (void)r; (void)p;
     return cr_unavailable();
 }
-Iron_CryptoResult Iron_crypto__hash_password_pbkdf2(Iron_String password, int64_t alg,
+Iron_String Iron_crypto__hash_password_pbkdf2(Iron_String password, int64_t alg,
                                                     int64_t iterations) {
     (void)password; (void)alg; (void)iterations;
     return cr_unavailable();
 }
-bool Iron_crypto_verify_password(Iron_String password, Iron_String encoded) {
+bool Iron_crypto__verify_password(Iron_String password, Iron_String encoded) {
     (void)password; (void)encoded;
-    cr_panic(CR_UNAVAILABLE);
+    cr_begin();
+    cr_set(IRON_CRYPTO_UNAVAILABLE, NULL, 0, 0, 0);
     return false;
 }
 Iron_String Iron_crypto__random_bytes(int64_t count) {
@@ -922,32 +1082,32 @@ Iron_String Iron_crypto__random_token(int64_t count) {
     cr_panic(CR_UNAVAILABLE);
     return iron_string_from_cstr("", 0);
 }
-Iron_CryptoResult Iron_crypto__seal(int64_t alg, Iron_String key, Iron_String nonce,
+Iron_String Iron_crypto__seal(int64_t alg, Iron_String key, Iron_String nonce,
                                     Iron_String plaintext, Iron_String aad) {
     (void)alg; (void)key; (void)nonce; (void)plaintext; (void)aad;
     return cr_unavailable();
 }
-Iron_CryptoResult Iron_crypto__open(int64_t alg, Iron_String key, Iron_String nonce,
+Iron_String Iron_crypto__open(int64_t alg, Iron_String key, Iron_String nonce,
                                     Iron_String sealed, Iron_String aad) {
     (void)alg; (void)key; (void)nonce; (void)sealed; (void)aad;
     return cr_unavailable();
 }
-Iron_CryptoResult Iron_crypto__encrypt(int64_t alg, Iron_String key, Iron_String plaintext,
+Iron_String Iron_crypto__encrypt(int64_t alg, Iron_String key, Iron_String plaintext,
                                        Iron_String aad) {
     (void)alg; (void)key; (void)plaintext; (void)aad;
     return cr_unavailable();
 }
-Iron_CryptoResult Iron_crypto__decrypt(int64_t alg, Iron_String key, Iron_String message,
+Iron_String Iron_crypto__decrypt(int64_t alg, Iron_String key, Iron_String message,
                                        Iron_String aad) {
     (void)alg; (void)key; (void)message; (void)aad;
     return cr_unavailable();
 }
-Iron_CryptoResult Iron_crypto__rsa_encrypt_oaep(Iron_String public_key_pem, int64_t alg,
+Iron_String Iron_crypto__rsa_encrypt_oaep(Iron_String public_key_pem, int64_t alg,
                                                 Iron_String plaintext) {
     (void)public_key_pem; (void)alg; (void)plaintext;
     return cr_unavailable();
 }
-Iron_CryptoResult Iron_crypto__rsa_decrypt_oaep(Iron_String private_key_pem, int64_t alg,
+Iron_String Iron_crypto__rsa_decrypt_oaep(Iron_String private_key_pem, int64_t alg,
                                                 Iron_String ciphertext) {
     (void)private_key_pem; (void)alg; (void)ciphertext;
     return cr_unavailable();

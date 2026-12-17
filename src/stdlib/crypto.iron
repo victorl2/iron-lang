@@ -9,16 +9,13 @@
 -- byte_len() and byte_slice(); len() and substring() count UTF-8
 -- characters. Hex and Base64 (import encoding) turn bytes into text.
 --
--- Errors: calls that can fail on their input return a CryptoResult whose
--- error is 0 on success, or one of
---   9001 invalid argument          9005 invalid output length
---   9002 invalid key               9006 invalid cost parameters
---   9003 invalid nonce             9007 not a password hash string
---   9004 authentication failed     9008 libcrypto failure
---   9000 crypto unavailable (built without OpenSSL 3)
--- with a readable error_message. A forged or corrupted ciphertext is an
--- ordinary 9004 result, never a panic. Calls that cannot fail on valid
--- input (hashing, HMAC, random bytes) return their value directly.
+-- Failure: an operation that can fail on its input or in libcrypto
+-- returns a Result whose error is a CryptoError: which failure it was,
+-- with the sizes, the parameter or OpenSSL's own code. A forged or
+-- corrupted ciphertext is Err(CryptoError.AuthenticationFailed), never a
+-- panic and never an empty plaintext. Hashing, HMAC and random bytes
+-- return their value directly: they fail only when the OpenSSL in use
+-- lacks the algorithm or its random generator fails, and that is a panic.
 
 enum HashAlgorithm {
     Sha1,
@@ -42,17 +39,48 @@ enum AeadAlgorithm {
     ChaCha20Poly1305,
 }
 
-//iron:caps none
-object CryptoResult {
-    val data: String
-    val error: Int
-    val error_message: String
-}
-
-patch object CryptoResult {
-    -- Kept for symmetry with the other result types: strings are freed with
-    -- the value that holds them, so this does nothing.
-    static func release(result: CryptoResult) {}
+-- What a failed operation knows.
+enum CryptoError {
+    -- A key of the wrong size: (expected bytes, actual bytes).
+    KeySize(Int, Int),
+    -- A nonce of the wrong size: (expected bytes, actual bytes).
+    NonceSize(Int, Int),
+    -- The requested output length is outside the range the function
+    -- supports: (asked, smallest, largest).
+    OutputLength(Int, Int, Int),
+    -- The input is longer than the operation can take: (actual bytes,
+    -- largest). Plaintext for seal/encrypt and for RSA-OAEP, password or
+    -- salt for PBKDF2.
+    InputTooLong(Int, Int),
+    -- Empty input key material for HKDF.
+    EmptyKey,
+    -- A cost parameter is out of range: its name ("iterations", "log_n",
+    -- "r", "p", "memory") and the value given. "p" also when r * p is
+    -- 2^30 or more; for "memory" the value is the bytes of working memory
+    -- the parameters ask for (128 * r * (2^log_n + p), more than 1 GiB).
+    CostParameter(String, Int),
+    -- The algorithm, by name ("SHA3-256", "AES-256-GCM"), cannot be used
+    -- here: PBKDF2 password hashes take SHA-1 and SHA-2 only, RSA-OAEP
+    -- needs a key of at least 2 * hash size + 2 bytes, or the OpenSSL
+    -- provider does not have it.
+    UnsupportedAlgorithm(String),
+    -- The PEM text is not a key of the kind needed ("RSA public key",
+    -- "RSA private key").
+    InvalidKey(String),
+    -- The message is shorter than its nonce and tag: (actual, least).
+    MessageTooShort(Int, Int),
+    -- The tag does not verify: the message, key, nonce or associated data
+    -- is not what was sealed. Nothing more is known, on purpose. Also an
+    -- RSA-OAEP ciphertext that does not decrypt.
+    AuthenticationFailed,
+    -- Not a password hash string this module understands; the byte offset
+    -- where parsing stopped.
+    MalformedHash(Int),
+    -- libcrypto reported a failure: the operation, OpenSSL's error code
+    -- and its text.
+    Library(String, Int, String),
+    -- Built without OpenSSL 3.
+    Unavailable,
 }
 
 //iron:caps none
@@ -67,26 +95,58 @@ patch object Crypto {
     static func _hasher_update(handle: Int, data: String) {}
     static func _hasher_finish(handle: Int) -> String {}
     static func _hasher_free(handle: Int) {}
-    static func _hkdf(alg: Int, ikm: String, salt: String, info: String, length: Int) -> CryptoResult {}
-    static func _pbkdf2(alg: Int, password: String, salt: String, iterations: Int, length: Int) -> CryptoResult {}
+    -- The fallible entry points return "" (or false) when they fail and
+    -- record the failure for this thread; _result and _error read it at
+    -- once.
+    static func _error_kind() -> Int {}
+    static func _error_int(index: Int) -> Int {}
+    static func _error_text(index: Int) -> String {}
+    static func _hkdf(alg: Int, ikm: String, salt: String, info: String, length: Int) -> String {}
+    static func _pbkdf2(alg: Int, password: String, salt: String, iterations: Int, length: Int) -> String {}
+    static func _scrypt(password: String, salt: String, log_n: Int, r: Int, p: Int, length: Int) -> String {}
+    static func _verify_password(password: String, encoded: String) -> Bool {}
     //iron:caps random
-    static func _hash_password_scrypt(password: String, log_n: Int, r: Int, p: Int) -> CryptoResult {}
+    static func _hash_password_scrypt(password: String, log_n: Int, r: Int, p: Int) -> String {}
     //iron:caps random
-    static func _hash_password_pbkdf2(password: String, alg: Int, iterations: Int) -> CryptoResult {}
+    static func _hash_password_pbkdf2(password: String, alg: Int, iterations: Int) -> String {}
     //iron:caps random
     static func _random_bytes(count: Int) -> String {}
     //iron:caps random
     static func _random_int(low: Int, high: Int) -> Int {}
     //iron:caps random
     static func _random_token(count: Int) -> String {}
-    static func _seal(alg: Int, key: String, nonce: String, plaintext: String, aad: String) -> CryptoResult {}
-    static func _open(alg: Int, key: String, nonce: String, sealed: String, aad: String) -> CryptoResult {}
+    static func _seal(alg: Int, key: String, nonce: String, plaintext: String, aad: String) -> String {}
+    static func _open(alg: Int, key: String, nonce: String, sealed: String, aad: String) -> String {}
     //iron:caps random
-    static func _encrypt(alg: Int, key: String, plaintext: String, aad: String) -> CryptoResult {}
-    static func _decrypt(alg: Int, key: String, message: String, aad: String) -> CryptoResult {}
+    static func _encrypt(alg: Int, key: String, plaintext: String, aad: String) -> String {}
+    static func _decrypt(alg: Int, key: String, message: String, aad: String) -> String {}
     //iron:caps random
-    static func _rsa_encrypt_oaep(public_key_pem: String, alg: Int, plaintext: String) -> CryptoResult {}
-    static func _rsa_decrypt_oaep(private_key_pem: String, alg: Int, ciphertext: String) -> CryptoResult {}
+    static func _rsa_encrypt_oaep(public_key_pem: String, alg: Int, plaintext: String) -> String {}
+    static func _rsa_decrypt_oaep(private_key_pem: String, alg: Int, ciphertext: String) -> String {}
+
+    -- The CryptoError of the failure recorded last on this thread.
+    static func _error() -> CryptoError {
+        val kind = Crypto._error_kind()
+        if kind == 1 { return CryptoError.KeySize(Crypto._error_int(0), Crypto._error_int(1)) }
+        if kind == 2 { return CryptoError.NonceSize(Crypto._error_int(0), Crypto._error_int(1)) }
+        if kind == 3 { return CryptoError.OutputLength(Crypto._error_int(0), Crypto._error_int(1), Crypto._error_int(2)) }
+        if kind == 4 { return CryptoError.InputTooLong(Crypto._error_int(0), Crypto._error_int(1)) }
+        if kind == 5 { return CryptoError.EmptyKey }
+        if kind == 6 { return CryptoError.CostParameter(Crypto._error_text(0), Crypto._error_int(0)) }
+        if kind == 7 { return CryptoError.UnsupportedAlgorithm(Crypto._error_text(0)) }
+        if kind == 8 { return CryptoError.InvalidKey(Crypto._error_text(0)) }
+        if kind == 9 { return CryptoError.MessageTooShort(Crypto._error_int(0), Crypto._error_int(1)) }
+        if kind == 10 { return CryptoError.AuthenticationFailed }
+        if kind == 11 { return CryptoError.MalformedHash(Crypto._error_int(0)) }
+        if kind == 13 { return CryptoError.Unavailable }
+        return CryptoError.Library(Crypto._error_text(0), Crypto._error_int(0), Crypto._error_text(1))
+    }
+
+    -- The Result of the fallible native call that just returned `data`.
+    static func _result(data: String) -> Result[String, CryptoError] {
+        if Crypto._error_kind() != 0 { return Result.Err(Crypto._error()) }
+        return Result.Ok(data)
+    }
 
     static func _hash_id(algorithm: HashAlgorithm) -> Int {
         return match algorithm {
@@ -205,19 +265,25 @@ patch object Hasher {
 
 patch object Crypto {
     -- HKDF (RFC 5869): `length` bytes (1 to 255 * hash size) from input key
-    -- material, an optional salt ("" for none) and context info.
-    static func hkdf(algorithm: HashAlgorithm, ikm: String, salt: String, info: String, length: Int) -> CryptoResult {
-        return Crypto._hkdf(Crypto._hash_id(algorithm), ikm, salt, info, length)
+    -- material (not empty), an optional salt ("" for none) and context info.
+    static func hkdf(algorithm: HashAlgorithm, ikm: String, salt: String, info: String, length: Int) -> Result[String, CryptoError] {
+        return Crypto._result(Crypto._hkdf(Crypto._hash_id(algorithm), ikm, salt, info, length))
     }
 
-    -- PBKDF2-HMAC (RFC 8018): `length` bytes from a password and salt.
-    static func pbkdf2(algorithm: HashAlgorithm, password: String, salt: String, iterations: Int, length: Int) -> CryptoResult {
-        return Crypto._pbkdf2(Crypto._hash_id(algorithm), password, salt, iterations, length)
+    -- PBKDF2-HMAC (RFC 8018): `length` bytes (1 to 1048576) from a password
+    -- and salt, with 1 to 2147483647 iterations.
+    static func pbkdf2(algorithm: HashAlgorithm, password: String, salt: String, iterations: Int, length: Int) -> Result[String, CryptoError] {
+        return Crypto._result(Crypto._pbkdf2(Crypto._hash_id(algorithm), password, salt, iterations, length))
     }
 
-    -- scrypt (RFC 7914) with N = 2^log_n. Working memory is 128 * r * N bytes
-    -- and may not exceed 1 GiB.
-    static func scrypt(password: String, salt: String, log_n: Int, r: Int, p: Int, length: Int) -> CryptoResult {}
+    -- scrypt (RFC 7914) with N = 2^log_n: `length` bytes (1 to 1048576).
+    -- log_n is 1 to 30 (1 to 15 when r is 1), r and p at least 1 with
+    -- r * p below 2^30, and the working memory, 128 * r * (N + p) bytes,
+    -- may not exceed 1 GiB; the CostParameter error names the one that is
+    -- out of range.
+    static func scrypt(password: String, salt: String, log_n: Int, r: Int, p: Int, length: Int) -> Result[String, CryptoError] {
+        return Crypto._result(Crypto._scrypt(password, salt, log_n, r, p, length))
+    }
 
     -- ── Password hashing ──────────────────────────────────────────────────
 
@@ -225,30 +291,37 @@ patch object Crypto {
     --   $scrypt$ln=15,r=8,p=3$<salt>$<hash>
     -- scrypt with N = 2^15, r = 8, p = 3 (32 MiB, one of OWASP's recommended
     -- settings), a random 16-byte salt and a 32-byte hash, both in unpadded
-    -- base64. Check it with verify_password.
-    static func hash_password(password: String) -> String {
-        val result = Crypto._hash_password_scrypt(password, 15, 8, 3)
-        assert(result.error == 0, "Crypto.hash_password: {result.error_message}")
-        return result.data
+    -- base64. Check it with verify_password. It fails only when libcrypto
+    -- does (CryptoError.Library: no 32 MiB of working memory, for one).
+    static func hash_password(password: String) -> Result[String, CryptoError] {
+        return Crypto._result(Crypto._hash_password_scrypt(password, 15, 8, 3))
     }
 
     -- scrypt with explicit costs, for tuning to the hardware.
-    static func hash_password_scrypt(password: String, log_n: Int, r: Int, p: Int) -> CryptoResult {
-        return Crypto._hash_password_scrypt(password, log_n, r, p)
+    static func hash_password_scrypt(password: String, log_n: Int, r: Int, p: Int) -> Result[String, CryptoError] {
+        return Crypto._result(Crypto._hash_password_scrypt(password, log_n, r, p))
     }
 
     -- PBKDF2 for deployments that require it (FIPS):
     --   $pbkdf2-sha256$i=600000$<salt>$<hash>
     -- with SHA-1, SHA-224, SHA-256, SHA-384 or SHA-512. OWASP suggests 600000
     -- iterations for SHA-256 and 210000 for SHA-512.
-    static func hash_password_pbkdf2(password: String, algorithm: HashAlgorithm, iterations: Int) -> CryptoResult {
-        return Crypto._hash_password_pbkdf2(password, Crypto._hash_id(algorithm), iterations)
+    static func hash_password_pbkdf2(password: String, algorithm: HashAlgorithm, iterations: Int) -> Result[String, CryptoError] {
+        return Crypto._result(Crypto._hash_password_pbkdf2(password, Crypto._hash_id(algorithm), iterations))
     }
 
     -- Whether `password` matches a hash from hash_password,
     -- hash_password_scrypt or hash_password_pbkdf2. The comparison is constant
-    -- time; a malformed hash string never matches.
-    static func verify_password(password: String, encoded: String) -> Bool {}
+    -- time. Ok(false) means one thing only: `encoded` is a well-formed hash
+    -- and the password is not the one it was made from. A string that is
+    -- not such a hash is Err(MalformedHash) with the offset where parsing
+    -- stopped, costs outside the limits of scrypt and pbkdf2 are
+    -- Err(CostParameter), and a failure of libcrypto is Err(Library).
+    static func verify_password(password: String, encoded: String) -> Result[Bool, CryptoError] {
+        val matches = Crypto._verify_password(password, encoded)
+        if Crypto._error_kind() != 0 { return Result.Err(Crypto._error()) }
+        return Result.Ok(matches)
+    }
 
     -- True when `encoded` was made with other settings than hash_password's
     -- current defaults, so it should be replaced after the next successful
@@ -304,26 +377,31 @@ patch object Crypto {
     }
 
     -- Encrypts and authenticates `plaintext`, and authenticates `aad` (data
-    -- sent in the clear, "" for none). data is ciphertext || 16-byte tag.
-    static func seal(algorithm: AeadAlgorithm, key: String, nonce: String, plaintext: String, aad: String) -> CryptoResult {
-        return Crypto._seal(Crypto._aead_id(algorithm), key, nonce, plaintext, aad)
+    -- sent in the clear, "" for none). The value is ciphertext || 16-byte
+    -- tag. A key that is not 32 bytes is Err(KeySize(32, actual)), a nonce
+    -- that is not 12 bytes Err(NonceSize(12, actual)).
+    static func seal(algorithm: AeadAlgorithm, key: String, nonce: String, plaintext: String, aad: String) -> Result[String, CryptoError] {
+        return Crypto._result(Crypto._seal(Crypto._aead_id(algorithm), key, nonce, plaintext, aad))
     }
 
     -- Verifies and decrypts a sealed message. A wrong key, nonce or aad, or
-    -- any change to the message, gives error 9004 and no plaintext.
-    static func open(algorithm: AeadAlgorithm, key: String, nonce: String, sealed: String, aad: String) -> CryptoResult {
-        return Crypto._open(Crypto._aead_id(algorithm), key, nonce, sealed, aad)
+    -- any change to the message, is Err(AuthenticationFailed), and a message
+    -- shorter than the tag Err(MessageTooShort(actual, 16)): there is no
+    -- plaintext to read in either case.
+    static func open(algorithm: AeadAlgorithm, key: String, nonce: String, sealed: String, aad: String) -> Result[String, CryptoError] {
+        return Crypto._result(Crypto._open(Crypto._aead_id(algorithm), key, nonce, sealed, aad))
     }
 
     -- seal with a fresh random nonce, returned in front of the message:
-    -- data is nonce (12 bytes) || ciphertext || tag (16 bytes).
-    static func encrypt(algorithm: AeadAlgorithm, key: String, plaintext: String, aad: String) -> CryptoResult {
-        return Crypto._encrypt(Crypto._aead_id(algorithm), key, plaintext, aad)
+    -- the value is nonce (12 bytes) || ciphertext || tag (16 bytes).
+    static func encrypt(algorithm: AeadAlgorithm, key: String, plaintext: String, aad: String) -> Result[String, CryptoError] {
+        return Crypto._result(Crypto._encrypt(Crypto._aead_id(algorithm), key, plaintext, aad))
     }
 
-    -- open a message made by encrypt.
-    static func decrypt(algorithm: AeadAlgorithm, key: String, message: String, aad: String) -> CryptoResult {
-        return Crypto._decrypt(Crypto._aead_id(algorithm), key, message, aad)
+    -- open a message made by encrypt. One shorter than nonce and tag is
+    -- Err(MessageTooShort(actual, 28)).
+    static func decrypt(algorithm: AeadAlgorithm, key: String, message: String, aad: String) -> Result[String, CryptoError] {
+        return Crypto._result(Crypto._decrypt(Crypto._aead_id(algorithm), key, message, aad))
     }
 
     -- ── RSA-OAEP ──────────────────────────────────────────────────────────
@@ -331,12 +409,16 @@ patch object Crypto {
     -- Encrypts a short message to an RSA public key in PEM form ("BEGIN PUBLIC
     -- KEY" or "BEGIN RSA PUBLIC KEY") with OAEP padding, MGF1 using the same
     -- hash. MySQL's caching_sha2_password and sha256_password use SHA-1.
-    static func rsa_encrypt_oaep(public_key_pem: String, algorithm: HashAlgorithm, plaintext: String) -> CryptoResult {
-        return Crypto._rsa_encrypt_oaep(public_key_pem, Crypto._hash_id(algorithm), plaintext)
+    -- The plaintext holds at most key size - 2 * hash size - 2 bytes (190
+    -- for a 2048-bit key and SHA-256); a longer one is Err(InputTooLong).
+    static func rsa_encrypt_oaep(public_key_pem: String, algorithm: HashAlgorithm, plaintext: String) -> Result[String, CryptoError] {
+        return Crypto._result(Crypto._rsa_encrypt_oaep(public_key_pem, Crypto._hash_id(algorithm), plaintext))
     }
 
-    -- Decrypts with an unencrypted PEM private key (PKCS#8 or PKCS#1).
-    static func rsa_decrypt_oaep(private_key_pem: String, algorithm: HashAlgorithm, ciphertext: String) -> CryptoResult {
-        return Crypto._rsa_decrypt_oaep(private_key_pem, Crypto._hash_id(algorithm), ciphertext)
+    -- Decrypts with an unencrypted PEM private key (PKCS#8 or PKCS#1). A
+    -- ciphertext that does not decrypt is Err(AuthenticationFailed), with
+    -- no further cause.
+    static func rsa_decrypt_oaep(private_key_pem: String, algorithm: HashAlgorithm, ciphertext: String) -> Result[String, CryptoError] {
+        return Crypto._result(Crypto._rsa_decrypt_oaep(private_key_pem, Crypto._hash_id(algorithm), ciphertext))
     }
 }

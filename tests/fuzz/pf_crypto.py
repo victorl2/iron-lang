@@ -52,6 +52,33 @@ func decoded(r: Result[String, DecodeError]) -> String {
         }
     }
 }
+
+-- "ok", or the failure with everything it carries.
+func why(r: Result[String, CryptoError]) -> String {
+    return match r {
+        Result.Ok(_) -> "ok"
+        Result.Err(e) -> match e {
+            CryptoError.KeySize(expected, actual) -> "KeySize({expected}, {actual})"
+            CryptoError.NonceSize(expected, actual) -> "NonceSize({expected}, {actual})"
+            CryptoError.OutputLength(asked, smallest, largest) -> "OutputLength({asked}, {smallest}, {largest})"
+            CryptoError.InputTooLong(actual, largest) -> "InputTooLong({actual}, {largest})"
+            CryptoError.EmptyKey -> "EmptyKey"
+            CryptoError.CostParameter(name, value) -> "CostParameter({name}, {value})"
+            CryptoError.UnsupportedAlgorithm(name) -> "UnsupportedAlgorithm({name})"
+            CryptoError.InvalidKey(kind) -> "InvalidKey({kind})"
+            CryptoError.MessageTooShort(actual, least) -> "MessageTooShort({actual}, {least})"
+            CryptoError.AuthenticationFailed -> "AuthenticationFailed"
+            CryptoError.MalformedHash(offset) -> "MalformedHash({offset})"
+            CryptoError.Library(operation, code, text) -> "Library({operation}, {code}, {text})"
+            CryptoError.Unavailable -> "Unavailable"
+        }
+    }
+}
+
+-- The value; "" for a failure, which why() prints beside it.
+func got(r: Result[String, CryptoError]) -> String {
+    return r.value_or("")
+}
 '''
 
 
@@ -252,13 +279,13 @@ class CryptoGen(SegProgram):
         res = self.fresh('res')
         lines.append(f'val {res} = Crypto.hkdf(HashAlgorithm.{alg}, {self.lit(ikm)}, {self.lit(salt)}, '
                      f'{self.lit(info)}, {length})')
-        lines.append(f'println("{{{res}.error}} {{Hex.encode({res}.data)}} {{{res}.error_message}}")')
+        lines.append(f'println("{{why({res})}} {{Hex.encode(got({res}))}}")')
         if length < 1 or length > 255 * size:
-            out.append('9005  HKDF length must be 1 to 255 * the hash size')
+            out.append(f'OutputLength({length}, 1, {255 * size}) ')
         elif not ikm:
-            out.append('9002  HKDF input key material is empty')
+            out.append('EmptyKey ')
         else:
-            out.append(f'0 {hkdf(name, ikm, salt, info, length).hex()} ')
+            out.append(f'ok {hkdf(name, ikm, salt, info, length).hex()}')
         return Seg(lines, out)
 
     # ---------------------------------------------------------- pbkdf2
@@ -273,13 +300,13 @@ class CryptoGen(SegProgram):
         length = r.choice([0, 1, size, size + 1, 3 * size, 100])
         res = self.fresh('res')
         lines.append(f'val {res} = Crypto.pbkdf2(HashAlgorithm.{alg}, {self.lit(pw)}, {self.lit(salt)}, {it}, {length})')
-        lines.append(f'println("{{{res}.error}} {{Hex.encode({res}.data)}}")')
+        lines.append(f'println("{{why({res})}} {{Hex.encode(got({res}))}}")')
         if it < 1:
-            out.append('9006 ')
+            out.append(f'CostParameter(iterations, {it}) ')
         elif length < 1:
-            out.append('9005 ')
+            out.append(f'OutputLength({length}, 1, 1048576) ')
         else:
-            out.append(f'0 {hashlib.pbkdf2_hmac(name, pw, salt, it, length).hex()}')
+            out.append(f'ok {hashlib.pbkdf2_hmac(name, pw, salt, it, length).hex()}')
         return Seg(lines, out)
 
     # ------------------------------------------------------------ aead
@@ -297,48 +324,50 @@ class CryptoGen(SegProgram):
         s = self.fresh('s')
         lines.append(f'val {s} = Crypto.seal({A}, {k}, {n}, {p}, {a})')
         if len(key) != 32:
-            lines.append(f'println("{{{s}.error}} {{{s}.data.byte_len()}}")')
-            out.append('9002 0')
+            lines.append(f'println("{{why({s})}} {{got({s}).byte_len()}}")')
+            out.append(f'KeySize(32, {len(key)}) 0')
             return Seg(lines, out)
         if len(nonce) != 12:
-            lines.append(f'println("{{{s}.error}} {{{s}.data.byte_len()}}")')
-            out.append('9003 0')
+            lines.append(f'println("{{why({s})}} {{got({s}).byte_len()}}")')
+            out.append(f'NonceSize(12, {len(nonce)}) 0')
             return Seg(lines, out)
         if HAVE_AEAD:
             ct = (AESGCM(key) if alg == 'Aes256Gcm' else ChaCha20Poly1305(key)).encrypt(nonce, pt, aad or None)
-            lines.append(f'println("{{{s}.error}} {{Hex.encode({s}.data)}}")')
-            out.append(f'0 {ct.hex()}')
+            lines.append(f'println("{{why({s})}} {{Hex.encode(got({s}))}}")')
+            out.append(f'ok {ct.hex()}')
         else:
-            lines.append(f'println("{{{s}.error}} {{{s}.data.byte_len()}}")')
-            out.append(f'0 {len(pt) + 16}')
+            lines.append(f'println("{{why({s})}} {{got({s}).byte_len()}}")')
+            out.append(f'ok {len(pt) + 16}')
         o = self.fresh('o')
-        lines += [f'val {o} = Crypto.open({A}, {k}, {n}, {s}.data, {a})',
-                  f'println("{{{o}.error}} {{{o}.data == {p}}}")']
-        out.append('0 true')
+        lines += [f'val {o} = Crypto.open({A}, {k}, {n}, got({s}), {a})',
+                  f'println("{{why({o})}} {{got({o}) == {p}}}")']
+        out.append('ok true')
         # tampering
         total = len(pt) + 16
         for _ in range(r.randint(1, 3)):
             kind = r.choice(['flip', 'aad', 'nonce', 'key', 'short'])
             t = self.fresh('t')
+            want = 'AuthenticationFailed 0'
             if kind == 'flip':
                 mask = bytearray(total)
                 mask[r.randrange(total)] = 1 << r.randrange(8)
-                lines.append(f'val {t} = Crypto.open({A}, {k}, {n}, Crypto.xor({s}.data, {self.lit(bytes(mask))}), {a})')
+                lines.append(f'val {t} = Crypto.open({A}, {k}, {n}, Crypto.xor(got({s}), {self.lit(bytes(mask))}), {a})')
             elif kind == 'aad':
-                lines.append(f'val {t} = Crypto.open({A}, {k}, {n}, {s}.data, {a} + "x")')
+                lines.append(f'val {t} = Crypto.open({A}, {k}, {n}, got({s}), {a} + "x")')
             elif kind == 'nonce':
                 nn = bytearray(nonce)
                 nn[r.randrange(12)] ^= 0x80
-                lines.append(f'val {t} = Crypto.open({A}, {k}, {self.lit(bytes(nn))}, {s}.data, {a})')
+                lines.append(f'val {t} = Crypto.open({A}, {k}, {self.lit(bytes(nn))}, got({s}), {a})')
             elif kind == 'key':
                 kk = bytearray(key)
                 kk[r.randrange(32)] ^= 0x01
-                lines.append(f'val {t} = Crypto.open({A}, {self.lit(bytes(kk))}, {n}, {s}.data, {a})')
+                lines.append(f'val {t} = Crypto.open({A}, {self.lit(bytes(kk))}, {n}, got({s}), {a})')
             else:
                 cut = r.randint(0, 15)
-                lines.append(f'val {t} = Crypto.open({A}, {k}, {n}, {s}.data.byte_slice(0, {cut}), {a})')
-            lines.append(f'println("{{{t}.error}} {{{t}.data.byte_len()}}")')
-            out.append('9004 0')
+                want = f'MessageTooShort({cut}, 16) 0'
+                lines.append(f'val {t} = Crypto.open({A}, {k}, {n}, got({s}).byte_slice(0, {cut}), {a})')
+            lines.append(f'println("{{why({t})}} {{got({t}).byte_len()}}")')
+            out.append(want)
         return Seg(lines, out)
 
     def seg_encrypt(self):
@@ -352,28 +381,28 @@ class CryptoGen(SegProgram):
         k, p, a = self.bind(lines, key, 'k'), self.bind(lines, pt, 'p'), self.bind(lines, aad, 'a')
         e1, e2 = self.fresh('e'), self.fresh('e')
         lines += [f'val {e1} = Crypto.encrypt({A}, {k}, {p}, {a})', f'val {e2} = Crypto.encrypt({A}, {k}, {p}, {a})',
-                  f'println("{{{e1}.error}} {{{e1}.data.byte_len()}} {{{e1}.data != {e2}.data}}")']
-        out.append(f'0 {12 + len(pt) + 16} true')
+                  f'println("{{why({e1})}} {{got({e1}).byte_len()}} {{got({e1}) != got({e2})}}")']
+        out.append(f'ok {12 + len(pt) + 16} true')
         dd = self.fresh('dd')
-        lines += [f'val {dd} = Crypto.decrypt({A}, {k}, {e1}.data, {a})', f'println("{{{dd}.error}} {{{dd}.data == {p}}}")']
-        out.append('0 true')
+        lines += [f'val {dd} = Crypto.decrypt({A}, {k}, got({e1}), {a})', f'println("{{why({dd})}} {{got({dd}) == {p}}}")']
+        out.append('ok true')
         if HAVE_AEAD:
             # the nonce travels first: open with it gives the same plaintext
             o = self.fresh('o')
-            lines += [f'val {o} = Crypto.open({A}, {k}, {e1}.data.byte_slice(0, 12), {e1}.data.byte_slice(12, {e1}.data.byte_len()), {a})',
-                      f'println("{{{o}.error}} {{{o}.data == {p}}}")']
-            out.append('0 true')
+            lines += [f'val {o} = Crypto.open({A}, {k}, got({e1}).byte_slice(0, 12), got({e1}).byte_slice(12, got({e1}).byte_len()), {a})',
+                      f'println("{{why({o})}} {{got({o}) == {p}}}")']
+            out.append('ok true')
         t = self.fresh('t')
         cut = r.randint(0, 27)
-        lines += [f'val {t} = Crypto.decrypt({A}, {k}, {e1}.data.byte_slice(0, {cut}), {a})',
-                  f'println("{{{t}.error}}")']
-        out.append('9004')
+        lines += [f'val {t} = Crypto.decrypt({A}, {k}, got({e1}).byte_slice(0, {cut}), {a})',
+                  f'println("{{why({t})}}")']
+        out.append(f'MessageTooShort({cut}, 28)')
         mask = bytearray(12 + len(pt) + 16)
         mask[r.randrange(len(mask))] = 0x40
         t2 = self.fresh('t')
-        lines += [f'val {t2} = Crypto.decrypt({A}, {k}, Crypto.xor({e1}.data, {self.lit(bytes(mask))}), {a})',
-                  f'println("{{{t2}.error}} {{{t2}.data.byte_len()}}")']
-        out.append('9004 0')
+        lines += [f'val {t2} = Crypto.decrypt({A}, {k}, Crypto.xor(got({e1}), {self.lit(bytes(mask))}), {a})',
+                  f'println("{{why({t2})}} {{got({t2}).byte_len()}}")']
+        out.append('AuthenticationFailed 0')
         return Seg(lines, out)
 
     # -------------------------------------------------------- encoding

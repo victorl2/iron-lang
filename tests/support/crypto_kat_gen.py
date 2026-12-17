@@ -58,6 +58,11 @@ class Group:
         self.lines.append(f'    ok += kat("{label}", {expr}, "{want_hex}")')
         self.lines.append("    total += 1")
 
+    def kat_result(self, label, expr, want_hex):
+        """A known answer of an operation that returns a Result."""
+        self.lines.append(f'    ok += kat_result("{label}", {expr}, "{want_hex}")')
+        self.lines.append("    total += 1")
+
     def check(self, label, cond):
         self.lines.append(f'    ok += check("{label}", {cond})')
         self.lines.append("    total += 1")
@@ -101,8 +106,32 @@ func check(label: String, cond: Bool) -> Int {{
 """
 
 
-def write(name, title, sources, groups):
-    out = [HEADER.format(title=title, sources=sources)]
+# For the files whose operations return Result[String, CryptoError].
+RESULT_HELPERS = """
+-- A known answer of an operation that can fail: an Err fails the test.
+func kat_result(label: String, got: Result[String, CryptoError], want: String) -> Int {
+    return match got {
+        Result.Ok(data) -> kat(label, data, want)
+        Result.Err(_) -> check("{label}: the operation failed", false)
+    }
+}
+
+-- Whether the operation failed because the tag did not verify, and for
+-- no other reason.
+func authentication_failed(got: Result[String, CryptoError]) -> Bool {
+    return match got {
+        Result.Ok(_) -> false
+        Result.Err(e) -> match e {
+            CryptoError.AuthenticationFailed -> true
+            else -> false
+        }
+    }
+}
+"""
+
+
+def write(name, title, sources, groups, results=False):
+    out = [HEADER.format(title=title, sources=sources) + (RESULT_HELPERS if results else "")]
     calls = []
     expected = []
     for g in groups:
@@ -314,7 +343,7 @@ def rfc5869():
 
         alg = {"SHA-256": "Sha256", "SHA-1": "Sha1"}[f["Hash"].strip()]
         expr = (f"Crypto.hkdf(HashAlgorithm.{alg}, {lit(hx(f['IKM']))}, {lit(hx(f['salt']))}, "
-                f"{lit(hx(f['info']))}, {int(f['L'].strip())}).data")
+                f"{lit(hx(f['info']))}, {int(f['L'].strip())})")
         g.kat(f"RFC 5869 case {n}", expr, hx(f["OKM"]))
     return g
 
@@ -329,8 +358,8 @@ def rfc6070():
         p = p.replace("\\0", "\0")
         s = s.replace("\\0", "\0")
         want = re.sub(r"[^0-9a-f]", "", dk)
-        g.kat(f"RFC 6070 c={c} dkLen={dk_len} P={len(p)} octets",
-              f"Crypto.pbkdf2(HashAlgorithm.Sha1, {lit(p.encode().hex())}, {lit(s.encode().hex())}, {c}, {dk_len}).data",
+        g.kat_result(f"RFC 6070 c={c} dkLen={dk_len} P={len(p)} octets",
+              f"Crypto.pbkdf2(HashAlgorithm.Sha1, {lit(p.encode().hex())}, {lit(s.encode().hex())}, {c}, {dk_len})",
               want)
     return g
 
@@ -341,16 +370,16 @@ def rfc7914():
     t = re.sub(r"\n\n+Percival & Josefsson[^\n]*\n\x0c?\nRFC 7914[^\n]*\n", "\n", t)
     for m in re.finditer(r'PBKDF2-HMAC-SHA-256 \(P="([^"]*)", S="([^"]*)",\s+c=(\d+), dkLen=(\d+)\) =\n((?:\s+(?:[0-9a-f]{2} ?)+\n)+)', t):
         p, s, c, dk_len, dk = m.groups()
-        g.kat(f"RFC 7914 PBKDF2-SHA256 c={c}",
-              f"Crypto.pbkdf2(HashAlgorithm.Sha256, {lit(p.encode().hex())}, {lit(s.encode().hex())}, {c}, {dk_len}).data",
+        g.kat_result(f"RFC 7914 PBKDF2-SHA256 c={c}",
+              f"Crypto.pbkdf2(HashAlgorithm.Sha256, {lit(p.encode().hex())}, {lit(s.encode().hex())}, {c}, {dk_len})",
               re.sub(r"\s", "", dk))
     for m in re.finditer(r'scrypt \(P="([^"]*)", S="([^"]*)",\s+N=(\d+), r=(\d+), p=(\d+), dk[lL]en=(\d+)\) =\n((?:\s+(?:[0-9a-f]{2} ?)+\n)+)', t):
         p, s, n, r, par, dk_len, dk = m.groups()
         if int(n) > 16384:
             continue  # N = 2^20 needs 1 GiB and seconds of CPU
         log_n = int(n).bit_length() - 1
-        g.kat(f"RFC 7914 scrypt N={n} r={r} p={par}",
-              f"Crypto.scrypt({lit(p.encode().hex())}, {lit(s.encode().hex())}, {log_n}, {r}, {par}, {dk_len}).data",
+        g.kat_result(f"RFC 7914 scrypt N={n} r={r} p={par}",
+              f"Crypto.scrypt({lit(p.encode().hex())}, {lit(s.encode().hex())}, {log_n}, {r}, {par}, {dk_len})",
               re.sub(r"\s", "", dk))
     return g
 
@@ -369,7 +398,7 @@ def gen_mac_kdf():
     g.raw("total += 1")
     write("crypto_mac_kdf_kat", "HMAC, HKDF, PBKDF2 and scrypt known-answer tests.",
           "RFC 2202, RFC 4231, RFC 5869, RFC 6070 and RFC 7914",
-          [rfc2202(), rfc4231(), g, rfc5869(), rfc6070(), rfc7914()])
+          [rfc2202(), rfc4231(), g, rfc5869(), rfc6070(), rfc7914()], results=True)
 
 
 # ── AEAD ─────────────────────────────────────────────────────────────────
@@ -401,11 +430,11 @@ def gen_aead():
     ct = hexdump(s, "Ciphertext:")
     tag = re.search(r"Tag:\s*\n?\s*((?:[0-9a-f]{2}:?)+)", s[s.index("Ciphertext:"):]).group(1).replace(":", "")
     nonce = fixed + iv
-    g.kat("RFC 8439 2.8.2 seal",
-          f"Crypto.seal(AeadAlgorithm.ChaCha20Poly1305, {lit(key)}, {lit(nonce)}, {lit(pt)}, {lit(aad)}).data",
+    g.kat_result("RFC 8439 2.8.2 seal",
+          f"Crypto.seal(AeadAlgorithm.ChaCha20Poly1305, {lit(key)}, {lit(nonce)}, {lit(pt)}, {lit(aad)})",
           ct + tag)
-    g.kat("RFC 8439 2.8.2 open",
-          f"Crypto.open(AeadAlgorithm.ChaCha20Poly1305, {lit(key)}, {lit(nonce)}, {lit(ct + tag)}, {lit(aad)}).data",
+    g.kat_result("RFC 8439 2.8.2 open",
+          f"Crypto.open(AeadAlgorithm.ChaCha20Poly1305, {lit(key)}, {lit(nonce)}, {lit(ct + tag)}, {lit(aad)})",
           pt)
     start = t.rindex("A.5.  ChaCha20-Poly1305 AEAD Decryption")
     s = t[start:t.index("Appendix B.", start)]
@@ -415,12 +444,12 @@ def gen_aead():
     aad = hexdump(s, "The AAD:")
     tag = hexdump(s, "Received Tag:")
     pt = hexdump(s, "Plaintext::")
-    g.kat("RFC 8439 A.5 open",
-          f"Crypto.open(AeadAlgorithm.ChaCha20Poly1305, {lit(key)}, {lit(nonce)}, {lit(ct + tag)}, {lit(aad)}).data",
+    g.kat_result("RFC 8439 A.5 open",
+          f"Crypto.open(AeadAlgorithm.ChaCha20Poly1305, {lit(key)}, {lit(nonce)}, {lit(ct + tag)}, {lit(aad)})",
           pt)
     bad_tag = tag[:-2] + ("00" if tag[-2:] != "00" else "01")
     g.check("RFC 8439 A.5 with a corrupted tag is an authentication error",
-            f"Crypto.open(AeadAlgorithm.ChaCha20Poly1305, {lit(key)}, {lit(nonce)}, {lit(ct + bad_tag)}, {lit(aad)}).error == 9004")
+            f"authentication_failed(Crypto.open(AeadAlgorithm.ChaCha20Poly1305, {lit(key)}, {lit(nonce)}, {lit(ct + bad_tag)}, {lit(aad)}))")
     groups.append(g)
 
     g = Group("AES-256-GCM NIST CAVP encrypt")
@@ -434,11 +463,11 @@ def gen_aead():
             continue
         seen[sect] = seen.get(sect, 0) + 1
         label = f"GCM PTlen={hdr['PTlen']} AADlen={hdr['AADlen']} Count={r['Count']}"
-        g.kat(label + " seal",
-              f"Crypto.seal(AeadAlgorithm.Aes256Gcm, {lit(r['Key'])}, {lit(r['IV'])}, {lit(r['PT'])}, {lit(r['AAD'])}).data",
+        g.kat_result(label + " seal",
+              f"Crypto.seal(AeadAlgorithm.Aes256Gcm, {lit(r['Key'])}, {lit(r['IV'])}, {lit(r['PT'])}, {lit(r['AAD'])})",
               r["CT"] + r["Tag"])
-        g.kat(label + " open",
-              f"Crypto.open(AeadAlgorithm.Aes256Gcm, {lit(r['Key'])}, {lit(r['IV'])}, {lit(r['CT'] + r['Tag'])}, {lit(r['AAD'])}).data",
+        g.kat_result(label + " open",
+              f"Crypto.open(AeadAlgorithm.Aes256Gcm, {lit(r['Key'])}, {lit(r['IV'])}, {lit(r['CT'] + r['Tag'])}, {lit(r['AAD'])})",
               r["PT"])
     groups.append(g)
 
@@ -455,12 +484,12 @@ def gen_aead():
         label = f"GCM decrypt PTlen={hdr['PTlen']} AADlen={hdr['AADlen']} Count={r['Count']}"
         call = f"Crypto.open(AeadAlgorithm.Aes256Gcm, {lit(r['Key'])}, {lit(r['IV'])}, {lit(r['CT'] + r['Tag'])}, {lit(r['AAD'])})"
         if "FAIL" in r:
-            g.check(label + " FAIL", f"{call}.error == 9004")
+            g.check(label + " FAIL", f"authentication_failed({call})")
         else:
-            g.kat(label, call + ".data", r["PT"])
+            g.kat_result(label, call, r["PT"])
     groups.append(g)
     write("crypto_aead_kat", "Authenticated encryption known-answer tests.",
-          "RFC 8439 and NIST CAVP gcmEncryptExtIV256 / gcmDecrypt256", groups)
+          "RFC 8439 and NIST CAVP gcmEncryptExtIV256 / gcmDecrypt256", groups, results=True)
 
 
 # ── Encoding ─────────────────────────────────────────────────────────────
