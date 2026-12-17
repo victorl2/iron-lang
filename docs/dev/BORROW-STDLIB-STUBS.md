@@ -39,7 +39,7 @@ apply to; the rest were checked by signature.
 | `http` | 54 | 42 | 0 | #969, 2026-12-06 | servers, connections and clients are descriptors or `Int` handles; requests and responses are new values. The poller is an `Int` handle |
 | `websocket` | 19 | 19 | 0 | #969, 2026-12-06 | as `http` |
 | `crypto` | 26 | 12 | 0 | #969, 2026-12-06 | results are new values. A hasher is an `Int` handle |
-| `mysql` | 51 | 25 | 0 | #969, 2026-12-06 | connections, statements, results and pools are `Int` handles; parameters are read during the call |
+| `mysql` | 51 | 25 | 0 | #969, 2026-12-06; #1885, 2026-12-17 | connections, statements, results and pools are `Int` handles; parameters are read during the call. The failure records (`MysqlFailure`) and the `(value, status)` pairs of the readers are new values |
 | `raylib` | 709 | 698 | 329 | #969, 2026-12-06; threads 2026-12-07 | the three calls that keep an audio callback, and the 265 that must run on the main thread: see "raylib and threads", where every binding is classified from the C. 72 stubs consume a resource: see "Handles" |
 
 1,082 foreign functions in all; 354 declare a summary. The count of foreign
@@ -151,12 +151,18 @@ reasons found in the C and in the wrappers:
    called by the `drop` of the object that owns the handle (`Hasher`,
    `JsonBuffer`, the poller's core, `MysqlConn`, `MysqlStmt`, `MysqlResult`,
    `MysqlPool`), and once more by `MysqlPool.run` on a result it has just
-   made. The language already runs a `drop` once, after the last use.
-   There is no binding left to mark as consumed.
+   made. Since #1885 the four MySQL stubs have one more caller each: the
+   function that turns a handle into a `Result` (`MysqlFailure.of_conn`,
+   `of_result`, `of_pool` and `MysqlConn.prepare`) frees the
+   handle of a failed operation and returns the `Err`, so no object is ever
+   built around it and no `drop` runs for it. The language already runs a
+   `drop` once, after the last use. There is no binding left to mark as
+   consumed.
 2. **Every public `close` leaves a value that is safe to use.**
    `MysqlConn.close`, `MysqlStmt.close`, `MysqlPool.close` and
    `HttpPoller.close` shut the connection down and keep the C object until
-   the `drop`; later calls return an error. `FileHandle.close` sets the
+   the `drop`; later calls return an error (for MySQL an `Err` of
+   `MysqlError.Closed`, `StatementClosed` or `PoolClosed`). `FileHandle.close` sets the
    descriptor to -1. Sockets, listeners and servers are descriptors held
    by value, and a closed one fails with an error. Code is written against
    this: `poller.closed()` after `poller.close()`, and closing a listener

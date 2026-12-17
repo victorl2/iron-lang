@@ -8,24 +8,74 @@ import os
 
 var failures = 0
 
-func is_int(v: Int?, want: Int) -> Bool {
-    return v != null and v == want
+-- The variant of a MysqlError with its numbers: "Server 1064 42000",
+-- "Network 1013", "ParamCount 2 1", "Closed".
+func kind(e: MysqlError) -> String {
+    return match e {
+        MysqlError.Server(code, state, _) -> "Server {code} {state}"
+        MysqlError.Network(class, _, _, _) -> "Network {class}"
+        MysqlError.Tls(_, _) -> "Tls"
+        MysqlError.Protocol(_) -> "Protocol"
+        MysqlError.PacketTooLarge(_, _) -> "PacketTooLarge"
+        MysqlError.StatementTooLarge(_, _) -> "StatementTooLarge"
+        MysqlError.Closed -> "Closed"
+        MysqlError.StatementClosed -> "StatementClosed"
+        MysqlError.Auth(_) -> "Auth"
+        MysqlError.InsecureAuth(_) -> "InsecureAuth"
+        MysqlError.TlsRequired -> "TlsRequired"
+        MysqlError.ParamCount(want, given) -> "ParamCount {want} {given}"
+        MysqlError.InvalidArgument(_) -> "InvalidArgument"
+        MysqlError.BadUrl(_) -> "BadUrl"
+        MysqlError.PoolTimeout(_, _) -> "PoolTimeout"
+        MysqlError.PoolClosed -> "PoolClosed"
+        MysqlError.ResultTooLarge -> "ResultTooLarge"
+        MysqlError.LocalInfile -> "LocalInfile"
+        MysqlError.OutOfMemory -> "OutOfMemory"
+        MysqlError.Unavailable -> "Unavailable"
+    }
 }
 
-func is_uint(v: UInt?, want: UInt) -> Bool {
-    return v != null and v == want
+-- The text an error carries, "" for a variant without one.
+func message_of(e: MysqlError) -> String {
+    return match e {
+        MysqlError.Server(_, _, message) -> message
+        MysqlError.Network(_, _, message, _) -> message
+        MysqlError.Protocol(message) -> message
+        MysqlError.Auth(message) -> message
+        MysqlError.InsecureAuth(message) -> message
+        MysqlError.InvalidArgument(message) -> message
+        MysqlError.BadUrl(message) -> message
+        else -> ""
+    }
 }
 
-func is_float(v: Float?, want: Float) -> Bool {
-    return v != null and v == want
+-- How a statement failed (kind), "" when it did not.
+func failure(r: Result[MysqlResult, MysqlError]) -> String {
+    return match r {
+        Result.Ok(_) -> ""
+        Result.Err(e) -> kind(e)
+    }
 }
 
-func is_text(v: String?, want: String) -> Bool {
-    return v != null and v == want
+func outcome(r: Result[Void, MysqlError]) -> String {
+    return match r {
+        Result.Ok(_) -> ""
+        Result.Err(e) -> kind(e)
+    }
 }
 
-func is_bool(v: Bool?, want: Bool) -> Bool {
-    return v != null and v == want
+func is_int(r: Result[Int?, MysqlReadError], want: Int) -> Bool {
+    return match r {
+        Result.Ok(v) -> v != null and v == want
+        Result.Err(_) -> false
+    }
+}
+
+func is_text(r: Result[String?, MysqlReadError], want: String) -> Bool {
+    return match r {
+        Result.Ok(v) -> v != null and v == want
+        Result.Err(_) -> false
+    }
 }
 
 func check(cond: Bool, what: String) {
@@ -55,50 +105,38 @@ func pattern(n: Int) -> String {
     return whole + rest
 }
 
-func main() {
-    val url = OS.env_or("IRON_MYSQL_URL", "")
-    if url == "" {
-        println("SKIP: IRON_MYSQL_URL is not set")
-        return
-    }
-    var conn = Mysql.connect_url(url)
-    check(conn.ok(), "connect: {conn.error.message}")
-    if conn.error.failed() {
-        return
-    }
-    val maxp = conn.query("SELECT @@max_allowed_packet")
-    val server_max = maxp.int(0, 0)
-    if server_max == null or server_max < 64 * 1024 * 1024 {
+-- Every statement that must work is taken with `try`: an unexpected
+-- failure ends the run and main reports it.
+func run(url: String) -> Result[Void, MysqlError] {
+    var conn = try Mysql.connect_url(url)
+    val maxp = try conn.query("SELECT @@max_allowed_packet")
+    val server_max = maxp.int_or(0, 0, 0)
+    if server_max < 64 * 1024 * 1024 {
         println("SKIP: server max_allowed_packet is below 64 MB")
-        return
+        return Result.Ok()
     }
-    conn.run("DROP TABLE IF EXISTS iron_blobs")
-    check(conn.run("CREATE TABLE iron_blobs (id INT PRIMARY KEY, data LONGBLOB)").ok(), "create table")
+    try conn.run("DROP TABLE IF EXISTS iron_blobs")
+    try conn.run("CREATE TABLE iron_blobs (id INT PRIMARY KEY, data LONGBLOB)")
 
     val sizes = [16777210, 16777215, 16777216, 20 * 1024 * 1024, 33554433]
     var id = 0
     for size in sizes {
         id += 1
         val data = pattern(size)
-        val ins = conn.exec("INSERT INTO iron_blobs (id, data) VALUES (?, ?)", [MysqlValue.Int(id), MysqlValue.Bytes(data)])
-        check(ins.ok(), "insert {size} bytes: {ins.error.message}")
-        val bin = conn.exec("SELECT data, LENGTH(data) FROM iron_blobs WHERE id = ?", [MysqlValue.Int(id)])
-        check(bin.ok() and is_int(bin.int(0, 1), size), "binary read length {size}: {bin.error.message}")
+        val _ = try conn.exec("INSERT INTO iron_blobs (id, data) VALUES (?, ?)", [MysqlValue.Int(id), MysqlValue.Bytes(data)])
+        val bin = try conn.exec("SELECT data, LENGTH(data) FROM iron_blobs WHERE id = ?", [MysqlValue.Int(id)])
+        check(is_int(bin.int(0, 1), size), "binary read length {size}")
         check(is_text(bin.bytes(0, 0), data), "binary read content {size}")
-        val txt = conn.query("SELECT data FROM iron_blobs WHERE id = {id}")
-        check(txt.ok() and is_text(txt.bytes(0, 0), data), "text read content {size}: {txt.error.message}")
+        val txt = try conn.query("SELECT data FROM iron_blobs WHERE id = {id}")
+        check(is_text(txt.bytes(0, 0), data), "text read content {size}")
     }
 
     -- Rows whose payload is exactly 0xFFFFFF bytes and one more: a 1-column
     -- text row of n bytes has a 4-byte length prefix.
     for n in [16777211, 16777212] {
-        val r = conn.query("SELECT REPEAT('x', {n})")
-        val s = r.text(0, 0)
-        if s != null {
-            check(s.byte_len() == n and s.starts_with("xxx"), "text row of {n + 4} bytes")
-        } else {
-            check(false, "text row of {n + 4} bytes: {r.error.message}")
-        }
+        val r = try conn.query("SELECT REPEAT('x', {n})")
+        val s = r.text_or(0, 0, "")
+        check(s.byte_len() == n and s.starts_with("xxx"), "text row of {n + 4} bytes")
     }
 
     -- A query string of exactly 0xFFFFFF payload bytes (command byte + SQL)
@@ -107,28 +145,58 @@ func main() {
     val suffix = "')"
     val fill = 16777215 - 1 - prefix.byte_len() - suffix.byte_len()
     val big_sql = prefix + "y".repeat(fill) + suffix
-    val exact = conn.query(big_sql)
-    check(exact.ok() and is_int(exact.int(0, 0), fill), "query payload of exactly 0xFFFFFF bytes: {exact.error.message}")
+    val exact = try conn.query(big_sql)
+    check(is_int(exact.int(0, 0), fill), "query payload of exactly 0xFFFFFF bytes")
 
-    -- Over the server's max_allowed_packet: refused before sending, and the
-    -- connection stays usable.
+    -- Over the server's max_allowed_packet: StatementTooLarge with the size
+    -- and the server's limit. Nothing was sent, so the connection stays
+    -- usable, which the next query shows.
     val too_big = pattern(server_max + 1)
-    val refused = conn.exec("INSERT INTO iron_blobs (id, data) VALUES (?, ?)", [MysqlValue.Int(99), MysqlValue.Bytes(too_big)])
-    check(refused.error.code == 7003, "statement over the server's max_allowed_packet is 7003 (got {refused.error.code})")
-    check(conn.is_open() and conn.ping().ok(), "connection usable after the refusal")
+    match conn.exec("INSERT INTO iron_blobs (id, data) VALUES (?, ?)", [MysqlValue.Int(99), MysqlValue.Bytes(too_big)]) {
+        Result.Ok(_) -> check(false, "a statement over the server's max_allowed_packet is refused")
+        Result.Err(e) -> {
+            match e {
+                MysqlError.StatementTooLarge(size, limit) -> check(size > server_max and limit == server_max, "StatementTooLarge has the size and the server's limit ({size}, {limit})")
+                else -> check(false, "a statement over the server's max_allowed_packet is StatementTooLarge (got {kind(e)})")
+            }
+        }
+    }
+    check(conn.is_open(), "connection open after the refusal")
+    try conn.ping()
+    val still = try conn.query("SELECT COUNT(*) FROM iron_blobs")
+    check(is_int(still.int(0, 0), 5), "and it answers the next query")
 
-    -- The client's own limit: a row larger than it ends the connection with
-    -- an error value.
-    val (base, _) = Mysql.parse_url(url)
-    var small = base
+    -- The client's own limit: a row larger than it is PacketTooLarge with
+    -- the size and the limit, and the connection is no longer usable.
+    var small = try Mysql.parse_url(url)
     small.max_allowed_packet = 1024 * 1024
-    var limited = Mysql.connect(small)
-    check(limited.ok(), "connect with a 1 MB client limit")
-    val over = limited.query("SELECT REPEAT('z', 2000000)")
-    check(over.error.code == 7003, "row over the client limit is 7003 (got {over.error.code})")
-    check(not limited.is_open(), "connection closed after exceeding the client limit")
+    var limited = try Mysql.connect(small)
+    match limited.query("SELECT REPEAT('z', 2000000)") {
+        Result.Ok(_) -> check(false, "a row over the client limit is refused")
+        Result.Err(e) -> {
+            match e {
+                MysqlError.PacketTooLarge(size, limit) -> check(size > limit and limit == 1024 * 1024, "PacketTooLarge has the size and the limit ({size}, {limit})")
+                else -> check(false, "a row over the client limit is PacketTooLarge (got {kind(e)})")
+            }
+        }
+    }
+    check(not limited.is_open(), "connection not usable after exceeding the client limit")
+    check(failure(limited.query("SELECT 1")) == "Closed", "and its next query is Closed")
 
-    conn.run("DROP TABLE iron_blobs")
+    try conn.run("DROP TABLE iron_blobs")
+    return Result.Ok()
+}
+
+func main() {
+    val url = OS.env_or("IRON_MYSQL_URL", "")
+    if url == "" {
+        println("SKIP: IRON_MYSQL_URL is not set")
+        return
+    }
+    match run(url) {
+        Result.Ok(_) -> {}
+        Result.Err(e) -> check(false, "unexpected failure: {kind(e)} {message_of(e)}")
+    }
     if failures == 0 {
         println("PASS blobs")
     } else {

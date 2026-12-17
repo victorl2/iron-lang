@@ -2431,11 +2431,14 @@ int iron_build(const char *source_path, const char *output_path,
         opts.use_tls = false;
 #endif
     }
-    if (imports_http || imports_websocket) {
+    bool imports_mysql = iron_detect_import(source, source_path, "mysql", &detect_arena);
+    if (imports_http || imports_websocket || imports_mysql) {
         /* TlsError (see stdlib_prepend.c). */
         stdlib_prepended_lines +=
             prepend_marked_file(&source, base_dir, "stdlib/tls.iron",
                                 line_markers);
+    }
+    if (imports_http || imports_websocket) {
         stdlib_prepended_lines +=
             prepend_marked_file(&source, base_dir, "stdlib/http.iron",
                                 line_markers);
@@ -2470,7 +2473,7 @@ int iron_build(const char *source_path, const char *output_path,
 
     /* MySQL client: native protocol over TCP with TLS and the hashing its
      * authentication needs from libcrypto, so it links OpenSSL like http. */
-    if (iron_detect_import(source, source_path, "mysql", &detect_arena)) {
+    if (imports_mysql) {
         opts.use_mysql = true;
         opts.wants_tls = true;
 #ifdef IRON_CLI_HAVE_OPENSSL

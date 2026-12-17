@@ -1,9 +1,13 @@
 -- Database access: schema migrations and the item repository.
 --
--- Every function borrows from the shared shared MysqlPool. A single statement
+-- Every function borrows from the shared MysqlPool. A single statement
 -- goes through db.exec (one borrowed connection, retried by the pool when a
 -- pooled connection turns out to be dead); multi-statement work acquires a
 -- connection and runs in a transaction that is rolled back on any error.
+--
+-- A function fails with the MysqlError of the statement that failed. What
+-- is not a failure of the database is in the value: an item that does not
+-- exist is null, and a stock change says what it did (StockOutcome).
 import mysql
 import time
 
@@ -50,60 +54,165 @@ func migrations() -> [[String]] {
     ]
 }
 
-pub object MigrationResult {
-    pub val error: MysqlError
+-- The number of the server's error, 0 when the error is not the server's.
+func server_code(e: MysqlError) -> Int {
+    return match e {
+        MysqlError.Server(code, _, _) -> code
+        else -> 0
+    }
+}
+
+-- A number for the log: the server's error number, the class of a network
+-- failure (1001 refused, 1004 timeout, ...), 0 for anything else.
+pub func mysql_error_code(e: MysqlError) -> Int {
+    return match e {
+        MysqlError.Server(code, _, _) -> code
+        MysqlError.Network(class, _, _, _) -> class
+        else -> 0
+    }
+}
+
+func tls_error_text(e: TlsError) -> String {
+    return match e {
+        TlsError.Unavailable -> "built without TLS"
+        TlsError.InvalidArgument(name) -> "invalid TLS setting: {name}"
+        TlsError.Context(_, text) -> "TLS context: {text}"
+        TlsError.TrustStore(file, _, text) -> "TLS trust roots {file}: {text}"
+        TlsError.Certificate(file, _, text) -> "TLS certificate {file}: {text}"
+        TlsError.PrivateKey(file, _, text) -> "TLS private key {file}: {text}"
+        TlsError.Handshake(_, text, _) -> "TLS handshake: {text}"
+        TlsError.Verify(_, _, text) -> "TLS certificate not accepted: {text}"
+        TlsError.Read(_, text, _) -> "TLS read: {text}"
+        TlsError.Write(_, text, _) -> "TLS write: {text}"
+        TlsError.ClosedByPeer(phase) -> "TLS connection closed by the server during {phase}"
+        TlsError.TimedOut(phase) -> "TLS {phase} timed out"
+        TlsError.OutOfMemory -> "out of memory"
+    }
+}
+
+-- What went wrong, for the log and for /readyz.
+pub func mysql_error_text(e: MysqlError) -> String {
+    return match e {
+        MysqlError.Server(_, _, message) -> message
+        MysqlError.Network(_, _, message, _) -> message
+        MysqlError.Tls(tls, _) -> tls_error_text(tls)
+        MysqlError.Protocol(message) -> message
+        MysqlError.PacketTooLarge(size, limit) -> "a packet of {size} bytes from the server exceeds max_allowed_packet ({limit})"
+        MysqlError.StatementTooLarge(size, limit) -> "a statement of {size} bytes exceeds the server's max_allowed_packet ({limit})"
+        MysqlError.Closed -> "the connection is closed"
+        MysqlError.StatementClosed -> "the statement is closed"
+        MysqlError.Auth(message) -> message
+        MysqlError.InsecureAuth(message) -> message
+        MysqlError.TlsRequired -> "TLS is required and the server does not offer it"
+        MysqlError.ParamCount(wanted, given) -> "the statement has {wanted} placeholders and {given} parameters were given"
+        MysqlError.InvalidArgument(message) -> message
+        MysqlError.BadUrl(message) -> message
+        MysqlError.PoolTimeout(waited, size) -> "no free connection after {waited} ms (all {size} connections of the pool are in use)"
+        MysqlError.PoolClosed -> "the pool is closed"
+        MysqlError.ResultTooLarge -> "the result does not fit in memory"
+        MysqlError.LocalInfile -> "the server asked for a local file"
+        MysqlError.OutOfMemory -> "out of memory"
+        MysqlError.Unavailable -> "built without TLS"
+    }
+}
+
+-- HTTP status for a database failure: a lost connection, a pool with no
+-- free connection and a statement the server stopped are temporary (503),
+-- anything else is a server error (500).
+pub func db_status(e: MysqlError) -> Int {
+    return match e {
+        MysqlError.Network(_, _, _, _) -> 503
+        MysqlError.Tls(_, _) -> 503
+        MysqlError.Protocol(_) -> 503
+        MysqlError.PacketTooLarge(_, _) -> 503
+        MysqlError.Closed -> 503
+        MysqlError.PoolTimeout(_, _) -> 503
+        MysqlError.PoolClosed -> 503
+        MysqlError.Server(code, _, _) -> server_status(code)
+        else -> 500
+    }
+}
+
+func server_status(code: Int) -> Int {
+    -- The server errors that end the session (shutdown, aborted or killed
+    -- connection, idle timeout).
+    if code == 1053 or code == 1077 or code == 1078 or code == 1079 or code == 1080 or code == 1152 or
+        code == 1153 or code == 1184 or code == 1927 or code == 3169 or code == 4031 {
+        return 503
+    }
+    -- 3024: the server stopped a SELECT at max_execution_time.
+    if code == 3024 {
+        return 503
+    }
+    return 500
+}
+
+-- Undo the open transaction after a failure. When the rollback fails too
+-- the state of the session is not known, so the connection is closed
+-- rather than handed back to the pool.
+func abandon(var conn: MysqlConn) {
+    if conn.rollback().is_err() {
+        conn.close()
+    }
+}
+
+pub object Migration {
     pub val applied: Int
     pub val version: Int
 }
 
+pub enum MigrateError {
+    -- Another instance held the schema lock for 30 seconds.
+    LockTimeout,
+    Database(MysqlError),
+}
+
 -- Bring the schema up to date. Concurrent instances serialize on a named
 -- lock, so only one of them runs a given version.
-pub func migrate(db: shared MysqlPool) -> MigrationResult {
-    var conn = db.acquire()
-    if conn.error.failed() {
-        return MigrationResult(conn.error, 0, 0)
+pub func migrate(db: shared MysqlPool) -> Result[Migration, MigrateError] {
+    val done = match migrate_under_lock(db) {
+        Result.Ok(m) -> m
+        Result.Err(e) -> return Result.Err(MigrateError.Database(e))
     }
-    val lock = conn.query("SELECT GET_LOCK('inventory_schema', 30)")
-    if lock.failed() {
-        return MigrationResult(lock.error, 0, 0)
+    if done == null {
+        return Result.Err(MigrateError.LockTimeout)
     }
+    return Result.Ok(done)
+}
+
+-- null when the schema lock could not be taken.
+func migrate_under_lock(db: shared MysqlPool) -> Result[Migration?, MysqlError] {
+    var conn = try db.acquire()
+    val lock = try conn.query("SELECT GET_LOCK('inventory_schema', 30)")
     if lock.int_or(0, 0, 0) != 1 {
-        return MigrationResult(MysqlError(7002, "", "timed out waiting for the schema lock", false), 0, 0)
+        return Result.Ok(null)
     }
-    val created = conn.run("CREATE TABLE IF NOT EXISTS schema_migrations (version INT NOT NULL PRIMARY KEY, applied_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)) ENGINE=InnoDB")
-    if created.failed() {
-        conn.run("DO RELEASE_LOCK('inventory_schema')")
-        return MigrationResult(created, 0, 0)
+    val done = apply_migrations(conn)
+    -- The lock belongs to the session. If it cannot be released the
+    -- session is ended, which releases it: a connection that went back to
+    -- the pool holding the lock would block every other instance.
+    if conn.run("DO RELEASE_LOCK('inventory_schema')").is_err() {
+        conn.close()
     }
-    val current_res = conn.query("SELECT COALESCE(MAX(version), 0) FROM schema_migrations")
-    if current_res.failed() {
-        conn.run("DO RELEASE_LOCK('inventory_schema')")
-        return MigrationResult(current_res.error, 0, 0)
-    }
+    return Result.Ok(try done)
+}
+
+func apply_migrations(var conn: MysqlConn) -> Result[Migration, MysqlError] {
+    try conn.run("CREATE TABLE IF NOT EXISTS schema_migrations (version INT NOT NULL PRIMARY KEY, applied_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)) ENGINE=InnoDB")
+    val current_res = try conn.query("SELECT COALESCE(MAX(version), 0) FROM schema_migrations")
     val current = current_res.int_or(0, 0, 0)
     val all = migrations()
     var applied = 0
-    var version = current
     var v = current
     while v < all.len() {
         for stmt in all[v] {
-            val err = conn.run(stmt)
-            if err.failed() {
-                conn.run("DO RELEASE_LOCK('inventory_schema')")
-                return MigrationResult(err, applied, version)
-            }
+            try conn.run(stmt)
         }
-        val rec = conn.exec("INSERT INTO schema_migrations (version) VALUES (?)", [MysqlValue.Int(v + 1)])
-        if rec.failed() {
-            conn.run("DO RELEASE_LOCK('inventory_schema')")
-            return MigrationResult(rec.error, applied, version)
-        }
+        try conn.exec("INSERT INTO schema_migrations (version) VALUES (?)", [MysqlValue.Int(v + 1)])
         applied += 1
-        version = v + 1
         v += 1
     }
-    conn.run("DO RELEASE_LOCK('inventory_schema')")
-    return MigrationResult(MysqlError(0, "", "", false), applied, version)
+    return Result.Ok(Migration(applied, v))
 }
 
 -- ── Items ─────────────────────────────────────────────────────────────────
@@ -136,41 +245,6 @@ func item_at(res: *MysqlResult, row: Int) -> Item {
         res.text_or(row, 7, ""))
 }
 
--- Outcome of a repository call: `status` is the HTTP status the API should
--- answer with when `error` is set (404, 409, 422, 503, 500).
-pub object ItemResult {
-    pub val item: Item
-    pub val found: Bool
-    pub val status: Int
-    pub val error: MysqlError
-    pub val message: String
-}
-
-func no_item() -> Item {
-    return Item(0, "", "", "", 0, 0, "", "")
-}
-
-func ok_error() -> MysqlError {
-    return MysqlError(0, "", "", false)
-}
-
--- HTTP status for a database failure: connection problems are temporary
--- (503), anything else is a server error (500).
-pub func db_status(err: MysqlError) -> Int {
-    if err.is_connection_error() or err.code == 7009 or err.code == 7010 or err.code == 7004 {
-        return 503
-    }
-    -- 3024: the server stopped a SELECT at max_execution_time.
-    if err.code == 3024 {
-        return 503
-    }
-    return 500
-}
-
-func db_failure(err: MysqlError) -> ItemResult {
-    return ItemResult(no_item(), false, db_status(err), err, "database unavailable")
-}
-
 pub object NewItem {
     pub val sku: String
     pub val name: String
@@ -179,56 +253,81 @@ pub object NewItem {
     pub val quantity: Int
 }
 
--- Insert an item and, when it starts with stock, its opening movement, in
--- one transaction.
-pub func create_item(db: shared MysqlPool, n: NewItem) -> ItemResult {
-    var conn = db.acquire()
-    if conn.error.failed() {
-        return db_failure(conn.error)
-    }
-    val begun = conn.begin()
-    if begun.failed() {
-        return db_failure(begun)
-    }
-    val ins = conn.exec("INSERT INTO items (sku, name, category, price_cents, quantity) VALUES (?, ?, ?, ?, ?)",
-        [MysqlValue.Text(n.sku), MysqlValue.Text(n.name), MysqlValue.Text(n.category),
-         MysqlValue.Int(n.price_cents), MysqlValue.Int(n.quantity)])
-    if ins.failed() {
-        conn.rollback()
-        if ins.error.code == 1062 {
-            return ItemResult(no_item(), false, 409, ins.error, "an item with this sku already exists")
-        }
-        return db_failure(ins.error)
-    }
-    val id = ins.last_insert_id()
-    if n.quantity != 0 {
-        val mv = conn.exec("INSERT INTO stock_movements (item_id, delta, reason) VALUES (?, ?, 'initial')",
-            [MysqlValue.Int(id), MysqlValue.Int(n.quantity)])
-        if mv.failed() {
-            conn.rollback()
-            return db_failure(mv.error)
-        }
-    }
-    val committed = conn.commit()
-    if committed.failed() {
-        return db_failure(committed)
-    }
-    val res = conn.exec("SELECT " + ITEM_COLUMNS + " FROM items WHERE id = ?", [MysqlValue.Int(id)])
-    if res.failed() or res.row_count() == 0 {
-        return ItemResult(Item(id, n.sku, n.name, n.category, n.price_cents, n.quantity, "", ""), true, 201, ok_error(), "")
-    }
-    return ItemResult(item_at(res, 0), true, 201, ok_error(), "")
+pub enum CreateError {
+    -- An item with this sku exists already.
+    DuplicateSku,
+    Database(MysqlError),
 }
 
-pub func get_item(db: shared MysqlPool, id: Int) -> ItemResult {
-    val res = db.exec("SELECT " + ITEM_COLUMNS + " FROM items WHERE id = ?", [MysqlValue.Int(id)])
-    if res.failed() {
-        return db_failure(res.error)
+-- Insert an item and, when it starts with stock, its opening movement, in
+-- one transaction.
+pub func create_item(db: shared MysqlPool, n: NewItem) -> Result[Item, CreateError] {
+    return match insert_item(db, n) {
+        Result.Ok(item) -> Result.Ok(item)
+        Result.Err(e) -> Result.Err(create_error(e))
     }
+}
+
+func create_error(e: MysqlError) -> CreateError {
+    -- 1062: duplicate key. The sku is the only unique key written.
+    if server_code(e) == 1062 {
+        return CreateError.DuplicateSku
+    }
+    return CreateError.Database(e)
+}
+
+func insert_item(db: shared MysqlPool, n: NewItem) -> Result[Item, MysqlError] {
+    var conn = try db.acquire()
+    val id = match insert_item_rows(conn, n) {
+        Result.Ok(id) -> id
+        Result.Err(e) -> {
+            abandon(conn)
+            return Result.Err(e)
+        }
+    }
+    -- The item is stored. Reading it back gives the timestamps the server
+    -- set; if that read fails the item is answered without them rather
+    -- than reported as not created.
+    val stored = match find_item_on(conn, id) {
+        Result.Ok(item) -> item
+        Result.Err(_) -> null
+    }
+    if stored == null {
+        return Result.Ok(Item(id, n.sku, n.name, n.category, n.price_cents, n.quantity, "", ""))
+    }
+    return Result.Ok(stored)
+}
+
+-- The transaction of insert_item: the id of the new item.
+func insert_item_rows(var conn: MysqlConn, n: NewItem) -> Result[Int, MysqlError] {
+    try conn.begin()
+    val ins = try conn.exec("INSERT INTO items (sku, name, category, price_cents, quantity) VALUES (?, ?, ?, ?, ?)",
+        [MysqlValue.Text(n.sku), MysqlValue.Text(n.name), MysqlValue.Text(n.category),
+         MysqlValue.Int(n.price_cents), MysqlValue.Int(n.quantity)])
+    val id = ins.last_insert_id()
+    if n.quantity != 0 {
+        try conn.exec("INSERT INTO stock_movements (item_id, delta, reason) VALUES (?, ?, 'initial')",
+            [MysqlValue.Int(id), MysqlValue.Int(n.quantity)])
+    }
+    try conn.commit()
+    return Result.Ok(id)
+}
+
+func find_item_on(var conn: MysqlConn, id: Int) -> Result[Item?, MysqlError] {
+    val res = try conn.exec("SELECT " + ITEM_COLUMNS + " FROM items WHERE id = ?", [MysqlValue.Int(id)])
     if res.row_count() == 0 {
-        return ItemResult(no_item(), false, 404, ok_error(), "item not found")
+        return Result.Ok(null)
     }
-    return ItemResult(item_at(res, 0), true, 200, ok_error(), "")
+    return Result.Ok(item_at(res, 0))
+}
+
+-- The item, or null when there is none with this id.
+pub func get_item(db: shared MysqlPool, id: Int) -> Result[Item?, MysqlError] {
+    val res = try db.exec("SELECT " + ITEM_COLUMNS + " FROM items WHERE id = ?", [MysqlValue.Int(id)])
+    if res.row_count() == 0 {
+        return Result.Ok(null)
+    }
+    return Result.Ok(item_at(res, 0))
 }
 
 pub object ItemFilter {
@@ -252,8 +351,6 @@ pub object ItemFilter {
 pub object ItemPage {
     pub val items: [Item]
     pub val next_after: Int
-    pub val status: Int
-    pub val error: MysqlError
 }
 
 func escape_like(s: String) -> String {
@@ -261,7 +358,7 @@ func escape_like(s: String) -> String {
 }
 
 -- Keyset pagination on id: `after` is the last id of the previous page.
-pub func list_items(db: shared MysqlPool, f: ItemFilter) -> ItemPage {
+pub func list_items(db: shared MysqlPool, f: ItemFilter) -> Result[ItemPage, MysqlError] {
     var sql = "SELECT " + ITEM_COLUMNS + " FROM items WHERE id > ?"
     var params: [MysqlValue] = [MysqlValue.Int(f.after)]
     if f.category.len() > 0 {
@@ -282,11 +379,8 @@ pub func list_items(db: shared MysqlPool, f: ItemFilter) -> ItemPage {
     }
     sql = sql + " ORDER BY id LIMIT ?"
     params.push(MysqlValue.Int(f.limit + 1))
-    val res = db.exec(sql, params)
+    val res = try db.exec(sql, params)
     var items: [Item] = []
-    if res.failed() {
-        return ItemPage(items.take(), 0, db_status(res.error), res.error)
-    }
     var row = 0
     val n = res.row_count()
     while row < n and row < f.limit {
@@ -297,7 +391,7 @@ pub func list_items(db: shared MysqlPool, f: ItemFilter) -> ItemPage {
     if n > f.limit and items.len() > 0 {
         next_after = items[items.len() - 1].id
     }
-    return ItemPage(items.take(), next_after, 200, ok_error())
+    return Result.Ok(ItemPage(items.take(), next_after))
 }
 
 pub object ItemPatch {
@@ -312,7 +406,8 @@ pub object ItemPatch {
     }
 }
 
-pub func update_item(db: shared MysqlPool, id: Int, p: ItemPatch) -> ItemResult {
+-- The item after the change, or null when there is none with this id.
+pub func update_item(db: shared MysqlPool, id: Int, p: ItemPatch) -> Result[Item?, MysqlError] {
     var sets: [String] = []
     var params: [MysqlValue] = []
     val name = p.name
@@ -332,87 +427,76 @@ pub func update_item(db: shared MysqlPool, id: Int, p: ItemPatch) -> ItemResult 
     }
     if sets.len() > 0 {
         params.push(MysqlValue.Int(id))
-        val upd = db.exec("UPDATE items SET " + ", ".join(sets) + " WHERE id = ?", params)
-        if upd.failed() {
-            return db_failure(upd.error)
-        }
+        try db.exec("UPDATE items SET " + ", ".join(sets) + " WHERE id = ?", params)
     }
     return get_item(db, id)
 }
 
-pub object StockResult {
-    pub val item_id: Int
-    pub val quantity: Int
-    pub val movement_id: Int
-    pub val status: Int
-    pub val error: MysqlError
-    pub val message: String
-}
-
-func stock_failure(status: Int, err: MysqlError, message: String) -> StockResult {
-    return StockResult(0, 0, 0, status, err, message)
+-- What a stock change did.
+pub enum StockOutcome {
+    -- The change is stored: the new quantity and the id of the movement.
+    Moved(Int, Int),
+    -- No item has this id.
+    NoItem,
+    -- The stock would go below zero: the quantity in stock.
+    Insufficient(Int),
+    -- The new quantity would not fit in the column.
+    Overflow,
 }
 
 -- Lock the item row, check the new quantity, update it and record the
 -- movement, in one transaction. Deadlocks and lock wait timeouts are
 -- retried a few times.
-pub func adjust_stock(db: shared MysqlPool, id: Int, delta: Int, reason: String) -> StockResult {
-    var attempt = 0
-    while true {
+pub func adjust_stock(db: shared MysqlPool, id: Int, delta: Int, reason: String) -> Result[StockOutcome, MysqlError] {
+    var attempt = 1
+    var outcome = adjust_stock_once(db, id, delta, reason)
+    while attempt < 3 and lock_conflict(outcome) {
         attempt += 1
-        val r = adjust_stock_once(db, id, delta, reason)
-        if (r.error.code == 1213 or r.error.code == 1205) and attempt < 3 {
-            continue
-        }
-        return r
+        outcome = adjust_stock_once(db, id, delta, reason)
     }
-    return stock_failure(500, ok_error(), "unreachable")
+    return outcome
 }
 
-func adjust_stock_once(db: shared MysqlPool, id: Int, delta: Int, reason: String) -> StockResult {
-    var conn = db.acquire()
-    if conn.error.failed() {
-        return stock_failure(db_status(conn.error), conn.error, "database unavailable")
+-- 1213: deadlock, this transaction was the one rolled back. 1205: lock
+-- wait timeout.
+func lock_conflict(outcome: Result[StockOutcome, MysqlError]) -> Bool {
+    return match outcome {
+        Result.Ok(_) -> false
+        Result.Err(e) -> server_code(e) == 1213 or server_code(e) == 1205
     }
-    val begun = conn.begin()
-    if begun.failed() {
-        return stock_failure(db_status(begun), begun, "database unavailable")
+}
+
+func adjust_stock_once(db: shared MysqlPool, id: Int, delta: Int, reason: String) -> Result[StockOutcome, MysqlError] {
+    var conn = try db.acquire()
+    val outcome = stock_transaction(conn, id, delta, reason)
+    if outcome.is_err() {
+        abandon(conn)
     }
-    val cur = conn.exec("SELECT quantity FROM items WHERE id = ? FOR UPDATE", [MysqlValue.Int(id)])
-    if cur.failed() {
-        conn.rollback()
-        return stock_failure(db_status(cur.error), cur.error, "database unavailable")
-    }
+    return outcome
+}
+
+func stock_transaction(var conn: MysqlConn, id: Int, delta: Int, reason: String) -> Result[StockOutcome, MysqlError] {
+    try conn.begin()
+    val cur = try conn.exec("SELECT quantity FROM items WHERE id = ? FOR UPDATE", [MysqlValue.Int(id)])
     if cur.row_count() == 0 {
-        conn.rollback()
-        return stock_failure(404, ok_error(), "item not found")
+        abandon(conn)
+        return Result.Ok(StockOutcome.NoItem)
     }
-    val quantity = cur.int_or(0, 0, 0) + delta
+    val in_stock = cur.int_or(0, 0, 0)
+    val quantity = in_stock + delta
     if quantity < 0 {
-        conn.rollback()
-        return StockResult(id, quantity - delta, 0, 409, ok_error(), "insufficient stock")
+        abandon(conn)
+        return Result.Ok(StockOutcome.Insufficient(in_stock))
     }
     if quantity > 2147483647 {
-        conn.rollback()
-        return stock_failure(422, ok_error(), "quantity would overflow")
+        abandon(conn)
+        return Result.Ok(StockOutcome.Overflow)
     }
-    val upd = conn.exec("UPDATE items SET quantity = ? WHERE id = ?", [MysqlValue.Int(quantity), MysqlValue.Int(id)])
-    if upd.failed() {
-        conn.rollback()
-        return stock_failure(db_status(upd.error), upd.error, "database unavailable")
-    }
-    val mv = conn.exec("INSERT INTO stock_movements (item_id, delta, reason) VALUES (?, ?, ?)",
+    try conn.exec("UPDATE items SET quantity = ? WHERE id = ?", [MysqlValue.Int(quantity), MysqlValue.Int(id)])
+    val mv = try conn.exec("INSERT INTO stock_movements (item_id, delta, reason) VALUES (?, ?, ?)",
         [MysqlValue.Int(id), MysqlValue.Int(delta), MysqlValue.Text(reason)])
-    if mv.failed() {
-        conn.rollback()
-        return stock_failure(db_status(mv.error), mv.error, "database unavailable")
-    }
-    val movement_id = mv.last_insert_id()
-    val committed = conn.commit()
-    if committed.failed() {
-        return stock_failure(db_status(committed), committed, "database unavailable")
-    }
-    return StockResult(id, quantity, movement_id, 200, ok_error(), "")
+    try conn.commit()
+    return Result.Ok(StockOutcome.Moved(quantity, mv.last_insert_id()))
 }
 
 pub object Movement {
@@ -422,23 +506,15 @@ pub object Movement {
     pub val created_at: String
 }
 
-pub object MovementPage {
-    pub val movements: [Movement]
-    pub val status: Int
-    pub val error: MysqlError
-}
-
--- Newest first. 404 when the item does not exist.
-pub func list_movements(db: shared MysqlPool, item_id: Int, limit: Int) -> MovementPage {
-    var out: [Movement] = []
-    val res = db.exec("SELECT i.id, m.id, m.delta, m.reason, DATE_FORMAT(m.created_at, '%Y-%m-%dT%H:%i:%s.%fZ') FROM items i LEFT JOIN stock_movements m ON m.item_id = i.id WHERE i.id = ? ORDER BY m.id DESC LIMIT ?",
+-- The movements of an item, newest first, or null when the item does not
+-- exist.
+pub func list_movements(db: shared MysqlPool, item_id: Int, limit: Int) -> Result[[Movement]?, MysqlError] {
+    val res = try db.exec("SELECT i.id, m.id, m.delta, m.reason, DATE_FORMAT(m.created_at, '%Y-%m-%dT%H:%i:%s.%fZ') FROM items i LEFT JOIN stock_movements m ON m.item_id = i.id WHERE i.id = ? ORDER BY m.id DESC LIMIT ?",
         [MysqlValue.Int(item_id), MysqlValue.Int(limit)])
-    if res.failed() {
-        return MovementPage(out.take(), db_status(res.error), res.error)
-    }
     if res.row_count() == 0 {
-        return MovementPage(out.take(), 404, ok_error())
+        return Result.Ok(null)
     }
+    var out: [Movement] = []
     var row = 0
     while row < res.row_count() {
         if not res.is_null(row, 1) {
@@ -446,7 +522,7 @@ pub func list_movements(db: shared MysqlPool, item_id: Int, limit: Int) -> Movem
         }
         row += 1
     }
-    return MovementPage(out.take(), 200, ok_error())
+    return Result.Ok(out.take())
 }
 
 pub object CategoryRow {
@@ -458,17 +534,10 @@ pub object CategoryRow {
     pub val net_change: Int
 }
 
-pub object Report {
-    pub val rows: [CategoryRow]
-    pub val status: Int
-    pub val error: MysqlError
-}
-
 -- Per category: item count, units in stock, stock value and the movements
 -- of the last `window_s` seconds (a join against an aggregated subquery).
-pub func category_report(db: shared MysqlPool, window_s: Int) -> Report {
-    var rows: [CategoryRow] = []
-    val res = db.exec("""SELECT i.category,
+pub func category_report(db: shared MysqlPool, window_s: Int) -> Result[[CategoryRow], MysqlError] {
+    val res = try db.exec("""SELECT i.category,
             COUNT(*),
             CAST(COALESCE(SUM(i.quantity), 0) AS SIGNED),
             CAST(COALESCE(SUM(i.price_cents * i.quantity), 0) AS SIGNED),
@@ -483,16 +552,14 @@ pub func category_report(db: shared MysqlPool, window_s: Int) -> Report {
         ) m ON m.item_id = i.id
         GROUP BY i.category
         ORDER BY i.category""", [MysqlValue.Int(window_s)])
-    if res.failed() {
-        return Report(rows.take(), db_status(res.error), res.error)
-    }
+    var rows: [CategoryRow] = []
     var row = 0
     while row < res.row_count() {
         rows.push(CategoryRow(res.text_or(row, 0, ""), res.int_or(row, 1, 0), res.int_or(row, 2, 0),
             res.int_or(row, 3, 0), res.int_or(row, 4, 0), res.int_or(row, 5, 0)))
         row += 1
     }
-    return Report(rows.take(), 200, ok_error())
+    return Result.Ok(rows.take())
 }
 
 -- The report aggregates every movement of the window, which grows with
@@ -522,7 +589,7 @@ pub object ReportCache {
     }
 }
 
-pub func cached_report(cache: shared ReportCache, db: shared MysqlPool, window_s: Int) -> Report {
+pub func cached_report(cache: shared ReportCache, db: shared MysqlPool, window_s: Int) -> Result[[CategoryRow], MysqlError] {
     if cache.ttl_ms <= 0 {
         return category_report(db, window_s)
     }
@@ -534,7 +601,7 @@ pub func cached_report(cache: shared ReportCache, db: shared MysqlPool, window_s
             val now = Time.now_ms()
             val have = cache.at > 0 and cache.window == window_s
             if have and now - cache.at < cache.ttl_ms {
-                return Report(cache.rows.copy(), 200, ok_error())
+                return Result.Ok(cache.rows.copy())
             }
             if not cache.computing or waited >= 10000 {
                 cache.computing = true
@@ -542,17 +609,20 @@ pub func cached_report(cache: shared ReportCache, db: shared MysqlPool, window_s
             } elif have {
                 -- Someone is recomputing: answer from the previous result
                 -- rather than holding this thread until it is done.
-                return Report(cache.rows.copy(), 200, ok_error())
+                return Result.Ok(cache.rows.copy())
             }
         }
         if compute {
             val r = category_report(db, window_s)
             val g = cache.lock.lock()
             cache.computing = false
-            if r.status == 200 {
-                cache.rows = r.rows.copy()
-                cache.window = window_s
-                cache.at = Time.now_ms()
+            match r {
+                Result.Ok(rows) -> {
+                    cache.rows = rows.copy()
+                    cache.window = window_s
+                    cache.at = Time.now_ms()
+                }
+                Result.Err(_) -> {}
             }
             return r
         }
@@ -572,41 +642,36 @@ pub object StoredRate {
 }
 
 -- Replace the stored snapshot for `base` in one transaction.
-pub func save_rates(db: shared MysqlPool, base: String, rates: [StoredRate]) -> MysqlError {
-    var conn = db.acquire()
-    if conn.error.failed() {
-        return conn.error
+pub func save_rates(db: shared MysqlPool, base: String, rates: [StoredRate]) -> Result[Void, MysqlError] {
+    var conn = try db.acquire()
+    val saved = save_rate_rows(conn, base, rates)
+    if saved.is_err() {
+        abandon(conn)
     }
-    val begun = conn.begin()
-    if begun.failed() {
-        return begun
-    }
+    return saved
+}
+
+func save_rate_rows(var conn: MysqlConn, base: String, rates: [StoredRate]) -> Result[Void, MysqlError] {
+    try conn.begin()
     for r in rates {
-        val res = conn.exec("INSERT INTO fx_rates (base, currency, rate, as_of, fetched_at) VALUES (?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE rate = VALUES(rate), as_of = VALUES(as_of), fetched_at = VALUES(fetched_at)",
+        try conn.exec("INSERT INTO fx_rates (base, currency, rate, as_of, fetched_at) VALUES (?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE rate = VALUES(rate), as_of = VALUES(as_of), fetched_at = VALUES(fetched_at)",
             [MysqlValue.Text(base), MysqlValue.Text(r.currency), MysqlValue.Float(r.rate), MysqlValue.Text(r.as_of), MysqlValue.Int(r.fetched_at)])
-        if res.failed() {
-            conn.rollback()
-            return res.error
-        }
     }
     return conn.commit()
 }
 
-pub func load_rates(db: shared MysqlPool, base: String) -> [StoredRate] {
+pub func load_rates(db: shared MysqlPool, base: String) -> Result[[StoredRate], MysqlError] {
+    val res = try db.exec("SELECT currency, rate, as_of, fetched_at FROM fx_rates WHERE base = ?", [MysqlValue.Text(base)])
     var out: [StoredRate] = []
-    val res = db.exec("SELECT currency, rate, as_of, fetched_at FROM fx_rates WHERE base = ?", [MysqlValue.Text(base)])
-    if res.failed() {
-        return out.take()
-    }
     var row = 0
     while row < res.row_count() {
         out.push(StoredRate(res.text_or(row, 0, ""), res.float_or(row, 1, 0.0), res.text_or(row, 2, ""), res.int_or(row, 3, 0)))
         row += 1
     }
-    return out.take()
+    return Result.Ok(out.take())
 }
 
 -- A cheap round trip for readiness checks.
-pub func ping(db: shared MysqlPool) -> MysqlError {
+pub func ping(db: shared MysqlPool) -> Result[Void, MysqlError] {
     return db.run("DO 1")
 }

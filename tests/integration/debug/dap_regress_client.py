@@ -18,8 +18,8 @@ Lines of regress.iron marked `-- @name` are the stops. Checks:
              func; the closing brace after a return (#631, #595)
   services   a checked pointer parameter shows the object it points at; a
              Mutex shows its value, `locked by thread N` while a guard is
-             alive and `unlocked` after; an HttpClient, a MysqlConn, a
-             MysqlResult and a MysqlPool show what their handles hold
+             alive and `unlocked` after; an HttpClient and a MysqlPool
+             show what their handles hold
              (#548), and reading them sends the client no event (#709)
   arrays     lists kept as C arrays show as lists whatever their elements
              (#588); Locals with bindings not assigned yet are answered
@@ -205,7 +205,7 @@ def main():
     check(kids(wk) == {"n": "4"}, "the pointee's fields: %s" % kids(wk))
     tid, shown = stop_at("held")
     c.seen[:] = [m for m in c.seen if m.get("event") != "continued"]
-    got = {n: str(shown.get(n, {}).get("value")) for n in ("lk", "g", "hc", "conn", "res", "dbs")}
+    got = {n: str(shown.get(n, {}).get("value")) for n in ("lk", "g", "hc", "dbs")}
     check(re.fullmatch(r"Mutex\(9\) locked by thread \d+ \(0x[0-9a-f]+\)", got["lk"]) is not None,
           "the held Mutex shows %r" % got["lk"])
     check(kids(shown.get("lk")).get("value") == "9", "the Mutex's value: %s" % kids(shown.get("lk")))
@@ -213,10 +213,6 @@ def main():
     client = got["hc"]
     check(client == "HttpClient http://127.0.0.1:9, 0 of 4 connections open, 0 busy",
           "the HttpClient shows %r" % client)
-    check(got["conn"] == "MysqlConn closed, last error 7004: connection is closed",
-          "the MysqlConn shows %r" % got["conn"])
-    check(got["res"] == "MysqlResult error 7004: connection is closed",
-          "the MysqlResult shows %r" % got["res"])
     check(got["dbs"].startswith("shared MysqlPool 0 connections (0 idle, 0 in use), min 0, max 2"),
           "the MysqlPool shows %r" % got["dbs"])
     # Reading the handles runs code in the program (the runtime describes

@@ -1,0 +1,141 @@
+-- @expect-panic: MysqlResult: no cell at row 0, column 7 (the result has 2 rows of 3 columns)
+-- is_null given a column the result does not have stops the
+-- program, as an index out of range on a list does (#1885). It used to
+-- read as SQL NULL, as 0 or "", as the fallback, or as a zeroed column,
+-- so a wrong index looked like data. `col(name)` gives null for a name
+-- the result does not have, which is how a column is looked for. The
+-- result comes from a stand-in server made of plain sockets.
+import mysql
+import net
+
+val WAIT = 120000
+
+func bytes(values: [Int]) -> String {
+    var s = ""
+    for v in values {
+        s = s + String.from_byte(v)
+    }
+    return s
+}
+
+-- One packet: the payload's length in three bytes, the sequence number.
+func packet(seq: Int, payload: String) -> String {
+    val n = payload.byte_len()
+    return bytes([n % 256, (n / 256) % 256, n / 65536, seq]) + payload
+}
+
+-- A string with its length in front (shorter than 251 bytes).
+func lenstr(s: String) -> String {
+    return String.from_byte(s.byte_len()) + s
+}
+
+-- The server's greeting (protocol 10). `tls` adds the capability CLIENT_SSL.
+func greeting(plugin: String, tls: Bool) -> String {
+    -- LONG_PASSWORD, LONG_FLAG, CONNECT_WITH_DB, PROTOCOL_41, TRANSACTIONS,
+    -- SECURE_CONNECTION, MULTI_STATEMENTS, MULTI_RESULTS, PS_MULTI_RESULTS,
+    -- PLUGIN_AUTH, PLUGIN_AUTH_LENENC_CLIENT_DATA, DEPRECATE_EOF
+    var low = 1 + 4 + 8 + 512 + 8192 + 32768
+    if tls {
+        low += 2048
+    }
+    val high = 1 + 2 + 4 + 8 + 32 + 256
+    var p = String.from_byte(10) + "8.4.0-stand-in" + String.from_byte(0)
+    p = p + bytes([42, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 0])
+    p = p + bytes([low % 256, low / 256, 255, 2, 0, high % 256, high / 256, 21])
+    p = p + bytes([0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+    p = p + bytes([9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 0])
+    return packet(0, p + plugin + String.from_byte(0))
+}
+
+func ok_packet(seq: Int) -> String {
+    return packet(seq, bytes([0, 0, 0, 2, 0, 0, 0]))
+}
+
+func error_packet(seq: Int, code: Int, state: String, message: String) -> String {
+    return packet(seq, bytes([255, code % 256, code / 256]) + "#" + state + message)
+}
+
+-- A column definition: its name, the wire type and the collation.
+func column(seq: Int, name: String, type: Int, charset: Int) -> String {
+    var p = lenstr("def") + lenstr("shop") + lenstr("t") + lenstr("t") + lenstr(name) + lenstr(name)
+    p = p + bytes([12, charset, 0, 20, 0, 0, 0, type, 0, 0, 0, 0, 0])
+    return packet(seq, p)
+}
+
+-- The reply to a query: three columns and two rows.
+func rows() -> String {
+    var r = packet(1, String.from_byte(3))
+    r = r + column(2, "id", 8, 63) + column(3, "name", 253, 255) + column(4, "at", 12, 63)
+    r = r + packet(5, lenstr("7") + lenstr("abc") + lenstr("2026-12-17 10:20:30"))
+    r = r + packet(6, lenstr("-1") + String.from_byte(251) + lenstr("soon"))
+    r = r + packet(7, bytes([254, 0, 0, 2, 0, 0, 0]))
+    return r
+}
+
+func listen_from(first: Int) -> (TcpListener, Int) {
+    var p = first
+    while p < first + 100 {
+        match Net.tcp_listen("127.0.0.1", p) {
+            Result.Ok(cand) -> return (cand, p)
+            Result.Err(_) -> {}
+        }
+        p += 1
+    }
+    return (TcpListener(-1, 0), 0)
+}
+
+-- A stand-in server for one connection. It sends the first reply at once
+-- and each later one after something arrived from the client; with
+-- `listen` it then waits for the client once more (its next command, or
+-- its going away) before it closes, so that the client is the one that
+-- sees the end.
+func stand_in(l: TcpListener, replies: [String], listen: Bool) -> Int {
+    match TcpListener.accept(l, WAIT) {
+        Result.Ok(s) -> {
+            var first = true
+            for reply in replies {
+                if not first {
+                    val _ = TcpSocket.read(s, 65536, WAIT)
+                }
+                first = false
+                if reply != "" {
+                    val _ = TcpSocket.write(s, reply, WAIT)
+                }
+            }
+            if listen {
+                val _ = TcpSocket.read(s, 65536, WAIT)
+            }
+            TcpSocket.close(s)
+        }
+        Result.Err(_) -> {}
+    }
+    return 0
+}
+
+func config(port: Int) -> MysqlConfig {
+    var c = MysqlConfig("127.0.0.1", port, "tester", "secret", "shop")
+    c.tls = MysqlTls.Disabled
+    c.connect_timeout = WAIT
+    c.timeout = WAIT
+    return c
+}
+
+
+func read_it(cfg: MysqlConfig) -> Result[Void, MysqlError] {
+    var conn = try Mysql.connect(cfg)
+    val res = try conn.query("SELECT id, name, at FROM t")
+    println("{res.is_null(1, 1)}")
+    println("{res.is_null(0, 7)}")
+    println("not reached")
+    return Result.Ok()
+}
+
+func main() {
+    val (l, port) = listen_from(35090)
+    val peer = spawn("stand-in") { return stand_in(l, [greeting("mysql_native_password", false), ok_packet(2), rows()], true) }
+    match read_it(config(port)) {
+        Result.Ok(_) -> println("not reached")
+        Result.Err(_) -> println("no connection")
+    }
+    await peer
+}

@@ -15,30 +15,13 @@ object Stats {
     val failed: Mutex[Int]
 }
 
-func is_int(v: Int?, want: Int) -> Bool {
-    return v != null and v == want
-}
-
-func is_uint(v: UInt?, want: UInt) -> Bool {
-    return v != null and v == want
-}
-
-func is_float(v: Float?, want: Float) -> Bool {
-    return v != null and v == want
-}
-
-func is_text(v: String?, want: String) -> Bool {
-    return v != null and v == want
-}
-
-func is_bool(v: Bool?, want: Bool) -> Bool {
-    return v != null and v == want
-}
-
 func hammer(db: shared MysqlPool, until_ms: Int, stats: shared Stats) -> Int {
     while Time.now_ms() < until_ms {
-        val r = db.exec("SELECT ? + 1", [MysqlValue.Int(41)])
-        if r.ok() and is_int(r.int(0, 0), 42) {
+        val answer = match db.exec("SELECT ? + 1", [MysqlValue.Int(41)]) {
+            Result.Ok(r) -> r.int_or(0, 0, -1)
+            Result.Err(_) -> -1
+        }
+        if answer == 42 {
             val g = stats.ok.lock()
             val v: Int = g.get()
             g.set(v + 1)
@@ -55,14 +38,9 @@ func hammer(db: shared MysqlPool, until_ms: Int, stats: shared Stats) -> Int {
 func main() {
     val url = OS.env_or("IRON_MYSQL_URL", "")
     val seconds = OS.env_or("RESTART_SECONDS", "30").to_int().expect("RESTART_SECONDS is a whole number")
-    val (cfg, _) = Mysql.parse_url(url)
     var options = MysqlPoolOptions(2, 4)
     options.acquire_timeout = 2000
-    val db = Mysql.open_pool(cfg, options)
-    if not db.ok() {
-        println("pool: {db.error.message}")
-        return
-    }
+    val db = Mysql.open_pool_url(url, options).expect("the pool opens: is IRON_MYSQL_URL set and the server up?")
     val stats = shared Stats(Mutex(0), Mutex(0))
     val until_ms = Time.now_ms() + seconds * 1000
     val t1 = spawn("h1") { return hammer(db, until_ms, stats) }

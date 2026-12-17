@@ -334,16 +334,21 @@ func resolve_currency(app: shared App, wk: *Worker, route: Route, q: Query) -> C
     return ConversionResult(Conversion(true, code, found.rate, found.stale, found.as_of, ""), true, json_reply(route, 200, ""))
 }
 
-func db_reply(wk: *Worker, route: Route, status: Int, err: MysqlError, message: String) -> Reply {
-    if status >= 500 {
-        wk.metrics.db_error()
-        logger_warn("database error").str("route", route_name(route_index(route))).int("code", err.code).str("error", err.message).emit()
-        if status == 503 {
-            return error_reply(route, 503, "database unavailable, retry later")
-        }
-        return error_reply(route, 500, "internal error")
+-- The answer to a request whose database call failed: 503 when the
+-- failure is temporary, 500 otherwise. The failure is counted and logged.
+func db_reply(wk: *Worker, route: Route, err: MysqlError) -> Reply {
+    wk.metrics.db_error()
+    logger_warn("database error").str("route", route_name(route_index(route))).int("code", mysql_error_code(err)).str("error", mysql_error_text(err)).emit()
+    if db_status(err) == 503 {
+        return error_reply(route, 503, "database unavailable, retry later")
     }
-    return error_reply(route, status, message)
+    return error_reply(route, 500, "internal error")
+}
+
+func item_reply(route: Route, status: Int, item: Item, conv: Conversion) -> Reply {
+    val w = JsonWriter.compact()
+    write_item(w, item, conv)
+    return json_reply(route, status, w.finish())
 }
 
 -- ── Handlers ──────────────────────────────────────────────────────────────
@@ -381,13 +386,13 @@ func create_item_handler(app: shared App, wk: *Worker, request: HttpRequest) -> 
     if errors.len() > 0 {
         return validation_reply(route, errors)
     }
-    val r = create_item(app.db, NewItem(sku, name, category, price, quantity))
-    if r.error.failed() or not r.found {
-        return db_reply(wk, route, r.status, r.error, r.message)
+    return match create_item(app.db, NewItem(sku, name, category, price, quantity)) {
+        Result.Ok(item) -> item_reply(route, 201, item, no_conversion())
+        Result.Err(e) -> match e {
+            CreateError.DuplicateSku -> error_reply(route, 409, "an item with this sku already exists")
+            CreateError.Database(err) -> db_reply(wk, route, err)
+        }
     }
-    val w = JsonWriter.compact()
-    write_item(w, r.item, no_conversion())
-    return json_reply(route, 201, w.finish())
 }
 
 func get_item_handler(app: shared App, wk: *Worker, id: Int, q: Query) -> Reply {
@@ -396,13 +401,14 @@ func get_item_handler(app: shared App, wk: *Worker, id: Int, q: Query) -> Reply 
     if not conv.ok {
         return conv.reply
     }
-    val r = get_item(app.db, id)
-    if not r.found {
-        return db_reply(wk, route, r.status, r.error, r.message)
+    val item = match get_item(app.db, id) {
+        Result.Ok(item) -> item
+        Result.Err(e) -> return db_reply(wk, route, e)
     }
-    val w = JsonWriter.compact()
-    write_item(w, r.item, conv.conv)
-    return json_reply(route, 200, w.finish())
+    if item == null {
+        return error_reply(route, 404, "item not found")
+    }
+    return item_reply(route, 200, item, conv.conv)
 }
 
 func list_items_handler(app: shared App, wk: *Worker, q: Query) -> Reply {
@@ -428,16 +434,19 @@ func list_items_handler(app: shared App, wk: *Worker, q: Query) -> Reply {
     if not conv.ok {
         return conv.reply
     }
-    val page = list_items(app.db, f)
-    if page.status != 200 {
-        return db_reply(wk, route, page.status, page.error, "")
+    return match list_items(app.db, f) {
+        Result.Ok(page) -> item_page_reply(route, page, conv.conv)
+        Result.Err(e) -> db_reply(wk, route, e)
     }
+}
+
+func item_page_reply(route: Route, page: ItemPage, conv: Conversion) -> Reply {
     val w = JsonWriter.compact()
     w.begin_object()
     w.key("items")
     w.begin_array()
     for item in page.items {
-        write_item(w, item, conv.conv)
+        write_item(w, item, conv)
     }
     w.end_array()
     w.field_int("count", page.items.len())
@@ -483,13 +492,14 @@ func update_item_handler(app: shared App, wk: *Worker, id: Int, request: HttpReq
     if errors.len() > 0 {
         return validation_reply(route, errors)
     }
-    val r = update_item(app.db, id, p)
-    if not r.found {
-        return db_reply(wk, route, r.status, r.error, r.message)
+    val item = match update_item(app.db, id, p) {
+        Result.Ok(item) -> item
+        Result.Err(e) -> return db_reply(wk, route, e)
     }
-    val w = JsonWriter.compact()
-    write_item(w, r.item, no_conversion())
-    return json_reply(route, 200, w.finish())
+    if item == null {
+        return error_reply(route, 404, "item not found")
+    }
+    return item_reply(route, 200, item, no_conversion())
 }
 
 func stock_handler(app: shared App, wk: *Worker, id: Int, request: HttpRequest) -> Reply {
@@ -516,26 +526,31 @@ func stock_handler(app: shared App, wk: *Worker, id: Int, request: HttpRequest) 
     if errors.len() > 0 or delta == null {
         return validation_reply(route, errors)
     }
-    val r = adjust_stock(app.db, id, delta, reason)
-    if r.status == 409 {
-        val w = JsonWriter.compact()
-        w.begin_object()
-        w.field_string("error", "insufficient stock")
-        w.field_int("quantity", r.quantity)
-        w.field_int("requested", delta)
-        w.end_object()
-        return json_reply(route, 409, w.finish())
-    }
-    if r.status != 200 {
-        return db_reply(wk, route, r.status, r.error, r.message)
+    val outcome = match adjust_stock(app.db, id, delta, reason) {
+        Result.Ok(outcome) -> outcome
+        Result.Err(e) -> return db_reply(wk, route, e)
     }
     val w = JsonWriter.compact()
-    w.begin_object()
-    w.field_int("id", r.item_id)
-    w.field_int("quantity", r.quantity)
-    w.field_int("movement_id", r.movement_id)
-    w.end_object()
-    return json_reply(route, 200, w.finish())
+    match outcome {
+        StockOutcome.Moved(quantity, movement_id) -> {
+            w.begin_object()
+            w.field_int("id", id)
+            w.field_int("quantity", quantity)
+            w.field_int("movement_id", movement_id)
+            w.end_object()
+            return json_reply(route, 200, w.finish())
+        }
+        StockOutcome.Insufficient(in_stock) -> {
+            w.begin_object()
+            w.field_string("error", "insufficient stock")
+            w.field_int("quantity", in_stock)
+            w.field_int("requested", delta)
+            w.end_object()
+            return json_reply(route, 409, w.finish())
+        }
+        StockOutcome.NoItem -> return error_reply(route, 404, "item not found")
+        StockOutcome.Overflow -> return error_reply(route, 422, "quantity would overflow")
+    }
 }
 
 func movements_handler(app: shared App, wk: *Worker, id: Int, q: Query) -> Reply {
@@ -544,16 +559,22 @@ func movements_handler(app: shared App, wk: *Worker, id: Int, q: Query) -> Reply
     if limit == null {
         return error_reply(route, 400, "limit must be 1 to 200")
     }
-    val page = list_movements(app.db, id, limit)
-    if page.status != 200 {
-        return db_reply(wk, route, page.status, page.error, "item not found")
+    return match list_movements(app.db, id, limit) {
+        Result.Ok(movements) -> movements_reply(route, id, movements)
+        Result.Err(e) -> db_reply(wk, route, e)
+    }
+}
+
+func movements_reply(route: Route, id: Int, movements: [Movement]?) -> Reply {
+    if movements == null {
+        return error_reply(route, 404, "item not found")
     }
     val w = JsonWriter.compact()
     w.begin_object()
     w.field_int("item_id", id)
     w.key("movements")
     w.begin_array()
-    for m in page.movements {
+    for m in movements {
         w.begin_object()
         w.field_int("id", m.id)
         w.field_int("delta", m.delta)
@@ -576,32 +597,35 @@ func report_handler(app: shared App, wk: *Worker, q: Query) -> Reply {
     if not conv.ok {
         return conv.reply
     }
-    val report = cached_report(app.reports, app.db, window)
-    if report.status != 200 {
-        return db_reply(wk, route, report.status, report.error, "")
+    return match cached_report(app.reports, app.db, window) {
+        Result.Ok(rows) -> report_reply(route, rows, app.cfg.rates_base, window, conv.conv)
+        Result.Err(e) -> db_reply(wk, route, e)
     }
-    var currency = app.cfg.rates_base
+}
+
+func report_reply(route: Route, rows: [CategoryRow], base: String, window: Int, conv: Conversion) -> Reply {
+    var currency = base
     var rate = 1.0
-    if conv.conv.active {
-        currency = conv.conv.currency
-        rate = conv.conv.rate
+    if conv.active {
+        currency = conv.currency
+        rate = conv.rate
     }
     val w = JsonWriter.compact()
     w.begin_object()
     w.field_string("currency", currency)
     w.field_int("window_seconds", window)
-    if conv.conv.active {
-        w.field_bool("rate_stale", conv.conv.stale)
+    if conv.active {
+        w.field_bool("rate_stale", conv.stale)
     }
-    if conv.conv.unavailable.len() > 0 {
+    if conv.unavailable.len() > 0 {
         w.field_bool("degraded", true)
-        w.field_string("rate_error", conv.conv.unavailable)
+        w.field_string("rate_error", conv.unavailable)
     }
     w.key("categories")
     w.begin_array()
     var total_value = 0
     var total_units = 0
-    for row in report.rows {
+    for row in rows {
         val value = convert_cents(row.value_cents, rate)
         total_value += value
         total_units += row.units
@@ -645,10 +669,9 @@ func ready_handler(app: shared App) -> Reply {
     var db_ok = false
     var db_message = "migrations pending"
     if db_ready {
-        val err = ping(app.db)
-        db_ok = err.ok()
-        if not db_ok {
-            db_message = err.message
+        match ping(app.db) {
+            Result.Ok(_) -> db_ok = true
+            Result.Err(e) -> db_message = mysql_error_text(e)
         }
     }
     val snap = rates_snapshot(app.rates)

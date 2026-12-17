@@ -139,7 +139,7 @@ static void config_release(Iron_MysqlConfig *c) {
     iron_string_release(&c->collation);
 }
 
-static void error_release(Iron_MysqlError *e) {
+static void error_release(Iron_MysqlFailure *e) {
     iron_string_release(&e->sqlstate);
     iron_string_release(&e->message);
 }
@@ -212,7 +212,7 @@ static void test_parse_url_error_config_does_not_connect(void) {
     Iron_MysqlConfigResult r = parse("mysql://app:secret@db.internal:33x06/shop");
     TEST_ASSERT_EQUAL_INT64(IRON_ERR_MYSQL_BAD_URL, r.v1.code);
     int64_t conn = Iron_mysqlnative_connect(r.v0);
-    Iron_MysqlError e = Iron_mysqlnative_conn_error(conn);
+    Iron_MysqlFailure e = Iron_mysqlnative_conn_error(conn);
     TEST_ASSERT_EQUAL_INT64(IRON_ERR_MYSQL_INVALID_ARGUMENT, e.code);
     error_release(&e);
     Iron_mysqlnative_conn_free(conn);
@@ -249,7 +249,7 @@ static void test_format_values(void) {
 
 static void test_zero_handles_are_closed_objects(void) {
     Iron_String one = S("SELECT 1");
-    Iron_MysqlError e = Iron_mysqlnative_run(0, one);
+    Iron_MysqlFailure e = Iron_mysqlnative_run(0, one);
     TEST_ASSERT_EQUAL_INT64(IRON_ERR_MYSQL_CLOSED, e.code);
     error_release(&e);
     int64_t r = Iron_mysqlnative_query(0, one);
@@ -258,9 +258,7 @@ static void test_zero_handles_are_closed_objects(void) {
     TEST_ASSERT_EQUAL_INT64(IRON_ERR_MYSQL_CLOSED, e.code);
     error_release(&e);
     TEST_ASSERT_EQUAL_INT64(0, Iron_mysqlnative_res_info(r, 0));
-    Iron_MysqlIntResult v = Iron_mysqlnative_res_int(r, 0, 0);
-    TEST_ASSERT_EQUAL_INT64(IRON_ERR_MYSQL_RANGE, v.v1.code);
-    error_release(&v.v1);
+    TEST_ASSERT_EQUAL_INT64(0, Iron_mysqlnative_res_info(r, 1));
     Iron_mysqlnative_res_free(r);
     Iron_mysqlnative_conn_free(0);
     Iron_mysqlnative_stmt_free(0);
@@ -616,7 +614,7 @@ static Iron_MysqlConfig fake_config(int64_t port) {
 /* Connect to a fake server running `scenario`; run `sql` when connected.
  * Returns the connect error code (0 on success) and the query's result. */
 static int64_t run_fake(int scenario, const char *sql, int64_t *res_out, int *server_ok,
-                        Iron_MysqlError *conn_err_out) {
+                        Iron_MysqlFailure *conn_err_out) {
     Fake f;
     SRV_THREAD t;
     int64_t port;
@@ -624,7 +622,7 @@ static int64_t run_fake(int scenario, const char *sql, int64_t *res_out, int *se
     Iron_MysqlConfig cfg = fake_config(port);
     int64_t conn = Iron_mysqlnative_connect(cfg);
     config_release(&cfg);
-    Iron_MysqlError e = Iron_mysqlnative_conn_error(conn);
+    Iron_MysqlFailure e = Iron_mysqlnative_conn_error(conn);
     int64_t code = e.code;
     if (conn_err_out) *conn_err_out = e; else error_release(&e);
     *res_out = 0;
@@ -646,21 +644,20 @@ static void test_fake_native_auth_and_text_result(void) {
     int ok;
     TEST_ASSERT_EQUAL_INT64(0, run_fake(SC_NATIVE_QUERY, "SELECT id, name FROM t", &res, &ok, NULL));
     TEST_ASSERT_TRUE(ok);
-    Iron_MysqlError e = Iron_mysqlnative_res_error(res);
+    Iron_MysqlFailure e = Iron_mysqlnative_res_error(res);
     TEST_ASSERT_EQUAL_INT64(0, e.code);
     error_release(&e);
     TEST_ASSERT_EQUAL_INT64(2, Iron_mysqlnative_res_info(res, 0));
     TEST_ASSERT_EQUAL_INT64(2, Iron_mysqlnative_res_info(res, 1));
     Iron_MysqlIntResult id = Iron_mysqlnative_res_int(res, 1, 0);
     TEST_ASSERT_EQUAL_INT64(2, id.v0);
-    TEST_ASSERT_EQUAL_INT64(0, id.v1.code);
+    TEST_ASSERT_EQUAL_INT64(0, id.v1);
     Iron_MysqlStringResult name = Iron_mysqlnative_res_text(res, 0, 1);
     TEST_ASSERT_TRUE(str_eq(name.v0, "alice"));
     iron_string_release(&name.v0);
     TEST_ASSERT_TRUE(Iron_mysqlnative_res_is_null(res, 1, 1));
     Iron_MysqlStringResult null_name = Iron_mysqlnative_res_text(res, 1, 1);
-    TEST_ASSERT_EQUAL_INT64(IRON_ERR_MYSQL_NULL, null_name.v1.code);
-    error_release(&null_name.v1);
+    TEST_ASSERT_EQUAL_INT64(1, null_name.v1);   /* the status of SQL NULL */
     Iron_String nm = S("NAME");
     TEST_ASSERT_EQUAL_INT64(1, Iron_mysqlnative_res_col(res, nm));
     iron_string_release(&nm);
@@ -679,7 +676,7 @@ static void expect_query_error(int scenario, int64_t want_code) {
     int ok;
     TEST_ASSERT_EQUAL_INT64(0, run_fake(scenario, "SELECT 1", &res, &ok, NULL));
     TEST_ASSERT_TRUE(ok);
-    Iron_MysqlError e = Iron_mysqlnative_res_error(res);
+    Iron_MysqlFailure e = Iron_mysqlnative_res_error(res);
     TEST_ASSERT_EQUAL_INT64(want_code, e.code);
     TEST_ASSERT_FALSE(e.server);
     error_release(&e);
@@ -702,7 +699,7 @@ static void expect_connect_error(int scenario, int64_t want_code, bool server) {
     REQUIRE_OPENSSL();
     int64_t res;
     int ok;
-    Iron_MysqlError e;
+    Iron_MysqlFailure e;
     TEST_ASSERT_EQUAL_INT64(want_code, run_fake(scenario, NULL, &res, &ok, &e));
     TEST_ASSERT_EQUAL(server, e.server);
     error_release(&e);
@@ -752,7 +749,7 @@ static void test_fake_row_split_over_16mb(void) {
     int ok;
     TEST_ASSERT_EQUAL_INT64(0, run_fake(SC_LARGE_ROW, "SELECT big", &res, &ok, NULL));
     TEST_ASSERT_TRUE(ok);
-    Iron_MysqlError e = Iron_mysqlnative_res_error(res);
+    Iron_MysqlFailure e = Iron_mysqlnative_res_error(res);
     if (e.code) TEST_FAIL_MESSAGE(iron_string_cstr(&e.message));
     error_release(&e);
     Iron_MysqlStringResult v = Iron_mysqlnative_res_text(res, 0, 1);
@@ -774,7 +771,7 @@ static void test_fake_prepared_statement_binary_protocol(void) {
     Iron_MysqlConfig cfg = fake_config(port);
     int64_t conn = Iron_mysqlnative_connect(cfg);
     config_release(&cfg);
-    Iron_MysqlError e = Iron_mysqlnative_conn_error(conn);
+    Iron_MysqlFailure e = Iron_mysqlnative_conn_error(conn);
     TEST_ASSERT_EQUAL_INT64(0, e.code);
     error_release(&e);
     Iron_MysqlValue param;

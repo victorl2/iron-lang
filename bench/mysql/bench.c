@@ -97,7 +97,7 @@ static void stats(uint64_t *v, int n, uint64_t *median, uint64_t *mad) {
 }
 static void decode_once(const Fixture *f) {
     int64_t r = iron_mysql_test_decode_result(f->wire.p, f->wire.n, f->wire.n, CAPS, 1, f->binary != 0);
-    Iron_MysqlError e = Iron_mysqlnative_res_error(r);
+    Iron_MysqlFailure e = Iron_mysqlnative_res_error(r);
     if (e.code || (size_t)Iron_mysqlnative_res_info(r, 0) != f->rows) { fprintf(stderr, "decode failed for %s: %lld\n", f->name, (long long)e.code); exit(2); }
     iron_string_release(&e.sqlstate); iron_string_release(&e.message); Iron_mysqlnative_res_free(r);
 }
@@ -115,7 +115,7 @@ static void bench_encode(int warmup, int samples) {
     for (int i = 0; i < COUNT; i++) { if (i % 4 == 0) { v[i].tag = Iron_MysqlValue_TAG_Int; v[i].data.Int._0 = i; } else if (i % 4 == 1) { v[i].tag = Iron_MysqlValue_TAG_Float; v[i].data.Float._0 = i + 0.5; } else if (i % 4 == 2) { v[i].tag = Iron_MysqlValue_TAG_Text; v[i].data.Text._0 = iron_string_from_cstr("prepared parameter payload", 26); } else v[i].tag = Iron_MysqlValue_TAG_Null; }
     Iron_MysqlValueList list = { .items = v, .count = COUNT, .capacity = COUNT };
     Iron_MysqlTestBytes out;
-    Iron_MysqlError e = iron_mysql_test_encode_params(&list, &out);
+    Iron_MysqlFailure e = iron_mysql_test_encode_params(&list, &out);
     if (e.code) exit(2); size_t bytes_per = out.len; iron_mysql_test_bytes_free(&out);
     for (int w = 0; w < warmup; w++) for (int j = 0; j < INNER; j++) { e = iron_mysql_test_encode_params(&list, &out); if (e.code) exit(2); iron_mysql_test_bytes_free(&out); }
     uint64_t *times = (uint64_t *)malloc((size_t)samples * sizeof(*times));

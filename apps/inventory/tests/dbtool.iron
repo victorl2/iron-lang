@@ -9,45 +9,57 @@ import io
 import mysql
 import os
 
+-- What went wrong, for the message on standard error.
+func failure(e: MysqlError) -> String {
+    return match e {
+        MysqlError.Server(code, sqlstate, message) -> "{message} (error {code}, SQLSTATE {sqlstate})"
+        MysqlError.Network(_, _, message, _) -> message
+        MysqlError.Protocol(message) -> message
+        MysqlError.Auth(message) -> message
+        MysqlError.InsecureAuth(message) -> message
+        MysqlError.InvalidArgument(message) -> message
+        MysqlError.BadUrl(message) -> message
+        MysqlError.Tls(_, _) -> "the TLS session failed"
+        MysqlError.TlsRequired -> "the server does not offer TLS"
+        MysqlError.Closed -> "the connection is closed"
+        else -> "the MySQL client failed"
+    }
+}
+
+-- Do what the command says on the server at `url`.
+func run(what: String, url: String, arg: String) -> Result[Void, MysqlError] {
+    var conn = try Mysql.connect_url(url)
+    if what == "scalar" {
+        val res = try conn.query(arg)
+        if res.row_count() > 0 {
+            IO.write_stdout(res.text_or(0, 0, "NULL") + "\n").expect("standard output is writable")
+        }
+        return Result.Ok()
+    }
+    if what == "drop" {
+        return conn.run("DROP DATABASE IF EXISTS " + Mysql.quote_identifier(arg))
+    }
+    return conn.run("CREATE DATABASE IF NOT EXISTS " + Mysql.quote_identifier(arg))
+}
+
 func main(args: [String]) {
     if args.len() != 3 {
         -- The exit status reports the failure; if standard error is closed there is nowhere left to say so.
         val _ = IO.write_stderr("usage: dbtool create|drop|scalar URL ARG\n")
         OS.exit(2)
     }
-    var conn = Mysql.connect_url(args[1])
-    if conn.error.failed() {
-        -- The exit status reports the failure; if standard error is closed there is nowhere left to say so.
-        val _ = IO.write_stderr("dbtool: connect: {conn.error.message}\n")
-        OS.exit(1)
-    }
     val what = args[0]
-    if what == "create" or what == "drop" {
-        var sql = "CREATE DATABASE IF NOT EXISTS " + Mysql.quote_identifier(args[2])
-        if what == "drop" {
-            sql = "DROP DATABASE IF EXISTS " + Mysql.quote_identifier(args[2])
-        }
-        val err = conn.run(sql)
-        if err.failed() {
+    if what != "create" and what != "drop" and what != "scalar" {
+        -- The exit status reports the failure; if standard error is closed there is nowhere left to say so.
+        val _ = IO.write_stderr("dbtool: unknown command {what}\n")
+        OS.exit(2)
+    }
+    match run(what, args[1], args[2]) {
+        Result.Ok(_) -> {}
+        Result.Err(e) -> {
             -- The exit status reports the failure; if standard error is closed there is nowhere left to say so.
-            val _ = IO.write_stderr("dbtool: {what}: {err.message}\n")
+            val _ = IO.write_stderr("dbtool: {what}: {failure(e)}\n")
             OS.exit(1)
         }
-        return
     }
-    if what == "scalar" {
-        val res = conn.query(args[2])
-        if res.failed() {
-            -- The exit status reports the failure; if standard error is closed there is nowhere left to say so.
-            val _ = IO.write_stderr("dbtool: query: {res.error.message}\n")
-            OS.exit(1)
-        }
-        if res.row_count() > 0 {
-            IO.write_stdout(res.text_or(0, 0, "NULL") + "\n").expect("standard output is writable")
-        }
-        return
-    }
-    -- The exit status reports the failure; if standard error is closed there is nowhere left to say so.
-    val _ = IO.write_stderr("dbtool: unknown command {what}\n")
-    OS.exit(2)
 }

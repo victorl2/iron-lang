@@ -132,13 +132,12 @@ func services() {
     val bumped = bump(ctr)
     val lk = Mutex(5)
     val hc = HttpClient.open("http://127.0.0.1:9", "", false, 4, 0).expect("open")
-    var conn = Mysql.connect_url("mysql://root@127.0.0.1:9/db")
-    val res = conn.query("select 1")
-    val dbs = Mysql.open_pool_url("mysql://root@127.0.0.1:9/db", MysqlPoolOptions(0, 2))
+    -- (a pool with no minimum opens no connection)
+    val dbs = Mysql.open_pool_url("mysql://root@127.0.0.1:9/db", MysqlPoolOptions(0, 2)).expect("open pool")
     {
         val g = lk.lock()
         g.set(g.get() + bumped)
-        println("held {g.get()} {res.error.code} {dbs.error.code}") -- @held
+        println("held {g.get()} {dbs.size()}") -- @held
     }
     println("released {bumped}") -- @released
     HttpClient.close(hc)

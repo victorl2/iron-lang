@@ -164,16 +164,29 @@ pub func init_database(app: shared App) -> Int {
     var attempt = 0
     while OS.shutdown_signal() == null {
         attempt += 1
-        val m = migrate(app.db)
-        if m.error.ok() {
-            app.state.set_db_ready(true)
-            val seeded = seed_rates(app.rates, load_rates(app.db, app.cfg.rates_base))
-            logger_info("database ready").int("schema_version", m.version).int("migrations_applied", m.applied)
-                .int("stored_rates", seeded).int("attempts", attempt).emit()
-            return 0
+        match migrate(app.db) {
+            Result.Ok(m) -> {
+                app.state.set_db_ready(true)
+                -- The stored rates only spare the first requests a call
+                -- upstream: without them the service is ready all the same.
+                val seeded = match load_rates(app.db, app.cfg.rates_base) {
+                    Result.Ok(stored) -> seed_rates(app.rates, stored)
+                    Result.Err(e) -> {
+                        logger_warn("could not load the stored exchange rates").int("code", mysql_error_code(e)).str("error", mysql_error_text(e)).emit()
+                        0
+                    }
+                }
+                logger_info("database ready").int("schema_version", m.version).int("migrations_applied", m.applied)
+                    .int("stored_rates", seeded).int("attempts", attempt).emit()
+                return 0
+            }
+            Result.Err(e) -> match e {
+                MigrateError.LockTimeout -> logger_warn("database not ready, retrying").str("error", "timed out waiting for the schema lock")
+                    .int("retry_in_ms", delay).emit()
+                MigrateError.Database(err) -> logger_warn("database not ready, retrying").int("code", mysql_error_code(err)).str("error", mysql_error_text(err))
+                    .int("retry_in_ms", delay).emit()
+            }
         }
-        logger_warn("database not ready, retrying").int("code", m.error.code).str("error", m.error.message)
-            .int("retry_in_ms", delay).emit()
         var slept = 0
         while slept < delay and OS.shutdown_signal() == null {
             Time.sleep(50)

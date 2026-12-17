@@ -5,6 +5,7 @@
 
 #include <stdint.h>
 #include <stdlib.h>
+#include <errno.h>
 #include <string.h>
 #include <math.h>
 
@@ -31,7 +32,7 @@ typedef struct Buf {
 void setUp(void) { iron_runtime_init(0, NULL); }
 void tearDown(void) { iron_runtime_shutdown(); }
 
-static void err_free(Iron_MysqlError *e) {
+static void err_free(Iron_MysqlFailure *e) {
     iron_string_release(&e->sqlstate);
     iron_string_release(&e->message);
 }
@@ -90,7 +91,7 @@ static void u64(Buf *b, uint64_t v) {
 
 static void lenenc(Buf *b, uint64_t v) {
     Iron_MysqlTestBytes e;
-    Iron_MysqlError err = iron_mysql_test_encode_lenenc(v, &e);
+    Iron_MysqlFailure err = iron_mysql_test_encode_lenenc(v, &e);
     TEST_ASSERT_EQUAL_INT64(0, err.code);
     bytes(b, e.data, e.len);
     iron_mysql_test_bytes_free(&e);
@@ -179,22 +180,21 @@ static Buf one_text_result(void) {
 }
 
 static void assert_result_ok(int64_t result) {
-    Iron_MysqlError e = Iron_mysqlnative_res_error(result);
+    Iron_MysqlFailure e = Iron_mysqlnative_res_error(result);
     if (e.code) TEST_FAIL_MESSAGE(iron_string_cstr(&e.message));
     err_free(&e);
     TEST_ASSERT_EQUAL_INT64(1, Iron_mysqlnative_res_info(result, 0));
     TEST_ASSERT_EQUAL_INT64(1, Iron_mysqlnative_res_info(result, 1));
     Iron_MysqlStringResult s = Iron_mysqlnative_res_text(result, 0, 0);
-    TEST_ASSERT_EQUAL_INT64(0, s.v1.code);
+    TEST_ASSERT_EQUAL_INT64(0, s.v1);
     TEST_ASSERT_EQUAL_size_t(5, iron_string_byte_len(&s.v0));
     TEST_ASSERT_EQUAL_MEMORY("hello", iron_string_cstr(&s.v0), 5);
     iron_string_release(&s.v0);
-    err_free(&s.v1);
 }
 
 static int64_t result_error(Buf *wire, uint32_t caps) {
     int64_t r = iron_mysql_test_decode_result(wire->p, wire->n, 2, caps, 1, false);
-    Iron_MysqlError e = Iron_mysqlnative_res_error(r);
+    Iron_MysqlFailure e = Iron_mysqlnative_res_error(r);
     int64_t code = e.code;
     err_free(&e);
     Iron_mysqlnative_res_free(r);
@@ -224,7 +224,7 @@ static void test_result_out_of_memory_is_not_protocol(void) {
         int64_t r = iron_mysql_test_decode_result(
             wire.p, wire.n, wire.n, CLIENT_PROTOCOL_41 | CLIENT_DEPRECATE_EOF, 1, false);
         int failed = iron_mysql_test_fail_growth(-1) < 0;
-        Iron_MysqlError e = Iron_mysqlnative_res_error(r);
+        Iron_MysqlFailure e = Iron_mysqlnative_res_error(r);
         int64_t code = e.code;
         err_free(&e);
         if (failed) {
@@ -250,7 +250,7 @@ static void test_packet_continuation_and_empty_trailer(void) {
     packet(&wire, 9, payload, MAX_PACKET_CHUNK);
     packet(&wire, 10, payload + MAX_PACKET_CHUNK, 3);
     Iron_MysqlTestBytes got;
-    Iron_MysqlError e = iron_mysql_test_read_packet(
+    Iron_MysqlFailure e = iron_mysql_test_read_packet(
         wire.p, wire.n, 8191, 9, total, &got);
     TEST_ASSERT_EQUAL_INT64(0, e.code);
     TEST_ASSERT_EQUAL_size_t(total, got.len);
@@ -287,14 +287,14 @@ static void test_length_encoded_string_eight_byte_class(void) {
     packet(&wire, seq, end, sizeof(end));
     int64_t r = iron_mysql_test_decode_result(
         wire.p, wire.n, 65537, CLIENT_PROTOCOL_41 | CLIENT_DEPRECATE_EOF, 1, false);
-    Iron_MysqlError e = Iron_mysqlnative_res_error(r);
+    Iron_MysqlFailure e = Iron_mysqlnative_res_error(r);
     if (e.code) TEST_FAIL_MESSAGE(iron_string_cstr(&e.message));
     err_free(&e);
     Iron_MysqlStringResult got = Iron_mysqlnative_res_text(r, 0, 0);
     TEST_ASSERT_EQUAL_size_t(size, iron_string_byte_len(&got.v0));
     TEST_ASSERT_EQUAL_UINT8(value[0], (uint8_t)iron_string_cstr(&got.v0)[0]);
     TEST_ASSERT_EQUAL_UINT8(value[size - 1], (uint8_t)iron_string_cstr(&got.v0)[size - 1]);
-    iron_string_release(&got.v0); err_free(&got.v1); Iron_mysqlnative_res_free(r);
+    iron_string_release(&got.v0); Iron_mysqlnative_res_free(r);
     free(value); free(p.p); free(wire.p);
 }
 
@@ -302,12 +302,12 @@ static void test_packet_rejects_bad_sequence_truncation_and_limit(void) {
     const uint8_t good[] = { 3, 0, 0, 4, 'a', 'b', 'c' };
     for (size_t n = 0; n < sizeof(good); n++) {
         Iron_MysqlTestBytes got;
-        Iron_MysqlError e = iron_mysql_test_read_packet(good, n, 1, 4, 10, &got);
+        Iron_MysqlFailure e = iron_mysql_test_read_packet(good, n, 1, 4, 10, &got);
         TEST_ASSERT_NOT_EQUAL(0, e.code);
         err_free(&e);
     }
     Iron_MysqlTestBytes got;
-    Iron_MysqlError e = iron_mysql_test_read_packet(good, sizeof(good), 7, 3, 10, &got);
+    Iron_MysqlFailure e = iron_mysql_test_read_packet(good, sizeof(good), 7, 3, 10, &got);
     TEST_ASSERT_EQUAL_INT64(IRON_ERR_MYSQL_PROTOCOL, e.code);
     err_free(&e);
     e = iron_mysql_test_read_packet(good, sizeof(good), 7, 4, 2, &got);
@@ -322,7 +322,7 @@ static void test_length_encoded_integer_size_classes(void) {
     static const size_t sizes[] = { 1, 1, 3, 3, 4, 4, 9, 9 };
     for (size_t i = 0; i < sizeof(values) / sizeof(values[0]); i++) {
         Iron_MysqlTestBytes encoded;
-        Iron_MysqlError e = iron_mysql_test_encode_lenenc(values[i], &encoded);
+        Iron_MysqlFailure e = iron_mysql_test_encode_lenenc(values[i], &encoded);
         TEST_ASSERT_EQUAL_INT64(0, e.code);
         TEST_ASSERT_EQUAL_size_t(sizes[i], encoded.len);
         uint64_t value = 0;
@@ -339,7 +339,7 @@ static void test_length_encoded_integer_size_classes(void) {
     uint64_t value;
     bool is_null;
     size_t used;
-    Iron_MysqlError e = iron_mysql_test_decode_lenenc(
+    Iron_MysqlFailure e = iron_mysql_test_decode_lenenc(
         null_value, sizeof(null_value), &value, &is_null, &used);
     TEST_ASSERT_EQUAL_INT64(0, e.code);
     TEST_ASSERT_TRUE(is_null);
@@ -360,7 +360,7 @@ static void test_truncated_result_is_always_an_error(void) {
     for (size_t n = 0; n < wire.n; n++) {
         int64_t r = iron_mysql_test_decode_result(
             wire.p, n, 3, CLIENT_PROTOCOL_41 | CLIENT_DEPRECATE_EOF, 1, false);
-        Iron_MysqlError e = Iron_mysqlnative_res_error(r);
+        Iron_MysqlFailure e = Iron_mysqlnative_res_error(r);
         TEST_ASSERT_NOT_EQUAL(0, e.code);
         err_free(&e);
         Iron_mysqlnative_res_free(r);
@@ -415,7 +415,7 @@ static void test_legacy_eof_requires_warnings_and_status(void) {
     Buf wire = legacy_result_with_eof(eof, sizeof(eof));
     int64_t r = iron_mysql_test_decode_result(
         wire.p, wire.n, 1, CLIENT_PROTOCOL_41, 1, false);
-    Iron_MysqlError e = Iron_mysqlnative_res_error(r);
+    Iron_MysqlFailure e = Iron_mysqlnative_res_error(r);
     TEST_ASSERT_EQUAL_INT64(0, e.code);
     err_free(&e);
     Iron_mysqlnative_res_free(r);
@@ -561,8 +561,7 @@ static Buf wide_text_result(void) {
 
 static Iron_MysqlStringResult text_at(int64_t r, int col) {
     Iron_MysqlStringResult s = Iron_mysqlnative_res_text(r, 0, col);
-    TEST_ASSERT_EQUAL_INT64(0, s.v1.code);
-    err_free(&s.v1);
+    TEST_ASSERT_EQUAL_INT64(0, s.v1);
     return s;
 }
 
@@ -570,7 +569,7 @@ static void test_binary_rows_cover_every_column_type_and_null_offsets(void) {
     Buf wire = wide_binary_result();
     int64_t r = iron_mysql_test_decode_result(
         wire.p, wire.n, 7, CLIENT_PROTOCOL_41 | CLIENT_DEPRECATE_EOF, 1, true);
-    Iron_MysqlError e = Iron_mysqlnative_res_error(r);
+    Iron_MysqlFailure e = Iron_mysqlnative_res_error(r);
     if (e.code) TEST_FAIL_MESSAGE(iron_string_cstr(&e.message));
     err_free(&e);
     TEST_ASSERT_EQUAL_INT64(32, Iron_mysqlnative_res_info(r, 1));
@@ -578,14 +577,14 @@ static void test_binary_rows_cover_every_column_type_and_null_offsets(void) {
     static const int signed_col[] = { 0, 2, 4, 6, 8 };
     for (size_t i = 0; i < 5; i++) {
         Iron_MysqlIntResult v = Iron_mysqlnative_res_int(r, 0, signed_col[i]);
-        TEST_ASSERT_EQUAL_INT64(0, v.v1.code);
+        TEST_ASSERT_EQUAL_INT64(0, v.v1);
         TEST_ASSERT_EQUAL_INT64(signed_want[i], v.v0);
     }
     static const uint64_t unsigned_want[] = { 255, 65535, 0xffffff, UINT32_MAX, UINT64_MAX };
     static const int unsigned_col[] = { 1, 3, 5, 7, 9 };
     for (size_t i = 0; i < 5; i++) {
         Iron_MysqlUIntResult v = Iron_mysqlnative_res_uint(r, 0, unsigned_col[i]);
-        TEST_ASSERT_EQUAL_INT64(0, v.v1.code);
+        TEST_ASSERT_EQUAL_INT64(0, v.v1);
         TEST_ASSERT_EQUAL_UINT64(unsigned_want[i], v.v0);
     }
     Iron_MysqlFloatResult fv = Iron_mysqlnative_res_float(r, 0, 11);
@@ -632,7 +631,7 @@ static void test_text_rows_cover_every_column_type(void) {
     Buf wire = wide_text_result();
     int64_t r = iron_mysql_test_decode_result(
         wire.p, wire.n, 13, CLIENT_PROTOCOL_41 | CLIENT_DEPRECATE_EOF, 1, false);
-    Iron_MysqlError e = Iron_mysqlnative_res_error(r);
+    Iron_MysqlFailure e = Iron_mysqlnative_res_error(r);
     if (e.code) TEST_FAIL_MESSAGE(iron_string_cstr(&e.message));
     err_free(&e);
     for (size_t i = 0; i < sizeof(wide_cols) / sizeof(wide_cols[0]); i++) {
@@ -674,7 +673,7 @@ static void test_handshake_v10_and_caching_sha2_fast_path(void) {
     Iron_MysqlConfig cfg = test_config();
     for (size_t split = 1; split <= wire.n; split++) {
         Iron_MysqlTestBytes written;
-        Iron_MysqlError e = iron_mysql_test_handshake(wire.p, wire.n, split, cfg, &written);
+        Iron_MysqlFailure e = iron_mysql_test_handshake(wire.p, wire.n, split, cfg, &written);
         TEST_ASSERT_EQUAL_INT64(0, e.code);
         TEST_ASSERT_TRUE(written.len > 40);
         TEST_ASSERT_EQUAL_UINT8(1, written.data[3]);
@@ -691,7 +690,7 @@ static void test_truncated_handshake_is_always_an_error(void) {
     Iron_MysqlConfig cfg = test_config();
     for (size_t n = 0; n < wire.n; n++) {
         Iron_MysqlTestBytes written;
-        Iron_MysqlError e = iron_mysql_test_handshake(wire.p, n, 1, cfg, &written);
+        Iron_MysqlFailure e = iron_mysql_test_handshake(wire.p, n, 1, cfg, &written);
         TEST_ASSERT_NOT_EQUAL(0, e.code);
         err_free(&e); iron_mysql_test_bytes_free(&written);
     }
@@ -708,7 +707,7 @@ static void test_auth_switch_to_mysql_native_password(void) {
     ok_packet(&wire, 4);
     Iron_MysqlConfig cfg = test_config();
     Iron_MysqlTestBytes written;
-    Iron_MysqlError e = iron_mysql_test_handshake(wire.p, wire.n, 1, cfg, &written);
+    Iron_MysqlFailure e = iron_mysql_test_handshake(wire.p, wire.n, 1, cfg, &written);
     TEST_ASSERT_EQUAL_INT64(0, e.code);
     TEST_ASSERT_TRUE(written.len > 24);
     size_t second = ((size_t)written.data[0] | ((size_t)written.data[1] << 8) |
@@ -741,7 +740,7 @@ static void test_caching_sha2_full_path_with_public_key(void) {
     Iron_MysqlConfig cfg = test_config();
     cfg.allow_public_key_retrieval = true;
     Iron_MysqlTestBytes written;
-    Iron_MysqlError e = iron_mysql_test_handshake(wire.p, wire.n, 17, cfg, &written);
+    Iron_MysqlFailure e = iron_mysql_test_handshake(wire.p, wire.n, 17, cfg, &written);
     TEST_ASSERT_TRUE(written.len >= 4);
     size_t off = ((size_t)written.data[0] | ((size_t)written.data[1] << 8) |
                   ((size_t)written.data[2] << 16)) + 4;
@@ -772,7 +771,7 @@ static void test_caching_sha2_full_path_rejects_insecure_password(void) {
     packet(&wire, 2, full, sizeof(full));
     Iron_MysqlConfig cfg = test_config();
     Iron_MysqlTestBytes written;
-    Iron_MysqlError e = iron_mysql_test_handshake(wire.p, wire.n, 3, cfg, &written);
+    Iron_MysqlFailure e = iron_mysql_test_handshake(wire.p, wire.n, 3, cfg, &written);
     TEST_ASSERT_EQUAL_INT64(IRON_ERR_MYSQL_INSECURE_AUTH, e.code);
     err_free(&e); iron_mysql_test_bytes_free(&written); config_free(&cfg); free(wire.p);
 }
@@ -785,7 +784,7 @@ static void test_ok_packets_and_multi_result_sets(void) {
     packet(&wire, 2, second, sizeof(second));
     int64_t r = iron_mysql_test_decode_result(
         wire.p, wire.n, 1, CLIENT_PROTOCOL_41 | CLIENT_DEPRECATE_EOF, 1, false);
-    Iron_MysqlError e = Iron_mysqlnative_res_error(r);
+    Iron_MysqlFailure e = Iron_mysqlnative_res_error(r);
     TEST_ASSERT_EQUAL_INT64(0, e.code); err_free(&e);
     TEST_ASSERT_EQUAL_INT64(2, Iron_mysqlnative_res_info(r, 5));
     TEST_ASSERT_EQUAL_INT64(2, Iron_mysqlnative_res_info(r, 2));
@@ -814,7 +813,7 @@ static void test_prepared_parameter_encoding_all_variants(void) {
     v[10].data.Time._0 = (Iron_MysqlTime){ true, 123, 4, 5, 678901 };
     Iron_MysqlValueList list = { .items = v, .count = 11, .capacity = 11 };
     Iron_MysqlTestBytes encoded;
-    Iron_MysqlError e = iron_mysql_test_encode_params(&list, &encoded);
+    Iron_MysqlFailure e = iron_mysql_test_encode_params(&list, &encoded);
     TEST_ASSERT_EQUAL_INT64(0, e.code); err_free(&e);
     TEST_ASSERT_BITS(1, 1, encoded.data[0]);
     TEST_ASSERT_EQUAL_UINT8(0, encoded.data[1]);
@@ -858,7 +857,7 @@ static void test_prepared_statement_prepare_execute_close_exchange(void) {
     const char sql[] = "SELECT ? + 1";
     int64_t r = iron_mysql_test_statement_exchange(
         wire.p, wire.n, 1, sql, strlen(sql), &params, &written);
-    Iron_MysqlError e = Iron_mysqlnative_res_error(r);
+    Iron_MysqlFailure e = Iron_mysqlnative_res_error(r);
     if (e.code) TEST_FAIL_MESSAGE(iron_string_cstr(&e.message));
     err_free(&e);
     Iron_MysqlIntResult answer = Iron_mysqlnative_res_int(r, 0, 0);
@@ -892,7 +891,7 @@ static void test_binary_temporal_lengths_are_validated_while_decoding(void) {
         packet(&wire, seq, p.p, p.n);
         int64_t r = iron_mysql_test_decode_result(
             wire.p, wire.n, 2, CLIENT_PROTOCOL_41 | CLIENT_DEPRECATE_EOF, 1, true);
-        Iron_MysqlError e = Iron_mysqlnative_res_error(r);
+        Iron_MysqlFailure e = Iron_mysqlnative_res_error(r);
         TEST_ASSERT_EQUAL_INT64(IRON_ERR_MYSQL_PROTOCOL, e.code);
         err_free(&e); Iron_mysqlnative_res_free(r); free(wire.p); free(p.p);
     }
@@ -929,7 +928,7 @@ static void test_prepare_ok_rejects_trailing_bytes(void) {
     Iron_MysqlTestBytes written;
     int64_t r = iron_mysql_test_statement_exchange(
         wire.p, wire.n, 1, "SELECT 1", 8, &params, &written);
-    Iron_MysqlError e = Iron_mysqlnative_res_error(r);
+    Iron_MysqlFailure e = Iron_mysqlnative_res_error(r);
     TEST_ASSERT_EQUAL_INT64(IRON_ERR_MYSQL_PROTOCOL, e.code);
     err_free(&e); Iron_mysqlnative_res_free(r); iron_mysql_test_bytes_free(&written);
     free(wire.p); free(p.p);
@@ -972,7 +971,7 @@ static void test_handshake_response_stops_at_every_failed_growth(void) {
     ok_packet(&wire, 3);
     Iron_MysqlConfig cfg = long_user_config();
     Iron_MysqlTestBytes full;
-    Iron_MysqlError e = iron_mysql_test_handshake(wire.p, wire.n, wire.n, cfg, &full);
+    Iron_MysqlFailure e = iron_mysql_test_handshake(wire.p, wire.n, wire.n, cfg, &full);
     TEST_ASSERT_EQUAL_INT64(0, e.code);
     TEST_ASSERT_TRUE(full.len > 600);
     err_free(&e);
@@ -1020,7 +1019,7 @@ static void test_tls_request_stops_at_every_failed_growth(void) {
         TEST_ASSERT_TRUE(n < 64);
         Iron_MysqlTestBytes written;
         TEST_ASSERT_EQUAL_INT64(-1, iron_mysql_test_fail_growth(n));
-        Iron_MysqlError e = iron_mysql_test_handshake(wire.p, wire.n, wire.n, cfg, &written);
+        Iron_MysqlFailure e = iron_mysql_test_handshake(wire.p, wire.n, wire.n, cfg, &written);
         int failed = iron_mysql_test_fail_growth(-1) < 0;
         int64_t code = e.code;
         size_t len = written.len;
@@ -1061,7 +1060,7 @@ static void test_local_infile_refusal_stops_at_every_failed_growth(void) {
         int64_t r = iron_mysql_test_decode_result(wire.p, wire.n, wire.n,
             CLIENT_PROTOCOL_41 | CLIENT_DEPRECATE_EOF, 1, false);
         int failed = iron_mysql_test_fail_growth(-1) < 0;
-        Iron_MysqlError e = Iron_mysqlnative_res_error(r);
+        Iron_MysqlFailure e = Iron_mysqlnative_res_error(r);
         int64_t code = e.code;
         err_free(&e);
         Iron_mysqlnative_res_free(r);
@@ -1113,7 +1112,7 @@ static void test_refused_execute_keeps_the_pending_statement_close(void) {
     const char sql[] = "SELECT ?";
     int64_t ping = -1;
     Iron_MysqlTestBytes written;
-    Iron_MysqlError e = iron_mysql_test_abandoned_execute(
+    Iron_MysqlFailure e = iron_mysql_test_abandoned_execute(
         wire.p, wire.n, wire.n, sql, strlen(sql), &params, 0x0701, &ping, &written);
     TEST_ASSERT_EQUAL_INT64(IRON_ERR_MYSQL_INVALID_ARGUMENT, e.code);
     TEST_ASSERT_EQUAL_INT64(0, ping);
@@ -1146,7 +1145,7 @@ static void test_execute_out_of_memory_keeps_the_session_and_the_close(void) {
         int64_t ping = -1;
         Iron_MysqlTestBytes written;
         TEST_ASSERT_EQUAL_INT64(-1, iron_mysql_test_fail_growth(n));
-        Iron_MysqlError e = iron_mysql_test_abandoned_execute(
+        Iron_MysqlFailure e = iron_mysql_test_abandoned_execute(
             wire.p, wire.n, wire.n, sql, strlen(sql), &params, 0x0701, &ping, &written);
         TEST_ASSERT_EQUAL_INT64(-1, iron_mysql_test_fail_growth(-1));
         int64_t code = e.code;
@@ -1181,6 +1180,42 @@ static void test_execute_out_of_memory_keeps_the_session_and_the_close(void) {
     free(wire.p);
 }
 
+/* What a transport failure keeps (#1885): the system's error number and
+ * its message, and whether the command is known not to have reached the
+ * server. A write that fails before any byte of a reply was read did not
+ * deliver it; a reply that never comes says nothing about that. */
+#ifdef _WIN32
+#define RESET_ERROR 10054   /* WSAECONNRESET */
+#else
+#define RESET_ERROR ECONNRESET
+#endif
+
+static void test_a_failed_write_keeps_the_error_number_and_is_not_delivered(void) {
+    bool usable = true;
+    Iron_MysqlFailure e = iron_mysql_test_failed_query(RESET_ERROR, &usable);
+    TEST_ASSERT_EQUAL_INT64(IRON_ERR_NET_CONN_RESET, e.code);
+    TEST_ASSERT_FALSE(e.server);
+    TEST_ASSERT_FALSE(e.tls);
+    TEST_ASSERT_EQUAL_INT64(RESET_ERROR, e.a);
+    TEST_ASSERT_TRUE(e.undelivered);
+    TEST_ASSERT_FALSE(usable);
+    /* the class's text, then the system's message for the number */
+    TEST_ASSERT_NOT_NULL(strstr(iron_string_cstr(&e.message), "connection reset by the server: "));
+    err_free(&e);
+}
+
+static void test_a_reply_that_never_comes_may_have_been_delivered(void) {
+    bool usable = true;
+    Iron_MysqlFailure e = iron_mysql_test_failed_query(0, &usable);
+    TEST_ASSERT_EQUAL_INT64(IRON_ERR_NET_CLOSED, e.code);
+    TEST_ASSERT_FALSE(e.server);
+    TEST_ASSERT_FALSE(e.tls);
+    TEST_ASSERT_EQUAL_INT64(0, e.a);
+    TEST_ASSERT_FALSE(e.undelivered);
+    TEST_ASSERT_FALSE(usable);
+    err_free(&e);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_packet_header_and_every_read_split);
@@ -1196,6 +1231,8 @@ int main(void) {
     RUN_TEST(test_binary_rows_cover_every_column_type_and_null_offsets);
     RUN_TEST(test_text_rows_cover_every_column_type);
     RUN_TEST(test_handshake_v10_and_caching_sha2_fast_path);
+    RUN_TEST(test_a_failed_write_keeps_the_error_number_and_is_not_delivered);
+    RUN_TEST(test_a_reply_that_never_comes_may_have_been_delivered);
     RUN_TEST(test_truncated_handshake_is_always_an_error);
     RUN_TEST(test_auth_switch_to_mysql_native_password);
     RUN_TEST(test_caching_sha2_full_path_with_public_key);

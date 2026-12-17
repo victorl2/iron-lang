@@ -45,10 +45,13 @@ func main(args: [String]) {
         }
         OS.exit(2)
     }
-    val (mysql_cfg, url_err) = Mysql.parse_url(cfg.mysql_url)
-    if url_err.failed() {
-        logger_error("invalid configuration").str("problem", "mysql_url: {url_err.message}").emit()
-        OS.exit(2)
+    val mysql_cfg = match Mysql.parse_url(cfg.mysql_url) {
+        Result.Ok(parsed) -> parsed
+        Result.Err(e) -> {
+            logger_error("invalid configuration").str("problem", "mysql_url: {mysql_error_text(e)}").emit()
+            OS.exit(2)
+            return
+        }
     }
     if check_only {
         IO.write_stdout("configuration ok ({cfg.source})\n").expect("standard output is writable")
@@ -73,18 +76,24 @@ func main(args: [String]) {
     var pool_opts = MysqlPoolOptions(cfg.db_pool_min, cfg.db_pool_max)
     pool_opts.acquire_timeout = cfg.db_acquire_timeout_ms
     pool_opts.health_check = 5000
-    val db = Mysql.open_pool(db_cfg, pool_opts)
-    if db.failed() {
-        logger_error("cannot open the database pool").int("code", db.error.code).str("error", db.error.message).emit()
-        OS.exit(1)
+    val db = match Mysql.open_pool(db_cfg, pool_opts) {
+        Result.Ok(opened) -> opened
+        Result.Err(e) -> {
+            logger_error("cannot open the database pool").int("code", mysql_error_code(e)).str("error", mysql_error_text(e)).emit()
+            OS.exit(1)
+            return
+        }
     }
 
-    val listening = Http.listen(cfg.host, cfg.port)
-    if listening.is_err() {
-        logger_error("cannot listen").str("host", cfg.host).int("port", cfg.port).str("error", http_failure(listening)).emit()
-        OS.exit(1)
+    val server = match Http.listen(cfg.host, cfg.port) {
+        Result.Ok(listening) -> listening
+        Result.Err(e) -> {
+            logger_error("cannot listen").str("host", cfg.host).int("port", cfg.port).str("error", http_error_text(e)).emit()
+            OS.exit(1)
+            return
+        }
     }
-    val server = listening.expect("listen")
+    -- A poller has a destructor, so a match cannot give it as a value.
     val polling = Http.poller(server, cfg.idle_timeout_ms)
     if polling.is_err() {
         logger_error("cannot start the connection poller").str("error", http_failure(polling)).emit()
@@ -94,12 +103,15 @@ func main(args: [String]) {
 
     val metrics_set = shared MetricsSet(Time.now_ms())
     val metrics = metrics_set.new_shard()
-    val upstream = HttpClient.open(cfg.rates_url, "", false, 8, 30000)
-    if upstream.is_err() {
-        logger_error("invalid rates_url").str("error", http_failure(upstream)).emit()
-        OS.exit(2)
+    val upstream = match HttpClient.open(cfg.rates_url, "", false, 8, 30000) {
+        Result.Ok(client) -> client
+        Result.Err(e) -> {
+            logger_error("invalid rates_url").str("error", http_error_text(e)).emit()
+            OS.exit(2)
+            return
+        }
     }
-    val rates = shared RateService(upstream.expect("rates client"), cfg.rates_base, cfg.rates_ttl_ms, cfg.rates_timeout_ms,
+    val rates = shared RateService(upstream, cfg.rates_base, cfg.rates_ttl_ms, cfg.rates_timeout_ms,
         cfg.rates_retries, cfg.rates_backoff_ms, cfg.breaker_threshold, cfg.breaker_cooldown_ms)
     val state = shared ServiceState()
     val app = shared App(cfg, db, rates, metrics_set, metrics, state, poller, shared ReportCache(cfg.report_cache_ms))

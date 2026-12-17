@@ -77,18 +77,18 @@ func main() {
     }
     println("{await bt}")
 
-    -- A refused connection still owns a native MysqlConn allocation. The
+    -- A refused connection is an Err: the Result that would hold the
+    -- nocopy MysqlConn is what the closures and the task read. The
     -- zero-handle statement and result exercise their nocopy drop paths; the
     -- live-server suite uses real statement and result allocations.
     val bad_conn = Mysql.connect_url("mysql://u:p@127.0.0.1:1/db?tls=disabled&connect_timeout=100")
-    println("{both(func() -> Bool { return bad_conn.failed() })}")
+    println("{both(func() -> Bool { return bad_conn.is_err() })}")
     val bad_task = spawn("mysql") {
-        return bad_conn.failed()
+        return bad_conn.is_err()
     }
     println("{await bad_task}")
-    val no_error = MysqlError(0, "", "", false)
-    val empty_stmt = MysqlStmt(0, no_error)
-    val empty_result = MysqlResult(0, no_error)
+    val empty_stmt = MysqlStmt(0)
+    val empty_result = MysqlResult(0)
     println("{twice(func() -> Int { return empty_stmt.handle * 0 })}")
     println("{twice(func() -> Int { return empty_result.handle * 0 })}")
 
