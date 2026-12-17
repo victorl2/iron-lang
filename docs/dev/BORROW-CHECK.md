@@ -3510,12 +3510,25 @@ which the memory test pins as accepted with an invalid read):
 - a default build checks the body of the loop only. A change by a callee
   is accepted there and reads freed memory, as every other B3 case is
   accepted there but, unlike a change of the list, with no pin to stop
-  it at run time;
+  it at run time (#2136);
 - a method called through an interface, a function value read out of
   storage, a `shared` list kept in a field: the rows of "Not followed"
   for B3, which for a change of the list end at the pin and for a change
-  of an element end at nothing;
-- a callee without a body (`extern`, a stub without the fact).
+  of an element end at nothing (#2135). A loop over a `shared` list in a
+  field starts no hold at all, so there even the assignment written in
+  the body of the loop is accepted, on every build
+  (`shared_list_field_direct`);
+- a callee without a body (`extern`, a stub without the fact; #2135).
+
+**The fix offered.** `borrow_fix.c` offers "Loop over `xs.copy()`" for a
+`for` hold (for an array of fixed size, a copy bound before the loop).
+For the errors of this rule it is labelled `changes-effect-order`, not
+`keeps-behaviour`: the program as written reads the element after it was
+replaced (freed memory, or the new value), the fixed one reads every
+element as it was when the loop started, and no run-time check stood
+between the two. The generator knows the errors by the label of the loop
+(`ELEMENT_LABEL`); `test_borrow_fix_behaviour` runs every fix it labels
+`keeps-behaviour` before and after and failed on 55 of them until then.
 
 ### Globals of a library in its consumers (#1612)
 
