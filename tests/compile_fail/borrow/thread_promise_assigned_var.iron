@@ -1,0 +1,31 @@
+-- B7 (#2175): a `var` declared `threadsafe func` is assigned a function that writes
+-- a global.
+var served = 0
+
+func count_one() {
+    served = served + 1
+}
+
+func show() {
+    println("{served}")
+}
+
+func run(f: threadsafe func() -> Void) {
+    val t = spawn("worker") {
+        f()
+        return 0
+    }
+    served = served + 1
+    await t
+}
+
+func quiet() {
+}
+
+//iron:borrow
+func main() {
+    var job: threadsafe func() -> Void = quiet
+    job = count_one
+    run(job)
+    println("{served}")
+}

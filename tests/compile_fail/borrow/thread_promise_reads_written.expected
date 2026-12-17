@@ -1,0 +1,1 @@
+error[E0380]: a `threadsafe func` may run on any thread, and this one is `show`, which reads the global `served`, which is written without a lock

@@ -282,6 +282,8 @@ static Iron_AnalyzeResult analyze_with_mode(Iron_Program *program,
 
         /* Step 3: Type checking — runs regardless of resolve errors (HARD-03) */
         program->thread_checks = NULL;
+        program->thread_sites = NULL;
+        program->thread_site_count = 0;
         iron_typecheck(program, result.global_scope, arena, diags, cancel_flag);
 
         if (round >= 16) break;   /* runaway recursive instantiation */

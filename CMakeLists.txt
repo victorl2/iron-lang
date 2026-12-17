@@ -2238,6 +2238,18 @@ if(NOT WIN32)
             SKIP_REGULAR_EXPRESSION "borrow_tsan SKIP"
             TIMEOUT 600
         )
+        # What a `threadsafe func` does (#2175): the reject fixtures in the
+        # three modes, and each one a second thread runs races under the
+        # thread sanitizer when the rule is off.
+        add_test(
+            NAME test_thread_promise
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/thread_promise.sh $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
+        )
+        set_tests_properties(test_thread_promise PROPERTIES
+            LABELS "integration;borrow;tsan;ordering"
+            PASS_REGULAR_EXPRESSION "thread_promise OK"
+            TIMEOUT 900
+        )
         # Functions handed to foreign code (#1452): the reject fixtures in
         # three modes, and a handler called on foreign threads, re-entered
         # and racing teardown, run plain and under the thread sanitizer.

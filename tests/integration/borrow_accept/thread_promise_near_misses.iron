@@ -1,0 +1,136 @@
+-- Near misses of the rule for what a `threadsafe func` does (#2175): the
+-- functions and lambdas made one here use an atomic, a `Mutex`, a channel,
+-- a global nobody writes and what they capture, so any thread may run
+-- them; and a function that writes a global without a lock is still a
+-- plain `func`, which the first thread calls.
+import atomic
+
+val total = shared AtomicInt.new(0)
+val guarded = Mutex(0)
+val results = Channel[Int](64)
+val limit = 5
+var plain_calls = 0
+
+func count() {
+    val now = total.add(1)
+}
+
+func under_lock() {
+    val g = guarded.lock()
+    g.set(g.get() + 1)
+}
+
+func report() {
+    results.send(limit)
+}
+
+func reads_limit() -> Int {
+    return limit + total.get() * 0
+}
+
+func bump_plain() {
+    plain_calls = plain_calls + 1
+}
+
+object Hooks {
+    val on_tick: threadsafe func() -> Void
+    var on_close: threadsafe func() -> Void
+    init(on_tick: threadsafe func() -> Void, on_close: threadsafe func() -> Void) {
+        self.on_tick = on_tick
+        self.on_close = on_close
+    }
+}
+
+enum Event {
+    On(threadsafe func() -> Void),
+    Off,
+}
+
+val hook: threadsafe func() -> Void = under_lock
+val plain_hook = count
+
+func pick() -> threadsafe func() -> Void {
+    return report
+}
+
+func run_plain(f: func() -> Void) {
+    f()
+}
+
+func run_twice(f: threadsafe func() -> Void) {
+    val t = spawn("runner") {
+        f()
+        return 0
+    }
+    f()
+    await t
+}
+
+func ask(f: threadsafe func() -> Int) -> Int {
+    val t = spawn("asker") {
+        return f()
+    }
+    return f() + await t
+}
+
+//iron:borrow
+func main() {
+    val scale = 3
+    val tick = count
+    val lam = func() { under_lock() }
+    val declared: threadsafe func() -> Void = report
+    var slot: threadsafe func() -> Void = count
+    slot = under_lock
+    var h = Hooks(count, func() { count() })
+    h.on_close = report
+    val jobs: [threadsafe func() -> Void] = [count, under_lock, func() { report() }]
+    val queue = Channel[threadsafe func() -> Void](4)
+    queue.send(count)
+    queue.send(tick)
+    val e = Event.On(under_lock)
+
+    run_twice(count)
+    run_twice(under_lock)
+    run_twice(report)
+    run_twice(tick)
+    run_twice(lam)
+    run_twice(declared)
+    run_twice(slot)
+    run_twice(hook)
+    run_twice(plain_hook)
+    run_twice(pick())
+    run_twice(h.on_tick)
+    run_twice(h.on_close)
+    run_twice(func() {
+        count()
+        under_lock()
+        results.send(scale)
+    })
+    match e {
+        Event.On(f) -> run_twice(f)
+        Event.Off -> {}
+    }
+    val t = spawn("worker") {
+        jobs[0]()
+        jobs[1]()
+        jobs[2]()
+        val a = queue.recv()
+        a()
+        val b = queue.recv()
+        b()
+        return 0
+    }
+    await t
+    val asked = ask(reads_limit) + ask(func() -> Int { return limit * scale })
+
+    -- a plain function value may write a global: the first thread runs it
+    run_plain(bump_plain)
+    val keep: func() -> Void = bump_plain
+    keep()
+
+    var sum = 0
+    for i in range(11) {
+        sum = sum + results.recv()
+    }
+    println("{total.get()} {guarded.lock().get()} {sum} {asked} {plain_calls}")
+}

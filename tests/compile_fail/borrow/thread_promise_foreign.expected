@@ -1,0 +1,1 @@
+error[E0380]: a `threadsafe func` may run on any thread, and this one is `on_quote`, which writes the global `quotes` without a lock

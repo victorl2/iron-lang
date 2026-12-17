@@ -1,0 +1,30 @@
+-- B7 (#2175): a global `val` of a plain function type, bound to a function that
+-- writes a global, is given where a `threadsafe func` is declared: the
+-- promise is accepted on the global's initializer (E0840), so what that
+-- function does is read there too.
+var served = 0
+
+func count_one() {
+    served = served + 1
+}
+
+func show() {
+    println("{served}")
+}
+
+func run(f: threadsafe func() -> Void) {
+    val t = spawn("worker") {
+        f()
+        return 0
+    }
+    served = served + 1
+    await t
+}
+
+val on_request = count_one
+
+//iron:borrow
+func main() {
+    run(on_request)
+    println("{served}")
+}

@@ -1,0 +1,33 @@
+-- B7 (#2175): a function that writes a global is an element of a list of
+-- `threadsafe func` (the stored case 1763_threadsafe_function_writes_global
+-- of thread_fuzz.py).
+var served = 0
+
+func count_one() {
+    served = served + 1
+}
+
+func show() {
+    println("{served}")
+}
+
+func run(f: threadsafe func() -> Void) {
+    val t = spawn("worker") {
+        f()
+        return 0
+    }
+    served = served + 1
+    await t
+}
+
+//iron:borrow
+func main() {
+    val jobs: [threadsafe func() -> Void] = [count_one]
+    val t = spawn("w") {
+        jobs[0]()
+        return 0
+    }
+    served = served + 1
+    await t
+    println("{served}")
+}

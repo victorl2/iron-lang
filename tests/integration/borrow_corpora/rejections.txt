@@ -79,6 +79,8 @@ tests/integration/operand_kept/stopped_list_subscript.iron | E0377 | correct-rej
 tests/integration/operand_kept/stopped_map_argument.iron | E0377 | correct-rejection
 tests/integration/operand_kept_cost.iron | E0377 | correct-rejection
 tests/integration/ordering/calls_order.iron | E0374 | raw-memory
+tests/integration/thread_promise/reject_global_initializer.iron | E0380 | correct-rejection
+tests/integration/thread_promise/reject_unmarked_maker.iron | E0380 | correct-rejection
 tests/integration/try_position/global_read_before_try.iron | E0377 | correct-rejection
 tests/integration/try_position/var_named_twice_before_try.iron | E0377 | correct-rejection
 tests/integration/type_match_view/captured_subject.iron | E0377 | correct-rejection

@@ -1,0 +1,28 @@
+-- B7 (#2175): a `val` declared `threadsafe func` is bound to a function that writes
+-- a global. Nothing calls it on another thread: the promise is about
+-- every thread, and is checked where the value is made.
+var served = 0
+
+func count_one() {
+    served = served + 1
+}
+
+func show() {
+    println("{served}")
+}
+
+func run(f: threadsafe func() -> Void) {
+    val t = spawn("worker") {
+        f()
+        return 0
+    }
+    served = served + 1
+    await t
+}
+
+//iron:borrow
+func main() {
+    val job: threadsafe func() -> Void = count_one
+    job()
+    println("{served}")
+}

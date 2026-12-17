@@ -6,6 +6,10 @@
 set -uo pipefail
 IRON="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
 export PATH="$(dirname "${IRON}"):${PATH}"
+# These programs are smaller than the size below which no table is kept
+# (IRON_BORROW_CACHE_MIN_FUNCS): without this nothing here is cached, and
+# every "warm" run is a run without the cache.
+export IRON_BORROW_CACHE_MIN_FUNCS=0
 WORK="$(mktemp -d -t iron-borrow-stale-XXXXXX)"
 trap 'rm -rf "${WORK}"' EXIT
 fail() { echo "FAIL: $*"; exit 1; }
@@ -138,6 +142,80 @@ for edit in walk each task; do
     cmp -s plain.txt warm.txt || { diff plain.txt warm.txt | head -20; fail "function values (${edit}): warm and uncached differ"; }
     values_with "other" "eat(it)" "eat(1)"
     "${IRON}" check > again.txt 2>&1 || { cat again.txt; fail "function values (${edit}): the first program is rejected after the edit was undone"; }
+done
+
+# ── What a `threadsafe func` does changes (#2175) ─────────────────────────
+# `main` is not edited, and starts no task. It makes a `threadsafe func` of
+# `reader`, which reads `seen`, and of the global `val`s `held` and
+# `held_lambda`; it gives `noisy` to `plain_run` and stores it in `Hooks`.
+# `late` is called by nothing.
+promise_with() {   # $1: `late`'s body; $2: what `held` is; $3: what the lambda of
+                   # `held_lambda` calls; $4: before `func` in `plain_run`'s parameter;
+                   # $5: the same in the field of `Hooks`
+    cat > src/main.iron <<IRON
+var hits: Int = 0
+var seen: Int = 0
+
+func eat(n: Int) {
+}
+
+func quiet() {
+    eat(1)
+}
+
+func noisy() {
+    hits = hits + 1
+}
+
+func reader() {
+    eat(seen)
+}
+
+func late() {
+    $1
+}
+
+val held = $2
+val held_lambda = func() { $3() }
+
+object Hooks {
+    val f: $5func() -> Void
+}
+
+func run(f: threadsafe func() -> Void) {
+    f()
+}
+
+func plain_run(f: $4func() -> Void) {
+    f()
+}
+
+func main() {
+    run(reader)
+    run(held)
+    run(held_lambda)
+    plain_run(noisy)
+    val h = Hooks(noisy)
+    h.f()
+}
+IRON
+}
+promise_with "eat(1)" "quiet" "quiet" "" ""
+"${IRON}" check > cold.txt 2>&1 || { cat cold.txt; fail "threadsafe func: the first program was rejected"; }
+for edit in written global lambda parameter field; do
+    case "${edit}" in
+        written)   promise_with "seen = seen + 1" "quiet" "quiet" "" "" ;;
+        global)    promise_with "eat(1)" "noisy" "quiet" "" "" ;;
+        lambda)    promise_with "eat(1)" "quiet" "noisy" "" "" ;;
+        parameter) promise_with "eat(1)" "quiet" "quiet" "threadsafe " "" ;;
+        field)     promise_with "eat(1)" "quiet" "quiet" "" "threadsafe " ;;
+    esac
+    "${IRON}" check --no-borrow-cache > plain.txt 2>&1 && fail "threadsafe func (${edit}): uncached, accepted"
+    grep -q 'E0380' plain.txt || { cat plain.txt; fail "threadsafe func (${edit}): uncached, no E0380"; }
+    "${IRON}" check > warm.txt 2>&1 && fail "threadsafe func (${edit}): a warm cache accepted the edit"
+    cmp -s plain.txt warm.txt || { diff plain.txt warm.txt | head -20; fail "threadsafe func (${edit}): warm and uncached differ"; }
+    promise_with "eat(1)" "quiet" "quiet" "" ""
+    "${IRON}" check > again.txt 2>&1 || { cat again.txt; fail "threadsafe func (${edit}): the first program is rejected after the edit was undone"; }
 done
 
 echo "borrow_cache_stale OK"

@@ -1,0 +1,31 @@
+-- B7 (#2175): a closure made a `threadsafe func` captures a value whose
+-- `drop` block writes a global: the block runs on whatever thread ends
+-- the closure, here the task that receives it.
+var ended = 0
+
+object Tag {
+    val id: Int
+    drop {
+        ended = ended + 1
+    }
+}
+
+//iron:borrow
+func make(id: Int) -> threadsafe func() -> Int {
+    val tag = Tag(id)
+    return func() -> Int { return tag.id }
+}
+
+func main() {
+    val jobs = Channel[threadsafe func() -> Int](2)
+    jobs.send(make(7))
+    val t = spawn("worker") {
+        val job = jobs.recv()
+        return job()
+    }
+    for i in range(1000) {
+        ended = ended + 1
+    }
+    println("{await t}")
+    println("{ended}")
+}

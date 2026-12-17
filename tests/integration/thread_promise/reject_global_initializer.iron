@@ -1,0 +1,30 @@
+-- B7 (#2175): a global declared `threadsafe func` is bound to a function that
+-- writes a global. The value is made in the global's initializer, which
+-- is checked when the checker is on for the file (`--borrow-check=on`,
+-- `strict`, the package setting): a marker on `main` does not reach it.
+var served = 0
+
+func count_one() {
+    served = served + 1
+}
+
+func show() {
+    println("{served}")
+}
+
+func run(f: threadsafe func() -> Void) {
+    val t = spawn("worker") {
+        f()
+        return 0
+    }
+    served = served + 1
+    await t
+}
+
+val on_request: threadsafe func() -> Void = count_one
+
+//iron:borrow
+func main() {
+    run(on_request)
+    println("{served}")
+}

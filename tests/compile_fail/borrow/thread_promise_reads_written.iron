@@ -1,0 +1,26 @@
+-- B7 (#2175): a function that reads a global some function writes is made a
+-- `threadsafe func`.
+var served = 0
+
+func count_one() {
+    served = served + 1
+}
+
+func show() {
+    println("{served}")
+}
+
+func run(f: threadsafe func() -> Void) {
+    val t = spawn("worker") {
+        f()
+        return 0
+    }
+    served = served + 1
+    await t
+}
+
+//iron:borrow
+func main() {
+    run(show)
+    println("{served}")
+}

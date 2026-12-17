@@ -652,8 +652,58 @@ void iron_thread_check_declarations(Iron_Program *program, Iron_Scope *scope, Ir
     }
 }
 
+/* Source order: the file (its interned name, by address), then the place. */
+static int span_order(const Iron_Span *a, const Iron_Span *b) {
+    if (a->filename != b->filename) return (uintptr_t)a->filename < (uintptr_t)b->filename ? -1 : 1;
+    if (a->line != b->line) return a->line < b->line ? -1 : 1;
+    if (a->col != b->col) return a->col < b->col ? -1 : 1;
+    return 0;
+}
+
+static int site_order(const void *a, const void *b) {
+    return span_order(&(*(const Iron_Node *const *)a)->span, &(*(const Iron_Node *const *)b)->span);
+}
+
+static void index_sites(Iron_Program *program, Iron_Arena *arena) {
+    int n = 0;
+    for (const Iron_ThreadSafetyCheck *c = program->thread_checks; c; c = c->next)
+        if (c->value) n++;
+    program->thread_sites = NULL;
+    program->thread_site_count = 0;
+    if (!n) return;
+    const Iron_Node **sites =
+        (const Iron_Node **)iron_arena_alloc(arena, (size_t)n * sizeof(*sites), _Alignof(const Iron_Node *));
+    if (!sites) return;
+    n = 0;
+    for (const Iron_ThreadSafetyCheck *c = program->thread_checks; c; c = c->next)
+        if (c->value) sites[n++] = c->value;
+    qsort(sites, (size_t)n, sizeof(*sites), site_order);
+    program->thread_sites = sites;
+    program->thread_site_count = n;
+}
+
+int iron_thread_sites_in(const Iron_Program *program, const Iron_Span *span,
+                         const Iron_Node *const **first) {
+    int lo = 0, hi = program ? program->thread_site_count : 0;
+    while (lo < hi) {
+        int mid = lo + (hi - lo) / 2;
+        if (span_order(&program->thread_sites[mid]->span, span) < 0) lo = mid + 1;
+        else hi = mid;
+    }
+    Iron_Span end = *span;
+    end.line = span->end_line;
+    end.col = span->end_col;
+    int n = 0;
+    while (lo + n < program->thread_site_count &&
+           span_order(&program->thread_sites[lo + n]->span, &end) <= 0)
+        n++;
+    if (first) *first = n ? &program->thread_sites[lo] : NULL;
+    return n;
+}
+
 void iron_thread_check_stores(Iron_Program *program, Iron_Arena *arena, Iron_DiagList *diags) {
     char why[400], msg[768];
+    index_sites(program, arena);
     for (Iron_ThreadSafetyCheck *c = program->thread_checks; c; c = c->next) {
         if (!iron_thread_unsafe_value(c->value, true, arena, why, sizeof(why))) continue;
         if (c->field)

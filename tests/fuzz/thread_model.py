@@ -238,6 +238,10 @@ func write_global_cell() {
     val f: threadsafe func() -> Void
 }
 ''',
+    'run_safe': '''func run_safe(f: threadsafe func() -> Void) {
+    f()
+}
+''',
     'give_fn': '''func give_fn(fs: [func() -> Void]) -> func() -> Void {
     return fs[0]
 }
@@ -559,12 +563,22 @@ func tally_look(t: Tally) -> Int {
 #                                         field declared `threadsafe func`
 #   ('acc', 'g:pfield', global, 'w')      the same in a field of plain `func`
 #   ('acc', 'g:tscell', global, rw)       a cell global: the function that
-#                                         does it, with no lock, called as an
-#                                         element of a list of `threadsafe
-#                                         func`. The promise is about what a
-#                                         value captures, so the rule accepts
-#                                         a task that makes the call: only the
-#                                         stored case of this gap has it
+#                                         does it, with no lock, made a
+#                                         `threadsafe func` (#2175) as an
+#                                         element of a list of them made at
+#                                         the start of `main`, and called
+#                                         there
+#   ('acc', 'g:tshold', global, rw)       as a field of an object made there
+#   ('acc', 'g:tsglobal', global, rw)     as a global declared `threadsafe
+#                                         func`
+#   ('acc', 'g:tsarg', global, rw)        given by name to a function that
+#                                         takes a `threadsafe func` and calls
+#                                         it
+#   ('acc', 'g:tslam', global, rw)        a lambda that calls it is given
+#   ('acc', 'g:tsval', global, rw)        a `val` declared `threadsafe func`
+#                                         holds it and is called
+#   ('acc', 'g:tsplain', global, rw)      a `val` of no declared type holds
+#                                         it and is given
 #   ('acc', 'g:int', global, 'r')         an `Int` global: `eat(g)`
 #   ('acc', 'g:intfn', global, 'r')       `eat(g_get())`
 #   ('acc', 'g:guard', global, rw)        a lock global, under its guard
@@ -660,7 +674,11 @@ VALUE_FORMS = ('val', 'alias', 'valarg', 'namearg', 'lam', 'lamarg', 'outer', 'o
 # cannot follow (#1763), and a lock global written under its guard by a
 # function held in a field: a `threadsafe func` (`tsfield`, which a task
 # may call) or a plain `func` (`pfield`, which it may not).
-THREADSAFE_GAP_FORMS = ('tscell',)
+# A cell global used through a `threadsafe func` (#2175): the function is
+# held to what a task is where the value is made, whoever runs it.
+PROMISED_FORMS = ('tscell', 'tshold', 'tsglobal', 'tsarg', 'tslam', 'tsval', 'tsplain')
+# the forms whose value is made at the start of `main`
+_PROMISED_HELD = ('tscell', 'tshold')
 UNFOLLOWED_FORMS = ('ulist', 'ufield', 'uglobal', 'uresult', 'uvar', 'uarg', 'ucallee', 'ulam')
 LOCK_VALUE_FORMS = ('tsfield', 'pfield')
 # the forms that read the list made at the start of `main`
@@ -756,8 +774,21 @@ def _acc_lines(form, name, rw, uid, deep=False, takes=False, place=None):
                     f'    call{uid}({lst}[0])', '}']
         if how in LOCK_VALUE_FORMS:
             return [f'{how}_{name}.f()']
-        if how in THREADSAFE_GAP_FORMS:
-            return [f'{how}_{name}_{rw}[0]()']
+        if how in PROMISED_FORMS:
+            fn, f = f'{name}_does_{rw}', f'held{uid}'
+            if how == 'tscell':
+                return [f'tscell_{name}_{rw}[0]()']
+            if how == 'tshold':
+                return [f'tshold_{name}_{rw}.f()']
+            if how == 'tsglobal':
+                return [f'{name}_safe_{rw}()']
+            if how == 'tsarg':
+                return [f'run_safe({fn})']
+            if how == 'tslam':
+                return [f'run_safe(func() {{ {fn}() }})']
+            if how == 'tsval':
+                return ['{', f'    val {f}: threadsafe func() -> Void = {fn}', f'    {f}()', '}']
+            return ['{', f'    val {f} = {fn}', f'    run_safe({f})', '}']
         if how == 'int':
             return [f'eat({name})']
         if how == 'intfn':
@@ -922,7 +953,7 @@ def _global_lines(prog):
     used |= {('fn', n, rw) for how, n, rw in used if how == 'fn2'}
     used |= {('drop', n, rw) for how, n, rw in used if how == 'dropfn'}
     used |= {('does', n, rw) for how, n, rw in used
-             if how in VALUE_FORMS + UNFOLLOWED_FORMS + THREADSAFE_GAP_FORMS}
+             if how in VALUE_FORMS + UNFOLLOWED_FORMS + PROMISED_FORMS}
     used |= {('hook', n, rw) for how, n, rw in used if how in ('uglobal', 'ucallee')}
     used |= {('lockfn', n, rw) for how, n, rw in used if how in LOCK_VALUE_FORMS}
     for how, n, rw in sorted(used):
@@ -948,6 +979,8 @@ def _global_lines(prog):
                     f'func {n}_late_{rw}() {{'] + ['    ' + x for x in does] + ['}']
         if how == 'does':
             out += [f'func {n}_does_{rw}() {{'] + ['    ' + x for x in does] + ['}']
+        if how == 'tsglobal':
+            out += [f'val {n}_safe_{rw}: threadsafe func() -> Void = {n}_does_{rw}']
         if how == 'fn':
             out += ([f'func {n}_set() {{', f'    {n}.v = {n}.v + 1', '}'] if rw == 'w' else
                     [f'func {n}_get() -> Int {{', f'    return {n}.v', '}'])
@@ -1043,8 +1076,14 @@ def _global_verdict(prog, lines):
                     s[1][2:] in UNFOLLOWED_FORMS + ('pfield',)):
                 # whatever the function does: its type carries no promise
                 return f'a task calls a function value it cannot follow: line {line}'
-            if k == 'acc' and s[1][2:] in THREADSAFE_GAP_FORMS:
-                # what a `threadsafe func` does is not part of its promise
+            if k == 'acc' and s[1].startswith('g:') and s[1][2:] in PROMISED_FORMS:
+                # the promise covers what the function does, where the value
+                # is made, whichever thread then runs it (#2175)
+                if s[3] == 'w':
+                    return f'a `threadsafe func` writes the global {s[2]}: line {line}'
+                if s[2] in written:
+                    return (f'a `threadsafe func` reads the global {s[2]}, which is written: '
+                            f'line {line}')
                 continue
             if k == 'acc' and s[1].startswith('g:') and kinds[s[2]] == 'cell' and in_task:
                 if s[3] == 'w' and s[1] != 'g:arg':
@@ -1085,8 +1124,10 @@ def render(prog):
                 yield 'run_fn'
             elif s[0] == 'acc' and s[1] in ('g:ufield', 'g:pfield'):
                 yield 'fn_hold'
-            elif s[0] == 'acc' and s[1] == 'g:tsfield':
+            elif s[0] == 'acc' and s[1] in ('g:tsfield', 'g:tshold'):
                 yield 'safe_hold'
+            elif s[0] == 'acc' and s[1] in ('g:tsarg', 'g:tslam', 'g:tsplain'):
+                yield 'run_safe'
             elif s[0] == 'acc' and s[1] == 'g:uresult':
                 yield 'give_fn'
             elif s[0] == 'acc' and s[1] == 'g:arg':
@@ -1120,7 +1161,7 @@ def render(prog):
     # the places that hold a function the code that runs it cannot follow
     held = {(s[1][2:], s[2], s[3]) for s in _walk(prog.body)
             if s[0] == 'acc' and s[1].startswith('g:') and
-            s[1][2:] in UNFOLLOWED_FORMS + LOCK_VALUE_FORMS + THREADSAFE_GAP_FORMS}
+            s[1][2:] in UNFOLLOWED_FORMS + LOCK_VALUE_FORMS + _PROMISED_HELD}
     for n, rw in sorted({(n, rw) for how, n, rw in held if how in _ULIST_USERS}):
         out.append(f'    val ulist_{n}_{rw}: [func() -> Void] = [{n}_does_{rw}]')
     for how, n, rw in sorted(held):
@@ -1128,8 +1169,10 @@ def render(prog):
             out.append(f'    val ufield_{n}_{rw} = FnHold({n}_does_{rw})')
         elif how in LOCK_VALUE_FORMS:
             out.append(f'    val {how}_{n} = {"SafeHold" if how == "tsfield" else "FnHold"}({n}_poke)')
-        elif how in THREADSAFE_GAP_FORMS:
-            out.append(f'    val {how}_{n}_{rw}: [threadsafe func() -> Void] = [{n}_does_{rw}]')
+        elif how == 'tscell':
+            out.append(f'    val tscell_{n}_{rw}: [threadsafe func() -> Void] = [{n}_does_{rw}]')
+        elif how == 'tshold':
+            out.append(f'    val tshold_{n}_{rw} = SafeHold({n}_does_{rw})')
     uid = [0]
     lines = {}
     works = set()   # bindings of interface type: never copied implicitly
