@@ -1,0 +1,12 @@
+-- @expected-error: E0292
+-- A negative arm on a UInt64 subject is not a value of it (#1599).
+func f(n: UInt64) {
+    match n {
+        -1 -> { println("minus one") }
+        else -> { println("other") }
+    }
+}
+
+func main() {
+    f(18446744073709551615)
+}

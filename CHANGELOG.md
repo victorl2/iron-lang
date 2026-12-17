@@ -61,6 +61,12 @@ write instead, are in [docs/release/v9.0.0-alpha.md](docs/release/v9.0.0-alpha.m
   `Int32` for raylib can now be built with `--warnings-as-errors`. A
   constant expression that does not fit is `E0311` like the literal
   (`Int8(100 + 200)`, `Int8(-129)` were warnings). Manual section 2.9.
+- An integer `match` arm takes the subject's type, and an arm outside it
+  is `E0292` ("literal 300 does not fit in UInt8 (0..255)"); it used to be
+  accepted and never match. A `UInt64` or `UInt` arm above the largest
+  `Int` (`18446744073709551615 ->`) can now be written and matches. Two
+  `-9223372036854775808` arms are `E0226` instead of a C compiler error.
+  Manual sections 1.4 and 4.7.
 - `val _ = ...` may be written any number of times in one scope (the
   second one was E0201, duplicate declaration).
 - Borrow checker (`E0377`): a function that lends a place of its receiver,

@@ -209,7 +209,7 @@ after `@` in the transitional `@fusible` (section 1.2).
 number is an error. An integer literal has type `Int` (64-bit signed) unless
 it initializes a binding or field of another integer type, or is an operand
 whose partner has another integer type (`x + 1` with `x: Int8` is `Int8`
-arithmetic), in which case it takes that type. A constant expression
+arithmetic)<!-- unreleased -->, or is an arm of a `match` on an integer of another type<!-- /unreleased -->, in which case it takes that type. A constant expression
 (literals combined with `-`, `~` and the arithmetic, bitwise and shift
 operators) behaves like the literal it folds to: `x + (2 + 3)` is
 `x + 5`. A literal or constant expression whose value does not fit the type
@@ -1878,6 +1878,10 @@ Patterns:
   name is `E0388`.
 - An integer literal (or constant expression) matches that value of an
   integer subject; an `else` arm is then required (`E0224`).<!-- unreleased -->
+  The arm takes the subject's type, and a value outside it is an error
+  (`E0292`): `300 ->` on a `UInt8` subject, `-1 ->` on a `UInt64`. On a
+  `UInt64` or `UInt` subject an arm may be above the largest `Int`
+  (`18446744073709551615 ->`). The same value in two arms is `E0226`.
   Any other expression of an integer type (a binding, a top level `val`, a
   call, `n + 1`) is not a constant and is not an arm (`E0349`), nor is a
   constant expression without a value (`1 / 0`): compare such a value with

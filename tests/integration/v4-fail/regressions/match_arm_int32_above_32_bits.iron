@@ -1,0 +1,13 @@
+-- @expected-error: E0292
+-- An arm above 32 bits on an Int32 subject is E0292 (#1599); it once ran
+-- for 1, the low 32 bits of the constant.
+func f(n: Int32) {
+    match n {
+        4294967297 -> { println("big") }
+        else -> { println("other") }
+    }
+}
+
+func main() {
+    f(1)
+}
