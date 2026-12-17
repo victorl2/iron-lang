@@ -14530,13 +14530,11 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
             }
             /* An operand already reported (`shared [Int; 3]`) leaves the
              * error type, not `shared <error>`, which every expected type
-             * would report again as a mismatch. */
-            if (inner && inner->kind == IRON_TYPE_ERROR) {
-                result = re->resolved_type = inner;
-                break;
-            }
-            result = inner ? iron_type_make_rc(ctx->arena, inner)
-                           : iron_type_make_primitive(IRON_TYPE_ERROR);
+             * would report again as a mismatch. The policy checks below
+             * still run. */
+            result = inner && inner->kind != IRON_TYPE_ERROR
+                ? iron_type_make_rc(ctx->arena, inner)
+                : iron_type_make_primitive(IRON_TYPE_ERROR);
             re->resolved_type = result;
             /* Phase 28 ARENA-08 (Plan 28-03): `rc T(...)` allocation inside a
              * lexical `in arena {}` block is forbidden — the closed-policy
