@@ -9,6 +9,12 @@
 # before #2049 one run in three (lookup) and one in two (parallel for) of
 # these read or wrote freed memory.
 #
+# valgrind's own cleanup of the C library at exit is turned off: it runs
+# after valgrind has stopped the other threads, and it waits for ever for
+# a lock of the C library that a task stopped inside a name lookup held
+# (one run in twenty of the lookup program hung). A program run without
+# valgrind has no such step.
+#
 #   v4/regressions/globals_kept_for_running_task.iron
 #   v4/regressions/pools_kept_for_running_task_lookup.iron
 #   v4/regressions/pools_kept_for_running_task_parallel_for.iron
@@ -32,7 +38,8 @@ for name in globals_kept_for_running_task pools_kept_for_running_task_lookup \
     (cd "${work}" && "${IRONC}" build "${f}" -o "${name}.bin" > "${name}.log" 2>&1) ||
         { cat "${work}/${name}.log"; fail "does not build: ${f}"; }
     for i in $(seq 1 "${RUNS}"); do
-        valgrind -q --fair-sched=yes --error-exitcode=77 "${work}/${name}.bin" \
+        valgrind -q --fair-sched=yes --run-libc-freeres=no --run-cxx-freeres=no \
+            --error-exitcode=77 "${work}/${name}.bin" \
             > "${work}/${name}.out" 2> "${work}/${name}.vg"
         rc=$?
         { [ "${rc}" -eq 0 ] && ! grep -qE '^==[0-9]+== ' "${work}/${name}.vg"; } ||
