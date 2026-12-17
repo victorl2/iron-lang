@@ -79,12 +79,15 @@ import leak_gen  # noqa: E402
 
 
 class Module:
-    def __init__(self, name, imports, decls, needs=(), fast_per_slow=None):
+    def __init__(self, name, imports, decls, needs=(), fast_per_slow=None, rounds_divisor=1):
         self.name = name
         self.imports = list(imports)
         self.decls = decls.strip('\n')
         self.needs = list(needs)
         self.fast_per_slow = fast_per_slow or leak_gen.FAST_PER_SLOW
+        # The runner gives this program its rounds divided by this: for a
+        # program whose round is slow for a reason that has an issue.
+        self.rounds_divisor = rounds_divisor
         self.scen = []      # (name, body, slow)
         self.after = ''     # statements run after every scenario
 
@@ -104,8 +107,8 @@ KNOWN_FAILING = {
 }
 
 
-def module(name, imports, decls='', needs=(), fast_per_slow=None):
-    m = Module(name, imports, decls, needs, fast_per_slow)
+def module(name, imports, decls='', needs=(), fast_per_slow=None, rounds_divisor=1):
+    m = Module(name, imports, decls, needs, fast_per_slow, rounds_divisor)
     MODS[name] = m
     if name not in KNOWN_FAILING:
         MODULES.append(name)
@@ -3380,7 +3383,13 @@ func ws_serve(mode: Int) -> Int {
 
 # A message costs tens of milliseconds on loopback (the sockets of this
 # module do not set TCP_NODELAY), so the long scenarios run rarely.
-ws = module('websocket', ['http', 'websocket', 'net', 'os'], WS_DECLS, needs=['net'], fast_per_slow=16)
+# A round is 0.32 s on loopback, nearly all of it waiting: an echo is 82 to
+# 84 ms until WebSocket sockets have TCP_NODELAY and a frame is one write
+# (#1948). The 20000 rounds of the nightly size are 107 minutes, more than
+# the runner allows one run, so this program gets a quarter of the rounds
+# (5000, 27 minutes). Take rounds_divisor out with the fix of #1948.
+ws = module('websocket', ['http', 'websocket', 'net', 'os'], WS_DECLS, needs=['net'], fast_per_slow=16,
+            rounds_divisor=4)
 ws.add('ws_echo_text', '''
     val server = spawn("server") {
         return ws_serve(0)
@@ -5326,6 +5335,7 @@ def program(name):
         'kind': name,
         'type': 'module',
         'fast_per_slow': m.fast_per_slow,
+        'rounds_divisor': m.rounds_divisor,
         'scenarios': [{'index': n, 'name': s[0], 'slow': s[2]} for n, s in enumerate(m.scen)],
         'needs': m.needs,
     }

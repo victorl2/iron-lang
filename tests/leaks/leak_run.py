@@ -62,6 +62,13 @@ PAGE = os.sysconf('SC_PAGE_SIZE') if hasattr(os, 'sysconf') else 4096
 # (16 bytes an iteration over 150000 iterations) is 2.4 MB.
 RSS_ALLOWANCE = 1024 * 1024
 
+# The longest one run may take. It ends a hang and nothing else, so it is
+# several times what the longest run takes: at the nightly size the
+# websocket and tls programs take 26 and 30 minutes here from compiling to
+# the end of valgrind, and a hosted runner is slower.
+RUN_LIMIT = 7200
+TIMED_OUT = '(timed out after'
+
 LINE = re.compile(r'LEAKRUN iters=(\d+) early=(-?\d+) late=(-?\d+) made=(\d+) dropped=(\d+) acc=(-?\d+)')
 
 
@@ -82,7 +89,7 @@ def sh(cmd, timeout):
 def native(binary, iters, which, confirm=True):
     """Problems of one native run, as a list of texts."""
     cmd = [binary, str(iters)] + ([str(which)] if which is not None else [])
-    rc, out, err = sh(cmd, 3600)
+    rc, out, err = sh(cmd, RUN_LIMIT)
     m = LINE.search(out)
     if rc != 0 or not m:
         return ['exit status %d: %s' % (rc, (err or out).strip()[-600:])]
@@ -119,7 +126,7 @@ def valgrind(binary, iters, which):
     cmd = ['valgrind', '-q', '--leak-check=full', '--show-leak-kinds=definite,indirect',
            '--errors-for-leak-kinds=definite,indirect', '--error-exitcode=97',
            '--num-callers=12', binary, str(iters)] + ([str(which)] if which is not None else [])
-    rc, out, err = sh(cmd, 3600)
+    rc, out, err = sh(cmd, RUN_LIMIT)
     if rc == 0 and LINE.search(out):
         return []
     lost = re.findall(r'[\d,]+ (?:\([^)]*\) )?bytes in [\d,]+ blocks are (?:definitely|indirectly) lost.*', err)
@@ -143,8 +150,9 @@ def one_program(ironc, outdir, name, iters, viters, use_valgrind, each):
     if name in leak_modules.MODS:
         # A round of a module program is a file written and read back or a
         # connection made and closed: a tenth of the rounds takes as long.
-        iters = max(64, iters // 10)
+        # (Less for a program whose round is slow for a filed reason.)
         text, manifest = leak_modules.program(name)
+        iters = max(64, iters // 10 // manifest.get('rounds_divisor', 1))
         missing = leak_modules.prepare(name, ENV['LEAK_TMP'])
         if missing is None and 'ml' in manifest['needs'] and not ml_installed(ironc):
             missing = 'the ml backend is not installed (ironc ml status)'
@@ -181,9 +189,18 @@ def one_program(ironc, outdir, name, iters, viters, use_valgrind, each):
         if p and p[0].startswith('SKIP '):
             return name, ['SKIP %s: %s' % (name, p[0][5:])]
         if p:
+            # Said at once: naming the scenarios can take as long as the
+            # run did for each of them, and a job that is stopped during
+            # it must still show what was found.
+            print('note %s failed with all scenarios together (%s): running each scenario alone to name it'
+                  % (shown(name), '; '.join(p)))
+            sys.stdout.flush()
             # Name the scenarios. A count that is off shows in few
-            # iterations; growth needs the whole run.
-            if not alone(lambda s: native(binary, n_for(s, iters), s['index'])):
+            # iterations; growth needs the whole run. A run that did not
+            # end is named with short runs: the wait that never ends is
+            # there from the first rounds.
+            alone_iters = max(8, iters // 50) if TIMED_OUT in p[0] else iters
+            if not alone(lambda s: native(binary, n_for(s, alone_iters), s['index'])):
                 fails.append('FAIL %s (all scenarios together): %s' % (shown(name), '; '.join(p)))
     if use_valgrind:
         if each:
