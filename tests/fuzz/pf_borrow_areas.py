@@ -195,6 +195,8 @@ tell (see `settle`):
 Areas of the issue that are not generated, and why, are listed in
 NOT_GENERATED at the end.
 """
+import random
+
 from pf_borrow import Body
 
 # ------------------------------------------------------------------ declarations
@@ -5580,8 +5582,11 @@ def area_ifaceowned(g):
     # The size of the variant that owns the part (#2088): beside `ODot`,
     # which is one Int, a `large` one is kept behind a pointer. The callee
     # is given a copy of that cell and reads what it was lent, as it does
-    # for a small variant.
-    size = g.pick('small', 'small', 'large')
+    # for a small variant. Drawn from a copy of the stream, so the programs
+    # of the seeds are the ones they were before the size was drawn.
+    side = random.Random()
+    side.setstate(g.rng.getstate())
+    size = side.choice(('small', 'small', 'large'))
     if kind == 'opt':
         # The change in place needs the optional narrowed where the closure
         # runs, and a null check narrows neither a global `var` (#1588) nor
