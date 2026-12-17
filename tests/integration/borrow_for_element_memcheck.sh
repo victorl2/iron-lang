@@ -86,7 +86,7 @@ for f in "${TESTS}"/compile_fail/borrow/for_element_*.iron; do
         { cat "${work}/${name}.vg"; fail "no failure at run time (exit ${rc}): ${f}"; }
 done
 [ "${always}" -ge 22 ] || fail "only ${always} fixtures that are errors on every build"
-[ "${called}" -ge 14 ] || fail "only ${called} fixtures of a change made by a callee"
+[ "${called}" -ge 15 ] || fail "only ${called} fixtures of a change made by a callee"
 [ "${kept}" -eq 2 ] || fail "${kept} fixtures said to be kept in a default build, expected 2"
 
 f="${TESTS}/integration/borrow_accept/for_element_near_misses.iron"
