@@ -30,10 +30,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  deploy:
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+  # Build and upload in one job, deploy in a second one (GitHub's own Pages
+  # starter layout). deploy-pages in the job that uploaded sometimes did not
+  # see the artifact yet: "No artifacts named github-pages" (#2149).
+  build:
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","iron"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
@@ -73,6 +73,13 @@ jobs:
         with:
           path: docs/site/dist
 
+  deploy:
+    needs: build
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
