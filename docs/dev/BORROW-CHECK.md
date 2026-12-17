@@ -3613,6 +3613,10 @@ an unlisted difference and a listed one that no longer occurs both fail.
 The thread generator's `--takes` writing does the same for the thread
 rule: every direct write of the shared object is a take of an optional
 field, against the same model verdict.
+`scripts/thread_calibration.py OLD_IRONC NEW_IRONC OUTDIR` runs every
+writing of the generator over seeds 1 to 6000 with two compilers and names
+each seed they answer differently: the calibration a change to the thread
+rule states in its pull request.
 
 ### `try` is an exit in the middle of an expression (#2037)
 
