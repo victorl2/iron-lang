@@ -10,6 +10,7 @@
  * imported module as undefined). Moved from src/cli/check.c. */
 
 #include "analyzer/stdlib_prepend.h"
+#include "analyzer/int_convert.h"
 #include "analyzer/ml_prune.h"
 #include "hir/stdlib_origin.h"
 #include "diagnostics/diagnostics.h"
@@ -578,11 +579,16 @@ int iron_stdlib_prepend_mode(char **source_io, const char *source_path,
         prelude_add(&pre, base_dir, "stdlib/list.iron",
                                   line_markers);
 
+    ptrdiff_t parts_before_int = arrlen(pre.parts);
     /* Phase 78 FMT: always prepend int.iron — Int.to_string / Int32.to_string
      * available without an explicit import. Mirror of build.c block 1j. */
     stdlib_prepended_lines +=
         prelude_add(&pre, base_dir, "stdlib/int.iron",
                                   line_markers);
+    /* The checked integer conversions of int.iron that nothing calls are
+     * removed once the whole prelude is known (int_convert.h). */
+    ptrdiff_t int_part = arrlen(pre.parts) - 1;
+    bool int_part_added = int_part >= 0 && arrlen(pre.parts) > parts_before_int;
 
     /* Phase 78 FMT: always prepend float.iron — Float.to_string available
      * without an explicit import. Mirror of build.c block 1k. */
@@ -663,6 +669,22 @@ int iron_stdlib_prepend_mode(char **source_io, const char *source_path,
         prelude_add(&pre, base_dir, "stdlib/ptr.iron",
                                   line_markers);
 
+    if (int_part_added) {
+        const char **roots = NULL;
+        size_t *root_lens = NULL;
+        arrput(roots, *source_io);
+        arrput(root_lens, strlen(*source_io));
+        for (ptrdiff_t i = 0; i < arrlen(pre.parts); i++) {
+            if (i == int_part) continue;
+            arrput(roots, pre.parts[i]);
+            arrput(root_lens, pre.lens[i]);
+        }
+        pre.lens[int_part] = iron_int_convert_prune(pre.parts[int_part], pre.lens[int_part],
+                                                    roots, root_lens, (int)arrlen(roots));
+        pre.parts[int_part][pre.lens[int_part]] = '\0';
+        arrfree(roots);
+        arrfree(root_lens);
+    }
     prelude_join(&pre, source_io);
     iron_arena_free(&detect_arena);
     return stdlib_prepended_lines;

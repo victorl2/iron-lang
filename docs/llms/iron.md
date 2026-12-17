@@ -430,7 +430,12 @@ The standard library's errors are enums too. `text.to_int()` and
 `enum ParseError { Empty, Invalid(Int), OutOfRange }`: `Invalid` carries the
 position of the character that cannot be part of the number. Text that is
 not a number is never 0: write `text.to_int_or(0)` or
-`text.to_float_or(0.0)` when a fallback is what the program means. The file
+`text.to_float_or(0.0)` when a fallback is what the program means. <!-- unreleased -->An
+integer converts to a narrower integer type with `n.to_int32()` (and
+`to_int8`, `to_uint8`, ... for every integer type), a
+`Result[Int32, RangeError]` with `enum RangeError { TooSmall, TooLarge }`,
+or with `n.to_int32_or(default)`; plain `Int32(n)` is for a value known to
+fit and warns (`W0601`) otherwise. <!-- /unreleased -->The file
 functions of `io` return a `Result` whose error is an `IOError`
 (`NotFound`, `PermissionDenied`, `IsDirectory`, `NotDirectory`,
 `AlreadyExists`, `InvalidPath`, `TooLarge`, `DiskFull`, `Other`); every

@@ -1,0 +1,5 @@
+-- expect: E0202
+func main() {
+    val n = 300
+    println("{n.to_int32() + 1}")
+}

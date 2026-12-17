@@ -66,16 +66,9 @@ func money(hundredths: Int) -> String {
 }
 
 -- A coordinate or a size as raylib takes it. One that does not fit in 32
--- bits is far off the screen either way: it stays at the nearest end
--- instead of wrapping to the other side.
+-- bits is a bug in the layout: the program stops and says so.
 func i32(v: Int) -> Int32 {
-    if v < -2147483648 {
-        return -2147483648
-    }
-    if v > 2147483647 {
-        return 2147483647
-    }
-    return Int32(v)
+    return v.to_int32().expect("a coordinate fits in 32 bits")
 }
 
 func f32(v: Int) -> Float32 {

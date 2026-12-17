@@ -1,0 +1,5 @@
+-- expect: E0220
+-- A conversion is called on a value.
+func main() {
+    println("{Int.to_int32().is_ok()}")
+}

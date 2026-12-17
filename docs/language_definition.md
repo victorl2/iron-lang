@@ -1240,7 +1240,8 @@ closure, a `defer` or a `spawn` body uses, or one given to a method or to
 a `var` parameter, has no known range, and neither has a global `var` or
 a `var` parameter. Bind the value to a `val` first to check and convert
 that. A value nothing bounds still warns, so a function that converts its
-parameter checks the range first:
+parameter checks the range first, as here, or uses a checked conversion
+(`v.to_int32()`, described below):
 
 ```iron
 val SCREEN_W = 800
@@ -1298,6 +1299,63 @@ func main() {
 43 5 3
 true 0
 ```
+
+<!-- unreleased -->
+A value that may not fit the narrower type is converted with a checked
+conversion. Every integer type has, for every integer type, a method
+`to_<type>()` that returns a `Result` (section 9.1.1) and a method
+`to_<type>_or(default)` that gives `default` instead: `n.to_int32()` is a
+`Result[Int32, RangeError]`, and `n.to_uint8_or(255)` is a `UInt8`. The
+names are the type names in lower case: `to_int`, `to_int8`, `to_int16`,
+`to_int32`, `to_int64`, `to_uint`, `to_uint8`, `to_uint16`, `to_uint32`,
+`to_uint64`. The `Ok` holds the same number in the type asked for; the
+`Err` says on which side the value lies:
+
+| `RangeError` | When |
+|---|---|
+| `TooSmall` | the value is below the smallest value of the type: `(-1).to_uint8()`, `(-129).to_int8()` |
+| `TooLarge` | the value is above the largest value of the type: `(256).to_uint8()`, a `UInt64` above the largest `Int` converted with `to_int()` |
+
+A conversion that cannot fail (`to_int()` of an `Int32`) is always `Ok`.
+A checked conversion never warns, and neither `W0601` nor the meaning of
+`Int32(x)` changes: `Int32(x)` remains the conversion for a value the
+program knows to fit. The methods exist on the integer types only; a
+`Float` converts with `Int32(x)`, which gives the nearest end of the range.
+A patch of `Int` or `Int32` (section 5.4) cannot declare a method with one
+of these names (`E0255`), and `RangeError` is declared in every program,
+like `ParseError`.
+
+```iron
+-- A quantity for a 32-bit field of a wire format: wrapping or clamping
+-- would send a wrong order, so the function reports the value instead.
+func wire_quantity(quantity: Int) -> Result[Int32, RangeError] {
+    val q = try quantity.to_int32()
+    return Result.Ok(q)
+}
+
+func main() {
+    val n = 70000
+    println("{n.to_int32().expect("70000 fits in 32 bits")} {n.to_int16().is_err()} {n.to_uint8_or(255)}")
+    match wire_quantity(5000000000) {
+        Result.Ok(q) -> println("sent {q}")
+        Result.Err(e) -> {
+            match e {
+                RangeError.TooSmall -> println("the quantity is below what the field holds")
+                RangeError.TooLarge -> println("the quantity is above what the field holds")
+            }
+        }
+    }
+    val level: UInt8 = 200
+    println("{level.to_int8().is_err()} {level.to_int16().expect("an Int16 holds a UInt8")}")
+}
+```
+
+```output
+70000 true 255
+the quantity is above what the field holds
+true 200
+```
+<!-- /unreleased -->
 
 ---
 
@@ -2875,7 +2933,7 @@ are constructed with `Name.Variant(args)`. Enum values are compared with
 converted to integers; put behavior in functions that take the enum (the
 one enum with methods is the standard library's `Result`, section 9.1.1).
 A program cannot declare an enum with the name of one the standard library
-declares in every program, `Result`, `ParseError` or `IOError` (`E0201`).
+declares in every program, `Result`, `ParseError`<!-- unreleased -->, `RangeError`<!-- /unreleased --> or `IOError` (`E0201`).
 Enums
 may be generic, and a payload may be the enum type itself (recursive
 enums): such a payload is kept in a heap cell. A payload that holds the
@@ -3235,7 +3293,7 @@ The modules that require an import are `math`, `io`, `time`, `log`,
 called on the capitalized module object (`import math`, then
 `Math.sqrt(x)`).
 Everything else in section 9 (strings, lists, `Result`, `ParseError`,
-`IOError`, `Box`,
+<!-- unreleased -->`RangeError`, <!-- /unreleased -->`IOError`, `Box`,
 `Arena`, `Channel`, `Mutex`, `RWLock`, `FileHandle`, `Hashable`, `Ptr`)
 and the vector types of section 2.10 are available without an import.
 `import simd` is still accepted and makes nothing available.
@@ -9002,7 +9060,10 @@ for any other value -->.
 | `bytes() -> Bytes`, `String.from_utf8(bytes) -> String?` | the bytes as a borrowed view; a `String` copied from valid UTF-8 bytes, or `null` (section 2.3.1) |
 | `release()` | does nothing (kept for source compatibility) |
 
-`Int`, `Int32` and `Float` have a `to_string() -> String` method. `s[i]`
+`Int`, `Int32` and `Float` have a `to_string() -> String` method<!-- unreleased -->, and
+every integer type has the checked conversions `to_int32()`,
+`to_int32_or(default)` and the same for the other integer types (section
+2.9)<!-- /unreleased -->. `s[i]`
 is `s.char_at(i)` and `s[a..b]` is `s.substring(a, b)`<!-- unreleased -->; `s[a..]` is
 `s.substring(a, s.len())`<!-- /unreleased -->.
 

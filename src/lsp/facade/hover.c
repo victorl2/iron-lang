@@ -1316,12 +1316,21 @@ void ilsp_facade_hover(struct IronLsp_Server   *server,
          * of a Result. The hover is the method as it is written. */
         const char *mname = ilsp_result_method_of(node);
         const char *detail = ilsp_builtin_find(ilsp_result_builtins, mname);
-        if (!detail) goto done;
+        /* `n.to_int32()`: a checked conversion of an integer is the same
+         * kind of call. */
+        const char *conv = detail ? NULL : ilsp_builtin_find(ilsp_int_conversion_builtins, mname);
+        if (!detail && !conv) goto done;
         SB sb; sb_init(&sb, arena);
-        sb_append(&sb, "```iron\nfunc Result[T, E].");
+        if (conv) {
+            /* Every integer type has it: no receiver type is written. */
+            sb_append(&sb, "```iron\nfunc ");
+            detail = conv;
+        } else {
+            sb_append(&sb, "```iron\nfunc Result[T, E].");
+        }
         sb_append(&sb, detail + strlen("func "));
         sb_append(&sb, "\n```");
-        const char *mdoc = ilsp_result_method_doc(mname);
+        const char *mdoc = conv ? ilsp_int_conversion_doc(mname) : ilsp_result_method_doc(mname);
         if (mdoc) {
             sb_append(&sb, "\n\n");
             sb_append(&sb, mdoc);

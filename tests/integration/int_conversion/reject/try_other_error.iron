@@ -1,0 +1,10 @@
+-- expect: E0343
+-- `try` passes a RangeError on only to a function that returns one.
+func half(n: Int) -> Result[Int8, ParseError] {
+    val small = try n.to_int8()
+    return Result.Ok(small / 2)
+}
+
+func main() {
+    println("{half(4).is_ok()}")
+}

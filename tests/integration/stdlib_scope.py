@@ -91,7 +91,7 @@ func main() {
         # declare any: a second definition is E0201, as checked above)
         usable = (words - helpers["json"] - helpers["list"] - helpers["concurrency"]
                   - helpers["result"] - helpers["string"] - helpers["filehandle"]
-                  - helpers["builtins"])
+                  - helpers["int"] - helpers["builtins"])
         decls = "".join(form % n + "\n" for n in sorted(usable))
         if invoke(path, program + decls, "run")[0] != baseline:
             raise SystemExit(f"changed output with {form}")

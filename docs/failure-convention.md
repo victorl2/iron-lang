@@ -63,8 +63,8 @@ program handles every library the same way.
    in a variant of its own enum when its error type is another:
    `Result.Err(e) -> return Result.Err(LoadError.Unreadable(e))`.
 
-`string.iron` (`to_int`, `ParseError`), `io.iron` and `filehandle.iron`
-(`IOError`) are the model, and `examples/config_loader` is a program that
+`string.iron` (`to_int`, `ParseError`), `int.iron` (`to_int32`,
+`RangeError`), `io.iron` and `filehandle.iron` (`IOError`) are the model, and `examples/config_loader` is a program that
 tells a missing file, an empty file, a malformed number and a number out
 of range apart.
 
@@ -84,7 +84,7 @@ Each table lists the operations of one module that can fail or report absence: t
 
 | Module | Fallible operations | Follow the rule | Do not | of which borderline | Status |
 |---|---|---|---|---|---|
-| Core types (String, views, lists, Map, Set, scalars, Box, Ptr, Arena, built-ins) | 61 | 56 | 5 | 5 | converted; the 5 borderline rows are left as they are on purpose |
+| Core types (String, views, lists, Map, Set, scalars, Box, Ptr, Arena, built-ins) | 81 | 76 | 5 | 5 | converted; the 5 borderline rows are left as they are on purpose |
 | IO and FileHandle | 18 | 15 | 3 | 3 | converted |
 | Math | 9 | 6 | 3 | 2 | not converted: #1875 |
 | Time | 8 | 0 | 8 | 3 | not converted: #1877 |
@@ -105,13 +105,13 @@ Each table lists the operations of one module that can fail or report absence: t
 | Raylib | 180 | 2 | 178 | 53 | not converted: #1888 |
 | ml | 3384 | 24 | 3360 | 27 | not converted: #1889 |
 | SIMD | 5 | 5 | 0 | 0 | nothing to convert |
-| Total (TLS not added) | 3913 | 235 | 3678 | 149 | |
+| Total (TLS not added) | 3933 | 255 | 3678 | 149 | |
 
 Of the 3360 ml operations that do not follow the rule, 3090 are the generated operators of `ml_ops.iron`, and almost all 3360 fail it in form only: they return the module's own `MlResult[T]` or `MlError?`, where a failure is already a separate case.
 
 ### Core types (`src/stdlib/string.iron`, `list.iron`, `map.iron`, `set.iron`, `int.iron`, `float.iron`, `box.iron`, `ptr.iron`, `arena.iron`; bodies in `src/runtime/`)
 
-Fallible operations: 61. Follow the rule: 56. Do not: 5.
+Fallible operations: 81. Follow the rule: 76. Do not: 5.
 
 The 5 are borderline and stay as they are (`Bytes.to_string`, float to integer conversion, `abs`, `print`, `println`). A missing key of a `Map` was decided on #1874: `get` is the accessor of a key the program knows is there and panics, and `find(key) -> V?` was added for an ordinary absence. The positions, ranges and counts of `String` and `View.index_of` were converted by #1874: `char_at`, `substring`, `byte_slice`, `byte_at`, `String.from_byte` and `repeat` panic, `index_of` and `rindex_of` return `Int?`, and `byte_at_or` is the fallback asked for by name. Two more rows are "not determined" and are not counted.
 
@@ -179,14 +179,16 @@ Fallible operations: 7. Follow the rule: 7. Do not: 0.
 
 #### Int and Float: conversions and scalar operations (`src/stdlib/int.iron`, `src/stdlib/float.iron`, `src/runtime/iron_runtime.h`)
 
-Fallible operations: 6. Follow the rule: 4. Do not: 2 (both borderline). One row not determined.
+Fallible operations: 26. Follow the rule: 24. Do not: 2 (both borderline). One row not determined.
 
 | Operation | Failure today | Verdict | Under the rule |
 |---|---|---|---|
 | Integer `a / b`, `a % b` (2) | Panic (division by zero) with the Iron line when `b` is 0 (`iron_idiv64`, `iron_imod64`, `iron_udiv64`, `iron_umod64` in `iron_runtime.h`). The smallest value divided by -1 wraps. | fine: panic on a broken invariant | unchanged |
 | `a << n`, `a >> n` (2) | Panic (negative shift count) when `n` is negative (`iron_shl_*`, `iron_shr_*` in `iron_runtime.h`). A count of the width or more is defined (0, or the sign). | fine: panic on a broken invariant | unchanged |
 | `Int(x)`, `Int32(x)`, `UInt8(x)` and the other integer conversions of a `Float` | Never fails: NaN converts to 0 and a value outside the target's range to its largest or smallest value (`IRON_F2I_SAT` in `iron_runtime.h`). | borderline: NaN and an out-of-range value read as valid numbers; this is the language rule of section 2.9 | unchanged |
-| Conversion of an integer to a narrower integer type | Compile warning `W0601` unless the compiler knows the value fits (a constant, a value a comparison bounds: manual section 2.9), and `E0311` for a constant that does not fit. The run-time result for a value that does not fit: not determined. | not determined | not determined |
+| Conversion of an integer to a narrower integer type with the type's name (`Int32(x)`) | Compile warning `W0601` unless the compiler knows the value fits (a constant, a value a comparison bounds: manual section 2.9), and `E0311` for a constant that does not fit. The run-time result for a value that does not fit: not determined. The checked conversions of the next two rows are the forms that report it. | not determined | not determined |
+| `n.to_int32() -> Result[Int32, RangeError]` and the same for each of the ten integer types as target, on every integer type (10; compiler-resolved, bodies in `src/stdlib/int.iron`) | New (#2160). `Err(RangeError.TooSmall)` for a value below the type's smallest, `Err(RangeError.TooLarge)` for one above its largest; `Ok` with the same number otherwise. A conversion that cannot fail is always `Ok`. | fine: Result | unchanged |
+| `n.to_int32_or(default: Int32) -> Int32` and the same for each of the ten integer types (10) | New (#2160). `default` for a value that does not fit. | fine: the fallback is asked for by name | unchanged |
 | `abs(x: Int) -> Int` | The smallest `Int` is returned unchanged, still negative (`-val` wraps under `-fwrapv`, `src/runtime/iron_builtins.c:54`). | borderline: the one input with no absolute value reads as a valid result | unchanged |
 
 Integer overflow wraps by definition, `add_overflow`, `sub_overflow`, `mul_overflow` and `add_carry` return the wrapped value with a flag, and float arithmetic follows IEEE 754; none of these is a failure report. `to_string()` cannot fail.

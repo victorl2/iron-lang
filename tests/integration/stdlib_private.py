@@ -175,6 +175,13 @@ def test(work):
         if not lines:
             continue
         text = head + "\n".join(lines) + "\nfunc main() {}\n"
+        if stem == "int":
+            # The prelude holds the function of a checked conversion only
+            # when its method is written (src/analyzer/int_convert.h): a
+            # comment that writes them all.
+            methods = sorted({"n." + name.split("_", 3)[3] for name, _ in decls[stem]
+                              if name.startswith(("__int_to_", "__uint_to_"))})
+            text += "-- " + " ".join(methods) + "\n"
         for cmd in commands(module):
             found, _ = run(cmd, path, text)
             for line, want, what in expect:

@@ -1,0 +1,6 @@
+-- expect: E0217
+-- The fallback has the type asked for.
+func main() {
+    val n = 300
+    println("{n.to_int8_or("none")}")
+}

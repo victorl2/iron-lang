@@ -1,0 +1,8 @@
+-- expect: E0202
+-- to_int32() is a Result: the number is asked for with match, try,
+-- value_or or expect, or with to_int32_or(default).
+func main() {
+    val n = 300
+    val small: Int32 = n.to_int32()
+    println("{small}")
+}

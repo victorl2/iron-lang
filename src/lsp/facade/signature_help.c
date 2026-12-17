@@ -318,15 +318,30 @@ static bool find_call_visit(Iron_Visitor *v, Iron_Node *n) {
     if (n->span.filename && c->doc->uri && strcmp(n->span.filename, c->doc->uri) != 0)
         return true;
     size_t from;
+    /* A method the checker turned into a call of a library function
+     * (`r.value_or(`, `n.to_int32_or(`): written as a method call, with
+     * the receiver as the first argument of the call. */
+    Iron_Node *object = NULL;
+    const char *method = NULL;
     if (n->kind == IRON_NODE_CALL) {
+        Iron_CallExpr *call = (Iron_CallExpr *)n;
+        if (call->callee && call->callee->kind == IRON_NODE_IDENT &&
+            ((Iron_Ident *)call->callee)->result_method && call->arg_count >= 1) {
+            object = call->args[0];
+            method = ((Iron_Ident *)call->callee)->result_method;
+        }
+    } else if (n->kind == IRON_NODE_METHOD_CALL) {
+        object = ((Iron_MethodCallExpr *)n)->object;
+        method = ((Iron_MethodCallExpr *)n)->method;
+    }
+    if (n->kind == IRON_NODE_CALL && !method) {
         Iron_Node *callee = ((Iron_CallExpr *)n)->callee;
         if (!callee || callee->span.line == 0) return true;
         from = line_col_to_byte(c->doc, callee->span.end_line, callee->span.end_col) + 1;
-    } else if (n->kind == IRON_NODE_METHOD_CALL) {
-        Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)n;
-        if (!mc->object || mc->object->span.line == 0 || !mc->method) return true;
-        size_t i = line_col_to_byte(c->doc, mc->object->span.end_line,
-                                    mc->object->span.end_col) + 1;
+    } else if (n->kind == IRON_NODE_METHOD_CALL || method) {
+        if (!object || object->span.line == 0 || !method) return true;
+        size_t i = line_col_to_byte(c->doc, object->span.end_line,
+                                    object->span.end_col) + 1;
         /* `.method`, spaces and newlines allowed around the dot. */
         while (i < c->doc->text_len && (c->doc->text[i] == ' ' || c->doc->text[i] == '\t' ||
                                         c->doc->text[i] == '\n' || c->doc->text[i] == '\r'))
@@ -334,8 +349,8 @@ static bool find_call_visit(Iron_Visitor *v, Iron_Node *n) {
         if (i >= c->doc->text_len || c->doc->text[i] != '.') return true;
         i++;
         while (i < c->doc->text_len && (c->doc->text[i] == ' ' || c->doc->text[i] == '\t')) i++;
-        size_t ml = strlen(mc->method);
-        if (i + ml > c->doc->text_len || memcmp(c->doc->text + i, mc->method, ml) != 0)
+        size_t ml = strlen(method);
+        if (i + ml > c->doc->text_len || memcmp(c->doc->text + i, method, ml) != 0)
             return true;
         from = i + ml;
     } else {
@@ -579,7 +594,27 @@ void ilsp_facade_signature_help(struct IronLsp_Server    *server,
             Iron_Ident *id = (Iron_Ident *)callee;
             Iron_Symbol *sym = id->resolved_sym;
             Iron_Node *dn = sym ? sym->decl_node : NULL;
-            if (dn && dn->kind == IRON_NODE_FUNC_DECL) {
+            if (id->result_method &&
+                ilsp_builtin_find(ilsp_int_conversion_builtins, id->result_method)) {
+                /* `n.to_int32_or(`: a checked conversion, as it is written
+                 * (the checker calls a library function with the receiver
+                 * as its first argument). */
+                sig_from_label(&sigs[nsig++],
+                               ilsp_builtin_find(ilsp_int_conversion_builtins, id->result_method),
+                               ilsp_int_conversion_doc(id->result_method), arena);
+                if (arg_count > 0) arg_count--;
+            } else if (id->result_method &&
+                       ilsp_builtin_find(ilsp_result_builtins, id->result_method)) {
+                /* `r.value_or(`: a method of a Result, with its value type. */
+                const Iron_Type *rt = call->arg_count >= 1 && call->args[0]
+                    ? strip_handles(((Iron_ExprNode *)call->args[0])->resolved_type) : NULL;
+                sig_from_label(&sigs[nsig++],
+                               ilsp_builtin_signature(
+                                   ilsp_builtin_find(ilsp_result_builtins, id->result_method),
+                                   rt, arena),
+                               ilsp_result_method_doc(id->result_method), arena);
+                if (arg_count > 0) arg_count--;
+            } else if (dn && dn->kind == IRON_NODE_FUNC_DECL) {
                 build_sig_info(&sigs[nsig++], (Iron_FuncDecl *)dn, NULL, NULL, arena);
             } else if (dn && dn->kind == IRON_NODE_METHOD_DECL) {
                 build_sig_info(&sigs[nsig++], NULL, (Iron_MethodDecl *)dn, NULL, arena);
