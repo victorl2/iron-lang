@@ -1,0 +1,148 @@
+-- reference.iron: check the Decimal type against cases computed by Python's
+-- decimal (gen_cases.py). Usage: reference CASES.txt
+--
+-- Each line is `op|argument|...|expected`. A case that does not give the
+-- expected result is printed (the first 40) and the exit status is 1. The
+-- last line says how many cases of each operation ran.
+import decimal
+import io
+import os
+
+func mode_of(name: String) -> RoundingMode {
+    if name == "HalfEven" { return RoundingMode.HalfEven }
+    if name == "HalfUp" { return RoundingMode.HalfUp }
+    if name == "TowardZero" { return RoundingMode.TowardZero }
+    if name == "Floor" { return RoundingMode.Floor }
+    assert(name == "Ceiling", "unknown rounding mode in the case file")
+    return RoundingMode.Ceiling
+}
+
+func outcome(r: Result[Decimal, DecimalError]) -> String {
+    return match r {
+        Result.Ok(v) -> v.to_string()
+        Result.Err(e) -> match e {
+            DecimalError.Overflow -> "Overflow"
+            DecimalError.NotFinite -> "NotFinite"
+        }
+    }
+}
+
+func int_outcome(r: Result[Int, DecimalError]) -> String {
+    return match r {
+        Result.Ok(v) -> "{v}"
+        Result.Err(e) -> match e {
+            DecimalError.Overflow -> "Overflow"
+            DecimalError.NotFinite -> "NotFinite"
+        }
+    }
+}
+
+func parse_outcome(r: Result[Decimal, ParseError]) -> String {
+    return match r {
+        Result.Ok(v) -> v.to_string()
+        Result.Err(e) -> match e {
+            ParseError.Empty -> "Empty"
+            ParseError.Invalid(at) -> "Invalid:{at}"
+            ParseError.OutOfRange -> "OutOfRange"
+        }
+    }
+}
+
+func dec(text: String) -> Decimal {
+    return Decimal.parse(text).expect("an operand of the case file is a Decimal")
+}
+
+func int_of(text: String) -> Int {
+    return text.to_int().expect("a number of the case file is an Int")
+}
+
+-- What the operation of one line gives, as the text the line expects.
+func run_case(f: [String]) -> String {
+    val op = f[0]
+    if op == "parse" {
+        val r = Decimal.parse(f[1])
+        match r {
+            Result.Ok(v) -> {
+                -- The text of a Decimal reads back as the same value with
+                -- the same scale.
+                val again = dec(v.to_string())
+                if again.compare(v) != 0 or again.scale() != v.scale() { return "does not read back" }
+            }
+            Result.Err(_) -> {}
+        }
+        return parse_outcome(r)
+    }
+    if op == "add" { return outcome(dec(f[1]).add(dec(f[2]))) }
+    if op == "sub" { return outcome(dec(f[1]).sub(dec(f[2]))) }
+    if op == "mul" { return outcome(dec(f[1]).mul(dec(f[2]))) }
+    if op == "mul_to" { return outcome(dec(f[1]).mul_to(dec(f[2]), int_of(f[3]), mode_of(f[4]))) }
+    if op == "div" { return outcome(dec(f[1]).div(dec(f[2]), int_of(f[3]), mode_of(f[4]))) }
+    if op == "round" { return dec(f[1]).round(int_of(f[2]), mode_of(f[3])).to_string() }
+    if op == "rescale" { return outcome(dec(f[1]).rescale(int_of(f[2]), mode_of(f[3]))) }
+    if op == "to_int" { return int_outcome(dec(f[1]).to_int(mode_of(f[2]))) }
+    if op == "to_scaled" { return int_outcome(dec(f[1]).to_scaled(int_of(f[2]), mode_of(f[3]))) }
+    if op == "neg" { return dec(f[1]).neg().to_string() }
+    if op == "abs" { return dec(f[1]).abs().to_string() }
+    if op == "from_int" { return Decimal.from_int(int_of(f[1])).to_string() }
+    if op == "from_scaled" { return Decimal.from_scaled(int_of(f[1]), int_of(f[2])).to_string() }
+    if op == "from_float" {
+        val x = Float.from_bits(UInt64(int_of(f[1]).to_bits()))
+        return outcome(Decimal.from_float(x, int_of(f[2]), mode_of(f[3])))
+    }
+    if op == "to_float" {
+        val bits = Int.from_bits(UInt(dec(f[1]).to_float().to_bits()))
+        return "{bits}"
+    }
+    if op == "cmp" {
+        val a = dec(f[1])
+        val b = dec(f[2])
+        val order = a.compare(b)
+        -- compare, equals and hash agree with each other, both ways round.
+        if b.compare(a) != -order { return "compare is not antisymmetric" }
+        if a.equals(b) != (order == 0) or b.equals(a) != (order == 0) { return "equals disagrees with compare" }
+        if order == 0 and a.hash() != b.hash() { return "equal values hash differently" }
+        return "{order}"
+    }
+    return "unknown operation"
+}
+
+func main(args: [String]) {
+    if args.len() != 1 {
+        println("usage: reference CASES.txt")
+        OS.exit(2)
+    }
+    var content = ""
+    match IO.read_file(args[0]) {
+        Result.Ok(data) -> content = data
+        Result.Err(_) -> {
+            println("cannot read {args[0]}")
+            OS.exit(2)
+        }
+    }
+    val names = ["parse", "add", "sub", "mul", "mul_to", "div", "round", "rescale", "to_int",
+                 "to_scaled", "neg", "abs", "from_int", "from_scaled", "from_float", "to_float", "cmp"]
+    var counts = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    var failed = 0
+    var total = 0
+    for line in content.split("\n") {
+        if line.byte_len() == 0 { continue }
+        val f = line.split("|")
+        val got = run_case(f)
+        val want = f[f.len() - 1]
+        total += 1
+        for i in range(names.len()) {
+            if names[i] == f[0] { counts[i] += 1 }
+        }
+        if got != want {
+            failed += 1
+            if failed <= 40 { println("FAIL {line}: got {got}") }
+        }
+    }
+    var summary = ""
+    for i in range(names.len()) {
+        summary = "{summary} {names[i]}={counts[i]}"
+    }
+    println("cases:{summary}")
+    println("{total} cases, {failed} failed")
+    if failed != 0 { OS.exit(1) }
+}

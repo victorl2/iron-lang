@@ -1,0 +1,607 @@
+-- decimal.iron -- Decimal: exact decimal numbers for money (manual 9.14).
+--
+-- Written in Iron, with no C behind it and no rule in the compiler: a
+-- Decimal is an ordinary object with methods (#1900).
+--
+-- A Decimal is `coefficient / 10^places`, negative when `negative` is set.
+-- The coefficient is any UInt (0 to 18446744073709551615), `places` is 0
+-- to 18. Invariants every function here keeps: places is in 0..18, and a
+-- zero is never negative. The fields are private to the library
+-- (src/analyzer/stdlib_private.c), so a program cannot break them.
+--
+-- Every intermediate that can exceed 64 bits is held as two UInt words,
+-- (high, low), so a product or a quotient is rounded from its exact
+-- value and an overflow is seen, never wrapped.
+
+-- How a result that falls between two representable values is rounded.
+enum RoundingMode {
+    -- To the nearest; a tie goes to the even neighbour (2.5 -> 2, 3.5 -> 4).
+    HalfEven,
+    -- To the nearest; a tie goes away from zero (2.5 -> 3, -2.5 -> -3).
+    HalfUp,
+    -- Toward zero: the extra digits are dropped.
+    TowardZero,
+    -- Toward negative infinity.
+    Floor,
+    -- Toward positive infinity.
+    Ceiling,
+}
+
+-- Why a Decimal operation has no result.
+enum DecimalError {
+    -- The result does not fit: at the scale it must have, its coefficient
+    -- is above 18446744073709551615 (or, for to_int and to_scaled, the
+    -- whole number is outside Int).
+    Overflow,
+    -- from_float of a NaN or an infinity.
+    NotFinite,
+}
+
+val DECIMAL_POW10: [UInt; 20] = [
+    1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000,
+    1000000000, 10000000000, 100000000000, 1000000000000, 10000000000000,
+    100000000000000, 1000000000000000, 10000000000000000,
+    100000000000000000, 1000000000000000000, 10000000000000000000,
+]
+
+-- Whether a magnitude whose dropped part is described by `half` and
+-- `inexact` moves one unit away from zero. `half` is -1, 0 or 1: the
+-- dropped part is below, exactly, or above half a unit. `odd` is whether
+-- the kept magnitude is odd.
+func __decimal_round_up(mode: RoundingMode, negative: Bool, odd: Bool, half: Int, inexact: Bool) -> Bool {
+    if not inexact { return false }
+    return match mode {
+        RoundingMode.HalfEven -> half > 0 or (half == 0 and odd)
+        RoundingMode.HalfUp -> half >= 0
+        RoundingMode.TowardZero -> false
+        RoundingMode.Floor -> negative
+        RoundingMode.Ceiling -> not negative
+    }
+}
+
+-- -1, 0 or 1: the remainder `r` of a division by `d` (r < d) against
+-- half of `d`, without forming 2 * r.
+func __decimal_half(r: UInt, d: UInt) -> Int {
+    val rest = d - r
+    if r < rest { return -1 }
+    if r > rest { return 1 }
+    return 0
+}
+
+-- (high, low) / d for high < d: the quotient, which then fits one word,
+-- and the remainder. Two base 2^32 digits by schoolbook division
+-- (Knuth's algorithm D for a normalised divisor).
+func __decimal_div_wide(high: UInt, low: UInt, d: UInt) -> (UInt, UInt) {
+    if high == 0 { return (low / d, low % d) }
+    val base: UInt = 4294967296
+    val mask: UInt = 4294967295
+    val s = d.leading_zeros()
+    var v = d
+    var un32 = high
+    var un10 = low
+    if s > 0 {
+        v = d << s
+        un32 = (high << s) | (low >> (64 - s))
+        un10 = low << s
+    }
+    val vn1 = v >> 32
+    val vn0 = v & mask
+    val un1 = un10 >> 32
+    val un0 = un10 & mask
+
+    var q1 = un32 / vn1
+    var rhat = un32 - q1 * vn1
+    while q1 >= base or q1 * vn0 > ((rhat << 32) | un1) {
+        q1 -= 1
+        rhat += vn1
+        if rhat >= base { break }
+    }
+    val un21 = (un32 << 32) + un1 - q1 * v
+
+    var q0 = un21 / vn1
+    rhat = un21 - q0 * vn1
+    while q0 >= base or q0 * vn0 > ((rhat << 32) | un0) {
+        q0 -= 1
+        rhat += vn1
+        if rhat >= base { break }
+    }
+    val rem = ((un21 << 32) + un0 - q0 * v) >> s
+    return ((q1 << 32) + q0, rem)
+}
+
+-- (high, low) / 10^k, rounded, for k in 1..38: whether the quotient fits
+-- one word, and the quotient.
+func __decimal_shrink(high: UInt, low: UInt, k: Int, mode: RoundingMode, negative: Bool) -> (Bool, UInt) {
+    var hi = high
+    var lo = low
+    var dropped = false
+    var step = k
+    if k > 19 {
+        -- Two divisions: by 10^(k - 18), whose remainder only matters as
+        -- zero or not, then by 10^18.
+        val p = DECIMAL_POW10[k - 18]
+        val top = hi / p
+        val (q, r) = __decimal_div_wide(hi % p, lo, p)
+        hi = top
+        lo = q
+        dropped = r != 0
+        step = 18
+    }
+    val p = DECIMAL_POW10[step]
+    val top = hi / p
+    if top != 0 { return (false, 0) }
+    val (q, r) = __decimal_div_wide(hi, lo, p)
+    var half = __decimal_half(r, p)
+    if half == 0 and dropped { half = 1 }
+    if __decimal_round_up(mode, negative, (q & 1) == 1, half, r != 0 or dropped) {
+        val (up, wrapped) = q.add_overflow(1)
+        if wrapped { return (false, 0) }
+        return (true, up)
+    }
+    return (true, q)
+}
+
+-- A scale argument as the field holds it. One outside 0..18 is a mistake
+-- of the program: a panic.
+func __decimal_places(scale: Int) -> Int32 {
+    assert(scale >= 0 and scale <= 18, "Decimal: a scale must be 0 to 18")
+    if scale < 0 or scale > 18 { return 0 }
+    return Int32(scale)
+}
+
+object Decimal impl Hashable {
+    val coefficient: UInt
+    val places: Int32
+    val negative: Bool
+
+    -- The whole number `n`, with no digits after the point.
+    static func from_int(n: Int) -> Decimal {
+        if n < 0 { return Decimal(UInt(0) - n.to_bits(), 0, true) }
+        return Decimal(n.to_bits(), 0, false)
+    }
+
+    -- `units / 10^scale`: from_scaled(12345, 2) is 123.45. A scale
+    -- outside 0..18 is a panic.
+    static func from_scaled(units: Int, scale: Int) -> Decimal {
+        val places = __decimal_places(scale)
+        if units < 0 { return Decimal(UInt(0) - units.to_bits(), places, true) }
+        return Decimal(units.to_bits(), places, false)
+    }
+
+    -- The number a text writes: whitespace around it, an optional sign,
+    -- digits with an optional fraction or a fraction alone ("12", "12.50",
+    -- ".5", "5."), and an optional exponent ("1.5e-3"). The scale is the
+    -- number of digits written after the point, less the exponent, and
+    -- never below 0. A number with more than 18 places, or whose
+    -- coefficient does not fit, is OutOfRange: a text is never rounded.
+    static func parse(text: String) -> Result[Decimal, ParseError] {
+        val n = text.byte_len()
+        var i = 0
+        while i < n and Decimal._is_space(text.byte_at(i)) { i += 1 }
+        if i == n { return Result.Err(ParseError.Empty) }
+        var negative = false
+        var c = text.byte_at(i)
+        if c == 45 or c == 43 {
+            negative = c == 45
+            i += 1
+        }
+        var mag: UInt = 0
+        var too_big = false
+        var digits = 0
+        var fraction = 0
+        val limit: UInt = 1844674407370955161
+        while i < n {
+            c = text.byte_at(i)
+            if c < 48 or c > 57 { break }
+            val d = UInt(c - 48)
+            if mag > limit or (mag == limit and d > 5) { too_big = true }
+            mag = mag * 10 + d
+            digits += 1
+            i += 1
+        }
+        if i < n and text.byte_at(i) == 46 {
+            i += 1
+            while i < n {
+                c = text.byte_at(i)
+                if c < 48 or c > 57 { break }
+                val d = UInt(c - 48)
+                if mag > limit or (mag == limit and d > 5) { too_big = true }
+                mag = mag * 10 + d
+                digits += 1
+                fraction += 1
+                i += 1
+            }
+        }
+        if digits == 0 { return Result.Err(ParseError.Invalid(i)) }
+        var exponent = 0
+        if i < n and (text.byte_at(i) == 101 or text.byte_at(i) == 69) {
+            i += 1
+            var exponent_negative = false
+            if i < n and (text.byte_at(i) == 45 or text.byte_at(i) == 43) {
+                exponent_negative = text.byte_at(i) == 45
+                i += 1
+            }
+            var exponent_digits = 0
+            while i < n {
+                c = text.byte_at(i)
+                if c < 48 or c > 57 { break }
+                if exponent < 100000 { exponent = exponent * 10 + (c - 48) }
+                exponent_digits += 1
+                i += 1
+            }
+            if exponent_digits == 0 { return Result.Err(ParseError.Invalid(i)) }
+            if exponent_negative { exponent = -exponent }
+        }
+        while i < n and Decimal._is_space(text.byte_at(i)) { i += 1 }
+        if i != n { return Result.Err(ParseError.Invalid(i)) }
+        if too_big { return Result.Err(ParseError.OutOfRange) }
+        var places = fraction - exponent
+        if places > 18 { return Result.Err(ParseError.OutOfRange) }
+        if places < 0 {
+            if mag != 0 {
+                if places < -19 { return Result.Err(ParseError.OutOfRange) }
+                val (high, low) = mag.mul_wide(DECIMAL_POW10[-places])
+                if high != 0 { return Result.Err(ParseError.OutOfRange) }
+                mag = low
+            }
+            places = 0
+        }
+        return Result.Ok(Decimal(mag, __decimal_places(places), negative and mag != 0))
+    }
+
+    -- The exact value of `f`, rounded to `scale` places. A Float is a
+    -- binary fraction, so 0.1 is not one tenth: this is the only way from
+    -- a Float to a Decimal, and it says where the rounding happens. A
+    -- scale outside 0..18 is a panic.
+    static func from_float(f: Float, scale: Int, mode: RoundingMode) -> Result[Decimal, DecimalError] {
+        val places = __decimal_places(scale)
+        val bits = UInt(f.to_bits())
+        val negative = bits >> 63 == 1
+        val biased = Int((bits >> 52) & 2047)
+        val fraction = bits & 4503599627370495
+        if biased == 2047 { return Result.Err(DecimalError.NotFinite) }
+        var m = fraction
+        var e = -1074
+        if biased != 0 {
+            m = fraction | 4503599627370496
+            e = biased - 1075
+        }
+        if m == 0 { return Result.Ok(Decimal(0, places, false)) }
+        -- The value is m * 2^e; (high, low) is m * 10^scale, below 2^113.
+        val (high, low) = m.mul_wide(DECIMAL_POW10[scale])
+        if e >= 0 {
+            if high != 0 or low.leading_zeros() < e { return Result.Err(DecimalError.Overflow) }
+            return Result.Ok(Decimal(low << e, places, negative))
+        }
+        val shift = -e
+        var q: UInt = 0
+        var half_bit = false
+        var below = false
+        if shift >= 128 {
+            below = true
+        } elif shift > 64 {
+            val s = shift - 64
+            q = high >> s
+            half_bit = ((high >> (s - 1)) & 1) == 1
+            below = low != 0 or (s > 1 and high << (65 - s) != 0)
+        } elif shift == 64 {
+            q = high
+            half_bit = low >> 63 == 1
+            below = low << 1 != 0
+        } else {
+            if high >> shift != 0 { return Result.Err(DecimalError.Overflow) }
+            q = (high << (64 - shift)) | (low >> shift)
+            half_bit = ((low >> (shift - 1)) & 1) == 1
+            below = shift > 1 and low << (65 - shift) != 0
+        }
+        var half = -1
+        if half_bit {
+            half = 0
+            if below { half = 1 }
+        }
+        if __decimal_round_up(mode, negative, (q & 1) == 1, half, half_bit or below) {
+            val (up, wrapped) = q.add_overflow(1)
+            if wrapped { return Result.Err(DecimalError.Overflow) }
+            q = up
+        }
+        return Result.Ok(Decimal(q, places, negative and q != 0))
+    }
+
+    static func _is_space(c: Int) -> Bool {
+        return c == 32 or (c >= 9 and c <= 13)
+    }
+
+    -- The number of digits after the point, 0 to 18.
+    pure func scale() -> Int {
+        return Int(self.places)
+    }
+
+    pure func is_zero() -> Bool {
+        return self.coefficient == 0
+    }
+
+    pure func is_negative() -> Bool {
+        return self.negative
+    }
+
+    pure func neg() -> Decimal {
+        return Decimal(self.coefficient, self.places, not self.negative and self.coefficient != 0)
+    }
+
+    pure func abs() -> Decimal {
+        return Decimal(self.coefficient, self.places, false)
+    }
+
+    -- -1, 0 or 1: whether this is below, equal to or above `other`, by
+    -- value: 1.0 and 1.00 compare equal.
+    pure func compare(other: Decimal) -> Int {
+        if self.negative != other.negative {
+            if self.negative { return -1 }
+            return 1
+        }
+        var order = 0
+        if self.places == other.places {
+            if self.coefficient < other.coefficient { order = -1 }
+            if self.coefficient > other.coefficient { order = 1 }
+        } elif self.places < other.places {
+            val (high, low) = self.coefficient.mul_wide(DECIMAL_POW10[Int(other.places - self.places)])
+            if high != 0 or low > other.coefficient { order = 1 }
+            elif low < other.coefficient { order = -1 }
+        } else {
+            val (high, low) = other.coefficient.mul_wide(DECIMAL_POW10[Int(self.places - other.places)])
+            if high != 0 or low > self.coefficient { order = -1 }
+            elif low < self.coefficient { order = 1 }
+        }
+        if self.negative { return -order }
+        return order
+    }
+
+    -- Equality by value, and a hash that agrees with it, so that 1.0 and
+    -- 1.00 are the same key of a Map or item of a Set.
+    pure func equals(other: Hashable) -> Bool {
+        if other is Decimal {
+            return self.compare(other) == 0
+        }
+        return false
+    }
+
+    pure func hash() -> Int {
+        var m = self.coefficient
+        var p = UInt(self.places)
+        while p > 0 and m % 10 == 0 {
+            m = m / 10
+            p -= 1
+        }
+        var x = m ^ (p << 58)
+        if self.negative { x = ~x }
+        x = (x ^ (x >> 30)) * 13787848793156543929
+        x = (x ^ (x >> 27)) * 10723151780598845931
+        x = x ^ (x >> 31)
+        return Int.from_bits(x)
+    }
+
+    -- The sign, the digits, and exactly scale() digits after the point:
+    -- "-0.50", "12", "0.000001". Decimal.parse of it gives back the same
+    -- value with the same scale.
+    readonly func to_string() -> String {
+        val digits = "{self.coefficient}"
+        val p = Int(self.places)
+        var sign = ""
+        if self.negative { sign = "-" }
+        if p == 0 { return "{sign}{digits}" }
+        val n = digits.byte_len()
+        if n <= p {
+            return "{sign}0.{"0".repeat(p - n)}{digits}"
+        }
+        return "{sign}{digits.byte_slice(0, n - p)}.{digits.byte_slice(n - p, n)}"
+    }
+
+    -- The sum, exactly, with the larger of the two scales.
+    readonly func add(other: Decimal) -> Result[Decimal, DecimalError] {
+        return self._add_signed(other, other.negative)
+    }
+
+    -- The difference, exactly, with the larger of the two scales.
+    readonly func sub(other: Decimal) -> Result[Decimal, DecimalError] {
+        return self._add_signed(other, not other.negative)
+    }
+
+    readonly func _add_signed(other: Decimal, other_negative: Bool) -> Result[Decimal, DecimalError] {
+        var a_high: UInt = 0
+        var a_low = self.coefficient
+        var b_high: UInt = 0
+        var b_low = other.coefficient
+        var places = self.places
+        if self.places < other.places {
+            val (high, low) = a_low.mul_wide(DECIMAL_POW10[Int(other.places - self.places)])
+            a_high = high
+            a_low = low
+            places = other.places
+        } elif self.places > other.places {
+            val (high, low) = b_low.mul_wide(DECIMAL_POW10[Int(self.places - other.places)])
+            b_high = high
+            b_low = low
+        }
+        if self.negative == other_negative {
+            val (low, carry) = a_low.add_overflow(b_low)
+            if carry or a_high != 0 or b_high != 0 { return Result.Err(DecimalError.Overflow) }
+            return Result.Ok(Decimal(low, places, self.negative and low != 0))
+        }
+        -- Opposite signs: the larger magnitude less the smaller, with the
+        -- sign of the larger. At most one of the two has a high word.
+        if a_high > b_high or (a_high == b_high and a_low >= b_low) {
+            val (low, borrow) = a_low.sub_overflow(b_low)
+            var high = a_high - b_high
+            if borrow { high -= 1 }
+            if high != 0 { return Result.Err(DecimalError.Overflow) }
+            return Result.Ok(Decimal(low, places, self.negative and low != 0))
+        }
+        val (low, borrow) = b_low.sub_overflow(a_low)
+        var high = b_high - a_high
+        if borrow { high -= 1 }
+        if high != 0 { return Result.Err(DecimalError.Overflow) }
+        return Result.Ok(Decimal(low, places, other_negative and low != 0))
+    }
+
+    -- The product, exactly: its scale is the sum of the two scales. When
+    -- that is above 18, or the digits do not fit, it is Overflow; mul_to
+    -- gives the product at a chosen scale.
+    readonly func mul(other: Decimal) -> Result[Decimal, DecimalError] {
+        val places = self.places + other.places
+        if places > 18 { return Result.Err(DecimalError.Overflow) }
+        val (high, low) = self.coefficient.mul_wide(other.coefficient)
+        if high != 0 { return Result.Err(DecimalError.Overflow) }
+        return Result.Ok(Decimal(low, places, self.negative != other.negative and low != 0))
+    }
+
+    -- The product with exactly `scale` places, rounded from the exact
+    -- product. A scale outside 0..18 is a panic.
+    readonly func mul_to(other: Decimal, scale: Int, mode: RoundingMode) -> Result[Decimal, DecimalError] {
+        val places = __decimal_places(scale)
+        val negative = self.negative != other.negative
+        val (high, low) = self.coefficient.mul_wide(other.coefficient)
+        val k = Int(self.places) + Int(other.places) - scale
+        var mag = low
+        if k > 0 {
+            val (fits, q) = __decimal_shrink(high, low, k, mode, negative)
+            if not fits { return Result.Err(DecimalError.Overflow) }
+            mag = q
+        } else {
+            if high != 0 { return Result.Err(DecimalError.Overflow) }
+            if k < 0 {
+                val (over, grown) = low.mul_wide(DECIMAL_POW10[-k])
+                if over != 0 { return Result.Err(DecimalError.Overflow) }
+                mag = grown
+            }
+        }
+        return Result.Ok(Decimal(mag, places, negative and mag != 0))
+    }
+
+    -- The quotient with exactly `scale` places, rounded from the exact
+    -- quotient. A zero divisor is a panic, as for Int; so is a scale
+    -- outside 0..18.
+    readonly func div(other: Decimal, scale: Int, mode: RoundingMode) -> Result[Decimal, DecimalError] {
+        val places = __decimal_places(scale)
+        assert(other.coefficient != 0, "Decimal: division by zero")
+        val negative = self.negative != other.negative
+        if self.coefficient == 0 { return Result.Ok(Decimal(0, places, false)) }
+        -- self / other at `scale` places is
+        -- coefficient * 10^k / other.coefficient, k = scale + places of
+        -- other - places of self, in -18..36.
+        val k = scale + Int(other.places) - Int(self.places)
+        var q: UInt = 0
+        var half = -1
+        var inexact = true
+        if k >= 0 {
+            var first = k
+            if k > 18 { first = 18 }
+            val (high1, low1) = self.coefficient.mul_wide(DECIMAL_POW10[first])
+            var high = high1
+            var low = low1
+            if k > 18 {
+                -- A numerator of 2^128 or more gives a quotient that
+                -- cannot fit, whatever the divisor.
+                val p = DECIMAL_POW10[k - 18]
+                val (carry, low2) = low.mul_wide(p)
+                val (over, mid) = high.mul_wide(p)
+                val (high2, wrapped) = mid.add_overflow(carry)
+                if over != 0 or wrapped { return Result.Err(DecimalError.Overflow) }
+                high = high2
+                low = low2
+            }
+            if high >= other.coefficient { return Result.Err(DecimalError.Overflow) }
+            val (quotient, r) = __decimal_div_wide(high, low, other.coefficient)
+            q = quotient
+            half = __decimal_half(r, other.coefficient)
+            inexact = r != 0
+        } else {
+            -- The divisor is other.coefficient * 10^-k.
+            val (d_high, d_low) = other.coefficient.mul_wide(DECIMAL_POW10[-k])
+            if d_high == 0 {
+                q = self.coefficient / d_low
+                val r = self.coefficient % d_low
+                half = __decimal_half(r, d_low)
+                inexact = r != 0
+            } else {
+                -- The divisor is above every coefficient: the quotient is
+                -- 0 and the remainder is the coefficient. Twice it is
+                -- (top, twice).
+                val top = self.coefficient >> 63
+                val twice = self.coefficient << 1
+                if top > d_high or (top == d_high and twice > d_low) { half = 1 }
+                elif top == d_high and twice == d_low { half = 0 }
+            }
+        }
+        if __decimal_round_up(mode, negative, (q & 1) == 1, half, inexact) {
+            val (up, wrapped) = q.add_overflow(1)
+            if wrapped { return Result.Err(DecimalError.Overflow) }
+            q = up
+        }
+        return Result.Ok(Decimal(q, places, negative and q != 0))
+    }
+
+    -- At most `scale` places: a value with more is rounded to `scale`
+    -- places, any other is returned as it is. It never fails. A scale
+    -- outside 0..18 is a panic.
+    readonly func round(scale: Int, mode: RoundingMode) -> Decimal {
+        val places = __decimal_places(scale)
+        val k = Int(self.places) - scale
+        if k <= 0 { return self }
+        val p = DECIMAL_POW10[k]
+        var q = self.coefficient / p
+        val r = self.coefficient % p
+        if __decimal_round_up(mode, self.negative, (q & 1) == 1, __decimal_half(r, p), r != 0) {
+            q += 1
+        }
+        return Decimal(q, places, self.negative and q != 0)
+    }
+
+    -- Exactly `scale` places: rounded when the value has more, zeros
+    -- appended when it has fewer (Overflow when they do not fit). A scale
+    -- outside 0..18 is a panic.
+    readonly func rescale(scale: Int, mode: RoundingMode) -> Result[Decimal, DecimalError] {
+        val places = __decimal_places(scale)
+        val k = scale - Int(self.places)
+        if k <= 0 { return Result.Ok(self.round(scale, mode)) }
+        val (high, low) = self.coefficient.mul_wide(DECIMAL_POW10[k])
+        if high != 0 { return Result.Err(DecimalError.Overflow) }
+        return Result.Ok(Decimal(low, places, self.negative))
+    }
+
+    -- The value times 10^scale as a whole number, rounded: the inverse of
+    -- from_scaled. Overflow when it is outside Int. A scale outside 0..18
+    -- is a panic.
+    readonly func to_scaled(scale: Int, mode: RoundingMode) -> Result[Int, DecimalError] {
+        val exact = try self.rescale(scale, mode)
+        val limit: UInt = 9223372036854775808
+        if exact.coefficient < limit {
+            val n = Int.from_bits(exact.coefficient)
+            if exact.negative { return Result.Ok(-n) }
+            return Result.Ok(n)
+        }
+        if exact.negative and exact.coefficient == limit {
+            return Result.Ok(Int.from_bits(limit))
+        }
+        return Result.Err(DecimalError.Overflow)
+    }
+
+    -- The value rounded to a whole number. Overflow when it is outside Int.
+    readonly func to_int(mode: RoundingMode) -> Result[Int, DecimalError] {
+        return self.to_scaled(0, mode)
+    }
+
+    -- The Float nearest to the value (a tie goes to the even one, as for
+    -- every Float operation). A zero is 0.0, never -0.0.
+    readonly func to_float() -> Float {
+        var f = 0.0
+        if self.coefficient <= 9007199254740992 {
+            -- The coefficient and the power of ten are both exact Floats,
+            -- so one division rounds once.
+            f = Float(self.coefficient) / Float(DECIMAL_POW10[Int(self.places)])
+        } else {
+            f = self.abs().to_string().to_float().expect("Decimal: its own text is a number")
+        }
+        if self.negative { return -f }
+        return f
+    }
+}

@@ -1,0 +1,54 @@
+-- text
+12.50 (scale 2)
+0.00 (scale 2)
+7 (scale 0)
+0.5 (scale 1)
+0.0015 (scale 4)
+250 (scale 0)
+18446744073709551615 (scale 0)
+-18446744073709551615 (scale 0)
+OutOfRange
+0.000000000000000001 (scale 18)
+OutOfRange
+Empty
+Invalid(2)
+Invalid(3)
+Invalid(0)
+Invalid(2)
+-42 0 123.45 -0.0005
+9223372036854775807 -9223372036854775808
+-- arithmetic
+3.305 -1.105 2.42550
+0.3 0.00 0.00
+Overflow Overflow
+0.5
+Overflow 0.000000000000000001
+Overflow 18446744073709551615
+0.33333 0.66667 -1
+1000000000000000000 Overflow
+0.000 0.00 -0.01
+2.50 2.50 0.00 false true true
+-- rounding 2.5, 3.5, -2.5, 2.51, -2.49 to a whole number
+HalfEven: 2 4 -2 3 -2
+HalfUp: 3 4 -3 3 -2
+TowardZero: 2 3 -2 2 -2
+Floor: 2 3 -3 2 -3
+Ceiling: 3 4 -2 3 -2
+1.00 1.02 1.5 0.00
+1.500 1.23 Overflow
+-- comparison
+0 true true true
+-1 1 -1
+1 -1
+-- conversions
+2 -3 9223372036854775807
+Overflow -9223372036854775808 Overflow
+12346 1234000 1000000000000000000 Overflow
+0.1 -12.5 18446744073709552000 1e-18 0
+0.100000000000000006 0.10 2.67 0.00
+NotFinite NotFinite Overflow
+-- a chain with try
+25351.37 Overflow
+-- keys
+2 500 7 true
+2 true false

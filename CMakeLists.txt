@@ -3342,6 +3342,14 @@ if(Python3_EXECUTABLE)
                 $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
         set_tests_properties(test_concurrency_failure_convention PROPERTIES
             LABELS "stdlib" TIMEOUT 600 PASS_REGULAR_EXPRESSION "concurrency_failure_convention OK")
+        # The Decimal type: every operation and rounding mode against cases
+        # computed by Python's decimal, the limits, its panics, and that
+        # its fields are private (#1900).
+        add_test(NAME test_decimal
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/decimal.sh
+                $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
+        set_tests_properties(test_decimal PROPERTIES
+            LABELS "stdlib" TIMEOUT 900 PASS_REGULAR_EXPRESSION "decimal OK")
         # Map and a missing key: find(key) gives a V? for every value a map
         # copies out and is refused where it has no answer, and get(key)
         # stops the program with the Iron line (#1874).

@@ -84,6 +84,7 @@ PRIMARY_MODULES = {
     "crypto": "Hashing, HMAC, HKDF, PBKDF2, scrypt, password hashing, secure random, AES-GCM and ChaCha20-Poly1305, RSA-OAEP",
     "encoding": "Hex and base64 (standard and URL-safe) encoders and decoders",
     "mysql": "MySQL and MariaDB client: TLS, prepared statements, typed results, connection pool",
+    "decimal": "Decimal: exact decimal numbers for money, with explicit rounding and reported overflow",
 }
 # Built-in types and runtime surfaces that need no import.
 CORE_MODULES = {
