@@ -1,4 +1,5 @@
 #include "cli/check.h"
+#include "cli/build.h"
 
 #include <stdio.h>
 #include <stdint.h>
@@ -719,6 +720,9 @@ int iron_check(const char *source_path, bool verbose, bool strict_v3,
     }
 
     int exit_code = (diags.error_count > 0 || result.has_errors) ? 1 : 0;
+    /* --warnings-as-errors: the diagnostics above stay warnings; the status
+     * and one last line say that they stop the build. */
+    if (exit_code == 0 && iron_warnings_as_errors_count(&diags) > 0) exit_code = 1;
     iron_stdlib_elide_request(false);
 
     iron_diaglist_free(&diags);

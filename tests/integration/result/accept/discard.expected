@@ -1,0 +1,6 @@
+top level: 2
+one scope: 7
+a block: 8
+a loop: 14
+a lambda: 16
+a match arm: 19

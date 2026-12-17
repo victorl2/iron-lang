@@ -2,6 +2,7 @@
 #define IRON_CLI_BUILD_H
 
 #include <stdbool.h>
+#include "diagnostics/diagnostics.h"
 
 typedef enum {
     IRON_TARGET_NATIVE = 0,   /* Default: native clang build (current behavior). */
@@ -85,6 +86,18 @@ typedef struct {
  */
 int iron_build(const char *source_path, const char *output_path,
                IronBuildOpts opts);
+
+/* `--warnings-as-errors` (#2078): a build or check that reports a warning
+ * in the program's own code fails. Set once by main; read by iron_build
+ * and iron_check, so every build of the invocation follows it (also the
+ * ones `ironc test` starts). */
+void iron_warnings_as_errors_set(bool on);
+
+/* How many warnings of `diags` stop the build: none unless the setting is
+ * on; otherwise every warning outside the standard library, whose warnings
+ * a program cannot fix. When some do, the line that says so is printed on
+ * standard error; the caller prints the diagnostics first and fails. */
+int iron_warnings_as_errors_count(const Iron_DiagList *diags);
 
 /* ironc's lib (installed) or src (development) base directory, which
  * holds the stdlib and lib/ml; malloc'd, NULL after a diagnostic. */

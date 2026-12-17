@@ -1289,6 +1289,16 @@ add_test(NAME diag_null_compare
         -DFORBIDDEN=${CMAKE_SOURCE_DIR}/tests/integration/diagnostics/null_compare.forbidden
         -P ${CMAKE_SOURCE_DIR}/tests/integration/diagnostics/check_help.cmake)
 
+# W0620: a Result used as a statement warns in every statement position; a
+# value that is used, `val _ = ...`, an optional and another enum do not.
+add_test(NAME diag_result_discarded
+    COMMAND ${CMAKE_COMMAND}
+        -DIRONC=$<TARGET_FILE:ironc>
+        -DSOURCE=${CMAKE_SOURCE_DIR}/tests/integration/diagnostics/result_discarded.iron
+        -DEXPECTED=${CMAKE_SOURCE_DIR}/tests/integration/diagnostics/result_discarded.expected_help
+        -DFORBIDDEN=${CMAKE_SOURCE_DIR}/tests/integration/diagnostics/result_discarded.forbidden
+        -P ${CMAKE_SOURCE_DIR}/tests/integration/diagnostics/check_help.cmake)
+
 # A call or field read on a receiver that already failed adds no error.
 add_test(NAME diag_error_receiver
     COMMAND ${CMAKE_COMMAND}
@@ -1974,6 +1984,17 @@ if(NOT WIN32)
     )
     set_tests_properties(test_elide_checks_smoke PROPERTIES
         PASS_REGULAR_EXPRESSION "elide_checks_smoke OK"
+        TIMEOUT 300
+    )
+    # A dropped Result warns (W0620) and warnings stop a build under
+    # --warnings-as-errors / warnings_as_errors (#2078).
+    add_test(
+        NAME test_warnings_as_errors_smoke
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/warnings_as_errors_smoke.sh
+                $<TARGET_FILE:iron> ${CMAKE_SOURCE_DIR}
+    )
+    set_tests_properties(test_warnings_as_errors_smoke PROPERTIES
+        PASS_REGULAR_EXPRESSION "warnings_as_errors_smoke OK"
         TIMEOUT 300
     )
     # Failing runs for borrow-check rejections (#1125): the traps with a

@@ -1,0 +1,82 @@
+-- W0620 (#2078): a Result used as a statement is dropped with the failure it
+-- may carry. Every statement position warns; a value that is used in any
+-- way, `val _ = ...`, an optional and other values do not.
+import io
+
+object Loud { val n: Int }
+object Quiet { val n: Int }
+enum Own { Ok(Int), Err(String) }
+
+func call() -> Result[Loud, String] { return Result.Ok(Loud(1)) }
+func nothing() -> Result[Void, String] { return Result.Ok() }
+func nested() -> Result[Result[Int, Loud], String] { return Result.Ok(Result.Ok(1)) }
+func quiet() -> Result[Quiet, String] { return Result.Ok(Quiet(1)) }
+func maybe() -> Quiet? { return null }
+func own() -> Own { return Own.Ok(1) }
+func number() -> Int { return 1 }
+
+object Conn {
+    val id: Int
+    readonly func send() -> Result[Void, Loud] { return Result.Ok() }
+    readonly func send_quiet() -> Result[Void, Quiet] { return Result.Ok() }
+}
+
+func every_position(c: Conn) -> Result[Void, String] {
+    call()
+    c.send()
+    IO.write_file("/nonexistent-dir/x.txt", "data")
+    val kept = call()
+    kept
+    try nested()
+    defer nothing()
+    if c.id > 0 { call() } else { nothing() }
+    while false { call() }
+    for i in range(1) { call() }
+    val later = func() { call() }
+    later()
+    match kept {
+        Result.Ok(v) -> call()
+        Result.Err(e) -> { nothing() }
+    }
+    return Result.Ok()
+}
+
+func used(c: Conn) -> Result[Void, String] {
+    val _ = quiet()
+    val _ = c.send_quiet()
+    val r = quiet()
+    quiet().expect("a value")
+    c.send_quiet().expect("sent")
+    quiet().is_err()
+    quiet().value_or(Quiet(0))
+    try c2()
+    match quiet() {
+        Result.Ok(v) -> println("{v.n}")
+        Result.Err(e) -> println(e)
+    }
+    if r.is_ok() { println("ok") }
+    maybe()
+    own()
+    number()
+    return Result.Ok()
+}
+
+func c2() -> Result[Void, String] { return Result.Ok() }
+
+func main() {
+    val c = Conn(1)
+    val _ = every_position(c)
+    val _ = used(c)
+}
+
+-- One warning for the statement of a generic body, whatever the number of
+-- instances.
+func wrap[T](x: T) -> Result[T, String] { return Result.Ok(x) }
+func generic_drop[T](x: T) {
+    wrap(x)
+}
+func instances() {
+    generic_drop(1)
+    generic_drop("a")
+    generic_drop(Loud(2))
+}

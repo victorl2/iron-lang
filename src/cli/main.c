@@ -517,6 +517,12 @@ static int ironc_main(int argc, char **argv) {
             iron_borrow_contract_config_set_files(true);
         } else if (strcmp(argv[i], "--update-contracts") == 0) {
             update_contracts = true;
+        } else if (strcmp(argv[i], "--warnings-as-errors") == 0) {
+            /* The last of the two wins, so a flag replaces what `iron`
+             * wrote for the manifest's warnings_as_errors. */
+            iron_warnings_as_errors_set(true);
+        } else if (strcmp(argv[i], "--no-warnings-as-errors") == 0) {
+            iron_warnings_as_errors_set(false);
         } else if (strcmp(argv[i], "--no-c-cache") == 0) {
             /* Compile the runtime, stdlib and program C every time (cc_cache.h). */
             iron_cc_cache_disable();

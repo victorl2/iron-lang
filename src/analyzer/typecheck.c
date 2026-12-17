@@ -17008,7 +17008,39 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
         default:
             /* Expression used as statement */
             ctx->stmt_expr = node;
-            check_expr(ctx, node);
+            {
+                /* A Result that nothing reads (#2078): the failure it may
+                 * carry is lost without a trace. Only Result; `val _ = e`
+                 * is the way to drop one on purpose. */
+                Iron_Type *st = check_expr(ctx, node);
+                /* One warning for a statement: the body of a generic
+                 * function is checked once for each instance, and each
+                 * names another Result. The first one is kept. */
+                bool reported = !is_prelude_result(st);
+                for (int i = 0; i < ctx->diags->count && !reported; i++) {
+                    const Iron_Diagnostic *o = &ctx->diags->items[i];
+                    reported = o->code == IRON_WARN_RESULT_DISCARDED &&
+                               o->level == IRON_DIAG_WARNING &&
+                               o->span.line == node->span.line && o->span.col == node->span.col &&
+                               o->span.end_line == node->span.end_line &&
+                               o->span.end_col == node->span.end_col &&
+                               (o->span.filename == node->span.filename ||
+                                (o->span.filename && node->span.filename &&
+                                 strcmp(o->span.filename, node->span.filename) == 0));
+                }
+                if (!reported) {
+                    bool call = node->kind == IRON_NODE_CALL || node->kind == IRON_NODE_METHOD_CALL;
+                    char msg[512];
+                    snprintf(msg, sizeof(msg),
+                             call ? "the '%s' this call returns is not used"
+                                  : "this '%s' value is not used",
+                             iron_type_to_string(st, ctx->arena));
+                    emit_warning(ctx, IRON_WARN_RESULT_DISCARDED, node->span, msg,
+                                 "an Err is dropped here without a trace: handle it with `match`, "
+                                 "`try` or `.expect(message)`, or write `val _ = ...` to discard "
+                                 "it on purpose");
+                }
+            }
             break;
     }
 }

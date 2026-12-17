@@ -28,6 +28,11 @@ typedef struct {
      * in fully verified code; ironc gets --elide-checks. NULL when absent
      * (off). Another value sets `error`. */
     char *elide_checks;
+    /* [package].warnings_as_errors: "off" or "on" (#2078). "on" makes a
+     * build, run, check or test of the package fail when its code has a
+     * warning; ironc gets --warnings-as-errors. NULL when absent (off).
+     * Another value sets `error`. */
+    char *warnings_as_errors;
     /* [borrow].contracts: "packages" (the default) or "files": which calls
      * into a public function read its contract in iron.borrow. NULL when
      * absent; any other value sets `error`. */

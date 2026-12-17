@@ -18,9 +18,9 @@ cd "$WORK"
 rm -f records.bin server client client_verify server1.log server2.log client1.log client2.log
 
 echo "== building =="
-"$IRONC" build "$DIR/server.iron" -o server
-"$IRONC" build "$DIR/client.iron" -o client
-"$IRONC" build "$DIR/client_verify.iron" -o client_verify
+"$IRONC" build --warnings-as-errors "$DIR/server.iron" -o server
+"$IRONC" build --warnings-as-errors "$DIR/client.iron" -o client
+"$IRONC" build --warnings-as-errors "$DIR/client_verify.iron" -o client_verify
 
 echo "== phase 1: fresh store =="
 ./server > server1.log 2>&1 &

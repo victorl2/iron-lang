@@ -2,3 +2,4 @@
 name = "inventory"
 version = "0.1.0"
 type = "bin"
+warnings_as_errors = "on"

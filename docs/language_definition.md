@@ -1572,7 +1572,9 @@ assigned it is an error (`E0314`).
 A `val` cannot be reassigned (`E0203`), have a field written (`E0234`) or
 have a mutating method called on it (`E0235`); lists follow the same rule
 for their mutating methods and index writes. `_` as a binding name
-evaluates the initializer and discards it.
+evaluates the initializer and discards it<!-- unreleased -->: it names nothing, so a scope
+may hold any number of `val _ = ...` declarations, and the value is dropped
+when its scope ends (a global's when the program ends)<!-- /unreleased -->.
 
 `val (a, b) = expr` destructures a tuple; each position is a name or `_`,
 at least two positions are required, an initializer is mandatory and a type
@@ -2075,6 +2077,34 @@ intentionally never freed; both are described in section 6.2.
 
 A call, method call or `spawn` expression may stand as a statement. Any
 other expression on its own is accepted by the parser but has no effect.
+
+<!-- unreleased -->
+A statement whose value is a `Result` warns (`W0620`): the `Err` it may
+carry would be dropped without a trace. This holds for a call, a method
+call, a binding or field named on a line of its own, and `try e` when the
+`Ok` of `e` is itself a `Result`, in every statement position (a block, an
+arm of a `match`, a lambda body, a `defer`). Only `Result` is reported, not
+an optional and not another value. Using the value in any way ends the
+warning: `match`, `try`, a method of `Result` (`expect`, `is_err`), an
+argument, a binding. `val _ = call()` is the way to say that the result is
+dropped on purpose:
+
+```iron
+import io
+
+func main() {
+    IO.delete_file("/tmp/iron-manual-missing.txt")                -- W0620
+    val _ = IO.delete_file("/tmp/iron-manual-missing.txt")        -- on purpose
+    val _ = IO.delete_file("/tmp/iron-manual-missing-2.txt")
+    println("done")
+}
+```
+
+A warning does not stop a build unless the build is told so
+(`--warnings-as-errors`, or `warnings_as_errors = "on"` in `iron.toml`,
+sections 10.2 and 10.4). No syntax in a source file turns one warning off
+or into an error.
+<!-- /unreleased -->
 
 ---
 
@@ -8175,9 +8205,10 @@ no quantity
 <!-- unreleased -->
 An error is passed to the caller as it is with `try` (section 9.1.2), and
 by returning it from the `Err` arm, as `quantity` does, when the caller is
-given a different error than the one received. Nothing reports
-a `Result` that a statement ignores (`IO.delete_file(path)` on a line of
-its own compiles). A `match` gives a value where one is expected (section 4.7.1):
+given a different error than the one received. A `Result` that a
+statement ignores (`IO.delete_file(path)` on a line of its own) warns
+(`W0620`, section 4.12); `val _ = IO.delete_file(path)` ignores it on
+purpose. A `match` gives a value where one is expected (section 4.7.1):
 `val n = match text.to_int() { Ok(v) -> v Err(e) -> return Result.Err(e) }`
 takes the number or returns the error.
 <!-- /unreleased -->
@@ -8888,7 +8919,7 @@ func main() {
         }
         Result.Err(e) -> println(describe(e))
     }
-    IO.delete_file(path)
+    val _ = IO.delete_file(path)    -- cleaning up: nothing to do if it fails
 }
 ```
 
@@ -9670,6 +9701,19 @@ elide_checks = "off"    # optional: "off" (the default) or "on"
 caps = "io net"         # optional: the capabilities its functions may use
 ```
 
+<!-- unreleased -->
+`warnings_as_errors = "on"` in `[package]` (`"off"` is the default) makes
+`iron build`, `run`, `check` and `test` fail when the package's code, its
+tests included, has a warning. The warnings are printed as warnings, with
+their codes, followed by one line saying how many stopped the build; the
+status is 1 and no binary is written. Every warning with a `W` code
+counts, except one located in the standard library, which a program
+cannot fix. `--warnings-as-errors` and `--no-warnings-as-errors` replace
+the setting for one invocation (the last one given wins), and `ironc`
+takes the same two flags for a single file. Any other value stops the
+build.
+<!-- /unreleased -->
+
 The optional `[borrow]` table holds the package's borrow-check settings:
 `contracts = "packages"` (the default) or `"files"`, which calls read the
 contracts in `iron.borrow` (section 6.9.17); `vouch_reasons = true`,
@@ -9770,7 +9814,8 @@ of each function, and `--report-borrow=json` the same as JSON (section
 6.9.2). `--elide-checks` and `--no-elide-checks`, also accepted by `iron
 test` (whose builds keep every check), replace the package's
 `elide_checks`, and `--report-elided` lists the run-time checks a release
-build dropped and why the others stayed (section 6.9.16). `iron check --update-contracts` writes the package's `iron.borrow`
+build dropped and why the others stayed (section 6.9.16).<!-- unreleased --> `--warnings-as-errors` and `--no-warnings-as-errors`, accepted by `iron build`, `run`, `check` and `test`, replace the package's
+`warnings_as_errors` (section 10.2).<!-- /unreleased --> `iron check --update-contracts` writes the package's `iron.borrow`
 (section 6.9.17), and `iron check --update-ratchet` raises the ratchet in
 `iron.toml` (section 6.9.18). `--borrow-base=REV` gives `iron build`,
 `check` and `test` the git revision `borrow_check = "changed"` is measured
@@ -10051,6 +10096,7 @@ codes cited in this manual:
 | W0616, W0619 | comparing a value that is never null with `null`; reading a list known to be empty after `take()` or `clear()` |
 | W0617 | unknown `//iron:` compiler hint, or one on a declaration it does not apply to; a library stub whose borrow-check lines are in a newer format than the compiler reads |
 | W0618 | `//iron:fusible` on a function that has an effect or can panic (reported by `build` and `run`) |
+| <!-- unreleased -->W0620 | a `Result` used as a statement, so that its `Err` is dropped (4.12)<!-- /unreleased --> |
 | W0625 | `iron.borrow` is out of date, under `iron build`, `run` and `test` (6.9.17) |
 | W0631 | `//iron:inline` cannot be honored because the function is recursive |
 

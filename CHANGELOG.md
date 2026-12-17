@@ -5,6 +5,17 @@ This file is generated from those release notes automatically on each publish.
 
 ## Unreleased
 
+- A `Result` used as a statement warns (`W0620`): `IO.delete_file(path)`
+  on a line of its own drops the `Err` it may carry. Handle it (`match`,
+  `try`, `.expect(message)`) or write `val _ = IO.delete_file(path)` to
+  drop it on purpose. Only `Result` is reported. Manual section 4.12.
+- `--warnings-as-errors` (`ironc` and `iron`: `build`, `run`, `check`,
+  `test`) and `warnings_as_errors = "on"` in `[package]` of `iron.toml`
+  make a build fail when the program's own code has a warning, of any
+  code; `--no-warnings-as-errors` turns it off for one invocation.
+- `val _ = ...` may be written any number of times in one scope (the
+  second one was E0201, duplicate declaration).
+
 - **Breaking, for every program:** `try` is a keyword and can no longer
   name a binding, a function, a field or a type (E0175, E0102). There is
   no other spelling for such a name: rename it.

@@ -854,6 +854,7 @@ void iron_diag_set_user_start_line(uint32_t line);
 #define IRON_WARN_UNKNOWN_IRON_HINT  617  /* `//iron:<hint>` names no compiler hint, or one that does not apply there */
 #define IRON_WARN_FUSIBLE_HINT_UNMET 618  /* `//iron:fusible` on a function that cannot run inside a fused loop */
 #define IRON_WARN_BORROW_EMPTY_LIST  619  /* element read after take() or clear() on every path */
+#define IRON_WARN_RESULT_DISCARDED  620  /* a Result used as a statement: its Err is dropped (#2078) */
 #define IRON_WARN_BORROW_CONTRACT_STALE 625  /* `iron.borrow` is out of date (an error under `check`, E0391) */
 #define IRON_WARN_SIMD_EMULATED         630   /* lookup has only a scalar implementation for this target */
 #define IRON_WARN_INLINE_NOT_HONORED   631   /* `//iron:inline` on a function that calls itself: clang cannot inline it everywhere */

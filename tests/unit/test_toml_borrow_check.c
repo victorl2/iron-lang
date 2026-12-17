@@ -79,6 +79,37 @@ void test_key_outside_package_is_ignored(void) {
     iron_toml_free(p);
 }
 
+/* warnings_as_errors (#2078): "off" or "on", nothing else; absent is off. */
+void test_warnings_as_errors_values(void) {
+    IronProject *p = parse_manifest("[package]\nname = \"x\"\nversion = \"0.1.0\"\n");
+    TEST_ASSERT_NULL(p->warnings_as_errors);
+    iron_toml_free(p);
+    unlink(g_tmp_path);
+    static const char *const ok[] = { "off", "on" };
+    for (int i = 0; i < 2; i++) {
+        char src[256];
+        snprintf(src, sizeof(src),
+                 "[package]\nname = \"x\"\nversion = \"0.1.0\"\nwarnings_as_errors = \"%s\"\n", ok[i]);
+        p = parse_manifest(src);
+        TEST_ASSERT_NULL(p->error);
+        TEST_ASSERT_EQUAL_STRING(ok[i], p->warnings_as_errors);
+        iron_toml_free(p);
+        unlink(g_tmp_path);
+    }
+    static const char *const bad[] = { "\"yes\"", "\"\"", "\"On\"", "true", "1" };
+    for (int i = 0; i < 5; i++) {
+        char src[256];
+        snprintf(src, sizeof(src),
+                 "[package]\nname = \"x\"\nversion = \"0.1.0\"\nwarnings_as_errors = %s\n", bad[i]);
+        p = parse_manifest(src);
+        TEST_ASSERT_NOT_NULL_MESSAGE(p->error, bad[i]);
+        TEST_ASSERT_NOT_NULL(strstr(p->error, "line 4"));
+        TEST_ASSERT_NOT_NULL(strstr(p->error, "warnings_as_errors must be \"off\" or \"on\""));
+        iron_toml_free(p);
+        unlink(g_tmp_path);
+    }
+}
+
 /* elide_checks: "off" or "on", nothing else; absent is off. */
 void test_elide_checks_values(void) {
     IronProject *p = parse_manifest("[package]\nname = \"x\"\nversion = \"0.1.0\"\n");
@@ -159,5 +190,6 @@ int main(void) {
     RUN_TEST(test_other_values_are_errors_with_the_line);
     RUN_TEST(test_key_outside_package_is_ignored);
     RUN_TEST(test_elide_checks_values);
+    RUN_TEST(test_warnings_as_errors_values);
     return UNITY_END();
 }

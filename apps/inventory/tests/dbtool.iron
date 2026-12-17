@@ -11,12 +11,14 @@ import os
 
 func main(args: [String]) {
     if args.len() != 3 {
-        IO.write_stderr("usage: dbtool create|drop|scalar URL ARG\n")
+        -- The exit status reports the failure; if standard error is closed there is nowhere left to say so.
+        val _ = IO.write_stderr("usage: dbtool create|drop|scalar URL ARG\n")
         OS.exit(2)
     }
     var conn = Mysql.connect_url(args[1])
     if conn.error.failed() {
-        IO.write_stderr("dbtool: connect: {conn.error.message}\n")
+        -- The exit status reports the failure; if standard error is closed there is nowhere left to say so.
+        val _ = IO.write_stderr("dbtool: connect: {conn.error.message}\n")
         OS.exit(1)
     }
     val what = args[0]
@@ -27,7 +29,8 @@ func main(args: [String]) {
         }
         val err = conn.run(sql)
         if err.failed() {
-            IO.write_stderr("dbtool: {what}: {err.message}\n")
+            -- The exit status reports the failure; if standard error is closed there is nowhere left to say so.
+            val _ = IO.write_stderr("dbtool: {what}: {err.message}\n")
             OS.exit(1)
         }
         return
@@ -35,14 +38,16 @@ func main(args: [String]) {
     if what == "scalar" {
         val res = conn.query(args[2])
         if res.failed() {
-            IO.write_stderr("dbtool: query: {res.error.message}\n")
+            -- The exit status reports the failure; if standard error is closed there is nowhere left to say so.
+            val _ = IO.write_stderr("dbtool: query: {res.error.message}\n")
             OS.exit(1)
         }
         if res.row_count() > 0 {
-            IO.write_stdout(res.text_or(0, 0, "NULL") + "\n")
+            IO.write_stdout(res.text_or(0, 0, "NULL") + "\n").expect("standard output is writable")
         }
         return
     }
-    IO.write_stderr("dbtool: unknown command {what}\n")
+    -- The exit status reports the failure; if standard error is closed there is nowhere left to say so.
+    val _ = IO.write_stderr("dbtool: unknown command {what}\n")
     OS.exit(2)
 }

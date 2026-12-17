@@ -1,0 +1,63 @@
+-- `val _ = call()` is how a Result is dropped on purpose (#2078): `_` names
+-- nothing, so one scope holds any number of them, the call still runs, and
+-- what it returned is freed once.
+object Ticket {
+    val id: Int
+    val notes: [String]
+}
+
+var calls = 0
+
+func ticket(ok: Bool, id: Int) -> Result[Ticket, String] {
+    calls += 1
+    if ok { return Result.Ok(Ticket(id, ["note {id}", "kept on the heap"])) }
+    return Result.Err("ticket {id} was refused, with a message long enough to live on the heap")
+}
+
+func nothing(ok: Bool) -> Result[Void, String] {
+    calls += 1
+    if ok { return Result.Ok() }
+    return Result.Err("nothing was refused, with a message long enough to live on the heap")
+}
+
+val _ = ticket(true, 100)
+val _ = nothing(false)
+
+func in_a_function() {
+    val _ = ticket(true, 1)
+    val _ = ticket(false, 2)
+    val _ = nothing(true)
+    val _ = nothing(false)
+    val _: Result[Ticket, String] = ticket(true, 3)
+}
+
+func main() {
+    println("top level: {calls}")
+    in_a_function()
+    println("one scope: {calls}")
+    if calls > 0 {
+        val _ = ticket(true, 4)
+        val _ = 12
+        val _ = "not only a Result"
+    }
+    println("a block: {calls}")
+    for i in range(3) {
+        val _ = ticket(i == 1, i)
+        val _ = nothing(i == 2)
+    }
+    println("a loop: {calls}")
+    val later = func() {
+        val _ = nothing(true)
+        val _ = nothing(false)
+    }
+    later()
+    println("a lambda: {calls}")
+    match ticket(true, 5) {
+        Result.Ok(t) -> {
+            val _ = ticket(false, t.id)
+            val _ = ticket(true, t.id)
+        }
+        Result.Err(e) -> println(e)
+    }
+    println("a match arm: {calls}")
+}

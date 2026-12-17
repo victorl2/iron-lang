@@ -433,6 +433,16 @@ IronProject *iron_toml_parse(const char *path) {
                              "line %d: elide_checks must be \"off\" or \"on\" (E0373)", lineno);
                     proj->error = strdup(msg);
                 }
+            } else if (strcmp(key, "warnings_as_errors") == 0) {
+                free(proj->warnings_as_errors);
+                proj->warnings_as_errors = extract_value(val_str);
+                const char *w = proj->warnings_as_errors;
+                if (!proj->error && (!w || (strcmp(w, "off") != 0 && strcmp(w, "on") != 0))) {
+                    char msg[256];
+                    snprintf(msg, sizeof(msg),
+                             "line %d: warnings_as_errors must be \"off\" or \"on\"", lineno);
+                    proj->error = strdup(msg);
+                }
             }
         } else if (section == 6) {
             /* [borrow]: the package's borrow-check contracts (manual 6.9.17). */
@@ -637,6 +647,7 @@ void iron_toml_free(IronProject *proj) {
     free(proj->iron_constraint);   /* Phase 95 PIN-01 */
     free(proj->borrow_check);
     free(proj->elide_checks);
+    free(proj->warnings_as_errors);
     free(proj->borrow_contracts);
     free(proj->caps);
     free(proj->borrow_vouch_reasons);

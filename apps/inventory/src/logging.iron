@@ -105,7 +105,8 @@ pub object LogLine {
     pub func emit() {
         if self.on {
             self.w.end_object()
-            IO.write_stdout(self.w.finish() + "\n")
+            -- A log line that cannot be written must not stop the service.
+            val _ = IO.write_stdout(self.w.finish() + "\n")
         }
     }
 }
