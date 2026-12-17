@@ -14495,7 +14495,12 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
         mark = narrowing_mark(ctx);
         narrowing_forget_paths(ctx);
     }
+    /* The note on an unnarrowed global `var` (#1588) is for an error of
+     * the statement that reads it, not for one reported later on a span
+     * that happens to hold the read. */
+    ctx->null_refused_name = NULL;
     check_stmt_node(ctx, node);
+    ctx->null_refused_name = NULL;
     if (later) {
         shfree(ctx->narrowed);
         ctx->narrowed = saved;
