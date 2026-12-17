@@ -13,7 +13,12 @@ every file the Windows build compiles, and then runs each command with
 What it finds: a name the Windows shims (src/util/os.h,
 src/util/pthread_compat.h, tests/support/posix_test.h) do not provide, a
 POSIX header included without its guard, a syntax or type error inside an
-`#ifdef _WIN32` branch. What it cannot find: anything about linking or
+`#ifdef _WIN32` branch, and a type keyword of the Microsoft extension
+(`__int64` and its like) in a file of the repository: the Windows build
+compiles with -Wpedantic -Werror, where clang refuses the token ("extension
+used"), and MinGW-w64 defines it as a macro, so its compiler never sees it
+(#2250: `(__int64)offset` stopped the Windows build of main). What it
+cannot find: anything about linking or
 running, and a difference between the MinGW-w64 headers and the Windows
 SDK the real build uses (MinGW-w64 has a few POSIX names the SDK lacks).
 Warnings are not looked at: the real build has its own.
@@ -43,6 +48,7 @@ import json
 import os
 from pathlib import Path
 import shlex
+import re
 import shutil
 import subprocess
 import sys
@@ -67,6 +73,34 @@ def syntax_command(command):
             continue
         out.append(arg)
     return out[:1] + ["-fsyntax-only", "-w"] + out[1:]
+
+
+# The type keywords of the Microsoft extension. clang for Windows reports
+# each use under -Wpedantic ("extension used
+# [-Wlanguage-extension-token]"), an error in this build; `long long` and
+# the <stdint.h> types are the same types.
+EXTENSION_TYPE = re.compile(r"\b__int(8|16|32|64)\b")
+COMMENT_OR_STRING = re.compile(
+    r"/\*.*?\*/|//[^\n]*|\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*'", re.S)
+
+
+def extension_tokens(text):
+    """(line, token) of each Microsoft type keyword in C source text,
+    comments and string literals aside."""
+    blank = COMMENT_OR_STRING.sub(lambda m: re.sub(r"[^\n]", " ", m.group(0)), text)
+    return [(blank.count("\n", 0, m.start()) + 1, m.group(0))
+            for m in EXTENSION_TYPE.finditer(blank)]
+
+
+def own_file(file, repo):
+    """A file of the repository that is ours to change: not vendored, not
+    fetched into a build directory."""
+    try:
+        relative = Path(file).resolve().relative_to(repo)
+    except ValueError:
+        return False
+    parts = relative.parts
+    return parts[0] in ("src", "tests") and "vendor" not in parts and "_deps" not in parts
 
 
 def check(entry):
@@ -138,6 +172,20 @@ def main():
                 print("    " + line.replace(str(repo) + os.sep, ""))
             if len(errors) > 8:
                 print(f"    ... and {len(errors) - 8} more")
+    for file in sorted(entries):
+        if not own_file(file, repo):
+            continue
+        try:
+            text = Path(file).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        found = extension_tokens(text)
+        if found:
+            failed += 1
+            print(f"{os.path.relpath(file, repo)}: does not compile for Windows")
+            for line, token in found[:8]:
+                print(f"    line {line}: {token} is a Microsoft extension, refused "
+                      "under -Wpedantic -Werror; write long long or a <stdint.h> type")
     if failed:
         print(f"windows_syntax FAIL: {failed} of {len(entries)} files do not "
               "compile for Windows (see scripts/ci/windows_syntax.py)")
