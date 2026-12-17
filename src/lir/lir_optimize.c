@@ -1353,7 +1353,7 @@ static LirRecvLoadEntry *lir_collect_receiver_loads(IronLIR_Func *fn) {
                 in->call.arg_count > 0)
                 chain = in->call.args[0];
             else if (in->kind == IRON_LIR_CALL && !in->call.func_decl &&
-                     in->call.arg_count == 2 &&
+                     in->call.arg_count >= 2 &&
                      in->call.func_ptr != IRON_LIR_VALUE_INVALID &&
                      (ptrdiff_t)in->call.func_ptr < arrlen(fn->value_table) &&
                      fn->value_table[in->call.func_ptr] &&
@@ -7585,7 +7585,10 @@ static void esc_summaries_free(EscSummary *sums) {
  * its retains and pins answer a change of the place the value was read
  * from, and it lets go exactly what it took. */
 static const char *iter_pin_glue(IronLIR_Func *fn, IronLIR_Instr *in) {
-    if (in->kind != IRON_LIR_CALL || in->call.func_decl || in->call.arg_count != 1) return NULL;
+    if (in->kind != IRON_LIR_CALL || in->call.func_decl) return NULL;
+    /* `$lent_pin(slot, value)` yields the value the operation is given
+     * (#2088, iron_lir_hold_yields). */
+    if (in->call.arg_count != 1 && !iron_lir_hold_yields(fn, in)) return NULL;
     const char *n = call_callee_name(fn, in);
     if (n && (strcmp(n, "$iter_pin") == 0 || strcmp(n, "$iter_unpin") == 0 ||
               strcmp(n, "$hold_pin") == 0 || strcmp(n, "$hold_unpin") == 0 ||
@@ -7792,6 +7795,10 @@ static void prune_iter_pins(IronLIR_Module *module) {
             }
         }
         if (hmlen(dead) > 0) {
+            /* A keep that yields the value the operation is given (#2088)
+             * is removed with its uses: they read the value again. */
+            for (ptrdiff_t di = 0; di < hmlen(dead); di++)
+                iron_lir_hold_yield_place(fn, dead[di].key);
             for (int bi = 0; bi < fn->block_count; bi++) {
                 IronLIR_Block *blk = fn->blocks[bi];
                 int n = 0;
@@ -7811,6 +7818,52 @@ static void prune_iter_pins(IronLIR_Module *module) {
     iron_lir_shared_change_free(shared);
 }
 
+/* ── A hold that yields the lent value (#2088) ────────────────────────────
+ * `$match_hold(place, key, value)` with a result: the hold of an interface
+ * value lent to an operation. `$lent_pin(slot, value)` with a result: the
+ * keep of what a value that holds an interface value owns (#2027). The
+ * operation is given the result, which the emitter reads out of the key
+ * or the slot. Where the hold is removed, or the key would hold the same
+ * bytes as the place (no variant of the interface is kept behind a
+ * pointer), the operation is given `value` as before: the uses of the
+ * result are put back and the hold yields nothing. */
+bool iron_lir_hold_yields(const IronLIR_Func *fn, const IronLIR_Instr *hold) {
+    if (!hold || hold->kind != IRON_LIR_CALL || hold->call.func_decl || !hold->type ||
+        hold->type->kind == IRON_TYPE_VOID ||
+        (hold->call.arg_count != 3 && hold->call.arg_count != 2))
+        return false;
+    IronLIR_ValueId fptr = hold->call.func_ptr;
+    if (fptr == IRON_LIR_VALUE_INVALID || fptr >= (IronLIR_ValueId)arrlen(fn->value_table) ||
+        !fn->value_table[fptr] || fn->value_table[fptr]->kind != IRON_LIR_FUNC_REF)
+        return false;
+    const char *n = fn->value_table[fptr]->func_ref.func_name;
+    if (!n) return false;
+    return hold->call.arg_count == 3 ? strcmp(n, "$match_hold") == 0 : strcmp(n, "$lent_pin") == 0;
+}
+
+IronLIR_ValueId iron_lir_hold_yield_key(const IronLIR_Func *fn, const IronLIR_Instr *hold) {
+    if (!iron_lir_hold_yields(fn, hold)) return IRON_LIR_VALUE_INVALID;
+    return hold->call.args[hold->call.arg_count == 3 ? 1 : 0];
+}
+
+void iron_lir_hold_yield_place(IronLIR_Func *fn, IronLIR_Instr *hold) {
+    if (!iron_lir_hold_yields(fn, hold)) return;
+    ValueReplEntry *repl = NULL;
+    hmput(repl, hold->id, hold->call.args[hold->call.arg_count - 1]);
+    for (int bi = 0; bi < fn->block_count; bi++) {
+        IronLIR_Block *blk = fn->blocks[bi];
+        for (int ii = 0; ii < blk->instr_count; ii++)
+            if (blk->instrs[ii] != hold) apply_replacements(blk->instrs[ii], repl);
+    }
+    hmfree(repl);
+    hold->type = NULL;
+    /* The keep of a value is `$lent_pin(slot)` again, and the hold of a
+     * place `$match_hold(place, key)`: three operands and no result is the
+     * hold of an element of a list of interface values (#2033). */
+    arrsetlen(hold->call.args, hold->call.arg_count - 1);
+    hold->call.arg_count--;
+}
+
 /* ── Match subject holds (#1994) ──────────────────────────────────────────
  * hir_to_lir holds the place of a match subject for each arm that views
  * its payload (`$match_hold(place, key)` where the arm starts,
@@ -7826,8 +7879,10 @@ static const char *match_hold_glue(IronLIR_Func *fn, IronLIR_Instr *in) {
         !fn->value_table[fptr] || fn->value_table[fptr]->kind != IRON_LIR_FUNC_REF)
         return NULL;
     const char *n = fn->value_table[fptr]->func_ref.func_name;
-    /* (A third operand: the hold of an element of a list of interface
-     * values, with the value the operation is given, #2033.) */
+    /* A third operand and no result: the hold of an element of a list of
+     * interface values, with the value the operation is given (#2033). A
+     * third operand and a result: the hold yields the value the operation
+     * is given, and the operand is the value it stands for (#2088). */
     if (n && strcmp(n, "$match_hold") == 0 && (in->call.arg_count == 2 || in->call.arg_count == 3))
         return n;
     if (n && strcmp(n, "$match_unhold") == 0 && in->call.arg_count == 1) return n;
@@ -8000,7 +8055,9 @@ static void prune_match_holds(IronLIR_Module *module, bool views) {
          * with the hold. */
         for (ptrdiff_t d = 0, nd = hmlen(dead); d < nd; d++) {
             IronLIR_Instr *h = dead[d].key;
-            if (h->call.arg_count != 3 || h->call.args[0] == h->call.args[2]) continue;
+            if (h->call.arg_count != 3 || iron_lir_hold_yields(fn, h) ||
+                h->call.args[0] == h->call.args[2])
+                continue;
             IronLIR_ValueId pv = h->call.args[0];
             IronLIR_Instr *read = pv != IRON_LIR_VALUE_INVALID &&
                                   pv < (IronLIR_ValueId)arrlen(fn->value_table)
@@ -8015,6 +8072,10 @@ static void prune_match_holds(IronLIR_Module *module, bool views) {
             if (!used) hmput(dead, read, true);
         }
         if (hmlen(dead) > 0) {
+            /* A hold that yields the value the operation is given (#2088)
+             * is removed with its uses: they read the place again. */
+            for (ptrdiff_t di = 0; di < hmlen(dead); di++)
+                iron_lir_hold_yield_place(fn, dead[di].key);
             for (int bi = 0; bi < fn->block_count; bi++) {
                 IronLIR_Block *blk = fn->blocks[bi];
                 int n = 0;

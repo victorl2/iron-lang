@@ -6048,6 +6048,19 @@ keeps an operand that is in use by value, in every mode:
   moves the elements of a list, of an array of fixed size and of a bounded
   vector where they are, and a value that is held follows its element: it
   is released where the element went.
+- The operation reads the lent interface value as it was when the operand
+  was evaluated, whatever type the value holds and however large that type
+  is: with `func read(a: Shape, f: func() -> Void) -> Int` that calls `f`
+  and then returns `a.size()`, `read(s, func() { s.grow() })` returns the
+  size `s` had before `grow` ran, and `s` has grown when the call is done.
+  A change made to the variable where it is, by a method of the interface
+  that changes its receiver, is seen by a new read of the variable and not
+  by the operation that was given the value before the change. The same
+  holds for an interface value inside a value that is lent (a field of an
+  object, an element of a fixed array). (A list, a map, a set and a `Box`
+  the value owns are not copied: what the operation reads in them is what
+  they hold when it reads, and a change that would move or free them is
+  stopped, as described above.)
 - A function holds what it was lent for as long as it runs when its own
   body may change a place that is not its own (it assigns a global, a
   field or an element of something it did not create, or calls a function

@@ -210,4 +210,16 @@ int iron_lir_report_bounds_checks(IronLIR_Module *module, FILE *out, bool includ
  * 1 to IRON_FILL_STACK_MAX_COUNT: it may be a C array of that size. */
 bool iron_lir_fill_count_fits_stack(const IronLIR_Func *fn, const IronLIR_Instr *fill);
 
+/* A hold that yields the value the operation is given (#2088):
+ * `$match_hold(place, key, value)` with a result, the hold of an interface
+ * value lent to an operation, and `$lent_pin(slot, value)` with a result,
+ * the keep of a value that holds an interface value. The emitter reads the
+ * result out of the key or the slot (iron_lir_hold_yield_key).
+ * iron_lir_hold_yield_place gives the uses of the result `value` again,
+ * for a hold that is removed or whose key would hold the bytes of the
+ * place unchanged. */
+bool iron_lir_hold_yields(const IronLIR_Func *fn, const IronLIR_Instr *hold);
+IronLIR_ValueId iron_lir_hold_yield_key(const IronLIR_Func *fn, const IronLIR_Instr *hold);
+void iron_lir_hold_yield_place(IronLIR_Func *fn, IronLIR_Instr *hold);
+
 #endif /* IRON_LIR_OPTIMIZE_H */

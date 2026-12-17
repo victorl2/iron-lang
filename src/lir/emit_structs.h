@@ -21,6 +21,9 @@
  * Writes to ctx->forward_decls, ctx->struct_bodies, ctx->prototypes,
  * and ctx->lifted_funcs. */
 void emit_type_decls(EmitCtx *ctx);
+/* Settles which holds of a lent interface value yield the value the
+ * operation is given (#2088): call once, right after emit_type_decls. */
+void emit_settle_lent_holds(EmitCtx *ctx);
 
 /* Emit C forward declarations for `extern func` bindings (raylib and other
  * C library FFI) into ctx->prototypes. Skips lowercase-initial names that

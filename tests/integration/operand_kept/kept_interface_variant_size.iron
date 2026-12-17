@@ -1,0 +1,170 @@
+-- #2088: an interface value given to a by-value parameter is read by the
+-- callee as it was at the call, whatever the size of the variant. A variant
+-- that is large beside the others is kept behind a pointer, and the callee
+-- used to read it where the caller keeps it: a function value the callee
+-- runs that changes the caller's variable where it is (a method of the
+-- interface that changes its receiver) was seen for a large variant and not
+-- for a small one. Where the place is held for the call, the callee is now
+-- given a copy of the cell's bytes. Each line prints what the callee read
+-- after the change, then what the place holds: the same for `Small` and
+-- `Large`, with a small (`Thin`) and a large (`Wide`) interface value in a
+-- field, as an argument given twice, an optional, a narrowed optional, a
+-- field, an element, a `for` variable and a copy the callee returns; and
+-- inside a value that is kept by what it owns (#2027): an object that holds
+-- the interface value. (A fixed array of interface values beside a function
+-- value does not build yet, #2295.)
+func text(i: Int) -> String { return "text number {i} long enough for the heap" }
+interface Tag {
+    readonly func t() -> Int
+    func bump()
+}
+object Wide impl Tag {
+    var a: Int
+    val b: Int
+    val c: Int
+    val d: Int
+    val e: Int
+    val f: Int
+    val g: Int
+    val h: Int
+    val i: Int
+    val j: Int
+    val k: Int
+    var name: String
+    init(a: Int, name: String) {
+        self.a = a
+        self.b = 2
+        self.c = 3
+        self.d = 4
+        self.e = 5
+        self.f = 6
+        self.g = 7
+        self.h = 8
+        self.i = 9
+        self.j = 10
+        self.k = 11
+        self.name = name
+    }
+    readonly func t() -> Int { return self.a }
+    func bump() {
+        self.a = self.a + 1
+        self.name = text(self.a)
+    }
+}
+object Thin impl Tag {
+    var x: Int
+    init(x: Int) { self.x = x }
+    readonly func t() -> Int { return self.x }
+    func bump() { self.x = self.x + 1 }
+}
+interface Shape {
+    readonly func size() -> Int
+    readonly func label() -> String
+    func grow()
+}
+object Small impl Shape {
+    var n: Int
+    var tag: Tag
+    init(n: Int, wide: Bool) {
+        self.n = n
+        if wide { self.tag = Wide(n, text(n)) } else { self.tag = Thin(n) }
+    }
+    readonly func size() -> Int { return self.n * 100 + self.tag.t() }
+    readonly func label() -> String { return "small" }
+    func grow() {
+        self.n = self.n + 1
+        self.tag.bump()
+    }
+}
+object Large impl Shape {
+    var n: Int
+    var name: String
+    var tag: Tag
+    val a: Int
+    val b: Int
+    val c: Int
+    val d: Int
+    val e: Int
+    val f: Int
+    val g: Int
+    val h: Int
+    init(n: Int, wide: Bool) {
+        self.n = n
+        self.name = text(n)
+        if wide { self.tag = Wide(n, text(n)) } else { self.tag = Thin(n) }
+        self.a = 0
+        self.b = 0
+        self.c = 0
+        self.d = 0
+        self.e = 0
+        self.f = 0
+        self.g = 0
+        self.h = 0
+    }
+    readonly func size() -> Int { return self.n * 100 + self.tag.t() }
+    readonly func label() -> String { return self.name }
+    func grow() {
+        self.n = self.n + 1
+        self.name = text(self.n)
+        self.tag.bump()
+    }
+}
+object Holder {
+    var shape: Shape
+    init(n: Int, wide: Bool, large: Bool) {
+        if large { self.shape = Large(n, wide) } else { self.shape = Small(n, wide) }
+    }
+}
+func read(a: Shape, f: func() -> Void) -> String {
+    f()
+    return "{a.size()} {a.label()}"
+}
+func read_optional(a: Shape?, f: func() -> Void) -> String {
+    f()
+    if a != null { return "{a.size()} {a.label()}" }
+    return "nothing"
+}
+func read_through(a: Shape?, f: func() -> Void) -> String {
+    if a != null { return read(a, f) }
+    return "nothing"
+}
+func read_two(a: Shape, b: Shape, f: func() -> Void) -> String {
+    f()
+    return "{a.size()} {b.size()}"
+}
+func read_holder(h: Holder, f: func() -> Void) -> String {
+    f()
+    return "{h.shape.size()} {h.shape.label()}"
+}
+func keep(a: Shape, f: func() -> Void) -> Shape {
+    f()
+    return a.copy()
+}
+func main() {
+    for wide in [false, true] {
+        var s: Shape = Small(1, wide)
+        println("small: {read(s, func() { s.grow() })} now {s.size()}")
+        var l: Shape = Large(1, wide)
+        println("large: {read(l, func() { l.grow() })} now {l.size()} {l.label()}")
+        println("large twice: {read_two(l, l, func() { l.grow() })} now {l.size()}")
+        var o: Shape? = Large(5, wide)
+        println("optional: {read_optional(o, func() { o = null })}")
+        var p: Shape? = Large(6, wide)
+        println("narrowed: {read_through(p, func() { p = Small(9, wide) })}")
+        var h = Holder(7, wide, true)
+        println("field: {read(h.shape, func() { h.shape.grow() })} now {h.shape.size()}")
+        var hs = [Holder(8, wide, true), Holder(3, wide, false)]
+        println("element: {read(hs[0].shape, func() { hs[0].shape.grow() })} now {hs[0].shape.size()}")
+        for x in hs {
+            println("for: {read(x.shape, func() { hs[0].shape.grow() })}")
+        }
+        var k: Shape = Large(20, wide)
+        val kept = keep(k, func() { k.grow() })
+        println("kept: {kept.size()} {kept.label()} now {k.size()}")
+        println("method: {l.size()}")
+        var ho = Holder(30, wide, true)
+        println("object: {read_holder(ho, func() { ho.shape.grow() })} now {ho.shape.size()}")
+        var hq = Holder(40, wide, false)
+        println("object, small: {read_holder(hq, func() { hq.shape.grow() })} now {hq.shape.size()}")
+    }
+}

@@ -2417,6 +2417,41 @@ static void emit_iface_union(EmitCtx *ctx, Iron_IfaceEntry *entry) {
     emit_flush_pending_tables(ctx, false);
 }
 
+/* Holds that yield the value an operation is given (#2088): once the
+ * variants kept behind a pointer are known, a hold whose interface has no
+ * such cell in reach goes back to handing over the value read from the
+ * place, and the C of its call is what it was. Run after emit_type_decls,
+ * before anything looks at the functions. */
+void emit_settle_lent_holds(EmitCtx *ctx) {
+    if (!ctx || !ctx->module) return;
+    for (int fi = 0; fi < ctx->module->func_count; fi++) {
+        IronLIR_Func *fn = ctx->module->funcs[fi];
+        if (!fn || fn->is_extern) continue;
+        for (int bi = 0; bi < fn->block_count; bi++) {
+            IronLIR_Block *blk = fn->blocks[bi];
+            for (int ii = 0; ii < blk->instr_count; ii++) {
+                IronLIR_Instr *in = blk->instrs[ii];
+                if (!iron_lir_hold_yields(fn, in)) continue;
+                IronLIR_ValueId ka = iron_lir_hold_yield_key(fn, in);
+                IronLIR_Instr *kin = ka != IRON_LIR_VALUE_INVALID &&
+                                     ka < (IronLIR_ValueId)arrlen(fn->value_table)
+                                     ? fn->value_table[ka] : NULL;
+                Iron_Type *kt = kin && kin->kind == IRON_LIR_ALLOCA ? kin->alloca.alloc_type : NULL;
+                if (in->call.arg_count == 2) {
+                    /* The keep of a value that holds an interface value. */
+                    if (kt && emit_lent_value_takes(ctx, kt)) continue;
+                } else {
+                    const Iron_Type *kit = kt && kt->kind == IRON_TYPE_NULLABLE ? kt->nullable.inner : kt;
+                    if (kit && kit->kind == IRON_TYPE_INTERFACE && kit->interface.decl &&
+                        iface_needs_glue(ctx, kit, false) && emit_iface_lent_takes(ctx, kit))
+                        continue;
+                }
+                iron_lir_hold_yield_place(fn, in);
+            }
+        }
+    }
+}
+
 void emit_type_decls(EmitCtx *ctx) {
     IronLIR_Module *module = ctx->module;
 

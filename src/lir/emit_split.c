@@ -63,7 +63,10 @@ static void note_viewed_element(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_Instr *c
  * element parks it (Iron_SplitList_<I>_set) and a reverse() takes the
  * hold along. */
 static void note_held_element(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_Instr *call) {
+    /* (Three operands and a result is the hold that yields a lent value,
+     * #2088.) */
     if (call->kind != IRON_LIR_CALL || call->call.func_decl || call->call.arg_count != 3 ||
+        (call->type && call->type->kind != IRON_TYPE_VOID) ||
         (size_t)call->call.func_ptr >= (size_t)arrlen(fn->value_table))
         return;
     IronLIR_Instr *ref = fn->value_table[call->call.func_ptr];

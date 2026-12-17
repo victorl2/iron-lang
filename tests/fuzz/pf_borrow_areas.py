@@ -5558,6 +5558,10 @@ def area_ifaceowned(g):
     of the same type (`other`), or of a buffer it leaves where it is
     (`within`, a list: an element is written).
 
+    `size` (#2088): the variant that owns the part is `small`, or `large`
+    beside the other implementor and so kept behind a pointer. The callee
+    is given a copy of the cell and the numbers are those of a small one.
+
     The test runs every program under valgrind (PF_BORROW_MEMCHECK): a
     read of freed memory, a leak, a wrong number, a run that goes on past
     a buffer that moved and a stop where nothing moved all fail."""
@@ -5573,6 +5577,11 @@ def area_ifaceowned(g):
     near = g.pick(None, None, None, 'other', 'within')
     if near == 'within' and part != 'list':
         near = 'other'
+    # The size of the variant that owns the part (#2088): beside `ODot`,
+    # which is one Int, a `large` one is kept behind a pointer. The callee
+    # is given a copy of that cell and reads what it was lent, as it does
+    # for a small variant.
+    size = g.pick('small', 'small', 'large')
     if kind == 'opt':
         # The change in place needs the optional narrowed where the closure
         # runs, and a null check narrows neither a global `var` (#1588) nor
@@ -5669,8 +5678,11 @@ def area_ifaceowned(g):
         g.tops.append(x)
     g.tops.append('interface OShow {\n    readonly func first() -> Int\n'
                   '    readonly func first_after(f: func() -> Void) -> Int\n    func bump(k: Int)\n}')
-    g.tops.append(f'object OLab impl OShow {{\n    val n: Int\n    {field}\n    init(k: Int) {{\n'
-                  f'        self.n = k\n        {init}\n    }}\n'
+    pad = range(9) if size == 'large' else ()
+    pad_fields = ''.join(f'    val q{i}: Int\n' for i in pad)
+    pad_init = ''.join(f'        self.q{i} = {i}\n' for i in pad)
+    g.tops.append(f'object OLab impl OShow {{\n    val n: Int\n{pad_fields}    {field}\n    init(k: Int) {{\n'
+                  f'        self.n = k\n{pad_init}        {init}\n    }}\n'
                   f'    readonly func first() -> Int {{\n        {read}\n    }}\n'
                   '    readonly func first_after(f: func() -> Void) -> Int {\n        f()\n'
                   f'        {read}\n    }}\n'
@@ -5722,7 +5734,7 @@ def area_ifaceowned(g):
     changed = near != 'other'
     # what a read of the place gives after the change
     later = 50 if (how == 'inthen' or near != 'within') else 1
-    g.tag(part, kind, site, route, how, rounds, near or 'breaks')
+    g.tag(part, kind, site, route, how, rounds, near or 'breaks', size)
 
     if site == 'recv':
         use = f'{place}.first_after(mf)'

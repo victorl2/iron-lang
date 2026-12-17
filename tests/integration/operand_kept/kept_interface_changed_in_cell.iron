@@ -1,10 +1,10 @@
--- #2032: the shapes of kept_interface_changed_in_place with a variant
--- large enough to be kept behind a pointer (`Circle` beside a small
--- `Square`). The callee is lent the pointer with the bytes, so it reads
--- the value where it is and sees each change; the cell is pinned for the
--- call and a value that is replaced is parked (#2023), so the cell stays.
--- Nothing is read after it was freed and nothing is lost. That the callee
--- sees the change here and not for a small variant is #2088.
+-- #2032, #2088: the shapes of kept_interface_changed_in_place with a
+-- variant large enough to be kept behind a pointer (`Circle` beside a small
+-- `Square`). The callee is given a copy of the cell's bytes, and what the
+-- copy owns is kept for the call as it is for a small variant: the callee
+-- reads the value it was given, whatever is changed where the caller keeps
+-- it, and the output is that of kept_interface_changed_in_place line for
+-- line. (Before #2088 the callee was lent the pointer and saw each change.)
 func text(i: Int) -> String { return "text number {i} long enough for the heap" }
 object Tag {
     var name: String

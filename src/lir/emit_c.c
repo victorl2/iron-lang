@@ -2273,6 +2273,8 @@ static void emit_note_held_elements(EmitCtx *ctx, IronLIR_Func *fn) {
         for (int ii = 0; ii < blk->instr_count; ii++) {
             IronLIR_Instr *in = blk->instrs[ii];
             if (in->kind != IRON_LIR_CALL || in->call.func_decl || in->call.arg_count != 3) continue;
+            /* (With a result it yields a lent value, #2088.) */
+            if (iron_lir_hold_yields(fn, in)) continue;
             IronLIR_Instr *ref = emit_def_instr(fn, in->call.func_ptr);
             if (!ref || ref->kind != IRON_LIR_FUNC_REF || !ref->func_ref.func_name ||
                 strcmp(ref->func_ref.func_name, "$match_hold") != 0)
@@ -4503,6 +4505,16 @@ static bool emit_get_index_is_for_read(IronLIR_Func *fn, IronLIR_Instr *get) {
             }
         }
     }
+    return false;
+}
+
+/* Whether the hold keyed by the slot `key` yields the value its operation
+ * is given (#2088): its start and its end then take and let go the copy of
+ * a variant kept behind a pointer. */
+static bool emit_hold_takes(IronLIR_Func *fn, IronLIR_ValueId key) {
+    for (int bi = 0; bi < fn->block_count; bi++)
+        for (int ii = 0; ii < fn->blocks[bi]->instr_count; ii++)
+            if (iron_lir_hold_yield_key(fn, fn->blocks[bi]->instrs[ii]) == key) return true;
     return false;
 }
 
@@ -6829,7 +6841,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 break;
             }
             if (gname && (strcmp(gname, "$lent_pin") == 0 || strcmp(gname, "$lent_unpin") == 0) &&
-                instr->call.arg_count == 1) {
+                (instr->call.arg_count == 1 || iron_lir_hold_yields(fn, instr))) {
                 /* What a value lent to an operation owns is kept for it
                  * (#2027): the slot holds the bytes the operation was
                  * given, and every part is retained or pinned, and let
@@ -6847,8 +6859,13 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     break;
                 }
                 const char *ktc = emit_type_to_c(kt, ctx);
+                /* A keep that yields the value the operation is given
+                 * (#2088, emit_settle_lent_holds left it so): an interface
+                 * value in the slot that lies behind a pointer is pointed
+                 * at a copy of its cell, and the operation reads the slot. */
+                bool take = emit_hold_takes(fn, ka);
                 Iron_StrBuf walk = iron_strbuf_create(256);
-                emit_lent_value(ctx, &walk, kt, "(*_lent)", gname[6] == 'p');
+                emit_lent_value(ctx, &walk, kt, "(*_lent)", gname[6] == 'p', take);
                 if (walk.len > 0) {
                     emit_indent(sb, ind);
                     iron_strbuf_appendf(sb, "{ %s *_lent = (%s *)", ktc, ktc);
@@ -6858,6 +6875,14 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     iron_strbuf_appendf(sb, "}\n");
                 }
                 iron_strbuf_free(&walk);
+                if (iron_lir_hold_yields(fn, instr)) {
+                    emit_indent(sb, ind);
+                    if (!(ctx->phi_hoisted && hmgeti(ctx->phi_hoisted, instr->id) >= 0))
+                        iron_strbuf_appendf(sb, "%s ", emit_type_to_c(instr->type, ctx));
+                    iron_strbuf_appendf(sb, "%s = (*(const %s *)", emit_vname(instr->id), ktc);
+                    emit_receiver_addr(sb, fn, ctx, ka, ctx->current_block_id);
+                    iron_strbuf_appendf(sb, ");\n");
+                }
                 break;
             }
             if (gname && strcmp(gname, "$take_check") == 0 && instr->call.arg_count == 1) {
@@ -6916,8 +6941,13 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                  * address names the arm. An enum that releases nothing
                  * needs no hold. */
                 bool hold = gname[7] == 'h';
-                bool elem_hold = hold && instr->call.arg_count == 3;
-                if (!elem_hold && instr->call.arg_count != (hold ? 2 : 1)) break;
+                /* Three operands and no result: the hold of an element of a
+                 * list of interface values (#2033). Three and a result: a
+                 * hold that yields the value the operation is given
+                 * (#2088). */
+                bool yield_hold = hold && iron_lir_hold_yields(fn, instr);
+                bool elem_hold = hold && instr->call.arg_count == 3 && !yield_hold;
+                if (!elem_hold && !yield_hold && instr->call.arg_count != (hold ? 2 : 1)) break;
                 IronLIR_ValueId ka = instr->call.args[hold ? 1 : 0];
                 IronLIR_Instr *kin = (ka != IRON_LIR_VALUE_INVALID &&
                                       ka < (IronLIR_ValueId)arrlen(fn->value_table))
@@ -7035,8 +7065,16 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     /* What the lent value owns is kept with the hold
                      * (#2032): the key takes the bytes of the place when
                      * the hold starts, and the parts are retained or
-                     * pinned, and let go, from that copy. */
-                    emit_ensure_iface_lent_glue(ctx, kit);
+                     * pinned, and let go, from that copy.
+                     *
+                     * A hold that yields the value the operation is given
+                     * (#2088, emit_settle_lent_holds left it so): a
+                     * variant kept behind a pointer is copied as well, the
+                     * key is pointed at the copy and the operation is
+                     * given the key, so it reads the value as it was when
+                     * the hold started. */
+                    bool take = emit_hold_takes(fn, ka);
+                    emit_ensure_iface_lent_glue(ctx, kit, take);
                     const char *ktc = emit_type_to_c(kt, ctx);
                     emit_indent(sb, ind);
                     if (hold) {
@@ -7052,7 +7090,8 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                         emit_receiver_addr(sb, fn, ctx, ka, ctx->current_block_id);
                         iron_strbuf_appendf(sb, ").has_value) ");
                     }
-                    iron_strbuf_appendf(sb, "%s_lent_%s(&(*(%s *)", kc, hold ? "pin" : "unpin", ktc);
+                    iron_strbuf_appendf(sb, "%s_lent_%s(&(*(%s *)", kc,
+                                        take ? (hold ? "take" : "untake") : (hold ? "pin" : "unpin"), ktc);
                     emit_receiver_addr(sb, fn, ctx, ka, ctx->current_block_id);
                     iron_strbuf_appendf(sb, ")%s);\n", kt != kit ? ".value" : "");
                 }
@@ -7065,6 +7104,18 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     iron_strbuf_appendf(sb, ", (const void *)");
                     emit_receiver_addr(sb, fn, ctx, ka, ctx->current_block_id);
                     iron_strbuf_appendf(sb, ");\n");
+                    if (iron_lir_hold_yields(fn, instr)) {
+                        /* The value the operation is given: the key, or
+                         * the value in it for a narrowed optional. */
+                        bool whole = iron_type_equals(instr->type, kt);
+                        emit_indent(sb, ind);
+                        if (!(ctx->phi_hoisted && hmgeti(ctx->phi_hoisted, instr->id) >= 0))
+                            iron_strbuf_appendf(sb, "%s ", emit_type_to_c(instr->type, ctx));
+                        iron_strbuf_appendf(sb, "%s = (*(const %s *)", emit_vname(instr->id),
+                                            emit_type_to_c(kt, ctx));
+                        emit_receiver_addr(sb, fn, ctx, ka, ctx->current_block_id);
+                        iron_strbuf_appendf(sb, ")%s;\n", whole ? "" : ".value");
+                    }
                 } else {
                     iron_strbuf_appendf(sb, "{ void *_mp = iron_match_unhold((const void *)");
                     emit_receiver_addr(sb, fn, ctx, ka, ctx->current_block_id);
@@ -16233,6 +16284,7 @@ const char *iron_lir_emit_c(IronLIR_Module *module, Iron_Arena *arena,
 
     /* ── Phase 2: Type declarations (forward decls, structs, enums) ───────── */
     emit_type_decls(&ctx);
+    emit_settle_lent_holds(&ctx);
 
     /* Map / Set tables (#193): resolve the symbolic callee names and emit
      * each instantiation after the object structs it stores. */

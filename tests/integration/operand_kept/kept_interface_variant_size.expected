@@ -1,0 +1,26 @@
+small: 101 small now 202
+large: 101 text number 1 long enough for the heap now 202 text number 2 long enough for the heap
+large twice: 202 202 now 303
+optional: 505 text number 5 long enough for the heap
+narrowed: 606 text number 6 long enough for the heap
+field: 707 text number 7 long enough for the heap now 808
+element: 808 text number 8 long enough for the heap now 909
+for: 909 text number 9 long enough for the heap
+for: 303 small
+kept: 2020 text number 20 long enough for the heap now 2121
+method: 303
+object: 3030 text number 30 long enough for the heap now 3131
+object, small: 4040 small now 4141
+small: 101 small now 202
+large: 101 text number 1 long enough for the heap now 202 text number 2 long enough for the heap
+large twice: 202 202 now 303
+optional: 505 text number 5 long enough for the heap
+narrowed: 606 text number 6 long enough for the heap
+field: 707 text number 7 long enough for the heap now 808
+element: 808 text number 8 long enough for the heap now 909
+for: 909 text number 9 long enough for the heap
+for: 303 small
+kept: 2020 text number 20 long enough for the heap now 2121
+method: 303
+object: 3030 text number 30 long enough for the heap now 3131
+object, small: 4040 small now 4141

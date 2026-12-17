@@ -84,7 +84,10 @@ typedef struct {
     char        **emitted_drops;
     char        **emitted_copies;
     char        **emitted_copy_fixups;  /* <T>_copied glue already emitted */
-    char        **emitted_lent;         /* <Iface>_lent_pin / _lent_unpin already emitted (#2032) */
+    char        **emitted_lent;         /* <Iface>_lent_pin / _lent_unpin already emitted (#2032);
+                                         * "<Iface>:take" for _lent_take / _lent_untake (#2088) */
+    struct { char *key; int value; } *lent_takes;  /* emit_iface_lent_takes, by interface:
+                                                    * 0 no, 1 yes, 2 being looked at */
     char        **emitted_rc_lists;     /* Iron_List_rc_<T> types already emitted */
     /* Phase 26 POL-06 (Plan 26-03): per-type rc-drop trampoline synthesis dedup.
      * Parallel to emitted_drops; same arrput/arrlen/strcmp shape. The trampoline
@@ -407,16 +410,32 @@ void emit_ensure_iface_glue(EmitCtx *ctx, const Iron_Type *it, bool drop);
  * which walk a copy of the value's bytes by its tag. Counted parts (a
  * String, a handle, a function value) are retained and released; every
  * buffer (a list, a map, a set, the cell of a large variant or of a boxed
- * enum payload) is pinned and unpinned. */
-void emit_ensure_iface_lent_glue(EmitCtx *ctx, const Iron_Type *it);
+ * enum payload) is pinned and unpinned.
+ *
+ * With `take`, `<Iface>_lent_take` and `<Iface>_lent_untake` (#2088): the
+ * same, and a variant kept behind a pointer is copied (bytes only) into a
+ * cell of the hold's own, which the bytes walked are pointed at, so that
+ * the callee given those bytes reads the value as it was at the call. Only
+ * for an interface emit_iface_lent_takes is true for. */
+void emit_ensure_iface_lent_glue(EmitCtx *ctx, const Iron_Type *it, bool take);
+/* Whether a value of the interface can hold a variant kept behind a
+ * pointer, itself or in an interface value it holds by value: the callee
+ * of a held call is then given the key of the hold, not the place. */
+bool emit_iface_lent_takes(EmitCtx *ctx, const Iron_Type *it);
 /* The same walk for a value of any type lent to an operation (#2027):
  * appends to `sb` the statements that retain and pin (`pin`), or let go,
  * every part the value at the C lvalue `lv` owns. Nothing is appended for
- * a type that owns nothing. */
-void emit_lent_value(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const char *lv, bool pin);
-/* The same for an element of a list of interface values (#2033):
+ * a type that owns nothing. With `take` an interface value in it that can
+ * lie behind a pointer is taken (`_lent_take`, #2088): only for a type
+ * emit_lent_value_takes is true for, and the operation must then be given
+ * the bytes at `lv`. */
+void emit_lent_value(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const char *lv, bool pin,
+                     bool take);
+bool emit_lent_value_takes(EmitCtx *ctx, const Iron_Type *t);
+/* The glue of an element of a list of interface values (#2033):
  * `<Iface>_lent_pin_elem` and `<Iface>_lent_unpin_elem` walk what a large
- * implementor owns too, since the operation reads a copy of it. */
+ * implementor owns too, since the operation reads a copy of it, and take
+ * an interface value it holds that can lie behind a pointer (#2088). */
 void emit_ensure_iface_lent_elem_glue(EmitCtx *ctx, const Iron_Type *it);
 
 /* Synthesize `static void <T>_copied(<T> *self)`, the fixup run on a fresh
