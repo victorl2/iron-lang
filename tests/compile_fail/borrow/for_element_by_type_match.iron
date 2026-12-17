@@ -1,5 +1,5 @@
 -- B3 (#1538): an arm of a type match on the loop variable calls the function that replaces the element.
--- A default build accepts it: the arm's element is held (#2192), the next round reads a stale column (#2236).
+-- A default build keeps the arm's element (#2192), and the next round reads the element the list has now (#2236).
 interface Shape {
     readonly func area() -> Int
 }

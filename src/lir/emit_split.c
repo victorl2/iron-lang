@@ -328,12 +328,18 @@ static IronLayoutKind split_layout_kind(EmitCtx *ctx, const char *iface_mangled,
  * once, for every buffer the list can have, so its address stands for the
  * list as long as the list has a buffer. While the pin is held:
  *   - no buffer it has is grown or freed (_iron_sl_realloc_tracked, free,
- *     realign); a first buffer for an implementor the list did not hold
- *     moves nothing and is allowed, like a push within the capacity;
+ *     realign); a push that takes a first buffer for an implementor the
+ *     list did not hold moves nothing and is allowed, like a push within
+ *     the capacity: the element it adds lies past the count every reader
+ *     took;
  *   - no element is dropped or moved out (clear, remove, pop, insert).
  * Assigning an element (set) is allowed as for any list; one that changes
  * the implementor appends to the new implementor's array and panics only
- * if that array or the order index has to grow. reverse and take leave
+ * if that array or the order index has to grow. The array is there: a
+ * list whose elements can be assigned takes a buffer for every
+ * implementor with its first one (__first, #2236), because the element
+ * keeps its position, which the readers do reach, and a buffer taken
+ * after they took their list value is null in it. reverse and take leave
  * every buffer and element in place (the pin follows the buffers to the
  * list that took them).
  *
@@ -487,6 +493,28 @@ static void emit_split_edit_helpers(EmitCtx *ctx, Iron_StrBuf *sb, const char *i
         "    int64_t _oi = _sl->_order[_i].idx;\n",
         iface_mangled, iface_mangled, iface_mangled,
         split_site(site, sizeof(site), iface_mangled, "set"));
+    /* Another implementor appends the value to its own array. While the
+     * list is pinned, every reader of it (a `for` loop, a function given
+     * the list, the list operand of `xs[f()]`) reads through the list
+     * value it took, which shares the order index and so finds the new
+     * entry at once, but knows only the buffers the list had when the
+     * value was taken. An array taken afterwards is null in that value,
+     * which was a read of a null array at the next read of the element
+     * (#2236). A list made by this program has every implementor's array
+     * from its first element on (__first, below), so the array is there
+     * and the append either fits or stops at the pin where it grows.
+     * Should a list ever reach here without the array, the assignment
+     * stops at the pin before the element is touched. */
+    iron_strbuf_appendf(sb, "    if (_ot != _val.tag) switch (_val.tag) {\n");
+    for (int j = 0; j < entry->impl_count; j++) {
+        Iron_IfaceImpl *impl2 = &entry->impls[j];
+        if (!impl2->is_alive) continue;
+        const char *ln = lower_impl_name(ctx, impl2->type_name);
+        iron_strbuf_appendf(sb, "    case %d: if (!_sl->%s_items) "
+                            "IRON_LIST_PIN_CHECK(_sl->_tracked); break;\n",
+                            impl2->tag, ln);
+    }
+    iron_strbuf_appendf(sb, "    default: break;\n    }\n");
     /* Another implementor takes the element out of its array and moves
      * that array's last element into the slot: neither may be the receiver
      * of a method that is still running (#1574). */
@@ -942,6 +970,50 @@ void emit_split_collection_for_iface(EmitCtx *ctx, const char *iface_mangled,
         return;
     }
 
+    /* Where an element of a list of this interface can be given another
+     * implementor (`xs[i] = v`: the edit helpers exist and every
+     * implementor is stored as whole objects), a list takes a first buffer
+     * for every implementor when it takes its first buffer at all. A
+     * reader of a pinned list holds a list value taken earlier, and the
+     * pin exists once the list has a buffer: with this, no array the
+     * reader's value lacks can appear later, and an assignment that moves
+     * an element to another implementor either fits in an array the
+     * reader has too or grows one and stops at the pin (#2236). A list
+     * that is never pushed to costs nothing, and an interface whose
+     * elements are never assigned keeps one buffer per implementor in
+     * use. An interface whose lists cross a library boundary does this on
+     * both sides, whatever each side does with the elements: the side
+     * that makes a list does not see the other side's assignment. */
+    bool first_all = split_layout_is_declared(entry) ||
+                     (ctx->iface_elem_assigned &&
+                      shgeti(ctx->iface_elem_assigned, iface_mangled) >= 0);
+    for (int j = 0; first_all && j < entry->impl_count; j++) {
+        Iron_IfaceImpl *impl2 = &entry->impls[j];
+        if (!impl2->is_alive) continue;
+        char soa_key[768];
+        snprintf(soa_key, sizeof(soa_key), "%s:%s", iface_mangled, impl2->type_name);
+        if (shgeti(ctx->soa_types, soa_key) >= 0) first_all = false;
+    }
+    if (first_all) {
+        iron_strbuf_appendf(sb,
+            "static inline void Iron_SplitList_%s__first(Iron_SplitList_%s *_sl) {\n",
+            iface_mangled, iface_mangled);
+        for (int j = 0; j < entry->impl_count; j++) {
+            Iron_IfaceImpl *impl2 = &entry->impls[j];
+            if (!impl2->is_alive) continue;
+            const char *im = emit_mangle_name(impl2->type_name, ctx->arena);
+            const char *lower_name = lower_impl_name(ctx, impl2->type_name);
+            bool reduced = emit_split_impl_is_reduced(ctx, iface_mangled, impl2->type_name);
+            iron_strbuf_appendf(sb,
+                "    _sl->%s_cap = 8;\n"
+                "    _sl->%s_items = (%s%s *)_iron_sl_grow(_sl, %s, 0, _sl->%s_items, "
+                "(size_t)8 * sizeof(%s%s));\n",
+                lower_name, lower_name, im, reduced ? "_Stor" : "", sl_slots, lower_name,
+                im, reduced ? "_Stor" : "");
+        }
+        iron_strbuf_appendf(sb, "}\n\n");
+    }
+
     /* Push functions per type */
     for (int j = 0; j < entry->impl_count; j++) {
         Iron_IfaceImpl *impl2 = &entry->impls[j];
@@ -1093,16 +1165,24 @@ void emit_split_collection_for_iface(EmitCtx *ctx, const char *iface_mangled,
             }
             /* Grow type-specific sub-array */
             iron_strbuf_appendf(sb,
-                "    if (_sl->%s_count >= _sl->%s_cap) {\n"
+                "    if (_sl->%s_count >= _sl->%s_cap) {\n", lower_name, lower_name);
+            /* The first buffer of the list brings one for every
+             * implementor (__first above). */
+            if (first_all)
+                iron_strbuf_appendf(sb,
+                    "        if (!_sl->_tracked) Iron_SplitList_%s__first(_sl); else {\n",
+                    iface_mangled);
+            iron_strbuf_appendf(sb,
                 "        int64_t _old_cap = _sl->%s_cap; _sl->%s_cap = _old_cap ? (int64_t)(_sl->%s_cap * 1.5) : 8;\n"
                 "        _sl->%s_items = (%s *)_iron_sl_grow("
                 "_sl, %s, _old_cap, "
                 "_sl->%s_items, (size_t)_sl->%s_cap * sizeof(%s));\n"
+                "%s"
                 "    }\n",
-                lower_name, lower_name,
                 lower_name, lower_name, lower_name,
                 lower_name, stor_type, sl_slots,
-                lower_name, lower_name, stor_type);
+                lower_name, lower_name, stor_type,
+                first_all ? "        }\n" : "");
 
             /* Phase 48: For reduced storage, copy only used fields */
             if (red_idx >= 0 && impl2->decl) {

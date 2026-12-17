@@ -1,0 +1,71 @@
+-- The same without a match, for a list in a field and a method that gives
+-- a later element an implementor the list does not hold yet (#2236), and
+-- for a `shared` list, a list inside an element of another list, a
+-- closure a callee runs and a method called through an interface.
+interface Shape {
+    readonly func area() -> Int
+}
+object Circle impl Shape {
+    val r: Int
+    val marks: [Int]
+    readonly func area() -> Int { return self.marks[0] + self.r }
+}
+object Square impl Shape {
+    val s: Int
+    readonly func area() -> Int { return self.s }
+}
+object Bag {
+    var xs: [Shape]
+    init() { self.xs = [Circle(3, [1, 2, 3]), Circle(4, [4, 5, 6])] }
+    func chg() { self.xs[1] = Square(8) }
+    func show() {
+        for x in self.xs {
+            self.chg()
+            println("{x.area()}")
+        }
+    }
+}
+object Group {
+    var items: [Shape]
+    init(a: Int) { self.items = [Circle(a, [1, 2, 3]), Circle(a + 1, [4, 5, 6])] }
+}
+object Poker impl Shape {
+    val n: Int
+    readonly func area() -> Int {
+        ys[1] = Square(7)
+        return self.n
+    }
+}
+var gs: [Group] = [Group(1), Group(5)]
+var ys: [Shape] = [Circle(3, [1, 2, 3]), Circle(4, [4, 5, 6])]
+var ps: [Shape] = [Poker(1)]
+var zs: [Shape] = [Circle(5, [1, 2, 3]), Circle(6, [4, 5, 6])]
+func in_group() {
+    gs[0].items[1] = Square(8)
+}
+func in_shared(h: shared [Shape]) {
+    h[1] = Square(6)
+}
+func run(f: func() -> Void) { f() }
+func main() {
+    var b = Bag()
+    b.show()
+    val h: shared [Shape] = shared [Circle(3, [1, 2, 3]), Circle(4, [4, 5, 6])]
+    for x in h {
+        in_shared(h)
+        println("shared {x.area()}")
+    }
+    for g in gs {
+        for x in g.items {
+            in_group()
+            println("nested {x.area()}")
+        }
+    }
+    for x in zs {
+        run(func() { zs[1] = Square(5) })
+        println("closure {x.area()}")
+    }
+    for x in ys {
+        println("interface {ps[0].area()} {x.area()}")
+    }
+}

@@ -1,0 +1,28 @@
+-- A function given a list of interface values reads it through the value
+-- it was given, while the caller holds the list. A function it calls gives
+-- an element an implementor the list did not hold: the value had no array
+-- for it, and `ys[1]` and a loop over `ys` read a null array (#2236).
+interface Shape {
+    readonly func area() -> Int
+}
+object Circle impl Shape {
+    val r: Int
+    val marks: [Int]
+    readonly func area() -> Int { return self.marks[0] + self.r }
+}
+object Square impl Shape {
+    val s: Int
+    readonly func area() -> Int { return self.s }
+}
+var xs: [Shape] = [Circle(3, [1, 2, 3]), Circle(4, [4, 5, 6])]
+func chg() {
+    xs.set(1, Square(8))
+}
+func show(ys: [Shape]) {
+    chg()
+    println("{ys[1].area()}")
+    for y in ys { println("{y.area()}") }
+}
+func main() {
+    show(xs)
+}

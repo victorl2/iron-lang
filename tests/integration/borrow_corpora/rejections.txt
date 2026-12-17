@@ -146,12 +146,16 @@ tests/integration/v4/regressions/extern_int32_c_int.iron | E0374 | raw-memory
 tests/integration/v4/regressions/extern_int_is_int64.iron | E0374 | raw-memory
 tests/integration/v4/regressions/extern_param_passed_on.iron | E0374 | raw-memory
 tests/integration/v4/regressions/extern_string_result.iron | E0374 | raw-memory
+tests/integration/v4/regressions/for_iface_list_impl_change_ok.iron | E0377 | correct-rejection
+tests/integration/v4/regressions/for_iface_list_later_element_new_impl.iron | E0377 | correct-rejection
+tests/integration/v4/regressions/for_iface_list_new_impl_by_callee.iron | E0377 | correct-rejection
 tests/integration/v4/regressions/for_iface_list_pin_ok.iron | E0377 | over-rejection
 tests/integration/v4/regressions/for_iface_list_within_capacity.iron | E0377 | correct-rejection
 tests/integration/v4/regressions/http_poller_keep_alive.iron | E0379 | correct-rejection
 tests/integration/v4/regressions/iface_list_elem_method_assigned_kept.iron | E0377 | correct-rejection
 tests/integration/v4/regressions/iface_list_elem_var_param_holder_ok.iron | E0377 | correct-rejection
 tests/integration/v4/regressions/iface_list_field_read_through_pointer.iron | E0374 | raw-memory
+tests/integration/v4/regressions/iface_list_param_new_impl.iron | E0377 | correct-rejection
 tests/integration/v4/regressions/nocopy_capture_stdlib.iron | E0374 | raw-memory
 tests/integration/v4/regressions/ownership_leaks.iron | E0374 | raw-memory
 tests/integration/v4/regressions/ptr_of_storage.iron | E0374 | raw-memory
