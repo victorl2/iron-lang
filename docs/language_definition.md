@@ -8883,7 +8883,7 @@ func main() {
         }
         Result.Err(e) -> println(describe(e))
     }
-    IO.delete_file(path)
+    val _ = IO.delete_file(path)    -- cleaning up: nothing to do if it fails
 }
 ```
 
