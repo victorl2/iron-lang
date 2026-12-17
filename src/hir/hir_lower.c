@@ -1170,9 +1170,16 @@ static void inject_pattern_let_stmts(IronHIR_LowerCtx *ctx,
         } else if (nested && nested->kind == IRON_NODE_PATTERN) {
             /* Nested pattern: recurse with the sub-enum type */
             Iron_Pattern *npat = (Iron_Pattern *)nested;
-            /* Resolve nested enum type */
+            /* The payload's own type is the nested enum: the checker only
+             * accepts a nested pattern that names the payload's enum
+             * (#1544), and for an instance of a generic enum (Wrap[Int])
+             * only the payload type has the substituted payloads; the
+             * global symbol is the declaration, whose payloads are the bare
+             * type parameters, and a binding typed `T` never reached the C
+             * (#1551). The name is looked up only when the payload type is
+             * not an enum. */
             Iron_Type *nested_enum_type = ptype;
-            if (npat->enum_name) {
+            if (npat->enum_name && !(ptype && ptype->kind == IRON_TYPE_ENUM)) {
                 Iron_Symbol *esym2 = iron_scope_lookup_any(ctx->global_scope, npat->enum_name);
                 if (esym2 && esym2->type && esym2->type->kind == IRON_TYPE_ENUM) {
                     nested_enum_type = esym2->type;

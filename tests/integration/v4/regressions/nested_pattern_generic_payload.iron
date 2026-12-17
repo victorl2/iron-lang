@@ -1,0 +1,75 @@
+-- #1551: a nested pattern on a payload that is an instance of a generic enum binds
+-- with the instance's payload types (the bindings were missing from the C).
+enum Wrap1[T] { W(T) }
+enum Pair2[A, B] { P(A, B) }
+enum Res[T, E] { Ok(T), Err(E) }
+enum Out { A(Wrap1[Int]), B(Wrap1[String], Pair2[Int, String]), C }
+enum Deep { D(Wrap1[Wrap1[Int]]) }
+enum Gen[T] { G(Wrap1[T]), N }
+object Pt {
+  val x: Int
+  val y: Int
+}
+
+func show(o: Out) {
+  match o {
+    Out.A(Wrap1.W(v)) -> { println("a {v + 1}") }
+    Out.B(Wrap1.W(s), Pair2.P(n, t)) -> { println("b {s} {n * 2} {t}") }
+    Out.C -> { println("c") }
+  }
+}
+
+func unwrap[T](g: Gen[T], d: T) -> T {
+  match g {
+    Gen.G(Wrap1.W(v)) -> { return v }
+    Gen.N -> { return d }
+  }
+}
+
+func value(o: Out) -> Int {
+  return match o {
+    Out.A(Wrap1.W(v)) -> v + 1
+    Out.B(Wrap1.W(_), Pair2.P(n, _)) -> n
+    Out.C -> 0
+  }
+}
+
+enum Owned { L(Wrap1[[String]]), S(Pair2[String, [Int]]), E }
+
+func owned(n: Int) -> Owned {
+  if n == 0 { return Owned.L(Wrap1.W(["a" + "b", "c" + "d"])) }
+  if n == 1 { return Owned.S(Pair2.P("on the " + "heap", [1, 2, 3])) }
+  return Owned.E
+}
+
+func main() {
+  show(Out.A(Wrap1.W(4)))
+  show(Out.B(Wrap1.W("hi"), Pair2.P(21, "there")))
+  show(Out.C)
+  val r: Res[Wrap1[String], Int] = Res.Ok(Wrap1.W("str"))
+  match r {
+    Res.Ok(Wrap1.W(v)) -> { println("ok {v}") }
+    Res.Err(e) -> { println("err {e}") }
+  }
+  val d = Deep.D(Wrap1.W(Wrap1.W(7)))
+  match d {
+    Deep.D(Wrap1.W(Wrap1.W(n))) -> { println("deep {n + 1}") }
+  }
+  println("gen {unwrap(Gen.G(Wrap1.W(5)), 0) + 1}")
+  println("gen {unwrap(Gen.G(Wrap1.W("s")), "d")}")
+  val gn: Gen[Int] = Gen.N
+  println("gen {unwrap(gn, 9)}")
+  val p: Res[Wrap1[Pt], Int] = Res.Ok(Wrap1.W(Pt(1, 2)))
+  match p {
+    Res.Ok(Wrap1.W(pt)) -> { println("pt {pt.x + pt.y}") }
+    Res.Err(e) -> { println("err {e}") }
+  }
+  println("value {value(Out.A(Wrap1.W(1)))} {value(Out.B(Wrap1.W("s"), Pair2.P(7, "t")))} {value(Out.C)}")
+  for i in range(3) {
+    match owned(i) {
+      Owned.L(Wrap1.W(xs)) -> { println("list {xs.len()} {xs[0]}") }
+      Owned.S(Pair2.P(s, ns)) -> { println("str {s} {ns.len()}") }
+      Owned.E -> { println("empty") }
+    }
+  }
+}
