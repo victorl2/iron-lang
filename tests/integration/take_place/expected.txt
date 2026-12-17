@@ -100,6 +100,7 @@ method_on_val_receiver | on | read-only@59
 method_on_val_receiver | strict | read-only@59
 method_writes_under_own_call | default | ok
 method_writes_under_own_call | on | E0377@64
+method_writes_under_own_call | run | stops: iron: list changed while a pointer to one of its elements is in use
 method_writes_under_own_call | strict | E0377@64
 narrow_field_after | default | E0204@55
 narrow_field_after | on | E0204@55

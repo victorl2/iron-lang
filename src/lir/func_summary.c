@@ -281,6 +281,14 @@ IronLIR_FuncSummaryEntry *iron_lir_compute_func_summaries(IronLIR_Module *module
                                    strcmp(callee, "$hold_pin") == 0 ||
                                    strcmp(callee, "$hold_unpin") == 0))
                         continue;
+                    /* The keep of what a lent value owns (#2027) retains
+                     * and pins, and lets go what it took: a part is freed
+                     * at its end only when something else released the
+                     * place's own count in between, and that is counted
+                     * where it happens. */
+                    if (callee && (strcmp(callee, "$lent_pin") == 0 ||
+                                   strcmp(callee, "$lent_unpin") == 0))
+                        continue;
                     /* Taking the hold of a match subject, and moving one
                      * along with a replaced element, frees nothing (#1994);
                      * its end may release what was parked and stays

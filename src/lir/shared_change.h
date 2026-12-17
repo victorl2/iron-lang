@@ -56,6 +56,11 @@ bool iron_lir_copy_is_retain(IronLIR_Module *module, const Iron_Type *t);
  * block) or code this module cannot see (an interface value). */
 bool iron_lir_copy_runs_code(IronLIR_Module *module, const Iron_Type *t);
 
+/* Whether dropping a value of type `t` runs code of the program (a `drop`
+ * block) or code this module cannot see. A copy made for a call is dropped
+ * after it, so such a value is not kept by a copy either (#2027). */
+bool iron_lir_drop_runs_code(IronLIR_Module *module, const Iron_Type *t);
+
 /* A function is lent its by-value arguments. Where its body may change a
  * place that is not its own (the table above), each parameter marked in
  * IronLIR_Func.param_hold is held for the body: a handle is retained on

@@ -1,5 +1,6 @@
--- #2007, not kept: an optional map is neither held by the callee nor
--- pinned by the caller. The callee clears the global it was lent.
+-- #2007, #2027: an optional map lent by value. The callee clears the
+-- global it was lent. With the checker off the table is pinned through
+-- the optional for the call, and freeing it stops the program.
 func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 var gm: Map[String, String]? = null
 func cl(p: Map[String, String]?) -> Int {

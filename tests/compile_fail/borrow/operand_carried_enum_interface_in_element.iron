@@ -1,8 +1,8 @@
--- #2050, not kept: an enum whose payload is an interface value, read from
+-- #2050, #2027: an enum whose payload is an interface value, read from
 -- an element of a list and lent by value to a function that replaces the
--- list. An enum in an element is kept by a copy, so that a callee may grow
--- the list, and an interface value is not copied implicitly (#2027):
--- listed in borrow_operands_unkept.txt.
+-- list. An interface value is not copied implicitly, so the enum is not
+-- copied: with the checker off what it owns is kept for the call and the
+-- program runs.
 func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 interface Shape {
     readonly func area() -> Int

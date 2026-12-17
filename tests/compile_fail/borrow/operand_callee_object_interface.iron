@@ -1,0 +1,30 @@
+-- #2027: an object that holds an interface value is not copied for a
+-- call. The callee replaces the global it was lent. With the checker off
+-- what the object owns is kept for the call: the String of the old value
+-- is retained and the program runs.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape {
+    readonly func area() -> Int
+}
+object Circle impl Shape {
+    val t: String
+    readonly func area() -> Int { return self.t.upper().len() }
+}
+object Frame {
+    var s: Shape
+    var tag: String
+    init(i: Int) {
+        self.s = Circle(name(i))
+        self.tag = name(i + 1)
+    }
+}
+var g = Frame(1)
+func cl(p: Frame) -> Int {
+    g = Frame(5)
+    return p.s.area() + p.tag.upper().len()
+}
+
+//iron:borrow
+func main() {
+    println("{cl(g)}")
+}

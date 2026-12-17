@@ -1,0 +1,436 @@
+#!/usr/bin/env python3
+"""What a value lent by value owns is kept for the operation (#2027).
+
+A value that is not copied for a call (an object that owns a list, a map
+or a set, holds an interface value or has a `copy` or `drop` block; a set;
+an optional list, map or set; an enum or a fixed array of such parts) is lent as the bytes of the caller's place. Code that runs while
+the operation uses it may replace the place or change the value where it
+is. The generated code keeps every part the value owns for the operation:
+counted parts are retained and buffers are pinned.
+
+This writes one program for every combination that makes sense of
+
+  kind    what is lent (KINDS below)
+  place   where it is read from: a global, a field of a global object, an
+          element of a global list, the variable of a `for` loop over
+          that list, a field of an object behind a `shared` handle
+  route   who changes the place: the callee itself, a function it calls,
+          a function it hands its parameter on to (down a recursion), a
+          function value it finds in an object it was given, a later
+          operand of the call, a function value among the operands, a
+          `readonly` method of the value called on the place
+  change  what happens to the place: it is replaced, the list it is an
+          element of is replaced or grown, or the value is changed where
+          it is (per kind); or, as a near miss, another place is replaced
+
+builds each in the default mode and runs it under valgrind. A program
+
+  - never makes a memory error;
+  - ends normally, or is stopped by the pin of a list ("list changed
+    while a pointer to one of its elements is in use");
+  - when it ends normally after a replacement, printed what the callee
+    read from the value it was lent, which is what the place held then;
+  - runs no `copy` block because of what the callee does, and no `drop`
+    block but that of the value that is replaced (beside a later operand
+    that runs code, or a function value, the keep of #1522 is the copy of
+    a `val` binding, as before);
+  - as a near miss ends normally, with the value, and loses no memory.
+
+  matrix.py IRONC WORKDIR [-j N] [--list] [--only SUBSTRING] [--stride N]
+            [--expect-unkept]
+
+--stride N takes every Nth program (the test suite runs one in seven; the
+whole matrix is run by hand when the keep is changed).
+
+--expect-unkept is for a compiler from before the change: memory errors
+are counted and not failures (the evidence of what the keep closed).
+"""
+import os
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+
+PIN = 'list changed while a pointer to one of its elements is in use'
+
+PRELUDE = '''func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape {
+    readonly func area() -> Int
+}
+object Circle impl Shape {
+    val t: String
+    val marks: [Int]
+    readonly func area() -> Int { return self.t.upper().len() + self.marks[0] }
+}
+object Dot impl Shape {
+    val n: Int
+    readonly func area() -> Int { return self.n }
+}
+var copies = 0
+var drops = 0
+'''
+
+# kind: (declarations with @METHOD@ where a readonly method may go, type,
+#        body of `func mk(i: Int) -> T`, expression over `p` that reads what
+#        the value owns, changes of the value where it is over `@P@`)
+KINDS = {
+    'object_list': ('''object Crate {
+    var items: [String]
+    var tag: String
+    init(i: Int) {
+        self.items = [name(i), name(i + 1)]
+        self.tag = name(i + 2)
+    }
+@METHOD@}
+''', 'Crate', 'return Crate(i)', 'p.items[0].upper().len() + p.tag.upper().len() + p.items.len()',
+                    ['@P@.tag = name(9)', '@P@.items[0] = name(9)', '@P@.items = [name(9)]',
+                     'for i in range(40) { @P@.items.push(name(i)) }', '@P@.items.clear()']),
+    'object_map': ('''object Book {
+    var pages: Map[String, String]
+    var tag: String
+    init(i: Int) {
+        self.pages = Map[String, String]()
+        self.pages.put("k", name(i))
+        self.tag = name(i + 1)
+    }
+@METHOD@}
+''', 'Book', 'return Book(i)', 'p.pages.get_or("k", "none").upper().len() + p.tag.upper().len()',
+                   ['@P@.tag = name(9)', '@P@.pages.put("k", name(9))',
+                    'for i in range(40) { @P@.pages.put(name(i), name(i)) }',
+                    '@P@.pages = Map[String, String]()']),
+    'object_set': ('''object Seen {
+    var ids: Set[String]
+    var tag: String
+    init(i: Int) {
+        self.ids = Set[String]()
+        self.ids.add(name(i))
+        self.tag = name(i + 1)
+    }
+@METHOD@}
+''', 'Seen', 'return Seen(i)', 'p.ids.len() + p.tag.upper().len()',
+                   ['@P@.tag = name(9)', 'for i in range(40) { @P@.ids.add(name(i)) }',
+                    '@P@.ids = Set[String]()']),
+    'object_interface': ('''object Frame {
+    var s: Shape
+    var tag: String
+    init(i: Int) {
+        self.s = Circle(name(i), [i, i + 1])
+        self.tag = name(i + 1)
+    }
+@METHOD@}
+''', 'Frame', 'return Frame(i)', 'p.s.area() + p.tag.upper().len()',
+                         ['@P@.tag = name(9)', '@P@.s = Dot(3)', '@P@.s = Circle(name(9), [9])']),
+    'object_copy_block': ('''object Tok {
+    var a: String
+    init(i: Int) { self.a = name(i) }
+    copy { copies += 1 }
+@METHOD@}
+''', 'Tok', 'return Tok(i)', 'p.a.upper().len()', ['@P@.a = name(9)']),
+    'object_drop_block': ('''object Res {
+    var a: String
+    init(i: Int) { self.a = name(i) }
+    drop { drops += 1 }
+@METHOD@}
+''', 'Res', 'return Res(i)', 'p.a.upper().len()', ['@P@.a = name(9)']),
+    'object_drop_block_list': ('''object Pond {
+    var items: [String]
+    init(i: Int) { self.items = [name(i), name(i + 1)] }
+    drop { drops += 1 }
+@METHOD@}
+''', 'Pond', 'return Pond(i)', 'p.items[1].upper().len()', ['@P@.items[1] = name(9)']),
+    'object_nested': ('''object Inner {
+    var items: [String]
+    init(i: Int) { self.items = [name(i)] }
+}
+object Outer {
+    var inner: Inner
+    var more: [String]?
+    var tag: String
+    init(i: Int) {
+        self.inner = Inner(i)
+        self.more = [name(i + 1)]
+        self.tag = name(i + 2)
+    }
+@METHOD@}
+func more_len(m: [String]?) -> Int {
+    if m != null { return m[0].upper().len() }
+    return 0
+}
+''', 'Outer', 'return Outer(i)',
+                      'p.inner.items[0].upper().len() + more_len(p.more) + p.tag.upper().len()',
+                      ['@P@.tag = name(9)', '@P@.inner = Inner(9)', '@P@.more = null',
+                       '@P@.inner.items[0] = name(9)']),
+    'object_generic': ('''object Stack[T] {
+    var items: [T]
+    var tag: String
+    init(first: T, tag: String) {
+        self.items = [first]
+        self.tag = tag
+    }
+}
+''', 'Stack[String]', 'return Stack[String](name(i), name(i + 1))',
+                       'p.items[0].upper().len() + p.tag.upper().len()',
+                       ['@P@.tag = name(9)', '@P@.items = [name(9)]']),
+    'optional_object': ('''object Crate {
+    var items: [String]
+    var tag: String
+    init(i: Int) {
+        self.items = [name(i), name(i + 1)]
+        self.tag = name(i + 2)
+    }
+}
+func crate_len(c: Crate?) -> Int {
+    if c != null { return c.items[0].upper().len() + c.tag.upper().len() }
+    return 0
+}
+''', 'Crate?', 'return Crate(i)', 'crate_len(p)', ['@P@ = null']),
+    'optional_list': ('''func list_len(m: [String]?) -> Int {
+    if m != null { return m[0].upper().len() + m.len() }
+    return 0
+}
+''', '[String]?', 'return [name(i), name(i + 1)]', 'list_len(p)', ['@P@ = null']),
+    'optional_map': ('''func map_len(m: Map[String, String]?) -> Int {
+    if m != null { return m.get_or("k", "none").upper().len() }
+    return 0
+}
+''', 'Map[String, String]?', '''var m = Map[String, String]()
+    m.put("k", name(i))
+    return m.take()''', 'map_len(p)', ['@P@ = null']),
+    'set': ('', 'Set[String]', '''var s = Set[String]()
+    s.add(name(i))
+    s.add(name(i + 1))
+    return s.take()''', 'p.len()', ['for i in range(40) { @P@.add(name(i)) }']),
+    'optional_set': ('''func set_len(s: Set[String]?) -> Int {
+    if s != null { return s.len() }
+    return 0
+}
+''', 'Set[String]?', '''var s = Set[String]()
+    s.add(name(i))
+    return s.take()''', 'set_len(p)', ['@P@ = null']),
+    'enum_interface': ('''enum Held { One(Shape), Text(String) }
+func held_len(e: Held) -> Int {
+    match e {
+        Held.One(s) -> { return s.area() }
+        Held.Text(s) -> { return s.upper().len() }
+    }
+    return 0
+}
+''', 'Held', 'return Held.One(Circle(name(i), [i]))', 'held_len(p)', ['@P@ = Held.Text(name(9))']),
+    'enum_list': ('''enum Bag { Many([String]), One(String) }
+func bag_len(b: Bag) -> Int {
+    match b {
+        Bag.Many(ys) -> { return ys[0].upper().len() + ys.len() }
+        Bag.One(s) -> { return s.upper().len() }
+    }
+    return 0
+}
+''', 'Bag', 'return Bag.Many([name(i), name(i + 1)])', 'bag_len(p)', ['@P@ = Bag.One(name(9))']),
+    'fixed_interface': ('', '[Shape; 2]',
+                        'return [Circle(name(i), [i]), Circle(name(i + 1), [i + 1])]',
+                        'p[0].area() + p[1].area()', ['@P@[0] = Dot(3)']),
+    'fixed_lists': ('', '[[String]; 2]', 'return [[name(i)], [name(i + 1)]]',
+                    'p[0][0].upper().len() + p[1].len()', ['@P@[0] = [name(9)]']),
+}
+
+PLACES = ['global', 'field', 'element', 'for', 'handle']
+ROUTES = ['callee', 'inner', 'forward', 'carried', 'later', 'function', 'method']
+
+
+def program(kind, place, route, change):
+    """The text of one program, or None when the combination is not one."""
+    decls, typ, mk, read, inplace = KINDS[kind]
+    if route == 'method' and '@METHOD@' not in decls:
+        return None
+    if place == 'for' and route == 'method':
+        return None
+    operand = {'global': 'g', 'field': 'h.v', 'element': 'xs[0]', 'for': 'x', 'handle': 'k.v'}[place]
+    target = {'global': 'g', 'field': 'h.v', 'element': 'xs[0]', 'for': 'xs[0]', 'handle': 'k.v'}[place]
+    if change == 'replace':
+        chg = f'{target} = mk(5)'
+    elif change == 'other':
+        chg = 'spare = mk(5)'
+    elif change == 'list_replace':
+        if place not in ('element', 'for'):
+            return None
+        chg = 'xs = [mk(5)]'
+    elif change == 'list_grow':
+        if place not in ('element', 'for'):
+            return None
+        chg = 'for i in range(40) { xs.push(mk(i)) }'
+    else:
+        n = int(change[len('inplace'):])
+        if n >= len(inplace):
+            return None
+        chg = inplace[n].replace('@P@', target)
+    method = ''
+    if route == 'method':
+        method = f'''    readonly func first() -> Int {{
+        {chg}
+        val p = self
+        return {read}
+    }}
+'''.replace('val p = self\n        return ' + read,
+            'return ' + read.replace('p.', 'self.').replace('(p)', '(self)'))
+    out = [PRELUDE, decls.replace('@METHOD@', method)]
+    out.append(f'func mk(i: Int) -> {typ} {{\n    {mk}\n}}\n')
+    out.append(f'func rd(p: {typ}) -> Int {{ return {read} }}\n')
+    out.append(f'var spare: {typ} = mk(7)\n')
+    if place == 'global':
+        out.append(f'var g: {typ} = mk(1)\n')
+    elif place in ('field', 'handle'):
+        out.append(f'object Holder {{\n    var v: {typ}\n    init() {{ self.v = mk(1) }}\n}}\n')
+        out.append('var h = Holder()\n' if place == 'field' else 'var k = shared Holder()\n')
+    else:
+        out.append(f'var xs: [{typ}] = []\n')
+    out.append('object Bx { val f: func() -> Void }\n')
+    out.append(f'func chg() {{\n    {chg}\n}}\n')
+    out.append('func chg_n() -> Int {\n    chg()\n    return 0\n}\n')
+    if route == 'callee':
+        out.append(f'func cl(p: {typ}) -> Int {{\n    {chg}\n    return {read}\n}}\n')
+        call = f'cl({operand})'
+    elif route == 'inner':
+        out.append(f'func cl(p: {typ}) -> Int {{\n    chg()\n    return {read}\n}}\n')
+        call = f'cl({operand})'
+    elif route == 'forward':
+        # The callee hands its parameter on, and the function it hands it
+        # to changes the place: the first caller's keep lasts for both.
+        out.append(f'func deep(p: {typ}, n: Int) -> Int {{\n    if n > 0 {{ return deep(p, n - 1) }}\n'
+                   f'    {chg}\n    return {read}\n}}\n')
+        out.append(f'func cl(p: {typ}) -> Int {{ return deep(p, 2) }}\n')
+        call = f'cl({operand})'
+    elif route == 'carried':
+        out.append(f'func cl(p: {typ}, b: Bx) -> Int {{\n    b.f()\n    return {read}\n}}\n')
+        call = f'cl({operand}, Bx(func() {{ chg() }}))'
+    elif route == 'later':
+        out.append(f'func cl(p: {typ}, n: Int) -> Int {{ return {read} + n }}\n')
+        call = f'cl({operand}, chg_n())'
+    elif route == 'function':
+        out.append(f'func cl(p: {typ}, f: func() -> Void) -> Int {{\n    f()\n    return {read}\n}}\n')
+        call = f'cl({operand}, func() {{ chg() }})'
+    else:
+        call = f'{operand}.first()'
+    main = ['func main() {', '    val want = rd(mk(1))']
+    if place in ('element', 'for'):
+        main.append('    xs.push(mk(1))')
+    main.append('    val copied = copies')
+    main.append('    val dropped = drops')
+    if place == 'for':
+        main += ['    var got = 0', '    for x in xs {', f'        got = {call}', '        break', '    }']
+    else:
+        main.append(f'    val got = {call}')
+    # Beside a later operand that runs code or a function value the
+    # operand is kept by the copy of a `val` binding (#1522), which runs
+    # the block; a call alone runs none.
+    if route in ('callee', 'inner', 'forward', 'method'):
+        main.append('    if copies != copied { println("a copy block ran") }')
+        main.append('    if drops > dropped + 1 { println("a drop block ran for the call") }')
+    if change.startswith('inplace'):
+        main.append('    println("done")')
+    else:
+        main.append('    if got == want { println("ok") } else { println("WRONG {got} {want}") }')
+    main.append('}')
+    return ''.join(out) + '\n'.join(main) + '\n'
+
+
+def cases():
+    changes = ['replace', 'other', 'list_replace', 'list_grow'] + [f'inplace{n}' for n in range(5)]
+    for kind in KINDS:
+        for place in PLACES:
+            for route in ROUTES:
+                for change in changes:
+                    text = program(kind, place, route, change)
+                    if text is not None:
+                        yield f'{kind}-{place}-{route}-{change}', text
+
+
+def run_one(ironc, work, name, text, valgrind):
+    src = os.path.join(work, name + '.iron')
+    exe = os.path.join(work, name + '.bin')
+    with open(src, 'w') as f:
+        f.write(text)
+    try:
+        b = subprocess.run([ironc, 'build', src, '-o', exe], cwd=work, capture_output=True,
+                           text=True, timeout=300)
+    except subprocess.TimeoutExpired:
+        return name, 'build-timeout', ''
+    if b.returncode != 0:
+        return name, 'build', (b.stdout + b.stderr)[-2000:]
+    cmd = [exe]
+    near = name.endswith('-other')
+    if valgrind:
+        cmd = ['valgrind', '-q', '--error-exitcode=77']
+        if near:
+            cmd += ['--leak-check=full', '--errors-for-leak-kinds=definite,indirect']
+        cmd.append(exe)
+    try:
+        r = subprocess.run(cmd, cwd=work, capture_output=True, text=True, timeout=300)
+    except subprocess.TimeoutExpired:
+        return name, 'run-timeout', ''
+    memory = any(line.startswith('==') for line in r.stderr.splitlines())
+    if memory:
+        return name, 'memory', r.stderr[-3000:]
+    if r.returncode in (134, -6) and PIN in r.stderr:
+        return name, 'near-miss-stopped' if near else 'stopped', r.stderr[-500:]
+    if r.returncode != 0:
+        return name, 'failed', f'exit {r.returncode}\n{r.stdout[-500:]}{r.stderr[-1500:]}'
+    last = r.stdout.strip().splitlines()[-1:] or ['']
+    if 'a copy block ran' in r.stdout or 'a drop block ran' in r.stdout:
+        return name, 'block', r.stdout[-500:]
+    if last[0] not in ('ok', 'done'):
+        return name, 'wrong', r.stdout[-500:]
+    return name, 'clean', ''
+
+
+def main():
+    args = sys.argv[1:]
+    jobs, only, expect_unkept, listing, stride = 4, None, False, False, 1
+    pos = []
+    i = 0
+    while i < len(args):
+        if args[i] == '-j':
+            jobs = int(args[i + 1]); i += 2
+        elif args[i] == '--only':
+            only = args[i + 1]; i += 2
+        elif args[i] == '--stride':
+            stride = int(args[i + 1]); i += 2
+        elif args[i] == '--expect-unkept':
+            expect_unkept = True; i += 1
+        elif args[i] == '--list':
+            listing = True; i += 1
+        else:
+            pos.append(args[i]); i += 1
+    todo = [(n, t) for n, t in cases() if only is None or only in n][::stride]
+    if listing:
+        for n, _ in todo:
+            print(n)
+        return 0
+    if len(pos) != 2:
+        print(__doc__)
+        return 2
+    ironc, work = os.path.abspath(pos[0]), os.path.abspath(pos[1])
+    os.makedirs(work, exist_ok=True)
+    valgrind = subprocess.run(['sh', '-c', 'command -v valgrind'], capture_output=True).returncode == 0
+    if not valgrind:
+        print('lent_parts_matrix SKIPPED (no valgrind)')
+        return 0
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        results = list(pool.map(lambda c: run_one(ironc, work, c[0], c[1], valgrind), todo))
+    counts = {}
+    bad = 0
+    for name, verdict, detail in results:
+        counts[verdict] = counts.get(verdict, 0) + 1
+        ok = verdict in ('clean', 'stopped') or (expect_unkept and verdict == 'memory')
+        if not ok:
+            bad += 1
+            print(f'FAIL {name}: {verdict}\n{detail}')
+        elif expect_unkept and verdict == 'memory':
+            print(f'unkept {name}')
+    summary = ', '.join(f'{v} {k}' for k, v in sorted(counts.items()))
+    if bad:
+        print(f'lent_parts_matrix FAILED ({len(results)} programs: {summary})')
+        return 1
+    print(f'lent_parts_matrix OK ({len(results)} programs: {summary})')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

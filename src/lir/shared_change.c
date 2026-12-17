@@ -431,6 +431,14 @@ bool iron_lir_instr_changes_shared(IronLIR_Module *module, IronLIR_Func *fn, Iro
                 strcmp(name, "$hold_pin") == 0 || strcmp(name, "$hold_unpin") == 0 ||
                 strcmp(name, "$cell_new") == 0 || strncmp(name, "$is:", 4) == 0)
                 return false;
+            /* Keeping what a lent value owns, and letting it go (#2027).
+             * The end releases exactly what the start retained: a part is
+             * freed there only when the place the value was read from let
+             * its own count go while the keep lasted, and that release is
+             * an instruction of this function or of what it calls, and is
+             * the change. The keep adds none. */
+            if (strcmp(name, "$lent_pin") == 0 || strcmp(name, "$lent_unpin") == 0)
+                return false;
             /* Holding a place and ending the hold (#1994, #2023). The end
              * releases a value only when it was parked, and a value is
              * parked by a release at the held place while the hold lasts:
@@ -647,6 +655,10 @@ bool iron_lir_copy_is_retain(IronLIR_Module *module, const Iron_Type *t) {
 
 bool iron_lir_copy_runs_code(IronLIR_Module *module, const Iron_Type *t) {
     return !module || !module->user_glue_known || type_glue_runs_code(module, t, true);
+}
+
+bool iron_lir_drop_runs_code(IronLIR_Module *module, const Iron_Type *t) {
+    return !module || !module->user_glue_known || type_glue_runs_code(module, t, false);
 }
 
 static void emit_glue(IronLIR_Func *fn, IronLIR_Block *blk, const char *name, IronLIR_ValueId slot) {

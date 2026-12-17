@@ -1,0 +1,141 @@
+-- #2027: a value that is not copied for a call (it owns a list or holds an
+-- interface value, or its copy would run a `copy` block) is lent as the
+-- bytes of the caller's place, and what it owns is kept for the call:
+-- counted parts are retained and buffers are pinned. Each function here
+-- changes the place it was lent in a way that frees or moves no buffer the
+-- callee reads, and then reads its parameter: the program runs, the callee
+-- reads the value it was lent, and no block of the program runs for the
+-- call.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape {
+    readonly func area() -> Int
+}
+object Circle impl Shape {
+    val t: String
+    readonly func area() -> Int { return self.t.upper().len() }
+}
+object Dot impl Shape {
+    val n: Int
+    readonly func area() -> Int { return self.n }
+}
+
+-- A `copy` block: the callee replaces the global, and no copy is made.
+var copies = 0
+object Tok {
+    var a: String
+    init(i: Int) { self.a = name(i) }
+    copy { copies += 1 }
+    readonly func first() -> String {
+        gt = Tok(11)
+        return self.a.upper()
+    }
+}
+var gt = Tok(1)
+func tok(p: Tok) -> String {
+    gt = Tok(10)
+    return p.a.upper()
+}
+
+-- A `drop` block: it runs when the place is replaced, as it does for any
+-- assignment, and the callee still reads the string it was lent.
+object Res {
+    var a: String
+    init(i: Int) { self.a = name(i) }
+    drop { println("dropped {self.a}") }
+}
+var gr = Res(2)
+func res(p: Res) -> String {
+    gr = Res(20)
+    return p.a.upper()
+}
+-- Lent to a function that changes another place: nothing of the object is
+-- copied or dropped for the call.
+var note = name(0)
+func res_noted(p: Res) -> String {
+    note = name(21)
+    return p.a.upper()
+}
+
+-- An object that owns a list: its String is replaced, an element of the
+-- list is replaced where it is, and the list it is an element of grows.
+object Crate {
+    var items: [String]
+    var tag: String
+    init(i: Int) {
+        self.items = [name(i), name(i + 1)]
+        self.tag = name(i + 2)
+    }
+}
+var gc = Crate(3)
+func crate_tag(p: Crate) -> String {
+    gc.tag = name(30)
+    return p.tag.upper()
+}
+func crate_element(p: Crate) -> String {
+    gc.items[0] = name(31)
+    return "{p.tag.upper()} {p.items.len()}"
+}
+var crates: [Crate] = []
+func crate_grows(p: Crate) -> String {
+    for i in range(40) { crates.push(Crate(100 + i)) }
+    return "{p.items[0].upper()} {p.tag.upper()}"
+}
+func crate_in_loop() -> String {
+    var out = ""
+    for c in crates {
+        out = crate_tag_of_first(c)
+        break
+    }
+    return out
+}
+func crate_tag_of_first(p: Crate) -> String {
+    crates[0].tag = name(32)
+    return p.tag.upper()
+}
+
+-- An object that holds an interface value, and an enum whose payload is
+-- one read from an element of a list.
+object Frame {
+    var s: Shape
+    var tag: String
+    init(i: Int) {
+        self.s = Circle(name(i))
+        self.tag = name(i + 1)
+    }
+}
+var gf = Frame(4)
+func frame(p: Frame) -> Int {
+    gf.s = Dot(3)
+    gf.tag = name(40)
+    return p.s.area() + p.tag.upper().len()
+}
+enum Held { One(Shape), Text(String) }
+var helds: [Held] = []
+func held_len(e: Held) -> Int {
+    match e {
+        Held.One(s) -> { return s.area() }
+        Held.Text(s) -> { return s.upper().len() }
+    }
+    return 0
+}
+func held(e: Held) -> Int {
+    helds = []
+    return held_len(e)
+}
+
+func main() {
+    println(tok(gt))
+    println(gt.first())
+    println("copies {copies}")
+    println(res_noted(gr))
+    println(res(gr))
+    println(crate_tag(gc))
+    println(crate_element(gc))
+    crates.push(Crate(5))
+    println(crate_grows(crates[0]))
+    println(crate_in_loop())
+    println("{frame(gf)}")
+    helds.push(Held.One(Circle(name(6))))
+    println("{held(helds[0])}")
+    println("{gt.a} / {gr.a} / {gc.tag} / {gf.tag} / {crates.len()} / {helds.len()}")
+}

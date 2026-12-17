@@ -1,5 +1,5 @@
 -- A method of the value writes the place the value is in.
--- not run: a default build reads freed memory in every writing (#2027).
+-- What the value owns is kept for the call (#2027): freeing its list stops every writing.
 interface Shape {
     readonly func area() -> Int
 }

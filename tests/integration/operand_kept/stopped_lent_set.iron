@@ -1,0 +1,18 @@
+-- #2027: the table of a set lent by value is pinned for the call, as the
+-- table of a map is. The function grows the global it was lent: moving
+-- the table stops the program.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var gs = Set[String]()
+func cl(p: Set[String]) -> Int {
+    for i in range(100) { gs.add(name(i + 10)) }
+    var n = 0
+    if p.has(name(1)) { n += 1 }
+    return n + p.len()
+}
+func main() {
+    gs.add(name(1))
+    gs.add(name(2))
+    println("before")
+    println("{cl(gs)}")
+    println("not reached")
+}

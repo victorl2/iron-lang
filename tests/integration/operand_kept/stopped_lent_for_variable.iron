@@ -1,0 +1,22 @@
+-- #2027, #2136: the variable of a `for` loop is the element it copied.
+-- Lent by value to a function that replaces the element, what the
+-- variable owns is kept as for the element: its list is pinned, and
+-- freeing it stops the program.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Crate {
+    var items: [String]
+    init(i: Int) { self.items = [name(i), name(i + 1)] }
+}
+var crates: [Crate] = []
+func cl(p: Crate) -> Int {
+    crates[0] = Crate(5)
+    return p.items[0].upper().len()
+}
+func main() {
+    crates.push(Crate(1))
+    println("before")
+    for c in crates {
+        println("{cl(c)}")
+    }
+    println("not reached")
+}

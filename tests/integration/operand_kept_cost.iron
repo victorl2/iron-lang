@@ -361,6 +361,80 @@ func total_parts(var ps: [Part]) -> Int {
     return 1
 }
 
+-- A value that is not copied for a call (#2027): an object that owns a
+-- list, a set, an optional list, an object with a `drop` block, and the
+-- receiver of a `readonly` method. What it owns is kept (a retain for a
+-- String, a pin for a list or a table) where the callee changes a place
+-- that is not its own, and nothing is kept for a callee that only reads.
+object Bin {
+    var items: [String]
+    var tag: String
+    init() {
+        self.items = [name(1), name(2)]
+        self.tag = name(3)
+    }
+    readonly func size() -> Int { return self.items.len() + self.tag.len() }
+    readonly func size_then_rename() -> Int {
+        g = name(10)
+        return self.items.len() + self.tag.len()
+    }
+}
+object Lease {
+    var who: String
+    init() { self.who = name(4) }
+    drop { g = name(11) }
+}
+object Depot {
+    var bin: Bin
+    var seen: Set[String]
+    var spare: [String]?
+    var lease: Lease
+    init() {
+        self.bin = Bin()
+        self.seen = Set[String]()
+        self.spare = [name(5)]
+        self.lease = Lease()
+    }
+}
+func bin_size(b: Bin) -> Int { return b.items.len() + b.tag.len() }
+func bin_size_then_rename(b: Bin) -> Int {
+    g = name(12)
+    return b.items.len() + b.tag.len()
+}
+func set_size(s: Set[String]) -> Int { return s.len() }
+func set_size_then_rename(s: Set[String]) -> Int {
+    g = name(13)
+    return s.len()
+}
+func spare_size(s: [String]?) -> Int {
+    if s != null { return s.len() }
+    return 0
+}
+func spare_size_then_rename(s: [String]?) -> Int {
+    g = name(14)
+    if s != null { return s.len() }
+    return 0
+}
+func lease_size(l: Lease) -> Int { return l.who.len() }
+func lease_size_then_rename(l: Lease) -> Int {
+    g = name(15)
+    return l.who.len()
+}
+func quiet_lent_object_to_reader(d: shared Depot) -> Int { return bin_size(d.bin) }
+func kept_lent_object_to_writer(d: shared Depot) -> Int { return bin_size_then_rename(d.bin) }
+func quiet_lent_set_to_reader(d: shared Depot) -> Int { return set_size(d.seen) }
+func kept_lent_set_to_writer(d: shared Depot) -> Int { return set_size_then_rename(d.seen) }
+func quiet_lent_optional_to_reader(d: shared Depot) -> Int { return spare_size(d.spare) }
+func kept_lent_optional_to_writer(d: shared Depot) -> Int { return spare_size_then_rename(d.spare) }
+func quiet_lent_drop_block_to_reader(d: shared Depot) -> Int { return lease_size(d.lease) }
+func kept_lent_drop_block_to_writer(d: shared Depot) -> Int { return lease_size_then_rename(d.lease) }
+func quiet_lent_receiver_reads(d: shared Depot) -> Int { return d.bin.size() }
+func kept_lent_receiver_writes(d: shared Depot) -> Int { return d.bin.size_then_rename() }
+func quiet_lent_private() -> Int {
+    val b = Bin()
+    return bin_size_then_rename(b)
+}
+
 func main() {
     val h = shared Shelf()
     var idx: Map[String, Int] = Map()
@@ -392,5 +466,12 @@ func main() {
             quiet_address_handle_local(1) +
             kept_address_receiver() + kept_address_var_argument()
     println("{a}")
+    val d = shared Depot()
+    val l = quiet_lent_object_to_reader(d) + kept_lent_object_to_writer(d) + quiet_lent_set_to_reader(d) +
+            kept_lent_set_to_writer(d) + quiet_lent_optional_to_reader(d) +
+            kept_lent_optional_to_writer(d) + quiet_lent_drop_block_to_reader(d) +
+            kept_lent_drop_block_to_writer(d) + quiet_lent_receiver_reads(d) +
+            kept_lent_receiver_writes(d) + quiet_lent_private()
+    println("{l}")
     println("{n} {c} {kept_interpolation(h)} {kept_operator(h)}")
 }

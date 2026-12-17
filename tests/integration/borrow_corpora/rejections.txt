@@ -48,6 +48,7 @@ tests/integration/operand_kept/kept_interface_changed_in_place.iron | E0377 | co
 tests/integration/operand_kept/kept_interface_in_element.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_interface_nested.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_interface_values.iron | E0377 | correct-rejection
+tests/integration/operand_kept/kept_lent_parts.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_map_lookup.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_operators.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_string_argument.iron | E0377 | correct-rejection
@@ -73,6 +74,14 @@ tests/integration/operand_kept/stopped_interface_optional_list.iron | E0377 | co
 tests/integration/operand_kept/stopped_interface_set_grows.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_interface_tuple_list.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_interface_vector_of_lists.iron | E0377 | correct-rejection
+tests/integration/operand_kept/stopped_lent_fixed_interfaces.iron | E0377 | correct-rejection
+tests/integration/operand_kept/stopped_lent_for_variable.iron | E0377 | correct-rejection
+tests/integration/operand_kept/stopped_lent_object_list.iron | E0377 | correct-rejection
+tests/integration/operand_kept/stopped_lent_object_list_grows.iron | E0377 | correct-rejection
+tests/integration/operand_kept/stopped_lent_optional_list.iron | E0377 | correct-rejection
+tests/integration/operand_kept/stopped_lent_optional_map.iron | E0377 | correct-rejection
+tests/integration/operand_kept/stopped_lent_readonly_receiver.iron | E0377 | correct-rejection
+tests/integration/operand_kept/stopped_lent_set.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_list_argument.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_list_function_value.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_list_subscript.iron | E0377 | correct-rejection

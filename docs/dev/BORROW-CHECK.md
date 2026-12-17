@@ -3105,6 +3105,7 @@ mode, so a function marked `//iron:borrow` gets the same code.
 | a list | `$hold_pin` / `$hold_unpin`: the pin of a `for` loop (`iron_list_iter_pin` on `items`, or on `_tracked` for a list of interface values) under a name of its own, so that `--elide-checks` does not remove it with the loop pins | `HOLD_PIN` |
 | a map | `__hash.pin` and the unpin of its token, as for a value a getter lends | `HOLD_MAP` |
 | an interface value, an optional one (#2023); an enum whose copy is not a retain (a recursive payload, a list payload), read from a place outside the elements of a list (#2050) | the place is held, not the value: `$match_hold(place, key)` where the operand is read and `$match_unhold(key)` with the temporaries of the operation, the hold of a match subject (#1994, "The subject of a match held in generated code"). `Iron_<Iface>_drop` (`<Enum>_free` for an enum) parks the value it is asked to release at a held address, and the end of the hold drops what was parked. No copy is made, so nothing of the value runs (`copy` block) and a recursive enum is not cloned. What an interface value owns is kept with the hold (#2032): counted parts are retained and buffers are pinned (`Iron_<Iface>_lent_pin` / `_lent_unpin`, see "What a lent interface value owns") | `HOLD_PLACE` |
+| any other value that owns memory and is not copied for a call (#2027): an object, tuple, optional, enum or fixed array that owns a list, a map or a set or holds an interface value; a set; an optional list, map or set; an enum of that kind read from an element of a list; and, for the callee's sake only, a value whose copy would run a `copy` block or whose drop a `drop` block | what the value owns is kept, not the value: the bytes the operation is given are stored in a slot (`__lent`) and `$lent_pin(slot)` retains every counted part and pins every buffer from them; `$lent_unpin(slot)` lets the same parts go with the temporaries of the operation. The walk is the one an interface value gets with its hold (`emit_lent_value`, see "What a value that is not copied owns") | `HOLD_LENT` |
 
 The sites: the arguments of a call and of a method call, the receiver of a
 method that is given the value (a handle whatever the method), a callee
@@ -3202,7 +3203,8 @@ changes nothing:
 | a `String`, a function value, a handle, a value whose copy is a retain | the callee, on entry (`iron_lir_hold_lent_params`) | the callee's bit (below) is clear: nothing is added |
 | a list, a map | the caller, a pin | `prune_iter_pins`: every instruction between pin and unpin is quiet by the bit |
 | an interface value, an optional one, an enum whose copy is not a retain | the caller, a hold of the place (`HOLD_PLACE`) | `prune_match_holds`: a callee whose bit is clear, or whose summary frees nothing |
-| any other value that may be copied implicitly and whose copy runs no `copy` block (an optional or an object holding a recursive enum, a fixed array of strings, an enum read from an element of a list) | the caller, the copy of a `val` binding; the `$copy` and the `$drop` carry the callee's name (`IronLIR_Instr.call.hold_for`) | `iron_lir_hold_lent_params`: the named callee's bit is clear; the slot then holds the bits of the place and owns nothing |
+| any other value that may be copied implicitly and whose copy runs no `copy` block and its drop no `drop` block (an optional or an object holding a recursive enum, a fixed array of strings, an enum read from an element of a list) | the caller, the copy of a `val` binding; the `$copy` and the `$drop` carry the callee's name (`IronLIR_Instr.call.hold_for`) | `iron_lir_hold_lent_params`: the named callee's bit is clear; the slot then holds the bits of the place and owns nothing |
+| a value that is not copied for a call (#2027: it owns a list, a map or a set, holds an interface value, or has a `copy` or `drop` block) | the caller, what the value owns (`$lent_pin` / `$lent_unpin`) | `prune_iter_pins`: every instruction between the two is quiet by the bit, as for the pin of a list |
 
 A callee reached through an interface or through a function value has no
 one name: its hold or copy stays. A part of a view (the payload an arm of
@@ -3291,9 +3293,10 @@ of #1538):
   (`for_element_by_type_match` now runs clean without the hint;
   POINTER-SAFETY.md).
 
-The kinds the operand keep leaves out for any place are left out here
-too: an object that owns a list or a map (#2027), an element of a list
-of interface values (#2033). A hold of an element of a list does not
+The kind the operand keep leaves out for any place is left out here
+too: an element of a list of interface values (#2033). A value that is
+not copied for a call (an object that owns a list, #2027) is kept by what
+the variable owns, which is what the element owns. A hold of an element of a list does not
 follow `reverse()`, here or for `match xs[i]` (#2195).
 
 Cost, in instructions (callgrind, release build, before and after).
@@ -3339,7 +3342,7 @@ The parts:
   (`$copy` of the parameter's slot, or `iron_rc_retain` for a handle) and
   let go before every return. A function whose bit is clear is unchanged.
 - A parameter that is not held (a list, a map, an object whose copy is a
-  clone) is no longer private in the callee (`place_is_private`,
+  clone or runs a block) is no longer private in the callee (`place_is_private`,
   `owned_vars`): an element or field read from it is kept by the #1522
   keep when a later operand runs code.
 - Taking a hold and ending it (`$match_hold`, `$match_unhold`) set no
@@ -3381,16 +3384,135 @@ still there.
 What the keep does not cover is listed, fixture by fixture, in
 `tests/integration/borrow_operands_unkept.txt`: an operand given by
 address, a collection changed by the `drop` or `copy` block of its
-elements, and the kinds the callee
-does not hold and the caller neither pins, holds nor copies (`kind`: a
-set, an optional list or map, an object that owns a list or a map, holds
-an interface value or has a `copy` or `drop` block, also as the receiver
-of a `readonly` method; #2027). For these it makes no difference whether
-the callee assigns the place itself or runs a function value it was
-handed inside an object (`operand_carried_copy_block`). An enum whose
-payload is an interface value is one more, when it is read from an element
-of a list: an enum in an element is kept by a copy, and an interface value
-is not copied implicitly (`operand_carried_enum_interface_in_element`).
+elements. The kinds the callee did not hold and the caller neither
+pinned, held nor copied (the `kind` lines of that list until #2027) are
+kept by what they own, below.
+
+**What a value that is not copied owns (#2027).** A set, an optional
+list, map or set, an object, tuple, optional, enum or fixed array that
+owns a list or a table or holds an interface value, and an object with a
+`copy` or `drop` block are lent as the bytes of the caller's place, like
+every value, and none of the keeps above applied to them: a copy would
+clone the list, an interface value is never copied implicitly, and a call
+runs no block of the program. A callee that replaced the place, or
+changed the value where it is, freed what its parameter named. Before
+#2027 this was so for the callee's sake and for every other reason an
+operand is kept (a later operand that runs code, a function value).
+
+Such an operand is now kept by what it owns (`HOLD_LENT` in
+`hir_to_lir.c`). `note_operand` stores the value the operation is given
+in a slot of the operand's type (`__lent`) and calls `$lent_pin(slot)`;
+`$lent_unpin(slot)` is emitted with the temporaries of the operation.
+`emit_c.c` writes both as the walk of `emit_lent_value` over the slot,
+the walk of "What a lent interface value owns" for any type:
+
+- a `String`, a handle, a function value: retained, released;
+- a list, a map, a set, the cell of a `Box`, of a large variant and of a
+  boxed enum payload: pinned, unpinned;
+- through objects, tuples, optionals, bounded vectors and fixed arrays,
+  enums (by tag) and interface values held by value (by tag,
+  `Iron_<Iface>_lent_pin`). A `Mutex`, `RWLock`, `Channel` or
+  `FileHandle` is skipped.
+
+The walk at the end is over the same bytes as the walk at the start, so
+the same pointers are let go whatever the place holds by then. Nothing is
+copied, no `copy` block runs, and a `drop` block runs only where the
+program replaces the value. What follows for a program:
+
+- a change that only releases counted parts goes on, and the operation
+  reads the parts it was given: `g.tag = ...`, `g = Tok(9)` for an object
+  that owns strings and has a `copy` or a `drop` block, an element
+  replaced where it is, an object in an element of a list that grows
+  (`kept_lent_parts.iron`);
+- a change that frees or moves a buffer the value owns stops the program
+  with the pin's panic, as it does for a list lent by itself (#2007):
+  replacing or clearing the place, growing a list or a table of the value
+  past its capacity (`stopped_lent_*.iron`). main's compiler ran each of
+  these and read freed memory.
+
+When (`operand_needs_hold_for`): the conditions of a held place. A later
+operand that runs code, a function value among the operands, a callee
+that is one, and a callee that is code of the program; never for a
+private place unless a later operand names it; not because of an operand
+given by address (a pin would stop the callee's own change of the list,
+as for a list). A value that may be copied implicitly and whose copy or
+drop runs a block of the program is kept this way only for the callee's
+sake (`HOLD_PARTS`): beside a later operand that runs code or a function
+value it is still kept by the copy of a `val` binding (#1522), which runs
+the block, as before. Before #2027 such a value with a `drop` block and
+no `copy` block was copied for the callee's sake, and the block ran on
+the copy at every call of a function that changes a place
+(`kept_lent_parts.iron`, `res_noted`).
+
+The receiver of a `readonly` method is given the value and is kept like
+an argument. A `for` variable is kept as the element it copied (#2136),
+from the bytes of the variable.
+
+A parameter handed on (`place_is_kept_parameter`). A function is lent
+the bytes of the caller's place, and the caller keeps what they own for
+the whole call wherever the function may change a place that is not its
+own. A value of this kind that the function reads from such a parameter
+(the parameter itself, or a part reached through fields only) owns a
+subset of those parts, so handing it on to another function takes no
+second keep: it counts as private, and like a private place it is still
+kept beside a later operand that runs code and names the binding. This
+is the assumption the callee already makes for an enum parameter whose
+place the caller holds (#2050). Without it a function that hands its
+parameter down a recursion pays the walk at every level: the tree
+builder of `json.iron` (`read_value` and `read_container`, which hand
+on a `JsonTape` of three lists and a String) made
+`tests/benchmarks/problems/json_vector_dom` cost 641,656,289
+instructions where main costs 488,308,678; with the rule it costs
+488,484,833 (callgrind, release build). It does not apply to the
+parameter of a lambda, which a built-in may run without a call of the
+program (#2266), to `self`, or to a path through an element, a handle or
+a pointer, which the caller's walk does not follow.
+
+Taken out again by `prune_iter_pins`, with the fact that removes the pin
+of a lent list: every instruction between `$lent_pin` and `$lent_unpin`
+is quiet by the bit of `shared_change.c`. Neither call sets the bit or
+counts as a free in a summary: the end releases exactly what the start
+retained, so a part is freed there only when the place let its own count
+go in between, and that release is counted where it happens.
+
+Cost (`operand_kept_cost.iron`, `quiet_lent_*` and `kept_lent_*`): none
+where the callee changes no place that is not its own or the place is
+private; else one retain and release for each counted part and one pin
+and unpin for each buffer the value owns by value, at every such call.
+In instructions for 20,000 calls from a global (callgrind, release
+build, main and then with the keep): an object with two lists and a
+String lent to a function that assigns a global String 1,321,253 and
+5,402,081 (204 a call: about 75 for a pin and its unpin); the same as
+the receiver of a `readonly` method 1,301,287 and 5,382,115; a set
+782,476 and 2,263,303; an optional list 842,499 and 2,443,324. Lent to
+a function that only reads, 221,254 and 221,852, and from a local of
+the caller, 147,090,211 and 147,090,809: the same for every call (the
+598 are spent once, before `main`).
+A summary that says which types a function may free, in place of the
+one bit, would take the keep out of more calls; it is not written.
+
+`tests/integration/lent_parts/matrix.py` writes one program for every
+kind of such a value (18), place it is read from (a global, a field, an
+element of a list, a `for` variable, a field behind a handle), route by
+which the place is changed (the callee, a function it calls, a function
+it hands its parameter on to down a recursion, a function value in an
+object, a later operand, a function value operand, a `readonly` method)
+and change (the place replaced, the list around it replaced or grown,
+the value changed where it is, another place replaced): 2,670 programs,
+each built in the default mode and run under valgrind. With main's
+compiler 1,120 of them read freed memory and 42 run a `drop` block for
+a call that only lends the value; with the keep none does either (1,308
+run and print what the callee was lent, 1,362 are stopped by a pin).
+The suite runs one program in seven (`test_lent_parts_matrix`).
+
+Not covered: an element of a list of interface values (#2033); an operand
+given by address and a collection changed by the block of its elements
+(the lines left in `borrow_operands_unkept.txt`); a value of this kind
+read from a local of the caller and lent beside the object it lies in,
+given by address (`operand_lent_beside_owner_by_address`: no pin is
+taken because of an operand given by address, as for a list); and the
+parameter of a lambda that a built-in list method runs (#2266, which is
+so for every kind the callee does not hold itself).
 
 **An interface value (#2023).** It is lent as the bytes of the place, like
 an object, and may not be copied implicitly, so before #2023 nothing kept
@@ -4183,9 +4305,6 @@ What this does not reach, each accepted by a default build as before:
   when no arm holds the element at that point: an arm whose binding is
   not read holds nothing, and for a list of interface values only the
   binding of the arm follows the value (#2136);
-- an array of fixed size passed by value, when the callee's loop runs
-  over the parameter and the caller's array is assigned: the parameter is
-  the caller's bytes at another address (#2027);
 - a later round of a loop over an array of fixed size, which reads its
   element out of the copy the loop took when it started (#2136);
 - a method of the element that replaces a part of it in place, called
