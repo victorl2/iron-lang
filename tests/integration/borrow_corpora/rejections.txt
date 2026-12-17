@@ -12,6 +12,8 @@
 #   over-rejection         the program is correct: a precision gap in the checker
 #   needs-summaries        correct, and accepted once summaries cover the call
 tests/integration/debug/panic_null.iron | E0374 | raw-memory
+tests/integration/iface_payload_pointer/stops_block_end.iron | E0376 | correct-rejection
+tests/integration/iface_payload_pointer/stops_heap_freed.iron | E0376 | correct-rejection
 tests/integration/match_held/break_and_continue.iron | E0377 | correct-rejection
 tests/integration/match_held/closure_in_field.iron | E0377 | correct-rejection
 tests/integration/match_held/element_assigned.iron | E0377 | correct-rejection

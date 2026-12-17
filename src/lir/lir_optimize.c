@@ -4832,7 +4832,9 @@ static bool gencheck_instr_is_may_free(IronLIR_Func *fn, IronLIR_Instr *in,
             }
             if (!callee) return true; /* indirect-unresolved → pessimistic */
             IronLIR_FuncSummary s = iron_lir_func_summary_lookup(summaries, callee);
-            return s.may_free;
+            /* A callee that replaces an interface value ends the pointers
+             * made into its payload, also when it frees nothing (#2105). */
+            return s.may_free || s.ends_payload;
         }
 
         /* Non-barriers: pure ops, derefs, the gencheck itself, terminators,

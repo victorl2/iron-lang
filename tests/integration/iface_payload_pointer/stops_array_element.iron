@@ -1,0 +1,36 @@
+-- #2105: an element of a fixed array: assigning another element leaves the
+-- pointer good, assigning its own ends it.
+interface Shape {
+    func cell() -> *Cell
+    func first() -> *Int
+}
+object Cell {
+    val v: Int
+    val marks: [Int]
+}
+object Circle impl Shape {
+    val r: Int
+    val c: Cell
+    func cell() -> *Cell { return self.c }
+    func first() -> *Int { return self.r }
+}
+object Square impl Shape {
+    val s: Int
+    val t: Int
+    val k: Cell
+    func cell() -> *Cell { return self.k }
+    func first() -> *Int { return self.t }
+}
+func mk(n: Int) -> Shape {
+    if n % 2 == 0 { return Circle(n, Cell(n, [n, n])) }
+    return Square(n, 4096, Cell(n, [n]))
+}
+
+func main() {
+    var arr: [Shape; 2] = [mk(2), mk(3)]
+    val p = arr[1].cell()
+    arr[0] = mk(4)
+    println("{p.v}")
+    arr[1] = mk(6)
+    println("{p.v}")
+}

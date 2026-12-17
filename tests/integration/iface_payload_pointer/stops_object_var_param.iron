@@ -1,0 +1,27 @@
+-- #2105: the object the value is a field of is a `var` parameter, replaced by
+-- a function it is handed to.
+interface Shape {
+    func first() -> *Int
+}
+object Dot impl Shape {
+    val x: Int
+    func first() -> *Int { return self.x }
+}
+object Crate impl Shape {
+    val a: Int
+    val b: Int
+    func first() -> *Int { return self.b }
+}
+object Holder {
+    val sh: Shape
+}
+func swap_in(var h: Holder) { h = Holder(Crate(77, 78)) }
+func work(var h: Holder) {
+    val p = h.sh.first()
+    swap_in(h)
+    println("{p}")
+}
+func main() {
+    var h = Holder(Dot(5))
+    work(h)
+}

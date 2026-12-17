@@ -1130,4 +1130,14 @@ void iron_lir_module_add_extern(IronLIR_Module *mod,
                                 Iron_Type **param_types, int param_count,
                                 Iron_Type *return_type);
 
+/* Whether `in` (a STORE, SET_FIELD or SET_INDEX) may replace an interface
+ * value where it is: the value written, or the place it is written to, is
+ * of a type whose bytes include one (iron_type_stores_interface). The
+ * place counts because the value may be a concrete object that becomes an
+ * interface value in the write (`shapes[0] = Crate(3, 4)`). Such a write
+ * ends the pointers made into the payload of the value it replaces
+ * (iron_payload_replaced in the runtime, #2105). A type that is not known
+ * counts as one that does. */
+bool iron_lir_store_replaces_iface(IronLIR_Func *fn, IronLIR_Instr *in);
+
 #endif /* IRON_LIR_H */

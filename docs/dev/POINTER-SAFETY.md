@@ -27,6 +27,7 @@ Storage and its end:
 | an arena value | `reset`, a `restore` to a save point taken before it, the arena's end |
 | a shared object | the last strong handle is released |
 | a list element borrowed by a call | the call returns |
+| the payload of an interface value in a place (a variable, a field, an element of a fixed array) | the place is written, or its storage ends (#2105) |
 
 Data races are outside the guarantee: a program that ends storage on one
 thread while another dereferences it is not guaranteed to be caught.
@@ -80,6 +81,44 @@ pointer was taken from has not ended".
 
 | the payload of a narrowed `T?` or interface `var` that is assigned again, closure-shared or global (call argument only, E0270) | a generation made for the call and ended when it returns |
 | the binding of a type match arm that reads its subject through a view (a `var` parameter, a variable a closure writes, a capture; #2019) | while the view is at the subject: a generation of the view's own, made for the first pointer, ended when the subject is replaced (the value is parked) and when the arm ends (#2024). Once the value was parked: the scope of the arm |
+
+| `self` or a field of it in a method dispatched on a place of interface type (a variable, a field, an element of a fixed array or a bounded vector, a `var` parameter; #2105) | the payload generation of the place: `iron_payload_gen(place, generation of the place)`, see below. A value that only refers to a concrete object (`IRON_IFACE_REF`, a `var` parameter given one) keeps the generation of the place, and an element of a list lent for the call keeps the call's |
+
+**The payload of an interface value (#2105).** A place of interface type
+outlives the value in it: after `sh = Square(..)` the bytes that were a
+`Circle` are a `Square`, or a box that was freed. A pointer a method made
+into `self` therefore cannot carry the generation of the place. The
+runtime keeps one payload generation per (address of the place,
+generation of the storage the place is in), made at the first dispatched
+call that hands over a receiver generation and returned by every later one
+until it ends (`iron_payload_gen`, iron_heap_track.c). It ends:
+
+- where the place is written: every `STORE`, `SET_FIELD` and `SET_INDEX`
+  whose value or target is of a type whose bytes include an interface
+  value (`iron_lir_store_replaces_iface`: the interface itself, an object,
+  a tuple, an optional, a fixed array or an enum that keeps one, and a
+  place of such a type written with a concrete object) is preceded by
+  `IRON_PAYLOAD_REPLACED(&target)`, which ends the payload generations of
+  the places inside the bytes written. The stores that are not emitted as
+  an assignment have it inside: `<I>_store_ref` (a `var` parameter),
+  `Iron_SplitList_<I>_set` (an element lent by position, and the last
+  element of its implementor's array when it moves into the slot), and the
+  inline methods of a bounded vector that move or remove elements
+  (`pop`, `remove`, `insert`, `clear`, `reverse`, `sort`). The write of a
+  value of the same implementor ends it too: what the old value owned is
+  gone, and one rule for every write is simpler to state than two;
+- when the owner ends: `iron_gen_end` for a slot generation (a heap or
+  arena value, a shared object, a cell, a call's generation, another
+  payload generation for an interface value inside a payload), and
+  `iron_stack_leave` for a scope. A thread's `payload_depth` bounds the
+  depth of its scopes that own a payload generation, so leaving a deeper
+  scope costs one comparison; a global's never ends.
+
+So the generation is live exactly while the storage of the place is and
+the place still holds the value the pointer was made into, which is I1 and
+I2 for this storage. The fast paths read one counter
+(`iron_payload_gen_count`): a program that never calls such a method pays
+a load and a branch per interface store and per ended generation.
 
 `&` of a temporary or of a place inside one is rejected (E0270). The
 variable of a `for` loop belongs to the scope of the iteration.
@@ -169,6 +208,13 @@ that proof does. The pointer layout does not change either way.
   callee may free, is pinned: ending its generation during the call panics.
 - An interface value other code can reach is pinned while a method
   dispatched on it runs.
+  The check is made at every write that can replace it: the write of an
+  interface value (`IRON_RECV_PIN_CHECK`), and the write of bytes the
+  value lies in, an object, an optional or an array that keeps it, a place
+  of interface type written with a concrete object, the elements of a
+  bounded vector moved by one of its methods (`IRON_RECV_PIN_CHECK_IN`,
+  #2105; before, such a write went unnoticed and the method read the new
+  value as its own type).
 - A list with an element borrowed by a call is pinned: growing past
   capacity, removing, clearing or freeing it panics.
 - A `var` parameter takes the caller's place by address. A variable
@@ -261,6 +307,13 @@ was of a shared object the element had held the last handle of
 from the view of a type match arm on that element (#2024). A new way of
 releasing that is emitted only as C needs the same entry.
 
+A store that replaces an interface value ends its payload generations
+(I3) also when it releases nothing, the old value owning nothing. The
+summary has a bit of its own for it, `ends_payload`, set by the stores
+`iron_lir_store_replaces_iface` names and carried to the callers like
+`may_free`; the dominated and hoisted cases of I6 treat such a call as one
+that can end storage (#2105). The pins of I7 and I8 do not read it.
+
 ## The checks as the borrow checker's oracle
 
 Each check here catches a mistake a rule of the borrow checker rules out
@@ -298,5 +351,10 @@ checks as an oracle", describes the table and the test runners that use it.
   scopes at any depth, across threads and across thread number reuse and
   exhaustion.
 - `tests/lir/test_gencheck_elision.c`: I6.
+- `tests/fuzz/pf_ifaceptr.py`: pointers into the payload of an interface
+  value, with an exact model of when the place was replaced or ended
+  (`prog_fuzz_ifaceptr`, `prog_fuzz_ifaceptr_opts`); the payload tests of
+  `test_runtime_gen_table.c`; `tests/integration/iface_payload_pointer`
+  (`test_iface_payload_pointer_memcheck`), one program per route of #2105.
 - `tests/integration/v4/regressions/ptr_*`, `list_elem_*`, `arena_*`,
   `iface_*`: one fixture per bug.

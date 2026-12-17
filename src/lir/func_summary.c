@@ -1,7 +1,7 @@
 /* func_summary.c — Phase 29 OPT-02: conservative function-summary table.
  *
  * Implements the contract declared in src/lir/func_summary.h: a reusable,
- * default-pessimistic { may_spawn, may_free, escapes_rc_args } table keyed by
+ * default-pessimistic { may_spawn, may_free, escapes_rc_args, ends_payload } table keyed by
  * function name. The Plan 03 rc-pair-elision pass (run_rc_pair_elimination)
  * and the Phase 30 pointer-check elimination pass both consume it as the
  * "is this call a barrier?" oracle, so it lives in its own TU rather than
@@ -12,7 +12,7 @@
  * `true` means the property MAY hold; `false` means it provably does NOT hold
  * for that function. Any callee that is extern, indirect (func_decl == NULL
  * with an unresolvable func_ptr), or simply absent from the map is folded in
- * as the conservative pessimistic summary { true, true, true }.
+ * as the conservative pessimistic summary (every bit true).
  *
  * Soundness invariants:
  *   - Monotone OR over a finite 3-bit lattice → the fixpoint converges. The
@@ -32,7 +32,7 @@
 /* ── Pessimistic default ──────────────────────────────────────────────────── */
 
 IronLIR_FuncSummary iron_lir_func_summary_pessimistic(void) {
-    IronLIR_FuncSummary p = { true, true, true };
+    IronLIR_FuncSummary p = { true, true, true, true };
     return p;
 }
 
@@ -94,6 +94,7 @@ static bool summary_or_into(IronLIR_FuncSummary *dst, IronLIR_FuncSummary src) {
     bool changed = false;
     if (src.may_spawn && !dst->may_spawn)             { dst->may_spawn = true; changed = true; }
     if (src.may_free && !dst->may_free)               { dst->may_free = true; changed = true; }
+    if (src.ends_payload && !dst->ends_payload)       { dst->ends_payload = true; changed = true; }
     if (src.escapes_rc_args && !dst->escapes_rc_args) { dst->escapes_rc_args = true; changed = true; }
     return changed;
 }
@@ -126,13 +127,29 @@ static void seed_func(IronLIR_Func *fn, IronLIR_FuncSummary *out) {
                     break;
 
                 /* Stores / returns / closures → coarse escape (v1). */
-                case IRON_LIR_STORE:
-                case IRON_LIR_SET_FIELD:
                 case IRON_LIR_MAKE_CLOSURE:
                     out->escapes_rc_args = true;
                     break;
+                case IRON_LIR_STORE:
+                    out->escapes_rc_args = true;
+                    /* The store ends the payload generations of an interface
+                     * value it replaces (#2105); no release shows it when
+                     * the old value owned nothing. */
+                    if (iron_lir_store_replaces_iface(fn, in)) out->ends_payload = true;
+                    break;
+                case IRON_LIR_SET_FIELD:
+                    out->escapes_rc_args = true;
+                    /* The store ends the payload generations of an interface
+                     * value it replaces (#2105); no release shows it when
+                     * the old value owned nothing. */
+                    if (iron_lir_store_replaces_iface(fn, in)) out->ends_payload = true;
+                    break;
                 case IRON_LIR_SET_INDEX:
                     out->escapes_rc_args = true;
+                    /* The store ends the payload generations of an interface
+                     * value it replaces (#2105); no release shows it when
+                     * the old value owned nothing. */
+                    if (iron_lir_store_replaces_iface(fn, in)) out->ends_payload = true;
                     /* An element of a list of interface values is replaced
                      * by the list's own set (emit_c.c, Iron_SplitList_<I>_set),
                      * which releases the old element there: no instruction
@@ -231,7 +248,7 @@ IronLIR_FuncSummaryEntry *iron_lir_compute_func_summaries(IronLIR_Module *module
     for (int fi = 0; fi < module->func_count; fi++) {
         IronLIR_Func *fn = module->funcs[fi];
         if (fn->is_extern || fn->block_count == 0) continue;
-        IronLIR_FuncSummary s = { false, false, false };
+        IronLIR_FuncSummary s = { false, false, false, false };
         seed_func(fn, &s);
         shput(map, (char *)fn->name, s);
     }

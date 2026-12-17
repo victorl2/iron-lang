@@ -37,6 +37,10 @@ Areas:
               reset), rc, field, receiver and list element pointers, kept in a
               hub and read later, also from a spawned task; the model decides
               exactly which dereference panics and with which message
+    ifaceptr  pointers a method returns into the payload of an interface value,
+              kept in a hub and read after the place (a local, a global, a
+              field, a heap field, an array element, a `var` parameter) was
+              replaced, by any route, or ended (#2105)
     ctedge    comptime Float, String and list computation, read_file, comptime
               results as constants, E0230 / E0231 / E0232
     dropord   destruction order of objects, interfaces, lists, closures, rc;
@@ -110,7 +114,7 @@ from pf_lang import Bail, Expected  # noqa: E402
 AREAS = ('stmt', 'coll', 'obj', 'closure', 'conc', 'arena', 'num', 'generic', 'ptr', 'comptime',
          'numedge', 'genedge', 'ptredge', 'ctedge', 'strcoll', 'dropord',
          'sync', 'arenax', 'jsonp', 'crypto', 'http', 'reflect', 'nocopy', 'soa', 'fusible', 'ptrlife',
-         'lockfield', 'borrow')
+         'lockfield', 'borrow', 'ifaceptr')
 
 
 def generator(area):
@@ -913,7 +917,11 @@ SUITE = {'stmt': range(1, 9), 'coll': range(1, 9), 'obj': range(1, 9), 'closure'
          'http': range(1, 5), 'reflect': range(1, 9), 'nocopy': range(1, 33), 'lockfield': range(1, 49),
          'soa': range(1, 25),
          'fusible': range(1, 13),
-         'ptrlife': range(1, 41), 'ptrlife_opts': range(1001, 1013)}
+         'ptrlife': range(1, 41), 'ptrlife_opts': range(1001, 1013),
+         # pointers into the payload of an interface value (#2105): every
+         # seed of the first 400 that reads a pointer after its place was
+         # replaced read the new value as the old type before the fix
+         'ifaceptr': range(1, 61), 'ifaceptr_opts': range(1001, 1021)}
 # `--suite IRONC OUTDIR` runs these; the other areas have ctest entries of
 # their own (`--suite IRONC OUTDIR conc`, `... num generic ptr comptime`,
 # `... sync arenax`, `... jsonp crypto http`).

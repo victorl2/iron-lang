@@ -2247,7 +2247,11 @@ static void emit_iface_union(EmitCtx *ctx, Iron_IfaceEntry *entry) {
             iface_mangled, member, iface_mangled, member, entry->iface_name, im->type_name,
             iface_mangled, member, iface_mangled, member);
     }
-    iron_strbuf_appendf(sb, "default: *p = value; } }\n");
+    /* The value itself is replaced: the pointers made into its payload
+     * end (#2105). A value that refers to a concrete object keeps its
+     * implementor, and an element lent by position is replaced by its
+     * list's set. */
+    iron_strbuf_appendf(sb, "default: IRON_PAYLOAD_REPLACED(p); *p = value; } }\n");
 
     /* Phase 52-03: Split collection emission (delegated to emit_split) */
     emit_split_collection_for_iface(ctx, iface_mangled, entry, false);

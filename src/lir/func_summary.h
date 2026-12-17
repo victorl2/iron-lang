@@ -26,6 +26,9 @@ typedef struct {
     bool may_spawn;       /* transitively reaches SPAWN / PARALLEL_FOR */
     bool may_free;        /* transitively reaches FREE / *_ALLOC / user drop */
     bool escapes_rc_args; /* stores/returns/thread-shares a pointer arg */
+    bool ends_payload;    /* transitively stores a value that is or holds an
+                           * interface value: the store ends the payload
+                           * generations of the place it replaces (#2105) */
 } IronLIR_FuncSummary;
 
 /* stb_ds string map: func_name -> summary. */
@@ -33,7 +36,7 @@ typedef struct { char *key; IronLIR_FuncSummary value; } IronLIR_FuncSummaryEntr
 
 /* Compute the per-module summary table. Any key NOT in the returned map (and
  * any extern / indirect / recursion-in-flight callee) must be treated by the
- * caller as the conservative pessimistic summary { true, true, true }.
+ * caller as the conservative pessimistic summary (every bit true).
  * Returned map is owned by the caller; release with
  * iron_lir_func_summaries_free(). Implementation: Plan 02. */
 IronLIR_FuncSummaryEntry *iron_lir_compute_func_summaries(IronLIR_Module *module);
@@ -42,7 +45,7 @@ IronLIR_FuncSummaryEntry *iron_lir_compute_func_summaries(IronLIR_Module *module
 void iron_lir_func_summaries_free(IronLIR_FuncSummaryEntry *map);
 
 /* The conservative-default pessimistic summary for an unknown callee:
- * { may_spawn=true, may_free=true, escapes_rc_args=true }. */
+ * every bit true. */
 IronLIR_FuncSummary iron_lir_func_summary_pessimistic(void);
 
 /* Look up a callee's summary by name; returns the pessimistic default if the
