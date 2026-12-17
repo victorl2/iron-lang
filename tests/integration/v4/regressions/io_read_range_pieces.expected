@@ -1,0 +1,11 @@
+pieces wrong 0
+tail ok [uvwxyz]
+at-end ok []
+2^31+3 ok []
+2^32 ok []
+2^32+3 ok []
+2^62 ok []
+max ok []
+missing error
+raw 7 13 10 26 99 0 100
+after-ctrl-z c

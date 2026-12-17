@@ -1,0 +1,50 @@
+import io
+-- IO.read_range on every platform (#2250): the Windows build of the
+-- function did not compile, and nothing that Windows runs called it. The
+-- pieces of a small file, offsets that do not fit in 32 bits (a seek that
+-- kept the low half would read from byte 3), and the bytes a text-mode
+-- read on Windows would change (CR LF, Ctrl-Z).
+func show(r: Result[String, IOError]) -> String {
+    match r {
+        Result.Ok(data) -> { return "ok [{data}]" }
+        Result.Err(_) -> { return "error" }
+    }
+}
+
+func main() {
+    val path = "iron_read_range_pieces_probe.bin"
+    val text = "0123456789abcdefghijklmnopqrstuvwxyz"
+    IO.write_file(path, text).expect("the probe file is writable")
+    var wrong = 0
+    for offset in range(40) {
+        for size in range(40) {
+            val want = text.byte_slice(min(offset, 36), min(offset + size, 36))
+            match IO.read_range(path, offset, size) {
+                Result.Ok(piece) -> {
+                    if piece != want { wrong += 1 }
+                }
+                Result.Err(_) -> { wrong += 1 }
+            }
+        }
+    }
+    println("pieces wrong {wrong}")
+    println("tail {show(IO.read_range(path, 30, 9223372036854775807))}")
+    println("at-end {show(IO.read_range(path, 36, 10))}")
+    println("2^31+3 {show(IO.read_range(path, 2147483651, 4))}")
+    println("2^32 {show(IO.read_range(path, 4294967296, 4))}")
+    println("2^32+3 {show(IO.read_range(path, 4294967299, 4))}")
+    println("2^62 {show(IO.read_range(path, 4611686018427387904, 4))}")
+    println("max {show(IO.read_range(path, 9223372036854775807, 4))}")
+    println("missing {show(IO.read_range("iron_read_range_no_such_file.bin", 4294967299, 4))}")
+    val raw = "a" + String.from_byte(13) + String.from_byte(10) + "b" + String.from_byte(26) + "c" + String.from_byte(0) + "d"
+    IO.write_file(path, raw).expect("the probe file is writable again")
+    match IO.read_range(path, 1, 100) {
+        Result.Ok(piece) -> { println("raw {piece.byte_len()} {piece.byte_at(0)} {piece.byte_at(1)} {piece.byte_at(3)} {piece.byte_at(4)} {piece.byte_at(5)} {piece.byte_at(6)}") }
+        Result.Err(_) -> { println("raw error") }
+    }
+    match IO.read_range(path, 5, 1) {
+        Result.Ok(piece) -> { println("after-ctrl-z {piece}") }
+        Result.Err(_) -> { println("after-ctrl-z error") }
+    }
+    IO.delete_file(path).expect("the probe file is removed")
+}
