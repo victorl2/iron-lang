@@ -291,7 +291,7 @@ class SiteReleaseTests(unittest.TestCase):
         table = (REPO / "docs" / "site" / "src" / "site.ts").read_text(encoding="utf-8")
         pages = set(re.findall(r"source: '([^']+\.md)'", table))
         self.assertGreaterEqual(len(pages), 11)
-        checked = {str(path.relative_to(REPO / "docs")) for path in site_sources()}
+        checked = {path.relative_to(REPO / "docs").as_posix() for path in site_sources()}
         self.assertLessEqual(pages, checked)
         self.assertIn("llms/iron.md", checked)
         reference = {f"site/content/raylib-reference/{path.name}"
@@ -359,6 +359,8 @@ class ReleasedSampleTests(unittest.TestCase):
         finally:
             path.unlink()
 
+    # The stand-in compiler is a shell script, which Windows cannot start as a program.
+    @unittest.skipIf(sys.platform == "win32", "the stand-in compiler is a shell script")
     def test_the_released_pass_builds_the_tags_sample(self):
         with tempfile.TemporaryDirectory() as scratch:
             work = Path(scratch)

@@ -10547,6 +10547,16 @@ primary        ::= INT | FLOAT | STRING | 'true' | 'false' | 'null' | IDENT | 's
                  | '[' type ';' expr ']'
                  | '[' [ elem { ',' elem } [ ',' ] ] ']'
                  | lambda
+```
+
+<!-- unreleased -->
+```ebnf
+                 | match_expr
+match_expr     ::= 'match' expr '{' { match_arm } [ 'else' '->' arm_body ] '}'
+```
+<!-- /unreleased -->
+
+```ebnf
 lambda         ::= 'func' param_list [ '->' type ] block
 
 type           ::= func_type | non_func_type
