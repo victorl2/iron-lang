@@ -1,0 +1,8 @@
+-- #1985: `[T; N]` passed where `[T; N]` is expected is a type, not a value.
+func first(xs: [Int; 3]) -> Int {
+    return xs[0]
+}
+
+func main() {
+    println("{first([Int; 3])}")
+}

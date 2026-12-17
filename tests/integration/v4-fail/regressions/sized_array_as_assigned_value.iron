@@ -1,0 +1,6 @@
+-- #1985: `[T; N]` assigned to a `[T; N]` variable is a type, not a value.
+func main() {
+    var a: [Int; 3] = [1, 2, 3]
+    a = [Int; 3]
+    println("{a[0]}")
+}

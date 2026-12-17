@@ -1,0 +1,7 @@
+-- #1985: `[T; N]` as the initializer of an annotated val was accepted
+-- and built an array of length 0; it is a type, not a value.
+func main() {
+    val a: [Int; 3] = [Int; 3]
+    println("{len(a)}")
+    println("{a[0]}")
+}

@@ -1,0 +1,8 @@
+-- #1985: `[]` returned where `[Int; 3]` is expected has the wrong length.
+func make() -> [Int; 3] {
+    return []
+}
+
+func main() {
+    println("{make()[0]}")
+}

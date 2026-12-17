@@ -1671,6 +1671,21 @@ static void emit_error(TypeCtx *ctx, int code, Iron_Span span,
     if (ctx->null_refused_name) null_refused_note(ctx, code, span);
 }
 
+/* E0282: a literal of `count` elements where the fixed array `arr` (`[T; N]`)
+ * is expected. One wording for every position (manual 2.3: `[T; N]` holds
+ * exactly N elements). */
+static void emit_fixed_array_count_error(TypeCtx *ctx, Iron_Span span,
+                                         int count, const Iron_Type *arr) {
+    char msg[256];
+    snprintf(msg, sizeof(msg),
+             "array literal has %d element(s) but '[%s; %d]' requires exactly %d",
+             count,
+             arr->array.elem ? iron_type_to_string(arr->array.elem, ctx->arena) : "?",
+             arr->array.size, arr->array.size);
+    emit_error(ctx, IRON_ERR_VEC_STRICT_LENGTH_MISMATCH, span, msg,
+               "give exactly N elements, or use a bounded vector [T; <=N] to hold fewer");
+}
+
 static bool types_assignable(const Iron_Type *decl_t, const Iron_Type *init_t);
 static bool fold_constant_u64(const Iron_Node *node, unsigned long long *out, int depth);
 static bool is_int_literal_narrowing(const Iron_Type *decl_t, const Iron_Type *init_t,
@@ -14513,6 +14528,13 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                 result = re->resolved_type = iron_type_make_primitive(IRON_TYPE_ERROR);
                 break;
             }
+            /* An operand already reported (`shared [Int; 3]`) leaves the
+             * error type, not `shared <error>`, which every expected type
+             * would report again as a mismatch. */
+            if (inner && inner->kind == IRON_TYPE_ERROR) {
+                result = re->resolved_type = inner;
+                break;
+            }
             result = inner ? iron_type_make_rc(ctx->arena, inner)
                            : iron_type_make_primitive(IRON_TYPE_ERROR);
             re->resolved_type = result;
@@ -14816,7 +14838,11 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                                "'[T; N]' is a type, not a value",
                                "write the elements: `val xs: [Int; 3] = [0, 0, 0]`, "
                                "or `fill(3, 0)` for a list of 3 zeros");
-                    elem_type = iron_type_make_primitive(IRON_TYPE_ERROR);
+                    /* The error type, not `[<error>]`: one diagnostic,
+                     * not a second mismatch against the expected type. */
+                    result = iron_type_make_primitive(IRON_TYPE_ERROR);
+                    al->resolved_type = result;
+                    break;
                 }
             }
             bool lit_has_null = false;
@@ -15516,6 +15542,19 @@ static Iron_Type *check_expected_value(TypeCtx *ctx, Iron_Node *node,
         expected->kind == IRON_TYPE_ARRAY) {
         Iron_ArrayLit *al = (Iron_ArrayLit *)node;
         if (al->element_count == 0) {
+            /* `[T; N]` written as a value is a type, whatever is expected
+             * (manual 2.3, 3.5): check_expr reports it (E0202) and gives
+             * it the error type (`heap [T; N]` is not checked here). */
+            if (al->size)
+                return check_expr(ctx, node);
+            /* `[]` is a value only where an empty one fits: a list, a
+             * bounded vector, `[T; 0]`. A fixed `[T; N]` holds exactly N
+             * elements (#1985: it became an array of length 0). */
+            if (expected->array.size > 0 && !expected->array.is_bounded) {
+                emit_fixed_array_count_error(ctx, al->span, 0, expected);
+                al->resolved_type = iron_type_make_primitive(IRON_TYPE_ERROR);
+                return al->resolved_type;
+            }
             al->resolved_type = expected;
             al->context_type = expected;
             return expected;
@@ -16091,18 +16130,8 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                          * §3.3: [T; N] requires exactly N elements in the initializer. */
                         Iron_ArrayLit *al = (Iron_ArrayLit *)vd->init;
                         if (al->element_count != decl_type->array.size) {
-                            char msg[256];
-                            snprintf(msg, sizeof(msg),
-                                     "array literal has %d element(s) but '[%s; %d]' requires exactly %d",
-                                     al->element_count,
-                                     decl_type->array.elem
-                                         ? iron_type_to_string(decl_type->array.elem, ctx->arena) : "?",
-                                     decl_type->array.size, decl_type->array.size);
-                            const char *msg_copy = iron_arena_strdup(ctx->arena, msg, strlen(msg));
-                            if (!msg_copy) msg_copy = "array literal element count mismatch";
-                            emit_error(ctx, IRON_ERR_VEC_STRICT_LENGTH_MISMATCH,
-                                       vd->init->span, msg_copy,
-                                       "give exactly N elements, or use a bounded vector [T; <=N] to hold fewer");
+                            emit_fixed_array_count_error(ctx, vd->init->span,
+                                                         al->element_count, decl_type);
                         } else {
                             /* The literal is this [T; N] value: give it the
                              * declared type. Left as dynamic [T], the binding
@@ -16284,18 +16313,8 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                          * §3.3: [T; N] requires exactly N elements in the initializer. */
                         Iron_ArrayLit *al = (Iron_ArrayLit *)vd->init;
                         if (al->element_count != decl_type->array.size) {
-                            char msg[256];
-                            snprintf(msg, sizeof(msg),
-                                     "array literal has %d element(s) but '[%s; %d]' requires exactly %d",
-                                     al->element_count,
-                                     decl_type->array.elem
-                                         ? iron_type_to_string(decl_type->array.elem, ctx->arena) : "?",
-                                     decl_type->array.size, decl_type->array.size);
-                            const char *msg_copy = iron_arena_strdup(ctx->arena, msg, strlen(msg));
-                            if (!msg_copy) msg_copy = "array literal element count mismatch";
-                            emit_error(ctx, IRON_ERR_VEC_STRICT_LENGTH_MISMATCH,
-                                       vd->init->span, msg_copy,
-                                       "give exactly N elements, or use a bounded vector [T; <=N] to hold fewer");
+                            emit_fixed_array_count_error(ctx, vd->init->span,
+                                                         al->element_count, decl_type);
                         } else {
                             /* The literal is this [T; N] value: give it the
                              * declared type. Left as dynamic [T], the binding
@@ -20143,15 +20162,7 @@ static void check_top_level_binding_init(TypeCtx *ctx, Iron_Type *decl_type,
                 al->resolved_type = decl_type;
             return;
         }
-        char msg[256];
-        snprintf(msg, sizeof(msg),
-                 "array literal has %d element(s) but '[%s; %d]' requires exactly %d",
-                 al->element_count,
-                 decl_type->array.elem
-                     ? iron_type_to_string(decl_type->array.elem, ctx->arena) : "?",
-                 decl_type->array.size, decl_type->array.size);
-        emit_error(ctx, IRON_ERR_VEC_STRICT_LENGTH_MISMATCH, init->span, msg,
-                   "give exactly N elements, or use a bounded vector [T; <=N] to hold fewer");
+        emit_fixed_array_count_error(ctx, init->span, al->element_count, decl_type);
         return;
     }
     emit_type_mismatch_maybe_literal(ctx, init->span, decl_type, init_type,

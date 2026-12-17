@@ -1,0 +1,6 @@
+-- #1985: `[]` assigned to a `[Int; 3]` variable has the wrong length.
+func main() {
+    var a: [Int; 3] = [1, 2, 3]
+    a = []
+    println("{a[0]}")
+}

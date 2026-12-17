@@ -1,0 +1,5 @@
+-- #1985: `shared [T; N]` is a type behind shared, not a value.
+func main() {
+    val s: shared [Int] = shared [Int; 3]
+    println("{len(s)}")
+}

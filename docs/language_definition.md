@@ -667,7 +667,8 @@ is checked against the expected element type, so plain values fill a list
 of an optional type (`[1, 2]` where an `[Int?]` is expected, `[t]` for a
 `[Tensor?]` parameter), a nested literal takes the inner element type
 (`[[1], []]` as an `[[Int?]]`), and `[]` is an empty list of the expected
-type. Without an expected type a literal has the type of its elements,
+type.<!-- unreleased --> Where a fixed array `[T; N]` with `N` above 0 is
+expected, `[]` is an error (`E0282`): the literal has exactly `N` elements.<!-- /unreleased --> Without an expected type a literal has the type of its elements,
 and an empty literal `[]` needs a type annotation on the binding (`E0229`).
 In a literal without an expected type, an element without a type of its
 own (`null`, `[]`, `weak null`, a variant without payload) takes the type

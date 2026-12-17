@@ -1,0 +1,9 @@
+-- #1985: `[T; N]` returned where `[T; N]` is expected is a type, not a value.
+func make() -> [Int; 3] {
+    return [Int; 3]
+}
+
+func main() {
+    val a = make()
+    println("{a[2]}")
+}
