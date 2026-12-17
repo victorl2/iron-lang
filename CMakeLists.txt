@@ -3689,6 +3689,19 @@ if(Python3_EXECUTABLE)
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             ENVIRONMENT "PF_BORROW_AREAS=carried;PF_BORROW_MEMCHECK=1")
     endif()
+    # What a value that is not copied for a call owns is kept for the call
+    # (#2027): every kind of such a value by every place it is read from,
+    # every route by which the place is changed and every change, built in
+    # the default mode and run under valgrind. One program in seven here;
+    # the whole matrix (matrix.py without --stride) when the keep changes.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME test_lent_parts_matrix
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/lent_parts/matrix.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/lent_parts_matrix -j 4 --stride 7)
+        set_tests_properties(test_lent_parts_matrix PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "lent_parts_matrix (OK|SKIPPED)")
+    endif()
     # The variable of a `for` loop, or a part of it, lent by value or
     # matched while the element it copied is replaced (#2136): the keep of
     # the operand and the hold of the subject are taken on the element. A

@@ -1,5 +1,6 @@
--- #2007, not kept: a set is neither held by the callee nor pinned by the
--- caller. The callee replaces the global it was lent.
+-- #2007, #2027: a set lent by value. The callee replaces the global it
+-- was lent. With the checker off the table of the set is pinned for the
+-- call, and freeing it stops the program.
 func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 var gs = Set[String]()
 func cl(p: Set[String]) -> Int {

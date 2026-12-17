@@ -2657,6 +2657,10 @@ static void emit_lent_fields(EmitCtx *ctx, Iron_StrBuf *sb, struct Iron_ObjectDe
     free(flv);
 }
 
+void emit_lent_value(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const char *lv, bool pin) {
+    emit_lent_stmt(ctx, sb, t, lv, pin, 0);
+}
+
 void emit_ensure_iface_lent_glue(EmitCtx *ctx, const Iron_Type *it) {
     Iron_IfaceEntry *e = iface_entry_of(ctx, it);
     if (!e) return;

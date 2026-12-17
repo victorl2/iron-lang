@@ -1,0 +1,23 @@
+-- #2027: the receiver of a `readonly` method is given the value, like an
+-- argument. It owns a list, which is pinned for the call: the method
+-- replaces the global it was called on, and freeing the list stops the
+-- program.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Crate {
+    var items: [String]
+    var tag: String
+    init(i: Int) {
+        self.items = [name(i), name(i + 1)]
+        self.tag = name(i + 2)
+    }
+    readonly func first() -> Int {
+        g = Crate(5)
+        return self.items[0].upper().len()
+    }
+}
+var g = Crate(1)
+func main() {
+    println("before")
+    println("{g.first()}")
+    println("not reached")
+}

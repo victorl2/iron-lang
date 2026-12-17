@@ -1,5 +1,7 @@
--- #2007, not kept: holding an object that owns a list would copy the
--- list on every call. The callee replaces the global it was lent.
+-- #2007, #2027: an object that owns a list is not copied for a call. The
+-- callee replaces the global it was lent. With the checker off what the
+-- object owns is kept for the call: its list is pinned, and freeing it
+-- stops the program.
 func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 object Crate {
     var items: [String]

@@ -402,6 +402,11 @@ void emit_ensure_iface_glue(EmitCtx *ctx, const Iron_Type *it, bool drop);
  * buffer (a list, a map, a set, the cell of a large variant or of a boxed
  * enum payload) is pinned and unpinned. */
 void emit_ensure_iface_lent_glue(EmitCtx *ctx, const Iron_Type *it);
+/* The same walk for a value of any type lent to an operation (#2027):
+ * appends to `sb` the statements that retain and pin (`pin`), or let go,
+ * every part the value at the C lvalue `lv` owns. Nothing is appended for
+ * a type that owns nothing. */
+void emit_lent_value(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const char *lv, bool pin);
 
 /* Synthesize `static void <T>_copied(<T> *self)`, the fixup run on a fresh
  * bitwise copy (retain rc fields, fix up object fields, user copy body). */

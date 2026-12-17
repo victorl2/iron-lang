@@ -15,17 +15,8 @@ operand_map_remove_runs_drop block
 operand_shared_map_remove_runs_drop block
 operand_shared_set_remove_runs_drop block
 operand_slice_runs_copy block
-# The callee changes the place it was lent (#2007) and the parameter is of a
-# kind that is neither held by the callee nor pinned by the caller: holding
-# it would copy a list or a map, or run a `copy` block, on every call, and
-# an optional list, an optional map and a set have no pin (#2027). The
-# function value that changes the place may as well be carried inside an
-# object given beside the operand (#2050): the same kinds, the same reason.
-operand_callee_copy_block kind
-operand_carried_copy_block kind
-operand_carried_enum_interface_in_element kind
-operand_callee_object_fields kind
-operand_callee_optional_list kind
-operand_callee_optional_map kind
-operand_callee_readonly_self kind
-operand_callee_set kind
+# A value that is kept by what it owns (#2027: it owns a list or a table)
+# lent by value beside the object it lies in, which is given by address:
+# a pin is never taken because of an operand given by address, which would
+# stop the callee's own change of the list, as for a list lent by itself.
+operand_lent_beside_owner_by_address address

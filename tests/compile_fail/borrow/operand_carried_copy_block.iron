@@ -1,7 +1,7 @@
--- #2050, not kept: an object with a `copy` block lent by value, and the
+-- #2050, #2027: an object with a `copy` block lent by value, and the
 -- function value that replaces it carried inside an object given beside
--- it. Keeping it would run the block at a call, which a call does not do
--- (#2027): listed in borrow_operands_unkept.txt.
+-- it. A call runs no `copy` block, so the object is not copied: with the
+-- checker off what it owns is kept for the call and the program runs.
 func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 object Blk {
     val t: String

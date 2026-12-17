@@ -1,0 +1,16 @@
+-- #2027: an optional list lent by value is pinned through the optional.
+-- The function clears the global it was lent: freeing the list stops the
+-- program.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var go: [String]? = null
+func cl(p: [String]?) -> Int {
+    go = null
+    if p != null { return p[0].upper().len() }
+    return 0
+}
+func main() {
+    go = [name(1), name(2)]
+    println("before")
+    println("{cl(go)}")
+    println("not reached")
+}

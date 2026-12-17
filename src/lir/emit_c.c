@@ -6685,6 +6685,38 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 }
                 break;
             }
+            if (gname && (strcmp(gname, "$lent_pin") == 0 || strcmp(gname, "$lent_unpin") == 0) &&
+                instr->call.arg_count == 1) {
+                /* What a value lent to an operation owns is kept for it
+                 * (#2027): the slot holds the bytes the operation was
+                 * given, and every part is retained or pinned, and let
+                 * go, from them (emit_lent_value). */
+                IronLIR_ValueId ka = instr->call.args[0];
+                IronLIR_Instr *kin = (ka != IRON_LIR_VALUE_INVALID &&
+                                      ka < (IronLIR_ValueId)arrlen(fn->value_table))
+                                     ? fn->value_table[ka] : NULL;
+                Iron_Type *kt = (kin && kin->kind == IRON_LIR_ALLOCA) ? kin->alloca.alloc_type : NULL;
+                if (!kt) {
+                    /* A keep that silently does nothing is a read of
+                     * freed memory: the build fails here. */
+                    emit_indent(sb, ind);
+                    iron_strbuf_appendf(sb, "#error \"lent value without the slot of its bytes\"\n");
+                    break;
+                }
+                const char *ktc = emit_type_to_c(kt, ctx);
+                Iron_StrBuf walk = iron_strbuf_create(256);
+                emit_lent_value(ctx, &walk, kt, "(*_lent)", gname[6] == 'p');
+                if (walk.len > 0) {
+                    emit_indent(sb, ind);
+                    iron_strbuf_appendf(sb, "{ %s *_lent = (%s *)", ktc, ktc);
+                    emit_receiver_addr(sb, fn, ctx, ka, ctx->current_block_id);
+                    iron_strbuf_appendf(sb, ";\n%s", iron_strbuf_get(&walk));
+                    emit_indent(sb, ind);
+                    iron_strbuf_appendf(sb, "}\n");
+                }
+                iron_strbuf_free(&walk);
+                break;
+            }
             if (gname && strcmp(gname, "$take_check") == 0 && instr->call.arg_count == 1) {
                 /* The optional a take() is about to move out of the
                  * caller's place (#1473) is not being read there. */

@@ -1,5 +1,7 @@
--- #2007, not kept: holding an object with a copy block would run the
--- block on every call. The callee replaces the global it was lent.
+-- #2007, #2027: an object with a copy block is not copied for a call,
+-- which would run the block. The callee replaces the global it was lent.
+-- With the checker off what the object owns is kept for the call (its
+-- String is retained) and the program runs.
 func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 object Tok {
     var a: String

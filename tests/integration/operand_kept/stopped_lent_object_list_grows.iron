@@ -1,0 +1,29 @@
+-- #2027: the list of an object lent by value is pinned for the call. The
+-- function changes the value where it is: replacing an element and a
+-- String go on, and growing the list past its capacity, which would move
+-- the buffer the function reads, stops the program.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Crate {
+    var items: [String]
+    var tag: String
+    init(i: Int) {
+        self.items = [name(i), name(i + 1)]
+        self.tag = name(i + 2)
+    }
+}
+var g = Crate(1)
+func quiet(p: Crate) -> Int {
+    g.items[0] = name(8)
+    g.tag = name(9)
+    return p.items[0].upper().len() + p.tag.upper().len()
+}
+func grows(p: Crate) -> Int {
+    for i in range(100) { g.items.push(name(i)) }
+    return p.items[0].upper().len()
+}
+func main() {
+    println("{quiet(g)}")
+    println("before")
+    println("{grows(g)}")
+    println("not reached")
+}

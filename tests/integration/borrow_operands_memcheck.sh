@@ -22,10 +22,11 @@
 #   operand_kept/kept_*.iron            the shapes of the issues, built in
 #       the default mode: no memory error and the expected output, which
 #       shows the value read before the later operand ran. The
-#       kept_interface_* ones (#2023, a held place) and the kept_carried_*
+#       kept_interface_* ones (#2023, a held place), the kept_carried_*
 #       ones (#2050, a place held or a copy made because of what the callee
-#       does) are also checked for leaks, in the default and the release
-#       build.
+#       does) and the kept_lent_* ones (#2027, what a value that is not
+#       copied owns) are also checked for leaks, in the default and the
+#       release build.
 #   operand_kept/stopped_*.iron         a list or a map lent by value is
 #       pinned, never copied: the change stops the program with the pin's
 #       panic after printing "before", without a memory error.
@@ -34,6 +35,10 @@
 #       for each kind of part (a list, a map, a set, a box, the cell of a
 #       large variant, and those inside an object, a tuple, an optional,
 #       a fixed array, an enum and an interface value it holds).
+#       stopped_lent_*.iron (#2027): the same for a value that is not an
+#       interface value and is not copied for a call (an object that owns
+#       a list, an optional list or map, a set, a fixed array of interface
+#       values, the receiver of a `readonly` method, a `for` variable).
 #   operand_kept_cost.iron              where nothing can free the operand
 #       the generated C has no retain and no pin (functions quiet_*), and
 #       where something can it has one (functions kept_*).
@@ -144,9 +149,10 @@ for f in "${TESTS}"/integration/operand_kept/kept_*.iron; do
     cmp -s "${work}/${name}.out" "${f%.iron}.expected" ||
         { diff "${work}/${name}.out" "${f%.iron}.expected"; fail "output differs: ${f}"; }
     # A held place parks what is released there and releases it when the
-    # operation ends (#2023), and a copy made for the callee's sake is
-    # dropped then (#2050): nothing is lost, in the release build either.
-    case "${name}" in kept_interface_*|kept_carried_*|kept_address_*)
+    # operation ends (#2023), a copy made for the callee's sake is
+    # dropped then (#2050), and what a lent value owns is let go then
+    # (#2027): nothing is lost, in the release build either.
+    case "${name}" in kept_interface_*|kept_carried_*|kept_address_*|kept_lent_*)
         for flag in "" "--release"; do
             (cd "${work}" && "${IRONC}" build "${f}" ${flag} -o "${name}.bin" > "${name}.log" 2>&1) ||
                 { cat "${work}/${name}.log"; fail "does not build (${flag:-default}): ${f}"; }
@@ -171,7 +177,7 @@ for f in "${TESTS}"/integration/operand_kept/stopped_*.iron; do
         { cat "${work}/${name}.out"; fail "stopped somewhere else: ${f}"; }
     stopped=$((stopped + 1))
 done
-[ "${stopped}" -ge 25 ] || fail "only ${stopped} stopped fixtures found"
+[ "${stopped}" -ge 33 ] || fail "only ${stopped} stopped fixtures found"
 
 # The cost: a retain or a pin only where something can free the operand.
 cost="${TESTS}/integration/operand_kept_cost.iron"
@@ -209,7 +215,7 @@ for fn in $(grep -oE '^func kept_[a-z0-9_]+' "${cost}" | cut -d' ' -f2); do
     grep -qE "${KEEPS}" <<< "${b}" || { echo "${b}"; fail "${fn} does not keep its operand"; }
     costly=$((costly + 1))
 done
-{ [ "${quiet}" -ge 28 ] && [ "${costly}" -ge 22 ]; } || fail "cost fixture: ${quiet} quiet and ${costly} kept functions found"
+{ [ "${quiet}" -ge 34 ] && [ "${costly}" -ge 27 ]; } || fail "cost fixture: ${quiet} quiet and ${costly} kept functions found"
 
 # shared_change.c takes the natives of json and time to run no function
 # value of the program: none of them is given one or keeps one.

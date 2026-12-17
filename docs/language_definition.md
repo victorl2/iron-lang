@@ -5998,6 +5998,26 @@ keeps an operand that is in use by value, in every mode:
   fixed array of values that own memory, and such an enum read from an
   element of a list are held as a `val` binding would hold them. A call of
   a function that changes no place but its own variables keeps nothing.
+- A value that is not copied for a call is kept by what it owns: an
+  object, a tuple, an optional, an enum or a fixed array that owns a list,
+  a map or a set or holds an interface value; a set; an optional list, map
+  or set; and, when the only reason is what the called function does, an
+  object with a `copy` or a `drop` block, which a call does not run. This
+  holds for an argument and for the receiver of a `readonly` method. A
+  `String`, a `shared` or `weak` handle and a function value it owns are
+  kept: the operation reads the ones it was given, also after the place
+  was assigned. A list, a map, a set and a `Box` it owns are pinned like a
+  list in use by value: a change that would move or free the buffer
+  (growing it past its capacity, removing from it, clearing it, replacing
+  it or the value that holds it) stops the program with the same panic,
+  and replacing an element where it is, or adding within the capacity, is
+  not stopped. With `func first(c: Crate) -> String` that assigns the
+  global `g` and then reads `c.items[0]`, where `Crate` owns the list
+  `items`, `first(g)` stops with that panic; when it assigns only
+  `g.tag`, a `String`, it runs and reads the tag `g` had when the call
+  was made. No value is copied and no `copy` block runs; a `drop` block
+  runs when the place is assigned, as for any assignment. A call of a
+  function that changes no place but its own variables keeps nothing.
 
 An operand is kept when something that runs before the operation is done
 could free it: a later operand that is a call, a construction or anything
@@ -6017,7 +6037,7 @@ can change it.
 
 Not kept, and so not protected where the checker does not run: an operand
 in use by address (a `var` argument, the receiver of a method that changes
-it), an interface value that is an element of a list, a set, an optional list or map, an object that owns a list or a map, holds an interface value or has a `copy` or `drop` block (also as the receiver of a `readonly` method), an enum whose payload holds a list or an interface value when it is an element of a list,
+it), an interface value that is an element of a list,
 and a collection changed by the `drop` or `copy` block of its own elements
 while a built-in works on it. The checker rejects each of these where it
 runs.

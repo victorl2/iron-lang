@@ -1,0 +1,27 @@
+-- #2027: an array of fixed size of interface values lent by value. What
+-- each value owns is kept for the call. The function gives an element
+-- another implementor: dropping the old one frees its list, which stops
+-- the program instead of leaving the function a freed list.
+interface Shape {
+    readonly func area() -> Int
+}
+object Circle impl Shape {
+    val r: Int
+    val marks: [Int]
+    readonly func area() -> Int { return self.marks[0] + self.r }
+}
+object Square impl Shape {
+    val s: Int
+    readonly func area() -> Int { return self.s }
+}
+var xs: [Shape; 2] = [Circle(3, [1, 2, 3]), Circle(4, [4, 5, 6])]
+func chg() { xs[0] = Square(9) }
+func run(l: [Shape; 2]) {
+    chg()
+    println("{l[0].area()}")
+}
+func main() {
+    println("before")
+    run(xs)
+    println("not reached")
+}

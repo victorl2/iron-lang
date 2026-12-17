@@ -7578,12 +7578,16 @@ static void esc_summaries_free(EscSummary *sums) {
  * these. Those pins are removed here, before any pass moves code.
  * The pin of a list lent to an operation while its later operands run
  * (`$hold_pin` / `$hold_unpin`, #1522) is the same pin over a shorter
- * region and is removed by the same fact. */
+ * region and is removed by the same fact. So is the keep of what a lent
+ * value owns (`$lent_pin` / `$lent_unpin` on the slot of its bytes, #2027):
+ * its retains and pins answer a change of the place the value was read
+ * from, and it lets go exactly what it took. */
 static const char *iter_pin_glue(IronLIR_Func *fn, IronLIR_Instr *in) {
     if (in->kind != IRON_LIR_CALL || in->call.func_decl || in->call.arg_count != 1) return NULL;
     const char *n = call_callee_name(fn, in);
     if (n && (strcmp(n, "$iter_pin") == 0 || strcmp(n, "$iter_unpin") == 0 ||
-              strcmp(n, "$hold_pin") == 0 || strcmp(n, "$hold_unpin") == 0))
+              strcmp(n, "$hold_pin") == 0 || strcmp(n, "$hold_unpin") == 0 ||
+              strcmp(n, "$lent_pin") == 0 || strcmp(n, "$lent_unpin") == 0))
         return n;
     return NULL;
 }
@@ -7708,10 +7712,12 @@ static void prune_iter_pins(IronLIR_Module *module) {
                  * the fact that removes the pin of a held list. */
                 bool map_pin = !g && hash_pin_call(fn, pin, "__hash.pin");
                 if (!map_pin &&
-                    (!g || (strcmp(g, "$iter_pin") != 0 && strcmp(g, "$hold_pin") != 0))) continue;
-                bool held = map_pin || g[1] == 'h';
+                    (!g || (strcmp(g, "$iter_pin") != 0 && strcmp(g, "$hold_pin") != 0 &&
+                            strcmp(g, "$lent_pin") != 0))) continue;
+                bool held = map_pin || g[1] != 'i';
                 const char *unpin_name = map_pin ? "iron_list_iter_unpin"
-                                         : g[1] == 'i' ? "$iter_unpin" : "$hold_unpin";
+                                         : g[1] == 'i' ? "$iter_unpin"
+                                         : g[1] == 'h' ? "$hold_unpin" : "$lent_unpin";
                 if (!summaries) summaries = iron_lir_compute_func_summaries(module);
                 if (held && !shared) shared = iron_lir_shared_change_compute(module);
                 IronLIR_ValueId list = map_pin ? pin->id : pin->call.args[0];
