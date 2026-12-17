@@ -108,6 +108,10 @@ if(IRON_BUILD_GRAMMARS AND IRON_NPM_EXECUTABLE AND IRON_NODE_EXECUTABLE AND BASH
     # worktree's grammar. Each build directory keeps its own.
     file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/tree-sitter-lib")
     set(_gr_ts_env "TREE_SITTER_LIBDIR=${CMAKE_BINARY_DIR}/tree-sitter-lib")
+    # The first test that parses compiles iron.so into that directory, and a
+    # test started beside it opened the library while it was being written
+    # ("dlopen failed", in 0.06 s): the tests that use the directory run one
+    # at a time (RESOURCE_LOCK tree_sitter_lib).
 
     add_test(NAME test_tree_sitter_corpus
         COMMAND ${BASH_EXECUTABLE}
@@ -116,6 +120,7 @@ if(IRON_BUILD_GRAMMARS AND IRON_NPM_EXECUTABLE AND IRON_NODE_EXECUTABLE AND BASH
         LABELS "phase-m5-invariant"
         FIXTURES_REQUIRED tree_sitter_deps
         ENVIRONMENT "${_gr_ts_env}"
+        RESOURCE_LOCK tree_sitter_lib
         SKIP_RETURN_CODE 77
         TIMEOUT 60)
 
@@ -126,6 +131,7 @@ if(IRON_BUILD_GRAMMARS AND IRON_NPM_EXECUTABLE AND IRON_NODE_EXECUTABLE AND BASH
         LABELS "phase-m5-invariant"
         FIXTURES_REQUIRED tree_sitter_deps
         ENVIRONMENT "${_gr_ts_env}"
+        RESOURCE_LOCK tree_sitter_lib
         SKIP_RETURN_CODE 77
         TIMEOUT 120)
 
@@ -144,6 +150,7 @@ if(IRON_BUILD_GRAMMARS AND IRON_NPM_EXECUTABLE AND IRON_NODE_EXECUTABLE AND BASH
         LABELS "phase-m5-invariant;phase35-invariant"
         FIXTURES_REQUIRED tree_sitter_deps
         ENVIRONMENT "${_gr_ts_env}"
+        RESOURCE_LOCK tree_sitter_lib
         SKIP_RETURN_CODE 77
         TIMEOUT 60)
 
@@ -156,6 +163,7 @@ if(IRON_BUILD_GRAMMARS AND IRON_NPM_EXECUTABLE AND IRON_NODE_EXECUTABLE AND BASH
         LABELS "phase-m5-invariant"
         FIXTURES_REQUIRED tree_sitter_deps
         ENVIRONMENT "${_gr_ts_env}"
+        RESOURCE_LOCK tree_sitter_lib
         SKIP_RETURN_CODE 77
         TIMEOUT 120)
 
