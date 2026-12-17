@@ -1,0 +1,16 @@
+// The first loop a compilation lowers is over a temporary list (#2290).
+// No loop over a named list comes before it, so the table of loop variables
+// and the elements they copy does not exist yet when this loop ends and
+// takes its variable out of it. A compiler built with the undefined
+// behaviour sanitizer stopped there.
+func make() -> [Int] {
+    return [1, 2, 3]
+}
+
+func main() {
+    var total = 0
+    for x in make() {
+        total += x
+    }
+    println("{total}")
+}
