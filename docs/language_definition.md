@@ -6011,8 +6011,14 @@ keeps an operand that is in use by value, in every mode:
   element of a fixed array and an optional variable narrowed by a null
   check. When the place lies in an element of a list (`xs[i].shape`), the
   list is held as well, like a list in use by value: a change that would
-  move or free its buffer stops the program with a panic. It does not
-  hold for an element of a list of interface values.
+  move or free its buffer stops the program with a panic. An element of
+  a list of interface values (`xs[i]`, `xs.get(i)`,
+  `xs.get_unchecked(i)`, the variable of a `for` loop over the list) is
+  held as well, and so is its list:
+  replacing the element while it is lent, by a value of the same type or
+  of another, leaves the operation reading the value it was given, and
+  `clear`, `pop`, `remove`, `insert`, growing the list past its capacity
+  and replacing or freeing it stop the program with the same panic.
 - What the lent interface value owns is kept for the operation as well,
   so that a change of the value where it is (a method of the interface
   that changes its receiver, called on the place while the value is lent)

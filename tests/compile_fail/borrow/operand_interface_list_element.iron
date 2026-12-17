@@ -1,0 +1,34 @@
+-- #2033: an element of a list of interface values lent by value to a call
+-- that runs a function value which assigns the element. The list keeps the
+-- element in the column of its implementor and releases it there. Without
+-- the checker the element is held by its entry in the order of the list
+-- for the call, and the callee goes on reading the value it was lent.
+interface Shape {
+    readonly func area() -> Int
+}
+object Circle impl Shape {
+    val r: Int
+    val marks: [Int]
+    readonly func area() -> Int { return self.r }
+}
+object Square impl Shape {
+    val s: Int
+    readonly func area() -> Int { return self.s }
+}
+func run(f: func() -> Void) { f() }
+func go(a: Shape, f: func() -> Void) {
+    match a {
+        Circle(c) -> {
+            run(f)
+            println("{c.marks.sum()} {c.r}")
+        }
+        Square(q) -> println("{q.s}")
+    }
+}
+var xs: [Shape] = []
+func change() { xs[0] = Square(2) }
+//iron:borrow
+func main() {
+    xs.push(Circle(3, [1, 2, 3]))
+    go(xs[0], change)
+}

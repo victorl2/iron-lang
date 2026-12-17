@@ -3712,6 +3712,22 @@ if(Python3_EXECUTABLE)
         set_tests_properties(prog_fuzz_borrow_ifaceowned PROPERTIES
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             ENVIRONMENT "PF_BORROW_AREAS=ifaceowned;PF_BORROW_MEMCHECK=1")
+        # An element of a list of interface values lent by value while it
+        # is replaced (#2033): a small and a large implementor, a global
+        # list, one behind a handle and one in an element of a list, named
+        # by `xs[i]`, `xs.get(i)`, `xs.get_unchecked(i)` or the variable of a
+        # loop. The element is
+        # held by its entry in the order of the list: a replacement, a
+        # `reverse()` and a push within the capacity run and the callee
+        # reads what it was lent; `clear`, `remove`, `insert`, growing and
+        # a new list stop at the pin. Under valgrind. Seeds of their own.
+        add_test(NAME prog_fuzz_borrow_ifaceelem
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+                borrow $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_ifaceelem 1 300 -j4
+                --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_ifaceelem_runtime)
+        set_tests_properties(prog_fuzz_borrow_ifaceelem PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            ENVIRONMENT "PF_BORROW_AREAS=ifaceelem;PF_BORROW_MEMCHECK=1")
     endif()
     # A value the callee does not hold itself (an interface value, a
     # recursive enum, an object holding one, a fixed array of strings) lent

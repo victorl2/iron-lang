@@ -7826,7 +7826,10 @@ static const char *match_hold_glue(IronLIR_Func *fn, IronLIR_Instr *in) {
         !fn->value_table[fptr] || fn->value_table[fptr]->kind != IRON_LIR_FUNC_REF)
         return NULL;
     const char *n = fn->value_table[fptr]->func_ref.func_name;
-    if (n && strcmp(n, "$match_hold") == 0 && in->call.arg_count == 2) return n;
+    /* (A third operand: the hold of an element of a list of interface
+     * values, with the value the operation is given, #2033.) */
+    if (n && strcmp(n, "$match_hold") == 0 && (in->call.arg_count == 2 || in->call.arg_count == 3))
+        return n;
     if (n && strcmp(n, "$match_unhold") == 0 && in->call.arg_count == 1) return n;
     /* The view of a type match arm and its end (#2019, #2192). */
     if (n && strcmp(n, "$match_view") == 0 && in->call.arg_count >= 1) return n;
@@ -7990,6 +7993,26 @@ static void prune_match_holds(IronLIR_Module *module, bool views) {
                 arrfree(work);
                 hmfree(seen);
             }
+        }
+        /* The hold of an element of a list of interface values (three
+         * operands, #2033) names the element by a read of it that nothing
+         * else uses when the operand is a `for` variable: the read goes
+         * with the hold. */
+        for (ptrdiff_t d = 0, nd = hmlen(dead); d < nd; d++) {
+            IronLIR_Instr *h = dead[d].key;
+            if (h->call.arg_count != 3 || h->call.args[0] == h->call.args[2]) continue;
+            IronLIR_ValueId pv = h->call.args[0];
+            IronLIR_Instr *read = pv != IRON_LIR_VALUE_INVALID &&
+                                  pv < (IronLIR_ValueId)arrlen(fn->value_table)
+                                  ? fn->value_table[pv] : NULL;
+            if (!read || read->kind != IRON_LIR_GET_INDEX) continue;
+            bool used = false;
+            for (int bi = 0; bi < fn->block_count && !used; bi++)
+                for (int ii = 0; ii < fn->blocks[bi]->instr_count && !used; ii++) {
+                    IronLIR_Instr *in = fn->blocks[bi]->instrs[ii];
+                    used = in && in != h && instr_uses_value(in, pv);
+                }
+            if (!used) hmput(dead, read, true);
         }
         if (hmlen(dead) > 0) {
             for (int bi = 0; bi < fn->block_count; bi++) {

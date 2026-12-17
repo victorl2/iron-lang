@@ -57,6 +57,38 @@ static void note_viewed_element(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_Instr *c
     emit_split_note_order_use(ctx, name);
 }
 
+/* An element of a list of interface values held while it is lent by value
+ * to an operation (`$match_hold(element, key, given)`, #2033): the hold is on the
+ * element's entry in the order of the list, where an assignment of the
+ * element parks it (Iron_SplitList_<I>_set) and a reverse() takes the
+ * hold along. */
+static void note_held_element(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_Instr *call) {
+    if (call->kind != IRON_LIR_CALL || call->call.func_decl || call->call.arg_count != 3 ||
+        (size_t)call->call.func_ptr >= (size_t)arrlen(fn->value_table))
+        return;
+    IronLIR_Instr *ref = fn->value_table[call->call.func_ptr];
+    if (!ref || ref->kind != IRON_LIR_FUNC_REF || !ref->func_ref.func_name ||
+        strcmp(ref->func_ref.func_name, "$match_hold") != 0 ||
+        (size_t)call->call.args[0] >= (size_t)arrlen(fn->value_table))
+        return;
+    /* The read of the element is `xs[i]` or `xs.get(i)`; the value has the
+     * type of the element either way, and nothing else of that type is
+     * held this way (emit_c.c, emit_split_element_read). */
+    IronLIR_Instr *el = fn->value_table[call->call.args[0]];
+    if (!el || (el->kind != IRON_LIR_GET_INDEX && el->kind != IRON_LIR_CALL)) return;
+    IronLIR_ValueId lv = el->kind == IRON_LIR_GET_INDEX ? el->index.array
+                       : el->call.arg_count == 2 ? el->call.args[0] : IRON_LIR_VALUE_INVALID;
+    if (lv == IRON_LIR_VALUE_INVALID) return;
+    Iron_Type *t = emit_get_value_type(fn, lv);
+    if (!t || t->kind != IRON_TYPE_ARRAY || t->array.size >= 0 || t->array.is_bounded) return;
+    Iron_Type *elem = t->array.elem;
+    if (!elem || elem->kind != IRON_TYPE_INTERFACE || !elem->interface.decl) return;
+    const char *name = emit_mangle_name(elem->interface.decl->name, ctx->arena);
+    /* (The order of the list is used by the read of the element, or by the
+     * loop whose variable it is: the hold adds no use of its own.) */
+    shput(ctx->iface_elem_held, name, true);
+}
+
 void emit_prescan_split_collections(EmitCtx *ctx) {
     /* P7 local auto-narrowing applies to every module, not only modules that
      * happen to have an interface registry.  Field compression shares the
@@ -77,6 +109,7 @@ void emit_prescan_split_collections(EmitCtx *ctx) {
                 if (in2->kind == IRON_LIR_ADDR_OF)
                     note_lent_element(ctx, fn, in2->addr_of.target);
                 note_viewed_element(ctx, fn, in2);
+                note_held_element(ctx, fn, in2);
                 if (in2->kind == IRON_LIR_CALL && in2->call.args_by_addr)
                     for (int i = 0; i < in2->call.arg_count; i++)
                         if (in2->call.args_by_addr[i]) note_lent_element(ctx, fn, in2->call.args[i]);
@@ -409,6 +442,11 @@ static void emit_split_edit_helpers(EmitCtx *ctx, Iron_StrBuf *sb, const char *i
      * order index. */
     order_if(sb, iface_mangled, order_optional);
 
+    /* A hold on an element is on its entry in the order (an element lent
+     * by value to an operation, #2033; the view of a `for` variable,
+     * #2192): the holds go with the entries (IRON_MATCH_REVERSED, #2020),
+     * so that a later assignment of the element parks the value that is
+     * being read and no other. */
     iron_strbuf_appendf(sb,
         "static inline void Iron_SplitList_%s_reverse(Iron_SplitList_%s *_sl) {\n"
         "    IRON_MATCH_REVERSED(_sl->_order, (size_t)_sl->_order_count, sizeof(*_sl->_order));\n"
@@ -550,8 +588,9 @@ static void emit_split_edit_helpers(EmitCtx *ctx, Iron_StrBuf *sb, const char *i
      * parked for the arm instead of being released. The view is held by
      * the element's entry in the order, which stays where it is while the
      * list is lent. Only a program with such an arm has this text. */
-    bool row_views = entry->viewed && (shgeti(ctx->iface_elem_lent, iface_mangled) >= 0 ||
-                                       shgeti(ctx->iface_elem_viewed, iface_mangled) >= 0);
+    bool row_views = (entry->viewed && (shgeti(ctx->iface_elem_lent, iface_mangled) >= 0 ||
+                                        shgeti(ctx->iface_elem_viewed, iface_mangled) >= 0)) ||
+                     shgeti(ctx->iface_elem_held, iface_mangled) >= 0;
     if (row_views) {
         iron_strbuf_appendf(sb, "    bool _parked = false;\n"
                                 "    if (iron_match_held_any()) {\n"

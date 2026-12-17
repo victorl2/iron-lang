@@ -1,0 +1,244 @@
+-- #2033: an element of a list of interface values lent by value. The list
+-- keeps a column for each implementor and an order of entries that say
+-- where each element is, so the element has no one address: it is held by
+-- its entry in the order. A function value the callee runs, the callee
+-- itself or a later operand replaces the element, by the same implementor
+-- or by another one; the value is parked for the call and the callee goes
+-- on reading what it was lent. `Poly` is a large implementor, which the
+-- list lends through a pointer into its column: the call is given a copy
+-- that the caller keeps, since the last element of the column moves into
+-- the place of one that leaves.
+interface Shape {
+    readonly func area() -> Int
+}
+object Circle impl Shape {
+    val r: Int
+    val marks: [Int]
+    val name: String
+    readonly func area() -> Int { return self.r }
+}
+object Square impl Shape {
+    val s: Int
+    readonly func area() -> Int { return self.s }
+}
+object Poly impl Shape {
+    val a: Int
+    val b: Int
+    val c: Int
+    val d: Int
+    val e: Int
+    val f: Int
+    val g: Int
+    val h: Int
+    val i: Int
+    val j: Int
+    val k: Int
+    val l: Int
+    val pts: [Int]
+    val name: String
+    readonly func area() -> Int { return self.a + self.l }
+}
+func circle(r: Int) -> Circle { return Circle(r, [r, r + 1, r + 2], "circle-{r}") }
+func poly(n: Int) -> Poly { return Poly(n, n, n, n, n, n, n, n, n, n, n, n, [n, n, n, n], "poly-{n}") }
+func run(f: func() -> Void) { f() }
+func go(a: Shape, f: func() -> Void) {
+    match a {
+        Circle(c) -> {
+            run(f)
+            println("circle {c.marks.sum()} {c.r} {c.name}")
+        }
+        Square(q) -> {
+            run(f)
+            println("square {q.s}")
+        }
+        Poly(p) -> {
+            run(f)
+            println("poly {p.pts.sum()} {p.a} {p.l} {p.name}")
+        }
+    }
+    println("area {a.area()}")
+}
+var xs: [Shape] = []
+func refill() {
+    xs.clear()
+    xs.push(circle(3))
+    xs.push(poly(5))
+    xs.push(Square(1))
+    xs.push(poly(6))
+    xs.push(circle(4))
+}
+func show() {
+    var line = ""
+    for s in xs { line = "{line} {s.area()}" }
+    println("now{line}")
+}
+-- The callee replaces the element itself, and a function it calls does.
+func replaces(a: Shape, i: Int) -> Int {
+    xs[i] = Square(40)
+    match a {
+        Circle(c) -> return c.marks.sum()
+        Poly(p) -> return p.pts.sum()
+        else -> return a.area()
+    }
+}
+func bump(i: Int) -> Int {
+    xs[i] = Square(100)
+    return 1
+}
+func total(a: Shape, n: Int) -> Int { return a.area() + n }
+func twice(a: Shape, b: Shape, f: func() -> Void) {
+    f()
+    go(a, f)
+    go(b, f)
+}
+func deep(a: Shape, n: Int, f: func() -> Void) {
+    if n > 0 {
+        deep(xs[1], n - 1, f)
+        println("deep {n} {a.area()}")
+        return
+    }
+    go(a, f)
+}
+func opt(a: Shape?, f: func() -> Void) {
+    if a != null {
+        f()
+        match a {
+            Circle(c) -> println("opt circle {c.marks.sum()} {c.name}")
+            Poly(p) -> println("opt poly {p.pts.sum()} {p.name}")
+            else -> println("opt other")
+        }
+    }
+}
+object Shelf {
+    var items: [Shape]
+    init() { self.items = [] }
+}
+object Rack {
+    var rows: [Shelf]
+    init() { self.rows = [] }
+}
+func pick() -> Int { return 1 }
+func main() {
+    -- Each kind of element, replaced by another implementor and by its own.
+    refill()
+    go(xs[0], func() { xs[0] = Square(2) })
+    go(xs[4], func() { xs[4] = circle(9) })
+    go(xs[1], func() { xs[1] = Square(2) })
+    go(xs[3], func() { xs[3] = poly(8) })
+    show()
+    refill()
+    go(xs[1], func() { xs[1] = circle(8) })
+    go(xs[0], func() { xs[0] = poly(8) })
+    show()
+    -- Replaced more than once, and the elements around it too: the last
+    -- element of a column moves into the place of one that leaves.
+    refill()
+    go(xs[1], func() {
+        xs[1] = Square(2)
+        xs[3] = Square(7)
+        xs[1] = poly(11)
+        xs[1] = circle(12)
+        xs[0] = Square(13)
+        xs[4] = poly(14)
+    })
+    show()
+    refill()
+    go(xs[0], func() {
+        xs[0] = circle(20)
+        xs[0] = circle(21)
+        xs[4] = Square(22)
+        xs[0] = Square(23)
+    })
+    show()
+    -- reverse() takes the hold along with the entry.
+    refill()
+    go(xs[0], func() {
+        xs.reverse()
+        xs[4] = Square(2)
+        xs[0] = Square(3)
+    })
+    show()
+    refill()
+    go(xs[1], func() {
+        xs.reverse()
+        xs[3] = Square(2)
+        xs.reverse()
+        xs[3] = Square(9)
+    })
+    show()
+    -- A push within the capacity leaves every entry where it is.
+    refill()
+    val spare = xs.pop()
+    go(xs[1], func() {
+        xs.push(Square(60))
+        xs[1] = Square(61)
+    })
+    show()
+    -- By the callee itself, and by a later operand.
+    refill()
+    println("{replaces(xs[0], 0)} {replaces(xs[1], 1)} {replaces(xs[2], 2)}")
+    show()
+    refill()
+    println("{total(xs[0], bump(0))} {total(xs[1], bump(1))}")
+    show()
+    -- The same element lent twice to one call, and to calls that are
+    -- running at the same time.
+    refill()
+    twice(xs[0], xs[0], func() { xs[0] = Square(2) })
+    twice(xs[1], xs[3], func() {
+        xs[1] = Square(2)
+        xs[3] = circle(1)
+    })
+    show()
+    refill()
+    deep(xs[1], 3, func() { xs[1] = circle(2) })
+    show()
+    -- The variable of a loop over the list is the element, and so is
+    -- what `get` lends.
+    refill()
+    for s in xs {
+        go(s, func() {
+            xs[1] = Square(2)
+            xs[4] = poly(9)
+        })
+    }
+    show()
+    refill()
+    var i = 0
+    while i < xs.len() {
+        go(xs.get(i), func() { xs[i] = circle(50 + i) })
+        i += 1
+    }
+    show()
+    -- `get_unchecked` lends the element as `get` does.
+    refill()
+    go(xs.get_unchecked(0), func() { xs[0] = Square(6) })
+    go(xs.get_unchecked(3), func() { xs[3] = Square(7) })
+    show()
+    -- Given to an optional parameter.
+    refill()
+    opt(xs[0], func() { xs[0] = Square(2) })
+    opt(xs[1], func() { xs[1] = Square(2) })
+    show()
+    -- A list behind a handle, in an element of another list, at a
+    -- position that is computed; the list around it grows meanwhile.
+    val sh = shared Shelf()
+    sh.items.push(circle(3))
+    sh.items.push(poly(4))
+    go(sh.items[0], func() { sh.items[0] = Square(1) })
+    go(sh.items[1], func() { sh.items[1] = Square(2) })
+    go(sh.items[pick()], func() { sh.items[1] = circle(2) })
+    println("{sh.items[0].area()} {sh.items[1].area()}")
+    val rk = shared Rack()
+    rk.rows.push(Shelf())
+    rk.rows.push(Shelf())
+    rk.rows[1].items.push(poly(7))
+    rk.rows[1].items.push(circle(8))
+    go(rk.rows[1].items[0], func() { rk.rows[1].items[0] = circle(1) })
+    go(rk.rows[pick()].items[pick()], func() { rk.rows[1].items[1] = poly(1) })
+    go(rk.rows[pick()].items[0], func() {
+        for n in range(40) { rk.rows.push(Shelf()) }
+        rk.rows[1].items[0] = poly(2)
+    })
+    println("{rk.rows[1].items[0].area()} {rk.rows[1].items[1].area()} {rk.rows.len()}")
+}

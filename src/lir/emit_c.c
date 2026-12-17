@@ -2230,6 +2230,74 @@ static int emit_count_uses(IronLIR_Func *fn, IronLIR_ValueId v) {
  * read for it alone, would be a copy nothing uses, of the whole array on
  * every round: they are not emitted. The same for a view that was left
  * holding nothing (`$match_alias`), which does not look at the element. */
+/* The element of a list of interface values that the hold with key `key`
+ * is on (`$match_hold(place, key, given)`, #2033), or NULL: `place` is the
+ * read of the element, `xs[i]` or `xs.get(i)` on a list kept in columns
+ * (emit_note_held_elements, emit_split_element_read), and the third
+ * operand marks the hold as one of this kind: hir_to_lir.c stored the
+ * value the operation is given in the key and gives it the key's bytes. */
+static IronLIR_Instr *emit_held_split_element(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_ValueId key) {
+    ptrdiff_t at = ctx->held_split_keys ? hmgeti(ctx->held_split_keys, key) : -1;
+    return at >= 0 ? emit_def_instr(fn, ctx->held_split_keys[at].value) : NULL;
+}
+
+/* Whether `in` reads an element of a list of interface values by its
+ * position: `xs[i]`, or `xs.get(i)`, which the emitter writes out the same
+ * way. `*list` and `*index` are the list value and the position. */
+static bool emit_split_element_read(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_Instr *in,
+                                    IronLIR_ValueId *list, IronLIR_ValueId *index) {
+    if (!in) return false;
+    if (in->kind == IRON_LIR_GET_INDEX) {
+        *list = in->index.array;
+        *index = in->index.index;
+    } else if (in->kind == IRON_LIR_CALL && !in->call.func_decl && in->call.arg_count == 2) {
+        IronLIR_Instr *ref = emit_def_instr(fn, in->call.func_ptr);
+        const char *name = ref && ref->kind == IRON_LIR_FUNC_REF && ref->func_ref.func_name
+                           ? emit_resolve_func_c_name(ctx, ref->func_ref.func_name) : NULL;
+        size_t n = name ? strlen(name) : 0;
+        if (n < 14 || strncmp(name, "Iron_List_", 10) != 0 || strcmp(name + n - 4, "_get") != 0)
+            return false;
+        *list = in->call.args[0];
+        *index = in->call.args[1];
+    } else {
+        return false;
+    }
+    return emit_type_is_split_list(emit_get_value_type(fn, *list));
+}
+
+static void emit_note_held_elements(EmitCtx *ctx, IronLIR_Func *fn) {
+    hmfree(ctx->held_split_keys);
+    ctx->held_split_keys = NULL;
+    for (int bi = 0; bi < fn->block_count; bi++) {
+        IronLIR_Block *blk = fn->blocks[bi];
+        for (int ii = 0; ii < blk->instr_count; ii++) {
+            IronLIR_Instr *in = blk->instrs[ii];
+            if (in->kind != IRON_LIR_CALL || in->call.func_decl || in->call.arg_count != 3) continue;
+            IronLIR_Instr *ref = emit_def_instr(fn, in->call.func_ptr);
+            if (!ref || ref->kind != IRON_LIR_FUNC_REF || !ref->func_ref.func_name ||
+                strcmp(ref->func_ref.func_name, "$match_hold") != 0)
+                continue;
+            IronLIR_Instr *el = emit_def_instr(fn, in->call.args[0]);
+            IronLIR_Instr *key = emit_def_instr(fn, in->call.args[1]);
+            IronLIR_ValueId lv = IRON_LIR_VALUE_INVALID, iv = IRON_LIR_VALUE_INVALID;
+            if (!key || key->kind != IRON_LIR_ALLOCA || !emit_split_element_read(ctx, fn, el, &lv, &iv))
+                continue;
+            /* The read that only names the element of a `for` variable
+             * (`__for_list[__for_at]`, hir_to_lir.c) is not emitted: the
+             * hold writes the entry out where it is taken, as the view
+             * of such a variable does (emit_note_view_places). The load
+             * of the list is: the hold names the list by it. */
+            if (el->kind == IRON_LIR_GET_INDEX && el->id != in->call.args[2] &&
+                emit_count_uses(fn, el->id) == 1) {
+                hmput(ctx->view_place_only, el->id, true);
+            }
+            /* An interface whose values release nothing has no hold. */
+            if (!iface_needs_glue(ctx, key->alloca.alloc_type, false)) continue;
+            hmput(ctx->held_split_keys, key->id, el->id);
+        }
+    }
+}
+
 static void emit_note_view_places(EmitCtx *ctx, IronLIR_Func *fn) {
     hmfree(ctx->view_place_only);
     ctx->view_place_only = NULL;
@@ -4521,7 +4589,13 @@ void emit_instr(Iron_StrBuf *sb, IronLIR_Instr *instr,
     bool list_site = emit_call_is_checked_list_method(fn, ctx, instr);
     ptrdiff_t lent_before = arrlen(ctx->soa_borrows);
     bool pin_check = emit_stores_iface(fn, instr);
-    if (pin_check || iron_lir_store_replaces_iface(fn, instr)) {
+    /* The key of a hold (hir_to_lir.c, `__held_at`) is a slot of this
+     * function that is written once, with the value an operation is
+     * given (#2033): no method runs on it and no pointer is made into it. */
+    IronLIR_Instr *store_to = instr->kind == IRON_LIR_STORE ? emit_def_instr(fn, instr->store.ptr) : NULL;
+    bool hold_key = store_to && store_to->kind == IRON_LIR_ALLOCA && store_to->alloca.name_hint &&
+                    strcmp(store_to->alloca.name_hint, "__held_at") == 0;
+    if (!hold_key && (pin_check || iron_lir_store_replaces_iface(fn, instr))) {
         /* Replacing an interface value whose payload a running method is
          * using as its receiver panics (iron_recv_pin): check the address of
          * the assignment's target before the assignment. */
@@ -5385,8 +5459,27 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
     /* ── Memory ─────────────────────────────────────────────────────────── */
 
     case IRON_LIR_ALLOCA: {
+        Iron_Type *type = instr->alloca.alloc_type;
+        if (emit_held_split_element(ctx, fn, instr->id) && type &&
+            type->kind == IRON_TYPE_INTERFACE && type->interface.decl) {
+            /* The key of a hold on an element of a list of interface
+             * values (#2033, `$match_hold`): the registry the list is
+             * pinned by, and the copy of a large implementor that the
+             * operation is given. */
+            const char *hic = emit_type_to_c(type, ctx);
+            Iron_IfaceEntry *he = iron_iface_lookup(ctx->iface_reg, type->interface.decl->name);
+            emit_indent(sb, ind);
+            iron_strbuf_appendf(sb, "const void *_hp%u = NULL;\n", (unsigned)instr->id);
+            for (int j = 0; he && j < he->impl_count; j++) {
+                Iron_IfaceImpl *im = &he->impls[j];
+                if (!im->is_alive || !iface_variant_is_indirect(ctx, hic, im->type_name)) continue;
+                emit_indent(sb, ind);
+                iron_strbuf_appendf(sb, "%s _hb%u_%d;\n",
+                                    emit_mangle_name(im->type_name, ctx->arena),
+                                    (unsigned)instr->id, im->tag);
+            }
+        }
         if (instr->alloca.reference_param) {
-            Iron_Type *type = instr->alloca.alloc_type;
             const char *row = column_object(ctx, type);
             ptrdiff_t ri = g_debug_ref_names ? hmgeti(g_debug_ref_names, instr->id) : -1;
             if (ri >= 0) {
@@ -6823,7 +6916,8 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                  * address names the arm. An enum that releases nothing
                  * needs no hold. */
                 bool hold = gname[7] == 'h';
-                if (instr->call.arg_count != (hold ? 2 : 1)) break;
+                bool elem_hold = hold && instr->call.arg_count == 3;
+                if (!elem_hold && instr->call.arg_count != (hold ? 2 : 1)) break;
                 IronLIR_ValueId ka = instr->call.args[hold ? 1 : 0];
                 IronLIR_Instr *kin = (ka != IRON_LIR_VALUE_INVALID &&
                                       ka < (IronLIR_ValueId)arrlen(fn->value_table))
@@ -6845,6 +6939,98 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 if (iface ? !iface_needs_glue(ctx, kit, false) : !enum_needs_glue(ctx, kt, false)) break;
                 if (iface) emit_ensure_iface_glue(ctx, kit, true);
                 const char *kc = emit_type_to_c(iface ? kit : kt, ctx);
+                /* An element of a list of interface values (#2033). The
+                 * list keeps it in the column of its implementor and
+                 * releases it there, so the hold is on the element's entry
+                 * in the order of the list, where Iron_SplitList_<I>_set
+                 * parks the value it replaces (emit_split.c) and which the
+                 * pin of the list keeps where it is. The operation is
+                 * given the bytes in the key, where hir_to_lir.c stored
+                 * the element as it was read. A large implementor is read
+                 * through a pointer into its column, where the last
+                 * element of the column moves in when this one leaves for
+                 * another implementor: the key is given a copy that this
+                 * function keeps instead. What the element owns is kept
+                 * from the key, as for any other place (#2032). */
+                IronLIR_Instr *sel = iface && kt == kit ? emit_held_split_element(ctx, fn, ka) : NULL;
+                IronLIR_ValueId sel_list = IRON_LIR_VALUE_INVALID, sel_index = IRON_LIR_VALUE_INVALID;
+                if (sel && !emit_split_element_read(ctx, fn, sel, &sel_list, &sel_index)) sel = NULL;
+                if (elem_hold && !sel) {
+                    /* A hold without the entry it is on would keep
+                     * nothing: the build fails here. */
+                    emit_indent(sb, ind);
+                    iron_strbuf_appendf(sb, "#error \"hold of a list element without its read\"\n");
+                    break;
+                }
+                if (sel) {
+                    emit_ensure_iface_lent_elem_glue(ctx, kit);
+                    Iron_IfaceEntry *se = iron_iface_lookup(ctx->iface_reg, kit->interface.decl->name);
+                    if (hold) {
+                        bool any = false;
+                        for (int j = 0; se && j < se->impl_count; j++) {
+                            Iron_IfaceImpl *im = &se->impls[j];
+                            if (!im->is_alive || !iface_variant_is_indirect(ctx, kc, im->type_name))
+                                continue;
+                            const char *mc = emit_c_user_identifier(im->type_name, ctx->arena);
+                            emit_indent(sb, ind);
+                            iron_strbuf_appendf(sb, "%sif ((*(%s *)", any ? "else " : "", kc);
+                            emit_receiver_addr(sb, fn, ctx, ka, ctx->current_block_id);
+                            iron_strbuf_appendf(sb, ").tag == %d) { _hb%u_%d = *(*(%s *)", im->tag,
+                                                (unsigned)ka, im->tag, kc);
+                            emit_receiver_addr(sb, fn, ctx, ka, ctx->current_block_id);
+                            iron_strbuf_appendf(sb, ").data.%s; (*(%s *)", mc, kc);
+                            emit_receiver_addr(sb, fn, ctx, ka, ctx->current_block_id);
+                            iron_strbuf_appendf(sb, ").data.%s = &_hb%u_%d; }\n", mc, (unsigned)ka, im->tag);
+                            any = true;
+                        }
+                    }
+                    emit_indent(sb, ind);
+                    iron_strbuf_appendf(sb, "%s_lent_%s_elem((%s *)", kc, hold ? "pin" : "unpin", kc);
+                    emit_receiver_addr(sb, fn, ctx, ka, ctx->current_block_id);
+                    iron_strbuf_appendf(sb, ");\n");
+                    emit_indent(sb, ind);
+                    if (hold) {
+                        /* The list is pinned for as long as the hold lasts,
+                         * by the registry of its buffers as it was read
+                         * with the element: growing it, removing from it,
+                         * clearing or freeing it stops the program, and
+                         * the entries of the order stay where they are. */
+                        iron_strbuf_appendf(sb, "_hp%u = (const void *)(", (unsigned)ka);
+                        emit_expr_to_buf(sb, sel_list, fn, ctx, ctx->current_block_id, 0);
+                        iron_strbuf_appendf(sb, ")._tracked; iron_list_iter_pin(_hp%u);\n", (unsigned)ka);
+                        /* The variable of a loop over an `[I, unordered]`
+                         * list that is read one implementor after another
+                         * (in_split_loop): the list may have no order, and
+                         * the loop does not know the element's entry in
+                         * it. Such a list has no element to assign
+                         * (E0329), and the pin stops everything else that
+                         * releases one. */
+                        IronLIR_Instr *given = emit_def_instr(fn, instr->call.args[2]);
+                        if (ctx->in_split_loop && sel->id != instr->call.args[2] &&
+                            (instr->call.args[2] == ctx->split_loop_item_vid ||
+                             (given && given->kind == IRON_LIR_LOAD &&
+                              given->load.ptr == ctx->split_loop_var_alloca)))
+                            break;
+                        emit_split_note_order_use(ctx, kc);
+                        emit_indent(sb, ind);
+                        iron_strbuf_appendf(sb, "iron_match_hold((const void *)&(");
+                        emit_expr_to_buf(sb, sel_list, fn, ctx, ctx->current_block_id, 0);
+                        iron_strbuf_appendf(sb, ")._order[");
+                        emit_expr_to_buf(sb, sel_index, fn, ctx, ctx->current_block_id, 0);
+                        iron_strbuf_appendf(sb, "], (const void *)");
+                        emit_receiver_addr(sb, fn, ctx, ka, ctx->current_block_id);
+                        iron_strbuf_appendf(sb, ");\n");
+                    } else {
+                        iron_strbuf_appendf(sb, "{ void *_mp = iron_match_unhold((const void *)");
+                        emit_receiver_addr(sb, fn, ctx, ka, ctx->current_block_id);
+                        iron_strbuf_appendf(sb, "); if (_mp) { %s_drop((%s *)_mp); "
+                                                "iron_match_parked_free(_mp, _Alignof(%s)); } }\n",
+                                            kc, kc, kc);
+                        emit_indent(sb, ind);
+                        iron_strbuf_appendf(sb, "iron_list_iter_unpin(_hp%u);\n", (unsigned)ka);
+                    }
+                    break;
+                }
                 if (iface) {
                     /* What the lent value owns is kept with the hold
                      * (#2032): the key takes the bytes of the place when
@@ -13674,6 +13860,7 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
             ctx->inline_eligible = ctx->opt_info->inline_eligible;
         }
         emit_note_view_places(ctx, fn);
+        emit_note_held_elements(ctx, fn);
     }
 
     /* -- Phase 49: Pre-populate split_collection_ids for ARRAY_LIT instructions

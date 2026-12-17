@@ -150,6 +150,16 @@ pf_borrow.BorrowGen) that returns the body of `scenario()`:
            Accepted in the default mode, run under valgrind with its
            numbers checked; drawn only when PF_BORROW_AREAS names it.
 
+  ifaceelem an element of a list of interface values lent by value to a
+           function of the program while the element is replaced by a
+           function value, the callee or a later operand (#2033). The
+           element is held by its entry in the order of the list and the
+           list is pinned: a replacement, a `reverse()` and a push within
+           the capacity run and the callee reads what it was lent; `clear`,
+           `remove`, `insert`, growing and a new list stop at the pin.
+           Accepted in the default mode, run under valgrind with its
+           numbers checked; drawn only when PF_BORROW_AREAS names it.
+
   elemview  `elemwrite` with a view (#2204): the loop is over a view of the
            list, or the element is written through a writable view of it.
 
@@ -5744,6 +5754,237 @@ def area_ifaceowned(g):
     return b
 
 
+def area_ifaceelem(g):
+    """An element of a list of interface values lent by value to an
+    operation while code the operation runs replaces the element (#2033).
+    Such a list keeps a column for each implementor and an order of
+    entries that say where each element is: the element has no one
+    address and is released in its column. The generated code holds the
+    element by its entry in the order, parks what an assignment of the
+    element would release, and pins the list for as long as the hold
+    lasts.
+
+    `size` is the implementor that is lent: `small`, kept in the interface
+    value, or `large`, which the list lends through a pointer into its
+    column (the operation is given a copy the caller keeps). `route` is
+    the list: a global, a list behind a handle (`field`), a list in an
+    element of a global list (`nested`). `read` is how the element is
+    named: `xs[i]` (`index`), at an index a call computes (`computed`),
+    `xs.get(i)` (`get`), `xs.get_unchecked(i)` (`unchecked`), the variable
+    of a loop over the list (`forvar`).
+    `site` is the operation: an argument of a function that runs a
+    function value and reads its parameter (`arg`), the same reading
+    through a type match (`match`), an optional parameter (`opt`), an
+    argument before a later one that runs the change (`later`), a
+    function that assigns the element itself (`callee`, a global list
+    only), a method of the interface called on the element, which makes
+    the change and then reads `self` (`method`, a global list only). `wrap`
+    puts the operation in an interpolation, after another call on the
+    list (`interp`). `op` is the change. The run goes to its end and the callee read
+    what it was lent: another implementor (`dot`), the same one
+    (`refill`), the element and the last of its column, more than once
+    (`twice`), `reverse()` and the element where it then lies (`reverse`),
+    a push within the capacity and the element (`pushfit`). The run stops
+    at the pin of the list: `clear`, `remove`, `insert`, growing past the
+    capacity (`grow`), a new list in the place (`renew`). `how`: once
+    (`direct`) or in a loop of three rounds, each reading what the round
+    before left (`loop`).
+
+    The route `unordered` is a global `[IShow, unordered]`, whose loop reads
+    one implementor after another and which has no element to assign: every
+    element is lent from the variable of the loop, and the change is one
+    push within the capacity (`pushonce`, the run goes to its end) or
+    `clear`, `grow`, `renew` (the run stops at the pin).
+
+    Every program checks what the callee read against what the element
+    held when it was lent, and the test runs it under valgrind
+    (PF_BORROW_MEMCHECK): a read of freed memory, a leak of the parked
+    value, a wrong value, a run past a list that moved and a stop where
+    nothing moved all fail. Near miss (`g.safe`): another element is
+    replaced (`other`)."""
+    g.family = 'ifaceelem'
+    KEPT = ('dot', 'refill', 'twice', 'reverse', 'pushfit')
+    STOPS = ('clear', 'remove', 'insert', 'grow', 'renew')
+    size = g.pick('small', 'large')
+    route = g.pick('global', 'global', 'field', 'nested')
+    read = g.pick('index', 'index', 'computed', 'get', 'unchecked', 'forvar')
+    site = g.pick('arg', 'arg', 'match', 'opt', 'later', 'callee')
+    op = g.pick(*(KEPT + KEPT + STOPS))
+    how = g.pick('direct', 'direct', 'loop')
+    near = g.pick(None, None, None, 'other')
+    idx = g.pick(0, 2)
+    # (drawn after the choices above, which stay what they were)
+    wrap = g.pick('plain', 'plain', 'interp')
+    extra = g.pick(None, None, None, 'method', 'unordered', 'unordered')
+    if extra == 'method':
+        site = 'method'
+    if site in ('callee', 'method'):
+        route = 'global'
+    unordered = extra == 'unordered'
+    if unordered:
+        route, read, how, near = 'unordered', 'forvar', 'direct', None
+        site = 'arg' if site == 'callee' else site
+        op = g.pick('pushonce', 'pushonce', 'clear', 'grow', 'renew')
+    stops = op in STOPS
+    if stops:
+        near, how = None, 'direct'
+    if near == 'other' and op not in ('dot', 'refill'):
+        op = 'dot'
+
+    pad = ''.join(f'    val p{k}: Int\n' for k in range(12)) if size == 'large' else ''
+    padv = '0, ' * 12 if size == 'large' else ''
+    full = lambda k: f'ILab({padv}{k}, [{k}, 2, 3])'
+    poke = site == 'method'
+    g.tops.append('interface IShow {\n    readonly func first() -> Int\n'
+                  + ('    readonly func poke() -> Int\n' if poke else '') + '}')
+    g.tops.append('object ILab impl IShow {\n' + pad + '    val n: Int\n    val parts: [Int]\n'
+                  '    readonly func first() -> Int { return self.parts[0] }\n'
+                  + ('    readonly func poke() -> Int {\n        ielem()\n        return self.parts[0]\n    }\n'
+                     if poke else '') + '}')
+    g.tops.append('object IDot impl IShow {\n    val n: Int\n'
+                  '    readonly func first() -> Int { return self.n }\n'
+                  + ('    readonly func poke() -> Int {\n        ielem()\n        return self.n\n    }\n'
+                     if poke else '') + '}')
+    g.tops.append('func ibeats(s: String, want: String) {\n    if s != want {\n        println("{inone[5]}")\n    }\n}')
+    g.tops.append('var inone: [Int] = []')
+    g.tops.append('func ibeat(n: Int, want: Int) {\n    if n != want {\n        println("{inone[5]}")\n    }\n}')
+    g.tops.append('func irun(f: func() -> Void) {\n    f()\n}')
+    g.tops.append('func icall(f: func() -> Void) -> Int {\n    f()\n    return 0\n}')
+    g.tops.append('func ione() -> Int {\n    return 1\n}')
+    if site == 'match':
+        g.tops.append('func iread(a: IShow, f: func() -> Void) -> Int {\n    match a {\n'
+                      '        ILab(l) -> {\n            irun(f)\n            return l.parts[0]\n        }\n'
+                      '        IDot(d) -> {\n            irun(f)\n            return d.n\n        }\n    }\n'
+                      '    return 0\n}')
+    else:
+        g.tops.append('func iread(a: IShow, f: func() -> Void) -> Int {\n    irun(f)\n    return a.first()\n}')
+    g.tops.append('func iread_opt(a: IShow?, f: func() -> Void) -> Int {\n    if a != null {\n'
+                  '        return iread(a, f)\n    }\n    irun(f)\n    return -1\n}')
+    g.tops.append('func ipair(a: IShow, n: Int) -> Int {\n    return a.first() + n\n}')
+    g.tops.append('object IShelf {\n    var items: [IShow]\n    init() {\n        self.items = []\n    }\n}')
+
+    b = Body()
+    L = Body(1)
+    params, call = '', 'iscene()'
+    if route == 'unordered':
+        g.tops.append('var gxs: [IShow, unordered] = []')
+        g.tops.append('var igate = 0')
+        xs, own = 'gxs', 'gxs'
+    elif route == 'global':
+        g.tops.append('var gxs: [IShow] = []')
+        xs, own = 'gxs', 'gxs'
+    elif route == 'field':
+        params, call = 'a: shared IShelf', 'iscene(ih)'
+        b.line('val ih = shared IShelf()')
+        xs, own = 'a.items', 'ih.items'
+    else:
+        g.tops.append('var grows: [IShelf] = []')
+        b.line('grows.push(IShelf())')
+        b.line('grows.push(IShelf())')
+        xs, own = 'grows[1].items', 'grows[1].items'
+    for v in (full(1), 'IDot(9)', full(2), full(3)):
+        b.line(f'{own}.push({v})')
+
+    t = 3 if near == 'other' else idx
+    fresh = 'IDot(50)' if op in ('dot', 'reverse', 'pushfit') else full(50)
+    if op in ('dot', 'refill'):
+        change = [f'{xs}[{t}] = {fresh}']
+    elif op == 'twice':
+        change = [f'{xs}[{idx}] = IDot(60)', f'{xs}[3] = IDot(61)', f'{xs}[{idx}] = {full(62)}',
+                  f'{xs}[3] = {full(3)}', f'{xs}[{idx}] = {fresh}']
+    elif op == 'reverse':
+        # the list has four elements here: a `pushfit` never comes with it
+        change = [f'{xs}.reverse()', f'{xs}[{3 - idx}] = {fresh}', f'{xs}.reverse()']
+    elif op == 'pushonce':
+        change = [f'if igate == 0 {{\n    igate = 1\n    {xs}.push(IDot(70))\n}}']
+    elif op == 'pushfit':
+        change = [f'{xs}.push(IDot(70))', f'{xs}[{idx}] = {fresh}']
+    elif op == 'clear':
+        change = [f'{xs}.clear()']
+    elif op == 'remove':
+        change = [f'val gone = {xs}.remove({idx})']
+    elif op == 'insert':
+        change = [f'{xs}.insert(0, IDot(71))']
+    elif op == 'grow':
+        change = [f'for gi in range(200) {{\n    {xs}.push(IDot(gi))\n}}']
+    else:
+        change = [f'{xs} = []']
+    lines = '\n'.join('    ' + ln for c in change for ln in c.split('\n'))
+    if site == 'callee':
+        g.tops.append(f'func iself(a: IShow) -> Int {{\n{lines}\n    return a.first()\n}}')
+        fv = None
+    elif route == 'field':
+        L.line('val mf = func() {\n' + lines + '\n}')
+        fv = 'mf'
+    else:
+        g.tops.append(f'func ielem() {{\n{lines}\n}}')
+        fv = 'ielem'
+    g.tag(size, route, read, site, op, how, wrap, near or 'breaks')
+
+    place = {'index': f'{xs}[{idx}]', 'computed': f'{xs}[ione() + {idx - 1}]',
+             'get': f'{xs}.get({idx})', 'unchecked': f'{xs}.get_unchecked({idx})',
+             'forvar': 'ms'}[read]
+    if site == 'callee':
+        use = f'iself({place})'
+    elif site == 'method':
+        use = f'{place}.poke()'
+    elif site == 'later':
+        use = f'ipair({place}, icall({fv}))'
+    elif site == 'opt':
+        use = f'iread_opt({place}, {fv})'
+    else:
+        use = f'iread({place}, {fv})'
+    L.line(f'var mwant = {idx + 1 if idx == 0 else 2}')
+    def beat(v, want):
+        if wrap == 'interp':
+            # the element before it is read by a call of the same line
+            L.line(f'ibeats("{{ione()}}:{{{v}}}", "1:{{{want}}}")')
+        else:
+            L.line(f'ibeat({v}, {want})')
+    def once():
+        if unordered:
+            # every element is lent; each call reads the one it was given
+            L.line('var mt = 0')
+            L.open(f'for ms in {xs}')
+            L.line(f'mt += {use}')
+            L.close()
+            beat('mt', 15)
+        elif read == 'forvar':
+            L.line('var mk = 0')
+            L.open(f'for ms in {xs}')
+            L.open(f'if mk == {idx}')
+            beat(use, 'mwant')
+            L.close()
+            L.line('mk += 1')
+            L.close()
+        else:
+            beat(use, 'mwant')
+    if how == 'loop':
+        L.line('var mi = 0')
+        L.open('while mi < 3')
+        once()
+        if near != 'other':
+            L.line('mwant = 50')
+        L.line('mi += 1')
+        L.close()
+    else:
+        once()
+    if not stops and not unordered:
+        # what the list holds afterwards
+        L.line(f'ibeat({xs}[{idx}].first(), {"mwant" if near == "other" else 50})')
+        L.line(f'ibeat({xs}[3].first(), {50 if near == "other" else 3})')
+        L.line(f'ibeat({xs}[1].first(), 9)')
+    L.line('return 0')
+    body = '\n'.join(L.lines)
+    g.tops.append(f'func iscene({params}) -> Int {{\n{body}\n}}')
+    b.line(f'ibeat({call}, 0)')
+    b.line('println("done")')
+    g.safe = near is not None
+    g.must = False
+    g.expect = 'stop' if stops else 'kept'
+    return b
+
+
 AREAS = {'lang': area_lang, 'iter2': area_iter, 'conc': area_conc, 'shapes': area_shapes,
          'views': area_views, 'comptime': area_comptime, 'stdlib': area_stdlib}
 # against the 11 of pf_borrow's own families (life 5, iter 3, consume 2,
@@ -5758,7 +5999,7 @@ OWN = {'operand': area_operand, 'chanlocal': area_chanlocal, 'chanreach': area_c
        'matchheld': area_matchheld, 'matchmoved': area_matchmoved, 'typeview': area_typeview, 'ifaceheld': area_ifaceheld,
        'typeptr': area_typeptr, 'typefor': area_typefor, 'carried': area_carried,
        'elemwrite': area_elemwrite, 'elemview': area_elemview, 'operandlent': area_operandlent,
-       'ifaceowned': area_ifaceowned, 'forkept': area_forkept}
+       'ifaceowned': area_ifaceowned, 'forkept': area_forkept, 'ifaceelem': area_ifaceelem}
 
 
 def choose(g):
@@ -5942,8 +6183,9 @@ def settle(g, res):
         elif st != 'missed':
             res['detail'] = f'a kept operand: {st} ({",".join(g.tags)}): {res.get("detail", "")}'
             st = res['status'] = 'missed'
-    if g.family == 'ifaceowned':
-        # accepted without a flag (area_ifaceowned). A counted part is
+    if g.family in ('ifaceowned', 'ifaceelem'):
+        # accepted without a flag (area_ifaceowned, and area_ifaceelem, where
+        # the buffer is the list the element is lent out of). A counted part is
         # retained: the run goes to its end with the numbers the callee was
         # lent. A buffer that moves or is freed is pinned: the run stops at
         # the pin. What the checker says of the call is not this area's
