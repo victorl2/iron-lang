@@ -71,6 +71,7 @@ void test_dns_bad_host(void) {
     TEST_ASSERT_EQUAL_INT_MESSAGE(0, (int)r.v0.count,
         "bad host should return empty address list");
     if (r.v0.items) free(r.v0.items);
+    iron_string_release(&name);   /* 38 bytes: a heap copy, the test's own */
 }
 
 /* ── Test 3: synthetic slow worker + abandoned-flag timeout path ─────── */
@@ -151,6 +152,51 @@ void test_dns_timeout_synthetic(void) {
     if (r.v0.items) free(r.v0.items);
 }
 
+/* ── A worker that finishes as the caller's time runs out (#1852) ─────── */
+
+/* Holds the caller of a lookup until its worker has finished, which is the
+ * schedule a busy machine produces by itself: the lookup then finds its
+ * time up with the answer already handed over. */
+static atomic_int g_worker_hung;
+
+static void wait_for_the_worker(Iron_PoolWait *w) {
+    uint64_t t0 = Iron_monotonic_now_ms();
+    while (!Iron_poolwait_completed(w)) {
+        if (Iron_monotonic_now_ms() - t0 >= 120000) {
+            atomic_store(&g_worker_hung, 1);
+            return;
+        }
+        test_pause_ms(1);
+    }
+}
+
+void test_dns_worker_finished_at_the_deadline(void) {
+    int leaked_before = Iron_pool_leaked_count(Iron_io_pool);
+    atomic_store(&g_worker_hung, 0);
+    iron_net_test_before_dns_deadline(wait_for_the_worker);
+    for (int i = 0; i < 8; i++) {
+        Iron_Result_AddressList_NetError r =
+            Iron_Net_lookup_host_result(make_iron_string("localhost"), 0);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(IRON_ERR_NET_TIMEOUT, r.v1.code,
+            "a lookup without a budget is a timeout, answered or not");
+        TEST_ASSERT_EQUAL_INT_MESSAGE(0, (int)r.v0.count,
+            "a timeout carries no addresses");
+    }
+    iron_net_test_before_dns_deadline(NULL);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, atomic_load(&g_worker_hung),
+        "hung: a lookup of localhost did not finish within 120 s");
+    /* No worker was stuck, so none is counted as leaked; before the fix
+     * each of these lookups counted one and freed neither its job, its
+     * wait nor its addresses (the leak detectors of test_leak_check and
+     * of the sanitizer jobs see that part). */
+    TEST_ASSERT_EQUAL_INT_MESSAGE(leaked_before, Iron_pool_leaked_count(Iron_io_pool),
+        "a worker that finished is not a leaked worker");
+    Iron_Result_AddressList_NetError r =
+        Iron_Net_lookup_host_result(make_iron_string("localhost"), 60000);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, r.v1.code, "the next lookup succeeds");
+    if (r.v0.items) free(r.v0.items);
+}
+
 /* ── Test 4: concurrent lookups ───────────────────────────────────────── */
 
 #ifndef _WIN32
@@ -215,6 +261,7 @@ int main(void) {
     RUN_TEST(test_dns_localhost);
     RUN_TEST(test_dns_bad_host);
     RUN_TEST(test_dns_timeout_synthetic);
+    RUN_TEST(test_dns_worker_finished_at_the_deadline);
     RUN_TEST(test_dns_concurrent_lookups);
     RUN_TEST(test_dns_runs_on_io_pool);
     return UNITY_END();

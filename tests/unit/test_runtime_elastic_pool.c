@@ -219,6 +219,33 @@ void test_poolwait_completes(void) {
     Iron_poolwait_destroy(w);
 }
 
+/* Who owns the result when the caller stops waiting (#1852): the worker
+ * when it has not finished, the caller when it has. */
+static int g_destroyed;
+static void count_destroyed(void *p) { (void)p; g_destroyed++; }
+
+void test_poolwait_abandoned_before_the_worker_finishes(void) {
+    Iron_PoolWait *w = Iron_poolwait_create();
+    int result = 0;
+    g_destroyed = 0;
+    TEST_ASSERT_TRUE_MESSAGE(Iron_poolwait_set_abandoned(w),
+        "the worker has not finished: the result is the worker's");
+    Iron_poolwait_worker_finish(w, &result, count_destroyed);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, g_destroyed, "the worker destroys the result");
+    Iron_poolwait_destroy(w);
+}
+
+void test_poolwait_abandoned_after_the_worker_finished(void) {
+    Iron_PoolWait *w = Iron_poolwait_create();
+    int result = 0;
+    g_destroyed = 0;
+    Iron_poolwait_worker_finish(w, &result, count_destroyed);
+    TEST_ASSERT_FALSE_MESSAGE(Iron_poolwait_set_abandoned(w),
+        "the worker has finished: the result is the caller's");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, g_destroyed, "nothing destroyed it");
+    Iron_poolwait_destroy(w);
+}
+
 void test_pool_mark_one_leaked(void) {
     Iron_Pool *p = Iron_elastic_pool_create("test-leaked", 4, 100);
     TEST_ASSERT_NOT_NULL(p);
@@ -249,6 +276,8 @@ int main(void) {
     RUN_TEST(test_elastic_grow_shrink);
     RUN_TEST(test_poolwait_timeout);
     RUN_TEST(test_poolwait_completes);
+    RUN_TEST(test_poolwait_abandoned_before_the_worker_finishes);
+    RUN_TEST(test_poolwait_abandoned_after_the_worker_finished);
     RUN_TEST(test_pool_mark_one_leaked);
     return UNITY_END();
 }
