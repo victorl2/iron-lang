@@ -7,6 +7,8 @@
 #     which calls do, and why the others do not (IRON_KEEP_MOVE_REPORT=2):
 #     the lines are NAME.moves, so a copy that stops being elided, or one
 #     that starts to be where it must not, fails here;
+#   - a build that is not asked for the report makes the same C: what the
+#     pass does may not depend on whether it says so;
 #   - a build without the pass (IRON_LIR_SKIP=keepmove), a --no-optimize
 #     build and a --debug build make no owning form;
 #   - every build prints NAME.expected: the pass changes no output, and
@@ -32,6 +34,16 @@ for src in "$dir"/*.iron; do
         cat "$out/$name.on.log"; echo "keep_move: $name does not build"; fail=1; continue
     fi
     grep '^keep-move: ' "$out/$name.on.log" | sed -e 's/^keep-move: //' -e "s|^.*/$name\.iron:|$name.iron:|" > "$out/$name.moves"
+    # the same program, reported or not
+    mkdir -p "$out/$name.c1" "$out/$name.c2"
+    abs=$(cd "$(dirname "$src")" && pwd)/$name.iron
+    (cd "$out/$name.c1" && IRON_KEEP_MOVE_REPORT=2 "$ironc" build --emit-c "$abs" > /dev/null 2>&1)
+    (cd "$out/$name.c2" && "$ironc" build --emit-c "$abs" > /dev/null 2>&1)
+    c1=$(find "$out/$name.c1" -name '*.c' | head -1)
+    c2=$(find "$out/$name.c2" -name '*.c' | head -1)
+    if [ -z "$c1" ] || [ -z "$c2" ] || ! cmp -s "$c1" "$c2"; then
+        echo "keep_move: $name: the build that reports and the build that does not make different C"; fail=1
+    fi
     # without it
     if ! IRON_LIR_SKIP=keepmove IRON_KEEP_MOVE_REPORT=2 "$ironc" build "$src" -o "$out/$name.off" > "$out/$name.off.log" 2>&1; then
         cat "$out/$name.off.log"; echo "keep_move: $name does not build without the pass"; fail=1; continue

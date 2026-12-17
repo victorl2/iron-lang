@@ -77,6 +77,7 @@ typedef struct {
     KmFlag               *may_addr;       /* 1: no, 2: yes */
     KmParams             *params;
     KmNames              *failed;         /* owning forms that could not be made */
+    KmNames              *made;           /* the owning forms the pass made */
     KmNames              *denied;         /* passings-on refused to end a cycle */
     KmForward            *forwards;       /* stb_ds */
 } Km;
@@ -138,8 +139,10 @@ static IronLIR_Func *km_func(Km *c, const char *name) {
     return i >= 0 ? c->by_name[i].value : NULL;
 }
 
-static bool km_is_owning_form(const char *name) {
-    return name && strstr(name, KM_SUFFIX) != NULL;
+/* The function is an owning form the pass made. (Not: its name looks like
+ * one. A program may name a function `add__own2`.) */
+static bool km_is_owning_form(Km *c, const char *name) {
+    return name && shgeti(c->made, name) >= 0;
 }
 
 /* ── Quiet types ─────────────────────────────────────────────────────────── */
@@ -700,7 +703,7 @@ static bool km_param_candidate(Km *c, const IronLIR_Func *fn, int k) {
         return false;
     /* A lifted body is called through a closure; an owning form is not
      * given another one. */
-    if (strncmp(fn->name, "__", 2) == 0 || km_is_owning_form(fn->name)) return false;
+    if (strncmp(fn->name, "__", 2) == 0 || km_is_owning_form(c, fn->name)) return false;
     if (fn->param_is_var && fn->param_is_var[k]) return false;
     if (fn->param_is_lent && fn->param_is_lent[k]) return false;
     if (fn->param_hold && fn->param_hold[k]) return false;
@@ -839,7 +842,7 @@ static int km_forward_arg(Km *c, IronLIR_Func *fn, const IronLIR_Block *blk, int
     const IronLIR_Instr *in = blk->instrs[i];
     if (in->kind != IRON_LIR_CALL || in->call.param_copy) return -1;
     const char *n = km_call_name(fn, in);
-    if (!n || n[0] == '$' || km_is_owning_form(n)) return -1;
+    if (!n || n[0] == '$' || km_is_owning_form(c, n)) return -1;
     IronLIR_Func *g = km_func(c, n);
     if (!g || g->is_extern || g->block_count == 0 || g->param_count != in->call.arg_count)
         return -1;
@@ -891,28 +894,32 @@ static int km_forward_arg(Km *c, IronLIR_Func *fn, const IronLIR_Block *blk, int
     return gp->sites ? at : -1;
 }
 
+/* The function copies parameter k whole, or gives it to a function of the
+ * module: the only places a hand-over site can be. */
+static bool km_param_kept_or_passed(Km *c, const IronLIR_Func *fn, int k) {
+    IronLIR_ValueId pv = (IronLIR_ValueId)(k + 1);
+    for (int b = 0; b < fn->block_count; b++)
+        for (int i = 0; i < fn->blocks[b]->instr_count; i++) {
+            const IronLIR_Instr *in = fn->blocks[b]->instrs[i];
+            if (in->kind != IRON_LIR_CALL) continue;
+            if (in->call.param_copy == k + 1) return true;
+            const char *n = km_call_name(fn, in);
+            if (!n || n[0] == '$') continue;
+            for (int a = 0; a < in->call.arg_count; a++)
+                if (in->call.args[a] == pv && km_func(c, n) != NULL) return true;
+        }
+    return false;
+}
+
 /* The copies of parameter k after which the function reads neither the
  * parameter nor anything it read out of it, and the calls that pass it on
  * to a function that keeps it under the same condition (stb_ds, NULL for
  * none). */
 static IronLIR_Instr **km_param_sites(Km *c, IronLIR_Func *fn, int k) {
-    if (!km_param_candidate(c, fn, k)) return NULL;
+    if (!km_param_kept_or_passed(c, fn, k) || !km_param_candidate(c, fn, k)) return NULL;
     IronLIR_ValueId slot = km_param_slot(fn, k);
     if (slot == IRON_LIR_VALUE_INVALID || !km_slot_written_once(fn, slot)) return NULL;
     if (!iron_type_equals(km_def(fn, slot)->alloca.alloc_type, fn->params[k].type)) return NULL;
-
-    bool any = false;
-    IronLIR_ValueId pv = (IronLIR_ValueId)(k + 1);
-    for (int b = 0; b < fn->block_count && !any; b++)
-        for (int i = 0; i < fn->blocks[b]->instr_count && !any; i++) {
-            const IronLIR_Instr *in = fn->blocks[b]->instrs[i];
-            if (in->kind != IRON_LIR_CALL) continue;
-            any = in->call.param_copy == k + 1;
-            const char *n = km_call_name(fn, in);
-            for (int a = 0; !any && n && n[0] != '$' && a < in->call.arg_count; a++)
-                any = in->call.args[a] == pv && km_func(c, n) != NULL;
-        }
-    if (!any) return NULL;
 
     KmReach r = km_reach_new(fn);
     IronLIR_Instr **sites = NULL;
@@ -1133,7 +1140,11 @@ static IronLIR_Func *km_owning_form(Km *c, IronLIR_Func *fn, uint32_t mask) {
     if (!name) return NULL;
     snprintf(name, nl, "%s%s", fn->name, suffix);
     IronLIR_Func *have = km_func(c, name);
-    if (have) return have;
+    if (have) {
+        /* A function of the program with the very name the form would
+         * take is not the form: the callers keep calling the original. */
+        return km_is_owning_form(c, name) ? have : NULL;
+    }
     if (shgeti(c->failed, name) >= 0) return NULL;
 
     IronLIR_Func *vf = c->lower_again ? c->lower_again(c->lower_ctx, fn, name) : NULL;
@@ -1144,8 +1155,8 @@ static IronLIR_Func *km_owning_form(Km *c, IronLIR_Func *fn, uint32_t mask) {
     IronLIR_ValueId slots[KM_MAX_PARAMS];
     for (int k = 0; ok && k < fn->param_count && k < KM_MAX_PARAMS; k++) {
         if (!(mask & (1u << k))) continue;
-        /* (The name of the new function says it is an owning form, which
-         * km_param_candidate refuses: ask under the old one.) */
+        /* (The denials of km_forward_arg are kept under the name of the
+         * original: ask under it.) */
         const char *vn = vf->name;
         vf->name = fn->name;
         sites[k] = km_param_sites(c, vf, k);
@@ -1186,6 +1197,7 @@ static IronLIR_Func *km_owning_form(Km *c, IronLIR_Func *fn, uint32_t mask) {
         return NULL;
     }
     shput(c->by_name, name, vf);
+    shput(c->made, name, true);
     /* It makes a pointer exactly where fn does. */
     ptrdiff_t ai = hmgeti(c->may_addr, fn);
     hmput(c->may_addr, vf, (uint8_t)(ai >= 0 ? c->may_addr[ai].value : 2));
@@ -1200,7 +1212,7 @@ static int km_visit_call(Km *c, IronLIR_Func *fn, int b, int i) {
     IronLIR_Block *blk = fn->blocks[b];
     IronLIR_Instr *call = blk->instrs[i];
     const char *n = km_call_name(fn, call);
-    if (!n || n[0] == '$' || km_is_owning_form(n)) return i + 1;
+    if (!n || n[0] == '$' || km_is_owning_form(c, n)) return i + 1;
     IronLIR_Func *callee = km_func(c, n);
     if (!callee || callee->is_extern || callee->block_count == 0 ||
         callee->param_count != call->call.arg_count)
@@ -1328,7 +1340,7 @@ static void km_explain_passing(Km *c, IronLIR_Func *fn, IronLIR_Instr *in) {
 /* One line for each copy of a whole parameter in fn: whether it can hand
  * the parameter over, and why not. */
 static void km_explain_copies(Km *c, IronLIR_Func *fn) {
-    if (fn->is_extern || !fn->name || km_is_owning_form(fn->name)) return;
+    if (fn->is_extern || !fn->name || km_is_owning_form(c, fn->name)) return;
     for (int b = 0; b < fn->block_count; b++) {
         IronLIR_Block *blk = fn->blocks[b];
         for (int i = 0; i < blk->instr_count; i++) {
@@ -1393,8 +1405,19 @@ void iron_lir_move_kept_copies(IronLIR_Module *module, Iron_Program *program,
     }
     if (any) {
         km_compute_may_addr(&c);
-        /* (Before any call is changed: the functions as they were lowered.) */
+        /* Every parameter is read before any call is changed: a call
+         * that already goes to an owning form (a temporary given beside
+         * the parameter) would no longer be read as one that passes the
+         * parameter on, and what the pass does would depend on the order
+         * of the functions and on whether it reports. */
         int first_count = module->func_count;
+        for (int fi = 0; fi < first_count; fi++) {
+            IronLIR_Func *fn = module->funcs[fi];
+            if (fn->is_extern || fn->block_count == 0) continue;
+            for (int k = 0; k < fn->param_count && k < KM_MAX_PARAMS; k++)
+                if (km_param_kept_or_passed(&c, fn, k) && km_param_candidate(&c, fn, k))
+                    (void)km_param(&c, fn, k);
+        }
         for (int fi = 0; c.explain && fi < first_count; fi++)
             km_explain_copies(&c, module->funcs[fi]);
         /* The list grows by the owning forms, whose calls are visited too. */
@@ -1421,6 +1444,7 @@ void iron_lir_move_kept_copies(IronLIR_Module *module, Iron_Program *program,
     shfree(c.by_name);
     shfree(c.copy_methods);
     shfree(c.failed);
+    shfree(c.made);
     shfree(c.denied);
     arrfree(c.forwards);
 }

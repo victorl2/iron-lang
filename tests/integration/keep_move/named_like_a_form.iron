@@ -1,0 +1,50 @@
+// A program may name a function the way the compiler names an owning form
+// (#2034): `add__own2` beside `add`. Such a function is the program's and
+// is never called in place of the form; the calls of `add` and `keep` go on
+// calling the originals, which copy.
+object Row {
+    var id: Int
+    var cells: [Float]
+    init(id: Int, cells: [Float]) {
+        self.id = id
+        self.cells = cells.copy()
+    }
+}
+
+object Table {
+    var rows: [Row]
+    init() {
+        self.rows = []
+    }
+    func add(r: Row) {
+        self.rows.push(r.copy())
+    }
+    func add__own2(r: Row) {
+        println("the other method {r.id}")
+    }
+    // No function has the name of this one's owning form: handed over.
+    func add_last(r: Row) {
+        self.rows.push(r.copy())
+    }
+}
+
+func keep(var t: Table, r: Row) {
+    t.rows.push(r.copy())
+}
+
+func keep__own2(var t: Table, r: Row) {
+    println("the other function {r.id}")
+}
+
+func main() {
+    var t = Table()
+    t.add(Row(1, [1.5]))
+    keep(t, Row(2, [2.5]))
+    t.add_last(Row(3, [3.5]))
+    t.add__own2(Row(4, []))
+    keep__own2(t, Row(5, []))
+    t.rows[0].cells.push(9.5)
+    for r in t.rows {
+        println("row {r.id} {r.cells.len()}")
+    }
+}

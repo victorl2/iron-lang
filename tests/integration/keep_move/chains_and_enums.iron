@@ -122,6 +122,14 @@ object Table {
         self.name_all(names)
         self.names.push("end")
     }
+    func add_two(a: Row, b: Row) {
+        self.rows.push(a.copy())
+        self.rows.push(b.copy())
+    }
+    // Passes the row on beside a temporary: both are handed over.
+    func wrap_two(r: Row) {
+        self.add_two(r, Row(55, [5.5]))
+    }
     func add_cell(c: Cell) {
         self.cells.push(c.copy())
     }
@@ -184,6 +192,7 @@ func main() {
     t.add_if(Row(5, [5.5]), true)
     t.add_if(Row(6, [6.5]), false)
     t.add_after(Row(7, [7.5]), 2)
+    t.wrap_two(Row(54, [5.5, 6.5]))
     val kept = Row(8, [8.5])
     t.wrap(kept)
     val lent = Row(9, [9.5])
