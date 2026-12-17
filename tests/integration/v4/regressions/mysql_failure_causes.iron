@@ -62,7 +62,6 @@ func show(e: MysqlError) -> String {
 
 func show_read(e: MysqlReadError) -> String {
     return match e {
-        MysqlReadError.Null -> "Null"
         MysqlReadError.Conversion(from, wanted) -> "Conversion({from}, {wanted})"
     }
 }
@@ -102,13 +101,6 @@ func result(r: Result[MysqlResult, MysqlError]) -> String {
     }
 }
 
-func int_cell(r: Result[Int, MysqlReadError]) -> String {
-    return match r {
-        Result.Ok(v) -> "{v}"
-        Result.Err(e) -> show_read(e)
-    }
-}
-
 func opt_int_cell(r: Result[Int?, MysqlReadError]) -> String {
     return match r {
         Result.Ok(v) -> shown_int(v)
@@ -121,13 +113,6 @@ func shown_int(v: Int?) -> String {
         return "null"
     }
     return "{v}"
-}
-
-func text_cell(r: Result[String, MysqlReadError]) -> String {
-    return match r {
-        Result.Ok(v) -> "<{v}>"
-        Result.Err(e) -> show_read(e)
-    }
 }
 
 func opt_text_cell(r: Result[String?, MysqlReadError]) -> String {
@@ -144,11 +129,18 @@ func shown_text(v: String?) -> String {
     return "<{v}>"
 }
 
-func date_cell(r: Result[MysqlDateTime, MysqlReadError]) -> String {
+func date_cell(r: Result[MysqlDateTime?, MysqlReadError]) -> String {
     return match r {
-        Result.Ok(v) -> v.to_string()
+        Result.Ok(v) -> shown_date(v)
         Result.Err(e) -> show_read(e)
     }
+}
+
+func shown_date(v: MysqlDateTime?) -> String {
+    if v == null {
+        return "null"
+    }
+    return v.to_string()
 }
 
 func value_cell(r: Result[MysqlValue, MysqlReadError]) -> String {
@@ -421,37 +413,34 @@ func after_close(cfg: MysqlConfig) -> Result[Void, MysqlError] {
 func reading(cfg: MysqlConfig) -> Result[Void, MysqlError] {
     var conn = try Mysql.connect(cfg)
     val res = try conn.query("SELECT id, name, at FROM t")
-    println("get_int: {int_cell(res.get_int(0, 0))}")
-    println("get_int, a text: {int_cell(res.get_int(0, 1))}")
-    println("get_int, SQL NULL: {int_cell(res.get_int(1, 1))}")
     println("int: {opt_int_cell(res.int(0, 0))}")
     println("int, a text: {opt_int_cell(res.int(0, 1))}")
     println("int, SQL NULL: {opt_int_cell(res.int(1, 1))}")
     println("int_or, a text: {res.int_or(0, 1, -5)}")
     println("int_or, SQL NULL: {res.int_or(1, 1, -5)}")
-    println("get_text: {text_cell(res.get_text(0, 1))}")
-    println("get_text, a number: {text_cell(res.get_text(0, 0))}")
-    println("get_text, SQL NULL: {text_cell(res.get_text(1, 1))}")
+    println("text: {opt_text_cell(res.text(0, 1))}")
+    println("text, a number: {opt_text_cell(res.text(0, 0))}")
     println("text, SQL NULL: {opt_text_cell(res.text(1, 1))}")
     println("bytes: {opt_text_cell(res.bytes(0, 1))}")
-    match res.get_uint(1, 0) {
-        Result.Ok(v) -> println("get_uint, negative: {v}")
-        Result.Err(e) -> println("get_uint, negative: {show_read(e)}")
+    match res.uint(1, 0) {
+        Result.Ok(v) -> println("uint, negative: {v != null}")
+        Result.Err(e) -> println("uint, negative: {show_read(e)}")
     }
-    match res.get_float(0, 1) {
-        Result.Ok(v) -> println("get_float, a text: {v}")
-        Result.Err(e) -> println("get_float, a text: {show_read(e)}")
+    match res.float(0, 1) {
+        Result.Ok(v) -> println("float, a text: {v != null}")
+        Result.Err(e) -> println("float, a text: {show_read(e)}")
     }
-    match res.get_bool(0, 1) {
-        Result.Ok(v) -> println("get_bool, a text: {v}")
-        Result.Err(e) -> println("get_bool, a text: {show_read(e)}")
+    match res.bool(0, 1) {
+        Result.Ok(v) -> println("bool, a text: {v != null}")
+        Result.Err(e) -> println("bool, a text: {show_read(e)}")
     }
-    println("get_datetime: {date_cell(res.get_datetime(0, 2))}")
-    println("get_datetime, not a date: {date_cell(res.get_datetime(1, 2))}")
-    println("get_datetime, a number: {date_cell(res.get_datetime(0, 0))}")
-    match res.get_time(1, 2) {
-        Result.Ok(v) -> println("get_time, not a time: {v.to_string()}")
-        Result.Err(e) -> println("get_time, not a time: {show_read(e)}")
+    println("datetime: {date_cell(res.datetime(0, 2))}")
+    println("datetime, not a date: {date_cell(res.datetime(1, 2))}")
+    println("datetime, a number: {date_cell(res.datetime(0, 0))}")
+    println("datetime, SQL NULL: {date_cell(res.datetime(1, 1))}")
+    match res.time(1, 2) {
+        Result.Ok(v) -> println("time, not a time: {v != null}")
+        Result.Err(e) -> println("time, not a time: {show_read(e)}")
     }
     println("value: {value_cell(res.value(0, 0))}")
     println("value, SQL NULL: {value_cell(res.value(1, 1))}")

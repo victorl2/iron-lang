@@ -48,26 +48,23 @@ closed, ping: Closed
 closed, reset: Closed
 closed, select_db: Closed
 closed, prepare: Closed
-get_int: 7
-get_int, a text: Conversion(VARCHAR, Int)
-get_int, SQL NULL: Null
 int: 7
 int, a text: Conversion(VARCHAR, Int)
 int, SQL NULL: null
 int_or, a text: -5
 int_or, SQL NULL: -5
-get_text: <abc>
-get_text, a number: <7>
-get_text, SQL NULL: Null
+text: <abc>
+text, a number: <7>
 text, SQL NULL: null
 bytes: <abc>
-get_uint, negative: Conversion(BIGINT, UInt)
-get_float, a text: Conversion(VARCHAR, Float)
-get_bool, a text: Conversion(VARCHAR, Bool)
-get_datetime: 2026-12-17 10:20:30
-get_datetime, not a date: Conversion(DATETIME, MysqlDateTime)
-get_datetime, a number: Conversion(BIGINT, MysqlDateTime)
-get_time, not a time: Conversion(DATETIME, MysqlTime)
+uint, negative: Conversion(BIGINT, UInt)
+float, a text: Conversion(VARCHAR, Float)
+bool, a text: Conversion(VARCHAR, Bool)
+datetime: 2026-12-17 10:20:30
+datetime, not a date: Conversion(DATETIME, MysqlDateTime)
+datetime, a number: Conversion(BIGINT, MysqlDateTime)
+datetime, SQL NULL: null
+time, not a time: Conversion(DATETIME, MysqlTime)
 value: Int(7)
 value, SQL NULL: Null
 value, not a date: Conversion(DATETIME, MysqlValue)

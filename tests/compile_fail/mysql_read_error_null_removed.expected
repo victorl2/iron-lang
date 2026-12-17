@@ -1,0 +1,1 @@
+enum 'MysqlReadError' has no variant 'Null'

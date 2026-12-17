@@ -125,7 +125,7 @@ func read_it(cfg: MysqlConfig) -> Result[Void, MysqlError] {
     var conn = try Mysql.connect(cfg)
     val res = try conn.query("SELECT id, name, at FROM t")
     println("{res.int_or(1, 0, 0)}")
-    match res.get_int(2, 0) {
+    match res.int(2, 0) {
         Result.Ok(v) -> println("not reached {v}")
         Result.Err(_) -> println("not reached")
     }

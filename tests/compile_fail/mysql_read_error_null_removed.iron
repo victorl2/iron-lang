@@ -1,0 +1,15 @@
+-- MysqlReadError has no variant Null since the get_ readers are removed
+-- (#1885): SQL NULL is the null of a short reader, never a read error, and
+-- the one way a read fails is Conversion. An arm on Null is rejected.
+import mysql
+
+func kind(e: MysqlReadError) -> String {
+    return match e {
+        MysqlReadError.Null -> "null"
+        MysqlReadError.Conversion(column, wanted) -> "{column} {wanted}"
+    }
+}
+
+func main() {
+    println("unreachable")
+}

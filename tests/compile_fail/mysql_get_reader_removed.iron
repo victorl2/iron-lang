@@ -1,0 +1,12 @@
+-- The get_ readers of MysqlResult are removed (#1885): SQL NULL is ordinary
+-- absence, so a cell is read with the short reader, whose Ok value is null
+-- for SQL NULL, or with an _or reader. A call of a get_ reader is rejected.
+import mysql
+
+func first(res: MysqlResult) -> Result[Int, MysqlReadError] {
+    return res.get_int(0, 0)
+}
+
+func main() {
+    println("unreachable")
+}

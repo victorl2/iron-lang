@@ -766,7 +766,7 @@ function that returns `Result[_, MysqlError]`: these values are `nocopy`,
 so `val conn = match ...` and `expect` are rejected, and the `Ok` arm of a
 `match` only lends the value for reading. The readers of a result return a
 `Result` too (`res.int(row, col)` is `Result[Int?, MysqlReadError]`, null
-for SQL NULL; `res.get_int(row, col)` is `Result[Int, MysqlReadError]`),
+for SQL NULL),
 `res.int_or(row, col, fallback)` and the like give a fallback, and
 `res.col(name)` is an `Int?`. A row or column index outside the result
 panics.
