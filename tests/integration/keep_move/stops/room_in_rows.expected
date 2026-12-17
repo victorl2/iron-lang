@@ -1,0 +1,9 @@
+iron: list changed while a pointer to one of its elements is in use
+  a call that received a pointer into the list, a method called on one of
+  its elements, a for loop over the list or a match arm that reads the payload
+  of one of its elements is still running; the list cannot grow past its
+  capacity, lose elements or be freed until it is done
+  (a list, a map or a set given to a call, and every one owned by a value
+  given to a call, is held the same way while the other arguments of the
+  call are evaluated and while the call runs)
+exit 134

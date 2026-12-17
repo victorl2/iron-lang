@@ -1094,6 +1094,48 @@ static int km_uses(const IronLIR_Func *fn, IronLIR_ValueId id) {
     return n;
 }
 
+/* A value of the type can hold a list (#2315: a list that is handed over
+ * is left as its copy would be, `$adopt`). Only quiet types are asked. */
+static bool km_owns_list(const Iron_Type *t, int depth) {
+    if (!t) return false;
+    if (depth > 12) return true;
+    switch ((int)t->kind) {
+    case IRON_TYPE_ARRAY:
+        return (t->array.size < 0 && !t->array.is_bounded) || km_owns_list(t->array.elem, depth + 1);
+    case IRON_TYPE_NULLABLE:
+        return km_owns_list(t->nullable.inner, depth + 1);
+    case IRON_TYPE_TUPLE:
+        for (int i = 0; i < t->tuple.elem_count; i++)
+            if (km_owns_list(t->tuple.elem_types[i], depth + 1)) return true;
+        return false;
+    case IRON_TYPE_ENUM: {
+        const Iron_EnumDecl *ed = t->enu.decl;
+        Iron_Type ***vpt = t->enu.variant_payload_types;
+        if (!ed || !ed->has_payloads || !vpt) return false;
+        for (int j = 0; j < ed->variant_count; j++) {
+            const Iron_EnumVariant *ev = (const Iron_EnumVariant *)ed->variants[j];
+            for (int k = 0; ev && vpt[j] && k < ev->payload_count; k++)
+                if (km_owns_list(vpt[j][k], depth + 1)) return true;
+        }
+        return false;
+    }
+    case IRON_TYPE_OBJECT: {
+        const Iron_ObjectDecl *od = t->object.decl;
+        for (int i = 0; od && i < od->field_count; i++) {
+            const Iron_Field *f = (const Iron_Field *)od->fields[i];
+            const Iron_Type *ft = f ? (f->resolved_type ? f->resolved_type : f->field_type_cached)
+                                    : NULL;
+            if (km_owns_list(ft, depth + 1)) return true;
+        }
+        return false;
+    }
+    case IRON_TYPE_INTERFACE:
+        return true;        /* one of its objects may: the emitter knows them */
+    default:
+        return false;
+    }
+}
+
 /* Makes the copy at `site` hand parameter k over. */
 static bool km_patch_site(IronLIR_Func *fn, IronLIR_Instr *site, IronLIR_ValueId slot) {
     int b, i;
@@ -1101,10 +1143,19 @@ static bool km_patch_site(IronLIR_Func *fn, IronLIR_Instr *site, IronLIR_ValueId
     IronLIR_Block *blk = fn->blocks[b];
     IronLIR_ValueId fref = site->call.func_ptr;
     Iron_Span span = site->span;
+    bool lists = km_owns_list(km_def(fn, slot)->alloca.alloc_type, 0);
     if (km_is_glue(fn, site, "$copy")) {
-        /* The bytes stored in the copy's slot are the value: no glue. */
-        arrdel(blk->instrs, i);
-        blk->instr_count = (int)arrlen(blk->instrs);
+        /* The bytes stored in the copy's slot are the value: no copy. Its
+         * lists are left as those of a copy would be (#2315). */
+        if (lists) {
+            IronLIR_Instr *fr = iron_lir_func_ref(fn, blk, "$adopt", NULL, span);
+            km_place(blk, i, fr);
+            site->call.func_ptr = fr->id;
+            i += 2;
+        } else {
+            arrdel(blk->instrs, i);
+            blk->instr_count = (int)arrlen(blk->instrs);
+        }
         km_clear_slot(fn, blk, i, slot, span);
     } else {
         /* The list as it was given, in place of its clone. */
@@ -1115,6 +1166,15 @@ static bool km_patch_site(IronLIR_Func *fn, IronLIR_Instr *site, IronLIR_ValueId
         site->id = id;
         site->type = t;
         site->load.ptr = slot;
+        if (lists) {
+            IronLIR_Instr *fr = iron_lir_func_ref(fn, blk, "$adopt", NULL, span);
+            km_place(blk, i, fr);
+            IronLIR_ValueId args[1] = { slot };
+            IronLIR_Instr *call = iron_lir_call(fn, blk, NULL, fr->id, args, 1, NULL, span);
+            call->call.self_by_addr = true;
+            km_place(blk, i + 1, call);
+            i += 2;
+        }
         km_clear_slot(fn, blk, i + 1, slot, span);
     }
     /* The reference to the glue or the clone function named nothing else. */

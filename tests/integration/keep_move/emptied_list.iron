@@ -1,0 +1,30 @@
+-- A copy of an empty list has no buffer, so a hold of it pins nothing and
+-- a push to it while it is lent goes through. A list that was emptied and
+-- is handed over lets its buffer go and behaves the same (#2315).
+object T {
+    var kept: [Int]
+    init() { self.kept = [] }
+    func keep(l: [Int]) { self.kept = l.copy() }
+    func grow() -> Int {
+        self.kept.push(9)
+        return self.kept.len()
+    }
+    func show(l: [Int], n: Int) {
+        println("lent {l.len()} after {n}")
+    }
+    func both() {
+        self.show(self.kept, self.grow())
+    }
+}
+func make(n: Int) -> [Int] {
+    var l: [Int] = []
+    for i in range(n) { l.push(i) }
+    for i in range(n) { l.pop() }
+    return l
+}
+func main() {
+    var t = T()
+    t.keep(make(5))
+    t.both()
+    println("kept {t.kept.len()}")
+}

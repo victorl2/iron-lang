@@ -1,0 +1,4 @@
+emptied_list.iron:7: copy of `l` in t_keep: can hand it over
+owning form t_keep__own2
+emptied_list.iron:27: main hands `l` to t_keep
+1 parameters, 1 owning forms, 1 arguments handed over

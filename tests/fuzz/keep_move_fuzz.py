@@ -22,8 +22,9 @@ object with a `drop` block, an interface value one of whose objects
 has a `drop` block). Every kept value is
 printed, changed and printed again, so a value two owners share shows.
 
-Each program is built twice, with the pass and with IRON_LIR_SKIP=keepmove,
-and must print the same and exit the same; both builds run under valgrind
+Each program is built three times, with the pass, with IRON_LIR_SKIP=keepmove
+and with --debug, and must print the same and exit the same, also when it
+stops with a runtime error (#2315); both builds run under valgrind
 (no error, no leak). The pass's report (IRON_KEEP_MOVE_REPORT) is counted,
 so a run says how many arguments were handed over, and `--expect-moves`
 fails a run in which none was.
@@ -1124,6 +1125,45 @@ func give_back(var s: Sink, i: Int) -> {T} {
 '''
 
 
+# A list inside a kept value that a method can walk while another method
+# pushes to it (#2315). The push fits when the list has room and stops the
+# program when it does not, so room that a handed-over value kept and its
+# copy would not have shows as a build that goes on where the other stops.
+# (list walked, push to it), with {p} the kept value.
+ROOM = {
+    'ints': ('{p}', '{p}.push(900)'),
+    'strs': ('{p}', '{p}.push("zz")'),
+    'nest': ('{p}[0]', '{p}[0].push(8)'),
+    'rows': ('{p}[0].cells', '{p}[0].cells.push(4.5)'),
+    'row': ('{p}.cells', '{p}.cells.push(9.5)'),
+    'loud': ('{p}.cells', '{p}.cells.push(2.5)'),
+    'cop': ('{p}.cells', '{p}.cells.push(2.5)'),
+    'hand': ('{p}.cells', '{p}.cells.push(2.5)'),
+    'bag': ('{p}.tags', '{p}.tags.push("k")'),
+    'crate': ('{p}.item', '{p}.item.push(5)'),
+    'lcrate': ('{p}.item.cells', '{p}.item.cells.push(2.5)'),
+}
+
+ROOM_METHODS = '''    func room_grow(at: Int) {
+        {GROW}
+    }
+    func room_walk(k: Int) {
+        if self.kept.len() == 0 {
+            return
+        }
+        val at = k % self.kept.len()
+        var n = 0
+        for x in {WALK} {
+            if n == 0 {
+                self.room_grow(at)
+            }
+            n = n + 1
+        }
+        println("room {at} walked {n}")
+    }
+'''
+
+
 def sub(text, **kw):
     for k, v in kw.items():
         text = text.replace('{' + k + '}', v)
@@ -1173,6 +1213,7 @@ class Program:
         self.through = r.choice([s for s in self.sinks if s[0] in
                                  ('s_push', 's_field', 's_read_after', 's_cond', 's_forward')])
         self.opt = opt
+        self.room_at = r.randint(0, 40)
         assert names
 
     def poke(self, place, n):
@@ -1185,7 +1226,12 @@ class Program:
             out.append(t['decl'])
         if t.get('extra'):
             out.append(t['extra'])
-        out.append(f'func mk_{N}(i: Int) -> {T} {{\n    return {sub(t["mk"], i="i")}\n}}\n')
+        if N in ROOM:
+            # every other value has been pushed to: its lists have room
+            out.append(f'func mk_{N}(i: Int) -> {T} {{\n    var v = {sub(t["mk"], i="i")}\n'
+                       f'    if i % 2 == 1 {{\n{self.poke("v", 8)}\n    }}\n    return v\n}}\n')
+        else:
+            out.append(f'func mk_{N}(i: Int) -> {T} {{\n    return {sub(t["mk"], i="i")}\n}}\n')
         out.append(f'func show_{N}(v: {T}) -> String {{\n{t["show"]}\n}}\n')
         out.append(f'func scal_{N}(v: {T}) -> Int {{\n{t["scal"]}\n}}\n')
         topt = T if self.opt else T + '?'
@@ -1209,6 +1255,9 @@ class Program:
             body.append(f'    func {name}(p: {T}{sub(params, T=T)}) {{\n{sub(code, T=T, N=N)}\n    }}\n')
         if t.get('methods'):
             body.append(t['methods'])
+        if N in ROOM:
+            body.append(sub(ROOM_METHODS, WALK=sub(ROOM[N][0], p='self.kept[at]'),
+                            GROW=sub(ROOM[N][1], p='self.kept[at]')))
         body.append('}\n')
         out.append('\n'.join(body))
         tx = sub(self.through[2], i='7', N=N)
@@ -1227,7 +1276,8 @@ class Program:
                        POKE_A=self.poke('a', 4), POKE_C=self.poke('c', 4))
             out.append(f'func sc_{k}(var s: Sink) {{\n{text}\n}}\n')
             calls.append(f'    sc_{k}(s)\n    s.dump("{k} {c[0]} {mname}")')
-        out.append('func main() {\n    var s = Sink()\n' + '\n'.join(calls) +
+        room = f'\n    s.room_walk({self.room_at})\n    s.dump("room")' if N in ROOM else ''
+        out.append('func main() {\n    var s = Sink()\n' + '\n'.join(calls) + room +
                    '\n    s.poke_all()\n    s.dump("end")\n}\n')
         return '\n'.join(out)
 
@@ -1237,7 +1287,7 @@ class Program:
 MOVE = re.compile(r'^keep-move: .* hands ', re.M)
 
 
-def build(ironc, src, exe, skip):
+def build(ironc, src, exe, skip, debug=False):
     env = dict(os.environ)
     env['IRON_KEEP_MOVE_REPORT'] = '1'
     if skip:
@@ -1245,7 +1295,8 @@ def build(ironc, src, exe, skip):
     else:
         env.pop('IRON_LIR_SKIP', None)
     try:
-        p = subprocess.run([ironc, 'build', os.path.basename(src), '-o', exe],
+        p = subprocess.run([ironc, 'build'] + (['--debug'] if debug else []) +
+                           [os.path.basename(src), '-o', exe],
                            cwd=os.path.dirname(src), env=env, capture_output=True, text=True,
                            timeout=300)
     except subprocess.TimeoutExpired:
@@ -1287,6 +1338,15 @@ def check(args):
     b = run(os.path.join(d, 'off'), False)
     if a[:2] != b[:2]:
         return seed, 'fail', moves, f'output differs (exit {a[0]} / {b[0]})'
+    # the build a program is debugged in stops where the default build stops
+    rc_dbg, log_dbg = build(ironc, src, os.path.join(d, 'dbg'), False, debug=True)
+    if rc_dbg != 0:
+        return seed, 'fail', moves, f'the --debug build fails: {rc_dbg}\n{log_dbg[-600:]}'
+    if MOVE.findall(log_dbg):
+        return seed, 'fail', moves, 'the --debug build moved'
+    c = run(os.path.join(d, 'dbg'), False)
+    if a[:2] != c[:2]:
+        return seed, 'fail', moves, f'output differs from the --debug build (exit {a[0]} / {c[0]})'
     if valgrind:
         for name in ('on', 'off'):
             v = run(os.path.join(d, name), True)

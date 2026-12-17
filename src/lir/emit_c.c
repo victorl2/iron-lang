@@ -6885,6 +6885,35 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 }
                 break;
             }
+            if (gname && strcmp(gname, "$adopt") == 0 && instr->call.arg_count == 1) {
+                /* A value handed over where the program wrote a copy
+                 * (keep_move.c): its lists are made to read as those of
+                 * the copy (#2315, emit_adopt_value). */
+                IronLIR_ValueId aa = instr->call.args[0];
+                IronLIR_Instr *ain = (aa != IRON_LIR_VALUE_INVALID &&
+                                      aa < (IronLIR_ValueId)arrlen(fn->value_table))
+                                     ? fn->value_table[aa] : NULL;
+                Iron_Type *at = (ain && ain->kind == IRON_LIR_ALLOCA) ? ain->alloca.alloc_type : NULL;
+                if (!at) {
+                    emit_indent(sb, ind);
+                    iron_strbuf_appendf(sb, "#error \"value handed over without the slot of its bytes\"\n");
+                    break;
+                }
+                if (get_stack_array_origin(ctx, aa) != IRON_LIR_VALUE_INVALID) break;
+                const char *atc = emit_type_to_c(at, ctx);
+                Iron_StrBuf walk = iron_strbuf_create(256);
+                emit_adopt_value(ctx, &walk, at, "(*_adopt)");
+                if (walk.len > 0) {
+                    emit_indent(sb, ind);
+                    iron_strbuf_appendf(sb, "{ %s *_adopt = (%s *)", atc, atc);
+                    emit_receiver_addr(sb, fn, ctx, aa, ctx->current_block_id);
+                    iron_strbuf_appendf(sb, ";\n%s", iron_strbuf_get(&walk));
+                    emit_indent(sb, ind);
+                    iron_strbuf_appendf(sb, "}\n");
+                }
+                iron_strbuf_free(&walk);
+                break;
+            }
             if (gname && strcmp(gname, "$take_check") == 0 && instr->call.arg_count == 1) {
                 /* The optional a take() is about to move out of the
                  * caller's place (#1473) is not being read there. */
