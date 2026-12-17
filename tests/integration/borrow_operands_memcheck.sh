@@ -37,6 +37,9 @@
 #   operand_kept_cost.iron              where nothing can free the operand
 #       the generated C has no retain and no pin (functions quiet_*), and
 #       where something can it has one (functions kept_*).
+#   operand_kept/kept_carried_for_variable.iron   the operand is the
+#       variable of a `for` loop, or a part of it, and the callee replaces
+#       the element it copied (#2136): the keep is taken on the element.
 # Usage: borrow_operands_memcheck.sh IRONC_BIN TESTS_DIR
 set -uo pipefail
 IRONC="$1"
@@ -174,6 +177,7 @@ body() {   # the C function Iron_$1 of the program
 }
 KEEPS='iron_string_retain|iron_rc_retain|iron_closure_retain|iron_list_iter_pin|_pin\(&|iron_match_hold|_copied\(&'
 PLACE_KEEPS='iron_list_iter_pin|_pin\(&|iron_match_hold'
+FOR_KEEPS='iron_match_hold|_copied\(&'
 quiet=0
 for fn in $(grep -oE '^func quiet_[a-z0-9_]+' "${cost}" | cut -d' ' -f2); do
     b="$(body "${fn}")"
@@ -183,6 +187,10 @@ for fn in $(grep -oE '^func quiet_[a-z0-9_]+' "${cost}" | cut -d' ' -f2); do
     # fixtures measure is the hold of the interface value at the call.
     case "${fn}" in
         quiet_interface_*) pat="${PLACE_KEEPS}" ;;
+        # A loop over a list another name can reach has the loop's own
+        # pin where the body calls a function that may free: what the
+        # `for` fixtures measure is the keep of the loop variable (#2136).
+        quiet_for_*) pat="${FOR_KEEPS}" ;;
         *) pat="${KEEPS}" ;;
     esac
     if grep -qE "${pat}" <<< "${b}"; then echo "${b}"; fail "${fn} keeps an operand that nothing can free"; fi
@@ -195,7 +203,7 @@ for fn in $(grep -oE '^func kept_[a-z0-9_]+' "${cost}" | cut -d' ' -f2); do
     grep -qE "${KEEPS}" <<< "${b}" || { echo "${b}"; fail "${fn} does not keep its operand"; }
     costly=$((costly + 1))
 done
-{ [ "${quiet}" -ge 20 ] && [ "${costly}" -ge 14 ]; } || fail "cost fixture: ${quiet} quiet and ${costly} kept functions found"
+{ [ "${quiet}" -ge 25 ] && [ "${costly}" -ge 19 ]; } || fail "cost fixture: ${quiet} quiet and ${costly} kept functions found"
 
 # shared_change.c takes the natives of json and time to run no function
 # value of the program: none of them is given one or keeps one.

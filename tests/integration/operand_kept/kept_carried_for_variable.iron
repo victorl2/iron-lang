@@ -1,0 +1,226 @@
+-- #2136: the variable of a `for` loop, or a part of it, lent by value to a
+-- function that replaces the element the variable copied. The variable is
+-- the bytes of the element, so what it owns is released where the element
+-- is: the keep is taken on the element (`ts[i]` with the loop's own list
+-- and index), by the rules of any other operand. A default build accepts
+-- each loop and the callee reads the value it was lent.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+enum Tree { Leaf(String), Fork(Tree, Tree) }
+func tl(t: Tree) -> Int {
+    match t {
+        Tree.Leaf(s) -> { return s.upper().len() }
+        Tree.Fork(l, r) -> { return tl(l) + tl(r) }
+    }
+}
+func pair(i: Int) -> Tree { return Tree.Fork(Tree.Leaf(name(i)), Tree.Leaf(name(i + 1))) }
+func leaf(i: Int) -> Tree { return Tree.Leaf(name(i)) }
+object Grove {
+    var t: Tree
+    var n: Int
+    init(i: Int) {
+        self.t = pair(i)
+        self.n = i
+    }
+}
+interface Shape {
+    readonly func area() -> Int
+}
+object Circle impl Shape {
+    val r: Int
+    val marks: [Int]
+    readonly func area() -> Int { return self.marks[0] + self.r }
+}
+object Square impl Shape {
+    val s: Int
+    readonly func area() -> Int { return self.s }
+}
+var at: Int = 0
+
+-- A recursive enum in a list: the callee assigns the element itself.
+var ts: [Tree] = [pair(1), pair(3), pair(5)]
+func via_list(a: Tree) -> Int {
+    ts[at] = leaf(9)
+    at += 1
+    return tl(a)
+}
+func in_list() {
+    at = 0
+    for t in ts {
+        println("list {via_list(t)}")
+    }
+    println("list now {tl(ts[0])} {tl(ts[2])}")
+}
+
+-- The same in an array of fixed size, which the loop reads from a copy.
+var fs: [Tree; 2] = [pair(1), pair(3)]
+func via_fixed(a: Tree) -> Int {
+    fs[at] = leaf(9)
+    at += 1
+    return tl(a)
+}
+func in_fixed() {
+    at = 0
+    for t in fs {
+        println("fixed {via_fixed(t)}")
+    }
+}
+
+-- A part of the variable, and the whole of an object that holds the enum.
+var gs: [Grove] = [Grove(1), Grove(3)]
+func via_part(a: Tree) -> Int {
+    gs[at] = Grove(7)
+    at += 1
+    return tl(a)
+}
+func via_whole(a: Grove) -> Int {
+    gs[at] = Grove(8)
+    at += 1
+    return tl(a.t) + a.n
+}
+func in_part() {
+    at = 0
+    for g in gs {
+        println("part {via_part(g.t)}")
+    }
+    at = 0
+    for g in gs {
+        println("whole {via_whole(g)}")
+    }
+}
+
+-- A function value given beside the variable replaces the element.
+func after(a: Tree, f: func() -> Void) -> Int {
+    f()
+    return tl(a)
+}
+func by_function_value() {
+    at = 0
+    for t in ts {
+        val n = after(t, func() {
+            ts[at] = pair(20)
+            at += 1
+        })
+        println("value {n}")
+    }
+}
+
+-- The list is a field of the receiver, and the callee is a method.
+object Book {
+    var items: [Tree]
+    var at: Int
+    init() {
+        self.items = [pair(1), pair(3)]
+        self.at = 0
+    }
+    func via(a: Tree) -> Int {
+        self.items[self.at] = leaf(9)
+        self.at += 1
+        return tl(a)
+    }
+    func show() {
+        for t in self.items {
+            println("field {self.via(t)}")
+        }
+    }
+}
+
+-- A list in an element of another list, and an array of fixed size there:
+-- the loop over it is inside the loop over the outer list.
+object Row {
+    var cells: [Tree]
+    var pins: [Tree; 2]
+    init(i: Int) {
+        self.cells = [pair(i), pair(i + 2)]
+        self.pins = [pair(i), pair(i + 2)]
+    }
+}
+var rows: [Row] = [Row(1), Row(5)]
+var row_at: Int = 0
+func via_cell(a: Tree) -> Int {
+    rows[row_at].cells[at] = leaf(9)
+    at += 1
+    return tl(a)
+}
+func via_pin(a: Tree) -> Int {
+    rows[row_at].pins[at] = leaf(9)
+    at += 1
+    return tl(a)
+}
+func in_rows() {
+    row_at = 0
+    for r in rows {
+        at = 0
+        for t in r.cells {
+            println("cell {via_cell(t)}")
+        }
+        at = 0
+        for t in r.pins {
+            println("pin {via_pin(t)}")
+        }
+        row_at += 1
+    }
+}
+
+-- The list is a parameter that names a global.
+var ps: [Tree] = [pair(1), pair(3)]
+func via_param(a: Tree) -> Int {
+    ps[at] = leaf(9)
+    at += 1
+    return tl(a)
+}
+func each(xs: [Tree]) {
+    at = 0
+    for t in xs {
+        println("param {via_param(t)}")
+    }
+}
+
+-- An interface value, and an optional one, in an array of fixed size.
+var shapes: [Shape; 2] = [Circle(3, [1, 2, 3]), Circle(4, [4, 5, 6])]
+var maybe: [Shape?; 2] = [Circle(3, [1, 2, 3]), Circle(4, [4, 5, 6])]
+func via_shape(a: Shape) -> Int {
+    shapes[at] = Square(9)
+    at += 1
+    return a.area()
+}
+func via_maybe(a: Shape?) -> Int {
+    maybe[at] = Square(9)
+    at += 1
+    if a != null {
+        return a.area()
+    }
+    return -1
+}
+func in_shapes() {
+    at = 0
+    for s in shapes {
+        println("shape {via_shape(s)}")
+    }
+    at = 0
+    for s in maybe {
+        println("maybe {via_maybe(s)}")
+    }
+}
+
+-- A list of the function's own: nothing else reaches it, and the callee
+-- changes another one.
+func in_private() {
+    val mine = [pair(1), pair(3)]
+    at = 0
+    for t in mine {
+        println("private {via_list(t)}")
+    }
+}
+
+func main() {
+    in_list()
+    in_fixed()
+    in_part()
+    by_function_value()
+    var b = Book()
+    b.show()
+    in_rows()
+    each(ps)
+    in_shapes()
+    in_private()
+}

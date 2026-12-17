@@ -3570,6 +3570,20 @@ if(Python3_EXECUTABLE)
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             ENVIRONMENT "PF_BORROW_AREAS=carried;PF_BORROW_MEMCHECK=1")
     endif()
+    # The variable of a `for` loop, or a part of it, lent by value or
+    # matched while the element it copied is replaced (#2136): the keep of
+    # the operand and the hold of the subject are taken on the element. A
+    # default build accepts each program; every program checks the numbers
+    # it reads and runs under valgrind. Seeds of their own.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME prog_fuzz_borrow_forkept
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+                borrow $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_forkept 1 150 -j4
+                --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_forkept_runtime)
+        set_tests_properties(prog_fuzz_borrow_forkept PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            ENVIRONMENT "PF_BORROW_AREAS=forkept;PF_BORROW_MEMCHECK=1")
+    endif()
     # The same pointer with more drawn (#1639): where the channel reaches
     # (another task, a closure, a callee), a `shared` handle, an object that
     # carries the pointer, bodies inside one another. A program the rule

@@ -18,6 +18,13 @@
 #     value. The rejection stands for a real failure. If code generation
 #     comes to keep the loop variable alive, this fails and the rule can be
 #     relaxed.
+#     The exception is a fixture whose second line says "A default build
+#     keeps": the variable is only lent to the function that replaces the
+#     element, or matched by the arm that calls it, and is not read again
+#     afterwards, so the keep of the operand and the hold of the subject,
+#     taken on the element, are enough (#2136). The checker still rejects
+#     it. Built without the hint it runs to its end with no memory error
+#     and no leak.
 #   borrow_accept/for_element_near_misses.iron   accepted in the three
 #       modes, prints its expected output and runs without a memory error
 #       or a leak.
@@ -37,6 +44,7 @@ trap 'rm -rf "${work}"' EXIT
 
 always=0
 called=0
+kept=0
 for f in "${TESTS}"/compile_fail/borrow/for_element_*.iron; do
     name="$(basename "${f}" .iron)"
     for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
@@ -62,6 +70,15 @@ for f in "${TESTS}"/compile_fail/borrow/for_element_*.iron; do
                 { cat "${work}/${name}.log"; fail "does not build with --no-borrow-check: ${f}"; }
             always=$((always + 1)) ;;
     esac
+    if grep -q '^-- A default build keeps' "${f}"; then
+        valgrind -q --error-exitcode=77 --leak-check=full --errors-for-leak-kinds=definite,indirect \
+            "${work}/${name}.bin" > "${work}/${name}.out" 2> "${work}/${name}.vg"
+        rc=$?
+        [ "${rc}" -eq 0 ] && [ ! -s "${work}/${name}.vg" ] ||
+            { cat "${work}/${name}.vg"; fail "said to be kept in a default build, and a memory error, a leak or a failure at run time (exit ${rc}): ${f}"; }
+        kept=$((kept + 1))
+        continue
+    fi
     valgrind -q --error-exitcode=77 "${work}/${name}.bin" > "${work}/${name}.out" 2> "${work}/${name}.vg"
     rc=$?
     grep -qE 'Invalid (read|write)' "${work}/${name}.vg" ||
@@ -70,6 +87,7 @@ for f in "${TESTS}"/compile_fail/borrow/for_element_*.iron; do
 done
 [ "${always}" -ge 22 ] || fail "only ${always} fixtures that are errors on every build"
 [ "${called}" -ge 14 ] || fail "only ${called} fixtures of a change made by a callee"
+[ "${kept}" -eq 2 ] || fail "${kept} fixtures said to be kept in a default build, expected 2"
 
 f="${TESTS}/integration/borrow_accept/for_element_near_misses.iron"
 [ -f "${f}" ] || fail "missing fixture: ${f}"
@@ -102,4 +120,4 @@ for f in "${TESTS}"/integration/borrow_for_element_gaps/*.iron; do
     gaps=$((gaps + 1))
 done
 
-echo "borrow_for_element_memcheck OK (${always} errors on every build, ${called} with the checker, near misses clean, ${gaps} known gaps)"
+echo "borrow_for_element_memcheck OK (${always} errors on every build, ${called} with the checker of which ${kept} kept in a default build, near misses clean, ${gaps} known gaps)"
