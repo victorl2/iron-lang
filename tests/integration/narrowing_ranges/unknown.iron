@@ -1,0 +1,234 @@
+-- Conversions to a narrower integer type whose value the compiler does not
+-- know to fit (#2120): each line marked W0601 warns, and no other line
+-- does. tests/integration/narrowing_ranges.sh compares the two.
+
+val BIG = 100000
+var shared_count = 5
+
+func get() -> Int { return 70000 }
+func bump(var x: Int) { x = x + 1000 }
+func store(var a: Int, b: Int) { a = b * 1000 }
+
+object Tally {
+    var base: Int
+    init(base: Int) { self.base = base }
+    func add(var x: Int) {
+        x = x + self.base
+        self.base = x
+    }
+}
+
+-- Nothing is known of a parameter.
+func no_check(v: Int) -> Int32 {
+    return Int32(v)                          -- W0601
+}
+
+-- A check that does not leave, and one that bounds one side only.
+func not_dominating(v: Int) -> Int8 {
+    if v > 100 {
+        println("big")
+    }
+    return Int8(v)                           -- W0601
+}
+
+func one_side(v: Int) -> Int8 {
+    if v < 100 {
+        return Int8(v)                       -- W0601
+    }
+    return 0
+}
+
+func either_holds(v: Int) -> Int8 {
+    if v >= 0 or v < 100 {
+        return Int8(v)                       -- W0601
+    }
+    return 0
+}
+
+-- A constant binding that does not fit: the warning names the value.
+func constant_too_large() -> Int16 {
+    val a = Int16(BIG)                       -- W0601
+    val x = 300
+    return a + Int16(Int8(x + 1))            -- W0601
+}
+
+-- A range that is known and too wide.
+func too_wide(x: Int32) -> Int8 {
+    if x >= 0 and x <= 100 {
+        return Int8(x * 3)                   -- W0601
+    }
+    for i in range(1000) {
+        println("{Int8(i)}")                 -- W0601
+    }
+    return 0
+}
+
+-- Arithmetic that may leave its type has any value of the type.
+func wraps(u: UInt64, w: UInt32, x: Int32) -> UInt8 {
+    val a = UInt8(u >> 55)                   -- W0601
+    val b = UInt16(w - 1)                    -- W0601
+    if x >= 0 and x <= 2000000000 {
+        val c = Int16((x + x) / 20000)       -- W0601
+        println("{c}")
+    }
+    return a + UInt8(b)                      -- W0601
+}
+
+-- An assignment ends what was known.
+func assigned() {
+    var n = 5
+    if n >= 0 and n < 100 {
+        n = n * 1000
+        println("{Int8(n)}")                 -- W0601
+    }
+    var j = 0
+    while j < 50 {
+        println("{Int8(j)}")                 -- W0601
+        j += 1
+    }
+    var lp = 1
+    if lp >= 0 and lp < 100 {
+        for i in range(3) {
+            println("{Int8(lp)} {i}")        -- W0601
+            lp = lp * 100
+        }
+    }
+}
+
+-- A branch that may or may not have assigned.
+func branches(c: Bool, d: Bool, x: Int) -> Int {
+    var v = x
+    if v < -100 { v = -100 }
+    val a = Int8(v)                          -- W0601
+    var w = 5
+    if c { w = get() } else { w = 7 }
+    val b = Int8(w)                          -- W0601
+    var u = 5
+    if c { u = 1000 }
+    val e = Int8(u)                          -- W0601
+    var t = 5
+    if c {
+        if d { t = 50 }
+        while d { t = t * 100 }
+    }
+    return Int(a) + Int(b) + Int(e) + Int(Int8(t))   -- W0601
+}
+
+-- A `var` something other than an assignment may change has no facts:
+-- given to a `var` parameter, to a method, used by a closure or a defer.
+func var_parameter() {
+    var m = 5
+    m = m + 1
+    if m >= 0 and m < 100 {
+        bump(m)
+        println("{Int8(m)}")                 -- W0601
+    }
+    var k = 5
+    var i = 0
+    while i < 3 {
+        println("{Int8(k)}")                 -- W0601
+        store(k, i)
+        i += 1
+    }
+}
+
+func method_argument() {
+    var t = Tally(3)
+    var x = get() % 50
+    x = x + 1
+    if x >= 0 {
+        t.add(x)
+        println("{Int8(x)}")                 -- W0601
+    }
+}
+
+func captured() {
+    var c = 3
+    val change = func() { c = 1000 }
+    if c >= 0 and c < 100 {
+        change()
+        println("{Int8(c)}")                 -- W0601
+    }
+}
+
+func deferred() {
+    var x = 5
+    if x >= 0 and x < 100 {
+        defer { println("{Int8(x)}") }       -- W0601
+        x = 100000
+    }
+}
+
+func parameter_var(var p: Int) -> Int8 {
+    if p >= 0 and p < 100 {
+        return Int8(p)                       -- W0601
+    }
+    p = 0
+    return 0
+}
+
+func global_var() -> Int8 {
+    if shared_count >= 0 and shared_count < 100 {
+        return Int8(shared_count)            -- W0601
+    }
+    return 0
+}
+
+-- What one path learned does not hold on the others.
+func match_arm(k: Int, v: Int) -> Int8 {
+    match k {
+        1 -> { if v > 100 or v < -100 { return 0 } }
+        else -> { println("other") }
+    }
+    return Int8(v)                           -- W0601
+}
+
+func else_branch(a: Bool, x: Int) -> Int8 {
+    if a {
+        println("a")
+    } elif x > 100 or x < -100 {
+        return 0
+    }
+    return Int8(x)                           -- W0601
+}
+
+func nested_else(a: Bool, x: Int) -> Int8 {
+    if a {
+        println("a")
+    } else {
+        if x > 100 or x < -100 {
+            return 0
+        }
+    }
+    return Int8(x)                           -- W0601
+}
+
+-- A new binding of the same name is another binding.
+func shadowed(n: Int) -> Int8 {
+    if n >= 0 and n < 100 {
+        val n = get()
+        return Int8(n)                       -- W0601
+    }
+    return 0
+}
+
+-- A comparison with a value of another kind bounds nothing.
+func compared_later(a: Int, b: Int) -> Int8 {
+    if a >= 0 and a < b and b <= 100 {
+        return Int8(a)                       -- W0601
+    }
+    return 0
+}
+
+func main() {
+    assigned()
+    var_parameter()
+    method_argument()
+    captured()
+    deferred()
+    var q = 7
+    q = q + 1
+    println("{no_check(3)} {not_dominating(3)} {one_side(3)} {either_holds(3)} {constant_too_large()}")
+    println("{too_wide(3)} {wraps(3, 4, 5)} {branches(true, false, 3)} {parameter_var(q)} {global_var()}")
+    println("{match_arm(2, 3)} {else_branch(true, 3)} {nested_else(true, 3)} {shadowed(3)} {compared_later(1, 2)}")
+}

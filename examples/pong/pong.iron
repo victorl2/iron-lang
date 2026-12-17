@@ -13,10 +13,24 @@ enum GameState {
     GAME_OVER = 2,
 }
 
+-- A position as raylib takes it. One that does not fit in 32 bits is far
+-- off the screen either way: it stays at the nearest end instead of
+-- wrapping to the other side.
+func i32(v: Int) -> Int32 {
+    if v < -2147483648 {
+        return -2147483648
+    }
+    if v > 2147483647 {
+        return 2147483647
+    }
+    return Int32(v)
+}
+
 func main() {
     -- Screen dimensions + tunables. Kept as Int (int64_t) so arithmetic
-    -- stays branchless and wrap-free; cast to Int32 at the Draw.* call sites
-    -- that require it.
+    -- stays branchless and wrap-free. The constants convert to Int32 as
+    -- they are (the compiler knows their values); the positions, which
+    -- change every frame, go through i32.
     val SCREEN_W: Int = 800
     val SCREEN_H: Int = 600
     val PADDLE_W: Int = 12
@@ -31,10 +45,9 @@ func main() {
 
     -- Audio: bounce on paddle/wall collisions. bounce.is_valid() gates
     -- every bounce.play() call so a missing-asset runtime (CI / headless)
-    -- is non-fatal — the game still plays silently. Bound as `var` because
-    -- the v3 patch-object methods play / unload take a mutable receiver.
+    -- is non-fatal: the game still plays silently.
     Audio.init()
-    var bounce: Sound = Sound.load("tests/assets/bounce.wav")
+    val bounce: Sound = Sound.load("tests/assets/bounce.wav")
 
     -- Game state, ball state, paddle positions, and scores.
     var state: GameState = GameState.TITLE
@@ -152,18 +165,18 @@ func main() {
                    Int32(SCREEN_W / 2), Int32(SCREEN_H), DARKGRAY)
 
         -- Paddles.
-        Draw.rectangle(Int32(0), Int32(left_y),
+        Draw.rectangle(Int32(0), i32(left_y),
                         Int32(PADDLE_W), Int32(PADDLE_H), WHITE)
-        Draw.rectangle(Int32(SCREEN_W - PADDLE_W), Int32(right_y),
+        Draw.rectangle(Int32(SCREEN_W - PADDLE_W), i32(right_y),
                         Int32(PADDLE_W), Int32(PADDLE_H), WHITE)
 
         -- Ball (only drawn in PLAYING + GAME_OVER to avoid flashing on title).
         if state == GameState.PLAYING {
-            Draw.rectangle(Int32(ball_x), Int32(ball_y),
+            Draw.rectangle(i32(ball_x), i32(ball_y),
                             Int32(BALL_SIZE), Int32(BALL_SIZE), WHITE)
         }
         if state == GameState.GAME_OVER {
-            Draw.rectangle(Int32(ball_x), Int32(ball_y),
+            Draw.rectangle(i32(ball_x), i32(ball_y),
                             Int32(BALL_SIZE), Int32(BALL_SIZE), WHITE)
         }
 

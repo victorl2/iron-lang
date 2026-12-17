@@ -65,7 +65,16 @@ func money(hundredths: Int) -> String {
     return "{sign}{v / 100}.{cents}"
 }
 
+-- A coordinate or a size as raylib takes it. One that does not fit in 32
+-- bits is far off the screen either way: it stays at the nearest end
+-- instead of wrapping to the other side.
 func i32(v: Int) -> Int32 {
+    if v < -2147483648 {
+        return -2147483648
+    }
+    if v > 2147483647 {
+        return 2147483647
+    }
     return Int32(v)
 }
 

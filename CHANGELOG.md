@@ -13,6 +13,16 @@ This file is generated from those release notes automatically on each publish.
   `test`) and `warnings_as_errors = "on"` in `[package]` of `iron.toml`
   make a build fail when the program's own code has a warning, of any
   code; `--no-warnings-as-errors` turns it off for one invocation.
+- A conversion to a narrower integer type warns (`W0601`) only when the
+  compiler does not know that the value fits. It knows for a constant
+  (also through `val` bindings: `val W = 800`, `Int32(W / 2)`), for a
+  value a comparison bounds (`if n >= 0 and n < 100 { ... Int32(n) }`, or
+  after `if v < lo or v > hi { return ... }`), for the variable of `for i
+  in range(n)`, for a variable clamped by assignment and for arithmetic
+  that stays in range (`q % 100`, `c & 255`). A program that converts to
+  `Int32` for raylib can now be built with `--warnings-as-errors`. A
+  constant expression that does not fit is `E0311` like the literal
+  (`Int8(100 + 200)`, `Int8(-129)` were warnings). Manual section 2.9.
 - `val _ = ...` may be written any number of times in one scope (the
   second one was E0201, duplicate declaration).
 - Borrow checker (`E0377`): a function that lends a place of its receiver,

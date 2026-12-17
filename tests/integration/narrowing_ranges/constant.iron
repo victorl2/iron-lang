@@ -1,0 +1,18 @@
+-- A constant expression converted to a type it does not fit is an error
+-- like the literal it folds to (manual 1.4 and 2.9, #2120); one that fits
+-- is silent. tests/integration/narrowing_ranges.sh compares the lines.
+
+func main() {
+    val a = Int8(127)
+    val b = Int8(-128)
+    val c = Int8(100 + 27)
+    val d = UInt8(0xFF)
+    val e = Int8(300)                        -- E0311
+    val f = Int8(100 + 200)                  -- E0311
+    val g = Int8(-129)                       -- E0311
+    val h = UInt8(0x100)                     -- E0311
+    val i = UInt8(-1)                        -- E0311
+    val j = Int32(1 << 31)                   -- E0311
+    val k = Int32((1 << 31) - 1)
+    println("{a} {b} {c} {d} {e} {f} {g} {h} {i} {j} {k}")
+}
