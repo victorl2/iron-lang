@@ -1,0 +1,27 @@
+-- field
+true 1 1
+true
+true true
+-- field of a local
+true true
+2 true
+-- element
+true true 3
+1 1 4 true
+1 true 0
+-- global
+true 3 5
+true
+-- shared handle and closure
+  drop 6
+6 true
+false
+-- end
+  drop 8
+  drop 4
+  drop 9
+  drop 5
+  drop 3
+  drop ticket 7
+  drop 2
+  drop 1

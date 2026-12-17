@@ -1,0 +1,33 @@
+-- A take of an optional place is a write of it: not while a view of a
+-- list inside it is in use (#1473, the always-on view check).
+object Bag {
+    var items: [Int]
+    init() {
+        self.items = [1, 2, 3]
+    }
+}
+
+func sink(b: Bag?) -> Int {
+    return 1
+}
+
+object Crate {
+    var bag: Bag?
+    init() {
+        self.bag = Bag()
+    }
+    func run() -> Int {
+        var n = 0
+        if self.bag != null {
+            val v = self.bag.items.view()
+            n = sink(self.bag.take())
+            n = n + v.len()
+        }
+        return n
+    }
+}
+
+func main() {
+    var c = Crate()
+    println("{c.run()}")
+}

@@ -1,4 +1,4 @@
--- A pure function does not write what it is given.
+-- A pure method does not write a global.
 interface Shape {
     readonly func area() -> Int
 }
@@ -44,12 +44,17 @@ object Holder {
     }
 }
 
-pure func clear(var s: Shape?) -> Int {
-    @W(s)@
-    return 1
+var current: Shape? = make(1)
+
+object Tool {
+    val n: Int
+    pure func clear() -> Int {
+        @W(current)@
+        return self.n
+    }
 }
 
 func main() {
-    var h = Holder()
-    println("{clear(h.shape)}")
+    val t = Tool(1)
+    println("{t.clear()}")
 }

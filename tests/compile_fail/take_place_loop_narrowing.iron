@@ -1,0 +1,44 @@
+-- A loop body that takes from a `var` parameter runs again after the
+-- take: the parameter is not what a null test before the loop found
+-- (#1473).
+interface Shape {
+    readonly func area() -> Int
+}
+
+object Square impl Shape {
+    val side: Int
+    readonly func area() -> Int {
+        return self.side * self.side
+    }
+}
+
+func make(n: Int) -> Shape {
+    return Square(n)
+}
+
+func sink(s: Shape?) -> Int {
+    return 1
+}
+
+object Holder {
+    var shape: Shape?
+    init() {
+        self.shape = make(1)
+    }
+}
+
+func drain(var s: Shape?) -> Int {
+    var n = 0
+    if s != null {
+        for i in range(2) {
+            n = n + s.area()
+            n = n + sink(s.take())
+        }
+    }
+    return n
+}
+
+func main() {
+    var h = Holder()
+    println("{drain(h.shape)}")
+}

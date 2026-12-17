@@ -164,12 +164,12 @@ pointer_to_holder | default | ok
 pointer_to_holder | on | ok
 pointer_to_holder | run | prints true
 pointer_to_holder | strict | ok
-pure_func_global | default | E0245@49
-pure_func_global | on | E0245@49
-pure_func_global | strict | E0245@49
-pure_func_var_param | default | E0245@47
-pure_func_var_param | on | E0245@47
-pure_func_var_param | strict | E0245@47
+pure_method_global | default | E0241@52
+pure_method_global | on | E0241@52
+pure_method_global | strict | E0241@52
+pure_method_var_param | default | E0243@50
+pure_method_var_param | on | E0243@50
+pure_method_var_param | strict | E0243@50
 receiver_then_write | default | ok
 receiver_then_write | on | E0377@63
 receiver_then_write | strict | E0377@63

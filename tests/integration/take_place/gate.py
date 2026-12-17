@@ -21,17 +21,21 @@ A difference that is known and explained is listed in differences.txt
 
 A case that every writing accepts in the default mode is then built and
 run in each: what it prints, or how it stops, must be the same too (mode
-`run` in the two files). --no-run leaves that out, and so does a line
+`run` in the two files), and with valgrind on the PATH none may make a
+memory error. --no-run leaves that out, and so does a line
 `-- not run: <reason>` in a case.
 
   gate.py IRONC [--update] [--no-run] [--keep DIR] [case ...]
 """
 import os
 import re
+import resource
+import shutil
 import subprocess
 import sys
 import tempfile
 
+VALGRIND = shutil.which('valgrind') is not None
 HERE = os.path.dirname(os.path.abspath(__file__))
 MODES = [('default', []), ('on', ['--borrow-check=on']), ('strict', ['--borrow-check=strict'])]
 WRITINGS = ['take', 'assign', 'call']
@@ -86,10 +90,14 @@ def outcome(ironc, path, exe):
                        timeout=300)
     if b.returncode != 0 or not os.path.exists(exe):
         return 'does not build'
+    cmd = ['valgrind', '-q', '--error-exitcode=77', exe] if VALGRIND else [exe]
     try:
-        r = subprocess.run([exe], capture_output=True, text=True, timeout=60)
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=120,
+                           preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_CORE, (0, 0)))
     except subprocess.TimeoutExpired:
         return 'does not end'
+    if re.search(r'^==\d+== ', r.stderr, re.M):
+        return 'memory error'
     if r.returncode == 0:
         return ('prints ' + ' / '.join(r.stdout.split('\n')).strip(' /')).strip()
     first = (r.stderr.strip().splitlines() or ['?'])[0]

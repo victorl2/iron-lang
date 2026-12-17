@@ -1,0 +1,1 @@
+task `reader` calls `peek`, which reads the global `current`, which is written without a lock

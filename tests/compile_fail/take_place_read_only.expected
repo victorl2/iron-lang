@@ -1,0 +1,1 @@
+cannot take() 'h.shape': take() leaves null in the place, which cannot be written here

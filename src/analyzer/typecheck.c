@@ -8765,9 +8765,12 @@ static Iron_Type *check_value_take(TypeCtx *ctx, Iron_MethodCallExpr *mc, Iron_T
     /* A local binding of this function, or nothing: only there can the
      * checker say on every path whether the value is still in the place. */
     char why[256];
-    if (runtime_resource_object(t)) {
+    /* (Also behind an optional: moved out of one, a lock was never
+     * destroyed.) */
+    if (runtime_resource_object(named)) {
         snprintf(why, sizeof(why), "a %s is a resource of the runtime and stays where it was made",
-                 t->object.decl->name);
+                 named->object.decl->name);
+        if (path_key) narrowing_set(ctx, path_key, path_narrow);
         take_source_error(ctx, mc, why, "construct it where it is kept, or share it with `shared`");
         return recv_t;
     }
@@ -8797,8 +8800,10 @@ static Iron_Type *check_value_take(TypeCtx *ctx, Iron_MethodCallExpr *mc, Iron_T
         snprintf(why, sizeof(why), "take() moves a value out of a local binding, and a%s has no "
                  "way to say that its value is gone", element ? "n element" : " field");
         take_source_error(ctx, mc, why, element
-                          ? "move the element out with remove() or pop(), or write a copy"
-                          : "take the whole binding, or write a copy");
+                          ? "move the element out with remove() or pop(), or write a copy; an "
+                            "element of an optional type can be taken from, and keeps null"
+                          : "take the whole binding, or write a copy; a field of an optional "
+                            "type (`T?`) can be taken from, and keeps null");
         return recv_t;
     }
     const Iron_Node *d = sym ? sym->decl_node : NULL;
@@ -8808,7 +8813,9 @@ static Iron_Type *check_value_take(TypeCtx *ctx, Iron_MethodCallExpr *mc, Iron_T
     }
     if (sym && sym->sym_kind == IRON_SYM_PARAM) {
         char help[320];
-        snprintf(help, sizeof(help), "write %s.copy() for a value of your own", id->name);
+        snprintf(help, sizeof(help), "write %s.copy() for a value of your own; a `var` parameter "
+                 "of an optional type (`var %s: T?`) can be taken from, and the caller's place "
+                 "keeps null", id->name, id->name);
         take_source_error(ctx, mc, "a parameter is lent by the caller, which still owns the value and drops it",
                           iron_arena_strdup(ctx->arena, help, strlen(help)));
         return recv_t;
@@ -8822,7 +8829,8 @@ static Iron_Type *check_value_take(TypeCtx *ctx, Iron_MethodCallExpr *mc, Iron_T
                             (d->kind == IRON_NODE_VAR_DECL && ((const Iron_VarDecl *)d)->is_global));
         if (global)
             take_source_error(ctx, mc, "a global is reachable from every function, so none can end it",
-                              "write a copy");
+                              "write a copy; a `var` global of an optional type (`T?`) can be "
+                              "taken from, and keeps null");
         else if (d && d->kind == IRON_NODE_VAL_DECL)
             take_source_error(ctx, mc, "a binding of a destructuring `val` cannot be moved",
                               "bind the part to a `val` of its own where it is made");
