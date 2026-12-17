@@ -2847,9 +2847,11 @@ of #1538):
 - a later round of a loop over an array of fixed size or a bounded
   vector, which reads the element out of the copy the loop took when it
   started (#2136 as well);
-- a type match on the variable (`match x { Circle(c) -> ... }`): the
-  arm's view (#2019) is of the variable, not of the element (#2192,
-  `for_element_by_type_match`).
+- a later round of a loop over a list of interface values after a later
+  element was given another implementor: the loop reads its columns
+  through the copy of the list it took (#2236,
+  `for_element_by_type_match`, whose arm is held at the element since
+  #2192, below).
 
 The kinds the operand keep leaves out for any place are left out here
 too: an object that owns a list or a map (#2027), an element of a list
@@ -4081,7 +4083,7 @@ which the memory test pins as accepted with an invalid read):
   `for_element_by_match_callee`: the memory test runs both clean without
   the hint). A variable that is read again after the change still reads
   freed memory (12 other `for_element_by_*`, for which #2136 stays
-  open, and `for_element_by_type_match`, #2192);
+  open, and `for_element_by_type_match`, #2236);
 - a method called through an interface, a function value read out of
   storage, a `shared` list kept in a field: the rows of "Not followed"
   for B3, which for a change of the list end at the pin and for a change
