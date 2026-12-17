@@ -336,12 +336,11 @@ Iron_Pool *Iron_pool_create(const char *name, int thread_count) {
 static void pool_start_locked(Iron_Pool *pool) {
     if (pool->is_elastic || pool->started) return;
     for (int i = 0; i < pool->thread_count; i++) {
-        /* FIX-02: IRON_THREAD_CREATE failure (non-OOM but still unrecoverable —
-         * EAGAIN from the scheduler) now routes through iron_oom_abort since the
-         * runtime has no panic channel. AUDIT-03 §32. */
-        if (IRON_THREAD_CREATE(pool->threads[i], pool_worker, pool) != 0) {
-            iron_oom_abort("iron_threads.c:Iron_pool_create IRON_THREAD_CREATE");
-        }
+        /* A thread the system refuses stops the program with the system's
+         * reason and the pool's name; it used to be reported as out of
+         * memory (#1878). */
+        int rc = IRON_THREAD_CREATE(pool->threads[i], pool_worker, pool);
+        if (rc != 0) iron_thread_start_failed("pool", pool->name, rc);
     }
     pool->started = true;
 }
@@ -594,10 +593,8 @@ static void pool_spawn_elastic_worker_locked(Iron_Pool *pool) {
     pool->thread_count++;
     /* We're still holding the lock; IRON_THREAD_CREATE is cheap and safe
      * to call under the lock on all supported platforms. */
-    /* FIX-02: IRON_THREAD_CREATE failure → iron_oom_abort (AUDIT-03 §32). */
-    if (IRON_THREAD_CREATE(pool->threads[slot], pool_worker_elastic, pool) != 0) {
-        iron_oom_abort("iron_threads.c:pool_spawn_elastic_worker_locked IRON_THREAD_CREATE");
-    }
+    int rc = IRON_THREAD_CREATE(pool->threads[slot], pool_worker_elastic, pool);
+    if (rc != 0) iron_thread_start_failed("pool", pool->name, rc);
 }
 
 /* Elastic worker entry point — waits for work with a bounded idle timeout
@@ -906,9 +903,11 @@ static void run_pool_handle(void *work) {
     handle_thread_fn(work);
 }
 
-Iron_Handle *iron_handle_start(Iron_Pool *pool, void (*fn)(void *),
-                               void (*result_fn)(void *, Iron_Handle *),
-                               void *arg, bool pass_handle) {
+/* `name` is the task's name (`spawn("name")`), for the message when the
+ * system refuses the thread of a bound spawn; a pool names itself. */
+static Iron_Handle *handle_start(Iron_Pool *pool, void (*fn)(void *),
+                                 void (*result_fn)(void *, Iron_Handle *),
+                                 void *arg, bool pass_handle, const char *name) {
     Iron_Handle *h = calloc(1, sizeof(*h));
     if (!h) iron_oom_abort("iron_handle_start handle");
     h->pooled = pool != NULL;
@@ -920,18 +919,26 @@ Iron_Handle *iron_handle_start(Iron_Pool *pool, void (*fn)(void *),
     task_begin(pool_is_own(pool));
     if (pool) {
         Iron_pool_submit(pool, run_pool_handle, w);
-    } else if (IRON_THREAD_CREATE(h->thread, handle_thread_fn, w) != 0) {
-        iron_oom_abort("iron_handle_start thread");
+    } else {
+        int rc = IRON_THREAD_CREATE(h->thread, handle_thread_fn, w);
+        if (rc != 0) iron_thread_start_failed("task", name, rc);
     }
     return h;
 }
 
-Iron_Handle *Iron_handle_create(void (*fn)(void *), void *arg) {
-    return iron_handle_start(NULL, fn, NULL, arg, false);
+Iron_Handle *iron_handle_start(Iron_Pool *pool, void (*fn)(void *),
+                               void (*result_fn)(void *, Iron_Handle *),
+                               void *arg, bool pass_handle) {
+    return handle_start(pool, fn, result_fn, arg, pass_handle, NULL);
 }
 
-Iron_Handle *Iron_handle_create_result(void (*fn)(void *, Iron_Handle *), void *arg) {
-    return iron_handle_start(NULL, NULL, fn, arg, false);
+Iron_Handle *Iron_handle_create(void (*fn)(void *), void *arg, const char *name) {
+    return handle_start(NULL, fn, NULL, arg, false, name);
+}
+
+Iron_Handle *Iron_handle_create_result(void (*fn)(void *, Iron_Handle *), void *arg,
+                                       const char *name) {
+    return handle_start(NULL, NULL, fn, arg, false, name);
 }
 
 /* If all workers are running parent tasks, the particular child being
@@ -965,24 +972,18 @@ void Iron_handle_wait(Iron_Handle *handle) {
     IRON_MUTEX_UNLOCK(handle->lock);
 
     if (!handle->pooled) IRON_THREAD_JOIN(handle->thread);
-
-    if (handle->panic_msg) {
-        fprintf(stderr, "panic in spawned task: %s\n", handle->panic_msg);
-        abort();
-    }
 }
 
 void Iron_handle_destroy(Iron_Handle *handle) {
     if (!handle) return;
     IRON_MUTEX_DESTROY(handle->lock);
     IRON_COND_DESTROY(handle->cond);
-    free(handle->panic_msg);
     free(handle);
 }
 
 void *iron_future_await(Iron_Handle *handle) {
     if (!handle) return NULL;
-    Iron_handle_wait(handle);       /* blocks until done, joins thread, re-raises panic */
+    Iron_handle_wait(handle);       /* blocks until done, joins thread */
     void *result = handle->result;  /* capture before destroy */
     Iron_handle_destroy(handle);    /* free mutex/cond/handle */
     return result;
@@ -1037,8 +1038,8 @@ void *iron_task_await(Iron_IronTaskTicket *ticket) {
     return iron_future_await(claim_ticket(ticket));
 }
 
-Iron_Handle *iron_handle_create_self_ref(void (*fn)(void *)) {
-    return iron_handle_start(NULL, fn, NULL, NULL, true);
+Iron_Handle *iron_handle_create_self_ref(void (*fn)(void *), const char *name) {
+    return handle_start(NULL, fn, NULL, NULL, true, name);
 }
 
 /* ── Iron_Channel ────────────────────────────────────────────────────────── */
@@ -1052,13 +1053,25 @@ struct Iron_Channel {
     _Alignas(IRON_CACHELINE) iron_mutex_t lock;
     iron_cond_t     not_full;
     iron_cond_t     not_empty;
-    bool            closed;
     iron_atomic_u64 refs;       /* the owner's and each spawned task's */
 };
 
+/* A capacity below 1, or above what the ring's `int` indexes can count, is
+ * a mistake of the program and a panic with the Iron line of the
+ * `Channel[T](capacity)` and the capacity given (#1878). It used to become
+ * 1 without a word, and a capacity above the C int range another number.
+ * Generated code calls through the macro of the same name, which passes
+ * IRON_SITE. */
+Iron_Channel *(Iron_channel_create_i64)(int64_t capacity, const char *site_file,
+                                        int site_line) {
+    if (capacity < 1 || capacity > INT_MAX) {
+        iron_panic_channel_capacity(site_file, site_line, capacity);
+    }
+    return Iron_channel_create((int)capacity);
+}
+
 Iron_Channel *Iron_channel_create(int capacity) {
-    if (capacity < 1) capacity = 1; /* unbuffered = capacity 1 */
-    /* FIX-02: replace soft-NULL returns with iron_oom_abort. */
+    if (capacity < 1) iron_panic_channel_capacity(NULL, 0, capacity);
     Iron_Channel *ch = (Iron_Channel *)iron_mem_alloc_aligned(sizeof(Iron_Channel), _Alignof(Iron_Channel));
     if (!ch) iron_oom_abort("iron_threads.c:Iron_channel_create channel");
 
@@ -1068,7 +1081,6 @@ Iron_Channel *Iron_channel_create(int capacity) {
     ch->head     = 0;
     ch->tail     = 0;
     ch->count    = 0;
-    ch->closed   = false;
     IRON_ATOMIC_U64_INIT(ch->refs, 1);
 
     IRON_MUTEX_INIT(ch->lock);
@@ -1077,15 +1089,22 @@ Iron_Channel *Iron_channel_create(int capacity) {
     return ch;
 }
 
+/* send and recv have no failure to report: they wait. A channel that is
+ * not there (no Iron program reaches this; the generated destroy clears its
+ * slot) stops the program rather than dropping the item or answering a
+ * value made of zero bytes (#1878). */
+static IRON_NORETURN void channel_gone(const char *what) {
+    fflush(stdout);
+    fprintf(stderr, "iron: panic: %s on a channel that was already released\n", what);
+    fflush(stderr);
+    abort();
+}
+
 void Iron_channel_send(Iron_Channel *ch, void *item) {
-    if (!ch) return;
+    if (!ch) channel_gone("send");
     IRON_MUTEX_LOCK(ch->lock);
-    while (ch->count == ch->capacity && !ch->closed) {
+    while (ch->count == ch->capacity) {
         IRON_COND_WAIT(ch->not_full, ch->lock);
-    }
-    if (ch->closed) {
-        IRON_MUTEX_UNLOCK(ch->lock);
-        return;
     }
     ch->ring[ch->tail] = item;
     ch->tail = (ch->tail + 1) % ch->capacity;
@@ -1095,14 +1114,10 @@ void Iron_channel_send(Iron_Channel *ch, void *item) {
 }
 
 void *Iron_channel_recv(Iron_Channel *ch) {
-    if (!ch) return NULL;
+    if (!ch) channel_gone("recv");
     IRON_MUTEX_LOCK(ch->lock);
-    while (ch->count == 0 && !ch->closed) {
+    while (ch->count == 0) {
         IRON_COND_WAIT(ch->not_empty, ch->lock);
-    }
-    if (ch->count == 0 && ch->closed) {
-        IRON_MUTEX_UNLOCK(ch->lock);
-        return NULL;
     }
     void *item   = ch->ring[ch->head];
     ch->head     = (ch->head + 1) % ch->capacity;
@@ -1127,14 +1142,11 @@ bool Iron_channel_try_recv(Iron_Channel *ch, void **out) {
     return true;
 }
 
-void Iron_channel_close(Iron_Channel *ch) {
-    if (!ch) return;
-    IRON_MUTEX_LOCK(ch->lock);
-    ch->closed = true;
-    IRON_COND_BROADCAST(ch->not_full);
-    IRON_COND_BROADCAST(ch->not_empty);
-    IRON_MUTEX_UNLOCK(ch->lock);
-}
+/* There is no close: a channel ends when its last holder lets go of it
+ * (Iron_channel_destroy_with). The runtime used to carry a close that
+ * nothing called, after which send dropped its item and recv answered a
+ * value made of zero bytes; a close added later must make recv a `T?` and
+ * send report the closed channel in the same change (#1878). */
 
 /* Phase 37 rc-balance (M5): element-drop-aware channel destroy.
  *

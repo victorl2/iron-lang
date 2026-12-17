@@ -19,9 +19,10 @@ the panic message (manual 7.1 does not say what await does with it; the
 runtime aborts, which is what the generator expects), so a panicking
 segment is the program's last and prints nothing after the spawn.
 
-Channel[T](0) behaves as a channel of capacity 1 (the runtime clamps the
-capacity; the manual does not define 0), so at most max(cap, 1) items are
-left queued.
+A channel's capacity is at least 1: Channel[T](0) is a panic (#1878; the
+runtime used to make it a channel of capacity 1, and this generator wrote
+it). The smallest capacity is drawn as often as 0 and 1 were together, so
+at most cap items are left queued.
 """
 from pf_seg import Seg, SegProgram, iron_lit, ind
 
@@ -548,8 +549,7 @@ class SyncGen(SegProgram):
         r = self.r
         kd = Kind(r, r.choice(['Int', 'String', 'String', 'P', 'Color', 'Tok', 'List', 'Map', 'Rc',
                                'Fn']))
-        cap = r.choice([0, 0, 1, 2, 4])
-        eff = max(cap, 1)
+        cap = r.choice([1, 1, 1, 2, 4])
         ch = self.fresh('ch')
         lines = [f'val {ch} = Channel[{kd.t}]({cap})']
         nprod = r.choice([1, 1, 2, 3])
@@ -572,7 +572,7 @@ class SyncGen(SegProgram):
             items.append(seq)
             hs.append(h)
         total = sum(counts)
-        left = r.randint(0, min(eff, total)) if nprod == 1 and r.random() < 0.4 else 0
+        left = r.randint(0, min(cap, total)) if nprod == 1 and r.random() < 0.4 else 0
         take = total - left
         j = self.fresh('j')
         x = self.fresh('x')
@@ -605,7 +605,7 @@ class SyncGen(SegProgram):
         Channel of higher-order closures applies them to a fixed function.
         Sums are order independent."""
         r = self.r
-        cap = r.choice([0, 1, 2, 4])
+        cap = r.choice([1, 1, 2, 4])
         ch = self.fresh('ch')
         base = r.randint(0, 50)
         tag = self.fresh('tag')
@@ -751,7 +751,7 @@ class SyncGen(SegProgram):
         k = r.randint(1, 4)
         R = r.randint(1, 6)
         cs = [self.fresh('c') for _ in range(k + 1)]
-        lines = [f'val {c} = Channel[Int]({r.choice([0, 1, 2])})' for c in cs]
+        lines = [f'val {c} = Channel[Int]({r.choice([1, 1, 2])})' for c in cs]
         hs = []
         for j in range(k):
             h = self.fresh('h')
@@ -852,8 +852,8 @@ class SyncGen(SegProgram):
             rq, rp, h = self.fresh('rq'), self.fresh('rp'), self.fresh('h')
             q, x, cur, g1, g2 = (self.fresh('q'), self.fresh('x'), self.fresh('cur'),
                                  self.fresh('g'), self.fresh('w'))
-            lines += [f'val {rq} = Channel[Int]({r.choice([0, 1, 2])})',
-                      f'val {rp} = Channel[{kd.t}]({r.choice([0, 1])})',
+            lines += [f'val {rq} = Channel[Int]({r.choice([1, 1, 2])})',
+                      f'val {rp} = Channel[{kd.t}]({r.choice([1, 1])})',
                       f'val {h} = spawn("worker{w}") {{',
                       f'    for {q} in range({rounds}) {{',
                       f'        val {x}: Int = {rq}.recv()',

@@ -3333,6 +3333,15 @@ if(Python3_EXECUTABLE)
                 $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
         set_tests_properties(test_os_failure_convention PROPERTIES
             LABELS "stdlib" TIMEOUT 600 PASS_REGULAR_EXPRESSION "os_failure_convention OK")
+        # Concurrency under the failure convention: the capacities a channel
+        # accepts, a panic with the Iron line and the capacity given for one
+        # below 1 or above the C int range, and the name a bound spawn hands
+        # to the runtime for the message of a refused thread (#1878).
+        add_test(NAME test_concurrency_failure_convention
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/concurrency_failure_convention.sh
+                $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
+        set_tests_properties(test_concurrency_failure_convention PROPERTIES
+            LABELS "stdlib" TIMEOUT 600 PASS_REGULAR_EXPRESSION "concurrency_failure_convention OK")
         # Map and a missing key: find(key) gives a V? for every value a map
         # copies out and is refused where it has no answer, and get(key)
         # stops the program with the Iron line (#1874).

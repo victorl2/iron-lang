@@ -325,6 +325,17 @@ if(NOT WIN32)
     set_tests_properties(test_runtime_os_failure PROPERTIES LABELS "unit" TIMEOUT 120)
 endif()
 
+# A thread the system refuses is reported with the system's reason and the
+# task or pool name, not as out of memory, and a channel capacity below 1
+# or above the C int range is a panic (#1878). The test defines
+# pthread_create to refuse on demand and forks for each abort; POSIX only.
+if(NOT WIN32)
+    add_executable(test_runtime_concurrency_failure test_runtime_concurrency_failure.c)
+    target_link_libraries(test_runtime_concurrency_failure iron_runtime unity ${CMAKE_DL_LIBS})
+    add_test(NAME test_runtime_concurrency_failure COMMAND test_runtime_concurrency_failure)
+    set_tests_properties(test_runtime_concurrency_failure PROPERTIES LABELS "unit")
+endif()
+
 # fork() and waitpid() have no Windows equivalent; POSIX hosts only.
 if(NOT WIN32)
     add_executable(test_runtime_hash test_runtime_hash.c)

@@ -8060,7 +8060,11 @@ such a spawn must be awaited), and keeps its own copy of the other values. A
 checked pointer a thread reads is checked like on the thread that took it
 (section 6.4): a pointer to a local of a function that has returned
 dangles. A thread that is still running when the program ends is stopped
-with it.<!-- unreleased --> The program's global bindings are released when `main` returns
+with it.<!-- unreleased --> When the system refuses a new thread (a limit on the
+number of threads, no memory for its stack), the program stops with
+"cannot start a thread", the system's reason and error number, and the
+name of the task or of the pool; a program cannot ask for a thread and be
+told no. The program's global bindings are released when `main` returns
 only if no thread and no pool job is still running or queued then:
 otherwise they stay as they are until the process ends, because such a
 thread may read them up to that moment, and the `drop` block of a global
@@ -8114,7 +8118,11 @@ is written as the type argument (`val ch = Channel[Int](4)`), since no
 argument carries it. `T` may be any type, a function type included, so a
 channel can carry closures between tasks (`Channel[func(Int) -> Int](4)`)
 and `shared` handles (`Channel[shared Job](8)`).
-`ch.send(v)` blocks while the channel is full and `ch.recv()` blocks while
+<!-- unreleased -->The capacity is at least 1 and at most 2147483647: any other is a mistake
+of the program and a panic, "Channel with a capacity below 1" or "Channel
+with a capacity above 2147483647", which names the line of the call and
+the capacity given.
+<!-- /unreleased -->`ch.send(v)` blocks while the channel is full and `ch.recv()` blocks while
 it is empty. Channels are `nocopy` and are closed when their
 owner goes out of scope; there is no explicit close and no non-blocking
 receive. A channel owns the items it holds as a map owns its values

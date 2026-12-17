@@ -271,6 +271,12 @@ IRON_NORETURN void iron_panic_null_box(void);
 IRON_NORETURN void iron_panic_lock_reentry(const char *kind);
 /* A system lock call that failed (`code` is its error number). */
 IRON_NORETURN void iron_panic_lock_failed(const char *kind, const char *what, int code);
+/* The system refused a new thread: `code` is what iron_thread_create
+ * returned, `kind` is "task" or "pool" and `name` the name the program gave
+ * it (may be NULL). The second writes the text the first prints. */
+IRON_NORETURN void iron_thread_start_failed(const char *kind, const char *name, int code);
+void iron_thread_start_message(char *buf, size_t cap, const char *kind,
+                               const char *name, int code);
 #ifdef IRON_DEBUG_TRAPS_ON
 IRON_CHECK_FN IRON_NORETURN void iron_dbg_panic_null_box(void) {
     if (iron_debug_panic_stop(0, 0, "unwrap() on null Box")) IRON_DEBUG_BREAK();
@@ -1066,6 +1072,12 @@ void iron_panic_byte_value(const char *site_file, int site_line, int64_t value);
 __attribute__((noreturn))
 #endif
 void iron_panic_random_int_range(const char *site_file, int site_line, int64_t min, int64_t max);
+/* Channel[T](capacity) with a capacity below 1 or above INT_MAX (#1878).
+ * Definition in iron_panic.c. */
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noreturn))
+#endif
+void iron_panic_channel_capacity(const char *site_file, int site_line, int64_t capacity);
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((noreturn))
 #endif
@@ -1985,7 +1997,6 @@ typedef struct Iron_Handle {
     void           *result;
     iron_mutex_t    lock;
     iron_cond_t     cond;
-    char           *panic_msg;
 } Iron_Handle;
 
 uint8_t *IronWorkerPoolOpen(const char *name, int64_t workers);
@@ -2000,13 +2011,15 @@ Iron_IronTaskTicket *iron_task_ticket_move(Iron_IronTaskTicket *ticket);
 void *iron_task_await(Iron_IronTaskTicket *ticket);
 
 /* Handle API */
-Iron_Handle *Iron_handle_create(void (*fn)(void *), void *arg);
+/* A bound spawn without a pool starts a thread; `name` is the task's name
+ * (may be NULL), for the message when the system refuses the thread. */
+Iron_Handle *Iron_handle_create(void (*fn)(void *), void *arg, const char *name);
 Iron_Handle *Iron_handle_create_result(
-    void (*fn)(void *, Iron_Handle *), void *arg);
+    void (*fn)(void *, Iron_Handle *), void *arg, const char *name);
 void         Iron_handle_wait(Iron_Handle *handle);
 void         Iron_handle_destroy(Iron_Handle *handle);
 void        *iron_future_await(Iron_Handle *handle);
-Iron_Handle *iron_handle_create_self_ref(void (*fn)(void *));
+Iron_Handle *iron_handle_create_self_ref(void (*fn)(void *), const char *name);
 
 /* ── Iron_Channel (bounded ring buffer) ──────────────────────────────────────
  * send blocks when the buffer is full; recv blocks when it is empty.
@@ -2017,11 +2030,15 @@ typedef struct Iron_Channel Iron_Channel;
 
 /* Channel API */
 Iron_Channel *Iron_channel_create(int capacity);
+/* `Channel[T](capacity)`: a capacity below 1 or above INT_MAX is a panic
+ * with the Iron line of the call (#1878). */
+Iron_Channel *(Iron_channel_create_i64)(int64_t capacity, const char *site_file,
+                                        int site_line);
+#define Iron_channel_create_i64(...) (Iron_channel_create_i64)(__VA_ARGS__, IRON_SITE)
 void          Iron_channel_retain(Iron_Channel *ch);
 void          Iron_channel_send(Iron_Channel *ch, void *item);
 void         *Iron_channel_recv(Iron_Channel *ch);
 bool          Iron_channel_try_recv(Iron_Channel *ch, void **out);
-void          Iron_channel_close(Iron_Channel *ch);
 void          Iron_channel_destroy(Iron_Channel *ch);
 /* Phase 37 rc-balance (M5): element-drop-aware destroy. Runs `elem_drop` on
  * each still-queued box payload before freeing the box (NULL = free only —

@@ -10705,6 +10705,26 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
     case IRON_LIR_SPAWN: {
         char pool_name[48];
         const char *pool = NULL;
+        /* The task's name as a C string literal, or NULL: a bound spawn
+         * hands it to the runtime, which names the task when the system
+         * refuses its thread (#1878). */
+        Iron_StrBuf task_lit = iron_strbuf_create(32);
+        {
+            const IronLIR_Func *lifted =
+                emit_find_lir_func_by_name(ctx, instr->spawn.lifted_func_name);
+            if (lifted && lifted->task_name && *lifted->task_name) {
+                iron_strbuf_appendf(&task_lit, "\"");
+                for (const char *c = lifted->task_name; *c; c++) {
+                    unsigned char ch = (unsigned char)*c;
+                    if (ch == '\\' || ch == '"') iron_strbuf_appendf(&task_lit, "\\%c", ch);
+                    else if (ch < 0x20 || ch == 0x7f) iron_strbuf_appendf(&task_lit, "\\%03o", ch);
+                    else iron_strbuf_appendf(&task_lit, "%c", ch);
+                }
+                iron_strbuf_appendf(&task_lit, "\"");
+            } else {
+                iron_strbuf_appendf(&task_lit, "NULL");
+            }
+        }
         if (instr->spawn.pool_val != IRON_LIR_VALUE_INVALID) {
             emit_indent(sb, ind);
             iron_strbuf_appendf(sb, "Iron_Pool *iron__pool_%u = (Iron_Pool *)(%s.handle);\n",
@@ -10897,12 +10917,12 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                                         has_return ? wrapper_name : "NULL", instr->id);
                 } else if (has_return) {
                     iron_strbuf_appendf(sb, " = Iron_handle_create_result("
-                                        "(void (*)(void *, Iron_Handle *))%s, _env_%u);\n",
-                                        wrapper_name, instr->id);
+                                        "(void (*)(void *, Iron_Handle *))%s, _env_%u, %s);\n",
+                                        wrapper_name, instr->id, iron_strbuf_get(&task_lit));
                 } else {
                     iron_strbuf_appendf(sb, " = Iron_handle_create("
-                                        "(void (*)(void *))%s, _env_%u);\n",
-                                        wrapper_name, instr->id);
+                                        "(void (*)(void *))%s, _env_%u, %s);\n",
+                                        wrapper_name, instr->id, iron_strbuf_get(&task_lit));
                 }
             } else {
                 /* Non-capturing handled spawn: use iron_handle_create_self_ref */
@@ -10913,7 +10933,8 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     iron_strbuf_appendf(sb, " = iron_handle_start(%s, %s, NULL, NULL, true);\n",
                                         pool, wrapper_name);
                 else iron_strbuf_appendf(sb, " = iron_handle_create_self_ref("
-                                    "(void (*)(void *))%s);\n", wrapper_name);
+                                    "(void (*)(void *))%s, %s);\n", wrapper_name,
+                                    iron_strbuf_get(&task_lit));
             }
         } else {
             /* Fire-and-forget spawn -- use pool_submit */
@@ -11033,6 +11054,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 iron_strbuf_appendf(sb, ", %s, NULL);\n", ffw);
             }
         }
+        iron_strbuf_free(&task_lit);
         break;
     }
 

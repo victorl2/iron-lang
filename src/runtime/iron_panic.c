@@ -795,6 +795,37 @@ void iron_panic_random_int_range(const char *site_file, int site_line, int64_t m
     abort();
 }
 
+/* Channel[T](capacity) with a capacity below 1, or above what a channel
+ * can count (INT_MAX): the caller could have ruled it out (#1878). A C
+ * caller of Iron_channel_create has no Iron line and gets no site line.
+ * JSON channel:  {"panic":"channel_capacity","site":{...},"capacity":N}
+ * Text channel:  iron: Channel with a capacity below 1
+ *                or    iron: Channel with a capacity above 2147483647
+ *                  site: <file>:<line>
+ *                  capacity: <N> */
+void iron_panic_channel_capacity(const char *site_file, int site_line, int64_t capacity) {
+    fflush(stdout);  /* the program's earlier output comes first */
+    if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
+    const char *what = capacity < 1 ? "Channel with a capacity below 1"
+                                    : "Channel with a capacity above 2147483647";
+    if (iron_in_destructor) {
+        iron_destructor_panic(what, site_file, site_line);
+    }
+    const char *sf = site_file ? site_file : "<unknown>";
+    if (s_iron_panic_format == 1) {
+        fputs("{\"panic\":\"channel_capacity\",\"site\":", stderr);
+        write_json_site(sf, site_line);
+        fprintf(stderr, ",\"capacity\":%lld}\n", (long long)capacity);
+    } else {
+        fprintf(stderr, "iron: %s\n", what);
+        fprintf(stderr, "  site: %s:%d\n  capacity: %lld\n", sf, site_line,
+                (long long)capacity);
+    }
+    fflush(stdout);
+    fflush(stderr);
+    abort();
+}
+
 /* A bound of random_float as text: the shortest decimal that reads back as
  * the same double, or nan, inf, -inf. */
 static void format_float_bound(char *buf, size_t cap, double v) {

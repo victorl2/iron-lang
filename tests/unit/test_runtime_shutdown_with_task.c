@@ -107,7 +107,7 @@ void test_pools_kept_for_task_on_own_thread(void) {
     LateTask t;
     late_init(&t);
     Iron_Pool *global = Iron_global_pool, *io = Iron_io_pool;
-    Iron_Handle *h = Iron_handle_create(late_body, &t);
+    Iron_Handle *h = Iron_handle_create(late_body, &t, NULL);
     (void)Iron_channel_recv(t.entered);
 
     /* main returns here: both pools are idle and the task is running. */
@@ -149,7 +149,7 @@ void test_threads_shutdown_alone_keeps_pools_for_task(void) {
     LateTask t;
     late_init(&t);
     Iron_Pool *global = Iron_global_pool, *io = Iron_io_pool;
-    Iron_Handle *h = Iron_handle_create(late_body, &t);
+    Iron_Handle *h = Iron_handle_create(late_body, &t, NULL);
     (void)Iron_channel_recv(t.entered);
 
     iron_threads_shutdown();
