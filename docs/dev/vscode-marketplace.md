@@ -155,6 +155,9 @@ By hand, on macOS and on Windows, with the release's CLI installed:
      unzip -p iron-lsp-linux-x86_64.vsix extension.vsixmanifest | grep -o '<Identity[^>]*>'
    ```
 
+   The extension itself refuses a development package of another publisher
+   or name, before installing anything, with a warning that names both.
+
 ## How a release is published
 
 Personal access tokens for the Marketplace were retired on 2026-12-01. The

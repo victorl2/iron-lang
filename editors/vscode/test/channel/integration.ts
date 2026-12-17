@@ -1,4 +1,5 @@
 import * as assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as http from 'node:http';
 import * as path from 'node:path';
@@ -36,6 +37,8 @@ export async function run(): Promise<void> {
   let payload: object | undefined;
   let hits = 0;
   const downloads: string[] = [];
+  // Asset name -> file served under that name instead of the fixture's own.
+  let substitute: Record<string, string> = {};
   const web = http.createServer((req, res) => {
     const name = req.url!.slice(1);
     if (name === 'manifest.json') {
@@ -44,7 +47,8 @@ export async function run(): Promise<void> {
       res.end(JSON.stringify(payload));
     } else {
       downloads.push(name);
-      if (manifest.assets.some((a: { name: string }) => a.name === name)) res.end(fs.readFileSync(path.join(dir, name)));
+      if (substitute[name]) res.end(fs.readFileSync(path.join(dir, substitute[name])));
+      else if (manifest.assets.some((a: { name: string }) => a.name === name)) res.end(fs.readFileSync(path.join(dir, name)));
       else res.writeHead(404).end();
     }
   });
@@ -80,6 +84,18 @@ export async function run(): Promise<void> {
     payload = { ...manifest, assets: manifest.assets.map((a: { name: string }) =>
       a.name.startsWith('iron-rt-') ? { ...a, sha256: '0'.repeat(64) } : a) };
     assert.match(await check(), /SHA-256 mismatch for iron-rt/);
+    // A VSIX of another publisher, with its true size and checksum, so only
+    // the identity check can refuse it.
+    const vsix = manifest.assets.find((a: { name: string }) => /^iron-lsp-.*\.vsix$/.test(a.name)).name;
+    const other = fs.readFileSync(path.join(dir, process.env.IRON_CHANNEL_TEST_OTHER_VSIX!));
+    substitute = { [vsix]: process.env.IRON_CHANNEL_TEST_OTHER_VSIX! };
+    payload = { ...manifest, assets: manifest.assets.map((a: { name: string }) => a.name === vsix
+      ? { ...a, size: other.length, sha256: createHash('sha256').update(other).digest('hex') } : a) };
+    const literal = (text: string) => new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    const running = vscode.extensions.getExtension('IronLanguage.iron-lsp')!.id;
+    assert.match(await check(), literal('Development update failed: ' + vsix + ' is the extension ' +
+      process.env.IRON_CHANNEL_TEST_OTHER_PUBLISHER + '.iron-lsp, not ' + running + '. Not installed.'));
+    substitute = {};
     payload = manifest;
     assert.match(await check(), /Installed development VSIX/);
     assert.match(await check(), /ready|Reload/);
@@ -87,7 +103,7 @@ export async function run(): Promise<void> {
     assert.match(await check(), /older/);
     await set('developmentManifestUrl', 'http://127.0.0.1:1/manifest.json');
     assert.match(await check(), /Development update failed/);
-    console.log('Development channel: activation, missing, older, same, wrong platform, corrupt VSIX/runtime, explicit server, verified installation');
+    console.log('Development channel: activation, missing, older, same, wrong platform, corrupt VSIX/runtime, VSIX of another publisher, explicit server, verified installation');
   } finally {
     await new Promise<void>(resolve => web.close(() => resolve()));
   }

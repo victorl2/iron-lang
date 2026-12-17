@@ -43,6 +43,20 @@ export async function testChannel(root: string, extension: string, options: Para
   const host = platformName();
   const vsix = 'iron-lsp-' + host + '.vsix';
   await createVSIX({ cwd: stage, packagePath: path.join(assets, vsix), dependencies: false });
+  // The same package under another publisher: the update must refuse it,
+  // since VS Code would install it beside the running extension (#2004).
+  // (A variable, so that test/marketplace.test.mjs, which refuses any other
+  // spelling of the identifier, still finds accidental ones.)
+  const otherPublisher = 'iron-lang';
+  const other = 'other-publisher-' + vsix;
+  const setPublisher = (publisher: string) => {
+    const json = path.join(stage, 'package.json');
+    fs.writeFileSync(json, JSON.stringify({ ...JSON.parse(fs.readFileSync(json, 'utf8')), publisher }));
+  };
+  const publisher = JSON.parse(fs.readFileSync(path.join(stage, 'package.json'), 'utf8')).publisher;
+  setPublisher(otherPublisher);
+  await createVSIX({ cwd: stage, packagePath: path.join(assets, other), dependencies: false });
+  setPublisher(publisher);
   setVersion(first);
 
   const prefix = path.join(root, 'prefix');
@@ -69,7 +83,8 @@ export async function testChannel(root: string, extension: string, options: Para
   const launchArgs = [folder, '--disable-extensions', '--disable-workspace-trust',
     '--extensions-dir=' + installed, '--user-data-dir=' + profile, '--proxy-server=http://127.0.0.1:9'];
   if (process.platform === 'darwin') launchArgs.push('--disable-gpu-sandbox');
-  const env = { IRON_CHANNEL_TEST_SERVER: server, IRON_CHANNEL_TEST_ASSETS: assets };
+  const env = { IRON_CHANNEL_TEST_SERVER: server, IRON_CHANNEL_TEST_ASSETS: assets,
+    IRON_CHANNEL_TEST_OTHER_VSIX: other, IRON_CHANNEL_TEST_OTHER_PUBLISHER: otherPublisher };
   const launch = (extensionDevelopmentPath: string, phase: string) => runTests({
     ...options, launchArgs, extensionDevelopmentPath, extensionTestsPath: path.join(__dirname, 'integration'),
     extensionTestsEnv: { ...env, IRON_CHANNEL_TEST_PHASE: phase },
@@ -77,5 +92,7 @@ export async function testChannel(root: string, extension: string, options: Para
   await launch(stage, 'update');
   const installedPath = path.join(installed, 'ironlanguage.iron-lsp-' + next.replace('+g', '.g'));
   if (!fs.existsSync(path.join(installedPath, 'server/bin/ironls'))) throw new Error('Development VSIX was not installed');
+  const strangers = fs.readdirSync(installed).filter(name => name.startsWith(otherPublisher + '.iron-lsp-'));
+  if (strangers.length) throw new Error('A VSIX of another publisher was installed: ' + strangers.join(', '));
   await launch(installedPath, 'reload');
 }

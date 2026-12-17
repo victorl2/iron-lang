@@ -11,6 +11,10 @@ the same Iron release inside, takes the next patch number. The changes of the la
 - Snippets `try` (`val value = try call()`) and `valmatch` (a `match` on a
   `Result` that gives the value of the `Ok` and decides in the `Err` arm).
 - The README names the **Rewrite with 'try'** quick fix.
+- The development channel (`iron.channel` set to `dev`) refuses a package of
+  another extension: before installing, it reads the publisher and name in the
+  downloaded file and installs nothing, with a warning, unless they are
+  `IronLanguage.iron-lsp`.
 
 ## 8.0.1 (pre-release), 2026-12-15
 
