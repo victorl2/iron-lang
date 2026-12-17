@@ -31,7 +31,7 @@ module ml_ops.iron verified=4612 vouched=0 foreign=2250
 module ml_optim.iron verified=55 vouched=0 foreign=18
 module ml_serialize.iron verified=25 vouched=0 foreign=15
 module mutex.iron verified=0 vouched=0 foreign=6
-module mysql.iron verified=95 vouched=0 foreign=51
+module mysql.iron verified=88 vouched=0 foreign=51
 module net.iron verified=0 vouched=0 foreign=18
 module os.iron verified=1 vouched=0 foreign=8
 module ptr.iron verified=0 vouched=0 foreign=2

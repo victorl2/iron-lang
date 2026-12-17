@@ -10778,7 +10778,7 @@ connection) return a `Result[MysqlResult, MysqlError]`, `prepare(sql)` a
 `affected_rows()`, `last_insert_id()`, `next_result()` and typed readers
 by row and column: `int`, `uint`, `float`, `text`, `bytes`, `bool`,
 `datetime` and `time` return `Result[T?, MysqlReadError]` with `null` only
-for SQL NULL, `get_int` and the like return `Result[T, MysqlReadError]`,
+for SQL NULL,
 `value` returns `Result[MysqlValue, MysqlReadError]`, and `int_or` and the
 like return the value or a fallback. `Mysql.open_pool(config,
 MysqlPoolOptions(min, max))` returns a
@@ -10797,8 +10797,7 @@ message)`, `Network(class, errno, message, not_delivered)`,
 `import http` does. The last value of `Network` and `Tls` is true when the
 command is known not to have reached the server. After any error
 `conn.is_open()` says whether the connection can still be used.
-`MysqlReadError` is `Null` (SQL NULL read through a `get_` reader) or
-`Conversion(column_type, wanted)`. No operation panics on a server or
+`MysqlReadError` is `Conversion(column_type, wanted)`. No operation panics on a server or
 network failure. A row or column index that the result does not have is
 an index out of range: the readers, `is_null` and `column(i)` stop the
 program, as do `escape` and `quote` for a text that would exceed 4 GiB.

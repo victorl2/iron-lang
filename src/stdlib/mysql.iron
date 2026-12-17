@@ -105,8 +105,6 @@ enum MysqlError {
 
 -- Why a cell could not be read as the type asked for.
 enum MysqlReadError {
-    -- The cell is SQL NULL (the readers that return T, not T?).
-    Null,
     -- The value does not convert: the column's SQL type name ("VARCHAR",
     -- "BIGINT UNSIGNED", ...) and the type asked for ("Int", "UInt",
     -- "Float", "String", "Bool", "MysqlDateTime", "MysqlTime",
@@ -359,12 +357,11 @@ object MysqlColumn {
 -- procedures) next_result() moves to the following one.
 --
 -- Typed readers take a row and a column index (see col() to find one by
--- name); an index the result does not have stops the program. The short
--- forms (`int`, `text`, ...) give null for SQL NULL and the value
--- otherwise; the `get_` forms give the value, and SQL NULL is their error
--- MysqlReadError.Null; both fail with MysqlReadError.Conversion for a
--- value that does not convert. The `_or` forms return a fallback for SQL
--- NULL and for a value that does not convert.
+-- name); an index the result does not have stops the program. The
+-- readers (`int`, `text`, ...) give null for SQL NULL and the value
+-- otherwise, and fail with MysqlReadError.Conversion for a value that
+-- does not convert. The `_or` forms return a fallback for SQL NULL and
+-- for a value that does not convert.
 nocopy object MysqlResult {
     val handle: Int
 
@@ -438,75 +435,15 @@ nocopy object MysqlResult {
         return i
     }
 
-    -- The error of a read whose status the runtime gave: 1 is SQL NULL,
-    -- anything else a value that does not convert to `wanted`.
+    -- The error of a read whose status the runtime gave: a value that does
+    -- not convert to `wanted`. Every reader handles SQL NULL (status 1)
+    -- before calling this.
     readonly func _read_error(status: Int, col: Int, wanted: String) -> MysqlReadError {
-        if status == 1 {
-            return MysqlReadError.Null
-        }
         return MysqlReadError.Conversion(MysqlNative.res_column(self.handle, col).type_name, wanted)
     }
 
     readonly func is_null(row: Int, col: Int) -> Bool {
         return MysqlNative.res_is_null(self.handle, row, col)
-    }
-
-    readonly func get_int(row: Int, col: Int) -> Result[Int, MysqlReadError] {
-        val (v, status) = MysqlNative.res_int(self.handle, row, col)
-        if status != 0 {
-            return Result.Err(self._read_error(status, col, "Int"))
-        }
-        return Result.Ok(v)
-    }
-
-    readonly func get_uint(row: Int, col: Int) -> Result[UInt, MysqlReadError] {
-        val (v, status) = MysqlNative.res_uint(self.handle, row, col)
-        if status != 0 {
-            return Result.Err(self._read_error(status, col, "UInt"))
-        }
-        return Result.Ok(v)
-    }
-
-    readonly func get_float(row: Int, col: Int) -> Result[Float, MysqlReadError] {
-        val (v, status) = MysqlNative.res_float(self.handle, row, col)
-        if status != 0 {
-            return Result.Err(self._read_error(status, col, "Float"))
-        }
-        return Result.Ok(v)
-    }
-
-    -- Any value as text, in the form the text protocol uses (numbers in
-    -- decimal, dates as "YYYY-MM-DD HH:MM:SS"), whatever the protocol.
-    readonly func get_text(row: Int, col: Int) -> Result[String, MysqlReadError] {
-        val (v, status) = MysqlNative.res_text(self.handle, row, col)
-        if status != 0 {
-            return Result.Err(self._read_error(status, col, "String"))
-        }
-        return Result.Ok(v)
-    }
-
-    readonly func get_bool(row: Int, col: Int) -> Result[Bool, MysqlReadError] {
-        val (v, status) = MysqlNative.res_bool(self.handle, row, col)
-        if status != 0 {
-            return Result.Err(self._read_error(status, col, "Bool"))
-        }
-        return Result.Ok(v)
-    }
-
-    readonly func get_datetime(row: Int, col: Int) -> Result[MysqlDateTime, MysqlReadError] {
-        val (v, status) = MysqlNative.res_datetime(self.handle, row, col)
-        if status != 0 {
-            return Result.Err(self._read_error(status, col, "MysqlDateTime"))
-        }
-        return Result.Ok(v)
-    }
-
-    readonly func get_time(row: Int, col: Int) -> Result[MysqlTime, MysqlReadError] {
-        val (v, status) = MysqlNative.res_time(self.handle, row, col)
-        if status != 0 {
-            return Result.Err(self._read_error(status, col, "MysqlTime"))
-        }
-        return Result.Ok(v)
     }
 
     readonly func int(row: Int, col: Int) -> Result[Int?, MysqlReadError] {
@@ -542,6 +479,8 @@ nocopy object MysqlResult {
         return Result.Ok(v)
     }
 
+    -- Any value as text, in the form the text protocol uses (numbers in
+    -- decimal, dates as "YYYY-MM-DD HH:MM:SS"), whatever the protocol.
     readonly func text(row: Int, col: Int) -> Result[String?, MysqlReadError] {
         val (v, status) = MysqlNative.res_text(self.handle, row, col)
         if status == 1 {

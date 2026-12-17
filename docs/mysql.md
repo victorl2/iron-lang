@@ -263,7 +263,6 @@ no such column. The readers take a row and a column index:
 | `int`, `uint`, `float`, `bool` | `Result[Int?, MysqlReadError]` and the same for `UInt`, `Float` and `Bool`: the value, or `null` for SQL NULL |
 | `text`, `bytes` | `Result[String?, MysqlReadError]`: any value as text (dates as `YYYY-MM-DD HH:MM:SS`), or the raw bytes; `null` for SQL NULL |
 | `datetime`, `time` | `Result[MysqlDateTime?, MysqlReadError]`, `Result[MysqlTime?, MysqlReadError]` |
-| `get_int`, `get_uint`, `get_float`, `get_text`, `get_bool`, `get_datetime`, `get_time` | `Result[T, MysqlReadError]`: the value; SQL NULL is the error `MysqlReadError.Null` |
 | `int_or`, `uint_or`, `float_or`, `text_or`, `bool_or` | the value, or the fallback given as the third argument |
 | `value` | `Result[MysqlValue, MysqlReadError]`: a `MysqlValue` chosen from the column type, `MysqlValue.Null` only for SQL NULL |
 | `is_null` | `Bool` |
@@ -273,12 +272,11 @@ that is not a number, `1.5` or a BIGINT UNSIGNED over the `Int` range read
 as `Int`, a negative number read as `UInt`, text that is not a date read
 as a date. The error is `MysqlReadError.Conversion(column_type, wanted)`
 with the SQL type name of the column (`"VARCHAR"`, `"BIGINT UNSIGNED"`)
-and the type asked for (`"Int"`). SQL NULL is not a failure for the short
-readers, which give `null`; the `get_` readers have no `null` to give and
-report it as `MysqlReadError.Null`. So read a column that may be NULL with
-a short reader, one that may not with a `get_` reader, and use an `_or`
-reader when a default will do: it gives the fallback for SQL NULL and for
-a value that does not convert (`res.int_or(0, 1, 0)`). The text and binary
+and the type asked for (`"Int"`). SQL NULL is never a failure: a reader
+gives `null` for it. A column that may not be NULL is read with the same
+reader and the `null` tested, or with an `_or` reader when a default will
+do: it gives the fallback for SQL NULL and for a value that does not
+convert (`res.int_or(0, 1, 0)`). The text and binary
 protocols read the same way: `text` of a DOUBLE or a DATETIME gives the
 same string whichever produced it.
 
@@ -296,10 +294,14 @@ object User {
     val email: String?
 }
 
-func user_at(res: MysqlResult, row: Int) -> Result[User, MysqlReadError] {
-    val id = try res.get_int(row, 0)
-    val name = try res.get_text(row, 1)
+-- A user, or null for a row whose id or name is NULL.
+func user_at(res: MysqlResult, row: Int) -> Result[User?, MysqlReadError] {
+    val id = try res.int(row, 0)
+    val name = try res.text(row, 1)
     val email = try res.text(row, 2)
+    if id == null or name == null {
+        return Result.Ok(null)
+    }
     return Result.Ok(User(id, name, email))
 }
 
@@ -308,10 +310,15 @@ func show(var conn: MysqlConn) -> Result[Void, MysqlError] {
     var row = 0
     while row < res.row_count() {
         match user_at(res, row) {
-            Result.Ok(user) -> println("{user.id} {user.name}")
+            Result.Ok(user) -> {
+                if user == null {
+                    println("row {row}: NULL in a column that must have a value")
+                } else {
+                    println("{user.id} {user.name}")
+                }
+            }
             Result.Err(e) -> {
                 match e {
-                    MysqlReadError.Null -> println("row {row}: NULL in a column that must have a value")
                     MysqlReadError.Conversion(column_type, wanted) -> println("row {row}: a {column_type} does not read as {wanted}")
                 }
             }
@@ -346,7 +353,8 @@ func main() {
 ```
 
 `user_at` returns a `Result` whose error is a `MysqlReadError`, so each
-read in it is one `try`. `show` cannot use `try` on `user_at`, because its
+read in it is one `try`, and a NULL where a value is required is its
+`null`, not an error. `show` cannot use `try` on `user_at`, because its
 own error is a `MysqlError`: it handles the read error with `match`. A
 function that reports both kinds declares an enum of its own (see
 [Errors](#errors)).
@@ -824,8 +832,8 @@ func main() {
 }
 ```
 
-Reading a cell has its own, smaller error, `MysqlReadError` (`Null` or
-`Conversion(column_type, wanted)`, see
+Reading a cell has its own, smaller error, `MysqlReadError`
+(`Conversion(column_type, wanted)`, see
 [Reading results](#reading-results)), because a result is complete in
 memory and a read cannot fail for any reason of the server or the
 network. `try` passes an error on only to a function with the same error
@@ -843,8 +851,13 @@ func first_name(res: MysqlResult) -> Result[String, LoadError] {
     if res.row_count() == 0 {
         return Result.Err(LoadError.Missing)
     }
-    return match res.get_text(0, 0) {
-        Result.Ok(name) -> Result.Ok(name)
+    return match res.text(0, 0) {
+        Result.Ok(name) -> {
+            if name == null {
+                return Result.Err(LoadError.Missing)
+            }
+            Result.Ok(name)
+        }
         Result.Err(e) -> Result.Err(LoadError.Row(e))
     }
 }
