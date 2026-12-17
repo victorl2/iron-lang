@@ -134,6 +134,9 @@ func now(a: Shape) {
         Square(q) -> println("the place holds square {q.s} {q.a}")
     }
 }
+func now_optional(a: Shape?) {
+    if a != null { now(a) }
+}
 func main() {
     -- Changed where it is, twice (the second change releases what the
     -- first one stored).
@@ -152,11 +155,10 @@ func main() {
     now(sh)
     -- An optional one.
     var os: Shape? = Circle(50)
-    go_optional(os, func() {
-        if os != null { os.touch(51) }
-        os = null
-    })
+    -- (A null check does not narrow a `var` that a closure captures, so
+    -- the closure cannot change the optional where it is: it replaces it.)
+    go_optional(os, func() { os = null })
     var ot: Shape? = Circle(60)
     go_optional(ot, func() { ot = square(9) })
-    if ot != null { now(ot) }
+    now_optional(ot)
 }

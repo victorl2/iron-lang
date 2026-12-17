@@ -1,0 +1,48 @@
+-- #2161: a binding narrowed by a null check and given to a `var`
+-- parameter of an optional type. The callee receives the variable as
+-- declared (before, the payload, and the C did not compile) and the check
+-- ends at the call. An interface value, a generic parameter, a global, a
+-- `var` parameter handed on, and a string.
+interface Shape {
+    readonly func area() -> Int
+}
+object Square impl Shape {
+    val side: Int
+    readonly func area() -> Int { return self.side * self.side }
+}
+func make(n: Int) -> Shape { return Square(n) }
+func clear(var s: Shape?) {
+    s = null
+}
+func gclear[T](var p: T?) { p = null }
+var g: Shape? = null
+func fwd(var s: Shape?) {
+    if s != null {
+        clear(s)
+    }
+    println("fwd {s == null}")
+}
+func main() {
+    var o: Shape? = make(2)
+    if o != null {
+        clear(o)
+        println("{o == null}")
+    }
+    var o2: Shape? = make(3)
+    if o2 != null {
+        gclear(o2)
+        println("{o2 == null}")
+    }
+    g = make(4)
+    if g != null {
+        clear(g)
+        println("{g == null}")
+    }
+    var o3: Shape? = make(5)
+    fwd(o3)
+    var s: String? = "a long string that lives on the heap, yes"
+    if s != null {
+        gclear(s)
+        println("{s == null}")
+    }
+}

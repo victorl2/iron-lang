@@ -4104,6 +4104,11 @@ def area_typeview(g):
         how = 'direct'
     if route in ('held', 'elem') and how == 'inplace':
         how = 'direct'
+    if opt and how == 'inplace':
+        # The in-place change needs the optional narrowed, and a null check
+        # narrows neither a `var` a closure captures nor a `var` parameter
+        # (#1672).
+        how = 'direct'
 
     g.tops.append('interface TShape {\n    readonly func first() -> Int\n    func bump()\n}')
     if payload == 'list':
@@ -4256,7 +4261,8 @@ def area_ifaceheld(g):
     the operation, so the release of the replaced value waits for its end.
 
     `kind` is what is lent: an interface value (`plain`), an optional one
-    (`opt`), an optional local narrowed by a null check (`narrow`). `site`
+    (`opt`; an optional local narrowed by a null check was a third kind
+    until #1672, which does not narrow a `var` a closure shares). `site`
     is the operation: an argument of a function that runs a function value
     and reads its parameter (`arg`), the same reading through a type match
     (`match`), the receiver of a method that is given the value (`recv`),
@@ -4286,7 +4292,10 @@ def area_ifaceheld(g):
     if site == 'twin':
         route, kind = 'boxed', 'plain'
     if kind == 'narrow':
-        route = 'boxed'
+        # A null check does not narrow a `var` that a closure captures
+        # (#1672), so the narrowed local cannot be lent while a closure
+        # replaces it: the draw is kept and writes the optional one.
+        kind = 'opt'
     if kind != 'plain' and site not in ('arg', 'match'):
         site = 'arg'
     if op == 'null' and kind == 'plain':
