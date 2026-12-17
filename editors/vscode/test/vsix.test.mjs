@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { after, before, test } from 'node:test';
 import { deflateRawSync } from 'node:zlib';
 import { build } from 'esbuild';
@@ -19,7 +19,7 @@ before(async () => {
   const outfile = join(scratch, 'vsix.mjs');
   await build({ entryPoints: [fileURLToPath(new URL('../src/vsix.ts', import.meta.url))], bundle: true,
     platform: 'node', format: 'esm', outfile, logLevel: 'error' });
-  ({ vsixIdentity, sameExtension } = await import(outfile));
+  ({ vsixIdentity, sameExtension } = await import(pathToFileURL(outfile).href));
 });
 after(() => rmSync(scratch, { recursive: true, force: true }));
 

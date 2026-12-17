@@ -95,7 +95,7 @@ programs; and #1901 made file operations return a `Result`, which showed
 that two run fixtures had always failed to write under `/tmp` on Windows.
 The Windows job takes most of an hour and nobody waits for it.
 
-Two tests of the subset now find both kinds on Linux:
+Three tests of the subset now find these kinds on Linux:
 
 - `test_windows_syntax` (`scripts/ci/windows_syntax.py`) configures the
   tree for Windows with the MinGW-w64 cross compiler, which makes CMake
@@ -111,12 +111,21 @@ Two tests of the subset now find both kinds on Linux:
   declarations to MinGW-w64 that it makes itself for the SDK.
 - `test_fixture_tmp_paths` fails when a run fixture that Windows runs
   names a path under `/tmp`.
+- `test_node_import_paths` (`tests/ci/test_node_import_paths.py`) fails
+  when a tracked JavaScript or TypeScript file gives a dynamic `import()`
+  anything but a string literal or `pathToFileURL(...)`. Node reads the
+  argument as a URL and refuses a Windows path (`C:\...` has the scheme
+  `c:`); `editors/vscode/test/vsix.test.mjs` did that, passed on Linux and
+  stopped the development release in the Windows release job (#2170).
 
 What the subset still cannot find: a Windows failure at link or run time
 (the third fixture of #1904 failed because Windows reports a directory
 opened as a file as a permission error), a test that fails only under a
-sanitizer, and a failure that needs another job on the same machine (a
-fixed port taken by a parallel job). Those are the full CI's.
+sanitizer, a failure that needs another job on the same machine (a
+fixed port taken by a parallel job), and any other Windows failure of the
+Node tests of the editor extension: they run on Windows only in the
+`build-windows` job of the release workflow, after the merge (`npm run
+package`). Those are the full CI's, or the release's.
 
 Left out: fuzzers, sanitizer and valgrind runs, the leak check (the valgrind
 runs of the corpus and of the leak programs), soak, the

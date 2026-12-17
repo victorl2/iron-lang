@@ -3036,10 +3036,12 @@ if(UNIX)
         LABELS "unit;ci" TIMEOUT 60)
 
     # What the Windows job would find an hour later, on main (#1904): a C
-    # file of the Windows build that no longer compiles for Windows, and a
-    # run fixture that writes under "/tmp". The first needs the MinGW-w64
-    # cross compiler and is skipped (77) without it; it configures the tree
-    # for Windows in its own directory and builds nothing.
+    # file of the Windows build that no longer compiles for Windows, a run
+    # fixture that writes under "/tmp", and a dynamic import() of a path in
+    # the Node code, which Node refuses on Windows (#2170). The first needs
+    # the MinGW-w64 cross compiler and is skipped (77) without it; it
+    # configures the tree for Windows in its own directory and builds
+    # nothing.
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         add_test(NAME test_windows_syntax
             COMMAND ${Python3_EXECUTABLE}
@@ -3054,6 +3056,12 @@ if(UNIX)
             ${CMAKE_SOURCE_DIR}/tests/ci/test_fixture_tmp_paths.py
             ${CMAKE_SOURCE_DIR})
     set_tests_properties(test_fixture_tmp_paths PROPERTIES
+        LABELS "unit;ci" TIMEOUT 60)
+    add_test(NAME test_node_import_paths
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_SOURCE_DIR}/tests/ci/test_node_import_paths.py
+            ${CMAKE_SOURCE_DIR})
+    set_tests_properties(test_node_import_paths PROPERTIES
         LABELS "unit;ci" TIMEOUT 60)
 
     # The handoff of the development release (#1904): which build of main
