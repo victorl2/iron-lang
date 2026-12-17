@@ -38,6 +38,7 @@
 #include "diagnostics/diagnostics.h"
 #include "unity.h"
 
+#include <math.h>
 #include <setjmp.h>
 #include <signal.h>
 #include <stdint.h>
@@ -418,9 +419,15 @@ void test_iron_string_parse_float_status(void) {
     /* An exponent without digits stops at the end of the text. */
     expect_float("1e", 0.0, 3 + 2);
     expect_float("1e+", 0.0, 3 + 3);
-    /* Forms strtod takes that are not numbers here. */
-    expect_float("inf", 0.0, 3);
+    /* The words a Float prints as are numbers, in that spelling only
+     * (#1820); the other forms strtod takes are not. */
+    expect_float("inf", HUGE_VAL, 0);
+    expect_float(" -inf ", -HUGE_VAL, 0);
+    expect_float("infinity", 0.0, 3 + 3);
+    expect_float("+inf", 0.0, 3 + 1);
+    expect_float("Inf", 0.0, 3);
     expect_float("nan", 0.0, 3);
+    expect_float("-NaN", 0.0, 3 + 1);
     expect_float("0x10", 0.0, 3 + 1);
     expect_float("1e999", 0.0, 2);
     expect_float("-1e999", 0.0, 2);
