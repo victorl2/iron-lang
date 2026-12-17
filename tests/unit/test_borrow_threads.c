@@ -338,6 +338,144 @@ void test_var_object_read_through_readonly_methods_on_both_sides(void) {
                     "}\n");
 }
 
+/* A place in an object reached through a handle is written however deep
+ * it is and however it is written (#2168). */
+#define PLACES                                                               \
+    "object Part {\n"                                                        \
+    "    var k: Int\n"                                                       \
+    "    init() {\n"                                                         \
+    "        self.k = 0\n"                                                   \
+    "    }\n"                                                                \
+    "    func bump() {\n"                                                    \
+    "        self.k += 1\n"                                                  \
+    "    }\n"                                                                \
+    "    readonly func peek() -> Int {\n"                                    \
+    "        return self.k\n"                                                \
+    "    }\n"                                                                \
+    "}\n"                                                                    \
+    "object Slot {\n"                                                        \
+    "    var v: Int\n"                                                       \
+    "    var part: Part\n"                                                   \
+    "    var items: [Int]\n"                                                 \
+    "    init() {\n"                                                         \
+    "        self.v = 0\n"                                                   \
+    "        self.part = Part()\n"                                           \
+    "        self.items = [1, 2]\n"                                          \
+    "    }\n"                                                                \
+    "}\n"                                                                    \
+    "object Keeper {\n"                                                      \
+    "    val s: shared Slot\n"                                               \
+    "    init(s: shared Slot) {\n"                                           \
+    "        self.s = s\n"                                                   \
+    "    }\n"                                                                \
+    "}\n"                                                                    \
+    "func set7(var n: Int) {\n"                                              \
+    "    n = 7\n"                                                            \
+    "}\n"                                                                    \
+    "func reset(s: shared Slot) {\n"                                         \
+    "    set7(s.v)\n"                                                        \
+    "}\n"                                                                    \
+    "func total(s: shared Slot) -> Int {\n"                                  \
+    "    return s.v + s.part.k + s.items[0] + s.part.peek()\n"               \
+    "}\n"
+
+#define FIELD_READER(write)                                                  \
+    PLACES                                                                   \
+    "func f() -> Int {\n"                                                    \
+    "    val slot = shared Slot()\n"                                         \
+    "    val keeper = shared Keeper(slot)\n"                                 \
+    "    var mine = Keeper(slot)\n"                                          \
+    "    val t = spawn(\"t\") {\n"                                           \
+    "        return keeper.s.v + keeper.s.part.k + keeper.s.items[0]\n"      \
+    "    }\n"                                                                \
+    "    " write "\n"                                                        \
+    "    return await t\n"                                                   \
+    "}\n"
+
+#define FIELD_WRITER(write)                                                  \
+    PLACES                                                                   \
+    "func f() -> Int {\n"                                                    \
+    "    val slot = shared Slot()\n"                                         \
+    "    val keeper = shared Keeper(slot)\n"                                 \
+    "    var mine = Keeper(slot)\n"                                          \
+    "    val t = spawn(\"t\") {\n"                                           \
+    "        " write "\n"                                                    \
+    "        return 0\n"                                                     \
+    "    }\n"                                                                \
+    "    val seen = mine.s.v + mine.s.part.k + mine.s.items[0]\n"            \
+    "    return seen + await t\n"                                            \
+    "}\n"
+
+#define THROUGH_A_FIELD                                                      \
+    "task `t` reaches a `shared Slot` through a field, so the checker cannot tell it from the " \
+    "`Slot` used here while the task may run"
+
+void test_place_in_an_object_written_beside_a_task_that_reads_it(void) {
+    static const char *const writes[] = {
+        FIELD_READER("set7(mine.s.v)"),          FIELD_READER("set7(mine.s.part.k)"),
+        FIELD_READER("set7(mine.s.items[0])"),   FIELD_READER("mine.s.part.k = 7"),
+        FIELD_READER("mine.s.items[0] = 7"),     FIELD_READER("mine.s.part.k += 1"),
+        FIELD_READER("mine.s.part.bump()"),      FIELD_READER("Part.bump(mine.s.part)"),
+        FIELD_READER("mine.s.items.push(3)"),    FIELD_READER("reset(mine.s)"),
+    };
+    for (size_t i = 0; i < sizeof(writes) / sizeof(writes[0]); i++) {
+        tearDown();
+        setUp();
+        expect_b7(writes[i], IRON_ERR_BORROW_NOT_SENDABLE, THROUGH_A_FIELD);
+    }
+}
+
+void test_place_in_an_object_written_by_a_task_beside_a_read(void) {
+    static const char *const writes[] = {
+        FIELD_WRITER("set7(keeper.s.v)"),        FIELD_WRITER("set7(keeper.s.part.k)"),
+        FIELD_WRITER("set7(keeper.s.items[0])"), FIELD_WRITER("keeper.s.part.k = 7"),
+        FIELD_WRITER("keeper.s.items[0] = 7"),   FIELD_WRITER("keeper.s.part.bump()"),
+        FIELD_WRITER("Part.bump(keeper.s.part)"), FIELD_WRITER("keeper.s.items.push(3)"),
+        FIELD_WRITER("reset(keeper.s)"),
+    };
+    for (size_t i = 0; i < sizeof(writes) / sizeof(writes[0]); i++) {
+        tearDown();
+        setUp();
+        expect_b7(writes[i], IRON_ERR_BORROW_NOT_SENDABLE, THROUGH_A_FIELD);
+    }
+}
+
+void test_place_in_an_object_only_read_on_both_sides(void) {
+    expect_verified(FIELD_READER("val seen = mine.s.part.k + mine.s.items[0] + mine.s.part.peek() + "
+                                 "total(mine.s) + mine.s.items.len()"));
+}
+
+void test_part_method_through_a_second_binding_of_a_captured_handle(void) {
+    expect_b7(PLACES
+              "func f() -> Int {\n"
+              "    val slot = shared Slot()\n"
+              "    val alias = slot\n"
+              "    val t = spawn(\"t\") {\n"
+              "        return slot.v\n"
+              "    }\n"
+              "    alias.part.bump()\n"
+              "    return await t\n"
+              "}\n",
+              IRON_ERR_BORROW_NOT_SENDABLE,
+              "task `t` captures `slot`, which cannot cross threads: it is a `shared` handle to a "
+              "value both can write (`shared Slot`)");
+    tearDown();
+    setUp();
+    expect_b7(PLACES
+              "func f() {\n"
+              "    val slot = shared Slot()\n"
+              "    for i in range(2) {\n"
+              "        spawn(\"t\") {\n"
+              "            Part.bump(slot.part)\n"
+              "            return 0\n"
+              "        }\n"
+              "    }\n"
+              "}\n",
+              IRON_ERR_BORROW_NOT_SENDABLE,
+              "task `t` captures `slot`, which cannot cross threads: it is a `shared` handle to a "
+              "value both can write (`shared Slot`)");
+}
+
 #define METER(tier)                                                          \
     "interface Meter {\n"                                                    \
     "    func level() -> Int\n"                                              \
@@ -925,6 +1063,10 @@ int main(void) {
     RUN_TEST(test_var_object_written_through_a_method_named_by_its_type);
     RUN_TEST(test_var_object_read_through_readonly_methods_on_both_sides);
     RUN_TEST(test_interface_method_with_no_tier_follows_its_implementations);
+    RUN_TEST(test_place_in_an_object_written_beside_a_task_that_reads_it);
+    RUN_TEST(test_place_in_an_object_written_by_a_task_beside_a_read);
+    RUN_TEST(test_place_in_an_object_only_read_on_both_sides);
+    RUN_TEST(test_part_method_through_a_second_binding_of_a_captured_handle);
     RUN_TEST(test_enforced_function_gets_the_error_in_place_of_the_warning);
     RUN_TEST(test_task_writes_a_global);
     RUN_TEST(test_task_reads_a_global_another_function_writes);

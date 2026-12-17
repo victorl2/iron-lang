@@ -1,0 +1,1 @@
+error[E0379]: this writes an object through a handle taken from a read guard: the other readers of the lock are not kept out

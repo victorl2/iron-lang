@@ -73,6 +73,16 @@ checker's answer be. For the run a global is the object it holds, declared
 before everything else (`model_view`); the documented rule for a global
 that is no lock is the one of `E0380` (`_global_verdict`).
 
+Places in an object (#2168): an access of a `Cell` may be written one
+step further in than `h.v`, or as something other than an assignment
+(PLACES): a field of an object the cell holds by value, an element of a
+list it holds, either of them or `h.v` itself given to a `var` parameter,
+a method called on the part, by value or named through its type, and a
+method that changes the list. Each writes or reads the cell that `h.v = 7`
+and `eat(h.v)` do, so the run, the races and the documented verdict are
+those of the program with the plain access (only the signal of 6.9.8 asks
+for `h.f` itself). The statement carries the writing as a fifth item.
+
 Every program has a second writing (`Prog.handles`), in which each lock,
 channel and flag is made behind a `shared` handle and tasks capture the
 handle. A handle to a synchronization object is that object under one more
@@ -138,6 +148,68 @@ object Cell {
     }
 ''')
 assert TAKES_PRELUDE != PRELUDE
+
+# What a program with a place of #2168 declares instead of `Cell`: the
+# same object with a part it holds by value and a list.
+PLACES_CELL = '''object Inner {
+    var v: Int
+    init() {
+        self.v = 0
+    }
+    func bump() {
+        self.v += 1
+    }
+}
+
+object Cell {
+    var v: Int
+    var inner: Inner
+    var items: [Int]
+    init(v: Int) {
+        self.v = v
+        self.inner = Inner()
+        self.items = [1, 2]
+    }
+    func bump() {
+        self.v += 1
+    }
+    readonly func peek() -> Int {
+        return self.v
+    }
+}
+
+func set7(var n: Int) {
+    n = 7
+}
+
+func raise_inner(var part: Inner) {
+    part.v += 1
+}
+'''
+
+# how a place in a cell is written and read through the handle `{x}`
+PLACES = {
+    'arg': ('set7({x}.v)', 'eat({x}.v)'),
+    'deep': ('{x}.inner.v = 7', 'eat({x}.inner.v)'),
+    'item': ('{x}.items[0] = 7', 'eat({x}.items[0])'),
+    'deeparg': ('set7({x}.inner.v)', 'eat({x}.inner.v)'),
+    'itemarg': ('set7({x}.items[0])', 'eat({x}.items[0])'),
+    'part': ('{x}.inner.bump()', 'eat({x}.inner.v)'),
+    'static': ('Inner.bump({x}.inner)', 'eat({x}.inner.v)'),
+    'vararg': ('raise_inner({x}.inner)', 'eat({x}.inner.v)'),
+    'push': ('{x}.items.push(3)', 'eat({x}.items[0])'),
+}
+# the handle of each form that has such writings
+PLACE_HANDLES = {'direct': '{n}', 'method': '{n}', 'field': '{n}.c', 'fmethod': '{n}.c',
+                 'elem': '{n}[0]'}
+# the writings that are `h.f` on the handle, as the signal of 6.9.8 asks
+PLAIN_PLACES = (None, 'arg')
+
+
+def place_of(s):
+    """The writing of #2168 an access statement carries, or None."""
+    return s[4] if len(s) > 4 else None
+
 
 HELPERS = {
     'parcel': 'object Parcel { val c: shared Cell }\n',
@@ -369,6 +441,8 @@ func tally_look(t: Tally) -> Int {
 #                             tuple | weak | var | flag | chan | mutex |
 #                             mutexof | mutexh | rwlock | hchan ; `of` is
 #                             the name it is made from
+#   ('acc', form, name, rw, place)   the same access of a form of
+#                             PLACE_HANDLES, written as PLACES[place] (#2168)
 #   ('acc', form, name, rw)   form: direct | method | field | fmethod |
 #                             hmethod | take | elem | tuple | weak | guard |
 #                             gheld | relock | touch | locked | slip | detach | var |
@@ -584,12 +658,15 @@ def _deep(value):
     return '[' * DEEP + value + ']' * DEEP
 
 
-def _acc_lines(form, name, rw, uid, deep=False, takes=False):
+def _acc_lines(form, name, rw, uid, deep=False, takes=False, place=None):
     w = rw == 'w'
     if takes and w and form in ('direct', 'g:direct', 'field', 'elem'):
         place = {'direct': f'{name}.tag', 'g:direct': f'{name}.tag', 'field': f'{name}.c.tag',
                  'elem': f'{name}[0].tag'}[form]
         return [f'eat_tag({place}.take())']
+    if place and not takes:
+        write, read = PLACES[place]
+        return [(write if w else read).format(x=PLACE_HANDLES[form].format(n=name))]
     if form in OBJECT_FORMS:
         write, read = OBJECT_FORMS[form]
         return [(write if w else read).format(n=name)]
@@ -967,7 +1044,13 @@ def _global_verdict(prog, lines):
 def render(prog):
     """The program as Iron source, and the line of every statement (by
     identity of its tuple)."""
-    out = (TAKES_PRELUDE if getattr(prog, 'takes', False) else PRELUDE).split('\n')
+    takes = getattr(prog, 'takes', False)
+    out = (TAKES_PRELUDE if takes else PRELUDE).split('\n')
+    # (the `takes` writing has its own `Cell`, and no place of #2168)
+    if not takes and any(s[0] == 'acc' and place_of(s) for s in _walk(prog.body)):
+        at = PRELUDE.index('object Cell {')
+        end = PRELUDE.index('object Holder {')
+        out = (PRELUDE[:at] + PLACES_CELL + '\n' + PRELUDE[end:]).split('\n')
 
     def helpers(stmts):
         for s in stmts:
@@ -1042,7 +1125,7 @@ def render(prog):
             elif k == 'acc':
                 uid[0] += 1
                 out.extend(pad + ln for ln in _acc_lines(s[1], s[2], s[3], uid[0], prog.deep,
-                                                         getattr(prog, 'takes', False)))
+                                                         getattr(prog, 'takes', False), place_of(s)))
             elif k == 'spawn':
                 uid[0] += 1
                 head = f'val {s[1]} = ' if s[1] else ''
@@ -1532,7 +1615,8 @@ _UNKNOWN = None
 
 
 class _Access:
-    __slots__ = ('kind', 'key', 'write', 'lock', 'line', 'form', 'name', 'own', 'free', 'via')
+    __slots__ = ('kind', 'key', 'write', 'lock', 'line', 'form', 'name', 'own', 'free', 'via',
+                 'place')
 
     def __init__(self, kind, key, write, lock, line, form, name=None, own=(False, False),
                  via=None):
@@ -1546,6 +1630,8 @@ class _Access:
         self.free, self.own = own
         # the channel a received handle came from
         self.via = via
+        # how the place is written, when not as `h.v` (#2168)
+        self.place = None
         # the binding it goes through, when that binding can reach a
         # `shared` object that can be written
         self.name = name
@@ -1876,8 +1962,11 @@ def verdict(prog, lines=None):
             raise _Stop(f'given to a task by a callee: detach at line {line}')
         named = (name, v[1] if v[0] == 'cell' else None)
         if v[0] == 'cell':
-            return [_Access('cell', v[1], w, None, line, form, named, own(v[2], who))], None
-        return [_Access('cell', _UNKNOWN, w, None, line, form, named)], None
+            a = _Access('cell', v[1], w, None, line, form, named, own(v[2], who))
+        else:
+            a = _Access('cell', _UNKNOWN, w, None, line, form, named)
+        a.place = place_of(s)
+        return [a], None
 
     def walk(stmts, env, open_, me, paths, depth, turn):
         """Walks one thread. `me` is the task being walked (None for the
@@ -1904,7 +1993,7 @@ def verdict(prog, lines=None):
                     # it is, and only an `await` ends the task's use of it
                     # (6.9.8)
                     me.late.append(a)
-                elif a.form != 'direct':
+                elif a.form != 'direct' or a.place not in PLAIN_PLACES:
                     me.plain = False
 
         for s in stmts:

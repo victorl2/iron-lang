@@ -1,0 +1,1 @@
+error[E0379]: task `t` reaches a `shared __RcList__Int` through a field, so the checker cannot tell it from the `__RcList__Int` used here while the task may run

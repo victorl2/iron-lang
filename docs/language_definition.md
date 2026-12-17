@@ -6224,7 +6224,13 @@ the program has ("Values that hide state" below).
   here is anything that may write: an assignment to a field, a call of a
   method that is not `readonly` or `pure`, a call that is given the
   handle, and a `send` of the handle, since the thread that receives it
-  may write the object. What may happen counts, not only what must: a
+  may write the object.<!-- unreleased --> A field of the object here is any place the
+  object itself holds, at any depth up to the next handle: a field of a
+  part it holds by value (`h.part.k`), an element of a list it holds
+  (`h.items[0]`). Assigning such a place writes the object, and so does
+  giving it to a `var` parameter, calling on it a method that is not
+  `readonly` or `pure` (`h.part.bump()`, `Part.bump(h.part)`), and
+  changing a list, a map or a set the object holds (`h.items.push(1)`).<!-- /unreleased --> What may happen counts, not only what must: a
   write under an `if` in the task is a write. Another task started while
   the first may run is code around the first too: it may not capture the
   same binding, nor a second binding of the object when either task may
@@ -6239,7 +6245,9 @@ the program has ("Values that hide state" below).
   `T` by the code that started it, while the task may run, may be the
   same object; and when that code reaches a `T` that way, so may any `T`
   the task uses. Either is `E0379` when one of the two writes (an
-  assignment to a field, a method call, which may write `self`, or a call
+  assignment to a field<!-- unreleased --> or to another place the object holds, as above,
+  such a place given to a `var` parameter, a method that may change a
+  part or a list of it<!-- /unreleased -->, a method call, which may write `self`, or a call
   that is given the handle, which may write the object). A method called
   on any value, and a function given one, may also write every object the
   value reaches through the `shared` and `weak` handles it holds: in its
@@ -6257,10 +6265,12 @@ the program has ("Values that hide state" below).
   method reads the object it is called on, and so does a function whose
   `shared T` parameter is only read through: fields that hold no handle,
   `readonly` and `pure` methods, and functions it hands the parameter to
-  that do the same. Two such reads of one object do not conflict. A
+  that do the same<!-- unreleased --> (a place of the object it gives to a `var` parameter
+  is a write, not a read)<!-- /unreleased -->. Two such reads of one object do not conflict. A
   constructor is a function given its arguments. Not counted as calls
   that write: methods of lists, maps and sets and of the synchronization
-  types (they move handles and write none of the objects), built-in
+  types (they move handles and write none of the objects<!-- unreleased --> the handles
+  share; a list the object itself holds is a place of it, as above<!-- /unreleased -->), built-in
   functions, built-in methods (`copy()`, `to_string()`, `weak()`,
   `shared()`), and a function called on a type name. A function that
   uses a global `Mutex` or `RWLock` holding a handle, itself or through

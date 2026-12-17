@@ -307,10 +307,10 @@ static const Iron_Node *written_place(const Iron_Node *node) {
     if (t->kind == IRON_TYPE_ARRAY) return list_method_mutates(mc->method) ? mc->object : NULL;
     if (is_named_object(t, "Map"))
         return strcmp(mc->method, "put") == 0 || strcmp(mc->method, "remove") == 0 ||
-               strcmp(mc->method, "clear") == 0 ? mc->object : NULL;
+               strcmp(mc->method, "clear") == 0 || strcmp(mc->method, "take") == 0 ? mc->object : NULL;
     if (is_named_object(t, "Set"))
         return strcmp(mc->method, "add") == 0 || strcmp(mc->method, "remove") == 0 ||
-               strcmp(mc->method, "clear") == 0 ? mc->object : NULL;
+               strcmp(mc->method, "clear") == 0 || strcmp(mc->method, "take") == 0 ? mc->object : NULL;
     return NULL;
 }
 
@@ -424,14 +424,12 @@ static bool iface_call_mutates(Ctx *c, const Iron_InterfaceDecl *iface, const ch
 }
 
 /* The receiver of a call of a method that may change the value it is
- * called on, when that value is a local's own storage: a method that is
- * not `readonly` or `pure` (what E0235 asks a `var` receiver for), and a
- * `StringBuilder` operation that changes the builder. The tier is the
- * method's promise, kept by E0238 and E0239, so nothing of its body is
- * read. A receiver reached through a handle or a pointer is another
- * object: writing it does not write the binding the path starts at.
- * Without `c` an interface method with no tier counts as one that may. */
-static const Iron_Node *mutated_receiver(Ctx *c, const Iron_Node *n, const Iron_Node *target) {
+ * called on: a method that is not `readonly` or `pure` (what E0235 asks a
+ * `var` receiver for), and a `StringBuilder` operation that changes the
+ * builder. The tier is the method's promise, kept by E0238 and E0239, so
+ * nothing of its body is read. Without `c` an interface method with no
+ * tier counts as one that may. */
+static const Iron_Node *changed_receiver(Ctx *c, const Iron_Node *n, const Iron_Node *target) {
     const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)n;
     const Iron_Node *recv = call_receiver(n, target);
     if (!recv || !mc->method) return NULL;
@@ -450,6 +448,14 @@ static const Iron_Node *mutated_receiver(Ctx *c, const Iron_Node *n, const Iron_
     } else {
         return NULL;
     }
+    return recv;
+}
+
+/* That receiver, when the value is a local's own storage. A receiver
+ * reached through a handle or a pointer is another object: writing it does
+ * not write the binding the path starts at (handle_writes has it). */
+static const Iron_Node *mutated_receiver(Ctx *c, const Iron_Node *n, const Iron_Node *target) {
+    const Iron_Node *recv = changed_receiver(c, n, target);
     for (const Iron_Node *x = recv; x;) {
         const Iron_Type *t = ((const Iron_ExprNode *)x)->resolved_type;
         while (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
@@ -494,6 +500,92 @@ static const Iron_Node *next_write(Writes *w) {
         if (p && p->kind == IRON_NODE_PARAM && p->is_var && w->call.args[i]) return w->call.args[i];
     }
     return NULL;
+}
+
+/* The `shared` handle whose object holds the place `place`: the nearest
+ * one on the way in from it (`h` for `h.f`, `h.part.f`, `h.items[i]`; `a.h`
+ * for `a.h.f`). A write of the place writes that object and no object
+ * further out, which is only read to reach it. The place itself may hold
+ * a handle: assigning it writes where it is stored, not what it shares. A
+ * pointer on the way is the storage of the object that holds it. NULL when
+ * no handle is on the way: the place is a binding's own storage. */
+static const Iron_Node *written_handle(const Iron_Node *place) {
+    for (const Iron_Node *x = place; x;) {
+        if (x->kind == IRON_NODE_FIELD_ACCESS) x = ((const Iron_FieldAccess *)x)->object;
+        else if (x->kind == IRON_NODE_INDEX) x = ((const Iron_IndexExpr *)x)->object;
+        else return NULL;
+        const Iron_Type *t = x ? ((const Iron_ExprNode *)x)->resolved_type : NULL;
+        while (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+        if (t && (t->kind == IRON_TYPE_RC || t->kind == IRON_TYPE_WEAK_RC)) return x;
+    }
+    return NULL;
+}
+
+static bool holds_place(const Iron_Type *t) {
+    while (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+    return t && t->kind != IRON_TYPE_RC && t->kind != IRON_TYPE_WEAK_RC && t->kind != IRON_TYPE_PTR;
+}
+
+/* The place a method call may change by running its method on it, when
+ * the place holds the value itself (`h.part.bump()`, `Part.bump(h.part)`).
+ * A method called on a handle changes the object the handle shares, which
+ * call_accesses has. */
+static const Iron_Node *changed_part(Ctx *c, const Iron_Node *n, const Iron_Node *target) {
+    if (n->kind != IRON_NODE_METHOD_CALL) return NULL;
+    const Iron_Node *recv = changed_receiver(c, n, target);
+    return recv && holds_place(((const Iron_ExprNode *)recv)->resolved_type) ? recv : NULL;
+}
+
+/* Every handle through which the node itself writes, or may write, the
+ * object the handle shares (#2168): the object holds the target of an
+ * assignment, a place given to a `var` parameter, a list, a map or a set
+ * that a method changes, or a value that a method which is not `readonly`
+ * or `pure` is called on, at any depth below the handle. One enumeration
+ * for the code beside a task, the task itself, a second binding of a
+ * captured handle and a function asked whether it only reads.
+ *
+ * A place given to a `var` parameter is written by the call, when every
+ * argument has been evaluated (`keep(h.v, await t)` writes after the
+ * task is over), so a walk in the order of execution lists it at the
+ * call. With `at_place` it is listed where the place itself is met
+ * instead, for a scan whose order does not matter and whose report
+ * points at the place. The argument is known by the callee's parameter
+ * and by its own mark: a `take()` of an optional place is a call with
+ * such an argument (#1473). */
+static void handle_writes(Ctx *c, const Iron_BorrowSummaries *table, const Iron_Node *n,
+                          bool at_place, const Iron_Node ***out) {
+    if (at_place && is_var_argument(n)) {
+        const Iron_Node *x = written_handle(n);
+        if (x) arrput(*out, x);
+    }
+    Iron_Node **args = NULL;
+    int argc = 0;
+    if (n->kind == IRON_NODE_CALL) {
+        args = ((const Iron_CallExpr *)n)->args;
+        argc = ((const Iron_CallExpr *)n)->arg_count;
+    } else if (n->kind == IRON_NODE_METHOD_CALL) {
+        args = ((const Iron_MethodCallExpr *)n)->args;
+        argc = ((const Iron_MethodCallExpr *)n)->arg_count;
+    } else if (n->kind == IRON_NODE_CONSTRUCT) {
+        args = ((const Iron_ConstructExpr *)n)->args;
+        argc = ((const Iron_ConstructExpr *)n)->arg_count;
+    } else if (n->kind != IRON_NODE_ASSIGN) {
+        return;
+    }
+    Writes w = writes_of(c, table, n);
+    const Iron_Node *part = changed_part(c, n, w.call.decl), *place;
+    while ((place = next_write(&w))) {
+        if (place == part) part = NULL;
+        if (is_var_argument(place)) continue;
+        const Iron_Node *x = written_handle(place);
+        if (x) arrput(*out, x);
+    }
+    for (int i = 0; !at_place && i < argc; i++) {
+        const Iron_Node *x = is_var_argument(args[i]) ? written_handle(args[i]) : NULL;
+        if (x) arrput(*out, x);
+    }
+    const Iron_Node *x = part ? written_handle(part) : NULL;
+    if (x) arrput(*out, x);
 }
 
 typedef struct {
@@ -1617,40 +1709,6 @@ static void call_accesses(const Ctx *c, const Iron_Node *n, CallAccess **out) {
     global_lock_accesses(c, n, out);
 }
 
-/* The object a written place lies in, when the place is reached through
- * a handle: the nearest handle on the way to it. */
-static void written_object_access(const Iron_Node *place, CallAccess **out) {
-    for (const Iron_Node *p = place; p;) {
-        const Iron_Node *y = p->kind == IRON_NODE_FIELD_ACCESS ? ((const Iron_FieldAccess *)p)->object
-                           : p->kind == IRON_NODE_INDEX ? ((const Iron_IndexExpr *)p)->object : NULL;
-        const void *type = y ? object_of_handle(y) : NULL;
-        if (type) {
-            arrput(*out, ((CallAccess){ y, type, NULL, false, NULL }));
-            return;
-        }
-        p = y;
-    }
-}
-
-/* What a call certainly writes through a handle: the object in which a
- * place given to a `var` parameter lies (`set(h.v)`, `h.slot.take()`). */
-static void var_argument_accesses(const Iron_Node *n, CallAccess **out) {
-    Iron_Node **args = NULL;
-    int argc = 0;
-    if (n->kind == IRON_NODE_METHOD_CALL) {
-        args = ((const Iron_MethodCallExpr *)n)->args;
-        argc = ((const Iron_MethodCallExpr *)n)->arg_count;
-    } else if (n->kind == IRON_NODE_CALL) {
-        args = ((const Iron_CallExpr *)n)->args;
-        argc = ((const Iron_CallExpr *)n)->arg_count;
-    } else if (n->kind == IRON_NODE_CONSTRUCT) {
-        args = ((const Iron_ConstructExpr *)n)->args;
-        argc = ((const Iron_ConstructExpr *)n)->arg_count;
-    }
-    for (int i = 0; i < argc; i++)
-        if (is_var_argument(args[i])) written_object_access(args[i], out);
-}
-
 static bool rebound(Ctx *c, const Iron_Node *decl);
 static const Iron_Node *guard_lock(Ctx *c, const Iron_Node *x, bool *read_guard);
 static const Iron_Node *reach_lock(Ctx *c, const Iron_Node *v, bool *read_guard);
@@ -1829,20 +1887,13 @@ static void window_node(Iron_Flow *f, void *state, Iron_Node *n) {
          * write: a method does with `self`, and a callee with what it is
          * given, what its body says, a "may" fact counted as a write. */
         CallAccess *acc = NULL;
-        bool writes = true;
         const Iron_Node *sent_on = NULL;
         if (n->kind == IRON_NODE_FIELD_ACCESS) {
             const Iron_Node *y = ((const Iron_FieldAccess *)n)->object;
             const void *type = object_of_handle(y);
-            if (type) arrput(acc, ((CallAccess){ y, type, NULL, false, NULL }));
-            writes = false;
-        } else if (n->kind == IRON_NODE_ASSIGN) {
-            /* The object the target lies in: `h.v`, and `h.inner.v` or
-             * `h.items[i]` as well (#2168). */
-            written_object_access(((const Iron_AssignStmt *)n)->target, &acc);
-        } else {
+            if (type) arrput(acc, ((CallAccess){ y, type, NULL, true, NULL }));
+        } else if (n->kind != IRON_NODE_ASSIGN) {
             call_accesses(w->c, n, &acc);
-            var_argument_accesses(n, &acc);
             /* A send by the code beside the task: what is sent, unless it
              * is a new object made in the send (#1505). */
             const Iron_Node *sent = sent_access(w->c, n);
@@ -1851,6 +1902,16 @@ static void window_node(Iron_Flow *f, void *state, Iron_Node *n) {
                 sent_on = ((const Iron_MethodCallExpr *)n)->object;
             }
         }
+        /* The object that holds a place the node writes, however deep the
+         * place is in it and whether it is assigned, given to a `var`
+         * parameter or changed by a method (#2168). */
+        const Iron_Node **through = NULL;
+        handle_writes(w->c, w->c->summaries, n, false, &through);
+        for (ptrdiff_t i = 0; i < arrlen(through); i++) {
+            const void *type = object_of_handle(through[i]);
+            if (type) arrput(acc, ((CallAccess){ through[i], type, NULL, false, NULL }));
+        }
+        arrfree(through);
         /* The task that runs the code being walked, when that is another
          * task started in the window: a capture it keeps to itself is its
          * own. */
@@ -1869,7 +1930,7 @@ static void window_node(Iron_Flow *f, void *state, Iron_Node *n) {
             if (from_value && !lock && reached_privately(w->c, from_value, runner)) continue;
             /* A write through what a read guard hands out is not ordered
              * against the other readers. */
-            bool wr = writes && !acc[i].reads;
+            bool wr = !acc[i].reads;
             if (lock && read_guard && wr) lock = NULL;
             const char *how = lock ? "a lock guard" : !y ? "what a call is given"
                                  : starter_how(w->c, w->start, y, 0);
@@ -1918,6 +1979,14 @@ static void window_node(Iron_Flow *f, void *state, Iron_Node *n) {
         CallAccess *acc = NULL;
         call_accesses(w->c, n, &acc);
         if (!w->may_writes) value_accesses(sent_value(w->c, n), &acc);
+        /* A method that may change a part of the object (`h.part.bump()`):
+         * the other places a node writes are followed from their root
+         * above. */
+        const Iron_Node **through = NULL;
+        handle_writes(w->c, w->c->summaries, n, false, &through);
+        for (ptrdiff_t i = 0; i < arrlen(through); i++)
+            arrput(acc, ((CallAccess){ through[i], NULL, NULL, false, NULL }));
+        arrfree(through);
         for (ptrdiff_t i = 0; i < arrlen(acc) && !w->found; i++) {
             const Iron_Node *x = acc[i].x;
             if (!x || x->kind != IRON_NODE_IDENT || (acc[i].reads && (w->may_writes || !w->task_writes)))
@@ -3498,6 +3567,15 @@ static bool holder_scan_visit(Iron_Visitor *v, Iron_Node *n) {
             holder_record(hs, n, x, type, write, NULL, NULL);
         }
     }
+    /* A place the node writes in an object: given to a `var` parameter,
+     * or changed by a method named through its type (#2168). */
+    const Iron_Node **through = NULL;
+    handle_writes(hs->c, hs->c->summaries, n, true, &through);
+    for (ptrdiff_t i = 0; i < arrlen(through); i++) {
+        const void *type = object_of_handle(through[i]);
+        if (type) holder_record(hs, n, through[i], type, true, NULL, NULL);
+    }
+    arrfree(through);
     /* A method called on a handle, or a handle given to a function, may
      * write the object, and what it reaches beyond it (#1296). */
     CallAccess *acc = NULL;
@@ -4533,15 +4611,21 @@ static bool handle_use_writes(Ctx *c, const Iron_Node **parents) {
     if (parent->kind == IRON_NODE_ASSIGN) return place && ((const Iron_AssignStmt *)parent)->target == child;
     if (written_place(parent) == child) return true;
     if (place) {
-        /* `x.f.m()`: a method of a field's value may change the field, or
-         * the object the field holds a handle to. */
-        if (parent->kind != IRON_NODE_METHOD_CALL ||
-            ((const Iron_MethodCallExpr *)parent)->object != child)
+        /* A place in the object given to a `var` parameter, and `x.f.m()`
+         * or `T.m(x.f)`: a method of a field's value may change the field,
+         * or the object the field holds a handle to. */
+        if (parent->kind != IRON_NODE_CALL && parent->kind != IRON_NODE_METHOD_CALL &&
+            parent->kind != IRON_NODE_CONSTRUCT)
             return false;
-        const Iron_Node *d = iron_borrow_call_target(c->summaries, parent);
+        Writes w = writes_of(c, c->summaries, parent);
+        const Iron_Node *d = w.call.decl, *written;
+        while ((written = next_write(&w)))
+            if (written == child) return true;
+        if (parent->kind != IRON_NODE_METHOD_CALL || call_receiver(parent, d) != child) return false;
         if (d && d->kind == IRON_NODE_METHOD_DECL)
-            return !((const Iron_MethodDecl *)d)->is_readonly && !((const Iron_MethodDecl *)d)->is_pure;
-        return false;
+            return !((const Iron_MethodDecl *)d)->is_static &&
+                   !((const Iron_MethodDecl *)d)->is_readonly && !((const Iron_MethodDecl *)d)->is_pure;
+        return changed_receiver(c, parent, d) == child;
     }
     CallAccess *acc = NULL;
     call_accesses(c, parent, &acc);

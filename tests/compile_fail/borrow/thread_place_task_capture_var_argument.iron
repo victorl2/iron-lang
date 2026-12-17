@@ -1,0 +1,48 @@
+-- B7: the task gives a field of the object it captured to a `var`
+-- parameter while the code beside it reads the object through a field
+-- (#2168).
+object Inner {
+    var v: Int
+    init() {
+        self.v = 0
+    }
+    func bump() {
+        self.v += 1
+    }
+}
+
+object Cell {
+    var v: Int
+    var inner: Inner
+    var items: [Int]
+    init(v: Int) {
+        self.v = v
+        self.inner = Inner()
+        self.items = [1, 2]
+    }
+}
+
+object Holder {
+    val c: shared Cell
+    init(c: shared Cell) {
+        self.c = c
+    }
+}
+
+func set7(var n: Int) {
+    n = 7
+}
+
+//iron:borrow
+func main() {
+    val cell = shared Cell(0)
+    val holder = shared Holder(cell)
+    var vh = Holder(cell)
+    val t = spawn("t") {
+        set7(cell.v)
+        return 0
+    }
+    println("{vh.c.v}")
+    await t
+    println("{vh.c.v}")
+}

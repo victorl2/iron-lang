@@ -1,0 +1,22 @@
+-- B7: an element of a `shared` list reached through a field is assigned
+-- while a task reads the list (#2168).
+object ListBox {
+    val l: shared [Int]
+    init(l: shared [Int]) {
+        self.l = l
+    }
+}
+
+//iron:borrow
+func main() {
+    val list = shared [1, 2]
+    val box = shared ListBox(list)
+    var mine = ListBox(list)
+    val t = spawn("t") {
+        println("{box.l[0]}")
+        return 0
+    }
+    mine.l[0] = 5
+    await t
+    println("{mine.l[0]}")
+}

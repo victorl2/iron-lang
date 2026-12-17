@@ -1,0 +1,43 @@
+-- B7: a method that is not `readonly` called on a part the object holds
+-- by value, by the code beside a task that reads the object (#2168).
+object Inner {
+    var v: Int
+    init() {
+        self.v = 0
+    }
+    func bump() {
+        self.v += 1
+    }
+}
+
+object Cell {
+    var v: Int
+    var inner: Inner
+    var items: [Int]
+    init(v: Int) {
+        self.v = v
+        self.inner = Inner()
+        self.items = [1, 2]
+    }
+}
+
+object Holder {
+    val c: shared Cell
+    init(c: shared Cell) {
+        self.c = c
+    }
+}
+
+//iron:borrow
+func main() {
+    val cell = shared Cell(0)
+    val holder = shared Holder(cell)
+    var vh = Holder(cell)
+    val t = spawn("t") {
+        println("{holder.c.v} {holder.c.inner.v} {holder.c.items[0]}")
+        return 0
+    }
+    vh.c.inner.bump()
+    await t
+    println("{vh.c.v}")
+}

@@ -37,6 +37,8 @@ WRITINGS = [
     ['--globals', '--deep'], ['--handles', '--globals', '--deep'],
     ['--values'], ['--handles', '--values'],
     ['--objects'], ['--handles', '--objects'], ['--closures', '--objects'],
+    ['--unfollowed'], ['--handles', '--unfollowed'],
+    ['--places'], ['--handles', '--places'], ['--closures', '--places'], ['--objects', '--places'],
 ]
 TAKES = [[], ['--closures'], ['--objects'], ['--globals', '--blocks']]
 

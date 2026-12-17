@@ -1447,7 +1447,11 @@ as the model states it:
      a `recv`, what a guard's `get()` hands out, what a lock given to a
      call holds, what a value given to a call reaches beyond its own
      handle) the object has no identity.
-   - Write: an assignment to a field; a call of a method that is not
+   - Write: an assignment to a place the object holds (a field, a field
+     of a part it holds by value, an element of a list it holds), such a
+     place given to a `var` parameter, a method that is not `readonly` or
+     `pure` called on such a part, a method that changes a list, a map or
+     a set it holds (#2168); a call of a method that is not
      `readonly` or `pure`; a call or a constructor given the handle, or
      given a value that reaches the object; a `send` of the handle (the
      thread that takes it may write). Anything else that touches the
@@ -1507,7 +1511,9 @@ object, a `var` object, a list, a tuple, a `weak` handle), `Mutex` and
 kept outside the lock, atomic and channel signals followed by an access,
 and handles sent on a channel to a task in view or to one a callee
 started. With `--objects` the `var`s hold objects written through methods
-(#1829, below).
+(#1829, below). With `--places` the accesses of a cell are written one
+step further in, through a `var` parameter or by a method of a part
+(#2168, below).
 
 **Calibration.** The stored cases are the races of #1263, #1268 and
 #1296, one program each. The model finds the race in every one, and each
@@ -2266,7 +2272,7 @@ gives a program with no `var` one. Seeds 1 to 6,000:
 | Writing | main: accept / reject / accepted with a race | with the fix |
 |---|---|---|
 | plain, `--handles` | 1,491 / 4,509 / 0 | the same, no seed changes |
-| `--closures`, with and without `--handles` | 382 / 5,599 / 0 (19 `other`) | the same, no seed changes |
+| `--closures`, with and without `--handles` | 342 / 5,639 / 0 (19 `other`) | the same, no seed changes |
 | `--objects`, with and without `--handles` | 1,480 / 4,520 / 221 | 1,208 / 4,792 / 0 |
 | `--objects --closures`, with and without `--handles` | 381 / 5,601 / 64 (18 `other`) | 305 / 5,685 / 0 (10 `other`) |
 | `--objects --globals` | 117 / 5,883 / 14 | 101 / 5,899 / 0 |
@@ -2281,6 +2287,96 @@ where the model said more than the manual: a `var` used before an atomic
 or channel signal made the model drop the signal, and the model let a
 signal end the task's use of a `var`. Item 7 above now says what the
 checker does and the manual says: only an `await` ends it.
+
+### A place in an object is written wherever it is (#2168)
+
+Four places in `borrow_threads.c` decided, each in its own way, whether a
+use of a handle writes the object it shares, and each knew fewer writes
+than the language has:
+
+| Where | What it counted as a write | What it missed (all accepted, all races) |
+|---|---|---|
+| the code beside a task, for an object reached with no identity (`window_node`) | an assignment whose target is a field directly on the handle; a call given the handle | `vh.c.inner.v = 7`, `vh.c.items[0] = 7`, `set7(vh.c.v)`; `vh.c.inner.bump()`, `Inner.bump(vh.c.inner)`, `vh.c.items.push(3)`, `m.put(k, v)` on a map the object holds |
+| the task (`holder_scan_visit`) | an assignment or a method call at the end of the path, at any depth | `set7(holder.c.v)`; `Inner.bump(holder.c.inner)`, the same through a captured handle beside a read through a field |
+| a second binding of a captured handle, and two turns of one spawn (`writes_of`, `task_may_write`) | the places rooted at the binding that are assigned, changed as a list or given to a `var` parameter | `alias.inner.bump()` and `Inner.bump(cell.inner)`: `mutated_receiver` stops at a handle, rightly for a captured `var` |
+| a function asked whether it only reads through its `shared` parameter, and a handle from a read guard (`handle_use_writes`) | an assignment, a list change, a method of a part | `func reset(c: shared Cell) { set7(c.v) }`; `Inner.bump(c.inner)` |
+
+#2158 closed the first shapes of each row, the `var` argument and the
+deeper assignment, with a mark on the argument (`is_var_argument`) and a
+walk from an assignment's target to the nearest handle. The others, a
+method that may change a part and a method that changes a list, a map or
+a set the object holds, were still accepted in all four places.
+
+`handle_writes` is now the one list: for a node, the handles through
+which it writes the object they share. The places are the ones
+`writes_of` lists (an assignment's target, the receiver of a method that
+changes a list, a map or a set, a place given to a `var` parameter), a
+place marked as a `var` argument, and the receiver of a method that may
+change the value it is called on (`changed_receiver`: not `readonly` or
+`pure`, an interface method that may, a `StringBuilder` operation), in
+both call forms, when that value is held in place and not behind a
+handle. `written_handle` gives the object a place is in: the nearest
+`shared` or `weak` handle on the way in from the place. Handles further
+out are only read to get there, and the place itself may hold a handle:
+assigning `h.c` writes `h`, not what `c` shares. A pointer on the way is
+storage of the object that holds it. The code beside the task records one
+write for each such handle, the task's scan does too (it keeps its older
+test as well, which counts any method call at the end of a path as a
+write, `readonly` or not: stricter than the rule, #2180), the windows of
+a captured handle compare the handle when it is a binding, and
+`handle_use_writes` asks the same list of places. A `var` argument is
+written by the call, after every argument has been evaluated, so the
+sites that follow the flow (`at_place` false) list it at the call:
+`keep(mine.c.v, await t)` writes after the task has ended and is
+accepted. The task's scan has no order and lists it at the place.
+`take()` on a map or a set empties it and is in `written_place`'s lists
+with the other changing methods (it was missing there too: a global map
+taken by a task was not a write of it). Nothing new is read
+from a callee: the `var` of a parameter and the tier of a method are in
+the caller's cache key already (`callee_sig`, #1829), and so is the
+answer of `param_only_read`.
+
+The model's generator wrote every access of a cell as `h.v = 7`,
+`eat(h.v)` or a method of the cell (and, with `--takes`, as a take of an
+optional field). `thread_fuzz.py --places` (a stream of its own) writes
+most accesses of a cell by its handle, a field or a list element as one
+of nine others: `set7(x.v)`, `x.inner.v = 7`, `x.items[0] = 7`, the last
+two as `var` arguments, `x.inner.bump()`, `Inner.bump(x.inner)`,
+`raise_inner(x.inner)` and `x.items.push(3)`, each with a read of the
+same place. The access is the one it was, so the run, the races and the
+documented verdict are those of the plain program (only the signal of
+6.9.8 asks for `h.f` itself). Seeds 1 to 6,000
+(`scripts/thread_calibration.py`, main at dab4ea89 against the fix):
+
+| Writing | main: accept / reject / accepted with a race | with the fix |
+|---|---|---|
+| plain, `--handles` | 1,491 / 4,509 / 0 | the same, no seed changes |
+| `--closures`, with and without `--handles` | 382 / 5,599 / 0 (19 `other`) | the same, no seed changes |
+| `--globals`, with and without `--handles` | 118 / 5,882 / 0 | the same, no seed changes |
+| `--blocks`, `--deep`, with and without `--handles` | 132 / 5,868 / 0 | the same, no seed changes |
+| `--values`, with and without `--handles` | 116 / 5,884 / 0 | the same, no seed changes |
+| `--objects`, with and without `--handles` | 1,208 / 4,792 / 0 | the same, no seed changes |
+| `--objects --closures` | 274 / 5,716 / 0 (10 `other`) | the same, no seed changes |
+| `--unfollowed`, with and without `--handles` | 83 / 5,917 / 0 | the same, no seed changes |
+| `--takes` | 1,485 / 4,515 / 0 | the same counts |
+| `--places`, with and without `--handles` | 1,503 / 4,497 / 19 | 1,482 / 4,518 / 0 |
+| `--places --closures` | 342 / 5,639 / 3 (19 `other`) | 339 / 5,642 / 0 (19 `other`) |
+| `--places --objects` | 1,212 / 4,788 / 9 | 1,201 / 4,799 / 0 |
+
+Before #2158 the same writing gave 1,540 / 4,460 / 43: that change
+closed 24 of the 43. The 21 programs of `--places` whose answer changes
+now are all accepted before and rejected after: 19 with a race in the
+model's run, 2 that the documented rule rejects without one in that run
+(`loose` on main). Main rejects the plain writing of every one of the 21
+seeds. After the fix the 6,000 programs give no `MISSED`, `loose` or
+`strict`. A race here is one of the model, which like the rule takes an
+object for one place: of the 19, 9 are reported by the thread sanitizer
+when built with a compiler that accepts them; in the others the two
+threads touch different fields of the one object (`x.inner.bump()`
+beside `eat(x.v)`), or did not overlap in the runs made. The nine
+fixtures that main accepted (eight `thread_place_*.iron`, two of them
+the `take()` of a map and of a set, and `thread_global_map_take`) each touch one field or one collection from both threads, and each is
+reported by the sanitizer.
 
 ### Two names of one list across a call (#1765)
 

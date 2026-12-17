@@ -1,0 +1,229 @@
+-- B7: what stays accepted beside the rule that a place in an object is
+-- written however deep it is and however it is written (#2168). Each
+-- function is one shape, and none of them races.
+object Inner {
+    var v: Int
+    init() {
+        self.v = 0
+    }
+    func bump() {
+        self.v += 1
+    }
+    readonly func peek() -> Int {
+        return self.v
+    }
+}
+
+object Cell {
+    var v: Int
+    var inner: Inner
+    var items: [Int]
+    init(v: Int) {
+        self.v = v
+        self.inner = Inner()
+        self.items = [1, 2]
+    }
+}
+
+object Holder {
+    val c: shared Cell
+    init(c: shared Cell) {
+        self.c = c
+    }
+}
+
+func set7(var n: Int) {
+    n = 7
+}
+
+func raise_inner(var part: Inner) {
+    part.v += 1
+}
+
+func look(part: Inner) -> Int {
+    return part.v
+}
+
+func sum(c: shared Cell) -> Int {
+    return c.v + c.inner.v + c.items[0] + look(c.inner)
+}
+
+func locked_reset(m: Mutex[shared Cell]) {
+    val g = m.lock()
+    val q: shared Cell = g.get()
+    set7(q.v)
+    set7(q.inner.v)
+    q.items[0] = 7
+    q.inner.bump()
+}
+
+-- Both threads read the deeper places: by a field, an element, a
+-- `readonly` method of a part and a function given the part by value.
+//iron:borrow
+func both_read() -> Int {
+    val cell = shared Cell(1)
+    val holder = shared Holder(cell)
+    var mine = Holder(cell)
+    val t = spawn("t") {
+        return holder.c.v + holder.c.inner.v + holder.c.items[0]
+    }
+    val seen = mine.c.inner.v + mine.c.items[0] + mine.c.inner.peek() + look(mine.c.inner) +
+               mine.c.items.len() + sum(mine.c)
+    return seen + await t
+}
+
+-- The task is awaited before the places are written.
+//iron:borrow
+func awaited_first() -> Int {
+    val cell = shared Cell(1)
+    val holder = shared Holder(cell)
+    var mine = Holder(cell)
+    val t = spawn("t") {
+        return holder.c.v + holder.c.inner.v + holder.c.items[0]
+    }
+    val r = await t
+    set7(mine.c.v)
+    set7(mine.c.inner.v)
+    set7(mine.c.items[0])
+    mine.c.inner.v = 7
+    mine.c.items[0] = 7
+    mine.c.inner.bump()
+    Inner.bump(mine.c.inner)
+    raise_inner(mine.c.inner)
+    mine.c.items.push(3)
+    return r + mine.c.v
+}
+
+func keep(var n: Int, r: Int) -> Int {
+    n = 7
+    return r
+}
+
+-- A `var` argument is written by the call, after every argument has been
+-- evaluated: the `await` in a later argument ends the task first.
+//iron:borrow
+func awaited_in_an_argument() -> Int {
+    val cell = shared Cell(1)
+    val holder = shared Holder(cell)
+    var mine = Holder(cell)
+    val t = spawn("t") {
+        return holder.c.v + holder.c.inner.v
+    }
+    val r = keep(mine.c.v, await t)
+    return r + mine.c.v
+}
+
+-- The places written are in an object of the first thread's own: a new
+-- one in a local, and a new one in an aggregate nothing else names.
+//iron:borrow
+func own_objects() -> Int {
+    val cell = shared Cell(1)
+    val holder = shared Holder(cell)
+    val fresh = shared Cell(2)
+    var box = Holder(shared Cell(3))
+    val t = spawn("t") {
+        return holder.c.v + holder.c.inner.v + holder.c.items[0]
+    }
+    set7(fresh.v)
+    fresh.inner.v = 7
+    fresh.items[0] = 7
+    fresh.inner.bump()
+    fresh.items.push(3)
+    set7(box.c.v)
+    box.c.inner.v = 7
+    box.c.items[0] = 7
+    return fresh.v + box.c.v + await t
+}
+
+-- The task writes places of an object it made, and the first thread reads
+-- another through a field.
+//iron:borrow
+func task_own_object() -> Int {
+    val cell = shared Cell(1)
+    var mine = Holder(cell)
+    val t = spawn("t") {
+        val made = shared Cell(4)
+        set7(made.v)
+        made.inner.bump()
+        made.items[0] = 7
+        Inner.bump(made.inner)
+        return made.v + made.inner.v
+    }
+    val seen = mine.c.v + mine.c.inner.v
+    return seen + await t
+}
+
+-- Both threads write the places under guards of one lock: by a `var`
+-- argument, a deeper assignment and a method of a part.
+//iron:borrow
+func one_lock() -> Int {
+    val lock = Mutex(shared Cell(1))
+    val t = spawn("t") {
+        val g = lock.lock()
+        val q: shared Cell = g.get()
+        set7(q.v)
+        q.inner.v = 7
+        q.inner.bump()
+        return 0
+    }
+    {
+        val g = lock.lock()
+        val q: shared Cell = g.get()
+        set7(q.inner.v)
+        q.items[0] = 7
+        q.items.push(3)
+    }
+    locked_reset(lock)
+    val r = await t
+    return r + lock.lock().get().v
+}
+
+-- Readers under read guards of one lock, through the deeper places.
+//iron:borrow
+func read_guards() -> Int {
+    val gate = RWLock(shared Cell(1))
+    val t = spawn("t") {
+        val g = gate.read()
+        val q: shared Cell = g.get()
+        return q.v + q.inner.v + q.items[0]
+    }
+    val mine = gate.read().get().inner.v
+    return mine + await t
+}
+
+-- An object of another type is written beside a task that reads a `Cell`.
+object Other {
+    var n: Int
+    var inner: Inner
+    init() {
+        self.n = 0
+        self.inner = Inner()
+    }
+}
+
+object OtherHolder {
+    val o: shared Other
+    init(o: shared Other) {
+        self.o = o
+    }
+}
+
+//iron:borrow
+func another_type() -> Int {
+    val cell = shared Cell(1)
+    val holder = shared Holder(cell)
+    var other = OtherHolder(shared Other())
+    val t = spawn("t") {
+        return holder.c.v + holder.c.inner.v
+    }
+    set7(other.o.n)
+    other.o.inner.v = 7
+    other.o.inner.bump()
+    return other.o.n + await t
+}
+
+func main() {
+    println("{both_read()} {awaited_first()}")
+    println("{own_objects()} {task_own_object()}")
+    println("{one_lock()} {read_guards()} {another_type()} {awaited_in_an_argument()}")
+}

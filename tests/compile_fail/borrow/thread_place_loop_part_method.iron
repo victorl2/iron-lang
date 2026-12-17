@@ -1,0 +1,43 @@
+-- B7: the tasks of two turns call a method that is not `readonly` on a
+-- part of the one object they captured (#2168).
+object Inner {
+    var v: Int
+    init() {
+        self.v = 0
+    }
+    func bump() {
+        self.v += 1
+    }
+}
+
+object Cell {
+    var v: Int
+    var inner: Inner
+    var items: [Int]
+    init(v: Int) {
+        self.v = v
+        self.inner = Inner()
+        self.items = [1, 2]
+    }
+}
+
+object Holder {
+    val c: shared Cell
+    init(c: shared Cell) {
+        self.c = c
+    }
+}
+
+//iron:borrow
+func main() {
+    val cell = shared Cell(0)
+    val done = Channel[Int](2)
+    for i in range(2) {
+        spawn("t") {
+            cell.inner.bump()
+            done.send(1)
+            return 0
+        }
+    }
+    println("{done.recv() + done.recv()}")
+}
