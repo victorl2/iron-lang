@@ -1,0 +1,63 @@
+-- Every kind of value that can hold a list, in one object that is handed
+-- over: the glue that leaves its lists as those of a copy (#2315) must
+-- compile and run for each (a generic enum inside another instance of
+-- itself, tuples, optionals, vectors, a recursive enum, interface values).
+enum Opt[T] { Some(T), None }
+enum Tree { Leaf([Int]), Node(Tree, Tree), Nil }
+interface Face { readonly func size() -> Int }
+object Small impl Face {
+    var cells: [Int]
+    var others: [Face]
+    init() { self.cells = []
+             self.others = [] }
+    readonly func size() -> Int { return self.cells.len() }
+}
+object Node {
+    var kids: [Node]
+    var name: String
+    init() { self.kids = []
+             self.name = "n" }
+}
+object G {
+    var rows: [[Int]; <=3]
+    var fx: [[Int]; 2]
+    var o: [Int]?
+    var tp: ([Int], Int)
+    var los: [[Int]?]
+    var ge: Opt[Opt[[Int]]]
+    var gl: [Opt[[Int]]]
+    var tr: Tree
+    var f: Face
+    var fo: Face?
+    var nd: Node
+    var s: String
+    var so: String?
+    var ll: [[[Int]]]
+    init() {
+        self.rows = []
+        self.fx = [[], []]
+        self.o = null
+        self.tp = ([], 1)
+        self.los = []
+        self.ge = Opt.None
+        self.gl = []
+        self.tr = Tree.Nil
+        self.f = Small()
+        self.fo = null
+        self.nd = Node()
+        self.s = "s"
+        self.so = null
+        self.ll = []
+    }
+}
+object T {
+    var kept: [G]
+    init() { self.kept = [] }
+    func keep(g: G) { self.kept.push(g.copy()) }
+}
+func main() {
+    var t = T()
+    var g = G()
+    t.keep(g)
+    println("{t.kept.len()}")
+}

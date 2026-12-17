@@ -159,34 +159,7 @@ func faces() -> [Face] {
     return l
 }
 func main() {
-    val mode = 5
-    var t = T(mode)
-    if mode == 0 {
-        t.keep_rows(rows(3))
-        t.walk_rows()
-    }
-    if mode == 1 {
-        t.keep_cell(many(5))
-        t.walk_cell(0)
-    }
-    if mode == 2 {
-        t.keep_cell(rowed())
-        t.walk_cell(0)
-    }
-    if mode == 3 {
-        t.keep_cell(Cell.Deep(rowed()))
-        t.walk_cell(0)
-    }
-    if mode == 4 {
-        t.keep_face(small())
-        println("face walked {t.faces[0].walk()}")
-    }
-    if mode == 5 {
-        t.keep_face(wide())
-        println("face walked {t.faces[0].walk()}")
-    }
-    if mode == 6 {
-        t.keep_faces(faces())
-        println("faces walked {t.faces[1].walk()} {t.faces[0].walk()}")
-    }
+    var t = T(5)
+    t.keep_face(wide())
+    println("face walked {t.faces[0].walk()}")
 }
