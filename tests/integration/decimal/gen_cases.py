@@ -225,6 +225,21 @@ def edge_cases(g, out):
         for name, mode in MODES:
             out.append(f"div|{text(a)}|{text(b)}|{scale}|{name}|{rounded(CTX.divide(a, b), scale, mode)}")
 
+    # A zero divisor at every scale, with either sign written, under a
+    # dividend that is zero, small, the largest, and negative: the answer
+    # is DivisionByZero before anything else is looked at.
+    for places in range(0, 19):
+        zero = make(0, places, False)
+        for a in (make(0, 0, False), make(0, 18, False), make(1, 0, False), make(1, 18, True),
+                  make(MAX, 0, False), make(MAX, 18, True), make(10**18, 18, False)):
+            for scale in (0, 1, 17, 18):
+                for name, _ in MODES:
+                    out.append(f"div|{text(a)}|{text(zero)}|{scale}|{name}|DivisionByZero")
+    for name, _ in MODES:
+        out.append(f"div|1|-0|0|{name}|DivisionByZero")
+        out.append(f"div|-1.5|-0.00|2|{name}|DivisionByZero")
+        out.append(f"div|0|0e5|2|{name}|DivisionByZero")
+
     # A product of 21 to 37 digits that drops k of them, where the dropped
     # part is exactly a half, or a half and a little: the coefficient b is
     # odd and not a multiple of 5, and a is solved for.
@@ -337,6 +352,10 @@ def main():
                 b = make(r.choice([1, 2, 3, 4, 6, 7, 8, 9, 11, 16, 25, 125, 3 * 10**r.randrange(0, 18)]),
                          g.places(), r.random() < 0.3)
             if not b:
+                # A zero divisor is an error value for every dividend. The
+                # scale is not drawn, so the cases after this one are the
+                # ones the generator wrote before it had this case.
+                out.append(f"div|{text(a)}|{text(b)}|{len(out) % 19}|{name}|DivisionByZero")
                 continue
             scale = g.places()
             out.append(f"div|{text(a)}|{text(b)}|{scale}|{name}|{rounded(CTX.divide(a, b), scale, mode)}")

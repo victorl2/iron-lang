@@ -10,6 +10,7 @@ func show(r: Result[Decimal, DecimalError]) -> String {
         Result.Err(e) -> match e {
             DecimalError.Overflow -> "Overflow"
             DecimalError.NotFinite -> "NotFinite"
+            DecimalError.DivisionByZero -> "DivisionByZero"
         }
     }
 }
@@ -20,6 +21,7 @@ func show_int(r: Result[Int, DecimalError]) -> String {
         Result.Err(e) -> match e {
             DecimalError.Overflow -> "Overflow"
             DecimalError.NotFinite -> "NotFinite"
+            DecimalError.DivisionByZero -> "DivisionByZero"
         }
     }
 }
@@ -46,6 +48,12 @@ func cost(price: Decimal, quantity: Decimal, fee_bps: Decimal) -> Result[Decimal
     val rate = try fee_bps.div(Decimal.from_int(10000), 6, RoundingMode.HalfEven)
     val fee = try gross.mul_to(rate, 2, RoundingMode.Ceiling)
     return gross.add(fee)
+}
+
+-- A zero count is an error value that `try` passes on, not a stop.
+func average(total: Decimal, count: Int) -> Result[Decimal, DecimalError] {
+    val mean = try total.div(Decimal.from_int(count), 2, RoundingMode.HalfEven)
+    return mean.add(Decimal.from_int(0))
 }
 
 func main() {
@@ -79,6 +87,7 @@ func main() {
     println("{show(d("1").div(d("3"), 5, RoundingMode.HalfEven))} {show(d("2").div(d("3"), 5, RoundingMode.HalfEven))} {show(d("-2").div(d("3"), 0, RoundingMode.Floor))}")
     println("{show(d("1").div(d("0.000000000000000001"), 0, RoundingMode.HalfEven))} {show(d("100").div(d("0.000000000000000001"), 0, RoundingMode.HalfEven))}")
     println("{show(d("0").div(d("7"), 3, RoundingMode.HalfEven))} {show(d("-0.001").div(d("1"), 2, RoundingMode.TowardZero))} {show(d("-0.001").div(d("1"), 2, RoundingMode.Floor))}")
+    println("{show(d("12.50").div(d("0"), 2, RoundingMode.HalfEven))} {show(d("0").div(d("0.000"), 0, RoundingMode.Floor))} {show(d("-1").div(d("-0.00"), 18, RoundingMode.Ceiling))} {show(average(d("10.00"), 0))} {show(average(d("10.00"), 4))}")
     println("{d("-2.50").neg()} {d("-2.50").abs()} {d("0.00").neg()} {d("0.00").neg().is_negative()} {d("-0.01").is_negative()} {d("0.000").is_zero()}")
 
     println("-- rounding 2.5, 3.5, -2.5, 2.51, -2.49 to a whole number")

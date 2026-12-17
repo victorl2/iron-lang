@@ -35,6 +35,8 @@ enum DecimalError {
     Overflow,
     -- from_float of a NaN or an infinity.
     NotFinite,
+    -- div with a divisor that is zero, whatever its scale.
+    DivisionByZero,
 }
 
 val DECIMAL_POW10: [UInt; 20] = [
@@ -493,11 +495,12 @@ object Decimal impl Hashable {
     }
 
     -- The quotient with exactly `scale` places, rounded from the exact
-    -- quotient. A zero divisor is a panic, as for Int; so is a scale
-    -- outside 0..18.
+    -- quotient. A zero divisor is DivisionByZero, whatever the dividend
+    -- (a zero as well): the program goes on. A scale outside 0..18 is a
+    -- panic.
     pure func div(other: Decimal, scale: Int, mode: RoundingMode) -> Result[Decimal, DecimalError] {
         val places = __decimal_places(scale)
-        assert(other.coefficient != 0, "Decimal: division by zero")
+        if other.coefficient == 0 { return Result.Err(DecimalError.DivisionByZero) }
         val negative = self.negative != other.negative
         if self.coefficient == 0 { return Result.Ok(Decimal(0, places, false)) }
         -- self / other at `scale` places is

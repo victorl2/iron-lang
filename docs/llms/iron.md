@@ -615,7 +615,7 @@ capitalized module object: `import io` then `IO.read_file(path)`,
 | `http` | | HTTP/HTTPS clients and servers; `Http.poller` for keep-alive servers |
 | `websocket` | | WS/WSS clients and server upgrades |
 | `url` | | URL parsing and encoding |
-| <!-- unreleased -->`decimal` | `Decimal` | exact decimal numbers for money: `Decimal.parse(text)` (a `Result` with a `ParseError`), `from_int`, `from_scaled(units, scale)`; `add`, `sub`, `mul` exact, `mul_to(b, scale, mode)`, `div(b, scale, mode)`, `round`, `rescale` with a `RoundingMode` (`HalfEven`, `HalfUp`, `TowardZero`, `Floor`, `Ceiling`); a result that does not fit is `Err(DecimalError.Overflow)`; `compare`, `equals` (`1.0` equals `1.00`), usable as a `Map` key; no operators: `a.add(b)`<!-- /unreleased --> |
+| <!-- unreleased -->`decimal` | `Decimal` | exact decimal numbers for money: `Decimal.parse(text)` (a `Result` with a `ParseError`), `from_int`, `from_scaled(units, scale)`; `add`, `sub`, `mul` exact, `mul_to(b, scale, mode)`, `div(b, scale, mode)`, `round`, `rescale` with a `RoundingMode` (`HalfEven`, `HalfUp`, `TowardZero`, `Floor`, `Ceiling`); a result that does not fit is `Err(DecimalError.Overflow)`; a zero divisor is `Err(DecimalError.DivisionByZero)`, never a panic; `compare`, `equals` (`1.0` equals `1.00`), usable as a `Map` key; no operators: `a.add(b)`<!-- /unreleased --> |
 | `json` | `Json` | JSON values, `parse`, `to_string`, `JsonWriter`, `JsonReader` |
 | `crypto` | `Crypto`, `Hasher` | SHA-1/2/3, MD5, HMAC, HKDF, PBKDF2, scrypt, `hash_password` / `verify_password`, `random_bytes`, `random_token`, AES-256-GCM and ChaCha20-Poly1305 (`encrypt` / `decrypt`), RSA-OAEP |
 | `encoding` | `Hex`, `Base64` | hex and base64 (standard and URL-safe) |
