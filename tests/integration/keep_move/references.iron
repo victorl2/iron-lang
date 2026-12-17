@@ -1,0 +1,58 @@
+// What may still refer to the argument keeps the copy (#2034): a pointer,
+// a closure, a deferred block, a second name for the same value.
+object Row {
+    var id: Int
+    var cells: [Int]
+    init(id: Int) {
+        self.id = id
+        self.cells = [id, id]
+    }
+}
+
+object Table {
+    var rows: [Row]
+    init() {
+        self.rows = []
+    }
+    func add(r: Row) {
+        self.rows.push(r.copy())
+    }
+    // The deferred block reads the row when the function returns.
+    func add_deferred(r: Row) {
+        defer println("added {r.id} {r.cells.len()}")
+        self.rows.push(r.copy())
+    }
+    // The closure reads the row after the copy.
+    func add_counted(r: Row) -> Int {
+        self.rows.push(r.copy())
+        return twice(func() -> Int { return r.cells.len() })
+    }
+}
+
+func twice(f: func() -> Int) -> Int {
+    return f() + f()
+}
+
+func peek(p: *Row) -> Int {
+    return p.id + p.cells.len()
+}
+
+func main() {
+    var t = Table()
+    val a = Row(1)
+    val p: *Row = a
+    t.add(a)
+    t.rows[0].cells.push(5)
+    println("p {peek(p)}")
+    val b = Row(2)
+    t.add(b)
+    t.rows[1].cells.push(6)
+    println("read {twice(func() -> Int { return b.cells.len() })}")
+    t.add_deferred(Row(3))
+    println("n {t.add_counted(Row(4))}")
+    var total = 0
+    for r in t.rows {
+        total += r.id * 10 + r.cells.len()
+    }
+    println("total {total}")
+}

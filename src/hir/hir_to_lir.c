@@ -14,6 +14,7 @@
  */
 
 #include "hir/hir_to_lir.h"
+#include "lir/keep_move.h"
 #include "lir/verify.h"
 #include "lir/lir_optimize.h"
 #include "lir/shared_change.h"
@@ -512,6 +513,9 @@ typedef struct {
     /* A local binding some take() moves, when it is dropped at scope
      * exit: its `moved` flag slot (see IronLIR_DropEntry.moved_flag). */
     struct { IronHIR_VarId key; IronLIR_ValueId value; } *take_flags;
+    /* The copy glue call copy_for_new_owner made last, for the copy of a
+     * whole parameter (#2034). */
+    IronLIR_Instr *last_copy_glue;
     /* Lowering an object's init (fields start uninitialized). */
     bool            cur_is_init;
 
@@ -949,8 +953,25 @@ static IronLIR_ValueId copy_for_new_owner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *src
     if (!ctx->current_block || block_is_terminated(ctx->current_block)) return v;
     IronLIR_ValueId tmp = emit_alloca_in_entry(ctx, t, "__copy", span);
     iron_lir_store(ctx->current_func, ctx->current_block, tmp, v, span);
-    emit_lifecycle_glue_call(ctx, "$copy", tmp, span);
+    ctx->last_copy_glue = emit_lifecycle_glue_call(ctx, "$copy", tmp, span);
     return iron_lir_load(ctx->current_func, ctx->current_block, tmp, t, span)->id;
+}
+
+/* 1 + the index of the parameter `e` names, when it names a parameter of
+ * the function being lowered that is passed by value and read as the
+ * value it was given; 0 otherwise. For the copies keep_move.c may turn
+ * into moves (#2034). */
+static uint8_t whole_param_index(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *e) {
+    if (!e || e->kind != IRON_HIR_EXPR_IDENT || e->ident.var_id == IRON_HIR_VAR_INVALID)
+        return 0;
+    if (hmgeti(ctx->var_param_ids, e->ident.var_id) >= 0) return 0;
+    ptrdiff_t pi = hmgeti(ctx->param_map, e->ident.var_id);
+    if (pi < 0) return 0;
+    IronLIR_ValueId pv = ctx->param_map[pi].value;
+    if (pv == IRON_LIR_VALUE_INVALID || !ctx->current_func ||
+        pv > (IronLIR_ValueId)ctx->current_func->param_count || pv > 200)
+        return 0;
+    return (uint8_t)pv;
 }
 
 /* The type a value is copied as on its way into a `T?` slot: its own T,
@@ -4426,7 +4447,14 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
             strcmp(expr->method_call.method, "$copy") == 0) {
             IronHIR_Expr *src = expr->method_call.object;
             IronLIR_ValueId v = lower_expr(ctx, src);
-            return copy_for_new_owner(ctx, src, v, expr->type, span);
+            ctx->last_copy_glue = NULL;
+            IronLIR_ValueId copied = copy_for_new_owner(ctx, src, v, expr->type, span);
+            /* The copy of a whole parameter (#2034, keep_move.c). */
+            uint8_t wp = whole_param_index(ctx, src);
+            if (wp && ctx->last_copy_glue && v == (IronLIR_ValueId)wp)
+                ctx->last_copy_glue->call.param_copy = wp;
+            ctx->last_copy_glue = NULL;
+            return copied;
         }
         /* `x.take()` that moves a value out of its place (#1473): the
          * value as it is, with no copy, and the place holds nothing. With
@@ -5332,6 +5360,12 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                  * to both instance-style calls (xs.len()) and static-style
                  * (List.len(xs)) — the C signature is the same either way. */
                 coll_call->call.self_by_addr = true;
+                /* The copy of a whole list parameter (#2034, keep_move.c). */
+                if (!is_static_call && !split_own && coll_argc == 1 &&
+                    strcmp(coll_method, "clone") == 0) {
+                    uint8_t wp = whole_param_index(ctx, expr->method_call.object);
+                    if (wp && coll_args[0] == (IronLIR_ValueId)wp) coll_call->call.param_copy = wp;
+                }
                 release_owned_temps(ctx, &coll_temps, span);
                 arrfree(coll_args);
                 arrfree(coll_ops);
@@ -10088,6 +10122,44 @@ static void synthesize_module_deinit(HIR_to_LIR_Ctx *ctx) {
     ctx->entry_block   = NULL;
 }
 
+/* ── Owning forms (#2034) ────────────────────────────────────────────────── */
+
+static bool  g_move_kept_copies = false;
+static FILE *g_keep_move_report = NULL;
+static bool  g_keep_move_explain = false;
+
+void iron_hir_to_lir_set_keep_move(bool on, FILE *report, bool explain) {
+    g_move_kept_copies = on;
+    g_keep_move_report = on ? report : NULL;
+    g_keep_move_explain = on && report && explain;
+}
+
+/* Lowers the function `orig` came from again, as `name`: the same
+ * instructions, which keep_move.c then changes. */
+static IronLIR_Func *lower_again_for_keep_move(void *vctx, const IronLIR_Func *orig,
+                                               const char *name) {
+    HIR_to_LIR_Ctx *ctx = (HIR_to_LIR_Ctx *)vctx;
+    if (!orig || !orig->name || !name || find_lir_func(ctx->lir_module, name)) return NULL;
+    IronHIR_Func *hf = NULL;
+    for (int fi = 0; fi < ctx->hir->func_count; fi++) {
+        IronHIR_Func *f = ctx->hir->funcs[fi];
+        if (!f || !f->name || strcmp(f->name, orig->name) != 0) continue;
+        if (hf) return NULL;   /* two functions of one name: not known which */
+        hf = f;
+    }
+    if (!hf || hf->is_extern || hf->is_runtime_stub || hf->is_library_decl) return NULL;
+    IronHIR_Func *again = iron_arena_alloc(ctx->lir_arena, sizeof(IronHIR_Func),
+                                           _Alignof(IronHIR_Func));
+    if (!again) return NULL;
+    *again = *hf;
+    again->name = name;
+    flatten_func(ctx, again);
+    IronLIR_Func *made = find_lir_func(ctx->lir_module, name);
+    /* Nothing outside the module names an owning form. */
+    if (made) made->public_api = false;
+    return made;
+}
+
 IronLIR_Module *iron_hir_to_lir(IronHIR_Module *hir, Iron_Program *program,
                                 Iron_Scope *global_scope,
                                 Iron_Arena *lir_arena, Iron_DiagList *diags) {
@@ -10128,6 +10200,22 @@ IronLIR_Module *iron_hir_to_lir(IronHIR_Module *hir, Iron_Program *program,
     for (int fi = 0; fi < hir->func_count; fi++) {
         IronHIR_Func *hir_func = hir->funcs[fi];
         flatten_func(&ctx, hir_func);
+    }
+
+    /* ── Pass 1.2: a copy made to keep an argument the caller was about to
+     * drop is a move (#2034, keep_move.c). Before anything else reads the
+     * functions: the owning forms it adds are functions like any other. */
+    if (g_move_kept_copies && program) {
+        IronLIR_KeepMoveStats km;
+        iron_lir_move_kept_copies(lir_module, program, lower_again_for_keep_move, &ctx,
+                                  g_keep_move_report, g_keep_move_explain, &km);
+        if (g_keep_move_report)
+            fprintf(g_keep_move_report,
+                    "keep-move: %d parameters, %d owning forms, %d arguments handed over\n",
+                    km.params, km.variants, km.calls);
+        ctx.current_func  = NULL;
+        ctx.current_block = NULL;
+        ctx.entry_block   = NULL;
     }
 
     /* ── Pass 1.5 (2026-07 remediation): module globals ──

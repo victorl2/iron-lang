@@ -1,0 +1,116 @@
+// An interface value holds one of its objects, inline or in a cell of its
+// own. It is handed over like an object when none of them has a `drop` or
+// a `copy` block (#2034); Noisy has one, so its copies stay and its drops
+// are the ones the program wrote.
+interface Shape {
+    readonly func area() -> Int
+}
+
+object Sq impl Shape {
+    var side: Int
+    var tags: [String]
+    init(side: Int, tags: [String]) {
+        self.side = side
+        self.tags = tags.copy()
+    }
+    readonly func area() -> Int {
+        return self.side * self.side + self.tags.len()
+    }
+}
+
+object Big impl Shape {
+    var a: Int
+    var b: Int
+    var c: Int
+    var d: Int
+    var e: Int
+    var f: Int
+    var g: Int
+    var h: Int
+    var xs: [Int]
+    init(n: Int) {
+        self.a = n
+        self.b = n
+        self.c = n
+        self.d = n
+        self.e = n
+        self.f = n
+        self.g = n
+        self.h = n
+        self.xs = [n, n]
+    }
+    readonly func area() -> Int {
+        return self.a + self.xs.len()
+    }
+}
+
+interface Noisy {
+    readonly func id() -> Int
+}
+
+object Bell impl Noisy {
+    var n: Int
+    var log: [Int]
+    init(n: Int) {
+        self.n = n
+        self.log = [n]
+    }
+    readonly func id() -> Int {
+        return self.n
+    }
+    drop {
+        println("drop bell {self.n}")
+    }
+}
+
+object Canvas {
+    var shapes: [Shape]
+    var last: Shape?
+    var bells: [Noisy]
+    init() {
+        self.shapes = []
+        self.last = null
+        self.bells = []
+    }
+    func add(s: Shape) {
+        self.shapes.push(s.copy())
+    }
+    func set(s: Shape) {
+        self.last = s.copy()
+    }
+    func ring(b: Noisy) {
+        self.bells.push(b.copy())
+    }
+}
+
+func shape(n: Int) -> Shape {
+    if n % 2 == 0 {
+        return Sq(n, ["t"])
+    }
+    return Big(n)
+}
+
+func bell(n: Int) -> Noisy {
+    return Bell(n)
+}
+
+func main() {
+    var c = Canvas()
+    c.add(shape(1))
+    c.add(shape(2))
+    val s = shape(3)
+    c.set(s)
+    val u = shape(4)
+    c.add(u)
+    println("u {u.area()}")
+    c.ring(bell(1))
+    println("rung")
+    val b = bell(2)
+    c.ring(b)
+    println("rung again")
+    var t = 0
+    for x in c.shapes {
+        t += x.area()
+    }
+    println("{t} {c.last != null} {c.bells.len()}")
+}

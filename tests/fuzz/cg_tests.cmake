@@ -144,3 +144,21 @@ if(NOT WIN32)
             ${CMAKE_BINARY_DIR}/cg_check/iface_list_pop_discard)
     set_tests_properties(cg_iface_list_pop_discard PROPERTIES LABELS "codegen" TIMEOUT 120)
 endif()
+
+# #2034: a copy made to keep an argument the caller was about to drop is a
+# move (src/lir/keep_move.c). The fixtures say which copies are handed over
+# and print the same with and without the pass; the fuzzer builds generated
+# callers and callees both ways and runs them under valgrind.
+if(NOT WIN32)
+    add_test(NAME test_keep_move
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/keep_move.sh $<TARGET_FILE:ironc>
+            ${CMAKE_SOURCE_DIR}/tests/integration/keep_move ${CMAKE_BINARY_DIR}/keep_move)
+    set_tests_properties(test_keep_move PROPERTIES LABELS "codegen;integration" TIMEOUT 600)
+    if(Python3_EXECUTABLE)
+        add_test(NAME keep_move_fuzz
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/keep_move_fuzz.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/keep_move_fuzz 1 40 -j 4 --expect-moves)
+        set_tests_properties(keep_move_fuzz PROPERTIES
+            LABELS "codegen" PROCESSORS 4 TIMEOUT 3600)
+    endif()
+endif()

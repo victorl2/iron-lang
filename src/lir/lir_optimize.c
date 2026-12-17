@@ -36,7 +36,9 @@
  * that changes behavior shows up as a difference. The structural passes
  * (phi elimination, array representation, generation check lowering) are
  * not optional. Names: inline copyprop constfold dce sle sr dae coalesce
- * rcpe gencheck bce emitinline. */
+ * rcpe gencheck bce emitinline. `keepmove` names the move of a kept copy
+ * (src/lir/keep_move.c), which runs before these and is left out by the
+ * same variable (read in src/cli/build.c). */
 static bool lir_pass_skipped(const char *name) {
     const char *env = getenv("IRON_LIR_SKIP");
     if (!env || !*env) return false;

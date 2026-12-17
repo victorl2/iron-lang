@@ -1,0 +1,110 @@
+// A table keeps the rows it is given by copying them (#2034). Where the
+// caller was about to drop the row the copy is not made: the temporary
+// and the local at its last use are handed over, the others are lent.
+object Row {
+    var id: Int
+    var cells: [Float]
+    var name: String
+    init(id: Int, cells: [Float], name: String) {
+        self.id = id
+        self.cells = cells.copy()
+        self.name = name
+    }
+}
+
+object Table {
+    var rows: [Row]
+    var last: Row?
+    var names: [String]
+    init() {
+        self.rows = []
+        self.last = null
+        self.names = []
+    }
+    func add(r: Row) {
+        self.rows.push(r.copy())
+    }
+    func set_last(r: Row) {
+        self.last = r.copy()
+    }
+    func add_all(rs: [Row]) {
+        for r in rs {
+            self.rows.push(r.copy())
+        }
+    }
+    func name_them(names: [String]) {
+        self.names = names.copy()
+    }
+    // The row is read after the copy: the copy stays.
+    func add_and_count(r: Row) -> Int {
+        self.rows.push(r.copy())
+        return r.cells.len()
+    }
+    // Only the last of two copies can be the value itself.
+    func add_twice(r: Row) {
+        self.rows.push(r.copy())
+        self.rows.push(r.copy())
+    }
+    // A copy on one path only: the other path drops what it was given.
+    func add_if(r: Row, yes: Bool) {
+        if yes {
+            self.rows.push(r.copy())
+        }
+    }
+    func dump() {
+        for r in self.rows {
+            var s = "{r.id} {r.name}"
+            for c in r.cells {
+                s = "{s} {c}"
+            }
+            println(s)
+        }
+        if self.last != null {
+            println("last {self.last.id} {self.last.cells.len()}")
+        }
+        println("names {self.names.len()}")
+    }
+}
+
+func make(i: Int) -> Row {
+    return Row(i, [1.5, 2.5], "made{i}")
+}
+
+func main() {
+    var t = Table()
+    // a temporary
+    t.add(Row(1, [0.5], "one"))
+    t.add(make(2))
+    // a local at its last use
+    val a = make(3)
+    t.add(a)
+    // a local used again: lent, and changing it leaves the table alone
+    var b = make(4)
+    t.add(b)
+    b.cells.push(9.5)
+    b.id = 40
+    println("b {b.id} {b.cells.len()}")
+    // an element and a field are not the caller's to give
+    val rs = [make(5), make(6)]
+    t.add(rs[0])
+    t.set_last(t.rows[0])
+    println("rs {rs.len()} {rs[0].cells.len()}")
+    // a local handed over in a loop is a new local each round
+    for i in range(3) {
+        val r = make(10 + i)
+        t.add(r)
+    }
+    // the same local twice: lent to the first call, given to the second
+    val c = make(7)
+    t.add(c)
+    t.set_last(c)
+    println("count {t.add_and_count(make(8))}")
+    t.add_twice(make(9))
+    t.add_if(make(20), true)
+    t.add_if(make(21), false)
+    t.name_them(["x", "y", "z"])
+    val ns = ["p", "q"]
+    t.name_them(ns)
+    t.add_all([make(30), make(31)])
+    t.dump()
+}

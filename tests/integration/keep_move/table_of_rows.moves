@@ -1,0 +1,31 @@
+table_of_rows.iron:10: copy of `cells` in row_init: can hand it over
+table_of_rows.iron:25: copy of `r` in table_add: can hand it over
+table_of_rows.iron:28: copy of `r` in table_set_last: can hand it over
+table_of_rows.iron:36: copy of `names` in table_name_them: can hand it over
+table_of_rows.iron:40: copy of `r` in table_add_and_count: stays a copy: the parameter, or something read out of it, is used after the copy or may be referred to
+table_of_rows.iron:45: copy of `r` in table_add_twice: stays a copy: the parameter is read after this copy
+table_of_rows.iron:46: copy of `r` in table_add_twice: can hand it over
+table_of_rows.iron:51: copy of `r` in table_add_if: can hand it over
+owning form row_init__own4
+table_of_rows.iron:70: make hands `cells` to row_init
+table_of_rows.iron:76: main hands `cells` to row_init
+owning form table_add__own2
+table_of_rows.iron:76: main hands `r` to table_add
+table_of_rows.iron:77: main hands `r` to table_add
+table_of_rows.iron:80: main hands `r` to table_add
+table_of_rows.iron:83: main lends `r` to table_add: the caller uses the argument after the call, or does not drop it
+table_of_rows.iron:89: main lends `r` to table_add: the argument is not a temporary or a local of the caller
+table_of_rows.iron:90: main lends `r` to table_set_last: the argument is not a temporary or a local of the caller
+table_of_rows.iron:95: main hands `r` to table_add
+table_of_rows.iron:99: main lends `r` to table_add: the caller uses the argument after the call, or does not drop it
+owning form table_set_last__own2
+table_of_rows.iron:100: main hands `r` to table_set_last
+owning form table_add_twice__own2
+table_of_rows.iron:102: main hands `r` to table_add_twice
+owning form table_add_if__own2
+table_of_rows.iron:103: main hands `r` to table_add_if
+table_of_rows.iron:104: main hands `r` to table_add_if
+owning form table_name_them__own2
+table_of_rows.iron:105: main hands `names` to table_name_them
+table_of_rows.iron:107: main hands `names` to table_name_them
+6 parameters, 6 owning forms, 12 arguments handed over

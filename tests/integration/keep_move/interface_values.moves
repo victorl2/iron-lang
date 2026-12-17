@@ -1,0 +1,13 @@
+interface_values.iron:14: copy of `tags` in sq_init: can hand it over
+interface_values.iron:76: copy of `s` in canvas_add: can hand it over
+interface_values.iron:79: copy of `s` in canvas_set: can hand it over
+interface_values.iron:82: copy of `b` in canvas_ring: stays a copy: an interface value one of whose objects is not plain
+owning form sq_init__own4
+interface_values.iron:88: shape hands `tags` to sq_init
+owning form canvas_add__own2
+interface_values.iron:99: main hands `s` to canvas_add
+interface_values.iron:100: main hands `s` to canvas_add
+owning form canvas_set__own2
+interface_values.iron:102: main hands `s` to canvas_set
+interface_values.iron:104: main lends `s` to canvas_add: the caller uses the argument after the call, or does not drop it
+3 parameters, 3 owning forms, 4 arguments handed over

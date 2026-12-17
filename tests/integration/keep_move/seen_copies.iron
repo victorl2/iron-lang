@@ -1,0 +1,81 @@
+// Copies and drops a program can see are made as written (#2034): an
+// object with a `drop` block, one with a `copy` block, and one that holds
+// a `shared` handle (whose object lives as long as a handle to it does).
+object Loud {
+    var id: Int
+    var cells: [Int]
+    init(id: Int) {
+        self.id = id
+        self.cells = [id]
+    }
+    drop {
+        println("drop loud {self.id}")
+    }
+}
+
+object Counted {
+    var id: Int
+    var cells: [Int]
+    init(id: Int) {
+        self.id = id
+        self.cells = [id]
+    }
+    copy {
+        println("copy counted {self.id}")
+        self.id = self.id + 1
+    }
+}
+
+object Cell {
+    var id: Int
+    init(id: Int) {
+        self.id = id
+    }
+    drop {
+        println("drop cell {self.id}")
+    }
+}
+
+object Holder {
+    var h: shared Cell
+    var cells: [Int]
+    init(id: Int) {
+        self.h = shared Cell(id)
+        self.cells = [id]
+    }
+}
+
+object Keep {
+    var louds: [Loud]
+    var counted: [Counted]
+    var holders: [Holder]
+    init() {
+        self.louds = []
+        self.counted = []
+        self.holders = []
+    }
+    func loud(v: Loud) {
+        self.louds.push(v.copy())
+    }
+    func count(v: Counted) {
+        self.counted.push(v.copy())
+    }
+    func hold(v: Holder) {
+        self.holders.push(v.copy())
+    }
+    func forget() {
+        self.holders = []
+    }
+}
+
+func main() {
+    var k = Keep()
+    k.loud(Loud(1))
+    println("after loud")
+    k.count(Counted(10))
+    println("counted {k.counted[0].id}")
+    val h = Holder(7)
+    k.hold(h)
+    k.forget()
+    println("forgot")
+}
