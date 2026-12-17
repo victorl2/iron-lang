@@ -1,0 +1,26 @@
+// @expect-panic: stale pointer dereference
+// #2105: a method of an interface returns a pointer to a field of `self`.
+// Called on a variable of the interface type, the pointer refers into the
+// value the variable holds, and the variable is then given a value of
+// another implementor. The read through `p` stops; before, it printed 77
+// (the pointer made to `Dot.x` read `Crate.a`). The borrow checker accepts
+// the program (#2124).
+interface Shape {
+    func first() -> *Int
+}
+object Dot impl Shape {
+    val x: Int
+    func first() -> *Int { return self.x }
+}
+object Crate impl Shape {
+    val a: Int
+    val b: Int
+    func first() -> *Int { return self.b }
+}
+func main() {
+    var sh: Shape = Dot(5)
+    val p = sh.first()
+    println("{p}")
+    sh = Crate(77, 78)
+    println("{p}")
+}
