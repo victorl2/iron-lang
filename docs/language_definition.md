@@ -9720,6 +9720,25 @@ saturating at the `Int` limits, NaN to 0, section 2.9) and the elapsed time
 saturates instead of wrapping. `Time.now_ms()` and `Time.now_ns()` are
 monotonic; `Time.now()` is the wall clock. `Time.sleep` of zero or a
 negative time returns at once.
+<!-- unreleased -->
+A clock that the system cannot read stops the program (`iron: panic:
+cannot read the system clock CLOCK_MONOTONIC (id 1): ...`, with the
+system's error) instead of giving a time; the two clocks used do not fail
+on the supported systems, so no function of the module returns an error.
+
+`Time.sleep` can return before its time. On POSIX systems a signal whose
+handler runs in the sleeping thread ends the sleep, and the sleep is not
+resumed. A program that called `OS.trap_shutdown_signals()` (section
+9.6.1) relies on this: when SIGINT or SIGTERM arrives, the main thread
+leaves its `Time.sleep` at once, so a loop that sleeps and then polls
+`OS.shutdown_signal()` sees the signal without waiting for the sleep to
+end. The system chooses the thread that handles a signal sent to the
+process (Linux chooses the main thread), so a sleep in another thread
+usually runs to its end, and on Windows no signal ends a sleep: a loop
+that must notice a shutdown quickly on every system sleeps in short steps.
+`Time.sleep` does not say that it was cut short; a program that needs the
+whole time measures it with `Time.now_ms()` and sleeps again.
+<!-- /unreleased -->
 `Duration` is a millisecond value type built with `Duration.millis(n)`,
 `Duration.seconds(n)`, `Duration.minutes(n)` or `Duration.from_ms(n)`,
 read with `d.ms` or `d.to_ms()`.

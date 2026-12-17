@@ -1,0 +1,10 @@
+wall clock after 2024: true true
+monotonic clocks agree: true true
+no sleep for zero or less: true
+a whole sleep without a signal: true
+no signal yet: 0
+ready
+signal: 15
+the sleep ended early: true
+the next sleep is whole: true
+since is not negative: true

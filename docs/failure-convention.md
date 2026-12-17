@@ -72,7 +72,7 @@ of range apart.
 
 Number parsing, `io` and `FileHandle.open` follow the rule (#1868), and
 so do `net` (#1879), `http` (#1881), `websocket` (#1882), `json` (#1884),
-`String`, the views and `Map` (#1874), and `Math` (#1875). Every
+`String`, the views and `Map` (#1874), `Math` (#1875) and `Time` (#1877). Every
 other module reports failure as it did before, and has an issue that
 lists what changes and what its error must keep; the "Status" column of
 the summary names it. The "Under the rule" column of each table is the
@@ -87,7 +87,7 @@ Each table lists the operations of one module that can fail or report absence: t
 | Core types (String, views, lists, Map, Set, scalars, Box, Ptr, Arena, built-ins) | 82 | 77 | 5 | 5 | converted; the 5 borderline rows are left as they are on purpose |
 | IO and FileHandle | 19 | 16 | 3 | 3 | converted |
 | Math | 9 | 8 | 1 | 1 | converted; the borderline row (`sign` of NaN) is left as it is on purpose |
-| Time | 8 | 0 | 8 | 3 | not converted: #1877 |
+| Time | 8 | 5 | 3 | 3 | converted; the 3 borderline rows are left as they are on purpose |
 | OS (process environment) | 6 | 2 | 4 | 2 | not converted: #1876 |
 | Log | 4 | 0 | 4 | 4 | left as it is (each row ignores a failed write to stderr on purpose) |
 | Hint | 0 | 0 | 0 | 0 | nothing to convert |
@@ -105,7 +105,7 @@ Each table lists the operations of one module that can fail or report absence: t
 | Raylib | 180 | 2 | 178 | 53 | not converted: #1888 |
 | ml | 3384 | 24 | 3360 | 27 | not converted: #1889 |
 | SIMD | 5 | 5 | 0 | 0 | nothing to convert |
-| Total (TLS not added) | 3935 | 259 | 3676 | 148 | |
+| Total (TLS not added) | 3935 | 264 | 3671 | 148 | |
 
 Of the 3360 ml operations that do not follow the rule, 3090 are the generated operators of `ml_ops.iron`, and almost all 3360 fail it in form only: they return the module's own `MlResult[T]` or `MlError?`, where a failure is already a separate case.
 
@@ -251,17 +251,17 @@ Converted (#1875). The 1 is borderline and stays as it is: `sign` of NaN. The fu
 | `readonly func random_float(min: Float, max: Float) -> Float` | Converted (#1875). Panic `iron: random_float with max below min`, or `iron: random_float with a bound that is not a finite number` for a NaN or infinite bound, with the Iron line and both bounds (`iron_panic_random_float_range` in `iron_panic.c`); it used to give a value between `max` and `min`, NaN or infinity. The result is in `[min, max]`, also when `max - min` is larger than any `Float` (it used to be infinity then). `max == min` gives `min`. | fine: panic on a broken invariant | unchanged |
 | `readonly func sign(x: Float) -> Int` | 0 for NaN, the same value as for 0.0 (`Iron_math_sign` in `iron_math.c`); the manual says so (section 9.4). Left as it is: every other function of the module passes NaN through, and an `Int` has no value to pass it through as. | borderline: NaN reads as a valid sign | unchanged |
 
-### Time (`src/stdlib/time.iron`, `src/stdlib/iron_time.c`)
+### Time (`src/stdlib/time.iron`, `src/stdlib/iron_time.c`): converted
 
-Fallible operations: 8. Follow the rule: 0. Do not: 8.
+Fallible operations: 8. Follow the rule: 5. Do not: 3.
 
-Of the 8, 3 are borderline (`sleep`, `Timer`, `update`); the other 5 ignore a failure of the system clock. No function of the module returns an error. `Duration` cannot fail (its arithmetic wraps like any `Int`).
+The 3 are borderline (`sleep`, `Timer`, `update`) and are left as they are on purpose. The module is converted (#1877): the five functions that read a clock stop the program when the system refuses, and no function of the module returns an error. `Duration` cannot fail (its arithmetic wraps like any `Int`).
 
 | Operation | Failure today | Verdict | Under the rule |
 |---|---|---|---|
-| `static func now() -> Float`, `static func unix_ms() -> Int`, `static func now_ms() -> Int`, `static func now_ns() -> Int`, `static func since(start: Float) -> Float` (5) | The result of `clock_gettime` is not checked (`iron_time.c:10`, `:18`, `:26`, `:34`); if the call failed the value would be computed from an uninitialised `timespec`. `CLOCK_REALTIME` and `CLOCK_MONOTONIC` do not fail on the supported systems. | violates: failure silently ignored | signature unchanged; stop the program if the clock cannot be read |
-| `static func sleep(ms: Int)` | The result of `nanosleep` is not checked (`iron_time.c:44`). Zero or a negative time returns at once (documented). On POSIX a signal whose handler runs (for example after `OS.trap_shutdown_signals()`) ends the sleep early and the caller is not told. | borderline: an early return is not reported | unchanged; the manual says a trapped signal ends the sleep |
-| `static func Timer(duration: Float) -> Timer`, `func update(dt: Float)` (2) | Never fail: seconds convert to whole milliseconds with NaN as 0 and saturation at the `Int` limits, and the elapsed time saturates (`timer_ms`, `iron_time.c:58`, `:78`). | borderline: NaN reads as 0, as in every `Float` to `Int` conversion (section 2.9) | unchanged |
+| `static func now() -> Float`, `static func unix_ms() -> Int`, `static func now_ms() -> Int`, `static func now_ns() -> Int`, `static func since(start: Float) -> Float` (5) | Converted (#1877). Panic `iron: panic: cannot read the system clock CLOCK_MONOTONIC (id 1): <the system's message> (<errno>)` when `clock_gettime` fails; every read goes through `iron_time_read_clock` (`iron_time.c`). `CLOCK_REALTIME` and `CLOCK_MONOTONIC` do not fail on the supported systems, and the Windows replacement (`src/util/os.h`) cannot fail. The WebAssembly build reads `emscripten_get_now`, which reports no failure (`iron_time_web.c`). | fine: panic on a broken invariant | unchanged |
+| `static func sleep(ms: Int)` | Zero or a negative time returns at once, before any system call. The result of `nanosleep` is ignored on purpose: with a positive time its only failure is `EINTR`. On POSIX a signal whose handler runs in the sleeping thread (for example after `OS.trap_shutdown_signals()`) ends the sleep early, the sleep is not resumed and the caller is not told; section 9.6 of the manual says so. On Windows nothing ends a sleep early. | borderline: an early return is not reported; documented, and the loop that polls `OS.shutdown_signal()` depends on it | unchanged |
+| `static func Timer(duration: Float) -> Timer`, `func update(dt: Float)` (2) | Never fail: seconds convert to whole milliseconds with NaN as 0 and saturation at the `Int` limits, and the elapsed time saturates (`timer_ms`, `Iron_timer_update` in `iron_time.c`). | borderline: NaN reads as 0, as in every `Float` to `Int` conversion (section 2.9) | unchanged |
 
 ### OS: the process environment (`src/stdlib/os.iron`, `src/runtime/iron_os.c`)
 

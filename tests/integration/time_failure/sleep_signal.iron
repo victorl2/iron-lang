@@ -1,0 +1,40 @@
+-- Time under the failure convention (#1877): the clocks answer, a sleep of
+-- zero or a negative time returns at once, and a signal trapped by
+-- OS.trap_shutdown_signals() ends the sleep of the main thread early.
+-- time_failure_convention.sh sends SIGTERM after the "ready" line.
+import io
+import os
+import time
+
+func main() {
+    val wall = Time.unix_ms()
+    val mono = Time.now_ms()
+    val mono_ns = Time.now_ns()
+    val start = Time.now()
+    println("wall clock after 2024: {wall > 1704067200000} {start > 1704067200.0}")
+    println("monotonic clocks agree: {mono_ns / 1000000 >= mono} {mono_ns / 1000000 - mono < 60000}")
+
+    Time.sleep(0)
+    Time.sleep(-1)
+    Time.sleep(-86400000)
+    println("no sleep for zero or less: {Time.now_ms() - mono < 5000}")
+
+    val before_whole = Time.now_ms()
+    Time.sleep(50)
+    println("a whole sleep without a signal: {Time.now_ms() - before_whole >= 50}")
+
+    OS.trap_shutdown_signals()
+    println("no signal yet: {OS.shutdown_signal()}")
+    val before = Time.now_ms()
+    IO.write_stdout("ready\n").expect("standard output is open")
+    Time.sleep(30000)
+    val took = Time.now_ms() - before
+    println("signal: {OS.shutdown_signal()}")
+    println("the sleep ended early: {took < 15000}")
+
+    -- The sleep that was cut is not resumed, and the next one is whole.
+    val after = Time.now_ms()
+    Time.sleep(50)
+    println("the next sleep is whole: {Time.now_ms() - after >= 50}")
+    println("since is not negative: {Time.since(start) >= 0.0}")
+}
