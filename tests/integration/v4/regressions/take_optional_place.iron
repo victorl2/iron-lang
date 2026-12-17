@@ -130,8 +130,11 @@ func main() {
     println("{claim(desk.pending, kept)} {desk.pending == null} {claim(desk.pending, kept)}")
 
     println("-- global")
-    if parked != null {
-        kept.push(parked.take())
+    -- A null test does not narrow a global `var` (#1588): take it, then
+    -- test what was taken.
+    val from_global = parked.take()
+    if from_global != null {
+        kept.push(from_global.take())
     }
     println("{parked == null} {kept.len()} {kept[2].id()}")
     val again = parked.take()
