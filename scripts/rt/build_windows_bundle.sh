@@ -112,7 +112,8 @@ case "$(uname -s)" in
             [ "$(sed -n "s/^$key //p" "$builtins_dir/toolchain.txt")" = "$(sed -n "s/^$key //p" "$tc/toolchain.txt")" ] \
                 || die "$builtins_dir is not from the Windows toolchain that matches $tc"
         done
-        command -v wine >/dev/null || die "wine not on PATH (the smoke test runs the bundle)"
+        command -v wine >/dev/null || die "wine not on PATH (the smoke test runs the bundle; on Ubuntu the package wine provides it)"
+        command -v wineserver >/dev/null || die "wineserver not on PATH (on Ubuntu the package wine provides it)"
         command -v python3 >/dev/null || die "python3 not on PATH"
         # clang's own headers first, as its driver orders them on Windows.
         for inc in "$("$tc/bin/clang" -print-resource-dir)/include" "$sdk/crt/include" \
