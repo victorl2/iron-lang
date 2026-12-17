@@ -3741,6 +3741,14 @@ What this does not reach, each accepted by a default build as before:
   `Iron_SplitList_<I>_set` has no parking text unless the library itself
   views or lends such an element.
 
+A pointer made from the binding follows the rule of the next paragraph:
+made while the view is at the variable it ends when the element is parked
+or the arm ends, whichever is first. Before, such a pointer read after the
+arm read the variable, which lives for the round; it now stops with
+"stale pointer dereference" (`stops_for_variable_after_the_arm.iron`).
+With the checker on that read is `E0376` as before: the binding is the
+arm's.
+
 Cost: see the pull request of #2192 for the instruction counts. An arm
 that keeps its view pays the two short critical sections of the pin lock
 named below, once for each round that enters the arm.

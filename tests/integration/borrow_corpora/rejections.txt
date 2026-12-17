@@ -101,11 +101,14 @@ tests/integration/type_match_view_for/plain_data.iron | E0377 | correct-rejectio
 tests/integration/type_match_view_for/receiver_field.iron | E0377 | correct-rejection
 tests/integration/type_match_view_for/value_parameter.iron | E0377 | correct-rejection
 tests/integration/type_match_view_for/var_parameter.iron | E0377 | correct-rejection
+tests/integration/type_match_view_pointer/runs_for_variable_made_after.iron | E0377 | correct-rejection
 tests/integration/type_match_view_pointer/runs_made_after.iron | E0377 | correct-rejection
 tests/integration/type_match_view_pointer/runs_private_subject.iron | E0376 | over-rejection
 tests/integration/type_match_view_pointer/stops_after_the_arm.iron | E0376 E0377 | correct-rejection
 tests/integration/type_match_view_pointer/stops_captured_subject.iron | E0377 | correct-rejection
 tests/integration/type_match_view_pointer/stops_closure_shared.iron | E0377 | correct-rejection
+tests/integration/type_match_view_pointer/stops_for_variable_after_the_arm.iron | E0376 | correct-rejection
+tests/integration/type_match_view_pointer/stops_for_variable_made_before.iron | E0377 | correct-rejection
 tests/integration/type_match_view_pointer/stops_in_a_loop.iron | E0377 | correct-rejection
 tests/integration/type_match_view_pointer/stops_kept_in_an_object.iron | E0376 | correct-rejection
 tests/integration/type_match_view_pointer/stops_list_element.iron | E0377 | correct-rejection
