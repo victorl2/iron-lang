@@ -162,7 +162,7 @@ pub func run_workers(app: shared App, n: Int) -> Int {
 pub func init_database(app: shared App) -> Int {
     var delay = 250
     var attempt = 0
-    while OS.shutdown_signal() == 0 {
+    while OS.shutdown_signal() == null {
         attempt += 1
         val m = migrate(app.db)
         if m.error.ok() {
@@ -175,7 +175,7 @@ pub func init_database(app: shared App) -> Int {
         logger_warn("database not ready, retrying").int("code", m.error.code).str("error", m.error.message)
             .int("retry_in_ms", delay).emit()
         var slept = 0
-        while slept < delay and OS.shutdown_signal() == 0 {
+        while slept < delay and OS.shutdown_signal() == null {
             Time.sleep(50)
             slept += 50
         }
@@ -186,7 +186,7 @@ pub func init_database(app: shared App) -> Int {
 
 -- Keep the exchange rate table fresh in the background.
 pub func refresh_loop(app: shared App) -> Int {
-    while OS.shutdown_signal() == 0 {
+    while OS.shutdown_signal() == null {
         if refresh_due(app.rates) {
             refresh_rates(app.rates, app.metrics, app.db)
         }

@@ -1,0 +1,42 @@
+-- OS reports failure by the library convention (#1876): an exit status
+-- that the system cannot carry is a panic, and "no shutdown signal yet"
+-- is null and not the number 0.
+--
+-- os_failure_convention.sh runs the program once per mode:
+--   exit N     prints "before" and ends with status N; outside 0..255 it
+--              must stop with a panic that names the line marked @exit
+--   untrapped  no signal has arrived and no trap is installed
+--   signal     installs the trap, says "ready" and waits for the signal
+--              the script sends, then prints its number
+import io
+import os
+import time
+
+func main(args: [String]) {
+    val mode = args[0]
+    if mode == "exit" {
+        val code = args[1].to_int().expect("the status is a number")
+        println("before")
+        OS.exit(code)  -- @exit
+        println("after")
+    }
+    if mode == "untrapped" {
+        println("untrapped: {OS.shutdown_signal() == null}")
+    }
+    if mode == "signal" {
+        OS.trap_shutdown_signals()
+        println("before the signal: {OS.shutdown_signal() == null}")
+        IO.write_stdout("ready\n").expect("standard output is writable")
+        var signal = OS.shutdown_signal()
+        while signal == null {
+            Time.sleep(10)
+            signal = OS.shutdown_signal()
+        }
+        println("signal: {signal}")
+        -- the first signal is kept
+        val again = OS.shutdown_signal()
+        if again != null {
+            println("again: {again}")
+        }
+    }
+}

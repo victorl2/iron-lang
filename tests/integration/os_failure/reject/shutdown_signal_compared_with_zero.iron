@@ -1,0 +1,12 @@
+-- expect: E0204
+-- The 0 that shutdown_signal used to give for "no signal yet" is gone: a
+-- service loop still written against it is an error, not a loop that
+-- never runs.
+import os
+
+func main() {
+    OS.trap_shutdown_signals()
+    while OS.shutdown_signal() == 0 {
+        println("serving")
+    }
+}

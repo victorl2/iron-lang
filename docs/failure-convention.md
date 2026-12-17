@@ -88,7 +88,7 @@ Each table lists the operations of one module that can fail or report absence: t
 | IO and FileHandle | 19 | 16 | 3 | 3 | converted |
 | Math | 9 | 8 | 1 | 1 | converted; the borderline row (`sign` of NaN) is left as it is on purpose |
 | Time | 8 | 5 | 3 | 3 | converted; the 3 borderline rows are left as they are on purpose |
-| OS (process environment) | 6 | 2 | 4 | 2 | not converted: #1876 |
+| OS (process environment) | 6 | 5 | 1 | 1 | converted; the borderline row is left as it is on purpose |
 | Log | 4 | 0 | 4 | 4 | left as it is (each row ignores a failed write to stderr on purpose) |
 | Hint | 0 | 0 | 0 | 0 | nothing to convert |
 | Atomic | 0 | 0 | 0 | 0 | nothing to convert |
@@ -105,7 +105,7 @@ Each table lists the operations of one module that can fail or report absence: t
 | Raylib | 180 | 2 | 178 | 53 | not converted: #1888 |
 | ml | 3384 | 24 | 3360 | 27 | not converted: #1889 |
 | SIMD | 5 | 5 | 0 | 0 | nothing to convert |
-| Total (TLS not added) | 3935 | 264 | 3671 | 148 | |
+| Total (TLS not added) | 3935 | 267 | 3668 | 147 | |
 
 Of the 3360 ml operations that do not follow the rule, 3090 are the generated operators of `ml_ops.iron`, and almost all 3360 fail it in form only: they return the module's own `MlResult[T]` or `MlError?`, where a failure is already a separate case.
 
@@ -263,19 +263,19 @@ The 3 are borderline (`sleep`, `Timer`, `update`) and are left as they are on pu
 | `static func sleep(ms: Int)` | Zero or a negative time returns at once, before any system call. The result of `nanosleep` is ignored on purpose: with a positive time its only failure is `EINTR`. On POSIX a signal whose handler runs in the sleeping thread (for example after `OS.trap_shutdown_signals()`) ends the sleep early, the sleep is not resumed and the caller is not told; section 9.6 of the manual says so. On Windows nothing ends a sleep early. | borderline: an early return is not reported; documented, and the loop that polls `OS.shutdown_signal()` depends on it | unchanged |
 | `static func Timer(duration: Float) -> Timer`, `func update(dt: Float)` (2) | Never fail: seconds convert to whole milliseconds with NaN as 0 and saturation at the `Int` limits, and the elapsed time saturates (`timer_ms`, `Iron_timer_update` in `iron_time.c`). | borderline: NaN reads as 0, as in every `Float` to `Int` conversion (section 2.9) | unchanged |
 
-### OS: the process environment (`src/stdlib/os.iron`, `src/runtime/iron_os.c`)
+### OS: the process environment (`src/stdlib/os.iron`, `src/runtime/iron_os.c`): converted
 
-Fallible operations: 6. Follow the rule: 2. Do not: 4.
+Fallible operations: 6. Follow the rule: 5. Do not: 1.
 
-Of the 4, 2 are borderline (`shutdown_signal`, `cpu_count`). `has_env` and `pid` cannot fail.
+The 1 is borderline (`cpu_count`) and stays as it is. `has_env` and `pid` cannot fail. The module is converted (#1876): the rows are covered by `tests/integration/os_failure_convention.sh` and `tests/unit/test_runtime_os_failure.c` (POSIX; the Windows branches of `trap_shutdown_signals` and of the environment were not run).
 
 | Operation | Failure today | Verdict | Under the rule |
 |---|---|---|---|
 | `static func env(name: String) -> String?` | `null` when the variable is not set; a name that is empty or holds `=` or a zero byte is never set (`os_env_name_ok` in `iron_os.c`). | fine: absence as T? | unchanged |
-| `static func env_or(name: String, fallback: String) -> String` | `fallback` when the variable is not set. It is also returned when the copy of the value cannot be allocated (`os_getenv` in `iron_os.c`, in its POSIX and in its Windows form), where the rest of the runtime stops the program. | fine: the fallback is asked for by name | unchanged |
-| `static func trap_shutdown_signals()` | The results of `sigaction` and of `SetConsoleCtrlHandler` are not checked (`Iron_os_trap_shutdown_signals` in `iron_os.c`). | violates: failure silently ignored | signature unchanged; stop the program if a handler cannot be installed |
-| `static func exit(code: Int)` | Any `Int` is accepted: `code` is cast to a C `int` and the system keeps its low 8 bits on POSIX, so `OS.exit(256)` exits with status 0 (`Iron_os_exit` in `iron_os.c`). | violates: failure silently ignored (a status outside 0..255 becomes another status) | signature unchanged; panic on a code outside 0..255 |
-| `static func shutdown_signal() -> Int` | 0 when no signal has arrived. | borderline: 0 stands for "none" where a signal number is expected | `-> Int?` |
+| `static func env_or(name: String, fallback: String) -> String` | `fallback` when the variable is not set, and only then: a copy of the value that cannot be allocated stops the program (`iron: out of memory`), as it does for `env` and `has_env`. It used to read as not set (#1876). | fine: the fallback is asked for by name | unchanged |
+| `static func trap_shutdown_signals()` | Panic `iron: cannot trap SIGINT` (or `SIGTERM`, or `the console control events` on Windows) with the system's error number and text when `sigaction` or `SetConsoleCtrlHandler` refuses the handler (`iron_os_trap_signal` in `iron_os.c`). The result used to be ignored (#1876). | fine: panic, the program cannot run as it was written | unchanged |
+| `static func exit(code: Int)` | Panic `iron: exit with a status that is not 0 to 255` with the Iron line of the call and the code (`Iron_os_exit` in `iron_os.c`). The code used to be cast to a C `int`, of which POSIX keeps the low 8 bits, so `OS.exit(256)` exited with status 0 (#1876). | fine: panic on a broken invariant | unchanged |
+| `static func shutdown_signal() -> Int?` | `null` when no signal has arrived. It used to be 0 (#1876). | fine: absence as T? | unchanged |
 | `static func cpu_count() -> Int` | 1 when the system does not report a count (`Iron_os_cpu_count` in `iron_os.c`). | borderline: the fallback is a valid count; documented as "at least 1" | unchanged |
 
 ### Log (`src/stdlib/log.iron`, `src/stdlib/iron_log.c`)

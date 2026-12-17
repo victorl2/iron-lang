@@ -316,6 +316,15 @@ if(NOT WIN32)
     set_tests_properties(test_alloc_list_push_oom PROPERTIES LABELS "unit")
 endif()
 
+# os.iron (#1876): a signal handler the system refuses and a variable
+# whose copy cannot be allocated stop the program. POSIX hosts only.
+if(NOT WIN32)
+    add_executable(test_runtime_os_failure test_runtime_os_failure.c)
+    target_link_libraries(test_runtime_os_failure iron_runtime unity)
+    add_test(NAME test_runtime_os_failure COMMAND test_runtime_os_failure)
+    set_tests_properties(test_runtime_os_failure PROPERTIES LABELS "unit" TIMEOUT 120)
+endif()
+
 # fork() and waitpid() have no Windows equivalent; POSIX hosts only.
 if(NOT WIN32)
     add_executable(test_runtime_hash test_runtime_hash.c)

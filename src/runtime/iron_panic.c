@@ -844,6 +844,61 @@ void iron_panic_random_float_range(const char *site_file, int site_line, double 
     abort();
 }
 
+/* OS.exit(code) with a status outside 0..255: the system would keep the
+ * low 8 bits and the program would end with another status, 0 for 256
+ * (#1876).
+ * JSON channel:  {"panic":"exit_code_range","site":{...},"code":N}
+ * Text channel:  iron: exit with a status that is not 0 to 255
+ *                  site: <file>:<line>
+ *                  code: <N> */
+void iron_panic_exit_code(const char *site_file, int site_line, int64_t code) {
+    fflush(stdout);  /* the program's earlier output comes first */
+    if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
+    if (iron_in_destructor) {
+        iron_destructor_panic("exit with a status that is not 0 to 255", site_file, site_line);
+    }
+    const char *sf = site_file ? site_file : "<unknown>";
+    if (s_iron_panic_format == 1) {
+        fputs("{\"panic\":\"exit_code_range\",\"site\":", stderr);
+        write_json_site(sf, site_line);
+        fprintf(stderr, ",\"code\":%lld}\n", (long long)code);
+    } else {
+        fputs("iron: exit with a status that is not 0 to 255\n", stderr);
+        fprintf(stderr, "  site: %s:%d\n  code: %lld\n", sf, site_line, (long long)code);
+    }
+    fflush(stdout);
+    fflush(stderr);
+    abort();
+}
+
+/* OS.trap_shutdown_signals() when the system refuses the handler: the
+ * program would otherwise run on believing that it handles the signal
+ * (#1876). The text of the system's error is ASCII from strerror or
+ * FormatMessage; anything else in it is written as '?' on the JSON channel.
+ * JSON channel:  {"panic":"trap_signal_failed","signal":"SIGTERM","error":N,"message":"..."}
+ * Text channel:  iron: cannot trap SIGTERM
+ *                  error: <N> (<text>) */
+void iron_panic_trap_signal(const char *signal_name, long error_code, const char *error_text) {
+    fflush(stdout);
+    if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
+    const char *name = signal_name ? signal_name : "a signal";
+    const char *text = error_text ? error_text : "unknown error";
+    if (s_iron_panic_format == 1) {
+        fprintf(stderr, "{\"panic\":\"trap_signal_failed\",\"signal\":\"%s\",\"error\":%ld,\"message\":\"",
+                name, error_code);
+        for (const char *p = text; *p; p++) {
+            unsigned char c = (unsigned char)*p;
+            fputc(c < 0x20 || c >= 0x7f || c == '"' || c == '\\' ? '?' : c, stderr);
+        }
+        fputs("\"}\n", stderr);
+    } else {
+        fprintf(stderr, "iron: cannot trap %s\n  error: %ld (%s)\n", name, error_code, text);
+    }
+    fflush(stdout);
+    fflush(stderr);
+    abort();
+}
+
 /* Phase 24 DROP-04 (Plan 24-03): partial-init cleanup helpers.
  *
  * iron_init_cleanup_register: push a cleanup entry (stack-allocated by caller)

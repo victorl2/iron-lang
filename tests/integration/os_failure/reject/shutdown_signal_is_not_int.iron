@@ -1,0 +1,9 @@
+-- expect: E0202
+-- shutdown_signal gives an Int?: there is no signal number before a
+-- signal has arrived.
+import os
+
+func main() {
+    val signal: Int = OS.shutdown_signal()
+    println("signal {signal}")
+}

@@ -1259,11 +1259,19 @@ oslog.add('env_optional', '''
     return n
 ''')
 oslog.add('pid_cpu_count_signal', '''
-    return OS.pid() % 2 + OS.cpu_count() + OS.shutdown_signal()
+    var n = OS.pid() % 2 + OS.cpu_count()
+    if OS.shutdown_signal() == null {
+        n += 1
+    }
+    return n
 ''')
 oslog.add('trap_shutdown_signals', '''
     OS.trap_shutdown_signals()
-    return OS.shutdown_signal()
+    val signal = OS.shutdown_signal()
+    if signal != null {
+        return signal
+    }
+    return 0
 ''')
 # The messages below the level are built and thrown away without output.
 oslog.add('log_filtered', '''

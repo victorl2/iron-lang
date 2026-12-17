@@ -25,7 +25,9 @@ write instead, are in [docs/release/v9.0.0-alpha.md](docs/release/v9.0.0-alpha.m
   enums that keep the cause, and the result records and error numbers
   are removed; TLS failures are a `TlsError`; `String.index_of` and
   `rindex_of` return `Int?`, and a position or range outside a `String`
-  panics; sockets written by hand take a stamp (`TcpSocket(fd, 0)`);
+  panics; `OS.shutdown_signal()` returns `Int?` (`null` until a signal
+  arrives) and `OS.exit(code)` panics for a code outside 0..255; sockets
+  written by hand take a stamp (`TcpSocket(fd, 0)`);
   raylib `Texture.update` takes `[UInt8]`.
 - A `match` written where a value is expected gives the value of the arm
   that runs (E0396 to E0399). Manual section 4.7.1.
