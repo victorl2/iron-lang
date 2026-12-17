@@ -1,30 +1,58 @@
 -- Decoder error reporting, binary round trips and String.byte_slice.
 import encoding
 
-func show(r: DecodeResult) -> String {
-    if r.error == 0 {
-        return "ok {Hex.encode(r.data)}"
+-- The variant and its number, or the decoded bytes as hex.
+func show(r: Result[String, DecodeError]) -> String {
+    return match r {
+        Result.Ok(data) -> "ok {Hex.encode(data)}"
+        Result.Err(e) -> match e {
+            DecodeError.InvalidCharacter(at) -> "InvalidCharacter({at})"
+            DecodeError.Truncated(n) -> "Truncated({n})"
+            DecodeError.InvalidPadding(at) -> "InvalidPadding({at})"
+        }
     }
-    return "{r.error} {r.error_message}"
+}
+
+-- A failure passed on with try, and a success used after it.
+func both(a: String, b: String) -> Result[String, DecodeError] {
+    val left = try Hex.decode(a)
+    val right = try Base64.decode(b)
+    return Result.Ok(left + right)
 }
 
 func main() {
     println("hex upper: {show(Hex.decode("DEADbeef"))}")
-    println("hex odd: {show(Hex.decode("abc"))}")
-    println("hex char: {show(Hex.decode("abzz"))}")
+    println("hex odd: {show(Hex.decode("abc"))} {show(Hex.decode("a"))}")
+    println("hex char first: {show(Hex.decode("zbcd"))}")
+    println("hex char middle: {show(Hex.decode("abzz"))}")
+    println("hex char last: {show(Hex.decode("abcz"))}")
+    println("hex char before odd: {show(Hex.decode("abz"))}")
     println("hex space: {show(Hex.decode("de ad"))}")
+    println("hex high byte: {show(Hex.decode("ab" + String.from_byte(255) + "0"))}")
     println("hex empty: {show(Hex.decode(""))}")
 
+    println("b64 char: {show(Base64.decode("Zm9!"))} {show(Base64.decode("!m9v"))}")
     println("b64 no padding: {show(Base64.decode("Zm9vYg"))}")
     println("b64 bad padding: {show(Base64.decode("Zm9vYg="))}")
     println("b64 extra padding: {show(Base64.decode("Zm9v===="))}")
+    println("b64 padding only: {show(Base64.decode("="))} {show(Base64.decode("===="))}")
     println("b64 padding inside: {show(Base64.decode("Zm=9vYg=="))}")
     println("b64 url alphabet: {show(Base64.decode("-_-_"))}")
     println("b64 whitespace: {show(Base64.decode("Zm9v\nYmFy"))}")
-    println("b64 length: {show(Base64.decode("Zm9vY"))}")
+    println("b64 length: {show(Base64.decode("Zm9vY"))} {show(Base64.decode("Zm9vY==="))}")
+    println("b64 empty: {show(Base64.decode(""))}")
     println("b64url std alphabet: {show(Base64.url_decode("+/+/"))}")
+    println("b64url unpadded: {show(Base64.url_decode("Zm9vYg"))} {show(Base64.url_decode("Zm9vYmE"))}")
     println("b64url padded: {show(Base64.url_decode("Zm9vYg=="))} {show(Base64.url_decode("Zm9vYg="))}")
+    println("b64url padding: {show(Base64.url_decode("Zm9v="))} {show(Base64.url_decode("Zm=9"))}")
+    println("b64url length: {show(Base64.url_decode("Zm9vY"))}")
+    println("b64url empty: {show(Base64.url_decode(""))}")
     println("b64 trailing bits: {show(Base64.decode("Zh=="))}")
+
+    -- A success after a failure is a success, and the other way round.
+    println("after failure: {show(Hex.decode("zz"))} {show(Hex.decode("00"))} {show(Base64.decode("Zg"))} {show(Hex.decode(""))}")
+    println("try: {show(both("61", "Yg=="))} {show(both("6", "Yg=="))} {show(both("61", "Yg"))}")
+    println("methods: {Hex.decode("zz").is_err()} {Hex.decode("").is_ok()} [{Hex.decode("zz").value_or("fallback")}] [{Base64.decode("").expect("empty input")}]")
 
     -- Every byte value through every codec.
     var all = ""
@@ -32,9 +60,9 @@ func main() {
         all = all + String.from_byte(i)
     }
     println("all bytes: {all.byte_len()}")
-    println("hex round trip: {Hex.decode(Hex.encode(all)).data == all} {Hex.encode(all).byte_len()}")
-    println("b64 round trip: {Base64.decode(Base64.encode(all)).data == all} {Base64.encode(all).byte_len()}")
-    println("b64url round trip: {Base64.url_decode(Base64.url_encode(all)).data == all} {Base64.url_encode(all).byte_len()}")
+    println("hex round trip: {Hex.decode(Hex.encode(all)).expect("hex of an encoder") == all} {Hex.encode(all).byte_len()}")
+    println("b64 round trip: {Base64.decode(Base64.encode(all)).expect("valid base64") == all} {Base64.encode(all).byte_len()}")
+    println("b64url round trip: {Base64.url_decode(Base64.url_encode(all)).expect("valid base64") == all} {Base64.url_encode(all).byte_len()}")
     println("b64 vs url: {Base64.url_encode(all).contains("+")} {Base64.url_encode(all).contains("=")} {Base64.encode(all).contains("+")}")
     for n in range(7) {
         val s = all.byte_slice(250, 250 + n)

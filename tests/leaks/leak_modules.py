@@ -1485,8 +1485,15 @@ func cr(r: CryptoResult) -> Int {
     return r.data.byte_len() + r.error + r.error_message.len()
 }
 
-func dr(r: DecodeResult) -> Int {
-    return r.data.byte_len() + r.error + r.error_message.len()
+func dr(r: Result[String, DecodeError]) -> Int {
+    return match r {
+        Result.Ok(data) -> data.byte_len()
+        Result.Err(e) -> match e {
+            DecodeError.InvalidCharacter(at) -> 9100 + at
+            DecodeError.Truncated(n) -> 9101 + n
+            DecodeError.InvalidPadding(at) -> 9102 + at
+        }
+    }
 }
 
 func hash_alg(k: Int) -> HashAlgorithm {
@@ -1681,10 +1688,10 @@ crypto.add('rsa_oaep_errors', '''
 crypto.add('hex_round_trip', '''
     val raw = Crypto.sha256(text(i)) + String.from_byte(0) + text(i)
     val enc = Hex.encode(raw)
-    val dec = Hex.decode(enc)
+    val dec = Hex.decode(enc).expect("hex of an encoder")
     val upper = Hex.decode(enc.upper())
-    var n = enc.len() + dr(dec) + dr(upper) + Hex.encode("").len()
-    if dec.data == raw {
+    var n = enc.len() + dec.byte_len() + dr(upper) + Hex.encode("").len()
+    if dec == raw {
         n += 1
     }
     return n
@@ -1695,11 +1702,11 @@ crypto.add('hex_decode_error', '''
 crypto.add('base64_round_trip', '''
     val raw = Crypto.sha512(text(i)).byte_slice(0, 30 + i % 4)
     val enc = Base64.encode(raw)
-    val dec = Base64.decode(enc)
+    val dec = Base64.decode(enc).expect("base64 of an encoder")
     val url = Base64.url_encode(raw)
     val url_dec = Base64.url_decode(url)
-    var n = enc.len() + url.len() + dr(dec) + dr(url_dec) + Base64.encode("").len()
-    if dec.data == raw and url_dec.data == raw {
+    var n = enc.len() + url.len() + dec.byte_len() + Base64.encode("").len()
+    if dec == raw and url_dec.value_or("") == raw {
         n += 1
     }
     return n

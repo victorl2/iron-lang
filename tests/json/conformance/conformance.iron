@@ -17,7 +17,7 @@ func hex_or_empty(h: String) -> String {
     if h == "-" {
         return ""
     }
-    return Hex.decode(h).data
+    return Hex.decode(h).expect("valid hex")
 }
 
 func shown(s: String) -> String {

@@ -7,46 +7,33 @@
 #include "iron_encoding.h"
 #include "runtime/iron_errors.h"
 
-#include <stdio.h>
 #include <string.h>
 
-static Iron_String enc_cstr(const char *text) {
-    return iron_string_from_cstr(text, strlen(text));
-}
+/* Why the last decode on this thread failed, for the Iron side to build
+ * its DecodeError from: 0 (it did not fail), or 1 invalid character,
+ * 2 truncated, 3 invalid padding, and the byte offset that goes with it.
+ * Every decode sets both, so a value read right after a decode is that
+ * decode's. */
+static _Thread_local struct { int64_t kind; int64_t at; } enc_last;
 
-static Iron_DecodeResult enc_ok(Iron_String data) {
-    Iron_DecodeResult out;
-    out.data = data;
-    out.error = 0;
-    out.error_message = iron_string_from_cstr("", 0);
-    return out;
-}
-
-static Iron_DecodeResult enc_fail(int64_t code, const char *what, size_t at) {
-    char message[160];
+static Iron_String enc_fail(int64_t code, size_t at) {
     switch (code) {
-    case IRON_ERR_ENCODING_INVALID_CHARACTER:
-        snprintf(message, sizeof(message), "invalid %s character at byte %zu", what, at);
-        break;
-    case IRON_ERR_ENCODING_INVALID_LENGTH:
-        snprintf(message, sizeof(message), "invalid %s length", what);
-        break;
-    default:
-        snprintf(message, sizeof(message), "invalid %s padding at byte %zu", what, at);
-        break;
+    case IRON_ERR_ENCODING_INVALID_CHARACTER: enc_last.kind = 1; break;
+    case IRON_ERR_ENCODING_INVALID_LENGTH:    enc_last.kind = 2; break;
+    default:                                  enc_last.kind = 3; break;
     }
-    Iron_DecodeResult out;
-    out.data = iron_string_from_cstr("", 0);
-    out.error = code;
-    out.error_message = enc_cstr(message);
-    return out;
+    enc_last.at = (int64_t)at;
+    return iron_string_from_cstr("", 0);
 }
 
-void Iron_decoderesult_release(Iron_DecodeResult result) {
-    /* Strings are released by the value's own drop glue; kept so the
-     * module matches the other result types. */
-    (void)result;
+static Iron_String enc_ok(Iron_String data) {
+    enc_last.kind = 0;
+    enc_last.at = 0;
+    return data;
 }
+
+int64_t Iron_hex__error_kind(void) { return enc_last.kind; }
+int64_t Iron_hex__error_at(void) { return enc_last.at; }
 
 /* ── Hex ──────────────────────────────────────────────────────────────── */
 
@@ -72,14 +59,14 @@ static int hex_value(unsigned char c) {
     return -1;
 }
 
-Iron_DecodeResult Iron_hex_decode(Iron_String text) {
+Iron_String Iron_hex__decode(Iron_String text) {
     const unsigned char *in = (const unsigned char *)iron_string_cstr(&text);
     size_t len = iron_string_byte_len(&text);
     /* Report a bad character before an odd length: "abz" names the z. */
     for (size_t i = 0; i < len; i++) {
-        if (hex_value(in[i]) < 0) return enc_fail(IRON_ERR_ENCODING_INVALID_CHARACTER, "hex", i);
+        if (hex_value(in[i]) < 0) return enc_fail(IRON_ERR_ENCODING_INVALID_CHARACTER, i);
     }
-    if (len % 2 != 0) return enc_fail(IRON_ERR_ENCODING_INVALID_LENGTH, "hex", len);
+    if (len % 2 != 0) return enc_fail(IRON_ERR_ENCODING_INVALID_LENGTH, len);
     Iron_String out;
     char *p;
     iron_string_alloc_bytes(&out, len / 2, &p);
@@ -209,7 +196,7 @@ static Iron_String b64_encode(Iron_String data, bool url, bool pad) {
     return out;
 }
 
-static Iron_DecodeResult b64_decode(Iron_String text, bool url, bool require_pad) {
+static Iron_String b64_decode(Iron_String text, bool url, bool require_pad) {
     const char *in = iron_string_cstr(&text);
     size_t len = iron_string_byte_len(&text);
     Iron_String out;
@@ -219,13 +206,13 @@ static Iron_DecodeResult b64_decode(Iron_String text, bool url, bool require_pad
     int64_t code = iron_base64_decode_raw(in, len, url, require_pad, (uint8_t *)p, &n, &bad);
     if (code != 0) {
         iron_string_release(&out);
-        return enc_fail(code, url ? "base64url" : "base64", bad);
+        return enc_fail(code, bad);
     }
     iron_string_seal_bytes(&out, n);
     return enc_ok(out);
 }
 
 Iron_String Iron_base64_encode(Iron_String data) { return b64_encode(data, false, true); }
-Iron_DecodeResult Iron_base64_decode(Iron_String text) { return b64_decode(text, false, true); }
+Iron_String Iron_base64__decode(Iron_String text) { return b64_decode(text, false, true); }
 Iron_String Iron_base64_url_encode(Iron_String data) { return b64_encode(data, true, false); }
-Iron_DecodeResult Iron_base64_url_decode(Iron_String text) { return b64_decode(text, true, false); }
+Iron_String Iron_base64__url_decode(Iron_String text) { return b64_decode(text, true, false); }

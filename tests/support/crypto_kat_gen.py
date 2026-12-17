@@ -79,9 +79,7 @@ import crypto
 import encoding
 
 func h(x: String) -> String {{
-    val d = Hex.decode(x)
-    assert(d.error == 0, "bad hex in fixture")
-    return d.data
+    return Hex.decode(x).expect("bad hex in fixture")
 }}
 
 func kat(label: String, got: String, want: String) -> Int {{
@@ -473,14 +471,14 @@ def gen_encoding():
     for m in re.finditer(r'BASE64\("([^"]*)"\) = "([^"]*)"', t):
         data, enc = m.groups()
         g.check(f'BASE64 {data or "empty"} encode', f'Base64.encode("{data}") == "{enc}"')
-        g.check(f'BASE64 {data or "empty"} decode', f'Base64.decode("{enc}").data == "{data}" and Base64.decode("{enc}").error == 0')
+        g.check(f'BASE64 {data or "empty"} decode', f'Base64.decode("{enc}").expect("valid base64") == "{data}"')
         url = enc.rstrip("=")
         g.check(f'base64url {data or "empty"} encode', f'Base64.url_encode("{data}") == "{url}"')
-        g.check(f'base64url {data or "empty"} decode', f'Base64.url_decode("{url}").data == "{data}" and Base64.url_decode("{enc}").data == "{data}"')
+        g.check(f'base64url {data or "empty"} decode', f'Base64.url_decode("{url}").expect("valid base64") == "{data}" and Base64.url_decode("{enc}").expect("valid base64") == "{data}"')
     for m in re.finditer(r'BASE16\("([^"]*)"\) = "([^"]*)"', t):
         data, enc = m.groups()
         g.check(f'BASE16 {data or "empty"} encode', f'Hex.encode("{data}") == "{enc.lower()}"')
-        g.check(f'BASE16 {data or "empty"} decode', f'Hex.decode("{enc}").data == "{data}" and Hex.decode("{enc.lower()}").data == "{data}"')
+        g.check(f'BASE16 {data or "empty"} decode', f'Hex.decode("{enc}").expect("valid hex") == "{data}" and Hex.decode("{enc.lower()}").expect("valid hex") == "{data}"')
     lines = [HEADER.format(title="Hex and base64 against RFC 4648 section 10.",
                            sources="RFC 4648").split("func kat")[0]]
     lines.append('func check(label: String, cond: Bool) -> Int {\n    if cond {\n        return 1\n    }\n'

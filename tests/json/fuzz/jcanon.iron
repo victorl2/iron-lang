@@ -71,7 +71,7 @@ func main(args: [String]) {
         }
         var doc = ""
         if line != "-" {
-            doc = Hex.decode(line).data
+            doc = Hex.decode(line).expect("valid hex")
         }
         if vector {
             val tape = JsonDoc.vector(doc)

@@ -6,9 +6,7 @@ import encoding
 import io
 
 func arg(fields: [String], i: Int) -> String {
-    val d = Hex.decode(fields[i])
-    assert(d.error == 0, "bad hex in case file")
-    return d.data
+    return Hex.decode(fields[i]).expect("bad hex in case file")
 }
 
 func num(text: String) -> Int {
@@ -48,11 +46,15 @@ func result(r: CryptoResult) -> String {
     return Hex.encode(r.data)
 }
 
-func decoded(r: DecodeResult) -> String {
-    if r.error != 0 {
-        return "ERR{r.error}"
+func decoded(r: Result[String, DecodeError]) -> String {
+    return match r {
+        Result.Ok(data) -> Hex.encode(data)
+        Result.Err(e) -> match e {
+            DecodeError.InvalidCharacter(at) -> "ERR character {at}"
+            DecodeError.Truncated(n) -> "ERR truncated {n}"
+            DecodeError.InvalidPadding(at) -> "ERR padding {at}"
+        }
     }
-    return Hex.encode(r.data)
 }
 
 func run(line: String) -> String {

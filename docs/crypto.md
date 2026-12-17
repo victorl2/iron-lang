@@ -30,7 +30,8 @@ mind with binary data:
   is the 8-byte PNG signature. At run time, `Hex.decode`, `Base64.decode`
   and `String.from_byte(n)` build bytes too.
 
-```iron
+<!-- released:
+```text
 import crypto
 import encoding
 
@@ -43,18 +44,45 @@ func main() {
 }
 ```
 
+```text
+32 bytes: 2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824
+first 4 bytes: 2cf24dba
+3 255 true
+```
+-->
+
+<!-- unreleased -->
+```iron
+import crypto
+import encoding
+
+func main() {
+    val digest = Crypto.sha256("hello")
+    println("{digest.byte_len()} bytes: {Hex.encode(digest)}")
+    println("first 4 bytes: {Hex.encode(digest.byte_slice(0, 4))}")
+    val raw = Hex.decode("00ff10").expect("valid hex")
+    println("{raw.byte_len()} {raw.byte_at(1)} {raw == String.from_byte(0) + String.from_byte(255) + String.from_byte(16)}")
+}
+```
+
 ```output
 32 bytes: 2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824
 first 4 bytes: 2cf24dba
 3 255 true
 ```
+<!-- /unreleased -->
 
 ## Errors
 
-Calls that can fail on their input return a result object, like the rest of
+<!-- unreleased -->
+The decoders of `encoding` follow [the failure convention](failure-convention.md):
+they return a `Result[String, DecodeError]` (see Hex and base64 below).
+The crypto calls that can fail on their input return a `CryptoResult`:
+`data` holds the bytes, `error` is 0 on success and `error_message` says
+what went wrong. A forged<!-- /unreleased --><!-- released: Calls that can fail on their input return a result object, like the rest of
 the standard library: `data` holds the bytes, `error` is 0 on success and
 `error_message` says what went wrong. Decoders return a `DecodeResult`, the
-crypto calls a `CryptoResult`. A forged or corrupted ciphertext is an
+crypto calls a `CryptoResult`. A forged --> or corrupted ciphertext is an
 ordinary result with error 9004, never a panic. Calls that cannot fail on
 valid input (hashing, HMAC, random bytes) return their value directly.
 
@@ -69,9 +97,11 @@ valid input (hashing, HMAC, random bytes) return their value directly.
 | 9006 | invalid cost parameters (iterations, scrypt N, r, p) |
 | 9007 | not a password hash string |
 | 9008 | libcrypto reported a failure |
+<!-- released:
 | 9100 | invalid character (encoding) |
 | 9101 | invalid length (encoding) |
 | 9102 | invalid padding (encoding) |
+-->
 
 ## Hex and base64
 
@@ -82,7 +112,26 @@ filename safe alphabet without padding (as JWTs do); `Base64.url_decode`
 accepts it with or without padding. Decoders reject anything outside the
 alphabet, including whitespace, and name the offending byte.
 
-```iron
+<!-- unreleased -->
+A decoder returns a `Result[String, DecodeError]`: `Result.Ok(data)` with
+the decoded bytes, or `Result.Err(error)`. There is no data to read when
+the text is malformed, and the empty text decodes to `Ok("")`. `match`
+takes the result apart; `r.is_ok()`, `r.value_or(default)`, `try` and
+`r.expect(message)` (which stops the program on an error, for a text the
+program wrote itself) cover the short cases. Offsets count bytes from 0.
+
+| Variant | Cause | Its number |
+|---|---|---|
+| `InvalidCharacter(Int)` | a byte outside the alphabet (whitespace too) | the offset of that byte |
+| `Truncated(Int)` | the input stops inside a unit: an odd number of hex digits, or one base64 character left over after whole groups of four | the number of input bytes that were data |
+| `InvalidPadding(Int)` | base64 only: an `=` before the end, padding that `Base64.decode` requires and is missing, or padding that does not complete the last group | the offset of the misplaced `=`, or of the end of the data |
+
+`Hex.decode` reports a byte that is not a hex digit before an odd length:
+`"abz"` is `InvalidCharacter(2)`.
+<!-- /unreleased -->
+
+<!-- released:
+```text
 import encoding
 
 func main() {
@@ -96,13 +145,43 @@ func main() {
 }
 ```
 
-```output
+```text
 49726f6e
 YW55IGNhcm5hbCBwbGVhcw==
 -_8
 9100 invalid base64 character at byte 4
 0 hello
 ```
+-->
+
+<!-- unreleased -->
+```iron
+import encoding
+
+func main() {
+    println(Hex.encode("Iron"))
+    println(Base64.encode("any carnal pleas"))
+    println(Base64.url_encode(Hex.decode("fbff").expect("valid hex")))
+    match Base64.decode("aGVs bG8=") {
+        Result.Ok(data) -> println(data)
+        Result.Err(e) -> match e {
+            DecodeError.InvalidCharacter(at) -> println("byte {at} is not base64")
+            DecodeError.Truncated(n) -> println("the input stops after {n} bytes")
+            DecodeError.InvalidPadding(at) -> println("bad padding at byte {at}")
+        }
+    }
+    println(Base64.url_decode("aGVsbG8").value_or("not base64url"))
+}
+```
+
+```output
+49726f6e
+YW55IGNhcm5hbCBwbGVhcw==
+-_8
+byte 4 is not base64
+hello
+```
+<!-- /unreleased -->
 
 ## Hashing
 
@@ -186,7 +265,8 @@ tampered: false
   N = 2^log_n) stretch passwords. scrypt's working memory is 128 * r * N
   bytes and may not exceed 1 GiB.
 
-```iron
+<!-- released:
+```text
 import crypto
 import encoding
 
@@ -202,11 +282,36 @@ func main() {
 }
 ```
 
+```text
+0 32 true
+ea6c014dc72d6f8ccd1ed92ace1d41f0d8de8957
+9005 HKDF length must be 1 to 255 * the hash size
+```
+-->
+
+<!-- unreleased -->
+```iron
+import crypto
+import encoding
+
+func main() {
+    val master = Hex.decode("000102030405060708090a0b0c0d0e0f").expect("valid hex")
+    val enc_key = Crypto.hkdf(HashAlgorithm.Sha256, master, "", "orders/encryption", 32)
+    val mac_key = Crypto.hkdf(HashAlgorithm.Sha256, master, "", "orders/mac", 32)
+    println("{enc_key.error} {enc_key.data.byte_len()} {enc_key.data != mac_key.data}")
+    val dk = Crypto.pbkdf2(HashAlgorithm.Sha1, "password", "salt", 2, 20)
+    println(Hex.encode(dk.data))
+    val too_long = Crypto.hkdf(HashAlgorithm.Sha256, master, "", "", 9000)
+    println("{too_long.error} {too_long.error_message}")
+}
+```
+
 ```output
 0 32 true
 ea6c014dc72d6f8ccd1ed92ace1d41f0d8de8957
 9005 HKDF length must be 1 to 255 * the hash size
 ```
+<!-- /unreleased -->
 
 ## Passwords
 
@@ -331,7 +436,8 @@ server's 20-byte nonce (`Crypto.xor` repeats the shorter key).
 
 The scrambles of the two MySQL password plugins are a few lines of hashing:
 
-```iron
+<!-- released:
+```text
 import crypto
 import encoding
 
@@ -354,10 +460,41 @@ func main() {
 }
 ```
 
+```text
+bdde5721c5517af3b51442ad156445d4095bbc1c
+be770bf3d61960cea6e5602361cf95f00917b68662622dd40f497e759da12ed3
+```
+-->
+
+<!-- unreleased -->
+```iron
+import crypto
+import encoding
+
+-- mysql_native_password: SHA1(password) XOR SHA1(nonce + SHA1(SHA1(password)))
+func native_scramble(password: String, nonce: String) -> String {
+    val stage1 = Crypto.sha1(password)
+    return Crypto.xor(stage1, Crypto.sha1(nonce + Crypto.sha1(stage1)))
+}
+
+-- caching_sha2_password: SHA256(password) XOR SHA256(SHA256(SHA256(password)) + nonce)
+func sha2_scramble(password: String, nonce: String) -> String {
+    val stage1 = Crypto.sha256(password)
+    return Crypto.xor(stage1, Crypto.sha256(Crypto.sha256(stage1) + nonce))
+}
+
+func main() {
+    val nonce = Hex.decode("1a2b3c4d5e6f708192a3b4c5d6e7f80910213243").expect("valid hex")
+    println(Hex.encode(native_scramble("secret", nonce)))
+    println(Hex.encode(sha2_scramble("secret", nonce)))
+}
+```
+
 ```output
 bdde5721c5517af3b51442ad156445d4095bbc1c
 be770bf3d61960cea6e5602361cf95f00917b68662622dd40f497e759da12ed3
 ```
+<!-- /unreleased -->
 
 ## Building and linking
 
@@ -374,7 +511,7 @@ the program with an explanation. `import encoding` needs nothing.
 | Call | Result |
 |---|---|
 | `Hex.encode(data)`, `Base64.encode(data)`, `Base64.url_encode(data)` | `String` |
-| `Hex.decode(text)`, `Base64.decode(text)`, `Base64.url_decode(text)` | `DecodeResult` |
+| `Hex.decode(text)`, `Base64.decode(text)`, `Base64.url_decode(text)` | <!-- unreleased -->`Result[String, DecodeError]`<!-- /unreleased --><!-- released: `DecodeResult` --> |
 | `Crypto.hash(alg, data)`, `Crypto.sha1/sha224/sha256/sha384/sha512/sha3_256/sha3_512/md5(data)` | `String` (raw digest) |
 | `Crypto.hash_size(alg)` | `Int` |
 | `Crypto.hmac(alg, key, data)` | `String` |

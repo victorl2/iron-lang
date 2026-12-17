@@ -39,7 +39,7 @@ scrypt message: scrypt parameters out of range (log_n 1..30, r * p < 2^30, memor
 random bytes: 32 32 true 0 100000
 random_int: true true true 7
 random_int full range: true
-token: 43 0 32 true []
+token: 43 true 32 true []
 equal: true false false true
 xor: ff00f0 00030205 same
 xor twice: round trip text
