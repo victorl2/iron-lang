@@ -1,0 +1,91 @@
+-- What stays a place when a path starts at a call (#1831): a field reached
+-- through a `shared` handle, a pointer or a writable view that the call
+-- returned, an element written in place, a method chain on a fresh value,
+-- and a method that writes through a handle held by the copy `get` hands
+-- out. Each write below is seen afterwards.
+object Position {
+    var qty: Int
+    init() {
+        self.qty = 0
+    }
+    func add(n: Int) {
+        self.qty += n
+    }
+    func plus(n: Int) -> Position {
+        self.qty += n
+        return self
+    }
+}
+object Desk {
+    var book: shared Position
+    var own: Position
+    init() {
+        self.book = shared Position()
+        self.own = Position()
+    }
+    func fill(n: Int) {
+        self.book.qty += n
+    }
+}
+
+val locked = Mutex(shared Position())
+val rw = RWLock(shared Position())
+val desks = shared [Desk()]
+
+func handle(m: Map[String, shared Position], k: String) -> shared Position {
+    return m.get(k)
+}
+func fresh() -> Position {
+    return Position()
+}
+
+func main() {
+    var m = Map[String, shared Position]()
+    m.put("a", shared Position())
+    m.get("a").qty = 7
+    m.get("a").qty += 50
+    m.get("a").add(100)
+    handle(m, "a").qty += 1
+    handle(m, "a").add(1)
+    println("map of handles: {m.get("a").qty}")
+
+    locked.lock().get().qty = 44
+    locked.lock().get().add(1)
+    rw.write().get().qty += 3
+    rw.write().get().add(1)
+    println("guards: {locked.lock().get().qty} {rw.read().get().qty}")
+
+    var ds = [Desk()]
+    ds.get(0).book.qty = 5
+    ds.get(0).book.add(1)
+    ds[0].own.qty = 8
+    ds[0].own.add(1)
+    desks[0].own.qty = 2
+    desks[0].own.add(2)
+    println("lists: {ds[0].book.qty} {ds[0].own.qty} {desks[0].own.qty}")
+
+    var table = Map[String, Position]()
+    table.put("a", Position())
+    var p = table.get("a")
+    p.add(10)
+    p.qty += 1
+    table.put("a", p)
+    println("copy and put: {table.get("a").qty}")
+
+    val built = fresh().plus(1).plus(2)
+    fresh().add(1)
+    println("chain: {built.qty}")
+
+    var dm = Map[String, Desk]()
+    dm.put("d", Desk())
+    dm.get("d").fill(3)
+    ds.get(0).fill(3)
+    val ld = Mutex(Desk())
+    ld.lock().get().fill(3)
+    val seen = ld.lock().get().book.qty
+    println("through the copy's handle: {dm.get("d").book.qty} {ds[0].book.qty} {seen}")
+
+    var raw = [1, 2, 3]
+    raw.view_mut()[0] = 9
+    println("view: {raw[0]}")
+}
