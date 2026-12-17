@@ -58,10 +58,9 @@ else
 fi
 
 KNOWN_SKIPS=(
-    # Backslash-escaped quotes inside an interpolation
-    # (`"{Url.default_port(\"http\")}"`). Iron's lexer re-lexes the
-    # interpolation text; tree-sitter would need an external scanner.
-    url_parse_basic.iron
+    # Backslash-escaped quotes inside an interpolation. Iron's lexer
+    # re-lexes the interpolation text; tree-sitter would need an external
+    # scanner.
     string_interpolation_lexing.iron
     # Deliberately invalid source used by the vendor test.
     broken_test.iron

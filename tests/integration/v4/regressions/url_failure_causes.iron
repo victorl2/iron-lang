@@ -1,0 +1,157 @@
+-- The url module reports failure by the standard library convention
+-- (#1883): parse, resolve, percent_decode and parse_port return a Result
+-- whose UrlError names the component and the byte position in the input;
+-- default_port and hex_digit_value return an optional; a URL without a
+-- port has a null port.
+import url
+
+func err_text(e: UrlError) -> String {
+    return match e {
+        UrlError.Empty -> "Empty"
+        UrlError.TooLong(n) -> "TooLong({n})"
+        UrlError.BadHost(at) -> "BadHost({at})"
+        UrlError.BadIpv6(at) -> "BadIpv6({at})"
+        UrlError.BadPort(at) -> "BadPort({at})"
+        UrlError.BadPercent(at) -> "BadPercent({at})"
+    }
+}
+
+func port_text(p: Int?) -> String {
+    if p == null { return "none" }
+    return "{p}"
+}
+
+func parse(s: String) -> String {
+    return match Url.parse(s) {
+        Result.Ok(u) -> "ok <{u.scheme}> <{u.userinfo}> <{u.host}> {port_text(u.port)} <{u.path}>"
+        Result.Err(e) -> err_text(e)
+    }
+}
+
+func decode(s: String) -> String {
+    return match Url.percent_decode(s) {
+        Result.Ok(t) -> "ok <{t}>"
+        Result.Err(e) -> err_text(e)
+    }
+}
+
+func port(s: String) -> String {
+    return match Url.parse_port(s) {
+        Result.Ok(n) -> "ok {n}"
+        Result.Err(e) -> err_text(e)
+    }
+}
+
+func resolve(base: Url, ref: String) -> String {
+    return match Url.resolve(base, ref) {
+        Result.Ok(u) -> "ok {Url.build(u)}"
+        Result.Err(e) -> err_text(e)
+    }
+}
+
+-- A failure passed on unchanged.
+func host_of(s: String) -> Result[String, UrlError] {
+    val u = try Url.parse(s)
+    return Result.Ok(u.host)
+}
+
+func main() {
+    println("-- parse: each cause, with its position in bytes")
+    println(parse(""))
+    val long = "a".repeat(8184)
+    println(parse("http://h/{long}"))
+    println(parse("http://h/{long}".substring(0, 8192)).substring(0, 20))
+    println(parse("http://a:b:c/"))
+    println(parse("http://a[b/"))
+    println(parse("http://ab]/"))
+    println(parse("http://[::1/"))
+    println(parse("http://[::1]x/"))
+    println(parse("http://host:port/"))
+    println(parse("http://host:65536/"))
+    println(parse("http://host:8x/"))
+    println(parse("http://[::1]:x/"))
+    println(parse("//a:b:c"))
+    println(parse("s://u:p@h:x"))
+
+    println("-- parse: a multi-byte character before the fault")
+    println(parse("http://é:b:c/"))
+    println(parse("http://日本@[::1/"))
+    println(parse("http://é@[::é]x/"))
+    println(parse("http://é@日本:port/"))
+    println(parse("http://é@[::1]:65536/"))
+    println(parse("http://日本:b:c/"))
+
+    println("-- parse: what still parses")
+    println(parse("http://host:/x"))
+    println(parse("http://host:65535/x"))
+    println(parse("http://host:0/x"))
+    println(parse("relative/path"))
+
+    println("-- percent_decode")
+    println(decode("%"))
+    println(decode("%4"))
+    println(decode("%zz"))
+    println(decode("ab%4"))
+    println(decode("%4z"))
+    println(decode("ab%20%g0"))
+    println(decode("é%"))
+    println(decode("é%4"))
+    println(decode("日本%zz"))
+    println(decode("日本ab%4"))
+    println(decode("a%20b%2Fc"))
+    println(decode(""))
+
+    println("-- parse_port")
+    println(port(""))
+    println(port("x"))
+    println(port("80x"))
+    println(port("-1"))
+    println(port("65536"))
+    println(port("99999999999999999999999"))
+    println(port("99999999999999999999999x"))
+    println(port("0"))
+    println(port("00080"))
+    println(port("65535"))
+
+    println("-- default_port and hex_digit_value")
+    println(port_text(Url.default_port("https")))
+    println(port_text(Url.default_port("gopher")))
+    println(port_text(Url.default_port("")))
+    println("{port_text(Url.hex_digit_value(48))} {port_text(Url.hex_digit_value(70))} {port_text(Url.hex_digit_value(102))}")
+    println("{port_text(Url.hex_digit_value(71))} {port_text(Url.hex_digit_value(103))} {port_text(Url.hex_digit_value(47))}")
+
+    println("-- a URL without a port")
+    val text = "http://example.com/a?b#c"
+    val u = Url.parse(text).expect("it parses")
+    println("{u.port == null} {Url.build(u) == text}")
+    val with_port = Url.parse("http://example.com:8080/a").expect("it parses")
+    println("{port_text(with_port.port)} {Url.build(with_port)}")
+    println("{Url.empty().port == null} <{Url.build(Url.empty())}>")
+    println(Url.builder().set_scheme("http").set_host("h").build())
+    println(Url.builder().set_scheme("http").set_host("h").set_port(81).build())
+    println(Url.builder().set_scheme("http").set_host("h").set_port(81).set_port(null).build())
+    println(Url.builder().set_port(0).build())
+
+    println("-- resolve")
+    val base = Url.parse("http://a/b/c/d;p?q#frag").expect("it parses")
+    println(resolve(base, ""))
+    println(resolve(base, "g"))
+    println(resolve(base, "#s"))
+    println(resolve(base, "//h:x/"))
+    println(resolve(base, "//é@[::1"))
+    val with_base_port = Url.parse("http://a:8080/b").expect("it parses")
+    println(resolve(with_base_port, ""))
+    println(resolve(with_base_port, "c"))
+    println(resolve(with_base_port, "//other/c"))
+    println(resolve(Url.empty(), ""))
+
+    println("-- try")
+    match host_of("https://example.com/") {
+        Result.Ok(h) -> println(h)
+        Result.Err(e) -> println(err_text(e))
+    }
+    match host_of("https://example.com:http/") {
+        Result.Ok(h) -> println(h)
+        Result.Err(e) -> println(err_text(e))
+    }
+}

@@ -1,30 +1,30 @@
-2005 <> <> <> -1 <> <> <>
-2005 <> <> <> -1 <> <> <>
-0 <http> <> <h> 80 </x> <> <>
-  http://h:80/x 0 true
-0 <http> <> <h> -1 </x> <> <>
-  http://h/x 0 true
-2004 <> <> <> -1 <> <> <>
-0 <http> <> <::1> 8080 </a> <> <>
-  http://[::1]:8080/a 0 true
-2003 <> <> <> -1 <> <> <>
-2003 <> <> <> -1 <> <> <>
-0 <> <> <> -1 <-a://h/x> <> <>
-  -a://h/x 0 true
-0 <> <> <> -1 <:x> <> <>
-  :x 0 true
-0 <> <> <> -1 <1http://h/> <> <>
-  1http://h/ 0 true
-0 <a+b.c-d> <> <> -1 <rest> <> <>
-  a+b.c-d:rest 0 true
-0 <http> <> <> -1 <//evil.com/x> <> <>
-  http:////evil.com/x 0 true
-0 <http> <u> <> -1 </x> <> <>
-  http://u@/x 0 true
-0 <http> <> <> 80 </x> <> <>
-  http://:80/x 0 true
-0 <file> <> <> -1 </etc/passwd> <> <>
-  file:/etc/passwd 0 true
+BadPort(9)
+BadPort(9)
+ok <http> <> <h> 80 </x> <> <>
+  http://h:80/x true
+ok <http> <> <h> none </x> <> <>
+  http://h/x true
+BadIpv6(12)
+ok <http> <> <::1> 8080 </a> <> <>
+  http://[::1]:8080/a true
+BadHost(8)
+BadHost(8)
+ok <> <> <> none <-a://h/x> <> <>
+  -a://h/x true
+ok <> <> <> none <:x> <> <>
+  :x true
+ok <> <> <> none <1http://h/> <> <>
+  1http://h/ true
+ok <a+b.c-d> <> <> none <rest> <> <>
+  a+b.c-d:rest true
+ok <http> <> <> none <//evil.com/x> <> <>
+  http:////evil.com/x true
+ok <http> <u> <> none </x> <> <>
+  http://u@/x true
+ok <http> <> <> 80 </x> <> <>
+  http://:80/x true
+ok <file> <> <> none </etc/passwd> <> <>
+  file:/etc/passwd true
 http://a/x http://a/b/日/g
 http://h/x
 //[::1]:8080

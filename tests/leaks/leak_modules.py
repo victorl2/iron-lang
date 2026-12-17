@@ -1321,11 +1321,51 @@ func bad_url(i: Int, k: Int) -> String {
     if k == 3 { return "http://host:99999999{i}/" }
     if k == 4 { return "1http://bad-scheme/{i}" }
     if k == 5 { return "http://[::1/{i}" }
+    if k == 7 { return "http://a{i}:b:80/" }
+    if k == 8 { return "http://[::1]x{i}/" }
+    if k == 9 { return "http://example.com/{text(i).repeat(9000)}" }
     return "no scheme at all {i}"
 }
 
 func url_size(u: Url) -> Int {
-    return u.scheme.len() + u.userinfo.len() + u.host.len() + u.path.len() + u.query.len() + u.fragment.len() + u.port % 3
+    var n = u.scheme.len() + u.userinfo.len() + u.host.len() + u.path.len() + u.query.len() + u.fragment.len()
+    val port = u.port
+    if port != null {
+        n += port % 3
+    }
+    return n
+}
+
+func url_err(e: UrlError) -> Int {
+    return match e {
+        UrlError.Empty -> 1
+        UrlError.TooLong(n) -> 2 + n
+        UrlError.BadHost(at) -> 3 + at
+        UrlError.BadIpv6(at) -> 4 + at
+        UrlError.BadPort(at) -> 5 + at
+        UrlError.BadPercent(at) -> 6 + at
+    }
+}
+
+func url_weight(r: Result[Url, UrlError]) -> Int {
+    return match r {
+        Result.Ok(u) -> url_size(u)
+        Result.Err(e) -> 0 - url_err(e)
+    }
+}
+
+func text_weight(r: Result[String, UrlError]) -> Int {
+    return match r {
+        Result.Ok(t) -> t.len()
+        Result.Err(e) -> 0 - url_err(e)
+    }
+}
+
+func parse_and_rebuild(s: String) -> Result[Int, UrlError] {
+    val u = try Url.parse(s)
+    val again = Url.build(u)
+    val v = try Url.parse(again)
+    return Result.Ok(again.len() + url_size(v))
 }
 '''
 
@@ -1333,64 +1373,74 @@ urlm = module('url', ['url'], URL_DECLS)
 URL_KINDS = ['full', 'bare', 'ws_query', 'ipv6_dots', 'mailto', 'file', 'escaped']
 for k, kind in enumerate(URL_KINDS):
     urlm.add('parse_%s' % kind, '''
-    val (u, e) = Url.parse(url_text(i, %d))
-    return url_size(u) + e.code
+    return url_weight(Url.parse(url_text(i, %d)))
 ''' % k)
     urlm.add('parse_build_%s' % kind, '''
-    val (u, e) = Url.parse(url_text(i, %d))
-    if e.code != 0 {
-        return 0 - e.code
+    return match parse_and_rebuild(url_text(i, %d)) {
+        Result.Ok(n) -> n
+        Result.Err(e) -> 0 - url_err(e)
     }
-    val again = Url.build(u)
-    val (v, f) = Url.parse(again)
-    return again.len() + url_size(v) + f.code
 ''' % k)
 for k, kind in enumerate(['empty', 'no_scheme', 'port_text', 'port_range', 'bad_scheme',
-                          'open_bracket', 'no_colon']):
+                          'open_bracket', 'no_colon', 'host_colon', 'after_bracket', 'too_long']):
     urlm.add('parse_error_%s' % kind, '''
-    val (u, e) = Url.parse(bad_url(i, %d))
-    return url_size(u) + e.code
+    return url_weight(Url.parse(bad_url(i, %d)))
 ''' % k)
 urlm.add('percent_encode_decode', '''
     val raw = "a b/c?d={i}&e=é€ {text(i)}"
     val enc = Url.percent_encode(raw, false)
     val keep = Url.percent_encode(raw, true)
-    val (dec, e) = Url.percent_decode(enc)
-    var n = enc.len() + keep.len() + e.code
-    if dec == raw {
-        n += 1
+    var n = enc.len() + keep.len()
+    match Url.percent_decode(enc) {
+        Result.Ok(dec) -> {
+            if dec == raw {
+                n += 1
+            }
+        }
+        Result.Err(e) -> { n -= url_err(e) }
     }
     return n
 ''')
 urlm.add('percent_decode_error', '''
-    val (a, e1) = Url.percent_decode("bad%zz{i}")
-    val (b, e2) = Url.percent_decode("cut{i}%4")
-    val (c, e3) = Url.percent_decode("%")
-    return a.len() + b.len() + c.len() + e1.code + e2.code + e3.code
+    return text_weight(Url.percent_decode("bad%zz{i}")) + text_weight(Url.percent_decode("cut{i}%4")) + text_weight(Url.percent_decode("%")) + text_weight(Url.percent_decode("é{text(i)}%4g"))
 ''')
 urlm.add('builder', '''
     val s = Url.builder().set_scheme("https").set_userinfo("u{i}").set_host("example.com").set_port(8443).set_path("/v1/items/{i}").set_query("limit=10&after={text(i)}").set_fragment("top").build()
     val b = Url.builder().set_host("partial{i}")
     val t = b.set_scheme("http").build()
-    return s.len() + t.len()
+    val no_port = b.set_port(i).set_port(null).build()
+    return s.len() + t.len() + no_port.len()
 ''')
 urlm.add('resolve', '''
-    val (base, e) = Url.parse("http://example.com/a/b/c/d;p?q#f")
-    var n = e.code
+    val base = Url.parse("http://example.com/a/b/c/d;p?q#f").expect("the base parses")
+    var n = 0
     for ref in ["g", "./g", "g/", "/g", "//other{i}/x", "?y={i}", "#s", "../../g", "../../../../g", "g;x?y#s", "http:g", ""] {
-        val (u, re) = Url.resolve(base, ref)
-        n += Url.build(u).len() + re.code
+        match Url.resolve(base, ref) {
+            Result.Ok(u) -> { n += Url.build(u).len() }
+            Result.Err(e) -> { n -= url_err(e) }
+        }
     }
     return n
 ''')
 urlm.add('resolve_error', '''
-    val (u, re) = Url.resolve(Url.empty(), "relative/{i}")
-    return url_size(u) + re.code
+    return url_weight(Url.resolve(Url.empty(), "//host{i}:port/x")) + url_weight(Url.resolve(Url.empty(), "relative/{i}"))
 ''')
 urlm.add('helpers', '''
     val d = Url.remove_dot_segments("/a/./b/../../c{i}/./d/..")
-    var n = d.len() + Url.default_port("https") + Url.default_port("x{i}") + Url.parse_port("{i % 70000}")
-    n += Url.int_to_string(i).len() + Url.byte_to_hex(i % 256).len()
+    var n = d.len() + Url.int_to_string(i).len() + Url.byte_to_hex(i % 256).len()
+    val known = Url.default_port("https")
+    if known != null {
+        n += known
+    }
+    if Url.default_port("x{i}") == null and Url.hex_digit_value(71 + i % 20) == null {
+        n += 1
+    }
+    for port in ["{i % 70000}", "{i}x", "", "99999999999999999999{i}"] {
+        match Url.parse_port(port) {
+            Result.Ok(v) -> { n += v }
+            Result.Err(e) -> { n -= url_err(e) }
+        }
+    }
     if Url.valid_scheme("h{i}") and Url.all_digits("{i}") {
         n += 1
     }
@@ -1400,9 +1450,13 @@ urlm.add('urls_in_list_and_map', '''
     var urls: [Url] = []
     var by_host: Map[String, Url] = Map()
     for k in range(5) {
-        val (u, e) = Url.parse(url_text(i, k))
-        by_host.put(u.host, u)
-        urls.push(u)
+        match Url.parse(url_text(i, k)) {
+            Result.Ok(u) -> {
+                by_host.put(u.host, u)
+                urls.push(u)
+            }
+            Result.Err(_) -> {}
+        }
     }
     var n = by_host.len()
     for u in urls {

@@ -2,11 +2,18 @@
 -- Exercises the Iron-side Url.parse wrapper + Url.default_port static method.
 import url
 
+func port_text(p: Int?) -> String {
+    if p == null { return "none" }
+    return "{p}"
+}
+
 func main() {
-    val (u1, e1) = Url.parse("https://example.com/path?q=1#frag")
-    if e1.code != 0 {
-        println("parse failed")
-        return
+    val u1 = match Url.parse("https://example.com/path?q=1#frag") {
+        Result.Ok(u) -> u
+        Result.Err(_) -> {
+            println("parse failed")
+            return
+        }
     }
     println(u1.scheme)
     println(u1.host)
@@ -14,10 +21,17 @@ func main() {
     println(u1.query)
     println(u1.fragment)
 
-    val (u2, e2) = Url.parse("")
-    if e2.code == 2000 { println("empty ok") }
+    match Url.parse("") {
+        Result.Ok(_) -> println("empty parsed")
+        Result.Err(e) -> {
+            match e {
+                UrlError.Empty -> println("empty ok")
+                else -> println("another error")
+            }
+        }
+    }
 
-    println("{Url.default_port(\"http\")}")
-    println("{Url.default_port(\"https\")}")
-    println("{Url.default_port(\"bogus\")}")
+    println(port_text(Url.default_port("http")))
+    println(port_text(Url.default_port("https")))
+    println(port_text(Url.default_port("bogus")))
 }

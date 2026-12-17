@@ -6,37 +6,46 @@
 -- expressed as a method on `Url` or `Url_Builder` so that callers invoke it
 -- via the `Type.method(args)` syntax that hir_to_lir knows how to mangle.
 --
--- Error codes come from src/runtime/iron_errors.h (2000..2099 range):
---   2000 IRON_ERR_URL_EMPTY
---   2001 IRON_ERR_URL_NO_SCHEME      (reserved — not produced today)
---   2002 IRON_ERR_URL_BAD_SCHEME     (reserved)
---   2003 IRON_ERR_URL_BAD_HOST
---   2004 IRON_ERR_URL_BAD_IPV6
---   2005 IRON_ERR_URL_BAD_PORT
---   2006 IRON_ERR_URL_BAD_PATH       (reserved)
---   2007 IRON_ERR_URL_BAD_PERCENT
---   2008 IRON_ERR_URL_BAD_UTF8       (reserved)
---   2009 IRON_ERR_URL_TOO_LONG
+-- Failure follows the standard library convention (#1868, #1883): parse,
+-- resolve, percent_decode and parse_port return a Result whose error is the
+-- enum UrlError; default_port and hex_digit_value return an optional; a
+-- URL without a port has a null `port`.
 
 -- ── Types ─────────────────────────────────────────────────────────────────
 
--- The error channel for URL operations: a single-field object carrying
--- an integer code. A code of 0 means "no error" (not yet converted to the
--- failure convention, #1883). Iron has no C-side `Iron_Error`, so this
--- wrapper is the pure-Iron stand-in.
-object UrlError {
-    val code: Int
+-- Why a text is not a URL, a port or a percent-encoded string. The variant
+-- names the component; every position is a byte offset from 0 in the text
+-- that was given to the function that failed.
+enum UrlError {
+    -- The input is empty.
+    Empty,
+    -- The input is longer than 8192 bytes: its length in bytes.
+    TooLong(Int),
+    -- A host without brackets holds ':', '[' or ']': the position of the
+    -- first such character.
+    BadHost(Int),
+    -- '[' without ']', or text after ']' that is not ':' and a port: the
+    -- position of the '[' or of the first character after the ']'.
+    BadIpv6(Int),
+    -- The port is not all digits or is above 65535. From parse and resolve:
+    -- the position where the port starts. From parse_port: the position of
+    -- the first byte that is not a digit (0 for an empty text), or 0 for a
+    -- value out of range.
+    BadPort(Int),
+    -- A '%' is not followed by two hex digits: the position of the '%'.
+    BadPercent(Int),
 }
 
 -- A parsed URL. All fields are immutable; use `Url_Builder` to construct a
--- new Url by reassignment. `port = -1` means "scheme default" (see
--- Url.default_port). `userinfo`, `query`, `fragment` are stored without
--- their delimiter characters (no leading `@`, `?`, or `#`).
+-- new Url by reassignment. A null `port` means that none was given (the
+-- scheme default applies, see Url.default_port). `userinfo`, `query`,
+-- `fragment` are stored without their delimiter characters (no leading
+-- `@`, `?`, or `#`).
 object Url {
     val scheme:   String
     val userinfo: String
     val host:     String
-    val port:     Int
+    val port:     Int?
     val path:     String
     val query:    String
     val fragment: String
@@ -51,34 +60,22 @@ object Url_Builder {
     val scheme:   String
     val userinfo: String
     val host:     String
-    val port:     Int
+    val port:     Int?
     val path:     String
     val query:    String
     val fragment: String
-}
-
--- ── UrlError helpers ──────────────────────────────────────────────────────
-
-patch object UrlError {
-    static func ok() -> UrlError {
-        return UrlError(0)
-    }
-
-    static func of(code: Int) -> UrlError {
-        return UrlError(code)
-    }
 }
 
 -- ── Url constructors and defaults ─────────────────────────────────────────
 
 patch object Url {
     static func empty() -> Url {
-        return Url("", "", "", -1, "", "", "")
+        return Url("", "", "", null, "", "", "")
     }
 
-    -- RFC 3986 §3.1 default ports for common schemes. Returns -1 for any
-    -- scheme that doesn't have a known well-known port.
-    static func default_port(scheme: String) -> Int {
+    -- RFC 3986 §3.1 default ports for common schemes, or null for a scheme
+    -- without a well-known port.
+    static func default_port(scheme: String) -> Int? {
         if scheme == "http"  { return 80 }
         if scheme == "https" { return 443 }
         if scheme == "ws"    { return 80 }
@@ -86,7 +83,7 @@ patch object Url {
         if scheme == "ftp"   { return 21 }
         if scheme == "ssh"   { return 22 }
         if scheme == "sftp"  { return 22 }
-        return -1
+        return null
     }
 
     -- ── Character classification ──────────────────────────────────────────────
@@ -125,12 +122,12 @@ patch object Url {
         return false
     }
 
-    -- Hex digit value (0..15). Returns -1 if the byte is not 0-9/A-F/a-f.
-    static func hex_digit_value(b: Int) -> Int {
+    -- Hex digit value (0..15), or null if the byte is not 0-9/A-F/a-f.
+    static func hex_digit_value(b: Int) -> Int? {
         if b >= 48 and b <= 57  { return b - 48 }   -- 0..9
         if b >= 65 and b <= 70  { return b - 55 }   -- A..F
         if b >= 97 and b <= 102 { return b - 87 }   -- a..f
-        return -1
+        return null
     }
 
     -- ── Int <-> String helpers (URL-local, pure Iron) ─────────────────────────
@@ -211,20 +208,34 @@ patch object Url {
         return true
     }
 
-    -- The value of a port written as decimal digits, or -1 when the text is
-    -- not all digits or the value exceeds 65535 (leading zeros are allowed;
-    -- the digits are accumulated with an early exit, so a long run of digits
-    -- cannot overflow into a valid port).
-    static func parse_port(s: String) -> Int {
-        if not Url.all_digits(s) { return -1 }
+    -- The value of a port written as decimal digits. BadPort(position) with
+    -- the position of the first byte that is not a digit (0 for an empty
+    -- text), or BadPort(0) when the value exceeds 65535 (leading zeros are
+    -- allowed; the digits are accumulated with an early exit, so a long run
+    -- of digits cannot overflow into a valid port).
+    static func parse_port(s: String) -> Result[Int, UrlError] {
+        if s.byte_len() == 0 { return Result.Err(UrlError.BadPort(0)) }
         var v = 0
         var i = 0
         while i < s.byte_len() {
-            v = v * 10 + (s.byte_at(i) - 48)
-            if v > 65535 { return -1 }
+            val b = s.byte_at(i)
+            if not Url.is_digit(b) { return Result.Err(UrlError.BadPort(i)) }
+            if v <= 65535 { v = v * 10 + (b - 48) }
             i = i + 1
         }
-        return v
+        if v > 65535 { return Result.Err(UrlError.BadPort(0)) }
+        return Result.Ok(v)
+    }
+
+    -- The position of the first ':', '[' or ']' in `s`, in bytes, or null.
+    static func host_delimiter(s: String) -> Int? {
+        var i = 0
+        while i < s.byte_len() {
+            val b = s.byte_at(i)
+            if b == 58 or b == 91 or b == 93 { return i }
+            i = i + 1
+        }
+        return null
     }
 
     -- ── Percent codec (RFC 3986 §2.1) ─────────────────────────────────────────
@@ -254,10 +265,10 @@ patch object Url {
         return out
     }
 
-    -- Decode percent-encoded string. Returns (decoded, ok) on success and
-    -- ("", err 2007) on any malformed %XX sequence. Note: a trailing '%' with
-    -- fewer than two hex chars is also an error.
-    static func percent_decode(s: String) -> (String, UrlError) {
+    -- Decode a percent-encoded string. A '%' that is not followed by two hex
+    -- digits (also at the end of the text) is BadPercent with the byte
+    -- position of that '%'.
+    static func percent_decode(s: String) -> Result[String, UrlError] {
         var out = ""
         var i = 0
         while i < s.byte_len() {
@@ -265,15 +276,12 @@ patch object Url {
             if b == 37 {
                 -- '%' — require two more hex digits
                 if i + 2 >= s.byte_len() {
-                    return ("", UrlError(2007))
+                    return Result.Err(UrlError.BadPercent(i))
                 }
                 val hi = Url.hex_digit_value(s.byte_at(i + 1))
                 val lo = Url.hex_digit_value(s.byte_at(i + 2))
-                if hi < 0 {
-                    return ("", UrlError(2007))
-                }
-                if lo < 0 {
-                    return ("", UrlError(2007))
+                if hi == null or lo == null {
+                    return Result.Err(UrlError.BadPercent(i))
                 }
                 val decoded = String.from_byte(hi * 16 + lo)
                 out += decoded
@@ -284,35 +292,40 @@ patch object Url {
                 i = i + 1
             }
         }
-        return (out, UrlError(0))
+        return Result.Ok(out)
     }
 
     -- ── Parse (RFC 3986 §3) ───────────────────────────────────────────────────
 
     -- Parse a URL string into a Url. Accepts absolute URIs, relative refs,
-    -- and authority-less forms. Error cases return a zero Url and a non-zero
-    -- UrlError code:
-    --   2000 empty input
-    --   2003 a host without brackets holding ':', '[' or ']'
-    --   2004 unclosed IPv6 bracket, or text after the ']' that is not ':' port
-    --   2005 port not all digits or out of range (an empty port is the default, -1)
-    --   2009 input longer than 8192 bytes (sanity cap)
-    static func parse(s: String) -> (Url, UrlError) {
-        if s.len() == 0 {
-            return (Url.empty(), UrlError(2000))
+    -- and authority-less forms. The errors, each with a byte position in `s`:
+    --   Empty        empty input
+    --   TooLong(n)   input longer than 8192 bytes (sanity cap): its length
+    --   BadHost(at)  a host without brackets holding ':', '[' or ']'
+    --   BadIpv6(at)  unclosed IPv6 bracket (the '['), or text after the ']'
+    --                that is not ':' port (the first character after it)
+    --   BadPort(at)  port not all digits or out of range (where the port
+    --                starts; an empty port is no port, null)
+    -- The cuts below count characters (index_of, substring); `auth_off`
+    -- and `host_off` keep where the authority and the host start in bytes.
+    static func parse(s: String) -> Result[Url, UrlError] {
+        if s.byte_len() == 0 {
+            return Result.Err(UrlError.Empty)
         }
         if s.byte_len() > 8192 {
-            return (Url.empty(), UrlError(2009))
+            return Result.Err(UrlError.TooLong(s.byte_len()))
         }
 
         var rest = s
         var scheme = ""
         var userinfo = ""
         var host = ""
-        var port = -1
+        var port: Int? = null
         var path = ""
         var query = ""
         var fragment = ""
+        -- Byte offset in `s` of the text still to be read.
+        var off = 0
 
         -- Step 1: optional scheme. The scheme consumes the text up to the
         -- first ':' only if no '/' '?' '#' occurs before it.
@@ -333,6 +346,7 @@ patch object Url {
             if has_scheme {
                 scheme = rest.substring(0, colon)
                 rest = rest.substring(colon + 1, rest.len())
+                off = scheme.byte_len() + 1
             }
         }
 
@@ -354,46 +368,56 @@ patch object Url {
 
             -- userinfo (everything before the rightmost '@' in authority)
             var host_part = auth
+            var host_off = off + 2
             val at_sign = auth.rindex_of("@")
             if at_sign != null {
                 userinfo = auth.substring(0, at_sign)
                 host_part = auth.substring(at_sign + 1, auth.len())
+                host_off = host_off + userinfo.byte_len() + 1
             }
 
             -- IPv6 bracketed host vs plain host:port. A bracketed host ends at
             -- the first ']', which must end the authority or come before
             -- ':' port; a host without brackets cannot hold ':', '[' or ']'.
             var port_str = ""
+            var port_off = host_off
             if host_part.starts_with("[") {
                 val rb = host_part.index_of("]")
                 if rb == null {
-                    return (Url.empty(), UrlError(2004))
+                    return Result.Err(UrlError.BadIpv6(host_off))
                 }
                 host = host_part.substring(1, rb)
                 val after = host_part.substring(rb + 1, host_part.len())
+                -- '[' host ']' and then `after`.
+                val after_off = host_off + host.byte_len() + 2
                 if after != "" {
                     if not after.starts_with(":") {
-                        return (Url.empty(), UrlError(2004))
+                        return Result.Err(UrlError.BadIpv6(after_off))
                     }
                     port_str = after.substring(1, after.len())
+                    port_off = after_off + 1
                 }
             } else {
                 val lc = host_part.rindex_of(":")
                 if lc != null {
                     host = host_part.substring(0, lc)
                     port_str = host_part.substring(lc + 1, host_part.len())
+                    port_off = host_off + host.byte_len() + 1
                 } else {
                     host = host_part
                 }
-                if host.contains(":") or host.contains("[") or host.contains("]") {
-                    return (Url.empty(), UrlError(2003))
+                val bad = Url.host_delimiter(host)
+                if bad != null {
+                    return Result.Err(UrlError.BadHost(host_off + bad))
                 }
             }
             -- An empty port means the scheme default (RFC 3986 section 3.2.3).
+            -- parse_port counts from the start of the port text; the error
+            -- of parse says where that text starts in `s`.
             if port_str != "" {
-                port = Url.parse_port(port_str)
-                if port < 0 {
-                    return (Url.empty(), UrlError(2005))
+                port = match Url.parse_port(port_str) {
+                    Result.Ok(n) -> n
+                    Result.Err(_) -> return Result.Err(UrlError.BadPort(port_off))
                 }
             }
         }
@@ -421,8 +445,7 @@ patch object Url {
             }
         }
 
-        val u = Url(scheme, userinfo, host, port, path, query, fragment)
-        return (u, UrlError(0))
+        return Result.Ok(Url(scheme, userinfo, host, port, path, query, fragment))
     }
 
     -- ── Build ─────────────────────────────────────────────────────────────────
@@ -441,7 +464,8 @@ patch object Url {
         -- not a valid unbracketed host goes in brackets, a path after an
         -- authority starts with '/', and a path starting with "//" without an
         -- authority gets an empty one so it is not read as a host.
-        val has_authority = u.host != "" or u.userinfo != "" or u.port >= 0
+        val port = u.port
+        val has_authority = u.host != "" or u.userinfo != "" or port != null
         if has_authority {
             out += "//"
             if u.userinfo != "" {
@@ -455,8 +479,8 @@ patch object Url {
             } else {
                 out += h
             }
-            if u.port >= 0 {
-                val pstr = Url.int_to_string(u.port)
+            if port != null {
+                val pstr = Url.int_to_string(port)
                 out += ":{pstr}"
             }
             if u.path != "" and not u.path.starts_with("/") {
@@ -483,7 +507,7 @@ patch object Url {
     -- ── Builder API ───────────────────────────────────────────────────────────
 
     static func builder() -> Url_Builder {
-        return Url_Builder("", "", "", -1, "", "", "")
+        return Url_Builder("", "", "", null, "", "", "")
     }
 }
 
@@ -503,7 +527,8 @@ patch object Url_Builder {
         return Url_Builder(self.scheme, self.userinfo, v, self.port, self.path, self.query, self.fragment)
     }
 
-    readonly func set_port(v: Int) -> Url_Builder {
+    -- A null port removes the port.
+    readonly func set_port(v: Int?) -> Url_Builder {
         return Url_Builder(self.scheme, self.userinfo, self.host, v, self.path, self.query, self.fragment)
     }
 
@@ -611,16 +636,19 @@ patch object Url {
 
     -- RFC 3986 §5.3 — Reference Resolution.
     -- Returns a fresh Url whose build() form is the target URI per §5.3 logic.
-    static func resolve(base: Url, ref: String) -> (Url, UrlError) {
-        val (r, err) = Url.parse(ref)
-        if err.code != 0 {
-            return (Url.empty(), err)
+    -- An empty reference is the base without its fragment (section 5.2.2);
+    -- any other reference that does not parse gives the error of parse, with
+    -- positions in `ref`.
+    static func resolve(base: Url, ref: String) -> Result[Url, UrlError] {
+        if ref.byte_len() == 0 {
+            return Result.Ok(Url(base.scheme, base.userinfo, base.host, base.port, base.path, base.query, ""))
         }
+        val r = try Url.parse(ref)
 
         var t_scheme = ""
         var t_userinfo = ""
         var t_host = ""
-        var t_port = -1
+        var t_port: Int? = null
         var t_path = ""
         var t_query = ""
 
@@ -661,7 +689,6 @@ patch object Url {
             t_scheme = base.scheme
         }
 
-        val out = Url(t_scheme, t_userinfo, t_host, t_port, t_path, t_query, r.fragment)
-        return (out, UrlError(0))
+        return Result.Ok(Url(t_scheme, t_userinfo, t_host, t_port, t_path, t_query, r.fragment))
     }
 }
