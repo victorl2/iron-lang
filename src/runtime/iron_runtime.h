@@ -992,6 +992,14 @@ __attribute__((noreturn))
 #endif
 void iron_panic_no_window(const char *call);
 
+/* IO.read_range with a negative offset or a negative max_bytes (#1851):
+ * `what` names the argument. Called by src/stdlib/iron_io.c. Definition
+ * in iron_panic.c. */
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noreturn))
+#endif
+void iron_panic_read_range(const char *what, int64_t value);
+
 /* A list of pixels shorter than the texture it updates, and a rectangle
  * that is not inside the texture (#1942). Called by the shims of
  * src/stdlib/iron_raylib.c. Definitions in iron_panic.c. */

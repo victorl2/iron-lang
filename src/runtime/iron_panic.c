@@ -533,6 +533,34 @@ void iron_panic_no_window(const char *call) {
     abort();
 }
 
+/* IO.read_range with a negative offset or a negative max_bytes: no piece
+ * of a file starts before its first byte or holds fewer than zero bytes,
+ * and the caller could have ruled the number out (#1851). An empty piece
+ * in its place would read as the end of the file.
+ * JSON channel:  {"panic":"read_range_negative","argument":"offset","value":N}
+ * Text channel:  iron: IO.read_range with a negative offset
+ *                  offset: <N> */
+void iron_panic_read_range(const char *what, int64_t value) {
+    fflush(stdout);  /* the program's earlier output comes first */
+    if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
+    const char *name = what ? what : "argument";
+    if (iron_in_destructor) {
+        iron_destructor_panic("IO.read_range with a negative offset or max_bytes", name, 0);
+        /* noreturn: abort() inside */
+    }
+    if (s_iron_panic_format == 1) {
+        fputs("{\"panic\":\"read_range_negative\",\"argument\":", stderr);
+        write_json_string(name);
+        fprintf(stderr, ",\"value\":%lld}\n", (long long)value);
+    } else {
+        fprintf(stderr, "iron: IO.read_range with a negative %s\n", name);
+        fprintf(stderr, "  %s: %lld\n", name, (long long)value);
+    }
+    fflush(stdout);
+    fflush(stderr);
+    abort();
+}
+
 /* A raylib call that is given a list of bytes shorter than what raylib
  * reads from it (#1942): raylib takes a pointer and computes the size from
  * the texture, so the shim compares the two before the call.

@@ -85,7 +85,7 @@ Each table lists the operations of one module that can fail or report absence: t
 | Module | Fallible operations | Follow the rule | Do not | of which borderline | Status |
 |---|---|---|---|---|---|
 | Core types (String, views, lists, Map, Set, scalars, Box, Ptr, Arena, built-ins) | 82 | 77 | 5 | 5 | converted; the 5 borderline rows are left as they are on purpose |
-| IO and FileHandle | 18 | 15 | 3 | 3 | converted |
+| IO and FileHandle | 19 | 16 | 3 | 3 | converted |
 | Math | 9 | 8 | 1 | 1 | converted; the borderline row (`sign` of NaN) is left as it is on purpose |
 | Time | 8 | 0 | 8 | 3 | not converted: #1877 |
 | OS (process environment) | 6 | 2 | 4 | 2 | not converted: #1876 |
@@ -105,7 +105,7 @@ Each table lists the operations of one module that can fail or report absence: t
 | Raylib | 180 | 2 | 178 | 53 | not converted: #1888 |
 | ml | 3384 | 24 | 3360 | 27 | not converted: #1889 |
 | SIMD | 5 | 5 | 0 | 0 | nothing to convert |
-| Total (TLS not added) | 3934 | 258 | 3676 | 148 | |
+| Total (TLS not added) | 3935 | 259 | 3676 | 148 | |
 
 Of the 3360 ml operations that do not follow the rule, 3090 are the generated operators of `ml_ops.iron`, and almost all 3360 fail it in form only: they return the module's own `MlResult[T]` or `MlError?`, where a failure is already a separate case.
 
@@ -219,13 +219,14 @@ Fallible operations: 6. Follow the rule: 4. Do not: 2 (both borderline).
 
 ### IO and FileHandle (`src/stdlib/io.iron`, `src/stdlib/filehandle.iron`, `src/stdlib/iron_io.c`, `src/runtime/iron_os.c`): converted
 
-Fallible operations: 18. Follow the rule: 15. Do not: 3.
+Fallible operations: 19. Follow the rule: 16. Do not: 3.
 
 The 3 are borderline (`file_exists`, `is_dir`, `FileHandle.close`). The module is converted (#1868): every row with `Result` returns it now.
 
 | Operation | Failure today | Verdict | Under the rule |
 |---|---|---|---|
 | `static func read_file(path: String) -> Result[String, IOError]`, `static func read_file_max(path: String, max_bytes: Int) -> Result[String, IOError]` (2) | `Err(IOError)`: `NotFound`, `PermissionDenied`, `IsDirectory`, `NotDirectory`, `InvalidPath`, `TooLarge(path, limit)` (over `max_bytes`, or over what a String holds), `Other(path, errno, message)`. | fine: Result | unchanged |
+| `static func read_range(path: String, offset: Int, max_bytes: Int) -> Result[String, IOError]` | `Err(IOError)` as `read_file`, without `TooLarge` (a piece is at most `max_bytes` and at most what a String holds); `Other(path, errno, message)` for a file that cannot be positioned (a pipe) read from an offset above 0. `Ok("")` at or past the end of the file. Panic `iron: IO.read_range with a negative offset` (or `max_bytes`) with the value: the caller could have ruled it out, and an empty piece in its place would read as the end of the file (`iron_panic_read_range` in `iron_panic.c`; the message names no Iron line, the check being in the runtime's body). | fine: Result, panic on a broken invariant | unchanged |
 | `static func read_lines(path: String) -> Result[[String], IOError]` | As `read_file`. | fine: Result | unchanged |
 | `static func write_file(path: String, content: String) -> Result[Void, IOError]`, `static func append_file(path: String, content: String) -> Result[Void, IOError]` (2) | `Err(IOError)`, with `DiskFull(path, written)` carrying the bytes that reached the file. | fine: Result | unchanged |
 | `static func copy_file(source: String, destination: String, overwrite: Bool) -> Result[Int, IOError]`, `static func move_file(source: String, destination: String, overwrite: Bool) -> Result[Void, IOError]` (2) | `Err(IOError)` naming the one of the two paths the failure is about; `AlreadyExists` without `overwrite`; `InvalidPath` when the destination is the source. | fine: Result | unchanged |

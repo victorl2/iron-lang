@@ -23,6 +23,7 @@ typedef struct Iron_FileInfo {
 
 /* ── Whole files ─────────────────────────────────────────────────────────── */
 Iron_String           Iron_io__read(Iron_String path, int64_t max_bytes);
+Iron_String           Iron_io__read_range(Iron_String path, int64_t offset, int64_t max_bytes);
 Iron_List_Iron_String Iron_io__read_lines(Iron_String path);
 int64_t               Iron_io__write(Iron_String path, Iron_String content);
 int64_t               Iron_io__append(Iron_String path, Iron_String content);
