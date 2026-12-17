@@ -1,0 +1,21 @@
+-- B3 (#2204): a list stored in the element is added to: the variable of the
+-- loop over the view has the old buffer.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object In {
+    var tags: [String]
+    init(i: Int) { self.tags = [name(i), name(i + 1)] }
+}
+var gs: [In] = [In(1), In(3)]
+func retag() {
+    for i in range(40) {
+        gs[0].tags.push(name(i))
+        gs[1].tags.push(name(i))
+    }
+}
+//iron:borrow
+func main() {
+    for g in gs.view() {
+        retag()
+        println(g.tags[0].upper())
+    }
+}

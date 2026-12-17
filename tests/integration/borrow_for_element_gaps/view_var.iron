@@ -1,0 +1,22 @@
+-- B3 (#2204), not followed: a loop over a view kept in a `var`, which is
+-- given one of two views: the rule names a view by one list. Accepted, and
+-- the loop variable is read after its string was freed.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xs: [String] = [name(1), name(2)]
+var ys: [String] = [name(3), name(4)]
+func chg() {
+    xs[0] = name(8)
+    xs[1] = name(9)
+}
+func pick(first: Bool) {
+    var v = ys.view()
+    if first { v = xs.view() }
+    for s in v {
+        chg()
+        println(s.upper())
+    }
+}
+//iron:borrow
+func main() {
+    pick(true)
+}

@@ -1,0 +1,16 @@
+-- B3 (#2204): the view is bound to a `val` before the loop: it is still a
+-- view of `xs`.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xs: [String] = [name(1), name(2)]
+func chg() {
+    xs[0] = name(8)
+    xs[1] = name(9)
+}
+//iron:borrow
+func main() {
+    val v = xs.view()
+    for s in v {
+        chg()
+        println(s.upper())
+    }
+}

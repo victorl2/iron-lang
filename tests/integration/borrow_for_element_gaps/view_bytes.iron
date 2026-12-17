@@ -1,0 +1,16 @@
+-- B3 (#2204), not followed: a loop over the bytes of a String. The hold of a
+-- loop is on a list, and a String is none: a function that assigns the
+-- global is not seen (the `view_callee` row of "Not followed"). Accepted,
+-- and the loop goes on in the buffer the String left.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var text: String = name(3)
+func retext() { text = name(4) }
+//iron:borrow
+func main() {
+    var t = 0
+    for b in text.bytes() {
+        retext()
+        if b > 3 { t = t + 1 }
+    }
+    println("{t}")
+}

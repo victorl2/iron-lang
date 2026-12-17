@@ -1,0 +1,14 @@
+-- B3 (#2204): a view of an array of fixed size whose elements own memory.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var arr: [String; 2] = [name(1), name(2)]
+func chg() {
+    arr[0] = name(8)
+    arr[1] = name(9)
+}
+//iron:borrow
+func main() {
+    for s in arr.view() {
+        chg()
+        println(s.upper())
+    }
+}

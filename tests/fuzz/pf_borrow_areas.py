@@ -150,6 +150,9 @@ pf_borrow.BorrowGen) that returns the body of `scenario()`:
            Accepted in the default mode, run under valgrind with its
            numbers checked; drawn only when PF_BORROW_AREAS names it.
 
+  elemview  `elemwrite` with a view (#2204): the loop is over a view of the
+           list, or the element is written through a writable view of it.
+
   elemwrite an element changed under the `for` loop that reads it (#1538).
            The loop variable is the element as it sits in the list, so the
            string, the list or the handle in it is the one the list owns.
@@ -3120,7 +3123,7 @@ def area_elempath(g):
     return b
 
 
-def area_elemwrite(g):
+def area_elemwrite(g, view=False):
     """An element changed under the `for` loop that reads it (#1538).
 
     `elem` is what the list holds: `str`, `opt` (an optional string), `obj`
@@ -3148,7 +3151,18 @@ def area_elemwrite(g):
     loop variable reads the buffer that list has now), `copy` (the loop is
     over a copy), `index` (the loop is over indices and reads the element
     where it is), `grow` (a bounded vector added to, which moves
-    nothing)."""
+    nothing).
+
+    With `view` (the area `elemview`, #2204) the same program is drawn and
+    then one thing more, `vk`: the loop is over a view of the list
+    (`view`: `xs.view()`; `val`: a `val` bound to it; `slice`: a slice of
+    it; `mutloop`: `xs.view_mut().as_view()`), or the loop is over the list
+    and the element is assigned through a writable view of it (`wmut`).
+    The always-on view check (E0370) answers a change of the source of a
+    live view that names it, so under a loop over a view a break in the
+    body is an error of every build with either code, the other breaks
+    are made by a function the body calls, and a near miss that names the
+    root of the viewed list is made by a function too."""
     g.family = 'elemwrite'
     elem = g.pick('str', 'str', 'obj', 'obj', 'obj', 'opt', 'enum', 'handle')
     place = g.pick('local', 'global', 'global', 'field', 'fixed', 'bounded')
@@ -3197,6 +3211,34 @@ def area_elemwrite(g):
         change = near
         if via == 'var':
             via = 'body'
+    vk = None
+    if view:
+        vk = g.pick('view', 'view', 'val', 'slice', 'mutloop', 'wmut', 'wmut')
+        if vk == 'wmut' and (change != 'elem' or near not in (None, 'other', 'after')):
+            vk = 'view'
+        if near == 'index':
+            near = 'other'
+        if vk != 'wmut' and elem == 'opt':
+            # the narrowed variable of a loop over a view of optionals does
+            # not build (#2227)
+            elem = 'str'
+        if vk == 'wmut':
+            if via not in ('body', 'callee', 'callee2'):
+                via = 'body'
+        elif near == 'copy' or near == 'after':
+            if via not in ('body', 'callee', 'callee2'):
+                via = 'body'
+        elif near is None:
+            # a break: in the body (E0370 or E0377), or by a function
+            if via not in ('body', 'callee', 'callee2'):
+                via = 'body' if place == 'local' else 'callee'
+        elif place == 'local':
+            # the view check would answer a statement that names the list
+            near, via = 'other', 'body'
+            if change in ('plain', 'behind', 'grow'):
+                change = 'elem'
+        elif near != 'other' or place == 'field' or via not in ('body', 'callee', 'callee2'):
+            via = 'callee'
 
     g.tops.append('func ewname(i: Int) -> String {\n'
                   '    return "name number {i} long enough for the heap"\n}')
@@ -3263,7 +3305,9 @@ def area_elemwrite(g):
         out = []
         for k in (0, 1):
             e = f'{t}[{k}]'
-            if change == 'elem':
+            if change == 'elem' and vk == 'wmut':
+                out.append(f'{t}.view_mut()[{k}] = {fresh(7 + k)}')
+            elif change == 'elem':
                 out.append(f'{e} = {fresh(7 + k)}')
             elif change == 'set':
                 out.append(f'{t}.set({k}, {fresh(7 + k)})')
@@ -3321,6 +3365,8 @@ def area_elemwrite(g):
         return [f'println({v}.label.upper())']
 
     g.tag(elem, place, change, via, near or 'breaks')
+    if vk:
+        g.tag('vk_' + vk)
     if near == 'index':
         b.open(f'for i in range({outer}.len())')
         for x in stmts:
@@ -3332,7 +3378,22 @@ def area_elemwrite(g):
             b.line(x)
         b.close()
     else:
-        b.open(f'for x in {outer}.copy()' if near == 'copy' else f'for x in {outer}')
+        over = outer
+        if near == 'copy':
+            over = f'{outer}.copy()'
+            if vk and vk != 'wmut':
+                b.line(f'val ewcopy = {outer}.copy()')
+                over = 'ewcopy'
+        if vk == 'view':
+            over += '.view()'
+        elif vk == 'val':
+            b.line(f'val ewview = {over}.view()')
+            over = 'ewview'
+        elif vk == 'slice':
+            over += '.view().slice(0, 2)'
+        elif vk == 'mutloop':
+            over += '.view()' if near == 'copy' else '.view_mut().as_view()'
+        b.open(f'for x in {over}')
         if near != 'after':
             for x in stmts:
                 b.line(x)
@@ -3346,7 +3407,14 @@ def area_elemwrite(g):
     g.safe = near is not None
     g.must = False
     g.expect = 'safe' if g.safe else 'always' if via == 'body' else 'checker'
+    # A change that names the source of a live view is E0370 before it is E0377.
+    g.view_loop = bool(vk) and vk != 'wmut'
     return b
+
+
+def area_elemview(g):
+    """`elemwrite` with a view (#2204): see area_elemwrite."""
+    return area_elemwrite(g, view=True)
 
 
 def area_hcopy(g):
@@ -5546,7 +5614,7 @@ OWN = {'operand': area_operand, 'chanlocal': area_chanlocal, 'chanreach': area_c
        'elempath': area_elempath, 'hcopy': area_hcopy, 'matchview': area_matchview,
        'matchheld': area_matchheld, 'typeview': area_typeview, 'ifaceheld': area_ifaceheld,
        'typeptr': area_typeptr, 'typefor': area_typefor, 'carried': area_carried,
-       'elemwrite': area_elemwrite, 'operandlent': area_operandlent,
+       'elemwrite': area_elemwrite, 'elemview': area_elemview, 'operandlent': area_operandlent,
        'ifaceowned': area_ifaceowned, 'forkept': area_forkept}
 
 
@@ -5616,7 +5684,8 @@ def settle(g, res):
                 st = res['status'] = 'missed'
         elif want == 'always':
             # an error on every build: the check without a flag rejects it
-            if st != 'rejected' or res.get('code') != 'E0377':
+            codes = ('E0377', 'E0370') if getattr(g, 'view_loop', False) else ('E0377',)
+            if st != 'rejected' or res.get('code') not in codes:
                 res['detail'] = f'an element changed in the body of the loop over its list and not rejected without a flag ({",".join(g.tags)}): {st}'
                 st = res['status'] = 'missed'
         elif st == 'rejected':

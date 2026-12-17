@@ -1181,6 +1181,62 @@ void test_global_copy_that_is_not_followed(void) {
                     "}\n");
 }
 
+/* ── A view is named by the list it is a view of (#2204) ─────────────────── */
+
+#define VIEWS                                                                \
+    "var vg: [Int] = [1, 2, 3]\n"                                            \
+    "var vother: [Int] = [1, 2, 3]\n"                                        \
+    "func vgrow() {\n"                                                       \
+    "    vg.push(4)\n"                                                       \
+    "}\n"                                                                    \
+    "func vgrow_other() {\n"                                                 \
+    "    vother.push(4)\n"                                                   \
+    "}\n"                                                                    \
+    "func vwalk(v: View[Int]) {\n"                                           \
+    "    for x in v {\n"                                                     \
+    "        vgrow()\n"                                                      \
+    "    }\n"                                                                \
+    "}\n"                                                                    \
+    "func vtail(v: View[Int]) -> View[Int] {\n"                              \
+    "    return v.slice(1, v.len())\n"                                       \
+    "}\n"
+
+void test_loop_over_a_view_holds_the_list(void) {
+    const char *msg =
+        "cannot call `vgrow`, which changes list `vg`, while a `for` loop over it is running";
+    expect_b3(VIEWS "func f() {\n    for x in vg.view() {\n        vgrow()\n    }\n}\n", msg);
+    expect_b3(VIEWS "func f() {\n    val v = vg.view()\n    val w = v.slice(0, 2)\n"
+                    "    for x in w {\n        vgrow()\n    }\n}\n", msg);
+    expect_b3(VIEWS "func f() {\n    for x in vg.view_mut().as_view() {\n        vgrow()\n"
+                    "    }\n}\n", msg);
+    expect_b3(VIEWS "func f() {\n    for x in vtail(vg.view()) {\n        vgrow()\n    }\n}\n",
+              msg);
+    /* A `var` that nothing assigns is bound once. */
+    expect_b3(VIEWS "func f() {\n    var v = vg.view()\n    for x in v {\n        vgrow()\n"
+                    "    }\n}\n", msg);
+}
+
+void test_callee_loops_over_the_view_it_is_given(void) {
+    const char *msg = "cannot call `vwalk` here: it changes list `vg` while its own `for` loop "
+                      "over it is running";
+    expect_b3(VIEWS "func f() {\n    vwalk(vg.view())\n}\n", msg);
+    expect_b3(VIEWS "func f() {\n    vwalk(vg)\n}\n", msg);
+    expect_b3(VIEWS "func f() {\n    val v = vg.view()\n    vwalk(v.slice(0, 1))\n}\n", msg);
+}
+
+void test_view_near_misses(void) {
+    /* Another list is changed; the view is of another list; a number is
+     * written through a writable view. */
+    expect_verified(VIEWS "func f() {\n    for x in vg.view() {\n        vgrow_other()\n"
+                          "    }\n}\n");
+    expect_verified(VIEWS "func f() {\n    vwalk(vother.view())\n}\n");
+    expect_verified(VIEWS "func f() {\n    var ys = [1, 2, 3]\n    val m = ys.view_mut()\n"
+                          "    for x in m {\n        m[0] = x\n    }\n}\n");
+    /* Not followed: a `var` view that is assigned (BORROW-CHECK.md). */
+    expect_verified(VIEWS "func f() {\n    var v = vother.view()\n    v = vg.view()\n"
+                          "    for x in v {\n        vgrow()\n    }\n}\n");
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_callback_the_callee_calls_and_keeps);
@@ -1231,5 +1287,8 @@ int main(void) {
     RUN_TEST(test_global_val_that_copies_a_global_val);
     RUN_TEST(test_global_copy_near_misses);
     RUN_TEST(test_global_copy_that_is_not_followed);
+    RUN_TEST(test_loop_over_a_view_holds_the_list);
+    RUN_TEST(test_callee_loops_over_the_view_it_is_given);
+    RUN_TEST(test_view_near_misses);
     return UNITY_END();
 }

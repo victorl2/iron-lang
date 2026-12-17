@@ -1,0 +1,1 @@
+error[E0377]: cannot call `Book.walk` here: it replaces an element of list `book.items` while its own `for` loop over it is running

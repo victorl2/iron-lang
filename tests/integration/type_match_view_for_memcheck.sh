@@ -9,7 +9,7 @@
 #       parameter taken by value, or a list of the function's own given to
 #       a `var` parameter; the arm calls a function, a method or a function
 #       value that assigns the element. A default build accepts each (with
-#       --borrow-check=on each is E0377, but for the loop over a view,
+#       --borrow-check=on each is E0377, the loop over a view too since
 #       #2204). The variable is the bytes of the element, copied without a
 #       retain, so the arm reads its binding through a view held at the
 #       element, which goes to the parked value when the element is
@@ -33,13 +33,10 @@ viewed=0
 for f in "${TESTS}"/integration/type_match_view_for/*.iron; do
     name="$(basename "${f}" .iron)"
     out="$("${IRONC}" check "${f}" 2>&1)" || { echo "${out}"; fail "rejected in the default mode: ${f}"; }
-    # The checker does not follow a loop over a view yet (#2204).
-    if [ "${name}" != "view" ]; then
-        for mode in "--borrow-check=on" "--borrow-check=strict"; do
-            out="$("${IRONC}" check "${f}" ${mode} 2>&1)" && fail "accepted (${mode}): ${f}"
-            grep -q 'error\[E0377\]' <<< "${out}" || { echo "${out}"; fail "no E0377 (${mode}): ${f}"; }
-        done
-    fi
+    for mode in "--borrow-check=on" "--borrow-check=strict"; do
+        out="$("${IRONC}" check "${f}" ${mode} 2>&1)" && fail "accepted (${mode}): ${f}"
+        grep -q 'error\[E0377\]' <<< "${out}" || { echo "${out}"; fail "no E0377 (${mode}): ${f}"; }
+    done
     for flavor in "" "--release" "--debug" "--no-optimize"; do
         (cd "${work}" && "${IRONC}" build ${flavor} "${f}" -o "${name}.bin" > "${name}.log" 2>&1) ||
             { cat "${work}/${name}.log"; fail "does not build (${flavor:-default}): ${f}"; }

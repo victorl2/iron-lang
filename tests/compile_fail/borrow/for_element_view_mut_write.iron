@@ -1,0 +1,12 @@
+-- B3 (#2204): an element written through the writable view the loop is
+-- over. An error on every build.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func main() {
+    var ys = [name(1), name(2)]
+    val m = ys.view_mut()
+    for s in m {
+        m[0] = name(8)
+        m[1] = name(9)
+        println(s.upper())
+    }
+}
