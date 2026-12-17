@@ -12,8 +12,9 @@
 #                never), against what Python's zoneinfo computes from the
 #                same release of the IANA database (scripts/gen_tzdata.py
 #                writes zone_table.expected with the table)
-#   panics.iron  arithmetic with no answer stops the program with a message
-#                that names the function (one run per `-- @case` line)
+#   panics.iron  arithmetic with no answer, and a Duration too long for its
+#                nanoseconds, stop the program with a message that names
+#                the function (one run per `-- @case` line)
 #
 # The two accepted programs are checked with the borrow checker on and
 # strict (no diagnostic allowed), built in debug and with --release, run,
@@ -92,10 +93,10 @@ for build in debug release; do
         fi
     done < <(grep -- '-- @case ' panics.iron | grep -v '^--')
     ./panics_${build} none > out.txt 2>&1 || note "none (${build}): exits non-zero"
-    want="$(printf 'before\n9999-12-31 1969-12-31T23:59:59.999224192Z 9223372036854 -9223372036854 1970-01-01T00:00:00.000775807Z\nafter')"
+    want="$(printf 'before\n9999-12-31 1969-12-31T23:59:59.999224192Z 9223372036854 -9223372036854 1970-01-01T00:00:00.000775807Z -1 -9223286400000000000\nafter')"
     if [ "$(cat out.txt)" != "${want}" ]; then note "none (${build}): output"; head -5 out.txt; fi
 done
-if [ "${cases}" -lt 30 ]; then note "only ${cases} panic cases ran (15 expected per build)"; fi
+if [ "${cases}" -lt 62 ]; then note "only ${cases} panic cases ran (31 expected per build)"; fi
 
 if [ "${fail}" != "0" ]; then exit 1; fi
 echo "time_dates_and_zones OK (${cases} panic runs)"

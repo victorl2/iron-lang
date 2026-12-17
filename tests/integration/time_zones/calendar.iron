@@ -220,6 +220,21 @@ func main() {
     println("{close} {close.since(open).to_ms()} {open.since(close).to_ms()} {close.minus(Duration.hours(6)).minus(Duration.minutes(30)).unix_ns == open.unix_ns}")
     println("{open.plus(Duration.days(365))} {open.plus(Duration.millis(-1))} {Duration.hours(2).to_ms()} {Duration.days(1).to_ms()}")
     println("{Instant(1999999).since(Instant(0)).to_ms()} {Instant(-1999999).since(Instant(0)).to_ms()}")
+    -- A Duration holds nanoseconds: since, plus and minus are exact, and
+    -- only to_ms rounds (toward zero).
+    val tick = Instant.parse("2024-03-08T14:30:00.123456789Z").expect("instant")
+    val step = tick.since(open)
+    println("{step.ns} {step.to_ns()} {step.to_ms()} {open.since(tick).to_ns()} {open.since(tick).to_ms()}")
+    println("{open.plus(step)} {tick.minus(step)} {open.plus(Duration.nanos(1))} {open.minus(Duration.nanos(1))} {open.plus(Duration.micros(-1))}")
+    println("{open.plus(step).unix_ns == tick.unix_ns} {tick.minus(step).unix_ns == open.unix_ns} {tick.plus(open.since(tick)).unix_ns == open.unix_ns}")
+    println("{Duration.nanos(1).ns} {Duration.micros(1).ns} {Duration.millis(1).ns} {Duration.from_ms(1).ns} {Duration.seconds(1).ns} {Duration.minutes(1).ns} {Duration.hours(1).ns} {Duration.days(1).ns}")
+    println("{Duration.nanos(-999999).to_ms()} {Duration.nanos(999999).to_ms()} {Duration.nanos(-1000000).to_ms()} {Duration.micros(1500).to_ms()} {Duration.micros(-1500).to_ms()}")
+    -- The longest lengths each factory builds, and the whole range of an
+    -- Instant crossed in one step.
+    println("{Duration.micros(9223372036854775).ns} {Duration.millis(-9223372036854).ns} {Duration.from_ms(9223372036854).ns} {Duration.seconds(-9223372036).ns} {Duration.minutes(153722867).ns} {Duration.hours(-2562047).ns} {Duration.days(106751).ns}")
+    val first_instant = Instant(-9223372036854775807 - 1)
+    val last_instant = Instant(9223372036854775807)
+    println("{last_instant.since(Instant(0)).ns} {first_instant.since(Instant(0)).ns} {Instant(-1).since(last_instant).ns} {Instant(0).plus(Duration.nanos(9223372036854775807)).unix_ns == last_instant.unix_ns} {Instant(-1).minus(Duration.nanos(9223372036854775807)).unix_ns == first_instant.unix_ns} {Instant(-1).minus(Duration.nanos(-9223372036854775807 - 1)).unix_ns == last_instant.unix_ns}")
     val d = Date.of(2024, 2, 28).expect("date")
     println("{d.add_days(1)} {d.add_days(2)} {d.add_days(-59)} {d.add_days(366)} {d.days_until(Date.of(2024, 12, 25).expect("date"))} {d.days_until(Date.of(2023, 12, 25).expect("date"))}")
     println("{Date.of(1, 1, 1).expect("date").add_days(3652058)} {Date.of(9999, 12, 31).expect("date").add_days(-3652058)}")

@@ -23,20 +23,36 @@ func main(args: [String]) {
     if name == "add_days_before" { println("{first.add_days(pick(-1))}") }                        -- @case add_days_before | Date.add_days: the result is outside the years 1 to 9999
     if name == "add_days_huge" { println("{first.add_days(pick(9223372036854775807))}") }         -- @case add_days_huge | Date.add_days: the result is outside the years 1 to 9999
     if name == "add_days_wraps" { println("{Date(pick(5)).add_days(pick(9223372036854775807))}") } -- @case add_days_wraps | Date.add_days: the result is outside the years 1 to 9999
-    if name == "plus_after" { println("{highest.plus(Duration.millis(pick(1)))}") }               -- @case plus_after | Instant.plus: the result is outside the range of an Instant
-    if name == "plus_before" { println("{lowest.plus(Duration.millis(pick(-1)))}") }              -- @case plus_before | Instant.plus: the result is outside the range of an Instant
-    if name == "plus_huge" { println("{Instant(0).plus(Duration.millis(pick(9223372036855)))}") } -- @case plus_huge | Instant.plus: the result is outside the range of an Instant
-    if name == "minus_before" { println("{lowest.minus(Duration.millis(pick(1)))}") }             -- @case minus_before | Instant.minus: the result is outside the range of an Instant
-    if name == "minus_lowest" { println("{Instant(0).minus(Duration.millis(pick(-9223372036854775807 - 1)))}") } -- @case minus_lowest | Instant.minus: the result is outside the range of an Instant
-    if name == "minus_after" { println("{highest.minus(Duration.millis(pick(-1)))}") }            -- @case minus_after | Instant.minus: the result is outside the range of an Instant
+    if name == "plus_after" { println("{highest.plus(Duration.nanos(pick(1)))}") }                -- @case plus_after | Instant.plus: the result is outside the range of an Instant
+    if name == "plus_before" { println("{lowest.plus(Duration.nanos(pick(-1)))}") }               -- @case plus_before | Instant.plus: the result is outside the range of an Instant
+    if name == "plus_huge" { println("{Instant(1).plus(Duration.nanos(pick(9223372036854775807)))}") } -- @case plus_huge | Instant.plus: the result is outside the range of an Instant
+    if name == "minus_before" { println("{lowest.minus(Duration.nanos(pick(1)))}") }              -- @case minus_before | Instant.minus: the result is outside the range of an Instant
+    if name == "minus_lowest" { println("{Instant(0).minus(Duration.nanos(pick(-9223372036854775807 - 1)))}") } -- @case minus_lowest | Instant.minus: the result is outside the range of an Instant
+    if name == "minus_after" { println("{highest.minus(Duration.nanos(pick(-1)))}") }             -- @case minus_after | Instant.minus: the result is outside the range of an Instant
     if name == "since_far" { println("{highest.since(Instant(pick(-1))).to_ms()}") }              -- @case since_far | Instant.since: the two instants are too far apart
     if name == "since_far_back" { println("{lowest.since(Instant(pick(1))).to_ms()}") }           -- @case since_far_back | Instant.since: the two instants are too far apart
+    if name == "micros_over" { println("{Duration.micros(pick(9223372036854776)).ns}") } -- @case micros_over | Duration.micros: the length is outside the range of a Duration
+    if name == "micros_under" { println("{Duration.micros(pick(-9223372036854776)).ns}") } -- @case micros_under | Duration.micros: the length is outside the range of a Duration
+    if name == "millis_over" { println("{Duration.millis(pick(9223372036855)).ns}") } -- @case millis_over | Duration.millis: the length is outside the range of a Duration
+    if name == "millis_under" { println("{Duration.millis(pick(-9223372036855)).ns}") } -- @case millis_under | Duration.millis: the length is outside the range of a Duration
+    if name == "from_ms_over" { println("{Duration.from_ms(pick(9223372036855)).ns}") } -- @case from_ms_over | Duration.from_ms: the length is outside the range of a Duration
+    if name == "from_ms_under" { println("{Duration.from_ms(pick(-9223372036855)).ns}") } -- @case from_ms_under | Duration.from_ms: the length is outside the range of a Duration
+    if name == "seconds_over" { println("{Duration.seconds(pick(9223372037)).ns}") } -- @case seconds_over | Duration.seconds: the length is outside the range of a Duration
+    if name == "seconds_under" { println("{Duration.seconds(pick(-9223372037)).ns}") } -- @case seconds_under | Duration.seconds: the length is outside the range of a Duration
+    if name == "minutes_over" { println("{Duration.minutes(pick(153722868)).ns}") } -- @case minutes_over | Duration.minutes: the length is outside the range of a Duration
+    if name == "minutes_under" { println("{Duration.minutes(pick(-153722868)).ns}") } -- @case minutes_under | Duration.minutes: the length is outside the range of a Duration
+    if name == "hours_over" { println("{Duration.hours(pick(2562048)).ns}") } -- @case hours_over | Duration.hours: the length is outside the range of a Duration
+    if name == "hours_under" { println("{Duration.hours(pick(-2562048)).ns}") } -- @case hours_under | Duration.hours: the length is outside the range of a Duration
+    if name == "days_over" { println("{Duration.days(pick(106752)).ns}") } -- @case days_over | Duration.days: the length is outside the range of a Duration
+    if name == "days_under" { println("{Duration.days(pick(-106752)).ns}") } -- @case days_under | Duration.days: the length is outside the range of a Duration
+    if name == "millis_lowest" { println("{Duration.millis(pick(-9223372036854775807 - 1)).ns}") } -- @case millis_lowest | Duration.millis: the length is outside the range of a Duration
+    if name == "seconds_highest" { println("{Duration.seconds(pick(9223372036854775807)).ns}") } -- @case seconds_highest | Duration.seconds: the length is outside the range of a Duration
     if name == "zone_name" { println("{wrong.name()}") }                                          -- @case zone_name | Zone: not a zone of the time zone table
     if name == "zone_offset" { println("{wrong.offset_at(highest)}") }                            -- @case zone_offset | Zone: not a zone of the time zone table
     if name == "zone_to_instant" { println("{wrong.to_instant(DateTime(Date(0), TimeOfDay(0))).is_ok()}") } -- @case zone_to_instant | Zone: not a zone of the time zone table
     -- The largest steps that do have an answer.
     if name == "none" {
-        println("{first.add_days(pick(3652058))} {lowest.plus(Duration.millis(pick(9223372036854)))} {highest.since(Instant(pick(0))).to_ms()} {lowest.since(Instant(pick(0))).to_ms()} {highest.minus(Duration.millis(pick(9223372036854)))}")
+        println("{first.add_days(pick(3652058))} {lowest.plus(Duration.millis(pick(9223372036854)))} {highest.since(Instant(pick(0))).to_ms()} {lowest.since(Instant(pick(0))).to_ms()} {highest.minus(Duration.millis(pick(9223372036854)))} {lowest.plus(Duration.nanos(pick(9223372036854775807))).unix_ns} {Duration.days(pick(-106751)).ns}")
     }
     println("after")
 }
