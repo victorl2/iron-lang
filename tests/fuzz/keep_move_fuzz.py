@@ -46,7 +46,7 @@ from concurrent.futures import ThreadPoolExecutor
 # `show_N(v: T) -> String` and `scal_N(v: T) -> Int`; poke: statements
 # that change the value at place {p}; quiet: the pass may move it.
 
-ROW = '''object Row {
+ROW0 = '''object Row {
     var id: Int
     var cells: [Float]
     var name: String
@@ -55,7 +55,7 @@ ROW = '''object Row {
         self.cells = cells.copy()
         self.name = name
     }
-}
+{MARK_Row}}
 
 func row_text(r: Row) -> String {
     var s = "Row({r.id},{r.name},["
@@ -65,6 +65,14 @@ func row_text(r: Row) -> String {
     return "{s}])"
 }
 '''
+
+MARK = '''    func mark(var hub: Hub) {
+        hub.set(self)
+    }
+'''
+# (Row is declared by several types; only `row` hands out its address)
+ROW = ROW0.replace('{MARK_Row}', '')
+ROW_MARKED = ROW0.replace('{MARK_Row}', MARK)
 
 TYPES = {
     'ints': dict(
@@ -91,7 +99,7 @@ TYPES = {
     ),
     'row': dict(
         peek='id',
-        type='Row', decl=ROW, quiet=True,
+        type='Row', decl=ROW_MARKED, quiet=True,
         mk='Row({i}, [1.5, 2.5], "r{{i}}")',
         show='    return row_text(v)',
         scal='    return v.id + v.cells.len()',
@@ -106,7 +114,9 @@ TYPES = {
     }
     return "{s}]"''',
         scal='    return v.len()',
-        poke=['{p}.push(Row(55, [5.5], "p"))', '{p}[0].cells.push(4.5)'],
+        poke=['{p}.push(Row(55, [5.5], "p"))', '{p}[0].cells.push(4.5)',
+              '{p}[0].cells[0] = {p}[0].cells[0] + 70.0'],
+        both='(x: Row, k: Int) -> String {\n    return "{k} {row_text(x)}"\n}',
     ),
     'nest': dict(
         type='[[Int]]', decl='', quiet=True,
@@ -120,7 +130,8 @@ TYPES = {
     }
     return "{s}]"''',
         scal='    return v.len()',
-        poke=['{p}.push([7])', '{p}[0].push(8)'],
+        poke=['{p}.push([7])', '{p}[0].push(8)', '{p}[0][0] = {p}[0][0] + 70'],
+        both='(x: [Int], k: Int) -> String {\n    var t = "{k}:"\n    for y in x {\n        t = "{t}{y} "\n    }\n    return t\n}',
     ),
     'bag': dict(
         peek='n',
@@ -139,6 +150,9 @@ object Bag {
         if n % 2 == 0 {
             self.extra = [n, n]
         }
+    }
+    func mark(var hub: Hub) {
+        hub.set(self)
     }
 }
 ''',
@@ -171,6 +185,9 @@ object Bag {
     drop {
         println("drop loud {self.id} {self.cells.len()}")
     }
+    func mark(var hub: Hub) {
+        hub.set(self)
+    }
 }
 ''',
         mk='Loud({i}, [1.5])',
@@ -191,6 +208,9 @@ object Bag {
     copy {
         println("copy cop {self.id}")
         self.id = self.id + 1
+    }
+    func mark(var hub: Hub) {
+        hub.set(self)
     }
 }
 ''',
@@ -220,6 +240,9 @@ object Hand {
         self.id = id
         self.h = shared Cnt(id)
         self.cells = cells.copy()
+    }
+    func mark(var hub: Hub) {
+        hub.set(self)
     }
 }
 ''',
@@ -332,6 +355,10 @@ SINKS = [
         println("fwd {show_{N}(p)}")'''),
     ('s_shared', '', '', '''        val h = shared p.copy()
         self.hs.push(h)'''),
+    ('s_stash', '', '', '''        self.hub.set(p)
+        self.kept.push(p.copy())
+        self.poke_last()
+        println("stash {self.hub.read()}")'''),
     ('s_two', ', q: {T}', ', mk_{N}({i} + 50)', '''        self.kept.push(p.copy())
         self.poke_last()
         self.kept.push(q.copy())
@@ -347,11 +374,16 @@ SINK_HEAD = '''object Sink {
     var one: {TOPT}
     var hs: [shared {TS}]
     var n: Int
-    init() {
+{HUB_FIELD}    init() {
         self.kept = []
         self.one = {ONE0}
         self.hs = []
         self.n = 0
+{HUB_INIT}    }
+    func s_ret(p: {T}) -> Int {
+        self.kept.push(p.copy())
+        self.poke_last()
+        return self.kept.len()
     }
     func poke_last() {
         if self.kept.len() > 0 {
@@ -481,6 +513,27 @@ CALLERS = [
     s.s_two(a, mk_{N}({i} + 1))
     val b = mk_{N}({i} + 2)
     s.s_two_read(mk_{N}({i} + 3), b)'''),
+    ('stash_ptr', '''    val a = mk_{N}({i})
+    var hub = Hub()
+    hub.set(a)
+    s.{M}(a{X})
+    s.poke_all()
+    println("hub {hub.read()}")'''),
+    ('stash_self', '''    var a = mk_{N}({i})
+    var hub = Hub()
+    a.mark(hub)
+    s.{M}(a{X})
+    s.poke_all()
+    println("hub {hub.read()}")'''),
+    ('for_break', '''    var l: [{T}] = [mk_{N}({i}), mk_{N}({i} + 1)]
+    for x in l {
+        s.{M}(x{X})
+        break
+    }
+    s.poke_all()
+    println("l {show_{N}(l[0])}")'''),
+    ('lent_part', '''    val a = mk_{N}({i})
+    println("both {both_{N}(a.get(0), s.s_ret(a))}")'''),
     ('ret_copy', '''    val a = ret_copy(mk_{N}({i}))
     val b = mk_{N}({i} + 1)
     val c = ret_copy(b)
@@ -490,6 +543,25 @@ CALLERS = [
 {POKE_C}
     println("rc {show_{N}(b)} {show_{N}(c)}")'''),
 ]
+
+OBJ_CALLERS = ('pointer', 'stash_ptr', 'stash_self')
+
+HUB = '''object Hub {
+    var q: ?*{T}
+    init() {
+        self.q = null
+    }
+    func set(p: *{T}) {
+        self.q = p
+    }
+    func read() -> Int {
+        if self.q != null {
+            return self.q.{PEEK}
+        }
+        return -1
+    }
+}
+'''
 
 HELPERS = '''func twice(f: func() -> Int) -> Int {
     return f() + f()
@@ -542,7 +614,7 @@ class Program:
         # a pointer to an optional or to a list is not always expressible:
         # the pointer shapes are kept for objects
         if not self.T[0].isupper():
-            self.sinks = [s for s in self.sinks if s[0] != 's_ptr']
+            self.sinks = [s for s in self.sinks if s[0] not in ('s_ptr', 's_stash')]
         names = [s[0] for s in self.sinks]
         n = r.randint(6, 14)
         self.scenarios = []
@@ -552,8 +624,12 @@ class Program:
                 c = [x for x in CALLERS if x[0] == cname][0]
             else:
                 c = r.choice(CALLERS)
-            if c[0] == 'pointer' and not self.T[0].isupper():
+            if c[0] in OBJ_CALLERS and not self.T[0].isupper():
                 c = CALLERS[0]
+            if c[0] == 'lent_part' and 'both' not in t:
+                c = CALLERS[2]
+            if c[0] == 'for_break' and opt:
+                c = CALLERS[2]
             if sinks is not None:
                 m = [s for s in self.sinks if s[0] == sinks[k % len(sinks)]][0]
             else:
@@ -582,7 +658,14 @@ class Program:
         dump_one = ('        s = "{s} one={show_' + N + '(self.one)}"' if self.opt else
                     '        if self.one != null {\n            s = "{s} one={show_' + N +
                     '(self.one)}"\n        }')
+        obj = T[0].isupper()
+        if obj:
+            out.append(sub(HUB, T=T, PEEK=t['peek']))
+        if 'both' in t:
+            out.append(f'func both_{N}{t["both"]}\n')
         head = sub(SINK_HEAD, T=T, N=N, TOPT=topt, TS=ts, ONE0='null',
+                   HUB_FIELD='    var hub: Hub\n' if obj else '',
+                   HUB_INIT='        self.hub = Hub()\n' if obj else '',
                    POKE_LAST=self.poke('self.kept[at]', 12), DUMP_ONE=dump_one)
         body = [head]
         for name, params, _, code in self.sinks:
