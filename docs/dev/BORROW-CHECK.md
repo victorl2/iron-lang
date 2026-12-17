@@ -2529,7 +2529,9 @@ is copied instead and its callee may grow the list.
 
 The loop variable of a `for` over a list whose element the callee replaces
 where it is (`ts[0] = ...`) is not covered by the pin, which only stops a
-change of the list: that is #1538, decided as a rule of the language.
+change of the list. Since #1538 the checker rejects the call (E0377, "An
+element changed under the loop that reads it"); a default build still
+builds it and reads freed memory (#2136).
 
 The parts:
 
