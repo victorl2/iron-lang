@@ -1199,10 +1199,10 @@ a numeric type or `Bool` (`E0310`; `Bool` itself is not a conversion
 target); float to integer truncates toward zero, and `Int(true)` is 1. A
 float outside the target's range converts to the type's largest or
 smallest value and NaN converts to 0 (`Int8(x)` with `x = 300.5` is 127).
-A constant that does not fit the target type, integer or float, literal
+<!-- unreleased -->A constant that does not fit the target type, integer or float, literal
 or constant expression, is an error (`E0311`). A conversion to a narrower
 integer type warns (`W0601`) unless the compiler knows that the value
-fits: <!-- unreleased -->
+fits:
 
 - a constant expression, also one that reads `val` bindings initialized
   with constant expressions (`val W = 800`, then `Int32(W / 2 - 100)`; a
@@ -1263,9 +1263,9 @@ func main() {
 80 255 400 -7
 120 255 400 -6
 ```
-<!-- /unreleased -->
 
-Numbers are converted to strings with
+<!-- /unreleased --><!-- released: A conversion to a narrower integer type warns (`W0601`) and a constant that
+does not fit, integer or float, is an error (`E0311`). --> Numbers are converted to strings with
 `n.to_string()` or by interpolation; strings are parsed with `s.to_int()`
 and `s.to_float()`, which return a `Result` because a text may not be a
 number (section 9.2). There is no `String(x)`.
