@@ -9782,13 +9782,41 @@ holds `=` or a zero byte is never set.
 
 For long-running programs: `OS.trap_shutdown_signals()` makes SIGINT and
 SIGTERM (Ctrl+C, Ctrl+Break and closing the console on Windows) set a flag
-instead of ending the process, and `OS.shutdown_signal() -> Int` returns
-the first such signal received (2 or 15), or 0, for the program to poll and
+instead of ending the process, and <!-- unreleased -->`OS.shutdown_signal() -> Int?`<!-- /unreleased --><!-- released: `OS.shutdown_signal() -> Int` --> returns
+the first such signal received (2 or 15), or <!-- unreleased -->`null` when none has arrived<!-- /unreleased --><!-- released: 0 -->, for the program to poll and
 shut down cleanly; a second signal ends the process at once.
 `OS.exit(code)` ends the process with an exit status (after flushing
 standard output; drops, defers and other tasks do not run),
 `OS.pid() -> Int` is the process id and `OS.cpu_count() -> Int` the
 number of CPUs the process may run on (its affinity mask on Linux).
+<!-- unreleased -->
+
+Failure follows the library convention (section 9.1.1). The status of
+`OS.exit` is 0 to 255, what a process can report on every system: any
+other `code` is a panic that names the line of the call and the code
+(`iron: exit with a status that is not 0 to 255`), because the system
+would keep only its low 8 bits and `OS.exit(256)` would end the program
+with status 0. If the system refuses a handler,
+`OS.trap_shutdown_signals()` stops the program with the signal and the
+system's error (`iron: cannot trap SIGTERM`): the program would otherwise
+be killed by a signal it believes it handles. The fallback of `env_or` and
+the `false` of `has_env` mean only that the variable is not set.
+
+```iron
+import os
+
+func main() {
+    OS.trap_shutdown_signals()
+    if OS.shutdown_signal() == null {
+        println("no signal yet")
+    }
+}
+```
+
+```output
+no signal yet
+```
+<!-- /unreleased -->
 
 ```iron
 import os

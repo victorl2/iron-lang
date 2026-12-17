@@ -834,7 +834,7 @@ int iron_cond_timedwait_ms(iron_cond_t *cv, iron_mutex_t *lock, int timeout_ms) 
 static wchar_t *os_utf8_to_wide(const char *s, size_t len) {
     int n = MultiByteToWideChar(CP_UTF8, 0, s, (int)len, NULL, 0);
     wchar_t *w = (wchar_t *)malloc(((size_t)n + 1) * sizeof(wchar_t));
-    if (!w) return NULL;
+    if (!w) iron_oom_abort("OS: text for a system call");
     MultiByteToWideChar(CP_UTF8, 0, s, (int)len, w, n);
     w[n] = 0;
     return w;
@@ -843,7 +843,7 @@ static wchar_t *os_utf8_to_wide(const char *s, size_t len) {
 static char *os_wide_to_utf8(const wchar_t *w, int *out_len) {
     int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, NULL, 0, NULL, NULL);
     char *s = (char *)malloc(n > 0 ? (size_t)n : 1);
-    if (!s) return NULL;
+    if (!s) iron_oom_abort("OS: text from a system call");
     if (n > 0) WideCharToMultiByte(CP_UTF8, 0, w, -1, s, n, NULL, NULL);
     else s[0] = 0;
     if (out_len) *out_len = n > 0 ? n - 1 : 0;
@@ -870,22 +870,25 @@ void iron_os_utf8_args_free(char **v, int n) {
     free(v);
 }
 
-/* The variable's value as UTF-8 (malloc'd), or NULL when it is not set. */
+/* The variable's value as UTF-8 (malloc'd), or NULL when it is not set.
+ * NULL means only that: a copy that cannot be allocated stops the program
+ * (#1876), as every other allocation of the runtime does. */
 static char *os_getenv(const Iron_String *name, int *out_len) {
     wchar_t *wn = os_utf8_to_wide(iron_string_cstr(name), iron_string_byte_len(name));
-    if (!wn) return NULL;
     DWORD need = GetEnvironmentVariableW(wn, NULL, 0);
     if (need == 0) {
         bool unset = GetLastError() == ERROR_ENVVAR_NOT_FOUND;
         free(wn);
         if (unset) return NULL;
         char *empty = (char *)malloc(1);
-        if (empty) empty[0] = 0;
+        if (!empty) iron_oom_abort("OS: environment variable");
+        empty[0] = 0;
         if (out_len) *out_len = 0;
         return empty;
     }
     wchar_t *wv = (wchar_t *)malloc((size_t)need * sizeof(wchar_t));
-    if (!wv) { free(wn); return NULL; }
+    if (!wv) iron_oom_abort("OS: environment variable");
+    wv[0] = 0;  /* the value read as empty if the variable went away meanwhile */
     GetEnvironmentVariableW(wn, wv, need);
     free(wn);
     char *v = os_wide_to_utf8(wv, out_len);
@@ -898,7 +901,7 @@ static char *os_getenv(const Iron_String *name, int *out_len) {
     if (!v) return NULL;
     size_t n = strlen(v);
     char *copy = (char *)malloc(n + 1);
-    if (!copy) return NULL;
+    if (!copy) iron_oom_abort("OS: environment variable");
     memcpy(copy, v, n + 1);
     if (out_len) *out_len = (int)n;
     return copy;
@@ -988,7 +991,15 @@ static BOOL WINAPI os_console_handler(DWORD kind) {
 }
 
 void Iron_os_trap_shutdown_signals(void) {
-    SetConsoleCtrlHandler(os_console_handler, TRUE);
+    if (!SetConsoleCtrlHandler(os_console_handler, TRUE)) {
+        DWORD code = GetLastError();
+        char msg[256];
+        DWORD n = FormatMessageA(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
+                                 NULL, code, 0, msg, (DWORD)sizeof(msg), NULL);
+        while (n > 0 && (msg[n - 1] == '\n' || msg[n - 1] == '\r' || msg[n - 1] == ' ')) n--;
+        msg[n] = 0;
+        iron_panic_trap_signal("the console control events", (long)code, n > 0 ? msg : "unknown error");
+    }
 }
 #else
 static void os_shutdown_handler(int signo) {
@@ -1000,18 +1011,31 @@ static void os_shutdown_handler(int signo) {
     os_shutdown_signo = signo;
 }
 
-void Iron_os_trap_shutdown_signals(void) {
+/* Install the shutdown handler for one signal. A program that asked for
+ * the trap and did not get it would be killed in the middle of its work by
+ * the signal it believes it handles, so a refusal stops it here with the
+ * system's error (#1876). Not static: the unit test asks for a signal the
+ * system refuses. */
+void iron_os_trap_signal(int signo, const char *name) {
     struct sigaction sa;
     memset(&sa, 0, sizeof(sa));
     sa.sa_handler = os_shutdown_handler;
     sigemptyset(&sa.sa_mask);
     sa.sa_flags = SA_RESTART;
-    sigaction(SIGINT, &sa, NULL);
-    sigaction(SIGTERM, &sa, NULL);
+    if (sigaction(signo, &sa, NULL) != 0) {
+        int err = errno;
+        iron_panic_trap_signal(name, (long)err, strerror(err));
+    }
+}
+
+void Iron_os_trap_shutdown_signals(void) {
+    iron_os_trap_signal(SIGINT, "SIGINT");
+    iron_os_trap_signal(SIGTERM, "SIGTERM");
 }
 #endif
 
-int64_t Iron_os_shutdown_signal(void) { return (int64_t)os_shutdown_signo; }
+/* The first signal, or 0 for none; os.iron turns the 0 into null. */
+int64_t Iron_os__shutdown_signal(void) { return (int64_t)os_shutdown_signo; }
 
 int64_t Iron_os_pid(void) {
 #ifdef _WIN32
@@ -1022,9 +1046,13 @@ int64_t Iron_os_pid(void) {
 }
 
 /* os.iron: OS.exit(code). Flushes standard output and error and ends the
- * process with the status (truncated to 0..255 on POSIX). Drops, defers and
- * other tasks do not run: it is for fatal errors and command-line tools. */
-void Iron_os_exit(int64_t code) {
+ * process with the status. Drops, defers and other tasks do not run: it is
+ * for fatal errors and command-line tools. A status outside 0..255 is a
+ * panic: POSIX keeps the low 8 bits, so exit(256) would end the program
+ * with 0, which its caller reads as success (#1876). The site comes from
+ * the macro of iron_runtime.h. */
+void (Iron_os_exit)(int64_t code, const char *site_file, int site_line) {
+    if (code < 0 || code > 255) iron_panic_exit_code(site_file, site_line, code);
     fflush(stdout);
     fflush(stderr);
     exit((int)code);

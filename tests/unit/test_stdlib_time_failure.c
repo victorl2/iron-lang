@@ -35,7 +35,7 @@
 #include <unistd.h>
 
 void    Iron_os_trap_shutdown_signals(void);
-int64_t Iron_os_shutdown_signal(void);
+int64_t Iron_os__shutdown_signal(void);
 
 void setUp(void)    {}
 void tearDown(void) {}
@@ -198,9 +198,9 @@ void test_signal_whose_handler_runs_ends_the_sleep(void) {
  * that starts after the signal was handled is a whole one. */
 void test_sleep_after_a_trapped_signal_is_whole(void) {
     Iron_os_trap_shutdown_signals();
-    TEST_ASSERT_EQUAL_INT64(0, Iron_os_shutdown_signal());
+    TEST_ASSERT_EQUAL_INT64(0, Iron_os__shutdown_signal());
     raise(SIGTERM);
-    TEST_ASSERT_EQUAL_INT64(SIGTERM, Iron_os_shutdown_signal());
+    TEST_ASSERT_EQUAL_INT64(SIGTERM, Iron_os__shutdown_signal());
     /* A sleep after the signal was handled is a whole one: the signal is
      * recorded, not left pending. */
     int64_t before = mono_ms();

@@ -126,13 +126,19 @@ func main(args: [String]) {
         return run_workers(app, workers)
     }
     logger_info("serving").int("workers", workers).int("cpus", OS.cpu_count()).emit()
-    while OS.shutdown_signal() == 0 {
+    var signal = 0
+    while true {
+        val arrived = OS.shutdown_signal()
+        if arrived != null {
+            signal = arrived
+            break
+        }
         Time.sleep(50)
     }
 
     -- Shutdown: stop accepting, finish what is in flight (answers now say
     -- Connection: close), then release the database and the upstream pool.
-    logger_info("shutting down").int("signal", OS.shutdown_signal()).emit()
+    logger_info("shutting down").int("signal", signal).emit()
     HttpServer.close(server)
     poller.close()
     -- Each serving thread finishes the request it holds and stops.

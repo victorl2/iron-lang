@@ -3325,6 +3325,14 @@ if(Python3_EXECUTABLE)
                 $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
         set_tests_properties(test_float_text_round_trip PROPERTIES
             LABELS "stdlib" TIMEOUT 600 PASS_REGULAR_EXPRESSION "float_text OK")
+        # OS: an exit status outside 0..255 is a panic with the Iron line,
+        # and shutdown_signal() is null before a signal, 15 after SIGTERM
+        # and 2 after SIGINT (#1876).
+        add_test(NAME test_os_failure_convention
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/os_failure_convention.sh
+                $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
+        set_tests_properties(test_os_failure_convention PROPERTIES
+            LABELS "stdlib" TIMEOUT 600 PASS_REGULAR_EXPRESSION "os_failure_convention OK")
         # Map and a missing key: find(key) gives a V? for every value a map
         # copies out and is refused where it has no answer, and get(key)
         # stops the program with the Iron line (#1874).

@@ -26,7 +26,7 @@ func main() {
     println("a sleep without a signal is whole: {Time.now_ms() - before_whole >= 50}")
 
     OS.trap_shutdown_signals()
-    println("no signal yet: {OS.shutdown_signal()}")
+    println("no signal yet: {OS.shutdown_signal() == null}")
     IO.write_stdout("ready\n").expect("standard output is open")
     Time.sleep(3600000)
     println("the sleep ended, signal: {OS.shutdown_signal()}")

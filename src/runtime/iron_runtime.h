@@ -1071,6 +1071,20 @@ __attribute__((noreturn))
 #endif
 void iron_panic_random_float_range(const char *site_file, int site_line, double min, double max);
 
+/* OS.exit(code) with a status outside 0..255, and OS.trap_shutdown_signals()
+ * when the system refuses a handler (#1876). Definitions in iron_panic.c. */
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noreturn))
+#endif
+void iron_panic_exit_code(const char *site_file, int site_line, int64_t code);
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noreturn))
+#endif
+void iron_panic_trap_signal(const char *signal_name, long error_code, const char *error_text);
+#ifndef _WIN32
+void iron_os_trap_signal(int signo, const char *name);
+#endif
+
 /* The count of a fill(n, v), checked once before anything is allocated: a
  * negative count panics, and a count whose elements cannot be addressed is
  * an allocation failure rather than a size that wraps to a small one. */
@@ -2879,9 +2893,12 @@ Iron_List_Iron_String iron_runtime_args(void);
 bool        Iron_os_has_env(Iron_String name);
 Iron_String Iron_os_env_or(Iron_String name, Iron_String fallback);
 void        Iron_os_trap_shutdown_signals(void);
-int64_t     Iron_os_shutdown_signal(void);
+int64_t     Iron_os__shutdown_signal(void);
 int64_t     Iron_os_pid(void);
-void        Iron_os_exit(int64_t code);
+/* The site of the call is the last argument, supplied by the macro, as for
+ * the String operations that panic. */
+void        (Iron_os_exit)(int64_t code, const char *site_file, int site_line);
+#define Iron_os_exit(...) (Iron_os_exit)(__VA_ARGS__, IRON_SITE)
 int64_t     Iron_os_cpu_count(void);
 /* atomic.iron (iron_threads.c): a heap int64 operated on atomically. */
 int64_t     Iron_atomicnative_new(int64_t v);

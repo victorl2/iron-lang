@@ -2778,6 +2778,11 @@ void emit_foreign_method_prototypes(EmitCtx *ctx) {
         "Iron_int_",
         "Iron_int32_",
         "Iron_float_",
+        /* Every function of os.iron is declared in iron_runtime.h, and
+         * Iron_os_exit is a macro there that adds the site of the call
+         * (#1876): a second prototype written here would be expanded by
+         * that macro into one that does not parse. */
+        "Iron_os_",
         NULL
     };
     struct { const char *key; int value; } *emitted_fms = NULL;
