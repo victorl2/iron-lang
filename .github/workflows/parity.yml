@@ -10,9 +10,10 @@ on:
   workflow_dispatch: {}
 
 concurrency:
-  # A newer run on the same ref supersedes this one.
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # A run started by hand, or by Full CI, finishes: a later run on the same
+  # branch does not cancel it (#2188).
+  group: ${{ github.workflow }}-${{ github.run_id }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
