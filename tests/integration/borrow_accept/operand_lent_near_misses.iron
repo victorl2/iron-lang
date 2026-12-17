@@ -1,0 +1,83 @@
+-- Near misses of compile_fail/borrow/operand_lent_* (#1534): a method lends
+-- a place to a call of its own while it runs the function it was given, and
+-- the function changes something else, or the place is not one the
+-- function can reach.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func after(xs: [String], f: func() -> Void) -> Int {
+    f()
+    return xs[0].upper().len() + xs.len()
+}
+func total(xs: [Int], f: func() -> Void) -> Int {
+    f()
+    return xs[0] + xs.len()
+}
+func quiet() {
+}
+
+object Shelf {
+    var items: [String]
+    var other: [String]
+    init() {
+        self.items = [name(1), name(2)]
+        self.other = []
+    }
+    func run(f: func() -> Void) -> Int { return after(self.items, f) }
+    -- Lends a list of its own, which nothing else reaches.
+    func run_private(f: func() -> Void) -> Int {
+        val mine = [name(3), name(4), name(5)]
+        return after(mine, f)
+    }
+    -- Lends a copy.
+    func run_copy(f: func() -> Void) -> Int {
+        val mine = self.items.copy()
+        return after(mine, f)
+    }
+    -- Gives a function of its own choosing, not the one it was given.
+    func run_quiet(n: Int) -> Int { return after(self.items, quiet) + n }
+}
+
+object Tally {
+    var counts: [Int]
+    init() { self.counts = [1, 2, 3] }
+    func run(f: func() -> Void) -> Int { return total(self.counts, f) }
+}
+
+object Bag {
+    var items: [String]
+    init() { self.items = [name(1), name(2)] }
+    func each(f: func(String) -> Void) { self.items.forEach(f) }
+}
+
+var SPARE: [String] = []
+func fill_spare() { SPARE = [name(8)] }
+
+//iron:borrow
+func main() {
+    var s = Shelf()
+    var t = Shelf()
+    -- another field of the same object
+    println("{s.run(func() { s.other = [name(7)] })} {s.other.len()}")
+    -- the same field of another object
+    println("{s.run(func() { t.items = [name(7)] })} {t.items.len()}")
+    -- the lent list is the method's own
+    println("{s.run_private(func() { s.items = [name(7), name(8), name(9)] })} {s.items.len()}")
+    -- a copy is lent
+    println("{s.run_copy(func() { s.items = [name(7)] })} {s.items.len()}")
+    -- the change comes after the call
+    var hits = 0
+    println("{s.run(func() { hits += 1 })}")
+    s.items = [name(7), name(6)]
+    println("{hits} {s.items.len()}")
+    -- no function is given
+    println("{s.run_quiet(3)}")
+    -- a number replaced where it is frees nothing
+    var c = Tally()
+    println("{c.run(func() { c.counts[0] = 40 })}")
+    -- a function given by name that changes a global the method does not lend
+    println("{s.run(fill_spare)} {SPARE.len()}")
+    -- the closure reads the list that is lent and changes a local
+    val h = shared Bag()
+    var n = 0
+    h.each(func(x: String) { n += x.len() + h.items.len() })
+    println("{n}")
+}

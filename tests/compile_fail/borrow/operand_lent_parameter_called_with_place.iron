@@ -1,0 +1,23 @@
+-- #1534: the parameter is the function `run` calls, and it is given the
+-- place: `f(self.items)`. The closure replaces the list it was lent.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func after(xs: [String], f: func() -> Void) -> Int {
+    f()
+    return xs[0].upper().len() + xs.len()
+}
+object Shelf {
+    var items: [String]
+    init() { self.items = [name(1), name(2)] }
+    func run(f: func([String]) -> Int) -> Int {
+        return f(self.items)
+    }
+}
+//iron:borrow
+func main() {
+    var s = Shelf()
+    val total = s.run(func(xs: [String]) -> Int {
+        s.items = [name(7)]
+        return xs[1].upper().len() + xs.len()
+    })
+    println("{total}")
+}

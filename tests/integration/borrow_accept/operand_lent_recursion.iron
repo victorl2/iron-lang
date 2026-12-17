@@ -1,0 +1,61 @@
+-- #1534: functions that call themselves with the function they were given.
+-- What such a function lends is named once, not once for each level of the
+-- recursion, and the closures here change nothing that is lent.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func after(xs: [String], f: func() -> Void) -> Int {
+    f()
+    return xs[0].upper().len() + xs.len()
+}
+
+object Node {
+    var value: Int
+    var items: [String]
+    var kids: [shared Node]
+    init(v: Int) {
+        self.value = v
+        self.items = [name(v), name(v + 1)]
+        self.kids = []
+    }
+}
+
+-- A walk of a tree that hands each value to the function.
+func visit(n: shared Node, f: func(Int) -> Void) {
+    f(n.value)
+    var i = 0
+    while i < n.kids.len() {
+        visit(n.kids[i], f)
+        i += 1
+    }
+}
+
+-- The two function parameters change places at each level.
+func turns(f: func() -> Void, g: func() -> Void, d: Int) -> Int {
+    var t = 0
+    if d > 0 { t += turns(g, f, d - 1) }
+    f()
+    return t + 1
+}
+
+-- `g` is handed down and never run while a list is lent.
+func walk(n: shared Node, f: func() -> Void, g: func() -> Void, d: Int) -> Int {
+    var t = 0
+    if d > 0 { t += walk(n.kids[0], f, g, d - 1) }
+    return t + after(n.items, f)
+}
+
+//iron:borrow
+func main() {
+    val root = shared Node(1)
+    root.kids.push(shared Node(2))
+    root.kids[0].kids.push(shared Node(3))
+    var out: [Int] = []
+    visit(root, func(v: Int) { out.push(v) })
+    println("{out.len()} {out[0]} {out[2]}")
+    var hits = 0
+    println("{turns(func() { hits += 1 }, func() { hits += 10 }, 3)} {hits}")
+    var seen = 0
+    println("{walk(root, func() { seen += 1 }, func() { seen += 100 }, 2)} {seen}")
+    -- the list that is replaced is not the one `walk` lends while `f` runs
+    var other = [name(5)]
+    println("{walk(root, func() { other = [name(6), name(7)] }, func() { seen += 100 }, 1)} {other.len()}")
+}

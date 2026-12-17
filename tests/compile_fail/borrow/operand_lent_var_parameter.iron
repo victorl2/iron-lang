@@ -1,0 +1,17 @@
+-- #1534: `each` lends the list of its `var` parameter while it runs the
+-- function it was given.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func after(xs: [String], f: func() -> Void) -> Int {
+    f()
+    return xs[0].upper().len() + xs.len()
+}
+object Bag {
+    var items: [String]
+    init() { self.items = [name(1), name(2)] }
+}
+func each(var b: Bag, f: func() -> Void) -> Int { return after(b.items, f) }
+//iron:borrow
+func main() {
+    var b = Bag()
+    println("{each(b, func() { b.items = [name(7)] })}")
+}

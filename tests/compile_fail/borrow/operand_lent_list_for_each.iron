@@ -1,5 +1,5 @@
--- Known gap (#1522, #1534): the method lends its own list by value to
--- `forEach` and gives it the function it was given, which replaces the list.
+-- #1534: the method lends its own list by value to `forEach` and gives it
+-- the function it was given, which replaces the list.
 func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 func width(k: String, n: Int) -> Int { return k.upper().len() + n }
 func drain(var xs: [String]) -> Int {

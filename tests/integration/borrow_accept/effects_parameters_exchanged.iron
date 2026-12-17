@@ -1,0 +1,39 @@
+-- #1534: a function that calls itself with two `var` parameters exchanged
+-- finds what it changes in the other order at each pass over it (`b`, `a`,
+-- then `a`, `b`). The two orders were taken for two lists and the passes
+-- never ended: `ironc check` did not return on this program, in any mode,
+-- as soon as a loop or a call asked what `pile` changes.
+func pile(var a: [Int], var b: [Int], d: Int) -> Int {
+    var t = 0
+    if d > 0 { t += pile(b, a, d - 1) }
+    a.push(d)
+    return t + a.len()
+}
+
+-- The same through two functions that call each other.
+func left(var a: [Int], var b: [Int], d: Int) -> Int {
+    if d > 0 { return right(b, a, d - 1) + 1 }
+    a.push(d)
+    return a.len()
+}
+func right(var a: [Int], var b: [Int], d: Int) -> Int {
+    b.push(d)
+    if d > 0 { return left(b, a, d - 1) + 1 }
+    return b.len()
+}
+
+//iron:borrow
+func main() {
+    val x = [1]
+    var y = [2]
+    var z = [3]
+    var n = 0
+    for v in x {
+        n += v + pile(y, z, 3)
+    }
+    println("{n} {y.len()} {z.len()}")
+    for v in x {
+        n += v + left(y, z, 2)
+    }
+    println("{n} {y.len()} {z.len()}")
+}

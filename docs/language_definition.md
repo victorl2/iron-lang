@@ -5515,8 +5515,60 @@ The rule in full:
   held to it for a receiver that is an element or lies behind a handle,
   whose address the change ends. An object behind a `shared` handle is
   exempt as a receiver: the method keeps it alive while it runs.
+- A function that is given a function is held to what it lends while
+  that function may run. When it hands the function on (its parameter, a
+  `val` the parameter was put in, or a lambda that calls it) to a call of
+  its own, or calls it, every place that call holds by value or by address
+  is in use while the function runs, when the place lies under the
+  receiver, under a `var` parameter, under a global, or behind a pointer or
+  a handle. A call
+  that gives such a function a lambda, written there or kept in a `val`,
+  or a function by name, may not have it change that place (`E0377`; the
+  program after this list).
+  The same holds through any number of calls: a function that passes its
+  function parameter to such a function lends what that one lends. Whether the inner
+  call runs the function before it is done with the place is not asked.
+  When the function is given a part of a value and not a variable
+  (`visit(n.kids[i], f)`), what it lends of that part is lent of every
+  value of the part's type. A function value of another origin (read from
+  a field, an element or a `var`, the result of a call) counts there as
+  changing every global and every local that a closure or a pointer
+  shares, and nothing else.
 - A call through an interface does what the methods that implement it in
   the program do.
+
+A function that lends a place of its receiver while it runs the function
+it is given:
+
+<!-- doctest-expect-error: E0377 -->
+```iron
+func after(xs: [String], f: func() -> Void) -> Int {
+    f()
+    return xs[0].len()
+}
+
+object Shelf {
+    var items: [String]
+    init() {
+        self.items = ["a long enough name"]
+    }
+    func run(f: func() -> Void) -> Int {
+        return after(self.items, f)
+    }
+}
+
+//iron:borrow
+func main() {
+    var s = Shelf()
+    val n = s.run(func() {
+        s.items = []
+    })
+    println("{n}")
+}
+```
+
+`run` lends `s.items` to `after`, which runs the closure and then reads the
+list the closure replaced.
 
 *Operands kept in compiled code.* The rule above is the checker's, and
 the checker runs only where it is asked to (section 6.9). A program it
@@ -6617,11 +6669,12 @@ function of the standard library is unverified, so calls into it pass.
 
 A `type = "lib"` package (section 10.2) is used through its `.iron-stub`,
 which has no bodies, so the library's build writes there what the checker
-found. The second line of the stub is `-- iron-stub-borrow: 7`, the version
+found. The second line of the stub is `-- iron-stub-borrow: 8`, the version
 of this format (a stub of format 2, which lacks only the items `writes`,
 `result>a` and `replaces`, is still read, and so is one of format 4,
-which lacks only the capabilities, and one of format 6, which lacks only
-the lists of changes described below). Above each public function and method stands
+which lacks only the capabilities, one of format 6, which lacks only
+the lists of changes described below, and one of format 7, which lacks only
+their `lends` items). Above each public function and method stands
 `//iron:stamp verified`, `//iron:stamp vouched` or
 `//iron:stamp unverified`, and the `//iron:summary` that was inferred when
 it is not the default. ` full` follows `verified` or `vouched` when the
@@ -6698,6 +6751,19 @@ The line is `none`, `all`, or items separated by spaces:
 | `calls(I.m)` | whatever the method `m` of the library's interface `I` changes in the types of the program that implement it |
 | `blocks` | whatever a `drop` or `copy` block of the program changes: the function copies or ends a value of an interface, a function type or a type parameter |
 
+After the changes, and after `all` too, come the places the function lends
+to a call of its own while a function it is given may run (section 6.9.7).
+They are no changes:
+
+| Item | While the function given for parameter `N` runs (`_`: any function it is given), the function holds |
+|---|---|
+| `lends(N)PLACE` | the value of `PLACE` |
+| `lends_address(N)PLACE` | the address of `PLACE`, which a change of the list, map, optional or handle around it ends |
+
+`PLACE` is `self PATH`, `param(M) PATH`, `global(NAME) PATH` or
+`handle{T} PATH` as above (written without the space), or `any` for a
+place the stub cannot write.
+
 `PATH` is the steps from there to the place, each after the type of the
 value it is taken from: `{T}.field`, `{T}[]` for an element; a place that
 is reached with no step is written `{T}`, its own type. The types these
@@ -6719,7 +6785,11 @@ build could not write in this form (`all`: more than 64 places, or a type
 the stub cannot name, such as a type of another package or an instance of a
 generic type), counts as changing anything: every operand in use across a
 call of it is `E0377`. This is so for every function of a stub older than
-format 7; building the library again writes the lines. For `calls(I.m)`,
+format 7; building the library again writes the lines. A function of such a
+stub, of a stub of format 7, or with a list that cannot be read also counts
+as lending any place while it runs a function it is given: a lambda or a
+named function given to it may then change no place that a reference
+reaches. For `calls(I.m)`,
 an implementation in the program that changes its receiver or a `var`
 parameter also counts as changing anything, since the stub does not say
 which value the library calls it on.
@@ -6828,12 +6898,15 @@ body. It is not a proof about the program, for these reasons:
   guarantee, a declared summary is taken at its word, and so is the body of
   a `//iron:noborrow` function.
 - **Some flows are not followed yet.**
-  - For operands in use (section 6.9.7): a function that lends by value
-    a place behind `self`, a `var` parameter, a pointer or a handle to a
-    call that runs a function value, when that function value changes the
-    place, and a function kept in a field behind `self` or a handle that
-    replaces the field while it runs. Such a call is accepted and reads
-    freed memory.
+  - For operands in use (section 6.9.7): a function that lends a place
+    behind `self`, a `var` parameter, a pointer or a handle to a call that
+    runs a function value it did not receive as a parameter (one kept in a
+    field, an element or a `var`, or returned by a call) or that is its
+    parameter after it went through such a place, when that function
+    value changes the place, and a function kept in a field behind `self` or
+    a handle that replaces the field while it runs. Such a call is accepted;
+    the compiled code keeps the operand, so it does not read freed memory
+    ("Operands kept in compiled code").
   - A pointer to an element of a growable list that a function without a
     body leaves in storage of its caller, unless its declared summary says
     `stale(a)`.
@@ -7371,8 +7444,8 @@ and the file is committed with the code. Nobody writes it by hand.
 ```text
 # Borrow-check contracts of the public functions of this package (manual 6.9.17).
 # Written by `iron check --update-contracts`: commit it with the code, do not edit it.
-format 7
-rules 151
+format 8
+rules 156
 
 Slot.init() verified full
 Slot.set(x: *P) verified full: writes(self), x>self, replaces(x>self)

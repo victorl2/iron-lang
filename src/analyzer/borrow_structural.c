@@ -1904,18 +1904,38 @@ static Effect *compute_effects(const Iron_Node *decl, Iron_OperandWrite **writes
     return effect_set_take(&w.found);
 }
 
+/* The same entries as the pass before found, in any order: a function
+ * that calls itself with two parameters exchanged (`walk(g, f)` in
+ * `walk(f, g)`) lists `runs(1) runs(2)` in one pass and `runs(2) runs(1)`
+ * in the next, for ever, and the passes never ended. No entry is in a list
+ * twice (add_write). */
 static bool writes_stable(const Iron_OperandWrite *before, const Iron_OperandWrite *now) {
-    if (arrlen(before) != arrlen(now)) return false;
-    for (int i = 0; i < (int)arrlen(now); i++)
-        if (!iron_borrow_operand_writes_same(&before[i], &now[i])) return false;
+    int n = (int)arrlen(now);
+    if ((int)arrlen(before) != n) return false;
+    for (int i = 0; i < n; i++) {
+        if (iron_borrow_operand_writes_same(&before[i], &now[i])) continue;
+        bool found = false;
+        for (int k = 0; !found && k < n; k++) found = iron_borrow_operand_writes_same(&before[k], &now[i]);
+        if (!found) return false;
+    }
     return true;
 }
 
-/* The same effects as the pass before found, flags included? */
+/* The same effects as the pass before found, flags included, in any
+ * order: the order is the one they were found in, and a function that
+ * calls itself with two `var` parameters exchanged (`walk(b, a)` in
+ * `walk(a, b)`) finds them in the other order at each pass. No effect is
+ * in a list twice (add_effect). */
 static bool effects_stable(const Effect *before, const Effect *now) {
-    if (arrlen(before) != arrlen(now)) return false;
-    for (int i = 0; i < (int)arrlen(now); i++)
-        if (!same_effect(&before[i], &now[i]) || before[i].kept != now[i].kept) return false;
+    int n = (int)arrlen(now);
+    if ((int)arrlen(before) != n) return false;
+    for (int i = 0; i < n; i++) {
+        if (same_effect(&before[i], &now[i]) && before[i].kept == now[i].kept) continue;
+        bool found = false;
+        for (int k = 0; !found && k < n; k++)
+            found = same_effect(&before[k], &now[i]) && before[k].kept == now[i].kept;
+        if (!found) return false;
+    }
     return true;
 }
 

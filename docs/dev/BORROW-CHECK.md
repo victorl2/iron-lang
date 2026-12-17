@@ -2436,6 +2436,113 @@ has no element, optional or handle step is not affected either
 (`p.bump(f(p))`, `xs.push(f(xs))`): the callee sees the place as the later
 operand left it.
 
+**A place lent while a given function runs (#1534).** The callee check
+above compares what a call's own callee changes with the operands the call
+lends. It did not see `s.run(func() { s.items = [..] })` where `run(f)`
+does `after(self.items, f)`: in `main` the call lends nothing that is
+changed, and in `run` the function is a parameter. The list of changes of
+a function now carries the missing fact as an entry of its own,
+`IRON_OPW_LENDS`: "while the function given for parameter `index` runs, a
+call of mine holds the place `base` + steps, by value or by address".
+
+- *Written* by `lend_visit`, for every call in the body of a function
+  that has a parameter of function type. The call's holds are computed as
+  the checker computes them (`call_operands`, `call_holds`, the same code
+  `check_call_in` runs). For each argument that is the function's own
+  parameter (itself, through a `val`, or run by a lambda written in the
+  argument or kept in a `val`), every hold that a function from outside
+  could reach is an entry: a place under `self`, a `var` parameter, a
+  global, or behind a pointer or a handle. The same when the parameter is
+  the function that is called and is given the place (`f(self.items)`).
+  A private local, a parameter
+  passed by value and a `val` global are not. Whether the callee runs the
+  function is not asked, as for a lambda written at a call. The place keeps
+  its root where the caller knows it (`lend_place`: the receiver, a global,
+  a parameter, one passed by value included when the place is behind the
+  handle it holds), so that the caller compares `s.items` with `s.other` by
+  path and not by type; only a place behind a handle that a local holds is
+  named by the type behind the handle. A callee's own `lends` entries are
+  placed through the call (`lend_hold`) and written again for the caller
+  when the function they wait for is the caller's parameter, so the fact
+  passes through any number of calls and through an interface signature
+  (the union of its implementations). When the callee was given a variable
+  (the caller's parameter, `self`, a global) the entry keeps the callee's
+  steps under that variable. When it was given a part of a value
+  (`visit(n.kids[i], f)`) the entry is written by type: the callee's steps
+  of some value of the part's type (`Hold.part_of`). Placing them under
+  the part's path would add steps at each pass for a function that calls
+  itself (`n.kids[..].kids[..]`) until the path is cut and the entry
+  becomes "any place", which rejected a plain walk of a tree with a
+  collecting closure. So an entry never grows, and the passes of
+  `borrow_structural.c` end; more than 16 entries, a path deeper than the
+  8 steps kept, a step whose type is not known, and a lambda too deep to
+  read become "any place" (`base` `IRON_OPW_ALL`), which meets every
+  change made through a reference.
+- *The passes end.* `writes_stable` and `effects_stable` compared two
+  lists entry by entry in order. A function that calls itself with two
+  parameters exchanged lists `runs(1) runs(2)` in one pass and
+  `runs(2) runs(1)` in the next, and with two `var` parameters the effects
+  `b`, `a` and then `a`, `b`: `ironc check` did not end on such a program
+  once something asked for the list, before this change and without any
+  `lends` entry (`borrow_accept/effects_parameters_exchanged`, which did
+  not end in any mode). The lists are compared as sets.
+- *Asked only where a function is given.* `check_lends` reads the callee's
+  list, which computes it; a call none of whose arguments can carry a
+  function (`carry_function`: a function type, a type that is not known, or
+  a lambda written in the argument) does not ask.
+- *Not a `for` loop.* A callee that runs its parameter in the body of a
+  `for` loop over a place of its receiver holds that place as a loop does,
+  not as a call does: the loop rule lets the function push to the list
+  around the one that is iterated (`each` in
+  `borrow_accept/structural_element_path_near_misses`), which a call that
+  is lent the inner list does not. An entry would need the loop's own
+  comparison; none is written, the loop stays with B3 ("callback
+  invocation through an unknown function value") and the pin stops the
+  program.
+- *Not the views of a `match`.* The `val` rule below is the operand
+  rule's. The view rule reports a change it is sure of and leaves the rest
+  to the pin; it reads the same lists and is kept out (`g_view_walk`).
+- *Read* by `check_lends` at every call whose callee has such an entry:
+  the place becomes a hold of the call (`Hold.lender`), and the changes of
+  the function given are compared with it by the code that compares a
+  lambda with an operand (`later_sink`, `change_hits`): the body of a
+  lambda written at the call or kept in a `val`, the list of a function
+  given by name. A function value of any other origin counts as a change
+  of a global and of a shared local only, as it does for an operand.
+- The same `val` rule now holds for the operands of the call itself:
+  `after(h.items, cb)` with `val cb = func() { h.items = [..] }` was
+  accepted, and is the same lambda as one written at the call. It holds
+  too where such a `val` is given to a callee that runs its parameter
+  (`callee_changes`: `apply(cb)` inside a lambda given to the call).
+- *Not followed:* the parameter after it went through a `var`, a list, a
+  field, the result of a function or the parameter of a lambda kept in a
+  `val`. The callee then runs "a function value" and the caller is not
+  told; pinned in `tests/integration/borrow_operand_gaps/parameter_*`.
+  Rejecting there means taking every function value in a function that
+  has a function parameter for that parameter, which is part of the
+  question left open on #1522.
+- *Rejected and correct:* `s.run(f)` where `f` is a parameter of the
+  function that makes the call and `s` is a local that a closure shares:
+  `f` is a function value, and a function value counts as reaching every
+  shared local, as it does for an operand.
+- *In a stub* the entries are written after the changes
+  (`lends(N)PLACE`, `lends_address(N)PLACE`, format 8) and after `all`. A
+  stub of format 7 or older, and a list that cannot be read, lend any
+  place while any function they are given runs.
+
+Fixtures: `compile_fail/borrow/operand_lent_*` (17, two of them the former
+gap fixtures), `operand_callee_lambda_kept_in_val`,
+`operand_callee_val_lambda_given_on`,
+`borrow_accept/operand_lent_near_misses` (10 near misses) and
+`operand_lent_recursion` (a tree walk, exchanged parameters), the cases
+`lent_*` of `stub_changes.sh`, and the area `operandlent` of
+`prog_fuzz.py borrow` (the test `prog_fuzz_borrow_operands_lent`), whose
+model draws where the place is (receiver, handle parameter, `var`
+parameter, through a second function, given to the parameter itself), how
+the parameter reaches the inner call (itself, through a method, a lambda,
+a `val`, `forEach`, a helper, recursion), how the caller
+gives the function, and six near misses.
+
 **Kept in generated code (owner decision on #1522, 2026-12-14).** The rule
 rejects where the checker runs. Where it does not, and where the rule
 misses the change (see "Not followed"), the generated code keeps the
@@ -2696,7 +2803,7 @@ The parts:
 |---|---|---|
 | What a function changes | `Iron_OperandWrite` in the effect slot of `borrow_structural.c` (`EffectSlot.writes`), filled by `iron_borrow_operand_write_visit` in the same walk and closed over calls in the same fixpoint | a list of at most 64 places (a parameter, `self`, a named global, what a handle of a given type refers to, with up to 8 steps and the type at each step); more than that, or a path too deep, becomes "everything" |
 | A function without a body | `iron_borrow_operand_write_summary` | what its declared summary says it writes; for an interface method, the union over the methods that implement it; for a declaration of a library stub, the list its `//iron:changes` line states (`stub_changes`), and "everything" without one |
-| What a library stub states | `iron_borrow_operand_changes_text`, written by `borrow_stub.c` above each function, method, `init`, block and interface method (format 7) | the list as the library's build inferred it, item for item, with the type at each step spelled as in source, and the two markers `calls(I.m)` and `blocks` for what only the consumer's program knows |
+| What a library stub states | `iron_borrow_operand_changes_text`, written by `borrow_stub.c` above each function, method, `init`, block and interface method (format 7; the `lends` items format 8) | the list as the library's build inferred it, item for item, with the type at each step spelled as in source, and the two markers `calls(I.m)` and `blocks` for what only the consumer's program knows |
 | The cache | `iron_borrow_structural_effects_hash` mixes `iron_borrow_operand_writes_hash` | a callee whose list of changes differs gives its callers another key |
 | The rule | `iron_borrow_rule_operands` | holds of the earlier operands (by value or by address), changes of each later operand mapped through its arguments, then the operation's own callee against what it holds by value |
 
@@ -3625,7 +3732,7 @@ The table includes missed diagnostics and rejections of correct programs.
 | Empty list warning | Fields, parameters, globals and locals passed by name, addressed or captured can be changed through another name. Reassignment and potentially growing methods discard the fact. A length that may guard access also discards it. A length used only for printing or for the index of the same list preserves the fact. |
 | B2 | E0325 handles repeated awaits on every build. A user-defined method can reorder a list parameter between awaits, even if the method is named `len` or `is_empty`. B2 does not follow a handle in an element whose index is anything but proven integer function calls or `+`, `-`, `*`, `/`, `%` of integer literals, local bindings and fields of local values that no closure mentions and whose address is not taken (`index_known` in `borrow_consume.c`), or a handle a callee ends without proving the end on every path compatible with a known argument or with a later test of the immutable binding given for its entry test, in a place its summary names (`borrow_takes.c`: a parameter, fields of it, and at most one element at a literal or value-parameter index, not used again after the take and not mentioned by a closure or handed on); a lambda kept by a function value or by a callee without a body or a declared summary |
 | B3 | **rejected and right to run:** a change of one element of a list, or of a list inside it, under a loop over a list inside another element of the same list (`for s in xss[0] { xss[1].clear() }`): an element is named without its index (#1764; `for_iface_list_pin_ok`); a value whose type has a `drop` or `copy` block that changes a list, mentioned whole inside a loop over that list in a way that in fact runs neither block (moved into a result, returned, the receiver of a built-in method that copies nothing such as `cs.len()`): the blocks are placed by type, not by flow (`iron_borrow_blocks_at`); a value of an interface, function or generic type stands for every block of the program; **accepted and wrong:** a second name of an object that is not a followed copy: a local `val` copy of a global `var` handle when a statement after it in its block may assign the global, awaits a task, or mentions the copy in a lambda, a task or a `defer`, or when the function runs a function it is given (`for_global_copy_assigned_later`, `for_global_copy_named_in_lambda`, `for_global_copy_function_parameter`); a global `val` that copies a global `var`; a handle read out of a field of a global or of any other storage (`val k = holder.h`, then a loop over `k.list` and a change of `holder.h.list`: #1731 is the same question for the thread rule and is the owner's; `for_handle_from_global_field`); all four in `elide_parity_known.txt`, the generated test counts them as `global_handle_copy` (#1769); a function of a library stub that runs the function it is given inside a loop over a global of the library, when the function given changes that global through another function of the library: the stub has no body to read the loop from (#1760); a function of a library stub that loops over a list of its `var` parameter or behind a handle it is given and changes the same list through a global of the library, called by a consumer with that global: the stub does not state what the function holds while it makes a change (#1770); a list a method changes when it is called through an interface (`gpoke.poke()` with `Wiper.poke` popping a global list) while a loop or a lent element holds the list: B3 reads what a body changes, and the signature has no body; its summary's `globals(w: g)` also counts element and field writes, so reading it would reject a method that only assigns `g[0].v` (`iface_effects` in the generated test); a `shared` list in a field iterated by a `for` loop and changed in its body: the field may be given another list (`start_for`; `rc_list_field` in the generated test); callback invocation through an unknown function value, including during a `nocopy` loan; an element replaced, or a list stored in it changed, under a loop over the list (#1538) by any of the three before (an interface method, a `shared` list in a field, a function value) or by a function without a body: where a change of the list stops at the pin at run time, this reads freed memory (`tests/integration/borrow_for_element_gaps/`); an interface variable replaced during one of its methods by anything but an assignment written in a closure that the method runs, or a call in that closure of a function that may assign the global as a whole (an inferred mark on its `globals(w: g)` entry, kept through callers; a declared summary or a library stub does not carry it): see the gap table; lists reached through an unresolved pointer field or through a function value whose body is not known; a list iterated while a closure runs by a method the callee hands both on to (`iron_borrow_param_iterated_during` follows functions), or through a path longer than one field of the receiver; a function value that one call keeps and a later call runs (`keep(clear_names)`, then `fire()` in a loop over the list `clear_names` replaces): a function given to the call that runs it is followed (#1723), and so is a local `val` bound to a named function, a lambda or a parameter (#1763); one read out of a `var`, a global, a field or an element, the result of a call, and a parameter of a lambda bound to a `val` is not, since what it changes is not known where it is run, with the library's source or through its stub (#1740, #1763; `for_kept_function_run_later`, `for_function_from_list_element`, `for_function_from_call_result`, in `elide_parity_known.txt`) |
-| B3, operands in use | **accepted and wrong:** a callee that lends by value a place behind `self`, a `var` parameter, a pointer or a handle to a call that runs a function value and then uses what it was lent, when the function value reaches that place (`run(f)` doing `after(self.items, f)` with `f` a closure that replaces `items` of the same object; a closure kept in a field of the object). A function's list of changes says which of its parameters it runs, not which places it lends while it runs them, and without that fact the only sound answer is to reject every such call, which rejects methods of the standard library (`MlDataLoader.next`, `MlDataset.get_batch`). The same holds for a method that gives the function it was given to `forEach` on its own list, and for a closure kept in a field behind a handle or `self` that replaces the field while it runs (#1542). Pinned in `tests/integration/borrow_operand_gaps/` (accepted, and valgrind reports the read). A lent global and a lent local that a closure or a pointer shares are rejected. **Rejected and correct:** as a later operand, a call of a function value is taken to change everything it could reach (globals, locals a closure or a pointer shares, places behind `self`, a `var` parameter, a pointer or a handle), so a call that runs a harmless one while such a place is in use is rejected; a place reached through a pointer kept in a binding is compared by type, not by what the pointer was taken from, which rejects more than needed. Through a library stub (#1635): a function whose list the stub writes as `all` (a type the stub cannot name, more than 64 places), every function of a stub older than format 7, and a function that calls a method of a library interface which a type of the program implements with a change of its receiver or of a `var` parameter, count as changing everything, where the same program with the library's source is compared place by place. A program built with the checker off is not checked at all: the same calls read freed memory there (#1522) |
+| B3, operands in use | **accepted and wrong:** a callee that lends by value a place behind `self`, a `var` parameter, a pointer or a handle to a call that runs a function value the callee did not receive as a parameter (one kept in a field of the object, an element, a `var`, the result of a call) and then uses what it was lent, when the function value reaches that place (`total()` doing `after(self.items, self.hook)` with the hook a closure that replaces `items` of the same object). No fact about the callee helps there: either every call that lends such a place while an unseen function value runs is rejected, which rejects methods of the standard library (`MlDataLoader.next`, `MlDataset.get_batch`), or the gap stays; it waits for the owner's answer on #1522. The same holds for a closure kept in a field behind a handle or `self` that replaces the field while it runs (#1542), and for a function parameter that the callee runs after it went through a `var`, a list, a field, a function's result or the parameter of a lambda kept in a `val` (`parameter_*`). All are pinned in `tests/integration/borrow_operand_gaps/` (accepted; the keep-alive of the generated code makes them memory-safe in every mode). When the function value is the callee's own parameter the caller is told (`lends`, #1534) and the call that knows the function is rejected. A lent global and a lent local that a closure or a pointer shares are rejected. **Rejected and correct:** as a later operand, a call of a function value is taken to change everything it could reach (globals, locals a closure or a pointer shares, places behind `self`, a `var` parameter, a pointer or a handle), so a call that runs a harmless one while such a place is in use is rejected; a place reached through a pointer kept in a binding is compared by type, not by what the pointer was taken from, which rejects more than needed. Through a library stub (#1635): a function whose list the stub writes as `all` (a type the stub cannot name, more than 64 places), every function of a stub older than format 7, and a function that calls a method of a library interface which a type of the program implements with a change of its receiver or of a `var` parameter, count as changing everything, where the same program with the library's source is compared place by place. A program built with the checker off is not checked at all: the same calls read freed memory there (#1522) |
 | The always-on view check (E0370) | a global list changed by a function the code calls by name, or by a chain of them, while a view of it is live: the check follows direct changes, `var` arguments and lambdas at the call only (`view_callee` in the generated test). A function's summary says `globals(w: g)` as a "may" fact, and E0370 is on every build: reporting it would reject correct programs that compile today |
 | B4 | field-specific results of opaque multi-field constructors and callees; individual origins in a list with mixed elements or unknown mutations; a lambda that stores its own parameter in a global, unless it is held by a `val`, or by a `var` that is never assigned, and called by that name, or the callee proves the direct short-lived argument described below |
 | B7 | a second holder of a strong handle reached through storage or with uncertain identity; a global written through a pointer to it that was stored first (a write is recorded for a method on the global whose summary says `restructures(self)`, `x>self` or `writes(self)`, and for `f(global)` with `writes(a)`); a read through a callee whose summary says `globals(r)` without names (only a declaration in the program can say so: the standard library names its globals, and a stub repeats what the library declared); a write through a handle read out of a global, by a function given it or through a copy of it (`touch(g)`, `val c = g; c.v = 1`): it is a write of nothing the rule follows, so a task and another thread that both do it are accepted (#1731; `1731_global_handle_argument` in `thread_fuzz.py`); state a C library shares between its callers without a lock and without a main-thread rule (raylib's random generator: a lone task that uses it is correct, so only `main-thread` functions are reported); a function value a task calls whose function the task cannot see: a parameter of the function around the task, an element of a list of functions or a `var` declared before it, the result of a call whose callee names no function (a function the task names, and a `val` around it bound to a named function or a lambda, are followed, #1763): the globals it touches are not the task's, so a race through it is accepted; stores to undeclared fields and conversions to undeclared interfaces carry no thread-safety promise |

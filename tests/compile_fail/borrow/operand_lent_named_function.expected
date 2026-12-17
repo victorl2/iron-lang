@@ -1,0 +1,1 @@
+error[E0377]: `G.items` is in use by `Shelf.run` while it runs the function it is given, and the function changes it

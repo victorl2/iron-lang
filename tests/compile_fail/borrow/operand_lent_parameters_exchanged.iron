@@ -1,0 +1,31 @@
+-- #1534: `walk` calls itself with its two function parameters exchanged,
+-- so either may run while `n.items` is lent. (The passes that list what a
+-- function changes did not end on this program: the two orders of the
+-- same entries were taken for two lists.)
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func after(xs: [String], f: func() -> Void) -> Int {
+    f()
+    return xs[0].upper().len() + xs.len()
+}
+object Node {
+    var items: [String]
+    var kids: [shared Node]
+    init() { self.items = [name(1), name(2)]
+        self.kids = [] }
+}
+func walk(n: shared Node, f: func() -> Void, g: func() -> Void, d: Int) -> Int {
+    var t = 0
+    if d > 0 { t += walk(n, g, f, d - 1) }
+    return t + after(n.items, f)
+}
+func walk2(n: shared Node, f: func() -> Void, g: func() -> Void, d: Int) -> Int {
+    return walk(n, g, f, d) + after(n.kids[0].items, g)
+}
+//iron:borrow
+func main() {
+    val root = shared Node()
+    var hits = 0
+    val a = walk(root, func() { hits += 1 }, func() { hits += 2 }, 0)
+    val b = walk(root, func() { hits += 1 }, func() { root.items = [name(7)] }, 0)
+    println("{a} {b} {hits}")
+}

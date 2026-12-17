@@ -1,0 +1,22 @@
+-- Known gap of "operands in use" (#1534, BORROW-CHECK.md "Not followed"):
+-- `run` lends `b.items` to `after` while a function value runs that the
+-- checker does not follow back to the parameter `f`: it is read out of a list the parameter was put in.
+-- The caller gives a plain lambda and is not told. Accepted; the list is
+-- pinned for the call, so the program stops instead of reading freed memory.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func after(xs: [String], f: func() -> Void) -> Int {
+    f()
+    return xs[0].upper().len() + xs.len()
+}
+object Bag {
+    var items: [String]
+    init() { self.items = [name(1), name(2)] }
+}
+func main() {
+    val h = shared Bag()
+    println("{run(h, func() { h.items = [name(7)] })}")
+}
+func run(b: shared Bag, f: func() -> Void) -> Int {
+    val fs = [f]
+    return after(b.items, fs[0])
+}
