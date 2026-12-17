@@ -1,0 +1,24 @@
+-- A second binding of the handle, made by the turn, is the same object in
+-- every turn (#1830).
+object Ledger {
+    var entries: [Int]
+    init() {
+        self.entries = []
+    }
+    func add(x: Int) {
+        self.entries.push(x)
+    }
+    readonly func size() -> Int {
+        return self.entries.len()
+    }
+}
+
+//iron:borrow
+func main() {
+    val ledger = shared Ledger()
+    for i in range(200000) parallel {
+        val mine = ledger
+        mine.add(i)
+    }
+    println("{ledger.size()}")
+}

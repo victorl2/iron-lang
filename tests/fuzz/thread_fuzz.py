@@ -2,9 +2,9 @@
 """The thread rule (B7) against its reference model (#1211,
 tests/fuzz/thread_model.py).
 
-    thread_fuzz.py run IRONC OUTDIR FIRST COUNT [-jN] [--reduce] [--handles] [--closures] [--globals] [--blocks] [--values] [--unfollowed] [--deep] [--objects] [--takes] [--places]
+    thread_fuzz.py run IRONC OUTDIR FIRST COUNT [-jN] [--reduce] [--handles] [--closures] [--globals] [--blocks] [--values] [--unfollowed] [--deep] [--objects] [--takes] [--places] [--parallel]
     thread_fuzz.py suite IRONC OUTDIR        fixed seeds and the stored cases
-    thread_fuzz.py show SEED [--handles] [--closures] [--globals] [--blocks] [--values] [--unfollowed] [--deep] [--objects] [--takes] [--places] [--single]
+    thread_fuzz.py show SEED [--handles] [--closures] [--globals] [--blocks] [--values] [--unfollowed] [--deep] [--objects] [--takes] [--places] [--parallel] [--single]
                                              print the program of a seed
     thread_fuzz.py cases IRONC OUTDIR        the stored cases only
 
@@ -96,6 +96,17 @@ of a list it holds, any of them given to a `var` parameter, a method of
 the part called on it or named through its type, a method that changes
 the list. The access is the one it was. Drawn from a stream of its own;
 goes with any other flag. `suite` runs it plain and with `--handles`.
+
+With `--parallel` every program also runs parallel `for` loops (#1830):
+the turns of a loop are two threads that run the same body, so a body that
+writes what the outer block declared races with itself. A turn uses an
+outer object by its method, by a function given it, through an alias, a
+field, an element or the loop variable of a list of handles, under a lock
+of the outer block or one of its own, in a task it starts and awaits or
+leaves running, in a closure or in a parallel `for` of its own; or it
+uses only what it declares. Drawn from a stream of its own, so the trees
+without it are the ones of the same seed. `suite` runs it plain and with
+`--handles`.
 
 Each program is generated as a tree, written as Iron, and checked with
 `ironc check --borrow-check`. The model runs the tree and lists its data
@@ -434,7 +445,7 @@ def sends_made_from_reads(body, seed):
             elif s[0] == 'spawn':
                 s = ('spawn', s[1], walk(s[2]))
             elif s[0] in ('loop', 'if0'):
-                s = (s[0], walk(s[1]))
+                s = (s[0], walk(s[1])) + tuple(s[2:])
             res.append(s)
         return res
 
@@ -473,7 +484,7 @@ def hidden_values(prog, seed):
             elif s[0] == 'spawn':
                 s = ('spawn', s[1], inject(s[2], what, chance, done))
             elif s[0] in ('loop', 'if0'):
-                s = (s[0], inject(s[1], what, chance, done))
+                s = (s[0], inject(s[1], what, chance, done)) + tuple(s[2:])
             res.append(s)
         return res
 
@@ -594,7 +605,7 @@ def global_values(prog, seed):
             elif s[0] == 'spawn':
                 s = ('spawn', s[1], inject(s[2], what, chance, done))
             elif s[0] in ('loop', 'if0'):
-                s = (s[0], inject(s[1], what, chance, done))
+                s = (s[0], inject(s[1], what, chance, done)) + tuple(s[2:])
             res.append(s)
         return res
 
@@ -677,7 +688,7 @@ def block_forms(prog, seed):
             elif s[0] in ('spawn', 'spawnr'):
                 s = (s[0], s[1], go(s[2], chance)) + tuple(s[3:])
             elif s[0] in ('loop', 'if0', 'pfor'):
-                s = (s[0], go(s[1], chance))
+                s = (s[0], go(s[1], chance)) + tuple(s[2:])
             res.append(s)
         return res
 
@@ -716,7 +727,7 @@ def value_forms(prog, seed):
             elif s[0] in ('spawn', 'spawnr'):
                 s = (s[0], s[1], go(s[2], chance)) + tuple(s[3:])
             elif s[0] in ('loop', 'if0', 'pfor'):
-                s = (s[0], go(s[1], chance))
+                s = (s[0], go(s[1], chance)) + tuple(s[2:])
             res.append(s)
         return res
 
@@ -802,7 +813,7 @@ def object_forms(prog, seed):
             elif s[0] == 'spawn':
                 s = ('spawn', s[1], inject(s[2], what, chance, done))
             elif s[0] in ('loop', 'if0'):
-                s = (s[0], inject(s[1], what, chance, done))
+                s = (s[0], inject(s[1], what, chance, done)) + tuple(s[2:])
             res.append(s)
         return res
 
@@ -834,14 +845,14 @@ def object_forms(prog, seed):
                 kinds[s[2]] = 'viface' if r.random() < 0.25 else 'vobj'
                 tags.add(kinds[s[2]])
                 s = ('decl', kinds[s[2]], s[2], s[3])
-            elif s[0] == 'acc' and s[1] == 'var':
+            elif s[0] == 'acc' and s[1] in ('var', 'vlam'):
                 form = 'vo:iface' if kinds[s[2]] == 'viface' else r.choice(OBJECT_FORMS)
                 tags.add(form)
                 s = ('acc', form, s[2], s[3])
             elif s[0] in ('spawn', 'spawnr'):
                 s = (s[0], s[1], go(s[2])) + tuple(s[3:])
             elif s[0] in ('loop', 'if0', 'pfor'):
-                s = (s[0], go(s[1]))
+                s = (s[0], go(s[1])) + tuple(s[2:])
             res.append(s)
         return res
 
@@ -871,7 +882,7 @@ def place_forms(prog, seed):
             elif s[0] in ('spawn', 'spawnr'):
                 s = (s[0], s[1], go(s[2])) + tuple(s[3:])
             elif s[0] in ('loop', 'if0', 'pfor'):
-                s = (s[0], go(s[1]))
+                s = (s[0], go(s[1])) + tuple(s[2:])
             res.append(s)
         return res
 
@@ -879,13 +890,197 @@ def place_forms(prog, seed):
     return tags
 
 
+DECL_VIEW = {'new': 'cell', 'alias': 'alias', 'holder': 'holder', 'vholder': 'vholder',
+             'list': 'list', 'tuple': 'tuple', 'weak': 'weak', 'mutexof': 'mutexof',
+             'mutexh': 'mutexh', 'mutex': 'mutex', 'rwlock': 'rwlock', 'var': 'var',
+             'pair': 'list'}
+
+
+def parallel_turns(prog, seed):
+    """The ninth writing (`--parallel`, #1830): a parallel `for` is added
+    to the program, in the outer block or in a loop of it, whose body uses
+    what is declared before it the ways a task does (every form of VIEWS),
+    and may declare a new object, a second binding of an outer one, a
+    holder or a lock of its own, and start a task. The two turns are two
+    threads: a write of an object both reach is a race, whatever the write
+    goes through. Drawn from a stream of its own; the trees without it are
+    the ones of the same seed. Returns the tags of what was added."""
+    r = random.Random(seed * 49979687 + 1830)
+    body = list(prog.body)
+    tags = {'parallel'}
+    n = [0]
+
+    def name(stem):
+        n[0] += 1
+        return f'p{stem}{n[0]}'
+
+    def views_at(stmts):
+        out = []
+        for s in stmts:
+            if s[0] == 'decl' and s[1] in DECL_VIEW:
+                out.append((DECL_VIEW[s[1]], s[2]))
+        return out
+
+    def access(views, rw=None):
+        kind, nm = r.choice(views)
+        form = r.choice(VIEWS[kind])
+        if form in tm.WRITE_ONLY:
+            rw = 'w'
+        if form == 'look':
+            rw = 'r'
+        rw = rw or r.choice('rrw')
+        tags.add('p_' + form)
+        return ('acc', form, nm, rw)
+
+    def turn(views, each=None):
+        cells = [nm for k, nm in views if k == 'cell']
+        lists = [nm for k, nm in views if k == 'list']
+        inner = []
+        local = list(views)
+        how = r.choice(['outer', 'outer', 'outer', 'readers', 'new', 'alias', 'holder',
+                        'newholder', 'lock', 'task', 'mixed', 'element', 'each', 'each',
+                        'owntask', 'inner', 'closure'])
+        variables = [nm for k, nm in views if k == 'var']
+        if how == 'closure' and not variables:
+            how = 'outer'
+        if how in ('alias', 'holder', 'lock') and not cells:
+            how = 'outer'
+        if how == 'element' and not lists:
+            how = 'outer'
+        if how == 'each' and each is None:
+            how = 'outer'
+        tags.add('pturn_' + how)
+        if how == 'each':
+            # the loop variable: this turn's element, which may be the
+            # handle the other turn's element is
+            return [access([('alias', each)]) for _ in range(r.randint(1, 2))]
+        if how == 'closure':
+            # a `var` of the outer block, used by a closure of the turn
+            return [('acc', 'vlam', r.choice(variables), r.choice('rww'))]
+        if how == 'owntask':
+            # an object of the turn's own, shared with a task of the turn
+            a = name('fresh')
+            h = name('child')
+            inner += [('decl', 'new', a, None), ('spawn', h, [access([('cell', a)])])]
+            if r.random() < 0.8:
+                inner.append(('await', h))
+            inner.append(access([('cell', a)]))
+            return inner
+        if how == 'inner':
+            # a parallel `for` of the turn, over the turn's own object or
+            # over what the outer block declared
+            a = name('fresh')
+            inner.append(('decl', 'new', a, None))
+            local = [('cell', a)] if r.random() < 0.6 else list(views) + [('cell', a)]
+            inner.append(('pfor', [access(local) for _ in range(r.randint(1, 2))]))
+            if r.random() < 0.5:
+                inner.append(access([('cell', a)]))
+            return inner
+        if how == 'element':
+            a = name('item')
+            inner.append(('decl', 'element_alias', a, r.choice(lists)))
+            local = [('alias', a)]
+        if how == 'readers':
+            return [access(views, 'r') for _ in range(r.randint(1, 3))]
+        if how == 'new':
+            a = name('fresh')
+            inner.append(('decl', 'new', a, None))
+            local = [('cell', a)]
+        elif how == 'alias':
+            a = name('again')
+            inner.append(('decl', 'alias', a, r.choice(cells)))
+            local = [('alias', a)]
+        elif how in ('holder', 'newholder'):
+            cell = r.choice(cells) if how == 'holder' else name('fresh')
+            if how == 'newholder':
+                inner.append(('decl', 'new', cell, None))
+            a = name('holder')
+            inner.append(('decl', 'holder', a, cell))
+            local = [('holder', a)]
+        elif how == 'lock':
+            # a lock of the turn's own orders nothing between two turns
+            a = name('lock')
+            inner.append(('decl', 'mutexof', a, r.choice(cells)))
+            local = [('mutexof', a)]
+        elif how == 'task':
+            h = name('child') if r.random() < 0.7 else None
+            # (a task only borrows a plain list, E0328)
+            views = [v for v in views if not v[1].startswith('ppair')] or views
+            inner.append(('spawn', h, [access(views)]))
+            if h and r.random() < 0.8:
+                inner.append(('await', h))
+            if r.random() < 0.5:
+                inner.append(access(views))
+            return inner
+        elif how == 'mixed':
+            a = name('fresh')
+            inner.append(('decl', 'new', a, None))
+            local = list(views) + [('cell', a)] * 2
+        for _ in range(r.randint(1, 2)):
+            inner.append(access(local))
+        return inner
+
+    # the outer block after its last declaration, or a loop of it
+    first = max([i for i, s in enumerate(body) if s[0] == 'decl'] + [-1]) + 1
+    views = views_at(body[:first])
+    over = None
+    cells = [nm for k, nm in views if k == 'cell']
+    if cells and r.random() < 0.3:
+        # the loop runs over a list that holds one handle twice
+        tags.add('pfor_over_list')
+        over = (name('pair'), name('each'))
+        body.insert(first, ('decl', 'pair', over[0], r.choice(cells)))
+        first += 1
+        views.append(('list', over[0]))
+
+    # (a stream of its own: the turns are the ones they were)
+    rs = random.Random(seed * 86028121 + 1830)
+
+    def one_at_a_time(views, inner):
+        # Every turn takes one lock of the outer block first and holds it to
+        # its end: the turns run one at a time, whatever they write.
+        named = {x[2] for x in tm._walk(inner) if x[0] == 'acc'}
+        locks = [nm for k, nm in views if k in ('mutex', 'mutexof', 'mutexh') and nm not in named]
+        if not locks or rs.random() >= 0.2 or \
+                any(x[0] in ('spawn', 'spawnr', 'pfor') or
+                    (x[0] == 'acc' and x[1] in ('detach', 'vlam')) for x in tm._walk(inner)):
+            return inner
+        tags.add('pfor_one_at_a_time')
+        return [('turnlock', rs.choice(locks), name('turnguard'))] + inner
+
+    def loop_of(views):
+        if over:
+            return ('pfor', one_at_a_time(views, turn(views, over[1])), over[0], over[1])
+        return ('pfor', one_at_a_time(views, turn(views)))
+    if r.random() < 0.5:
+        # nothing but the loop: its turns against each other
+        tags.add('parallel_alone')
+        body = body[:first]
+    loops = [i for i, s in enumerate(body) if s[0] == 'loop' and i >= first]
+    if loops and r.random() < 0.25:
+        tags.add('pfor_in_loop')
+        i = r.choice(loops)
+        inner = list(body[i][1])
+        # (not after a `continue`, and with the loop's own declarations)
+        stop = next((k for k, s in enumerate(inner) if s[0] in ('if0', 'continue')), len(inner))
+        at = r.randint(0, stop)
+        inner.insert(at, loop_of(views + views_at(inner[:at])))
+        body[i] = ('loop', inner)
+    else:
+        body.insert(r.randint(first, len(body)), loop_of(views))
+    prog.body = body
+    return tags
+
+
 def generate(seed, handles=False, closures=False, globals_=False, blocks=False, values=False,
-             deep=False, objects=False, unfollowed=False, places=False):
+             deep=False, objects=False, unfollowed=False, places=False, parallel=False):
     blocks = blocks or deep
     g = Gen(seed)
     p = g.program()
     if results_channel(p, seed):
         g.tags.add('results_channel')
+    if parallel:
+        g.tags |= parallel_turns(p, seed)
     if places:
         g.tags |= place_forms(p, seed)
     if objects:
@@ -1445,6 +1640,55 @@ CASES = {
         ('acc', 'field', 'mine', 'r', 'item'), ('await', 't'),
         ('acc', 'field', 'mine', 'w', 'arg'), ('acc', 'field', 'mine', 'w', 'part'),
         ('acc', 'field', 'mine', 'w', 'push')),
+    # #1830: the turns of a parallel `for` are two threads that hold the
+    # same bindings. A method that writes, a function given the handle, a
+    # second binding, a handle taken from a field, the loop variable over a
+    # list that holds one handle twice, a lock each turn makes for itself,
+    # two locks around one object;
+    '1830_turn_method': _case(
+        ('decl', 'new', C, None),
+        ('pfor', [('acc', 'method', C, 'w')])),
+    '1830_turn_call': _case(
+        ('decl', 'new', C, None),
+        ('pfor', [('acc', 'touch', C, 'w')])),
+    '1830_turn_alias': _case(
+        ('decl', 'new', C, None),
+        ('pfor', [('decl', 'alias', 'again', C), ('acc', 'direct', 'again', 'w')])),
+    '1830_turn_field': _case(
+        ('decl', 'new', C, None), ('decl', 'holder', 'box', C),
+        ('pfor', [('acc', 'take', 'box', 'w')])),
+    '1830_turn_element': _case(
+        ('decl', 'new', C, None), ('decl', 'pair', 'both', C),
+        ('pfor', [('acc', 'method', 'each', 'w')], 'both', 'each')),
+    '1830_turn_own_lock': _case(
+        ('decl', 'new', C, None),
+        ('pfor', [('decl', 'mutexof', 'lock', C), ('acc', 'guard', 'lock', 'w')])),
+    '1830_turn_two_locks': _case(
+        ('decl', 'new', C, None), ('decl', 'mutexof', 'one', C), ('decl', 'mutexh', 'two', C),
+        ('pfor', [('acc', 'guard', 'one', 'w'), ('acc', 'gheld', 'two', 'r')])),
+    # a task of a turn writes a `var` every turn's task writes; and a task
+    # a turn leaves running reads on after the loop.
+    '1830_turn_task_var': _case(
+        ('decl', 'var', 'count', None),
+        ('pfor', [('spawn', 't', [('acc', 'var', 'count', 'w')]), ('await', 't')])),
+    '1830_turn_task_left': _case(
+        ('decl', 'new', C, None),
+        ('pfor', [('spawn', None, [('acc', 'method', C, 'r')])]),
+        ('acc', 'method', C, 'w')),
+    # No race, and accepted: turns that only read, turns that write an
+    # object of their own, turns under one lock declared outside the loop.
+    '1830_turn_readers': _case(
+        ('decl', 'new', C, None),
+        ('pfor', [('acc', 'method', C, 'r'), ('acc', 'look', C, 'r'),
+                  ('decl', 'alias', 'again', C), ('acc', 'direct', 'again', 'r')]),
+        ('acc', 'method', C, 'w')),
+    '1830_turn_own_object': _case(
+        ('decl', 'new', C, None),
+        ('pfor', [('decl', 'new', 'mine', None), ('acc', 'method', 'mine', 'w'),
+                  ('acc', 'touch', 'mine', 'w'), ('acc', 'direct', C, 'r')])),
+    '1830_turn_one_lock': _case(
+        ('decl', 'mutex', 'lock', None),
+        ('pfor', [('acc', 'guard', 'lock', 'w'), ('acc', 'locked', 'lock', 'w')])),
     # #1731, not closed: a function given the handle a global holds writes
     # through it, which is no write of the global.
     '1731_global_handle_argument': _gcase(
@@ -1484,7 +1728,8 @@ def check(ironc, path):
         return 'ELIDE', (p.stdout + p.stderr)[:300]
     text = p.stdout + p.stderr
     errs = [ln for ln in text.split('\n') if ln.startswith('error')]
-    rules = ('E0379', 'E0380', 'E0387')
+    # (E0208: a parallel `for` body writes what is declared outside it)
+    rules = ('E0379', 'E0380', 'E0387', 'E0208')
     if any(r in e for e in errs for r in rules):
         return 'reject', next(e for e in errs if any(r in e for r in rules))
     if errs or p.returncode != 0:
@@ -1538,8 +1783,9 @@ def shrink(ironc, outdir, name, prog, want):
             yield body[:i] + body[i + 1:]
             if s[0] in ('loop', 'if0'):
                 yield body[:i] + list(s[1]) + body[i + 1:]
+            if s[0] in ('loop', 'if0', 'pfor'):
                 for v in variants(s[1]):
-                    yield body[:i] + [(s[0], v)] + body[i + 1:]
+                    yield body[:i] + [(s[0], v) + tuple(s[2:])] + body[i + 1:]
             if s[0] == 'spawn':
                 for v in variants(s[2]):
                     yield body[:i] + [('spawn', s[1], v)] + body[i + 1:]
@@ -1562,18 +1808,19 @@ def shrink(ironc, outdir, name, prog, want):
 
 
 def _stem(handles, closures, globals_=False, blocks=False, values=False, deep=False,
-          objects=False, unfollowed=False, places=False):
+          objects=False, unfollowed=False, places=False, parallel=False):
     return ('x' if os.environ.get('THREAD_FUZZ_TAKES') == '1' else '') + \
-        ('p' if places else '') + ('u' if unfollowed else '') + ('o' if objects else '') + ('d' if deep else '') + ('v' if values else '') + ('b' if blocks else '') + ('g' if globals_ else '') + ('k' if closures else '') + \
+        ('f' if parallel else '') + ('p' if places else '') + ('u' if unfollowed else '') + ('o' if objects else '') + ('d' if deep else '') + ('v' if values else '') + ('b' if blocks else '') + ('g' if globals_ else '') + ('k' if closures else '') + \
         ('h' if handles else 't')
 
 
 def _job(a):
-    ironc, outdir, seed, handles, closures, globals_, blocks, values, deep, objects, unfollowed, places = a
-    prog = generate(seed, handles, closures, globals_, blocks, values, deep, objects, unfollowed, places)
+    ironc, outdir, seed, handles, closures, globals_, blocks, values, deep, objects, unfollowed, places, parallel = a
+    prog = generate(seed, handles, closures, globals_, blocks, values, deep, objects, unfollowed,
+                    places, parallel)
     try:
         res = classify(ironc, outdir,
-                       f"{_stem(handles, closures, globals_, blocks, values, deep, objects, unfollowed, places)}{seed}", prog)
+                       f"{_stem(handles, closures, globals_, blocks, values, deep, objects, unfollowed, places, parallel)}{seed}", prog)
     except Exception as e:  # a generator fault: a name out of scope
         res = {'status': 'other', 'why': f'model: {e!r}', 'path': ''}
     res['seed'] = seed
@@ -1582,9 +1829,11 @@ def _job(a):
 
 
 def run(ironc, outdir, seeds, jobs=1, reduce=False, quiet=False, handles=False, closures=False,
-        globals_=False, blocks=False, values=False, deep=False, objects=False, unfollowed=False, places=False):
+        globals_=False, blocks=False, values=False, deep=False, objects=False, unfollowed=False,
+        places=False, parallel=False):
     os.makedirs(outdir, exist_ok=True)
-    work = [(ironc, outdir, s, handles, closures, globals_, blocks, values, deep, objects, unfollowed, places)
+    work = [(ironc, outdir, s, handles, closures, globals_, blocks, values, deep, objects, unfollowed,
+             places, parallel)
             for s in seeds]
     if jobs > 1:
         from concurrent.futures import ProcessPoolExecutor
@@ -1610,9 +1859,9 @@ def run(ironc, outdir, seeds, jobs=1, reduce=False, quiet=False, handles=False, 
                 os.remove(r['path'])
         elif r['status'] in ('MISSED', 'SPLIT') and reduce:
             shrink(ironc, outdir,
-                   f"{_stem(handles, closures, globals_, blocks, values, deep, objects, unfollowed, places)}{r['seed']}",
+                   f"{_stem(handles, closures, globals_, blocks, values, deep, objects, unfollowed, places, parallel)}{r['seed']}",
                    generate(r['seed'], handles, closures, globals_, blocks, values, deep, objects,
-                            unfollowed, places),
+                            unfollowed, places, parallel),
                    r['status'])
     for (status, sig), seeds in sorted(groups.items(), key=lambda kv: (kv[0][0], -len(kv[1]))):
         if status not in ('MISSED', 'ELIDE', 'SPLIT') and quiet:
@@ -1626,6 +1875,7 @@ def run(ironc, outdir, seeds, jobs=1, reduce=False, quiet=False, handles=False, 
           (', values that hide state' if closures else '') +
           (', `var` objects' if objects else '') +
           (', places in an object' if places else '') +
+          (', a parallel `for`' if parallel else '') +
           (' (shared handles): ' if handles else ': ') + ', '.join(f'{k} {v}' for k, v in sorted(tot.items())), flush=True)
     return results, tot
 
@@ -1638,7 +1888,8 @@ NO_RACE = {'1467_one_thread', 'stored_field_ordered', 'stored_global_ordered', '
            '1505_receiver_beside_new_send', '1505_new_send_after_handle', '1318_readers', '1318_distinct_holders', '1318_signal_then_other_object',
            '1324_lock_holds_holder', '1343_lock_twice', '1722_destructured_sibling',
            '1829_awaited_then_read', '1763_threadsafe_field_under_lock',
-           '1763_unfollowed_first_thread', '2168_awaited_then_written'}
+           '1763_unfollowed_first_thread', '2168_awaited_then_written', '1830_turn_readers',
+           '1830_turn_own_object', '1830_turn_one_lock'}
 GAPS = {'1731_global_handle_argument': 'docs/dev/BORROW-CHECK.md, #1731',
         '1763_threadsafe_function_writes_global': 'docs/dev/BORROW-CHECK.md, #2175'}
 
@@ -1684,9 +1935,10 @@ def main(argv):
     objects = '--objects' in argv
     unfollowed = '--unfollowed' in argv
     places = '--places' in argv
+    parallel = '--parallel' in argv
     if len(argv) >= 3 and argv[1] == 'show':
         prog = generate(int(argv[2]), handles, closures, globals_, blocks, values, deep, objects,
-                        unfollowed, places)
+                        unfollowed, places, parallel)
         print(tm.render(prog.like(split='--single' not in argv))[0])
         return 0
     if len(argv) < 4:
@@ -1734,12 +1986,17 @@ def main(argv):
             _, tot = run(ironc, outdir, range(1, 401), jobs, handles=h, places=True)
             if tot.get('MISSED') or tot.get('ELIDE') or tot.get('loose') or tot.get('other', 0) > 20:
                 bad += 1
+        for h in (False, True):
+            _, tot = run(ironc, outdir, range(1, 301), jobs, handles=h, parallel=True)
+            if tot.get('MISSED') or tot.get('ELIDE') or tot.get('loose') or tot.get('other', 0) > 20:
+                bad += 1
         return 1 if bad else 0
     if mode == 'run':
         first, count = int(argv[4]), int(argv[5])
         _, tot = run(ironc, outdir, range(first, first + count), jobs, '--reduce' in argv,
                      handles=handles, closures=closures, globals_=globals_, blocks=blocks,
-                     values=values, deep=deep, objects=objects, unfollowed=unfollowed, places=places)
+                     values=values, deep=deep, objects=objects, unfollowed=unfollowed,
+                     places=places, parallel=parallel)
         return 1 if tot.get('MISSED') or tot.get('ELIDE') or tot.get('SPLIT') else 0
     print(__doc__)
     return 2

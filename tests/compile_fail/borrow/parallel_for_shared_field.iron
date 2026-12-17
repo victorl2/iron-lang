@@ -1,0 +1,31 @@
+-- The handle is a field of a value every turn reads: what a function given
+-- that field writes, every turn writes (#1830).
+object Ledger {
+    var entries: [Int]
+    init() {
+        self.entries = []
+    }
+    func add(x: Int) {
+        self.entries.push(x)
+    }
+    readonly func size() -> Int {
+        return self.entries.len()
+    }
+}
+
+object Desk {
+    val ledger: shared Ledger
+}
+
+func record(l: shared Ledger, x: Int) {
+    l.add(x)
+}
+
+//iron:borrow
+func main() {
+    val desk = Desk(shared Ledger())
+    for i in range(200000) parallel {
+        record(desk.ledger, i)
+    }
+    println("{desk.ledger.size()}")
+}

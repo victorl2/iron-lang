@@ -36,8 +36,6 @@ accept/tasks/shared_prices_helper_joins.iron rejected:on:E0379 #1840
 accept/tasks/shared_prices_helper_joins.iron rejected:strict:E0379 #1840
 
 // Programs with an ordinary mistake that the checker accepts
-reject/tasks/parallel_for_shared_ledger.iron accepted:on #1830
-reject/tasks/parallel_for_shared_ledger.iron accepted:strict #1830
 reject/collections/add_alerts_in_map_loop.iron accepted:on #1833
 reject/collections/add_alerts_in_map_loop.iron accepted:strict #1833
 reject/closures/handler_subscribes_during_emit.iron accepted:on #1740

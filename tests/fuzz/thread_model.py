@@ -51,6 +51,11 @@ captured `var`s; tasks
 `for` loops with bindings declared again on each turn; atomic flags and
 channels used as signals, with accesses before and after the signal.
 
+A parallel `for` (#1830): its turns are tasks of one spawn that the loop
+joins. They hold the same bindings, so they are compared by what each does
+with the objects it reaches (3 of `verdict`), and a turn's own new objects
+are its own.
+
 Values that hide state (#1467): a `Counter` holds a `func` field whose
 closure writes a `var` it captured, so every copy of the value writes the
 same cell with no lock, and its type does not say so. It is used as it is
@@ -446,7 +451,9 @@ func tally_look(t: Tally) -> Int {
 #   ('acc', form, name, rw)   form: direct | method | field | fmethod |
 #                             hmethod | take | elem | tuple | weak | guard |
 #                             gheld | relock | touch | locked | slip | detach | var |
-#                             rguard | wguard | recvh ; rw: 'r' or 'w'
+#                             rguard | wguard | recvh | vlam ; rw: 'r' or 'w'
+#                             (`vlam`: a `var` used by a closure made there
+#                             and given to a function that calls it, #1830)
 #   ('spawn', handle, body)   handle: a name, or None for a task nobody can
 #                             await
 #   ('await', handle)
@@ -482,8 +489,18 @@ func tally_look(t: Tally) -> Int {
 #                                         field that holds one (#1419)
 #   ('acc', 'kvault:<w>', vault, 'w')     called under a guard of that field
 #   ('acc', 'kglobal', None, 'w')         a function calls the one a global holds
-#   ('pfor', body)                        `for q in range(2) parallel`; its
-#                                         body holds only accesses of these
+#   ('pfor', body)                        `for q in range(2) parallel`: two
+#                                         turns on two threads, joined by
+#                                         the loop. Its body holds accesses
+#                                         of these, or (#1830) what a task's
+#                                         body holds
+#   ('pfor', body, list, name)            `for name in list parallel`, over a
+#                                         ('decl', 'pair', list, cell): each
+#                                         turn's `name` is the same cell
+#   ('turnlock', lock, guard)             the first statement of a ('pfor')
+#                                         body: `val guard = lock.lock()`,
+#                                         held to the end of the turn, so the
+#                                         turns run one at a time (#1830)
 #   ('sendk', chan, counter, <w>)        the value is made in the send
 #   ('spawnr', handle, body, name)        a task whose result is `name`
 #   ('awaitr', handle, name)              `val name = await handle`
@@ -633,7 +650,7 @@ VAR_DECLS = ('var', 'vobj', 'viface')
 
 
 def is_var_form(form):
-    return form == 'var' or form in OBJECT_FORMS
+    return form in ('var', 'vlam') or form in OBJECT_FORMS
 
 
 # A cell global used through a function value (#1763).
@@ -821,6 +838,10 @@ def _acc_lines(form, name, rw, uid, deep=False, takes=False, place=None):
         return [f'{form}({name})']
     if form == 'var':
         return [f'{name} = {name} + 1'] if w else [f'eat({name})']
+    if form == 'vlam':
+        # by a closure the thread makes and gives to a function that calls it
+        return [f'run_fn(func() {{ {name} = {name} + 1 }})'] if w else \
+            [f'run_fn(func() {{ eat({name}) }})']
     raise ValueError(form)
 
 
@@ -854,6 +875,7 @@ def _decl_line(how, name, of, handles=False):
         'holder': f'val {name} = shared Holder({of})',
         'vholder': f'var {name} = Holder({of})',
         'list': f'val {name} = shared [{of}]',
+        'pair': f'val {name} = [{of}, {of}]',
         'tuple': f'val {name} = ({of}, 1)',
         'weak': f'val {name} = {of}.weak()',
         'var': f'var {name} = 0',
@@ -987,7 +1009,7 @@ def model_view(prog, lines=None, documented=False):
             elif k in ('spawn', 'spawnr'):
                 res.append(same((k, s[1], go(s[2])) + tuple(s[3:]), s))
             elif k in ('loop', 'if0', 'pfor'):
-                res.append(same((k, go(s[1])), s))
+                res.append(same((k, go(s[1])) + tuple(s[2:]), s))
             else:
                 res.append(s)
         return res
@@ -1059,7 +1081,7 @@ def render(prog):
             if s[0] == 'acc' and s[1] in HELPERS:
                 yield s[1]
             elif s[0] == 'acc' and s[1] in ('g:late', 'g:valarg', 'g:namearg', 'g:lamarg',
-                                            'g:uarg'):
+                                            'g:uarg', 'vlam'):
                 yield 'run_fn'
             elif s[0] == 'acc' and s[1] in ('g:ufield', 'g:pfield'):
                 yield 'fn_hold'
@@ -1142,7 +1164,8 @@ def render(prog):
             elif k == 'awaitr':
                 out.append(pad + f'val {s[2]} = await {s[1]}')
             elif k == 'pfor':
-                out.append(pad + 'for q in range(2) parallel {')
+                out.append(pad + (f'for {s[3]} in {s[2]} parallel {{' if len(s) > 2
+                                  else 'for q in range(2) parallel {'))
                 block(s[1], ind + 1, depth, True)
                 out.append(pad + '}')
             elif k == 'sendk':
@@ -1172,6 +1195,8 @@ def render(prog):
                 out.append(pad + f'{s[1]}.send(shared Cell({value}))')
             elif k == 'gstore':
                 out.append(pad + f'{s[1]}.lock().set({s[2]})')
+            elif k == 'turnlock':
+                out.append(pad + f'val {s[2]} = {s[1]}.lock()')
             elif k == 'recv':
                 out.append(pad + f'{s[1]}.recv()')
             elif k == 'drain':
@@ -1340,7 +1365,8 @@ class Run:
                     'parcel': lambda: _Holder(src), 'field_alias': lambda: src.c,
                     'element_alias': lambda: src.c,
                     'holder': lambda: _Holder(src), 'vholder': lambda: _Holder(src),
-                    'list': lambda: _List(src), 'tuple': lambda: _Tuple(src),
+                    'list': lambda: _List(src), 'pair': lambda: _List(src),
+                    'tuple': lambda: _Tuple(src),
                     'weak': lambda: _Weak(src), 'var': lambda: _Var(),
                     'vobj': lambda: _Var(), 'viface': lambda: _Var(),
                     'flag': lambda: self._new(_Flag(), self.flags),
@@ -1375,6 +1401,9 @@ class Run:
                 e = self._event(task, s, what='send')
                 e.form = self._hidden_cell(env[s[2]])
                 env[s[1]].sends.append(e)
+            elif k == 'turnlock':
+                # held from here to the end of the turn
+                task.locks = task.locks | {(env[s[1]].id, 'w')}
             elif k == 'pfor':
                 # two turns on two threads, both over before the loop is
                 kids = []
@@ -1382,7 +1411,10 @@ class Run:
                     child = _Task(len(self.tasks))
                     self.tasks.append(child)
                     child.last = self._event(task, s, what='spawn').id
-                    self._spawned.append(self._thread(child, s[1], dict(env), 0))
+                    turn = dict(env)
+                    if len(s) > 2:
+                        turn[s[3]] = env[s[2]].c
+                    self._spawned.append(self._thread(child, s[1], turn, 0))
                     kids.append(child)
                 while not all(c.done for c in kids):
                     yield
@@ -1697,7 +1729,7 @@ def _new_only(prog):
                 other.add(s[1])
             elif s[0] in ('spawn', 'spawnr'):
                 walk(s[2])
-            elif s[0] in ('loop', 'if0'):
+            elif s[0] in ('loop', 'if0', 'pfor'):
                 walk(s[1])
     walk(prog.body)
     return new - other
@@ -1751,11 +1783,21 @@ def _uses(prog):
                     captured.setdefault(s[2], set()).add(spawn)
             elif s[0] in ('spawn', 'spawnr'):
                 go(s[2], id(s) if spawn is None else spawn, path + (id(s),))
+            elif s[0] == 'pfor':
+                pfors.append(s)
+                go(s[1], id(s) if spawn is None else spawn, path + (id(s),))
             elif s[0] == 'loop':
                 go(s[1], spawn, path + (id(s),))
             elif s[0] == 'if0':
                 go(s[1], spawn, path)
+    pfors = []
     go(prog.body, None)
+    # The turns of a parallel `for` are threads of their own (#1830): what
+    # they name from outside the loop, two threads hold.
+    for s in pfors:
+        for name, by in captured.items():
+            if id(s) in by and id(s) not in (seen[name]['at'] or ()):
+                by.add((id(s), 'another turn'))
     return kept, captured, users, sent, seen
 
 
@@ -1846,7 +1888,7 @@ def verdict(prog, lines=None):
                 sets[s[1]] = sets.get(s[1], 0) + 1
             elif s[0] in ('spawn', 'spawnr'):
                 count(s[2])
-            elif s[0] in ('loop', 'if0'):
+            elif s[0] in ('loop', 'if0', 'pfor'):
                 count(s[1])
     count(prog.body)
     serial = [0]
@@ -1972,6 +2014,7 @@ def verdict(prog, lines=None):
         """Walks one thread. `me` is the task being walked (None for the
         first thread). Returns 'continue' when one was reached."""
         who = me.root if me is not None else None
+        in_turn = 'turn' in turn
 
         def seen(a):
             for inst in open_:
@@ -2000,12 +2043,25 @@ def verdict(prog, lines=None):
             k = s[0]
             if k == 'decl':
                 how, name, of = s[1], s[2], s[3]
-                if how in ('holder', 'vholder', 'mutexof', 'mutexh', 'work'):
+                if how == 'mutexof' and in_turn:
+                    # A lock made by a turn of a parallel `for` holds a copy
+                    # of the handle and touches nothing: a use of the binding
+                    # (4) and an access of no object. What the turn does
+                    # under it is compared (#1830).
+                    v = env[of]
+                    seen(_Access('cell', (fresh(), True), False, None, lines.get(id(s), 0),
+                                 'locked up', (of, v[1]), (True, True)))
+                elif how in ('holder', 'vholder', 'mutexof', 'mutexh', 'work'):
                     # a constructor is a function given the handle: it may
                     # write the object
                     v = env[of]
                     seen(_Access('cell', v[1], True, None, lines.get(id(s), 0), 'constructor',
                                  (of, v[1])))
+                if how in ('element_alias', 'field_alias'):
+                    # the aggregate is read through: a use of its binding
+                    # (4), and an access of no object
+                    seen(_Access('cell', (fresh(), True), False, None, lines.get(id(s), 0),
+                                 'taken from', (of, None), (True, True)))
                 if how == 'new' or (how == 'alias' and moved(of, decls[name]['at'])):
                     # one object per declaration; per turn when confined
                     env[name] = ('cell', (fresh() if confined(name) else id(s), confined(name)), name)
@@ -2068,6 +2124,47 @@ def verdict(prog, lines=None):
                     me.accs += inst.accs    # what its task does, it may do meanwhile
                     me.gone += inst.gone
                     me.plain = False
+            elif k == 'pfor':
+                # Two turns, as two tasks of one spawn that the loop joins
+                # (#1830): they hold the same bindings and are compared by
+                # what each does (3). The loop ends what its turns did
+                # themselves; a task a turn left running runs on.
+                turns = []
+                # every turn takes one outer lock first and holds it: the
+                # turns are not beside each other
+                serial = bool(s[1]) and s[1][0][0] == 'turnlock'
+                for n in range(2):
+                    inst = _Inst(s)
+                    inst.plain = False
+                    inst.turn = turn
+                    inst.root = me.root if me is not None else id(s)
+                    inner = []
+                    mine = dict(env)
+                    if len(s) > 2:
+                        # an element of a list: some object of the type
+                        mine[s[3]] = ('wrap',)
+                    walk(s[1], mine, inner, inst, paths, 0, turn + (id(s), n, 'turn'))
+                    inst.unended = inst.unended or bool(inner)
+                    for old in open_:
+                        if serial and old.stmt is s:
+                            continue
+                        for a in inst.accs:
+                            for b in old.accs:
+                                if same(a, b, old.stmt is not s):
+                                    clash(b, a, 'two turns' if old.stmt is s else 'two tasks')
+                    for gone in inst.gone:
+                        hand_over(gone, open_)
+                    open_.append(inst)
+                    turns.append((inst, inner))
+                    if me is not None:
+                        me.accs += inst.accs
+                        me.gone += inst.gone
+                        me.plain = False
+                for inst, inner in turns:
+                    open_.remove(inst)
+                    open_ += inner
+                    if inner and me is not None:
+                        me.unended = True
             elif k in ('await', 'awaitr'):
                 inst = env[s[1]][1]
                 if inst in open_ and not inst.unended:

@@ -1,0 +1,26 @@
+-- The turns of a parallel `for` run at the same time and all hold the handle
+-- `ledger`: a method that changes the object it shares is a write of the one
+-- object every turn has. This was accepted, in every mode, and the program
+-- stopped in `realloc(): invalid old size` or with a segmentation fault
+-- (#1830). A field written through the handle was E0208 already; so is the
+-- method now, on every build.
+object Ledger {
+    var entries: [Int]
+    init() {
+        self.entries = []
+    }
+    func add(x: Int) {
+        self.entries.push(x)
+    }
+    readonly func size() -> Int {
+        return self.entries.len()
+    }
+}
+
+func main() {
+    val ledger = shared Ledger()
+    for i in range(200000) parallel {
+        ledger.add(i)
+    }
+    println("{ledger.entries.len()}")
+}

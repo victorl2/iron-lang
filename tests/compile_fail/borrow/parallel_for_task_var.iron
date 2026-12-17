@@ -1,0 +1,16 @@
+-- E0208 does not look into a task the body starts. The tasks of two turns
+-- run at the same time and both write the one `var` (#1830).
+//iron:borrow
+func main() {
+    var total = 0
+    for i in range(8) parallel {
+        val t = spawn("add") {
+            for k in range(100000) {
+                total = total + 1
+            }
+            return 0
+        }
+        await t
+    }
+    println("{total}")
+}

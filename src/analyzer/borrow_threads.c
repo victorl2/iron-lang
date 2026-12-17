@@ -57,6 +57,7 @@
 #include "analyzer/borrow_rc.h"
 #include "analyzer/borrow_stub.h"
 #include "analyzer/borrow_summary.h"
+#include "analyzer/concurrency.h"
 #include "analyzer/intrinsics.h"
 #include "analyzer/method_index.h"
 #include "analyzer/scope.h"
@@ -1789,6 +1790,7 @@ static bool reached_privately(Ctx *c, const Iron_Node *v, const Iron_Node *start
 static bool private_root(Ctx *c, const Iron_Symbol *sym, const Iron_Node *start);
 
 static bool channel_stays_local(Ctx *c, const Iron_Node *receiver);
+static bool turn_local_private(Ctx *c, const Iron_Node *d);
 static const char *holder_how(const Iron_Node *x);
 static const char *type_name_of(const void *decl);
 
@@ -2750,6 +2752,9 @@ typedef struct {
     bool sends;                   /* a send on a channel hands the object over */
     /* Everything the binding reaches stays with it too (private_root). */
     bool deep;
+    /* A task or a parallel `for` inside the closure the binding is
+     * declared in uses it with that closure (turn_local_private). */
+    bool nested;
 } Confine;
 
 /* A value put into what the binding reaches, or given to a call beside
@@ -2863,6 +2868,10 @@ static bool confine_visit(Iron_Visitor *v, Iron_Node *n) {
             if (k->closures[c] == k->start) inside = true;
             else if (k->closures[c]->kind != IRON_NODE_SPAWN) break;
         }
+        for (ptrdiff_t c = arrlen(k->closures) - 1; !inside && k->nested && k->home && c >= 0; c--) {
+            if (k->closures[c] == k->home) inside = true;
+            else if (k->closures[c]->kind == IRON_NODE_LAMBDA) break;
+        }
         if (!inside || !use_confined(k)) k->escapes = true;
     }
     if (is_closure_node(n)) arrput(k->closures, (const Iron_Node *)n);
@@ -2959,6 +2968,24 @@ static bool task_local_private(Ctx *c, const Iron_Node *d) {
     if (vd->is_global || vd->binding_count || !vd->init || !fresh_value(c, vd->init))
         return false;
     Confine k = { .c = c, .decl = d, .sends = true };
+    Iron_Visitor v = { &k, confine_visit, confine_post };
+    iron_ast_walk((Iron_Node *)c->fn->decl, &v);
+    arrfree(k.parents);
+    arrfree(k.closures);
+    return k.homed && !k.escapes;
+}
+
+/* The same for a `val` of one turn of a parallel `for`, which a task or a
+ * parallel `for` the turn starts may use too: the object is made by the
+ * turn, and whatever those do with it, no other turn reaches it (#1830).
+ * How the turn and its own tasks share it is for the checks of those
+ * tasks. */
+static bool turn_local_private(Ctx *c, const Iron_Node *d) {
+    if (!d || d->kind != IRON_NODE_VAL_DECL) return false;
+    const Iron_ValDecl *vd = (const Iron_ValDecl *)d;
+    if (vd->is_global || vd->binding_count || !vd->init || !fresh_value(c, vd->init))
+        return false;
+    Confine k = { .c = c, .decl = d, .sends = true, .nested = true };
     Iron_Visitor v = { &k, confine_visit, confine_post };
     iron_ast_walk((Iron_Node *)c->fn->decl, &v);
     arrfree(k.parents);
@@ -3214,8 +3241,17 @@ static bool task_unended(Ctx *c, const Iron_Node *task) {
 static Window run_window(Window w, Iron_Node *root) {
     Ctx *c = w.c;
     if (w.start && !w.measuring) w.unended = task_unended(c, w.start);
-    if (!root)
-        root = arrlen(c->scopes) ? c->scopes[arrlen(c->scopes) - 1] : (Iron_Node *)c->fn->decl;
+    if (!root) {
+        /* The body that executes the spawn. A parallel `for` is a loop of
+         * the body it stands in: a task one of its turns starts and does
+         * not await runs on after the loop (#1830). */
+        root = (Iron_Node *)c->fn->decl;
+        for (ptrdiff_t i = arrlen(c->scopes) - 1; i >= 0; i--) {
+            if (c->scopes[i]->kind == IRON_NODE_FOR) continue;
+            root = c->scopes[i];
+            break;
+        }
+    }
     w.root = root;
     Iron_Arena scratch = iron_arena_create(8192);
     if (w.local_handles) w.rc = iron_rc_locals(root, w.start, c->summaries, NULL, &scratch);
@@ -3391,8 +3427,7 @@ static const char *use_label(Ctx *c, const Iron_Node *use, const Iron_Symbol *sy
 
 /* Where a shared handle the task captured is also used by another thread:
  * by the code around a spawn while the task may run. The turns of a
- * parallel `for` all hold the handle, but a write through it there is
- * E0208 on every build, so nothing is added for one. */
+ * parallel `for` all hold the handle: check_turns compares them. */
 static const Iron_Node *shared_use(Ctx *c, Iron_Node *task, const Iron_CaptureEntry *cap) {
     if (!cap->sym || task->kind != IRON_NODE_SPAWN) return NULL;
     if (cap->type && cap->type->kind == IRON_TYPE_RC) {
@@ -3433,7 +3468,16 @@ typedef struct {
     Holders *h;
     const Iron_FlowBindings *inside;   /* the task's own bindings */
     const Iron_Node **parents;          /* stb_ds */
+    /* The task is a turn of a parallel `for`: what it names from outside
+     * the loop, every turn names, at the same time (#1830). */
+    bool turns;
 } HolderScan;
+
+/* Is the binding one of the task's own? The variable of a parallel `for`
+ * is each turn's own: the loop is the task, and declares it. */
+static bool holder_own(const HolderScan *hs, Iron_FlowBinding b) {
+    return iron_flow_binding_index(hs->inside, b) >= 0 || (hs->turns && b.decl && b.decl == hs->task);
+}
 
 /* How the task got a handle the checker has no identity for. */
 static const char *holder_how(const Iron_Node *x) {
@@ -3468,23 +3512,23 @@ static void holder_record(HolderScan *hs, const Iron_Node *at, const Iron_Node *
     const Iron_Node *from_value = x ? (x->kind != IRON_NODE_IDENT ? x : NULL) : root;
     if (from_value && !given) {
         const Iron_Ident *rid = place_root(from_value);
-        bool own = rid && iron_flow_binding_index(hs->inside, iron_flow_ident_binding(
-                                                                  (const Iron_Node *)rid)) >= 0;
+        bool own = rid && holder_own(hs, iron_flow_ident_binding((const Iron_Node *)rid));
         /* A capture from outside a loop the spawn is in is the same one
          * for the task of every turn. */
-        if (rid && (own || (rid->resolved_sym && once_per(hs->c, rid->resolved_sym->decl_node, hs->task))) &&
+        if (rid && (own || (!hs->turns && rid->resolved_sym &&
+                            once_per(hs->c, rid->resolved_sym->decl_node, hs->task))) &&
             reached_privately(hs->c, (const Iron_Node *)rid, own ? NULL : hs->task))
             return;
     }
     if (x) {
         /* A binding from outside the task is a capture, whose identity the
          * capture's own window follows. */
-        bool known = x->kind == IRON_NODE_IDENT &&
-                     iron_flow_binding_index(hs->inside, iron_flow_ident_binding(x)) < 0;
+        bool known = x->kind == IRON_NODE_IDENT && !holder_own(hs, iron_flow_ident_binding(x));
         bool read_guard = false;
         if (known) {
             /* A capture holding a new object nothing but the task holds. */
-            if (binding_renews(hs->c, ((const Iron_Ident *)x)->resolved_sym, hs->task)) return;
+            if (!hs->turns && binding_renews(hs->c, ((const Iron_Ident *)x)->resolved_sym, hs->task))
+                return;
             how = NULL;
         } else if ((lock = reach_lock(hs->c, x, &read_guard)) && !(read_guard && write)) {
             how = "a lock guard";
@@ -3497,7 +3541,13 @@ static void holder_record(HolderScan *hs, const Iron_Node *at, const Iron_Node *
             /* An object of the task's own. */
             if (x->kind == IRON_NODE_IDENT && task_local_private(hs->c, iron_flow_ident_binding(x).decl))
                 return;
-            how = holder_how(x);
+            if (hs->turns && x->kind == IRON_NODE_IDENT &&
+                turn_local_private(hs->c, iron_flow_ident_binding(x).decl))
+                return;
+            /* The element of this turn, which may be the handle another
+             * turn's element is. */
+            how = hs->turns && x->kind == IRON_NODE_IDENT && iron_flow_ident_binding(x).decl == hs->task
+                      ? "the loop variable" : holder_how(x);
         }
     } else if (!given && root) {
         /* Reached from what a guard hands out. */
@@ -3804,7 +3854,7 @@ static void check_holders(Ctx *c, Iron_Node *task) {
     if (task->kind != IRON_NODE_SPAWN) return;
     Iron_Arena scratch = iron_arena_create(4096);
     Holders h = { 0 };
-    HolderScan hs = { c, task, &h, iron_flow_bindings(task, &scratch), NULL };
+    HolderScan hs = { c, task, &h, iron_flow_bindings(task, &scratch), NULL, false };
     Iron_Visitor v = { &hs, holder_scan_visit, holder_scan_post };
     iron_ast_walk(task, &v);
     arrfree(hs.parents);
@@ -3877,6 +3927,203 @@ static void check_holders(Ctx *c, Iron_Node *task) {
     iron_arena_free(&scratch);
 }
 
+/* ── The turns of a parallel `for` (#1830) ───────────────────────────────── */
+
+/* The turns of a parallel `for` run at the same time, and each holds what
+ * the loop captured: they are the tasks of one spawn that is reached again
+ * with nothing between two starts. Writing an outer binding in the body is
+ * E0208 on every build (concurrency.c), which reads the statements of the
+ * body and no further. What it cannot see is checked here, by the rules
+ * that compare two tasks of one spawn:
+ *
+ *   - a turn may write the object a captured `shared` handle shares: a
+ *     method of it that is not `readonly`, a function given it, a task
+ *     the turn starts;
+ *   - a task or a closure of the turn writes a captured `var`;
+ *   - a turn writes an object it reaches with no identity (a field, an
+ *     element, a second binding, a `weak` upgrade, what a call is given)
+ *     and a turn may reach an object of that type, unless both do it under
+ *     guards of one lock that is declared outside the loop.
+ *
+ * An object a turn makes and keeps to itself is its own. */
+
+/* E0208 is reported in the loop, by the pass that runs after this one:
+ * its write is the one to fix first, and very often the same one. */
+static bool turn_write_reported(Ctx *c, Iron_Node *loop) {
+    return iron_parallel_for_writes_outer(c->program, loop, &c->methods, c->arena);
+}
+
+/* A lock named by a place is one lock for every turn when it is not a
+ * binding of the body. */
+static bool lock_of_every_turn(const HolderScan *hs, const Iron_Node *place) {
+    if (place && place->kind == IRON_NODE_VAL_DECL) return true;   /* a lock global */
+    while (place && place->kind == IRON_NODE_FIELD_ACCESS)
+        place = ((const Iron_FieldAccess *)place)->object;
+    if (!place || place->kind != IRON_NODE_IDENT) return false;
+    Iron_FlowBinding b = iron_flow_ident_binding(place);
+    return b.decl && !holder_own(hs, b);
+}
+
+/* What a turn writes of what the loop captured. */
+typedef struct {
+    Ctx *c;
+    const Iron_ForStmt *loop;
+    int closures;                 /* tasks and lambdas around the node */
+    const Iron_Node *at;          /* the first write found */
+    const Iron_CaptureEntry *cap; /* of this capture */
+} TurnWrites;
+
+static const Iron_CaptureEntry *turn_capture(const TurnWrites *t, const Iron_Node *id) {
+    const Iron_Symbol *sym = id && id->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)id)->resolved_sym
+                                                               : NULL;
+    for (int i = 0; sym && i < t->loop->pfor_capture_count; i++) {
+        const Iron_CaptureEntry *cap = &t->loop->pfor_captures[i];
+        if (cap->sym == sym && !iron_sync_type(cap->type)) return cap;
+    }
+    return NULL;
+}
+
+/* `for i in range(...)`: the variable has another value in each turn. */
+static bool turn_counts(const Iron_ForStmt *fs) {
+    if (fs->var_name2 || !fs->iterable || fs->iterable->kind != IRON_NODE_CALL) return false;
+    const Iron_CallExpr *call = (const Iron_CallExpr *)fs->iterable;
+    if (!call->callee || call->callee->kind != IRON_NODE_IDENT) return false;
+    const Iron_Ident *id = (const Iron_Ident *)call->callee;
+    /* The built-in, which has no declaration: not a binding named range. */
+    return id->name && strcmp(id->name, "range") == 0 && id->resolved_sym &&
+           !id->resolved_sym->decl_node && id->resolved_sym->sym_kind == IRON_SYM_FUNCTION &&
+           (call->arg_count == 1 || call->arg_count == 2);
+}
+
+/* `xs[i]` with `i` the variable of a loop over a range: the turn's own
+ * element (manual 7.4), which no other turn's `xs[i]` is. */
+static bool turn_own_element(const TurnWrites *t, const Iron_Node *place) {
+    if (!place || place->kind != IRON_NODE_INDEX || !turn_counts(t->loop)) return false;
+    const Iron_IndexExpr *ix = (const Iron_IndexExpr *)place;
+    return ix->index && ix->index->kind == IRON_NODE_IDENT &&
+           iron_flow_ident_binding(ix->index).decl == (const Iron_Node *)t->loop;
+}
+
+static bool turn_writes_visit(Iron_Visitor *v, Iron_Node *n) {
+    TurnWrites *t = v->ctx;
+    if (t->at) return false;
+    Writes writes = writes_of(t->c, t->c->summaries, n);
+    const Iron_Node *place;
+    while (!t->at && (place = next_write(&writes))) {
+        const Iron_CaptureEntry *cap = turn_capture(t, (const Iron_Node *)place_root(place));
+        if (!cap || turn_own_element(t, place)) continue;
+        /* A `var` written by a statement of the body is E0208. What is
+         * left is what a task or a closure of the turn writes. */
+        if (!object_of_type(cap->type) && (!cap->is_mutable || !t->closures)) continue;
+        t->at = n;
+        t->cap = cap;
+    }
+    /* What a call may write: the object its `shared` receiver or argument
+     * shares. A handle the turn sends is written by whoever takes it. */
+    CallAccess *acc = NULL;
+    call_accesses(t->c, n, &acc);
+    for (ptrdiff_t i = 0; !t->at && i < arrlen(acc); i++) {
+        const Iron_CaptureEntry *cap = acc[i].x && !acc[i].reads ? turn_capture(t, acc[i].x) : NULL;
+        if (!cap || !object_of_type(cap->type)) continue;
+        t->at = n;
+        t->cap = cap;
+    }
+    arrfree(acc);
+    const Iron_CaptureEntry *sent = t->at ? NULL : turn_capture(t, sent_value(t->c, n));
+    if (sent && object_of_type(sent->type)) {
+        t->at = n;
+        t->cap = sent;
+    }
+    if (n->kind == IRON_NODE_SPAWN || n->kind == IRON_NODE_LAMBDA) t->closures++;
+    return !t->at;
+}
+
+static void turn_writes_post(Iron_Visitor *v, Iron_Node *n) {
+    TurnWrites *t = v->ctx;
+    if (n->kind == IRON_NODE_SPAWN || n->kind == IRON_NODE_LAMBDA) t->closures--;
+}
+
+static void check_turns(Ctx *c, Iron_Node *loop) {
+    const Iron_ForStmt *f = (const Iron_ForStmt *)loop;
+    if (!f->body || turn_write_reported(c, loop)) return;
+    /* One turn at a time, by a lock every turn takes first: no two turns
+     * to compare. */
+    if (iron_parallel_for_one_turn_at_a_time(loop)) return;
+    char msg[640], related[240], help[320];
+    TurnWrites tw = { .c = c, .loop = f };
+    Iron_Visitor wv = { &tw, turn_writes_visit, turn_writes_post };
+    iron_ast_walk(f->body, &wv);
+    if (tw.at) {
+        const Iron_CaptureEntry *cap = tw.cap;
+        const void *type = object_of_type(cap->type);
+        if (!report_once(c, tw.at)) return;
+        Iron_Span none;
+        memset(&none, 0, sizeof(none));
+        if (type) {
+            snprintf(msg, sizeof(msg),
+                     "every turn of the parallel `for` holds `%s`, and a turn may write the "
+                     "`shared %s` it shares while another turn uses it",
+                     cap->name ? cap->name : "?", type_name_of(type));
+            snprintf(help, sizeof(help),
+                     "share the object as `Mutex[%s]`, or give each turn an object of its own",
+                     type_name_of(type));
+        } else {
+            snprintf(msg, sizeof(msg),
+                     "a turn of the parallel `for` writes the `var` `%s` while another turn may "
+                     "use it",
+                     cap->name ? cap->name : "?");
+            snprintf(help, sizeof(help),
+                     "give each turn a value of its own, or share it as a `Mutex` or an atomic");
+        }
+        iron_borrow_violation_labeled(c->fn, c->arena, c->diags, IRON_ERR_BORROW_NOT_SENDABLE,
+                                      tw.at->span, msg, "written here, by any turn",
+                                      cap->sym->decl_node ? cap->sym->span : none,
+                                      cap->sym->decl_node ? "declared here, outside the loop" : NULL,
+                                      help);
+        return;
+    }
+    Iron_Arena scratch = iron_arena_create(4096);
+    Holders h = { 0 };
+    HolderScan hs = { c, loop, &h, iron_flow_bindings(loop, &scratch), NULL, true };
+    Iron_Visitor v = { &hs, holder_scan_visit, holder_scan_post };
+    iron_ast_walk(f->body, &v);
+    arrfree(hs.parents);
+    const HolderUse *hit = NULL, *other = NULL;
+    for (ptrdiff_t i = 0; !hit && i < arrlen(h.uses); i++) {
+        for (ptrdiff_t j = i; !hit && j < arrlen(h.uses); j++) {
+            const HolderUse *a = &h.uses[i], *b = &h.uses[j];
+            if (a->type != b->type || !(a->write || b->write) || !(a->how || b->how)) continue;
+            if (a->lock && b->lock && same_place(a->lock, b->lock) && lock_of_every_turn(&hs, a->lock))
+                continue;
+            /* The write, through the path with no identity when it has one. */
+            hit = a->write && (a->how || !b->write) ? a : b->write ? b : a;
+            other = hit == a ? b : a;
+        }
+    }
+    if (hit && report_once(c, hit->at)) {
+        const char *name = type_name_of(hit->type);
+        const char *how = hit->how ? hit->how : "a binding of the loop's";
+        snprintf(msg, sizeof(msg),
+                 "a turn of the parallel `for` writes a `shared %s` it reaches through %s, and "
+                 "the checker cannot tell it from the `%s` another turn uses at the same time",
+                 name, how, name);
+        snprintf(related, sizeof(related), "%s by another turn here%s%s",
+                 other->write ? "written" : "read", other->how ? ", through " : "",
+                 other->how ? other->how : "");
+        snprintf(help, sizeof(help),
+                 "share the object as `Mutex[%s]`, or make the object in the turn that writes it",
+                 name);
+        Iron_Span none;
+        memset(&none, 0, sizeof(none));
+        iron_borrow_violation_labeled(c->fn, c->arena, c->diags, IRON_ERR_BORROW_NOT_SENDABLE,
+                                      hit->at->span, msg, "written here, by any turn",
+                                      other != hit ? other->at->span : none,
+                                      other != hit ? related : NULL, help);
+    }
+    arrfree(h.uses);
+    iron_arena_free(&scratch);
+}
+
 static void check_captures(Ctx *c, Iron_Node *task, const Iron_CaptureEntry *caps, int count) {
     char who[160], why[320], msg[640];
     bool waited = task->kind != IRON_NODE_SPAWN ||
@@ -3932,7 +4179,7 @@ static void check_captures(Ctx *c, Iron_Node *task, const Iron_CaptureEntry *cap
             }
         }
         /* A parallel `for` waits for its body, and writing an outer binding
-         * from it is E0208 on every build. */
+         * from it is E0208 on every build, or found by check_turns. */
         if (cap->is_mutable && task->kind == IRON_NODE_SPAWN)
             check_captured_var(c, (Iron_SpawnStmt *)task, cap);
     }
@@ -4484,7 +4731,11 @@ static bool threads_visit(Iron_Visitor *v, Iron_Node *node) {
         }
         case IRON_NODE_FOR: {
             Iron_ForStmt *f = (Iron_ForStmt *)node;
-            if (f->is_parallel) check_captures(c, node, f->pfor_captures, f->pfor_capture_count);
+            if (f->is_parallel) {
+                int before = c->fn->violations;
+                check_captures(c, node, f->pfor_captures, f->pfor_capture_count);
+                if (c->fn->violations == before) check_turns(c, node);
+            }
             break;
         }
         case IRON_NODE_METHOD_CALL:

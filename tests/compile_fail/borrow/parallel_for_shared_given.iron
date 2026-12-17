@@ -1,0 +1,29 @@
+-- E0208 reads the statements of a parallel `for` body and no further: a
+-- function given the handle writes the object every turn shares, and no
+-- statement of the body says so (#1830). The thread rule compares the
+-- turns as it compares two tasks of one spawn.
+object Ledger {
+    var entries: [Int]
+    init() {
+        self.entries = []
+    }
+    func add(x: Int) {
+        self.entries.push(x)
+    }
+    readonly func size() -> Int {
+        return self.entries.len()
+    }
+}
+
+func record(l: shared Ledger, x: Int) {
+    l.add(x)
+}
+
+//iron:borrow
+func main() {
+    val ledger = shared Ledger()
+    for i in range(200000) parallel {
+        record(ledger, i)
+    }
+    println("{ledger.size()}")
+}

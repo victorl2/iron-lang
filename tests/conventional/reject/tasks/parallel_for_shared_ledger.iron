@@ -1,4 +1,4 @@
-// expect: E0379
+// expect: E0208
 // A parallel `for` over the day's trades: every iteration books into one
 // shared ledger object through its method, with no Mutex around it.
 object Trade {

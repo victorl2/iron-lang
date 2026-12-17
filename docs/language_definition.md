@@ -6331,6 +6331,30 @@ the program has ("Values that hide state" below).
   A local declared in the task is the task's own. The local itself is one
   binding: used on both sides while the task may run, it is the capture
   rule above.
+<!-- unreleased -->
+  **The turns of a parallel `for`.** The iterations of a parallel `for`
+  run the same body at the same time, so each is code around the others,
+  as the tasks of one spawn in a loop are. A `shared` or `weak` handle
+  declared outside the loop is the same object in every turn: when that
+  object can be written, a turn may not write it (an assignment to a
+  field, a method that is not `readonly` or `pure`, a call that is given
+  the handle, a `send` of it), by the binding or by a copy of it made in
+  the turn. A turn that reaches a `shared T` with no identity (through a
+  field, an element, the loop variable of a list of handles, a handle
+  made from a `weak` one, a parameter) and writes it conflicts with every
+  use of a `T` by a turn, as above. A task or a closure of the turn may
+  not write a `var` declared outside the loop, and a task a turn starts
+  and does not `await` is still running after the loop: the code after
+  the loop is code around it. Not counted: reads on every side; an access
+  ordered by one lock declared outside the loop (a lock a turn declares
+  is another lock in each turn, and orders two turns with nothing); the
+  turn's own element, `xs[i]` with `i` the loop variable of a loop over a
+  range (7.4); and an object the turn makes and keeps to itself, as for a
+  task. Turns that run one at a time are not compared at all: the first
+  statement of the body takes a lock declared outside the loop and holds
+  it to the end of the turn (7.4). All of these are `E0379`. A write of an outer binding the body
+  makes itself is `E0208` (7.4), in every build.
+<!-- /unreleased -->
   **Locks.** An access through what a guard's `get()` hands out, made
   while the guard is held, is ordered by the lock against every other
   access made under a guard of the same lock: `l.lock().get().v` used in
@@ -8312,7 +8336,18 @@ not write bindings of the enclosing scope (`E0208`); use a `Mutex` to accumulate
 assignment to the binding or to a part of it, a call of a method that
 may change it, and giving it or a part of it to a `var` parameter,
 whatever the callee does with it; the call counts wherever it stands in
-the body, a condition, an argument and a `defer` included.<!-- /unreleased --><!-- released: In this release a call that gives an outer binding to a `var` parameter, and a mutating method called in the condition of an `if` or in a `defer`, are not reported: do not write them. -->
+the body, a condition, an argument and a `defer` included. A method
+that may change it is one that is not `readonly` or `pure`, called on
+the binding or on a part of it: on the object a `shared` handle shares
+(`ledger.add(i)` with `val ledger = shared Ledger()` changes the one
+object every iteration reaches), on an interface value, and named
+through its type (`Tally.bump(count)`). These three are not reported
+when the iterations run one at a time: the first statement of the body
+takes a lock declared outside the loop (`val g = l.lock()`, or `write()`
+of an `RWLock`), `g` is used by `get()` and `set()` only, and the body
+has no `spawn` and no `defer`. The iterations are threads
+that run at the same time, so the thread rule compares them with each
+other as well (6.9.8, "The turns of a parallel `for`").<!-- /unreleased --><!-- released: In this release a call that gives an outer binding to a `var` parameter, a mutating method called in the condition of an `if` or in a `defer`, a mutating method called through a `shared` handle or on an interface value, and one named through its type, are not reported: do not write them. -->
 With `i` the
 loop variable, `xs[i]` is the iteration's own element: it may be
 assigned, changed by a method and given to a `var` parameter. `range(n)` and lists
