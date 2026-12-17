@@ -139,7 +139,12 @@ release:
   declaration in the file at the release tag, where line numbers do not
   move (`scripts/check_raylib_reference.py`). `check_site.py` also resolves
   links to ironlang.dev and to files of the repository on GitHub against
-  the built site and the tree.
+  the built site and the tree, and loads every page into jsdom with the
+  site's client bundle (`docs/site/scripts/hydration_check.mjs`, about 20
+  seconds): React must hydrate it without an error, links to fragments must
+  resolve in the hydrated page, and `shared`, `weak`, `threadsafe` and
+  `readonly` in Iron code must carry the keyword class. Layout and colours
+  need a browser, which no check runs yet (#1935).
 - **With the released compiler** (run by `scripts/check_doc_examples.sh`,
   so by the `doc-test` workflow, after the pass with the build of main):
   `scripts/released_compiler.sh` downloads the archive of the latest release
