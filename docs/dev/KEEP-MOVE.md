@@ -105,12 +105,12 @@ could see, and each is excluded:
   pass does not have to prove anything about drop order, and why it is
   limited to these types instead.
 
-A hold with a key (`$match_hold(place, key)`, which the callee places
+A hold with a key (`$match_hold(place, key)`, which a function places
 around a call that may change the place a lent enum or interface value
 was read from) keeps the bytes of the value in the key's slot and lets
 go of its lists from there. The key is therefore the value too, for
 both analyses: the `$match_unhold(key)` after the call reads it, so a
-value passed while it is held this way is lent.
+local passed while it is held this way is lent.
 
 Inside the callee, a copy of parameter `p` is a hand-over site when
 `hir_to_lir` marked it as a copy of the whole parameter
@@ -153,6 +153,29 @@ bytes and the moment each function above it clears its slot, the only
 code that runs is the rest of the functions below, none of which reads
 its parameter after its site, and none of which can reach a slot above
 it (that is what the reach analysis of each function proved).
+
+**The hold around the call.** A function that passes on a list it was
+lent pins the list's buffer for the call, and one that passes on an
+enum or an interface value may hold it (the keyed hold above):
+
+```
+  call $hold_pin(%names)                 call $match_hold(%c, %key)
+  call table_name_all(%self, %names)     call sink_keep(%self, %c)
+  call $hold_unpin(%names)               call $match_unhold(%key)
+```
+
+The hold exists because the function was lent the value, and the callee
+could run code that changes the place it came from. The owning form
+owns the value, and was given it by a caller that proved nothing else
+can reach it; a parameter cannot be changed through its own name
+(`E0266`). So in the owning form nothing the callee runs can touch what
+is held: the hold never stops anything there, and would be wrong to
+keep, since the callee now keeps the very buffer it pinned (the first
+version of passing on left an interface value's lists pinned for good,
+which the fuzzer found). The owning form therefore leaves the pair out
+(`km_forward_hold`), and the read by the end of the hold does not count
+as a use after the call. A hold in any other shape (begun in another
+block, ended somewhere else, a key used twice) makes the call lend.
 
 A function that passes the parameter to itself in the same position
 (`insert` going down a tree) hands it to its own owning form; it has an
@@ -244,11 +267,6 @@ would have gone (the list's storage, the field).
   conversion to be a value the caller owns; today it is built in the
   call expression and, for a large implementor, its cell is not freed
   (#2280), so this waits for that fix.
-- **A held value passed on.** An enum or an interface value that a
-  function passes on while it holds it (the callee may change the place
-  it came from) is lent: the hold has the value's bytes. The owning form
-  owns the value and would not need the hold; lowering it without one is
-  not done.
 - **Maps and sets**, for the reason given above.
 - **A parameter the function holds for its body** (`param_hold`: a
   value whose copy is only a count going up, such as an object of

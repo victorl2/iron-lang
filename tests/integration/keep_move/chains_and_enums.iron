@@ -63,8 +63,10 @@ object Table {
     var cells: [Cell]
     var trees: [Tree]
     var noisy: [Noisy]
+    var names: [String]
     var seen: Int
     init() {
+        self.names = []
         self.rows = []
         self.cells = []
         self.trees = []
@@ -110,6 +112,15 @@ object Table {
         } else {
             self.add_after(r, k - 1)
         }
+    }
+    func name_all(names: [String]) {
+        self.names = names.copy()
+    }
+    // A list passed on. The function holds a list it is lent while the
+    // call runs; its owning form owns the list and does not.
+    func rename(names: [String]) {
+        self.name_all(names)
+        self.names.push("end")
     }
     func add_cell(c: Cell) {
         self.cells.push(c.copy())
@@ -157,6 +168,9 @@ object Table {
         for t in self.trees {
             println("tree {tree_text(t)}")
         }
+        for n in self.names {
+            println("name {n}")
+        }
         println("noisy {self.noisy.len()} seen {self.seen}")
     }
 }
@@ -175,6 +189,11 @@ func main() {
     val lent = Row(9, [9.5])
     t.wrap(lent)
     println("lent {lent.id}")
+
+    t.rename(["a", "b"])
+    val more = ["c"]
+    t.rename(more)
+    t.names.push("last")
 
     t.add_cell(Cell.Text("one"))
     t.wrap_cell(Cell.Many([1, 2, 3]))

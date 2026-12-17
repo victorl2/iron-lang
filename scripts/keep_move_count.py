@@ -88,6 +88,8 @@ def main(argv):
             continue
         built += 1
         for ln in lines:
+            if listing:
+                print(ln)
             m = COPY.match(ln)
             if m:
                 std = '/src/stdlib/' in m.group(1)
@@ -106,8 +108,6 @@ def main(argv):
                 key = (path, m.group(1), m.group(2), m.group(4), m.group(5))
                 if key not in calls or m.re is HANDS:
                     calls[key] = m
-            if listing:
-                print(ln)
     for m in calls.values():
         std = fn_stdlib.get(m.group(5), False)
         if m.re is HANDS:

@@ -19,5 +19,8 @@ text again
 text again
 tree 0
 tree 3
+name c
+name end
+name last
 noisy 2 seen 13
 drop loud 1
