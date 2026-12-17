@@ -10,24 +10,75 @@ import io
 
 var failures = 0
 
-func is_int(v: Int?, want: Int) -> Bool {
-    return v != null and v == want
+-- The variant of a MysqlError with its numbers: "Server 1064 42000",
+-- "Network 1013", "ParamCount 2 1", "Closed".
+func kind(e: MysqlError) -> String {
+    return match e {
+        MysqlError.Server(code, state, _) -> "Server {code} {state}"
+        MysqlError.Network(class, _, _, _) -> "Network {class}"
+        MysqlError.Tls(_, _) -> "Tls"
+        MysqlError.Protocol(_) -> "Protocol"
+        MysqlError.PacketTooLarge(_, _) -> "PacketTooLarge"
+        MysqlError.StatementTooLarge(_, _) -> "StatementTooLarge"
+        MysqlError.Closed -> "Closed"
+        MysqlError.StatementClosed -> "StatementClosed"
+        MysqlError.Auth(_) -> "Auth"
+        MysqlError.InsecureAuth(_) -> "InsecureAuth"
+        MysqlError.TlsRequired -> "TlsRequired"
+        MysqlError.ParamCount(want, given) -> "ParamCount {want} {given}"
+        MysqlError.InvalidArgument(_) -> "InvalidArgument"
+        MysqlError.BadUrl(_) -> "BadUrl"
+        MysqlError.PoolTimeout(_, _) -> "PoolTimeout"
+        MysqlError.PoolClosed -> "PoolClosed"
+        MysqlError.ResultTooLarge -> "ResultTooLarge"
+        MysqlError.LocalInfile -> "LocalInfile"
+        MysqlError.OutOfMemory -> "OutOfMemory"
+        MysqlError.Unavailable -> "Unavailable"
+    }
 }
 
-func is_uint(v: UInt?, want: UInt) -> Bool {
-    return v != null and v == want
+-- The text an error carries, "" for a variant without one.
+func message_of(e: MysqlError) -> String {
+    return match e {
+        MysqlError.Server(_, _, message) -> message
+        MysqlError.Network(_, _, message, _) -> message
+        MysqlError.Protocol(message) -> message
+        MysqlError.Auth(message) -> message
+        MysqlError.InsecureAuth(message) -> message
+        MysqlError.InvalidArgument(message) -> message
+        MysqlError.BadUrl(message) -> message
+        else -> ""
+    }
 }
 
-func is_float(v: Float?, want: Float) -> Bool {
-    return v != null and v == want
+-- How a statement failed (kind), "" when it did not.
+func failure(r: Result[MysqlResult, MysqlError]) -> String {
+    return match r {
+        Result.Ok(_) -> ""
+        Result.Err(e) -> kind(e)
+    }
 }
 
-func is_text(v: String?, want: String) -> Bool {
-    return v != null and v == want
+func outcome(r: Result[Void, MysqlError]) -> String {
+    return match r {
+        Result.Ok(_) -> ""
+        Result.Err(e) -> kind(e)
+    }
 }
 
-func is_bool(v: Bool?, want: Bool) -> Bool {
-    return v != null and v == want
+func is_text(r: Result[String?, MysqlReadError], want: String) -> Bool {
+    return match r {
+        Result.Ok(v) -> v != null and v == want
+        Result.Err(_) -> false
+    }
+}
+
+-- How a connection attempt failed (kind and message), "" when it did not.
+func refusal(r: Result[MysqlConn, MysqlError]) -> String {
+    return match r {
+        Result.Ok(_) -> ""
+        Result.Err(e) -> kind(e) + ": " + message_of(e)
+    }
 }
 
 func check(cond: Bool, what: String) {
@@ -45,140 +96,124 @@ func user_config(base: MysqlConfig, user: String, password: String) -> MysqlConf
     return c
 }
 
-func main() {
-    val url = OS.env_or("IRON_MYSQL_URL", "")
-    if url == "" {
-        println("SKIP: IRON_MYSQL_URL is not set")
-        return
-    }
-    val (base, perr) = Mysql.parse_url(url)
-    check(perr.ok(), "parse admin url")
-    var admin = Mysql.connect(base)
-    check(admin.ok(), "admin connect: {admin.error.message}")
-    if admin.error.failed() {
-        return
-    }
+-- Every statement that must work is taken with `try`: an unexpected
+-- failure ends the run and main reports it.
+func run(url: String) -> Result[Void, MysqlError] {
+    val base = try Mysql.parse_url(url)
+    var admin = try Mysql.connect(base)
     val mariadb = admin.server_version().contains("MariaDB")
     val db = base.database
 
     -- Users for each plugin.
     val users = ["iron_native", "iron_sha2", "iron_sha256", "iron_empty"]
     for u in users {
-        admin.run("DROP USER IF EXISTS '{u}'@'%'")
+        try admin.run("DROP USER IF EXISTS '{u}'@'%'")
     }
     var create_native = "CREATE USER 'iron_native'@'%' IDENTIFIED WITH mysql_native_password BY 'native_pw'"
     if mariadb {
         create_native = "CREATE USER 'iron_native'@'%' IDENTIFIED VIA mysql_native_password USING PASSWORD('native_pw')"
     }
-    var e = admin.run(create_native)
-    check(e.ok(), "create native user: {e.message}")
-    e = admin.run("GRANT ALL ON {db}.* TO 'iron_native'@'%'")
-    check(e.ok(), "grant iron_native: {e.message}")
+    try admin.run(create_native)
+    try admin.run("GRANT ALL ON {db}.* TO 'iron_native'@'%'")
     if not mariadb {
-        e = admin.run("CREATE USER 'iron_sha2'@'%' IDENTIFIED WITH caching_sha2_password BY 'sha2_pw'")
-        check(e.ok(), "create caching_sha2 user: {e.message}")
-        e = admin.run("GRANT ALL ON {db}.* TO 'iron_sha2'@'%'")
-        check(e.ok(), "grant iron_sha2: {e.message}")
-        e = admin.run("CREATE USER 'iron_sha256'@'%' IDENTIFIED WITH sha256_password BY 'sha256_pw'")
-        check(e.ok(), "create sha256 user: {e.message}")
-        e = admin.run("GRANT ALL ON {db}.* TO 'iron_sha256'@'%'")
-        check(e.ok(), "grant iron_sha256: {e.message}")
-        e = admin.run("CREATE USER 'iron_empty'@'%' IDENTIFIED WITH caching_sha2_password BY ''")
-        check(e.ok(), "create empty-password user: {e.message}")
+        try admin.run("CREATE USER 'iron_sha2'@'%' IDENTIFIED WITH caching_sha2_password BY 'sha2_pw'")
+        try admin.run("GRANT ALL ON {db}.* TO 'iron_sha2'@'%'")
+        try admin.run("CREATE USER 'iron_sha256'@'%' IDENTIFIED WITH sha256_password BY 'sha256_pw'")
+        try admin.run("GRANT ALL ON {db}.* TO 'iron_sha256'@'%'")
+        try admin.run("CREATE USER 'iron_empty'@'%' IDENTIFIED WITH caching_sha2_password BY ''")
     } else {
-        e = admin.run("CREATE USER 'iron_empty'@'%' IDENTIFIED BY ''")
-        check(e.ok(), "create empty-password user: {e.message}")
+        try admin.run("CREATE USER 'iron_empty'@'%' IDENTIFIED BY ''")
     }
-    e = admin.run("GRANT ALL ON {db}.* TO 'iron_empty'@'%'")
-    check(e.ok(), "grant iron_empty: {e.message}")
+    try admin.run("GRANT ALL ON {db}.* TO 'iron_empty'@'%'")
 
     -- mysql_native_password. On MySQL 8 the handshake offers
     -- caching_sha2_password, so this goes through an auth switch.
     for mode in [MysqlTls.Disabled, MysqlTls.Required] {
         var cfg = user_config(base, "iron_native", "native_pw")
         cfg.tls = mode
-        var c = Mysql.connect(cfg)
-        check(c.ok(), "native password (tls={mode == MysqlTls.Required}): {c.error.message}")
-        if c.ok() {
-            check(c.auth_plugin() == "mysql_native_password", "native plugin negotiated: {c.auth_plugin()}")
-            check(c.is_tls() == (mode == MysqlTls.Required), "native tls state")
-            val r = c.query("SELECT CURRENT_USER()")
-            check(r.ok() and is_text(r.text(0, 0), "iron_native@%"), "native session user")
-        }
+        var c = try Mysql.connect(cfg)
+        check(c.auth_plugin() == "mysql_native_password", "native plugin negotiated: {c.auth_plugin()}")
+        check(c.is_tls() == (mode == MysqlTls.Required), "native tls state")
+        val r = try c.query("SELECT CURRENT_USER()")
+        check(is_text(r.text(0, 0), "iron_native@%"), "native session user")
     }
 
-    -- Wrong password: the server's error, as a value.
+    -- Wrong password: the server's error, with its number, SQLSTATE and
+    -- message. There is no connection.
     var bad_cfg = user_config(base, "iron_native", "wrong")
     bad_cfg.tls = MysqlTls.Disabled
-    val bad = Mysql.connect(bad_cfg)
-    check(bad.error.code == 1045, "wrong password is error 1045 (got {bad.error.code})")
-    check(bad.error.server, "wrong password is a server error")
-    check(bad.error.sqlstate == "28000", "wrong password SQLSTATE 28000 (got {bad.error.sqlstate})")
-    check(not bad.is_open(), "failed connection is not open")
-    val bad_query = bad.error.message.contains("Access denied")
-    check(bad_query, "wrong password message: {bad.error.message}")
+    match Mysql.connect(bad_cfg) {
+        Result.Ok(_) -> check(false, "wrong password fails")
+        Result.Err(e) -> {
+            check(kind(e) == "Server 1045 28000", "wrong password is Server 1045 28000 (got {kind(e)})")
+            check(message_of(e).contains("Access denied"), "wrong password message: {message_of(e)}")
+        }
+    }
 
     -- Empty password.
     var empty_cfg = user_config(base, "iron_empty", "")
     empty_cfg.tls = MysqlTls.Disabled
-    val empty = Mysql.connect(empty_cfg)
-    check(empty.ok(), "empty password: {empty.error.message}")
+    check(refusal(Mysql.connect(empty_cfg)) == "", "empty password: {refusal(Mysql.connect(empty_cfg))}")
 
     if not mariadb {
         -- caching_sha2_password: clear the server's cache so the next login
         -- needs full authentication.
-        admin.run("FLUSH PRIVILEGES")
+        try admin.run("FLUSH PRIVILEGES")
 
         -- Full auth without TLS and without a key: refused by the client
         -- rather than sending the password in the clear.
         var insecure_cfg = user_config(base, "iron_sha2", "sha2_pw")
         insecure_cfg.tls = MysqlTls.Disabled
-        val insecure = Mysql.connect(insecure_cfg)
-        check(insecure.error.code == 7013, "full auth without TLS or key is refused (got {insecure.error.code} {insecure.error.message})")
+        match Mysql.connect(insecure_cfg) {
+            Result.Ok(_) -> check(false, "full auth without TLS or key is refused")
+            Result.Err(e) -> check(kind(e) == "InsecureAuth" and message_of(e) != "", "full auth without TLS or key is InsecureAuth (got {kind(e)} {message_of(e)})")
+        }
 
         -- Full auth without TLS, retrieving the server's RSA key.
         var rsa_cfg = user_config(base, "iron_sha2", "sha2_pw")
         rsa_cfg.tls = MysqlTls.Disabled
         rsa_cfg.allow_public_key_retrieval = true
-        var rsa = Mysql.connect(rsa_cfg)
-        check(rsa.ok(), "caching_sha2 full auth via RSA key retrieval: {rsa.error.message}")
+        val rsa = try Mysql.connect(rsa_cfg)
         check(not rsa.is_tls(), "RSA path is plain TCP")
         check(rsa.auth_plugin() == "caching_sha2_password", "caching_sha2 plugin")
 
         -- Now cached on the server: the fast path works without TLS or key.
         var fast_cfg = user_config(base, "iron_sha2", "sha2_pw")
         fast_cfg.tls = MysqlTls.Disabled
-        val fast = Mysql.connect(fast_cfg)
-        check(fast.ok(), "caching_sha2 fast auth: {fast.error.message}")
+        check(refusal(Mysql.connect(fast_cfg)) == "", "caching_sha2 fast auth: {refusal(Mysql.connect(fast_cfg))}")
 
         -- Wrong password on the fast path.
         var wrong_cfg = user_config(base, "iron_sha2", "nope")
         wrong_cfg.tls = MysqlTls.Disabled
         wrong_cfg.allow_public_key_retrieval = true
-        val wrong = Mysql.connect(wrong_cfg)
-        check(wrong.error.code == 1045, "caching_sha2 wrong password is 1045 (got {wrong.error.code})")
+        check(refusal(Mysql.connect(wrong_cfg)).starts_with("Server 1045 28000"), "caching_sha2 wrong password is Server 1045 (got {refusal(Mysql.connect(wrong_cfg))})")
 
         -- Full auth over TLS (password sent inside TLS).
-        admin.run("FLUSH PRIVILEGES")
+        try admin.run("FLUSH PRIVILEGES")
         var tls_cfg = user_config(base, "iron_sha2", "sha2_pw")
         tls_cfg.tls = MysqlTls.Required
-        val tls = Mysql.connect(tls_cfg)
-        check(tls.ok(), "caching_sha2 full auth over TLS: {tls.error.message}")
-        check(tls.is_tls(), "TLS negotiated")
+        val tls = try Mysql.connect(tls_cfg)
+        check(tls.is_tls(), "caching_sha2 full auth over TLS")
 
         -- Full auth with the server key read from a file.
-        val key = admin.query("SHOW STATUS LIKE 'Caching_sha2_password_rsa_public_key'")
-        val pem = key.text(0, 1)
-        if pem != null {
+        val key = try admin.query("SHOW STATUS LIKE 'Caching_sha2_password_rsa_public_key'")
+        val pem = key.text_or(0, 1, "")
+        if pem != "" {
             val key_path = "/tmp/iron_mysql_test_pubkey.pem"
             IO.write_file(key_path, pem).expect("the server key file is writable")
-            admin.run("FLUSH PRIVILEGES")
+            try admin.run("FLUSH PRIVILEGES")
             var file_cfg = user_config(base, "iron_sha2", "sha2_pw")
             file_cfg.tls = MysqlTls.Disabled
             file_cfg.server_public_key = key_path
-            val from_file = Mysql.connect(file_cfg)
-            check(from_file.ok(), "caching_sha2 full auth with server_public_key file: {from_file.error.message}")
-            IO.delete_file(key_path)
+            check(refusal(Mysql.connect(file_cfg)) == "", "caching_sha2 full auth with server_public_key file: {refusal(Mysql.connect(file_cfg))}")
+            val _ = IO.delete_file(key_path)
+            -- A key file that cannot be read: InvalidArgument naming it.
+            try admin.run("FLUSH PRIVILEGES")
+            file_cfg.server_public_key = "/no/such/dir/iron_mysql_pubkey.pem"
+            match Mysql.connect(file_cfg) {
+                Result.Ok(_) -> check(false, "an unreadable server_public_key fails the connection")
+                Result.Err(e) -> check(kind(e) == "InvalidArgument" and message_of(e).contains("server_public_key"), "unreadable server_public_key is InvalidArgument (got {kind(e)}: {message_of(e)})")
+            }
         } else {
             check(false, "server reports its RSA public key")
         }
@@ -186,13 +221,11 @@ func main() {
         -- sha256_password over TLS and over RSA.
         var s256_cfg = user_config(base, "iron_sha256", "sha256_pw")
         s256_cfg.tls = MysqlTls.Required
-        val s256 = Mysql.connect(s256_cfg)
-        check(s256.ok(), "sha256_password over TLS: {s256.error.message}")
+        check(refusal(Mysql.connect(s256_cfg)) == "", "sha256_password over TLS: {refusal(Mysql.connect(s256_cfg))}")
         var s256_rsa_cfg = user_config(base, "iron_sha256", "sha256_pw")
         s256_rsa_cfg.tls = MysqlTls.Disabled
         s256_rsa_cfg.allow_public_key_retrieval = true
-        val s256_rsa = Mysql.connect(s256_rsa_cfg)
-        check(s256_rsa.ok(), "sha256_password via RSA: {s256_rsa.error.message}")
+        check(refusal(Mysql.connect(s256_rsa_cfg)) == "", "sha256_password via RSA: {refusal(Mysql.connect(s256_rsa_cfg))}")
     }
 
     -- TLS verification modes.
@@ -201,39 +234,93 @@ func main() {
         var vca = user_config(base, "iron_native", "native_pw")
         vca.tls = MysqlTls.VerifyCa
         vca.ca_file = ca
-        val verified = Mysql.connect(vca)
-        check(verified.ok() and verified.is_tls(), "verify_ca with the server CA: {verified.error.message}")
+        val verified = try Mysql.connect(vca)
+        check(verified.is_tls(), "verify_ca with the server CA")
         -- The auto-generated server certificate names no host, so identity
-        -- verification must fail.
+        -- verification must fail: Tls with the TlsError that says why.
         var vid = user_config(base, "iron_native", "native_pw")
         vid.tls = MysqlTls.VerifyIdentity
         vid.ca_file = ca
-        val identity = Mysql.connect(vid)
-        check(identity.error.code == 3004, "verify_identity rejects the auto-generated certificate (got {identity.error.code})")
+        match Mysql.connect(vid) {
+            Result.Ok(_) -> check(false, "verify_identity rejects the auto-generated certificate")
+            Result.Err(e) -> {
+                match e {
+                    MysqlError.Tls(why, _) -> {
+                        match why {
+                            TlsError.Verify(name, result, _) -> check(name == base.host and result != 0, "verify_identity fails as TlsError.Verify for the host ({name}, {result})")
+                            else -> check(false, "verify_identity fails as TlsError.Verify")
+                        }
+                    }
+                    else -> check(false, "verify_identity fails as Tls (got {kind(e)})")
+                }
+            }
+        }
     } else {
         println("skip TLS verification modes (IRON_MYSQL_CA not set)")
     }
-    -- Verification against an unrelated root fails.
+    -- Verification against an unrelated root fails in the handshake.
     var wrong_ca = user_config(base, "iron_native", "native_pw")
     wrong_ca.tls = MysqlTls.VerifyCa
-    val bogus_ca = Mysql.connect(wrong_ca)
-    check(bogus_ca.error.code == 3004, "verify_ca against the system roots fails (got {bogus_ca.error.code})")
+    match Mysql.connect(wrong_ca) {
+        Result.Ok(_) -> check(false, "verify_ca against the system roots fails")
+        Result.Err(e) -> {
+            match e {
+                MysqlError.Tls(why, _) -> {
+                    match why {
+                        TlsError.Verify(_, result, reason) -> check(result != 0 and reason != "", "verify_ca against the system roots is TlsError.Verify ({result}: {reason})")
+                        else -> check(false, "verify_ca against the system roots is TlsError.Verify")
+                    }
+                }
+                else -> check(false, "verify_ca against the system roots is Tls (got {kind(e)})")
+            }
+        }
+    }
+    -- A CA file that is not there.
+    var no_ca = user_config(base, "iron_native", "native_pw")
+    no_ca.tls = MysqlTls.VerifyCa
+    no_ca.ca_file = "/no/such/dir/iron_mysql_ca.pem"
+    match Mysql.connect(no_ca) {
+        Result.Ok(_) -> check(false, "a CA file that is not there fails")
+        Result.Err(e) -> {
+            match e {
+                MysqlError.Tls(why, _) -> {
+                    match why {
+                        TlsError.TrustStore(file, _, _) -> check(file == "/no/such/dir/iron_mysql_ca.pem", "a missing CA file is TlsError.TrustStore naming the file ({file})")
+                        else -> check(false, "a missing CA file is TlsError.TrustStore")
+                    }
+                }
+                else -> check(false, "a missing CA file is Tls (got {kind(e)})")
+            }
+        }
+    }
 
     -- URL options reach the connection.
-    val url_conn = Mysql.connect_url("mysql://iron_native:native_pw@{base.host}:{base.port}/{db}?tls=disabled&connect_timeout=5000")
-    check(url_conn.ok() and not url_conn.is_tls(), "connect_url with tls=disabled: {url_conn.error.message}")
-    val bad_url = Mysql.connect_url("postgres://x@y/z")
-    check(bad_url.error.code == 7012, "bad URL is 7012")
+    val url_conn = try Mysql.connect_url("mysql://iron_native:native_pw@{base.host}:{base.port}/{db}?tls=disabled&connect_timeout=5000")
+    check(not url_conn.is_tls(), "connect_url with tls=disabled")
+    check(refusal(Mysql.connect_url("postgres://x@y/z")).starts_with("BadUrl: "), "bad URL is BadUrl")
 
     -- Unreachable server: an error value, not a panic.
     var nowhere = MysqlConfig("127.0.0.1", 1, "u", "p", "")
     nowhere.connect_timeout = 2000
-    val refused = Mysql.connect(nowhere)
     -- (Windows retries a refused SYN for about two seconds, so it may time out.)
-    check((refused.error.code == 1001 or refused.error.code == 1004) and refused.error.is_connection_error(), "refused connection is 1001 or 1004 (got {refused.error.code})")
+    val refused = refusal(Mysql.connect(nowhere))
+    check(refused.starts_with("Network 1001: ") or refused.starts_with("Network 1004: "), "refused connection is Network 1001 or 1004 (got {refused})")
 
     for u in users {
-        admin.run("DROP USER IF EXISTS '{u}'@'%'")
+        try admin.run("DROP USER IF EXISTS '{u}'@'%'")
+    }
+    return Result.Ok()
+}
+
+func main() {
+    val url = OS.env_or("IRON_MYSQL_URL", "")
+    if url == "" {
+        println("SKIP: IRON_MYSQL_URL is not set")
+        return
+    }
+    match run(url) {
+        Result.Ok(_) -> {}
+        Result.Err(e) -> check(false, "unexpected failure: {kind(e)} {message_of(e)}")
     }
     if failures == 0 {
         println("PASS auth")

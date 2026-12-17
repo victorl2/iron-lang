@@ -335,10 +335,23 @@ static uint64_t hash_bytes(const void *data, size_t n) {
 
 /* ── Errors ─────────────────────────────────────────────────────────────── */
 
+/* What a failed operation knows. `a` and `b` are the numbers of the
+ * variant of MysqlError the code becomes (mysql.iron): the system's error
+ * number of a network failure in `a`; (size, limit) of a packet or a
+ * statement that is too large; (placeholders, given) of a parameter count;
+ * (milliseconds waited, max) of a pool timeout. `undelivered` says that the
+ * command's write failed before any byte of a reply was read. `tls` holds
+ * the record of iron_tls.c when the failure was one of TLS (kind
+ * IRON_TLS_OK otherwise) and `tls_name` the name that goes with it. */
 typedef struct MyErr {
     int64_t code;
     char sqlstate[6];
     bool server;
+    bool undelivered;
+    int64_t a;
+    int64_t b;
+    Iron_TlsError tls;
+    char tls_name[128];
     char message[ERRMSG_MAX];
 } MyErr;
 
@@ -348,10 +361,8 @@ static const char *client_message(int64_t code) {
         case IRON_ERR_MYSQL_AUTH: return "authentication failed";
         case IRON_ERR_MYSQL_INVALID_ARGUMENT: return "invalid argument";
         case IRON_ERR_MYSQL_PACKET_TOO_LARGE: return "packet exceeds max_allowed_packet";
+        case IRON_ERR_MYSQL_STATEMENT_TOO_LARGE: return "statement exceeds the server's max_allowed_packet";
         case IRON_ERR_MYSQL_CLOSED: return "connection is closed";
-        case IRON_ERR_MYSQL_NULL: return "value is NULL";
-        case IRON_ERR_MYSQL_CONVERSION: return "value does not convert to the requested type";
-        case IRON_ERR_MYSQL_RANGE: return "row or column out of range";
         case IRON_ERR_MYSQL_TLS_REQUIRED: return "TLS required but the server does not support it";
         case IRON_ERR_MYSQL_POOL_TIMEOUT: return "timed out waiting for a pooled connection";
         case IRON_ERR_MYSQL_POOL_CLOSED: return "connection pool is closed";
@@ -386,12 +397,22 @@ static void err_clear(MyErr *e) {
     e->code = 0;
     e->sqlstate[0] = '\0';
     e->server = false;
+    e->undelivered = false;
+    e->a = 0;
+    e->b = 0;
+    e->tls.kind = IRON_TLS_OK;
+    e->tls_name[0] = '\0';
     e->message[0] = '\0';
 }
 
 static void err_setf(MyErr *e, int64_t code, const char *fmt, ...) {
     e->code = code;
     e->server = false;
+    e->undelivered = false;
+    e->a = 0;
+    e->b = 0;
+    e->tls.kind = IRON_TLS_OK;
+    e->tls_name[0] = '\0';
     const char *state = "HY000";
     if ((code >= 1000 && code < 1100) || (code >= 3000 && code < 3100) ||
         code == IRON_ERR_MYSQL_CLOSED || code == IRON_ERR_MYSQL_PROTOCOL)
@@ -413,19 +434,58 @@ static void err_setf(MyErr *e, int64_t code, const char *fmt, ...) {
 
 static void err_set(MyErr *e, int64_t code) { err_setf(e, code, NULL); }
 
-static Iron_MysqlError err_to_iron(const MyErr *e) {
-    Iron_MysqlError out;
+/* The record the Iron side turns into a MysqlError at once. A TLS failure
+ * becomes the thread's last TLS error again here, because `__tls_error`
+ * (tls.iron) reads that, and other TLS work (closing the connection, a
+ * retry by the pool) may have happened since the failure. */
+static Iron_MysqlFailure err_to_iron(const MyErr *e) {
+    Iron_MysqlFailure out;
     memset(&out, 0, sizeof(out));
     out.code = e ? e->code : 0;
     if (e && e->code) {
         out.sqlstate = str_c(e->sqlstate);
         out.message = str_c(e->message);
         out.server = e->server;
+        out.a = e->a;
+        out.b = e->b;
+        out.undelivered = e->undelivered;
+        if (!e->server && e->tls.kind != IRON_TLS_OK) {
+            out.tls = true;
+            iron_tls_remember_error(&e->tls, e->tls_name);
+        }
     }
     return out;
 }
 
-static Iron_MysqlError iron_err_code(int64_t code) {
+/* The system's message for an error number. */
+static void sys_message(int64_t sys, char *out, size_t cap) {
+#ifdef _WIN32
+    DWORD n = FormatMessageA(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
+                             NULL, (DWORD)sys, 0, out, (DWORD)cap, NULL);
+    while (n > 0 && (out[n - 1] == '\r' || out[n - 1] == '\n' || out[n - 1] == ' ')) n--;
+    out[n] = '\0';
+    if (n == 0) snprintf(out, cap, "system error %lld", (long long)sys);
+#else
+    snprintf(out, cap, "%s", strerror((int)sys));
+#endif
+}
+
+/* A TLS failure: the code MysqlFailure carries, the record, and a message
+ * that says what TLS knows (the X509 verify result, the OpenSSL reason,
+ * the system's message). */
+static void err_set_tls(MyErr *e, const Iron_TlsError *t, const char *name) {
+    int64_t code = iron_tls_error_code(t);
+    if (t->text[0] != '\0')
+        err_setf(e, code, "TLS: %s: %s", client_message(code), t->text);
+    else if (t->detail && t->detail[0] != '\0')
+        err_setf(e, code, "TLS: %s (%s)", client_message(code), t->detail);
+    else
+        err_setf(e, code, "TLS: %s", client_message(code));
+    e->tls = *t;
+    snprintf(e->tls_name, sizeof(e->tls_name), "%s", name ? name : "");
+}
+
+static Iron_MysqlFailure iron_err_code(int64_t code) {
     MyErr e;
     err_set(&e, code);
     return err_to_iron(&e);
@@ -738,6 +798,9 @@ typedef struct MyConn {
     MyBuf colbuf;                  /* column definitions being read */
     uint64_t cmd_rx;               /* bytes received for the current command */
     int send_failed;               /* the current command's write failed */
+    int64_t io_errno;              /* system error of the read or write that failed last, or 0 */
+    Iron_TlsError io_tls;          /* TLS record of that failure (kind IRON_TLS_OK: not TLS) */
+    char io_tls_name[128];
     MyCacheEnt *cache;
     int ncache;
     uint64_t cache_clock;
@@ -758,6 +821,7 @@ typedef struct MyConn {
     size_t test_in_len;
     size_t test_in_pos;
     size_t test_read_size;
+    int test_write_errno;          /* a write fails with this system error */
     MyBuf test_out;
 } MyConn;
 
@@ -903,18 +967,59 @@ static int sock_wait(int64_t fd, int for_write, Iron_Deadline dl) {
  * error because the packet stream is out of step. */
 static int conn_fail(MyConn *c, MyErr *e, int64_t code) {
     c->broken = 1;
-    if (e) err_set(e, code);
+    if (!e) return (int)code;
+    int transport = (code >= 1000 && code < 1100) || (code >= 3000 && code < 3100);
+    if (transport && c->io_tls.kind != IRON_TLS_OK) {
+        err_set_tls(e, &c->io_tls, c->io_tls_name);
+        e->code = code;
+    } else if (transport && c->io_errno != 0) {
+        char text[256];
+        sys_message(c->io_errno, text, sizeof(text));
+        err_setf(e, code, "%s: %s", client_message(code), text);
+        e->a = c->io_errno;
+    } else {
+        err_set(e, code);
+    }
+    if (transport) e->undelivered = c->send_failed && c->cmd_rx == 0;
     return (int)code;
 }
 
+/* Keep what a failed read or write knew, for conn_fail. */
+static int io_sys(MyConn *c, int sys) {
+    c->io_errno = sys;
+    return net_errno_code(sys);
+}
+
+/* A deadline that passes and memory that runs out inside TLS are reported
+ * as they are without TLS (Network with the timeout class, OutOfMemory),
+ * as http does: the caller handles a timeout in one place. */
+static int tls_is_plain(const Iron_TlsError *t) {
+    return t->kind == IRON_TLS_TIMED_OUT || t->kind == IRON_TLS_OUT_OF_MEMORY;
+}
+
+static int64_t tls_plain_code(const Iron_TlsError *t) {
+    return t->kind == IRON_TLS_TIMED_OUT ? IRON_ERR_NET_TIMEOUT : IRON_ERR_MYSQL_NO_MEMORY;
+}
+
+static int64_t io_tls(MyConn *c, const Iron_TlsError *t) {
+    if (tls_is_plain(t)) return tls_plain_code(t);
+    c->io_tls = *t;
+    snprintf(c->io_tls_name, sizeof(c->io_tls_name), "%s", iron_tls_last_error_name());
+    return iron_tls_error_code(t);
+}
+
 static int conn_write(MyConn *c, const uint8_t *p, size_t n) {
-    if (c->test_transport)
+    c->io_errno = 0;
+    c->io_tls.kind = IRON_TLS_OK;
+    if (c->test_transport) {
+        if (c->test_write_errno) return io_sys(c, c->test_write_errno);
         return buf_put(&c->test_out, p, n) ? 0 : IRON_ERR_MYSQL_NO_MEMORY;
+    }
     while (n > 0) {
         if (c->tls) {
             int64_t chunk = n > (size_t)INT_MAX ? INT_MAX : (int64_t)n;
             Iron_TlsIoResult w = iron_tls_write(c->tls, p, chunk, c->deadline);
-            if (w.error.kind != IRON_TLS_OK) return (int)iron_tls_error_code(&w.error);
+            if (w.error.kind != IRON_TLS_OK) return (int)io_tls(c, &w.error);
             if (w.count <= 0) return IRON_ERR_TLS_CLOSED;
             p += w.count;
             n -= (size_t)w.count;
@@ -930,7 +1035,7 @@ static int conn_write(MyConn *c, const uint8_t *p, size_t n) {
                 if (rc) return rc;
                 continue;
             }
-            return net_errno_code(e);
+            return io_sys(c, e);
         }
 #else
         ssize_t k = send((int)c->fd, p, n, 0);
@@ -941,7 +1046,7 @@ static int conn_write(MyConn *c, const uint8_t *p, size_t n) {
                 if (rc) return rc;
                 continue;
             }
-            return net_errno_code(errno);
+            return io_sys(c, errno);
         }
 #endif
         p += k;
@@ -954,6 +1059,8 @@ static int conn_write(MyConn *c, const uint8_t *p, size_t n) {
  * error code (IRON_ERR_NET_CLOSED when the server closed the connection). */
 static int64_t conn_read_some(MyConn *c, uint8_t *p, size_t cap) {
     if (cap > (size_t)INT_MAX) cap = INT_MAX;
+    c->io_errno = 0;
+    c->io_tls.kind = IRON_TLS_OK;
     if (c->test_transport) {
         size_t left = c->test_in_len - c->test_in_pos;
         if (left == 0) return -IRON_ERR_NET_CLOSED;
@@ -967,7 +1074,7 @@ static int64_t conn_read_some(MyConn *c, uint8_t *p, size_t cap) {
     for (;;) {
         if (c->tls) {
             Iron_TlsIoResult rd = iron_tls_read(c->tls, p, (int64_t)cap, c->deadline);
-            if (rd.error.kind != IRON_TLS_OK) return -iron_tls_error_code(&rd.error);
+            if (rd.error.kind != IRON_TLS_OK) return -io_tls(c, &rd.error);
             if (rd.count == 0) return -IRON_ERR_NET_CLOSED;
             c->cmd_rx += (uint64_t)rd.count;
             return rd.count;
@@ -981,7 +1088,7 @@ static int64_t conn_read_some(MyConn *c, uint8_t *p, size_t cap) {
                 if (rc) return -rc;
                 continue;
             }
-            return -net_errno_code(e);
+            return -io_sys(c, e);
         }
 #else
         ssize_t k = recv((int)c->fd, p, cap, 0);
@@ -992,7 +1099,7 @@ static int64_t conn_read_some(MyConn *c, uint8_t *p, size_t cap) {
                 if (rc) return -rc;
                 continue;
             }
-            return -net_errno_code(errno);
+            return -io_sys(c, errno);
         }
 #endif
         if (k == 0) return -IRON_ERR_NET_CLOSED;
@@ -1041,9 +1148,14 @@ static int conn_read_packet(MyConn *c, const uint8_t **out, size_t *out_len, MyE
         c->seq++;
         if ((uint64_t)total + len > c->max_packet) {
             c->broken = 1;
-            if (e) err_setf(e, IRON_ERR_MYSQL_PACKET_TOO_LARGE,
-                            "packet from the server exceeds max_allowed_packet (%llu bytes)",
-                            (unsigned long long)c->max_packet);
+            if (e) {
+                err_setf(e, IRON_ERR_MYSQL_PACKET_TOO_LARGE,
+                         "packet of %llu bytes from the server exceeds max_allowed_packet (%llu bytes)",
+                         (unsigned long long)((uint64_t)total + len),
+                         (unsigned long long)c->max_packet);
+                e->a = (int64_t)((uint64_t)total + len);
+                e->b = (int64_t)c->max_packet;
+            }
             return IRON_ERR_MYSQL_PACKET_TOO_LARGE;
         }
         rc = conn_fill(c, 4 + len);
@@ -1626,16 +1738,17 @@ static int conn_handshake(MyConn *c, const MyCfg *k, MyErr *e) {
             /* The code is the one MysqlError has always carried; the
              * message adds what TLS knows (the X509 verify result, the
              * OpenSSL reason, the system's message). */
-            int64_t tls_code = iron_tls_error_code(&t.error);
-            if (t.error.text[0] != '\0') {
-                err_setf(e, tls_code, "TLS: %s: %s", client_message(tls_code), t.error.text);
-            } else if (t.error.detail && t.error.detail[0] != '\0') {
-                err_setf(e, tls_code, "TLS: %s (%s)", client_message(tls_code), t.error.detail);
+            if (tls_is_plain(&t.error)) {
+                int64_t code = tls_plain_code(&t.error);
+                if (code == IRON_ERR_NET_TIMEOUT)
+                    err_setf(e, code, "%s during the TLS handshake", client_message(code));
+                else
+                    err_set(e, code);
             } else {
-                err_setf(e, tls_code, "TLS: %s", client_message(tls_code));
+                err_set_tls(e, &t.error, iron_tls_last_error_name());
             }
             c->broken = 1;
-            return (int)tls_code;
+            return (int)e->code;
         }
         c->tls = t.stream;
     }
@@ -1745,12 +1858,19 @@ static MyConn *conn_open(const MyCfg *k) {
     int64_t connect_ms = k->connect_timeout > 0 ? k->connect_timeout : 0;
     c->deadline = deadline_after(connect_ms);
     Iron_String host = str_c(k->host);
-    Iron_Result_TcpSocket_Error d = iron_net_tcp_dial_raw(
+    Iron_Result_TcpSocket_Error d = iron_net_tcp_dial_raw_reported(
         host, k->port, connect_ms > 0 ? connect_ms : 365LL * 24 * 3600 * 1000);
     iron_string_release(&host);
     if (d.v1.code != 0) {
-        err_setf(&c->err, d.v1.code, "could not connect to %s:%lld: %s", k->host,
-                 (long long)k->port, client_message(d.v1.code));
+        /* The system's error number and its message, or getaddrinfo's when
+         * the name did not resolve; nothing was sent. */
+        int64_t sys = iron_net_last_sys();
+        Iron_String why = Iron_net__error_message();
+        err_setf(&c->err, d.v1.code, "could not connect to %s:%lld: %s: %s", k->host,
+                 (long long)k->port, client_message(d.v1.code), iron_string_cstr(&why));
+        iron_string_release(&why);
+        c->err.a = sys;
+        c->err.undelivered = true;
         return c;
     }
     c->fd = d.v0.fd;
@@ -1759,6 +1879,8 @@ static MyConn *conn_open(const MyCfg *k) {
     int rc = conn_handshake(c, k, &c->err);
     if (rc) {
         if (!c->err.code) err_set(&c->err, rc);
+        /* No command of the caller's exists yet: trying again is safe. */
+        if (!c->err.server) c->err.undelivered = true;
         c->open = 1;          /* let shutdown close the socket */
         c->broken = 1;
         conn_shutdown(c, 0);
@@ -2087,10 +2209,12 @@ static int check_payload(MyConn *c, uint64_t payload, MyErr *e) {
         if (rc) return rc;
     }
     if (c->server_max_packet > 0 && payload > (uint64_t)c->server_max_packet) {
-        err_setf(e, IRON_ERR_MYSQL_PACKET_TOO_LARGE,
+        err_setf(e, IRON_ERR_MYSQL_STATEMENT_TOO_LARGE,
                  "statement of %llu bytes exceeds the server's max_allowed_packet (%lld bytes)",
                  (unsigned long long)payload, (long long)c->server_max_packet);
-        return IRON_ERR_MYSQL_PACKET_TOO_LARGE;
+        e->a = (int64_t)payload;
+        e->b = c->server_max_packet;
+        return IRON_ERR_MYSQL_STATEMENT_TOO_LARGE;
     }
     return 0;
 }
@@ -2311,6 +2435,8 @@ static int execute_stmt(MyConn *c, MyPrep *st, const Iron_MysqlValueList *params
         err_setf(e, IRON_ERR_MYSQL_PARAM_COUNT,
                  "statement has %u placeholders but %lld parameters were given",
                  (unsigned)st->nparams, (long long)params->count);
+        e->a = (int64_t)st->nparams;
+        e->b = params->count;
         return IRON_ERR_MYSQL_PARAM_COUNT;
     }
     int rc = check_payload(c, params_size(params) + 16 + (uint64_t)st->nparams * 3, e);
@@ -2477,12 +2603,32 @@ static MySet *cur_set(MyResult *r) {
     return (r && r->cur < r->nsets) ? res_set(r, r->cur) : NULL;
 }
 
+/* What reading a cell gives besides 0: the status the typed readers hand
+ * to mysql.iron (1 and 2), and the cell that does not exist. */
+#define CELL_IS_NULL 1
+#define CELL_NO_CONVERSION 2
+#define CELL_NO_SUCH 3
+
+/* A broken invariant of the program: say what and stop, as an index out of
+ * range does. */
+IRON_NORETURN static void my_panic(const char *fmt, ...) {
+    char text[256];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(text, sizeof(text), fmt, ap);
+    va_end(ap);
+    fflush(stdout);
+    fprintf(stderr, "iron: %s\n", text);
+    fflush(stderr);
+    iron_abort();
+}
+
 static int get_cell(MyResult *r, int64_t row, int64_t col, Cell *out) {
     MySet *s = cur_set(r);
     if (!s || row < 0 || col < 0 || (uint64_t)row >= s->nrows || (uint64_t)col >= s->ncols)
-        return IRON_ERR_MYSQL_RANGE;
+        return CELL_NO_SUCH;
     const uint32_t *cell = s->cells + ((size_t)row * s->ncols + (size_t)col) * 2;
-    if (cell[1] == CELL_NULL) return IRON_ERR_MYSQL_NULL;
+    if (cell[1] == CELL_NULL) return CELL_IS_NULL;
     out->p = s->data.p + cell[0];
     out->len = cell[1];
     out->col = &s->cols[col];
@@ -2559,20 +2705,20 @@ static int decode_integer(const Cell *c, int *neg, uint64_t *mag) {
         if (t == T_FLOAT) { float f; uint32_t b = rd32(c->p); memcpy(&f, &b, 4); d = f; }
         else { uint64_t b = rd64(c->p); memcpy(&d, &b, 8); }
         if (!(d == floor(d)) || d >= 18446744073709551616.0 || d <= -9223372036854775809.0)
-            return IRON_ERR_MYSQL_CONVERSION;
+            return CELL_NO_CONVERSION;
         if (d < 0) { *neg = 1; *mag = (uint64_t)(-d); }
         else *mag = (uint64_t)d;
         return 0;
     }
     if (t == T_BIT) {
-        if (c->len > 8) return IRON_ERR_MYSQL_CONVERSION;
+        if (c->len > 8) return CELL_NO_CONVERSION;
         uint64_t u = 0;
         for (uint32_t i = 0; i < c->len; i++) u = (u << 8) | c->p[i];
         *mag = u;
         return 0;
     }
     if (c->binary && (t == T_DATE || t == T_DATETIME || t == T_TIMESTAMP || t == T_TIME))
-        return IRON_ERR_MYSQL_CONVERSION;
+        return CELL_NO_CONVERSION;
     if (parse_int_text(c->p, c->len, neg, mag)) return 0;
     if (is_float_type(t)) {
         char tmp[64], *heap;
@@ -2584,12 +2730,12 @@ static int decode_integer(const Cell *c, int *neg, uint64_t *mag) {
         free(heap);
         if (!full || !(d == floor(d)) || d >= 18446744073709551616.0 ||
             d <= -9223372036854775809.0)
-            return IRON_ERR_MYSQL_CONVERSION;
+            return CELL_NO_CONVERSION;
         if (d < 0) { *neg = 1; *mag = (uint64_t)(-d); }
         else *mag = (uint64_t)d;
         return 0;
     }
-    return IRON_ERR_MYSQL_CONVERSION;
+    return CELL_NO_CONVERSION;
 }
 
 static int decode_double(const Cell *c, double *out) {
@@ -2615,7 +2761,7 @@ static int decode_double(const Cell *c, double *out) {
         return 0;
     }
     if (c->binary && (t == T_DATE || t == T_DATETIME || t == T_TIMESTAMP || t == T_TIME))
-        return IRON_ERR_MYSQL_CONVERSION;
+        return CELL_NO_CONVERSION;
     char tmp[64], *heap;
     const char *s = cell_cstr(c, tmp, sizeof(tmp), &heap);
     if (!s) return IRON_ERR_MYSQL_NO_MEMORY;
@@ -2625,7 +2771,7 @@ static int decode_double(const Cell *c, double *out) {
     int ok = end && end != s && *end == '\0' && c->len > 0 &&
              !isspace((unsigned char)s[0]);
     free(heap);
-    if (!ok) return IRON_ERR_MYSQL_CONVERSION;
+    if (!ok) return CELL_NO_CONVERSION;
     *out = d;
     return 0;
 }
@@ -2726,8 +2872,8 @@ static int decode_datetime(const Cell *c, DT *d) {
     if (c->binary && (t == T_DATE || t == T_DATETIME || t == T_TIMESTAMP || t == T_NEWDATE))
         return decode_bin_datetime(c, d);
     if (c->binary && (is_int_type(t) || is_float_type(t) || t == T_TIME))
-        return IRON_ERR_MYSQL_CONVERSION;
-    return parse_datetime_text(c->p, c->len, d) ? 0 : IRON_ERR_MYSQL_CONVERSION;
+        return CELL_NO_CONVERSION;
+    return parse_datetime_text(c->p, c->len, d) ? 0 : CELL_NO_CONVERSION;
 }
 
 static int decode_time(const Cell *c, DT *d) {
@@ -2735,8 +2881,8 @@ static int decode_time(const Cell *c, DT *d) {
     if (c->binary && t == T_TIME) return decode_bin_time(c, d);
     if (c->binary && (is_int_type(t) || is_float_type(t) || t == T_DATE ||
                       t == T_DATETIME || t == T_TIMESTAMP))
-        return IRON_ERR_MYSQL_CONVERSION;
-    return parse_time_text(c->p, c->len, d) ? 0 : IRON_ERR_MYSQL_CONVERSION;
+        return CELL_NO_CONVERSION;
+    return parse_time_text(c->p, c->len, d) ? 0 : CELL_NO_CONVERSION;
 }
 
 /* Date and time text without snprintf: these run for every DATETIME a
@@ -2895,7 +3041,9 @@ static Iron_String escape_string(Iron_String s, int no_backslash) {
         iron_string_retain(&s);
         return s;
     }
-    if (extra > UINT32_MAX - len) return str_of("", 0);
+    if (extra > UINT32_MAX - len)
+        my_panic("Mysql.escape: the escaped text (%llu bytes) does not fit in a String",
+                 (unsigned long long)len + (unsigned long long)extra);
     Iron_String out;
     char *bytes;
     iron_string_alloc_bytes(&out, len + extra, &bytes);
@@ -3266,6 +3414,8 @@ static MyConn *pool_take(MyPool *p, MyErr *e, int *reused) {
             err_setf(e, IRON_ERR_MYSQL_POOL_TIMEOUT,
                      "timed out after %lld ms waiting for a pooled connection (max %lld)",
                      (long long)p->acquire_timeout, (long long)p->max);
+            e->a = p->acquire_timeout;
+            e->b = p->max;
             return NULL;
         }
         iron_cond_timedwait_ms(&p->cond, &p->lock, remaining);
@@ -3387,7 +3537,7 @@ int64_t Iron_mysqlnative_connect(Iron_MysqlConfig config) {
     return HANDLE(c);
 }
 
-Iron_MysqlError Iron_mysqlnative_conn_error(int64_t h) {
+Iron_MysqlFailure Iron_mysqlnative_conn_error(int64_t h) {
     MyConn *c = AS_CONN(h);
     if (!c) return iron_err_code(IRON_ERR_MYSQL_NO_MEMORY);
     return err_to_iron(&c->err);
@@ -3465,7 +3615,7 @@ int64_t Iron_mysqlnative_exec(int64_t h, Iron_String sql, Iron_MysqlValueList pa
     return HANDLE(res);
 }
 
-Iron_MysqlError Iron_mysqlnative_run(int64_t h, Iron_String sql) {
+Iron_MysqlFailure Iron_mysqlnative_run(int64_t h, Iron_String sql) {
     MyConn *c = AS_CONN(h);
     if (!c) return iron_err_code(IRON_ERR_MYSQL_CLOSED);
     MyErr e;
@@ -3475,7 +3625,7 @@ Iron_MysqlError Iron_mysqlnative_run(int64_t h, Iron_String sql) {
     return err_to_iron(&e);
 }
 
-Iron_MysqlError Iron_mysqlnative_command(int64_t h, int64_t what, Iron_String arg) {
+Iron_MysqlFailure Iron_mysqlnative_command(int64_t h, int64_t what, Iron_String arg) {
     MyConn *c = AS_CONN(h);
     if (!c) return iron_err_code(IRON_ERR_MYSQL_CLOSED);
     MyErr e;
@@ -3510,7 +3660,8 @@ Iron_String Iron_mysqlnative_quote_identifier(Iron_String name) {
         if (ok) ok = buf_u8(&b, (uint8_t)in[i]);
     }
     ok = ok && buf_u8(&b, '`');
-    Iron_String out = ok ? str_of(b.p, b.len) : str_of("", 0);
+    if (!ok) iron_oom_abort("Mysql.quote_identifier");
+    Iron_String out = str_of(b.p, b.len);
     buf_free(&b);
     return out;
 }
@@ -3534,7 +3685,7 @@ int64_t Iron_mysqlnative_prepare(int64_t h, Iron_String sql) {
     return HANDLE(st);
 }
 
-Iron_MysqlError Iron_mysqlnative_stmt_error(int64_t h) {
+Iron_MysqlFailure Iron_mysqlnative_stmt_error(int64_t h) {
     MyStmt *st = AS_STMT(h);
     if (!st) return iron_err_code(IRON_ERR_MYSQL_NO_MEMORY);
     return err_to_iron(&st->err);
@@ -3557,7 +3708,7 @@ int64_t Iron_mysqlnative_stmt_exec(int64_t h, Iron_MysqlValueList params) {
     return HANDLE(res);
 }
 
-Iron_MysqlError Iron_mysqlnative_stmt_reset(int64_t h) {
+Iron_MysqlFailure Iron_mysqlnative_stmt_reset(int64_t h) {
     MyStmt *st = AS_STMT(h);
     MyErr e;
     err_clear(&e);
@@ -3598,7 +3749,7 @@ int64_t Iron_mysqlnative_stmt_info(int64_t h, int64_t what) {
 
 /* ── Iron entry points: results ─────────────────────────────────────────── */
 
-Iron_MysqlError Iron_mysqlnative_res_error(int64_t h) {
+Iron_MysqlFailure Iron_mysqlnative_res_error(int64_t h) {
     MyResult *r = AS_RES(h);
     if (!r) return iron_err_code(IRON_ERR_MYSQL_NO_MEMORY);
     return err_to_iron(&r->err);
@@ -3672,10 +3823,9 @@ Iron_MysqlColumn Iron_mysqlnative_res_column(int64_t h, int64_t index) {
     Iron_MysqlColumn out;
     memset(&out, 0, sizeof(out));
     MySet *s = cur_set(AS_RES(h));
-    if (!s || index < 0 || (uint64_t)index >= s->ncols) {
-        out.type_name = str_c("");
-        return out;
-    }
+    if (!s || index < 0 || (uint64_t)index >= s->ncols)
+        my_panic("MysqlResult.column: no column %lld (the result has %u columns)",
+                 (long long)index, (unsigned)(s ? s->ncols : 0));
     const MyCol *c = &s->cols[index];
     const uint8_t *m = set_strings(s);
     out.name = str_of(m + c->name, c->name_len);
@@ -3708,18 +3858,24 @@ int64_t Iron_mysqlnative_res_col(int64_t h, Iron_String name) {
     return -1;
 }
 
+static int64_t cell_status(int64_t h, int code, int64_t row, int64_t col);
+
 bool Iron_mysqlnative_res_is_null(int64_t h, int64_t row, int64_t col) {
     Cell c;
-    return get_cell(AS_RES(h), row, col, &c) == IRON_ERR_MYSQL_NULL;
+    return cell_status(h, get_cell(AS_RES(h), row, col, &c), row, col) == CELL_IS_NULL;
 }
 
-static Iron_MysqlError cell_error(int code, int64_t row, int64_t col) {
-    MyErr e;
-    if (code == IRON_ERR_MYSQL_RANGE)
-        err_setf(&e, code, "no cell at row %lld, column %lld", (long long)row, (long long)col);
-    else
-        err_set(&e, code);
-    return err_to_iron(&e);
+/* The status of a typed read. A row or a column the result does not have
+ * is an index out of range: the program stops. */
+static int64_t cell_status(int64_t h, int code, int64_t row, int64_t col) {
+    if (code == IRON_ERR_MYSQL_NO_MEMORY) iron_oom_abort("MysqlResult");
+    if (code == CELL_NO_SUCH) {
+        MySet *s = cur_set(AS_RES(h));
+        my_panic("MysqlResult: no cell at row %lld, column %lld (the result has %llu rows of %u columns)",
+                 (long long)row, (long long)col,
+                 (unsigned long long)(s ? s->nrows : 0), (unsigned)(s ? s->ncols : 0));
+    }
+    return code;
 }
 
 Iron_MysqlIntResult Iron_mysqlnative_res_int(int64_t h, int64_t row, int64_t col) {
@@ -3731,8 +3887,8 @@ Iron_MysqlIntResult Iron_mysqlnative_res_int(int64_t h, int64_t row, int64_t col
     int rc = get_cell(AS_RES(h), row, col, &c);
     if (!rc) rc = decode_integer(&c, &neg, &mag);
     if (!rc && (neg ? mag > (uint64_t)INT64_MAX + 1 : mag > (uint64_t)INT64_MAX))
-        rc = IRON_ERR_MYSQL_CONVERSION;
-    if (rc) { out.v1 = cell_error(rc, row, col); return out; }
+        rc = CELL_NO_CONVERSION;
+    if (rc) { out.v1 = cell_status(h, rc, row, col); return out; }
     out.v0 = neg ? (int64_t)(0 - mag) : (int64_t)mag;
     return out;
 }
@@ -3745,8 +3901,8 @@ Iron_MysqlUIntResult Iron_mysqlnative_res_uint(int64_t h, int64_t row, int64_t c
     uint64_t mag = 0;
     int rc = get_cell(AS_RES(h), row, col, &c);
     if (!rc) rc = decode_integer(&c, &neg, &mag);
-    if (!rc && neg && mag != 0) rc = IRON_ERR_MYSQL_CONVERSION;
-    if (rc) { out.v1 = cell_error(rc, row, col); return out; }
+    if (!rc && neg && mag != 0) rc = CELL_NO_CONVERSION;
+    if (rc) { out.v1 = cell_status(h, rc, row, col); return out; }
     out.v0 = mag;
     return out;
 }
@@ -3757,7 +3913,7 @@ Iron_MysqlFloatResult Iron_mysqlnative_res_float(int64_t h, int64_t row, int64_t
     Cell c;
     int rc = get_cell(AS_RES(h), row, col, &c);
     if (!rc) rc = decode_double(&c, &out.v0);
-    if (rc) { out.v0 = 0; out.v1 = cell_error(rc, row, col); }
+    if (rc) { out.v0 = 0; out.v1 = cell_status(h, rc, row, col); }
     return out;
 }
 
@@ -3766,7 +3922,7 @@ Iron_MysqlStringResult Iron_mysqlnative_res_text(int64_t h, int64_t row, int64_t
     memset(&out, 0, sizeof(out));
     Cell c;
     int rc = get_cell(AS_RES(h), row, col, &c);
-    if (rc) { out.v1 = cell_error(rc, row, col); return out; }
+    if (rc) { out.v1 = cell_status(h, rc, row, col); return out; }
     out.v0 = cell_text(&c);
     return out;
 }
@@ -3780,12 +3936,12 @@ Iron_MysqlBoolResult Iron_mysqlnative_res_bool(int64_t h, int64_t row, int64_t c
     int rc = get_cell(AS_RES(h), row, col, &c);
     if (!rc) {
         rc = decode_integer(&c, &neg, &mag);
-        if (rc == IRON_ERR_MYSQL_CONVERSION) {
+        if (rc == CELL_NO_CONVERSION) {
             if (ascii_ieq((const char *)c.p, c.len, "true", 4)) { rc = 0; mag = 1; }
             else if (ascii_ieq((const char *)c.p, c.len, "false", 5)) { rc = 0; mag = 0; }
         }
     }
-    if (rc) { out.v1 = cell_error(rc, row, col); return out; }
+    if (rc) { out.v1 = cell_status(h, rc, row, col); return out; }
     out.v0 = mag != 0;
     return out;
 }
@@ -3814,7 +3970,7 @@ Iron_MysqlDateTimeResult Iron_mysqlnative_res_datetime(int64_t h, int64_t row, i
     DT d;
     int rc = get_cell(AS_RES(h), row, col, &c);
     if (!rc) rc = decode_datetime(&c, &d);
-    if (rc) { out.v1 = cell_error(rc, row, col); return out; }
+    if (rc) { out.v1 = cell_status(h, rc, row, col); return out; }
     out.v0 = dt_to_iron(&d);
     return out;
 }
@@ -3826,23 +3982,27 @@ Iron_MysqlTimeResult Iron_mysqlnative_res_time(int64_t h, int64_t row, int64_t c
     DT d;
     int rc = get_cell(AS_RES(h), row, col, &c);
     if (!rc) rc = decode_time(&c, &d);
-    if (rc) { out.v1 = cell_error(rc, row, col); return out; }
+    if (rc) { out.v1 = cell_status(h, rc, row, col); return out; }
     out.v0 = time_to_iron(&d);
     return out;
 }
 
-Iron_MysqlValue Iron_mysqlnative_res_value(int64_t h, int64_t row, int64_t col) {
+/* The cell as the MysqlValue its column type calls for. The status is 0
+ * with Null for SQL NULL, and CELL_NO_CONVERSION for a cell that does not
+ * decode as its column type. */
+static int64_t cell_value(int64_t h, int64_t row, int64_t col, Iron_MysqlValue *out) {
     Iron_MysqlValue v;
     memset(&v, 0, sizeof(v));
     v.tag = Iron_MysqlValue_TAG_Null;
+    *out = v;
     Cell c;
-    if (get_cell(AS_RES(h), row, col, &c)) return v;
+    if (cell_status(h, get_cell(AS_RES(h), row, col, &c), row, col)) return 0;
     uint8_t t = c.col->type;
     int uns = (c.col->flags & FLAG_UNSIGNED) != 0;
     if (is_int_type(t) || t == T_BIT) {
         int neg;
         uint64_t mag;
-        if (decode_integer(&c, &neg, &mag)) return v;
+        if (decode_integer(&c, &neg, &mag)) return CELL_NO_CONVERSION;
         if ((t == T_LONGLONG && uns) || t == T_BIT) {
             v.tag = Iron_MysqlValue_TAG_UInt;
             v.data.UInt._0 = mag;
@@ -3852,7 +4012,7 @@ Iron_MysqlValue Iron_mysqlnative_res_value(int64_t h, int64_t row, int64_t col) 
         }
     } else if (is_float_type(t)) {
         double d;
-        if (decode_double(&c, &d)) return v;
+        if (decode_double(&c, &d)) return CELL_NO_CONVERSION;
         v.tag = Iron_MysqlValue_TAG_Float;
         v.data.Float._0 = d;
     } else if (t == T_DECIMAL || t == T_NEWDECIMAL) {
@@ -3860,14 +4020,14 @@ Iron_MysqlValue Iron_mysqlnative_res_value(int64_t h, int64_t row, int64_t col) 
         v.data.Decimal._0 = str_of(c.p, c.len);
     } else if (t == T_DATE || t == T_NEWDATE || t == T_DATETIME || t == T_TIMESTAMP) {
         DT d;
-        if (decode_datetime(&c, &d)) return v;
+        if (decode_datetime(&c, &d)) return CELL_NO_CONVERSION;
         v.tag = (t == T_DATE || t == T_NEWDATE) ? Iron_MysqlValue_TAG_Date
                                                 : Iron_MysqlValue_TAG_DateTime;
         if (v.tag == Iron_MysqlValue_TAG_Date) v.data.Date._0 = dt_to_iron(&d);
         else v.data.DateTime._0 = dt_to_iron(&d);
     } else if (t == T_TIME) {
         DT d;
-        if (decode_time(&c, &d)) return v;
+        if (decode_time(&c, &d)) return CELL_NO_CONVERSION;
         v.tag = Iron_MysqlValue_TAG_Time;
         v.data.Time._0 = time_to_iron(&d);
     } else if (t == T_JSON || c.col->charset != COLLATION_BINARY) {
@@ -3877,7 +4037,15 @@ Iron_MysqlValue Iron_mysqlnative_res_value(int64_t h, int64_t row, int64_t col) 
         v.tag = Iron_MysqlValue_TAG_Bytes;
         v.data.Bytes._0 = str_of(c.p, c.len);
     }
-    return v;
+    *out = v;
+    return 0;
+}
+
+Iron_MysqlValueResult Iron_mysqlnative_res_value(int64_t h, int64_t row, int64_t col) {
+    Iron_MysqlValueResult out;
+    memset(&out, 0, sizeof(out));
+    out.v1 = cell_value(h, row, col, &out.v0);
+    return out;
 }
 
 static DT dt_from_iron(const Iron_MysqlDateTime *v) {
@@ -3964,7 +4132,7 @@ int64_t Iron_mysqlnative_pool_open(Iron_MysqlConfig config, Iron_MysqlPoolOption
     return HANDLE(p);
 }
 
-Iron_MysqlError Iron_mysqlnative_pool_error(int64_t h) {
+Iron_MysqlFailure Iron_mysqlnative_pool_error(int64_t h) {
     MyPool *p = AS_POOL(h);
     if (!p) return iron_err_code(IRON_ERR_MYSQL_NO_MEMORY);
     return err_to_iron(&p->err);
@@ -4125,7 +4293,7 @@ static void test_transport_init(MyConn *c, const uint8_t *wire, size_t wire_len,
     c->deadline = deadline_after(5000);
 }
 
-Iron_MysqlError iron_mysql_test_read_packet(const uint8_t *wire, size_t wire_len,
+Iron_MysqlFailure iron_mysql_test_read_packet(const uint8_t *wire, size_t wire_len,
                                             size_t read_size, uint8_t first_sequence,
                                             uint64_t max_packet,
                                             Iron_MysqlTestBytes *payload) {
@@ -4148,12 +4316,12 @@ Iron_MysqlError iron_mysql_test_read_packet(const uint8_t *wire, size_t wire_len
             payload->len = n;
         }
     }
-    Iron_MysqlError out = err_to_iron(&e);
+    Iron_MysqlFailure out = err_to_iron(&e);
     conn_unref(c);
     return out;
 }
 
-Iron_MysqlError iron_mysql_test_decode_lenenc(const uint8_t *encoded, size_t encoded_len,
+Iron_MysqlFailure iron_mysql_test_decode_lenenc(const uint8_t *encoded, size_t encoded_len,
                                               uint64_t *value, bool *is_null,
                                               size_t *consumed) {
     Rd r = { encoded, encoded_len, 0, 0 };
@@ -4166,7 +4334,7 @@ Iron_MysqlError iron_mysql_test_decode_lenenc(const uint8_t *encoded, size_t enc
     return iron_err_code(IRON_ERR_MYSQL_PROTOCOL);
 }
 
-Iron_MysqlError iron_mysql_test_encode_lenenc(uint64_t value,
+Iron_MysqlFailure iron_mysql_test_encode_lenenc(uint64_t value,
                                               Iron_MysqlTestBytes *encoded) {
     if (encoded) memset(encoded, 0, sizeof(*encoded));
     MyBuf b = { 0 };
@@ -4199,7 +4367,7 @@ int64_t iron_mysql_test_decode_result(const uint8_t *wire, size_t wire_len,
     return HANDLE(res);
 }
 
-Iron_MysqlError iron_mysql_test_handshake(const uint8_t *wire, size_t wire_len,
+Iron_MysqlFailure iron_mysql_test_handshake(const uint8_t *wire, size_t wire_len,
                                           size_t read_size,
                                           Iron_MysqlConfig config,
                                           Iron_MysqlTestBytes *written) {
@@ -4223,13 +4391,13 @@ Iron_MysqlError iron_mysql_test_handshake(const uint8_t *wire, size_t wire_len,
         written->len = c->test_out.len;
         memset(&c->test_out, 0, sizeof(c->test_out));
     }
-    Iron_MysqlError out = err_to_iron(&e);
+    Iron_MysqlFailure out = err_to_iron(&e);
     conn_unref(c);
     cfg_free(&k);
     return out;
 }
 
-Iron_MysqlError iron_mysql_test_encode_params(const Iron_MysqlValueList *params,
+Iron_MysqlFailure iron_mysql_test_encode_params(const Iron_MysqlValueList *params,
                                               Iron_MysqlTestBytes *encoded) {
     if (encoded) memset(encoded, 0, sizeof(*encoded));
     MyErr e;
@@ -4322,7 +4490,28 @@ int64_t iron_mysql_test_fail_growth(int64_t after) {
                                     memory_order_relaxed);
 }
 
-Iron_MysqlError iron_mysql_test_abandoned_execute(const uint8_t *wire, size_t wire_len,
+/* One query on a session whose transport fails: the write with the system
+ * error `write_errno` when that is not 0, otherwise the read of the reply
+ * (the wire is empty: the server closed). What the caller is told, and
+ * whether the connection is still usable. */
+Iron_MysqlFailure iron_mysql_test_failed_query(int write_errno, bool *usable) {
+    if (usable) *usable = false;
+    MyConn *c = conn_new();
+    if (!c) return iron_err_code(IRON_ERR_MYSQL_NO_MEMORY);
+    test_transport_init(c, (const uint8_t *)"", 0, 0);
+    c->open = 1;
+    c->caps = CLIENT_PROTOCOL_41 | CLIENT_DEPRECATE_EOF;
+    c->test_write_errno = write_errno;
+    MyErr e;
+    err_clear(&e);
+    (void)run_simple(c, "SELECT 1", 8, &e);
+    if (usable) *usable = c->open && !c->broken;
+    Iron_MysqlFailure out = err_to_iron(&e);
+    conn_unref(c);
+    return out;
+}
+
+Iron_MysqlFailure iron_mysql_test_abandoned_execute(const uint8_t *wire, size_t wire_len,
                                                   size_t read_size, const char *sql,
                                                   size_t sql_len,
                                                   const Iron_MysqlValueList *params,
@@ -4361,7 +4550,7 @@ Iron_MysqlError iron_mysql_test_abandoned_execute(const uint8_t *wire, size_t wi
         written->len = c->test_out.len;
         memset(&c->test_out, 0, sizeof(c->test_out));
     }
-    Iron_MysqlError out = err_to_iron(&e);
+    Iron_MysqlFailure out = err_to_iron(&e);
     result_destroy(res);
     conn_unref(c);
     return out;

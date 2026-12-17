@@ -17,12 +17,13 @@ func point_selects(var conn: MysqlConn, start: Int, ops: Int, rows: Int) -> Int 
     var i = 0
     while i < ops {
         val id = ((start + i) * 7919) % rows + 1
-        val r = conn.exec("SELECT id, name, value FROM bench_t WHERE id = ?", [MysqlValue.Int(id)])
-        if r.row_count() == 1 {
-            val v = r.int(0, 2)
-            if v != null and v == id * 3 {
-                found += 1
+        match conn.exec("SELECT id, name, value FROM bench_t WHERE id = ?", [MysqlValue.Int(id)]) {
+            Result.Ok(r) -> {
+                if r.row_count() == 1 and r.int_or(0, 2, -1) == id * 3 {
+                    found += 1
+                }
             }
+            Result.Err(_) -> {}
         }
         i += 1
     }
@@ -33,9 +34,13 @@ func inserts(var conn: MysqlConn, start: Int, ops: Int) -> Int {
     var done = 0
     var i = 0
     while i < ops {
-        val r = conn.exec("INSERT INTO bench_ins (name, value) VALUES (?, ?)", [MysqlValue.Text("row-name"), MysqlValue.Int(start + i)])
-        if r.affected_rows() == 1 {
-            done += 1
+        match conn.exec("INSERT INTO bench_ins (name, value) VALUES (?, ?)", [MysqlValue.Text("row-name"), MysqlValue.Int(start + i)]) {
+            Result.Ok(r) -> {
+                if r.affected_rows() == 1 {
+                    done += 1
+                }
+            }
+            Result.Err(_) -> {}
         }
         i += 1
     }
@@ -47,9 +52,13 @@ func pooled_selects(shared_: shared MysqlPool, task: Int, ops: Int, rows: Int) -
     var i = 0
     while i < ops {
         val id = ((task * 1000003 + i) * 7919) % rows + 1
-        val r = shared_.exec("SELECT id, name, value FROM bench_t WHERE id = ?", [MysqlValue.Int(id)])
-        if r.row_count() == 1 {
-            found += 1
+        match shared_.exec("SELECT id, name, value FROM bench_t WHERE id = ?", [MysqlValue.Int(id)]) {
+            Result.Ok(r) -> {
+                if r.row_count() == 1 {
+                    found += 1
+                }
+            }
+            Result.Err(_) -> {}
         }
         i += 1
     }
@@ -60,9 +69,13 @@ func pooled_inserts(shared_: shared MysqlPool, task: Int, ops: Int) -> Int {
     var done = 0
     var i = 0
     while i < ops {
-        val r = shared_.exec("INSERT INTO bench_ins (name, value) VALUES (?, ?)", [MysqlValue.Text("row-name"), MysqlValue.Int(task * 1000000 + i)])
-        if r.affected_rows() == 1 {
-            done += 1
+        match shared_.exec("INSERT INTO bench_ins (name, value) VALUES (?, ?)", [MysqlValue.Text("row-name"), MysqlValue.Int(task * 1000000 + i)]) {
+            Result.Ok(r) -> {
+                if r.affected_rows() == 1 {
+                    done += 1
+                }
+            }
+            Result.Err(_) -> {}
         }
         i += 1
     }
@@ -96,6 +109,43 @@ func report(name: String, ops: Int, ok: Int, start_ns: Int) {
     println("{name} ops={ops} ok={ok} secs={secs} qps={qps}")
 }
 
+func bench(url: String, ops: Int, threads: Int, rows: Int) -> Result[Void, MysqlError] {
+    var conn = try Mysql.connect_url(url)
+    try conn.run("DROP TABLE IF EXISTS bench_t")
+    try conn.run("CREATE TABLE bench_t (id INT PRIMARY KEY, name VARCHAR(64) NOT NULL, value INT NOT NULL)")
+    -- (MariaDB names this limit differently and has a higher default)
+    val _ = conn.run("SET SESSION cte_max_recursion_depth = 1000000")
+    try conn.run("INSERT INTO bench_t (id, name, value) WITH RECURSIVE s(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM s WHERE n < {rows}) SELECT n, CONCAT('name-', n), n * 3 FROM s")
+    try conn.run("DROP TABLE IF EXISTS bench_ins")
+    try conn.run("CREATE TABLE bench_ins (id BIGINT PRIMARY KEY AUTO_INCREMENT, name VARCHAR(64) NOT NULL, value BIGINT NOT NULL)")
+
+    -- Warm up the server's buffer pool and the statement cache.
+    val _ = point_selects(conn, 0, rows, rows)
+
+    var t = Time.now_ns()
+    var ok = point_selects(conn, 1, ops, rows)
+    report("iron select single", ops, ok, t)
+
+    t = Time.now_ns()
+    ok = inserts(conn, 0, ops)
+    report("iron insert single", ops, ok, t)
+
+    var popts = MysqlPoolOptions(threads, threads)
+    popts.health_check = 0
+    val shared_ = try Mysql.open_pool_url(url, popts)
+    val per = ops / threads
+    val _ = run_pool(shared_, threads, rows / threads, rows, false)
+
+    t = Time.now_ns()
+    ok = run_pool(shared_, threads, per, rows, false)
+    report("iron select pool x{threads}", per * threads, ok, t)
+
+    t = Time.now_ns()
+    ok = run_pool(shared_, threads, per, rows, true)
+    report("iron insert pool x{threads}", per * threads, ok, t)
+    return Result.Ok()
+}
+
 func main() {
     val url = OS.env_or("BENCH_URL", OS.env_or("IRON_MYSQL_URL", ""))
     if url == "" {
@@ -108,50 +158,8 @@ func main() {
         threads = 16
     }
     val rows = OS.env_or("BENCH_ROWS", "10000").to_int().expect("BENCH_ROWS is a whole number")
-
-    var conn = Mysql.connect_url(url)
-    if conn.error.failed() {
-        println("connect: {conn.error.message}")
-        return
+    match bench(url, ops, threads, rows) {
+        Result.Ok(_) -> {}
+        Result.Err(e) -> println("failed: {e}")
     }
-    conn.run("DROP TABLE IF EXISTS bench_t")
-    conn.run("CREATE TABLE bench_t (id INT PRIMARY KEY, name VARCHAR(64) NOT NULL, value INT NOT NULL)")
-    conn.run("SET SESSION cte_max_recursion_depth = 1000000")
-    val fill = conn.run("INSERT INTO bench_t (id, name, value) WITH RECURSIVE s(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM s WHERE n < {rows}) SELECT n, CONCAT('name-', n), n * 3 FROM s")
-    if fill.failed() {
-        println("fill: {fill.message}")
-        return
-    }
-    conn.run("DROP TABLE IF EXISTS bench_ins")
-    conn.run("CREATE TABLE bench_ins (id BIGINT PRIMARY KEY AUTO_INCREMENT, name VARCHAR(64) NOT NULL, value BIGINT NOT NULL)")
-
-    -- Warm up the server's buffer pool and the statement cache.
-    point_selects(conn, 0, rows, rows)
-
-    var t = Time.now_ns()
-    var ok = point_selects(conn, 1, ops, rows)
-    report("iron select single", ops, ok, t)
-
-    t = Time.now_ns()
-    ok = inserts(conn, 0, ops)
-    report("iron insert single", ops, ok, t)
-
-    val (cfg, _) = Mysql.parse_url(url)
-    var popts = MysqlPoolOptions(threads, threads)
-    popts.health_check = 0
-    val shared_ = Mysql.open_pool(cfg, popts)
-    if not shared_.ok() {
-        println("pool: {shared_.error.message}")
-        return
-    }
-    val per = ops / threads
-    run_pool(shared_, threads, rows / threads, rows, false)
-
-    t = Time.now_ns()
-    ok = run_pool(shared_, threads, per, rows, false)
-    report("iron select pool x{threads}", per * threads, ok, t)
-
-    t = Time.now_ns()
-    ok = run_pool(shared_, threads, per, rows, true)
-    report("iron insert pool x{threads}", per * threads, ok, t)
 }

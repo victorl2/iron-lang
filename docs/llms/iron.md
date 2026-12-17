@@ -499,11 +499,9 @@ no such file: /nonexistent/iron_llms.txt
 <!-- unreleased -->`net` and `http` return a `Result` as well, with the error enums `NetError`
 and `HttpError` (`match Http.get(url, 5000) { Result.Ok(response) -> ...
 Result.Err(e) -> ... }`; a status outside 2xx is `Ok`), and
-`Http.header(headers, name)` returns `String?`. `websocket`, `json` and
-`crypto` return a `Result` too, with `WebSocketError`, `JsonError` and
-`CryptoError`. The MySQL module returns result objects with `error` (0 on
-success) and `error_message` fields, or a tuple whose last element is the
-error; in `mysql` the `error` field is a `MysqlError`.<!-- /unreleased --><!-- released: The network, crypto, JSON and MySQL modules return result objects with
+`Http.header(headers, name)` returns `String?`. `websocket`, `json`,
+`crypto` and `mysql` return a `Result` too, with `WebSocketError`, `JsonError`,
+`CryptoError` and `MysqlError`.<!-- /unreleased --><!-- released: The network, crypto, JSON and MySQL modules return result objects with
 `error` (0 on success) and `error_message` fields, or a tuple whose last
 element is the error; in `mysql` the `error` field is a `MysqlError`. -->
 
@@ -753,6 +751,63 @@ func main() {
 
 ### Databases
 
+<!-- unreleased -->
+`import mysql` talks to MySQL and MariaDB. Connections, statements and
+results are `nocopy` and released when their binding ends; bind them with
+`var` to call the methods that talk to the server, and pass a connection to
+a function as `var conn: MysqlConn`. Use `exec` with `?` placeholders and
+`MysqlValue` parameters for anything from outside the program. Every
+operation that talks to the server returns a `Result` whose error is the
+enum `MysqlError` (`Server(code, sqlstate, message)`, `Network(class,
+errno, message, not_delivered)`, `Tls(TlsError, not_delivered)`, `Closed`,
+`BadUrl(message)`, `PoolTimeout(waited, max)` and others). Take a
+connection, statement or result out of its `Result` with `try`, in a
+function that returns `Result[_, MysqlError]`: these values are `nocopy`,
+so `val conn = match ...` and `expect` are rejected, and the `Ok` arm of a
+`match` only lends the value for reading. The readers of a result return a
+`Result` too (`res.int(row, col)` is `Result[Int?, MysqlReadError]`, null
+for SQL NULL; `res.get_int(row, col)` is `Result[Int, MysqlReadError]`),
+`res.int_or(row, col, fallback)` and the like give a fallback, and
+`res.col(name)` is an `Int?`. A row or column index outside the result
+panics.
+
+```iron
+import mysql
+
+func user_name(id: Int) -> Result[String?, MysqlError] {
+    var cfg = MysqlConfig("127.0.0.1", 1, "app", "secret", "shop")
+    cfg.connect_timeout = 2000
+    var conn = try Mysql.connect(cfg)
+    val res = try conn.exec("SELECT name FROM users WHERE id = ?", [MysqlValue.Int(id)])
+    if res.row_count() == 0 {
+        return Result.Ok(null)
+    }
+    return Result.Ok(res.text_or(0, 0, ""))
+}
+
+func main() {
+    match user_name(7) {
+        Result.Ok(name) -> println("found: {name != null}")
+        Result.Err(e) -> {
+            match e {
+                MysqlError.Network(class, _, _, not_delivered) -> println("connect failed: {class} {not_delivered}")
+                MysqlError.Server(code, sqlstate, message) -> println("server error {code} ({sqlstate}): {message}")
+                else -> println("failed: {e}")
+            }
+        }
+    }
+}
+```
+
+```output
+connect failed: 1001 true
+```
+
+Share a pool, not a connection, between tasks: `val db = try
+Mysql.open_pool(cfg, MysqlPoolOptions(2, 16))` gives a `shared MysqlPool`
+that spawned tasks capture and call `db.exec(...)` on.
+<!-- /unreleased -->
+<!-- released:
 `import mysql` talks to MySQL and MariaDB. Connections, statements and
 results are `nocopy` and released when their binding ends; bind them with
 `var` to call the methods that talk to the server, and pass a connection to
@@ -761,7 +816,7 @@ a function as `*MysqlConn`. Use `exec` with `?` placeholders and
 operation returns a `MysqlError` (in the `error` field of a connection or
 result), so a failure is a value to check:
 
-```iron
+```text
 import mysql
 
 func main() {
@@ -779,13 +834,14 @@ func main() {
 }
 ```
 
-```output
+```text
 connect failed: 1001 true
 ```
 
 Share a pool, not a connection, between tasks: `val db =
 Mysql.open_pool(cfg, MysqlPoolOptions(2, 16))` returns a `shared MysqlPool`
 that spawned tasks capture and call `db.exec(...)` on.
+-->
 
 ## Tests
 

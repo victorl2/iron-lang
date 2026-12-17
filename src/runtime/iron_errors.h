@@ -111,11 +111,8 @@
 #define IRON_ERR_MYSQL_PROTOCOL            7000   /* malformed or unexpected packet */
 #define IRON_ERR_MYSQL_AUTH                7001   /* unsupported auth plugin or exchange */
 #define IRON_ERR_MYSQL_INVALID_ARGUMENT    7002
-#define IRON_ERR_MYSQL_PACKET_TOO_LARGE    7003   /* over max_allowed_packet */
+#define IRON_ERR_MYSQL_PACKET_TOO_LARGE    7003   /* a packet from the server over max_allowed_packet */
 #define IRON_ERR_MYSQL_CLOSED              7004   /* connection closed or unusable */
-#define IRON_ERR_MYSQL_NULL                7005   /* typed read of an SQL NULL */
-#define IRON_ERR_MYSQL_CONVERSION          7006   /* value does not convert to the type */
-#define IRON_ERR_MYSQL_RANGE               7007   /* row/column index or name not found */
 #define IRON_ERR_MYSQL_TLS_REQUIRED        7008   /* server does not offer TLS */
 #define IRON_ERR_MYSQL_POOL_TIMEOUT        7009   /* no pooled connection in time */
 #define IRON_ERR_MYSQL_POOL_CLOSED         7010
@@ -127,6 +124,7 @@
 #define IRON_ERR_MYSQL_RESULT_TOO_LARGE    7016
 #define IRON_ERR_MYSQL_LOCAL_INFILE        7017   /* LOAD DATA LOCAL is refused */
 #define IRON_ERR_MYSQL_UNAVAILABLE         7018   /* built without OpenSSL */
+#define IRON_ERR_MYSQL_STATEMENT_TOO_LARGE 7019   /* over the server's max_allowed_packet; not sent */
 /* 7019..7099 reserved for future MySQL client additions */
 /* ── Crypto (9000..9099) ────────────────────────────────────────────────── */
 /* The crypto module reports failure as a CryptoError (crypto.iron); the

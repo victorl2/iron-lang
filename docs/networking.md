@@ -380,7 +380,7 @@ with production credentials.
 ### What a TLS failure knows
 
 The runtime keeps the cause of every TLS failure as a `TlsError`, an enum
-that comes with `import http` and `import websocket`:
+that comes with `import http`, `import websocket` and `import mysql`:
 
 | `TlsError` | Cause | `error` of `websocket` today |
 |---|---|---|

@@ -9,24 +9,82 @@ import time
 
 var failures = 0
 
-func is_int(v: Int?, want: Int) -> Bool {
-    return v != null and v == want
+-- The variant of a MysqlError with its numbers: "Server 1064 42000",
+-- "Network 1013", "ParamCount 2 1", "Closed".
+func kind(e: MysqlError) -> String {
+    return match e {
+        MysqlError.Server(code, state, _) -> "Server {code} {state}"
+        MysqlError.Network(class, _, _, _) -> "Network {class}"
+        MysqlError.Tls(_, _) -> "Tls"
+        MysqlError.Protocol(_) -> "Protocol"
+        MysqlError.PacketTooLarge(_, _) -> "PacketTooLarge"
+        MysqlError.StatementTooLarge(_, _) -> "StatementTooLarge"
+        MysqlError.Closed -> "Closed"
+        MysqlError.StatementClosed -> "StatementClosed"
+        MysqlError.Auth(_) -> "Auth"
+        MysqlError.InsecureAuth(_) -> "InsecureAuth"
+        MysqlError.TlsRequired -> "TlsRequired"
+        MysqlError.ParamCount(want, given) -> "ParamCount {want} {given}"
+        MysqlError.InvalidArgument(_) -> "InvalidArgument"
+        MysqlError.BadUrl(_) -> "BadUrl"
+        MysqlError.PoolTimeout(_, _) -> "PoolTimeout"
+        MysqlError.PoolClosed -> "PoolClosed"
+        MysqlError.ResultTooLarge -> "ResultTooLarge"
+        MysqlError.LocalInfile -> "LocalInfile"
+        MysqlError.OutOfMemory -> "OutOfMemory"
+        MysqlError.Unavailable -> "Unavailable"
+    }
 }
 
-func is_uint(v: UInt?, want: UInt) -> Bool {
-    return v != null and v == want
+-- The text an error carries, "" for a variant without one.
+func message_of(e: MysqlError) -> String {
+    return match e {
+        MysqlError.Server(_, _, message) -> message
+        MysqlError.Network(_, _, message, _) -> message
+        MysqlError.Protocol(message) -> message
+        MysqlError.Auth(message) -> message
+        MysqlError.InsecureAuth(message) -> message
+        MysqlError.InvalidArgument(message) -> message
+        MysqlError.BadUrl(message) -> message
+        else -> ""
+    }
 }
 
-func is_float(v: Float?, want: Float) -> Bool {
-    return v != null and v == want
+-- How a statement failed (kind), "" when it did not.
+func failure(r: Result[MysqlResult, MysqlError]) -> String {
+    return match r {
+        Result.Ok(_) -> ""
+        Result.Err(e) -> kind(e)
+    }
 }
 
-func is_text(v: String?, want: String) -> Bool {
-    return v != null and v == want
+func outcome(r: Result[Void, MysqlError]) -> String {
+    return match r {
+        Result.Ok(_) -> ""
+        Result.Err(e) -> kind(e)
+    }
 }
 
-func is_bool(v: Bool?, want: Bool) -> Bool {
-    return v != null and v == want
+func is_int(r: Result[Int?, MysqlReadError], want: Int) -> Bool {
+    return match r {
+        Result.Ok(v) -> v != null and v == want
+        Result.Err(_) -> false
+    }
+}
+
+func is_text(r: Result[String?, MysqlReadError], want: String) -> Bool {
+    return match r {
+        Result.Ok(v) -> v != null and v == want
+        Result.Err(_) -> false
+    }
+}
+
+-- The first cell of a statement's result as an Int, or -1.
+func first_int(r: Result[MysqlResult, MysqlError]) -> Int {
+    return match r {
+        Result.Ok(res) -> res.int_or(0, 0, -1)
+        Result.Err(_) -> -1
+    }
 }
 
 func check(cond: Bool, what: String) {
@@ -43,12 +101,13 @@ func worker(shared_: shared MysqlPool, task: Int, rounds: Int) -> Int {
     var i = 0
     while i < rounds {
         val key = task * 100000 + i
-        val ins = shared_.exec("INSERT INTO iron_pool (k, task) VALUES (?, ?)", [MysqlValue.Int(key), MysqlValue.Int(task)])
-        if ins.ok() {
-            val sel = shared_.exec("SELECT task FROM iron_pool WHERE k = ?", [MysqlValue.Int(key)])
-            if sel.ok() and is_int(sel.int(0, 0), task) {
-                ok += 1
+        match shared_.exec("INSERT INTO iron_pool (k, task) VALUES (?, ?)", [MysqlValue.Int(key), MysqlValue.Int(task)]) {
+            Result.Ok(_) -> {
+                if first_int(shared_.exec("SELECT task FROM iron_pool WHERE k = ?", [MysqlValue.Int(key)])) == task {
+                    ok += 1
+                }
             }
+            Result.Err(_) -> {}
         }
         i += 1
     }
@@ -58,8 +117,7 @@ func worker(shared_: shared MysqlPool, task: Int, rounds: Int) -> Int {
 func reader(shared_: shared MysqlPool, rounds: Int) -> Int {
     var ok = 0
     for i in range(rounds) {
-        val res = shared_.exec("SELECT ? + 1", [MysqlValue.Int(i)])
-        if res.ok() and is_int(res.int(0, 0), i + 1) {
+        if first_int(shared_.exec("SELECT ? + 1", [MysqlValue.Int(i)])) == i + 1 {
             ok += 1
         }
     }
@@ -78,45 +136,79 @@ func readers(shared_: shared MysqlPool, n: Int, rounds: Int) -> Int {
     return (await first) + rest
 }
 
-func transfer(shared_: shared MysqlPool, task: Int) -> Int {
-    var conn = shared_.acquire()
-    if conn.error.failed() {
-        return 0
-    }
-    conn.begin()
-    conn.exec("UPDATE iron_acct SET balance = balance - 1 WHERE id = 1", [])
-    conn.exec("UPDATE iron_acct SET balance = balance + 1 WHERE id = 2", [])
-    if conn.commit().ok() {
-        return 1
-    }
-    return 0
+-- One transfer in a transaction on a connection of the pool. A failure
+-- anywhere is passed up; the connection goes back to the pool, which rolls
+-- back what was not committed.
+func transfer_once(shared_: shared MysqlPool) -> Result[Void, MysqlError] {
+    var conn = try shared_.acquire()
+    try conn.begin()
+    val _ = try conn.exec("UPDATE iron_acct SET balance = balance - 1 WHERE id = 1", [])
+    val _ = try conn.exec("UPDATE iron_acct SET balance = balance + 1 WHERE id = 2", [])
+    try conn.commit()
+    return Result.Ok()
 }
 
-func main() {
-    val url = OS.env_or("IRON_MYSQL_URL", "")
-    if url == "" {
-        println("SKIP: IRON_MYSQL_URL is not set")
-        return
+func transfer(shared_: shared MysqlPool, task: Int) -> Int {
+    return match transfer_once(shared_) {
+        Result.Ok(_) -> 1
+        Result.Err(_) -> 0
     }
-    val (base, _) = Mysql.parse_url(url)
-    var admin = Mysql.connect(base)
-    check(admin.ok(), "admin connect: {admin.error.message}")
-    if admin.error.failed() {
-        return
-    }
-    admin.run("DROP TABLE IF EXISTS iron_pool")
-    admin.run("CREATE TABLE iron_pool (k BIGINT PRIMARY KEY, task INT)")
-    admin.run("DROP TABLE IF EXISTS iron_acct")
-    admin.run("CREATE TABLE iron_acct (id INT PRIMARY KEY, balance INT) ENGINE=InnoDB")
-    admin.run("INSERT INTO iron_acct VALUES (1, 1000), (2, 0)")
+}
+
+-- The connection ids of the four connections of a pool of four.
+func four_ids(killp: shared MysqlPool) -> Result[[Int], MysqlError] {
+    var ids: [Int] = []
+    val a = try killp.acquire()
+    val b = try killp.acquire()
+    val c = try killp.acquire()
+    val d = try killp.acquire()
+    ids.push(a.connection_id())
+    ids.push(b.connection_id())
+    ids.push(c.connection_id())
+    ids.push(d.connection_id())
+    return Result.Ok(ids.take())
+}
+
+-- Run one statement on a connection of the pool, which then goes back.
+func on_one(db: shared MysqlPool, sql: String) -> Result[Void, MysqlError] {
+    var c = try db.acquire()
+    try c.run(sql)
+    return Result.Ok()
+}
+
+-- Take every connection of a pool of four at once, then give them back.
+func take_four(db: shared MysqlPool) -> Result[Void, MysqlError] {
+    val a = try db.acquire()
+    val b = try db.acquire()
+    val c = try db.acquire()
+    val d = try db.acquire()
+    return Result.Ok()
+}
+
+-- A statement prepared on a pooled connection, which goes back to the
+-- pool when this returns.
+func prepared_on_pool(db: shared MysqlPool) -> Result[MysqlStmt, MysqlError] {
+    var c = try db.acquire()
+    var st = try c.prepare("SELECT ? + 1")
+    val live = try st.exec([MysqlValue.Int(1)])
+    check(live.int_or(0, 0, -1) == 2, "a statement of a pooled connection works while it is held")
+    return Result.Ok(st.take())
+}
+
+-- Every statement that must work is taken with `try`: an unexpected
+-- failure ends the run and main reports it.
+func run(url: String) -> Result[Void, MysqlError] {
+    val base = try Mysql.parse_url(url)
+    var admin = try Mysql.connect(base)
+    try admin.run("DROP TABLE IF EXISTS iron_pool")
+    try admin.run("CREATE TABLE iron_pool (k BIGINT PRIMARY KEY, task INT)")
+    try admin.run("DROP TABLE IF EXISTS iron_acct")
+    try admin.run("CREATE TABLE iron_acct (id INT PRIMARY KEY, balance INT) ENGINE=InnoDB")
+    try admin.run("INSERT INTO iron_acct VALUES (1, 1000), (2, 0)")
 
     var opts = MysqlPoolOptions(2, 8)
     opts.acquire_timeout = 30000
-    val shared_ = Mysql.open_pool(base, opts)
-    check(shared_.ok(), "open pool: {shared_.error.message}")
-    if not shared_.ok() {
-        return
-    }
+    val shared_ = try Mysql.open_pool(base, opts)
     check(shared_.size() == 2 and shared_.idle() == 2 and shared_.in_use() == 0, "min connections opened up front ({shared_.size()})")
 
     -- 16 tasks, 8 connections.
@@ -138,8 +230,7 @@ func main() {
     val t16 = spawn("w16") { return worker(shared_, 16, 150) }
     val done = (await t1) + (await t2) + (await t3) + (await t4) + (await t5) + (await t6) + (await t7) + (await t8) + (await t9) + (await t10) + (await t11) + (await t12) + (await t13) + (await t14) + (await t15) + (await t16)
     check(done == 16 * 150, "16 tasks x 150 insert+select on 8 connections ({done})")
-    val count = shared_.query("SELECT COUNT(*) FROM iron_pool")
-    check(is_int(count.int(0, 0), 2400), "2400 rows inserted")
+    check(first_int(shared_.query("SELECT COUNT(*) FROM iron_pool")) == 2400, "2400 rows inserted")
     check(shared_.size() <= 8 and shared_.in_use() == 0, "pool stayed within max ({shared_.size()})")
 
     -- Concurrent transactions keep the invariant.
@@ -148,59 +239,62 @@ func main() {
     val x3 = spawn("x3") { return transfer(shared_, 3) }
     val x4 = spawn("x4") { return transfer(shared_, 4) }
     val committed = (await x1) + (await x2) + (await x3) + (await x4)
-    val sum = shared_.query("SELECT SUM(balance), MAX(CASE WHEN id = 2 THEN balance END) FROM iron_acct")
+    val sum = try shared_.query("SELECT SUM(balance), MAX(CASE WHEN id = 2 THEN balance END) FROM iron_acct")
     check(committed == 4 and is_int(sum.int(0, 0), 1000) and is_int(sum.int(0, 1), 4), "concurrent transactions ({committed} committed)")
 
     -- A connection released mid-transaction is rolled back.
     {
-        var conn = shared_.acquire()
-        check(conn.ok(), "acquire")
-        conn.begin()
-        conn.exec("INSERT INTO iron_pool (k, task) VALUES (?, ?)", [MysqlValue.Int(-1), MysqlValue.Int(-1)])
+        var conn = try shared_.acquire()
+        try conn.begin()
+        val _ = try conn.exec("INSERT INTO iron_pool (k, task) VALUES (?, ?)", [MysqlValue.Int(-1), MysqlValue.Int(-1)])
         check(conn.in_transaction(), "in a transaction")
     }
-    val gone = shared_.query("SELECT COUNT(*) FROM iron_pool WHERE k = -1")
-    check(is_int(gone.int(0, 0), 0), "uncommitted work rolled back on release")
+    check(first_int(shared_.query("SELECT COUNT(*) FROM iron_pool WHERE k = -1")) == 0, "uncommitted work rolled back on release")
 
-    -- Acquire timeout.
+    -- A statement does not outlive its pooled connection's turn.
+    var stale = try prepared_on_pool(shared_)
+    check(failure(stale.exec([MysqlValue.Int(1)])) == "StatementClosed", "a statement used after its connection was released is StatementClosed (got {failure(stale.exec([MysqlValue.Int(1)]))})")
+    check(outcome(stale.reset()) == "StatementClosed", "and so is its reset")
+
+    -- Acquire timeout: PoolTimeout with the time waited and the pool's max.
     var one = MysqlPoolOptions(0, 1)
     one.acquire_timeout = 300
-    val tiny = Mysql.open_pool(base, one)
+    val tiny = try Mysql.open_pool(base, one)
     {
-        var held = tiny.acquire()
-        check(held.ok(), "hold the only connection")
+        var held = try tiny.acquire()
+        check(held.is_open(), "hold the only connection")
         val start = Time.now_ms()
-        val waited = tiny.query("SELECT 1")
+        match tiny.query("SELECT 1") {
+            Result.Ok(_) -> check(false, "a pool with no free connection times out")
+            Result.Err(e) -> {
+                match e {
+                    MysqlError.PoolTimeout(waited, most) -> check(waited == 300 and most == 1, "PoolTimeout has the wait and the max ({waited}, {most})")
+                    else -> check(false, "acquire timeout is PoolTimeout (got {kind(e)})")
+                }
+            }
+        }
         val elapsed = Time.now_ms() - start
-        check(waited.error.code == 7009, "acquire timeout is 7009 (got {waited.error.code})")
         check(elapsed >= 250 and elapsed < 10000, "waited about the timeout ({elapsed} ms)")
+        match tiny.acquire() {
+            Result.Ok(_) -> check(false, "acquire with no free connection times out")
+            Result.Err(e) -> check(kind(e) == "PoolTimeout", "acquire timeout is PoolTimeout (got {kind(e)})")
+        }
     }
-    check(tiny.query("SELECT 1").ok(), "connection available again after release")
+    check(first_int(tiny.query("SELECT 1")) == 1, "connection available again after release")
 
     -- Connections killed by the server are replaced.
     var four = MysqlPoolOptions(4, 4)
     four.health_check = 0
-    val killp = Mysql.open_pool(base, four)
-    var ids: [Int] = []
-    {
-        var a = killp.acquire()
-        var b = killp.acquire()
-        var c = killp.acquire()
-        var d = killp.acquire()
-        ids.push(a.connection_id())
-        ids.push(b.connection_id())
-        ids.push(c.connection_id())
-        ids.push(d.connection_id())
-    }
+    val killp = try Mysql.open_pool(base, four)
+    val ids = try four_ids(killp)
     for id in ids {
-        admin.run("KILL {id}")
+        try admin.run("KILL {id}")
     }
     Time.sleep(200)
     var recovered = 0
     var r = 0
     while r < 8 {
-        val q = killp.query("SELECT CONNECTION_ID()")
-        if q.ok() {
+        if first_int(killp.query("SELECT CONNECTION_ID()")) > 0 {
             recovered += 1
         }
         r += 1
@@ -208,93 +302,112 @@ func main() {
     check(recovered == 8, "every query succeeds after the server killed all pooled connections ({recovered}/8)")
 
     -- A session the server timed out while idle (wait_timeout).
-    {
-        var c = killp.acquire()
-        c.run("SET SESSION wait_timeout = 1")
-    }
+    try on_one(killp, "SET SESSION wait_timeout = 1")
     Time.sleep(2500)
-    val after_timeout = killp.query("SELECT 1")
-    check(after_timeout.ok(), "query after the server timed out an idle session: {after_timeout.error.message}")
+    check(first_int(killp.query("SELECT 1")) == 1, "query after the server timed out an idle session")
 
     -- reset_on_release.
     var ropt = MysqlPoolOptions(1, 1)
     ropt.reset_on_release = true
-    val rp = Mysql.open_pool(base, ropt)
+    val rp = try Mysql.open_pool(base, ropt)
+    try on_one(rp, "SET @iron_pool_var = 9")
     {
-        var c = rp.acquire()
-        c.run("SET @iron_pool_var = 9")
-    }
-    {
-        var c = rp.acquire()
-        check(c.query("SELECT @iron_pool_var").is_null(0, 0), "reset_on_release clears session state")
+        var c = try rp.acquire()
+        val v = try c.query("SELECT @iron_pool_var")
+        check(v.is_null(0, 0), "reset_on_release clears session state")
     }
 
     -- More tasks than connections must reuse the connections, not churn
     -- them: an unsigned clock difference used to see a just-returned idle
     -- connection as idle for ages and close it, so most statements under
     -- contention opened a new connection.
-    val before = admin.query("SELECT VARIABLE_VALUE FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Connections'").int_or(0, 0, 0)
-    val cp = Mysql.open_pool(base, MysqlPoolOptions(0, 8))
+    val before = first_int(admin.query("SELECT VARIABLE_VALUE FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Connections'"))
+    val cp = try Mysql.open_pool(base, MysqlPoolOptions(0, 8))
     val read_ok = readers(cp, 40, 500)
-    val after = admin.query("SELECT VARIABLE_VALUE FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Connections'").int_or(0, 0, 0)
+    val after = first_int(admin.query("SELECT VARIABLE_VALUE FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Connections'"))
     check(read_ok == 20000, "20000 statements from 40 tasks on 8 connections ({read_ok})")
-    check(after - before <= 8, "connections reused under contention ({after - before} opened, max 8)")
+    check(before >= 0 and after - before <= 8, "connections reused under contention ({after - before} opened, max 8)")
 
     -- init_command runs on every new connection and again after a reset.
     var icfg = base
     icfg.init_command = "SET time_zone = '+03:00', @iron_init = 42"
-    var iconn = Mysql.connect(icfg)
-    check(iconn.ok() and is_text(iconn.query("SELECT @@session.time_zone").text(0, 0), "+03:00"), "init_command sets the session time zone")
-    check(is_int(iconn.query("SELECT @iron_init").int(0, 0), 42), "init_command sets a user variable")
+    var iconn = try Mysql.connect(icfg)
+    val zone = try iconn.query("SELECT @@session.time_zone")
+    check(is_text(zone.text(0, 0), "+03:00"), "init_command sets the session time zone")
+    check(first_int(iconn.query("SELECT @iron_init")) == 42, "init_command sets a user variable")
     var iopts = MysqlPoolOptions(1, 2)
     iopts.reset_on_release = true
-    val initp = Mysql.open_pool(icfg, iopts)
-    {
-        var c = initp.acquire()
-        c.run("SET time_zone = '+05:00'")
-    }
-    check(is_text(initp.query("SELECT @@session.time_zone").text(0, 0), "+03:00"), "init_command runs again after reset_on_release")
+    val initp = try Mysql.open_pool(icfg, iopts)
+    try on_one(initp, "SET time_zone = '+05:00'")
+    val zone2 = try initp.query("SELECT @@session.time_zone")
+    check(is_text(zone2.text(0, 0), "+03:00"), "init_command runs again after reset_on_release")
     var bad_init = base
     bad_init.init_command = "SET no_such_variable_xyz = 1"
-    val bi = Mysql.connect(bad_init)
-    check(bi.error.code == 1193, "a failing init_command fails the connection (got {bi.error.code})")
-    val (url_cfg, url_err) = Mysql.parse_url(url + "?init_command=SET%20time_zone%20%3D%20%27%2B00%3A00%27")
-    check(url_err.ok() and url_cfg.init_command == "SET time_zone = '+00:00'", "init_command URL option ({url_err.message})")
+    match Mysql.connect(bad_init) {
+        Result.Ok(_) -> check(false, "a failing init_command fails the connection")
+        Result.Err(e) -> check(kind(e).starts_with("Server 1193 "), "a failing init_command fails the connection with the server's error (got {kind(e)})")
+    }
+    val url_cfg = try Mysql.parse_url(url + "?init_command=SET%20time_zone%20%3D%20%27%2B00%3A00%27")
+    check(url_cfg.init_command == "SET time_zone = '+00:00'", "init_command URL option")
 
     -- Idle connections above min are trimmed.
     var iopt = MysqlPoolOptions(0, 4)
     iopt.idle_timeout = 200
-    val ip = Mysql.open_pool(base, iopt)
-    {
-        var a = ip.acquire()
-        var b = ip.acquire()
-        var c = ip.acquire()
-        var d = ip.acquire()
-    }
+    val ip = try Mysql.open_pool(base, iopt)
+    try take_four(ip)
     check(ip.size() == 4, "four connections opened")
     Time.sleep(400)
-    ip.query("SELECT 1")
-    ip.query("SELECT 1")
-    ip.query("SELECT 1")
+    val _ = try ip.query("SELECT 1")
+    val _ = try ip.query("SELECT 1")
+    val _ = try ip.query("SELECT 1")
     check(ip.size() < 4, "idle connections trimmed ({ip.size()} left)")
 
     -- close.
     shared_.close()
-    check(shared_.query("SELECT 1").error.code == 7010, "query after close is 7010")
-    val late = shared_.acquire()
-    check(late.error.code == 7010, "acquire after close is 7010")
+    check(failure(shared_.query("SELECT 1")) == "PoolClosed", "query after close is PoolClosed")
+    check(failure(shared_.exec("SELECT ?", [MysqlValue.Int(1)])) == "PoolClosed", "exec after close is PoolClosed")
+    check(outcome(shared_.run("SELECT 1")) == "PoolClosed", "run after close is PoolClosed")
+    match shared_.acquire() {
+        Result.Ok(_) -> check(false, "acquire after close fails")
+        Result.Err(e) -> check(kind(e) == "PoolClosed", "acquire after close is PoolClosed (got {kind(e)})")
+    }
     check(shared_.size() == 0, "closed pool has no connections")
 
     -- Bad configuration fails at open.
     var bad = MysqlConfig(base.host, base.port, "nobody_xyz", "x", "")
     bad.tls = MysqlTls.Required
-    val bp = Mysql.open_pool(bad, MysqlPoolOptions(1, 2))
-    check(bp.error.code == 1045, "pool with bad credentials fails at open (got {bp.error.code})")
-    val bad_opts = Mysql.open_pool(base, MysqlPoolOptions(3, 2))
-    check(bad_opts.error.code == 7002, "min > max is 7002")
+    match Mysql.open_pool(bad, MysqlPoolOptions(1, 2)) {
+        Result.Ok(_) -> check(false, "pool with bad credentials fails at open")
+        Result.Err(e) -> check(kind(e) == "Server 1045 28000", "pool with bad credentials fails at open with Server 1045 28000 (got {kind(e)})")
+    }
+    match Mysql.open_pool(base, MysqlPoolOptions(3, 2)) {
+        Result.Ok(_) -> check(false, "min > max fails at open")
+        Result.Err(e) -> check(kind(e) == "InvalidArgument" and message_of(e).contains("min"), "min > max is InvalidArgument (got {kind(e)}: {message_of(e)})")
+    }
+    match Mysql.open_pool(base, MysqlPoolOptions(0, 0)) {
+        Result.Ok(_) -> check(false, "max 0 fails at open")
+        Result.Err(e) -> check(kind(e) == "InvalidArgument", "max 0 is InvalidArgument (got {kind(e)})")
+    }
+    match Mysql.open_pool_url("mysql://host:notaport/db", MysqlPoolOptions(1, 2)) {
+        Result.Ok(_) -> check(false, "open_pool_url with a URL that does not parse fails")
+        Result.Err(e) -> check(kind(e) == "BadUrl", "open_pool_url with a bad URL is BadUrl (got {kind(e)})")
+    }
 
-    admin.run("DROP TABLE iron_pool")
-    admin.run("DROP TABLE iron_acct")
+    try admin.run("DROP TABLE iron_pool")
+    try admin.run("DROP TABLE iron_acct")
+    return Result.Ok()
+}
+
+func main() {
+    val url = OS.env_or("IRON_MYSQL_URL", "")
+    if url == "" {
+        println("SKIP: IRON_MYSQL_URL is not set")
+        return
+    }
+    match run(url) {
+        Result.Ok(_) -> {}
+        Result.Err(e) -> check(false, "unexpected failure: {kind(e)} {message_of(e)}")
+    }
     if failures == 0 {
         println("PASS pool")
     } else {

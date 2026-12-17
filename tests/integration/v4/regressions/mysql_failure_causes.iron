@@ -1,0 +1,492 @@
+-- Every way a mysql operation fails without a server to ask, and what the
+-- error keeps (#1885).
+--
+-- The module used to hand back its objects whether or not the operation
+-- worked: a MysqlConn, MysqlStmt, MysqlResult or MysqlPool with an `error`
+-- field whose code was 0 for success, so a failed result read as an empty
+-- one and `conn.commit()` written as a statement dropped a failed commit.
+-- The typed readers returned 0, "" or null for SQL NULL, for a value that
+-- does not convert and for a cell that does not exist alike. Each
+-- operation now returns a Result whose MysqlError says which failure it
+-- was and keeps what is known, and `conn.is_open()` says whether the
+-- connection can still be used. One line of output per cause, against a
+-- stand-in server made of plain sockets that speaks just enough of the
+-- protocol. The causes that need a real server (authentication plugins,
+-- TLS verification, the pool) are in tests/mysql.
+import mysql
+import net
+
+-- The limit of every wait that is meant to end: it ends a hang and is far
+-- from what any machine takes (#1825).
+val WAIT = 120000
+
+-- Error numbers differ between systems: Linux, macOS, Windows.
+func errno_name(n: Int) -> String {
+    if n == 0 { return "no errno" }
+    if n == 111 or n == 61 or n == 10061 { return "ECONNREFUSED" }
+    return "errno {n}"
+}
+
+func show_tls(t: TlsError) -> String {
+    return match t {
+        TlsError.Handshake(_, text, _) -> "Handshake(text {text != ""})"
+        TlsError.Unavailable -> "Unavailable"
+        else -> "another TlsError"
+    }
+}
+
+func show(e: MysqlError) -> String {
+    return match e {
+        MysqlError.Server(code, state, message) -> "Server({code}, {state}, {message})"
+        MysqlError.Network(class, n, message, undelivered) -> "Network({class}, {errno_name(n)}, message {message != ""}, not delivered {undelivered})"
+        MysqlError.Tls(t, undelivered) -> "Tls({show_tls(t)}, not delivered {undelivered})"
+        MysqlError.Protocol(message) -> "Protocol({message})"
+        MysqlError.PacketTooLarge(size, limit) -> "PacketTooLarge({size}, {limit})"
+        MysqlError.StatementTooLarge(size, limit) -> "StatementTooLarge({size}, {limit})"
+        MysqlError.Closed -> "Closed"
+        MysqlError.StatementClosed -> "StatementClosed"
+        MysqlError.Auth(message) -> "Auth({message})"
+        MysqlError.InsecureAuth(message) -> "InsecureAuth(message {message != ""})"
+        MysqlError.TlsRequired -> "TlsRequired"
+        MysqlError.ParamCount(want, given) -> "ParamCount({want}, {given})"
+        MysqlError.InvalidArgument(message) -> "InvalidArgument({message})"
+        MysqlError.BadUrl(message) -> "BadUrl({message})"
+        MysqlError.PoolTimeout(waited, most) -> "PoolTimeout({waited}, {most})"
+        MysqlError.PoolClosed -> "PoolClosed"
+        MysqlError.ResultTooLarge -> "ResultTooLarge"
+        MysqlError.LocalInfile -> "LocalInfile"
+        MysqlError.OutOfMemory -> "OutOfMemory"
+        MysqlError.Unavailable -> "Unavailable"
+    }
+}
+
+func show_read(e: MysqlReadError) -> String {
+    return match e {
+        MysqlReadError.Null -> "Null"
+        MysqlReadError.Conversion(from, wanted) -> "Conversion({from}, {wanted})"
+    }
+}
+
+func url(r: Result[MysqlConfig, MysqlError]) -> String {
+    return match r {
+        Result.Ok(c) -> "ok {c.user}@{c.host}:{c.port}/{c.database}"
+        Result.Err(e) -> show(e)
+    }
+}
+
+func connected(r: Result[MysqlConn, MysqlError]) -> String {
+    return match r {
+        Result.Ok(_) -> "ok"
+        Result.Err(e) -> show(e)
+    }
+}
+
+func opened(r: Result[shared MysqlPool, MysqlError]) -> String {
+    return match r {
+        Result.Ok(_) -> "ok"
+        Result.Err(e) -> show(e)
+    }
+}
+
+func done(r: Result[Void, MysqlError]) -> String {
+    return match r {
+        Result.Ok(_) -> "ok"
+        Result.Err(e) -> show(e)
+    }
+}
+
+func result(r: Result[MysqlResult, MysqlError]) -> String {
+    return match r {
+        Result.Ok(res) -> "ok {res.row_count()} rows of {res.column_count()}"
+        Result.Err(e) -> show(e)
+    }
+}
+
+func int_cell(r: Result[Int, MysqlReadError]) -> String {
+    return match r {
+        Result.Ok(v) -> "{v}"
+        Result.Err(e) -> show_read(e)
+    }
+}
+
+func opt_int_cell(r: Result[Int?, MysqlReadError]) -> String {
+    return match r {
+        Result.Ok(v) -> shown_int(v)
+        Result.Err(e) -> show_read(e)
+    }
+}
+
+func shown_int(v: Int?) -> String {
+    if v == null {
+        return "null"
+    }
+    return "{v}"
+}
+
+func text_cell(r: Result[String, MysqlReadError]) -> String {
+    return match r {
+        Result.Ok(v) -> "<{v}>"
+        Result.Err(e) -> show_read(e)
+    }
+}
+
+func opt_text_cell(r: Result[String?, MysqlReadError]) -> String {
+    return match r {
+        Result.Ok(v) -> shown_text(v)
+        Result.Err(e) -> show_read(e)
+    }
+}
+
+func shown_text(v: String?) -> String {
+    if v == null {
+        return "null"
+    }
+    return "<{v}>"
+}
+
+func date_cell(r: Result[MysqlDateTime, MysqlReadError]) -> String {
+    return match r {
+        Result.Ok(v) -> v.to_string()
+        Result.Err(e) -> show_read(e)
+    }
+}
+
+func value_cell(r: Result[MysqlValue, MysqlReadError]) -> String {
+    return match r {
+        Result.Ok(v) -> shown_value(v)
+        Result.Err(e) -> show_read(e)
+    }
+}
+
+func shown_value(v: MysqlValue) -> String {
+    return match v {
+        MysqlValue.Null -> "Null"
+        MysqlValue.Int(n) -> "Int({n})"
+        MysqlValue.Text(s) -> "Text({s})"
+        else -> "another MysqlValue"
+    }
+}
+
+func column_index(i: Int?) -> String {
+    if i == null {
+        return "null"
+    }
+    return "{i}"
+}
+
+-- ── The stand-in server ────────────────────────────────────────────────
+
+func bytes(values: [Int]) -> String {
+    var s = ""
+    for v in values {
+        s = s + String.from_byte(v)
+    }
+    return s
+}
+
+-- One packet: the payload's length in three bytes, the sequence number.
+func packet(seq: Int, payload: String) -> String {
+    val n = payload.byte_len()
+    return bytes([n % 256, (n / 256) % 256, n / 65536, seq]) + payload
+}
+
+-- A string with its length in front (shorter than 251 bytes).
+func lenstr(s: String) -> String {
+    return String.from_byte(s.byte_len()) + s
+}
+
+-- The server's greeting (protocol 10). `tls` adds the capability CLIENT_SSL.
+func greeting(plugin: String, tls: Bool) -> String {
+    -- LONG_PASSWORD, LONG_FLAG, CONNECT_WITH_DB, PROTOCOL_41, TRANSACTIONS,
+    -- SECURE_CONNECTION, MULTI_STATEMENTS, MULTI_RESULTS, PS_MULTI_RESULTS,
+    -- PLUGIN_AUTH, PLUGIN_AUTH_LENENC_CLIENT_DATA, DEPRECATE_EOF
+    var low = 1 + 4 + 8 + 512 + 8192 + 32768
+    if tls {
+        low += 2048
+    }
+    val high = 1 + 2 + 4 + 8 + 32 + 256
+    var p = String.from_byte(10) + "8.4.0-stand-in" + String.from_byte(0)
+    p = p + bytes([42, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 0])
+    p = p + bytes([low % 256, low / 256, 255, 2, 0, high % 256, high / 256, 21])
+    p = p + bytes([0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+    p = p + bytes([9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 0])
+    return packet(0, p + plugin + String.from_byte(0))
+}
+
+func ok_packet(seq: Int) -> String {
+    return packet(seq, bytes([0, 0, 0, 2, 0, 0, 0]))
+}
+
+func error_packet(seq: Int, code: Int, state: String, message: String) -> String {
+    return packet(seq, bytes([255, code % 256, code / 256]) + "#" + state + message)
+}
+
+-- A column definition: its name, the wire type and the collation.
+func column(seq: Int, name: String, type: Int, charset: Int) -> String {
+    var p = lenstr("def") + lenstr("shop") + lenstr("t") + lenstr("t") + lenstr(name) + lenstr(name)
+    p = p + bytes([12, charset, 0, 20, 0, 0, 0, type, 0, 0, 0, 0, 0])
+    return packet(seq, p)
+}
+
+-- The reply to a query: three columns (BIGINT, VARCHAR, DATETIME) and two
+-- rows, the second with a NULL and a text that is no date.
+func rows() -> String {
+    var r = packet(1, String.from_byte(3))
+    r = r + column(2, "id", 8, 63) + column(3, "name", 253, 255) + column(4, "at", 12, 63)
+    r = r + packet(5, lenstr("7") + lenstr("abc") + lenstr("2026-12-17 10:20:30"))
+    r = r + packet(6, lenstr("-1") + String.from_byte(251) + lenstr("soon"))
+    r = r + packet(7, bytes([254, 0, 0, 2, 0, 0, 0]))
+    return r
+}
+
+func listen_from(first: Int) -> (TcpListener, Int) {
+    var p = first
+    while p < first + 100 {
+        match Net.tcp_listen("127.0.0.1", p) {
+            Result.Ok(cand) -> return (cand, p)
+            Result.Err(_) -> {}
+        }
+        p += 1
+    }
+    return (TcpListener(-1, 0), 0)
+}
+
+-- A stand-in server for one connection. It sends the first reply at once
+-- and each later one after something arrived from the client; with
+-- `listen` it then waits for the client once more (its next command, or
+-- its going away) before it closes, so that the client is the one that
+-- sees the end.
+func stand_in(l: TcpListener, replies: [String], listen: Bool) -> Int {
+    match TcpListener.accept(l, WAIT) {
+        Result.Ok(s) -> {
+            var first = true
+            for reply in replies {
+                if not first {
+                    val _ = TcpSocket.read(s, 65536, WAIT)
+                }
+                first = false
+                if reply != "" {
+                    val _ = TcpSocket.write(s, reply, WAIT)
+                }
+            }
+            if listen {
+                val _ = TcpSocket.read(s, 65536, WAIT)
+            }
+            TcpSocket.close(s)
+        }
+        Result.Err(_) -> {}
+    }
+    return 0
+}
+
+func config(port: Int) -> MysqlConfig {
+    var c = MysqlConfig("127.0.0.1", port, "tester", "secret", "shop")
+    c.tls = MysqlTls.Disabled
+    c.connect_timeout = WAIT
+    c.timeout = WAIT
+    return c
+}
+
+-- One connection attempt against a stand-in that sends `replies`.
+func connect_case(l: TcpListener, name: String, cfg: MysqlConfig, replies: [String], listen: Bool) {
+    val peer = spawn("stand-in") { return stand_in(l, replies, listen) }
+    println("{name}: {connected(Mysql.connect(cfg))}")
+    await peer
+}
+
+-- One query on a connection the stand-in accepts, answered with `reply`
+-- ("" for no answer), after which the stand-in closes: it has the query by
+-- then, so what the client sees does not depend on timing. What the query
+-- gave, and whether the connection can still be used.
+func query_once(cfg: MysqlConfig, sql: String) -> Result[String, MysqlError] {
+    var conn = try Mysql.connect(cfg)
+    val got = result(conn.query(sql))
+    return Result.Ok("{got}, open {conn.is_open()}")
+}
+
+func query_case(l: TcpListener, name: String, cfg: MysqlConfig, reply: String) {
+    answered_case(l, name, cfg, [greeting("mysql_native_password", false), ok_packet(2), reply])
+}
+
+-- The same with every reply of the stand-in given.
+func answered_case(l: TcpListener, name: String, cfg: MysqlConfig, replies: [String]) {
+    val peer = spawn("stand-in") { return stand_in(l, replies, false) }
+    val got = match query_once(cfg, "SELECT 1") {
+        Result.Ok(line) -> line
+        Result.Err(e) -> "no connection: " + show(e)
+    }
+    println("{name}: {got}")
+    await peer
+}
+
+-- ── The cases ──────────────────────────────────────────────────────────
+
+func urls() {
+    println("url: {url(Mysql.parse_url("mysql://app:s%40cret@db.example:3307/shop?tls=required&timeout=250"))}")
+    println("url, scheme: {url(Mysql.parse_url("postgres://app@db.example/shop"))}")
+    println("url, port: {url(Mysql.parse_url("mysql://app@db.example:33o6/shop"))}")
+    println("url, port out of range: {url(Mysql.parse_url("mysql://app@db.example:70000/shop"))}")
+    println("url, percent escape: {url(Mysql.parse_url("mysql://a%zzp@db.example/shop"))}")
+    println("url, unknown option: {url(Mysql.parse_url("mysql://app@db.example/shop?colour=blue"))}")
+    println("url, option value: {url(Mysql.parse_url("mysql://app@db.example/shop?tls=sometimes"))}")
+    println("url, number option: {url(Mysql.parse_url("mysql://app@db.example/shop?timeout=soon"))}")
+    println("url, IPv6 bracket: {url(Mysql.parse_url("mysql://app@[::1/shop"))}")
+    println("connect_url, url: {connected(Mysql.connect_url("mysql://app@db.example:33o6/shop"))}")
+    println("open_pool_url, url: {opened(Mysql.open_pool_url("mysql://app@db.example:33o6/shop", MysqlPoolOptions(0, 2)))}")
+}
+
+func arguments() {
+    println("connect, empty host: {connected(Mysql.connect(MysqlConfig("", 3306, "u", "p", "")))}")
+    println("connect, port: {connected(Mysql.connect(MysqlConfig("127.0.0.1", 0, "u", "p", "")))}")
+    println("open_pool, min over max: {opened(Mysql.open_pool(config(3306), MysqlPoolOptions(3, 2)))}")
+    println("open_pool, max 0: {opened(Mysql.open_pool(config(3306), MysqlPoolOptions(0, 0)))}")
+    println("open_pool, max over 4096: {opened(Mysql.open_pool(config(3306), MysqlPoolOptions(0, 5000)))}")
+}
+
+func closed_pool() {
+    -- A pool with no minimum opens no connection, so it needs no server.
+    match Mysql.open_pool(config(3306), MysqlPoolOptions(0, 2)) {
+        Result.Ok(db) -> {
+            db.close()
+            println("pool closed, query: {result(db.query("SELECT 1"))}")
+            println("pool closed, exec: {result(db.exec("SELECT ?", [MysqlValue.Int(1)]))}")
+            println("pool closed, run: {done(db.run("SELECT 1"))}")
+            println("pool closed, acquire: {connected(db.acquire())}")
+        }
+        Result.Err(e) -> println("pool: {show(e)}")
+    }
+}
+
+func connecting(l: TcpListener, port: Int) {
+    -- (a listener that is closed again leaves a port nothing listens on)
+    val (gone, free_port) = listen_from(port + 100)
+    TcpListener.close(gone)
+    println("connect, refused: {connected(Mysql.connect(config(free_port)))}")
+
+    val cfg = config(port)
+    -- (before the greeting the server sends an error without an SQLSTATE)
+    connect_case(l, "connect, the server's error", cfg, [packet(0, bytes([255, 16, 4]) + "Too many connections")], false)
+    connect_case(l, "connect, not a greeting", cfg, [packet(0, bytes([10, 120, 121]))], false)
+    connect_case(l, "connect, protocol version", cfg, [packet(0, bytes([9, 53, 0]))], false)
+    connect_case(l, "connect, closed without a byte", cfg, [""], false)
+    connect_case(l, "connect, access denied", cfg, [greeting("mysql_native_password", false), error_packet(2, 1045, "28000", "Access denied for user 'tester'")], false)
+    connect_case(l, "connect, unsupported plugin", cfg, [greeting("mysql_native_password", false), packet(2, String.from_byte(254) + "auth_gssapi_client" + String.from_byte(0) + "abc")], false)
+    connect_case(l, "connect, password needs protection", cfg, [greeting("caching_sha2_password", false), packet(2, bytes([1, 4]))], false)
+    connect_case(l, "connect, out of order", cfg, [greeting("mysql_native_password", false), ok_packet(5)], false)
+
+    var must = config(port)
+    must.tls = MysqlTls.Required
+    connect_case(l, "connect, TLS required and not offered", must, [greeting("mysql_native_password", false)], false)
+    connect_case(l, "connect, TLS handshake", must, [greeting("mysql_native_password", true), "this is not a TLS record at all, whatever it is\r\n"], false)
+}
+
+func queries(l: TcpListener, port: Int) {
+    val cfg = config(port)
+    query_case(l, "query", cfg, rows())
+    query_case(l, "query, the server's error", cfg, error_packet(1, 1064, "42000", "You have an error in your SQL syntax"))
+    query_case(l, "query, out of order", cfg, ok_packet(4))
+    query_case(l, "query, malformed", cfg, packet(1, String.from_byte(1)) + packet(2, lenstr("def") + lenstr("shop")) + packet(3, bytes([254, 0, 0, 2, 0, 0, 0])))
+    query_case(l, "query, closed without an answer", cfg, "")
+    query_case(l, "query, closed inside the rows", cfg, packet(1, String.from_byte(3)) + column(2, "id", 8, 63))
+    -- (the client answers with an empty packet, which the server acknowledges)
+    answered_case(l, "query, local file asked for", cfg, [greeting("mysql_native_password", false), ok_packet(2), packet(1, String.from_byte(251) + "/etc/passwd"), ok_packet(3)])
+    var small = config(port)
+    small.max_allowed_packet = 1024
+    query_case(l, "query, packet over the limit", small, bytes([0, 8, 0, 1]) + "x".repeat(64))
+}
+
+-- After a close every operation on the connection is Closed; a statement
+-- that was closed is StatementClosed.
+func after_close(cfg: MysqlConfig) -> Result[Void, MysqlError] {
+    var conn = try Mysql.connect(cfg)
+    conn.close()
+    println("closed, is_open: {conn.is_open()}")
+    println("closed, query: {result(conn.query("SELECT 1"))}")
+    println("closed, exec: {result(conn.exec("SELECT ?", [MysqlValue.Int(1)]))}")
+    println("closed, run: {done(conn.run("SELECT 1"))}")
+    println("closed, begin: {done(conn.begin())}")
+    println("closed, commit: {done(conn.commit())}")
+    println("closed, rollback: {done(conn.rollback())}")
+    println("closed, ping: {done(conn.ping())}")
+    println("closed, reset: {done(conn.reset())}")
+    println("closed, select_db: {done(conn.select_db("shop"))}")
+    match conn.prepare("SELECT ?") {
+        Result.Ok(_) -> println("closed, prepare: ok")
+        Result.Err(e) -> println("closed, prepare: {show(e)}")
+    }
+    return Result.Ok()
+}
+
+-- The readers, on the two rows the stand-in sends.
+func reading(cfg: MysqlConfig) -> Result[Void, MysqlError] {
+    var conn = try Mysql.connect(cfg)
+    val res = try conn.query("SELECT id, name, at FROM t")
+    println("get_int: {int_cell(res.get_int(0, 0))}")
+    println("get_int, a text: {int_cell(res.get_int(0, 1))}")
+    println("get_int, SQL NULL: {int_cell(res.get_int(1, 1))}")
+    println("int: {opt_int_cell(res.int(0, 0))}")
+    println("int, a text: {opt_int_cell(res.int(0, 1))}")
+    println("int, SQL NULL: {opt_int_cell(res.int(1, 1))}")
+    println("int_or, a text: {res.int_or(0, 1, -5)}")
+    println("int_or, SQL NULL: {res.int_or(1, 1, -5)}")
+    println("get_text: {text_cell(res.get_text(0, 1))}")
+    println("get_text, a number: {text_cell(res.get_text(0, 0))}")
+    println("get_text, SQL NULL: {text_cell(res.get_text(1, 1))}")
+    println("text, SQL NULL: {opt_text_cell(res.text(1, 1))}")
+    println("bytes: {opt_text_cell(res.bytes(0, 1))}")
+    match res.get_uint(1, 0) {
+        Result.Ok(v) -> println("get_uint, negative: {v}")
+        Result.Err(e) -> println("get_uint, negative: {show_read(e)}")
+    }
+    match res.get_float(0, 1) {
+        Result.Ok(v) -> println("get_float, a text: {v}")
+        Result.Err(e) -> println("get_float, a text: {show_read(e)}")
+    }
+    match res.get_bool(0, 1) {
+        Result.Ok(v) -> println("get_bool, a text: {v}")
+        Result.Err(e) -> println("get_bool, a text: {show_read(e)}")
+    }
+    println("get_datetime: {date_cell(res.get_datetime(0, 2))}")
+    println("get_datetime, not a date: {date_cell(res.get_datetime(1, 2))}")
+    println("get_datetime, a number: {date_cell(res.get_datetime(0, 0))}")
+    match res.get_time(1, 2) {
+        Result.Ok(v) -> println("get_time, not a time: {v.to_string()}")
+        Result.Err(e) -> println("get_time, not a time: {show_read(e)}")
+    }
+    println("value: {value_cell(res.value(0, 0))}")
+    println("value, SQL NULL: {value_cell(res.value(1, 1))}")
+    println("value, not a date: {value_cell(res.value(1, 2))}")
+    println("is_null: {res.is_null(1, 1)} {res.is_null(0, 1)}")
+    println("col: {column_index(res.col("name"))}")
+    println("col, another case: {column_index(res.col("NAME"))}")
+    println("col, no such column: {column_index(res.col("price"))}")
+    println("column: {res.column(2).name} {res.column(2).type_name}")
+    return Result.Ok()
+}
+
+func on_connection(l: TcpListener, port: Int) {
+    val cfg = config(port)
+    val closing = spawn("stand-in") { return stand_in(l, [greeting("mysql_native_password", false), ok_packet(2)], true) }
+    match after_close(cfg) {
+        Result.Ok(_) -> {}
+        Result.Err(e) -> println("closed: no connection: {show(e)}")
+    }
+    await closing
+    val reader = spawn("stand-in") { return stand_in(l, [greeting("mysql_native_password", false), ok_packet(2), rows()], true) }
+    match reading(cfg) {
+        Result.Ok(_) -> {}
+        Result.Err(e) -> println("reading: {show(e)}")
+    }
+    await reader
+}
+
+func main() {
+    urls()
+    arguments()
+    closed_pool()
+    val (l, port) = listen_from(34620)
+    connecting(l, port)
+    queries(l, port)
+    on_connection(l, port)
+    TcpListener.close(l)
+}

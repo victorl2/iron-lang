@@ -8,6 +8,71 @@ import time
 
 var failures = 0
 
+-- The variant of a MysqlError with its numbers: "Server 1064 42000",
+-- "Network 1013", "ParamCount 2 1", "Closed".
+func kind(e: MysqlError) -> String {
+    return match e {
+        MysqlError.Server(code, state, _) -> "Server {code} {state}"
+        MysqlError.Network(class, _, _, _) -> "Network {class}"
+        MysqlError.Tls(_, _) -> "Tls"
+        MysqlError.Protocol(_) -> "Protocol"
+        MysqlError.PacketTooLarge(_, _) -> "PacketTooLarge"
+        MysqlError.StatementTooLarge(_, _) -> "StatementTooLarge"
+        MysqlError.Closed -> "Closed"
+        MysqlError.StatementClosed -> "StatementClosed"
+        MysqlError.Auth(_) -> "Auth"
+        MysqlError.InsecureAuth(_) -> "InsecureAuth"
+        MysqlError.TlsRequired -> "TlsRequired"
+        MysqlError.ParamCount(want, given) -> "ParamCount {want} {given}"
+        MysqlError.InvalidArgument(_) -> "InvalidArgument"
+        MysqlError.BadUrl(_) -> "BadUrl"
+        MysqlError.PoolTimeout(_, _) -> "PoolTimeout"
+        MysqlError.PoolClosed -> "PoolClosed"
+        MysqlError.ResultTooLarge -> "ResultTooLarge"
+        MysqlError.LocalInfile -> "LocalInfile"
+        MysqlError.OutOfMemory -> "OutOfMemory"
+        MysqlError.Unavailable -> "Unavailable"
+    }
+}
+
+-- The text an error carries, "" for a variant without one.
+func message_of(e: MysqlError) -> String {
+    return match e {
+        MysqlError.Server(_, _, message) -> message
+        MysqlError.Network(_, _, message, _) -> message
+        MysqlError.Protocol(message) -> message
+        MysqlError.Auth(message) -> message
+        MysqlError.InsecureAuth(message) -> message
+        MysqlError.InvalidArgument(message) -> message
+        MysqlError.BadUrl(message) -> message
+        else -> ""
+    }
+}
+
+-- How a statement failed (kind), "" when it did not.
+func failure(r: Result[MysqlResult, MysqlError]) -> String {
+    return match r {
+        Result.Ok(_) -> ""
+        Result.Err(e) -> kind(e)
+    }
+}
+
+func outcome(r: Result[Void, MysqlError]) -> String {
+    return match r {
+        Result.Ok(_) -> ""
+        Result.Err(e) -> kind(e)
+    }
+}
+
+-- A failure that ends the connection as the network or TLS reports it.
+func is_transport(e: MysqlError) -> Bool {
+    return match e {
+        MysqlError.Network(_, _, _, _) -> true
+        MysqlError.Tls(_, _) -> true
+        else -> false
+    }
+}
+
 func check(cond: Bool, what: String) {
     if cond {
         println("ok   {what}")
@@ -17,86 +82,129 @@ func check(cond: Bool, what: String) {
     }
 }
 
+-- Every statement that must work is taken with `try`: an unexpected
+-- failure ends the run and main reports it.
+func run(url: String) -> Result[Void, MysqlError] {
+    val base = try Mysql.parse_url(url)
+    var admin = try Mysql.connect(base)
+
+    -- Killed by the server: the next command fails as Network or Tls, the
+    -- connection is no longer usable, and later commands are Closed.
+    for mode in [MysqlTls.Disabled, MysqlTls.Required] {
+        var cfg = base
+        cfg.tls = mode
+        var victim = try Mysql.connect(cfg)
+        val id = victim.connection_id()
+        try admin.run("KILL {id}")
+        Time.sleep(100)
+        match victim.query("SELECT 1") {
+            Result.Ok(_) -> check(false, "query on a killed connection fails")
+            Result.Err(e) -> check(is_transport(e), "query on a killed connection is Network or Tls (tls={victim.is_tls()}, got {kind(e)} {message_of(e)})")
+        }
+        check(not victim.is_open(), "killed connection is not open")
+        check(failure(victim.exec("SELECT ?", [MysqlValue.Int(1)])) == "Closed", "later commands are Closed")
+        check(outcome(victim.ping()) == "Closed", "ping on a dead connection is Closed")
+    }
+
+    -- Command timeout: Network with the timeout class (1004) and no system
+    -- error number; the statement had reached the server.
+    var tcfg = base
+    tcfg.timeout = 500
+    var slow = try Mysql.connect(tcfg)
+    val start = Time.now_ms()
+    match slow.query("SELECT SLEEP(3)") {
+        Result.Ok(_) -> check(false, "a command over its timeout fails")
+        Result.Err(e) -> {
+            match e {
+                MysqlError.Network(class, errno, _, undelivered) -> check(class == 1004 and errno == 0 and not undelivered, "command over its timeout is Network 1004, delivered (got {class}, errno {errno}, undelivered {undelivered})")
+                else -> check(false, "command over its timeout is Network (got {kind(e)})")
+            }
+        }
+    }
+    val elapsed = Time.now_ms() - start
+    check(elapsed >= 400 and elapsed < 10000, "returned after about the timeout ({elapsed} ms)")
+    check(not slow.is_open(), "a timed-out connection is not open")
+    var fresh = try Mysql.connect(tcfg)
+    val _ = try fresh.query("SELECT 1")
+    fresh.set_timeout(0)
+    val _ = try fresh.query("SELECT SLEEP(1)")
+    check(true, "set_timeout(0) removes the limit")
+
+    -- The server stops a statement at its own limit (max_execution_time,
+    -- error 3024): a Server error, whether it comes before any row or in
+    -- the middle of the rows, and the connection stays usable.
+    val digits = "(SELECT 0 d UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4 UNION ALL SELECT 5 UNION ALL SELECT 6 UNION ALL SELECT 7 UNION ALL SELECT 8 UNION ALL SELECT 9)"
+    val billion = "{digits} a, {digits} b, {digits} c, {digits} e, {digits} f, {digits} g, {digits} h, {digits} i, {digits} j"
+    var limited = try Mysql.connect(base)
+    try limited.run("SET SESSION max_execution_time = 150")
+    val q1 = failure(limited.query("SELECT COUNT(*) FROM {billion}"))
+    check(q1.starts_with("Server 3024 "), "a SELECT over max_execution_time is Server 3024 (got {q1})")
+    val q2 = failure(limited.exec("SELECT COUNT(*) FROM {billion} WHERE a.d >= ?", [MysqlValue.Int(0)]))
+    check(q2.starts_with("Server 3024 "), "the same through a prepared statement (got {q2})")
+    val q3 = failure(limited.query("SELECT a.d FROM {billion}"))
+    check(q3.starts_with("Server 3024 "), "interrupted while sending rows (got {q3})")
+    val q4 = failure(limited.exec("SELECT a.d FROM {billion} WHERE a.d >= ?", [MysqlValue.Int(0)]))
+    check(q4.starts_with("Server 3024 "), "interrupted while sending rows, prepared (got {q4})")
+    check(limited.is_open(), "the connection stays open after 3024")
+    val after = try limited.query("SELECT 41 + 1")
+    check(after.int_or(0, 0, 0) == 42, "and answers the next query")
+
+    -- The server ends an idle session (wait_timeout).
+    var idle = try Mysql.connect(base)
+    try idle.run("SET SESSION wait_timeout = 1")
+    Time.sleep(2500)
+    match idle.query("SELECT 1") {
+        Result.Ok(_) -> check(false, "query after wait_timeout fails")
+        -- (MySQL 8 announces the disconnection with an error packet the
+        -- client was not waiting for, which reads as a packet out of order.)
+        Result.Err(e) -> check(is_transport(e) or kind(e) == "Protocol", "query after wait_timeout is Network, Tls or Protocol (got {kind(e)} {message_of(e)})")
+    }
+    check(not idle.is_open(), "the idle connection is not open")
+
+    -- Connect timeout to an address that does not answer: Network, and
+    -- nothing was sent.
+    var black = MysqlConfig("10.255.255.1", 3306, "u", "p", "")
+    black.connect_timeout = 500
+    val bstart = Time.now_ms()
+    match Mysql.connect(black) {
+        Result.Ok(_) -> check(false, "an address that does not answer fails")
+        Result.Err(e) -> {
+            match e {
+                MysqlError.Network(class, _, message, undelivered) -> check(undelivered and message.contains("10.255.255.1:3306"), "unreachable host is Network {class}, not delivered: {message}")
+                else -> check(false, "unreachable host is Network (got {kind(e)})")
+            }
+        }
+    }
+    val belapsed = Time.now_ms() - bstart
+    check(belapsed < 10000, "connect timeout honoured ({belapsed} ms)")
+
+    -- Nothing listens on the port: Network with the refused class and the
+    -- system's error number.
+    var refused = MysqlConfig("127.0.0.1", 1, "u", "p", "")
+    refused.connect_timeout = 2000
+    match Mysql.connect(refused) {
+        Result.Ok(_) -> check(false, "a port nothing listens on fails")
+        Result.Err(e) -> {
+            match e {
+                -- (Windows retries a refused SYN for about two seconds, so it may time out.)
+                MysqlError.Network(class, errno, message, undelivered) -> check(((class == 1001 and errno != 0) or class == 1004) and undelivered, "connection refused is Network 1001 with the system's error number, or 1004 (got {class}, errno {errno}: {message})")
+                else -> check(false, "connection refused is Network (got {kind(e)})")
+            }
+        }
+    }
+    return Result.Ok()
+}
+
 func main() {
     val url = OS.env_or("IRON_MYSQL_URL", "")
     if url == "" {
         println("SKIP: IRON_MYSQL_URL is not set")
         return
     }
-    val (base, _) = Mysql.parse_url(url)
-    var admin = Mysql.connect(base)
-    check(admin.ok(), "admin connect: {admin.error.message}")
-    if admin.error.failed() {
-        return
+    match run(url) {
+        Result.Ok(_) -> {}
+        Result.Err(e) -> check(false, "unexpected failure: {kind(e)} {message_of(e)}")
     }
-
-    -- Killed by the server.
-    for mode in [MysqlTls.Disabled, MysqlTls.Required] {
-        var cfg = base
-        cfg.tls = mode
-        var victim = Mysql.connect(cfg)
-        check(victim.ok(), "victim connect: {victim.error.message}")
-        val id = victim.connection_id()
-        check(admin.run("KILL {id}").ok(), "KILL {id}")
-        Time.sleep(100)
-        val r = victim.query("SELECT 1")
-        check(r.error.code != 0 and r.error.is_connection_error(), "query on a killed connection fails as a connection error (tls={victim.is_tls()}, got {r.error.code} {r.error.message})")
-        check(not victim.is_open(), "killed connection reports closed")
-        val again = victim.exec("SELECT ?", [MysqlValue.Int(1)])
-        check(again.error.code == 7004, "later commands fail fast with 7004 (got {again.error.code})")
-        check(victim.ping().code == 7004, "ping on a dead connection is 7004")
-    }
-
-    -- Command timeout.
-    var tcfg = base
-    tcfg.timeout = 500
-    var slow = Mysql.connect(tcfg)
-    val start = Time.now_ms()
-    val r2 = slow.query("SELECT SLEEP(3)")
-    val elapsed = Time.now_ms() - start
-    check(r2.error.code == 1004, "command over its timeout is 1004 (got {r2.error.code})")
-    check(elapsed >= 400 and elapsed < 10000, "returned after about the timeout ({elapsed} ms)")
-    check(not slow.is_open(), "a timed-out connection is closed")
-    var fresh = Mysql.connect(tcfg)
-    check(fresh.query("SELECT 1").ok(), "a new connection works")
-    fresh.set_timeout(0)
-    check(fresh.query("SELECT SLEEP(1)").ok(), "set_timeout(0) removes the limit")
-
-    -- The server stops a statement at its own limit (max_execution_time,
-    -- error 3024): an error value, whether it comes before any row or in
-    -- the middle of the rows, and the connection stays usable.
-    val digits = "(SELECT 0 d UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4 UNION ALL SELECT 5 UNION ALL SELECT 6 UNION ALL SELECT 7 UNION ALL SELECT 8 UNION ALL SELECT 9)"
-    val billion = "{digits} a, {digits} b, {digits} c, {digits} e, {digits} f, {digits} g, {digits} h, {digits} i, {digits} j"
-    var limited = Mysql.connect(base)
-    check(limited.run("SET SESSION max_execution_time = 150").ok(), "set max_execution_time")
-    val q1 = limited.query("SELECT COUNT(*) FROM {billion}")
-    check(q1.error.code == 3024, "a SELECT over max_execution_time is 3024 (got {q1.error.code} {q1.error.message})")
-    val q2 = limited.exec("SELECT COUNT(*) FROM {billion} WHERE a.d >= ?", [MysqlValue.Int(0)])
-    check(q2.error.code == 3024, "the same through a prepared statement (got {q2.error.code} {q2.error.message})")
-    val q3 = limited.query("SELECT a.d FROM {billion}")
-    check(q3.error.code == 3024, "interrupted while sending rows (got {q3.error.code} {q3.error.message})")
-    val q4 = limited.exec("SELECT a.d FROM {billion} WHERE a.d >= ?", [MysqlValue.Int(0)])
-    check(q4.error.code == 3024, "interrupted while sending rows, prepared (got {q4.error.code} {q4.error.message})")
-    check(limited.is_open(), "the connection stays open after 3024")
-    val after = limited.query("SELECT 41 + 1")
-    check(after.ok() and after.int_or(0, 0, 0) == 42, "and answers the next query")
-
-    -- The server ends an idle session (wait_timeout).
-    var idle = Mysql.connect(base)
-    idle.run("SET SESSION wait_timeout = 1")
-    Time.sleep(2500)
-    val r3 = idle.query("SELECT 1")
-    check(r3.error.code != 0 and r3.error.is_connection_error(), "query after wait_timeout fails as a connection error (got {r3.error.code} {r3.error.message})")
-
-    -- Connect timeout to an address that does not answer.
-    var black = MysqlConfig("10.255.255.1", 3306, "u", "p", "")
-    black.connect_timeout = 500
-    val bstart = Time.now_ms()
-    val b = Mysql.connect(black)
-    val belapsed = Time.now_ms() - bstart
-    check(b.error.code != 0 and b.error.is_connection_error(), "unreachable host fails (got {b.error.code})")
-    check(belapsed < 10000, "connect timeout honoured ({belapsed} ms)")
-
     if failures == 0 {
         println("PASS recovery")
     } else {

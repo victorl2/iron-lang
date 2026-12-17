@@ -1,0 +1,78 @@
+url: ok app@db.example:3307/shop
+url, scheme: BadUrl(URL must start with mysql:// or mariadb://)
+url, port: BadUrl(invalid port)
+url, port out of range: BadUrl(invalid port)
+url, percent escape: BadUrl(bad percent escape in user)
+url, unknown option: BadUrl(unknown option 'colour')
+url, option value: BadUrl(invalid value for option 'tls')
+url, number option: BadUrl(invalid value for option 'timeout')
+url, IPv6 bracket: BadUrl(unclosed [ in host)
+connect_url, url: BadUrl(invalid port)
+open_pool_url, url: BadUrl(invalid port)
+connect, empty host: InvalidArgument(invalid host or port)
+connect, port: InvalidArgument(invalid host or port)
+open_pool, min over max: InvalidArgument(pool sizes must satisfy 0 <= min <= max, 1 <= max <= 4096)
+open_pool, max 0: InvalidArgument(pool sizes must satisfy 0 <= min <= max, 1 <= max <= 4096)
+open_pool, max over 4096: InvalidArgument(pool sizes must satisfy 0 <= min <= max, 1 <= max <= 4096)
+pool closed, query: PoolClosed
+pool closed, exec: PoolClosed
+pool closed, run: PoolClosed
+pool closed, acquire: PoolClosed
+connect, refused: Network(1001, ECONNREFUSED, message true, not delivered true)
+connect, the server's error: Server(1040, HY000, Too many connections)
+connect, not a greeting: Protocol(malformed or unexpected packet from the server)
+connect, protocol version: Protocol(unsupported protocol version 9)
+connect, closed without a byte: Network(1013, no errno, message true, not delivered true)
+connect, access denied: Server(1045, 28000, Access denied for user 'tester')
+connect, unsupported plugin: Auth(unsupported authentication plugin 'auth_gssapi_client')
+connect, password needs protection: InsecureAuth(message true)
+connect, out of order: Protocol(packet out of order (expected 2, got 5))
+connect, TLS required and not offered: TlsRequired
+connect, TLS handshake: Tls(Handshake(text true), not delivered true)
+query: ok 2 rows of 3, open true
+query, the server's error: Server(1064, 42000, You have an error in your SQL syntax), open true
+query, out of order: Protocol(packet out of order (expected 1, got 4)), open false
+query, malformed: Protocol(malformed or unexpected packet from the server), open false
+query, closed without an answer: Network(1013, no errno, message true, not delivered false), open false
+query, closed inside the rows: Network(1013, no errno, message true, not delivered false), open false
+query, local file asked for: LocalInfile, open true
+query, packet over the limit: PacketTooLarge(2048, 1024), open false
+closed, is_open: false
+closed, query: Closed
+closed, exec: Closed
+closed, run: Closed
+closed, begin: Closed
+closed, commit: Closed
+closed, rollback: Closed
+closed, ping: Closed
+closed, reset: Closed
+closed, select_db: Closed
+closed, prepare: Closed
+get_int: 7
+get_int, a text: Conversion(VARCHAR, Int)
+get_int, SQL NULL: Null
+int: 7
+int, a text: Conversion(VARCHAR, Int)
+int, SQL NULL: null
+int_or, a text: -5
+int_or, SQL NULL: -5
+get_text: <abc>
+get_text, a number: <7>
+get_text, SQL NULL: Null
+text, SQL NULL: null
+bytes: <abc>
+get_uint, negative: Conversion(BIGINT, UInt)
+get_float, a text: Conversion(VARCHAR, Float)
+get_bool, a text: Conversion(VARCHAR, Bool)
+get_datetime: 2026-12-17 10:20:30
+get_datetime, not a date: Conversion(DATETIME, MysqlDateTime)
+get_datetime, a number: Conversion(BIGINT, MysqlDateTime)
+get_time, not a time: Conversion(DATETIME, MysqlTime)
+value: Int(7)
+value, SQL NULL: Null
+value, not a date: Conversion(DATETIME, MysqlValue)
+is_null: true false
+col: 1
+col, another case: 1
+col, no such column: null
+column: at DATETIME

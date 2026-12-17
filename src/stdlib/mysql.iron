@@ -8,16 +8,31 @@
 --
 --   import mysql
 --
---   var conn = Mysql.connect_url("mysql://app:secret@127.0.0.1:3306/shop")
---   if conn.error.failed() { println(conn.error.message) }
---   val res = conn.exec("SELECT id, name FROM users WHERE id = ?", [MysqlValue.Int(7)])
---   if res.ok() and res.row_count() > 0 {
---       println("{res.int(0, 0)} {res.text(0, res.col("name"))}")
+--   func first_name(url: String) -> Result[String, MysqlError] {
+--       var conn = try Mysql.connect_url(url)
+--       val res = try conn.exec("SELECT name FROM users WHERE id = ?", [MysqlValue.Int(7)])
+--       return Result.Ok(res.text_or(0, 0, ""))
 --   }
 --
--- Errors are values: every operation returns a MysqlError (directly or in
--- the `error` field of the connection, statement, result or pool it
--- returns). Nothing here panics on a server or network failure.
+--   func main() {
+--       match first_name("mysql://app:secret@127.0.0.1:3306/shop") {
+--           Result.Ok(name) -> println(name)
+--           Result.Err(e) -> println("the query failed")
+--       }
+--   }
+--
+-- Failure follows the convention of the standard library (manual 9.1.1).
+-- An operation that talks to the server returns a Result whose error is a
+-- MysqlError; reading a cell returns a Result whose error is a
+-- MysqlReadError; a column looked up by name is an Int? (null when the
+-- result has no such column). A row or column index outside the result is
+-- an index out of range and stops the program, like one on a list. So a
+-- MysqlConn, MysqlStmt, MysqlResult or MysqlPool that exists is a good
+-- one: none carries an error to test.
+--
+-- A connection, a statement and a result have a destructor, so a `match`
+-- cannot give one as its value (manual 4.7): take it with `try`, in a
+-- function that returns a Result with the error type MysqlError, as above.
 --
 -- Connections, statements and results own native resources and are
 -- `nocopy`: they are released when their binding goes out of scope (a
@@ -27,39 +42,152 @@
 --
 -- All timeouts are Int milliseconds; 0 means no limit.
 
--- An error from the server or the client. `code` is 0 on success. For a
--- server error (`server` is true) it is the MySQL error number, such as
--- 1062 for a duplicate key, and `sqlstate` is the server's SQLSTATE. For
--- a client error it is an IRON_ERR_* code: 1000.. network, 3000.. TLS,
--- 7000.. MySQL client (protocol, conversion, pool, ...).
-object MysqlError {
+-- Why an operation failed. After any of these `conn.is_open()` says
+-- exactly whether the connection can still be used; each variant says
+-- what to expect.
+enum MysqlError {
+    -- The server answered with an error: its error number (1062 for a
+    -- duplicate key), its SQLSTATE and its message. The session
+    -- continues, except when the error came during the handshake and for
+    -- the server errors that end a session.
+    Server(Int, String, String),
+    -- A socket failure: the class (the codes 1000.. of the runtime:
+    -- 1001 refused, 1002 reset, 1004 timeout, 1013 closed by the server,
+    -- ...), the system's error number (0 when there is none: a timeout,
+    -- the server closing), the message, and whether the command is known
+    -- not to have reached the server (its write failed before any byte
+    -- of a reply was read; always true for a connection that could not
+    -- be made). The connection is no longer usable.
+    Network(Int, Int, String, Bool),
+    -- A TLS failure: what TLS knows (TlsError: tls.iron), and the same
+    -- not-delivered flag. The connection is no longer usable.
+    Tls(TlsError, Bool),
+    -- A malformed or unexpected packet. The connection is no longer
+    -- usable.
+    Protocol(String),
+    -- A packet from the server larger than max_allowed_packet: (size,
+    -- limit). The connection is no longer usable.
+    PacketTooLarge(Int, Int),
+    -- A statement larger than the server accepts: (size, the server's
+    -- max_allowed_packet). Nothing was sent; the connection is usable.
+    StatementTooLarge(Int, Int),
+    -- The connection was closed, or broken by an earlier error.
+    Closed,
+    -- The statement was closed or its connection went back to the pool.
+    StatementClosed,
+    -- Authentication could not be carried out (unsupported plugin, RSA
+    -- encryption of the password failed).
+    Auth(String),
+    -- The password would travel unprotected: use TLS, a server public
+    -- key, or allow retrieval.
+    InsecureAuth(String),
+    -- TLS was required and the server does not offer it.
+    TlsRequired,
+    -- The number of parameters does not match: (placeholders, given).
+    ParamCount(Int, Int),
+    -- A setting or parameter is not acceptable; the message names it.
+    InvalidArgument(String),
+    -- The URL does not parse; the message names the part.
+    BadUrl(String),
+    -- No pooled connection within the time: (milliseconds waited, which
+    -- is the pool's acquire_timeout; the pool's max).
+    PoolTimeout(Int, Int),
+    PoolClosed,
+    -- The rows do not fit in 4 GiB. The connection is no longer usable.
+    ResultTooLarge,
+    -- The server asked for a local file (LOAD DATA LOCAL), which is
+    -- refused.
+    LocalInfile,
+    OutOfMemory,
+    -- Built without OpenSSL.
+    Unavailable,
+}
+
+-- Why a cell could not be read as the type asked for.
+enum MysqlReadError {
+    -- The cell is SQL NULL (the readers that return T, not T?).
+    Null,
+    -- The value does not convert: the column's SQL type name ("VARCHAR",
+    -- "BIGINT UNSIGNED", ...) and the type asked for ("Int", "UInt",
+    -- "Float", "String", "Bool", "MysqlDateTime", "MysqlTime",
+    -- "MysqlValue").
+    Conversion(String, String),
+}
+
+-- What the runtime knew about a failure (Iron_MysqlFailure in
+-- iron_mysql.h); `code` is 0 for success. Not part of the API: the
+-- operations turn it into a MysqlError at once.
+object MysqlFailure {
     val code: Int
     val sqlstate: String
     val message: String
     val server: Bool
+    val a: Int
+    val b: Int
+    val undelivered: Bool
+    val tls: Bool
 
-    readonly func ok() -> Bool {
-        return self.code == 0
+    -- The MysqlError of a failure record. A TLS failure is the thread's last
+    -- TLS error (the runtime makes it so when it hands the record over), so
+    -- this is called at once.
+    readonly func error() -> MysqlError {
+        if self.server { return MysqlError.Server(self.code, self.sqlstate, self.message) }
+        if self.tls { return MysqlError.Tls(__tls_error(), self.undelivered) }
+        if self.code >= 1000 and self.code < 1100 { return MysqlError.Network(self.code, self.a, self.message, self.undelivered) }
+        if self.code == 7001 { return MysqlError.Auth(self.message) }
+        if self.code == 7002 { return MysqlError.InvalidArgument(self.message) }
+        if self.code == 7003 { return MysqlError.PacketTooLarge(self.a, self.b) }
+        if self.code == 7004 { return MysqlError.Closed }
+        if self.code == 7008 { return MysqlError.TlsRequired }
+        if self.code == 7009 { return MysqlError.PoolTimeout(self.a, self.b) }
+        if self.code == 7010 { return MysqlError.PoolClosed }
+        if self.code == 7011 { return MysqlError.ParamCount(self.a, self.b) }
+        if self.code == 7012 { return MysqlError.BadUrl(self.message) }
+        if self.code == 7013 { return MysqlError.InsecureAuth(self.message) }
+        if self.code == 7014 { return MysqlError.OutOfMemory }
+        if self.code == 7015 { return MysqlError.StatementClosed }
+        if self.code == 7016 { return MysqlError.ResultTooLarge }
+        if self.code == 7017 { return MysqlError.LocalInfile }
+        if self.code == 7018 { return MysqlError.Unavailable }
+        if self.code == 7019 { return MysqlError.StatementTooLarge(self.a, self.b) }
+        return MysqlError.Protocol(self.message)
     }
 
-    readonly func failed() -> Bool {
-        return self.code != 0
+    -- Ok, or the MysqlError of the record.
+    readonly func done() -> Result[Void, MysqlError] {
+        if self.code != 0 { return Result.Err(self.error()) }
+        return Result.Ok()
     }
 
-    -- True when the connection the error happened on can no longer be
-    -- used: network and TLS failures, a closed connection, a protocol
-    -- error, and the server errors that end the session.
-    readonly func is_connection_error() -> Bool {
-        if self.server {
-            return self.code == 1053 or self.code == 1077 or self.code == 1078 or self.code == 1079 or self.code == 1080 or self.code == 1152 or self.code == 1153 or self.code == 1184 or self.code == 1927 or self.code == 3169 or self.code == 4031
+    -- The result behind a handle the runtime returned: the error it carries,
+    -- or the MysqlResult that owns it.
+    static func of_result(h: Int) -> Result[MysqlResult, MysqlError] {
+        val f = MysqlNative.res_error(h)
+        if f.code != 0 {
+            MysqlNative.res_free(h)
+            return Result.Err(f.error())
         }
-        if self.code >= 1000 and self.code < 1100 {
-            return true
+        return Result.Ok(MysqlResult(h))
+    }
+
+    -- The same for a connection.
+    static func of_conn(h: Int) -> Result[MysqlConn, MysqlError] {
+        val f = MysqlNative.conn_error(h)
+        if f.code != 0 {
+            MysqlNative.conn_free(h)
+            return Result.Err(f.error())
         }
-        if self.code >= 3000 and self.code < 3100 {
-            return true
+        return Result.Ok(MysqlConn(h))
+    }
+
+    -- The same for a pool.
+    static func of_pool(h: Int) -> Result[shared MysqlPool, MysqlError] {
+        val f = MysqlNative.pool_error(h)
+        if f.code != 0 {
+            MysqlNative.pool_free(h)
+            return Result.Err(f.error())
         }
-        return self.code == 7000 or self.code == 7003 or self.code == 7004
+        return Result.Ok(shared MysqlPool(h))
     }
 }
 
@@ -231,24 +359,17 @@ object MysqlColumn {
 -- procedures) next_result() moves to the following one.
 --
 -- Typed readers take a row and a column index (see col() to find one by
--- name). The short forms (`int`, `text`, ...) return null for SQL NULL
--- and for a value that does not convert; the `_or` forms return a
--- fallback instead; the `get_` forms return the value with a MysqlError
--- saying which (IRON_ERR_MYSQL_NULL 7005, CONVERSION 7006, RANGE 7007).
+-- name); an index the result does not have stops the program. The short
+-- forms (`int`, `text`, ...) give null for SQL NULL and the value
+-- otherwise; the `get_` forms give the value, and SQL NULL is their error
+-- MysqlReadError.Null; both fail with MysqlReadError.Conversion for a
+-- value that does not convert. The `_or` forms return a fallback for SQL
+-- NULL and for a value that does not convert.
 nocopy object MysqlResult {
     val handle: Int
-    val error: MysqlError
 
     drop {
         MysqlNative.res_free(self.handle)
-    }
-
-    readonly func ok() -> Bool {
-        return self.error.code == 0
-    }
-
-    readonly func failed() -> Bool {
-        return self.error.code != 0
     }
 
     readonly func row_count() -> Int {
@@ -291,6 +412,7 @@ nocopy object MysqlResult {
         return MysqlNative.res_next(self.handle)
     }
 
+    -- The column at `index`, which must be one the result has.
     readonly func column(index: Int) -> MysqlColumn {
         return MysqlNative.res_column(self.handle, index)
     }
@@ -307,157 +429,226 @@ nocopy object MysqlResult {
     }
 
     -- Index of the column with this name or label (case-insensitive), or
-    -- -1. Readers given -1 report IRON_ERR_MYSQL_RANGE.
-    readonly func col(name: String) -> Int {
-        return MysqlNative.res_col(self.handle, name)
+    -- null when the result has none.
+    readonly func col(name: String) -> Int? {
+        val i = MysqlNative.res_col(self.handle, name)
+        if i < 0 {
+            return null
+        }
+        return i
+    }
+
+    -- The error of a read whose status the runtime gave: 1 is SQL NULL,
+    -- anything else a value that does not convert to `wanted`.
+    readonly func _read_error(status: Int, col: Int, wanted: String) -> MysqlReadError {
+        if status == 1 {
+            return MysqlReadError.Null
+        }
+        return MysqlReadError.Conversion(MysqlNative.res_column(self.handle, col).type_name, wanted)
     }
 
     readonly func is_null(row: Int, col: Int) -> Bool {
         return MysqlNative.res_is_null(self.handle, row, col)
     }
 
-    readonly func get_int(row: Int, col: Int) -> (Int, MysqlError) {
-        return MysqlNative.res_int(self.handle, row, col)
+    readonly func get_int(row: Int, col: Int) -> Result[Int, MysqlReadError] {
+        val (v, status) = MysqlNative.res_int(self.handle, row, col)
+        if status != 0 {
+            return Result.Err(self._read_error(status, col, "Int"))
+        }
+        return Result.Ok(v)
     }
 
-    readonly func get_uint(row: Int, col: Int) -> (UInt, MysqlError) {
-        return MysqlNative.res_uint(self.handle, row, col)
+    readonly func get_uint(row: Int, col: Int) -> Result[UInt, MysqlReadError] {
+        val (v, status) = MysqlNative.res_uint(self.handle, row, col)
+        if status != 0 {
+            return Result.Err(self._read_error(status, col, "UInt"))
+        }
+        return Result.Ok(v)
     }
 
-    readonly func get_float(row: Int, col: Int) -> (Float, MysqlError) {
-        return MysqlNative.res_float(self.handle, row, col)
+    readonly func get_float(row: Int, col: Int) -> Result[Float, MysqlReadError] {
+        val (v, status) = MysqlNative.res_float(self.handle, row, col)
+        if status != 0 {
+            return Result.Err(self._read_error(status, col, "Float"))
+        }
+        return Result.Ok(v)
     }
 
     -- Any value as text, in the form the text protocol uses (numbers in
     -- decimal, dates as "YYYY-MM-DD HH:MM:SS"), whatever the protocol.
-    readonly func get_text(row: Int, col: Int) -> (String, MysqlError) {
-        return MysqlNative.res_text(self.handle, row, col)
-    }
-
-    readonly func get_bool(row: Int, col: Int) -> (Bool, MysqlError) {
-        return MysqlNative.res_bool(self.handle, row, col)
-    }
-
-    readonly func get_datetime(row: Int, col: Int) -> (MysqlDateTime, MysqlError) {
-        return MysqlNative.res_datetime(self.handle, row, col)
-    }
-
-    readonly func get_time(row: Int, col: Int) -> (MysqlTime, MysqlError) {
-        return MysqlNative.res_time(self.handle, row, col)
-    }
-
-    readonly func int(row: Int, col: Int) -> Int? {
-        val (v, err) = MysqlNative.res_int(self.handle, row, col)
-        if err.code != 0 {
-            return null
+    readonly func get_text(row: Int, col: Int) -> Result[String, MysqlReadError] {
+        val (v, status) = MysqlNative.res_text(self.handle, row, col)
+        if status != 0 {
+            return Result.Err(self._read_error(status, col, "String"))
         }
-        return v
+        return Result.Ok(v)
     }
 
-    readonly func uint(row: Int, col: Int) -> UInt? {
-        val (v, err) = MysqlNative.res_uint(self.handle, row, col)
-        if err.code != 0 {
-            return null
+    readonly func get_bool(row: Int, col: Int) -> Result[Bool, MysqlReadError] {
+        val (v, status) = MysqlNative.res_bool(self.handle, row, col)
+        if status != 0 {
+            return Result.Err(self._read_error(status, col, "Bool"))
         }
-        return v
+        return Result.Ok(v)
     }
 
-    readonly func float(row: Int, col: Int) -> Float? {
-        val (v, err) = MysqlNative.res_float(self.handle, row, col)
-        if err.code != 0 {
-            return null
+    readonly func get_datetime(row: Int, col: Int) -> Result[MysqlDateTime, MysqlReadError] {
+        val (v, status) = MysqlNative.res_datetime(self.handle, row, col)
+        if status != 0 {
+            return Result.Err(self._read_error(status, col, "MysqlDateTime"))
         }
-        return v
+        return Result.Ok(v)
     }
 
-    readonly func text(row: Int, col: Int) -> String? {
-        val (v, err) = MysqlNative.res_text(self.handle, row, col)
-        if err.code != 0 {
-            return null
+    readonly func get_time(row: Int, col: Int) -> Result[MysqlTime, MysqlReadError] {
+        val (v, status) = MysqlNative.res_time(self.handle, row, col)
+        if status != 0 {
+            return Result.Err(self._read_error(status, col, "MysqlTime"))
         }
-        return v
+        return Result.Ok(v)
+    }
+
+    readonly func int(row: Int, col: Int) -> Result[Int?, MysqlReadError] {
+        val (v, status) = MysqlNative.res_int(self.handle, row, col)
+        if status == 1 {
+            return Result.Ok(null)
+        }
+        if status != 0 {
+            return Result.Err(self._read_error(status, col, "Int"))
+        }
+        return Result.Ok(v)
+    }
+
+    readonly func uint(row: Int, col: Int) -> Result[UInt?, MysqlReadError] {
+        val (v, status) = MysqlNative.res_uint(self.handle, row, col)
+        if status == 1 {
+            return Result.Ok(null)
+        }
+        if status != 0 {
+            return Result.Err(self._read_error(status, col, "UInt"))
+        }
+        return Result.Ok(v)
+    }
+
+    readonly func float(row: Int, col: Int) -> Result[Float?, MysqlReadError] {
+        val (v, status) = MysqlNative.res_float(self.handle, row, col)
+        if status == 1 {
+            return Result.Ok(null)
+        }
+        if status != 0 {
+            return Result.Err(self._read_error(status, col, "Float"))
+        }
+        return Result.Ok(v)
+    }
+
+    readonly func text(row: Int, col: Int) -> Result[String?, MysqlReadError] {
+        val (v, status) = MysqlNative.res_text(self.handle, row, col)
+        if status == 1 {
+            return Result.Ok(null)
+        }
+        if status != 0 {
+            return Result.Err(self._read_error(status, col, "String"))
+        }
+        return Result.Ok(v)
     }
 
     -- The raw bytes of a string or binary value (same as text for
     -- character columns).
-    readonly func bytes(row: Int, col: Int) -> String? {
-        val (v, err) = MysqlNative.res_text(self.handle, row, col)
-        if err.code != 0 {
-            return null
+    readonly func bytes(row: Int, col: Int) -> Result[String?, MysqlReadError] {
+        val (v, status) = MysqlNative.res_text(self.handle, row, col)
+        if status == 1 {
+            return Result.Ok(null)
         }
-        return v
+        if status != 0 {
+            return Result.Err(self._read_error(status, col, "String"))
+        }
+        return Result.Ok(v)
     }
 
-    readonly func bool(row: Int, col: Int) -> Bool? {
-        val (v, err) = MysqlNative.res_bool(self.handle, row, col)
-        if err.code != 0 {
-            return null
+    readonly func bool(row: Int, col: Int) -> Result[Bool?, MysqlReadError] {
+        val (v, status) = MysqlNative.res_bool(self.handle, row, col)
+        if status == 1 {
+            return Result.Ok(null)
         }
-        return v
+        if status != 0 {
+            return Result.Err(self._read_error(status, col, "Bool"))
+        }
+        return Result.Ok(v)
     }
 
-    readonly func datetime(row: Int, col: Int) -> MysqlDateTime? {
-        val (v, err) = MysqlNative.res_datetime(self.handle, row, col)
-        if err.code != 0 {
-            return null
+    readonly func datetime(row: Int, col: Int) -> Result[MysqlDateTime?, MysqlReadError] {
+        val (v, status) = MysqlNative.res_datetime(self.handle, row, col)
+        if status == 1 {
+            return Result.Ok(null)
         }
-        return v
+        if status != 0 {
+            return Result.Err(self._read_error(status, col, "MysqlDateTime"))
+        }
+        return Result.Ok(v)
     }
 
-    readonly func time(row: Int, col: Int) -> MysqlTime? {
-        val (v, err) = MysqlNative.res_time(self.handle, row, col)
-        if err.code != 0 {
-            return null
+    readonly func time(row: Int, col: Int) -> Result[MysqlTime?, MysqlReadError] {
+        val (v, status) = MysqlNative.res_time(self.handle, row, col)
+        if status == 1 {
+            return Result.Ok(null)
         }
-        return v
+        if status != 0 {
+            return Result.Err(self._read_error(status, col, "MysqlTime"))
+        }
+        return Result.Ok(v)
     }
 
     -- The value, or `fallback` for SQL NULL and for a value that does not
-    -- convert: `res.int_or(0, res.col("count"), 0)`.
+    -- convert: `res.int_or(0, 2, 0)`.
     readonly func int_or(row: Int, col: Int, fallback: Int) -> Int {
-        val (v, err) = MysqlNative.res_int(self.handle, row, col)
-        if err.code != 0 {
+        val (v, status) = MysqlNative.res_int(self.handle, row, col)
+        if status != 0 {
             return fallback
         }
         return v
     }
 
     readonly func uint_or(row: Int, col: Int, fallback: UInt) -> UInt {
-        val (v, err) = MysqlNative.res_uint(self.handle, row, col)
-        if err.code != 0 {
+        val (v, status) = MysqlNative.res_uint(self.handle, row, col)
+        if status != 0 {
             return fallback
         }
         return v
     }
 
     readonly func float_or(row: Int, col: Int, fallback: Float) -> Float {
-        val (v, err) = MysqlNative.res_float(self.handle, row, col)
-        if err.code != 0 {
+        val (v, status) = MysqlNative.res_float(self.handle, row, col)
+        if status != 0 {
             return fallback
         }
         return v
     }
 
     readonly func text_or(row: Int, col: Int, fallback: String) -> String {
-        val (v, err) = MysqlNative.res_text(self.handle, row, col)
-        if err.code != 0 {
+        val (v, status) = MysqlNative.res_text(self.handle, row, col)
+        if status != 0 {
             return fallback
         }
         return v
     }
 
     readonly func bool_or(row: Int, col: Int, fallback: Bool) -> Bool {
-        val (v, err) = MysqlNative.res_bool(self.handle, row, col)
-        if err.code != 0 {
+        val (v, status) = MysqlNative.res_bool(self.handle, row, col)
+        if status != 0 {
             return fallback
         }
         return v
     }
 
-    -- The cell as a MysqlValue chosen from the column type (Null for SQL
-    -- NULL, or for an out of range index).
-    readonly func value(row: Int, col: Int) -> MysqlValue {
-        return MysqlNative.res_value(self.handle, row, col)
+    -- The cell as a MysqlValue chosen from the column type; Null only for
+    -- SQL NULL.
+    readonly func value(row: Int, col: Int) -> Result[MysqlValue, MysqlReadError] {
+        val (v, status) = MysqlNative.res_value(self.handle, row, col)
+        if status != 0 {
+            return Result.Err(self._read_error(status, col, "MysqlValue"))
+        }
+        return Result.Ok(v)
     }
 }
 
@@ -466,28 +657,18 @@ nocopy object MysqlResult {
 -- statements by SQL text, which is usually all an application needs.
 nocopy object MysqlStmt {
     val handle: Int
-    val error: MysqlError
 
     drop {
         MysqlNative.stmt_free(self.handle)
     }
 
-    readonly func ok() -> Bool {
-        return self.error.code == 0
-    }
-
-    readonly func failed() -> Bool {
-        return self.error.code != 0
-    }
-
-    func exec(params: [MysqlValue]) -> MysqlResult {
-        val h = MysqlNative.stmt_exec(self.handle, params)
-        return MysqlResult(h, MysqlNative.res_error(h))
+    func exec(params: [MysqlValue]) -> Result[MysqlResult, MysqlError] {
+        return MysqlFailure.of_result(MysqlNative.stmt_exec(self.handle, params))
     }
 
     -- COM_STMT_RESET: discard buffered state on the server.
-    func reset() -> MysqlError {
-        return MysqlNative.stmt_reset(self.handle)
+    func reset() -> Result[Void, MysqlError] {
+        return MysqlNative.stmt_reset(self.handle).done()
     }
 
     -- Deallocate the statement on the server now (also done on drop).
@@ -508,69 +689,63 @@ nocopy object MysqlStmt {
 -- own connection, or share a MysqlPool.
 nocopy object MysqlConn {
     val handle: Int
-    val error: MysqlError
 
     drop {
         MysqlNative.conn_free(self.handle)
     }
 
-    readonly func ok() -> Bool {
-        return self.error.code == 0
-    }
-
-    readonly func failed() -> Bool {
-        return self.error.code != 0
-    }
-
     -- Run SQL with the text protocol. Use exec for anything that includes
     -- values from outside the program.
-    func query(sql: String) -> MysqlResult {
-        val h = MysqlNative.query(self.handle, sql)
-        return MysqlResult(h, MysqlNative.res_error(h))
+    func query(sql: String) -> Result[MysqlResult, MysqlError] {
+        return MysqlFailure.of_result(MysqlNative.query(self.handle, sql))
     }
 
     -- Run SQL with `?` placeholders as a prepared statement, binding params
     -- in order. Statements are prepared once per connection and cached by
     -- their SQL text (LRU, 256 per connection).
-    func exec(sql: String, params: [MysqlValue]) -> MysqlResult {
-        val h = MysqlNative.exec(self.handle, sql, params)
-        return MysqlResult(h, MysqlNative.res_error(h))
+    func exec(sql: String, params: [MysqlValue]) -> Result[MysqlResult, MysqlError] {
+        return MysqlFailure.of_result(MysqlNative.exec(self.handle, sql, params))
     }
 
-    -- Run SQL that returns no rows and report only the error.
-    func run(sql: String) -> MysqlError {
-        return MysqlNative.run(self.handle, sql)
+    -- Run SQL whose rows, if any, are not wanted.
+    func run(sql: String) -> Result[Void, MysqlError] {
+        return MysqlNative.run(self.handle, sql).done()
     }
 
-    func prepare(sql: String) -> MysqlStmt {
+    func prepare(sql: String) -> Result[MysqlStmt, MysqlError] {
         val h = MysqlNative.prepare(self.handle, sql)
-        return MysqlStmt(h, MysqlNative.stmt_error(h))
+        val f = MysqlNative.stmt_error(h)
+        if f.code != 0 {
+            MysqlNative.stmt_free(h)
+            return Result.Err(f.error())
+        }
+        return Result.Ok(MysqlStmt(h))
     }
 
-    func begin() -> MysqlError {
-        return MysqlNative.run(self.handle, "START TRANSACTION")
+    func begin() -> Result[Void, MysqlError] {
+        return MysqlNative.run(self.handle, "START TRANSACTION").done()
     }
 
-    func commit() -> MysqlError {
-        return MysqlNative.run(self.handle, "COMMIT")
+    func commit() -> Result[Void, MysqlError] {
+        return MysqlNative.run(self.handle, "COMMIT").done()
     }
 
-    func rollback() -> MysqlError {
-        return MysqlNative.run(self.handle, "ROLLBACK")
+    func rollback() -> Result[Void, MysqlError] {
+        return MysqlNative.run(self.handle, "ROLLBACK").done()
     }
 
-    func ping() -> MysqlError {
-        return MysqlNative.command(self.handle, 0, "")
+    func ping() -> Result[Void, MysqlError] {
+        return MysqlNative.command(self.handle, 0, "").done()
     }
 
     -- COM_RESET_CONNECTION: end any transaction, drop temporary tables,
     -- user variables and prepared statements, keeping the session open.
-    func reset() -> MysqlError {
-        return MysqlNative.command(self.handle, 1, "")
+    func reset() -> Result[Void, MysqlError] {
+        return MysqlNative.command(self.handle, 1, "").done()
     }
 
-    func select_db(database: String) -> MysqlError {
-        return MysqlNative.command(self.handle, 2, database)
+    func select_db(database: String) -> Result[Void, MysqlError] {
+        return MysqlNative.command(self.handle, 2, database).done()
     }
 
     -- Escape a string for a quoted SQL literal, following the session's
@@ -595,6 +770,8 @@ nocopy object MysqlConn {
         MysqlNative.conn_close(self.handle)
     }
 
+    -- Whether the connection can still be used: false once it was closed
+    -- or an error broke it.
     readonly func is_open() -> Bool {
         return MysqlNative.conn_info(self.handle, 0) != 0
     }
@@ -656,40 +833,28 @@ object MysqlPoolOptions {
 -- the pool when its binding goes out of scope.
 object MysqlPool {
     val handle: Int
-    val error: MysqlError
 
     drop {
         MysqlNative.pool_free(self.handle)
     }
 
-    readonly func ok() -> Bool {
-        return self.error.code == 0
+    func acquire() -> Result[MysqlConn, MysqlError] {
+        return MysqlFailure.of_conn(MysqlNative.pool_acquire(self.handle))
     }
 
-    readonly func failed() -> Bool {
-        return self.error.code != 0
+    func query(sql: String) -> Result[MysqlResult, MysqlError] {
+        return MysqlFailure.of_result(MysqlNative.pool_query(self.handle, sql))
     }
 
-    func acquire() -> MysqlConn {
-        val h = MysqlNative.pool_acquire(self.handle)
-        return MysqlConn(h, MysqlNative.conn_error(h))
+    func exec(sql: String, params: [MysqlValue]) -> Result[MysqlResult, MysqlError] {
+        return MysqlFailure.of_result(MysqlNative.pool_exec(self.handle, sql, params))
     }
 
-    func query(sql: String) -> MysqlResult {
+    func run(sql: String) -> Result[Void, MysqlError] {
         val h = MysqlNative.pool_query(self.handle, sql)
-        return MysqlResult(h, MysqlNative.res_error(h))
-    }
-
-    func exec(sql: String, params: [MysqlValue]) -> MysqlResult {
-        val h = MysqlNative.pool_exec(self.handle, sql, params)
-        return MysqlResult(h, MysqlNative.res_error(h))
-    }
-
-    func run(sql: String) -> MysqlError {
-        val h = MysqlNative.pool_query(self.handle, sql)
-        val err = MysqlNative.res_error(h)
+        val f = MysqlNative.res_error(h)
         MysqlNative.res_free(h)
-        return err
+        return f.done()
     }
 
     -- Close idle connections and refuse new acquisitions; connections in
@@ -716,9 +881,8 @@ object MysqlPool {
 object Mysql {}
 
 patch object Mysql {
-    static func connect(config: MysqlConfig) -> MysqlConn {
-        val h = MysqlNative.connect(config)
-        return MysqlConn(h, MysqlNative.conn_error(h))
+    static func connect(config: MysqlConfig) -> Result[MysqlConn, MysqlError] {
+        return MysqlFailure.of_conn(MysqlNative.connect(config))
     }
 
     -- mysql://user:password@host:port/database?option=value&...
@@ -727,35 +891,31 @@ patch object Mysql {
     -- allow_cleartext_password, collation, connect_timeout, timeout,
     -- multi_statements, max_allowed_packet. User, password, database and
     -- values are percent-decoded. An IPv6 host is written in brackets.
-    static func connect_url(url: String) -> MysqlConn {
-        val (config, err) = MysqlNative.parse_url(url)
-        if err.code != 0 {
-            return MysqlConn(0, err)
+    static func connect_url(url: String) -> Result[MysqlConn, MysqlError] {
+        val config = try Mysql.parse_url(url)
+        return MysqlFailure.of_conn(MysqlNative.connect(config))
+    }
+
+    static func parse_url(url: String) -> Result[MysqlConfig, MysqlError] {
+        val (config, f) = MysqlNative.parse_url(url)
+        if f.code != 0 {
+            return Result.Err(f.error())
         }
-        val h = MysqlNative.connect(config)
-        return MysqlConn(h, MysqlNative.conn_error(h))
+        return Result.Ok(config)
     }
 
-    static func parse_url(url: String) -> (MysqlConfig, MysqlError) {
-        return MysqlNative.parse_url(url)
+    static func open_pool(config: MysqlConfig, options: MysqlPoolOptions) -> Result[shared MysqlPool, MysqlError] {
+        return MysqlFailure.of_pool(MysqlNative.pool_open(config, options))
     }
 
-    static func open_pool(config: MysqlConfig, options: MysqlPoolOptions) -> shared MysqlPool {
-        val h = MysqlNative.pool_open(config, options)
-        return shared MysqlPool(h, MysqlNative.pool_error(h))
-    }
-
-    static func open_pool_url(url: String, options: MysqlPoolOptions) -> shared MysqlPool {
-        val (config, err) = MysqlNative.parse_url(url)
-        if err.code != 0 {
-            return shared MysqlPool(0, err)
-        }
-        val h = MysqlNative.pool_open(config, options)
-        return shared MysqlPool(h, MysqlNative.pool_error(h))
+    static func open_pool_url(url: String, options: MysqlPoolOptions) -> Result[shared MysqlPool, MysqlError] {
+        val config = try Mysql.parse_url(url)
+        return MysqlFailure.of_pool(MysqlNative.pool_open(config, options))
     }
 
     -- Escape for a quoted literal assuming backslash escapes (the server
-    -- default); MysqlConn.escape follows the session's mode.
+    -- default); MysqlConn.escape follows the session's mode. A result that
+    -- would not fit in a String (4 GiB) stops the program.
     static func escape(s: String) -> String {
         return MysqlNative.escape(0, s)
     }
@@ -782,8 +942,8 @@ object MysqlNative {}
 patch object MysqlNative {
     static func connect(config: MysqlConfig) -> Int {}
     //iron:caps none
-    static func parse_url(url: String) -> (MysqlConfig, MysqlError) {}
-    static func conn_error(h: Int) -> MysqlError {}
+    static func parse_url(url: String) -> (MysqlConfig, MysqlFailure) {}
+    static func conn_error(h: Int) -> MysqlFailure {}
     static func conn_free(h: Int) {}
     static func conn_close(h: Int) {}
     static func conn_set(h: Int, what: Int, value: Int) {}
@@ -792,20 +952,20 @@ patch object MysqlNative {
     static func auth_plugin(h: Int) -> String {}
     static func query(h: Int, sql: String) -> Int {}
     static func exec(h: Int, sql: String, params: [MysqlValue]) -> Int {}
-    static func run(h: Int, sql: String) -> MysqlError {}
-    static func command(h: Int, what: Int, arg: String) -> MysqlError {}
+    static func run(h: Int, sql: String) -> MysqlFailure {}
+    static func command(h: Int, what: Int, arg: String) -> MysqlFailure {}
     //iron:caps none
     static func escape(h: Int, s: String) -> String {}
     //iron:caps none
     static func quote_identifier(name: String) -> String {}
     static func prepare(h: Int, sql: String) -> Int {}
-    static func stmt_error(h: Int) -> MysqlError {}
+    static func stmt_error(h: Int) -> MysqlFailure {}
     static func stmt_exec(h: Int, params: [MysqlValue]) -> Int {}
-    static func stmt_reset(h: Int) -> MysqlError {}
+    static func stmt_reset(h: Int) -> MysqlFailure {}
     static func stmt_close(h: Int) {}
     static func stmt_free(h: Int) {}
     static func stmt_info(h: Int, what: Int) -> Int {}
-    static func res_error(h: Int) -> MysqlError {}
+    static func res_error(h: Int) -> MysqlFailure {}
     static func res_free(h: Int) {}
     static func res_info(h: Int, what: Int) -> Int {}
     static func res_info_text(h: Int) -> String {}
@@ -813,14 +973,14 @@ patch object MysqlNative {
     static func res_column(h: Int, index: Int) -> MysqlColumn {}
     static func res_col(h: Int, name: String) -> Int {}
     static func res_is_null(h: Int, row: Int, col: Int) -> Bool {}
-    static func res_int(h: Int, row: Int, col: Int) -> (Int, MysqlError) {}
-    static func res_uint(h: Int, row: Int, col: Int) -> (UInt, MysqlError) {}
-    static func res_float(h: Int, row: Int, col: Int) -> (Float, MysqlError) {}
-    static func res_text(h: Int, row: Int, col: Int) -> (String, MysqlError) {}
-    static func res_bool(h: Int, row: Int, col: Int) -> (Bool, MysqlError) {}
-    static func res_datetime(h: Int, row: Int, col: Int) -> (MysqlDateTime, MysqlError) {}
-    static func res_time(h: Int, row: Int, col: Int) -> (MysqlTime, MysqlError) {}
-    static func res_value(h: Int, row: Int, col: Int) -> MysqlValue {}
+    static func res_int(h: Int, row: Int, col: Int) -> (Int, Int) {}
+    static func res_uint(h: Int, row: Int, col: Int) -> (UInt, Int) {}
+    static func res_float(h: Int, row: Int, col: Int) -> (Float, Int) {}
+    static func res_text(h: Int, row: Int, col: Int) -> (String, Int) {}
+    static func res_bool(h: Int, row: Int, col: Int) -> (Bool, Int) {}
+    static func res_datetime(h: Int, row: Int, col: Int) -> (MysqlDateTime, Int) {}
+    static func res_time(h: Int, row: Int, col: Int) -> (MysqlTime, Int) {}
+    static func res_value(h: Int, row: Int, col: Int) -> (MysqlValue, Int) {}
     //iron:caps none
     static func format_datetime(v: MysqlDateTime) -> String {}
     //iron:caps none
@@ -828,7 +988,7 @@ patch object MysqlNative {
     //iron:caps none
     static func format_time(v: MysqlTime) -> String {}
     static func pool_open(config: MysqlConfig, options: MysqlPoolOptions) -> Int {}
-    static func pool_error(h: Int) -> MysqlError {}
+    static func pool_error(h: Int) -> MysqlFailure {}
     static func pool_acquire(h: Int) -> Int {}
     static func pool_query(h: Int, sql: String) -> Int {}
     static func pool_exec(h: Int, sql: String, params: [MysqlValue]) -> Int {}

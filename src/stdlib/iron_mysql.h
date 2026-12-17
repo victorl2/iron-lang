@@ -19,12 +19,21 @@
 
 #include "runtime/iron_runtime.h"
 
-typedef struct Iron_MysqlError {
+/* object MysqlFailure: what a failed operation knew, which mysql.iron turns
+ * into a MysqlError at once. code 0 is success. `a` and `b` are the
+ * numbers of the variant (see MyErr in iron_mysql.c), `undelivered` that
+ * the command never reached the server, `tls` that the failure is the
+ * thread's last TLS error (iron_tls.h). */
+typedef struct Iron_MysqlFailure {
     int64_t code;
     Iron_String sqlstate;
     Iron_String message;
     bool server;
-} Iron_MysqlError;
+    int64_t a;
+    int64_t b;
+    bool undelivered;
+    bool tls;
+} Iron_MysqlFailure;
 
 enum {
     IRON_MYSQL_TLS_DISABLED = 0,
@@ -138,19 +147,20 @@ typedef struct Iron_MysqlPoolOptions {
 } Iron_MysqlPoolOptions;
 
 /* Tuple results: (T, MysqlError). */
-typedef struct { Iron_MysqlConfig v0; Iron_MysqlError v1; } Iron_MysqlConfigResult;
-typedef struct { int64_t v0; Iron_MysqlError v1; } Iron_MysqlIntResult;
-typedef struct { uint64_t v0; Iron_MysqlError v1; } Iron_MysqlUIntResult;
-typedef struct { double v0; Iron_MysqlError v1; } Iron_MysqlFloatResult;
-typedef struct { Iron_String v0; Iron_MysqlError v1; } Iron_MysqlStringResult;
-typedef struct { bool v0; Iron_MysqlError v1; } Iron_MysqlBoolResult;
-typedef struct { Iron_MysqlDateTime v0; Iron_MysqlError v1; } Iron_MysqlDateTimeResult;
-typedef struct { Iron_MysqlTime v0; Iron_MysqlError v1; } Iron_MysqlTimeResult;
+typedef struct { Iron_MysqlConfig v0; Iron_MysqlFailure v1; } Iron_MysqlConfigResult;
+typedef struct { int64_t v0; int64_t v1; } Iron_MysqlIntResult;
+typedef struct { uint64_t v0; int64_t v1; } Iron_MysqlUIntResult;
+typedef struct { double v0; int64_t v1; } Iron_MysqlFloatResult;
+typedef struct { Iron_String v0; int64_t v1; } Iron_MysqlStringResult;
+typedef struct { bool v0; int64_t v1; } Iron_MysqlBoolResult;
+typedef struct { Iron_MysqlDateTime v0; int64_t v1; } Iron_MysqlDateTimeResult;
+typedef struct { Iron_MysqlTime v0; int64_t v1; } Iron_MysqlTimeResult;
+typedef struct { Iron_MysqlValue v0; int64_t v1; } Iron_MysqlValueResult;
 
 /* Connections. */
 int64_t Iron_mysqlnative_connect(Iron_MysqlConfig config);
 Iron_MysqlConfigResult Iron_mysqlnative_parse_url(Iron_String url);
-Iron_MysqlError Iron_mysqlnative_conn_error(int64_t h);
+Iron_MysqlFailure Iron_mysqlnative_conn_error(int64_t h);
 void Iron_mysqlnative_conn_free(int64_t h);
 void Iron_mysqlnative_conn_close(int64_t h);
 void Iron_mysqlnative_conn_set(int64_t h, int64_t what, int64_t value);
@@ -159,22 +169,22 @@ Iron_String Iron_mysqlnative_server_version(int64_t h);
 Iron_String Iron_mysqlnative_auth_plugin(int64_t h);
 int64_t Iron_mysqlnative_query(int64_t h, Iron_String sql);
 int64_t Iron_mysqlnative_exec(int64_t h, Iron_String sql, Iron_MysqlValueList params);
-Iron_MysqlError Iron_mysqlnative_run(int64_t h, Iron_String sql);
-Iron_MysqlError Iron_mysqlnative_command(int64_t h, int64_t what, Iron_String arg);
+Iron_MysqlFailure Iron_mysqlnative_run(int64_t h, Iron_String sql);
+Iron_MysqlFailure Iron_mysqlnative_command(int64_t h, int64_t what, Iron_String arg);
 Iron_String Iron_mysqlnative_escape(int64_t h, Iron_String s);
 Iron_String Iron_mysqlnative_quote_identifier(Iron_String name);
 
 /* Prepared statements. */
 int64_t Iron_mysqlnative_prepare(int64_t h, Iron_String sql);
-Iron_MysqlError Iron_mysqlnative_stmt_error(int64_t h);
+Iron_MysqlFailure Iron_mysqlnative_stmt_error(int64_t h);
 int64_t Iron_mysqlnative_stmt_exec(int64_t h, Iron_MysqlValueList params);
-Iron_MysqlError Iron_mysqlnative_stmt_reset(int64_t h);
+Iron_MysqlFailure Iron_mysqlnative_stmt_reset(int64_t h);
 void Iron_mysqlnative_stmt_close(int64_t h);
 void Iron_mysqlnative_stmt_free(int64_t h);
 int64_t Iron_mysqlnative_stmt_info(int64_t h, int64_t what);
 
 /* Results. */
-Iron_MysqlError Iron_mysqlnative_res_error(int64_t h);
+Iron_MysqlFailure Iron_mysqlnative_res_error(int64_t h);
 void Iron_mysqlnative_res_free(int64_t h);
 int64_t Iron_mysqlnative_res_info(int64_t h, int64_t what);
 Iron_String Iron_mysqlnative_res_info_text(int64_t h);
@@ -189,14 +199,14 @@ Iron_MysqlStringResult Iron_mysqlnative_res_text(int64_t h, int64_t row, int64_t
 Iron_MysqlBoolResult Iron_mysqlnative_res_bool(int64_t h, int64_t row, int64_t col);
 Iron_MysqlDateTimeResult Iron_mysqlnative_res_datetime(int64_t h, int64_t row, int64_t col);
 Iron_MysqlTimeResult Iron_mysqlnative_res_time(int64_t h, int64_t row, int64_t col);
-Iron_MysqlValue Iron_mysqlnative_res_value(int64_t h, int64_t row, int64_t col);
+Iron_MysqlValueResult Iron_mysqlnative_res_value(int64_t h, int64_t row, int64_t col);
 Iron_String Iron_mysqlnative_format_datetime(Iron_MysqlDateTime v);
 Iron_String Iron_mysqlnative_format_date(Iron_MysqlDateTime v);
 Iron_String Iron_mysqlnative_format_time(Iron_MysqlTime v);
 
 /* Pools. */
 int64_t Iron_mysqlnative_pool_open(Iron_MysqlConfig config, Iron_MysqlPoolOptions options);
-Iron_MysqlError Iron_mysqlnative_pool_error(int64_t h);
+Iron_MysqlFailure Iron_mysqlnative_pool_error(int64_t h);
 int64_t Iron_mysqlnative_pool_acquire(int64_t h);
 int64_t Iron_mysqlnative_pool_query(int64_t h, Iron_String sql);
 int64_t Iron_mysqlnative_pool_exec(int64_t h, Iron_String sql, Iron_MysqlValueList params);
@@ -233,23 +243,23 @@ typedef struct Iron_MysqlTestBytes {
     size_t len;
 } Iron_MysqlTestBytes;
 
-Iron_MysqlError iron_mysql_test_read_packet(const uint8_t *wire, size_t wire_len,
+Iron_MysqlFailure iron_mysql_test_read_packet(const uint8_t *wire, size_t wire_len,
                                             size_t read_size, uint8_t first_sequence,
                                             uint64_t max_packet,
                                             Iron_MysqlTestBytes *payload);
-Iron_MysqlError iron_mysql_test_decode_lenenc(const uint8_t *encoded, size_t encoded_len,
+Iron_MysqlFailure iron_mysql_test_decode_lenenc(const uint8_t *encoded, size_t encoded_len,
                                               uint64_t *value, bool *is_null,
                                               size_t *consumed);
-Iron_MysqlError iron_mysql_test_encode_lenenc(uint64_t value,
+Iron_MysqlFailure iron_mysql_test_encode_lenenc(uint64_t value,
                                               Iron_MysqlTestBytes *encoded);
 int64_t iron_mysql_test_decode_result(const uint8_t *wire, size_t wire_len,
                                       size_t read_size, uint32_t capabilities,
                                       uint8_t first_sequence, bool binary);
-Iron_MysqlError iron_mysql_test_handshake(const uint8_t *wire, size_t wire_len,
+Iron_MysqlFailure iron_mysql_test_handshake(const uint8_t *wire, size_t wire_len,
                                           size_t read_size,
                                           Iron_MysqlConfig config,
                                           Iron_MysqlTestBytes *written);
-Iron_MysqlError iron_mysql_test_encode_params(const Iron_MysqlValueList *params,
+Iron_MysqlFailure iron_mysql_test_encode_params(const Iron_MysqlValueList *params,
                                               Iron_MysqlTestBytes *encoded);
 int64_t iron_mysql_test_statement_exchange(const uint8_t *wire, size_t wire_len,
                                            size_t read_size, const char *sql,
@@ -268,13 +278,16 @@ int64_t iron_mysql_test_fail_growth(int64_t after);
  * failure, then ping. Returns the error of the prepare or the execute;
  * *ping_code is the ping's. A command that is given up before it is sent
  * must leave the close to travel with the ping. */
-Iron_MysqlError iron_mysql_test_abandoned_execute(const uint8_t *wire, size_t wire_len,
+Iron_MysqlFailure iron_mysql_test_abandoned_execute(const uint8_t *wire, size_t wire_len,
                                                   size_t read_size, const char *sql,
                                                   size_t sql_len,
                                                   const Iron_MysqlValueList *params,
                                                   uint32_t released_id,
                                                   int64_t *ping_code,
                                                   Iron_MysqlTestBytes *written);
+/* One query whose write fails with the system error `write_errno`, or,
+ * when that is 0, whose reply never comes because the server closed. */
+Iron_MysqlFailure iron_mysql_test_failed_query(int write_errno, bool *usable);
 void iron_mysql_test_bytes_free(Iron_MysqlTestBytes *bytes);
 
 #endif /* IRON_MYSQL_H */

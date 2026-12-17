@@ -10258,9 +10258,10 @@ are listed in [docs/networking.md](networking.md#http-errors).<!-- /unreleased -
 are objects with `headers`, `body`, `error` and `error_message` fields,
 and a response has a `status`. --><!-- unreleased --> The cause of a TLS failure (`https://`,
 `wss://`, `Http.listen_tls`) is kept as a `TlsError`, an enum declared for
-a program that imports `http` or `websocket`; the `http` operations
-return it inside `HttpError.Tls` and the `websocket` operations inside
-`WebSocketError.Tls`.<!-- /unreleased -->
+a program that imports `http`, `websocket` or `mysql`; the `http`
+operations return it inside `HttpError.Tls`, the `websocket` operations
+inside `WebSocketError.Tls` and the `mysql` operations inside
+`MysqlError.Tls`.<!-- /unreleased -->
 `websocket` provides `WebSocket.connect` (and the `_with_ca`,
 `_insecure` and `_with_protocols` variants), `send_text`, `send_bytes`,
 `ping`, `receive`, `close`, `abort`, `is_open`<!-- unreleased -->, `protocol`<!-- /unreleased --> and the server side
@@ -10454,6 +10455,51 @@ trailing comma before closing bracket at line 1, column 6
 
 ### 9.11.2 `mysql` (import)
 
+<!-- unreleased -->
+`import mysql` is a MySQL and MariaDB client that speaks the client/server
+protocol itself (TLS, the `caching_sha2_password`,
+`mysql_native_password`, `sha256_password` and `mysql_clear_password`
+plugins, the text and binary protocols); it is documented in
+[docs/mysql.md](mysql.md). It reports failure by the convention of
+section 9.1.1. `Mysql.connect(MysqlConfig)` and `Mysql.connect_url(url)`
+return a `Result[MysqlConn, MysqlError]`, and `Mysql.parse_url(url)` a
+`Result[MysqlConfig, MysqlError]`. A `MysqlConn` is `nocopy`; `query(sql)`
+and `exec(sql, params: [MysqlValue])` (a prepared statement, cached per
+connection) return a `Result[MysqlResult, MysqlError]`, `prepare(sql)` a
+`Result[MysqlStmt, MysqlError]`, and `run(sql)`, `begin`, `commit`,
+`rollback`, `ping`, `reset` and `select_db` a `Result[Void, MysqlError]`;
+`escape`, `quote`, `close` and `is_open` report no failure. A
+`nocopy MysqlResult` holds every row: `row_count()`, `column_count()`,
+`column(i)`, `col(name)` (an `Int?`, `null` when no column has the name),
+`affected_rows()`, `last_insert_id()`, `next_result()` and typed readers
+by row and column: `int`, `uint`, `float`, `text`, `bytes`, `bool`,
+`datetime` and `time` return `Result[T?, MysqlReadError]` with `null` only
+for SQL NULL, `get_int` and the like return `Result[T, MysqlReadError]`,
+`value` returns `Result[MysqlValue, MysqlReadError]`, and `int_or` and the
+like return the value or a fallback. `Mysql.open_pool(config,
+MysqlPoolOptions(min, max))` returns a
+`Result[shared MysqlPool, MysqlError]`; any number of tasks share the pool
+(`query`, `exec`, `run`, `acquire`, each a `Result`).
+
+`MysqlError` is an enum that keeps the cause: `Server(code, sqlstate,
+message)`, `Network(class, errno, message, not_delivered)`,
+`Tls(TlsError, not_delivered)`, `Protocol(message)`,
+`PacketTooLarge(size, limit)`, `StatementTooLarge(size, limit)`, `Closed`,
+`StatementClosed`, `Auth(message)`, `InsecureAuth(message)`,
+`TlsRequired`, `ParamCount(placeholders, given)`,
+`InvalidArgument(message)`, `BadUrl(message)`, `PoolTimeout(waited, max)`,
+`PoolClosed`, `ResultTooLarge`, `LocalInfile`, `OutOfMemory` and
+`Unavailable`. `import mysql` brings the enum `TlsError` with it, as
+`import http` does. The last value of `Network` and `Tls` is true when the
+command is known not to have reached the server. After any error
+`conn.is_open()` says whether the connection can still be used.
+`MysqlReadError` is `Null` (SQL NULL read through a `get_` reader) or
+`Conversion(column_type, wanted)`. No operation panics on a server or
+network failure. A row or column index that the result does not have is
+an index out of range: the readers, `is_null` and `column(i)` stop the
+program, as do `escape` and `quote` for a text that would exceed 4 GiB.
+<!-- /unreleased -->
+<!-- released:
 `import mysql` is a MySQL and MariaDB client that speaks the client/server
 protocol itself (TLS, the `caching_sha2_password`,
 `mysql_native_password`, `sha256_password` and `mysql_clear_password`
@@ -10473,6 +10519,7 @@ MysqlPoolOptions(min, max))` returns a `shared MysqlPool` that any number of
 tasks share (`query`, `exec`, `run`, `acquire`). Every operation reports a
 `MysqlError { code, sqlstate, message, server }` (code 0 on success) and
 none panics on a server or network failure.
+-->
 
 ### 9.11.3 `ml` (import)
 

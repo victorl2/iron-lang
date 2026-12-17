@@ -262,9 +262,9 @@ pub func refresh_rates(svc: shared RateService, metrics: shared Metrics, db: sha
         }
     }
     if fetched.ok {
-        val saved = save_rates(db, svc.base, to_store)
-        if saved.failed() {
-            logger_warn("could not store exchange rates").int("code", saved.code).str("error", saved.message).emit()
+        match save_rates(db, svc.base, to_store) {
+            Result.Ok(_) -> {}
+            Result.Err(e) -> logger_warn("could not store exchange rates").int("code", mysql_error_code(e)).str("error", mysql_error_text(e)).emit()
         }
         logger_debug("exchange rates refreshed").int("currencies", to_store.len()).emit()
     } else {

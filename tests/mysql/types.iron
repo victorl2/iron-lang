@@ -7,24 +7,148 @@ import os
 
 var failures = 0
 
-func is_int(v: Int?, want: Int) -> Bool {
-    return v != null and v == want
+-- The variant of a MysqlError with its numbers: "Server 1064 42000",
+-- "Network 1013", "ParamCount 2 1", "Closed".
+func kind(e: MysqlError) -> String {
+    return match e {
+        MysqlError.Server(code, state, _) -> "Server {code} {state}"
+        MysqlError.Network(class, _, _, _) -> "Network {class}"
+        MysqlError.Tls(_, _) -> "Tls"
+        MysqlError.Protocol(_) -> "Protocol"
+        MysqlError.PacketTooLarge(_, _) -> "PacketTooLarge"
+        MysqlError.StatementTooLarge(_, _) -> "StatementTooLarge"
+        MysqlError.Closed -> "Closed"
+        MysqlError.StatementClosed -> "StatementClosed"
+        MysqlError.Auth(_) -> "Auth"
+        MysqlError.InsecureAuth(_) -> "InsecureAuth"
+        MysqlError.TlsRequired -> "TlsRequired"
+        MysqlError.ParamCount(want, given) -> "ParamCount {want} {given}"
+        MysqlError.InvalidArgument(_) -> "InvalidArgument"
+        MysqlError.BadUrl(_) -> "BadUrl"
+        MysqlError.PoolTimeout(_, _) -> "PoolTimeout"
+        MysqlError.PoolClosed -> "PoolClosed"
+        MysqlError.ResultTooLarge -> "ResultTooLarge"
+        MysqlError.LocalInfile -> "LocalInfile"
+        MysqlError.OutOfMemory -> "OutOfMemory"
+        MysqlError.Unavailable -> "Unavailable"
+    }
 }
 
-func is_uint(v: UInt?, want: UInt) -> Bool {
-    return v != null and v == want
+-- The text an error carries, "" for a variant without one.
+func message_of(e: MysqlError) -> String {
+    return match e {
+        MysqlError.Server(_, _, message) -> message
+        MysqlError.Network(_, _, message, _) -> message
+        MysqlError.Protocol(message) -> message
+        MysqlError.Auth(message) -> message
+        MysqlError.InsecureAuth(message) -> message
+        MysqlError.InvalidArgument(message) -> message
+        MysqlError.BadUrl(message) -> message
+        else -> ""
+    }
 }
 
-func is_float(v: Float?, want: Float) -> Bool {
-    return v != null and v == want
+-- How a statement failed (kind), "" when it did not.
+func failure(r: Result[MysqlResult, MysqlError]) -> String {
+    return match r {
+        Result.Ok(_) -> ""
+        Result.Err(e) -> kind(e)
+    }
 }
 
-func is_text(v: String?, want: String) -> Bool {
-    return v != null and v == want
+func outcome(r: Result[Void, MysqlError]) -> String {
+    return match r {
+        Result.Ok(_) -> ""
+        Result.Err(e) -> kind(e)
+    }
 }
 
-func is_bool(v: Bool?, want: Bool) -> Bool {
-    return v != null and v == want
+func is_int(r: Result[Int?, MysqlReadError], want: Int) -> Bool {
+    return match r {
+        Result.Ok(v) -> v != null and v == want
+        Result.Err(_) -> false
+    }
+}
+
+func is_uint(r: Result[UInt?, MysqlReadError], want: UInt) -> Bool {
+    return match r {
+        Result.Ok(v) -> v != null and v == want
+        Result.Err(_) -> false
+    }
+}
+
+func is_float(r: Result[Float?, MysqlReadError], want: Float) -> Bool {
+    return match r {
+        Result.Ok(v) -> v != null and v == want
+        Result.Err(_) -> false
+    }
+}
+
+func is_text(r: Result[String?, MysqlReadError], want: String) -> Bool {
+    return match r {
+        Result.Ok(v) -> v != null and v == want
+        Result.Err(_) -> false
+    }
+}
+
+func is_bool(r: Result[Bool?, MysqlReadError], want: Bool) -> Bool {
+    return match r {
+        Result.Ok(v) -> v != null and v == want
+        Result.Err(_) -> false
+    }
+}
+
+-- How a read failed: "" when it did not, "Null", or "Conversion" with the
+-- column type and the type asked for.
+func read_kind(e: MysqlReadError) -> String {
+    return match e {
+        MysqlReadError.Null -> "Null"
+        MysqlReadError.Conversion(column, wanted) -> "Conversion {column} {wanted}"
+    }
+}
+
+func int_failure(r: Result[Int, MysqlReadError]) -> String {
+    return match r {
+        Result.Ok(_) -> ""
+        Result.Err(e) -> read_kind(e)
+    }
+}
+
+func opt_int_failure(r: Result[Int?, MysqlReadError]) -> String {
+    return match r {
+        Result.Ok(_) -> ""
+        Result.Err(e) -> read_kind(e)
+    }
+}
+
+-- A cell read as text: "=" and the value, or how the read failed.
+func shown(r: Result[String, MysqlReadError]) -> String {
+    return match r {
+        Result.Ok(v) -> "=" + v
+        Result.Err(e) -> read_kind(e)
+    }
+}
+
+func null_int(r: Result[Int?, MysqlReadError]) -> Bool {
+    return match r {
+        Result.Ok(v) -> v == null
+        Result.Err(_) -> false
+    }
+}
+
+func null_text(r: Result[String?, MysqlReadError]) -> Bool {
+    return match r {
+        Result.Ok(v) -> v == null
+        Result.Err(_) -> false
+    }
+}
+
+-- The value of a cell; a read that failed shows as a Text no test expects.
+func value_of(r: Result[MysqlValue, MysqlReadError]) -> MysqlValue {
+    return match r {
+        Result.Ok(v) -> v
+        Result.Err(e) -> MysqlValue.Text("read failed: " + read_kind(e))
+    }
 }
 
 func check(cond: Bool, what: String) {
@@ -47,21 +171,13 @@ func binary_bytes() -> String {
 val UMAX = UInt(9223372036854775807) * UInt(2) + UInt(1)
 val COLUMNS = "id, ti, tu, si, mi, i, iu, bi, bu, f, d, dc, b, bt, dt, dtm, ts, tm, yr, c, vc, tx, bl, vb, js, en, st"
 
-func main() {
-    val url = OS.env_or("IRON_MYSQL_URL", "")
-    if url == "" {
-        println("SKIP: IRON_MYSQL_URL is not set")
-        return
-    }
-    var conn = Mysql.connect_url(url)
-    check(conn.ok(), "connect: {conn.error.message}")
-    if conn.error.failed() {
-        return
-    }
+-- Every statement that must work is taken with `try`: an unexpected
+-- failure ends the run and main reports it.
+func run(url: String) -> Result[Void, MysqlError] {
+    var conn = try Mysql.connect_url(url)
     val mariadb = conn.server_version().contains("MariaDB")
-    conn.run("DROP TABLE IF EXISTS iron_types")
-    val ddl = conn.run("CREATE TABLE iron_types (id INT PRIMARY KEY, ti TINYINT, tu TINYINT UNSIGNED, si SMALLINT, mi MEDIUMINT, i INT, iu INT UNSIGNED, bi BIGINT, bu BIGINT UNSIGNED, f FLOAT, d DOUBLE, dc DECIMAL(20,6), b BOOL, bt BIT(8), dt DATE, dtm DATETIME(6), ts TIMESTAMP(3) NULL, tm TIME(6), yr YEAR, c CHAR(10), vc VARCHAR(255), tx TEXT, bl BLOB, vb VARBINARY(32), js JSON, en ENUM('a','b','c'), st SET('x','y')) CHARACTER SET utf8mb4")
-    check(ddl.ok(), "create table: {ddl.message}")
+    try conn.run("DROP TABLE IF EXISTS iron_types")
+    try conn.run("CREATE TABLE iron_types (id INT PRIMARY KEY, ti TINYINT, tu TINYINT UNSIGNED, si SMALLINT, mi MEDIUMINT, i INT, iu INT UNSIGNED, bi BIGINT, bu BIGINT UNSIGNED, f FLOAT, d DOUBLE, dc DECIMAL(20,6), b BOOL, bt BIT(8), dt DATE, dtm DATETIME(6), ts TIMESTAMP(3) NULL, tm TIME(6), yr YEAR, c CHAR(10), vc VARCHAR(255), tx TEXT, bl BLOB, vb VARBINARY(32), js JSON, en ENUM('a','b','c'), st SET('x','y')) CHARACTER SET utf8mb4")
 
     val bin = binary_bytes()
     val utf = "héllo wörld 🌍 ✓"
@@ -70,18 +186,15 @@ func main() {
     val ts = MysqlDateTime(2024, 1, 1, 0, 0, 0, 500000)
     val dur = MysqlTime(true, 123, 45, 6, 789000)
     val insert = "INSERT INTO iron_types ({COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
-    val r1 = conn.exec(insert, [MysqlValue.Int(1), MysqlValue.Int(-128), MysqlValue.Int(255), MysqlValue.Int(-32768), MysqlValue.Int(-8388608), MysqlValue.Int(-2147483648), MysqlValue.UInt(UInt(4294967295)), MysqlValue.Int(-9223372036854775807 - 1), MysqlValue.UInt(UMAX), MysqlValue.Float(1.5), MysqlValue.Float(3.141592653589793), MysqlValue.Decimal("12345678901234.123456"), MysqlValue.Bool(true), MysqlValue.Int(165), MysqlValue.Date(Mysql.date(2024, 2, 29)), MysqlValue.DateTime(when), MysqlValue.DateTime(ts), MysqlValue.Time(dur), MysqlValue.Int(2155), MysqlValue.Text("abc"), MysqlValue.Text(utf), MysqlValue.Text(long_text), MysqlValue.Bytes(bin), MysqlValue.Bytes(bin), MysqlValue.Text("\{\"k\": [1, 2, 3]\}"), MysqlValue.Text("b"), MysqlValue.Text("x,y")])
-    check(r1.ok(), "insert extremes: {r1.error.message}")
+    val r1 = try conn.exec(insert, [MysqlValue.Int(1), MysqlValue.Int(-128), MysqlValue.Int(255), MysqlValue.Int(-32768), MysqlValue.Int(-8388608), MysqlValue.Int(-2147483648), MysqlValue.UInt(UInt(4294967295)), MysqlValue.Int(-9223372036854775807 - 1), MysqlValue.UInt(UMAX), MysqlValue.Float(1.5), MysqlValue.Float(3.141592653589793), MysqlValue.Decimal("12345678901234.123456"), MysqlValue.Bool(true), MysqlValue.Int(165), MysqlValue.Date(Mysql.date(2024, 2, 29)), MysqlValue.DateTime(when), MysqlValue.DateTime(ts), MysqlValue.Time(dur), MysqlValue.Int(2155), MysqlValue.Text("abc"), MysqlValue.Text(utf), MysqlValue.Text(long_text), MysqlValue.Bytes(bin), MysqlValue.Bytes(bin), MysqlValue.Text("\{\"k\": [1, 2, 3]\}"), MysqlValue.Text("b"), MysqlValue.Text("x,y")])
     check(r1.affected_rows() == 1, "insert affected 1")
-    val r2 = conn.exec(insert, [MysqlValue.Int(2), MysqlValue.Null, MysqlValue.Null, MysqlValue.Null, MysqlValue.Null, MysqlValue.Null, MysqlValue.Null, MysqlValue.Null, MysqlValue.Null, MysqlValue.Null, MysqlValue.Null, MysqlValue.Null, MysqlValue.Null, MysqlValue.Null, MysqlValue.Null, MysqlValue.Null, MysqlValue.Null, MysqlValue.Null, MysqlValue.Null, MysqlValue.Null, MysqlValue.Null, MysqlValue.Null, MysqlValue.Null, MysqlValue.Null, MysqlValue.Null, MysqlValue.Null, MysqlValue.Null])
-    check(r2.ok(), "insert NULLs: {r2.error.message}")
-    val r3 = conn.exec(insert, [MysqlValue.Int(3), MysqlValue.Int(127), MysqlValue.Int(0), MysqlValue.Int(32767), MysqlValue.Int(8388607), MysqlValue.Int(2147483647), MysqlValue.UInt(UInt(0)), MysqlValue.Int(9223372036854775807), MysqlValue.UInt(UInt(0)), MysqlValue.Float(-0.25), MysqlValue.Float(100000000000000000000000000000.0), MysqlValue.Decimal("-0.000001"), MysqlValue.Bool(false), MysqlValue.Int(0), MysqlValue.Date(Mysql.date(1000, 1, 1)), MysqlValue.DateTime(Mysql.datetime(9999, 12, 31, 23, 59, 59)), MysqlValue.DateTime(Mysql.datetime(2038, 1, 19, 3, 14, 7)), MysqlValue.Time(MysqlTime(false, 0, 0, 0, 0)), MysqlValue.Int(1901), MysqlValue.Text(""), MysqlValue.Text("it's \"quoted\" \\ back"), MysqlValue.Text(""), MysqlValue.Bytes(""), MysqlValue.Bytes(String.from_byte(0)), MysqlValue.Text("null"), MysqlValue.Text("a"), MysqlValue.Text("")])
-    check(r3.ok(), "insert other extremes: {r3.error.message}")
+    val _ = try conn.exec(insert, [MysqlValue.Int(2), MysqlValue.Null, MysqlValue.Null, MysqlValue.Null, MysqlValue.Null, MysqlValue.Null, MysqlValue.Null, MysqlValue.Null, MysqlValue.Null, MysqlValue.Null, MysqlValue.Null, MysqlValue.Null, MysqlValue.Null, MysqlValue.Null, MysqlValue.Null, MysqlValue.Null, MysqlValue.Null, MysqlValue.Null, MysqlValue.Null, MysqlValue.Null, MysqlValue.Null, MysqlValue.Null, MysqlValue.Null, MysqlValue.Null, MysqlValue.Null, MysqlValue.Null, MysqlValue.Null])
+    val _ = try conn.exec(insert, [MysqlValue.Int(3), MysqlValue.Int(127), MysqlValue.Int(0), MysqlValue.Int(32767), MysqlValue.Int(8388607), MysqlValue.Int(2147483647), MysqlValue.UInt(UInt(0)), MysqlValue.Int(9223372036854775807), MysqlValue.UInt(UInt(0)), MysqlValue.Float(-0.25), MysqlValue.Float(100000000000000000000000000000.0), MysqlValue.Decimal("-0.000001"), MysqlValue.Bool(false), MysqlValue.Int(0), MysqlValue.Date(Mysql.date(1000, 1, 1)), MysqlValue.DateTime(Mysql.datetime(9999, 12, 31, 23, 59, 59)), MysqlValue.DateTime(Mysql.datetime(2038, 1, 19, 3, 14, 7)), MysqlValue.Time(MysqlTime(false, 0, 0, 0, 0)), MysqlValue.Int(1901), MysqlValue.Text(""), MysqlValue.Text("it's \"quoted\" \\ back"), MysqlValue.Text(""), MysqlValue.Bytes(""), MysqlValue.Bytes(String.from_byte(0)), MysqlValue.Text("null"), MysqlValue.Text("a"), MysqlValue.Text("")])
 
-    val text = conn.query("SELECT {COLUMNS} FROM iron_types ORDER BY id")
-    val binr = conn.exec("SELECT {COLUMNS} FROM iron_types WHERE id >= ? ORDER BY id", [MysqlValue.Int(0)])
-    check(text.ok() and text.row_count() == 3, "text select: {text.error.message}")
-    check(binr.ok() and binr.row_count() == 3, "binary select: {binr.error.message}")
+    val text = try conn.query("SELECT {COLUMNS} FROM iron_types ORDER BY id")
+    val binr = try conn.exec("SELECT {COLUMNS} FROM iron_types WHERE id >= ? ORDER BY id", [MysqlValue.Int(0)])
+    check(text.row_count() == 3, "text select")
+    check(binr.row_count() == 3, "binary select")
     check(text.column_count() == 27 and binr.column_count() == 27, "27 columns")
 
     -- The same value through both protocols, as text.
@@ -89,10 +202,10 @@ func main() {
     while col < 27 {
         var row = 0
         while row < 3 {
-            val (a, ea) = text.get_text(row, col)
-            val (b, eb) = binr.get_text(row, col)
-            if ea.code != eb.code or a != b {
-                check(false, "text/binary agree at row {row} column {text.column(col).name}: '{a}' vs '{b}' ({ea.code}/{eb.code})")
+            val a = shown(text.get_text(row, col))
+            val b = shown(binr.get_text(row, col))
+            if a != b {
+                check(false, "text/binary agree at row {row} column {text.column(col).name}: '{a}' vs '{b}'")
             }
             row += 1
         }
@@ -109,8 +222,7 @@ func main() {
     check(is_int(text.int(0, 6), 4294967295) and is_int(binr.int(0, 6), 4294967295), "INT UNSIGNED max")
     check(is_int(text.int(0, 7), -9223372036854775807 - 1) and is_int(binr.int(0, 7), -9223372036854775807 - 1), "BIGINT min")
     check(is_uint(text.uint(0, 8), UMAX) and is_uint(binr.uint(0, 8), UMAX), "BIGINT UNSIGNED max")
-    val (big_as_int, big_err) = binr.get_int(0, 8)
-    check(big_err.code == 7006, "BIGINT UNSIGNED max does not fit Int (7006, got {big_err.code})")
+    check(int_failure(binr.get_int(0, 8)) == "Conversion BIGINT UNSIGNED Int", "BIGINT UNSIGNED max does not fit Int (got {int_failure(binr.get_int(0, 8))})")
     check(is_int(text.int(2, 7), 9223372036854775807) and is_int(binr.int(2, 7), 9223372036854775807), "BIGINT max")
     check(is_float(text.float(0, 9), 1.5) and is_float(binr.float(0, 9), 1.5), "FLOAT")
     check(is_float(text.float(0, 10), 3.141592653589793) and is_float(binr.float(0, 10), 3.141592653589793), "DOUBLE")
@@ -120,40 +232,39 @@ func main() {
     check(is_float(text.float(0, 11), 12345678901234.123456), "DECIMAL as Float")
     check(is_bool(text.bool(0, 12), true) and is_bool(binr.bool(0, 12), true) and is_bool(binr.bool(2, 12), false), "BOOL")
     check(is_uint(text.uint(0, 13), UInt(165)) and is_uint(binr.uint(0, 13), UInt(165)), "BIT(8)")
-    val d1 = binr.datetime(0, 14)
-    if d1 != null {
-        check(d1.year == 2024 and d1.month == 2 and d1.day == 29 and d1.hour == 0, "DATE binary")
-    } else {
-        check(false, "DATE binary")
+    match binr.get_datetime(0, 14) {
+        Result.Ok(d1) -> check(d1.year == 2024 and d1.month == 2 and d1.day == 29 and d1.hour == 0, "DATE binary")
+        Result.Err(_) -> check(false, "DATE binary")
     }
     check(is_text(text.text(0, 14), "2024-02-29") and is_text(binr.text(0, 14), "2024-02-29"), "DATE text")
-    val t1 = text.datetime(0, 15)
-    val b1 = binr.datetime(0, 15)
-    if t1 != null {
-        check(t1.microsecond == 123456 and t1.second == 30, "DATETIME(6) text")
-    } else {
-        check(false, "DATETIME(6) text")
+    match text.get_datetime(0, 15) {
+        Result.Ok(t1) -> check(t1.microsecond == 123456 and t1.second == 30, "DATETIME(6) text")
+        Result.Err(_) -> check(false, "DATETIME(6) text")
     }
-    if b1 != null {
-        check(b1.year == 2024 and b1.hour == 13 and b1.minute == 45 and b1.second == 30 and b1.microsecond == 123456, "DATETIME(6) binary")
-    } else {
-        check(false, "DATETIME(6) binary")
+    match binr.get_datetime(0, 15) {
+        Result.Ok(b1) -> check(b1.year == 2024 and b1.hour == 13 and b1.minute == 45 and b1.second == 30 and b1.microsecond == 123456, "DATETIME(6) binary")
+        Result.Err(_) -> check(false, "DATETIME(6) binary")
     }
-    check(is_text(binr.text(0, 15), "2024-02-29 13:45:30.123456"), "DATETIME(6) as text: {binr.text(0, 15)}")
-    check(is_text(binr.text(0, 16), "2024-01-01 00:00:00.500"), "TIMESTAMP(3) as text: {binr.text(0, 16)}")
-    val tm_t = text.time(0, 17)
-    val tm_b = binr.time(0, 17)
-    if tm_t != null {
-        check(tm_t.negative and tm_t.hours == 123 and tm_t.minutes == 45 and tm_t.seconds == 6 and tm_t.microsecond == 789000, "TIME text")
-    } else {
-        check(false, "TIME text")
+    -- The short reader gives the same value, as an optional.
+    match binr.datetime(0, 15) {
+        Result.Ok(b1) -> check(b1 != null and b1.year == 2024 and b1.microsecond == 123456, "DATETIME(6) through datetime()")
+        Result.Err(_) -> check(false, "DATETIME(6) through datetime()")
     }
-    if tm_b != null {
-        check(tm_b.negative and tm_b.hours == 123 and tm_b.minutes == 45 and tm_b.seconds == 6 and tm_b.microsecond == 789000, "TIME binary")
-    } else {
-        check(false, "TIME binary")
+    check(is_text(binr.text(0, 15), "2024-02-29 13:45:30.123456"), "DATETIME(6) as text: {binr.text_or(0, 15, "")}")
+    check(is_text(binr.text(0, 16), "2024-01-01 00:00:00.500"), "TIMESTAMP(3) as text: {binr.text_or(0, 16, "")}")
+    match text.get_time(0, 17) {
+        Result.Ok(tm_t) -> check(tm_t.negative and tm_t.hours == 123 and tm_t.minutes == 45 and tm_t.seconds == 6 and tm_t.microsecond == 789000, "TIME text")
+        Result.Err(_) -> check(false, "TIME text")
     }
-    check(is_text(binr.text(0, 17), "-123:45:06.789000"), "TIME as text: {binr.text(0, 17)}")
+    match binr.get_time(0, 17) {
+        Result.Ok(tm_b) -> check(tm_b.negative and tm_b.hours == 123 and tm_b.minutes == 45 and tm_b.seconds == 6 and tm_b.microsecond == 789000, "TIME binary")
+        Result.Err(_) -> check(false, "TIME binary")
+    }
+    match binr.time(0, 17) {
+        Result.Ok(tm_b) -> check(tm_b != null and tm_b.hours == 123, "TIME through time()")
+        Result.Err(_) -> check(false, "TIME through time()")
+    }
+    check(is_text(binr.text(0, 17), "-123:45:06.789000"), "TIME as text: {binr.text_or(0, 17, "")}")
     check(is_int(text.int(0, 18), 2155) and is_int(binr.int(0, 18), 2155), "YEAR")
     check(is_text(text.text(0, 19), "abc") and is_text(binr.text(0, 19), "abc"), "CHAR")
     check(is_text(text.text(0, 20), utf) and is_text(binr.text(0, 20), utf), "VARCHAR UTF-8")
@@ -161,12 +272,8 @@ func main() {
     check(is_text(text.bytes(0, 22), bin) and is_text(binr.bytes(0, 22), bin), "BLOB with zero bytes")
     check(is_text(text.bytes(0, 23), bin) and is_text(binr.bytes(0, 23), bin), "VARBINARY with zero bytes")
     check(is_text(binr.bytes(2, 23), String.from_byte(0)), "VARBINARY single zero byte")
-    val js = binr.text(0, 24)
-    if js != null {
-        check(js.contains("\"k\""), "JSON: {js}")
-    } else {
-        check(false, "JSON: {js}")
-    }
+    val js = binr.text_or(0, 24, "")
+    check(js.contains("\"k\""), "JSON: {js}")
     check(is_text(text.text(0, 25), "b") and is_text(binr.text(0, 25), "b"), "ENUM")
     check(is_text(text.text(0, 26), "x,y") and is_text(binr.text(0, 26), "x,y"), "SET")
     check(is_text(binr.text(2, 20), "it's \"quoted\" \\ back"), "quotes and backslash through a parameter")
@@ -182,66 +289,90 @@ func main() {
         c2 += 1
     }
     check(all_null, "row 2 is NULL in every column, both protocols")
-    check(text.int(1, 1) == null and binr.int(1, 7) == null and binr.text(1, 20) == null, "readers return null for NULL")
-    val (_, null_err) = binr.get_int(1, 5)
-    check(null_err.code == 7005, "get_int of NULL is 7005 (got {null_err.code})")
-    match binr.value(1, 5) {
+    check(null_int(text.int(1, 1)) and null_int(binr.int(1, 7)) and null_text(binr.text(1, 20)), "the short readers give null for NULL")
+    check(int_failure(binr.get_int(1, 5)) == "Null" and int_failure(text.get_int(1, 5)) == "Null", "get_int of NULL is the error Null")
+    check(shown(binr.get_text(1, 20)) == "Null", "get_text of NULL is the error Null")
+    match binr.get_datetime(1, 15) {
+        Result.Ok(_) -> check(false, "get_datetime of NULL is the error Null")
+        Result.Err(e) -> check(read_kind(e) == "Null", "get_datetime of NULL is the error Null")
+    }
+    match binr.datetime(1, 15) {
+        Result.Ok(v) -> check(v == null, "datetime() of NULL is null")
+        Result.Err(_) -> check(false, "datetime() of NULL is null")
+    }
+    check(binr.int_or(1, 5, -7) == -7 and binr.text_or(1, 20, "none") == "none", "the _or readers give the fallback for NULL")
+    match value_of(binr.value(1, 5)) {
         MysqlValue.Null -> check(true, "value() of NULL is Null")
         else -> check(false, "value() of NULL is Null")
     }
 
     -- value() picks the type from the column.
-    match binr.value(0, 7) {
+    match value_of(binr.value(0, 7)) {
         MysqlValue.Int(v) -> check(v == -9223372036854775807 - 1, "value BIGINT is Int")
         else -> check(false, "value BIGINT is Int")
     }
-    match text.value(0, 8) {
+    match value_of(text.value(0, 8)) {
         MysqlValue.UInt(v) -> check(v == UMAX, "value BIGINT UNSIGNED is UInt")
         else -> check(false, "value BIGINT UNSIGNED is UInt")
     }
-    match binr.value(0, 10) {
+    match value_of(binr.value(0, 10)) {
         MysqlValue.Float(v) -> check(v == 3.141592653589793, "value DOUBLE is Float")
         else -> check(false, "value DOUBLE is Float")
     }
-    match binr.value(0, 11) {
+    match value_of(binr.value(0, 11)) {
         MysqlValue.Decimal(v) -> check(v == "12345678901234.123456", "value DECIMAL is Decimal")
         else -> check(false, "value DECIMAL is Decimal")
     }
-    match binr.value(0, 14) {
+    match value_of(binr.value(0, 14)) {
         MysqlValue.Date(v) -> check(v.year == 2024 and v.day == 29, "value DATE is Date")
         else -> check(false, "value DATE is Date")
     }
-    match text.value(0, 15) {
+    match value_of(text.value(0, 15)) {
         MysqlValue.DateTime(v) -> check(v.microsecond == 123456, "value DATETIME is DateTime")
         else -> check(false, "value DATETIME is DateTime")
     }
-    match binr.value(0, 17) {
+    match value_of(binr.value(0, 17)) {
         MysqlValue.Time(v) -> check(v.negative and v.hours == 123, "value TIME is Time")
         else -> check(false, "value TIME is Time")
     }
-    match binr.value(0, 20) {
+    match value_of(binr.value(0, 20)) {
         MysqlValue.Text(v) -> check(v == utf, "value VARCHAR is Text")
         else -> check(false, "value VARCHAR is Text")
     }
-    match binr.value(0, 22) {
+    match value_of(binr.value(0, 22)) {
         MysqlValue.Bytes(v) -> check(v == bin, "value BLOB is Bytes")
         else -> check(false, "value BLOB is Bytes")
     }
 
-    -- Conversions that must fail cleanly.
-    val (_, e1) = text.get_int(0, 20)
-    check(e1.code == 7006, "VARCHAR text to Int is 7006 (got {e1.code})")
-    val (_, e2) = binr.get_int(0, 9)
-    check(e2.code == 7006, "FLOAT 1.5 to Int is 7006 (got {e2.code})")
-    val (_, e3) = binr.get_datetime(0, 5)
-    check(e3.code == 7006, "INT to DateTime is 7006 (got {e3.code})")
-    val (_, e4) = binr.get_int(5, 0)
-    check(e4.code == 7007, "row out of range is 7007 (got {e4.code})")
-    val (_, e5) = binr.get_int(0, binr.col("nope"))
-    check(e5.code == 7007, "unknown column is 7007 (got {e5.code})")
-    check(binr.int(0, 9) == null, "int() of FLOAT 1.5 is null")
+    -- Conversions that must fail cleanly: the error names the column's
+    -- type and the type asked for.
+    check(int_failure(text.get_int(0, 20)) == "Conversion VARCHAR Int", "VARCHAR text to Int (got {int_failure(text.get_int(0, 20))})")
+    check(int_failure(binr.get_int(0, 9)) == "Conversion FLOAT Int", "FLOAT 1.5 to Int (got {int_failure(binr.get_int(0, 9))})")
+    check(opt_int_failure(binr.int(0, 9)) == "Conversion FLOAT Int", "int() of FLOAT 1.5 is an error, not null")
+    check(opt_int_failure(text.int(0, 11)) == "Conversion DECIMAL Int", "DECIMAL with a fraction does not read as Int")
+    match binr.get_uint(0, 1) {
+        Result.Ok(_) -> check(false, "a negative TINYINT does not read as UInt")
+        Result.Err(e) -> check(read_kind(e) == "Conversion TINYINT UInt", "a negative TINYINT does not read as UInt (got {read_kind(e)})")
+    }
+    match binr.get_datetime(0, 5) {
+        Result.Ok(_) -> check(false, "INT to MysqlDateTime fails")
+        Result.Err(e) -> check(read_kind(e) == "Conversion INT MysqlDateTime", "INT to MysqlDateTime (got {read_kind(e)})")
+    }
+    match text.get_datetime(0, 20) {
+        Result.Ok(_) -> check(false, "a text that is no date does not read as MysqlDateTime")
+        Result.Err(e) -> check(read_kind(e) == "Conversion VARCHAR MysqlDateTime", "a text that is no date to MysqlDateTime (got {read_kind(e)})")
+    }
+    match binr.get_time(0, 20) {
+        Result.Ok(_) -> check(false, "a text that is no time does not read as MysqlTime")
+        Result.Err(e) -> check(read_kind(e) == "Conversion VARCHAR MysqlTime", "a text that is no time to MysqlTime (got {read_kind(e)})")
+    }
+    match binr.get_bool(0, 20) {
+        Result.Ok(_) -> check(false, "a text that is no boolean does not read as Bool")
+        Result.Err(e) -> check(read_kind(e) == "Conversion VARCHAR Bool", "a text that is no boolean to Bool (got {read_kind(e)})")
+    }
+    check(binr.int_or(0, 9, -7) == -7, "int_or gives the fallback for a value that does not convert")
     check(is_float(binr.float(0, 5), -2147483648.0), "INT read as Float")
-    check(text.int(0, 11) == null, "DECIMAL with a fraction does not read as Int")
+    check(binr.col("nope") == null, "col() of a name the result does not have is null")
 
     -- Column metadata.
     val bu = binr.column(8)
@@ -250,20 +381,45 @@ func main() {
     check(idc.is_primary_key() and not idc.is_nullable() and idc.table == "iron_types", "id column flags")
     check(binr.column(22).is_binary() and binr.column(22).type_name == "BLOB", "BLOB column is binary")
     check(not binr.column(20).is_binary(), "VARCHAR column is not binary")
-    check(binr.col("VC") == 20 and binr.col("vc") == 20, "col() is case-insensitive")
+    val upper = binr.col("VC")
+    val lower = binr.col("vc")
+    check(upper != null and upper == 20 and lower != null and lower == 20, "col() is case-insensitive")
     val names = text.column_names()
     check(len(names) == 27 and names[26] == "st", "column_names")
 
     -- Aliases and expressions.
-    val e = conn.exec("SELECT ? + 1 AS n, CONCAT(?, '!') AS s, ? IS NULL AS isnull", [MysqlValue.Int(41), MysqlValue.Text("hi"), MysqlValue.Null])
-    check(e.ok() and is_int(e.int(0, e.col("n")), 42) and is_text(e.text(0, e.col("s")), "hi!") and is_bool(e.bool(0, 2), true), "expressions with parameters: {e.error.message}")
+    val e = try conn.exec("SELECT ? + 1 AS n, CONCAT(?, '!') AS s, ? IS NULL AS isnull", [MysqlValue.Int(41), MysqlValue.Text("hi"), MysqlValue.Null])
+    val n_col = e.col("n")
+    val s_col = e.col("s")
+    if n_col != null and s_col != null {
+        check(is_int(e.int(0, n_col), 42) and is_text(e.text(0, s_col), "hi!") and is_bool(e.bool(0, 2), true), "expressions with parameters")
+    } else {
+        check(false, "the aliases are column names")
+    }
 
-    -- Out of range parameter values are rejected by the client.
-    val bad = conn.exec("SELECT ?", [MysqlValue.DateTime(MysqlDateTime(2024, 13, 1, 0, 0, 0, 0))])
-    check(bad.error.code == 7002, "month 13 is rejected (got {bad.error.code})")
+    -- Out of range parameter values are rejected by the client, and the
+    -- connection stays usable.
+    match conn.exec("SELECT ?", [MysqlValue.DateTime(MysqlDateTime(2024, 13, 1, 0, 0, 0, 0))]) {
+        Result.Ok(_) -> check(false, "month 13 is rejected")
+        Result.Err(bad) -> check(kind(bad) == "InvalidArgument" and message_of(bad) != "", "month 13 is InvalidArgument (got {kind(bad)}: {message_of(bad)})")
+    }
     check(conn.is_open(), "connection still usable after a client-side error")
+    val _ = try conn.query("SELECT 1")
 
-    conn.run("DROP TABLE iron_types")
+    try conn.run("DROP TABLE iron_types")
+    return Result.Ok()
+}
+
+func main() {
+    val url = OS.env_or("IRON_MYSQL_URL", "")
+    if url == "" {
+        println("SKIP: IRON_MYSQL_URL is not set")
+        return
+    }
+    match run(url) {
+        Result.Ok(_) -> {}
+        Result.Err(e) -> check(false, "unexpected failure: {kind(e)} {message_of(e)}")
+    }
     if failures == 0 {
         println("PASS types")
     } else {
