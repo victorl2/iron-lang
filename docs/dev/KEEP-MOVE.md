@@ -316,7 +316,7 @@ calls of those functions that hand over.
 
 ## Tests
 
-- `test_keep_move` (`tests/integration/keep_move.sh`): five programs
+- `test_keep_move` (`tests/integration/keep_move.sh`): six programs
   whose `.moves` file names every copy and call and what was decided,
   built with the pass, without it, with `--no-optimize` and with
   `--debug`; the same output each time; valgrind on both optimized

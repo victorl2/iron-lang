@@ -1,0 +1,111 @@
+// An interface value passed on while the function holds it (#2034). A
+// function that is lent an interface value and passes it to a callee that
+// may change the place it came from holds the value for the call: the
+// lists it owns are pinned from a copy of its bytes. The owning form owns
+// the value, so it leaves the hold out and hands the value on; the callee
+// then keeps the very lists the hold would have pinned, and changes them.
+// Where the hold begins in another block than the call (the other
+// argument is worked out in between), the value is lent.
+interface Shape {
+    readonly func size() -> Int
+    func grow()
+}
+
+object Dot impl Shape {
+    var cells: [Float]
+    init() {
+        self.cells = [1.5]
+    }
+    readonly func size() -> Int {
+        return self.cells.len()
+    }
+    func grow() {
+        self.cells.push(2.5)
+    }
+}
+
+object Wide impl Shape {
+    var a: Int
+    var b: Int
+    var c: Int
+    var d: Int
+    var e: Int
+    var f: Int
+    var g: Int
+    var h: Int
+    var names: [String]
+    init() {
+        self.a = 1
+        self.b = 2
+        self.c = 3
+        self.d = 4
+        self.e = 5
+        self.f = 6
+        self.g = 7
+        self.h = 8
+        self.names = ["w"]
+    }
+    readonly func size() -> Int {
+        return self.names.len()
+    }
+    func grow() {
+        self.names.push("g")
+    }
+}
+
+func shape_of(i: Int) -> Shape {
+    if i % 2 == 0 {
+        return Dot()
+    }
+    return Wide()
+}
+
+object Canvas {
+    var shapes: [Shape]
+    var n: Int
+    init() {
+        self.shapes = []
+        self.n = 0
+    }
+    func grow_last() {
+        if self.shapes.len() > 0 {
+            self.shapes[self.shapes.len() - 1].grow()
+        }
+    }
+    func keep(s: Shape, yes: Bool) {
+        if yes {
+            self.shapes.push(s.copy())
+        }
+        self.grow_last()
+        self.n += 1
+    }
+    func pass(s: Shape) {
+        self.keep(s, true)
+        self.grow_last()
+    }
+    func pass_if(s: Shape, yes: Bool) {
+        self.keep(s, yes or self.n > 1000)
+        self.grow_last()
+    }
+    func dump() {
+        for s in self.shapes {
+            println("shape {s.size()}")
+        }
+        println("n {self.n}")
+    }
+}
+
+func main() {
+    var c = Canvas()
+    c.pass(shape_of(0))
+    c.pass(shape_of(1))
+    c.pass_if(shape_of(2), true)
+    c.pass_if(shape_of(3), true)
+    c.pass_if(shape_of(4), false)
+    val s = shape_of(5)
+    c.pass(s)
+    for i in range(c.shapes.len()) {
+        c.shapes[i].grow()
+    }
+    c.dump()
+}

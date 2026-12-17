@@ -1,0 +1,12 @@
+held_and_passed.iron:77: copy of `s` in canvas_keep: can hand it over
+held_and_passed.iron:83: canvas_pass passes `s` on to canvas_keep: can hand it over
+held_and_passed.iron:87: canvas_pass_if passes `s` on to canvas_keep: stays lent: the parameter is used after the call, may be referred to, or is not one the function is lent by value
+held_and_passed.iron:83: canvas_pass lends `s` to canvas_keep: the argument is not a temporary or a local of the caller
+held_and_passed.iron:87: canvas_pass_if lends `s` to canvas_keep: the argument is not a temporary or a local of the caller
+owning form canvas_pass__own2
+held_and_passed.iron:100: main hands `s` to canvas_pass
+held_and_passed.iron:101: main hands `s` to canvas_pass
+held_and_passed.iron:106: main hands `s` to canvas_pass
+owning form canvas_keep__own2
+held_and_passed.iron:83: canvas_pass__own2 hands `s` to canvas_keep
+2 parameters, 2 owning forms, 4 arguments handed over
