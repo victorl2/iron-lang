@@ -1,12 +1,18 @@
 -- The receiver of a method is written by an argument.
+-- not run: a default build reads freed memory in every writing (#2165).
 interface Shape {
     readonly func area() -> Int
 }
 
 object Square impl Shape {
     val side: Int
+    var pad: [Int]
+    init(side: Int) {
+        self.side = side
+        self.pad = [side, side]
+    }
     readonly func area() -> Int {
-        return self.side * self.side
+        return self.side * self.pad[0]
     }
 }
 

@@ -5,8 +5,13 @@ interface Shape {
 
 object Square impl Shape {
     val side: Int
+    var pad: [Int]
+    init(side: Int) {
+        self.side = side
+        self.pad = [side, side]
+    }
     readonly func area() -> Int {
-        return self.side * self.side
+        return self.side * self.pad[0]
     }
 }
 
@@ -39,14 +44,24 @@ object Holder {
     }
 }
 
-func main() {
-    var h = Holder()
-    var n = 0
-    if h.shape != null {
-        for i in range(2) {
-            n = n + h.shape.area()
-            @W(h.shape)@
-        }
+object Slot {
+    var shape: Shape?
+    init() {
+        self.shape = make(1)
     }
-    println("{n}")
+    func run() -> Int {
+        var n = 0
+        if self.shape != null {
+            for i in range(2) {
+                n = n + self.shape.area()
+                @W(self.shape)@
+            }
+        }
+        return n
+    }
+}
+
+func main() {
+    var s = Slot()
+    println("{s.run()} {s.shape == null}")
 }

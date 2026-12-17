@@ -19,7 +19,12 @@ with expected.txt, so that a case does not silently stop testing a rule.
 A difference that is known and explained is listed in differences.txt
 (case, mode, writing, verdict); anything else fails.
 
-  gate.py IRONC [--update] [--keep DIR] [case ...]
+A case that every writing accepts in the default mode is then built and
+run in each: what it prints, or how it stops, must be the same too (mode
+`run` in the two files). --no-run leaves that out, and so does a line
+`-- not run: <reason>` in a case.
+
+  gate.py IRONC [--update] [--no-run] [--keep DIR] [case ...]
 """
 import os
 import re
@@ -75,6 +80,22 @@ def verdict(ironc, path, flags):
     return ' '.join(sorted(found)) if found else 'ok'
 
 
+def outcome(ironc, path, exe):
+    """What the built program does: its output, or how it stops."""
+    b = subprocess.run([ironc, 'build', path, '-o', exe], capture_output=True, text=True,
+                       timeout=300)
+    if b.returncode != 0 or not os.path.exists(exe):
+        return 'does not build'
+    try:
+        r = subprocess.run([exe], capture_output=True, text=True, timeout=60)
+    except subprocess.TimeoutExpired:
+        return 'does not end'
+    if r.returncode == 0:
+        return ('prints ' + ' / '.join(r.stdout.split('\n')).strip(' /')).strip()
+    first = (r.stderr.strip().splitlines() or ['?'])[0]
+    return f'stops: {first}'
+
+
 def main():
     args = sys.argv[1:]
     update = '--update' in args
@@ -83,14 +104,15 @@ def main():
         keep = args[args.index('--keep') + 1]
         args.remove('--keep')
         args.remove(keep)
-    args = [a for a in args if a != '--update']
+    run = '--no-run' not in args
+    args = [a for a in args if a not in ('--update', '--no-run')]
     ironc, only = args[0], set(args[1:])
     known = {}
     with open(os.path.join(HERE, 'differences.txt')) as f:
         for line in f:
             line = line.split('#')[0].strip()
             if line:
-                case, mode, writing, v = [x.strip() for x in line.split('|')]
+                case, mode, writing, v = [x.strip() for x in line.split('|', 3)]
                 known[(case, mode, writing)] = v
     expected = {}
     path = os.path.join(HERE, 'expected.txt')
@@ -98,7 +120,7 @@ def main():
         with open(path) as f:
             for line in f:
                 if '|' in line:
-                    case, mode, v = [x.strip() for x in line.split('|')]
+                    case, mode, v = [x.strip() for x in line.split('|', 2)]
                     expected[(case, mode)] = v
     cases = sorted(c[:-len('.iron.in')] for c in os.listdir(os.path.join(HERE, 'cases'))
                    if c.endswith('.iron.in'))
@@ -142,9 +164,39 @@ def main():
                     failures += 1
                     print(f'FAIL {case} [{mode}]: verdict "{base}", expected.txt has '
                           f'"{expected.get((case, mode))}"')
+            # What the three writings do when run, where all are accepted.
+            if not run or '\n-- not run:' in text:
+                continue
+            got = {}
+            for writing in WRITINGS:
+                p = os.path.join(out, writing, case + '.iron')
+                if write(text, writing) is None:
+                    continue
+                if verdict(ironc, p, []) not in ('ok',) and not verdict(ironc, p, []).startswith('W'):
+                    got = {}
+                    break
+                got[writing] = outcome(ironc, p, os.path.join(out, writing, case + '.bin'))
+            if not got:
+                continue
+            base = got.get('assign', got['call'])
+            seen[(case, 'run')] = base
+            for writing, v in got.items():
+                if v == base:
+                    continue
+                key = (case, 'run', writing)
+                used.add(key)
+                if known.get(key) == v:
+                    continue
+                failures += 1
+                print(f'FAIL {case} [run]: {writing} "{v}", '
+                      f'{"assign" if "assign" in got else "call"} "{base}"')
+            if not update and expected.get((case, 'run')) != base:
+                failures += 1
+                print(f'FAIL {case} [run]: "{base}", expected.txt has '
+                      f'"{expected.get((case, "run"))}"')
     if not only:
         for key in known:
-            if key not in used:
+            if key not in used and (run or key[1] != 'run'):
                 failures += 1
                 print(f'FAIL differences.txt lists {key}, which no longer differs')
     if update and not only:
