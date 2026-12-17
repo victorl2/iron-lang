@@ -3462,7 +3462,7 @@ static void narrowing_reapply_kills(TypeCtx *ctx, int mark) {
  * and spawn bodies). A loop body that assigns a narrowed binding may run
  * again after the assignment, so the binding is not narrowed anywhere in
  * the body unless the loop condition narrows it afresh. */
-typedef struct { const char **names; } AssignedNames;
+typedef struct { const char **names; const char **takes; } AssignedNames;
 
 static bool collect_assigned_visit(Iron_Visitor *v, Iron_Node *n) {
     AssignedNames *a = (AssignedNames *)v->ctx;
@@ -3472,19 +3472,59 @@ static bool collect_assigned_visit(Iron_Visitor *v, Iron_Node *n) {
             ((Iron_Ident *)as->target)->name)
             arrput(a->names, ((Iron_Ident *)as->target)->name);
     }
+    /* `x.take()`, as written and as the call the checker writes for an
+     * optional place (check_value_take). */
+    if (n->kind == IRON_NODE_METHOD_CALL) {
+        Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)n;
+        if (mc->arg_count == 0 && mc->method && strcmp(mc->method, "take") == 0 &&
+            mc->object && mc->object->kind == IRON_NODE_IDENT && ((Iron_Ident *)mc->object)->name)
+            arrput(a->takes, ((Iron_Ident *)mc->object)->name);
+    }
+    if (n->kind == IRON_NODE_CALL) {
+        Iron_CallExpr *ce = (Iron_CallExpr *)n;
+        if (ce->arg_count == 1 && ce->callee && ce->callee->kind == IRON_NODE_IDENT &&
+            ((Iron_Ident *)ce->callee)->result_method &&
+            strcmp(((Iron_Ident *)ce->callee)->result_method, "take") == 0 &&
+            ce->args[0] && ce->args[0]->kind == IRON_NODE_IDENT && ((Iron_Ident *)ce->args[0])->name)
+            arrput(a->takes, ((Iron_Ident *)ce->args[0])->name);
+    }
     return true;
+}
+
+static char hash_container_kind(const Iron_Type *t);
+static bool is_task_handle(const Iron_Type *type);
+
+/* Does `name.take()` leave null in the binding (#1473)? An optional `var`
+ * parameter or global whose value is moved out; a list, a map, a set and a
+ * task handle are emptied, and a local binding is moved whole. */
+static bool take_nulls_binding(TypeCtx *ctx, const char *name) {
+    Iron_Symbol *sym = tc_lookup(ctx, name);
+    if (!sym || !sym->type || sym->type->kind != IRON_TYPE_NULLABLE) return false;
+    const Iron_Type *in = sym->type->nullable.inner;
+    if (!in || in->kind == IRON_TYPE_RC || in->kind == IRON_TYPE_WEAK_RC ||
+        hash_container_kind(in) || is_task_handle(in) ||
+        (in->kind == IRON_TYPE_ARRAY && in->array.size < 0 && !in->array.is_bounded))
+        return false;
+    if (sym->sym_kind == IRON_SYM_PARAM) return sym->is_mutable;
+    const Iron_Node *d = sym->decl_node;
+    return d && d->kind == IRON_NODE_VAR_DECL && ((const Iron_VarDecl *)d)->is_global;
 }
 
 static void narrowing_kill_assigned_in(TypeCtx *ctx, Iron_Node *body) {
     if (!body || (shlen(ctx->narrowed) == 0 && !ctx->range_facts)) return;
-    AssignedNames a = { NULL };
+    AssignedNames a = { NULL, NULL };
     Iron_Visitor v = { .ctx = &a, .visit_node = collect_assigned_visit, .post_visit = NULL };
     iron_ast_walk(body, &v);
     for (ptrdiff_t i = 0; i < arrlen(a.names); i++) {
         if (shgeti(ctx->narrowed, a.names[i]) >= 0) narrowing_kill(ctx, a.names[i]);
         range_fact_kill(ctx, a.names[i]);
     }
+    for (ptrdiff_t i = 0; i < arrlen(a.takes); i++) {
+        if (shgeti(ctx->narrowed, a.takes[i]) >= 0 && take_nulls_binding(ctx, a.takes[i]))
+            narrowing_kill(ctx, a.takes[i]);
+    }
     arrfree(a.names);
+    arrfree(a.takes);
 }
 
 /* Deep-copy the current narrowing map for branch analysis */
@@ -9168,6 +9208,11 @@ static bool redirect_generic_call(TypeCtx *ctx, Iron_CallExpr *ce, Iron_Type *ex
     nid->span = ce->callee->span;
     nid->name = mangled;
     nid->resolved_sym = isym;
+    /* The call the checker wrote for a method (`r.is_ok()`, `p.take()`)
+     * stays one: it is printed as the method, and the rules that read a
+     * take as the statement's own write find it. */
+    if (ce->callee->kind == IRON_NODE_IDENT)
+        nid->result_method = ((Iron_Ident *)ce->callee)->result_method;
     if (tmpl->kind == IRON_NODE_OBJECT_DECL && !explicit_args && !explicit_arg)
         ce->generic_callee = ce->callee;
     ce->callee = (Iron_Node *)nid;

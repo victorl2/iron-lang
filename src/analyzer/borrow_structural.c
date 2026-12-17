@@ -3755,6 +3755,25 @@ static void direct_change(Structural *c, Iron_Node *n) {
                         ? "add to" : "remove from");
             break;
         }
+        case IRON_NODE_CALL: {
+            /* `p.take()` on an optional place, which the type checker
+             * writes as the call of the prelude's `__opt_take(p)`
+             * (#1473): the statement itself replaces the place, as
+             * `p = null` does, so an element of the list a `for` loop of
+             * this function is over is an error of every build and not
+             * what a callee does. */
+            const Iron_CallExpr *ce = (const Iron_CallExpr *)n;
+            if (ce->arg_count != 1 || !ce->args[0] || !ce->callee ||
+                ce->callee->kind != IRON_NODE_IDENT ||
+                !((const Iron_Ident *)ce->callee)->result_method ||
+                strcmp(((const Iron_Ident *)ce->callee)->result_method, "take") != 0 ||
+                (int)arrlen(c->holds) <= c->barrier)
+                break;
+            Place place;
+            if (!local_place(c, ce->args[0], &place)) break;
+            direct_assign(c, n, &place, expr_type(ce->args[0]));
+            break;
+        }
         case IRON_NODE_ASSIGN: {
             const Iron_AssignStmt *as = (const Iron_AssignStmt *)n;
             if (!as->target || (int)arrlen(c->holds) <= c->barrier) break;
@@ -3834,6 +3853,8 @@ static bool walk_visit(Iron_Visitor *v, Iron_Node *n) {
             c->later++;
             break;
         case IRON_NODE_CALL:
+            /* (First: a take is reported as the statement's own change.) */
+            direct_change(c, n);
             start_call(c, n);
             break;
         case IRON_NODE_METHOD_CALL:

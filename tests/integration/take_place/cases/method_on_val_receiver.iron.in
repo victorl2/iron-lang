@@ -1,0 +1,56 @@
+-- A method that writes self, called on a `val`.
+interface Shape {
+    readonly func area() -> Int
+}
+
+object Square impl Shape {
+    val side: Int
+    readonly func area() -> Int {
+        return self.side * self.side
+    }
+}
+
+func make(n: Int) -> Shape {
+    return Square(n)
+}
+
+func eat(s: Shape?) {
+}
+
+func gone(s: Shape?) -> Int {
+    return 1
+}
+
+func wipe(var s: Shape?) {
+    s = null
+}
+
+func wipe_n(var s: Shape?) -> Int {
+    s = null
+    return 1
+}
+
+object Holder {
+    var shape: Shape?
+    val fixed: Shape?
+    init() {
+        self.shape = make(3)
+        self.fixed = make(4)
+    }
+}
+
+object Slot {
+    var shape: Shape?
+    init() {
+        self.shape = make(1)
+    }
+    func clear() {
+        @W(self.shape)@
+    }
+}
+
+func main() {
+    val s = Slot()
+    s.clear()
+    println("{s.shape == null}")
+}

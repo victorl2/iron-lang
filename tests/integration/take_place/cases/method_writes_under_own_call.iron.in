@@ -1,0 +1,52 @@
+-- A method of the value writes the place the value is in.
+interface Shape {
+    readonly func area() -> Int
+}
+
+object Square impl Shape {
+    val side: Int
+    readonly func area() -> Int {
+        return self.side * self.side
+    }
+}
+
+func make(n: Int) -> Shape {
+    return Square(n)
+}
+
+object Holder {
+    var shape: Shape?
+    val fixed: Shape?
+    init() {
+        self.shape = make(3)
+        self.fixed = make(4)
+    }
+}
+
+var current: Sink? = Sink(1)
+
+object Sink {
+    val id: Int
+    var log: [Int]
+    init(id: Int) {
+        self.id = id
+        self.log = [id]
+    }
+    readonly func run() -> Int {
+        @W(current)@
+        return self.log[0]
+    }
+}
+
+func eat(s: Sink?) {
+}
+
+func wipe(var s: Sink?) {
+    s = null
+}
+
+func main() {
+    if current != null {
+        println("{current.run()}")
+    }
+}
