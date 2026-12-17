@@ -16,7 +16,9 @@
 #   checker-gap            a case the rules should cover and do not yet
 tests/integration/keep_move/stops/room_in_a_large_implementor.iron | list-changed | E0377
 tests/integration/keep_move/stops/room_in_a_list.iron | list-changed | E0377
+tests/integration/keep_move/stops/room_in_a_list_of_interface_values.iron | list-changed | E0377
 tests/integration/keep_move/stops/room_in_a_small_implementor.iron | list-changed | E0377
+tests/integration/keep_move/stops/room_in_columns.iron | list-changed | E0377
 tests/integration/keep_move/stops/room_in_rows.iron | list-changed | E0377
 tests/integration/v4-fail/regressions/spawn_captured_list_mutation.iron | race | E0379
 tests/integration/v4-fail/regressions/spawn_reads_mutable_list.iron | race | E0379

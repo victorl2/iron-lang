@@ -279,10 +279,11 @@ lists. Objects, enums and interface values get one C function each
 hold itself. It allocates nothing and frees only the buffers of empty
 lists: for a list of 2000 rows it writes 2000 words where the copy made
 2000 allocations. A type that holds no list gets no glue. Two kinds of
-list have no single address for an element, a list kept in columns and
-a list of interface values with one buffer for each implementor: when
-their elements hold lists the whole list is cloned and the original
-freed, which is the copy the program wrote.
+list have no single address for an element, a list kept in columns
+(`layout: soa`) and a list of interface values with one buffer for each
+implementor: such a list inside a value that is handed over is cloned
+and the original freed, which is the copy the program wrote for that
+one field.
 
 A function that passes its parameter on adopts nothing: the value is
 adopted once, by the function that keeps it.
