@@ -283,4 +283,29 @@ func main() {
             Result.Err(e) -> println("Sao Paulo {text} -> {describe(e)}")
         }
     }
+
+    println("-- tasks")
+    in_tasks()
+}
+
+-- The zone table is read-only data: tasks convert at the same time.
+func in_tasks() {
+    val ny = Zone.named("America/New_York").expect("zone")
+    val a = spawn("first") {
+        var sum = 0
+        for i in range(500) {
+            sum += ny.offset_at(Instant.from_unix_seconds(i * 15778800).expect("instant"))
+        }
+        return sum
+    }
+    val b = spawn("second") {
+        var sum = 0
+        for i in range(500) {
+            sum += Zone.named("America/Chicago").expect("zone").offset_at(Instant.from_unix_seconds(i * 15778800).expect("instant"))
+        }
+        return sum
+    }
+    val first = await a
+    val second = await b
+    println("tasks: {first} {second} {first - second}")
 }

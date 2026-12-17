@@ -92,10 +92,10 @@ for build in debug release; do
         fi
     done < <(grep -- '-- @case ' panics.iron | grep -v '^--')
     ./panics_${build} none > out.txt 2>&1 || note "none (${build}): exits non-zero"
-    want="$(printf 'before\n9999-12-31 1969-12-31T23:59:59.999224192Z 9223372036854 -9223372036854\nafter')"
+    want="$(printf 'before\n9999-12-31 1969-12-31T23:59:59.999224192Z 9223372036854 -9223372036854 1970-01-01T00:00:00.000775807Z\nafter')"
     if [ "$(cat out.txt)" != "${want}" ]; then note "none (${build}): output"; head -5 out.txt; fi
 done
-if [ "${cases}" -lt 28 ]; then note "only ${cases} panic cases ran (14 expected per build)"; fi
+if [ "${cases}" -lt 30 ]; then note "only ${cases} panic cases ran (15 expected per build)"; fi
 
 if [ "${fail}" != "0" ]; then exit 1; fi
 echo "time_dates_and_zones OK (${cases} panic runs)"

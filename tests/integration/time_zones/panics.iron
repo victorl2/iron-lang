@@ -26,8 +26,9 @@ func main(args: [String]) {
     if name == "plus_after" { println("{highest.plus(Duration.millis(pick(1)))}") }               -- @case plus_after | Instant.plus: the result is outside the range of an Instant
     if name == "plus_before" { println("{lowest.plus(Duration.millis(pick(-1)))}") }              -- @case plus_before | Instant.plus: the result is outside the range of an Instant
     if name == "plus_huge" { println("{Instant(0).plus(Duration.millis(pick(9223372036855)))}") } -- @case plus_huge | Instant.plus: the result is outside the range of an Instant
-    if name == "minus_before" { println("{lowest.minus(Duration.millis(pick(1)))}") }             -- @case minus_before | Instant.plus: the result is outside the range of an Instant
+    if name == "minus_before" { println("{lowest.minus(Duration.millis(pick(1)))}") }             -- @case minus_before | Instant.minus: the result is outside the range of an Instant
     if name == "minus_lowest" { println("{Instant(0).minus(Duration.millis(pick(-9223372036854775807 - 1)))}") } -- @case minus_lowest | Instant.minus: the result is outside the range of an Instant
+    if name == "minus_after" { println("{highest.minus(Duration.millis(pick(-1)))}") }            -- @case minus_after | Instant.minus: the result is outside the range of an Instant
     if name == "since_far" { println("{highest.since(Instant(pick(-1))).to_ms()}") }              -- @case since_far | Instant.since: the two instants are too far apart
     if name == "since_far_back" { println("{lowest.since(Instant(pick(1))).to_ms()}") }           -- @case since_far_back | Instant.since: the two instants are too far apart
     if name == "zone_name" { println("{wrong.name()}") }                                          -- @case zone_name | Zone: not a zone of the time zone table
@@ -35,7 +36,7 @@ func main(args: [String]) {
     if name == "zone_to_instant" { println("{wrong.to_instant(DateTime(Date(0), TimeOfDay(0))).is_ok()}") } -- @case zone_to_instant | Zone: not a zone of the time zone table
     -- The largest steps that do have an answer.
     if name == "none" {
-        println("{first.add_days(pick(3652058))} {lowest.plus(Duration.millis(pick(9223372036854)))} {highest.since(Instant(pick(0))).to_ms()} {lowest.since(Instant(pick(0))).to_ms()}")
+        println("{first.add_days(pick(3652058))} {lowest.plus(Duration.millis(pick(9223372036854)))} {highest.since(Instant(pick(0))).to_ms()} {lowest.since(Instant(pick(0))).to_ms()} {highest.minus(Duration.millis(pick(9223372036854)))}")
     }
     println("after")
 }

@@ -675,7 +675,13 @@ patch object Instant {
     readonly func minus(d: Duration) -> Instant {
         val limit = __TIME_INT_MAX / 1000000
         assert(d.ms >= -limit and d.ms <= limit, "Instant.minus: the result is outside the range of an Instant")
-        return self.plus(Duration(-d.ms))
+        val delta = d.ms * 1000000
+        if delta >= 0 {
+            assert(self.unix_ns >= (-__TIME_INT_MAX - 1) + delta, "Instant.minus: the result is outside the range of an Instant")
+        } else {
+            assert(self.unix_ns <= __TIME_INT_MAX + delta, "Instant.minus: the result is outside the range of an Instant")
+        }
+        return Instant(self.unix_ns - delta)
     }
 
     -- The time from `earlier` to this instant in whole milliseconds,
