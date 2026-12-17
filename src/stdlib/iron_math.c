@@ -1,4 +1,5 @@
 #include "iron_math.h"
+#include "runtime/iron_panic.h"
 #include <math.h>
 #include <time.h>
 #include "util/os.h"   /* clock_gettime on Windows */
@@ -44,7 +45,8 @@ uint64_t Iron_rng_next(Iron_RNG *rng) {
     return x;
 }
 
-/* A value in [min, max], both ends included (#573); min when max < min.
+/* A value in [min, max], both ends included (#573). The caller has checked
+ * that min <= max (Iron_math_random_int panics otherwise, #1875).
  * The span is computed in unsigned arithmetic (max - min overflows Int for
  * wide ranges) and drawn without modulo bias by rejection. */
 int64_t Iron_rng_next_int(Iron_RNG *rng, int64_t min, int64_t max) {
@@ -93,7 +95,10 @@ double Iron_math_random(void) {
     return Iron_rng_next_float(&s_math_rng);
 }
 
-int64_t Iron_math_random_int(int64_t min, int64_t max) {
+/* A reversed range used to answer min, which reads as a draw (#1875). */
+int64_t (Iron_math_random_int)(int64_t min, int64_t max,
+                               const char *site_file, int site_line) {
+    if (max < min) iron_panic_random_int_range(site_file, site_line, min, max);
     if (!s_math_rng_init) s_math_rng_lazy_init();
     return Iron_rng_next_int(&s_math_rng, min, max);
 }
@@ -108,8 +113,28 @@ double  Iron_math_log2(double x)                  { return log2(x); }
 double  Iron_math_exp(double x)                   { return exp(x); }
 double  Iron_math_hypot(double a, double b)       { return hypot(a, b); }
 
-double Iron_math_random_float(double min, double max) {
-    return Iron_math_random() * (max - min) + min;
+/* A value in [min, max]. A reversed range used to give a value between max
+ * and min, and a NaN or infinite bound NaN or infinity (#1875): each is a
+ * panic. The negated comparison is the one a NaN bound fails. */
+double (Iron_math_random_float)(double min, double max,
+                                const char *site_file, int site_line) {
+    if (!(min <= max) || !isfinite(min) || !isfinite(max)) {
+        iron_panic_random_float_range(site_file, site_line, min, max);
+    }
+    double r = Iron_math_random();          /* [0, 1) */
+    double span = max - min;
+    double x;
+    if (isfinite(span)) {
+        x = r * span + min;
+    } else {
+        /* max - min overflows (the bounds have opposite signs): weigh the
+         * two bounds instead, which cannot overflow. */
+        x = r * max + (1.0 - r) * min;
+    }
+    /* Rounding can carry the sum one step past a bound. */
+    if (x > max) x = max;
+    if (x < min) x = min;
+    return x;
 }
 
 int64_t Iron_math_sign(double x) {

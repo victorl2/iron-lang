@@ -714,6 +714,82 @@ void iron_panic_byte_value(const char *site_file, int site_line, int64_t value) 
     abort();
 }
 
+/* Math.random_int(min, max) with max below min: no integer lies in the
+ * range, and the caller could have ruled the bounds out (#1875).
+ * JSON channel:  {"panic":"random_int_range","site":{...},"min":N,"max":M}
+ * Text channel:  iron: random_int with max below min
+ *                  site: <file>:<line>
+ *                  min: <N> max: <M> */
+void iron_panic_random_int_range(const char *site_file, int site_line, int64_t min, int64_t max) {
+    fflush(stdout);  /* the program's earlier output comes first */
+    if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
+    if (iron_in_destructor) {
+        iron_destructor_panic("random_int with max below min", site_file, site_line);
+    }
+    const char *sf = site_file ? site_file : "<unknown>";
+    if (s_iron_panic_format == 1) {
+        fputs("{\"panic\":\"random_int_range\",\"site\":", stderr);
+        write_json_site(sf, site_line);
+        fprintf(stderr, ",\"min\":%lld,\"max\":%lld}\n", (long long)min, (long long)max);
+    } else {
+        fputs("iron: random_int with max below min\n", stderr);
+        fprintf(stderr, "  site: %s:%d\n  min: %lld max: %lld\n", sf, site_line,
+                (long long)min, (long long)max);
+    }
+    fflush(stdout);
+    fflush(stderr);
+    abort();
+}
+
+/* A bound of random_float as text: the shortest decimal that reads back as
+ * the same double, or nan, inf, -inf. */
+static void format_float_bound(char *buf, size_t cap, double v) {
+    if (v != v) { snprintf(buf, cap, "nan"); return; }
+    if (v - v != 0.0) { snprintf(buf, cap, v > 0.0 ? "inf" : "-inf"); return; }
+    for (int prec = 1; prec <= 17; prec++) {
+        snprintf(buf, cap, "%.*g", prec, v);
+        if (strtod(buf, NULL) == v) return;
+    }
+}
+
+/* Math.random_float(min, max) with max below min, or with a bound that is
+ * NaN or infinite: no number can be drawn between such bounds, and the
+ * caller could have ruled them out (#1875).
+ * JSON channel:  {"panic":"random_float_range","site":{...},"min":A,"max":B}
+ *                (a bound that is not finite is the string "nan", "inf" or
+ *                "-inf", since JSON has no such number)
+ * Text channel:  iron: random_float with max below min
+ *                or    iron: random_float with a bound that is not a finite number
+ *                  site: <file>:<line>
+ *                  min: <A> max: <B> */
+void iron_panic_random_float_range(const char *site_file, int site_line, double min, double max) {
+    fflush(stdout);  /* the program's earlier output comes first */
+    if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
+    int finite = (min - min == 0.0) && (max - max == 0.0);
+    const char *what = finite ? "random_float with max below min"
+                              : "random_float with a bound that is not a finite number";
+    if (iron_in_destructor) {
+        iron_destructor_panic(what, site_file, site_line);
+    }
+    const char *sf = site_file ? site_file : "<unknown>";
+    char a[40], b[40];
+    format_float_bound(a, sizeof a, min);
+    format_float_bound(b, sizeof b, max);
+    if (s_iron_panic_format == 1) {
+        const char *qa = (min - min == 0.0) ? "" : "\"";
+        const char *qb = (max - max == 0.0) ? "" : "\"";
+        fputs("{\"panic\":\"random_float_range\",\"site\":", stderr);
+        write_json_site(sf, site_line);
+        fprintf(stderr, ",\"min\":%s%s%s,\"max\":%s%s%s}\n", qa, a, qa, qb, b, qb);
+    } else {
+        fprintf(stderr, "iron: %s\n", what);
+        fprintf(stderr, "  site: %s:%d\n  min: %s max: %s\n", sf, site_line, a, b);
+    }
+    fflush(stdout);
+    fflush(stderr);
+    abort();
+}
+
 /* Phase 24 DROP-04 (Plan 24-03): partial-init cleanup helpers.
  *
  * iron_init_cleanup_register: push a cleanup entry (stack-allocated by caller)

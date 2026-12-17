@@ -1,0 +1,98 @@
+-- Math under the failure convention (#1875): the ranges random_int and
+-- random_float accept, at their ends. A range of one value gives that
+-- value, the whole of Int can be drawn from, and a random_float stays
+-- inside its bounds also when max - min is larger than any Float. What is
+-- outside a function's domain stays NaN or infinity, and sign(NaN) stays 0.
+import math
+
+func pick(n: Int) -> Int {
+    return n
+}
+
+func fpick(x: Float) -> Float {
+    return x
+}
+
+func main() {
+    Math.seed(7)
+    val lowest = -9223372036854775807 - 1
+    val highest = 9223372036854775807
+
+    -- A range of one value, anywhere in Int.
+    println("{Math.random_int(pick(3), 3)} {Math.random_int(pick(-5), -5)} {Math.random_int(pick(0), 0)}")
+    println("{Math.random_int(lowest, pick(lowest)) == lowest} {Math.random_int(highest, pick(highest)) == highest}")
+
+    -- Both ends of a range of two are drawn, and nothing else.
+    var low_seen = false
+    var high_seen = false
+    var inside = true
+    for i in range(400) {
+        val x = Math.random_int(pick(-1), 0)
+        if x == -1 { low_seen = true }
+        if x == 0 { high_seen = true }
+        if x < -1 or x > 0 { inside = false }
+    }
+    println("{low_seen} {high_seen} {inside}")
+
+    -- The two highest values of Int, and the whole of Int.
+    var top_seen = false
+    var below_seen = false
+    for i in range(400) {
+        val x = Math.random_int(highest - 1, pick(highest))
+        if x == highest { top_seen = true }
+        if x == highest - 1 { below_seen = true }
+        if x < highest - 1 { inside = false }
+    }
+    var negative_seen = false
+    var positive_seen = false
+    for i in range(200) {
+        val x = Math.random_int(pick(lowest), highest)
+        if x < 0 { negative_seen = true }
+        if x > 0 { positive_seen = true }
+    }
+    println("{top_seen} {below_seen} {inside} {negative_seen} {positive_seen}")
+
+    -- random_float: a range of one value, and the bounds of an ordinary one.
+    println("{Math.random_float(fpick(2.5), 2.5)} {Math.random_float(fpick(-0.5), -0.5)} {Math.random_float(fpick(0.0), 0.0)}")
+    var float_inside = true
+    var lower_half = false
+    var upper_half = false
+    for i in range(20000) {
+        val x = Math.random_float(fpick(-1.0), 0.3)
+        if x < -1.0 or x > 0.3 { float_inside = false }
+        if x < -0.35 { lower_half = true }
+        if x > -0.35 { upper_half = true }
+    }
+    println("{float_inside} {lower_half} {upper_half}")
+
+    -- Bounds whose difference is larger than any Float: every draw is a
+    -- number between them (the difference used to be infinity, and so was
+    -- the result), and both signs are drawn.
+    val huge = Math.pow(10.0, 308.0) * 1.7
+    var huge_inside = true
+    var huge_negative = false
+    var huge_positive = false
+    for i in range(2000) {
+        val x = Math.random_float(fpick(0.0 - huge), huge)
+        if x != x or x < 0.0 - huge or x > huge { huge_inside = false }
+        if x < 0.0 { huge_negative = true }
+        if x > 0.0 { huge_positive = true }
+    }
+    println("{huge_inside} {huge_negative} {huge_positive}")
+
+    -- The same seed gives the same draws.
+    Math.seed(11)
+    val a = Math.random_int(pick(-50), 50)
+    val b = Math.random_float(fpick(1.0), 2.0)
+    Math.seed(11)
+    println("{Math.random_int(pick(-50), 50) == a} {Math.random_float(fpick(1.0), 2.0) == b}")
+
+    -- Outside a domain: NaN or infinity, never a panic and never a number
+    -- a success could be. sign(NaN) is 0, as the manual says.
+    val nan = fpick(0.0) / fpick(0.0)
+    val root = Math.sqrt(fpick(-1.0))
+    val arc = Math.asin(fpick(2.0))
+    val power = Math.pow(fpick(-8.0), 0.5)
+    println("{root != root} {arc != arc} {power != power} {Math.log(fpick(0.0)) < 0.0 - huge}")
+    println("{Math.sign(nan)} {Math.sign(fpick(-0.0))} {Math.sign(fpick(-2.5))} {Math.sign(huge * 10.0)}")
+}

@@ -3,6 +3,12 @@
 
 #include <stdint.h>
 
+/* The source site a runtime panic reports (as in iron_runtime.h, which
+ * generated code includes first and redefines per Iron line). */
+#ifndef IRON_SITE
+#define IRON_SITE __FILE__, __LINE__
+#endif
+
 /* ── Constants ───────────────────────────────────────────────────────────── */
 #define IRON_PI  3.14159265358979323846
 #define IRON_TAU 6.28318530717958647692
@@ -34,12 +40,17 @@ typedef struct { uint64_t state; } Iron_RNG;
 
 Iron_RNG Iron_rng_create(uint64_t seed);
 uint64_t Iron_rng_next(Iron_RNG *rng);
-int64_t  Iron_rng_next_int(Iron_RNG *rng, int64_t min, int64_t max);
+int64_t  Iron_rng_next_int(Iron_RNG *rng, int64_t min, int64_t max);  /* needs min <= max */
 double   Iron_rng_next_float(Iron_RNG *rng);  /* [0.0, 1.0) */
 
 /* ── Global convenience (thread-local RNG seeded from time) ─────────────── */
 double  Iron_math_random(void);                        /* [0.0, 1.0) */
-int64_t Iron_math_random_int(int64_t min, int64_t max);
+/* Inclusive at both ends. A range with max below min is a panic that names
+ * the Iron line of the call (#1875): generated code calls through the macro,
+ * which passes IRON_SITE. */
+int64_t (Iron_math_random_int)(int64_t min, int64_t max,
+                               const char *site_file, int site_line);
+#define Iron_math_random_int(...) (Iron_math_random_int)(__VA_ARGS__, IRON_SITE)
 
 /* ── Phase 39 additions ──────────────────────────────────────────────────── */
 double  Iron_math_asin(double x);
@@ -47,7 +58,11 @@ double  Iron_math_acos(double x);
 double  Iron_math_atan2(double y, double x);
 int64_t Iron_math_sign(double x);
 void    Iron_math_seed(int64_t n);
-double  Iron_math_random_float(double min, double max);
+/* In [min, max]. A range with max below min, or a bound that is NaN or
+ * infinite, is a panic that names the Iron line of the call (#1875). */
+double  (Iron_math_random_float)(double min, double max,
+                                 const char *site_file, int site_line);
+#define Iron_math_random_float(...) (Iron_math_random_float)(__VA_ARGS__, IRON_SITE)
 double  Iron_math_log(double x);
 double  Iron_math_log2(double x);
 double  Iron_math_exp(double x);
