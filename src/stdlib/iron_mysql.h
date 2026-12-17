@@ -288,6 +288,28 @@ Iron_MysqlFailure iron_mysql_test_abandoned_execute(const uint8_t *wire, size_t 
 /* One query whose write fails with the system error `write_errno`, or,
  * when that is 0, whose reply never comes because the server closed. */
 Iron_MysqlFailure iron_mysql_test_failed_query(int write_errno, bool *usable);
+/* A failed write on demand: write number `after` of the in-process
+ * transport (0 is the next) fails, once, with `code` and writes nothing; a
+ * negative `after` takes it back. Returns what was armed before (-1 when
+ * nothing was, which after an operation means the failure took place).
+ * Process-wide: for single-threaded tests. */
+int64_t iron_mysql_test_fail_write(int64_t after, int64_t code);
+/* The largest escaped text Mysql.escape produces before it panics: 0
+ * restores the real limit (UINT32_MAX), so that a test need not build 4 GB.
+ * Process-wide. */
+void iron_mysql_test_escape_limit(uint64_t limit);
+/* An open connection on the in-process transport, past the handshake, that
+ * reads `wire` (kept by the caller until the connection is freed) in pieces
+ * of `read_size` bytes. `server_max_packet` is the server's
+ * max_allowed_packet as if already asked (-1: ask on the first statement
+ * over 1 MB); `max_packet` is the client's limit (0: the default). Use it
+ * with the Iron_mysqlnative_* entry points and free it with
+ * iron_mysql_test_conn_free. */
+int64_t iron_mysql_test_conn(const uint8_t *wire, size_t wire_len, size_t read_size,
+                             int64_t server_max_packet, uint64_t max_packet);
+/* Move out what the client has written on such a connection so far. */
+void iron_mysql_test_conn_written(int64_t h, Iron_MysqlTestBytes *written);
+void iron_mysql_test_conn_free(int64_t h);
 void iron_mysql_test_bytes_free(Iron_MysqlTestBytes *bytes);
 
 #endif /* IRON_MYSQL_H */
