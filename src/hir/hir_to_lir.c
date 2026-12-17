@@ -6796,6 +6796,18 @@ static IronLIR_ValueId type_view_for_element(HIR_to_LIR_Ctx *ctx, IronHIR_VarId 
     if (lt->kind == IRON_TYPE_ARRAY && (lt->array.size >= 0 || lt->array.is_bounded)) {
         if (!iron_hir_expr_is_place(fe.source) || !match_place_reads_only(fe.source))
             return IRON_LIR_VALUE_INVALID;
+        /* An array that lies in the variable of an outer loop or in the
+         * binding of a match arm lies in a copy of bytes: its elements
+         * are released where that copy was read from, which the place
+         * does not name. */
+        const IronHIR_Expr *root = fe.source;
+        while (root && (root->kind == IRON_HIR_EXPR_FIELD_ACCESS || root->kind == IRON_HIR_EXPR_INDEX))
+            root = root->kind == IRON_HIR_EXPR_FIELD_ACCESS ? root->field_access.object : root->index.array;
+        if (!root || root->kind != IRON_HIR_EXPR_IDENT) return IRON_LIR_VALUE_INVALID;
+        if (root->ident.var_id != IRON_HIR_VAR_INVALID &&
+            (hmgeti(ctx->loop_vars, root->ident.var_id) >= 0 ||
+             hmgeti(ctx->view_vars, root->ident.var_id) >= 0))
+            return IRON_LIR_VALUE_INVALID;
         list = lower_expr(ctx, fe.source);
     }
     if (list == IRON_LIR_VALUE_INVALID || !ctx->current_block || block_is_terminated(ctx->current_block))

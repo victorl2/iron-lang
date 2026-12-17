@@ -3683,28 +3683,37 @@ operands, `$match_view(variable, element)` (`type_view_for_element` in
 `hir_to_lir.c`):
 
     T *_vN = &x;
-    iron_match_hold_view(<place of the element>, &_vN, <element>, sizeof(T));
+    iron_match_hold(<place of the element>, &_vN);            /* an element with an address */
+    iron_match_hold_view(&list._order[i], &_vN, _vN, sizeof(T), &_vN_vg);   /* a list of interface values */
 
-The arm reads the variable until the element is released; what is parked
-then is the element, read where it is, not the variable. The element is
-named by the loop's own values (`ForVarElement`: the list value the loop
-took when it started and its counter):
+The element is named by the loop's own values (`ForVarElement`: the list
+value the loop took when it started and its counter), and there are two
+forms, by whether the element has an address:
 
-- a list that grows: the element in the buffer of the list value the loop
-  has pinned. A list of optionals releases the old element out of a copy
-  and the hold follows it there (`$match_moved`), as for a `var`
-  parameter;
-- a list of interface values, which has no one address for an element:
-  the element's entry in the order of the list
-  (`&list._order[i]`). `Iron_SplitList_<I>_set` parks by that entry and
-  hands the element over as an interface value that owns it; the text is
-  now generated for an interface whose elements are lent or viewed this
-  way (`iface_elem_viewed`, `note_viewed_element` in `emit_split.c`), and
-  the order index is kept for it;
-- an array of fixed size or a bounded vector, which the loop reads out of
-  a copy of its own: the element in the storage the loop's list names,
+- an element with an address (a list of optionals, an array of fixed
+  size, a bounded vector, a view) takes the place hold of #1994: an
+  assignment to that address parks what it would have released until the
+  arm ends, and the arm goes on reading the variable, whose bytes stay
+  those of a live value. Nothing is copied and the pointer of the arm
+  never moves. If the element was moved inside its container before the
+  assignment (a bounded vector's `remove`, `reverse()`), the hold parks
+  the value that now lies at the address: its release is only later than
+  it had to be, and the arm never reads it. That is why this form and
+  not a view that follows the parked value is used here: a view that
+  follows would read another element as the type the arm matched. An
+  array of fixed size or a bounded vector is read by the loop out of a
+  copy of its own, so the place is the storage the loop's list names,
   where reading that again only reads (`match_place_reads_only`);
-- a view: the element the view points at.
+- a list of interface values has no one address for an element (each
+  implementor has its column), so its hold is by the element's entry in
+  the order of the list (`&list._order[i]`) and it is a view that moves:
+  `Iron_SplitList_<I>_set` parks by that entry, hands the element over as
+  an interface value that owns it, and the pointer of the arm follows it
+  there. The text is generated for an interface whose elements are lent
+  or viewed this way (`iface_elem_viewed`, `note_viewed_element` in
+  `emit_split.c`), and the order index is kept for it. An entry of the
+  order does not move while the loop's pin is held, which is what makes
+  following sound here.
 
 The read of the element that names the place is not emitted
 (`emit_note_view_places`): it would copy the element, and for an array of
@@ -3713,7 +3722,9 @@ fixed size the whole array, on every round.
 No view is taken for the variable of a loop over a temporary (the list is
 the loop's own), over an unordered list (which has no element to assign,
 `E0329`), and for an array of fixed size reached through a call or a
-computed index, which cannot be named again. An arm that can release
+computed index, which cannot be named again, or lying in the variable
+of an outer loop or in the binding of a match (`for row in grid { for x
+in row`), which is itself a copy. An arm that can release
 nothing cannot release the element: `prune_match_holds(module, true)`
 (`lir_optimize.c`), by the fact that removes the hold of an enum subject,
 turns the view into `$match_alias` (the pointer is set, nothing is held)
@@ -3727,9 +3738,13 @@ release looks for no hold, as before.
 What this does not reach, each accepted by a default build as before:
 
 - the variable itself read after the element was replaced
-  (`chg(); println(x.area())`, or a second `match x` under the first):
-  the variable is still the old bytes (#2136). Only the binding of the
-  arm follows the value;
+  (`chg(); println(x.area())`, or a second `match x` under the first)
+  when no arm holds the element at that point: an arm whose binding is
+  not read holds nothing, and for a list of interface values only the
+  binding of the arm follows the value (#2136);
+- an array of fixed size passed by value, when the callee's loop runs
+  over the parameter and the caller's array is assigned: the parameter is
+  the caller's bytes at another address (#2027);
 - a later round of a loop over an array of fixed size, which reads its
   element out of the copy the loop took when it started (#2136);
 - a method of the element that replaces a part of it in place, called
@@ -3739,12 +3754,13 @@ What this does not reach, each accepted by a default build as before:
 - a library that assigns an element of a list of interface values the
   program views: the two are separate builds and the library's
   `Iron_SplitList_<I>_set` has no parking text unless the library itself
-  views or lends such an element.
+  views or lends such an element (read from the generator, not tested).
 
 A pointer made from the binding follows the rule of the next paragraph:
 made while the view is at the variable it ends when the element is parked
-or the arm ends, whichever is first. Before, such a pointer read after the
-arm read the variable, which lives for the round; it now stops with
+or the arm ends, whichever is first. (For an element with an address the
+variable is never left, so that pointer is good until the arm ends.)
+Before, such a pointer read after the arm read the variable, which lives for the round; it now stops with
 "stale pointer dereference" (`stops_for_variable_after_the_arm.iron`).
 With the checker on that read is `E0376` as before: the binding is the
 arm's.

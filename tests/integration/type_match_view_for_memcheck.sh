@@ -53,8 +53,8 @@ for f in "${TESTS}"/integration/type_match_view_for/*.iron; do
     done
     (cd "${work}" && cp "${f}" "${name}.iron" && "${IRONC}" build --emit-c "${name}.iron" > "${name}.log" 2>&1) ||
         { cat "${work}/${name}.log"; fail "does not build: ${f}"; }
-    grep -q 'iron_match_hold_view(' "${work}/.iron-build/${name}.c" ||
-        fail "no arm takes a view of its subject: ${f}"
+    grep -qE 'iron_match_hold(_view)?\(' "${work}/.iron-build/${name}.c" ||
+        fail "no arm holds the element of its subject: ${f}"
     viewed=$((viewed + 1))
 done
 [ "${viewed}" -ge 14 ] || fail "only ${viewed} fixtures found"
@@ -65,7 +65,7 @@ for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
 done
 (cd "${work}" && cp "${quiet}" quiet.iron && "${IRONC}" build --emit-c quiet.iron > quiet.log 2>&1) ||
     { cat "${work}/quiet.log"; fail "does not build: ${quiet}"; }
-grep -q 'iron_match_hold_view(' "${work}/.iron-build/quiet.c" &&
+grep -qE 'iron_match_hold(_view)?\(' "${work}/.iron-build/quiet.c" &&
     fail "an arm that releases nothing holds a view: ${quiet}"
 for flavor in "" "--release" "--debug" "--no-optimize"; do
     (cd "${work}" && "${IRONC}" build ${flavor} quiet.iron -o quiet.bin > quiet.log 2>&1) ||
