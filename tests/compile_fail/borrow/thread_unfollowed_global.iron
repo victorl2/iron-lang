@@ -1,0 +1,18 @@
+-- B7 (#1763): a task calls a function held by a global.
+var counter: Int = 0
+
+func bump() {
+    counter = counter + 1
+}
+
+val hook: func() -> Void = bump
+
+//iron:borrow
+func main() {
+    val t = spawn("w") {
+        hook()
+        return 1
+    }
+    counter = counter + 1
+    println("{await t}")
+}

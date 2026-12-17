@@ -1,0 +1,22 @@
+-- B7 (#1763): a task calls a parameter of the function around it. Which
+-- function that is shows only at the call of `start`, and the one given
+-- there writes a global the first thread writes.
+var counter: Int = 0
+
+func bump() {
+    counter = counter + 1
+}
+
+//iron:borrow
+func start(cb: func() -> Void) {
+    val t = spawn("w") {
+        cb()
+        return 1
+    }
+    counter = counter + 1
+    println("{await t}")
+}
+
+func main() {
+    start(bump)
+}

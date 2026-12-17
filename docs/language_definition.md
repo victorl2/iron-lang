@@ -6335,7 +6335,7 @@ the program has ("Values that hide state" below).
   `cell` used again, or a handle taken out with `get()` and kept), and
   the mutex orders only its own users. A function that is given a lock
   reaches what the lock holds under the lock's guards: the call counts as
-  a write, made under that lock, of an object with no identity. The message says which way the object was
+  a write, made under that lock, of an object with no identity.<!-- unreleased --> A function that uses a global lock holding a handle counts the same way when it is called through a function value: a `val` bound to it, a lambda that calls it, the function given to a callee, and any function value the code cannot follow (a parameter, a field, a list element, the result of a call, a `threadsafe func` included), which may be such a function.<!-- /unreleased --> The message says which way the object was
   reached; `await` the task first, share the object as `Mutex[T]`, or give
   the task a copy of what it needs. Correct shapes are rejected where the
   checker cannot show that two objects of one type differ: the task
@@ -6699,8 +6699,50 @@ A function the task names as a value counts as called by the task: one
 it gives to a callee (`run(count_one)`) and one it binds (`val f =
 count_one`). A `val` of the function around the task that is bound to a
 named function is that function, and one bound to a lambda is that
-lambda, whose body then counts as the task's own. Any other function
-value the task calls is not followed (6.9.12).
+lambda, whose body then counts as the task's own. <!-- unreleased -->Any other function value is held to the rule that follows.<!-- /unreleased --><!-- released: Any other function
+value the task calls is not followed (6.9.12). -->
+
+<!-- unreleased -->
+A task may call
+any other function value only when its type is `threadsafe func`
+(5.3.1): one read from a `var`, a field, a list element or a global, the
+result of a call, a parameter of a lambda, and a parameter of the
+function around the task. Nothing where the task is shows which function
+such a value holds, so a plain `func` there is an error (`E0380`),
+whatever the function does. The same holds for such a value the task
+gives to a callee that calls what it is given, and for a function the
+task calls that makes such a call itself or through what it calls
+(`calls-unfollowed`, 6.9.9). The first thread may call any function
+value.
+
+<!-- doctest-expect-error: E0380 -->
+```iron
+var served = 0
+
+func count_one() {
+    served = served + 1
+}
+
+//iron:borrow
+func serve(on_request: func() -> Void) {
+    val t = spawn("worker") {
+        on_request()
+        return 0
+    }
+    served = served + 1
+    await t
+}
+
+func main() {
+    serve(count_one)
+}
+```
+
+With `on_request: threadsafe func() -> Void` the task may make the call.
+The value is then checked where it is made (`E0840`): a closure given
+there may capture only values that are thread-safe and immutable. What a
+`threadsafe` function does to globals is not checked there (6.9.12).
+<!-- /unreleased -->
 
 A global of a library that the program uses through the library's stub
 has no declaration in the program, and the program sees none of the
@@ -6804,6 +6846,7 @@ given, and the caller is checked against that:
 | `replaces(a>b)` | beside `a>b`: what `b` held before the call is gone when it returns, without having been read, and `b` holds what `a` carries. A setter of the only field that can hold a pointer, which the compiler finds for itself when the assignment is the last thing the method does on every path; `MutexGuard.set` is `value>self, replaces(value>self)`. A local it is called on stops borrowing from what it was given before |
 | `calls(f)`, `calls(f: a b)` | it may call `f` in any parameter position and use `a` and `b` afterwards. These later uses are recorded for the first 64 slots, counting the receiver. |
 | `globals(guarded)` | it reaches a global that is a lock, a channel or an atomic |
+| <!-- unreleased -->`calls-unfollowed` | it calls, itself or through what it calls, a function value of a plain `func` type that is not one of its parameters, not a named function and not a lambda: one held by a field, a global, a list element, a `var` or the result of a call. A task may not call it (6.9.8)<!-- /unreleased --> |
 | `detaches` | it starts a task that may still be running when it returns (below) |
 | `main-thread` | it must run on the main thread: a task may not call it (6.9.8) |
 | `none` | the default: it uses its arguments during the call and keeps nothing |
@@ -7248,13 +7291,22 @@ body. It is not a proof about the program, for these reasons:
   - A pointer into a `shared` object whose handles may live outside the
     function or whose last local holder is uncertain (section 6.9.5).
     A sole handle in the single handle field of a local is also followed.
-  - A function value whose function the code that runs it cannot see: one
+  - <!-- unreleased -->A function value whose function the code that runs it cannot see: one
+    read from a `var`, a field, a list element or a global, the result of
+    a call, a parameter of a lambda. A loop
+    over a list is accepted when such a value changes the list, and stops
+    at the list's run-time check. A task may call one only when its type
+    is `threadsafe func` (6.9.8), and what a `threadsafe` function does
+    to globals is not followed: a named function that writes a global
+    without a lock may be stored where a `threadsafe func` is declared,
+    and a task or foreign code that calls it there is accepted, which is
+    a data race when another thread uses the global.<!-- /unreleased --><!-- released: A function value whose function the code that runs it cannot see: one
     read from a `var`, a field, a list element or a global, the result of
     a call, a parameter of a lambda, and, in a task, a parameter of the
     function around it. A loop
     over a list is accepted when such a value changes the list, and stops
     at the list's run-time check; a task that calls one is accepted when
-    it touches a global another thread writes, which is a data race.
+    it touches a global another thread writes, which is a data race. -->
   - A second name of an object that is not a followed copy of a handle
     (6.9.7): a local copy of a global `var` handle when a statement after
     it in its block may assign the global, awaits a task, or mentions the

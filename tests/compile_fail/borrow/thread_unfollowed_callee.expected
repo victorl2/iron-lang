@@ -1,0 +1,1 @@
+error[E0380]: task `w` calls `fire_twice`, which calls a function value that is not `threadsafe` (in `Hooks.fire`)

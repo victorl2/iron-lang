@@ -1,0 +1,1 @@
+error[E0380]: task `w` calls `hook`, a function value that is not `threadsafe`

@@ -1,0 +1,25 @@
+-- B7 (#1763): a task gives a function value it cannot follow to a
+-- `threadsafe` function value, which may call what it is given.
+var counter: Int = 0
+
+func bump() {
+    counter = counter + 1
+}
+
+func run(f: func() -> Void) {
+    f()
+}
+
+//iron:borrow
+func start(runner: threadsafe func(func() -> Void) -> Void, cb: func() -> Void) {
+    val t = spawn("w") {
+        runner(cb)
+        return 1
+    }
+    counter = counter + 1
+    println("{await t}")
+}
+
+func main() {
+    start(run, bump)
+}

@@ -1,0 +1,21 @@
+-- B7 (#1763): a task calls a function held by a field.
+var counter: Int = 0
+
+func bump() {
+    counter = counter + 1
+}
+
+object Hooks {
+    val on_tick: func() -> Void
+}
+
+//iron:borrow
+func main() {
+    val h = Hooks(bump)
+    val t = spawn("w") {
+        h.on_tick()
+        return 1
+    }
+    counter = counter + 1
+    println("{await t}")
+}

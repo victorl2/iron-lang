@@ -166,6 +166,12 @@ typedef struct Iron_BorrowSummary {
      * (iron_borrow_global_holds_handle). Inferred only; B7 reads it: a
      * handle to the same object may be held outside the lock (#1318). */
     bool                     handle_lock;
+    /* It runs, itself or through what it calls, a function value that
+     * nothing in it shows the function of, whatever the value's type
+     * (iron_borrow_call_runs_unknown). Inferred only; B7's rule for a lock
+     * global that holds a handle reads it: the function run may be one
+     * that uses such a lock (#1318, #1763). */
+    bool                     runs_unknown;
     /* It must run on the main thread, itself or through what it calls
      * outside a closure or a task of its own: the label of the function
      * that says so (`Window.init`), NULL when it runs anywhere. A library
@@ -173,6 +179,13 @@ typedef struct Iron_BorrowSummary {
      * in the hint syntax `main-thread`; a task is never the main thread
      * (B7). */
     const char              *main_thread;
+    /* It calls, itself or through what it calls, a function value that
+     * nothing shows the function of and whose type carries no promise
+     * (iron_borrow_call_unfollowed): the label of the function that makes
+     * the call, NULL when it makes none. In the hint syntax
+     * `calls-unfollowed`. B7 reads it: a task may not make such a call
+     * (#1763). */
+    const char              *unfollowed_call;
     /* Body-proven: a single integer return computed from value parameters
      * and literals. An opaque or effect-free declaration is insufficient. */
     bool                     integer_function;
@@ -356,6 +369,40 @@ const Iron_Node *iron_borrow_callee_of(const Iron_BorrowSummaries *table, const 
  * function wherever it is named. NULL for anything else: a `var`, a
  * global, a field, an element, the result of a call. */
 const Iron_Node *iron_borrow_function_value(const Iron_Node *e);
+/* A function value that is not followed (#1763): its type is a function
+ * type without `threadsafe`, it is not read from a field declared
+ * `threadsafe`, and it is neither a named function, nor a lambda, nor a
+ * `val` bound to one, nor a parameter of `owner` (which a caller follows
+ * through the summary's `calls`). With `owner` NULL every parameter is
+ * unfollowed: a task is checked where it is written, and what the
+ * function around it is given is not in view there. */
+bool iron_borrow_unfollowed_value(const Iron_Node *e, const Iron_Node *owner);
+/* Does the call run a function value that is not followed, or hand one to
+ * something that may run it? The callee itself (`f()`, `fs[0]()`,
+ * `make()()`, `h.field()`); an argument in a slot the callee's summary
+ * `calls`; and an argument that is a function value, a named function and
+ * a lambda aside, of a call whose callee is itself a value, which may run
+ * what it is given. `*what` is the expression (the call for a field
+ * called as `h.f()`). */
+/* Does the call run a function value: a callee that is not a function or
+ * a method named at the call (`f()`, `fs[0]()`, `make()()`, a field called
+ * as `h.f()`)? `*held` is then the function it is where the code shows it
+ * (iron_borrow_function_value: a named function behind a `val`, a lambda,
+ * a parameter), NULL when nothing does. */
+bool iron_borrow_value_call(const Iron_BorrowSummaries *table, const Iron_Node *call,
+                            const Iron_Node **held);
+/* Does the call run a function value that the function `owner` does not
+ * show the function of: iron_borrow_value_call with nothing held, or a
+ * parameter that is not one of `owner` (of a lambda)? A parameter of
+ * `owner` is the caller's to answer for. */
+bool iron_borrow_call_runs_unknown(const Iron_BorrowSummaries *table, const Iron_Node *call,
+                                   const Iron_Node *owner);
+/* Notes that `caller` makes such a call itself; false when the summary
+ * already has the fact. */
+bool iron_borrow_summary_set_unfollowed(Iron_BorrowSummary *s, const Iron_Node *caller,
+                                        Iron_Arena *arena);
+bool iron_borrow_call_unfollowed(const Iron_BorrowSummaries *table, const Iron_Node *call,
+                                 const Iron_Node *owner, const Iron_Node **what);
 /* The lambda a name is bound to (iron_borrow_function_value through a
  * `val`), NULL for a lambda written in place and for anything else. */
 const Iron_Node *iron_borrow_bound_lambda(const Iron_Node *e);

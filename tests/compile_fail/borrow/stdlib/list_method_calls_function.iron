@@ -1,0 +1,18 @@
+-- `[T].forEach`, `[T].map`, `[T].filter` and `[T].reduce` call the
+-- function they are given (`calls(f)`, #1763): one that changes a list is
+-- a change of that list where the method is called, here under a loop
+-- over it.
+var items: [Int] = [1, 2]
+
+func wipe(x: Int) {
+    items = []
+}
+
+//iron:borrow
+func main() {
+    val other = [1]
+    for it in items {
+        other.forEach(wipe)
+        println("{it}")
+    }
+}

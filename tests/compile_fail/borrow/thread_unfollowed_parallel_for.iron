@@ -1,0 +1,19 @@
+-- B7 (#1763): the body of a parallel `for` calls a parameter of the
+-- function around it.
+var counter: Int = 0
+
+func bump() {
+    counter = counter + 1
+}
+
+//iron:borrow
+func each(cb: func() -> Void) {
+    for i in range(4) parallel {
+        cb()
+    }
+}
+
+func main() {
+    each(bump)
+    println("{counter}")
+}

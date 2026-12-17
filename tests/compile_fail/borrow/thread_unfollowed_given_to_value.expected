@@ -1,0 +1,1 @@
+error[E0380]: task `w` gives `cb`, a function value that is not `threadsafe`, to a callee that may call it

@@ -1,0 +1,27 @@
+-- B7 (#1763): a task gives an element of a list of functions to a method
+-- of the list type that the runtime provides, and to a function that
+-- hands its parameter to that method. The method calls what it is given.
+var counter: Int = 0
+
+func bump(x: Int) -> Int {
+    counter = counter + 1
+    return x
+}
+
+func mapped(xs: [Int], f: func(Int) -> Int) -> [Int] {
+    return xs.map(f)
+}
+
+//iron:borrow
+func main() {
+    val xs = [1, 2]
+    val fs: [func(Int) -> Int] = [bump]
+    val t = spawn("w") {
+        return xs.map(fs[0]).len()
+    }
+    val u = spawn("v") {
+        return mapped(xs, fs[0]).len()
+    }
+    counter = counter + 1
+    println("{await t} {await u}")
+}

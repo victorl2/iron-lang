@@ -1440,14 +1440,97 @@ static const LockGlobal *lock_globals(const Ctx *cc) {
     return c->lock_globals;
 }
 
+/* May the call use what a lock global holds (#1318)? Its callee does when
+ * its summary says so (`handle_lock`). A function value does when the
+ * function it is does (#1763): a named function behind a `val`, a lambda
+ * whose body makes such a call, and any value nothing shows the function
+ * of, whatever its type: a parameter, a field, an element, the result of
+ * a call. So does a callee that runs such a value itself (`runs_unknown`
+ * in its summary), and a call that is given a function which does, since
+ * nothing says the callee does not run it. */
+static bool call_uses_lock_global(const Ctx *c, const Iron_Node *call, int depth);
+
+typedef struct {
+    const Ctx *c;
+    int depth;
+    bool found;
+} LockCalls;
+
+static bool lock_calls_visit(Iron_Visitor *v, Iron_Node *n) {
+    LockCalls *k = v->ctx;
+    if (k->found) return false;
+    if ((n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL ||
+         n->kind == IRON_NODE_CONSTRUCT) && call_uses_lock_global(k->c, n, k->depth + 1))
+        k->found = true;
+    return !k->found;
+}
+
+/* `f`: what iron_borrow_function_value says a function-typed value is. */
+static bool function_uses_lock_global(const Ctx *c, const Iron_Node *f, int depth) {
+    if (!f || f->kind == IRON_NODE_PARAM || depth > 8) return true;
+    if (f->kind == IRON_NODE_FUNC_DECL) {
+        const Iron_BorrowSummary *s = iron_borrow_summary_of(c->summaries, f);
+        return s && (s->handle_lock || s->runs_unknown);
+    }
+    if (f->kind != IRON_NODE_LAMBDA) return true;
+    if (!((const Iron_LambdaExpr *)f)->body) return false;
+    LockCalls k = { c, depth, false };
+    Iron_Visitor v = { &k, lock_calls_visit, NULL };
+    iron_ast_walk(((const Iron_LambdaExpr *)f)->body, &v);
+    return k.found;
+}
+
+static bool call_uses_lock_global(const Ctx *c, const Iron_Node *call, int depth) {
+    const Iron_Node *d = iron_borrow_call_target(c->summaries, call);
+    const Iron_BorrowSummary *s = d ? iron_borrow_summary_of(c->summaries, d) : NULL;
+    if (s && (s->handle_lock || s->runs_unknown)) return true;
+    const Iron_Node *held = NULL;
+    if (iron_borrow_value_call(c->summaries, call, &held) &&
+        function_uses_lock_global(c, held, depth))
+        return true;
+    Iron_Node **args = NULL;
+    int argc = 0;
+    if (call->kind == IRON_NODE_CALL) {
+        const Iron_CallExpr *ce = (const Iron_CallExpr *)call;
+        if (ce->desugared || ce->is_primitive_cast) return false;
+        args = ce->args;
+        argc = ce->arg_count;
+    } else if (call->kind == IRON_NODE_METHOD_CALL) {
+        args = ((const Iron_MethodCallExpr *)call)->args;
+        argc = ((const Iron_MethodCallExpr *)call)->arg_count;
+    } else if (call->kind == IRON_NODE_CONSTRUCT) {
+        if (((const Iron_ConstructExpr *)call)->desugared) return false;
+        args = ((const Iron_ConstructExpr *)call)->args;
+        argc = ((const Iron_ConstructExpr *)call)->arg_count;
+    }
+    for (int i = 0; i < argc; i++) {
+        const Iron_Type *t = args[i] ? ((const Iron_ExprNode *)args[i])->resolved_type : NULL;
+        while (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+        if (!t || t->kind != IRON_TYPE_FUNC) continue;
+        if (args[i]->kind == IRON_NODE_IDENT) {
+            /* A name that is no binding is a function of the program or a
+             * built-in one. */
+            const Iron_Symbol *sym = ((const Iron_Ident *)args[i])->resolved_sym;
+            const Iron_Node *fd = sym ? sym->decl_node : NULL;
+            if (!sym) continue;
+            if (sym->sym_kind == IRON_SYM_FUNCTION) {
+                if (fd && fd->kind == IRON_NODE_FUNC_DECL &&
+                    function_uses_lock_global(c, fd, depth))
+                    return true;
+                continue;
+            }
+        }
+        if (function_uses_lock_global(c, iron_borrow_function_value(args[i]), depth)) return true;
+    }
+    return false;
+}
+
 /* A callee that reaches a guarded global may use what any lock global
  * holds, under that lock: a handle to the same object may be held outside
  * the lock (`store.lock().set(cell)`), and nothing else shows the callee's
  * access (#1318). */
 static void global_lock_accesses(const Ctx *c, const Iron_Node *call, CallAccess **out) {
-    const Iron_Node *d = iron_borrow_call_target(c->summaries, call);
-    const Iron_BorrowSummary *s = d ? iron_borrow_summary_of(c->summaries, d) : NULL;
-    if (!s || !s->handle_lock) return;
+    if (!arrlen(lock_globals(c)) || !call_uses_lock_global(c, call, 0)) return;
     const LockGlobal *locks = lock_globals(c);
     for (ptrdiff_t g = 0; g < arrlen(locks); g++) {
         const void **types = NULL, **seen = NULL;
@@ -2147,9 +2230,7 @@ static bool task_uses_visit(Iron_Visitor *v, Iron_Node *n) {
     if ((u->after || u->nested) && (n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL)) {
         /* A function that uses what a lock global holds: a handle to that
          * object may be held outside the lock (#1318). */
-        const Iron_Node *d = iron_borrow_call_target(u->c->summaries, n);
-        const Iron_BorrowSummary *s = d ? iron_borrow_summary_of(u->c->summaries, d) : NULL;
-        if (s && s->handle_lock) u->bad = true;
+        if (arrlen(lock_globals(u->c)) && call_uses_lock_global(u->c, n, 0)) u->bad = true;
     }
     if (n->kind == IRON_NODE_FIELD_ACCESS) {
         const Iron_FieldAccess *fa = (const Iron_FieldAccess *)n;
@@ -4035,6 +4116,55 @@ static void check_block_globals(Ctx *c, const Iron_Node *node) {
     arrfree(blocks);
 }
 
+/* A function value the task runs that nothing here shows the function of
+ * (#1763): one read from a `var`, a field, a list element or a global, the
+ * result of a call, a parameter of a lambda, a parameter of the function
+ * around the task. What it does to globals is not known where the task
+ * is, so the task may run it only when its type is `threadsafe func`,
+ * which is checked where the value is made. The same for one the task
+ * hands to a callee that calls it. */
+static const char *value_label(const Iron_Node *e, bool field_call, char *buf, size_t n) {
+    if (e->kind == IRON_NODE_IDENT)
+        snprintf(buf, n, "`%s`", ((const Iron_Ident *)e)->name);
+    else if (e->kind == IRON_NODE_FIELD_ACCESS)
+        snprintf(buf, n, "the field `%s`", ((const Iron_FieldAccess *)e)->field);
+    else if (field_call)        /* `h.f()`: the call itself stands for the field */
+        snprintf(buf, n, "the field `%s`", ((const Iron_MethodCallExpr *)e)->method);
+    else if (e->kind == IRON_NODE_INDEX)
+        snprintf(buf, n, "an element of a collection");
+    else if (e->kind == IRON_NODE_CALL || e->kind == IRON_NODE_METHOD_CALL)
+        snprintf(buf, n, "the result of a call");
+    else
+        snprintf(buf, n, "a function value");
+    return buf;
+}
+
+#define UNFOLLOWED_HELP                                                              \
+    "give the value the type `threadsafe func`, which is checked where the value "   \
+    "is made, or call a function by its name"
+
+static void check_unfollowed_call(Ctx *c, const Iron_Node *call) {
+    const Iron_Node *what = NULL;
+    if (!iron_borrow_call_unfollowed(c->summaries, call, NULL, &what) || !what) return;
+    if (!report_once(c, what)) return;
+    const Iron_Node *task = c->tasks[arrlen(c->tasks) - 1];
+    char who[160], name[200], msg[640];
+    Iron_Span none;
+    memset(&none, 0, sizeof(none));
+    task_name(task, who, sizeof(who));
+    value_label(what, what == call && call->kind == IRON_NODE_METHOD_CALL, name, sizeof(name));
+    bool callee = what == call ||
+                  (call->kind == IRON_NODE_CALL && ((const Iron_CallExpr *)call)->callee == what);
+    snprintf(msg, sizeof(msg),
+             "%s %s %s, a function value that is not `threadsafe`%s: the function it holds is "
+             "not in view here, and it may use a global without a lock",
+             who, callee ? "calls" : "gives", name, callee ? "" : ", to a callee that may call it");
+    iron_borrow_violation_labeled(c->fn, c->arena, c->diags, IRON_ERR_BORROW_GLOBAL_RACE,
+                                  what->span, msg,
+                                  callee ? "called by the task here" : "given by the task here",
+                                  none, NULL, UNFOLLOWED_HELP);
+}
+
 /* `block`: `callee` is a `drop` or `copy` block that a value at `call` may
  * run, not a function the task calls there. */
 static void check_callee_globals(Ctx *c, const Iron_Node *call, const Iron_Node *callee,
@@ -4074,6 +4204,22 @@ static void check_callee_globals(Ctx *c, const Iron_Node *call, const Iron_Node 
             s->declared ? "its summary says so" : NULL,
             "make the call from the main thread, and give the task only the work that does "
             "not need it");
+    }
+
+    /* A callee that runs a function value nothing shows the function of:
+     * the task runs it (#1763). */
+    if (s->unfollowed_call && report_once(c, callee)) {
+        in[0] = '\0';
+        if (strcmp(s->unfollowed_call, name) != 0)
+            snprintf(in, sizeof(in), " (in `%s`)", s->unfollowed_call);
+        snprintf(msg, sizeof(msg),
+                 "%s %s, which calls a function value that is not `threadsafe`%s: the function "
+                 "it holds is not in view there, and it may use a global without a lock",
+                 who, act, in);
+        iron_borrow_violation_labeled(
+            c->fn, c->arena, c->diags, IRON_ERR_BORROW_GLOBAL_RACE, call->span, msg, here,
+            s->declared ? s->hint_span : none, s->declared ? "its summary says so" : NULL,
+            UNFOLLOWED_HELP);
     }
 
     for (int pass = 0; pass < 2; pass++) {
@@ -4204,11 +4350,13 @@ static void task_node_globals(Ctx *c, Iron_Node *node) {
             if (!ce->desugared && ce->callee && ce->callee->kind == IRON_NODE_IDENT)
                 hmput(c->called_idents, (const Iron_Node *)ce->callee, 1);
             check_call_globals(c, node);
+            check_unfollowed_call(c, node);
             break;
         }
         case IRON_NODE_METHOD_CALL:
         case IRON_NODE_CONSTRUCT:
             check_call_globals(c, node);
+            check_unfollowed_call(c, node);
             break;
         case IRON_NODE_IDENT: {
             if (hmgeti(c->seen_idents, node) >= 0) break;
