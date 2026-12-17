@@ -1,0 +1,15 @@
+-- @expected-error: E0204
+-- The program of #1586: a field of a global `var` optional under its null
+-- check, given to a `var` parameter. The global is not narrowed (#1588).
+object W {
+    var n: Int
+    init() { self.n = 1 }
+}
+func bump(var x: Int) { x += 1 }
+var o: W? = W()
+func main() {
+    if o != null {
+        bump(o.n)
+        println("{o.n}")
+    }
+}

@@ -2571,9 +2571,8 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
                 /* A global val narrowed by a null check or a type test reads
                  * its payload like a narrowed local: CAST(marker typed with
                  * the declared type). Only a val: nothing can assign it after
-                 * the check. A global var waits for the rule in #1588; the
-                 * checker keeps it narrowed across a call that assigns it,
-                 * so casting it too would read the payload of a null. */
+                 * the check. The checker does not narrow a global var
+                 * (#1588): a call or another thread may assign it. */
                 if (gdecl && gdecl->kind == IRON_NODE_VAL_DECL &&
                     !ctx->lowering_assign_target &&
                     (narrowed_is_unwrap(gd, ty) || narrowed_is_iface_view(gd, ty)))

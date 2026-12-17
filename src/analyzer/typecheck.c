@@ -257,6 +257,14 @@ typedef struct {
     /* What the function being checked does that decides whether `x is T`
      * narrows a binding other code can replace (#2022): see NarrowFacts. */
     struct NarrowFacts *narrow_facts;
+    /* A null check of a global `var` does not narrow it (#1588). The test
+     * is remembered in the narrowing map under a key of its own, and the
+     * last read of such a global inside the scope of its test is kept
+     * here: an error whose span holds that read gets a note saying why
+     * the check did not count. */
+    bool               null_refused_any;
+    const char        *null_refused_name;
+    Iron_Span          null_refused_span;
     /* Field paths (`p.f`, `self.a.b`) that are narrowed or were: whether
      * the path leaves the storage of its root (through a shared handle or
      * a pointer), and what ended the narrowing, for the diagnostic of the
@@ -1445,6 +1453,36 @@ static bool type_mentions_error(const Iron_Type *t, int depth) {
 
 /* ── Diagnostic helpers ──────────────────────────────────────────────────── */
 
+static bool span_within(Iron_Span in, Iron_Span out) {
+    if (in.line < out.line || (in.line == out.line && in.col < out.col)) return false;
+    if (in.line > out.end_line || (in.line == out.end_line && in.col > out.end_col)) return false;
+    return true;
+}
+
+/* An error was reported on an expression that reads a global `var` inside
+ * the scope of a null check of it. The check did not narrow the global
+ * (#1588), which is the likely reason for the error: say so at the read,
+ * once per read. */
+static void null_refused_note(TypeCtx *ctx, int code, Iron_Span span) {
+    const char *name = ctx->null_refused_name;
+    Iron_Span at = ctx->null_refused_span;
+    if (at.filename != span.filename &&
+        (!at.filename || !span.filename || strcmp(at.filename, span.filename) != 0))
+        return;
+    if (!span_within(at, span)) return;
+    ctx->null_refused_name = NULL;
+    char msg[384], help[384];
+    snprintf(msg, sizeof(msg),
+             "the null check of '%s' does not narrow it: '%s' is a global `var`, which any "
+             "function or thread may assign, so it may be null again here", name, name);
+    snprintf(help, sizeof(help),
+             "bind the value and test the binding: `val v = %s`, then `if v != null { ... }`; "
+             "a global `val` is narrowed by its null check", name);
+    iron_diag_emit(ctx->diags, ctx->arena, IRON_DIAG_NOTE, code, at,
+                   iron_arena_strdup(ctx->arena, msg, strlen(msg)),
+                   iron_arena_strdup(ctx->arena, help, strlen(help)));
+}
+
 static void emit_error(TypeCtx *ctx, int code, Iron_Span span,
                        const char *msg, const char *suggestion) {
     /* A generic instance is named as written (`Bag[Int]`), not by its
@@ -1462,6 +1500,7 @@ static void emit_error(TypeCtx *ctx, int code, Iron_Span span,
     }
     iron_diag_emit(ctx->diags, ctx->arena, IRON_DIAG_ERROR, code, span,
                    msg_copy, sug_copy);
+    if (ctx->null_refused_name) null_refused_note(ctx, code, span);
 }
 
 static bool types_assignable(const Iron_Type *decl_t, const Iron_Type *init_t);
@@ -4406,12 +4445,6 @@ typedef struct {
     Iron_Node   **closures;         /* stack of the closures being walked */
 } NarrowWalk;
 
-static bool span_within(Iron_Span in, Iron_Span out) {
-    if (in.line < out.line || (in.line == out.line && in.col < out.col)) return false;
-    if (in.line > out.end_line || (in.line == out.end_line && in.col > out.end_col)) return false;
-    return true;
-}
-
 static bool narrow_is_closure(Iron_Node *n) {
     return n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_SPAWN ||
            (n->kind == IRON_NODE_FOR && ((Iron_ForStmt *)n)->is_parallel);
@@ -4497,6 +4530,33 @@ static const char *narrow_refused_key(TypeCtx *ctx, const char *name) {
     k[0] = '\x01';
     memcpy(k + 1, name, n + 1);
     return k;
+}
+
+/* A global `var`: any function, and any thread, may assign it. */
+static bool sym_is_global_var(TypeCtx *ctx, const char *name, Iron_Symbol *sym) {
+    return name && sym && sym->is_mutable && sym->sym_kind == IRON_SYM_VARIABLE &&
+           ctx->global_scope && iron_scope_lookup(ctx->global_scope, name) == sym;
+}
+
+/* The key under which a null check that did not narrow a global `var` is
+ * remembered (#1588): it scopes like a narrowing. */
+#define NULL_REFUSED_TAG '\x02'
+static const char *null_refused_key(TypeCtx *ctx, const char *name) {
+    const char *k = narrow_refused_key(ctx, name);
+    if (k) ((char *)k)[0] = NULL_REFUSED_TAG;
+    return k;
+}
+
+/* Is `name`, read here, a global `var` inside the scope of a null check
+ * of it? */
+static bool null_refused_here(TypeCtx *ctx, const char *name, Iron_Symbol *sym) {
+    if (!ctx->null_refused_any || !name || shlen(ctx->narrowed) == 0) return false;
+    char rk[128];
+    size_t nlen = strlen(name);
+    if (nlen + 2 > sizeof(rk)) return false;
+    rk[0] = NULL_REFUSED_TAG;
+    memcpy(rk + 1, name, nlen + 1);
+    return narrowing_get(ctx, rk) != NULL && sym_is_global_var(ctx, name, sym);
 }
 
 static void narrow_refusal_report(TypeCtx *ctx, Iron_Span span, const char *name,
@@ -4839,6 +4899,17 @@ static void narrow_for_cond(TypeCtx *ctx, Iron_Node *cond, bool truth) {
         if (side && side->kind == IRON_NODE_IDENT) {
             Iron_Symbol *sym = tc_lookup(ctx, name);
             t = sym ? sym->type : NULL;
+            if (t && t->kind == IRON_TYPE_NULLABLE && sym_is_global_var(ctx, name, sym)) {
+                /* A global `var` is not narrowed (#1588): a call in the
+                 * block, or another thread, may assign it null after the
+                 * check. Remember the test for the note on a use that
+                 * needed it. */
+                const char *rk = null_refused_key(ctx, name);
+                (void)shdel(ctx->narrowed, name);
+                if (rk) narrowing_set(ctx, rk, t->nullable.inner);
+                ctx->null_refused_any = true;
+                return;
+            }
         } else if (side) {
             t = ((Iron_ExprNode *)side)->resolved_type;
         }
@@ -9074,6 +9145,10 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
 
             /* 1. Check narrowing map first */
             Iron_Type *narrowed = narrowing_get(ctx, id->name);
+            if (!narrowed && null_refused_here(ctx, id->name, tc_lookup(ctx, id->name))) {
+                ctx->null_refused_name = id->name;
+                ctx->null_refused_span = id->span;
+            }
             if (narrowed) {
                 result = narrowed;
                 id->resolved_type = result;
@@ -14420,7 +14495,12 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
         mark = narrowing_mark(ctx);
         narrowing_forget_paths(ctx);
     }
+    /* The note on an unnarrowed global `var` (#1588) is for an error of
+     * the statement that reads it, not for one reported later on a span
+     * that happens to hold the read. */
+    ctx->null_refused_name = NULL;
     check_stmt_node(ctx, node);
+    ctx->null_refused_name = NULL;
     if (later) {
         shfree(ctx->narrowed);
         ctx->narrowed = saved;

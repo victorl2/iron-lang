@@ -1,7 +1,7 @@
 -- A global val narrowed by a null check or a type test reads its value
 -- (#1588, #1586): each global below is printed next to a local twin, and
--- both lines must agree. A global var is not narrowed for reading yet:
--- what a check on it means is open in #1588.
+-- both lines must agree. A global var is not narrowed (#1588): see
+-- global_var_null_check_bound.iron.
 interface Sh {
     readonly func area() -> Int
 }

@@ -467,7 +467,12 @@ Comparing a `T?` that was not checked with a value (`x == 3`, `s < "a"`)
 is an error (`E0204`; `E0202` for `<`, `>`, `<=` and `>=`): check it first, as in `x != null and x == 3`. A
 binding assigned inside a loop or a closure is not
 narrowed there by an outer check, since the assignment may already have
-run. <!-- unreleased -->A check also narrows a path of fields (`p.f`, `self.a.b`) from a `val`,
+run. <!-- unreleased -->A global `var` is not narrowed by a check, in any of
+these forms: any function, and any thread, may assign it after the check,
+so a use of its value is the error it is without the check, with a note
+at the read. Bind the value first (`val v = g`) and check the binding,
+which keeps what it read whatever happens to the global. A global `val`
+is narrowed like a local. A check also narrows a path of fields (`p.f`, `self.a.b`) from a `val`,
 a read-only parameter or `self`. A field is not the block's own, so the
 narrowing of a path ends where other code may have replaced the field:
 

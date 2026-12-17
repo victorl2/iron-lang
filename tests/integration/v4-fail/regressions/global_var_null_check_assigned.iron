@@ -1,0 +1,10 @@
+-- @expected-error: E0202
+-- Assigning a value in the block does not narrow a global `var` (#1588):
+-- another thread may assign it again.
+var gi: Int? = null
+func main() {
+    if gi != null {
+        gi = 5
+        println("{gi + 1}")
+    }
+}

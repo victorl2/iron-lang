@@ -1,0 +1,8 @@
+-- @expected-error: E0202
+-- The first program of #1588: a global `var` Int? used as an Int under its
+-- null check. A global `var` is not narrowed.
+var gi: Int? = null
+func main() {
+    gi = 4
+    if gi != null { println("{gi + 1}") }
+}
