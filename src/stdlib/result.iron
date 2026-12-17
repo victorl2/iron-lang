@@ -79,3 +79,14 @@ func __opt_take[T](var __taken_place: T?) -> T? {
     __taken_place = null
     return moved
 }
+
+-- The same where a null test narrowed the place: the value the test found.
+func __opt_take_some[T](var __taken_place: T?) -> T {
+    val moved = __taken_place.take()
+    __taken_place = null
+    if moved != null {
+        return moved.take()
+    }
+    assert(false, "take() of a place that holds null")
+    return __opt_take_some(__taken_place)
+}
