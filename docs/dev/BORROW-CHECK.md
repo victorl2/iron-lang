@@ -3566,14 +3566,13 @@ so the table above is held by fixed fixtures only
 `p.take()` where `p` is a field, an element, a `var` parameter or a `var`
 global of type `T?` (T never copied implicitly) leaves `null` in `p`. No
 analysis learned a new kind of write for it. `check_value_take` in
-`typecheck.c` rewrites the method call in place into a call of a prelude
-function (`src/stdlib/result.iron`), as `rewrite_result_method` does for
-the methods of `Result`:
-
-```
-func __opt_take[T](var __taken_place: T?) -> T?        -- the place as it is
-func __opt_take_some[T](var __taken_place: T?) -> T    -- inside a null test
-```
+`typecheck.c` rewrites the method call in place into a call of one of two generic
+prelude functions (the last two of `src/stdlib/result.iron`, private to
+the library; `OPT_TAKE_FUNC` and `OPT_TAKE_SOME` in `typecheck.c`), as
+`rewrite_result_method` does for the methods of `Result`. Each takes the
+place as a `var` parameter of type `T?` and assigns `null` to it; the
+first returns the `T?` as it was, the second, used inside a null test,
+the `T`.
 
 The callee ident keeps `result_method == "take"` (the generic redirect
 copies it to the instance's ident), which is how a pass tells this call
@@ -3589,7 +3588,7 @@ parameter, which they already understood. What had to be taught:
 | `view_check.c` | the diagnostic says "take() from" |
 | `borrow_threads.c` | nothing for the take itself; the generator's `--takes` writing found that a `var` argument reached through a handle in a field was not a write there (#2168) |
 
-The one primitive is the `__taken_place.take()` in the two bodies:
+The one primitive is the `take()` of the parameter in the two bodies:
 `moves_place` on the method call, set only for that parameter name in a
 standard library file. It lowers to `$take` on the parameter's slot (a
 bitwise move with no copy and no drop) followed by `$take_check`, which
