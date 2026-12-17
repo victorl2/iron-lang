@@ -5,9 +5,7 @@ import crypto
 import encoding
 
 func h(x: String) -> String {
-    val d = Hex.decode(x)
-    assert(d.error == 0, "bad hex in fixture")
-    return d.data
+    return Hex.decode(x).expect("bad hex in fixture")
 }
 
 func kat(label: String, got: String, want: String) -> Int {

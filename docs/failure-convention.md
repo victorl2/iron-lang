@@ -79,7 +79,7 @@ lists what changes and what its error must keep; the "Status" column of
 the summary names it. The "Under the rule" column of each table is the
 proposal that issue starts from, not a decision.
 
-Each table lists the operations of one module that can fail or report absence: the signature as declared, how failure is reported today, whether that follows the rule, and the form under the rule. "Borderline" marks a case the rule does not settle by itself (`-1` where an index is expected, a failure that is deliberately ignored); borderline rows are counted under "do not". A family of operations that behave alike is one row with its count. "Not determined" marks what was not established from the code; the tables were established by reading the code; only the rows of the converted modules (number parsing, `io`, `FileHandle`, `net`, `http`, `websocket`, `Math`, `Time`, `Channel` and the refused thread of `spawn`) are also covered by tests.
+Each table lists the operations of one module that can fail or report absence: the signature as declared, how failure is reported today, whether that follows the rule, and the form under the rule. "Borderline" marks a case the rule does not settle by itself (`-1` where an index is expected, a failure that is deliberately ignored); borderline rows are counted under "do not". A family of operations that behave alike is one row with its count. "Not determined" marks what was not established from the code; the tables were established by reading the code; only the rows of the converted modules (number parsing, `io`, `FileHandle`, `net`, `http`, `websocket`, `Math`, `Time`, `Channel` and the refused thread of `spawn`, `encoding`) are also covered by tests.
 
 ### Summary
 
@@ -102,11 +102,11 @@ Each table lists the operations of one module that can fail or report absence: t
 | JSON | 74 | 59 | 15 | 15 | converted |
 | MySQL | 44 | 0 | 44 | 1 | not converted: #1885 |
 | Crypto | 30 | 0 | 30 | 17 | not converted: #1886 |
-| Encoding | 3 | 0 | 3 | 0 | not converted: #1887 |
+| Encoding | 3 | 3 | 0 | 0 | converted |
 | Raylib | 180 | 2 | 178 | 53 | not converted: #1888 |
 | ml | 3384 | 24 | 3360 | 27 | not converted: #1889 |
 | SIMD | 5 | 5 | 0 | 0 | nothing to convert |
-| Total (TLS not added) | 3935 | 274 | 3661 | 144 | |
+| Total (TLS not added) | 3935 | 277 | 3658 | 144 | |
 
 Of the 3360 ml operations that do not follow the rule, 3090 are the generated operators of `ml_ops.iron`, and almost all 3360 fail it in form only: they return the module's own `MlResult[T]` or `MlError?`, where a failure is already a separate case.
 
@@ -536,17 +536,19 @@ Of the 30, 17 are borderline (the hashing family and the random family: they pan
 | `static func rsa_encrypt_oaep(public_key_pem: String, algorithm: HashAlgorithm, plaintext: String) -> CryptoResult` | Same record. 9001 hash not available; 9002 the PEM is not an RSA public key; 9008 `RSA-OAEP setup failed`; 9005 for every failure of the encryption itself (message `the plaintext is too long for this key and hash`); 9000. The OpenSSL error queue is cleared without being read (`iron_crypto.c:65`). | violates: data readable without looking at the error | `-> Result[String, CryptoError]` |
 | `static func rsa_decrypt_oaep(private_key_pem: String, algorithm: HashAlgorithm, ciphertext: String) -> CryptoResult` | Same record. 9001; 9002 the PEM is not an unencrypted RSA private key; 9008 setup; 9004 for every failure of the decryption itself (`RSA-OAEP decryption failed`); 9000. | violates: data readable without looking at the error | `-> Result[String, CryptoError]` |
 
-### Encoding (`src/stdlib/encoding.iron`, `src/stdlib/iron_encoding.c`)
+### Encoding (`src/stdlib/encoding.iron`, `src/stdlib/iron_encoding.c`): converted
 
-Fallible operations: 3. Follow the rule: 0. Do not: 3.
+Fallible operations: 3. Follow the rule: 3. Do not: 0.
+
+The module is converted (#1887): the three decoders return `Result[String, DecodeError]`, `DecodeResult` and `DecodeResult.release` are removed, and the codes 9100..9102 no longer reach an Iron program. The rows are covered by `tests/integration/v4/7.5-stdlib/encoding_errors_bytes.iron`. The runtime's decoders return the data and record the kind of failure and its byte offset on the calling thread (`enc_fail`, `iron_encoding.c`); `Hex._result` in `encoding.iron` builds the `Result` from them, for the three decoders. The odd hex length and the truncated base64 length, which the old messages dropped, are the number of `Truncated`.
 
 The encoders (`Hex.encode`, `Base64.encode`, `Base64.url_encode`) cannot fail and are not listed.
 
 | Operation | Failure today | Verdict | Under the rule |
 |---|---|---|---|
-| `static func decode(text: String) -> DecodeResult` (on `Hex`) | Record `DecodeResult { data, error, error_message }`. On failure `data` is `""` (also the valid decoding of `""`), `error` is 9100 (a byte that is not a hex digit; checked before the length, so `"abz"` reports the `z`) or 9101 (odd length). The byte offset is known in both cases (`iron_encoding.c:80`, `:82`) but reaches the caller only inside the text of `error_message` for 9100 (`"invalid hex character at byte N"`) and not at all for 9101 (`"invalid hex length"`). | violates: data readable without looking at the error | `-> Result[String, DecodeError]` |
-| `static func decode(text: String) -> DecodeResult` (on `Base64`) | Same record. Standard alphabet, padding required, no whitespace. 9100: a byte outside the alphabet (offset in the message). 9102: an `=` before the trailing padding (offset of that `=`), or missing or wrong padding (offset is the end of the data characters). 9101: one data character left over after whole groups of four (truncated input); the offset is computed (`iron_encoding.c:163`) and then dropped by the message (`"invalid base64 length"`). `data` is `""` on failure. | violates: data readable without looking at the error | `-> Result[String, DecodeError]` |
-| `static func url_decode(text: String) -> DecodeResult` | Same record and causes as `Base64.decode` with the URL-safe alphabet; padding is optional, and 9102 is reported only when padding is present and wrong. | violates: data readable without looking at the error | `-> Result[String, DecodeError]` |
+| `static func decode(text: String) -> Result[String, DecodeError]` (on `Hex`) | `Err(DecodeError)`. A byte that is not a hex digit: `InvalidCharacter(offset)`; checked before the length, so `"abz"` is `InvalidCharacter(2)`. An odd number of digits: `Truncated(length)`. The empty text is `Ok("")`. | fine: Result | unchanged |
+| `static func decode(text: String) -> Result[String, DecodeError]` (on `Base64`) | `Err(DecodeError)`. Standard alphabet, padding required, no whitespace. A byte outside the alphabet: `InvalidCharacter(offset)`. An `=` before the trailing padding: `InvalidPadding(offset of that '=')`. One data character left over after whole groups of four: `Truncated(number of data characters)`. Missing padding, or padding that does not complete the last group: `InvalidPadding(end of the data characters)`. The causes are checked in this order. The empty text is `Ok("")`. | fine: Result | unchanged |
+| `static func url_decode(text: String) -> Result[String, DecodeError]` | `Err(DecodeError)`, the same causes as `Base64.decode` with the URL-safe alphabet; padding is optional, and `InvalidPadding` at the end of the data is reported only when padding is present and wrong. | fine: Result | unchanged |
 
 ### Raylib (`src/stdlib/raylib.iron`, `src/stdlib/iron_raylib.c`, `src/stdlib/iron_raylib_layout.c`)
 

@@ -26,11 +26,6 @@ static Iron_String repeat(const char *s, int64_t n) {
     return out;
 }
 
-static void release_decode(Iron_DecodeResult *r) {
-    iron_string_release(&r->data);
-    iron_string_release(&r->error_message);
-}
-
 static void test_alloc_and_seal_bytes(void) {
     /* inline */
     Iron_String s;
@@ -79,10 +74,10 @@ static void test_encoding(void) {
     Iron_String in = bytes("\x00\xff\x10", 3);
     Iron_String h = Iron_hex_encode(in);
     TEST_ASSERT_EQUAL_STRING("00ff10", iron_string_cstr(&h));
-    Iron_DecodeResult d = Iron_hex_decode(h);
-    TEST_ASSERT_EQUAL_INT64(0, d.error);
-    TEST_ASSERT_TRUE(iron_string_equals(&d.data, &in));
-    release_decode(&d);
+    Iron_String d = Iron_hex__decode(h);
+    TEST_ASSERT_EQUAL_INT64(0, Iron_hex__error_kind());
+    TEST_ASSERT_TRUE(iron_string_equals(&d, &in));
+    iron_string_release(&d);
     iron_string_release(&h);
 
     Iron_String b = Iron_base64_encode(in);
@@ -90,30 +85,49 @@ static void test_encoding(void) {
     iron_string_release(&b);
     Iron_String big = repeat("\xfb\xff", 100);
     Iron_String bu = Iron_base64_url_encode(big);
-    d = Iron_base64_url_decode(bu);
-    TEST_ASSERT_EQUAL_INT64(0, d.error);
-    TEST_ASSERT_TRUE(iron_string_equals(&d.data, &big));
-    release_decode(&d);
+    d = Iron_base64__url_decode(bu);
+    TEST_ASSERT_EQUAL_INT64(0, Iron_hex__error_kind());
+    TEST_ASSERT_TRUE(iron_string_equals(&d, &big));
+    iron_string_release(&d);
     iron_string_release(&bu);
     iron_string_release(&big);
     iron_string_release(&in);
 
+    /* kind 1: invalid character, with its byte offset */
     Iron_String bad = text("ab!d");
-    d = Iron_base64_decode(bad);
-    TEST_ASSERT_EQUAL_INT64(IRON_ERR_ENCODING_INVALID_CHARACTER, d.error);
-    TEST_ASSERT_EQUAL_STRING("invalid base64 character at byte 2", iron_string_cstr(&d.error_message));
-    release_decode(&d);
-    d = Iron_hex_decode(bad);
-    TEST_ASSERT_EQUAL_INT64(IRON_ERR_ENCODING_INVALID_CHARACTER, d.error);
-    release_decode(&d);
+    d = Iron_base64__decode(bad);
+    TEST_ASSERT_EQUAL_INT64(1, Iron_hex__error_kind());
+    TEST_ASSERT_EQUAL_INT64(2, Iron_hex__error_at());
+    TEST_ASSERT_EQUAL_INT64(0, iron_string_byte_len(&d));
+    iron_string_release(&d);
+    d = Iron_hex__decode(bad);
+    TEST_ASSERT_EQUAL_INT64(1, Iron_hex__error_kind());
+    TEST_ASSERT_EQUAL_INT64(2, Iron_hex__error_at());
+    iron_string_release(&d);
     iron_string_release(&bad);
-    /* a long invalid input: the output buffer is released on the error path */
+    /* kind 2: truncated, with the number of data bytes */
+    Iron_String odd = text("abc");
+    d = Iron_hex__decode(odd);
+    TEST_ASSERT_EQUAL_INT64(2, Iron_hex__error_kind());
+    TEST_ASSERT_EQUAL_INT64(3, Iron_hex__error_at());
+    iron_string_release(&d);
+    iron_string_release(&odd);
+    /* a success after a failure clears the record */
+    Iron_String good = text("00");
+    d = Iron_hex__decode(good);
+    TEST_ASSERT_EQUAL_INT64(0, Iron_hex__error_kind());
+    TEST_ASSERT_EQUAL_INT64(0, Iron_hex__error_at());
+    iron_string_release(&d);
+    iron_string_release(&good);
+    /* kind 3, on a long invalid input: the output buffer is released on
+     * the error path */
     Iron_String long_bad = repeat("QUJD", 500);
     Iron_String tail = text("Q=Q=");
     Iron_String joined = iron_string_concat(&long_bad, &tail);
-    d = Iron_base64_decode(joined);
-    TEST_ASSERT_EQUAL_INT64(IRON_ERR_ENCODING_INVALID_PADDING, d.error);
-    release_decode(&d);
+    d = Iron_base64__decode(joined);
+    TEST_ASSERT_EQUAL_INT64(3, Iron_hex__error_kind());
+    TEST_ASSERT_EQUAL_INT64(2001, Iron_hex__error_at());
+    iron_string_release(&d);
     iron_string_release(&joined);
     iron_string_release(&tail);
     iron_string_release(&long_bad);

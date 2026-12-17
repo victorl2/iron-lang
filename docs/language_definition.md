@@ -10494,8 +10494,10 @@ The cryptography modules are documented in [docs/crypto.md](crypto.md).
 Binary data is a `String` (strings hold arbitrary bytes; measure and cut it
 with `byte_len` and `byte_slice`). `encoding` provides `Hex.encode`,
 `Hex.decode`, `Base64.encode`, `Base64.decode`, `Base64.url_encode` and
-`Base64.url_decode`; decoders return `DecodeResult { data: String, error:
-Int, error_message: String }`. `crypto` provides digests
+`Base64.url_decode`; decoders return <!-- unreleased -->`Result[String, DecodeError]`: the
+decoded bytes, or which of `InvalidCharacter(Int)`, `Truncated(Int)` and
+`InvalidPadding(Int)` is wrong with the text, with its byte offset<!-- /unreleased --><!-- released: `DecodeResult { data: String, error:
+Int, error_message: String }` -->. `crypto` provides digests
 (`Crypto.hash(HashAlgorithm.Sha256, data)`, `Crypto.sha256(data)`, ... and
 the streaming `Hasher.new(alg)` / `Hasher.hmac(alg, key)` with `update` and
 `finish`), `Crypto.hmac`, `Crypto.hkdf`, `Crypto.pbkdf2`, `Crypto.scrypt`,

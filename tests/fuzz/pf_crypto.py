@@ -37,7 +37,20 @@ SHORT = {'Sha1': 'sha1', 'Sha224': 'sha224', 'Sha256': 'sha256', 'Sha384': 'sha3
          'Sha512': 'sha512', 'Sha3_256': 'sha3_256', 'Sha3_512': 'sha3_512', 'Md5': 'md5'}
 
 HELPERS = '''func bytes_of(hex: String) -> String {
-    return Hex.decode(hex).data
+    return Hex.decode(hex).expect("valid hex")
+}
+
+-- A decoder's result as one line: the bytes as hex, or the variant of
+-- the DecodeError and its number.
+func decoded(r: Result[String, DecodeError]) -> String {
+    return match r {
+        Result.Ok(data) -> "ok {Hex.encode(data)}"
+        Result.Err(e) -> match e {
+            DecodeError.InvalidCharacter(at) -> "InvalidCharacter({at})"
+            DecodeError.Truncated(n) -> "Truncated({n})"
+            DecodeError.InvalidPadding(at) -> "InvalidPadding({at})"
+        }
+    }
 }
 '''
 
@@ -56,11 +69,11 @@ def hkdf(name, ikm, salt, info, length):
 
 
 def b64_decode_model(text, url, require_pad):
-    """(error, data, message) as iron_encoding.c decodes text."""
+    """(error, data) as iron_encoding.c decodes text: the error is '' or the
+    DecodeError as the helper `decoded` prints it."""
     alpha = ('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789' +
              ('-_' if url else '+/'))
     b = text
-    what = 'base64url' if url else 'base64'
     data_len, pad = len(b), 0
     while data_len > 0 and b[data_len - 1] == '=' and pad < 2:
         data_len -= 1
@@ -68,15 +81,15 @@ def b64_decode_model(text, url, require_pad):
     for i in range(data_len):
         if b[i] not in alpha:
             if b[i] == '=':
-                return 9102, b'', f'invalid {what} padding at byte {i}'
-            return 9100, b'', f'invalid {what} character at byte {i}'
+                return f'InvalidPadding({i})', b''
+            return f'InvalidCharacter({i})', b''
     rem = data_len % 4
     if rem == 1:
-        return 9101, b'', f'invalid {what} length'
+        return f'Truncated({data_len})', b''
     if pad > 0 or require_pad:
         want = 0 if rem == 0 else 4 - rem
         if pad != want:
-            return 9102, b'', f'invalid {what} padding at byte {data_len}'
+            return f'InvalidPadding({data_len})', b''
     vals = [alpha.index(c) for c in b[:data_len]]
     out = bytearray()
     i = 0
@@ -90,16 +103,16 @@ def b64_decode_model(text, url, require_pad):
     elif rem == 3:
         v = (vals[i] << 18) | (vals[i + 1] << 12) | (vals[i + 2] << 6)
         out += bytes([(v >> 16) & 255, (v >> 8) & 255])
-    return 0, bytes(out), ''
+    return '', bytes(out)
 
 
 def hex_decode_model(text):
     for i, c in enumerate(text):
         if c not in '0123456789abcdefABCDEF':
-            return 9100, b'', f'invalid hex character at byte {i}'
+            return f'InvalidCharacter({i})', b''
     if len(text) % 2:
-        return 9101, b'', 'invalid hex length'
-    return 0, bytes.fromhex(text), ''
+        return f'Truncated({len(text)})', b''
+    return '', bytes.fromhex(text)
 
 
 class CryptoGen(SegProgram):
@@ -400,13 +413,11 @@ class CryptoGen(SegProgram):
             else:
                 t = self.corrupt(txt, None)
             if enc == 'Hex':
-                err, got, msg = hex_decode_model(t)
+                err, got = hex_decode_model(t)
             else:
-                err, got, msg = b64_decode_model(t, enc == 'Base64url', enc == 'Base64')
-            res = self.fresh('res')
-            lines += [f'val {res} = {fn}({iron_lit(t)})',
-                      f'println("{{{res}.error}} {{Hex.encode({res}.data)}} {{{res}.error_message}}")']
-            out.append(f'{err} {got.hex()} {msg}')
+                err, got = b64_decode_model(t, enc == 'Base64url', enc == 'Base64')
+            lines.append(f'println(decoded({fn}({iron_lit(t)})))')
+            out.append(err or f'ok {got.hex()}')
         return Seg(lines, out)
 
     # ------------------------------------------------------------ misc

@@ -1,18 +1,32 @@
 hex upper: ok deadbeef
-hex odd: 9101 invalid hex length
-hex char: 9100 invalid hex character at byte 2
-hex space: 9100 invalid hex character at byte 2
+hex odd: Truncated(3) Truncated(1)
+hex char first: InvalidCharacter(0)
+hex char middle: InvalidCharacter(2)
+hex char last: InvalidCharacter(3)
+hex char before odd: InvalidCharacter(2)
+hex space: InvalidCharacter(2)
+hex high byte: InvalidCharacter(2)
 hex empty: ok 
-b64 no padding: 9102 invalid base64 padding at byte 6
-b64 bad padding: 9102 invalid base64 padding at byte 6
-b64 extra padding: 9102 invalid base64 padding at byte 4
-b64 padding inside: 9102 invalid base64 padding at byte 2
-b64 url alphabet: 9100 invalid base64 character at byte 0
-b64 whitespace: 9100 invalid base64 character at byte 4
-b64 length: 9101 invalid base64 length
-b64url std alphabet: 9100 invalid base64url character at byte 0
-b64url padded: ok 666f6f62 9102 invalid base64url padding at byte 6
+b64 char: InvalidCharacter(3) InvalidCharacter(0)
+b64 no padding: InvalidPadding(6)
+b64 bad padding: InvalidPadding(6)
+b64 extra padding: InvalidPadding(4)
+b64 padding only: InvalidPadding(0) InvalidPadding(0)
+b64 padding inside: InvalidPadding(2)
+b64 url alphabet: InvalidCharacter(0)
+b64 whitespace: InvalidCharacter(4)
+b64 length: Truncated(5) InvalidPadding(5)
+b64 empty: ok 
+b64url std alphabet: InvalidCharacter(0)
+b64url unpadded: ok 666f6f62 ok 666f6f6261
+b64url padded: ok 666f6f62 InvalidPadding(6)
+b64url padding: InvalidPadding(4) InvalidPadding(2)
+b64url length: Truncated(5)
+b64url empty: ok 
 b64 trailing bits: ok 66
+after failure: InvalidCharacter(0) ok 00 InvalidPadding(2) ok 
+try: ok 6162 Truncated(1) InvalidPadding(2)
+methods: true true [fallback] []
 all bytes: 256
 hex round trip: true 512
 b64 round trip: true 344

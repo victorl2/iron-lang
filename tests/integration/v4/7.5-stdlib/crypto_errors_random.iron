@@ -97,11 +97,11 @@ func main() {
     println("random_int full range: {wide < 9223372036854775807}")
     val t = Crypto.random_token(32)
     val decoded = Base64.url_decode(t)
-    println("token: {t.byte_len()} {decoded.error} {decoded.data.byte_len()} {t != Crypto.random_token(32)} [{Crypto.random_token(0)}]")
+    println("token: {t.byte_len()} {decoded.is_ok()} {decoded.value_or("").byte_len()} {t != Crypto.random_token(32)} [{Crypto.random_token(0)}]")
 
     -- Constant-time equality and xor.
     println("equal: {Crypto.constant_time_equal("abc", "abc")} {Crypto.constant_time_equal("abc", "abd")} {Crypto.constant_time_equal("abc", "ab")} {Crypto.constant_time_equal("", "")}")
-    println("xor: {Hex.encode(Crypto.xor(Hex.decode("00ff0f").data, Hex.decode("ff").data))} {Hex.encode(Crypto.xor(Hex.decode("01020304").data, Hex.decode("0101").data))} {Crypto.xor("same", "")}")
+    println("xor: {Hex.encode(Crypto.xor(Hex.decode("00ff0f").expect("valid hex"), Hex.decode("ff").expect("valid hex")))} {Hex.encode(Crypto.xor(Hex.decode("01020304").expect("valid hex"), Hex.decode("0101").expect("valid hex")))} {Crypto.xor("same", "")}")
     val pad = Crypto.random_bytes(13)
     println("xor twice: {Crypto.xor(Crypto.xor("round trip text", pad), pad)}")
 }
