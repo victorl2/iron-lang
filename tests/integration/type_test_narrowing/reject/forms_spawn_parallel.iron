@@ -1,0 +1,40 @@
+-- A spawn block and a parallel for hold the `var`s they name as a closure
+-- does: a `var` one of them names is not narrowed by `is` (#2031, #2022). (A task
+-- or a parallel body that assigns the `var` is an error of its own.)
+interface Shape {
+    readonly func area() -> Int
+}
+object Circle impl Shape {
+    val r: Int
+    val marks: [Int]
+    readonly func area() -> Int { return self.r }
+    readonly func rim() -> Int { return self.r * 6 }
+}
+object Square impl Shape {
+    val s: Int
+    val t: Int
+    val u: Int
+    readonly func area() -> Int { return self.s }
+}
+func run(f: func() -> Void) { f() }
+func spawned() {
+    var sh: Shape = Circle(3, [1, 2, 3])
+    val t = spawn("look") { println("{sh.area()}") }
+    if sh is Circle {
+        println("{sh.marks.sum()}") // E0348
+    }
+    await t
+}
+func in_parallel(xs: [Int]) {
+    var sh: Shape = Circle(3, [1, 2, 3])
+    for x in xs parallel {
+        if x == 1 { println("{sh.area()}") }
+    }
+    if sh is Circle {
+        println("{sh.marks.sum()}") // E0348
+    }
+}
+func main() {
+    spawned()
+    in_parallel([1, 2])
+}
