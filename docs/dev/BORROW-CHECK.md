@@ -3146,11 +3146,12 @@ source and the values do not go down in step, the list or the handle is
 kept. A handle that is itself the
 receiver of a built-in method (a `shared` map, lock or channel read from an
 element) is an operand given by value and is retained by `note_operand`.
-Not covered: a method that changes its receiver called on an element read
-out of a temporary (`same(h).items[0].bump(..)`), which is given a copy
-whatever the arguments do (#2256, the `temporary` line of the unkept
-list), and a place in a `heap` or arena list bound to a name, whose handle
-carries a generation that the call checks.
+A place behind a handle that an expression made for the statement
+(`same(h).items[0].bump(..)`) starts at a slot that holds the handle
+(`place_handle_begin`, #2029) and is kept like one that starts at a
+binding: the list is pinned, and the handle is released at the end of the
+statement. Not covered: a place in a `heap` or arena list bound to a name,
+whose handle carries a generation that the call checks.
 
 When an operand is not kept (`operand_needs_hold`), each fact read from the
 operation's own source:

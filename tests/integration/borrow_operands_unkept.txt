@@ -7,11 +7,6 @@
 # fails when a fixture listed here stops reading freed memory, so the list
 # only shrinks.
 #
-# A method that changes its receiver, called on an element read out of a
-# temporary: the method is given a copy of the element and the copy is
-# dropped twice, whatever the arguments do (#2256). Not the by-address
-# shape of #2008, which is kept: the place is a temporary of the call.
-operand_receiver_through_call_result temporary
 # A built-in operation runs a `drop` or `copy` block that changes the
 # collection it is working on.
 operand_clear_runs_drop block
