@@ -41,6 +41,7 @@ operand_interface_element_reversed reversed
 # object given beside the operand (#2050): the same kinds, the same reason.
 operand_callee_copy_block kind
 operand_carried_copy_block kind
+operand_carried_enum_interface_in_element kind
 operand_callee_object_fields kind
 operand_callee_optional_list kind
 operand_callee_optional_map kind

@@ -2605,7 +2605,10 @@ set, an optional list or map, an object that owns a list or a map, holds
 an interface value or has a `copy` or `drop` block, also as the receiver
 of a `readonly` method; #2027). For these it makes no difference whether
 the callee assigns the place itself or runs a function value it was
-handed inside an object (`operand_carried_copy_block`).
+handed inside an object (`operand_carried_copy_block`). An enum whose
+payload is an interface value is one more, when it is read from an element
+of a list: an enum in an element is kept by a copy, and an interface value
+is not copied implicitly (`operand_carried_enum_interface_in_element`).
 
 **An interface value (#2023).** It is lent as the bytes of the place, like
 an object, and may not be copied implicitly, so before #2023 nothing kept

@@ -1,0 +1,32 @@
+-- #2050, not kept: an enum whose payload is an interface value, read from
+-- an element of a list and lent by value to a function that replaces the
+-- list. An enum in an element is kept by a copy, so that a callee may grow
+-- the list, and an interface value is not copied implicitly (#2027):
+-- listed in borrow_operands_unkept.txt.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape {
+    readonly func area() -> Int
+}
+object Circle impl Shape {
+    val t: String
+    readonly func area() -> Int { return self.t.upper().len() }
+}
+enum Held { One(Shape), Text(String) }
+var xs: [Held] = []
+func size(e: Held) -> Int {
+    match e {
+        Held.One(s) -> { return s.area() }
+        Held.Text(s) -> { return s.upper().len() }
+    }
+    return 0
+}
+//iron:borrow
+func go(e: Held) -> Int {
+    xs = []
+    return size(e)
+}
+//iron:borrow
+func main() {
+    xs.push(Held.One(Circle(name(1))))
+    println("{go(xs[0])}")
+}
