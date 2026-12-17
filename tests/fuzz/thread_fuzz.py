@@ -61,7 +61,10 @@ field or an element or a global is written `eat_tag(<place>.tag.take())`:
 a take of an optional place, which the checker must answer as the store
 `<place>.tag = null`. The same trees, the same races and the same
 documented verdict as the writing without it; goes with any other flag.
-`suite` runs it plain and with `--closures`.
+`suite` runs it plain and with `--closures`. A few programs come back
+`strict` that are `ok` without it: a task that writes and then sets a flag
+the starter waits for is followed only when the write stores an integer
+literal, and the checker answers the take as it answers `= null` there.
 
 With `--objects` every `var` of a program holds an object, or an
 interface value, instead of an `Int` (#1829), and is written and read the
