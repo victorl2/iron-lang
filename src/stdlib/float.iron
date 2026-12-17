@@ -1,8 +1,21 @@
 patch object Float {
-    -- float.iron -- Iron wrapper for Float decimal-conversion methods.
-    -- Phase 78 FMT-03. Runtime shim at src/runtime/iron_fmt.c.
-    -- Shortest decimal that round-trips to the same value (no ".0" on whole values).
-    -- Special values: NaN → "NaN", ±Inf → "inf"/"-inf", -0.0 → "0".
+    -- float.iron -- Float as text. Runtime: src/runtime/iron_fmt.c.
+
+    -- The shortest decimal that reads back as the same value, with no ".0"
+    -- on a whole value: 100, 0.1, 1e+21. NaN is "NaN", the infinities are
+    -- "inf" and "-inf", negative zero is "-0". String.to_float() reads
+    -- every one of these texts back to the value it was made from.
     //iron:caps none
     readonly func to_string() -> String {}
+
+    -- The value with exactly `decimals` digits after the point (none, and
+    -- no point, for 0): 2.5.to_fixed(2) is "2.50". The result is the
+    -- decimal nearest to the exact value of the Float, and a value exactly
+    -- half way between two goes to the even one: 0.125.to_fixed(2) is
+    -- "0.12", and 1.005.to_fixed(2) is "1.00" because the Float nearest to
+    -- 1.005 is below it. The sign is kept when the digits are all zero
+    -- ((-0.001).to_fixed(2) is "-0.00"). NaN and the infinities give
+    -- "NaN", "inf" and "-inf". A negative `decimals` is a panic.
+    //iron:caps none
+    readonly func to_fixed(decimals: Int) -> String {}
 }

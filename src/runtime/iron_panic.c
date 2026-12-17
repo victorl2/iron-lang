@@ -662,6 +662,32 @@ void iron_panic_fill_count(const char *site_file, int site_line, int64_t count) 
     abort();
 }
 
+/* f.to_fixed(decimals) with a negative number of decimals: a number
+ * cannot have fewer than zero digits after the point (#1820).
+ * JSON channel:  {"panic":"to_fixed_negative_decimals","site":{...},"decimals":N}
+ * Text channel:  iron: to_fixed with a negative number of decimals
+ *                  site: <file>:<line>
+ *                  decimals: <N> */
+void iron_panic_to_fixed_decimals(const char *site_file, int site_line, int64_t decimals) {
+    fflush(stdout);  /* the program's earlier output comes first */
+    if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
+    if (iron_in_destructor) {
+        iron_destructor_panic("to_fixed with a negative number of decimals", site_file, site_line);
+    }
+    const char *sf = site_file ? site_file : "<unknown>";
+    if (s_iron_panic_format == 1) {
+        fputs("{\"panic\":\"to_fixed_negative_decimals\",\"site\":", stderr);
+        write_json_site(sf, site_line);
+        fprintf(stderr, ",\"decimals\":%lld}\n", (long long)decimals);
+    } else {
+        fputs("iron: to_fixed with a negative number of decimals\n", stderr);
+        fprintf(stderr, "  site: %s:%d\n  decimals: %lld\n", sf, site_line, (long long)decimals);
+    }
+    fflush(stdout);
+    fflush(stderr);
+    abort();
+}
+
 /* s.repeat(n) with a negative count: a text cannot be repeated fewer than
  * zero times, and the caller could have ruled the count out (#1874).
  * JSON channel:  {"panic":"repeat_negative_count","site":{...},"count":N}

@@ -1,0 +1,15 @@
+-- to_fixed with a negative number of decimals stops the program with the
+-- Iron line of the call and the number (#1820). One run per
+-- `-- @case NAME | HEADLINE | DETAIL` line.
+func pick(n: Int) -> Int { return n }
+
+func main(args: [String]) {
+    val name = args[0]
+    val price = 12.5
+    println("before")
+    var out = ""
+    if name == "minus_one" { out = price.to_fixed(pick(-1)) }                 -- @case minus_one | to_fixed with a negative number of decimals | decimals: -1
+    if name == "of_nan" { out = (0.0 / Float(pick(0))).to_fixed(pick(-7)) }  -- @case of_nan | to_fixed with a negative number of decimals | decimals: -7
+    if name == "smallest" { out = price.to_fixed(pick(-9223372036854775807) - 1) }  -- @case smallest | to_fixed with a negative number of decimals | decimals: -9223372036854775808
+    println("after {out}")
+}

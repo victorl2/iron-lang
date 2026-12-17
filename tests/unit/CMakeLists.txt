@@ -259,6 +259,13 @@ target_link_libraries(test_runtime_string iron_runtime unity)
 add_test(NAME test_runtime_string COMMAND test_runtime_string)
 set_tests_properties(test_runtime_string PROPERTIES LABELS "unit")
 
+# Float as text (#1820): -0 keeps its sign, every Float reads back from its
+# text, Float.to_fixed is exact (compared with the C library where that is).
+add_executable(test_float_text test_float_text.c)
+target_link_libraries(test_float_text iron_runtime unity)
+add_test(NAME test_float_text COMMAND test_float_text)
+set_tests_properties(test_float_text PROPERTIES LABELS "unit")
+
 # Phase 96 STR-01: Unity tests for the iron_string_concat runtime helper
 # (NULL-safety, SSO + heap thresholds, chained calls).
 add_executable(test_string_concat test_string_concat.c)
