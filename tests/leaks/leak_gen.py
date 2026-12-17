@@ -663,6 +663,12 @@ def implicit(k):
     return k.implicit
 
 
+def pub_field(k):
+    # A `pub` field whose type holds an interface value or a function is
+    # E0280 today (the getter made for it is readonly, #1834, #1835).
+    return k.listable and not set(k.id.split('_')) & {'shape', 'clo', 'c', 'i'}
+
+
 SCENARIOS = []
 
 
@@ -1161,6 +1167,37 @@ object Var_$ID {
     }
 }
 ''')
+
+# A `pub var` field is written through the setter the compiler makes for
+# it, which keeps a copy of its argument (#1827: the copy was missing for a
+# list, and the field and the caller's temporary freed one buffer).
+scenario('pub_field_setter', '''
+    var h = Pub_$ID(i)
+    h.slot = mk(i + 1)
+    h.set_slot(mk(i + 2))
+    h.items = [mk(i + 3), mk(i + 4)]
+    h.set_items([mk(i + 5)])
+    val ys: [$T] = [mk(i + 6), mk(i + 7), mk(i + 8)]
+    h.items = ys.copy()
+    h.rows = [[mk(i + 9)], []]
+    h.maybe = [mk(i + 10)]
+    h.maybe = null
+    h.maybe = [mk(i + 11), mk(i + 12)]
+    return use(h.slot) + use(h.items[0]) + h.items.len() + ys.len() + h.rows.len()
+''', decls='''
+object Pub_$ID {
+    pub var slot: $T
+    pub var items: [$T]
+    pub var rows: [[$T]]
+    pub var maybe: [$T]?
+    init(i: Int) {
+        self.slot = mk(i)
+        self.items = [mk(i + 1)]
+        self.rows = []
+        self.maybe = null
+    }
+}
+''', when=pub_field)
 
 scenario('field_drop_block', '''
     val h = Loud_$ID(mk(i), i)

@@ -101,6 +101,9 @@ typedef struct {
     /* True while lowering the direct target of an assignment: a narrowed
      * T? identifier there is the slot itself, not its unwrapped payload. */
     bool             lowering_assign_target;
+    /* True while lowering the body of the setter the parser makes for a
+     * `pub var` field (`self.f = _v`). */
+    bool             in_synth_setter;
 
     /* Type match bindings (#179): a binding var that is a read-only view
      * of the subject's payload. Each use lowers to CAST(subject, T). */
@@ -1524,6 +1527,21 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
                 ctx->lowering_assign_target = saved_at;
             }
             IronHIR_Expr *value  = lower_expr_hir(ctx, as->value);
+            /* The setter of a `pub var` field keeps a copy of its argument,
+             * which the caller still owns and ends after the call. Every
+             * other owning type gets that copy where a place is stored
+             * into a field; a list never does, because user code cannot
+             * store a list it was lent without `copy()` or `take()`
+             * (E0328), a rule the generated body is exempt from. Without
+             * the copy the field and the caller's list shared one buffer
+             * and both freed it (#1827). */
+            if (ctx->in_synth_setter && value && value->type &&
+                value->type->kind == IRON_TYPE_ARRAY && value->type->array.size < 0 &&
+                !value->type->array.is_bounded) {
+                IronHIR_Expr **no_args = NULL;
+                value = iron_hir_expr_method_call(mod, value, "copy", no_args, 0,
+                                                  value->type, span);
+            }
             IronHIR_Stmt *s = iron_hir_stmt_assign(mod, target, value, span);
             iron_hir_block_add_stmt(blk, s);
         }
@@ -3946,9 +3964,11 @@ static void lower_method_body_hir(IronHIR_LowerCtx *ctx, Iron_MethodDecl *md) {
     push_defer_scope_hir(ctx);
 
     Iron_Block *body = (Iron_Block *)md->body;
+    ctx->in_synth_setter = md->is_synth_accessor && md->param_count == 2;
     for (int i = 0; i < body->stmt_count; i++) {
         lower_stmt_hir(ctx, body->stmts[i]);
     }
+    ctx->in_synth_setter = false;
 
     /* Phase 85 INIT-11: init always returns Self implicitly. The parser
      * forbids explicit `return <expr>` inside init (INIT-11 + E0252), so the
