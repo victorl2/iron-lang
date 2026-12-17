@@ -8,7 +8,7 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
       sudo jq unzip zip xz-utils file ca-certificates gnupg lsb-release locales tzdata \
       libasound2-dev libgl1-mesa-dev libssl-dev libx11-dev libxcursor-dev libxi-dev libxinerama-dev libxrandr-dev \
       llvm ninja-build pkg-config xvfb gdb neovim clang python3-pip python3-venv mysql-server \
-      wine64 gcc-mingw-w64-x86-64 \
+      wine wine64 gcc-mingw-w64-x86-64 \
     && /opt/runner-dist/bin/installdependencies.sh \
     && rm -rf /var/lib/apt/lists/*
 # GitHub's images also provide `python`, the libraries Electron (VS Code e2e)
@@ -33,7 +33,9 @@ RUN printf '[global]\nbreak-system-packages = true\n' > /etc/pip.conf
 # this image: never in the repository, a release, a toolchain or a runtime
 # bundle. Everything fetched is pinned in src/cli/toolchain_pins.h, and the
 # image must be rebuilt when those pins change. The compiler builtins for
-# Windows come from the project's own pinned Windows toolchain.
+# Windows come from the project's own pinned Windows toolchain. The Wine
+# tests run `wine` and `wineserver` from PATH: the package wine provides
+# them; wine64 alone puts neither on PATH, and a link to its loader fails.
 COPY scripts/toolchain/install_winsdk.sh scripts/toolchain/install_windows_builtins.sh /opt/iron-winsdk-install/scripts/toolchain/
 COPY scripts/rt/winsdk.py /opt/iron-winsdk-install/scripts/rt/
 COPY src/cli/toolchain_pins.h /opt/iron-winsdk-install/src/cli/
@@ -47,6 +49,10 @@ ENV RUNNER_ALLOW_RUNASROOT=1 \
     ImageOS=ubuntu24 \
     AGENT_TOOLSDIRECTORY=/opt/hostedtoolcache \
     RUNNER_TOOL_CACHE=/opt/hostedtoolcache
+# Fails the build when a program or directory the Wine tests need is
+# missing or does not work (#1797). The workflows run it again.
+COPY scripts/ci/self-hosted/check-image.sh /usr/local/bin/iron-runner-check-image
+RUN /usr/local/bin/iron-runner-check-image
 COPY scripts/ci/self-hosted/runner-entrypoint scripts/ci/self-hosted/runner-job-cleanup.sh /usr/local/bin/
 ENTRYPOINT ["/usr/local/bin/runner-entrypoint"]
 CMD ["run"]

@@ -9,7 +9,12 @@ Checks, without the Windows SDK:
   - the SDK pins in src/cli/toolchain_pins.h are complete, and the
     installer does nothing without --accept-license;
   - tests/windows/winrt.py keys the bundle on the runtime sources, and
-    turns "cannot run" into a failure under IRON_WINDOWS_TESTS_REQUIRED=1.
+    turns "cannot run" into a failure under IRON_WINDOWS_TESTS_REQUIRED=1,
+    also when wineserver is missing and wine is not;
+  - scripts/ci/self-hosted/check-image.sh names every missing program of
+    its list and a missing IRON_WINSDK, its list holds the programs the
+    Wine tests run, and the runner image installs the package `wine` and
+    runs the check after it sets IRON_WINSDK.
 With IRON_WINSDK set (the CI runner image), also:
   - the installed SDK is the pinned one, by its stamp and by its digest;
   - build_windows_bundle.sh refuses a directory that is not the pinned SDK.
@@ -30,6 +35,8 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 WINSDK = ROOT / "scripts/rt/winsdk.py"
 PINS = ROOT / "src/cli/toolchain_pins.h"
+CHECK_IMAGE = ROOT / "scripts/ci/self-hosted/check-image.sh"
+CONTAINERFILE = ROOT / "scripts/ci/self-hosted/Containerfile"
 sys.path.insert(0, str(HERE))
 import winrt  # noqa: E402
 
@@ -181,20 +188,25 @@ def check_pins(work):
     return found
 
 
+def _quiet(call, *args):
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        return call(*args)
+
+
 def check_winrt(work):
     saved = os.environ.pop("IRON_WINDOWS_TESTS_REQUIRED", None)
-    said = io.StringIO()  # the reasons are the tests' own output, not this one's
+    # The reasons are the tests' own output, not this one's: only the calls
+    # are quiet, so a failed expect still prints.
     try:
-        with contextlib.redirect_stdout(said), contextlib.redirect_stderr(said):
-            expect(winrt.cannot_run("no wine") == winrt.SKIP, "a test that cannot run is not a skip")
-            os.environ["IRON_WINDOWS_TESTS_REQUIRED"] = "1"
-            expect(winrt.cannot_run("no wine") == 1, "IRON_WINDOWS_TESTS_REQUIRED=1 still skips")
-            expect(winrt.tools("no-such-mingw-compiler") == 1, "a missing compiler is still a skip when required")
-            del os.environ["IRON_WINDOWS_TESTS_REQUIRED"]
-            rt = os.environ.pop("IRON_RT_DIR", None)
-            expect(winrt.runtime("ironc", None) == winrt.SKIP, "no runtime and no cache is not a skip")
-            if rt:
-                os.environ["IRON_RT_DIR"] = rt
+        expect(_quiet(winrt.cannot_run, "no wine") == winrt.SKIP, "a test that cannot run is not a skip")
+        os.environ["IRON_WINDOWS_TESTS_REQUIRED"] = "1"
+        expect(_quiet(winrt.cannot_run, "no wine") == 1, "IRON_WINDOWS_TESTS_REQUIRED=1 still skips")
+        expect(_quiet(winrt.tools, "no-such-mingw-compiler") == 1, "a missing compiler is still a skip when required")
+        del os.environ["IRON_WINDOWS_TESTS_REQUIRED"]
+        rt = os.environ.pop("IRON_RT_DIR", None)
+        expect(_quiet(winrt.runtime, "ironc", None) == winrt.SKIP, "no runtime and no cache is not a skip")
+        if rt:
+            os.environ["IRON_RT_DIR"] = rt
     finally:
         if saved is not None:
             os.environ["IRON_WINDOWS_TESTS_REQUIRED"] = saved
@@ -227,6 +239,85 @@ def check_winrt(work):
         winrt.ROOT = real
 
 
+def stubs(folder, names):
+    """A directory of programs that do nothing, one per name."""
+    folder.mkdir()
+    for name in names:
+        (folder / name).write_text("#!/bin/sh\nexit 0\n")
+        (folder / name).chmod(0o755)
+    return folder
+
+
+def check_image_programs():
+    match = re.search(r"^programs=\((.*?)\)", CHECK_IMAGE.read_text(), re.M | re.S)
+    expect(match, f"no programs=(...) array in {CHECK_IMAGE}")
+    return [word for line in match.group(1).splitlines() for word in line.split("#")[0].split()]
+
+
+def check_image(work):
+    """The runner image's own check fails on what the Wine tests would miss (#1797)."""
+    programs = check_image_programs()
+    for name in (*winrt.WINE_PROGRAMS, "x86_64-w64-mingw32-gcc", "python3"):
+        expect(name in programs, f"check-image.sh does not check for {name}")
+
+    def run(folder, **env):
+        return subprocess.run(["/bin/bash", str(CHECK_IMAGE)], env={"PATH": str(folder), **env},
+                              capture_output=True, text=True)
+
+    sdk = {"IRON_WINSDK": str(work / "sdk"), "IRON_WINDOWS_BUILTINS": str(work / "builtins")}
+    for index, missing in enumerate(programs):
+        out = run(stubs(work / f"without {index}", [p for p in programs if p != missing]), **sdk)
+        expect(out.returncode != 0 and missing in out.stderr.split(),
+               f"check-image.sh passes without {missing}: {out.returncode} {out.stderr}")
+    out = run(stubs(work / "without two", programs[2:]), **sdk)
+    expect(out.returncode != 0 and set(programs[:2]) <= set(out.stderr.split()),
+           f"check-image.sh does not name both missing programs: {out.stderr}")
+    out = run(stubs(work / "all", programs))
+    expect(out.returncode != 0 and "IRON_WINSDK" in out.stderr,
+           f"check-image.sh passes without IRON_WINSDK: {out.returncode} {out.stderr}")
+    (work / "sdk").mkdir()
+    (work / "builtins").mkdir()
+    out = run(work / "all", **sdk)
+    expect(out.returncode != 0 and "iron-winsdk.txt" in out.stderr,
+           f"check-image.sh passes an SDK directory the installer did not fill: {out.stderr}")
+
+    # The image installs the package that puts wine and wineserver on PATH
+    # (wine64 alone has neither) and runs the check once IRON_WINSDK is set.
+    text = CONTAINERFILE.read_text()
+    lines = text.replace("\\\n", " ").splitlines()
+    installs = [line for line in lines if "apt-get install" in line]
+    expect(any(re.search(r"(?<![\w-])wine(?![\w-])", line) for line in installs),
+           "the Containerfile does not install the package wine")
+    expect(re.search(r"^COPY\s.*scripts/ci/self-hosted/check-image\.sh\s", text, re.M),
+           "the Containerfile does not copy check-image.sh")
+    at = lambda pattern: next((i for i, line in enumerate(lines) if re.search(pattern, line)), None)
+    sets, checks, entry = at(r"^ENV\s.*IRON_WINSDK="), at(r"^RUN\s.*check-image"), at(r"^ENTRYPOINT")
+    expect(None not in (sets, checks, entry) and sets < checks < entry,
+           f"the Containerfile does not run check-image after IRON_WINSDK is set: {sets} {checks} {entry}")
+
+    # The tests themselves ask for wineserver as well as wine.
+    if winrt.WINDOWS:
+        return
+    saved = {name: os.environ.get(name) for name in ("PATH", "IRON_WINDOWS_TESTS_REQUIRED")}
+    said = io.StringIO()
+    try:
+        os.environ["PATH"] = str(stubs(work / "wine only", ["wine", "x86_64-w64-mingw32-gcc"]))
+        os.environ.pop("IRON_WINDOWS_TESTS_REQUIRED", None)
+        with contextlib.redirect_stdout(said), contextlib.redirect_stderr(said):
+            skipped = winrt.tools("x86_64-w64-mingw32-gcc")
+            os.environ["IRON_WINDOWS_TESTS_REQUIRED"] = "1"
+            failed = winrt.tools("x86_64-w64-mingw32-gcc")
+        expect(skipped == winrt.SKIP, f"a missing wineserver is not a skip: {skipped}")
+        expect(failed == 1, f"a missing wineserver is not a failure when required: {failed}")
+        expect("wineserver" in said.getvalue(), f"the reason does not name wineserver: {said.getvalue()}")
+    finally:
+        for name, value in saved.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+
+
 def check_installed_sdk(work, toolchain, found):
     sdk = winrt.sdk_root()
     stamp = dict(line.split(" ", 1) for line in (sdk / "iron-winsdk.txt").read_text().splitlines())
@@ -256,7 +347,7 @@ def main():
     toolchain = Path(subprocess.check_output([str(args.ironc), "toolchain", "path"], text=True).strip())
     with tempfile.TemporaryDirectory(prefix="iron winrt ") as temp:
         work = Path(temp)
-        for part in (check_redistribution, check_digest, check_winrt):
+        for part in (check_redistribution, check_digest, check_winrt, check_image):
             folder = work / part.__name__
             folder.mkdir()
             part(folder)

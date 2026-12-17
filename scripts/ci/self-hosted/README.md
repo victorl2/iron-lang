@@ -63,6 +63,28 @@ every run instead of being skipped when the runtime sources changed
 - The workflows set `IRON_WINDOWS_TESTS_REQUIRED=1` on these runners, which
   turns "skipped" into "failed" for the Wine tests.
 
+### Wine
+
+The Wine tests and the bundle script run `wine` and `wineserver` by name
+from `PATH`; nothing else tells them where Wine is. The image gets both
+from Ubuntu's package `wine` (`/usr/bin/wine` is a wrapper that starts
+`/usr/lib/wine/wine64`). The package `wine64` alone puts neither on
+`PATH`, and a link named `wine` to `/usr/lib/wine/wine64` does not work
+(`wine: could not exec the wine loader`).
+
+`check-image.sh` runs as the last step of the image build and again in
+the workflows before they set `IRON_WINDOWS_TESTS_REQUIRED=1`. It fails
+when a program the tests run (`wine`, `wineserver`,
+`x86_64-w64-mingw32-gcc`, `xvfb-run`, `python3`) is not on `PATH`, when
+`IRON_WINSDK` or `IRON_WINDOWS_BUILTINS` does not name an installed
+directory, or when Wine cannot set up a prefix and run a program built
+with MinGW as the user it runs as. It leaves no Wine server and no prefix
+behind. To check an image by hand:
+
+```sh
+podman run --rm --entrypoint /usr/local/bin/iron-runner-check-image localhost/iron-runner:latest
+```
+
 ## Registering and running
 
 Registration is kept in a volume per runner. A token comes from

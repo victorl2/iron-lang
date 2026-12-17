@@ -13,7 +13,6 @@ import argparse
 import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -25,6 +24,8 @@ PROBE = HERE / "adapter_imports.c"
 GUIDE = ROOT / "docs/foreign-libraries.md"
 WINDOWS = os.name == "nt"
 EXE = ".exe" if WINDOWS else ""
+sys.path.insert(0, str(HERE))
+import winrt  # noqa: E402
 
 
 def fail(message):
@@ -65,7 +66,7 @@ def run_probe(exe, work):
     env = dict(os.environ, WINEPREFIX=str(prefix), WINEDEBUG="-all", WINEDLLOVERRIDES="mscoree,mshtml=")
     env.pop("DISPLAY", None)
     try:
-        subprocess.run(["wineboot", "-i"], env=env, timeout=HANG_SECONDS, check=True,
+        subprocess.run(["wine", "wineboot", "--init"], env=env, timeout=HANG_SECONDS, check=True,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         return subprocess.run(["wine", str(exe)], env=env, timeout=HANG_SECONDS).returncode
     finally:
@@ -115,9 +116,10 @@ def main():
                         "-entry:adapter_imports_entry", f"-out:{exe}", str(obj), str(lib)], check=True)
         print(f"{len(names)} adapter kernel32 names; the probe imports exactly these and links")
 
-        if sys.platform == "darwin" or (not WINDOWS and not shutil.which("wine")):
+        missing = None if WINDOWS else winrt.missing_wine()
+        if sys.platform == "darwin" or missing:
             if os.environ.get("IRON_WINDOWS_TESTS_REQUIRED") == "1":
-                fail("IRON_WINDOWS_TESTS_REQUIRED=1 and there is no Wine to run the probe under")
+                fail(f"IRON_WINDOWS_TESTS_REQUIRED=1 and there is no Wine to run the probe under ({missing} is not on PATH)")
             print("probe not run: no Windows and no Wine on this host")
         else:
             code = run_probe(exe, work)

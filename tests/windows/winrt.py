@@ -17,6 +17,10 @@ When none applies the test cannot run and exits 77, which ctest reports as
 skipped. With IRON_WINDOWS_TESTS_REQUIRED=1 in the environment, as on the
 CI runners that have Wine and the SDK, that is a failure instead: there the
 test must never be skipped.
+
+On Linux Wine is found by the names in WINE_PROGRAMS on PATH, and by
+nothing else; scripts/ci/self-hosted/check-image.sh checks the same names
+in the runner image.
 """
 import hashlib
 import os
@@ -32,6 +36,8 @@ WINDOWS = os.name == "nt"
 SKIP = 77
 RELEASE = "https://github.com/victorl2/iron-lang/releases/download/dev/"
 # What the published bundle is compiled from.
+# The programs of Wine the tests run, by name from PATH (#1797).
+WINE_PROGRAMS = ("wine", "wineserver")
 RUNTIME_SOURCES = ["src/runtime", "src/stdlib", "src/util", "src/vendor", "scripts/rt/build_windows_bundle.sh"]
 # What a bundle built here is made from besides those.
 BUILD_INPUTS = ["scripts/rt/winsdk.py", "src/cli/toolchain_pins.h", "tests/windows/adapter_imports.c"]
@@ -50,11 +56,17 @@ def cannot_run(reason):
     return SKIP
 
 
+def missing_wine():
+    """The first of WINE_PROGRAMS that is not on PATH, or None."""
+    return next((name for name in WINE_PROGRAMS if not shutil.which(name)), None)
+
+
 def tools(mingw):
     """None when Wine (on Linux) and the MinGW-w64 compiler are present,
     else the exit status."""
-    if not WINDOWS and not shutil.which("wine"):
-        return cannot_run("wine is not installed")
+    missing = None if WINDOWS else missing_wine()
+    if missing:
+        return cannot_run(f"{missing} is not on PATH (on Ubuntu the package wine provides it; wine64 alone does not)")
     if not shutil.which(mingw):
         return cannot_run(f"{mingw} is not installed")
     return None

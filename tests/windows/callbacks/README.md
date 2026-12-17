@@ -25,8 +25,9 @@ python tests/windows/callbacks/run.py build/ironc.exe
 The SDK supplies headers only: the Win32 functions the adapter calls link
 from the runtime bundle's `kernel32` import library.
 
-On Linux, install Wine, x86_64-w64-mingw32-gcc, Python and the pinned Iron
-toolchain, and the pinned Windows SDK with
+On Linux, install Wine (on Ubuntu the package `wine`, which puts `wine`
+and `wineserver` on `PATH`; `wine64` alone does not),
+x86_64-w64-mingw32-gcc, Python and the pinned Iron toolchain, and the pinned Windows SDK with
 `scripts/toolchain/install_winsdk.sh --accept-license DIR` (Microsoft's
 files, under Microsoft's licence terms, which the flag accepts). With
 `IRON_WINSDK=DIR` the adapter is compiled against its headers, and with
