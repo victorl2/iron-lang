@@ -2566,6 +2566,17 @@ static bool emit_list_contains_or_sort(Iron_StrBuf *sb, IronLIR_Instr *instr,
     return true;
 }
 
+/* An element that keeps an enum or an interface value inside itself can
+ * be, or hold, a place an arm or a call has a hold on (#1994): a string, a
+ * list, a map and a function value keep what they own elsewhere, and that
+ * is released where it is. */
+static bool elem_holds_place(const Iron_Type *t) {
+    return t && (t->kind == IRON_TYPE_ENUM || t->kind == IRON_TYPE_OBJECT ||
+                 t->kind == IRON_TYPE_TUPLE || t->kind == IRON_TYPE_NULLABLE ||
+                 t->kind == IRON_TYPE_INTERFACE ||
+                 (t->kind == IRON_TYPE_ARRAY && (t->array.size >= 0 || t->array.is_bounded)));
+}
+
 /* `bv.<method>(...)` on a bounded vector [T; <=N] for the methods the
  * push / len interception does not cover. The receiver is an Iron_BVec
  * struct ({ data[N], len }); calling the Iron_List_* runtime on it was a C
@@ -2729,6 +2740,13 @@ iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK_IN(&_bv->data[_bv->len - 1], sizeof
     } else if (strcmp(m, "reverse") == 0) {
         if (ends_payloads) {
             iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK_IN(_bv, sizeof(*_bv)); IRON_PAYLOAD_REPLACED(_bv);\n");
+            emit_indent(sb, ind + 1);
+        }
+        /* The elements change places inside the vector: what is held in
+         * one follows it (#2020). Only an element kept inline can be, or
+         * hold, a held place. */
+        if (elem_holds_place(bt->array.elem)) {
+            iron_strbuf_appendf(sb, "IRON_MATCH_REVERSED(_bv->data, (size_t)_bv->len, sizeof(%s));\n", elem_c);
             emit_indent(sb, ind + 1);
         }
         iron_strbuf_appendf(sb,
@@ -6765,10 +6783,27 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                                       ma < (IronLIR_ValueId)arrlen(fn->value_table))
                                      ? fn->value_table[ma] : NULL;
                 Iron_Type *mt = (min && min->kind == IRON_LIR_ALLOCA) ? min->alloca.alloc_type : NULL;
-                /* A list kept in columns has no one address for an
-                 * element: nothing follows it (BORROW-CHECK.md, "Not
-                 * covered"). */
-                if (!mt || column_object(ctx, mt)) break;
+                if (!mt) break;
+                /* An element of a list kept in columns has no one
+                 * address: each member is followed out of its column
+                 * (#2020; `Iron_List_<T>_moved`, emit_structs.c). */
+                IronLIR_Instr *gin = emit_def_instr(fn, instr->call.args[0]);
+                if (column_object(ctx, mt) && gin && gin->kind == IRON_LIR_GET_INDEX &&
+                    !(ctx->split_collection_ids &&
+                      hmgeti(ctx->split_collection_ids, gin->index.array) >= 0) &&
+                    emit_list_has_columns(ctx, emit_get_value_type(fn, gin->index.array)) &&
+                    get_stack_array_origin(ctx, gin->index.array) == IRON_LIR_VALUE_INVALID) {
+                    emit_indent(sb, ind);
+                    iron_strbuf_appendf(sb, "%s_moved(",
+                        emit_type_to_c(emit_get_value_type(fn, gin->index.array), ctx));
+                    emit_expr_to_buf(sb, gin->index.array, fn, ctx, ctx->current_block_id, 0);
+                    iron_strbuf_appendf(sb, ", ");
+                    emit_column_index(sb, fn, ctx, gin, ctx->current_block_id, NULL);
+                    iron_strbuf_appendf(sb, ", ");
+                    emit_receiver_addr(sb, fn, ctx, ma, ctx->current_block_id);
+                    iron_strbuf_appendf(sb, ");\n");
+                    break;
+                }
                 emit_indent(sb, ind);
                 iron_strbuf_appendf(sb, "IRON_MATCH_MOVED(");
                 emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);

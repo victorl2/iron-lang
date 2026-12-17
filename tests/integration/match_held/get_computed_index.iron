@@ -1,0 +1,104 @@
+-- #2020: the subject is read with `get` at a computed index. `get` hands
+-- the element out by value, so the hold is taken on the element, named a
+-- second time: the index is evaluated once, into a binding, and both the
+-- subject and its place are written with it.
+enum Bag {
+    Items([Int]),
+    None
+}
+
+object Row {
+    var bags: [Bag]
+    init(n: Int) { self.bags = [Bag.Items([n, n + 1]), Bag.Items([n + 2, n + 3])] }
+}
+
+var gx: [Bag] = [Bag.Items([1, 2, 3]), Bag.Items([4, 5, 6])]
+var rows: [Row] = [Row(10), Row(20)]
+var calls: Int = 0
+var at: Int = 0
+
+func pick(i: Int) -> Int {
+    calls += 1
+    return i
+}
+
+func change() { gx[1] = Bag.None }
+func change_row() { rows[1].bags[1] = Bag.None }
+func set_at() { rows[at].bags[0] = Bag.Items([7, 8]) }
+
+func run(f: func() -> Void, g: func() -> Void, h: func() -> Void, i: Int) {
+    match gx.get(i + 1) {
+        Bag.Items(xs) -> {
+            f()
+            println("{xs[0]} {xs[2]}")
+        }
+        Bag.None -> println("none")
+    }
+    -- Two steps, the index of each computed; the second one calls a
+    -- function, which runs once.
+    match rows.get(i + 1).bags.get(pick(i) + 1) {
+        Bag.Items(xs) -> {
+            g()
+            println("{xs[0]} {xs[1]}")
+        }
+        Bag.None -> println("none")
+    }
+    match rows.get(1).bags.get(1) {
+        Bag.Items(xs) -> println("still {xs[0]}")
+        Bag.None -> println("none now")
+    }
+    -- In a loop: each round holds the element of its own index.
+    var k = 0
+    while k < 2 {
+        match rows[pick(k)].bags.get(k * 0) {
+            Bag.Items(xs) -> {
+                at = k
+                h()
+                println("round {k}: {xs[0]} {xs[1]}")
+            }
+            Bag.None -> println("round {k}: none")
+        }
+        k += 1
+    }
+    println("calls {calls}")
+}
+
+func change_first() { gx[0] = Bag.Items([30, 31]) }
+
+func main() {
+    run(change, change_row, set_at, 0)
+    -- `get_unchecked` names the element where it is.
+    val f = change_first
+    val g = set_at
+    match gx.get_unchecked(0) {
+        Bag.Items(xs) -> {
+            f()
+            println("{xs[0]} {xs[1]}")
+        }
+        Bag.None -> println("none")
+    }
+    match rows.get(pick(1)).bags.get_unchecked(0) {
+        Bag.Items(xs) -> {
+            at = 1
+            g()
+            println("{xs[0]} {xs[1]}")
+        }
+        Bag.None -> println("none")
+    }
+    match rows.get(0).bags.get(0) {
+        Bag.Items(xs) -> println("{xs[0]} {xs[1]}")
+        Bag.None -> println("none")
+    }
+    -- Indexes alone, the one below the last computed: the element is
+    -- held, and its list is pinned for the arm
+    -- (compile_fail/borrow/match_view_pinned_computed_index).
+    at = 0
+    match rows[pick(0)].bags[0] {
+        Bag.Items(xs) -> {
+            g()
+            println("{xs[0]} {xs[1]}")
+        }
+        Bag.None -> println("none")
+    }
+    println("calls {calls}")
+}

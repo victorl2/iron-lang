@@ -16,7 +16,14 @@
  * vector, #2045): each hold goes with its value, whichever way the ranges
  * overlap; a view whose binding lies in the element moves with it and the
  * generation of the pointers made from it ends; a view that reads a copy
- * outside the buffer stays. */
+ * outside the buffer stays.
+ *
+ * Elements reversed where they are (#2020): each hold goes with its value
+ * to the mirrored index, at the same offset inside the value; the middle
+ * of an odd count, a hold outside the range and a parked hold stay; a view
+ * whose binding lies in the element moves with it and the generation of
+ * the pointers made from it ends; a view that reads a copy outside the
+ * list stays. */
 #include "unity.h"
 #include "runtime/iron_runtime.h"
 
@@ -403,6 +410,117 @@ void test_many_holds(void) {
     TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_match_hold_count));
 }
 
+/* What a generated reverse does: tell the holds, then swap. */
+typedef struct { int64_t n; Val v; } Elem;
+static void reverse_elems(Elem *e, size_t count) {
+    IRON_MATCH_REVERSED(e, count, sizeof(Elem));
+    for (size_t i = 0, j = count - 1; i < j; i++, j--) {
+        Elem t = e[i];
+        e[i] = e[j];
+        e[j] = t;
+    }
+}
+
+void test_hold_follows_a_reversed_element(void) {
+    Elem elems[3] = { { 1, { 1, 10 } }, { 2, { 1, 20 } }, { 3, { 1, 30 } } };
+    Val outside = { 1, 40 };
+    Val first = elems[0].v, middle = elems[1].v, out = outside;
+    released = 0;
+    iron_match_hold(&elems[0].v, &first);
+    iron_match_hold(&elems[1].v, &middle);
+    iron_match_hold(&outside, &out);
+    reverse_elems(elems, 3);
+    TEST_ASSERT_EQUAL_INT64(10, elems[2].v.payload);
+    val_free(&elems[0].v);                  /* the value that came to index 0 is not held */
+    TEST_ASSERT_EQUAL_INT(1, released);
+    val_free(&elems[2].v);                  /* the matched value, where it went */
+    val_free(&elems[1].v);                  /* the middle stayed */
+    val_free(&outside);
+    TEST_ASSERT_EQUAL_INT(1, released);
+    end_arm(&first, 10);
+    end_arm(&middle, 20);
+    end_arm(&out, 40);
+    TEST_ASSERT_EQUAL_INT(4, released);
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_match_hold_count));
+}
+
+void test_reverse_twice_brings_the_hold_back(void) {
+    Elem elems[2] = { { 1, { 1, 10 } }, { 2, { 1, 20 } } };
+    Val copy = elems[0].v;
+    released = 0;
+    iron_match_hold(&elems[0].v, &copy);
+    reverse_elems(elems, 2);
+    reverse_elems(elems, 2);
+    val_free(&elems[1].v);
+    TEST_ASSERT_EQUAL_INT(1, released);
+    val_free(&elems[0].v);
+    TEST_ASSERT_EQUAL_INT(1, released);
+    end_arm(&copy, 10);
+    TEST_ASSERT_EQUAL_INT(2, released);
+}
+
+void test_parked_hold_is_not_moved_by_a_reverse(void) {
+    Elem elems[2] = { { 1, { 1, 10 } }, { 2, { 1, 20 } } };
+    Val copy = elems[0].v;
+    released = 0;
+    iron_match_hold(&elems[0].v, &copy);
+    val_free(&elems[0].v);                  /* replaced: the arm reads the parked value */
+    elems[0].v = (Val){ 1, 11 };
+    reverse_elems(elems, 2);
+    val_free(&elems[1].v);                  /* 11, where it went: nobody reads it */
+    val_free(&elems[0].v);
+    TEST_ASSERT_EQUAL_INT(2, released);
+    end_arm(&copy, 10);
+    TEST_ASSERT_EQUAL_INT(3, released);
+}
+
+void test_view_in_a_reversed_element_moves_with_it(void) {
+    struct { int64_t n; Opt o; } elems[2] = { { 1, { { 1, 10 }, 1 } }, { 2, { { 2, 20 }, 1 } } }, t;
+    Opt *view = &elems[0].o;
+    uint64_t gen = 0;
+    released = 0;
+    iron_match_hold_view(&elems[0].o.value, (void **)&view, &elems[0].o, sizeof(Opt), &gen);
+    uint64_t made = iron_match_view_gen(&gen);
+    TEST_ASSERT_TRUE(made != 0);
+    IRON_MATCH_REVERSED(elems, 2, sizeof(elems[0]));
+    t = elems[0];
+    elems[0] = elems[1];
+    elems[1] = t;
+    TEST_ASSERT_EQUAL_PTR(&elems[1].o, view);           /* the value it matched, not tag 2 */
+    TEST_ASSERT_EQUAL_INT64(10, view->value.payload);
+    TEST_ASSERT_EQUAL_UINT64(0, gen);                   /* a pointer to the old address is stale */
+    TEST_ASSERT_FALSE(iron_gen_live(made));
+    val_free(&elems[1].o.value);                        /* the whole binding is parked from there */
+    elems[1].o = (Opt){ { 2, 99 }, 1 };
+    TEST_ASSERT_EQUAL_INT(0, released);
+    TEST_ASSERT_EQUAL_INT64(10, view->value.payload);
+    Opt *p = iron_match_unhold(&view);
+    TEST_ASSERT_NOT_NULL(p);
+    val_free(&p->value);
+    iron_match_parked_free(p, _Alignof(Opt));
+    TEST_ASSERT_EQUAL_INT(1, released);
+}
+
+void test_view_of_a_copy_stays_when_its_element_is_reversed(void) {
+    /* The variable of a `for` loop: a copy of the element, held at the
+     * element (#2192). */
+    Elem elems[2] = { { 1, { 1, 10 } }, { 2, { 1, 20 } } };
+    Val variable = elems[0].v, *view = &variable;
+    released = 0;
+    iron_match_hold_view(&elems[0].v, (void **)&view, &variable, sizeof(variable), NULL);
+    reverse_elems(elems, 2);
+    TEST_ASSERT_EQUAL_PTR(&variable, view);
+    val_free(&elems[1].v);                  /* where the element went: parked */
+    TEST_ASSERT_EQUAL_INT(0, released);
+    TEST_ASSERT_TRUE(view != &variable);
+    TEST_ASSERT_EQUAL_INT64(10, view->payload);
+    Val *p = iron_match_unhold(&view);
+    TEST_ASSERT_NOT_NULL(p);
+    val_free(p);
+    iron_match_parked_free(p, _Alignof(Val));
+    TEST_ASSERT_EQUAL_INT(1, released);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_unheld_place_is_released_at_once);
@@ -422,6 +540,11 @@ int main(void) {
     RUN_TEST(test_view_of_a_moved_element_parks_the_copy);
     RUN_TEST(test_value_given_for_a_place_is_what_is_parked);
     RUN_TEST(test_over_aligned_value_is_parked_aligned);
+    RUN_TEST(test_hold_follows_a_reversed_element);
+    RUN_TEST(test_reverse_twice_brings_the_hold_back);
+    RUN_TEST(test_parked_hold_is_not_moved_by_a_reverse);
+    RUN_TEST(test_view_in_a_reversed_element_moves_with_it);
+    RUN_TEST(test_view_of_a_copy_stays_when_its_element_is_reversed);
     RUN_TEST(test_many_holds);
     return UNITY_END();
 }

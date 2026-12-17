@@ -1,0 +1,31 @@
+-- #2020: a method is running on an interface value kept in an element of a
+-- list when a function it calls reverses the list. The elements change
+-- places where they are, so the method would go on with the bytes of
+-- another implementor: the program stops, as it does for an array of
+-- fixed size (receiver_array_reversed).
+interface S {
+    func go() -> Int
+}
+object Dot impl S {
+    val x: Int
+    func go() -> Int {
+        change()
+        return self.x
+    }
+}
+object Crate impl S {
+    val a: Int
+    val b: Int
+    func go() -> Int { return self.b }
+}
+object Slot {
+    var s: S
+    init(k: Int) {
+        if k == 0 { self.s = Dot(5) } else { self.s = Crate(77, 78) }
+    }
+}
+var slots: [Slot] = [Slot(0), Slot(1)]
+func change() { slots.reverse() }
+func main() {
+    println("{slots[0].s.go()}")
+}

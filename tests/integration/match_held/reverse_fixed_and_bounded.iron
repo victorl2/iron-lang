@@ -1,0 +1,89 @@
+-- #2020: an array of fixed size and a bounded vector keep their elements
+-- inline and reverse them where they are: the hold of a matched element,
+-- and of an interface value lent out of one, follows the value.
+interface Shape {
+    readonly func area() -> Int
+}
+object Circle impl Shape {
+    val r: Int
+    val marks: [Int]
+    readonly func area() -> Int { return self.marks.sum() }
+}
+object Square impl Shape {
+    val s: Int
+    val t: Int
+    val u: Int
+    readonly func area() -> Int { return self.s }
+}
+enum Bag {
+    Items([Int]),
+    None
+}
+object Bx {
+    var s: Shape
+    init(k: Int) {
+        if k == 0 { self.s = Circle(3, [1, 2, 3]) } else { self.s = Square(k, 4096, 4096) }
+    }
+}
+
+var fixed: [Bag; 2] = [Bag.Items([1, 2, 3]), Bag.Items([4, 5, 6])]
+var bounded: [Bag; <=4] = [Bag.Items([11, 12]), Bag.Items([13, 14]), Bag.Items([15, 16])]
+var shapes: [Shape; 2] = [Circle(3, [1, 2, 3]), Square(1, 4096, 4096)]
+var boxes: [Bx; <=4] = []
+
+func change_fixed() {
+    fixed.reverse()
+    fixed[1] = Bag.None
+}
+func change_bounded() {
+    bounded.reverse()
+    bounded[2] = Bag.None
+}
+func change_shapes() {
+    shapes.reverse()
+    shapes[1] = Square(2, 4096, 4096)
+}
+func change_boxes() {
+    boxes.reverse()
+    boxes[0].s = Square(2, 4096, 4096)
+}
+
+func run(f: func() -> Void) { f() }
+func go(a: Shape, f: func() -> Void) {
+    match a {
+        Circle(c) -> {
+            run(f)
+            println("{c.marks.sum()} {c.r}")
+        }
+        Square(q) -> println("{q.s}")
+    }
+}
+
+func main() {
+    val f = change_fixed
+    match fixed[0] {
+        Bag.Items(xs) -> {
+            f()
+            println("{xs[0]} {xs[2]}")
+        }
+        Bag.None -> println("none")
+    }
+    val g = change_bounded
+    match bounded[0] {
+        Bag.Items(xs) -> {
+            g()
+            println("{xs[0]} {xs[1]}")
+        }
+        Bag.None -> println("none")
+    }
+    match bounded[0] {
+        Bag.Items(xs) -> println("first {xs[0]}")
+        Bag.None -> println("none")
+    }
+    go(shapes[0], change_shapes)
+    println("{shapes[0].area()} {shapes[1].area()}")
+    boxes.push(Bx(1))
+    boxes.push(Bx(0))
+    go(boxes[1].s, change_boxes)
+    println("{boxes[0].s.area()} {boxes[1].s.area()}")
+}

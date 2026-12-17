@@ -1,0 +1,143 @@
+-- #2020: `reverse()` moves the elements of a list where they are, so the
+-- buffer the match pinned stays and the matched value goes to another
+-- index. The hold follows the value: an assignment of that index, by a
+-- function value the arm runs, is put off until the arm ends.
+enum Bag {
+    Items([Int]),
+    None
+}
+
+object Shelf {
+    var b: Bag
+    var n: Int
+    init(n: Int) {
+        self.b = Bag.Items([n, n + 1, n + 2])
+        self.n = n
+    }
+}
+
+object Store {
+    var bags: [Bag]
+    init() { self.bags = [Bag.Items([21, 22]), Bag.Items([23, 24])] }
+}
+
+var gx: [Bag] = [Bag.Items([1, 2, 3]), Bag.Items([4, 5, 6])]
+var odd: [Bag] = [Bag.Items([7]), Bag.Items([8]), Bag.Items([9])]
+var shelves: [Shelf] = [Shelf(10), Shelf(20), Shelf(30)]
+var rounds: Int = 0
+
+func change() {
+    gx.reverse()
+    gx[1] = Bag.None
+}
+
+-- The value in the middle of an odd count stays where it is.
+func change_middle() {
+    odd.reverse()
+    odd[1] = Bag.None
+    odd[0] = Bag.None
+}
+
+-- Twice: the value is back at its index.
+func change_twice() {
+    gx.reverse()
+    gx.reverse()
+    gx[0] = Bag.Items([40])
+}
+
+func change_shelf() {
+    shelves.reverse()
+    shelves[2] = Shelf(100)
+}
+
+func change_in_loop() {
+    rounds += 1
+    if rounds == 1 {
+        shelves.reverse()
+        shelves[2].b = Bag.None
+    }
+}
+
+func show(b: Bag) {
+    match b {
+        Bag.Items(xs) -> println("items {xs[0]} of {xs.len()}")
+        Bag.None -> println("none")
+    }
+}
+
+func run(f: func() -> Void, g: func() -> Void, h: func() -> Void) {
+    match gx[0] {
+        Bag.Items(xs) -> {
+            f()
+            println("{xs[0]} {xs[2]}")
+        }
+        Bag.None -> println("none")
+    }
+    show(gx[0])
+    show(gx[1])
+    match odd[1] {
+        Bag.Items(xs) -> {
+            g()
+            println("{xs[0]}")
+        }
+        Bag.None -> println("none")
+    }
+    match odd[2] {
+        Bag.Items(xs) -> println("last {xs[0]}")
+        Bag.None -> println("none")
+    }
+    match gx[0] {
+        Bag.Items(xs) -> {
+            h()
+            println("{xs[0]} {xs[1]}")
+        }
+        Bag.None -> println("none")
+    }
+    show(gx[0])
+}
+
+func main() {
+    run(change, change_middle, change_twice)
+
+    -- A field of an element: the hold is on a place inside the value
+    -- that moved.
+    val f = change_shelf
+    match shelves[0].b {
+        Bag.Items(xs) -> {
+            f()
+            println("{xs[0]} {xs[2]}")
+        }
+        Bag.None -> println("none")
+    }
+    println("{shelves[0].n} {shelves[1].n} {shelves[2].n}")
+
+    -- The variable of a `for` loop is held as the element it copied.
+    val g = change_in_loop
+    for s in shelves {
+        match s.b {
+            Bag.Items(xs) -> {
+                g()
+                println("loop {xs[0]}")
+            }
+            Bag.None -> println("loop none")
+        }
+    }
+
+    -- Through a second handle of the object the list is a field of
+    -- (the program of #2195).
+    val h = shared Store()
+    val k = h
+    val swap = func() {
+        k.bags.reverse()
+        k.bags[1] = Bag.Items([99])
+    }
+    match h.bags[0] {
+        Bag.Items(xs) -> {
+            swap()
+            println("{xs[0]} {xs[1]}")
+        }
+        Bag.None -> println("none")
+    }
+    show(h.bags[0])
+    show(h.bags[1])
+}

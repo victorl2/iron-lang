@@ -7077,13 +7077,139 @@ static IronHIR_Expr *match_hold_place(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e, int 
         IronHIR_Expr *list = e->method_call.object;
         IronHIR_Expr *ix = e->method_call.arg_count == 1 ? e->method_call.args[0] : NULL;
         if (!list || !list->type || list->type->kind != IRON_TYPE_ARRAY ||
-            !e->method_call.method || strcmp(e->method_call.method, "get") != 0 ||
-            !match_place_reads_only(list) || !ix ||
-            (ix->kind != IRON_HIR_EXPR_INT_LIT && ix->kind != IRON_HIR_EXPR_IDENT))
+            !e->method_call.method || !ix)
             return NULL;
-        return iron_hir_expr_index(ctx->hir, list, ix, e->type, e->span);
+        bool unchecked = strcmp(e->method_call.method, "get_unchecked") == 0;
+        if (!unchecked && strcmp(e->method_call.method, "get") != 0) return NULL;
+        /* The list may itself be read with `get` (`gs.get(i).rows.get(k)`):
+         * the place is written with an index at each step. */
+        IronHIR_Expr *inner = match_hold_place(ctx, list, depth + 1);
+        if (!inner) return NULL;
+        /* `get_unchecked` is lowered to the element where it is, like an
+         * index: the subject names its own place. */
+        if (unchecked && inner == list) return e;
+        if ((ix->kind != IRON_HIR_EXPR_INT_LIT && ix->kind != IRON_HIR_EXPR_IDENT) ||
+            !match_place_reads_only(inner))
+            return NULL;
+        if (unchecked) {
+            IronHIR_Expr *copy = iron_hir_expr_method_call(ctx->hir, inner, e->method_call.method,
+                                                           e->method_call.args, 1, e->type, e->span);
+            *copy = *e;
+            copy->method_call.object = inner;
+            return copy;
+        }
+        return iron_hir_expr_index(ctx->hir, inner, ix, e->type, e->span);
     }
     return e;
+}
+
+/* Is `e` a `get` or a `get_unchecked` of a list (not what a map lends)? */
+static bool match_list_get(const IronHIR_Expr *e) {
+    return e && e->kind == IRON_HIR_EXPR_METHOD_CALL && iron_hir_expr_is_borrowed_elem(e) &&
+           !iron_hir_map_get_lends(e) && e->method_call.object && e->method_call.object->type &&
+           e->method_call.object->type->kind == IRON_TYPE_ARRAY && e->method_call.method &&
+           (strcmp(e->method_call.method, "get") == 0 ||
+            strcmp(e->method_call.method, "get_unchecked") == 0) &&
+           e->method_call.arg_count == 1 && e->method_call.args[0];
+}
+
+static bool match_index_is_simple(const IronHIR_Expr *ix) {
+    return ix && (ix->kind == IRON_HIR_EXPR_INT_LIT || ix->kind == IRON_HIR_EXPR_IDENT);
+}
+
+/* Whether the place of the subject of a match has to be written a second
+ * time with an index that is computed: a `get` at a computed index
+ * (`xs.get(i + 1)`, whose hold is taken on `xs[i + 1]`), or a computed
+ * index below another step into a list (`gs[f()].rows[0]`,
+ * `gs[f()].rows.get(0)`), whose list `gs[f()].rows` is evaluated again to
+ * be pinned and, under a `get`, to be held. The index would run twice. A
+ * computed index at the last step alone (`xs[i + 1]`) is not such a
+ * subject: its list is named without it, and its place is the subject
+ * itself. */
+static bool match_subject_computes_inner_index(const IronHIR_Expr *e) {
+    bool above = false;
+    for (int depth = 0; e && depth < 32; depth++) {
+        if (e->kind == IRON_HIR_EXPR_FIELD_ACCESS) {
+            e = e->field_access.object;
+        } else if (e->kind == IRON_HIR_EXPR_INDEX) {
+            bool list = e->index.array && e->index.array->type &&
+                        e->index.array->type->kind == IRON_TYPE_ARRAY;
+            if (list && above && !match_index_is_simple(e->index.index)) return true;
+            above = above || list;
+            e = e->index.array;
+        } else if (match_list_get(e)) {
+            if (!match_index_is_simple(e->method_call.args[0])) return true;
+            above = true;
+            e = e->method_call.object;
+        } else break;
+    }
+    return false;
+}
+
+/* The value of the index `ix`, evaluated here, as a binding of its own;
+ * NULL when the block ended. */
+static IronHIR_Expr *match_index_binding(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *ix) {
+    IronLIR_ValueId iv = lower_expr(ctx, ix);
+    if (iv == IRON_LIR_VALUE_INVALID || !ctx->current_block ||
+        block_is_terminated(ctx->current_block))
+        return NULL;
+    IronHIR_VarId at = iron_hir_alloc_var(ctx->hir, "__match_at", ix->type, false);
+    hmput(ctx->val_binding_map, at, iv);
+    return iron_hir_expr_ident(ctx->hir, at, iron_hir_var_name(ctx->hir, at), ix->type, ix->span);
+}
+
+/* The subject `e` of a match with every computed index of a list on the
+ * way to it evaluated here, once, into a binding of its own, and the
+ * subject written with that binding (#2020). `xs.get(i + 1)` hands the
+ * element out by value, so the hold of the subject is taken on `xs[i + 1]`
+ * (match_hold_place), which must not run the index a second time: with a
+ * binding for the index it is the same element, read again without
+ * running anything. The list of `gs[f()].rows[0]` is pinned for the arm
+ * (match_subject_lists), which reads `gs[f()].rows` again: with a binding
+ * it is a place that only reads, and without one it was not pinned. The
+ * indexes are evaluated innermost first, as they are in the subject; the lists between them are read after them, where
+ * the subject is evaluated. NULL when the block ended while an index was
+ * evaluated. The nodes of the subject are not changed: an arm names its
+ * payload by the subject as written (match_scrut_expr). */
+static IronHIR_Expr *match_subject_index_once(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e, int depth) {
+    if (!e || depth > 32) return e;
+    if (e->kind == IRON_HIR_EXPR_FIELD_ACCESS) {
+        IronHIR_Expr *inner = match_subject_index_once(ctx, e->field_access.object, depth + 1);
+        if (!inner) return NULL;
+        if (inner == e->field_access.object) return e;
+        return iron_hir_expr_field_access(ctx->hir, inner, e->field_access.field, e->type, e->span);
+    }
+    if (e->kind == IRON_HIR_EXPR_INDEX) {
+        IronHIR_Expr *inner = match_subject_index_once(ctx, e->index.array, depth + 1);
+        if (!inner) return NULL;
+        IronHIR_Expr *ix = e->index.index;
+        bool list = e->index.array && e->index.array->type &&
+                    e->index.array->type->kind == IRON_TYPE_ARRAY;
+        if (inner == e->index.array && (!list || !ix || match_index_is_simple(ix))) return e;
+        if (list && ix && !match_index_is_simple(ix) && !(ix = match_index_binding(ctx, ix)))
+            return NULL;
+        IronHIR_Expr *copy = iron_hir_expr_index(ctx->hir, inner, ix, e->type, e->span);
+        *copy = *e;
+        copy->index.array = inner;
+        copy->index.index = ix;
+        return copy;
+    }
+    if (!match_list_get(e)) return e;
+    IronHIR_Expr *inner = match_subject_index_once(ctx, e->method_call.object, depth + 1);
+    if (!inner) return NULL;
+    IronHIR_Expr *ix = e->method_call.args[0];
+    if (inner == e->method_call.object && match_index_is_simple(ix)) return e;
+    if (!match_index_is_simple(ix) && !(ix = match_index_binding(ctx, ix))) return NULL;
+    IronHIR_Expr **args = (IronHIR_Expr **)iron_arena_alloc(ctx->lir_arena, sizeof(IronHIR_Expr *),
+                                                           _Alignof(IronHIR_Expr *));
+    if (!args) iron_oom_abort("hir_to_lir.c:match_subject_index_once");
+    args[0] = ix;
+    IronHIR_Expr *copy = iron_hir_expr_method_call(ctx->hir, inner, e->method_call.method, args, 1,
+                                                   e->type, e->span);
+    *copy = *e;
+    copy->method_call.object = inner;
+    copy->method_call.args = args;
+    return copy;
 }
 
 /* Whether an arm of a type match on the local binding `vid` needs a view
@@ -8286,7 +8412,20 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
             push_defer_scope(ctx);
             match_loan_depth = ctx->defer_depth;
         }
-        IronLIR_ValueId subj = lower_expr(ctx, stmt->match_stmt.scrutinee);
+        /* The subject as it is evaluated, pinned and held: the subject as
+         * written, or the same with its computed indexes in bindings
+         * (match_subject_index_once), so that its lists and its place can
+         * be named a second time. */
+        IronHIR_Expr *subject_expr = stmt->match_stmt.scrutinee;
+        if (!subject_is_copy && match_subject_computes_inner_index(subject_expr) &&
+            match_views_payload(stmt)) {
+            subject_expr = match_subject_index_once(ctx, subject_expr, 0);
+            if (!subject_expr) {
+                if (match_loan_depth > 0) pop_defer_scope(ctx);
+                break;
+            }
+        }
+        IronLIR_ValueId subj = lower_expr(ctx, subject_expr);
         finish_statement_temps(ctx, span);
         if (!ctx->current_block || block_is_terminated(ctx->current_block)) {
             if (match_loan_depth > 0) pop_defer_scope(ctx);
@@ -8311,8 +8450,8 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
         /* A subject that is a `for` variable or a part of one is the
          * element the variable copied (for_element_place, #2136): that is
          * the place held and those are the lists pinned. */
-        IronHIR_Expr *subject_place = subject_is_copy ? stmt->match_stmt.scrutinee
-                                    : for_element_place(ctx, stmt->match_stmt.scrutinee);
+        IronHIR_Expr *subject_place = subject_is_copy ? subject_expr
+                                    : for_element_place(ctx, subject_expr);
         if (!subject_is_copy && match_views_payload(stmt)) {
             IronHIR_Expr *lists[4];
             int list_count = hold_subject_lists(ctx, subject_place, lists, 4);
@@ -8334,7 +8473,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
             IronHIR_Expr *place = match_hold_place(ctx, subject_place, 0);
             if (!place) {
                 hold_subject = false;
-            } else if (place != stmt->match_stmt.scrutinee) {
+            } else if (place != subject_expr) {
                 /* Read here, where the subject was, as the pinned
                  * lists are: an arm cannot name another element by
                  * assigning the index first. */

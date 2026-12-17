@@ -177,6 +177,7 @@ void     iron_recv_pinned_panic(void);
  * this arm was the last one reading it: the caller releases what it owns
  * and gives the block back with iron_match_parked_free. */
 extern _Atomic uint64_t iron_match_hold_count;
+extern _Atomic uint64_t iron_payload_gen_count;     /* described below, with the payload generations */
 void   iron_match_hold(const void *place, const void *key);
 void  *iron_match_unhold(const void *key);
 /* The same hold for an arm of a type match that reads its subject, a local
@@ -236,6 +237,35 @@ void   iron_match_shifted_slow(const void *from, const void *to, size_t size);
     do {                                                                            \
         if (atomic_load_explicit(&iron_match_hold_count, memory_order_relaxed))     \
             iron_match_shifted_slow((const void *)(from), (const void *)(to), (size)); \
+    } while (0)
+/* The `count` values of `size` bytes each at `base` are about to be put
+ * in the reverse order where they are (`reverse()` of a list, of an array
+ * of fixed size, of a bounded vector, of one column of a list kept in
+ * columns, of the order of a list of interface values; #2020). The buffer
+ * stays where it is, so no pin of the list sees it: the holds on those
+ * values and on places inside them follow each value to its new address,
+ * and a view that reads one of them there is moved with it. */
+void   iron_match_reversed_slow(const void *base, size_t count, size_t size);
+#define IRON_MATCH_REVERSED(base, count, size)                                       \
+    do {                                                                            \
+        if (atomic_load_explicit(&iron_match_hold_count, memory_order_relaxed))     \
+            iron_match_reversed_slow((const void *)(base), (count), (size));        \
+    } while (0)
+/* What a reverse in place of `count` (more than one) values owes before it
+ * moves them: an interface value among them, or inside one, may not be the
+ * receiver of a running method, which would go on with the bytes of
+ * another value (the stop of IRON_RECV_PIN_CHECK_IN); the pointers made
+ * into the payloads of those values end, as they do when a value is
+ * replaced; and the holds follow. Three relaxed loads and one branch when
+ * nothing is pinned, pointed into or held; the rest is out of line. */
+void   iron_list_reversing_slow(const void *base, size_t count, size_t size);
+#define IRON_LIST_REVERSING(base, count, size)                                       \
+    do {                                                                            \
+        if ((count) > 1 &&                                                          \
+            (atomic_load_explicit(&iron_list_pin_count, memory_order_relaxed) |     \
+             atomic_load_explicit(&iron_payload_gen_count, memory_order_relaxed) |  \
+             atomic_load_explicit(&iron_match_hold_count, memory_order_relaxed)))   \
+            iron_list_reversing_slow((const void *)(base), (size_t)(count), (size)); \
     } while (0)
 /* `place.take()` on an optional kept in a field, an element, a `var`
  * parameter or a global (#1473) moves the `size` bytes at `place` to a
@@ -2387,6 +2417,7 @@ static inline int64_t iron_list_growth_capacity(int64_t capacity, size_t element
     } \
     void Iron_List_##suffix##_reverse(Iron_List_##suffix *self) { \
         IRON_LIST_CANCEL_SPARE(self); \
+        IRON_LIST_REVERSING(self->items, self->count, sizeof(T)); \
         for (int64_t i = 0, j = self->count - 1; i < j; i++, j--) { \
             T tmp = self->items[i]; \
             self->items[i] = self->items[j]; \
@@ -2520,6 +2551,7 @@ static inline int64_t iron_list_growth_capacity(int64_t capacity, size_t element
     } \
     void Iron_List_##suffix##_reverse(Iron_List_##suffix *self) { \
         IRON_LIST_CANCEL_SPARE(self); \
+        IRON_LIST_REVERSING(self->items, self->count, sizeof(T)); \
         for (int64_t i = 0, j = self->count - 1; i < j; i++, j--) { \
             T tmp = self->items[i]; \
             self->items[i] = self->items[j]; \

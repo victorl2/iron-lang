@@ -1,8 +1,8 @@
 -- #2023: an interface value in a field of an element of a list, lent by
 -- value. The list is pinned for the call, and `reverse()` moves elements
--- inside the buffer without looking at the pin (#2020): the value is then
--- released at another address than the held one. The hold pins what the
--- value owns (#2032): with the checker off the release stops the program.
+-- inside the buffer, which the pin does not stop. The hold follows the
+-- value to its new address (#2020): with the checker off its release
+-- waits for the call, and the program runs to its end.
 interface Shape {
     readonly func area() -> Int
 }

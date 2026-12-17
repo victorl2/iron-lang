@@ -1,0 +1,61 @@
+-- #2020: a list kept in columns. Each member of an element has its own
+-- address, in its column: `reverse()` reverses every column where it is,
+-- and an assignment of the element puts the old one together out of the
+-- columns and releases it from that copy. The hold of a matched member
+-- follows it both ways.
+enum Bag {
+    Items([Int]),
+    None
+}
+
+object Shelf {
+    var b: Bag
+    var n: Int
+    init(n: Int) {
+        self.b = Bag.Items([n, n + 1, n + 2])
+        self.n = n
+    }
+}
+
+var shelves: [Shelf, layout: soa] = [Shelf(1), Shelf(10), Shelf(20)]
+var rows: [Shelf] = [Shelf(5), Shelf(50)]
+
+func change() {
+    shelves[0] = Shelf(100)
+}
+
+func change_reversed() {
+    shelves.reverse()
+    shelves[2] = Shelf(200)
+}
+
+-- The same element type in a list of whole elements.
+func change_rows() {
+    rows.reverse()
+    rows[1] = Shelf(500)
+}
+
+func run(f: func() -> Void) {
+    match shelves[0].b {
+        Bag.Items(xs) -> {
+            f()
+            println("{xs[0]} {xs[2]}")
+        }
+        Bag.None -> println("none")
+    }
+    println("{shelves[0].n} {shelves[1].n} {shelves[2].n}")
+}
+
+func main() {
+    run(change)
+    run(change_reversed)
+    val f = change_rows
+    match rows[0].b {
+        Bag.Items(xs) -> {
+            f()
+            println("{xs[0]} {xs[2]}")
+        }
+        Bag.None -> println("none")
+    }
+    println("{rows[0].n} {rows[1].n}")
+}

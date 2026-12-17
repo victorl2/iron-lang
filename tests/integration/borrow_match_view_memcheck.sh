@@ -106,7 +106,7 @@ for f in "${TESTS}"/compile_fail/borrow/match_view_*.iron; do
     [ "${kind}" = always ] && always=$((always + 1))
 done
 [ "${always}" -ge 24 ] || fail "only ${always} fixtures that are errors on every build"
-[ "${pinned}" -ge 5 ] || fail "only ${pinned} fixtures stopped by a pin"
+[ "${pinned}" -ge 6 ] || fail "only ${pinned} fixtures stopped by a pin"
 [ "${kept}" -ge 9 ] || fail "only ${kept} fixtures whose subject is held"
 [ "${may}" -ge 2 ] || fail "only ${may} fixtures of the default mode's limit"
 
@@ -144,7 +144,7 @@ for f in "${TESTS}"/integration/match_held/*.iron; do
     done
     held=$((held + 1))
 done
-[ "${held}" -ge 19 ] || fail "only ${held} held fixtures found"
+[ "${held}" -ge 24 ] || fail "only ${held} held fixtures found"
 
 private="${TESTS}/integration/match_held_private.iron"
 (cd "${work}" && cp "${private}" private.iron && "${IRONC}" build --emit-c private.iron > private.log 2>&1) ||
