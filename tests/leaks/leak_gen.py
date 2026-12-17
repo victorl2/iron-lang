@@ -953,6 +953,26 @@ scenario('list_replace', '''
     return xs.len() + use(xs[1])
 ''', when=listable)
 
+# An element handed to a `var` parameter is replaced where it is. For a
+# list of interface values the new element can be of another implementor,
+# which moves it between the list's per-type arrays (#2114). An element
+# that is a `shared` handle does not build yet (#2109).
+def element_to_var_param(k):
+    return listable(k) and not k.ty.startswith('shared ')
+
+
+scenario('list_element_var_param', '''
+    var xs: [$T] = [mk(i), mk(i + 1)]
+    swap_elem_$ID(xs[0], i)
+    swap_elem_$ID(xs[1], i)
+    swap_elem_$ID(xs[0], i + 1)
+    return xs.len() + use(xs[0]) + use(xs[1])
+''', decls='''
+func swap_elem_$ID(var slot: $T, i: Int) {
+    slot = mk(i + 3)
+}
+''', when=element_to_var_param)
+
 scenario('list_pop_remove', '''
     var xs: [$T] = [mk(i), mk(i + 1), mk(i + 2), mk(i + 3)]
     val a = xs.pop()
