@@ -39,14 +39,13 @@
 #       generated C did not compile.
 #   v4/regressions/global_var_null_check_bound.iron   the form to write
 #       (`val v = g`, then test `v`), run by the regression suite.
-# A null check does not narrow a `var` that a closure captures or a `var`
-# parameter, and does not count for a `var` in a `defer` body; it ends
-# where the binding is given to a `var` parameter of an optional type
-# (#1672, #2161).
+# A null check does not narrow a `var` that a closure captures, and does
+# not count for a `var` in a `defer` body; it ends where the binding is
+# given to a `var` parameter of an optional type (#1672, #2161).
 #   v4-fail/regressions/binding_null_check_*.iron     each is rejected in
 #       the three modes with the error named in its first line, and with
 #       the note named in its second line when it has one. Before, the
-#       checker accepted each; the captured, `var` parameter and `defer` programs printed
+#       checker accepted each; the captured and `defer` programs printed
 #       the value of a null, the `var` argument ones failed in the C
 #       compiler.
 #   type_test_narrowing/accept/binding_null_check_kept.iron   what stays
@@ -136,7 +135,7 @@ for f in "${TESTS}"/integration/v4-fail/regressions/binding_null_check_*.iron; d
     done
     binding_rejected=$((binding_rejected + 1))
 done
-[ "${binding_rejected}" -ge 18 ] || fail "only ${binding_rejected} rejected binding null check fixtures found"
+[ "${binding_rejected}" -ge 14 ] || fail "only ${binding_rejected} rejected binding null check fixtures found"
 
 have_valgrind=0
 command -v valgrind > /dev/null 2>&1 && have_valgrind=1

@@ -4104,10 +4104,10 @@ def area_typeview(g):
         how = 'direct'
     if route in ('held', 'elem') and how == 'inplace':
         how = 'direct'
-    if opt and how == 'inplace':
-        # The in-place change needs the optional narrowed, and a null check
-        # narrows neither a `var` a closure captures nor a `var` parameter
-        # (#1672).
+    if opt and how == 'inplace' and route != 'vartwin':
+        # The in-place change is made by a closure, which needs the optional
+        # narrowed there, and a null check does not narrow a `var` that a
+        # closure captures (#1672).
         how = 'direct'
 
     g.tops.append('interface TShape {\n    readonly func first() -> Int\n    func bump()\n}')

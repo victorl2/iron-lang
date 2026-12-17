@@ -4,8 +4,7 @@
 --   a `val` a closure captures is narrowed, in the closure and outside;
 --   a `var` a closure captures is bound to a `val`, which is checked;
 --   a `defer` body checks a `var` itself, or reads a `val`;
---   a `var` parameter is bound to a `val`, which is checked, and is
---   assigned whole;
+--   the value of a `var` parameter is bound to a `val`, which is checked;
 --   a binding given to a `var` parameter of type `P` stays narrowed, one
 --   given to a `var` parameter of type `P?` is checked again after the
 --   call, and the callee receives the variable itself.

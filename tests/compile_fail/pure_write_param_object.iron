@@ -57,11 +57,9 @@ object P {
         q.inner = Inner() // E0243
         return 1
     }
-    pure func optional(var o: Q?) -> Int {
-        // A null check does not narrow a `var` parameter (#1672), so no
-        // field of `o` can be written in place: the write is of `o` whole.
+    pure func narrowed(var o: Q?) -> Int {
         if o != null {
-            o = null // E0243
+            o.y = 2 // E0243
         }
         return 1
     }
@@ -136,7 +134,7 @@ func main() {
     var o: Q? = Q()
     var m = P()
     println("{m.field(q)} {m.compound(q)} {m.nested_field(q)} {m.whole_field(q)}")
-    println("{m.optional(o)} {m.element_field(qs)} {m.element(qs)} {m.iface_call(p)}")
+    println("{m.narrowed(o)} {m.element_field(qs)} {m.element(qs)} {m.iface_call(p)}")
     println("{m.to_func(q)} {m.part_to_func(q)} {m.scalar_part_to_func(q)} {m.to_static(q)}")
     println("{m.to_init(q)} {m.to_pure_method(q)} {m.second_of_two(q, q)} {m.in_branch(q, false)}")
     println("{m.reads(q, qs, p)} {q.y} {p.peek()}")

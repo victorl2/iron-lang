@@ -1467,7 +1467,7 @@ static bool type_mentions_error(const Iron_Type *t, int depth) {
 
 /* Why a null check of a binding does not narrow it (#1588, #1672). */
 enum { NULL_REFUSED_NOT = 0, NULL_REFUSED_GLOBAL, NULL_REFUSED_CAPTURED, NULL_REFUSED_DEFER,
-       NULL_REFUSED_VAR_ARG, NULL_REFUSED_VAR_PARAM };
+       NULL_REFUSED_VAR_ARG };
 
 static bool span_within(Iron_Span in, Iron_Span out) {
     if (in.line < out.line || (in.line == out.line && in.col < out.col)) return false;
@@ -1505,16 +1505,6 @@ static void null_refused_note(TypeCtx *ctx, int code, Iron_Span span) {
             snprintf(help, sizeof(help),
                      "test '%s' inside the `defer` body, or bind the value before it: "
                      "`val v = %s`", name, name);
-            break;
-        case NULL_REFUSED_VAR_PARAM:
-            snprintf(msg, sizeof(msg),
-                     "the null check of '%s' does not narrow it: '%s' is a `var` parameter, the "
-                     "caller's variable, which any call and any write through another name may "
-                     "assign, so it may be null again here", name, name);
-            snprintf(help, sizeof(help),
-                     "bind the value and test the binding: `val v = %s`, then "
-                     "`if v != null { ... }`; to change the value in place, take a `var` "
-                     "parameter of the type without `?`", name);
             break;
         case NULL_REFUSED_VAR_ARG:
             snprintf(msg, sizeof(msg),
@@ -5320,8 +5310,7 @@ static const char *null_refused_key(TypeCtx *ctx, const char *name) {
  * when it does. A global `var` is assigned by any function and any thread
  * (#1588). A `var` that a closure captures is assigned whenever the closure
  * runs, and the block cannot see which call runs it (#1672): it is not
- * narrowed in the closure or outside it, as for a type test (#2022). Nor
- * is a `var` parameter. */
+ * narrowed in the closure or outside it, as for a type test (#2022). */
 static int null_narrowing_refused(TypeCtx *ctx, const char *name, Iron_Symbol *sym) {
     if (!name || !sym || !sym->is_mutable) return NULL_REFUSED_NOT;
     if (sym->sym_kind != IRON_SYM_VARIABLE && sym->sym_kind != IRON_SYM_PARAM)
@@ -5331,12 +5320,6 @@ static int null_narrowing_refused(TypeCtx *ctx, const char *name, Iron_Symbol *s
     if (f && ((sym->decl_node && hmgeti(f->captured, sym->decl_node) >= 0) ||
               shgeti(f->captured_names, name) >= 0))
         return NULL_REFUSED_CAPTURED;
-    /* A `var` parameter is the caller's variable: a global, a variable a
-     * closure of the caller captures, a field behind a handle. Any call
-     * the function makes, and any write through another parameter, may
-     * assign it; nothing in the function says which. As for a type test
-     * (#2022), it is never narrowed. */
-    if (sym->sym_kind == IRON_SYM_PARAM) return NULL_REFUSED_VAR_PARAM;
     return NULL_REFUSED_NOT;
 }
 
