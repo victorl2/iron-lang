@@ -126,7 +126,10 @@ static inline bool ilsp_is_place_take(const Iron_Node *node) {
     if (!node || node->kind != IRON_NODE_IDENT) return false;
     const Iron_Ident *id = (const Iron_Ident *)node;
     if (id->result_method) return strcmp(id->result_method, "take") == 0;
-    return id->name && strncmp(id->name, "__opt_take", 10) == 0;
+    /* An instance (`__opt_take__Shape`); the function written by its own
+     * name is one a program cannot use (E0320). */
+    return id->name && (strncmp(id->name, "__opt_take__", 12) == 0 ||
+                        strncmp(id->name, "__opt_take_some__", 17) == 0);
 }
 
 /* What take() does on a value that is never copied implicitly, for hover
