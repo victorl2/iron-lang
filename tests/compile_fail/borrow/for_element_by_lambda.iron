@@ -1,0 +1,16 @@
+-- B3 (#1538): a lambda the body gives to a function that calls it replaces the element.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func apply(f: func() -> Void) {
+    f()
+}
+//iron:borrow
+func main() {
+    var xs = [name(1), name(2)]
+    for s in xs {
+        apply(func() {
+            xs[0] = name(9)
+            xs[1] = name(8)
+        })
+        println(s.upper())
+    }
+}

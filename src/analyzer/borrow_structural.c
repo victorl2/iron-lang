@@ -34,6 +34,15 @@
  * A map or a set iterated by a `for` may not lose entries in the same way
  * (`remove`, `clear`, `take`, replacing it).
  *
+ * The variable of a `for` loop is the element as it sits in the list: its
+ * bytes, copied without a retain. So an element may not be changed under
+ * the loop either (#1538): the element or a part of it that owns memory
+ * given another value, a list or a map stored in place in it grown, shrunk
+ * or replaced. See element_change(). In the body of the loop itself that
+ * is an error on every build; through a call it is reported with the
+ * rest. A loop over a fixed array whose elements own memory holds it the
+ * same way (Hold.fixed).
+ *
  * The same list is recognized by its name: a binding followed by fields of
  * objects stored in place and by elements of lists and arrays stored in
  * place (`gs[i].list`, `rows.get(i)`, a list of the variable of a loop
@@ -74,12 +83,20 @@ typedef struct {
     bool               root_is_list_handle; /* an `rc [T]`: its list is the field `items` */
     bool               root_is_rc;       /* the binding is an `rc` handle */
     const Iron_Symbol *written;          /* the binding as written: `root` may be the handle it copies */
+    /* path[0..stored) ends at the last element of a growable list on the
+     * way: what follows is stored in that element, in the buffer of the
+     * list. 0: no growable list on the way. */
+    int                stored;
 } Place;
 
 typedef enum { HOLD_FOR, HOLD_ELEMENT } HoldKind;
 
 typedef struct {
     HoldKind  kind;
+    /* A `for` over an array of fixed size or a bounded vector whose
+     * elements own memory: held for element_change() alone, and against a
+     * replacement of the array. */
+    bool      fixed;
     const Iron_Node *iterator; /* the callee whose `for` loop iterates the list it was given */
     Place     place;
     Iron_Span span;          /* the iterable, or the element */
@@ -181,6 +198,57 @@ static bool is_handle(const Iron_Type *t) {
     return t && (t->kind == IRON_TYPE_PTR || t->kind == IRON_TYPE_RC);
 }
 
+/* Does a value of this type own memory that replacing it gives back: a
+ * string, a list, a map or a set, a function value, an interface value, a
+ * `shared` or `weak` handle, and an object, an optional, an array of fixed
+ * size or an enum that holds one? A copy of the bytes of such a value, which
+ * is what the variable of a `for` loop is, refers to that memory. A number,
+ * a Bool, a checked pointer and a view own none; a type that is not known is
+ * taken to. */
+static bool gives_back(const Iron_Type *t, int depth) {
+    if (!t || depth > 12) return true;
+    switch ((int)t->kind) {
+        case IRON_TYPE_BOOL: case IRON_TYPE_VOID: case IRON_TYPE_NULL: case IRON_TYPE_PTR:
+        case IRON_TYPE_SIMD: case IRON_TYPE_VIEW: case IRON_TYPE_ERROR:
+            return false;
+        case IRON_TYPE_NULLABLE:
+            return gives_back(t->nullable.inner, depth + 1);
+        case IRON_TYPE_ARRAY:
+            return t->array.size < 0 || gives_back(t->array.elem, depth + 1);
+        case IRON_TYPE_TUPLE:
+            for (int i = 0; i < t->tuple.elem_count; i++)
+                if (gives_back(t->tuple.elem_types[i], depth + 1)) return true;
+            return false;
+        case IRON_TYPE_ENUM: {
+            const Iron_EnumDecl *ed = t->enu.decl;
+            if (!ed) return true;
+            if (!ed->has_payloads) return false;
+            if (!t->enu.variant_payload_types || iron_type_enum_has_boxed_payload(t)) return true;
+            for (int i = 0; i < ed->variant_count; i++) {
+                const Iron_EnumVariant *ev = (const Iron_EnumVariant *)ed->variants[i];
+                const Iron_Type **pts = (const Iron_Type **)t->enu.variant_payload_types[i];
+                if (ev && ev->payload_count > 0 && !pts) return true;
+                for (int k = 0; ev && k < ev->payload_count; k++)
+                    if (gives_back(pts[k], depth + 1)) return true;
+            }
+            return false;
+        }
+        case IRON_TYPE_OBJECT: {
+            const Iron_ObjectDecl *od = t->object.decl;
+            if (!od || t->object.elem || t->object.elem2) return true;
+            for (int i = 0; i < od->field_count; i++) {
+                const Iron_Field *f = (const Iron_Field *)od->fields[i];
+                const Iron_Type *ft = f ? (f->resolved_type ? f->resolved_type : f->field_type_cached)
+                                        : NULL;
+                if (!f || f->kind != IRON_NODE_FIELD || gives_back(ft, depth + 1)) return true;
+            }
+            return false;
+        }
+        default:
+            return !iron_type_is_numeric(t);
+    }
+}
+
 /* ── Places ──────────────────────────────────────────────────────────────── */
 
 /* A step of a path from a list, or from an array of fixed size, to one of
@@ -214,6 +282,7 @@ static bool loop_variable_place(const Iron_Ident *id, Place *out) {
         return false;
     if (!place_of(fs->iterable, out) || out->depth >= PLACE_MAX) return false;
     out->path[out->depth++] = ELEMENT;
+    if (t->array.size < 0) out->stored = out->depth;
     return true;
 }
 
@@ -223,6 +292,7 @@ static bool loop_variable_place(const Iron_Ident *id, Place *out) {
  * step, which may name another object later. */
 static bool place_of(const Iron_Node *e, Place *out) {
     const char *rev[PLACE_MAX];
+    bool grows[PLACE_MAX];   /* the step is an element of a growable list */
     int depth = 0;
     while (e && (e->kind == IRON_NODE_FIELD_ACCESS || e->kind == IRON_NODE_INDEX ||
                  e->kind == IRON_NODE_METHOD_CALL)) {
@@ -238,6 +308,7 @@ static bool place_of(const Iron_Node *e, Place *out) {
             }
             const Iron_Type *ot = list ? expr_type(list) : NULL;
             if (!ot || ot->kind != IRON_TYPE_ARRAY || depth >= PLACE_MAX) return false;
+            grows[depth] = ot->array.size < 0;
             rev[depth++] = ELEMENT;
             e = list;
             continue;
@@ -250,6 +321,7 @@ static bool place_of(const Iron_Node *e, Place *out) {
             while (ot && ot->kind == IRON_TYPE_NULLABLE) ot = ot->nullable.inner;
             if (!ot || ot->kind != IRON_TYPE_OBJECT) return false;
         }
+        grows[depth] = false;
         rev[depth++] = fa->field;
         e = fa->object;
     }
@@ -259,7 +331,10 @@ static bool place_of(const Iron_Node *e, Place *out) {
     if (!id->resolved_sym && strcmp(id->name, "self") != 0) return false;
     if (loop_variable_place(id, out)) {
         if (out->depth + depth > PLACE_MAX) return false;
-        for (int i = depth - 1; i >= 0; i--) out->path[out->depth++] = rev[i];
+        for (int i = depth - 1; i >= 0; i--) {
+            out->path[out->depth++] = rev[i];
+            if (grows[i]) out->stored = out->depth;
+        }
         return true;
     }
     memset(out, 0, sizeof(*out));
@@ -300,7 +375,10 @@ static bool place_of(const Iron_Node *e, Place *out) {
         out->root_name = src->name;
     }
     out->depth = depth;
-    for (int i = 0; i < depth; i++) out->path[i] = rev[depth - 1 - i];
+    for (int i = 0; i < depth; i++) {
+        out->path[i] = rev[depth - 1 - i];
+        if (grows[depth - 1 - i]) out->stored = i + 1;
+    }
     return true;
 }
 
@@ -746,6 +824,7 @@ static bool self_loop_place(const Iron_Node *receiver, const Iron_Node *own, Pla
     if (is_handle(expr_type(receiver)) || !place_of(receiver, out) || !place_of(own, &under) ||
         out->depth + under.depth > PLACE_MAX)
         return false;
+    if (under.stored > 0) out->stored = out->depth + under.stored;
     for (int i = 0; i < under.depth; i++) out->path[out->depth++] = under.path[i];
     return true;
 }
@@ -798,6 +877,15 @@ typedef struct {
      * function returns. Not for an effect that comes from a callee. */
     bool               kept;
     const Iron_Type   *elem;       /* ROOT_SHARED: the element type of the list */
+    /* replaced: the value that was there owned memory, which the
+     * assignment gives back (gives_back). */
+    bool               owned;
+    /* A change that moves nothing the holds above are over, and frees what
+     * a copy of the bytes around it refers to: a string, a function value,
+     * an interface value, an enum or a `shared` handle is replaced, a map
+     * or a set is added to. Read by element_change() alone (#1538). */
+    bool               inside;
+    int                stored;     /* as Place.stored, counted in `path` */
     Iron_Span          cause;      /* where the function does it */
 } Effect;
 
@@ -1083,7 +1171,8 @@ static void call_args(const Iron_Node *call, const Iron_Node **receiver, Iron_No
 static bool same_effect(const Effect *a, const Effect *b) {
     if (a->root != b->root || a->global != b->global || a->depth != b->depth ||
         a->replaced != b->replaced || a->is_table != b->is_table || a->whole != b->whole ||
-        a->handle != b->handle || a->shrinks != b->shrinks)
+        a->handle != b->handle || a->shrinks != b->shrinks || a->inside != b->inside ||
+        a->owned != b->owned || a->stored != b->stored)
         return false;
     if (a->root == ROOT_SHARED && !iron_type_equals(a->elem, b->elem)) return false;
     for (int i = 0; i < a->depth; i++)
@@ -1111,7 +1200,7 @@ static uint64_t effect_key(const Effect *e) {
     uint64_t x = (uint64_t)(uint32_t)e->root | ((uint64_t)e->depth << 32) |
                  (e->replaced ? 1ull << 40 : 0) | (e->is_table ? 1ull << 41 : 0) |
                  (e->whole ? 1ull << 42 : 0) | (e->handle ? 1ull << 43 : 0) |
-                 (e->shrinks ? 1ull << 44 : 0);
+                 (e->shrinks ? 1ull << 44 : 0) | (e->inside ? 1ull << 45 : 0);
     h = (h ^ x) * 0x100000001b3ull;
     h = (h ^ (uint64_t)(uintptr_t)e->global) * 0x100000001b3ull;
     for (int i = 0; i < e->depth; i++) {
@@ -1241,8 +1330,12 @@ static bool effect_place(const Effect *e, const Iron_Node *call, const Iron_Node
             ((const Iron_UnaryExpr *)arg)->op == (Iron_OpKind)IRON_OP_IMPLICIT_ADDRESS)
             arg = ((const Iron_UnaryExpr *)arg)->operand;
         if (!arg || !place_of(arg, out)) return false;
-        /* A handle stored in a field may be shared with anything. */
-        if (out->depth > 0 && is_handle(expr_type(arg))) return false;
+        /* A handle stored in a field may be shared with anything: what is
+         * changed through it is not known to be under the argument. The
+         * handle itself, given to a `var` parameter that is assigned, is
+         * the argument's place. */
+        if (out->depth > 0 && is_handle(expr_type(arg)) && !(e->inside && e->depth == 0))
+            return false;
         /* Known from a summary alone: the argument itself is the list. */
         if (e->whole) {
             const Iron_Type *at = expr_type(arg);
@@ -1251,6 +1344,7 @@ static bool effect_place(const Effect *e, const Iron_Node *call, const Iron_Node
         }
     }
     if (out->depth + e->depth > PLACE_MAX) return false;
+    if (e->stored > 0) out->stored = out->depth + e->stored;
     for (int i = 0; i < e->depth; i++) out->path[out->depth++] = e->path[i];
     return true;
 }
@@ -1434,6 +1528,101 @@ static bool handle_kept(const EffectWalk *w, const Effect *e, Iron_Span at) {
     return false;
 }
 
+/* A bounded vector whose elements own memory, and a method that takes
+ * elements out of it (`pop`, `remove`, `clear`): they are released where
+ * they sit, under a loop that reads them in place (Hold.fixed). */
+static bool loses_owned(const Iron_Type *t, const char *method) {
+    t = reached(t);
+    return t && method && t->kind == IRON_TYPE_ARRAY && t->array.size >= 0 &&
+           t->array.is_bounded && gives_back(t->array.elem, 0) && is_shrink(method);
+}
+
+static bool has_element_step(const Place *place) {
+    for (int i = 0; i < place->depth; i++)
+        if (is_element_step(place->path[i])) return true;
+    return false;
+}
+
+/* May a value of this type hold a list, a map or a set where it is: an
+ * object, an array, a tuple, or an optional one? What the holds of a list
+ * are compared with. */
+static bool may_hold_list(const Iron_Type *t) {
+    while (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+    return t && (t->kind == IRON_TYPE_ARRAY || t->kind == IRON_TYPE_OBJECT ||
+                 t->kind == IRON_TYPE_TUPLE);
+}
+
+/* `xs.set(i, v)` and `xs.set_unchecked(i, v)` on a list or an array:
+ * `xs[i] = v`. Fills the place of the element. */
+static bool is_element_set(const Iron_MethodCallExpr *mc, const Iron_Type **elem) {
+    const Iron_Type *t = mc->object ? expr_type(mc->object) : NULL;
+    if (!t || t->kind != IRON_TYPE_ARRAY || !mc->method || mc->arg_count != 2) return false;
+    if (strcmp(mc->method, "set") != 0 && strcmp(mc->method, "set_unchecked") != 0) return false;
+    *elem = t->array.elem;
+    return true;
+}
+
+static bool element_place(const Place *list, const Iron_Type *list_type, Place *out) {
+    if (list->depth >= PLACE_MAX) return false;
+    *out = *list;
+    out->path[out->depth++] = ELEMENT;
+    if (list_type->array.size < 0) out->stored = out->depth;
+    return true;
+}
+
+/* `put` and `add` of a map or a set may move its entries. No loop over the
+ * table minds (is_change); a copy of the bytes of the table does. */
+static bool is_table_growth(const char *m) {
+    return strcmp(m, "put") == 0 || strcmp(m, "add") == 0;
+}
+
+/* A change that frees what a copy of the bytes of `place` refers to and is
+ * no change of a list or a place that may hold one (Effect.inside): kept
+ * when a caller may find the place inside an element of a list it iterates.
+ * A global is such a place only below one of its own elements, and a
+ * binding assigned as a whole only when it is a `var` parameter. */
+static void inside_effect(EffectWalk *w, const Place *place, bool table, Iron_Span at) {
+    Effect e;
+    memset(&e, 0, sizeof(e));
+    if (!effect_root(place, w->decl, &e)) return;
+    if (e.root == ROOT_GLOBAL && !has_element_step(place)) return;
+    if (place->depth == 0) {
+        const Iron_Node *d = place->root ? place->root->decl_node : NULL;
+        if (!d || d->kind != IRON_NODE_PARAM || !((const Iron_Param *)d)->is_var) return;
+    }
+    e.depth = place->depth;
+    for (int i = 0; i < place->depth; i++) e.path[i] = place->path[i];
+    e.stored = place->stored;
+    e.replaced = !table;
+    e.owned = !table;
+    e.is_table = table;
+    e.inside = true;
+    e.cause = at;
+    add_effect(&w->found, &e);
+}
+
+/* The place `place`, of type `t`, is given another value. */
+static void assign_effect(EffectWalk *w, const Place *place, const Iron_Type *t, Iron_Span at) {
+    if (!may_hold_list(t)) {
+        /* Only what may hold a list is of interest to a hold; what owns
+         * memory is to a copy of the element it is in. */
+        if (gives_back(t, 0)) inside_effect(w, place, false, at);
+        return;
+    }
+    Effect e;
+    memset(&e, 0, sizeof(e));
+    e.cause = at;
+    if (!effect_root(place, w->decl, &e)) return;
+    /* A `var` parameter or a field is replaced; a handle parameter
+     * written as a whole is only pointed elsewhere (excluded above). */
+    e.depth = place->depth;
+    for (int i = 0; i < place->depth; i++) e.path[i] = place->path[i];
+    e.stored = place->stored;
+    e.replaced = true;
+    e.owned = gives_back(t, 0);
+    add_effect(&w->found, &e);
+}
+
 static bool effect_visit(Iron_Visitor *v, Iron_Node *n) {
     EffectWalk *w = (EffectWalk *)v->ctx;
     /* A lambda or a task of the body may run before the function returns.
@@ -1455,7 +1644,13 @@ static bool effect_visit(Iron_Visitor *v, Iron_Node *n) {
     if (n->kind == IRON_NODE_ASSIGN) {
         const Iron_AssignStmt *as = (const Iron_AssignStmt *)n;
         Place place;
-        if (!as->target || as->op != IRON_TOK_ASSIGN || !place_of(as->target, &place)) return true;
+        if (!as->target || !place_of(as->target, &place)) return true;
+        if (as->op != IRON_TOK_ASSIGN) {
+            /* `s += t` on a string frees the text that was there. */
+            const Iron_Type *ct = expr_type(as->target);
+            if (ct && ct->kind == IRON_TYPE_STRING) inside_effect(w, &place, false, n->span);
+            return true;
+        }
         if (is_handle(expr_type(as->target))) {
             /* Points a handle elsewhere. A field that holds an `rc` handle
              * lets go of its object: the loan rule asks about those
@@ -1471,21 +1666,12 @@ static bool effect_visit(Iron_Visitor *v, Iron_Node *n) {
                 e.kept = handle_kept(w, &e, n->span);
                 add_effect(&w->found, &e);
             }
+            /* The object a `shared` handle let go of may end with it. */
+            if (ht && ht->kind == IRON_TYPE_RC) inside_effect(w, &place, false, n->span);
             return true;
         }
-        /* Only what may hold a list is of interest; a scalar field is not. */
-        const Iron_Type *tt = expr_type(as->target);
-        while (tt && tt->kind == IRON_TYPE_NULLABLE) tt = tt->nullable.inner;
-        if (!tt || (tt->kind != IRON_TYPE_ARRAY && tt->kind != IRON_TYPE_OBJECT &&
-                    tt->kind != IRON_TYPE_TUPLE))
-            return true;
-        if (!effect_root(&place, w->decl, &e)) return true;
-        /* A `var` parameter or a field is replaced; a handle parameter
-         * written as a whole is only pointed elsewhere (excluded above). */
-        e.depth = place.depth;
-        for (int i = 0; i < place.depth; i++) e.path[i] = place.path[i];
-        e.replaced = true;
-        add_effect(&w->found, &e);
+        if (!expr_type(as->target)) return true;
+        assign_effect(w, &place, expr_type(as->target), n->span);
         return true;
     }
     if (n->kind == IRON_NODE_METHOD_CALL &&
@@ -1497,7 +1683,9 @@ static bool effect_visit(Iron_Visitor *v, Iron_Node *n) {
         if (!effect_root(&place, w->decl, &e)) return true;
         e.depth = place.depth;
         for (int i = 0; i < place.depth; i++) e.path[i] = place.path[i];
+        e.stored = place.stored;
         e.replaced = true;
+        e.owned = true;
         add_effect(&w->found, &e);
         return true;
     }
@@ -1516,11 +1704,25 @@ static bool effect_visit(Iron_Visitor *v, Iron_Node *n) {
         const Iron_Type *t = mc->object ? expr_type(mc->object) : NULL;
         bool table = is_table(t);
         Place place;
-        if (mc->method && (table || is_growable_list(t)) && is_change(mc->method, table) &&
+        const Iron_Type *set_elem = NULL;
+        if (is_element_set(mc, &set_elem)) {
+            /* `xs.set(i, v)`: the element is given another value. */
+            Place el;
+            if (place_of(mc->object, &place) && element_place(&place, t, &el))
+                assign_effect(w, &el, set_elem, n->span);
+            return true;
+        }
+        if (mc->method && table && is_table_growth(mc->method)) {
+            if (place_of(mc->object, &place) && !(place.depth > 0 && is_handle(t)))
+                inside_effect(w, &place, true, n->span);
+        }
+        if (mc->method && (table || is_growable_list(t) || loses_owned(t, mc->method)) &&
+            is_change(mc->method, table) &&
             place_of(mc->object, &place) && !(place.depth > 0 && is_handle(t)) &&
             effect_root(&place, w->decl, &e)) {
             e.depth = place.depth;
             for (int i = 0; i < place.depth; i++) e.path[i] = place.path[i];
+            e.stored = place.stored;
             e.is_table = table;
             e.shrinks = !table && is_shrink(mc->method);
             add_effect(&w->found, &e);
@@ -1556,7 +1758,11 @@ static bool effect_visit(Iron_Visitor *v, Iron_Node *n) {
         mine.is_table = table;
         mine.whole = false;
         if (!effect_root(&place, w->decl, &mine)) continue;
+        /* As inside_effect(): a global is inside an element only below one
+         * of its own. */
+        if (mine.inside && mine.root == ROOT_GLOBAL && !has_element_step(&place)) continue;
         mine.depth = place.depth;
+        mine.stored = place.stored;
         for (int k = 0; k < place.depth; k++) mine.path[k] = place.path[k];
         add_effect(&w->found, &mine);
     }
@@ -2216,6 +2422,7 @@ typedef struct {
     Iron_Span        span;     /* the iterable or the element, where it is held */
     const Iron_Node *holder;   /* the function whose loop or call holds it */
     Effect           change;   /* as an effect of the function */
+    bool             fixed;    /* Hold.fixed */
 } Clash;
 
 typedef struct ClashSet {
@@ -2360,13 +2567,14 @@ static bool place_effect(const Place *place, const Iron_Node *decl, Effect *e) {
     memset(e, 0, sizeof(*e));
     if (!effect_root(place, decl, e)) return false;
     e->depth = place->depth;
+    e->stored = place->stored;
     for (int i = 0; i < place->depth; i++) e->path[i] = place->path[i];
     return true;
 }
 
 /* `hold` and `change` have different roots here: a clash of the function
  * when its callers can name both, and may give it one place for the two. */
-static void clash_add(Structural *c, const Effect *hold, HoldKind kind, Iron_Span span,
+static void clash_add(Structural *c, const Effect *hold, HoldKind kind, bool fixed, Iron_Span span,
                       const Iron_Node *holder, const Effect *change) {
     if (hold->root == ROOT_SHARED || change->root == ROOT_SHARED || change->handle) return;
     if (hold->root == ROOT_GLOBAL && change->root == ROOT_GLOBAL) return;
@@ -2378,18 +2586,21 @@ static void clash_add(Structural *c, const Effect *hold, HoldKind kind, Iron_Spa
     k.span = span;
     k.holder = holder;
     k.change = *change;
+    k.fixed = fixed;
     clash_put(c->collect, &k);
 }
 
 /* A change of `place` was reached while the function is listed: a clash
  * with every hold in force that has another root. */
-static void note_clashes(Structural *c, const Place *place, bool replaced, bool shrinks,
-                         bool table, Iron_Span cause, const Hold *own, int own_count) {
+static void note_clashes(Structural *c, const Place *place, const Effect *how, bool table,
+                         Iron_Span cause, const Hold *own, int own_count) {
     if (!c->collect || c->later > 0) return;
     Effect change;
     if (!place_effect(place, c->decl, &change)) return;
-    change.replaced = replaced;
-    change.shrinks = shrinks;
+    change.replaced = how->replaced;
+    change.shrinks = how->shrinks;
+    change.owned = how->owned;
+    change.inside = how->inside;
     change.is_table = table;
     change.cause = cause;
     for (int k = (int)arrlen(c->holds) - 1 + own_count; k >= 0; k--) {
@@ -2400,11 +2611,13 @@ static void note_clashes(Structural *c, const Place *place, bool replaced, bool 
         Effect hold;
         if (!place_effect(&h->place, c->decl, &hold)) continue;
         hold.is_table = h->is_table;
-        clash_add(c, &hold, h->kind, h->span, h->iterator ? h->iterator : c->decl, &change);
+        clash_add(c, &hold, h->kind, h->fixed, h->span, h->iterator ? h->iterator : c->decl,
+                  &change);
     }
 }
 
 static const Clash *clashes_of(const Iron_Node *decl);
+static bool element_change(const Place *place, bool replaced, bool owned, const Hold *h);
 static bool effect_hits(const Effect *e, const Place *place, bool table, const Hold *h);
 static void report_clash(Structural *c, const Iron_Node *call, const Iron_Node *callee,
                          const Clash *k, const Hold *hold);
@@ -2425,6 +2638,7 @@ static bool call_clashes(Structural *c, const Iron_Node *call, const Iron_Node *
             !effect_place(&k->change, call, callee, &changed_place, &table))
             continue;
         h.kind = k->kind;
+        h.fixed = k->fixed;
         h.span = k->span;
         h.is_table = k->hold.is_table;
         h.iterator = k->holder;
@@ -2443,11 +2657,99 @@ static bool call_clashes(Structural *c, const Iron_Node *call, const Iron_Node *
         hold.is_table = h.is_table;
         change.replaced = k->change.replaced;
         change.shrinks = k->change.shrinks;
+        change.owned = k->change.owned;
+        change.inside = k->change.inside;
         change.is_table = table;
         change.cause = k->change.cause;
-        clash_add(c, &hold, k->kind, k->span, k->holder, &change);
+        clash_add(c, &hold, k->kind, k->fixed, k->span, k->holder, &change);
     }
     return false;
+}
+
+/* ── An element changed under the loop that reads it (#1538) ─────────────── */
+
+/* The variable of a `for` loop over a list or an array is the element as it
+ * sits there: a copy of its bytes, which nothing retains. A string, a list,
+ * a handle in it is the one the list owns. So while the loop runs, nothing
+ * may give back memory the element holds where it is:
+ *
+ *   - the element is assigned (`xs[i] = v`, `xs.set(i, v)`, `xs[i] += t`),
+ *     or a place stored in it is (`xs[i].name = v`), and what was there owned
+ *     memory (gives_back);
+ *   - a list, a map or a set stored in it is added to, removed from or
+ *     replaced (`xs[i].items.push(v)`): the copy has the old buffer.
+ *
+ * Which element is not asked: an index names another element after any
+ * change of the order, and the loop variable is some element. What lies
+ * behind a growable list inside the element (`xs[i].items[k] = v`) is not in
+ * the copy, which reads the buffer the list has now. A number, a Bool or an
+ * enum of plain variants written into an element frees nothing.
+ *
+ * `place` is what is changed; `replaced` and `owned` as in an Effect. */
+static bool element_change(const Place *place, bool replaced, bool owned, const Hold *h) {
+    if (h->kind != HOLD_FOR || h->is_table) return false;
+    int d = h->place.depth;
+    if (place->depth <= d || !is_prefix(&h->place, place) || !is_element_step(place->path[d]))
+        return false;
+    /* Behind a list stored in the element: not in the loop's copy. */
+    if (place->stored > d + 1) return false;
+    return !replaced || owned;
+}
+
+/* What an element change does, for a message: `replaces an element of`,
+ * `replaces a part of an element of`, `adds to or removes from a list inside
+ * an element of`. */
+static const char *element_change_text(const Place *place, bool replaced, bool table,
+                                       const Hold *h, bool third_person) {
+    bool whole = place->depth == h->place.depth + 1;
+    if (replaced && whole) return third_person ? "replaces an element of" : "replace an element of";
+    if (replaced)
+        return third_person ? "replaces a part of an element of" : "replace a part of an element of";
+    if (table)
+        return third_person ? "changes a map or set inside an element of"
+                            : "change a map or set inside an element of";
+    if (whole)
+        return third_person ? "adds to or removes from an element of"
+                            : "add to or remove from an element of";
+    return third_person ? "adds to or removes from a list inside an element of"
+                        : "add to or remove from a list inside an element of";
+}
+
+static const char *held_thing(const Hold *h) {
+    return h->is_table ? "the map or set" : h->fixed ? "array" : "list";
+}
+
+#define ELEMENT_LABEL "iterated here: the loop variable is the element as it sits in the list"
+#define ELEMENT_HINT \
+    "loop over indices and read the element where it is (`for i in range(xs.len()) { ... xs[i] ... }`)," \
+    " collect the changes and apply them after the loop, or loop over a `copy()` of the list"
+
+/* A statement of the function changes an element of a list its own `for`
+ * loop is over. `always`: the statement is in the body of that loop, where
+ * nothing stops the program at run time (the list does not change), so it
+ * is an error of every build (the decision recorded on #1538). */
+static void report_element(Structural *c, const Iron_Node *at, const Hold *hold, const Place *place,
+                           bool replaced, bool table, bool always) {
+    if (c->collect || hmgeti(c->reported, at) >= 0) return;
+    hmput(c->reported, at, 1);
+    char name[160], msg[400];
+    place_text(&hold->place, name, sizeof(name));
+    if (hold->iterator) {
+        char who[120];
+        callee_text(hold->iterator, who, sizeof(who));
+        snprintf(msg, sizeof(msg), "cannot %s %s `%s` while `%s` iterates it",
+                 element_change_text(place, replaced, table, hold, false), held_thing(hold), name,
+                 who);
+    } else {
+        snprintf(msg, sizeof(msg), "cannot %s %s `%s` while a `for` loop over it is running",
+                 element_change_text(place, replaced, table, hold, false), held_thing(hold), name);
+    }
+    if (always)
+        iron_borrow_violation_always(c->fn, c->arena, c->diags, IRON_ERR_BORROW_STRUCTURAL,
+                                     at->span, msg, NULL, hold->span, ELEMENT_LABEL, ELEMENT_HINT);
+    else
+        iron_borrow_violation_labeled(c->fn, c->arena, c->diags, IRON_ERR_BORROW_STRUCTURAL,
+                                      at->span, msg, NULL, hold->span, ELEMENT_LABEL, ELEMENT_HINT);
 }
 
 /* ── Reports ─────────────────────────────────────────────────────────────── */
@@ -2457,7 +2759,7 @@ static void report(Structural *c, const Iron_Node *at, const Hold *hold, const c
     hmput(c->reported, at, 1);
     char name[160], msg[320];
     place_text(&hold->place, name, sizeof(name));
-    const char *thing = hold->is_table ? "the map or set" : "list";
+    const char *thing = held_thing(hold);
     if (hold->kind == HOLD_FOR && hold->iterator) {
         char label[200], who[120];
         callee_text(hold->iterator, who, sizeof(who));
@@ -2492,11 +2794,49 @@ static void report(Structural *c, const Iron_Node *at, const Hold *hold, const c
 
 /* A change of `place` was reached: is it held? `direct` when E0346 looks
  * at this kind of change. */
-static void changed(Structural *c, const Iron_Node *at, const Place *place, bool replaced,
-                    bool shrinks, bool table, const char *what) {
-    note_clashes(c, place, replaced, shrinks, table, at->span, NULL, 0);
+static void changed(Structural *c, const Iron_Node *at, const Place *place, const Effect *how,
+                    const char *what) {
+    bool replaced = how->replaced, shrinks = how->shrinks, table = how->is_table;
+    note_clashes(c, place, how, table, at->span, NULL, 0);
     for (int i = (int)arrlen(c->holds) - 1; i >= c->barrier; i--) {
         const Hold *h = &c->holds[i];
+        /* The loop's own body, and no lambda in between: nothing else
+         * stops this program. */
+        bool own_body = h->kind == HOLD_FOR && !h->iterator && !h->far &&
+                        c->lambda_depth == h->lambda_depth;
+        if (element_change(place, replaced, how->owned, h)) {
+            report_element(c, at, h, place, replaced, table, own_body);
+            return;
+        }
+        if (how->inside) continue;
+        if (h->fixed) {
+            /* The array, or a place it is in, is given another value: the
+             * elements the loop reads are ended, and no pin stops it.
+             * A bounded vector that loses elements (`pop`, `remove`,
+             * `clear`), or a list on the way to the array that loses the
+             * element it is in, ends them as well. Adding to a bounded
+             * vector moves nothing. */
+            bool same = !replaced && shrinks && !table && same_place(place, &h->place);
+            bool outer = !replaced && shrinks && !table && holds_element_to(place, &h->place);
+            if (!(replaced ? is_prefix(place, &h->place) : same || outer)) continue;
+            if (c->collect || hmgeti(c->reported, at) >= 0) return;
+            hmput(c->reported, at, 1);
+            char name[160], msg[320];
+            place_text(&h->place, name, sizeof(name));
+            snprintf(msg, sizeof(msg),
+                     "cannot %s array `%s` while a `for` loop over it is running",
+                     replaced ? "replace" : same ? "remove from" : "remove an element on the way to",
+                     name);
+            if (own_body)
+                iron_borrow_violation_always(c->fn, c->arena, c->diags, IRON_ERR_BORROW_STRUCTURAL,
+                                             at->span, msg, NULL, h->span, ELEMENT_LABEL,
+                                             ELEMENT_HINT);
+            else
+                iron_borrow_violation_labeled(c->fn, c->arena, c->diags,
+                                              IRON_ERR_BORROW_STRUCTURAL, at->span, msg, NULL,
+                                              h->span, ELEMENT_LABEL, ELEMENT_HINT);
+            return;
+        }
         /* A list that loses an element ends the lists inside it. */
         if (!replaced && shrinks && !table && holds_element_to(place, &h->place)) {
             report(c, at, h, "remove an element on the way to");
@@ -2595,9 +2935,14 @@ static void start_for(Structural *c, Iron_ForStmt *fs) {
     if (fs->is_comptime || !fs->iterable || !fs->body) return;
     const Iron_Type *t = expr_type(fs->iterable);
     bool table = is_table(t);
-    if (!table && !is_growable_list(t)) return;
+    /* An array of fixed size and a bounded vector are read in place too:
+     * held when a copy of an element refers to memory (element_change). */
+    bool fixed = !table && t && t->kind == IRON_TYPE_ARRAY && t->array.size >= 0 &&
+                 gives_back(t->array.elem, 0);
+    if (!table && !fixed && !is_growable_list(t)) return;
     Hold h;
     memset(&h, 0, sizeof(h));
+    h.fixed = fixed;
     if (!local_place(c, fs->iterable, &h.place)) return;
     /* An `rc` list in a field: the field may be given another list. */
     if (h.place.depth > 0 && is_handle(t)) return;
@@ -2606,7 +2951,7 @@ static void start_for(Structural *c, Iron_ForStmt *fs) {
     h.span = fs->iterable->span;
     h.is_table = table;
     h.elem = table ? NULL : reached(t)->array.elem;
-    h.plain = h.place.depth == 0;
+    h.plain = h.place.depth == 0 && !fixed;
     hmput(c->for_bodies, (const Iron_Node *)fs->body, h);
 }
 
@@ -2643,8 +2988,27 @@ static void report_call(Structural *c, const Iron_Node *call, const Iron_Node *c
         snprintf(where, sizeof(where), ", %s:%u", slash ? slash + 1 : file,
                  (unsigned)e->cause.line);
     }
-    const char *thing = hold->is_table ? "the map or set" : "list";
+    const char *thing = held_thing(hold);
     const char *changes = e->root == ROOT_SHARED ? "may change" : "changes";
+    if (place && e->root != ROOT_SHARED && element_change(place, e->replaced, e->owned, hold)) {
+        /* An element of the list the loop is over (#1538). */
+        const char *does = element_change_text(place, e->replaced, e->is_table, hold, true);
+        snprintf(label, sizeof(label), "`%s` %s it%s", who, does, where);
+        if (hold->iterator) {
+            char runner[120];
+            callee_text(hold->iterator, runner, sizeof(runner));
+            snprintf(msg, sizeof(msg), "cannot call `%s`, which %s %s `%s`, while `%s` iterates it",
+                     who, does, thing, name, runner);
+        } else {
+            snprintf(msg, sizeof(msg),
+                     "cannot call `%s`, which %s %s `%s`, while a `for` loop over it is running",
+                     who, does, thing, name);
+        }
+        iron_borrow_violation_labeled(c->fn, c->arena, c->diags, IRON_ERR_BORROW_STRUCTURAL,
+                                      call->span, msg, label, hold->span, ELEMENT_LABEL,
+                                      ELEMENT_HINT);
+        return;
+    }
     if (e->root == ROOT_SHARED)
         snprintf(label, sizeof(label),
                  "`%s` adds to or removes from a shared list of this type%s", who, where);
@@ -2717,7 +3081,23 @@ static void report_clash(Structural *c, const Iron_Node *call, const Iron_Node *
         snprintf(where, sizeof(where), ", %s:%u", slash ? slash + 1 : file,
                  (unsigned)k->change.cause.line);
     }
-    const char *thing = hold->is_table ? "the map or set" : "list";
+    const char *thing = held_thing(hold);
+    Place changed_place;
+    bool unused;
+    if (effect_place(&k->change, call, callee, &changed_place, &unused) &&
+        element_change(&changed_place, k->change.replaced, k->change.owned, hold)) {
+        /* An element of the list the callee's loop is over (#1538). */
+        const char *does =
+            element_change_text(&changed_place, k->change.replaced, k->change.is_table, hold, true);
+        snprintf(label, sizeof(label), "`%s` %s it under another name%s", who, does, where);
+        snprintf(msg, sizeof(msg),
+                 "cannot call `%s` here: it %s %s `%s` while its own `for` loop over it is running",
+                 who, does, thing, name);
+        iron_borrow_violation_labeled(c->fn, c->arena, c->diags, IRON_ERR_BORROW_STRUCTURAL,
+                                      call->span, msg, label, hold->span, ELEMENT_LABEL,
+                                      ELEMENT_HINT);
+        return;
+    }
     snprintf(label, sizeof(label), "`%s` %s it under another name%s", who,
              k->change.replaced ? "replaces" : hold->is_table ? "removes entries from"
                                                               : "adds to or removes from",
@@ -2770,24 +3150,39 @@ static void report_block(Structural *c, const Iron_Node *at, const Iron_Node *bl
         snprintf(where, sizeof(where), ", %s:%u", slash ? slash + 1 : file,
                  (unsigned)e->cause.line);
     }
-    const char *thing = hold->is_table ? "the map or set" : "list";
+    const char *thing = held_thing(hold);
+    const char *does = e->root == ROOT_SHARED ? "may change" : "changes";
+    Place place;
+    memset(&place, 0, sizeof(place));
+    if (e->root == ROOT_GLOBAL && e->global) {
+        place.root = e->global;
+        place.written = e->global;
+        place.root_name = e->global->name ? e->global->name : "?";
+        place.depth = e->depth;
+        place.stored = e->stored;
+        for (int d = 0; d < e->depth; d++) place.path[d] = e->path[d];
+    }
+    bool element = place.root && element_change(&place, e->replaced, e->owned, hold);
+    if (element) does = element_change_text(&place, e->replaced, e->is_table, hold, true);
     if (e->root == ROOT_SHARED)
         snprintf(label, sizeof(label), "%s adds to or removes from a shared list of this type%s",
                  who, where);
     else
         snprintf(label, sizeof(label), "%s %s it%s", who,
-                 e->replaced ? "replaces" : hold->is_table ? "removes entries from"
+                 element ? does : e->replaced ? "replaces" : hold->is_table ? "removes entries from"
                                                            : "adds to or removes from",
                  where);
     snprintf(msg, sizeof(msg),
              "this value may be copied, replaced or ended here, which runs %s: it %s %s `%s`, "
              "while %s",
-             who, e->root == ROOT_SHARED ? "may change" : "changes", thing, name,
+             who, does, thing, name,
              hold->kind == HOLD_FOR ? "a `for` loop over it is running"
                                     : "a pointer to one of its elements is in use");
     iron_borrow_violation_labeled(
         c->fn, c->arena, c->diags, IRON_ERR_BORROW_STRUCTURAL, at->span, msg, label, hold->span,
-        hold->kind == HOLD_FOR ? "iterated here" : "this element is borrowed until the call returns",
+        element ? ELEMENT_LABEL
+                : hold->kind == HOLD_FOR ? "iterated here"
+                                         : "this element is borrowed until the call returns",
         hold->kind == HOLD_FOR
             ? "make, copy and end such values before or after the loop, or loop over a `copy()`"
               " of the list or over indices with `while`"
@@ -2795,8 +3190,12 @@ static void report_block(Structural *c, const Iron_Node *at, const Iron_Node *bl
 }
 
 static bool effect_hits(const Effect *e, const Place *place, bool table, const Hold *h) {
-    if (e->handle) return false;    /* no list changes: the loan rule's */
+    if (element_change(place, e->replaced, e->owned, h)) return true;
+    if (e->handle || e->inside) return false;    /* no list changes */
     if (e->replaced) return is_prefix(place, &h->place);
+    if (h->fixed)
+        return e->shrinks && !table &&
+               (same_place(place, &h->place) || holds_element_to(place, &h->place));
     if (e->shrinks && !table && holds_element_to(place, &h->place)) return true;
     return same_place(place, &h->place) && h->is_table == table;
 }
@@ -2819,8 +3218,7 @@ static bool call_restructures(Structural *c, const Iron_Node *call, const Hold *
         Place place;
         bool table;
         if (effects[i].handle || !effect_place(&effects[i], call, callee, &place, &table)) continue;
-        note_clashes(c, &place, effects[i].replaced, effects[i].shrinks, table, effects[i].cause,
-                     own, own_count);
+        note_clashes(c, &place, &effects[i], table, effects[i].cause, own, own_count);
     }
     for (int i = 0; i < (int)arrlen(effects); i++) {
         Place place;
@@ -2876,7 +3274,8 @@ static void block_changes(Structural *c, const Iron_Node *n) {
                 place.root_name = e->global->name ? e->global->name : "?";
                 place.depth = e->depth;
                 for (int d = 0; d < e->depth; d++) place.path[d] = e->path[d];
-                note_clashes(c, &place, e->replaced, e->shrinks, e->is_table, e->cause, NULL, 0);
+                place.stored = e->stored;
+                note_clashes(c, &place, e, e->is_table, e->cause, NULL, 0);
             }
             for (int k = (int)arrlen(c->holds) - 1; k >= c->barrier; k--) {
                 const Hold *h = &c->holds[k];
@@ -2891,6 +3290,7 @@ static void block_changes(Structural *c, const Iron_Node *n) {
                     place.written = e->global;
                     place.root_name = e->global->name ? e->global->name : "?";
                     place.depth = e->depth;
+                    place.stored = e->stored;
                     for (int d = 0; d < e->depth; d++) place.path[d] = e->path[d];
                     hit = effect_hits(e, &place, e->is_table, h);
                 }
@@ -2983,8 +3383,7 @@ static void function_value_restructures(Structural *c, const Iron_Node *call, co
         if (effects[e].root != ROOT_GLOBAL || !effect_place(&effects[e], call, fn, &place, &table))
             continue;
         if (!effects[e].handle)
-            note_clashes(c, &place, effects[e].replaced, effects[e].shrinks, table,
-                         effects[e].cause, own, own_count);
+            note_clashes(c, &place, &effects[e], table, effects[e].cause, own, own_count);
         for (int k = 0; k < own_count; k++)
             if (effect_hits(&effects[e], &place, table, &own[k])) {
                 report_call(c, call, fn, &effects[e], &own[k], &place);
@@ -3282,7 +3681,18 @@ static bool is_shrink(const char *m) {
            strcmp(m, "pop") == 0;
 }
 
+/* The place `place`, of type `t`, is given another value by `n`. */
+static void direct_assign(Structural *c, Iron_Node *n, const Place *place, const Iron_Type *t) {
+    Effect how;
+    memset(&how, 0, sizeof(how));
+    how.replaced = true;
+    how.owned = !t || gives_back(t, 0);
+    changed(c, n, place, &how, "replace");
+}
+
 static void direct_change(Structural *c, Iron_Node *n) {
+    Effect how;
+    memset(&how, 0, sizeof(how));
     switch ((int)n->kind) {
         case IRON_NODE_METHOD_CALL: {
             const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)n;
@@ -3291,29 +3701,69 @@ static void direct_change(Structural *c, Iron_Node *n) {
             if (mc->moves_binding) {
                 /* The value is moved out of the place (#1473). */
                 Place taken;
-                if (local_place(c, mc->object, &taken))
-                    changed(c, n, &taken, true, false, false, "replace");
+                how.replaced = true;
+                how.owned = true;
+                if (local_place(c, mc->object, &taken)) changed(c, n, &taken, &how, "replace");
                 break;
             }
             const Iron_Type *t = expr_type(mc->object);
             bool table = is_table(t);
-            if ((!table && !is_growable_list(t)) || !is_change(mc->method, table)) break;
             Place place;
+            const Iron_Type *set_elem = NULL;
+            if (is_element_set(mc, &set_elem)) {
+                Place el;
+                if (local_place(c, mc->object, &place) && element_place(&place, t, &el))
+                    direct_assign(c, n, &el, set_elem);
+                break;
+            }
+            if (table && is_table_growth(mc->method)) {
+                how.inside = true;
+                how.is_table = true;
+                if (local_place(c, mc->object, &place) && !(place.depth > 0 && is_handle(t)))
+                    changed(c, n, &place, &how, "add to");
+                break;
+            }
+            if ((!table && !is_growable_list(t) && !loses_owned(t, mc->method)) ||
+                !is_change(mc->method, table))
+                break;
             if (!local_place(c, mc->object, &place)) break;
-            changed(c, n, &place, false, is_shrink(mc->method), table,
+            how.shrinks = is_shrink(mc->method);
+            how.is_table = table;
+            changed(c, n, &place, &how,
                     strcmp(mc->method, "push") == 0 || strcmp(mc->method, "insert") == 0
                         ? "add to" : "remove from");
             break;
         }
         case IRON_NODE_ASSIGN: {
             const Iron_AssignStmt *as = (const Iron_AssignStmt *)n;
-            if (!as->target || as->op != IRON_TOK_ASSIGN || (int)arrlen(c->holds) <= c->barrier)
-                break;
+            if (!as->target || (int)arrlen(c->holds) <= c->barrier) break;
             Place place;
             if (!local_place(c, as->target, &place)) break;
-            /* Pointing a handle elsewhere replaces no list. */
-            if (is_handle(expr_type(as->target))) break;
-            changed(c, n, &place, true, false, false, "replace");
+            const Iron_Type *t = expr_type(as->target);
+            if (as->op != IRON_TOK_ASSIGN) {
+                /* `s += t` on a string frees the text that was there. */
+                if (t && t->kind == IRON_TYPE_STRING) {
+                    how.replaced = true;
+                    how.owned = true;
+                    how.inside = true;
+                    changed(c, n, &place, &how, "replace");
+                }
+                break;
+            }
+            if (is_handle(t)) {
+                /* Pointing a handle elsewhere replaces no list; a `shared`
+                 * handle lets go of its object. */
+                const Iron_Type *ht = t;
+                while (ht && ht->kind == IRON_TYPE_NULLABLE) ht = ht->nullable.inner;
+                if (ht && ht->kind == IRON_TYPE_RC) {
+                    how.replaced = true;
+                    how.owned = true;
+                    how.inside = true;
+                    changed(c, n, &place, &how, "replace");
+                }
+                break;
+            }
+            direct_assign(c, n, &place, t);
             break;
         }
         default: break;
@@ -3396,7 +3846,8 @@ static void walk_leave(Iron_Visitor *v, Iron_Node *n) {
 static uint64_t effect_hash(uint64_t h, const Effect *e) {
     uint64_t x = (uint64_t)(uint32_t)e->root | ((uint64_t)e->depth << 32) |
                  (e->replaced ? 1ull << 40 : 0) | (e->is_table ? 1ull << 41 : 0) |
-                 (e->shrinks ? 1ull << 44 : 0);
+                 (e->shrinks ? 1ull << 44 : 0) | (e->inside ? 1ull << 45 : 0) |
+                 (e->owned ? 1ull << 46 : 0) | ((uint64_t)e->stored << 48);
     h = (h ^ x) * 0x100000001b3ull;
     for (const char *s = e->global && e->global->name ? e->global->name : ""; *s; s++)
         h = (h ^ (unsigned char)*s) * 0x100000001b3ull;

@@ -1,0 +1,20 @@
+-- B3 (#1538): the list is a field of the receiver.
+-- An error of every build: nothing stops this program at run time.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Book {
+    var names: [String]
+    init() {
+        self.names = [name(1), name(2)]
+    }
+    func show() {
+        for s in self.names {
+            self.names[0] = name(9)
+            self.names[1] = name(8)
+            println(s.upper())
+        }
+    }
+}
+func main() {
+    var b = Book()
+    b.show()
+}

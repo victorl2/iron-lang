@@ -1699,6 +1699,19 @@ static void gen_scope(Cands *c, const Tree *t, const Iron_Diagnostic *d) {
     }
 }
 
+/* The error is about an element replaced under the loop that reads it
+ * (#1538; the label borrow_structural.c gives the loop). The program as
+ * written reads the element after it was replaced, which is freed memory
+ * or the new value; over a copy the loop reads every element as it was
+ * when the loop started. No run-time check stood between the two, so the
+ * fix is not one that keeps the behaviour. */
+static void label_element_copy(Cands *c, const Iron_DiagStep *made, const char *list) {
+    if (!made->label || !strstr(made->label, "the loop variable is the element")) return;
+    c->behaviour = IRON_FIX_CHANGES_ORDER;
+    c->order = fmt(c->arena, "the loop reads the elements of `%s` as they were when it started, "
+                             "not as they are replaced while it runs", list);
+}
+
 /* B3: a `for` loop over a list that changes while it runs. Iterate a
  * copy. */
 static void gen_copy(Cands *c, const Tree *t, const Iron_Diagnostic *d) {
@@ -1718,6 +1731,7 @@ static void gen_copy(Cands *c, const Tree *t, const Iron_Diagnostic *d) {
         Iron_FixEdit e = edit_at(c, at, at, ".copy()");
         int depth = loop_depth(t, (Iron_Node *)f);
         label_copy(c, expr_type(f->iterable), list);
+        label_element_copy(c, made, list);
         add(c, "copy", fmt(c->arena, "Loop over `%s.copy()`", list),
             depth ? fmt(c->arena, "copies `%s` each time the loop starts, inside another loop",
                         list)
@@ -1742,6 +1756,7 @@ static void gen_copy(Cands *c, const Tree *t, const Iron_Diagnostic *d) {
         c->behaviour = IRON_FIX_CHANGES_ORDER;
         c->order = fmt(c->arena, "the call changes the copy of `%s`, not the original", list);
     }
+    label_element_copy(c, made, list);
     add(c, "copy", fmt(c->arena, "Pass `%s.copy()`", list),
         fmt(c->arena, "copies `%s` for the call; changes made to it during the call are not "
                       "seen by the iteration", list), 2 + depth, &e, 1, c->next_group++);
@@ -1804,6 +1819,15 @@ static void gen_bind(Cands *c, const Tree *t, const Iron_Diagnostic *d) {
             c->behaviour = IRON_FIX_CHANGES_ORDER;
             c->order = fmt(c->arena, "the operation uses `%s` as it was before the later "
                                      "change, not what the change left", expr);
+        }
+        if (made->label && strstr(made->label, "the loop variable is the element")) {
+            /* A loop over an array of fixed size whose element is replaced
+             * under it (#1538): what is bound is the array. */
+            label_element_copy(c, made, expr);
+            add(c, "bind", fmt(c->arena, "Loop over a copy of `%s` taken before the loop", expr),
+                fmt(c->arena, "copies `%s` once before the loop; changes to it in the loop are "
+                              "not seen by the loop", expr), 1, e, 2, group);
+            continue;
         }
         add(c, "bind", fmt(c->arena, "Pass a copy of `%s` taken before the call", expr),
             fmt(c->arena, "copies one element; the call no longer holds an element of the list "

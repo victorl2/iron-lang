@@ -1,0 +1,18 @@
+-- B3 (#1538): a lambda bound to a `val` and called in the body runs the function
+-- that replaces the element (#1763).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xs: [String] = [name(1), name(2)]
+func chg() {
+    xs[0] = name(9)
+    xs[1] = name(8)
+}
+//iron:borrow
+func main() {
+    val f = func() {
+        chg()
+    }
+    for s in xs {
+        f()
+        println(s.upper())
+    }
+}

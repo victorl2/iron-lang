@@ -138,6 +138,25 @@ pf_borrow.BorrowGen) that returns the body of `scenario()`:
            miss: another place is changed; drawn only when
            PF_BORROW_AREAS names it.
 
+  elemwrite an element changed under the `for` loop that reads it (#1538).
+           The loop variable is the element as it sits in the list, so the
+           string, the list or the handle in it is the one the list owns.
+           The elements are strings, optional strings, objects that own a
+           string and two lists, enums with a string payload or `shared`
+           handles; the list is a local, a global, a field or an array of
+           fixed size; the change assigns every element (`=`, `set`,
+           `+=`), a string or a list stored in one, or grows a list stored
+           in one; it is written in the body of the loop (an error of
+           every build), or made by a function, two functions, a method of
+           the element, a function given the element for a `var`
+           parameter, or a lambda a callee runs (an error with the
+           checker). The body then reads the loop variable, which reads
+           freed memory under valgrind. Near misses, which are exact: the
+           twin list is changed, the change comes after the loop, it is of
+           a number stored in the element or behind a list stored in it,
+           the loop is over a copy or over indices; drawn only when
+           PF_BORROW_AREAS names it.
+
 The oracle is pf_borrow.classify. Two things are added to what a run can
 tell (see `settle`):
   - a program the generator built so that a rule is broken on every run
@@ -3089,6 +3108,235 @@ def area_elempath(g):
     return b
 
 
+def area_elemwrite(g):
+    """An element changed under the `for` loop that reads it (#1538).
+
+    `elem` is what the list holds: `str`, `opt` (an optional string), `obj`
+    (an object that owns a string, a list of numbers and a list of
+    strings), `enum` (a string payload), `handle` (a `shared` object).
+    `place` is the list: `local`, `global`, `field` (of a global object),
+    `fixed` (a global array of fixed size), `bounded` (a global bounded
+    vector). `change` is what is done to
+    both elements, so that the loop variable is stale whichever it is:
+    `elem` (assigned), `set`, `compound` (`+=` on a string), `part` (a
+    string stored in it), `inner_replace` and `inner_push` (a list stored
+    in it), `drain` (a bounded vector emptied). `via` is who does it: `body` (a statement of the loop body),
+    `callee`, `callee2`, `method` (of the element, or of the object that
+    owns the list), `var` (the element given to a `var` parameter),
+    `closure` (a lambda given to a function that calls it).
+
+    `g.expect`: `always` for a break written in the body, which `check`
+    rejects without a flag (E0377); `checker` for a break made by something
+    the body calls, which a default build accepts, the checker rejects, and
+    which reads freed memory when it is run (seen under valgrind:
+    PF_BORROW_MEMCHECK); `safe` for a near miss, which every mode accepts
+    and which runs clean. Near misses, which are exact: `other` (the twin
+    list), `after` (after the loop), `plain` (a number stored in the
+    element), `behind` (an element of a list stored in the element: the
+    loop variable reads the buffer that list has now), `copy` (the loop is
+    over a copy), `index` (the loop is over indices and reads the element
+    where it is), `grow` (a bounded vector added to, which moves
+    nothing)."""
+    g.family = 'elemwrite'
+    elem = g.pick('str', 'str', 'obj', 'obj', 'obj', 'opt', 'enum', 'handle')
+    place = g.pick('local', 'global', 'global', 'field', 'fixed', 'bounded')
+    inplace = place in ('fixed', 'bounded')
+    if inplace and elem == 'handle':
+        elem = 'str'
+    changes = ['elem', 'elem']
+    if not inplace:
+        changes.append('set')
+    if place == 'bounded':
+        changes += ['drain', 'drain']
+    if elem == 'str':
+        changes.append('compound')
+    if elem == 'obj':
+        changes += ['part', 'part', 'inner_replace', 'inner_push']
+    change = g.pick(*changes)
+    vias = ['body', 'body', 'body', 'closure']
+    if place != 'local':
+        vias += ['callee', 'callee', 'callee2']
+    if change == 'elem' and elem != 'handle':
+        # a `shared` handle element given to a `var` parameter does not
+        # build (the C passes the handle, not its address)
+        vias.append('var')
+    if change in ('part', 'inner_push') or (place == 'field' and change in ('elem', 'set')):
+        vias.append('method')
+    via = g.pick(*vias)
+    if via == 'closure' and inplace:
+        # a closure that changes an element of a captured array of fixed
+        # size is another subject (#1768)
+        via = 'body'
+    nears = [None, None, None, None, 'other', 'after', 'copy', 'index']
+    if elem == 'obj':
+        nears += ['plain', 'behind']
+    if place == 'bounded':
+        nears += ['grow', 'grow']
+    near = g.pick(*nears)
+    if near == 'copy' and inplace:
+        near = 'other'
+    if near == 'index' and change == 'drain':
+        near = 'other'
+    if near == 'grow':
+        change = near
+        if via in ('var', 'method'):
+            via = 'body'
+    if near in ('plain', 'behind'):
+        change = near
+        if via == 'var':
+            via = 'body'
+
+    g.tops.append('func ewname(i: Int) -> String {\n'
+                  '    return "name number {i} long enough for the heap"\n}')
+    g.tops.append('func ewrun(f: func() -> Void) {\n    f()\n}')
+    if elem == 'obj':
+        g.tops.append('object EWIn {\n    var label: String\n    var list: [Int]\n'
+                      '    var tags: [String]\n    var n: Int\n    init(i: Int) {\n'
+                      '        self.label = ewname(i)\n        self.list = [i, i + 1]\n'
+                      '        self.tags = [ewname(i)]\n        self.n = i\n    }\n'
+                      '    func rename(i: Int) {\n        self.label = ewname(i)\n    }\n'
+                      '    func grow() {\n        for k in range(40) {\n'
+                      '            self.list.push(k)\n        }\n    }\n'
+                      '    func count(i: Int) {\n        self.n = i\n    }\n'
+                      '    func retag(i: Int) {\n        self.tags[0] = ewname(i)\n    }\n}')
+    if elem == 'enum':
+        g.tops.append('enum EWSlot { Full(String), Empty }')
+        g.tops.append('func ewshow(s: EWSlot) -> String {\n    match s {\n'
+                      '        EWSlot.Full(t) -> { return t.upper() }\n'
+                      '        EWSlot.Empty -> { return "empty" }\n    }\n}')
+    if elem == 'handle':
+        g.tops.append('object EWBox {\n    var s: String\n    init(s: String) {\n'
+                      '        self.s = s\n    }\n}')
+    elem_t = {'str': 'String', 'opt': 'String?', 'obj': 'EWIn', 'enum': 'EWSlot',
+              'handle': 'shared EWBox'}[elem]
+
+    def fresh(i):
+        return {'str': f'ewname({i})', 'opt': f'ewname({i})', 'obj': f'EWIn({i})',
+                'enum': f'EWSlot.Full(ewname({i}))', 'handle': f'shared EWBox(ewname({i}))'}[elem]
+
+    two = f'[{fresh(1)}, {fresh(2)}]'
+    list_t = (f'[{elem_t}; 2]' if place == 'fixed' else f'[{elem_t}; <=4]' if place == 'bounded'
+              else f'[{elem_t}]')
+    b = Body()
+    if place == 'field':
+        owner_methods = ''
+        if via == 'method' and change in ('elem', 'set'):
+            st = [f'self.items[{k}] = {fresh(7 + k)}' if change == 'elem'
+                  else f'self.items.set({k}, {fresh(7 + k)})' for k in (0, 1)]
+            qt = [x.replace('self.items', 'self.quiet') for x in st]
+            owner_methods = ('    func touch() {\n' + '\n'.join('        ' + x for x in st) + '\n    }\n'
+                             '    func touch_quiet() {\n' + '\n'.join('        ' + x for x in qt)
+                             + '\n    }\n')
+        g.tops.append(f'object EWBook {{\n    var items: {list_t}\n    var quiet: {list_t}\n'
+                      f'    init() {{\n        self.items = {two}\n        self.quiet = {two}\n'
+                      f'    }}\n{owner_methods}}}')
+        g.tops.append('var ewb = EWBook()')
+        outer, twin = 'ewb.items', 'ewb.quiet'
+    else:
+        outer, twin = 'ewxs', 'ewquiet'
+        decl = f'var ewxs: {list_t} = {two}\nvar ewquiet: {list_t} = {two}'
+        if place == 'local':
+            for x in decl.split('\n'):
+                b.line(x)
+        else:
+            g.tops.append(decl)
+    target = twin if near == 'other' else outer
+
+    def stmts_of(t):
+        if change == 'drain':
+            # the loop runs twice: a second pair of pops would stop on its own
+            return [g.pick(f'{t}.clear()', f'if {t}.len() > 1 {{\n    {t}.pop()\n    {t}.pop()\n}}')]
+        if change == 'grow':
+            return [f'if {t}.len() < 4 {{\n    {t}.push({fresh(7)})\n}}']
+        out = []
+        for k in (0, 1):
+            e = f'{t}[{k}]'
+            if change == 'elem':
+                out.append(f'{e} = {fresh(7 + k)}')
+            elif change == 'set':
+                out.append(f'{t}.set({k}, {fresh(7 + k)})')
+            elif change == 'compound':
+                out.append(f'{e} += " and more text, so that it has to move"')
+            elif change == 'part':
+                out.append(f'{e}.label = ewname({7 + k})')
+            elif change == 'inner_replace':
+                out.append(f'{e}.list = [7, 8, 9]')
+            elif change == 'inner_push':
+                out.append(f'for k in range(40) {{\n    {e}.list.push(k)\n}}')
+            elif change == 'plain':
+                out.append(f'{e}.n = {7 + k}')
+            else:
+                out.append(f'{e}.tags[0] = ewname({7 + k})')
+        return out
+
+    direct = stmts_of(target)
+    if via == 'body':
+        stmts = direct
+    elif via in ('callee', 'callee2'):
+        g.tops.append('func ewwork() {\n' + '\n'.join(ind(x) for x in direct) + '\n}')
+        if via == 'callee2':
+            g.tops.append('func ewwork2() {\n    ewwork()\n}')
+        stmts = ['ewwork2()' if via == 'callee2' else 'ewwork()']
+    elif via == 'closure':
+        stmts = ['ewrun(func() {\n' + '\n'.join(ind(x) for x in direct) + '\n})']
+    elif via == 'var':
+        g.tops.append(f'func ewset(var e: {elem_t}, i: Int) {{\n    e = {fresh("i")}\n}}')
+        stmts = [f'ewset({target}[{k}], {7 + k})' for k in (0, 1)]
+    elif change in ('elem', 'set'):
+        stmts = ['ewb.touch_quiet()' if near == 'other' else 'ewb.touch()']
+    elif change == 'part':
+        stmts = [f'{target}[{k}].rename({7 + k})' for k in (0, 1)]
+    elif change == 'plain':
+        stmts = [f'{target}[{k}].count({7 + k})' for k in (0, 1)]
+    elif change == 'behind':
+        stmts = [f'{target}[{k}].retag({7 + k})' for k in (0, 1)]
+    else:
+        stmts = [f'{target}[{k}].grow()' for k in (0, 1)]
+
+    def read(v):
+        if elem == 'str':
+            return [f'println({v}.upper())']
+        if elem == 'opt':
+            return [f'if {v} != null {{\n    println({v}.upper())\n}}']
+        if elem == 'enum':
+            return [f'println(ewshow({v}))']
+        if elem == 'handle':
+            return [f'println({v}.s.upper())']
+        if change in ('inner_replace', 'inner_push'):
+            return [f'println("{{{v}.list[1]}}")']
+        if change == 'behind':
+            return [f'println({v}.tags[0].upper())']
+        return [f'println({v}.label.upper())']
+
+    g.tag(elem, place, change, via, near or 'breaks')
+    if near == 'index':
+        b.open(f'for i in range({outer}.len())')
+        for x in stmts:
+            b.line(x)
+        if elem == 'opt':
+            # a null check narrows a binding, not an element
+            b.line(f'val ewcur = {outer}[i]')
+        for x in read('ewcur' if elem == 'opt' else f'{outer}[i]'):
+            b.line(x)
+        b.close()
+    else:
+        b.open(f'for x in {outer}.copy()' if near == 'copy' else f'for x in {outer}')
+        if near != 'after':
+            for x in stmts:
+                b.line(x)
+        for x in read('x'):
+            b.line(x)
+        b.close()
+        if near == 'after':
+            for x in stmts:
+                b.line(x)
+    b.line('println("done")')
+    g.safe = near is not None
+    g.must = False
+    g.expect = 'safe' if g.safe else 'always' if via == 'body' else 'checker'
+    return b
+
+
 def area_hcopy(g):
     """A local copy of a global handle (#1769).
 
@@ -4524,7 +4772,8 @@ OWN = {'operand': area_operand, 'chanlocal': area_chanlocal, 'chanreach': area_c
        'wide': area_wide, 'blocks': area_blocks, 'clash': area_clash, 'values': area_values,
        'elempath': area_elempath, 'hcopy': area_hcopy, 'matchview': area_matchview,
        'matchheld': area_matchheld, 'typeview': area_typeview, 'ifaceheld': area_ifaceheld,
-       'typeptr': area_typeptr, 'carried': area_carried}
+       'typeptr': area_typeptr, 'carried': area_carried,
+       'elemwrite': area_elemwrite}
 
 
 def choose(g):
@@ -4579,6 +4828,35 @@ def settle(g, res):
         elif not g.safe and st in ('clean', 'reject_ran'):
             st = res['status'] = 'missed'
             res['detail'] = f'the program was built to abort and ran to its end ({",".join(g.tags)})'
+    if g.family == 'elemwrite':
+        # the breaks and the near misses are exact (area_elemwrite)
+        import os
+        want = getattr(g, 'expect', None)
+        saw = st == 'missed' and str(res.get('detail', '')).startswith('valgrind')
+        if want == 'safe':
+            if st in ('rejected', 'false_reject', 'reject_ran'):
+                res['detail'] = f'a near miss that is rejected ({",".join(g.tags)}): {res.get("detail", "")}'
+                st = res['status'] = 'over_reject'
+            elif st != 'clean':
+                res['detail'] = f'a near miss that does not run clean ({",".join(g.tags)}): {st} {res.get("detail", "")}'
+                st = res['status'] = 'missed'
+        elif want == 'always':
+            # an error on every build: the check without a flag rejects it
+            if st != 'rejected' or res.get('code') != 'E0377':
+                res['detail'] = f'an element changed in the body of the loop over its list and not rejected without a flag ({",".join(g.tags)}): {st}'
+                st = res['status'] = 'missed'
+        elif st == 'rejected':
+            res['detail'] = f'a change made by a callee is rejected without a flag ({",".join(g.tags)}): {res.get("detail", "")}'
+            st = res['status'] = 'over_reject'
+        elif res.get('all_verified', True):
+            if not saw:
+                res['detail'] = f'an element changed under the loop over its list and no E0377 with the checker ({",".join(g.tags)}): {st}'
+            st = res['status'] = 'missed'
+        elif os.environ.get('PF_BORROW_MEMCHECK') and not saw:
+            res['detail'] = f'built to read freed memory, and valgrind saw none ({",".join(g.tags)}): {st}'
+            st = res['status'] = 'over_reject'
+        else:
+            st = res['status'] = 'agree'
     if g.family == 'matchview':
         # the breaks and the near misses are exact (area_matchview)
         want = getattr(g, 'expect', None)

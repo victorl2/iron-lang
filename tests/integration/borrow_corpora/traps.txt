@@ -39,7 +39,7 @@ tests/integration/v4/regressions/for_global_copy_assigned_later.iron | list-chan
 tests/integration/v4/regressions/for_global_copy_function_parameter.iron | list-changed | missed: checker-gap
 tests/integration/v4/regressions/for_global_copy_named_in_lambda.iron | list-changed | missed: checker-gap
 tests/integration/v4/regressions/for_handle_from_global_field.iron | list-changed | missed: checker-gap
-tests/integration/v4/regressions/for_iface_list_element_grows_array.iron | list-changed | missed: runtime-only
+tests/integration/v4/regressions/for_iface_list_element_grows_array.iron | list-changed | E0377
 tests/integration/v4/regressions/for_iface_list_field_cleared.iron | list-changed | E0377
 tests/integration/v4/regressions/for_iface_list_field_inserted.iron | list-changed | E0377
 tests/integration/v4/regressions/for_iface_list_field_popped.iron | list-changed | E0377

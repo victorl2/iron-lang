@@ -1,0 +1,12 @@
+-- B3 (#1538): the program of the issue: an element that is a string is assigned in the loop
+-- over the list, and the loop variable is the string that was there.
+-- An error of every build: nothing stops this program at run time.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func main() {
+    var xs = [name(1), name(2)]
+    for s in xs {
+        xs[0] = name(9)
+        xs[1] = name(8)
+        println(s.upper())
+    }
+}

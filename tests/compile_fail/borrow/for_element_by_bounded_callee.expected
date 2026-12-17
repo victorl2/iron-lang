@@ -1,0 +1,1 @@
+error[E0377]: cannot call `drain`, which changes array `rows[..].a`, while a `for` loop over it is running

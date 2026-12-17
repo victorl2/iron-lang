@@ -1,1 +1,1 @@
-error[E0377]: `xs` is lent to this call, which changes it while the parameter still refers to it
+error[E0377]: cannot replace an element of list `xs` while `each` iterates it

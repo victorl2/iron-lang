@@ -156,6 +156,37 @@ func main() {
 9
 ```
 
+**An element replaced in the loop that reads it (`E0377`).** The variable
+of a `for` loop is the element as it sits in the list, so the loop does not
+replace an element that owns memory (a string, a list, an object that
+holds one), a part of one, or change a list stored in one. Written in the
+body of the loop this is an error on every build; made by a function the
+body calls, it is one with the checker. Loop over indices and read the
+element where it is:
+
+```iron
+object Order {
+    var note: String
+    init(note: String) {
+        self.note = note
+    }
+}
+
+//iron:borrow
+func main() {
+    var orders = [Order("new"), Order("new")]
+    for i in range(orders.len()) {
+        orders[i].note = "filled {i}"
+        println(orders[i].note)
+    }
+}
+```
+
+```output
+filled 0
+filled 1
+```
+
 **An argument changed by a later argument of the same call (`E0377`).** An
 argument that names a variable, a field or an element is read where it is,
 and the call uses it after every argument has been evaluated. Evaluate the

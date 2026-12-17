@@ -1,0 +1,10 @@
+-- B3 (#1538): a bounded vector that loses its elements under the loop that
+-- reads them in place. An error of every build: no pin stops it.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func main() {
+    var a: [String; <=4] = [name(1), name(2)]
+    for s in a {
+        a.clear()
+        println(s.upper())
+    }
+}

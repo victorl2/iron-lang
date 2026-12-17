@@ -1663,8 +1663,9 @@ in 10` is an error: write `for i in range(10)`), nor over any other value
 iterations on several threads (section 7.4).
 
 A loop over a growable list reads the elements in place, so the list must
-keep them where they are until the loop is done. The body may assign to
-elements (`xs[i] = v`) and change other lists, but adding to the iterated
+keep them where they are until the loop is done. <!-- released: The body may assign to
+elements (`xs[i] = v`) and change other lists, but adding --><!-- unreleased -->The body may change
+other lists, but adding<!-- /unreleased --> to the iterated
 list, removing from it or replacing it in the body is an error (`E0346`):
 collect the changes and apply them after the loop, loop over `xs.copy()`,
 or use a `while` loop over indices. Where the compiler cannot see the
@@ -1673,6 +1674,52 @@ reached through a field), the list is pinned while the loop runs: growing
 it past its capacity, removing, inserting, popping or clearing elements,
 or freeing it aborts with `list changed while a pointer to one of its
 elements is in use`. The pin ends on every way out of the loop.
+
+<!-- unreleased -->
+The loop variable is the element as it sits in the list or the array: the
+string, the list or the handle in it is the one the list owns, not a copy.
+So the body does not replace an element of the iterated list either, when
+the element owns memory: a string, a list, a map or a set, a function, an
+interface value, a `shared` or `weak` handle, or an optional, an object, an
+array or an enum that holds one. Neither does it replace such a part of an
+element (`xs[i].name = v`), nor add to or remove from a list, a map or a
+set stored in one (`xs[i].items.push(v)`). Each is an error on every build
+(`E0377`), for a growable list, an array of fixed size and a bounded
+vector, with `xs[i] = v`, `xs[i] += t` and `xs.set(i, v)` alike, whatever
+the index: nothing would stop the program at run time, since the list
+itself does not change. Elements that are numbers, Bools or enums of plain
+variants may be assigned, and so may a number stored in an element. To
+change elements in place, loop over indices and read the element where it
+is:
+
+```iron
+func main() {
+    var names = ["ada", "grace"]
+    for i in range(names.len()) {
+        names[i] = names[i].upper()
+    }
+    println(names[1])
+}
+```
+
+```output
+GRACE
+```
+
+<!-- doctest-expect-error: E0377 -->
+```iron
+func main() {
+    var names = ["ada", "grace"]
+    for n in names {
+        names[0] = n.upper()
+    }
+}
+```
+
+A change of an element that the body does not make itself, made by a
+function or a closure it calls, is not seen without the borrow checker and
+is `E0377` with it (section 6.9.7).
+<!-- /unreleased -->
 
 ```iron
 func main() {
@@ -5041,7 +5088,10 @@ elements are borrowed (`E0377`): while a `for` loop over it runs (section
 an element passed to a `*T` or `var` parameter, a method called on an
 element; section 6.8). `push`, `pop`, `insert`, `remove`, `clear` and
 `take` change a list in this sense, and so does assigning to it or to the
-object that owns it. Writing an element (`xs[i] = v`) does not.
+object that owns it. <!-- released: Writing an element (`xs[i] = v`) does not. --><!-- unreleased -->Writing an element (`xs[i] = v`) does not change the
+list, and a call that holds a pointer to an element sees the new value.
+The variable of a `for` loop does not: see "An element is not replaced
+under the loop that reads it" below.<!-- /unreleased -->
 
 A view of a list also borrows its source until its last use in execution
 order. This is checked on every build (`E0370`, section 2.3.1).
@@ -5082,6 +5132,70 @@ a second name when no statement after the copy in its block may assign the
 global (itself, through a function it calls or a function value it runs),
 none of them awaits a task, and no lambda, task or `defer` mentions the
 copy. Otherwise the copy is a name of its own (6.9.12).
+
+<!-- unreleased -->
+**An element is not replaced under the loop that reads it.** The variable
+of a `for` loop is the element as it sits in the list (section 4.6), so
+while the loop runs nothing gives back memory the element holds where it
+is. For a loop over a growable list, an array of fixed size or a bounded
+vector `xs`, these are `E0377`:
+
+- an element is assigned (`xs[i] = v`, `xs[i] += t`, `xs.set(i, v)`, an
+  element given to a `var` parameter that is assigned), or a part stored in
+  it is (`xs[i].name = v`, a method called on an element that assigns a
+  field), and what was there owns memory: a string, a list, a map or a
+  set, a function, an interface value, a `shared` or `weak` handle, or an
+  optional, an object, an array or an enum that holds one;
+- a list, a map or a set stored in an element is added to, removed from
+  or replaced (`xs[i].items.push(v)`, `xs[i].index.put(k, v)`);
+- an array of fixed size or a bounded vector whose elements own memory
+  is given another value as a whole, or the bounded vector loses elements
+  (`pop`, `remove`, `clear`). Adding to a bounded vector moves nothing
+  and is accepted.
+
+The index is not compared: the loop variable is some element, and an index
+names another element after any change of the order. What lies behind a
+list stored in the element is not in the loop variable, which reads the
+buffer that list has now: `xs[i].items[k] = v` is accepted, and so is
+`rows[i][k] = v` in a loop over `rows` (not in a loop over `rows[i]` or
+over the variable of the outer loop, where the cell is the element).
+Numbers, Bools and enums of plain variants own nothing and may be written.
+
+A change written in the body of the loop itself is an error on **every
+build**, with or without borrow checking: the list does not change, so no
+run-time check stops the program. A change made by a function or a method
+the body calls, by a closure a callee runs, by a `drop` or `copy` block,
+or by a function that loops over the list under one name and changes it
+under another (as for the other changes of this section) is `E0377` where
+borrow checking is on. The rule does not wait for the loop variable to be
+read again.
+
+<!-- doctest-expect-error: E0377 -->
+```iron
+object Order {
+    var note: String
+    init(note: String) {
+        self.note = note
+    }
+    func annotate(text: String) {
+        self.note = text
+    }
+}
+
+//iron:borrow
+func main() {
+    var orders = [Order("new order, waiting for a fill")]
+    for o in orders {
+        orders[0].annotate("filled at the open, in full")
+        println(o.note)
+    }
+}
+```
+
+Write the loop over indices (`for i in range(orders.len())`, reading
+`orders[i]`), collect the changes and apply them after the loop, or loop
+over `orders.copy()`.
+<!-- /unreleased -->
 
 A list inside an element of another list or of an array (`rows[i]`,
 `groups[i].items`, `rows.get(i)`, or a list of the variable of a loop over
@@ -10048,7 +10162,7 @@ codes cited in this manual:
 | E0374 | an unchecked pointer or a direct `extern` call in a borrow-checked function |
 | E0375 | a resource used after a consuming call; a binding used after it was freed, or freed twice; a task handle used after `await` or `take()`; a `Box` unwrapped after `free()`, in a borrow-checked function |
 | E0376 | a pointer, or a value holding one, used or returned after the storage it points to is gone, or stored in storage of the caller that outlives it, in a borrow-checked function |
-| E0377 | a list added to, removed from or replaced, directly or by a function that is called, while a `for` loop over it runs or a call holds a pointer to one of its elements; a map or set losing entries in a loop over it; an operand read in place and changed by a later operand of the same call, construction, operator, interpolation, subscript or compound assignment, or lent to a call that changes it; <!-- unreleased -->an operand used in place through a narrowed path of fields and followed, in the same operation, by an operand that may replace the field (an error on every build); the subject of a `match` replaced while an arm reads its payload in place (an error on every build when the subject is a variable or a path of fields); <!-- /unreleased -->a pointer into a nullable used after it was set to a value that may be null, in a borrow-checked function |
+| E0377 | a list added to, removed from or replaced, directly or by a function that is called, while a `for` loop over it runs or a call holds a pointer to one of its elements; a map or set losing entries in a loop over it; an operand read in place and changed by a later operand of the same call, construction, operator, interpolation, subscript or compound assignment, or lent to a call that changes it; <!-- unreleased -->an operand used in place through a narrowed path of fields and followed, in the same operation, by an operand that may replace the field (an error on every build); the subject of a `match` replaced while an arm reads its payload in place (an error on every build when the subject is a variable or a path of fields); an element that owns memory, or such a part of it, replaced while a `for` loop over its list or array runs (an error on every build when the body of the loop does it); <!-- /unreleased -->a pointer into a nullable used after it was set to a value that may be null, in a borrow-checked function |
 | E0378 | a value that borrows from a local stored in a global or in a `shared` object, or passed to a function that keeps its argument in such a place, in a borrow-checked function |
 | E0379 | a task captures, a callee gives to a task, or a channel is sent, a value that is not safe to share between threads, or a captured `var` is written while the other thread may use it, in a borrow-checked function |
 | E0380 | a task writes a global, or reads one that a function writes, without a lock, or reads one that holds a value hiding state (6.9.8), in a borrow-checked function |
@@ -10078,7 +10192,7 @@ codes cited in this manual:
 | <!-- unreleased -->E0340, E0341 | `try` on a value that is not a `Result`; `try` on an optional (9.1.2)<!-- /unreleased --> |
 | <!-- unreleased -->E0342 | `try` where the error has nowhere to go: the function (the innermost lambda) does not return a `Result`, or it is `main`, an `init`, `drop` or `copy` body, a `spawn` or `parallel for` body, or a global's initializer (9.1.2)<!-- /unreleased --> |
 | <!-- unreleased -->E0343, E0344 | `try` on a `Result` whose error type is not the one the function returns; `try` in a `defer` body (9.1.2)<!-- /unreleased --> |
-| E0346 | a `for` loop body adds to, removes from or replaces the list it iterates |
+| E0346 | a `for` loop body adds to, removes from or replaces the list it iterates<!-- unreleased --> (replacing an element that owns memory is `E0377`, section 4.6)<!-- /unreleased --> |
 | <!-- unreleased -->E0347 | `try` in a position that is not available yet, or after an operand that the tried call could change; reported when the program is built (9.1.2)<!-- /unreleased --> |
 | <!-- unreleased -->E0348 | a field or method of `T` used on a binding that `x is T` does not narrow: a global `var`, a `var` a closure captures, or a `var` parameter whose variable other code of the function can reach (3.9)<!-- /unreleased --> |
 | E0350, E0351 | static function called on a value; method called through the type name |

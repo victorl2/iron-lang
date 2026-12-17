@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+# An element changed under the `for` loop that reads it (#1538), under
+# valgrind:
+#   compile_fail/borrow/for_element_*.iron   each is rejected (E0377) with
+#       --borrow-check=on and with strict, and in the default mode as it is
+#       written. What the same program does when it is built without the
+#       rule:
+#     for_element_by_*   carry //iron:borrow: the change is made by
+#       something the body of the loop calls (a function, a method, a
+#       closure a callee runs, a `drop` block, the callee's own loop).
+#       Without the hint the default mode accepts them.
+#     the others         carry no hint: an error on every build. The change
+#       is a statement of the body of the loop. Nothing but
+#       --no-borrow-check builds them.
+#     Built so, every one fails at run time: the loop variable is read
+#     after the element it is was replaced, which valgrind reports as an
+#     invalid read, or the program stops at a bounds check on the stale
+#     value. The rejection stands for a real failure. If code generation
+#     comes to keep the loop variable alive, this fails and the rule can be
+#     relaxed.
+#   borrow_accept/for_element_near_misses.iron   accepted in the three
+#       modes, prints its expected output and runs without a memory error
+#       or a leak.
+#   borrow_for_element_gaps/*.iron   what the rule does not follow (a
+#       method called through an interface, a function value, a `shared`
+#       list kept in a field): accepted with strict, and the program reads
+#       freed memory. When one comes to be rejected this fails: move the
+#       fixture to compile_fail/borrow.
+# Usage: borrow_for_element_memcheck.sh IRONC_BIN TESTS_DIR
+set -uo pipefail
+IRONC="$1"
+TESTS="$2"
+fail() { echo "FAIL: $*"; exit 1; }
+command -v valgrind > /dev/null 2>&1 || { echo "borrow_for_element_memcheck SKIPPED (no valgrind)"; exit 0; }
+work="$(mktemp -d)"
+trap 'rm -rf "${work}"' EXIT
+
+always=0
+called=0
+for f in "${TESTS}"/compile_fail/borrow/for_element_*.iron; do
+    name="$(basename "${f}" .iron)"
+    for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
+        out="$("${IRONC}" check "${f}" ${mode} 2>&1)" && fail "accepted (${mode:-default}): ${f}"
+        grep -q 'error\[E0377\]' <<< "${out}" || { echo "${out}"; fail "no E0377 (${mode:-default}): ${f}"; }
+        [ -z "$(grep -o 'error\[E[0-9]*\]' <<< "${out}" | grep -v E0377)" ] ||
+            { echo "${out}"; fail "another error (${mode:-default}): ${f}"; }
+    done
+    grep -v '^ *//iron:borrow' "${f}" > "${work}/${name}.iron"
+    case "${name}" in
+        for_element_by_*)
+            grep -q '^ *//iron:borrow' "${f}" || fail "a change made by a callee needs the hint: ${f}"
+            (cd "${work}" && "${IRONC}" check "${name}.iron" > "${name}.log" 2>&1) ||
+                { cat "${work}/${name}.log"; fail "rejected in the default mode without the hint: ${f}"; }
+            (cd "${work}" && "${IRONC}" build "${name}.iron" -o "${name}.bin" > "${name}.log" 2>&1) ||
+                { cat "${work}/${name}.log"; fail "does not build with the checker off: ${f}"; }
+            called=$((called + 1)) ;;
+        *)
+            grep -q '^ *//iron:borrow' "${f}" && fail "an error on every build needs no hint: ${f}"
+            (cd "${work}" && "${IRONC}" build "${name}.iron" -o "${name}.bin" > "${name}.log" 2>&1) &&
+                fail "builds in the default mode: ${f}"
+            (cd "${work}" && "${IRONC}" build --no-borrow-check "${name}.iron" -o "${name}.bin" > "${name}.log" 2>&1) ||
+                { cat "${work}/${name}.log"; fail "does not build with --no-borrow-check: ${f}"; }
+            always=$((always + 1)) ;;
+    esac
+    valgrind -q --error-exitcode=77 "${work}/${name}.bin" > "${work}/${name}.out" 2> "${work}/${name}.vg"
+    rc=$?
+    grep -qE 'Invalid (read|write)' "${work}/${name}.vg" ||
+        { [ "${rc}" -eq 134 ] && grep -q 'index out of bounds' "${work}/${name}.vg"; } ||
+        { cat "${work}/${name}.vg"; fail "no failure at run time (exit ${rc}): ${f}"; }
+done
+[ "${always}" -ge 22 ] || fail "only ${always} fixtures that are errors on every build"
+[ "${called}" -ge 14 ] || fail "only ${called} fixtures of a change made by a callee"
+
+f="${TESTS}/integration/borrow_accept/for_element_near_misses.iron"
+[ -f "${f}" ] || fail "missing fixture: ${f}"
+for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
+    out="$("${IRONC}" check "${f}" ${mode} 2>&1)" || { echo "${out}"; fail "rejected (${mode:-default}): ${f}"; }
+done
+for flavor in "" "--release"; do
+    (cd "${work}" && "${IRONC}" build ${flavor} "${f}" -o near.bin > near.log 2>&1) ||
+        { cat "${work}/near.log"; fail "does not build (${flavor:-default}): ${f}"; }
+    valgrind -q --error-exitcode=77 --leak-check=full --errors-for-leak-kinds=definite \
+        "${work}/near.bin" > "${work}/near.out" 2> "${work}/near.vg"
+    rc=$?
+    [ "${rc}" -eq 0 ] && [ ! -s "${work}/near.vg" ] ||
+        { cat "${work}/near.vg"; fail "memory error, leak or failure at run time (${flavor:-default}, exit ${rc}): ${f}"; }
+    cmp -s "${work}/near.out" "${f%.iron}.expected" ||
+        { diff "${work}/near.out" "${f%.iron}.expected"; fail "unexpected output (${flavor:-default}): ${f}"; }
+done
+
+gaps=0
+for f in "${TESTS}"/integration/borrow_for_element_gaps/*.iron; do
+    [ -e "${f}" ] || continue
+    name="gap_$(basename "${f}" .iron)"
+    out="$("${IRONC}" check "${f}" --borrow-check=strict 2>&1)" ||
+        { echo "${out}"; fail "a known gap is closed, move the fixture to compile_fail/borrow: ${f}"; }
+    (cd "${work}" && "${IRONC}" build "${f}" --borrow-check=strict -o "${name}.bin" > "${name}.log" 2>&1) ||
+        { cat "${work}/${name}.log"; fail "does not build: ${f}"; }
+    valgrind -q --error-exitcode=77 "${work}/${name}.bin" > "${work}/${name}.out" 2> "${work}/${name}.vg"
+    grep -qE 'Invalid (read|write)' "${work}/${name}.vg" ||
+        { cat "${work}/${name}.vg"; fail "a known gap no longer fails at run time, make it an accepted fixture: ${f}"; }
+    gaps=$((gaps + 1))
+done
+
+echo "borrow_for_element_memcheck OK (${always} errors on every build, ${called} with the checker, near misses clean, ${gaps} known gaps)"

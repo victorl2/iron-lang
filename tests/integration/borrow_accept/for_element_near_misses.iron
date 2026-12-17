@@ -1,0 +1,168 @@
+-- B3 (#1538): near misses of the rule for an element changed under the loop
+-- that reads it. Nothing here gives back memory the loop variable refers to:
+-- a number, a Bool or an enum of plain variants is written; the change is
+-- behind a list stored in the element, which the copy reads where it is now;
+-- it is made to another list, to a copy, or after the loop; or the loop runs
+-- over indices and reads the element where it is.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+
+enum Side { Buy, Sell }
+
+object In {
+    var label: String
+    var tags: [String]
+    var n: Int
+    var side: Side
+    init(i: Int) {
+        self.label = name(i)
+        self.tags = [name(i), name(i + 1)]
+        self.n = i
+        self.side = Side.Buy
+    }
+    func count(i: Int) {
+        self.n = i
+    }
+    func retag(i: Int) {
+        self.tags[0] = name(i)
+    }
+    func rename(i: Int) {
+        self.label = name(i)
+    }
+}
+
+object Book {
+    var items: [In]
+    var spare: [In]
+    init() {
+        self.items = [In(1), In(2)]
+        self.spare = [In(5)]
+    }
+    func recount() {
+        self.items[0].n += 1
+    }
+    func respare() {
+        self.spare[0].label = name(6)
+    }
+    -- A number stored in an element, by a method of the owner and by a
+    -- method of the element; a part of an element of another list.
+    func walk() -> Int {
+        var total = 0
+        for it in self.items {
+            self.recount()
+            self.items[1].count(7)
+            self.respare()
+            total += it.n + it.label.len()
+        }
+        return total
+    }
+}
+
+var gs: [In] = [In(1), In(2)]
+var others: [In] = [In(3)]
+
+func other() {
+    others[0] = In(4)
+    others[0].label = name(8)
+}
+
+func main() {
+    -- Numbers: an element assigned, a compound assignment, `set`.
+    var ns = [1, 2, 3]
+    var sum = 0
+    for n in ns {
+        ns[0] = n + 1
+        ns[1] += 1
+        ns.set(2, 5)
+        sum += n
+    }
+    println("{sum}")
+
+    -- An enum of plain variants, a Bool, a number stored in an element.
+    var sides = [Side.Buy, Side.Buy]
+    var flags = [true, false]
+    for s in sides {
+        sides[1] = Side.Sell
+        flags[0] = false
+        match s {
+            Side.Buy -> println("buy")
+            Side.Sell -> println("sell")
+        }
+    }
+    for g in gs {
+        gs[0].n = 9
+        gs[1].side = Side.Sell
+        println("{g.label.len()} {g.tags.len()}")
+    }
+
+    -- Behind a list stored in the element: the copy has the header of
+    -- `tags` and reads the buffer as it is now.
+    for g in gs {
+        gs[0].tags[0] = name(7)
+        gs[1].retag(8)
+        println(g.tags[0].upper())
+    }
+
+    -- A row is an element of the grid; a cell is behind the row.
+    var grid = [[name(1), name(2)], [name(3), name(4)]]
+    for row in grid {
+        grid[0][0] = name(5)
+        grid[1][1] = name(6)
+        println(row[0].upper())
+    }
+
+    -- Another list, by name and through a callee.
+    var xs = [name(1), name(2)]
+    var ys = [name(3), name(4)]
+    for s in xs {
+        ys[0] = name(9)
+        other()
+        println(s.upper())
+    }
+
+    -- A copy of the list; the change after the loop.
+    for s in xs.copy() {
+        xs[0] = name(9)
+        xs[1] = name(8)
+        println(s.upper())
+    }
+    for s in xs {
+        println(s.upper())
+    }
+    xs[0] = name(7)
+
+    -- A loop over indices reads the element where it is.
+    for i in range(xs.len()) {
+        xs[i] = name(i + 20)
+        xs[i] += "!"
+        gs[i].rename(i + 30)
+        println("{xs[i].upper()} {gs[i].label.upper()}")
+    }
+
+    -- An array of fixed size whose elements own nothing.
+    var a: [Int; 3] = [1, 2, 3]
+    var asum = 0
+    for v in a {
+        a[0] = v + 10
+        a = [4, 5, 6]
+        asum += v
+    }
+    println("{asum}")
+
+    -- A bounded vector that grows moves nothing, and one of numbers
+    -- that is emptied frees nothing.
+    var bv: [String; <=4] = [name(1), name(2)]
+    for s in bv {
+        if bv.len() < 4 {
+            bv.push(name(40))
+        }
+        println(s.upper())
+    }
+    var bn: [Int; <=4] = [1, 2]
+    for v in bn {
+        bn.clear()
+        println("{v}")
+    }
+
+    var b = Book()
+    println("{b.walk()}")
+}

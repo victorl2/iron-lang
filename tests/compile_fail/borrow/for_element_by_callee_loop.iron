@@ -1,0 +1,17 @@
+-- B3 (#1538): the loop is in the callee, which runs the function it is given in it.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xs: [String] = [name(1), name(2)]
+func each(f: func(String) -> Void) {
+    for s in xs {
+        f(s)
+        println(s.upper())
+    }
+}
+//iron:borrow
+func main() {
+    each(func(s: String) {
+        xs[0] = name(9)
+        xs[1] = name(8)
+        println("{s.len()}")
+    })
+}

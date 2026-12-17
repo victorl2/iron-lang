@@ -1,0 +1,15 @@
+-- B3 (#1538): the element is a function value, which owns what it captured.
+-- An error of every build: nothing stops this program at run time.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func main() {
+    var xs: [func() -> String] = []
+    val a = name(1)
+    val b = name(2)
+    xs.push(func() -> String { return a })
+    xs.push(func() -> String { return b })
+    for f in xs {
+        xs[0] = func() -> String { return b }
+        xs[1] = func() -> String { return a }
+        println(f().upper())
+    }
+}

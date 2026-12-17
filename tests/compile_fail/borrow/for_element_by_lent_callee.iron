@@ -1,0 +1,23 @@
+-- B3 (#1538): the loop variable is lent to a function that replaces the element
+-- (the note from #2050).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+enum Tree { Leaf(String), Fork(Tree, Tree) }
+func tl(t: Tree) -> Int {
+    match t {
+        Tree.Leaf(s) -> { return s.upper().len() }
+        Tree.Fork(l, r) -> { return tl(l) + tl(r) }
+    }
+}
+func pair(i: Int) -> Tree { return Tree.Fork(Tree.Leaf(name(i)), Tree.Leaf(name(i + 1))) }
+var ts: [Tree] = [pair(1), pair(3)]
+func via(a: Tree) -> Int {
+    ts[0] = Tree.Leaf(name(9))
+    ts[1] = Tree.Leaf(name(8))
+    return tl(a)
+}
+//iron:borrow
+func main() {
+    for t in ts {
+        println("{via(t)}")
+    }
+}
