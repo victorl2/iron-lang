@@ -167,7 +167,11 @@ void test_summary_pessimistic_default(void) {
 static bool set_index_may_free(IronLIR_Module *mod, const char *name, Iron_Type *list_t,
                                bool as_param) {
     Iron_Type *int_type = iron_type_make_primitive(IRON_TYPE_INT);
-    IronLIR_Param params[1] = { { "xs", list_t } };
+    /* The function keeps the pointer and lives as long as the module: the
+     * parameters are allocated with it, not in this frame (a later summary
+     * of the module read them after this function had returned). */
+    IronLIR_Param *params = ARENA_ALLOC(&g_arena, IronLIR_Param);
+    params[0] = (IronLIR_Param){ "xs", list_t };
     IronLIR_Func *fn = iron_lir_func_create(mod, name, as_param ? params : NULL,
                                             as_param ? 1 : 0, NULL);
     IronLIR_Block *entry = iron_lir_block_create(fn, "entry");
