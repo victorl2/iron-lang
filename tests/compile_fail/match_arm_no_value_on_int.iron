@@ -1,0 +1,12 @@
+// #1602: an expression of literals that has no value is not an arm either.
+// It used to be accepted and never matched.
+func main() {
+    val n = 3
+    match n {
+        1 / 0 -> { println("division") }                  // E0349
+        7 % 0 -> { println("remainder") }                 // E0349
+        1 << 70 -> { println("shift") }                   // E0349
+        9223372036854775807 + 1 -> { println("sum") }     // E0349
+        else -> { println("other") }
+    }
+}

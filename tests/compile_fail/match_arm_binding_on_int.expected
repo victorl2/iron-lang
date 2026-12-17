@@ -1,0 +1,1 @@
+error[E0349]: match arm is not a constant: an integer subject takes integer literals and constant expressions as arms

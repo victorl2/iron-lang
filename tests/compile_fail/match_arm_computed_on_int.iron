@@ -1,0 +1,16 @@
+// #1602: a call, an element or an expression over a binding is
+// not a constant, so it is not an arm of an integer subject.
+func three() -> Int { return 3 }
+
+func main() {
+    val n = 3
+    val xs = [3, 4]
+    match n {
+        three() -> { println("call") }      // E0349
+        xs[0] -> { println("element") }     // E0349
+        n + 1 -> { println("sum") }         // E0349
+        -n -> { println("negated") }        // E0349
+        2 + 1 -> { println("constant") }
+        else -> { println("other") }
+    }
+}

@@ -2582,6 +2582,37 @@ static bool try_get_constant_int(Iron_Node *node, long long *out) {
     return fold_constant_int(node, out, 0);
 }
 
+/* `-9223372036854775808`, the one spelling of the smallest Int: its literal
+ * alone does not fit in Int, so the fold above has no value for it. */
+static bool is_int_min_literal(const Iron_Node *node) {
+    if (!node || node->kind != IRON_NODE_UNARY) return false;
+    const Iron_UnaryExpr *ue = (const Iron_UnaryExpr *)node;
+    if (ue->op != IRON_TOK_MINUS || !ue->operand ||
+        ue->operand->kind != IRON_NODE_INT_LIT) return false;
+    const char *d = ((const Iron_IntLit *)ue->operand)->value;
+    if (!d) return false;
+    while (d[0] == '0' && d[1]) d++;
+    return strcmp(d, "9223372036854775808") == 0;
+}
+
+/* Integer literals combined with the operators of a constant expression,
+ * whether or not the expression has a value (`1 / 0` has none). */
+static bool is_constant_int_shape(const Iron_Node *node, int depth) {
+    if (!node || depth > 64) return false;
+    if (node->kind == IRON_NODE_INT_LIT) return true;
+    if (node->kind == IRON_NODE_UNARY) {
+        const Iron_UnaryExpr *ue = (const Iron_UnaryExpr *)node;
+        return (ue->op == IRON_TOK_MINUS || ue->op == IRON_TOK_TILDE) &&
+               is_constant_int_shape(ue->operand, depth + 1);
+    }
+    if (node->kind == IRON_NODE_BINARY) {
+        const Iron_BinaryExpr *be = (const Iron_BinaryExpr *)node;
+        return is_constant_int_shape(be->left, depth + 1) &&
+               is_constant_int_shape(be->right, depth + 1);
+    }
+    return false;
+}
+
 bool iron_constant_int_value(Iron_Node *node, long long *out) {
     return try_get_constant_int(node, out);
 }
@@ -16831,12 +16862,38 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                     emit_error(ctx, IRON_ERR_TYPE_MISMATCH, mc->pattern->span,
                                msg, "use a variant of the subject's enum");
                 } else if (pt && pt->kind != IRON_TYPE_ERROR &&
-                           !iron_type_is_integer(pt) &&
+                           subj && iron_type_is_integer(subj) &&
+                           iron_type_is_integer(pt)) {
+                    /* An integer arm of an integer subject is a constant
+                     * (#1602): the lowering puts only literals in the switch
+                     * table, so any other arm went to the default edge and
+                     * never matched.  Whether the constant is a value of the
+                     * subject's type is #1599. */
+                    long long cv;
+                    if (mc->pattern->kind == IRON_NODE_INT_LIT ||
+                        try_get_constant_int(mc->pattern, &cv) ||
+                        is_int_min_literal(mc->pattern)) {
+                        /* a constant */
+                    } else if (is_constant_int_shape(mc->pattern, 0)) {
+                        emit_error(ctx, IRON_ERR_MATCH_ARM_NOT_CONSTANT, mc->pattern->span,
+                                   "match arm has no constant value: the expression"
+                                   " divides by zero or does not fit in Int",
+                                   "write the value the arm is meant to match");
+                    } else {
+                        emit_error(ctx, IRON_ERR_MATCH_ARM_NOT_CONSTANT, mc->pattern->span,
+                                   "match arm is not a constant: an integer subject takes"
+                                   " integer literals and constant expressions as arms",
+                                   "a binding, a call or any other computed value is compared"
+                                   " with `if` / `elif`, or written as its literal value");
+                    }
+                } else if (pt && pt->kind != IRON_TYPE_ERROR &&
                            ((subj && iron_type_is_integer(subj)) ||
                             (subj_enum && pt->kind != IRON_TYPE_ENUM))) {
                     /* An arm of a type the subject can never have is dead
-                     * (#1550).  Integer arms are left alone here: a literal
-                     * is Int while the subject may be UInt8. */
+                     * (#1550).  That includes an integer arm of an enum
+                     * subject (#1602): on a payload enum it never matched,
+                     * on a plain enum it matched the variant with that
+                     * value, which `c == 1` does not allow either. */
                     const char *want = iron_type_to_string(subj, ctx->arena);
                     const char *got  = iron_type_to_string(pt, ctx->arena);
                     char msg[512];

@@ -1,0 +1,1 @@
+error[E0349]: match arm has no constant value: the expression divides by zero or does not fit in Int

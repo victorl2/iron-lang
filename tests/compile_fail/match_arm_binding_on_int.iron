@@ -1,0 +1,19 @@
+// #1602: a binding of an integer type is not a constant, so it is not an
+// arm of an integer subject. It used to be accepted and never matched.
+func pick(n: Int, p: Int) -> String {
+    val m = 3
+    var v = 4
+    match n {
+        m -> return "val"          // E0349
+        v -> return "var"          // E0349
+        p -> return "parameter"    // E0349
+        n -> return "itself"       // E0349
+        3 -> return "three"
+        else -> return "other"
+    }
+    return "unreachable"
+}
+
+func main() {
+    println(pick(3, 3))
+}

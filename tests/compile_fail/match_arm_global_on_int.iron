@@ -1,0 +1,17 @@
+// #1602: a top level `val` is not a constant expression (manual 1.4), so
+// its name is not an arm of an integer subject.
+val FILLED: Int = 3
+val SMALL: UInt8 = 7
+
+func main() {
+    val n = 3
+    match n {
+        FILLED -> { println("filled") }   // E0349
+        else -> { println("other") }
+    }
+    val u: UInt8 = 7
+    match u {
+        SMALL -> { println("small") }     // E0349
+        else -> { println("other") }
+    }
+}
