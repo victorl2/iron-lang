@@ -1,0 +1,31 @@
+-- @expected-error: E0219
+-- A deferred statement runs at the end of the block: a field path tested
+-- where it is written is not narrowed in it (#2080).
+interface Shape {
+    readonly func area() -> Int
+}
+object Circle impl Shape {
+    val r: Int
+    val marks: [Int]
+    readonly func area() -> Int { return self.r }
+}
+object Square impl Shape {
+    val s: Int
+    val t: Int
+    val u: Int
+    readonly func area() -> Int { return self.s }
+}
+object Holder {
+    var shape: Shape
+    init(s: Shape) { self.shape = s.copy() }
+    func go() {
+        if self.shape is Circle {
+            defer println("{self.shape.marks.sum()}")
+            self.shape = Square(2, 4096, 4096)
+        }
+    }
+}
+func main() {
+    var h = Holder(Circle(3, [1, 2, 3]))
+    h.go()
+}

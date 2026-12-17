@@ -21,6 +21,15 @@
 #       handed on or called by a method, a `shared` handle parameter). They
 #       are accepted today and read invalid memory. When one is rejected
 #       this test fails so that the fixture is moved to reject/.
+# A test of a path of fields (`if self.shape is Circle`, `if p.note != null`)
+# narrows the path until other code may have replaced the field (#2080):
+#   v4-fail/regressions/field_{type_test,null_check,narrowing}_*.iron  the read after a call, an assignment
+#       that may write the field, or in a body that runs later, and an
+#       operand used in place before a later operand that may replace the
+#       field. The regression suite checks the code of each in the default
+#       mode; here each is also rejected with the borrow checker on and
+#       strict, since the rule must hold in every mode.
+#   type_test_narrowing/accept/field_path_kept.iron   what stays narrowed.
 # Usage: type_test_narrowing.sh IRONC_BIN TESTS_DIR
 set -uo pipefail
 IRONC="$1"
@@ -42,6 +51,18 @@ for f in "${dir}"/reject/*.iron; do
     rejected=$((rejected + 1))
 done
 [ "${rejected}" -ge 12 ] || fail "only ${rejected} rejected fixtures found"
+
+field_rejected=0
+for f in "${TESTS}"/integration/v4-fail/regressions/field_type_test_*.iron "${TESTS}"/integration/v4-fail/regressions/field_null_check_*.iron "${TESTS}"/integration/v4-fail/regressions/field_narrowing_*.iron; do
+    want="$(sed -n 's/^-- @expected-error: \(E[0-9]*\).*/\1/p' "${f}" | head -1)"
+    [ -n "${want}" ] || fail "no expected error in ${f}"
+    for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
+        out="$("${IRONC}" check "${f}" ${mode} 2>&1)" && fail "accepted (${mode:-default}): ${f}"
+        grep -q "error\[${want}\]" <<< "${out}" || { echo "${out}"; fail "no ${want} (${mode:-default}): ${f}"; }
+    done
+    field_rejected=$((field_rejected + 1))
+done
+[ "${field_rejected}" -ge 13 ] || fail "only ${field_rejected} rejected field path fixtures found"
 
 have_valgrind=0
 command -v valgrind > /dev/null 2>&1 && have_valgrind=1
@@ -86,4 +107,4 @@ for f in "${dir}"/gaps/*.iron; do
     gaps=$((gaps + 1))
 done
 
-echo "type_test_narrowing OK (${rejected} rejected with E0348 in three modes; ${accepted} accepted (one as the match form) ran clean in two builds; ${gaps} known gaps still accepted)"
+echo "type_test_narrowing OK (${rejected} rejected with E0348 in three modes; ${field_rejected} field path fixtures rejected in three modes; ${accepted} accepted (one as the match form) ran clean in two builds; ${gaps} known gaps still accepted)"
