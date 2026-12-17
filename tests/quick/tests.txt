@@ -27,9 +27,11 @@ test_undo_check
 
 # What only the Windows job would find, an hour after the merge (#1904):
 # every C file of the Windows build compiles for Windows (a syntax check
-# with the MinGW-w64 cross compiler, nothing is built), and no run fixture
-# that Windows runs writes under "/tmp".
+# with the MinGW-w64 cross compiler, nothing is built), no run fixture
+# that Windows runs writes under "/tmp", and no Node code gives import() a
+# path, which Node refuses on Windows (#2170).
 test_fixture_tmp_paths
+test_node_import_paths
 test_windows_syntax
 
 # The handoff of the development release (#1904): the release workflow runs
