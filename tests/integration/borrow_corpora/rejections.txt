@@ -34,6 +34,7 @@ tests/integration/match_held/same_handle.iron | E0377 | correct-rejection
 tests/integration/match_held/second_handle.iron | E0377 | correct-rejection
 tests/integration/match_held/var_parameter_twice.iron | E0377 | correct-rejection
 tests/integration/match_held_quiet.iron | E0377 | over-rejection
+tests/integration/operand_kept/kept_address_operands.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_callee_list_element.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_callee_strings.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_callee_values.iron | E0377 | correct-rejection
@@ -50,6 +51,10 @@ tests/integration/operand_kept/kept_interface_values.iron | E0377 | correct-reje
 tests/integration/operand_kept/kept_map_lookup.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_operators.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_string_argument.iron | E0377 | correct-rejection
+tests/integration/operand_kept/stopped_address_lent_element.iron | E0377 | correct-rejection
+tests/integration/operand_kept/stopped_address_list_method.iron | E0377 | correct-rejection
+tests/integration/operand_kept/stopped_address_receiver_element.iron | E0377 | correct-rejection
+tests/integration/operand_kept/stopped_address_var_element.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_callee_callback_field.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_callee_changes_map.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_callee_replaces_list.iron | E0377 | correct-rejection

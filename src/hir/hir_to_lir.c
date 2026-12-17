@@ -1966,6 +1966,105 @@ static IronLIR_ValueId note_operand(HIR_to_LIR_Ctx *ctx, TempOwned **temps, Iron
     return iron_lir_load(ctx->current_func, ctx->current_block, ts, at, span)->id;
 }
 
+/* ── Operands given by address (#2008) ───────────────────────────────────
+ * A `var` argument and the receiver of a method that changes it are given
+ * to the callee as the address of the place. The place is found when the
+ * operand is evaluated, and the generated code names it at the call through
+ * the values read then: the header of each list the place is an element of,
+ * each `shared` handle it is reached through. A later operand of the same
+ * call that replaces, grows or frees such a list, or replaces the handle,
+ * leaves the address pointing at freed memory, and there is no value to
+ * keep: the callee writes through the address.
+ *
+ * So what the address goes through is kept from the moment the operand is
+ * evaluated until the later operands have run:
+ *   - each list the place is, or lies in, an element of is pinned
+ *     ($hold_pin): a later operand that would move or free its buffer stops
+ *     the program with the panic a `for` loop over the list gives. The pin
+ *     ends before the call itself (`pins`); what the callee does to the list
+ *     is the emitter's pin for the call (#543);
+ *   - each `shared` handle the place is reached through is retained until
+ *     the call returns (`temps`): the callee writes to the object that was
+ *     named, as a receiver that is a handle is kept (#1522).
+ * The walk goes down the values the place was lowered to (GET_INDEX,
+ * GET_FIELD, an unwrap), which is what emit_place_addr renders at the call.
+ *
+ * Nothing is kept, each a fact of the source alone, where no later operand
+ * runs code (operand_scan), or where the place is private to this function
+ * (place_is_private) and no later operand that runs code names its
+ * binding. The same holds for one list or one handle on the way: a handle
+ * that is a binding of this function (`h.items[0]` with `h` a `val`, a
+ * parameter) is not retained when no later operand that runs code names
+ * `h`, since nothing else can release that reference. */
+static bool later_operand_frees(HIR_to_LIR_Ctx *ctx, IronHIR_Expr **ops, int n, int i,
+                                const IronHIR_Expr *place) {
+    IronHIR_VarId root = IRON_HIR_VAR_INVALID;
+    bool is_private = place && place_is_private(ctx, place, &root);
+    for (int j = i + 1; j < n; j++) {
+        if (!ops[j]) continue;
+        OperandScan s = { is_private ? root : IRON_HIR_VAR_INVALID, false, false, ctx };
+        operand_scan(ops[j], &s, 0);
+        if (s.runs && (!is_private || s.mentions)) return true;
+    }
+    return false;
+}
+
+static void hold_address_operand(HIR_to_LIR_Ctx *ctx, TempOwned **temps, TempOwned **pins,
+                                 IronHIR_Expr **ops, int n, int i, IronLIR_ValueId place,
+                                 Iron_Span span) {
+    IronHIR_Expr *e = i >= 0 && i < n ? ops[i] : NULL;
+    if (!e || place == IRON_LIR_VALUE_INVALID || !ctx->current_block ||
+        block_is_terminated(ctx->current_block))
+        return;
+    if (!later_operand_frees(ctx, ops, n, i, e)) return;
+    /* The source of the value at `v`, while the values and the source go
+     * down in step; NULL from the first step where they do not. */
+    const IronHIR_Expr *he = e;
+    IronLIR_Func *fn = ctx->current_func;
+    IronLIR_ValueId v = place;
+    for (int depth = 0; depth < 256; depth++) {
+        IronLIR_Instr *d = v != IRON_LIR_VALUE_INVALID && v < (IronLIR_ValueId)arrlen(fn->value_table)
+                           ? fn->value_table[v] : NULL;
+        if (!d) return;
+        IronLIR_ValueId below;
+        if (d->kind == IRON_LIR_GET_INDEX) {
+            below = d->index.array;
+            he = he && he->kind == IRON_HIR_EXPR_INDEX ? he->index.array : NULL;
+        } else if (d->kind == IRON_LIR_GET_FIELD) {
+            below = d->field.object;
+            he = he && he->kind == IRON_HIR_EXPR_FIELD_ACCESS ? he->field_access.object : NULL;
+        } else if (d->kind == IRON_LIR_CAST) {
+            below = d->cast.value;
+            he = he && he->kind == IRON_HIR_EXPR_CAST ? he->cast.value : NULL;
+        } else {
+            return;
+        }
+        if (below == IRON_LIR_VALUE_INVALID) return;
+        /* The list or the handle is a binding of this function that no
+         * later operand names. */
+        bool reachable = !he || !he->type || later_operand_frees(ctx, ops, n, i, he);
+        IronLIR_Instr *bd = below < (IronLIR_ValueId)arrlen(fn->value_table) ? fn->value_table[below] : NULL;
+        Iron_Type *bt = bd ? bd->type
+                      : below >= 1 && below <= (IronLIR_ValueId)fn->param_count ? fn->params[below - 1].type
+                      : NULL;
+        IronLIR_GenSource gen_source = IRON_LIR_GEN_HEAP;
+        if (!reachable) {
+            /* nothing to keep at this step */
+        } else if (d->kind == IRON_LIR_GET_INDEX && bt && bt->kind == IRON_TYPE_ARRAY && bt->array.size < 0 &&
+            !bt->array.is_bounded && !fat_handle_value_source(ctx, below, &gen_source)) {
+            emit_hold_pin(ctx, "$hold_pin", below, span);
+            TempOwned lp = { below, bt, false, false, true, false, NULL };
+            arrput(*pins, lp);
+        } else if (d->kind == IRON_LIR_GET_FIELD && bt &&
+                   (bt->kind == IRON_TYPE_RC || type_is_nullable_rc(bt))) {
+            emit_rc_retain_for_type(ctx, bt, below, span);
+            TempOwned to = { below, bt, false, false, false, false, NULL };
+            arrput(*temps, to);
+        }
+        v = below;
+    }
+}
+
 /* A field or element read off an owned temporary (`make_probe().name`,
  * `build()[0]`): the container is dropped once the read is done, so the
  * value read out takes its own copy first and is owned by the reader. */
@@ -3973,6 +4072,9 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
         /* Lower callee expression to get callee info */
         IronLIR_ValueId *args = NULL;
         TempOwned *temps = NULL;
+        /* The lists pinned for an operand given by address while the later
+         * operands run (#2008): unpinned before the call. */
+        TempOwned *addr_pins = NULL;
         /* A closure read from a field (`o.f(x)`, lowered as `(o.f)(x)`) is
          * evaluated before the arguments, as a method call's receiver is;
          * read off a temporary receiver it is an owned temporary released
@@ -4006,6 +4108,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
             IronLIR_ValueId av = lower_var_argument(ctx, is_var, expr->call.args[i], i,
                                                     expr->call.arg_count, &by_addr_flags, &var_scopes);
             if (av != IRON_LIR_VALUE_INVALID) {
+                hold_address_operand(ctx, &temps, &addr_pins, ops, op_count, i + 1, av, span);
                 arrput(args, av);
                 continue;
             }
@@ -4019,6 +4122,8 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
             bool indirect = expr->call.callee && expr->call.callee->kind != IRON_HIR_EXPR_FUNC_REF;
             bool lent = lent_parameter(callee_hf, i) || (indirect && iron_type_lent_part(pt));
             IronLIR_ValueId slot = av;
+            /* A parameter that is lent its argument takes the address too. */
+            if (lent) hold_address_operand(ctx, &temps, &addr_pins, ops, op_count, i + 1, av, span);
             av = note_operand(ctx, &temps, expr->call.args[i], av,
                               operand_needs_hold_for(ctx, ops, op_count, i + 1, callee_is_value, op_by_addr,
                                                      func_runs_program_code(callee_hf),
@@ -4096,6 +4201,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                                     operand_needs_hold(ctx, cops, 1, 0, true, NULL, false), NULL, span);
         }
 
+        release_owned_temps(ctx, &addr_pins, span);
         IronLIR_Instr *call = iron_lir_call(ctx->current_func, ctx->current_block,
                                               func_decl, func_ptr,
                                               args, expr->call.arg_count,
@@ -4495,7 +4601,21 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
             snprintf(fn, nl, "__hash.%s", tm);
             TempOwned *htemps = NULL;
             IronLIR_ValueId self_val = lower_expr(ctx, expr->method_call.object);
-            note_owned_temp(ctx, &htemps, expr->method_call.object, self_val, span);
+            /* The handle is the table: one read from a place is kept while
+             * the arguments run, as the receiver of any method is (#1522,
+             * #2008). */
+            {
+                int hop_count = expr->method_call.arg_count + 1;
+                IronHIR_Expr **hops = NULL;
+                arrsetlen(hops, hop_count);
+                hops[0] = expr->method_call.object;
+                for (int i = 0; i < expr->method_call.arg_count; i++)
+                    hops[i + 1] = expr->method_call.args[i];
+                note_operand(ctx, &htemps, expr->method_call.object, self_val,
+                             operand_needs_hold(ctx, hops, hop_count, 0, false, NULL, false),
+                             NULL, span);
+                arrfree(hops);
+            }
             IronLIR_ValueId *cargs = NULL;
             arrput(cargs, self_val);
             for (int i = 0; i < expr->method_call.arg_count; i++) {
@@ -4604,8 +4724,32 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
             if (fname) {
                 bool is_hash = strncmp(fname, "__hash.", 7) == 0;
                 TempOwned *htemps = NULL;
+                TempOwned *hpins = NULL;
                 IronLIR_ValueId self_val = lower_expr(ctx, expr->method_call.object);
-                self_val = note_owned_temp(ctx, &htemps, expr->method_call.object, self_val, span);
+                /* The table, lock or channel is given by address: what the
+                 * address goes through is kept while the arguments run
+                 * (#2008). */
+                {
+                    int hop_count = expr->method_call.arg_count + 1;
+                    IronHIR_Expr **hops = NULL;
+                    arrsetlen(hops, hop_count);
+                    hops[0] = expr->method_call.object;
+                    for (int i = 0; i < expr->method_call.arg_count; i++)
+                        hops[i + 1] = expr->method_call.args[i];
+                    if (!res_through_handle) {
+                        hold_address_operand(ctx, &htemps, &hpins, hops, hop_count, 0, self_val, span);
+                        self_val = note_owned_temp(ctx, &htemps, expr->method_call.object, self_val, span);
+                    } else {
+                        /* A `shared` handle is the address: one read from a
+                         * place is kept like any receiver that is a handle. */
+                        IronLIR_ValueId slot = self_val;
+                        note_operand(ctx, &htemps, expr->method_call.object, self_val,
+                                     operand_needs_hold(ctx, hops, hop_count, 0, false, NULL, false),
+                                     &slot, span);
+                        self_val = slot;
+                    }
+                    arrfree(hops);
+                }
                 IronLIR_ValueId *cargs = NULL;
                 arrput(cargs, self_val);
                 for (int i = 0; i < expr->method_call.arg_count; i++) {
@@ -4653,6 +4797,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                     arrput(cargs, av);
                 }
                 int cargc = (int)arrlen(cargs);
+                release_owned_temps(ctx, &hpins, span);
                 IronLIR_Instr *cref = iron_lir_func_ref(ctx->current_func,
                     ctx->current_block, fname, NULL, span);
                 cref->func_ref.res_elem = res_elem;
@@ -4905,6 +5050,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                 /* Build args and return early — skip the generic mangling path below */
                 IronLIR_ValueId *coll_args = NULL;
                 TempOwned *coll_temps = NULL;
+                TempOwned *coll_pins = NULL;   /* the receiver is given by address (#2008) */
                 int coll_op_count = expr->method_call.arg_count + 1;
                 IronHIR_Expr **coll_ops = NULL;
                 arrsetlen(coll_ops, coll_op_count);
@@ -4914,6 +5060,8 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                 if (!is_static_call) {
                     IronLIR_ValueId self_val = lower_expr(ctx, expr->method_call.object);
                     arrput(coll_args, self_val);
+                    hold_address_operand(ctx, &coll_temps, &coll_pins, coll_ops, coll_op_count, 0,
+                                         self_val, span);
                     /* A fresh list receiver (`make().len()`) is freed after a
                      * reading call. (A modifying call on a temporary could
                      * reallocate it under the saved copy, so it is left.) */
@@ -4970,6 +5118,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                     arrput(coll_args, av);
                 }
                 int coll_argc = (int)arrlen(coll_args);
+                release_owned_temps(ctx, &coll_pins, span);
                 /* Phase 49: fusibility is determined by name matching (Iron_List_*_{map,filter,...})
                  * in the C emitter, corresponding to @fusible annotations on stdlib declarations. */
                 IronLIR_Instr *coll_fref = iron_lir_func_ref(ctx->current_func, ctx->current_block,
@@ -5173,6 +5322,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
         /* Build args: instance methods pass self as first arg, static methods
          * don't — except for the synth_self case above. */
         TempOwned *temps = NULL;
+        TempOwned *addr_pins = NULL;   /* as for a function call (#2008) */
         IronLIR_ValueId *args = NULL;
         /* The operands in the order they are evaluated, and which of them
          * the callee is given the address of, for the ones to keep for the
@@ -5255,6 +5405,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
             }
             if (self_val == IRON_LIR_VALUE_INVALID) {
                 self_val = lower_expr(ctx, expr->method_call.object);
+                IronLIR_ValueId lowered_self = self_val;
                 /* A temporary receiver (`build().len()`) is released after
                  * the call like any owned argument. A receiver read from a
                  * place is kept for the call where a later operand could
@@ -5268,6 +5419,8 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                 IronLIR_ValueId held = note_operand(ctx, &temps, expr->method_call.object, self_val,
                                                     hold_recv, &slot, span);
                 self_val = pointer_receiver_callee ? slot : held;
+                if (pointer_receiver_callee || lent_parameter(callee_tf, 0))
+                    hold_address_operand(ctx, &temps, &addr_pins, mops, mop_count, 0, lowered_self, span);
                 /* A String or number method called through a pointer takes
                  * the pointee: a checked load through the pointer (#575). */
                 Iron_Type *rt = expr->method_call.object->type;
@@ -5317,11 +5470,16 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                 is_var = ((Iron_Param *)iface_sig->params[pi - 1])->is_var;
             IronLIR_ValueId av = lower_var_argument(ctx, is_var, ae, pi, total_args, &m_by_addr, &var_scopes);
             if (av != IRON_LIR_VALUE_INVALID) {
+                hold_address_operand(ctx, &temps, &addr_pins, mops, mop_count, i + 1, av, span);
                 arrput(args, av);
                 continue;
             }
             av = lower_expr(ctx, ae);
             IronLIR_ValueId slot = av;
+            if (callee_tf ? lent_parameter(callee_tf, pi) :
+                iface_sig && pi > 0 && pi <= iface_sig->param_count &&
+                iron_type_lent_part(((Iron_Param *)iface_sig->params[pi - 1])->resolved_type))
+                hold_address_operand(ctx, &temps, &addr_pins, mops, mop_count, i + 1, av, span);
             av = note_operand(ctx, &temps, ae, av,
                               operand_needs_hold_for(ctx, mops, mop_count, i + 1, false, mop_by_addr,
                                                      method_runs,
@@ -5353,6 +5511,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
         }
         int arg_count = (int)arrlen(args);
 
+        release_owned_temps(ctx, &addr_pins, span);
         IronLIR_Instr *fref = iron_lir_func_ref(ctx->current_func, ctx->current_block,
                                                   mangled, NULL, span);
         IronLIR_Instr *call = iron_lir_call(ctx->current_func, ctx->current_block,
@@ -7888,7 +8047,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
         lower_block_stmts(ctx, stmt->for_loop.body);
         arrpop(ctx->loops);
         if (ctx->for_elements) (void)hmdel(ctx->for_elements, stmt->for_loop.var_id);
-        (void)hmdel(ctx->for_var_elements, stmt->for_loop.var_id);
+        if (ctx->for_var_elements) (void)hmdel(ctx->for_var_elements, stmt->for_loop.var_id);
         if (ctx->current_block && !block_is_terminated(ctx->current_block)) {
             emit_scope_defers(ctx, for_base_depth - 1, span);
             if (!block_is_terminated(ctx->current_block))

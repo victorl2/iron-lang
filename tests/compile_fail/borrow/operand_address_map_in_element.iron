@@ -1,0 +1,18 @@
+-- #2008: a method of a map is given the address of the map; the map is a field
+-- of an element, and an argument may not grow the list the element is in.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Book {
+    var by_id: Map[String, String]
+    init() { self.by_id = Map() }
+}
+func grow(var bs: [Book]) -> String {
+    for i in range(40) { bs.push(Book()) }
+    return name(5)
+}
+
+//iron:borrow
+func main() {
+    var bs = [Book(), Book()]
+    bs[0].by_id.put("a", grow(bs))
+    println("{bs.len()}")
+}

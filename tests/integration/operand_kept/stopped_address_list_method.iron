@@ -1,0 +1,13 @@
+-- #2008: `push` is given the address of the list it works on; the list is an
+-- element of another one that an argument replaces.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func drain(var gs: [[String]]) -> String {
+    gs = [[name(9)]]
+    return name(5)
+}
+func main() {
+    var gs = [[name(1), name(2)], [name(3), name(4)]]
+    println("before")
+    gs[1].push(drain(gs))
+    println("not reached")
+}

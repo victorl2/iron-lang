@@ -316,6 +316,51 @@ func kept_for_match_writer() -> Int {
     return n
 }
 
+-- #2008: an operand given by address (a `var` argument, the receiver of a
+-- method that changes it). The list the address goes into is pinned only
+-- while a later operand runs code that can reach it.
+object Part {
+    var nm: String
+    init(nm: String) { self.nm = nm }
+    func bump(n: Int) -> Int {
+        self.nm = self.nm + "x"
+        return self.nm.len() + n
+    }
+}
+func app(var s: String, n: Int) -> Int {
+    s = s + "y"
+    return s.len() + n
+}
+var gparts = [Part(name(1)), Part(name(2))]
+func regrow() -> Int {
+    gparts = [Part(name(3))]
+    return 0
+}
+func quiet_address_no_later_code(n: Int) -> Int {
+    return gparts[0].bump(n) + app(gparts[1].nm, n * 2)
+}
+func quiet_address_private(n: Int) -> Int {
+    var ps = [Part(name(n)), Part(name(n + 1))]
+    return ps[0].bump(key_of(n)) + app(ps[1].nm, key_of(n))
+}
+-- A handle that is a binding of the function, not named by the later
+-- operand: nothing else can release that reference.
+func quiet_address_handle_local(n: Int) -> Int {
+    val h = shared Shelf()
+    h.items.push(name(key_of(n)))
+    return h.items.len()
+}
+func kept_address_receiver() -> Int { return gparts[0].bump(regrow()) }
+func kept_address_var_argument() -> Int { return app(gparts[0].nm, regrow()) }
+func kept_address_private_named(n: Int) -> Int {
+    var ps = [Part(name(n)), Part(name(n + 1))]
+    return ps[0].bump(total_parts(ps))
+}
+func total_parts(var ps: [Part]) -> Int {
+    ps = [Part(name(4))]
+    return 1
+}
+
 func main() {
     val h = shared Shelf()
     var idx: Map[String, Int] = Map()
@@ -343,5 +388,9 @@ func main() {
             quiet_for_part_reader() + kept_for_part_writer() + kept_for_whole_writer() +
             quiet_for_private_list() + quiet_for_match_reader() + kept_for_match_writer()
     println("{f}")
+    val a = quiet_address_no_later_code(1) + quiet_address_private(1) + kept_address_private_named(1) +
+            quiet_address_handle_local(1) +
+            kept_address_receiver() + kept_address_var_argument()
+    println("{a}")
     println("{n} {c} {kept_interpolation(h)} {kept_operator(h)}")
 }

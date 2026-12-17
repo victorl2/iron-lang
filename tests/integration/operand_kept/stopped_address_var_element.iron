@@ -1,0 +1,18 @@
+-- #2008: an element given to a `var` parameter is given by address. The list
+-- is pinned from the moment the address is taken until the later arguments
+-- have run: the argument that would free its buffer stops the program.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func app(var s: String, n: Int) -> Int {
+    s = s + "x"
+    return s.len() + n
+}
+func drain(var xs: [String]) -> Int {
+    xs = [name(7)]
+    return 5
+}
+func main() {
+    var xs = [name(1), name(2)]
+    println("before")
+    println("{app(xs[1], drain(xs))}")
+    println("not reached")
+}

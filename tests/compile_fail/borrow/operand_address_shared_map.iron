@@ -1,0 +1,15 @@
+-- #2008: a map behind a handle that is an element of a list; the handle is the
+-- table a method of the map works on, and an argument may not release it.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func drain(var ms: [shared Map[String, String]]) -> String {
+    ms = []
+    return name(3)
+}
+
+//iron:borrow
+func main() {
+    val m: Map[String, String] = Map()
+    var ms = [shared m]
+    ms[0].put("a", drain(ms))
+    println("{ms.len()}")
+}

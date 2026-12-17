@@ -1,0 +1,61 @@
+-- #2008: operands given by address whose place is still there when the call
+-- runs. A handle the address goes through is retained when the operand is
+-- evaluated, so the callee writes to the object that was named then; a list
+-- whose buffer no later argument moves is pinned and nothing stops.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Count {
+    var text: String
+    init(k: Int) { self.text = name(k) }
+    func bump(n: Int) -> Int {
+        self.text = self.text + "x"
+        return self.text.len() + n
+    }
+}
+object Owner {
+    var f: shared Count
+    init() { self.f = shared Count(1) }
+    func replace() -> Int {
+        self.f = shared Count(2)
+        return 1
+    }
+}
+var g = Owner()
+func replace_global() -> Int {
+    g.f = shared Count(4)
+    return 1
+}
+func replace_var(var o: Owner) -> Int {
+    o.f = shared Count(3)
+    return 1
+}
+func app(var s: String, n: Int) -> Int {
+    s = s + "y"
+    return s.len() + n
+}
+func set_first(var cs: [Count]) -> Int {
+    cs[0] = Count(9)
+    return 1
+}
+func count(cs: [Count]) -> Int { return cs.len() }
+
+func main() {
+    -- the handle is replaced by the later argument: the write goes to the
+    -- object named first, which is then released
+    var o = Owner()
+    println("{app(o.f.text, replace_var(o))}")
+    println(o.f.text)
+    println("{app(g.f.text, replace_global())}")
+    println(g.f.text)
+    val h = shared Owner()
+    println("{app(h.f.text, h.replace())}")
+    println(h.f.text)
+    println("{h.f.bump(h.replace())}")
+    println(h.f.text)
+    -- the later argument changes another element, or only reads
+    var cs = [Count(5), Count(6)]
+    println("{cs[1].bump(set_first(cs))}")
+    println("{app(cs[1].text, set_first(cs))}")
+    println("{cs[0].bump(count(cs))}")
+    println(cs[0].text)
+    println(cs[1].text)
+}

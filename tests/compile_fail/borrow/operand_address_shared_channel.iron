@@ -1,0 +1,13 @@
+-- #2008: a channel behind a handle that is an element of a list; the handle is
+-- what `send` works on, and an argument may not release it.
+func drain(var cs: [shared Channel[Int]]) -> Int {
+    cs = []
+    return 3
+}
+
+//iron:borrow
+func main() {
+    var cs = [shared Channel[Int](4)]
+    cs[0].send(drain(cs))
+    println("{cs.len()}")
+}

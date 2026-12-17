@@ -1,0 +1,21 @@
+-- #2008: an element of a list that is a field of an element of another list,
+-- given to a `var` parameter; an argument may not replace the inner list.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Row {
+    var cells: [String]
+    init(k: Int) { self.cells = [name(k), name(k + 1)] }
+}
+func app(var s: String, n: Int) -> Int {
+    s = s + "x"
+    return s.len() + n
+}
+func drain(var rs: [Row]) -> Int {
+    rs[1].cells = [name(9)]
+    return 5
+}
+
+//iron:borrow
+func main() {
+    var rs = [Row(1), Row(3)]
+    println("{app(rs[1].cells[1], drain(rs))}")
+}
