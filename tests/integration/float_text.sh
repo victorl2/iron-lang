@@ -2,7 +2,8 @@
 # float_text.sh: Float as text (#1820).
 #
 #   round_trip.iron   negative zero prints its sign, the text of every Float
-#                     (200000 bit patterns, the special values among them)
+#                     (20000 bit patterns, the special values among them;
+#                     test_float_text does 300000 in C)
 #                     reads back as the same value, only the spellings the
 #                     formatter writes are read, and to_fixed prints a fixed
 #                     number of decimals, correctly rounded

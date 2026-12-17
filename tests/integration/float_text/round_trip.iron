@@ -59,13 +59,13 @@ func main() {
     }
     println("{"inf".to_float_or(1.0)} {"-inf".to_float_or(1.0)} {"NaN".to_float_or(1.0)} {"nan".to_float_or(1.0)} {"Infinity".to_float_or(1.0)}")
 
-    -- Every bit pattern reads back: 200000 patterns from a generator, with
+    -- Every bit pattern reads back: 20000 patterns from a generator, with
     -- the subnormals, the infinities and the NaNs forced in.
     var state = UInt64(88172645463325252)
     val subnormal_mask: UInt64 = 9227875636482146303    -- 0x800fffffffffffff
     val special_bits: UInt64 = 9218868437227405312      -- 0x7ff0000000000000
     var failures = 0
-    for i in range(200000) {
+    for i in range(20000) {
         state = state ^ (state << UInt64(13))
         state = state ^ (state >> UInt64(7))
         state = state ^ (state << UInt64(17))
