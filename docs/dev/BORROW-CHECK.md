@@ -3007,7 +3007,14 @@ it is reached through. `hold_address_operand` walks those values
 
 It is taken only where a later operand runs code (`operand_scan`) and,
 for a place private to the function (`place_is_private`), names its
-binding: the two facts of the list below. A handle that is itself the
+binding: the two facts of the list below. The second fact is asked again
+for each list and each handle on the way (`later_operand_frees`), from the
+source expression that goes down in step with the values: a handle that is
+a binding of the function (`h.items.push(f())` with `h` a `val` or a
+parameter) is not retained when no later operand that runs code names `h`
+(`quiet_address_handle_local` in `operand_kept_cost.iron`). Where the
+source and the values do not go down in step, the list or the handle is
+kept. A handle that is itself the
 receiver of a built-in method (a `shared` map, lock or channel read from an
 element) is an operand given by value and is retained by `note_operand`.
 Not covered: a method that changes its receiver called on an element read

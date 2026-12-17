@@ -1992,7 +1992,23 @@ static IronLIR_ValueId note_operand(HIR_to_LIR_Ctx *ctx, TempOwned **temps, Iron
  * Nothing is kept, each a fact of the source alone, where no later operand
  * runs code (operand_scan), or where the place is private to this function
  * (place_is_private) and no later operand that runs code names its
- * binding. */
+ * binding. The same holds for one list or one handle on the way: a handle
+ * that is a binding of this function (`h.items[0]` with `h` a `val`, a
+ * parameter) is not retained when no later operand that runs code names
+ * `h`, since nothing else can release that reference. */
+static bool later_operand_frees(HIR_to_LIR_Ctx *ctx, IronHIR_Expr **ops, int n, int i,
+                                const IronHIR_Expr *place) {
+    IronHIR_VarId root = IRON_HIR_VAR_INVALID;
+    bool is_private = place && place_is_private(ctx, place, &root);
+    for (int j = i + 1; j < n; j++) {
+        if (!ops[j]) continue;
+        OperandScan s = { is_private ? root : IRON_HIR_VAR_INVALID, false, false, ctx };
+        operand_scan(ops[j], &s, 0);
+        if (s.runs && (!is_private || s.mentions)) return true;
+    }
+    return false;
+}
+
 static void hold_address_operand(HIR_to_LIR_Ctx *ctx, TempOwned **temps, TempOwned **pins,
                                  IronHIR_Expr **ops, int n, int i, IronLIR_ValueId place,
                                  Iron_Span span) {
@@ -2000,16 +2016,10 @@ static void hold_address_operand(HIR_to_LIR_Ctx *ctx, TempOwned **temps, TempOwn
     if (!e || place == IRON_LIR_VALUE_INVALID || !ctx->current_block ||
         block_is_terminated(ctx->current_block))
         return;
-    IronHIR_VarId root = IRON_HIR_VAR_INVALID;
-    bool is_private = place_is_private(ctx, e, &root);
-    bool freed = false;
-    for (int j = i + 1; j < n && !freed; j++) {
-        if (!ops[j]) continue;
-        OperandScan s = { is_private ? root : IRON_HIR_VAR_INVALID, false, false, ctx };
-        operand_scan(ops[j], &s, 0);
-        freed = s.runs && (!is_private || s.mentions);
-    }
-    if (!freed) return;
+    if (!later_operand_frees(ctx, ops, n, i, e)) return;
+    /* The source of the value at `v`, while the values and the source go
+     * down in step; NULL from the first step where they do not. */
+    const IronHIR_Expr *he = e;
     IronLIR_Func *fn = ctx->current_func;
     IronLIR_ValueId v = place;
     for (int depth = 0; depth < 256; depth++) {
@@ -2017,17 +2027,30 @@ static void hold_address_operand(HIR_to_LIR_Ctx *ctx, TempOwned **temps, TempOwn
                            ? fn->value_table[v] : NULL;
         if (!d) return;
         IronLIR_ValueId below;
-        if (d->kind == IRON_LIR_GET_INDEX) below = d->index.array;
-        else if (d->kind == IRON_LIR_GET_FIELD) below = d->field.object;
-        else if (d->kind == IRON_LIR_CAST) below = d->cast.value;
-        else return;
+        if (d->kind == IRON_LIR_GET_INDEX) {
+            below = d->index.array;
+            he = he && he->kind == IRON_HIR_EXPR_INDEX ? he->index.array : NULL;
+        } else if (d->kind == IRON_LIR_GET_FIELD) {
+            below = d->field.object;
+            he = he && he->kind == IRON_HIR_EXPR_FIELD_ACCESS ? he->field_access.object : NULL;
+        } else if (d->kind == IRON_LIR_CAST) {
+            below = d->cast.value;
+            he = he && he->kind == IRON_HIR_EXPR_CAST ? he->cast.value : NULL;
+        } else {
+            return;
+        }
         if (below == IRON_LIR_VALUE_INVALID) return;
+        /* The list or the handle is a binding of this function that no
+         * later operand names. */
+        bool reachable = !he || !he->type || later_operand_frees(ctx, ops, n, i, he);
         IronLIR_Instr *bd = below < (IronLIR_ValueId)arrlen(fn->value_table) ? fn->value_table[below] : NULL;
         Iron_Type *bt = bd ? bd->type
                       : below >= 1 && below <= (IronLIR_ValueId)fn->param_count ? fn->params[below - 1].type
                       : NULL;
         IronLIR_GenSource gen_source = IRON_LIR_GEN_HEAP;
-        if (d->kind == IRON_LIR_GET_INDEX && bt && bt->kind == IRON_TYPE_ARRAY && bt->array.size < 0 &&
+        if (!reachable) {
+            /* nothing to keep at this step */
+        } else if (d->kind == IRON_LIR_GET_INDEX && bt && bt->kind == IRON_TYPE_ARRAY && bt->array.size < 0 &&
             !bt->array.is_bounded && !fat_handle_value_source(ctx, below, &gen_source)) {
             emit_hold_pin(ctx, "$hold_pin", below, span);
             TempOwned lp = { below, bt, false, false, true, false, NULL };
