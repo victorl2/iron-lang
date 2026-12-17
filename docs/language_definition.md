@@ -6058,9 +6058,10 @@ keeps an operand that is in use by value, in every mode:
   by the operation that was given the value before the change. The same
   holds for an interface value inside a value that is lent (a field of an
   object, an element of a fixed array) and inside an element of a list of
-  interface values. An interface with an implementor that is or holds a
-  `nocopy` object is the exception: a large value of it is lent where the
-  variable keeps it, and the operation sees such a change. (A list, a map,
+  interface values. An interface whose values can hold a lock, a channel,
+  a file, a `nocopy` object other than a `Box`, or an object with a `drop`
+  block is the exception: a large value of it is lent where the variable
+  keeps it, and the operation sees such a change. (A list, a map,
   a set and a `Box`
   the value owns are not copied: what the operation reads in them is what
   they hold when it reads, and a change that would move or free them is
