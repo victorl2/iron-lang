@@ -6249,6 +6249,27 @@ static IronHIR_Expr *try_stmt_root(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
     }
 }
 
+/* The `shared` handle an assignment target reaches its place through when
+ * an expression made it for this statement: `f().v = 1`,
+ * `m.lock().get().inner.name = s`, `f().xs[i] = x`. Returns where the
+ * target holds that expression, or NULL when the target starts at a
+ * binding or goes through no such handle. */
+static IronHIR_Expr **assign_target_temp_handle(IronHIR_Expr *target) {
+    IronHIR_Expr *e = target;
+    for (int guard = 0; e && guard < 64; guard++) {
+        IronHIR_Expr **child = e->kind == IRON_HIR_EXPR_FIELD_ACCESS ? &e->field_access.object
+                             : e->kind == IRON_HIR_EXPR_INDEX ? &e->index.array : NULL;
+        if (!child || !*child) return NULL;
+        IronHIR_Expr *c = *child;
+        if (c->type && c->type->kind == IRON_TYPE_RC &&
+            c->kind != IRON_HIR_EXPR_FIELD_ACCESS && c->kind != IRON_HIR_EXPR_INDEX &&
+            c->kind != IRON_HIR_EXPR_IDENT && rc_expr_transfers_ownership(c))
+            return child;
+        e = c;
+    }
+    return NULL;
+}
+
 static IronLIR_ValueId lower_expr(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
     /* A value evaluated ahead of its statement (try_walk). */
     for (ptrdiff_t i = arrlen(ctx->try_hoists); i-- > 0;) {
@@ -7009,6 +7030,30 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
         /* Evaluate RHS value */
         IronLIR_ValueId val = lower_expr(ctx, stmt->assign.value);
         if (!ctx->current_block || block_is_terminated(ctx->current_block)) break;
+        /* A handle a call made for the target (`f().inner.v = 1`,
+         * `m.lock().get().name = s`) is evaluated once, after the value,
+         * and kept in a slot of its own for the store: the target then
+         * starts at that slot like one that starts at a binding, and the
+         * handle is released after the store. Lowered as a read, the call
+         * ran once for the old value of the field and once for the store,
+         * a store below the first field went to a copy and was lost, and
+         * the handle was never released (#1861). */
+        IronHIR_Expr **tmp_handle = assign_target_temp_handle(stmt->assign.target);
+        IronHIR_Expr *tmp_handle_expr = NULL;
+        IronLIR_ValueId tmp_handle_slot = IRON_LIR_VALUE_INVALID;
+        if (tmp_handle) {
+            tmp_handle_expr = *tmp_handle;
+            IronLIR_ValueId hv = lower_expr(ctx, tmp_handle_expr);
+            if (!ctx->current_block || block_is_terminated(ctx->current_block)) break;
+            tmp_handle_slot = emit_alloca_in_entry(ctx, tmp_handle_expr->type,
+                                                   "__assign_handle", span);
+            iron_lir_store(ctx->current_func, ctx->current_block, tmp_handle_slot, hv, span);
+            IronHIR_VarId hvid = iron_hir_alloc_var(ctx->hir, "__assign_handle",
+                                                    tmp_handle_expr->type, false);
+            hmput(ctx->var_alloca_map, hvid, tmp_handle_slot);
+            *tmp_handle = iron_hir_expr_ident(ctx->hir, hvid, iron_hir_var_name(ctx->hir, hvid),
+                                              tmp_handle_expr->type, tmp_handle_expr->span);
+        }
         /* The slot's own type decides T -> T? wrapping: a narrowed
          * identifier's HIR type is the unwrapped T. An rc value is wrapped
          * here; any other value after copy_for_new_owner has fixed up the
@@ -7159,8 +7204,12 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
             }
             if (wrap_after_copy) val = coerce_to_optional(ctx, val, slot_t, span);
             IronLIR_ValueId fld_old = IRON_LIR_VALUE_INVALID;
+            /* The receiver is evaluated once: lowered a second time for
+             * the store, an index or a call inside it ran twice
+             * (`xs[next()].name = s`). */
+            IronLIR_ValueId fobj = IRON_LIR_VALUE_INVALID;
             if (!ctx->cur_is_init && (fld_rc || fld_drop)) {
-                IronLIR_ValueId fobj = lower_expr(ctx, target->field_access.object);
+                fobj = lower_expr(ctx, target->field_access.object);
                 IronLIR_Instr *gf = iron_lir_get_field(ctx->current_func,
                     ctx->current_block, fobj, target->field_access.field, fld_t, span);
                 if (fld_rc) {
@@ -7195,7 +7244,8 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                 obj = global_value_place(ctx, target->field_access.object);
             }
             if (obj == IRON_LIR_VALUE_INVALID) {
-                obj = lower_expr(ctx, target->field_access.object);
+                obj = fobj != IRON_LIR_VALUE_INVALID
+                    ? fobj : lower_expr(ctx, target->field_access.object);
             }
             iron_lir_set_field(ctx->current_func, ctx->current_block,
                                obj, target->field_access.field, val, span);
@@ -7291,6 +7341,15 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                            IRON_ERR_LOWER_INVALID_ASSIGN, span,
                            "internal: assignment target is not a place",
                            NULL);
+        }
+        if (tmp_handle) {
+            *tmp_handle = tmp_handle_expr;
+            if (ctx->current_block && !block_is_terminated(ctx->current_block)) {
+                IronLIR_ValueId hv = iron_lir_load(ctx->current_func, ctx->current_block,
+                                                   tmp_handle_slot, tmp_handle_expr->type,
+                                                   span)->id;
+                emit_rc_release_for_type(ctx, tmp_handle_expr->type, hv, span);
+            }
         }
         break;
     }
