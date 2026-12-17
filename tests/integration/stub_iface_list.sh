@@ -324,6 +324,24 @@ func main() {
 }
 IRON
 
+    # A loop over a list the library made, while a function it calls gives
+    # a later element an implementor the library never constructs. The
+    # list has an array for it from its first element on, on both sides,
+    # so the loop's own value of the list has it too (#2236: the next
+    # round read a null array).
+    run_case later "37 37 6" <<'IRON'
+var held: [Shape] = make()
+func swap() { held[1] = Tri(4, 3) }
+func main() {
+    var n = 0
+    for s in held {
+        swap()
+        n = n + s.area()
+    }
+    println("{n} {total(held)} {held[1].area()}")
+}
+IRON
+
     # Single interface values, both ways.
     run_case values "8 4 8 6 19" <<'IRON'
 func main() {
@@ -397,7 +415,7 @@ func main() {
 }
 IRON
 
-    [ "${n}" -ge 50 ] || fail "${mode}: only ${n} layouts compared"
+    [ "${n}" -ge 55 ] || fail "${mode}: only ${n} layouts compared"
     echo "${mode}: ${n} layouts agree"
 done
 

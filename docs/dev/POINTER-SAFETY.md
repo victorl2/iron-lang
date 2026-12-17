@@ -268,13 +268,39 @@ list has a buffer (#1562). The loop pin and the pin of an element lent to a
 call both use it, and the split list functions of emit_split.c check it:
 growing or freeing a buffer the list has (`_iron_sl_realloc_tracked`,
 `free`, `realign`), `clear`, `remove`, `pop` and `insert` panic on a pinned
-list. A first buffer for an implementor the list did not hold yet moves
-nothing and is allowed, like a push within the capacity. Assigning an
-element (`xs[i] = v`) is allowed as for any list, but one that changes the
-element's implementor appends to the new implementor's array and panics
-when that array or the order index has to grow, so `prune_iter_pins` keeps
-the pin of a loop whose body assigns an element of a list of interface
-values.
+list. A push that takes a first buffer for an implementor the list did not
+hold yet moves nothing and is allowed, like a push within the capacity.
+Assigning an element (`xs[i] = v`) is allowed as for any list, but one that
+changes the element's implementor appends to the new implementor's array
+and panics when that array or the order index has to grow, so
+`prune_iter_pins` keeps the pin of a loop whose body assigns an element of
+a list of interface values.
+
+The new implementor's array must exist before anyone holds the pin
+(#2236). Whoever holds it reads the list through a value of it taken
+earlier: the loop's copy, the parameter of a function given the list, the
+list operand of `xs[f()]` read before `f` runs. Such a value shares the
+order index and every buffer the list had with the list, which is why
+nothing a pinned list still allows can hurt it, but a buffer taken
+afterwards is null in it. A push is harmless: the readers count the
+elements they took. An assignment is not, since the element keeps a
+position they reach and its order entry now names the new buffer; the next
+read of that position dereferenced null. So where the elements of a list
+of the interface can be assigned (the program has such an assignment,
+which is also what makes every implementor stored as whole objects), a
+list takes a buffer of eight for every implementor when it takes its first
+buffer (`Iron_SplitList_<I>__first`, called by the push functions). The
+pin exists only once the list has a buffer, so from then on the reader's
+value has every array, and an assignment either fits or grows an array
+and stops at the pin. The cost is the empty arrays: seven more small
+allocations for a list of an interface with eight implementors, and none
+for an interface whose elements are never assigned. An interface whose
+lists cross a library boundary does it on both sides, since the side that
+makes a list does not see the other side's assignments. As a second line,
+`Iron_SplitList_<I>_set` checks the pin before it touches the element
+when the array it needs is absent. The loop variable
+of a large implementor, which points into the array, is a separate matter
+(#2218).
 
 A method that changes its receiver, called on an element of a list of
 interface values (`xs[i].m()`), is given the element in place, as an

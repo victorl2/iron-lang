@@ -1859,6 +1859,12 @@ or freeing it aborts with `list changed while a pointer to one of its
 elements is in use`. The pin ends on every way out of the loop.
 
 <!-- unreleased -->
+A list of interface values keeps the elements of each implementor
+together, so an element that is given a value of another implementor
+(`xs[i] = v`) is added to the storage of that implementor. While the list
+is pinned this is a growth like any other: when that storage is full,
+the assignment aborts with the same message.
+
 The loop variable is the element as it sits in the list or the array: the
 string, the list or the handle in it is the one the list owns, not a copy.
 So the body does not replace an element of the iterated list either, when

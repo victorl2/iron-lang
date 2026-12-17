@@ -24,7 +24,9 @@
 #     afterwards, so the keep of the operand and the hold of the subject,
 #     taken on the element, are enough (#2136). The checker still rejects
 #     it. Built without the hint it runs to its end with no memory error
-#     and no leak.
+#     and no leak. for_element_by_type_match is one of them since the
+#     later round of its loop finds the array of the implementor a later
+#     element was given (#2236).
 #     for_element_by_view_* and for_element_view_* are the same for a loop
 #     over a view of the list and for an element written through a
 #     writable view (#2204).
@@ -91,7 +93,7 @@ for f in "${TESTS}"/compile_fail/borrow/for_element_*.iron; do
 done
 [ "${always}" -ge 25 ] || fail "only ${always} fixtures that are errors on every build"
 [ "${called}" -ge 30 ] || fail "only ${called} fixtures of a change made by a callee"
-[ "${kept}" -eq 2 ] || fail "${kept} fixtures said to be kept in a default build, expected 2"
+[ "${kept}" -eq 3 ] || fail "${kept} fixtures said to be kept in a default build, expected 3"
 
 for near in for_element_near_misses for_view_near_misses; do
     f="${TESTS}/integration/borrow_accept/${near}.iron"

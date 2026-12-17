@@ -1,0 +1,51 @@
+-- An element given another implementor by a function the loop calls
+-- (#2236): the loop finds the new element through the order index and the
+-- arrays it shares with the list, whether the list held that implementor
+-- before (Square) or not. A push of an implementor the list does not hold
+-- is allowed under the loop, whose count does not reach the new element
+-- (#1562). With no loop running, any element takes any implementor. (The
+-- borrow checker rejects the first two where it is enforced: E0377.)
+interface Shape {
+    readonly func area() -> Int
+}
+object Circle impl Shape {
+    val r: Int
+    val marks: [Int]
+    readonly func area() -> Int { return self.marks[0] + self.r }
+}
+object Square impl Shape {
+    val s: Int
+    readonly func area() -> Int { return self.s }
+}
+object Tri impl Shape {
+    val h: Int
+    readonly func area() -> Int { return self.h * 2 }
+}
+var xs: [Shape] = [Circle(3, [1, 2, 3]), Circle(4, [4, 5, 6]), Circle(5, [7]), Square(1)]
+var n: Int = 0
+func chg() {
+    if n == 0 { xs[1] = Square(8) }
+    if n == 1 { xs[0] = Square(9) }
+    n += 1
+}
+func add() {
+    if n == 4 { xs.push(Tri(10)) }
+    n += 1
+}
+func main() {
+    for x in xs {
+        chg()
+        println("{x.area()}")
+    }
+    for x in xs {
+        add()
+        println("{x.area()}")
+    }
+    println("{xs.len()} {xs[4].area()}")
+    xs[2] = Tri(3)
+    xs[0] = Tri(4)
+    xs[4] = Circle(6, [8, 9])
+    for x in xs {
+        println("{x.area()}")
+    }
+}

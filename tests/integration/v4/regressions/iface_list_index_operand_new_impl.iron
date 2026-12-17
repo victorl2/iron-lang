@@ -1,0 +1,24 @@
+-- The index of `xs[pick()]` is computed after the list was read, and
+-- `pick` gives the element an implementor the list did not hold: the list
+-- value read before the call had no array for it (#2236). Accepted by the
+-- borrow checker too, where it read the null array as well.
+interface Shape {
+    readonly func area() -> Int
+}
+object Circle impl Shape {
+    val r: Int
+    val marks: [Int]
+    readonly func area() -> Int { return self.marks[0] + self.r }
+}
+object Square impl Shape {
+    val s: Int
+    readonly func area() -> Int { return self.s }
+}
+var xs: [Shape] = [Circle(3, [1, 2, 3]), Circle(4, [4, 5, 6])]
+func pick() -> Int {
+    xs[1] = Square(8)
+    return 1
+}
+func main() {
+    println("{xs[pick()].area()}")
+}
