@@ -18,23 +18,24 @@ val fixed: Shape = Circle(7, [7])
 func run(f: func() -> Void) { f() }
 func helper() -> Int { return 1 }
 
--- A `var` parameter alone: nothing else in the function reaches the
--- caller's variable.
+-- A `var` parameter is never narrowed: `match` reads the value it matched.
 func radius(var a: Shape) -> Int {
-    if a is Circle {
-        return a.r + helper()
+    match a {
+        Circle(c) -> { return c.r + helper() }
+        else -> { return 0 }
     }
-    return 0
 }
--- Another `var` parameter of a type that cannot hold a Shape.
-func tally(var a: Shape, var total: Int, var names: [String]) {
+-- A read-only parameter is narrowed as before, beside `var` parameters.
+func tally(a: Shape, var total: Int, var names: [String]) {
     if a is Circle {
         total += a.marks.sum()
         names.push("circle")
     }
 }
--- Two `var` parameters of the type: the test alone, and the interface's
--- own method, need no narrowing.
+-- A `var` parameter of the implementor's own type needs no test.
+func widen(var c: Circle) { c = Circle(c.r + 100, [c.r]) }
+-- A `var` parameter of the interface type: the test alone, and the
+-- interface's own method, need no narrowing.
 func both(var a: Shape, var b: Shape) -> Int {
     var n = 0
     if a is Circle {
@@ -77,6 +78,10 @@ func main() {
     var names: [String] = []
     tally(c, total, names)
     println("tally {total} {names.len()}")
+
+    var own = Circle(1, [1])
+    widen(own)
+    println("widen {own.r} {own.marks.sum()}")
 
     var twice: Shape = Circle(3, [1, 2, 3])
     println("both {both(twice, twice)}")

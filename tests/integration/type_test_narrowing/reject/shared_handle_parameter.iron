@@ -1,5 +1,6 @@
--- KNOWN GAP (#2022, open): the variable is a field of an object behind a
--- `shared` handle, and the handle is a read-only parameter.
+-- A `var` parameter of interface type is never narrowed by `is` (#2022):
+-- the variable is a field of an object behind a `shared` handle, and the
+-- handle is a read-only parameter.
 interface Shape {
     readonly func area() -> Int
 }

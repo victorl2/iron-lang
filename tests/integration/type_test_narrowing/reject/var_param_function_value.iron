@@ -1,6 +1,6 @@
--- A `var` parameter is not narrowed by `is` in a function that calls a
--- function value (#2022): the closure replaces the variable the caller
--- gave.
+-- A `var` parameter of interface type is never narrowed by `is` (#2022):
+-- the function calls a function value, and the closure replaces the
+-- variable the caller gave.
 interface Shape {
     readonly func area() -> Int
 }

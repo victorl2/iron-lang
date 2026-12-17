@@ -3498,7 +3498,10 @@ enum. An arm with a view: two short critical sections of the pin lock.
 **Not covered**, each filed:
 
 - `if x is T` on such a variable narrows the variable itself: no arm, no
-  binding and no view (#2022);
+  binding and no view. Closed by not narrowing where other code can
+  replace the variable: a global `var`, a `var` a closure captures, and
+  every `var` parameter of interface type (E0348, #2022). The field-path
+  form is #2080;
 - a subject that is a parameter taken by value is a copy of the caller's
   bytes: a function value that replaces the caller's variable frees what
   the callee reads, match or no match (#2023);

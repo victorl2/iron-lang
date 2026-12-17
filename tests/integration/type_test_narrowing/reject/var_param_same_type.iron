@@ -1,5 +1,4 @@
--- A `var` parameter is not narrowed by `is` in a function that has another
--- `var` parameter through which the same variable can be reached (#2022):
+-- A `var` parameter of interface type is never narrowed by `is` (#2022):
 -- `go(sh, sh)` gives both the one variable.
 interface Shape {
     readonly func area() -> Int

@@ -533,7 +533,7 @@ void test_is_not_narrowing_var_param_reached(void) {
         "}\n";
     parse_and_resolve(src);
     TEST_ASSERT_TRUE(has_error(IRON_ERR_TYPE_TEST_NOT_NARROWED));
-    TEST_ASSERT_TRUE(has_error_msg_substring("reached through 'b'"));
+    TEST_ASSERT_TRUE(has_error_msg_substring("it is a `var` parameter"));
 }
 
 void test_is_not_narrowing_var_param_function_value(void) {
@@ -545,17 +545,47 @@ void test_is_not_narrowing_var_param_function_value(void) {
         "}\n";
     parse_and_resolve(src);
     TEST_ASSERT_TRUE(has_error(IRON_ERR_TYPE_TEST_NOT_NARROWED));
-    TEST_ASSERT_TRUE(has_error_msg_substring("calls a function value"));
+    TEST_ASSERT_TRUE(has_error_msg_substring("it is a `var` parameter"));
 }
 
-/* What stays narrowed: a `var` parameter alone or beside one that cannot
- * hold a Shape, a `var` local no closure captures, a read-only parameter;
- * and the interface's own method needs no narrowing anywhere. */
-void test_is_narrowing_kept(void) {
+/* The rule is read from the signature: a `var` parameter alone, in a
+ * function that calls nothing, is not narrowed either; nor is a nullable
+ * one, nor after an early return. */
+void test_is_not_narrowing_var_param_alone(void) {
     const char *src = NARROW_SHAPES
-        "func alone(var a: Shape, var n: Int, var names: [String]) -> Int {\n"
+        "func alone(var a: Shape) -> Int {\n"
         "  if a is Circle { return a.r }\n"
         "  return 0\n"
+        "}\n";
+    parse_and_resolve(src);
+    TEST_ASSERT_TRUE(has_error(IRON_ERR_TYPE_TEST_NOT_NARROWED));
+    TEST_ASSERT_TRUE(has_error_msg_substring("it is a `var` parameter"));
+    TEST_ASSERT_EQUAL_INT(1, g_diags.error_count);
+
+    const char *src2 = NARROW_SHAPES
+        "func nullable(var a: Shape?) -> Int {\n"
+        "  if a is Circle { return a.r }\n"
+        "  return 0\n"
+        "}\n"
+        "func early(var a: Shape) -> Int {\n"
+        "  if not (a is Circle) { return 0 }\n"
+        "  return a.r\n"
+        "}\n";
+    parse_and_resolve(src2);
+    TEST_ASSERT_TRUE(has_error(IRON_ERR_TYPE_TEST_NOT_NARROWED));
+    TEST_ASSERT_EQUAL_INT(2, g_diags.error_count);
+}
+
+/* What stays narrowed: a `var` local no closure captures, a read-only
+ * parameter beside `var` ones; and the interface's own method and the
+ * `match` form need no narrowing anywhere. */
+void test_is_narrowing_kept(void) {
+    const char *src = NARROW_SHAPES
+        "func by_match(var a: Shape, var n: Int, var names: [String]) -> Int {\n"
+        "  match a {\n"
+        "    Circle(c) -> { return c.r }\n"
+        "    else -> { return 0 }\n"
+        "  }\n"
         "}\n"
         "func local() -> Int {\n"
         "  var sh: Shape = Circle(1)\n"
@@ -3928,6 +3958,7 @@ int main(void) {
     RUN_TEST(test_is_not_narrowing_captured_var);
     RUN_TEST(test_is_not_narrowing_var_param_reached);
     RUN_TEST(test_is_not_narrowing_var_param_function_value);
+    RUN_TEST(test_is_not_narrowing_var_param_alone);
     RUN_TEST(test_is_narrowing_kept);
     RUN_TEST(test_interface_missing_method);
     RUN_TEST(test_binary_int_type);

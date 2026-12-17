@@ -781,10 +781,8 @@ void iron_diag_set_user_start_line(uint32_t line);
 #define IRON_ERR_MATCH_VALUE_ORDER        399   /* an operand evaluated before a value match in the same statement could be changed by the match */
 /* A use, as the tested type, of a binding that `x is T` does not narrow
  * (#2022): a global `var`, a `var` a closure captures, or a `var` parameter
- * of a function that has another parameter through which the caller's
- * variable can be reached or that calls a function value. Other code can
- * replace such a binding inside the block, which would then read the new
- * value as the old type. */
+ * (it names the caller's variable). Other code can replace such a binding
+ * inside the block, which would then read the new value as the old type. */
 #define IRON_ERR_TYPE_TEST_NOT_NARROWED   348
 #define IRON_ERR_GLOBAL_INIT_CYCLE        345   /* a global depends on itself through its initializer */
 #define IRON_ERR_NOT_STRINGABLE           334   /* `{x}` where x has no text form: not a number, Bool, String, enum, their nullable, or an object with to_string() */

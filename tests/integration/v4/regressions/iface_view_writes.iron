@@ -1,7 +1,8 @@
 -- Writes through a type test (#179): inside `if x is T` a mutable interface
 -- binding is a view of its T payload, so field writes (nested too) and
 -- mutating method calls change the binding itself, including through a
--- nullable interface, a `var` parameter and a boxed (large) implementor.
+-- nullable interface and a boxed (large) implementor. A `var` parameter is
+-- not narrowed (#2022) and is assigned a whole value instead.
 object Tag {
     var id: Int
     init(id: Int) { self.id = id }
@@ -51,9 +52,14 @@ object Poly impl Shape {
     func bump() { self.j = self.j + 10 }
 }
 func enlarge(var sh: Shape) -> Int {
-    if sh is Circle {
-        sh.r = sh.r + 100
+    -- A `var` parameter is not narrowed by `is` (#2022): it is given a
+    -- whole new value.
+    var r = -1
+    match sh {
+        Circle(c) -> { r = c.r }
+        else -> {}
     }
+    if r >= 0 { sh = Circle(r + 100) }
     return sh.area()
 }
 func main() {

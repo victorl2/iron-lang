@@ -1,7 +1,5 @@
--- KNOWN GAP (#2022, open): a global given to a `var` parameter and replaced
--- by a named function. The function has no other `var` parameter and
--- calls no function value, so the parameter is narrowed, and the block
--- reads the Square as a Circle.
+-- A `var` parameter of interface type is never narrowed by `is` (#2022):
+-- a global is given to the parameter and a named function replaces it.
 interface Shape {
     readonly func area() -> Int
 }
