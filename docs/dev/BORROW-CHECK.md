@@ -2644,55 +2644,82 @@ freed memory. Where an operand or the subject of a match is a `for`
 variable, or a part of it reached through fields and elements only, the
 keep is now decided for, and taken on, the element (`for_element_place`
 in `hir_to_lir.c`): `ts[i]` with the list and the counter of the loop, as
-if the program had written that. Every rule above then applies as it
-does to any other place: the kind of the keep, when it is taken, when it
-is taken out again. The list of the element (`for_element_note`) is
+if the program had written that. The kind of the keep, the place that is
+held and the lists that are pinned are those of the element; the value
+that is retained, pinned or copied is the one the operation is given.
+The list of the element (`for_element_note`) is
 
 - the list expression itself when it is private to the function
-  (`place_is_private`): the element is then private too, and nothing is
-  kept for a callee that cannot reach it;
+  (`place_is_private`);
 - else, for a list that grows, the list value the loop took when it
   started: the buffer the loop reads and has pinned, whatever the
-  expression names by now. A hold of the element pins that list no second
-  time (`hold_subject_lists`);
+  expression names by now;
 - else, for an array of fixed size or a bounded vector, which the loop
   reads from a copy of its own, the expression read again where that only
   reads (`match_place_reads_only`).
 
-Not covered, and left as before: a loop over a temporary, which is the
-loop's own; a loop over a view; an array of fixed size that cannot be
-read again (reached through a call or a computed index). Inside a lambda
-the variable is a capture, a copy of the closure's own.
+A hold of the element does not pin the loop's list a second time
+(`hold_subject_lists`).
+
+What changes against the compiler before, and nothing else does:
+
+- the keep for the callee's sake (the table above) and the hold of a
+  match subject are taken for a `for` variable, where they were left
+  out. Not for the element of a list of the function's own: the callee
+  and the arm cannot reach it;
+- a keep that was already taken for a `for` variable (beside a function
+  value, for a later operand that runs code, for an operand given by
+  address) is the keep of the element: an enum out of a list is copied
+  where its variable was held by an address nothing is released at, and
+  an operand given by address is compared with the list the loop is over
+  (`cancel(orders, o.account)` in `for o in orders` keeps `o.account`).
+  A `for` variable still never counts as private for these, as before.
+
+Left exactly as before: a loop over a temporary, which is the loop's
+own; a loop over a view; an array of fixed size that cannot be read
+again (reached through a call or a computed index); the variable inside
+a lambda, where it is a capture; and an interface value out of a list of
+interface values, which has no one address (`operand_keep_place`): it is
+kept through the variable beside a function value and not for the
+callee's sake (#2033).
 
 What this does not reach, each still accepted by a default build and
-still reading freed memory (#2136 stays open for the first and the
-third; the checker rejects all three with the E0377 of #1538):
+still reading freed memory (the checker rejects all three with the E0377
+of #1538):
 
 - the variable read again after the call that replaced its element
   (`for s in xs { chg(); println(s) }`, `via(t) + via(t)`): the keep
   lasts for the call, and the variable goes on naming the old bytes. 12
-  of the `for_element_by_*` fixtures are of this kind;
-- a type match on the variable (`match x { Circle(c) -> ... }`): the
-  arm's view (#2019) is of the variable, not of the element (#2192,
-  `for_element_by_type_match`);
+  of the `for_element_by_*` fixtures are of this kind (#2136 stays open
+  for it);
 - a later round of a loop over an array of fixed size or a bounded
   vector, which reads the element out of the copy the loop took when it
-  started.
+  started (#2136 as well);
+- a type match on the variable (`match x { Circle(c) -> ... }`): the
+  arm's view (#2019) is of the variable, not of the element (#2192,
+  `for_element_by_type_match`).
 
 The kinds the operand keep leaves out for any place are left out here
 too: an object that owns a list or a map (#2027), an element of a list
-of interface values (#2033).
+of interface values (#2033). A hold of an element of a list does not
+follow `reverse()`, here or for `match xs[i]` (#2193).
 
-Cost, in instructions (callgrind, release build, 2000 rounds over 8
-elements, a callee or an arm that assigns a global `String`), before and
-after: a recursive enum out of a list 5,149,277 and 20,945,941, where
-`note(ts[j])` in a `while` loop was 19,187,716 before; out of an array of
-fixed size 5,016,485 and 19,437,149 (`note(fs[j])`: 20,291,132); a part
-of an object (`note(w.t)`) 5,149,269 and 20,945,933; a `match t` whose
-arm calls such a function 2,233,264 and 4,579,480. A callee that changes
-nothing: 4,672,051 and 4,744,054 (the slot of the copy that was taken
-out again). A loop over a list of the function's own: 122,895,910 and
-122,895,910.
+Cost, in instructions (callgrind, release build, before and after).
+2000 rounds over 8 elements, with a callee or an arm that assigns a
+global `String`: a recursive enum out of a list 5,149,286 and
+20,945,941, where `note(ts[j])` in a `while` loop is 19,187,716; out of
+an array of fixed size 5,016,471 and 19,437,158 (`note(fs[j])`:
+20,291,132); a part of an object (`note(w.t)`) 5,149,278 and 20,945,933
+(`note(ws[j].t)`: 19,187,708); a `match t` whose arm calls such a
+function 2,233,250 and 3,537,490. A callee that changes nothing:
+4,672,037 and 4,744,063 (the slot of the copy that was taken out again).
+A loop over a list of the function's own: 122,895,896 and 122,895,919.
+The copy of an enum out of a list is the whole value, so a recursive
+walk that hands each child to itself and changes a place that is not its
+own (`for c in children { listing(c, depth + 1, out) }` with `out` a
+`var` list it pushes to) copies each subtree once for every level above
+it: 20 walks of a tree of 2047 nodes, 65,325,215 and 169,577,197. A hold
+of the element would cost no copy and is not sound yet (#2193, #2194).
 
 The parts:
 

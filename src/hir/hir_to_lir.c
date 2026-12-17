@@ -446,7 +446,8 @@ typedef struct {
     VarValEntry     *view_vars;       /* bindings that view another place: see match_subject_needs_hold */
     /* for-loop variable -> the element it copied, as a place (for_element_place) */
     struct { IronHIR_VarId key; struct ForElement value; } *for_elements;
-    VarValEntry     *for_lists;       /* the bindings for_element_note made for the lists of loops */
+    /* the lists of the loops that pinned them, as for_element_note named them */
+    struct { const IronHIR_Expr *key; int value; } *for_lists;
     /* Method name -> whether String's method of that name is the runtime's
      * (string_method_reads_values). */
     struct { char *key; bool value; } *string_stub_cache;
@@ -1506,12 +1507,12 @@ static void for_element_note(HIR_to_LIR_Ctx *ctx, IronHIR_VarId vid, IronHIR_Exp
         if (!pinned) return;
         IronHIR_VarId lv = iron_hir_alloc_var(ctx->hir, "__for_list", lt, false);
         hmput(ctx->val_binding_map, lv, list_val);
-        hmput(ctx->for_lists, lv, 1);
         list = iron_hir_expr_ident(ctx->hir, lv, iron_hir_var_name(ctx->hir, lv), lt, span);
     } else if (match_place_reads_only(source)) {
         list = source;
     }
     if (!list) return;
+    if (pinned) hmput(ctx->for_lists, (const IronHIR_Expr *)list, 1);
     Iron_Type *int_type = iron_type_make_primitive(IRON_TYPE_INT);
     IronHIR_VarId iv = iron_hir_alloc_var(ctx->hir, "__for_at", int_type, false);
     hmput(ctx->var_alloca_map, iv, idx_alloca);
@@ -1527,8 +1528,7 @@ static void for_element_note(HIR_to_LIR_Ctx *ctx, IronHIR_VarId vid, IronHIR_Exp
 static int hold_subject_lists(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e, IronHIR_Expr **out, int max) {
     int n = match_subject_lists(e, out, max), kept = 0;
     for (int i = 0; i < n; i++) {
-        if (out[i]->kind == IRON_HIR_EXPR_IDENT && hmgeti(ctx->for_lists, out[i]->ident.var_id) >= 0)
-            continue;
+        if (hmgeti(ctx->for_lists, (const IronHIR_Expr *)out[i]) >= 0) continue;
         out[kept++] = out[i];
     }
     return kept;
@@ -1717,6 +1717,19 @@ static HoldKind operand_hold_kind(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *e) {
     return type_needs_copy_fixup(t, ctx->program) ? HOLD_COPY : HOLD_NONE;
 }
 
+/* The place operand `e` is kept as: the element a `for` variable copied
+ * (for_element_place), `e` itself otherwise. An element that has no one
+ * address (one of a list of interface values, kept in the column of its
+ * implementor) is kept through the variable exactly as before, beside a
+ * function value and not for the callee's sake: nothing more is done for
+ * such an element anywhere yet (#2033). */
+static IronHIR_Expr *operand_keep_place(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e) {
+    IronHIR_Expr *place = for_element_place(ctx, e);
+    if (place != e && hold_kind(ctx, e->type) == HOLD_PLACE && !operand_place_has_address(place))
+        return e;
+    return place;
+}
+
 /* Why an operand is kept. HOLD_FOR_CALLEE: only because the function the
  * operation calls, named in HIR_to_LIR_Ctx.hold_callee, may itself change
  * the place the operand was read from; the copy is taken out again when
@@ -1750,8 +1763,9 @@ static int operand_needs_hold_for(HIR_to_LIR_Ctx *ctx, IronHIR_Expr **ops, int n
     IronHIR_Expr *e = i >= 0 && i < n ? ops[i] : NULL;
     if (!e || !e->type || e->kind == IRON_HIR_EXPR_STRING_LIT || !iron_hir_expr_is_place(e))
         return HOLD_NO;
-    /* A `for` variable is kept as the element it copied. */
-    e = for_element_place(ctx, e);
+    /* A `for` variable is kept as the element it copied (#2136). */
+    IronHIR_Expr *given = e;
+    e = operand_keep_place(ctx, e);
     HoldKind kind = operand_hold_kind(ctx, e);
     if (kind == HOLD_NONE) return HOLD_NO;
     /* A pin stops a program whose callee changes the list after it is done
@@ -1760,6 +1774,16 @@ static int operand_needs_hold_for(HIR_to_LIR_Ctx *ctx, IronHIR_Expr **ops, int n
     bool pins = kind == HOLD_PIN || kind == HOLD_MAP;
     IronHIR_VarId root = IRON_HIR_VAR_INVALID;
     bool is_private = place_is_private(ctx, e, &root);
+    /* The element of a list of the function's own. The variable of its
+     * loop is kept wherever it was before the keep went by the element (a
+     * `for` variable never counted as private); only the keep for the
+     * callee's sake, which is new for a `for` variable, is left out: the
+     * callee cannot reach the list. */
+    bool own_element = e != given && is_private;
+    if (own_element) {
+        is_private = false;
+        root = IRON_HIR_VAR_INVALID;
+    }
     if (!is_private) {
         if (unknown_code) return HOLD_YES;
         /* The callee is code of the program: it may itself change the list
@@ -1790,7 +1814,7 @@ static int operand_needs_hold_for(HIR_to_LIR_Ctx *ctx, IronHIR_Expr **ops, int n
      * reached through no handle or pointer lies in the place the view was
      * read out of, and the hold of that place covers it
      * (match_subject_needs_hold). A `for` variable is the element here. */
-    if (is_private || !callee_runs || !match_subject_needs_hold(ctx, e)) return HOLD_NO;
+    if (is_private || own_element || !callee_runs || !match_subject_needs_hold(ctx, e)) return HOLD_NO;
     if (kind == HOLD_PLACE) return HOLD_YES;
     /* A value the callee holds itself needs nothing here. One it does not
      * hold (its copy is not a retain) is copied, unless the copy would run
@@ -1829,7 +1853,7 @@ static IronLIR_ValueId note_operand(HIR_to_LIR_Ctx *ctx, TempOwned **temps, Iron
      * pinned are those of the element (for_element_place). The value that
      * is retained, pinned or copied is the one the operation is given. */
     IronHIR_Expr *given = ae;
-    if (hold != HOLD_NO && ae) ae = for_element_place(ctx, ae);
+    if (hold != HOLD_NO && ae) ae = operand_keep_place(ctx, ae);
     bool of_element = ae != given;
     HoldKind kind = hold != HOLD_NO && ae && av != IRON_LIR_VALUE_INVALID && ctx->current_block &&
                     !block_is_terminated(ctx->current_block)
@@ -6636,13 +6660,14 @@ static bool match_arm_views_payload(const IronHIR_MatchArm *arm) {
  *   - a part of a view (a binding of an outer arm) reached through no
  *     handle or pointer: it lies in the place the view was read out of,
  *     and the hold of that place covers it. A `for` variable is a view of
- *     an element that nothing holds: it is held as that element
- *     (for_element_place, #2136). Only the variable of a loop that has no
- *     element to name (for_element_note) is still left alone. */
+ *     an element that nothing holds: the callers ask about that element
+ *     (for_element_place, #2136). The variable itself, when it is asked
+ *     about, is one of a loop that has no element to name
+ *     (for_element_note) or whose element has no one address
+ *     (operand_keep_place), and is left alone as before. */
 static bool match_subject_needs_hold(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *subject) {
     IronHIR_VarId root = IRON_HIR_VAR_INVALID;
     if (!subject || !iron_hir_expr_is_place(subject)) return false;
-    subject = for_element_place(ctx, (IronHIR_Expr *)subject);
     if (place_is_private(ctx, subject, &root)) return false;
     const IronHIR_Expr *e = subject;
     for (int guard = 0; e && guard < 256; guard++) {
