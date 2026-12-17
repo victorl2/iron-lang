@@ -230,18 +230,22 @@ func main(args: [String]) {
     }
     println("proc {whole.byte_len() > 10} {joined == whole}")
     println("proc-all {IO.read_range("/proc/version", 0, 1048576).value_or("") == whole}")
-    -- args[0]: a pipe with "abcdef" waiting, twice.
+    -- args[0]: a pipe with "abcdef" waiting in it.
     println("pipe {show(IO.read_range(args[0], 0, 4))}")
     println("pipe-far {show(IO.read_range(args[0], 2, 4))}")
 }
 IRON
     "${IRONC}" build special.iron -o special >build.log 2>&1 || { cat build.log; echo "FAIL: build"; exit 1; }
     mkfifo pipe
-    # Each open of the pipe for reading waits for one writer.
-    (printf 'abcdef' > pipe; printf 'abcdef' > pipe) &
-    WRITER=$!
-    timeout 60 ./special pipe > out.txt 2> err.txt || { cat out.txt err.txt; kill "${WRITER}" 2>/dev/null || true; echo "FAIL: special stopped"; exit 1; }
-    wait "${WRITER}" || true
+    # The script holds the pipe open for reading and writing, so that no
+    # open and no close in the program waits for another process, and six
+    # bytes wait in it. The first call takes four and leaves two.
+    exec 3<>pipe
+    printf 'abcdef' >&3
+    status=0
+    timeout 60 ./special pipe > out.txt 2> err.txt || status=$?
+    exec 3>&-
+    [ "${status}" -eq 0 ] || { cat out.txt err.txt; echo "FAIL: special stopped (${status})"; exit 1; }
     cat > want.txt <<'WANT'
 proc true true
 proc-all true
