@@ -1,0 +1,18 @@
+-- @expected-error: E0204
+-- @expected-note: in a loop that relies on a null check
+-- A loop that relies on a check made before it (#1672): the second pass
+-- would read what the first pass gave to a `var` parameter of type `P?`.
+-- The error is at the argument, since the read comes first in the text.
+object P {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+func wipe(var p: P?) { p = null }
+func main() {
+    var p: P? = P(3)
+    if p == null { return }
+    for j in range(2) {
+        println("{p.n}")
+        wipe(p)
+    }
+}

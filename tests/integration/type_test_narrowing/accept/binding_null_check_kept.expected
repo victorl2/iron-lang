@@ -1,0 +1,25 @@
+advance 7
+now 8
+nothing
+advance 8
+generic true
+shown 1
+ran
+uncaptured 1
+in closure 2
+captured val 2
+bound 3 true
+c is null
+refilled 4
+before 5
+defer reads val 6
+defer finds null
+bumped 4
+valid 4
+wiped true 1
+refilled 9
+loop 9
+for 9 true
+for 10 true
+field refilled false
+field wiped true

@@ -33,16 +33,16 @@ the callee read
   45 10
 the place holds square 7 a
 the callee read
+  text number 50 long enough for the heap
   text number 51 long enough for the heap
   text number 52 long enough for the heap
-  text number 53 long enough for the heap
-  51 text number 54 long enough for the heap
+  50 text number 53 long enough for the heap
+  text number 54 long enough for the heap
   text number 55 long enough for the heap
   text number 56 long enough for the heap
-  text number 57 long enough for the heap
-  51
-  text number 58 long enough for the heap text number 58 long enough for the heap
-  56 50
+  50
+  text number 57 long enough for the heap text number 58 long enough for the heap
+  6 50
 the callee read
   text number 60 long enough for the heap
   text number 61 long enough for the heap

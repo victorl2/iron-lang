@@ -1,0 +1,16 @@
+-- @expected-error: E0204
+-- @expected-note: a closure captures this `var`
+-- The right operand of `and` (#1672): the call between the check and the
+-- read runs the closure.
+object P {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+func main() {
+    var r: P? = P(5)
+    val clear = func() -> Bool {
+        r = null
+        return true
+    }
+    if r != null and clear() and r.n == 0 { println("read a null") }
+}

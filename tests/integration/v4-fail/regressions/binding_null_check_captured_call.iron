@@ -1,0 +1,17 @@
+-- @expected-error: E0204
+-- @expected-note: a closure captures this `var`
+-- A `var` that a closure captures is not narrowed by a null check (#1672):
+-- the call runs the closure, which assigns it null before the read.
+-- Accepted before, and the program printed the value of a null.
+object P {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+func main() {
+    var p: P? = P(3)
+    val clear = func() { p = null }
+    if p != null {
+        clear()
+        println("{p.n}")
+    }
+}

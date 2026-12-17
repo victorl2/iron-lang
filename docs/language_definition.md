@@ -472,7 +472,21 @@ these forms: any function, and any thread, may assign it after the check,
 so a use of its value is the error it is without the check, with a note
 at the read. Bind the value first (`val v = g`) and check the binding,
 which keeps what it read whatever happens to the global. A global `val`
-is narrowed like a local. A check also narrows a path of fields (`p.f`, `self.a.b`) from a `val`,
+is narrowed like a local. A `var` that a closure captures (a lambda, a
+`spawn` body or the body of a `parallel` loop) is not narrowed either, in
+the closure or outside it: a call may run the closure, which may assign
+the variable, and the note says so. A check made before a `defer` does not
+count for a `var` inside its body, which runs when the block ends: check
+again in the body. A `var` given to a `var` parameter of an optional type
+(`func refill(var p: P?)`) is the callee's to assign, and the callee
+receives the variable, not the value the check found: the check ends at
+that call, also when the call is the right operand of `and`, and in a loop
+that relies on a check made before the loop such a call is an error
+(`E0204`), since the next pass would read the variable unchecked. In each
+case bind the value (`val v = x`) and check the binding, or check again. A
+`val` that a closure captures, a `var` that none captures, and a `var`
+given to a `var` parameter of type `P` stay narrowed as before.
+A check also narrows a path of fields (`p.f`, `self.a.b`) from a `val`,
 a read-only parameter or `self`. A field is not the block's own, so the
 narrowing of a path ends where other code may have replaced the field:
 

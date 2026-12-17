@@ -1,0 +1,18 @@
+-- @expected-error: E0204
+-- @expected-note: a closure captures this `var`
+-- A closure of the function itself assigns the parameter (#1672).
+object P {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+func run(g: func() -> Void) { g() }
+func f(var p: P?) {
+    if p != null {
+        run(func() { p = null })
+        println("{p.n}")
+    }
+}
+func main() {
+    var p: P? = P(3)
+    f(p)
+}

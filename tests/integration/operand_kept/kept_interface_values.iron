@@ -84,11 +84,6 @@ func main() {
     go_optional(opt, f2)
     go_optional(opt, f2)
 
-    -- An optional local narrowed by a null check.
-    var nar: Shape? = Circle(10, [3, 3, 3])
-    val f10 = func() { nar = Square(10, 4096, 4096) }
-    if nar != null { go(nar, f10) }
-
     -- A field, an optional field and an element of a fixed array behind a handle.
     val d = shared Desk()
     go(d.cur, func() { d.cur = Square(3, 4096, 4096) })

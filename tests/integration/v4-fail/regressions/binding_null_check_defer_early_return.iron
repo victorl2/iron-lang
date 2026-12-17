@@ -1,0 +1,13 @@
+-- @expected-error: E0204
+-- @expected-note: does not count in a `defer` body
+-- The same after the early return form of the check (#1672).
+object P {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+func main() {
+    var p: P? = P(3)
+    if p == null { return }
+    defer { println("{p.n}") }
+    p = null
+}

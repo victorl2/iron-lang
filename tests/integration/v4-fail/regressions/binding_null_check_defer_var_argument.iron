@@ -1,0 +1,17 @@
+-- @expected-error: E0204
+-- A `defer` in an inner block runs before the read that follows the block
+-- (#1672): what its body gives to a `var` parameter of type `P?` is
+-- unchecked from there on.
+object P {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+func wipe(var p: P?) { p = null }
+func main() {
+    var q: P? = P(3)
+    if q == null { return }
+    if q.n == 3 {
+        defer { wipe(q) }
+    }
+    println("{q.n}")
+}

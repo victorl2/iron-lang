@@ -1,0 +1,17 @@
+-- @expected-error: E0204
+-- The call that receives the binding as a `var` parameter is the right
+-- operand of `and` (#1672): the block is not narrowed by the left one.
+object P {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+func wipe(var p: P?) -> Int {
+    p = null
+    return 1
+}
+func main() {
+    var r: P? = P(5)
+    if r != null and wipe(r) == 1 {
+        println("{r.n}")
+    }
+}

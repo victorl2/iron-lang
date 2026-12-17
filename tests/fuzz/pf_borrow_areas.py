@@ -4104,6 +4104,11 @@ def area_typeview(g):
         how = 'direct'
     if route in ('held', 'elem') and how == 'inplace':
         how = 'direct'
+    if opt and how == 'inplace' and route != 'vartwin':
+        # The in-place change is made by a closure, which needs the optional
+        # narrowed there, and a null check does not narrow a `var` that a
+        # closure captures (#1672).
+        how = 'direct'
 
     g.tops.append('interface TShape {\n    readonly func first() -> Int\n    func bump()\n}')
     if payload == 'list':
@@ -4256,7 +4261,8 @@ def area_ifaceheld(g):
     the operation, so the release of the replaced value waits for its end.
 
     `kind` is what is lent: an interface value (`plain`), an optional one
-    (`opt`), an optional local narrowed by a null check (`narrow`). `site`
+    (`opt`; an optional local narrowed by a null check was a third kind
+    until #1672, which does not narrow a `var` a closure shares). `site`
     is the operation: an argument of a function that runs a function value
     and reads its parameter (`arg`), the same reading through a type match
     (`match`), the receiver of a method that is given the value (`recv`),
@@ -4286,7 +4292,10 @@ def area_ifaceheld(g):
     if site == 'twin':
         route, kind = 'boxed', 'plain'
     if kind == 'narrow':
-        route = 'boxed'
+        # A null check does not narrow a `var` that a closure captures
+        # (#1672), so the narrowed local cannot be lent while a closure
+        # replaces it: the draw is kept and writes the optional one.
+        kind = 'opt'
     if kind != 'plain' and site not in ('arg', 'match'):
         site = 'arg'
     if op == 'null' and kind == 'plain':
@@ -4931,8 +4940,8 @@ def area_ifaceowned(g):
     `site`, `route` and `kind` are those of area_ifaceheld (an argument, a
     type match, a receiver that is given the value, an argument before a
     later one that runs the change; a local a closure shares, a global, a
-    field behind a handle, an element of a fixed array; plain or
-    optional). `how`: the change alone (`inplace`), or the change and then
+    field behind a handle, an element of a fixed array; plain only, see
+    below). `how`: the change alone (`inplace`), or the change and then
     a replacement of the whole value (`inthen`: the parts are retained and
     the value is parked). In a loop of three rounds each round reads what
     the round before left.
@@ -4957,11 +4966,13 @@ def area_ifaceowned(g):
     if near == 'within' and part != 'list':
         near = 'other'
     if kind == 'opt':
-        if site not in ('arg', 'match'):
-            site = 'arg'
-        # not a global: a null check does not narrow a global `var` (#1588),
-        # so `if goo != null { goo.bump(50) }` cannot be written on one
-        route = 'boxed'
+        # The change in place needs the optional narrowed where the closure
+        # runs, and a null check narrows neither a global `var` (#1588) nor
+        # a `var` a closure captures (#1672); a field behind a handle and
+        # an element of a fixed array are not narrowed for a method that
+        # changes its receiver either. The draw is kept and writes the
+        # plain value.
+        kind = 'plain'
 
     opt = kind == 'opt'
     T = 'OShow?' if opt else 'OShow'

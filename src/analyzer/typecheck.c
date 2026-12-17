@@ -269,7 +269,12 @@ typedef struct {
      * last read of such a global inside the scope of its test is kept
      * here: an error whose span holds that read gets a note saying why
      * the check did not count. */
+    /* The `var` bindings each enclosing loop relies on a null check made
+     * before it for (#1672): giving one to a `var` parameter of type `T?`
+     * in the body would leave the body's reads unchecked on the next pass. */
+    Iron_Symbol      **loop_outer_checked;
     bool               null_refused_any;
+    int                null_refused_why;     /* a NullRefusal */
     const char        *null_refused_name;
     Iron_Span          null_refused_span;
     /* Field paths (`p.f`, `self.a.b`) that are narrowed or were: whether
@@ -1460,6 +1465,10 @@ static bool type_mentions_error(const Iron_Type *t, int depth) {
 
 /* ── Diagnostic helpers ──────────────────────────────────────────────────── */
 
+/* Why a null check of a binding does not narrow it (#1588, #1672). */
+enum { NULL_REFUSED_NOT = 0, NULL_REFUSED_GLOBAL, NULL_REFUSED_CAPTURED, NULL_REFUSED_DEFER,
+       NULL_REFUSED_VAR_ARG };
+
 static bool span_within(Iron_Span in, Iron_Span out) {
     if (in.line < out.line || (in.line == out.line && in.col < out.col)) return false;
     if (in.line > out.end_line || (in.line == out.end_line && in.col > out.end_col)) return false;
@@ -1479,12 +1488,39 @@ static void null_refused_note(TypeCtx *ctx, int code, Iron_Span span) {
     if (!span_within(at, span)) return;
     ctx->null_refused_name = NULL;
     char msg[384], help[384];
-    snprintf(msg, sizeof(msg),
-             "the null check of '%s' does not narrow it: '%s' is a global `var`, which any "
-             "function or thread may assign, so it may be null again here", name, name);
-    snprintf(help, sizeof(help),
-             "bind the value and test the binding: `val v = %s`, then `if v != null { ... }`; "
-             "a global `val` is narrowed by its null check", name);
+    switch (ctx->null_refused_why) {
+        case NULL_REFUSED_CAPTURED:
+            snprintf(msg, sizeof(msg),
+                     "the null check of '%s' does not narrow it: a closure captures this `var`, "
+                     "and a call may run the closure and assign it, so it may be null again here",
+                     name);
+            snprintf(help, sizeof(help),
+                     "bind the value and test the binding: `val v = %s`, then "
+                     "`if v != null { ... }`", name);
+            break;
+        case NULL_REFUSED_DEFER:
+            snprintf(msg, sizeof(msg),
+                     "the null check of '%s' does not count in a `defer` body: the body runs "
+                     "when the block ends, after code that may assign '%s'", name, name);
+            snprintf(help, sizeof(help),
+                     "test '%s' inside the `defer` body, or bind the value before it: "
+                     "`val v = %s`", name, name);
+            break;
+        case NULL_REFUSED_VAR_ARG:
+            snprintf(msg, sizeof(msg),
+                     "the null check of '%s' ended where '%s' was given to a `var` parameter of "
+                     "an optional type: the function called may have assigned it null", name, name);
+            snprintf(help, sizeof(help), "check '%s' again after the call", name);
+            break;
+        default:
+            snprintf(msg, sizeof(msg),
+                     "the null check of '%s' does not narrow it: '%s' is a global `var`, which any "
+                     "function or thread may assign, so it may be null again here", name, name);
+            snprintf(help, sizeof(help),
+                     "bind the value and test the binding: `val v = %s`, then "
+                     "`if v != null { ... }`; a global `val` is narrowed by its null check", name);
+            break;
+    }
     iron_diag_emit(ctx->diags, ctx->arena, IRON_DIAG_NOTE, code, at,
                    iron_arena_strdup(ctx->arena, msg, strlen(msg)),
                    iron_arena_strdup(ctx->arena, help, strlen(help)));
@@ -3463,7 +3499,7 @@ static void narrowing_reapply_kills(TypeCtx *ctx, int mark) {
  * and spawn bodies). A loop body that assigns a narrowed binding may run
  * again after the assignment, so the binding is not narrowed anywhere in
  * the body unless the loop condition narrows it afresh. */
-typedef struct { const char **names; const char **takes; } AssignedNames;
+typedef struct { const char **names; const char **takes; bool args_too; } AssignedNames;
 
 static bool collect_assigned_visit(Iron_Visitor *v, Iron_Node *n) {
     AssignedNames *a = (AssignedNames *)v->ctx;
@@ -3489,6 +3525,14 @@ static bool collect_assigned_visit(Iron_Visitor *v, Iron_Node *n) {
             ce->args[0] && ce->args[0]->kind == IRON_NODE_IDENT && ((Iron_Ident *)ce->args[0])->name)
             arrput(a->takes, ((Iron_Ident *)ce->args[0])->name);
     }
+    /* A binding given, as the `T?` it is declared, to a `var` parameter:
+     * the callee may assign it null. (`n` has been checked.) */
+    if (a->args_too && n->kind == IRON_NODE_IDENT) {
+        Iron_Ident *id = (Iron_Ident *)n;
+        if (id->is_var_arg && id->name && id->resolved_type &&
+            id->resolved_type->kind == IRON_TYPE_NULLABLE)
+            arrput(a->names, id->name);
+    }
     return true;
 }
 
@@ -3511,9 +3555,9 @@ static bool take_nulls_binding(TypeCtx *ctx, const char *name) {
     return d && d->kind == IRON_NODE_VAR_DECL && ((const Iron_VarDecl *)d)->is_global;
 }
 
-static void narrowing_kill_assigned_in(TypeCtx *ctx, Iron_Node *body) {
+static void narrowing_kill_written_in(TypeCtx *ctx, Iron_Node *body, bool args_too) {
     if (!body || (shlen(ctx->narrowed) == 0 && !ctx->range_facts)) return;
-    AssignedNames a = { NULL, NULL };
+    AssignedNames a = { NULL, NULL, args_too };
     Iron_Visitor v = { .ctx = &a, .visit_node = collect_assigned_visit, .post_visit = NULL };
     iron_ast_walk(body, &v);
     for (ptrdiff_t i = 0; i < arrlen(a.names); i++) {
@@ -3526,6 +3570,47 @@ static void narrowing_kill_assigned_in(TypeCtx *ctx, Iron_Node *body) {
     }
     arrfree(a.names);
     arrfree(a.takes);
+}
+
+static void narrowing_kill_assigned_in(TypeCtx *ctx, Iron_Node *body) {
+    narrowing_kill_written_in(ctx, body, false);
+}
+
+static Iron_Symbol *tc_lookup(TypeCtx *ctx, const char *name);
+static void narrow_for_cond(TypeCtx *ctx, Iron_Node *cond, bool truth);
+
+/* Entering the body of a loop: remember the `var` bindings that are
+ * narrowed by a null check made before the loop and not made again by the
+ * loop's own condition. Returns the mark to give loop_outer_checked_pop. */
+static int loop_outer_checked_push(TypeCtx *ctx, Iron_Node *cond) {
+    int mark = (int)arrlen(ctx->loop_outer_checked);
+    int n = (int)shlenu(ctx->narrowed);
+    if (n == 0) return mark;
+    /* What the condition checks on every pass. */
+    NarrowEntry *live = ctx->narrowed, *own = NULL;
+    if (cond) {
+        struct RangeFact *ranges = ctx->range_facts;
+        sh_new_strdup(own);
+        ctx->narrowed = own;
+        narrow_for_cond(ctx, cond, true);
+        own = ctx->narrowed;
+        ctx->narrowed = live;
+        ctx->range_facts = ranges;   /* the caller's pass records them */
+    }
+    for (int i = 0; i < n; i++) {
+        const char *k = ctx->narrowed[i].key;
+        if (!k || (unsigned char)k[0] < ' ' || strchr(k, '.') || (own && shgeti(own, k) >= 0))
+            continue;
+        Iron_Symbol *sym = tc_lookup(ctx, k);
+        if (sym && sym->is_mutable && sym->type && sym->type->kind == IRON_TYPE_NULLABLE)
+            arrput(ctx->loop_outer_checked, sym);
+    }
+    if (own) shfree(own);
+    return mark;
+}
+
+static void loop_outer_checked_pop(TypeCtx *ctx, int mark) {
+    if (arrlen(ctx->loop_outer_checked) > mark) arrsetlen(ctx->loop_outer_checked, mark);
 }
 
 /* Deep-copy the current narrowing map for branch analysis */
@@ -5213,22 +5298,74 @@ static bool sym_is_global_var(TypeCtx *ctx, const char *name, Iron_Symbol *sym) 
 /* The key under which a null check that did not narrow a global `var` is
  * remembered (#1588): it scopes like a narrowing. */
 #define NULL_REFUSED_TAG '\x02'
+#define NULL_DEFER_TAG   '\x03'
+#define NULL_VAR_ARG_TAG '\x04'
 static const char *null_refused_key(TypeCtx *ctx, const char *name) {
     const char *k = narrow_refused_key(ctx, name);
     if (k) ((char *)k)[0] = NULL_REFUSED_TAG;
     return k;
 }
 
-/* Is `name`, read here, a global `var` inside the scope of a null check
- * of it? */
-static bool null_refused_here(TypeCtx *ctx, const char *name, Iron_Symbol *sym) {
-    if (!ctx->null_refused_any || !name || shlen(ctx->narrowed) == 0) return false;
+/* Why a null check does not narrow the binding `sym`, or NULL_REFUSED_NOT
+ * when it does. A global `var` is assigned by any function and any thread
+ * (#1588). A `var` that a closure captures is assigned whenever the closure
+ * runs, and the block cannot see which call runs it (#1672): it is not
+ * narrowed in the closure or outside it, as for a type test (#2022). */
+static int null_narrowing_refused(TypeCtx *ctx, const char *name, Iron_Symbol *sym) {
+    if (!name || !sym || !sym->is_mutable) return NULL_REFUSED_NOT;
+    if (sym->sym_kind != IRON_SYM_VARIABLE && sym->sym_kind != IRON_SYM_PARAM)
+        return NULL_REFUSED_NOT;
+    if (sym_is_global_var(ctx, name, sym)) return NULL_REFUSED_GLOBAL;
+    NarrowFacts *f = narrow_facts(ctx);
+    if (f && ((sym->decl_node && hmgeti(f->captured, sym->decl_node) >= 0) ||
+              shgeti(f->captured_names, name) >= 0))
+        return NULL_REFUSED_CAPTURED;
+    return NULL_REFUSED_NOT;
+}
+
+/* Is `name`, read here, a binding inside the scope of a null check that
+ * did not narrow it? The reason, or NULL_REFUSED_NOT. */
+static int null_refused_here(TypeCtx *ctx, const char *name, Iron_Symbol *sym) {
+    if (!ctx->null_refused_any || !name || shlen(ctx->narrowed) == 0) return NULL_REFUSED_NOT;
     char rk[128];
     size_t nlen = strlen(name);
-    if (nlen + 2 > sizeof(rk)) return false;
+    if (nlen + 2 > sizeof(rk)) return NULL_REFUSED_NOT;
     rk[0] = NULL_REFUSED_TAG;
     memcpy(rk + 1, name, nlen + 1);
-    return narrowing_get(ctx, rk) != NULL && sym_is_global_var(ctx, name, sym);
+    if (narrowing_get(ctx, rk) != NULL) return null_narrowing_refused(ctx, name, sym);
+    /* A check made outside the `defer` body being read. */
+    rk[0] = NULL_DEFER_TAG;
+    if (narrowing_get(ctx, rk) != NULL && sym && sym->is_mutable) return NULL_REFUSED_DEFER;
+    /* A check that ended where the binding was given to a `var` parameter. */
+    rk[0] = NULL_VAR_ARG_TAG;
+    if (narrowing_get(ctx, rk) != NULL && sym && sym->is_mutable) return NULL_REFUSED_VAR_ARG;
+    return NULL_REFUSED_NOT;
+}
+
+/* A `defer` body runs when its block ends, after everything written below
+ * it: a check made before the `defer` says nothing about a `var` there
+ * (#1672). Drop the narrowing of every `var` binding for the body; a check
+ * inside the body narrows as usual. The caller restores the map. */
+static void narrowing_forget_vars_for_defer(TypeCtx *ctx) {
+    const char **keys = NULL;
+    int n = (int)shlenu(ctx->narrowed);
+    for (int i = 0; i < n; i++) {
+        const char *k = ctx->narrowed[i].key;
+        if (!k || (unsigned char)k[0] < ' ' || is_path_key(k)) continue;
+        Iron_Symbol *sym = tc_lookup(ctx, k);
+        if (sym && sym->is_mutable &&
+            (sym->sym_kind == IRON_SYM_VARIABLE || sym->sym_kind == IRON_SYM_PARAM))
+            arrput(keys, k);
+    }
+    for (ptrdiff_t i = 0; i < arrlen(keys); i++) {
+        Iron_Type *to = narrowing_get(ctx, keys[i]);
+        const char *rk = null_refused_key(ctx, keys[i]);
+        if (rk) ((char *)rk)[0] = NULL_DEFER_TAG;
+        (void)shdel(ctx->narrowed, rk ? rk + 1 : keys[i]);
+        if (rk && to) narrowing_set(ctx, rk, to);
+        ctx->null_refused_any = true;
+    }
+    arrfree(keys);
 }
 
 static void narrow_refusal_report(TypeCtx *ctx, Iron_Span span, const char *name,
@@ -5557,6 +5694,7 @@ static void narrow_for_cond(TypeCtx *ctx, Iron_Node *cond, bool truth) {
             narrow_for_cond(ctx, be->left, truth);
             /* The right operand runs after the left one's test. */
             if (cond_has_path_ender(be->right)) narrowing_forget_paths(ctx);
+            narrowing_kill_written_in(ctx, be->right, true);
             narrow_for_cond(ctx, be->right, truth);
             return;
         }
@@ -5572,11 +5710,12 @@ static void narrow_for_cond(TypeCtx *ctx, Iron_Node *cond, bool truth) {
         if (side && side->kind == IRON_NODE_IDENT) {
             Iron_Symbol *sym = tc_lookup(ctx, name);
             t = sym ? sym->type : NULL;
-            if (t && t->kind == IRON_TYPE_NULLABLE && sym_is_global_var(ctx, name, sym)) {
-                /* A global `var` is not narrowed (#1588): a call in the
-                 * block, or another thread, may assign it null after the
-                 * check. Remember the test for the note on a use that
-                 * needed it. */
+            if (t && t->kind == IRON_TYPE_NULLABLE &&
+                null_narrowing_refused(ctx, name, sym) != NULL_REFUSED_NOT) {
+                /* A global `var` and a `var` a closure captures are not
+                 * narrowed (#1588, #1672): a call in the block, or another
+                 * thread, may assign it null after the check. Remember the
+                 * test for the note on a use that needed it. */
                 const char *rk = null_refused_key(ctx, name);
                 (void)shdel(ctx->narrowed, name);
                 if (rk) narrowing_set(ctx, rk, t->nullable.inner);
@@ -5586,8 +5725,19 @@ static void narrow_for_cond(TypeCtx *ctx, Iron_Node *cond, bool truth) {
         } else if (side) {
             t = ((Iron_ExprNode *)side)->resolved_type;
         }
-        if (t && t->kind == IRON_TYPE_NULLABLE)
+        if (t && t->kind == IRON_TYPE_NULLABLE) {
             narrowing_set_place(ctx, name, side, t->nullable.inner, false);
+            /* A new check: the one a `var` argument ended is history. */
+            if (ctx->null_refused_any && side && side->kind == IRON_NODE_IDENT) {
+                char rk[128];
+                size_t nlen = strlen(name);
+                if (nlen + 2 <= sizeof(rk)) {
+                    rk[0] = NULL_VAR_ARG_TAG;
+                    memcpy(rk + 1, name, nlen + 1);
+                    (void)shdel(ctx->narrowed, rk);
+                }
+            }
+        }
         return;
     }
     if (cond->kind == IRON_NODE_IS && truth) {
@@ -6586,8 +6736,64 @@ static Iron_Type *check_parameter_value(TypeCtx *ctx, Iron_Node **slot, Iron_Typ
     return check_expected(ctx, slot, type, param ? param->name : "the parameter", true);
 }
 
-static void check_var_param_arg(TypeCtx *ctx, Iron_Param *pp, Iron_Node *arg) {
+static const char *narrowing_key(TypeCtx *ctx, Iron_Node *place);
+
+static void check_var_param_arg(TypeCtx *ctx, Iron_Param *pp, Iron_Node *arg,
+                                Iron_Type *param_t) {
     if (!pp || pp->kind != IRON_NODE_PARAM || !pp->is_var || !arg) return;
+    /* The same for a narrowed path of fields: the callee receives the
+     * field as declared. (The call ends the narrowing of the path.) */
+    if (param_t && param_t->kind == IRON_TYPE_NULLABLE && arg->kind == IRON_NODE_FIELD_ACCESS) {
+        const char *fkey = narrowing_key(ctx, arg);
+        Iron_Type *fto = fkey ? narrowing_get(ctx, fkey) : NULL;
+        if (fto && fto->kind != IRON_TYPE_NULLABLE) {
+            fkey = iron_arena_strdup(ctx->arena, fkey, strlen(fkey));
+            (void)shdel(ctx->narrowed, fkey);
+            Iron_Type *decl_t = check_expr(ctx, arg);
+            if (decl_t && decl_t->kind == IRON_TYPE_NULLABLE)
+                narrowing_end_path(ctx, fkey, arg->span, "this call", NULL);
+            else
+                narrowing_set(ctx, fkey, fto);   /* an `is T` view */
+        }
+    }
+    /* A binding given to a `var` parameter of type `T?` is the callee's to
+     * assign null (#1672): the callee receives the variable as declared,
+     * not the value a null check found in it, and the check ends here. */
+    if (param_t && param_t->kind == IRON_TYPE_NULLABLE && arg->kind == IRON_NODE_IDENT &&
+        ((Iron_Ident *)arg)->name) {
+        Iron_Ident *aid = (Iron_Ident *)arg;
+        Iron_Symbol *asym = tc_lookup(ctx, aid->name);
+        if (!asym) asym = aid->resolved_sym;
+        if (asym && asym->type && asym->type->kind == IRON_TYPE_NULLABLE &&
+            narrowing_get(ctx, aid->name)) {
+            Iron_Type *was = narrowing_get(ctx, aid->name);
+            aid->resolved_type = asym->type;
+            narrowing_kill(ctx, aid->name);
+            /* For the note on a read that needed the check. */
+            const char *rk = null_refused_key(ctx, aid->name);
+            if (rk) {
+                ((char *)rk)[0] = NULL_VAR_ARG_TAG;
+                narrowing_set(ctx, rk, was);
+                ctx->null_refused_any = true;
+            }
+        }
+        /* In a loop whose body reads the binding as what a check made
+         * before the loop found, the next pass would read it unchecked. */
+        for (ptrdiff_t li = 0; asym && li < arrlen(ctx->loop_outer_checked); li++) {
+            if (ctx->loop_outer_checked[li] != asym) continue;
+            char msg[384], help[256];
+            snprintf(msg, sizeof(msg),
+                     "'%s' is given to a `var` parameter of type '%s', which may assign it "
+                     "null, in a loop that relies on a null check of '%s' made before the loop",
+                     aid->name, iron_type_to_string(param_t, ctx->arena), aid->name);
+            snprintf(help, sizeof(help),
+                     "check '%s' inside the loop, so that every pass checks it again", aid->name);
+            emit_error(ctx, IRON_ERR_NULLABLE_ACCESS, arg->span,
+                       iron_arena_strdup(ctx->arena, msg, strlen(msg)),
+                       iron_arena_strdup(ctx->arena, help, strlen(help)));
+            break;
+        }
+    }
     /* For the passes that count this as a write of the place (E0208). */
     if (arg->kind == IRON_NODE_IDENT) ((Iron_Ident *)arg)->is_var_arg = true;
     else if (arg->kind == IRON_NODE_FIELD_ACCESS) ((Iron_FieldAccess *)arg)->is_var_arg = true;
@@ -6648,8 +6854,8 @@ static void check_call_params(TypeCtx *ctx, Iron_MethodCallExpr *mc,
         /* A `var` parameter of a method or init takes its argument by
          * reference (#433), as a free function's does: the argument must
          * be a mutable place (E0267), which the call mutates. */
-        check_var_param_arg(ctx, mp, mc->args[i]);
         Iron_Type *pt = resolve_type_annotation(ctx, mp->type_ann);
+        check_var_param_arg(ctx, mp, mc->args[i], pt);
         note_integer_argument(mc->args[i], mp, pt);
         ctx->enclosing_type_name = saved_enc;
         Iron_Type *arg_resolved = ((Iron_ExprNode *)mc->args[i])->resolved_type;
@@ -10059,7 +10265,10 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
 
             /* 1. Check narrowing map first */
             Iron_Type *narrowed = narrowing_get(ctx, id->name);
-            if (!narrowed && null_refused_here(ctx, id->name, tc_lookup(ctx, id->name))) {
+            int refused = narrowed ? NULL_REFUSED_NOT
+                : null_refused_here(ctx, id->name, tc_lookup(ctx, id->name));
+            if (refused != NULL_REFUSED_NOT) {
+                ctx->null_refused_why = refused;
                 ctx->null_refused_name = id->name;
                 ctx->null_refused_span = id->span;
             }
@@ -10992,7 +11201,7 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                                 /* The parameter type shapes a literal argument
                                  * (`Grid([1, 2])` for a `[Int; <=4]` field). */
                                 Iron_Type *arg_t = check_parameter_value(ctx, &ce->args[i], param_t, pp);
-                                check_var_param_arg(ctx, pp, ce->args[i]);
+                                check_var_param_arg(ctx, pp, ce->args[i], param_t);
                                 note_integer_argument(ce->args[i], pp, param_t);
 
                                 if (arg_t && param_t &&
@@ -11358,7 +11567,7 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                         }
                     }
                     note_integer_argument(ce->args[i], formal, param_type);
-                    check_var_param_arg(ctx, formal, ce->args[i]);
+                    check_var_param_arg(ctx, formal, ce->args[i], param_type);
                 }
             }
 
@@ -12631,7 +12840,7 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                                     ? resolve_type_annotation(ctx, pp->type_ann)
                                     : NULL;
                                 Iron_Type *at = check_parameter_value(ctx, &mc->args[i], pt, pp);
-                                check_var_param_arg(ctx, pp, mc->args[i]);
+                                check_var_param_arg(ctx, pp, mc->args[i], pt);
                                 note_integer_argument(mc->args[i], pp, pt);
 
                                 if (at && pt &&
@@ -15497,6 +15706,7 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
         saved = narrowing_copy(ctx);
         mark = narrowing_mark(ctx);
         narrowing_forget_paths(ctx);
+        if (node->kind == IRON_NODE_DEFER) narrowing_forget_vars_for_defer(ctx);
     }
     /* The value an assignment stores is read before the variable changes. */
     IntRange assigned = { 0, 0 };
@@ -15537,6 +15747,11 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
         ctx->narrowed = saved;
         ctx->range_facts = saved_ranges;
         narrowing_reapply_kills(ctx, mark);
+        /* The body of a `defer` runs at the end of its block, which may be
+         * before the end of what a check made earlier covers: what the
+         * body assigns, or gives to a call that may, is unchecked from
+         * here on. */
+        if (node->kind == IRON_NODE_DEFER) narrowing_kill_written_in(ctx, node, true);
     } else if (ctx->range_facts != saved_ranges && node->kind != IRON_NODE_IF &&
                node->kind != IRON_NODE_VAL_DECL && node->kind != IRON_NODE_VAR_DECL &&
                node->kind != IRON_NODE_ASSIGN && node->kind != IRON_NODE_BLOCK) {
@@ -17040,6 +17255,7 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
             narrowing_kill_assigned_in(ctx, ws->body);
             /* Nor is a field path: the body may have run, and replaced it. */
             narrowing_end_paths(ctx, ws->span, "this loop", NULL);
+            int loop_checked_mark = loop_outer_checked_push(ctx, ws->condition);
             narrow_for_cond(ctx, ws->condition, true);
             if (ctx->in_init_method && ctx->unassigned_fields) {
                 InitUnassignedEntry *pre = NULL;
@@ -17054,6 +17270,7 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
             ctx->narrowed = loop_saved;
             ctx->range_facts = loop_ranges;
             narrowing_reapply_kills(ctx, loop_kill_mark);
+            loop_outer_checked_pop(ctx, loop_checked_mark);
             ctx->loop_depth--;
             ctx->loop_is_parallel = saved_par;
             break;
@@ -17320,6 +17537,7 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
             /* A binding the body assigns may be null on the next pass. */
             narrowing_kill_assigned_in(ctx, fs->body);
             narrowing_end_paths(ctx, fs->span, "this loop", NULL);
+            int loop_checked_mark = loop_outer_checked_push(ctx, NULL);
             /* The growable list this loop reads in place (#734). */
             bool iter_pushed = false;
             bool lends_entries = hk == 'M' && iron_type_map_value_lends(hash_t->object.elem2);
@@ -17345,6 +17563,7 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
             ctx->defer_depth = saved_defer;
             ctx->return_target = saved_return_target;
             if (iter_pushed) ctx->iterable_count--;
+            loop_outer_checked_pop(ctx, loop_checked_mark);
             ctx->loop_depth--;
             ctx->loop_is_parallel = saved_par;
             tc_pop_scope(ctx);
@@ -20498,6 +20717,7 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
     shfree(ctx.narrow_paths);
     hmfree(ctx.narrow_reads);
     arrfree(ctx.narrow_kills);
+    arrfree(ctx.loop_outer_checked);
     /* FIX-03 / AUDIT-04 §2: explicit shfree of the mono_registry stb_ds
      * string-keyed hashmap. Pre-Phase-67 the registry was shput-filled in
      * resolve_type_annotation (lines ~737, ~2408) but never freed — every
