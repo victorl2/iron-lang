@@ -30,6 +30,13 @@ func reads_back(v: Float) -> Bool {
     return false
 }
 
+-- A price from a file: a finite number above zero, or "refused".
+func price_text(text: String) -> String {
+    val x = text.to_float_or(-1.0)
+    if not x.is_finite() or x <= 0.0 { return "refused" }
+    return x.to_fixed(2)
+}
+
 func main() {
     val zero = 0.0
     val neg_zero = -zero
@@ -68,6 +75,10 @@ func main() {
         if not reads_back(Float.from_bits(bits)) { failures += 1 }
     }
     println("patterns that do not read back: {failures}")
+
+    -- The tests a program makes on a number it read.
+    println("{nan.is_nan()} {inf.is_nan()} {price_text("NaN")} {price_text("inf")} {price_text("-inf")} {price_text("2.5")} {price_text("-0")}")
+    println("{nan.is_finite()} {inf.is_finite()} {(-inf).is_finite()} {neg_zero.is_finite()} {1.5.is_finite()} {1.5.is_nan()}")
 
     -- to_fixed.
     val price = 1234.5678

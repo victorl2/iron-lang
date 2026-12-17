@@ -604,13 +604,14 @@ class IronEvalError(Exception):
 
 def float_text(v, is_f32=False):
     """A float as Iron prints it (src/runtime/iron_fmt.c): the shortest
-    digits that read back to the value, no trailing .0, inf / -inf / NaN."""
+    digits that read back to the value, no trailing .0, inf / -inf / NaN,
+    and -0 for negative zero."""
     if math.isnan(v):
         return "NaN"
     if math.isinf(v):
         return "inf" if v > 0 else "-inf"
     if v == 0:
-        return "0"
+        return "-0" if math.copysign(1.0, v) < 0 else "0"
     for p in range(1, 10 if is_f32 else 18):
         sci = "%.*e" % (p - 1, v)
         if (to_f32(float(sci)) == to_f32(v)) if is_f32 else float(sci) == v:

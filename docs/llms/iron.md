@@ -435,7 +435,12 @@ integer converts to a narrower integer type with `n.to_int32()` (and
 `to_int8`, `to_uint8`, ... for every integer type), a
 `Result[Int32, RangeError]` with `enum RangeError { TooSmall, TooLarge }`,
 or with `n.to_int32_or(default)`; plain `Int32(n)` is for a value known to
-fit and warns (`W0601`) otherwise. <!-- /unreleased -->The file
+fit and warns (`W0601`) otherwise. A `Float`
+prints as the shortest decimal that reads back (`100`, `0.1`, `-0`, `inf`,
+`-inf`, `NaN`) and `to_float()` reads every one of those back, so test
+`x.is_finite()` (or `x.is_nan()`) on a number read from text before a range
+check. `x.to_fixed(2)` gives a fixed number of decimals (`"2.50"`),
+correctly rounded. <!-- /unreleased -->The file
 functions of `io` return a `Result` whose error is an `IOError`
 (`NotFound`, `PermissionDenied`, `IsDirectory`, `NotDirectory`,
 `AlreadyExists`, `InvalidPath`, `TooLarge`, `DiskFull`, `Other`); every

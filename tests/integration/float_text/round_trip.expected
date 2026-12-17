@@ -22,6 +22,8 @@ true true true true true
 [-1e309] OutOfRange
 inf -inf NaN 1 1
 patterns that do not read back: 0
+true false refused refused refused 2.50 refused
+false false false true true false
 1234.57 1235 1234.567800 -1234.6
 100.00 0.1 0.30 2.50
 0.12 0.38 0 2 2 1.00 0.01

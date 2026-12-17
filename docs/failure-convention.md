@@ -84,7 +84,7 @@ Each table lists the operations of one module that can fail or report absence: t
 
 | Module | Fallible operations | Follow the rule | Do not | of which borderline | Status |
 |---|---|---|---|---|---|
-| Core types (String, views, lists, Map, Set, scalars, Box, Ptr, Arena, built-ins) | 81 | 76 | 5 | 5 | converted; the 5 borderline rows are left as they are on purpose |
+| Core types (String, views, lists, Map, Set, scalars, Box, Ptr, Arena, built-ins) | 82 | 77 | 5 | 5 | converted; the 5 borderline rows are left as they are on purpose |
 | IO and FileHandle | 18 | 15 | 3 | 3 | converted |
 | Math | 9 | 8 | 1 | 1 | converted; the borderline row (`sign` of NaN) is left as it is on purpose |
 | Time | 8 | 0 | 8 | 3 | not converted: #1877 |
@@ -105,13 +105,13 @@ Each table lists the operations of one module that can fail or report absence: t
 | Raylib | 180 | 2 | 178 | 53 | not converted: #1888 |
 | ml | 3384 | 24 | 3360 | 27 | not converted: #1889 |
 | SIMD | 5 | 5 | 0 | 0 | nothing to convert |
-| Total (TLS not added) | 3933 | 257 | 3676 | 148 | |
+| Total (TLS not added) | 3934 | 258 | 3676 | 148 | |
 
 Of the 3360 ml operations that do not follow the rule, 3090 are the generated operators of `ml_ops.iron`, and almost all 3360 fail it in form only: they return the module's own `MlResult[T]` or `MlError?`, where a failure is already a separate case.
 
 ### Core types (`src/stdlib/string.iron`, `list.iron`, `map.iron`, `set.iron`, `int.iron`, `float.iron`, `box.iron`, `ptr.iron`, `arena.iron`; bodies in `src/runtime/`)
 
-Fallible operations: 81. Follow the rule: 76. Do not: 5.
+Fallible operations: 82. Follow the rule: 77. Do not: 5.
 
 The 5 are borderline and stay as they are (`Bytes.to_string`, float to integer conversion, `abs`, `print`, `println`). A missing key of a `Map` was decided on #1874: `get` is the accessor of a key the program knows is there and panics, and `find(key) -> V?` was added for an ordinary absence. The positions, ranges and counts of `String` and `View.index_of` were converted by #1874: `char_at`, `substring`, `byte_slice`, `byte_at`, `String.from_byte` and `repeat` panic, `index_of` and `rindex_of` return `Int?`, and `byte_at_or` is the fallback asked for by name. Two more rows are "not determined" and are not counted.
 
@@ -125,7 +125,7 @@ A panic of this table reports the Iron file and line of the call, with the index
 
 | Operation | Failure today | Verdict | Under the rule |
 |---|---|---|---|
-| `readonly func to_int() -> Result[Int, ParseError]`, `readonly func to_float() -> Result[Float, ParseError]` (2) | Converted (#1868). `Err(ParseError.Empty)`, `Err(ParseError.Invalid(position))`, `Err(ParseError.OutOfRange)`. | fine: Result | unchanged |
+| `readonly func to_int() -> Result[Int, ParseError]`, `readonly func to_float() -> Result[Float, ParseError]` (2) | Converted (#1868). `Err(ParseError.Empty)`, `Err(ParseError.Invalid(position))`, `Err(ParseError.OutOfRange)`. `to_float` reads `"inf"`, `"-inf"` and `"NaN"`, the words a `Float` prints as, so a caller that needs an ordinary number tests `is_finite()` (#1820). | fine: Result | unchanged |
 | `readonly func to_int_or(default: Int) -> Int`, `readonly func to_float_or(default: Float) -> Float` (2) | `default` for every text that is not a number of the type. | fine: the fallback is asked for by name | unchanged |
 | `readonly func index_of(sub: String) -> Int?`, `readonly func rindex_of(sub: String) -> Int?` (2) | Converted (#1874). `null` when `sub` does not occur (`src/stdlib/string.iron`). An empty `sub` is found at 0 (`index_of`) or at the length (`rindex_of`). | fine: absence as T? | unchanged |
 | `readonly func char_at(i: Int) -> String` (also `s[i]`) | Converted (#1874). Panic `iron: index out of bounds` with the Iron line, the position and the length in characters when `i` is outside `0 ..< len()` (`Iron_string_char_at` in `iron_string.c`). | fine: panic on a broken invariant | unchanged |
@@ -179,7 +179,7 @@ Fallible operations: 7. Follow the rule: 7. Do not: 0.
 
 #### Int and Float: conversions and scalar operations (`src/stdlib/int.iron`, `src/stdlib/float.iron`, `src/runtime/iron_runtime.h`)
 
-Fallible operations: 26. Follow the rule: 24. Do not: 2 (both borderline). One row not determined.
+Fallible operations: 27. Follow the rule: 25. Do not: 2 (both borderline). One row not determined.
 
 | Operation | Failure today | Verdict | Under the rule |
 |---|---|---|---|
@@ -190,8 +190,9 @@ Fallible operations: 26. Follow the rule: 24. Do not: 2 (both borderline). One r
 | `n.to_int32() -> Result[Int32, RangeError]` and the same for each of the ten integer types as target, on every integer type (10; compiler-resolved, bodies in `src/stdlib/int.iron`) | New (#2160). `Err(RangeError.TooSmall)` for a value below the type's smallest, `Err(RangeError.TooLarge)` for one above its largest; `Ok` with the same number otherwise. A conversion that cannot fail is always `Ok`. | fine: Result | unchanged |
 | `n.to_int32_or(default: Int32) -> Int32` and the same for each of the ten integer types (10) | New (#2160). `default` for a value that does not fit. | fine: the fallback is asked for by name | unchanged |
 | `abs(x: Int) -> Int` | The smallest `Int` is returned unchanged, still negative (`-val` wraps under `-fwrapv`, `src/runtime/iron_builtins.c:54`). | borderline: the one input with no absolute value reads as a valid result | unchanged |
+| `readonly func to_fixed(decimals: Int) -> String` on a `Float` | Panic `iron: to_fixed with a negative number of decimals` with the Iron line and the number (`iron_panic_to_fixed_decimals` in `iron_panic.c`, #1820). NaN and the infinities give their words. | fine: panic on a broken invariant | unchanged |
 
-Integer overflow wraps by definition, `add_overflow`, `sub_overflow`, `mul_overflow` and `add_carry` return the wrapped value with a flag, and float arithmetic follows IEEE 754; none of these is a failure report. `to_string()` cannot fail.
+Integer overflow wraps by definition, `add_overflow`, `sub_overflow`, `mul_overflow` and `add_carry` return the wrapped value with a flag, and float arithmetic follows IEEE 754; none of these is a failure report. `to_string()`, `is_nan()` and `is_finite()` cannot fail.
 
 #### Box, Ptr and Arena (`src/stdlib/box.iron`, `ptr.iron`, `arena.iron`; `src/lir/emit_helpers.c`, `src/runtime/iron_arena_rt.c`)
 

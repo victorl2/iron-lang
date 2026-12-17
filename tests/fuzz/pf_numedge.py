@@ -10,7 +10,7 @@ negative shift counts (a panic).
 
 The model is IEEE 754 for Float (binary64) and Float32 (binary32, each
 operation rounded to binary32), the runtime's text form for floats (shortest
-digits that read back; -0 prints as 0, NaN as NaN, infinities as inf and
+digits that read back; -0 prints as -0, NaN as NaN, infinities as inf and
 -inf), and pf_num's wrapping integer arithmetic.
 """
 import math
@@ -362,7 +362,7 @@ class NumEdgeGen(ProbeGen):
                 v = -v
             t = r.choice(['Float', 'Float32'])
             lit = flit(abs(v))
-            src = f'pkf({"-" if v < 0 else ""}{lit})'
+            src = f'pkf({"-" if math.copysign(1, v) < 0 else ""}{lit})'
             if t == 'Float32':
                 src = f'Float32({src})'
                 v = f32(v)

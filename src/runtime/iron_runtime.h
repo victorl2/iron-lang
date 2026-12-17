@@ -1836,6 +1836,11 @@ IRON_CHECK_FN Iron_String iron_dbg_read_file(const char *f, int l, Iron_String p
 Iron_String Iron_int_to_string(int64_t n);
 Iron_String Iron_int32_to_string(int32_t n);
 Iron_String Iron_float_to_string(double f);
+/* A text can be "NaN" or "inf" (String.to_float reads them, #1820), and
+ * every comparison with NaN is false, so a range check alone lets NaN
+ * through: these are the tests a program makes first. */
+bool Iron_float_is_nan(double f);
+bool Iron_float_is_finite(double f);
 Iron_String (Iron_float_to_fixed)(double f, int64_t decimals,
                                   const char *site_file, int site_line);
 #define Iron_float_to_fixed(...) (Iron_float_to_fixed)(__VA_ARGS__, IRON_SITE)

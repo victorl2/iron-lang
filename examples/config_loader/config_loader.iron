@@ -94,8 +94,9 @@ func float_setting(s: Setting) -> Result[Float, ConfigError] {
         Result.Ok(x) -> x
         Result.Err(why) -> return Result.Err(ConfigError.BadNumber(s.line, s.name, s.text, why))
     }
-    if x <= 0.0 {
-        return Result.Err(ConfigError.BadValue(s.line, s.name, "greater than 0"))
+    -- "NaN" and "inf" are numbers to to_float(), and NaN is not <= 0.
+    if not x.is_finite() or x <= 0.0 {
+        return Result.Err(ConfigError.BadValue(s.line, s.name, "a number greater than 0"))
     }
     return Result.Ok(x)
 }

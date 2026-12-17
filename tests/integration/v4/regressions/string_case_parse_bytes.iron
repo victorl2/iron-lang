@@ -1,6 +1,6 @@
 -- upper / lower use the simple Unicode case mapping (#637), to_float
--- takes decimal numbers only (no hexadecimal, inf or nan, and a number past
--- the largest Float is OutOfRange), from_byte takes every value of 0..255
+-- takes decimal numbers and the words inf, -inf and NaN only (no
+-- hexadecimal or nan, and a number past the largest Float is OutOfRange), from_byte takes every value of 0..255
 -- (any other is a panic: tests/integration/string_failure), and the
 -- empty-pattern and pad rules.
 

@@ -8,6 +8,15 @@ patch object Float {
     //iron:caps none
     readonly func to_string() -> String {}
 
+    -- Whether the value is NaN, and whether it is a number that is neither
+    -- NaN nor an infinity. A text can say "NaN" or "inf" and to_float()
+    -- reads them, and every comparison with NaN is false, so `x <= 0.0`
+    -- alone does not refuse a NaN: test is_finite() first.
+    //iron:caps none
+    readonly func is_nan() -> Bool {}
+    //iron:caps none
+    readonly func is_finite() -> Bool {}
+
     -- The value with exactly `decimals` digits after the point (none, and
     -- no point, for 0): 2.5.to_fixed(2) is "2.50". The result is the
     -- decimal nearest to the exact value of the Float, and a value exactly

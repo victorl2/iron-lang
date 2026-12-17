@@ -134,6 +134,9 @@ Iron_String Iron_float_to_string(double f) {
     return iron_string_from_cstr(buf, strlen(buf));
 }
 
+bool Iron_float_is_nan(double f)    { return isnan(f) != 0; }
+bool Iron_float_is_finite(double f) { return isfinite(f) != 0; }
+
 /* ── Float.to_fixed (#1820) ──────────────────────────────────────────────
  *
  * The value with exactly `decimals` digits after the point, rounded
