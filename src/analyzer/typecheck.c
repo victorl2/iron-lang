@@ -8561,6 +8561,58 @@ static bool runtime_resource_object(const Iron_Type *t) {
     return false;
 }
 
+/* The name of the `var` parameter of the prelude's `__opt_take`
+ * (stdlib/result.iron), and of the function. */
+#define OPT_TAKE_PLACE "__taken_place"
+#define OPT_TAKE_FUNC  "__opt_take"
+
+/* Is the receiver of this take() an optional place that keeps null: a
+ * field or an element (whatever it is reached from), a `var` parameter or
+ * a global? A local binding is moved whole instead (take_check.c), and a
+ * view of a value owned elsewhere cannot be taken from. */
+static bool take_leaves_null(TypeCtx *ctx, Iron_MethodCallExpr *mc, Iron_Ident *id,
+                             Iron_Symbol *sym) {
+    (void)ctx;
+    if (!id)
+        return mc->object->kind == IRON_NODE_FIELD_ACCESS || mc->object->kind == IRON_NODE_INDEX;
+    if (!sym || !id->name || strcmp(id->name, "self") == 0) return false;
+    if (sym->sym_kind == IRON_SYM_PARAM) return sym->is_mutable;
+    const Iron_Node *d = sym->decl_node;
+    return d && d->kind == IRON_NODE_VAR_DECL && ((const Iron_VarDecl *)d)->is_global;
+}
+
+/* Rewrite `place.take()` in place into `__opt_take(place)`, as a method
+ * of a Result is rewritten (rewrite_result_method). False when the
+ * prelude is not there (a build without it). */
+static bool rewrite_place_take(TypeCtx *ctx, Iron_Node *node) {
+    Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)node;
+    Iron_Symbol *sym = iron_scope_lookup(ctx->global_scope, OPT_TAKE_FUNC);
+    if (!sym || !sym->decl_node || sym->decl_node->kind != IRON_NODE_FUNC_DECL) return false;
+    if (iron_stdlib_origin_classify(sym->decl_node->span.filename) == 0) return false;
+    Iron_Ident *callee = ARENA_ALLOC(ctx->arena, Iron_Ident);
+    Iron_Node **args = (Iron_Node **)iron_arena_alloc(ctx->arena, sizeof(Iron_Node *),
+                                                      _Alignof(Iron_Node *));
+    if (!callee || !args) return false;
+    memset(callee, 0, sizeof(*callee));
+    callee->span = mc->span;
+    callee->kind = IRON_NODE_IDENT;
+    callee->name = OPT_TAKE_FUNC;
+    callee->result_method = "take";
+    callee->resolved_sym = sym;
+    args[0] = mc->object;
+    _Static_assert(sizeof(Iron_CallExpr) <= sizeof(Iron_MethodCallExpr),
+                   "a method call node is rewritten in place into a call node");
+    Iron_Span span = mc->span;
+    Iron_CallExpr *ce = (Iron_CallExpr *)node;
+    memset(mc, 0, sizeof(*mc));
+    ce->span = span;
+    ce->kind = IRON_NODE_CALL;
+    ce->callee = (Iron_Node *)callee;
+    ce->args = args;
+    ce->arg_count = 1;
+    return true;
+}
+
 static void take_source_error(TypeCtx *ctx, Iron_MethodCallExpr *mc, const char *why,
                               const char *help) {
     mc->take_rejected = true;
@@ -8582,10 +8634,22 @@ static void take_source_error(TypeCtx *ctx, Iron_MethodCallExpr *mc, const char 
  * a map, a set and a task handle keep theirs, an object or an interface
  * that declares a method named take keeps it, and a type that is copied
  * implicitly has none (E0220 below). */
-static Iron_Type *check_value_take(TypeCtx *ctx, Iron_MethodCallExpr *mc, Iron_Type *recv_t) {
+static Iron_Type *check_value_take(TypeCtx *ctx, Iron_MethodCallExpr *mc, Iron_Type *recv_t,
+                                   bool *rewritten) {
+    *rewritten = false;
     if (!recv_t || recv_t->kind == IRON_TYPE_ERROR || receiver_names_type(mc->object)) return NULL;
     Iron_Ident *id = mc->object->kind == IRON_NODE_IDENT ? (Iron_Ident *)mc->object : NULL;
     Iron_Symbol *sym = id ? (id->resolved_sym ? id->resolved_sym : tc_lookup(ctx, id->name)) : NULL;
+    /* The move itself, in the body of the prelude's `__opt_take`: the
+     * value of the optional its `var` parameter refers to goes to the
+     * result and the place keeps null. Only that function writes it. */
+    if (id && id->name && strcmp(id->name, OPT_TAKE_PLACE) == 0 && sym &&
+        sym->sym_kind == IRON_SYM_PARAM && sym->is_mutable &&
+        recv_t->kind == IRON_TYPE_NULLABLE &&
+        iron_stdlib_origin_classify(mc->span.filename) != 0) {
+        mc->moves_place = true;
+        return recv_t;
+    }
     /* `if o != null { o.take() }`: the binding is the optional, and the
      * value moved out is the one the test found. */
     Iron_Type *declared = recv_t;
@@ -8640,6 +8704,25 @@ static Iron_Type *check_value_take(TypeCtx *ctx, Iron_MethodCallExpr *mc, Iron_T
                  t->object.decl->name);
         take_source_error(ctx, mc, why, "construct it where it is kept, or share it with `shared`");
         return recv_t;
+    }
+    /* An optional kept in a field, in an element, in a `var` parameter or
+     * in a global has an empty state, null, which the move leaves there:
+     * the call of the prelude's `__opt_take(place)`, whose `var`
+     * parameter the place is given to and which assigns it. Every rule
+     * that follows a write reads that call, so none has to know this
+     * take(). The place must be one an assignment could write. */
+    if (declared->kind == IRON_TYPE_NULLABLE && take_leaves_null(ctx, mc, id, sym)) {
+        if (!arg_source_is_mutable(ctx, mc->object)) {
+            take_source_error(ctx, mc, "take() leaves null in the place, which cannot be written here",
+                              "the place must be one that `= null` could be assigned to: a `var` "
+                              "field reached through a `var` binding, an element of a `var` list, "
+                              "a `var` parameter or a `var` global");
+            return recv_t;
+        }
+        if (rewrite_place_take(ctx, (Iron_Node *)mc)) {
+            *rewritten = true;
+            return recv_t;
+        }
     }
     if (!id) {
         bool element = mc->object->kind == IRON_NODE_INDEX;
@@ -11162,7 +11245,9 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                     mc->resolved_type = result = recv_t;
                     break;
                 }
-                Iron_Type *moved = check_value_take(ctx, mc, recv_t);
+                bool rewritten = false;
+                Iron_Type *moved = check_value_take(ctx, mc, recv_t, &rewritten);
+                if (rewritten) return check_expr_node(ctx, node);
                 if (moved) {
                     mc->resolved_type = result = moved;
                     break;

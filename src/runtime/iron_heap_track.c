@@ -457,6 +457,18 @@ void iron_match_moved_slow(const void *from, const void *to, size_t size) {
     pin_unlock();
 }
 
+/* Does an armed hold lie in the `size` bytes at `place` (IRON_TAKE_CHECK)? */
+bool iron_match_held_in(const void *place, size_t size) {
+    bool held = false;
+    pin_lock();
+    for (size_t i = 0; i < s_nholds && !held; i++) {
+        uintptr_t at = (uintptr_t)s_holds[i].place;
+        held = !s_holds[i].parked && at >= (uintptr_t)place && at - (uintptr_t)place < size;
+    }
+    pin_unlock();
+    return held;
+}
+
 /* Park the value released at `place` for the armed holds of the place.
  * `value`, when given, is the value as the arms are to read it (an element
  * of a list of interface values, which the list keeps in another form);

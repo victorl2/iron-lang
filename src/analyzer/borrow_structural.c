@@ -1675,7 +1675,8 @@ static bool effect_visit(Iron_Visitor *v, Iron_Node *n) {
         return true;
     }
     if (n->kind == IRON_NODE_METHOD_CALL &&
-        ((const Iron_MethodCallExpr *)n)->moves_binding) {
+        (((const Iron_MethodCallExpr *)n)->moves_binding ||
+         ((const Iron_MethodCallExpr *)n)->moves_place)) {
         /* `p.take()` moves the value out of the place (#1473): everything
          * under it changes, as when the place is assigned. */
         Place place;
@@ -3718,7 +3719,7 @@ static void direct_change(Structural *c, Iron_Node *n) {
             const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)n;
             if (!mc->object || !mc->method || (int)arrlen(c->holds) <= c->barrier) break;
             if (mc->take_rejected) break;
-            if (mc->moves_binding) {
+            if (mc->moves_binding || mc->moves_place) {
                 /* The value is moved out of the place (#1473). */
                 Place taken;
                 how.replaced = true;

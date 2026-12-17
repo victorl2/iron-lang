@@ -911,6 +911,30 @@ void iron_list_pinned_panic(const void *buf) {
     abort();
 }
 
+/* take() of an optional place (#1473) while an operation in progress reads
+ * the value in it: the value would go to a new owner, which may release it
+ * before the operation is done. A value that is assigned over is parked for
+ * the reader instead (iron_match_park); a value that moves cannot be. */
+void iron_take_held_panic(void) {
+    fflush(stdout);
+    if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
+    if (iron_in_destructor) {
+        iron_destructor_panic_rule("take() of a value that is in use", NULL, 0, "B3");
+    }
+    if (s_iron_panic_format == 1) {
+        fputs("{\"panic\":\"take_in_use\"}\n", stderr);
+    } else {
+        fputs("iron: take() of a value that is in use\n", stderr);
+        fputs("  a call that was given the value, a method called on it or a match arm that\n"
+              "  reads it is still running; the value cannot move out of its place until\n"
+              "  it is done (assign the place instead, or take the value afterwards)\n", stderr);
+    }
+    iron_borrow_audit_note(NULL, 0, "B3");
+    fflush(stdout);
+    fflush(stderr);
+    abort();
+}
+
 /* restore() with a save point that is no longer valid: the arena was reset,
  * or restored to an earlier save point, after it was taken. */
 void iron_panic_arena_stale_save(const char *arena_name) {

@@ -1130,6 +1130,13 @@ typedef struct {
     /* A take() of such a type that was reported (E0338): it moves
      * nothing, and no rule reads it as an unknown method. */
     bool               take_rejected : 1;
+    /* The one `place.take()` in the body of the prelude's `__opt_take`
+     * (#1473): the value of the optional its `var` parameter refers to
+     * moves to the result and the place keeps null. A program's
+     * `p.take()` on an optional field, element, `var` parameter or global
+     * is the call of that function (typecheck.c), so every rule reads it
+     * as a place given to a `var` parameter that the callee assigns. */
+    bool               moves_place : 1;
     /* Set by iron_match_value_lower: a value match among the arguments runs
      * before this call's statement and may change the receiver. That keeps
      * program order only for a receiver the method uses where it lives, so

@@ -301,7 +301,7 @@ static void collect_changes(FnCtx *f, Iron_Node *n) {
             bool mutates = false;
             if (mc->take_rejected) {
                 /* Reported already; it moves nothing. */
-            } else if (mc->moves_binding) {
+            } else if (mc->moves_binding || mc->moves_place) {
                 /* The value moves out of the place (#1473). */
                 mutates = true;
             } else if (mc->intrinsic) {

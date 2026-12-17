@@ -226,6 +226,20 @@ void   iron_match_moved_slow(const void *from, const void *to, size_t size);
         if (atomic_load_explicit(&iron_match_hold_count, memory_order_relaxed))     \
             iron_match_moved_slow((const void *)(from), (const void *)(to), (size)); \
     } while (0)
+/* `place.take()` on an optional kept in a field, an element, a `var`
+ * parameter or a global (#1473) moves the `size` bytes at `place` to a
+ * new owner. A hold on the place, or on a place inside it, belongs to an
+ * operation that is reading the value where it is and that the parking
+ * above keeps alive only for a release at this address: the move stops
+ * the program instead (iron_take_held_panic). */
+void   iron_take_held_panic(void);
+bool   iron_match_held_in(const void *place, size_t size);
+#define IRON_TAKE_CHECK(place, size)                                                \
+    do {                                                                            \
+        if (atomic_load_explicit(&iron_match_hold_count, memory_order_relaxed) &&   \
+            iron_match_held_in((const void *)(place), (size)))                      \
+            iron_take_held_panic();                                                 \
+    } while (0)
 /* Apply platform allocator defaults before the runtime starts threads. */
 void   iron_allocator_init(void);
 void  *iron_mem_copy(void *dst, const void *src, size_t n);
