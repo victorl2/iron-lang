@@ -1,0 +1,13 @@
+named_like_a_form.iron:10: copy of `cells` in row_init: can hand it over
+named_like_a_form.iron:20: copy of `r` in table_add: can hand it over
+named_like_a_form.iron:27: copy of `r` in table_add_last: can hand it over
+named_like_a_form.iron:32: copy of `r` in keep: can hand it over
+owning form row_init__own4
+named_like_a_form.iron:41: main hands `cells` to row_init
+named_like_a_form.iron:42: main hands `cells` to row_init
+named_like_a_form.iron:43: main hands `cells` to row_init
+owning form table_add_last__own2
+named_like_a_form.iron:43: main hands `r` to table_add_last
+named_like_a_form.iron:44: main hands `cells` to row_init
+named_like_a_form.iron:45: main hands `cells` to row_init
+4 parameters, 2 owning forms, 6 arguments handed over

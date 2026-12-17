@@ -10,10 +10,12 @@ what it does without it.
 
 Each program here has callees that copy a parameter in many shapes (the
 last use, a use after the copy, a copy in a loop, a pointer or a deferred
-block that reads the parameter later, ...) and callers that pass a
+block that reads the parameter later, ...), or pass it on to another callee
+that does (a chain, a function that calls itself, two that call each other) and callers that pass a
 temporary, a local at its last use, a local used again, a local a pointer
 or a closure reads, a field, an element, the same local twice, ...; over
-types the pass may move (lists, objects and optionals of them) and types
+types the pass may move (lists, objects, optionals of them, enums with
+payloads, an enum that holds itself, an instance of a generic object) and types
 it must leave alone because a copy or a drop of theirs can be seen (a
 `drop` or a `copy` block, a method named `copy`, a `shared` handle to an
 object with a `drop` block, an interface value one of whose objects
@@ -105,6 +107,25 @@ TYPES = {
         show='    return row_text(v)',
         scal='    return v.id + v.cells.len()',
         poke=['{p}.cells.push(9.5)', '{p}.id = {p}.id + 1000'],
+        # a part of the value given beside it: the callee reads the part
+        # after it kept the whole
+        methods='''    func keep_part(p: Row, cs: [Float]) -> Int {
+        self.kept.push(p.copy())
+        self.poke_last()
+        var t = 0
+        for c in cs {
+            t += 1
+        }
+        return t + cs.len()
+    }
+''',
+        sinks=[
+            ('s_fwd_part', '', '', '''        self.n += self.keep_part(p, p.cells)'''),
+        ],
+        callers=[
+            ('part_arg', '''    val a = mk_{N}({i})
+    println("part {s.keep_part(a, a.cells)}")'''),
+        ],
     ),
     'rows': dict(
         type='[Row]', decl=ROW, quiet=True,
@@ -249,7 +270,298 @@ func face_of(i: Int) -> Face {
         scal='    return v.size()',
         poke=['{p}.grow()'],
     ),
+    # an enum with payloads: the glue switches on the tag
+    'cell': dict(
+        type='Cell', quiet=True,
+        decl=ROW + '''
+enum Cell {
+    Num(Int),
+    Text(String),
+    Many([Int]),
+    Rowed(Row),
+    Pair(String, [String])
+}
+
+func cell_of(i: Int) -> Cell {
+    if i % 5 == 0 {
+        return Cell.Num(i)
+    }
+    if i % 5 == 1 {
+        return Cell.Text("t{i}")
+    }
+    if i % 5 == 2 {
+        return Cell.Many([i, i + 1])
+    }
+    if i % 5 == 3 {
+        return Cell.Rowed(Row(i, [2.5], "c{i}"))
+    }
+    return Cell.Pair("p{i}", ["x", "y{i}"])
+}
+
+func cell_text(v: Cell) -> String {
+    var out = "?"
+    match v {
+        Cell.Num(n) -> {
+            out = "Num({n})"
+        }
+        Cell.Text(t) -> {
+            out = "Text({t})"
+        }
+        Cell.Many(xs) -> {
+            out = "Many("
+            for x in xs {
+                out = "{out}{x} "
+            }
+            out = "{out})"
+        }
+        Cell.Rowed(r) -> {
+            out = "Rowed({row_text(r)})"
+        }
+        Cell.Pair(a, bs) -> {
+            out = "Pair({a},{bs.len()})"
+        }
+    }
+    return out
+}
+
+func cell_size(v: Cell) -> Int {
+    var n = 0
+    match v {
+        Cell.Num(k) -> {
+            n = k
+        }
+        Cell.Text(t) -> {
+            n = t.len()
+        }
+        Cell.Many(xs) -> {
+            n = xs.len()
+        }
+        Cell.Rowed(r) -> {
+            n = r.id
+        }
+        Cell.Pair(a, bs) -> {
+            n = a.len() + bs.len()
+        }
+    }
+    return n
+}
+''',
+        mk='cell_of({i})',
+        show='    return cell_text(v)',
+        scal='    return cell_size(v)',
+        poke=['{p} = Cell.Many([7, 8, 9])'],
+        # the copy inside an arm of a match on the parameter, whose
+        # payloads the arm reads before or after it
+        sinks=[
+            ('s_match_keep', '', '', '''        match p {
+            Cell.Many(xs) -> {
+                self.n += xs.len()
+                self.kept.push(p.copy())
+            }
+            Cell.Text(t) -> {
+                self.kept.push(p.copy())
+                self.poke_last()
+                self.n += t.len()
+            }
+            Cell.Rowed(r) -> {
+                self.s_push(p)
+            }
+            Cell.Pair(a, bs) -> {
+                self.s_push(p)
+                self.poke_last()
+                self.n += bs.len()
+            }
+            Cell.Num(k) -> {
+                self.n += k
+            }
+        }'''),
+        ],
+        callers=[
+            ('match_arm', '''    val a = mk_{N}({i})
+    match a {
+        Cell.Many(xs) -> {
+            println("arm {xs.len()}")
+            s.{M}(a{X})
+        }
+        Cell.Pair(t, bs) -> {
+            s.{M}(a{X})
+            s.poke_all()
+            println("arm {t} {bs.len()}")
+        }
+        Cell.Text(t) -> {
+            s.{M}(a{X})
+        }
+        Cell.Rowed(r) -> {
+            s.{M}(a{X})
+            s.poke_all()
+            println("arm {row_text(r)}")
+        }
+        Cell.Num(k) -> {
+            println("num {k}")
+        }
+    }'''),
+        ],
+    ),
+    # an enum that holds itself: the payload is in a box, and the variant
+    # of a cleared value (tag 0) is the one with boxes
+    'tree': dict(
+        type='Tree', quiet=True,
+        decl='''enum Tree {
+    Node(Tree, Tree),
+    Leaf(Int),
+    Tag(String, Tree)
+}
+
+func tree_of(i: Int) -> Tree {
+    if i % 3 == 0 {
+        return Tree.Leaf(i)
+    }
+    if i % 3 == 1 {
+        return Tree.Node(Tree.Leaf(i), Tree.Tag("t{i}", Tree.Leaf(1)))
+    }
+    return Tree.Tag("x{i}", Tree.Node(Tree.Leaf(1), Tree.Leaf(i)))
+}
+
+func tree_text(v: Tree) -> String {
+    var out = "?"
+    match v {
+        Tree.Node(a, b) -> {
+            out = "({tree_text(a)} {tree_text(b)})"
+        }
+        Tree.Leaf(n) -> {
+            out = "{n}"
+        }
+        Tree.Tag(t, a) -> {
+            out = "{t}:{tree_text(a)}"
+        }
+    }
+    return out
+}
+
+func tree_size(v: Tree) -> Int {
+    var n = 0
+    match v {
+        Tree.Node(a, b) -> {
+            n = tree_size(a) + tree_size(b)
+        }
+        Tree.Leaf(k) -> {
+            n = 1
+        }
+        Tree.Tag(t, a) -> {
+            n = 1 + tree_size(a)
+        }
+    }
+    return n
+}
+''',
+        mk='tree_of({i})',
+        show='    return tree_text(v)',
+        scal='    return tree_size(v)',
+        poke=['{p} = Tree.Tag("poked", Tree.Leaf(5))'],
+    ),
+    # an instance of a generic object
+    'crate': dict(
+        type='Crate[[Int]]', quiet=True,
+        decl='''object Crate[T] {
+    var item: T
+    var tag: Int
+    init(item: T, tag: Int) {
+        self.item = item.copy()
+        self.tag = tag
+    }
+}
+''',
+        mk='Crate([{i}, 2], {i})',
+        show='''    var s = "Crate({v.tag},"
+    for x in v.item {
+        s = "{s}{x} "
+    }
+    return "{s})"''',
+        scal='    return v.tag + v.item.len()',
+        poke=['{p}.item.push(5)', '{p}.tag = {p}.tag + 100'],
+    ),
     # --- a copy or a drop of these can be seen: never moved ---------------
+    # (a payload of the enum has a drop block)
+    'lcell': dict(
+        type='LCell', quiet=False,
+        decl='''object Loudy {
+    var id: Int
+    var cells: [Float]
+    init(id: Int) {
+        self.id = id
+        self.cells = [1.5]
+    }
+    drop {
+        println("drop loudy {self.id}")
+    }
+}
+
+enum LCell {
+    Plain(Int),
+    Noisy(Loudy),
+    Words([String])
+}
+
+func lcell_of(i: Int) -> LCell {
+    if i % 3 == 0 {
+        return LCell.Plain(i)
+    }
+    if i % 3 == 1 {
+        return LCell.Noisy(Loudy(i))
+    }
+    return LCell.Words(["w{i}"])
+}
+
+func lcell_text(v: LCell) -> String {
+    var out = "?"
+    match v {
+        LCell.Plain(n) -> {
+            out = "Plain({n})"
+        }
+        LCell.Noisy(l) -> {
+            out = "Noisy({l.id})"
+        }
+        LCell.Words(ws) -> {
+            out = "Words({ws.len()})"
+        }
+    }
+    return out
+}
+''',
+        mk='lcell_of({i})',
+        show='    return lcell_text(v)',
+        scal='    return lcell_text(v).len()',
+        poke=['{p} = LCell.Words(["a", "b"])'],
+    ),
+    # (the instance of the generic object holds an object with a drop block)
+    'lcrate': dict(
+        type='Crate[Loudy]', quiet=False,
+        decl='''object Loudy {
+    var id: Int
+    var cells: [Float]
+    init(id: Int) {
+        self.id = id
+        self.cells = [1.5]
+    }
+    drop {
+        println("drop loudy {self.id}")
+    }
+}
+
+object Crate[T] {
+    var item: T
+    var tag: Int
+    init(item: T, tag: Int) {
+        self.item = item.copy()
+        self.tag = tag
+    }
+}
+''',
+        mk='Crate(Loudy({i}), {i})',
+        show='    return "Crate({v.tag},{v.item.id},{v.item.cells.len()})"',
+        scal='    return v.tag',
+        poke=['{p}.item.cells.push(2.5)', '{p}.tag = {p}.tag + 100'],
+    ),
     # (one of the objects of the interface has a drop block)
     'noisy': dict(
         type='Noisy', quiet=False,
@@ -525,6 +837,57 @@ SINKS = [
         self.poke_last()
         self.n += scal_{N}(q)
         println("two {show_{N}(q)}")'''),
+    # --- a parameter passed on to a function that keeps it ----------------
+    ('s_chain', '', '', '''        self.s_forward(p)'''),
+    ('s_chain_cond', ', c: Bool', ', {i} % 2 == 0', '''        if c {
+            self.s_forward(p)
+        } else {
+            self.n += scal_{N}(p)
+        }'''),
+    ('s_fwd_cond', ', c: Bool', ', {i} % 2 == 0', '''        self.s_cond(p, c)'''),
+    ('s_fwd_read_before', '', '', '''        self.n += scal_{N}(p)
+        println("before {show_{N}(p)}")
+        self.s_push(p)'''),
+    ('s_fwd_ret', '', '', '''        self.n += self.s_ret(p)'''),
+    ('s_rec', ', k: Int', ', {i} % 3', '''        if k <= 0 {
+            self.kept.push(p.copy())
+        } else {
+            self.s_rec(p, k - 1)
+        }'''),
+    ('s_ping', ', k: Int', ', {i} % 4', '''        if k <= 0 {
+            self.one = p.copy()
+        } else {
+            self.s_pong(p, k - 1)
+        }'''),
+    ('s_pong', ', k: Int', ', {i} % 4', '''        if k % 2 == 0 {
+            self.kept.push(p.copy())
+        } else {
+            self.s_ping(p, k - 1)
+        }'''),
+    ('s_fwd_two', '', '', '''        self.s_two(p, mk_{N}(77))'''),
+    ('s_fwd_twice', '', '', '''        self.s_two(p, p)'''),
+    ('s_fwd_loop', ', k: Int', ', {i} % 3', '''        for j in range(k) {
+            self.s_push(p)
+        }'''),
+    ('s_fwd_defer', '', '', '''        defer println("defer {show_{N}(p)}")
+        self.s_push(p)
+        self.poke_last()'''),
+    ('s_fwd_both', ', c: Bool', ', {i} % 2 == 0', '''        if c {
+            self.s_push(p)
+        } else {
+            self.one = p.copy()
+        }
+        self.n += 1'''),
+    ('s_fwd_then_copy', '', '', '''        self.s_push(p)
+        self.poke_last()
+        self.one = p.copy()'''),
+    ('s_copy_then_fwd', '', '', '''        self.one = p.copy()
+        self.s_push(p)'''),
+    ('s_fwd_free', '', '', '''        self.n += keep_count(p)'''),
+    # (the other argument is worked out in blocks of its own, between the
+    # start of a hold on `p` and the call)
+    ('s_fwd_blocks', ', c: Bool', ', {i} % 2 == 0', '''        self.s_cond(p, c or self.n > 100000)
+        self.poke_last()'''),
 ]
 
 SINK_HEAD = '''object Sink {
@@ -747,6 +1110,12 @@ func through(var s: Sink, p: {T}) {
     s.{THROUGH}(p{THROUGH_X})
 }
 
+func keep_count(p: {T}) -> Int {
+    var l: [{T}] = []
+    l.push(p.copy())
+    return l.len() + scal_{N}(l[0])
+}
+
 func give_back(var s: Sink, i: Int) -> {T} {
     val a = mk_{N}(i)
     s.s_push(a)
@@ -775,7 +1144,8 @@ class Program:
         self.N = self.kind
         self.T = t['type']
         opt = self.T.endswith('?')
-        self.sinks = [s for s in SINKS]
+        self.sinks = [s for s in SINKS] + t.get('sinks', [])
+        own_callers = CALLERS + t.get('callers', [])
         # a pointer to an optional or to a list is not always expressible:
         # the pointer shapes are kept for objects
         if 'peek' not in t:
@@ -786,9 +1156,9 @@ class Program:
         for k in range(n):
             if callers is not None:
                 cname = callers[k % len(callers)]
-                c = [x for x in CALLERS if x[0] == cname][0]
+                c = [x for x in own_callers if x[0] == cname][0]
             else:
-                c = r.choice(CALLERS)
+                c = r.choice(own_callers)
             if c[0] in OBJ_CALLERS and 'peek' not in t:
                 c = CALLERS[0]
             if c[0] == 'lent_part' and 'both' not in t:
@@ -837,6 +1207,8 @@ class Program:
             if name == 's_shared' and self.opt:
                 continue
             body.append(f'    func {name}(p: {T}{sub(params, T=T)}) {{\n{sub(code, T=T, N=N)}\n    }}\n')
+        if t.get('methods'):
+            body.append(t['methods'])
         body.append('}\n')
         out.append('\n'.join(body))
         tx = sub(self.through[2], i='7', N=N)
@@ -872,9 +1244,12 @@ def build(ironc, src, exe, skip):
         env['IRON_LIR_SKIP'] = 'keepmove'
     else:
         env.pop('IRON_LIR_SKIP', None)
-    p = subprocess.run([ironc, 'build', os.path.basename(src), '-o', exe],
-                       cwd=os.path.dirname(src), env=env, capture_output=True, text=True,
-                       timeout=300)
+    try:
+        p = subprocess.run([ironc, 'build', os.path.basename(src), '-o', exe],
+                           cwd=os.path.dirname(src), env=env, capture_output=True, text=True,
+                           timeout=300)
+    except subprocess.TimeoutExpired:
+        return 'timeout', 'the build did not end in 300 s'
     return p.returncode, p.stdout + p.stderr
 
 
