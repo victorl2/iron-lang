@@ -6558,7 +6558,11 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 emit_indent(sb, ind);
                 emit_view_elem(sb, fn, ctx, instr, ctx->current_block_id, 0);
                 iron_strbuf_appendf(sb, " = ");
-                emit_expr_to_buf(sb, instr->index.value, fn, ctx, ctx->current_block_id, 0);
+                /* (an implementor assigned to an element of a view of
+                 * interface values is wrapped into the interface's union,
+                 * as for a fixed array, #2284) */
+                emit_inline_elem_value(sb, arr_t->view.elem, instr->index.value, fn, ctx,
+                                       ctx->current_block_id);
                 iron_strbuf_appendf(sb, ";\n");
             } else if (use_bvec) {
                 /* A bounded vector is a value struct with inline storage, so
