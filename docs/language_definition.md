@@ -3325,7 +3325,7 @@ declarations are used by their own names.
 
 The modules that require an import are `math`, `io`, `time`, `log`,
 `hint`, `os`, `atomic`, `net`, `http`, `websocket`, `url`, `json`, `crypto`,
-`encoding`, `mysql`, `ml` and `raylib`; their functions are
+`encoding`, `mysql`, `ml`<!-- unreleased -->, `raylib` and `decimal`<!-- /unreleased --><!-- released:  and `raylib` -->; their functions are
 called on the capitalized module object (`import math`, then
 `Math.sqrt(x)`).
 Everything else in section 9 (strings, lists, `Result`, `ParseError`,
@@ -3369,7 +3369,10 @@ program):
   pointer, a handle of the runtime, a placeholder for the runtime's own
   representation, or a `shared` reference to an object made only of
   these (`handle` of `Pool`, `inner` of `Arena`, `owner` of `Tensor`).
-  Reading and writing such a field are both uses.
+  Reading and writing such a field are both uses<!-- unreleased -->;
+- the three fields of a `Decimal` (section 9.14), which hold its
+  invariants: a program makes one with `Decimal.parse`, `from_int`,
+  `from_scaled` or `from_float`<!-- /unreleased -->.
 
 An object with such a field has no field-wise constructor in a program:
 `JsonBuffer(4096)` is `E0320`. Values of these types come from the
@@ -10593,6 +10596,128 @@ that opened the window: 265 of the bindings are declared `main-thread`, and
 a task that calls one is an error in a borrow-checked function (6.9.8).
 A task may decode, filter and draw into an `Image`, load a `Wave`, read
 and write files and do vector math, and hand the result to the main thread.
+
+<!-- unreleased -->
+### 9.14 `decimal` (import)
+
+`import decimal` gives `Decimal`, an exact decimal number for money:
+prices, quantities, fees and balances. It is written in Iron
+(`src/stdlib/decimal.iron`), an ordinary object with methods: there is no
+decimal literal and no operator, so a sum is `a.add(b)`.
+
+A `Decimal` is a sign, a coefficient and a scale: its value is
+`coefficient / 10^scale`. The coefficient is a whole number from 0 to
+18446744073709551615 (every number of 19 digits, and the 20-digit ones up
+to that limit) and the scale, the number of digits after the point, is 0
+to 18. The scale is part of the value as it is written: `1.50` keeps its
+two places, prints as `1.50`, and equals `1.5`. There is no negative
+zero, no NaN and no infinity. A `Decimal` is 16 bytes, is copied like an
+`Int`, and no arithmetic operation allocates.
+
+Three rules hold for every operation:
+
+- **Exact or an error.** `add`, `sub` and `mul` give the exact result. A
+  result that does not fit the coefficient at the scale it must have is
+  `Err(DecimalError.Overflow)`: nothing wraps and nothing is cut.
+- **Rounding is asked for.** An operation that can lose a digit takes the
+  scale of its result and a `RoundingMode`; there is no default mode and
+  no setting elsewhere that changes a result.
+- **The same digits everywhere.** A result depends only on the operands:
+  it is the same on every machine, in a debug and a `--release` build.
+
+```text
+enum RoundingMode { HalfEven, HalfUp, TowardZero, Floor, Ceiling }
+enum DecimalError { Overflow, NotFinite }
+```
+
+| `RoundingMode` | 2.5 | 3.5 | -2.5 | 2.51 | -2.49 |
+|---|---|---|---|---|---|
+| `HalfEven`: to the nearest, a tie to the even neighbour | 2 | 4 | -2 | 3 | -2 |
+| `HalfUp`: to the nearest, a tie away from zero | 3 | 4 | -3 | 3 | -2 |
+| `TowardZero`: the extra digits are dropped | 2 | 3 | -2 | 2 | -2 |
+| `Floor`: toward negative infinity | 2 | 3 | -3 | 2 | -3 |
+| `Ceiling`: toward positive infinity | 3 | 4 | -2 | 3 | -2 |
+
+| Making one | Description |
+|---|---|
+| `Decimal.from_int(n: Int) -> Decimal` | the whole number, scale 0 |
+| `Decimal.from_scaled(units: Int, scale: Int) -> Decimal` | `units / 10^scale`: `from_scaled(12345, 2)` is `123.45` |
+| `Decimal.parse(text: String) -> Result[Decimal, ParseError]` | the number a text writes. It reads what `to_float()` reads (section 9.2) except `inf` and `NaN`: whitespace around, a sign, digits with an optional fraction or a fraction alone, an optional exponent. The scale is the number of digits written after the point, less the exponent, and not below 0: `"12.50"` has scale 2, `"1.5e-3"` is `0.0015`, `"1e3"` is `1000`. A text with more than 18 places, or whose coefficient does not fit, is `OutOfRange`: a text is never rounded |
+| `Decimal.from_float(f: Float, scale: Int, mode: RoundingMode) -> Result[Decimal, DecimalError]` | the exact binary value of `f` rounded to `scale` places; `NotFinite` for a NaN or an infinity. There is no conversion from a `Float` that does not say where it rounds: `0.1` as a `Float` is `0.1000000000000000055...` |
+
+| Method | Description |
+|---|---|
+| `a.add(b)`, `a.sub(b) -> Result[Decimal, DecimalError]` | exact; the scale of the result is the larger of the two |
+| `a.mul(b) -> Result[Decimal, DecimalError]` | exact; the scale is the sum of the two. `Overflow` when that is above 18 or the digits do not fit |
+| `a.mul_to(b, scale: Int, mode: RoundingMode) -> Result[Decimal, DecimalError]` | the product with exactly `scale` places, rounded once from the exact product |
+| `a.div(b, scale: Int, mode: RoundingMode) -> Result[Decimal, DecimalError]` | the quotient with exactly `scale` places, rounded once from the exact quotient: `1 / 3` at scale 5 is `0.33333` |
+| `d.neg()`, `d.abs() -> Decimal` | never fail |
+| `d.round(scale: Int, mode: RoundingMode) -> Decimal` | at most `scale` places: a value with more is rounded, any other is returned as it is. Never fails |
+| `d.rescale(scale: Int, mode: RoundingMode) -> Result[Decimal, DecimalError]` | exactly `scale` places: rounded, or zeros appended (`Overflow` when they do not fit) |
+| `a.compare(b) -> Int` | -1, 0 or 1, by value: `1.0` and `1.00` compare 0 |
+| `a.equals(b) -> Bool`, `a.hash() -> Int` | `Decimal` is `Hashable` (section 9.10) by value: `1.0` and `1.00` are one key of a `Map` and one item of a `Set` |
+| `d.is_zero()`, `d.is_negative() -> Bool`, `d.scale() -> Int` | |
+| `d.to_string() -> String`, `"{d}"` | the sign, the digits, and exactly `scale()` digits after the point. `Decimal.parse` of it gives the same value and scale |
+| `d.push_to(var out: StringBuilder)` | appends that text to a builder without a `String` in between |
+| `d.to_int(mode: RoundingMode) -> Result[Int, DecimalError]` | rounded to a whole number; `Overflow` outside `Int` |
+| `d.to_scaled(scale: Int, mode: RoundingMode) -> Result[Int, DecimalError]` | `d * 10^scale` rounded to a whole number, the inverse of `from_scaled`: `123.456` at scale 2 is `12346` |
+| `d.to_float() -> Float` | the nearest `Float` |
+
+A division by a zero `Decimal` is a panic, as for `Int`, and so is a
+`scale` argument outside 0 to 18: both are mistakes the caller rules out
+before the call (section 9.1.1). Everything that depends on the values
+is a `Result`, and `try` (section 9.1.2) passes it on in a function that
+returns a `Result` with the same error:
+
+```iron
+import decimal
+
+-- What an order costs: price times quantity, rounded to cents, plus a
+-- fee in basis points of that, rounded up.
+func cost(price: Decimal, quantity: Decimal, fee_bps: Decimal) -> Result[Decimal, DecimalError] {
+    val gross = try price.mul_to(quantity, 2, RoundingMode.HalfEven)
+    val rate = try fee_bps.div(Decimal.from_int(10000), 6, RoundingMode.HalfEven)
+    val fee = try gross.mul_to(rate, 2, RoundingMode.Ceiling)
+    return gross.add(fee)
+}
+
+func main() {
+    val price = Decimal.parse("101.37").expect("a constant")
+    val quantity = Decimal.from_int(250)
+    val bps = Decimal.parse("3.5").expect("a constant")
+    match cost(price, quantity, bps) {
+        Result.Ok(total) -> println("total {total}")
+        Result.Err(_) -> println("the amount does not fit")
+    }
+    val a = Decimal.parse("0.1").expect("a constant")
+    val b = Decimal.parse("0.2").expect("a constant")
+    println("{a.add(b).expect("small")} {0.1 + 0.2}")
+    println("{Decimal.parse("1.50").expect("a constant").equals(Decimal.parse("1.5").expect("a constant"))}")
+    println("{Decimal.from_float(0.1, 18, RoundingMode.HalfEven).expect("finite")}")
+}
+```
+
+```output
+total 25351.37
+0.3 0.30000000000000004
+true
+0.100000000000000006
+```
+
+**`Decimal` or a scaled `Int`.** Both are exact. Use a `Decimal` where
+amounts arrive as text with a varying number of places, where operands
+of different scales meet, where a result must be rounded in a stated
+way, or where an overflow must be noticed: it carries the scale, checks
+every operation and prints itself. Use an `Int` that counts a fixed unit
+(cents, ticks of 1/10000) in an inner loop where every value has the
+same unit and its range is known: an addition is one machine instruction
+against about sixty for a `Decimal`, but an `Int` wraps silently on
+overflow (section 3.2), a product of two scaled values has to be divided
+back by hand, and the scale lives in the program's comments.
+`from_scaled` and `to_scaled` convert between the two at the boundary. A
+`Float` is for measurements and statistics, never for an amount of
+money: it cannot hold `0.1`.
+<!-- /unreleased -->
 
 ---
 

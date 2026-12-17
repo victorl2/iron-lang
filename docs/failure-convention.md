@@ -106,7 +106,8 @@ Each table lists the operations of one module that can fail or report absence: t
 | Raylib | 180 | 2 | 178 | 53 | not converted: #1888 |
 | ml | 3384 | 24 | 3360 | 27 | not converted: #1889 |
 | SIMD | 5 | 5 | 0 | 0 | nothing to convert |
-| Total (TLS not added) | 3935 | 290 | 3645 | 144 | |
+| Decimal | 12 | 12 | 0 | 0 | follows the rule from its first version (#1900) |
+| Total (TLS not added) | 3947 | 302 | 3645 | 144 | |
 
 Of the 3360 ml operations that do not follow the rule, 3090 are the generated operators of `ml_ops.iron`, and almost all 3360 fail it in form only: they return the module's own `MlResult[T]` or `MlError?`, where a failure is already a separate case.
 
@@ -831,3 +832,23 @@ The signatures are the ones the intrinsic table declares (`V` is the vector type
 
 Nothing else can fail at run time. Integer lanes have no division: `a / b` on an integer vector is a compile error, so there is no division by zero. Shift counts out of range are defined (zero, or the sign for a signed right shift), integer arithmetic wraps, `add_sat`, `sub_sat`, `narrow_sat` and `convert` clamp, `lookup` masks each index to its low four bits, and `Simd.shuffle` takes a literal list of constant indices checked at compile time. `from_array`, `low`, `high` and `Simd.concat` are checked by type. There is no unsupported target at run time: every operation has a portable implementation (`--simd=off` and the GCC bootstrap build use it), and a `//iron:multiversion` function falls back to the program baseline when the CPU has none of the listed levels.
 
+### Decimal (`src/stdlib/decimal.iron`)
+
+Fallible operations: 12. Follow the rule: 12. Do not: 0.
+
+The module is pure Iron (#1900). Its error type is the enum `DecimalError`: `Overflow` (the result does not fit the 64-bit coefficient at the scale it must have, or the whole number is outside `Int`) and `NotFinite` (`from_float` of a NaN or an infinity). Parsing reports the library's `ParseError`. Nothing wraps, saturates or rounds without being asked.
+
+| Operation | Failure today | Verdict | Under the rule |
+|---|---|---|---|
+| `static func parse(text: String) -> Result[Decimal, ParseError]` | `Err(ParseError)`: `Empty`, `Invalid(position)`, and `OutOfRange` for more than 18 places or a coefficient above 18446744073709551615. | fine: Result | unchanged |
+| `static func from_float(f: Float, scale: Int, mode: RoundingMode) -> Result[Decimal, DecimalError]` | `Err(NotFinite)` for a NaN or an infinity, `Err(Overflow)` when the rounded value does not fit. A scale outside 0..18 panics. | fine: Result; panic on a broken invariant | unchanged |
+| `static func from_scaled(units: Int, scale: Int) -> Decimal` | A scale outside 0..18 panics. | fine: panic on a broken invariant | unchanged |
+| `func add(other: Decimal) -> Result[Decimal, DecimalError]`, `func sub(other: Decimal) -> Result[Decimal, DecimalError]` (2) | `Err(Overflow)` when the exact result does not fit at the larger of the two scales. | fine: Result | unchanged |
+| `func mul(other: Decimal) -> Result[Decimal, DecimalError]` | `Err(Overflow)` when the two scales add up to more than 18 or the exact product does not fit. | fine: Result | unchanged |
+| `func mul_to(other: Decimal, scale: Int, mode: RoundingMode) -> Result[Decimal, DecimalError]` | `Err(Overflow)` when the rounded product does not fit. A scale outside 0..18 panics. | fine: Result; panic on a broken invariant | unchanged |
+| `func div(other: Decimal, scale: Int, mode: RoundingMode) -> Result[Decimal, DecimalError]` | `Err(Overflow)` when the rounded quotient does not fit. A zero divisor panics, as for `Int`; so does a scale outside 0..18. | fine: Result; panic on a broken invariant | unchanged |
+| `func round(scale: Int, mode: RoundingMode) -> Decimal` | A scale outside 0..18 panics. | fine: panic on a broken invariant | unchanged |
+| `func rescale(scale: Int, mode: RoundingMode) -> Result[Decimal, DecimalError]` | `Err(Overflow)` when the appended zeros do not fit. A scale outside 0..18 panics. | fine: Result; panic on a broken invariant | unchanged |
+| `func to_int(mode: RoundingMode) -> Result[Int, DecimalError]`, `func to_scaled(scale: Int, mode: RoundingMode) -> Result[Int, DecimalError]` (2) | `Err(Overflow)` when the whole number is outside `Int`. A scale outside 0..18 panics. | fine: Result; panic on a broken invariant | unchanged |
+
+The panics are raised in Iron with `assert`, so they print the message without the line of the call, like `Result.expect`.

@@ -68,19 +68,22 @@ def modules_on_disk(stdlib):
 
 def measure(ironc, tests, stdlib):
     """Per module: the count of each stamp. And the vouched functions."""
-    counts, vouched, unnamed = {}, set(), set()
+    stamps, vouched, unnamed = {}, set(), set()
     marker = os.sep + "stdlib" + os.sep
 
     def add(module, functions):
-        tally = dict.fromkeys(STAMPS, 0)
+        # A module imported by two fixtures is reported twice. Its plain
+        # functions are the same in both; a generic one (the functions
+        # behind the methods of Result) is reported once per instance a
+        # fixture, or a module it imports, makes. So a function counts
+        # once, by its name and line, whichever fixture reports it.
+        seen = stamps.setdefault(module, {})
         for fn in functions:
-            tally[fn["stamp"]] += 1
+            seen.setdefault((fn["name"], fn.get("line")), fn["stamp"])
             if UNNAMED_GLOBALS.search(fn.get("summary") or ""):
                 unnamed.add((module, fn["name"], fn["summary"]))
             if fn["stamp"] == "vouched":
                 vouched.add((module, fn["name"]))
-        # A module imported by two fixtures is reported twice, identically.
-        counts.setdefault(module, tally)
 
     fixtures = os.path.join(tests, "integration", "borrow_stdlib")
     for name in sorted(os.listdir(fixtures)):
@@ -105,6 +108,11 @@ def measure(ironc, tests, stdlib):
                if os.path.abspath(fn["file"]) == os.path.abspath(path)]
         if own:
             add(module, own)
+    counts = {}
+    for module, seen in stamps.items():
+        counts[module] = dict.fromkeys(STAMPS, 0)
+        for stamp in seen.values():
+            counts[module][stamp] += 1
     return counts, vouched, unnamed
 
 

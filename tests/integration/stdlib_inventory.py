@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[2]
 LIB = ROOT / "src/stdlib"
 # Modules that need an import (manual 5.9); the other files are always there.
 MODULES = ("math io time log hint os atomic net http websocket url json crypto "
-           "encoding mysql ml raylib").split()
+           "encoding mysql ml raylib decimal").split()
 # The representation of a task: a program cannot name these types at all
 # (E0202, "task handles can only be created by spawn").
 TASK_TYPES = {"IronTaskTicket", "IronTaskHandle"}
