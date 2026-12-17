@@ -2180,6 +2180,20 @@ if(NOT WIN32)
             LABELS "integration;borrow" TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "type_match_view_memcheck (OK|SKIPPED)")
     endif()
+    # An arm of a type match on the variable of a `for` loop whose element
+    # code the arm runs replaces (#2192): the arm reads the value it
+    # matched through a view held at the element. A default build accepts
+    # the programs of tests/integration/type_match_view_for; each prints its
+    # expected output and runs clean and leaks nothing, in four builds.
+    if(NOT WIN32)
+        add_test(
+            NAME test_type_match_view_for_memcheck
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/type_match_view_for_memcheck.sh $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
+        )
+        set_tests_properties(test_type_match_view_for_memcheck PROPERTIES
+            LABELS "integration;borrow" TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "type_match_view_for_memcheck (OK|SKIPPED)")
+    endif()
     # A pointer a method makes into the payload of an interface value ends
     # when the place it was made into takes another value or its storage
     # ends (#2105): the programs of tests/integration/iface_payload_pointer

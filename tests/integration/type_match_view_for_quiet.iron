@@ -1,0 +1,72 @@
+-- #2192: where an arm of a type match on a `for` variable holds nothing.
+-- The arm releases nothing (it reads, adds and prints), so nothing can
+-- release the element under it: the view is left out again and the arm
+-- reads the variable. The loop is over a temporary, which is the loop's
+-- own, or over an unordered list, which has no element to assign: no view
+-- is taken. The generated code of this file holds no view
+-- (type_match_view_for_memcheck.sh), and every mode accepts it.
+interface Shape {
+    readonly func area() -> Int
+}
+object Circle impl Shape {
+    val r: Int
+    val marks: [Int]
+    readonly func area() -> Int { return self.marks[0] + self.r }
+}
+object Square impl Shape {
+    val s: Int
+    readonly func area() -> Int { return self.s }
+}
+var xs: [Shape] = [Circle(3, [1, 2, 3]), Square(4)]
+var fs: [Shape; 2] = [Circle(5, [7, 8]), Square(6)]
+var os: [Shape?] = [Circle(7, [9]), null, Square(8)]
+var us: [Shape, unordered] = [Circle(9, [1]), Circle(10, [2])]
+func make() -> [Shape] {
+    return [Circle(11, [3, 4]), Square(12)]
+}
+func note() {
+    println("note {us.len()}")
+}
+func main() {
+    var t = 0
+    for x in xs {
+        match x {
+            Circle(c) -> { t += c.r + c.marks[0] + c.marks[1] + c.marks[2] }
+            Square(q) -> { t += q.s }
+        }
+    }
+    println("{t}")
+    for x in fs {
+        match x {
+            Circle(c) -> { t += c.r * 100 + c.marks[1] }
+            Square(q) -> { t += q.s * 1000 }
+        }
+    }
+    println("{t}")
+    for x in os {
+        match x {
+            Circle(c) -> { t += c.marks[0] }
+            Square(q) -> { t += q.s }
+            else -> { t += 100 }
+        }
+    }
+    println("{t}")
+    for x in make() {
+        match x {
+            Circle(c) -> {
+                note()
+                println("{c.marks.sum()} {c.r}")
+            }
+            Square(q) -> println("{q.s}")
+        }
+    }
+    for x in us {
+        match x {
+            Circle(c) -> {
+                note()
+                println("{c.marks.sum()} {c.r}")
+            }
+            Square(q) -> println("{q.s}")
+        }
+    }
+}

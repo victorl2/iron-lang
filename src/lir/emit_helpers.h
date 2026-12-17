@@ -171,6 +171,9 @@ typedef struct {
      * value_block: ValueId -> BlockId (for block-boundary enforcement).
      * current_block_id: set before each emit_instr call. */
     IronLIR_InlineEligEntry *inline_eligible;  /* per-function inline eligibility map */
+    /* per function: values that only name the element a `for` variable's
+     * view is held at (emit_note_view_places); written where they are used */
+    struct { IronLIR_ValueId key; bool value; } *view_place_only;
     /* Set by a branch emitter just before it emits `if (cond)`: the top
      * comparison of cond may skip its own parentheses (they would read
      * `if ((a == b))`, -Wparentheses-equality). Consumed on entry to

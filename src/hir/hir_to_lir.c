@@ -6773,7 +6773,8 @@ static bool type_view_needed(HIR_to_LIR_Ctx *ctx, IronHIR_VarId vid) {
  * started, which is the buffer the loop has pinned. An array of fixed size
  * or a bounded vector is read by the loop out of a copy of its own, so
  * the element is named through the loop's list as written, where reading
- * that again only reads (match_place_reads_only). A loop over a temporary
+ * that again only reads (match_place_reads_only). A view is read through
+ * the view value the loop took. A loop over a temporary
  * has no entry: the list is the loop's own. Inside a lambda the variable
  * is a capture, and the list and the counter are values of the function
  * that has the loop: no element there (type_view_needed answers for a
@@ -6784,9 +6785,15 @@ static IronLIR_ValueId type_view_for_element(HIR_to_LIR_Ctx *ctx, IronHIR_VarId 
         return IRON_LIR_VALUE_INVALID;
     struct ForVarElement fe = ctx->for_var_elements[fi].value;
     Iron_Type *lt = fe.source ? fe.source->type : NULL;
-    if (!lt || lt->kind != IRON_TYPE_ARRAY || !lt->array.elem) return IRON_LIR_VALUE_INVALID;
+    Iron_Type *et = !lt ? NULL : lt->kind == IRON_TYPE_ARRAY ? lt->array.elem
+                  : lt->kind == IRON_TYPE_VIEW ? lt->view.elem : NULL;
+    if (!et) return IRON_LIR_VALUE_INVALID;
+    /* An unordered list has no element positions (E0329): nothing assigns
+     * an element where it is, and what takes one out stops at the pin of
+     * the loop. */
+    if (lt->kind == IRON_TYPE_ARRAY && lt->array.is_unordered) return IRON_LIR_VALUE_INVALID;
     IronLIR_ValueId list = fe.list;
-    if (lt->array.size >= 0 || lt->array.is_bounded) {
+    if (lt->kind == IRON_TYPE_ARRAY && (lt->array.size >= 0 || lt->array.is_bounded)) {
         if (!iron_hir_expr_is_place(fe.source) || !match_place_reads_only(fe.source))
             return IRON_LIR_VALUE_INVALID;
         list = lower_expr(ctx, fe.source);
@@ -6795,7 +6802,7 @@ static IronLIR_ValueId type_view_for_element(HIR_to_LIR_Ctx *ctx, IronHIR_VarId 
         return IRON_LIR_VALUE_INVALID;
     Iron_Type *int_type = iron_type_make_primitive(IRON_TYPE_INT);
     IronLIR_ValueId at = iron_lir_load(ctx->current_func, ctx->current_block, fe.index, int_type, span)->id;
-    return iron_lir_get_index(ctx->current_func, ctx->current_block, list, at, lt->array.elem, span)->id;
+    return iron_lir_get_index(ctx->current_func, ctx->current_block, list, at, et, span)->id;
 }
 
 /* The view an arm of a type match has of its subject (IronHIR_Stmt
@@ -7804,7 +7811,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
         /* The element the variable copies, for an arm of a type match on
          * the variable (type_view_for_element). Not for a temporary list,
          * which is the loop's own. */
-        if (!blocks && !iter_is_view && iter_scope_depth == 0 && arrlen(iter_temps) == 0 &&
+        if (!blocks && iter_scope_depth == 0 && arrlen(iter_temps) == 0 &&
             iterable_val != IRON_LIR_VALUE_INVALID) {
             struct ForVarElement fe = { iterable_val, idx_alloca, source, ctx->current_func };
             hmput(ctx->for_var_elements, stmt->for_loop.var_id, fe);

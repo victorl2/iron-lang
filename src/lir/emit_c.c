@@ -2207,6 +2207,53 @@ static Iron_Type *emit_type_view_type(IronLIR_Func *fn, IronLIR_ValueId ptr) {
     return NULL;
 }
 
+/* How often `v` is an operand of an instruction of `fn`. */
+static int emit_count_uses(IronLIR_Func *fn, IronLIR_ValueId v) {
+    int n = 0;
+    for (int bi = 0; bi < fn->block_count; bi++) {
+        IronLIR_Block *blk = fn->blocks[bi];
+        for (int ii = 0; ii < blk->instr_count; ii++) {
+            IronLIR_Operands ops = iron_lir_operands(blk->instrs[ii]);
+            IronLIR_ValueId o;
+            while (iron_lir_next_operand(&ops, &o))
+                if (o == v) n++;
+        }
+    }
+    return n;
+}
+
+/* The second operand of `$match_view(variable, element)` (#2192) names the
+ * element a `for` variable copied, for its address: the view writes the
+ * place out where it is taken (the entry in the order of a list of
+ * interface values, the element in the storage of a list, an array or a
+ * view). The read of the element, and the load of an array of fixed size
+ * read for it alone, would be a copy nothing uses, of the whole array on
+ * every round: they are not emitted. The same for a view that was left
+ * holding nothing (`$match_alias`), which does not look at the element. */
+static void emit_note_view_places(EmitCtx *ctx, IronLIR_Func *fn) {
+    hmfree(ctx->view_place_only);
+    ctx->view_place_only = NULL;
+    if (!fn->has_type_view) return;
+    for (int bi = 0; bi < fn->block_count; bi++) {
+        IronLIR_Block *blk = fn->blocks[bi];
+        for (int ii = 0; ii < blk->instr_count; ii++) {
+            IronLIR_Instr *in = blk->instrs[ii];
+            if (in->kind != IRON_LIR_CALL || in->call.func_decl || in->call.arg_count != 2) continue;
+            IronLIR_Instr *ref = emit_def_instr(fn, in->call.func_ptr);
+            if (!ref || ref->kind != IRON_LIR_FUNC_REF || !ref->func_ref.func_name ||
+                (strcmp(ref->func_ref.func_name, "$match_view") != 0 &&
+                 strcmp(ref->func_ref.func_name, "$match_alias") != 0))
+                continue;
+            IronLIR_Instr *el = emit_def_instr(fn, in->call.args[1]);
+            if (!el || el->kind != IRON_LIR_GET_INDEX || emit_count_uses(fn, el->id) != 1) continue;
+            hmput(ctx->view_place_only, el->id, true);
+            IronLIR_Instr *arr = emit_def_instr(fn, el->index.array);
+            if (arr && arr->kind == IRON_LIR_LOAD && emit_count_uses(fn, arr->id) == 1)
+                hmput(ctx->view_place_only, arr->id, true);
+        }
+    }
+}
+
 /* Whether the pointer `ptr` of a type match view is set by `$match_alias`:
  * the view of a `for` variable whose arm releases nothing. */
 static bool emit_view_is_alias(IronLIR_Func *fn, IronLIR_ValueId ptr) {
@@ -4621,6 +4668,11 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
         instr->kind != IRON_LIR_CALL) {
         return;  /* deferred to use site */
     }
+    /* The element a `for` variable's view is held at is named for its
+     * address alone, written out where the view is taken. */
+    if (instr->id != IRON_LIR_VALUE_INVALID && ctx->view_place_only &&
+        hmgeti(ctx->view_place_only, instr->id) >= 0)
+        return;
 
     /* Runtime panics (index out of bounds, division by zero, a missing map
      * key) report `IRON_SITE`, which names the Iron source line of the
@@ -6764,11 +6816,13 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 /* The view an arm has of a `for` variable (#2192). The arm
                  * reads the variable, which is the bytes of the element;
                  * the value is released where the element is, so the view
-                 * is held there: at the element's address in a list, an
-                 * array of fixed size or a bounded vector, and for a list
-                 * of interface values, which keeps its elements by
-                 * implementor, at the element's entry in the order of the
-                 * list (Iron_SplitList_<I>_set parks by it). */
+                 * is held there and what is parked is the element: at the
+                 * element's address in a list, an array of fixed size, a
+                 * bounded vector or a view, and for a list of interface
+                 * values, which keeps its elements by implementor, at the
+                 * element's entry in the order of the list
+                 * (Iron_SplitList_<I>_set parks by it and hands the value
+                 * over). */
                 Iron_Type *vt = emit_type_view_type(fn, instr->id);
                 IronLIR_Instr *el = emit_def_instr(fn, instr->call.args[1]);
                 emit_indent(sb, ind);
@@ -6783,7 +6837,8 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 iron_strbuf_appendf(sb, ";\n");
                 emit_indent(sb, ind);
                 iron_strbuf_appendf(sb, "iron_match_hold_view((const void *)");
-                if (emit_type_is_split_list(emit_get_value_type(fn, el->index.array))) {
+                bool split = emit_type_is_split_list(emit_get_value_type(fn, el->index.array));
+                if (split) {
                     iron_strbuf_appendf(sb, "&(");
                     emit_expr_to_buf(sb, el->index.array, fn, ctx, ctx->current_block_id, 0);
                     iron_strbuf_appendf(sb, ")._order[iron_bounds_idx(");
@@ -6796,8 +6851,10 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     emit_receiver_addr(sb, fn, ctx, instr->call.args[1], ctx->current_block_id);
                     if (vt->kind == IRON_TYPE_NULLABLE) iron_strbuf_appendf(sb, ")->value");
                 }
-                iron_strbuf_appendf(sb, ", (void **)&%s, (const void *)%s, sizeof(%s), &%s_vg);\n",
-                                    vn, vn, vc, vn);
+                iron_strbuf_appendf(sb, ", (void **)&%s, (const void *)", vn);
+                if (split) iron_strbuf_appendf(sb, "%s", vn);
+                else emit_receiver_addr(sb, fn, ctx, instr->call.args[1], ctx->current_block_id);
+                iron_strbuf_appendf(sb, ", sizeof(%s), &%s_vg);\n", vc, vn);
                 break;
             }
             if (gname && strcmp(gname, "$match_view") == 0 && instr->call.arg_count == 1) {
@@ -13477,6 +13534,7 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
             /* Copy maps to ctx for emit_instr/emit_expr_to_buf access */
             ctx->inline_eligible = ctx->opt_info->inline_eligible;
         }
+        emit_note_view_places(ctx, fn);
     }
 
     /* -- Phase 49: Pre-populate split_collection_ids for ARRAY_LIT instructions

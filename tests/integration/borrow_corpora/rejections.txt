@@ -88,6 +88,19 @@ tests/integration/type_match_view/optional_subject.iron | E0377 | correct-reject
 tests/integration/type_match_view/plain_data.iron | E0377 | correct-rejection
 tests/integration/type_match_view/pointer_after_replacement.iron | E0377 | correct-rejection
 tests/integration/type_match_view/var_parameter_twice.iron | E0377 | correct-rejection
+tests/integration/type_match_view_for/bounded_vector.iron | E0377 | correct-rejection
+tests/integration/type_match_view_for/drop_block.iron | E0377 | correct-rejection
+tests/integration/type_match_view_for/exits.iron | E0377 | correct-rejection
+tests/integration/type_match_view_for/field_array.iron | E0377 | correct-rejection
+tests/integration/type_match_view_for/fixed_array.iron | E0377 | correct-rejection
+tests/integration/type_match_view_for/list.iron | E0377 | correct-rejection
+tests/integration/type_match_view_for/nested_list.iron | E0377 | correct-rejection
+tests/integration/type_match_view_for/optional_fixed_array.iron | E0377 | correct-rejection
+tests/integration/type_match_view_for/optional_list.iron | E0377 | correct-rejection
+tests/integration/type_match_view_for/plain_data.iron | E0377 | correct-rejection
+tests/integration/type_match_view_for/receiver_field.iron | E0377 | correct-rejection
+tests/integration/type_match_view_for/value_parameter.iron | E0377 | correct-rejection
+tests/integration/type_match_view_for/var_parameter.iron | E0377 | correct-rejection
 tests/integration/type_match_view_pointer/runs_made_after.iron | E0377 | correct-rejection
 tests/integration/type_match_view_pointer/runs_private_subject.iron | E0376 | over-rejection
 tests/integration/type_match_view_pointer/stops_after_the_arm.iron | E0376 E0377 | correct-rejection
