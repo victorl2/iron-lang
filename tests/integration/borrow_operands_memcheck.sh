@@ -29,6 +29,11 @@
 #   operand_kept/stopped_*.iron         a list or a map lent by value is
 #       pinned, never copied: the change stops the program with the pin's
 #       panic after printing "before", without a memory error.
+#       stopped_interface_*.iron (#2032): what an interface value lent
+#       by value owns is pinned with the hold of its place; one fixture
+#       for each kind of part (a list, a map, a set, a box, the cell of a
+#       large variant, and those inside an object, a tuple, an optional,
+#       a fixed array, an enum and an interface value it holds).
 #   operand_kept_cost.iron              where nothing can free the operand
 #       the generated C has no retain and no pin (functions quiet_*), and
 #       where something can it has one (functions kept_*).
@@ -145,7 +150,7 @@ for f in "${TESTS}"/integration/operand_kept/kept_*.iron; do
     esac
     shapes=$((shapes + 1))
 done
-[ "${shapes}" -ge 11 ] || fail "only ${shapes} kept fixtures found"
+[ "${shapes}" -ge 14 ] || fail "only ${shapes} kept fixtures found"
 stopped=0
 for f in "${TESTS}"/integration/operand_kept/stopped_*.iron; do
     name="$(basename "${f}" .iron)"
@@ -157,7 +162,7 @@ for f in "${TESTS}"/integration/operand_kept/stopped_*.iron; do
         { cat "${work}/${name}.out"; fail "stopped somewhere else: ${f}"; }
     stopped=$((stopped + 1))
 done
-[ "${stopped}" -ge 9 ] || fail "only ${stopped} stopped fixtures found"
+[ "${stopped}" -ge 21 ] || fail "only ${stopped} stopped fixtures found"
 
 # The cost: a retain or a pin only where something can free the operand.
 cost="${TESTS}/integration/operand_kept_cost.iron"

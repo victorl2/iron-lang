@@ -84,6 +84,7 @@ typedef struct {
     char        **emitted_drops;
     char        **emitted_copies;
     char        **emitted_copy_fixups;  /* <T>_copied glue already emitted */
+    char        **emitted_lent;         /* <Iface>_lent_pin / _lent_unpin already emitted (#2032) */
     char        **emitted_rc_lists;     /* Iron_List_rc_<T> types already emitted */
     /* Phase 26 POL-06 (Plan 26-03): per-type rc-drop trampoline synthesis dedup.
      * Parallel to emitted_drops; same arrput/arrlen/strcmp shape. The trampoline
@@ -389,6 +390,13 @@ bool od_needs_copy_fixup(EmitCtx *ctx, struct Iron_ObjectDecl *od);
 bool iface_needs_glue(EmitCtx *ctx, const Iron_Type *it, bool want_copy);
 bool iface_entry_needs_glue(EmitCtx *ctx, Iron_IfaceEntry *e, bool want_copy);
 void emit_ensure_iface_glue(EmitCtx *ctx, const Iron_Type *it, bool drop);
+/* What an interface value lent to an operation owns, kept for the
+ * operation (#2032): emits `<Iface>_lent_pin` and `<Iface>_lent_unpin`,
+ * which walk a copy of the value's bytes by its tag. Counted parts (a
+ * String, a handle, a function value) are retained and released; every
+ * buffer (a list, a map, a set, the cell of a large variant or of a boxed
+ * enum payload) is pinned and unpinned. */
+void emit_ensure_iface_lent_glue(EmitCtx *ctx, const Iron_Type *it);
 
 /* Synthesize `static void <T>_copied(<T> *self)`, the fixup run on a fresh
  * bitwise copy (retain rc fields, fix up object fields, user copy body). */

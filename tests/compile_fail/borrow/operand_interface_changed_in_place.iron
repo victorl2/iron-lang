@@ -1,7 +1,7 @@
--- #2023: an interface value lent by value, and a function value that
--- changes it where it is through a method of the interface (the list it
--- owns grows and moves). Nothing is released at the place, so the hold of
--- the place parks nothing (#2032): listed in borrow_operands_unkept.txt.
+-- #2023, #2032: an interface value lent by value, and a function value
+-- that changes it where it is through a method of the interface (the list
+-- it owns grows and moves). The hold of the place pins what the value
+-- owns (#2032): built with the checker off, the pin stops the program.
 interface Shape {
     readonly func area() -> Int
     func add(x: Int)

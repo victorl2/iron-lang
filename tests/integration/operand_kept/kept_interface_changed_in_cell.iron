@@ -1,0 +1,154 @@
+-- #2032: the shapes of kept_interface_changed_in_place with a variant
+-- large enough to be kept behind a pointer (`Circle` beside a small
+-- `Square`). The callee is lent the pointer with the bytes, so it reads
+-- the value where it is and sees each change; the cell is pinned for the
+-- call and a value that is replaced is parked (#2023), so the cell stays.
+-- Nothing is read after it was freed and nothing is lost. That the callee
+-- sees the change here and not for a small variant is #2088.
+func text(i: Int) -> String { return "text number {i} long enough for the heap" }
+object Tag {
+    var name: String
+    init(i: Int) { self.name = text(i) }
+}
+enum Note {
+    Plain(String),
+    Count(Int),
+}
+interface Label {
+    readonly func show() -> String
+    func set(i: Int)
+}
+object Word impl Label {
+    var w: String
+    init(i: Int) { self.w = text(i) }
+    readonly func show() -> String { return self.w }
+    func set(i: Int) { self.w = text(i) }
+}
+object Blank impl Label {
+    val n: Int
+    readonly func show() -> String { return "blank" }
+    func set(i: Int) {}
+}
+interface Shape {
+    readonly func area() -> Int
+    func touch(i: Int)
+}
+object Circle impl Shape {
+    val r: Int
+    var name: String
+    var alias: String?
+    var tag: Tag
+    var pair: (Int, String)
+    var note: Note
+    var label: Label
+    var owner: shared Tag
+    var count: func() -> Int
+    var names: [String; 2]
+    var marks: [Int]
+    init(r: Int) {
+        self.r = r
+        self.name = text(r)
+        self.alias = text(r + 1)
+        self.tag = Tag(r + 2)
+        self.pair = (r, text(r + 3))
+        self.note = Note.Plain(text(r + 4))
+        self.label = Word(r + 5)
+        self.owner = shared Tag(r + 6)
+        self.count = func() -> Int { return r }
+        self.names = [text(r + 7), text(r + 8)]
+        self.marks = [1, 2, 3]
+    }
+    readonly func area() -> Int { return self.r }
+    func touch(i: Int) {
+        self.name = text(i)
+        self.alias = text(i + 1)
+        self.tag.name = text(i + 2)
+        self.pair = (i, text(i + 3))
+        self.note = Note.Plain(text(i + 4))
+        if i % 2 == 0 { self.label.set(i + 5) } else { self.label = Word(i + 5) }
+        self.owner = shared Tag(i + 6)
+        self.count = func() -> Int { return i }
+        self.names[0] = text(i + 7)
+        self.marks[0] = i
+    }
+}
+object Square impl Shape {
+    val s: Int
+    val a: String
+    readonly func area() -> Int { return self.s * self.s }
+    func touch(i: Int) {}
+}
+func square(s: Int) -> Shape { return Square(s, "a") }
+func run(f: func() -> Void) { f() }
+func show(c: Circle) {
+    println("  {c.name}")
+    val alias = c.alias
+    if alias != null { println("  {alias}") }
+    println("  {c.tag.name}")
+    val (n, s) = c.pair
+    println("  {n} {s}")
+    match c.note {
+        Note.Plain(t) -> println("  {t}")
+        Note.Count(k) -> println("  {k}")
+    }
+    println("  {c.label.show()}")
+    println("  {c.owner.name}")
+    println("  {c.count()}")
+    println("  {c.names[0]} {c.names[1]}")
+    println("  {c.marks.sum()} {c.r}")
+}
+func go(a: Shape, f: func() -> Void) {
+    match a {
+        Circle(c) -> {
+            run(f)
+            println("the callee read")
+            show(c)
+        }
+        Square(q) -> {
+            run(f)
+            println("square {q.s} {q.a}")
+        }
+    }
+}
+func go_optional(a: Shape?, f: func() -> Void) {
+    if a != null {
+        go(a, f)
+    } else {
+        println("nothing")
+    }
+}
+func now(a: Shape) {
+    match a {
+        Circle(c) -> {
+            println("the place holds")
+            show(c)
+        }
+        Square(q) -> println("the place holds square {q.s} {q.a}")
+    }
+}
+func main() {
+    -- Changed where it is, twice (the second change releases what the
+    -- first one stored).
+    var sh: Shape = Circle(10)
+    go(sh, func() {
+        sh.touch(20)
+        sh.touch(31)
+    })
+    now(sh)
+    -- Changed where it is and then replaced: the parts are retained and
+    -- the value is parked.
+    go(sh, func() {
+        sh.touch(40)
+        sh = square(7)
+    })
+    now(sh)
+    -- An optional one.
+    var os: Shape? = Circle(50)
+    go_optional(os, func() {
+        if os != null { os.touch(51) }
+        os = null
+    })
+    var ot: Shape? = Circle(60)
+    go_optional(ot, func() { ot = square(9) })
+    if ot != null { now(ot) }
+}

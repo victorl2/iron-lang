@@ -5625,12 +5625,25 @@ keeps an operand that is in use by value, in every mode:
   check. When the place lies in an element of a list (`xs[i].shape`), the
   list is held as well, like a list in use by value: a change that would
   move or free its buffer stops the program with a panic. It does not
-  hold for an element of a list of interface values or for a place in an
-  element that `remove` or `insert` shifts inside a bounded vector or
-  that `reverse` or a sort moves inside a list, and it does not cover a
-  change of the value where it is: a method of the interface that changes
-  its receiver, called on the place while the value is lent, can still
-  free what the operation reads.
+  hold for an element of a list of interface values.
+- What the lent interface value owns is kept for the operation as well,
+  so that a change of the value where it is (a method of the interface
+  that changes its receiver, called on the place while the value is lent)
+  frees nothing the operation reads. A `String`, a `shared` or `weak`
+  handle and a function value it owns are kept: the operation reads the
+  ones it was given, also after the method assigned the field. A list, a
+  map, a set and a `Box` it owns are pinned like a list in use by value:
+  a change that would move or free the buffer (growing it past its
+  capacity, removing from it, clearing it, replacing it or what holds it)
+  stops the program with the same panic, and replacing an element where it
+  is, or adding within the capacity, is not stopped. This reaches the
+  parts inside an object, a tuple, an optional, a fixed array, an enum
+  and another interface value that the value holds. A value in an element
+  that `remove` or `insert` shifts inside a bounded vector, or that
+  `reverse` or a sort moves inside a list, is released where it was moved
+  to and not where it is held: the release stops the program when the
+  value owns a list, a map, a set or a `Box`, and what else it owns is
+  kept.
 - A function holds what it was lent for as long as it runs when its own
   body may change a place that is not its own (it assigns a global, a
   field or an element of something it did not create, or calls a function
@@ -5670,7 +5683,7 @@ can change it.
 
 Not kept, and so not protected where the checker does not run: an operand
 in use by address (a `var` argument, the receiver of a method that changes
-it), an interface value that is an element of a list, that lies in an element moved inside its buffer, or that is changed where it is by one of its methods, a set, an optional list or map, an object that owns a list or a map, holds an interface value or has a `copy` or `drop` block (also as the receiver of a `readonly` method), an enum whose payload holds a list or an interface value when it is an element of a list,
+it), an interface value that is an element of a list, a set, an optional list or map, an object that owns a list or a map, holds an interface value or has a `copy` or `drop` block (also as the receiver of a `readonly` method), an enum whose payload holds a list or an interface value when it is an element of a list,
 and a collection changed by the `drop` or `copy` block of its own elements
 while a built-in works on it. The checker rejects each of these where it
 runs.

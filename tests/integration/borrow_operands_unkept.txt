@@ -22,17 +22,6 @@ operand_map_remove_runs_drop block
 operand_shared_map_remove_runs_drop block
 operand_shared_set_remove_runs_drop block
 operand_slice_runs_copy block
-# An interface value is changed where it is by a method of the interface
-# (a list it owns grows): nothing is released at the place, so the hold of
-# the place (#2023) has nothing to park (#2032).
-operand_interface_changed_in_place inplace
-# The place of a lent interface value lies in an element that is moved
-# inside its buffer, so the value is released at another address than the
-# held one: `remove` on a bounded vector shifts the elements without a pin
-# to stop it (#2045); `reverse()` on a list does not look at the pin
-# (#2020).
-operand_interface_bounded_shift shift
-operand_interface_element_reversed reversed
 # The callee changes the place it was lent (#2007) and the parameter is of a
 # kind that is neither held by the callee nor pinned by the caller: holding
 # it would copy a list or a map, or run a `copy` block, on every call, and
