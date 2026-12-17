@@ -3642,7 +3642,7 @@ kind of storage:
 | an arena value or a field of one | the arena was not reset, restored to a save point taken before the value, or destroyed (section 6.6) | `stale pointer dereference (arena)` |
 | a field of a `shared` object | some strong handle to the object exists | `stale pointer dereference` |
 | a field of `self` in a method | the receiver is valid (the rules above, for the value the method was called on) | as for the receiver |
-| a field of `self` in a method called on a variable, a field or an element of an interface type | the place is live and still holds the value the method was called on: it has not been assigned (below) | `stale pointer dereference` |
+| <!-- unreleased -->a field of `self` in a method called on a variable, a field or an element of an interface type | the place is live and still holds the value the method was called on: it has not been assigned (below) | `stale pointer dereference`<!-- /unreleased --> |
 | a list element (only as a call argument, below) | the call has not returned | `stale pointer dereference` |
 | through another pointer (`p.field`) | `p`'s storage is valid | as for `p` |
 
@@ -3675,6 +3675,7 @@ argument (`E0270` otherwise), the pointer lives for that call, and so does
 a pointer a method called on the narrowed `var` takes from `self`. A `var`
 that is never assigned again and a narrowed `val` have no such limit.
 
+<!-- unreleased -->
 A variable, a field or an element of a fixed array or a bounded vector
 whose type is an interface holds a value of one of its implementors, and a
 method called on it runs on that value. A pointer the method takes from
@@ -3687,6 +3688,7 @@ ends with the storage of the place. A pointer made by a later call refers
 to the new value. A variable of an object type has no such limit: a
 pointer to one of its fields reads the field of whatever value the
 variable holds.
+<!-- /unreleased -->
 
 Inside a lambda, a captured `val` is the closure's own copy: a pointer to
 it taken in the lambda ends when the lambda returns. A captured `var` is
