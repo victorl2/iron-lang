@@ -62,6 +62,9 @@ pub object Cell {
         self.s = "a new name that is long enough for the heap"
         return size(k)
     }
+    -- Lends its list to a call of its own while it runs the function it
+    -- is given (#1534).
+    pub func walk(f: func() -> Int) -> Int { return first_after(self.grid, f) }
 }
 
 -- A private type behind a handle: the stub declares it for the lists.
@@ -271,6 +274,14 @@ pub func grow(var xs: [String]) -> Int {
     return 1
 }
 pub func run(f: func() -> Int) -> Int { return f() }
+-- (A field that no block of the library changes.)
+func first_after(xs: [[String]], f: func() -> Int) -> Int {
+    val n = f()
+    return size(xs[0][0]) + n
+}
+-- The same through a handle, and through another function of the library.
+pub func visit(c: shared Cell, f: func() -> Int) -> Int { return first_after(c.grid, f) }
+pub func visit_far(c: shared Cell, f: func() -> Int) -> Int { return visit(c, f) + 1 }
 pub func count_hidden() -> Int { return hidden_names.len() }
 pub func swap_read(k: String, c: shared Cell) -> String {
     c.s = "another string that is long enough for the heap"
@@ -294,7 +305,7 @@ STUB="${WORK}/lib/target/cells.iron-stub"
 [ -f "${STUB}" ] || fail "no stub written"
 
 # What the stub states.
-grep -q '^-- iron-stub-borrow: 7$' "${STUB}" || fail "the stub is not of borrow format 7"
+grep -q '^-- iron-stub-borrow: 8$' "${STUB}" || fail "the stub is not of borrow format 8"
 expect_line() {   # $1: the declaration line, $2: the changes line above it
     grep -B1 -F -- "$1" "${STUB}" | head -1 | grep -qxF -- "$2" ||
         { grep -B3 -F -- "$1" "${STUB}"; fail "above \`$1\` the stub does not state \`$2\`"; }
@@ -317,6 +328,16 @@ expect_line 'pub func tag_it(var t: Tagger) -> Int {' '//iron:changes calls(Tagg
 expect_line 'pub func note(s: String) -> Int {' '//iron:changes handle{Registry}{shared Registry}.last'
 grep -q '^object Registry {$' "${STUB}" || fail "the stub does not declare Registry, which a list of changes names"
 expect_line 'pub func retwin(t: shared Twin) -> Int {' '//iron:changes all'
+# What a function lends while it runs a function it is given (#1534).
+lends_of() {   # $1: the declaration line, $2: the item its line of changes ends with
+    grep -B1 -F -- "$1" "${STUB}" | head -1 | grep -qE -- "^ *//iron:changes runs\\(1\\) .* $2\$" ||
+        { grep -B3 -F -- "$1" "${STUB}"; fail "above \`$1\` the stub does not state \`$2\`"; }
+}
+lends_of '    pub func walk(f: func() -> Int) -> Int {' 'lends\(1\)self\{Cell\}\.grid'
+lends_of 'pub func visit(c: shared Cell, f: func() -> Int) -> Int {' 'lends\(1\)param\(0\)\{shared Cell\}\.grid'
+lends_of 'pub func visit_far(c: shared Cell, f: func() -> Int) -> Int {' 'lends\(1\)param\(0\)\{shared Cell\}\.grid'
+grep -B1 -F 'pub func run(f: func() -> Int) -> Int {' "${STUB}" | head -1 | grep -q lends &&
+    fail "run states that it lends a place"
 # The types the lists name, the private one declared for them.
 grep -q '^func __iron_changes_types_cells(.*: shared Hidden' "${STUB}" || fail "the stub lists no \`shared Hidden\`"
 grep -q '^object Hidden {$' "${STUB}" || fail "the stub does not declare Hidden"
@@ -421,6 +442,15 @@ both() {
             { cat old.log; fail "${name}: building with the older compiler"; }
         NEWLY="${NEWLY} ${name}"
         [ "${kind}" != same-type ] && [ "${kind}" != not-run ] || return 0
+        if [ "${kind}" = pinned ]; then
+            # The list is pinned for the call since #2011: the change stops
+            # the program instead of freeing what the callee reads.
+            valgrind -q --error-exitcode=9 "./${name}-old" > vg.log 2>&1
+            grep -q 'list changed while a pointer to one of its elements is in use' vg.log ||
+                { cat vg.log; fail "${name}: accepted before, and the pin does not stop it"; }
+            PROVEN="${PROVEN} ${name}"
+            return 0
+        fi
         valgrind -q --error-exitcode=9 "./${name}-old" > vg.log 2>&1
         [ $? = 9 ] || { cat vg.log; fail "${name}: accepted before, and valgrind reports nothing"; }
         grep -q 'Invalid read' vg.log || { cat vg.log; fail "${name}: no invalid read"; }
@@ -553,7 +583,67 @@ both hidden_block_function E0377 <<'IRON'
     println("{width(c.e, end_function(f))}")
 IRON
 
+# A function of the library lends a list while it runs the function it is
+# given, and the function replaces the list (#1534): through a handle,
+# through another function of the library, and of its receiver.
+both lent_handle E0377 pinned <<'IRON'
+    val c = make_cell(name(1))
+    val got = visit(c, func() -> Int {
+        c.grid = [[name(2)]]
+        return 1
+    })
+    println("{got}")
+IRON
+both lent_far E0377 pinned <<'IRON'
+    val c = make_cell(name(1))
+    val got = visit_far(c, func() -> Int {
+        c.grid = [[name(2)]]
+        return 1
+    })
+    println("{got}")
+IRON
+both lent_receiver E0377 pinned <<'IRON'
+    val c = make_cell(name(1))
+    val got = c.walk(func() -> Int {
+        c.grid = [[name(2)]]
+        return 1
+    })
+    println("{got}")
+IRON
+both lent_function_named E0377 pinned <<'IRON'
+    val c = make_cell(name(1))
+    val f = func() -> Int {
+        c.grid = [[name(2)]]
+        return 1
+    }
+    println("{visit(c, f)}")
+IRON
+
 # What is not a change of the place that is held.
+both lent_another_field ok <<'IRON'
+    val c = make_cell(name(1))
+    val got = visit(c, func() -> Int {
+        c.s = name(2)
+        return 1
+    })
+    println("{got}")
+IRON
+both lent_receiver_another_field ok <<'IRON'
+    val c = make_cell(name(1))
+    val got = c.walk(func() -> Int {
+        c.s = name(2)
+        return 1
+    })
+    println("{got}")
+IRON
+both run_only ok <<'IRON'
+    val c = make_cell(name(1))
+    val got = run(func() -> Int {
+        c.grid = [[name(2)]]
+        return 1
+    })
+    println("{got}")
+IRON
 both reads_only ok <<'IRON'
     val c = make_cell(name(1))
     println("{width(c.s, peek(c))}")
@@ -699,11 +789,82 @@ unread() {   # $1: what was done to the stub; the stub is on stdin
 }
 pack "${STUB}" strict
 "${IRONC}" check --packed-source package.iron > check.log 2>&1 || { cat check.log; fail "strict: rejected with the stub as written"; }
-grep -v '^ *//iron:changes ' "${STUB}" | grep -v '^func __iron_changes_types' | sed 's/^-- iron-stub-borrow: 7$/-- iron-stub-borrow: 6/' | unread "format 6"
+grep -v '^ *//iron:changes ' "${STUB}" | grep -v '^func __iron_changes_types' | sed 's/^-- iron-stub-borrow: 8$/-- iron-stub-borrow: 6/' | unread "format 6"
 awk '{ if (NR > 1 && !(prev ~ /iron:changes/ && $0 ~ /^pub func peek\(/)) print prev; prev = $0 } END { print prev }' "${STUB}" | unread "no line"
 sed '/^pub func peek(/i //iron:changes none' "${STUB}" | unread "two lines"
 awk '{ if (prev ~ /iron:changes none/ && $0 ~ /^pub func peek\(/) sub(/none/, "handle{Nothing}{shared Cell}.s", prev); if (NR > 1) print prev; prev = $0 } END { print prev }' "${STUB}" | unread "a type that is not listed"
 awk '{ if (prev ~ /iron:changes none/ && $0 ~ /^pub func peek\(/) sub(/none/, "self{Cell}.s and more", prev); if (NR > 1) print prev; prev = $0 } END { print prev }' "${STUB}" | unread "a line that cannot be read"
+
+# A stub of format 7 does not say what its functions lend while they run a
+# function they are given: any place. The same call is accepted against
+# the stub as written (`run_only` above).
+cat > lends.iron <<'IRON'
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+//iron:borrow
+func main() {
+    val c = make_cell(name(1))
+    val got = run(func() -> Int {
+        c.grid = [[name(2)]]
+        return 1
+    })
+    println("{got}")
+}
+IRON
+sed -e 's/^-- iron-stub-borrow: 8$/-- iron-stub-borrow: 7/' -e '/iron:changes/s/ lends[_a-z]*([0-9_]*)[^ ]*//g' "${STUB}" > edited.iron-stub
+grep -q 'iron:changes.*lends' edited.iron-stub && fail "format 7: a lends item is left"
+pack edited.iron-stub lends
+"${IRONC}" check --packed-source package.iron > check.log 2>&1 && { cat check.log; fail "format 7: accepted"; }
+grep -q '^error\[E0377\]: `run` has a place of its own in use while it runs the function it is given' check.log ||
+    { cat check.log; fail "format 7: wording"; }
+# A `lends` item that cannot be read is no list.
+lends_line() {   # $1: what replaces the items of `visit`
+    awk -v with="$1" '{ if (prev ~ /iron:changes/ && $0 ~ /^pub func visit\(/) sub(/lends.*/, with, prev); if (NR > 1) print prev; prev = $0 } END { print prev }' "${STUB}"
+}
+cat > lends.iron <<'IRON'
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+//iron:borrow
+func main() {
+    val c = make_cell(name(1))
+    val got = visit(c, func() -> Int {
+        c.s = name(2)
+        return 1
+    })
+    println("{got}")
+}
+IRON
+unread_visit() {   # $1: what was done; the stub is on stdin
+    cat > edited.iron-stub
+    pack edited.iron-stub lends
+    "${IRONC}" check --packed-source package.iron > check.log 2>&1 && { cat check.log; fail "$1: accepted"; }
+    grep -q '^error\[E0377\]' check.log || { cat check.log; fail "$1: not E0377"; }
+}
+pack "${STUB}" lends
+"${IRONC}" check --packed-source package.iron > check.log 2>&1 || { cat check.log; fail "lends: rejected with the stub as written"; }
+lends_line 'lends(1)' | unread_visit "a lends item with no place"
+lends_line 'lends(x)any' | unread_visit "a lends item with no index"
+lends_line 'lends(1)param(0){shared Nothing}.grid' | unread_visit "a lends item with a type that is not listed"
+# `any`: a place the library could not write. The function may then change
+# nothing a reference reaches; a number of its own it may.
+lends_line 'lends(1)any' | unread_visit "lends(1)any"
+cat > lends.iron <<'IRON'
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+//iron:borrow
+func main() {
+    val c = make_cell(name(1))
+    var k = 0
+    val got = visit(c, func() -> Int {
+        k += 1
+        return 1
+    })
+    println("{got} {k}")
+}
+IRON
+lends_line 'lends(1)any' > edited.iron-stub
+pack edited.iron-stub lends
+"${IRONC}" check --packed-source package.iron > check.log 2>&1 || { cat check.log; fail "lends(1)any: a number of the caller's rejected"; }
+lends_line 'lends_address(_)any' > edited.iron-stub
+pack edited.iron-stub lends
+"${IRONC}" check --packed-source package.iron > check.log 2>&1 || { cat check.log; fail "lends_address(_)any: rejected"; }
 
 # An item that is cut short does not hide the ones after it.
 awk '{ if (prev ~ /iron:changes none/ && $0 ~ /^pub func peek\(/) sub(/none/, "calls(Poker handle{Cell}{shared Cell}.s calls(Poker.poke)", prev); if (NR > 1) print prev; prev = $0 } END { print prev }' "${STUB}" | unread "a call item cut short"

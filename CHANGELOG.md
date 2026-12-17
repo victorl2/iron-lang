@@ -15,7 +15,18 @@ This file is generated from those release notes automatically on each publish.
   code; `--no-warnings-as-errors` turns it off for one invocation.
 - `val _ = ...` may be written any number of times in one scope (the
   second one was E0201, duplicate declaration).
-
+- Borrow checker (`E0377`): a function that lends a place of its receiver,
+  of a `var` parameter, of a global or behind a handle to a call of its
+  own while it runs a function it was given now says so to its callers,
+  and a call that gives it a lambda or a named function that changes the
+  place is rejected: `s.run(func() { s.items = [] })` where `run(f)` does
+  `after(self.items, f)`. A lambda kept in a `val` is compared like one
+  written at the call. Library stubs state the fact (`lends`, borrow
+  format 8); a library built before lends any place until it is built
+  again. Manual section 6.9.7.
+- `ironc check` no longer runs for ever on a function that calls itself
+  with two of its `var` parameters, or two of its function parameters,
+  exchanged (`walk(b, a)` in `walk(a, b)`).
 - **Breaking, for every program:** `try` is a keyword and can no longer
   name a binding, a function, a field or a type (E0175, E0102). There is
   no other spelling for such a name: rename it.

@@ -1,8 +1,7 @@
--- Known gap of "operands in use" (#1522, BORROW-CHECK.md "Not followed"):
--- `run` lends `self.items` by value to `after`, which runs `f` and then
--- reads the list. Whether `f` reaches the object is not known in `run`,
--- and its caller is not told that `run` lends a field while it runs its
--- parameter. Accepted, and reads freed memory.
+-- #1534: `run` lends `self.items` by value to `after`, which runs `f` and then
+-- reads the list. `run` cannot tell whether `f` reaches the object; its
+-- list of changes says that it lends the field while its parameter runs,
+-- and the call that writes the closure compares the two.
 func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 func after(xs: [String], f: func() -> Void) -> Int {
     f()
@@ -17,6 +16,7 @@ object Shelf {
         return after(self.items, f)
     }
 }
+//iron:borrow
 func main() {
     var s = Shelf()
     val total = s.run(func() {

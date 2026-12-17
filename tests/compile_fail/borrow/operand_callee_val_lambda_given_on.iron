@@ -1,0 +1,21 @@
+-- #1534: the closure that replaces the list is kept in a `val` and handed
+-- to `apply` by the lambda given to the call that is lent the list.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func after(xs: [String], f: func() -> Void) -> Int {
+    f()
+    return xs[0].upper().len() + xs.len()
+}
+func apply(f: func() -> Void) { f() }
+object Bag {
+    var items: [String]
+    init() { self.items = [name(1), name(2)] }
+    func run(f: func() -> Void) -> Int { return after(self.items, f) }
+    func reset() { self.items = [name(5), name(6)] }
+}
+//iron:borrow
+func main() {
+    val h = shared Bag()
+    val k = func() { h.items = [name(7)] }
+    val r = after(h.items, func() { apply(k) })
+    println("{r}")
+}

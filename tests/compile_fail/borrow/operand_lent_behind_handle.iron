@@ -1,0 +1,17 @@
+-- #1534: `each` lends the list of the object behind the handle it was given
+-- while it runs the function it was given.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func after(xs: [String], f: func() -> Void) -> Int {
+    f()
+    return xs[0].upper().len() + xs.len()
+}
+object Bag {
+    var items: [String]
+    init() { self.items = [name(1), name(2)] }
+}
+func each(b: shared Bag, f: func() -> Void) -> Int { return after(b.items, f) }
+//iron:borrow
+func main() {
+    val h = shared Bag()
+    println("{each(h, func() { h.items = [name(7)] })}")
+}

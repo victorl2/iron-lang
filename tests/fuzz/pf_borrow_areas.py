@@ -43,6 +43,10 @@ pf_borrow.BorrowGen) that returns the body of `scenario()`:
   operand  an operand read in place and a later operand of the same call,
            construction, operator or interpolation that replaces or empties
            the place (#1522); drawn only when PF_BORROW_AREAS names it.
+  operandlent a callee lends a place of its receiver, of a `var` parameter
+           or behind a handle to a call of its own while it runs a function
+           it was given, and the function changes the place (#1534); drawn
+           only when PF_BORROW_AREAS names it.
   chanlocal a channel declared in a task, a closure or a parallel loop body
            carries a pointer to a local of that body, and the local's block
            ends before the receive (#1639); drawn only when PF_BORROW_AREAS
@@ -4760,6 +4764,152 @@ def area_carried(g):
     return b
 
 
+# ------------------------------------------------- operands: lent by a callee
+#
+# A callee lends a place of its receiver, of a `var` parameter or behind a
+# handle to a call of its own while it runs a function it was given, and
+# the function changes the place (#1534). The caller holds no operand that
+# is changed: the fact is in the callee's list of changes (`lends`), and
+# the call that knows the function compares the two.
+
+OLEND_OBJECT = ('object OL {\n    var items: [String]\n    var other: [String]\n    var counts: [Int]\n'
+                '    init() {\n        self.items = [oname(1), oname(2)]\n        self.other = [oname(3)]\n'
+                '        self.counts = [1, 2, 3]\n    }\n%s}')
+OLEND_METHODS = {
+    # the place is lent with the parameter itself
+    'direct': '    func run(f: func() -> Void) -> Int {\n        return o_after(self.items, f)\n    }\n',
+    # through a method of the same object
+    'chain': '    func inner(f: func() -> Void) -> Int {\n        return o_after(self.items, f)\n    }\n'
+             '    func run(f: func() -> Void) -> Int {\n        return self.inner(f) + 1\n    }\n',
+    # a lambda of the method runs the parameter
+    'lambda': '    func run(f: func() -> Void) -> Int {\n        return o_after(self.items, func() {\n'
+              '            f()\n        })\n    }\n',
+    # the parameter through a `val`
+    'alias': '    func run(f: func() -> Void) -> Int {\n        val g = f\n        return o_after(self.items, g)\n    }\n',
+    # a built-in that runs the function for each element
+    'foreach': '    func run(f: func() -> Void) -> Int {\n        var n = 0\n'
+               '        self.items.forEach(func(k: String) {\n            f()\n            n += k.upper().len()\n        })\n'
+               '        return n\n    }\n',
+    # a lambda kept in a `val` runs the parameter, and is run by a helper
+    'apply': '    func run(f: func() -> Void) -> Int {\n        val k = func() {\n            f()\n        }\n'
+             '        return o_after(self.items, func() {\n            o_run(k)\n        })\n    }\n',
+    # the method calls itself with the parameter
+    'recur': '    func walk(f: func() -> Void, d: Int) -> Int {\n        var t = 0\n        if d > 0 {\n'
+             '            t += self.walk(f, d - 1)\n        }\n        return t + o_after(self.items, f)\n    }\n'
+             '    func run(f: func() -> Void) -> Int {\n        return self.walk(f, 1)\n    }\n',
+    # near misses: what is lent is the method's own
+    'private': '    func run(f: func() -> Void) -> Int {\n        val mine = [oname(5), oname(6)]\n'
+               '        return o_after(mine, f)\n    }\n',
+    'copy': '    func run(f: func() -> Void) -> Int {\n        val mine = self.items.copy()\n'
+            '        return o_after(mine, f)\n    }\n',
+    # numbers: one replaced where it is frees nothing
+    'counts': '    func run(f: func() -> Void) -> Int {\n        return o_after_n(self.counts, f)\n    }\n',
+}
+OLEND_FREE = {
+    # the object behind a handle, and a `var` parameter
+    'handle': 'func o_lend(b: shared OL, f: func() -> Void) -> Int {\n    return o_after(b.items, f)\n}',
+    'var': 'func o_lend(var b: OL, f: func() -> Void) -> Int {\n    return o_after(b.items, f)\n}',
+    'handle_far': 'func o_lend_in(b: shared OL, f: func() -> Void) -> Int {\n    return o_after(b.items, f)\n}\n'
+                  'func o_lend(b: shared OL, f: func() -> Void) -> Int {\n    return o_lend_in(b, f) + 1\n}',
+}
+
+
+def area_operandlent(g):
+    """`g.must`: the function the caller gives changes the place the callee
+    lends while it runs it. Near misses (`g.safe`): the function changes
+    another field, the same field of another object, a number where it is;
+    the callee lends a list of its own or a copy; the change comes after the
+    call."""
+    g.family = 'operand'
+    odecl(g, 'oname', 'o_after')
+    b = Body()
+    g.tag('lent')
+    where = g.pick('method', 'method', 'method', 'handle', 'var', 'handle_far', 'called')
+    shape = g.pick('direct', 'direct', 'chain', 'lambda', 'alias', 'foreach', 'apply', 'recur') \
+        if where == 'method' else 'direct'
+    if shape == 'apply':
+        odecl(g, 'o_run')
+    given = g.pick('lambda', 'lambda', 'val', 'named')
+    near = g.pick('field', 'object', 'private', 'copy', 'number', 'later') if g.chance(0.45) else None
+    # the receiver: a local, a handle or (for a function given by name) a global
+    holder = g.pick('local', 'handle') if where in ('method', 'called') else 'handle' if where != 'var' else 'local'
+    # A closure kept in a `val`, and one the callee keeps in one, may not
+    # capture a local that owns a list (E0328, another rule): a handle.
+    if given == 'val' and holder == 'local':
+        if where == 'var':
+            given = 'lambda'
+        else:
+            holder = 'handle'
+    if shape in ('alias', 'apply'):
+        holder = 'handle'
+    if given == 'named':
+        holder = 'global'
+        # a handle may name any object of its type that is on the heap, and
+        # the comparison by type takes a global object for one too
+        if where != 'method' and near == 'object':
+            near = 'field'
+    if near in ('private', 'copy', 'number') and where != 'method':
+        near = 'field'
+    if near == 'object' and holder == 'handle':
+        # two handles of one type may name one object: compared by type
+        near = 'field'
+    if near in ('private', 'copy'):
+        shape = near
+    if near == 'number':
+        shape = 'counts'
+        top(g, 'func o_after_n(k: [Int], f: func() -> Void) -> Int {\n    f()\n    return k[0] + k.len()\n}')
+    g.tag(where, shape, 'fn_' + given, 'in_' + holder)
+    if near:
+        g.tag('near_' + near)
+    # `called`: the parameter is the function the method calls, with the place
+    called = '    func run(f: func([String]) -> Int) -> Int {\n        return f(self.items)\n    }\n'
+    top(g, OLEND_OBJECT % (OLEND_METHODS[shape] if where == 'method' else called if where == 'called' else ''))
+    if where not in ('method', 'called'):
+        top(g, OLEND_FREE[where])
+    make = {'local': 'var s = OL()', 'handle': 'val s = shared OL()', 'global': None}[holder]
+    name = 's'
+    if holder == 'global':
+        name = 'o_ls'
+        top(g, 'var o_ls = shared OL()' if where in ('handle', 'handle_far') else 'var o_ls = OL()')
+        top(g, 'var o_lt = OL()')
+    else:
+        b.line(make)
+        if near == 'object':
+            b.line('var t = OL()')
+    other = 'o_lt' if holder == 'global' else 't'
+    change = {None: f'{name}.items = [oname(9)]',
+              'field': f'{name}.other = [oname(9)]',
+              'object': f'{other}.items = [oname(9)]',
+              'private': f'{name}.items = [oname(9)]',
+              'copy': f'{name}.items = [oname(9)]',
+              'number': f'{name}.counts[0] = 40',
+              'later': 'hits += 1'}[near]
+    if near == 'later':
+        if given == 'named':
+            top(g, 'var hits = 0')
+        else:
+            b.line('var hits = 0')
+    head, tail = ('func() {', '}')
+    if where == 'called':
+        head, tail = ('func(k: [String]) -> Int {', '    return k[0].upper().len() + k.len()\n}')
+    if given == 'lambda':
+        fn = f'{head}\n    {change}\n{tail}'
+    elif given == 'val':
+        b.line(f'val cb = {head}\n    {change}\n{tail}')
+        fn = 'cb'
+    else:
+        top(g, f'func o_lchange{head[4:]}\n    {change}\n{tail}')
+        fn = 'o_lchange'
+    call = f'{name}.run({fn})' if where in ('method', 'called') else f'o_lend({name}, {fn})'
+    b.line(f'val total = {call}')
+    if near == 'later':
+        b.line(f'{name}.items = [oname(9)]')
+    b.line(f'println("{{total}} {{{name}.items.len()}} {{{name}.other.len()}} {{{name}.counts[0]}}")')
+    g.safe = near is not None
+    g.must = near is None
+    return b
+
+
 AREAS = {'lang': area_lang, 'iter2': area_iter, 'conc': area_conc, 'shapes': area_shapes,
          'views': area_views, 'comptime': area_comptime, 'stdlib': area_stdlib}
 # against the 11 of pf_borrow's own families (life 5, iter 3, consume 2,
@@ -4773,7 +4923,7 @@ OWN = {'operand': area_operand, 'chanlocal': area_chanlocal, 'chanreach': area_c
        'elempath': area_elempath, 'hcopy': area_hcopy, 'matchview': area_matchview,
        'matchheld': area_matchheld, 'typeview': area_typeview, 'ifaceheld': area_ifaceheld,
        'typeptr': area_typeptr, 'carried': area_carried,
-       'elemwrite': area_elemwrite}
+       'elemwrite': area_elemwrite, 'operandlent': area_operandlent}
 
 
 def choose(g):

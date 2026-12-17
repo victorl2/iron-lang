@@ -26,6 +26,16 @@ typedef enum {
      * change by itself. */
     IRON_OPW_CALLS,     /* it calls the interface method `global` (its signature) */
     IRON_OPW_BLOCKS,    /* it copies or ends a value whose type does not say which blocks run */
+    /* No change either: while a function it was given runs (params[index];
+     * -1: any function it is given), a call it makes holds the place that
+     * `base` and the steps name, by value or, with `by_address`, by an
+     * address that a change of the container ends, and uses it afterwards
+     * (#1534). `base` is IRON_OPW_SELF, IRON_OPW_PARAM (`base_index`),
+     * IRON_OPW_GLOBAL (`global`), IRON_OPW_HANDLE (`pointee`), or
+     * IRON_OPW_ALL for a place the list cannot name. A caller that knows
+     * the function it gives compares what that function changes with the
+     * place. */
+    IRON_OPW_LENDS,
     IRON_OPW_ALL        /* more than is recorded */
 } Iron_OperandWriteKind;
 
@@ -39,6 +49,9 @@ typedef struct Iron_OperandWrite {
      * of the place itself); NULL when not known. */
     const struct Iron_Type *types[IRON_OPERAND_STEPS];
     int                   depth;
+    Iron_OperandWriteKind base;       /* IRON_OPW_LENDS: the root of the place */
+    int                   base_index; /* IRON_OPW_LENDS with base IRON_OPW_PARAM */
+    bool                  by_address; /* IRON_OPW_LENDS */
     Iron_Span             cause;    /* where the function does it */
 } Iron_OperandWrite;
 

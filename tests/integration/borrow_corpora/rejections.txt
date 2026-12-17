@@ -50,6 +50,7 @@ tests/integration/operand_kept/stopped_callee_replaces_list.iron | E0377 | corre
 tests/integration/operand_kept/stopped_interface_callee_grows.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_interface_in_element.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_list_argument.iron | E0377 | correct-rejection
+tests/integration/operand_kept/stopped_list_function_value.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_list_subscript.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_map_argument.iron | E0377 | correct-rejection
 tests/integration/operand_kept_cost.iron | E0377 | correct-rejection

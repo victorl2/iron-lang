@@ -1,0 +1,19 @@
+-- #1534: `walk` gives `each` the function it was given, and `each` gives it
+-- to `forEach` on its own list.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Bag {
+    var items: [String]
+    init() { self.items = [name(1), name(2)] }
+    func each(f: func(String) -> Void) { self.items.forEach(f) }
+}
+func walk(b: shared Bag, f: func(String) -> Void) { b.each(f) }
+//iron:borrow
+func main() {
+    val h = shared Bag()
+    var n = 0
+    walk(h, func(s: String) {
+        h.items = [name(7)]
+        n += s.upper().len()
+    })
+    println("{n}")
+}

@@ -1,0 +1,19 @@
+-- #1534: `run` gives `after` the function it was given through a `val`.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func after(xs: [String], f: func() -> Void) -> Int {
+    f()
+    return xs[0].upper().len() + xs.len()
+}
+object Shelf {
+    var items: [String]
+    init() { self.items = [name(1), name(2)] }
+    func run(f: func() -> Void) -> Int {
+        val g = f
+        return after(self.items, g)
+    }
+}
+//iron:borrow
+func main() {
+    val s = shared Shelf()
+    println("{s.run(func() { s.items = [name(7)] })}")
+}

@@ -46,7 +46,11 @@
  * function `__iron_changes_blocks_<package>` under the line of what the
  * library's `drop` and `copy` blocks change (those of types the stub does
  * not declare included; absent when that is nothing). A declaration
- * without the line, in a stub of any format, may change anything. */
+ * without the line, in a stub of any format, may change anything.
+ *
+ * Format 8 adds to that line the places a function lends to a call of its
+ * own while a function it is given runs (`lends(N)PLACE`, #1534). A stub
+ * of format 7 does not say: its functions lend any place. */
 #ifndef IRON_BORROW_STUB_H
 #define IRON_BORROW_STUB_H
 
@@ -59,7 +63,7 @@
  * one warning; a stub that states none is read as written. A stub of
  * format 1 states stamps but not the blocks of its types, which are then
  * unknown: never taken as verified. */
-#define IRON_STUB_BORROW_VERSION 7
+#define IRON_STUB_BORROW_VERSION 8
 
 
 /* `filename` is a library stub whose borrow hints this compiler cannot
