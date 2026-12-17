@@ -1,0 +1,26 @@
+-- #2008: a field of an object behind a handle that is read from a place, given
+-- to a `var` parameter; an argument may not replace the handle.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Count {
+    var text: String
+    init(k: Int) { self.text = name(k) }
+}
+object Owner {
+    var f: shared Count
+    init() { self.f = shared Count(1) }
+}
+func app(var s: String, n: Int) -> Int {
+    s = s + "x"
+    return s.len() + n
+}
+func replace(var o: Owner) -> Int {
+    o.f = shared Count(2)
+    return 1
+}
+
+//iron:borrow
+func main() {
+    var o = Owner()
+    println("{app(o.f.text, replace(o))}")
+    println(o.f.text)
+}

@@ -1,0 +1,18 @@
+-- #2008: a parameter of a type that may not be copied is lent the address of
+-- its argument; a later argument may not replace the list the element is in.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+nocopy object Ticket {
+    var nm: String
+    init(k: Int) { self.nm = name(k) }
+}
+func width(t: Ticket, n: Int) -> Int { return t.nm.len() + n }
+func drain(var ts: [Ticket]) -> Int {
+    ts = [Ticket(7)]
+    return 5
+}
+
+//iron:borrow
+func main() {
+    var ts = [Ticket(1), Ticket(2)]
+    println("{width(ts[1], drain(ts))}")
+}

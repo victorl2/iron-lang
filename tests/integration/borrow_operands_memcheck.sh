@@ -40,6 +40,12 @@
 #   operand_kept/kept_carried_for_variable.iron   the operand is the
 #       variable of a `for` loop, or a part of it, and the callee replaces
 #       the element it copied (#2136): the keep is taken on the element.
+#   operand_kept/stopped_address_*.iron, kept_address_operands.iron   an
+#       operand given by address (a `var` argument, the receiver of a
+#       method that changes it or of a built-in method, an argument lent to
+#       a parameter that takes no copy, #2008): each list the address goes
+#       into is pinned while the later operands run, each handle it goes
+#       through is retained for the call.
 # Usage: borrow_operands_memcheck.sh IRONC_BIN TESTS_DIR
 set -uo pipefail
 IRONC="$1"
@@ -140,7 +146,7 @@ for f in "${TESTS}"/integration/operand_kept/kept_*.iron; do
     # A held place parks what is released there and releases it when the
     # operation ends (#2023), and a copy made for the callee's sake is
     # dropped then (#2050): nothing is lost, in the release build either.
-    case "${name}" in kept_interface_*|kept_carried_*)
+    case "${name}" in kept_interface_*|kept_carried_*|kept_address_*)
         for flag in "" "--release"; do
             (cd "${work}" && "${IRONC}" build "${f}" ${flag} -o "${name}.bin" > "${name}.log" 2>&1) ||
                 { cat "${work}/${name}.log"; fail "does not build (${flag:-default}): ${f}"; }
@@ -153,7 +159,7 @@ for f in "${TESTS}"/integration/operand_kept/kept_*.iron; do
     esac
     shapes=$((shapes + 1))
 done
-[ "${shapes}" -ge 14 ] || fail "only ${shapes} kept fixtures found"
+[ "${shapes}" -ge 15 ] || fail "only ${shapes} kept fixtures found"
 stopped=0
 for f in "${TESTS}"/integration/operand_kept/stopped_*.iron; do
     name="$(basename "${f}" .iron)"
@@ -165,7 +171,7 @@ for f in "${TESTS}"/integration/operand_kept/stopped_*.iron; do
         { cat "${work}/${name}.out"; fail "stopped somewhere else: ${f}"; }
     stopped=$((stopped + 1))
 done
-[ "${stopped}" -ge 21 ] || fail "only ${stopped} stopped fixtures found"
+[ "${stopped}" -ge 25 ] || fail "only ${stopped} stopped fixtures found"
 
 # The cost: a retain or a pin only where something can free the operand.
 cost="${TESTS}/integration/operand_kept_cost.iron"
@@ -203,7 +209,7 @@ for fn in $(grep -oE '^func kept_[a-z0-9_]+' "${cost}" | cut -d' ' -f2); do
     grep -qE "${KEEPS}" <<< "${b}" || { echo "${b}"; fail "${fn} does not keep its operand"; }
     costly=$((costly + 1))
 done
-{ [ "${quiet}" -ge 25 ] && [ "${costly}" -ge 19 ]; } || fail "cost fixture: ${quiet} quiet and ${costly} kept functions found"
+{ [ "${quiet}" -ge 27 ] && [ "${costly}" -ge 22 ]; } || fail "cost fixture: ${quiet} quiet and ${costly} kept functions found"
 
 # shared_change.c takes the natives of json and time to run no function
 # value of the program: none of them is given one or keeps one.

@@ -1,0 +1,25 @@
+-- #2008: the receiver of a method that changes it is given by address; the
+-- list it is an element of is a field of a global, and an argument grows it.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Part {
+    var nm: String
+    init(nm: String) { self.nm = nm }
+    func bump(n: Int) -> Int {
+        self.nm = self.nm + "x"
+        return self.nm.len() + n
+    }
+}
+object Shelf {
+    var parts: [Part]
+    init() { self.parts = [Part(name(1)), Part(name(2))] }
+}
+var g = Shelf()
+func grow() -> Int {
+    for i in range(40) { g.parts.push(Part(name(i))) }
+    return 1
+}
+func main() {
+    println("before")
+    println("{g.parts[1].bump(grow())}")
+    println("not reached")
+}

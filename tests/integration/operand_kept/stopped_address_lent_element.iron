@@ -1,0 +1,22 @@
+-- #2008: a value that may not be copied is lent by address; the list it is an
+-- element of is reached through a handle, and an argument replaces it.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+nocopy object Ticket {
+    var nm: String
+    init(k: Int) { self.nm = name(k) }
+    func width(n: Int) -> Int { return self.nm.len() + n }
+}
+object Desk {
+    var open: [Ticket]
+    init() { self.open = [Ticket(1), Ticket(2)] }
+    func reset() -> Int {
+        self.open = [Ticket(7)]
+        return 1
+    }
+}
+func main() {
+    val d = shared Desk()
+    println("before")
+    println("{d.open[1].width(d.reset())}")
+    println("not reached")
+}

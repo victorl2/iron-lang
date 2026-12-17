@@ -2984,6 +2984,38 @@ the key of a map or set lookup, the receiver and the lent arguments of a
 reading list method, the parts of an interpolation, the left operand of an
 operator, the list of a subscript.
 
+**An operand given by address (#2008).** A `var` argument, the receiver of
+a method that changes it, the receiver of a built-in method of a list, a
+map, a set, a lock or a channel, and an argument lent to a parameter that
+takes no copy (`lent_parameter`) are given to the callee as the address of
+the place. There is no value to keep. The address is rendered at the call
+(`emit_place_addr`) from the values read when the operand was evaluated:
+the header of each list the place is an element of, each `shared` handle
+it is reached through. `hold_address_operand` walks those values
+(`GET_INDEX`, `GET_FIELD`, an unwrap) down from the place and
+
+- pins each list that is not a fixed array (`$hold_pin`) from the moment
+  the operand is evaluated until the later operands have run; the unpin is
+  emitted before the call, where the emitter's own pin for the call takes
+  over (#543), so what the callee may do to the list is unchanged. A later
+  operand that replaces, grows, clears or frees such a list stops the
+  program with the message of a `for` loop
+  (`operand_kept/stopped_address_*`);
+- retains each handle and releases it after the call: the callee writes to
+  the object that was named when the operand was evaluated, as a receiver
+  that is a handle is kept (`kept_address_operands`).
+
+It is taken only where a later operand runs code (`operand_scan`) and,
+for a place private to the function (`place_is_private`), names its
+binding: the two facts of the list below. A handle that is itself the
+receiver of a built-in method (a `shared` map, lock or channel read from an
+element) is an operand given by value and is retained by `note_operand`.
+Not covered: a method that changes its receiver called on an element read
+out of a temporary (`same(h).items[0].bump(..)`), which is given a copy
+whatever the arguments do (#2256, the `temporary` line of the unkept
+list), and a place in a `heap` or arena list bound to a name, whose handle
+carries a generation that the call checks.
+
 When an operand is not kept (`operand_needs_hold`), each fact read from the
 operation's own source:
 
@@ -3260,7 +3292,8 @@ the address `Iron_Optional_<Iface>_drop` hands to `Iron_<Iface>_drop`).
   list) is not pinned.
 - The receiver of a method that is given the value (`readonly`) is an
   operand like the arguments; a method that changes its receiver is given
-  the address and is not held (the `address` lines of the unkept list).
+  the address, and what the address goes through is kept while the later
+  operands run ("An operand given by address", #2008).
 - Pruned by `prune_match_holds` like the hold of an arm: a call whose
   summary frees nothing between the hold and its end takes both away
   (`quiet_interface_proved` in `operand_kept_cost.iron`). An interface
