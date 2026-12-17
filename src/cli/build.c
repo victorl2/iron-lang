@@ -2377,6 +2377,11 @@ int iron_build(const char *source_path, const char *output_path,
         stdlib_prepended_lines +=
             prepend_marked_file(&source, base_dir, "stdlib/time.iron",
                                 line_markers);
+        /* The time zones Zone.named knows: a generated table
+         * (scripts/gen_tzdata.py) that time.iron reads. */
+        stdlib_prepended_lines +=
+            prepend_marked_file(&source, base_dir, "stdlib/time_zones.iron",
+                                line_markers);
     }
 
     /* 1f2. Detect "import hint" and prepend hint.iron */

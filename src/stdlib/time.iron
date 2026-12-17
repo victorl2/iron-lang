@@ -57,3 +57,768 @@ patch object Duration {
     readonly func to_ms() -> Int { return self.ms }
 }
 
+patch object Duration {
+    static func hours(n: Int) -> Duration { return Duration(n * 3600 * 1000) }
+    static func days(n: Int) -> Duration { return Duration(n * 86400 * 1000) }
+}
+
+-- ── Calendar dates, times of day, instants and time zones (manual 9.6.3) ──
+--
+-- Everything below is integer arithmetic written in Iron: no clock is read
+-- except by Instant.now, and no file of the machine is. The time zones are
+-- the table of time_zones.iron.
+
+-- Why a text is not a date or a time, or a conversion has no answer.
+enum TimeError {
+    -- The character at this position (bytes from 0) cannot be part of the
+    -- date or time. A text that stops too early has the position just past
+    -- its end.
+    Invalid(Int),
+    -- A field outside its range (month 13, 30 February, hour 24, an offset
+    -- of a day or more), or a result the type cannot hold (an instant before
+    -- 1677 or after 2262).
+    OutOfRange,
+    -- Zone.named: not a zone of the table. The name as given.
+    UnknownZone(String),
+    -- Zone.to_instant: the local time happens twice, because the clocks
+    -- were set back. The earlier and the later instant.
+    Ambiguous(Instant, Instant),
+    -- Zone.to_instant: the local time never happens, because the clocks
+    -- were set forward over it. The instant of the change.
+    Skipped(Instant),
+}
+
+-- A calendar date: the count of days since 1970-01-01 in the proleptic
+-- Gregorian calendar.
+object Date {
+    val days: Int
+}
+
+-- A time of day: nanoseconds since midnight. A count outside one day is
+-- read modulo a day.
+object TimeOfDay {
+    val ns: Int
+}
+
+-- A date and a time of day with no zone: what a clock on the wall shows.
+object DateTime {
+    val date: Date
+    val time: TimeOfDay
+}
+
+-- A point in time: nanoseconds since 1970-01-01T00:00:00Z, without leap
+-- seconds (Unix time). From 1677-09-21T00:12:43.145224192Z to
+-- 2262-04-11T23:47:16.854775807Z.
+object Instant {
+    val unix_ns: Int
+}
+
+-- A time zone: UTC, a fixed offset, or a zone of the table. `id` is 0 for
+-- a fixed offset of `offset` seconds east of UTC, or the number of the
+-- zone in the table.
+object Zone {
+    val id: Int
+    val offset: Int
+}
+
+val __TIME_NS_PER_SECOND: Int = 1000000000
+val __TIME_NS_PER_DAY: Int = 86400000000000
+val __TIME_INT_MAX: Int = 9223372036854775807
+-- What a scanner returns as a position when a field is out of range; a
+-- character that cannot be part of the text at position p is -1 - p.
+val __TIME_OUT_OF_RANGE: Int = -4611686018427387904
+-- Before and after every instant of the zone table.
+val __TIME_FIRST: Int = -4611686018427387904
+val __TIME_LAST: Int = 4611686018427387904
+
+func __time_error(code: Int) -> TimeError {
+    if code == __TIME_OUT_OF_RANGE { return TimeError.OutOfRange }
+    return TimeError.Invalid(-1 - code)
+}
+
+-- a / b and a % b rounded toward minus infinity, for b > 0.
+func __time_floor_div(a: Int, b: Int) -> Int {
+    val q = a / b
+    if a % b < 0 { return q - 1 }
+    return q
+}
+
+func __time_floor_mod(a: Int, b: Int) -> Int {
+    val r = a % b
+    if r < 0 { return r + b }
+    return r
+}
+
+func __time_is_leap(year: Int) -> Bool {
+    return year % 4 == 0 and (year % 100 != 0 or year % 400 == 0)
+}
+
+func __time_days_in_month(year: Int, month: Int) -> Int {
+    if month == 2 {
+        if __time_is_leap(year) { return 29 }
+        return 28
+    }
+    if month == 4 or month == 6 or month == 9 or month == 11 { return 30 }
+    return 31
+}
+
+-- Days since 1970-01-01 of a date of the proleptic Gregorian calendar
+-- (the algorithm of Howard Hinnant's "chrono-Compatible Low-Level Date
+-- Algorithms": years start in March, in eras of 400 years).
+func __time_days_from_civil(year: Int, month: Int, day: Int) -> Int {
+    var y = year
+    if month <= 2 { y -= 1 }
+    val era = __time_floor_div(y, 400)
+    val yoe = y - era * 400
+    var mp = month - 3
+    if month <= 2 { mp = month + 9 }
+    val doy = (153 * mp + 2) / 5 + day - 1
+    val doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146097 + doe - 719468
+}
+
+-- The year, month and day of a count of days since 1970-01-01.
+func __time_civil_from_days(days: Int) -> (Int, Int, Int) {
+    val z = days + 719468
+    val era = __time_floor_div(z, 146097)
+    val doe = z - era * 146097
+    val yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    val doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    val mp = (5 * doy + 2) / 153
+    val day = doy - (153 * mp + 2) / 5 + 1
+    var month = mp + 3
+    if mp >= 10 { month = mp - 9 }
+    var year = yoe + era * 400
+    if month <= 2 { year += 1 }
+    return (year, month, day)
+}
+
+-- `count` decimal digits of `text` at `at`: the position after them and
+-- their value, or (-1 - p, 0) with p the first position that holds no digit.
+func __time_scan_digits(text: String, at: Int, count: Int) -> (Int, Int) {
+    var value = 0
+    var i = 0
+    while i < count {
+        val b = text.byte_at_or(at + i, -1)
+        if b < 48 or b > 57 { return (-1 - (at + i), 0) }
+        value = value * 10 + (b - 48)
+        i += 1
+    }
+    return (at + count, value)
+}
+
+-- "YYYY-MM-DD" at `at`: the position after it and the day count, or a
+-- negative position (see __TIME_OUT_OF_RANGE).
+func __time_scan_date(text: String, at: Int) -> (Int, Int) {
+    val (p1, year) = __time_scan_digits(text, at, 4)
+    if p1 < 0 { return (p1, 0) }
+    if text.byte_at_or(p1, -1) != 45 { return (-1 - p1, 0) }
+    val (p2, month) = __time_scan_digits(text, p1 + 1, 2)
+    if p2 < 0 { return (p2, 0) }
+    if text.byte_at_or(p2, -1) != 45 { return (-1 - p2, 0) }
+    val (p3, day) = __time_scan_digits(text, p2 + 1, 2)
+    if p3 < 0 { return (p3, 0) }
+    if year < 1 or month < 1 or month > 12 or day < 1 or day > __time_days_in_month(year, month) {
+        return (__TIME_OUT_OF_RANGE, 0)
+    }
+    return (p3, __time_days_from_civil(year, month, day))
+}
+
+-- "hh:mm", "hh:mm:ss" or "hh:mm:ss.f" with one to nine decimals (after
+-- "." or ","): the position after it and the nanoseconds since midnight.
+func __time_scan_time(text: String, at: Int) -> (Int, Int) {
+    val (p1, hour) = __time_scan_digits(text, at, 2)
+    if p1 < 0 { return (p1, 0) }
+    if text.byte_at_or(p1, -1) != 58 { return (-1 - p1, 0) }
+    val (p2, minute) = __time_scan_digits(text, p1 + 1, 2)
+    if p2 < 0 { return (p2, 0) }
+    var end = p2
+    var second = 0
+    var fraction = 0
+    if text.byte_at_or(p2, -1) == 58 {
+        val (p3, s) = __time_scan_digits(text, p2 + 1, 2)
+        if p3 < 0 { return (p3, 0) }
+        second = s
+        end = p3
+        val mark = text.byte_at_or(p3, -1)
+        if mark == 46 or mark == 44 {
+            var digits = 0
+            var i = p3 + 1
+            var scale = 100000000
+            while digits < 9 {
+                val b = text.byte_at_or(i, -1)
+                if b < 48 or b > 57 { break }
+                fraction += (b - 48) * scale
+                scale = scale / 10
+                digits += 1
+                i += 1
+            }
+            -- A mark with no digit after it, or a tenth digit, is not a time.
+            if digits == 0 { return (-1 - i, 0) }
+            val after = text.byte_at_or(i, -1)
+            if after >= 48 and after <= 57 { return (-1 - i, 0) }
+            end = i
+        }
+    }
+    if hour > 23 or minute > 59 or second > 59 { return (__TIME_OUT_OF_RANGE, 0) }
+    return (end, ((hour * 60 + minute) * 60 + second) * __TIME_NS_PER_SECOND + fraction)
+}
+
+-- "Z", or a sign and "hh", "hhmm", "hh:mm" or "hh:mm:ss": the position
+-- after it and the offset in seconds east of UTC.
+func __time_scan_offset(text: String, at: Int) -> (Int, Int) {
+    val first = text.byte_at_or(at, -1)
+    if first == 90 or first == 122 { return (at + 1, 0) }
+    if first != 43 and first != 45 { return (-1 - at, 0) }
+    val (p1, hour) = __time_scan_digits(text, at + 1, 2)
+    if p1 < 0 { return (p1, 0) }
+    var end = p1
+    var minute = 0
+    var second = 0
+    val next = text.byte_at_or(p1, -1)
+    if next == 58 {
+        val (p2, m) = __time_scan_digits(text, p1 + 1, 2)
+        if p2 < 0 { return (p2, 0) }
+        minute = m
+        end = p2
+        if text.byte_at_or(p2, -1) == 58 {
+            val (p3, s) = __time_scan_digits(text, p2 + 1, 2)
+            if p3 < 0 { return (p3, 0) }
+            second = s
+            end = p3
+        }
+    } elif next >= 48 and next <= 57 {
+        val (p2, m) = __time_scan_digits(text, p1, 2)
+        if p2 < 0 { return (p2, 0) }
+        minute = m
+        end = p2
+    }
+    if hour > 23 or minute > 59 or second > 59 { return (__TIME_OUT_OF_RANGE, 0) }
+    val seconds = (hour * 60 + minute) * 60 + second
+    if first == 45 { return (end, -seconds) }
+    return (end, seconds)
+}
+
+-- A date, "T", "t" or a space, and a time: the position after them, the
+-- day count and the nanoseconds since midnight.
+func __time_scan_date_time(text: String, at: Int) -> (Int, Int, Int) {
+    val (p1, days) = __time_scan_date(text, at)
+    if p1 < 0 { return (p1, 0, 0) }
+    val mark = text.byte_at_or(p1, -1)
+    if mark != 84 and mark != 116 and mark != 32 { return (-1 - p1, 0, 0) }
+    val (p2, ns) = __time_scan_time(text, p1 + 1)
+    if p2 < 0 { return (p2, 0, 0) }
+    return (p2, days, ns)
+}
+
+-- The instant of a day count, nanoseconds since midnight and an offset
+-- from UTC in seconds: whether an Instant can hold it, and its unix_ns.
+func __time_instant_of(days: Int, ns: Int, offset: Int) -> (Bool, Int) {
+    -- Every Instant lies within 106752 days of the epoch, so the seconds
+    -- below cannot overflow once the day count is known to be near.
+    if days < -106754 or days > 106754 { return (false, 0) }
+    val day_ns = __time_floor_mod(ns, __TIME_NS_PER_DAY)
+    val day_shift = __time_floor_div(ns, __TIME_NS_PER_DAY)
+    val seconds = (days + day_shift) * 86400 + day_ns / __TIME_NS_PER_SECOND - offset
+    val fraction = day_ns % __TIME_NS_PER_SECOND
+    return __time_ns_of(seconds, fraction)
+}
+
+-- seconds * 10^9 + fraction (0 <= fraction < 10^9) when an Int holds it.
+func __time_ns_of(seconds: Int, fraction: Int) -> (Bool, Int) {
+    if seconds >= 0 {
+        if seconds > 9223372036 { return (false, 0) }
+        val whole = seconds * __TIME_NS_PER_SECOND
+        if fraction > __TIME_INT_MAX - whole { return (false, 0) }
+        return (true, whole + fraction)
+    }
+    -- Below zero count from the next second down, so that the product
+    -- fits whenever the sum does.
+    if seconds < -9223372037 { return (false, 0) }
+    val whole = (seconds + 1) * __TIME_NS_PER_SECOND
+    val rest = fraction - __TIME_NS_PER_SECOND
+    if rest < (-__TIME_INT_MAX - 1) - whole { return (false, 0) }
+    return (true, whole + rest)
+}
+
+func __time_push_padded(var out: StringBuilder, value: Int, width: Int) {
+    var limit = 10
+    var w = 1
+    while w < width {
+        if value < limit { out.push_byte(48) }
+        limit = limit * 10
+        w += 1
+    }
+    out.push_int(value)
+}
+
+func __time_push_date(var out: StringBuilder, days: Int) {
+    val (year, month, day) = __time_civil_from_days(days)
+    if year < 0 {
+        out.push_byte(45)
+        __time_push_padded(out, -year, 4)
+    } else {
+        __time_push_padded(out, year, 4)
+    }
+    out.push_byte(45)
+    __time_push_padded(out, month, 2)
+    out.push_byte(45)
+    __time_push_padded(out, day, 2)
+}
+
+-- "hh:mm:ss", then the fraction with 3, 6 or 9 decimals when there is one.
+func __time_push_time(var out: StringBuilder, ns: Int) {
+    val of_day = __time_floor_mod(ns, __TIME_NS_PER_DAY)
+    val seconds = of_day / __TIME_NS_PER_SECOND
+    val fraction = of_day % __TIME_NS_PER_SECOND
+    __time_push_padded(out, seconds / 3600, 2)
+    out.push_byte(58)
+    __time_push_padded(out, seconds / 60 % 60, 2)
+    out.push_byte(58)
+    __time_push_padded(out, seconds % 60, 2)
+    if fraction != 0 {
+        out.push_byte(46)
+        if fraction % 1000000 == 0 {
+            __time_push_padded(out, fraction / 1000000, 3)
+        } elif fraction % 1000 == 0 {
+            __time_push_padded(out, fraction / 1000, 6)
+        } else {
+            __time_push_padded(out, fraction, 9)
+        }
+    }
+}
+
+-- "Z" for no offset, else "+hh:mm" or "-hh:mm", with ":ss" when the
+-- offset is not a whole number of minutes.
+func __time_push_offset(var out: StringBuilder, offset: Int) {
+    if offset == 0 {
+        out.push_byte(90)
+        return
+    }
+    var seconds = offset
+    if offset < 0 {
+        out.push_byte(45)
+        seconds = -offset
+    } else {
+        out.push_byte(43)
+    }
+    __time_push_padded(out, seconds / 3600, 2)
+    out.push_byte(58)
+    __time_push_padded(out, seconds / 60 % 60, 2)
+    if seconds % 60 != 0 {
+        out.push_byte(58)
+        __time_push_padded(out, seconds % 60, 2)
+    }
+}
+
+-- The instant, in seconds, at which a rule of a zone changes the clocks
+-- in `year`: weekday `weekday` (0 is Sunday) of week `week` (5 is the
+-- last) of `month`, at `second` of the local day, where the offset before
+-- the change is `offset`.
+func __tz_rule_instant(year: Int, month: Int, week: Int, weekday: Int, second: Int, offset: Int) -> Int {
+    val first = __time_days_from_civil(year, month, 1)
+    -- 1970-01-01 was a Thursday.
+    val first_weekday = __time_floor_mod(first + 4, 7)
+    var day = first + (weekday - first_weekday + 7) % 7 + (week - 1) * 7
+    if day >= first + __time_days_in_month(year, month) { day -= 7 }
+    return day * 86400 + second - offset
+}
+
+-- The stretch of one offset of zone `zone` of the table that holds at
+-- instant `t` (seconds): its first second, the first second after it,
+-- and the offset. __TIME_FIRST and __TIME_LAST stand for no beginning and
+-- no end.
+func __tz_interval(zone: Int, t: Int) -> (Int, Int, Int) {
+    val (first, last, initial) = __tz_zone_range(zone)
+    var tail_start = __TIME_FIRST
+    if first < last {
+        if t < __TZ_AT[first] { return (__TIME_FIRST, __TZ_AT[first], initial) }
+        tail_start = __TZ_AT[last - 1]
+        if t < tail_start {
+            -- The last listed change at or before t.
+            var lo = first
+            var hi = last - 1
+            while hi - lo > 1 {
+                val mid = lo + (hi - lo) / 2
+                if __TZ_AT[mid] <= t { lo = mid } else { hi = mid }
+            }
+            return (__TZ_AT[lo], __TZ_AT[lo + 1], __TZ_OFFSET[lo])
+        }
+    }
+    -- At or after the last listed change the rule decides, when there is one.
+    val (has_rule, std, dst, sm, sw, sd, ss, em, ew, ed, es) = __tz_zone_rule(zone)
+    if not has_rule {
+        if first < last { return (tail_start, __TIME_LAST, __TZ_OFFSET[last - 1]) }
+        return (tail_start, __TIME_LAST, initial)
+    }
+    val (this_year, _m, _d) = __time_civil_from_days(__time_floor_div(t + std, 86400))
+    -- The changes of the year before, this year and the next, in order;
+    -- the rule's year starts in standard or in daylight time, whichever
+    -- change comes first.
+    var start = __TIME_FIRST
+    var offset = std
+    var year = this_year - 1
+    while year <= this_year + 1 {
+        val to_dst = __tz_rule_instant(year, sm, sw, sd, ss, std)
+        val to_std = __tz_rule_instant(year, em, ew, ed, es, dst)
+        var a = to_dst
+        var a_offset = dst
+        var b = to_std
+        var b_offset = std
+        if to_std < to_dst {
+            a = to_std
+            a_offset = std
+            b = to_dst
+            b_offset = dst
+        }
+        if year == this_year - 1 {
+            -- Before the first change looked at, the offset is the one the
+            -- second change of a year leaves.
+            offset = b_offset
+        }
+        if t < a { return (__tz_later(start, tail_start), a, offset) }
+        start = a
+        offset = a_offset
+        if t < b { return (__tz_later(start, tail_start), b, offset) }
+        start = b
+        offset = b_offset
+        year += 1
+    }
+    assert(false, "Zone: no change of the clocks found within a year")
+    return (start, __TIME_LAST, offset)
+}
+
+func __tz_later(a: Int, b: Int) -> Int {
+    if a > b { return a }
+    return b
+}
+
+patch object Date {
+    -- The date of a year from 1 to 9999, a month from 1 to 12 and a day of
+    -- that month.
+    static func of(year: Int, month: Int, day: Int) -> Result[Date, TimeError] {
+        if year < 1 or year > 9999 or month < 1 or month > 12 or day < 1 or day > __time_days_in_month(year, month) {
+            return Result.Err(TimeError.OutOfRange)
+        }
+        return Result.Ok(Date(__time_days_from_civil(year, month, day)))
+    }
+
+    -- "2024-03-08", and nothing else.
+    static func parse(text: String) -> Result[Date, TimeError] {
+        val (end, days) = __time_scan_date(text, 0)
+        if end < 0 { return Result.Err(__time_error(end)) }
+        if end != text.byte_len() { return Result.Err(TimeError.Invalid(end)) }
+        return Result.Ok(Date(days))
+    }
+
+    readonly func year() -> Int {
+        val (y, _m, _d) = __time_civil_from_days(self.days)
+        return y
+    }
+
+    readonly func month() -> Int {
+        val (_y, m, _d) = __time_civil_from_days(self.days)
+        return m
+    }
+
+    readonly func day() -> Int {
+        val (_y, _m, d) = __time_civil_from_days(self.days)
+        return d
+    }
+
+    -- The day of the week as ISO 8601 numbers it: 1 is Monday, 7 is Sunday.
+    readonly func weekday() -> Int {
+        return __time_floor_mod(self.days + 3, 7) + 1
+    }
+
+    -- The date `n` days later (earlier when `n` is negative). Stops the
+    -- program when the result is before year 1 or after year 9999.
+    readonly func add_days(n: Int) -> Date {
+        -- 0001-01-01 and 9999-12-31 as day counts.
+        assert(n >= -3652058 and n <= 3652058 and self.days + n >= -719162 and self.days + n <= 2932896,
+               "Date.add_days: the result is outside the years 1 to 9999")
+        return Date(self.days + n)
+    }
+
+    -- The number of days from this date to `other`: negative when `other`
+    -- is earlier.
+    readonly func days_until(other: Date) -> Int {
+        return other.days - self.days
+    }
+
+    readonly func to_string() -> String {
+        var out = StringBuilder.with_capacity(10)
+        __time_push_date(out, self.days)
+        return out.finish()
+    }
+}
+
+patch object TimeOfDay {
+    -- The time at an hour from 0 to 23, a minute and a second from 0 to 59.
+    static func of(hour: Int, minute: Int, second: Int) -> Result[TimeOfDay, TimeError] {
+        if hour < 0 or hour > 23 or minute < 0 or minute > 59 or second < 0 or second > 59 {
+            return Result.Err(TimeError.OutOfRange)
+        }
+        return Result.Ok(TimeOfDay(((hour * 60 + minute) * 60 + second) * __TIME_NS_PER_SECOND))
+    }
+
+    -- "09:30", "09:30:00" or "09:30:00.123456789" (one to nine decimals).
+    static func parse(text: String) -> Result[TimeOfDay, TimeError] {
+        val (end, ns) = __time_scan_time(text, 0)
+        if end < 0 { return Result.Err(__time_error(end)) }
+        if end != text.byte_len() { return Result.Err(TimeError.Invalid(end)) }
+        return Result.Ok(TimeOfDay(ns))
+    }
+
+    readonly func hour() -> Int {
+        return __time_floor_mod(self.ns, __TIME_NS_PER_DAY) / 3600000000000
+    }
+
+    readonly func minute() -> Int {
+        return __time_floor_mod(self.ns, __TIME_NS_PER_DAY) / 60000000000 % 60
+    }
+
+    readonly func second() -> Int {
+        return __time_floor_mod(self.ns, __TIME_NS_PER_DAY) / __TIME_NS_PER_SECOND % 60
+    }
+
+    readonly func nanosecond() -> Int {
+        return __time_floor_mod(self.ns, __TIME_NS_PER_SECOND)
+    }
+
+    -- "09:30:00", with 3, 6 or 9 decimals when the second has a fraction.
+    readonly func to_string() -> String {
+        var out = StringBuilder.with_capacity(18)
+        __time_push_time(out, self.ns)
+        return out.finish()
+    }
+}
+
+patch object DateTime {
+    -- A date, "T" or a space, and a time: "2024-03-08T09:30:00",
+    -- "2024-03-08 09:30". A text with an offset is an Instant, not a
+    -- DateTime: the offset is the first character that is not part of it.
+    static func parse(text: String) -> Result[DateTime, TimeError] {
+        val (end, days, ns) = __time_scan_date_time(text, 0)
+        if end < 0 { return Result.Err(__time_error(end)) }
+        if end != text.byte_len() { return Result.Err(TimeError.Invalid(end)) }
+        return Result.Ok(DateTime(Date(days), TimeOfDay(ns)))
+    }
+
+    -- "2024-03-08T09:30:00".
+    readonly func to_string() -> String {
+        var out = StringBuilder.with_capacity(29)
+        __time_push_date(out, self.date.days)
+        out.push_byte(84)
+        __time_push_time(out, self.time.ns)
+        return out.finish()
+    }
+}
+
+patch object Instant {
+    -- The wall clock, to the millisecond.
+    static func now() -> Instant {
+        return Instant(Time.unix_ms() * 1000000)
+    }
+
+    static func from_unix_seconds(seconds: Int) -> Result[Instant, TimeError] {
+        val (fits, ns) = __time_ns_of(seconds, 0)
+        if not fits { return Result.Err(TimeError.OutOfRange) }
+        return Result.Ok(Instant(ns))
+    }
+
+    static func from_unix_ms(ms: Int) -> Result[Instant, TimeError] {
+        val (fits, ns) = __time_ns_of(__time_floor_div(ms, 1000), __time_floor_mod(ms, 1000) * 1000000)
+        if not fits { return Result.Err(TimeError.OutOfRange) }
+        return Result.Ok(Instant(ns))
+    }
+
+    -- An ISO 8601 date and time with its offset from UTC: "Z", "+hh:mm",
+    -- "+hhmm", "+hh" or "+hh:mm:ss". "2024-03-08T14:30:00Z",
+    -- "2024-03-08 09:30:00.250-05:00". A text with no offset is a
+    -- DateTime, and which instant it is depends on a Zone.
+    static func parse(text: String) -> Result[Instant, TimeError] {
+        val (p1, days, ns) = __time_scan_date_time(text, 0)
+        if p1 < 0 { return Result.Err(__time_error(p1)) }
+        val (p2, offset) = __time_scan_offset(text, p1)
+        if p2 < 0 { return Result.Err(__time_error(p2)) }
+        if p2 != text.byte_len() { return Result.Err(TimeError.Invalid(p2)) }
+        val (fits, unix_ns) = __time_instant_of(days, ns, offset)
+        if not fits { return Result.Err(TimeError.OutOfRange) }
+        return Result.Ok(Instant(unix_ns))
+    }
+
+    -- Whole seconds and whole milliseconds since the Unix epoch, rounded
+    -- toward the past.
+    readonly func unix_seconds() -> Int {
+        return __time_floor_div(self.unix_ns, __TIME_NS_PER_SECOND)
+    }
+
+    readonly func unix_ms() -> Int {
+        return __time_floor_div(self.unix_ns, 1000000)
+    }
+
+    -- The instant a duration later, or earlier. Stops the program when an
+    -- Instant cannot hold the result.
+    readonly func plus(d: Duration) -> Instant {
+        val limit = __TIME_INT_MAX / 1000000
+        assert(d.ms >= -limit and d.ms <= limit, "Instant.plus: the result is outside the range of an Instant")
+        val delta = d.ms * 1000000
+        if delta >= 0 {
+            assert(self.unix_ns <= __TIME_INT_MAX - delta, "Instant.plus: the result is outside the range of an Instant")
+        } else {
+            assert(self.unix_ns >= (-__TIME_INT_MAX - 1) - delta, "Instant.plus: the result is outside the range of an Instant")
+        }
+        return Instant(self.unix_ns + delta)
+    }
+
+    readonly func minus(d: Duration) -> Instant {
+        val limit = __TIME_INT_MAX / 1000000
+        assert(d.ms >= -limit and d.ms <= limit, "Instant.minus: the result is outside the range of an Instant")
+        return self.plus(Duration(-d.ms))
+    }
+
+    -- The time from `earlier` to this instant in whole milliseconds,
+    -- rounded toward zero; negative when `earlier` is in fact later. The
+    -- exact difference is `a.unix_ns - b.unix_ns`. Stops the program when
+    -- the two are more than 292 years apart.
+    readonly func since(earlier: Instant) -> Duration {
+        if earlier.unix_ns >= 0 {
+            assert(self.unix_ns >= (-__TIME_INT_MAX - 1) + earlier.unix_ns, "Instant.since: the two instants are too far apart")
+        } else {
+            assert(self.unix_ns <= __TIME_INT_MAX + earlier.unix_ns, "Instant.since: the two instants are too far apart")
+        }
+        return Duration((self.unix_ns - earlier.unix_ns) / 1000000)
+    }
+
+    -- The date and time in UTC: "2024-03-08T14:30:00Z".
+    readonly func to_string() -> String {
+        return Zone(0, 0).format(self)
+    }
+}
+
+patch object Zone {
+    static func utc() -> Zone {
+        return Zone(0, 0)
+    }
+
+    -- A fixed offset of less than a day, in seconds east of UTC:
+    -- Zone.fixed(-5 * 3600) is five hours behind UTC.
+    static func fixed(offset_seconds: Int) -> Result[Zone, TimeError] {
+        if offset_seconds <= -86400 or offset_seconds >= 86400 { return Result.Err(TimeError.OutOfRange) }
+        return Result.Ok(Zone(0, offset_seconds))
+    }
+
+    -- "UTC" or a zone of the table: "America/New_York", "America/Chicago",
+    -- "America/Sao_Paulo". Any other name is an error, never UTC.
+    static func named(name: String) -> Result[Zone, TimeError] {
+        if name == "UTC" { return Result.Ok(Zone(0, 0)) }
+        var id = 1
+        while id <= __TZ_ZONE_COUNT {
+            if __tz_zone_name(id) == name { return Result.Ok(Zone(id, 0)) }
+            id += 1
+        }
+        return Result.Err(TimeError.UnknownZone(name))
+    }
+
+    -- The release of the IANA time zone database the table was made
+    -- from: "2026f".
+    static func tzdata_version() -> String {
+        return __TZ_RELEASE
+    }
+
+    -- "UTC", "+02:00", "America/New_York".
+    readonly func name() -> String {
+        if self.id != 0 { return __tz_zone_name(self.id) }
+        if self.offset == 0 { return "UTC" }
+        var out = StringBuilder.with_capacity(9)
+        __time_push_offset(out, self.offset)
+        return out.finish()
+    }
+
+    -- The offset in force at an instant, in seconds east of UTC.
+    readonly func offset_at(t: Instant) -> Int {
+        if self.id == 0 { return self.offset }
+        val (_start, _end, offset) = __tz_interval(self.id, t.unix_seconds())
+        return offset
+    }
+
+    -- What a clock in this zone shows at an instant.
+    readonly func to_local(t: Instant) -> DateTime {
+        -- Seconds and the fraction apart: the sum in nanoseconds could
+        -- leave the range of an Int at either end of an Instant's.
+        val seconds = t.unix_seconds() + self.offset_at(t)
+        val fraction = __time_floor_mod(t.unix_ns, __TIME_NS_PER_SECOND)
+        val days = __time_floor_div(seconds, 86400)
+        return DateTime(Date(days), TimeOfDay(__time_floor_mod(seconds, 86400) * __TIME_NS_PER_SECOND + fraction))
+    }
+
+    -- The instant at which a clock in this zone shows `local`. When the
+    -- clocks are set back an hour, the times of that hour happen twice:
+    -- TimeError.Ambiguous with both instants. When they are set forward,
+    -- the times stepped over never happen: TimeError.Skipped with the
+    -- instant of the change. OutOfRange when an Instant cannot hold it.
+    readonly func to_instant(local: DateTime) -> Result[Instant, TimeError] {
+        if self.id == 0 {
+            val (fits, ns) = __time_instant_of(local.date.days, local.time.ns, self.offset)
+            if not fits { return Result.Err(TimeError.OutOfRange) }
+            return Result.Ok(Instant(ns))
+        }
+        -- Every Instant lies within 106752 days of the epoch: a date
+        -- further away has none, and one this near cannot overflow the
+        -- seconds below.
+        if local.date.days < -106754 or local.date.days > 106754 { return Result.Err(TimeError.OutOfRange) }
+        val of_day = __time_floor_mod(local.time.ns, __TIME_NS_PER_DAY)
+        val fraction = of_day % __TIME_NS_PER_SECOND
+        val wall = (local.date.days + __time_floor_div(local.time.ns, __TIME_NS_PER_DAY)) * 86400 + of_day / __TIME_NS_PER_SECOND
+        -- Every offset is less than a day, so the instant lies within a
+        -- day of `wall`: try each stretch of one offset in that window.
+        val (s0, e0, o0) = __tz_interval(self.id, wall - 86400)
+        var start = s0
+        var end = e0
+        var offset = o0
+        var found = 0
+        var earlier = 0
+        var later = 0
+        var change = 0
+        while true {
+            val t = wall - offset
+            if t >= start and t < end {
+                if found == 0 { earlier = t } else { later = t }
+                found += 1
+            } elif t >= end {
+                change = end
+            }
+            if end > wall + 86400 { break }
+            val (s, e, o) = __tz_interval(self.id, end)
+            start = s
+            end = e
+            offset = o
+        }
+        if found == 0 {
+            val (fits, ns) = __time_ns_of(change, 0)
+            if not fits { return Result.Err(TimeError.OutOfRange) }
+            return Result.Err(TimeError.Skipped(Instant(ns)))
+        }
+        val (fits, ns) = __time_ns_of(earlier, fraction)
+        if not fits { return Result.Err(TimeError.OutOfRange) }
+        if found == 1 { return Result.Ok(Instant(ns)) }
+        val (fits2, ns2) = __time_ns_of(later, fraction)
+        if not fits2 { return Result.Err(TimeError.OutOfRange) }
+        return Result.Err(TimeError.Ambiguous(Instant(ns), Instant(ns2)))
+    }
+
+    -- The date and time in this zone with its offset:
+    -- "2024-03-08T09:30:00-05:00", and "Z" for no offset.
+    readonly func format(t: Instant) -> String {
+        val offset = self.offset_at(t)
+        val seconds = t.unix_seconds() + offset
+        val fraction = __time_floor_mod(t.unix_ns, __TIME_NS_PER_SECOND)
+        var out = StringBuilder.with_capacity(35)
+        __time_push_date(out, __time_floor_div(seconds, 86400))
+        out.push_byte(84)
+        __time_push_time(out, __time_floor_mod(seconds, 86400) * __TIME_NS_PER_SECOND + fraction)
+        __time_push_offset(out, offset)
+        return out.finish()
+    }
+}

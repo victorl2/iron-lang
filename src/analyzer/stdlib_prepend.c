@@ -451,6 +451,10 @@ int iron_stdlib_prepend_mode(char **source_io, const char *source_path,
         stdlib_prepended_lines +=
             prelude_add(&pre, base_dir, "stdlib/time.iron",
                                       line_markers);
+        /* Mirrors build.c: the generated time zone table comes with time. */
+        stdlib_prepended_lines +=
+            prelude_add(&pre, base_dir, "stdlib/time_zones.iron",
+                                      line_markers);
     }
 
     if (prelude_imports(&pre, "log")) {

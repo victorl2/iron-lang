@@ -9898,6 +9898,121 @@ func main() {
 2000 true 1
 ```
 
+<!-- unreleased -->
+### 9.6.3 Dates, times of day and time zones (`import time`)
+
+`import time` also has the calendar: a date, a time of day, the two
+together, an instant, and the time zone that takes one to the other. All
+of it is integer arithmetic that gives the same answer on every machine:
+nothing reads the system's clock settings or its time zone files. Text is
+ISO 8601. What can fail returns a `Result` whose error is a `TimeError`
+(section 9.1.1):
+
+| `TimeError` | Meaning |
+|---|---|
+| `Invalid(position)` | the text is not a date or a time: the position (bytes from 0) of the first character that cannot be part of it, or just past the end when the text stops too early |
+| `OutOfRange` | a field outside its range (month 13, 30 February, hour 24, second 60, an offset of a day or more), or a result the type cannot hold |
+| `UnknownZone(name)` | `Zone.named` was given a name that is not in the table |
+| `Ambiguous(earlier, later)` | `Zone.to_instant`: the local time happens twice, because the clocks were set back; the two instants |
+| `Skipped(change)` | `Zone.to_instant`: the local time never happens, because the clocks were set forward over it; the instant of the change |
+
+**`Date`** is a day of the proleptic Gregorian calendar, held as `days`
+since 1970-01-01. `Date.of(year, month, day)` (years 1 to 9999) and
+`Date.parse("2024-03-08")` return `Result[Date, TimeError]`. `year()`,
+`month()`, `day()`; `weekday()` is 1 for Monday to 7 for Sunday;
+`add_days(n)` is the date `n` days later and `a.days_until(b)` the number
+of days from `a` to `b`. Two dates are compared by their `days`.
+`to_string()` gives `2024-03-08`.
+
+**`TimeOfDay`** is `ns` nanoseconds since midnight (a count outside one
+day is read modulo a day). `TimeOfDay.of(hour, minute, second)` and
+`TimeOfDay.parse(text)` return a `Result`; the text is `09:30`,
+`09:30:00` or `09:30:00.123456789` with one to nine decimals. `hour()`,
+`minute()`, `second()`, `nanosecond()`. `to_string()` gives `09:30:00`,
+and 3, 6 or 9 decimals when the second has a fraction.
+
+**`DateTime`** is a `date` and a `time` with no zone, what a clock on the
+wall shows: `DateTime(date, time)`, or `DateTime.parse(text)` for a date,
+`T` or a space, and a time. `to_string()` gives `2024-03-08T09:30:00`.
+
+**`Instant`** is a point in time: `unix_ns` nanoseconds since
+1970-01-01T00:00:00Z, without leap seconds, from
+1677-09-21T00:12:43.145224192Z to 2262-04-11T23:47:16.854775807Z. Two
+instants are compared by their `unix_ns`. `Instant.now()` reads the wall
+clock (to the millisecond); `Instant.from_unix_seconds(s)` and
+`Instant.from_unix_ms(ms)` return a `Result` (`OutOfRange` outside the
+range). `Instant.parse(text)` reads a date and time with its offset from
+UTC: `Z`, `+hh:mm`, `+hhmm`, `+hh` or `+hh:mm:ss`. A text with no offset
+is a `DateTime`, not an instant: `Instant.parse` answers `Invalid` at its
+end. `unix_seconds()` and `unix_ms()` round toward the past. `plus(d)`
+and `minus(d)` move by a `Duration`; `a.since(b)` is the `Duration` from
+`b` to `a` in whole milliseconds, rounded toward zero (the exact
+difference is `a.unix_ns - b.unix_ns`). `to_string()` gives the time in
+UTC: `2024-03-08T14:30:00Z`. `Duration.hours(n)` and `Duration.days(n)`
+join the factories of section 9.6.
+
+**`Zone`** is UTC (`Zone.utc()`), a fixed offset (`Zone.fixed(seconds)`,
+east of UTC, less than a day either way) or a named zone:
+`Zone.named(name)` knows `UTC`, `America/New_York`, `America/Chicago` and
+`America/Sao_Paulo`, each with every change of its clocks since the zone
+began, from the IANA time zone database. The table is part of the
+compiler (`Zone.tzdata_version()` names the release it was made from), so
+a program gives the same answers wherever it runs. Any other name is
+`UnknownZone`: no name falls back to UTC. `name()` gives `UTC`, `+02:00`
+or `America/New_York`. `offset_at(t)` is the offset in force at an
+instant, in seconds east of UTC; `to_local(t)` is the `DateTime` a clock
+in the zone shows; `format(t)` is that with the offset,
+`2024-03-08T09:30:00-05:00` (`Z` for no offset; an offset that is not
+whole minutes, as New York's before 1883, prints its seconds).
+`to_instant(local)` goes back, and is where a change of the clocks
+shows: an hour that happens twice is `Ambiguous` with both instants, an
+hour that is stepped over is `Skipped`, and the program chooses.
+
+Arithmetic that has no answer stops the program, like an index out of
+range: `add_days` past the years 1 to 9999, `plus` and `minus` past the
+range of an `Instant`, `since` of two instants more than 292 years apart.
+
+```iron
+import time
+
+func describe(zone: Zone, text: String) -> String {
+    val local = DateTime.parse(text).expect("a date and time")
+    return match zone.to_instant(local) {
+        Result.Ok(t) -> zone.format(t)
+        Result.Err(e) -> match e {
+            TimeError.Ambiguous(first, second) -> "twice: {zone.format(first)} and {zone.format(second)}"
+            TimeError.Skipped(change) -> "never: the clocks change at {zone.format(change)}"
+            else -> "no such instant"
+        }
+    }
+}
+
+func main() {
+    val ny = Zone.named("America/New_York").expect("a zone of the table")
+    val day = Date.parse("2024-03-08").expect("a date")
+    val open = ny.to_instant(DateTime(day, TimeOfDay.of(9, 30, 0).expect("a time"))).expect("an instant")
+    val close = open.plus(Duration.minutes(390))
+    println("{day} is weekday {day.weekday()}; the session is {open} to {close}")
+    println("{ny.format(close)}, {close.since(open).to_ms() / 60000} minutes, next Monday is {day.add_days(3)}")
+    println(describe(ny, "2024-03-10 02:30:00"))
+    println(describe(ny, "2024-11-03 01:30:00"))
+    println("{Instant.parse("2024-03-08 09:30:00.250-05:00").expect("an instant")} {Zone.named("Europe/Paris").is_ok()}")
+}
+```
+
+```output
+2024-03-08 is weekday 5; the session is 2024-03-08T14:30:00Z to 2024-03-08T21:00:00Z
+2024-03-08T16:00:00-05:00, 390 minutes, next Monday is 2024-03-11
+never: the clocks change at 2024-03-10T03:00:00-04:00
+twice: 2024-11-03T01:30:00-04:00 and 2024-11-03T01:30:00-05:00
+2024-03-08T14:30:00.250Z false
+```
+
+Month and year arithmetic, formats other than ISO 8601, week numbers and
+zone abbreviations (`EST`) are not provided. The table is regenerated from
+a newer release of the database with `scripts/gen_tzdata.py`.
+<!-- /unreleased -->
+
 ### 9.7 `log` (import)
 
 `Log.debug(msg)`, `Log.info(msg)`, `Log.warn(msg)` and `Log.error(msg)`

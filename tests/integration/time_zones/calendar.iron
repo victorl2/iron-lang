@@ -1,0 +1,286 @@
+-- Calendar dates, times of day, instants, ISO 8601 text and fixed offsets
+-- (manual 9.6.3): every value here was checked against Python's datetime
+-- (the sweep's checksum and the texts) when calendar.expected was written.
+import time
+
+func describe(e: TimeError) -> String {
+    return match e {
+        TimeError.Invalid(at) -> "Invalid({at})"
+        TimeError.OutOfRange -> "OutOfRange"
+        TimeError.UnknownZone(name) -> "UnknownZone({name})"
+        TimeError.Ambiguous(a, b) -> "Ambiguous({a}, {b})"
+        TimeError.Skipped(at) -> "Skipped({at})"
+    }
+}
+
+func show_date(text: String) {
+    match Date.parse(text) {
+        Result.Ok(d) -> println("date [{text}] -> {d} days {d.days} weekday {d.weekday()}")
+        Result.Err(e) -> println("date [{text}] -> {describe(e)}")
+    }
+}
+
+func show_time(text: String) {
+    match TimeOfDay.parse(text) {
+        Result.Ok(t) -> println("time [{text}] -> {t} ns {t.ns} fields {t.hour()} {t.minute()} {t.second()} {t.nanosecond()}")
+        Result.Err(e) -> println("time [{text}] -> {describe(e)}")
+    }
+}
+
+func show_date_time(text: String) {
+    match DateTime.parse(text) {
+        Result.Ok(d) -> println("datetime [{text}] -> {d}")
+        Result.Err(e) -> println("datetime [{text}] -> {describe(e)}")
+    }
+}
+
+func show_instant(text: String) {
+    match Instant.parse(text) {
+        Result.Ok(t) -> println("instant [{text}] -> {t} ns {t.unix_ns}")
+        Result.Err(e) -> println("instant [{text}] -> {describe(e)}")
+    }
+}
+
+func show_of(year: Int, month: Int, day: Int) {
+    match Date.of(year, month, day) {
+        Result.Ok(d) -> println("of {year} {month} {day} -> {d} = {d.year()} {d.month()} {d.day()}")
+        Result.Err(e) -> println("of {year} {month} {day} -> {describe(e)}")
+    }
+}
+
+func month_length(year: Int, month: Int) -> Int {
+    if month == 2 {
+        if year % 400 == 0 { return 29 }
+        if year % 100 == 0 { return 28 }
+        if year % 4 == 0 { return 29 }
+        return 28
+    }
+    if month == 4 or month == 6 or month == 9 or month == 11 { return 30 }
+    return 31
+}
+
+-- Every day from 0001-01-01 to 9999-12-31, counted forward with the
+-- calendar rules written out here, against the library both ways.
+func sweep() {
+    val first = Date.of(1, 1, 1).expect("date")
+    val last = Date.of(9999, 12, 31).expect("date")
+    var year = 1
+    var month = 1
+    var day = 1
+    var weekday = 1    -- 0001-01-01 is a Monday
+    var wrong = 0
+    var sum = 0
+    var days = first.days
+    while days <= last.days {
+        val d = Date(days)
+        if d.year() != year or d.month() != month or d.day() != day or d.weekday() != weekday { wrong += 1 }
+        if Date.of(year, month, day).expect("date").days != days { wrong += 1 }
+        sum = (sum * 31 + year * 372 + month * 31 + day + weekday) % 1000000007
+        day += 1
+        if day > month_length(year, month) {
+            day = 1
+            month += 1
+            if month > 12 {
+                month = 1
+                year += 1
+            }
+        }
+        weekday = weekday % 7 + 1
+        days += 1
+    }
+    println("sweep: {last.days - first.days + 1} days, {wrong} wrong, checksum {sum}, ends {year}-{month}-{day}")
+}
+
+func main() {
+    sweep()
+
+    println("-- dates")
+    show_date("1970-01-01")
+    show_date("2024-02-29")
+    show_date("2024-03-08")
+    show_date("0001-01-01")
+    show_date("9999-12-31")
+    show_date("1900-02-28")
+    show_date("2000-02-29")
+    show_date("1969-12-31")
+    show_date("2023-02-29")
+    show_date("1900-02-29")
+    show_date("2024-13-01")
+    show_date("2024-00-10")
+    show_date("2024-04-31")
+    show_date("2024-01-00")
+    show_date("0000-01-01")
+    show_date("")
+    show_date("2024")
+    show_date("2024-3-08")
+    show_date("2024/03/08")
+    show_date("2024-03-08 ")
+    show_date(" 2024-03-08")
+    show_date("2024-03-08T00:00:00")
+    show_date("20240308")
+    show_date("２024-03-08")
+    show_of(2024, 2, 29)
+    show_of(2023, 2, 29)
+    show_of(0, 1, 1)
+    show_of(10000, 1, 1)
+    show_of(2024, 12, 31)
+    show_of(2024, 12, 32)
+    show_of(-5, 1, 1)
+
+    println("-- times of day")
+    show_time("00:00")
+    show_time("09:30")
+    show_time("09:30:00")
+    show_time("23:59:59")
+    show_time("23:59:59.999999999")
+    show_time("09:30:00.5")
+    show_time("09:30:00,25")
+    show_time("09:30:00.123")
+    show_time("09:30:00.123456")
+    show_time("09:30:00.000000001")
+    show_time("09:30:00.1234567891")
+    show_time("09:30:00.")
+    show_time("24:00:00")
+    show_time("09:60:00")
+    show_time("09:30:60")
+    show_time("9:30")
+    show_time("09:30:")
+    show_time("0930")
+    show_time("09:30:00Z")
+    show_time("")
+    match TimeOfDay.of(9, 30, 0) {
+        Result.Ok(t) -> println("of 9 30 0 -> {t}")
+        Result.Err(e) -> println("of 9 30 0 -> {describe(e)}")
+    }
+    println("of 24 0 0 ok {TimeOfDay.of(24, 0, 0).is_ok()}, of 0 0 -1 ok {TimeOfDay.of(0, 0, -1).is_ok()}, of 23 59 59 ok {TimeOfDay.of(23, 59, 59).is_ok()}")
+    -- A count outside one day reads modulo a day.
+    println("TimeOfDay(-1) {TimeOfDay(-1)} TimeOfDay(86400000000000) {TimeOfDay(86400000000000)} hour {TimeOfDay(-1).hour()}")
+
+    println("-- dates with times")
+    show_date_time("2024-03-08T09:30:00")
+    show_date_time("2024-03-08 09:30:00")
+    show_date_time("2024-03-08t09:30")
+    show_date_time("2024-03-08 09:30:00.250")
+    show_date_time("2024-03-08")
+    show_date_time("2024-03-08T")
+    show_date_time("2024-03-08_09:30:00")
+    show_date_time("2024-03-08T09:30:00Z")
+    show_date_time("2024-02-30T09:30:00")
+    show_date_time("2024-03-08T25:30:00")
+
+    println("-- instants")
+    show_instant("1970-01-01T00:00:00Z")
+    show_instant("2024-03-08T14:30:00Z")
+    show_instant("2024-03-08 09:30:00-05:00")
+    show_instant("2024-03-08T09:30:00.250-05:00")
+    show_instant("2024-03-08T20:00:00+05:30")
+    show_instant("2024-03-08T14:30:00+0000")
+    show_instant("2024-03-08T15:30:00+01")
+    show_instant("2024-03-08T09:33:58-04:56:02")
+    show_instant("2024-03-08t14:30:00z")
+    show_instant("1969-12-31T23:59:59.999999999Z")
+    show_instant("1883-11-18T17:00:00Z")
+    show_instant("2024-03-08T14:30:00")
+    show_instant("2024-03-08T14:30:00 Z")
+    show_instant("2024-03-08T14:30:00+5")
+    show_instant("2024-03-08T14:30:00+05:")
+    show_instant("2024-03-08T14:30:00+24:00")
+    show_instant("2024-03-08T14:30:00+05:60")
+    show_instant("2024-03-08T14:30:00Zx")
+    show_instant("2024-03-08T14:30:00-05:00:00:00")
+    -- The first and the last instant an Int of nanoseconds holds, and the
+    -- nanosecond before and after.
+    show_instant("1677-09-21T00:12:43.145224192Z")
+    show_instant("1677-09-21T00:12:43.145224191Z")
+    show_instant("2262-04-11T23:47:16.854775807Z")
+    show_instant("2262-04-11T23:47:16.854775808Z")
+    show_instant("1677-09-20T19:12:43.145224192-05:00")
+    show_instant("1677-09-20T19:12:43.145224191-05:00")
+    show_instant("2262-04-12T04:47:16.854775807+05:00")
+    show_instant("2262-04-12T04:47:16.854775808+05:00")
+    show_instant("1600-01-01T00:00:00Z")
+    show_instant("9999-12-31T23:59:59Z")
+    show_instant("0001-01-01T00:00:00Z")
+
+    println("-- unix time")
+    val t = Instant.parse("2024-03-08T14:30:00.999Z").expect("instant")
+    println("{t.unix_seconds()} {t.unix_ms()}")
+    val before = Instant(-1)
+    println("{before} {before.unix_seconds()} {before.unix_ms()}")
+    println("{Instant.from_unix_seconds(1709908200).expect("instant")} {Instant.from_unix_ms(1709908200250).expect("instant")} {Instant.from_unix_ms(-1).expect("instant")}")
+    println("{Instant.from_unix_seconds(9223372036).is_ok()} {Instant.from_unix_seconds(9223372037).is_ok()} {Instant.from_unix_seconds(-9223372036).is_ok()} {Instant.from_unix_seconds(-9223372037).is_ok()}")
+    println("{Instant.from_unix_ms(9223372036854).is_ok()} {Instant.from_unix_ms(9223372036855).is_ok()} {Instant.from_unix_ms(-9223372036854).is_ok()} {Instant.from_unix_ms(-9223372036855).is_ok()}")
+    println("{Instant.from_unix_seconds(9223372036854775807).is_ok()} {Instant.from_unix_seconds(-9223372036854775807 - 1).is_ok()} {Instant.from_unix_ms(9223372036854775807).is_ok()} {Instant.from_unix_ms(-9223372036854775807 - 1).is_ok()}")
+    val now = Instant.now()
+    println("now is after 2026: {now.unix_ns > Instant.parse("2026-01-01T00:00:00Z").expect("instant").unix_ns}")
+
+    println("-- arithmetic")
+    val open = Instant.parse("2024-03-08T14:30:00Z").expect("instant")
+    val close = open.plus(Duration.minutes(390))
+    println("{close} {close.since(open).to_ms()} {open.since(close).to_ms()} {close.minus(Duration.hours(6)).minus(Duration.minutes(30)).unix_ns == open.unix_ns}")
+    println("{open.plus(Duration.days(365))} {open.plus(Duration.millis(-1))} {Duration.hours(2).to_ms()} {Duration.days(1).to_ms()}")
+    println("{Instant(1999999).since(Instant(0)).to_ms()} {Instant(-1999999).since(Instant(0)).to_ms()}")
+    val d = Date.of(2024, 2, 28).expect("date")
+    println("{d.add_days(1)} {d.add_days(2)} {d.add_days(-59)} {d.add_days(366)} {d.days_until(Date.of(2024, 12, 25).expect("date"))} {d.days_until(Date.of(2023, 12, 25).expect("date"))}")
+    println("{Date.of(1, 1, 1).expect("date").add_days(3652058)} {Date.of(9999, 12, 31).expect("date").add_days(-3652058)}")
+
+    println("-- zones")
+    val utc = Zone.utc()
+    val est = Zone.fixed(-5 * 3600).expect("zone")
+    val india = Zone.fixed(19800).expect("zone")
+    val odd = Zone.fixed(-17762).expect("zone")
+    println("{utc.name()} {est.name()} {india.name()} {odd.name()} {Zone.fixed(0).expect("zone").name()}")
+    println("{utc.format(open)} {est.format(open)} {india.format(open)} {odd.format(open)}")
+    println("{est.to_local(open)} {est.offset_at(open)} {india.to_local(open).date} {india.to_local(open).time}")
+    println("{Zone.fixed(86399).is_ok()} {Zone.fixed(86400).is_ok()} {Zone.fixed(-86399).is_ok()} {Zone.fixed(-86400).is_ok()}")
+    val local = DateTime.parse("2024-03-08 09:30:00.000001").expect("datetime")
+    println("{est.to_instant(local).expect("instant")} {utc.to_instant(local).expect("instant")} {india.to_instant(local).expect("instant")}")
+    -- A date an Instant cannot hold is a date all the same.
+    val far = DateTime(Date.of(3000, 1, 1).expect("date"), TimeOfDay.of(0, 0, 0).expect("time"))
+    match utc.to_instant(far) {
+        Result.Ok(i) -> println("far: {i}")
+        Result.Err(e) -> println("far: {far} -> {describe(e)}")
+    }
+    for name in ["UTC", "America/New_York", "America/Chicago", "America/Sao_Paulo", "Europe/London", "america/new_york", "EST", "", "America/New_York "] {
+        match Zone.named(name) {
+            Result.Ok(z) -> println("zone [{name}] -> {z.name()} {z.format(open)}")
+            Result.Err(e) -> println("zone [{name}] -> {describe(e)}")
+        }
+    }
+    -- The ends of an Instant's range in a zone, where the local time is
+    -- outside what nanoseconds since the epoch could count.
+    val ny = Zone.named("America/New_York").expect("zone")
+    val sp = Zone.named("America/Sao_Paulo").expect("zone")
+    val lowest = Instant(-9223372036854775807 - 1)
+    val highest = Instant(9223372036854775807)
+    println("{ny.format(lowest)} {ny.format(highest)} {india.format(highest)} {india.to_local(highest)}")
+    println("{ny.to_instant(ny.to_local(lowest)).expect("instant").unix_ns == lowest.unix_ns} {ny.to_instant(ny.to_local(highest)).expect("instant").unix_ns == highest.unix_ns}")
+    println("{sp.to_instant(sp.to_local(lowest)).expect("instant").unix_ns == lowest.unix_ns} {india.to_instant(india.to_local(highest)).expect("instant").unix_ns == highest.unix_ns}")
+    match ny.to_instant(far) {
+        Result.Ok(i) -> println("far: {i}")
+        Result.Err(e) -> println("far in New York: {describe(e)}")
+    }
+
+    println("-- a session in New York")
+    -- 09:30 to 16:00 local on both sides of the change of 2024-03-10.
+    for day in ["2024-03-08", "2024-03-11", "2024-11-01", "2024-11-04"] {
+        val date = Date.parse(day).expect("date")
+        val start = ny.to_instant(DateTime(date, TimeOfDay.of(9, 30, 0).expect("time"))).expect("instant")
+        val end = ny.to_instant(DateTime(date, TimeOfDay.of(16, 0, 0).expect("time"))).expect("instant")
+        println("{day} weekday {date.weekday()}: {start} to {end}, {ny.format(start)}, {end.since(start).to_ms() / 60000} minutes")
+    }
+    for text in ["2024-03-10 01:59:59.999999999", "2024-03-10 02:00:00", "2024-03-10 02:59:59.999999999", "2024-03-10 03:00:00",
+                 "2024-11-03 00:59:59.999999999", "2024-11-03 01:00:00", "2024-11-03 01:59:59.999999999", "2024-11-03 02:00:00"] {
+        match ny.to_instant(DateTime.parse(text).expect("datetime")) {
+            Result.Ok(i) -> println("{text} -> {ny.format(i)}")
+            Result.Err(e) -> println("{text} -> {describe(e)}")
+        }
+    }
+    -- Brazil: daylight time until February 2019, none since.
+    for text in ["2018-11-04 00:30:00", "2019-02-16 23:30:00", "2019-11-03 00:30:00", "2024-01-15 12:00:00", "2018-07-15 12:00:00", "2018-12-15 12:00:00"] {
+        match sp.to_instant(DateTime.parse(text).expect("datetime")) {
+            Result.Ok(i) -> println("Sao Paulo {text} -> {sp.format(i)}")
+            Result.Err(e) -> println("Sao Paulo {text} -> {describe(e)}")
+        }
+    }
+}

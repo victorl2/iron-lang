@@ -88,7 +88,7 @@ Each table lists the operations of one module that can fail or report absence: t
 | Core types (String, views, lists, Map, Set, scalars, Box, Ptr, Arena, built-ins) | 82 | 77 | 5 | 5 | converted; the 5 borderline rows are left as they are on purpose |
 | IO and FileHandle | 19 | 16 | 3 | 3 | converted |
 | Math | 9 | 8 | 1 | 1 | converted; the borderline row (`sign` of NaN) is left as it is on purpose |
-| Time | 8 | 5 | 3 | 3 | converted; the 3 borderline rows are left as they are on purpose |
+| Time | 23 | 20 | 3 | 3 | converted; the 3 borderline rows are left as they are on purpose; dates, instants and zones were written under the rule (#1818) |
 | OS (process environment) | 6 | 5 | 1 | 1 | converted; the borderline row is left as it is on purpose |
 | Log | 4 | 0 | 4 | 4 | left as it is (each row ignores a failed write to stderr on purpose) |
 | Hint | 0 | 0 | 0 | 0 | nothing to convert |
@@ -107,7 +107,7 @@ Each table lists the operations of one module that can fail or report absence: t
 | ml | 3384 | 24 | 3360 | 27 | not converted: #1889 |
 | SIMD | 5 | 5 | 0 | 0 | nothing to convert |
 | Decimal | 12 | 12 | 0 | 0 | follows the rule from its first version (#1900) |
-| Total (TLS not added) | 3947 | 346 | 3601 | 143 | |
+| Total (TLS not added) | 3962 | 361 | 3601 | 143 | |
 
 Of the 3360 ml operations that do not follow the rule, 3090 are the generated operators of `ml_ops.iron`, and almost all 3360 fail it in form only: they return the module's own `MlResult[T]` or `MlError?`, where a failure is already a separate case.
 
@@ -253,17 +253,22 @@ Converted (#1875). The 1 is borderline and stays as it is: `sign` of NaN. The fu
 | `readonly func random_float(min: Float, max: Float) -> Float` | Converted (#1875). Panic `iron: random_float with max below min`, or `iron: random_float with a bound that is not a finite number` for a NaN or infinite bound, with the Iron line and both bounds (`iron_panic_random_float_range` in `iron_panic.c`); it used to give a value between `max` and `min`, NaN or infinity. The result is in `[min, max]`, also when `max - min` is larger than any `Float` (it used to be infinity then). `max == min` gives `min`. | fine: panic on a broken invariant | unchanged |
 | `readonly func sign(x: Float) -> Int` | 0 for NaN, the same value as for 0.0 (`Iron_math_sign` in `iron_math.c`); the manual says so (section 9.4). Left as it is: every other function of the module passes NaN through, and an `Int` has no value to pass it through as. | borderline: NaN reads as a valid sign | unchanged |
 
-### Time (`src/stdlib/time.iron`, `src/stdlib/iron_time.c`): converted
+### Time (`src/stdlib/time.iron`, `src/stdlib/time_zones.iron`, `src/stdlib/iron_time.c`): converted
 
-Fallible operations: 8. Follow the rule: 5. Do not: 3.
+Fallible operations: 23. Follow the rule: 20. Do not: 3.
 
-The 3 are borderline (`sleep`, `Timer`, `update`) and are left as they are on purpose. The module is converted (#1877): the five functions that read a clock stop the program when the system refuses, and no function of the module returns an error. `Duration` cannot fail (its arithmetic wraps like any `Int`).
+The 3 are borderline (`sleep`, `Timer`, `update`) and are left as they are on purpose. The module is converted (#1877): the five functions that read a clock stop the program when the system refuses, and no function of the clock, `sleep` or `Timer` returns an error. `Duration` cannot fail (its arithmetic wraps like any `Int`). The 15 operations on dates, instants and zones (#1818, manual 9.6.3) were written under the rule; their error is the enum `TimeError`: `Invalid(position)`, `OutOfRange`, `UnknownZone(name)`, `Ambiguous(earlier, later)`, `Skipped(change)`.
 
 | Operation | Failure today | Verdict | Under the rule |
 |---|---|---|---|
 | `static func now() -> Float`, `static func unix_ms() -> Int`, `static func now_ms() -> Int`, `static func now_ns() -> Int`, `static func since(start: Float) -> Float` (5) | Converted (#1877). Panic `iron: panic: cannot read the system clock CLOCK_MONOTONIC (id 1): <the system's message> (<errno>)` when `clock_gettime` fails; every read goes through `iron_time_read_clock` (`iron_time.c`). `CLOCK_REALTIME` and `CLOCK_MONOTONIC` do not fail on the supported systems, and the Windows replacement (`src/util/os.h`) cannot fail. The WebAssembly build reads `emscripten_get_now`, which reports no failure (`iron_time_web.c`). | fine: panic on a broken invariant | unchanged |
 | `static func sleep(ms: Int)` | Zero or a negative time returns at once, before any system call. The result of `nanosleep` is ignored on purpose: with a positive time its only failure is `EINTR`. On POSIX a signal whose handler runs in the sleeping thread (for example after `OS.trap_shutdown_signals()`) ends the sleep early, the sleep is not resumed and the caller is not told; section 9.6 of the manual says so. On Windows nothing ends a sleep early. | borderline: an early return is not reported; documented, and the loop that polls `OS.shutdown_signal()` depends on it | unchanged |
 | `static func Timer(duration: Float) -> Timer`, `func update(dt: Float)` (2) | Never fail: seconds convert to whole milliseconds with NaN as 0 and saturation at the `Int` limits, and the elapsed time saturates (`timer_ms`, `Iron_timer_update` in `iron_time.c`). | borderline: NaN reads as 0, as in every `Float` to `Int` conversion (section 2.9) | unchanged |
+| `Date.parse(text)`, `TimeOfDay.parse(text)`, `DateTime.parse(text)`, `Instant.parse(text)` (4) | `Err(TimeError.Invalid(position))` for text that is not ISO 8601 in the form the function reads, `Err(TimeError.OutOfRange)` for a field outside its range or, for an instant, a time outside 1677 to 2262. | fine: `Result` | unchanged |
+| `Date.of(year, month, day)`, `TimeOfDay.of(hour, minute, second)`, `Zone.fixed(offset_seconds)`, `Instant.from_unix_seconds(seconds)`, `Instant.from_unix_ms(ms)` (5) | `Err(TimeError.OutOfRange)`. | fine: `Result` | unchanged |
+| `Zone.named(name)` | `Err(TimeError.UnknownZone(name))` for a name that is not embedded; never UTC instead. | fine: `Result` | unchanged |
+| `func to_instant(local: DateTime) -> Result[Instant, TimeError]` of `Zone` | `Err(TimeError.Ambiguous(earlier, later))` for a local time that happens twice, `Err(TimeError.Skipped(change))` for one that never happens, `Err(TimeError.OutOfRange)` outside 1677 to 2262. | fine: `Result` | unchanged |
+| `Date.add_days(n)`, `Instant.plus(d)`, `Instant.minus(d)`, `Instant.since(earlier)` (4) | Stop the program with a message that names the function when the result is outside the years 1 to 9999, or outside what an `Instant` or a `Duration` of milliseconds holds. | fine: a panic for a broken invariant | unchanged |
 
 ### OS: the process environment (`src/stdlib/os.iron`, `src/runtime/iron_os.c`): converted
 

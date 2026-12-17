@@ -1,0 +1,98 @@
+-- Every change of the clocks of the embedded time zones from 1800 to 2100,
+-- found through the public functions only, and the local times around
+-- each: zone_table.expected is the same computed by Python's zoneinfo from
+-- the same release of the IANA database (scripts/gen_tzdata.py writes it
+-- together with src/stdlib/time_zones.iron).
+--
+-- For each zone: the changes (instant, offset before, offset after), found
+-- by reading the offset a day apart and bisecting; for each change the
+-- local times one second before the earlier wall time, at both wall times
+-- of the change and in the middle of the gap or the overlap, with what
+-- Zone.to_instant says: once, twice (both instants) or never (the instant
+-- of the change); and a checksum of the offsets every 97 days and 11 hours.
+import time
+
+func at(seconds: Int) -> Instant {
+    return Instant.from_unix_seconds(seconds).expect("an instant between 1800 and 2101")
+}
+
+func floor_div(a: Int, b: Int) -> Int {
+    val q = a / b
+    if a % b < 0 { return q - 1 }
+    return q
+}
+
+func wall_time(local: Int) -> DateTime {
+    val days = floor_div(local, 86400)
+    return DateTime(Date(days), TimeOfDay((local - days * 86400) * 1000000000))
+}
+
+func show_local(zone: Zone, local: Int) {
+    val wall = wall_time(local)
+    match zone.to_instant(wall) {
+        Result.Ok(t) -> println("  {wall} once {t.unix_seconds()}")
+        Result.Err(e) -> match e {
+            TimeError.Ambiguous(a, b) -> println("  {wall} twice {a.unix_seconds()} {b.unix_seconds()}")
+            TimeError.Skipped(change) -> println("  {wall} never {change.unix_seconds()}")
+            else -> println("  {wall} error")
+        }
+    }
+}
+
+func show_zone(name: String) {
+    val zone = Zone.named(name).expect("a zone of the table")
+    val lo = Date.of(1800, 1, 1).expect("date").days * 86400
+    val hi = Date.of(2101, 1, 1).expect("date").days * 86400
+    -- Two passes: the count comes first in the expected output.
+    var pass = 0
+    while pass < 2 {
+        var changes = 0
+        var t = lo
+        var prev = zone.offset_at(at(lo))
+        while t < hi {
+            val next = t + 86400
+            val cur = zone.offset_at(at(next))
+            if cur != prev {
+                var a = t
+                var b = next
+                while b - a > 1 {
+                    val mid = floor_div(a + b, 2)
+                    if zone.offset_at(at(mid)) == prev { a = mid } else { b = mid }
+                }
+                changes += 1
+                if pass == 1 {
+                    println("{b} {prev} {cur}")
+                    var low = prev
+                    var high = cur
+                    if cur < prev {
+                        low = cur
+                        high = prev
+                    }
+                    val middle = floor_div(prev + cur, 2)
+                    show_local(zone, b + low - 1)
+                    show_local(zone, b + low)
+                    if middle > low and middle < high { show_local(zone, b + middle) }
+                    show_local(zone, b + high)
+                }
+            }
+            t = next
+            prev = cur
+        }
+        if pass == 0 { println("zone {name} changes {changes}") }
+        pass += 1
+    }
+    var total = 0
+    var t = lo + 12345
+    while t < hi {
+        total = (total * 31 + zone.offset_at(at(t)) + 100000) % 1000000007
+        t += 97 * 86400 + 11 * 3600
+    }
+    println("samples {total}")
+}
+
+func main() {
+    println("tzdata {Zone.tzdata_version()}")
+    show_zone("America/New_York")
+    show_zone("America/Chicago")
+    show_zone("America/Sao_Paulo")
+}
