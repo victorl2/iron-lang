@@ -97,6 +97,18 @@ if(Python3_FOUND AND IRON_BUILD_LSP)
         PASS_REGULAR_EXPRESSION "result_methods OK"
         TIMEOUT 300)
 
+    # take() on a value that is never copied implicitly is offered after
+    # `x.` and hovers as the method, also where the checker calls the
+    # library function for an optional place (#1473).
+    add_test(
+        NAME lsp_take_method
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/take_method.py
+            $<TARGET_FILE:ironls>)
+    set_tests_properties(lsp_take_method PROPERTIES
+        LABELS "smoke;lsp_smoke"
+        PASS_REGULAR_EXPRESSION "take_method OK"
+        TIMEOUT 300)
+
     # What one edit costs (#1284, #1288): an `import ml` document and one
     # importing several modules, in instructions (callgrind), not time:
     # 2,839 and 470 million before, 130 and 194 million after (Debug).

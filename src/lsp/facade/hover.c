@@ -1286,7 +1286,32 @@ void ilsp_facade_hover(struct IronLsp_Server   *server,
     const Iron_Symbol *sym = NULL;
     Iron_Node *decl = NULL;
     Iron_Span target_span = node->span;
-    if (ilsp_result_method_of(node)) {
+    if (ilsp_is_place_take(node)) {
+        /* `self.pending.take()`: the method as it is written, with the
+         * type it gives here. */
+        const Iron_Type *tt = NULL;
+        if (node->kind == IRON_NODE_CALL) {
+            tt = ((Iron_CallExpr *)node)->resolved_type;
+        } else if (node->kind == IRON_NODE_IDENT) {
+            /* The callee: the instance of the library function for the
+             * type of the place. */
+            const Iron_Ident *cid = (const Iron_Ident *)node;
+            const Iron_Node *cd = cid->resolved_sym ? cid->resolved_sym->decl_node : NULL;
+            if (cd && cd->kind == IRON_NODE_FUNC_DECL)
+                tt = ((const Iron_FuncDecl *)cd)->resolved_return_type;
+        }
+        SB sb; sb_init(&sb, arena);
+        sb_append(&sb, "```iron\nfunc take()");
+        if (tt && tt->kind != IRON_TYPE_ERROR && tt->kind != IRON_TYPE_VOID) {
+            sb_append(&sb, " -> ");
+            sb_append(&sb, iron_type_to_string(tt, arena));
+        }
+        sb_append(&sb, "\n```\n\n" ILSP_TAKE_PLACE_DOC);
+        out->markdown = sb.buf;
+        out->range = ilsp_span_to_lsp_range(target_span, doc, enc);
+        out->has_range = true;
+        goto done;
+    } else if (ilsp_result_method_of(node)) {
         /* `r.is_ok()`: the checker calls a library function for a method
          * of a Result. The hover is the method as it is written. */
         const char *mname = ilsp_result_method_of(node);
