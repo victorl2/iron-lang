@@ -107,6 +107,25 @@ TYPES = {
         show='    return row_text(v)',
         scal='    return v.id + v.cells.len()',
         poke=['{p}.cells.push(9.5)', '{p}.id = {p}.id + 1000'],
+        # a part of the value given beside it: the callee reads the part
+        # after it kept the whole
+        methods='''    func keep_part(p: Row, cs: [Float]) -> Int {
+        self.kept.push(p.copy())
+        self.poke_last()
+        var t = 0
+        for c in cs {
+            t += 1
+        }
+        return t + cs.len()
+    }
+''',
+        sinks=[
+            ('s_fwd_part', '', '', '''        self.n += self.keep_part(p, p.cells)'''),
+        ],
+        callers=[
+            ('part_arg', '''    val a = mk_{N}({i})
+    println("part {s.keep_part(a, a.cells)}")'''),
+        ],
     ),
     'rows': dict(
         type='[Row]', decl=ROW, quiet=True,
@@ -865,6 +884,10 @@ SINKS = [
     ('s_copy_then_fwd', '', '', '''        self.one = p.copy()
         self.s_push(p)'''),
     ('s_fwd_free', '', '', '''        self.n += keep_count(p)'''),
+    # (the other argument is worked out in blocks of its own, between the
+    # start of a hold on `p` and the call)
+    ('s_fwd_blocks', ', c: Bool', ', {i} % 2 == 0', '''        self.s_cond(p, c or self.n > 100000)
+        self.poke_last()'''),
 ]
 
 SINK_HEAD = '''object Sink {
@@ -1184,6 +1207,8 @@ class Program:
             if name == 's_shared' and self.opt:
                 continue
             body.append(f'    func {name}(p: {T}{sub(params, T=T)}) {{\n{sub(code, T=T, N=N)}\n    }}\n')
+        if t.get('methods'):
+            body.append(t['methods'])
         body.append('}\n')
         out.append('\n'.join(body))
         tx = sub(self.through[2], i='7', N=N)
