@@ -12,6 +12,7 @@
 #   over-rejection         the program is correct: a precision gap in the checker
 #   needs-summaries        correct, and accepted once summaries cover the call
 tests/integration/debug/panic_null.iron | E0374 | raw-memory
+tests/integration/map_failure/panics.iron | E0374 | raw-memory
 tests/integration/match_held/break_and_continue.iron | E0377 | correct-rejection
 tests/integration/match_held/closure_in_field.iron | E0377 | correct-rejection
 tests/integration/match_held/element_assigned.iron | E0377 | correct-rejection
