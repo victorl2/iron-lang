@@ -1,0 +1,5 @@
+// A task with a value is not a Task[Void] (#1545).
+func main() {
+    val a: Task[Void] = spawn("a") { return 1 }
+    await a
+}

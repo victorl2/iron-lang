@@ -1,0 +1,8 @@
+// Task[Void] and Task[Int] are different types (#1545): a task whose body
+// returns nothing had the type Task[Int].
+func f() {}
+
+func main() {
+    val a: Task[Int] = spawn("a") { f() }
+    await a
+}

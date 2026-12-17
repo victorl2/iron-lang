@@ -1,0 +1,15 @@
+// A bare `return` in a spawn body that returns a value elsewhere (#1545):
+// it passed checking and failed in the build with an internal error (E0905).
+func main() {
+    val k = 2
+    val a = spawn("a") {
+        if k == 1 { return 7 }
+        return                                       // E0215
+    }
+    println("{await a}")
+    val b = spawn("b") {
+        if k == 1 { return }                         // E0215
+        return 7
+    }
+    println("{await b}")
+}

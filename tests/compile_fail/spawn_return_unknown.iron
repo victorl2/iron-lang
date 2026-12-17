@@ -1,0 +1,8 @@
+// A spawn body whose `return value` does not check (#1545): the result of
+// the task is not known, and `await` of it is not reported a second time
+// as the await of a task that returns nothing.
+func main() {
+    val a = spawn("a") { return nope() }             // E0200
+    val r = await a
+    println("{r}")
+}

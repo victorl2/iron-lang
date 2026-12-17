@@ -22,6 +22,16 @@ if(NOT WIN32)
     )
     set_tests_properties(test_void_positions PROPERTIES
         LABELS "integration;compile-fail")
+    # What a spawn body returns (#1545): the marked error on each marked
+    # line of the spawn_return_* fixtures and nothing else.
+    add_test(
+        NAME test_spawn_return_positions
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/compile_fail/spawn_return_positions.sh
+                ${CMAKE_BINARY_DIR}/ironc
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+    )
+    set_tests_properties(test_spawn_return_positions PROPERTIES
+        LABELS "integration;compile-fail")
     # E0389: one diagnostic on each marked line of the assign_target_*
     # fixtures (an assignment target that is not a place, #1814).
     add_test(

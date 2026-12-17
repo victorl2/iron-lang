@@ -10956,7 +10956,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             iron_strbuf_appendf(sb, "iron_mem_free_aligned(_box_%u);\n", instr->id);
             break;
         }
-        if (instr->type) {
+        if (instr->type && instr->type->kind != IRON_TYPE_VOID) {
             /* hoisted (used across blocks): declared at function entry */
             if (!is_hoisted) iron_strbuf_appendf(sb, "%s ", emit_type_to_c(instr->type, ctx));
             emit_val(sb, instr->id);

@@ -1,0 +1,32 @@
+// `await` of a task whose body returns nothing has no value (#1545): it
+// had the type Int and the value 0.
+func f() {}
+func take(n: Int) {}
+func start() -> Task[Void] {
+    val h = spawn("job") { f() }
+    return h.take()
+}
+
+func main() {
+    val a = spawn("a") { f() }
+    val r = await a                                  // E0388
+    val b = spawn("b") { f() }
+    take(await b)                                    // E0388
+    val c = spawn("c") { f() }
+    val s = "{await c}"                              // E0388
+    val d = spawn("d") { f() }
+    val n: Int = await d                             // E0388
+    val e = spawn("e") { f() }
+    if await e == 0 {}                               // E0388
+    val g = spawn("g") { return }
+    val m = 1 + await g                              // E0388
+    val h = start()
+    val xs = [await h]                               // E0388
+    var jobs: [Task[Void]] = []
+    jobs.push(start())
+    val p = await jobs.pop()                         // E0388
+    val i = start()
+    var q = 0
+    q = await i                                      // E0388
+    println("{r}{s}{n}{m}{p}{q}{xs.len()}")
+}

@@ -68,23 +68,25 @@
 #define TUPLE_LIST_HELP "tuples return several values and are taken apart at once; " \
                         "for a list of records, declare an object with named fields"
 
-/* Where Void is allowed (manual 2.1.1, #1428, #1533): as a result type, as
- * the pointee of `*unchecked Void`, as a type argument of an enum. Every
- * other position is E0388 with this message; the help says what the
- * position was. */
+/* Where Void is allowed (manual 2.1.1, #1428, #1533, #1545): as a result
+ * type (of a function or of a task, `Task[Void]`), as the pointee of
+ * `*unchecked Void`, as a type argument of an enum. Every other position
+ * is E0388 with this message; the help says what the position was. */
 #define VOID_MSG        "Void is not allowed here"
-#define VOID_HELP_TYPE  "Void is the result type of a function that returns nothing " \
-                        "(`-> Void`), the pointee of `*unchecked Void`, or a type " \
-                        "argument of an enum (`Result[Void, E]`); it has no value " \
-                        "to hold, pass or store"
+#define VOID_HELP_TYPE  "Void is the result type of a function or task that returns " \
+                        "nothing (`-> Void`, `Task[Void]`), the pointee of " \
+                        "`*unchecked Void`, or a type argument of an enum " \
+                        "(`Result[Void, E]`); it has no value to hold, pass or store"
 #define VOID_HELP_PTR   "a pointer to Void is opaque: write `*unchecked Void`"
 #define VOID_HELP_VALUE "this call returns nothing, so it has no value to use; " \
                         "call it as a statement of its own"
+#define VOID_HELP_AWAIT "this task returns nothing, so `await` of it has no value to " \
+                        "use; write the await as a statement of its own"
 #define VOID_HELP_TRY   "the Ok of this Result carries nothing, so `try` has no value " \
                         "to use here; write it as a statement of its own"
 #define VOID_HELP_INFER "the type inferred here has Void where a value is held; " \
-                        "Void is only a result type, the pointee of `*unchecked Void` " \
-                        "or a type argument of an enum"
+                        "Void is only the result type of a function or task, the " \
+                        "pointee of `*unchecked Void` or a type argument of an enum"
 #define VOID_HELP_ENUM  "a type parameter of an enum can be Void only when it is " \
                         "the whole payload of every variant that uses it, as in `Ok(T)`"
 #define VOID_HELP_GENERIC "a type parameter of a generic function or object cannot be " \
@@ -419,7 +421,8 @@ static void report_tuple_list(TypeCtx *ctx, Iron_Span sp) {
 
 /* Does `t` have Void where a value is held, at any depth? Not the type
  * Void itself (a result), not the result of a function type, the pointee
- * of an unchecked pointer or a type argument of an enum. */
+ * of an unchecked pointer, a type argument of an enum or the result of a
+ * task (`Task[Void]`, #1545). */
 static bool has_void_position(const Iron_Type *t, int depth) {
     if (!t || depth > 24) return false;
 #define VOID_AT(x) ((x) && ((x)->kind == IRON_TYPE_VOID || has_void_position((x), depth + 1)))
@@ -443,6 +446,11 @@ static bool has_void_position(const Iron_Type *t, int depth) {
                 if (VOID_AT(t->func.param_types[i])) return true;
             return has_void_position(t->func.return_type, depth + 1);
         case IRON_TYPE_OBJECT:
+            /* The result of a task is a result: a handle holds no value
+             * of it. */
+            if (t->object.decl && t->object.decl->name &&
+                strcmp(t->object.decl->name, "IronTaskHandle") == 0)
+                return has_void_position(t->object.elem, depth + 1);
             return VOID_AT(t->object.elem) || VOID_AT(t->object.elem2);
         case IRON_TYPE_ENUM:
             for (int i = 0; t->enu.type_args && i < t->enu.type_arg_count; i++)
@@ -3638,7 +3646,9 @@ static Iron_Type *task_type(TypeCtx *ctx, Iron_Type *result) {
     }
     Iron_Type *type = iron_type_make_object(ctx->arena, decl);
     if (!type) return iron_type_make_primitive(IRON_TYPE_ERROR);
-    type->object.elem = result ? result : iron_type_make_primitive(IRON_TYPE_INT);
+    /* No result: the body returns nothing, and `await` of the handle is
+     * not a value (#1545). */
+    type->object.elem = result ? result : iron_type_make_primitive(IRON_TYPE_VOID);
     return type;
 }
 
@@ -4030,7 +4040,12 @@ static Iron_Type *resolve_type_annotation(TypeCtx *ctx, Iron_Node *ann_node) {
                        "Task requires one result type", "write Task[T]");
             return iron_type_make_primitive(IRON_TYPE_ERROR);
         }
-        base = task_type(ctx, resolve_type_annotation(ctx, ann->generic_args[0]));
+        /* `Task[Void]`: the handle of a task whose body returns nothing.
+         * Void is a result there, as after `->` (manual 2.1.1). */
+        ctx->void_arg_ok = true;
+        Iron_Type *task_result = resolve_type_annotation(ctx, ann->generic_args[0]);
+        ctx->void_arg_ok = false;
+        base = task_type(ctx, task_result);
     }
     /* Views (manual 2.15): `Bytes` is View[UInt8]. A user type of the same
      * name wins. */
@@ -4795,30 +4810,36 @@ static int classify_null_check(TypeCtx *ctx, Iron_Node *expr, const char **out_n
  * return statement to suppress). Never returns true on ambiguous code. */
 /* The `return value` statements of a spawn body, at any depth but not in a
  * nested lambda or spawn (those return for themselves), in source order. */
+static void spawn_returns_of(Iron_Node *n, bool bare, Iron_ReturnStmt ***out);
 static void spawn_returns(Iron_Node *n, Iron_ReturnStmt ***out) {
+    spawn_returns_of(n, false, out);
+}
+
+/* The same for the bare `return`s when `bare`. */
+static void spawn_returns_of(Iron_Node *n, bool bare, Iron_ReturnStmt ***out) {
     if (!n) return;
     if (n->kind == IRON_NODE_RETURN) {
-        if (((Iron_ReturnStmt *)n)->value) arrput(*out, (Iron_ReturnStmt *)n);
+        if ((((Iron_ReturnStmt *)n)->value == NULL) == bare) arrput(*out, (Iron_ReturnStmt *)n);
     } else if (n->kind == IRON_NODE_BLOCK) {
         Iron_Block *b = (Iron_Block *)n;
-        for (int i = 0; i < b->stmt_count; i++) spawn_returns(b->stmts[i], out);
+        for (int i = 0; i < b->stmt_count; i++) spawn_returns_of(b->stmts[i], bare, out);
     } else if (n->kind == IRON_NODE_IF) {
         Iron_IfStmt *is = (Iron_IfStmt *)n;
-        spawn_returns(is->body, out);
-        for (int i = 0; i < is->elif_count; i++) spawn_returns(is->elif_bodies[i], out);
-        spawn_returns(is->else_body, out);
+        spawn_returns_of(is->body, bare, out);
+        for (int i = 0; i < is->elif_count; i++) spawn_returns_of(is->elif_bodies[i], bare, out);
+        spawn_returns_of(is->else_body, bare, out);
     } else if (n->kind == IRON_NODE_WHILE) {
-        spawn_returns(((Iron_WhileStmt *)n)->body, out);
+        spawn_returns_of(((Iron_WhileStmt *)n)->body, bare, out);
     } else if (n->kind == IRON_NODE_FOR && !((Iron_ForStmt *)n)->is_parallel) {
-        spawn_returns(((Iron_ForStmt *)n)->body, out);
+        spawn_returns_of(((Iron_ForStmt *)n)->body, bare, out);
     } else if (n->kind == IRON_NODE_IN_ARENA) {
-        spawn_returns(((Iron_InArenaBlock *)n)->body, out);
+        spawn_returns_of(((Iron_InArenaBlock *)n)->body, bare, out);
     } else if (n->kind == IRON_NODE_MATCH) {
         Iron_MatchStmt *ms = (Iron_MatchStmt *)n;
         for (int i = 0; i < ms->case_count; i++)
             if (ms->cases[i] && ms->cases[i]->kind == IRON_NODE_MATCH_CASE)
-                spawn_returns(((Iron_MatchCase *)ms->cases[i])->body, out);
-        spawn_returns(ms->else_body, out);
+                spawn_returns_of(((Iron_MatchCase *)ms->cases[i])->body, bare, out);
+        spawn_returns_of(ms->else_body, bare, out);
     }
 }
 
@@ -4854,6 +4875,45 @@ static bool stmt_always_returns(Iron_Node *node) {
                 if (!mc || !stmt_always_returns(mc->body)) return false;
             }
             return !ms->else_body || stmt_always_returns(ms->else_body);
+        }
+        default:
+            return false;
+    }
+}
+
+/* Does a spawn body end in a `return` on every path? As the lowering sees
+ * it: a `return` anywhere in a block ends the block (what follows is dead),
+ * and a loop may run no times. */
+static bool spawn_body_returns(Iron_Node *node) {
+    if (!node) return false;
+    switch ((int)node->kind) {
+        case IRON_NODE_RETURN:
+        case IRON_NODE_ERROR:
+            return true;
+        case IRON_NODE_BLOCK: {
+            Iron_Block *b = (Iron_Block *)node;
+            for (int i = 0; i < b->stmt_count; i++)
+                if (spawn_body_returns(b->stmts[i])) return true;
+            return false;
+        }
+        case IRON_NODE_IN_ARENA:
+            return spawn_body_returns(((Iron_InArenaBlock *)node)->body);
+        case IRON_NODE_IF: {
+            Iron_IfStmt *is = (Iron_IfStmt *)node;
+            if (!is->else_body) return false;
+            for (int i = 0; i < is->elif_count; i++)
+                if (!spawn_body_returns(is->elif_bodies[i])) return false;
+            return spawn_body_returns(is->body) && spawn_body_returns(is->else_body);
+        }
+        case IRON_NODE_MATCH: {
+            Iron_MatchStmt *ms = (Iron_MatchStmt *)node;
+            if (ms->case_count == 0 && !ms->else_body) return false;
+            for (int i = 0; i < ms->case_count; i++) {
+                Iron_MatchCase *mc = (Iron_MatchCase *)ms->cases[i];
+                if (!mc || mc->kind != IRON_NODE_MATCH_CASE || !spawn_body_returns(mc->body))
+                    return false;
+            }
+            return !ms->else_body || spawn_body_returns(ms->else_body);
         }
         default:
             return false;
@@ -7749,10 +7809,15 @@ static void unify_generic(Iron_Node *ann_node, Iron_Type *actual,
         return;
     }
     if (ta->generic_arg_count > 0 && t->kind == IRON_TYPE_OBJECT && t->object.decl &&
-        t->object.decl->name && t->object.elem && strcmp(t->object.decl->name, ta->name) == 0) {
+        t->object.decl->name && t->object.elem &&
+        (strcmp(t->object.decl->name, ta->name) == 0 ||
+         (strcmp(ta->name, "Task") == 0 &&
+          strcmp(t->object.decl->name, "IronTaskHandle") == 0))) {
         /* A library generic (`Map[K, V]`, `Set[T]`, `Box[T]`) carries its
          * arguments in elem / elem2, not as a template instance: a
-         * parameter `m: Map[K, V]` could not infer K and V. */
+         * parameter `m: Map[K, V]` could not infer K and V. `Task[T]` is
+         * written under another name than its object has: `finish(h)` for
+         * `func finish[T](h: Task[T])` could not infer T (#1545). */
         unify_generic(ta->generic_args[0], t->object.elem, gps, ngp, bind);
         if (ta->generic_arg_count > 1 && t->object.elem2)
             unify_generic(ta->generic_args[1], t->object.elem2, gps, ngp, bind);
@@ -8731,7 +8796,9 @@ static Iron_Type *check_expr(TypeCtx *ctx, Iron_Node *node) {
         if (t->kind == IRON_TYPE_VOID) {
             if (!is_stmt) {
                 report_void(ctx, node->span,
-                            node->kind == IRON_NODE_UNARY ? VOID_HELP_TRY : VOID_HELP_VALUE);
+                            node->kind == IRON_NODE_UNARY ? VOID_HELP_TRY
+                            : node->kind == IRON_NODE_AWAIT ? VOID_HELP_AWAIT
+                            : VOID_HELP_VALUE);
                 t = iron_type_make_primitive(IRON_TYPE_ERROR);
                 ((Iron_ExprNode *)node)->resolved_type = t;
             }
@@ -15705,8 +15772,11 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
 
             if (rs->value) {
                 /* `return f()` in a function that returns nothing is E0215
-                 * below, whatever f returns. */
-                if (!ctx->current_return_type) ctx->stmt_expr = rs->value;
+                 * below, whatever f returns. A spawn body returns what it
+                 * likes, so a call that returns nothing is no value there
+                 * (E0388): it reached the C compiler (#1545). */
+                if (!ctx->current_return_type && ctx->return_target != RETURN_TO_SPAWN)
+                    ctx->stmt_expr = rs->value;
                 ret_type = check_expected(ctx, &rs->value, ctx->current_return_type, "the result", false);
             } else {
                 ret_type = iron_type_make_primitive(IRON_TYPE_VOID);
@@ -16985,9 +17055,35 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                                    "every return of a spawn body gives the value await yields: return one type");
                     }
                 }
+                /* A body that returns a value returns one on every path
+                 * (#1545): a bare `return`, or the end of the body, beside a
+                 * `return value` passed checking and failed in the build
+                 * (E0905, an internal error of the lowering). */
+                if (arrlen(rets) > 0) {
+                    Iron_ReturnStmt **bare = NULL;
+                    spawn_returns_of(ss->body, true, &bare);
+                    for (int i = 0; i < (int)arrlen(bare); i++)
+                        emit_error(ctx, IRON_ERR_RETURN_TYPE, bare[i]->span,
+                                   "return type mismatch: the spawn body returns a value, "
+                                   "and this `return` gives none",
+                                   "every return of a spawn body gives the value await yields; "
+                                   "a body that returns nothing has no `return value` at all");
+                    if (arrlen(bare) == 0 && !spawn_body_returns(ss->body))
+                        emit_error(ctx, IRON_ERR_MISSING_RETURN, rets[0]->span,
+                                   "the spawn body returns a value here and may reach its "
+                                   "end without returning one",
+                                   "return a value on every path: await yields what the body "
+                                   "returns");
+                    arrfree(bare);
+                }
+                /* A `return value` whose value did not check: the result is
+                 * not known, and it is not nothing (an `await` of the handle
+                 * as a value was reported a second time, as E0388). */
+                if (arrlen(rets) > 0 && !body_ret)
+                    body_ret = iron_type_make_primitive(IRON_TYPE_ERROR);
                 arrfree(rets);
                 /* no `return value`: the task returns nothing (lowered as a
-                 * void function); await still types it Int, as before */
+                 * void function) and its handle is a Task[Void] */
                 ss->result_type = body_ret;
             }
             break;
