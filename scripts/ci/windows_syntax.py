@@ -12,15 +12,21 @@ every file the Windows build compiles, and then runs each command with
 
 What it finds: a name the Windows shims (src/util/os.h,
 src/util/pthread_compat.h, tests/support/posix_test.h) do not provide, a
-POSIX header included without its guard, a syntax or type error inside an
-`#ifdef _WIN32` branch, and a type keyword of the Microsoft extension
-(`__int64` and its like) in a file of the repository: the Windows build
-compiles with -Wpedantic -Werror, where clang refuses the token ("extension
-used"), and MinGW-w64 defines it as a macro, so its compiler never sees it
-(#2250: `(__int64)offset` stopped the Windows build of main). What it
-cannot find: anything about linking or
-running, and a difference between the MinGW-w64 headers and the Windows
-SDK the real build uses (MinGW-w64 has a few POSIX names the SDK lacks).
+POSIX header included without its guard, and a syntax or type error inside
+an `#ifdef _WIN32` branch. A second pass finds the keywords of a compiler
+extension (`__int64`, `__ptr64`, `_inline`, `__forceinline` and their like)
+in a file of the repository: the Windows build compiles with clang for the
+MSVC target and -Wpedantic -Werror, which refuses them ("extension used"),
+while MinGW-w64 defines most of them as macros, so its compiler never sees
+them (#2250: `(__int64)offset` stopped the Windows build of main). That
+pass runs the pinned clang for the Windows target as a preprocessor over
+every compile command, with the MinGW-w64 headers to satisfy #include, so
+clang itself decides what is an extension, in the branches the real build
+takes; first it proves on probe files that it reports each keyword
+MinGW-w64 hides. What it cannot find: anything about linking or running,
+other warnings of the real build, and a difference between the MinGW-w64
+headers and the Windows SDK the real build uses (MinGW-w64 has a few POSIX
+names the SDK lacks).
 Warnings are not looked at: the real build has its own.
 
 usage: windows_syntax.py REPO_ROOT WORK_DIR [--unity DIR] [--jobs N]
@@ -31,13 +37,15 @@ usage: windows_syntax.py REPO_ROOT WORK_DIR [--unity DIR] [--jobs N]
                (<build>/_deps/unity-src), so that configuring downloads
                nothing
   --jobs N     compilers at a time (default 4)
+  --clang PATH the clang of the extension keyword pass (default: the
+               pinned one, at $IRON_TOOLCHAIN or ~/.iron/toolchain)
 
 environment:
   IRON_MINGW_CC               the cross compiler
                               (default x86_64-w64-mingw32-gcc)
   IRON_REQUIRE_WINDOWS_SYNTAX=1  a missing cross compiler is a failure, not
-                              a skipped check (the pull request check sets
-                              it)
+                              a skipped check, and so is a missing pinned
+                              clang (the pull request check sets it)
 
 Exit status: 0 every file compiles; 1 a file does not, or the tree cannot
 be configured for Windows; 77 skipped, there is no cross compiler; 2 usage.
@@ -75,21 +83,158 @@ def syntax_command(command):
     return out[:1] + ["-fsyntax-only", "-w"] + out[1:]
 
 
-# The type keywords of the Microsoft extension. clang for Windows reports
-# each use under -Wpedantic ("extension used
-# [-Wlanguage-extension-token]"), an error in this build; `long long` and
-# the <stdint.h> types are the same types.
-EXTENSION_TYPE = re.compile(r"\b__int(8|16|32|64)\b")
-COMMENT_OR_STRING = re.compile(
-    r"/\*.*?\*/|//[^\n]*|\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*'", re.S)
+# The keywords of a compiler extension (Microsoft's `__int64`, `__ptr64`,
+# `_inline`, `__forceinline` and their like, GNU's `typeof` and `asm` in a
+# strict mode). The Windows build compiles with clang for the MSVC target
+# and -Wpedantic -Werror, which refuses each of them ("extension used
+# [-Wlanguage-extension-token]"); MinGW-w64 defines most of them as macros
+# and its gcc accepts the rest, so the pass above never sees them (#2250).
+# A list of names would trail what clang decides, so clang decides: it
+# issues this diagnostic while preprocessing, which needs no Windows SDK,
+# only headers to satisfy #include; the MinGW-w64 ones do. The target
+# defines _WIN32 and _MSC_VER, so the same #if branches are taken as in
+# the real build, and comments, strings and inactive branches are not
+# looked at.
+EXTENSION_FLAG = "-Wlanguage-extension-token"
+EXTENSION_ADVICE = ("a keyword of a Microsoft or GNU extension, refused under "
+                    "-Wpedantic -Werror on Windows; write the standard form "
+                    "(long long or a <stdint.h> type, inline, a macro of "
+                    "src/util/os.h)")
+
+# One token of each kind that MinGW-w64 hides from its own compiler. The
+# check proves on every run that it still reports each of them, so that a
+# new clang or MinGW-w64 cannot turn it into a check that passes without
+# looking.
+HIDDEN_TOKENS = {
+    "__int8": "__int8 a;",
+    "__int16": "__int16 a;",
+    "__int32": "__int32 a;",
+    "__int64": "__int64 a;",
+    "__ptr32": "int *__ptr32 a;",
+    "__ptr64": "int *__ptr64 a;",
+    "__w64": "typedef int __w64 a;",
+    "__unaligned": "int *__unaligned a;",
+    "__forceinline": "static __forceinline int a(void) { return 0; }",
+    "_cdecl": "int _cdecl a(void);",
+    "_stdcall": "int _stdcall a(void);",
+    "_fastcall": "int _fastcall a(void);",
+    "_inline": "static _inline int a(void) { return 0; }",
+}
+QUIET_PROBE = """#include <windows.h>
+/* __int64 in a comment */
+// __ptr64 in a line comment
+static const char *a = "__int64 _inline in a string";
+#ifndef _WIN32
+__int64 b;
+#endif
+#if 0
+static _inline int c(void) { return 0; }
+#endif
+int d(void) { return a[0]; }
+"""
 
 
-def extension_tokens(text):
-    """(line, token) of each Microsoft type keyword in C source text,
-    comments and string literals aside."""
-    blank = COMMENT_OR_STRING.sub(lambda m: re.sub(r"[^\n]", " ", m.group(0)), text)
-    return [(blank.count("\n", 0, m.start()) + 1, m.group(0))
-            for m in EXTENSION_TYPE.finditer(blank)]
+def find_clang(repo, given):
+    """The pinned clang: the oracle is the compiler the Windows build uses."""
+    if given:
+        return given if Path(given).is_file() else None
+    exe = ".exe" if os.name == "nt" else ""
+    if os.environ.get("IRON_TOOLCHAIN"):
+        bundle = Path(os.environ["IRON_TOOLCHAIN"])
+    else:
+        pins = (repo / "src" / "cli" / "toolchain_pins.h").read_text()
+        llvm = re.search(r'#define IRON_TOOLCHAIN_LLVM +"([^"]+)"', pins)
+        bundle_no = re.search(r'#define IRON_TOOLCHAIN_BUNDLE +"([^"]+)"', pins)
+        if not llvm or not bundle_no:
+            return None
+        bundle = (Path.home() / ".iron" / "toolchain"
+                  / f"{llvm.group(1)}-{bundle_no.group(1)}")
+    clang = bundle / "bin" / ("clang" + exe)
+    return str(clang) if clang.is_file() else None
+
+
+def mingw_headers(cc):
+    """The C library headers of MinGW-w64, without gcc's own intrinsics
+    headers, which clang has its own of."""
+    p = subprocess.run([cc, "-E", "-Wp,-v", "-x", "c", os.devnull],
+                       capture_output=True, text=True)
+    dirs, inside = [], False
+    for line in p.stderr.splitlines():
+        if line.startswith("#include <...> search starts here"):
+            inside = True
+        elif line.startswith("End of search list"):
+            inside = False
+        elif inside and line.startswith(" "):
+            d = os.path.normpath(line.strip())
+            parts = Path(d).parts
+            if "include-fixed" in parts or ("lib" in parts and "gcc" in parts):
+                continue
+            dirs.append(d)
+    return dirs
+
+
+def extension_command(clang, headers, command):
+    """The compile command as a preprocessing run of clang for Windows that
+    reports extension keywords and nothing else."""
+    args = syntax_command(command)[1:]
+    args = [a for a in args if a not in ("-fsyntax-only", "-w")
+            and not a.startswith("-O") and not a.startswith("-f")]
+    out = [clang, "--target=x86_64-pc-windows-msvc", "-E", "-o", os.devnull,
+           "-Wno-everything", EXTENSION_FLAG]
+    for d in headers:
+        out += ["-isystem", d]
+    return out + args
+
+
+DIAGNOSTIC = re.compile(r"^(.*?):(\d+):(\d+): (?:warning|error): .*\[" + EXTENSION_FLAG + r"\]")
+
+
+def extension_hits(clang, headers, entry):
+    """(file, line, column) of each extension keyword clang reports for one
+    compile command, and the run's error lines when it did not preprocess."""
+    p = subprocess.run(extension_command(clang, headers, entry["command"]),
+                       cwd=entry["directory"], capture_output=True, text=True)
+    hits = []
+    for line in p.stderr.splitlines():
+        m = DIAGNOSTIC.match(line)
+        if m:
+            path = Path(m.group(1))
+            if not path.is_absolute():
+                path = Path(entry["directory"]) / path
+            hits.append((str(path), int(m.group(2)), int(m.group(3))))
+    errors = []
+    if p.returncode != 0:
+        errors = [line for line in p.stderr.splitlines() if "error" in line][:5] \
+            or p.stderr.splitlines()[-5:] or [f"clang exited with {p.returncode}"]
+    return entry["file"], hits, errors
+
+
+def self_check(clang, headers, work):
+    """None when the pass reports every hidden token and nothing in a
+    comment, a string or an inactive branch; otherwise what went wrong."""
+    probes = work / "extension-probes"
+    probes.mkdir(parents=True, exist_ok=True)
+    jobs = []
+    for token, line in HIDDEN_TOKENS.items():
+        f = probes / f"probe{token}.c"
+        f.write_text(f"#include <windows.h>\n#ifdef _WIN32\n{line}\n#endif\n")
+        jobs.append((token, f))
+    quiet = probes / "probe_quiet.c"
+    quiet.write_text(QUIET_PROBE)
+    jobs.append((None, quiet))
+    problems = []
+    for token, f in jobs:
+        entry = {"file": str(f), "directory": str(probes),
+                 "command": f"cc -std=gnu17 -c {shlex.quote(str(f))}"}
+        _, hits, errors = extension_hits(clang, headers, entry)
+        if errors:
+            problems.append(f"{f.name} does not preprocess: " + "; ".join(errors))
+        elif token is not None and not any(Path(h[0]) == f for h in hits):
+            problems.append(f"{token} after <windows.h> under _WIN32 is not reported")
+        elif token is None and hits:
+            problems.append("a comment, a string or an inactive branch is reported: "
+                            + ", ".join(f"line {h[1]}" for h in hits))
+    return problems or None
 
 
 def own_file(file, repo):
@@ -112,12 +257,69 @@ def check(entry):
     return entry["file"], p.returncode, errors
 
 
+def extension_pass(repo, work, args, cc, entries):
+    """The number of files with an extension keyword or that clang cannot
+    preprocess; None when the pass cannot run and must not be skipped."""
+    clang = find_clang(repo, args.clang)
+    if clang is None:
+        if os.environ.get("IRON_REQUIRE_WINDOWS_SYNTAX") == "1":
+            print("windows_syntax FAIL: the pinned clang is not installed and "
+                  "IRON_REQUIRE_WINDOWS_SYNTAX=1 (scripts/toolchain/install.sh), "
+                  "so extension keywords are not looked for")
+            return None
+        print("windows_syntax: extension keywords not looked for, no pinned "
+              "clang (scripts/toolchain/install.sh)")
+        return 0
+    headers = mingw_headers(cc)
+    if not headers:
+        print(f"windows_syntax FAIL: {cc} names no C library headers")
+        return None
+    problems = self_check(clang, headers, work)
+    if problems:
+        for p in problems:
+            print("    " + p)
+        print("windows_syntax FAIL: the extension keyword pass misses its probes; "
+              "the check would pass without checking")
+        return None
+
+    failed = 0
+    seen = set()
+    with concurrent.futures.ThreadPoolExecutor(max(1, args.jobs)) as pool:
+        results = list(pool.map(lambda e: extension_hits(clang, headers, e),
+                                entries.values()))
+    for file, hits, errors in results:
+        if errors:
+            failed += 1
+            print(f"{os.path.relpath(file, repo)}: clang for Windows cannot "
+                  "preprocess it, so extension keywords are not looked for")
+            for line in errors:
+                print("    " + line.replace(str(repo) + os.sep, ""))
+    by_file = {}
+    for _, hits, _ in results:
+        for path, line, col in hits:
+            if (path, line, col) in seen or not own_file(path, repo):
+                continue
+            seen.add((path, line, col))
+            by_file.setdefault(path, []).append((line, col))
+    for path in sorted(by_file):
+        failed += 1
+        lines = Path(path).read_text(encoding="utf-8", errors="replace").splitlines()
+        print(f"{os.path.relpath(path, repo)}: does not compile for Windows")
+        for line, col in sorted(by_file[path])[:8]:
+            text = lines[line - 1] if line <= len(lines) else ""
+            token = re.match(r"\w+", text[col - 1:])
+            name = token.group(0) if token else "?"
+            print(f"    {os.path.relpath(path, repo)}:{line}:{col}: {name} is {EXTENSION_ADVICE}")
+    return failed
+
+
 def main():
     ap = argparse.ArgumentParser(add_help=False)
     ap.add_argument("repo")
     ap.add_argument("work")
     ap.add_argument("--unity")
     ap.add_argument("--jobs", type=int, default=4)
+    ap.add_argument("--clang")
     try:
         args = ap.parse_args()
     except SystemExit:
@@ -172,20 +374,10 @@ def main():
                 print("    " + line.replace(str(repo) + os.sep, ""))
             if len(errors) > 8:
                 print(f"    ... and {len(errors) - 8} more")
-    for file in sorted(entries):
-        if not own_file(file, repo):
-            continue
-        try:
-            text = Path(file).read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            continue
-        found = extension_tokens(text)
-        if found:
-            failed += 1
-            print(f"{os.path.relpath(file, repo)}: does not compile for Windows")
-            for line, token in found[:8]:
-                print(f"    line {line}: {token} is a Microsoft extension, refused "
-                      "under -Wpedantic -Werror; write long long or a <stdint.h> type")
+    tokens = extension_pass(repo, work, args, cc, entries)
+    if tokens is None:
+        return 1
+    failed += tokens
     if failed:
         print(f"windows_syntax FAIL: {failed} of {len(entries)} files do not "
               "compile for Windows (see scripts/ci/windows_syntax.py)")

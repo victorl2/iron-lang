@@ -109,11 +109,17 @@ Three tests of the subset now find these kinds on Linux:
   build uses: it has a few POSIX names the SDK lacks, so the check can
   pass where the Windows job fails, and `src/util/os.h` leaves three
   declarations to MinGW-w64 that it makes itself for the SDK.
-  One such difference it reads for itself: `__int64` and its like are
-  macros in MinGW-w64 and keywords of an extension to the Windows
-  compiler, which refuses them under `-Wpedantic -Werror` (#2250 stopped
-  the Windows build of main with one cast), so the check fails on the
-  token in any file of the repository that the Windows build compiles.
+  One such difference it reads for itself: the keywords of a compiler
+  extension (`__int64`, `__ptr64`, `_inline`, `__forceinline` and their
+  like) are macros in MinGW-w64 or accepted by its gcc, and the Windows
+  compiler refuses them under `-Wpedantic -Werror` (#2250 stopped the
+  Windows build of main with one cast). A second pass runs the pinned
+  clang for the Windows target as a preprocessor over every compile
+  command, with the MinGW-w64 headers, and fails on each such keyword
+  clang reports in a file of the repository; it first checks on probe
+  files that it still reports each keyword MinGW-w64 hides, and fails if
+  it does not. It looks at extension keywords only: any other warning of
+  the real build is still found by the Windows job alone.
 - `test_fixture_tmp_paths` fails when a run fixture that Windows runs
   names a path under `/tmp`.
 - `test_node_import_paths` (`tests/ci/test_node_import_paths.py`) fails

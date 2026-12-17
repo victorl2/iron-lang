@@ -1,0 +1,12 @@
+-- @expect-panic: IO.read_range with a negative offset
+import io
+-- A negative offset is a mistake of the caller, not a failure of the file,
+-- on every platform: it is a panic before the file is looked at, so here
+-- the file does not exist (#2250: the Windows build of IO.read_range did
+-- not compile, and nothing that Windows runs called it).
+func main() {
+    match IO.read_range("iron_read_range_negative_no_such_file.bin", -3, 4) {
+        Result.Ok(piece) -> { println("ok [{piece}]") }
+        Result.Err(_) -> { println("error") }
+    }
+}
