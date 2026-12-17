@@ -1,0 +1,6 @@
+-- #1985: `[]` as the initializer of a `[Int; 3]` global has the wrong length.
+var G: [Int; 3] = []
+
+func main() {
+    println("{G[0]}")
+}

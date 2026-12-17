@@ -1,0 +1,6 @@
+-- #1985: `[]` where `[Int; 3]` is expected built an array of length 0.
+-- A fixed array literal has exactly N elements.
+func main() {
+    val a: [Int; 3] = []
+    println("{a[0]}")
+}

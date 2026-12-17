@@ -1,0 +1,8 @@
+-- #1985: `[]` passed where `[Int; 3]` is expected has the wrong length.
+func first(xs: [Int; 3]) -> Int {
+    return xs[0]
+}
+
+func main() {
+    println("{first([])}")
+}

@@ -1,0 +1,14 @@
+-- #1985: the empty literal stays valid where an empty value fits: a list,
+-- a bounded vector, `[T; 0]`; `heap [T; N]` stays a value.
+func main() {
+    val z: [Int; 0] = []
+    val e: [Int; <=3] = []
+    val l: [Int] = []
+    val p = heap [Int; 3]
+    defer free p
+    val n: [[Int; 2]] = []
+    val o: [Int; 2]? = null
+    val f: [Int; 3] = [1, 2, 3]
+    val m: [[Int; 2]; 2] = [[1, 2], [3, 4]]
+    println("{len(z)} {len(e)} {len(l)} {len(n)} {len(f)} {len(m)}")
+}
