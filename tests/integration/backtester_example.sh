@@ -7,6 +7,9 @@
 #     tests/integration/backtester/ (the same on every run and machine);
 #   - bars read as text and as binary records give the same three files;
 #   - a debug build and a --release build give the same three files;
+#   - prices and money are Decimal values (#1900): every spelling
+#     Decimal.parse reads is a price, a fifth decimal is refused, and an
+#     amount that does not fit ends the run with a message;
 #   - a missing file, a file without read permission, a directory, a
 #     binary file cut in the middle of a record, a malformed line, a field
 #     that is not a number (empty, a wrong character with its position,
@@ -88,17 +91,35 @@ expect_failure 1 "sign.csv:2: field 1 is not a number: character 1 of '-1'" ./bt
 printf 'ts,open,high,low,close,volume\n1,2.5,3,2,2.5,1e3\n' > exponent.csv
 expect_failure 1 "exponent.csv:2: field 6 is not a number: character 2 of '1e3'" ./bt_debug run exponent.csv out_x
 printf 'ts,open,high,low,close,volume\n1,2.5,3,2,2.50001,10\n' > decimals.csv
-expect_failure 1 "decimals.csv:2: field 5 is not a number: character 7 of '2.50001'" ./bt_debug run decimals.csv out_x
-printf 'ts,open,high,low,close,volume\n1,2.5,3.,2,2.5,10\n' > point.csv
-expect_failure 1 "point.csv:2: field 3 is not a number: character 3 of '3.'" ./bt_debug run point.csv out_x
-printf 'ts,open,high,low,close,volume\n1,.5,3,2,2.5,10\n' > nowhole.csv
-expect_failure 1 "nowhole.csv:2: field 2 is not a number: character 1 of '.5'" ./bt_debug run nowhole.csv out_x
+# A price is a Decimal with four places: a fifth decimal is refused, not rounded.
+expect_failure 1 "decimals.csv:2: field 5 is out of range: '2.50001'" ./bt_debug run decimals.csv out_x
+printf 'ts,open,high,low,close,volume\n1,2.5,3,2,2.5e,10\n' > stops.csv
+expect_failure 1 "stops.csv:2: field 5 is not a number: character 5 of '2.5e'" ./bt_debug run stops.csv out_x
+printf 'ts,open,high,low,close,volume\n1,2.5,3,2,2.5 5,10\n' > space.csv
+expect_failure 1 "space.csv:2: field 5 is not a number: character 5 of '2.5 5'" ./bt_debug run space.csv out_x
+printf 'ts,open,high,low,close,volume\n1,2.5,3,-2,2.5,10\n' > negative.csv
+expect_failure 1 "negative.csv:2: a price is not positive" ./bt_debug run negative.csv out_x
+# Every spelling Decimal.parse reads is a price, and is written with four places.
+printf 'ts,open,high,low,close,volume\n1,2.5,3.,.5,25e-1,10\n2,2.50,+3,0.5000,0.25E1,10\n' > forms.csv
+./bt_debug run forms.csv out_forms >/dev/null || fail "a price written as 3., .5 or 25e-1 is refused"
+printf 'ts,equity\n1,1000000.0000\n2,1000000.0000\n' | cmp - out_forms/equity.csv || fail "the equity of forms.csv"
+./bt_debug pack forms.csv forms.bin >/dev/null
+./bt_debug run forms.bin out_forms_bin >/dev/null
+cmp out_forms/summary.txt out_forms_bin/summary.txt || fail "forms.csv differs between text and binary"
 printf 'ts,open,high,low,close,volume\n1,2.5,3,2,2.5,10\n1234567890123456789,2.5,3,2,2.5,10\n' > large.csv
 expect_failure 1 "large.csv:3: field 1 is out of range: '1234567890123456789'" ./bt_debug run large.csv out_x
 printf 'ts,open,high,low,close,volume\n1,2.5,900000000000001,2,2.5,10\n' > price.csv
 expect_failure 1 "price.csv:2: field 3 is out of range: '900000000000001'" ./bt_debug run price.csv out_x
 printf 'ts,open,high,low,close,volume\n1,2.5,900000000000000.9999,2,2.5,10\n' > most.csv
 ./bt_debug run most.csv out_most >/dev/null || fail "the largest price is refused"
+./bt_debug pack most.csv most.bin >/dev/null || fail "the largest price is not packed"
+./bt_debug run most.bin out_most_bin >/dev/null
+cmp out_most/equity.csv out_most_bin/equity.csv || fail "the largest price differs between text and binary"
+# An order whose value has more digits than a Decimal holds ends the run
+# with a message, from both builds; the amount is never wrapped.
+printf 'ts,open,high,low,close,volume\n1,1,1,1,1,10\n2,2,2,2,2,10\n3,900000000000000,900000000000000,900000000000000,900000000000000,10\n' > huge.csv
+expect_failure 1 "backtester: an amount of money is too large to hold exactly" ./bt_debug run huge.csv out_x 1 2
+expect_failure 1 "backtester: an amount of money is too large to hold exactly" ./bt_release run huge.csv out_x 1 2
 printf 'ts,open,high,low,close,volume\n5,2.5,3,2,2.5,10\n5,2.5,3,2,2.5,10\n' > back.csv
 expect_failure 1 "back.csv:3: the time does not increase" ./bt_debug run back.csv out_x
 printf 'ts,open,high,low,close,volume\n5,2.5,2.4,2,2.5,10\n' > range.csv

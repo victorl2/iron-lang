@@ -384,16 +384,31 @@ object Decimal impl Hashable {
     -- "-0.50", "12", "0.000001". Decimal.parse of it gives back the same
     -- value with the same scale.
     readonly func to_string() -> String {
-        val digits = "{self.coefficient}"
+        var out = StringBuilder.with_capacity(24)
+        self.push_to(out)
+        return out.finish()
+    }
+
+    -- Appends the text to_string() gives to a builder, without a String
+    -- in between: what a program that writes many numbers calls.
+    readonly func push_to(var out: StringBuilder) {
+        if self.negative { out.push_str("-") }
         val p = Int(self.places)
-        var sign = ""
-        if self.negative { sign = "-" }
-        if p == 0 { return "{sign}{digits}" }
-        val n = digits.byte_len()
-        if n <= p {
-            return "{sign}0.{"0".repeat(p - n)}{digits}"
+        if p == 0 {
+            out.push_uint(UInt64(self.coefficient))
+            return
         }
-        return "{sign}{digits.byte_slice(0, n - p)}.{digits.byte_slice(n - p, n)}"
+        val unit = DECIMAL_POW10[p]
+        val fraction = self.coefficient % unit
+        out.push_uint(UInt64(self.coefficient / unit))
+        out.push_str(".")
+        -- the zeros between the point and the first digit of the fraction
+        var width = p - 1
+        while width > 0 and fraction < DECIMAL_POW10[width] {
+            out.push_str("0")
+            width -= 1
+        }
+        out.push_uint(UInt64(fraction))
     }
 
     -- The sum, exactly, with the larger of the two scales.

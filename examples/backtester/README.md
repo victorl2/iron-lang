@@ -14,9 +14,15 @@ iron build --release backtester.iron
 
 What it shows:
 
-- **Exact money.** Prices and cash are `Int` values counted in ticks of
-  1/10000. Text such as `100.0946` is parsed to ticks and printed from
-  ticks without a `Float` in between, so no sum of money is rounded.
+- **Exact money.** Prices and cash are `Decimal` values with four places
+  (`import decimal`). Text such as `100.0946` is parsed and printed
+  without a `Float` in between, sums and products are exact, and the one
+  result that is rounded says how: the commission is
+  `value.div(Decimal.from_int(10000), 4, RoundingMode.Ceiling)`. Every
+  operation that could exceed what a `Decimal` holds returns a `Result`,
+  and `try` passes it up, so an order too large to compute ends the run
+  with a message instead of a wrapped amount. A price with a fifth
+  decimal is refused, not rounded.
 - **The same bytes every time.** The output of a run depends only on its
   input: it is identical between runs, between a debug and a `--release`
   build, and between bars read as text and as binary records. The test
@@ -31,10 +37,12 @@ What it shows:
   standard error with exit status 1 (`letter.csv:3: field 4 is not a
   number: character 3 of '2.x'`); nothing is ignored and nothing panics.
 - **Parsing at speed.** The text is scanned once as bytes (`text.bytes()`),
-  without a `String` per line or per field. Binary records are read with
-  `load_u64_le_or`.
+  without a `String` per line; each price is handed to `Decimal.parse`.
+  Binary records hold a price as its count of ticks, read with
+  `load_u64_le_or` and `Decimal.from_scaled`.
 - **Output of any size.** Text is built in a `StringBuilder` and appended
-  to the file a megabyte at a time.
+  to the file a megabyte at a time; a `Decimal` is written into it with
+  `push_to`, without a `String` per number.
 
 Limits that come from the standard library today: a file is read whole
 into one `String`, so the input must fit in memory and be smaller than

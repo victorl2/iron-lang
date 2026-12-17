@@ -6,15 +6,17 @@
 --                                            run the strategy; write OUT_DIR/trades.csv,
 --                                            OUT_DIR/equity.csv and OUT_DIR/summary.txt
 --
--- Every price and every amount of money is an Int counted in ticks of
--- 1/10000 of the currency unit: sums of money are exact, and the output is
+-- Every price and every amount of money is a Decimal with four places
+-- (ticks of 1/10000 of the currency unit): sums of money are exact, a
+-- result that is rounded says how (the commission, upward), an amount too
+-- large to hold is an error and never a wrapped number, and the output is
 -- the same bytes on every run, on every machine and in every build mode.
 -- Float is used only for the two statistics at the end of the summary.
 --
 -- Bars as text: a header line, then `ts,open,high,low,close,volume` with
 -- ts in seconds since the Unix epoch and prices with up to four decimals.
 -- Bars as binary: records of six little-endian 64-bit integers (48 bytes),
--- the same fields with prices in ticks.
+-- the same fields with prices as a count of ticks.
 --
 -- Every failure is a value that says what went wrong: a file that cannot
 -- be read or written is an IOError (missing, a directory, no permission,
@@ -22,21 +24,24 @@
 -- character that is wrong, out of range), and a file whose contents are
 -- not bars names the line or the record. Each is reported on standard
 -- error with exit status 1; a wrong command line with exit status 2.
+import decimal
 import io
 import math
 import os
 
 val TICKS = 10000
+-- The places of a price and of an amount of money: 1 / TICKS.
+val PLACES = 4
 val RECORD_BYTES = 48
 val CHUNK_BYTES = 1048576
 val MAX_FILE_BYTES = 4294967294
 
 object Bar {
     val ts: Int
-    val open: Int
-    val high: Int
-    val low: Int
-    val close: Int
+    val open: Decimal
+    val high: Decimal
+    val low: Decimal
+    val close: Decimal
     val volume: Int
 }
 
@@ -56,15 +61,15 @@ object Trade {
     val ts: Int
     val buy: Bool
     val quantity: Int
-    val price: Int
-    val commission: Int
-    val cash_after: Int
+    val price: Decimal
+    val commission: Decimal
+    val cash_after: Decimal
 }
 
 object Outcome {
     val trades: [Trade]
-    val equity: [Int]
-    val peak_drawdown: Int
+    val equity: [Decimal]
+    val peak_drawdown: Decimal
     val mean_return: Float
     val deviation: Float
 }
@@ -96,70 +101,21 @@ func parse_digits(b: Bytes, start: Int, end: Int) -> Result[Int, ParseError] {
     return Result.Ok(n)
 }
 
--- A price `123`, `123.4` .. `123.4567` in bytes [start, end) as ticks. No
--- Float is involved: 0.1 is exactly 1000 ticks. A fifth decimal is Invalid
--- at its position, and so is the end of a price that stops at its point.
-func parse_ticks(b: Bytes, start: Int, end: Int) -> Result[Int, ParseError] {
-    var dot = start
-    while dot < end and b[dot] != UInt8(46) {
-        dot += 1
-    }
-    if dot == start and dot < end {
-        return Result.Err(ParseError.Invalid(0))
-    }
-    val whole = try parse_digits(b, start, dot)
-    if whole > 900000000000000 {
+-- A price as the text of a field: any number Decimal.parse reads, held
+-- with four places. No Float is involved: 0.1 is exactly one tenth. A
+-- price with a fifth decimal, or above the largest one a bar may have, is
+-- out of range: it is refused, not rounded.
+func parse_price(text: String) -> Result[Decimal, ParseError] {
+    val price = try Decimal.parse(text)
+    if price.scale() > PLACES or price.compare(Decimal.from_scaled(9000000000000009999, PLACES)) > 0 {
         return Result.Err(ParseError.OutOfRange)
     }
-    if dot == end {
-        return Result.Ok(whole * TICKS)
-    }
-    val digits = end - dot - 1
-    if digits < 1 {
-        return Result.Err(ParseError.Invalid(end - start))
-    }
-    -- a bad character is reported at its place in the whole price
-    var fraction = match parse_digits(b, dot + 1, min(end, dot + 5)) {
-        Result.Ok(n) -> n
-        Result.Err(why) -> return Result.Err(match why {
-            ParseError.Invalid(at) -> ParseError.Invalid(dot + 1 - start + at)
-            else -> why
-        })
-    }
-    if digits > 4 {
-        return Result.Err(ParseError.Invalid(dot + 5 - start))
-    }
-    var pad = digits
-    while pad < 4 {
-        fraction = fraction * 10
-        pad += 1
-    }
-    return Result.Ok(whole * TICKS + fraction)
+    return Result.Ok(price.rescale(PLACES, RoundingMode.HalfEven).expect("a price within the limit has room for four places"))
 }
 
--- Field `column` of a line of bars: the time and the volume are whole
--- numbers, the four between them are prices.
-func parse_field(b: Bytes, column: Int, start: Int, end: Int) -> Result[Int, ParseError] {
-    if column == 0 or column == 5 {
-        return parse_digits(b, start, end)
-    }
-    return parse_ticks(b, start, end)
-}
-
--- Ticks as a decimal with exactly four places: 1000946 is "100.0946".
-func push_ticks(var out: StringBuilder, ticks: Int) {
-    var t = ticks
-    if t < 0 {
-        out.push_str("-")
-        t = 0 - t
-    }
-    out.push_int(t / TICKS)
-    out.push_str(".")
-    val fraction = t % TICKS
-    if fraction < 1000 { out.push_str("0") }
-    if fraction < 100 { out.push_str("0") }
-    if fraction < 10 { out.push_str("0") }
-    out.push_int(fraction)
+-- A price as the Int of a binary record: its count of ticks.
+func ticks_of(price: Decimal) -> Int {
+    return price.to_scaled(PLACES, RoundingMode.HalfEven).expect("a price made from the Int of a record fits one")
 }
 
 func push_i64_le(var out: StringBuilder, value: Int) {
@@ -265,10 +221,10 @@ func writer_flush(var w: Writer, var out: StringBuilder, all: Bool) {
 -- ── Bars ────────────────────────────────────────────────────────────────
 
 func bar_error(b: Bar) -> String {
-    if b.low > b.open or b.low > b.close or b.high < b.open or b.high < b.close {
+    if b.low.compare(b.open) > 0 or b.low.compare(b.close) > 0 or b.high.compare(b.open) < 0 or b.high.compare(b.close) < 0 {
         return "high and low do not bracket open and close"
     }
-    if b.low <= 0 {
+    if b.low.is_negative() or b.low.is_zero() {
         return "a price is not positive"
     }
     if b.volume < 0 {
@@ -289,7 +245,10 @@ func load_csv(path: String, text: String) -> Result[[Bar], LoadError] {
         pos += 1
     }
     pos += 1
-    var field = [0, 0, 0, 0, 0, 0]
+    var ts = 0
+    var volume = 0
+    val none = Decimal.from_int(0)
+    var price = [none, none, none, none]
     while pos < n {
         line += 1
         var end = pos
@@ -312,9 +271,20 @@ func load_csv(path: String, text: String) -> Result[[Bar], LoadError] {
                 if column > 5 {
                     return Result.Err(LoadError.BadBars("{path}:{line}", "more than 6 fields"))
                 }
-                field[column] = match parse_field(b, column, start, i) {
-                    Result.Ok(value) -> value
-                    Result.Err(why) -> return Result.Err(LoadError.BadNumber(path, line, column + 1, text.byte_slice(start, i), why))
+                -- the time and the volume are whole numbers, the four
+                -- fields between them are prices
+                if column == 0 or column == 5 {
+                    val whole = match parse_digits(b, start, i) {
+                        Result.Ok(value) -> value
+                        Result.Err(why) -> return Result.Err(LoadError.BadNumber(path, line, column + 1, text.byte_slice(start, i), why))
+                    }
+                    if column == 0 { ts = whole } else { volume = whole }
+                } else {
+                    val written = text.byte_slice(start, i)
+                    price[column - 1] = match parse_price(written) {
+                        Result.Ok(value) -> value
+                        Result.Err(why) -> return Result.Err(LoadError.BadNumber(path, line, column + 1, written, why))
+                    }
                 }
                 column += 1
                 start = i + 1
@@ -324,7 +294,7 @@ func load_csv(path: String, text: String) -> Result[[Bar], LoadError] {
         if column != 6 {
             return Result.Err(LoadError.BadBars("{path}:{line}", "{column} fields where 6 are expected"))
         }
-        val bar = Bar(field[0], field[1], field[2], field[3], field[4], field[5])
+        val bar = Bar(ts, price[0], price[1], price[2], price[3], volume)
         val wrong = bar_error(bar)
         if wrong != "" {
             return Result.Err(LoadError.BadBars("{path}:{line}", wrong))
@@ -351,10 +321,10 @@ func load_binary(path: String, data: String) -> Result[[Bar], LoadError] {
     while offset < n {
         val bar = Bar(
             Int.from_bits(UInt(b.load_u64_le_or(offset, UInt8(0)))),
-            Int.from_bits(UInt(b.load_u64_le_or(offset + 8, UInt8(0)))),
-            Int.from_bits(UInt(b.load_u64_le_or(offset + 16, UInt8(0)))),
-            Int.from_bits(UInt(b.load_u64_le_or(offset + 24, UInt8(0)))),
-            Int.from_bits(UInt(b.load_u64_le_or(offset + 32, UInt8(0)))),
+            Decimal.from_scaled(Int.from_bits(UInt(b.load_u64_le_or(offset + 8, UInt8(0)))), PLACES),
+            Decimal.from_scaled(Int.from_bits(UInt(b.load_u64_le_or(offset + 16, UInt8(0)))), PLACES),
+            Decimal.from_scaled(Int.from_bits(UInt(b.load_u64_le_or(offset + 24, UInt8(0)))), PLACES),
+            Decimal.from_scaled(Int.from_bits(UInt(b.load_u64_le_or(offset + 32, UInt8(0)))), PLACES),
             Int.from_bits(UInt(b.load_u64_le_or(offset + 40, UInt8(0)))))
         val record = offset / RECORD_BYTES
         val wrong = bar_error(bar)
@@ -389,65 +359,86 @@ func load_bars(path: String) -> Result[[Bar], LoadError] {
 -- average is above the slow one, flat otherwise. A signal seen at the close
 -- of a bar is filled at the open of the next bar. The averages are compared
 -- as sums (fast_sum * slow > slow_sum * fast), so no division rounds.
+--
+-- Every sum and product of money is a Decimal operation that either is
+-- exact or says it does not fit; `try` hands that to the caller, so a
+-- price too large for the arithmetic ends the run with a message.
 
 val QUANTITY = 100
-val START_CASH = 1000000 * TICKS
--- commission: one hundredth of a percent of the traded value, rounded up
-val COMMISSION_DIVISOR = 10000
 
-func commission(value: Int) -> Int {
-    return (value + COMMISSION_DIVISOR - 1) / COMMISSION_DIVISOR
+func start_cash() -> Decimal {
+    return Decimal.from_scaled(1000000 * TICKS, PLACES)
 }
 
-func run_strategy(bars: [Bar], fast: Int, slow: Int) -> Outcome {
+-- One hundredth of a percent of the traded value, rounded up to a tick.
+func commission(value: Decimal) -> Result[Decimal, DecimalError] {
+    return value.div(Decimal.from_int(10000), PLACES, RoundingMode.Ceiling)
+}
+
+-- One amount over another as a Float, for the statistics. Both are taken
+-- as their count of ticks, which a Float holds exactly up to 2^53, so the
+-- division is the only step that rounds.
+func ratio(part: Decimal, whole: Decimal) -> Result[Float, DecimalError] {
+    val a = try part.to_scaled(PLACES, RoundingMode.HalfEven)
+    val b = try whole.to_scaled(PLACES, RoundingMode.HalfEven)
+    return Result.Ok(Float(a) / Float(b))
+}
+
+func run_strategy(bars: [Bar], fast: Int, slow: Int) -> Result[Outcome, DecimalError] {
     var trades: [Trade] = []
-    var equity: [Int] = []
-    var cash = START_CASH
+    var equity: [Decimal] = []
+    val fast_count = Decimal.from_int(fast)
+    val slow_count = Decimal.from_int(slow)
+    var cash = start_cash()
     var position = 0
     var want_long = false
-    var fast_sum = 0
-    var slow_sum = 0
-    var peak = START_CASH
-    var drawdown = 0
-    var previous = START_CASH
+    var fast_sum = Decimal.from_scaled(0, PLACES)
+    var slow_sum = fast_sum
+    var peak = cash
+    var drawdown = fast_sum
+    var previous = cash
     var sum_r = 0.0
     var sum_r2 = 0.0
     for i in range(bars.len()) {
         val bar = bars[i]
         -- fill the order decided at the previous close
         if want_long and position == 0 {
-            val value = bar.open * QUANTITY
-            val fee = commission(value)
-            cash = cash - value - fee
+            val value = try bar.open.mul(Decimal.from_int(QUANTITY))
+            val fee = try commission(value)
+            cash = try (try cash.sub(value)).sub(fee)
             position = QUANTITY
             trades.push(Trade(bar.ts, true, QUANTITY, bar.open, fee, cash))
         } elif not want_long and position > 0 {
-            val value = bar.open * position
-            val fee = commission(value)
-            cash = cash + value - fee
+            val value = try bar.open.mul(Decimal.from_int(position))
+            val fee = try commission(value)
+            cash = try (try cash.add(value)).sub(fee)
             trades.push(Trade(bar.ts, false, position, bar.open, fee, cash))
             position = 0
         }
-        fast_sum += bar.close
-        slow_sum += bar.close
+        fast_sum = try fast_sum.add(bar.close)
+        slow_sum = try slow_sum.add(bar.close)
         if i >= fast {
-            fast_sum -= bars[i - fast].close
+            fast_sum = try fast_sum.sub(bars[i - fast].close)
         }
         if i >= slow {
-            slow_sum -= bars[i - slow].close
+            slow_sum = try slow_sum.sub(bars[i - slow].close)
         }
         if i >= slow - 1 {
-            want_long = fast_sum * slow > slow_sum * fast
+            val fast_side = try fast_sum.mul(slow_count)
+            val slow_side = try slow_sum.mul(fast_count)
+            want_long = fast_side.compare(slow_side) > 0
         }
-        val now = cash + position * bar.close
+        val held = try bar.close.mul(Decimal.from_int(position))
+        val now = try cash.add(held)
         equity.push(now)
-        if now > peak {
+        if now.compare(peak) > 0 {
             peak = now
         }
-        if peak - now > drawdown {
-            drawdown = peak - now
+        val below = try peak.sub(now)
+        if below.compare(drawdown) > 0 {
+            drawdown = below
         }
-        val r = Float(now - previous) / Float(previous)
+        val r = try ratio(try now.sub(previous), previous)
         sum_r += r
         sum_r2 += r * r
         previous = now
@@ -462,7 +453,7 @@ func run_strategy(bars: [Bar], fast: Int, slow: Int) -> Outcome {
             deviation = Math.sqrt(variance)
         }
     }
-    return Outcome(trades.take(), equity.take(), drawdown, mean, deviation)
+    return Result.Ok(Outcome(trades.take(), equity.take(), drawdown, mean, deviation))
 }
 
 -- ── Commands ────────────────────────────────────────────────────────────
@@ -487,13 +478,13 @@ func command_gen(path: String, rows: Int, seed: Int) {
         val low = max(1, min(open, close) - Int((state >> 30) % UInt64(500)))
         out.push_int(1700000000 + i * 60)
         out.push_str(",")
-        push_ticks(out, open)
+        Decimal.from_scaled(open, PLACES).push_to(out)
         out.push_str(",")
-        push_ticks(out, high)
+        Decimal.from_scaled(high, PLACES).push_to(out)
         out.push_str(",")
-        push_ticks(out, low)
+        Decimal.from_scaled(low, PLACES).push_to(out)
         out.push_str(",")
-        push_ticks(out, close)
+        Decimal.from_scaled(close, PLACES).push_to(out)
         out.push_str(",")
         out.push_int(Int((state >> 40) % UInt64(100000)) + 1)
         out.push_str("\n")
@@ -519,10 +510,10 @@ func pack_bars(bars: [Bar], destination: String) {
     var out = StringBuilder.with_capacity(CHUNK_BYTES + 256)
     for bar in bars {
         push_i64_le(out, bar.ts)
-        push_i64_le(out, bar.open)
-        push_i64_le(out, bar.high)
-        push_i64_le(out, bar.low)
-        push_i64_le(out, bar.close)
+        push_i64_le(out, ticks_of(bar.open))
+        push_i64_le(out, ticks_of(bar.high))
+        push_i64_le(out, ticks_of(bar.low))
+        push_i64_le(out, ticks_of(bar.close))
         push_i64_le(out, bar.volume)
         writer_flush(w, out, false)
     }
@@ -544,8 +535,14 @@ func command_run(source: String, directory: String, fast: Int, slow: Int) {
 }
 
 func run_bars(bars: [Bar], directory: String, fast: Int, slow: Int) {
-    val result = run_strategy(bars, fast, slow)
+    match run_strategy(bars, fast, slow) {
+        Result.Ok(result) -> { write_outcome(bars, result, directory, fast, slow) }
+        -- NotFinite is never produced here: no amount comes from a Float.
+        Result.Err(_) -> { fail("an amount of money is too large to hold exactly (more than 19 digits)") }
+    }
+}
 
+func write_outcome(bars: [Bar], result: Outcome, directory: String, fast: Int, slow: Int) {
     match IO.create_dir(directory) {
         Result.Ok(_) -> {}
         Result.Err(e) -> { fail("cannot create the directory {io_reason(e)}") }
@@ -563,11 +560,11 @@ func run_bars(bars: [Bar], directory: String, fast: Int, slow: Int) {
         }
         out.push_int(t.quantity)
         out.push_str(",")
-        push_ticks(out, t.price)
+        t.price.push_to(out)
         out.push_str(",")
-        push_ticks(out, t.commission)
+        t.commission.push_to(out)
         out.push_str(",")
-        push_ticks(out, t.cash_after)
+        t.cash_after.push_to(out)
         out.push_str("\n")
         writer_flush(trades, out, false)
     }
@@ -581,7 +578,7 @@ func run_bars(bars: [Bar], directory: String, fast: Int, slow: Int) {
     for i in range(bars.len()) {
         out.push_int(bars[i].ts)
         out.push_str(",")
-        push_ticks(out, result.equity[i])
+        result.equity[i].push_to(out)
         out.push_str("\n")
         writer_flush(curve, out, false)
     }
@@ -590,22 +587,24 @@ func run_bars(bars: [Bar], directory: String, fast: Int, slow: Int) {
         fail(curve.failed)
     }
 
-    var final_equity = START_CASH
+    var final_equity = start_cash()
     if bars.len() > 0 {
         final_equity = result.equity[bars.len() - 1]
     }
+    -- Both amounts have four places and at most 19 digits each way.
+    val profit = final_equity.sub(start_cash()).expect("the profit of a run that held its equity")
     var summary = writer_open(IO.join_path(directory, "summary.txt"))
     out.push_str("bars {bars.len()}\n")
     out.push_str("fast {fast} slow {slow}\n")
     out.push_str("trades {result.trades.len()}\n")
     out.push_str("start_equity ")
-    push_ticks(out, START_CASH)
+    start_cash().push_to(out)
     out.push_str("\nfinal_equity ")
-    push_ticks(out, final_equity)
+    final_equity.push_to(out)
     out.push_str("\nprofit ")
-    push_ticks(out, final_equity - START_CASH)
+    profit.push_to(out)
     out.push_str("\nmax_drawdown ")
-    push_ticks(out, result.peak_drawdown)
+    result.peak_drawdown.push_to(out)
     out.push_str("\nmean_bar_return {result.mean_return}\n")
     out.push_str("bar_return_deviation {result.deviation}\n")
     writer_flush(summary, out, true)

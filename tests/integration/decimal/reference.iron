@@ -67,6 +67,11 @@ func run_case(f: [String]) -> String {
                 -- the same scale.
                 val again = dec(v.to_string())
                 if again.compare(v) != 0 or again.scale() != v.scale() { return "does not read back" }
+                -- push_to appends the same text.
+                var out = StringBuilder.new()
+                out.push_str("<")
+                v.push_to(out)
+                if out.finish() != "<{v}" { return "push_to differs from to_string" }
             }
             Result.Err(_) -> {}
         }
