@@ -1,0 +1,18 @@
+-- @expected-error: E0220
+-- view_mut() of a list of interface values is rejected like view() (#2203).
+interface Shape {
+    readonly func area() -> Int
+}
+object Circle impl Shape {
+    val r: Int
+    readonly func area() -> Int { return self.r }
+}
+object Square impl Shape {
+    val s: Int
+    readonly func area() -> Int { return self.s }
+}
+func main() {
+    var xs: [Shape] = [Circle(3), Square(4)]
+    val w = xs.view_mut()
+    println("{w.len()}")
+}

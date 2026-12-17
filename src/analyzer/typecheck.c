@@ -7474,6 +7474,34 @@ static bool intr_argc(TypeCtx *ctx, Iron_MethodCallExpr *mc, int n,
     return false;
 }
 
+/* A list of interface values keeps its elements by implementor: it has no
+ * one buffer of whole interface values for a view to point at, and the C
+ * of `xs.view()` did not compile (#2203). `view()`, `view_mut()` and the
+ * lending of such a list to a view parameter are rejected; a fixed array
+ * and a bounded vector hold whole values and keep their views. Returns
+ * true when it reported; the call keeps its view type, so that one error
+ * is reported and not one more for each use of the view. */
+static bool intr_reject_iface_list_view(TypeCtx *ctx, const Iron_Type *list_t, Iron_Span span,
+                                        const char *method, const Iron_Type *param_t) {
+    if (!list_t || list_t->kind != IRON_TYPE_ARRAY || list_t->array.size >= 0 ||
+        list_t->array.is_bounded || !list_t->array.elem ||
+        list_t->array.elem->kind != IRON_TYPE_INTERFACE)
+        return false;
+    char msg[320];
+    if (param_t)
+        snprintf(msg, sizeof(msg),
+                 "'%s' cannot be lent to a '%s' parameter: a list of interface values has no view",
+                 iron_type_to_string(list_t, ctx->arena), iron_type_to_string(param_t, ctx->arena));
+    else
+        snprintf(msg, sizeof(msg), "'%s' is not available for '%s': a list of interface values has no view",
+                 method, iron_type_to_string(list_t, ctx->arena));
+    emit_error(ctx, IRON_ERR_NO_SUCH_METHOD, span, msg,
+               param_t ? "declare the parameter as the list type, or pass a fixed array or a bounded vector"
+                       : "loop over the list itself (`for x in xs`) or index it; a fixed array "
+                         "and a bounded vector of interface values have views");
+    return true;
+}
+
 /* A call argument whose parameter is a view: a String (for Bytes), a list
  * or fixed array of the element type, or a ViewMut (for a View) is lent
  * as a view, as lists are lent to list parameters. The argument node is
@@ -7491,6 +7519,7 @@ static bool intr_coerce_view_arg(TypeCtx *ctx, Iron_Node **slot, Iron_Type *para
     } else if (at->kind == IRON_TYPE_ARRAY && at->array.elem &&
                iron_type_equals(at->array.elem, param_t->view.elem)) {
         if (param_t->view.is_mut) return false;   /* write access is spelled .view_mut() */
+        intr_reject_iface_list_view(ctx, at, (*slot)->span, "view", param_t);
         id = IRON_INTR_LIST_VIEW; method = "view";
     } else if (at->kind == IRON_TYPE_VIEW && at->view.is_mut && !param_t->view.is_mut &&
                iron_type_equals(at->view.elem, param_t->view.elem)) {
@@ -7928,9 +7957,11 @@ static Iron_Type *check_intrinsic_method(TypeCtx *ctx, Iron_MethodCallExpr *mc,
             return intr_finish(mc, info->id, iron_type_make_view(ctx->arena, u8_t, false));
         case IRON_INTR_LIST_VIEW:
             if (!intr_argc(ctx, mc, 0, info)) return intr_error(mc);
+            intr_reject_iface_list_view(ctx, recv_t, mc->span, "view", NULL);
             return intr_finish(mc, info->id, iron_type_make_view(ctx->arena, elem, false));
         case IRON_INTR_LIST_VIEW_MUT:
             if (!intr_argc(ctx, mc, 0, info)) return intr_error(mc);
+            intr_reject_iface_list_view(ctx, recv_t, mc->span, "view_mut", NULL);
             check_array_mutable(ctx, mc->object, mc->span, "take a writable view of");
             return intr_finish(mc, info->id, iron_type_make_view(ctx->arena, elem, true));
         case IRON_INTR_LIST_SPARE:
