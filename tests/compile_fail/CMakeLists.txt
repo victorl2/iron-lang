@@ -60,7 +60,8 @@ if(NOT WIN32)
     )
     set_tests_properties(test_enum_eq_positions PROPERTIES
         LABELS "integration;compile-fail")
-    # E0202: a match arm of the wrong kind, once, at the arm (#1550).
+    # A match arm of the wrong kind (E0202, #1550) or an integer arm that is
+    # not a constant (E0349, #1602), once, at the arm.
     add_test(
         NAME test_match_arm_positions
         COMMAND ${CMAKE_SOURCE_DIR}/tests/compile_fail/match_arm_positions.sh

@@ -1,5 +1,6 @@
 #!/bin/bash
-# A match arm that cannot be of the subject's kind (#1550, manual 4.7): every
+# A match arm that cannot be of the subject's kind (#1550) or is an integer
+# that is not a constant (#1602, manual 4.7): every
 # match_arm_*.iron fixture that marks lines with `// E<code>` must be rejected
 # with exactly that one error on each marked line and no other, so that a
 # binding of the rejected arm is not reported again in the arm body.

@@ -7,8 +7,6 @@
 -- value (4294967297 on an Int32 ran for 1, -1 on a UInt64 for the maximum).
 -- Whether such an arm is rejected instead is open on #1599; if it is, the
 -- out of range arms here move to a compile_fail fixture.
-enum C { R, G, B }
-
 func wide(n: Int) -> String {
     match n {
         -9223372036854775808 -> { return "min" }
@@ -109,15 +107,6 @@ func u16_arm(n: UInt16) -> String {
     return "unreachable"
 }
 
-func color(c: C) -> String {
-    match c {
-        4294967297 -> { return "wide" }
-        2 -> { return "two" }
-        else -> { return "other" }
-    }
-    return "unreachable"
-}
-
 func sum_arm(a: UInt8, b: UInt8) -> String {
     match a + b {
         44 -> { return "44" }
@@ -149,7 +138,6 @@ func main() {
     println("{uint_arm(4294967296)} {uint_arm(0)}")
     println("{i16_arm(-32768)} {i16_arm(0)}")
     println("{u16_arm(65535)} {u16_arm(0)}")
-    println("{color(C.R)} {color(C.G)} {color(C.B)}")
     println("{sum_arm(200, 100)} {sum_arm(1, 2)}")
     println("{returns_only(0)} {returns_only(1)}")
 }

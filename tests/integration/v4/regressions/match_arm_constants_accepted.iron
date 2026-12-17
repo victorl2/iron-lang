@@ -1,0 +1,108 @@
+-- Constant arms of an integer subject stay accepted when arms that are not
+-- constants are rejected (#1602):
+-- the bounds of every width, hexadecimal and binary literals, constant
+-- expressions, and a match that gives a value.
+func i8(n: Int8) -> String {
+    match n {
+        -128 -> { return "min" }
+        127 -> { return "max" }
+        8 - 5 -> { return "three" }
+        0 - 1 -> { return "minus one" }
+        else -> return "other"
+    }
+    return "unreachable"
+}
+
+func u8(n: UInt8) -> String {
+    match n {
+        0 -> return "min"
+        255 -> return "max"
+        0x7F + 1 -> return "high bit"
+        0b11 -> return "three"
+        else -> return "other"
+    }
+    return "unreachable"
+}
+
+func i16(n: Int16) -> String {
+    match n {
+        -32768 -> return "min"
+        32767 -> return "max"
+        else -> return "other"
+    }
+    return "unreachable"
+}
+
+func u16(n: UInt16) -> String {
+    match n {
+        65535 -> return "max"
+        1 << 15 -> return "high bit"
+        else -> return "other"
+    }
+    return "unreachable"
+}
+
+func i32(n: Int32) -> String {
+    match n {
+        -2147483648 -> return "min"
+        2147483647 -> return "max"
+        else -> return "other"
+    }
+    return "unreachable"
+}
+
+func u32(n: UInt32) -> String {
+    match n {
+        4294967295 -> return "max"
+        0xFFFF * 2 -> return "product"
+        else -> return "other"
+    }
+    return "unreachable"
+}
+
+func i64(n: Int) -> String {
+    match n {
+        -9223372036854775807 - 1 -> return "min"
+        9223372036854775807 -> return "max"
+        6 / 2 % 2 -> return "one"
+        else -> return "other"
+    }
+    return "unreachable"
+}
+
+func u64(n: UInt64) -> String {
+    match n {
+        9223372036854775807 -> return "large"
+        0 -> return "min"
+        else -> return "other"
+    }
+    return "unreachable"
+}
+
+func value(n: Int) -> Int {
+    val r = match n {
+        -1 -> 10
+        2 * 3 -> 60
+        else -> 0
+    }
+    return r
+}
+
+func main() {
+    val a: Int8 = -128
+    val b: Int8 = 127
+    val c: Int8 = 3
+    val d: Int8 = -1
+    println("{i8(a)} {i8(b)} {i8(c)} {i8(d)} {i8(5)}")
+    println("{u8(0)} {u8(255)} {u8(128)} {u8(3)} {u8(9)}")
+    val e: Int16 = -32768
+    println("{i16(e)} {i16(32767)} {i16(1)}")
+    println("{u16(65535)} {u16(32768)} {u16(1)}")
+    val f: Int32 = -2147483648
+    println("{i32(f)} {i32(2147483647)} {i32(1)}")
+    println("{u32(4294967295)} {u32(131070)} {u32(1)}")
+    val g = -9223372036854775807 - 1
+    println("{i64(g)} {i64(9223372036854775807)} {i64(1)} {i64(2)}")
+    println("{u64(9223372036854775807)} {u64(0)} {u64(1)}")
+    println("{value(6)} {value(-1)} {value(4)}")
+}

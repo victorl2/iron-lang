@@ -1,0 +1,11 @@
+// #1602: the arms of a match that gives a value follow the same rule.
+func main() {
+    val n = 3
+    val m = 3
+    val x = match n {
+        m -> 1          // E0349
+        4 -> 2
+        else -> 0
+    }
+    println("{x}")
+}

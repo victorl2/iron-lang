@@ -1,0 +1,21 @@
+// #1602: an integer is not an arm of a payload enum subject, nor of an
+// instance of a generic enum. It used to be accepted and never matched.
+enum P { A(Int), B }
+enum Opt[T] { Some(T), None }
+
+func main() {
+    val p = P.B
+    val u: UInt8 = 1
+    match p {
+        1 -> { println("one") }        // E0202
+        u -> { println("binding") }    // E0202
+        P.A(v) -> { println("{v}") }
+        else -> { println("other") }
+    }
+    val o: Opt[Int] = Opt.Some(1)
+    match o {
+        1 -> { println("one") }        // E0202
+        Opt.Some(v) -> { println("{v}") }
+        else -> { println("other") }
+    }
+}

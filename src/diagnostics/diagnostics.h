@@ -779,6 +779,9 @@ void iron_diag_set_user_start_line(uint32_t line);
 #define IRON_ERR_MATCH_ARM_NO_VALUE       397   /* an arm of a match that gives a value ends in a statement, is empty, or gives nothing */
 #define IRON_ERR_MATCH_VALUE_PLACE        398   /* a match gives a value where it cannot: right of and/or, a while or elif condition, a deferred expression, outside a function body */
 #define IRON_ERR_MATCH_VALUE_ORDER        399   /* an operand evaluated before a value match in the same statement could be changed by the match */
+/* An integer arm of an integer match subject that is not an integer
+ * literal or a constant expression with a value (#1602). */
+#define IRON_ERR_MATCH_ARM_NOT_CONSTANT   349
 /* A use, as the tested type, of a binding that `x is T` does not narrow
  * (#2022): a global `var`, a `var` a closure captures, or a `var` parameter
  * (it names the caller's variable). Other code can replace such a binding

@@ -1,0 +1,16 @@
+// #1602: an integer is not an arm of an enum subject. On a plain enum a
+// literal arm used to match the variant with that value, although `c == 1`
+// is E0202, and any other integer arm never matched.
+enum C { R, G }
+
+func main() {
+    val c = C.G
+    val k = 1
+    match c {
+        1 -> { println("one") }        // E0202
+        k -> { println("binding") }    // E0202
+        0 + 1 -> { println("sum") }    // E0202
+        C.R -> { println("red") }
+        else -> { println("other") }
+    }
+}

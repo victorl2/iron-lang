@@ -1877,7 +1877,11 @@ Patterns:
   `Void` (`Ok` of a `Result[Void, E]`) is skipped with `_`; binding it to a
   name is `E0388`.
 - An integer literal (or constant expression) matches that value of an
-  integer subject; an `else` arm is then required (`E0224`).
+  integer subject; an `else` arm is then required (`E0224`).<!-- unreleased -->
+  Any other expression of an integer type (a binding, a top level `val`, a
+  call, `n + 1`) is not a constant and is not an arm (`E0349`), nor is a
+  constant expression without a value (`1 / 0`): compare such a value with
+  `if`.<!-- /unreleased -->
 - For an interface subject, `Type(name)` matches when the value holds a
   `Type` and binds it as `name`, giving access to the object's fields. The
   arm takes a single name; a nested pattern in its place is an error (`E0202`).
@@ -1891,7 +1895,8 @@ An arm must be a pattern of the subject's kind: a variant pattern on an
 integer subject, or an arm of any other type that is not an integer
 (`String`, `Float`, `Bool`, `null`, another enum) on an integer or enum
 subject, is a type error (`E0202`). On an enum subject a pattern written
-without its qualifier must name one of the subject's variants (`E0228`).
+without its qualifier must name one of the subject's variants (`E0228`).<!-- unreleased -->
+An integer arm on an enum subject is a type error as well (`E0202`).<!-- /unreleased -->
 
 A match on an enum or interface must cover every variant or implementor,
 or have an `else` arm (`E0224`); an arm that can never match is an error
@@ -10419,6 +10424,7 @@ codes cited in this manual:
 | E0393 | a `//iron:noborrow` without the reason, or the issue, the package asks for (6.9.18) |
 | E0394 | under the ratchet, a `//iron:noborrow` on code the checker finds nothing in (6.9.18) |
 | <!-- unreleased -->E0395 | a function with a `var` parameter used as a value, or a lambda with a `var` parameter (2.5, 5.2)<!-- /unreleased --> |
+| <!-- unreleased -->E0349 | an integer arm of an integer match subject is not a constant (4.7)<!-- /unreleased --> |
 | <!-- unreleased -->E0396 | the arms of a match that gives a value give different types (4.7.1)<!-- /unreleased --> |
 | <!-- unreleased -->E0397 | an arm of a match that gives a value ends in a statement or is empty, or no arm gives a value (4.7.1)<!-- /unreleased --> |
 | <!-- unreleased -->E0398 | a match gives a value where it cannot: right of `and` / `or`, a `while` or `elif` condition, a deferred expression, outside a function body (4.7.1)<!-- /unreleased --> |
