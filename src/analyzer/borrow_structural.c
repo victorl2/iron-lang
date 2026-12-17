@@ -3180,7 +3180,9 @@ static void report_block(Structural *c, const Iron_Node *at, const Iron_Node *bl
                                     : "a pointer to one of its elements is in use");
     iron_borrow_violation_labeled(
         c->fn, c->arena, c->diags, IRON_ERR_BORROW_STRUCTURAL, at->span, msg, label, hold->span,
-        hold->kind == HOLD_FOR ? "iterated here" : "this element is borrowed until the call returns",
+        element ? ELEMENT_LABEL
+                : hold->kind == HOLD_FOR ? "iterated here"
+                                         : "this element is borrowed until the call returns",
         hold->kind == HOLD_FOR
             ? "make, copy and end such values before or after the loop, or loop over a `copy()`"
               " of the list or over indices with `while`"
