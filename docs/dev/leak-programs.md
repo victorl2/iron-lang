@@ -60,7 +60,11 @@ fails the run instead of hanging it. The runner makes the certificate the
 in `LEAK_TMP`, runs the programs that use the network one at a time, and
 names a program it had to skip (no `openssl`, no ml backend, no free port).
 A module program runs a tenth of the rounds of the others: a round is a
-file written and read back or a connection made and closed.
+file written and read back or a connection made and closed. The `websocket`
+program runs a quarter of that (`rounds_divisor` in `leak_modules.py`): a
+round of it is 0.32 s on loopback while every echo waits 82 ms (#1948), so
+the 20000 rounds of the nightly size would be 107 minutes. The divisor goes
+with the fix of #1948.
 
 ```sh
 python3 tests/leaks/leak_gen.py --list          # the fixed programs
@@ -86,7 +90,7 @@ of the objects that have a `drop` block and `dropped` the runs of it.
 python3 tests/leaks/leak_run.py build/ironc /tmp/leaks --quick     # seconds
 python3 tests/leaks/leak_run.py build/ironc /tmp/leaks --suite     # minutes: the network programs take most of it
 python3 tests/leaks/leak_run.py build/ironc /tmp/leaks --modules   # the module programs alone
-python3 tests/leaks/leak_run.py build/ironc /tmp/leaks --nightly   # about twenty minutes
+python3 tests/leaks/leak_run.py build/ironc /tmp/leaks --nightly   # hours: the network programs alone take 70 minutes
 python3 tests/leaks/leak_run.py build/ironc /tmp/leaks --kinds l_o_res,strings --iters 1000000 --each
 ```
 
@@ -101,12 +105,20 @@ python3 tests/leaks/leak_run.py build/ironc /tmp/leaks --kinds l_o_res,strings -
 4. Under valgrind (when installed): no block definitely or indirectly lost
    at exit, no invalid read, write or free.
 
-When a run of all scenarios fails, each scenario is run alone and the ones
-that fail are named. `--self-test` builds a program that leaks on purpose
+When a run of all scenarios fails, the failure is printed at once, then
+each scenario is run alone and the ones that fail are named. When the
+failure was a run that did not end, the scenarios are run alone at a
+fiftieth of the size, which is enough to name one that hangs. `--self-test` builds a program that leaks on purpose
 in three ways and fails unless every one is reported.
 
-No check depends on how fast the machine is: the limits in the runner end
-a hang and nothing else.
+No check depends on how fast the machine is: the limit in the runner
+(`RUN_LIMIT`, two hours for one run) ends a hang and nothing else. It has
+to stay several times the longest run, and the longest runs are the module
+programs at the nightly size. Measured on 2026-12-17, from compiling to the
+end of valgrind, one at a time: `tls` 30 minutes, `websocket` 26 (at its
+quarter), `http_keepalive` 9, `http` 2.5, the other network programs a
+minute or less each. A change that makes a round of one of them slower
+shows here before it shows as a nightly run that does not finish.
 
 ## The tests
 

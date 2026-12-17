@@ -31,7 +31,8 @@ if(NOT WIN32 AND Python3_EXECUTABLE)
     # The long run: 200000 iterations of every fixed program and of forty
     # random kinds, several million create and drop steps for each family
     # of scenarios, with the resident memory compared between a quarter of
-    # the run and its end. About twenty minutes on six processors, so it is
+    # the run and its end. More than an hour (the network programs run one
+    # at a time and take 70 minutes), so it is
     # registered for the configuration `Nightly` only:
     #   ctest --test-dir build -C Nightly -R test_leak_programs_nightly
     add_test(NAME test_leak_programs_nightly
