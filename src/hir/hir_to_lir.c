@@ -1800,8 +1800,11 @@ static bool operand_split_element(const IronHIR_Expr *e) {
     if (e && e->kind == IRON_HIR_EXPR_INDEX) {
         list = e->index.array;
     } else if (e && e->kind == IRON_HIR_EXPR_METHOD_CALL && e->method_call.method &&
-               strcmp(e->method_call.method, "get") == 0 && e->method_call.arg_count == 1) {
-        list = e->method_call.object;       /* `xs.get(i)` is `xs[i]` */
+               (strcmp(e->method_call.method, "get") == 0 ||
+                strcmp(e->method_call.method, "get_unchecked") == 0) &&
+               e->method_call.arg_count == 1) {
+        /* `xs.get(i)` and `xs.get_unchecked(i)` are `xs[i]` */
+        list = e->method_call.object;
     }
     if (!list) return false;
     const Iron_Type *at = list->type;

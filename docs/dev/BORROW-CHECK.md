@@ -3590,7 +3590,8 @@ place the view of a `for` variable is held by since #2192:
     iron_list_iter_unpin(_hp15);
 
 - Lowering (`note_operand`, `operand_split_element`): the operand is
-  `xs[i]`, `xs.get(i)` (the same read under another name), or the
+  `xs[i]`, `xs.get(i)` or `xs.get_unchecked(i)` (the same read under
+  another name), or the
   variable of a `for` loop over such a list, whose element is
   `__for_list[__for_at]` (`operand_keep_place`) or, when nothing but the
   loop writes the variable, the read itself (`value_reads_split_element`).

@@ -68,6 +68,11 @@ area 12
 circle 15 4 circle-4
 area 4
 now 50 51 52 53 54
+circle 12 3 circle-3
+area 3
+poly 24 6 6 poly-6
+area 12
+now 6 10 1 7 4
 opt circle 12 circle-3
 opt poly 20 poly-5
 now 2 2 1 12 4

@@ -210,6 +210,11 @@ func main() {
         i += 1
     }
     show()
+    -- `get_unchecked` lends the element as `get` does.
+    refill()
+    go(xs.get_unchecked(0), func() { xs[0] = Square(6) })
+    go(xs.get_unchecked(3), func() { xs[3] = Square(7) })
+    show()
     -- Given to an optional parameter.
     refill()
     opt(xs[0], func() { xs[0] = Square(2) })

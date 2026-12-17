@@ -3715,7 +3715,8 @@ if(Python3_EXECUTABLE)
         # An element of a list of interface values lent by value while it
         # is replaced (#2033): a small and a large implementor, a global
         # list, one behind a handle and one in an element of a list, named
-        # by `xs[i]`, `xs.get(i)` or the variable of a loop. The element is
+        # by `xs[i]`, `xs.get(i)`, `xs.get_unchecked(i)` or the variable of a
+        # loop. The element is
         # held by its entry in the order of the list: a replacement, a
         # `reverse()` and a push within the capacity run and the callee
         # reads what it was lent; `clear`, `remove`, `insert`, growing and

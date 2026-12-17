@@ -5770,7 +5770,8 @@ def area_ifaceelem(g):
     the list: a global, a list behind a handle (`field`), a list in an
     element of a global list (`nested`). `read` is how the element is
     named: `xs[i]` (`index`), at an index a call computes (`computed`),
-    `xs.get(i)` (`get`), the variable of a loop over the list (`forvar`).
+    `xs.get(i)` (`get`), `xs.get_unchecked(i)` (`unchecked`), the variable
+    of a loop over the list (`forvar`).
     `site` is the operation: an argument of a function that runs a
     function value and reads its parameter (`arg`), the same reading
     through a type match (`match`), an optional parameter (`opt`), an
@@ -5806,7 +5807,7 @@ def area_ifaceelem(g):
     STOPS = ('clear', 'remove', 'insert', 'grow', 'renew')
     size = g.pick('small', 'large')
     route = g.pick('global', 'global', 'field', 'nested')
-    read = g.pick('index', 'index', 'computed', 'get', 'forvar')
+    read = g.pick('index', 'index', 'computed', 'get', 'unchecked', 'forvar')
     site = g.pick('arg', 'arg', 'match', 'opt', 'later', 'callee')
     op = g.pick(*(KEPT + KEPT + STOPS))
     how = g.pick('direct', 'direct', 'loop')
@@ -5921,7 +5922,8 @@ def area_ifaceelem(g):
     g.tag(size, route, read, site, op, how, wrap, near or 'breaks')
 
     place = {'index': f'{xs}[{idx}]', 'computed': f'{xs}[ione() + {idx - 1}]',
-             'get': f'{xs}.get({idx})', 'forvar': 'ms'}[read]
+             'get': f'{xs}.get({idx})', 'unchecked': f'{xs}.get_unchecked({idx})',
+             'forvar': 'ms'}[read]
     if site == 'callee':
         use = f'iself({place})'
     elif site == 'method':
