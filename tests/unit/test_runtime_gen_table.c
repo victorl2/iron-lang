@@ -270,7 +270,8 @@ void test_stack_ids_never_repeat(void) {
 /* Payload generations of interface values (#2105): one per place and
  * owner, live while the owner is and the place was not written. */
 void test_payload_gen_replaced_and_owner(void) {
-    char place[64];
+    char bytes[80];
+    char *place = bytes + 8;   /* with eight bytes before it to write */
     uint64_t owner = iron_gen_new(false);
     uint64_t g = iron_payload_gen(place, owner);
     TEST_ASSERT_TRUE(g != owner && iron_gen_live(g));
