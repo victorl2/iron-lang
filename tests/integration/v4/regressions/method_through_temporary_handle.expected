@@ -1,0 +1,27 @@
+method: 41 calls 1 41
+bound: 42 calls 2 42
+statement: calls 3 43
+element: 41 calls 4 41
+below a field: 41 calls 5 41
+handle in a field: 41 calls 6 41
+handle in a list: 44 calls 7 44
+interface: 40 41 calls 9
+nocopy: 42 43 calls 11
+var parameter: calls 12 45
+list: calls 14 3
+map: calls 15 1 39
+guard: 41
+guard again: 42
+guard list: 2
+while: rounds 4 50
+skipped operand: 50
+defer: 1 2 52
+lambda: 93 3 s 55
+fresh: 41 1
+fresh: dropped 3
+fresh nocopy: 42
+fresh nocopy: dropped 4
+loop: 779 dropped 51
+temporary: 41 41
+temporary nocopy: 42
+end: dropped 53
