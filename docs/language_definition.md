@@ -678,6 +678,16 @@ storing it in a field or a list copies the elements, so a write through
 one binding is never seen through another. `filter` on either returns a
 list `[T]`; <!-- unreleased -->`fixed.copy()` gives the same copy as naming the array (6.7)
 and `take()` exists only on lists.<!-- /unreleased --><!-- released: `copy()` and `take()` exist only on lists. -->
+<!-- unreleased -->
+One kind is not copied by naming it: a fixed array or a bounded vector
+whose elements are or hold an interface value (`[Shape; 2]`,
+`[Shape; <=3]`, an array of objects or enums that hold one). An interface
+value is never copied implicitly, whatever holds it (6.8): such an array
+moves when it is a fresh value, is lent to a parameter, a method call, a
+subscript and a `for` loop, and has a second owner only through
+`a.copy()`, which copies each element, or `a.take()`, which moves a local
+binding (6.8.1). Anything else is `E0328`.
+<!-- /unreleased -->
 
 ```iron
 func main() {
@@ -4054,7 +4064,9 @@ optional list gives `null` or a copy of the list. A generic body can
 therefore store a parameter of any type with `v.copy()`. Three receivers
 keep a `copy` of their own: an object that declares a method named `copy`
 (also through a `shared` handle to it), and a `shared [T]`, `shared Map` or
-`shared Set`, whose `copy()` copies the collection. <!-- /unreleased -->An object declared `nocopy object` (`pub nocopy
+`shared Set`, whose `copy()` copies the collection. An enum, a fixed
+array or a bounded vector that holds an interface value is not copied by
+naming it (6.8): its `copy()` copies each part, as an object's does. <!-- /unreleased -->An object declared `nocopy object` (`pub nocopy
 object` when it is public, in that order) cannot be
 copied. Giving a second owner an existing value by assignment, return or
 storage is an error (`E0286`), which is how `Box`, `Channel`, `Mutex`,
@@ -4234,7 +4246,11 @@ The rules, all enforced at compile time with `E0328`:
   another list, and returning a list parameter are rejected; write
   `a.copy()` or `a.take()`.
 - The same holds for an interface value, whatever object it holds, and
-  for an object, tuple or optional holding one: binding or assigning it
+  for <!-- unreleased -->a value that holds one by value: an object (in a field), a tuple,
+  an optional, an enum (in a payload), a fixed array and a bounded vector
+  (in an element), nested in any way (`[Shape; 2]`, an `enum E { A(Shape) }`,
+  a `Result[Shape, String]`, an object with a field of one of these).<!-- /unreleased --><!-- released: an object, tuple or optional holding one: -->
+  <!-- unreleased -->For each of them, <!-- /unreleased -->binding or assigning it
   from a binding, parameter, field or element, storing one of those in a
   field, list, map, set, tuple, optional or enum payload, returning a
   parameter, a field or an element, sending it on a channel, `shared x`
@@ -4284,7 +4300,7 @@ The rules, all enforced at compile time with `E0328`:
   block that started it, by a later statement that always runs (no
   `return`, `break` or `continue` before it). `nocopy` values follow the
   same rules (6.7), and so does an interface value in a `val` binding or a
-  parameter, or an object holding one, which any other capture would
+  parameter, or a value holding one, which any other capture would
   copy: the closure or the task borrows it, and no copy is made. A
   captured `var` is shared with the closure and is not copied.
 - To share a list, use `shared [T]`; to share an interface value,
@@ -4348,6 +4364,47 @@ func main() {
 }
 ```
 
+<!-- unreleased -->
+An enum, a fixed array and a bounded vector keep what they hold by value,
+so one that holds an interface value follows the same rule. `val d2 = d`
+and `val p2 = pair` below would be `E0328`:
+
+```iron
+interface Shape {
+    readonly func area() -> Int
+}
+
+object Square impl Shape {
+    val side: Int
+    readonly func area() -> Int {
+        return self.side * self.side
+    }
+}
+
+enum Drawing {
+    One(Shape),
+    Nothing,
+}
+
+func size(d: Drawing) -> Int {
+    match d {
+        Drawing.One(s) -> { return s.area() }
+        Drawing.Nothing -> { return 0 }
+    }
+}
+
+func main() {
+    val d = Drawing.One(Square(2))
+    val d2 = d.copy()
+    val pair: [Shape; 2] = [Square(3), Square(4)]
+    val p2 = pair.copy()
+    var all: [Drawing] = [d.copy(), Drawing.Nothing]
+    all.push(d2.take())
+    println("{size(d)} {size(all[2])} {pair[0].area() + p2[1].area()}")
+}
+```
+<!-- /unreleased -->
+
 ---
 
 With the borrow checker on, a list changed while a call holds one of its
@@ -4371,7 +4428,7 @@ copies it.
 |---|---|---|
 | a list, a map, a set | the empty collection | usable; `x` is any mutable place (9.3, 9.10) |
 | a task handle | an ended handle | consumed (7.1) |
-| an interface value; an object or a tuple that is `nocopy` or holds a list, an interface value or a `nocopy` part; an optional of one of these | nothing | moved: `x` is a local binding, and it cannot be used until it is assigned again |
+| an interface value; an object or a tuple that is `nocopy` or holds a list, an interface value or a `nocopy` part; <!-- unreleased -->an enum, a fixed array or a bounded vector that holds an interface value or a `nocopy` part; <!-- /unreleased -->an optional of one of these | nothing | moved: `x` is a local binding, and it cannot be used until it is assigned again |
 | an optional of one of the types of the row above, where `x` is a field, an element of a list, a `var` parameter or a `var` global | `null` | usable: it holds `null` |
 
 For the types of the third row `x` must be a local binding of the function,
@@ -8581,7 +8638,10 @@ does, and the `Result` keeps its own. They are therefore not available
 for a value that is never copied implicitly: one that owns a list, a map
 or a set, or holds an interface value (`E0328`), or a `nocopy` value such
 as a `FileHandle` (`E0286`). Such a value is used in the `Ok` arm of a
-`match`, which lends it; `.copy()` there makes a second owner. `value_or`
+`match`, which lends it; `.copy()` there makes a second owner. <!-- unreleased -->A
+`Result` whose value or error is or holds an interface value is itself
+never copied implicitly, like any enum with such a payload (section 6.8):
+`val r2 = r` is `E0328`, and `r.copy()` copies it. <!-- /unreleased -->`value_or`
 has no meaning on a `Result[Void, E]` (`E0388`). A `Result` has no other
 methods (`E0220`), and no other enum has any (section 5.6).
 

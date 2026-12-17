@@ -8582,7 +8582,9 @@ static bool arg_source_is_mutable(TypeCtx *ctx, Iron_Node *arg);
 static bool is_task_handle(const Iron_Type *type);
 
 /* A value that is never copied implicitly (manual 6.8): one that owns a
- * list, is or holds an interface value, or is or holds a nocopy part. */
+ * list, is or holds an interface value (in a field, a tuple, an optional,
+ * an enum payload, a fixed array or a bounded vector), or is or holds a
+ * nocopy part. */
 static bool never_copied_implicitly(const Iron_Type *t) {
     return t && (iron_type_owns_list(t) || iron_type_holds_interface(t) ||
                  iron_type_nocopy_part(t) != NULL);
@@ -8675,7 +8677,10 @@ static void take_source_error(TypeCtx *ctx, Iron_MethodCallExpr *mc, const char 
  * Returns the result type, or NULL when this is not that take(): a list,
  * a map, a set and a task handle keep theirs, an object or an interface
  * that declares a method named take keeps it, and a type that is copied
- * implicitly has none (E0220 below). */
+ * implicitly has none (E0220 below). An enum, a fixed array and a bounded
+ * vector that hold an interface value are moved here like an object that
+ * holds one (#1566); the enum and array method paths, which have no
+ * take() for them, come after this one. */
 static Iron_Type *check_value_take(TypeCtx *ctx, Iron_MethodCallExpr *mc, Iron_Type *recv_t,
                                    bool *rewritten) {
     *rewritten = false;
