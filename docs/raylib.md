@@ -69,7 +69,13 @@ ESC or when the window is closed. Every raylib program has this shape:
   the other raylib color constants come with the binding.
 - `Draw.text(text, x, y, size, color)` draws with the default font. raylib's
   C ABI takes `int`, so arguments that are not literals are written as
-  `Int32(...)`; integer literals narrow on their own.
+  `Int32(...)`; integer literals narrow on their own.<!-- unreleased --> The conversion warns
+  (`W0601`) only when the compiler does not know that the value fits: a
+  constant (`val W = 800`, `Int32(W / 2)`), a loop counter or a value
+  compared with its bounds converts without a warning, and a position
+  that changes every frame goes through one function that checks the
+  range, like `i32` in `examples/pong` and `examples/trading_ui` (manual
+  section 2.9).<!-- /unreleased -->
 - `Window.close()` releases the GL context and the window.
 
 ## Pong, a complete 2D game

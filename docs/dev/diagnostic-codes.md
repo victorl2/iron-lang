@@ -225,7 +225,7 @@ the invalid internal state being reported.
 | E0501 | `IRON_ERR_WEB_AWAIT` | Web target reaches an `await`. | Build a program that awaits a task with `--target=web`. | emitted |
 | E0502 | `IRON_ERR_WEB_TOP_LEVEL_LOADER` | Web target loads a raylib asset during global initialization. | Initialize a global with `LoadTexture` for the web target. | emitted |
 | W0600 | `IRON_WARN_SPAWN_NO_HANDLE` | Old warning for detached spawn. | No current trigger; detached spawn is intentional. | retired |
-| W0601 | `IRON_WARN_NARROWING_CAST` | Conversion narrows the source range. | Convert a run-time `Int` to `Int8`. | emitted |
+| W0601 | `IRON_WARN_NARROWING_CAST` | Conversion to a narrower integer type of a value not known to fit (manual 2.9). | Convert an `Int` parameter to `Int8` without comparing it with the bounds first. | emitted |
 | W0603 | `IRON_WARN_POSSIBLE_OVERFLOW` | Arithmetic may overflow the destination type. | Add run-time `Int8` values. | emitted |
 | W0604 | `IRON_WARN_SPAWN_DATA_RACE` | Spawn may share mutable data without synchronization. In a borrow-checked function E0379 replaces it. | Capture a mutable outer binding in a spawn. | emitted |
 | W0605 | `IRON_WARN_ARENA_NONTRIVIAL_DTOR` | Arena allocation skips a non-trivial destructor. | Arena-allocate an object owning a String. | emitted |

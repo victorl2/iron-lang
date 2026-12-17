@@ -13,7 +13,8 @@
 #     it, and another value stops the build;
 #   - a warning inside the standard library does not stop a program;
 #   - the standard library drops no Result, and the trading-facing examples
-#     (backtester, config_loader, http_crud, networking) have no warning.
+#     (backtester, config_loader, http_crud, networking, trading_ui, pong)
+#     have no warning.
 #
 # Usage: warnings_as_errors_smoke.sh IRON_BIN REPO_ROOT
 set -uo pipefail
@@ -157,12 +158,14 @@ grep -q '^warning\[W0620\]' <<< "${out}" || fail "the warning in the standard li
 out="$("${IRONC}" check --report-borrow all.iron 2>&1)" || { grep -A4 '^error' <<< "${out}" | head -20; fail "all.iron"; }
 if grep -A3 '^warning\[W0620\]' <<< "${out}"; then fail "the standard library drops a Result"; fi
 
-# 6. The trading-facing examples build under the setting.
+# 6. The trading-facing examples build under the setting. The two raylib
+# ones convert to Int32 for every call: constants as they are, values that
+# change through a function that checks the range (#2120).
 for f in backtester/backtester config_loader/config_loader http_crud/server http_crud/client \
          http_crud/client_verify networking/file_operations networking/http_keep_alive \
          networking/https_client networking/https_server networking/rest_server \
          networking/websocket_client networking/websocket_echo_secure_server \
-         networking/websocket_echo_server; do
+         networking/websocket_echo_server trading_ui/trading_ui pong/pong; do
     passes "${IRONC}" check --warnings-as-errors "${ROOT}/examples/${f}.iron"
     [ -z "${out}" ] || { echo "${out}"; fail "examples/${f}.iron reports"; }
 done

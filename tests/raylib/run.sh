@@ -80,11 +80,11 @@ directive() {  # directive FILE KEY -> value(s), one per line
     sed -n "s/^-- $2: //p" "$1"
 }
 
-build() {  # build SOURCE NAME -> ${WORK}/NAME/NAME, prototypes checked
-    local src="$1" name="$2" dir="${WORK}/$2"
+build() {  # build SOURCE NAME [FLAG] -> ${WORK}/NAME/NAME, prototypes checked
+    local src="$1" name="$2" dir="${WORK}/$2" flag="${3:-}"
     mkdir -p "${dir}"
     cp "${src}" "${dir}/${name}.iron"
-    if ! (cd "${dir}" && "${IRONC}" build "${name}.iron" >build.log 2>&1); then
+    if ! (cd "${dir}" && "${IRONC}" build ${flag} "${name}.iron" >build.log 2>&1); then
         echo "FAIL ${name}: does not build"
         sed 's/^/    /' "${dir}/build.log" | head -40
         return 1
@@ -196,7 +196,8 @@ run_example() {  # run_example EXAMPLE [PICTURE FRAMES ACTION...]
     if [ "$#" -gt 3 ]; then shift 3; inject="$*"; fi
     local stored="${SHOTS}/${name}.png" shot="${WORK}/${name}.png"
     if [ ! -x "${WORK}/${example}/${example}" ]; then
-        if ! build "${src}" "${example}"; then FAIL=$((FAIL + 1)); return; fi
+        # An example is what people copy: it builds without a warning (#2120).
+        if ! build "${src}" "${example}" --warnings-as-errors; then FAIL=$((FAIL + 1)); return; fi
     fi
     local status=0 runner="${WORK}/${example}/${example}"
     if [ -n "${inject}" ]; then

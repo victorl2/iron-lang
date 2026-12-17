@@ -1,0 +1,192 @@
+-- Conversions to a narrower integer type whose value the compiler knows to
+-- fit (#2120): none of them warns, so this program checks and builds under
+-- --warnings-as-errors. tests/integration/narrowing_ranges.sh also runs it
+-- and compares what it prints.
+
+val SCREEN_W = 800
+val SCREEN_H = SCREEN_W * 3 / 4
+val MARGIN: Int = 12
+val MASK = 0xFF
+
+-- A constant, through bindings and arithmetic.
+func constants() -> Int {
+    val a = Int32(SCREEN_W)
+    val b = Int32(SCREEN_H / 2 - 100)
+    val c = Int32(-5)
+    val d = Int16(SCREEN_W - 2 * MARGIN)
+    val e = UInt8(MASK)
+    val local = 40
+    val twice = local * 2
+    val f = Int8(twice + 1)
+    return Int(a) + Int(b) + Int(c) + Int(d) + Int(e) + Int(f)
+}
+
+-- A comparison the conversion is inside of.
+func guarded(v: Int) -> Int32 {
+    if v >= -1000 and v <= 1000 {
+        return Int32(v)
+    }
+    return 0
+}
+
+-- The code after a check that leaves the function.
+func after_exit(v: Int) -> Int32 {
+    if v < -2147483648 or v > 2147483647 {
+        return 0
+    }
+    return Int32(v)
+}
+
+func after_not(v: Int) -> Int8 {
+    if not (v >= -100 and v <= 100) {
+        return 0
+    }
+    return Int8(v)
+}
+
+func after_chain(v: Int) -> Int8 {
+    if v > 100 {
+        return 1
+    } elif v < -100 {
+        return 2
+    }
+    return Int8(v)
+}
+
+-- The right operand of `and` runs after the left one held.
+func in_condition(v: Int) -> Bool {
+    return v >= 0 and v < 200 and UInt8(v) > UInt8(7)
+}
+
+-- A bound that is itself a bounded binding or a constant binding.
+func bounded_by(i: Int, n: Int) -> UInt8 {
+    if n <= 256 and i >= 0 and i < n {
+        return UInt8(i)
+    }
+    if i >= MARGIN and i < SCREEN_W {
+        return UInt8(i / 4)
+    }
+    return 0
+}
+
+-- Arithmetic on values that are known.
+func arithmetic(q: Int, x: Int32, u: UInt64, w: UInt32) -> Int {
+    val low = UInt8(q & 255)
+    val second = UInt8((q >> 8) & MASK)
+    val cents = Int8(q % 100)
+    val top = UInt8(u >> 56)
+    val high = UInt8(w >> 24)
+    var sum = Int(low) + Int(second) + Int(cents) + Int(top) + Int(high)
+    if x >= 0 and x <= 100 {
+        val y = x * 2 - 100
+        sum = sum + Int(Int8(y)) + Int(Int8(-x))
+    }
+    if q >= 0 and q < 1000 {
+        sum = sum + Int(Int16(q * 30 + 7)) + Int(UInt8(q / 4)) + Int(Int32(q << 20))
+    }
+    return sum
+}
+
+-- The variable of a counting loop.
+func counting() -> Int {
+    var sum = 0
+    for i in range(10) {
+        sum = sum + Int(Int32(i * 40))
+    }
+    for i in range(SCREEN_W) {
+        sum = sum + Int(Int16(i))
+    }
+    return sum
+}
+
+-- A binding declared with a value that is known.
+func declared(q: Int) -> Int {
+    val idx = q % 16
+    val small = Int8(idx)
+    var level = 3
+    val l1 = Int8(level + 1)
+    level = 90
+    val l2 = Int8(level)
+    return Int(small) + Int(l1) + Int(l2)
+}
+
+-- A `var` nothing but assignments change: checked, then converted.
+func variable(start: Int) -> Int {
+    var v = start
+    var sum = 0
+    v = v - 2
+    if v >= 0 and v < 100 {
+        sum = sum + Int(Int8(v))
+    }
+    var j = 0
+    while j >= 0 and j < 50 {
+        sum = sum + Int(Int8(j))
+        j += 1
+    }
+    return sum
+}
+
+-- Clamped by assignment: after each `if` the variable holds what the
+-- branch stored or what the condition being false says.
+func clamp8(x: Int) -> UInt8 {
+    var v = x
+    if v < 0 { v = 0 }
+    if v > 255 { v = 255 }
+    return UInt8(v)
+}
+
+func clamp_chain(x: Int) -> Int8 {
+    var v = x
+    if v < -100 {
+        v = -100
+    } elif v > 100 {
+        v = 100
+    }
+    return Int8(v)
+}
+
+func either(c: Bool) -> Int8 {
+    var v = 5
+    if c { v = 100 } else { v = -7 }
+    return Int8(v)
+}
+
+func assigned_then_left(c: Bool) -> Int8 {
+    var v = 5
+    if c {
+        v = 1000
+        return 0
+    }
+    return Int8(v)
+}
+
+-- A loop that checks on every pass.
+func each_pass() -> Int {
+    var total = 5
+    var sum = 0
+    for i in range(3) {
+        if total >= 0 and total < 100 {
+            sum = sum + Int(Int8(total)) + i
+        }
+        total = total + 40
+    }
+    return sum
+}
+
+-- A conversion of a conversion, and of a Bool.
+func nested(v: Int, b: Bool) -> Int {
+    if v >= 0 and v < 60000 {
+        val a = UInt16(Int32(v))
+        return Int(a) + Int(Int8(Int(b)))
+    }
+    return 0
+}
+
+func main() {
+    println("{constants()} {guarded(-7)} {guarded(5000)} {after_exit(123456)} {after_exit(5000000000)}")
+    println("{after_not(-99)} {after_not(101)} {after_chain(7)} {after_chain(300)} {in_condition(9)} {in_condition(300)}")
+    println("{bounded_by(200, 256)} {bounded_by(400, 300)} {arithmetic(987654, 30, 18446744073709551615, 4294967295)}")
+    println("{counting()} {declared(77)} {variable(42)} {clamp8(-3)} {clamp8(999)} {clamp8(77)}")
+    println("{clamp_chain(-500)} {clamp_chain(500)} {clamp_chain(8)} {either(true)} {either(false)} {assigned_then_left(false)}")
+    println("{each_pass()} {nested(51234, true)}")
+}

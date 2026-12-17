@@ -254,6 +254,12 @@ typedef struct {
      * it started with, then ends again every narrowing killed since its
      * start: `if c { x = null }` leaves x un-narrowed after the if. */
     const char       **narrow_kills;
+    /* What is known of the values of integer bindings (#2120): see
+     * "Integer ranges". Saved and restored with the narrowing map. */
+    struct RangeFact  *range_facts;
+    /* The list as the block checked last left it, before the block's own
+     * facts were dropped: what an `if` joins after its branches. */
+    struct RangeFact  *range_block_end;
     /* What the function being checked does that decides whether `x is T`
      * narrows a binding other code can replace (#2022): see NarrowFacts. */
     struct NarrowFacts *narrow_facts;
@@ -2517,9 +2523,28 @@ static bool array_lit_elems_fit(TypeCtx *ctx, Iron_Type *elem, Iron_ArrayLit *al
 /* The value of an integer constant expression: a literal, or literals
  * combined with unary - and ~ and binary + - * / % & | ^ << >> (manual
  * 2: a constant expression behaves like the literal it folds to, #341).
- * Fails on overflow, division by zero and out-of-range shifts. */
-static bool fold_constant_int(Iron_Node *node, long long *out, int depth) {
+ * Fails on overflow, division by zero and out-of-range shifts. With
+ * `bindings` (a budget of nodes to look at), a `val` initialized with such
+ * a constant counts as one too: `val W = 800`, `val H = W / 2` (#2120). */
+static bool fold_int_impl(Iron_Node *node, long long *out, int depth, int *bindings) {
     if (!node || depth > 64) return false;
+    if (bindings && --*bindings < 0) return false;
+    if (node->kind == IRON_NODE_IDENT && bindings) {
+        /* A `val` whose initializer is itself such a constant holds that
+         * value wherever it is read. */
+        Iron_Symbol *sym = ((Iron_Ident *)node)->resolved_sym;
+        if (!sym || sym->is_mutable || sym->sym_kind != IRON_SYM_VARIABLE ||
+            !sym->decl_node || sym->decl_node->kind != IRON_NODE_VAL_DECL) return false;
+        Iron_ValDecl *vd = (Iron_ValDecl *)sym->decl_node;
+        if (vd->binding_count > 0 || !vd->init) return false;
+        if (vd->type_ann && !vd->declared_type) return false;
+        if (vd->declared_type && !iron_type_is_integer(vd->declared_type)) return false;
+        long long v;
+        if (!fold_int_impl(vd->init, &v, depth + 1, bindings)) return false;
+        if (vd->declared_type && !value_fits_type(v, vd->declared_type)) return false;
+        *out = v;
+        return true;
+    }
     if (node->kind == IRON_NODE_INT_LIT) {
         Iron_IntLit *lit = (Iron_IntLit *)node;
         if (!lit->value) return false;
@@ -2532,7 +2557,7 @@ static bool fold_constant_int(Iron_Node *node, long long *out, int depth) {
     if (node->kind == IRON_NODE_UNARY) {
         Iron_UnaryExpr *ue = (Iron_UnaryExpr *)node;
         long long v;
-        if (!fold_constant_int(ue->operand, &v, depth + 1)) return false;
+        if (!fold_int_impl(ue->operand, &v, depth + 1, bindings)) return false;
         if (ue->op == IRON_TOK_MINUS) {
             if (v == LLONG_MIN) return false;
             *out = -v;
@@ -2544,8 +2569,8 @@ static bool fold_constant_int(Iron_Node *node, long long *out, int depth) {
     if (node->kind == IRON_NODE_BINARY) {
         Iron_BinaryExpr *be = (Iron_BinaryExpr *)node;
         long long a, b;
-        if (!fold_constant_int(be->left, &a, depth + 1) ||
-            !fold_constant_int(be->right, &b, depth + 1)) return false;
+        if (!fold_int_impl(be->left, &a, depth + 1, bindings) ||
+            !fold_int_impl(be->right, &b, depth + 1, bindings)) return false;
         switch ((int)be->op) {
             case IRON_TOK_PLUS:  return !__builtin_add_overflow(a, b, out);
             case IRON_TOK_MINUS: return !__builtin_sub_overflow(a, b, out);
@@ -2576,6 +2601,10 @@ static bool fold_constant_int(Iron_Node *node, long long *out, int depth) {
         }
     }
     return false;
+}
+
+static bool fold_constant_int(Iron_Node *node, long long *out, int depth) {
+    return fold_int_impl(node, out, depth, NULL);
 }
 
 static bool try_get_constant_int(Iron_Node *node, long long *out) {
@@ -2682,6 +2711,399 @@ static bool float_fits_int_type(double v, const Iron_Type *t) {
             return v >= -9223372036854775808.0 && v < 9223372036854775808.0;
     }
     return v > lo && v < hi;
+}
+
+/* ── Integer ranges (W0601, #2120) ───────────────────────────────────────────
+ *
+ * A conversion to a narrower integer type warns unless the value is known
+ * to fit. What is known of a value is an interval:
+ *   - a constant expression, also through `val` bindings (fold_int_impl);
+ *   - a binding a comparison bounds, in the code the comparison dominates
+ *     (`if n >= 0 and n < 100 { ... }`, the code after `if v > M { return }`,
+ *     the right operand of `and`), from narrow_for_cond;
+ *   - a binding declared or assigned with a value whose interval is known,
+ *     and the variable of `for i in range(n)`;
+ *   - arithmetic on these that cannot leave the type of the expression.
+ * The facts live in a list that grows at the head (ctx->range_facts); it is
+ * saved and restored wherever the narrowing map is, and an assignment ends
+ * what is known of a `var` the way it ends a null check (narrow_kills).
+ *
+ * A `val`, a parameter and a loop variable never change. A local `var` can:
+ * a fact about one is used only when every use of the variable in its
+ * function is a plain read or an assignment (range_var_unsafe), so that
+ * nothing but the assignments the list sees can change it. A global `var`
+ * and a `var` parameter have no facts.
+ *
+ * INT64_MIN and INT64_MAX stand for "no bound on this side" (which is what
+ * they are for Int, and the upper bound of UInt64 does not fit an int64_t).
+ * No narrower type has them in its range, so an unbounded side never fits. */
+typedef struct { int64_t lo, hi; } IntRange;
+
+typedef struct RangeFact {
+    const char       *name;
+    Iron_Node        *decl;   /* the binding's declaration; NULL: the name was assigned */
+    IntRange          r;
+    struct RangeFact *next;
+} RangeFact;
+
+static bool type_int_range(const Iron_Type *t, IntRange *out) {
+    if (!t) return false;
+    switch ((int)t->kind) {
+        case IRON_TYPE_INT8:   *out = (IntRange){ -128, 127 }; return true;
+        case IRON_TYPE_INT16:  *out = (IntRange){ -32768, 32767 }; return true;
+        case IRON_TYPE_INT32:  *out = (IntRange){ INT32_MIN, INT32_MAX }; return true;
+        case IRON_TYPE_INT64:
+        case IRON_TYPE_INT:    *out = (IntRange){ INT64_MIN, INT64_MAX }; return true;
+        case IRON_TYPE_UINT8:  *out = (IntRange){ 0, 255 }; return true;
+        case IRON_TYPE_UINT16: *out = (IntRange){ 0, 65535 }; return true;
+        case IRON_TYPE_UINT32: *out = (IntRange){ 0, UINT32_MAX }; return true;
+        case IRON_TYPE_UINT64:
+        case IRON_TYPE_UINT:   *out = (IntRange){ 0, INT64_MAX }; return true;
+        /* -Wswitch-enum opt-out: only integer types have an integer range. */
+        default: return false;
+    }
+}
+
+static bool range_bounded(IntRange r) { return r.lo != INT64_MIN && r.hi != INT64_MAX; }
+
+static bool range_within(IntRange r, IntRange t) { return r.lo >= t.lo && r.hi <= t.hi; }
+
+/* The fact in force for the binding `decl` named `name`, if any. An entry
+ * without a declaration says the name was assigned since. */
+static bool range_fact_get_in(RangeFact *head, const char *name, Iron_Node *decl, IntRange *out) {
+    for (RangeFact *f = head; f; f = f->next) {
+        if (strcmp(f->name, name) != 0) continue;
+        if (!f->decl) return false;
+        if (f->decl == decl) { if (out) *out = f->r; return true; }
+    }
+    return false;
+}
+
+static bool range_fact_get(TypeCtx *ctx, const char *name, Iron_Node *decl, IntRange *out) {
+    return range_fact_get_in(ctx->range_facts, name, decl, out);
+}
+
+static void range_fact_push(TypeCtx *ctx, const char *name, Iron_Node *decl, IntRange r);
+
+/* After an `if`: a variable its branches assigned holds, whichever branch
+ * ran, a value in the union of what each branch knew of it at its end
+ * (`if v < 0 { v = 0 }` leaves v >= 0: 0 from the branch, v >= 0 from the
+ * condition being false). `ends` are the lists at the end of the branches
+ * that fall through, the path on which no condition held included; the
+ * names are those assigned since `mark`. */
+static void range_facts_join(TypeCtx *ctx, RangeFact **ends, int end_count, int mark) {
+    ptrdiff_t n = arrlen(ctx->narrow_kills);
+    if (end_count == 0 || n - mark > 32) return;
+    for (ptrdiff_t i = mark; i < n; i++) {
+        const char *name = ctx->narrow_kills[i];
+        bool seen = false;
+        for (ptrdiff_t j = mark; j < i && !seen; j++)
+            seen = strcmp(ctx->narrow_kills[j], name) == 0;
+        if (seen) continue;
+        /* The binding: the one the first branch knows something of. */
+        Iron_Node *decl = NULL;
+        for (RangeFact *f = ends[0]; f; f = f->next) {
+            if (strcmp(f->name, name) != 0) continue;
+            decl = f->decl;
+            break;
+        }
+        if (!decl) continue;
+        IntRange all = { 0, 0 };
+        bool ok = true;
+        for (int b = 0; b < end_count && ok; b++) {
+            IntRange r;
+            ok = range_fact_get_in(ends[b], name, decl, &r);
+            if (!ok) break;
+            if (b == 0) { all = r; continue; }
+            if (r.lo < all.lo) all.lo = r.lo;
+            if (r.hi > all.hi) all.hi = r.hi;
+        }
+        if (ok) range_fact_push(ctx, name, decl, all);
+    }
+}
+
+static void range_fact_push(TypeCtx *ctx, const char *name, Iron_Node *decl, IntRange r) {
+    if (!name) return;
+    IntRange old;
+    if (decl && range_fact_get(ctx, name, decl, &old)) {
+        if (old.lo > r.lo) r.lo = old.lo;
+        if (old.hi < r.hi) r.hi = old.hi;
+    }
+    RangeFact *f = ARENA_ALLOC(ctx->arena, RangeFact);
+    if (!f) iron_oom_abort("typecheck.c:range fact");
+    *f = (RangeFact){ .name = name, .decl = decl, .r = r, .next = ctx->range_facts };
+    ctx->range_facts = f;
+}
+
+/* Is anything known of a binding spelled `name`? */
+static bool range_fact_live(TypeCtx *ctx, const char *name) {
+    for (RangeFact *f = ctx->range_facts; f; f = f->next)
+        if (strcmp(f->name, name) == 0) return f->decl != NULL;
+    return false;
+}
+
+/* `name` was assigned: nothing is known of it any more, here or after the
+ * enclosing blocks and branches (narrow_kills, like a null check). */
+static void range_fact_kill(TypeCtx *ctx, const char *name) {
+    if (!name || !ctx->range_facts || !range_fact_live(ctx, name)) return;
+    range_fact_push(ctx, name, NULL, (IntRange){ 0, 0 });
+    arrput(ctx->narrow_kills, iron_arena_strdup(ctx->arena, name, strlen(name)));
+}
+
+static bool range_var_unsafe(TypeCtx *ctx, Iron_Symbol *sym);
+
+/* The binding an identifier reads, when facts may be kept about it: its
+ * declaration, or NULL. */
+static Iron_Node *range_binding(TypeCtx *ctx, Iron_Node *node) {
+    if (!node || node->kind != IRON_NODE_IDENT) return NULL;
+    Iron_Ident *id = (Iron_Ident *)node;
+    Iron_Symbol *sym = id->resolved_sym;
+    if (!id->name || !sym || !sym->decl_node || !iron_type_is_integer(id->resolved_type))
+        return NULL;
+    if (sym->sym_kind != IRON_SYM_VARIABLE && sym->sym_kind != IRON_SYM_PARAM) return NULL;
+    if (sym->is_mutable && range_var_unsafe(ctx, sym)) return NULL;
+    return sym->decl_node;
+}
+
+static void range_min_max4(int64_t a, int64_t b, int64_t c, int64_t d, IntRange *out) {
+    int64_t lo = a, hi = a;
+    if (b < lo) lo = b;
+    if (b > hi) hi = b;
+    if (c < lo) lo = c;
+    if (c > hi) hi = c;
+    if (d < lo) lo = d;
+    if (d > hi) hi = d;
+    *out = (IntRange){ lo, hi };
+}
+
+static bool range_of_expr(TypeCtx *ctx, Iron_Node *node, IntRange *out, int *budget);
+
+/* The interval of `a op b` as mathematical integers, when it is known. */
+static bool range_binary(Iron_BinaryExpr *be, IntRange a, IntRange b, IntRange *out) {
+    int64_t p, q, r, s;
+    switch ((int)be->op) {
+        case IRON_TOK_PLUS:
+            if (!range_bounded(a) || !range_bounded(b)) return false;
+            if (__builtin_add_overflow(a.lo, b.lo, &p) || __builtin_add_overflow(a.hi, b.hi, &q))
+                return false;
+            *out = (IntRange){ p, q };
+            return true;
+        case IRON_TOK_MINUS:
+            if (!range_bounded(a) || !range_bounded(b)) return false;
+            if (__builtin_sub_overflow(a.lo, b.hi, &p) || __builtin_sub_overflow(a.hi, b.lo, &q))
+                return false;
+            *out = (IntRange){ p, q };
+            return true;
+        case IRON_TOK_STAR:
+            if (!range_bounded(a) || !range_bounded(b)) return false;
+            if (__builtin_mul_overflow(a.lo, b.lo, &p) || __builtin_mul_overflow(a.lo, b.hi, &q) ||
+                __builtin_mul_overflow(a.hi, b.lo, &r) || __builtin_mul_overflow(a.hi, b.hi, &s))
+                return false;
+            range_min_max4(p, q, r, s, out);
+            return true;
+        case IRON_TOK_SLASH:
+            /* A divisor that cannot be 0 (and is not -1 under INT64_MIN,
+             * which a bounded dividend rules out): the quotient is largest
+             * and smallest at the corners. */
+            if (!range_bounded(a) || !range_bounded(b) || (b.lo <= 0 && b.hi >= 0)) return false;
+            range_min_max4(a.lo / b.lo, a.lo / b.hi, a.hi / b.lo, a.hi / b.hi, out);
+            return true;
+        case IRON_TOK_PERCENT: {
+            /* |a % b| < |b|, and a remainder of a dividend that is not
+             * negative by a positive divisor is not negative. */
+            if (!range_bounded(b) || (b.lo <= 0 && b.hi >= 0)) return false;
+            int64_t m = (b.lo > 0 ? b.hi : -b.lo) - 1;
+            if (b.lo > 0 && a.lo >= 0) *out = (IntRange){ 0, a.hi < m ? a.hi : m };
+            else *out = (IntRange){ -m, m };
+            return true;
+        }
+        case IRON_TOK_AMP: {
+            /* With an operand that is not negative the result is between 0
+             * and that operand. */
+            if (a.lo < 0 && b.lo < 0) return false;
+            int64_t hi = INT64_MAX;
+            if (a.lo >= 0 && a.hi < hi) hi = a.hi;
+            if (b.lo >= 0 && b.hi < hi) hi = b.hi;
+            *out = (IntRange){ 0, hi };
+            return true;
+        }
+        case IRON_TOK_SHR: {
+            if (b.lo != b.hi || b.lo < 0 || b.lo > 63 || a.lo < 0) return false;
+            int64_t hi = a.hi;
+            if (hi == INT64_MAX) {
+                /* No bound: the largest value of the operand's type. */
+                Iron_Type *lt = be->left ? ((Iron_ExprNode *)be->left)->resolved_type : NULL;
+                if (!lt) return false;
+                bool u64 = lt->kind == IRON_TYPE_UINT || lt->kind == IRON_TYPE_UINT64;
+                if (u64 && b.lo == 0) return false;
+                hi = u64 ? (int64_t)(UINT64_MAX >> b.lo) : (INT64_MAX >> b.lo);
+            } else {
+                hi >>= b.lo;
+            }
+            *out = (IntRange){ a.lo >> b.lo, hi };
+            return true;
+        }
+        case IRON_TOK_SHL:
+            if (b.lo != b.hi || b.lo < 0 || b.lo > 62 || a.lo < 0 || !range_bounded(a) ||
+                a.hi > (INT64_MAX >> b.lo))
+                return false;
+            *out = (IntRange){ a.lo << b.lo, a.hi << b.lo };
+            return true;
+        /* -Wswitch-enum opt-out: nothing is derived for the other operators. */
+        default:
+            return false;
+    }
+}
+
+/* The interval the value of the checked integer expression `node` is in.
+ * False when the expression is not of an integer type or the budget ran
+ * out; an expression nothing is known about has the range of its type. */
+static bool range_of_expr(TypeCtx *ctx, Iron_Node *node, IntRange *out, int *budget) {
+    if (!node || --*budget < 0) return false;
+    if (node->kind == IRON_NODE_INT_LIT) {
+        long long v;
+        if (!fold_constant_int(node, &v, 0)) return false;
+        *out = (IntRange){ v, v };
+        return true;
+    }
+    IntRange tr;
+    if (!type_int_range(((Iron_ExprNode *)node)->resolved_type, &tr)) return false;
+    IntRange r = tr;
+    bool known = false;
+    switch ((int)node->kind) {
+        case IRON_NODE_IDENT: {
+            long long v;
+            int b = *budget;
+            if (fold_int_impl(node, &v, 0, &b)) {
+                r = (IntRange){ v, v };
+                known = true;
+                break;
+            }
+            Iron_Node *decl = range_binding(ctx, node);
+            IntRange f;
+            if (decl && range_fact_get(ctx, ((Iron_Ident *)node)->name, decl, &f)) {
+                if (f.lo > r.lo) r.lo = f.lo;
+                if (f.hi < r.hi) r.hi = f.hi;
+                known = true;
+            }
+            break;
+        }
+        case IRON_NODE_UNARY: {
+            Iron_UnaryExpr *ue = (Iron_UnaryExpr *)node;
+            IntRange a;
+            if ((int)ue->op == (int)IRON_TOK_MINUS && range_of_expr(ctx, ue->operand, &a, budget) &&
+                range_bounded(a)) {
+                r = (IntRange){ -a.hi, -a.lo };
+                known = true;
+            }
+            break;
+        }
+        case IRON_NODE_BINARY: {
+            Iron_BinaryExpr *be = (Iron_BinaryExpr *)node;
+            IntRange a, b;
+            if (range_of_expr(ctx, be->left, &a, budget) &&
+                range_of_expr(ctx, be->right, &b, budget))
+                known = range_binary(be, a, b, &r);
+            break;
+        }
+        case IRON_NODE_CALL: {
+            /* A conversion: the operand's value when it is a value of the
+             * target type. */
+            Iron_CallExpr *ce = (Iron_CallExpr *)node;
+            if (!ce->is_primitive_cast || ce->arg_count != 1 || !ce->args[0]) break;
+            Iron_Type *at = ((Iron_ExprNode *)ce->args[0])->resolved_type;
+            if (at && at->kind == IRON_TYPE_BOOL) {
+                r = (IntRange){ 0, 1 };
+                known = true;
+            } else {
+                known = range_of_expr(ctx, ce->args[0], &r, budget);
+            }
+            break;
+        }
+        default:
+            break;
+    }
+    /* A result outside the type of the expression is not the value: the
+     * operation wrapped (or the conversion lost data), and any value of
+     * the type may be what it left. */
+    *out = (known && range_within(r, tr)) ? r : tr;
+    return true;
+}
+
+/* What a comparison that turned out `truth` says about the bindings it
+ * compares: `n < 100` bounds n above, `lo <= n` below, `a < b` both. */
+static void range_facts_for_comparison(TypeCtx *ctx, Iron_BinaryExpr *be, bool truth) {
+    int op = (int)be->op;
+    if (!truth) {
+        switch (op) {
+            case IRON_TOK_LESS:       op = IRON_TOK_GREATER_EQ; break;
+            case IRON_TOK_LESS_EQ:    op = IRON_TOK_GREATER; break;
+            case IRON_TOK_GREATER:    op = IRON_TOK_LESS_EQ; break;
+            case IRON_TOK_GREATER_EQ: op = IRON_TOK_LESS; break;
+            case IRON_TOK_NOT_EQUALS: op = IRON_TOK_EQUALS; break;
+            default: return;   /* `==` that is false says nothing useful */
+        }
+    }
+    if (op != IRON_TOK_LESS && op != IRON_TOK_LESS_EQ && op != IRON_TOK_GREATER &&
+        op != IRON_TOK_GREATER_EQ && op != IRON_TOK_EQUALS)
+        return;
+    /* Both sides are read before either fact is recorded. */
+    Iron_Node *sides[2] = { be->left, be->right };
+    Iron_Node *decls[2] = { NULL, NULL };
+    IntRange   found[2];
+    for (int i = 0; i < 2; i++) {
+        Iron_Node *self = sides[i], *other = sides[1 - i];
+        Iron_Node *decl = range_binding(ctx, self);
+        IntRange tr, o;
+        if (!decl || !other || !type_int_range(((Iron_ExprNode *)self)->resolved_type, &tr))
+            continue;
+        /* The comparison is one of two values of the binding's type: a
+         * constant that is one, or an expression of that type. */
+        long long cv;
+        int budget = 256;
+        if (fold_int_impl(other, &cv, 0, &budget)) {
+            if (cv < tr.lo || cv > tr.hi) continue;
+            o = (IntRange){ cv, cv };
+        } else {
+            Iron_Type *ot = ((Iron_ExprNode *)other)->resolved_type;
+            budget = 256;
+            if (!ot || ot->kind != ((Iron_ExprNode *)self)->resolved_type->kind ||
+                !range_of_expr(ctx, other, &o, &budget))
+                continue;
+        }
+        /* The operator as `self op other`. */
+        int sop = op;
+        if (i == 1) {
+            if (op == IRON_TOK_LESS) sop = IRON_TOK_GREATER;
+            else if (op == IRON_TOK_LESS_EQ) sop = IRON_TOK_GREATER_EQ;
+            else if (op == IRON_TOK_GREATER) sop = IRON_TOK_LESS;
+            else if (op == IRON_TOK_GREATER_EQ) sop = IRON_TOK_LESS_EQ;
+        }
+        IntRange r = tr;
+        if ((sop == IRON_TOK_LESS && o.hi != INT64_MAX && o.hi != INT64_MIN && o.hi - 1 < r.hi))
+            r.hi = o.hi - 1;
+        if ((sop == IRON_TOK_LESS_EQ || sop == IRON_TOK_EQUALS) && o.hi < r.hi) r.hi = o.hi;
+        if ((sop == IRON_TOK_GREATER && o.lo != INT64_MIN && o.lo != INT64_MAX && o.lo + 1 > r.lo))
+            r.lo = o.lo + 1;
+        if ((sop == IRON_TOK_GREATER_EQ || sop == IRON_TOK_EQUALS) && o.lo > r.lo) r.lo = o.lo;
+        if (r.lo == tr.lo && r.hi == tr.hi) continue;
+        decls[i] = decl;
+        found[i] = r;
+    }
+    for (int i = 0; i < 2; i++)
+        if (decls[i]) range_fact_push(ctx, ((Iron_Ident *)sides[i])->name, decls[i], found[i]);
+}
+
+/* A binding declared or assigned with `value`: what is known of the value
+ * is known of the binding. */
+static void range_fact_from_value(TypeCtx *ctx, const char *name, Iron_Node *decl,
+                                  Iron_Type *type, Iron_Node *value) {
+    IntRange tr, r;
+    int budget = 256;
+    if (!name || !decl || !value || !type_int_range(type, &tr)) return;
+    if (!range_of_expr(ctx, value, &r, &budget)) return;
+    if (!range_within(r, tr) || (r.lo == tr.lo && r.hi == tr.hi)) return;
+    range_fact_push(ctx, name, decl, r);
 }
 
 /* Give an integer constant expression the type its context chose, down to
@@ -2984,8 +3406,11 @@ static void narrowing_kill(TypeCtx *ctx, const char *name) {
 
 /* After restoring a saved map: end again what was killed since `mark`. */
 static void narrowing_reapply_kills(TypeCtx *ctx, int mark) {
-    for (ptrdiff_t i = mark; i < arrlen(ctx->narrow_kills); i++)
+    for (ptrdiff_t i = mark; i < arrlen(ctx->narrow_kills); i++) {
         (void)shdel(ctx->narrowed, ctx->narrow_kills[i]);
+        if (ctx->range_facts && range_fact_live(ctx, ctx->narrow_kills[i]))
+            range_fact_push(ctx, ctx->narrow_kills[i], NULL, (IntRange){ 0, 0 });
+    }
 }
 
 /* Names a statement subtree assigns (`x = ...`, including inside lambdas
@@ -3006,12 +3431,13 @@ static bool collect_assigned_visit(Iron_Visitor *v, Iron_Node *n) {
 }
 
 static void narrowing_kill_assigned_in(TypeCtx *ctx, Iron_Node *body) {
-    if (!body || shlen(ctx->narrowed) == 0) return;
+    if (!body || (shlen(ctx->narrowed) == 0 && !ctx->range_facts)) return;
     AssignedNames a = { NULL };
     Iron_Visitor v = { .ctx = &a, .visit_node = collect_assigned_visit, .post_visit = NULL };
     iron_ast_walk(body, &v);
     for (ptrdiff_t i = 0; i < arrlen(a.names); i++) {
         if (shgeti(ctx->narrowed, a.names[i]) >= 0) narrowing_kill(ctx, a.names[i]);
+        range_fact_kill(ctx, a.names[i]);
     }
     arrfree(a.names);
 }
@@ -4437,6 +4863,11 @@ typedef struct NarrowFacts {
     NarrowDeclEntry *captured;      /* declarations of `var` bindings closures capture */
     NarrowEntry     *captured_names;/* names closures use that the resolver left unbound */
     bool             refused_any;   /* some test of this body was not narrowed */
+    /* Local `var`s something other than an assignment may change, found on
+     * the first question about one (range_var_unsafe, #2120). */
+    NarrowDeclEntry *range_unsafe;
+    bool             range_walked;
+    Iron_Type       *ret;           /* what the function returns; NULL when not known */
 } NarrowFacts;
 
 typedef struct {
@@ -4489,9 +4920,164 @@ static NarrowFacts *narrow_facts(TypeCtx *ctx) {
 }
 
 static void narrow_facts_free(NarrowFacts *f) {
+    hmfree(f->range_unsafe);
     if (!f->walked) return;   /* nothing was looked at */
     hmfree(f->captured);
     shfree(f->captured_names);
+}
+
+/* ── Which local `var`s only assignments change (#2120) ──────────────────── */
+
+/* A range fact about a local `var` is ended by the assignments to it that
+ * the checker walks. That is all that can change the variable only when
+ * nothing else has it: a closure, a `defer` or a `spawn` body that uses it
+ * runs at another time, and a call it is given to may take it as a `var`
+ * or pointer parameter. So every use of the variable must be one of the
+ * uses listed here, which read its value and nothing more; any other use,
+ * anywhere in the function, and the variable has no facts. */
+typedef struct {
+    TypeCtx          *ctx;
+    Iron_Node       **stack;      /* the nodes above the one visited */
+    NarrowDeclEntry  *unsafe;     /* declarations of the `var`s with another use */
+} RangeUseWalk;
+
+/* Is the binding `sym` declared with an integer type, as far as its
+ * declaration alone tells? (The walk may run before the declaration is
+ * checked.) A place of another type that is given a variable may be given
+ * its address. */
+static bool range_decl_is_integer(TypeCtx *ctx, Iron_Symbol *sym) {
+    Iron_Node *d = sym ? sym->decl_node : NULL;
+    if (!d) return false;
+    Iron_Type *t = NULL;
+    Iron_Node *ann = NULL, *init = NULL;
+    if (d->kind == IRON_NODE_VAL_DECL) {
+        Iron_ValDecl *vd = (Iron_ValDecl *)d;
+        if (vd->binding_count > 0) return false;
+        t = vd->declared_type; ann = vd->type_ann; init = vd->init;
+    } else if (d->kind == IRON_NODE_VAR_DECL) {
+        Iron_VarDecl *vd = (Iron_VarDecl *)d;
+        t = vd->declared_type; ann = vd->type_ann; init = vd->init;
+    } else if (d->kind == IRON_NODE_PARAM) {
+        t = ((Iron_Param *)d)->resolved_type;
+        if (!t) return false;
+    } else {
+        return false;
+    }
+    if (t) return iron_type_is_integer(t);
+    if (ann) {
+        Iron_TypeAnnotation *ta = (Iron_TypeAnnotation *)ann;
+        if (ann->kind != IRON_NODE_TYPE_ANNOTATION || !ta->name || ta->is_nullable ||
+            ta->is_array || ta->is_func || ta->is_tuple || ta->generic_arg_count > 0)
+            return false;
+        Iron_Symbol *ts = iron_scope_lookup(ctx->global_scope, ta->name);
+        return ts && ts->sym_kind == IRON_SYM_TYPE && ts->type && iron_type_is_integer(ts->type);
+    }
+    return init && init->kind == IRON_NODE_INT_LIT;
+}
+
+static bool range_use_is_plain_read(TypeCtx *ctx, Iron_Node *parent, Iron_Node *use,
+                                    bool in_lambda) {
+    if (!parent) return false;
+    switch ((int)parent->kind) {
+        case IRON_NODE_ASSIGN: {
+            /* The target, or a value an integer binding takes a copy of. */
+            Iron_AssignStmt *as = (Iron_AssignStmt *)parent;
+            if (as->target == use) return true;
+            return as->target && as->target->kind == IRON_NODE_IDENT &&
+                   range_decl_is_integer(ctx, ((Iron_Ident *)as->target)->resolved_sym);
+        }
+        case IRON_NODE_RETURN:
+            return !in_lambda && ctx->narrow_facts && ctx->narrow_facts->ret &&
+                   iron_type_is_integer(ctx->narrow_facts->ret);
+        case IRON_NODE_BINARY:
+        case IRON_NODE_INTERP_STRING:
+        case IRON_NODE_IF:
+        case IRON_NODE_WHILE:
+            return true;
+        case IRON_NODE_VAL_DECL: return ((Iron_ValDecl *)parent)->type_ann == NULL;
+        case IRON_NODE_VAR_DECL: return ((Iron_VarDecl *)parent)->type_ann == NULL;
+        case IRON_NODE_UNARY: {
+            int op = (int)((Iron_UnaryExpr *)parent)->op;
+            return op == (int)IRON_TOK_MINUS || op == (int)IRON_TOK_TILDE || op == (int)IRON_TOK_NOT;
+        }
+        case IRON_NODE_INDEX:
+            return ((Iron_IndexExpr *)parent)->index == use;
+        case IRON_NODE_CALL: {
+            Iron_CallExpr *ce = (Iron_CallExpr *)parent;
+            if (!ce->callee || ce->callee == use || ce->callee->kind != IRON_NODE_IDENT) return false;
+            Iron_Ident *callee = (Iron_Ident *)ce->callee;
+            Iron_Symbol *cs = callee->resolved_sym;
+            /* A conversion: `Int32(x)`. */
+            if (cs && cs->sym_kind == IRON_SYM_TYPE && ce->arg_count == 1 && cs->type &&
+                (iron_type_is_numeric(cs->type) || cs->type->kind == IRON_TYPE_BOOL))
+                return true;
+            /* An integer parameter of a named function takes a copy. */
+            if (!cs || cs->sym_kind != IRON_SYM_FUNCTION || !cs->decl_node ||
+                cs->decl_node->kind != IRON_NODE_FUNC_DECL)
+                return false;
+            Iron_FuncDecl *fd = (Iron_FuncDecl *)cs->decl_node;
+            for (int i = 0; i < ce->arg_count && i < fd->param_count; i++) {
+                if (ce->args[i] != use) continue;
+                Iron_Param *p = (Iron_Param *)fd->params[i];
+                return p && !p->is_var && !p->is_mut_receiver && p->resolved_type &&
+                       iron_type_is_integer(p->resolved_type);
+            }
+            return false;
+        }
+        default:
+            return false;
+    }
+}
+
+static bool range_use_visit(Iron_Visitor *v, Iron_Node *n) {
+    RangeUseWalk *w = (RangeUseWalk *)v->ctx;
+    if (n->kind == IRON_NODE_IDENT) {
+        Iron_Symbol *sym = ((Iron_Ident *)n)->resolved_sym;
+        if (sym && sym->is_mutable && sym->sym_kind == IRON_SYM_VARIABLE && sym->decl_node &&
+            hmgeti(w->unsafe, sym->decl_node) < 0) {
+            ptrdiff_t depth = arrlen(w->stack);
+            bool in_lambda = false;
+            for (ptrdiff_t i = 0; i < depth; i++)
+                if (w->stack[i]->kind == IRON_NODE_LAMBDA) in_lambda = true;
+            bool ok = range_use_is_plain_read(w->ctx, depth > 0 ? w->stack[depth - 1] : NULL, n,
+                                              in_lambda);
+            for (ptrdiff_t i = 0; ok && i < depth; i++) {
+                Iron_Node *a = w->stack[i];
+                if ((narrow_is_closure(a) || a->kind == IRON_NODE_DEFER) &&
+                    !span_within(sym->span, a->span))
+                    ok = false;
+            }
+            if (!ok) hmput(w->unsafe, sym->decl_node, 1);
+        }
+    }
+    arrput(w->stack, n);
+    return true;
+}
+
+static void range_use_post(Iron_Visitor *v, Iron_Node *n) {
+    RangeUseWalk *w = (RangeUseWalk *)v->ctx;
+    (void)n;
+    if (arrlen(w->stack) > 0) (void)arrpop(w->stack);
+}
+
+/* May something other than the assignments the checker walks change the
+ * `var` binding `sym`? */
+static bool range_var_unsafe(TypeCtx *ctx, Iron_Symbol *sym) {
+    NarrowFacts *f = ctx->narrow_facts;
+    Iron_Node *decl = sym->decl_node;
+    if (!f || !f->body || !decl || sym->sym_kind != IRON_SYM_VARIABLE ||
+        decl->kind != IRON_NODE_VAR_DECL || ((Iron_VarDecl *)decl)->is_global ||
+        !span_within(decl->span, f->body->span))
+        return true;
+    if (!f->range_walked) {
+        f->range_walked = true;
+        RangeUseWalk w = { ctx, NULL, NULL };
+        Iron_Visitor v = { .ctx = &w, .visit_node = range_use_visit, .post_visit = range_use_post };
+        iron_ast_walk(f->body, &v);
+        arrfree(w.stack);
+        f->range_unsafe = w.unsafe;
+    }
+    return hmgeti(f->range_unsafe, decl) >= 0;
 }
 
 /* Why `x is T` does not narrow the binding `sym` here, or NARROW_OK when
@@ -4888,6 +5474,7 @@ static void narrow_for_cond(TypeCtx *ctx, Iron_Node *cond, bool truth) {
             narrow_for_cond(ctx, be->right, truth);
             return;
         }
+        range_facts_for_comparison(ctx, be, truth);
         const char *name = NULL;
         int dir = classify_null_check(ctx, cond, &name);
         if (dir == 0 || !name || (dir == 1) != truth) return;
@@ -8816,6 +9403,7 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
     bool later = node->kind == IRON_NODE_LAMBDA;
     NarrowEntry *saved = NULL;
     int mark = 0;
+    RangeFact *saved_ranges = ctx->range_facts;
     if (later) {
         saved = narrowing_copy(ctx);
         mark = narrowing_mark(ctx);
@@ -8870,6 +9458,7 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
     if (later) {
         shfree(ctx->narrowed);
         ctx->narrowed = saved;
+        ctx->range_facts = saved_ranges;
         narrowing_reapply_kills(ctx, mark);
     }
     check_expr_operands_keep_narrowing(ctx, node);
@@ -9187,11 +9776,13 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                  * true (`or`: false), so it sees what the left one proves:
                  * `x != null and x > 2` reads x as T. */
                 NarrowEntry *saved = narrowing_copy(ctx);
+                RangeFact *saved_ranges = ctx->range_facts;
                 int kill_mark = narrowing_mark(ctx);
                 narrow_for_cond(ctx, be->left, (int)be->op == (int)IRON_TOK_AND);
                 rt = check_expr(ctx, be->right);
                 shfree(ctx->narrowed);
                 ctx->narrowed = saved;
+                ctx->range_facts = saved_ranges;
                 narrowing_reapply_kills(ctx, kill_mark);
             } else {
                 rt = check_expr(ctx, be->right);
@@ -9878,14 +10469,50 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                                         }
                                         /* else: constant fits, no warning */
                                     } else {
-                                        char msg[256];
+                                        /* W0601, unless the value is known
+                                         * to fit (#2120, "Integer ranges"). A
+                                         * constant expression is its value
+                                         * (manual 1.4): one that does not
+                                         * fit is E0311 like the literal. */
                                         const char *src_s = iron_type_to_string(src_type, ctx->arena);
                                         const char *tgt_s = iron_type_to_string(target_t, ctx->arena);
-                                        snprintf(msg, sizeof(msg),
-                                                 "narrowing cast from '%s' to '%s' may lose data",
-                                                 src_s, tgt_s);
-                                        emit_warning(ctx, IRON_WARN_NARROWING_CAST, ce->span,
-                                                     msg, "verify value is in range");
+                                        char msg[256];
+                                        long long cv = 0;
+                                        int budget = 256;
+                                        IntRange vr, tr;
+                                        bool lit_const = fold_constant_int(ce->args[0], &cv, 0);
+                                        bool bind_const = !lit_const &&
+                                            fold_int_impl(ce->args[0], &cv, 0, &budget);
+                                        budget = 256;
+                                        if (lit_const || bind_const) {
+                                            if (value_fits_type(cv, target_t)) {
+                                                /* fits: no warning */
+                                            } else if (lit_const) {
+                                                snprintf(msg, sizeof(msg), "%lld does not fit in %s",
+                                                         cv, tgt_s);
+                                                emit_error(ctx, IRON_ERR_CAST_OVERFLOW, ce->span,
+                                                           msg, NULL);
+                                            } else {
+                                                snprintf(msg, sizeof(msg),
+                                                         "narrowing cast from '%s' to '%s' loses data: "
+                                                         "the value is %lld", src_s, tgt_s, cv);
+                                                emit_warning(ctx, IRON_WARN_NARROWING_CAST, ce->span,
+                                                             msg, "use a value within the type's range "
+                                                                  "or a wider type");
+                                            }
+                                        } else if (type_int_range(target_t, &tr) &&
+                                                   range_of_expr(ctx, ce->args[0], &vr, &budget) &&
+                                                   range_within(vr, tr)) {
+                                            /* known to fit: no warning */
+                                        } else {
+                                            snprintf(msg, sizeof(msg),
+                                                     "narrowing cast from '%s' to '%s' may lose data",
+                                                     src_s, tgt_s);
+                                            emit_warning(ctx, IRON_WARN_NARROWING_CAST, ce->span, msg,
+                                                         "compare the value with the bounds of the "
+                                                         "target type first: a conversion that such "
+                                                         "a comparison guards does not warn");
+                                        }
                                     }
                                 }
                                 /* Phase 4 Plan 04-01 (EDIT-07): redundant-cast
@@ -14490,21 +15117,63 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
     bool later = node->kind == IRON_NODE_DEFER || node->kind == IRON_NODE_SPAWN;
     NarrowEntry *saved = NULL;
     int mark = 0;
+    /* What a statement learns of a value stays in it, except for the
+     * statements whose facts are about the code that follows: an `if`
+     * (an early exit), a declaration and an assignment. A block restores
+     * the list itself. */
+    RangeFact *saved_ranges = ctx->range_facts;
+    int range_mark = narrowing_mark(ctx);
     if (later) {
         saved = narrowing_copy(ctx);
         mark = narrowing_mark(ctx);
         narrowing_forget_paths(ctx);
     }
+    /* The value an assignment stores is read before the variable changes. */
+    IntRange assigned = { 0, 0 };
+    Iron_Ident *assigned_to = NULL;
+    bool assigned_known = false;
+    if (node->kind == IRON_NODE_ASSIGN && ((Iron_AssignStmt *)node)->target &&
+        ((Iron_AssignStmt *)node)->target->kind == IRON_NODE_IDENT)
+        assigned_to = (Iron_Ident *)((Iron_AssignStmt *)node)->target;
     /* The note on an unnarrowed global `var` (#1588) is for an error of
      * the statement that reads it, not for one reported later on a span
      * that happens to hold the read. */
     ctx->null_refused_name = NULL;
     check_stmt_node(ctx, node);
     ctx->null_refused_name = NULL;
+    if (assigned_to && assigned_to->name) {
+        Iron_AssignStmt *as = (Iron_AssignStmt *)node;
+        IntRange tr;
+        int budget = 256;
+        if ((int)as->op == (int)IRON_TOK_ASSIGN && assigned_to->resolved_sym &&
+            assigned_to->resolved_sym->decl_node &&
+            type_int_range(assigned_to->resolved_type, &tr) &&
+            range_of_expr(ctx, as->value, &assigned, &budget) &&
+            range_within(assigned, tr) && (assigned.lo != tr.lo || assigned.hi != tr.hi))
+            assigned_known = true;
+        range_fact_kill(ctx, assigned_to->name);
+        if (assigned_known)
+            range_fact_push(ctx, assigned_to->name, assigned_to->resolved_sym->decl_node, assigned);
+    } else if (node->kind == IRON_NODE_VAL_DECL) {
+        Iron_ValDecl *vd = (Iron_ValDecl *)node;
+        if (vd->binding_count == 0)
+            range_fact_from_value(ctx, vd->name, node, vd->declared_type, vd->init);
+    } else if (node->kind == IRON_NODE_VAR_DECL) {
+        Iron_VarDecl *vd = (Iron_VarDecl *)node;
+        range_fact_from_value(ctx, vd->name, node, vd->declared_type, vd->init);
+    }
     if (later) {
         shfree(ctx->narrowed);
         ctx->narrowed = saved;
+        ctx->range_facts = saved_ranges;
         narrowing_reapply_kills(ctx, mark);
+    } else if (ctx->range_facts != saved_ranges && node->kind != IRON_NODE_IF &&
+               node->kind != IRON_NODE_VAL_DECL && node->kind != IRON_NODE_VAR_DECL &&
+               node->kind != IRON_NODE_ASSIGN && node->kind != IRON_NODE_BLOCK) {
+        ctx->range_facts = saved_ranges;
+        for (ptrdiff_t i = range_mark; i < arrlen(ctx->narrow_kills); i++)
+            if (range_fact_live(ctx, ctx->narrow_kills[i]))
+                range_fact_push(ctx, ctx->narrow_kills[i], NULL, (IntRange){ 0, 0 });
     }
     switch ((int)node->kind) {
         case IRON_NODE_VAL_DECL:
@@ -15887,6 +16556,8 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
             }
 
             NarrowEntry *chain_saved = narrowing_copy(ctx);
+            RangeFact *chain_ranges = ctx->range_facts;
+            RangeFact **branch_ends = NULL;   /* the facts at the end of each branch */
             int if_kill_mark = narrowing_mark(ctx);
             for (int i = 0; i < n_conds; i++) {
                 Iron_Type *cond_type = check_expr(ctx, conds[i]);
@@ -15897,11 +16568,20 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                     init_unassigned_clone(&ctx->unassigned_fields, pre);
                 }
                 NarrowEntry *saved = narrowing_copy(ctx);
+                RangeFact *saved_ranges = ctx->range_facts;
                 narrow_for_cond(ctx, conds[i], true);
                 if (bodies[i]) check_stmt(ctx, bodies[i]);
+                if (!stmt_always_exits(bodies[i]))
+                    arrput(branch_ends, bodies[i] && bodies[i]->kind == IRON_NODE_BLOCK
+                                            ? ctx->range_block_end : ctx->range_facts);
                 shfree(ctx->narrowed);
                 ctx->narrowed = saved;
                 narrowing_reapply_kills(ctx, if_kill_mark);
+                /* The rest of the chain runs only when this branch did
+                 * not: what the branch assigned still holds the value it
+                 * had. (The end of the chain ends what any branch
+                 * assigned, and joins what the branches knew.) */
+                ctx->range_facts = saved_ranges;
                 if (track_init) {
                     post[branch_idx++] = ctx->unassigned_fields;
                     ctx->unassigned_fields = NULL;
@@ -15913,6 +16593,9 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                 init_unassigned_clone(&ctx->unassigned_fields, pre);
             }
             if (is_s->else_body) check_stmt(ctx, is_s->else_body);
+            if (!is_s->else_body || !stmt_always_exits(is_s->else_body))
+                arrput(branch_ends, is_s->else_body && is_s->else_body->kind == IRON_NODE_BLOCK
+                                        ? ctx->range_block_end : ctx->range_facts);
             if (track_init) {
                 /* Without an else, ctx->unassigned_fields is the clone of pre
                  * made above: the implicit fall-through branch. */
@@ -15934,6 +16617,7 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
             }
             shfree(ctx->narrowed);
             ctx->narrowed = chain_saved;
+            ctx->range_facts = chain_ranges;
             narrowing_reapply_kills(ctx, if_kill_mark);
 
             /* Early exits: when every branch but the else always returns, the
@@ -15958,6 +16642,9 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
             }
             /* A branch that assigned a binding may have nulled it. */
             narrowing_reapply_kills(ctx, if_kill_mark);
+            if (arrlen(ctx->narrow_kills) > if_kill_mark)
+                range_facts_join(ctx, branch_ends, (int)arrlen(branch_ends), if_kill_mark);
+            arrfree(branch_ends);
             break;
         }
 
@@ -15978,6 +16665,7 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
              * is narrowed only through the condition (it may be null from
              * the previous iteration otherwise). */
             NarrowEntry *loop_saved = narrowing_copy(ctx);
+            RangeFact *loop_ranges = ctx->range_facts;
             int loop_kill_mark = narrowing_mark(ctx);
             narrowing_kill_assigned_in(ctx, ws->body);
             /* Nor is a field path: the body may have run, and replaced it. */
@@ -15994,6 +16682,7 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
             }
             shfree(ctx->narrowed);
             ctx->narrowed = loop_saved;
+            ctx->range_facts = loop_ranges;
             narrowing_reapply_kills(ctx, loop_kill_mark);
             ctx->loop_depth--;
             ctx->loop_is_parallel = saved_par;
@@ -16231,6 +16920,19 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                 tc_define(ctx, fs->var_name2, IRON_SYM_VARIABLE, (Iron_Node *)fs, fs->span,
                           true, loop_var2_type ? loop_var2_type
                                                : iron_type_make_primitive(IRON_TYPE_ERROR));
+            /* `for i in range(n)`: i goes from 0 to n - 1 (#2120). */
+            if (is_range_call && fs->var_name && !fs->var_name2 &&
+                iron_type_is_integer(loop_var_type)) {
+                Iron_CallExpr *rc = (Iron_CallExpr *)fs->iterable;
+                Iron_Symbol *rs = ((Iron_Ident *)rc->callee)->resolved_sym;
+                IntRange n, tr;
+                int budget = 256;
+                if ((!rs || !rs->decl_node) && rc->arg_count == 1 &&
+                    type_int_range(loop_var_type, &tr) &&
+                    range_of_expr(ctx, rc->args[0], &n, &budget) &&
+                    n.hi != INT64_MAX && n.hi != INT64_MIN && n.hi - 1 <= tr.hi)
+                    range_fact_push(ctx, fs->var_name, node, (IntRange){ 0, n.hi - 1 });
+            }
             /* Phase 85 INIT-04/06: for bodies may execute zero times (empty
              * iterable). Mirror the while-loop snapshot/restore so self.field
              * writes inside the body do not count toward "always assigned". */
@@ -17054,6 +17756,7 @@ static void check_block_stmts(TypeCtx *ctx, Iron_Node **stmts, int count) {
      * block: restore the map on the way out so it never reaches the code
      * after the block (or another function with a same-named binding). */
     NarrowEntry *saved = narrowing_copy(ctx);
+    RangeFact *saved_ranges = ctx->range_facts;
     int kill_mark = narrowing_mark(ctx);
     for (int i = 0; i < count; i++) {
         /* HARD-05: cancel poll at top of block-statement bulk walker. */
@@ -17062,6 +17765,8 @@ static void check_block_stmts(TypeCtx *ctx, Iron_Node **stmts, int count) {
     }
     shfree(ctx->narrowed);
     ctx->narrowed = saved;
+    ctx->range_block_end = ctx->range_facts;
+    ctx->range_facts = saved_ranges;
     narrowing_reapply_kills(ctx, kill_mark);
 }
 
@@ -17892,7 +18597,7 @@ static void check_func_decl(TypeCtx *ctx, Iron_FuncDecl *fd) {
     ctx->target_features = fd->multiversion ? IRON_CPU_DISPATCH_CONTEXT : fd->target_features;
     if (fd->body && fd->body->kind == IRON_NODE_BLOCK) {
         Iron_Block *body = (Iron_Block *)fd->body;
-        NarrowFacts facts = { .body = fd->body };
+        NarrowFacts facts = { .body = fd->body, .ret = ctx->current_return_type };
         NarrowFacts *prev_facts = ctx->narrow_facts;
         ctx->narrow_facts = &facts;
         narrowing_begin_function(ctx);
@@ -18146,7 +18851,7 @@ static void check_method_decl_inner(TypeCtx *ctx, Iron_MethodDecl *md) {
 
     if (md->body && md->body->kind == IRON_NODE_BLOCK) {
         Iron_Block *body = (Iron_Block *)md->body;
-        NarrowFacts facts = { .body = md->body };
+        NarrowFacts facts = { .body = md->body, .ret = ctx->current_return_type };
         NarrowFacts *prev_facts = ctx->narrow_facts;
         ctx->narrow_facts = &facts;
         narrowing_begin_function(ctx);

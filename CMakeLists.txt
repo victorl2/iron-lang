@@ -1997,6 +1997,17 @@ if(NOT WIN32)
         PASS_REGULAR_EXPRESSION "warnings_as_errors_smoke OK"
         TIMEOUT 300
     )
+    # W0601 only where the value is not known to fit the narrower type
+    # (#2120): constants through bindings, checked ranges, clamped variables.
+    add_test(
+        NAME test_narrowing_ranges
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/narrowing_ranges.sh
+                $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}
+    )
+    set_tests_properties(test_narrowing_ranges PROPERTIES
+        PASS_REGULAR_EXPRESSION "narrowing_ranges OK"
+        TIMEOUT 300
+    )
     # Failing runs for borrow-check rejections (#1125): the traps with a
     # confirmed witness, the stored runnable witnesses, and storing them.
     if(NOT WIN32)

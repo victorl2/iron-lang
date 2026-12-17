@@ -1199,8 +1199,73 @@ a numeric type or `Bool` (`E0310`; `Bool` itself is not a conversion
 target); float to integer truncates toward zero, and `Int(true)` is 1. A
 float outside the target's range converts to the type's largest or
 smallest value and NaN converts to 0 (`Int8(x)` with `x = 300.5` is 127).
-A conversion to a narrower integer type warns (`W0601`) and a constant that
-does not fit, integer or float, is an error (`E0311`). Numbers are converted to strings with
+<!-- unreleased -->A constant that does not fit the target type, integer or float, literal
+or constant expression, is an error (`E0311`). A conversion to a narrower
+integer type warns (`W0601`) unless the compiler knows that the value
+fits:
+
+- a constant expression, also one that reads `val` bindings initialized
+  with constant expressions (`val W = 800`, then `Int32(W / 2 - 100)`; a
+  binding whose constant does not fit warns and the warning gives the
+  value);
+- a binding that a comparison bounds on both sides, in the code the
+  comparison guards: the body of `if n >= 0 and n < 100`, the code after
+  `if v < lo or v > hi { return ... }` (or `break`, `continue`), the right
+  operand of `and`. The bounds are constants or bindings that are bounded
+  themselves, compared with `<`, `<=`, `>`, `>=` or `==`;
+- the variable of `for i in range(n)` when `n` is bounded, and a binding
+  declared or assigned with a value that is known this way;
+- a variable clamped by assignment: after `if v < 0 { v = 0 }` and
+  `if v > 255 { v = 255 }`, `v` is between 0 and 255;
+- arithmetic on such values (`+`, `-`, `*`, `/`, `%`, `&`, `<<`, `>>`,
+  unary `-` and conversions) whose result cannot leave the type it is
+  computed in: `q % 100`, `c & 255`, `u >> 56` for a `UInt64`, `i * 40`
+  for an `i` between 0 and 9.
+
+What is known of a `var` ends at an assignment to it, and at a loop whose
+body assigns it. It is kept only for a local `var` that the function
+reads, assigns, compares, converts, interpolates and passes to integer
+parameters of named functions and does nothing else with: a variable a
+closure, a `defer` or a `spawn` body uses, or one given to a method or to
+a `var` parameter, has no known range, and neither has a global `var` or
+a `var` parameter. Bind the value to a `val` first to check and convert
+that. A value nothing bounds still warns, so a function that converts its
+parameter checks the range first:
+
+```iron
+val SCREEN_W = 800
+
+func to_i32(v: Int) -> Int32 {
+    if v < -2147483648 {
+        return -2147483648
+    }
+    if v > 2147483647 {
+        return 2147483647
+    }
+    return Int32(v)
+}
+
+func main() {
+    val half = Int32(SCREEN_W / 2)
+    var level = 300
+    level = level * 7
+    if level < 0 { level = 0 }
+    if level > 255 { level = 255 }
+    for i in range(4) {
+        println("{Int32(i * 40)} {UInt8(level)} {half} {to_i32(i - 9)}")
+    }
+}
+```
+
+```output
+0 255 400 -9
+40 255 400 -8
+80 255 400 -7
+120 255 400 -6
+```
+
+<!-- /unreleased --><!-- released: A conversion to a narrower integer type warns (`W0601`) and a constant that
+does not fit, integer or float, is an error (`E0311`). --> Numbers are converted to strings with
 `n.to_string()` or by interpolation; strings are parsed with `s.to_int()`
 and `s.to_float()`, which return a `Result` because a text may not be a
 number (section 9.2). There is no `String(x)`.

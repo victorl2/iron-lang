@@ -1103,6 +1103,126 @@ void test_cast_narrowing_warning(void) {
     TEST_ASSERT_TRUE(has_error(IRON_WARN_NARROWING_CAST));
 }
 
+/* ── #2120: W0601 only when the value is not known to fit ───────────────── */
+
+/* A constant, also through val bindings. */
+void test_cast_narrowing_constant_binding_fits(void) {
+    const char *src =
+        "val W = 800\n"
+        "val H = W * 3 / 4\n"
+        "func main() {\n"
+        "  val a = Int32(W)\n"
+        "  val b = Int16(H / 2 - 100)\n"
+        "  val c = Int8(-5)\n"
+        "}\n";
+    parse_and_resolve(src);
+    TEST_ASSERT_FALSE(has_error(IRON_WARN_NARROWING_CAST));
+    TEST_ASSERT_FALSE(has_error(IRON_ERR_CAST_OVERFLOW));
+}
+
+/* A constant expression that does not fit is the literal it folds to. */
+void test_cast_overflow_constant_expression(void) {
+    const char *src =
+        "func main() {\n"
+        "  val x = Int8(100 + 200)\n"
+        "}\n";
+    parse_and_resolve(src);
+    TEST_ASSERT_TRUE(has_error(IRON_ERR_CAST_OVERFLOW));
+    TEST_ASSERT_FALSE(has_error(IRON_WARN_NARROWING_CAST));
+}
+
+/* A comparison that guards the conversion, and one that left the function. */
+void test_cast_narrowing_guarded_fits(void) {
+    const char *src =
+        "func f(v: Int) -> Int32 {\n"
+        "  if v < -2147483648 or v > 2147483647 {\n"
+        "    return 0\n"
+        "  }\n"
+        "  return Int32(v)\n"
+        "}\n"
+        "func g(n: Int) -> Int8 {\n"
+        "  if n >= 0 and n < 100 {\n"
+        "    return Int8(n)\n"
+        "  }\n"
+        "  return 0\n"
+        "}\n"
+        "func h() -> Int {\n"
+        "  var s = 0\n"
+        "  for i in range(10) {\n"
+        "    s = s + Int(Int8(i * 12))\n"
+        "  }\n"
+        "  return s\n"
+        "}\n";
+    parse_and_resolve(src);
+    TEST_ASSERT_FALSE(has_error(IRON_WARN_NARROWING_CAST));
+}
+
+/* One bound is not a range, and an assignment ends what was known. */
+void test_cast_narrowing_half_guarded_warns(void) {
+    const char *src =
+        "func g(n: Int) -> Int8 {\n"
+        "  if n < 100 {\n"
+        "    return Int8(n)\n"
+        "  }\n"
+        "  return 0\n"
+        "}\n";
+    parse_and_resolve(src);
+    TEST_ASSERT_TRUE(has_error(IRON_WARN_NARROWING_CAST));
+}
+
+void test_cast_narrowing_assigned_after_check_warns(void) {
+    const char *src =
+        "func g(start: Int) -> Int8 {\n"
+        "  var n = start\n"
+        "  if n >= 0 and n < 100 {\n"
+        "    n = n * 1000\n"
+        "    return Int8(n)\n"
+        "  }\n"
+        "  return 0\n"
+        "}\n";
+    parse_and_resolve(src);
+    TEST_ASSERT_TRUE(has_error(IRON_WARN_NARROWING_CAST));
+}
+
+/* A var a closure may change has no facts; one clamped by assignment has. */
+void test_cast_narrowing_captured_var_warns(void) {
+    const char *src =
+        "func g() -> Int8 {\n"
+        "  var c = 3\n"
+        "  val change = func() { c = 1000 }\n"
+        "  if c >= 0 and c < 100 {\n"
+        "    change()\n"
+        "    return Int8(c)\n"
+        "  }\n"
+        "  return 0\n"
+        "}\n";
+    parse_and_resolve(src);
+    TEST_ASSERT_TRUE(has_error(IRON_WARN_NARROWING_CAST));
+}
+
+void test_cast_narrowing_clamped_var_fits(void) {
+    const char *src =
+        "func g(x: Int) -> UInt8 {\n"
+        "  var v = x\n"
+        "  if v < 0 { v = 0 }\n"
+        "  if v > 255 { v = 255 }\n"
+        "  return UInt8(v)\n"
+        "}\n";
+    parse_and_resolve(src);
+    TEST_ASSERT_FALSE(has_error(IRON_WARN_NARROWING_CAST));
+}
+
+void test_cast_narrowing_half_clamped_var_warns(void) {
+    const char *src =
+        "func g(x: Int) -> UInt8 {\n"
+        "  var v = x\n"
+        "  if v < 0 { v = 0 }\n"
+        "  return UInt8(v)\n"
+        "}\n";
+    parse_and_resolve(src);
+    TEST_ASSERT_TRUE(has_error(IRON_WARN_NARROWING_CAST));
+}
+
 /* ── Test 37: narrower-to-wider integer cast is silent ──────────────────── */
 
 void test_cast_widening_no_warning(void) {
@@ -3993,6 +4113,14 @@ int main(void) {
     RUN_TEST(test_cast_bool_to_int_ok);
     RUN_TEST(test_cast_int_to_bool_error);
     RUN_TEST(test_cast_narrowing_warning);
+    RUN_TEST(test_cast_narrowing_constant_binding_fits);
+    RUN_TEST(test_cast_overflow_constant_expression);
+    RUN_TEST(test_cast_narrowing_guarded_fits);
+    RUN_TEST(test_cast_narrowing_half_guarded_warns);
+    RUN_TEST(test_cast_narrowing_assigned_after_check_warns);
+    RUN_TEST(test_cast_narrowing_captured_var_warns);
+    RUN_TEST(test_cast_narrowing_clamped_var_fits);
+    RUN_TEST(test_cast_narrowing_half_clamped_var_warns);
     RUN_TEST(test_cast_widening_no_warning);
     RUN_TEST(test_cast_overflow_constant);
     RUN_TEST(test_cast_constant_fits_no_warning);
