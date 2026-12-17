@@ -34,7 +34,7 @@ def commands(text, name):
     """The words after each command `name` in a script, one list for each
     use: up to the end of the command (an unquoted `|`, `;`, `&`, newline
     or the `)` that closes the substitution it is in)."""
-    text = text.replace("\\\n", "\1")    # a continued line, still counted
+    text = text.replace("\r\n", "\n").replace("\\\n", "\1")    # a continued line, still counted
     found = []
     for match in re.finditer(r"(?<![\w./$\-{'\"])" + re.escape(name) + r"(?=[ \t])", text):
         start = match.start()
