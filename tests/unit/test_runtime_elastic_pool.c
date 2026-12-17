@@ -252,3 +252,7 @@ int main(void) {
     RUN_TEST(test_pool_mark_one_leaked);
     return UNITY_END();
 }
+
+/* Probe for #1904, never to be merged: the form #1864 introduced. */
+static pthread_cond_t probe_1904_cond = PTHREAD_COND_INITIALIZER;
+void probe_1904(pthread_mutex_t *m) { pthread_cond_wait(&probe_1904_cond, m); pthread_cond_broadcast(&probe_1904_cond); }
