@@ -44,6 +44,6 @@ What it shows:
   to the file a megabyte at a time; a `Decimal` is written into it with
   `push_to`, without a `String` per number.
 
-Limits that come from the standard library today: a file is read whole
-into one `String`, so the input must fit in memory and be smaller than
-4 GiB; there is no way yet to read a file piece by piece.
+A limit of the example: it reads a file whole into one `String`, so the
+input must fit in memory and be smaller than 4 GiB. `IO.read_range` reads
+a file one piece at a time; the example does not use it yet.

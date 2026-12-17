@@ -10710,8 +10710,8 @@ of different scales meet, where a result must be rounded in a stated
 way, or where an overflow must be noticed: it carries the scale, checks
 every operation and prints itself. Use an `Int` that counts a fixed unit
 (cents, ticks of 1/10000) in an inner loop where every value has the
-same unit and its range is known: an addition is one machine instruction
-against about sixty for a `Decimal`, but an `Int` wraps silently on
+same unit and its range is known: an `Int` addition is a few instructions
+where a `Decimal` one is about sixty, but an `Int` wraps silently on
 overflow (section 3.2), a product of two scaled values has to be divided
 back by hand, and the scale lives in the program's comments.
 `from_scaled` and `to_scaled` convert between the two at the boundary. A
