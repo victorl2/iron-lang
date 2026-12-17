@@ -125,6 +125,19 @@ pf_borrow.BorrowGen) that returns the body of `scenario()`:
            parameter, the handle is read out of a field of a global;
            drawn only when PF_BORROW_AREAS names it.
 
+  carried   a value the callee does not hold itself (an interface value,
+           an optional one, a recursive enum, an object holding one, a
+           fixed array of strings) lent by value to a function of the
+           program, and the function value that replaces the place it was
+           read from carried to the callee in an object, an object inside
+           one, a list, a handle, a global, the receiver, an interface
+           value, or an object handed on to another function, or the
+           callee assigns the place by name (#2050). No operand has a
+           function type. Accepted in the default mode, run under
+           valgrind, and the number the callee read is checked. Near
+           miss: another place is changed; drawn only when
+           PF_BORROW_AREAS names it.
+
 The oracle is pf_borrow.classify. Two things are added to what a run can
 tell (see `settle`):
   - a program the generator built so that a rule is broken on every run
@@ -4334,6 +4347,171 @@ def area_typeptr(g):
     return b
 
 
+def area_carried(g):
+    """A value lent by value to a function of the program while a function
+    value the callee runs replaces the place it was read from, and that
+    function value is no operand of a function type (#2050): a default
+    build accepts the program, and the generated code keeps the operand
+    because of what the callee does, not because of the operand types.
+
+    `kind` is what is lent, each a kind the callee does not hold itself:
+    an interface value (`iface`), an optional one (`optiface`), a recursive
+    enum (`tree`), an object that holds one (`grove`), a fixed array of
+    strings (`fixed`). `carrier` is how the function value reaches the
+    callee: in an object given beside the operand (`object`), in an object
+    inside that one (`deep`), in a list (`list`), in an object behind a
+    handle (`handle`), in a global the callee calls (`global`), in the
+    receiver of the method (`self`), in an interface value whose method
+    runs it (`runner`), in an object the callee hands to another function
+    (`nested`); or there is none and the callee assigns the place by name
+    (`assigns`, with a global place). `route` is where the place is: a
+    local a closure shares (`boxed`), a global, a field behind a handle
+    (`field`). `op` is what the place holds afterwards: another value of
+    the same kind (`refill`), for an interface a value of a type that owns
+    nothing (`dot`), `null` for the optional. `how`: once (`direct`) or in
+    a loop of three rounds, each reading what the round before left
+    (`loop`).
+
+    Every program checks what the callee read against what the place held
+    when it was lent, and the test runs it under valgrind
+    (PF_BORROW_MEMCHECK): a read of freed memory, a leak and a wrong value
+    all fail. Near miss (`g.safe`): the change is of another place of the
+    same type (`other`)."""
+    g.family = 'carried'
+    kind = g.pick('iface', 'optiface', 'tree', 'tree', 'grove', 'fixed')
+    carrier = g.pick('object', 'object', 'deep', 'list', 'handle', 'global', 'self', 'runner',
+                     'nested', 'assigns')
+    route = g.pick('boxed', 'boxed', 'global', 'field')
+    op = g.pick('refill', 'refill', 'dot', 'null')
+    how = g.pick('direct', 'direct', 'loop')
+    near = g.pick(None, None, None, 'other')
+    if carrier == 'assigns':
+        route = 'global'
+    if op == 'dot' and kind not in ('iface', 'optiface'):
+        op = 'refill'
+    if op == 'null' and kind != 'optiface':
+        op = 'refill'
+
+    T = {'iface': 'KShow', 'optiface': 'KShow?', 'tree': 'KTree', 'grove': 'KGrove',
+         'fixed': '[String; 2]'}[kind]
+    def full(k):
+        if kind in ('iface', 'optiface'):
+            return f'KLab(1, [{k}, 2, 3])'
+        if kind == 'tree':
+            return f'KTree.Fork(KTree.Leaf("ab".repeat({20 + k})), KTree.Leaf("c"))'
+        if kind == 'grove':
+            return f'KGrove(KTree.Fork(KTree.Leaf("ab".repeat({20 + k})), KTree.Leaf("c")), {k})'
+        return f'["ab".repeat({20 + k}), "c"]'
+    def want(k):
+        if kind in ('iface', 'optiface'):
+            return k
+        if kind == 'tree':
+            return 2 * (20 + k) + 1
+        if kind == 'grove':
+            return 2 * (20 + k) + 1 + k
+        return 2 * (20 + k) + 1
+    fresh = {'refill': full(50), 'dot': 'KDot(50)', 'null': 'null'}[op]
+    later = -1 if op == 'null' else 50 if op == 'dot' else want(50)
+    read = {'iface': 'a.first()', 'optiface': 'kopt(a)', 'tree': 'ktree(a)',
+            'grove': 'ktree(a.t) + a.n', 'fixed': 'a[0].len() + a[1].len()'}[kind]
+
+    g.tops.append('interface KShow {\n    readonly func first() -> Int\n}')
+    g.tops.append('object KLab impl KShow {\n    val n: Int\n    val parts: [Int]\n'
+                  '    readonly func first() -> Int { return self.parts[0] }\n}')
+    g.tops.append('object KDot impl KShow {\n    val n: Int\n'
+                  '    readonly func first() -> Int { return self.n }\n}')
+    g.tops.append('enum KTree {\n    Leaf(String),\n    Fork(KTree, KTree)\n}')
+    g.tops.append('object KGrove {\n    val t: KTree\n    val n: Int\n}')
+    g.tops.append('func ktree(t: KTree) -> Int {\n    match t {\n'
+                  '        KTree.Leaf(s) -> { return s.len() }\n'
+                  '        KTree.Fork(l, r) -> { return ktree(l) + ktree(r) }\n    }\n}')
+    g.tops.append('func kopt(a: KShow?) -> Int {\n    if a != null {\n        return a.first()\n    }\n'
+                  '    return -1\n}')
+    g.tops.append('var knone: [Int] = []')
+    g.tops.append('func kbeat(n: Int, want: Int) {\n    if n != want {\n        println("{knone[5]}")\n    }\n}')
+    g.tops.append('object KBx {\n    val f: func() -> Void\n}')
+    g.tops.append('object KDeep {\n    val inner: KBx\n}')
+    g.tops.append('interface KRun {\n    readonly func run()\n}')
+    g.tops.append('object KFire impl KRun {\n    val f: func() -> Void\n'
+                  '    readonly func run() { self.f() }\n}')
+    g.tops.append('var kcb: func() -> Void = func() {}')
+    g.tops.append('func kfire(b: KBx) {\n    b.f()\n}')
+    hold = (f'object KHold {{\n    var s: {T}\n    var o: {T}\n    init() {{\n'
+            f'        self.s = {full(1)}\n        self.o = {full(2)}\n    }}\n}}')
+
+    b = Body()
+    L = Body(1)
+    params, call = '', 'kscene()'
+    if route == 'boxed':
+        L.line(f'var ms: {T} = {full(1)}')
+        L.line(f'var mo: {T} = {full(2)}')
+        place, target = 'ms', 'mo' if near == 'other' else 'ms'
+    elif route == 'global':
+        g.tops.append(f'var gks: {T} = {full(1)}')
+        g.tops.append(f'var gko: {T} = {full(2)}')
+        place, target = 'gks', 'gko' if near == 'other' else 'gks'
+    else:
+        g.tops.append(hold)
+        params, call = 'h: shared KHold', 'kscene(kh)'
+        b.line('val kh = shared KHold()')
+        place, target = 'h.s', 'h.o' if near == 'other' else 'h.s'
+    changed = near != 'other'
+    g.tag(kind, carrier, route, op, how, near or 'breaks')
+
+    # The callee: it runs the function value it finds, then reads what it
+    # was lent.
+    run = {'object': ('b: KBx', 'b.f()'), 'deep': ('b: KDeep', 'b.inner.f()'),
+           'list': ('fs: [func() -> Void]', 'for f in fs {\n        f()\n    }'),
+           'handle': ('b: shared KBx', 'b.f()'), 'global': ('', 'kcb()'),
+           'runner': ('r: KRun', 'r.run()'), 'nested': ('b: KBx', 'kfire(b)'),
+           'assigns': ('', f'{target} = {fresh}')}
+    if carrier == 'self':
+        g.tops.append(f'object KHost {{\n    val f: func() -> Void\n'
+                      f'    readonly func via(a: {T}) -> Int {{\n        self.f()\n        return {read}\n    }}\n}}')
+    else:
+        extra, stmt = run[carrier]
+        sig = f'a: {T}' + (f', {extra}' if extra else '')
+        g.tops.append(f'func kvia({sig}) -> Int {{\n    {stmt}\n    return {read}\n}}')
+    if carrier != 'assigns':
+        L.line(f'val mf = func() {{\n    {target} = {fresh}\n}}')
+    given = {'object': 'KBx(mf)', 'deep': 'KDeep(KBx(mf))', 'list': '[mf]', 'handle': 'shared KBx(mf)',
+             'runner': 'KFire(mf)', 'nested': 'KBx(mf)'}
+    if carrier in given:
+        L.line(f'val mc{": KRun" if carrier == "runner" else ""} = {given[carrier]}')
+        use = f'kvia({place}, mc)'
+    elif carrier == 'global':
+        L.line('kcb = mf')
+        use = f'kvia({place})'
+    elif carrier == 'self':
+        L.line('val mh = KHost(mf)')
+        use = f'mh.via({place})'
+    else:
+        use = f'kvia({place})'
+    L.line(f'var mwant = {want(1)}')
+    if how == 'loop':
+        L.line('var mi = 0')
+        L.open('while mi < 3')
+        L.line(f'val mgot = {use}')
+        L.line('kbeat(mgot, mwant)')
+        if changed:
+            L.line(f'mwant = {later}')
+        L.line('mi += 1')
+        L.close()
+    else:
+        L.line(f'val mgot = {use}')
+        L.line('kbeat(mgot, mwant)')
+    if carrier == 'global':
+        L.line('kcb = func() {}')
+    L.line('return 0')
+    body = '\n'.join(L.lines)
+    g.tops.append(f'func kscene({params}) -> Int {{\n{body}\n}}')
+    b.line(f'kbeat({call}, 0)')
+    b.line('println("done")')
+    g.safe = near is not None
+    g.must = False
+    return b
+
+
 AREAS = {'lang': area_lang, 'iter2': area_iter, 'conc': area_conc, 'shapes': area_shapes,
          'views': area_views, 'comptime': area_comptime, 'stdlib': area_stdlib}
 # against the 11 of pf_borrow's own families (life 5, iter 3, consume 2,
@@ -4346,7 +4524,7 @@ OWN = {'operand': area_operand, 'chanlocal': area_chanlocal, 'chanreach': area_c
        'wide': area_wide, 'blocks': area_blocks, 'clash': area_clash, 'values': area_values,
        'elempath': area_elempath, 'hcopy': area_hcopy, 'matchview': area_matchview,
        'matchheld': area_matchheld, 'typeview': area_typeview, 'ifaceheld': area_ifaceheld,
-       'typeptr': area_typeptr}
+       'typeptr': area_typeptr, 'carried': area_carried}
 
 
 def choose(g):
@@ -4469,17 +4647,17 @@ def settle(g, res):
         elif st != 'missed':
             res['detail'] = f'a pointer that ended and the read did not stop at its check: {st} ({",".join(g.tags)}): {res.get("detail", "")}'
             st = res['status'] = 'missed'
-    if g.family == 'ifaceheld':
+    if g.family in ('ifaceheld', 'carried'):
         # accepted without a flag, and the run goes to its end with the
-        # numbers the callee was lent (area_ifaceheld): the hold kept the
-        # value. What the checker says of the call is not this area's
+        # numbers the callee was lent (area_ifaceheld, area_carried): the
+        # hold or the copy kept the value. What the checker says of the call is not this area's
         # subject (a place behind a handle is one the operand rule does not
         # follow): a build that fails, a wrong number, a memory error or a
         # leak is.
         if st in ('clean', 'reject_ran', 'false_reject'):
             st = res['status'] = 'agree'
         elif st != 'missed':
-            res['detail'] = f'a held interface value: {st} ({",".join(g.tags)}): {res.get("detail", "")}'
+            res['detail'] = f'a kept operand: {st} ({",".join(g.tags)}): {res.get("detail", "")}'
             st = res['status'] = 'missed'
     if g.family == 'chanreach' and g.safe and st == 'false_reject' and 'chan_outlives' not in g.tags:
         # the near misses are exact: the local outlives the channel

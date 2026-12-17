@@ -33,17 +33,15 @@ operand_interface_changed_in_place inplace
 # (#2020).
 operand_interface_bounded_shift shift
 operand_interface_element_reversed reversed
-# The function value that replaces a lent interface value is carried inside
-# an object given beside it: the keep looks at the types of the operands
-# and does not see it, for any kind of operand (#2050).
-operand_interface_function_in_object carried
 # The callee changes the place it was lent (#2007) and the parameter is of a
 # kind that is neither held by the callee nor pinned by the caller: holding
 # it would copy a list or a map, or run a `copy` block, on every call, and
-# an optional list, an optional map and a set have no pin (#2027, which
-# covers the interface value as well).
+# an optional list, an optional map and a set have no pin (#2027). The
+# function value that changes the place may as well be carried inside an
+# object given beside the operand (#2050): the same kinds, the same reason.
 operand_callee_copy_block kind
-operand_callee_interface_value kind
+operand_carried_copy_block kind
+operand_carried_enum_interface_in_element kind
 operand_callee_object_fields kind
 operand_callee_optional_list kind
 operand_callee_optional_map kind

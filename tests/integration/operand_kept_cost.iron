@@ -62,9 +62,9 @@ func quiet_map_lookup(h: shared Shelf, m: Map[String, Int], k: String) -> Int { 
 func quiet_subscript_proved(h: shared Shelf) -> Int { return width(h.items[h.next() % 2], 0) }
 
 -- An interface value (#2023): its place is held only where a later
--- operand or a function value can release it. A private local is not held,
--- a call whose summary frees nothing takes the hold away again, and a
--- value that owns nothing has none.
+-- operand, a function value or the callee itself (#2050) can release it. A
+-- private local is not held, a call whose summary frees nothing takes the
+-- hold away again, and a value that owns nothing has none.
 interface Gauge {
     readonly func level() -> Int
     readonly func level_after(f: func() -> Void) -> Int
@@ -116,7 +116,11 @@ func size_after(a: Plain, f: func() -> Void) -> Int {
     f()
     return a.size()
 }
-func quiet_interface_constant(p: shared Panel) -> Int { return read(p.gauge, 1) }
+func quiet_interface_constant(p: shared Panel) -> Int { return count_only(p.gauge, 1) }
+-- The callee is code of the program and calls a method of the interface,
+-- which is code the call cannot see: the place is held whatever the
+-- operands are (#2050).
+func kept_interface_callee_dispatches(p: shared Panel) -> Int { return read(p.gauge, 1) }
 func quiet_interface_private(f: func() -> Void) -> Int {
     val mine: Gauge = Tank([4, 5])
     return read_after(mine, f)
@@ -179,6 +183,52 @@ func relabel(xs: [String]) -> Int {
 func quiet_list_to_reader(h: shared Shelf) -> Int { return summarize(h.items) }
 func kept_list_to_writer(h: shared Shelf) -> Int { return relabel(h.items) }
 
+-- A value the callee does not hold, because its copy is not a retain,
+-- lent to a function of the program (#2050): the place of an enum is
+-- held, any other value is copied, and both are taken away again when
+-- the function changes no place but its own locals.
+enum Tree { Leaf(String), Fork(Tree, Tree) }
+object Grove {
+    val t: Tree
+    val n: Int
+}
+object Yard {
+    var tree: Tree
+    var grove: Grove
+    var pair: [String; 2]
+    init() {
+        self.tree = Tree.Fork(Tree.Leaf(name(1)), Tree.Leaf(name(2)))
+        self.grove = Grove(Tree.Leaf(name(3)), 1)
+        self.pair = [name(4), name(5)]
+    }
+}
+func leaves(t: Tree) -> Int {
+    match t {
+        Tree.Leaf(s) -> { return 1 }
+        Tree.Fork(l, r) -> { return leaves(l) + leaves(r) }
+    }
+}
+func leaves_then_rename(t: Tree) -> Int {
+    g = name(7)
+    return leaves(t)
+}
+func grove_size(v: Grove) -> Int { return leaves(v.t) + v.n }
+func grove_size_then_rename(v: Grove) -> Int {
+    g = name(8)
+    return leaves(v.t) + v.n
+}
+func pair_size(a: [String; 2]) -> Int { return a[0].len() + a[1].len() }
+func pair_size_then_rename(a: [String; 2]) -> Int {
+    g = name(9)
+    return a[0].len() + a[1].len()
+}
+func quiet_enum_to_reader(y: shared Yard) -> Int { return leaves(y.tree) }
+func kept_enum_to_writer(y: shared Yard) -> Int { return leaves_then_rename(y.tree) }
+func quiet_copy_to_reader(y: shared Yard) -> Int { return grove_size(y.grove) }
+func kept_copy_to_writer(y: shared Yard) -> Int { return grove_size_then_rename(y.grove) }
+func quiet_copy_fixed_to_reader(y: shared Yard) -> Int { return pair_size(y.pair) }
+func kept_copy_fixed_to_writer(y: shared Yard) -> Int { return pair_size_then_rename(y.pair) }
+
 func main() {
     val h = shared Shelf()
     var idx: Map[String, Int] = Map()
@@ -190,12 +240,17 @@ func main() {
             kept_function_value(h, func() {}) + quiet_string_method(h, g) + quiet_map_lookup(h, idx, "a") +
             quiet_subscript_proved(h)
     val p = shared Panel()
-    val m = quiet_interface_constant(p) + quiet_interface_private(func() {}) + quiet_interface_proved(p) +
+    val m = quiet_interface_constant(p) + kept_interface_callee_dispatches(p) +
+            quiet_interface_private(func() {}) + quiet_interface_proved(p) +
             quiet_interface_owns_nothing(p, func() {}) + kept_interface_function_value(p, func() {}) +
             kept_interface_later_operand(p) + kept_interface_receiver(p, func() {})
     println("{m}")
     val c = quiet_callee_reads(g, 1) + quiet_callee_counts(h, g) + quiet_callee_local_values(g, 3) +
             kept_callee_assigns_global(g) + kept_callee_assigns_field(h, h.label) +
             kept_callee_runs_function(g, func() {}) + quiet_list_to_reader(h) + kept_list_to_writer(h)
+    val y = shared Yard()
+    val v = quiet_enum_to_reader(y) + kept_enum_to_writer(y) + quiet_copy_to_reader(y) +
+            kept_copy_to_writer(y) + quiet_copy_fixed_to_reader(y) + kept_copy_fixed_to_writer(y)
+    println("{v}")
     println("{n} {c} {kept_interpolation(h)} {kept_operator(h)}")
 }

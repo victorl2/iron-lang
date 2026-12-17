@@ -12,6 +12,7 @@
 #   over-rejection         the program is correct: a precision gap in the checker
 #   needs-summaries        correct, and accepted once summaries cover the call
 tests/integration/debug/panic_null.iron | E0374 | raw-memory
+tests/integration/map_failure/panics.iron | E0374 | raw-memory
 tests/integration/match_held/break_and_continue.iron | E0377 | correct-rejection
 tests/integration/match_held/closure_in_field.iron | E0377 | correct-rejection
 tests/integration/match_held/element_assigned.iron | E0377 | correct-rejection
@@ -34,8 +35,10 @@ tests/integration/match_held_quiet.iron | E0377 | over-rejection
 tests/integration/operand_kept/kept_callee_list_element.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_callee_strings.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_callee_values.iron | E0377 | correct-rejection
+tests/integration/operand_kept/kept_carried_values.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_function_values.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_handles_and_values.iron | E0377 | correct-rejection
+tests/integration/operand_kept/kept_interface_carried.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_interface_in_element.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_interface_nested.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_interface_values.iron | E0377 | correct-rejection
@@ -45,12 +48,15 @@ tests/integration/operand_kept/kept_string_argument.iron | E0377 | correct-rejec
 tests/integration/operand_kept/stopped_callee_callback_field.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_callee_changes_map.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_callee_replaces_list.iron | E0377 | correct-rejection
+tests/integration/operand_kept/stopped_interface_callee_grows.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_interface_in_element.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_list_argument.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_list_subscript.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_map_argument.iron | E0377 | correct-rejection
 tests/integration/operand_kept_cost.iron | E0377 | correct-rejection
 tests/integration/ordering/calls_order.iron | E0374 | raw-memory
+tests/integration/try_position/global_read_before_try.iron | E0377 | correct-rejection
+tests/integration/try_position/var_named_twice_before_try.iron | E0377 | correct-rejection
 tests/integration/type_match_view/captured_subject.iron | E0377 | correct-rejection
 tests/integration/type_match_view/closure_shared.iron | E0377 | correct-rejection
 tests/integration/type_match_view/control_flow.iron | E0377 | correct-rejection
@@ -85,8 +91,6 @@ tests/integration/v3-archive/hir_extern_strlen.iron | E0374 | raw-memory
 tests/integration/v3-archive/hir_import_io.iron | E0374 | raw-memory
 tests/integration/v3-archive/hir_import_math.iron | E0374 | raw-memory
 tests/integration/v4-fail/10-tooling/double_free_warning.iron | E0375 | correct-rejection
-tests/integration/try_position/global_read_before_try.iron | E0377 | correct-rejection
-tests/integration/try_position/var_named_twice_before_try.iron | E0377 | correct-rejection
 tests/integration/v4/4.10-rc-elision/extern_pair.iron | E0374 | raw-memory
 tests/integration/v4/4.3-unchecked-ptr/boundary_box_isnull.iron | E0374 | raw-memory
 tests/integration/v4/4.3-unchecked-ptr/boundary_box_unwrap.iron | E0374 | raw-memory

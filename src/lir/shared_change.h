@@ -52,6 +52,10 @@ bool iron_lir_instr_changes_shared(IronLIR_Module *module, IronLIR_Func *fn, Iro
  * IronLIR_Module.user_glue. */
 bool iron_lir_copy_is_retain(IronLIR_Module *module, const Iron_Type *t);
 
+/* Whether copying a value of type `t` runs code of the program (a `copy`
+ * block) or code this module cannot see (an interface value). */
+bool iron_lir_copy_runs_code(IronLIR_Module *module, const Iron_Type *t);
+
 /* A function is lent its by-value arguments. Where its body may change a
  * place that is not its own (the table above), each parameter marked in
  * IronLIR_Func.param_hold is held for the body: a handle is retained on
@@ -59,7 +63,13 @@ bool iron_lir_copy_is_retain(IronLIR_Module *module, const Iron_Type *t);
  * `val` binding makes, in the parameter's own slot, dropped before every
  * return (only values for which iron_lir_copy_is_retain holds are marked). A function that changes nothing is left as it is, and its marks
  * are cleared. Runs once, on the functions as hir_to_lir flattened them,
- * before SSA construction. Returns the number of parameters held. */
+ * before SSA construction. Returns the number of parameters held.
+ *
+ * The same run takes out the copies a caller made of an operand only
+ * because the callee might change the place it was read from (calls marked
+ * with IronLIR_Instr.call.hold_for, #2050), where that callee changes no
+ * place that is not its own: the slot then holds the bits of the value it
+ * was read from and owns nothing. */
 int iron_lir_hold_lent_params(IronLIR_Module *module);
 
 #endif /* IRON_LIR_SHARED_CHANGE_H */

@@ -1,0 +1,23 @@
+-- #2050: a recursive enum lent by value, and the function value that
+-- replaces it carried inside an object given beside it. No operand has a
+-- function type; the callee is code of the program, so the place of the
+-- enum is held for the call.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+enum Tree { Leaf(String), Fork(Tree, Tree) }
+object Carrier { val f: func() -> Void }
+func tree_len(t: Tree) -> Int {
+    match t {
+        Tree.Leaf(s) -> { return s.upper().len() }
+        Tree.Fork(l, r) -> { return tree_len(l) + tree_len(r) }
+    }
+}
+func go(a: Tree, b: Carrier) {
+    b.f()
+    println("{tree_len(a)}")
+}
+//iron:borrow
+func main() {
+    var t: Tree = Tree.Fork(Tree.Leaf(name(1)), Tree.Leaf(name(2)))
+    val b = Carrier(func() { t = Tree.Leaf("x") })
+    go(t, b)
+}

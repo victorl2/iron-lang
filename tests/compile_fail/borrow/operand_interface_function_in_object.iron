@@ -1,8 +1,7 @@
 -- #2023: an interface value lent by value, and the function value that
--- replaces it carried inside an object given beside it. The keep looks for
--- a function value among the operands by their types and does not see
--- this one, so the place is not held (#2050): listed in
--- borrow_operands_unkept.txt.
+-- replaces it carried inside an object given beside it. No operand has a
+-- function type; the callee is code of the program, so the place is held
+-- for the call whatever the operands are (#2050).
 interface Shape {
     readonly func area() -> Int
 }

@@ -22,8 +22,10 @@
 #   operand_kept/kept_*.iron            the shapes of the issues, built in
 #       the default mode: no memory error and the expected output, which
 #       shows the value read before the later operand ran. The
-#       kept_interface_* ones (#2023, a held place) are also checked for
-#       leaks, in the default and the release build.
+#       kept_interface_* ones (#2023, a held place) and the kept_carried_*
+#       ones (#2050, a place held or a copy made because of what the callee
+#       does) are also checked for leaks, in the default and the release
+#       build.
 #   operand_kept/stopped_*.iron         a list or a map lent by value is
 #       pinned, never copied: the change stops the program with the pin's
 #       panic after printing "before", without a memory error.
@@ -128,8 +130,9 @@ for f in "${TESTS}"/integration/operand_kept/kept_*.iron; do
     cmp -s "${work}/${name}.out" "${f%.iron}.expected" ||
         { diff "${work}/${name}.out" "${f%.iron}.expected"; fail "output differs: ${f}"; }
     # A held place parks what is released there and releases it when the
-    # operation ends (#2023): nothing is lost, in the release build either.
-    case "${name}" in kept_interface_*)
+    # operation ends (#2023), and a copy made for the callee's sake is
+    # dropped then (#2050): nothing is lost, in the release build either.
+    case "${name}" in kept_interface_*|kept_carried_*)
         for flag in "" "--release"; do
             (cd "${work}" && "${IRONC}" build "${f}" ${flag} -o "${name}.bin" > "${name}.log" 2>&1) ||
                 { cat "${work}/${name}.log"; fail "does not build (${flag:-default}): ${f}"; }
@@ -142,7 +145,7 @@ for f in "${TESTS}"/integration/operand_kept/kept_*.iron; do
     esac
     shapes=$((shapes + 1))
 done
-[ "${shapes}" -ge 9 ] || fail "only ${shapes} kept fixtures found"
+[ "${shapes}" -ge 11 ] || fail "only ${shapes} kept fixtures found"
 stopped=0
 for f in "${TESTS}"/integration/operand_kept/stopped_*.iron; do
     name="$(basename "${f}" .iron)"
@@ -154,7 +157,7 @@ for f in "${TESTS}"/integration/operand_kept/stopped_*.iron; do
         { cat "${work}/${name}.out"; fail "stopped somewhere else: ${f}"; }
     stopped=$((stopped + 1))
 done
-[ "${stopped}" -ge 7 ] || fail "only ${stopped} stopped fixtures found"
+[ "${stopped}" -ge 9 ] || fail "only ${stopped} stopped fixtures found"
 
 # The cost: a retain or a pin only where something can free the operand.
 cost="${TESTS}/integration/operand_kept_cost.iron"
@@ -164,7 +167,7 @@ body() {   # the C function Iron_$1 of the program
     awk -v f="Iron_$1" '$0 ~ ("^[A-Za-z_][A-Za-z0-9_ *]* " f "\\(.*\\) \\{$") { on = 1 } on { print } on && /^}/ { exit }' \
         "${work}/.iron-build/cost.c"
 }
-KEEPS='iron_string_retain|iron_rc_retain|iron_closure_retain|iron_list_iter_pin|_pin\(&|iron_match_hold'
+KEEPS='iron_string_retain|iron_rc_retain|iron_closure_retain|iron_list_iter_pin|_pin\(&|iron_match_hold|_copied\(&'
 PLACE_KEEPS='iron_list_iter_pin|_pin\(&|iron_match_hold'
 quiet=0
 for fn in $(grep -oE '^func quiet_[a-z0-9_]+' "${cost}" | cut -d' ' -f2); do
@@ -187,7 +190,7 @@ for fn in $(grep -oE '^func kept_[a-z0-9_]+' "${cost}" | cut -d' ' -f2); do
     grep -qE "${KEEPS}" <<< "${b}" || { echo "${b}"; fail "${fn} does not keep its operand"; }
     costly=$((costly + 1))
 done
-{ [ "${quiet}" -ge 17 ] && [ "${costly}" -ge 10 ]; } || fail "cost fixture: ${quiet} quiet and ${costly} kept functions found"
+{ [ "${quiet}" -ge 20 ] && [ "${costly}" -ge 14 ]; } || fail "cost fixture: ${quiet} quiet and ${costly} kept functions found"
 
 # shared_change.c takes the natives of json and time to run no function
 # value of the program: none of them is given one or keeps one.
