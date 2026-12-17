@@ -3319,6 +3319,14 @@ if(Python3_EXECUTABLE)
                 $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
         set_tests_properties(test_map_failure_convention PROPERTIES
             LABELS "stdlib" TIMEOUT 600 PASS_REGULAR_EXPRESSION "map_failure_convention OK")
+        # Time: the clocks answer, a sleep of zero or less returns at
+        # once, and a trapped SIGTERM ends the sleep of the main thread
+        # early (#1877).
+        add_test(NAME test_time_failure_convention
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/time_failure_convention.sh
+                $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
+        set_tests_properties(test_time_failure_convention PROPERTIES
+            LABELS "stdlib" TIMEOUT 300 PASS_REGULAR_EXPRESSION "time_failure_convention OK")
         # The configuration loader example: a missing file, an empty file,
         # a malformed number and an overflow are four different errors
         # (#1868).

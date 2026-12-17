@@ -12,6 +12,17 @@ int64_t Iron_time_now_ns(void);      /* monotonic nanoseconds */
 void    Iron_time_sleep(int64_t ms); /* sleep for given milliseconds */
 double  Iron_time_since(double start); /* elapsed seconds since start */
 
+/* Reads the clock `clock_id` (CLOCK_REALTIME or CLOCK_MONOTONIC) into
+ * `out`, or stops the program with the clock, errno and its message when
+ * the system refuses. Every function above that reads a clock goes through
+ * it; it is declared here for the unit test that gives it a clock that
+ * does not exist.
+ *
+ * <time.h> is not included: the generated C of every program includes this
+ * header, and a freestanding build has no such file (test_freestanding). */
+struct timespec;
+void    iron_time_read_clock(int clock_id, struct timespec *out);
+
 /* ── Timer (accumulator style) ───────────────────────────────────────────── */
 /* IRON_TIMER_STRUCT_DEFINED is set by Iron codegen before including this
  * header.  In that case the struct body is emitted from the Iron 'object Timer'
