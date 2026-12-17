@@ -11,8 +11,12 @@ Builds every .iron file given (or found under a directory) with
     programs contain it, split into the standard library's and the
     programs' own: how many can hand the parameter over, and why the
     others cannot;
-  - the calls of a function with such a copy: how many hand their
-    argument over, and why the others do not.
+  - the calls that pass a whole parameter on to a function that keeps it
+    (`func wrap(r: Row) { self.add(r) }`): how many can hand it on;
+  - the calls of a function that keeps or passes on: how many hand their
+    argument over, and why the others do not. A call inside a function
+    that has an owning form is reported for both forms; it is counted
+    once, as handed over when the owning form hands it on.
 
 Files ironc rejects are skipped and counted. --list prints every line.
 """
@@ -26,6 +30,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 COPY = re.compile(r'^keep-move: (\S+):(\d+): copy of `(\w+)` in (\S+): (can hand it over|stays a copy: (.*))$')
 HANDS = re.compile(r'^keep-move: (\S+):(\d+): (\S+) hands `(\w+)` to (\S+)$')
+PASS = re.compile(r'^keep-move: (\S+):(\d+): (\S+) passes `(\w+)` on to (\S+): (can hand it over|stays lent: (.*))$')
 LENDS = re.compile(r'^keep-move: (\S+):(\d+): (\S+) lends `(\w+)` to (\S+): (.*)$')
 
 
@@ -75,7 +80,8 @@ def main(argv):
     lent = collections.Counter()
     lent_why = {True: collections.Counter(), False: collections.Counter()}
     built = rejected = 0
-    calls = []
+    calls = {}         # (program, file, line, parameter, callee) -> the line's match
+    passes = {}        # (file, line, param, callee) -> (verdict, stdlib)
     for path, rc, lines in results:
         if rc != 0:
             rejected += 1
@@ -88,12 +94,21 @@ def main(argv):
                 copies[(m.group(1), m.group(2), m.group(3))] = (m.group(4), m.group(6), std)
                 fn_stdlib[m.group(4)] = std
                 continue
+            m = PASS.match(ln)
+            if m:
+                std = '/src/stdlib/' in m.group(1)
+                passes[(m.group(1), m.group(2), m.group(4), m.group(5))] = (m.group(7), std)
+                # (a function that passes on is the library's when it is there)
+                fn_stdlib.setdefault(m.group(3), std)
+                continue
             m = HANDS.match(ln) or LENDS.match(ln)
             if m:
-                calls.append((path, m))
+                key = (path, m.group(1), m.group(2), m.group(4), m.group(5))
+                if key not in calls or m.re is HANDS:
+                    calls[key] = m
             if listing:
                 print(ln)
-    for path, m in calls:
+    for m in calls.values():
         std = fn_stdlib.get(m.group(5), False)
         if m.re is HANDS:
             handed[std] += 1
@@ -109,6 +124,10 @@ def main(argv):
         why = collections.Counter(v[1] for v in mine if v[1] is not None)
         for k, n in why.most_common():
             print(f'    {n:5d}  stays a copy: {k}')
+        mine = [v for v in passes.values() if v[1] == std]
+        can = sum(1 for v in mine if v[0] is None)
+        print(f'calls that pass a whole parameter on to such a function in the {name}: '
+              f'{len(mine)}, {can} can hand it on')
         total = handed[std] + lent[std]
         print(f'calls of those that can: {total}, {handed[std]} hand the argument over')
         for k, n in lent_why[std].most_common():

@@ -1,0 +1,198 @@
+// A row passed down a chain of calls to the function that keeps it, and an
+// enum with payloads kept by a copy (#2034). The row a caller was about to
+// drop is handed from one owning form to the next; the function at the end
+// takes it. Where a function of the chain reads the row after passing it
+// on, or passes it on in a loop, it lends it and the copy is made.
+object Row {
+    var id: Int
+    var cells: [Float]
+    init(id: Int, cells: [Float]) {
+        self.id = id
+        self.cells = cells.copy()
+    }
+}
+
+enum Cell {
+    Num(Int),
+    Text(String),
+    Many([Int]),
+    Rowed(Row)
+}
+
+// The payload of the first variant is the enum itself, kept in a box.
+enum Tree {
+    Node(Tree, Tree),
+    Leaf(Int),
+    Tag(String, Tree)
+}
+
+// A drop of this one prints: an enum that holds it is never handed over.
+object Loud {
+    var id: Int
+    init(id: Int) {
+        self.id = id
+    }
+    drop {
+        println("drop loud {self.id}")
+    }
+}
+
+enum Noisy {
+    Plain(Int),
+    Held(Loud)
+}
+
+func tree_text(t: Tree) -> String {
+    var out = "?"
+    match t {
+        Tree.Node(a, b) -> {
+            out = "({tree_text(a)} {tree_text(b)})"
+        }
+        Tree.Leaf(n) -> {
+            out = "{n}"
+        }
+        Tree.Tag(s, a) -> {
+            out = "{s}:{tree_text(a)}"
+        }
+    }
+    return out
+}
+
+object Table {
+    var rows: [Row]
+    var cells: [Cell]
+    var trees: [Tree]
+    var noisy: [Noisy]
+    var seen: Int
+    init() {
+        self.rows = []
+        self.cells = []
+        self.trees = []
+        self.noisy = []
+        self.seen = 0
+    }
+    func add(r: Row) {
+        self.rows.push(r.copy())
+    }
+    // Passes the row on: the owning form of `wrap` hands it to `add`.
+    func wrap(r: Row) {
+        self.add(r)
+    }
+    // Reads the row, then passes it on, two calls deep.
+    func count_and_wrap(r: Row) -> Int {
+        val n = r.cells.len()
+        self.wrap(r)
+        return n
+    }
+    // Reads the row after passing it on: it is lent.
+    func wrap_and_count(r: Row) -> Int {
+        self.add(r)
+        return r.cells.len()
+    }
+    // Passes it on in a loop: lent each time.
+    func add_times(r: Row, k: Int) {
+        for i in range(k) {
+            self.add(r)
+        }
+    }
+    // Passes it on on one path only: the other path drops what it owns.
+    func add_if(r: Row, yes: Bool) {
+        if yes {
+            self.add(r)
+        } else {
+            self.seen += r.id
+        }
+    }
+    // Calls itself: the call of itself lends, the copy at the end hands over.
+    func add_after(r: Row, k: Int) {
+        if k <= 0 {
+            self.rows.push(r.copy())
+        } else {
+            self.add_after(r, k - 1)
+        }
+    }
+    func add_cell(c: Cell) {
+        self.cells.push(c.copy())
+    }
+    func wrap_cell(c: Cell) {
+        self.add_cell(c)
+    }
+    // The copy in an arm that read a payload of the parameter before it.
+    func add_big(c: Cell) {
+        match c {
+            Cell.Many(xs) -> {
+                if xs.len() > 1 {
+                    self.cells.push(c.copy())
+                }
+            }
+            Cell.Num(n) -> {
+                self.seen += n
+            }
+            Cell.Text(t) -> {
+                self.seen += t.len()
+            }
+            Cell.Rowed(r) -> {
+                self.seen += r.id
+            }
+        }
+    }
+    func add_tree(t: Tree) {
+        self.trees.push(t.copy())
+    }
+    func add_noisy(n: Noisy) {
+        self.noisy.push(n.copy())
+    }
+    func dump() {
+        for r in self.rows {
+            println("row {r.id} {r.cells.len()}")
+        }
+        for c in self.cells {
+            match c {
+                Cell.Num(n) -> println("num {n}")
+                Cell.Text(t) -> println("text {t}")
+                Cell.Many(xs) -> println("many {xs.len()}")
+                Cell.Rowed(r) -> println("rowed {r.id} {r.cells.len()}")
+            }
+        }
+        for t in self.trees {
+            println("tree {tree_text(t)}")
+        }
+        println("noisy {self.noisy.len()} seen {self.seen}")
+    }
+}
+
+func main() {
+    var t = Table()
+    t.wrap(Row(1, [1.5]))
+    println("{t.count_and_wrap(Row(2, [1.5, 2.5]))}")
+    println("{t.wrap_and_count(Row(3, [0.5]))}")
+    t.add_times(Row(4, []), 2)
+    t.add_if(Row(5, [5.5]), true)
+    t.add_if(Row(6, [6.5]), false)
+    t.add_after(Row(7, [7.5]), 2)
+    val kept = Row(8, [8.5])
+    t.wrap(kept)
+    val lent = Row(9, [9.5])
+    t.wrap(lent)
+    println("lent {lent.id}")
+
+    t.add_cell(Cell.Text("one"))
+    t.wrap_cell(Cell.Many([1, 2, 3]))
+    t.wrap_cell(Cell.Rowed(Row(10, [1.5])))
+    t.add_big(Cell.Many([4, 5]))
+    t.add_big(Cell.Many([6]))
+    t.add_big(Cell.Num(7))
+    val c = Cell.Text("again")
+    t.add_cell(c)
+    t.add_cell(c)
+
+    t.add_tree(Tree.Node(Tree.Leaf(1), Tree.Tag("x", Tree.Leaf(2))))
+    t.add_tree(Tree.Leaf(3))
+    t.add_noisy(Noisy.Held(Loud(1)))
+    t.add_noisy(Noisy.Plain(2))
+    // Change what the table keeps: a value with two owners would show.
+    t.rows[0].cells.push(9.5)
+    t.cells[1] = Cell.Num(0)
+    t.trees[0] = Tree.Leaf(0)
+    t.dump()
+}

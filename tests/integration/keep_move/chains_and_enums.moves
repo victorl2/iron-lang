@@ -1,0 +1,63 @@
+chains_and_enums.iron:11: copy of `cells` in row_init: can hand it over
+chains_and_enums.iron:75: copy of `r` in table_add: can hand it over
+chains_and_enums.iron:79: table_wrap passes `r` on to table_add: can hand it over
+chains_and_enums.iron:84: table_count_and_wrap passes `r` on to table_wrap: can hand it over
+chains_and_enums.iron:89: table_wrap_and_count passes `r` on to table_add: stays lent: the parameter is used after the call, may be referred to, or is not one the function is lent by value
+chains_and_enums.iron:95: table_add_times passes `r` on to table_add: stays lent: the parameter is used after the call, may be referred to, or is not one the function is lent by value
+chains_and_enums.iron:101: table_add_if passes `r` on to table_add: can hand it over
+chains_and_enums.iron:109: copy of `r` in table_add_after: can hand it over
+chains_and_enums.iron:111: table_add_after passes `r` on to table_add_after: can hand it over
+chains_and_enums.iron:115: copy of `c` in table_add_cell: can hand it over
+chains_and_enums.iron:118: table_wrap_cell passes `c` on to table_add_cell: can hand it over
+chains_and_enums.iron:125: copy of `c` in table_add_big: can hand it over
+chains_and_enums.iron:140: copy of `t` in table_add_tree: can hand it over
+chains_and_enums.iron:79: table_wrap lends `r` to table_add: the argument is not a temporary or a local of the caller
+chains_and_enums.iron:84: table_count_and_wrap lends `r` to table_wrap: the argument is not a temporary or a local of the caller
+chains_and_enums.iron:89: table_wrap_and_count lends `r` to table_add: the argument is not a temporary or a local of the caller
+chains_and_enums.iron:95: table_add_times lends `r` to table_add: the argument is not a temporary or a local of the caller
+chains_and_enums.iron:101: table_add_if lends `r` to table_add: the argument is not a temporary or a local of the caller
+chains_and_enums.iron:111: table_add_after lends `r` to table_add_after: the argument is not a temporary or a local of the caller
+chains_and_enums.iron:118: table_wrap_cell lends `c` to table_add_cell: the argument is not a temporary or a local of the caller
+owning form row_init__own4
+chains_and_enums.iron:166: main hands `cells` to row_init
+owning form table_wrap__own2
+chains_and_enums.iron:166: main hands `r` to table_wrap
+chains_and_enums.iron:167: main hands `cells` to row_init
+owning form table_count_and_wrap__own2
+chains_and_enums.iron:167: main hands `r` to table_count_and_wrap
+chains_and_enums.iron:168: main hands `cells` to row_init
+chains_and_enums.iron:169: main hands `cells` to row_init
+chains_and_enums.iron:170: main hands `cells` to row_init
+owning form table_add_if__own2
+chains_and_enums.iron:170: main hands `r` to table_add_if
+chains_and_enums.iron:171: main hands `cells` to row_init
+chains_and_enums.iron:171: main hands `r` to table_add_if
+chains_and_enums.iron:172: main hands `cells` to row_init
+owning form table_add_after__own2
+chains_and_enums.iron:172: main hands `r` to table_add_after
+chains_and_enums.iron:173: main hands `cells` to row_init
+chains_and_enums.iron:174: main hands `r` to table_wrap
+chains_and_enums.iron:175: main hands `cells` to row_init
+chains_and_enums.iron:176: main lends `r` to table_wrap: the caller uses the argument after the call, or does not drop it
+owning form table_add_cell__own2
+chains_and_enums.iron:179: main hands `c` to table_add_cell
+owning form table_wrap_cell__own2
+chains_and_enums.iron:180: main hands `c` to table_wrap_cell
+chains_and_enums.iron:181: main hands `cells` to row_init
+chains_and_enums.iron:181: main hands `c` to table_wrap_cell
+owning form table_add_big__own2
+chains_and_enums.iron:182: main hands `c` to table_add_big
+chains_and_enums.iron:183: main hands `c` to table_add_big
+chains_and_enums.iron:184: main hands `c` to table_add_big
+chains_and_enums.iron:186: main lends `c` to table_add_cell: the caller uses the argument after the call, or does not drop it
+chains_and_enums.iron:187: main hands `c` to table_add_cell
+owning form table_add_tree__own2
+chains_and_enums.iron:189: main hands `t` to table_add_tree
+chains_and_enums.iron:190: main hands `t` to table_add_tree
+owning form table_add__own2
+chains_and_enums.iron:79: table_wrap__own2 hands `r` to table_add
+chains_and_enums.iron:84: table_count_and_wrap__own2 hands `r` to table_wrap
+chains_and_enums.iron:101: table_add_if__own2 hands `r` to table_add
+chains_and_enums.iron:111: table_add_after__own2 hands `r` to table_add_after
+chains_and_enums.iron:118: table_wrap_cell__own2 hands `c` to table_add_cell
+10 parameters, 10 owning forms, 30 arguments handed over

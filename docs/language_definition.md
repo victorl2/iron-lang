@@ -4545,13 +4545,19 @@ cells either. In an optimized build (the default; not `--debug` and not
 `--no-optimize`), when the argument is a temporary or a local of the
 caller that is not used again, and the function does not read the
 parameter after its last copy of it, the compiler gives the function the
-argument itself instead of copying it and dropping the original. This
+argument itself instead of copying it and dropping the original. A
+function that does not keep the parameter itself but passes it on, as it
+is and for the last time, to a function that does
+(`func wrap(r: Row) { self.add(r) }`) hands it on the same way, however
+long the chain. This
 never changes what a program does, so it is done only for values whose
 copy and drop run no code of the program and can be seen by nothing
-else: lists, strings, numbers, optionals and tuples of them, objects
+else: lists, strings, numbers, optionals and tuples of them, enums whose
+payloads are of these kinds, objects
 made of these with no `drop` block, no `copy` block and no method named
 `copy`, and interface values whose objects are all of that kind. A value
-that holds a `shared` or `weak` handle, a map or a set, and a call
+that holds a `shared` or `weak` handle, a map or a set (the copy of one
+is a new table, which may list its entries in another order), and a call
 through an interface method or a function value, are copied as written.
 It is a matter of cost only: a program is never wrong for writing the
 copy, and `IRON_KEEP_MOVE_REPORT=2 ironc build` says for each copy of a

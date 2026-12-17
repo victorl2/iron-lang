@@ -74,23 +74,43 @@ could see, and each is excluded:
   a method named `copy` are the program's code. The pass applies only to
   *quiet* types (`km_quiet`), whose copy and drop run none: integers,
   floats, `Bool`, `String`, lists and fixed arrays of quiet types,
-  optionals and tuples of them, enums without payloads, and objects of
-  the program or the library that are not generic, not `nocopy`, extend
-  nothing, have no `drop` or `copy` block and no method named `copy`,
-  and whose fields are all quiet. An interface value is quiet when every
+  optionals and tuples of them, enums whose payloads are all quiet, and
+  objects of the program or the library (an instance of a generic object
+  included) that are not `nocopy`, extend nothing, have no `drop` or
+  `copy` block and no method named `copy`, and whose fields are all
+  quiet. The glue of an enum with payloads switches on the tag and
+  copies or frees the payloads of that variant; a payload that is the
+  enum itself lies in a box of its own, which the glue copies and frees.
+  A cleared enum has tag 0 and payloads that hold nothing, so dropping
+  it frees nothing whatever variant 0 is. An interface value is quiet when every
   object that implements the interface is. For these the copy glue only
   allocates and copies bytes, and the drop glue only frees.
 - **Something a second value could observe.** A `shared` or `weak`
   handle is not quiet: with the copy, the object the handle points to
   has one more owner between the copy and the caller's drop, so a `weak`
   handle upgraded in that window, or a `drop` block of the object, could
-  tell the two programs apart. Maps, sets, enums with payloads and
-  generic objects are left alone for now only because their glue was not
-  examined; nothing is known against them.
+  tell the two programs apart.
+- **The order of a table.** A map or a set is not quiet, and cannot be
+  while its copy is what it is: `Map.copy()` builds a new table sized
+  for the entries and puts them in again, so the copy may list its
+  entries in another order than the original (another capacity, no
+  deleted slots, other collisions). The manual leaves the order
+  unspecified, but a program that prints a map it was given would print
+  it differently with the pass and without it, and an optimized and a
+  debug build would disagree. Handing a map over needs a copy that is
+  the same table slot for slot; that is a change of the runtime, not of
+  this pass.
 - **Order.** The drops of a quiet value free memory and do nothing else,
   so their order relative to other drops cannot be seen. That is why the
   pass does not have to prove anything about drop order, and why it is
   limited to these types instead.
+
+A hold with a key (`$match_hold(place, key)`, which the callee places
+around a call that may change the place a lent enum or interface value
+was read from) keeps the bytes of the value in the key's slot and lets
+go of its lists from there. The key is therefore the value too, for
+both analyses: the `$match_unhold(key)` after the call reads it, so a
+value passed while it is held this way is lent.
 
 Inside the callee, a copy of parameter `p` is a hand-over site when
 `hir_to_lir` marked it as a copy of the whole parameter
@@ -103,6 +123,44 @@ in `push(r.copy()); push(r.copy())` only the second is a site, a copy
 followed by `return r.cells.len()` is not one, and a copy in a loop is
 not one. A `defer` block, a closure or a pointer that reads the
 parameter makes the same reach analysis as in the caller refuse it.
+
+**Passing it on.** A call that gives the whole parameter, by value and
+once, to a function of the module whose parameter has a hand-over site
+is a hand-over site as well, under the same condition: nothing reads
+the parameter, or a value read out of it, after the call
+(`km_forward_arg`).
+
+```iron
+func wrap(r: Row) { self.add(r) }                 -- hands on
+func count_and_wrap(r: Row) -> Int {              -- reads before: hands on
+    val n = r.cells.len()
+    self.wrap(r)
+    return n
+}
+func wrap_and_count(r: Row) -> Int {              -- reads after: lends
+    self.add(r)
+    return r.cells.len()
+}
+```
+
+In the owning form of `wrap` the value is `wrap`'s to give, exactly as a
+temporary is a caller's: the call goes to `add__own`, and `wrap__own`
+clears its slot after the call, as any caller does. Its drop before each
+return then frees nothing, and on a path that did not pass the value on
+it destroys it. The argument for a chain is the argument for one call,
+applied at each link: between the moment the last function keeps the
+bytes and the moment each function above it clears its slot, the only
+code that runs is the rest of the functions below, none of which reads
+its parameter after its site, and none of which can reach a slot above
+it (that is what the reach analysis of each function proved).
+
+A function that passes the parameter to itself in the same position
+(`insert` going down a tree) hands it to its own owning form; it has an
+owning form only when it also keeps the value somewhere. A parameter
+that comes back to a function through other functions is lent at the
+call that closes the cycle: the answer for the callee is still being
+worked out there, and the refusal is remembered (`denied`) so that the
+function lowered again is read the same way.
 
 ### 3. How do the two meet?
 
@@ -186,10 +244,16 @@ would have gone (the list's storage, the field).
   conversion to be a value the caller owns; today it is built in the
   call expression and, for a large implementor, its cell is not freed
   (#2280), so this waits for that fix.
-- **A chain.** `func wrap(r: Row) { inner(r) }` with a temporary: the
-  argument of `inner` is the parameter of `wrap`, not a local of it, and
-  is lent. An owning form that forwards what it owns to another owning
-  form is the natural next step.
+- **A held value passed on.** An enum or an interface value that a
+  function passes on while it holds it (the callee may change the place
+  it came from) is lent: the hold has the value's bytes. The owning form
+  owns the value and would not need the hold; lowering it without one is
+  not done.
+- **Maps and sets**, for the reason given above.
+- **A parameter the function holds for its body** (`param_hold`: a
+  value whose copy is only a count going up, such as an object of
+  strings and numbers). The function already made its own cheap copy on
+  entry; there is nothing to save but a count.
 - **Handles.** An object that holds a `shared` handle (the ml layers,
   whose module is a `shared MlModuleOwner` with a `drop` block that
   releases native memory) is not quiet. The move is still right when the
@@ -234,7 +298,7 @@ calls of those functions that hand over.
 
 ## Tests
 
-- `test_keep_move` (`tests/integration/keep_move.sh`): four programs
+- `test_keep_move` (`tests/integration/keep_move.sh`): five programs
   whose `.moves` file names every copy and call and what was decided,
   built with the pass, without it, with `--no-optimize` and with
   `--debug`; the same output each time; valgrind on both optimized
@@ -243,16 +307,24 @@ calls of those functions that hand over.
 - `keep_move_fuzz` (`tests/fuzz/keep_move_fuzz.py`): generated programs
   over quiet types and types that must be left alone (a `drop` block, a
   `copy` block, a `shared` handle to an object with a `drop` block, an
-  interface with such an object), about 25 callee shapes and 30 caller
-  shapes (temporary, last use, used again, changed after the call,
-  loops, branches, pointers, closures, `defer`, fields, elements, the
-  same local twice, a stashed pointer). Each program is built with and
+  interface with such an object, an enum or an instance of a generic
+  object that holds an object with a `drop` block), about 40 callee
+  shapes (16 of them pass the parameter on: a chain, a read before or
+  after, one path only, a loop, a `defer`, a function that calls
+  itself, two that call each other, the same parameter twice, a
+  temporary beside it) and 30 caller shapes (temporary, last use, used
+  again, changed after the call, loops, branches, pointers, closures,
+  `defer`, fields, elements, the same local twice, a stashed pointer),
+  and for an enum a `match` on the parameter or on the caller's local
+  with the copy or the call inside an arm. Each program is built with and
   without the pass and must print the same; both run under valgrind.
   Every kept value is changed in place and printed again, so a value
   with two owners shows. Each analysis condition was broken on purpose
   once; the fuzzer catches 11 of the 12 breakages. The twelfth (a value
   stored into a slot that is already reached) guards a lowering shape
-  the compiler does not produce today.
+  the compiler does not produce today. The fuzzer found the hold's key
+  (above) when passing on was added: an interface value passed on
+  while held left its lists pinned.
 
 ## Prior art
 
