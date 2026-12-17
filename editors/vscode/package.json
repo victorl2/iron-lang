@@ -3,7 +3,7 @@
   "displayName": "Iron Language",
   "description": "Basic language support for the Iron programming language. IntelliSense, Debugging, linting, formatting, unit tests, and more",
   "publisher": "IronLanguage",
-  "version": "8.0.1",
+  "version": "9.0.0",
   "license": "Apache-2.0",
   "icon": "icon.png",
   "repository": {
@@ -39,7 +39,7 @@
     "onDebugDynamicConfigurations:iron"
   ],
   "main": "./dist/extension.js",
-  "ironLspCompatibleIronlsRange": ">= 6.0.0, < 9.0.0",
+  "ironLspCompatibleIronlsRange": ">= 6.0.0, < 10.0.0",
   "contributes": {
     "semanticTokenScopes": [
       {
