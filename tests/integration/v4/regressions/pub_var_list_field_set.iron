@@ -1,0 +1,48 @@
+// #1827: a `pub var` field is set through the setter the compiler makes
+// for it. The setter keeps a copy of its argument, which the caller still
+// owns; for a list the copy was missing, so the field and the caller's
+// temporary shared one buffer and both freed it.
+object Row {
+    var cells: [Int]
+    val name: String
+    init(n: Int) {
+        self.cells = [n, n + 1]
+        self.name = "row{n}"
+    }
+}
+
+pub object Book {
+    pub var items: [Int]
+    pub var names: [String]
+    pub var rows: [Row]
+    pub var grid: [[Int]]
+    pub var maybe: [Row?]?
+    pub init() {
+        self.items = [1, 2]
+        self.names = ["a"]
+        self.rows = [Row(1)]
+        self.grid = []
+        self.maybe = null
+    }
+}
+
+func main() {
+    var b = Book()
+    b.items = [4]
+    println("{b.items.len()} {b.items[0]}")
+    b.set_items([5, 6, 7])
+    println("{b.items.len()} {b.items[2]}")
+    val mine = [8, 9]
+    b.items = mine.copy()
+    println("{b.items.len()} {mine.len()} {b.items[1]} {mine[1]}")
+    for i in range(3) {
+        b.names = ["n{i}", "m{i}"]
+        b.rows = [Row(i), Row(i + 10)]
+        b.grid = [[i], [i, i]]
+        b.maybe = [Row(i), null]
+    }
+    println("{b.names[1]} {b.rows[1].name} {b.rows[1].cells[1]} {b.grid[1].len()}")
+    b.maybe = null
+    b.maybe = [null, Row(7)]
+    println("{b.maybe != null}")
+}

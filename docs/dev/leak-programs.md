@@ -30,7 +30,8 @@ A scenario is a function `sN(i: Int) -> Int` that creates values of the
 kind, uses, passes, stores, replaces and drops them, and returns with
 nothing alive: bindings and temporaries, calls and results, early returns,
 `break` and `continue`, the `Err` path of a `Result`, `defer`, lists, maps,
-sets, optionals, tuples, fields, `heap` and `free`, enum payloads, generic
+sets, optionals, tuples, fields, `pub var` fields set through their setter, `heap` and
+`free`, enum payloads, generic
 objects, interface holders, closures, `shared` and `weak` handles and the
 cycles `weak` breaks, globals, `Mutex`, `RWLock`, `Channel`, tasks (awaited,
 never awaited, sending through a channel), pools and parallel `for`. Which
@@ -148,6 +149,6 @@ was in it until #1947 was fixed.
 - The forms with an open issue of their own: a lock held directly by an
   optional, a fixed array, an enum payload or a map value (#1871), an
   assignment through a guard's `get()` (#1861), `reduce` with an
-  accumulator that owns storage (#1841), a `pub var` list field set
-  through its accessor (#1827), another object's field assigned inside
-  `init` (#1758).
+  accumulator that owns storage (#1841), another object's field assigned inside
+  `init` (#1758), a `pub` field whose type holds an
+  interface value or a function, which cannot be declared (#1834, #1835).

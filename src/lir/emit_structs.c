@@ -2429,6 +2429,19 @@ void emit_type_decls(EmitCtx *ctx) {
              * held inline: the optional follows that struct, #1563) */
             if (ve && ve->kind == IRON_TYPE_ARRAY && ve->array.elem &&
                 ve->array.elem->kind == IRON_TYPE_INTERFACE) continue;
+            /* (a list whose elements are declared with it and hold a user
+             * type inline: `[D?]?`, `[[D?]]?`, `[(D, Int)]?`, `[[D; 2]]?`,
+             * `[Map[String, D]]?`. The list's own declaration names the
+             * element's typedef, which needs D's struct: the optional
+             * follows the struct that holds the field, as for `[D?]`.) */
+            const Iron_Type *le = ft->nullable.inner;
+            while (le && le->kind == IRON_TYPE_ARRAY && le->array.size < 0 &&
+                   !le->array.is_bounded)
+                le = le->array.elem;
+            if (le != ft->nullable.inner && le &&
+                (le->kind == IRON_TYPE_NULLABLE || le->kind == IRON_TYPE_TUPLE ||
+                 le->kind == IRON_TYPE_ARRAY ||
+                 (le->kind == IRON_TYPE_OBJECT && le->object.elem))) continue;
             emit_ensure_optional(ctx, ft->nullable.inner);
         }
     }

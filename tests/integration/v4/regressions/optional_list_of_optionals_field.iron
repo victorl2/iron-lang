@@ -1,0 +1,54 @@
+// An object field that is an optional list whose elements hold a user type
+// inline (`[Row?]?`, `[[Row?]]?`, `[Map[String, Row]]?`): the list's
+// declaration names the element's typedef, which needs the struct of Row.
+// The optional was declared ahead of every struct and the C did not
+// compile ("field has incomplete type").
+object Row {
+    var cells: [Int]
+    init(n: Int) {
+        self.cells = [n]
+    }
+}
+
+enum Ev {
+    Fill(Row),
+    Note(String),
+    None,
+}
+
+object Sheet {
+    var a: [Row?]?
+    var b: [[Row?]]?
+    var c: [Map[String, Row]]?
+    var d: [Ev?]?
+    var e: [[Row; <=2]]?
+    var f: [String?]?
+    var g: [Row]?
+    init() {
+        self.a = [Row(1), null]
+        self.b = [[Row(2), null], []]
+        var m = Map[String, Row]()
+        m.put("k", Row(3))
+        self.c = [m.copy()]
+        self.d = [Ev.Fill(Row(4)), null, Ev.Note("n{1}")]
+        self.e = null
+        self.f = ["s", null]
+        self.g = [Row(5)]
+    }
+}
+
+func count(xs: [Row?]?) -> Int {
+    if xs == null {
+        return -1
+    }
+    return xs.len()
+}
+
+func main() {
+    var s = Sheet()
+    println("{count(s.a)} {s.b != null} {s.c != null} {s.d != null} {s.e == null} {s.f != null} {s.g != null}")
+    s.a = null
+    println("{count(s.a)}")
+    s.a = [Row(6), Row(7), null]
+    println("{count(s.a)}")
+}
