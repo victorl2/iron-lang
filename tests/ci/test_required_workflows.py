@@ -90,7 +90,8 @@ class RequiredWorkflowTests(unittest.TestCase):
 
     def test_full_ci_starts_every_test_workflow(self):
         workflow = read_workflow("full-ci.yml")
-        self.assertEqual({"workflow_dispatch"}, set(workflow["on"]))
+        # By hand, and once a day on main before the release window (#2188).
+        self.assertEqual({"workflow_dispatch", "schedule"}, set(workflow["on"]))
         self.assertEqual("main", workflow["on"]["workflow_dispatch"]["inputs"]["ref"]["default"])
         self.assertEqual("false", workflow["on"]["workflow_dispatch"]["inputs"]["long"]["default"])
         script = workflow["jobs"]["start"]["steps"][0]["run"]
@@ -311,12 +312,14 @@ class RequiredWorkflowTests(unittest.TestCase):
                 concurrency = read_workflow(name + ".yml")["concurrency"]
                 self.assertIn("github.run_id", concurrency["group"])
                 self.assertEqual("false", str(concurrency["cancel-in-progress"]).lower())
-        # A newer manual run on the same ref replaces the older one.
-        for name in ("parity", "v4-acceptance", "tsan"):
+        # Neither is a run started by hand or by Full CI (#2188): a release
+        # waits for it.
+        for name in ("ci", "coverage", "doc-test", "docs-check", "install-smoke",
+                     "ml", "parity", "tsan", "v4-acceptance", "web"):
             with self.subTest(workflow=name):
                 concurrency = read_workflow(name + ".yml")["concurrency"]
-                self.assertEqual("${{ github.workflow }}-${{ github.ref }}", concurrency["group"])
-                self.assertEqual("true", str(concurrency["cancel-in-progress"]).lower())
+                self.assertIn("github.run_id", concurrency["group"])
+                self.assertEqual("false", str(concurrency["cancel-in-progress"]).lower())
 
     def test_performance_runs_after_a_release_and_never_blocks(self):
         for name in ("benchmark.yml", "build-time.yml", "slos.yml"):

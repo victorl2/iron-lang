@@ -7,6 +7,10 @@ name: Full CI
 # release, before it is published (docs/dev/release-runbook.md). The runs
 # it starts report on their own; this run lists them.
 on:
+  # Once a day on main, three hours before the release window (04:00 UTC), so
+  # that what only the full suite finds is known the day it merged (#2188).
+  schedule:
+    - cron: '0 1 * * *'
   workflow_dispatch:
     inputs:
       ref:
@@ -31,8 +35,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          REF: ${{ inputs.ref }}
-          LONG: ${{ inputs.long }}
+          REF: ${{ inputs.ref || 'main' }}
+          LONG: ${{ inputs.long || false }}
         run: |
           set -euo pipefail
           if [[ $REF =~ ^[0-9a-f]{40}$ ]]; then
