@@ -29,6 +29,16 @@
 #       mode; here each is also rejected with the borrow checker on and
 #       strict, since the rule must hold in every mode.
 #   type_test_narrowing/accept/field_path_kept.iron   what stays narrowed.
+# A null check does not narrow a global `var` (#1588): any function, and
+# any thread, may assign it after the check.
+#   v4-fail/regressions/global_var_null_check_*.iron  a use of the value
+#       under the check (a field, a method, arithmetic, an argument), in
+#       each form of the check. Each is the error the use is without the
+#       check, in the three modes, with a note at the read that says why
+#       the check did not count. Before, the checker accepted each and the
+#       generated C did not compile.
+#   v4/regressions/global_var_null_check_bound.iron   the form to write
+#       (`val v = g`, then test `v`), run by the regression suite.
 # Usage: type_test_narrowing.sh IRONC_BIN TESTS_DIR
 set -uo pipefail
 IRONC="$1"
@@ -79,6 +89,22 @@ for f in "${TESTS}"/integration/v4-fail/regressions/field_type_test_*.iron "${TE
 done
 [ "${field_rejected}" -ge 13 ] || fail "only ${field_rejected} rejected field path fixtures found"
 
+global_rejected=0
+for f in "${TESTS}"/integration/v4-fail/regressions/global_var_null_check_*.iron; do
+    want="$(sed -n 's/^-- @expected-error: \(E[0-9]*\).*/\1/p' "${f}" | head -1)"
+    [ -n "${want}" ] || fail "no expected error in ${f}"
+    for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
+        out="$("${IRONC}" check "${f}" ${mode} 2>&1)" && fail "accepted (${mode:-default}): ${f}"
+        grep -q "error\[${want}\]" <<< "${out}" || { echo "${out}"; fail "no ${want} (${mode:-default}): ${f}"; }
+        grep -q "^note\[${want}\]: the null check of '[a-z]*' does not narrow it: '[a-z]*' is a global \`var\`" <<< "${out}" ||
+            { echo "${out}"; fail "no note on the global var (${mode:-default}): ${f}"; }
+        grep -q 'help: bind the value and test the binding: `val v = ' <<< "${out}" ||
+            { echo "${out}"; fail "the help does not name the binding (${mode:-default}): ${f}"; }
+    done
+    global_rejected=$((global_rejected + 1))
+done
+[ "${global_rejected}" -ge 11 ] || fail "only ${global_rejected} rejected global var fixtures found"
+
 have_valgrind=0
 command -v valgrind > /dev/null 2>&1 && have_valgrind=1
 accepted=0
@@ -115,4 +141,4 @@ for f in "${dir}"/accept/*.iron "${dir}"/match_form/*.iron; do
 done
 [ "${accepted}" -ge 3 ] || fail "only ${accepted} accepted fixtures found"
 
-echo "type_test_narrowing OK (${rejected} rejected with E0348 in three modes; ${field_rejected} field path fixtures rejected in three modes; ${accepted} accepted (one as the match form) ran clean in two builds)"
+echo "type_test_narrowing OK (${rejected} rejected with E0348 in three modes; ${field_rejected} field path fixtures rejected in three modes; ${global_rejected} global var null checks rejected in three modes; ${accepted} accepted (one as the match form) ran clean in two builds)"

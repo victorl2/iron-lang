@@ -1,0 +1,10 @@
+-- @expected-error: E0202
+-- A `while` condition does not narrow a global `var` (#1588).
+var gi: Int? = 4
+func main() {
+    while gi != null {
+        val k: Int = gi
+        println("{k}")
+        gi = null
+    }
+}

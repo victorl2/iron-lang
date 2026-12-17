@@ -1,0 +1,8 @@
+-- @expected-error: E0202
+-- An early return on null does not narrow a global `var` either (#1588).
+var gi: Int? = 4
+func next() -> Int {
+    if gi == null { return 0 }
+    return gi + 1
+}
+func main() { println("{next()}") }

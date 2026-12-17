@@ -1,0 +1,8 @@
+-- @expected-error: E0202
+-- In a lambda held by a global (#1588).
+var gi: Int? = 4
+val f = func() -> Int {
+    if gi != null { return gi + 1 }
+    return 0
+}
+func main() { println("{f()}") }

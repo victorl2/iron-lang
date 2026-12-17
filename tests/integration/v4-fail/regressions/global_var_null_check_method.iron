@@ -1,0 +1,16 @@
+-- @expected-error: E0204
+-- Inside a method, and for a String? (#1588): a global `var` is not
+-- narrowed wherever the check is written.
+var gs: String? = "hey"
+object O {
+    var k: Int
+    init() { self.k = 0 }
+    func go() -> Int {
+        if gs != null { return gs.len() }
+        return self.k
+    }
+}
+func main() {
+    var o = O()
+    println("{o.go()}")
+}

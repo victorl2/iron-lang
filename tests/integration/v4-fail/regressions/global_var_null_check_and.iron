@@ -1,0 +1,6 @@
+-- @expected-error: E0202
+-- The right operand of `and` is not narrowed for a global `var` (#1588).
+var gi: Int? = 4
+func main() {
+    if gi != null and gi > 3 { println("big") }
+}

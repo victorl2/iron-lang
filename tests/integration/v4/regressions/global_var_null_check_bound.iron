@@ -1,0 +1,55 @@
+-- What a program writes for a global `var` optional (#1588): the value is
+-- bound to a `val` and the binding is tested. The binding keeps the value
+-- it read whatever a call does to the global. Also what the rule leaves
+-- alone: the test itself, a local that shadows the global, a global `val`,
+-- a parameter the global is given to.
+object P {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+var gp: shared P? = null
+var gi: Int? = null
+var gs: String? = null
+val fixed: Int? = 9
+func clear() {
+    gp = null
+    gi = null
+}
+func len_of(s: String?) -> Int {
+    if s != null { return s.len() }
+    return -1
+}
+func next() -> Int {
+    val i = gi
+    if i == null { return 0 }
+    return i + 1
+}
+func main() {
+    gp = shared P(3)
+    gi = 4
+    val p = gp
+    if p != null {
+        clear()
+        println("{p.n}")
+    }
+    println("{next()}")
+    gi = 6
+    println("{next()}")
+    val i = gi
+    if i != null and i > 5 { println("big {i}") }
+    if gi != null { println("set") }
+    if gp == null { println("cleared") }
+    println("{len_of(gs)}")
+    gs = "hey"
+    println("{len_of(gs)}")
+    if fixed != null { println("{fixed + 1}") }
+    var cur = gi
+    while cur != null {
+        println("loop {cur}")
+        cur = null
+    }
+    if true {
+        val gi: Int? = 7
+        if gi != null { println("{gi + 1}") }
+    }
+}

@@ -1,0 +1,8 @@
+-- @expected-error: E0217
+-- A global `var` Int? given to an Int parameter under its null check
+-- (#1588).
+var gi: Int? = 4
+func take(x: Int) -> Int { return x }
+func main() {
+    if gi != null { println("{take(gi)}") }
+}

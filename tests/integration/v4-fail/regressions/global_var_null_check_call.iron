@@ -1,0 +1,17 @@
+-- @expected-error: E0204
+-- A global `var` is not narrowed by a null check (#1588): the call
+-- assigns it null before the read. Accepted by the checker before, and
+-- stopped only by the C compiler.
+object P {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+var gp: shared P? = null
+func clear() { gp = null }
+func main() {
+    gp = shared P(3)
+    if gp != null {
+        clear()
+        println("{gp.n}")
+    }
+}
