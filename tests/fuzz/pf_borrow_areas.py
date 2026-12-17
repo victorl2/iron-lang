@@ -4940,8 +4940,8 @@ def area_ifaceowned(g):
     `site`, `route` and `kind` are those of area_ifaceheld (an argument, a
     type match, a receiver that is given the value, an argument before a
     later one that runs the change; a local a closure shares, a global, a
-    field behind a handle, an element of a fixed array; plain or
-    optional). `how`: the change alone (`inplace`), or the change and then
+    field behind a handle, an element of a fixed array; plain only, see
+    below). `how`: the change alone (`inplace`), or the change and then
     a replacement of the whole value (`inthen`: the parts are retained and
     the value is parked). In a loop of three rounds each round reads what
     the round before left.
@@ -4966,11 +4966,13 @@ def area_ifaceowned(g):
     if near == 'within' and part != 'list':
         near = 'other'
     if kind == 'opt':
-        if site not in ('arg', 'match'):
-            site = 'arg'
-        # not a global: a null check does not narrow a global `var` (#1588),
-        # so `if goo != null { goo.bump(50) }` cannot be written on one
-        route = 'boxed'
+        # The change in place needs the optional narrowed where the closure
+        # runs, and a null check narrows neither a global `var` (#1588) nor
+        # a `var` a closure captures (#1672); a field behind a handle and
+        # an element of a fixed array are not narrowed for a method that
+        # changes its receiver either. The draw is kept and writes the
+        # plain value.
+        kind = 'plain'
 
     opt = kind == 'opt'
     T = 'OShow?' if opt else 'OShow'
