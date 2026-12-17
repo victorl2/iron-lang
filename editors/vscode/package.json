@@ -373,7 +373,7 @@
     "bundle": "node esbuild.mjs",
     "prepackage": "node prepackage.mjs",
     "compile": "tsc -p . --noEmit",
-    "package": "node --test test/marketplace.test.mjs test/publish-plan.test.mjs && npm run bundle && node package.mjs",
+    "package": "node --test test/marketplace.test.mjs test/publish-plan.test.mjs test/vsix.test.mjs && npm run bundle && node package.mjs",
     "pretest:e2e": "tsc -p . --outDir out",
     "test:e2e": "npm run prepackage && npm run bundle && node ./out/test/runTest.js"
   },

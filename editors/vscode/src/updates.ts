@@ -5,6 +5,7 @@ import { asset, download, endpoint, IntegrityError, platformName, readManifest }
 import { installedBuild, installVerified } from './installation';
 import { prepareToolchain } from './toolchain';
 import { Build, buildOrder } from './version';
+import { sameExtension, vsixIdentity } from './vsix';
 
 export function channel(): string {
   return vscode.workspace.getConfiguration('iron').get<string>('channel', 'release');
@@ -58,7 +59,19 @@ export function registerUpdates(context: vscode.ExtensionContext, output: vscode
     const stage = await fs.mkdtemp(path.join(storage, 'download-'));
     try {
       const vsix = path.join(stage, 'iron-lsp.vsix');
-      if (install) await download(url, asset(manifest, 'iron-lsp-' + platformName() + '.vsix'), vsix);
+      if (install) {
+        const name = 'iron-lsp-' + platformName() + '.vsix';
+        await download(url, asset(manifest, name), vsix);
+        // VS Code installs a file of another publisher or name beside this
+        // extension instead of replacing it (#2004).
+        const identity = await vsixIdentity(vsix, name).catch(error => {
+          throw new IntegrityError((error instanceof Error ? error.message : String(error)) + '. Not installed.');
+        });
+        const id = identity.publisher + '.' + identity.name;
+        if (!sameExtension(id, context.extension.id)) {
+          throw new IntegrityError(`${name} is the extension ${id}, not ${context.extension.id}. Not installed.`);
+        }
+      }
       if (tools && managing()) await prepareToolchain(storage, stage, url, manifest);
       if (!current()) return 'Update cancelled after a configuration change.';
       if (install) {
