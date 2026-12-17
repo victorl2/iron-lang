@@ -439,8 +439,11 @@ object MlOptimSupport {
             }
         }
         val (loss, code, message) = MlNative.optimizer_step_closure(raw, call)
-        if failed != null {
-            val err: MlResult[Float] = MlResult.Err(failed)
+        // The closure assigns `failed`, so a null check does not narrow it:
+        // the value is bound and the binding is tested.
+        val error = failed
+        if error != null {
+            val err: MlResult[Float] = MlResult.Err(error)
             return err
         }
         return MlSupport.float_result(loss, code, message, "MlOptimizer.step_with")
