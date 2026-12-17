@@ -25,9 +25,9 @@ fail=0
 count=0
 errors_of() {
     "$IRONC" check $1 "$2" 2>&1 | grep -A1 '^error' \
-        | grep -oE '^error\[E[0-9]+\]|iron:[0-9]+:' | paste -sd' ' \
+        | grep -oE '^error\[E[0-9]+\]|iron:[0-9]+:' | paste -sd' ' - \
         | sed 's/error\[\(E[0-9]*\)\] iron:\([0-9]*\):/\1@\2/g' \
-        | tr ' ' '\n' | sort -t@ -k2n -k1,1 | paste -sd' '
+        | tr ' ' '\n' | sort -t@ -k2n -k1,1 | paste -sd' ' -
 }
 for f in pure_write_*.iron; do
     grep -qE '// E[0-9]{4}' "$f" || continue
@@ -36,7 +36,10 @@ for f in pure_write_*.iron; do
                for code in $(echo "${text##*//}" | grep -oE 'E[0-9]{4}'); do
                    echo "$code@$line"
                done
-           done | sort -t@ -k2n -k1,1 | paste -sd' ')
+           done | sort -t@ -k2n -k1,1 | paste -sd' ' -)
+    # Nothing compared is no comparison (#2243: a pipeline that fails gives
+    # an empty text on both sides).
+    [ -n "$want" ] || { echo "FAIL $f: no marked line was read"; fail=1; }
     for mode in "" --borrow-check=on --borrow-check=strict; do
         got=$(errors_of "$mode" "$f")
         if [ "$got" != "$want" ]; then
@@ -51,9 +54,12 @@ for f in pure_write_*.iron; do
         echo "FAIL $f without pure: got [$got], want no error"
         fail=1
     fi
-    sed '/^object P {/,/^}/{/^ *pure func /{s/pure func /func /;s/(var /(/;s/, var /, /g}}' "$f" > "$tmp/$f"
-    want=$(grep -nE '// (E[0-9]{4} )*E0243$' "$f" | cut -d: -f1 | paste -sd' ')
-    got=$(errors_of "" "$tmp/$f" | tr ' ' '\n' | sed 's/.*@//' | sort -nu | paste -sd' ')
+    # (One command for each -e: BSD sed takes no `}` after a command on
+    # the same line.)
+    sed -e '/^object P {/,/^}/{' -e '/^ *pure func /{' -e 's/pure func /func /' \
+        -e 's/(var /(/' -e 's/, var /, /g' -e '}' -e '}' "$f" > "$tmp/$f"
+    want=$(grep -nE '// (E[0-9]{4} )*E0243$' "$f" | cut -d: -f1 | paste -sd' ' -)
+    got=$(errors_of "" "$tmp/$f" | tr ' ' '\n' | sed 's/.*@//' | sort -nu | paste -sd' ' -)
     if [ "$got" != "$want" ]; then
         echo "FAIL $f with read-only parameters: errors on lines [$got], want [$want]"
         fail=1

@@ -1110,10 +1110,21 @@ void test_http_poller_next_reports_a_refused_accept(void) {
     TEST_ASSERT_EQUAL_INT64(EMFILE, sys);
     TEST_ASSERT_EQUAL_INT64(port, kept_port);
 
-    /* With descriptors again the same client is accepted and handed out
-     * once its request arrives. */
+    /* With descriptors again a client is accepted and handed out once its
+     * request arrives. Which client is the system's choice: Linux leaves
+     * the refused connection in the listen queue, so it is the same one;
+     * macOS closes a connection it could give no descriptor (#2243: this
+     * test waited two minutes there for a client that was gone), so it is
+     * the next one to connect. The poller is ready for either. */
+    Iron_TcpSocket requester = client.v0;
+#ifdef __APPLE__
+    Iron_Result_TcpSocket_Error second = Iron_Net_tcp_dial_result(
+        istr("127.0.0.1"), port, TEST_IO_TIMEOUT_MS);
+    TEST_ASSERT_EQUAL_INT64(0, second.v1.code);
+    requester = second.v0;
+#endif
     Iron_Result_Int_Error sent = Iron_net_tcp_send_bytes(
-        client.v0, (const uint8_t *)"GET / HTTP/1.1\r\nHost: a\r\n\r\n", 27,
+        requester, (const uint8_t *)"GET / HTTP/1.1\r\nHost: a\r\n\r\n", 27,
         TEST_IO_TIMEOUT_MS);
     TEST_ASSERT_EQUAL_INT64(0, sent.v1.code);
     int64_t ready = Iron_httppollernative_next(poller, TEST_IO_TIMEOUT_MS);
@@ -1126,6 +1137,9 @@ void test_http_poller_next_reports_a_refused_accept(void) {
                             Iron_httppollernative_park(poller, ready));
     TEST_ASSERT_EQUAL_INT64(16, Iron_http__error_kind());   /* HttpError.Closed */
     Iron_httppollernative_free(poller);
+#ifdef __APPLE__
+    Iron_tcpsocket_close(second.v0);
+#endif
     Iron_tcpsocket_close(client.v0);
     Iron_httpserver_close(server);
 }

@@ -75,9 +75,10 @@ for f in "${dir}"/reject/*.iron; do
         if grep -q '// E0348' "${f}"; then
             want="$(grep -n '// E0348' "${f}" | while IFS=: read -r line text; do
                         for code in $(grep -oE 'E[0-9]{4}' <<< "${text##*//}"); do echo "${line}"; done
-                    done | sort -n | paste -sd' ')"
+                    done | sort -n | paste -sd' ' -)"
+            [ -n "${want}" ] || fail "no marked line was read: ${f}"
             got="$(grep -A1 '^error\[E0348\]' <<< "${out}" | grep -oE '\.iron:[0-9]+:' |
-                   grep -oE '[0-9]+' | sort -n | paste -sd' ')"
+                   grep -oE '[0-9]+' | sort -n | paste -sd' ' -)"
             [ "${got}" = "${want}" ] ||
                 fail "E0348 on lines [${got}], marked [${want}] (${mode:-default}): ${f}"
             marked=$((marked + 1))

@@ -38,14 +38,14 @@ trap 'rm -rf "${work}"' EXIT
 
 count=0
 for f in "${ROOT}"/tests/compile_fail/foreign_func_*.iron; do
-    want=$(grep -noE '// E08(40|41)$' "${f}" | sed -E 's|^([0-9]+):// (E[0-9]+)$|\2@\1|' | paste -sd' ')
+    want=$(grep -noE '// E08(40|41)$' "${f}" | sed -E 's|^([0-9]+):// (E[0-9]+)$|\2@\1|' | paste -sd' ' -)
     [ -n "${want}" ] || fail "no marked line in ${f}"
     for mode in "" --borrow-check=on --borrow-check=strict; do
         # shellcheck disable=SC2086
         got=$("${IRONC}" check ${mode} "${f}" 2>&1 | grep -A1 '^error' \
-              | grep -oE '^error\[E[0-9]+\]|iron:[0-9]+:' | paste -sd' ' \
+              | grep -oE '^error\[E[0-9]+\]|iron:[0-9]+:' | paste -sd' ' - \
               | sed 's/error\[\(E[0-9]*\)\] iron:\([0-9]*\):/\1@\2/g' \
-              | tr ' ' '\n' | sort -t@ -k2n | paste -sd' ')
+              | tr ' ' '\n' | sort -t@ -k2n | paste -sd' ' -)
         [ "${got}" = "${want}" ] ||
             fail "$(basename "${f}") ${mode:-default}: got [${got}], want [${want}]"
     done

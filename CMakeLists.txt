@@ -3166,6 +3166,16 @@ if(UNIX)
     set_tests_properties(test_clock_readers PROPERTIES
         LABELS "unit;ci" PASS_REGULAR_EXPRESSION "clock_readers OK")
 
+    # What only the macOS job would find, hours after the merge (#2243): a
+    # shell script with a spelling the BSD tools refuse (`paste` with no
+    # file, `sed -i` with no suffix, `grep -P`).
+    add_test(NAME test_shell_portability
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_SOURCE_DIR}/tests/ci/test_shell_portability.py
+            ${CMAKE_SOURCE_DIR})
+    set_tests_properties(test_shell_portability PROPERTIES
+        LABELS "unit;ci" PASS_REGULAR_EXPRESSION "shell_portability OK")
+
     add_test(NAME test_aggregate_scheduling
         COMMAND ${Python3_EXECUTABLE}
             ${CMAKE_SOURCE_DIR}/tests/ci/test_aggregate_scheduling.py

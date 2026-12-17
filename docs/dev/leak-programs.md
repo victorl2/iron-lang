@@ -82,7 +82,13 @@ LEAKRUN iters=200000 early=1146 late=1146 made=53918000 dropped=53918000 acc=...
 ```
 
 `early` and `late` are the resident pages after a quarter of the
-iterations and after the last; `made` counts the constructions and copies
+iterations and after the last. On Linux the program reads them in
+`/proc/self/statm`. Where there is no such file (macOS) it asks the runner:
+started with `LEAK_RSS=ask` it writes the line `LEAKRSS?`, the runner
+answers on its input with what `ps -o rss=` says of the process at that
+moment, and the run is judged as on Linux. Run by hand without the
+variable such a program prints -1 twice and only the counts mean something.
+`made` counts the constructions and copies
 of the objects that have a `drop` block and `dropped` the runs of it.
 
 ## What the runner checks
@@ -126,6 +132,7 @@ shows here before it shows as a nightly run that does not finish.
 | Test | When | What |
 |---|---|---|
 | `test_leak_programs_quick` | every pull request (the quick subset) | the self-test and six programs, 3000 iterations, no valgrind |
+| `test_leak_rss_asked` | the full suite | the self-test and two programs with `IRON_LEAK_RSS=ask-only`, which makes the programs ask the runner for their resident memory on Linux too: the way macOS takes, tested where a pull request can fail on it |
 | `test_leak_programs` | the full suite | every fixed program at 2000 iterations and every module program at 200, each also under valgrind |
 | `test_leak_programs_nightly` | `ctest -C Nightly` | every fixed program and forty random kinds at 200000 iterations, every module program at 20000, valgrind on a short run of each |
 

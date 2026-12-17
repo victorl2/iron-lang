@@ -138,6 +138,40 @@ Node tests of the editor extension: they run on Windows only in the
 `build-windows` job of the release workflow, after the merge (`npm run
 package`). Those are the full CI's, or the release's.
 
+## What the subset knows about macOS
+
+The macOS job runs in Full CI only. On 2026-12-17 it stopped the release
+with five tests that passed everywhere else (#2243), none of them a
+failure of the compiler or the library on macOS: each was a test written
+on Linux that took something Linux does for granted.
+
+- `paste -sd' '` with no file. GNU paste reads its input; BSD paste prints
+  its usage and nothing else. `test_match_value` runs with `set -e` and
+  failed. Nine other tests built both sides of a comparison that way,
+  compared an empty text with an empty text and had passed on macOS since
+  they were written. `test_shell_portability`
+  (`tests/ci/test_shell_portability.py`, in the subset) reads every tracked
+  `.sh` file and fails on `paste` with no file, `sed -i` with no suffix and
+  `grep -P`; the scripts that compare two texts now fail when the expected
+  one is empty.
+- A connection that `accept` refused at the descriptor limit stays in the
+  listen queue on Linux and is closed on macOS. The poller reports the
+  refusal the same way on both; the test that then waited for "the same
+  client" dials again on macOS.
+- A TCP connection on the loopback interface that refuses a byte is full
+  for good on Linux, where `send` delivers before it returns, and takes
+  more a moment later on macOS. A test that needs a socket that takes no
+  more uses a pair of connected local sockets (`socketpair`), where that
+  holds on both.
+- `/proc/self/statm`. The leak programs read their resident memory there;
+  on macOS they ask the runner ([leak-programs.md](leak-programs.md)), and
+  `test_leak_rss_asked` takes that way on Linux.
+
+What the subset still cannot find: anything else that differs between the
+two systems. A test that depends on how the kernel behaves (sockets,
+descriptors, signals, the file system) is run in Full CI before it is
+called done.
+
 Left out: fuzzers, sanitizer and valgrind runs, the leak check (the valgrind
 runs of the corpus and of the leak programs), soak, the
 ml library, the optimizer and elision parity oracles, the whole-corpus
