@@ -3706,13 +3706,13 @@ for as long as the place is held:
   the capacity) goes on. A list of interface values is pinned on its
   registry (`_tracked`), a map and a set on their state array (`st`),
   a box on its cell (`Iron_Box_<T>_free` looks at the pins).
-- The cell of a variant kept behind a pointer (a variant that is large
-  beside the others) and of a boxed payload of a recursive enum: pinned
+- The cell of a boxed payload of a recursive enum: pinned
   (`iron_mem_free` looks at the pins), and what lies behind the cell is
-  not walked. The callee was lent the pointer with the bytes and reads
-  the value where it is, so it sees each change and reads nothing that
-  was freed (`kept_interface_changed_in_cell`). That the callee sees the
-  change for a large variant and not for a small one is #2088.
+  not walked. A payload cannot be changed where it is, only replaced with
+  the enum.
+- The cell of a variant kept behind a pointer (a variant that is large
+  beside the others, `indirect_variants`): copied, see "The callee reads
+  the value as it was at the call" below.
 - The walk goes through an object, a tuple, an optional, a fixed array
   and a bounded vector, an enum (by its tag) and an interface value held
   in a field (its own `_lent_pin`): the parts the drop glue releases,
@@ -3733,12 +3733,98 @@ for as long as the place is held:
   vector" below): the value is parked where its element went, and
   `operand_interface_bounded_shift` runs with the checker off.
 
+**The callee reads the value as it was at the call, whatever the size of
+the variant (#2088, operator decision of 2026-12-16).** A variant that is
+large beside the others is kept behind a pointer, so the bytes of the place
+hold the pointer. Lent those bytes, the callee read the value where the
+caller keeps it, and a method of the interface that changes its receiver,
+called on the place by a function value the callee runs, was seen by the
+callee for a large variant and not for a small one (`small: 1`,
+`large: 2`). Where the place is held, the callee is now given the key of
+the hold instead of the place:
+
+- `$match_hold(place, key, value)` for an interface operand has a result:
+  the value the operation is given (`note_operand` in `hir_to_lir.c`
+  returns it). `value` is the read of the place the operation was given
+  before. No instruction is added, so no value of the function is
+  renumbered.
+- Where the hold is removed (`prune_match_holds`), and where no variant of
+  the interface is kept behind a pointer, in the interface itself or in an
+  interface value it holds by value (`emit_iface_lent_takes`, settled by
+  `emit_settle_lent_holds` once the layout of the interfaces is known),
+  the uses of the result are given `value` again and the hold yields
+  nothing (`iron_lir_hold_yield_place`). The C of such a call is what it
+  was: the corpus comparison shows no difference outside the programs
+  that lend a large variant at a held call.
+- Otherwise the hold is emitted with `Iron_<Iface>_lent_take(&key)` in the
+  place of `_lent_pin`: for a variant behind a pointer it allocates a cell,
+  copies the variant into it (an assignment of the struct: nothing of the
+  value runs), points the key at the copy and keeps what the copy owns as
+  the parts of a small variant are kept (counted parts retained, buffers
+  pinned). An interface value held in a field is taken the same way, in
+  the key or in the copy. Then `T result = key` (`key.value` for a
+  narrowed optional) is what the operation reads. `_lent_untake` lets the
+  parts go and frees the copy when the hold ends.
+- A value that holds an interface value and is kept by what it owns
+  (`$lent_pin` on the slot of its bytes, #2027: an object with an
+  interface field, a fixed array of interface values) had the same
+  difference, one level down. Its keep yields the value in the same way:
+  `$lent_pin(slot, value)` with a result, `emit_lent_value` with `take`
+  walks the slot and takes each interface value in it, and the operation
+  is given the slot. `emit_lent_value_takes` says whether the type
+  reaches a variant behind a pointer; where it does not, and where
+  `prune_iter_pins` removes the keep, the operation is given `value`.
+- The caller's cell is no longer pinned. A value replaced at the held
+  place is parked as before, and one replaced elsewhere (an interface
+  value in a field, assigned by a method) is freed where it is replaced:
+  the callee reads its copy.
+- So a list owned by a large variant is pinned from the copy, and growing
+  it under the call stops the program as it does for a small variant
+  (`stopped_interface_large_variant_list_grows`).
+- The hold of an element of a list of interface values (#2033) is
+  `$match_hold(element, key, value)` too, without a result: three operands
+  and no result is that hold, three and a result this one
+  (`iron_lir_hold_yields`), and a hold that goes back to the place loses
+  its third operand. That hold gives the operation the key already, with a
+  copy of a large implementor the function keeps, so the element itself
+  needs nothing more. Its glue (`_lent_pin_elem`) takes an interface value
+  the element holds, in the key or in that copy, as `_lent_take` does:
+  the callee read the inner value where the list keeps it otherwise
+  (`kept_interface_list_element_nested`).
+- An interface whose values can hold, by value, a part that the keep
+  neither retains nor pins and whose release runs code or gives a resource
+  back is not taken (`lent_type_unkept`: a lock, a channel, a file, an
+  object declared `nocopy` other than a `Box`, whose cell is pinned, and
+  an object with a `drop` block, in an implementor or in a value it holds
+  by value). `emit_iface_lent_takes` is false for it and the callee is
+  lent the cell where the caller keeps it, as before #2088. The copy
+  would be a second set of bytes of such a part, and the callee would read
+  it after the `drop` of the caller's had run
+  (`kept_interface_large_variant_nocopy`). A small variant is lent that
+  way already, by its bytes: that is #2320, and the difference between
+  the sizes stays for such an interface until it is closed.
+- Cost, measured with callgrind on a release build (`--release`), one
+  call of `read(l, f)` with a large variant of nine `Int` fields: see the
+  pull request of #2088. It falls only on calls that are held and whose
+  interface has such a variant.
+
+Fixtures: `operand_kept/kept_interface_variant_size` (the program of the
+issue with a small and a large interface value in a field, an argument
+given twice, an optional, a narrowed optional, a field, an element, a
+`for` variable, a copy the callee returns and an object that holds the
+interface value: 16 of its 26 lines differ when it is built by main's
+compiler, 81089864),
+`kept_interface_changed_in_cell` (its output is now that of
+`kept_interface_changed_in_place`), `kept_interface_large_variant_cell`
+(was `stopped_`: the field is replaced and the callee reads its copy) and
+`stopped_interface_large_variant_list_grows`.
+
 Fixtures: `operand_kept/kept_interface_changed_in_place` (every counted
 kind, changed twice, then replaced, and an optional; main's compiler,
 8c933b7f, builds it into 69 invalid reads),
-`operand_kept/stopped_interface_*` (13 programs, one for each kind of
-buffer and each way to hold one; 11 of the 12 that read the part after
-the change read freed memory built by main's compiler),
+`operand_kept/stopped_interface_*` (13 programs at the time, one for each
+kind of buffer and each way to hold one; 11 of the 12 that read the part
+after the change read freed memory built by main's compiler),
 `compile_fail/borrow/operand_interface_changed_in_place` and
 `operand_interface_part_replaced_in_place`, and the generated test's
 `ifaceowned` area (`prog_fuzz_borrow_ifaceowned`, seeds 1-200 under

@@ -39,6 +39,7 @@
  * (call.param_copy). docs/dev/KEEP-MOVE.md has the argument in full. */
 
 #include "lir/keep_move.h"
+#include "lir/lir_optimize.h"
 #include "analyzer/types.h"
 #include "vendor/stb_ds.h"
 
@@ -87,6 +88,17 @@ typedef struct {
 static IronLIR_Instr *km_def(const IronLIR_Func *fn, IronLIR_ValueId id) {
     if (id == IRON_LIR_VALUE_INVALID || (ptrdiff_t)id >= arrlen(fn->value_table)) return NULL;
     return fn->value_table[id];
+}
+
+/* The value a call is given at `v`: where `v` is the result of a hold that
+ * yields the value its operation is given (`$match_hold(place, key,
+ * value)` of an interface value, #2088), the value the hold stands for;
+ * `v` itself otherwise. */
+static IronLIR_ValueId km_given(const IronLIR_Func *fn, IronLIR_ValueId v) {
+    const IronLIR_Instr *d = km_def(fn, v);
+    if (d && d->kind == IRON_LIR_CALL && d->call.arg_count == 3 && iron_lir_hold_yields(fn, d))
+        return d->call.args[2];
+    return v;
 }
 
 /* The name a call names its callee by, NULL for a call of a function value. */
@@ -781,8 +793,11 @@ static bool km_forward_hold(const IronLIR_Func *fn, const IronLIR_Block *blk, in
         const char *n = km_call_name(fn, in);
         if (!n || n[0] != '$' || in->call.arg_count < 1) continue;
         if (in->call.args[0] != pv) continue;
+        /* (A hold of an interface value that yields the value the call
+         * is given has a third operand, that value: #2088.) */
         if ((strcmp(n, "$hold_pin") == 0 && in->call.arg_count == 1) ||
-            (strcmp(n, "$match_hold") == 0 && in->call.arg_count == 2))
+            (strcmp(n, "$match_hold") == 0 &&
+             (in->call.arg_count == 2 || iron_lir_hold_yields(fn, in))))
             *pin = in;
         else
             break;                         /* an earlier hold that ended, a drop */
@@ -801,7 +816,7 @@ static bool km_forward_hold(const IronLIR_Func *fn, const IronLIR_Block *blk, in
             if (*unpin) return false;
             *unpin = in;
         }
-        if (keyed && *pin && (*pin)->call.arg_count == 2 &&
+        if (keyed && *pin && (*pin)->call.arg_count >= 2 &&
             in->call.args[0] == (*pin)->call.args[1]) {
             if (*unpin) return false;
             *unpin = in;
@@ -809,7 +824,7 @@ static bool km_forward_hold(const IronLIR_Func *fn, const IronLIR_Block *blk, in
     }
     if (!*pin && !*unpin) return true;
     if (!*pin || !*unpin) return false;
-    bool keyed = (*pin)->call.arg_count == 2;
+    bool keyed = (*pin)->call.arg_count >= 2;
     const char *un = km_call_name(fn, *unpin);
     if (strcmp(un, keyed ? "$match_unhold" : "$hold_unpin") != 0) return false;
     /* Nothing else lets go of this hold, and the key holds nothing else. */
@@ -849,7 +864,7 @@ static int km_forward_arg(Km *c, IronLIR_Func *fn, const IronLIR_Block *blk, int
     IronLIR_ValueId pv = (IronLIR_ValueId)(k + 1);
     int at = -1;
     for (int a = 0; a < in->call.arg_count; a++)
-        if (in->call.args[a] == pv) {
+        if (km_given(fn, in->call.args[a]) == pv) {
             if (at >= 0) return -1;               /* given twice: lent */
             at = a;
         }
@@ -906,7 +921,7 @@ static bool km_param_kept_or_passed(Km *c, const IronLIR_Func *fn, int k) {
             const char *n = km_call_name(fn, in);
             if (!n || n[0] == '$') continue;
             for (int a = 0; a < in->call.arg_count; a++)
-                if (in->call.args[a] == pv && km_func(c, n) != NULL) return true;
+                if (km_given(fn, in->call.args[a]) == pv && km_func(c, n) != NULL) return true;
         }
     return false;
 }
@@ -1178,7 +1193,14 @@ static IronLIR_Func *km_owning_form(Km *c, IronLIR_Func *fn, uint32_t mask) {
              * calls of the form are visited (km_visit_call). */
             IronLIR_ValueId pv = (IronLIR_ValueId)(k + 1);
             for (int a = 0; a < site->call.arg_count; a++) {
-                if (site->call.args[a] != pv) continue;
+                if (km_given(vf, site->call.args[a]) != pv) continue;
+                /* The owning form leaves the hold out and hands on the
+                 * parameter itself: a hold that yields the value the call
+                 * is given (#2088) gives the call the parameter again
+                 * first, and is then the hold km_forward_hold knows. */
+                if (site->call.args[a] != pv)
+                    iron_lir_hold_yield_place(vf, km_def(vf, site->call.args[a]));
+                if (site->call.args[a] != pv) { ok = false; break; }
                 KmForward f = { .call = site, .arg = a, .slot = slots[k] };
                 int sb, si;
                 ok = km_position(vf, site, &sb, &si) &&
@@ -1314,7 +1336,7 @@ static void km_explain_passing(Km *c, IronLIR_Func *fn, IronLIR_Instr *in) {
     IronLIR_Func *g = km_func(c, n);
     if (!g || g->is_extern || g->block_count == 0 || g->param_count != in->call.arg_count) return;
     for (int a = 0; a < in->call.arg_count && a < KM_MAX_PARAMS; a++) {
-        IronLIR_ValueId av = in->call.args[a];
+        IronLIR_ValueId av = km_given(fn, in->call.args[a]);
         if (av == IRON_LIR_VALUE_INVALID || av > (IronLIR_ValueId)fn->param_count ||
             km_def(fn, av) != NULL)
             continue;

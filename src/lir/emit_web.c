@@ -423,6 +423,7 @@ const char *emit_web_module(IronLIR_Module *module, Iron_Arena *arena,
      * path runs the same two helpers; emit_web_module must do likewise.
      */
     emit_type_decls(&ctx);
+    emit_settle_lent_holds(&ctx);
     emit_resolve_hash_calls(&ctx);
     emit_resolve_resource_calls(&ctx);
     emit_defined_func_prototypes(&ctx, main_loop_fi < 0 ? NULL : module->funcs[main_loop_fi]);

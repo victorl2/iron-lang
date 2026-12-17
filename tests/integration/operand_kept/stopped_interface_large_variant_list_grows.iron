@@ -1,0 +1,55 @@
+-- #2088: an interface value lent by value owns a list, in a variant large
+-- enough to be kept behind a pointer. The callee is given a copy of the
+-- cell's bytes, and what the copy owns is pinned for the call as it is for
+-- a small variant: a change that leaves the buffer where it is goes on,
+-- and one that would move or free it stops the program instead of leaving
+-- the callee a buffer that was freed.
+interface Shape {
+    readonly func size() -> Int
+    func grow(n: Int)
+}
+object Small impl Shape {
+    var marks: [Int]
+    init() { self.marks = [1, 2, 3] }
+    readonly func size() -> Int { return self.marks.len() }
+    func grow(n: Int) { for i in range(n) { self.marks.push(i) } }
+}
+object Large impl Shape {
+    var marks: [Int]
+    val a: Int
+    val b: Int
+    val c: Int
+    val d: Int
+    val e: Int
+    val f: Int
+    val g: Int
+    val h: Int
+    init() {
+        self.marks = [1, 2, 3]
+        self.a = 0
+        self.b = 0
+        self.c = 0
+        self.d = 0
+        self.e = 0
+        self.f = 0
+        self.g = 0
+        self.h = 0
+    }
+    readonly func size() -> Int { return self.marks.len() }
+    func grow(n: Int) { for i in range(n) { self.marks.push(i) } }
+}
+func read(a: Shape, f: func() -> Void) -> Int {
+    f()
+    return a.size()
+}
+func main() {
+    -- Both implementors are made, so that `Large` is the large one beside
+    -- `Small` and is kept behind a pointer.
+    var s: Shape = Small()
+    println("small: {read(s, func() { s.grow(0) })}")
+    var l: Shape = Large()
+    println("quiet: {read(l, func() { l.grow(0) })}")
+    println("before")
+    println("large: {read(l, func() { l.grow(100) })}")
+    println("not reached")
+}

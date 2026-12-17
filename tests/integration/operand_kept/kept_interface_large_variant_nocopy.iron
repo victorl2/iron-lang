@@ -1,0 +1,72 @@
+-- #2088: a large variant is given to a by-value parameter as a copy of its
+-- cell, except where an implementor of the interface is or holds a
+-- `nocopy` object. The copy would be a second set of bytes of an object
+-- there may be one of, and the callee would read it after its `drop`
+-- block had run when a function value replaces it in the caller's
+-- variable. Such a value is lent where the caller keeps it, as before: the
+-- callee reads the token that is there, and each token is dropped once,
+-- never before it was last read. (A small variant that holds a `nocopy`
+-- object is lent by its bytes and is not written here: #2320.)
+nocopy object Token {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func read() -> Int { return self.n }
+    drop { println("drop {self.n}") }
+}
+interface Shape {
+    readonly func area() -> Int
+    func touch(i: Int)
+    func renew(i: Int)
+}
+object Big impl Shape {
+    var a: Int
+    var tok: Token
+    val p1: Int
+    val p2: Int
+    val p3: Int
+    val p4: Int
+    val p5: Int
+    val p6: Int
+    val p7: Int
+    val p8: Int
+    val p9: Int
+    init(a: Int) {
+        self.a = a
+        self.tok = Token(a)
+        self.p1 = 0
+        self.p2 = 0
+        self.p3 = 0
+        self.p4 = 0
+        self.p5 = 0
+        self.p6 = 0
+        self.p7 = 0
+        self.p8 = 0
+        self.p9 = 0
+    }
+    readonly func area() -> Int { return self.a * 1000 + self.tok.read() }
+    func touch(i: Int) {
+        self.a = i
+        self.tok.n = i
+    }
+    func renew(i: Int) { self.tok = Token(i) }
+}
+object Dot impl Shape {
+    var a: Int
+    init(a: Int) { self.a = a }
+    readonly func area() -> Int { return self.a }
+    func touch(i: Int) { self.a = i }
+    func renew(i: Int) { self.a = i }
+}
+func go(a: Shape, f: func() -> Void) -> Int {
+    f()
+    println("callee {a.area()}")
+    return a.area()
+}
+func main() {
+    var sh: Shape = Big(1)
+    println("{go(sh, func() { sh.touch(2) })} now {sh.area()}")
+    println("{go(sh, func() { sh.renew(3) })} now {sh.area()}")
+    println("{go(sh, func() { sh = Big(4) })} now {sh.area()}")
+    println("{go(sh, func() { sh = Dot(5) })} now {sh.area()}")
+    println("end")
+}

@@ -1210,6 +1210,9 @@ static void release_owned_temps(HIR_to_LIR_Ctx *ctx, TempOwned **temps,
  *     the bytes of the place into the key and retains or pins every part
  *     from that copy (emit_ensure_iface_lent_glue), so a value that is
  *     changed where it is does not free what the callee reads.
+ *     The operation is given the key, not the read of the place, where
+ *     the value can lie behind a pointer (#2088): it reads the value as
+ *     it was when the hold started, whatever the size of the variant.
  *   - any other value that owns memory and is not copied for a call (an
  *     object, tuple, optional, enum or fixed array that owns a list, a map
  *     or a set or holds an interface value, a set, an optional list, map or
@@ -2123,11 +2126,24 @@ static IronLIR_ValueId note_operand(HIR_to_LIR_Ctx *ctx, TempOwned **temps, Iron
             if (slot) *slot = av;
             return av;
         }
-        IronLIR_ValueId hargs[2] = { place, key };
-        iron_lir_call(ctx->current_func, ctx->current_block, NULL, href->id, hargs, 2, NULL, span);
+        /* An interface value: the hold yields the value the operation is
+         * given (#2088). The key takes the bytes of the place, and where
+         * the value can lie behind a pointer (a large variant) the key is
+         * pointed at a copy of that cell, so the operation reads the value
+         * as it was when the hold started whatever its size. The third
+         * operand is the value read from the place: the hold stands for it
+         * again where it is removed or has no cell to copy
+         * (prune_match_holds, emit_c.c). */
+        const Iron_Type *kit = at && at->kind == IRON_TYPE_NULLABLE ? at->nullable.inner : at;
+        Iron_Type *vt = given ? given->type : NULL;
+        bool yields = kit && kit->kind == IRON_TYPE_INTERFACE && vt &&
+                      (iron_type_equals(vt, at) || iron_type_equals(vt, kit));
+        IronLIR_ValueId hargs[3] = { place, key, av };
+        IronLIR_Instr *held = iron_lir_call(ctx->current_func, ctx->current_block, NULL, href->id,
+                                            hargs, yields ? 3 : 2, yields ? vt : NULL, span);
         TempOwned to = { key, at, false, false, false, true, NULL, false };
         arrput(*temps, to);
-        return av;
+        return yields && held ? held->id : av;
     }
     if (kind == HOLD_LENT) {
         /* What the value owns is kept, not the value: the bytes the
@@ -2136,9 +2152,22 @@ static IronLIR_ValueId note_operand(HIR_to_LIR_Ctx *ctx, TempOwned **temps, Iron
          * them, and the same bytes say what to let go afterwards. */
         IronLIR_ValueId key = emit_alloca_in_entry(ctx, at, "__lent", span);
         iron_lir_store(ctx->current_func, ctx->current_block, key, av, span);
-        if (!emit_lifecycle_glue_call(ctx, "$lent_pin", key, span)) return av;
+        IronLIR_Instr *kept = emit_lifecycle_glue_call(ctx, "$lent_pin", key, span);
+        if (!kept) return av;
         TempOwned to = { key, at, false, false, false, false, NULL, true };
         arrput(*temps, to);
+        /* A value that holds an interface value: the keep yields the value
+         * the operation is given, as the hold of an interface value does
+         * (#2088). Where an interface value in it can lie behind a pointer
+         * the slot is pointed at a copy of that cell and the operation
+         * reads the slot; elsewhere the keep stands for `av` again
+         * (prune_iter_pins, emit_settle_lent_holds). */
+        if (iron_type_held_interface(at)) {
+            arrput(kept->call.args, av);
+            kept->call.arg_count = 2;
+            kept->type = at;
+            return kept->id;
+        }
         return av;
     }
     if (kind == HOLD_MAP) {

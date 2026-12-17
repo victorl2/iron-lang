@@ -1,9 +1,11 @@
--- #2032: an interface value lent by value owns a large variant kept behind a pointer, in an interface value it holds.
--- A function value the callee runs changes the value where it is, through
--- a method of the interface. What the value owns is pinned for the call,
--- as a lent list is: a change that leaves the buffer where it is goes on,
--- and one that would move or free it stops the program instead of leaving
--- the callee a buffer that was freed.
+-- #2088 (was stopped_interface_large_variant_cell, #2032): an interface
+-- value lent by value holds, in a field, an interface value whose variant
+-- is large enough to be kept behind a pointer. A function value the callee
+-- runs replaces that field through a method of the interface. The callee
+-- is given a copy of the cell's bytes, so it goes on reading the value it
+-- was given, as it does for a small variant, and the cell the caller
+-- replaced is freed where it is replaced: nothing is pinned and nothing
+-- stops the program.
 interface Tag {
     readonly func t() -> Int
 }
@@ -66,5 +68,5 @@ func main() {
     go(sh, func() {
         for i in range(100) { sh.change(i) }
     })
-    println("not reached")
+    println("after")
 }
