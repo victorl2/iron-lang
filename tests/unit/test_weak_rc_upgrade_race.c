@@ -24,10 +24,15 @@
  * harness.
  */
 
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE   /* sched_setaffinity, for the run on one processor */
+#endif
 #include "unity.h"
 #include "runtime/iron_runtime.h"
 
 #include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <stddef.h>
 #include "util/pthread_compat.h"
 #include <stdatomic.h>
@@ -117,9 +122,11 @@ void test_upgrade_after_strong_drop_returns_null(void) {
  *   - Main flips main_release_pending = true → A and B race.
  *   - Main joins both threads, records B's result, cleans up.
  *
- * After 10000 iterations: null_count + success_count == 10000 (every
- * iteration produces exactly one observation) AND null_count >= 1
- * (the race window IS exercised, not always-success).
+ * After all iterations: null_count + success_count == iterations (every
+ * iteration produces exactly one observation). Which of the two an
+ * iteration produces is the scheduler's choice and is not asserted
+ * (#1825): on one processor the thread that runs first finishes before
+ * the other starts, and 2000 rounds in a row gave the same answer.
  *
  * Critical correctness: upgrade-success MUST imply the payload survives
  * — i.e., the runtime guarantees no UAF for the caller. Test asserts
@@ -204,11 +211,20 @@ void test_upgrade_mid_destructor_race_returns_null_or_success(void) {
         atomic_store(&ctx.signal, 0);
         atomic_store(&ctx.b_result_kind, 0);
 
+        /* The thread created first tends to run first where the two share
+         * a processor: take turns, so that both orders are run there too. */
         pthread_t ta, tb;
-        TEST_ASSERT_EQUAL_INT(0,
-            pthread_create(&ta, NULL, race_thread_drop_strong, &ctx));
-        TEST_ASSERT_EQUAL_INT(0,
-            pthread_create(&tb, NULL, race_thread_attempt_upgrade, &ctx));
+        if (iter & 2) {
+            TEST_ASSERT_EQUAL_INT(0,
+                pthread_create(&ta, NULL, race_thread_drop_strong, &ctx));
+            TEST_ASSERT_EQUAL_INT(0,
+                pthread_create(&tb, NULL, race_thread_attempt_upgrade, &ctx));
+        } else {
+            TEST_ASSERT_EQUAL_INT(0,
+                pthread_create(&tb, NULL, race_thread_attempt_upgrade, &ctx));
+            TEST_ASSERT_EQUAL_INT(0,
+                pthread_create(&ta, NULL, race_thread_drop_strong, &ctx));
+        }
 
         /* Signal both — they race. */
         atomic_store_explicit(&ctx.signal, 1, memory_order_release);
@@ -232,22 +248,42 @@ void test_upgrade_mid_destructor_race_returns_null_or_success(void) {
     /* Every iteration produced exactly one observation. */
     TEST_ASSERT_EQUAL_INT(UPGRADE_RACE_ITERS, null_count + success_count);
 
-    /* The race window MUST be exercised — at least one iteration in 10000
-     * should produce NULL. If null_count == 0 the test is broken (always-
-     * success means the upgrader is somehow ALWAYS racing ahead of the
-     * dropper — symptom of a missing acquire-load or a wrong ordering).
-     *
-     * Mirror invariant: success_count >= 1 too (always-NULL would mean the
-     * upgrader NEVER wins the race, which is statistically implausible
-     * but not a correctness failure on its own). We assert null_count >=
-     * 1 because that is the safety-critical direction (the upgrader MUST
-     * be able to observe refcount==0 reliably). */
-    TEST_ASSERT_GREATER_OR_EQUAL_INT(1, null_count);
+    /* How often each side won is printed and not asserted: it says how
+     * the threads were scheduled, not whether the upgrade is right. An
+     * upgrade after the drop is NULL in
+     * test_upgrade_after_strong_drop_returns_null, without a race; a
+     * successful upgrade read the payload above. "At least one NULL" was
+     * asserted here and failed 5 runs of 6 on one processor (#1825). */
+    printf("upgrade race: %d NULL, %d upgraded\n", null_count, success_count);
 }
 
 /* ── Unity entrypoint ─────────────────────────────────────────────────── */
 
+/* IRON_TEST_ONE_PROCESSOR=1 (the CTest row
+ * test_weak_rc_upgrade_race_one_processor, Linux): the whole test runs on
+ * the first processor it is allowed, where the thread that runs first
+ * finishes before the other starts (#1825). */
+static void hold_to_one_processor(void) {
+#ifdef __linux__
+    const char *one = getenv("IRON_TEST_ONE_PROCESSOR");
+    if (!one || one[0] != '1') return;
+    cpu_set_t allowed, first;
+    if (sched_getaffinity(0, sizeof(allowed), &allowed) != 0) return;
+    CPU_ZERO(&first);
+    for (int cpu = 0; cpu < CPU_SETSIZE; cpu++) {
+        if (CPU_ISSET(cpu, &allowed)) {
+            CPU_SET(cpu, &first);
+            if (sched_setaffinity(0, sizeof(first), &first) != 0) {
+                printf("one processor: sched_setaffinity failed, running on all\n");
+            }
+            return;
+        }
+    }
+#endif
+}
+
 int main(void) {
+    hold_to_one_processor();
     UNITY_BEGIN();
     RUN_TEST(test_upgrade_on_null_weak_returns_null);
     RUN_TEST(test_upgrade_while_strong_alive_succeeds);

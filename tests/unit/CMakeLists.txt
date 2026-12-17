@@ -1857,6 +1857,16 @@ add_test(NAME test_weak_rc_upgrade_race COMMAND test_weak_rc_upgrade_race)
 set_tests_properties(test_weak_rc_upgrade_race PROPERTIES
     LABELS "unit;phase27-invariant"
     TIMEOUT 60)
+# The same on one processor (#1825): there the thread that runs first
+# finishes before the other starts, which no run on several processors
+# shows. The test asserted an outcome of the race and failed here.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_test(NAME test_weak_rc_upgrade_race_one_processor COMMAND test_weak_rc_upgrade_race)
+    set_tests_properties(test_weak_rc_upgrade_race_one_processor PROPERTIES
+        LABELS "unit;phase27-invariant"
+        ENVIRONMENT "IRON_TEST_ONE_PROCESSOR=1"
+        TIMEOUT 60)
+endif()
 
 # ── Phase 29 Plan 04 (OPT-08 input): opt-in rc-op counter ──────────────────
 # iron_rc.c carries an IRON_RC_COUNT-guarded pair of _Atomic uint64_t counters

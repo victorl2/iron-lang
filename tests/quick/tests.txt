@@ -506,6 +506,7 @@ test_types_init_once
 test_weak_rc_atomic_ordering
 test_weak_rc_layout
 test_weak_rc_upgrade_race
+test_weak_rc_upgrade_race_one_processor
 
 # Language server and formatter: unit tests and the smoke runs.
 lsp_borrow_check
