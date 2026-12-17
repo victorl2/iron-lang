@@ -3533,6 +3533,21 @@ if(Python3_EXECUTABLE)
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             ENVIRONMENT "PF_BORROW_AREAS=typeview;PF_BORROW_MEMCHECK=1")
     endif()
+    # An arm of a type match on the variable of a `for` loop whose element
+    # code the arm runs assigns (#2192): a list, an array of fixed size or
+    # a bounded vector of interface values or of optionals of one; a
+    # global, a local given to a `var` parameter, a field behind a handle
+    # or of the receiver, the variable of an outer loop. Checked and run
+    # like the area above. Seeds of their own.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME prog_fuzz_borrow_typefor
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+                borrow $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_typefor 1 150 -j4
+                --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_typefor_runtime)
+        set_tests_properties(prog_fuzz_borrow_typefor PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            ENVIRONMENT "PF_BORROW_AREAS=typefor;PF_BORROW_MEMCHECK=1")
+    endif()
     # A checked pointer made from the binding of such an arm (#2024): made
     # before or after the subject is replaced, read in the arm, by a
     # function it is handed to, in a loop, after the arm; the subject

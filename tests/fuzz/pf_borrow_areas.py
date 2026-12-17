@@ -4262,6 +4262,186 @@ def area_typeview(g):
     return b
 
 
+def area_typefor(g):
+    """An arm of a type match on the variable of a `for` loop, where code
+    the arm runs replaces the element the variable is a copy of (#2192).
+    The variable is the bytes of the element, copied without a retain: a
+    default build accepts the program, and the arm reads its binding
+    through a view held at the element, which goes to the parked value
+    when the element is assigned.
+
+    `payload` is what the implementor the arm names owns: a list (`list`)
+    or nothing (`plain`). `opt` makes the elements optionals of the
+    interface. `cont` is what the loop is over: a list (`list`), an array
+    of fixed size (`fixed`), a bounded vector (`bounded`). `route` is where
+    it is and who assigns the element:
+
+      global    a global, assigned by a function
+      varparam  a local of the function, given to a `var` parameter of
+                the function that assigns
+      field     a field of an object behind a handle, assigned by a
+                function value that holds another handle
+      selfmeth  a field of the receiver, assigned by a method
+      nested    the variable of an outer loop over a global list of
+                lists (`list` only)
+
+    `op` is what the element holds afterwards: another implementor
+    (`other`), the same one with other numbers (`same`), null (`null`,
+    optional only). `how` is the arm: it reads after the change
+    (`direct`), after two changes (`twice`), returns the number (`ret`),
+    leaves the round by `continue` once (`cont`) or the loop by `break`
+    (`brk`).
+
+    Only the element of the round is ever assigned, and the variable
+    itself is not read after the change: a later round of a loop over an
+    array of fixed size, and the variable after the change, are #2136.
+    Every program checks what it reads against what the arm matched, and
+    the test runs it under valgrind (PF_BORROW_MEMCHECK). Near misses
+    (`g.safe`): the change is of a twin of the list (`other`), comes after
+    the match (`after`), or is the last thing the arm does (`last`)."""
+    g.family = 'typefor'
+    payload = g.pick('list', 'list', 'plain')
+    opt = g.pick(False, False, True)
+    cont = g.pick('list', 'list', 'fixed', 'bounded')
+    route = g.pick('global', 'global', 'varparam', 'field', 'selfmeth', 'nested')
+    op = g.pick('other', 'other', 'same', 'null')
+    how = g.pick('direct', 'direct', 'twice', 'ret', 'cont', 'brk')
+    near = g.pick(None, None, None, None, 'other', 'after', 'last')
+    if op == 'null' and not opt:
+        op = 'other'
+    if route == 'nested':
+        cont = 'list'
+    if near is not None and how != 'direct':
+        how = 'direct'
+    if near == 'other' and route == 'selfmeth':
+        near = None
+
+    g.tops.append('interface FShape {\n    readonly func first() -> Int\n}')
+    if payload == 'list':
+        g.tops.append('object FRound impl FShape {\n    val n: Int\n    val parts: [Int]\n'
+                      '    readonly func first() -> Int { return self.parts[0] }\n}')
+        full = lambda k: f'FRound(1, [{k}, 2, 3])'
+        got = lambda v: f'{v}.parts[0]'
+    else:
+        g.tops.append('object FRound impl FShape {\n    val n: Int\n    val k: Int\n'
+                      '    readonly func first() -> Int { return self.k }\n}')
+        full = lambda k: f'FRound(1, {k})'
+        got = lambda v: f'{v}.k'
+    g.tops.append('object FFlat impl FShape {\n    val a: Int\n    val b: Int\n    val c: Int\n'
+                  '    readonly func first() -> Int { return self.a }\n}')
+    g.tops.append('var fnone: [Int] = []')
+    g.tops.append('func fbeat(n: Int, want: Int) {\n    if n != want {\n        println("{fnone[5]}")\n    }\n}')
+    g.tops.append('func frun(f: func() -> Void) {\n    f()\n}')
+    g.tops.append('var fcur: Int = 0')
+    ty = 'FShape?' if opt else 'FShape'
+    C = {'list': f'[{ty}]', 'fixed': f'[{ty}; 3]', 'bounded': f'[{ty}; <=4]'}[cont]
+    lit = f'[{full(11)}, FFlat(4096, 4096, 4096), {full(13)}]'
+    fresh = {'other': 'FFlat(7, 4096, 4096)', 'same': full(50), 'null': 'null'}[op]
+    tail = ['else -> fbeat(0, 0)'] if opt else []
+    b = Body()
+    L = Body(2 if route == 'selfmeth' else 1)
+    params, call, over, change = '', 'fscene()', None, None
+    if route == 'global':
+        g.tops.append(f'var fxs: {C} = {lit}')
+        g.tops.append(f'var fos: {C} = {lit}')
+        g.tops.append(f'func fswap() {{\n    {"fos" if near == "other" else "fxs"}[fcur] = {fresh}\n}}')
+        over, change = 'fxs', 'fswap()'
+    elif route == 'varparam':
+        g.tops.append(f'func fset(var l: {C}) {{\n    l[fcur] = {fresh}\n}}')
+        L.line(f'var fl: {C} = {lit}')
+        L.line(f'var fo: {C} = {lit}')
+        over, change = 'fl', f'fset({"fo" if near == "other" else "fl"})'
+    elif route == 'field':
+        g.tops.append(f'object FBox {{\n    var items: {C}\n    var twin: {C}\n    init() {{\n'
+                      f'        self.items = {lit}\n        self.twin = {lit}\n    }}\n}}')
+        params, call = 'a: shared FBox, f: func() -> Void', 'fscene(fh, ff)'
+        b.line('val fh = shared FBox()')
+        b.line('val fk = fh')
+        b.line(f'val ff = func() {{\n    fk.{"twin" if near == "other" else "items"}[fcur] = {fresh}\n}}')
+        over, change = 'a.items', 'frun(f)'
+    elif route == 'selfmeth':
+        call = 'fb.fscene()'
+        b.line('var fb = FBag()')
+        over, change = 'self.items', 'self.fswap()'
+    else:
+        g.tops.append(f'var fgs: [[{ty}]] = [[{full(11)}], [FFlat(4096, 4096, 4096)], [{full(13)}]]')
+        g.tops.append(f'var fgo: [[{ty}]] = [[{full(11)}], [FFlat(4096, 4096, 4096)], [{full(13)}]]')
+        g.tops.append(f'func fswap() {{\n    {"fgo" if near == "other" else "fgs"}[fcur][0] = {fresh}\n}}')
+        over, change = 'frow', 'fswap()'
+    g.tag(payload, 'opt' if opt else 'plainelem', cont, route, op, how, near or 'breaks')
+
+    L.line('var fhits = 0')
+    L.line('var fi = 0')
+    L.line('var fskip = true')
+    if route == 'nested':
+        L.open('for frow in fgs')
+    L.open(f'for fx in {over}')
+    if route != 'nested':
+        L.line('fcur = fi')
+        L.line('fi += 1')
+    L.open('match fx')
+    L.open('FRound(v) ->')
+    L.line('fhits += 1')
+    read = f'fbeat({got("v")}, 11 + fcur)'
+    hits = 2
+    if near == 'after':
+        L.line(read)
+    elif near == 'last':
+        L.line(read)
+        L.line(change)
+    elif how == 'direct':
+        L.line(change)
+        L.line(read)
+        L.line('fbeat(v.n, 1)')
+    elif how == 'twice':
+        L.line(change)
+        L.line(read)
+        L.line(change)
+        L.line(read)
+    elif how == 'ret':
+        L.line(change)
+        L.line(f'return {got("v")}')
+        hits = 1
+    elif how == 'cont':
+        L.line(change)
+        L.open('if fskip')
+        L.line('fskip = false')
+        L.line('continue')
+        L.close()
+        L.line(read)
+    else:
+        L.line(change)
+        L.line(read)
+        L.line('break')
+        hits = 2 if route == 'nested' else 1    # the inner loop is the one left
+    L.close()
+    L.line('FFlat(w) -> fbeat(w.b, 4096)')
+    for x in tail:
+        L.line(x)
+    L.close()
+    if near == 'after':
+        L.line(change)
+    L.close()
+    if route == 'nested':
+        L.line('fcur += 1')
+        L.close()
+    if how != 'ret':
+        L.line(f'fbeat(fhits, {hits})')
+    L.line('return 0')
+    body = '\n'.join(L.lines)
+    if route == 'selfmeth':
+        g.tops.append(f'object FBag {{\n    var items: {C}\n    init() {{\n        self.items = {lit}\n    }}\n'
+                      f'    func fswap() {{\n        self.items[fcur] = {fresh}\n    }}\n'
+                      f'    func fscene() -> Int {{\n{body}\n    }}\n}}')
+    else:
+        g.tops.append(f'func fscene({params}) -> Int {{\n{body}\n}}')
+    b.line(f'fbeat({call}, {11 if how == "ret" else 0})')
+    b.line('println("done")')
+    g.safe = near is not None
+    g.must = False
+    return b
+
+
 def area_ifaceheld(g):
     """An interface value lent by value to an operation while code the
     operation runs replaces the place it was read from (#2023): a default
@@ -5365,7 +5545,7 @@ OWN = {'operand': area_operand, 'chanlocal': area_chanlocal, 'chanreach': area_c
        'wide': area_wide, 'blocks': area_blocks, 'clash': area_clash, 'values': area_values,
        'elempath': area_elempath, 'hcopy': area_hcopy, 'matchview': area_matchview,
        'matchheld': area_matchheld, 'typeview': area_typeview, 'ifaceheld': area_ifaceheld,
-       'typeptr': area_typeptr, 'carried': area_carried,
+       'typeptr': area_typeptr, 'typefor': area_typefor, 'carried': area_carried,
        'elemwrite': area_elemwrite, 'operandlent': area_operandlent,
        'ifaceowned': area_ifaceowned, 'forkept': area_forkept}
 
@@ -5494,6 +5674,25 @@ def settle(g, res):
             st = res['status'] = 'missed'
         elif st != 'missed':
             res['detail'] = f'a held subject: {st} ({",".join(g.tags)}): {res.get("detail", "")}'
+            st = res['status'] = 'over_reject' if st == 'rejected' else 'missed'
+    if g.family == 'typefor':
+        # accepted without a flag, and the run goes to its end with the
+        # numbers the arm matched (area_typefor): the arm's view, held at
+        # the element, went to the parked value. With the checker the
+        # change is E0377 (`reject_ran`; `false_reject` for a near miss),
+        # but for a list in a field behind a handle that a function value
+        # assigns, which the checker does not follow (#2135): accepted
+        # there, and the run is clean all the same.
+        unfollowed = 'field' in g.tags
+        if st in ('clean', 'false_reject') and (g.safe or unfollowed):
+            st = res['status'] = 'agree'
+        elif st == 'reject_ran' and not g.safe and res.get('code') == 'E0377':
+            st = res['status'] = 'agree'
+        elif st in ('clean', 'reject_ran'):
+            res['detail'] = f'an element that is replaced under the arm of its for variable and no E0377 with the checker ({",".join(g.tags)})'
+            st = res['status'] = 'missed'
+        elif st != 'missed':
+            res['detail'] = f'a for variable matched by type: {st} ({",".join(g.tags)}): {res.get("detail", "")}'
             st = res['status'] = 'over_reject' if st == 'rejected' else 'missed'
     if g.family == 'typeptr':
         # accepted without a flag, and the run does what the model says
