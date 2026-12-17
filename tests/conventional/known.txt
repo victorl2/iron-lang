@@ -53,4 +53,3 @@ reject/closures/price_callback_clears_feed.iron accepted:strict #1740
 accept/objects/command_handlers.iron run:output #1832
 
 // Valgrind (the memcheck run only)
-accept/closures/position_report.iron valgrind #1841
