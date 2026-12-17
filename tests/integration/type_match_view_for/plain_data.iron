@@ -1,0 +1,48 @@
+-- Implementors that own no memory: the arm reads the numbers it matched,
+-- not the fields of the new value under the old names.
+interface Order {
+    readonly func qty() -> Int
+}
+object Limit impl Order {
+    val q: Int
+    val price: Int
+    readonly func qty() -> Int { return self.q }
+}
+object Market impl Order {
+    val a: Int
+    val b: Int
+    readonly func qty() -> Int { return self.a }
+}
+var cur: Int = 0
+var os: [Order] = [Limit(5, 100), Limit(6, 200)]
+var fs: [Order; 2] = [Limit(7, 300), Limit(8, 400)]
+func cancel() {
+    os[cur] = Market(777, 888)
+    cur += 1
+}
+func cancel_fixed() {
+    fs[cur] = Market(555, 666)
+    cur += 1
+}
+func main() {
+    for o in os {
+        match o {
+            Limit(l) -> {
+                cancel()
+                println("{l.q} {l.price} {l.qty()}")
+            }
+            Market(m) -> println("market {m.a}")
+        }
+    }
+    cur = 0
+    for o in fs {
+        match o {
+            Limit(l) -> {
+                cancel_fixed()
+                println("{l.q} {l.price} {l.qty()}")
+            }
+            Market(m) -> println("market {m.a}")
+        }
+    }
+    println("{os[0].qty()} {os[1].qty()} {fs[0].qty()} {fs[1].qty()}")
+}

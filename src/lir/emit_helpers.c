@@ -3016,6 +3016,8 @@ void emit_ctx_cleanup(EmitCtx *ctx) {
     shfree(ctx->reduced_storage_types);
     shfree(ctx->iface_elem_assigned);
     shfree(ctx->iface_elem_lent);
+    shfree(ctx->iface_elem_viewed);
+    hmfree(ctx->view_place_only);
     shfree(ctx->soa_types);
     shfree(ctx->soa_object_types);
     arrfree(ctx->soa_borrows);

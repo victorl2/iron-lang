@@ -6123,7 +6123,12 @@ copy what is needed (`val kept = steps.copy()`). The rule in full:
   ended (6.4); it never reads the new value as the type the arm matched.
   (The binding of a type match on a variable nothing else can reach is
   the variable for the whole arm, and a pointer made from it is valid
-  as long as the variable.) The hold does not cover an element that
+  as long as the variable.) The variable of a `for` loop is such a
+  subject too: the element it stands for can be assigned by a function
+  the arm calls, and the binding of a type match on the variable is
+  then the value the arm matched, as above (or, for an element that
+  has an address of its own, the variable, whose value is kept until
+  the arm ends). The hold does not cover an element that
   `reverse()` or a sort moved inside its list before it was assigned,
   nor an element of a list kept in columns (`layout: soa`).
 <!-- /unreleased -->

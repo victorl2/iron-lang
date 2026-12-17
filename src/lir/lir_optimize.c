@@ -1366,6 +1366,18 @@ static LirRecvLoadEntry *lir_collect_receiver_loads(IronLIR_Func *fn) {
                  * the place it is in: the address of a forwarded copy
                  * would hold nothing. */
                 chain = in->call.args[0];
+            else if (in->kind == IRON_LIR_CALL && !in->call.func_decl &&
+                     in->call.arg_count == 2 &&
+                     in->call.func_ptr != IRON_LIR_VALUE_INVALID &&
+                     (ptrdiff_t)in->call.func_ptr < arrlen(fn->value_table) &&
+                     fn->value_table[in->call.func_ptr] &&
+                     fn->value_table[in->call.func_ptr]->kind == IRON_LIR_FUNC_REF &&
+                     fn->value_table[in->call.func_ptr]->func_ref.func_name &&
+                     strcmp(fn->value_table[in->call.func_ptr]->func_ref.func_name,
+                            "$match_view") == 0)
+                /* The view of a `for` variable is held at the element the
+                 * variable copied (#2192), named by the second operand. */
+                chain = in->call.args[1];
             else if (in->kind == IRON_LIR_SET_FIELD)
                 chain = in->field.object;
             else if (in->kind == IRON_LIR_SET_INDEX &&
@@ -7066,7 +7078,8 @@ static IronLIR_ValueId lir_type_view_subject(IronLIR_Func *fn, IronLIR_Instr *sl
         slot->alloca.reference_param >= (IronLIR_ValueId)arrlen(fn->value_table))
         return IRON_LIR_VALUE_INVALID;
     IronLIR_Instr *c = fn->value_table[slot->alloca.reference_param];
-    if (!c || c->kind != IRON_LIR_CALL || c->call.arg_count != 1) return IRON_LIR_VALUE_INVALID;
+    if (!c || c->kind != IRON_LIR_CALL || (c->call.arg_count != 1 && c->call.arg_count != 2))
+        return IRON_LIR_VALUE_INVALID;
     return c->call.args[0];
 }
 
@@ -7632,6 +7645,10 @@ static bool iter_instr_may_change_list(IronLIR_Module *module, IronLIR_Func *fn,
     case IRON_LIR_CALL: {
         if (iter_pin_glue(fn, in)) return false;
         const char *cname = call_callee_name(fn, in);
+        /* A view that holds nothing and its end (prune_match_views). */
+        if (cname && !in->call.func_decl &&
+            (strcmp(cname, "$match_alias") == 0 || strcmp(cname, "$match_unalias") == 0))
+            return false;
         IronLIR_Func *cf = gencheck_find_func(module, cname);
         if (!cf || cf->is_extern || cf->block_count == 0) {
             /* Printing changes no list; every other runtime function, glue
@@ -7803,7 +7820,21 @@ static const char *match_hold_glue(IronLIR_Func *fn, IronLIR_Instr *in) {
     const char *n = fn->value_table[fptr]->func_ref.func_name;
     if (n && strcmp(n, "$match_hold") == 0 && in->call.arg_count == 2) return n;
     if (n && strcmp(n, "$match_unhold") == 0 && in->call.arg_count == 1) return n;
+    /* The view of a type match arm and its end (#2019, #2192). */
+    if (n && strcmp(n, "$match_view") == 0 && in->call.arg_count >= 1) return n;
+    if (n && strcmp(n, "$match_unview") == 0 && in->call.arg_count == 1) return n;
     return NULL;
+}
+
+/* How many calls of `fn` go through the function reference `ref`. */
+static int match_glue_ref_uses(IronLIR_Func *fn, IronLIR_ValueId ref) {
+    int n = 0;
+    for (int bi = 0; bi < fn->block_count; bi++)
+        for (int ii = 0; ii < fn->blocks[bi]->instr_count; ii++) {
+            IronLIR_Instr *in = fn->blocks[bi]->instrs[ii];
+            if (in && in->kind == IRON_LIR_CALL && in->call.func_ptr == ref) n++;
+        }
+    return n;
 }
 
 /* The copy or the drop of a String binding: a count on characters, which
@@ -7839,7 +7870,15 @@ static bool match_hold_quiet_call(IronLIR_Module *module, IronLIR_Func *fn, Iron
     return strncmp(n, "Iron_List_", 10) == 0 && len > 14 && strcmp(n + len - 4, "_len") == 0;
 }
 
-static void prune_match_holds(IronLIR_Module *module) {
+/* With `views`, the same for the view an arm of a type match has of a
+ * `for` variable (`$match_view(variable, element)`, `$match_unview(view)`,
+ * #2192): an arm that can release nothing cannot release the element. The
+ * arm still reads through the view's pointer, so the two calls are not
+ * removed but renamed: `$match_alias` sets the pointer and holds nothing,
+ * `$match_unalias` ends the pointers made from the view. Run before the
+ * pins of the loops are looked at: neither changes a list. The view of a
+ * subject that is no `for` variable (one operand) is left as it is. */
+static void prune_match_holds(IronLIR_Module *module, bool views) {
     IronLIR_FuncSummaryEntry *summaries = NULL;
     IronLIR_SharedChangeEntry *shared = NULL;
     for (int fi = 0; fi < module->func_count; fi++) {
@@ -7851,9 +7890,10 @@ static void prune_match_holds(IronLIR_Module *module) {
             for (int pi = 0; pi < pb->instr_count; pi++) {
                 IronLIR_Instr *hold = pb->instrs[pi];
                 const char *g = match_hold_glue(fn, hold);
-                if (!g || g[7] != 'h') continue;
+                if (!g || g[7] != (views ? 'v' : 'h')) continue;
+                if (views && hold->call.arg_count != 2) continue;
                 if (!summaries) summaries = iron_lir_compute_func_summaries(module);
-                IronLIR_ValueId key = hold->call.args[1];
+                IronLIR_ValueId key = views ? hold->id : hold->call.args[1];
                 /* The region: everything reachable from the hold up to an
                  * end of the same arm. A way out of the function that
                  * passes no end, or a branch that is not followed, keeps
@@ -7869,7 +7909,8 @@ static void prune_match_holds(IronLIR_Module *module) {
                     for (int ii = item.from; ii < item.blk->instr_count && !may; ii++) {
                         IronLIR_Instr *in = item.blk->instrs[ii];
                         const char *ug = match_hold_glue(fn, in);
-                        if (ug && ug[7] == 'u' && in->call.args[0] == key) {
+                        if (ug && ug[7] == 'u' && ug[9] == (views ? 'v' : 'h') &&
+                            in->call.args[0] == key) {
                             arrput(ends, in);
                             ended = true;
                             break;
@@ -7923,7 +7964,17 @@ static void prune_match_holds(IronLIR_Module *module) {
                      * knows is not followed. */
                     if (!ended) may = true;
                 }
-                if (!may && arrlen(ends) > 0) {
+                /* A view is renamed through its function reference, which
+                 * must be the call's alone. */
+                for (ptrdiff_t u = 0; views && !may && u <= arrlen(ends); u++) {
+                    IronLIR_Instr *c = u < arrlen(ends) ? ends[u] : hold;
+                    if (match_glue_ref_uses(fn, c->call.func_ptr) != 1) may = true;
+                }
+                if (!may && arrlen(ends) > 0 && views) {
+                    fn->value_table[hold->call.func_ptr]->func_ref.func_name = "$match_alias";
+                    for (ptrdiff_t u = 0; u < arrlen(ends); u++)
+                        fn->value_table[ends[u]->call.func_ptr]->func_ref.func_name = "$match_unalias";
+                } else if (!may && arrlen(ends) > 0) {
                     hmput(dead, hold, true);
                     for (ptrdiff_t u = 0; u < arrlen(ends); u++) hmput(dead, ends[u], true);
                 }
@@ -8052,8 +8103,9 @@ static EscSummary *var_gen_summaries(IronLIR_Module *module) {
 
 void iron_lir_prune_stack_scopes(IronLIR_Module *module) {
     if (!module) return;
+    prune_match_holds(module, true);
     prune_iter_pins(module);
-    prune_match_holds(module);
+    prune_match_holds(module, false);
     mark_self_gen(module);
     mark_pinned_receivers(module);
     EscSummary *esc_sums = esc_param_summaries(module);

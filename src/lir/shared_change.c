@@ -438,6 +438,9 @@ bool iron_lir_instr_changes_shared(IronLIR_Module *module, IronLIR_Func *fn, Iro
              * it calls, and is the change. The hold adds none. */
             if (strcmp(name, "$match_hold") == 0 || strcmp(name, "$match_unhold") == 0)
                 return false;
+            /* A view that holds nothing, and its end (prune_match_views). */
+            if (strcmp(name, "$match_alias") == 0 || strcmp(name, "$match_unalias") == 0)
+                return false;
             bool drop = strcmp(name, "$drop") == 0;
             if ((!drop && strcmp(name, "$copy") != 0) || in->call.arg_count != 1) return true;
             IronLIR_ValueId slot = in->call.args[0];

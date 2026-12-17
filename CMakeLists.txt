@@ -2180,6 +2180,20 @@ if(NOT WIN32)
             LABELS "integration;borrow" TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "type_match_view_memcheck (OK|SKIPPED)")
     endif()
+    # An arm of a type match on the variable of a `for` loop whose element
+    # code the arm runs replaces (#2192): the arm reads the value it
+    # matched through a view held at the element. A default build accepts
+    # the programs of tests/integration/type_match_view_for; each prints its
+    # expected output and runs clean and leaks nothing, in four builds.
+    if(NOT WIN32)
+        add_test(
+            NAME test_type_match_view_for_memcheck
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/type_match_view_for_memcheck.sh $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
+        )
+        set_tests_properties(test_type_match_view_for_memcheck PROPERTIES
+            LABELS "integration;borrow" TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "type_match_view_for_memcheck (OK|SKIPPED)")
+    endif()
     # A pointer a method makes into the payload of an interface value ends
     # when the place it was made into takes another value or its storage
     # ends (#2105): the programs of tests/integration/iface_payload_pointer
@@ -3518,6 +3532,21 @@ if(Python3_EXECUTABLE)
         set_tests_properties(prog_fuzz_borrow_typeview PROPERTIES
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             ENVIRONMENT "PF_BORROW_AREAS=typeview;PF_BORROW_MEMCHECK=1")
+    endif()
+    # An arm of a type match on the variable of a `for` loop whose element
+    # code the arm runs assigns (#2192): a list, an array of fixed size or
+    # a bounded vector of interface values or of optionals of one; a
+    # global, a local given to a `var` parameter, a field behind a handle
+    # or of the receiver, the variable of an outer loop. Checked and run
+    # like the area above. Seeds of their own.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME prog_fuzz_borrow_typefor
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+                borrow $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_typefor 1 150 -j4
+                --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_typefor_runtime)
+        set_tests_properties(prog_fuzz_borrow_typefor PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            ENVIRONMENT "PF_BORROW_AREAS=typefor;PF_BORROW_MEMCHECK=1")
     endif()
     # A checked pointer made from the binding of such an arm (#2024): made
     # before or after the subject is replaced, read in the arm, by a

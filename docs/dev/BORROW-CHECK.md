@@ -2847,9 +2847,11 @@ of #1538):
 - a later round of a loop over an array of fixed size or a bounded
   vector, which reads the element out of the copy the loop took when it
   started (#2136 as well);
-- a type match on the variable (`match x { Circle(c) -> ... }`): the
-  arm's view (#2019) is of the variable, not of the element (#2192,
-  `for_element_by_type_match`).
+- a later round of a loop over a list of interface values after a later
+  element was given another implementor: the loop reads its columns
+  through the copy of the list it took (#2236,
+  `for_element_by_type_match`, whose arm is held at the element since
+  #2192, below).
 
 The kinds the operand keep leaves out for any place are left out here
 too: an object that owns a list or a map (#2027), an element of a list
@@ -3671,6 +3673,112 @@ its address, `c.marks.sum()`, read the descriptor as the object: 0 for
 `clear` of such a list stop at the pin the caller holds
 (`list_element.iron`).
 
+**The variable of a `for` loop (#2192).** The variable of `for x in xs`
+is the bytes of the element, copied without a retain: what it owns is
+released where the element is. It is a local that no closure writes and
+whose address is not taken, so it took no view, and nothing in the loop
+has to name it for the element to be replaced: a function the arm calls
+assigns it (`xs[i] = ...` on a global, on a list given to a `var`
+parameter, on a field of the receiver), and the arm read what was freed.
+The arm of a type match on such a variable takes a view with two
+operands, `$match_view(variable, element)` (`type_view_for_element` in
+`hir_to_lir.c`):
+
+    T *_vN = &x;
+    iron_match_hold(<place of the element>, &_vN);            /* an element with an address */
+    iron_match_hold_view(&list._order[i], &_vN, _vN, sizeof(T), &_vN_vg);   /* a list of interface values */
+
+The element is named by the loop's own values (`ForVarElement`: the list
+value the loop took when it started and its counter), and there are two
+forms, by whether the element has an address:
+
+- an element with an address (a list of optionals, an array of fixed
+  size, a bounded vector, a view) takes the place hold of #1994: an
+  assignment to that address parks what it would have released until the
+  arm ends, and the arm goes on reading the variable, whose bytes stay
+  those of a live value. Nothing is copied and the pointer of the arm
+  never moves. If the element was moved inside its container before the
+  assignment (a bounded vector's `remove`, `reverse()`), the hold parks
+  the value that now lies at the address: its release is only later than
+  it had to be, and the arm never reads it. That is why this form and
+  not a view that follows the parked value is used here: a view that
+  follows would read another element as the type the arm matched. An
+  array of fixed size or a bounded vector is read by the loop out of a
+  copy of its own, so the place is the storage the loop's list names,
+  where reading that again only reads (`match_place_reads_only`);
+- a list of interface values has no one address for an element (each
+  implementor has its column), so its hold is by the element's entry in
+  the order of the list (`&list._order[i]`) and it is a view that moves:
+  `Iron_SplitList_<I>_set` parks by that entry, hands the element over as
+  an interface value that owns it, and the pointer of the arm follows it
+  there. The text is generated for an interface whose elements are lent
+  or viewed this way (`iface_elem_viewed`, `note_viewed_element` in
+  `emit_split.c`), and the order index is kept for it. An entry of the
+  order does not move while the loop's pin is held, which is what makes
+  following sound here.
+
+The read of the element that names the place is not emitted
+(`emit_note_view_places`): it would copy the element, and for an array of
+fixed size the whole array, on every round.
+
+No view is taken for the variable of a loop over a temporary (the list is
+the loop's own), over an unordered list (which has no element to assign,
+`E0329`), and for an array of fixed size reached through a call or a
+computed index, which cannot be named again, or lying in the variable
+of an outer loop or in the binding of a match (`for row in grid { for x
+in row`), which is itself a copy. An arm that can release
+nothing cannot release the element: `prune_match_holds(module, true)`
+(`lir_optimize.c`), by the fact that removes the hold of an enum subject,
+turns the view into `$match_alias` (the pointer is set, nothing is held)
+and its end into `$match_unalias` (the pointers made from the view end,
+as they do for a view that is held). It runs before the pins of the loops
+are looked at, and neither call counts as a change of a list, so a loop
+whose arms only read keeps losing its pin. An interface whose views all
+ended up this way is not marked viewed (`emit_view_is_alias`): its
+release looks for no hold, as before.
+
+What this does not reach, each accepted by a default build as before:
+
+- the variable itself read after the element was replaced
+  (`chg(); println(x.area())`, or a second `match x` under the first)
+  when no arm holds the element at that point: an arm whose binding is
+  not read holds nothing, and for a list of interface values only the
+  binding of the arm follows the value (#2136);
+- an array of fixed size passed by value, when the callee's loop runs
+  over the parameter and the caller's array is assigned: the parameter is
+  the caller's bytes at another address (#2027);
+- a later round of a loop over an array of fixed size, which reads its
+  element out of the copy the loop took when it started (#2136);
+- a method of the element that replaces a part of it in place, called
+  through the interface by a function the arm calls (#2135);
+- `reverse()` of the list under the arm, which moves the element away
+  from its hold (#2195); a list of interface values stops at the pin;
+- a library that assigns an element of a list of interface values the
+  program views: the two are separate builds and the library's
+  `Iron_SplitList_<I>_set` has no parking text unless the library itself
+  views or lends such an element (read from the generator, not tested).
+
+A pointer made from the binding follows the rule of the next paragraph:
+made while the view is at the variable it ends when the element is parked
+or the arm ends, whichever is first. (For an element with an address the
+variable is never left, so that pointer is good until the arm ends.)
+Before, such a pointer read after the arm read the variable, which lives for the round; it now stops with
+"stale pointer dereference" (`stops_for_variable_after_the_arm.iron`).
+With the checker on that read is `E0376` as before: the binding is the
+arm's.
+
+Cost: see the pull request of #2192 for the instruction counts. An arm
+that keeps its view pays the two short critical sections of the pin lock
+named below, once for each round that enters the arm.
+
+Evidence: `tests/integration/type_match_view_for/` (14 programs; 12 read
+freed memory before, one reads plain numbers, one is a loop over a view),
+run in the default, release, debug and unoptimized builds under valgrind
+with leak checking by `type_match_view_for_memcheck.sh`, which also
+requires that `type_match_view_for_quiet.iron` holds no view; the
+generated test's `typefor` area (`prog_fuzz_borrow_typefor`, seeds of its
+own, run under valgrind).
+
 **A pointer made from the view** (`emit_place_gen`) refers to what the
 view is at when the pointer is made, and its generation says how long
 that lasts (#2024):
@@ -3742,10 +3850,8 @@ enum. An arm with a view: two short critical sections of the pin lock.
   the callee reads, match or no match (#2023);
 - a closure that captures the binding of a type match arm does not
   compile (#1930);
-- the variable of a `for` loop as the subject: the arm's view is of the
-  variable, not of the element, and a function the arm calls that
-  replaces the element frees what the arm reads. The checker rejects the
-  call (#1538); a default build accepts it (#2192).
+- the variable of a `for` loop as the subject was not covered when this
+  was written; its view is held at the element since #2192 (above).
 
 Evidence at the time of the change: `tests/integration/type_match_view/`
 (12 programs, each a shape the compiler before built into a read of freed
@@ -3977,7 +4083,7 @@ which the memory test pins as accepted with an invalid read):
   `for_element_by_match_callee`: the memory test runs both clean without
   the hint). A variable that is read again after the change still reads
   freed memory (12 other `for_element_by_*`, for which #2136 stays
-  open, and `for_element_by_type_match`, #2192);
+  open, and `for_element_by_type_match`, #2236);
 - a method called through an interface, a function value read out of
   storage, a `shared` list kept in a field: the rows of "Not followed"
   for B3, which for a change of the list end at the pin and for a change

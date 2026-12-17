@@ -171,6 +171,9 @@ typedef struct {
      * value_block: ValueId -> BlockId (for block-boundary enforcement).
      * current_block_id: set before each emit_instr call. */
     IronLIR_InlineEligEntry *inline_eligible;  /* per-function inline eligibility map */
+    /* per function: values that only name the element a `for` variable's
+     * view is held at (emit_note_view_places); written where they are used */
+    struct { IronLIR_ValueId key; bool value; } *view_place_only;
     /* Set by a branch emitter just before it emits `if (cond)`: the top
      * comparison of cond may skip its own parentheses (they would read
      * `if ((a == b))`, -Wparentheses-equality). Consumed on entry to
@@ -248,6 +251,8 @@ typedef struct {
      * so a set can move any element between the per-type arrays. */
     struct { char *key; bool value; } *iface_elem_assigned;
     struct { char *key; bool value; } *iface_elem_lent;
+    /* interfaces with a list element some `for` variable's view is held at (#2192) */
+    struct { char *key; bool value; } *iface_elem_viewed;
 
     /* Mangled element types that have a list with layout: soa somewhere in
      * the module: their Iron_List_<T> can hold columns (emit_structs.c). */
