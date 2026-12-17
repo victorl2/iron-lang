@@ -50,6 +50,10 @@ Areas:
     lockfield the same over values holding a Mutex, RWLock or Channel in a
               field, an optional or an enum payload (#1828); run it with
               --valgrind, nothing prints when a lock is destroyed
+    typetest  `x is T` and what it narrows (#2022): a field of T on a global
+              `var`, a `var` a closure captures or a `var` parameter is E0348;
+              elsewhere the block, an interface method after the variable is
+              replaced and a `match` arm print what the model computes
     borrow    the borrow checker against the run-time pointer checks: no
               model of the output; a run that stops at a pointer check while
               every function is stamped `verified` fails (pf_borrow.py,
@@ -114,7 +118,7 @@ from pf_lang import Bail, Expected  # noqa: E402
 AREAS = ('stmt', 'coll', 'obj', 'closure', 'conc', 'arena', 'num', 'generic', 'ptr', 'comptime',
          'numedge', 'genedge', 'ptredge', 'ctedge', 'strcoll', 'dropord',
          'sync', 'arenax', 'jsonp', 'crypto', 'http', 'reflect', 'nocopy', 'soa', 'fusible', 'ptrlife',
-         'lockfield', 'borrow', 'ifaceptr')
+         'lockfield', 'typetest', 'borrow', 'ifaceptr')
 
 
 def generator(area):
@@ -915,6 +919,7 @@ SUITE = {'stmt': range(1, 9), 'coll': range(1, 9), 'obj': range(1, 9), 'closure'
          'ptredge': range(1, 49), 'ctedge': range(1, 25), 'dropord': range(1, 25),
          'sync': range(1, 9), 'arenax': range(1, 9), 'jsonp': range(1, 7), 'crypto': range(1, 7),
          'http': range(1, 5), 'reflect': range(1, 9), 'nocopy': range(1, 33), 'lockfield': range(1, 49),
+         'typetest': range(1, 49),
          'soa': range(1, 25),
          'fusible': range(1, 13),
          'ptrlife': range(1, 41), 'ptrlife_opts': range(1001, 1013),

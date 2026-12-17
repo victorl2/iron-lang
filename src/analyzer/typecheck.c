@@ -4384,28 +4384,20 @@ static Iron_Type *resolve_type_annotation(TypeCtx *ctx, Iron_Node *ann_node) {
  *   - a global `var` (any function may assign it),
  *   - a `var` binding a closure captures (the closure may assign it, or
  *     hand it to a `var` parameter, whenever it is called),
- *   - a `var` parameter of a function that has another parameter through
- *     which the caller's variable can be reached, or that calls a function
- *     value (the caller's variable is the callee's to see only by name).
- * The facts are per function body, computed when the first type test of a
- * `var` binding is met. */
+ *   - a `var` parameter (it names the caller's variable, which any call
+ *     the function makes and any write through a handle may reach: a
+ *     global, a captured local, a field behind a `shared` handle, the same
+ *     variable given twice). Decided from the signature alone.
+ * The closure facts are per function body, computed when the first type
+ * test of a `var` binding is met. */
 typedef struct { Iron_Node *key; int value; } NarrowDeclEntry;
-typedef struct { Iron_Span span; const char *name; Iron_Type *to; } NarrowUse;
 
 typedef struct NarrowFacts {
     Iron_Node       *body;          /* the function or method body */
-    Iron_Node      **params;        /* its parameters (a method's include self) */
-    int              param_count;
-    bool             self_mutable;  /* a method that may write self */
     bool             walked;
     NarrowDeclEntry *captured;      /* declarations of `var` bindings closures capture */
     NarrowEntry     *captured_names;/* names closures use that the resolver left unbound */
-    bool             calls_func_value;
     bool             refused_any;   /* some test of this body was not narrowed */
-    signed char      var_iface_param; /* -1 not looked yet, else has one or not */
-    /* Reads of a `var` parameter as the type a test narrowed it to: a call
-     * of a function value met after them takes the narrowing back. */
-    NarrowUse       *param_uses;
 } NarrowFacts;
 
 typedef struct {
@@ -4428,18 +4420,6 @@ static bool narrow_is_closure(Iron_Node *n) {
 static bool narrow_facts_visit(Iron_Visitor *v, Iron_Node *n) {
     NarrowWalk *w = (NarrowWalk *)v->ctx;
     if (narrow_is_closure(n)) arrput(w->closures, n);
-    if (n->kind == IRON_NODE_CALL) {
-        /* A call whose callee is not the name of a function or a type calls
-         * a function value. A name the resolver left unbound is a built-in. */
-        Iron_CallExpr *ce = (Iron_CallExpr *)n;
-        if (ce->callee && ce->callee->kind == IRON_NODE_IDENT) {
-            Iron_Symbol *cs = ((Iron_Ident *)ce->callee)->resolved_sym;
-            if (cs && (cs->sym_kind == IRON_SYM_VARIABLE || cs->sym_kind == IRON_SYM_PARAM))
-                w->facts->calls_func_value = true;
-        } else if (ce->callee && ce->callee->kind != IRON_NODE_ERROR) {
-            w->facts->calls_func_value = true;
-        }
-    }
     if (n->kind == IRON_NODE_IDENT && arrlen(w->closures) > 0) {
         Iron_Ident *id = (Iron_Ident *)n;
         Iron_Symbol *sym = id->resolved_sym;
@@ -4476,124 +4456,34 @@ static NarrowFacts *narrow_facts(TypeCtx *ctx) {
 }
 
 static void narrow_facts_free(NarrowFacts *f) {
-    if (!f->walked && !f->param_uses) return;   /* nothing was looked at */
+    if (!f->walked) return;   /* nothing was looked at */
     hmfree(f->captured);
     shfree(f->captured_names);
-    arrfree(f->param_uses);
 }
 
-/* May a value of type `t` hold, or lead to, a place of interface type
- * `iface`? Anything not known to be free of one may. */
-static bool type_may_hold_iface(Iron_Type *t, Iron_Type *iface, int depth) {
-    if (!t || depth > 6) return true;
-    switch ((int)t->kind) {
-        case IRON_TYPE_INT: case IRON_TYPE_INT8: case IRON_TYPE_INT16:
-        case IRON_TYPE_INT32: case IRON_TYPE_INT64:
-        case IRON_TYPE_UINT: case IRON_TYPE_UINT8: case IRON_TYPE_UINT16:
-        case IRON_TYPE_UINT32: case IRON_TYPE_UINT64:
-        case IRON_TYPE_FLOAT: case IRON_TYPE_FLOAT32: case IRON_TYPE_FLOAT64:
-        case IRON_TYPE_BOOL: case IRON_TYPE_STRING: case IRON_TYPE_SIMD:
-        case IRON_TYPE_VOID: case IRON_TYPE_NULL: case IRON_TYPE_FUNC:
-            return false;
-        case IRON_TYPE_NULLABLE: return type_may_hold_iface(t->nullable.inner, iface, depth + 1);
-        case IRON_TYPE_RC:       return type_may_hold_iface(t->rc.inner, iface, depth + 1);
-        case IRON_TYPE_WEAK_RC:  return type_may_hold_iface(t->weak_rc.inner, iface, depth + 1);
-        case IRON_TYPE_PTR:      return type_may_hold_iface(t->ptr.pointee, iface, depth + 1);
-        case IRON_TYPE_ARRAY:    return type_may_hold_iface(t->array.elem, iface, depth + 1);
-        case IRON_TYPE_TUPLE:
-            for (int i = 0; i < t->tuple.elem_count; i++)
-                if (type_may_hold_iface(t->tuple.elem_types[i], iface, depth + 1)) return true;
-            return false;
-        case IRON_TYPE_OBJECT: {
-            Iron_ObjectDecl *od = t->object.decl;
-            if (!od) return true;
-            if (t->object.elem && type_may_hold_iface(t->object.elem, iface, depth + 1)) return true;
-            if (t->object.elem2 && type_may_hold_iface(t->object.elem2, iface, depth + 1)) return true;
-            for (int i = 0; i < od->field_count; i++) {
-                Iron_Field *fl = (Iron_Field *)od->fields[i];
-                if (!fl) continue;
-                if (!fl->resolved_type) {
-                    /* Not typed yet: only a field without an annotation,
-                     * or of a type the list above does not clear, counts. */
-                    return true;
-                }
-                if (type_may_hold_iface(fl->resolved_type, iface, depth + 1)) return true;
-            }
-            return false;
-        }
-        default:
-            /* An interface (an implementor may hold anything), an enum
-             * payload, a type parameter, a view. */
-            return true;
-    }
-}
-
-/* Does the function have a `var` parameter of interface type? Only such
- * a parameter has its narrowed reads remembered. */
-static bool narrow_has_var_iface_param(NarrowFacts *f) {
-    if (f->var_iface_param < 0) {
-        f->var_iface_param = 0;
-        for (int i = 0; i < f->param_count; i++) {
-            Iron_Param *p = (Iron_Param *)f->params[i];
-            Iron_Type *pt = p ? p->resolved_type : NULL;
-            if (pt && pt->kind == IRON_TYPE_NULLABLE) pt = pt->nullable.inner;
-            if (p && p->is_var && (!pt || pt->kind == IRON_TYPE_INTERFACE)) {
-                f->var_iface_param = 1;
-                break;
-            }
-        }
-    }
-    return f->var_iface_param > 0;
-}
-
-/* Why `x is T` does not narrow the binding `sym` here, or NULL when it
- * does. `other` receives the parameter through which a `var` parameter's
- * variable can be reached, when that is the reason. */
+/* Why `x is T` does not narrow the binding `sym` here, or NARROW_OK when
+ * it does. The caller has established that the binding is of interface
+ * type. */
 typedef enum {
     NARROW_OK = 0,
     NARROW_NO_GLOBAL,
     NARROW_NO_CAPTURED,
-    NARROW_NO_PARAM_REACH,
-    NARROW_NO_PARAM_FUNC_VALUE
+    NARROW_NO_VAR_PARAM
 } NarrowRefusal;
 
-static NarrowRefusal is_narrowing_refused(TypeCtx *ctx, const char *name, Iron_Symbol *sym,
-                                          const char **other) {
-    if (other) *other = NULL;
+static NarrowRefusal is_narrowing_refused(TypeCtx *ctx, const char *name, Iron_Symbol *sym) {
     if (!name || !sym || !sym->is_mutable) return NARROW_OK;
     if (sym->sym_kind != IRON_SYM_VARIABLE && sym->sym_kind != IRON_SYM_PARAM) return NARROW_OK;
     if (ctx->global_scope && iron_scope_lookup(ctx->global_scope, name) == sym)
         return NARROW_NO_GLOBAL;
+    /* A `var` parameter names the caller's variable: never narrowed,
+     * whatever the body does (#2022, decided 2026-12-16). */
+    if (sym->sym_kind == IRON_SYM_PARAM) return NARROW_NO_VAR_PARAM;
     NarrowFacts *f = narrow_facts(ctx);
     if (!f) return NARROW_OK;
     if ((sym->decl_node && hmgeti(f->captured, sym->decl_node) >= 0) ||
         shgeti(f->captured_names, name) >= 0)
         return NARROW_NO_CAPTURED;
-    if (sym->sym_kind != IRON_SYM_PARAM) return NARROW_OK;
-    Iron_Type *iface = sym->type;
-    if (iface && iface->kind == IRON_TYPE_NULLABLE) iface = iface->nullable.inner;
-    for (int i = 0; i < f->param_count; i++) {
-        Iron_Param *p = (Iron_Param *)f->params[i];
-        if (!p || !p->name || (Iron_Node *)p == sym->decl_node) continue;
-        if (strcmp(p->name, "self") == 0) continue;   /* below */
-        if (!p->is_var && !p->is_mut_receiver) continue;
-        Iron_Symbol *ps = tc_lookup(ctx, p->name);
-        Iron_Type *pt = p->resolved_type ? p->resolved_type : (ps ? ps->type : NULL);
-        if (type_may_hold_iface(pt, iface, 0)) {
-            if (other) *other = p->name;
-            return NARROW_NO_PARAM_REACH;
-        }
-    }
-    /* The receiver of a method that may write it is a `var` parameter in
-     * all but the spelling: `o.set(o.shape)`. */
-    if (f->self_mutable) {
-        Iron_Symbol *ss = tc_lookup(ctx, "self");
-        if (ss && ss != sym && type_may_hold_iface(ss->type, iface, 0)) {
-            if (other) *other = "self";
-            return NARROW_NO_PARAM_REACH;
-        }
-    }
-    if (f->calls_func_value) return NARROW_NO_PARAM_FUNC_VALUE;
     return NARROW_OK;
 }
 
@@ -4610,7 +4500,7 @@ static const char *narrow_refused_key(TypeCtx *ctx, const char *name) {
 }
 
 static void narrow_refusal_report(TypeCtx *ctx, Iron_Span span, const char *name,
-                                  Iron_Type *to, NarrowRefusal why, const char *other) {
+                                  Iron_Type *to, NarrowRefusal why) {
     char msg[512], help[320];
     const char *tn = to ? iron_type_to_string(to, ctx->arena) : "the tested type";
     switch (why) {
@@ -4624,19 +4514,13 @@ static void narrow_refusal_report(TypeCtx *ctx, Iron_Span span, const char *name
                      "'%s' is not narrowed to '%s' by `is`: a closure captures this `var`, and "
                      "a call may run it and replace the value with one of another type", name, tn);
             break;
-        case NARROW_NO_PARAM_REACH:
-            snprintf(msg, sizeof(msg),
-                     "'%s' is not narrowed to '%s' by `is`: it is a `var` parameter, and the "
-                     "caller's variable can also be reached through '%s' and replaced with a "
-                     "value of another type", name, tn, other ? other : "another parameter");
-            break;
         case NARROW_OK:
-        case NARROW_NO_PARAM_FUNC_VALUE:
+        case NARROW_NO_VAR_PARAM:
         default:
             snprintf(msg, sizeof(msg),
-                     "'%s' is not narrowed to '%s' by `is`: it is a `var` parameter of a "
-                     "function that calls a function value, which may replace the caller's "
-                     "variable with a value of another type", name, tn);
+                     "'%s' is not narrowed to '%s' by `is`: it is a `var` parameter, so it "
+                     "names the caller's variable, which a call or a write through another "
+                     "name may replace with a value of another type", name, tn);
             break;
     }
     snprintf(help, sizeof(help),
@@ -4691,50 +4575,10 @@ static bool narrow_refused_member_use(TypeCtx *ctx, Iron_Node *obj, const char *
         }
     }
     if (!has) return false;
-    const char *other = NULL;
-    NarrowRefusal why = is_narrowing_refused(ctx, name, sym, &other);
+    NarrowRefusal why = is_narrowing_refused(ctx, name, sym);
     if (why == NARROW_OK) return false;
-    narrow_refusal_report(ctx, span, name, to, why, other);
+    narrow_refusal_report(ctx, span, name, to, why);
     return true;
-}
-
-/* A call of a function value the walk of the body could not see as one (a
- * field of function type called as `o.f()`): the function's `var`
- * parameters are not narrowed, including where they were read as narrowed
- * before this call was met. */
-static void narrow_note_func_value_call(TypeCtx *ctx) {
-    NarrowFacts *f = ctx->narrow_facts;
-    if (!f) return;
-    f->calls_func_value = true;
-    for (ptrdiff_t i = 0; i < arrlen(f->param_uses); i++)
-        narrow_refusal_report(ctx, f->param_uses[i].span, f->param_uses[i].name,
-                              f->param_uses[i].to, NARROW_NO_PARAM_FUNC_VALUE, NULL);
-    arrsetlen(f->param_uses, 0);
-    /* And from here on: end the narrowings in force. */
-    const char **ended = NULL;
-    Iron_Type **ended_to = NULL;
-    for (ptrdiff_t i = 0; i < shlen(ctx->narrowed); i++) {
-        const char *nm = ctx->narrowed[i].key;
-        Iron_Type *to = ctx->narrowed[i].value;
-        if (!nm || nm[0] == '\x01' || !to) continue;
-        Iron_Symbol *ps = tc_lookup(ctx, nm);
-        Iron_Type *pd = ps ? ps->type : NULL;
-        if (pd && pd->kind == IRON_TYPE_NULLABLE) pd = pd->nullable.inner;
-        if (ps && ps->sym_kind == IRON_SYM_PARAM && ps->is_mutable && pd &&
-            pd->kind == IRON_TYPE_INTERFACE && to->kind != IRON_TYPE_NULLABLE &&
-            !iron_type_equals(pd, to)) {
-            arrput(ended, iron_arena_strdup(ctx->arena, nm, strlen(nm)));
-            arrput(ended_to, to);
-        }
-    }
-    if (arrlen(ended) > 0) f->refused_any = true;
-    for (ptrdiff_t i = 0; i < arrlen(ended); i++) {
-        narrowing_kill(ctx, ended[i]);
-        const char *rk = narrow_refused_key(ctx, ended[i]);
-        if (rk) narrowing_set(ctx, rk, ended_to[i]);
-    }
-    arrfree(ended);
-    arrfree(ended_to);
 }
 
 /* ── Narrowing condition classifier ──────────────────────────────────────── */
@@ -5016,7 +4860,7 @@ static void narrow_for_cond(TypeCtx *ctx, Iron_Node *cond, bool truth) {
                           type_sym->sym_kind != IRON_SYM_INTERFACE)) return;
         if (ie->expr->kind == IRON_NODE_IDENT) {
             Iron_Symbol *bsym = tc_lookup(ctx, ikey);
-            if (is_narrowing_refused(ctx, ikey, bsym, NULL) != NARROW_OK) {
+            if (is_narrowing_refused(ctx, ikey, bsym) != NARROW_OK) {
                 /* Not narrowed (#2022). Remember the test for the report
                  * of a use that needed it. */
                 const char *rk = narrow_refused_key(ctx, ikey);
@@ -9231,21 +9075,6 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
             /* 1. Check narrowing map first */
             Iron_Type *narrowed = narrowing_get(ctx, id->name);
             if (narrowed) {
-                if (ctx->narrow_facts && (narrowed->kind == IRON_TYPE_OBJECT ||
-                                          narrowed->kind == IRON_TYPE_INTERFACE) &&
-                    narrow_has_var_iface_param(ctx->narrow_facts)) {
-                    /* A `var` parameter read as the type a test narrowed it
-                     * to: taken back if the function turns out to call a
-                     * function value (#2022). */
-                    Iron_Symbol *nsym = tc_lookup(ctx, id->name);
-                    Iron_Type *nd = nsym ? nsym->type : NULL;
-                    if (nd && nd->kind == IRON_TYPE_NULLABLE) nd = nd->nullable.inner;
-                    if (nsym && nsym->sym_kind == IRON_SYM_PARAM && nsym->is_mutable &&
-                        nd && nd->kind == IRON_TYPE_INTERFACE && !iron_type_equals(nd, narrowed)) {
-                        NarrowUse u = { id->span, id->name, narrowed };
-                        arrput(ctx->narrow_facts->param_uses, u);
-                    }
-                }
                 result = narrowed;
                 id->resolved_type = result;
                 break;
@@ -12127,7 +11956,6 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                             if (f && f->name &&
                                 strcmp(f->name, mc->method) == 0) {
                                 is_field_call = true;
-                                narrow_note_func_value_call(ctx);
                                 /* The call has the field's signature (#196). */
                                 Iron_Type *fty = f->resolved_type;
                                 if (fty && fty->kind == IRON_TYPE_FUNC) {
@@ -13444,7 +13272,7 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                     /* A lambda outside any function (the initializer of a
                      * global): its body is the one whose closures decide
                      * what a type test narrows (#2022). */
-                    NarrowFacts lfacts = { .body = le->body, .var_iface_param = 0 };
+                    NarrowFacts lfacts = { .body = le->body };
                     ctx->narrow_facts = &lfacts;
                     check_stmt(ctx, le->body);
                     ctx->narrow_facts = NULL;
@@ -17984,8 +17812,7 @@ static void check_func_decl(TypeCtx *ctx, Iron_FuncDecl *fd) {
     ctx->target_features = fd->multiversion ? IRON_CPU_DISPATCH_CONTEXT : fd->target_features;
     if (fd->body && fd->body->kind == IRON_NODE_BLOCK) {
         Iron_Block *body = (Iron_Block *)fd->body;
-        NarrowFacts facts = { .body = fd->body, .params = fd->params,
-                              .param_count = fd->param_count, .var_iface_param = -1 };
+        NarrowFacts facts = { .body = fd->body };
         NarrowFacts *prev_facts = ctx->narrow_facts;
         ctx->narrow_facts = &facts;
         narrowing_begin_function(ctx);
@@ -18239,11 +18066,7 @@ static void check_method_decl_inner(TypeCtx *ctx, Iron_MethodDecl *md) {
 
     if (md->body && md->body->kind == IRON_NODE_BLOCK) {
         Iron_Block *body = (Iron_Block *)md->body;
-        NarrowFacts facts = { .body = md->body, .params = md->params,
-                              .param_count = md->param_count,
-                              .self_mutable = !md->is_static && !md->is_readonly &&
-                                              !md->is_pure,
-                              .var_iface_param = -1 };
+        NarrowFacts facts = { .body = md->body };
         NarrowFacts *prev_facts = ctx->narrow_facts;
         ctx->narrow_facts = &facts;
         narrowing_begin_function(ctx);

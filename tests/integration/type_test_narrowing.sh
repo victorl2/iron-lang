@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
 # `x is T` and a binding that code the block cannot see can replace (#2022):
 #   type_test_narrowing/reject/*.iron   the binding is a global `var`, a
-#       `var` a closure captures, or a `var` parameter of a function that
-#       has another parameter through which the caller's variable can be
-#       reached or that calls a function value, and the block uses a field
-#       of T. Each is E0348, and nothing else, in the default mode, with
-#       --borrow-check=on and with --borrow-check=strict. Before, each was
+#       `var` a closure captures, or a `var` parameter of interface type
+#       (in any function: the rule is read from the signature), and the
+#       block uses a field of T. Each is E0348, and nothing else, in the
+#       default mode, with --borrow-check=on and with
+#       --borrow-check=strict. Before, each was
 #       accepted in every mode and read the new value as the old type.
 #       The forms_*.iron fixtures (#2031) hold several cases each (the
 #       forms of the test, the kinds of closure, bodies the compiler
 #       copies) and mark every line that must be reported with `// E0348`:
 #       E0348 is reported on exactly those lines.
 #   type_test_narrowing/accept/*.iron   what the rule leaves alone (a `val`,
-#       a `var` nothing else reaches, a `var` parameter alone, the test
+#       a local `var` no closure captures, a read-only parameter, the test
 #       itself, the interface's own methods) and the `match` form: accepted
 #       in the three modes, and each prints its expected output; under
 #       valgrind where there is one, without a memory error or a leak.
@@ -20,11 +20,6 @@
 #       names, for a rejected program: a default build accepts it and it
 #       prints the value the arm matched; with the checker on the
 #       replacement under the arm is E0377.
-#   type_test_narrowing/gaps/*.iron     KNOWN GAPS: shapes the rule does
-#       not cover yet (a global given to a `var` parameter, a function value
-#       handed on or called by a method, a `shared` handle parameter). They
-#       are accepted today and read invalid memory. When one is rejected
-#       this test fails so that the fixture is moved to reject/.
 # A test of a path of fields (`if self.shape is Circle`, `if p.note != null`)
 # narrows the path until other code may have replaced the field (#2080):
 #   v4-fail/regressions/field_{type_test,null_check,narrowing}_*.iron  the read after a call, an assignment
@@ -69,7 +64,7 @@ for f in "${dir}"/reject/*.iron; do
     done
     rejected=$((rejected + 1))
 done
-[ "${rejected}" -ge 17 ] || fail "only ${rejected} rejected fixtures found"
+[ "${rejected}" -ge 22 ] || fail "only ${rejected} rejected fixtures found"
 [ "${marked}" -ge 15 ] || fail "only ${marked} runs compared line by line"
 
 field_rejected=0
@@ -120,11 +115,4 @@ for f in "${dir}"/accept/*.iron "${dir}"/match_form/*.iron; do
 done
 [ "${accepted}" -ge 3 ] || fail "only ${accepted} accepted fixtures found"
 
-gaps=0
-for f in "${dir}"/gaps/*.iron; do
-    out="$("${IRONC}" check "${f}" 2>&1)" ||
-        { echo "${out}"; fail "a known gap is closed, move the fixture to type_test_narrowing/reject: ${f}"; }
-    gaps=$((gaps + 1))
-done
-
-echo "type_test_narrowing OK (${rejected} rejected with E0348 in three modes; ${field_rejected} field path fixtures rejected in three modes; ${accepted} accepted (one as the match form) ran clean in two builds; ${gaps} known gaps still accepted)"
+echo "type_test_narrowing OK (${rejected} rejected with E0348 in three modes; ${field_rejected} field path fixtures rejected in three modes; ${accepted} accepted (one as the match form) ran clean in two builds)"

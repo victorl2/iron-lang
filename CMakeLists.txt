@@ -2184,12 +2184,10 @@ if(NOT WIN32)
             PASS_REGULAR_EXPRESSION "iface_payload_pointer_memcheck (OK|SKIPPED)")
     endif()
     # `x is T` does not narrow a binding other code can replace (#2022): a
-    # global `var`, a `var` a closure captures, a `var` parameter of a
-    # function that has another parameter through which the caller's
-    # variable can be reached or that calls a function value. The programs
-    # of tests/integration/type_test_narrowing/reject are E0348 in every
-    # mode, those of accept print their expected output and run clean, and
-    # those of gaps are the shapes still accepted.
+    # global `var`, a `var` a closure captures, a `var` parameter of
+    # interface type. The programs of
+    # tests/integration/type_test_narrowing/reject are E0348 in every
+    # mode, and those of accept print their expected output and run clean.
     # The field path fixtures of #2080 (v4-fail/regressions/field_*) are
     # rejected in every mode too, and accept/field_path_kept runs clean.
     if(NOT WIN32)
@@ -3650,6 +3648,26 @@ if(Python3_EXECUTABLE)
                 lockfield $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_lockfield_memcheck
                 1 48 -j4 --valgrind)
         set_tests_properties(prog_fuzz_lockfield_memcheck PROPERTIES
+            LABELS "codegen;memcheck" PROCESSORS 4 TIMEOUT 3600)
+    endif()
+    # `x is T` and what it narrows (#2022): a field of T on a global `var`,
+    # a `var` a closure captures or a `var` parameter must not build
+    # (E0348); every other program prints what the model computes, with the
+    # variable replaced by a closure, a named function, a second parameter
+    # or a write through a handle. The second entry runs them under
+    # valgrind: a block that read the new value as the old type reads
+    # outside the object.
+    add_test(NAME prog_fuzz_typetest
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+            --suite $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_typetest typetest)
+    set_tests_properties(prog_fuzz_typetest PROPERTIES
+        LABELS "codegen" PROCESSORS 4 TIMEOUT 1800)
+    if(IRON_VALGRIND_PROGRAM)
+        add_test(NAME prog_fuzz_typetest_memcheck
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+                typetest $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_typetest_memcheck
+                1 48 -j4 --valgrind)
+        set_tests_properties(prog_fuzz_typetest_memcheck PROPERTIES
             LABELS "codegen;memcheck" PROCESSORS 4 TIMEOUT 3600)
     endif()
     # Programs using the json, crypto, encoding and http modules (a server

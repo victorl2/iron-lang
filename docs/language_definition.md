@@ -1472,16 +1472,19 @@ is an error there (`E0348`):
 - a `var` binding, local or parameter, that a closure captures (a lambda, a
   `spawn` body or the body of a `parallel` loop), in the closure and
   outside it;
-- a `var` parameter of a function that has another `var` parameter through
-  which the caller's variable can be reached (one of the same type, or of
-  a type that can hold a value of that interface: a list, an optional, an
-  object with such a field, another interface; in a method that may write
-  `self`, the receiver counts as one), or that calls a function value.
+- a `var` parameter of interface type, in every function: it names the
+  caller's variable, which may also be a global, a captured local, a field
+  behind a `shared` handle or the argument of another parameter, so any
+  call the function makes and any write through another name may replace
+  it.
 
-`match` is the form to use there: an arm reads the value it matched
-through its binding, whatever happens to the variable meanwhile (section
-4.7). A `val`, a read-only parameter, and a `var` that no closure captures
-are narrowed as before.
+`match` is the form to use there for reading: an arm reads the value it
+matched through its binding, whatever happens to the variable meanwhile
+(section 4.7). The binding of an arm is read-only, so a function that
+changes the implementor through a `var` parameter of interface type
+assigns the parameter a whole new value, or takes the implementor's own
+type (`var c: Circle`). A `val`, a read-only parameter, and a local `var`
+that no closure captures are narrowed as before.
 
 ```iron
 interface Shape {
@@ -10359,7 +10362,7 @@ codes cited in this manual:
 | <!-- unreleased -->E0343, E0344 | `try` on a `Result` whose error type is not the one the function returns; `try` in a `defer` body (9.1.2)<!-- /unreleased --> |
 | E0346 | a `for` loop body adds to, removes from or replaces the list it iterates<!-- unreleased --> (replacing an element that owns memory is `E0377`, section 4.6)<!-- /unreleased --> |
 | <!-- unreleased -->E0347 | `try` in a position that is not available yet, or after an operand that the tried call could change; reported when the program is built (9.1.2)<!-- /unreleased --> |
-| <!-- unreleased -->E0348 | a field or method of `T` used on a binding that `x is T` does not narrow: a global `var`, a `var` a closure captures, or a `var` parameter whose variable other code of the function can reach (3.9)<!-- /unreleased --> |
+| <!-- unreleased -->E0348 | a field or method of `T` used on a binding that `x is T` does not narrow: a global `var`, a `var` a closure captures, or a `var` parameter (3.9)<!-- /unreleased --> |
 | E0350, E0351 | static function called on a value; method called through the type name |
 | E0352, E0353 | implementor's function static where the interface's is not (or the reverse); implementor's parameters or result differ from the interface signature |
 | E0354 | static function, or method built from `Self`, called through an interface value |

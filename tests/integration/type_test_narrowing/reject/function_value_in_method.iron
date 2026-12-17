@@ -1,5 +1,6 @@
--- KNOWN GAP (#2022, open): the function hands the function value to a
--- named function instead of calling it.
+-- A `var` parameter of interface type is never narrowed by `is` (#2022):
+-- a method of a read-only parameter calls the function value it holds,
+-- which replaces the caller's variable.
 interface Shape {
     readonly func area() -> Int
 }
@@ -14,14 +15,18 @@ object Square impl Shape {
     val u: Int
     readonly func area() -> Int { return self.s }
 }
-func helper(f: func() -> Void) { f() }
-func go(var a: Shape, f: func() -> Void) {
+object Runner {
+    val f: func() -> Void
+    readonly func fire() { self.f() }
+}
+func go(var a: Shape, r: Runner) {
     if a is Circle {
-        helper(f)
+        r.fire()
         println("{a.marks.sum()} {a.r}")
     }
 }
 func main() {
     var sh: Shape = Circle(3, [1, 2, 3])
-    go(sh, func() { sh = Square(2, 4096, 4096) })
+    val r = Runner(func() { sh = Square(2, 4096, 4096) })
+    go(sh, r)
 }
