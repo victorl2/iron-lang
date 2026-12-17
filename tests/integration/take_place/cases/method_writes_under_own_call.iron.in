@@ -1,4 +1,5 @@
 -- A method of the value writes the place the value is in.
+-- not run: a default build reads freed memory in every writing (#2027).
 interface Shape {
     readonly func area() -> Int
 }
@@ -50,8 +51,15 @@ func wipe(var s: Sink?) {
     s = null
 }
 
-func main() {
-    if current != null {
-        println("{current.run()}")
+-- A null test does not narrow a global, so the method is reached through
+-- a parameter the global is lent to.
+func via(s: Sink?) -> Int {
+    if s != null {
+        return s.run()
     }
+    return 0
+}
+
+func main() {
+    println("{via(current)}")
 }

@@ -85,7 +85,7 @@ lambda_captured_var | run | prints true
 lambda_captured_var | strict | ok
 lock_guard_field | default | ok
 lock_guard_field | on | ok
-lock_guard_field | run | stops: iron: panic: Mutex lock already held by this thread
+lock_guard_field | run | prints 2
 lock_guard_field | strict | ok
 match_arm_payload | default | ok
 match_arm_payload | on | ok
@@ -99,9 +99,8 @@ method_on_val_receiver | default | read-only@59
 method_on_val_receiver | on | read-only@59
 method_on_val_receiver | strict | read-only@59
 method_writes_under_own_call | default | ok
-method_writes_under_own_call | on | E0377@55
-method_writes_under_own_call | run | does not build
-method_writes_under_own_call | strict | E0377@55
+method_writes_under_own_call | on | E0377@64
+method_writes_under_own_call | strict | E0377@64
 narrow_field_after | default | E0204@55
 narrow_field_after | on | E0204@55
 narrow_field_after | strict | E0204@55

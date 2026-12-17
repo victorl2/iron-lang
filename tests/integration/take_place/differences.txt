@@ -24,12 +24,9 @@ for_variable_field | default | call | read-only@51
 # write.
 for_over_list_element | default | call | ok
 
-# A binding narrowed by a null test and given to a `var T?` parameter stays
-# narrowed, and the generated C does not compile (#2161). The take ends the
-# narrowing itself.
-narrow_global_after | default | call | ok
-narrow_global_after | on      | call | ok
-narrow_global_after | strict  | call | ok
+# A parameter narrowed by a null test and given to a `var T?` parameter
+# stays narrowed, and the generated C does not compile (#2161). The take
+# ends the narrowing itself. (A global is not narrowed at all, #1588.)
 narrow_param_after  | default | call | ok
 narrow_param_after  | on      | call | ok
 narrow_param_after  | strict  | call | ok
@@ -44,7 +41,3 @@ narrow_param_loop   | strict  | call | ok
 callee_writes_lent_global | run | take | stops: iron: take() of a value that is in use
 operand_then_write        | run | take | stops: iron: take() of a value that is in use
 operand_then_write_global | run | take | stops: iron: take() of a value that is in use
-
-# The assignment takes the lock twice (#2166); the take and the call work.
-lock_guard_field | run | take | prints 2
-lock_guard_field | run | call | prints 2
