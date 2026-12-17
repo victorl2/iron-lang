@@ -21,7 +21,11 @@ on:
 
 concurrency:
   group: release-${{ (github.event_name == 'push' || inputs.scratch_tag == 'dev') && 'rolling-dev' || inputs.scratch_tag || github.ref }}
-  cancel-in-progress: true
+  # A build of main is not cancelled by the next push (#1904): it finishes
+  # and is published, the newest push waits for it, and a push that was
+  # waiting in between is dropped. publish_development.py publishes a build
+  # whose commit is on main and not older than the published one.
+  cancel-in-progress: ${{ !(github.event_name == 'push' || inputs.scratch_tag == 'dev') }}
 
 permissions:
   contents: write
@@ -146,6 +150,7 @@ jobs:
       fail-fast: false
 
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45   # the longest of these takes 11; a job that hangs holds the queue of main (#1904)
 
     env:
       RELEASE_TAG: ${{ needs.stamp.outputs.artifact_tag }}
@@ -390,6 +395,7 @@ jobs:
       (contains(fromJSON(needs.scope.outputs.suites), 'release') ||
        contains(fromJSON(needs.scope.outputs.suites), 'bundle_windows'))
     runs-on: windows-2025
+    timeout-minutes: 45   # the longest of these takes 11; a job that hangs holds the queue of main (#1904)
     env:
       RELEASE_TAG: ${{ needs.stamp.outputs.artifact_tag }}
       SOURCE_DATE_EPOCH: ${{ needs.stamp.outputs.epoch }}
@@ -551,6 +557,7 @@ jobs:
       ${{ matrix.platform == 'linux' &&
           (matrix.arch == 'arm64' && 'ubuntu-24.04' || 'ubuntu-24.04-arm') ||
           (matrix.arch == 'arm64' && 'macos-26' || 'macos-26-intel') }}
+    timeout-minutes: 45   # the longest of these takes 11; a job that hangs holds the queue of main (#1904)
     env:
       BUNDLE_TARGET: ${{ matrix.platform }}-${{ matrix.arch }}
       RELEASE_TAG: ${{ needs.stamp.outputs.artifact_tag }}
