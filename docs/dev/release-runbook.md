@@ -269,6 +269,7 @@ it (`docs/dev/site-and-releases.md`). Once the release is published:
 ```
 python3 scripts/released_docs.py release             # what was marked unreleased is released now
 python3 scripts/check_raylib_reference.py --fix-links  # the raylib reference links the binding at the new tag
+python3 scripts/released_docs.py lock --update       # docs/site/released-text.lock: the text published from now on
 python3 scripts/check_site_release.py --no-markers   # the site's sources, checked with the new release
 ```
 

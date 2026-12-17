@@ -1,7 +1,8 @@
 import {createCodeLanguage, type CodeLanguageToken} from '@astryxdesign/core/CodeBlock';
 
-// The keywords of manual section 1.3, which are those of the lexer
-// (src/lexer/lexer.c); scripts/check_site.py fails when the three differ.
+// The keywords of the lexer (src/lexer/lexer.c). The pages show the latest
+// release, so scripts/check_site_release.py requires every keyword of the
+// release tag here and nothing that is not a keyword on main.
 // Reserved words are included so that the examples showing their rejection
 // highlight them the same way.
 const KEYWORDS = new Set(

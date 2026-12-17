@@ -392,7 +392,7 @@ do it).
 |---|---|---|
 | 1000 to 4999 or more | `true` | the server's error number, with its `sqlstate` (1045 access denied, 1062 duplicate key, 1064 syntax, 1146 no such table, ...) |
 | 1000 to 1099 | `false` | network: 1001 refused, 1004 timeout, 1013 connection lost, ... |
-| 3000 to 3099 | `false` | TLS: 3003 handshake, 3004 certificate or host name verification, ... The message ends with what TLS knows: the X509 verify result as text (`certificate has expired`), the OpenSSL reason or the system's message. |
+| 3000 to 3099 | `false` | TLS: 3003 handshake, 3004 certificate or host name verification, ...<!-- unreleased --> The message ends with what TLS knows: the X509 verify result as text (`certificate has expired`), the OpenSSL reason or the system's message.<!-- /unreleased --> |
 | 7000 to 7099 | `false` | MySQL client: protocol (7000), auth (7001), argument (7002), packet too large (7003), closed (7004), NULL (7005), conversion (7006), range (7007), TLS required (7008), pool timeout (7009), pool closed (7010), parameter count (7011), URL (7012), insecure auth (7013), out of memory (7014), statement closed (7015), result too large (7016), `LOAD DATA LOCAL INFILE` refused (7017), built without OpenSSL (7018) |
 
 ## Limits

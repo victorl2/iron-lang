@@ -11,11 +11,14 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from check_site_release import (highlighter_keywords, keyword_errors, lexer_keywords, manual_keywords,
-                                output_errors, shown_outputs, without_addresses)
+from check_site_release import (at_tag, code_errors, highlighter_keywords, keyword_errors, lexer_keywords,
+                                manual_keywords, output_errors, released_manual_keywords, shown_outputs,
+                                without_addresses)
 from check_branding import EXAMPLES
 from check_site_release import example_errors, raylib_reference_errors, reachable_tag
-from released_docs import REPO, at_release, marked_passages, problems, released_sample, released_view, site_sources
+import released_docs
+from released_docs import (REPO, at_release, lock_errors, lock_text, marked_passages, problems, released_sample,
+                           released_view, site_sources)
 
 SOURCE = """# Title
 
@@ -110,6 +113,148 @@ class ReleasedViewTests(unittest.TestCase):
             self.assertTrue(problems(bad), bad)
             with self.assertRaises(ValueError):
                 released_view(bad)
+
+
+    def test_a_passage_closed_on_a_later_line_leaves_one_line(self):
+        # The fragments #1935 found on the site: "panics" and ". Map keys" on
+        # lines of their own, rendered "panics . Map keys", and a list item
+        # whose text moved to a paragraph after an empty bullet.
+        source = ("the key is absent<!-- unreleased --> and `find`\n"
+                  "gives null<!-- /unreleased -->. Map keys are\n"
+                  "- <!-- unreleased -->Handle the `Err`\n"
+                  "  of every call.<!-- /unreleased --><!-- released: Check the error. -->\n"
+                  "- Close every connection.\n")
+        self.assertEqual(released_view(source), "the key is absent. Map keys are\n"
+                                                "- Check the error.\n"
+                                                "- Close every connection.\n")
+        kept = released_view(source, keep_lines=True).split("\n")
+        self.assertEqual(len(kept), len(source.split("\n")))
+        self.assertEqual(kept[0], "the key is absent. Map keys are")
+        # A passage opened at the start of a line is left as it was.
+        self.assertEqual(released_view("one.\n<!-- unreleased -->two\nthree.<!-- /unreleased -->\nfour.\n"),
+                         "one.\nfour.\n")
+
+    def test_a_released_alternative_may_hold_a_code_block(self):
+        # The keyword list of manual section 1.3 is a code block: main's is
+        # marked whole and the release's is kept in the comment.
+        source = ("Keywords:\n\n<!-- unreleased -->\n```text\nval   try\n```\n<!-- /unreleased -->\n"
+                  "<!-- released:\n```text\nval\n```\n-->\n\nNext.\n")
+        self.assertEqual(problems(source), [])
+        self.assertEqual(released_view(source), "Keywords:\n\n```text\nval\n```\n\nNext.\n")
+        self.assertEqual(len(released_view(source, keep_lines=True).split("\n")), len(source.split("\n")))
+        self.assertEqual(at_release(source), "Keywords:\n\n```text\nval   try\n```\n\nNext.\n")
+        self.assertEqual([kind for _, kind, _ in marked_passages(source)], ["unreleased", "released"])
+        # Text after the comment on its last line is ordinary text.
+        after = "<!-- released: old\nwords --><!-- unreleased -->new<!-- /unreleased -->\n"
+        self.assertEqual(problems(after), [])
+        self.assertEqual(released_view(after), "old\nwords\n")
+        self.assertTrue(problems("<!-- released: old <!-- unreleased -->\n-->\n"))
+
+
+class ReleasedTextLockTests(unittest.TestCase):
+    """docs/site/released-text.lock: a change to what the site publishes shows."""
+
+    def setUp(self):
+        self.repo = Path(tempfile.mkdtemp(prefix="iron-lock-test-"))
+        self.addCleanup(shutil.rmtree, self.repo)
+        self.page = self.repo / "docs" / "page.md"
+        self.page.parent.mkdir(parents=True)
+        self.page.write_text("# Page\n\nThe release does this.\n", encoding="utf-8")
+        self.lock = lock_text([self.page], self.repo)
+
+    def errors(self):
+        return lock_errors(self.lock, [self.page], self.repo, tag="v1.0.0")
+
+    def test_the_lock_of_the_repository_is_current(self):
+        recorded = released_docs.LOCK.read_text(encoding="utf-8")
+        self.assertEqual(lock_errors(recorded), [])
+        self.assertEqual(len(recorded.strip().split("\n")), len(site_sources()))
+
+    def test_an_unmarked_paragraph_fails_and_a_marked_one_does_not(self):
+        self.assertEqual(self.errors(), [])
+        text = self.page.read_text(encoding="utf-8")
+        self.page.write_text(text + "\n<!-- unreleased -->\nA rule of main.\n<!-- /unreleased -->\n", encoding="utf-8")
+        self.assertEqual(self.errors(), [])
+        self.page.write_text(text + "\nA rule of main.\n", encoding="utf-8")
+        errors = self.errors()
+        self.assertEqual(len(errors), 1)
+        self.assertIn("the text the site publishes for docs/page.md changed", errors[0])
+        self.assertIn("mark it unreleased", errors[0])
+        self.assertIn("v1.0.0", errors[0])
+        # Recording it (a correction checked against the release) passes.
+        self.lock = lock_text([self.page], self.repo)
+        self.assertEqual(self.errors(), [])
+
+    def test_a_released_alternative_changes_the_lock(self):
+        self.page.write_text("# Page\n\n<!-- released: The release does that. -->\n", encoding="utf-8")
+        self.assertEqual(len(self.errors()), 1)
+
+    def test_a_file_missing_from_the_lock_fails(self):
+        self.assertEqual(len(lock_errors("", [self.page], self.repo)), 1)
+
+
+@unittest.skipIf(reachable_tag() is None, "no release tag in this checkout")
+class ReleasedCodesAndKeywordsTests(unittest.TestCase):
+    """What the site publishes is held to the release tag, not to main."""
+
+    def test_the_site_cites_only_codes_of_the_tag(self):
+        tag = reachable_tag()
+        self.assertEqual(code_errors(tag, at_tag(tag, "src/diagnostics/diagnostics.h")), [])
+
+    def test_a_code_the_tag_lacks_fails(self):
+        tag = reachable_tag()
+        header = at_tag(tag, "src/diagnostics/diagnostics.h")
+        # E0243 is cited by the released manual (section 5.3).
+        without = re.sub(r"^#define\s+IRON_ERR\w*\s+243\b.*$", "", header, flags=re.MULTILINE)
+        errors = code_errors(tag, without)
+        self.assertTrue(errors)
+        self.assertTrue(all("E0243" in error for error in errors), errors)
+
+    def test_the_released_keyword_list_is_the_tags(self):
+        tag = reachable_tag()
+        tagged = lexer_keywords(at_tag(tag, "src/lexer/lexer.c"))
+        self.assertEqual(released_manual_keywords(), tagged)
+        main = lexer_keywords()
+        self.assertEqual(keyword_errors(manual_keywords(), main, highlighter_keywords(), None,
+                                        (tag, released_manual_keywords(), tagged)), [])
+        # A keyword of main published as a keyword of the release fails, as
+        # does a highlighter that lacks a keyword of the tag.
+        errors = keyword_errors(main, main, highlighter_keywords(), None, (tag, tagged | {"try"}, tagged - {"try"}))
+        self.assertEqual(len(errors), 1)
+        self.assertIn("not keywords in", errors[0])
+        errors = keyword_errors(main, main, highlighter_keywords() - {"weak"}, None, (tag, tagged, tagged))
+        self.assertEqual(len(errors), 1)
+        self.assertIn("lacks keywords", errors[0])
+        errors = keyword_errors(main, main, highlighter_keywords() | {"rc"}, None, (tag, tagged, tagged))
+        self.assertIn("not keywords: rc", errors[0])
+
+
+@unittest.skipIf(reachable_tag() is None, "no release tag in this checkout")
+class LlmsModulesTests(unittest.TestCase):
+    """The llms files publish the standard library of the release (#2116)."""
+
+    def test_every_module_is_listed_and_one_the_tag_lacks_is_not_published(self):
+        import build_llms
+        self.assertEqual(build_llms.unlisted(), [])
+        tag = reachable_tag()
+        everything = (*build_llms.PRIMARY_MODULES, *build_llms.CORE_MODULES, *build_llms.OPTIONAL_MODULES)
+        shown = build_llms.published(everything, tag)
+        self.assertIn("http", shown)
+        self.assertEqual(build_llms.published(everything, None), list(everything))
+        lacking = [name for name in everything if at_tag(tag, f"src/stdlib/{name}.iron") is None]
+        self.assertEqual(sorted(set(everything) - set(shown)), sorted(lacking))
+        site = Path(tempfile.mkdtemp(prefix="iron-llms-test-"))
+        self.addCleanup(shutil.rmtree, site)
+        build_llms.build(site)
+        listing = (site / "llms.txt").read_text(encoding="utf-8")
+        full = (site / "llms-full.txt").read_text(encoding="utf-8")
+        for name in lacking:
+            self.assertFalse((site / "llms" / "stdlib" / f"{name}.md").exists(), name)
+            self.assertNotIn(f"llms/stdlib/{name}.md", listing)
+            self.assertNotIn(f"llms/stdlib/{name}.md", full)
+        self.assertIn("llms/stdlib/http.md", listing)
+        self.assertEqual((site / "llms" / "stdlib" / "http.md").read_text(encoding="utf-8"),
+                         build_llms.stdlib_page("http", tag))
 
 
 class SiteReleaseTests(unittest.TestCase):

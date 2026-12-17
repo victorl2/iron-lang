@@ -3127,6 +3127,22 @@ if(Python3_EXECUTABLE)
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_diagnostic_docs.py)
     set_tests_properties(diagnostic_docs PROPERTIES LABELS "spec" TIMEOUT 30)
 
+    # The site describes the latest release (#1935, docs/dev/site-and-releases.md):
+    # the markers, the keywords and diagnostic codes the site publishes against
+    # the release tag (skipped without the tag), the tests of those checks, and
+    # the lock of the published text, which a change to it must update.
+    add_test(NAME site_release_static
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_site_release.py
+            --static --skip-without-tag)
+    set_tests_properties(site_release_static PROPERTIES
+        LABELS "spec;docs" SKIP_RETURN_CODE 77 TIMEOUT 60)
+    add_test(NAME site_release_tests
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/site_release_tests.py)
+    set_tests_properties(site_release_tests PROPERTIES LABELS "spec;docs;unit" TIMEOUT 120)
+    add_test(NAME site_released_text
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/released_docs.py lock)
+    set_tests_properties(site_released_text PROPERTIES LABELS "spec;docs" TIMEOUT 60)
+
     add_test(NAME spec_coverage
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/spec_coverage.py
             --check ${CMAKE_SOURCE_DIR}/tests/spec_coverage_baseline.json)

@@ -626,6 +626,9 @@ no_optimize_getter_in_drop
 panic_json_path
 read_line_stdin
 reflection_codegen_is_static
+site_release_static
+site_release_tests
+site_released_text
 spec_coverage_comment_regressions
 test_aggregate_scheduling
 test_algorithms

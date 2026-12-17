@@ -26,7 +26,8 @@ drift from the sources. The site describes the latest release, so each guide
 is published in its released view (scripts/released_docs.py leaves out what
 is marked as merged after the release) and the standard library declarations
 are those of the release tag when the checkout has it (a shallow checkout
-without tags publishes the working tree's and says so). The pages workflow
+without tags publishes the working tree's and says so). A module the tag
+does not have is listed below and published once a release has it. The pages workflow
 runs this before deploying; the docs-check workflow runs it with --check,
 which also fails when a module of src/stdlib or a guide of the site is in
 none of the lists below.
@@ -104,6 +105,7 @@ CORE_MODULES = {
     "hint": "Hint.black_box to keep values from being optimized away",
     "map": "Map[K, V]: hash table (put, get, get_or, has, remove, keys, values)",
     "set": "Set[T]: hash set (add, has, remove, values)",
+    "tls": "TlsError: the cause of a TLS failure, declared for a program that imports http or websocket",
 }
 # Large or specialised modules: listed under "Optional" and left out of
 # llms-full.txt so it stays focused on the language.
@@ -158,6 +160,21 @@ def release_tag() -> str | None:
         ["git", "describe", "--first-parent", "--tags", "--match", "v[0-9]*.[0-9]*.[0-9]*", "--abbrev=0"],
         cwd=REPO, capture_output=True, text=True)
     return found.stdout.strip() if found.returncode == 0 and found.stdout.strip() else None
+
+
+def published(names, tag: str | None) -> list[str]:
+    """The modules of a list the site publishes: those the release tag has.
+
+    A module added after the release is listed here (so that unlisted() is
+    satisfied) and published once a release has it. A checkout without tags
+    publishes the working tree's modules, as module_source() does.
+    """
+    names = list(names)
+    if not tag:
+        return names
+    return [name for name in names
+            if subprocess.run(["git", "cat-file", "-e", f"{tag}:src/stdlib/{name}.iron"],
+                              cwd=REPO, capture_output=True).returncode == 0]
 
 
 def module_source(name: str, tag: str | None) -> str:
@@ -217,7 +234,7 @@ def link(path: str, title: str, desc: str) -> str:
     return f"- [{title}]({SITE_URL}/{path}): {desc}"
 
 
-def llms_txt() -> str:
+def llms_txt(tag: str | None = None) -> str:
     lines = [
         "# Iron",
         "",
@@ -277,29 +294,28 @@ def llms_txt() -> str:
         "## Standard library",
         "",
     ]
-    for name, desc in PRIMARY_MODULES.items():
-        lines.append(link(f"llms/stdlib/{name}.md", name, desc))
-    for name, desc in CORE_MODULES.items():
-        lines.append(link(f"llms/stdlib/{name}.md", name, desc))
+    for modules in (PRIMARY_MODULES, CORE_MODULES):
+        for name in published(modules, tag):
+            lines.append(link(f"llms/stdlib/{name}.md", name, modules[name]))
     lines += ["", "## Optional", ""]
     lines.append(link("llms-full.txt", "llms-full.txt",
                       "the reference manual and every guide above except ml, the "
                       "stdlib declarations, and the examples in one file"))
-    for name, desc in OPTIONAL_MODULES.items():
-        lines.append(link(f"llms/stdlib/{name}.md", name, desc))
+    for name in published(OPTIONAL_MODULES, tag):
+        lines.append(link(f"llms/stdlib/{name}.md", name, OPTIONAL_MODULES[name]))
     lines.append(link("raylib/reference/types.html", "Raylib API reference",
                       "fourteen HTML pages, one per category"))
     return "\n".join(lines) + "\n"
 
 
-def llms_full_txt(pages: dict[str, str]) -> str:
+def llms_full_txt(pages: dict[str, str], tag: str | None = None) -> str:
     order = ["llms/reference.md", "llms/iron.md", "llms/networking.md",
              "llms/json.md", "llms/crypto.md", "llms/handling-failure.md",
              "llms/borrow-checking.md",
              "llms/mysql.md", "llms/guide.md",
              "llms/simd.md", "llms/foreign-libraries.md",
              "llms/raylib.md"]
-    order += [f"llms/stdlib/{n}.md" for n in (*PRIMARY_MODULES, *CORE_MODULES)]
+    order += [f"llms/stdlib/{n}.md" for n in published((*PRIMARY_MODULES, *CORE_MODULES), tag)]
     order += ["llms/examples.md"]
     parts = [f"# Iron\n\n> {SUMMARY}\n\n{KEY_RULES}"]
     for key in order:
@@ -327,7 +343,7 @@ def build(site: Path) -> list[str]:
         "llms/raylib.md": guide(RAYLIB),
         "llms/examples.md": examples_page(),
     }
-    for name in (*PRIMARY_MODULES, *CORE_MODULES, *OPTIONAL_MODULES):
+    for name in published((*PRIMARY_MODULES, *CORE_MODULES, *OPTIONAL_MODULES), tag):
         pages[f"llms/stdlib/{name}.md"] = stdlib_page(name, tag)
 
     written = []
@@ -336,8 +352,8 @@ def build(site: Path) -> list[str]:
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(text)
         written.append(rel)
-    (site / "llms.txt").write_text(llms_txt())
-    (site / "llms-full.txt").write_text(llms_full_txt(pages))
+    (site / "llms.txt").write_text(llms_txt(tag))
+    (site / "llms-full.txt").write_text(llms_full_txt(pages, tag))
     written += ["llms.txt", "llms-full.txt"]
     return written
 

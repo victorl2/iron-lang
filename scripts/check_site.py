@@ -5,11 +5,16 @@ Local links, fragments and duplicate IDs; links to ironlang.dev itself and to
 files of this repository on GitHub, which are checked against the built site
 and the working tree; and the static part of scripts/check_site_release.py:
 the site shows the latest release and nothing that is marked unreleased.
+Then every page is hydrated in jsdom with the site's client bundle
+(docs/site/scripts/hydration_check.mjs): no React error, fragment links
+resolve, and Iron code shows its keywords highlighted.
 """
 
 from __future__ import annotations
 
 import argparse
+import shutil
+import subprocess
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -82,6 +87,26 @@ def page_target(site: Path, source: Path, raw_path: str) -> Path:
     return target.resolve()
 
 
+def hydration_errors(site: Path) -> list[str]:
+    """Each page hydrates in jsdom with the site's bundle (docs/site/scripts/hydration_check.mjs).
+
+    jsdom is a development dependency of docs/site, so it is there after
+    `npm ci`; without it, or without node, the check says it did not run.
+    """
+    script = REPO / "docs" / "site" / "scripts" / "hydration_check.mjs"
+    node = shutil.which("node")
+    if node is None or not (REPO / "docs" / "site" / "node_modules" / "jsdom").is_dir():
+        print("hydration check skipped: needs node and `npm ci` in docs/site")
+        return []
+    result = subprocess.run([node, str(script), str(site)], capture_output=True, text=True, timeout=900)
+    lines = [line for line in result.stdout.strip().split("\n") if line]
+    if result.returncode == 0:
+        print(lines[-1] if lines else "hydration check passed")
+        return []
+    return [line[2:] if line.startswith("- ") else line for line in lines] or \
+           [f"hydration check failed: {result.stderr.strip()[-400:]}"]
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("site", type=Path)
@@ -135,6 +160,8 @@ def main() -> int:
                 continue
             if parts.fragment and parts.fragment not in parsed[target].ids:
                 errors.append(f"{page}:{line}: missing fragment #{parts.fragment} in {target}")
+
+    errors += hydration_errors(site)
 
     if errors:
         print("Site validation failed:")
