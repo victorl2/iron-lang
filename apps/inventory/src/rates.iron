@@ -135,9 +135,9 @@ pub func seed_rates(svc: shared RateService, stored: [StoredRate]) -> Int {
 -- Parse an upstream body. Every rate must be a positive number.
 func parse_rates(body: String, base: String) -> Fetched {
     var rates = Map[String, Float]()
-    match Json.parse_with(body, JsonLimits(8, 1048576)) {
-        Result.Err(e) -> return Fetched(false, rates.take(), "", 3, "malformed JSON: {Json.describe(e)}")
-        Result.Ok(doc) -> return read_rates(doc, base)
+    return match Json.parse_with(body, JsonLimits(8, 1048576)) {
+        Result.Err(e) -> Fetched(false, rates.take(), "", 3, "malformed JSON: {Json.describe(e)}")
+        Result.Ok(doc) -> read_rates(doc, base)
     }
 }
 

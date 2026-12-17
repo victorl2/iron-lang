@@ -56,15 +56,11 @@ func parse_kind(line: String, words: [String]) -> Result[Kind, DeskError] {
     if words.len() != 6 {
         return Result.Err(DeskError.Syntax(line))
     }
-    match positive("price", words[5]) {
-        Result.Err(e) -> return Result.Err(e)
-        Result.Ok(price) -> {
-            if word == "limit" {
-                return Result.Ok(Kind.Limit(price))
-            }
-            return Result.Ok(Kind.Stop(price))
-        }
+    val price = try positive("price", words[5])
+    if word == "limit" {
+        return Result.Ok(Kind.Limit(price))
     }
+    return Result.Ok(Kind.Stop(price))
 }
 
 // new <owner> <side> <qty> <kind> [price]
@@ -72,20 +68,10 @@ func parse_new(line: String, words: [String]) -> Result[Command, DeskError] {
     if words.len() < 5 {
         return Result.Err(DeskError.Syntax(line))
     }
-    match parse_side(words[2]) {
-        Result.Err(e) -> return Result.Err(e)
-        Result.Ok(side) -> {
-            match positive("quantity", words[3]) {
-                Result.Err(e2) -> return Result.Err(e2)
-                Result.Ok(qty) -> {
-                    match parse_kind(line, words) {
-                        Result.Err(e3) -> return Result.Err(e3)
-                        Result.Ok(kind) -> return Result.Ok(Command.New(words[1], side, qty, kind))
-                    }
-                }
-            }
-        }
-    }
+    val side = try parse_side(words[2])
+    val qty = try positive("quantity", words[3])
+    val kind = try parse_kind(line, words)
+    return Result.Ok(Command.New(words[1], side, qty, kind))
 }
 
 // The order id that every command but `new` starts with.
@@ -102,11 +88,7 @@ pub func parse_line(line: String) -> Result[Command, DeskError] {
     if words.len() < 2 {
         return Result.Err(DeskError.Syntax(line))
     }
-    var id = 0
-    match parse_id(words[1]) {
-        Result.Err(e) -> return Result.Err(e)
-        Result.Ok(n) -> id = n
-    }
+    val id = try parse_id(words[1])
     if verb == "cancel" and words.len() == 2 {
         return Result.Ok(Command.Cancel(id))
     }
@@ -114,15 +96,11 @@ pub func parse_line(line: String) -> Result[Command, DeskError] {
         return Result.Ok(Command.Reject(id, " ".join(words[2..])))
     }
     if (verb == "fill" or verb == "amend") and words.len() == 3 {
-        match positive("quantity", words[2]) {
-            Result.Err(e) -> return Result.Err(e)
-            Result.Ok(qty) -> {
-                if verb == "fill" {
-                    return Result.Ok(Command.Fill(id, qty))
-                }
-                return Result.Ok(Command.Amend(id, qty))
-            }
+        val qty = try positive("quantity", words[2])
+        if verb == "fill" {
+            return Result.Ok(Command.Fill(id, qty))
         }
+        return Result.Ok(Command.Amend(id, qty))
     }
     return Result.Err(DeskError.Syntax(line))
 }

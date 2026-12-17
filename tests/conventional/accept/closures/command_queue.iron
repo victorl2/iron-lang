@@ -75,11 +75,10 @@ func main() {
     println("cash {account.cash}, {failed} failed of {queue.len()} commands")
 
     val adjustments = queue.filter(func(c) {
-        match c {
-            Command.Adjust(name, change) -> return true
-            else -> return false
+        return match c {
+            Command.Adjust(name, change) -> true
+            else -> false
         }
-        return false
     })
     println("{adjustments.len()} adjustments")
 }

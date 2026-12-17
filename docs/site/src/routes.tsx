@@ -19,6 +19,7 @@ const guideSources = import.meta.glob<string>(
     '@repo/docs/simd.md',
     '@repo/docs/ml.md',
     '@repo/docs/foreign-libraries.md',
+    '@repo/docs/handling-failure.md',
   ],
   {query: '?raw', import: 'default'},
 );

@@ -60,9 +60,9 @@ func limit_outcome(side: Side, limit: Int, q: Quote, tif: TimeInForce) -> Outcom
 }
 
 func triggered(side: Side, stop: Int, q: Quote) -> Bool {
-    match side {
-        Side.Buy -> return q.ask >= stop
-        Side.Sell -> return q.bid <= stop
+    return match side {
+        Side.Buy -> q.ask >= stop
+        Side.Sell -> q.bid <= stop
     }
 }
 
@@ -94,20 +94,20 @@ func decide(o: Order, q: Quote) -> Outcome {
 }
 
 func kind_text(k: OrderType) -> String {
-    match k {
-        OrderType.Market -> return "market"
-        OrderType.Limit(p) -> return "limit {p}"
-        OrderType.Stop(p) -> return "stop {p}"
-        OrderType.StopLimit(s, p) -> return "stop {s} limit {p}"
+    return match k {
+        OrderType.Market -> "market"
+        OrderType.Limit(p) -> "limit {p}"
+        OrderType.Stop(p) -> "stop {p}"
+        OrderType.StopLimit(s, p) -> "stop {s} limit {p}"
     }
 }
 
 func outcome_text(o: Outcome) -> String {
-    match o {
-        Outcome.Trade(p) -> return "trades at {p}"
-        Outcome.Rest(p) -> return "rests at {p}"
-        Outcome.Waiting(p) -> return "waits for {p}"
-        Outcome.Dropped -> return "is dropped"
+    return match o {
+        Outcome.Trade(p) -> "trades at {p}"
+        Outcome.Rest(p) -> "rests at {p}"
+        Outcome.Waiting(p) -> "waits for {p}"
+        Outcome.Dropped -> "is dropped"
     }
 }
 

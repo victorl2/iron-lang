@@ -34,9 +34,9 @@ func parse_cell(raw: String) -> Cell {
     }
     if all_digits(t) {
         // digits that do not fit an Int stay a word
-        match t.to_int() {
-            Result.Ok(n) -> return Cell.Whole(n)
-            Result.Err(_) -> return Cell.Word(t)
+        return match t.to_int() {
+            Result.Ok(n) -> Cell.Whole(n)
+            Result.Err(_) -> Cell.Word(t)
         }
     }
     val dot = t.index_of(".")
@@ -44,9 +44,9 @@ func parse_cell(raw: String) -> Cell {
         val units = t.substring(0, dot)
         val cents = t.substring(dot + 1, t.len())
         if all_digits(units) and all_digits(cents) {
-            match units.to_int() {
-                Result.Ok(u) -> return Cell.Money(u * 100 + cents.to_int().expect("two digits"))
-                Result.Err(_) -> return Cell.Word(t)
+            return match units.to_int() {
+                Result.Ok(u) -> Cell.Money(u * 100 + cents.to_int().expect("two digits"))
+                Result.Err(_) -> Cell.Word(t)
             }
         }
     }

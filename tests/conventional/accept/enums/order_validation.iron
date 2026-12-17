@@ -62,9 +62,9 @@ func check_funds(r: Request, lim: Limits) -> Result[Void, String] {
 }
 
 func failed(r: Result[Void, String]) -> Bool {
-    match r {
-        Result.Ok(_) -> return false
-        Result.Err(_) -> return true
+    return match r {
+        Result.Ok(_) -> false
+        Result.Err(_) -> true
     }
 }
 
@@ -82,9 +82,9 @@ func validate(r: Request, lim: Limits) -> Result[Void, String] {
 
 // The accepted request's notional, or the reason it was refused.
 func accept(r: Request, lim: Limits) -> Result[Int, String] {
-    match validate(r, lim) {
-        Result.Ok(_) -> return Result.Ok(r.qty * r.price)
-        Result.Err(why) -> return Result.Err("{r.symbol}: {why}")
+    return match validate(r, lim) {
+        Result.Ok(_) -> Result.Ok(r.qty * r.price)
+        Result.Err(why) -> Result.Err("{r.symbol}: {why}")
     }
 }
 

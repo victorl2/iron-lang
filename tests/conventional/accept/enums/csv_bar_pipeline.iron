@@ -32,9 +32,9 @@ func number(field: String, text: String) -> Result[Int, BarError] {
     if not is_digits(t) {
         return Result.Err(BarError.NotANumber(field, t))
     }
-    match t.to_int() {
-        Result.Ok(n) -> return Result.Ok(n)
-        Result.Err(_) -> return Result.Err(BarError.NotANumber(field, t))
+    return match t.to_int() {
+        Result.Ok(n) -> Result.Ok(n)
+        Result.Err(_) -> Result.Err(BarError.NotANumber(field, t))
     }
 }
 
@@ -46,10 +46,7 @@ func parse(line: String) -> Result[Bar, BarError] {
     val names = ["open", "high", "low", "close", "volume"]
     var nums: [Int] = []
     for i in range(5) {
-        match number(names[i], cells[i + 1]) {
-            Result.Ok(n) -> nums.push(n)
-            Result.Err(e) -> return Result.Err(e)
-        }
+        nums.push(try number(names[i], cells[i + 1]))
     }
     return Result.Ok(Bar(cells[0], nums[0], nums[1], nums[2], nums[3], nums[4]))
 }
@@ -71,17 +68,14 @@ func validate(b: Bar) -> Result[Bar, BarError] {
 }
 
 func load(line: String) -> Result[Bar, BarError] {
-    match parse(line) {
-        Result.Ok(bar) -> return validate(bar)
-        Result.Err(e) -> return Result.Err(e)
-    }
+    return validate(try parse(line))
 }
 
 func explain(e: BarError) -> String {
-    match e {
-        BarError.WrongFieldCount(n) -> return "expected 6 fields, found {n}"
-        BarError.NotANumber(field, text) -> return "{field} is not a number: '{text}'"
-        BarError.Inconsistent(why) -> return "inconsistent bar: {why}"
+    return match e {
+        BarError.WrongFieldCount(n) -> "expected 6 fields, found {n}"
+        BarError.NotANumber(field, text) -> "{field} is not a number: '{text}'"
+        BarError.Inconsistent(why) -> "inconsistent bar: {why}"
     }
 }
 

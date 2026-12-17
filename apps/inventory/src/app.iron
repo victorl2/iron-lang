@@ -7,28 +7,28 @@ val STATE_LOCK = Mutex(0)
 -- A failed HTTP operation as one line for the log: which failure it was
 -- and what it knows.
 pub func http_error_text(e: HttpError) -> String {
-    match e {
-        HttpError.InvalidArgument(name) -> return "invalid argument: {name}"
-        HttpError.BadUrl(url, at) -> return "bad URL {url} at byte {at}"
-        HttpError.UnsupportedScheme(scheme) -> return "unsupported scheme {scheme}"
-        HttpError.Resolve(host, _, message) -> return "cannot resolve {host}: {message}"
-        HttpError.Connect(host, port, _, message) -> return "no connection on {host}:{port}: {message}"
-        HttpError.Tls(cause) -> return "TLS: {cause}"
-        HttpError.Send(_, message, _) -> return "send failed: {message}"
-        HttpError.Receive(_, _, message) -> return "receive failed: {message}"
-        HttpError.TimedOut(phase, _, timeout) -> return "{phase} timed out after {timeout} ms"
-        HttpError.Truncated(_, received) -> return "connection closed after {received} bytes of the message"
-        HttpError.Malformed(_, part) -> return "malformed {part}"
-        HttpError.BodyTooLarge(_, limit, _) -> return "body larger than {limit} bytes"
-        else -> return "{e}"
+    return match e {
+        HttpError.InvalidArgument(name) -> "invalid argument: {name}"
+        HttpError.BadUrl(url, at) -> "bad URL {url} at byte {at}"
+        HttpError.UnsupportedScheme(scheme) -> "unsupported scheme {scheme}"
+        HttpError.Resolve(host, _, message) -> "cannot resolve {host}: {message}"
+        HttpError.Connect(host, port, _, message) -> "no connection on {host}:{port}: {message}"
+        HttpError.Tls(cause) -> "TLS: {cause}"
+        HttpError.Send(_, message, _) -> "send failed: {message}"
+        HttpError.Receive(_, _, message) -> "receive failed: {message}"
+        HttpError.TimedOut(phase, _, timeout) -> "{phase} timed out after {timeout} ms"
+        HttpError.Truncated(_, received) -> "connection closed after {received} bytes of the message"
+        HttpError.Malformed(_, part) -> "malformed {part}"
+        HttpError.BodyTooLarge(_, limit, _) -> "body larger than {limit} bytes"
+        else -> "{e}"
     }
 }
 
 -- The text of the failure of `r`, "" when it did not fail.
 pub func http_failure[T](r: Result[T, HttpError]) -> String {
-    match r {
-        Result.Ok(_) -> return ""
-        Result.Err(e) -> return http_error_text(e)
+    return match r {
+        Result.Ok(_) -> ""
+        Result.Err(e) -> http_error_text(e)
     }
 }
 

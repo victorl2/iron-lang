@@ -21,12 +21,12 @@ object Alert {
 }
 
 func rank(l: Level) -> Int {
-    match l {
-        Level.Debug -> return 0
-        Level.Info -> return 1
-        Level.Warning -> return 2
-        Level.Error -> return 3
-        Level.Fatal -> return 4
+    return match l {
+        Level.Debug -> 0
+        Level.Info -> 1
+        Level.Warning -> 2
+        Level.Error -> 3
+        Level.Fatal -> 4
     }
 }
 
@@ -35,20 +35,20 @@ func at_least(l: Level, floor: Level) -> Bool {
 }
 
 func tag(l: Level) -> String {
-    match l {
-        Level.Debug -> return "DBG"
-        Level.Info -> return "INF"
-        Level.Warning -> return "WRN"
-        Level.Error -> return "ERR"
-        Level.Fatal -> return "FTL"
+    return match l {
+        Level.Debug -> "DBG"
+        Level.Info -> "INF"
+        Level.Warning -> "WRN"
+        Level.Error -> "ERR"
+        Level.Fatal -> "FTL"
     }
 }
 
 func origin(s: Source) -> String {
-    match s {
-        Source.Feed(name) -> return "feed {name}"
-        Source.Order(id) -> return "order #{id}"
-        Source.System -> return "system"
+    return match s {
+        Source.Feed(name) -> "feed {name}"
+        Source.Order(id) -> "order #{id}"
+        Source.System -> "system"
     }
 }
 

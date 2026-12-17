@@ -32,11 +32,11 @@ object Order {
     }
 
     readonly func is_done() -> Bool {
-        match self.state {
-            State.Filled -> return true
-            State.Cancelled -> return true
-            State.Rejected -> return true
-            else -> return false
+        return match self.state {
+            State.Filled -> true
+            State.Cancelled -> true
+            State.Rejected -> true
+            else -> false
         }
     }
 
@@ -79,11 +79,11 @@ object Order {
 }
 
 func describe(ev: Event) -> String {
-    match ev {
-        Event.Accept -> return "accept"
-        Event.Reject(why) -> return "reject({why})"
-        Event.Fill(n) -> return "fill({n})"
-        Event.Cancel -> return "cancel"
+    return match ev {
+        Event.Accept -> "accept"
+        Event.Reject(why) -> "reject({why})"
+        Event.Fill(n) -> "fill({n})"
+        Event.Cancel -> "cancel"
     }
 }
 

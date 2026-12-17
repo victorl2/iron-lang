@@ -36,9 +36,9 @@ func int_field(e: Entry, key: String) -> Int? {
     if text == null {
         return null
     }
-    match text.to_int() {
-        Result.Ok(n) -> return n
-        Result.Err(_) -> return null
+    return match text.to_int() {
+        Result.Ok(n) -> n
+        Result.Err(_) -> null
     }
 }
 

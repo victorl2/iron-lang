@@ -57,6 +57,10 @@ For MySQL and MariaDB (`import mysql`: TLS, prepared statements, typed
 results and a connection pool, with no client library to install), see the
 [MySQL guide](docs/mysql.md).
 
+For how a function reports failure and how a caller deals with it
+(`Result`, `try` and `match`, with a complete program), see
+[Handling failure](docs/handling-failure.md).
+
 To have the compiler reject use after free, dangling pointers, lists
 changed while iterated and unsynchronized sharing between threads, function
 by function or for a whole package, see the

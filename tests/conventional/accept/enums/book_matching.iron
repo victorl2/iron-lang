@@ -62,17 +62,17 @@ func match_buy(var book: [Resting], limit: Int, qty: Int, var trades: [Trade]) -
 }
 
 func fee(side: Liquidity, notional: Int) -> Int {
-    match side {
-        Liquidity.Maker -> return notional / 1000
-        Liquidity.Taker -> return notional * 3 / 1000
+    return match side {
+        Liquidity.Maker -> notional / 1000
+        Liquidity.Taker -> notional * 3 / 1000
     }
 }
 
 func show(r: MatchResult) -> String {
-    match r {
-        MatchResult.Filled(cost) -> return "filled, cost {cost}, fee {fee(Liquidity.Taker, cost)}"
-        MatchResult.Partial(done, cost) -> return "partial {done}, cost {cost}, fee {fee(Liquidity.Taker, cost)}"
-        MatchResult.NoMatch -> return "no match"
+    return match r {
+        MatchResult.Filled(cost) -> "filled, cost {cost}, fee {fee(Liquidity.Taker, cost)}"
+        MatchResult.Partial(done, cost) -> "partial {done}, cost {cost}, fee {fee(Liquidity.Taker, cost)}"
+        MatchResult.NoMatch -> "no match"
     }
 }
 

@@ -17,25 +17,25 @@ pub enum ErrorClass {
 }
 
 pub func explain(e: DeskError) -> String {
-    match e {
-        DeskError.Syntax(line) -> return "cannot read '{line}'"
-        DeskError.BadSide(word) -> return "unknown side '{word}'"
-        DeskError.BadNumber(what, text) -> return "{what} '{text}' is not a positive number"
-        DeskError.BadKind(word) -> return "unknown order kind '{word}'"
-        DeskError.UnknownOrder(id) -> return "no order {id}"
-        DeskError.NotWorking(id, state) -> return "order {id} is {state}"
-        DeskError.Overfill(id, left) -> return "order {id} has only {left} left"
-        DeskError.AmendBelowFilled(id, done) -> return "order {id} already has {done} filled"
+    return match e {
+        DeskError.Syntax(line) -> "cannot read '{line}'"
+        DeskError.BadSide(word) -> "unknown side '{word}'"
+        DeskError.BadNumber(what, text) -> "{what} '{text}' is not a positive number"
+        DeskError.BadKind(word) -> "unknown order kind '{word}'"
+        DeskError.UnknownOrder(id) -> "no order {id}"
+        DeskError.NotWorking(id, state) -> "order {id} is {state}"
+        DeskError.Overfill(id, left) -> "order {id} has only {left} left"
+        DeskError.AmendBelowFilled(id, done) -> "order {id} already has {done} filled"
     }
 }
 
 // Input errors are the sender's; state errors depend on the book.
 pub func classify(e: DeskError) -> ErrorClass {
-    match e {
-        DeskError.Syntax(_) -> return ErrorClass.Input
-        DeskError.BadSide(_) -> return ErrorClass.Input
-        DeskError.BadNumber(_, _) -> return ErrorClass.Input
-        DeskError.BadKind(_) -> return ErrorClass.Input
-        else -> return ErrorClass.State
+    return match e {
+        DeskError.Syntax(_) -> ErrorClass.Input
+        DeskError.BadSide(_) -> ErrorClass.Input
+        DeskError.BadNumber(_, _) -> ErrorClass.Input
+        DeskError.BadKind(_) -> ErrorClass.Input
+        else -> ErrorClass.State
     }
 }

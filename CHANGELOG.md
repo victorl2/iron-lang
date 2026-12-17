@@ -28,6 +28,18 @@ This file is generated from those release notes automatically on each publish.
   `defer` body (E0344), in `main`, in a `spawn` or `parallel for` body, or
   in an `init`, `drop` or `copy` body (E0342), and a few positions are
   rejected when the program is built (E0347). Manual section 9.1.2.
+- [Handling failure](docs/handling-failure.md) is a new guide, also a
+  page of the site: which of `T?`, `Result` and a panic a function
+  reports with, returning a `Result`, `try`, `match` as a statement and as
+  a value, handling some errors and passing the rest, fallbacks, a
+  module's own error enum, what does not exist and what to write instead,
+  and a worked program that reads, parses and validates a file of rows.
+  Every example in it is run by the doc tests.
+- The standard library (`json`, `crypto`, the `Result` methods), the
+  examples and the conventional test programs are written with `try` and
+  a `match` that gives a value where that reads better; nothing they do
+  changes. `scripts/find_long_form_matches.py` lists such places in a
+  program. The editors have the snippets `try` and `valmatch`.
 - The language server explains `try` on hover, completes it, and offers
   "Rewrite with 'try'" on a `match` whose `Err` arm returns the error as
   it is.

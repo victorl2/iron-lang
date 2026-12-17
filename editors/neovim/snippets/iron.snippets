@@ -28,3 +28,14 @@ in ${1:arena_name} {
     $0
 }
 endsnippet
+
+snippet try "The value of an Ok, or return the Err to the caller"
+val ${1:value} = try ${2:call()}$0
+endsnippet
+
+snippet valmatch "Take the value of a Result, deciding in the Err arm"
+val ${1:value} = match ${2:result} {
+	Result.Ok(${3:v}) -> ${3:v}
+	Result.Err(${4:e}) -> ${0:return Result.Err(e)}
+}
+endsnippet

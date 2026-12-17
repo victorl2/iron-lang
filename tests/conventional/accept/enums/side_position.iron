@@ -45,9 +45,9 @@ object Position {
 }
 
 func opposite(s: Side) -> Side {
-    match s {
-        Side.Buy -> return Side.Sell
-        Side.Sell -> return Side.Buy
+    return match s {
+        Side.Buy -> Side.Sell
+        Side.Sell -> Side.Buy
     }
 }
 

@@ -53,9 +53,9 @@ pub func parse_count(text: String) -> Int? {
     if not all_digits(t) or t.len() > 9 {
         return null
     }
-    match t.to_int() {
-        Result.Ok(n) -> return n
-        Result.Err(_) -> return null
+    return match t.to_int() {
+        Result.Ok(n) -> n
+        Result.Err(_) -> null
     }
 }
 

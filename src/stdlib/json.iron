@@ -3038,30 +3038,28 @@ patch object JsonWriter {
 
 patch object Json {
     readonly func kind() -> JsonKind {
-        match self.node {
-            JsonNode.Null -> return JsonKind.Null
-            JsonNode.Bool(_) -> return JsonKind.Bool
-            JsonNode.Int(_) -> return JsonKind.Int
-            JsonNode.Float(_) -> return JsonKind.Float
-            JsonNode.Str(_) -> return JsonKind.String
-            JsonNode.Arr(_) -> return JsonKind.Array
-            JsonNode.Obj(_) -> return JsonKind.Object
+        return match self.node {
+            JsonNode.Null -> JsonKind.Null
+            JsonNode.Bool(_) -> JsonKind.Bool
+            JsonNode.Int(_) -> JsonKind.Int
+            JsonNode.Float(_) -> JsonKind.Float
+            JsonNode.Str(_) -> JsonKind.String
+            JsonNode.Arr(_) -> JsonKind.Array
+            JsonNode.Obj(_) -> JsonKind.Object
         }
-        return JsonKind.Null
     }
 
     /// "null", "bool", "int", "float", "string", "array" or "object".
     readonly func type_name() -> String {
-        match self.node {
-            JsonNode.Null -> return "null"
-            JsonNode.Bool(_) -> return "bool"
-            JsonNode.Int(_) -> return "int"
-            JsonNode.Float(_) -> return "float"
-            JsonNode.Str(_) -> return "string"
-            JsonNode.Arr(_) -> return "array"
-            JsonNode.Obj(_) -> return "object"
+        return match self.node {
+            JsonNode.Null -> "null"
+            JsonNode.Bool(_) -> "bool"
+            JsonNode.Int(_) -> "int"
+            JsonNode.Float(_) -> "float"
+            JsonNode.Str(_) -> "string"
+            JsonNode.Arr(_) -> "array"
+            JsonNode.Obj(_) -> "object"
         }
-        return "null"
     }
 
     readonly func is_null() -> Bool {
@@ -3102,73 +3100,65 @@ patch object Json {
 
     /// The boolean, or null when the value is not a bool.
     readonly func as_bool() -> Bool? {
-        match self.node {
-            JsonNode.Bool(b) -> return b
-            else -> return null
+        return match self.node {
+            JsonNode.Bool(b) -> b
+            else -> null
         }
-        return null
     }
 
     /// The integer, or null when the value is not an Int. A Float is not
     /// converted (use `as_float`).
     readonly func as_int() -> Int? {
-        match self.node {
-            JsonNode.Int(i) -> return i
-            else -> return null
+        return match self.node {
+            JsonNode.Int(i) -> i
+            else -> null
         }
-        return null
     }
 
     /// The number as a Float (an Int is converted), or null.
     readonly func as_float() -> Float? {
-        match self.node {
-            JsonNode.Float(f) -> return f
-            JsonNode.Int(i) -> return Json.integer_float(i)
-            else -> return null
+        return match self.node {
+            JsonNode.Float(f) -> f
+            JsonNode.Int(i) -> Json.integer_float(i)
+            else -> null
         }
-        return null
     }
 
     /// The string, or null when the value is not a string.
     readonly func as_string() -> String? {
-        match self.node {
-            JsonNode.Str(s) -> return s
-            else -> return null
+        return match self.node {
+            JsonNode.Str(s) -> s
+            else -> null
         }
-        return null
     }
 
     readonly func bool_or(fallback: Bool) -> Bool {
-        match self.node {
-            JsonNode.Bool(b) -> return b
-            else -> return fallback
+        return match self.node {
+            JsonNode.Bool(b) -> b
+            else -> fallback
         }
-        return fallback
     }
 
     readonly func int_or(fallback: Int) -> Int {
-        match self.node {
-            JsonNode.Int(i) -> return i
-            else -> return fallback
+        return match self.node {
+            JsonNode.Int(i) -> i
+            else -> fallback
         }
-        return fallback
     }
 
     readonly func float_or(fallback: Float) -> Float {
-        match self.node {
-            JsonNode.Float(f) -> return f
-            JsonNode.Int(i) -> return Json.integer_float(i)
-            else -> return fallback
+        return match self.node {
+            JsonNode.Float(f) -> f
+            JsonNode.Int(i) -> Json.integer_float(i)
+            else -> fallback
         }
-        return fallback
     }
 
     readonly func string_or(fallback: String) -> String {
-        match self.node {
-            JsonNode.Str(s) -> return s
-            else -> return fallback
+        return match self.node {
+            JsonNode.Str(s) -> s
+            else -> fallback
         }
-        return fallback
     }
 
     -- ── Containers ─────────────────────────────────────────────────────────
@@ -3176,21 +3166,19 @@ patch object Json {
     /// The number of elements of an array or members of an object; 0 for
     /// any other value.
     readonly func len() -> Int {
-        match self.node {
-            JsonNode.Arr(xs) -> return xs.len()
-            JsonNode.Obj(o) -> return o.keys.len()
-            else -> return 0
+        return match self.node {
+            JsonNode.Arr(xs) -> xs.len()
+            JsonNode.Obj(o) -> o.keys.len()
+            else -> 0
         }
-        return 0
     }
 
     /// Whether this is an object with the member `key`.
     readonly func has(key: String) -> Bool {
-        match self.node {
-            JsonNode.Obj(o) -> return Json.index_of_key(o.keys, key) != null
-            else -> return false
+        return match self.node {
+            JsonNode.Obj(o) -> Json.index_of_key(o.keys, key) != null
+            else -> false
         }
-        return false
     }
 
     /// The member `key` of an object, or null when this is not an object
@@ -3265,15 +3253,10 @@ patch object Json {
 
     /// The keys of an object in order (empty for other values).
     readonly func keys() -> [String] {
-        match self.node {
-            JsonNode.Obj(o) -> return o.keys.copy()
-            else -> {
-                val none: [String] = []
-                return none
-            }
+        return match self.node {
+            JsonNode.Obj(o) -> o.keys.copy()
+            else -> []
         }
-        val empty: [String] = []
-        return empty
     }
 
     /// The elements of an array, or the values of an object, in order.
@@ -3727,11 +3710,10 @@ patch object Json {
     /// The key of member `i` of the object `v` ("" for an array, whose
     /// elements have none); `i` is in range.
     static func child_key(v: Json, i: Int) -> String {
-        match v.node {
-            JsonNode.Obj(o) -> return o.keys[i]
-            else -> return ""
+        return match v.node {
+            JsonNode.Obj(o) -> o.keys[i]
+            else -> ""
         }
-        return ""
     }
 
     static func misuse(method: String, type_name: String) {

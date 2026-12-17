@@ -20,15 +20,15 @@ enum Fault {
 }
 
 func needs(i: Instr) -> Int {
-    match i {
-        Instr.Add -> return 2
-        Instr.Sub -> return 2
-        Instr.Mul -> return 2
-        Instr.Swap -> return 2
-        Instr.Dup -> return 1
-        Instr.JumpIfZero(_) -> return 1
-        Instr.Print -> return 1
-        else -> return 0
+    return match i {
+        Instr.Add -> 2
+        Instr.Sub -> 2
+        Instr.Mul -> 2
+        Instr.Swap -> 2
+        Instr.Dup -> 1
+        Instr.JumpIfZero(_) -> 1
+        Instr.Print -> 1
+        else -> 0
     }
 }
 

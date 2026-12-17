@@ -14,29 +14,29 @@ enum Size {
 }
 
 func area(s: Shape) -> Float {
-    match s {
-        Shape.Circle(r) -> return 3.0 * r * r
-        Shape.Rect(w, h) -> return w * h
-        Shape.Square(side) -> return side * side
-        Shape.Empty -> return 0.0
+    return match s {
+        Shape.Circle(r) -> 3.0 * r * r
+        Shape.Rect(w, h) -> w * h
+        Shape.Square(side) -> side * side
+        Shape.Empty -> 0.0
     }
 }
 
 func perimeter(s: Shape) -> Float {
-    match s {
-        Shape.Circle(r) -> return 6.0 * r
-        Shape.Rect(w, h) -> return 2.0 * (w + h)
-        Shape.Square(side) -> return 4.0 * side
-        Shape.Empty -> return 0.0
+    return match s {
+        Shape.Circle(r) -> 6.0 * r
+        Shape.Rect(w, h) -> 2.0 * (w + h)
+        Shape.Square(side) -> 4.0 * side
+        Shape.Empty -> 0.0
     }
 }
 
 func name(s: Shape) -> String {
-    match s {
-        Shape.Circle(_) -> return "circle"
-        Shape.Rect(_, _) -> return "rect"
-        Shape.Square(_) -> return "square"
-        Shape.Empty -> return "empty"
+    return match s {
+        Shape.Circle(_) -> "circle"
+        Shape.Rect(_, _) -> "rect"
+        Shape.Square(_) -> "square"
+        Shape.Empty -> "empty"
     }
 }
 

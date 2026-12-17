@@ -22,9 +22,9 @@ func parse_fill(line: String) -> Result[Fill, String] {
     match cols[3].to_int() {
         Result.Err(_) -> return Result.Err("qty '{cols[3]}' is not a number")
         Result.Ok(qty) -> {
-            match cols[4].to_int() {
-                Result.Err(_) -> return Result.Err("price '{cols[4]}' is not a number")
-                Result.Ok(price) -> return Result.Ok(Fill(cols[0], cols[1], cols[2], qty, price))
+            return match cols[4].to_int() {
+                Result.Err(_) -> Result.Err("price '{cols[4]}' is not a number")
+                Result.Ok(price) -> Result.Ok(Fill(cols[0], cols[1], cols[2], qty, price))
             }
         }
     }

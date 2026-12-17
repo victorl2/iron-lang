@@ -8,11 +8,11 @@ enum Status {
 }
 
 func show(s: Status) -> String {
-    match s {
-        Status.Starting -> return "starting"
-        Status.Running(n) -> return "running, {n} done"
-        Status.Failed(why) -> return "failed: {why}"
-        Status.Done(n) -> return "done after {n}"
+    return match s {
+        Status.Starting -> "starting"
+        Status.Running(n) -> "running, {n} done"
+        Status.Failed(why) -> "failed: {why}"
+        Status.Done(n) -> "done after {n}"
     }
 }
 
@@ -30,9 +30,9 @@ func advance(s: Status, item: Int) -> Status {
 }
 
 func finish(s: Status) -> Status {
-    match s {
-        Status.Running(n) -> return Status.Done(n)
-        else -> return s
+    return match s {
+        Status.Running(n) -> Status.Done(n)
+        else -> s
     }
 }
 

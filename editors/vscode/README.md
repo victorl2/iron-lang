@@ -4,10 +4,10 @@ Basic language support for the [Iron programming language](https://github.com/vi
 
 - **IntelliSense**: completion, hover documentation, signature help, inlay hints and semantic highlighting. **Go to Definition**, **Find All References**, **Rename Symbol**, the Outline, workspace symbol search and call and type hierarchy navigate a package.
 - **Debugging**: **Debug** above `main`, **F5** and the `iron` debug type, with breakpoints, Iron names in the call stack and Iron values.
-- **Linting**: the compiler's own errors and warnings as you type, with quick fixes, and the borrow checker's explanation of a diagnostic.
+- **Linting**: the compiler's own errors and warnings as you type, with quick fixes, and the borrow checker's explanation of a diagnostic. **Rewrite with 'try'** is offered on a `match` whose `Err` arm only returns the error it was given.
 - **Formatting**: **Format Document** and import organization, with the settings of the package's `iron.toml`.
 - **Unit tests**: **Run Test** and **Debug Test** above each named `test` block, and the **iron: test** task for the whole package.
-- **And more**: **Run** above `main`, build and check tasks with the compiler's errors in Problems, snippets, folding and selection expansion.
+- **And more**: **Run** above `main`, build and check tasks with the compiler's errors in Problems, snippets (`try` and `valmatch` among them, for a `Result`), folding and selection expansion.
 
 Open the package folder to include unopened files in workspace results.
 

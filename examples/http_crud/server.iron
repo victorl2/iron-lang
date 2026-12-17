@@ -127,16 +127,16 @@ func store_save() {
 
 // Why a file operation on the store failed.
 func io_reason(e: IOError) -> String {
-    match e {
-        IOError.NotFound(path) -> { return "{path}: no such file" }
-        IOError.PermissionDenied(path) -> { return "{path}: permission denied" }
-        IOError.IsDirectory(path) -> { return "{path}: is a directory" }
-        IOError.NotDirectory(path) -> { return "{path}: a part of the path is not a directory" }
-        IOError.AlreadyExists(path) -> { return "{path}: already exists" }
-        IOError.InvalidPath(path) -> { return "'{path}': not a usable path" }
-        IOError.TooLarge(path, limit) -> { return "{path}: larger than {limit} bytes" }
-        IOError.DiskFull(path, written) -> { return "{path}: no space left after {written} bytes" }
-        IOError.Other(path, code, message) -> { return "{path}: {message} (system error {code})" }
+    return match e {
+        IOError.NotFound(path) -> "{path}: no such file"
+        IOError.PermissionDenied(path) -> "{path}: permission denied"
+        IOError.IsDirectory(path) -> "{path}: is a directory"
+        IOError.NotDirectory(path) -> "{path}: a part of the path is not a directory"
+        IOError.AlreadyExists(path) -> "{path}: already exists"
+        IOError.InvalidPath(path) -> "'{path}': not a usable path"
+        IOError.TooLarge(path, limit) -> "{path}: larger than {limit} bytes"
+        IOError.DiskFull(path, written) -> "{path}: no space left after {written} bytes"
+        IOError.Other(path, code, message) -> "{path}: {message} (system error {code})"
     }
 }
 
@@ -144,9 +144,8 @@ func store_load() {
     if not IO.file_exists(g_db_path) {
         return
     }
-    var data = ""
-    match IO.read_file_max(g_db_path, g_max_store_bytes) {
-        Result.Ok(bytes) -> { data = bytes }
+    val data = match IO.read_file_max(g_db_path, g_max_store_bytes) {
+        Result.Ok(bytes) -> bytes
         Result.Err(e) -> {
             println("store: read failed ({io_reason(e)}), starting empty")
             return
@@ -425,21 +424,21 @@ func main() {
     store_load()
     println("store: {live_count()} records loaded, next id {g_next_id}")
 
-    val listening = Net.tcp_listen("127.0.0.1", g_port)
-    if listening.is_err() {
-        println("listen failed")
-        return
+    val listener = match Net.tcp_listen("127.0.0.1", g_port) {
+        Result.Ok(l) -> l
+        Result.Err(_) -> {
+            println("listen failed")
+            return
+        }
     }
-    val listener = listening.expect("listen")
     println("listening on 127.0.0.1:{g_port}")
 
     while g_running {
-        val accepted = TcpListener.accept(listener, 1000)
-        if accepted.is_err() {
+        val conn = match TcpListener.accept(listener, 1000) {
+            Result.Ok(c) -> c
             // accept timeout: re-check g_running
-            continue
+            Result.Err(_) -> continue
         }
-        val conn = accepted.expect("accept")
         val req = read_request(conn)
         var resp = ""
         if req == "" {

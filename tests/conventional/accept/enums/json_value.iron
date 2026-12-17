@@ -79,13 +79,13 @@ func sum_numbers(v: Value) -> Int {
 }
 
 func kind(v: Value) -> String {
-    match v {
-        Value.Null -> return "null"
-        Value.Flag(_) -> return "flag"
-        Value.Num(_) -> return "number"
-        Value.Text(_) -> return "text"
-        Value.Items(items) -> return "list of {items.len()}"
-        Value.Fields(fields) -> return "record of {fields.len()}"
+    return match v {
+        Value.Null -> "null"
+        Value.Flag(_) -> "flag"
+        Value.Num(_) -> "number"
+        Value.Text(_) -> "text"
+        Value.Items(items) -> "list of {items.len()}"
+        Value.Fields(fields) -> "record of {fields.len()}"
     }
 }
 

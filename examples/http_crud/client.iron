@@ -36,12 +36,13 @@ func byte_index_of(s: String, needle: String) -> Int {
 
 // One full request/response cycle; returns the raw response ("" on error).
 func http_request(method: String, path: String, body: String) -> String {
-    val dialed = Net.tcp_dial(g_host, g_port, 3000)
-    if dialed.is_err() {
-        println("dial failed")
-        return ""
+    val sock = match Net.tcp_dial(g_host, g_port, 3000) {
+        Result.Ok(s) -> s
+        Result.Err(_) -> {
+            println("dial failed")
+            return ""
+        }
     }
-    val sock = dialed.expect("dial")
     val blen = body.byte_len()
     val req = "{method} {path} HTTP/1.1\u{D}\n"
         + "Host: {g_host}\u{D}\n"

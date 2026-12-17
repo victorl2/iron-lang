@@ -14,6 +14,7 @@ const COLUMNS = [
       ['Reference Manual', '/docs/'],
       ['Networking', '/networking/'],
       ['Projects', '/guide/'],
+      ['Handling Failure', '/handling-failure/'],
       ['Raylib', '/raylib/'],
       ['Borrow Checking', '/borrow-checking/'],
       ['Examples', '/docs/#51-the-entry-point'],

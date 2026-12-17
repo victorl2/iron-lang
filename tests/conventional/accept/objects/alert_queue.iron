@@ -49,13 +49,12 @@ func priority(a: Alert) -> Int {
 }
 
 func text(a: Alert) -> String {
-    match a {
-        Alert.Move(m) -> return "{m.symbol} moved {m.percent()}% to {m.to}"
-        Alert.Limit(b) -> return "{b.limit_name} at {b.value}, limit {b.limit}"
-        Alert.Disconnected(feed, seconds) -> return "{feed} down for {seconds}s"
-        Alert.Heartbeat -> return "heartbeat"
+    return match a {
+        Alert.Move(m) -> "{m.symbol} moved {m.percent()}% to {m.to}"
+        Alert.Limit(b) -> "{b.limit_name} at {b.value}, limit {b.limit}"
+        Alert.Disconnected(feed, seconds) -> "{feed} down for {seconds}s"
+        Alert.Heartbeat -> "heartbeat"
     }
-    return ""
 }
 
 object AlertQueue {

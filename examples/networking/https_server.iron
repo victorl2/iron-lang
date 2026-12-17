@@ -5,23 +5,19 @@
 import http
 
 func handle(pending: HttpsPendingConnection) -> Result[Void, HttpError] {
-    match HttpsPendingConnection.handshake(pending, 5000) {
-        Result.Ok(secure) -> {
-            match HttpsConnection.read_request(secure, 16384, 1048576, 5000) {
-                Result.Ok(_) -> {
-                    val page = Http.html_response(200, "<!doctype html><title>Iron HTTPS</title><h1>Secure Iron works</h1>")
-                    val sent = HttpsConnection.send_response(secure, page, 5000)
-                    HttpsConnection.close(secure)
-                    return sent
-                }
-                Result.Err(e) -> {
-                    HttpsConnection.close(secure)
-                    return Result.Err(e)
-                }
-            }
+    -- A failed handshake has already closed the pending connection.
+    val secure = try HttpsPendingConnection.handshake(pending, 5000)
+    match HttpsConnection.read_request(secure, 16384, 1048576, 5000) {
+        Result.Ok(_) -> {
+            val page = Http.html_response(200, "<!doctype html><title>Iron HTTPS</title><h1>Secure Iron works</h1>")
+            val sent = HttpsConnection.send_response(secure, page, 5000)
+            HttpsConnection.close(secure)
+            return sent
         }
-        -- A failed handshake has already closed the pending connection.
-        Result.Err(e) -> return Result.Err(e)
+        Result.Err(e) -> {
+            HttpsConnection.close(secure)
+            return Result.Err(e)
+        }
     }
 }
 

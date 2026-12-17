@@ -28,5 +28,20 @@
     "prefix": "arena",
     "body": ["in ${1:arena_name} {", "\t$0", "}"],
     "description": "Use an arena for allocations in this block"
+  },
+  "Try a Result": {
+    "prefix": "try",
+    "body": ["val ${1:value} = try ${2:call()}$0"],
+    "description": "The value of an Ok, or return the Err to the caller"
+  },
+  "Match that gives a value": {
+    "prefix": "valmatch",
+    "body": [
+      "val ${1:value} = match ${2:result} {",
+      "\tResult.Ok(${3:v}) -> ${3:v}",
+      "\tResult.Err(${4:e}) -> ${0:return Result.Err(e)}",
+      "}"
+    ],
+    "description": "Take the value of a Result, deciding in the Err arm"
   }
 }

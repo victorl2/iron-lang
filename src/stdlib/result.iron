@@ -13,30 +13,27 @@ enum Result[T, E] {
 }
 
 func __result_is_ok[T, E](r: Result[T, E]) -> Bool {
-    match r {
-        Result.Ok(_) -> return true
-        Result.Err(_) -> return false
+    return match r {
+        Result.Ok(_) -> true
+        Result.Err(_) -> false
     }
-    return false
 }
 
 func __result_is_err[T, E](r: Result[T, E]) -> Bool {
-    match r {
-        Result.Ok(_) -> return false
-        Result.Err(_) -> return true
+    return match r {
+        Result.Ok(_) -> false
+        Result.Err(_) -> true
     }
-    return false
 }
 
 -- A copy of the value, or `default`. The checker lets it be called only
 -- for a value that is copied implicitly (no list, table, interface value
 -- or nocopy part).
 func __result_value_or[T, E](r: Result[T, E], default: T) -> T {
-    match r {
-        Result.Ok(v) -> return v
-        Result.Err(_) -> return default
+    return match r {
+        Result.Ok(v) -> v
+        Result.Err(_) -> default
     }
-    return default
 }
 
 -- A copy of the value; on Err the program stops with `message`.
@@ -51,19 +48,17 @@ func __result_expect[T, E](r: Result[T, E], message: String) -> T {
 -- The same for a Result[Void, E]. No type parameter of a function can be
 -- Void (manual 2.1.1), so these name it.
 func __result_void_is_ok[E](r: Result[Void, E]) -> Bool {
-    match r {
-        Result.Ok(_) -> return true
-        Result.Err(_) -> return false
+    return match r {
+        Result.Ok(_) -> true
+        Result.Err(_) -> false
     }
-    return false
 }
 
 func __result_void_is_err[E](r: Result[Void, E]) -> Bool {
-    match r {
-        Result.Ok(_) -> return false
-        Result.Err(_) -> return true
+    return match r {
+        Result.Ok(_) -> false
+        Result.Err(_) -> true
     }
-    return false
 }
 
 func __result_void_expect[E](r: Result[Void, E], message: String) {

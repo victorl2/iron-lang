@@ -50,25 +50,25 @@ func withdraw(balances: Map[String, Int], who: String, text: String) -> Result[I
 }
 
 func parse_text(e: AmountError) -> String {
-    match e {
-        AmountError.Empty -> return "nothing to read"
-        AmountError.BadDigit(ch) -> return "'{ch}' is not a digit"
-        AmountError.TooLong(n) -> return "{n} characters is too long"
+    return match e {
+        AmountError.Empty -> "nothing to read"
+        AmountError.BadDigit(ch) -> "'{ch}' is not a digit"
+        AmountError.TooLong(n) -> "{n} characters is too long"
     }
 }
 
 func explain(e: AppError) -> String {
-    match e {
-        AppError.Parse(text, inner) -> return "cannot read '{text}': {parse_text(inner)}"
-        AppError.Insufficient(want, have) -> return "wants {want}, has {have}"
-        AppError.UnknownAccount(who) -> return "no account for {who}"
+    return match e {
+        AppError.Parse(text, inner) -> "cannot read '{text}': {parse_text(inner)}"
+        AppError.Insufficient(want, have) -> "wants {want}, has {have}"
+        AppError.UnknownAccount(who) -> "no account for {who}"
     }
 }
 
 func is_user_error(e: AppError) -> Bool {
-    match e {
-        AppError.Parse(_, _) -> return true
-        else -> return false
+    return match e {
+        AppError.Parse(_, _) -> true
+        else -> false
     }
 }
 

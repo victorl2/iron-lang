@@ -47,6 +47,14 @@ export const GUIDE_PAGES: GuidePage[] = [
     llms: '/llms/crypto.md',
   },
   {
+    source: 'handling-failure.md',
+    path: 'handling-failure',
+    title: 'Handling failure',
+    description:
+      'Failure in Iron without exceptions: optionals, Result and panics, returning a Result, handling it with match, fallbacks, a module\'s own error enum, and where in a program to handle errors.',
+    llms: '/llms/handling-failure.md',
+  },
+  {
     source: 'borrow-checking.md',
     path: 'borrow-checking',
     title: 'Borrow checking',
@@ -153,6 +161,7 @@ export type PageMeta = {
 export const DOCS_NAV: {label: string; href: string}[] = [
   'docs',
   'guide',
+  'handling-failure',
   'borrow-checking',
   'networking',
   'json',

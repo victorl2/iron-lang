@@ -16,7 +16,7 @@ Writes into the site directory (default: docs/site/dist, the built site):
   llms/mysql.md          MySQL guide (docs/mysql.md)
   llms/guide.md          project guide (docs/guide.md)
   llms/raylib.md         raylib guide (docs/raylib.md)
-  llms/simd.md, llms/ml.md, llms/foreign-libraries.md
+  llms/simd.md, llms/ml.md, llms/foreign-libraries.md, llms/handling-failure.md
                          the other guides, each from docs/<name>.md
   llms/examples.md       runnable examples (docs/examples/*.iron)
   llms/stdlib/<mod>.md   one page per stdlib module (src/stdlib/<mod>.iron)
@@ -62,6 +62,7 @@ RAYLIB = REPO / "docs" / "raylib.md"
 SIMD = REPO / "docs" / "simd.md"
 ML = REPO / "docs" / "ml.md"
 FOREIGN = REPO / "docs" / "foreign-libraries.md"
+FAILURE = REPO / "docs" / "handling-failure.md"
 SITE_PAGES = REPO / "docs" / "site" / "src" / "site.ts"
 EXAMPLES_DIR = REPO / "docs" / "examples"
 STDLIB_DIR = REPO / "src" / "stdlib"
@@ -99,6 +100,7 @@ CORE_MODULES = {
     "filehandle": "Low-level file handles",
     "ptr": "Raw pointers for FFI",
     "hashable": "Hashable interface for map keys",
+    "tls": "TlsError: why a TLS operation failed, carried by the errors of http and websocket",
     "hint": "Hint.black_box to keep values from being optimized away",
     "map": "Map[K, V]: hash table (put, get, get_or, has, remove, keys, values)",
     "set": "Set[T]: hash set (add, has, remove, values)",
@@ -181,7 +183,7 @@ def unlisted() -> list[str]:
         if path.stem not in listed:
             errors.append(f"src/stdlib/{path.name} has no llms page: add it to a module list in scripts/build_llms.py")
     published = {p.name for p in (MANUAL, NETWORKING, JSON_GUIDE, CRYPTO, BORROW, MYSQL, PROJECTS,
-                                  RAYLIB, SIMD, ML, FOREIGN)}
+                                  RAYLIB, SIMD, ML, FOREIGN, FAILURE)}
     for source in re.findall(r"source: '([^']+\.md)'", SITE_PAGES.read_text(encoding="utf-8")):
         if source not in published:
             errors.append(f"docs/{source} is a page of the site with no llms copy: add it to scripts/build_llms.py")
@@ -242,6 +244,10 @@ def llms_txt() -> str:
              "binary data as String, hashing, HMAC and request signing, key "
              "derivation, password hashing, random numbers, authenticated "
              "encryption, RSA-OAEP, hex and base64"),
+        link("llms/handling-failure.md", "Handling failure guide",
+             "optionals, `Result` and panics; returning a `Result`, handling "
+             "it with `match`, fallbacks, error enums, where to handle errors "
+             "(HTML version at /handling-failure/)"),
         link("llms/borrow-checking.md", "Borrow checking guide",
              "the optional compile-time memory check: turning it on, reading "
              "its diagnostics, fixing the common reports, `--report-borrow`"),
@@ -288,7 +294,8 @@ def llms_txt() -> str:
 
 def llms_full_txt(pages: dict[str, str]) -> str:
     order = ["llms/reference.md", "llms/iron.md", "llms/networking.md",
-             "llms/json.md", "llms/crypto.md", "llms/borrow-checking.md",
+             "llms/json.md", "llms/crypto.md", "llms/handling-failure.md",
+             "llms/borrow-checking.md",
              "llms/mysql.md", "llms/guide.md",
              "llms/simd.md", "llms/foreign-libraries.md",
              "llms/raylib.md"]
@@ -316,6 +323,7 @@ def build(site: Path) -> list[str]:
         "llms/simd.md": guide(SIMD),
         "llms/ml.md": guide(ML),
         "llms/foreign-libraries.md": guide(FOREIGN),
+        "llms/handling-failure.md": guide(FAILURE),
         "llms/raylib.md": guide(RAYLIB),
         "llms/examples.md": examples_page(),
     }

@@ -18,9 +18,9 @@ func parse_row(row: String) -> Result[Trade, String] {
         Result.Ok(n) -> qty = n
         Result.Err(_) -> return Result.Err("quantity '{cols[2].trim()}' is not a number")
     }
-    match cols[3].to_int() {
-        Result.Ok(price) -> return Result.Ok(Trade(cols[0].trim(), cols[1].trim(), qty, price, false))
-        Result.Err(_) -> return Result.Err("price '{cols[3].trim()}' is not a number")
+    return match cols[3].to_int() {
+        Result.Ok(price) -> Result.Ok(Trade(cols[0].trim(), cols[1].trim(), qty, price, false))
+        Result.Err(_) -> Result.Err("price '{cols[3].trim()}' is not a number")
     }
 }
 

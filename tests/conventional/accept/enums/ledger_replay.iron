@@ -86,9 +86,9 @@ func replay(var ledger: Map[String, Int], events: [Event]) -> Summary {
 }
 
 func show(s: Summary) -> String {
-    match s {
-        Summary.Clean(n) -> return "clean, {n} events"
-        Summary.WithErrors(ok, bad) -> return "{ok} applied, {bad} skipped"
+    return match s {
+        Summary.Clean(n) -> "clean, {n} events"
+        Summary.WithErrors(ok, bad) -> "{ok} applied, {bad} skipped"
     }
 }
 

@@ -63,11 +63,11 @@ func check(text: String) -> Verdict {
 }
 
 func show(v: Verdict) -> String {
-    match v {
-        Verdict.Balanced(depth) -> return "balanced, depth {depth}"
-        Verdict.Unexpected(ch, at) -> return "unexpected '{ch}' at {at}"
-        Verdict.Mismatch(open, close, at) -> return "'{open}' closed by '{close}' at {at}"
-        Verdict.Unclosed(ch, n) -> return "'{ch}' never closed ({n} open)"
+    return match v {
+        Verdict.Balanced(depth) -> "balanced, depth {depth}"
+        Verdict.Unexpected(ch, at) -> "unexpected '{ch}' at {at}"
+        Verdict.Mismatch(open, close, at) -> "'{open}' closed by '{close}' at {at}"
+        Verdict.Unclosed(ch, n) -> "'{ch}' never closed ({n} open)"
     }
 }
 

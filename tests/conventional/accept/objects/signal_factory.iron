@@ -73,9 +73,9 @@ object Level impl Model {
 
 // A parameter of a specification line, or null when it is not a number.
 func parameter(word: String) -> Int? {
-    match word.to_int() {
-        Result.Ok(n) -> return n
-        Result.Err(_) -> return null
+    return match word.to_int() {
+        Result.Ok(n) -> n
+        Result.Err(_) -> null
     }
 }
 

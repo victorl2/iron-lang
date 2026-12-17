@@ -8,8 +8,10 @@ import {Section} from '@astryxdesign/core/Section';
 import {HStack, VStack} from '@astryxdesign/core/Stack';
 import {Tab, TabList} from '@astryxdesign/core/TabList';
 import {Heading, Text} from '@astryxdesign/core/Text';
+import {Link} from '@astryxdesign/core/Link';
 import nativeCollections from '@repo/docs/examples/native_collections.iron?raw';
 import nativeComptime from '@repo/docs/examples/native_comptime.iron?raw';
+import nativeFailure from '@repo/docs/examples/native_failure.iron?raw';
 import nativeConcurrency from '@repo/docs/examples/native_concurrency.iron?raw';
 import nativeMemory from '@repo/docs/examples/native_memory.iron?raw';
 import httpService from '../../content/samples/http_service.iron?raw';
@@ -173,6 +175,34 @@ const FEATURES: Feature[] = [
     output: 'iron=3\nmap=1\nset=1\ndistinct=3 has2=true has9=false',
   },
   {
+    id: 'failure',
+    tab: 'Failure',
+    title: 'Failure is a value',
+    body: (
+      <>
+        No exceptions: a function that can fail returns a <Code>Result</Code>, and the caller cannot read the value
+        without having looked at the failure. <Link href="/handling-failure/">Handling failure</Link> is the guide.
+      </>
+    ),
+    points: [
+      <>
+        <Code>T?</Code> for a value that may be absent, <Code>Result[T, E]</Code> for an operation that can fail, a
+        panic for a broken invariant
+      </>,
+      <>
+        <Code>match</Code> must cover <Code>Ok</Code> and <Code>Err</Code>, and the error is an enum that keeps the
+        cause
+      </>,
+      <>
+        A fallback is asked for by name: <Code>value_or</Code>, <Code>to_int_or</Code>
+      </>,
+    ],
+    file: 'failure.iron',
+    code: nativeFailure,
+    example: 'native_failure',
+    output: '250 lots\n2500 is over the limit\n25o is not a number',
+  },
+  {
     id: 'networking',
     tab: 'Networking',
     title: 'Networking, batteries included',
@@ -212,7 +242,7 @@ const HIDDEN = {display: 'none'} as const;
 /** Whether the page runs script never changes, so nothing is subscribed. */
 const subscribeToNothing = () => () => {};
 
-/** The five features: tabs once the page runs, and all five in order in the static copy. */
+/** The features: tabs once the page runs, and all of them in order in the static copy. */
 function Features() {
   const [active, setActive] = useState(FEATURES[0].id);
   const isInteractive = useSyncExternalStore(

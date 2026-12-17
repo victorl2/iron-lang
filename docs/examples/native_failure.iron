@@ -1,0 +1,30 @@
+enum OrderError {
+    BadQuantity(String, ParseError),
+    TooLarge(Int),
+}
+
+func quantity(text: String) -> Result[Int, OrderError] {
+    match text.to_int() {
+        Result.Ok(n) -> {
+            if n > 1000 {
+                return Result.Err(OrderError.TooLarge(n))
+            }
+            return Result.Ok(n)
+        }
+        Result.Err(why) -> return Result.Err(OrderError.BadQuantity(text, why))
+    }
+}
+
+func main() {
+    for text in ["250", "2500", "25o"] {
+        match quantity(text) {
+            Result.Ok(n) -> println("{n} lots")
+            Result.Err(e) -> {
+                match e {
+                    OrderError.TooLarge(n) -> println("{n} is over the limit")
+                    OrderError.BadQuantity(what, _) -> println("{what} is not a number")
+                }
+            }
+        }
+    }
+}

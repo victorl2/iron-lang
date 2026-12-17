@@ -18,11 +18,10 @@ func validate(o: Order, cash: Int) -> Result[Int, String] {
 }
 
 func report(r: Result[Int, String]) -> String {
-    match r {
-        Result.Ok(cost) -> return "accepted, reserves {cost}"
-        Result.Err(why) -> return "rejected, {why}"
+    return match r {
+        Result.Ok(cost) -> "accepted, reserves {cost}"
+        Result.Err(why) -> "rejected, {why}"
     }
-    return "?"
 }
 
 func main() {
