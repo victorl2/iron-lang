@@ -295,7 +295,12 @@ _ml = []
 def ml_installed(ironc):
     if not _ml:
         rc, out, err = sh([ironc, 'ml', 'status'], 300)
-        _ml.append(rc == 0 and re.search(r'^selected: .*installed', out + err, re.M) is not None)
+        # ("selected: cpu (...), installed": the line of a backend that is
+        # not there ends "not installed: the next build that imports ml
+        # installs it", which the pattern took for installed until #2243, so
+        # on macOS the program was built, the download failed and the test
+        # with it.)
+        _ml.append(rc == 0 and re.search(r'^selected: .*, installed$', out + err, re.M) is not None)
     return _ml[0]
 
 

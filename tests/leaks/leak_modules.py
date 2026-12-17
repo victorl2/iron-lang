@@ -2270,12 +2270,16 @@ udp.add('recv_truncated', '''
     }
     return n
 ''')
+# 8192 bytes: the largest round size every system sends. macOS refuses a
+# datagram over 9216 bytes by default (net.inet.udp.maxdgram, docs/networking.md),
+# so the 32768 this sent never left there and the receiver waited for a
+# peer that was not coming (#2243).
 udp.add('recv_large', '''
     val (s, e) = udp_of(Net.udp_bind("127.0.0.1", 0))
-    val se = done(Net.udp_sendto_v4(s, "0123456789abcdef".repeat(2048), loopback(), UDP.port, 1000))
+    val se = done(Net.udp_sendto_v4(s, "0123456789abcdef".repeat(512), loopback(), UDP.port, 1000))
     val p = expect_packet(65536)
     UdpSocket.close(s)
-    return e + se + 32768 - p.data.byte_len()
+    return e + se + 8192 - p.data.byte_len()
 ''')
 udp.add('recv_timeout', '''
     val (p, pe) = packet_of(UdpSocket.recvfrom(UDP.receiver, 2048, 1))
