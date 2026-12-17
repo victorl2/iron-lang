@@ -1,0 +1,18 @@
+-- B3 (#2204): as for_element_by_view_function, with a lambda that calls the
+-- function that makes the change.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xs: [String] = [name(1), name(2)]
+func chg() {
+    xs[0] = name(8)
+    xs[1] = name(9)
+}
+func each(v: View[String], f: func() -> Void) {
+    for s in v {
+        f()
+        println(s.upper())
+    }
+}
+//iron:borrow
+func main() {
+    each(xs.view(), func() { chg() })
+}

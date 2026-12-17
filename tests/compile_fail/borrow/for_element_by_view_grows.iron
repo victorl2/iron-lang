@@ -1,0 +1,15 @@
+-- B3 (#2204): the list is added to by a function the body calls. A view
+-- does not pin its list, so nothing stops this at run time: the loop goes
+-- on in the buffer the list left.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xs: [String] = [name(1), name(2)]
+func grow() {
+    for i in range(100) { xs.push(name(i)) }
+}
+//iron:borrow
+func main() {
+    for s in xs.view() {
+        grow()
+        println(s.upper())
+    }
+}

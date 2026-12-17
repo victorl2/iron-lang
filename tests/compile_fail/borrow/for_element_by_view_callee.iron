@@ -1,0 +1,16 @@
+-- B3 (#2204): a loop over a view of a list reads the elements where the list
+-- has them, so it holds the list as a loop over the list does. A function
+-- the body calls replaces the elements.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xs: [String] = [name(1), name(2)]
+func chg() {
+    xs[0] = name(8)
+    xs[1] = name(9)
+}
+//iron:borrow
+func main() {
+    for s in xs.view() {
+        chg()
+        println(s.upper())
+    }
+}

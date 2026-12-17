@@ -1,0 +1,23 @@
+-- B3 (#2204): a method loops over a view of a list of its receiver and
+-- calls a function that replaces the elements through a global: only the
+-- call on that global is wrong.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Book {
+    var items: [String]
+    init() { self.items = [name(1), name(2)] }
+    func walk() {
+        for s in self.items.view() {
+            chg()
+            println(s.upper())
+        }
+    }
+}
+var book: Book = Book()
+func chg() {
+    book.items[0] = name(8)
+    book.items[1] = name(9)
+}
+//iron:borrow
+func main() {
+    book.walk()
+}

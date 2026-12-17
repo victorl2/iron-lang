@@ -1,0 +1,11 @@
+-- B3 (#2204): the loop is over the list, and the element is written through
+-- a writable view of it taken in the body. An error on every build.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func main() {
+    var ys = [name(1), name(2)]
+    for s in ys {
+        ys.view_mut()[0] = name(8)
+        ys.view_mut()[1] = name(9)
+        println(s.upper())
+    }
+}

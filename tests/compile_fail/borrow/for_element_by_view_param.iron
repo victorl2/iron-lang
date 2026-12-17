@@ -1,0 +1,19 @@
+-- B3 (#2204): the loop is the callee's, over a view it is given, and the
+-- callee replaces the elements of a global: only the call knows that the
+-- view is a view of that global.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xs: [String] = [name(1), name(2)]
+func chg() {
+    xs[0] = name(8)
+    xs[1] = name(9)
+}
+func walk(v: View[String]) {
+    for s in v {
+        chg()
+        println(s.upper())
+    }
+}
+//iron:borrow
+func main() {
+    walk(xs.view())
+}

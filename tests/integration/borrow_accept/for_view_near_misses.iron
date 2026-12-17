@@ -1,0 +1,112 @@
+-- B3 (#2204): near misses of the hold a loop over a view has on the list it
+-- is a view of. Nothing here gives back memory the loop variable refers to
+-- or moves the buffer the view points into: the change is made to another
+-- list, a number is written, the view is of a copy, the loop is over
+-- indices, or the change comes after the loop.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+
+var xs: [String] = [name(1), name(2)]
+var other: [String] = [name(3), name(4)]
+var ns: [Int] = [1, 2, 3]
+var fixed_ns: [Int; 3] = [1, 2, 3]
+
+func change_other() {
+    other[0] = name(8)
+    other.push(name(9))
+}
+func bump() {
+    ns[0] += 1
+    fixed_ns[1] = 7
+}
+func grow_ns() {
+    for i in range(40) { ns.push(i) }
+}
+func change_xs() {
+    xs[0] = name(8)
+    xs[1] = name(9)
+}
+
+-- The callee's loop over a view it is given, and a change of another list.
+func walk(v: View[String]) -> Int {
+    var total = 0
+    for s in v {
+        change_other()
+        total += s.len()
+    }
+    return total
+}
+
+-- A number written through a writable view the function is given.
+func set_first(m: ViewMut[Int], n: Int) {
+    m[0] = n
+}
+
+func each(v: View[String], f: func() -> Void) -> Int {
+    var total = 0
+    for s in v {
+        f()
+        total += s.len()
+    }
+    return total
+}
+
+func main() {
+    var total = 0
+    -- Another list is changed.
+    for s in xs.view() {
+        change_other()
+        total += s.len()
+    }
+    total += walk(xs)
+    total += walk(xs.view().slice(0, 1))
+    total += each(xs, change_other)
+    total += each(xs.view(), func() { change_other() })
+    println("{total} {other.len()}")
+
+    -- Numbers: an element that is replaced gives nothing back.
+    var sum = 0
+    for n in ns.view() {
+        bump()
+        sum += n
+    }
+    for n in fixed_ns.view() {
+        bump()
+        sum += n
+    }
+    var ms = [1, 2, 3]
+    val m = ms.view_mut()
+    for n in m {
+        m[0] = n + 10
+        sum += n
+    }
+    for n in ms {
+        set_first(ms.view_mut(), n)
+        sum += n
+    }
+    println("{sum} {ns[0]} {ms[0]}")
+
+    -- The view is of a copy, which the function that changes `xs` does not
+    -- reach.
+    val mine = xs.copy()
+    var seen = 0
+    for s in mine.view() {
+        change_xs()
+        seen += s.upper().len()
+    }
+    -- A list made from the view is another list: `ns` may grow.
+    for n in ns.view().to_list() {
+        grow_ns()
+        seen += n
+    }
+    -- Over indices, the element is read where it is.
+    val v = xs.view()
+    for i in range(v.len()) {
+        seen += v[i].upper().len()
+    }
+    -- After the loop.
+    for s in xs.view() {
+        seen += s.len()
+    }
+    change_xs()
+    println("{seen} {xs[0]}")
+}

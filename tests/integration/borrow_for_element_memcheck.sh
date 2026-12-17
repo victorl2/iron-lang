@@ -25,13 +25,17 @@
 #     taken on the element, are enough (#2136). The checker still rejects
 #     it. Built without the hint it runs to its end with no memory error
 #     and no leak.
-#   borrow_accept/for_element_near_misses.iron   accepted in the three
-#       modes, prints its expected output and runs without a memory error
-#       or a leak.
+#     for_element_by_view_* and for_element_view_* are the same for a loop
+#     over a view of the list and for an element written through a
+#     writable view (#2204).
+#   borrow_accept/for_element_near_misses.iron, for_view_near_misses.iron
+#       accepted in the three modes, print their expected output and run
+#       without a memory error or a leak.
 #   borrow_for_element_gaps/*.iron   what the rule does not follow (a
 #       method called through an interface, a function value, a `shared`
-#       list kept in a field): accepted with strict, and the program reads
-#       freed memory. When one comes to be rejected this fails: move the
+#       list kept in a field, a view kept in a `var`, the bytes of a
+#       String): accepted with strict, and the program reads freed
+#       memory. When one comes to be rejected this fails: move the
 #       fixture to compile_fail/borrow.
 # Usage: borrow_for_element_memcheck.sh IRONC_BIN TESTS_DIR
 set -uo pipefail
@@ -85,25 +89,27 @@ for f in "${TESTS}"/compile_fail/borrow/for_element_*.iron; do
         { [ "${rc}" -eq 134 ] && grep -q 'index out of bounds' "${work}/${name}.vg"; } ||
         { cat "${work}/${name}.vg"; fail "no failure at run time (exit ${rc}): ${f}"; }
 done
-[ "${always}" -ge 22 ] || fail "only ${always} fixtures that are errors on every build"
-[ "${called}" -ge 15 ] || fail "only ${called} fixtures of a change made by a callee"
+[ "${always}" -ge 25 ] || fail "only ${always} fixtures that are errors on every build"
+[ "${called}" -ge 30 ] || fail "only ${called} fixtures of a change made by a callee"
 [ "${kept}" -eq 2 ] || fail "${kept} fixtures said to be kept in a default build, expected 2"
 
-f="${TESTS}/integration/borrow_accept/for_element_near_misses.iron"
-[ -f "${f}" ] || fail "missing fixture: ${f}"
-for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
-    out="$("${IRONC}" check "${f}" ${mode} 2>&1)" || { echo "${out}"; fail "rejected (${mode:-default}): ${f}"; }
-done
-for flavor in "" "--release"; do
-    (cd "${work}" && "${IRONC}" build ${flavor} "${f}" -o near.bin > near.log 2>&1) ||
-        { cat "${work}/near.log"; fail "does not build (${flavor:-default}): ${f}"; }
-    valgrind -q --error-exitcode=77 --leak-check=full --errors-for-leak-kinds=definite \
-        "${work}/near.bin" > "${work}/near.out" 2> "${work}/near.vg"
-    rc=$?
-    [ "${rc}" -eq 0 ] && [ ! -s "${work}/near.vg" ] ||
-        { cat "${work}/near.vg"; fail "memory error, leak or failure at run time (${flavor:-default}, exit ${rc}): ${f}"; }
-    cmp -s "${work}/near.out" "${f%.iron}.expected" ||
-        { diff "${work}/near.out" "${f%.iron}.expected"; fail "unexpected output (${flavor:-default}): ${f}"; }
+for near in for_element_near_misses for_view_near_misses; do
+    f="${TESTS}/integration/borrow_accept/${near}.iron"
+    [ -f "${f}" ] || fail "missing fixture: ${f}"
+    for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
+        out="$("${IRONC}" check "${f}" ${mode} 2>&1)" || { echo "${out}"; fail "rejected (${mode:-default}): ${f}"; }
+    done
+    for flavor in "" "--release"; do
+        (cd "${work}" && "${IRONC}" build ${flavor} "${f}" -o near.bin > near.log 2>&1) ||
+            { cat "${work}/near.log"; fail "does not build (${flavor:-default}): ${f}"; }
+        valgrind -q --error-exitcode=77 --leak-check=full --errors-for-leak-kinds=definite \
+            "${work}/near.bin" > "${work}/near.out" 2> "${work}/near.vg"
+        rc=$?
+        [ "${rc}" -eq 0 ] && [ ! -s "${work}/near.vg" ] ||
+            { cat "${work}/near.vg"; fail "memory error, leak or failure at run time (${flavor:-default}, exit ${rc}): ${f}"; }
+        cmp -s "${work}/near.out" "${f%.iron}.expected" ||
+            { diff "${work}/near.out" "${f%.iron}.expected"; fail "unexpected output (${flavor:-default}): ${f}"; }
+    done
 done
 
 gaps=0

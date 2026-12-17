@@ -1,0 +1,16 @@
+-- B3 (#2204): an element written through a writable view is an element of
+-- the list written. The loop is over the list, the write is in a function
+-- that is given the view.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func setv(m: ViewMut[String]) {
+    m[0] = name(8)
+    m[1] = name(9)
+}
+//iron:borrow
+func main() {
+    var ys = [name(1), name(2)]
+    for s in ys {
+        setv(ys.view_mut())
+        println(s.upper())
+    }
+}

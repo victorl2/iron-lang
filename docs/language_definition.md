@@ -5522,6 +5522,16 @@ under another (as for the other changes of this section) is `E0377` where
 borrow checking is on. The rule does not wait for the loop variable to be
 read again.
 
+A view is a view of a list, and both rules of this section see the list
+through it. A loop over `xs.view()`, `xs.view_mut()`, a slice of one, a
+`val` bound to one (or a `var` that is never assigned) or the result of a
+function that was given one holds `xs` as a loop over `xs` does: the loop variable is the element as it sits
+in `xs`. A function that loops over a view parameter holds what the call
+gives it a view of. An element assigned through a writable view
+(`m[i] = v` with `m` a `ViewMut` of `xs`) is an element of `xs` assigned.
+A change of the source of a live view that names the source is `E0370`
+already (section 2.3.1) and is reported once, as that.
+
 <!-- doctest-expect-error: E0377 -->
 ```iron
 object Order {
@@ -7342,6 +7352,14 @@ body. It is not a proof about the program, for these reasons:
     over a list is accepted when such a value changes the list, and stops
     at the list's run-time check; a task that calls one is accepted when
     it touches a global another thread writes, which is a data race. -->
+<!-- unreleased -->
+  - A view that is not named by one list (6.9.7): a `var` view that is
+    assigned, the bytes of a String (`s.bytes()`), `spare()`, and the
+    result of a function value. A loop over one holds nothing, and a view
+    that is not looped over holds nothing either: a function that changes
+    a global list or String while the caller has a view of it is accepted,
+    and the view is read after its buffer was freed.
+<!-- /unreleased -->
   - A second name of an object that is not a followed copy of a handle
     (6.9.7): a local copy of a global `var` handle when a statement after
     it in its block may assign the global, awaits a task, or mentions the

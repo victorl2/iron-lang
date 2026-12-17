@@ -61,6 +61,7 @@
 #include "analyzer/borrow_operands.h"
 #include "analyzer/borrow_summary.h"
 #include "analyzer/borrow_stub.h"
+#include "analyzer/intrinsics.h"
 #include "analyzer/method_index.h"
 #include "analyzer/scope.h"
 #include "analyzer/types.h"
@@ -142,6 +143,8 @@ typedef struct {
     int              later;         /* lambdas and tasks entered that run at another time */
     BoundWalk        bound;         /* lambdas bound to a `val`, read where they run */
 } Structural;
+
+static bool already_e0370(const Structural *c, const Iron_Node *at);
 
 /* ── Types ───────────────────────────────────────────────────────────────── */
 
@@ -262,8 +265,111 @@ static const char ELEMENT[] = "[..]";
 static bool is_element_step(const char *step) { return step == ELEMENT; }
 
 static bool place_of(const Iron_Node *e, Place *out);
+static const Iron_FuncDecl *direct_callee(const Iron_CallExpr *ce);
 static bool global_copy_followed(const Iron_Node *copy_decl, const Iron_Symbol *copy,
                                  const Iron_Symbol *global);
+
+static bool is_view(const Iron_Type *t) { return t && t->kind == IRON_TYPE_VIEW; }
+static bool view_var_is_bound_once(const Iron_Node *decl);
+
+/* What a view is a view of (#2204). A view is two words, a pointer into the
+ * buffer of its source and a length: a loop over it reads the elements
+ * where the source has them, and a write through a `ViewMut` is a write of
+ * the source's element. So a view-typed expression is named by its source:
+ *
+ *   - `xs.view()`, `xs.view_mut()`: `xs`; `v.slice(a, b)`, `m.as_view()`:
+ *     what `v` or `m` is a view of;
+ *   - a local `val v = <view>`: what its initializer is a view of (a `val`
+ *     is never given another view), and a local `var` that nothing in the
+ *     program assigns or gives to a `var` parameter
+ *     (view_var_is_bound_once);
+ *   - a call of a function or a method the program names that returns a
+ *     view: its one view or list argument, which is where the result comes
+ *     from (E0369, view_check.c);
+ *   - a view parameter: the parameter itself, which the caller's argument
+ *     is placed for (effect_place).
+ *
+ * The result is an expression that is not a view (the list or the array),
+ * or a parameter of a view type. NULL when the source is not one of these:
+ * a `var` view that is assigned, which is a view of one list or another; the bytes of a String or
+ * of a builder and `spare()`, which no list holds; the result of a
+ * function value; a view chosen by an `if` or a `match`. Nothing is held
+ * for those (see "Not followed" in BORROW-CHECK.md). */
+/* The element type of what a `for` loop is over: a list, or a view. */
+static const Iron_Type *loop_elem(const Iron_Type *t) {
+    return is_view(t) ? t->view.elem : reached(t)->array.elem;
+}
+
+static const Iron_Node *view_origin(const Iron_Node *e) {
+    for (int steps = 0; e && steps < 32; steps++) {
+        if (!is_view(expr_type(e))) return e;
+        Iron_Node **args = NULL;
+        int count = 0;
+        if (e->kind == IRON_NODE_METHOD_CALL) {
+            const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)e;
+            if (mc->intrinsic == IRON_INTR_LIST_VIEW || mc->intrinsic == IRON_INTR_LIST_VIEW_MUT ||
+                mc->intrinsic == IRON_INTR_VIEW_SLICE || mc->intrinsic == IRON_INTR_VIEW_AS_READ) {
+                e = mc->object;
+                continue;
+            }
+            if (mc->intrinsic != IRON_INTR_NONE) return NULL;
+            args = mc->args;
+            count = mc->arg_count;
+        } else if (e->kind == IRON_NODE_CALL) {
+            const Iron_CallExpr *ce = (const Iron_CallExpr *)e;
+            if (!direct_callee(ce)) return NULL;
+            args = ce->args;
+            count = ce->arg_count;
+        } else if (e->kind == IRON_NODE_IDENT) {
+            const Iron_Symbol *sym = ((const Iron_Ident *)e)->resolved_sym;
+            const Iron_Node *d = sym ? sym->decl_node : NULL;
+            if (d && d->kind == IRON_NODE_PARAM) return e;
+            if (d && d->kind == IRON_NODE_VAR_DECL) {
+                /* A `var` that nothing assigns is bound once, as a `val`. */
+                const Iron_VarDecl *vd = (const Iron_VarDecl *)d;
+                if (vd->is_global || !vd->init || !view_var_is_bound_once(d)) return NULL;
+                e = vd->init;
+                continue;
+            }
+            if (!d || d->kind != IRON_NODE_VAL_DECL) return NULL;
+            const Iron_ValDecl *vd = (const Iron_ValDecl *)d;
+            if (vd->binding_count > 0 || vd->is_global || !vd->init) return NULL;
+            e = vd->init;
+            continue;
+        } else {
+            return NULL;
+        }
+        /* The one view, list or String argument the result borrows. */
+        const Iron_Node *source = NULL;
+        for (int i = 0; i < count; i++) {
+            const Iron_Type *t = args[i] ? expr_type(args[i]) : NULL;
+            if (!t || (t->kind != IRON_TYPE_VIEW && t->kind != IRON_TYPE_STRING &&
+                       t->kind != IRON_TYPE_ARRAY))
+                continue;
+            if (source) return NULL;
+            source = args[i];
+        }
+        if (!source) return NULL;
+        e = source;
+    }
+    return NULL;
+}
+
+/* The list or the array a view-typed expression is a view of, when B3 can
+ * name it: view_origin(), which must be a list or an array (not a String),
+ * or a view parameter, which is a view of a list of the caller's that this
+ * function cannot see and is taken as a growable one, the kind that moves.
+ * `*fixed`: an array of fixed size or a bounded vector. */
+static const Iron_Node *view_list(const Iron_Node *e, bool *fixed) {
+    const Iron_Node *o = view_origin(e);
+    const Iron_Type *t = o ? expr_type(o) : NULL;
+    *fixed = false;
+    if (!t) return NULL;
+    if (is_view(t)) return o;
+    if (t->kind != IRON_TYPE_ARRAY) return NULL;
+    *fixed = t->array.size >= 0;
+    return o;
+}
 
 /* The variable of `for g in xs`, with `xs` a list or an array whose
  * elements are stored in place and that has a place of its own: `g` is
@@ -277,12 +383,22 @@ static bool loop_variable_place(const Iron_Ident *id, Place *out) {
         strcmp(fs->var_name, id->name) != 0)
         return false;
     const Iron_Type *t = expr_type(fs->iterable);
-    if (!t || t->kind != IRON_TYPE_ARRAY || is_handle(t->array.elem) ||
-        (t->array.elem && t->array.elem->kind == IRON_TYPE_NULLABLE))
+    const Iron_Type *elem;
+    bool fixed;
+    if (is_view(t)) {
+        /* A loop over a view reads the elements of what it is a view of. */
+        if (!view_list(fs->iterable, &fixed)) return false;
+        elem = t->view.elem;
+    } else if (t && t->kind == IRON_TYPE_ARRAY) {
+        elem = t->array.elem;
+        fixed = t->array.size >= 0;
+    } else {
         return false;
+    }
+    if (is_handle(elem) || (elem && elem->kind == IRON_TYPE_NULLABLE)) return false;
     if (!place_of(fs->iterable, out) || out->depth >= PLACE_MAX) return false;
     out->path[out->depth++] = ELEMENT;
-    if (t->array.size < 0) out->stored = out->depth;
+    if (!fixed) out->stored = out->depth;
     return true;
 }
 
@@ -294,8 +410,15 @@ static bool place_of(const Iron_Node *e, Place *out) {
     const char *rev[PLACE_MAX];
     bool grows[PLACE_MAX];   /* the step is an element of a growable list */
     int depth = 0;
-    while (e && (e->kind == IRON_NODE_FIELD_ACCESS || e->kind == IRON_NODE_INDEX ||
-                 e->kind == IRON_NODE_METHOD_CALL)) {
+    for (;;) {
+        /* A view is named by what it is a view of (view_origin). */
+        if (e && is_view(expr_type(e))) {
+            bool fixed;
+            e = view_list(e, &fixed);
+        }
+        if (!e || (e->kind != IRON_NODE_FIELD_ACCESS && e->kind != IRON_NODE_INDEX &&
+                   e->kind != IRON_NODE_METHOD_CALL))
+            break;
         if (e->kind != IRON_NODE_FIELD_ACCESS) {
             /* `xs[i]`, and `xs.get(i)`, which reads the same element. */
             const Iron_Node *list = NULL;
@@ -307,8 +430,17 @@ static bool place_of(const Iron_Node *e, Place *out) {
                     list = mc->object;
             }
             const Iron_Type *ot = list ? expr_type(list) : NULL;
-            if (!ot || ot->kind != IRON_TYPE_ARRAY || depth >= PLACE_MAX) return false;
-            grows[depth] = ot->array.size < 0;
+            if (!ot || depth >= PLACE_MAX) return false;
+            if (is_view(ot)) {
+                /* `m[i]` with `m` a view: the element of its source. */
+                bool fixed;
+                if (e->kind != IRON_NODE_INDEX || !(list = view_list(list, &fixed))) return false;
+                grows[depth] = !fixed;
+            } else if (ot->kind == IRON_TYPE_ARRAY) {
+                grows[depth] = ot->array.size < 0;
+            } else {
+                return false;
+            }
             rev[depth++] = ELEMENT;
             e = list;
             continue;
@@ -734,7 +866,14 @@ static bool iter_during_visit(Iron_Visitor *v, Iron_Node *n) {
         const Iron_ForStmt *fs = (const Iron_ForStmt *)n;
         const Iron_Type *it = expr_type(fs->iterable);
         bool list = !fs->is_parallel && !fs->is_comptime && (is_growable_list(it) || is_table(it));
-        int at = list ? param_index(x->decl, fs->iterable) : -1;
+        /* A loop over a view: over the parameter it is a view of. */
+        const Iron_Node *over = fs->iterable;
+        if (is_view(it) && !fs->is_parallel && !fs->is_comptime) {
+            bool fixed;
+            over = view_list(fs->iterable, &fixed);
+            list = over && !fixed;
+        }
+        int at = list ? param_index(x->decl, over) : -1;
         arrput(x->loops, at);
         const Iron_Node *own = list && x->depth == 0 && is_self_field(x->decl, fs->iterable)
                                    ? fs->iterable : NULL;
@@ -962,6 +1101,45 @@ static void global_copies_forget(void) {
     g_copy_met = false;
 }
 
+/* The `var` bindings of a view type that the program gives another view:
+ * the target of an assignment, or the operand of an address (an argument
+ * for a `var` parameter). Built on the first `var` view met. */
+static _Thread_local NodeSet *g_view_vars_assigned;   /* stb_ds map */
+static _Thread_local bool     g_view_vars_built;
+
+static void view_vars_forget(void) {
+    hmfree(g_view_vars_assigned);
+    g_view_vars_assigned = NULL;
+    g_view_vars_built = false;
+}
+
+static bool view_var_visit(Iron_Visitor *v, Iron_Node *n) {
+    (void)v;
+    const Iron_Node *target = NULL;
+    if (n->kind == IRON_NODE_ASSIGN) target = ((const Iron_AssignStmt *)n)->target;
+    else if (n->kind == IRON_NODE_UNARY) target = ((const Iron_UnaryExpr *)n)->operand;
+    if (!target || target->kind != IRON_NODE_IDENT) return true;
+    const Iron_Ident *id = (const Iron_Ident *)target;
+    const Iron_Node *d = id->resolved_sym ? id->resolved_sym->decl_node : NULL;
+    if (d && d->kind == IRON_NODE_VAR_DECL && is_view(id->resolved_type))
+        hmput(g_view_vars_assigned, d, 1);
+    return true;
+}
+
+/* Is the local `var` view `decl` given its view once, by its initializer?
+ * Not known without the program: then it is not followed. */
+static bool view_var_is_bound_once(const Iron_Node *decl) {
+    if (!g_effect_program) return false;
+    if (!g_view_vars_built) {
+        g_view_vars_built = true;
+        Iron_Visitor v = { NULL, view_var_visit, NULL };
+        int count = g_effect_program->decl_count + g_effect_program->prelude_decl_count;
+        for (int i = 0; i < count; i++)
+            if (g_effect_program->decls[i]) iron_ast_walk(g_effect_program->decls[i], &v);
+    }
+    return hmgeti(g_view_vars_assigned, decl) < 0;
+}
+
 static bool is_global_var_decl(const Iron_Node *d) {
     return d && d->kind == IRON_NODE_VAR_DECL && ((const Iron_VarDecl *)d)->is_global;
 }
@@ -1110,6 +1288,7 @@ void iron_borrow_structural_begin(const Iron_BorrowSummaries *summaries) {
     iron_borrow_operand_forget();
     global_loops_forget();
     global_copies_forget();
+    view_vars_forget();
     g_effect_program = NULL;
     g_effects = NULL;
     iron_method_index_free(g_methods);
@@ -1249,8 +1428,10 @@ static bool effect_root(const Place *place, const Iron_Node *decl, Effect *e) {
     const Iron_Node *d = sym->decl_node;
     if (d->kind == IRON_NODE_PARAM) {
         const Iron_Param *p = (const Iron_Param *)d;
-        /* A parameter passed by value is the callee's own copy. */
-        if (!p->is_var && !is_handle(p->resolved_type)) return false;
+        /* A parameter passed by value is the callee's own copy. A view is
+         * a view of the caller's list. */
+        if (!p->is_var && !is_handle(p->resolved_type) && !is_view(p->resolved_type))
+            return false;
         for (int i = recv; i < count; i++)
             if (params[i] == d) { e->root = i; return true; }
         return false;
@@ -2222,6 +2403,16 @@ static void global_loops_active(GlobalWalk *x) {
 static bool global_loop_of(const Iron_Node *e, GlobalLoop *out) {
     memset(out, 0, sizeof(*out));
     const Iron_Type *t = e ? expr_type(e) : NULL;
+    if (is_view(t)) {
+        /* A loop over a view of a global list. */
+        bool fixed;
+        if (!view_list(e, &fixed) || fixed || !place_of(e, &out->place) ||
+            !place_is_global(&out->place))
+            return false;
+        out->span = e->span;
+        out->elem = t->view.elem;
+        return true;
+    }
     bool table = is_table(t);
     if (!e || (!table && !is_growable_list(t)) || !place_of(e, &out->place) ||
         !place_is_global(&out->place))
@@ -2632,6 +2823,7 @@ static void note_clashes(Structural *c, const Place *place, const Effect *how, b
         Effect hold;
         if (!place_effect(&h->place, c->decl, &hold)) continue;
         hold.is_table = h->is_table;
+        hold.elem = h->elem;
         clash_add(c, &hold, h->kind, h->fixed, h->span, h->iterator ? h->iterator : c->decl,
                   &change);
     }
@@ -2642,6 +2834,29 @@ static bool element_change(const Place *place, bool replaced, bool owned, const 
 static bool effect_hits(const Effect *e, const Place *place, bool table, const Hold *h);
 static void report_clash(Structural *c, const Iron_Node *call, const Iron_Node *callee,
                          const Clash *k, const Hold *hold);
+
+/* A clash whose hold is a loop of the callee over a view parameter: is the
+ * argument given for it a view of an array of fixed size or of a bounded
+ * vector? The callee could not tell (view_list); the call can, unless the
+ * argument is a view parameter in turn. */
+static bool held_view_of_fixed(const Clash *k, const Iron_Node *call, const Iron_Node *callee) {
+    Iron_Node **params, *body, **args;
+    int count, recv, arg_count;
+    const Iron_Node *receiver;
+    if (k->hold.root < 0 || k->hold.depth != 0) return false;
+    decl_params(callee, &params, &count, &recv, &body);
+    call_args(call, &receiver, &args, &arg_count);
+    if (k->hold.root >= count || count - recv != arg_count || k->hold.root < recv) return false;
+    const Iron_Node *p = params[k->hold.root];
+    const Iron_Node *arg = args[k->hold.root - recv];
+    if (!p || p->kind != IRON_NODE_PARAM || !is_view(((const Iron_Param *)p)->resolved_type) ||
+        !arg)
+        return false;
+    const Iron_Type *t = expr_type(arg);
+    bool fixed = false;
+    if (is_view(t)) return view_list(arg, &fixed) && fixed;
+    return t && t->kind == IRON_TYPE_ARRAY && t->array.size >= 0;
+}
 
 /* The clashes of the callee of `call`, placed in this function. True when
  * a report was made. */
@@ -2660,6 +2875,12 @@ static bool call_clashes(Structural *c, const Iron_Node *call, const Iron_Node *
             continue;
         h.kind = k->kind;
         h.fixed = k->fixed;
+        if (!h.fixed && k->kind == HOLD_FOR && held_view_of_fixed(k, call, callee)) {
+            /* As a loop over the array itself: held when a copy of an
+             * element refers to memory (start_for). */
+            if (!gives_back(k->hold.elem, 0)) continue;
+            h.fixed = true;
+        }
         h.span = k->span;
         h.is_table = k->hold.is_table;
         h.iterator = k->holder;
@@ -2682,7 +2903,8 @@ static bool call_clashes(Structural *c, const Iron_Node *call, const Iron_Node *
         change.inside = k->change.inside;
         change.is_table = table;
         change.cause = k->change.cause;
-        clash_add(c, &hold, k->kind, k->fixed, k->span, k->holder, &change);
+        hold.elem = k->hold.elem;
+        clash_add(c, &hold, k->kind, h.fixed, k->span, k->holder, &change);
     }
     return false;
 }
@@ -2753,6 +2975,7 @@ static void report_element(Structural *c, const Iron_Node *at, const Hold *hold,
                            bool replaced, bool table, bool always) {
     if (c->collect || hmgeti(c->reported, at) >= 0) return;
     hmput(c->reported, at, 1);
+    if (already_e0370(c, at)) return;
     char name[160], msg[400];
     place_text(&hold->place, name, sizeof(name));
     if (hold->iterator) {
@@ -2778,6 +3001,7 @@ static void report_element(Structural *c, const Iron_Node *at, const Hold *hold,
 static void report(Structural *c, const Iron_Node *at, const Hold *hold, const char *what) {
     if (c->collect || hmgeti(c->reported, at) >= 0) return;
     hmput(c->reported, at, 1);
+    if (already_e0370(c, at)) return;
     char name[160], msg[320];
     place_text(&hold->place, name, sizeof(name));
     const char *thing = held_thing(hold);
@@ -2842,6 +3066,7 @@ static void changed(Structural *c, const Iron_Node *at, const Place *place, cons
             if (!(replaced ? is_prefix(place, &h->place) : same || outer)) continue;
             if (c->collect || hmgeti(c->reported, at) >= 0) return;
             hmput(c->reported, at, 1);
+            if (already_e0370(c, at)) return;
             char name[160], msg[320];
             place_text(&h->place, name, sizeof(name));
             snprintf(msg, sizeof(msg),
@@ -2955,6 +3180,24 @@ static bool root_is_stable(const Place *place, Iron_Node *within) {
 static void start_for(Structural *c, Iron_ForStmt *fs) {
     if (fs->is_comptime || !fs->iterable || !fs->body) return;
     const Iron_Type *t = expr_type(fs->iterable);
+    if (is_view(t)) {
+        /* A loop over a view reads the elements where its source has them:
+         * it holds the source as a loop over the source does (#2204). */
+        bool of_fixed;
+        if (!view_list(fs->iterable, &of_fixed)) return;
+        if (of_fixed && !gives_back(t->view.elem, 0)) return;
+        Hold h;
+        memset(&h, 0, sizeof(h));
+        h.fixed = of_fixed;
+        if (!place_of(fs->iterable, &h.place)) return;
+        if (!root_is_stable(&h.place, fs->body)) return;
+        h.kind = HOLD_FOR;
+        h.span = fs->iterable->span;
+        h.elem = t->view.elem;
+        /* Not `plain`: E0346 does not look at a loop over a view. */
+        hmput(c->for_bodies, (const Iron_Node *)fs->body, h);
+        return;
+    }
     bool table = is_table(t);
     /* An array of fixed size and a bounded vector are read in place too:
      * held when a copy of an element refers to memory (element_change). */
@@ -2993,12 +3236,29 @@ static bool already_e0330(const Structural *c, const Hold *hold) {
     return false;
 }
 
+/* The source of a live view changed by name is E0370 on every build
+ * (view_check.c, which runs first), at the statement that makes the change:
+ * a loop over the view holds the same list, and the statement gets no
+ * second error for it. */
+static bool already_e0370(const Structural *c, const Iron_Node *at) {
+    for (int i = 0; c->diags && i < c->diags->count; i++) {
+        const Iron_Diagnostic *d = &c->diags->items[i];
+        if (d->code == IRON_ERR_VIEW_SOURCE && d->span.line >= at->span.line &&
+            d->span.line <= (at->span.end_line ? at->span.end_line : at->span.line) &&
+            (d->span.filename == at->span.filename ||
+             (d->span.filename && at->span.filename &&
+              strcmp(d->span.filename, at->span.filename) == 0)))
+            return true;
+    }
+    return false;
+}
+
 /* A change the callee of `call` makes was found to land on `hold`. */
 static void report_call(Structural *c, const Iron_Node *call, const Iron_Node *callee,
                         const Effect *e, const Hold *hold, const Place *place) {
     if (c->collect || hmgeti(c->reported, call) >= 0) return;
     hmput(c->reported, call, 1);
-    if (already_e0330(c, hold)) return;
+    if (already_e0330(c, hold) || already_e0370(c, call)) return;
     char name[160], who[200], label[480], msg[400], where[320];
     place_text(&hold->place, name, sizeof(name));
     callee_text(callee, who, sizeof(who));
@@ -3091,7 +3351,7 @@ static void report_clash(Structural *c, const Iron_Node *call, const Iron_Node *
                          const Clash *k, const Hold *hold) {
     if (c->collect || hmgeti(c->reported, call) >= 0) return;
     hmput(c->reported, call, 1);
-    if (already_given_twice(c, call)) return;
+    if (already_given_twice(c, call) || already_e0370(c, call)) return;
     char name[160], who[200], label[480], msg[480], where[320];
     place_text(&hold->place, name, sizeof(name));
     callee_text(callee, who, sizeof(who));
@@ -3330,6 +3590,21 @@ static void block_changes(Structural *c, const Iron_Node *n) {
  * calls runs during the call, so the globals it changes are changed while
  * the holds of the call are in force (its parameters are the callee's to
  * fill, and are not followed). */
+/* A view given to `decl`, which iterates it while it runs a function it is
+ * given: the hold on the growable list the view is a view of. A list lent
+ * to a view parameter is such an argument too. */
+static bool view_arg_hold(Structural *c, const Iron_Node *arg, const Iron_Node *decl, Hold *it) {
+    bool fixed;
+    memset(it, 0, sizeof(*it));
+    if (!view_list(arg, &fixed) || fixed || !place_of(arg, &it->place)) return false;
+    it->kind = HOLD_FOR;
+    it->iterator = decl;
+    it->span = arg->span;
+    it->elem = expr_type(arg)->view.elem;
+    it->lambda_depth = c->lambda_depth;
+    return true;
+}
+
 static void function_value_restructures(Structural *c, const Iron_Node *call, const Iron_Node *decl,
                                         Iron_Node **params, int first, int i,
                                         const Hold *own, int own_count) {
@@ -3360,6 +3635,10 @@ static void function_value_restructures(Structural *c, const Iron_Node *call, co
          * held too. */
         const Iron_Type *items = args[j]->kind == IRON_NODE_IDENT ? rc_list_items(t) : NULL;
         if (items && is_growable_list(items)) t = items;
+        if (is_view(t)) {
+            if (view_arg_hold(c, args[j], decl, &it)) arrput(held, it);
+            continue;
+        }
         bool table = is_table(t);
         if ((!table && !is_growable_list(t)) || !place_of(args[j], &it.place) ||
             (it.place.depth > 0 && is_handle(t)))
@@ -3387,7 +3666,7 @@ static void function_value_restructures(Structural *c, const Iron_Node *call, co
         it.iterator = decl;
         it.span = receiver->span;
         it.is_table = is_table(expr_type(under[k]));
-        it.elem = it.is_table ? NULL : reached(expr_type(under[k]))->array.elem;
+        it.elem = it.is_table ? NULL : loop_elem(expr_type(under[k]));
         it.lambda_depth = c->lambda_depth;
         arrput(held, it);
     }
@@ -3635,6 +3914,12 @@ static void start_call(Structural *c, Iron_Node *call) {
              * iterates the list it holds. */
             const Iron_Type *items = args[j]->kind == IRON_NODE_IDENT ? rc_list_items(t) : NULL;
             if (items && is_growable_list(items)) t = items;
+            if (is_view(t)) {
+                if (view_arg_hold(c, args[j], decl, &it) && body &&
+                    root_is_stable(&it.place, body))
+                    arrput(given, it);
+                continue;
+            }
             bool table = is_table(t);
             if ((!table && !is_growable_list(t)) || !place_of(args[j], &it.place)) continue;
             if ((it.place.depth > 0 && is_handle(t)) || !body || !root_is_stable(&it.place, body))
@@ -3665,7 +3950,7 @@ static void start_call(Structural *c, Iron_Node *call) {
             it.iterator = decl;
             it.span = receiver->span;
             it.is_table = is_table(expr_type(own[k]));
-            it.elem = it.is_table ? NULL : reached(expr_type(own[k]))->array.elem;
+            it.elem = it.is_table ? NULL : loop_elem(expr_type(own[k]));
             it.lambda_depth = c->lambda_depth;
             arrput(given, it);
         }
