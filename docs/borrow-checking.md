@@ -156,6 +156,7 @@ func main() {
 9
 ```
 
+<!-- unreleased -->
 **An element replaced in the loop that reads it (`E0377`).** The variable
 of a `for` loop is the element as it sits in the list, so the loop does not
 replace an element that owns memory (a string, a list, an object that
@@ -186,6 +187,7 @@ func main() {
 filled 0
 filled 1
 ```
+<!-- /unreleased -->
 
 **An argument changed by a later argument of the same call (`E0377`).** An
 argument that names a variable, a field or an element is read where it is,
