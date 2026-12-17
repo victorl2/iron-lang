@@ -1032,6 +1032,11 @@ typedef struct {
      * check skips it, and the call is printed in its method form (an
      * instance of a generic is made from the printed template). */
     const char         *result_method;
+    /* With result_method, on the callee of a checked integer conversion
+     * (`n.to_int32()` becomes `__int_to_int32(Int(n))`, #2160): the first
+     * argument is the receiver inside a conversion the checker wrote, and
+     * the method form is printed with the receiver alone. */
+    bool                recv_widened;
 } Iron_Ident;
 
 typedef struct {

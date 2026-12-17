@@ -1,0 +1,20 @@
+fits: 100 at 2550, flags 3
+quantity: too large
+price: too small
+flags: too large
+negative flags: too small
+42 true
+true 0 12
+840000 true
+true true 300
+true -1 18446744073709551615
+true 4000000000
+3
+false 0
+-7 is too small
+-1
+120 -1 -1
+255 true
+17 255 255
+70000 70000
+4 3

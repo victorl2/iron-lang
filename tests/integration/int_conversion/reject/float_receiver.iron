@@ -1,0 +1,6 @@
+-- expect: E0220
+-- Integer types only: a Float converts with Int32(x), which saturates.
+func main() {
+    val x = 2.5
+    println("{x.to_int32().is_ok()}")
+}

@@ -33,7 +33,7 @@ patch object String {
     readonly func char_at(i: Int) -> String {}
     -- The text as a number (manual 9.2). Whitespace around the number is
     -- skipped; anything else that is not entirely a number is an error
-    -- that says why. to_int_or and to_float_or give `default` instead.
+    -- that says why; to_int_or and to_float_or give `default` instead.
     readonly func to_int() -> Result[Int, ParseError] {
         val value = self._parse_int()
         val status = String._parse_status()

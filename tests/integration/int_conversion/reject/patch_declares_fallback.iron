@@ -1,0 +1,11 @@
+-- expect: E0255
+patch object Int32 {
+    readonly func to_uint16_or(default: UInt16) -> UInt16 {
+        return default
+    }
+}
+
+func main() {
+    val n: Int32 = 300
+    println("{n.to_uint16_or(0)}")
+}

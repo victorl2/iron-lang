@@ -109,6 +109,17 @@ if(Python3_FOUND AND IRON_BUILD_LSP)
         PASS_REGULAR_EXPRESSION "take_method OK"
         TIMEOUT 300)
 
+    # The checked integer conversions are offered after `n.`, hover and
+    # show their signature as they are written (#2160).
+    add_test(
+        NAME lsp_int_conversion_methods
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/int_conversion_methods.py
+            $<TARGET_FILE:ironls>)
+    set_tests_properties(lsp_int_conversion_methods PROPERTIES
+        LABELS "smoke;lsp_smoke"
+        PASS_REGULAR_EXPRESSION "int_conversion_methods OK"
+        TIMEOUT 300)
+
     # What one edit costs (#1284, #1288): an `import ml` document and one
     # importing several modules, in instructions (callgrind), not time:
     # 2,839 and 470 million before, 130 and 194 million after (Debug).

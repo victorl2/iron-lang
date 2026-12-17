@@ -24,6 +24,7 @@
  * Narrowing map: stb_ds hash map from symbol name to narrowed type.
  */
 
+#include "analyzer/int_convert.h"
 #include "analyzer/stdlib_private.h"
 #include "analyzer/typecheck.h"
 #include "analyzer/thread_safety.h"
@@ -9122,6 +9123,107 @@ static bool rewrite_result_method(TypeCtx *ctx, Iron_Node *node, Iron_Type *recv
     return true;
 }
 
+/* ── The checked conversions between integer types (#2160) ───────────────
+ *
+ * Every integer type has `to_<type>() -> Result[<Type>, RangeError]` and
+ * `to_<type>_or(default) -> <Type>` for every integer type: `n.to_int32()`,
+ * `n.to_uint8_or(0)`. No integer type declares them (only Int and Int32 can
+ * be patched): each is a call of a function of stdlib/int.iron, which takes
+ * the receiver as an Int, or as a UInt64 when it is a UInt or a UInt64,
+ * whose values an Int does not hold. The method call is rewritten into
+ * that call here, as a method of a Result is. The names, and which of the
+ * functions a program's prelude holds, are in analyzer/int_convert.h. */
+static int int_conversion_method(const char *method, bool *with_default) {
+    return method ? iron_int_convert_method(method, strlen(method), with_default) : -1;
+}
+
+/* `mc` is a method call on a value of the integer type `recv`. When the
+ * method is a checked conversion, rewrite the node in place into the call
+ * of the library function and return 1; return -1, with the error
+ * reported, when it is one called with the wrong number of arguments; 0
+ * for any other method. */
+static int rewrite_int_conversion(TypeCtx *ctx, Iron_Node *node, Iron_Type *recv) {
+    Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)node;
+    bool with_default = false;
+    int which = int_conversion_method(mc->method, &with_default);
+    if (which < 0) return 0;
+    bool wide_unsigned = recv->kind == IRON_TYPE_UINT || recv->kind == IRON_TYPE_UINT64;
+    char fname[48];
+    snprintf(fname, sizeof(fname), "__%s_to_%s%s", wide_unsigned ? "uint" : "int",
+             IRON_INT_CONVERT_TARGETS[which].name, with_default ? "_or" : "");
+    /* Without the library's function (a buffer analyzed with no prelude)
+     * the method is unknown, as every other library method is. */
+    Iron_Symbol *sym = iron_scope_lookup(ctx->global_scope, fname);
+    if (!sym || !sym->decl_node || sym->decl_node->kind != IRON_NODE_FUNC_DECL) return 0;
+    const char *param_type = wide_unsigned ? "UInt64" : "Int";
+    Iron_Symbol *param_sym = iron_scope_lookup(ctx->global_scope, param_type);
+    if (!param_sym || param_sym->sym_kind != IRON_SYM_TYPE) return 0;
+
+    int want = with_default ? 1 : 0;
+    if (mc->arg_count != want) {
+        char msg[256], help[256];
+        snprintf(msg, sizeof(msg), "'%s' expects %d argument(s), got %d", mc->method, want,
+                 mc->arg_count);
+        snprintf(help, sizeof(help),
+                 "n.to_%s() gives a Result[%s, RangeError]; n.to_%s_or(default) gives "
+                 "`default` for a value that does not fit",
+                 IRON_INT_CONVERT_TARGETS[which].name, IRON_INT_CONVERT_TARGETS[which].type,
+                 IRON_INT_CONVERT_TARGETS[which].name);
+        emit_error(ctx, IRON_ERR_ARG_COUNT, mc->span, msg, help);
+        return -1;
+    }
+
+    const char *func = iron_arena_strdup(ctx->arena, fname, strlen(fname));
+    Iron_Ident *callee = ARENA_ALLOC(ctx->arena, Iron_Ident);
+    int argc = mc->arg_count + 1;
+    Iron_Node **args = (Iron_Node **)iron_arena_alloc(ctx->arena, sizeof(Iron_Node *) * (size_t)argc,
+                                                      _Alignof(Iron_Node *));
+    if (!func || !callee || !args) return 0;
+    memset(callee, 0, sizeof(*callee));
+    callee->span = mc->span;
+    callee->kind = IRON_NODE_IDENT;
+    callee->name = func;
+    callee->result_method = mc->method;
+    callee->resolved_sym = sym;
+
+    /* The receiver as the function takes it: `Int(n)`, `UInt64(n)`. Every
+     * integer type but UInt and UInt64 widens to Int, so the conversion
+     * never loses a value. */
+    args[0] = mc->object;
+    if (recv->kind != (wide_unsigned ? IRON_TYPE_UINT64 : IRON_TYPE_INT)) {
+        Iron_Ident *to = ARENA_ALLOC(ctx->arena, Iron_Ident);
+        Iron_CallExpr *widen = ARENA_ALLOC(ctx->arena, Iron_CallExpr);
+        Iron_Node **wargs = (Iron_Node **)iron_arena_alloc(ctx->arena, sizeof(Iron_Node *),
+                                                           _Alignof(Iron_Node *));
+        if (!to || !widen || !wargs) return 0;
+        memset(to, 0, sizeof(*to));
+        to->span = mc->object->span;
+        to->kind = IRON_NODE_IDENT;
+        to->name = param_type;
+        to->resolved_sym = param_sym;
+        wargs[0] = mc->object;
+        memset(widen, 0, sizeof(*widen));
+        widen->span = mc->object->span;
+        widen->kind = IRON_NODE_CALL;
+        widen->callee = (Iron_Node *)to;
+        widen->args = wargs;
+        widen->arg_count = 1;
+        args[0] = (Iron_Node *)widen;
+        callee->recv_widened = true;
+    }
+    for (int i = 0; i < mc->arg_count; i++) args[i + 1] = mc->args[i];
+
+    Iron_Span span = mc->span;
+    Iron_CallExpr *ce = (Iron_CallExpr *)node;
+    memset(mc, 0, sizeof(*mc));
+    ce->span = span;
+    ce->kind = IRON_NODE_CALL;
+    ce->callee = (Iron_Node *)callee;
+    ce->args = args;
+    ce->arg_count = argc;
+    return 1;
+}
+
 /* A call to a user generic function or a construction of a user generic
  * object (`f(x)`, `f[Int](x)`, `C[Int](x)`): request the instance and, once
  * it exists, point the callee at it so the call is checked as an ordinary
@@ -11226,9 +11328,15 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                                        "checked (*T) and unchecked (*unchecked T) pointers do not convert into each other; get an *unchecked T from Box.unwrap()");
                         } else {
                             char msg[256];
+                            /* A method the checker turned into a call
+                             * (`r.value_or(d)`, `n.to_int32_or(d)`) has its
+                             * receiver as the first argument: count the
+                             * arguments as the program wrote them. */
+                            bool as_method = i > 0 && ce->callee->kind == IRON_NODE_IDENT &&
+                                             ((Iron_Ident *)ce->callee)->result_method;
                             snprintf(msg, sizeof(msg),
                                      "argument %d type mismatch: expected '%s', got '%s'",
-                                     i + 1,
+                                     as_method ? i : i + 1,
                                      iron_type_to_string(param_type, ctx->arena),
                                      iron_type_to_string(arg_type, ctx->arena));
                             emit_error(ctx, IRON_ERR_ARG_TYPE, ce->args[i]->span, msg,
@@ -11886,6 +11994,17 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                         break;
                     }
                     return check_expr_node(ctx, node);
+                }
+                /* A checked conversion of an integer (`n.to_int32()`) is
+                 * a call of the library function behind it. */
+                if (rt && iron_type_is_integer(rt) && !receiver_names_type(mc->object)) {
+                    int conv = rewrite_int_conversion(ctx, node, rt);
+                    if (conv > 0) return check_expr_node(ctx, node);
+                    if (conv < 0) {
+                        for (int i = 0; i < mc->arg_count; i++) check_expr(ctx, mc->args[i]);
+                        result = mc->resolved_type = iron_type_make_primitive(IRON_TYPE_ERROR);
+                        break;
+                    }
                 }
                 /* A shared Result has no methods, and a shared enum cannot
                  * be matched either: say so, where the call was otherwise
@@ -20138,6 +20257,23 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
             for (int mi = 0; mi < tmn; mi++) {
                 NameRef nr = { .name = tms[mi]->method_name, .md = tms[mi] };
                 arrput(names, nr);
+            }
+
+            /* A checked conversion of the integer types (`to_int32`,
+             * `to_int32_or`) is a method every integer type already has. */
+            if (strcmp(target, "Int") == 0 || strcmp(target, "Int32") == 0) {
+                for (ptrdiff_t a = 0; a < arrlen(names); a++) {
+                    if (int_conversion_method(names[a].name, NULL) < 0) continue;
+                    char msg[256];
+                    snprintf(msg, sizeof(msg), "conflicting patch definitions for '%s.%s'",
+                             target, names[a].name);
+                    const char *msg_copy = iron_arena_strdup(arena, msg, strlen(msg));
+                    if (!msg_copy) iron_oom_abort("typecheck.c:patch conflict msg");
+                    iron_diag_emit(diags, arena, IRON_DIAG_ERROR, IRON_ERR_PATCH_CONFLICT,
+                                   names[a].md->span, msg_copy,
+                                   "every integer type has this checked conversion "
+                                   "(manual 2.9): give the method another name");
+                }
             }
 
             /* Detect duplicates. Emit at the LATER decl site; cite the

@@ -299,6 +299,7 @@ add_library(iron_compiler STATIC
     src/analyzer/typo_candidate.c
     src/analyzer/stdlib_prepend.c
     src/analyzer/ml_prune.c
+    src/analyzer/int_convert.c
     src/analyzer/stdlib_private.c
     src/analyzer/stdlib_reach.c
     src/cli/iron_import_detect.c
@@ -3262,6 +3263,14 @@ if(Python3_EXECUTABLE)
                 $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
         set_tests_properties(test_result_convention PROPERTIES
             LABELS "stdlib" TIMEOUT 600 PASS_REGULAR_EXPRESSION "result_convention OK")
+        # The checked conversions between integer types, to_int32() and
+        # to_int32_or(default): every pair of types at the ends of both,
+        # the receivers a program writes, and what is rejected (#2160).
+        add_test(NAME test_int_conversion
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/int_conversion.sh
+                $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
+        set_tests_properties(test_int_conversion PROPERTIES
+            LABELS "stdlib" TIMEOUT 600 PASS_REGULAR_EXPRESSION "int_conversion OK")
         # A match that gives a value: subjects, arm forms, positions,
         # program order, ownership, and what is rejected (#2036).
         add_test(NAME test_match_value

@@ -338,6 +338,7 @@ else.
 |---|---|
 | `r.value_or(default)` | the value of the `Ok`, or `default` |
 | `text.to_int_or(0)`, `text.to_float_or(0.0)` | the number, or the fallback when the text is not one |
+| <!-- unreleased -->`n.to_int32_or(0)`, `n.to_uint8_or(255)` | the integer in the narrower type, or the fallback when it does not fit<!-- /unreleased --> |
 | `r.expect("message")` | the value; on an `Err` the program stops with the message |
 | `r.is_ok()`, `r.is_err()` | which of the two it is, for a condition |
 
@@ -360,6 +361,84 @@ anything that comes from outside the program, decide with `match`<!-- unreleased
 pass it up with `try`<!-- /unreleased -->. `value_or` and `expect` give a copy of the value, so
 they are not available for a list, a map or another value that is never
 copied implicitly: use `match`<!-- unreleased --> or `try`<!-- /unreleased --> there.
+
+<!-- unreleased -->
+## A number that may not fit
+
+`Int32(x)` converts an `Int` the program knows to fit; for a value that
+does not fit, the manual does not say what the result is, and the compiler
+warns (`W0601`) where nothing shows that it does. When the value comes from
+outside (a quantity, a count, a length handed to a 32-bit field of a wire
+format or of a C structure), convert it with a checked conversion. Every
+integer type has `to_int32()`, `to_uint8()` and the same for each of the
+other integer types, which return a `Result` whose error is a
+`RangeError` (`TooSmall` or `TooLarge`), and `to_int32_or(default)` and
+its like for a fallback:
+
+| Written | Gives |
+|---|---|
+| `try n.to_int32()` | the `Int32`, or the `RangeError` goes to the caller |
+| `n.to_int32().expect("the quantity fits")` | the `Int32`; the program stops with the message when it does not fit |
+| `n.to_int32_or(0)` | the `Int32`, or the fallback |
+| `match n.to_int32() { ... }` | both cases, with `RangeError.TooSmall` and `RangeError.TooLarge` told apart |
+
+```iron
+enum OrderError {
+    Quantity(Int),
+    Price(Int),
+}
+
+-- What goes on the wire: two 32-bit fields.
+object WireOrder {
+    val quantity: Int32
+    val price_cents: Int32
+}
+
+-- A quantity that wrapped would be another order, so each field says when
+-- it cannot hold its value.
+func encode(quantity: Int, price_cents: Int) -> Result[WireOrder, OrderError] {
+    match quantity.to_int32() {
+        Result.Err(_) -> return Result.Err(OrderError.Quantity(quantity))
+        Result.Ok(q) -> {
+            match price_cents.to_int32() {
+                Result.Err(_) -> return Result.Err(OrderError.Price(price_cents))
+                Result.Ok(p) -> return Result.Ok(WireOrder(q, p))
+            }
+        }
+    }
+}
+
+func main() {
+    match encode(100, 2550) {
+        Result.Ok(order) -> println("quantity {order.quantity} at {order.price_cents}")
+        Result.Err(_) -> println("not sent")
+    }
+    match encode(5000000000, 2550) {
+        Result.Ok(_) -> println("sent")
+        Result.Err(e) -> {
+            match e {
+                OrderError.Quantity(n) -> println("the quantity {n} does not fit the order format")
+                OrderError.Price(n) -> println("the price {n} does not fit the order format")
+            }
+        }
+    }
+    -- A colour channel: a fallback is what the program means.
+    val level = 300
+    println("{level.to_uint8_or(255)}")
+}
+```
+
+```output
+quantity 100 at 2550
+the quantity 5000000000 does not fit the order format
+255
+```
+
+Use `expect` only where a value that does not fit would be a bug in the
+program (a coordinate the layout computed), and `to_..._or` only where the
+fallback is a correct answer (a colour that saturates). For a quantity or
+a price, return the error.
+<!-- /unreleased -->
 
 ## A module's own error enum
 

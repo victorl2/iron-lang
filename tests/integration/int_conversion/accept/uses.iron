@@ -1,0 +1,114 @@
+-- The checked integer conversions where a program writes them: every kind
+-- of receiver, `try`, `match`, `expect`, the fallback, generic functions,
+-- lambdas and fields (#2160).
+
+object Order {
+    val quantity: Int
+    val price_cents: Int
+    val lots: [Int]
+
+    readonly func wire_quantity() -> Result[Int32, RangeError] {
+        return self.quantity.to_int32()
+    }
+
+    readonly func total() -> Int {
+        return self.quantity * self.price_cents
+    }
+}
+
+-- What a wire format takes: 32-bit fields.
+object WireOrder {
+    val quantity: Int32
+    val price_cents: Int32
+    val flags: UInt8
+}
+
+func describe(e: RangeError) -> String {
+    return match e {
+        RangeError.TooSmall -> "too small"
+        RangeError.TooLarge -> "too large"
+    }
+}
+
+-- `try` passes the RangeError on.
+func encode(o: Order, flags: Int) -> Result[WireOrder, RangeError] {
+    val q = try o.wire_quantity()
+    val p = try o.price_cents.to_int32()
+    val f = try flags.to_uint8()
+    return Result.Ok(WireOrder(q, p, f))
+}
+
+func show(label: String, r: Result[WireOrder, RangeError]) {
+    match r {
+        Result.Ok(w) -> println("{label}: {w.quantity} at {w.price_cents}, flags {w.flags}")
+        Result.Err(e) -> println("{label}: {describe(e)}")
+    }
+}
+
+-- In a generic function, whose instances are made from its printed body:
+-- a receiver that is an operation, and one that is widened.
+func scaled[T](tag: T, n: Int16, factor: Int16) -> Int8 {
+    return (n * factor).to_int8_or(-1)
+}
+
+func first_byte[T](items: [T], n: UInt32) -> Result[UInt8, RangeError] {
+    return n.to_uint8()
+}
+
+func byte_of(n: Int) -> UInt8 {
+    return n.to_uint8_or(255)
+}
+
+func main() {
+    show("fits", encode(Order(100, 2550, [1, 2]), 3))
+    show("quantity", encode(Order(5000000000, 2550, []), 3))
+    show("price", encode(Order(100, -5000000000, []), 3))
+    show("flags", encode(Order(100, 2550, []), 256))
+    show("negative flags", encode(Order(100, 2550, []), -1))
+
+    -- Receivers: a literal, a binding, a field, an element, a call, an
+    -- operation, a conversion, a narrower type, an unsigned type.
+    val o = Order(70000, 12, [300, -7, 12])
+    val small: Int16 = 300
+    val wide: UInt64 = 18446744073709551615
+    val word: UInt32 = 4000000000
+    println("{(42).to_int8().expect("a literal that fits")} {o.quantity.to_int16().is_err()}")
+    println("{o.lots[0].to_uint8().is_err()} {o.lots[1].to_uint8_or(0)} {o.lots[2].to_uint8_or(0)}")
+    println("{o.total().to_int32().expect("the total fits")} {(o.quantity * 100000).to_int32().is_err()}")
+    println("{Int(small).to_int8().is_err()} {small.to_int8().is_err()} {small.to_uint16().expect("fits")}")
+    println("{wide.to_int().is_err()} {wide.to_int64_or(-1)} {wide.to_uint().expect("same range")}")
+    println("{word.to_int32().is_err()} {word.to_int().expect("an Int holds a UInt32")}")
+    println("{o.lots.len().to_int32().expect("a length fits")}")
+
+    -- The Result is a value like any other.
+    val r = o.quantity.to_uint16()
+    println("{r.is_ok()} {r.value_or(0)}")
+    match o.lots[1].to_uint32() {
+        Result.Ok(v) -> println("unsigned {v}")
+        Result.Err(e) -> println("-7 is {describe(e)}")
+    }
+    val n = match small.to_int8() {
+        Result.Ok(v) -> Int(v)
+        Result.Err(_) -> -1
+    }
+    println("{n}")
+
+    -- Generic functions and a lambda.
+    println("{scaled("a", 10, 12)} {scaled(1, 10, 13)} {scaled(true, -10, 13)}")
+    println("{first_byte([1.5], 255).expect("fits")} {first_byte(["x"], 256).is_err()}")
+    val clamp_byte = func(v: Int) -> UInt8 { return v.to_uint8_or(255) }
+    println("{clamp_byte(17)} {clamp_byte(1000)} {byte_of(-1)}")
+
+    -- The method on a line of its own, and after a space.
+    val chained = o.quantity
+        .to_uint32()
+        .expect("fits")
+    println("{chained} {o.quantity. to_int64_or(-1)}")
+
+    -- In a loop: an index stored in a narrower element.
+    var parents: [Int32] = []
+    for i in range(4) {
+        parents.push(i.to_int32().expect("an index fits"))
+    }
+    println("{parents.len()} {parents[3]}")
+}

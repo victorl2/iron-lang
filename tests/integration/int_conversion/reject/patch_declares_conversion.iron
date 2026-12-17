@@ -1,0 +1,12 @@
+-- expect: E0255
+-- Every integer type has to_int8 already.
+patch object Int {
+    readonly func to_int8() -> Int8 {
+        return 0
+    }
+}
+
+func main() {
+    val n = 300
+    println("{n.to_int8().is_ok()}")
+}

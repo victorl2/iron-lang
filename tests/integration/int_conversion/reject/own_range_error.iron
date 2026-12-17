@@ -1,0 +1,10 @@
+-- expect: E0201
+-- RangeError is the library's, like ParseError.
+enum RangeError {
+    Low,
+    High,
+}
+
+func main() {
+    println("x")
+}

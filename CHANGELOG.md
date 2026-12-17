@@ -61,6 +61,16 @@ write instead, are in [docs/release/v9.0.0-alpha.md](docs/release/v9.0.0-alpha.m
   `Int32` for raylib can now be built with `--warnings-as-errors`. A
   constant expression that does not fit is `E0311` like the literal
   (`Int8(100 + 200)`, `Int8(-129)` were warnings). Manual section 2.9.
+- Checked conversions between integer types: every integer type has
+  `to_int32() -> Result[Int32, RangeError]` and `to_int32_or(default)`,
+  and the same for `to_int`, `to_int8`, `to_int16`, `to_int64`, `to_uint`,
+  `to_uint8`, `to_uint16`, `to_uint32` and `to_uint64`. The `Err` is
+  `RangeError.TooSmall` or `RangeError.TooLarge`; use `try`, `match`,
+  `.expect(message)` or the `_or` form. Plain `Int32(x)` keeps its meaning
+  and its warning (`W0601`). `RangeError` is declared in every program, so
+  a program's own enum of that name is `E0201`, and a patch of `Int` or
+  `Int32` that declares a method with one of these names is `E0255`.
+  Manual section 2.9.
 - An integer `match` arm takes the subject's type, and an arm outside it
   is `E0292` ("literal 300 does not fit in UInt8 (0..255)"); it used to be
   accepted and never match. A `UInt64` or `UInt` arm above the largest

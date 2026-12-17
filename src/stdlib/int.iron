@@ -12,3 +12,185 @@ patch object Int32 {
     //iron:caps none
     readonly func to_string() -> String {}
 }
+
+-- Why an integer does not fit an integer type: what n.to_int32() and the
+-- other checked conversions report. The value and the type are the
+-- caller's own, so the error keeps only the side.
+enum RangeError {
+    -- Below the smallest value of the type.
+    TooSmall,
+    -- Above the largest value of the type.
+    TooLarge,
+}
+
+-- The checked conversions between integer types (manual 2.9):
+-- `n.to_int32() -> Result[Int32, RangeError]` and `n.to_int32_or(default)`,
+-- for every integer type on both sides. The checker calls one of the
+-- functions below for each, with the receiver widened to Int, or to
+-- UInt64 when it is a UInt or a UInt64, which Int does not hold. They are
+-- private to the library. Each conversion below follows the comparison
+-- that proves the value fits.
+--
+-- A program's prelude holds only the functions of the methods it writes
+-- (src/analyzer/int_convert.h), which finds them by their shape: each
+-- starts a line with `func __int_to_<type>` or `func __uint_to_<type>` and
+-- ends with a `}` that starts a line.
+
+func __int_to_int8(v: Int) -> Result[Int8, RangeError] {
+    if v < -128 { return Result.Err(RangeError.TooSmall) }
+    if v > 127 { return Result.Err(RangeError.TooLarge) }
+    return Result.Ok(Int8(v))
+}
+func __int_to_int8_or(v: Int, default: Int8) -> Int8 {
+    if v < -128 or v > 127 { return default }
+    return Int8(v)
+}
+func __uint_to_int8(v: UInt64) -> Result[Int8, RangeError] {
+    if v > 127 { return Result.Err(RangeError.TooLarge) }
+    return Result.Ok(Int8(v))
+}
+func __uint_to_int8_or(v: UInt64, default: Int8) -> Int8 {
+    if v > 127 { return default }
+    return Int8(v)
+}
+func __int_to_int16(v: Int) -> Result[Int16, RangeError] {
+    if v < -32768 { return Result.Err(RangeError.TooSmall) }
+    if v > 32767 { return Result.Err(RangeError.TooLarge) }
+    return Result.Ok(Int16(v))
+}
+func __int_to_int16_or(v: Int, default: Int16) -> Int16 {
+    if v < -32768 or v > 32767 { return default }
+    return Int16(v)
+}
+func __uint_to_int16(v: UInt64) -> Result[Int16, RangeError] {
+    if v > 32767 { return Result.Err(RangeError.TooLarge) }
+    return Result.Ok(Int16(v))
+}
+func __uint_to_int16_or(v: UInt64, default: Int16) -> Int16 {
+    if v > 32767 { return default }
+    return Int16(v)
+}
+func __int_to_int32(v: Int) -> Result[Int32, RangeError] {
+    if v < -2147483648 { return Result.Err(RangeError.TooSmall) }
+    if v > 2147483647 { return Result.Err(RangeError.TooLarge) }
+    return Result.Ok(Int32(v))
+}
+func __int_to_int32_or(v: Int, default: Int32) -> Int32 {
+    if v < -2147483648 or v > 2147483647 { return default }
+    return Int32(v)
+}
+func __uint_to_int32(v: UInt64) -> Result[Int32, RangeError] {
+    if v > 2147483647 { return Result.Err(RangeError.TooLarge) }
+    return Result.Ok(Int32(v))
+}
+func __uint_to_int32_or(v: UInt64, default: Int32) -> Int32 {
+    if v > 2147483647 { return default }
+    return Int32(v)
+}
+func __int_to_int64(v: Int) -> Result[Int64, RangeError] {
+    return Result.Ok(Int64(v))
+}
+func __int_to_int64_or(v: Int, default: Int64) -> Int64 {
+    return Int64(v)
+}
+func __uint_to_int64(v: UInt64) -> Result[Int64, RangeError] {
+    if v > 9223372036854775807 { return Result.Err(RangeError.TooLarge) }
+    return Result.Ok(Int64(v))
+}
+func __uint_to_int64_or(v: UInt64, default: Int64) -> Int64 {
+    if v > 9223372036854775807 { return default }
+    return Int64(v)
+}
+func __int_to_int(v: Int) -> Result[Int, RangeError] {
+    return Result.Ok(v)
+}
+func __int_to_int_or(v: Int, default: Int) -> Int {
+    return v
+}
+func __uint_to_int(v: UInt64) -> Result[Int, RangeError] {
+    if v > 9223372036854775807 { return Result.Err(RangeError.TooLarge) }
+    return Result.Ok(Int(v))
+}
+func __uint_to_int_or(v: UInt64, default: Int) -> Int {
+    if v > 9223372036854775807 { return default }
+    return Int(v)
+}
+func __int_to_uint8(v: Int) -> Result[UInt8, RangeError] {
+    if v < 0 { return Result.Err(RangeError.TooSmall) }
+    if v > 255 { return Result.Err(RangeError.TooLarge) }
+    return Result.Ok(UInt8(v))
+}
+func __int_to_uint8_or(v: Int, default: UInt8) -> UInt8 {
+    if v < 0 or v > 255 { return default }
+    return UInt8(v)
+}
+func __uint_to_uint8(v: UInt64) -> Result[UInt8, RangeError] {
+    if v > 255 { return Result.Err(RangeError.TooLarge) }
+    return Result.Ok(UInt8(v))
+}
+func __uint_to_uint8_or(v: UInt64, default: UInt8) -> UInt8 {
+    if v > 255 { return default }
+    return UInt8(v)
+}
+func __int_to_uint16(v: Int) -> Result[UInt16, RangeError] {
+    if v < 0 { return Result.Err(RangeError.TooSmall) }
+    if v > 65535 { return Result.Err(RangeError.TooLarge) }
+    return Result.Ok(UInt16(v))
+}
+func __int_to_uint16_or(v: Int, default: UInt16) -> UInt16 {
+    if v < 0 or v > 65535 { return default }
+    return UInt16(v)
+}
+func __uint_to_uint16(v: UInt64) -> Result[UInt16, RangeError] {
+    if v > 65535 { return Result.Err(RangeError.TooLarge) }
+    return Result.Ok(UInt16(v))
+}
+func __uint_to_uint16_or(v: UInt64, default: UInt16) -> UInt16 {
+    if v > 65535 { return default }
+    return UInt16(v)
+}
+func __int_to_uint32(v: Int) -> Result[UInt32, RangeError] {
+    if v < 0 { return Result.Err(RangeError.TooSmall) }
+    if v > 4294967295 { return Result.Err(RangeError.TooLarge) }
+    return Result.Ok(UInt32(v))
+}
+func __int_to_uint32_or(v: Int, default: UInt32) -> UInt32 {
+    if v < 0 or v > 4294967295 { return default }
+    return UInt32(v)
+}
+func __uint_to_uint32(v: UInt64) -> Result[UInt32, RangeError] {
+    if v > 4294967295 { return Result.Err(RangeError.TooLarge) }
+    return Result.Ok(UInt32(v))
+}
+func __uint_to_uint32_or(v: UInt64, default: UInt32) -> UInt32 {
+    if v > 4294967295 { return default }
+    return UInt32(v)
+}
+func __int_to_uint64(v: Int) -> Result[UInt64, RangeError] {
+    if v < 0 { return Result.Err(RangeError.TooSmall) }
+    return Result.Ok(UInt64(v))
+}
+func __int_to_uint64_or(v: Int, default: UInt64) -> UInt64 {
+    if v < 0 { return default }
+    return UInt64(v)
+}
+func __uint_to_uint64(v: UInt64) -> Result[UInt64, RangeError] {
+    return Result.Ok(v)
+}
+func __uint_to_uint64_or(v: UInt64, default: UInt64) -> UInt64 {
+    return v
+}
+func __int_to_uint(v: Int) -> Result[UInt, RangeError] {
+    if v < 0 { return Result.Err(RangeError.TooSmall) }
+    return Result.Ok(UInt(v))
+}
+func __int_to_uint_or(v: Int, default: UInt) -> UInt {
+    if v < 0 { return default }
+    return UInt(v)
+}
+func __uint_to_uint(v: UInt64) -> Result[UInt, RangeError] {
+    return Result.Ok(UInt(v))
+}
+func __uint_to_uint_or(v: UInt64, default: UInt) -> UInt {
+    return UInt(v)
+}

@@ -41,6 +41,7 @@
 #include "parser/printer.h"
 #include "analyzer/analyzer.h"
 #include "analyzer/borrow_cache.h"
+#include "analyzer/int_convert.h"
 #include "analyzer/ml_prune.h"
 #include "analyzer/borrow_stub.h"
 #include "analyzer/capture.h"
@@ -2527,9 +2528,14 @@ int iron_build(const char *source_path, const char *output_path,
 
     /* 1j. Phase 78 FMT: always prepend int.iron — Int.to_string / Int32.to_string
      * are available on every Int / Int32 variable without an explicit import. */
+    size_t int_len_before = strlen(source);
     stdlib_prepended_lines +=
         prepend_marked_file(&source, base_dir, "stdlib/int.iron",
                             line_markers);
+    /* Where int.iron stands, counted from the end of the source: the
+     * files below are prepended above it. */
+    size_t int_tail = strlen(source);
+    size_t int_len = int_tail - int_len_before;
 
     /* 1k. Phase 78 FMT: always prepend float.iron — Float.to_string is available
      * on every Float variable without an explicit import. */
@@ -2597,6 +2603,17 @@ int iron_build(const char *source_path, const char *output_path,
     stdlib_prepended_lines +=
         prepend_marked_file(&source, base_dir, "stdlib/ptr.iron",
                             line_markers);
+
+    /* The checked integer conversions of int.iron that nothing calls are
+     * removed now that the whole prelude is known (analyzer/int_convert.h). */
+    if (int_len > 0) {
+        size_t total = strlen(source);
+        char *seg = source + (total - int_tail);
+        const char *roots[2] = { source, seg + int_len };
+        size_t root_lens[2] = { (size_t)(seg - source), int_tail - int_len };
+        size_t kept = iron_int_convert_prune(seg, int_len, roots, root_lens, 2);
+        if (kept < int_len) memmove(seg + kept, seg + int_len, int_tail - int_len + 1);
+    }
 
     } else {
         /* Task[T] and Pool are compiler-recognized, but their owning value

@@ -1308,6 +1308,9 @@ static void emit_member_fields(IronLsp_CompletionCandidate **out_arr,
         default: {
             /* String, Int, Float...: the stdlib's `patch object String`. */
             push_intrinsics(out_arr, arena, t, 0, false, query_prefix);
+            /* The checked conversions of every integer type. */
+            if (iron_type_is_integer(t))
+                push_builtins(out_arr, arena, ilsp_int_conversion_builtins, t, query_prefix);
             const char *name = type_str(t, arena);
             push_declared_methods(out_arr, arena, program, name, false, query_prefix,
                                   MEMBERS_OF_VALUE);

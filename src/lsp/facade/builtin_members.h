@@ -79,6 +79,44 @@ static const IronLsp_BuiltinMember ilsp_result_builtins[] = {
     { NULL, NULL },
 };
 
+/* The checked conversions every integer type has (manual 2.9): the
+ * checker calls a library function for each (src/stdlib/int.iron), and no
+ * integer type declares them. */
+static const IronLsp_BuiltinMember ilsp_int_conversion_builtins[] = {
+    { "to_int", "func to_int() -> Result[Int, RangeError]" },
+    { "to_int_or", "func to_int_or(default: Int) -> Int" },
+    { "to_int8", "func to_int8() -> Result[Int8, RangeError]" },
+    { "to_int8_or", "func to_int8_or(default: Int8) -> Int8" },
+    { "to_int16", "func to_int16() -> Result[Int16, RangeError]" },
+    { "to_int16_or", "func to_int16_or(default: Int16) -> Int16" },
+    { "to_int32", "func to_int32() -> Result[Int32, RangeError]" },
+    { "to_int32_or", "func to_int32_or(default: Int32) -> Int32" },
+    { "to_int64", "func to_int64() -> Result[Int64, RangeError]" },
+    { "to_int64_or", "func to_int64_or(default: Int64) -> Int64" },
+    { "to_uint", "func to_uint() -> Result[UInt, RangeError]" },
+    { "to_uint_or", "func to_uint_or(default: UInt) -> UInt" },
+    { "to_uint8", "func to_uint8() -> Result[UInt8, RangeError]" },
+    { "to_uint8_or", "func to_uint8_or(default: UInt8) -> UInt8" },
+    { "to_uint16", "func to_uint16() -> Result[UInt16, RangeError]" },
+    { "to_uint16_or", "func to_uint16_or(default: UInt16) -> UInt16" },
+    { "to_uint32", "func to_uint32() -> Result[UInt32, RangeError]" },
+    { "to_uint32_or", "func to_uint32_or(default: UInt32) -> UInt32" },
+    { "to_uint64", "func to_uint64() -> Result[UInt64, RangeError]" },
+    { "to_uint64_or", "func to_uint64_or(default: UInt64) -> UInt64" },
+    { NULL, NULL },
+};
+
+/* What a checked conversion does, for hover. */
+static inline const char *ilsp_int_conversion_doc(const char *name) {
+    if (!name) return NULL;
+    size_t n = strlen(name);
+    if (n > 3 && strcmp(name + n - 3, "_or") == 0)
+        return "The value as the type asked for, or `default` when it does not fit.";
+    return "The value as the type asked for: `Ok` when it fits, `Err(RangeError.TooSmall)` "
+           "or `Err(RangeError.TooLarge)` when it does not. Handle it with `try`, `match` "
+           "or `expect(message)`.";
+}
+
 /* What a Result method does, for hover. */
 static inline const char *ilsp_result_method_doc(const char *name) {
     if (!name) return NULL;
@@ -157,11 +195,13 @@ static inline const char *ilsp_builtin_find(const IronLsp_BuiltinMember *table,
 }
 
 /* The builtin method table for a receiver of type `t` (handles already
- * stripped): lists, Map and Set; NULL for any other type. */
+ * stripped): lists, Map, Set, Result and the integer types; NULL for any
+ * other type. */
 static inline const IronLsp_BuiltinMember *ilsp_builtin_table_for(const Iron_Type *t) {
     if (!t) return NULL;
     if (t->kind == IRON_TYPE_ARRAY) return ilsp_list_builtins;
     if (ilsp_type_is_result(t)) return ilsp_result_builtins;
+    if (iron_type_is_integer(t)) return ilsp_int_conversion_builtins;
     if (t->kind == IRON_TYPE_OBJECT && t->object.decl && t->object.decl->name) {
         if (strcmp(t->object.decl->name, "Map") == 0) return ilsp_map_builtins;
         if (strcmp(t->object.decl->name, "Set") == 0) return ilsp_set_builtins;

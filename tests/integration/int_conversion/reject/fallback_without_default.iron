@@ -1,0 +1,5 @@
+-- expect: E0216
+func main() {
+    val n = 300
+    println("{n.to_int8_or()}")
+}
