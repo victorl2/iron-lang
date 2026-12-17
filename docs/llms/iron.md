@@ -606,7 +606,7 @@ capitalized module object: `import io` then `IO.read_file(path)`,
 
 | Import | Object | Contents |
 |---|---|---|
-| `io` | `IO` | files and directories (`read_file`, `read_file_max`, `read_lines`, `write_file`, `append_file`, `copy_file`, `move_file`, `file_info`, `create_dir`, `delete_file`, `list_files`), each returning a `Result` with an `IOError`; `read_line` (null at the end of input), `write_stdout` / `write_stderr` |
+| `io` | `IO` | files and directories (`read_file`, `read_file_max`, <!-- unreleased -->`read_range(path, offset, max_bytes)` for one piece of a file of any size, <!-- /unreleased -->`read_lines`, `write_file`, `append_file`, `copy_file`, `move_file`, `file_info`, `create_dir`, `delete_file`, `list_files`), each returning a `Result` with an `IOError`; `read_line` (null at the end of input), `write_stdout` / `write_stderr` |
 | `math` | `Math` | `sqrt`, `sin`, `pow`, `floor`, `random`, `PI`, ... |
 | `time` | `Time` | `now`, `unix_ms` (wall clock), `now_ms` and `now_ns` (monotonic), `sleep`, timers |
 | `atomic` | `AtomicInt`, `AtomicBool` | lock-free counters and flags shared by tasks (`add`, `get`, `set`, `swap`, `compare_and_set`) |

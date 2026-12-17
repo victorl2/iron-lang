@@ -421,7 +421,9 @@ static int io_path_copy(Iron_String path, char **output) {
 #define IO_STRING_MAX_BYTES ((uint64_t)UINT32_MAX - 1)
 
 /* Read an open file to its end into a String, failing with TOO_LARGE past
- * max_bytes. Closes the file.
+ * max_bytes. Closes the file. With `partial` (IO.read_range) max_bytes is
+ * not a limit the file must respect but the size of the piece: the read
+ * stops there and what follows is left unread.
  *
  * `expected` is the size the system reports, and only a first guess: a
  * /proc or /sys file is a regular file of size 0 with contents, a pipe has
@@ -431,16 +433,17 @@ static int io_path_copy(Iron_String path, char **output) {
  * the bytes are read once, straight into the String's own storage: a file
  * is never held twice in memory. */
 static IoRead io_read_to_end(FILE *file, int64_t max_bytes,
-                              uint64_t expected) {
+                              uint64_t expected, bool partial) {
     uint64_t limit = (uint64_t)max_bytes;
     if (limit > IO_STRING_MAX_BYTES) limit = IO_STRING_MAX_BYTES;
     if (expected > limit) {
-        fclose(file);
-        io_fail(IRON_ERR_IO_TOO_LARGE, (int64_t)limit);
-        return io_read_error(IRON_ERR_IO_TOO_LARGE);
+        if (!partial) {
+            fclose(file);
+            io_fail(IRON_ERR_IO_TOO_LARGE, (int64_t)limit);
+            return io_read_error(IRON_ERR_IO_TOO_LARGE);
+        }
+        expected = limit;
     }
-    /* stdio's buffer would be a second copy of every byte on its way. */
-    setvbuf(file, NULL, _IONBF, 0);
 
     Iron_String text;
     char *bytes = NULL;
@@ -454,10 +457,11 @@ static IoRead io_read_to_end(FILE *file, int64_t max_bytes,
     }
     int failed = ferror(file);
     int saved = failed ? errno : 0;
-    if (!failed && length == cap) {
+    if (!failed && length == cap && !(partial && (uint64_t)length >= limit)) {
         /* The String is full. Usually this is the end of the file; if more
          * follows (the size was unknown, or the file grew), the rest is
-         * collected in a buffer that doubles and joined at the end. */
+         * collected in a buffer that doubles and joined at the end. A
+         * piece never takes more than `limit` bytes in all. */
         uint8_t *more = NULL;
         size_t more_cap = 0, more_len = 0;
         int too_large = 0, no_memory = 0;
@@ -469,7 +473,13 @@ static IoRead io_read_to_end(FILE *file, int64_t max_bytes,
                 more = grown;
                 more_cap = grown_cap;
             }
-            size_t got = fread(more + more_len, 1, more_cap - more_len, file);
+            size_t room = more_cap - more_len;
+            if (partial) {
+                uint64_t left = limit - (uint64_t)length - (uint64_t)more_len;
+                if (left == 0) break;
+                if ((uint64_t)room > left) room = (size_t)left;
+            }
+            size_t got = fread(more + more_len, 1, room, file);
             if (got == 0) break;
             more_len += got;
             if ((uint64_t)length + (uint64_t)more_len > limit) { too_large = 1; break; }
@@ -511,45 +521,122 @@ static IoRead io_read_to_end(FILE *file, int64_t max_bytes,
     return out;
 }
 
-static IoRead io_read_bounded(Iron_String path, int64_t max_bytes) {
-    /* A negative limit lets nothing through; one past what the platform
-     * can address is no limit beyond the String's own. */
-    if (max_bytes < 0) max_bytes = 0;
-    if ((uint64_t)max_bytes > (uint64_t)(SIZE_MAX - 1)) max_bytes = (int64_t)IO_STRING_MAX_BYTES;
+/* Opens `path` for reading, unbuffered: the common part of a whole read
+ * and of a ranged one. On success returns 0 with *file open and *size the
+ * size the system reports for a regular file (0 when it reports none),
+ * *regular whether it is one. On failure returns the kind, with the
+ * thread's file error set. */
+static int64_t io_open_for_read(Iron_String path, FILE **file, uint64_t *size,
+                                bool *regular) {
     char *path_text = NULL;
     int path_status = io_path_copy(path, &path_text);
     if (path_status <= 0) {
-        return io_read_error(path_status < 0 ? IRON_ERR_IO_NO_MEMORY
-                                             : IRON_ERR_IO_INVALID_ARGUMENT);
+        int64_t code = path_status < 0 ? IRON_ERR_IO_NO_MEMORY
+                                       : IRON_ERR_IO_INVALID_ARGUMENT;
+        io_fail(code, 0);
+        return code;
     }
-    FILE *file = fopen(path_text, "rb");
-    if (!file) {
+    FILE *opened_file = fopen(path_text, "rb");
+    if (!opened_file) {
         int64_t code = io_error_at(path_text, errno, true);
         free(path_text);
-        return io_read_error(code);
+        return code;
     }
     free(path_text);
+    /* stdio's buffer would be a second copy of every byte on its way. */
+    setvbuf(opened_file, NULL, _IONBF, 0);
     /* fopen succeeds on a directory on POSIX systems; reading it is an
      * error of its own. The reported size is used only to size the first
      * read (and to refuse a file known to be over the limit before any
      * memory is taken): the 64-bit size where the platform's plain stat
      * has a 32-bit one. */
-    uint64_t expected = 0;
+    *size = 0;
+    *regular = false;
 #ifdef _WIN32
     struct _stat64 opened;
-    if (_fstat64(_fileno(file), &opened) == 0) {
+    if (_fstat64(_fileno(opened_file), &opened) == 0) {
 #else
     struct stat opened;
-    if (fstat(fileno(file), &opened) == 0) {
+    if (fstat(fileno(opened_file), &opened) == 0) {
 #endif
         if (S_ISDIR(opened.st_mode)) {
-            fclose(file);
-            return io_read_error(IRON_ERR_IO_IS_DIRECTORY);
+            fclose(opened_file);
+            io_fail(IRON_ERR_IO_IS_DIRECTORY, 0);
+            return IRON_ERR_IO_IS_DIRECTORY;
         }
-        if (S_ISREG(opened.st_mode) && opened.st_size > 0)
-            expected = (uint64_t)opened.st_size;
+        if (S_ISREG(opened.st_mode)) {
+            *regular = true;
+            if (opened.st_size > 0) *size = (uint64_t)opened.st_size;
+        }
     }
-    return io_read_to_end(file, max_bytes, expected);
+    *file = opened_file;
+    return 0;
+}
+
+static IoRead io_read_bounded(Iron_String path, int64_t max_bytes) {
+    /* A negative limit lets nothing through; one past what the platform
+     * can address is no limit beyond the String's own. */
+    if (max_bytes < 0) max_bytes = 0;
+    if ((uint64_t)max_bytes > (uint64_t)(SIZE_MAX - 1)) max_bytes = (int64_t)IO_STRING_MAX_BYTES;
+    FILE *file = NULL;
+    uint64_t expected = 0;
+    bool regular = false;
+    int64_t code = io_open_for_read(path, &file, &expected, &regular);
+    if (code != 0) return io_read_error(code);
+    return io_read_to_end(file, max_bytes, expected, false);
+}
+
+/* IO.read_range: up to max_bytes bytes of the file from byte `offset` on.
+ * Fewer when the file ends first, none ("" with no error) at or past its
+ * end. The call opens, positions, reads and closes, so nothing is kept
+ * between two calls and a program walks a file of any size by asking for
+ * one piece after another (#1851).
+ *
+ * A negative offset or size is the caller's mistake and stops the program:
+ * as a size of 0 it would read as the end of the file. A file that cannot
+ * be positioned (a pipe) with an offset above 0 is the system's error
+ * (ESPIPE), kept with its number. */
+Iron_String Iron_io__read_range(Iron_String path, int64_t offset, int64_t max_bytes) {
+    io_begin();
+    if (offset < 0) iron_panic_read_range("offset", offset);
+    if (max_bytes < 0) iron_panic_read_range("max_bytes", max_bytes);
+    /* No file has a byte past the largest offset, and the system refuses
+     * a read that would reach beyond it instead of finding nothing. */
+    if (max_bytes > INT64_MAX - offset) max_bytes = INT64_MAX - offset;
+    FILE *file = NULL;
+    uint64_t size = 0;
+    bool regular = false;
+    int64_t code = io_open_for_read(path, &file, &size, &regular);
+    if (code != 0) return io_read_error(code).data;
+    if (offset > 0) {
+        int moved;
+#ifdef _WIN32
+        moved = _fseeki64(file, (__int64)offset, SEEK_SET);
+#else
+        if ((int64_t)(off_t)offset != offset) {
+            /* A platform whose file offsets are narrower than Int. */
+            moved = -1;
+            errno = EOVERFLOW;
+        } else {
+            moved = fseeko(file, (off_t)offset, SEEK_SET);
+        }
+#endif
+        if (moved != 0) {
+            int saved = errno;
+            fclose(file);
+            /* An offset beyond the largest file the file system can hold
+             * is refused (EINVAL) instead of being placed: it is past the
+             * end of any file there, as an offset the system accepts and
+             * finds nothing at. */
+            if (regular && (saved == EINVAL || saved == EOVERFLOW || saved == EFBIG)) {
+                return iron_string_from_cstr("", 0);
+            }
+            iron_io_error_set(IRON_ERR_IO_SEEK, saved, 0);
+            return iron_string_from_cstr("", 0);
+        }
+    }
+    uint64_t expected = size > (uint64_t)offset ? size - (uint64_t)offset : 0;
+    return io_read_to_end(file, max_bytes, expected, true).data;
 }
 
 /* The whole file, read to its end; "" with a file error set when it

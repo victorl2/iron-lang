@@ -35,6 +35,18 @@ patch object IO {
         return Result.Ok(data)
     }
 
+    -- One piece of the file: the bytes from byte `offset` on, at most
+    -- `max_bytes` of them (and at most what a String holds). Fewer when
+    -- the file ends first, and "" at or past its end, so a loop that adds
+    -- the length of each piece to its offset reads a file of any size in
+    -- the memory of one piece. Each call opens and closes the file. A
+    -- negative `offset` or `max_bytes` is a panic.
+    static func read_range(path: String, offset: Int, max_bytes: Int) -> Result[String, IOError] {
+        val data = IO._read_range(path, offset, max_bytes)
+        if FileHandle._error_code() != 0 { return Result.Err(__io_error(path)) }
+        return Result.Ok(data)
+    }
+
     -- The lines of the file, without their line endings.
     static func read_lines(path: String) -> Result[[String], IOError] {
         var lines = IO._read_lines(path)
@@ -147,6 +159,7 @@ patch object IO {
     -- The runtime's side of the operations above (iron_io.c). Each leaves
     -- the reason of a failure in the thread's last file error.
     static func _read(path: String, max_bytes: Int) -> String {}
+    static func _read_range(path: String, offset: Int, max_bytes: Int) -> String {}
     static func _read_lines(path: String) -> [String] {}
     static func _write(path: String, content: String) -> Int {}
     static func _append(path: String, content: String) -> Int {}

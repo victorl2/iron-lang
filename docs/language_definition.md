@@ -9498,6 +9498,7 @@ a failed write.
 |---|---|
 | `read_file(path) -> Result[String, IOError]` | the whole file as one `String` with its exact bytes (text and binary files alike) |
 | `read_file_max(path, max_bytes: Int) -> Result[String, IOError]` | the same, refusing a file that holds more than `max_bytes` (`TooLarge`) before its contents are in memory |
+| <!-- unreleased -->`read_range(path, offset: Int, max_bytes: Int) -> Result[String, IOError]` | one piece of the file: at most `max_bytes` bytes from byte `offset` on; `""` at or past the end<!-- /unreleased --> |
 | `read_lines(path) -> Result[[String], IOError]` | the lines of the file, without their line endings (LF or CRLF) |
 | `write_file(path, content) -> Result[Void, IOError]` | replaces the file's contents, creating the file when it does not exist |
 | `append_file(path, content) -> Result[Void, IOError]` | adds to the end of the file, creating it when it does not exist |
@@ -9541,8 +9542,69 @@ still within `max_bytes`. The file is held in memory once. A `String`
 holds at most 4 GiB - 2 bytes (4,294,967,294): a larger file is
 `TooLarge` with that limit, whatever `max_bytes` is, and making a longer
 `String` in any other way (`+`, `repeat`, `join`, a `StringBuilder`) stops
-the program. There is no way yet to read a file piece by piece, so a file
-of that size cannot be processed.
+the program.<!-- unreleased --> A file of that size, or one that does not fit in memory, is
+read piece by piece with `read_range`.<!-- /unreleased --><!-- released:  There is no way yet to read a file piece by piece, so a file
+of that size cannot be processed. -->
+
+<!-- unreleased -->
+`read_range(path, offset, max_bytes)` reads one piece of a file: the bytes
+from byte `offset` on, at most `max_bytes` of them (and at most what a
+`String` holds). It gives fewer when the file ends first and `Ok("")` at
+or past the end, so a loop that adds the length of each piece to its
+offset reads a file of any size in the memory of one piece, and a program
+that knows where a record starts reads it without what comes before. A
+piece is cut at a byte, wherever that falls: a program that reads lines
+carries the unfinished last line over to the next piece. Each call opens
+and closes the file, so nothing is kept between two calls: a file that
+another process changes meanwhile is seen as it is at each call. A failure
+is the `IOError` a whole read gives (never `TooLarge`); a file that cannot
+be positioned (a pipe) read from an offset above 0 is `Other` with the
+system's error. A negative `offset` or `max_bytes` is a mistake of the
+program and stops it (`iron: IO.read_range with a negative offset`).
+Pieces of a megabyte or more keep the cost of opening the file small; with
+`append_file`, which adds to the end of a file, this is how a program
+reads and writes more than memory holds.
+
+```iron
+import io
+
+-- The number of lines of a file of any size, read 16 bytes at a time
+-- (a real program takes pieces of some megabytes).
+func count_lines(path: String) -> Result[Int, IOError] {
+    var lines = 0
+    var offset = 0
+    var unfinished = false
+    while true {
+        match IO.read_range(path, offset, 16) {
+            Result.Ok(piece) -> {
+                if piece.byte_len() == 0 { break }
+                offset += piece.byte_len()
+                lines += piece.count("\n")
+                unfinished = not piece.ends_with("\n")
+            }
+            Result.Err(e) -> return Result.Err(e)
+        }
+    }
+    if unfinished { lines += 1 }
+    return Result.Ok(lines)
+}
+
+func main() {
+    val path = "/tmp/iron_manual_read_range.txt"
+    IO.write_file(path, "open 101.5\nhigh 103.0\nlow 99.25\nclose 102.0").expect("the file is written")
+    println("{count_lines(path).value_or(-1)} lines")
+    println("{IO.read_range(path, 11, 4).value_or("")} {IO.read_range(path, 1000, 4).value_or("?").byte_len()}")
+    println("{IO.read_range("/tmp/iron_manual_missing_file", 0, 4).is_err()}")
+    IO.delete_file(path).expect("the file is deleted")
+}
+```
+
+```output
+4 lines
+high 0
+true
+```
+<!-- /unreleased -->
 
 When a write fails, the file keeps the bytes that reached it, and what it
 held before a `write_file` is gone.
