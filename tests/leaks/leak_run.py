@@ -13,7 +13,8 @@ For every program:
      `made` and `dropped` counts (every object with a `drop` block was
      destroyed exactly once) and its resident memory after the last
      iteration must be within the allowance of what it was after a quarter
-     of them;
+     of them (a program that cannot read its own resident memory, which
+     is every system but Linux, asks this runner for it: see `asked`);
   3. a run under valgrind (when installed) must end with no block lost and
      no memory error.
 
@@ -47,6 +48,8 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
+import threading
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -78,7 +81,7 @@ ENV = dict(os.environ)
 def sh(cmd, timeout):
     try:
         p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                           timeout=timeout, env=ENV)
+                           stdin=subprocess.DEVNULL, timeout=timeout, env=ENV)
         return p.returncode, p.stdout.decode('utf-8', 'replace'), p.stderr.decode('utf-8', 'replace')
     except subprocess.TimeoutExpired as e:
         out = (e.stdout or b'').decode('utf-8', 'replace')
@@ -86,10 +89,77 @@ def sh(cmd, timeout):
         return -999, out, err + '\n(timed out after %ds)' % timeout
 
 
+# A program reads its resident memory in /proc/self/statm, which is Linux.
+# Where there is no such file (macOS) it printed -1 twice and the growth was
+# not looked at: the leaks without a `drop` block could not be seen there,
+# and the self-test said so (#2243). Such a program now asks whoever started
+# it: with LEAK_RSS=ask in its environment it writes the line `LEAKRSS?` and
+# reads the answer, a number of pages, from its input. The answer is what
+# `ps` says of the process at that moment, the same number Linux has in
+# statm. LEAK_RSS=ask-only makes a program ask without trying the file;
+# IRON_LEAK_RSS=ask-only makes this runner start them that way, which is how
+# the asking is tested on Linux (test_leak_rss_asked).
+RSS_QUESTION = 'LEAKRSS?'
+RSS_MODE = 'ask-only' if os.environ.get('IRON_LEAK_RSS', '') == 'ask-only' else 'ask'
+
+
+def resident_pages(pid):
+    """The resident memory of a process in pages, -1 when ps does not say."""
+    try:
+        p = subprocess.run(['ps', '-o', 'rss=', '-p', str(pid)], stdout=subprocess.PIPE,
+                           stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, timeout=60)
+        return int(p.stdout.decode().strip()) * 1024 // PAGE
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return -1
+
+
+def asked(cmd, timeout):
+    """sh() for a native run, answering the program when it asks for its
+    resident memory."""
+    env = dict(ENV)
+    env['LEAK_RSS'] = RSS_MODE
+    with tempfile.TemporaryFile() as ferr:
+        try:
+            p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                 stderr=ferr, env=env)
+        except OSError as e:
+            return -998, '', str(e)
+        timer = threading.Timer(timeout, p.kill)
+        timer.start()
+        lines = []
+        try:
+            # Ends when the program closes its output: at its end, or
+            # when the timer killed it.
+            for raw in p.stdout:
+                line = raw.decode('utf-8', 'replace')
+                if line.strip() == RSS_QUESTION:
+                    try:
+                        p.stdin.write(b'%d\n' % resident_pages(p.pid))
+                        p.stdin.flush()
+                    except OSError:
+                        pass
+                else:
+                    lines.append(line)
+            try:
+                p.stdin.close()
+            except OSError:
+                pass
+            rc = p.wait()
+        finally:
+            timed_out = not timer.is_alive()
+            timer.cancel()
+            p.stdout.close()
+        ferr.seek(0)
+        err = ferr.read().decode('utf-8', 'replace')
+    if timed_out:
+        return -999, ''.join(lines), err + '\n(timed out after %ds)' % timeout
+    return rc, ''.join(lines), err
+
+
 def native(binary, iters, which, confirm=True):
     """Problems of one native run, as a list of texts."""
     cmd = [binary, str(iters)] + ([str(which)] if which is not None else [])
-    rc, out, err = sh(cmd, RUN_LIMIT)
+    rc, out, err = asked(cmd, RUN_LIMIT)
     m = LINE.search(out)
     if rc != 0 or not m:
         return ['exit status %d: %s' % (rc, (err or out).strip()[-600:])]
@@ -241,6 +311,13 @@ def self_test(ironc, outdir, use_valgrind):
     _, manifest = leak_gen.program_by_name(name)
     _, fails = one_program(ironc, outdir, name, 40000, 24, use_valgrind, True)
     ok = True
+    # What names no scenario (the program does not compile, a run that
+    # failed before it printed its line) is the reason for every MISSED
+    # below: shown, or the self-test hides why it failed.
+    for f in fails:
+        if not any('scenario %s ' % s['name'] in f for s in manifest['scenarios']):
+            print(f)
+            ok = False
     for s in manifest['scenarios']:
         mine = [f for f in fails if 'scenario %s ' % s['name'] in f]
         by_rss = any('resident memory grew' in f for f in mine)

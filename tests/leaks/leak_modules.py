@@ -5416,7 +5416,7 @@ closed.add('https_pending_closed_twice_then_handshake', '''
 def program(name):
     """The text of the program NAME and its manifest."""
     m = MODS[name]
-    imports = ''.join('import %s\n' % x for x in m.imports if x not in ('atomic', 'io'))
+    imports = ''.join('import %s\n' % x for x in m.imports if x not in ('atomic', 'io', 'os'))
     out = [imports + leak_gen.PRELUDE]
     if m.decls:
         out.append(m.decls)

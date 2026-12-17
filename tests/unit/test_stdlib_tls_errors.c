@@ -192,7 +192,8 @@ typedef struct Peer {
     int mode;
     const char *certificate;
     const char *key;
-    int listener;
+    int listener;             /* -1 for a peer that was given its connection */
+    int connected;            /* that connection: one end of a local pair */
     int port;
     pthread_t thread;
     atomic_int release;       /* set by the test: stop holding */
@@ -213,7 +214,7 @@ static void reset_and_close(int fd) {
 
 static void *peer_main(void *pointer) {
     Peer *peer = (Peer *)pointer;
-    int fd = accept(peer->listener, NULL, NULL);
+    int fd = peer->listener >= 0 ? accept(peer->listener, NULL, NULL) : peer->connected;
     if (fd < 0) return NULL;
     char scratch[4096];
     if (peer->mode == PEER_SILENT) {
@@ -318,20 +319,45 @@ static void peer_start(Peer *peer, int mode, const char *certificate, const char
     TEST_ASSERT_EQUAL_INT(0, pthread_create(&peer->thread, NULL, peer_main, peer));
 }
 
+/* A peer on one end of a pair of connected local sockets; the other end,
+ * non-blocking, is the client's. For the tests that need a socket that
+ * takes no more: on a local pair the bytes sent are in the peer's buffer
+ * when send returns, so a send that is refused stays refused until the peer
+ * reads, on every system. A TCP connection does not promise that: Linux
+ * delivers on the loopback interface inside send, so there a connection
+ * that refused a byte was full for good, and macOS delivers later, so the
+ * connection that refused a byte takes the next ones as the peer's system
+ * acknowledges. On macOS the alert of a close "without a wait" left in one
+ * run of three, and the two others did not end within the test's limit
+ * (#2243). */
+static Iron_TcpSocket peer_start_pair(Peer *peer, int mode, const char *certificate,
+                                      const char *key) {
+    memset(peer, 0, sizeof(*peer));
+    peer->mode = mode;
+    peer->certificate = certificate;
+    peer->key = key;
+    atomic_init(&peer->release, 0);
+    atomic_init(&peer->handshake, 0);
+    int pair[2];
+    TEST_ASSERT_EQUAL_INT(0, socketpair(AF_UNIX, SOCK_STREAM, 0, pair));
+    TEST_ASSERT_EQUAL_INT(0, fcntl(pair[0], F_SETFL, fcntl(pair[0], F_GETFL, 0) | O_NONBLOCK));
+    peer->listener = -1;
+    peer->connected = pair[1];
+    TEST_ASSERT_EQUAL_INT(0, pthread_create(&peer->thread, NULL, peer_main, peer));
+    Iron_TcpSocket socket_value = { pair[0], 0 };
+    return socket_value;
+}
+
 static void peer_finish(Peer *peer) {
     atomic_store(&peer->release, 1);
     pthread_join(peer->thread, NULL);
-    close(peer->listener);
+    if (peer->listener >= 0) close(peer->listener);
 }
 
 /* A connected, non-blocking socket to the peer. */
-static Iron_TcpSocket dial(int port, int small_send_buffer) {
+static Iron_TcpSocket dial(int port) {
     int fd = socket(AF_INET, SOCK_STREAM, 0);
     TEST_ASSERT_TRUE(fd >= 0);
-    if (small_send_buffer) {
-        int size = 4096;
-        setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &size, sizeof(size));
-    }
     struct sockaddr_in address;
     memset(&address, 0, sizeof(address));
     address.sin_family = AF_INET;
@@ -431,7 +457,7 @@ void test_context_arguments(void) {
 void test_client_arguments(void) {
     Peer peer;
     peer_start(&peer, PEER_SILENT, NULL, NULL);
-    Iron_TcpSocket socket_value = dial(peer.port, 0);
+    Iron_TcpSocket socket_value = dial(peer.port);
 
     Iron_TlsStreamResult result = connect_to(socket_value, "", ca_pem, IRON_TLS_VERIFY_FULL, 200);
     TEST_ASSERT_NULL(result.stream);
@@ -462,7 +488,7 @@ void test_client_arguments(void) {
 void test_ca_file_missing(void) {
     Peer peer;
     peer_start(&peer, PEER_SILENT, NULL, NULL);
-    Iron_TcpSocket socket_value = dial(peer.port, 0);
+    Iron_TcpSocket socket_value = dial(peer.port);
     Iron_TlsStreamResult result = connect_to(socket_value, "localhost", missing_pem,
                                              IRON_TLS_VERIFY_FULL, IO_TIMEOUT_MS);
     TEST_ASSERT_NULL(result.stream);
@@ -481,7 +507,7 @@ static void expect_verify(const char *certificate, const char *key, const char *
                           int mode, long expected, const char *expected_name) {
     Peer peer;
     peer_start(&peer, PEER_TLS_HOLD, certificate, key);
-    Iron_TcpSocket socket_value = dial(peer.port, 0);
+    Iron_TcpSocket socket_value = dial(peer.port);
     Iron_TlsStreamResult result = connect_to(socket_value, host, ca_pem, mode, IO_TIMEOUT_MS);
     TEST_ASSERT_NULL(result.stream);
     TEST_ASSERT_EQUAL_INT(IRON_TLS_VERIFY, result.error.kind);
@@ -526,10 +552,16 @@ void test_verify_chain_only_names_no_host(void) {
                   X509_V_ERR_CERT_HAS_EXPIRED, "");
 }
 
-static Iron_TlsStream *connect_good(Peer *peer, int mode, int small_send_buffer,
+/* A stream to a peer with the good certificate: over TCP, or over a local
+ * pair for the tests that fill the socket (see peer_start_pair). */
+static Iron_TlsStream *connect_good(Peer *peer, int mode, int local_pair,
                                     Iron_TcpSocket *socket_out) {
-    peer_start(peer, mode, good_pem, good_key);
-    *socket_out = dial(peer->port, small_send_buffer);
+    if (local_pair) {
+        *socket_out = peer_start_pair(peer, mode, good_pem, good_key);
+    } else {
+        peer_start(peer, mode, good_pem, good_key);
+        *socket_out = dial(peer->port);
+    }
     Iron_TlsStreamResult result = connect_to(*socket_out, "localhost", ca_pem,
                                              IRON_TLS_VERIFY_FULL, IO_TIMEOUT_MS);
     TEST_ASSERT_EQUAL_INT_MESSAGE(IRON_TLS_OK, result.error.kind, result.error.text);
@@ -546,7 +578,7 @@ void test_verify_accepts_good_certificate_by_name_and_address(void) {
     peer_finish(&peer);
 
     peer_start(&peer, PEER_TLS_HOLD, good_pem, good_key);
-    socket_value = dial(peer.port, 0);
+    socket_value = dial(peer.port);
     Iron_TlsStreamResult result = connect_to(socket_value, "127.0.0.1", ca_pem,
                                              IRON_TLS_VERIFY_FULL, IO_TIMEOUT_MS);
     TEST_ASSERT_EQUAL_INT_MESSAGE(IRON_TLS_OK, result.error.kind, result.error.text);
@@ -556,7 +588,7 @@ void test_verify_accepts_good_certificate_by_name_and_address(void) {
 
     /* The other name is fine when only the chain is checked. */
     peer_start(&peer, PEER_TLS_HOLD, othername_pem, othername_key);
-    socket_value = dial(peer.port, 0);
+    socket_value = dial(peer.port);
     result = connect_to(socket_value, "localhost", ca_pem, IRON_TLS_VERIFY_CA, IO_TIMEOUT_MS);
     TEST_ASSERT_EQUAL_INT_MESSAGE(IRON_TLS_OK, result.error.kind, result.error.text);
     iron_tls_stream_close(result.stream);
@@ -569,7 +601,7 @@ void test_verify_accepts_good_certificate_by_name_and_address(void) {
 void test_handshake_with_a_peer_that_speaks_no_tls(void) {
     Peer peer;
     peer_start(&peer, PEER_PLAIN_REPLY, NULL, NULL);
-    Iron_TcpSocket socket_value = dial(peer.port, 0);
+    Iron_TcpSocket socket_value = dial(peer.port);
     Iron_TlsStreamResult result = connect_to(socket_value, "localhost", ca_pem,
                                              IRON_TLS_VERIFY_FULL, IO_TIMEOUT_MS);
     TEST_ASSERT_NULL(result.stream);
@@ -590,7 +622,7 @@ void test_handshake_with_a_peer_that_speaks_no_tls(void) {
 void test_handshake_reset_by_peer_keeps_errno(void) {
     Peer peer;
     peer_start(&peer, PEER_RESET_IN_HANDSHAKE, NULL, NULL);
-    Iron_TcpSocket socket_value = dial(peer.port, 0);
+    Iron_TcpSocket socket_value = dial(peer.port);
     Iron_TlsStreamResult result = connect_to(socket_value, "localhost", ca_pem,
                                              IRON_TLS_VERIFY_FULL, IO_TIMEOUT_MS);
     TEST_ASSERT_NULL(result.stream);
@@ -606,7 +638,7 @@ void test_handshake_reset_by_peer_keeps_errno(void) {
 void test_handshake_closed_by_peer(void) {
     Peer peer;
     peer_start(&peer, PEER_CLOSE_IN_HANDSHAKE, NULL, NULL);
-    Iron_TcpSocket socket_value = dial(peer.port, 0);
+    Iron_TcpSocket socket_value = dial(peer.port);
     Iron_TlsStreamResult result = connect_to(socket_value, "localhost", ca_pem,
                                              IRON_TLS_VERIFY_FULL, IO_TIMEOUT_MS);
     TEST_ASSERT_NULL(result.stream);
@@ -621,7 +653,7 @@ void test_handshake_closed_by_peer(void) {
 void test_handshake_timeout(void) {
     Peer peer;
     peer_start(&peer, PEER_SILENT, NULL, NULL);
-    Iron_TcpSocket socket_value = dial(peer.port, 0);
+    Iron_TcpSocket socket_value = dial(peer.port);
     Iron_TlsStreamResult result = connect_to(socket_value, "localhost", ca_pem,
                                              IRON_TLS_VERIFY_FULL, 150);
     TEST_ASSERT_NULL(result.stream);
@@ -717,6 +749,9 @@ void test_write_timeout(void) {
     static uint8_t chunk[16384];
     Iron_TlsIoResult result;
     memset(&result, 0, sizeof(result));
+    /* Each write is taken, whole or in part, until the peer's buffer is
+     * full; the one that finds it full runs out. The peer reads nothing,
+     * so what a buffer holds bounds the loop. */
     for (int i = 0; i < 20000; i++) {
         result = iron_tls_write(stream, chunk, sizeof(chunk),
                                 Iron_deadline_from_timeout_ms(200));
@@ -978,6 +1013,9 @@ int main(void) {
         return 2;
     }
     make_certificates();
+    /* A run that is stopped at its limit shows the tests that passed
+     * before the one that did not end (#2243: it showed nothing). */
+    setvbuf(stdout, NULL, _IONBF, 0);
     UNITY_BEGIN();
     RUN_TEST(test_certificate_file_missing);
     RUN_TEST(test_certificate_file_not_pem);

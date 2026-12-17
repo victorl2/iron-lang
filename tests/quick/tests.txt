@@ -34,6 +34,11 @@ test_fixture_tmp_paths
 test_node_import_paths
 test_windows_syntax
 
+# What only the macOS job would find, hours after the merge (#2243): a
+# shell script with a spelling the BSD tools refuse. `paste` with no file
+# made nine tests compare nothing with nothing there.
+test_shell_portability
+
 # The handoff of the development release (#1904): the release workflow runs
 # this test only at the moment it publishes, which is too late to learn that
 # a change broke the script.

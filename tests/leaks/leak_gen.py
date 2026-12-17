@@ -12,9 +12,11 @@ and prints one line when it is done:
 
     LEAKRUN iters=N early=PAGES late=PAGES made=A dropped=B acc=C
 
-`early` and `late` are the resident pages of the process (the second field
-of /proc/self/statm, -1 where there is none) after a quarter of the
-iterations and after the last one. `made` and `dropped` count the
+`early` and `late` are the resident pages of the process after a quarter of
+the iterations and after the last one: the second field of
+/proc/self/statm, and where there is no such file (macOS) the number the
+runner answers when the program, started with LEAK_RSS=ask, writes the line
+`LEAKRSS?` (-1 when nothing answers). `made` and `dropped` count the
 constructions and copies of the objects with a `drop` block and the runs of
 that block: they are equal when every value was destroyed exactly once.
 tests/leaks/leak_run.py builds the programs, runs them natively for the
@@ -100,6 +102,7 @@ class Kind:
 
 PRELUDE = '''import atomic
 import io
+import os
 import time
 
 val made = AtomicInt.new(0)
@@ -2755,7 +2758,24 @@ def subst(text, k):
     return text
 
 
-MAIN = '''func rss_pages() -> Int {
+MAIN = '''func rss_asked() -> Int {
+    // No /proc/self/statm (macOS): whoever started the program answers.
+    match IO.write_stdout("LEAKRSS?\\n") {
+        Result.Ok(_) -> {}
+        Result.Err(e) -> return -1
+    }
+    val line = IO.read_line()
+    if line != null {
+        return line.trim().to_int_or(-1)
+    }
+    return -1
+}
+
+func rss_pages() -> Int {
+    val how = OS.env_or("LEAK_RSS", "")
+    if how == "ask-only" {
+        return rss_asked()
+    }
     match IO.read_file("/proc/self/statm") {
         Result.Ok(t) -> {
             val parts = t.split(" ")
@@ -2763,7 +2783,10 @@ MAIN = '''func rss_pages() -> Int {
                 return parts[1].to_int_or(-1)
             }
         }
-        Result.Err(e) -> return -1
+        Result.Err(e) -> {}
+    }
+    if how == "ask" {
+        return rss_asked()
     }
     return -1
 }
