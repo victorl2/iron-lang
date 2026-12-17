@@ -28,7 +28,7 @@ happened.
 |---|---|---|
 | Nothing is there, and that is an ordinary outcome: the end of the input, a variable that is not set, a key that is not in the table | `T?`: the value or `null` | tests it: `if line != null { ... }` |
 | The operation failed, for a reason the caller may need: a file that cannot be read, a text that is not a number | `Result[T, E]`: `Ok(value)` or `Err(error)` | <!-- unreleased -->passes the error up with `try`, or <!-- /unreleased -->handles it with `match` |
-| The program broke one of its own rules: an index out of range, `pop()` on an empty list, a division by zero | nothing: it panics, and the program stops with the source line | fixes the program |
+| The program broke one of its own rules: an index out of range, `pop()` on an empty list, <!-- unreleased -->an integer division by zero<!-- /unreleased --><!-- released: a division by zero --> | nothing: it panics, and the program stops with the source line | fixes the program |
 
 Two things follow. No function reports failure as a value that is also a
 valid success: a text that is not a number does not parse as `0`, and a

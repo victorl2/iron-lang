@@ -23,6 +23,7 @@ func outcome(r: Result[Decimal, DecimalError]) -> String {
         Result.Err(e) -> match e {
             DecimalError.Overflow -> "Overflow"
             DecimalError.NotFinite -> "NotFinite"
+            DecimalError.DivisionByZero -> "DivisionByZero"
         }
     }
 }
@@ -33,6 +34,7 @@ func int_outcome(r: Result[Int, DecimalError]) -> String {
         Result.Err(e) -> match e {
             DecimalError.Overflow -> "Overflow"
             DecimalError.NotFinite -> "NotFinite"
+            DecimalError.DivisionByZero -> "DivisionByZero"
         }
     }
 }

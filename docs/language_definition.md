@@ -8959,7 +8959,7 @@ which one tells the caller what kind of thing happened:
 |---|---|---|
 | Nothing is there, and that is an ordinary outcome | `T?`: the value or `null` | `IO.read_line()` at the end of the input, `OS.env(name)` for a variable that is not set |
 | The operation failed, for a reason the caller may need | `Result[T, E]`: `Ok(value)` or `Err(error)` | `"12x".to_int()`, `IO.read_file(path)` |
-| The program broke one of its own invariants | a panic: the program stops with the source line | an index out of range, `pop()` on an empty list, a division by zero |
+| The program broke one of its own invariants | a panic: the program stops with the source line | an index out of range, `pop()` on an empty list, <!-- unreleased -->an integer division by zero<!-- /unreleased --><!-- released: a division by zero --> |
 
 Two things follow, and the converted modules hold to them. No operation
 reports failure as a value that is also a valid success: a text that is
@@ -10978,7 +10978,7 @@ Three rules hold for every operation:
 
 ```text
 enum RoundingMode { HalfEven, HalfUp, TowardZero, Floor, Ceiling }
-enum DecimalError { Overflow, NotFinite }
+enum DecimalError { Overflow, NotFinite, DivisionByZero }
 ```
 
 | `RoundingMode` | 2.5 | 3.5 | -2.5 | 2.51 | -2.49 |
@@ -11001,7 +11001,7 @@ enum DecimalError { Overflow, NotFinite }
 | `a.add(b)`, `a.sub(b) -> Result[Decimal, DecimalError]` | exact; the scale of the result is the larger of the two |
 | `a.mul(b) -> Result[Decimal, DecimalError]` | exact; the scale is the sum of the two. `Overflow` when that is above 18 or the digits do not fit |
 | `a.mul_to(b, scale: Int, mode: RoundingMode) -> Result[Decimal, DecimalError]` | the product with exactly `scale` places, rounded once from the exact product |
-| `a.div(b, scale: Int, mode: RoundingMode) -> Result[Decimal, DecimalError]` | the quotient with exactly `scale` places, rounded once from the exact quotient: `1 / 3` at scale 5 is `0.33333` |
+| `a.div(b, scale: Int, mode: RoundingMode) -> Result[Decimal, DecimalError]` | the quotient with exactly `scale` places, rounded once from the exact quotient: `1 / 3` at scale 5 is `0.33333`; `DivisionByZero` when `b` is zero, whatever its scale |
 | `d.neg()`, `d.abs() -> Decimal` | never fail |
 | `d.round(scale: Int, mode: RoundingMode) -> Decimal` | at most `scale` places: a value with more is rounded, any other is returned as it is. Never fails |
 | `d.rescale(scale: Int, mode: RoundingMode) -> Result[Decimal, DecimalError]` | exactly `scale` places: rounded, or zeros appended (`Overflow` when they do not fit) |
@@ -11014,11 +11014,14 @@ enum DecimalError { Overflow, NotFinite }
 | `d.to_scaled(scale: Int, mode: RoundingMode) -> Result[Int, DecimalError]` | `d * 10^scale` rounded to a whole number, the inverse of `from_scaled`: `123.456` at scale 2 is `12346` |
 | `d.to_float() -> Float` | the nearest `Float` |
 
-A division by a zero `Decimal` is a panic, as for `Int`, and so is a
-`scale` argument outside 0 to 18: both are mistakes the caller rules out
-before the call (section 9.1.1). Everything that depends on the values
-is a `Result`, and `try` (section 9.1.2) passes it on in a function that
-returns a `Result` with the same error:
+A `scale` argument outside 0 to 18 is a panic: it is a mistake the
+caller rules out before the call (section 9.1.1). Everything that
+depends on the values is a `Result`, a zero divisor included: `div` by a
+zero `Decimal` is `Err(DecimalError.DivisionByZero)`, where `/` on an
+`Int` panics, because the divisor of a money computation is data (a
+price, a quantity, a count) and a program that trades must not stop on
+it. `try` (section 9.1.2) passes the error on in a function that returns
+a `Result` with the same error:
 
 ```iron
 import decimal

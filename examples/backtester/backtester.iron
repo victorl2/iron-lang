@@ -537,8 +537,15 @@ func command_run(source: String, directory: String, fast: Int, slow: Int) {
 func run_bars(bars: [Bar], directory: String, fast: Int, slow: Int) {
     match run_strategy(bars, fast, slow) {
         Result.Ok(result) -> { write_outcome(bars, result, directory, fast, slow) }
-        -- NotFinite is never produced here: no amount comes from a Float.
-        Result.Err(_) -> { fail("an amount of money is too large to hold exactly (more than 19 digits)") }
+        Result.Err(e) -> {
+            match e {
+                DecimalError.Overflow -> { fail("an amount of money is too large to hold exactly (more than 19 digits)") }
+                -- Neither is produced here: the one divisor is the constant
+                -- 10000 and no amount comes from a Float.
+                DecimalError.DivisionByZero -> { fail("an amount of money was divided by zero") }
+                DecimalError.NotFinite -> { fail("an amount of money is not a finite number") }
+            }
+        }
     }
 }
 

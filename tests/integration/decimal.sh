@@ -8,9 +8,9 @@
 #   basics.iron      the limits, the scale of each result, the rounding
 #                    modes, a chain with `try`, a Decimal as a key of a Map
 #                    and an item of a Set, every error (basics.expected)
-#   panics.iron      a zero divisor and a scale outside 0..18 stop the
-#                    program with their message (one run per
-#                    `-- @case NAME | MESSAGE` line, from both builds)
+#   panics.iron      a scale outside 0..18 stops the program with its
+#                    message (one run per `-- @case NAME | MESSAGE` line,
+#                    from both builds)
 #   private.iron     the fields and the helpers of the library are private
 #
 # The accepted programs are checked with the borrow checker on and strict
@@ -106,7 +106,7 @@ for build in debug release; do
         fi
     done < panic_cases.txt
 done
-if [ "${runs}" -lt 18 ]; then note "only ${runs} panic runs (9 expected per build)"; fi
+if [ "${runs}" -lt 14 ]; then note "only ${runs} panic runs (7 expected per build)"; fi
 
 if "${IRONC}" check "${SRC}/private.iron" > private.log 2>&1; then
     note "private: the program is accepted"

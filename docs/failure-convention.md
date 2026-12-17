@@ -846,7 +846,7 @@ Nothing else can fail at run time. Integer lanes have no division: `a / b` on an
 
 Fallible operations: 12. Follow the rule: 12. Do not: 0.
 
-The module is pure Iron (#1900). Its error type is the enum `DecimalError`: `Overflow` (the result does not fit the 64-bit coefficient at the scale it must have, or the whole number is outside `Int`) and `NotFinite` (`from_float` of a NaN or an infinity). Parsing reports the library's `ParseError`. Nothing wraps, saturates or rounds without being asked.
+The module is pure Iron (#1900). Its error type is the enum `DecimalError`: `Overflow` (the result does not fit the 64-bit coefficient at the scale it must have, or the whole number is outside `Int`), `NotFinite` (`from_float` of a NaN or an infinity) and `DivisionByZero` (`div` by a zero `Decimal`, whatever its scale; unlike `/` on an `Int`, which panics, since the divisor of a money computation is data). Parsing reports the library's `ParseError`. Nothing wraps, saturates or rounds without being asked.
 
 | Operation | Failure today | Verdict | Under the rule |
 |---|---|---|---|
@@ -856,7 +856,7 @@ The module is pure Iron (#1900). Its error type is the enum `DecimalError`: `Ove
 | `func add(other: Decimal) -> Result[Decimal, DecimalError]`, `func sub(other: Decimal) -> Result[Decimal, DecimalError]` (2) | `Err(Overflow)` when the exact result does not fit at the larger of the two scales. | fine: Result | unchanged |
 | `func mul(other: Decimal) -> Result[Decimal, DecimalError]` | `Err(Overflow)` when the two scales add up to more than 18 or the exact product does not fit. | fine: Result | unchanged |
 | `func mul_to(other: Decimal, scale: Int, mode: RoundingMode) -> Result[Decimal, DecimalError]` | `Err(Overflow)` when the rounded product does not fit. A scale outside 0..18 panics. | fine: Result; panic on a broken invariant | unchanged |
-| `func div(other: Decimal, scale: Int, mode: RoundingMode) -> Result[Decimal, DecimalError]` | `Err(Overflow)` when the rounded quotient does not fit. A zero divisor panics, as for `Int`; so does a scale outside 0..18. | fine: Result; panic on a broken invariant | unchanged |
+| `func div(other: Decimal, scale: Int, mode: RoundingMode) -> Result[Decimal, DecimalError]` | `Err(DivisionByZero)` when the divisor is zero, whatever its scale and the dividend; `Err(Overflow)` when the rounded quotient does not fit. A scale outside 0..18 panics. | fine: Result; panic on a broken invariant | unchanged |
 | `func round(scale: Int, mode: RoundingMode) -> Decimal` | A scale outside 0..18 panics. | fine: panic on a broken invariant | unchanged |
 | `func rescale(scale: Int, mode: RoundingMode) -> Result[Decimal, DecimalError]` | `Err(Overflow)` when the appended zeros do not fit. A scale outside 0..18 panics. | fine: Result; panic on a broken invariant | unchanged |
 | `func to_int(mode: RoundingMode) -> Result[Int, DecimalError]`, `func to_scaled(scale: Int, mode: RoundingMode) -> Result[Int, DecimalError]` (2) | `Err(Overflow)` when the whole number is outside `Int`. A scale outside 0..18 panics. | fine: Result; panic on a broken invariant | unchanged |
