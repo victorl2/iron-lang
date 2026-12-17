@@ -1770,7 +1770,14 @@ of a `var` parameter, an element `xs[i]` of a `var` list, or a field
 reached through a pointer, `shared` handle or `heap` binding. Any other
 target (a tuple of names, a call result, a literal, a slice or another
 expression) is an error (`E0389`), with a plain `=` and with a compound
-operator alike. There is no assignment to several places at once: bind
+operator alike. <!-- unreleased -->A field or an element is a place only when the path to
+it starts at a binding or passes a pointer, a `shared` or `weak` handle or
+a view. A field of a value that a call, a construction or an operator
+produced is not one (`make().qty = 9`, `m.get(k).qty += 50` on a
+`Map[K, V]` of objects: `E0389`): the store would go to a temporary that
+nothing reads again. With a `Map[K, shared V]` the same statement writes
+the shared object and is accepted. An element of a temporary list is
+`E0235`. <!-- /unreleased -->There is no assignment to several places at once: bind
 with `val (x, y) = expr` (section 4.2), then assign each place. The compound
 forms `+= -= *= /= &= |= ^= <<= >>=` compute `target op expr` and store
 it; they are statements, not expressions, and are only defined for numeric
@@ -2556,6 +2563,19 @@ implicit receiver `self` of the object type, and are called as
 `readonly` and `pure` methods may be called on `val` bindings; a mutating
 method needs a `var` binding (`E0235`). A `pure` method may also not write
 its parameters (`E0243`) or read a global `var` (`E0241`).
+<!-- unreleased -->A mutating method is not called on the copy that `get` or `get_or` of a
+list or a map, or `get` of a lock guard, returns (`E0235`, also for a
+field of the copy and for the form `T.m(xs.get(i))`): the collection
+would keep the old value. Change a list element in place
+(`xs[i].add(1)`), put a changed copy back (`var v = m.get(k)`, then
+`m.put(k, v)`, or `g.set(v)` for a guard), or keep `shared` handles in
+the collection, which `get` then hands out. The rule applies where the
+copy shares nothing with what the collection holds. It does not apply to
+a value with a handle, a pointer, a view, a function or an interface
+value in it, or with a `nocopy` part: a method may write through the
+handle the copy holds (`l.lock().get().bump()`), and an interface value
+is lent, not copied. A method chain on any other fresh value
+(`Builder().add(1).build()`) is allowed.<!-- /unreleased -->
 <!-- unreleased -->A write of a
 `var` parameter is an assignment to it, to a field of it or to an element
 of it, a call on it or on a part of it that may change it (a method of a
@@ -9929,6 +9949,10 @@ the arms of `match m.get(k).kind`, the table is free to change. `remove`, `clear
 drop what they remove, and a map binding is never duplicated implicitly
 (`E0328`): write `copy()` or `take()`, or share it as `shared Map[K, V]`.
 `put`, `remove`, `clear`, `add` and `take` need a `var` binding (`E0235`).
+<!-- unreleased -->`get` and `get_or` return a copy of the value: a field of it is
+not an assignment target (`E0389`, section 4.3), and a mutating method
+is not called on a copy that shares nothing with the table (`E0235`,
+section 5.3).<!-- /unreleased -->
 `for (k, v) in m` visits every entry with read-only copies of the key and
 the value, except that a value holding an interface (also inside a list,
 a map or a set) or a `nocopy` part is lent to the body. The body cannot change the table while it lends the
@@ -10801,7 +10825,7 @@ codes cited in this manual:
 | E0382 | `//iron:summary` outside the standard library and library stubs (summaries are inferred for Iron code and declared only by the standard library); in those, a malformed one, or one above a declaration that is not a function without an Iron body; a malformed `//iron:stamp`, or one outside a library stub; `//iron:changes` outside a library stub, or not above a function or method |
 | E0383 | pointee access or arithmetic on an opaque unchecked pointer |
 | E0388 | `Void` outside a result type<!-- unreleased --> (of a function or of a task, `Task[Void]`)<!-- /unreleased -->, `*unchecked Void` and a type argument of an enum<!-- unreleased -->; a call or an `await` that gives nothing, used as a value<!-- /unreleased --> (2.1.1) |
-| E0389 | an assignment whose target is not a variable, a field or an element (4.3) |
+| E0389 | an assignment whose target is not a variable, a field or an element<!-- unreleased -->, or is a field of a temporary<!-- /unreleased --> (4.3) |
 | E0390 | a public function does more with what it is given than its contract in `iron.borrow` states, or has a lower stamp (6.9.17); as a note, each difference that makes the file out of date |
 | E0391 | `iron.borrow` has a line the compiler does not write, cannot be read or written, or, under `iron check`, is out of date |
 | E0384 | a function can use a capability that its `//iron:caps`, its object's, or the package's `caps` does not allow; reported at the call that adds it |

@@ -1,0 +1,82 @@
+-- A field of a value that is not a place is not an assignment target, and
+-- a method that changes its receiver is not called on the copy `get`
+-- hands out when the copy shares nothing with what the collection holds:
+-- the change went to a temporary and was lost (#1831).
+object Position {
+    var qty: Int
+    var lots: [Int]
+    init() {
+        self.qty = 0
+        self.lots = [0]
+    }
+    func add(n: Int) {
+        self.qty += n
+    }
+    func describe() -> Int {
+        return self.qty
+    }
+}
+object Desk {
+    var book: Position
+    var table: Map[String, Position]
+    init() {
+        self.book = Position()
+        self.table = Map[String, Position]()
+        self.table.put("a", Position())
+    }
+    func touch() {
+        self.table.get("a").qty = 1 // E0389
+        self.table.get("a").add(1) // E0235
+    }
+}
+object Cell[T] {
+    var v: T
+    init(v: T) {
+        self.v = v
+    }
+    func set(v: T) {
+        self.v = v
+    }
+}
+func make() -> Position {
+    return Position()
+}
+func desk() -> Desk {
+    return Desk()
+}
+func main() {
+    var m = Map[String, Position]()
+    m.put("a", Position())
+    m.get("a").qty = 7 // E0389
+    m.get("a").qty += 50 // E0389
+    m.get_or("a", Position()).qty = 7 // E0389
+    m.get("a").add(100) // E0235
+    m.get_or("a", Position()).add(100) // E0235
+    val n = m.get("a").describe() // E0235
+    Position.add(m.get("a"), 1) // E0235
+    var xs = [Position()]
+    xs.get(0).qty = 7 // E0389
+    xs.get(0).add(7) // E0235
+    val hs = shared [Position()]
+    hs.get(0).qty = 7 // E0389
+    hs.get(0).add(7) // E0235
+    make().qty = 9 // E0389
+    make().qty -= 9 // E0389
+    Position().qty = 9 // E0389
+    desk().book.qty = 9 // E0389
+    desk().table.get("a").qty = 9 // E0389
+    var desks = Map[String, Desk]()
+    desks.put("d", Desk())
+    desks.get("d").book.qty = 3 // E0389
+    desks.get("d").book.add(3) // E0235
+    var cells = [Cell[Int](1)]
+    cells.get(0).v = 3 // E0389
+    cells.get(0).set(3) // E0235
+    val plain = Mutex(Position())
+    plain.lock().get().qty = 44 // E0389
+    plain.lock().get().add(44) // E0235
+    val rw = RWLock(Position())
+    rw.write().get().qty = 44 // E0389
+    rw.write().get().add(44) // E0235
+    println("{m.get("a").qty} {xs[0].qty} {n}")
+}

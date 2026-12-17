@@ -1151,6 +1151,131 @@ static void check_array_mutable(TypeCtx *ctx, Iron_Node *place, Iron_Span span,
     }
 }
 
+/* The temporary a field or element path is stored in, or NULL when the
+ * path names a place: one that starts at a binding, or that passes a
+ * pointer, a `shared` or `weak` handle or a view, whose target outlives
+ * the expression that produced the handle. A write into a temporary (the
+ * result of a call, a construction, an operator) is never seen again and
+ * the value it went to is not ended (#1831). */
+static Iron_Node *temporary_root(Iron_Node *place) {
+    Iron_Node *cur = place;
+    while (cur && (cur->kind == IRON_NODE_FIELD_ACCESS || cur->kind == IRON_NODE_INDEX)) {
+        cur = cur->kind == IRON_NODE_FIELD_ACCESS ? ((Iron_FieldAccess *)cur)->object
+                                                  : ((Iron_IndexExpr *)cur)->object;
+        Iron_Type *t = cur ? ((Iron_ExprNode *)cur)->resolved_type : NULL;
+        if (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+        if (!t || t->kind == IRON_TYPE_ERROR) return NULL;
+        if (t->kind == IRON_TYPE_RC || t->kind == IRON_TYPE_WEAK_RC ||
+            t->kind == IRON_TYPE_PTR || t->kind == IRON_TYPE_VIEW)
+            return NULL;
+    }
+    if (!cur || cur == place || cur->kind == IRON_NODE_IDENT || cur->kind == IRON_NODE_ERROR)
+        return NULL;
+    return cur;
+}
+
+/* Is `node` a lookup that hands out a copy of what a collection or a lock
+ * holds: `get` / `get_or` of a list or a map ('L', 'M'), `get` of a lock
+ * guard ('G')? 0 otherwise. A change made to the copy never reaches the
+ * collection. */
+static char copying_lookup(const Iron_Node *node) {
+    if (!node || node->kind != IRON_NODE_METHOD_CALL) return 0;
+    const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)node;
+    if (!mc->method || !mc->object) return 0;
+    bool get = strcmp(mc->method, "get") == 0;
+    if (!get && strcmp(mc->method, "get_or") != 0) return 0;
+    const Iron_Type *t = ((const Iron_ExprNode *)mc->object)->resolved_type;
+    if (t && t->kind == IRON_TYPE_RC) t = t->rc.inner;
+    if (!t) return 0;
+    if (t->kind == IRON_TYPE_ARRAY) return get ? 'L' : 0;
+    if (t->kind != IRON_TYPE_OBJECT || !t->object.decl || !t->object.decl->name) return 0;
+    const char *n = t->object.decl->name;
+    if (strcmp(n, "Map") == 0) return 'M';
+    if (get && (strcmp(n, "MutexGuard") == 0 || strcmp(n, "RWReadGuard") == 0 ||
+                strcmp(n, "RWWriteGuard") == 0))
+        return 'G';
+    return 0;
+}
+
+/* Does a copy of a value of this type share nothing with the value it
+ * was copied from, so that a change to the copy is seen nowhere else? Not
+ * when the value has a handle, a pointer, a view, a function or an
+ * interface value in it, a part that is not copied (`nocopy`), or a type
+ * the checker does not see into (a type parameter, a library object with
+ * storage of its own). */
+static bool copy_shares_nothing(const Iron_Type *t, int depth) {
+    if (!t || depth > 8) return false;
+    switch ((int)t->kind) {
+        case IRON_TYPE_NULLABLE:
+            return copy_shares_nothing(t->nullable.inner, depth + 1);
+        case IRON_TYPE_ARRAY:
+            return copy_shares_nothing(t->array.elem, depth + 1);
+        case IRON_TYPE_TUPLE:
+            for (int i = 0; i < t->tuple.elem_count; i++)
+                if (!copy_shares_nothing(t->tuple.elem_types[i], depth + 1)) return false;
+            return true;
+        case IRON_TYPE_OBJECT: {
+            const Iron_ObjectDecl *od = t->object.decl;
+            if (!od || !od->name || od->is_nocopy || iron_type_is_shared_handle(t))
+                return false;
+            if (t->object.elem || t->object.elem2) {
+                if (strcmp(od->name, "Map") != 0 && strcmp(od->name, "Set") != 0)
+                    return false;
+                return copy_shares_nothing(t->object.elem, depth + 1) &&
+                       (!t->object.elem2 || copy_shares_nothing(t->object.elem2, depth + 1));
+            }
+            if (od->generic_param_count > 0) return false;
+            for (int i = 0; i < od->field_count; i++) {
+                const Iron_Node *fn = od->fields[i];
+                if (!fn || fn->kind != IRON_NODE_FIELD) return false;
+                const Iron_Field *f = (const Iron_Field *)fn;
+                const Iron_Type *ft = f->resolved_type ? f->resolved_type : f->field_type_cached;
+                if (!copy_shares_nothing(ft, depth + 1)) return false;
+            }
+            return true;
+        }
+        case IRON_TYPE_ENUM: {
+            const Iron_EnumDecl *ed = t->enu.decl;
+            if (!ed) return false;
+            if (!ed->has_payloads) return true;
+            if (!t->enu.variant_payload_types) return false;
+            for (int i = 0; i < ed->variant_count; i++) {
+                const Iron_EnumVariant *ev = (const Iron_EnumVariant *)ed->variants[i];
+                const Iron_Type **pts = (const Iron_Type **)t->enu.variant_payload_types[i];
+                if (!ev || (ev->payload_count > 0 && !pts)) return false;
+                for (int k = 0; k < ev->payload_count; k++) {
+                    if (pts[k] && pts[k]->kind == IRON_TYPE_ENUM && pts[k]->enu.decl == ed)
+                        continue;
+                    if (!copy_shares_nothing(pts[k], depth + 1)) return false;
+                }
+            }
+            return true;
+        }
+        default:
+            return iron_type_is_numeric(t) || t->kind == IRON_TYPE_BOOL ||
+                   t->kind == IRON_TYPE_STRING;
+    }
+}
+
+/* What to write instead of a change to the temporary `root`. */
+static const char *temporary_write_help(const Iron_Node *root) {
+    switch (copying_lookup(root)) {
+        case 'L':
+            return "get() returns a copy of the element, so the change would be lost: "
+                   "change the element in place through `xs[i]`";
+        case 'M':
+            return "the map hands out a copy of the value, so the change would be lost: "
+                   "write `var v = m.get(k)`, change v, then `m.put(k, v)`";
+        case 'G':
+            return "get() returns a copy of what the lock holds, so the change would "
+                   "be lost: write `val g = m.lock()`, `var v = g.get()`, change v, "
+                   "then `g.set(v)`";
+        default:
+            return "the value is a temporary, so the change would be lost: bind it "
+                   "first, `var v = ...`";
+    }
+}
+
 /* Phase 20 PTR-07 (Plan 20-02a): true when `expr` is a syntactic lvalue
  * (named binding, field, or array element). Auto-address insertion targets
  * only these, and they are the only assignment targets (E0389, #1814).
@@ -6658,6 +6783,25 @@ static void check_mutating_receiver(TypeCtx *ctx, Iron_MethodCallExpr *mc,
         } else {
             break;
         }
+    }
+    /* A copy that `get` handed out: the method would change the copy and
+     * the collection would keep the old value (#1831). Only where the copy
+     * shares nothing with the original: a method may reach through a
+     * handle the copy holds (`l.lock().get().bump()`), and a value with an
+     * interface or a `nocopy` part is lent, not copied (#1832). A method
+     * called on any other temporary is left alone: a chain on a fresh
+     * value (`Builder().add(1).build()`) is ordinary code. */
+    if (cur && copying_lookup(cur) &&
+        copy_shares_nothing(((Iron_ExprNode *)receiver)->resolved_type, 0)) {
+        char mmsg[256];
+        snprintf(mmsg, sizeof(mmsg),
+                 "cannot call mutable method '%s' on the copy that %s() returns",
+                 mc->method ? mc->method : "?", ((Iron_MethodCallExpr *)cur)->method);
+        const char *ro = readonly_hint(ctx, ((Iron_ExprNode *)receiver)->resolved_type,
+                                       mc->method);
+        emit_error(ctx, IRON_ERR_MUT_CALL_ON_VAL, mc->span, mmsg,
+                   ro ? ro : temporary_write_help(cur));
+        return;
     }
     if (!cur || cur->kind != IRON_NODE_IDENT) return;
     Iron_Ident *id = (Iron_Ident *)cur;
@@ -13116,6 +13260,14 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                                         mark_requires_mutable(
                                             ctx, (Iron_Node *)recv_ident);
                                     }
+                                    /* `T.m(xs.get(0))`, `T.m(v.inner)`: the
+                                     * receiver is the first argument, held to
+                                     * the rule of `xs.get(0).m()`, `v.inner.m()`. */
+                                    if (!recv_ident && !md->is_readonly && !md->is_pure &&
+                                        mc->arg_count > 0 && mc->args[0] &&
+                                        obj_id->resolved_sym &&
+                                        obj_id->resolved_sym->sym_kind == IRON_SYM_TYPE)
+                                        check_mutating_receiver(ctx, mc, mc->args[0]);
                                     if (recv_ident)
                                         reject_narrowed_view_write(ctx, (Iron_Node *)recv_ident,
                                                                    mc->span);
@@ -16491,6 +16643,35 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                             break;
                         }
                     }
+                }
+            }
+            /* A field of a temporary is not a place: the store went to a
+             * value nothing reads again, which was never ended either
+             * (#1831). An element of a temporary list is E0235 below. */
+            if (as->target && as->target->kind == IRON_NODE_FIELD_ACCESS) {
+                Iron_Node *tmp = temporary_root(as->target);
+                bool in_list = false;
+                for (Iron_Node *cur = as->target; tmp && cur != tmp; ) {
+                    if (cur->kind == IRON_NODE_INDEX) {
+                        cur = ((Iron_IndexExpr *)cur)->object;
+                        Iron_Type *ot = ((Iron_ExprNode *)cur)->resolved_type;
+                        if (ot && ot->kind == IRON_TYPE_ARRAY) in_list = true;
+                    } else {
+                        cur = ((Iron_FieldAccess *)cur)->object;
+                    }
+                }
+                if (tmp && !in_list) {
+                    bool call = tmp->kind == IRON_NODE_CALL ||
+                                tmp->kind == IRON_NODE_METHOD_CALL;
+                    emit_error(ctx, IRON_ERR_ASSIGN_TARGET, as->target->span,
+                               call ? "cannot assign to a field of a call result: an "
+                                      "assignment target is a variable, a field or an "
+                                      "element of one"
+                                    : "cannot assign to a field of a temporary: an "
+                                      "assignment target is a variable, a field or an "
+                                      "element of one",
+                               temporary_write_help(tmp));
+                    break;
                 }
             }
             if (as->target && as->target->kind == IRON_NODE_FIELD_ACCESS) {

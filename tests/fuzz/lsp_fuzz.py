@@ -700,7 +700,11 @@ def parity_check(doc, lsp_diags, ironc, env):
     for d in lsp_diags:
         sev = SEV.get(d.get('severity'), 'error')
         st = d['range']['start']
-        l_full.add((code_of(sev, d.get('code')), sev, (st['line'], st['character']), d['message']))
+        # A labeled diagnostic carries its label, note and help after the
+        # message, one per line (iron_diag_full_text); `ironc check` prints
+        # those on lines of their own, which ironc_check does not read.
+        l_full.add((code_of(sev, d.get('code')), sev, (st['line'], st['character']),
+                    d['message'].split('\n', 1)[0]))
     c_err = any(d[0] == 'error' for d in mine) or (rc != 0 and not cd)
     l_err = any(d.get('severity', 1) == 1 for d in lsp_diags)
     if c_err != l_err:
