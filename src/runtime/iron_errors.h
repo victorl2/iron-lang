@@ -10,7 +10,7 @@
  *   0          no error (iron_error_none())
  *   1..999     general runtime errors (parser, VM, etc.)
  *   1000..1999 net (TCP, UDP, IP, DNS)
- *   2000..2999 url
+ *   2000..2999 unused (was url; a UrlError has no code)
  *   3000..3999 tls
  *   4000..4999 json     (reserved for Phase 61)
  *   5000..5999 http
@@ -51,18 +51,8 @@
 #define IRON_ERR_NET_INVALID_ARGUMENT  1024   /* negative/unsupported size or option */
 /* 1025..1099 reserved for future net additions */
 
-/* ── URL (2000..2999) ─────────────────────────────────────────────────────── */
-#define IRON_ERR_URL_EMPTY             2000   /* empty input */
-#define IRON_ERR_URL_NO_SCHEME         2001   /* missing scheme */
-#define IRON_ERR_URL_BAD_SCHEME        2002   /* scheme contains invalid chars */
-#define IRON_ERR_URL_BAD_HOST          2003   /* malformed host */
-#define IRON_ERR_URL_BAD_IPV6          2004   /* unclosed bracket or invalid IPv6 literal */
-#define IRON_ERR_URL_BAD_PORT          2005   /* port not integer or out of range */
-#define IRON_ERR_URL_BAD_PATH          2006   /* path contains raw invalid char */
-#define IRON_ERR_URL_BAD_PERCENT       2007   /* % not followed by two hex digits */
-#define IRON_ERR_URL_BAD_UTF8          2008   /* decoded octets form invalid UTF-8 */
-#define IRON_ERR_URL_TOO_LONG          2009   /* > 8 KB sanity cap */
-/* 2010..2099 reserved for future URL additions */
+/* 2000..2999 was URL. The module is pure Iron and reports a UrlError
+ * (src/stdlib/url.iron) that has no codes; the range is not reused. */
 
 /* ── TLS (3000..3999) ───────────────────────────────────────────────────── */
 #define IRON_ERR_TLS_UNAVAILABLE        3000

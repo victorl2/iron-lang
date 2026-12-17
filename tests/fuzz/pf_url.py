@@ -10,11 +10,13 @@ The model is RFC 3986 with the rules url.iron documents:
     '?' or '#' comes first (anything else is a relative reference, like
     urllib.parse); userinfo runs to the last '@' of the authority; a host
     in brackets ends at the first ']', which must be followed by nothing
-    or ':' port (2004 otherwise, and for a missing ']'); a host without
-    brackets must not hold ':', '[' or ']' (2003); the port is decimal
-    digits up to 65535 (2005), an empty port is the default (-1); the
+    or ':' port (BadIpv6 otherwise, and for a missing ']'); a host without
+    brackets must not hold ':', '[' or ']' (BadHost); the port is decimal
+    digits up to 65535 (BadPort), an empty port is no port (null); the
     fields keep their text as written (no case folding, no decoding);
-    2000 for "" and 2009 past 8192 bytes.
+    Empty for "" and TooLong past 8192 bytes. Every error carries a byte
+    position in the input (see UrlError in url.iron); the model computes
+    it from the text before the fault, not from the cuts url.iron makes.
   - build: recomposition (5.3) that never changes the parse: the
     authority is written when there is a host, userinfo or port, brackets
     go around a host holding ':', '[' or ']' (unless it is already in
@@ -22,10 +24,14 @@ The model is RFC 3986 with the rules url.iron documents:
     a path starting with "//" without an authority gets an empty one.
   - resolve: 5.2.2 with remove_dot_segments (5.2.4) and merge (5.2.3); an
     empty query or authority counts as undefined (the Url fields cannot
-    tell them apart).
+    tell them apart); an empty reference is the base without its fragment.
   - percent_encode keeps the unreserved bytes (and the sub-delims when
     reserved_ok) and writes %XX in upper case; percent_decode turns %XX
-    into the byte and fails with 2007 on a '%' without two hex digits.
+    into the byte and fails with BadPercent and the position of a '%'
+    without two hex digits.
+  - parse_port: BadPort with the position of the first byte that is not a
+    digit (0 for ""), or BadPort(0) above 65535; default_port and
+    hex_digit_value give null for what they do not know.
 """
 import re
 
@@ -42,19 +48,39 @@ def valid_scheme(s):
 
 
 class UrlErr(Exception):
-    def __init__(self, code):
-        self.code = code
+    """text is what the Iron helper ue() prints: Empty, BadHost(8), ..."""
+
+    def __init__(self, kind, at=None):
+        self.text = kind if at is None else '%s(%d)' % (kind, at)
+
+
+def blen(s):
+    """The length of the str s in bytes."""
+    return len(s.encode('utf-8', 'surrogateescape'))
+
+
+def parse_port(pstr):
+    """The port, or UrlErr with a position inside pstr."""
+    b = pstr.encode('utf-8', 'surrogateescape')
+    if not b:
+        raise UrlErr('BadPort', 0)
+    for i, x in enumerate(b):
+        if x not in b'0123456789':
+            raise UrlErr('BadPort', i)
+    if int(b) > 65535:
+        raise UrlErr('BadPort', 0)
+    return int(b)
 
 
 def parse(s):
     """(scheme, userinfo, host, port, path, query, fragment) or UrlErr."""
     if len(s) == 0:
-        raise UrlErr(2000)
-    if len(s.encode('utf-8', 'surrogateescape')) > 8192:
-        raise UrlErr(2009)
+        raise UrlErr('Empty')
+    if blen(s) > 8192:
+        raise UrlErr('TooLong', blen(s))
     rest = s
     scheme = userinfo = host = path = query = fragment = ''
-    port = -1
+    port = None
     c = rest.find(':')
     if c > 0 and not any(ch in rest[:c] for ch in '/?#') and valid_scheme(rest[:c]):
         scheme = rest[:c]
@@ -68,16 +94,18 @@ def parse(s):
         at = auth.rfind('@')
         if at >= 0:
             userinfo, hp = auth[:at], auth[at + 1:]
+        # Where hp starts in s, in bytes: s ends with hp + rest.
+        hp_at = blen(s) - blen(rest) - blen(hp)
         pstr = None
         if hp.startswith('['):
             rb = hp.find(']')
             if rb < 0:
-                raise UrlErr(2004)
+                raise UrlErr('BadIpv6', hp_at)
             host = hp[1:rb]
             after = hp[rb + 1:]
             if after:
                 if after[0] != ':':
-                    raise UrlErr(2004)
+                    raise UrlErr('BadIpv6', hp_at + blen(hp[:rb + 1]))
                 pstr = after[1:]
         else:
             lc = hp.rfind(':')
@@ -85,12 +113,14 @@ def parse(s):
                 host, pstr = hp[:lc], hp[lc + 1:]
             else:
                 host = hp
-            if any(ch in host for ch in ':[]'):
-                raise UrlErr(2003)
+            m = re.search(r'[:\[\]]', host)
+            if m:
+                raise UrlErr('BadHost', hp_at + blen(host[:m.start()]))
         if pstr:
-            if not all(ch in DIGIT for ch in pstr) or int(pstr) > 65535:
-                raise UrlErr(2005)
-            port = int(pstr)
+            try:
+                port = parse_port(pstr)
+            except UrlErr:
+                raise UrlErr('BadPort', hp_at + blen(hp) - blen(pstr))
     m = re.search(r'[?#]', rest)
     e = m.start() if m else len(rest)
     path, after = rest[:e], rest[e:]
@@ -108,7 +138,7 @@ def parse(s):
 def build(u):
     scheme, userinfo, host, port, path, query, fragment = u
     out = scheme + ':' if scheme else ''
-    if host or userinfo or port >= 0:
+    if host or userinfo or port is not None:
         out += '//'
         if userinfo:
             out += userinfo + '@'
@@ -118,7 +148,7 @@ def build(u):
             out += '[' + host + ']'
         else:
             out += host
-        if port >= 0:
+        if port is not None:
             out += ':' + str(port)
         if path and not path.startswith('/'):
             out += '/'
@@ -172,6 +202,8 @@ def merge(base, rpath):
 
 
 def resolve(base, ref):
+    if ref == '':
+        return base[:6] + ('',)
     r = parse(ref)
     rs, ru, rh, rp, rpath, rq, rf = r
     if rs:
@@ -201,14 +233,14 @@ def penc(b, reserved_ok):
 
 
 def pdec(b):
-    """bytes -> bytes, or None for 2007."""
+    """bytes -> bytes, or UrlErr BadPercent with the position of the '%'."""
     out = bytearray()
     i = 0
     hexd = b'0123456789abcdefABCDEF'
     while i < len(b):
         if b[i] == 37:
             if i + 2 >= len(b) or b[i + 1] not in hexd or b[i + 2] not in hexd:
-                return None
+                raise UrlErr('BadPercent', i)
             out.append(int(b[i + 1:i + 3], 16))
             i += 3
         else:
@@ -248,8 +280,46 @@ class UrlGen(StdGen):
     def __init__(self, rng):
         super().__init__(rng)
         self.need_import('url')
+        self.need('pt', '''func pt(p: Int?) -> String {
+    if p == null { return "none" }
+    return "{p}"
+}''')
+        self.need('ue', '''func ue(e: UrlError) -> String {
+    return match e {
+        UrlError.Empty -> "Empty"
+        UrlError.TooLong(n) -> "TooLong({n})"
+        UrlError.BadHost(at) -> "BadHost({at})"
+        UrlError.BadIpv6(at) -> "BadIpv6({at})"
+        UrlError.BadPort(at) -> "BadPort({at})"
+        UrlError.BadPercent(at) -> "BadPercent({at})"
+    }
+}''')
         self.need('fields', '''func fields(u: Url) -> String {
-    return "<" + q(u.scheme) + "><" + q(u.userinfo) + "><" + q(u.host) + "><{u.port}><" + q(u.path) + "><" + q(u.query) + "><" + q(u.fragment) + ">"
+    return "<" + q(u.scheme) + "><" + q(u.userinfo) + "><" + q(u.host) + "><" + pt(u.port) + "><" + q(u.path) + "><" + q(u.query) + "><" + q(u.fragment) + ">"
+}''')
+        self.need('up', '''func up(r: Result[Url, UrlError]) -> String {
+    return match r {
+        Result.Ok(u) -> "ok " + fields(u)
+        Result.Err(e) -> ue(e)
+    }
+}''')
+        self.need('ub', '''func ub(r: Result[Url, UrlError]) -> String {
+    return match r {
+        Result.Ok(u) -> "ok " + q(Url.build(u))
+        Result.Err(e) -> ue(e)
+    }
+}''')
+        self.need('ud', '''func ud(r: Result[String, UrlError]) -> String {
+    return match r {
+        Result.Ok(t) -> "ok " + q(t)
+        Result.Err(e) -> ue(e)
+    }
+}''')
+        self.need('un', '''func un(r: Result[Int, UrlError]) -> String {
+    return match r {
+        Result.Ok(n) -> "ok {n}"
+        Result.Err(e) -> ue(e)
+    }
 }''')
 
     def rurl(self):
@@ -285,8 +355,17 @@ class UrlGen(StdGen):
 
     @staticmethod
     def ftext(u):
-        return '<%s><%s><%s><%d><%s><%s><%s>' % (qtext(u[0]), qtext(u[1]), qtext(u[2]), u[3],
+        return '<%s><%s><%s><%s><%s><%s><%s>' % (qtext(u[0]), qtext(u[1]), qtext(u[2]),
+                                                   'none' if u[3] is None else u[3],
                                                    qtext(u[4]), qtext(u[5]), qtext(u[6]))
+
+    @staticmethod
+    def rtext(f, *args):
+        """What up() prints for parse or resolve of the arguments."""
+        try:
+            return 'ok ' + UrlGen.ftext(f(*args))
+        except UrlErr as x:
+            return x.text
 
     def p_parse(self):
         r = self.r
@@ -294,32 +373,29 @@ class UrlGen(StdGen):
         for _ in range(r.randint(1, 4)):
             s = self.rurl()
             n = self.fresh('u')
-            e = self.fresh('e')
-            code.append(f'val ({n}, {e}) = Url.parse({lit(s)})')
-            tag = self.fresh('t')
+            tag, tag2 = self.fresh('t'), self.fresh('t')
+            # The Url of an Ok is built and parsed again: the same fields.
+            code.append(f'match Url.parse({lit(s)}) {{')
+            code.append(f'    Result.Ok({n}) -> {{')
+            code.append(f'        println("{tag} ok " + fields({n}))')
+            code.append(f'        println("{tag2} " + q(Url.build({n})) + " " + up(Url.parse(Url.build({n}))))')
+            code.append('    }')
+            code.append(f'    Result.Err({n}) -> println("{tag} " + ue({n}))')
+            code.append('}')
             try:
                 u = parse(s)
-                code.append(f'println("{tag} {{{e}.code}} " + fields({n}))')
-                out.append(f'{tag} 0 ' + self.ftext(u))
-                b = build(u)
-                tag2 = self.fresh('t')
-                n2, e2 = self.fresh('u'), self.fresh('e')
-                code.append(f'val ({n2}, {e2}) = Url.parse(Url.build({n}))')
-                code.append(f'println("{tag2} " + q(Url.build({n})) + " {{{e2}.code}} " + fields({n2}))')
-                u2 = parse(b) if b else None
-                if b == '':
-                    out.append(f'{tag2}  2000 <><><><-1><><><>')
-                else:
-                    out.append(f'{tag2} {qtext(b)} 0 ' + self.ftext(u2))
-                    assert u2 == u, (s, u, b, u2)
             except UrlErr as x:
-                code.append(f'println("{tag} {{{e}.code}} " + fields({n}))')
-                out.append(f'{tag} {x.code} <><><><-1><><><>')
+                out.append(f'{tag} {x.text}')
+                continue
+            out.append(f'{tag} ok ' + self.ftext(u))
+            b = build(u)
+            out.append(f'{tag2} {qtext(b)} ' + self.rtext(parse, b))
+            assert b == '' or parse(b) == u, (s, u, b)
         return Probe(code, out)
 
     def p_builder(self):
         r = self.r
-        u = [r.choice(SCHEMES[:9]), r.choice(USERS), r.choice(HOSTS), r.choice([-1, -1, 0, 80, 65535]),
+        u = [r.choice(SCHEMES[:9]), r.choice(USERS), r.choice(HOSTS), r.choice([None, None, 0, 80, 65535]),
              r.choice(PATHS), r.choice(QUERIES) or '', r.choice(FRAGS) or '']
         u[2] = u[2].strip('[]') if r.random() < 0.5 else u[2]
         for i in (0, 1, 2, 4):
@@ -333,7 +409,10 @@ class UrlGen(StdGen):
         r.shuffle(order)
         for i in order:
             if i == 3:
-                expr += f'.set_port({u[3]})'
+                if u[3] is not None:
+                    expr += f'.set_port({u[3]})'
+                elif r.random() < 0.3:
+                    expr += '.set_port(null)'
             elif u[i] or r.random() < 0.3:
                 expr += f'.{names[i]}({lit(u[i])})'
         code, out = [], []
@@ -345,19 +424,16 @@ class UrlGen(StdGen):
         code, out = [], []
         bs = r.choice(BASES)
         b = parse(bs)
-        bn, be = self.fresh('b'), self.fresh('e')
-        code.append(f'val ({bn}, {be}) = Url.parse({lit(bs)})')
+        bn = self.fresh('b')
+        code.append(f'val {bn} = Url.parse({lit(bs)}).expect("the base parses")')
         for _ in range(r.randint(1, 5)):
             ref = r.choice(RFC_REFS) if r.random() < 0.6 else self.rurl()
-            n, e = self.fresh('r'), self.fresh('e')
-            code.append(f'val ({n}, {e}) = Url.resolve({bn}, {lit(ref)})')
             tag = self.fresh('t')
-            code.append(f'println("{tag} {{{e}.code}} " + q(Url.build({n})))')
+            code.append(f'println("{tag} " + ub(Url.resolve({bn}, {lit(ref)})))')
             try:
-                t = resolve(b, ref)
-                out.append(f'{tag} 0 {qtext(build(t))}')
+                out.append(f'{tag} ok {qtext(build(resolve(b, ref)))}')
             except UrlErr as x:
-                out.append(f'{tag} {x.code} ')
+                out.append(f'{tag} {x.text}')
         return Probe(code, out)
 
     def rbytes(self):
@@ -382,19 +458,17 @@ class UrlGen(StdGen):
                 self.line(code, out, [f'Url.percent_encode({lit(b)}, {"true" if ro else "false"})'],
                           [penc(b, ro)])
             elif kind < 0.7:
-                d, e = self.fresh('d'), self.fresh('e')
-                code.append(f'val ({d}, {e}) = Url.percent_decode(Url.percent_encode({lit(b)}, '
-                            f'{"true" if ro else "false"}))')
                 tag = self.fresh('t')
-                code.append(f'println("{tag} {{{e}.code}} " + q({d}))')
-                out.append(f'{tag} 0 {qtext(b)}')
+                code.append(f'println("{tag} " + ud(Url.percent_decode(Url.percent_encode({lit(b)}, '
+                            f'{"true" if ro else "false"}))))')
+                out.append(f'{tag} ok {qtext(b)}')
             else:
-                d, e = self.fresh('d'), self.fresh('e')
-                code.append(f'val ({d}, {e}) = Url.percent_decode({lit(b)})')
                 tag = self.fresh('t')
-                code.append(f'println("{tag} {{{e}.code}} " + q({d}))')
-                v = pdec(b)
-                out.append(f'{tag} 2007 ' if v is None else f'{tag} 0 {qtext(v)}')
+                code.append(f'println("{tag} " + ud(Url.percent_decode({lit(b)})))')
+                try:
+                    out.append(f'{tag} ok {qtext(pdec(b))}')
+                except UrlErr as x:
+                    out.append(f'{tag} {x.text}')
         return Probe(code, out)
 
     def p_misc(self):
@@ -402,12 +476,21 @@ class UrlGen(StdGen):
         code, out = [], []
         s = r.choice(SCHEMES)
         dp = {'http': 80, 'https': 443, 'ws': 80, 'wss': 443, 'ftp': 21, 'ssh': 22, 'sftp': 22}
-        self.raw(code, out, [f'Url.default_port({lit(s)})'], [dp.get(s, -1)])
+        self.line(code, out, [f'pt(Url.default_port({lit(s)}))'], [str(dp.get(s, 'none'))])
+        x = r.choice([r.randint(0, 255), r.choice(b'09afAFgG/:@`')])
+        hv = int(chr(x), 16) if chr(x) in '0123456789abcdefABCDEF' else 'none'
+        self.line(code, out, [f'pt(Url.hex_digit_value({x}))'], [str(hv)])
+        ps = r.choice([p for p in PORTS if p is not None] + ['x', '8é0', '65535x', '日', '+80'])
+        try:
+            want = 'ok %d' % parse_port(ps)
+        except UrlErr as e:
+            want = e.text
+        self.line(code, out, [f'un(Url.parse_port({lit(ps)}))'], [want])
         return Probe(code, out)
 
     def probe_kinds(self):
         return [(8, self.p_parse), (3, self.p_builder), (4, self.p_resolve), (4, self.p_percent),
-                (1, self.p_misc)]
+                (2, self.p_misc)]
 
 
 def generate(rng):

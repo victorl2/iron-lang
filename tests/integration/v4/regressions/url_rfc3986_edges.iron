@@ -4,14 +4,44 @@
 -- junk after ']', hosts with ':' and empty ports.
 import url
 
+func port_text(p: Int?) -> String {
+    if p == null { return "none" }
+    return "{p}"
+}
+
+func err_text(e: UrlError) -> String {
+    return match e {
+        UrlError.Empty -> "Empty"
+        UrlError.TooLong(n) -> "TooLong({n})"
+        UrlError.BadHost(at) -> "BadHost({at})"
+        UrlError.BadIpv6(at) -> "BadIpv6({at})"
+        UrlError.BadPort(at) -> "BadPort({at})"
+        UrlError.BadPercent(at) -> "BadPercent({at})"
+    }
+}
+
+func fields(u: Url) -> String {
+    return "<{u.scheme}> <{u.userinfo}> <{u.host}> {port_text(u.port)} <{u.path}> <{u.query}> <{u.fragment}>"
+}
+
 func show(s: String) {
-    val (u, e) = Url.parse(s)
-    println("{e.code} <{u.scheme}> <{u.userinfo}> <{u.host}> {u.port} <{u.path}> <{u.query}> <{u.fragment}>")
-    if e.code == 0 {
-        val b = Url.build(u)
-        val (v, e2) = Url.parse(b)
-        val same = v.scheme == u.scheme and v.userinfo == u.userinfo and v.host == u.host and v.port == u.port and v.path == u.path and v.query == u.query and v.fragment == u.fragment
-        println("  {b} {e2.code} {same}")
+    match Url.parse(s) {
+        Result.Ok(u) -> {
+            println("ok {fields(u)}")
+            val b = Url.build(u)
+            match Url.parse(b) {
+                Result.Ok(v) -> println("  {b} {fields(v) == fields(u)}")
+                Result.Err(e) -> println("  {b} {err_text(e)}")
+            }
+        }
+        Result.Err(e) -> println("{err_text(e)}")
+    }
+}
+
+func resolved(base: Url, ref: String) -> String {
+    return match Url.resolve(base, ref) {
+        Result.Ok(u) -> Url.build(u)
+        Result.Err(e) -> err_text(e)
     }
 }
 
@@ -32,10 +62,8 @@ func main() {
     show("http://u@/x")
     show("http://:80/x")
     show("file:///etc/passwd")
-    val (b, e) = Url.parse("http://a/b/c")
-    val (r1, e1) = Url.resolve(b, "/é/../x")
-    val (r2, e2) = Url.resolve(b, "日/本/../g")
-    println("{Url.build(r1)} {Url.build(r2)}")
+    val b = Url.parse("http://a/b/c").expect("the base parses")
+    println("{resolved(b, "/é/../x")} {resolved(b, "日/本/../g")}")
     println(Url.builder().set_scheme("http").set_host("h").set_path("x").build())
     println(Url.builder().set_host("::1").set_port(8080).build())
     println(Url.builder().set_host("[::1]").build())

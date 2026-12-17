@@ -25,8 +25,8 @@ import json
 func main() {
     println("{OS.env_or(\"IRON_1122_UNSET\", \"fallback\")} {OS.env(\"IRON_1122_UNSET\") == null}")
     println("{Duration.seconds(2).to_ms()} {Duration.minutes(1).to_ms()}")
-    val (u, e) = Url.parse("http://example.org:8080/a/../b?q=1")
-    println("{u.host} {u.port} {u.path} {e.code}")
+    val u = Url.parse("http://example.org:8080/a/../b?q=1").expect("the URL parses")
+    println("{u.host} {u.port != null} {u.path} {Url.parse(\"\").is_err()}")
     println(Url.builder().set_scheme("https").set_host("example.com").set_path("/x").build())
     println("{Hex.encode(\"hi\")} {Base64.encode(\"hello\")}")
     println(Hex.encode(Crypto.hash(HashAlgorithm.Sha256, "abc")))
@@ -50,7 +50,7 @@ if grep -q "excess elements in struct initializer" build.err; then
 fi
 want="fallback true
 2000 60000
-example.org 8080 /a/../b 0
+example.org true /a/../b true
 https://example.com/x
 6869 aGVsbG8=
 ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad

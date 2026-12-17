@@ -1,0 +1,78 @@
+-- parse: each cause, with its position in bytes
+Empty
+TooLong(8193)
+ok <http> <> <h> non
+BadHost(8)
+BadHost(8)
+BadHost(9)
+BadIpv6(7)
+BadIpv6(12)
+BadPort(12)
+BadPort(12)
+BadPort(12)
+BadPort(13)
+BadHost(3)
+BadPort(10)
+-- parse: a multi-byte character before the fault
+BadHost(9)
+BadIpv6(14)
+BadIpv6(16)
+BadPort(17)
+BadPort(16)
+BadHost(13)
+-- parse: what still parses
+ok <http> <> <host> none </x>
+ok <http> <> <host> 65535 </x>
+ok <http> <> <host> 0 </x>
+ok <> <> <> none <relative/path>
+-- percent_decode
+BadPercent(0)
+BadPercent(0)
+BadPercent(0)
+BadPercent(2)
+BadPercent(0)
+BadPercent(5)
+BadPercent(2)
+BadPercent(2)
+BadPercent(6)
+BadPercent(8)
+ok <a b/c>
+ok <>
+-- parse_port
+BadPort(0)
+BadPort(0)
+BadPort(2)
+BadPort(0)
+BadPort(0)
+BadPort(0)
+BadPort(23)
+ok 0
+ok 80
+ok 65535
+-- default_port and hex_digit_value
+443
+none
+none
+0 15 15
+none none none
+-- a URL without a port
+true true
+8080 http://example.com:8080/a
+true <>
+http://h
+http://h:81
+http://h
+//:0
+-- resolve
+ok http://a/b/c/d;p?q
+ok http://a/b/c/g
+ok http://a/b/c/d;p?q#s
+BadPort(4)
+BadIpv6(5)
+ok http://a:8080/b
+ok http://a:8080/c
+ok http://other/c
+ok 
+-- try
+example.com
+BadPort(20)

@@ -2,22 +2,22 @@
 -- Exercises 4 representative vectors against base "http://a/b/c/d;p?q".
 import url
 
+func resolved(base_str: String, ref: String) -> Result[String, UrlError] {
+    val base = try Url.parse(base_str)
+    val result = try Url.resolve(base, ref)
+    return Result.Ok(Url.build(result))
+}
+
 func check_resolve(base_str: String, ref: String, expected: String) {
-    val (base, err) = Url.parse(base_str)
-    if err.code != 0 {
-        println("base parse failed")
-        return
-    }
-    val (result, rerr) = Url.resolve(base, ref)
-    if rerr.code != 0 {
-        println("resolve failed")
-        return
-    }
-    val built = Url.build(result)
-    if built == expected {
-        println("ok {ref}")
-    } else {
-        println("FAIL {ref}: got {built}")
+    match resolved(base_str, ref) {
+        Result.Ok(built) -> {
+            if built == expected {
+                println("ok {ref}")
+            } else {
+                println("FAIL {ref}: got {built}")
+            }
+        }
+        Result.Err(_) -> println("resolve failed")
     }
 }
 

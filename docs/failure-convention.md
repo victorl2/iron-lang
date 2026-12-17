@@ -72,8 +72,8 @@ of range apart.
 
 Number parsing, `io` and `FileHandle.open` follow the rule (#1868), and
 so do `net` (#1879), `http` (#1881), `websocket` (#1882), `json` (#1884),
-`String`, the views and `Map` (#1874), `Math` (#1875), `Time` (#1877) and the
-concurrency types (#1878). Every
+`String`, the views and `Map` (#1874), `Math` (#1875), `Time` (#1877), the
+concurrency types (#1878) and `url` (#1883). Every
 other module reports failure as it did before, and has an issue that
 lists what changes and what its error must keep; the "Status" column of
 the summary names it. The "Under the rule" column of each table is the
@@ -98,7 +98,7 @@ Each table lists the operations of one module that can fail or report absence: t
 | TLS (same operations as rows of HTTP and WebSocket; not added to the total) | 30 | 29 | 1 | 1 | the cause is kept and `TlsError` exists (#1880); the `http` and the `websocket` operations return it (#1881, #1882) |
 | HTTP | 40 | 32 | 8 | 8 | converted |
 | WebSocket | 17 | 15 | 2 | 2 | converted |
-| URL | 6 | 0 | 6 | 3 | not converted: #1883 |
+| URL | 6 | 6 | 0 | 0 | converted |
 | JSON | 74 | 59 | 15 | 15 | converted |
 | MySQL | 44 | 0 | 44 | 1 | not converted: #1885 |
 | Crypto | 30 | 0 | 30 | 17 | not converted: #1886 |
@@ -106,7 +106,7 @@ Each table lists the operations of one module that can fail or report absence: t
 | Raylib | 180 | 2 | 178 | 53 | not converted: #1888 |
 | ml | 3384 | 24 | 3360 | 27 | not converted: #1889 |
 | SIMD | 5 | 5 | 0 | 0 | nothing to convert |
-| Total (TLS not added) | 3935 | 268 | 3667 | 147 | |
+| Total (TLS not added) | 3935 | 274 | 3661 | 144 | |
 
 Of the 3360 ml operations that do not follow the rule, 3090 are the generated operators of `ml_ops.iron`, and almost all 3360 fail it in form only: they return the module's own `MlResult[T]` or `MlError?`, where a failure is already a separate case.
 
@@ -423,22 +423,23 @@ The error type is the enum `WebSocketError`: `InvalidArgument(name)`, `BadUrl(ur
 
 `is_open` cannot fail. A `close` or `abort` while another task is inside `receive` or a send on the same socket frees the session under that task (#1980); the guide says not to do it, and nothing reports it.
 
-### URL (`src/stdlib/url.iron`)
+### URL (`src/stdlib/url.iron`): converted
 
-Fallible operations: 6. Follow the rule: 0. Do not: 6.
+Fallible operations: 6. Follow the rule: 6. Do not: 0.
 
-Of the 6, 3 are borderline (`default_port`, `hex_digit_value`, `parse_port`: -1 where a port or a digit value is expected).
+The module is converted (#1883): every row returns the form of its last column, and the rows are covered by `tests/integration/v4/regressions/url_failure_causes.iron` and by the model of `tests/fuzz/pf_url.py`, which computes the variant and the position of every failure on its own.
 
-The module is pure Iron. Its error type is `object UrlError { val code: Int }` with 0 for success and a code of `src/runtime/iron_errors.h` otherwise; it carries no position and no component. The codes produced are 2000, 2003, 2004, 2005, 2007 and 2009; 2001, 2002, 2006 and 2008 are defined and never returned. The module has no query lookup function: `Url.query` is the raw text after `?`. The field `Url.port` uses -1 for "no port given", the same sentinel as `default_port`.
+The module is pure Iron. The error type is the enum `UrlError`: `Empty`, `TooLong(length)`, `BadHost(position)`, `BadIpv6(position)`, `BadPort(position)`, `BadPercent(position)`. Every position is a byte offset from 0 in the text given to the function that failed, also when multi-byte characters come before the fault. The object `UrlError { code }`, `UrlError.ok()`, `UrlError.of(code)` and the codes 2000 to 2009 of `src/runtime/iron_errors.h` are removed. The fields `Url.port` and `Url_Builder.port` are `Int?`, with `null` for "no port given" (they held -1), and `set_port` takes an `Int?`. The module has no query lookup function: `Url.query` is the raw text after `?`.
 
 | Operation | Failure today | Verdict | Under the rule |
 |---|---|---|---|
-| `static func parse(s: String) -> (Url, UrlError)` | Tuple; on failure the first half is `Url.empty()` (all fields "", port -1). Empty input: 2000. Over 8192 bytes: 2009. Host without brackets holding `:`, `[` or `]`: 2003. `[` without `]`, or text after `]` that does not start with `:`: 2004. Port that is not all digits or is above 65535: 2005. Nothing else is rejected: a scheme that is not valid makes the input a relative reference, and bad percent escapes, spaces and control characters in any component are accepted as they are. | violates: data readable without looking at the error (the empty `Url` is a valid relative reference); error has no cause | `-> Result[Url, UrlError]` |
-| `static func resolve(base: Url, ref: String) -> (Url, UrlError)` | Tuple; `(Url.empty(), err)` with the code `parse` gave for `ref`. An empty `ref` is 2000. | violates: data readable without looking at the error; error has no cause | `-> Result[Url, UrlError]` |
-| `static func percent_decode(s: String) -> (String, UrlError)` | Tuple; `("", UrlError(2007))` when a `%` is not followed by two hex digits (also at the end of the text). What was decoded before the bad escape is dropped, and so is its position. Decoded bytes are not checked to be UTF-8. | violates: data readable without looking at the error (the empty string is a valid decoding); error has no cause | `-> Result[String, UrlError]` |
-| `static func parse_port(s: String) -> Int` | -1 when the text is empty, holds a byte that is not a digit, or is a number above 65535. The three causes are one value. | borderline: -1 where a port is expected | `-> Result[Int, UrlError]` |
-| `static func default_port(scheme: String) -> Int` | -1 for a scheme without a known port (anything but http, https, ws, wss, ftp, ssh, sftp). | borderline: -1 where a port is expected, for an absence | `-> Int?` |
-| `static func hex_digit_value(b: Int) -> Int` | -1 when the byte is not a hex digit. | borderline: -1 where a digit value is expected, for an absence | `-> Int?` |
+| `static func parse(s: String) -> Result[Url, UrlError]` | `Err(UrlError)`. Empty input: `Empty`. Over 8192 bytes: `TooLong(length)`. Host without brackets holding `:`, `[` or `]`: `BadHost(position of the first one)`. `[` without `]`: `BadIpv6(position of the '[')`; text after `]` that does not start with `:`: `BadIpv6(position of that text)`. Port that is not all digits or is above 65535: `BadPort(position where the port starts)`. Nothing else is rejected: a scheme that is not valid makes the input a relative reference, and bad percent escapes, spaces and control characters in any component are accepted as they are. | fine: Result with the cause | unchanged |
+| `static func resolve(base: Url, ref: String) -> Result[Url, UrlError]` | `Err` with the error `parse` gave for `ref`, positions in `ref`. An empty `ref` is `Ok`: the base without its fragment (RFC 3986 section 5.2.2); it was the error 2000. | fine: Result with the cause | unchanged |
+| `static func percent_decode(s: String) -> Result[String, UrlError]` | `Err(BadPercent(position of the '%'))` when a `%` is not followed by two hex digits (also at the end of the text). Decoded bytes are not checked to be UTF-8. | fine: Result with the cause | unchanged |
+| `static func parse_port(s: String) -> Result[Int, UrlError]` | `Err(BadPort(position))`: the position of the first byte that is not a digit (0 for an empty text), or 0 for a number above 65535. | fine: Result with the cause | unchanged |
+| `static func default_port(scheme: String) -> Int?` | `null` for a scheme without a known port (anything but http, https, ws, wss, ftp, ssh, sftp). | fine: absence as T? | unchanged |
+| `static func hex_digit_value(b: Int) -> Int?` | `null` when the byte is not a hex digit. | fine: absence as T? | unchanged |
+
 
 ### JSON (`src/stdlib/json.iron`, `src/stdlib/iron_json.c`, `src/stdlib/kernels/json.iron`): converted
 

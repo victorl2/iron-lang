@@ -10247,11 +10247,75 @@ return it inside `HttpError.Tls` and the `websocket` operations inside
 5.9)<!-- unreleased -->; every operation of it that can fail returns a
 `Result[T, WebSocketError]`, and `receive` gives a `WebSocketMessage`
 (`Text`, `Binary`, `Ping`, `Pong` or `Close(code, reason)`)<!-- /unreleased -->. `url` provides `Url.parse(s) ->
-(Url, UrlError)`, `Url.build(u)`, `Url.resolve(base, ref)`,
+<!-- unreleased -->Result[Url, UrlError]`<!-- /unreleased --><!-- released: (Url, UrlError)` -->, `Url.build(u)`, `Url.resolve(base, ref)`,
 `Url.percent_encode`, `Url.percent_decode` and a `Url.builder()`.
 All timeouts are integer milliseconds.
 
-`Url.parse` splits RFC 3986 references without decoding or case folding:
+<!-- unreleased -->`Url.parse` splits RFC 3986 references without decoding or case folding:
+the text before the first `:` is the scheme when it is a letter followed
+by letters, digits, `+`, `-` or `.` and no `/`, `?` or `#` comes first
+(otherwise the input is a relative reference); the user info runs to the
+last `@` of the authority; a host in brackets ends at the first `]`, which
+must be followed by nothing or `:` and a port; a host without brackets
+cannot hold `:`, `[` or `]`; the port is decimal digits up to 65535. The
+field `port` of a `Url` is an `Int?`: a URL without a port, or with an
+empty one, has a `null` port, and `Url.builder().set_port(null)` removes
+one. `Url.default_port(scheme)` gives the port of `http`, `https`, `ws`,
+`wss`, `ftp`, `ssh` or `sftp` and `null` for any other scheme;
+`Url.hex_digit_value(byte)` gives `null` for a byte that is not a hex
+digit. `Url.build` writes the reference back so that `Url.parse` of the
+result gives the same fields. `Url.resolve` follows RFC 3986 section 5.2;
+an empty query or authority counts as absent (a `Url` cannot tell them
+apart), and an empty reference gives the base without its fragment.
+
+`Url.parse`, `Url.resolve`, `Url.percent_decode` and `Url.parse_port`
+return a `Result` (section 9.1.1) whose error is the enum `UrlError`. The
+variant names the component and the payload is a position in the text
+that was given, in bytes from 0:
+
+| Variant | Cause | Payload |
+|---|---|---|
+| `Empty` | the input of `parse` is empty | none |
+| `TooLong(length)` | the input is longer than 8192 bytes | its length in bytes |
+| `BadHost(at)` | a host without brackets holds `:`, `[` or `]` | the position of the first such character |
+| `BadIpv6(at)` | `[` without `]`, or text after the `]` that is not `:` and a port | the position of the `[`, or of the first character after the `]` |
+| `BadPort(at)` | the port is not all digits or is above 65535 | from `parse` and `resolve`, where the port starts; from `parse_port`, the first byte that is not a digit, and 0 for an empty text or a value above 65535 |
+| `BadPercent(at)` | a `%` given to `percent_decode` is not followed by two hex digits | the position of the `%` |
+
+```iron
+import url
+
+func describe(text: String) -> String {
+    return match Url.parse(text) {
+        Result.Ok(u) -> {
+            val port = u.port
+            if port == null { return "{u.host}, no port" }
+            return "{u.host}, port {port}"
+        }
+        Result.Err(e) -> match e {
+            UrlError.Empty -> "empty"
+            UrlError.TooLong(length) -> "{length} bytes is too long"
+            UrlError.BadHost(at) -> "bad host at byte {at}"
+            UrlError.BadIpv6(at) -> "bad IPv6 host at byte {at}"
+            UrlError.BadPort(at) -> "bad port at byte {at}"
+            UrlError.BadPercent(at) -> "bad escape at byte {at}"
+        }
+    }
+}
+
+func main() {
+    println(describe("https://example.com/prices"))
+    println(describe("https://example.com:8443/prices"))
+    println(describe("https://example.com:https/prices"))
+}
+```
+
+```output
+example.com, no port
+example.com, port 8443
+bad port at byte 20
+```
+<!-- /unreleased --><!-- released: `Url.parse` splits RFC 3986 references without decoding or case folding:
 the text before the first `:` is the scheme when it is a letter followed
 by letters, digits, `+`, `-` or `.` and no `/`, `?` or `#` comes first
 (otherwise the input is a relative reference); the user info runs to the
@@ -10263,7 +10327,7 @@ Errors: 2000 for an empty input, 2009 past 8192 bytes, 2007 for a `%`
 without two hex digits in `percent_decode`. `Url.build` writes the
 reference back so that `Url.parse` of the result gives the same fields.
 `Url.resolve` follows RFC 3986 section 5.2; an empty query or authority
-counts as absent (a `Url` cannot tell them apart).
+counts as absent (a `Url` cannot tell them apart). -->
 
 <!-- unreleased -->A port outside 0..65535 given to `net` is
 `NetError.InvalidArgument("port")`. `TcpSocket.write` writes the whole
