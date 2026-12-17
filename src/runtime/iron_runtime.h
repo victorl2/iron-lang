@@ -1958,7 +1958,10 @@ void Iron_condvar_broadcast(Iron_CondVar *cv);
  * It stores argc/argv in file-scope globals for os.args() access and creates
  * Iron_global_pool with (cpu_count - 1) worker threads.
  * Pass (0, NULL) when no args are needed (e.g. in unit tests).
- * iron_runtime_shutdown() releases all runtime resources.
+ * iron_runtime_shutdown() releases all runtime resources, unless a task is
+ * still running (iron_runtime_tasks_running below): such a task uses the
+ * interned strings, the worker pools and its sockets until the process
+ * ends, so nothing is released then (#1929, #2049).
  */
 void iron_runtime_init(int argc, char **argv);
 void iron_runtime_shutdown(void);

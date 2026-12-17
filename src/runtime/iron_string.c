@@ -644,6 +644,12 @@ void iron_runtime_library_exits(void) {
 }
 
 void iron_runtime_shutdown(void) {
+    /* A task that is still running uses the runtime until the process
+     * ends (#1929, #2049): it reads interned strings, hands work to the
+     * worker pools and uses its sockets. Nothing is released under it,
+     * the program goes straight to the process exit. */
+    if (iron_runtime_tasks_running()) return;
+
     /* Phase 59 P01c: tear down network runtime hooks BEFORE thread pool
      * teardown so any elastic-I/O pool worker still holding a socket
      * doesn't race with WSACleanup. (On POSIX this is a no-op so the
@@ -656,13 +662,8 @@ void iron_runtime_shutdown(void) {
     iron_debug_quarantine_drain();
 #endif
 
-    /* A task that is still running reads interned strings until the
-     * process ends (#1929): the pools stop taking work, the table stays. */
-    bool tasks_running = iron_runtime_tasks_running();
-
     /* Shut down thread pool before freeing strings */
     iron_threads_shutdown();
-    if (tasks_running) return;
 
     iron__ensure_intern_lock();
     IRON_MUTEX_LOCK(s_intern_lock);
