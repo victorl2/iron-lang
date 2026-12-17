@@ -1,3 +1,4 @@
+-- @expect-panic: list changed while a pointer to one of its elements is in use
 -- The lists inside the elements of a list that is handed over read as
 -- those of a copy (#2315).
 object Row {

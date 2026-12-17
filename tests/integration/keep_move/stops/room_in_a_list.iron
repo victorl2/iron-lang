@@ -1,3 +1,4 @@
+-- @expect-panic: list changed while a pointer to one of its elements is in use
 -- A list that is handed over reads as its copy would (#2315): a copy has
 -- room for exactly its elements, so the push inside the walk must grow the
 -- list and the program stops, in every build.

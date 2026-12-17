@@ -1,3 +1,4 @@
+-- @expect-panic: list changed while a pointer to one of its elements is in use
 -- The list of an object held inline in an interface value that is handed
 -- over reads as that of a copy (#2315).
 object Row {

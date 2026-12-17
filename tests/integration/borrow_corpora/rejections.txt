@@ -14,6 +14,7 @@
 tests/integration/debug/panic_null.iron | E0374 | raw-memory
 tests/integration/iface_payload_pointer/stops_block_end.iron | E0376 | correct-rejection
 tests/integration/iface_payload_pointer/stops_heap_freed.iron | E0376 | correct-rejection
+tests/integration/keep_move/emptied_list.iron | E0377 | correct-rejection
 tests/integration/match_held/bounded_vector_moved.iron | E0377 | correct-rejection
 tests/integration/match_held/break_and_continue.iron | E0377 | correct-rejection
 tests/integration/match_held/closure_in_field.iron | E0377 | correct-rejection
@@ -199,6 +200,7 @@ tests/integration/v4/regressions/iface_list_field_read_through_pointer.iron | E0
 tests/integration/v4/regressions/iface_list_param_new_impl.iron | E0377 | correct-rejection
 tests/integration/v4/regressions/nocopy_capture_stdlib.iron | E0374 | raw-memory
 tests/integration/v4/regressions/ownership_leaks.iron | E0374 | raw-memory
+tests/integration/v4/regressions/parallel_for_static_calls.iron | E0379 | over-rejection
 tests/integration/v4/regressions/ptr_of_storage.iron | E0374 | raw-memory
 tests/integration/v4/regressions/ptr_offset_diff.iron | E0374 | raw-memory
 tests/integration/v4/regressions/spawn_var_after_await.iron | E0379 | correct-rejection
@@ -209,4 +211,3 @@ tests/integration/v4/regressions/tuple_equality_kinds.iron | E0374 | raw-memory
 tests/integration/v4/try/try_payloads.iron | E0376 | over-rejection
 tests/lsp/fixtures/complete_keyword_unchecked.iron | E0374 | raw-memory
 tests/perf/http_keep_alive_latency.iron | E0379 | correct-rejection
-tests/integration/v4/regressions/parallel_for_static_calls.iron | E0379 | over-rejection
