@@ -100,19 +100,21 @@ static void test_match_arm_outside_subject_type_is_one_e0292(void) {
         "  match k { 9223372036854775808 -> { println(\"a\") } else -> { println(\"b\") } }\n"
         "  match u { -1 -> { println(\"a\") } else -> { println(\"b\") } }\n"
         "  match s { 127 + 1 -> { println(\"a\") } else -> { println(\"b\") } }\n"
+        "  match m { 18446744073709551615 - 1 -> { println(\"a\") } else -> { println(\"b\") } }\n"
         "}\n"
         "func main() { f(1, 1, 1, 1, 1) }\n";
     analyze(src);
-    TEST_ASSERT_EQUAL_INT(5, count_errors());
-    TEST_ASSERT_EQUAL_INT(5, count_code(IRON_ERR_TYPE_MISMATCH_LITERAL));
+    TEST_ASSERT_EQUAL_INT(6, count_errors());
+    TEST_ASSERT_EQUAL_INT(6, count_code(IRON_ERR_TYPE_MISMATCH_LITERAL));
     const char *want[] = {
         "literal 300 does not fit in UInt8 (0..255)",
         "literal 4294967297 does not fit in Int32 (-2147483648..2147483647)",
         "literal 9223372036854775808 does not fit in Int (-9223372036854775808..9223372036854775807)",
         "literal -1 does not fit in UInt64 (0..18446744073709551615)",
         "constant expression 128 does not fit in Int8 (-128..127)",
+        "constant expression 18446744073709551614 does not fit in Int32 (-2147483648..2147483647)",
     };
-    for (int w = 0; w < 5; w++) {
+    for (int w = 0; w < 6; w++) {
         bool found = false;
         for (int i = 0; i < g_diags.count; i++)
             if (g_diags.items[i].message && strcmp(g_diags.items[i].message, want[w]) == 0)

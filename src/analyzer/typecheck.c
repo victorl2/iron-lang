@@ -2642,6 +2642,20 @@ static bool is_constant_int_shape(const Iron_Node *node, int depth) {
     return false;
 }
 
+/* A rejected match arm made of literals: its literals above the largest Int
+ * are reported with the arm, so report_big_int_literal leaves them alone. */
+static void mark_big_literals_reported(Iron_Node *node, int depth) {
+    if (!node || depth > 64) return;
+    if (node->kind == IRON_NODE_INT_LIT) {
+        ((Iron_IntLit *)node)->exceeds_int = false;
+    } else if (node->kind == IRON_NODE_UNARY) {
+        mark_big_literals_reported(((Iron_UnaryExpr *)node)->operand, depth + 1);
+    } else if (node->kind == IRON_NODE_BINARY) {
+        mark_big_literals_reported(((Iron_BinaryExpr *)node)->left, depth + 1);
+        mark_big_literals_reported(((Iron_BinaryExpr *)node)->right, depth + 1);
+    }
+}
+
 bool iron_constant_int_value(Iron_Node *node, long long *out) {
     return try_get_constant_int(node, out);
 }
@@ -17176,9 +17190,7 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                                  iron_type_to_string(subject_type, ctx->arena), range);
                         emit_error(ctx, IRON_ERR_TYPE_MISMATCH_LITERAL, orig->span, msg,
                                    "a match arm is a value of the subject's type; use a value within its range");
-                        /* Reported here: keep report_big_int_literal quiet. */
-                        if (orig->kind == IRON_NODE_INT_LIT)
-                            ((Iron_IntLit *)orig)->exceeds_int = false;
+                        mark_big_literals_reported(orig, 0);
                         continue;
                     }
                     if (orig->kind == IRON_NODE_INT_LIT) {
@@ -17627,6 +17639,7 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                                    "match arm has no constant value: the expression"
                                    " divides by zero or does not fit in Int",
                                    "write the value the arm is meant to match");
+                        mark_big_literals_reported(mc->pattern, 0);
                     } else {
                         emit_error(ctx, IRON_ERR_MATCH_ARM_NOT_CONSTANT, mc->pattern->span,
                                    "match arm is not a constant: an integer subject takes"
