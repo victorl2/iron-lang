@@ -137,7 +137,7 @@ static void add_decl_targets(Reach *x, Site *s, const Iron_Node *decl) {
 static int field_call_arity(const Iron_Node *n) {
     const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)n;
     if (!mc->object || !mc->method || mc->intrinsic || mc->is_memberwise || mc->is_builtin_copy ||
-        (mc->moves_binding || mc->take_rejected) ||
+        (mc->moves_binding || mc->take_rejected || mc->moves_place) ||
         mc->is_builtin_to_string)
         return -1;
     const Iron_Type *t = ((const Iron_ExprNode *)mc->object)->resolved_type;

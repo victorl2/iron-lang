@@ -2,9 +2,9 @@
 """The thread rule (B7) against its reference model (#1211,
 tests/fuzz/thread_model.py).
 
-    thread_fuzz.py run IRONC OUTDIR FIRST COUNT [-jN] [--reduce] [--handles] [--closures] [--globals] [--blocks] [--values] [--deep] [--objects]
+    thread_fuzz.py run IRONC OUTDIR FIRST COUNT [-jN] [--reduce] [--handles] [--closures] [--globals] [--blocks] [--values] [--deep] [--objects] [--takes]
     thread_fuzz.py suite IRONC OUTDIR        fixed seeds and the stored cases
-    thread_fuzz.py show SEED [--handles] [--closures] [--globals] [--blocks] [--values] [--deep] [--objects] [--single]
+    thread_fuzz.py show SEED [--handles] [--closures] [--globals] [--blocks] [--values] [--deep] [--objects] [--takes] [--single]
                                              print the program of a seed
     thread_fuzz.py cases IRONC OUTDIR        the stored cases only
 
@@ -54,6 +54,17 @@ are read from its type however deep it is nested, and a type that names no
 block runs none. The same trees as `--blocks`, the same races and the same
 documented verdict; the checker must answer each seed as it answers the
 `--blocks` program. `suite` runs it in both writings.
+
+With `--takes` (#1473) the object a program shares has a field `tag: Tag?`
+that owns memory, and every write of the object made directly, through a
+field or an element or a global is written `eat_tag(<place>.tag.take())`:
+a take of an optional place, which the checker must answer as the store
+`<place>.tag = null`. The same trees, the same races and the same
+documented verdict as the writing without it; goes with any other flag.
+`suite` runs it plain and with `--closures`. A few programs come back
+`strict` that are `ok` without it: a task that writes and then sets a flag
+the starter waits for is followed only when the write stores an integer
+literal, and the checker answers the take as it answers `= null` there.
 
 With `--objects` every `var` of a program holds an object, or an
 interface value, instead of an `Int` (#1829), and is written and read the
@@ -792,6 +803,10 @@ def generate(seed, handles=False, closures=False, globals_=False, blocks=False, 
     p.tags = sorted(g.tags)
     p.handles = handles
     p.deep = deep
+    # `--takes` (#1473): the direct writes are takes of an optional field.
+    # A setting of the whole run, read from the environment so that the
+    # worker processes have it too.
+    p.takes = os.environ.get('THREAD_FUZZ_TAKES') == '1'
     return p
 
 
@@ -1314,7 +1329,8 @@ def shrink(ironc, outdir, name, prog, want):
 
 def _stem(handles, closures, globals_=False, blocks=False, values=False, deep=False,
           objects=False):
-    return ('o' if objects else '') + ('d' if deep else '') + ('v' if values else '') + ('b' if blocks else '') + ('g' if globals_ else '') + ('k' if closures else '') + \
+    return ('x' if os.environ.get('THREAD_FUZZ_TAKES') == '1' else '') + \
+        ('o' if objects else '') + ('d' if deep else '') + ('v' if values else '') + ('b' if blocks else '') + ('g' if globals_ else '') + ('k' if closures else '') + \
         ('h' if handles else 't')
 
 
@@ -1413,6 +1429,8 @@ def cases(ironc, outdir, handles=False):
 
 
 def main(argv):
+    if '--takes' in argv:
+        os.environ['THREAD_FUZZ_TAKES'] = '1'
     handles = '--handles' in argv
     closures = '--closures' in argv
     globals_ = '--globals' in argv
@@ -1454,6 +1472,12 @@ def main(argv):
             _, tot = run(ironc, outdir, range(1, 401), jobs, handles=h, closures=k, objects=True)
             if tot.get('MISSED') or tot.get('ELIDE') or tot.get('loose') or tot.get('other', 0) > 20:
                 bad += 1
+        os.environ['THREAD_FUZZ_TAKES'] = '1'
+        for k, last in ((False, 200), (True, 100)):
+            _, tot = run(ironc, outdir, range(1, last + 1), jobs, closures=k)
+            if tot.get('MISSED') or tot.get('ELIDE') or tot.get('loose') or tot.get('other', 0) > 20:
+                bad += 1
+        del os.environ['THREAD_FUZZ_TAKES']
         return 1 if bad else 0
     if mode == 'run':
         first, count = int(argv[4]), int(argv[5])

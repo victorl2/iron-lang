@@ -1,0 +1,32 @@
+-- take() on an optional field leaves null there, so the field must be
+-- one that can be written: not through a `val` binding (#1473).
+interface Shape {
+    readonly func area() -> Int
+}
+
+object Square impl Shape {
+    val side: Int
+    readonly func area() -> Int {
+        return self.side * self.side
+    }
+}
+
+func make(n: Int) -> Shape {
+    return Square(n)
+}
+
+func sink(s: Shape?) -> Int {
+    return 1
+}
+
+object Holder {
+    var shape: Shape?
+    init() {
+        self.shape = make(1)
+    }
+}
+
+func main() {
+    val h = Holder()
+    println("{sink(h.shape.take())}")
+}

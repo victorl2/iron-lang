@@ -272,8 +272,15 @@ static void var_arguments(FnCtx *f, Iron_Node *call, Iron_Node **params, int par
                           int first, Iron_Node **args, int count) {
     for (int i = 0; i < count && first + i < param_count; i++) {
         Iron_Param *p = (Iron_Param *)params[first + i];
-        if (p && p->kind == IRON_NODE_PARAM && p->is_var)
-            add_change(f, call, args[i], args[i], "pass to a var parameter");
+        if (p && p->kind == IRON_NODE_PARAM && p->is_var) {
+            /* `place.take()` on an optional place is such a call (#1473). */
+            bool take = call->kind == IRON_NODE_CALL && ((Iron_CallExpr *)call)->callee &&
+                        ((Iron_CallExpr *)call)->callee->kind == IRON_NODE_IDENT &&
+                        ((Iron_Ident *)((Iron_CallExpr *)call)->callee)->result_method &&
+                        strcmp(((Iron_Ident *)((Iron_CallExpr *)call)->callee)->result_method,
+                               "take") == 0;
+            add_change(f, call, args[i], args[i], take ? "take() from" : "pass to a var parameter");
+        }
     }
 }
 
@@ -301,7 +308,7 @@ static void collect_changes(FnCtx *f, Iron_Node *n) {
             bool mutates = false;
             if (mc->take_rejected) {
                 /* Reported already; it moves nothing. */
-            } else if (mc->moves_binding) {
+            } else if (mc->moves_binding || mc->moves_place) {
                 /* The value moves out of the place (#1473). */
                 mutates = true;
             } else if (mc->intrinsic) {

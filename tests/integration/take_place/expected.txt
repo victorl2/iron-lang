@@ -1,0 +1,228 @@
+bag_for_over_inner_list | default | ok
+bag_for_over_inner_list | on | E0377@63
+bag_for_over_inner_list | run | stops: iron: list changed while a pointer to one of its elements is in use
+bag_for_over_inner_list | strict | E0377@63
+bag_plain | default | ok
+bag_plain | on | ok
+bag_plain | run | prints 1 true
+bag_plain | strict | ok
+bag_pointer_inside | default | ok
+bag_pointer_inside | on | ok
+bag_pointer_inside | run | prints 0 true
+bag_pointer_inside | strict | ok
+bag_view_live | default | E0370@63
+bag_view_live | on | E0370@63
+bag_view_live | strict | E0370@63
+callee_writes_lent_global | default | ok
+callee_writes_lent_global | on | E0377@58
+callee_writes_lent_global | run | prints 1
+callee_writes_lent_global | strict | E0377@58
+channel_then_write | default | E0379@54
+channel_then_write | on | E0379@54
+channel_then_write | strict | E0379@54
+defer_write | default | ok
+defer_write | on | ok
+defer_write | run | prints false
+defer_write | strict | ok
+element_field | default | ok
+element_field | on | ok
+element_field | run | prints true
+element_field | strict | ok
+element_of_list_param | default | read-only@48
+element_of_list_param | on | read-only@48
+element_of_list_param | strict | read-only@48
+element_of_val_list | default | read-only@49
+element_of_val_list | on | read-only@49
+element_of_val_list | strict | read-only@49
+element_of_var_list | default | ok
+element_of_var_list | on | ok
+element_of_var_list | run | prints true
+element_of_var_list | strict | ok
+enum_payload_place | default | read-only@56
+enum_payload_place | on | read-only@56
+enum_payload_place | strict | read-only@56
+field_of_val_local | default | read-only@49
+field_of_val_local | on | read-only@49
+field_of_val_local | strict | read-only@49
+field_of_var_local | default | ok
+field_of_var_local | on | ok
+field_of_var_local | run | prints true
+field_of_var_local | strict | ok
+for_index_element | default | ok
+for_index_element | on | ok
+for_index_element | run | prints true true
+for_index_element | strict | ok
+for_over_list_element | default | E0377@52
+for_over_list_element | on | E0377@52
+for_over_list_element | strict | E0377@52
+for_variable_field | default | E0377@51 read-only@51
+for_variable_field | on | E0377@51 read-only@51
+for_variable_field | strict | E0377@51 read-only@51
+generic_body | default | ok
+generic_body | on | ok
+generic_body | run | prints 1 true
+generic_body | strict | ok
+global_field | default | ok
+global_field | on | ok
+global_field | run | prints true
+global_field | strict | ok
+global_val | default | read-only@50
+global_val | on | read-only@50
+global_val | strict | read-only@50
+global_var | default | ok
+global_var | on | ok
+global_var | run | prints true
+global_var | strict | ok
+init_before_assigned | default | W0613@58
+init_before_assigned | on | W0613@58
+init_before_assigned | strict | W0613@58
+lambda_captured_val | default | E0328@50 read-only@50
+lambda_captured_val | on | E0328@50 read-only@50
+lambda_captured_val | strict | E0328@50 read-only@50
+lambda_captured_var | default | ok
+lambda_captured_var | on | ok
+lambda_captured_var | run | prints true
+lambda_captured_var | strict | ok
+lock_guard_field | default | ok
+lock_guard_field | on | ok
+lock_guard_field | run | prints 2
+lock_guard_field | strict | ok
+match_arm_payload | default | ok
+match_arm_payload | on | ok
+match_arm_payload | run | prints square
+match_arm_payload | strict | ok
+match_arm_reads_payload | default | ok
+match_arm_reads_payload | on | ok
+match_arm_reads_payload | run | prints 2
+match_arm_reads_payload | strict | ok
+method_on_val_receiver | default | read-only@59
+method_on_val_receiver | on | read-only@59
+method_on_val_receiver | strict | read-only@59
+method_writes_under_own_call | default | ok
+method_writes_under_own_call | on | E0377@64
+method_writes_under_own_call | strict | E0377@64
+narrow_field_after | default | E0204@55
+narrow_field_after | on | E0204@55
+narrow_field_after | strict | E0204@55
+narrow_field_before | default | ok
+narrow_field_before | on | ok
+narrow_field_before | run | prints 1 true
+narrow_field_before | strict | ok
+narrow_field_else | default | E0204@58
+narrow_field_else | on | E0204@58
+narrow_field_else | strict | E0204@58
+narrow_field_loop | default | E0204@56
+narrow_field_loop | on | E0204@56
+narrow_field_loop | strict | E0204@56
+narrow_global_after | default | E0204@52
+narrow_global_after | on | E0204@52
+narrow_global_after | strict | E0204@52
+narrow_operand | default | E0377@58
+narrow_operand | on | E0377@58
+narrow_operand | strict | E0377@58
+narrow_param_after | default | E0204@50
+narrow_param_after | on | E0204@50
+narrow_param_after | strict | E0204@50
+narrow_param_loop | default | E0204@51
+narrow_param_loop | on | E0204@51
+narrow_param_loop | strict | E0204@51
+narrow_while_cond | default | ok
+narrow_while_cond | on | ok
+narrow_while_cond | run | prints 1 true
+narrow_while_cond | strict | ok
+only_write_of_var | default | ok
+only_write_of_var | on | ok
+only_write_of_var | run | prints
+only_write_of_var | strict | ok
+only_write_of_var_param | default | ok
+only_write_of_var_param | on | ok
+only_write_of_var_param | run | prints
+only_write_of_var_param | strict | ok
+operand_then_write | default | ok
+operand_then_write | on | E0377@56
+operand_then_write | run | prints 10
+operand_then_write | strict | E0377@56
+operand_then_write_global | default | ok
+operand_then_write_global | on | E0377@57
+operand_then_write_global | run | prints 2
+operand_then_write_global | strict | E0377@57
+parallel_body_element | default | ok
+parallel_body_element | on | ok
+parallel_body_element | run | prints true
+parallel_body_element | strict | ok
+parallel_body_outer | default | read-only@50
+parallel_body_outer | on | read-only@50
+parallel_body_outer | strict | read-only@50
+param_field | default | read-only@48
+param_field | on | read-only@48
+param_field | strict | read-only@48
+plain_param | default | read-only@48
+plain_param | on | read-only@48
+plain_param | strict | read-only@48
+pointer_to_holder | default | ok
+pointer_to_holder | on | ok
+pointer_to_holder | run | prints true
+pointer_to_holder | strict | ok
+pure_method_global | default | E0241@52
+pure_method_global | on | E0241@52
+pure_method_global | strict | E0241@52
+pure_method_var_param | default | E0243@50
+pure_method_var_param | on | E0243@50
+pure_method_var_param | strict | E0243@50
+receiver_then_write | default | ok
+receiver_then_write | on | E0377@63
+receiver_then_write | strict | E0377@63
+self_field_method | default | ok
+self_field_method | on | ok
+self_field_method | run | prints true
+self_field_method | strict | ok
+self_field_pure | default | read-only@53
+self_field_pure | on | read-only@53
+self_field_pure | strict | read-only@53
+self_field_readonly | default | read-only@53
+self_field_readonly | on | read-only@53
+self_field_readonly | strict | read-only@53
+shared_field | default | ok
+shared_field | on | ok
+shared_field | run | prints true
+shared_field | strict | ok
+stored_closure_writes | default | ok
+stored_closure_writes | on | ok
+stored_closure_writes | run | prints true
+stored_closure_writes | strict | ok
+task_body_writes_global | default | E0379@52 E0380@52
+task_body_writes_global | on | E0379@52 E0380@52
+task_body_writes_global | strict | E0379@52 E0380@52
+task_body_writes_local | default | ok
+task_body_writes_local | on | ok
+task_body_writes_local | run | prints 1 true
+task_body_writes_local | strict | ok
+task_reads_global | default | E0380@55
+task_reads_global | on | E0380@55
+task_reads_global | strict | E0380@55
+task_writes_global | default | E0380@56
+task_writes_global | on | E0380@56
+task_writes_global | strict | E0380@56
+task_writes_global_joined | default | E0380@56
+task_writes_global_joined | on | E0380@56
+task_writes_global_joined | strict | E0380@56
+threadsafe_lambda | default | E0840@53
+threadsafe_lambda | on | E0840@53
+threadsafe_lambda | strict | E0840@53
+through_pointer | default | read-only@48
+through_pointer | on | read-only@48
+through_pointer | strict | read-only@48
+two_tasks_shared | default | E0379@55
+two_tasks_shared | on | E0379@55
+two_tasks_shared | strict | E0379@55
+val_field | default | read-only@49
+val_field | on | read-only@49
+val_field | strict | read-only@49
+var_param | default | ok
+var_param | on | ok
+var_param | run | prints true
+var_param | strict | ok
+var_param_field | default | ok
+var_param_field | on | ok
+var_param_field | run | prints true
+var_param_field | strict | ok

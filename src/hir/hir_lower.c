@@ -2830,6 +2830,12 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
 
         /* The owned result of a getter is the copy `.copy()` asks for. */
         if (iron_is_getter_copy_request(node)) return lower_expr_hir(ctx, mc->object);
+        if (mc->moves_place) {
+            /* The move out of the optional a `var` parameter refers to, in
+             * the prelude's `__opt_take` (#1473): the place keeps null. */
+            return iron_hir_expr_method_call(mod, lower_expr_hir(ctx, mc->object), "$take", NULL,
+                                             0, mc->resolved_type, span);
+        }
         if (mc->moves_binding) {
             /* The move of #1473, lowered by hir_to_lir (`$take`). */
             IronHIR_Expr *place = lower_expr_hir(ctx, mc->object);

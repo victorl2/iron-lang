@@ -98,7 +98,9 @@ static inline const char *ilsp_result_method_doc(const char *name) {
  * `__result_is_ok__Int__ParseError`), and marks the callee. NULL for any
  * other node, and for the function written by its own name, which a
  * program cannot use (E0320). */
+static inline bool ilsp_is_place_take(const Iron_Node *node);
 static inline const char *ilsp_result_method_of(const Iron_Node *node) {
+    if (ilsp_is_place_take(node)) return NULL;
     if (node && node->kind == IRON_NODE_CALL) node = ((const Iron_CallExpr *)node)->callee;
     if (!node || node->kind != IRON_NODE_IDENT) return NULL;
     const Iron_Ident *id = (const Iron_Ident *)node;
@@ -115,6 +117,30 @@ static inline const char *ilsp_result_method_of(const Iron_Node *node) {
     }
     return NULL;
 }
+
+/* `place.take()` on an optional field, element, `var` parameter or global
+ * (#1473): the checker calls a library function for it too (`__opt_take`),
+ * and marks the callee with the method's name. */
+static inline bool ilsp_is_place_take(const Iron_Node *node) {
+    if (node && node->kind == IRON_NODE_CALL) node = ((const Iron_CallExpr *)node)->callee;
+    if (!node || node->kind != IRON_NODE_IDENT) return false;
+    const Iron_Ident *id = (const Iron_Ident *)node;
+    if (id->result_method) return strcmp(id->result_method, "take") == 0;
+    /* An instance (`__opt_take__Shape`); the function written by its own
+     * name is one a program cannot use (E0320). */
+    return id->name && (strncmp(id->name, "__opt_take__", 12) == 0 ||
+                        strncmp(id->name, "__opt_take_some__", 17) == 0);
+}
+
+/* What take() does on a value that is never copied implicitly, for hover
+ * and completion. */
+#define ILSP_TAKE_PLACE_DOC \
+    "Moves the value out of the place, which keeps `null`. Nothing is copied. " \
+    "Inside a null test of the place the result is the value the test found."
+#define ILSP_TAKE_BINDING_DOC \
+    "Moves the value out of the binding, which cannot be used until it is assigned " \
+    "again. Nothing is copied. On an optional field, element, `var` parameter or " \
+    "global the place keeps `null` instead."
 
 static inline bool ilsp_type_is_result(const Iron_Type *t) {
     return t && t->kind == IRON_TYPE_ENUM && t->enu.decl && t->enu.decl->name &&

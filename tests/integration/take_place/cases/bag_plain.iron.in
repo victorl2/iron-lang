@@ -1,0 +1,68 @@
+-- An optional object that owns a list.
+interface Shape {
+    readonly func area() -> Int
+}
+
+object Square impl Shape {
+    val side: Int
+    var pad: [Int]
+    init(side: Int) {
+        self.side = side
+        self.pad = [side, side]
+    }
+    readonly func area() -> Int {
+        return self.side * self.pad[0]
+    }
+}
+
+func make(n: Int) -> Shape {
+    return Square(n)
+}
+
+object Holder {
+    var shape: Shape?
+    val fixed: Shape?
+    init() {
+        self.shape = make(3)
+        self.fixed = make(4)
+    }
+}
+
+object Bag {
+    var items: [Int]
+    init() {
+        self.items = [1, 2, 3]
+    }
+}
+
+func eat(b: Bag?) {
+}
+
+func gone(b: Bag?) -> Int {
+    return 1
+}
+
+func wipe(var b: Bag?) {
+    b = null
+}
+
+func wipe_n(var b: Bag?) -> Int {
+    b = null
+    return 1
+}
+
+object Crate {
+    var bag: Bag?
+    init() {
+        self.bag = Bag()
+    }
+    func run() -> Int {
+        @W(self.bag)@
+        return 1
+    }
+}
+
+func main() {
+    var c = Crate()
+    println("{c.run()} {c.bag == null}")
+}

@@ -285,6 +285,16 @@ static bool list_method_mutates(const char *m) {
     return false;
 }
 
+/* A place given to a `var` parameter: the callee writes it back, and a
+ * `take()` of an optional place is such a call (#1473, #2168). */
+static bool is_var_argument(const Iron_Node *n) {
+    if (!n) return false;
+    if (n->kind == IRON_NODE_IDENT) return ((const Iron_Ident *)n)->is_var_arg;
+    if (n->kind == IRON_NODE_FIELD_ACCESS) return ((const Iron_FieldAccess *)n)->is_var_arg;
+    if (n->kind == IRON_NODE_INDEX) return ((const Iron_IndexExpr *)n)->is_var_arg;
+    return false;
+}
+
 /* The place a statement or call writes, when that is certain from the node
  * alone: an assignment's target, or the receiver of a method that changes a
  * list, a map or a set. */
@@ -849,7 +859,9 @@ static unsigned task_access(Window *w, Iron_Node *n) {
     unsigned access = RC_READ;
     if (n->kind == IRON_NODE_FIELD_ACCESS) place = ((Iron_FieldAccess *)n)->object;
     else if (n->kind == IRON_NODE_INDEX) place = ((Iron_IndexExpr *)n)->object;
-    else if (n->kind == IRON_NODE_ASSIGN) {
+    if (place && is_var_argument(n)) access = RC_WRITE;
+    if (place) {
+    } else if (n->kind == IRON_NODE_ASSIGN) {
         place = ((Iron_AssignStmt *)n)->target;
         if (!place || place->kind == IRON_NODE_IDENT) return 0;
         access = RC_WRITE;
@@ -1522,6 +1534,40 @@ static void call_accesses(const Ctx *c, const Iron_Node *n, CallAccess **out) {
     global_lock_accesses(c, n, out);
 }
 
+/* The object a written place lies in, when the place is reached through
+ * a handle: the nearest handle on the way to it. */
+static void written_object_access(const Iron_Node *place, CallAccess **out) {
+    for (const Iron_Node *p = place; p;) {
+        const Iron_Node *y = p->kind == IRON_NODE_FIELD_ACCESS ? ((const Iron_FieldAccess *)p)->object
+                           : p->kind == IRON_NODE_INDEX ? ((const Iron_IndexExpr *)p)->object : NULL;
+        const void *type = y ? object_of_handle(y) : NULL;
+        if (type) {
+            arrput(*out, ((CallAccess){ y, type, NULL, false, NULL }));
+            return;
+        }
+        p = y;
+    }
+}
+
+/* What a call certainly writes through a handle: the object in which a
+ * place given to a `var` parameter lies (`set(h.v)`, `h.slot.take()`). */
+static void var_argument_accesses(const Iron_Node *n, CallAccess **out) {
+    Iron_Node **args = NULL;
+    int argc = 0;
+    if (n->kind == IRON_NODE_METHOD_CALL) {
+        args = ((const Iron_MethodCallExpr *)n)->args;
+        argc = ((const Iron_MethodCallExpr *)n)->arg_count;
+    } else if (n->kind == IRON_NODE_CALL) {
+        args = ((const Iron_CallExpr *)n)->args;
+        argc = ((const Iron_CallExpr *)n)->arg_count;
+    } else if (n->kind == IRON_NODE_CONSTRUCT) {
+        args = ((const Iron_ConstructExpr *)n)->args;
+        argc = ((const Iron_ConstructExpr *)n)->arg_count;
+    }
+    for (int i = 0; i < argc; i++)
+        if (is_var_argument(args[i])) written_object_access(args[i], out);
+}
+
 static bool rebound(Ctx *c, const Iron_Node *decl);
 static const Iron_Node *guard_lock(Ctx *c, const Iron_Node *x, bool *read_guard);
 static const Iron_Node *reach_lock(Ctx *c, const Iron_Node *v, bool *read_guard);
@@ -1708,13 +1754,12 @@ static void window_node(Iron_Flow *f, void *state, Iron_Node *n) {
             if (type) arrput(acc, ((CallAccess){ y, type, NULL, false, NULL }));
             writes = false;
         } else if (n->kind == IRON_NODE_ASSIGN) {
-            const Iron_Node *t = ((const Iron_AssignStmt *)n)->target;
-            const Iron_Node *y = t && t->kind == IRON_NODE_FIELD_ACCESS
-                                     ? ((const Iron_FieldAccess *)t)->object : NULL;
-            const void *type = object_of_handle(y);
-            if (type) arrput(acc, ((CallAccess){ y, type, NULL, false, NULL }));
+            /* The object the target lies in: `h.v`, and `h.inner.v` or
+             * `h.items[i]` as well (#2168). */
+            written_object_access(((const Iron_AssignStmt *)n)->target, &acc);
         } else {
             call_accesses(w->c, n, &acc);
+            var_argument_accesses(n, &acc);
             /* A send by the code beside the task: what is sent, unless it
              * is a new object made in the send (#1505). */
             const Iron_Node *sent = sent_access(w->c, n);
@@ -3354,13 +3399,14 @@ static bool holder_scan_visit(Iron_Visitor *v, Iron_Node *n) {
         const Iron_Node *x = ((const Iron_FieldAccess *)n)->object;
         const void *type = object_of_handle(x);
         if (type) {
-            bool write = false;
+            bool write = is_var_argument(n);
             const Iron_Node *child = n;
             for (ptrdiff_t i = arrlen(hs->parents) - 1; i >= 0; i--) {
                 const Iron_Node *p = hs->parents[i];
                 if ((p->kind == IRON_NODE_FIELD_ACCESS && ((const Iron_FieldAccess *)p)->object == child) ||
                     (p->kind == IRON_NODE_INDEX && ((const Iron_IndexExpr *)p)->object == child)) {
                     child = p;
+                    if (is_var_argument(child)) write = true;
                     continue;
                 }
                 if ((p->kind == IRON_NODE_ASSIGN && ((const Iron_AssignStmt *)p)->target == child) ||
@@ -4334,6 +4380,7 @@ static bool handle_use_writes(Ctx *c, const Iron_Node **parents) {
         i--;
         parent = i > 0 ? parents[i - 1] : NULL;
     }
+    if (place && is_var_argument(child)) return true;
     if (!parent) return false;
     if (parent->kind == IRON_NODE_ASSIGN) return place && ((const Iron_AssignStmt *)parent)->target == child;
     if (written_place(parent) == child) return true;

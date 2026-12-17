@@ -1,5 +1,4 @@
--- take() moves a local binding; a field, optional or not, has no state
--- that says its value is gone (#1473).
+-- A field that init has not assigned yet holds nothing to take (#1473).
 interface Shape {
     readonly func area() -> Int
 }
@@ -15,23 +14,20 @@ func make(n: Int) -> Shape {
     return Square(n)
 }
 
-func sink(s: Shape) -> Int {
-    return s.area()
+func sink(s: Shape?) -> Int {
+    return 1
 }
 
 object Holder {
     var shape: Shape?
+    var n: Int
     init() {
+        self.n = sink(self.shape.take())
         self.shape = make(1)
-    }
-    func give(var into: [Shape?]) {
-        into.push(self.shape.take())
     }
 }
 
 func main() {
     var h = Holder()
-    var kept: [Shape?] = []
-    h.give(kept)
-    println("{kept.len()}")
+    println("{h.n}")
 }

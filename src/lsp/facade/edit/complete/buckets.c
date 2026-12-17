@@ -39,6 +39,7 @@
 #include "lsp/store/workspace_index.h"
 #include "lsp/store/stdlib_cache.h"
 #include "analyzer/analyzer.h"
+#include "analyzer/list_ownership.h"
 #include "analyzer/ml_prune.h"
 #include "analyzer/resolve.h"
 #include "analyzer/scope.h"
@@ -1034,6 +1035,36 @@ static const Iron_Type *written_vector_type(const Iron_IndexExpr *ix, Iron_Arena
     return iron_type_make_simd(arena, (Iron_Type *)elem, (unsigned)lanes, mask);
 }
 
+/* `x.take()` on a value that is never copied implicitly (manual 6.8.1):
+ * an interface value, an object or a tuple that owns a list, holds an
+ * interface value or has a nocopy part, and an optional of one of these.
+ * A list, a map and a set have their own; a handle and a pointer are
+ * copied by naming them. */
+static void push_move_take(IronLsp_CompletionCandidate **out, Iron_Arena *arena,
+                           const Iron_Type *rt, const char *prefix) {
+    const Iron_Type *in = rt && rt->kind == IRON_TYPE_NULLABLE ? rt->nullable.inner : rt;
+    if (!in) return;
+    if (in->kind == IRON_TYPE_OBJECT) {
+        const char *n = in->object.decl ? in->object.decl->name : NULL;
+        static const char *const kept[] = {
+            "Map", "Set", "Box", "Mutex", "MutexGuard", "RWLock", "RWReadGuard", "RWWriteGuard",
+            "Channel", "FileHandle", "Arena", "StringBuilder", "Task",
+        };
+        if (!n) return;
+        for (size_t i = 0; i < sizeof(kept) / sizeof(kept[0]); i++)
+            if (strcmp(n, kept[i]) == 0) return;
+    } else if (in->kind != IRON_TYPE_INTERFACE && in->kind != IRON_TYPE_TUPLE) {
+        return;
+    }
+    if (!iron_type_owns_list(in) && !iron_type_holds_interface(in) && !iron_type_nocopy_part(in))
+        return;
+    char detail[256];
+    snprintf(detail, sizeof(detail), "func take() -> %s", type_str(rt, arena));
+    maybe_push(out, arena, "take", LSP_CK_METHOD, ILSP_COMPLETION_BUCKET_LOCAL,
+               iron_arena_strdup(arena, detail, strlen(detail)), ILSP_TAKE_BINDING_DOC, "take",
+               false, false, prefix);
+}
+
 static const Iron_Type *strip_handle(const Iron_Type *t) {
     for (int g = 0; t && g < 8; g++) {
         if (t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
@@ -1231,6 +1262,7 @@ static void emit_member_fields(IronLsp_CompletionCandidate **out_arr,
         }
     }
 
+    push_move_take(out_arr, arena, rt, query_prefix);
     const Iron_Type *t = strip_handle(rt);
     if (!t || t->kind == IRON_TYPE_ERROR) return;
     switch ((int)t->kind) {

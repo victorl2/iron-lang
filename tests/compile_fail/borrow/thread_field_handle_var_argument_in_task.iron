@@ -1,0 +1,47 @@
+-- The thread rule counts a write of an object reached through a handle
+-- kept in a field when the write is a place given to a `var` parameter by the task (#2168).
+object Tag {
+    var marks: [Int]
+    init() { self.marks = [1] }
+}
+
+object Inner {
+    var v: Int
+    init() { self.v = 0 }
+}
+
+object Cell {
+    var v: Int
+    var inner: Inner
+    var items: [Int]
+    var tag: Tag?
+    init(v: Int) {
+        self.v = v
+        self.inner = Inner()
+        self.items = [1, 2]
+        self.tag = Tag()
+    }
+}
+
+object Holder {
+    val c: shared Cell
+    init(c: shared Cell) { self.c = c }
+}
+
+func set7(var n: Int) {
+    n = 7
+}
+
+//iron:borrow
+func main() {
+    val cell = shared Cell(0)
+    val holder = shared Holder(cell)
+    var vh = Holder(cell)
+    val t = spawn("reader") {
+        set7(holder.c.items[0])
+        return 0
+    }
+    println("{vh.c.items[0]}")
+    await t
+    println("{vh.c.v}")
+}

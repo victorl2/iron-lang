@@ -3462,7 +3462,7 @@ static void narrowing_reapply_kills(TypeCtx *ctx, int mark) {
  * and spawn bodies). A loop body that assigns a narrowed binding may run
  * again after the assignment, so the binding is not narrowed anywhere in
  * the body unless the loop condition narrows it afresh. */
-typedef struct { const char **names; } AssignedNames;
+typedef struct { const char **names; const char **takes; } AssignedNames;
 
 static bool collect_assigned_visit(Iron_Visitor *v, Iron_Node *n) {
     AssignedNames *a = (AssignedNames *)v->ctx;
@@ -3472,19 +3472,59 @@ static bool collect_assigned_visit(Iron_Visitor *v, Iron_Node *n) {
             ((Iron_Ident *)as->target)->name)
             arrput(a->names, ((Iron_Ident *)as->target)->name);
     }
+    /* `x.take()`, as written and as the call the checker writes for an
+     * optional place (check_value_take). */
+    if (n->kind == IRON_NODE_METHOD_CALL) {
+        Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)n;
+        if (mc->arg_count == 0 && mc->method && strcmp(mc->method, "take") == 0 &&
+            mc->object && mc->object->kind == IRON_NODE_IDENT && ((Iron_Ident *)mc->object)->name)
+            arrput(a->takes, ((Iron_Ident *)mc->object)->name);
+    }
+    if (n->kind == IRON_NODE_CALL) {
+        Iron_CallExpr *ce = (Iron_CallExpr *)n;
+        if (ce->arg_count == 1 && ce->callee && ce->callee->kind == IRON_NODE_IDENT &&
+            ((Iron_Ident *)ce->callee)->result_method &&
+            strcmp(((Iron_Ident *)ce->callee)->result_method, "take") == 0 &&
+            ce->args[0] && ce->args[0]->kind == IRON_NODE_IDENT && ((Iron_Ident *)ce->args[0])->name)
+            arrput(a->takes, ((Iron_Ident *)ce->args[0])->name);
+    }
     return true;
+}
+
+static char hash_container_kind(const Iron_Type *t);
+static bool is_task_handle(const Iron_Type *type);
+
+/* Does `name.take()` leave null in the binding (#1473)? An optional `var`
+ * parameter or global whose value is moved out; a list, a map, a set and a
+ * task handle are emptied, and a local binding is moved whole. */
+static bool take_nulls_binding(TypeCtx *ctx, const char *name) {
+    Iron_Symbol *sym = tc_lookup(ctx, name);
+    if (!sym || !sym->type || sym->type->kind != IRON_TYPE_NULLABLE) return false;
+    const Iron_Type *in = sym->type->nullable.inner;
+    if (!in || in->kind == IRON_TYPE_RC || in->kind == IRON_TYPE_WEAK_RC ||
+        hash_container_kind(in) || is_task_handle(in) ||
+        (in->kind == IRON_TYPE_ARRAY && in->array.size < 0 && !in->array.is_bounded))
+        return false;
+    if (sym->sym_kind == IRON_SYM_PARAM) return sym->is_mutable;
+    const Iron_Node *d = sym->decl_node;
+    return d && d->kind == IRON_NODE_VAR_DECL && ((const Iron_VarDecl *)d)->is_global;
 }
 
 static void narrowing_kill_assigned_in(TypeCtx *ctx, Iron_Node *body) {
     if (!body || (shlen(ctx->narrowed) == 0 && !ctx->range_facts)) return;
-    AssignedNames a = { NULL };
+    AssignedNames a = { NULL, NULL };
     Iron_Visitor v = { .ctx = &a, .visit_node = collect_assigned_visit, .post_visit = NULL };
     iron_ast_walk(body, &v);
     for (ptrdiff_t i = 0; i < arrlen(a.names); i++) {
         if (shgeti(ctx->narrowed, a.names[i]) >= 0) narrowing_kill(ctx, a.names[i]);
         range_fact_kill(ctx, a.names[i]);
     }
+    for (ptrdiff_t i = 0; i < arrlen(a.takes); i++) {
+        if (shgeti(ctx->narrowed, a.takes[i]) >= 0 && take_nulls_binding(ctx, a.takes[i]))
+            narrowing_kill(ctx, a.takes[i]);
+    }
     arrfree(a.names);
+    arrfree(a.takes);
 }
 
 /* Deep-copy the current narrowing map for branch analysis */
@@ -8561,6 +8601,60 @@ static bool runtime_resource_object(const Iron_Type *t) {
     return false;
 }
 
+/* The name of the `var` parameter of the prelude's `__opt_take`
+ * (stdlib/result.iron), and of the function; the second one is called
+ * where a null test narrowed the place and gives the value it found. */
+#define OPT_TAKE_PLACE "__taken_place"
+#define OPT_TAKE_FUNC  "__opt_take"
+#define OPT_TAKE_SOME  "__opt_take_some"
+
+/* Is the receiver of this take() an optional place that keeps null: a
+ * field or an element (whatever it is reached from), a `var` parameter or
+ * a global? A local binding is moved whole instead (take_check.c), and a
+ * view of a value owned elsewhere cannot be taken from. */
+static bool take_leaves_null(TypeCtx *ctx, Iron_MethodCallExpr *mc, Iron_Ident *id,
+                             Iron_Symbol *sym) {
+    (void)ctx;
+    if (!id)
+        return mc->object->kind == IRON_NODE_FIELD_ACCESS || mc->object->kind == IRON_NODE_INDEX;
+    if (!sym || !id->name || strcmp(id->name, "self") == 0) return false;
+    if (sym->sym_kind == IRON_SYM_PARAM) return sym->is_mutable;
+    const Iron_Node *d = sym->decl_node;
+    return d && d->kind == IRON_NODE_VAR_DECL && ((const Iron_VarDecl *)d)->is_global;
+}
+
+/* Rewrite `place.take()` in place into `__opt_take(place)`, as a method
+ * of a Result is rewritten (rewrite_result_method). False when the
+ * prelude is not there (a build without it). */
+static bool rewrite_place_take(TypeCtx *ctx, Iron_Node *node, const char *func) {
+    Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)node;
+    Iron_Symbol *sym = iron_scope_lookup(ctx->global_scope, func);
+    if (!sym || !sym->decl_node || sym->decl_node->kind != IRON_NODE_FUNC_DECL) return false;
+    if (iron_stdlib_origin_classify(sym->decl_node->span.filename) == 0) return false;
+    Iron_Ident *callee = ARENA_ALLOC(ctx->arena, Iron_Ident);
+    Iron_Node **args = (Iron_Node **)iron_arena_alloc(ctx->arena, sizeof(Iron_Node *),
+                                                      _Alignof(Iron_Node *));
+    if (!callee || !args) return false;
+    memset(callee, 0, sizeof(*callee));
+    callee->span = mc->span;
+    callee->kind = IRON_NODE_IDENT;
+    callee->name = func;
+    callee->result_method = "take";
+    callee->resolved_sym = sym;
+    args[0] = mc->object;
+    _Static_assert(sizeof(Iron_CallExpr) <= sizeof(Iron_MethodCallExpr),
+                   "a method call node is rewritten in place into a call node");
+    Iron_Span span = mc->span;
+    Iron_CallExpr *ce = (Iron_CallExpr *)node;
+    memset(mc, 0, sizeof(*mc));
+    ce->span = span;
+    ce->kind = IRON_NODE_CALL;
+    ce->callee = (Iron_Node *)callee;
+    ce->args = args;
+    ce->arg_count = 1;
+    return true;
+}
+
 static void take_source_error(TypeCtx *ctx, Iron_MethodCallExpr *mc, const char *why,
                               const char *help) {
     mc->take_rejected = true;
@@ -8582,10 +8676,22 @@ static void take_source_error(TypeCtx *ctx, Iron_MethodCallExpr *mc, const char 
  * a map, a set and a task handle keep theirs, an object or an interface
  * that declares a method named take keeps it, and a type that is copied
  * implicitly has none (E0220 below). */
-static Iron_Type *check_value_take(TypeCtx *ctx, Iron_MethodCallExpr *mc, Iron_Type *recv_t) {
+static Iron_Type *check_value_take(TypeCtx *ctx, Iron_MethodCallExpr *mc, Iron_Type *recv_t,
+                                   bool *rewritten) {
+    *rewritten = false;
     if (!recv_t || recv_t->kind == IRON_TYPE_ERROR || receiver_names_type(mc->object)) return NULL;
     Iron_Ident *id = mc->object->kind == IRON_NODE_IDENT ? (Iron_Ident *)mc->object : NULL;
     Iron_Symbol *sym = id ? (id->resolved_sym ? id->resolved_sym : tc_lookup(ctx, id->name)) : NULL;
+    /* The move itself, in the body of the prelude's `__opt_take`: the
+     * value of the optional its `var` parameter refers to goes to the
+     * result and the place keeps null. Only that function writes it. */
+    if (id && id->name && strcmp(id->name, OPT_TAKE_PLACE) == 0 && sym &&
+        sym->sym_kind == IRON_SYM_PARAM && sym->is_mutable &&
+        recv_t->kind == IRON_TYPE_NULLABLE &&
+        iron_stdlib_origin_classify(mc->span.filename) != 0) {
+        mc->moves_place = true;
+        return recv_t;
+    }
     /* `if o != null { o.take() }`: the binding is the optional, and the
      * value moved out is the one the test found. */
     Iron_Type *declared = recv_t;
@@ -8598,6 +8704,8 @@ static Iron_Type *check_value_take(TypeCtx *ctx, Iron_MethodCallExpr *mc, Iron_T
         not_null = true;
     }
     const Iron_Type *t = declared;
+    const char *path_key = NULL;
+    Iron_Type *path_narrow = NULL;
     const Iron_Type *named = t->kind == IRON_TYPE_NULLABLE ? t->nullable.inner : t;
     /* A handle, a task handle, a list, a map and a set keep the take() (or
      * the lack of one) they have, also behind an optional and where a
@@ -8621,6 +8729,28 @@ static Iron_Type *check_value_take(TypeCtx *ctx, Iron_MethodCallExpr *mc, Iron_T
     }
     if (!never_copied_implicitly(t)) return NULL;
 
+    /* The same for a field path (`if self.o != null { self.o.take() }`):
+     * the path is read again as it is declared. The narrowing is put back
+     * below unless the take is written as a call that ends it. */
+    if (!id && mc->object->kind == IRON_NODE_FIELD_ACCESS) {
+        const char *key = narrowing_key(ctx, mc->object);
+        Iron_Type *narrow = key ? narrowing_get(ctx, key) : NULL;
+        if (narrow) {
+            narrowing_kill(ctx, key);
+            Iron_Type *plain = check_expr(ctx, mc->object);
+            if (plain && plain->kind == IRON_TYPE_NULLABLE && recv_t->kind != IRON_TYPE_NULLABLE &&
+                iron_type_equals(plain->nullable.inner, recv_t) &&
+                never_copied_implicitly(plain)) {
+                t = declared = plain;
+                not_null = true;
+                path_key = key;
+                path_narrow = narrow;
+            } else {
+                narrowing_set(ctx, key, narrow);
+                (void)check_expr(ctx, mc->object);
+            }
+        }
+    }
     if (!is_lvalue_expression(mc->object)) {
         take_source_error(ctx, mc, "it is not a place: the value is already a fresh one",
                           "use the value itself");
@@ -8635,19 +8765,45 @@ static Iron_Type *check_value_take(TypeCtx *ctx, Iron_MethodCallExpr *mc, Iron_T
     /* A local binding of this function, or nothing: only there can the
      * checker say on every path whether the value is still in the place. */
     char why[256];
-    if (runtime_resource_object(t)) {
+    /* (Also behind an optional: moved out of one, a lock was never
+     * destroyed.) */
+    if (runtime_resource_object(named)) {
         snprintf(why, sizeof(why), "a %s is a resource of the runtime and stays where it was made",
-                 t->object.decl->name);
+                 named->object.decl->name);
+        if (path_key) narrowing_set(ctx, path_key, path_narrow);
         take_source_error(ctx, mc, why, "construct it where it is kept, or share it with `shared`");
         return recv_t;
     }
+    /* An optional kept in a field, in an element, in a `var` parameter or
+     * in a global has an empty state, null, which the move leaves there:
+     * the call of the prelude's `__opt_take(place)`, whose `var`
+     * parameter the place is given to and which assigns it. Every rule
+     * that follows a write reads that call, so none has to know this
+     * take(). The place must be one an assignment could write. */
+    if (declared->kind == IRON_TYPE_NULLABLE && take_leaves_null(ctx, mc, id, sym)) {
+        if (!arg_source_is_mutable(ctx, mc->object)) {
+            if (path_key) narrowing_set(ctx, path_key, path_narrow);
+            take_source_error(ctx, mc, "take() leaves null in the place, which cannot be written here",
+                              "the place must be one that `= null` could be assigned to: a `var` "
+                              "field reached through a `var` binding, an element of a `var` list, "
+                              "a `var` parameter or a `var` global");
+            return recv_t;
+        }
+        if (rewrite_place_take(ctx, (Iron_Node *)mc, not_null ? OPT_TAKE_SOME : OPT_TAKE_FUNC)) {
+            *rewritten = true;
+            return recv_t;
+        }
+    }
+    if (path_key) narrowing_set(ctx, path_key, path_narrow);
     if (!id) {
         bool element = mc->object->kind == IRON_NODE_INDEX;
         snprintf(why, sizeof(why), "take() moves a value out of a local binding, and a%s has no "
                  "way to say that its value is gone", element ? "n element" : " field");
         take_source_error(ctx, mc, why, element
-                          ? "move the element out with remove() or pop(), or write a copy"
-                          : "take the whole binding, or write a copy");
+                          ? "move the element out with remove() or pop(), or write a copy; an "
+                            "element of an optional type can be taken from, and keeps null"
+                          : "take the whole binding, or write a copy; a field of an optional "
+                            "type (`T?`) can be taken from, and keeps null");
         return recv_t;
     }
     const Iron_Node *d = sym ? sym->decl_node : NULL;
@@ -8657,7 +8813,9 @@ static Iron_Type *check_value_take(TypeCtx *ctx, Iron_MethodCallExpr *mc, Iron_T
     }
     if (sym && sym->sym_kind == IRON_SYM_PARAM) {
         char help[320];
-        snprintf(help, sizeof(help), "write %s.copy() for a value of your own", id->name);
+        snprintf(help, sizeof(help), "write %s.copy() for a value of your own; a `var` parameter "
+                 "of an optional type (`var %s: T?`) can be taken from, and the caller's place "
+                 "keeps null", id->name, id->name);
         take_source_error(ctx, mc, "a parameter is lent by the caller, which still owns the value and drops it",
                           iron_arena_strdup(ctx->arena, help, strlen(help)));
         return recv_t;
@@ -8671,7 +8829,8 @@ static Iron_Type *check_value_take(TypeCtx *ctx, Iron_MethodCallExpr *mc, Iron_T
                             (d->kind == IRON_NODE_VAR_DECL && ((const Iron_VarDecl *)d)->is_global));
         if (global)
             take_source_error(ctx, mc, "a global is reachable from every function, so none can end it",
-                              "write a copy");
+                              "write a copy; a `var` global of an optional type (`T?`) can be "
+                              "taken from, and keeps null");
         else if (d && d->kind == IRON_NODE_VAL_DECL)
             take_source_error(ctx, mc, "a binding of a destructuring `val` cannot be moved",
                               "bind the part to a `val` of its own where it is made");
@@ -9057,6 +9216,11 @@ static bool redirect_generic_call(TypeCtx *ctx, Iron_CallExpr *ce, Iron_Type *ex
     nid->span = ce->callee->span;
     nid->name = mangled;
     nid->resolved_sym = isym;
+    /* The call the checker wrote for a method (`r.is_ok()`, `p.take()`)
+     * stays one: it is printed as the method, and the rules that read a
+     * take as the statement's own write find it. */
+    if (ce->callee->kind == IRON_NODE_IDENT)
+        nid->result_method = ((Iron_Ident *)ce->callee)->result_method;
     if (tmpl->kind == IRON_NODE_OBJECT_DECL && !explicit_args && !explicit_arg)
         ce->generic_callee = ce->callee;
     ce->callee = (Iron_Node *)nid;
@@ -10243,6 +10407,22 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
 
         case IRON_NODE_CALL: {
             Iron_CallExpr *ce = (Iron_CallExpr *)node;
+            /* `p.take()` written as the call of the prelude's function
+             * (check_value_take): the place is given as the optional it
+             * is declared as, and what a null test found there does not
+             * outlive the take. (A body can be checked more than once;
+             * the second time the call is already written.) */
+            if (ce->arg_count == 1 && ce->callee && ce->callee->kind == IRON_NODE_IDENT &&
+                ((Iron_Ident *)ce->callee)->result_method &&
+                strcmp(((Iron_Ident *)ce->callee)->result_method, "take") == 0 &&
+                ce->args[0] && (ce->args[0]->kind == IRON_NODE_IDENT ||
+                                ce->args[0]->kind == IRON_NODE_FIELD_ACCESS)) {
+                const char *tkey = narrowing_key(ctx, ce->args[0]);
+                if (tkey && narrowing_get(ctx, tkey)) {
+                    narrowing_kill(ctx, tkey);
+                    ((Iron_ExprNode *)ce->args[0])->resolved_type = NULL;
+                }
+            }
             Iron_Type *expd = take_expected(ctx, node);
 
             /* `Simd[UInt8, 16](1, ..., 16)` (#1506) builds a vector from
@@ -11162,7 +11342,9 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                     mc->resolved_type = result = recv_t;
                     break;
                 }
-                Iron_Type *moved = check_value_take(ctx, mc, recv_t);
+                bool rewritten = false;
+                Iron_Type *moved = check_value_take(ctx, mc, recv_t, &rewritten);
+                if (rewritten) return check_expr_node(ctx, node);
                 if (moved) {
                     mc->resolved_type = result = moved;
                     break;

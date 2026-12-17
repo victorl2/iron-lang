@@ -948,7 +948,7 @@ static Iron_LoanCallEffect call_effect(Loans *c, const Iron_Node *call, int arg)
             e.to_result = e.plain = arg != IRON_LOAN_RECEIVER;
             return e;
         }
-        if (mc->moves_binding || mc->take_rejected) {
+        if (mc->moves_binding || mc->take_rejected || mc->moves_place) {
             /* `x.take()` (#1473): the result is the value x held, with
              * everything it borrows. */
             e.to_result = e.plain = arg == IRON_LOAN_RECEIVER;

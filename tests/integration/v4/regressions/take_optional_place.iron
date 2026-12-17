@@ -1,0 +1,151 @@
+-- take() on an optional kept in a field, in an element of a list, in a
+-- `var` parameter or in a global moves the value out and leaves null
+-- (#1473). Nothing is copied and each value is dropped once, by the owner
+-- it moved to. Inside a null test the take gives the value the test found.
+interface Order {
+    readonly func id() -> Int
+}
+
+object Limit impl Order {
+    val n: Int
+    var fills: [Int]
+    init(n: Int) {
+        self.n = n
+        self.fills = [n]
+    }
+    readonly func id() -> Int {
+        return self.n
+    }
+    copy {
+        println("  copy {self.n}")
+    }
+    drop {
+        println("  drop {self.n}")
+    }
+}
+
+nocopy object Ticket {
+    val n: Int
+    drop {
+        println("  drop ticket {self.n}")
+    }
+}
+
+object Ledger {
+    var rows: [Int]
+    init(n: Int) {
+        self.rows = [n, n + 1]
+    }
+}
+
+func make(n: Int) -> Order {
+    return Limit(n)
+}
+
+object Desk {
+    var pending: Order?
+    var ticket: Ticket?
+    var ledger: Ledger?
+    var book: [Order]
+    init() {
+        self.pending = make(1)
+        self.ticket = Ticket(7)
+        self.ledger = Ledger(40)
+        self.book = []
+    }
+    -- A field of self, inside its null test: the value itself.
+    func file() -> Bool {
+        if self.pending != null {
+            self.book.push(self.pending.take())
+            return self.pending == null
+        }
+        return false
+    }
+    -- Into a shared handle.
+    func lift() -> Int {
+        if self.pending != null {
+            val handle = shared self.pending.take()
+            return handle.id()
+        }
+        return 0
+    }
+    -- The optional as it is: null when there was nothing.
+    func release() -> Order? {
+        return self.pending.take()
+    }
+}
+
+var parked: Order? = make(5)
+
+-- A `var` parameter: the caller's place keeps null.
+func claim(var slot: Order?, var into: [Order]) -> Int {
+    if slot != null {
+        into.push(slot.take())
+        return 1
+    }
+    return 0
+}
+
+func drain(var slots: [Order?], var into: [Order]) -> Int {
+    var n = 0
+    for i in range(slots.len()) {
+        val got = slots[i].take()
+        if got != null {
+            into.push(got.take())
+            n = n + 1
+        }
+    }
+    return n
+}
+
+func main() {
+    println("-- field")
+    var desk = Desk()
+    println("{desk.file()} {desk.book.len()} {desk.book[0].id()}")
+    val none = desk.release()
+    println("{none == null}")
+    desk.pending = make(2)
+    val some = desk.release()
+    println("{some != null} {desk.pending == null}")
+
+    println("-- field of a local")
+    val t = desk.ticket.take()
+    println("{t != null} {desk.ticket == null}")
+    val l = desk.ledger.take()
+    if l != null {
+        println("{l.rows.len()} {desk.ledger == null}")
+    }
+
+    println("-- element")
+    var slots: [Order?] = []
+    slots.push(make(3))
+    slots.push(null)
+    slots.push(make(4))
+    val first = slots[0].take()
+    println("{first != null} {slots[0] == null} {slots.len()}")
+    var kept: [Order] = []
+    println("{drain(slots, kept)} {kept.len()} {kept[0].id()} {slots[2] == null}")
+
+    desk.pending = make(9)
+    println("{claim(desk.pending, kept)} {desk.pending == null} {claim(desk.pending, kept)}")
+
+    println("-- global")
+    -- A null test does not narrow a global `var` (#1588): take it, then
+    -- test what was taken.
+    val from_global = parked.take()
+    if from_global != null {
+        kept.push(from_global.take())
+    }
+    println("{parked == null} {kept.len()} {kept[2].id()}")
+    val again = parked.take()
+    println("{again == null}")
+
+    println("-- shared handle and closure")
+    desk.pending = make(6)
+    println("{desk.lift()} {desk.pending == null}")
+    desk.pending = make(8)
+    var owned = desk.release()
+    val peek = func() -> Bool { return owned == null }
+    println("{peek()}")
+    println("-- end")
+}

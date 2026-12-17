@@ -1,0 +1,65 @@
+-- A method of the value writes the place the value is in.
+-- not run: a default build reads freed memory in every writing (#2027).
+interface Shape {
+    readonly func area() -> Int
+}
+
+object Square impl Shape {
+    val side: Int
+    var pad: [Int]
+    init(side: Int) {
+        self.side = side
+        self.pad = [side, side]
+    }
+    readonly func area() -> Int {
+        return self.side * self.pad[0]
+    }
+}
+
+func make(n: Int) -> Shape {
+    return Square(n)
+}
+
+object Holder {
+    var shape: Shape?
+    val fixed: Shape?
+    init() {
+        self.shape = make(3)
+        self.fixed = make(4)
+    }
+}
+
+var current: Sink? = Sink(1)
+
+object Sink {
+    val id: Int
+    var log: [Int]
+    init(id: Int) {
+        self.id = id
+        self.log = [id]
+    }
+    readonly func run() -> Int {
+        @W(current)@
+        return self.log[0]
+    }
+}
+
+func eat(s: Sink?) {
+}
+
+func wipe(var s: Sink?) {
+    s = null
+}
+
+-- A null test does not narrow a global, so the method is reached through
+-- a parameter the global is lent to.
+func via(s: Sink?) -> Int {
+    if s != null {
+        return s.run()
+    }
+    return 0
+}
+
+func main() {
+    println("{via(current)}")
+}

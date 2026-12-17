@@ -3572,6 +3572,16 @@ if(Python3_EXECUTABLE)
     set_tests_properties(prog_fuzz_borrow_chanreach PROPERTIES
         LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 600
         ENVIRONMENT "PF_BORROW_AREAS=chanreach")
+    # take() on an optional place is the write `place = null` (#1473): each
+    # case gets the same verdict, and does the same when run, written with
+    # the take, with the assignment and with a call that assigns.
+    add_test(NAME test_take_place_gate
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/take_place/gate.py
+            $<TARGET_FILE:iron>)
+    set_tests_properties(test_take_place_gate PROPERTIES
+        LABELS "integration;borrow" TIMEOUT 900
+        PASS_REGULAR_EXPRESSION " 0 failure")
+
     # What a library function changes, read from its stub and from its
     # source (#1635): generated libraries and consumers, and every consumer
     # function gets the same verdict from both.

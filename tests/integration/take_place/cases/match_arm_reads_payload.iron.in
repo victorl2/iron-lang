@@ -1,0 +1,82 @@
+-- An arm of a type match reads the subject it matched and writes its place.
+interface Shape {
+    readonly func area() -> Int
+}
+
+object Square impl Shape {
+    val side: Int
+    var pad: [Int]
+    init(side: Int) {
+        self.side = side
+        self.pad = [side, side]
+    }
+    readonly func area() -> Int {
+        return self.side * self.pad[0]
+    }
+}
+
+func make(n: Int) -> Shape {
+    return Square(n)
+}
+
+func eat(s: Shape?) {
+}
+
+func gone(s: Shape?) -> Int {
+    return 1
+}
+
+func wipe(var s: Shape?) {
+    s = null
+}
+
+func wipe_n(var s: Shape?) -> Int {
+    s = null
+    return 1
+}
+
+object Holder {
+    var shape: Shape?
+    val fixed: Shape?
+    init() {
+        self.shape = make(3)
+        self.fixed = make(4)
+    }
+}
+
+object Disc impl Shape {
+    val r: Int
+    var marks: [Int]
+    init(r: Int) {
+        self.r = r
+        self.marks = [r]
+    }
+    readonly func area() -> Int {
+        return 3 * self.r * self.r
+    }
+}
+
+object Slot {
+    var shape: Shape?
+    init() {
+        self.shape = Disc(2)
+    }
+    func run() -> Int {
+        var n = 0
+        match self.shape {
+            Disc(d) -> {
+                @W(self.shape)@
+                n = d.marks[0]
+            }
+            else -> {
+                n = 1
+            }
+        }
+        return n
+    }
+}
+
+func main() {
+    var s = Slot()
+    println("{s.run()}")
+}

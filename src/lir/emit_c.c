@@ -6620,6 +6620,18 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 }
                 break;
             }
+            if (gname && strcmp(gname, "$take_check") == 0 && instr->call.arg_count == 1) {
+                /* The optional a take() is about to move out of the
+                 * caller's place (#1473) is not being read there. */
+                IronLIR_ValueId tv = instr->call.args[0];
+                Iron_Type *tt = emit_get_value_type(fn, tv);
+                if (!tt) break;
+                emit_indent(sb, ind);
+                iron_strbuf_appendf(sb, "IRON_TAKE_CHECK(");
+                emit_receiver_addr(sb, fn, ctx, tv, ctx->current_block_id);
+                iron_strbuf_appendf(sb, ", sizeof(%s));\n", emit_type_to_c(tt, ctx));
+                break;
+            }
             if (gname && strcmp(gname, "$match_moved") == 0 && instr->call.arg_count == 2) {
                 /* An element about to be overwritten was copied out to be
                  * released from the copy: holds on it move along (#1994). */

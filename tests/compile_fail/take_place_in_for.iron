@@ -1,0 +1,42 @@
+-- An element of the list a for loop is over cannot be taken from in the
+-- loop: the loop variable is the element as it sits in the list (#1473,
+-- the rule of #1538 for an assignment). An error of every build.
+interface Shape {
+    readonly func area() -> Int
+}
+
+object Square impl Shape {
+    val side: Int
+    readonly func area() -> Int {
+        return self.side * self.side
+    }
+}
+
+func make(n: Int) -> Shape {
+    return Square(n)
+}
+
+func sink(s: Shape?) -> Int {
+    return 1
+}
+
+object Holder {
+    var shape: Shape?
+    init() {
+        self.shape = make(1)
+    }
+}
+
+func main() {
+    var xs: [Shape?] = []
+    xs.push(make(1))
+    xs.push(make(2))
+    var n = 0
+    for x in xs {
+        n = n + sink(xs[0].take())
+        if x != null {
+            n = n + x.area()
+        }
+    }
+    println("{n}")
+}

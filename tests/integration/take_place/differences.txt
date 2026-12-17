@@ -1,0 +1,43 @@
+# case | mode | writing | verdict
+# A writing whose verdict differs from the assignment's (from the call's
+# for a case with no assignment writing), with the reason.
+
+# A take reads the value it moves, so a field that init has not assigned
+# yet cannot be taken from; assigning it is what init is for.
+init_before_assigned | default | take | E0246@51
+init_before_assigned | on      | take | E0246@51
+init_before_assigned | strict  | take | E0246@51
+init_before_assigned | default | call | E0246@51
+init_before_assigned | on      | call | E0246@51
+init_before_assigned | strict  | call | E0246@51
+
+# A field of a for variable is not a place that can be written; the
+# assignment is reported a second time by the loop rule, the other two
+# writings once.
+for_variable_field | default | take | read-only@51
+for_variable_field | on      | take | read-only@51
+for_variable_field | strict  | take | read-only@51
+for_variable_field | default | call | read-only@51
+
+# What a callee does to an element of the list a for loop is over is not
+# an error of every build (#2136). The take is: it is the statement's own
+# write.
+for_over_list_element | default | call | ok
+
+# A parameter narrowed by a null test and given to a `var T?` parameter
+# stays narrowed, and the generated C does not compile (#2161). The take
+# ends the narrowing itself. (A global is not narrowed at all, #1588.)
+narrow_param_after  | default | call | ok
+narrow_param_after  | on      | call | ok
+narrow_param_after  | strict  | call | ok
+narrow_param_loop   | default | call | ok
+narrow_param_loop   | on      | call | ok
+narrow_param_loop   | strict  | call | ok
+
+# The value moves to a new owner, so an operation that is still reading it
+# where it was cannot be kept alive by parking it, as it is when the place
+# is assigned: the take stops the program (IRON_TAKE_CHECK). With the
+# borrow checker on each of these is E0377.
+callee_writes_lent_global | run | take | stops: iron: take() of a value that is in use
+operand_then_write        | run | take | stops: iron: take() of a value that is in use
+operand_then_write_global | run | take | stops: iron: take() of a value that is in use

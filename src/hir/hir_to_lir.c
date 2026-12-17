@@ -3974,6 +3974,18 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
             const IronHIR_Expr *binding = src->kind == IRON_HIR_EXPR_CAST ? src->cast.value : src;
             if (binding && binding->kind == IRON_HIR_EXPR_IDENT) {
                 IronHIR_VarId tv = binding->ident.var_id;
+                /* The `var` parameter of the prelude's `__opt_take`: the
+                 * place is the caller's, and an operation that reads the
+                 * value there must have ended (IRON_TAKE_CHECK). */
+                if (hmgeti(ctx->var_param_ids, tv) >= 0) {
+                    IronLIR_Instr *cref = iron_lir_func_ref(ctx->current_func, ctx->current_block,
+                                                            "$take_check", NULL, span);
+                    if (cref) {
+                        IronLIR_ValueId cargs[1] = { v };
+                        iron_lir_call(ctx->current_func, ctx->current_block, NULL, cref->id,
+                                      cargs, 1, NULL, span);
+                    }
+                }
                 ptrdiff_t tai = hmgeti(ctx->var_alloca_map, tv);
                 if (tai >= 0) {
                     IronLIR_ValueId slot = ctx->var_alloca_map[tai].value;

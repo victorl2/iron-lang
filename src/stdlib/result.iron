@@ -67,3 +67,26 @@ func __result_void_expect[E](r: Result[Void, E], message: String) {
         Result.Err(_) -> assert(false, message)
     }
 }
+
+-- `place.take()` on an optional kept in a field, in an element of a list,
+-- in a `var` parameter or in a global (manual 6.8.1): the value moves to
+-- the result and the place keeps null. The checker calls this function
+-- for it, so the take is a place given to a `var` parameter that the
+-- callee assigns, which every rule already follows. The first line is
+-- the move itself, which only this function can write.
+func __opt_take[T](var __taken_place: T?) -> T? {
+    val moved = __taken_place.take()
+    __taken_place = null
+    return moved
+}
+
+-- The same where a null test narrowed the place: the value the test found.
+func __opt_take_some[T](var __taken_place: T?) -> T {
+    val moved = __taken_place.take()
+    __taken_place = null
+    if moved != null {
+        return moved.take()
+    }
+    assert(false, "take() of a place that holds null")
+    return __opt_take_some(__taken_place)
+}

@@ -1,0 +1,56 @@
+-- The write in a generic function.
+interface Shape {
+    readonly func area() -> Int
+}
+
+object Square impl Shape {
+    val side: Int
+    var pad: [Int]
+    init(side: Int) {
+        self.side = side
+        self.pad = [side, side]
+    }
+    readonly func area() -> Int {
+        return self.side * self.pad[0]
+    }
+}
+
+func make(n: Int) -> Shape {
+    return Square(n)
+}
+
+func eat(s: Shape?) {
+}
+
+func gone(s: Shape?) -> Int {
+    return 1
+}
+
+func wipe(var s: Shape?) {
+    s = null
+}
+
+func wipe_n(var s: Shape?) -> Int {
+    s = null
+    return 1
+}
+
+object Holder {
+    var shape: Shape?
+    val fixed: Shape?
+    init() {
+        self.shape = make(3)
+        self.fixed = make(4)
+    }
+}
+
+func clear[T](var s: T?, keep: T) -> Int {
+    @W(s)@
+    return 1
+}
+
+func main() {
+    var h = Holder()
+    val k = make(1)
+    println("{clear(h.shape, k)} {h.shape == null}")
+}

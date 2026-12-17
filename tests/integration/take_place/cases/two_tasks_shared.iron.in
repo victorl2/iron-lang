@@ -1,0 +1,60 @@
+-- Two tasks write a field of one shared object.
+interface Shape {
+    readonly func area() -> Int
+}
+
+object Square impl Shape {
+    val side: Int
+    var pad: [Int]
+    init(side: Int) {
+        self.side = side
+        self.pad = [side, side]
+    }
+    readonly func area() -> Int {
+        return self.side * self.pad[0]
+    }
+}
+
+func make(n: Int) -> Shape {
+    return Square(n)
+}
+
+func eat(s: Shape?) {
+}
+
+func gone(s: Shape?) -> Int {
+    return 1
+}
+
+func wipe(var s: Shape?) {
+    s = null
+}
+
+func wipe_n(var s: Shape?) -> Int {
+    s = null
+    return 1
+}
+
+object Holder {
+    var shape: Shape?
+    val fixed: Shape?
+    init() {
+        self.shape = make(3)
+        self.fixed = make(4)
+    }
+}
+
+func clear(h: shared Holder) -> Int {
+    @W(h.shape)@
+    return 1
+}
+
+//iron:borrow
+func main() {
+    val h = shared Holder()
+    val a = spawn("a") { return clear(h) }
+    val b = spawn("b") { return clear(h) }
+    val n = await a
+    val m = await b
+    println("{n + m}")
+}
