@@ -866,7 +866,11 @@ value containing a pointer and a length; making or slicing one does not
 copy its elements.
 
 Use `s.bytes()` for a String, `xs.view()` for a list, fixed array or bounded
-vector, and `xs.view_mut()` for a writable view of a `var` collection.
+vector, and `xs.view_mut()` for a writable view of a `var` collection.<!-- unreleased --> A
+growable list of interface values (`[Shape]`) has no view: it keeps its
+elements by implementor, so `view()`, `view_mut()` and lending it to a view
+parameter are compile errors (E0220). A fixed array and a bounded vector of
+interface values have views.<!-- /unreleased -->
 `v.slice(start, end)` checks `0 <= start <= end <= v.len()` once. Indexing
 and iteration use the same checked rules as lists. There is deliberately no
 unchecked view access. The optimizer removes proven checks from ordinary
