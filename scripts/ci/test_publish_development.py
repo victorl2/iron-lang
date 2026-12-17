@@ -163,13 +163,15 @@ class DevelopmentPublicationTest(unittest.TestCase):
         # Nothing complete is public: any commit of main is newer than that.
         self.promote_on_dev(b, [a, b, c], published=None)
         self.assert_public({"commit": b})
+        # The public build is of a commit main no longer contains.
+        self.promote_on_dev(b, [b, c], published=a)
+        self.assert_public({"commit": b})
 
     def test_dev_never_goes_back_and_never_leaves_main(self):
         a, b, c = "a" * 40, "b" * 40, "c" * 40
         for commit, history, published, message in [
-                (a, [a, b, c], b, "is not newer than"),       # a run of an older commit
-                (b, [a, c], a, "is not a commit of main"),    # main was rewritten, or a branch
-                (b, [b, c], a, "is not newer than")]:         # the public build is not of main
+                (a, [a, b, c], b, "is older than"),           # a run of an older commit
+                (b, [a, c], a, "is not a commit of main")]:   # main was rewritten, or a branch
             with self.subTest(commit=commit, history=history):
                 with self.assertRaisesRegex(RuntimeError, message):
                     self.promote_on_dev(commit, history, published)

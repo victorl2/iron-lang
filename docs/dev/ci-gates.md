@@ -60,7 +60,8 @@ rule until #1904: on a day with a merge every few minutes no build was still
 the newest when it finished, and the channel stood still for hours. What is
 still refused is a build of a commit `main` does not contain and a build of
 an older commit than the published one (an old run started again), so the
-channel never goes back.
+channel never goes back. A published build whose commit `main` no longer
+contains (after a rewrite of `main`) is replaced by any build of `main`.
 
 `publish_development.py --retry RUN ATTEMPT COMMIT` starts the failed jobs of
 a build again when its commit is still the newest of `main` and it has run

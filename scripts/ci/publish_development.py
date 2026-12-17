@@ -208,13 +208,16 @@ class Channel:
         cancelling the build before it, 25 of 100 pushes were published and
         the channel stood still for hours). What stays refused: a commit
         that main does not contain, and a build of an older commit than the
-        published one (a run of last week started again)."""
+        published one (a run of last week started again). A published build
+        of a commit that main no longer contains (main was rewritten) is
+        older than every commit of main: the channel must not wait for it."""
         if self.name != "dev":
             return
         if not self.follows(commit, "main"):
             raise RuntimeError(f"{commit} is not a commit of main")
-        if published and not self.follows(published, commit):
-            raise RuntimeError(f"{commit} is not newer than the published build of {published}")
+        if (published and not self.follows(published, commit)
+                and self.follows(published, "main")):
+            raise RuntimeError(f"{commit} is older than the published build of {published}")
 
     def retry(self, run, attempt, commit, limit=3):
         """Start the failed jobs of a build of main again, and say whether it did.
