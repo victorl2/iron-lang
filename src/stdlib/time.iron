@@ -32,34 +32,51 @@ patch object Timer {
 }
 
 
--- Phase 59 P01c: Duration — ergonomic millisecond-budget value type.
--- Phase 59 net APIs take `timeout: Int` (milliseconds) directly per the
--- 2026-04-10 revision note in CONTEXT.md; Duration ships now so future
--- phases (e.g. HTTP server in Phase 63) can consume it without a second
--- plan-phase hop. The factories are symmetric with other Iron value
--- constructors and compose via `to_ms` with any Int-accepting API.
+-- Duration: a length of time in nanoseconds (manual 9.6), negative for a
+-- step toward the past. One Int holds about 292 years either way. A
+-- factory stops the program when the length does not fit: a wrapped
+-- length would be a wrong time, not an error anyone sees. The net APIs
+-- take a timeout in milliseconds as an Int: `d.to_ms()` gives it.
 object Duration {
-  val ms: Int
+  val ns: Int
 }
 
 patch object Duration {
-    -- Positional construction: Iron's object literal syntax is positional
-    -- (e.g. `Url(scheme, userinfo, ...)`), not the brace-field
-    -- `Duration { ms: n }` form that was in the first draft of this file and
-    -- which the parser has never supported. Since Duration has a single Int
-    -- field, `Duration(n)` cleanly binds `n` to `ms`.
-    static func millis(n: Int) -> Duration { return Duration(n) }
-    static func seconds(n: Int) -> Duration { return Duration(n * 1000) }
-    static func minutes(n: Int) -> Duration { return Duration(n * 60 * 1000) }
-    static func from_ms(n: Int) -> Duration { return Duration(n) }
+    -- Positional construction: `Duration(n)` binds `n` to `ns`.
+    static func nanos(n: Int) -> Duration { return Duration(n) }
+    static func micros(n: Int) -> Duration {
+        assert(n >= -9223372036854775 and n <= 9223372036854775, "Duration.micros: the length is outside the range of a Duration")
+        return Duration(n * 1000)
+    }
+    static func millis(n: Int) -> Duration {
+        assert(n >= -9223372036854 and n <= 9223372036854, "Duration.millis: the length is outside the range of a Duration")
+        return Duration(n * 1000000)
+    }
+    static func seconds(n: Int) -> Duration {
+        assert(n >= -9223372036 and n <= 9223372036, "Duration.seconds: the length is outside the range of a Duration")
+        return Duration(n * 1000000000)
+    }
+    static func minutes(n: Int) -> Duration {
+        assert(n >= -153722867 and n <= 153722867, "Duration.minutes: the length is outside the range of a Duration")
+        return Duration(n * 60000000000)
+    }
+    static func hours(n: Int) -> Duration {
+        assert(n >= -2562047 and n <= 2562047, "Duration.hours: the length is outside the range of a Duration")
+        return Duration(n * 3600000000000)
+    }
+    static func days(n: Int) -> Duration {
+        assert(n >= -106751 and n <= 106751, "Duration.days: the length is outside the range of a Duration")
+        return Duration(n * 86400000000000)
+    }
+    static func from_ms(n: Int) -> Duration {
+        assert(n >= -9223372036854 and n <= 9223372036854, "Duration.from_ms: the length is outside the range of a Duration")
+        return Duration(n * 1000000)
+    }
 }
 patch object Duration {
-    readonly func to_ms() -> Int { return self.ms }
-}
-
-patch object Duration {
-    static func hours(n: Int) -> Duration { return Duration(n * 3600 * 1000) }
-    static func days(n: Int) -> Duration { return Duration(n * 86400 * 1000) }
+    readonly func to_ns() -> Int { return self.ns }
+    -- Whole milliseconds, rounded toward zero.
+    readonly func to_ms() -> Int { return self.ns / 1000000 }
 }
 
 -- ── Calendar dates, times of day, instants and time zones (manual 9.6.3) ──
@@ -658,43 +675,36 @@ patch object Instant {
         return __time_floor_div(self.unix_ns, 1000000)
     }
 
-    -- The instant a duration later, or earlier. Stops the program when an
-    -- Instant cannot hold the result.
+    -- The instant a duration later, or earlier, to the nanosecond. Stops
+    -- the program when an Instant cannot hold the result.
     readonly func plus(d: Duration) -> Instant {
-        val limit = __TIME_INT_MAX / 1000000
-        assert(d.ms >= -limit and d.ms <= limit, "Instant.plus: the result is outside the range of an Instant")
-        val delta = d.ms * 1000000
-        if delta >= 0 {
-            assert(self.unix_ns <= __TIME_INT_MAX - delta, "Instant.plus: the result is outside the range of an Instant")
+        if d.ns >= 0 {
+            assert(self.unix_ns <= __TIME_INT_MAX - d.ns, "Instant.plus: the result is outside the range of an Instant")
         } else {
-            assert(self.unix_ns >= (-__TIME_INT_MAX - 1) - delta, "Instant.plus: the result is outside the range of an Instant")
+            assert(self.unix_ns >= (-__TIME_INT_MAX - 1) - d.ns, "Instant.plus: the result is outside the range of an Instant")
         }
-        return Instant(self.unix_ns + delta)
+        return Instant(self.unix_ns + d.ns)
     }
 
     readonly func minus(d: Duration) -> Instant {
-        val limit = __TIME_INT_MAX / 1000000
-        assert(d.ms >= -limit and d.ms <= limit, "Instant.minus: the result is outside the range of an Instant")
-        val delta = d.ms * 1000000
-        if delta >= 0 {
-            assert(self.unix_ns >= (-__TIME_INT_MAX - 1) + delta, "Instant.minus: the result is outside the range of an Instant")
+        if d.ns >= 0 {
+            assert(self.unix_ns >= (-__TIME_INT_MAX - 1) + d.ns, "Instant.minus: the result is outside the range of an Instant")
         } else {
-            assert(self.unix_ns <= __TIME_INT_MAX + delta, "Instant.minus: the result is outside the range of an Instant")
+            assert(self.unix_ns <= __TIME_INT_MAX + d.ns, "Instant.minus: the result is outside the range of an Instant")
         }
-        return Instant(self.unix_ns - delta)
+        return Instant(self.unix_ns - d.ns)
     }
 
-    -- The time from `earlier` to this instant in whole milliseconds,
-    -- rounded toward zero; negative when `earlier` is in fact later. The
-    -- exact difference is `a.unix_ns - b.unix_ns`. Stops the program when
-    -- the two are more than 292 years apart.
+    -- The time from `earlier` to this instant, to the nanosecond; negative
+    -- when `earlier` is in fact later. Stops the program when the two are
+    -- more than 292 years apart.
     readonly func since(earlier: Instant) -> Duration {
         if earlier.unix_ns >= 0 {
             assert(self.unix_ns >= (-__TIME_INT_MAX - 1) + earlier.unix_ns, "Instant.since: the two instants are too far apart")
         } else {
             assert(self.unix_ns <= __TIME_INT_MAX + earlier.unix_ns, "Instant.since: the two instants are too far apart")
         }
-        return Duration((self.unix_ns - earlier.unix_ns) / 1000000)
+        return Duration(self.unix_ns - earlier.unix_ns)
     }
 
     -- The date and time in UTC: "2024-03-08T14:30:00Z".

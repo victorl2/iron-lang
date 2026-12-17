@@ -9825,9 +9825,25 @@ that must notice a shutdown quickly on every system sleeps in short steps.
 `Time.sleep` does not say that it was cut short; a program that needs the
 whole time measures it with `Time.now_ms()` and sleeps again.
 <!-- /unreleased -->
+<!-- unreleased -->
+`Duration` is a length of time in nanoseconds, negative for a step toward
+the past: one `Int`, the field `ns`, which holds a little more than 292
+years either way. It is built with `Duration.nanos(n)`,
+`Duration.micros(n)`, `Duration.millis(n)` (also spelled
+`Duration.from_ms(n)`), `Duration.seconds(n)`, `Duration.minutes(n)`,
+`Duration.hours(n)` or `Duration.days(n)`, and read with `d.ns` or
+`d.to_ns()`, or in whole milliseconds, rounded toward zero, with
+`d.to_ms()` (what a timeout parameter takes). A factory given a length
+that nanoseconds in an `Int` cannot hold (more than 106751 days, 2562047
+hours, 153722867 minutes, 9223372036 seconds, either way) stops the
+program with a message that names it, for example `Duration.days: the
+length is outside the range of a Duration`; it never wraps.
+<!-- /unreleased -->
+<!-- released:
 `Duration` is a millisecond value type built with `Duration.millis(n)`,
 `Duration.seconds(n)`, `Duration.minutes(n)` or `Duration.from_ms(n)`,
 read with `d.ms` or `d.to_ms()`.
+-->
 
 ```iron
 import time
@@ -9987,11 +10003,9 @@ range). `Instant.parse(text)` reads a date and time with its offset from
 UTC: `Z`, `+hh:mm`, `+hhmm`, `+hh` or `+hh:mm:ss`. A text with no offset
 is a `DateTime`, not an instant: `Instant.parse` answers `Invalid` at its
 end. `unix_seconds()` and `unix_ms()` round toward the past. `plus(d)`
-and `minus(d)` move by a `Duration`; `a.since(b)` is the `Duration` from
-`b` to `a` in whole milliseconds, rounded toward zero (the exact
-difference is `a.unix_ns - b.unix_ns`). `to_string()` gives the time in
-UTC: `2024-03-08T14:30:00Z`. `Duration.hours(n)` and `Duration.days(n)`
-join the factories of section 9.6.
+and `minus(d)` move by a `Duration` and `a.since(b)` is the `Duration`
+from `b` to `a`, all three to the nanosecond: `b.plus(a.since(b))` is
+`a`. `to_string()` gives the time in UTC: `2024-03-08T14:30:00Z`.
 
 **`Zone`** is UTC (`Zone.utc()`), a fixed offset (`Zone.fixed(seconds)`,
 east of UTC, less than a day either way) or a named zone:

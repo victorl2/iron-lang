@@ -261,13 +261,29 @@ class MathGen(StdGen):
         r = self.r
         code, out = [], []
         exprs, texts = [], []
+        # A Duration holds nanoseconds (#1818). A length the factory cannot
+        # hold stops the program (time_zones/panics.iron), so each number
+        # is one that fits, with the largest and smallest among them.
         for _ in range(r.randint(1, 4)):
+            f = r.choice(['nanos', 'micros', 'millis', 'seconds', 'minutes', 'hours', 'days', 'from_ms'])
+            m = {'nanos': 1, 'micros': 10**3, 'millis': 10**6, 'seconds': 10**9, 'minutes': 60 * 10**9,
+                 'hours': 3600 * 10**9, 'days': 86400 * 10**9, 'from_ms': 10**6}[f]
+            limit = I64MAX // m
             n = r.choice(INTS)
-            f = r.choice(['millis', 'seconds', 'minutes', 'from_ms'])
-            m = {'millis': 1, 'seconds': 1000, 'minutes': 60000, 'from_ms': 1}[f]
-            exprs.append(f'Duration.{f}({iexpr(n)}).to_ms()' if r.random() < 0.5 else
-                         f'Duration.{f}({iexpr(n)}).ms')
-            texts.append(wrap(n * m))
+            if f != 'nanos' and not -limit <= n <= limit:
+                n = r.choice([limit, -limit, r.randint(-limit, limit)])
+            ns = n * m
+            how = r.randrange(3)
+            if how == 0:
+                exprs.append(f'Duration.{f}({iexpr(n)}).to_ns()')
+                texts.append(ns)
+            elif how == 1:
+                exprs.append(f'Duration.{f}({iexpr(n)}).ns')
+                texts.append(ns)
+            else:
+                # to_ms rounds toward zero.
+                exprs.append(f'Duration.{f}({iexpr(n)}).to_ms()')
+                texts.append(-(-ns // 10**6) if ns < 0 else ns // 10**6)
         self.raw(code, out, exprs, texts)
         return Probe(code, out)
 
