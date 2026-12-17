@@ -1207,6 +1207,61 @@ scenario('reduce_owning_accumulator', '''
     return all.len() + same.len() + kept.len() + use(one) + use(unused) + table.len() + from_ints.len()
 ''', when=listable)
 
+# A place reached through a `shared` handle that a call made for the
+# statement (#1861): the handle is evaluated once, the store goes to the
+# shared object and not to a copy, and the handle is released after it.
+scenario('store_through_temporary_handle', '''
+    val h = shared Tgt_$ID(i)
+    tgt_same_$ID(h).slot = mk(i + 1)
+    tgt_same_$ID(h).inner.slot = mk(i + 2)
+    tgt_same_$ID(h).items[0] = mk(i + 3)
+    tgt_same_$ID(h).items = [mk(i + 4), mk(i + 5)]
+    tgt_same_$ID(h).n = i
+    tgt_fresh_$ID(i).slot = mk(i + 6)
+    tgt_fresh_$ID(i).inner.slot = mk(i + 7)
+    val m = Mutex(shared Tgt_$ID(i + 8))
+    m.lock().get().slot = mk(i + 9)
+    m.lock().get().inner.slot = mk(i + 10)
+    m.lock().get().items[0] = mk(i + 11)
+    m.lock().get().n = i
+    val rw = RWLock(shared Tgt_$ID(i + 12))
+    rw.write().get().inner.slot = mk(i + 13)
+    rw.write().get().items = []
+    val g = m.lock()
+    val a = g.get()
+    val r = rw.read()
+    val b = r.get()
+    return use(h.slot) + use(h.inner.slot) + h.items.len() + h.n + use(a.inner.slot) + a.n + use(b.inner.slot) + b.items.len()
+''', decls='''
+object TgtIn_$ID {
+    var slot: $T
+    init(i: Int) {
+        self.slot = mk(i)
+    }
+}
+
+object Tgt_$ID {
+    var slot: $T
+    var inner: TgtIn_$ID
+    var items: [$T]
+    var n: Int
+    init(i: Int) {
+        self.slot = mk(i)
+        self.inner = TgtIn_$ID(i + 1)
+        self.items = [mk(i + 2)]
+        self.n = i
+    }
+}
+
+func tgt_fresh_$ID(i: Int) -> shared Tgt_$ID {
+    return shared Tgt_$ID(i)
+}
+
+func tgt_same_$ID(h: shared Tgt_$ID) -> shared Tgt_$ID {
+    return h
+}
+''', when=listable)
+
 # A `pub var` field is written through the setter the compiler makes for
 # it, which keeps a copy of its argument (#1827: the copy was missing for a
 # list, and the field and the caller's temporary freed one buffer).

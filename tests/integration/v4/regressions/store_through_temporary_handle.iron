@@ -1,0 +1,94 @@
+// #1861: an assignment whose target is reached through a `shared` handle
+// that a call made for the statement (`f().v = 1`, `m.lock().get().name =
+// s`). The call runs once, after the value; the store goes to the shared
+// object, also below its first field; the handle is released after the
+// store. It ran twice when the field owned storage (a second `lock()` of
+// the same mutex), a store below the first field went to a copy and was
+// lost, and the handle leaked. The receiver of any field store is
+// evaluated once: `xs[next()].name = s` called next() twice.
+object Leg {
+    var qty: Int
+    var venue: String
+    init(qty: Int) {
+        self.qty = qty
+        self.venue = "v{qty}"
+    }
+}
+
+object Order {
+    var qty: Int
+    var tag: String
+    var leg: Leg
+    var fills: [Int]
+    init(qty: Int) {
+        self.qty = qty
+        self.tag = "t{qty}"
+        self.leg = Leg(qty)
+        self.fills = [qty]
+    }
+}
+
+var calls = 0
+val book = shared Order(100)
+
+func current() -> shared Order {
+    calls += 1
+    return book
+}
+
+func fresh(n: Int) -> shared Order {
+    calls += 1
+    return shared Order(n)
+}
+
+func next() -> Int {
+    calls += 1
+    return 0
+}
+
+func main() {
+    current().qty = 5
+    println("qty: calls {calls} {book.qty}")
+    current().tag = "x{2}"
+    println("tag: calls {calls} {book.tag}")
+    current().leg.qty = 9
+    println("leg.qty: calls {calls} {book.leg.qty}")
+    current().leg.venue = "deep{1}"
+    println("leg.venue: calls {calls} {book.leg.venue}")
+    current().fills[0] = 4
+    println("fills[0]: calls {calls} {book.fills[0]}")
+    current().fills = [9, 9]
+    println("fills: calls {calls} {book.fills.len()}")
+    current().qty += 1
+    println("+=: calls {calls} {book.qty}")
+    fresh(1).tag = "gone{1}"
+    fresh(2).leg.venue = "gone{2}"
+    println("fresh: calls {calls}")
+
+    val store = Mutex(shared Order(0))
+    store.lock().get().qty = 5
+    store.lock().get().tag = "m{1}"
+    store.lock().get().leg.qty = 6
+    store.lock().get().leg.venue = "n{1}"
+    store.lock().get().fills[0] = 7
+    store.lock().get().fills = [1, 2]
+    val rw = RWLock(shared Order(9))
+    rw.write().get().tag = "w{1}"
+    rw.write().get().leg.qty = 3
+    if true {
+        val g = store.lock()
+        val a = g.get()
+        val r = rw.read()
+        val b = r.get()
+        println("{a.qty} {a.tag} {a.leg.qty} {a.leg.venue} {a.fills.len()} {b.tag} {b.leg.qty}")
+    }
+
+    calls = 0
+    var legs = [Leg(1), Leg(2)]
+    legs[next()].qty = 5
+    legs[next()].venue = "x{2}"
+    println("index: calls {calls} {legs[0].qty} {legs[0].venue}")
+    var grid = [[Leg(1)], [Leg(2)]]
+    grid[next()][next()].venue = "g{1}"
+    println("grid: calls {calls} {grid[0][0].venue}")
+}
