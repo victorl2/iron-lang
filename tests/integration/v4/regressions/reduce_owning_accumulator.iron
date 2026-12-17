@@ -1,0 +1,108 @@
+// #1841: the accumulator of reduce owns its value, whatever its type. The
+// result is a value of its own: a copy of the initial value when the list
+// is empty, and every intermediate accumulator is ended. Only a String was
+// handled; a list, a map or an object leaked each step, and over an empty
+// list the result and the initial value freed one buffer.
+interface Shape {
+    func area() -> Int
+}
+
+object Sq impl Shape {
+    val side: Int
+    func area() -> Int {
+        return self.side * self.side
+    }
+}
+
+object Tally {
+    var seen: [Int]
+    var label: String
+    init(label: String) {
+        self.seen = []
+        self.label = label
+    }
+}
+
+object Res {
+    val name: String
+    drop {
+        println("drop {self.name}")
+    }
+}
+
+func main() {
+    val xs = [1, 2, 3]
+    val none: [Int] = []
+
+    val start: [Int] = []
+    val all = xs.reduce(start, func(acc: [Int], x: Int) -> [Int] {
+        var next = acc.copy()
+        next.push(x * 10)
+        return next
+    })
+    println("{all.len()} {all[2]} {start.len()}")
+
+    var kept: [Int] = [7]
+    var same = none.reduce(kept, func(acc: [Int], x: Int) -> [Int] {
+        var next = acc.copy()
+        next.push(x)
+        return next
+    })
+    same.push(8)
+    kept.push(9)
+    kept.push(10)
+    println("{same.len()} {kept.len()} {same[1]} {kept[1]}")
+
+    val counts = xs.reduce(Map[String, Int](), func(acc: Map[String, Int], x: Int) -> Map[String, Int] {
+        var next = acc.copy()
+        next.put("k{x % 2}", next.get_or("k{x % 2}", 0) + x)
+        return next
+    })
+    println("{counts.len()} {counts.get_or("k1", 0)} {counts.get_or("k0", 0)}")
+
+    val tally = xs.reduce(Tally("t"), func(acc: Tally, x: Int) -> Tally {
+        var next = Tally(acc.label + "{x}")
+        next.seen = acc.seen.copy()
+        next.seen.push(x)
+        return next
+    })
+    println("{tally.label} {tally.seen.len()}")
+
+    val r = xs.reduce(Res("r0"), func(acc: Res, x: Int) -> Res {
+        return Res("{acc.name}+{x}")
+    })
+    println("result {r.name}")
+    val r0 = none.reduce(Res("e0"), func(acc: Res, x: Int) -> Res {
+        return Res("never")
+    })
+    println("result {r0.name}")
+
+    val text = xs.reduce("", func(acc: String, x: Int) -> String {
+        return acc + "{x},"
+    })
+    val h = xs.reduce(shared Tally("h"), func(acc: shared Tally, x: Int) -> shared Tally {
+        acc.seen.push(x)
+        return acc
+    })
+    println("{text} {h.label} {h.seen.len()}")
+
+    val shapes: [Shape] = [Sq(1), Sq(2), Sq(3)]
+    val no_shapes: [Shape] = []
+    val areas = shapes.reduce(["areas"], func(acc: [String], s: Shape) -> [String] {
+        var next = acc.copy()
+        next.push("{acc.len()}")
+        return next
+    })
+    var first: [Int] = [1]
+    var second = no_shapes.reduce(first, func(acc: [Int], s: Shape) -> [Int] {
+        return acc.copy()
+    })
+    second.push(2)
+    first.push(3)
+    first.push(4)
+    println("{areas.len()} {areas[3]} {second.len()} {first.len()}")
+    val best = shapes.reduce(Res("s0"), func(acc: Res, s: Shape) -> Res {
+        return Res("{acc.name}.")
+    })
+    println("result {best.name}")
+}

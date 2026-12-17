@@ -1168,6 +1168,45 @@ object Var_$ID {
 }
 ''')
 
+# `reduce` with an accumulator that owns storage: the result is a value of
+# its own, every intermediate accumulator is ended, and over an empty list
+# the result is a copy of the initial value, which its caller keeps
+# (#1841: only a String accumulator was handled).
+scenario('reduce_owning_accumulator', '''
+    val xs: [$T] = [mk(i), mk(i + 1), mk(i + 2)]
+    val none: [$T] = []
+    val start: [$T] = [mk(i + 3)]
+    val all = xs.reduce(start, func(acc: [$T], x: $T) -> [$T] {
+        var next = acc.copy()
+        next.push(mk(acc.len()))
+        return next
+    })
+    var kept: [$T] = [mk(i + 4)]
+    var same = none.reduce(kept, func(acc: [$T], x: $T) -> [$T] {
+        return acc.copy()
+    })
+    same.push(mk(i + 5))
+    kept.push(mk(i + 6))
+    val one = xs.reduce(mk(i + 7), func(acc: $T, x: $T) -> $T {
+        return mk(use(acc) + use(x))
+    })
+    val unused = none.reduce(mk(i + 8), func(acc: $T, x: $T) -> $T {
+        return mk(use(acc))
+    })
+    val table = xs.reduce(Map[String, $T](), func(acc: Map[String, $T], x: $T) -> Map[String, $T] {
+        var next = acc.copy()
+        next.put("k{acc.len()}", mk(acc.len()))
+        return next
+    })
+    val ns = [i, i + 1, i + 2, i + 3]
+    val from_ints = ns.reduce(start, func(acc: [$T], n: Int) -> [$T] {
+        var next = acc.copy()
+        next.push(mk(n))
+        return next
+    })
+    return all.len() + same.len() + kept.len() + use(one) + use(unused) + table.len() + from_ints.len()
+''', when=listable)
+
 # A `pub var` field is written through the setter the compiler makes for
 # it, which keeps a copy of its argument (#1827: the copy was missing for a
 # list, and the field and the caller's temporary freed one buffer).

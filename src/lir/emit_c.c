@@ -457,6 +457,32 @@ void emit_drop_lvalue(Iron_StrBuf *sb, int ind, EmitCtx *ctx, Iron_Type *t, cons
     }
 }
 
+/* End the value in `lv` (a C lvalue of type `t`) that owns what it holds:
+ * emit_drop_lvalue and the kinds it leaves to the `$drop` glue of a slot
+ * (a String, a function value, a `shared` or `weak` handle, a list). */
+static void emit_end_owned_lvalue(Iron_StrBuf *sb, int ind, EmitCtx *ctx, Iron_Type *t,
+                                  const char *lv) {
+    if (!t) return;
+    if (t->kind == IRON_TYPE_STRING) {
+        emit_indent(sb, ind);
+        iron_strbuf_appendf(sb, "iron_string_release(&%s);\n", lv);
+    } else if (t->kind == IRON_TYPE_FUNC) {
+        emit_indent(sb, ind);
+        iron_strbuf_appendf(sb, "iron_closure_release(%s);\n", lv);
+    } else if (t->kind == IRON_TYPE_RC) {
+        emit_indent(sb, ind);
+        iron_strbuf_appendf(sb, "iron_rc_release((void *)%s);\n", lv);
+    } else if (t->kind == IRON_TYPE_WEAK_RC) {
+        emit_indent(sb, ind);
+        iron_strbuf_appendf(sb, "iron_weak_rc_release((void *)%s);\n", lv);
+    } else if (t->kind == IRON_TYPE_ARRAY && t->array.size < 0 && !t->array.is_bounded) {
+        emit_indent(sb, ind);
+        iron_strbuf_appendf(sb, "%s_free(&%s);\n", emit_type_to_c(t, ctx), lv);
+    } else {
+        emit_drop_lvalue(sb, ind, ctx, t, lv);
+    }
+}
+
 /* C spelling of a storage alignment, including the target cache line. */
 static const char *list_align_c(uint16_t align, char buf[16]) {
     if (align == IRON_ALIGN_CACHELINE) return "IRON_CACHELINE";
@@ -671,12 +697,17 @@ static bool emit_inline_list_hof(Iron_StrBuf *sb, int ind, IronLIR_Func *fn,
     iron_strbuf_appendf(sb, " = ");
     emit_expr_to_buf(sb, instr->call.args[1], fn, ctx, ctx->current_block_id, 0);
     iron_strbuf_appendf(sb, ";\n");
-    if (at->kind == IRON_TYPE_STRING) {
-        emit_indent(sb, ind);
-        iron_strbuf_appendf(sb, "iron_string_retain(&");
-        emit_val(sb, instr->id);
-        iron_strbuf_appendf(sb, ");\n");
-    }
+    /* The result is a value of its own, whatever its type: the accumulator
+     * starts as a copy of the initial value with its own owner (the
+     * initial value stays with the caller, also when the list is empty and
+     * the copy is the result), and each step ends the accumulator it
+     * replaces. That was done for String only (#862): a list, a map or an
+     * object that owns storage leaked every intermediate value, and over
+     * an empty list the result and the initial value freed one buffer
+     * (#1841). */
+    char acc_lv[32];
+    snprintf(acc_lv, sizeof(acc_lv), "%s", emit_vname(instr->id));
+    emit_copy_fixup_lvalue(sb, ind, ctx, at, acc_lv);
     emit_indent(sb, ind);
     iron_strbuf_appendf(sb, "{\n");
     emit_indent(sb, ind + 1);
@@ -690,11 +721,6 @@ static bool emit_inline_list_hof(Iron_StrBuf *sb, int ind, IronLIR_Func *fn,
     iron_strbuf_appendf(sb, "for (int64_t _i = 0; _i < ");
     emit_expr_to_buf(sb, self_arg, fn, ctx, ctx->current_block_id, 0);
     iron_strbuf_appendf(sb, ".%s; _i++) {\n", f_count);
-    /* A String accumulator: the result is an owned String, so it starts as
-     * a reference of its own to the initial value, and each step releases
-     * the accumulator it replaces. Without this every intermediate String
-     * leaked (#862). */
-    bool acc_string = (at->kind == IRON_TYPE_STRING);
     emit_indent(sb, ind + 2);
     iron_strbuf_appendf(sb, "%s _acc%u = _hof_fn%u(", at_c, id, id);
     emit_expr_to_buf(sb, fn_arg, fn, ctx, ctx->current_block_id, 0);
@@ -704,12 +730,7 @@ static bool emit_inline_list_hof(Iron_StrBuf *sb, int ind, IronLIR_Func *fn,
     iron_strbuf_appendf(sb, ", ");
     emit_hof_element(sb, fn, ctx, self_arg, lt, f_items, lend_element);
     iron_strbuf_appendf(sb, ");\n");
-    if (acc_string) {
-        emit_indent(sb, ind + 2);
-        iron_strbuf_appendf(sb, "iron_string_release(&");
-        emit_val(sb, instr->id);
-        iron_strbuf_appendf(sb, ");\n");
-    }
+    emit_end_owned_lvalue(sb, ind + 2, ctx, at, acc_lv);
     emit_indent(sb, ind + 2);
     emit_val(sb, instr->id);
     iron_strbuf_appendf(sb, " = _acc%u;\n", id);
@@ -7394,11 +7415,19 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                             iron_strbuf_appendf(sb, " = ");
                             emit_expr_to_buf(sb, instr->call.args[1], fn, ctx, ctx->current_block_id, 0);
                             iron_strbuf_appendf(sb, ";\n");
+                            /* The accumulator owns its value, as in the
+                             * flat list's reduce (emit_inline_list_hof,
+                             * #1841): a copy of the initial value to start
+                             * with, and each step ends the one it replaces. */
+                            char sp_acc_lv[32];
+                            snprintf(sp_acc_lv, sizeof(sp_acc_lv), "%s", emit_vname(instr->id));
+                            bool sp_acc_lent = iron_type_lent_part(instr->type) != NULL;
+                            emit_copy_fixup_lvalue(sb, ind, ctx, instr->type, sp_acc_lv);
                             emit_indent(sb, ind);
                             iron_strbuf_appendf(sb, "{\n");
                             emit_indent(sb, ind + 1);
-                            iron_strbuf_appendf(sb, "typedef %s (*_SpReduceFn)(void *, %s, %s);\n",
-                                acc_type, acc_type, sp_iface);
+                            iron_strbuf_appendf(sb, "typedef %s (*_SpReduceFn)(void *, %s%s, %s);\n",
+                                acc_type, acc_type, sp_acc_lent ? " const *" : "", sp_iface);
                             emit_indent(sb, ind + 1);
                             iron_strbuf_appendf(sb, "_SpReduceFn _sp_reduce_fn; iron_mem_copy(&_sp_reduce_fn, &");
                             emit_expr_to_buf(sb, instr->call.args[2], fn, ctx, ctx->current_block_id, 0);
@@ -7434,12 +7463,15 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                             emit_indent(sb, ind + 2);
                             iron_strbuf_appendf(sb, "}\n");
                             emit_indent(sb, ind + 2);
-                            emit_val(sb, instr->id);
-                            iron_strbuf_appendf(sb, " = _sp_reduce_fn(");
+                            iron_strbuf_appendf(sb, "%s _sp_acc = _sp_reduce_fn(", acc_type);
                             emit_expr_to_buf(sb, instr->call.args[2], fn, ctx, ctx->current_block_id, 0);
-                            iron_strbuf_appendf(sb, ".env, ");
+                            iron_strbuf_appendf(sb, ".env, %s", sp_acc_lent ? "&" : "");
                             emit_val(sb, instr->id);
                             iron_strbuf_appendf(sb, ", _sp_item);\n");
+                            emit_end_owned_lvalue(sb, ind + 2, ctx, instr->type, sp_acc_lv);
+                            emit_indent(sb, ind + 2);
+                            emit_val(sb, instr->id);
+                            iron_strbuf_appendf(sb, " = _sp_acc;\n");
                             emit_indent(sb, ind + 1);
                             iron_strbuf_appendf(sb, "}\n");
                             emit_indent(sb, ind);
