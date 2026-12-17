@@ -815,6 +815,31 @@ const Iron_Node *iron_borrow_function_value(const Iron_Node *e) {
     return NULL;
 }
 
+const Iron_Node *iron_borrow_promised_function(const Iron_Node *e) {
+    for (int depth = 0; e && depth < 64; depth++) {
+        const Iron_Node *fn = iron_borrow_function_value(e);
+        if (fn) return fn->kind == IRON_NODE_PARAM ? NULL : fn;
+        /* Through the local `val`s to what the last one is bound to. */
+        const Iron_Node *d = NULL;
+        for (int i = 0; i < 64 && e && e->kind == IRON_NODE_IDENT; i++) {
+            const Iron_Symbol *sym = ((const Iron_Ident *)e)->resolved_sym;
+            d = sym ? sym->decl_node : NULL;
+            if (!d || d->kind != IRON_NODE_VAL_DECL || ((const Iron_ValDecl *)d)->is_global ||
+                ((const Iron_ValDecl *)d)->binding_count > 0)
+                break;
+            e = ((const Iron_ValDecl *)d)->init;
+        }
+        if (!e || e->kind != IRON_NODE_IDENT || !d || d->kind != IRON_NODE_VAL_DECL) return NULL;
+        const Iron_ValDecl *vd = (const Iron_ValDecl *)d;
+        const Iron_Type *t = ((const Iron_Ident *)e)->resolved_type;
+        if (!vd->is_global || vd->binding_count > 0 || !vd->init || !t ||
+            t->kind != IRON_TYPE_FUNC || t->func.is_threadsafe)
+            return NULL;
+        e = vd->init;
+    }
+    return NULL;
+}
+
 static const Iron_Type *value_type(const Iron_Node *e) {
     const Iron_Type *t = e ? ((const Iron_ExprNode *)e)->resolved_type : NULL;
     while (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;

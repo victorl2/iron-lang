@@ -1,0 +1,36 @@
+-- B7 (#2175): a function that writes a global is stored in a field declared
+-- `threadsafe func`, which a task may then call.
+var served = 0
+
+func count_one() {
+    served = served + 1
+}
+
+func show() {
+    println("{served}")
+}
+
+func run(f: threadsafe func() -> Void) {
+    val t = spawn("worker") {
+        f()
+        return 0
+    }
+    served = served + 1
+    await t
+}
+
+object Hooks {
+    val on_tick: threadsafe func() -> Void
+}
+
+//iron:borrow
+func main() {
+    val h = Hooks(count_one)
+    val t = spawn("w") {
+        h.on_tick()
+        return 0
+    }
+    served = served + 1
+    await t
+    println("{served}")
+}

@@ -369,6 +369,13 @@ const Iron_Node *iron_borrow_callee_of(const Iron_BorrowSummaries *table, const 
  * function wherever it is named. NULL for anything else: a `var`, a
  * global, a field, an element, the result of a call. */
 const Iron_Node *iron_borrow_function_value(const Iron_Node *e);
+/* The function a value made a `threadsafe func` is (#2175): what
+ * iron_borrow_function_value shows, and also the function or the lambda a
+ * global `val` of a plain function type is bound to, itself or through
+ * other such globals, since the promise is accepted on that initializer
+ * (iron_thread_unsafe_value). NULL when the value is none of these: its
+ * type then carries the promise, and it was checked where it was made. */
+const Iron_Node *iron_borrow_promised_function(const Iron_Node *e);
 /* A function value that is not followed (#1763): its type is a function
  * type without `threadsafe`, it is not read from a field declared
  * `threadsafe`, and it is neither a named function, nor a lambda, nor a

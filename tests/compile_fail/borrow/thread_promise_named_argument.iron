@@ -1,0 +1,25 @@
+-- B7 (#2175): the promise of `threadsafe func` covers what the function
+-- does. A named function that writes a global without a lock is given
+-- where one is declared; the task in `serve` calls it and races with the
+-- first thread (the program of the issue).
+var served = 0
+
+func count_one() {
+    served = served + 1
+}
+
+//iron:borrow
+func serve(on_request: threadsafe func() -> Void) {
+    val t = spawn("worker") {
+        on_request()
+        return 0
+    }
+    served = served + 1
+    await t
+}
+
+//iron:borrow
+func main() {
+    serve(count_one)
+    println("{served}")
+}

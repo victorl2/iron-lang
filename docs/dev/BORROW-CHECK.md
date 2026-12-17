@@ -451,16 +451,13 @@ function does:
   (`Channel[func(Int) -> Int]`): the channel's type becomes
   `Channel[threadsafe func(Int) -> Int]`.
 
-**What stays open.** A `threadsafe func` is checked where the value is
+**What it left open.** A `threadsafe func` was checked where the value is
 made for what it captures (`E0840`), not for what it does: a named
-function that writes a global without a lock may be stored where a
-`threadsafe func` is declared, and a task (or foreign code) that calls it
-there is accepted and races. The rule above moves every unfollowed call
-onto that promise, so the promise is now the one place left to close
-(#2175, the owner's to decide: the manual says a `threadsafe func`
-"accepts a named function"). The stored case
-`1763_threadsafe_function_writes_global` of `thread_fuzz.py` pins it as a
-listed gap.
+function that writes a global without a lock could be stored where a
+`threadsafe func` is declared, and a task (or foreign code) that called
+it there was accepted and raced. The rule above moves every unfollowed
+call onto that promise; the promise itself is closed by the section
+"What a `threadsafe func` does" below (#2175).
 
 **In the repository.** Three files that passed in every mode are
 rejected by the rule and were converted: `borrow_accept/thread_func_values`
@@ -508,6 +505,137 @@ ThreadSanitizer, 19 report the race within six runs (557, 733, 779,
 147 have no race in the model and are rejected by the rule as written:
 the task calls a plain function value, or a call through a value may use
 a lock global that holds the object another thread uses.
+
+### What a `threadsafe func` does (#2175)
+
+Decided on the issue (2026-12-17, option 1, no new syntax): the promise
+of `threadsafe func` covers what the function does. Where a named
+function or a lambda is made one, it is held to what a task that calls
+it is held to.
+
+**Where a value is made.** The type checker lists every expression that
+is given where a `threadsafe` function type is expected, or stored in a
+field written `threadsafe` (`thread_store`, `check_field_value`:
+`Iron_Program.thread_checks`), and `iron_thread_check_stores` judges its
+captures (`E0840`, every mode). The thread rule reads the same list, so
+the two cannot disagree about what a site is: an argument, a declared
+`val` or `var`, an assignment, a field at construction and by
+assignment, an element of a list literal and of `xs[i] = f`, the
+argument of a method of a generic type (`Channel.send`, `Map.put`,
+`Mutex(...)`), an enum payload, a tuple part, a `return`, the arm of a
+value `match`. `promise_sites` keeps the listed values that lie in the
+function's span and `promise_visit` finds the nodes themselves in its
+tree (an instance of a generic function has the spans of its template),
+so a function that makes no such value is not walked.
+
+**What is read there** (`check_promise`). `iron_borrow_promised_function`
+is the function the value is: what `iron_borrow_function_value` shows (a
+named function, a lambda, a local `val` bound to one), and also what a
+global `val` of a plain function type is bound to, itself or through
+other such globals, because `E0840` accepts the promise on that
+initializer (`iron_thread_unsafe_value` follows it). Without the last
+part `val on_request = count_one` at the top level, then
+`serve(on_request)`, was a way around the rule. A named function is
+read through its summary by `check_callee_globals`, exactly as a call of
+it by a task is: the globals it writes, those it reads that some
+function writes, `main-thread`, `calls-unfollowed`. A lambda's body is
+read by the walk that reads a lambda bound before a task
+(`bound_globals_visit`), with the `drop` and `copy` blocks of what it
+captures (`check_block_globals` on the lambda): they run on whatever
+thread copies or ends the closure (`thread_promise_drop_block` races in
+the block when a task that received the closure ends it). The value
+stands where a task stands on the rule's stack of tasks (`in_promise`),
+which is all the reports need to say "a `threadsafe func` may run on any
+thread, and this one ..." instead of "task `w` ...". Anything else (a
+parameter, a field, an element, the result of a call) has a type that
+carries the promise, or `E0840` rejected it: it was checked where it was
+made.
+
+**What the rule rejects that is correct.** It is by the promise, not by
+who runs the function: a function made a `threadsafe func` and only ever
+called by the first thread (a library that calls back before it
+returns) is rejected when it writes a plain global. It keeps the state
+in an atomic, a `Mutex` or a channel, or is passed as a plain `func`
+(`thread_promise_declared_val`, the stored case
+`2175_first_thread_alone`).
+
+**Where it applies.** Where the checker is on, as every borrow rule. A
+function marked `//iron:noborrow` that makes the value is not read (the
+wrappers around an `extern func` take the handler as a parameter, so
+the site is their caller). The initializer of a global is a unit of its
+own with no marker: it is read under `--borrow-check=on`, `strict` and
+the package setting, and not when only functions carry `//iron:borrow`
+(`thread_promise/reject_global_initializer`,
+`reject_unmarked_maker`). `E0840` for captures stays in every mode.
+
+**The cache.** A function that makes such a value now depends on which
+globals the program writes, as a function that starts a task does
+(`cur_has_task`), and on the function behind a global `val`: a named one
+is named as a unit, and a lambda's body has no hash of its own, so that
+function is checked every time. `borrow_cache_stale.sh` edits the
+function that starts to write a global the promised function reads, the
+initializer of the global `val` (to another function, and the body of
+its lambda), and the parameter and the field that become `threadsafe`,
+with `main` untouched. The first three were accepted from a warm cache
+before the key covered them. That script kept no table at all until
+now: its programs are below `IRON_BORROW_CACHE_MIN_FUNCS`, so every
+"warm" run was a run without the cache. It now sets the variable to 0;
+the cases already in it pass as they did.
+
+**Models.** `thread_fuzz.py --promised` (a stream of its own, set for
+the whole run as `--takes` is) rewrites uses of the cell globals as
+uses through a `threadsafe func` made from the function that does it:
+an element of a list, a field, a declared global, a declared `val`, a
+`val` of no declared type, the function given by name and a lambda that
+calls it. The thread that made the use makes the call, so the run and
+the races are those of the `--globals` program of the seed. The
+documented verdict (`_global_verdict`) rejects the program where the
+function writes a cell global or reads one that is written, in a task
+or not, and lets a task call one that reads a global nobody writes. The
+stored cases `2175_*` pin each form, and
+`1763_threadsafe_function_writes_global` is no longer a listed gap.
+
+**In the repository.** Nothing that was accepted is rejected. A counter
+at the rule, over the 5398 `.iron` files of `tests`, `examples`, `docs`
+and `src/stdlib` with `--borrow-check=on` (the fixtures of this change
+included), saw 164 values made a `threadsafe func`: 73 lambdas (3 in
+the standard library), 49 named functions and 42 values whose type
+already carried the promise (1 in the standard library). 21 of them are
+rejected, one in each of the 21 fixtures added here. The comparison
+with the compiler before the change (`compare_compiler_output.sh`, 5345
+files of `tests` and `examples`, `check` in the three modes and the C of
+every accepted file) differs on those fixtures only: 19 in the default
+mode, 21 with the checker on, and no generated C changed. The issue
+counted 70 such lambdas and named functions before the fixtures, none
+of which wrote a global: the callbacks of the foreign-callback tests
+and of the Wine stand-in send on a channel or use an atomic.
+
+**Measured** (seeds 1-6000; accept, reject, accepted with a race,
+rejected without one; before is the compiler at 20c02d9a with this
+generator, and at 79b8d9e5 for the parallel `for` writing of #1830 and
+for a second run of the promised one). The 23 writings that existed are
+the same before and after, no seed changed: plain and handles 1491 / 4509 / 0 / 1324, closures 342
+/ 5639 / 0 / 1727 (19 neither), globals 118 / 5882 / 0 / 1637, blocks
+and deep 132 / 5868 / 0 / 1623, values 116 / 5884 / 0 / 1639, unfollowed
+83 / 5917 / 0 / 1672, objects 1208 / 4792 / 0 / 1062, objects with
+closures 274 / 5716 / 0 / 1455 (10 neither), takes 1485 / 4515 / 0 /
+1330, takes with closures 341 / 5640 / 0 / 1728 (19 neither), places
+1482 / 4518 / 0 / 1333, parallel 1920 / 4080 / 0 / 797. Promised, both handle writings alike: before 166
+/ 5831 / 12 / 1599 (3 neither), after 44 / 5955 / 0 / 1710 (1 neither);
+124 seeds changed, all to rejected, none the other way. 12 were accepted
+with a race in the model (1714, 2507, 2857, 3115, 3251, 3456, 3724,
+3859, 4250, 4545, 5672, 5780); built with the compiler before the change
+and ThreadSanitizer, 9 report the race within six runs at `-O1`, 2857
+and 4545 at `-O0` (their reader is `eat(g.v)`, which `-O1` removes), and
+1714 (two tasks, the first never awaited, that both write) did not in
+66 runs. 110 were accepted with no race in the model and are rejected
+by the rule as written: the function is made a `threadsafe func` and no
+second thread uses the global meanwhile. 2 (2193, 5910) were rejected
+before for a list a task captured without being awaited (`E0328`, which
+is not a thread rule) and now have a thread error as well. The verdict
+of the model and the checker agree on every seed but 15 (`strict`, an
+`E0379` the model does not predict, the same 15 before and after) and 1
+(`E0328` alone).
 
 ### Second holders of unknown identity (#1268)
 
@@ -988,6 +1116,7 @@ check still catches it. The gaps are listed below and in the manual
 | `tests/integration/stub_changes.sh` | `//iron:changes` (#1635): what the stub states for each kind of change, and 31 consumers with the same verdict against the stub and against the library's source in default, `on` and `strict` mode; among them the instance of a generic library type that implements the library's interface or has a `drop` block, the copy of a default method, and the block of a private type behind an interface or a function value; a method only the library calls is read by `ironc check`; a stub without the lines, with one taken out, stated twice, unreadable or with an item cut short rejects; a verdict in the borrow cache does not outlive a block's line; `//iron:changes` in a program is `E0382` |
 | `tests/integration/stub_runs.sh` | a library function that runs the function it is given (#1723): the `calls(f)` the stub states, and 25 consumers (a lambda or a named function that changes the list of a running loop, given to a library function that calls it, hands it on, calls it on one path, calls and keeps it, hands it to an interface, to a library method, to a function of the program that hands it to the library) with the same verdict against the stub and against the source in default, `on` and `strict` mode; kept and not called, never used, read only, after the loop, another list are accepted |
 | `tests/compile_fail/borrow/structural_for_val_*`, `structural_callee_for_val_*`, `structural_callee_for_wrapped_parameter`, `structural_for_named_function_in_callee`, `thread_val_*`, `thread_named_function_argument`; `borrow_accept/review_function_value_near_misses`, `thread_function_value_near_misses` | a function value the code can see (#1763): the reduced programs of each shape, rejected in the three modes, and the near misses, which run to their end (the thread one under the thread sanitizer) |
+| `tests/compile_fail/borrow/thread_promise_*` (19), `tests/integration/thread_promise/reject_*` (2), `tests/integration/thread_promise.sh` (`test_thread_promise`); `borrow_accept/thread_promise_near_misses`; `thread_fuzz.py --promised` | what a `threadsafe func` does (#2175): each place a named function or a lambda is made one, rejected with one `E0380` in the three modes (the two whose value is made in unmarked code: with the checker on), and the 17 of them that a second thread runs report a data race under the thread sanitizer when built with the rule off; the same places with functions that use an atomic, a `Mutex`, a channel or a global nobody writes, accepted and clean under the thread sanitizer; the generated programs against the model |
 | `tests/compile_fail/borrow/thread_unfollowed_*` (15), `stdlib/list_method_calls_function`; `borrow_accept/thread_unfollowed_near_misses`; `thread_fuzz.py --unfollowed` | a function value a task cannot follow (#1763): each place such a value is read from and each way it is run, rejected in the three modes (each races under the thread sanitizer when built by the compiler before the rule); the same calls through `threadsafe func` values, and a plain value a task only hands on, accepted and clean under the thread sanitizer; the generated programs against the model |
 | `thread_fuzz.py --values` (in `thread_fuzz`), `prog_fuzz_borrow_values` | the generated programs of the same rule: uses of globals by tasks through function values against the model, and lists changed under a loop through one, with near misses that must be accepted |
 | `tests/fuzz/stub_changes_fuzz.py` (`stub_changes_fuzz`, `stub_changes_fuzz_far`) | generated libraries and consumers (#1635): each consumer function has the same verdict against the stub and against the library's source; `--far` adds, on a random stream of its own, generic implementors, default methods and blocks of private types; `--globals` (`stub_changes_fuzz_globals`, #1612) adds, on another stream, `pub` globals of the library that its functions change and consumer functions that hold a place under one as an operand (same verdict from both builds) or loop over one (the stub build may reject what the source build accepts, never the reverse) |

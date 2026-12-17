@@ -2715,7 +2715,7 @@ shared under a lock (6.9.8). A
 captures are all thread-safe and immutable, wherever one is stored,
 passed or returned (`func make() -> threadsafe func(Int) -> Int` may
 `return` a lambda or a local that holds one). The parameter and result types
-describe calls to the function. They are independent of its captures.
+describe calls to the function. They are independent of its captures.<!-- unreleased --> The promise also covers what the function does: where the borrow checker is on, a named function or a lambda made a `threadsafe func` is held to what a task that calls it is held to (`E0380`, 6.9.8).<!-- /unreleased -->
 
 A field can carry a promise, for example `var job: threadsafe func() -> Int`.
 Every initialization and subsequent store must meet it. A type parameter
@@ -6818,9 +6818,60 @@ func main() {
 ```
 
 With `on_request: threadsafe func() -> Void` the task may make the call.
-The value is then checked where it is made (`E0840`): a closure given
-there may capture only values that are thread-safe and immutable. What a
-`threadsafe` function does to globals is not checked there (6.9.12).
+The value is then checked where it is made, for what it captures
+(`E0840`: a closure given there may capture only values that are
+thread-safe and immutable) and for what it does.
+
+A `threadsafe func` may be run by any thread: a task calls one it cannot
+follow, and so does foreign code (5.8). So a named function or a lambda
+that is made one is held to what a task that calls it is held to. It may
+not write a global without a lock, read one that some function writes,
+call a `main-thread` function, or call a function value of a plain
+`func` type that nothing shows the function of (`E0380`). The value is
+made wherever a function or a lambda is given, stored, assigned or
+returned as a `threadsafe func`: an argument, a declared `val` or `var`,
+a field, an element of a list, a payload of an enum, a value sent on a
+channel, a `return`. A `val` bound to a function or to a lambda is that
+function there, and so is a global `val` of a plain function type. The
+`drop` and `copy` blocks of what a closure captures count as well: they
+run on whatever thread copies or ends the closure. A value whose type
+already carries the promise (a parameter, a field, the result of a call)
+was checked where it was made.
+
+<!-- doctest-expect-error: E0380 -->
+```iron
+var served = 0
+
+func count_one() {
+    served = served + 1
+}
+
+//iron:borrow
+func serve(on_request: threadsafe func() -> Void) {
+    val t = spawn("worker") {
+        on_request()
+        return 0
+    }
+    served = served + 1
+    await t
+}
+
+//iron:borrow
+func main() {
+    serve(count_one)
+}
+```
+
+The message is ``a `threadsafe func` may run on any thread, and this one
+is `count_one`, which writes the global `served` without a lock``, at
+`count_one` in `main`. The rule does not ask which thread runs the
+function: one that is made a `threadsafe func` and only ever called by
+the first thread is rejected too. Such a function keeps its state in an
+atomic, a `Mutex` or a channel, or is passed as a plain `func`. Like the
+other rules of this section it applies where the checker is on: the
+initializer of a global is checked when the checker is on for its file,
+and a function marked `//iron:noborrow` that makes the value is its
+author's word.
 <!-- /unreleased -->
 
 A global of a library that the program uses through the library's stub
@@ -7375,11 +7426,8 @@ body. It is not a proof about the program, for these reasons:
     a call, a parameter of a lambda. A loop
     over a list is accepted when such a value changes the list, and stops
     at the list's run-time check. A task may call one only when its type
-    is `threadsafe func` (6.9.8), and what a `threadsafe` function does
-    to globals is not followed: a named function that writes a global
-    without a lock may be stored where a `threadsafe func` is declared,
-    and a task or foreign code that calls it there is accepted, which is
-    a data race when another thread uses the global.<!-- /unreleased --><!-- released: A function value whose function the code that runs it cannot see: one
+    is `threadsafe func`, which is checked where the value is made for
+    what the function does (6.9.8).<!-- /unreleased --><!-- released: A function value whose function the code that runs it cannot see: one
     read from a `var`, a field, a list element or a global, the result of
     a call, a parameter of a lambda, and, in a task, a parameter of the
     function around it. A loop

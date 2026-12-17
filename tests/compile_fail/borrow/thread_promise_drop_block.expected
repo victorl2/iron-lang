@@ -1,0 +1,1 @@
+error[E0380]: a `threadsafe func` may run on any thread, and this one runs the `drop` block of `Tag`, which writes the global `ended` without a lock

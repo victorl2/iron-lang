@@ -2,9 +2,9 @@
 """The thread rule (B7) against its reference model (#1211,
 tests/fuzz/thread_model.py).
 
-    thread_fuzz.py run IRONC OUTDIR FIRST COUNT [-jN] [--reduce] [--handles] [--closures] [--globals] [--blocks] [--values] [--unfollowed] [--deep] [--objects] [--takes] [--places] [--parallel]
+    thread_fuzz.py run IRONC OUTDIR FIRST COUNT [-jN] [--reduce] [--handles] [--closures] [--globals] [--blocks] [--values] [--unfollowed] [--promised] [--deep] [--objects] [--takes] [--places] [--parallel]
     thread_fuzz.py suite IRONC OUTDIR        fixed seeds and the stored cases
-    thread_fuzz.py show SEED [--handles] [--closures] [--globals] [--blocks] [--values] [--unfollowed] [--deep] [--objects] [--takes] [--places] [--parallel] [--single]
+    thread_fuzz.py show SEED [--handles] [--closures] [--globals] [--blocks] [--values] [--unfollowed] [--promised] [--deep] [--objects] [--takes] [--places] [--parallel] [--single]
                                              print the program of a seed
     thread_fuzz.py cases IRONC OUTDIR        the stored cases only
 
@@ -61,6 +61,17 @@ which it may not; when the lock holds an object another binding names,
 the call counts as a use of that object under the lock, as the call by
 name does (#1318). Who touches what, and when, is what it was. Drawn from a stream
 of its own. `suite` runs it in both writings.
+
+With `--promised` (which implies `--globals`) some uses of the cell
+globals are made through a `threadsafe func` (#2175): the function that
+does it, a lambda that calls it or a `val` bound to it, stored in a list,
+a field, a global or a declared `val`, or given to a function that calls
+what it is given. The promise covers what the function does, so the
+program is rejected where the value is made when the function writes a
+cell global or reads one that is written, whichever thread runs it; a
+task may call one that only reads a global nobody writes. Who touches
+what, and when, is what it was. Drawn from a stream of its own. `suite`
+runs it in both writings.
 
 With `--deep` (which implies `--blocks`) the value whose block uses the
 global is written 18 lists down, and a use of a global by name also ends a
@@ -783,6 +794,48 @@ def unfollowed_forms(prog, seed):
     return tags
 
 
+PROMISED_FORMS = ['g:' + how for how in tm.PROMISED_FORMS]
+
+
+def promised_forms(prog, seed):
+    """The writing `--promised` (#2175): uses of the cell globals by name,
+    by a method or through a function become uses through a `threadsafe
+    func` made from the function that does it: a named function, a lambda
+    that calls it or a `val` bound to it, stored in a list, a field, a
+    global or a declared `val`, or given to a function that calls it. The
+    thread that made the use makes the call, so the run and the races are
+    what they were; the documented verdict rejects the program where the
+    value is made when the function writes a cell global or reads one that
+    is written, in a task or not. At least one use is rewritten. Drawn
+    from a stream of its own. Returns the tags."""
+    r = random.Random(seed * 86028121 + 2175)
+    kinds = prog.global_kinds()
+    tags = {'promised'}
+    done = [0]
+
+    def go(stmts, chance):
+        res = []
+        for s in stmts:
+            if (s[0] == 'acc' and s[1] in ('g:direct', 'g:method', 'g:fn', 'g:fn2') and
+                    kinds.get(s[2]) == 'cell' and r.random() < chance):
+                form = r.choice(PROMISED_FORMS)
+                tags.add(form)
+                done[0] += 1
+                s = ('acc', form, s[2], s[3])
+            elif s[0] in ('spawn', 'spawnr'):
+                s = (s[0], s[1], go(s[2], chance)) + tuple(s[3:])
+            elif s[0] in ('loop', 'if0', 'pfor'):
+                s = (s[0], go(s[1], chance))
+            res.append(s)
+        return res
+
+    body = go(prog.body, 0.4)
+    if not done[0]:
+        body = go(body, 1.0)
+    prog.body = body
+    return tags
+
+
 OBJECT_FORMS = ['vo:method', 'vo:method', 'vo:field', 'vo:static', 'vo:part', 'vo:arg']
 
 
@@ -1087,7 +1140,9 @@ def generate(seed, handles=False, closures=False, globals_=False, blocks=False, 
         g.tags |= object_forms(p, seed)
     if closures:
         g.tags |= hidden_values(p, seed)
-    if globals_ or blocks or values or unfollowed:
+    # `--promised` (#2175): a setting of the whole run, as `--takes` is.
+    promised = os.environ.get('THREAD_FUZZ_PROMISED') == '1'
+    if globals_ or blocks or values or unfollowed or promised:
         g.tags |= global_values(p, seed)
     if blocks:
         g.tags |= block_forms(p, seed)
@@ -1095,6 +1150,8 @@ def generate(seed, handles=False, closures=False, globals_=False, blocks=False, 
         g.tags |= value_forms(p, seed)
     if unfollowed:
         g.tags |= unfollowed_forms(p, seed)
+    if promised:
+        g.tags |= promised_forms(p, seed)
     if deep:
         g.tags.add('deep')
     p.tags = sorted(g.tags)
@@ -1530,12 +1587,47 @@ CASES = {
         [[('gl', 'lock')]],
         ('spawn', 't', [('acc', 'g:tsfield', 'gl', 'w')]),
         ('acc', 'g:lockfn', 'gl', 'w'), ('await', 't')),
-    # What a `threadsafe func` does to globals is not checked where the
-    # value is made: a task may call it, and this one races.
+    # What a `threadsafe func` does to globals was not checked where the
+    # value is made: a task may call it, and this one races (#2175).
     '1763_threadsafe_function_writes_global': _gcase(
         [[('ga', 'cell')]],
         ('spawn', 't', [('acc', 'g:tscell', 'ga', 'w')]),
         ('acc', 'g:direct', 'ga', 'r'), ('await', 't')),
+    # #2175: the same for each place the value is made, called by a task
+    # that cannot follow it (a field, a global) and by the first thread
+    # beside a task that reads the global.
+    '2175_field_called_by_task': _gcase(
+        [[('ga', 'cell')]],
+        ('spawn', 't', [('acc', 'g:tshold', 'ga', 'w')]),
+        ('acc', 'g:direct', 'ga', 'r'), ('await', 't')),
+    '2175_global_called_by_task': _gcase(
+        [[('ga', 'cell')]],
+        ('spawn', 't', [('acc', 'g:tsglobal', 'ga', 'w')]),
+        ('acc', 'g:direct', 'ga', 'r'), ('await', 't')),
+    '2175_reads_written': _gcase(
+        [[('ga', 'cell')]],
+        ('spawn', 't', [('acc', 'g:tscell', 'ga', 'r')]),
+        ('acc', 'g:fn', 'ga', 'w'), ('await', 't')),
+    '2175_lambda_given_by_first_thread': _gcase(
+        [[('ga', 'cell')]],
+        ('spawn', 't', [('acc', 'g:tscell', 'ga', 'r')]),
+        ('acc', 'g:tslam', 'ga', 'w'), ('await', 't')),
+    '2175_val_given_by_first_thread': _gcase(
+        [[('ga', 'cell')]],
+        ('spawn', 't', [('acc', 'g:tshold', 'ga', 'r')]),
+        ('acc', 'g:tsplain', 'ga', 'w'), ('await', 't')),
+    # A task may call a `threadsafe func` that reads a global nobody
+    # writes, and one that writes under a lock.
+    '2175_reads_unwritten': _gcase(
+        [[('ga', 'cell'), ('gl', 'lock')]],
+        ('spawn', 't', [('acc', 'g:tscell', 'ga', 'r'), ('acc', 'g:tsglobal', 'ga', 'r'),
+                        ('acc', 'g:tsfield', 'gl', 'w')]),
+        ('acc', 'g:tsarg', 'ga', 'r'), ('acc', 'g:tslam', 'ga', 'r'), ('await', 't')),
+    # The promise is about every thread: one made and called by the first
+    # thread alone is rejected though nothing races.
+    '2175_first_thread_alone': _gcase(
+        [[('ga', 'cell')]],
+        ('acc', 'g:tsarg', 'ga', 'w'), ('acc', 'g:tsval', 'ga', 'w')),
     # A lock global holds an object the first thread names, and a function
     # that writes it under the lock is called through a field: by the first
     # thread while a task writes the object, and by a task while the first
@@ -1810,6 +1902,7 @@ def shrink(ironc, outdir, name, prog, want):
 def _stem(handles, closures, globals_=False, blocks=False, values=False, deep=False,
           objects=False, unfollowed=False, places=False, parallel=False):
     return ('x' if os.environ.get('THREAD_FUZZ_TAKES') == '1' else '') + \
+        ('s' if os.environ.get('THREAD_FUZZ_PROMISED') == '1' else '') + \
         ('f' if parallel else '') + ('p' if places else '') + ('u' if unfollowed else '') + ('o' if objects else '') + ('d' if deep else '') + ('v' if values else '') + ('b' if blocks else '') + ('g' if globals_ else '') + ('k' if closures else '') + \
         ('h' if handles else 't')
 
@@ -1870,6 +1963,8 @@ def run(ironc, outdir, seeds, jobs=1, reduce=False, quiet=False, handles=False, 
               flush=True)
     print('threads' + (', globals through function values' if values else '') +
           (', globals through function values that are not followed' if unfollowed else '') +
+          (', globals through `threadsafe func` values'
+           if os.environ.get('THREAD_FUZZ_PROMISED') == '1' else '') +
           (', globals through blocks of deep types' if deep else
            ', globals through blocks' if blocks else ', globals' if globals_ and not values and not unfollowed else '') +
           (', values that hide state' if closures else '') +
@@ -1883,15 +1978,14 @@ def run(ironc, outdir, seeds, jobs=1, reduce=False, quiet=False, handles=False, 
 # Stored cases the checker is documented to accept though they race.
 # Stored cases with no race: what the rule accepts must stay accepted.
 # Stored cases with no race that the rule rejects as it is written.
-REJECTED_NO_RACE = {'1763_task_calls_own_closure'}
+REJECTED_NO_RACE = {'1763_task_calls_own_closure', '2175_first_thread_alone'}
 NO_RACE = {'1467_one_thread', 'stored_field_ordered', 'stored_global_ordered', '1408_workers_send_new',
            '1505_receiver_beside_new_send', '1505_new_send_after_handle', '1318_readers', '1318_distinct_holders', '1318_signal_then_other_object',
            '1324_lock_holds_holder', '1343_lock_twice', '1722_destructured_sibling',
            '1829_awaited_then_read', '1763_threadsafe_field_under_lock',
            '1763_unfollowed_first_thread', '2168_awaited_then_written', '1830_turn_readers',
-           '1830_turn_own_object', '1830_turn_one_lock'}
-GAPS = {'1731_global_handle_argument': 'docs/dev/BORROW-CHECK.md, #1731',
-        '1763_threadsafe_function_writes_global': 'docs/dev/BORROW-CHECK.md, #2175'}
+           '1830_turn_own_object', '1830_turn_one_lock', '2175_reads_unwritten'}
+GAPS = {'1731_global_handle_argument': 'docs/dev/BORROW-CHECK.md, #1731'}
 
 
 def cases(ironc, outdir, handles=False):
@@ -1926,6 +2020,8 @@ def cases(ironc, outdir, handles=False):
 def main(argv):
     if '--takes' in argv:
         os.environ['THREAD_FUZZ_TAKES'] = '1'
+    if '--promised' in argv:
+        os.environ['THREAD_FUZZ_PROMISED'] = '1'
     handles = '--handles' in argv
     closures = '--closures' in argv
     globals_ = '--globals' in argv
@@ -1982,6 +2078,13 @@ def main(argv):
             if tot.get('MISSED') or tot.get('ELIDE') or tot.get('loose') or tot.get('other', 0) > 20:
                 bad += 1
         del os.environ['THREAD_FUZZ_TAKES']
+        os.environ['THREAD_FUZZ_PROMISED'] = '1'
+        for h in (False, True):
+            _, tot = run(ironc, outdir, range(1, 201), jobs, handles=h)
+            if (tot.get('MISSED') or tot.get('ELIDE') or tot.get('SPLIT') or tot.get('loose') or
+                    tot.get('other', 0) > 20):
+                bad += 1
+        del os.environ['THREAD_FUZZ_PROMISED']
         for h in (False, True):
             _, tot = run(ironc, outdir, range(1, 401), jobs, handles=h, places=True)
             if tot.get('MISSED') or tot.get('ELIDE') or tot.get('loose') or tot.get('other', 0) > 20:

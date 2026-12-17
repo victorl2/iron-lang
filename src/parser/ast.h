@@ -270,6 +270,11 @@ typedef struct {
     Iron_Node **generic_templates; /* excluded from lowering, retained for task summaries and stubs */
     int generic_template_count;
     struct Iron_ThreadSafetyCheck *thread_checks; /* pending capture analysis */
+    /* The values of thread_checks in source order (file, line, column),
+     * made by iron_thread_check_stores: the thread rule asks which of them
+     * a function holds (iron_thread_sites_in). */
+    const struct Iron_Node **thread_sites;
+    int           thread_site_count;
     /* Set by the type checker when some `x.take()` moves a local binding
      * (Iron_MethodCallExpr.moves_binding): the flow check of take_check.c has work to do. */
     bool          has_binding_take;

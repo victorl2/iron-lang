@@ -1,0 +1,38 @@
+-- B7 (#2175): a function that writes a global is assigned to a field declared
+-- `threadsafe func`.
+var served = 0
+
+func count_one() {
+    served = served + 1
+}
+
+func show() {
+    println("{served}")
+}
+
+func run(f: threadsafe func() -> Void) {
+    val t = spawn("worker") {
+        f()
+        return 0
+    }
+    served = served + 1
+    await t
+}
+
+func quiet() {
+}
+
+object Hooks {
+    var on_tick: threadsafe func() -> Void
+    init(on_tick: threadsafe func() -> Void) {
+        self.on_tick = on_tick
+    }
+}
+
+//iron:borrow
+func main() {
+    var h = Hooks(quiet)
+    h.on_tick = count_one
+    run(h.on_tick)
+    println("{served}")
+}

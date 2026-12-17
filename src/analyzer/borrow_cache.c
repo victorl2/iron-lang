@@ -6,6 +6,7 @@
 #include "analyzer/borrow_operands.h"
 #include "analyzer/method_index.h"
 #include "analyzer/scope.h"
+#include "analyzer/thread_safety.h"
 #include "analyzer/types.h"
 #include "cli/version.h"
 #include "util/os.h"
@@ -631,6 +632,10 @@ struct Iron_BorrowKeys {
     bool        hidden_reach_known;
     bool        cur_has_task;
     Iron_MethodIndex *methods;   /* built at the first interface call */
+    /* The values made `threadsafe func` in the unit being read
+     * (iron_thread_sites_in): the thread rule reads what the function
+     * each one is does (#2175). NULL for a unit with none. */
+    struct { const Iron_Node *key; int value; } *promises;
 
     UnitSlot   *unit_of;      /* declaration -> unit */
     /* Names are looked up by their hash: no text is copied. */
@@ -1117,6 +1122,25 @@ static bool key_visit(Iron_Visitor *v, Iron_Node *node) {
             if (blocks[i] != k->funcs[k->cur].decl) k->h = mix(k->h, callee_sig(k, blocks[i]));
     }
 
+    /* A value made a `threadsafe func` is checked as a task that calls it
+     * is: against the globals any function writes. One that is a global
+     * `val` is read through its initializer, which is no part of this
+     * unit: a function it names is named here, and the body of a lambda
+     * has no hash, so the unit is checked every time. */
+    if (k->promises && hmgeti(k->promises, (const Iron_Node *)node) >= 0) {
+        k->cur_has_task = true;
+        const Iron_Node *fn = iron_borrow_promised_function(node);
+        if (fn && fn != iron_borrow_function_value(node)) {
+            if (fn->kind == IRON_NODE_FUNC_DECL) {
+                ptrdiff_t at = hmgeti(k->unit_of, fn);
+                if (at >= 0) name_unit(k, k->unit_of[at].value);
+                else k->h = mix(k->h, callee_sig(k, fn));
+            } else {
+                k->cacheable[k->cur] = false;
+            }
+        }
+    }
+
     switch ((int)node->kind) {
         case IRON_NODE_PARAM:
             k->h = mix(k->h, type_sig(k, ((const Iron_Param *)node)->resolved_type, 0));
@@ -1231,7 +1255,12 @@ static void read_unit(Iron_BorrowKeys *k, int u) {
     k->h = mix(k->h, type_sig(k, ret, 0));
     Iron_Visitor v = { k, key_visit, NULL };
     k->cur_has_task = false;
+    const Iron_Node *const *sites = NULL;
+    int site_count = iron_thread_sites_in(k->program, &d->span, &sites);
+    for (int i = 0; i < site_count; i++) hmput(k->promises, sites[i], 0);
     iron_ast_walk((Iron_Node *)d, &v);
+    hmfree(k->promises);
+    k->promises = NULL;
     /* The thread rule asks which globals any function writes, and labels
      * the write: a function that starts a task depends on all of them. */
     if (k->cur_has_task) {
@@ -1414,6 +1443,7 @@ void iron_borrow_keys_free(Iron_BorrowKeys *k) {
     hmfree(k->by_name);
     hmfree(k->by_method);
     hmfree(k->drop_types);
+    hmfree(k->promises);
     free(k->same_method);
     hmfree(k->type_memo);
     hmfree(k->decl_memo);

@@ -1,0 +1,20 @@
+-- B7 (#2175): a function that writes a global is handed to foreign code,
+-- which may call it on a thread of its own (#1452).
+var quotes = 0
+
+func on_quote(seq: Int) {
+    quotes = quotes + seq
+}
+
+extern func feedOpen(handler: threadsafe func(Int) -> Void) -> Bool
+
+//iron:noborrow: The stand-in joins its threads before it returns.
+object Feed {
+    static func open(handler: threadsafe func(Int) -> Void) -> Bool { return feedOpen(handler) }
+}
+
+//iron:borrow
+func main() {
+    Feed.open(on_quote)
+    println("{quotes}")
+}

@@ -1,0 +1,27 @@
+-- B7 (#2175): a `val` bound to a lambda that calls a function which writes a global
+-- is given where a `threadsafe func` is declared.
+var served = 0
+
+func count_one() {
+    served = served + 1
+}
+
+func show() {
+    println("{served}")
+}
+
+func run(f: threadsafe func() -> Void) {
+    val t = spawn("worker") {
+        f()
+        return 0
+    }
+    served = served + 1
+    await t
+}
+
+//iron:borrow
+func main() {
+    val job = func() { count_one() }
+    run(job)
+    println("{served}")
+}

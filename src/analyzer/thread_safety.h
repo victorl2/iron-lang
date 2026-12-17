@@ -68,4 +68,10 @@ void iron_thread_check_declarations(Iron_Program *program, Iron_Scope *scope, Ir
                                     Iron_DiagList *diags);
 void iron_thread_check_stores(Iron_Program *program, Iron_Arena *arena,
                                 Iron_DiagList *diags);
+/* The values listed in Iron_Program.thread_checks that begin inside
+ * `span`: a run of Iron_Program.thread_sites, which is in source order.
+ * Returns how many, and the first in `first`. A binary search: a function
+ * that holds none costs a few comparisons. */
+int iron_thread_sites_in(const Iron_Program *program, const Iron_Span *span,
+                         const Iron_Node *const **first);
 #endif

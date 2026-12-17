@@ -144,6 +144,7 @@ typedef struct {
     /* The program's methods by type, built when an interface method with
      * no tier is called on a local (iface_call_mutates). */
     Iron_MethodIndex *methods;
+    NodeSet   *promises;       /* values made `threadsafe func` in this function */
     const void *holder_hit;    /* the HolderUse a holder window matched */
     const char *holder_starter; /* how the starter reached it, when that is the unknown side */
 } Ctx;
@@ -158,6 +159,7 @@ static void ctx_release(Ctx *c) {
     arrfree(c->bound_done);
     hmfree(c->called_idents);
     hmfree(c->reported);
+    hmfree(c->promises);
     arrfree(c->tasks);
     arrfree(c->task_lambdas);
     arrfree(c->scopes);
@@ -221,10 +223,20 @@ static const char *task_name(const Iron_Node *task, char *buf, size_t n) {
     if (task->kind == IRON_NODE_SPAWN) {
         const Iron_SpawnStmt *s = (const Iron_SpawnStmt *)task;
         snprintf(buf, n, "task `%s`", s->name ? s->name : "?");
-    } else {
+    } else if (task->kind == IRON_NODE_FOR) {
         snprintf(buf, n, "the parallel `for`");
+    } else {
+        /* A value made a `threadsafe func` (check_promise). */
+        snprintf(buf, n, "a `threadsafe func` may run on any thread, and this one");
     }
     return buf;
+}
+
+/* The innermost thing being read is a value made a `threadsafe func`, not
+ * a task (#2175). */
+static bool in_promise(const Ctx *c) {
+    const Iron_Node *task = c->tasks[arrlen(c->tasks) - 1];
+    return task->kind != IRON_NODE_SPAWN && task->kind != IRON_NODE_FOR;
 }
 
 /* ── Globals ─────────────────────────────────────────────────────────────── */
@@ -780,12 +792,17 @@ static bool report_hidden_global(Ctx *c, const Iron_Node *g, const char *name, I
     snprintf(msg, sizeof(msg), "%s %s the global `%s`, which cannot be shared between threads: %s",
              who, via, name, why);
     iron_borrow_violation_labeled(
-        c->fn, c->arena, c->diags, IRON_ERR_BORROW_GLOBAL_RACE, span, msg, "used by the task here",
-        g->span, "declared here",
-        "keep the state in a `Mutex` or an atomic the closure captures, or pass the task the "
-        "value it needs");
+        c->fn, c->arena, c->diags, IRON_ERR_BORROW_GLOBAL_RACE, span, msg,
+        in_promise(c) ? "used here" : "used by the task here", g->span, "declared here",
+        in_promise(c) ? "keep the state in a `Mutex` or an atomic the closure captures"
+                      : "keep the state in a `Mutex` or an atomic the closure captures, or pass "
+                        "the task the value it needs");
     return true;
 }
+
+#define READ_HELP_TASK "keep it in a `Mutex` or an atomic, or pass the task the value it needs"
+#define READ_HELP_PROMISE \
+    "keep it in a `Mutex` or an atomic, or let the function capture the value it needs"
 
 static void report_global(Ctx *c, const Iron_Node *g, const char *name, Iron_Span span,
                           bool is_write) {
@@ -817,7 +834,7 @@ static void report_global(Ctx *c, const Iron_Node *g, const char *name, Iron_Spa
                  w->writer ? w->writer : "", w->writer ? "`" : "");
     iron_borrow_violation_labeled(
         c->fn, c->arena, c->diags, IRON_ERR_BORROW_GLOBAL_RACE, span, msg, "read here", w->span,
-        related, "keep it in a `Mutex` or an atomic, or pass the task the value it needs");
+        related, in_promise(c) ? READ_HELP_PROMISE : READ_HELP_TASK);
 }
 
 /* ── Uses while a task may run ───────────────────────────────────────────── */
@@ -4486,7 +4503,8 @@ static void check_unfollowed_call(Ctx *c, const Iron_Node *call) {
              who, callee ? "calls" : "gives", name, callee ? "" : ", to a callee that may call it");
     iron_borrow_violation_labeled(c->fn, c->arena, c->diags, IRON_ERR_BORROW_GLOBAL_RACE,
                                   what->span, msg,
-                                  callee ? "called by the task here" : "given by the task here",
+                                  in_promise(c) ? (callee ? "called here" : "given here")
+                                  : callee ? "called by the task here" : "given by the task here",
                                   none, NULL, UNFOLLOWED_HELP);
 }
 
@@ -4502,8 +4520,14 @@ static void check_callee_globals(Ctx *c, const Iron_Node *call, const Iron_Node 
     memset(&none, 0, sizeof(none));
     task_name(task, who, sizeof(who));
     callee_label(callee, name, sizeof(name));
-    const char *here = !block ? "called by the task here"
+    /* The value made a `threadsafe func` is this function itself. */
+    bool promised = in_promise(c) && call == task && !block;
+    const char *here = promised ? "made a `threadsafe func` here"
+                       : !block ? (in_promise(c) ? "called here" : "called by the task here")
                        : is_task(call) ? "a value the task captures runs it: the task has its own copy, and ends it"
+                       : in_promise(c) && call->kind == IRON_NODE_LAMBDA
+                           ? "a value the closure captures runs it, on the thread that copies or ends the closure"
+                       : in_promise(c) ? "a value that runs it is copied, replaced or ended here"
                                        : "a value that runs it is copied, replaced or ended by the task here";
     if (block && callee->kind == IRON_NODE_METHOD_DECL) {
         const Iron_MethodDecl *md = (const Iron_MethodDecl *)callee;
@@ -4511,6 +4535,8 @@ static void check_callee_globals(Ctx *c, const Iron_Node *call, const Iron_Node 
                  md->type_name ? md->type_name : "?");
     } else if (block) {
         snprintf(act, sizeof(act), "runs a `drop` or `copy` block of a library");
+    } else if (promised) {
+        snprintf(act, sizeof(act), "is `%s`", name);
     } else {
         snprintf(act, sizeof(act), "calls `%s`", name);
     }
@@ -4597,8 +4623,7 @@ static void check_callee_globals(Ctx *c, const Iron_Node *call, const Iron_Node 
                 c->fn, c->arena, c->diags, IRON_ERR_BORROW_GLOBAL_RACE, call->span, msg,
                 here, w ? w->span : none, w ? related : NULL,
                 is_write ? "keep it in a `Mutex` or an atomic, or send the value on a `Channel`"
-                         : "keep it in a `Mutex` or an atomic, or pass the task the value it "
-                           "needs");
+                : in_promise(c) ? READ_HELP_PROMISE : READ_HELP_TASK);
         }
     }
 
@@ -4710,6 +4735,67 @@ static bool bound_globals_visit(Iron_Visitor *v, Iron_Node *node) {
     Ctx *c = (Ctx *)v->ctx;
     if (c->blocks) iron_borrow_blocks_note(c->summaries, node, &c->block_reads);
     task_node_globals(c, node);
+    return true;
+}
+
+/* ── What a `threadsafe func` does (#2175) ───────────────────────────────── */
+
+/* `threadsafe func` promises that the function may be run by any thread:
+ * a task runs one it cannot follow on that promise alone (#1763), and so
+ * does foreign code (#1452). So where a named function or a lambda is
+ * made one (an argument, a declared binding, a field, a result, an
+ * element: every place the type checker asks for the promise, E0840), it
+ * is held to what a task that calls it is held to, for globals, for
+ * `main-thread` functions and for function values nothing shows the
+ * function of. A named function is read through its summary, as a call of
+ * it by a task is; a lambda's body is read as a task's is, with the
+ * `drop` and `copy` blocks of what it captures, which run on whatever
+ * thread copies or ends the closure. A `val` bound to either is that
+ * function, a global `val` of a plain function type too
+ * (iron_borrow_promised_function). Any other value (a parameter, a field,
+ * an element, the result of a call) has a type that carries the promise
+ * already, or E0840 has rejected it: it was checked where it was made. */
+static void check_promise(Ctx *c, const Iron_Node *value) {
+    const Iron_Node *fn = iron_borrow_promised_function(value);
+    if (!fn) return;
+    arrput(c->tasks, (Iron_Node *)value);
+    arrput(c->task_lambdas, c->lambdas);
+    if (fn->kind == IRON_NODE_FUNC_DECL) {
+        check_callee_globals(c, value, fn, false);
+    } else if (((const Iron_LambdaExpr *)fn)->body) {
+        bool active = false;
+        for (int i = 0; i < (int)arrlen(c->bound_active); i++)
+            if (c->bound_active[i] == fn) active = true;
+        if (!active) {
+            if (c->blocks) check_block_globals(c, fn);
+            arrput(c->bound_active, fn);
+            Iron_Visitor v = { c, bound_globals_visit, NULL };
+            iron_ast_walk(((const Iron_LambdaExpr *)fn)->body, &v);
+            (void)arrpop(c->bound_active);
+        }
+    }
+    (void)arrpop(c->tasks);
+    (void)arrpop(c->task_lambdas);
+}
+
+/* The values made `threadsafe func` in this function: those the type
+ * checker listed (Iron_Program.thread_checks) that are nodes of its tree.
+ * The list is kept in source order, so the ones that begin in the
+ * function's span are found without a walk and a function with none
+ * costs a few comparisons; the walk then finds the nodes themselves,
+ * since an instance of a generic function has the spans of its template. */
+static NodeSet *promise_sites(const Iron_BorrowFunc *fn, const Iron_Program *program) {
+    NodeSet *sites = NULL;
+    const Iron_Node *const *first = NULL;
+    int n = iron_thread_sites_in(program, &fn->decl->span, &first);
+    for (int i = 0; i < n; i++) hmput(sites, first[i], 0);
+    return sites;
+}
+
+static bool promise_visit(Iron_Visitor *v, Iron_Node *node) {
+    Ctx *c = (Ctx *)v->ctx;
+    if (c->blocks) iron_borrow_blocks_note(c->summaries, node, &c->block_reads);
+    if (hmgeti(c->promises, (const Iron_Node *)node) >= 0) check_promise(c, node);
     return true;
 }
 
@@ -5209,7 +5295,8 @@ void iron_borrow_rule_threads(Iron_BorrowFunc *fn, Iron_Program *program,
     bool relevant = false;
     Iron_Visitor pre = { &relevant, relevant_visit, NULL };
     iron_ast_walk((Iron_Node *)fn->decl, &pre);
-    if (!relevant) return;
+    NodeSet *promises = promise_sites(fn, program);
+    if (!relevant && !promises) return;
 
     Ctx c;
     memset(&c, 0, sizeof(c));
@@ -5220,13 +5307,23 @@ void iron_borrow_rule_threads(Iron_BorrowFunc *fn, Iron_Program *program,
     c.diags = diags;
     c.cancel = cancel_flag;
     c.blocks = iron_borrow_operand_any_blocks();
-    hidden_build(program);
     iron_thread_hidden_build(program, arena);
-    /* Where each local is declared, before any task is checked: a task's
-     * await asks whether a channel declared in it stays there. */
-    build_homes(&c);
-    Iron_Visitor v = { &c, threads_visit, threads_post };
-    iron_ast_walk((Iron_Node *)fn->decl, &v);
+    if (relevant) {
+        /* What interface values and closures reach, for the captures and
+         * the sends: a walk of the whole program, which a function that
+         * only makes a `threadsafe func` has no use for. */
+        hidden_build(program);
+        /* Where each local is declared, before any task is checked: a task's
+         * await asks whether a channel declared in it stays there. */
+        build_homes(&c);
+        Iron_Visitor v = { &c, threads_visit, threads_post };
+        iron_ast_walk((Iron_Node *)fn->decl, &v);
+    }
+    c.promises = promises;
+    if (promises) {
+        Iron_Visitor pv = { &c, promise_visit, NULL };
+        iron_ast_walk((Iron_Node *)fn->decl, &pv);
+    }
 
     ctx_release(&c);
     hidden_free();

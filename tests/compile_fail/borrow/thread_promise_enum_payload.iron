@@ -1,0 +1,35 @@
+-- B7 (#2175): a function that writes a global is the payload of an enum variant
+-- declared `threadsafe func`.
+var served = 0
+
+func count_one() {
+    served = served + 1
+}
+
+func show() {
+    println("{served}")
+}
+
+func run(f: threadsafe func() -> Void) {
+    val t = spawn("worker") {
+        f()
+        return 0
+    }
+    served = served + 1
+    await t
+}
+
+enum Event {
+    On(threadsafe func() -> Void),
+    Off,
+}
+
+//iron:borrow
+func main() {
+    val e = Event.On(count_one)
+    match e {
+        Event.On(f) -> run(f)
+        Event.Off -> {}
+    }
+    println("{served}")
+}

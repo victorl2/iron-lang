@@ -1,0 +1,28 @@
+-- B7 (#2175): the function that makes the `threadsafe func` carries no
+-- marker, so it is checked when the checker is on for the file. `main`,
+-- which is marked, is given a value whose type already carries the
+-- promise.
+var served = 0
+
+func count_one() {
+    served = served + 1
+}
+
+func pick() -> threadsafe func() -> Void {
+    return count_one
+}
+
+func run(f: threadsafe func() -> Void) {
+    val t = spawn("worker") {
+        f()
+        return 0
+    }
+    served = served + 1
+    await t
+}
+
+//iron:borrow
+func main() {
+    run(pick())
+    println("{served}")
+}
