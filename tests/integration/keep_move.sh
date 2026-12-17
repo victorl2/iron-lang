@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# keep_move.sh IRONC FIXTURE_DIR OUT_DIR
+#
+# The move of a kept copy (#2034, src/lir/keep_move.c, docs/dev/KEEP-MOVE.md)
+# on the programs of tests/integration/keep_move. For each NAME.iron:
+#   - an optimized build says which copies can hand the value over and
+#     which calls do, and why the others do not (IRON_KEEP_MOVE_REPORT=2):
+#     the lines are NAME.moves, so a copy that stops being elided, or one
+#     that starts to be where it must not, fails here;
+#   - a build without the pass (IRON_LIR_SKIP=keepmove), a --no-optimize
+#     build and a --debug build make no owning form;
+#   - every build prints NAME.expected: the pass changes no output, and
+#     the drops a program can see (`drop` blocks print) come in the same
+#     number and order;
+#   - with valgrind on the PATH the optimized build and the build without
+#     the pass run with no memory error and no leak.
+# KEEP_MOVE_UPDATE=1 rewrites the .moves and .expected files from the
+# build without the pass and the report.
+set -u
+ironc=$1 dir=$2 out=$3
+rm -rf "$out"
+mkdir -p "$out" || exit 1
+fail=0
+vg=""
+command -v valgrind >/dev/null 2>&1 && vg="valgrind -q --error-exitcode=97 --leak-check=full --errors-for-leak-kinds=definite,indirect"
+n=0
+for src in "$dir"/*.iron; do
+    name=$(basename "$src" .iron)
+    n=$((n + 1))
+    # the pass
+    if ! IRON_KEEP_MOVE_REPORT=2 "$ironc" build "$src" -o "$out/$name.on" > "$out/$name.on.log" 2>&1; then
+        cat "$out/$name.on.log"; echo "keep_move: $name does not build"; fail=1; continue
+    fi
+    grep '^keep-move: ' "$out/$name.on.log" | sed -e 's/^keep-move: //' -e "s|^.*/$name\.iron:|$name.iron:|" > "$out/$name.moves"
+    # without it
+    if ! IRON_LIR_SKIP=keepmove IRON_KEEP_MOVE_REPORT=2 "$ironc" build "$src" -o "$out/$name.off" > "$out/$name.off.log" 2>&1; then
+        cat "$out/$name.off.log"; echo "keep_move: $name does not build without the pass"; fail=1; continue
+    fi
+    if grep -q '^keep-move: ' "$out/$name.off.log"; then
+        echo "keep_move: $name: IRON_LIR_SKIP=keepmove did not turn the pass off"; fail=1
+    fi
+    for mode in --no-optimize --debug; do
+        if ! IRON_KEEP_MOVE_REPORT=2 "$ironc" build $mode "$src" -o "$out/$name$mode" > "$out/$name$mode.log" 2>&1; then
+            cat "$out/$name$mode.log"; echo "keep_move: $name does not build with $mode"; fail=1; continue
+        fi
+        if grep -q '^keep-move: ' "$out/$name$mode.log"; then
+            echo "keep_move: $name: the pass ran with $mode"; fail=1
+        fi
+        "$out/$name$mode" > "$out/$name$mode.out" 2>&1
+        if ! cmp -s "$out/$name$mode.out" "$dir/$name.expected" && [ -z "${KEEP_MOVE_UPDATE:-}" ]; then
+            diff "$dir/$name.expected" "$out/$name$mode.out"
+            echo "keep_move: $name prints something else with $mode"; fail=1
+        fi
+    done
+    $vg "$out/$name.off" > "$out/$name.off.out" 2>&1
+    rc_off=$?
+    $vg "$out/$name.on" > "$out/$name.on.out" 2>&1
+    rc_on=$?
+    if [ -n "${KEEP_MOVE_UPDATE:-}" ]; then
+        cp "$out/$name.off.out" "$dir/$name.expected"
+        cp "$out/$name.moves" "$dir/$name.moves"
+    fi
+    if [ $rc_off -ne 0 ] || ! diff "$dir/$name.expected" "$out/$name.off.out"; then
+        echo "keep_move: $name without the pass: exit $rc_off, or the output is not $name.expected"; fail=1
+    fi
+    if [ $rc_on -ne 0 ] || ! diff "$dir/$name.expected" "$out/$name.on.out"; then
+        echo "keep_move: $name with the pass: exit $rc_on, or the output is not $name.expected"; fail=1
+    fi
+    if ! diff "$dir/$name.moves" "$out/$name.moves"; then
+        echo "keep_move: $name: the copies handed over are not those of $name.moves"; fail=1
+    fi
+done
+[ $n -gt 0 ] || { echo "keep_move: no fixture in $dir"; exit 1; }
+[ -n "$vg" ] || echo "keep_move: valgrind is not installed: memory was not checked"
+[ $fail -eq 0 ] && echo "keep_move: $n programs, same output with and without the pass"
+exit $fail

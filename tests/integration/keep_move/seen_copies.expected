@@ -1,0 +1,7 @@
+drop loud 1
+after loud
+copy counted 10
+counted 11
+forgot
+drop cell 7
+drop loud 1

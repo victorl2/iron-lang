@@ -1,0 +1,6 @@
+references.iron:18: copy of `r` in table_add: can hand it over
+references.iron:23: copy of `r` in table_add_deferred: stays a copy: the parameter, or something read out of it, is used after the copy or may be referred to
+references.iron:27: copy of `r` in table_add_counted: stays a copy: the parameter, or something read out of it, is used after the copy or may be referred to
+references.iron:44: main lends `r` to table_add: a pointer, a view, a closure or a task may refer to the argument
+references.iron:48: main lends `r` to table_add: a pointer, a view, a closure or a task may refer to the argument
+1 parameters, 0 owning forms, 0 arguments handed over

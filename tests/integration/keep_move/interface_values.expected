@@ -1,0 +1,8 @@
+u 17
+drop bell 1
+rung
+rung again
+25 true 2
+drop bell 2
+drop bell 1
+drop bell 2

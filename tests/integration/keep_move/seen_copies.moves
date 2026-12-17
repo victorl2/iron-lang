@@ -1,0 +1,4 @@
+seen_copies.iron:58: copy of `v` in keep_loud: stays a copy: a drop or a copy block
+seen_copies.iron:61: copy of `v` in keep_count: stays a copy: a drop or a copy block
+seen_copies.iron:64: copy of `v` in keep_hold: stays a copy: a shared or weak handle
+0 parameters, 0 owning forms, 0 arguments handed over
