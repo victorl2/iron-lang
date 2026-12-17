@@ -11,7 +11,13 @@ leave it out until the next release is cut (docs/dev/site-and-releases.md):
   <!-- /unreleased -->           their own lines or inside one.
 
   <!-- released: old text -->    what the release does where main differs:
-                                 hidden on GitHub, shown on the site.
+                                 hidden on GitHub, shown on the site. It may
+                                 hold a code block that is not ```iron (the
+                                 doc tests of main would compile that one).
+
+A passage that opens after text on one line and closes before text on a
+later line leaves that text as one line, so the sentence goes on where the
+passage was.
 
 A line that is left with nothing but table bars and spaces after its marked
 part is removed, so a whole table row can be marked from inside its cells.
@@ -26,6 +32,14 @@ Usage:
                                               unreleased, drop the released
                                               alternatives, remove the markers
   released_docs.py tag                        the latest release tag
+  released_docs.py lock [--update]            the published text is the text
+                                              docs/site/released-text.lock
+                                              holds (--update: record it)
+
+The lock holds a hash of the released view of every site source. A passage
+marked unreleased does not change it; a change to what the site publishes
+does, so a pull request shows that change in the lock's diff and is checked
+for it (docs/dev/site-and-releases.md, "What checks it").
 
 Without FILE the commands cover every Markdown source the site renders.
 """
@@ -33,12 +47,15 @@ Without FILE the commands cover every Markdown source the site renders.
 from __future__ import annotations
 
 import argparse
+import difflib
+import hashlib
 import re
 import subprocess
 import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
+LOCK = REPO / "docs" / "site" / "released-text.lock"
 
 OPEN = "<!-- unreleased -->"
 CLOSE = "<!-- /unreleased -->"
@@ -48,6 +65,7 @@ TOKEN = re.compile(r"<!-- /?unreleased -->")
 # and its passage published.
 NEAR_MISS = re.compile(r"<!--\s*/?\s*(?:unreleased|released)\b[^>]*-->", re.IGNORECASE)
 FENCE = re.compile(r"^(```|~~~)")
+IRON_FENCE = re.compile(r"^(```|~~~)\s*iron\b")
 ONLY_BARS = re.compile(r"^[|\s]*$")
 
 
@@ -115,11 +133,17 @@ def problems(text: str) -> list[str]:
             in_fence = not in_fence
             continue
         if in_released:
-            if FENCE.match(line):
-                errors.append(f"{number}: a code fence inside <!-- released: -->: mark the new block unreleased and keep the released one as it is")
-            if "-->" in line:
-                in_released = 0
-            continue
+            inside = line.split("-->")[0]
+            if IRON_FENCE.match(line):
+                errors.append(f"{number}: an iron block inside <!-- released: --> is compiled by the doc tests of main: "
+                              "mark the new block unreleased and keep the released one outside the markers")
+            if TOKEN.search(inside):
+                errors.append(f"{number}: a marker inside <!-- released: -->")
+            if "-->" not in line:
+                continue
+            # The rest of the line after the comment is ordinary text.
+            in_released = 0
+            line = line[line.find("-->") + 3:]
         if in_fence:
             if TOKEN.search(line):
                 errors.append(f"{number}: a marker inside a code block is shown as code: mark the whole block")
@@ -150,10 +174,25 @@ def problems(text: str) -> list[str]:
 
 
 def _outside_fences(text: str):
-    """Yield (is_code, part): fenced blocks whole, the text between them whole."""
+    """Yield (is_code, part): fenced blocks whole, the text between them whole.
+
+    A block inside <!-- released: --> is part of the text: it is the
+    comment's, shown only by the released view.
+    """
     part: list[str] = []
     in_fence = False
+    in_released = False
     for line in text.split("\n"):
+        if in_released:
+            part.append(line)
+            in_released = "-->" not in line
+            continue
+        if not in_fence:
+            start = line.rfind("<!-- released:")
+            if start >= 0 and "-->" not in line[start:]:
+                part.append(line)
+                in_released = True
+                continue
         if FENCE.match(line):
             if not in_fence:
                 if part:
@@ -193,8 +232,11 @@ def released_view(text: str, keep_lines: bool = False) -> str:
         else:
             part = RELEASED.sub(lambda found: found.group(1), part)
         kept: list[str] = []
+        # The kept line a passage opened in after text, while it is open.
+        join_to: int | None = None
         for line in part.split("\n"):
             marked = hidden or TOKEN.search(line) is not None
+            started_hidden = hidden
             pieces = []
             position = 0
             for token in TOKEN.finditer(line):
@@ -208,8 +250,22 @@ def released_view(text: str, keep_lines: bool = False) -> str:
             if marked and ONLY_BARS.match(rest):
                 if keep_lines:
                     kept.append("")
+                if not hidden:
+                    join_to = None
+                continue
+            if started_hidden and join_to is not None:
+                # The sentence goes on after the passage: one line, so that
+                # "panics" and ". Map keys" read "panics. Map keys", and a
+                # list item keeps its text.
+                after = rest.lstrip()
+                kept[join_to] = kept[join_to].rstrip() + ("" if after[:1] in ".,;:!?)]" else " ") + after
+                if keep_lines:
+                    kept.append("")
+                if not hidden:
+                    join_to = None
                 continue
             kept.append(rest.rstrip() if marked else rest)
+            join_to = len(kept) - 1 if hidden else None
         out += kept
     return "\n".join(out)
 
@@ -261,6 +317,71 @@ def marked_passages(text: str) -> list[tuple[int, str, str]]:
     return found
 
 
+def _for_lock(view: str) -> str:
+    """The view as the lock sees it: a marked paragraph leaves an empty line
+    behind, and runs of empty lines (and spaces at the end of a line) render
+    as one, so they do not count."""
+    lines = [line.rstrip() for line in view.split("\n")]
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip("\n") + "\n"
+
+
+def lock_text(files: list[Path] | None = None, repo: Path = REPO) -> str:
+    """The lock of the published text: `sha256  path` of each released view."""
+    lines = []
+    for path in files if files is not None else site_sources():
+        view = _for_lock(released_view(path.read_text(encoding="utf-8")))
+        lines.append(f"{hashlib.sha256(view.encode('utf-8')).hexdigest()}  {path.relative_to(repo).as_posix()}")
+    return "\n".join(lines) + "\n"
+
+
+def _base_view(relative: str, repo: Path) -> tuple[str, str] | None:
+    """The released view of a file at the merge base with origin/main, if that is here."""
+    base = subprocess.run(["git", "merge-base", "HEAD", "origin/main"], cwd=repo, capture_output=True, text=True)
+    if base.returncode != 0:
+        return None
+    commit = base.stdout.strip()
+    old = subprocess.run(["git", "show", f"{commit}:{relative}"], cwd=repo, capture_output=True, text=True)
+    if old.returncode != 0:
+        return commit[:10], ""
+    try:
+        return commit[:10], released_view(old.stdout)
+    except ValueError:
+        return commit[:10], old.stdout
+
+
+def lock_errors(recorded: str, files: list[Path] | None = None, repo: Path = REPO, tag: str | None = None) -> list[str]:
+    """What differs between the recorded lock and the published text, with the advice."""
+    files = files if files is not None else site_sources()
+    want = dict(reversed(line.split("  ", 1)) for line in lock_text(files, repo).strip().split("\n"))
+    have = dict(reversed(line.split("  ", 1)) for line in recorded.strip().split("\n") if "  " in line)
+    release = tag or "the latest release"
+    errors = []
+    for relative in sorted(set(want) | set(have)):
+        if want.get(relative) == have.get(relative):
+            continue
+        if relative not in want:
+            errors.append(f"{relative} is in the lock and the site publishes no such file: "
+                          "python3 scripts/released_docs.py lock --update")
+            continue
+        message = (f"the text the site publishes for {relative} changed. If it describes something {release} "
+                   "does not do, mark it unreleased (docs/dev/site-and-releases.md). If it is a correction that "
+                   f"is true of {release}, check it with the released compiler (python3 scripts/check_site_release.py) "
+                   "and run python3 scripts/released_docs.py lock --update.")
+        base = _base_view(relative, repo)
+        if base is not None:
+            commit, old = base
+            new = released_view((repo / relative).read_text(encoding="utf-8"))
+            diff = list(difflib.unified_diff(old.split("\n"), new.split("\n"), f"{relative} at {commit}",
+                                             f"{relative} now", lineterm="", n=1))
+            if diff:
+                message += "\n  What the site would publish now, against the merge base with origin/main:\n" + \
+                           "\n".join("    " + line for line in diff[:200])
+                if len(diff) > 200:
+                    message += f"\n    ... {len(diff) - 200} more lines"
+        errors.append(message)
+    return errors
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     commands = parser.add_subparsers(dest="command", required=True)
@@ -270,10 +391,34 @@ def main() -> int:
     for name in ("check", "list", "release"):
         commands.add_parser(name).add_argument("files", nargs="*", type=Path)
     commands.add_parser("tag")
+    lock = commands.add_parser("lock")
+    lock.add_argument("--update", action="store_true", help="record the published text")
+    lock.add_argument("--check", action="store_true", help="compare with the lock (the default)")
     args = parser.parse_args()
 
     if args.command == "tag":
         print(latest_release_tag())
+        return 0
+    if args.command == "lock":
+        try:
+            if args.update:
+                LOCK.write_text(lock_text(), encoding="utf-8")
+                print(f"released_docs: {LOCK.relative_to(REPO)} records the published text of {len(site_sources())} files")
+                return 0
+            recorded = LOCK.read_text(encoding="utf-8") if LOCK.is_file() else ""
+            try:
+                tag = latest_release_tag()
+            except SystemExit:
+                tag = None
+            errors = lock_errors(recorded, tag=tag)
+        except ValueError as error:
+            print(f"FAIL: released_docs: {error} (python3 scripts/released_docs.py check)", file=sys.stderr)
+            return 1
+        for error in errors:
+            print(f"FAIL: {error}")
+        if errors:
+            return 1
+        print(f"released_docs lock OK: the site publishes the text {LOCK.relative_to(REPO)} records")
         return 0
     if args.command == "view":
         try:
@@ -308,6 +453,10 @@ def main() -> int:
             print(f"{shown}: {len(passages)} passages are now released")
     if failed:
         return 1
+    if args.command == "release":
+        # What was unreleased is published from now on: that is the new lock.
+        LOCK.write_text(lock_text(), encoding="utf-8")
+        print(f"{LOCK.relative_to(REPO)} records the text published from now on")
     if args.command == "check":
         print(f"released_docs OK: {len(files)} files, {count} passages marked")
     elif args.command == "list" and not count:

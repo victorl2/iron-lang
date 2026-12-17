@@ -166,6 +166,7 @@ distinguishes it from a method call or field access (section 3.6).
 
 The following words are keywords and cannot be used as identifiers:
 
+<!-- unreleased -->
 ```text
 and       await     break     comptime  continue  copy      defer     drop
 elif      else      enum      extends   extern    false     for       free
@@ -175,6 +176,18 @@ or        parallel  patch     pool      private   pub       pure
 readonly  return    self      shared    spawn     static    super     threadsafe
 true      try       unchecked val       var       weak      while
 ```
+<!-- /unreleased -->
+<!-- released:
+```text
+and       await     break     comptime  continue  copy      defer     drop
+elif      else      enum      extends   extern    false     for       free
+func      heap      if        impl      import    in        init      interface
+is        leak      match     mut       nocopy    not       null      object
+or        parallel  patch     pool      private   pub       pure
+readonly  return    self      shared    spawn     static    super     threadsafe
+true      unchecked val       var       weak      while
+```
+-->
 
 `extends`, `super`, `mut`, `private` and `pool` are reserved but have no
 valid use: the compiler rejects them with an explanation (`extends` and
@@ -2374,7 +2387,8 @@ implicit receiver `self` of the object type, and are called as
 
 `readonly` and `pure` methods may be called on `val` bindings; a mutating
 method needs a `var` binding (`E0235`). A `pure` method may also not write
-its parameters (`E0243`) or read a global `var` (`E0241`). A write of a
+its parameters (`E0243`) or read a global `var` (`E0241`).
+<!-- unreleased -->A write of a
 `var` parameter is an assignment to it, to a field of it or to an element
 of it, a call on it or on a part of it that may change it (a method of a
 list, a map, a set or a `StringBuilder` that changes it, `take()`,
@@ -2384,7 +2398,8 @@ whatever the callee does with it. An object reached through a `shared` or
 `weak` handle, a pointer or a writable view held in the parameter is not
 part of the parameter. A function writes a global, so that a `pure` method
 may not call it (`E0242`), when it or a function it calls does one of
-these to a global `var`. The modifiers are only valid inside object, patch
+these to a global `var`.<!-- /unreleased --><!-- released: In this release only an assignment to the parameter itself is a write of it: a `pure` method that assigns a field of a `var` parameter, changes it with a method or gives it to another `var` parameter is accepted. A function that changes a global `var`, or calls one that does, may not be called from a `pure` method (`E0242`). -->
+The modifiers are only valid inside object, patch
 and interface bodies (`E0245`), and `init` takes none.
 
 **Static functions.** `static func name(params) -> R { body }` declares a
@@ -5427,9 +5442,10 @@ place (a variable, a field, an element, the value behind a handle) is read
 where it is: no copy is made and no handle is retained. Such an operand is
 in use from its evaluation until the operation has used it, and a later
 operand of the same operation may not change the place it was read from
-(`E0377`). Where the checker does not run, the program is not rejected
+(`E0377`).<!-- unreleased --> Where the checker does not run, the program is not rejected
 and the compiled code keeps the operand for the operation instead (see
-"Operands kept in compiled code" below):
+"Operands kept in compiled code" below):<!-- /unreleased --><!-- released: Without this rule the operation would read memory the later
+operand freed: -->
 
 <!-- doctest-expect-error: E0377 -->
 ```iron
@@ -5515,6 +5531,7 @@ The rule in full:
   held to it for a receiver that is an element or lies behind a handle,
   whose address the change ends. An object behind a `shared` handle is
   exempt as a receiver: the method keeps it alive while it runs.
+<!-- unreleased -->
 - A function that is given a function is held to what it lends while
   that function may run. When it hands the function on (its parameter, a
   `val` the parameter was put in, or a lambda that calls it) to a call of
@@ -5534,9 +5551,11 @@ The rule in full:
   a field, an element or a `var`, the result of a call) counts there as
   changing every global and every local that a closure or a pointer
   shares, and nothing else.
+<!-- /unreleased -->
 - A call through an interface does what the methods that implement it in
   the program do.
 
+<!-- unreleased -->
 A function that lends a place of its receiver while it runs the function
 it is given:
 
@@ -5569,7 +5588,9 @@ func main() {
 
 `run` lends `s.items` to `after`, which runs the closure and then reads the
 list the closure replaced.
+<!-- /unreleased -->
 
+<!-- unreleased -->
 *Operands kept in compiled code.* The rule above is the checker's, and
 the checker runs only where it is asked to (section 6.9). A program it
 does not check must not read freed memory either, so the compiled code
@@ -5588,7 +5609,6 @@ keeps an operand that is in use by value, in every mode:
   `clear`, replacing or freeing the list; for a map, `put`, `remove` and
   `clear` as well) stops the program with a panic. Replacing an element
   where it is, and adding within the capacity, are not stopped.
-<!-- unreleased -->
 - An interface value, and an optional one, is never copied implicitly
   either. The place it was read from is held for the operation instead:
   when the value in it is released while the operation runs (the place is
@@ -5607,8 +5627,6 @@ keeps an operand that is in use by value, in every mode:
   change of the value where it is: a method of the interface that changes
   its receiver, called on the place while the value is lent, can still
   free what the operation reads.
-<!-- /unreleased -->
-<!-- unreleased -->
 - A function holds what it was lent for as long as it runs when its own
   body may change a place that is not its own (it assigns a global, a
   field or an element of something it did not create, or calls a function
@@ -5620,8 +5638,6 @@ keeps an operand that is in use by value, in every mode:
   made. Nothing is retained at the call. A list or a map lent to such a
   function is pinned by the caller for the call, and the function stops
   with the same panic when it changes that list or map.
-<!-- /unreleased -->
-<!-- unreleased -->
 - The other values lent to such a function are kept by the caller for the
   call, whatever the operands of the call are: the function may assign the
   place itself, or run a function value it finds in an object, a list, a
@@ -5631,12 +5647,11 @@ keeps an operand that is in use by value, in every mode:
   fixed array of values that own memory, and such an enum read from an
   element of a list are held as a `val` binding would hold them. A call of
   a function that changes no place but its own variables keeps nothing.
-<!-- /unreleased -->
 
 An operand is kept when something that runs before the operation is done
 could free it: a later operand that is a call, a construction or anything
 else that runs code of the program; a function value among the operands of
-a call, which the callee may run; <!-- unreleased -->a call of a function of the program that may change a place that is not its own, as described above; <!-- /unreleased -->a call of a function value, for the
+a call, which the callee may run; a call of a function of the program that may change a place that is not its own, as described above; a call of a function value, for the
 function value itself when it is read from a field, a global or an element
 (the function may replace the place it is kept in while it runs). It is
 not kept, and costs nothing, when the later operands are constants,
@@ -5651,10 +5666,11 @@ can change it.
 
 Not kept, and so not protected where the checker does not run: an operand
 in use by address (a `var` argument, the receiver of a method that changes
-it), <!-- released: an interface value, --><!-- unreleased -->an interface value that is an element of a list, that lies in an element moved inside its buffer, or that is changed where it is by one of its methods,<!-- /unreleased --> a set, <!-- released: an object that owns a list or holds an interface value, a place that the function called changes by itself (`f(g)` where `f` assigns the global `g`), --><!-- unreleased -->an optional list or map, an object that owns a list or a map, holds an interface value or has a `copy` or `drop` block (also as the receiver of a `readonly` method), an enum whose payload holds a list or an interface value when it is an element of a list,<!-- /unreleased -->
+it), an interface value that is an element of a list, that lies in an element moved inside its buffer, or that is changed where it is by one of its methods, a set, an optional list or map, an object that owns a list or a map, holds an interface value or has a `copy` or `drop` block (also as the receiver of a `readonly` method), an enum whose payload holds a list or an interface value when it is an element of a list,
 and a collection changed by the `drop` or `copy` block of its own elements
 while a built-in works on it. The checker rejects each of these where it
 runs.
+<!-- /unreleased -->
 
 Write the later operand first to fix such a call (`val n = drain(xs)`,
 then `width(xs[0], n)`), or pass a copy (`xs[0].copy()`).
@@ -6669,12 +6685,13 @@ function of the standard library is unverified, so calls into it pass.
 
 A `type = "lib"` package (section 10.2) is used through its `.iron-stub`,
 which has no bodies, so the library's build writes there what the checker
-found. The second line of the stub is `-- iron-stub-borrow: 8`, the version
+found. The second line of the stub is `-- iron-stub-borrow: <!-- unreleased -->8<!-- /unreleased --><!-- released: 7 -->`, the version
 of this format (a stub of format 2, which lacks only the items `writes`,
 `result>a` and `replaces`, is still read, and so is one of format 4,
-which lacks only the capabilities, one of format 6, which lacks only
+which lacks only the capabilities, <!-- unreleased -->one of format 6, which lacks only
 the lists of changes described below, and one of format 7, which lacks only
-their `lends` items). Above each public function and method stands
+their `lends` items<!-- /unreleased --><!-- released: and one of format 6, which lacks only
+the lists of changes described below -->). Above each public function and method stands
 `//iron:stamp verified`, `//iron:stamp vouched` or
 `//iron:stamp unverified`, and the `//iron:summary` that was inferred when
 it is not the default. ` full` follows `verified` or `vouched` when the
@@ -6751,6 +6768,7 @@ The line is `none`, `all`, or items separated by spaces:
 | `calls(I.m)` | whatever the method `m` of the library's interface `I` changes in the types of the program that implement it |
 | `blocks` | whatever a `drop` or `copy` block of the program changes: the function copies or ends a value of an interface, a function type or a type parameter |
 
+<!-- unreleased -->
 After the changes, and after `all` too, come the places the function lends
 to a call of its own while a function it is given may run (section 6.9.7).
 They are no changes:
@@ -6763,6 +6781,7 @@ They are no changes:
 `PLACE` is `self PATH`, `param(M) PATH`, `global(NAME) PATH` or
 `handle{T} PATH` as above (written without the space), or `any` for a
 place the stub cannot write.
+<!-- /unreleased -->
 
 `PATH` is the steps from there to the place, each after the type of the
 value it is taken from: `{T}.field`, `{T}[]` for an element; a place that
@@ -6785,11 +6804,11 @@ build could not write in this form (`all`: more than 64 places, or a type
 the stub cannot name, such as a type of another package or an instance of a
 generic type), counts as changing anything: every operand in use across a
 call of it is `E0377`. This is so for every function of a stub older than
-format 7; building the library again writes the lines. A function of such a
+format 7; building the library again writes the lines.<!-- unreleased --> A function of such a
 stub, of a stub of format 7, or with a list that cannot be read also counts
 as lending any place while it runs a function it is given: a lambda or a
 named function given to it may then change no place that a reference
-reaches. For `calls(I.m)`,
+reaches.<!-- /unreleased --> For `calls(I.m)`,
 an implementation in the program that changes its receiver or a `var`
 parameter also counts as changing anything, since the stub does not say
 which value the library calls it on.
@@ -6898,7 +6917,7 @@ body. It is not a proof about the program, for these reasons:
   guarantee, a declared summary is taken at its word, and so is the body of
   a `//iron:noborrow` function.
 - **Some flows are not followed yet.**
-  - For operands in use (section 6.9.7): a function that lends a place
+  - <!-- unreleased -->For operands in use (section 6.9.7): a function that lends a place
     behind `self`, a `var` parameter, a pointer or a handle to a call that
     runs a function value it did not receive as a parameter (one kept in a
     field, an element or a `var`, or returned by a call) or that is its
@@ -6906,7 +6925,12 @@ body. It is not a proof about the program, for these reasons:
     value changes the place, and a function kept in a field behind `self` or
     a handle that replaces the field while it runs. Such a call is accepted;
     the compiled code keeps the operand, so it does not read freed memory
-    ("Operands kept in compiled code").
+    ("Operands kept in compiled code").<!-- /unreleased --><!-- released: For operands in use (section 6.9.7): a function that lends by value
+    a place behind `self`, a `var` parameter, a pointer or a handle to a
+    call that runs a function value, when that function value changes the
+    place, and a function kept in a field behind `self` or a handle that
+    replaces the field while it runs. Such a call is accepted and reads
+    freed memory. -->
   - A pointer to an element of a growable list that a function without a
     body leaves in storage of its caller, unless its declared summary says
     `stale(a)`.
@@ -7441,6 +7465,7 @@ package can fix what its public functions promise instead: `iron check
 *contract* of every public function, method and `init` of the package,
 and the file is committed with the code. Nobody writes it by hand.
 
+<!-- unreleased -->
 ```text
 # Borrow-check contracts of the public functions of this package (manual 6.9.17).
 # Written by `iron check --update-contracts`: commit it with the code, do not edit it.
@@ -7451,6 +7476,19 @@ Slot.init() verified full
 Slot.set(x: *P) verified full: writes(self), x>self, replaces(x>self)
 stronger(a: *P, b: *P) verified full: a>result, b>result
 ```
+<!-- /unreleased -->
+<!-- released:
+```text
+# Borrow-check contracts of the public functions of this package (manual 6.9.17).
+# Written by `iron check --update-contracts`: commit it with the code, do not edit it.
+format 7
+rules 151
+
+Slot.init() verified full
+Slot.set(x: *P) verified full: writes(self), x>self, replaces(x>self)
+stronger(a: *P, b: *P) verified full: a>result, b>result
+```
+-->
 
 Each line is one function, named with its parameters after the receiver,
 then its stamp and, after `:`, its summary when it is not the default: the
@@ -7842,11 +7880,13 @@ func main() {
 `for x in xs parallel { ... }` runs the iterations of the loop on several
 threads and waits for all of them. A bare `return` finishes one iteration.
 Returning a value from an iteration is an error (`E0215`). The body must
-not write bindings of the enclosing scope (`E0208`); use a `Mutex` to accumulate. A write is an
+not write bindings of the enclosing scope (`E0208`); use a `Mutex` to accumulate.
+<!-- unreleased -->A write is an
 assignment to the binding or to a part of it, a call of a method that
 may change it, and giving it or a part of it to a `var` parameter,
 whatever the callee does with it; the call counts wherever it stands in
-the body, a condition, an argument and a `defer` included. With `i` the
+the body, a condition, an argument and a `defer` included.<!-- /unreleased --><!-- released: In this release a call that gives an outer binding to a `var` parameter, and a mutating method called in the condition of an `if` or in a `defer`, are not reported: do not write them. -->
+With `i` the
 loop variable, `xs[i]` is the iteration's own element: it may be
 assigned, changed by a method and given to a `var` parameter. `range(n)` and lists
 may be iterated in parallel; a list is iterated through a binding
@@ -9612,11 +9652,11 @@ and its text, the X509 verify result of a `Verify` and the system's error
 number. Both enums
 are listed in [docs/networking.md](networking.md#http-errors).<!-- /unreleased --><!-- released: requests and responses
 are objects with `headers`, `body`, `error` and `error_message` fields,
-and a response has a `status`. --> The cause of a TLS failure (`https://`,
+and a response has a `status`. --><!-- unreleased --> The cause of a TLS failure (`https://`,
 `wss://`, `Http.listen_tls`) is kept as a `TlsError`, an enum declared for
-a program that imports `http` or `websocket`<!-- unreleased -->; the `http` operations
+a program that imports `http` or `websocket`; the `http` operations
 return it inside `HttpError.Tls` and the `websocket` operations inside
-`WebSocketError.Tls`.<!-- /unreleased --><!-- released: ; the operations still report it as a number of the 3000 range in `error`. -->
+`WebSocketError.Tls`.<!-- /unreleased -->
 `websocket` provides `WebSocket.connect` (and the `_with_ca`,
 `_insecure` and `_with_protocols` variants), `send_text`, `send_bytes`,
 `ping`, `receive`, `close`, `abort`, `is_open`<!-- unreleased -->, `protocol`<!-- /unreleased --> and the server side

@@ -7,8 +7,12 @@ ironlang.dev is built from main but describes the latest release
 Without a compiler (also run by scripts/check_site.py on the built site):
 
   - the markers of unreleased passages are well formed;
-  - the syntax highlighter knows exactly the keywords of the manual
-    (section 1.3) and of the lexer;
+  - the keyword list of the manual (section 1.3) is the lexer's: on main in
+    the source, at the release tag in the released view; the grammar check
+    knows main's keywords, and the syntax highlighter every keyword of the
+    tag and nothing that is not a keyword on main;
+  - every diagnostic code (E0123, W0614) the released view of a page cites
+    is one the release tag declares;
   - the output the landing page shows for each featured example is the output
     CI checks;
   - the built site shows the latest release tag as its version, and no page
@@ -32,6 +36,8 @@ scripts/released_compiler.sh, or given with --compiler):
 
 Usage:
   check_site_release.py --static [--site DIR]   no compiler; DIR is the built site
+      [--skip-without-tag]                      exit 77 (skipped) after the other
+                                                checks when no release tag is here
   check_site_release.py [--compiler IRON]       everything; downloads the release
   check_site_release.py --live                  ironlang.dev shows the release
   check_site_release.py --no-markers            fail if a passage is still marked
@@ -62,16 +68,32 @@ SITE_URL = "https://ironlang.dev"
 
 # ---------------------------------------------------------------- static
 
-def manual_keywords() -> set[str]:
-    manual = (REPO / "docs" / "language_definition.md").read_text(encoding="utf-8")
-    block = re.search(r"words are keywords and cannot be used as identifiers:\n\n```text\n(.*?)```", manual, re.DOTALL)
+def manual_keywords(manual: str | None = None) -> set[str]:
+    """The keyword list of section 1.3 of a text of the manual (main's by default)."""
+    if manual is None:
+        manual = (REPO / "docs" / "language_definition.md").read_text(encoding="utf-8")
+    block = re.search(r"words are keywords and cannot be used as identifiers:\n\n(?:<!-- unreleased -->\n)?```text\n(.*?)```",
+                      manual, re.DOTALL)
     if not block:
         raise SystemExit("check_site_release: the keyword list of manual section 1.3 was not found")
     return set(block.group(1).split())
 
 
-def lexer_keywords() -> set[str]:
-    lexer = (REPO / "src" / "lexer" / "lexer.c").read_text(encoding="utf-8")
+def released_manual_keywords() -> set[str]:
+    """The keyword list of section 1.3 as the site publishes it."""
+    manual = (REPO / "docs" / "language_definition.md").read_text(encoding="utf-8")
+    return manual_keywords(released_docs.released_view(manual))
+
+
+def at_tag(tag: str, path: str) -> str | None:
+    shown = subprocess.run(["git", "show", f"{tag}:{path}"], cwd=REPO, capture_output=True, text=True)
+    return shown.stdout if shown.returncode == 0 else None
+
+
+def lexer_keywords(lexer: str | None = None) -> set[str]:
+    """The keywords of src/lexer/lexer.c (main's by default)."""
+    if lexer is None:
+        lexer = (REPO / "src" / "lexer" / "lexer.c").read_text(encoding="utf-8")
     table = re.search(r"kw_table\[\] = \{(.*?)\n\};", lexer, re.DOTALL)
     if not table:
         raise SystemExit("check_site_release: kw_table was not found in src/lexer/lexer.c")
@@ -86,16 +108,62 @@ def highlighter_keywords() -> set[str]:
     return set(" ".join(re.findall(r"'([^']*)'", block.group(1))).split())
 
 
-def keyword_errors(manual: set[str], lexer: set[str], highlighter: set[str], grammar: set[str] | None = None) -> list[str]:
+def keyword_errors(manual: set[str], lexer: set[str], highlighter: set[str], grammar: set[str] | None = None,
+                   released: tuple[str, set[str], set[str]] | None = None) -> list[str]:
+    """The keyword lists against the lexer's.
+
+    manual, grammar: main's, equal to main's lexer. released: (tag, the
+    keywords of the manual's released view, the lexer's at the tag), equal.
+    The highlighter colours the site's pages, which show the release, and
+    its own examples, which may be main's: it must know every keyword of the
+    tag and none that main does not have. Without a tag it must be main's.
+    """
     errors = []
-    sets = [("the manual (section 1.3)", manual), ("the highlighter (docs/site/src/ironLanguage.ts)", highlighter)]
+    sets = [("the manual (section 1.3)", manual)]
     if grammar is not None:
         sets.append(("the grammar check (scripts/grammar_check.py)", grammar))
+    if released is None:
+        sets.append(("the highlighter (docs/site/src/ironLanguage.ts)", highlighter))
     for name, words in sets:
         if words != lexer:
             missing = ", ".join(sorted(lexer - words)) or "nothing"
             extra = ", ".join(sorted(words - lexer)) or "nothing"
             errors.append(f"keywords of {name} differ from the lexer's: missing {missing}; not keywords: {extra}")
+    if released is not None:
+        tag, shown, tagged = released
+        if shown != tagged:
+            missing = ", ".join(sorted(tagged - shown)) or "nothing"
+            extra = ", ".join(sorted(shown - tagged)) or "nothing"
+            errors.append(f"the keywords the site publishes (released view of manual section 1.3) are not those of "
+                          f"{tag}'s lexer: missing {missing}; not keywords in {tag}: {extra}. A keyword added after "
+                          f"the release is marked unreleased (docs/dev/site-and-releases.md)")
+        if tagged - highlighter:
+            errors.append("the highlighter (docs/site/src/ironLanguage.ts) lacks keywords of "
+                          f"{tag}: {', '.join(sorted(tagged - highlighter))}")
+        if highlighter - lexer:
+            errors.append("the highlighter (docs/site/src/ironLanguage.ts) colours words that are not keywords: "
+                          + ", ".join(sorted(highlighter - lexer)))
+    return errors
+
+
+CODE = re.compile(r"\b([EW])0?(\d{3,4})\b")
+DECLARED = re.compile(r"^#define\s+IRON_(?:ERR|WARN)\w*\s+(\d+)", re.MULTILINE)
+
+
+def code_errors(tag: str, header: str) -> list[str]:
+    """Every diagnostic code a released view cites is declared at the tag."""
+    declared = {int(number) for number in DECLARED.findall(header)}
+    errors = []
+    for source in released_docs.site_sources():
+        text = source.read_text(encoding="utf-8")
+        if released_docs.problems(text):
+            continue  # reported by the marker check
+        for number, line in enumerate(released_docs.released_view(text, keep_lines=True).split("\n"), 1):
+            for letter, code in CODE.findall(line):
+                if int(code) not in declared:
+                    errors.append(f"{source.relative_to(REPO)}:{number}: the site publishes {letter}{int(code):04d}, "
+                                  f"which {tag} does not have: mark the passage unreleased "
+                                  "(docs/dev/site-and-releases.md)")
     return errors
 
 
@@ -194,7 +262,17 @@ def static_errors(site: Path | None) -> list[str]:
     errors = marker_errors()
     errors += raylib_reference_errors()
     from grammar_check import KEYWORDS as grammar_keywords
-    errors += keyword_errors(manual_keywords(), lexer_keywords(), highlighter_keywords(), set(grammar_keywords))
+    tag = reachable_tag()
+    released = None
+    if tag is not None:
+        lexer_at_tag = at_tag(tag, "src/lexer/lexer.c")
+        header_at_tag = at_tag(tag, "src/diagnostics/diagnostics.h")
+        if lexer_at_tag is None or header_at_tag is None:
+            errors.append(f"{tag} has no src/lexer/lexer.c or src/diagnostics/diagnostics.h")
+        else:
+            released = (tag, released_manual_keywords(), lexer_keywords(lexer_at_tag))
+            errors += code_errors(tag, header_at_tag)
+    errors += keyword_errors(manual_keywords(), lexer_keywords(), highlighter_keywords(), set(grammar_keywords), released)
     errors += output_errors(shown_outputs())
     if site is not None:
         errors += site_errors(site, reachable_tag())
@@ -364,6 +442,8 @@ def main() -> int:
     parser.add_argument("--compiler", type=Path, help="the iron binary of the release (default: download it)")
     parser.add_argument("--live", action="store_true", help="check the deployed site instead")
     parser.add_argument("--no-markers", action="store_true", help="fail when a passage is still marked unreleased")
+    parser.add_argument("--skip-without-tag", action="store_true",
+                        help="with --static: exit 77 when no release tag is reachable (the checks against it did not run)")
     args = parser.parse_args()
 
     if args.live:
@@ -381,6 +461,10 @@ def main() -> int:
         print(f"FAIL: {error}")
     if errors:
         return 1
+    if args.static and args.skip_without_tag and reachable_tag() is None:
+        print("check_site_release SKIP: no release tag in this checkout (fetch the tags): the keywords and "
+              "codes the site publishes were not compared with the release")
+        return 77
     print("check_site_release OK: " + ("the deployed site shows the latest release" if args.live else
                                         "the site describes the latest release" + (" (static checks)" if args.static else "")))
     return 0

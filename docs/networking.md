@@ -376,6 +376,7 @@ val created = Http.request_with_ca(
 development escape hatches for local development only. They must not be used
 with production credentials.
 
+<!-- unreleased -->
 ### What a TLS failure knows
 
 The runtime keeps the cause of every TLS failure as a `TlsError`, an enum
@@ -402,11 +403,10 @@ that comes with `import http` and `import websocket`:
 is the system's error number (the Winsock error on Windows), 0 when the
 socket did not fail.
 
-<!-- unreleased -->An `http` operation returns the `TlsError` inside its own error,
+An `http` operation returns the `TlsError` inside its own error,
 `HttpError.Tls(cause)` ([HTTP errors](#http-errors)), and a `websocket`
-operation inside `WebSocketError.Tls`.<!-- /unreleased --><!-- released: The `http` and `websocket` operations do not return the `TlsError` yet: they
-report the number in the last column in their `error` field, and will carry
-the `TlsError` inside their own error when they return `Result`. -->
+operation inside `WebSocketError.Tls`.
+<!-- /unreleased -->
 Serve HTTPS with
 `Http.listen_tls(host, port, certificate_chain_pem, private_key_pem)`, then use
 the `HttpsServer` and `HttpsConnection` methods. See

@@ -53,6 +53,27 @@ bars and spaces is dropped:
 ```
 
 A marker inside a code fence is an error: mark the whole block from outside.
+The released text may hold a code block other than an `iron` one (the doc
+tests of main would compile that), as the keyword list of manual section 1.3
+does:
+
+````text
+<!-- unreleased -->
+```text
+... try ...
+```
+<!-- /unreleased -->
+<!-- released:
+```text
+... (the release's list) ...
+```
+-->
+````
+
+A passage that starts after text on one line and ends before text on a
+later line leaves that text as one line in the released view, so
+`panics<!-- unreleased -->` ... `<!-- /unreleased -->. Map keys` reads
+"panics. Map keys" on the site.
 A site sample (`docs/site/content/samples/*.iron`) cannot carry markers, so
 the site shows it as the latest release tag has it (`released_docs.py view`
 of a `.iron` file; a sample the tag does not have is shown as main has it). A
@@ -69,9 +90,34 @@ tests all call it.
 python3 scripts/released_docs.py list            # every marked passage
 python3 scripts/released_docs.py view FILE       # FILE as the site shows it
 python3 scripts/released_docs.py check           # the markers are well formed
+python3 scripts/released_docs.py lock            # the published text is the recorded one
+python3 scripts/released_docs.py lock --update   # record it, after checking it against the release
 ```
 
 ## What checks it
+
+Marking is done by hand, so the first check is one every pull request runs
+(`quick`, three tests, a few seconds, no network and no site build):
+
+- **`site_released_text`**: `docs/site/released-text.lock` holds the SHA-256
+  of the released view of every source above (`released_docs.py lock`). A
+  passage marked unreleased leaves the released view as it was (runs of
+  empty lines count as one), so it does not touch the lock. Anything else
+  that changes what the site publishes fails the test, which prints the
+  change against the merge base with `origin/main` and says what to do: mark
+  it unreleased if the release does not do it; if it is a correction that is
+  true of the release, check it with the released compiler
+  (`python3 scripts/check_site_release.py`) and record it with
+  `python3 scripts/released_docs.py lock --update`. The lock's line then
+  shows in the pull request's diff. The lock cannot tell a checked
+  correction from an unchecked one; it makes a change to the published
+  text visible instead of silent.
+- **`site_release_static`** (`check_site_release.py --static
+  --skip-without-tag`): the static checks below, which compare what the site
+  publishes with the release tag; skipped (exit 77) in a checkout without
+  tags.
+- **`site_release_tests`** (`scripts/site_release_tests.py`): the tests of
+  the released view and of these checks.
 
 `scripts/check_site_release.py` is the check that the site describes the
 release:
@@ -79,9 +125,14 @@ release:
 - **Static** (run by `scripts/check_site.py` on the built site, so by the
   `docs-check`, `doc-test` and `pages` workflows): markers are well formed;
   no page of the built site carries a marker or a marked passage; the
-  landing page shows the latest release tag; the syntax highlighter
-  (`docs/site/src/ironLanguage.ts`) knows exactly the keywords of manual
-  section 1.3 and of the lexer; the outputs the landing page shows are the
+  landing page shows the latest release tag; the keyword list of manual
+  section 1.3 is the lexer's, main's in the source and the tag's
+  (`git show <tag>:src/lexer/lexer.c`) in the released view; the grammar
+  check knows main's keywords; the syntax highlighter
+  (`docs/site/src/ironLanguage.ts`) knows every keyword of the tag and
+  nothing that is not a keyword on main; every diagnostic code (`E0243`,
+  `W0614`) a released view cites is declared at the tag
+  (`src/diagnostics/diagnostics.h`); the outputs the landing page shows are the
   ones CI checks; the raylib reference, which is written by hand, names
   only what the released binding declares, with its signatures, documents
   every public method, type, enum and constant of it, and links each
@@ -108,7 +159,8 @@ part of Full CI, started by hand, and a pull request runs only `quick`. So a
 pull request that changes a published document, an example or a sample runs
 `python3 scripts/check_site_release.py` before it is merged and says so.
 `scripts/build_llms.py --check` fails when a module of `src/stdlib` or a
-page of the site has no llms copy.
+page of the site has no llms copy. A module the release tag does not have
+is listed there all the same and published once a release has it.
 
 ```sh
 python3 scripts/check_site_release.py                 # everything; downloads the release
@@ -125,8 +177,12 @@ uploaded the archives), in one pull request:
 ```sh
 python3 scripts/released_docs.py release             # everything marked is now released
 python3 scripts/check_raylib_reference.py --fix-links  # the reference links the binding at the new tag
+python3 scripts/released_docs.py lock --update       # record the text published from now on
 python3 scripts/check_site_release.py --no-markers   # downloads the new release and checks the site's sources with it
 ```
+
+(`release` records the lock as well; `--fix-links` changes the reference
+pages, so the lock is recorded again after it.)
 
 Regenerate the hero excerpts if the check says they changed
 (`docs/site/content/hero/README.md`). Merging that pull request deploys the
