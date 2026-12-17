@@ -78,7 +78,7 @@ lists what changes and what its error must keep; the "Status" column of
 the summary names it. The "Under the rule" column of each table is the
 proposal that issue starts from, not a decision.
 
-Each table lists the operations of one module that can fail or report absence: the signature as declared, how failure is reported today, whether that follows the rule, and the form under the rule. "Borderline" marks a case the rule does not settle by itself (`-1` where an index is expected, a failure that is deliberately ignored); borderline rows are counted under "do not". A family of operations that behave alike is one row with its count. "Not determined" marks what was not established from the code; the tables were established by reading the code; only the rows of the converted modules (number parsing, `io`, `FileHandle`, `net`, `http`, `websocket`, `Math`) are also covered by tests.
+Each table lists the operations of one module that can fail or report absence: the signature as declared, how failure is reported today, whether that follows the rule, and the form under the rule. "Borderline" marks a case the rule does not settle by itself (`-1` where an index is expected, a failure that is deliberately ignored); borderline rows are counted under "do not". A family of operations that behave alike is one row with its count. "Not determined" marks what was not established from the code; the tables were established by reading the code; only the rows of the converted modules (number parsing, `io`, `FileHandle`, `net`, `http`, `websocket`, `Math`, `Time`) are also covered by tests.
 
 ### Summary
 
