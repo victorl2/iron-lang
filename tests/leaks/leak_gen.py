@@ -2485,6 +2485,168 @@ object Ring {
 ])
 
 
+# take() of an optional place (#1473): the value moves to a new owner and
+# the place keeps null, so nothing is copied (`made` counts the makes only)
+# and every value is dropped once.
+feature('takes', RES_DECL + '''
+
+interface Item {
+    readonly func weight() -> Int
+}
+
+object Crate impl Item {
+    val r: Res
+    var notes: [Int]
+    init(i: Int) {
+        self.r = mk_res(i)
+        self.notes = [i, i + 1]
+    }
+    readonly func weight() -> Int {
+        return use_res(self.r) + self.notes.len()
+    }
+}
+
+func mk_item(i: Int) -> Item {
+    return Crate(i)
+}
+
+object Shelf {
+    var slot: Item?
+    var spare: Crate?
+    var kept: [Item]
+    init(i: Int) {
+        self.slot = mk_item(i)
+        self.spare = Crate(i + 1)
+        self.kept = []
+    }
+    func file() -> Int {
+        if self.slot != null {
+            self.kept.push(self.slot.take())
+        }
+        return self.kept.len()
+    }
+    func release() -> Item? {
+        return self.slot.take()
+    }
+    func refill(i: Int) {
+        self.slot = mk_item(i)
+    }
+}
+
+var parked: Item? = null
+
+func claim(var from: Item?, var into: [Item]) -> Int {
+    if from != null {
+        into.push(from.take())
+        return 1
+    }
+    return 0
+}
+
+func pass_on(var from: Item?) -> Item? {
+    return from.take()
+}
+
+func weigh(x: Item?) -> Int {
+    if x != null {
+        return x.weight()
+    }
+    return 0
+}''', [
+    ('field_into_list', '''
+    var shelf = Shelf(i)
+    var t = shelf.file()
+    t += shelf.file()
+    shelf.refill(i + 2)
+    t += shelf.file()
+    return t + weigh(shelf.slot)
+'''),
+    ('field_whole_and_dropped', '''
+    var shelf = Shelf(i)
+    val out = shelf.release()
+    val nothing = shelf.release()
+    shelf.slot.take()
+    shelf.refill(i + 1)
+    shelf.slot.take()
+    return weigh(out) + weigh(nothing) + weigh(shelf.slot)
+'''),
+    ('field_of_local', '''
+    var shelf = Shelf(i)
+    val a = shelf.slot.take()
+    val b = shelf.spare.take()
+    var t = weigh(a)
+    if b != null {
+        t += b.weight()
+    }
+    shelf.slot = a.take()
+    return t + weigh(shelf.slot)
+'''),
+    ('into_shared', '''
+    var shelf = Shelf(i)
+    var t = 0
+    val crate = shelf.spare.take()
+    if crate != null {
+        val h = shared crate.take()
+        val again = h
+        t += again.weight()
+    }
+    return t + weigh(shelf.slot)
+'''),
+    ('element', '''
+    var slots: [Item?] = [mk_item(i), null, mk_item(i + 1)]
+    var into: [Item] = []
+    var n = 0
+    for k in range(slots.len()) {
+        val found = slots[k].take()
+        if found != null {
+            into.push(found.take())
+            n += 1
+        }
+    }
+    slots.push(mk_item(i + 2))
+    val last = slots[3].take()
+    return n + into.len() + weigh(last) + weigh(slots[0])
+'''),
+    ('var_parameter', '''
+    var shelf = Shelf(i)
+    var into: [Item] = []
+    var n = claim(shelf.slot, into)
+    n += claim(shelf.slot, into)
+    var loose: Item? = mk_item(i + 1)
+    n += claim(loose, into)
+    var other: Item? = mk_item(i + 2)
+    val moved = pass_on(other)
+    return n + into.len() + weigh(moved) + weigh(other)
+'''),
+    ('global', '''
+    parked = mk_item(i)
+    val a = parked.take()
+    parked = mk_item(i + 1)
+    var into: [Item] = []
+    val n = claim(parked, into)
+    parked = mk_item(i + 2)
+    parked.take()
+    return n + weigh(a) + weigh(parked) + into.len()
+'''),
+    ('branches_and_loop', '''
+    var shelf = Shelf(i)
+    var t = 0
+    for k in range(4) {
+        if k % 2 == 0 {
+            val x = shelf.slot.take()
+            t += weigh(x)
+        } else {
+            shelf.refill(i + k)
+        }
+        if k == 3 {
+            break
+        }
+    }
+    return t
+'''),
+])
+
+
 def feature_names():
     return sorted(n for n in FEATURES if n != SELFTEST)
 
