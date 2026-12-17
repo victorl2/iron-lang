@@ -2123,6 +2123,20 @@ if(NOT WIN32)
             LABELS "integration;borrow" TIMEOUT 900
             PASS_REGULAR_EXPRESSION "borrow_operands_memcheck (OK|SKIPPED)")
     endif()
+    # Elements of a bounded vector shifted or handed out under a reader
+    # that holds one by its address (#2045): every sequence of one or two
+    # operations against each kind of reader, the output a model predicts
+    # or the stop, under valgrind where it is installed.
+    if(NOT WIN32)
+        add_test(
+            NAME test_bounded_moved_sweep
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/bounded_moved_sweep.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/bounded_moved_sweep
+        )
+        set_tests_properties(test_bounded_moved_sweep PROPERTIES
+            LABELS "integration;borrow" TIMEOUT 900
+            PASS_REGULAR_EXPRESSION "bounded_moved_sweep (OK|SKIPPED)")
+    endif()
     # A task that is still running when main returns uses the globals and
     # the runtime's worker pools until the process ends (#1929, #2049):
     # the programs of the issues run several times under valgrind, where

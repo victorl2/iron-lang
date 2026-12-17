@@ -460,6 +460,56 @@ void iron_match_moved_slow(const void *from, const void *to, size_t size) {
     pin_unlock();
 }
 
+/* The `size` bytes at `from` were moved to `to` inside one buffer, which
+ * stays where it is (IRON_MATCH_SHIFTED; the two ranges may overlap). The
+ * values live on at the new address, unlike those of iron_match_moved_slow,
+ * which are about to be released from a copy: so a view that reads one of
+ * them where it was is moved as well. */
+void iron_match_shifted_slow(const void *from, const void *to, size_t size) {
+    uintptr_t lo = (uintptr_t)from;
+    uintptr_t by = (uintptr_t)to - lo;
+    if (!from || !to || size == 0 || by == 0) return;
+    uint64_t  few[8];
+    uint64_t *ended = few;
+    size_t    nended = 0, endcap = sizeof(few) / sizeof(few[0]);
+    pin_lock();
+    for (size_t i = 0; i < s_nholds; i++) {
+        uintptr_t at = (uintptr_t)s_holds[i].place;
+        /* A parked entry reads its own block and waits for no release. */
+        if (s_holds[i].parked || at < lo || at - lo >= size) continue;
+        s_holds[i].place = (const void *)(at + by);
+        if (!s_holds[i].view) continue;
+        /* A view whose binding is the value that moved, or lies in it (a
+         * `var` parameter given the element): the binding is at the new
+         * address, and so is what the arm reads. The view of a `for`
+         * variable reads the variable, a copy of the element outside the
+         * buffer, and stays (#2192). */
+        uintptr_t b = (uintptr_t)s_holds[i].base;
+        if (b < lo || b - lo >= size) continue;
+        s_holds[i].base = (const void *)(b + by);
+        uintptr_t v = (uintptr_t)*s_holds[i].view;
+        if (v >= lo && v - lo < size) *s_holds[i].view = (void *)(v + by);
+        /* A pointer made from the view refers to the old address, which
+         * holds another value now: its generation ends, as when the value
+         * is parked (#2024), after the lock is given back. */
+        if (s_holds[i].gen && *s_holds[i].gen) {
+            if (nended == endcap) {
+                uint64_t *n = malloc(endcap * 2 * sizeof(uint64_t));
+                if (!n) { pin_unlock(); iron_oom_abort("match hold"); }
+                memcpy(n, ended, nended * sizeof(uint64_t));
+                if (ended != few) free(ended);
+                ended = n;
+                endcap *= 2;
+            }
+            ended[nended++] = *s_holds[i].gen;
+            *s_holds[i].gen = 0;
+        }
+    }
+    pin_unlock();
+    for (size_t i = 0; i < nended; i++) (void)iron_gen_end(ended[i]);
+    if (ended != few) free(ended);
+}
+
 /* Does an armed hold lie in the `size` bytes at `place` (IRON_TAKE_CHECK)? */
 bool iron_match_held_in(const void *place, size_t size) {
     bool held = false;

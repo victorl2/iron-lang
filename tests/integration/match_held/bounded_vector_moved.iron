@@ -1,0 +1,125 @@
+-- #2045: the matched element of a bounded vector, and the element a `for`
+-- loop over one is reading in an arm, moved inside the vector by a
+-- function value (`remove`, `insert`) and then assigned where it went. The
+-- hold goes with the element, so the arm's value is parked. An arm that
+-- views a `var` parameter given the element goes on reading the value it
+-- matched, at its new address, replaced there or not. Built by main's
+-- compiler (0d7e660f) the first six arms read freed memory and the views
+-- read the element that took the place (as a `Circle` when it is a
+-- `Square`).
+enum Bag {
+    Items([Int]),
+    None
+}
+interface Shape {
+    readonly func area() -> Int
+}
+object Circle impl Shape {
+    val r: Int
+    val marks: [Int]
+    readonly func area() -> Int { return self.marks.sum() }
+}
+object Square impl Shape {
+    val s: Int
+    val t: Int
+    val u: Int
+    readonly func area() -> Int { return self.s }
+}
+var bv: [Bag; <=4] = []
+var sv: [Shape; <=4] = []
+func refill() {
+    bv.clear()
+    sv.clear()
+    bv.push(Bag.Items([9]))
+    bv.push(Bag.Items([1, 2, 3]))
+    bv.push(Bag.Items([4, 5, 6]))
+    sv.push(Square(1, 1, 1))
+    sv.push(Circle(3, [1, 2, 3]))
+    sv.push(Circle(4, [4, 5, 6]))
+}
+func removed() {
+    bv.remove(0)
+    bv[0] = Bag.None
+}
+func inserted() {
+    bv.insert(0, Bag.None)
+    bv[2] = Bag.None
+}
+func removed_shapes() {
+    sv.remove(0)
+    sv[0] = Square(2, 4096, 4096)
+}
+func inserted_shapes() {
+    sv.insert(1, Square(7, 7, 7))
+    sv[2] = Square(2, 4096, 4096)
+}
+func shifted_down() { sv.remove(0) }
+func shifted_up() { sv.insert(0, Square(7, 7, 7)) }
+func look(var a: Shape, f: func() -> Void) {
+    match a {
+        Circle(c) -> {
+            f()
+            println("look circle {c.marks.sum()} {c.r}")
+        }
+        Square(q) -> println("look square {q.s}")
+    }
+}
+func run(f: func() -> Void) {
+    match bv[1] {
+        Bag.Items(xs) -> {
+            f()
+            println("items {xs.sum()}")
+        }
+        Bag.None -> println("none")
+    }
+}
+func each(f: func() -> Void) {
+    for b in bv {
+        match b {
+            Bag.Items(xs) -> {
+                if xs.len() == 3 and xs[0] == 1 { f() }
+                println("each {xs.sum()}")
+            }
+            Bag.None -> println("each none")
+        }
+    }
+}
+func each_shape(f: func() -> Void) {
+    for s in sv {
+        match s {
+            Circle(c) -> {
+                if c.r == 3 { f() }
+                println("circle {c.marks.sum()} {c.r}")
+            }
+            Square(q) -> println("square {q.s}")
+        }
+    }
+}
+func main() {
+    refill()
+    run(removed)
+    println("len {bv.len()}")
+    refill()
+    run(inserted)
+    println("len {bv.len()}")
+    refill()
+    each(removed)
+    refill()
+    each(inserted)
+    refill()
+    each_shape(removed_shapes)
+    refill()
+    each_shape(inserted_shapes)
+    refill()
+    look(sv[1], removed_shapes)
+    println("now {sv[0].area()} {sv[1].area()}")
+    refill()
+    look(sv[1], inserted_shapes)
+    println("now {sv[0].area()} {sv[1].area()} {sv[2].area()} {sv[3].area()}")
+    refill()
+    look(sv[1], shifted_down)
+    println("now {sv[0].area()} {sv[1].area()}")
+    refill()
+    look(sv[1], shifted_up)
+    println("now {sv[0].area()} {sv[1].area()} {sv[2].area()} {sv[3].area()}")
+}

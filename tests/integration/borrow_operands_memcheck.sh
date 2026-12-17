@@ -39,6 +39,12 @@
 #       interface value and is not copied for a call (an object that owns
 #       a list, an optional list or map, a set, a fixed array of interface
 #       values, the receiver of a `readonly` method, a `for` variable).
+#   operand_kept/handed_out_*.iron      `remove(i)` or `pop()` on a bounded
+#       vector hands out the element a call or an arm is reading (#2045):
+#       the new owner releases it where no hold looks, so the program
+#       stops after printing "before", without a memory error. The
+#       elements that only shift keep their holds and the program runs
+#       (kept_interface_bounded_moved, match_held/bounded_vector_moved).
 #   operand_kept_cost.iron              where nothing can free the operand
 #       the generated C has no retain and no pin (functions quiet_*), and
 #       where something can it has one (functions kept_*).
@@ -178,6 +184,22 @@ for f in "${TESTS}"/integration/operand_kept/stopped_*.iron; do
     stopped=$((stopped + 1))
 done
 [ "${stopped}" -ge 33 ] || fail "only ${stopped} stopped fixtures found"
+handed=0
+for f in "${TESTS}"/integration/operand_kept/handed_out_*.iron; do
+    name="$(basename "${f}" .iron)"
+    op=remove
+    case "${name}" in *_pop*) op=pop ;; esac
+    (cd "${work}" && "${IRONC}" build "${f}" -o "${name}.bin" > "${name}.log" 2>&1) ||
+        { cat "${work}/${name}.log"; fail "does not build: ${f}"; }
+    run "${name}"
+    { [ "${rc}" -eq 134 ] && grep -q "^iron: ${op}() of an element that is in use" "${work}/${name}.vg" &&
+        no_memory_error "${name}"; } ||
+        { cat "${work}/${name}.vg"; fail "not stopped where the element is handed out (exit ${rc}): ${f}"; }
+    [ "$(tail -n 1 "${work}/${name}.out")" = "before" ] ||
+        { cat "${work}/${name}.out"; fail "stopped somewhere else: ${f}"; }
+    handed=$((handed + 1))
+done
+[ "${handed}" -ge 4 ] || fail "only ${handed} handed-out fixtures found"
 
 # The cost: a retain or a pin only where something can free the operand.
 cost="${TESTS}/integration/operand_kept_cost.iron"

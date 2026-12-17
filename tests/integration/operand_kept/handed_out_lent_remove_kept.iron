@@ -1,0 +1,43 @@
+-- #2045: `remove` hands an element of a bounded vector to a new owner while
+-- a call that was given the element by value is running. The new owner may
+-- release it at an address no hold looks at, so the program stops, as it
+-- does for `take()` of an optional that is in use.
+interface Shape {
+    readonly func area() -> Int
+}
+object Circle impl Shape {
+    val r: Int
+    val marks: [Int]
+    readonly func area() -> Int { return self.marks.sum() }
+}
+object Square impl Shape {
+    val s: Int
+    val t: Int
+    val u: Int
+    readonly func area() -> Int { return self.s }
+}
+func run(f: func() -> Void) { f() }
+func go(a: Shape, f: func() -> Void) {
+    match a {
+        Circle(c) -> {
+            run(f)
+            println("circle {c.marks.sum()} {c.r}")
+        }
+        Square(q) -> {
+            run(f)
+            println("square {q.s}")
+        }
+    }
+}
+var bv: [Shape; <=4] = []
+var keep: [Shape] = []
+func change() {
+    println("before")
+    keep.push(bv.remove(1))
+    println("after")
+}
+func main() {
+    bv.push(Square(1, 1, 1))
+    bv.push(Circle(3, [1, 2, 3]))
+    go(bv[1], change)
+}

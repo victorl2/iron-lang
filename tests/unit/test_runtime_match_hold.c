@@ -10,7 +10,13 @@
  * The view of a type match arm (#2019): the whole binding is parked and
  * the arm's pointer goes to the copy; a view of an element that was copied
  * out to be released parks that copy, not what was stored in its place; an
- * element a list keeps in another form is parked as the value it is given. */
+ * element a list keeps in another form is parked as the value it is given.
+ *
+ * Elements shifted inside their buffer (`remove` and `insert` on a bounded
+ * vector, #2045): each hold goes with its value, whichever way the ranges
+ * overlap; a view whose binding lies in the element moves with it and the
+ * generation of the pointers made from it ends; a view that reads a copy
+ * outside the buffer stays. */
 #include "unity.h"
 #include "runtime/iron_runtime.h"
 
@@ -140,6 +146,48 @@ void test_hold_follows_a_moved_element(void) {
     TEST_ASSERT_EQUAL_INT(3, released);
 }
 
+/* `remove(0)` on a bounded vector (#2045): the elements behind the one
+ * that leaves shift down, and their holds with them. */
+void test_hold_follows_a_shift_down(void) {
+    struct { int64_t n; Val v; } elems[3] = { { 1, { 1, 10 } }, { 2, { 1, 20 } }, { 3, { 1, 30 } } };
+    Val second = elems[1].v, third = elems[2].v;
+    released = 0;
+    iron_match_hold(&elems[1].v, &second);
+    iron_match_hold(&elems[2].v, &third);
+    TEST_ASSERT_FALSE(iron_match_held_in(&elems[0], sizeof(elems[0])));
+    TEST_ASSERT_TRUE(iron_match_held_in(&elems[1], sizeof(elems[1])));
+    memmove(&elems[0], &elems[1], 2 * sizeof(elems[0]));
+    IRON_MATCH_SHIFTED(&elems[1], &elems[0], 2 * sizeof(elems[0]));
+    TEST_ASSERT_TRUE(iron_match_held_in(&elems[0], sizeof(elems[0])));
+    TEST_ASSERT_FALSE(iron_match_held_in(&elems[2], sizeof(elems[2])));
+    val_free(&elems[0].v);                  /* `elems[0] = ...`: the second value */
+    val_free(&elems[1].v);                  /* and the third, where they now are */
+    TEST_ASSERT_EQUAL_INT(0, released);
+    end_arm(&second, 20);
+    end_arm(&third, 30);
+    TEST_ASSERT_EQUAL_INT(2, released);
+}
+
+/* `insert(0, x)`: the elements shift up, the regions overlap the other way. */
+void test_hold_follows_a_shift_up(void) {
+    struct { int64_t n; Val v; } elems[3] = { { 1, { 1, 10 } }, { 2, { 1, 20 } }, { 0, { 0, 0 } } };
+    Val first = elems[0].v, second = elems[1].v;
+    released = 0;
+    iron_match_hold(&elems[0].v, &first);
+    iron_match_hold(&elems[1].v, &second);
+    memmove(&elems[1], &elems[0], 2 * sizeof(elems[0]));
+    IRON_MATCH_SHIFTED(&elems[0], &elems[1], 2 * sizeof(elems[0]));
+    elems[0].v = (Val){ 1, 99 };
+    val_free(&elems[0].v);                  /* the inserted element is not held */
+    TEST_ASSERT_EQUAL_INT(1, released);
+    val_free(&elems[2].v);                  /* the second value, two slots up */
+    val_free(&elems[1].v);
+    TEST_ASSERT_EQUAL_INT(1, released);
+    end_arm(&first, 10);
+    end_arm(&second, 20);
+    TEST_ASSERT_EQUAL_INT(3, released);
+}
+
 /* The binding a view reads: an optional, whose value is the held place. */
 typedef struct { Val value; int64_t has_value; } Opt;
 
@@ -174,6 +222,56 @@ void test_view_goes_to_the_parked_binding(void) {
  * generation for all of them, made for the first, ended when the value is
  * parked (they refer to the place, which takes another value) and by the
  * arm when it ends; none is made for a view no pointer was made from. */
+/* A view whose binding lies in an element that shifts (a `var` parameter
+ * given the element, #2045): the arm goes on reading the value it
+ * matched, at its new address, and a pointer made from the view at the
+ * old address is stale. */
+void test_view_in_a_shifted_element_moves_with_it(void) {
+    struct { int64_t n; Opt o; } elems[2] = { { 1, { { 2, 20 }, 1 } }, { 2, { { 1, 10 }, 1 } } };
+    Opt *view = &elems[1].o;
+    uint64_t gen = 0;
+    released = 0;
+    iron_match_hold_view(&elems[1].o.value, (void **)&view, &elems[1].o, sizeof(Opt), &gen);
+    uint64_t made = iron_match_view_gen(&gen);
+    TEST_ASSERT_TRUE(made != 0);
+    memmove(&elems[0], &elems[1], sizeof(elems[0]));        /* remove(0) */
+    IRON_MATCH_SHIFTED(&elems[1], &elems[0], sizeof(elems[0]));
+    TEST_ASSERT_EQUAL_PTR(&elems[0].o, view);
+    TEST_ASSERT_EQUAL_INT64(10, view->value.payload);
+    TEST_ASSERT_EQUAL_UINT64(0, gen);
+    TEST_ASSERT_FALSE(iron_gen_live(made));
+    val_free(&elems[0].o.value);                            /* the whole binding is parked from there */
+    elems[0].o = (Opt){ { 2, 99 }, 1 };
+    TEST_ASSERT_EQUAL_INT(0, released);
+    TEST_ASSERT_EQUAL_INT64(10, view->value.payload);
+    Opt *p = iron_match_unhold(&view);
+    TEST_ASSERT_NOT_NULL(p);
+    val_free(&p->value);
+    iron_match_parked_free(p, _Alignof(Opt));
+    TEST_ASSERT_EQUAL_INT(1, released);
+}
+
+/* The variable of a `for` loop is a copy of the element, held at the
+ * element (#2192): the view stays at the variable when the element shifts. */
+void test_view_of_a_copy_stays_when_its_element_shifts(void) {
+    struct { int64_t n; Val v; } elems[2] = { { 1, { 1, 20 } }, { 2, { 1, 10 } } };
+    Val variable = elems[1].v, *view = &variable;
+    released = 0;
+    iron_match_hold_view(&elems[1].v, (void **)&view, &variable, sizeof(variable), NULL);
+    memmove(&elems[0], &elems[1], sizeof(elems[0]));
+    IRON_MATCH_SHIFTED(&elems[1], &elems[0], sizeof(elems[0]));
+    TEST_ASSERT_EQUAL_PTR(&variable, view);
+    val_free(&elems[0].v);                  /* where the element went: parked */
+    TEST_ASSERT_EQUAL_INT(0, released);
+    TEST_ASSERT_TRUE(view != &variable);
+    TEST_ASSERT_EQUAL_INT64(10, view->payload);
+    Val *p = iron_match_unhold(&view);
+    TEST_ASSERT_NOT_NULL(p);
+    val_free(p);
+    iron_match_parked_free(p, _Alignof(Val));
+    TEST_ASSERT_EQUAL_INT(1, released);
+}
+
 void test_view_generation_ends_when_the_value_is_parked(void) {
     Val place = { 1, 10 };
     Val *view = &place, *other = &place, *quiet = &place;
@@ -314,6 +412,10 @@ int main(void) {
     RUN_TEST(test_arm_entered_after_the_change_holds_the_new_value);
     RUN_TEST(test_same_key_twice_ends_the_newest);
     RUN_TEST(test_hold_follows_a_moved_element);
+    RUN_TEST(test_hold_follows_a_shift_down);
+    RUN_TEST(test_hold_follows_a_shift_up);
+    RUN_TEST(test_view_in_a_shifted_element_moves_with_it);
+    RUN_TEST(test_view_of_a_copy_stays_when_its_element_shifts);
     RUN_TEST(test_view_goes_to_the_parked_binding);
     RUN_TEST(test_view_generation_ends_when_the_value_is_parked);
     RUN_TEST(test_view_generation_ends_with_the_arm);

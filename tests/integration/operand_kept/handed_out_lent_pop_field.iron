@@ -1,0 +1,48 @@
+-- #2045: `pop` hands an element of a bounded vector to a new owner while a
+-- call that was given a field of the element by value is running. The new
+-- owner may release it at an address no hold looks at, so the program stops,
+-- as it does for `take()` of an optional that is in use.
+interface Shape {
+    readonly func area() -> Int
+}
+object Circle impl Shape {
+    val r: Int
+    val marks: [Int]
+    readonly func area() -> Int { return self.marks.sum() }
+}
+object Square impl Shape {
+    val s: Int
+    val t: Int
+    val u: Int
+    readonly func area() -> Int { return self.s }
+}
+object Slot {
+    var s: Shape
+    init(k: Int) {
+        if k == 0 { self.s = Circle(3, [1, 2, 3]) } else { self.s = Square(k, 1, 1) }
+    }
+}
+func run(f: func() -> Void) { f() }
+func go(a: Shape, f: func() -> Void) {
+    match a {
+        Circle(c) -> {
+            run(f)
+            println("circle {c.marks.sum()} {c.r}")
+        }
+        Square(q) -> {
+            run(f)
+            println("square {q.s}")
+        }
+    }
+}
+var bs: [Slot; <=4] = []
+func change() {
+    println("before")
+    bs.pop()
+    println("after")
+}
+func main() {
+    bs.push(Slot(1))
+    bs.push(Slot(0))
+    go(bs[1].s, change)
+}

@@ -5973,11 +5973,17 @@ keeps an operand that is in use by value, in every mode:
   is, or adding within the capacity, is not stopped. This reaches the
   parts inside an object, a tuple, an optional, a fixed array, an enum
   and another interface value that the value holds. A value in an element
-  that `remove` or `insert` shifts inside a bounded vector, or that
-  `reverse` or a sort moves inside a list, is released where it was moved
-  to and not where it is held: the release stops the program when the
-  value owns a list, a map, a set or a `Box`, and what else it owns is
-  kept.
+  that `remove` or `insert` shifts inside a bounded vector stays held
+  where the element went: replacing it there keeps it for the operation.
+  `remove` and `pop` hand the element they take out of a bounded vector
+  to a new owner, and a value that moved to a new owner cannot be kept in
+  that way: when the element, or a value in it, is in use by an operation
+  or by an arm of a `match` that is still running, the program stops with
+  `remove() of an element that is in use` (`pop()` for `pop`). A value in
+  an element that `reverse` or a sort moves inside a list is released
+  where it was moved to and not where it is held: the release stops the
+  program when the value owns a list, a map, a set or a `Box`, and what
+  else it owns is kept.
 - A function holds what it was lent for as long as it runs when its own
   body may change a place that is not its own (it assigns a global, a
   field or an element of something it did not create, or calls a function

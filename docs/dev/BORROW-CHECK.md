@@ -3621,12 +3621,16 @@ for as long as the place is held:
   interface type), so `prune_match_holds` removes both together and a
   call that is proved quiet pays nothing (`quiet_interface_proved`).
 - A value released at another address than the held one, because the
-  element it lies in was moved inside its buffer (`remove` and `insert`
-  on a bounded vector, #2045; `reverse()` and the sorts of a list,
-  #2020), is not parked. What it owns is kept all the same: its strings
-  outlive the call, and the release of a list it owns stops the program
-  at the pin (`operand_interface_bounded_shift`,
-  `operand_interface_element_reversed`, both off the unkept list).
+  element it lies in was moved inside its buffer by `reverse()` or a
+  sort of a list (#2020), is not parked. What it owns is kept all the
+  same: its strings outlive the call, and the release of a list it owns
+  stops the program at the pin (`operand_interface_element_reversed`,
+  off the unkept list).
+- `remove` and `insert` on a bounded vector shift the elements behind
+  the index with one `iron_mem_move`, and tell the holds
+  (`IRON_MATCH_SHIFTED`, #2045, see "Elements that move inside a bounded
+  vector" below): the value is parked where its element went, and
+  `operand_interface_bounded_shift` runs with the checker off.
 
 Fixtures: `operand_kept/kept_interface_changed_in_place` (every counted
 kind, changed twice, then replaced, and an optional; main's compiler,
@@ -4156,6 +4160,62 @@ by `borrow_match_view_memcheck.sh`, which also requires that
 area (`prog_fuzz_borrow_matchheld`, seeds of its own, run under valgrind:
 `PF_BORROW_MEMCHECK`), whose programs check the numbers they read.
 
+### Elements that move inside a bounded vector (#2045)
+
+A bounded vector keeps its elements inline, so a hold on one of them, or
+on a place inside one, goes by an address in the vector: the place of an
+interface value lent to an operation (#2023), the subject of a match
+(#1994), the element a `for` loop is reading in an arm (#2136), the
+binding of a type match arm that is a `var` parameter given the element
+(#2019). `remove` and `insert` shift the elements behind the index with
+one `iron_mem_move` that looked at no hold. Measured on main (0d7e660f)
+with valgrind: the lent interface value stopped at the pin of a list it
+owns (the rule above); a match on the element and a `for` arm read freed
+memory once the element was assigned where it went (13 programs: an enum
+and an interface value, `remove` and `insert` before the element,
+`remove` and `pop` of the element itself); the view of a `var` parameter
+read the element that took the place as the type the arm had matched (a
+segmentation fault when that one was another implementor).
+
+What the generated code does now (`emit_bvec_method` in `emit_c.c`, for a
+vector whose element type keeps an interface value or an enum with
+payloads inline, `iron_type_stores_held_place`):
+
+- **The elements that shift keep their holds.** After the `iron_mem_move`,
+  `IRON_MATCH_SHIFTED(from, to, size)` moves every armed hold whose place
+  lies in the bytes that moved by the same distance. A view whose binding
+  lies in those bytes is moved with it (its binding, the arm's pointer,
+  and the generation of the pointers made from it ends, as when the value
+  is parked); the view of a `for` variable reads a copy outside the
+  vector and stays. One relaxed load when nothing is held. It is not
+  `IRON_MATCH_MOVED`, whose values are about to be released from a copy:
+  that one leaves the arm's pointer where it is.
+- **The element that is handed out may not be held.** `remove(i)` and
+  `pop()` give the element to a new owner, which releases it at an
+  address no hold knows, or keeps it: the value cannot be followed, the
+  case of `take()` (#1473). `IRON_HANDOUT_CHECK` stops the program with
+  `remove() of an element that is in use` (`iron_element_held_panic`)
+  when an armed hold lies in the element. Stopping only when the new
+  owner releases the value would need the pins of #2032 on every hold;
+  the arms have none.
+- `clear()` and the replacement of the vector release each element where
+  it is, which parks it. `reverse()` is #2020. `sort` is not offered for
+  an element type that can be held.
+
+Programs that ran and no longer do: one shape, an interface value lent
+by value whose callee removes that very element and keeps it alive
+(`handed_out_lent_remove_kept`); it is `E0377` where the checker runs.
+
+Fixtures: `operand_kept/kept_interface_bounded_moved` (7 calls),
+`match_held/bounded_vector_moved` (10 arms), `operand_kept/handed_out_*`
+(4 programs), `test_runtime_match_hold` (4 tests of the shift), and
+`tests/integration/bounded_moved_sweep.py` (`test_bounded_moved_sweep`):
+every sequence of one or two of `remove`, `insert`, `pop`, `push`, an
+element assignment and `clear()` on a vector of three, against each of
+five readers, with the output a model predicts (2215 scenarios) or the
+stop (106 sequences, 30 run), under valgrind with leak checking. Main's
+compiler fails all five programs of it.
+
 ### The view an arm of a type match has of its subject (#2019)
 
 The binding of an arm of a type match on a local binding is the binding
@@ -4259,11 +4319,12 @@ forms, by whether the element has an address:
   arm ends, and the arm goes on reading the variable, whose bytes stay
   those of a live value. Nothing is copied and the pointer of the arm
   never moves. If the element was moved inside its container before the
-  assignment (a bounded vector's `remove`, `reverse()`), the hold parks
-  the value that now lies at the address: its release is only later than
-  it had to be, and the arm never reads it. That is why this form and
-  not a view that follows the parked value is used here: a view that
-  follows would read another element as the type the arm matched. An
+  assignment by `reverse()` (#2020), the hold parks the value that now
+  lies at the address: its release is only later than it had to be, and
+  the arm never reads it. That is why this form and not a view that
+  follows the parked value is used here: a view that follows would read
+  another element as the type the arm matched. A bounded vector's
+  `remove` and `insert` move the hold with the element (#2045). An
   array of fixed size or a bounded vector is read by the loop out of a
   copy of its own, so the place is the storage the loop's list names,
   where reading that again only reads (`match_place_reads_only`);

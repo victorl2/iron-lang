@@ -1,0 +1,28 @@
+-- #2045: `pop` hands an element of a bounded vector to a new owner while an
+-- arm of a match on the element is reading it. The new owner may release it
+-- at an address no hold looks at, so the program stops, as it does for
+-- `take()` of an optional that is in use.
+enum Bag {
+    Items([Int]),
+    None
+}
+var bv: [Bag; <=4] = []
+func change() {
+    println("before")
+    bv.pop()
+    println("after")
+}
+func run(f: func() -> Void) {
+    match bv[1] {
+        Bag.Items(xs) -> {
+            f()
+            println("items {xs.sum()}")
+        }
+        Bag.None -> println("none")
+    }
+}
+func main() {
+    bv.push(Bag.Items([9]))
+    bv.push(Bag.Items([1, 2, 3]))
+    run(change)
+}
