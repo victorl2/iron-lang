@@ -2,7 +2,7 @@
 -- program and says which function refused (manual 9.6.3); so does a Zone
 -- built field by field with a number that is no zone of the table.
 --
--- time_dates_and_zones.sh runs the program once per case. A case is a line
+-- time_dates_and_zones.py runs the program once per case. A case is a line
 -- that ends in `-- @case NAME | MESSAGE`: the program run with NAME must
 -- print "before", stop with MESSAGE and never print "after".
 import time

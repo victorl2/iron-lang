@@ -2796,6 +2796,18 @@ if(Python3_FOUND)
         TIMEOUT 900
     )
 endif()
+# Calendar dates, times of day, instants and time zones: the whole
+# calendar, ISO 8601 text, range ends, every change of the clocks of the
+# embedded zones against Python's zoneinfo, and the arithmetic that stops
+# the program (#1818). A Python script, so that Windows runs it too: the
+# library is Iron on Int and must print the same on every platform.
+if(Python3_FOUND)
+    add_test(NAME test_time_dates_and_zones
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/time_dates_and_zones.py
+            $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
+    set_tests_properties(test_time_dates_and_zones PROPERTIES
+        LABELS "stdlib" TIMEOUT 900 PASS_REGULAR_EXPRESSION "time_dates_and_zones OK")
+endif()
 # A C library named with -L and -l, linked into a program that is built
 # without the runtime bundle (#1460). That build exists on a Windows host
 # only: the runtime is compiled with clang-cl against the SDK.
@@ -3362,14 +3374,6 @@ if(Python3_EXECUTABLE)
                 $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
         set_tests_properties(test_decimal PROPERTIES
             LABELS "stdlib" TIMEOUT 900 PASS_REGULAR_EXPRESSION "decimal OK")
-        # Calendar dates, times of day, instants and time zones: the whole
-        # calendar, ISO 8601 text, range ends, and every change of the
-        # clocks of the embedded zones against Python's zoneinfo (#1818).
-        add_test(NAME test_time_dates_and_zones
-            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/time_dates_and_zones.sh
-                $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
-        set_tests_properties(test_time_dates_and_zones PROPERTIES
-            LABELS "stdlib" TIMEOUT 900 PASS_REGULAR_EXPRESSION "time_dates_and_zones OK")
         # Map and a missing key: find(key) gives a V? for every value a map
         # copies out and is refused where it has no answer, and get(key)
         # stops the program with the Iron line (#1874).
