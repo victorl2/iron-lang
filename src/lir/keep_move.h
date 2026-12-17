@@ -22,9 +22,10 @@ typedef struct {
 
 /* Runs on the module right after lowering, before SSA construction and
  * before any other pass. `report`, when not NULL, receives one line per
- * call changed and per owning form made. */
+ * call changed and per owning form made; with `explain` also one line per
+ * copy of a parameter and per call that stay as they are, with the reason. */
 void iron_lir_move_kept_copies(IronLIR_Module *module, Iron_Program *program,
                                IronLIR_LowerAgain lower_again, void *lower_ctx,
-                               FILE *report, IronLIR_KeepMoveStats *stats);
+                               FILE *report, bool explain, IronLIR_KeepMoveStats *stats);
 
 #endif

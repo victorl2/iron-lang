@@ -18,8 +18,9 @@
 /* A copy made to keep an argument the caller was about to drop is a move
  * (#2034, lir/keep_move.c): on in optimized builds, off by default and in
  * every other caller of iron_hir_to_lir. `report`, when not NULL, gets a
- * line per call changed. */
-void iron_hir_to_lir_set_keep_move(bool on, FILE *report);
+ * line per call changed, and with `explain` a line per copy and per call
+ * left as it is, with the reason. */
+void iron_hir_to_lir_set_keep_move(bool on, FILE *report, bool explain);
 
 IronLIR_Module *iron_hir_to_lir(IronHIR_Module *hir, Iron_Program *program,
                                 Iron_Scope *global_scope,

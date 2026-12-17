@@ -16,7 +16,8 @@ or a closure reads, a field, an element, the same local twice, ...; over
 types the pass may move (lists, objects and optionals of them) and types
 it must leave alone because a copy or a drop of theirs can be seen (a
 `drop` or a `copy` block, a method named `copy`, a `shared` handle to an
-object with a `drop` block, an interface value). Every kept value is
+object with a `drop` block, an interface value one of whose objects
+has a `drop` block). Every kept value is
 printed, changed and printed again, so a value two owners share shows.
 
 Each program is built twice, with the pass and with IRON_LIR_SKIP=keepmove,
@@ -171,7 +172,164 @@ object Bag {
         scal='    return v.n + v.rows.len() + v.tags.len()',
         poke=['{p}.tags.push("k")', '{p}.rows.push(Row(66, [], "q"))', '{p}.n = {p}.n + 100'],
     ),
+    # an interface value: one of its objects, inline or in a cell
+    'face': dict(
+        type='Face', quiet=True,
+        decl='''interface Face {
+    readonly func text() -> String
+    readonly func size() -> Int
+    func grow()
+}
+
+object FaceSmall impl Face {
+    var id: Int
+    var cells: [Float]
+    init(id: Int) {
+        self.id = id
+        self.cells = [1.5]
+    }
+    readonly func text() -> String {
+        return "small {self.id} {self.cells.len()}"
+    }
+    readonly func size() -> Int {
+        return self.cells.len()
+    }
+    func grow() {
+        self.cells.push(2.5)
+        self.id = self.id + 1000
+    }
+}
+
+object FaceWide impl Face {
+    var a: Int
+    var b: Int
+    var c: Int
+    var d: Int
+    var e: Int
+    var f: Int
+    var g: Int
+    var h: Int
+    var names: [String]
+    init(n: Int) {
+        self.a = n
+        self.b = n
+        self.c = n
+        self.d = n
+        self.e = n
+        self.f = n
+        self.g = n
+        self.h = n
+        self.names = ["w{n}"]
+    }
+    readonly func text() -> String {
+        var s = "wide {self.a} {self.h}"
+        for x in self.names {
+            s = "{s} {x}"
+        }
+        return s
+    }
+    readonly func size() -> Int {
+        return self.names.len()
+    }
+    func grow() {
+        self.names.push("g")
+        self.h = self.h + 1
+    }
+}
+
+func face_of(i: Int) -> Face {
+    if i % 2 == 0 {
+        return FaceSmall(i)
+    }
+    return FaceWide(i)
+}
+''',
+        mk='face_of({i})',
+        show='    return v.text()',
+        scal='    return v.size()',
+        poke=['{p}.grow()'],
+    ),
     # --- a copy or a drop of these can be seen: never moved ---------------
+    # (one of the objects of the interface has a drop block)
+    'noisy': dict(
+        type='Noisy', quiet=False,
+        decl='''interface Noisy {
+    readonly func text() -> String
+    readonly func size() -> Int
+    func grow()
+}
+
+object NoisySmall impl Noisy {
+    var id: Int
+    var cells: [Float]
+    init(id: Int) {
+        self.id = id
+        self.cells = [1.5]
+    }
+    readonly func text() -> String {
+        return "small {self.id} {self.cells.len()}"
+    }
+    readonly func size() -> Int {
+        return self.cells.len()
+    }
+    func grow() {
+        self.cells.push(2.5)
+        self.id = self.id + 1000
+    }
+}
+
+object NoisyWide impl Noisy {
+    var a: Int
+    var b: Int
+    var c: Int
+    var d: Int
+    var e: Int
+    var f: Int
+    var g: Int
+    var h: Int
+    var names: [String]
+    init(n: Int) {
+        self.a = n
+        self.b = n
+        self.c = n
+        self.d = n
+        self.e = n
+        self.f = n
+        self.g = n
+        self.h = n
+        self.names = ["w{n}"]
+    }
+    readonly func text() -> String {
+        var s = "wide {self.a} {self.h}"
+        for x in self.names {
+            s = "{s} {x}"
+        }
+        return s
+    }
+    readonly func size() -> Int {
+        return self.names.len()
+    }
+    func grow() {
+        self.names.push("g")
+        self.h = self.h + 1
+    }
+    drop {
+        println("drop wide {self.a} {self.names.len()}")
+    }
+}
+
+func noisy_of(i: Int) -> Noisy {
+    if i % 2 == 0 {
+        return NoisySmall(i)
+    }
+    return NoisyWide(i)
+}
+''',
+        mk='noisy_of({i})',
+        show='    return v.text()',
+        scal='    return v.size()',
+        poke=['{p}.grow()'],
+    ),
     'loud': dict(
         peek='id',
         type='Loud', quiet=False,
@@ -613,7 +771,7 @@ class Program:
         self.sinks = [s for s in SINKS]
         # a pointer to an optional or to a list is not always expressible:
         # the pointer shapes are kept for objects
-        if not self.T[0].isupper():
+        if 'peek' not in t:
             self.sinks = [s for s in self.sinks if s[0] not in ('s_ptr', 's_stash')]
         names = [s[0] for s in self.sinks]
         n = r.randint(6, 14)
@@ -624,7 +782,7 @@ class Program:
                 c = [x for x in CALLERS if x[0] == cname][0]
             else:
                 c = r.choice(CALLERS)
-            if c[0] in OBJ_CALLERS and not self.T[0].isupper():
+            if c[0] in OBJ_CALLERS and 'peek' not in t:
                 c = CALLERS[0]
             if c[0] == 'lent_part' and 'both' not in t:
                 c = CALLERS[2]
@@ -658,7 +816,7 @@ class Program:
         dump_one = ('        s = "{s} one={show_' + N + '(self.one)}"' if self.opt else
                     '        if self.one != null {\n            s = "{s} one={show_' + N +
                     '(self.one)}"\n        }')
-        obj = T[0].isupper()
+        obj = 'peek' in t
         if obj:
             out.append(sub(HUB, T=T, PEEK=t['peek']))
         if 'both' in t:
@@ -675,7 +833,7 @@ class Program:
         body.append('}\n')
         out.append('\n'.join(body))
         tx = sub(self.through[2], i='7', N=N)
-        if T[0].isupper():
+        if obj:
             out.append(f'func peekp_{N}(p: *{T}) -> Int {{\n    return p.{t["peek"]}\n}}\n')
         out.append(sub(HELPERS, T=T, N=N, THROUGH=self.through[0], THROUGH_X=tx))
         calls = []

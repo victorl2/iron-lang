@@ -62,6 +62,7 @@ typedef struct {
     IronLIR_LowerAgain    lower_again;
     void                 *lower_ctx;
     FILE                 *report;
+    bool                  explain;        /* say why a copy or a call stays */
     IronLIR_KeepMoveStats stats;
     KmNames              *copy_methods;   /* objects that declare a method `copy` */
     KmFuncs              *by_name;
@@ -105,14 +106,14 @@ static bool km_no_value(const Iron_Type *t) {
     return !t || t->kind == IRON_TYPE_VOID || t->kind == IRON_TYPE_NULL;
 }
 
-/* A value of such a type can refer to storage it does not own. */
+/* A value of such a type can refer to storage it does not own. (A `shared`
+ * or weak handle refers to an object of its own: nothing read out of a
+ * quiet value is one, so a handle made from one comes from a call.) */
 static bool km_borrow_type(const Iron_Type *t) {
     switch ((int)t->kind) {
     case IRON_TYPE_PTR:
     case IRON_TYPE_VIEW:
     case IRON_TYPE_FUNC:
-    case IRON_TYPE_RC:
-    case IRON_TYPE_WEAK_RC:
     case IRON_TYPE_GENERIC_PARAM:
     case IRON_TYPE_ERROR:
         return true;
@@ -133,11 +134,52 @@ static bool km_is_owning_form(const char *name) {
 
 /* ── Quiet types ─────────────────────────────────────────────────────────── */
 
-typedef struct { const Iron_ObjectDecl *seen[16]; int depth; } KmQuiet;
+typedef struct {
+    const Iron_ObjectDecl *seen[16];
+    int depth;
+    const char *why;
+    const Iron_Program *program;
+} KmQuiet;
+
+static bool km_loud(KmQuiet *q, const char *why) {
+    if (!q->why) q->why = why;
+    return false;
+}
+
+static bool km_quiet_rec(IronLIR_Module *m, KmNames *copy_methods,
+                         const Iron_Type *t, KmQuiet *q);
+
+static bool km_quiet_object(IronLIR_Module *m, KmNames *copy_methods,
+                            const Iron_ObjectDecl *od, KmQuiet *q) {
+    if (!od || !od->name) return km_loud(q, "a type that is not known");
+    if (od->is_nocopy) return km_loud(q, "a nocopy object");
+    if (od->generic_param_count > 0) return km_loud(q, "a generic object");
+    if (od->extends_name || od->field_count == 0)
+        return km_loud(q, "an object the runtime implements");
+    if (!m->user_glue_known || shgeti(m->user_glue, od->name) >= 0)
+        return km_loud(q, "a drop or a copy block");
+    if (shgeti(copy_methods, od->name) >= 0) return km_loud(q, "a method named copy");
+    /* An object that holds itself (in a list, an optional): quiet
+     * unless something else in it is not. */
+    for (int i = 0; i < q->depth; i++)
+        if (q->seen[i] == od) return true;
+    if (q->depth >= 16) return false;
+    q->seen[q->depth++] = od;
+    bool ok = true;
+    for (int i = 0; ok && i < od->field_count; i++) {
+        const Iron_Field *f = (const Iron_Field *)od->fields[i];
+        const Iron_Type *ft = f ? (f->resolved_type ? f->resolved_type : f->field_type_cached)
+                                : NULL;
+        ok = ft ? km_quiet_rec(m, copy_methods, ft, q)
+                : km_loud(q, "a type that is not known");
+    }
+    q->depth--;
+    return ok;
+}
 
 static bool km_quiet_rec(IronLIR_Module *m, KmNames *copy_methods,
                          const Iron_Type *t, KmQuiet *q) {
-    if (!t) return false;
+    if (!t) return km_loud(q, "a type that is not known");
     if (km_scalar(t)) return true;
     switch ((int)t->kind) {
     case IRON_TYPE_STRING:
@@ -151,38 +193,51 @@ static bool km_quiet_rec(IronLIR_Module *m, KmNames *copy_methods,
             if (!km_quiet_rec(m, copy_methods, t->tuple.elem_types[i], q)) return false;
         return t->tuple.elem_count > 0;
     case IRON_TYPE_ENUM:
-        return t->enu.decl && !t->enu.decl->has_payloads && t->enu.type_arg_count == 0;
-    case IRON_TYPE_OBJECT: {
-        const Iron_ObjectDecl *od = t->object.decl;
-        if (!od || !od->name || od->is_nocopy || od->generic_param_count > 0 ||
-            od->extends_name || t->object.elem || t->object.elem2 || od->field_count == 0)
-            return false;
-        if (!m->user_glue_known || shgeti(m->user_glue, od->name) >= 0) return false;
-        if (shgeti(copy_methods, od->name) >= 0) return false;
-        /* An object that holds itself (in a list, an optional): quiet
-         * unless something else in it is not. */
-        for (int i = 0; i < q->depth; i++)
-            if (q->seen[i] == od) return true;
-        if (q->depth >= 16) return false;
-        q->seen[q->depth++] = od;
-        bool ok = true;
-        for (int i = 0; ok && i < od->field_count; i++) {
-            const Iron_Field *f = (const Iron_Field *)od->fields[i];
-            const Iron_Type *ft = f ? (f->resolved_type ? f->resolved_type : f->field_type_cached)
-                                    : NULL;
-            ok = ft && km_quiet_rec(m, copy_methods, ft, q);
+        if (t->enu.decl && !t->enu.decl->has_payloads && t->enu.type_arg_count == 0) return true;
+        return km_loud(q, "an enum with a payload");
+    case IRON_TYPE_OBJECT:
+        if (t->object.elem || t->object.elem2) return km_loud(q, "a map, a set or a runtime handle");
+        return km_quiet_object(m, copy_methods, t->object.decl, q);
+    case IRON_TYPE_RC:
+    case IRON_TYPE_WEAK_RC:
+        return km_loud(q, "a shared or weak handle");
+    case IRON_TYPE_INTERFACE: {
+        /* The value holds one of the objects that implement the
+         * interface, inline or in a cell of its own: quiet when each of
+         * them is. An interface with type arguments is left alone. */
+        const Iron_InterfaceDecl *id = t->interface.decl;
+        if (!id || !id->name || !q->program) return km_loud(q, "a type that is not known");
+        for (int i = 0; i < q->program->decl_count; i++) {
+            const Iron_Node *d = q->program->decls[i];
+            if (!d || d->kind != IRON_NODE_OBJECT_DECL) continue;
+            const Iron_ObjectDecl *od = (const Iron_ObjectDecl *)d;
+            bool impl = false;
+            for (int j = 0; !impl && j < od->implements_count; j++)
+                impl = od->implements_names[j] && strcmp(od->implements_names[j], id->name) == 0;
+            if (!impl) continue;
+            if (!km_quiet_object(m, copy_methods, od, q)) {
+                q->why = "an interface value one of whose objects is not plain";
+                return false;
+            }
         }
-        q->depth--;
-        return ok;
+        return true;
     }
+    case IRON_TYPE_FUNC:
+        return km_loud(q, "a function value");
+    case IRON_TYPE_PTR:
+    case IRON_TYPE_VIEW:
+        return km_loud(q, "a pointer or a view");
     default:
-        return false;
+        return km_loud(q, "a type the pass does not move");
     }
 }
 
-static bool km_quiet(Km *c, const Iron_Type *t) {
-    KmQuiet q = { .depth = 0 };
-    return km_quiet_rec(c->module, c->copy_methods, t, &q);
+/* Why not, in *why when it is not NULL. */
+static bool km_quiet(Km *c, const Iron_Type *t, const char **why) {
+    KmQuiet q = { .depth = 0, .why = NULL, .program = c->program };
+    bool ok = km_quiet_rec(c->module, c->copy_methods, t, &q);
+    if (why) *why = ok ? NULL : (q.why ? q.why : "a type the pass does not move");
+    return ok;
 }
 
 static KmNames *km_copy_methods(const Iron_Program *program) {
@@ -593,7 +648,7 @@ static bool km_param_candidate(Km *c, const IronLIR_Func *fn, int k) {
     if (k == 0 && (fn->is_mut_receiver_method || fn->is_init)) return false;
     const char *pn = fn->params[k].name;
     if (!pn || strcmp(pn, "self") == 0) return false;
-    return km_quiet(c, fn->params[k].type);
+    return km_quiet(c, fn->params[k].type, NULL);
 }
 
 /* A marked copy of parameter k, in one of the two shapes hir_to_lir makes:
@@ -690,13 +745,18 @@ static KmParam *km_param(Km *c, IronLIR_Func *fn, int k) {
  * index i, when the caller drops it on every path from the call and reads
  * neither it nor anything read out of it before that; INVALID otherwise. */
 static IronLIR_ValueId km_arg_slot(Km *c, IronLIR_Func *fn, int b, int i, int a,
-                                   const Iron_Type *param_type) {
+                                   const Iron_Type *param_type, const char **why) {
     IronLIR_Block *blk = fn->blocks[b];
     IronLIR_Instr *call = blk->instrs[i];
+    *why = "the argument is not a temporary or a local of the caller";
     if (call->call.args_by_addr && call->call.args_by_addr[a]) return IRON_LIR_VALUE_INVALID;
     IronLIR_ValueId av = call->call.args[a];
     IronLIR_Instr *ad = km_def(fn, av);
-    if (!ad || !ad->type || !iron_type_equals(ad->type, param_type)) return IRON_LIR_VALUE_INVALID;
+    if (!ad) return IRON_LIR_VALUE_INVALID;   /* a parameter of the caller: lent to it */
+    if (!ad->type || !iron_type_equals(ad->type, param_type)) {
+        *why = "the argument is converted to the parameter's type";
+        return IRON_LIR_VALUE_INVALID;
+    }
 
     IronLIR_ValueId slot = IRON_LIR_VALUE_INVALID;
     if (ad->kind == IRON_LIR_LOAD) {
@@ -729,6 +789,7 @@ static IronLIR_ValueId km_arg_slot(Km *c, IronLIR_Func *fn, int b, int i, int a,
         r.in[av] = true;
         km_reach_run(c, &r);
         ok = !r.bad;
+        if (!ok) *why = "a pointer, a view, a closure or a task may refer to the argument";
     }
     /* The call itself is given the value once. */
     if (ok) {
@@ -738,8 +799,12 @@ static IronLIR_ValueId km_arg_slot(Km *c, IronLIR_Func *fn, int b, int i, int a,
         while (iron_lir_next_operand(&ops, &v))
             if (km_reached(&r, v)) reads++;
         ok = reads == 1;
+        if (!ok) *why = "the call is given the argument twice";
     }
-    ok = ok && km_dead_after(&r, b, i);
+    if (ok && !km_dead_after(&r, b, i)) {
+        ok = false;
+        *why = "the caller uses the argument after the call, or does not drop it";
+    }
     free(r.in);
     return ok ? slot : IRON_LIR_VALUE_INVALID;
 }
@@ -900,13 +965,21 @@ static int km_visit_call(Km *c, IronLIR_Func *fn, int b, int i) {
         if (!km_param_candidate(c, callee, k)) continue;
         KmParam *p = km_param(c, callee, k);
         if (!p || !p->sites) continue;
-        slots[k] = km_arg_slot(c, fn, b, i, k, callee->params[k].type);
-        if (slots[k] == IRON_LIR_VALUE_INVALID) continue;
+        const char *why = NULL;
+        slots[k] = km_arg_slot(c, fn, b, i, k, callee->params[k].type, &why);
         /* Two arguments are not handed over out of one slot. */
-        bool twice = false;
-        for (int j = 0; j < k; j++)
-            if ((mask & (1u << j)) && slots[j] == slots[k]) twice = true;
-        if (!twice) mask |= 1u << k;
+        for (int j = 0; j < k && slots[k] != IRON_LIR_VALUE_INVALID; j++)
+            if ((mask & (1u << j)) && slots[j] == slots[k]) {
+                slots[k] = IRON_LIR_VALUE_INVALID;
+                why = "the call is given the argument twice";
+            }
+        if (slots[k] != IRON_LIR_VALUE_INVALID) {
+            mask |= 1u << k;
+        } else if (c->explain) {
+            fprintf(c->report, "keep-move: %s:%u: %s lends `%s` to %s: %s\n",
+                    call->span.filename ? call->span.filename : "?", (unsigned)call->span.line,
+                    fn->name, callee->params[k].name ? callee->params[k].name : "?", n, why);
+        }
     }
     if (!mask) return i + 1;
     IronLIR_Func *vf = km_owning_form(c, callee, mask);
@@ -936,9 +1009,45 @@ static int km_visit_call(Km *c, IronLIR_Func *fn, int b, int i) {
     return at;
 }
 
+/* One line for each copy of a whole parameter in fn: whether it can hand
+ * the parameter over, and why not. */
+static void km_explain_copies(Km *c, IronLIR_Func *fn) {
+    if (fn->is_extern || !fn->name || km_is_owning_form(fn->name)) return;
+    for (int b = 0; b < fn->block_count; b++) {
+        IronLIR_Block *blk = fn->blocks[b];
+        for (int i = 0; i < blk->instr_count; i++) {
+            IronLIR_Instr *in = blk->instrs[i];
+            if (in->kind != IRON_LIR_CALL || !in->call.param_copy) continue;
+            int k = in->call.param_copy - 1;
+            if (k >= fn->param_count) continue;
+            const char *why = NULL;
+            bool moves = false;
+            if (!km_param_candidate(c, fn, k)) {
+                if (!km_quiet(c, fn->params[k].type, &why)) {
+                    /* why says which part */
+                } else {
+                    why = "the parameter is not one the function is lent by value";
+                }
+            } else {
+                KmParam *p = km_param(c, fn, k);
+                for (int s = 0; p && s < (int)arrlen(p->sites); s++)
+                    if (p->sites[s] == in) moves = true;
+                if (!moves)
+                    why = p && p->sites ? "the parameter is read after this copy"
+                        : "the parameter, or something read out of it, is used after the copy "
+                          "or may be referred to";
+            }
+            fprintf(c->report, "keep-move: %s:%u: copy of `%s` in %s: %s%s\n",
+                    in->span.filename ? in->span.filename : "?", (unsigned)in->span.line,
+                    fn->params[k].name ? fn->params[k].name : "?", fn->name,
+                    moves ? "can hand it over" : "stays a copy: ", moves ? "" : why);
+        }
+    }
+}
+
 void iron_lir_move_kept_copies(IronLIR_Module *module, Iron_Program *program,
                                IronLIR_LowerAgain lower_again, void *lower_ctx,
-                               FILE *report, IronLIR_KeepMoveStats *stats) {
+                               FILE *report, bool explain, IronLIR_KeepMoveStats *stats) {
     if (stats) memset(stats, 0, sizeof(*stats));
     if (!module || !program || !lower_again || !module->user_glue_known) return;
     Km c;
@@ -948,6 +1057,7 @@ void iron_lir_move_kept_copies(IronLIR_Module *module, Iron_Program *program,
     c.lower_again = lower_again;
     c.lower_ctx = lower_ctx;
     c.report = report;
+    c.explain = explain && report;
     c.copy_methods = km_copy_methods(program);
 
     /* Nothing to do in a program no function of which copies a parameter. */
@@ -963,6 +1073,10 @@ void iron_lir_move_kept_copies(IronLIR_Module *module, Iron_Program *program,
     }
     if (any) {
         km_compute_may_addr(&c);
+        /* (Before any call is changed: the functions as they were lowered.) */
+        int first_count = module->func_count;
+        for (int fi = 0; c.explain && fi < first_count; fi++)
+            km_explain_copies(&c, module->funcs[fi]);
         /* The list grows by the owning forms, whose calls are visited too. */
         for (int fi = 0; fi < module->func_count; fi++) {
             IronLIR_Func *fn = module->funcs[fi];

@@ -10126,10 +10126,12 @@ static void synthesize_module_deinit(HIR_to_LIR_Ctx *ctx) {
 
 static bool  g_move_kept_copies = false;
 static FILE *g_keep_move_report = NULL;
+static bool  g_keep_move_explain = false;
 
-void iron_hir_to_lir_set_keep_move(bool on, FILE *report) {
+void iron_hir_to_lir_set_keep_move(bool on, FILE *report, bool explain) {
     g_move_kept_copies = on;
     g_keep_move_report = on ? report : NULL;
+    g_keep_move_explain = on && report && explain;
 }
 
 /* Lowers the function `orig` came from again, as `name`: the same
@@ -10206,7 +10208,7 @@ IronLIR_Module *iron_hir_to_lir(IronHIR_Module *hir, Iron_Program *program,
     if (g_move_kept_copies && program) {
         IronLIR_KeepMoveStats km;
         iron_lir_move_kept_copies(lir_module, program, lower_again_for_keep_move, &ctx,
-                                  g_keep_move_report, &km);
+                                  g_keep_move_report, g_keep_move_explain, &km);
         if (g_keep_move_report)
             fprintf(g_keep_move_report,
                     "keep-move: %d parameters, %d owning forms, %d arguments handed over\n",
