@@ -126,6 +126,13 @@ error[E0202]: type mismatch: expected 'Int', got 'Result[Int, ParseError]'
 ```
 
 <!-- unreleased -->
+Nor is a `Result` dropped unnoticed. A call that returns one, written as
+a statement of its own, warns (`W0620`), because its `Err` would vanish
+there. Handle it, or say that it is ignored on purpose:
+`val _ = IO.delete_file(path)`.
+<!-- /unreleased -->
+
+<!-- unreleased -->
 ## `try`: passing a failure to the caller
 
 Most functions that call something fallible cannot do anything about the
