@@ -1,0 +1,17 @@
+-- B7 (#1763): a task calls an element of a list of functions.
+var counter: Int = 0
+
+func bump() {
+    counter = counter + 1
+}
+
+//iron:borrow
+func main() {
+    val fs: [func() -> Void] = [bump]
+    val t = spawn("w") {
+        fs[0]()
+        return 1
+    }
+    counter = counter + 1
+    println("{await t}")
+}

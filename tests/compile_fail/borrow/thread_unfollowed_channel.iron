@@ -1,0 +1,19 @@
+-- B7 (#1763): a task calls a function it takes from a channel.
+var counter: Int = 0
+
+func bump() {
+    counter = counter + 1
+}
+
+//iron:borrow
+func main() {
+    val jobs = Channel[func() -> Void](2)
+    jobs.send(bump)
+    val t = spawn("w") {
+        val job: func() -> Void = jobs.recv()
+        job()
+        return 1
+    }
+    counter = counter + 1
+    println("{await t}")
+}

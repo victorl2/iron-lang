@@ -186,6 +186,11 @@ static void derive_body(Derive *d, const Iron_Node *decl, int only_fact, int onl
                                    iron_span_make(NULL, 0, 0, 0, 0), depth };
         arrput(d->items, it);
     }
+    if (s->unfollowed_call) {
+        Iron_WhySummaryItem it = { NULL, "calls-unfollowed", "calls-unfollowed", s->unfollowed_call,
+                                   iron_span_make(NULL, 0, 0, 0, 0), depth };
+        arrput(d->items, it);
+    }
 }
 
 bool iron_borrow_why_summary(Iron_Program *program, Iron_BorrowResult *result, const char *name,

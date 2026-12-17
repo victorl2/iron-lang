@@ -1,0 +1,1 @@
+error[E0380]: task `w` calls the result of a call, a function value that is not `threadsafe`

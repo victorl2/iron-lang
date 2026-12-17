@@ -1,0 +1,40 @@
+-- B7 (#1318, #1763): the first thread calls a function that calls an element of
+-- the list of `threadsafe func` it is given, and the function the element
+-- holds writes, under a lock global, the object a running task writes.
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+}
+
+val gl = Mutex(shared Cell(0))
+
+func poke() {
+    val guard = gl.lock()
+    val q: shared Cell = guard.get()
+    q.v = q.v + 1
+}
+
+
+func run(f: func() -> Void) {
+    f()
+}
+
+func fire(fs: [threadsafe func() -> Void]) {
+    fs[0]()
+}
+
+//iron:borrow
+func main() {
+    val fs: [threadsafe func() -> Void] = [poke]
+    val c = shared Cell(0)
+    gl.lock().set(c)
+    val t = spawn("w") {
+        c.v = 7
+        return 0
+    }
+    fire(fs)
+    await t
+    println("{gl.lock().get().v}")
+}

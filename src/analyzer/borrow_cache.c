@@ -869,7 +869,7 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
     h = mix(h, (s->has_self ? 1u : 0u) | (s->has_result ? 2u : 0u) | (s->reads_globals ? 4u : 0u) |
                    (s->writes_globals ? 8u : 0u) | (s->detaches ? 16u : 0u) |
                    (s->declared ? 32u : 0u) | (s->touches_guarded ? 64u : 0u) |
-                   (s->handle_lock ? 4096u : 0u) |
+                   (s->handle_lock ? 4096u : 0u) | (s->runs_unknown ? 8192u : 0u) |
                    (s->main_thread ? 128u : 0u) | (s->integer_function ? 256u : 0u) |
                    (s->reads_elements ? 512u : 0u) | (s->appends_element ? 1024u : 0u) |
                    (s->returns_pointer_arg ? 2048u : 0u));
@@ -879,6 +879,7 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
     h = mix(h, s->takes_only);
     for (int i = 0; i < s->take_count; i++) h = take_sig(h, &s->takes[i]);
     if (s->main_thread) h = mix_str(h, s->main_thread);
+    h = mix_str(h, s->unfollowed_call ? s->unfollowed_call : "");
     for (int i = 0; i < s->param_count; i++) {
         const Iron_BorrowParamSummary *p = &s->params[i];
         h = mix_str(h, p->name);

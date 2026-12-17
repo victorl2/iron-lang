@@ -7,6 +7,7 @@
 #include "analyzer/borrow_alloc.h"
 #include "analyzer/borrow_contract.h"
 #include "analyzer/scope.h"
+#include "analyzer/thread_safety.h"
 #include "analyzer/types.h"
 #include "lexer/lexer.h"
 #include "hir/stdlib_origin.h"
@@ -156,7 +157,7 @@ bool iron_borrow_summary_is_default(const Iron_BorrowSummary *s) {
     if (!s) return true;
     if (s->task_fact_count || s->shared_type_count || s->reads_globals || s->writes_globals || s->detaches ||
         s->read_global_count || s->written_global_count || s->touches_guarded ||
-        s->main_thread || s->calls_field)
+        s->main_thread || s->unfollowed_call || s->calls_field)
         return false;
     for (int i = 0; i < s->param_count; i++) {
         const Iron_BorrowParamSummary *p = &s->params[i];
@@ -316,6 +317,16 @@ static bool add_one_global(Iron_BorrowSummary *s, const Iron_Node *global_decl, 
                  : add_global(&s->read_globals, &s->read_global_count, g, arena);
 }
 
+bool iron_borrow_summary_set_unfollowed(Iron_BorrowSummary *s, const Iron_Node *caller,
+                                        Iron_Arena *arena) {
+    if (!s || s->unfollowed_call) return false;
+    DeclShape shape;
+    char label[256] = "?";
+    if (caller && decl_shape(caller, &shape) && shape.name) decl_label(&shape, label, sizeof(label));
+    s->unfollowed_call = summary_string(arena, label, strlen(label));
+    return true;
+}
+
 bool iron_borrow_summary_join_globals(Iron_BorrowSummary *dst, const Iron_BorrowSummary *src,
                                       Iron_Arena *arena) {
     if (!dst || !src || dst == src) return false;
@@ -386,7 +397,12 @@ bool iron_borrow_summary_join(Iron_BorrowSummary *dst, const Iron_BorrowSummary 
     if (src->detaches && !dst->detaches) { dst->detaches = true; changed = true; }
     if (src->touches_guarded && !dst->touches_guarded) { dst->touches_guarded = true; changed = true; }
     if (src->handle_lock && !dst->handle_lock) { dst->handle_lock = true; changed = true; }
+    if (src->runs_unknown && !dst->runs_unknown) { dst->runs_unknown = true; changed = true; }
     if (src->main_thread && !dst->main_thread) { dst->main_thread = src->main_thread; changed = true; }
+    if (src->unfollowed_call && !dst->unfollowed_call) {
+        dst->unfollowed_call = src->unfollowed_call;
+        changed = true;
+    }
     return changed;
 }
 
@@ -547,6 +563,7 @@ static void summary_walk(const Iron_BorrowSummary *s, Text *t) {
     if (s->touches_guarded) text_add(t, "globals(guarded)");
     if (s->detaches) text_add(t, "detaches");
     if (s->main_thread) text_add(t, "main-thread");
+    if (s->unfollowed_call) text_add(t, "calls-unfollowed");
 }
 
 const char *iron_borrow_summary_text(const Iron_BorrowSummary *s, Iron_Arena *arena) {
@@ -796,6 +813,186 @@ const Iron_Node *iron_borrow_function_value(const Iron_Node *e) {
         e = vd->init;
     }
     return NULL;
+}
+
+static const Iron_Type *value_type(const Iron_Node *e) {
+    const Iron_Type *t = e ? ((const Iron_ExprNode *)e)->resolved_type : NULL;
+    while (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+    return t;
+}
+
+static bool is_param_of(const Iron_Node *owner, const Iron_Node *param) {
+    Iron_Node **params = NULL;
+    int count = 0;
+    if (owner && owner->kind == IRON_NODE_FUNC_DECL) {
+        params = ((const Iron_FuncDecl *)owner)->params;
+        count = ((const Iron_FuncDecl *)owner)->param_count;
+    } else if (owner && owner->kind == IRON_NODE_METHOD_DECL) {
+        params = ((const Iron_MethodDecl *)owner)->params;
+        count = ((const Iron_MethodDecl *)owner)->param_count;
+    }
+    for (int i = 0; i < count; i++)
+        if (params[i] == param) return true;
+    return false;
+}
+
+bool iron_borrow_unfollowed_value(const Iron_Node *e, const Iron_Node *owner) {
+    const Iron_Type *t = value_type(e);
+    if (!t || t->kind != IRON_TYPE_FUNC || t->func.is_threadsafe) return false;
+    if (e->kind == IRON_NODE_FIELD_ACCESS) {
+        const Iron_Field *field = iron_thread_field((const Iron_FieldAccess *)e, NULL);
+        if (field && field->is_threadsafe) return false;
+    }
+    if (e->kind == IRON_NODE_IDENT) {
+        /* A name that is not a binding is a function of the program or a
+         * built-in one, not a value held somewhere. */
+        const Iron_Symbol *sym = ((const Iron_Ident *)e)->resolved_sym;
+        if (!sym || (sym->sym_kind != IRON_SYM_VARIABLE && sym->sym_kind != IRON_SYM_PARAM &&
+                     sym->sym_kind != IRON_SYM_FIELD))
+            return false;
+    }
+    const Iron_Node *f = iron_borrow_function_value(e);
+    if (!f) return true;
+    return f->kind == IRON_NODE_PARAM && !is_param_of(owner, f);
+}
+
+/* The function-typed field `x.f(...)` calls when the type of `x` has no
+ * method `f`: through an optional, a handle or a pointer too. */
+static const Iron_Field *called_field(const Iron_BorrowSummaries *table,
+                                      const Iron_MethodCallExpr *mc) {
+    const Iron_Type *t = mc->object ? ((const Iron_ExprNode *)mc->object)->resolved_type : NULL;
+    for (int depth = 0; t && depth < 8; depth++) {
+        if (t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+        else if (t->kind == IRON_TYPE_RC) t = t->rc.inner;
+        else if (t->kind == IRON_TYPE_PTR) t = t->ptr.pointee;
+        else break;
+    }
+    const Iron_ObjectDecl *od = t && t->kind == IRON_TYPE_OBJECT ? t->object.decl : NULL;
+    if (!od || !od->name || !mc->method || iron_borrow_method_decl(table, od->name, mc->method))
+        return NULL;
+    for (int i = 0; i < od->field_count; i++) {
+        const Iron_Field *field = (const Iron_Field *)od->fields[i];
+        if (field && field->kind == IRON_NODE_FIELD && field->name &&
+            strcmp(field->name, mc->method) == 0)
+            return field;
+    }
+    return NULL;
+}
+
+bool iron_borrow_value_call(const Iron_BorrowSummaries *table, const Iron_Node *call,
+                            const Iron_Node **held) {
+    if (held) *held = NULL;
+    if (!call || iron_borrow_call_target(table, call)) return false;
+    if (call->kind == IRON_NODE_CALL) {
+        const Iron_CallExpr *ce = (const Iron_CallExpr *)call;
+        if (ce->desugared || ce->is_primitive_cast || !ce->callee) return false;
+        const Iron_Type *t = value_type(ce->callee);
+        if (!t || t->kind != IRON_TYPE_FUNC) return false;
+        if (ce->callee->kind == IRON_NODE_IDENT) {
+            const Iron_Symbol *sym = ((const Iron_Ident *)ce->callee)->resolved_sym;
+            if (!sym || (sym->sym_kind != IRON_SYM_VARIABLE && sym->sym_kind != IRON_SYM_PARAM &&
+                         sym->sym_kind != IRON_SYM_FIELD))
+                return false;
+        }
+        if (held) *held = iron_borrow_function_value(ce->callee);
+        return true;
+    }
+    if (call->kind != IRON_NODE_METHOD_CALL) return false;
+    const Iron_Field *field = called_field(table, (const Iron_MethodCallExpr *)call);
+    const Iron_Type *t = field ? field->resolved_type : NULL;
+    while (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+    return t && t->kind == IRON_TYPE_FUNC;
+}
+
+bool iron_borrow_call_runs_unknown(const Iron_BorrowSummaries *table, const Iron_Node *call,
+                                   const Iron_Node *owner) {
+    const Iron_Node *held = NULL;
+    if (!iron_borrow_value_call(table, call, &held)) return false;
+    return !held || (held->kind == IRON_NODE_PARAM && !is_param_of(owner, held));
+}
+
+bool iron_borrow_call_unfollowed(const Iron_BorrowSummaries *table, const Iron_Node *call,
+                                 const Iron_Node *owner, const Iron_Node **what) {
+    if (!call) return false;
+    Iron_Node **args = NULL;
+    int argc = 0;
+    const Iron_Node *target = iron_borrow_call_target(table, call);
+    bool by_value = false;
+    if (call->kind == IRON_NODE_CALL) {
+        const Iron_CallExpr *ce = (const Iron_CallExpr *)call;
+        if (ce->desugared || ce->is_primitive_cast || !ce->callee) return false;
+        args = ce->args;
+        argc = ce->arg_count;
+        const Iron_Type *t = value_type(ce->callee);
+        if (!target && t && t->kind == IRON_TYPE_FUNC) {
+            const Iron_Node *f = iron_borrow_function_value(ce->callee);
+            if (f && f->kind == IRON_NODE_FUNC_DECL) {
+                target = f;
+            } else {
+                if (iron_borrow_unfollowed_value(ce->callee, owner)) {
+                    if (what) *what = ce->callee;
+                    return true;
+                }
+                /* A lambda runs what its body shows; a parameter and a
+                 * value that carries a promise may run what they are
+                 * given. */
+                by_value = !f || f->kind != IRON_NODE_LAMBDA;
+            }
+        }
+    } else if (call->kind == IRON_NODE_METHOD_CALL) {
+        const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)call;
+        args = mc->args;
+        argc = mc->arg_count;
+        const Iron_Field *field = target ? NULL : called_field(table, mc);
+        const Iron_Type *t = field ? field->resolved_type : NULL;
+        while (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+        if (t && t->kind == IRON_TYPE_FUNC) {
+            if (!t->func.is_threadsafe && !field->is_threadsafe) {
+                if (what) *what = call;
+                return true;
+            }
+            by_value = true;
+        }
+    } else if (call->kind == IRON_NODE_CONSTRUCT) {
+        args = ((const Iron_ConstructExpr *)call)->args;
+        argc = ((const Iron_ConstructExpr *)call)->arg_count;
+    } else {
+        return false;
+    }
+    if (by_value) {
+        for (int i = 0; i < argc; i++) {
+            const Iron_Type *t = value_type(args[i]);
+            if (!t || t->kind != IRON_TYPE_FUNC || t->func.is_threadsafe) continue;
+            const Iron_Node *f = iron_borrow_function_value(args[i]);
+            if (f && f->kind != IRON_NODE_PARAM) continue;
+            if (!f && !iron_borrow_unfollowed_value(args[i], NULL)) continue;
+            if (args[i]->kind == IRON_NODE_FIELD_ACCESS) {
+                const Iron_Field *field = iron_thread_field((const Iron_FieldAccess *)args[i], NULL);
+                if (field && field->is_threadsafe) continue;
+            }
+            if (what) *what = args[i];
+            return true;
+        }
+        return false;
+    }
+    const Iron_BorrowSummary *s = target ? iron_borrow_summary_of(table, target) : NULL;
+    if (!s) return false;
+    int recv = target->kind == IRON_NODE_METHOD_DECL
+                   ? iron_method_recv_count((const Iron_MethodDecl *)target) : 0;
+    /* A function with no body (a runtime stub, a stub of a library, a
+     * signature of an interface) may call any function it is given: its
+     * summary says `calls` only for what a rule on call order needs. */
+    bool bodyless = target->kind == IRON_NODE_METHOD_DECL
+                        ? !((const Iron_MethodDecl *)target)->body
+                        : target->kind == IRON_NODE_FUNC_DECL && !((const Iron_FuncDecl *)target)->body;
+    for (int i = 0; i < argc; i++) {
+        int slot = iron_borrow_summary_slot(s, target, recv + i);
+        if (slot < 0 || (!bodyless && !iron_borrow_summary_param(s, slot)->calls)) continue;
+        if (!iron_borrow_unfollowed_value(args[i], owner)) continue;
+        if (what) *what = args[i];
+        return true;
+    }
+    return false;
 }
 
 const Iron_Node *iron_borrow_bound_lambda(const Iron_Node *e) {
@@ -1200,6 +1397,12 @@ static void read_item(Hint *h, const char *s, size_t len) {
         char label[256];
         decl_label(&h->shape, label, sizeof(label));
         sum->main_thread = iron_arena_strdup(h->arena, label, strlen(label));
+        return;
+    }
+    if (is_word(s, len, "calls-unfollowed")) {
+        char label[256];
+        decl_label(&h->shape, label, sizeof(label));
+        sum->unfollowed_call = iron_arena_strdup(h->arena, label, strlen(label));
         return;
     }
     const char *open = memchr(s, '(', len);

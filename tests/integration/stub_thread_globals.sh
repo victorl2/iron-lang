@@ -278,8 +278,7 @@ func main() {
 IRON
 
 # Rejected through the stub and accepted with the source: the stub does
-# not say that no function of the library writes the global, nor that a
-# function value in one captures nothing (#1734).
+# not say that no function of the library writes the global (#1734).
 both unwritten-var E0380 ok <<'IRON'
 //iron:borrow
 func main() {
@@ -287,7 +286,9 @@ func main() {
     println("{await h}")
 }
 IRON
-both plain-function-value E0380 ok <<'IRON'
+# A global that holds a function whose type is not `threadsafe func` is
+# called by a task: rejected both ways, by the type (#1763).
+both plain-function-value E0380 E0380 <<'IRON'
 //iron:borrow
 func main() {
     val h = spawn("w") { return run_hook() }

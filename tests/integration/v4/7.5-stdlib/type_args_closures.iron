@@ -27,7 +27,7 @@ func apply_all(fs: [func(Int) -> Int], x: Int) -> Int {
 func main() {
     -- A channel of closures between tasks: the producer captures values,
     -- the consumer runs what it receives.
-    val jobs = Channel[func(Int) -> Int](4)
+    val jobs = Channel[threadsafe func(Int) -> Int](4)
     val results = Channel[Int](4)
     val base = 100
     val producer = spawn("producer") {
@@ -40,7 +40,7 @@ func main() {
     val consumer = spawn("consumer") {
         var sum = 0
         for i in range(4) {
-            val f: func(Int) -> Int = jobs.recv()
+            val f: threadsafe func(Int) -> Int = jobs.recv()
             val r = f(i)
             results.send(r)
             sum += r

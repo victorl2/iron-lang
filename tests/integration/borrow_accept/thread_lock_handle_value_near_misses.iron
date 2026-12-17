@@ -1,0 +1,57 @@
+-- Near misses of the rule for a lock global that holds an object (#1318)
+-- when the call goes through a function value (#1763): the function a
+-- `val` or a lambda holds uses no lock global; the lock global holds an
+-- object of a type the task does not reach; and the call through a value
+-- nothing shows the function of comes after the task is awaited.
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+}
+
+object Other {
+    var k: Int
+    init(k: Int) {
+        self.k = k
+    }
+}
+
+val gl = Mutex(shared Other(0))
+
+func poke() {
+    val guard = gl.lock()
+    val q: shared Other = guard.get()
+    q.k = q.k + 1
+}
+
+func idle() {
+}
+
+func run(f: func() -> Void) {
+    f()
+}
+
+//iron:borrow
+func main() {
+    val fs: [func() -> Void] = [poke, idle]
+    val c = shared Cell(0)
+    val quiet = idle
+    val lam = func() {
+        idle()
+    }
+    val t = spawn("w") {
+        c.v = 7
+        return 0
+    }
+    quiet()
+    lam()
+    run(idle)
+    run(lam)
+    -- the lock global holds an `Other`: the task reaches none
+    fs[0]()
+    run(fs[1])
+    await t
+    fs[0]()
+    println("{c.v} {gl.lock().get().k}")
+}

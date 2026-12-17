@@ -2,9 +2,9 @@
 """The thread rule (B7) against its reference model (#1211,
 tests/fuzz/thread_model.py).
 
-    thread_fuzz.py run IRONC OUTDIR FIRST COUNT [-jN] [--reduce] [--handles] [--closures] [--globals] [--blocks] [--values] [--deep] [--objects] [--takes]
+    thread_fuzz.py run IRONC OUTDIR FIRST COUNT [-jN] [--reduce] [--handles] [--closures] [--globals] [--blocks] [--values] [--unfollowed] [--deep] [--objects] [--takes]
     thread_fuzz.py suite IRONC OUTDIR        fixed seeds and the stored cases
-    thread_fuzz.py show SEED [--handles] [--closures] [--globals] [--blocks] [--values] [--deep] [--objects] [--takes] [--single]
+    thread_fuzz.py show SEED [--handles] [--closures] [--globals] [--blocks] [--values] [--unfollowed] [--deep] [--objects] [--takes] [--single]
                                              print the program of a seed
     thread_fuzz.py cases IRONC OUTDIR        the stored cases only
 
@@ -46,6 +46,21 @@ to a lambda that calls it, in the task or before it, called by its name or
 given to a function that calls what it is given, and the function given by
 name. Who touches the global, and when, is what it was. Drawn from a
 stream of its own. `suite` runs it in both writings.
+
+With `--unfollowed` (which implies `--globals`) some uses of the cell
+globals are made through a function value that the code which runs it
+cannot follow (#1763): an element of a list of functions, a field, a
+global, the result of a call, a `var`, an argument of a function that
+calls what it is given, a function that calls a global holding the
+function, and the parameter of a lambda. The holder is made at the start
+of `main` or is a global, so no task names the function. A task that
+makes such a use is rejected whatever the function does; the first thread
+may. Some writes of a lock global under its guard are made through a
+field declared `threadsafe func`, which a task may call, or plain `func`,
+which it may not; when the lock holds an object another binding names,
+the call counts as a use of that object under the lock, as the call by
+name does (#1318). Who touches what, and when, is what it was. Drawn from a stream
+of its own. `suite` runs it in both writings.
 
 With `--deep` (which implies `--blocks`) the value whose block uses the
 global is written 18 lists down, and a use of a global by name also ends a
@@ -704,6 +719,51 @@ def value_forms(prog, seed):
     return tags
 
 
+UNFOLLOWED_FORMS = ['g:' + how for how in tm.UNFOLLOWED_FORMS]
+
+
+def unfollowed_forms(prog, seed):
+    """The eighth writing (`--unfollowed`, #1763): uses of the cell globals
+    by name, by a method or through a function become uses through a
+    function value the code that runs it cannot follow, and writes of a
+    lock global by a function become calls of that function through a
+    field declared `threadsafe func` or plain `func`: for a lock that was
+    given an object another binding names, the rule for such a lock
+    (#1318) reads the call through the value as it reads the call by
+    name. At least one use is rewritten. Drawn from a stream of its own. Returns the tags."""
+    r = random.Random(seed * 49979687 + 17630)
+    kinds = prog.global_kinds()
+    tags = {'unfollowed'}
+    done = [0]
+
+    def go(stmts, chance):
+        res = []
+        for s in stmts:
+            if (s[0] == 'acc' and s[1] in ('g:direct', 'g:method', 'g:fn', 'g:fn2') and
+                    kinds.get(s[2]) == 'cell' and r.random() < chance):
+                form = r.choice(UNFOLLOWED_FORMS)
+                tags.add(form)
+                done[0] += 1
+                s = ('acc', form, s[2], s[3])
+            elif (s[0] == 'acc' and s[1] == 'g:lockfn' and kinds.get(s[2]) == 'lock' and
+                  r.random() < chance):
+                form = r.choice(['g:tsfield', 'g:tsfield', 'g:pfield'])
+                tags.add(form)
+                s = ('acc', form, s[2], s[3])
+            elif s[0] in ('spawn', 'spawnr'):
+                s = (s[0], s[1], go(s[2], chance)) + tuple(s[3:])
+            elif s[0] in ('loop', 'if0', 'pfor'):
+                s = (s[0], go(s[1], chance))
+            res.append(s)
+        return res
+
+    body = go(prog.body, 0.6)
+    if not done[0]:
+        body = go(body, 1.0)
+    prog.body = body
+    return tags
+
+
 OBJECT_FORMS = ['vo:method', 'vo:method', 'vo:field', 'vo:static', 'vo:part', 'vo:arg']
 
 
@@ -782,7 +842,7 @@ def object_forms(prog, seed):
 
 
 def generate(seed, handles=False, closures=False, globals_=False, blocks=False, values=False,
-             deep=False, objects=False):
+             deep=False, objects=False, unfollowed=False):
     blocks = blocks or deep
     g = Gen(seed)
     p = g.program()
@@ -792,12 +852,14 @@ def generate(seed, handles=False, closures=False, globals_=False, blocks=False, 
         g.tags |= object_forms(p, seed)
     if closures:
         g.tags |= hidden_values(p, seed)
-    if globals_ or blocks or values:
+    if globals_ or blocks or values or unfollowed:
         g.tags |= global_values(p, seed)
     if blocks:
         g.tags |= block_forms(p, seed)
     if values:
         g.tags |= value_forms(p, seed)
+    if unfollowed:
+        g.tags |= unfollowed_forms(p, seed)
     if deep:
         g.tags.add('deep')
     p.tags = sorted(g.tags)
@@ -1190,6 +1252,74 @@ CASES = {
         [[('ga', 'cell')]],
         ('spawn', 't', [('acc', 'g:outer', 'ga', 'w')]),
         ('acc', 'g:direct', 'ga', 'r'), ('await', 't')),
+    # #1763: a function value the task cannot follow, called by a task.
+    '1763_unfollowed_list': _gcase(
+        [[('ga', 'cell')]],
+        ('spawn', 't', [('acc', 'g:ulist', 'ga', 'w')]),
+        ('acc', 'g:direct', 'ga', 'r'), ('await', 't')),
+    '1763_unfollowed_field': _gcase(
+        [[('ga', 'cell')]],
+        ('spawn', 't', [('acc', 'g:ufield', 'ga', 'w')]),
+        ('acc', 'g:direct', 'ga', 'r'), ('await', 't')),
+    '1763_unfollowed_global': _gcase(
+        [[('ga', 'cell')]],
+        ('spawn', 't', [('acc', 'g:uglobal', 'ga', 'w')]),
+        ('acc', 'g:direct', 'ga', 'r'), ('await', 't')),
+    '1763_unfollowed_result': _gcase(
+        [[('ga', 'cell')]],
+        ('spawn', 't', [('acc', 'g:uresult', 'ga', 'w')]),
+        ('acc', 'g:direct', 'ga', 'r'), ('await', 't')),
+    '1763_unfollowed_var': _gcase(
+        [[('ga', 'cell')]],
+        ('spawn', 't', [('acc', 'g:uvar', 'ga', 'w')]),
+        ('acc', 'g:direct', 'ga', 'r'), ('await', 't')),
+    '1763_unfollowed_arg': _gcase(
+        [[('ga', 'cell')]],
+        ('spawn', 't', [('acc', 'g:uarg', 'ga', 'w')]),
+        ('acc', 'g:direct', 'ga', 'r'), ('await', 't')),
+    '1763_unfollowed_callee': _gcase(
+        [[('ga', 'cell')]],
+        ('spawn', 't', [('acc', 'g:ucallee', 'ga', 'w')]),
+        ('acc', 'g:direct', 'ga', 'r'), ('await', 't')),
+    '1763_unfollowed_lam': _gcase(
+        [[('ga', 'cell')]],
+        ('spawn', 't', [('acc', 'g:ulam', 'ga', 'w')]),
+        ('acc', 'g:direct', 'ga', 'r'), ('await', 't')),
+    '1763_unfollowed_reads_written': _gcase(
+        [[('ga', 'cell')]],
+        ('spawn', 't', [('acc', 'g:ulist', 'ga', 'r')]),
+        ('acc', 'g:fn', 'ga', 'w'), ('await', 't')),
+    # A field declared `threadsafe func` holds a function that writes under
+    # the lock's guard: the task may call it, and nothing races.
+    '1763_threadsafe_field_under_lock': _gcase(
+        [[('gl', 'lock')]],
+        ('spawn', 't', [('acc', 'g:tsfield', 'gl', 'w')]),
+        ('acc', 'g:lockfn', 'gl', 'w'), ('await', 't')),
+    # What a `threadsafe func` does to globals is not checked where the
+    # value is made: a task may call it, and this one races.
+    '1763_threadsafe_function_writes_global': _gcase(
+        [[('ga', 'cell')]],
+        ('spawn', 't', [('acc', 'g:tscell', 'ga', 'w')]),
+        ('acc', 'g:direct', 'ga', 'r'), ('await', 't')),
+    # A lock global holds an object the first thread names, and a function
+    # that writes it under the lock is called through a field: by the first
+    # thread while a task writes the object, and by a task while the first
+    # thread does (#1318 through a function value).
+    '1763_lock_handle_through_field_first_thread': _gcase(
+        [[('gl', 'lock')]],
+        ('decl', 'new', 'gs1', None), ('gstore', 'gl', 'gs1'),
+        ('spawn', 't', [('acc', 'direct', 'gs1', 'w')]),
+        ('acc', 'g:pfield', 'gl', 'w'), ('await', 't')),
+    '1763_lock_handle_through_threadsafe_field_in_task': _gcase(
+        [[('gl', 'lock')]],
+        ('decl', 'new', 'gs1', None), ('gstore', 'gl', 'gs1'),
+        ('spawn', 't', [('acc', 'g:tsfield', 'gl', 'w')]),
+        ('acc', 'direct', 'gs1', 'w'), ('await', 't')),
+    # The first thread may call what it cannot follow.
+    '1763_unfollowed_first_thread': _gcase(
+        [[('ga', 'cell'), ('gl', 'lock')]],
+        ('spawn', 't', [('acc', 'g:tsfield', 'gl', 'w')]),
+        ('await', 't'), ('acc', 'g:ulist', 'ga', 'w')),
     # #1829: a captured `var` that holds an object, written through a
     # method, a method of a part, the method named through its type or an
     # interface method, by a task, by the code around it or by two turns.
@@ -1230,8 +1360,15 @@ CASES = {
         ('decl', 'counter', 'kc', None), ('decl', 'cchan:obj', 'kch', None),
         ('decl', 'cmutex:obj', 'km', 'kc'),
         ('sendk', 'kch', 'kc', 'obj'), ('acc', 'krecv:obj', 'kch', 'w'),
-        ('spawnr', 'a', [('decl', 'counter', 'kr', None), ('acc', 'k:obj', 'kr', 'w')], 'kr'),
+        ('spawnr', 'a', [('decl', 'counter', 'kr', None)], 'kr'),
         ('acc', 'kguard:obj', 'km', 'w'),
+        ('awaitr', 'a', 'kg'), ('acc', 'k:obj', 'kg', 'w'), ('acc', 'k:obj', 'kc', 'w')),
+    # #1763: the task also calls the closure its own value holds. No other
+    # thread has the value, so nothing races, and the rule rejects it: the
+    # field is a plain `func`, and the task does not see what it holds.
+    '1763_task_calls_own_closure': _case(
+        ('decl', 'counter', 'kc', None),
+        ('spawnr', 'a', [('decl', 'counter', 'kr', None), ('acc', 'k:obj', 'kr', 'w')], 'kr'),
         ('awaitr', 'a', 'kg'), ('acc', 'k:obj', 'kg', 'w'), ('acc', 'k:obj', 'kc', 'w')),
 }
 
@@ -1328,18 +1465,18 @@ def shrink(ironc, outdir, name, prog, want):
 
 
 def _stem(handles, closures, globals_=False, blocks=False, values=False, deep=False,
-          objects=False):
+          objects=False, unfollowed=False):
     return ('x' if os.environ.get('THREAD_FUZZ_TAKES') == '1' else '') + \
-        ('o' if objects else '') + ('d' if deep else '') + ('v' if values else '') + ('b' if blocks else '') + ('g' if globals_ else '') + ('k' if closures else '') + \
+        ('u' if unfollowed else '') + ('o' if objects else '') + ('d' if deep else '') + ('v' if values else '') + ('b' if blocks else '') + ('g' if globals_ else '') + ('k' if closures else '') + \
         ('h' if handles else 't')
 
 
 def _job(a):
-    ironc, outdir, seed, handles, closures, globals_, blocks, values, deep, objects = a
-    prog = generate(seed, handles, closures, globals_, blocks, values, deep, objects)
+    ironc, outdir, seed, handles, closures, globals_, blocks, values, deep, objects, unfollowed = a
+    prog = generate(seed, handles, closures, globals_, blocks, values, deep, objects, unfollowed)
     try:
         res = classify(ironc, outdir,
-                       f"{_stem(handles, closures, globals_, blocks, values, deep, objects)}{seed}", prog)
+                       f"{_stem(handles, closures, globals_, blocks, values, deep, objects, unfollowed)}{seed}", prog)
     except Exception as e:  # a generator fault: a name out of scope
         res = {'status': 'other', 'why': f'model: {e!r}', 'path': ''}
     res['seed'] = seed
@@ -1348,9 +1485,9 @@ def _job(a):
 
 
 def run(ironc, outdir, seeds, jobs=1, reduce=False, quiet=False, handles=False, closures=False,
-        globals_=False, blocks=False, values=False, deep=False, objects=False):
+        globals_=False, blocks=False, values=False, deep=False, objects=False, unfollowed=False):
     os.makedirs(outdir, exist_ok=True)
-    work = [(ironc, outdir, s, handles, closures, globals_, blocks, values, deep, objects)
+    work = [(ironc, outdir, s, handles, closures, globals_, blocks, values, deep, objects, unfollowed)
             for s in seeds]
     if jobs > 1:
         from concurrent.futures import ProcessPoolExecutor
@@ -1376,8 +1513,9 @@ def run(ironc, outdir, seeds, jobs=1, reduce=False, quiet=False, handles=False, 
                 os.remove(r['path'])
         elif r['status'] in ('MISSED', 'SPLIT') and reduce:
             shrink(ironc, outdir,
-                   f"{_stem(handles, closures, globals_, blocks, values, deep, objects)}{r['seed']}",
-                   generate(r['seed'], handles, closures, globals_, blocks, values, deep, objects),
+                   f"{_stem(handles, closures, globals_, blocks, values, deep, objects, unfollowed)}{r['seed']}",
+                   generate(r['seed'], handles, closures, globals_, blocks, values, deep, objects,
+                            unfollowed),
                    r['status'])
     for (status, sig), seeds in sorted(groups.items(), key=lambda kv: (kv[0][0], -len(kv[1]))):
         if status not in ('MISSED', 'ELIDE', 'SPLIT') and quiet:
@@ -1385,8 +1523,9 @@ def run(ironc, outdir, seeds, jobs=1, reduce=False, quiet=False, handles=False, 
         print(f'{status} x{len(seeds)} (seeds {", ".join(map(str, seeds[:4]))}): {sig}',
               flush=True)
     print('threads' + (', globals through function values' if values else '') +
+          (', globals through function values that are not followed' if unfollowed else '') +
           (', globals through blocks of deep types' if deep else
-           ', globals through blocks' if blocks else ', globals' if globals_ and not values else '') +
+           ', globals through blocks' if blocks else ', globals' if globals_ and not values and not unfollowed else '') +
           (', values that hide state' if closures else '') +
           (', `var` objects' if objects else '') +
           (' (shared handles): ' if handles else ': ') + ', '.join(f'{k} {v}' for k, v in sorted(tot.items())), flush=True)
@@ -1395,11 +1534,15 @@ def run(ironc, outdir, seeds, jobs=1, reduce=False, quiet=False, handles=False, 
 
 # Stored cases the checker is documented to accept though they race.
 # Stored cases with no race: what the rule accepts must stay accepted.
+# Stored cases with no race that the rule rejects as it is written.
+REJECTED_NO_RACE = {'1763_task_calls_own_closure'}
 NO_RACE = {'1467_one_thread', 'stored_field_ordered', 'stored_global_ordered', '1408_workers_send_new',
            '1505_receiver_beside_new_send', '1505_new_send_after_handle', '1318_readers', '1318_distinct_holders', '1318_signal_then_other_object',
            '1324_lock_holds_holder', '1343_lock_twice', '1722_destructured_sibling',
-           '1829_awaited_then_read'}
-GAPS = {'1731_global_handle_argument': 'docs/dev/BORROW-CHECK.md, #1731'}
+           '1829_awaited_then_read', '1763_threadsafe_field_under_lock',
+           '1763_unfollowed_first_thread'}
+GAPS = {'1731_global_handle_argument': 'docs/dev/BORROW-CHECK.md, #1731',
+        '1763_threadsafe_function_writes_global': 'docs/dev/BORROW-CHECK.md, #2175'}
 
 
 def cases(ironc, outdir, handles=False):
@@ -1412,13 +1555,16 @@ def cases(ironc, outdir, handles=False):
         r = classify(ironc, outdir, ('hcase_' if handles else 'case_') + name, prog)
         racy = bool(r.get('races'))
         line = f"case {name}{' (shared handles)' if handles else ''}: checker {r.get('checker')}, model {'race' if racy else 'no race'}"
-        if racy == (name in NO_RACE):
+        if racy == (name in NO_RACE or name in REJECTED_NO_RACE):
             bad += 1
             line += ('  <- the model finds a race in a case stored as having none' if racy
                      else '  <- the model no longer finds the race of this case')
         elif name in NO_RACE and r['status'] != 'ok':
             bad += 1
             line += f"  <- {r['status']}"
+        elif name in REJECTED_NO_RACE and (r['status'] != 'ok' or r.get('checker') != 'reject'):
+            bad += 1
+            line += f"  <- {r['status']}: the rule as written rejects this case"
         elif r['status'] == 'gap' and name in GAPS:
             line += f'  <- a gap that is listed ({GAPS[name]})'
         elif r['status'] != 'ok':
@@ -1438,8 +1584,10 @@ def main(argv):
     values = '--values' in argv
     deep = '--deep' in argv
     objects = '--objects' in argv
+    unfollowed = '--unfollowed' in argv
     if len(argv) >= 3 and argv[1] == 'show':
-        prog = generate(int(argv[2]), handles, closures, globals_, blocks, values, deep, objects)
+        prog = generate(int(argv[2]), handles, closures, globals_, blocks, values, deep, objects,
+                        unfollowed)
         print(tm.render(prog.like(split='--single' not in argv))[0])
         return 0
     if len(argv) < 4:
@@ -1468,6 +1616,11 @@ def main(argv):
             if (tot.get('MISSED') or tot.get('ELIDE') or tot.get('SPLIT') or tot.get('loose') or
                     tot.get('other', 0) > 20):
                 bad += 1
+        for h in (False, True):
+            _, tot = run(ironc, outdir, range(1, 201), jobs, handles=h, unfollowed=True)
+            if (tot.get('MISSED') or tot.get('ELIDE') or tot.get('SPLIT') or tot.get('loose') or
+                    tot.get('other', 0) > 20):
+                bad += 1
         for h, k in ((False, False), (True, False), (False, True)):
             _, tot = run(ironc, outdir, range(1, 401), jobs, handles=h, closures=k, objects=True)
             if tot.get('MISSED') or tot.get('ELIDE') or tot.get('loose') or tot.get('other', 0) > 20:
@@ -1483,7 +1636,7 @@ def main(argv):
         first, count = int(argv[4]), int(argv[5])
         _, tot = run(ironc, outdir, range(first, first + count), jobs, '--reduce' in argv,
                      handles=handles, closures=closures, globals_=globals_, blocks=blocks,
-                     values=values, deep=deep, objects=objects)
+                     values=values, deep=deep, objects=objects, unfollowed=unfollowed)
         return 1 if tot.get('MISSED') or tot.get('ELIDE') or tot.get('SPLIT') else 0
     print(__doc__)
     return 2

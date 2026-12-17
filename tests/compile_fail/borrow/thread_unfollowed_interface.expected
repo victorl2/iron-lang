@@ -1,0 +1,1 @@
+error[E0380]: task `w` calls `drive`, which calls a function value that is not `threadsafe` (in `ByHook.step`)

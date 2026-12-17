@@ -10,10 +10,10 @@ object Tally {
     }
 }
 
-func run_worker(jobs: Channel[func(Int) -> Int], count: Int, seed: Int, report: threadsafe func(Int) -> Void) -> Int {
+func run_worker(jobs: Channel[threadsafe func(Int) -> Int], count: Int, seed: Int, report: threadsafe func(Int) -> Void) -> Int {
     var handled = 0
     for i in range(count) {
-        val job: func(Int) -> Int = jobs.recv()
+        val job: threadsafe func(Int) -> Int = jobs.recv()
         report(job(seed))
         handled += 1
     }
@@ -21,7 +21,7 @@ func run_worker(jobs: Channel[func(Int) -> Int], count: Int, seed: Int, report: 
 }
 
 func main() {
-    val jobs = Channel[func(Int) -> Int](8)
+    val jobs = Channel[threadsafe func(Int) -> Int](8)
     val tally = Mutex[Tally](Tally())
 
     val report: threadsafe func(Int) -> Void = func(v: Int) {

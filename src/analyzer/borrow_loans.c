@@ -4057,6 +4057,15 @@ static void scan_call(Loans *c, Iron_Node *n) {
         }
     }
     Callee k = callee_of(c, n);
+    /* A function value nothing shows the function of, run here or handed
+     * to what runs it (#1763): whoever calls this function makes the call. */
+    if (c->infer && c->own && !c->own->unfollowed_call &&
+        iron_borrow_call_unfollowed(c->summaries, n, c->root, NULL) &&
+        iron_borrow_summary_set_unfollowed(c->own, c->root, c->keep))
+        c->own_changed = true;
+    if (c->infer && c->own && !c->own->runs_unknown &&
+        iron_borrow_call_runs_unknown(c->summaries, n, c->root))
+        own_flag(c, &c->own->runs_unknown);
     bool field_call = !c->infer && !k.decl && iron_borrow_field_call(c->summaries, n);
     if (!c->infer && ((k.s && k.s->calls_field) || field_call)) {
         Iron_Node *lambda = field_call ? iron_borrow_field_call_lambda(c->root, n, c->summaries)
@@ -4079,11 +4088,16 @@ static void scan_call(Loans *c, Iron_Node *n) {
         if (k.s->detaches) own_flag(c, &c->own->detaches);
         if (k.s->touches_guarded) own_flag(c, &c->own->touches_guarded);
         if (k.s->handle_lock) own_flag(c, &c->own->handle_lock);
+        if (k.s->runs_unknown) own_flag(c, &c->own->runs_unknown);
         /* A call in a closure or a task of the function's own is not made
          * by whoever calls the function: the closure may be handed to the
          * main thread, and the task is reported where it is started. */
         if (k.s->main_thread && !c->own->main_thread && arrlen(c->closures) == 0) {
             c->own->main_thread = k.s->main_thread;
+            c->own_changed = true;
+        }
+        if (k.s->unfollowed_call && !c->own->unfollowed_call) {
+            c->own->unfollowed_call = k.s->unfollowed_call;
             c->own_changed = true;
         }
         if (iron_borrow_summary_join_globals(c->own, k.s, c->keep)) c->own_changed = true;
@@ -4808,6 +4822,11 @@ static void fn_value_effects(Loans *c, const Iron_Node *decl) {
     if (s->detaches) own_flag(c, &c->own->detaches);
     if (s->touches_guarded) own_flag(c, &c->own->touches_guarded);
     if (s->handle_lock) own_flag(c, &c->own->handle_lock);
+    if (s->runs_unknown) own_flag(c, &c->own->runs_unknown);
+    if (s->unfollowed_call && !c->own->unfollowed_call) {
+        c->own->unfollowed_call = s->unfollowed_call;
+        c->own_changed = true;
+    }
     if (iron_borrow_summary_join_globals(c->own, s, c->keep)) c->own_changed = true;
     for (int i = 0; i < s->shared_type_count; i++)
         if (iron_borrow_summary_add_shared(c->own, s->shared_types[i], c->keep))

@@ -239,6 +239,90 @@ void test_main_thread_is_read_printed_and_inferred(void) {
     TEST_ASSERT_NULL(summary(res, "background")->main_thread);
 }
 
+/* `calls-unfollowed` (#1763): declared on a stub, and inferred for a
+ * function that calls a function value nothing in it shows the function
+ * of, or hands one to what calls it, and for what calls such a function.
+ * A parameter, a named function, a lambda, a `val` bound to one and a
+ * `threadsafe func` are not such values. */
+void test_calls_unfollowed_is_read_printed_and_inferred(void) {
+    Iron_BorrowResult *res = analyze(
+        "//iron:summary calls-unfollowed\n"
+        "extern func fire(n: Int)\n"
+        "object Hooks {\n"
+        "    val plain: func() -> Void\n"
+        "    val safe: threadsafe func() -> Void\n"
+        "}\n"
+        "func idle() {}\n"
+        "func run(f: func() -> Void) {\n"
+        "    f()\n"
+        "}\n"
+        "func through_val(f: func() -> Void) {\n"
+        "    val g = f\n"
+        "    g()\n"
+        "    val h = idle\n"
+        "    h()\n"
+        "    val l = func() { idle() }\n"
+        "    l()\n"
+        "    run(idle)\n"
+        "    run(l)\n"
+        "}\n"
+        "func by_field(h: Hooks) {\n"
+        "    h.plain()\n"
+        "}\n"
+        "func by_safe_field(h: Hooks, fs: [threadsafe func() -> Void]) {\n"
+        "    h.safe()\n"
+        "    fs[0]()\n"
+        "    run(h.safe)\n"
+        "}\n"
+        "func by_element(fs: [func() -> Void]) {\n"
+        "    fs[0]()\n"
+        "}\n"
+        "func by_var(f: func() -> Void) {\n"
+        "    var g = f\n"
+        "    g()\n"
+        "}\n"
+        "func by_argument(fs: [func() -> Void]) {\n"
+        "    run(fs[0])\n"
+        "}\n"
+        "func by_lambda_parameter() {\n"
+        "    val r = func(f: func() -> Void) { f() }\n"
+        "    r(idle)\n"
+        "}\n"
+        "func one_down(h: Hooks) {\n"
+        "    by_field(h)\n"
+        "}\n"
+        "func declared() {\n"
+        "    fire(1)\n"
+        "}\n"
+        "func main() {}\n",
+        STDLIB_FILE);
+    TEST_ASSERT_EQUAL_INT(0, diags.error_count);
+    const Iron_BorrowSummary *s = summary(res, "fire");
+    TEST_ASSERT_EQUAL_STRING("fire", s->unfollowed_call);
+    TEST_ASSERT_FALSE(iron_borrow_summary_is_default(s));
+    TEST_ASSERT_EQUAL_STRING("calls-unfollowed", iron_borrow_summary_text(s, &arena));
+    TEST_ASSERT_NULL(summary(res, "run")->unfollowed_call);
+    TEST_ASSERT_NULL(summary(res, "through_val")->unfollowed_call);
+    TEST_ASSERT_NULL(summary(res, "by_safe_field")->unfollowed_call);
+    TEST_ASSERT_EQUAL_STRING("by_field", summary(res, "by_field")->unfollowed_call);
+    TEST_ASSERT_EQUAL_STRING("by_element", summary(res, "by_element")->unfollowed_call);
+    TEST_ASSERT_EQUAL_STRING("by_var", summary(res, "by_var")->unfollowed_call);
+    TEST_ASSERT_EQUAL_STRING("by_argument", summary(res, "by_argument")->unfollowed_call);
+    TEST_ASSERT_EQUAL_STRING("by_lambda_parameter",
+                             summary(res, "by_lambda_parameter")->unfollowed_call);
+    TEST_ASSERT_EQUAL_STRING("by_field", summary(res, "one_down")->unfollowed_call);
+    TEST_ASSERT_EQUAL_STRING("fire", summary(res, "declared")->unfollowed_call);
+    /* `runs_unknown`: the same calls whatever the type of the value, for
+     * the rule of a lock global that holds a handle. Not in the text. */
+    TEST_ASSERT_FALSE(summary(res, "run")->runs_unknown);
+    TEST_ASSERT_FALSE(summary(res, "through_val")->runs_unknown);
+    TEST_ASSERT_TRUE(summary(res, "by_safe_field")->runs_unknown);
+    TEST_ASSERT_TRUE(summary(res, "by_field")->runs_unknown);
+    TEST_ASSERT_TRUE(summary(res, "by_lambda_parameter")->runs_unknown);
+    TEST_ASSERT_TRUE(summary(res, "one_down")->runs_unknown);
+    TEST_ASSERT_EQUAL_STRING("none", find(res, "by_safe_field")->summary);
+}
+
 void test_calls_names_parameters(void) {
     analyze("//iron:summary calls(h)\n"
             "extern func a(f: threadsafe func() -> Void)\n"
@@ -1183,8 +1267,9 @@ void test_function_values_are_pessimistic(void) {
     /* Nothing is known of what `f` returns. What it keeps is the caller's
      * to answer for: the caller chose the function (B4). */
     expect_summary(res, "apply", "calls(f), x>result");
-    /* A function value found anywhere else may keep what it is given. */
-    expect_summary(res, "fire", "x>result, escapes(x)");
+    /* A function value found anywhere else may keep what it is given, and
+     * the call is one nothing here shows the function of (#1763). */
+    expect_summary(res, "fire", "x>result, escapes(x), calls-unfollowed");
     /* The closure holds what it mentions. */
     expect_summary(res, "reader", "x>result");
 }
@@ -1444,6 +1529,7 @@ int main(void) {
     RUN_TEST(test_replaces_is_read_printed_and_inferred);
     RUN_TEST(test_result_into_a_function_without_a_result_is_rejected);
     RUN_TEST(test_declared_globals_by_name);
+    RUN_TEST(test_calls_unfollowed_is_read_printed_and_inferred);
     RUN_TEST(test_function_values_are_pessimistic);
     RUN_TEST(test_interface_call_joins_the_implementors);
     RUN_TEST(test_a_declared_summary_is_not_inferred_over);

@@ -1,0 +1,93 @@
+-- Near misses of the rule for a function value a task cannot follow
+-- (#1763): the same calls with a value whose type is `threadsafe func`,
+-- from a parameter, a field, a list, a global, a channel, the result of a
+-- call and a `var`; a callee that calls such a value; and a plain function
+-- value that a task only hands on, which the first thread then calls.
+import atomic
+
+val total = shared AtomicInt.new(0)
+
+func count() {
+    val now = total.add(1)
+}
+
+func add_two(x: Int) -> Int {
+    return x + 2
+}
+
+object Hooks {
+    val on_tick: threadsafe func() -> Void
+    val plain: func(Int) -> Int
+
+    readonly func fire() {
+        self.on_tick()
+    }
+}
+
+val hook: threadsafe func() -> Void = count
+
+func pick(fs: [threadsafe func() -> Void]) -> threadsafe func() -> Void {
+    return fs[0]
+}
+
+func run(f: func() -> Void) {
+    f()
+}
+
+func run_safe(f: threadsafe func() -> Void) {
+    f()
+}
+
+func fire_all(fs: [threadsafe func() -> Void]) {
+    for f in fs {
+        f()
+    }
+}
+
+func each(cb: threadsafe func() -> Void) {
+    for i in range(4) parallel {
+        cb()
+    }
+}
+
+//iron:borrow
+func start(cb: threadsafe func() -> Void, runner: threadsafe func(threadsafe func() -> Void) -> Void) -> Int {
+    val fs: [threadsafe func() -> Void] = [cb, count]
+    val h = Hooks(cb, add_two)
+    val jobs = Channel[threadsafe func() -> Void](2)
+    val back = Channel[func(Int) -> Int](1)
+    jobs.send(cb)
+    val t = spawn("w") {
+        cb()
+        run(cb)
+        runner(cb)
+        fs[1]()
+        for f in fs {
+            f()
+        }
+        h.on_tick()
+        h.fire()
+        hook()
+        pick(fs)()
+        val p = pick(fs)
+        p()
+        var v = fs[0]
+        v = fs[1]
+        v()
+        fire_all(fs)
+        val job: threadsafe func() -> Void = jobs.recv()
+        job()
+        -- handed on, never called here
+        back.send(h.plain)
+        return 1
+    }
+    count()
+    val plain: func(Int) -> Int = back.recv()
+    return (await t) + plain(1)
+}
+
+func main() {
+    val r = start(count, run_safe)
+    each(count)
+    println("{r} {total.get()}")
+}

@@ -346,18 +346,168 @@ the list under the loop were all accepted and stop at the list's
 run-time check; after, the 155 are rejected and the 145 near misses are
 accepted and run.
 
-Not closed, and the owner's to decide with #1740: a function value whose
-function the code that runs it cannot see. In the loop rule, an element
-of a list of functions (`fs[0](it)`), the result of a call
+Not closed, and the owner's to decide with #1740: in the loop rule, a
+function value whose function the code that runs it cannot see. An
+element of a list of functions (`fs[0](it)`), the result of a call
 (`each(make())`), a `var`, a field, a global, and a parameter of a lambda
 bound to a `val` (`val r = func(f: func() -> Void) { f() }`, then
 `r(wipe)`): `for_function_from_list_element` and
 `for_function_from_call_result` under `tests/integration/v4/regressions`
-pin two of them, in `elide_parity_known.txt`. In the thread rule, a task
-that calls a parameter of the function around it, an element of a list
-of functions or a `var` declared before the task, or the result of a
-call whose callee names no function. Each is accepted and stops at the
-list's run-time check, or races.
+pin two of them, in `elide_parity_known.txt`. Each is accepted and stops
+at the list's run-time check. The thread rule has its answer: the next
+section.
+
+### A function value a task cannot follow (#1763)
+
+Decided on the issue (2026-12-14): a task may call a function value the
+checker cannot follow only if its type is `threadsafe func`, the
+requirement a function handed to foreign code already has (#1452).
+
+**What is not followed.** `iron_borrow_unfollowed_value(e, owner)`: the
+type of `e` is a function type without `threadsafe`, `e` is not read
+from a field declared `threadsafe`, and `iron_borrow_function_value(e)`
+is neither a named function, nor a lambda, nor a parameter of `owner`. A
+name that is not a binding (a function of the program, a built-in one
+such as `println` or `range`) is no value at all. For a task `owner` is
+NULL: a task is checked where it is written, and what the function around
+it was given is not in view there, so a parameter of that function is not
+followed either, nor is a parameter of a lambda.
+
+**Where it is run.** `iron_borrow_call_unfollowed(table, call, owner,
+&what)`, one walk for the task and for the summary:
+
+- the callee of the call is such a value: `f()`, `fs[0]()`, `make()()`,
+  `h.on_tick()` (a field called as a method, through an optional, a
+  handle or a pointer too);
+- an argument is such a value and the callee's summary `calls` that
+  parameter, or the callee has no body (a runtime stub, a stub of a
+  library, a signature of an interface), which may call whatever function
+  it is given;
+- the callee is itself a value other than a lambda (a parameter, a
+  `threadsafe func`) and an argument is a function value of a plain type
+  that is neither a named function nor a lambda: the callee may run what
+  it is given, and nothing says it does not. A parameter of `owner`
+  counts here, since the summary has no `calls` for it.
+
+**The task** (`check_unfollowed_call`, from `task_node_globals`, so the
+body of a lambda bound before the task is read too): such a call is
+`E0380`, at the value.
+
+**One function down.** A summary has `calls-unfollowed`
+(`Iron_BorrowSummary.unfollowed_call`, the label of the function that
+makes the call) when the body makes such a call (`scan_call` in
+`borrow_loans.c`, with the function as `owner`: its own parameters are
+the caller's to answer for, through `calls`), or calls a function whose
+summary has it, names one as a value (`fn_value_effects`), or runs a
+`drop` or `copy` block that has it. It is joined over the implementors
+of an interface method, printed in a stub, read back from one, and part
+of the signature the result cache keys a caller on. A task that calls
+such a function is `E0380` at the call (`check_callee_globals`), naming
+the function that makes the call. A lambda in the body counts, as it
+does for globals: a function that builds a lambda cannot be told from
+one that runs it.
+
+**The list methods.** `[T].map`, `filter`, `reduce` and `forEach` are
+runtime stubs, and their declared summaries did not say that they call
+the function they are given. A function that handed its parameter to one
+(`func mapped(xs, f) { return xs.map(f) }`) therefore had no `calls(f)`,
+and neither rule followed what a caller gave it. The four now declare
+`calls(f)`. This also closes a case of the loop rule that the same
+omission left open: `other.forEach(wipe)` in a loop over the list `wipe`
+replaces was accepted and stopped at the list's run-time check, and is
+`E0377` (`stdlib/list_method_calls_function`).
+
+**A lock global that holds an object (#1318).** A function that uses
+such a lock (`handle_lock` in its summary) counts, where it is called, as
+a write under that lock of an object with no identity, so that a handle
+to the same object held outside the lock is seen against it. Only a call
+that named its function was read, on the first thread and in a task: the
+same function called through a list element, a `val`, a `threadsafe
+func`, given by name to a callee, or one function down, was accepted
+while a task (or the first thread) wrote the object with no lock, and
+raced (`thread_lock_handle_value_*`, six programs; found by the
+`--unfollowed` writing, seeds 3807 and 4120). `call_uses_lock_global`
+now answers for a call: its callee's summary has `handle_lock` or
+`runs_unknown` (inferred as `handle_lock` is, and not in the text of a
+summary: the function runs, itself or through what it calls, a function
+value nothing in it shows the function of, of any type); it runs a function value that is such a function (a
+named one behind a `val`, a lambda whose body makes such a call) or that
+nothing shows the function of, whatever its type; or it is given such a
+function. It is asked only in a program that has a lock global holding a
+handle, so a program without one is checked as before. A `threadsafe
+func` counts here because this rule needs no promise to be sound: it
+only asks whether the call may be that function.
+
+**What the rule rejects that is correct.** The rule is by type, so a
+call of a plain function value in a task is rejected whatever the
+function does:
+
+- a task that calls a closure it made itself and keeps in a field (a
+  counter over a `var`: the stored case `1763_task_calls_own_closure`).
+  A closure that captures a `var` cannot be a `threadsafe func`, so such
+  a task calls it through the `val` it binds the lambda to
+  (`borrow_accept/thread_func_values`);
+- a task that takes plain closures from a channel and runs them
+  (`Channel[func(Int) -> Int]`): the channel's type becomes
+  `Channel[threadsafe func(Int) -> Int]`.
+
+**What stays open.** A `threadsafe func` is checked where the value is
+made for what it captures (`E0840`), not for what it does: a named
+function that writes a global without a lock may be stored where a
+`threadsafe func` is declared, and a task (or foreign code) that calls it
+there is accepted and races. The rule above moves every unfollowed call
+onto that promise, so the promise is now the one place left to close
+(#2175, the owner's to decide: the manual says a `threadsafe func`
+"accepts a named function"). The stored case
+`1763_threadsafe_function_writes_global` of `thread_fuzz.py` pins it as a
+listed gap.
+
+**In the repository.** Three files that passed in every mode are
+rejected by the rule and were converted: `borrow_accept/thread_func_values`
+(seven calls of plain `func` fields in a task),
+`conventional/accept/closures/task_callbacks` and
+`v4/7.5-stdlib/type_args_closures` (a channel of plain closures run by a
+task). The issue estimated about 90 from a prototype; that prototype
+counted calls of built-in functions (`range`, `println`) as calls of
+function values.
+
+**Models.** `thread_fuzz.py --unfollowed` (a stream of its own) rewrites
+uses of the cell globals as calls through an element of a list of
+functions, a field, a global, the result of a call, a `var`, an argument
+of a function that calls what it is given, a function that calls a
+global holding the function, and the parameter of a lambda; the holder is
+made at the start of `main` or is a global, so no task names the
+function. Writes of a lock global under its guard become calls through a
+list of `threadsafe func` (accepted) or of plain `func` (rejected). The
+documented verdict (`_global_verdict`, `_hidden_verdict`) rejects a task
+that makes such a call, and a task that calls the closure a value that
+hides state holds, its own included. The stored cases `1763_unfollowed_*`
+pin each form.
+
+**Measured** (seeds 1-6000, both handle writings alike; accept, reject,
+accepted with a race, rejected without one; before is the compiler at
+378b9034 with this generator). Plain 1491 / 4509 / 0 / 1324, globals 118
+/ 5882 / 0 / 1637, blocks and deep 132 / 5868 / 0 / 1623, values 116 /
+5884 / 0 / 1639, objects 1208 / 4792 / 0 / 1062: the same before and
+after, no seed changed. Closures: before 382 / 5599 / 0 / 1687 (19
+neither), after 342 / 5639 / 0 / 1727; 40 seeds changed, all from
+accepted to rejected, none with a race in the model: a task that calls
+the closure of a value it made itself. Objects with closures: before 305
+/ 5685 / 0 / 1424 (10 neither), after 274 / 5716 / 0 / 1455; 31 seeds,
+the same kind. Takes (#1473): 1485 / 4515 / 0 / 1330 before and after;
+with closures before 380 / 5601 / 0 / 1689 (19 neither), after 341 /
+5640 / 0 / 1728, 39 seeds of the same kind. Unfollowed: before 259 / 5690 / 29 / 1516 (51 rejected
+only for a list a task captured without being awaited in its block,
+`E0328`), after 83 / 5917 / 0 / 1672; 176 seeds changed from accepted to
+rejected, none the other way. 29 of them race in the model (25, 315,
+557, 663, 733, 768, 779, 905, 1116, 1189, 1234, 1235, 1517, 1694, 1829,
+2254, 2621, 2624, 3051, 3437, 3456, 3548, 3702, 4398, 4545, 4794, 5735,
+5747, 5911); built with the compiler before the change and
+ThreadSanitizer, 19 report the race within six runs (557, 733, 779,
+1235, 1517, 1694, 3548, 4398, 4545 and 5747 did not in six). The other
+147 have no race in the model and are rejected by the rule as written:
+the task calls a plain function value, or a call through a value may use
+a lock global that holds the object another thread uses.
 
 ### Second holders of unknown identity (#1268)
 
@@ -788,11 +938,12 @@ are keyed by the name and by whether the entry has a declaration
 a library that reads the library's `counter` keeps both; the text names
 it once. The entry of a stub carries the stub's function as the one that
 touches the global, for the report through a caller. Known over-rejection,
-pinned in `tests/integration/stub_thread_globals.sh` (`unwritten-var`,
-`plain-function-value`): a `var` no function of the library writes, and a
-`val` function value that captures nothing, are read by a task freely with
+pinned in `tests/integration/stub_thread_globals.sh` (`unwritten-var`):
+a `var` no function of the library writes is read by a task freely with
 the library's source and rejected through its stub, which does not state
-either fact (#1734). `tests/fuzz/stub_thread_fuzz.py` generates a library
+the fact (#1734). (A global that holds a plain function value was the
+other one; since #1763 a task that calls it is rejected with the source
+too, by its type.) `tests/fuzz/stub_thread_fuzz.py` generates a library
 and a consumer of 12 tasks for each seed and requires, with the stub and
 with the source, the verdict of its own model for each task; with
 `--same-name` the consumer declares globals with the names of the
@@ -837,6 +988,7 @@ check still catches it. The gaps are listed below and in the manual
 | `tests/integration/stub_changes.sh` | `//iron:changes` (#1635): what the stub states for each kind of change, and 31 consumers with the same verdict against the stub and against the library's source in default, `on` and `strict` mode; among them the instance of a generic library type that implements the library's interface or has a `drop` block, the copy of a default method, and the block of a private type behind an interface or a function value; a method only the library calls is read by `ironc check`; a stub without the lines, with one taken out, stated twice, unreadable or with an item cut short rejects; a verdict in the borrow cache does not outlive a block's line; `//iron:changes` in a program is `E0382` |
 | `tests/integration/stub_runs.sh` | a library function that runs the function it is given (#1723): the `calls(f)` the stub states, and 25 consumers (a lambda or a named function that changes the list of a running loop, given to a library function that calls it, hands it on, calls it on one path, calls and keeps it, hands it to an interface, to a library method, to a function of the program that hands it to the library) with the same verdict against the stub and against the source in default, `on` and `strict` mode; kept and not called, never used, read only, after the loop, another list are accepted |
 | `tests/compile_fail/borrow/structural_for_val_*`, `structural_callee_for_val_*`, `structural_callee_for_wrapped_parameter`, `structural_for_named_function_in_callee`, `thread_val_*`, `thread_named_function_argument`; `borrow_accept/review_function_value_near_misses`, `thread_function_value_near_misses` | a function value the code can see (#1763): the reduced programs of each shape, rejected in the three modes, and the near misses, which run to their end (the thread one under the thread sanitizer) |
+| `tests/compile_fail/borrow/thread_unfollowed_*` (15), `stdlib/list_method_calls_function`; `borrow_accept/thread_unfollowed_near_misses`; `thread_fuzz.py --unfollowed` | a function value a task cannot follow (#1763): each place such a value is read from and each way it is run, rejected in the three modes (each races under the thread sanitizer when built by the compiler before the rule); the same calls through `threadsafe func` values, and a plain value a task only hands on, accepted and clean under the thread sanitizer; the generated programs against the model |
 | `thread_fuzz.py --values` (in `thread_fuzz`), `prog_fuzz_borrow_values` | the generated programs of the same rule: uses of globals by tasks through function values against the model, and lists changed under a loop through one, with near misses that must be accepted |
 | `tests/fuzz/stub_changes_fuzz.py` (`stub_changes_fuzz`, `stub_changes_fuzz_far`) | generated libraries and consumers (#1635): each consumer function has the same verdict against the stub and against the library's source; `--far` adds, on a random stream of its own, generic implementors, default methods and blocks of private types; `--globals` (`stub_changes_fuzz_globals`, #1612) adds, on another stream, `pub` globals of the library that its functions change and consumer functions that hold a place under one as an operand (same verdict from both builds) or loop over one (the stub build may reject what the source build accepts, never the reverse) |
 | `tests/integration/stub_globals.sh` | the globals of a library in a consumer of its stub (#1612): read, written, initialized before the program's and dropped after them, the same output as with the library's source; B3 and B7 over them with the verdict of the source build, and the one known over-rejection (a function that only writes an element of a list the consumer loops over) |

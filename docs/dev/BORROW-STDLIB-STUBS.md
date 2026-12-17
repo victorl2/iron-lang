@@ -20,7 +20,7 @@ apply to; the rest were checked by signature.
 | Module | Foreign | Read closely | Declared | Reviewed | Notes |
 |---|---|---|---|---|---|
 | `string` | 27 | 3 | 0 | #969, 2026-12-06 | `split`, `chars` and `join` build new values. The other methods are compiler built-ins (below) |
-| `list` | 5 | 5 | 3 | #969, 2026-12-06 | `map`, `filter`, `reduce`. `forEach` calls its function during the call; `sum` reads |
+| `list` | 5 | 5 | 4 | #969, 2026-12-06; #1763, 2026-12-17 | `map`, `filter`, `reduce`, and `forEach`: each calls its function during the call, which the summary now says (`calls(f)`); `sum` reads |
 | `map`, `set`, `hashable` | 0 | 0 | 0 | #969, 2026-12-06 | no stubs: built-ins and an interface |
 | `int`, `float`, `math`, `hint` | 26 | 0 | 0 | #969, 2026-12-06 | numbers in, numbers out |
 | `io`, `filehandle` | 32 | 14 | 0 | #969, 2026-12-06 | results are new values; `FileHandle.close` leaves a handle that later calls reject (fd -1) |
@@ -42,7 +42,7 @@ apply to; the rest were checked by signature.
 | `mysql` | 51 | 25 | 0 | #969, 2026-12-06 | connections, statements, results and pools are `Int` handles; parameters are read during the call |
 | `raylib` | 709 | 698 | 329 | #969, 2026-12-06; threads 2026-12-07 | the three calls that keep an audio callback, and the 265 that must run on the main thread: see "raylib and threads", where every binding is classified from the C. 72 stubs consume a resource: see "Handles" |
 
-1,082 foreign functions in all; 353 declare a summary. The count of foreign
+1,082 foreign functions in all; 354 declare a summary. The count of foreign
 functions is reported (`--report-borrow`), never driven down.
 
 `tests/integration/borrow_stdlib_summaries.sh` pins the number of stubs
@@ -81,9 +81,10 @@ check (or the memory error) the declaration stands for.
 
 | Declaration | Fixture |
 |---|---|
-| `[T].map` `self>result, f>result` | `list_map`, `list_map_closure` |
-| `[T].filter` `self>result` | `list_filter` |
-| `[T].reduce` `self>result, init>result, f>result` | `list_reduce` |
+| `[T].map` `self>result, f>result, calls(f)` | `list_map`, `list_map_closure` |
+| `[T].filter` `self>result, calls(f)` | `list_filter` |
+| `[T].reduce` `self>result, init>result, f>result, calls(f)` | `list_reduce` |
+| `[T].forEach` `calls(f)`, and the `calls(f)` of the three above (#1763): the method runs the function it is given, so what that function changes is changed where the method is called, and a function that hands its parameter to the method calls it | `list_method_calls_function`; in a task, `../thread_unfollowed_list_method` |
 | `Channel.send` `value>self` | `channel_send` |
 | `Channel.recv` `self>result` | `channel_recv` |
 | `Mutex.new` `value>result` | `mutex_new` |

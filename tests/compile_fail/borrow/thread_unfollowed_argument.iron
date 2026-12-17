@@ -1,0 +1,25 @@
+-- B7 (#1763): a task gives a parameter of the function around it to a
+-- callee that calls what it is given.
+var counter: Int = 0
+
+func bump() {
+    counter = counter + 1
+}
+
+func run(f: func() -> Void) {
+    f()
+}
+
+//iron:borrow
+func start(cb: func() -> Void) {
+    val t = spawn("w") {
+        run(cb)
+        return 1
+    }
+    counter = counter + 1
+    println("{await t}")
+}
+
+func main() {
+    start(bump)
+}

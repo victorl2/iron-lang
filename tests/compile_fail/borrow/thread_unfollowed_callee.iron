@@ -1,0 +1,45 @@
+-- B7 (#1763): a task calls a function that calls the functions a global
+-- list holds, and a method that calls the one its receiver holds.
+var counter: Int = 0
+
+func bump() {
+    counter = counter + 1
+}
+
+var handlers: [func() -> Void] = [bump]
+
+func fire_all() {
+    for h in handlers {
+        h()
+    }
+}
+
+object Hooks {
+    val on_tick: func() -> Void
+
+    readonly func fire() {
+        self.on_tick()
+    }
+}
+
+func fire_twice(h: Hooks) {
+    h.fire()
+    h.fire()
+}
+
+//iron:borrow
+func main() {
+    val h = Hooks(bump)
+    val t = spawn("w") {
+        fire_twice(h)
+        return 1
+    }
+    counter = counter + 1
+    println("{await t}")
+    val u = spawn("v") {
+        fire_all()
+        return 1
+    }
+    counter = counter + 1
+    println("{await u}")
+}

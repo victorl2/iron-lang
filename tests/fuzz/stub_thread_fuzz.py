@@ -12,7 +12,8 @@ wrote, and with the library's source in the same file.
 
 The generator has the model of both. With the source a task is rejected
 (E0380) when what it calls may write a global, or may read one that some
-function of the program writes. With the stub the consumer sees no body
+function of the program writes, or may call the function value a global
+holds (#1763). With the stub the consumer sees no body
 of the library, so a read of any global the stub names is rejected: the
 stub build rejects everything the source build rejects, and also the read
 of a `var` no function writes and of a function value (#1734). Both
@@ -121,7 +122,12 @@ class Gen:
         """(with the stub, with the source): is a task that calls `unit` rejected."""
         rd, wr = self.reads[unit], self.writes[unit]
         named = {g for g in rd if self.globals[g] != 'val'}
-        return bool(wr or named), bool(wr or (rd & self.written))
+        # A global that holds a function is read by calling it: a function
+        # value the caller cannot follow, of a plain `func` type, which a
+        # task may not call whatever the function does (#1763). The stub
+        # says so too (`calls-unfollowed`), beside naming the global.
+        called = {g for g in rd if self.globals[g] == 'fnval'}
+        return bool(wr or named), bool(wr or (rd & self.written) or called)
 
     def consumer(self, tests):
         r, r2 = self.r, self.r2

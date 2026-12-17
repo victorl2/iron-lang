@@ -1,11 +1,14 @@
 -- Function values that cross threads without hiding state (#1467): a
 -- closure over immutable values, a named function, a closure whose state
--- is in an atomic or a lock it captures, a `threadsafe func` field, and a
--- counter over a `var` that each thread makes for itself.
+-- is in an atomic or a lock it captures, and a counter over a `var` that
+-- each thread makes for itself. A field a task calls is a `threadsafe
+-- func` (#1763): the task does not see which function it holds. The
+-- counter over a `var` cannot be one, so the task calls it through the
+-- `val` it binds the lambda to.
 import atomic
 
 object Op {
-    val f: func(Int) -> Int
+    val f: threadsafe func(Int) -> Int
 }
 
 object Safe {
@@ -13,7 +16,7 @@ object Safe {
 }
 
 object Tally {
-    val bump: func() -> Int
+    val bump: threadsafe func() -> Int
 }
 
 func twice(x: Int) -> Int {
@@ -71,9 +74,13 @@ func main() {
         }
         val got = ops.recv()
         -- a counter over a `var` that this thread made and keeps
-        val mine = local_counter()
-        mine.next(2)
-        return sum + got.f(10) + Int(mine.next(3))
+        var n = 0
+        val mine = func(step: Int) -> Float {
+            n = n + step
+            return Float(n)
+        }
+        mine(2)
+        return sum + got.f(10) + Int(mine(3))
     }
     ops.send(Op(func(x: Int) -> Int {
         return x - k

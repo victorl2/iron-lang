@@ -1,0 +1,19 @@
+-- B7 (#1763): a task calls each function of a list it loops over.
+var counter: Int = 0
+
+func bump() {
+    counter = counter + 1
+}
+
+//iron:borrow
+func main() {
+    val fs: [func() -> Void] = [bump]
+    val t = spawn("w") {
+        for f in fs {
+            f()
+        }
+        return 1
+    }
+    counter = counter + 1
+    println("{await t}")
+}

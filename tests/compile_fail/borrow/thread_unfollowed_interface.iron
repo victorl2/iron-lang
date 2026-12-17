@@ -1,0 +1,35 @@
+-- B7 (#1763): a task calls a method through an interface, and an object
+-- that implements it calls a function its field holds.
+var counter: Int = 0
+
+func bump() {
+    counter = counter + 1
+}
+
+interface Step {
+    readonly func step()
+}
+
+object ByHook impl Step {
+    val hook: func() -> Void
+
+    readonly func step() {
+        self.hook()
+    }
+}
+
+func drive(s: Step) {
+    s.step()
+}
+
+//iron:borrow
+func main() {
+    val fs: [func() -> Void] = [bump]
+    val t = spawn("w") {
+        val s = ByHook(fs[0])
+        drive(s)
+        return 1
+    }
+    counter = counter + 1
+    println("{await t}")
+}

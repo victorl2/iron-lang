@@ -1,0 +1,1 @@
+error[E0380]: the parallel `for` calls `cb`, a function value that is not `threadsafe`
