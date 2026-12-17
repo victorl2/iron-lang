@@ -149,6 +149,19 @@ static int test_growth_fails(void) {
     return left == 0;
 }
 
+/* Test hook (iron_mysql_test_fail_write): the number of writes of the
+ * in-process transport that still succeed before one fails, or -1, and the
+ * code it fails with. */
+static _Atomic int64_t g_test_writes_left = -1;
+static _Atomic int64_t g_test_write_code = 0;
+
+static int64_t test_write_fails(void) {
+    int64_t left = atomic_load_explicit(&g_test_writes_left, memory_order_relaxed);
+    if (left < 0) return 0;
+    atomic_store_explicit(&g_test_writes_left, left - 1, memory_order_relaxed);
+    return left == 0 ? atomic_load_explicit(&g_test_write_code, memory_order_relaxed) : 0;
+}
+
 MY_CHECKED static int buf_reserve(MyBuf *b, size_t extra) {
     if (extra > SIZE_MAX - b->len) return 0;
     size_t need = b->len + extra;
@@ -1013,6 +1026,8 @@ static int conn_write(MyConn *c, const uint8_t *p, size_t n) {
     c->io_tls.kind = IRON_TLS_OK;
     if (c->test_transport) {
         if (c->test_write_errno) return io_sys(c, c->test_write_errno);
+        int64_t fail = test_write_fails();
+        if (fail) return (int)fail;
         return buf_put(&c->test_out, p, n) ? 0 : IRON_ERR_MYSQL_NO_MEMORY;
     }
     while (n > 0) {
@@ -3033,6 +3048,10 @@ size_t iron_mysql_escape_bytes(char *out, const char *in, size_t len,
     return written;
 }
 
+/* The largest escaped text, UINT32_MAX but for tests
+ * (iron_mysql_test_escape_limit). */
+static _Atomic uint64_t g_test_escape_limit = UINT32_MAX;
+
 static Iron_String escape_string(Iron_String s, int no_backslash) {
     size_t len = iron_string_byte_len(&s);
     Iron_View_uint8_t data = {(uint8_t *)iron_string_cstr(&s), (int64_t)len};
@@ -3041,7 +3060,7 @@ static Iron_String escape_string(Iron_String s, int no_backslash) {
         iron_string_retain(&s);
         return s;
     }
-    if (extra > UINT32_MAX - len)
+    if ((uint64_t)len + extra > atomic_load_explicit(&g_test_escape_limit, memory_order_relaxed))
         my_panic("Mysql.escape: the escaped text (%llu bytes) does not fit in a String",
                  (unsigned long long)len + (unsigned long long)extra);
     Iron_String out;
@@ -4554,6 +4573,43 @@ Iron_MysqlFailure iron_mysql_test_abandoned_execute(const uint8_t *wire, size_t 
     result_destroy(res);
     conn_unref(c);
     return out;
+}
+
+void iron_mysql_test_escape_limit(uint64_t limit) {
+    atomic_store_explicit(&g_test_escape_limit, limit ? limit : UINT32_MAX,
+                          memory_order_relaxed);
+}
+
+int64_t iron_mysql_test_fail_write(int64_t after, int64_t code) {
+    atomic_store_explicit(&g_test_write_code, code, memory_order_relaxed);
+    return atomic_exchange_explicit(&g_test_writes_left, after < 0 ? -1 : after,
+                                    memory_order_relaxed);
+}
+
+int64_t iron_mysql_test_conn(const uint8_t *wire, size_t wire_len, size_t read_size,
+                             int64_t server_max_packet, uint64_t max_packet) {
+    MyConn *c = conn_new();
+    if (!c) return 0;
+    test_transport_init(c, wire, wire_len, read_size);
+    c->open = 1;
+    c->caps = CLIENT_PROTOCOL_41 | CLIENT_DEPRECATE_EOF;
+    c->server_max_packet = server_max_packet;
+    if (max_packet) c->max_packet = max_packet;
+    return HANDLE(c);
+}
+
+void iron_mysql_test_conn_written(int64_t h, Iron_MysqlTestBytes *written) {
+    MyConn *c = AS_CONN(h);
+    written->data = c->test_out.p;
+    written->len = c->test_out.len;
+    memset(&c->test_out, 0, sizeof(c->test_out));
+}
+
+void iron_mysql_test_conn_free(int64_t h) {
+    MyConn *c = AS_CONN(h);
+    if (!c) return;
+    c->open = 0;            /* no socket: nothing to say goodbye on */
+    conn_unref(c);
 }
 
 void iron_mysql_test_bytes_free(Iron_MysqlTestBytes *bytes) {

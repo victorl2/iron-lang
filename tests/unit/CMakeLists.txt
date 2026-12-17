@@ -430,6 +430,16 @@ add_test(NAME test_mysql_conformance COMMAND test_mysql_conformance)
 set_tests_properties(test_mysql_conformance PROPERTIES
     LABELS "unit;mysql;conformance" TIMEOUT 180)
 
+# What a failed MySQL operation leaves behind (#1915), in process.
+add_executable(test_mysql_failures ${CMAKE_SOURCE_DIR}/tests/mysql/failures.c)
+target_link_libraries(test_mysql_failures iron_stdlib iron_runtime unity)
+if(WIN32)
+    target_link_libraries(test_mysql_failures ws2_32 iphlpapi)
+endif()
+add_test(NAME test_mysql_failures COMMAND test_mysql_failures)
+set_tests_properties(test_mysql_failures PROPERTIES
+    LABELS "unit;mysql;networking" TIMEOUT 120)
+
 add_executable(mysql_protocol_bench EXCLUDE_FROM_ALL
     ${CMAKE_SOURCE_DIR}/bench/mysql/bench.c)
 target_link_libraries(mysql_protocol_bench iron_stdlib iron_runtime)
