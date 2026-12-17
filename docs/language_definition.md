@@ -5979,11 +5979,10 @@ keeps an operand that is in use by value, in every mode:
   to a new owner, and a value that moved to a new owner cannot be kept in
   that way: when the element, or a value in it, is in use by an operation
   or by an arm of a `match` that is still running, the program stops with
-  `remove() of an element that is in use` (`pop()` for `pop`). A value in
-  an element that `reverse` or a sort moves inside a list is released
-  where it was moved to and not where it is held: the release stops the
-  program when the value owns a list, a map, a set or a `Box`, and what
-  else it owns is kept.
+  `remove() of an element that is in use` (`pop()` for `pop`). `reverse()`
+  moves the elements of a list, of an array of fixed size and of a bounded
+  vector where they are, and a value that is held follows its element: it
+  is released where the element went.
 - A function holds what it was lent for as long as it runs when its own
   body may change a place that is not its own (it assigns a global, a
   field or an element of something it did not create, or calls a function
@@ -6174,9 +6173,16 @@ copy what is needed (`val kept = steps.copy()`). The rule in full:
   the arm calls, and the binding of a type match on the variable is
   then the value the arm matched, as above (or, for an element that
   has an address of its own, the variable, whose value is kept until
-  the arm ends). The hold does not cover an element that
-  `reverse()` or a sort moved inside its list before it was assigned,
-  nor an element of a list kept in columns (`layout: soa`).
+  the arm ends). The hold follows an element that `reverse()` moves
+  inside its list, and it covers an element of a list kept in columns
+  (`layout: soa`) and a subject read with `get` at a computed index
+  (`xs.get(i + 1)`: the index is evaluated once); a list reached through
+  a computed index (`gs[f()].rows[0]`) is pinned for the arm like any
+  other. `reverse()` of a list
+  stops the program when a method that may change its receiver is
+  running on an interface value kept in one of the elements, as an
+  assignment of that value does: the method would go on with another
+  element.
 <!-- /unreleased -->
 
 #### 6.9.8 A task shares only what is safe to share

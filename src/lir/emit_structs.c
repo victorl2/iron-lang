@@ -736,6 +736,18 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
         "  return self.soa ? &Iron_List_%s_col%d(&self)[i] : &self.items[i].%s;\n}\n",
         m, ms[f].name, m, ms[f].name, m, m, f, ms[f].name);
 
+    /* The element at index i was copied to `*to` and will be released
+     * there (the element an assignment replaces): the holds on places
+     * inside it follow, member by member, since each member has its own
+     * address in a list kept in columns (#2020). */
+    SOA("static inline void @_moved(@ self, int64_t i, $ *to) {\n"
+        "  if (!iron_match_held_any()) return;\n"
+        "  if (!self.soa) { iron_match_moved_slow(&self.items[i], to, sizeof($)); return; }\n");
+    EACH iron_strbuf_appendf(sb,
+        "  IRON_MATCH_MOVED(Iron_List_%s_field_%s(self, i), &to->%s, sizeof to->%s);\n",
+        m, ms[f].name, ms[f].name, ms[f].name);
+    SOA("}\n");
+
     /* Project a place lent as a whole row back into the physical columns. */
     SOA("static inline $ @_read_ref($ *p) { IronRowRef r; "
         "return iron_row_find(p, &r) ? @_read(*(const @ *)r.list, r.index) : *p; }\n"
@@ -823,7 +835,13 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
         "  @_move(self, i + 1, i, self->count - 1 - i);\n"
         "  @_write(self, i, v);\n}\n"
         "void @_reverse(@ *self) {\n"
-        "  for (int64_t i = 0, j = self->count - 1; i < j; i++, j--) {\n"
+        "  if (!self->soa) IRON_LIST_REVERSING(self->items, self->count, sizeof($));\n");
+    /* Each column is reversed where it is: what is held in one follows
+     * its value there (#2020). */
+    EACH iron_strbuf_appendf(sb,
+        "  if (self->soa) IRON_LIST_REVERSING(Iron_List_%s_col%d(self), self->count, Iron_List_%s_S%d);\n",
+        m, f, m, f);
+    SOA("  for (int64_t i = 0, j = self->count - 1; i < j; i++, j--) {\n"
         "    $ t = @_read(*self, i);\n"
         "    @_write(self, i, @_read(*self, j));\n"
         "    @_write(self, j, t);\n"

@@ -3590,6 +3590,19 @@ if(Python3_EXECUTABLE)
         set_tests_properties(prog_fuzz_borrow_matchheld PROPERTIES
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             ENVIRONMENT "PF_BORROW_AREAS=matchheld;PF_BORROW_MEMCHECK=1")
+        # The same with the matched element moved inside its list under the
+        # arm, or released from another address than its own (#2020):
+        # `reverse()` in a list, an array of fixed size, a bounded vector and
+        # a list kept in columns, the assignment of an element kept in
+        # columns, a subject read with `get` at a computed index, the
+        # variable of a `for` loop. Seeds of their own.
+        add_test(NAME prog_fuzz_borrow_matchmoved
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+                borrow $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_matchmoved 1 150 -j4
+                --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_matchmoved_runtime)
+        set_tests_properties(prog_fuzz_borrow_matchmoved PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            ENVIRONMENT "PF_BORROW_AREAS=matchmoved;PF_BORROW_MEMCHECK=1")
     endif()
     # An arm of a type match whose subject, a local binding other code can
     # reach, is replaced while the arm runs (#2019): a `var` parameter

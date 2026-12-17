@@ -1,0 +1,38 @@
+-- B3 (#2020): the list the subject is an element of is reached through a
+-- computed index, `rows[pick(1)].bags[1]`, and a function value the arm
+-- runs removes from it. The index runs once, and the list is pinned for
+-- the arm like one named without a computed index: the program stops at
+-- the `remove`. It read freed memory before.
+enum Bag {
+    Items([Int]),
+    None
+}
+
+object Row {
+    var bags: [Bag]
+    init(n: Int) { self.bags = [Bag.Items([n, n + 1]), Bag.Items([n + 2, n + 3])] }
+}
+
+var rows: [Row] = [Row(10), Row(20)]
+
+func pick(i: Int) -> Int { return i }
+
+func shrink() {
+    val gone = rows[1].bags.remove(0)
+    rows[1].bags[0] = Bag.None
+}
+
+//iron:borrow
+func run(f: func() -> Void) {
+    match rows[pick(1)].bags[1] {
+        Bag.Items(xs) -> {
+            f()
+            println("{xs[0]}")
+        }
+        Bag.None -> println("none")
+    }
+}
+
+func main() {
+    run(shrink)
+}

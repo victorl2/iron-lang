@@ -4121,6 +4121,149 @@ def area_matchheld(g):
     return b
 
 
+def area_matchmoved(g):
+    """A match arm that reads a payload in place while the element it
+    matched changes places inside its list, or is released from another
+    address than its own (#2020). A default build accepts the program, and
+    the hold of the subject follows the value.
+
+    `box` is what keeps the elements: a list (`list`), an array of fixed
+    size (`fixed`), a bounded vector (`bounded`), a list of objects that
+    keep the enum in a field (`field`), the same kept in columns (`soa`).
+    `move` is what the function value the arm runs does: `reverse()` and an
+    assignment of the index the matched value went to (`reverse`),
+    `reverse()` twice and an assignment of the index it is back at
+    (`twice`), an assignment alone (`assign`: of the whole element for
+    `field` and `soa`, which a list kept in columns releases from a copy
+    put together out of the columns). `subject` is how the arm names the
+    element: `xs[i]`, `xs.get(i)`, `xs.get(<computed>)`, whose index is
+    evaluated once and counted, or the variable of a `for` loop over the
+    list. `how` is the arm: it reads after the change (`direct`), returns
+    the payload's number (`ret`), matches the same place again and reads
+    what is there by then (`nest`).
+
+    Every program checks what it reads (a wrong number stops the run at an
+    index out of range) and runs under valgrind. Near misses (`g.safe`):
+    the function value changes nothing (`other`), or the change is the
+    last thing the arm does (`last`)."""
+    g.family = 'matchheld'
+    payload = g.pick('list', 'list', 'obj', 'rec')
+    box = g.pick('list', 'list', 'fixed', 'bounded', 'field', 'soa')
+    move = g.pick('reverse', 'reverse', 'twice', 'assign')
+    subject = g.pick('index', 'get', 'computed', 'computed', 'for')
+    op = g.pick('empty', 'refill')
+    how = g.pick('direct', 'direct', 'ret', 'nest')
+    near = g.pick(None, None, None, None, 'other', 'last')
+    n = g.pick(2, 3)
+    i = g.rng.randrange(n)
+    if near == 'last' or subject == 'for':
+        how = 'direct' if how == 'nest' else how
+    if near == 'last' and how == 'ret':
+        how = 'direct'
+
+    if payload == 'list':
+        full = lambda k: f'MBag.Full([{k}, 2, 3])'
+        got = lambda v: f'{v}[0]'
+    elif payload == 'obj':
+        g.tops.append('object MJob {\n    val n: Int\n    val steps: [Int]\n}')
+        full = lambda k: f'MBag.Full(MJob(1, [{k}, 2, 3]))'
+        got = lambda v: f'{v}.steps[0]'
+    else:
+        full = lambda k: f'MBag.Full(MBag.Full(MBag.Empty, {k}), 7)'
+        got = lambda v: f'mdepth({v})'
+    ptype = {'list': '[Int]', 'obj': 'MJob', 'rec': 'MBag, Int'}[payload]
+    g.tops.append(f'enum MBag {{\n    Full({ptype}),\n    Empty\n}}')
+    if payload == 'rec':
+        g.tops.append('func mdepth(b: MBag) -> Int {\n    match b {\n'
+                      '        MBag.Full(inner, n) -> return n + mdepth(inner)\n'
+                      '        MBag.Empty -> return 0\n    }\n    return 0\n}')
+    pat = lambda v: f'MBag.Full({v}, {v}n)' if payload == 'rec' else f'MBag.Full({v})'
+    g.tops.append('var mnone: [Int] = []')
+    g.tops.append('func mbeat(n: Int, want: Int) {\n    if n != want {\n        println("{mnone[5]}")\n    }\n}')
+    g.tops.append('func mquiet() {\n    mbeat(0, 0)\n}')
+    g.tops.append('var mcalls = 0\nfunc mzero() -> Int {\n    mcalls += 1\n    return 0\n}')
+
+    # the elements hold 1 .. n; the place written by the change holds 50,
+    # or nothing
+    part = box in ('field', 'soa')
+    if part:
+        g.tops.append('object MShelf {\n    var s: MBag\n    var n: Int\n    init(k: Int) {\n'
+                      f'        self.s = {full("k")}\n        self.n = k\n    }}\n}}')
+        items = ', '.join(f'MShelf({k + 1})' for k in range(n))
+        g.tops.append(f'var gxs: [MShelf{", layout: soa" if box == "soa" else ""}] = [{items}]')
+    else:
+        items = ', '.join(full(k + 1) for k in range(n))
+        kind = {'list': '[MBag]', 'fixed': f'[MBag; {n}]', 'bounded': '[MBag; <=4]'}[box]
+        g.tops.append(f'var gxs: {kind} = [{items}]')
+    whole = part and g.pick(True, False)      # the element, or its field
+    fresh = 'MBag.Empty' if op == 'empty' else full(50)
+    if whole:
+        g.tops.append('func mfresh() -> MShelf {\n    var e = MShelf(50)\n'
+                      + ('    e.s = MBag.Empty\n' if op == 'empty' else '') + '    return e\n}')
+    j = n - 1 - i if move == 'reverse' else i     # where the matched value is when it is assigned
+    store = f'gxs[{j}] = mfresh()' if whole else f'gxs[{j}]{".s" if part else ""} = {fresh}'
+    turns = {'reverse': ['gxs.reverse()'], 'twice': ['gxs.reverse()', 'gxs.reverse()'], 'assign': []}[move]
+    g.tops.append('func mchange() {\n' + ''.join(f'    {x}\n' for x in turns) + f'    {store}\n}}')
+    # what the subject's index holds after the change, None for nothing
+    if near == 'other':
+        after = i + 1
+    elif move == 'reverse' and j != i:
+        after = n - i
+    else:
+        after = None if op == 'empty' else 50
+
+    tail = '.s' if part else ''
+    at = {'index': f'gxs[{i}]', 'get': f'gxs.get({i})',
+          'computed': f'gxs.get(mzero() + {i})', 'for': 'e'}[subject] + tail
+    g.tag(payload, box, move, subject, op, how, near or 'breaks', n, i)
+    L = Body(1)
+    L.line('var mhits = 0')
+    change = 'f()'
+    read = f'mbeat({got("v")}, {i + 1})'
+    if near == 'last':
+        body = [read, change]
+    elif how == 'ret':
+        body = [change, f'return {got("v")}']
+    elif how == 'nest':
+        body = [change, f'match {at} {{', f'    {pat("w")} -> {{', '        mhits += 1',
+                f'        mbeat({got("w")}, {after if after is not None else 0})', '    }',
+                '    MBag.Empty -> mbeat(0, 0)', '}', read]
+    else:
+        body = [change, read]
+    if subject == 'for':
+        L.line('var mround = 0')
+        L.open('for e in gxs')
+        L.open(f'if mround == {i}')
+    L.open(f'match {at}')
+    L.open(f'{pat("v")} ->')
+    L.line('mhits += 1')
+    for x in body:
+        L.line(x)
+    L.close()
+    L.line('MBag.Empty -> mbeat(0, 0)')
+    L.close()
+    if subject == 'for':
+        L.close()
+        L.line('mround += 1')
+        L.close()
+    hits = 2 if how == 'nest' and after is not None else 1
+    L.line(f'mbeat(mhits, {hits})')
+    # the computed index ran once for each time the subject was evaluated
+    L.line(f'mbeat(mcalls, {(2 if how == "nest" else 1) if subject == "computed" else 0})')
+    L.line('return 0')
+    g.tops.append('func mscene(f: func() -> Void) -> Int {\n' + '\n'.join(L.lines) + '\n}')
+    b = Body()
+    b.line(f'mbeat(mscene({"mquiet" if near == "other" else "mchange"}), {i + 1 if how == "ret" else 0})')
+    b.line('println("done")')
+    # With the checker, the function value given to the function that
+    # loops is E0377 for a list and not yet for an array of fixed size or
+    # a bounded vector (#2261): either verdict is taken there, and the run
+    # is checked all the same.
+    g.safe = near is not None or (subject == 'for' and box in ('fixed', 'bounded'))
+    g.must = False
+    return b
+
+
 def area_typeview(g):
     """An arm of a type match whose subject, a local binding, is replaced by
     code the arm cannot see into (#2019). The binding of such an arm is the
@@ -5612,7 +5755,7 @@ OLD = {'life': 5, 'iter': 3, 'consume': 2, 'pinned': 1}
 OWN = {'operand': area_operand, 'chanlocal': area_chanlocal, 'chanreach': area_chanreach,
        'wide': area_wide, 'blocks': area_blocks, 'clash': area_clash, 'values': area_values,
        'elempath': area_elempath, 'hcopy': area_hcopy, 'matchview': area_matchview,
-       'matchheld': area_matchheld, 'typeview': area_typeview, 'ifaceheld': area_ifaceheld,
+       'matchheld': area_matchheld, 'matchmoved': area_matchmoved, 'typeview': area_typeview, 'ifaceheld': area_ifaceheld,
        'typeptr': area_typeptr, 'typefor': area_typefor, 'carried': area_carried,
        'elemwrite': area_elemwrite, 'elemview': area_elemview, 'operandlent': area_operandlent,
        'ifaceowned': area_ifaceowned, 'forkept': area_forkept}

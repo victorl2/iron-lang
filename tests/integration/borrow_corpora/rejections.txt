@@ -23,6 +23,7 @@ tests/integration/match_held/element_get.iron | E0377 | correct-rejection
 tests/integration/match_held/fixed_array_element.iron | E0377 | correct-rejection
 tests/integration/match_held/for_variable.iron | E0377 | correct-rejection
 tests/integration/match_held/function_value.iron | E0377 | correct-rejection
+tests/integration/match_held/get_computed_index.iron | E0377 | correct-rejection
 tests/integration/match_held/handle_released.iron | E0377 | correct-rejection
 tests/integration/match_held/holder_replaced.iron | E0377 | correct-rejection
 tests/integration/match_held/named_like_runtime.iron | E0377 | correct-rejection
@@ -31,6 +32,10 @@ tests/integration/match_held/payload_kinds.iron | E0377 | correct-rejection
 tests/integration/match_held/place_after_store.iron | E0377 | correct-rejection
 tests/integration/match_held/recursion.iron | E0377 | correct-rejection
 tests/integration/match_held/return_in_arm.iron | E0377 | correct-rejection
+tests/integration/match_held/reverse_columns.iron | E0377 | correct-rejection
+tests/integration/match_held/reverse_element.iron | E0377 | correct-rejection
+tests/integration/match_held/reverse_fixed_and_bounded.iron | E0377 | correct-rejection
+tests/integration/match_held/reverse_interface_values.iron | E0377 | correct-rejection
 tests/integration/match_held/same_handle.iron | E0377 | correct-rejection
 tests/integration/match_held/second_handle.iron | E0377 | correct-rejection
 tests/integration/match_held/var_parameter_twice.iron | E0377 | correct-rejection

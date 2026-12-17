@@ -3296,8 +3296,8 @@ of #1538):
 The kind the operand keep leaves out for any place is left out here
 too: an element of a list of interface values (#2033). A value that is
 not copied for a call (an object that owns a list, #2027) is kept by what
-the variable owns, which is what the element owns. A hold of an element of a list does not
-follow `reverse()`, here or for `match xs[i]` (#2195).
+the variable owns, which is what the element owns. A hold of an element of a list follows
+`reverse()`, here and for `match xs[i]` (#2020, below).
 
 Cost, in instructions (callgrind, release build, before and after).
 2000 rounds over 8 elements, with a callee or an arm that assigns a
@@ -3314,7 +3314,8 @@ walk that hands each child to itself and changes a place that is not its
 own (`for c in children { listing(c, depth + 1, out) }` with `out` a
 `var` list it pushes to) copies each subtree once for every level above
 it: 20 walks of a tree of 2047 nodes, 65,325,215 and 169,577,197. A hold
-of the element would cost no copy and is not sound yet (#2195, #2196).
+of the element would cost no copy (#2196; it follows `reverse()` since
+#2020).
 
 The parts:
 
@@ -3621,12 +3622,11 @@ for as long as the place is held:
   interface type), so `prune_match_holds` removes both together and a
   call that is proved quiet pays nothing (`quiet_interface_proved`).
 - A value released at another address than the held one, because the
-  element it lies in was moved inside its buffer by `reverse()` or a
-  sort of a list (#2020), is not parked. What it owns is kept all the
-  same: its strings outlive the call, and the release of a list it owns
-  stops the program at the pin (`operand_interface_element_reversed`,
-  off the unkept list).
-- `remove` and `insert` on a bounded vector shift the elements behind
+  element it lies in was moved inside its buffer, is not parked. Nothing
+  moves a held value in that way now: `reverse()` moves the hold with
+  the value (#2020, see "Elements that change places where they are"
+  below; `operand_interface_element_reversed` runs to its end), and
+  `remove` and `insert` on a bounded vector shift the elements behind
   the index with one `iron_mem_move`, and tell the holds
   (`IRON_MATCH_SHIFTED`, #2045, see "Elements that move inside a bounded
   vector" below): the value is parked where its element went, and
@@ -4136,18 +4136,8 @@ arms that only compute: that loop is back at 38,204,894.
 - the binding of a type match on a local that a closure shares or that is
   a `var` parameter is the local itself, not a copy of its bytes: it has
   a hold of its own kind (#2019, next section);
-- `reverse()` and the sorts move elements inside the buffer without
-  looking at the pin: the matched element is then released at another
-  address (#2020);
-- an element of a list kept in columns (`layout: soa`) has no one
-  address: the element an assignment replaces is put together out of the
-  columns and released from that copy, and nothing follows it there
-  (#2020);
-- a subject read with `get` at a computed index (`xs.get(i + 1)`): the
-  place cannot be read again without running code, so it is not held,
-  and a function value that assigns that element frees what the arm
-  reads (#2020). What a map lends is not held either, and needs no hold:
-  `m.put(k, v)` under the arm stops at the table's pin;
+- what a map lends is not held, and needs no hold: `m.put(k, v)` under
+  the arm stops at the table's pin;
 - the variable of a `for` loop was not held when this was written; it
   is held as the element since #2136
   (`tests/integration/match_held/for_variable.iron`).
@@ -4215,6 +4205,91 @@ element assignment and `clear()` on a vector of three, against each of
 five readers, with the output a model predicts (2215 scenarios) or the
 stop (106 sequences, 30 run), under valgrind with leak checking. Main's
 compiler fails all five programs of it.
+
+### Elements that change places where they are (#2020)
+
+The hold goes by the address of the place, and the pin of a list by the
+address of its buffer. Three things moved a held value to another address,
+or released it from one, without either seeing it. All three read freed
+memory in a default build before the change.
+
+**`reverse()`.** The buffer stays, so the pin does not stop it, and it
+must not: a loop that reverses its list reads valid memory. The reverse
+tells the holds instead (`IRON_MATCH_REVERSED(base, count, size)`,
+`iron_match_reversed_slow` in `iron_heap_track.c`): every armed hold whose
+place lies in the `count` values at `base` moves with its value, from
+index i to count - 1 - i, at the same offset inside the value. A view
+whose binding lies in the value (a `var` parameter given the element)
+moves too, binding and pointer, and the generation of the pointers made
+from it ends, as it does when the value is parked: the old address has
+another value. The view of a `for` variable reads the variable and stays.
+One relaxed load when nothing is held. It is called by
+
+- `Iron_List_<T>_reverse` (both copies in `iron_runtime.h`), through
+  `IRON_LIST_REVERSING`, which also stops when an interface value in the
+  range is the receiver of a running method (the method would go on with
+  the bytes of another implementor; a fixed array and a bounded vector
+  already stopped there, #2105) and ends the pointers made into the
+  payloads of the values (`iron_payload_replaced`). The three are behind
+  one test of three counters, and out of line
+  (`iron_list_reversing_slow`): a reverse with nothing pinned, pointed
+  into or held costs 11 instructions more than before (callgrind,
+  `--release`, a million reverses each of a list of 8 integers and of a
+  list of 4 enum values: 111,205,206 instructions before, 133,205,209
+  after);
+- the reverse of a fixed array and of a bounded vector (`emit_bvec_method`,
+  `emit_c.c`), for an element type that can be or hold a held place
+  (`elem_holds_place`);
+- the reverse of a list kept in columns (`emit_structs.c`), once for each
+  column, or once for the elements when the list keeps whole elements;
+- the reverse of a list of interface values (`emit_split.c`), over the
+  order index: the entry of an element in it is the address its hold goes
+  by.
+
+The sorts need nothing: `sort` exists for numbers and `String` elements
+only (`typecheck.c`), neither is held by its place, and no place lies
+inside one. A sort of anything else has to tell the holds where each
+element went before it is added.
+
+**The assignment of an element of a list kept in columns.** The old
+element is put together out of the columns into `__old_elem` and released
+from there. `$match_moved` is now emitted for it as
+`Iron_List_<T>_moved(list, i, &__old_elem)`, which moves the holds member
+by member, each from its address in its column (`IRON_MATCH_MOVED` per
+member; one call for the element when the list keeps whole elements).
+
+**A subject whose place has a computed index inside it.** The place of
+the subject is written a second time in two cases, and neither was done
+when an index on the way would have run twice. `xs.get(i + 1)` hands the
+element out by value, and its hold is taken on `xs[i + 1]`: it was not
+held. The lists a subject is read out of are pinned for the arm
+(`match_subject_lists`), each evaluated again where the subject was: the
+list of `gs[f()].rows[0]` is `gs[f()].rows`, and it was not pinned, so a
+`remove` under the arm moved the matched element away from its hold. The
+index is now evaluated once, before the subject, into a binding
+(`__match_at`, `match_subject_index_once`), and the subject, its lists and
+its place are written with the binding. This is done only for a match
+whose arm views a payload and whose subject has a `get` at a computed
+index, or a computed index below another step into a list
+(`match_subject_computes_inner_index`); `xs[i + 1]` alone is left as it
+was, since its list is named without the index and its place is the
+subject itself. The steps of the place may be `get`s themselves
+(`gs.get(i).rows.get(k)`), and `get_unchecked` names its own place, as an
+index does. The indexes run in the order they are written; the lists
+between them are read after them, which only reads.
+
+Evidence: `tests/integration/match_held/reverse_element`,
+`reverse_fixed_and_bounded`, `reverse_columns`, `reverse_interface_values`
+and `get_computed_index` (each reads freed memory, or stops at a pin it
+should not meet, built by the compiler before the change; clean under
+valgrind after, default and `--release`),
+`iface_payload_pointer/receiver_list_reversed` (printed a field of the
+other implementor before; stops now),
+`compile_fail/borrow/match_view_pinned_computed_index` (read freed memory
+before; stops at the pin now), the unit tests of the table
+(`test_runtime_match_hold`), and the generated test's `matchmoved` area
+(`prog_fuzz_borrow_matchmoved`, seeds 1-150 under valgrind: 51 of the 150
+programs fail built by the compiler before the change, none after).
 
 ### The view an arm of a type match has of its subject (#2019)
 
@@ -4319,12 +4394,10 @@ forms, by whether the element has an address:
   arm ends, and the arm goes on reading the variable, whose bytes stay
   those of a live value. Nothing is copied and the pointer of the arm
   never moves. If the element was moved inside its container before the
-  assignment by `reverse()` (#2020), the hold parks the value that now
-  lies at the address: its release is only later than it had to be, and
-  the arm never reads it. That is why this form and not a view that
-  follows the parked value is used here: a view that follows would read
-  another element as the type the arm matched. A bounded vector's
-  `remove` and `insert` move the hold with the element (#2045). An
+  assignment, the hold goes with it and parks the value at the address
+  the element went to: `reverse()` (#2020), and a bounded vector's
+  `remove` and `insert` (#2045). The arm reads the variable all along,
+  never the element. An
   array of fixed size or a bounded vector is read by the loop out of a
   copy of its own, so the place is the storage the loop's list names,
   where reading that again only reads (`match_place_reads_only`);
@@ -4370,8 +4443,6 @@ What this does not reach, each accepted by a default build as before:
   element out of the copy the loop took when it started (#2136);
 - a method of the element that replaces a part of it in place, called
   through the interface by a function the arm calls (#2135);
-- `reverse()` of the list under the arm, which moves the element away
-  from its hold (#2195); a list of interface values stops at the pin;
 - a library that assigns an element of a list of interface values the
   program views: the two are separate builds and the library's
   `Iron_SplitList_<I>_set` has no parking text unless the library itself
