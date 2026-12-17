@@ -503,6 +503,7 @@ test test_void_positions 2.62
 test test_weak_rc_atomic_ordering 0.01
 test test_weak_rc_layout 0.01
 test test_weak_rc_upgrade_race 3.63
+test test_weak_rc_upgrade_race_one_processor 0.28
 test test_web_await_check 0.01
 test test_web_main_loop_split 0.02
 test test_web_top_level_loader_check 0.00
