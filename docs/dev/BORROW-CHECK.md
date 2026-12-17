@@ -2702,7 +2702,7 @@ of #1538):
 The kinds the operand keep leaves out for any place are left out here
 too: an object that owns a list or a map (#2027), an element of a list
 of interface values (#2033). A hold of an element of a list does not
-follow `reverse()`, here or for `match xs[i]` (#2193).
+follow `reverse()`, here or for `match xs[i]` (#2195).
 
 Cost, in instructions (callgrind, release build, before and after).
 2000 rounds over 8 elements, with a callee or an arm that assigns a
@@ -2719,7 +2719,7 @@ walk that hands each child to itself and changes a place that is not its
 own (`for c in children { listing(c, depth + 1, out) }` with `out` a
 `var` list it pushes to) copies each subtree once for every level above
 it: 20 walks of a tree of 2047 nodes, 65,325,215 and 169,577,197. A hold
-of the element would cost no copy and is not sound yet (#2193, #2194).
+of the element would cost no copy and is not sound yet (#2195, #2196).
 
 The parts:
 
