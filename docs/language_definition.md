@@ -4372,8 +4372,9 @@ copies it.
 | a list, a map, a set | the empty collection | usable; `x` is any mutable place (9.3, 9.10) |
 | a task handle | an ended handle | consumed (7.1) |
 | an interface value; an object or a tuple that is `nocopy` or holds a list, an interface value or a `nocopy` part; an optional of one of these | nothing | moved: `x` is a local binding, and it cannot be used until it is assigned again |
+| an optional of one of the types of the row above, where `x` is a field, an element of a list, a `var` parameter or a `var` global | `null` | usable: it holds `null` |
 
-For the types of the last row `x` must be a local binding of the function,
+For the types of the third row `x` must be a local binding of the function,
 declared with `val` or `var`. The move ends the binding: any later use is
 `E0337` until the binding is assigned again (which needs a `var`). An
 optional local is moved whole (`val t = o.take()` has the type of `o`) or,
@@ -4438,15 +4439,99 @@ func main() {
 2 true 16
 ```
 
+**A place that can hold `null`.** A value kept in a field, in an element
+of a list, in a `var` parameter or in a global cannot be moved as a local
+binding is: the place goes on existing after the move. When its type is
+optional, `take()` moves the value out and leaves `null` there. The place
+must be one an assignment could write (`p.take()` is accepted exactly
+where `p = null` is): a field of `self` in a method that is not `readonly`
+or `pure`, a field or an element reached from a `var` binding or a `var`
+parameter, a `var` global. The result has the type of the place, `T?`;
+where a `null` test narrowed the place it is the value the test found, of
+type `T`, and the narrowing ends at the `take()`, since the place then
+holds `null`.
+
+```iron
+interface Order {
+    readonly func id() -> Int
+}
+
+object Limit impl Order {
+    val n: Int
+    readonly func id() -> Int {
+        return self.n
+    }
+}
+
+object Desk {
+    var pending: Order?
+    var book: [Order]
+    init() {
+        self.pending = Limit(1)
+        self.book = []
+    }
+    func file() {
+        if self.pending != null {
+            self.book.push(self.pending.take())
+        }
+    }
+    func release() -> Order? {
+        return self.pending.take()
+    }
+}
+
+func claim(var slot: Order?, var into: [Order]) {
+    if slot != null {
+        into.push(slot.take())
+    }
+}
+
+func main() {
+    var desk = Desk()
+    desk.file()
+    println("{desk.book.len()} {desk.pending == null}")
+    desk.pending = Limit(2)
+    claim(desk.pending, desk.book)
+    var slots: [Order?] = [Limit(3), null]
+    val third = slots[0].take()
+    println("{desk.book.len()} {desk.release() == null} {third != null} {slots[0] == null}")
+}
+```
+
+```output
+1 true
+2 true true true
+```
+
+Every rule that applies to the assignment `p = null` applies to
+`p.take()` in the same way, in every mode: the thread rule (6.9.8), a view
+of a list inside the place (`E0370`), an element of the list a `for` loop
+is running over (`E0377` in every build), an operand of the same operation
+that is still being read (`E0377` with the borrow checker on). One thing differs when
+the program runs without the borrow checker. An assignment to a place
+whose value an operation is still reading keeps the old value alive until
+the operation ends (6.8); a value that moved to a new owner cannot be kept
+in that way, so such a `take()` stops the program with
+`take() of a value that is in use`.
+
 A `take()` that cannot be written is `E0338`:
 
-- on a parameter: a parameter is lent, the caller owns the value and
-  drops it. Write `p.copy()`;
-- on a field or an element: the object or the list would go on existing
-  with a part that holds nothing. Take the whole binding, move an element
-  out with `pop()` or `remove()`, or write a copy;
+- on a parameter that is not a `var` parameter of an optional type: a
+  parameter is lent, the caller owns the value and drops it. Write
+  `p.copy()`;
+- on a field, an element or a global whose type is not optional: the
+  object or the list would go on existing with a part that holds nothing.
+  Declare the place as an optional and take from that, take the whole
+  binding, move an element out with `pop()` or `remove()`, or write a
+  copy;
+- on an optional place that cannot be assigned where the `take()` is
+  written: a field of a `val` binding or of a parameter that is not
+  `var`, a field of `self` in a `readonly` or `pure` method, a `val`
+  global;
+- on a `Mutex`, an `RwLock`, a channel or another resource of the
+  runtime, optional or not: it stays where it was made;
 - on a binding that views a value owned elsewhere: a `for` variable, a
-  `match` payload, a binding narrowed by `is`, `self`, a global, a part of
+  `match` payload, a binding narrowed by `is`, `self`, a part of
   a destructuring `val`;
 - on a binding that a closure or a `spawn` body mentions, and, inside a
   closure, a `spawn` body, the body of a parallel loop or a deferred
@@ -10436,7 +10521,7 @@ codes cited in this manual:
 | E0335 | `break` / `continue` outside a loop, in a lambda, `defer` or `spawn` body inside one, or in a `parallel` loop |
 | E0336 | `return` inside a `defer` body |
 | <!-- unreleased -->E0337 | a local binding used after `take()` moved its value out, on every path or on some (6.8.1)<!-- /unreleased --> |
-| <!-- unreleased -->E0338 | `take()` of a value that cannot be moved from where it is: a parameter, a field, an element, a view, a global, a binding a closure or a pointer shares (6.8.1)<!-- /unreleased --> |
+| <!-- unreleased -->E0338 | `take()` of a value that cannot be moved from where it is: a parameter, a view, a binding a closure or a pointer shares, a field, an element or a global that is not optional or cannot be assigned there (6.8.1)<!-- /unreleased --> |
 | <!-- unreleased -->E0340, E0341 | `try` on a value that is not a `Result`; `try` on an optional (9.1.2)<!-- /unreleased --> |
 | <!-- unreleased -->E0342 | `try` where the error has nowhere to go: the function (the innermost lambda) does not return a `Result`, or it is `main`, an `init`, `drop` or `copy` body, a `spawn` or `parallel for` body, or a global's initializer (9.1.2)<!-- /unreleased --> |
 | <!-- unreleased -->E0343, E0344 | `try` on a `Result` whose error type is not the one the function returns; `try` in a `defer` body (9.1.2)<!-- /unreleased --> |

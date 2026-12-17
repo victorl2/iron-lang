@@ -109,6 +109,36 @@ func eat(n: Int) {
 }
 '''
 
+# The `takes` writing (#1473): a Cell also keeps an optional value that is
+# never copied implicitly, and a direct write of the cell is the take of
+# it (`eat_tag(c.tag.take())`), which leaves null there. A take of an
+# optional place is a write of the place, so the run, its races and the
+# documented verdict are those of the program that assigns `c.v`.
+TAKES_PRELUDE = PRELUDE.replace('''object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+''', '''object Tag {
+    var marks: [Int]
+    init() {
+        self.marks = [1]
+    }
+}
+
+func eat_tag(t: Tag?) {
+}
+
+object Cell {
+    var v: Int
+    var tag: Tag?
+    init(v: Int) {
+        self.v = v
+        self.tag = Tag()
+    }
+''')
+assert TAKES_PRELUDE != PRELUDE
+
 HELPERS = {
     'parcel': 'object Parcel { val c: shared Cell }\n',
     'global_read': """var global_cell = Cell(0)
@@ -467,6 +497,8 @@ class Prog:
             setattr(p, k, v)
         if hasattr(self, 'tags'):
             p.tags = self.tags
+        if getattr(self, 'takes', False) and 'takes' not in changes:
+            p.takes = True
         return p
 
     def global_kinds(self):
@@ -504,8 +536,12 @@ def _deep(value):
     return '[' * DEEP + value + ']' * DEEP
 
 
-def _acc_lines(form, name, rw, uid, deep=False):
+def _acc_lines(form, name, rw, uid, deep=False, takes=False):
     w = rw == 'w'
+    if takes and w and form in ('direct', 'g:direct', 'field', 'elem'):
+        place = {'direct': f'{name}.tag', 'g:direct': f'{name}.tag', 'field': f'{name}.c.tag',
+                 'elem': f'{name}[0].tag'}[form]
+        return [f'eat_tag({place}.take())']
     if form in OBJECT_FORMS:
         write, read = OBJECT_FORMS[form]
         return [(write if w else read).format(n=name)]
@@ -842,7 +878,7 @@ def _global_verdict(prog, lines):
 def render(prog):
     """The program as Iron source, and the line of every statement (by
     identity of its tuple)."""
-    out = PRELUDE.split('\n')
+    out = (TAKES_PRELUDE if getattr(prog, 'takes', False) else PRELUDE).split('\n')
 
     def helpers(stmts):
         for s in stmts:
@@ -896,7 +932,8 @@ def render(prog):
                     out.append(pad + _decl_line(s[1], s[2], s[3], prog.handles))
             elif k == 'acc':
                 uid[0] += 1
-                out.extend(pad + ln for ln in _acc_lines(s[1], s[2], s[3], uid[0], prog.deep))
+                out.extend(pad + ln for ln in _acc_lines(s[1], s[2], s[3], uid[0], prog.deep,
+                                                         getattr(prog, 'takes', False)))
             elif k == 'spawn':
                 uid[0] += 1
                 head = f'val {s[1]} = ' if s[1] else ''

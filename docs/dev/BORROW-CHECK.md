@@ -3541,8 +3541,9 @@ borrow rule and runs on every build: the flow of moved bindings (E0337),
 and the places a `take()` may not be written (E0338: a binding a closure,
 a task or a pointer shares, an expression that already read the binding,
 a `for` loop over the binding or a part of it). A parameter, a field, an
-element and a global cannot be taken from, so no summary has to say that
-a callee moved something out of its caller's storage.
+element and a global that is not optional cannot be taken from, so no
+summary has to say that a callee moved something out of its caller's
+storage.
 
 For the rules here a `take()` is a write of the whole place:
 
@@ -3556,9 +3557,63 @@ For the rules here a `take()` is a write of the whole place:
 A `take()` that `typecheck.c` rejected is marked `take_rejected`: it moves
 nothing, and no rule reads it as an unknown method.
 
-Not done: the reference models and the generators do not write `take()`
-of these types, so the table above is held by fixed fixtures only
+Not done: `borrow_model.py` does not write `take()` of a local binding,
+so the table above is held by fixed fixtures only
 (`tests/compile_fail/take_*`, `tests/integration/v4/regressions/take_*`).
+
+### A `take()` of an optional place is a call (#1473)
+
+`p.take()` where `p` is a field, an element, a `var` parameter or a `var`
+global of type `T?` (T never copied implicitly) leaves `null` in `p`. No
+analysis learned a new kind of write for it. `check_value_take` in
+`typecheck.c` rewrites the method call in place into a call of a prelude
+function (`src/stdlib/result.iron`), as `rewrite_result_method` does for
+the methods of `Result`:
+
+```
+func __opt_take[T](var __taken_place: T?) -> T?        -- the place as it is
+func __opt_take_some[T](var __taken_place: T?) -> T    -- inside a null test
+```
+
+The callee ident keeps `result_method == "take"` (the generic redirect
+copies it to the instance's ident), which is how a pass tells this call
+from one the program wrote. The place is an ordinary `var` argument
+(`is_var_arg`), so the summaries, the operand rule, B1, B3, the thread
+rule and the view check read a write of the place through a `var`
+parameter, which they already understood. What had to be taught:
+
+| Where | What |
+|---|---|
+| `typecheck.c`, `IRON_NODE_CALL` | the call ends the narrowing of its argument (by name and by path), and `narrowing_kill_assigned_in` counts it as an assignment in a loop body. A body is checked twice (generic bodies more often), so this is done at the rewritten call and not where the rewrite happens |
+| `borrow_structural.c`, `direct_change` | the call is the statement's own write of the place, so the every-build rule for an element of the list a `for` loop is over (#1538) fires, as it does for `xs[i] = null`. A write by a callee the program wrote is still only seen with the checker on (#2136) |
+| `view_check.c` | the diagnostic says "take() from" |
+| `borrow_threads.c` | nothing for the take itself; the generator's `--takes` writing found that a `var` argument reached through a handle in a field was not a write there (#2168) |
+
+The one primitive is the `__taken_place.take()` in the two bodies:
+`moves_place` on the method call, set only for that parameter name in a
+standard library file. It lowers to `$take` on the parameter's slot (a
+bitwise move with no copy and no drop) followed by `$take_check`, which
+emits `IRON_TAKE_CHECK(place, size)`.
+
+**Why a run-time stop.** An assignment to a place whose old value an
+operation is still reading parks the old value until the operation ends
+(the hold registry of `iron_heap_track.c`, #1522). A take cannot: the
+value now has another owner, which frees it when it likes. So
+`IRON_TAKE_CHECK` asks the registry whether an armed hold lies inside the
+place (`iron_match_held_in`) and stops the program
+(`iron_take_held_panic`, `take_in_use`) instead of letting the reader go
+on with freed memory. With the checker on the same programs are E0377.
+
+**The gate** (`tests/integration/take_place`, `test_take_place_gate`):
+each case is one program written three ways, `P.take()`, `P = null` and
+`wipe(P)` for a `func wipe(var p: T?)` the program declares. The three
+must get the same verdict (codes and lines) in default, on and strict, and
+the accepted ones the same output under valgrind with no error.
+`differences.txt` lists the cases where they do not, each with its reason;
+an unlisted difference and a listed one that no longer occurs both fail.
+The thread generator's `--takes` writing does the same for the thread
+rule: every direct write of the shared object is a take of an optional
+field, against the same model verdict.
 
 ### `try` is an exit in the middle of an expression (#2037)
 
