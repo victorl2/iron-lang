@@ -3,7 +3,8 @@
 subnormals, the largest double, infinities, NaN, halfway cases for round,
 arguments outside the domain), the constants, seed determinism and the
 ranges of random / random_int (inclusive at both ends, also the full Int
-range and an empty range) / random_float; Time clocks (monotonic, sleep,
+range) / random_float (also bounds whose difference overflows), and the
+panic for a reversed range or a bound that is not finite; Time clocks (monotonic, sleep,
 since), Timer on edge durations and updates, Duration factories at the
 Int limits; Hint.black_box; Int / Int32 / Float to_string against the
 interpolated text; Box cells holding values that own memory.
@@ -181,27 +182,25 @@ class MathGen(StdGen):
                 hi = max(I64MIN, min(I64MAX, lo + span))
             if r.random() < 0.1:
                 lo, hi = I64MIN, I64MAX
-            if r.random() < 0.1:
+            if hi < lo:
                 lo, hi = hi, lo
             ok, lo_hit, hi_hit = self.fresh('ok'), self.fresh('lh'), self.fresh('hh')
             n = 400
             code += [f'Math.seed({iexpr(seed)})', f'var {ok} = true', f'var {lo_hit} = false',
                      f'var {hi_hit} = false', f'for i in range({n}) {{',
                      f'    val x = Math.random_int({iexpr(lo)}, {iexpr(hi)})',
-                     f'    if x < {iexpr(min(lo, hi))} or x > {iexpr(max(lo, hi))} {{',
+                     f'    if x < {iexpr(lo)} or x > {iexpr(hi)} {{',
                      f'        {ok} = false', '    }',
                      f'    if x == {iexpr(lo)} {{', f'        {lo_hit} = true', '    }',
                      f'    if x == {iexpr(hi)} {{', f'        {hi_hit} = true', '    }', '}']
-            if hi < lo:
-                # an empty range gives min (documented)
-                self.raw(code, out, [ok, lo_hit, hi_hit], ['true', 'true', 'false'])
-            elif hi - lo <= 3:
+            if hi - lo <= 3:
                 self.raw(code, out, [ok, lo_hit, hi_hit], ['true', 'true', 'true'])
             else:
                 self.raw(code, out, [ok], ['true'])
         else:
-            lo, hi = sorted([r.choice([0.0, -1.0, 1.0, 1e-300, 1e300, -1e300, 0.5, 2.0]),
-                             r.choice([0.0, -1.0, 1.0, 1e-300, 1e300, 0.5, 2.0, 10.0])])
+            # 1.7e308 on both sides: max - min is larger than any Float
+            lo, hi = sorted([r.choice([0.0, -1.0, 1.0, 1e-300, 1e300, -1e300, 0.5, 2.0, -1.7e308]),
+                             r.choice([0.0, -1.0, 1.0, 1e-300, 1e300, 0.5, 2.0, 10.0, 1.7e308])])
             ok = self.fresh('ok')
             code += [f'Math.seed({iexpr(seed)})', f'var {ok} = true', 'for i in range(500) {',
                      f'    val x = Math.random_float({fexpr(lo)}, {fexpr(hi)})',
@@ -330,12 +329,33 @@ class MathGen(StdGen):
         return Probe([f'val {b}: Box[Int] = Box.null()', f'val p = {b}.unwrap()'], [],
                      panic='unwrap() on null Box')
 
+    def p_random_range(self):
+        """A range random_int or random_float refuses (#1875): max below
+        min, or a Float bound that is NaN or infinite."""
+        r = self.r
+        v = self.fresh('rr')
+        if r.random() < 0.5:
+            lo = r.choice(INTS + [r.randint(-5, 5)])
+            hi = r.choice([lo - 1, lo - 1000, I64MIN])
+            if hi < I64MIN or hi >= lo:
+                lo, hi = I64MAX, I64MIN
+            return Probe([f'val {v} = Math.random_int({iexpr(lo)}, {iexpr(hi)})'], [],
+                         panic='random_int with max below min')
+        lo, hi = r.choice([(1.0, 0.0), (0.5, 0.25), (-1.0, -2.0), (1e300, -1e300), (1e-300, 0.0),
+                           (math.nan, 1.0), (0.0, math.nan), (math.nan, math.nan),
+                           (0.0, math.inf), (-math.inf, 0.0), (-math.inf, math.inf),
+                           (math.inf, -math.inf)])
+        finite = math.isfinite(lo) and math.isfinite(hi)
+        return Probe([f'val {v} = Math.random_float({fexpr(lo)}, {fexpr(hi)})'], [],
+                     panic='random_float with max below min' if finite
+                     else 'random_float with a bound that is not a finite number')
+
     def probe_kinds(self):
         return [(8, self.p_math), (1, self.p_const), (4, self.p_random), (2, self.p_clock),
                 (3, self.p_timer), (2, self.p_duration), (3, self.p_tostring), (2, self.p_box)]
 
     def panic_kinds(self):
-        return [self.p_box_null_unwrap]
+        return [self.p_box_null_unwrap, self.p_random_range]
 
 
 def generate(rng):

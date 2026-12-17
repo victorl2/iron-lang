@@ -9358,9 +9358,15 @@ functions `sin`, `cos`, `tan`, `asin`, `acos`, `sqrt`, `floor`, `ceil`,
 `round`, `log`, `log2`, `exp` (all `(x: Float) -> Float`), `atan2(y, x)`,
 `pow(base, exp)`, `hypot(a, b)`, `lerp(a, b, t)` (`Float` arguments and
 results), `sign(x: Float) -> Int`, `random() -> Float` in `[0, 1)`,
-`random_float(min, max) -> Float`, `random_int(min: Int, max: Int) -> Int`
-(inclusive at both ends, over any range including all of `Int`; `min` when
-`max < min`) and `seed(n: Int)`. The functions are the platform C
+`random_float(min, max) -> Float`<!-- unreleased --> in `[min, max]`<!-- /unreleased -->, `random_int(min: Int, max: Int) -> Int`
+(inclusive at both ends, over any range including all of `Int`<!-- unreleased -->) and `seed(n: Int)`. A range of one value (`max == min`) gives that value.
+A reversed range is a mistake of the program and a panic, never a draw:
+`random_int` with `max < min` stops with "random_int with max below min",
+`random_float` with `max < min` with "random_float with max below min", and
+`random_float` with a bound that is NaN or infinite with "random_float
+with a bound that is not a finite number"; each names the line of the call
+and both bounds. The other functions are the platform C<!-- /unreleased --><!-- released: ; `min` when
+`max < min`) and `seed(n: Int)`. The functions are the platform C -->
 library's: `round` rounds halfway cases away from zero, a result outside a
 function's domain is NaN (`sqrt(-1.0)`), and `sign(NaN)` is `0`. After
 `seed(n)` the sequence is the same on every run.

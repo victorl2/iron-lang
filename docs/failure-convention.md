@@ -71,14 +71,14 @@ of range apart.
 ## Every operation of the standard library that can fail
 
 Number parsing, `io` and `FileHandle.open` follow the rule (#1868), and
-so do `net` (#1879), `http` (#1881), `websocket` (#1882), `json` (#1884)
-and `String`, the views and `Map` (#1874). Every
+so do `net` (#1879), `http` (#1881), `websocket` (#1882), `json` (#1884),
+`String`, the views and `Map` (#1874), and `Math` (#1875). Every
 other module reports failure as it did before, and has an issue that
 lists what changes and what its error must keep; the "Status" column of
 the summary names it. The "Under the rule" column of each table is the
 proposal that issue starts from, not a decision.
 
-Each table lists the operations of one module that can fail or report absence: the signature as declared, how failure is reported today, whether that follows the rule, and the form under the rule. "Borderline" marks a case the rule does not settle by itself (`-1` where an index is expected, a failure that is deliberately ignored); borderline rows are counted under "do not". A family of operations that behave alike is one row with its count. "Not determined" marks what was not established from the code; the tables were established by reading the code; only the rows of the converted modules (number parsing, `io`, `FileHandle`, `net`, `http`, `websocket`) are also covered by tests.
+Each table lists the operations of one module that can fail or report absence: the signature as declared, how failure is reported today, whether that follows the rule, and the form under the rule. "Borderline" marks a case the rule does not settle by itself (`-1` where an index is expected, a failure that is deliberately ignored); borderline rows are counted under "do not". A family of operations that behave alike is one row with its count. "Not determined" marks what was not established from the code; the tables were established by reading the code; only the rows of the converted modules (number parsing, `io`, `FileHandle`, `net`, `http`, `websocket`, `Math`) are also covered by tests.
 
 ### Summary
 
@@ -86,7 +86,7 @@ Each table lists the operations of one module that can fail or report absence: t
 |---|---|---|---|---|---|
 | Core types (String, views, lists, Map, Set, scalars, Box, Ptr, Arena, built-ins) | 81 | 76 | 5 | 5 | converted; the 5 borderline rows are left as they are on purpose |
 | IO and FileHandle | 18 | 15 | 3 | 3 | converted |
-| Math | 9 | 6 | 3 | 2 | not converted: #1875 |
+| Math | 9 | 8 | 1 | 1 | converted; the borderline row (`sign` of NaN) is left as it is on purpose |
 | Time | 8 | 0 | 8 | 3 | not converted: #1877 |
 | OS (process environment) | 6 | 2 | 4 | 2 | not converted: #1876 |
 | Log | 4 | 0 | 4 | 4 | left as it is (each row ignores a failed write to stderr on purpose) |
@@ -105,7 +105,7 @@ Each table lists the operations of one module that can fail or report absence: t
 | Raylib | 180 | 2 | 178 | 53 | not converted: #1888 |
 | ml | 3384 | 24 | 3360 | 27 | not converted: #1889 |
 | SIMD | 5 | 5 | 0 | 0 | nothing to convert |
-| Total (TLS not added) | 3933 | 255 | 3678 | 149 | |
+| Total (TLS not added) | 3933 | 257 | 3676 | 148 | |
 
 Of the 3360 ml operations that do not follow the rule, 3090 are the generated operators of `ml_ops.iron`, and almost all 3360 fail it in form only: they return the module's own `MlResult[T]` or `MlError?`, where a failure is already a separate case.
 
@@ -238,16 +238,16 @@ The 3 are borderline (`file_exists`, `is_dir`, `FileHandle.close`). The module i
 
 ### Math (`src/stdlib/math.iron`, `src/stdlib/iron_math.c`)
 
-Fallible operations: 9. Follow the rule: 6. Do not: 3.
+Fallible operations: 9. Follow the rule: 8. Do not: 1.
 
-Of the 3, 2 are borderline (`random_float`, `sign`) and 1 is a plain violation (`random_int`). The functions are the C library's, called without any check of the argument.
+Converted (#1875). The 1 is borderline and stays as it is: `sign` of NaN. The functions are the C library's and pass NaN and infinity through; the two that draw from a range check it, and a range that cannot be drawn from is a panic that reports the Iron file and line of the call and both bounds (`iron: random_int with max below min`, `iron: random_float with max below min`, `iron: random_float with a bound that is not a finite number`). No function of the module returns a `Result` or a `T?`: nothing here fails for a reason the caller could not have ruled out.
 
 | Operation | Failure today | Verdict | Under the rule |
 |---|---|---|---|
 | `readonly func sqrt(x: Float) -> Float`, `readonly func asin(x: Float) -> Float`, `readonly func acos(x: Float) -> Float`, `readonly func log(x: Float) -> Float`, `readonly func log2(x: Float) -> Float`, `readonly func pow(base: Float, exp: Float) -> Float` (6) | NaN outside the domain (`sqrt` and `log` of a negative number, `asin` and `acos` outside -1..1, `pow` of a negative base with a fractional exponent); negative infinity for `log(0.0)`; infinity on overflow. No panic. | fine: NaN and infinity are the IEEE 754 results and are not values a success can have | unchanged |
-| `readonly func random_int(min: Int, max: Int) -> Int` | `min` when `max < min` (`iron_math.c:51`). | violates: failure is a valid success value (a reversed range is a caller error and reads as a draw) | signature unchanged; panic when `max < min` |
-| `readonly func random_float(min: Float, max: Float) -> Float` | No check: with `min > max` the result lies between `max` and `min`; NaN bounds give NaN (`iron_math.c:112`). | borderline: a reversed range is not reported | signature unchanged; panic when `max < min` |
-| `readonly func sign(x: Float) -> Int` | 0 for NaN, the same value as for 0.0 (`iron_math.c:115`). | borderline: NaN reads as a valid sign | unchanged |
+| `readonly func random_int(min: Int, max: Int) -> Int` | Converted (#1875). Panic `iron: random_int with max below min` with the Iron line and both bounds (`iron_panic_random_int_range` in `iron_panic.c`); it used to answer `min`. `max == min` gives `min`. | fine: panic on a broken invariant | unchanged |
+| `readonly func random_float(min: Float, max: Float) -> Float` | Converted (#1875). Panic `iron: random_float with max below min`, or `iron: random_float with a bound that is not a finite number` for a NaN or infinite bound, with the Iron line and both bounds (`iron_panic_random_float_range` in `iron_panic.c`); it used to give a value between `max` and `min`, NaN or infinity. The result is in `[min, max]`, also when `max - min` is larger than any `Float` (it used to be infinity then). `max == min` gives `min`. | fine: panic on a broken invariant | unchanged |
+| `readonly func sign(x: Float) -> Int` | 0 for NaN, the same value as for 0.0 (`Iron_math_sign` in `iron_math.c`); the manual says so (section 9.4). Left as it is: every other function of the module passes NaN through, and an `Int` has no value to pass it through as. | borderline: NaN reads as a valid sign | unchanged |
 
 ### Time (`src/stdlib/time.iron`, `src/stdlib/iron_time.c`)
 

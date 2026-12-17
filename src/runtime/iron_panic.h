@@ -71,6 +71,14 @@ void iron_panic_repeat_count(const char *site_file, int site_line, int64_t count
 __attribute__((noreturn))
 #endif
 void iron_panic_byte_value(const char *site_file, int site_line, int64_t value);
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noreturn))
+#endif
+void iron_panic_random_int_range(const char *site_file, int site_line, int64_t min, int64_t max);
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noreturn))
+#endif
+void iron_panic_random_float_range(const char *site_file, int site_line, double min, double max);
 
 /* Interface `var` parameter boundary: a concrete `var` binding was passed
  * to a `var <Interface>` parameter (the call site wrapped it into a

@@ -3287,6 +3287,15 @@ if(Python3_EXECUTABLE)
                 $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
         set_tests_properties(test_string_failure_convention PROPERTIES
             LABELS "stdlib" TIMEOUT 600 PASS_REGULAR_EXPRESSION "string_failure_convention OK")
+        # Math under the failure convention: the ranges random_int and
+        # random_float accept at their ends, and a panic with the Iron line
+        # and both bounds for a reversed range or a bound that is not a
+        # finite number (#1875).
+        add_test(NAME test_math_failure_convention
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/math_failure_convention.sh
+                $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
+        set_tests_properties(test_math_failure_convention PROPERTIES
+            LABELS "stdlib" TIMEOUT 600 PASS_REGULAR_EXPRESSION "math_failure_convention OK")
         # Map and a missing key: find(key) gives a V? for every value a map
         # copies out and is refused where it has no answer, and get(key)
         # stops the program with the Iron line (#1874).

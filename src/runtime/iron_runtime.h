@@ -1046,6 +1046,18 @@ __attribute__((noreturn))
 #endif
 void iron_panic_byte_value(const char *site_file, int site_line, int64_t value);
 
+/* Math.random_int(min, max) with max below min, and Math.random_float(min,
+ * max) with max below min or a bound that is not a finite number (#1875).
+ * Definitions in iron_panic.c. */
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noreturn))
+#endif
+void iron_panic_random_int_range(const char *site_file, int site_line, int64_t min, int64_t max);
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noreturn))
+#endif
+void iron_panic_random_float_range(const char *site_file, int site_line, double min, double max);
+
 /* The count of a fill(n, v), checked once before anything is allocated: a
  * negative count panics, and a count whose elements cannot be addressed is
  * an allocation failure rather than a size that wraps to a small one. */

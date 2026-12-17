@@ -1,0 +1,50 @@
+-- Every range that Math.random_int and Math.random_float refuse (#1875).
+-- random_int used to answer min for a reversed range, which reads as a
+-- draw; random_float gave a value between max and min, or NaN or infinity
+-- for a bound that is not a finite number. Each is now a panic that names
+-- this file and the line of the call, with both bounds.
+--
+-- math_failure_convention.sh runs the program once per case. A case is a
+-- line that ends in `-- @case NAME | HEADLINE | DETAIL`: the program run
+-- with NAME must print "before", stop with HEADLINE, the line of the case
+-- as its site and DETAIL, and never print "after".
+import math
+
+func pick(n: Int) -> Int {
+    return n
+}
+
+func fpick(x: Float) -> Float {
+    return x
+}
+
+func draw_between(low: Int, high: Int) -> Int {
+    return Math.random_int(low, high)                                       -- @case int_in_function | random_int with max below min | min: 10 max: 9
+}
+
+func main(args: [String]) {
+    val name = args[0]
+    val lowest = -9223372036854775807 - 1
+    val highest = 9223372036854775807
+    val nan = fpick(0.0) / fpick(0.0)
+    val inf = fpick(1.0) / fpick(0.0)
+    var n = 0
+    var x = 0.0
+    println("before")
+    if name == "int_reversed" { n = Math.random_int(pick(5), 3) }           -- @case int_reversed | random_int with max below min | min: 5 max: 3
+    if name == "int_by_one" { n = Math.random_int(pick(1), 0) }             -- @case int_by_one | random_int with max below min | min: 1 max: 0
+    if name == "int_negative" { n = Math.random_int(pick(-3), -4) }         -- @case int_negative | random_int with max below min | min: -3 max: -4
+    if name == "int_widest" { n = Math.random_int(highest, pick(lowest)) }  -- @case int_widest | random_int with max below min | min: 9223372036854775807 max: -9223372036854775808
+    if name == "int_in_function" { n = draw_between(pick(10), 9) }
+    if name == "int_in_text" { println("{Math.random_int(pick(2), 1)}") }   -- @case int_in_text | random_int with max below min | min: 2 max: 1
+    if name == "float_reversed" { x = Math.random_float(fpick(1.0), 0.0) }  -- @case float_reversed | random_float with max below min | min: 1 max: 0
+    if name == "float_fraction" { x = Math.random_float(fpick(0.5), 0.25) } -- @case float_fraction | random_float with max below min | min: 0.5 max: 0.25
+    if name == "float_negative" { x = Math.random_float(fpick(-1.5), -2.0) } -- @case float_negative | random_float with max below min | min: -1.5 max: -2
+    if name == "float_nan_min" { x = Math.random_float(nan, 1.0) }          -- @case float_nan_min | random_float with a bound that is not a finite number | min: nan max: 1
+    if name == "float_nan_max" { x = Math.random_float(fpick(0.0), nan) }   -- @case float_nan_max | random_float with a bound that is not a finite number | min: 0 max: nan
+    if name == "float_nan_both" { x = Math.random_float(nan, nan) }         -- @case float_nan_both | random_float with a bound that is not a finite number | min: nan max: nan
+    if name == "float_inf_max" { x = Math.random_float(fpick(0.0), inf) }   -- @case float_inf_max | random_float with a bound that is not a finite number | min: 0 max: inf
+    if name == "float_inf_min" { x = Math.random_float(0.0 - inf, 0.0) }    -- @case float_inf_min | random_float with a bound that is not a finite number | min: -inf max: 0
+    if name == "float_inf_reversed" { x = Math.random_float(inf, 0.0 - inf) } -- @case float_inf_reversed | random_float with a bound that is not a finite number | min: inf max: -inf
+    println("after {n} {x}")
+}
