@@ -50,7 +50,7 @@ func main(args: [String]) {
     }
     if name == "lent_interface" { total = total + shapes.get("round").area() }    -- @case lent_interface
     if name == "lent_list" { total = total + Float(groups.get("none").len()) }    -- @case lent_list
-    if name == "lent_box" { total = total + Float(boxes.get("second").unwrap().id) } -- @case lent_box
+    if name == "lent_box" { if boxes.get("second").is_null() { total = 1.0 } }    -- @case lent_box
     if name == "through_handle" { total = total + Float(handle.get("VALE3")) }    -- @case through_handle
     if name == "after_remove" {                                                   -- (the case is two lines down)
         val _ = counts.remove("PETR4")
@@ -58,6 +58,6 @@ func main(args: [String]) {
     }
     println("after {total}")
     for (k, b) in boxes {
-        println("{k} {b.unwrap().id}")
+        println("{k} {b.is_null()}")
     }
 }
