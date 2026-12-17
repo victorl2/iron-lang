@@ -8575,6 +8575,15 @@ static bool copy_gives_the_value(TypeCtx *ctx, const Iron_Type *t) {
     }
 }
 
+/* An enum, a fixed array or a bounded vector, or an optional of one: a
+ * value made of parts, whose `copy()` copies each part (#1566). */
+static bool copy_is_made_by_glue(const Iron_Type *t) {
+    if (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+    if (!t) return false;
+    if (t->kind == IRON_TYPE_ENUM) return true;
+    return t->kind == IRON_TYPE_ARRAY && (t->array.size >= 0 || t->array.is_bounded);
+}
+
 static bool reject_narrowed_view_write(TypeCtx *ctx, Iron_Node *root, Iron_Span span);
 static Iron_Type *narrowing_get(TypeCtx *ctx, const char *name);
 static void narrowing_kill(TypeCtx *ctx, const char *name);
@@ -11465,8 +11474,18 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                                                nc == ct, nc, "copy()", NULL);
                     }
                     mc->is_builtin_copy = true;
-                    /* Only an optional list is not copied by naming it. */
-                    mc->is_value_copy = !iron_type_owns_list(ct);
+                    /* The value itself stands for its copy where naming it
+                     * copies it in every position: a number, a string, a
+                     * handle, a function value. An optional list is not
+                     * copied by naming it. Neither is an enum, a fixed
+                     * array or a bounded vector in the positions that lend
+                     * a place (an argument, a receiver, a `match` subject):
+                     * `f(x.copy())` lowered to `f(x)` handed the callee `x`
+                     * itself, so no `copy` block ran and a callee that
+                     * replaced `x` read freed memory in a program every
+                     * mode accepts. Their copy is the copy glue applied to
+                     * the value, as for an object (#1566). */
+                    mc->is_value_copy = !iron_type_owns_list(ct) && !copy_is_made_by_glue(ct);
                     result = ct;
                     mc->resolved_type = result;
                     break;

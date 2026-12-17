@@ -1,0 +1,73 @@
+-- #1566: `x.copy()` of an enum, a fixed array or a bounded vector is a value
+-- of its own wherever it is written. As an argument it was lowered to `x`
+-- itself: the callee was lent the place, no `copy` block ran, and a callee
+-- that replaced `x` went on reading what it had just freed, in a program
+-- that every mode of the checker accepts. Each callee below replaces the
+-- global its argument was copied from and then reads the argument.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+
+interface Shape {
+    readonly func area() -> Int
+}
+
+object Circle impl Shape {
+    val t: String
+    copy {
+        println("copied {self.t}")
+    }
+    readonly func area() -> Int { return self.t.upper().len() }
+}
+
+object Part {
+    val t: String
+    copy {
+        println("copied part {self.t}")
+    }
+}
+
+enum Held {
+    One(Shape),
+    Text(String),
+}
+
+var pair: [Shape; 2] = [Circle(name(1)), Circle(name(2))]
+var few: [Shape; <=2] = [Circle(name(3))]
+var held: Held = Held.One(Circle(name(4)))
+var parts: [Part; 2] = [Part(name(5)), Part(name(6))]
+
+func of_pair(a: [Shape; 2]) -> Int {
+    pair = [Circle(name(10)), Circle(name(11))]
+    return a[0].area() + a[1].area()
+}
+
+func of_few(a: [Shape; <=2]) -> Int {
+    few = [Circle(name(12))]
+    return a[0].area()
+}
+
+func of_held(e: Held) -> Int {
+    held = Held.Text("replaced")
+    match e {
+        Held.One(s) -> { return s.area() }
+        Held.Text(s) -> { return s.len() }
+    }
+}
+
+func of_parts(a: [Part; 2]) -> Int {
+    parts = [Part(name(13)), Part(name(14))]
+    return a[0].t.upper().len() + a[1].t.upper().len()
+}
+
+func main() {
+    println("{of_pair(pair.copy())}")
+    println("{of_few(few.copy())}")
+    println("{of_held(held.copy())}")
+    println("{of_parts(parts.copy())}")
+    match held.copy() {
+        Held.One(s) -> println("one")
+        Held.Text(s) -> println(s)
+    }
+    for s in pair.copy() {
+        println("{s.area()}")
+    }
+}

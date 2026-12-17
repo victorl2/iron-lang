@@ -1671,7 +1671,7 @@ class Gen:
         s1, s2 = self.show(t, v1), self.show(t, v2)
         alts, out = [], []
         how = r.choice(['bind', 'take', 'assign', 'push', 'element', 'map', 'field', 'loop',
-                        'return'])
+                        'return', 'argument'])
         if how == 'bind':
             alts.append((len(code), f'val {y} = {x}', IMPLICIT_COPY))
             code += [f'val {y} = {x}.copy()', f'println({sh}({x}))', f'println({sh}({y}))']
@@ -1721,6 +1721,14 @@ class Gen:
             alts.append((len(code), f'    val {y} = q', IMPLICIT_COPY))
             code += [f'    val {y} = q.copy()', f'    println({sh}({y}))', '}']
             out = [s1, s2]
+        elif how == 'argument':
+            # the copy is a value of its own in the positions that lend a
+            # place: an argument, a `match` subject, a loop's sequence
+            f = self.fresh('shown')
+            self.need('fn ' + f, f'func {f}(a: {ty}) -> String {{\n    return {sh}(a)\n}}')
+            code += [f'println({f}({x}.copy()))', f'println({sh}({x}.copy()))',
+                     f'println({f}({x}))']
+            out = [s1, s1, s1]
         else:
             f = self.fresh('dup')
             self.need('fn ' + f, f'func {f}(a: {ty}) -> {ty} {{\n    return a.copy()\n}}')
