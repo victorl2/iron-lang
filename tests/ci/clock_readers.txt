@@ -29,6 +29,7 @@ tests/integration/debug/debug_panic_smoke.sh 1
 tests/integration/ml/gpu/gpu.iron 4
 tests/integration/ordering/calls_order.iron 1
 tests/integration/result_cache_smoke.sh 1
+tests/integration/time_failure/sleep_signal.iron 9
 tests/integration/v3-archive/smoke_test.iron 1
 tests/integration/v3-archive/test_time.iron 1
 tests/integration/v3-archive/time_additions.iron 2
@@ -67,6 +68,7 @@ tests/unit/test_runtime_elastic_pool.c 4
 tests/unit/test_stdlib_net_dns.c 6
 tests/unit/test_stdlib_net_tcp.c 4
 tests/unit/test_stdlib_net_udp.c 2
+tests/unit/test_stdlib_time_failure.c 4
 tests/unit/test_string_intern_race.c 3
 tests/windows/adapter_imports.c 3
 tests/windows/broker/adapter.c 2

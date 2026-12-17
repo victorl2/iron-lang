@@ -1,10 +1,9 @@
 wall clock after 2024: true true
-monotonic clocks agree: true true
-no sleep for zero or less: true
-a whole sleep without a signal: true
+the monotonic clock does not go back: true
+a sleep of zero or less returns
+a sleep without a signal is whole: true
 no signal yet: 0
 ready
-signal: 15
-the sleep ended early: true
+the sleep ended, signal: 15
 the next sleep is whole: true
 since is not negative: true

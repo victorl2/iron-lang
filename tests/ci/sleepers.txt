@@ -19,6 +19,8 @@ tests/integration/debug/debug_panic_smoke.sh 1
 tests/integration/debug/test_dap_setup.py 1
 tests/integration/foreign_callbacks/adapter.c 2
 tests/integration/ml/data_workers.iron 3
+tests/integration/time_failure/sleep_signal.iron 6
+tests/integration/time_failure_convention.sh 1
 tests/integration/v4/regressions/globals_wait_for_global_pool.iron 2
 tests/integration/v4/regressions/http_close_wakes_accept.iron 1
 tests/integration/v4/regressions/http_failure_causes.iron 1
@@ -54,6 +56,7 @@ tests/unit/test_runtime_elastic_pool.c 1
 tests/unit/test_stdlib_http.c 2
 tests/unit/test_stdlib_net_dns.c 2
 tests/unit/test_stdlib_net_tcp.c 6
+tests/unit/test_stdlib_time_failure.c 1
 tests/unit/test_stdlib_tls.c 2
 tests/unit/test_stdlib_tls_errors.c 4
 tests/unit/test_weak_rc_upgrade_race.c 1

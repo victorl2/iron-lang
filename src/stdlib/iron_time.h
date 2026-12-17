@@ -3,7 +3,6 @@
 
 #include <stdint.h>
 #include <stdbool.h>
-#include <time.h>
 
 /* ── Monotonic time ──────────────────────────────────────────────────────── */
 double  Iron_time_now(void);         /* wall-clock seconds as double */
@@ -17,7 +16,11 @@ double  Iron_time_since(double start); /* elapsed seconds since start */
  * `out`, or stops the program with the clock, errno and its message when
  * the system refuses. Every function above that reads a clock goes through
  * it; it is declared here for the unit test that gives it a clock that
- * does not exist. */
+ * does not exist.
+ *
+ * <time.h> is not included: the generated C of every program includes this
+ * header, and a freestanding build has no such file (test_freestanding). */
+struct timespec;
 void    iron_time_read_clock(int clock_id, struct timespec *out);
 
 /* ── Timer (accumulator style) ───────────────────────────────────────────── */

@@ -6,14 +6,17 @@
 #                       negative time returns at once; a sleep with no
 #                       signal lasts its time; after
 #                       OS.trap_shutdown_signals() a SIGTERM sent to the
-#                       process ends the 30 second sleep of the main thread
-#                       early, the signal is recorded, and the next sleep
+#                       process ends the one hour sleep of the main
+#                       thread, the signal is recorded, and the next sleep
 #                       is a whole one
 #
 # The program is checked with the borrow checker on and strict (no
 # diagnostic allowed), built in debug and with --release, started, sent
-# SIGTERM when it has printed "ready", and its output is compared with the
-# .expected file. That a clock the system refuses stops the program is a
+# SIGTERM when it has printed "ready" and its main thread is asleep (the
+# state in /proc/PID/stat: after "ready" the program blocks nowhere but in
+# the sleep), and its output is compared with the .expected file. Nothing
+# is decided by a length of time: a sleep the signal does not end runs into
+# the limit of the test. That a clock the system refuses stops the program is a
 # unit test (tests/unit/test_stdlib_time_failure.c): no program can make
 # CLOCK_REALTIME or CLOCK_MONOTONIC fail.
 #
@@ -44,6 +47,14 @@ trap cleanup EXIT
 cd "${WORK}"
 ulimit -c 0
 
+# The state of the main thread of a process: R running, S asleep.
+thread_state() {
+    local stat
+    stat="$(cat "/proc/$1/stat" 2> /dev/null)" || return 0
+    stat="${stat##*) }"
+    echo "${stat%% *}"
+}
+
 fail=0
 note() { echo "FAIL: $*"; fail=1; }
 
@@ -66,18 +77,15 @@ for build in debug release; do
     "./sleep_${build}" > out.txt 2> err.txt &
     pid=$!
     ready=0
-    for _ in $(seq 1 200); do
-        if grep -qx "ready" out.txt; then ready=1; break; fi
-        if ! kill -0 "${pid}" 2> /dev/null; then break; fi
-        sleep 0.1
+    while kill -0 "${pid}" 2> /dev/null; do
+        if grep -qx "ready" out.txt && [ "$(thread_state "${pid}")" = "S" ]; then ready=1; break; fi
+        sleep 0.05
     done
     if [ "${ready}" != "1" ]; then
-        note "sleep_signal (${build}): never printed ready"; head -20 out.txt err.txt
-        kill -KILL "${pid}" 2> /dev/null || true; wait "${pid}" 2> /dev/null || true; pid=""
+        note "sleep_signal (${build}): ended before it slept"; head -20 out.txt err.txt
+        wait "${pid}" 2> /dev/null || true; pid=""
         continue
     fi
-    # Let the program reach the sleep: "ready" is written just before it.
-    sleep 0.3
     kill -TERM "${pid}"
     status=0
     wait "${pid}" || status=$?
