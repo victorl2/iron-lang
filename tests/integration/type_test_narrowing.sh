@@ -39,6 +39,18 @@
 #       generated C did not compile.
 #   v4/regressions/global_var_null_check_bound.iron   the form to write
 #       (`val v = g`, then test `v`), run by the regression suite.
+# A null check does not narrow a `var` that a closure captures or a `var`
+# parameter, and does not count for a `var` in a `defer` body; it ends
+# where the binding is given to a `var` parameter of an optional type
+# (#1672, #2161).
+#   v4-fail/regressions/binding_null_check_*.iron     each is rejected in
+#       the three modes with the error named in its first line, and with
+#       the note named in its second line when it has one. Before, the
+#       checker accepted each; the captured, `var` parameter and `defer` programs printed
+#       the value of a null, the `var` argument ones failed in the C
+#       compiler.
+#   type_test_narrowing/accept/binding_null_check_kept.iron   what stays
+#       narrowed, and the forms to write.
 # Usage: type_test_narrowing.sh IRONC_BIN TESTS_DIR
 set -uo pipefail
 IRONC="$1"
@@ -105,6 +117,27 @@ for f in "${TESTS}"/integration/v4-fail/regressions/global_var_null_check_*.iron
 done
 [ "${global_rejected}" -ge 11 ] || fail "only ${global_rejected} rejected global var fixtures found"
 
+binding_rejected=0
+for f in "${TESTS}"/integration/v4-fail/regressions/binding_null_check_*.iron; do
+    want="$(sed -n 's/^-- @expected-error: \(E[0-9]*\).*/\1/p' "${f}" | head -1)"
+    note="$(sed -n 's/^-- @expected-note: \(.*\)$/\1/p' "${f}" | head -1)"
+    [ -n "${want}" ] || fail "no expected error in ${f}"
+    for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
+        out="$("${IRONC}" check "${f}" ${mode} 2>&1)" && fail "accepted (${mode:-default}): ${f}"
+        grep -q "error\[${want}\]" <<< "${out}" || { echo "${out}"; fail "no ${want} (${mode:-default}): ${f}"; }
+        if [ -z "${mode}" ]; then
+            [ "$(grep -c '^error\[' <<< "${out}")" -eq 1 ] ||
+                { echo "${out}"; fail "more than one error (default): ${f}"; }
+        fi
+        if [ -n "${note}" ]; then
+            grep -F -q -- "${note}" <<< "${out}" ||
+                { echo "${out}"; fail "no note \"${note}\" (${mode:-default}): ${f}"; }
+        fi
+    done
+    binding_rejected=$((binding_rejected + 1))
+done
+[ "${binding_rejected}" -ge 18 ] || fail "only ${binding_rejected} rejected binding null check fixtures found"
+
 have_valgrind=0
 command -v valgrind > /dev/null 2>&1 && have_valgrind=1
 accepted=0
@@ -141,4 +174,4 @@ for f in "${dir}"/accept/*.iron "${dir}"/match_form/*.iron; do
 done
 [ "${accepted}" -ge 3 ] || fail "only ${accepted} accepted fixtures found"
 
-echo "type_test_narrowing OK (${rejected} rejected with E0348 in three modes; ${field_rejected} field path fixtures rejected in three modes; ${global_rejected} global var null checks rejected in three modes; ${accepted} accepted (one as the match form) ran clean in two builds)"
+echo "type_test_narrowing OK (${rejected} rejected with E0348 in three modes; ${field_rejected} field path fixtures rejected in three modes; ${global_rejected} global var null checks rejected in three modes; ${binding_rejected} binding null checks rejected in three modes; ${accepted} accepted (one as the match form) ran clean in two builds)"

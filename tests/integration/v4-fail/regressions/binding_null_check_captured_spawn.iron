@@ -1,0 +1,15 @@
+-- @expected-error: E0204
+-- @expected-note: a closure captures this `var`
+-- The body of a `spawn` is a closure (#1672): it may assign the binding
+-- at any moment.
+object P {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+func main() {
+    var p: P? = P(3)
+    spawn("clear") { p = null }
+    if p != null {
+        println("{p.n}")
+    }
+}

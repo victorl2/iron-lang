@@ -1,0 +1,18 @@
+-- @expected-error: E0204
+-- @expected-note: is a `var` parameter
+-- The caller's variable is captured by a closure the function is given
+-- (#1672). Accepted before, and the program printed the value of a null.
+object P {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+func f(var p: P?, g: func() -> Void) {
+    if p != null {
+        g()
+        println("{p.n}")
+    }
+}
+func main() {
+    var p: P? = P(3)
+    f(p, func() { p = null })
+}

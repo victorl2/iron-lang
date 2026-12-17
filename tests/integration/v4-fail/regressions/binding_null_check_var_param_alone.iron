@@ -1,0 +1,16 @@
+-- @expected-error: E0202
+-- @expected-note: is a `var` parameter
+-- The rule is decided by the declaration (#1672): a `var` parameter is
+-- not narrowed even where the block calls nothing. The value is bound to a
+-- `val` and the binding is tested.
+func f(var p: Int?) -> Int {
+    if p != null {
+        return p + 1
+    }
+    p = 0
+    return 0
+}
+func main() {
+    var p: Int? = 3
+    println("{f(p)}")
+}

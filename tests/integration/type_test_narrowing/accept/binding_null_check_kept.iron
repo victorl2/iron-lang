@@ -1,0 +1,143 @@
+-- What the rules of #1672 for a null check of a binding leave alone, and
+-- the forms to write where a check does not count:
+--   a `var` no closure captures stays narrowed across calls;
+--   a `val` a closure captures is narrowed, in the closure and outside;
+--   a `var` a closure captures is bound to a `val`, which is checked;
+--   a `defer` body checks a `var` itself, or reads a `val`;
+--   a `var` parameter is bound to a `val`, which is checked, and is
+--   assigned whole;
+--   a binding given to a `var` parameter of type `P` stays narrowed, one
+--   given to a `var` parameter of type `P?` is checked again after the
+--   call, and the callee receives the variable itself.
+object P {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+object H {
+    var p: P?
+    init() { self.p = P(3) }
+    func go() {
+        if self.p != null {
+            refill(self.p)
+            println("field refilled {self.p == null}")
+        }
+        if self.p != null {
+            wipe(self.p)
+            println("field wiped {self.p == null}")
+        }
+    }
+}
+func wipe(var p: P?) -> Int {
+    p = null
+    return 1
+}
+func bump(var p: P) { p.n += 1 }
+func refill(var p: P?) { if p == null { p = P(9) } }
+func valid(p: P) -> Bool { return p.n > 0 }
+func show(n: Int) { println("shown {n}") }
+func run(f: func() -> Void) { f() }
+
+func captured() {
+    -- No closure captures `a`.
+    var a: P? = null
+    a = P(1)
+    if a != null {
+        show(a.n)
+        run(func() { println("ran") })
+        println("uncaptured {a.n}")
+    }
+    -- A captured `val`.
+    val b: P? = P(2)
+    val read_b = func() {
+        if b != null { println("in closure {b.n}") }
+    }
+    if b != null {
+        read_b()
+        println("captured val {b.n}")
+    }
+    -- A captured `var`: the value is bound and the binding checked.
+    var c: P? = P(3)
+    val clear = func() { c = null }
+    val found = c
+    if found != null {
+        clear()
+        println("bound {found.n} {c == null}")
+    }
+    -- The test itself is as before.
+    if c == null { println("c is null") }
+    val refill_c = func() {
+        val now = c
+        if now == null { c = P(4) }
+    }
+    refill_c()
+    val again = c
+    if again != null { println("refilled {again.n}") }
+}
+
+func deferred() {
+    var d: P? = P(5)
+    val e: P? = P(6)
+    if d != null and e != null {
+        defer {
+            if d != null { println("defer checks {d.n}") } else { println("defer finds null") }
+        }
+        defer { println("defer reads val {e.n}") }
+        println("before {d.n}")
+        d = null
+    }
+}
+
+func arguments() {
+    var p: P? = P(3)
+    if p != null {
+        bump(p)
+        println("bumped {p.n}")
+        refill(p)
+    }
+    if p != null and valid(p) { println("valid {p.n}") }
+    val w = wipe(p)
+    println("wiped {p == null} {w}")
+    refill(p)
+    if p != null { println("refilled {p.n}") }
+    while p != null {
+        println("loop {p.n}")
+        wipe(p)
+    }
+    refill(p)
+    if p == null { return }
+    for j in range(2) {
+        println("for {p.n} {valid(p)}")
+        bump(p)
+    }
+    var h = H()
+    h.go()
+}
+
+-- A `var` parameter: the caller's variable.
+func advance(var cur: P?, g: func() -> Void) -> Int {
+    val at = cur
+    if at == null { return -1 }
+    g()
+    cur = P(at.n + 1)
+    return at.n
+}
+func generic_wipe[T](var slot: T?) { slot = null }
+
+func parameters() {
+    var p: P? = P(7)
+    println("advance {advance(p, func() { p = null })}")
+    val now = p
+    if now != null { println("now {now.n}") }
+    println("advance {advance(p, func() { println("nothing") })}")
+    if p != null {
+        generic_wipe(p)
+        println("generic {p == null}")
+    }
+}
+
+func main() {
+    parameters()
+    captured()
+    deferred()
+    arguments()
+}

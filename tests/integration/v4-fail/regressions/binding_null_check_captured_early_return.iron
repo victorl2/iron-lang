@@ -1,0 +1,14 @@
+-- @expected-error: E0204
+-- @expected-note: a closure captures this `var`
+-- The early return form of the check (#1672).
+object P {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+func main() {
+    var q: P? = P(4)
+    val clear = func() { q = null }
+    if q == null { return }
+    clear()
+    println("{q.n}")
+}

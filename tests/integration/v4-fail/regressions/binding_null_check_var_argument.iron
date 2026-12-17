@@ -1,0 +1,17 @@
+-- @expected-error: E0204
+-- @expected-note: was given to a `var` parameter
+-- A binding given to a `var` parameter of type `P?` is the callee's to
+-- assign null (#1672): its null check ends at the call. Accepted by the
+-- checker before, and stopped only by the C compiler.
+object P {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+func wipe(var p: P?) { p = null }
+func main() {
+    var p: P? = P(3)
+    if p != null {
+        wipe(p)
+        println("{p.n}")
+    }
+}

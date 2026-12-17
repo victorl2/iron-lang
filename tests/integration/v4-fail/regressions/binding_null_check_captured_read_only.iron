@@ -1,0 +1,13 @@
+-- @expected-error: E0202
+-- @expected-note: a closure captures this `var`
+-- The rule is decided by the declaration and the capture, not by what
+-- the closure does with the binding (#1672): a closure that only reads a
+-- `var` may hand it to a `var` parameter tomorrow.
+func main() {
+    var p: Int? = 3
+    val show = func() { println("{p == null}") }
+    if p != null {
+        show()
+        println("{p + 1}")
+    }
+}

@@ -1,0 +1,12 @@
+-- @expected-error: E0202
+-- @expected-note: a closure captures this `var`
+-- Inside the closure the captured `var` is not narrowed either (#1672):
+-- a call made there may run another closure that assigns it.
+func main() {
+    var p: Int? = 3
+    val f = func() {
+        if p != null { println("{p + 1}") }
+    }
+    p = null
+    f()
+}

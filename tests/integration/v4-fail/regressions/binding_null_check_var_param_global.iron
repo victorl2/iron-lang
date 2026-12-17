@@ -1,0 +1,22 @@
+-- @expected-error: E0204
+-- @expected-note: is a `var` parameter
+-- A `var` parameter is the caller's variable and is not narrowed by a
+-- null check (#1672). Here the variable is a global, which a function the
+-- block calls assigns. Accepted before, and the program printed the value
+-- of a null.
+object P {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+var gp: P? = null
+func reset() { gp = null }
+func f(var p: P?) {
+    if p != null {
+        reset()
+        println("{p.n}")
+    }
+}
+func main() {
+    gp = P(3)
+    f(gp)
+}
