@@ -690,6 +690,13 @@ CALLERS = [
     }
     s.poke_all()
     println("l {show_{N}(l[0])}")'''),
+    ('get_elem', '''    var l: [{T}] = [mk_{N}({i}), mk_{N}({i} + 1)]
+    s.{M}(l.get(1){X})
+    for x in l {
+        s.{M}(x{X})
+    }
+    s.poke_all()
+    println("g {show_{N}(l[0])} {show_{N}(l[1])}")'''),
     ('lent_part', '''    val a = mk_{N}({i})
     println("both {both_{N}(a.get(0), s.s_ret(a))}")'''),
     ('ret_copy', '''    val a = ret_copy(mk_{N}({i}))
@@ -786,7 +793,7 @@ class Program:
                 c = CALLERS[0]
             if c[0] == 'lent_part' and 'both' not in t:
                 c = CALLERS[2]
-            if c[0] == 'for_break' and opt:
+            if c[0] in ('for_break', 'get_elem') and opt:
                 c = CALLERS[2]
             if sinks is not None:
                 m = [s for s in self.sinks if s[0] == sinks[k % len(sinks)]][0]

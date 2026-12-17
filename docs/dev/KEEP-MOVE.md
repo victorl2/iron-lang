@@ -177,6 +177,15 @@ would have gone (the list's storage, the field).
   never, and it stays so unless the stub comes to list the owning forms
   the archive exports. The standard library is compiled from source with
   the program, so its copy-to-keep functions do get owning forms.
+- **An object passed where its interface is expected**
+  (`canvas.add(Circle(2))` with `add(s: Shape)`). The call builds the
+  interface value from the object on the way in, so the argument is not
+  the caller's slot and is lent. It is the most common reason a call of
+  an interface-keeping function does not hand over (51 of 216 such
+  calls in the repository's programs). Handing it over needs the
+  conversion to be a value the caller owns; today it is built in the
+  call expression and, for a large implementor, its cell is not freed
+  (#2280), so this waits for that fix.
 - **A chain.** `func wrap(r: Row) { inner(r) }` with a temporary: the
   argument of `inner` is the parameter of `wrap`, not a local of it, and
   is lent. An owning form that forwards what it owns to another owning
