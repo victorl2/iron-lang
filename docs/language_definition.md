@@ -4504,6 +4504,59 @@ func main() {
 }
 ```
 
+**A copy made to keep an argument.** A function that keeps what it is
+lent writes the copy, and the caller need not think about it:
+
+```iron
+object Row {
+    var id: Int
+    var cells: [Float]
+    init(id: Int, cells: [Float]) {
+        self.id = id
+        self.cells = cells.copy()
+    }
+}
+
+object Table {
+    var rows: [Row]
+    init() {
+        self.rows = []
+    }
+    func add(r: Row) {
+        self.rows.push(r.copy())
+    }
+}
+
+func main() {
+    var t = Table()
+    t.add(Row(1, [0.5, 1.5]))
+    val r = Row(2, [2.5])
+    t.add(r)
+    println("{t.rows.len()} {t.rows[1].cells[0]}")
+}
+```
+
+```output
+2 2.5
+```
+
+Neither call above copies a row, and `Row`'s `init` does not copy the
+cells either. In an optimized build (the default; not `--debug` and not
+`--no-optimize`), when the argument is a temporary or a local of the
+caller that is not used again, and the function does not read the
+parameter after its last copy of it, the compiler gives the function the
+argument itself instead of copying it and dropping the original. This
+never changes what a program does, so it is done only for values whose
+copy and drop run no code of the program and can be seen by nothing
+else: lists, strings, numbers, optionals and tuples of them, objects
+made of these with no `drop` block, no `copy` block and no method named
+`copy`, and interface values whose objects are all of that kind. A value
+that holds a `shared` or `weak` handle, a map or a set, and a call
+through an interface method or a function value, are copied as written.
+It is a matter of cost only: a program is never wrong for writing the
+copy, and `IRON_KEEP_MOVE_REPORT=2 ironc build` says for each copy of a
+parameter whether it is made and why.
+
 <!-- /unreleased -->
 ---
 
