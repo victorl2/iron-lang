@@ -8918,9 +8918,11 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
         emit_expr_to_buf(sb, instr->sw.subject, fn, ctx, ctx->current_block_id, 0);
         iron_strbuf_appendf(sb, ") {\n");
         for (int i = 0; i < instr->sw.case_count; i++) {
-            /* A label is a value of the subject's type (hir_to_lir.c leaves
-             * the others out), so its conversion to the promoted subject
-             * type keeps its value. INT64_MIN as -9223372036854775807LL - 1:
+            /* A label is a value of the subject's type (the checker
+             * rejects the others, E0292), so its conversion to the promoted
+             * subject type keeps its value. A label of a UInt64 or UInt
+             * subject above the largest Int is printed as the negative
+             * number with the same 64 bits, which converts to it. INT64_MIN as -9223372036854775807LL - 1:
              * the token 9223372036854775808LL does not fit in long long.
              * A label within 32 bits is printed bare. */
             int64_t cv = instr->sw.case_values[i];

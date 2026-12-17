@@ -3112,12 +3112,13 @@ static int64_t enum_variant_runtime_value(Iron_Type *et, int vi) {
 
 
 /* Whether the integer constant `v` of a match arm is a value of the subject
- * type `t` (#1599). An arm is an Int constant (a literal above the largest
- * Int is E0292), so `v` is its mathematical value even on an unsigned
- * subject, and a negative one is never a value of it. The same ranges as
- * value_fits_type in analyzer/typecheck.c. A plain enum's variants are C
- * ints, so a constant outside 32 bits equals none of them. Any other kind
- * keeps the table entry. */
+ * type `t` (#1599). The checker rejects an arm outside the subject's type
+ * (E0292), so for an integer subject this is a second line of defence. On a
+ * UInt64 or UInt subject `v` is the arm's 64-bit pattern: an arm above the
+ * largest Int arrives negative and is a value of the subject. The same
+ * ranges as value_fits_type in analyzer/typecheck.c. A plain enum's variants
+ * are C ints, so a constant outside 32 bits equals none of them. Any other
+ * kind keeps the table entry. */
 static bool match_const_in_subject_range(const Iron_Type *t, int64_t v) {
     if (!t) return true;
     switch ((int)t->kind) {
@@ -3127,11 +3128,9 @@ static bool match_const_in_subject_range(const Iron_Type *t, int64_t v) {
         case IRON_TYPE_UINT8:  return v >= 0 && v <= UINT8_MAX;
         case IRON_TYPE_UINT16: return v >= 0 && v <= UINT16_MAX;
         case IRON_TYPE_UINT32: return v >= 0 && v <= (int64_t)UINT32_MAX;
-        case IRON_TYPE_UINT64:
-        case IRON_TYPE_UINT:   return v >= 0;
         case IRON_TYPE_ENUM:   return v >= INT32_MIN && v <= INT32_MAX;
-        /* -Wswitch-enum opt-out: Int, Int64 and every other kind keep the
-         * entry. */
+        /* -Wswitch-enum opt-out: Int, Int64, UInt64, UInt and every other
+         * kind keep the entry. */
         default:               return true;
     }
 }
@@ -7911,9 +7910,12 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                 /* Only add integer pattern arms to switch case table */
                 IronHIR_MatchArm *arm = &stmt->match_stmt.arms[i];
                 if (arm->pattern && arm->pattern->kind == IRON_HIR_EXPR_INT_LIT) {
-                    /* An arm whose constant is not a value of the subject's
-                     * type never matches: it gets no table entry. Its block
-                     * and body are still lowered, with no edge into it. */
+                    /* The checker rejects an arm whose constant is not a
+                     * value of the subject's type (E0292); should one reach
+                     * here (an enum subject), it never matches: it gets no
+                     * table entry. Its block and body are still lowered,
+                     * with no edge into it. On a UInt64 or UInt subject `v`
+                     * is the 64-bit pattern. */
                     int64_t v = arm->pattern->int_lit.value;
                     if (match_const_in_subject_range(subj_type, v)) {
                         arrput(case_values, v);

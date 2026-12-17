@@ -1,0 +1,14 @@
+-- @expected-error: E0292
+-- On an Int subject an arm above the largest Int is E0292 with Int's range,
+-- reported once, by the arm check (#1599; the message and the count are
+-- pinned in test_type_mismatch_literal).
+func f(n: Int) {
+    match n {
+        9223372036854775808 -> { println("2^63") }
+        else -> { println("other") }
+    }
+}
+
+func main() {
+    f(1)
+}

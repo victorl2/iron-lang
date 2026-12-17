@@ -17123,54 +17123,96 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                 }
                 arrfree(seen);
             }
-            /* An integer subject: the same constant twice is an
-             * unreachable arm (and a duplicate C case label). */
+            /* An integer subject: every constant arm is a value of the
+             * subject's type (E0292 otherwise, #1599), takes that type,
+             * and the same value twice is an unreachable arm (and a
+             * duplicate C case label). */
             if (subject_type && iron_type_is_integer(subject_type)) {
                 int64_t *seen_vals = NULL;
+                bool subject_u64 = subject_type->kind == IRON_TYPE_UINT64 ||
+                                   subject_type->kind == IRON_TYPE_UINT;
                 for (int i = 0; i < ms->case_count; i++) {
                     Iron_MatchCase *mc = (Iron_MatchCase *)ms->cases[i];
                     if (!mc || !mc->pattern) continue;
-                    /* A constant expression pattern (`-5`, `1 << 3`) becomes
-                     * the literal it folds to: the lowering puts only
-                     * integer literals in the switch table and took any
-                     * other pattern for the default arm, so the arm never
-                     * matched (#344). */
-                    long long folded;
-                    if (mc->pattern->kind != IRON_NODE_INT_LIT &&
-                        try_get_constant_int(mc->pattern, &folded)) {
+                    Iron_Node *orig = mc->pattern;
+                    Iron_Node *neg_operand = NULL;
+                    if (orig->kind == IRON_NODE_UNARY &&
+                        ((Iron_UnaryExpr *)orig)->op == (Iron_OpKind)IRON_TOK_MINUS &&
+                        ((Iron_UnaryExpr *)orig)->operand &&
+                        ((Iron_UnaryExpr *)orig)->operand->kind == IRON_NODE_INT_LIT)
+                        neg_operand = ((Iron_UnaryExpr *)orig)->operand;
+                    bool is_lit = orig->kind == IRON_NODE_INT_LIT || neg_operand;
+                    /* The arm's value: signed (`sv`), or above the largest
+                     * Int (`big`, `uv`). The signed fold refuses a literal
+                     * above the largest Int and `-9223372036854775808`
+                     * (it folds the literal before the minus); the
+                     * unsigned fold has no unary operators. */
+                    long long sv = 0;
+                    unsigned long long uv = 0;
+                    bool have = false, big = false;
+                    if (try_get_constant_int(orig, &sv)) {
+                        have = true;
+                    } else if (is_int_min_literal(orig)) {
+                        have = true;
+                        sv = LLONG_MIN;
+                    } else if (fold_constant_u64(orig, &uv, 0)) {
+                        have = true;
+                        big = uv > (unsigned long long)LLONG_MAX;
+                        if (!big) sv = (long long)uv;
+                    }
+                    /* Not a constant: left as it is (#1602). A literal
+                     * above 64 bits was reported by check_expr. */
+                    if (!have) continue;
+                    char vt[32];
+                    if (big) snprintf(vt, sizeof(vt), "%llu", uv);
+                    else     snprintf(vt, sizeof(vt), "%lld", sv);
+                    bool fits = big ? subject_u64 : value_fits_type((int64_t)sv, subject_type);
+                    if (!fits) {
+                        const char *range = integer_range_text(subject_type);
+                        if (!range) range = "-9223372036854775808..9223372036854775807";
+                        char msg[256];
+                        snprintf(msg, sizeof(msg), "%s %s does not fit in %s (%s)",
+                                 is_lit ? "literal" : "constant expression", vt,
+                                 iron_type_to_string(subject_type, ctx->arena), range);
+                        emit_error(ctx, IRON_ERR_TYPE_MISMATCH_LITERAL, orig->span, msg,
+                                   "a match arm is a value of the subject's type; use a value within its range");
+                        /* Reported here: keep report_big_int_literal quiet. */
+                        if (orig->kind == IRON_NODE_INT_LIT)
+                            ((Iron_IntLit *)orig)->exceeds_int = false;
+                        continue;
+                    }
+                    if (orig->kind == IRON_NODE_INT_LIT) {
+                        /* The literal takes the subject's type; for a
+                         * UInt64 arm above the largest Int this is what
+                         * keeps report_big_int_literal quiet. */
+                        ((Iron_IntLit *)orig)->resolved_type = subject_type;
+                    } else {
+                        /* A constant expression pattern (`-5`, `1 << 3`)
+                         * becomes the literal it folds to: the lowering
+                         * puts only integer literals in the switch table
+                         * and took any other pattern for the default arm,
+                         * so the arm never matched (#344). */
                         Iron_IntLit *lit = ARENA_ALLOC(ctx->arena, Iron_IntLit);
-                        char buf[32];
-                        snprintf(buf, sizeof(buf), "%lld", folded);
-                        const char *text = iron_arena_strdup(ctx->arena, buf, strlen(buf));
+                        const char *text = iron_arena_strdup(ctx->arena, vt, strlen(vt));
                         if (lit && text) {
+                            memset(lit, 0, sizeof(*lit));
                             lit->kind = IRON_NODE_INT_LIT;
-                            lit->span = mc->pattern->span;
+                            lit->span = orig->span;
                             lit->resolved_type = subject_type;
                             lit->value = text;
                             mc->pattern = (Iron_Node *)lit;
                         }
                     }
-                    Iron_Node *pn = mc->pattern;
-                    bool neg = false;
-                    if (pn->kind == IRON_NODE_UNARY &&
-                        ((Iron_UnaryExpr *)pn)->op == (Iron_OpKind)IRON_TOK_MINUS) {
-                        neg = true;
-                        pn = ((Iron_UnaryExpr *)pn)->operand;
-                    }
-                    if (!pn || pn->kind != IRON_NODE_INT_LIT ||
-                        !((Iron_IntLit *)pn)->value) continue;
-                    errno = 0;
-                    int64_t v = strtoll(((Iron_IntLit *)pn)->value, NULL, 10);
-                    if (errno == ERANGE) continue;
-                    if (neg) v = -v;
+                    /* Among values of one type the 64-bit pattern
+                     * identifies the value. */
+                    int64_t v = big ? (int64_t)uv : (int64_t)sv;
                     bool dup = false;
                     for (int k = 0; k < (int)arrlen(seen_vals); k++)
                         if (seen_vals[k] == v) dup = true;
                     if (dup) {
                         char msg[256];
                         snprintf(msg, sizeof(msg),
-                                 "unreachable match arm: value %lld already covered",
-                                 (long long)v);
+                                 "unreachable match arm: value %s already covered", vt);
                         emit_error(ctx, IRON_ERR_UNREACHABLE_ARM, mc->pattern->span, msg,
                                    "an earlier arm already matches this; remove this arm or merge their bodies");
                     } else {
@@ -17569,11 +17611,15 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                     /* An integer arm of an integer subject is a constant
                      * (#1602): the lowering puts only literals in the switch
                      * table, so any other arm went to the default edge and
-                     * never matched.  Whether the constant is a value of the
-                     * subject's type is #1599. */
+                     * never matched.  A constant with a value above the
+                     * largest Int (`1 << 63`) is a constant too; whether it
+                     * is a value of the subject's type is checked with the
+                     * other arms after this loop (E0292, #1599). */
                     long long cv;
+                    unsigned long long ucv;
                     if (mc->pattern->kind == IRON_NODE_INT_LIT ||
                         try_get_constant_int(mc->pattern, &cv) ||
+                        fold_constant_u64(mc->pattern, &ucv, 0) ||
                         is_int_min_literal(mc->pattern)) {
                         /* a constant */
                     } else if (is_constant_int_shape(mc->pattern, 0)) {

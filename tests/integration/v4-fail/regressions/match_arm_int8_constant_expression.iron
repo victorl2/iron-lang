@@ -1,0 +1,13 @@
+-- @expected-error: E0292
+-- A constant expression arm is checked against the subject's type by its
+-- folded value (#1599).
+func f(n: Int8) {
+    match n {
+        127 + 1 -> { println("128") }
+        else -> { println("other") }
+    }
+}
+
+func main() {
+    f(1)
+}

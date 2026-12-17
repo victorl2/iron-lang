@@ -1,0 +1,13 @@
+-- @expected-error: E0292
+-- A match used as a value checks its arms the same way (#1599).
+func f(n: UInt8) -> Int {
+    val r = match n {
+        300 -> 1
+        else -> 3
+    }
+    return r
+}
+
+func main() {
+    println("{f(44)}")
+}

@@ -12,6 +12,7 @@
 #include "diagnostics/diagnostics.h"
 #include "util/arena.h"
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <string.h>
 
@@ -73,9 +74,92 @@ static void test_non_literal_mismatch_stays_202(void) {
     TEST_ASSERT_NULL(find_diag(&g_diags, IRON_ERR_TYPE_MISMATCH_LITERAL));
 }
 
+/* The number of error diagnostics, and of those with `code`. */
+static int count_errors(void) {
+    int n = 0;
+    for (int i = 0; i < g_diags.count; i++)
+        if (g_diags.items[i].level == IRON_DIAG_ERROR) n++;
+    return n;
+}
+
+static int count_code(int code) {
+    int n = 0;
+    for (int i = 0; i < g_diags.count; i++)
+        if (g_diags.items[i].code == code) n++;
+    return n;
+}
+
+/* An integer match arm outside the subject's type is E0292 with the type's
+ * range, exactly once per arm (#1599): the arm check and the end-of-check
+ * report of a literal above the largest Int must not both report it. */
+static void test_match_arm_outside_subject_type_is_one_e0292(void) {
+    const char *src =
+        "func f(n: UInt8, m: Int32, k: Int, u: UInt64, s: Int8) {\n"
+        "  match n { 300 -> { println(\"a\") } else -> { println(\"b\") } }\n"
+        "  match m { 4294967297 -> { println(\"a\") } else -> { println(\"b\") } }\n"
+        "  match k { 9223372036854775808 -> { println(\"a\") } else -> { println(\"b\") } }\n"
+        "  match u { -1 -> { println(\"a\") } else -> { println(\"b\") } }\n"
+        "  match s { 127 + 1 -> { println(\"a\") } else -> { println(\"b\") } }\n"
+        "}\n"
+        "func main() { f(1, 1, 1, 1, 1) }\n";
+    analyze(src);
+    TEST_ASSERT_EQUAL_INT(5, count_errors());
+    TEST_ASSERT_EQUAL_INT(5, count_code(IRON_ERR_TYPE_MISMATCH_LITERAL));
+    const char *want[] = {
+        "literal 300 does not fit in UInt8 (0..255)",
+        "literal 4294967297 does not fit in Int32 (-2147483648..2147483647)",
+        "literal 9223372036854775808 does not fit in Int (-9223372036854775808..9223372036854775807)",
+        "literal -1 does not fit in UInt64 (0..18446744073709551615)",
+        "constant expression 128 does not fit in Int8 (-128..127)",
+    };
+    for (int w = 0; w < 5; w++) {
+        bool found = false;
+        for (int i = 0; i < g_diags.count; i++)
+            if (g_diags.items[i].message && strcmp(g_diags.items[i].message, want[w]) == 0)
+                found = true;
+        TEST_ASSERT_TRUE_MESSAGE(found, want[w]);
+    }
+}
+
+/* A UInt64 or UInt arm above the largest Int is a value of the subject and
+ * is accepted (#1599); so is -9223372036854775808 on an Int. */
+static void test_match_arm_above_int_on_uint64_is_accepted(void) {
+    const char *src =
+        "func f(u: UInt64, w: UInt, k: Int) {\n"
+        "  match u {\n"
+        "    18446744073709551615 -> { println(\"a\") }\n"
+        "    0x8000000000000000 + 1 -> { println(\"b\") }\n"
+        "    1 << 63 -> { println(\"c\") }\n"
+        "    else -> { println(\"d\") }\n"
+        "  }\n"
+        "  match w { 9223372036854775808 -> { println(\"a\") } else -> { println(\"b\") } }\n"
+        "  match k { -9223372036854775808 -> { println(\"a\") } else -> { println(\"b\") } }\n"
+        "}\n"
+        "func main() { f(1, 1, 1) }\n";
+    analyze(src);
+    TEST_ASSERT_EQUAL_INT(0, count_errors());
+}
+
+/* The same value twice above the largest Int, or INT64_MIN twice, is an
+ * unreachable arm, not a duplicate C case label. */
+static void test_match_arm_duplicate_64bit_extremes(void) {
+    const char *src =
+        "func f(u: UInt64, k: Int) {\n"
+        "  match u { 18446744073709551615 -> { println(\"a\") } 0xFFFFFFFFFFFFFFFF -> { println(\"b\") } else -> { println(\"c\") } }\n"
+        "  match k { -9223372036854775808 -> { println(\"a\") } -9223372036854775808 -> { println(\"b\") } else -> { println(\"c\") } }\n"
+        "}\n"
+        "func main() { f(1, 1) }\n";
+    analyze(src);
+    TEST_ASSERT_EQUAL_INT(2, count_errors());
+    TEST_ASSERT_EQUAL_INT(2, count_code(IRON_ERR_UNREACHABLE_ARM));
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_int_to_float_literal_emits_235);
     RUN_TEST(test_non_literal_mismatch_stays_202);
+    RUN_TEST(test_match_arm_outside_subject_type_is_one_e0292);
+    RUN_TEST(test_match_arm_above_int_on_uint64_is_accepted);
+    RUN_TEST(test_match_arm_duplicate_64bit_extremes);
     return UNITY_END();
 }
