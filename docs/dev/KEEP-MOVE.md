@@ -234,6 +234,14 @@ because a value a callee reads through its parameter must stay intact
 until the callee returns: the caller's slot is cleared after the call,
 never during it.
 
+Every parameter of every function is read first, before any call is
+changed (a call that already goes to an owning form is no longer a call
+that passes a parameter on, so the result would depend on the order of
+the functions; it once depended on whether the pass was asked to
+report). The pass knows the forms it made by a set, not by their names:
+a program may name a function `add__own2`, and then `add` gets no
+owning form with that mask.
+
 The owning form is made by lowering the function's HIR again under the
 new name (`lower_again_for_keep_move`), then analysing and patching the
 result. If the second lowering does not have the copies of the first, the
@@ -244,6 +252,20 @@ form is not public API and is not given an owning form of its own.
 the copy would have duplicated. A list's buffer and an interface value's
 cell were on the heap already; the object itself goes where the copy
 would have gone (the list's storage, the field).
+
+## A difference that is known
+
+A copy of a list has exactly as much room as it has elements and no
+pending `spare()`; a list handed over keeps both. A program can see it
+in one way: a push to a list while it is walked is allowed when it fits
+in the list's room and stops the program when it does not, so a program
+that makes such a push can stop in a build without the pass and run to
+the end with it (never the other way round; the same for a `commit`
+after a `spare` that the copy cancelled). Neither is a memory error.
+What to do about it (give the list handed over the room of a copy, or
+say so in the manual) is #2315. Every other statement of this note
+about "the same program" is about programs that do not stop with one of
+these two runtime errors.
 
 ## Where it stops
 
@@ -316,11 +338,11 @@ calls of those functions that hand over.
 
 ## Tests
 
-- `test_keep_move` (`tests/integration/keep_move.sh`): six programs
+- `test_keep_move` (`tests/integration/keep_move.sh`): seven programs
   whose `.moves` file names every copy and call and what was decided,
   built with the pass, without it, with `--no-optimize` and with
   `--debug`; the same output each time; valgrind on both optimized
-  builds. Types whose drops print are in them, so the number and order
+  builds; the same C whether the report is asked for or not. Types whose drops print are in them, so the number and order
   of drops is part of the expected output.
 - `keep_move_fuzz` (`tests/fuzz/keep_move_fuzz.py`): generated programs
   over quiet types and types that must be left alone (a `drop` block, a
