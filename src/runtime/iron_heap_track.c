@@ -449,8 +449,11 @@ void iron_match_moved_slow(const void *from, const void *to, size_t size) {
         /* The binding a view reads holds the place and lies in the value
          * that moved, or is it: what is parked is read out of the copy.
          * The view itself stays where it is until then (the bytes it
-         * reads there are those of the copy until the store). */
-        if (s_holds[i].view)
+         * reads there are those of the copy until the store). The view of
+         * a `for` variable reads the variable, which is a copy of the
+         * element and no part of the value that moved (#2192): its
+         * binding stays where it is. */
+        if (s_holds[i].view && (uintptr_t)s_holds[i].base - (uintptr_t)from < size)
             s_holds[i].base = (const void *)((uintptr_t)s_holds[i].base +
                                              ((uintptr_t)to - (uintptr_t)from));
     }

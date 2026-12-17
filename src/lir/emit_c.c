@@ -2207,6 +2207,16 @@ static Iron_Type *emit_type_view_type(IronLIR_Func *fn, IronLIR_ValueId ptr) {
     return NULL;
 }
 
+/* Whether the pointer `ptr` of a type match view is set by `$match_alias`:
+ * the view of a `for` variable whose arm releases nothing. */
+static bool emit_view_is_alias(IronLIR_Func *fn, IronLIR_ValueId ptr) {
+    IronLIR_Instr *c = emit_def_instr(fn, ptr);
+    if (!c || c->kind != IRON_LIR_CALL || c->call.func_decl) return false;
+    IronLIR_Instr *r = emit_def_instr(fn, c->call.func_ptr);
+    return r && r->kind == IRON_LIR_FUNC_REF && r->func_ref.func_name &&
+           strcmp(r->func_ref.func_name, "$match_alias") == 0;
+}
+
 /* Mark the interfaces whose values some arm of a type match views
  * (Iron_IfaceEntry.viewed), before any type or glue is emitted: every
  * question about the drop glue of such an interface, or of a type that
@@ -2223,6 +2233,9 @@ void emit_mark_viewed_ifaces(EmitCtx *ctx, IronLIR_Module *module) {
                 if (in->kind != IRON_LIR_ALLOCA || !in->alloca.reference_param ||
                     !emit_def_instr(fn, in->alloca.reference_param))
                     continue;
+                /* A view that holds nothing (prune_match_views) needs no
+                 * release to look for it. */
+                if (emit_view_is_alias(fn, in->alloca.reference_param)) continue;
                 const Iron_Type *t = in->alloca.alloc_type;
                 if (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
                 if (!t || t->kind != IRON_TYPE_INTERFACE || !t->interface.decl ||
@@ -2305,7 +2318,7 @@ static void emit_place_gen(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
              * was replaced the place is the parked value, which lives
              * until the arm ends: the scope of the view. */
             IronLIR_Instr *vc = emit_def_instr(fn, in->alloca.reference_param);
-            if (vc->kind == IRON_LIR_CALL && vc->call.arg_count == 1) {
+            if (vc->kind == IRON_LIR_CALL && (vc->call.arg_count == 1 || vc->call.arg_count == 2)) {
                 const char *arm_gen = emit_scope_gen(fn, g_addr_scope);
                 const char *vn = emit_vname(in->alloca.reference_param);
                 iron_strbuf_appendf(sb, "((const void *)%s == (const void *)", vn);
@@ -6722,6 +6735,69 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                                             "iron_match_parked_free(_mp, _Alignof(%s)); } }\n",
                                         kc, iface ? "drop" : "free", kc, kc);
                 }
+                break;
+            }
+            if (gname && strcmp(gname, "$match_alias") == 0 && instr->call.arg_count == 2) {
+                /* A view of a `for` variable whose arm releases nothing
+                 * (prune_match_views): the arm reads the variable, and
+                 * nothing is held. */
+                Iron_Type *vt = emit_type_view_type(fn, instr->id);
+                emit_indent(sb, ind);
+                if (!vt) {
+                    iron_strbuf_appendf(sb, "#error \"type match view without its slot\"\n");
+                    break;
+                }
+                iron_strbuf_appendf(sb, "%s = (%s *)", emit_vname(instr->id), emit_type_to_c(vt, ctx));
+                emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
+                iron_strbuf_appendf(sb, ";\n");
+                break;
+            }
+            if (gname && strcmp(gname, "$match_unalias") == 0 && instr->call.arg_count == 1) {
+                /* The pointers made from such a view end with the arm, as
+                 * those of a view that is held do (#2024). */
+                emit_indent(sb, ind);
+                iron_strbuf_appendf(sb, "if (%s_vg) iron_match_view_gen_end(&%s_vg);\n",
+                                    emit_vname(instr->call.args[0]), emit_vname(instr->call.args[0]));
+                break;
+            }
+            if (gname && strcmp(gname, "$match_view") == 0 && instr->call.arg_count == 2) {
+                /* The view an arm has of a `for` variable (#2192). The arm
+                 * reads the variable, which is the bytes of the element;
+                 * the value is released where the element is, so the view
+                 * is held there: at the element's address in a list, an
+                 * array of fixed size or a bounded vector, and for a list
+                 * of interface values, which keeps its elements by
+                 * implementor, at the element's entry in the order of the
+                 * list (Iron_SplitList_<I>_set parks by it). */
+                Iron_Type *vt = emit_type_view_type(fn, instr->id);
+                IronLIR_Instr *el = emit_def_instr(fn, instr->call.args[1]);
+                emit_indent(sb, ind);
+                if (!vt || !el || el->kind != IRON_LIR_GET_INDEX) {
+                    iron_strbuf_appendf(sb, "#error \"type match view without its slot or its element\"\n");
+                    break;
+                }
+                const char *vc = emit_type_to_c(vt, ctx);
+                const char *vn = emit_vname(instr->id);
+                iron_strbuf_appendf(sb, "%s = (%s *)", vn, vc);
+                emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
+                iron_strbuf_appendf(sb, ";\n");
+                emit_indent(sb, ind);
+                iron_strbuf_appendf(sb, "iron_match_hold_view((const void *)");
+                if (emit_type_is_split_list(emit_get_value_type(fn, el->index.array))) {
+                    iron_strbuf_appendf(sb, "&(");
+                    emit_expr_to_buf(sb, el->index.array, fn, ctx, ctx->current_block_id, 0);
+                    iron_strbuf_appendf(sb, ")._order[iron_bounds_idx(");
+                    emit_expr_to_buf(sb, el->index.index, fn, ctx, ctx->current_block_id, 0);
+                    iron_strbuf_appendf(sb, ", (");
+                    emit_expr_to_buf(sb, el->index.array, fn, ctx, ctx->current_block_id, 0);
+                    iron_strbuf_appendf(sb, ")._order_count, IRON_SITE)]");
+                } else {
+                    if (vt->kind == IRON_TYPE_NULLABLE) iron_strbuf_appendf(sb, "&(");
+                    emit_receiver_addr(sb, fn, ctx, instr->call.args[1], ctx->current_block_id);
+                    if (vt->kind == IRON_TYPE_NULLABLE) iron_strbuf_appendf(sb, ")->value");
+                }
+                iron_strbuf_appendf(sb, ", (void **)&%s, (const void *)%s, sizeof(%s), &%s_vg);\n",
+                                    vn, vn, vc, vn);
                 break;
             }
             if (gname && strcmp(gname, "$match_view") == 0 && instr->call.arg_count == 1) {

@@ -411,6 +411,17 @@ typedef struct TryHoist {
 /* The element a `for` variable copied, in the function that has the loop
  * (for_element_place). */
 struct ForElement { IronHIR_Expr *place; IronLIR_Func *func; };
+/* Where the loop of a `for` variable reads the element the variable is a
+ * copy of (#2192): the list value the loop took and its counter, in the
+ * function that has the loop. `source` is the loop's list as written, for
+ * an array of fixed size or a bounded vector, which the loop reads out of
+ * a copy of its own. */
+struct ForVarElement {
+    IronLIR_ValueId list;
+    IronLIR_ValueId index;
+    IronHIR_Expr   *source;
+    IronLIR_Func   *func;
+};
 
 typedef struct {
     IronHIR_Module  *hir;
@@ -442,6 +453,8 @@ typedef struct {
     /* Variable maps (per-function, reset each function) */
     VarAllocaEntry  *var_alloca_map;  /* HIR VarId -> LIR alloca ValueId */
     VarValEntry     *loop_vars;       /* for-loop variables: they borrow list elements */
+    /* for-loop variable -> where its loop reads the element (ForVarElement) */
+    struct { IronHIR_VarId key; struct ForVarElement value; } *for_var_elements;
     VarValEntry     *owned_vars;      /* bindings that own their value: see place_is_private */
     VarValEntry     *view_vars;       /* bindings that view another place: see match_subject_needs_hold */
     /* for-loop variable -> the element it copied, as a place (for_element_place) */
@@ -6743,6 +6756,48 @@ static bool type_view_needed(HIR_to_LIR_Ctx *ctx, IronHIR_VarId vid) {
            ctx->hir->name_table[vid].needs_storage || var_is_capture(ctx, vid);
 }
 
+/* The element the `for` variable `vid` is a copy of, as a value that names
+ * the element where its list keeps it, for the view of a type match arm
+ * on the variable (#2192); INVALID when there is none to name.
+ *
+ * The variable of `for x in xs` is the bytes of the element, copied
+ * without a retain: what it owns is released where the element is. Code
+ * the arm runs can replace the element there (a function that assigns it,
+ * the list given to a `var` parameter, a method of the object the list is
+ * a field of), and the arm then reads what was freed. No statement has to
+ * name the variable for that, so the variable is no private subject. The
+ * view of such an arm is held at the element and reads the variable; the
+ * value is parked for the arm when the element is released.
+ *
+ * A list that grows is read through the list value the loop took when it
+ * started, which is the buffer the loop has pinned. An array of fixed size
+ * or a bounded vector is read by the loop out of a copy of its own, so
+ * the element is named through the loop's list as written, where reading
+ * that again only reads (match_place_reads_only). A loop over a temporary
+ * has no entry: the list is the loop's own. Inside a lambda the variable
+ * is a capture, and the list and the counter are values of the function
+ * that has the loop: no element there (type_view_needed answers for a
+ * capture). */
+static IronLIR_ValueId type_view_for_element(HIR_to_LIR_Ctx *ctx, IronHIR_VarId vid, Iron_Span span) {
+    ptrdiff_t fi = vid == IRON_HIR_VAR_INVALID ? -1 : hmgeti(ctx->for_var_elements, vid);
+    if (fi < 0 || ctx->for_var_elements[fi].value.func != ctx->current_func)
+        return IRON_LIR_VALUE_INVALID;
+    struct ForVarElement fe = ctx->for_var_elements[fi].value;
+    Iron_Type *lt = fe.source ? fe.source->type : NULL;
+    if (!lt || lt->kind != IRON_TYPE_ARRAY || !lt->array.elem) return IRON_LIR_VALUE_INVALID;
+    IronLIR_ValueId list = fe.list;
+    if (lt->array.size >= 0 || lt->array.is_bounded) {
+        if (!iron_hir_expr_is_place(fe.source) || !match_place_reads_only(fe.source))
+            return IRON_LIR_VALUE_INVALID;
+        list = lower_expr(ctx, fe.source);
+    }
+    if (list == IRON_LIR_VALUE_INVALID || !ctx->current_block || block_is_terminated(ctx->current_block))
+        return IRON_LIR_VALUE_INVALID;
+    Iron_Type *int_type = iron_type_make_primitive(IRON_TYPE_INT);
+    IronLIR_ValueId at = iron_lir_load(ctx->current_func, ctx->current_block, fe.index, int_type, span)->id;
+    return iron_lir_get_index(ctx->current_func, ctx->current_block, list, at, lt->array.elem, span)->id;
+}
+
 /* The view an arm of a type match has of its subject (IronHIR_Stmt
  * let.type_view). Where one is needed the arm reads its binding through a
  * pointer of its own, which starts at the subject and which the runtime
@@ -6758,15 +6813,19 @@ static void lower_type_view(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
     if (!subj || subj->kind != IRON_HIR_EXPR_IDENT || !stmt->let.type) return;
     /* An arm that never reads its binding reads nothing in place. */
     if (!stmt->let.view_uses) return;
-    if (!type_view_needed(ctx, subj->ident.var_id)) return;
     ptrdiff_t ai = hmgeti(ctx->var_alloca_map, subj->ident.var_id);
     if (ai < 0 || !ctx->current_block || block_is_terminated(ctx->current_block)) return;
+    /* The view of a `for` variable is held at the element the variable
+     * copied, which is the second operand (type_view_for_element). */
+    IronLIR_ValueId element = type_view_for_element(ctx, subj->ident.var_id, span);
+    if (element == IRON_LIR_VALUE_INVALID && !type_view_needed(ctx, subj->ident.var_id)) return;
+    if (!ctx->current_block || block_is_terminated(ctx->current_block)) return;
     IronLIR_Instr *ref = iron_lir_func_ref(ctx->current_func, ctx->current_block,
                                            "$match_view", NULL, span);
     if (!ref) return;
-    IronLIR_ValueId args[1] = { ctx->var_alloca_map[ai].value };
+    IronLIR_ValueId args[2] = { ctx->var_alloca_map[ai].value, element };
     IronLIR_Instr *ptr = iron_lir_call(ctx->current_func, ctx->current_block, NULL, ref->id,
-                                       args, 1, NULL, span);
+                                       args, element == IRON_LIR_VALUE_INVALID ? 1 : 2, NULL, span);
     if (!ptr) return;
     IronLIR_ValueId slot = emit_alloca_in_entry(ctx, stmt->let.type, "__type_view", span);
     ctx->current_func->value_table[slot]->alloca.reference_param = ptr->id;
@@ -7742,6 +7801,14 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
             for_element_note(ctx, stmt->for_loop.var_id, source, iterable_val, idx_alloca,
                              iter_scope_depth != 0 || arrlen(iter_temps) != 0,
                              pin_scope_depth != 0, span);
+        /* The element the variable copies, for an arm of a type match on
+         * the variable (type_view_for_element). Not for a temporary list,
+         * which is the loop's own. */
+        if (!blocks && !iter_is_view && iter_scope_depth == 0 && arrlen(iter_temps) == 0 &&
+            iterable_val != IRON_LIR_VALUE_INVALID) {
+            struct ForVarElement fe = { iterable_val, idx_alloca, source, ctx->current_func };
+            hmput(ctx->for_var_elements, stmt->for_loop.var_id, fe);
+        }
 
         /* Hoist loop bound: evaluate .count once in pre-header */
         IronLIR_ValueId count_alloca = emit_alloca_in_entry(ctx, int_type, "__for_count", span);
@@ -7802,6 +7869,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
         lower_block_stmts(ctx, stmt->for_loop.body);
         arrpop(ctx->loops);
         if (ctx->for_elements) (void)hmdel(ctx->for_elements, stmt->for_loop.var_id);
+        (void)hmdel(ctx->for_var_elements, stmt->for_loop.var_id);
         if (ctx->current_block && !block_is_terminated(ctx->current_block)) {
             emit_scope_defers(ctx, for_base_depth - 1, span);
             if (!block_is_terminated(ctx->current_block))
@@ -9600,6 +9668,7 @@ IronLIR_Module *iron_hir_to_lir(IronHIR_Module *hir, Iron_Program *program,
     hmfree(ctx.loop_vars);
     hmfree(ctx.for_elements);
     hmfree(ctx.for_lists);
+    hmfree(ctx.for_var_elements);
     hmfree(ctx.owned_vars);
     shfree(ctx.string_stub_cache);
     hmfree(ctx.var_alloca_map);

@@ -248,6 +248,8 @@ typedef struct {
      * so a set can move any element between the per-type arrays. */
     struct { char *key; bool value; } *iface_elem_assigned;
     struct { char *key; bool value; } *iface_elem_lent;
+    /* interfaces with a list element some `for` variable's view is held at (#2192) */
+    struct { char *key; bool value; } *iface_elem_viewed;
 
     /* Mangled element types that have a list with layout: soa somewhere in
      * the module: their Iron_List_<T> can hold columns (emit_structs.c). */

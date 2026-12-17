@@ -33,6 +33,30 @@ static void note_lent_element(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_ValueId id
     shput(ctx->iface_elem_assigned, name, true);
 }
 
+/* The view of a `for` variable held at an element of a list of interface
+ * values (`$match_view(variable, element)`, #2192): an assignment of the
+ * element parks it for the arm (Iron_SplitList_<I>_set), which goes by the
+ * element's entry in the order of the list. */
+static void note_viewed_element(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_Instr *call) {
+    if (call->kind != IRON_LIR_CALL || call->call.func_decl || call->call.arg_count != 2 ||
+        (size_t)call->call.func_ptr >= (size_t)arrlen(fn->value_table))
+        return;
+    IronLIR_Instr *ref = fn->value_table[call->call.func_ptr];
+    if (!ref || ref->kind != IRON_LIR_FUNC_REF || !ref->func_ref.func_name ||
+        strcmp(ref->func_ref.func_name, "$match_view") != 0 ||
+        (size_t)call->call.args[1] >= (size_t)arrlen(fn->value_table))
+        return;
+    IronLIR_Instr *el = fn->value_table[call->call.args[1]];
+    if (!el || el->kind != IRON_LIR_GET_INDEX) return;
+    Iron_Type *t = emit_get_value_type(fn, el->index.array);
+    if (!t || t->kind != IRON_TYPE_ARRAY || t->array.size >= 0 || t->array.is_bounded) return;
+    Iron_Type *elem = t->array.elem;
+    if (!elem || elem->kind != IRON_TYPE_INTERFACE || !elem->interface.decl) return;
+    const char *name = emit_mangle_name(elem->interface.decl->name, ctx->arena);
+    shput(ctx->iface_elem_viewed, name, true);
+    emit_split_note_order_use(ctx, name);
+}
+
 void emit_prescan_split_collections(EmitCtx *ctx) {
     /* P7 local auto-narrowing applies to every module, not only modules that
      * happen to have an interface registry.  Field compression shares the
@@ -52,6 +76,7 @@ void emit_prescan_split_collections(EmitCtx *ctx) {
                 IronLIR_Instr *in2 = blk->instrs[ii];
                 if (in2->kind == IRON_LIR_ADDR_OF)
                     note_lent_element(ctx, fn, in2->addr_of.target);
+                note_viewed_element(ctx, fn, in2);
                 if (in2->kind == IRON_LIR_CALL && in2->call.args_by_addr)
                     for (int i = 0; i < in2->call.arg_count; i++)
                         if (in2->call.args_by_addr[i]) note_lent_element(ctx, fn, in2->call.args[i]);
@@ -496,7 +521,8 @@ static void emit_split_edit_helpers(EmitCtx *ctx, Iron_StrBuf *sb, const char *i
      * parked for the arm instead of being released. The view is held by
      * the element's entry in the order, which stays where it is while the
      * list is lent. Only a program with such an arm has this text. */
-    bool row_views = entry->viewed && shgeti(ctx->iface_elem_lent, iface_mangled) >= 0;
+    bool row_views = entry->viewed && (shgeti(ctx->iface_elem_lent, iface_mangled) >= 0 ||
+                                       shgeti(ctx->iface_elem_viewed, iface_mangled) >= 0);
     if (row_views) {
         iron_strbuf_appendf(sb, "    bool _parked = false;\n"
                                 "    if (iron_match_held_any()) {\n"

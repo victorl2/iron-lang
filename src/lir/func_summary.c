@@ -287,6 +287,8 @@ IronLIR_FuncSummaryEntry *iron_lir_compute_func_summaries(IronLIR_Module *module
                      * pessimistic like any other glue. */
                     if (callee && (strcmp(callee, "$match_hold") == 0 ||
                                    strcmp(callee, "$match_view") == 0 ||
+                                   strcmp(callee, "$match_alias") == 0 ||
+                                   strcmp(callee, "$match_unalias") == 0 ||
                                    strcmp(callee, "$match_moved") == 0))
                         continue;
                     if (!callee) {
