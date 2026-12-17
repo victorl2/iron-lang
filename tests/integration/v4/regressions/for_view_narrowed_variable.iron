@@ -1,0 +1,108 @@
+-- The variable of a `for` loop over a view is read through its narrowing
+-- like the variable of a loop over a list (#2283): after a null check it
+-- is the T of a `T?` element, after a type test the implementor of an
+-- interface element. The lowering looked through a list to its element
+-- but not through a view, and for a type test only when the element was
+-- the interface itself, so the C used the stored `T?` or interface value
+-- and did not compile. The last function is the one case that failed for
+-- a list as well: an optional interface element, null checked and then
+-- type tested.
+interface Shape {
+    readonly func area() -> Int
+}
+
+object Circle impl Shape {
+    val r: Int
+    readonly func area() -> Int { return self.r }
+}
+
+object Square impl Shape {
+    val s: Int
+    readonly func area() -> Int { return self.s }
+}
+
+object Point {
+    val x: Int
+    readonly func twice() -> Int { return self.x * 2 }
+}
+
+func sum(v: View[Int?]) -> Int {
+    var t = 0
+    for x in v {
+        if x != null { t = t + x }
+    }
+    return t
+}
+
+func sum_after_continue(v: View[Int?]) -> Int {
+    var t = 0
+    for x in v {
+        if x == null { continue }
+        t = t + x
+    }
+    return t
+}
+
+func points(v: View[Point?]) -> Int {
+    var t = 0
+    for p in v {
+        if p != null { t = t + p.twice() + p.x }
+    }
+    return t
+}
+
+func radii(v: View[Shape]) -> Int {
+    var t = 0
+    for x in v {
+        if x is Circle { t = t + x.r }
+        t = t + x.area() * 1000
+    }
+    return t
+}
+
+func optional_shapes(v: View[Shape?]) -> Int {
+    var t = 0
+    for x in v {
+        if x != null { t = t + x.area() }
+    }
+    for x in v {
+        if x == null { continue }
+        t = t + x.area() * 10
+        if x is Square { t = t + x.s * 100 }
+    }
+    return t
+}
+
+func optional_shapes_of_list(xs: [Shape?]) -> Int {
+    var t = 0
+    for x in xs {
+        if x == null { continue }
+        if x is Square { t = t + x.s * 100 }
+        if x is Circle { t = t + x.r }
+    }
+    return t
+}
+
+func main() {
+    val ints: [Int?] = [1, null, 3]
+    var t = 0
+    for x in ints.view() {
+        if x != null { t = t + x }
+    }
+    println("list view: {t} {sum(ints)} {sum_after_continue(ints)}")
+
+    val fixed: [Int?; 3] = [5, null, 7]
+    println("array view: {sum(fixed)} {sum(fixed.view().slice(1, 3))}")
+
+    val ps: [Point?] = [Point(1), null, Point(3)]
+    println("objects: {points(ps)}")
+
+    val shapes: [Shape; 3] = [Circle(3), Square(4), Circle(5)]
+    println("type test: {radii(shapes)}")
+
+    val bounded: [Shape; <=4] = [Circle(2), Square(9)]
+    println("bounded: {radii(bounded)}")
+
+    val maybe: [Shape?] = [Circle(3), Square(4), null]
+    println("optional: {optional_shapes(maybe)} {optional_shapes_of_list(maybe)}")
+}

@@ -2533,24 +2533,37 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
              * type is its iterable's.) */
             Iron_Type *iface_decl_t = (id->resolved_sym && id->resolved_sym->type)
                 ? id->resolved_sym->type : decl_t;
-            if (iface_decl_t && iface_decl_t->kind == IRON_TYPE_ARRAY &&
-                iface_decl_t->array.elem &&
-                iface_decl_t->array.elem->kind == IRON_TYPE_INTERFACE)
-                iface_decl_t = iface_decl_t->array.elem;   /* loop variable */
+            /* (The loop variable of a list or of a view: the element, an
+             * interface or an optional one, `for x in xs` over `[I?]` with
+             * `x != null` then `x is T`. #2283 for the view and the
+             * optional.) */
+            Iron_Type *iface_elem = !iface_decl_t ? NULL
+                : iface_decl_t->kind == IRON_TYPE_ARRAY ? iface_decl_t->array.elem
+                : iface_decl_t->kind == IRON_TYPE_VIEW ? iface_decl_t->view.elem : NULL;
+            Iron_Type *iface_base = iface_elem && iface_elem->kind == IRON_TYPE_NULLABLE
+                ? iface_elem->nullable.inner : iface_elem;
+            if (iface_base && iface_base->kind == IRON_TYPE_INTERFACE && id->resolved_type &&
+                id->resolved_type->kind != IRON_TYPE_ARRAY &&
+                id->resolved_type->kind != IRON_TYPE_VIEW)
+                iface_decl_t = iface_elem;
             if (!ctx->lowering_assign_target &&
                 narrowed_is_iface_view(iface_decl_t, id->resolved_type)) {
                 IronHIR_Expr *slot = iron_hir_expr_ident(mod, var_id, id->name,
                                                          iface_decl_t, span);
                 return iron_hir_expr_cast(mod, slot, id->resolved_type, span);
             }
-            /* A loop variable over a `[T?]` (its HIR type is the list's)
-             * narrowed the same way: its slot holds the T? element. */
-            if (decl_t && decl_t->kind == IRON_TYPE_ARRAY && decl_t->array.elem &&
-                decl_t->array.elem->kind == IRON_TYPE_NULLABLE &&
-                decl_t->array.elem->nullable.inner && id->resolved_type &&
+            /* A loop variable over a `[T?]` or a `View[T?]` (its HIR type
+             * is the iterable's) narrowed the same way: its slot holds the
+             * T? element (#2283 for the view). */
+            Iron_Type *iter_elem = !decl_t ? NULL
+                : decl_t->kind == IRON_TYPE_ARRAY ? decl_t->array.elem
+                : decl_t->kind == IRON_TYPE_VIEW ? decl_t->view.elem : NULL;
+            if (iter_elem && iter_elem->kind == IRON_TYPE_NULLABLE &&
+                iter_elem->nullable.inner && id->resolved_type &&
                 id->resolved_type->kind != IRON_TYPE_ARRAY &&
-                iron_type_equals(id->resolved_type, decl_t->array.elem->nullable.inner))
-                decl_t = decl_t->array.elem;
+                id->resolved_type->kind != IRON_TYPE_VIEW &&
+                iron_type_equals(id->resolved_type, iter_elem->nullable.inner))
+                decl_t = iter_elem;
             if (!ctx->lowering_assign_target &&
                 narrowed_is_unwrap(decl_t, id->resolved_type)) {
                 IronHIR_Expr *slot = iron_hir_expr_ident(mod, var_id, id->name,
