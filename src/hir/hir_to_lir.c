@@ -7801,7 +7801,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
         arrput(ctx->loops, flt);
         lower_block_stmts(ctx, stmt->for_loop.body);
         arrpop(ctx->loops);
-        (void)hmdel(ctx->for_elements, stmt->for_loop.var_id);
+        if (ctx->for_elements) (void)hmdel(ctx->for_elements, stmt->for_loop.var_id);
         if (ctx->current_block && !block_is_terminated(ctx->current_block)) {
             emit_scope_defers(ctx, for_base_depth - 1, span);
             if (!block_is_terminated(ctx->current_block))
