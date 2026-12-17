@@ -188,7 +188,21 @@
   #ifndef __MINGW32__
   static inline int nanosleep(const struct timespec *req, struct timespec *rem) {
       (void)rem;
-      Sleep((DWORD)(req->tv_sec * 1000 + req->tv_nsec / 1000000));
+      /* Sleep takes an unsigned 32-bit count: a negative time would become
+       * a sleep of weeks and one past 49 days would be cut short, so the
+       * first is refused as POSIX does and the second sleeps in steps.
+       * Nothing ends this sleep early (no EINTR): a console control
+       * handler runs in a thread of its own. */
+      if (req->tv_sec < 0 || req->tv_nsec < 0 || req->tv_nsec > 999999999L) {
+          errno = EINVAL;
+          return -1;
+      }
+      uint64_t left = (uint64_t)req->tv_sec * 1000u + (uint64_t)(req->tv_nsec / 1000000);
+      while (left > 0) {
+          DWORD step = left > 0x7fffffffu ? (DWORD)0x7fffffffu : (DWORD)left;
+          Sleep(step);
+          left -= step;
+      }
       return 0;
   }
   #endif

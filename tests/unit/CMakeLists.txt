@@ -330,6 +330,15 @@ target_link_libraries(test_stdlib iron_stdlib iron_runtime unity)
 add_test(NAME test_stdlib COMMAND test_stdlib)
 set_tests_properties(test_stdlib PROPERTIES LABELS "unit")
 
+# Time: an unreadable clock stops the program, and a trapped signal ends a
+# sleep early (#1877). fork, pipe and signals: POSIX only.
+if(NOT WIN32)
+    add_executable(test_stdlib_time_failure test_stdlib_time_failure.c)
+    target_link_libraries(test_stdlib_time_failure iron_stdlib iron_runtime unity)
+    add_test(NAME test_stdlib_time_failure COMMAND test_stdlib_time_failure)
+    set_tests_properties(test_stdlib_time_failure PROPERTIES LABELS "unit;stdlib" TIMEOUT 60)
+endif()
+
 # ── Phase 59 01d: tuple binary-layout lock ──────────────────────────────────
 add_executable(test_tuple_codegen test_tuple_codegen.c)
 target_link_libraries(test_tuple_codegen iron_stdlib iron_runtime unity)

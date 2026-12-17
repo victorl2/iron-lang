@@ -1,13 +1,37 @@
 #include "iron_time.h"
 #include <stdint.h>
+#include <errno.h>
+#include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include "util/os.h"   /* clock_gettime / nanosleep on Windows */
+
+/* ── Reading a clock ─────────────────────────────────────────────────────── */
+
+/* The one place the system clock is read. A clock that cannot be read stops
+ * the program (#1877): the timespec would otherwise be used uninitialised,
+ * and a program that goes on with a garbage timestamp is worse than one
+ * that stops. CLOCK_REALTIME and CLOCK_MONOTONIC do not fail on the
+ * supported systems, so this is a guard, not a path a program can recover
+ * from; the Windows shim in util/os.h always returns 0. */
+void iron_time_read_clock(int clock_id, struct timespec *out) {
+    if (clock_gettime((clockid_t)clock_id, out) == 0) return;
+    int code = errno;
+    const char *name = clock_id == (int)CLOCK_REALTIME  ? "CLOCK_REALTIME"
+                     : clock_id == (int)CLOCK_MONOTONIC ? "CLOCK_MONOTONIC"
+                     : "clock";
+    fflush(stdout);
+    fprintf(stderr, "iron: panic: cannot read the system clock %s (id %d): %s (%d)\n",
+            name, clock_id, strerror(code), code);
+    fflush(stderr);
+    abort();
+}
 
 /* ── Wall-clock time (seconds) ───────────────────────────────────────────── */
 
 double Iron_time_now(void) {
     struct timespec ts;
-    clock_gettime(CLOCK_REALTIME, &ts);
+    iron_time_read_clock(CLOCK_REALTIME, &ts);
     return (double)ts.tv_sec + (double)ts.tv_nsec / 1.0e9;
 }
 
@@ -15,7 +39,7 @@ double Iron_time_now(void) {
 
 int64_t Iron_time_unix_ms(void) {
     struct timespec ts;
-    clock_gettime(CLOCK_REALTIME, &ts);
+    iron_time_read_clock(CLOCK_REALTIME, &ts);
     return (int64_t)ts.tv_sec * 1000 + (int64_t)ts.tv_nsec / 1000000;
 }
 
@@ -23,7 +47,7 @@ int64_t Iron_time_unix_ms(void) {
 
 int64_t Iron_time_now_ms(void) {
     struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
+    iron_time_read_clock(CLOCK_MONOTONIC, &ts);
     return (int64_t)ts.tv_sec * 1000 + (int64_t)ts.tv_nsec / 1000000;
 }
 
@@ -31,17 +55,28 @@ int64_t Iron_time_now_ms(void) {
 
 int64_t Iron_time_now_ns(void) {
     struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
+    iron_time_read_clock(CLOCK_MONOTONIC, &ts);
     return (int64_t)ts.tv_sec * 1000000000 + (int64_t)ts.tv_nsec;
 }
 
 /* ── Sleep ───────────────────────────────────────────────────────────────── */
 
+/* Zero or a negative time returns at once, decided here and not left to the
+ * system call: the Windows shim (util/os.h) hands the time to Sleep as an
+ * unsigned count, where a negative one is a sleep of weeks.
+ *
+ * The result of nanosleep is ignored on purpose (manual 9.6). With a
+ * positive time its only failure is EINTR: a signal whose handler ran in
+ * this thread, such as the one OS.trap_shutdown_signals() installs, ends
+ * the sleep early, and the loop that polls OS.shutdown_signal() wakes at
+ * once. The sleep is not resumed. On Windows nothing ends a sleep early:
+ * the console handler runs in a thread of its own. */
 void Iron_time_sleep(int64_t ms) {
+    if (ms <= 0) return;
     struct timespec ts;
     ts.tv_sec  = (time_t)(ms / 1000);
     ts.tv_nsec = (long)((ms % 1000) * 1000000L);
-    nanosleep(&ts, NULL);
+    (void)nanosleep(&ts, NULL);
 }
 
 /* ── Elapsed time ────────────────────────────────────────────────────────── */

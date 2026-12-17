@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include <time.h>
 
 /* ── Monotonic time ──────────────────────────────────────────────────────── */
 double  Iron_time_now(void);         /* wall-clock seconds as double */
@@ -11,6 +12,13 @@ int64_t Iron_time_unix_ms(void);     /* wall-clock milliseconds since the Unix e
 int64_t Iron_time_now_ns(void);      /* monotonic nanoseconds */
 void    Iron_time_sleep(int64_t ms); /* sleep for given milliseconds */
 double  Iron_time_since(double start); /* elapsed seconds since start */
+
+/* Reads the clock `clock_id` (CLOCK_REALTIME or CLOCK_MONOTONIC) into
+ * `out`, or stops the program with the clock, errno and its message when
+ * the system refuses. Every function above that reads a clock goes through
+ * it; it is declared here for the unit test that gives it a clock that
+ * does not exist. */
+void    iron_time_read_clock(int clock_id, struct timespec *out);
 
 /* ── Timer (accumulator style) ───────────────────────────────────────────── */
 /* IRON_TIMER_STRUCT_DEFINED is set by Iron codegen before including this
