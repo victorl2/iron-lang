@@ -11,6 +11,7 @@
 #include "lir/c_names.h"
 #include "lir/emit_c.h"
 #include "lir/fusion_safety.h"
+#include "lir/shared_change.h"
 #include "vendor/stb_ds.h"
 
 #include <stdio.h>
@@ -2881,6 +2882,9 @@ bool emit_iface_lent_takes(EmitCtx *ctx, const Iron_Type *it) {
 }
 
 bool emit_lent_value_takes(EmitCtx *ctx, const Iron_Type *t) {
+    /* A value that owns a `Box` is lent through a pointer, to the kept
+     * bytes where it is kept (#2319). */
+    if (iron_lir_lent_by_copy(ctx->module, t)) return true;
     return lent_type_takes(ctx, t, 0);
 }
 

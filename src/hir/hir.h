@@ -660,6 +660,11 @@ struct IronHIR_Func {
      * receiver by pointer so field mutations persist to the caller's binding.
      * Default false (iron_hir_func_create memsets the struct). */
     bool               is_mut_receiver_method;
+    /* The method does not change its receiver and takes it through a
+     * pointer only because the receiver's type is one a parameter borrows
+     * (iron_type_lent_part): a caller may give it the address of bytes it
+     * keeps for the call instead of the place (#2319). */
+    bool               is_lent_receiver_method;
     /* True for an object's `init`: its fields start uninitialized, so field
      * writes there never release / drop a previous value. */
     bool               is_init;

@@ -3956,6 +3956,7 @@ static void lower_module_decls_hir(IronHIR_LowerCtx *ctx) {
                     (iron_method_recv_count(md) && !md->is_init &&
                      iron_type_lent_part(params[0].type)))) {
                     f->is_mut_receiver_method = true;
+                    f->is_lent_receiver_method = !recv->is_mut_receiver;
                 }
             }
             /* Map source parameters to their ABI positions: the receiver

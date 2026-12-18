@@ -1,0 +1,6 @@
+nocopy object: 2
+holds a nocopy object: 2
+holds a lock: 2
+has a drop block: 2
+owns only a Box: 1
+drop 2

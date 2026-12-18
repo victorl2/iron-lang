@@ -362,8 +362,10 @@ static bool runtime_reads_values(IronLIR_Module *fn_module, IronLIR_Func *fn, Ir
 /* Storing `value` where `target` says: a change of a place of somebody
  * else when the slot is not this function's and the value owns memory. */
 static bool store_changes(IronLIR_Func *fn, IronLIR_ValueId target, IronLIR_ValueId value,
-                          bool own_locals, bool part) {
+                          bool own_locals, bool part, bool writes) {
     if (own_locals && (part ? own_value_slot(fn, target) : own_slot(fn, target))) return false;
+    /* Asked whether anything is written at all (#2319): a number is. */
+    if (writes) return true;
     /* A null written over a value that owns memory ends that value: the
      * type of the constant does not say what was there. */
     Iron_Type *vt = value_type(fn, value);
@@ -371,18 +373,18 @@ static bool store_changes(IronLIR_Func *fn, IronLIR_ValueId target, IronLIR_Valu
     return type_may_own(vt, 0);
 }
 
-bool iron_lir_instr_changes_shared(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Instr *in,
-                                   IronLIR_SharedChangeEntry *map, bool own_locals) {
+static bool instr_changes(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Instr *in,
+                          IronLIR_SharedChangeEntry *map, bool own_locals, bool writes) {
     switch (in->kind) {
     case IRON_LIR_STORE:
-        return store_changes(fn, in->store.ptr, in->store.value, own_locals, false);
+        return store_changes(fn, in->store.ptr, in->store.value, own_locals, false, writes);
     case IRON_LIR_SET_FIELD:
         /* An `init` writes the fields of the object it is making, which
          * nothing else has yet, and drops no earlier value of a field
          * (hir_to_lir.c, cur_is_init). */
         if (own_locals && fn->is_init && fn->param_count >= 1 && in->field.object == 1)
             return false;
-        return store_changes(fn, in->field.object, in->field.value, own_locals, true);
+        return store_changes(fn, in->field.object, in->field.value, own_locals, true, writes);
     case IRON_LIR_SET_INDEX: {
         /* An element of a list of interface values is appended to the
          * array of the new value's implementor, which may grow (#1562). */
@@ -391,10 +393,10 @@ bool iron_lir_instr_changes_shared(IronLIR_Module *module, IronLIR_Func *fn, Iro
         if (!at || at->kind != IRON_TYPE_ARRAY ||
             (at->array.elem && at->array.elem->kind == IRON_TYPE_INTERFACE))
             return true;
-        return store_changes(fn, in->index.array, in->index.value, own_locals, true);
+        return store_changes(fn, in->index.array, in->index.value, own_locals, true, writes);
     }
     case IRON_LIR_PTR_STORE:
-        return type_may_own(value_type(fn, in->ptr_store.value), 0);
+        return writes || type_may_own(value_type(fn, in->ptr_store.value), 0);
 
     case IRON_LIR_RC_RELEASE: {
         Iron_Type *t = value_type(fn, in->rc_release.target);
@@ -540,6 +542,16 @@ bool iron_lir_instr_changes_shared(IronLIR_Module *module, IronLIR_Func *fn, Iro
     return true;
 }
 
+bool iron_lir_instr_changes_shared(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Instr *in,
+                                   IronLIR_SharedChangeEntry *map, bool own_locals) {
+    return instr_changes(module, fn, in, map, own_locals, false);
+}
+
+bool iron_lir_instr_writes_shared(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Instr *in,
+                                  IronLIR_SharedChangeEntry *map, bool own_locals) {
+    return instr_changes(module, fn, in, map, own_locals, true);
+}
+
 /* ── The table ───────────────────────────────────────────────────────────── */
 
 bool iron_lir_shared_change_lookup(IronLIR_SharedChangeEntry *map, const char *name) {
@@ -552,7 +564,17 @@ void iron_lir_shared_change_free(IronLIR_SharedChangeEntry *map) {
     if (map) shfree(map);
 }
 
+static IronLIR_SharedChangeEntry *shared_compute(IronLIR_Module *module, bool writes);
+
 IronLIR_SharedChangeEntry *iron_lir_shared_change_compute(IronLIR_Module *module) {
+    return shared_compute(module, false);
+}
+
+IronLIR_SharedChangeEntry *iron_lir_shared_write_compute(IronLIR_Module *module) {
+    return shared_compute(module, true);
+}
+
+static IronLIR_SharedChangeEntry *shared_compute(IronLIR_Module *module, bool writes) {
     IronLIR_SharedChangeEntry *map = NULL;
     if (!module) return map;
     /* Start from "changes nothing" for every function with a body; a call
@@ -574,7 +596,7 @@ IronLIR_SharedChangeEntry *iron_lir_shared_change_compute(IronLIR_Module *module
             for (int bi = 0; bi < fn->block_count && !changes; bi++) {
                 IronLIR_Block *blk = fn->blocks[bi];
                 for (int ii = 0; ii < blk->instr_count && !changes; ii++)
-                    changes = iron_lir_instr_changes_shared(module, fn, blk->instrs[ii], map, true);
+                    changes = instr_changes(module, fn, blk->instrs[ii], map, true, writes);
             }
             if (changes) {
                 e->value = true;
@@ -667,6 +689,90 @@ bool iron_lir_copy_runs_code(IronLIR_Module *module, const Iron_Type *t) {
 
 bool iron_lir_drop_runs_code(IronLIR_Module *module, const Iron_Type *t) {
     return !module || !module->user_glue_known || type_glue_runs_code(module, t, false);
+}
+
+/* Whether every part a value of type `t` holds by value is one the keep
+ * of a lent value answers for (emit_lent_value): a counted part it
+ * retains, a buffer or the cell of a `Box` it pins, or plain bytes.
+ * `*box` is set when a `Box` is among them. Not so, and nothing is known
+ * here, for a lock, a channel, a file, an object declared `nocopy` other
+ * than a `Box`, an object with a `copy` or a `drop` block, an interface
+ * value and anything generic. */
+static bool lent_parts_kept(GlueWalk *w, const Iron_Type *t, bool *box, int depth) {
+    if (!t || depth > TYPE_DEPTH) return false;
+    if (type_is_scalar(t)) return true;
+    switch ((int)t->kind) {
+    case IRON_TYPE_STRING:
+    case IRON_TYPE_FUNC:
+    case IRON_TYPE_RC:
+    case IRON_TYPE_WEAK_RC:
+    case IRON_TYPE_PTR:
+        return true;
+    case IRON_TYPE_NULLABLE:
+        return lent_parts_kept(w, t->nullable.inner, box, depth + 1);
+    case IRON_TYPE_TUPLE:
+        for (int i = 0; i < t->tuple.elem_count; i++)
+            if (!t->tuple.elem_types || !lent_parts_kept(w, t->tuple.elem_types[i], box, depth + 1))
+                return false;
+        return true;
+    case IRON_TYPE_ARRAY:
+        /* A list is pinned and its elements stay where they are. */
+        if (t->array.size < 0 && !t->array.is_bounded) return true;
+        return lent_parts_kept(w, t->array.elem, box, depth + 1);
+    case IRON_TYPE_ENUM: {
+        const Iron_EnumDecl *ed = t->enu.decl;
+        if (!ed) return false;
+        if (!ed->has_payloads) return true;
+        if (!t->enu.variant_payload_types) return false;
+        for (int j = 0; j < ed->variant_count; j++) {
+            const Iron_EnumVariant *ev = (const Iron_EnumVariant *)ed->variants[j];
+            if (!ev) return false;
+            if (ev->payload_count > 0 && !t->enu.variant_payload_types[j]) return false;
+            for (int k = 0; k < ev->payload_count; k++) {
+                /* A payload in a cell: the cell is pinned, not walked. */
+                if (t->enu.payload_is_boxed && t->enu.payload_is_boxed[j] &&
+                    t->enu.payload_is_boxed[j][k])
+                    continue;
+                if (!lent_parts_kept(w, t->enu.variant_payload_types[j][k], box, depth + 1))
+                    return false;
+            }
+        }
+        return true;
+    }
+    case IRON_TYPE_OBJECT: {
+        const Iron_ObjectDecl *od = t->object.decl;
+        if (!od || !od->name) return false;
+        if (t->object.elem && (strcmp(od->name, "Map") == 0 || strcmp(od->name, "Set") == 0))
+            return true;
+        if (t->object.elem && strcmp(od->name, "Box") == 0) {
+            *box = true;
+            return true;
+        }
+        if (od->is_nocopy || !object_is_plain_decl(od) || t->object.elem || t->object.elem2 ||
+            od->field_count == 0)
+            return false;
+        if (!w->module || !w->module->user_glue_known) return false;
+        if (shgeti(w->module->user_glue, od->name) >= 0) return false;
+        for (int i = 0; i < w->open_count; i++)
+            if (w->open[i] == od) return true;
+        if (w->open_count >= TYPE_DEPTH + 2) return false;
+        w->open[w->open_count++] = od;
+        bool kept = true;
+        for (int i = 0; i < od->field_count && kept; i++)
+            kept = lent_parts_kept(w, field_type(od->fields[i]), box, depth + 1);
+        w->open_count--;
+        return kept;
+    }
+    default:
+        return false;
+    }
+}
+
+bool iron_lir_lent_by_copy(IronLIR_Module *module, const Iron_Type *t) {
+    if (!module || !t || !iron_type_lent_part(t)) return false;
+    GlueWalk w = { module, { NULL }, 0 };
+    bool box = false;
+    return lent_parts_kept(&w, t, &box, 0) && box;
 }
 
 static void emit_glue(IronLIR_Func *fn, IronLIR_Block *blk, const char *name, IronLIR_ValueId slot) {

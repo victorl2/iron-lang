@@ -1,0 +1,28 @@
+-- #2319: a value that owns a Box is lent to a parameter as the bytes it had
+-- when the operand was evaluated, and what those bytes own is kept for the
+-- call: the cell of the Box is pinned, as a list the value owns is. A
+-- change that leaves the cell where it is goes on, and the callee reads
+-- the value it was given; one that would free the cell stops the program
+-- instead of leaving the callee a cell that was freed.
+object Boxed {
+    var n: Int
+    var cell: Box[Int]
+    init(n: Int) {
+        self.n = n
+        self.cell = Box[Int](n)
+    }
+    func set(i: Int) { self.n = i }
+    func renew(i: Int) { self.cell = Box[Int](i) }
+}
+func run(f: func() -> Void) { f() }
+func go(x: Boxed, f: func() -> Void) {
+    run(f)
+    println("cell {x.cell.unwrap()} n {x.n}")
+}
+func main() {
+    var b = Boxed(3)
+    go(b, func() { b.set(7) })
+    println("before")
+    go(b, func() { b.renew(9) })
+    println("not reached")
+}
