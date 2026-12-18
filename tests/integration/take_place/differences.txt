@@ -24,15 +24,13 @@ for_variable_field | default | call | read-only@51
 # write.
 for_over_list_element | default | call | ok
 
-# A parameter narrowed by a null test and given to a `var T?` parameter
-# stays narrowed, and the generated C does not compile (#2161). The take
-# ends the narrowing itself. (A global is not narrowed at all, #1588.)
-narrow_param_after  | default | call | ok
-narrow_param_after  | on      | call | ok
-narrow_param_after  | strict  | call | ok
-narrow_param_loop   | default | call | ok
-narrow_param_loop   | on      | call | ok
-narrow_param_loop   | strict  | call | ok
+# A null check ends where the variable is given to a `var T?` parameter
+# (#2161, #2193). In a loop that relies on a check made before it the call
+# is the error itself, at its argument; the take and the assignment are
+# reported at the read on the next pass, one line above.
+narrow_param_loop   | default | call | E0204@52
+narrow_param_loop   | on      | call | E0204@52
+narrow_param_loop   | strict  | call | E0204@52
 
 # The value moves to a new owner, so an operation that is still reading it
 # where it was cannot be kept alive by parking it, as it is when the place
