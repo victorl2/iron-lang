@@ -1,0 +1,34 @@
+-- @expected-error: E0204
+-- @expected-note: the null check of 'p' holds up to here: this match may assign the caller's variable
+-- An arm of a match binds a copy of the payload it matched: the `copy`
+-- block of the payload runs with no call written (#2219). The read printed
+-- the value of a null.
+object P {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+var gp: P? = null
+func reset() { gp = null }
+object T {
+    var k: Int
+    init(k: Int) { self.k = k }
+    copy { reset() }
+}
+enum E {
+    A(T),
+    B
+}
+func f(var p: P?, e: E) {
+    var z = 0
+    if p != null {
+        match e {
+            E.A(t) -> { z = t.k }
+            else -> { z = 1 }
+        }
+        println("{p.n} {z}")
+    }
+}
+func main() {
+    gp = P(3)
+    f(gp, E.A(T(1)))
+}

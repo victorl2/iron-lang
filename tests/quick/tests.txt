@@ -111,6 +111,7 @@ test_borrow_cache
 test_borrow_cache_package
 test_borrow_cache_stale
 test_borrow_config
+test_unseen_code
 test_borrow_consume
 test_borrow_contracts
 test_borrow_elide

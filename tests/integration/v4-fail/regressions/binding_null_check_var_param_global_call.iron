@@ -1,0 +1,21 @@
+-- @expected-error: E0204
+-- @expected-note: the null check of 'p' holds up to here: this call may assign the caller's variable
+-- A `var` parameter is the caller's variable (#2219): a call under its null
+-- check may assign it. Here the variable is a global and the function called
+-- assigns it; the read printed the value of a null.
+object P {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+var gp: P? = null
+func reset() { gp = null }
+func f(var p: P?) {
+    if p != null {
+        reset()
+        println("{p.n}")
+    }
+}
+func main() {
+    gp = P(3)
+    f(gp)
+}

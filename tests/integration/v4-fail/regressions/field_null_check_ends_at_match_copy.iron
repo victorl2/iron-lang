@@ -1,0 +1,43 @@
+-- @expected-error: E0204
+-- @expected-note: the test of 'o.h.p' holds up to here: this match may replace the field
+-- An arm of a match binds a copy of the payload it matched, and the `copy`
+-- block of the payload is code written elsewhere (#2219, the list of #2080).
+-- The read printed the value of a null.
+object P {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+object H {
+    var p: P?
+    init() { self.p = P(3) }
+}
+object O { val h: shared H }
+func clear(h: shared H) { h.p = null }
+var gh: shared H? = null
+object T {
+    var k: Int
+    init(k: Int) { self.k = k }
+    copy {
+        val h = gh
+        if h != null { h.p = null }
+    }
+}
+enum E {
+    A(T),
+    B
+}
+func go(o: O, e: E) {
+    var z = 0
+    if o.h.p != null {
+        match e {
+            E.A(t) -> { z = t.k }
+            else -> { z = 1 }
+        }
+        println("{o.h.p.n} {z}")
+    }
+}
+func main() {
+    val h = shared H()
+    gh = h
+    go(O(h), E.A(T(1)))
+}

@@ -343,6 +343,7 @@ add_library(iron_compiler STATIC
     src/analyzer/borrow_fix.c
     src/analyzer/borrow_why.c
     src/analyzer/unused_var.c
+    src/analyzer/unseen_code.c
     src/analyzer/caps.c
     src/analyzer/effects.c
     src/analyzer/method_index.c
@@ -2231,6 +2232,9 @@ if(NOT WIN32)
     # mode, and those of accept print their expected output and run clean.
     # The field path fixtures of #2080 (v4-fail/regressions/field_*) are
     # rejected in every mode too, and accept/field_path_kept runs clean.
+    # So are the `var` parameter fixtures of #2219
+    # (v4-fail/regressions/binding_null_check_var_param_*), and
+    # accept/var_param_null_check_kept runs clean.
     if(NOT WIN32)
         add_test(
             NAME test_type_test_narrowing
@@ -2240,6 +2244,20 @@ if(NOT WIN32)
             LABELS "integration" TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "type_test_narrowing OK")
     endif()
+    # Every place where code runs that the code around it cannot see into
+    # (src/analyzer/unseen_code.c, #2219) ends the narrowing of a `var`
+    # parameter and of a field path: one program for each kind of node the
+    # list gives a class that runs code, rejected in the three modes and
+    # accepted without the place. A kind that gains such a class without a
+    # program fails here.
+    add_test(
+        NAME test_unseen_code_places
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/unseen_code_places.py
+            $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}
+    )
+    set_tests_properties(test_unseen_code_places PROPERTIES
+        LABELS "integration" PROCESSORS 4 TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "unseen_code_places OK")
     # What the thread rule accepts runs clean under the thread sanitizer
     # (#967). Skipped where the C compiler has no usable libtsan.
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")

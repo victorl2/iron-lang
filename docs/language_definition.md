@@ -486,6 +486,17 @@ that relies on a check made before the loop such a call is an error
 case bind the value (`val v = x`) and check the binding, or check again. A
 `val` that a closure captures, a `var` that none captures, and a `var`
 given to a `var` parameter of type `P` stay narrowed as before.
+A `var` parameter is the caller's variable: a call, or a write through
+another name, may assign it from inside the function (the variable may be
+a global, a `var` that a closure of the caller captures, a field of an
+object the function also reaches, or the argument of a second `var`
+parameter). A check narrows a `var` parameter of type `T?` until the next
+place where such code may run, which are the places listed below for a
+path of fields, and until the next assignment to anything but a part of
+the checked value or a `var` declared in the function. Up to there it is
+read and written as a `T`: `if slot != null { into.push(slot.take()) }`,
+`if p != null { p.n += 1 }`. After a call, check it again, or read what is
+needed into a `val` before the call.
 A check also narrows a path of fields (`p.f`, `self.a.b`) from a `val`,
 a read-only parameter or `self`. A field is not the block's own, so the
 narrowing of a path ends where other code may have replaced the field:
@@ -493,7 +504,8 @@ narrowing of a path ends where other code may have replaced the field:
 - at a call, and at anything else that runs code written elsewhere (a
   construction, a list literal, a map subscript, a closure, an object
   written into a string by interpolation, and the `copy`, `drop` or
-  `equals` block of a value that is bound, replaced or compared), so also
+  `equals` block of a value that is bound, replaced or compared, which
+  includes a `match` whose arms bind a payload or an implementor), so also
   at a condition joined with `and` whose later part calls
   (`p.tag != null and p.tag.len() > 0` leaves `p.tag` unchecked in the
   block);
@@ -507,11 +519,13 @@ narrowing of a path ends where other code may have replaced the field:
   in the function (unless the path crosses a pointer or a view, which may
   name that `var`), ends nothing;
 - at the start of the body of a loop, a closure, a `defer` and a `spawn`,
-  which run again or later.
+  which run again or later, and at the end of a block that holds a
+  `defer`, whose body runs there.
 
 The read that follows is the error it would be without the check, with a
 note at the place where the narrowing ended. An operand used in place
-through a narrowed path cannot be followed, in the same call, operator,
+through a narrowed path, or through a narrowed `var` parameter, cannot be
+followed, in the same call, operator,
 literal or assignment, by an operand that ends the narrowing (`E0377`): a
 number, a `Bool` or a plain enum value is copied out and may be. A path
 that stays inside a `val` declared in the function (it passes through no

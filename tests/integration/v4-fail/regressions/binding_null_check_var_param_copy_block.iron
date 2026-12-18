@@ -1,0 +1,25 @@
+-- @expected-error: E0204
+-- @expected-note: the null check of 'p' holds up to here: this binding may assign the caller's variable
+-- Binding a copy of a value runs its `copy` block, which is code written
+-- elsewhere (#2219).
+object P {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+var gp: P? = null
+func reset() { gp = null }
+object T {
+    var k: Int
+    init(k: Int) { self.k = k }
+    copy { reset() }
+}
+func f(var p: P?, t: T) {
+    if p != null {
+        val u = t
+        println("{p.n} {u.k}")
+    }
+}
+func main() {
+    gp = P(3)
+    f(gp, T(1))
+}

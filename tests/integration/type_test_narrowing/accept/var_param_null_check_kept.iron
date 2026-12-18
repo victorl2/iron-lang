@@ -1,0 +1,117 @@
+-- A null check narrows a `var` parameter until the next call or the next
+-- write to anything but a local of the function (#2219). What stays
+-- narrowed, and the forms to write where the check ends:
+--   the value is read, and its fields are read and written, up to the
+--   first call;
+--   `take()` moves the value the check found;
+--   numbers read before a call are the call's arguments;
+--   a write to a local `var` of the function ends nothing;
+--   a loop checks the parameter in its condition or in its body;
+--   after a call the parameter is checked again, or what is needed was
+--   read into a `val` before the call.
+interface Order {
+    readonly func id() -> Int
+}
+object Limit impl Order {
+    val n: Int
+    readonly func id() -> Int { return self.n }
+}
+object P {
+    var n: Int
+    var name: String
+    init(n: Int) {
+        self.n = n
+        self.name = "name number {n}, long enough for the heap"
+    }
+}
+var gp: P? = null
+func reset() { gp = null }
+func show(n: Int) { println("shown {n}") }
+
+func claim(var slot: Order?, var into: [Order]) {
+    if slot != null {
+        into.push(slot.take())
+    }
+}
+
+func fields(var p: P?) {
+    if p != null {
+        p.n = p.n + 1
+        p.n += 1
+        var total = 0
+        total = p.n
+        total += 1
+        val n = p.n
+        println("fields {n} {total} {p.name.len()}")
+    }
+}
+
+func early(var p: P?) -> Int {
+    if p == null { return -1 }
+    val n = p.n
+    var twice = n
+    twice = twice * 2
+    return twice + p.n
+}
+
+func argument(var p: P?) {
+    if p != null {
+        show(p.n)
+    }
+    if p != null and p.n > 0 {
+        show(p.n + 1)
+    }
+}
+
+func checked_again(var p: P?) {
+    if p != null {
+        val before = p.n
+        reset()
+        if p != null {
+            println("still there {p.n}")
+        } else {
+            println("gone, was {before}")
+        }
+    }
+}
+
+func in_loop(var p: P?) -> Int {
+    var sum = 0
+    var i = 0
+    while i < 3 and p != null {
+        sum += p.n
+        i += 1
+    }
+    var j = 0
+    while j < 2 {
+        if p != null { sum += p.n }
+        show(j)
+        j += 1
+    }
+    return sum
+}
+
+func assigned(var p: P?) {
+    if p == null {
+        p = P(40)
+    }
+    if p != null { println("assigned {p.n}") }
+}
+
+func main() {
+    var slot: Order? = Limit(5)
+    var into: [Order] = []
+    claim(slot, into)
+    println("claimed {into.len()} {slot == null}")
+    var p: P? = P(1)
+    fields(p)
+    println("early {early(p)}")
+    argument(p)
+    gp = P(7)
+    checked_again(gp)
+    println("global {gp == null}")
+    println("loop {in_loop(p)}")
+    var q: P? = null
+    assigned(q)
+    println("early null {early(gp)}")
+}

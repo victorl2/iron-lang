@@ -1,0 +1,22 @@
+-- @expected-error: E0204
+-- A later operand of the condition runs code after the check (#2219): the
+-- operand after it, and the block, read the parameter unchecked.
+object P {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+var gp: P? = null
+func reset() { gp = null }
+func cleared() -> Bool {
+    reset()
+    return true
+}
+func f(var p: P?) {
+    if p != null and cleared() {
+        println("{p.n}")
+    }
+}
+func main() {
+    gp = P(3)
+    f(gp)
+}

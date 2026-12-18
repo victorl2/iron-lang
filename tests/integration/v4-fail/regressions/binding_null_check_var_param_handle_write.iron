@@ -1,0 +1,22 @@
+-- @expected-error: E0204
+-- @expected-note: the null check of 'p' holds up to here: this assignment may assign the caller's variable
+-- The caller gives a field of an object it shares, and the function writes
+-- the field through its own copy of the handle (#2219).
+object P {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+object H {
+    var slot: P?
+    init() { self.slot = P(7) }
+}
+func f(var p: P?, h: shared H) {
+    if p != null {
+        h.slot = null
+        println("{p.n}")
+    }
+}
+func main() {
+    val h = shared H()
+    f(h.slot, h)
+}

@@ -1,0 +1,23 @@
+-- @expected-error: E0204
+-- @expected-note: the null check of 'p' holds up to here: this `defer`, whose body runs when the block ends, may assign the caller's variable
+-- The body of a `defer` runs when its block ends: after an inner block that
+-- has one, what the check found is not known (#2219). The read printed the
+-- value of a null.
+object P {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+var gp: P? = null
+func reset() { gp = null }
+func f(var p: P?, c: Bool) {
+    if p != null {
+        if c {
+            defer { reset() }
+        }
+        println("{p.n}")
+    }
+}
+func main() {
+    gp = P(3)
+    f(gp, true)
+}
