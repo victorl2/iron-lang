@@ -1,0 +1,25 @@
+-- A write through a writable view replaces a value where it sits (#2403):
+-- the view it goes through, a slice of it and a read-only view of the same
+-- list stay good and read the new values.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object In {
+    var label: String
+    var items: [String]
+    var n: Int
+    init(i: Int) {
+        self.label = name(i)
+        self.items = [name(i + 200)]
+        self.n = i
+    }
+    func rename(s: String) { self.label = s }
+}
+func main() {
+    var gs = [In(1), In(2)]
+    val m = gs.view_mut()
+    val r = gs.view()
+    val w = m.slice(0, 2)
+    m[0].items = [name(5)]
+    m[1] = In(7)
+    w[0].label = name(6)
+    println("{r[0].items[0]} {r[1].label} {w[0].label} {m[1].n} {r.len()}")
+}

@@ -212,6 +212,15 @@ typedef struct {
     Iron_FlowPlace place;
     const char *what;
     bool reported;
+    /* The change is made through a view (`m[i].f = v`, `m.slice(a, b)[i]
+     * = v`): `through` is the view expression that is indexed, and
+     * `under[0..under_depth)` the steps from what it is a view of to the
+     * place changed, the element first. What the view is a view of is
+     * known where the change happens (#2403). */
+    Iron_Node *through;
+    const char *under[IRON_FLOW_PLACE_MAX];
+    int under_depth;
+    bool under_truncated;
 } Change;
 
 typedef struct Fact {
@@ -233,12 +242,47 @@ typedef struct {
     struct { Iron_Node *key; bool value; } *bad_returns;
 } FnCtx;
 
+/* The view a place is reached through: the object of the index step
+ * nearest the root whose object is a view (`m` in `m[i].f.g`, the call in
+ * `m.slice(a, b)[i]`). A view is stored in nothing, so there is at most
+ * one. Fills the steps from the view's source to the place. */
+static Iron_Node *place_through_view(Iron_Node *place, Change *c) {
+    const char *steps[64];
+    int n = 0;
+    for (Iron_Node *e = place; e && (e->kind == IRON_NODE_FIELD_ACCESS ||
+                                     e->kind == IRON_NODE_INDEX); ) {
+        if (n == 64) return NULL;
+        if (e->kind == IRON_NODE_FIELD_ACCESS) {
+            steps[n++] = ((Iron_FieldAccess *)e)->field;
+            e = ((Iron_FieldAccess *)e)->object;
+            continue;
+        }
+        steps[n++] = IRON_FLOW_ELEMENTS;
+        e = ((Iron_IndexExpr *)e)->object;
+        if (is_view(expr_type(e))) {
+            c->under_truncated = n > IRON_FLOW_PLACE_MAX;
+            c->under_depth = c->under_truncated ? IRON_FLOW_PLACE_MAX : n;
+            for (int i = 0; i < c->under_depth; i++) c->under[i] = steps[n - 1 - i];
+            return e;
+        }
+    }
+    return NULL;
+}
+
 static void add_change(FnCtx *f, Iron_Node *event, Iron_Node *at, Iron_Node *place,
                        const char *what) {
     Change change = { .site = at };
     /* The other reader asks about each event itself. */
     if (f->ctx->live) return;
-    if (!iron_flow_place_of(place, &change.place)) return;
+    change.through = place_through_view(place, &change);
+    if (!iron_flow_place_of(place, &change.place)) {
+        /* (`xs.view_mut()[0].f = v`: the message names the place by its
+         * source when it has no binding at its root.) */
+        if (!change.through) return;
+        Iron_Node *src = change.through;
+        while (src && !iron_flow_place_of(src, &change.place)) src = view_source(src);
+        if (!src) return;
+    }
     change.what = iron_arena_strdup(f->ctx->arena, what, strlen(what));
     Change *changes = hmget(f->changes, event);
     arrput(changes, change);
@@ -293,14 +337,13 @@ static void collect_changes(FnCtx *f, Iron_Node *n) {
         case IRON_NODE_ASSIGN: {
             Iron_AssignStmt *as = (Iron_AssignStmt *)n;
             Iron_Type *tt = expr_type(as->target);
-            bool through_view_mut = false;
-            if (as->target && as->target->kind == IRON_NODE_INDEX) {
-                Iron_Type *ot = expr_type(((Iron_IndexExpr *)as->target)->object);
-                through_view_mut = ot && ot->kind == IRON_TYPE_VIEW && ot->view.is_mut;
-            }
-            if (as->target && !is_view(tt) && !through_view_mut &&
-                (as->target->kind == IRON_NODE_INDEX ||
-                 !(tt && (iron_type_is_numeric(tt) || tt->kind == IRON_TYPE_BOOL)))) {
+            bool scalar = tt && (iron_type_is_numeric(tt) || tt->kind == IRON_TYPE_BOOL);
+            /* An element of a view of numbers is no view's source. */
+            bool view_scalar = false;
+            if (scalar && as->target && as->target->kind == IRON_NODE_INDEX)
+                view_scalar = is_view(expr_type(((Iron_IndexExpr *)as->target)->object));
+            if (as->target && !is_view(tt) && !view_scalar &&
+                (as->target->kind == IRON_NODE_INDEX || !scalar)) {
                 add_change(f, n, n, as->target, "assign to");
             }
             break;
@@ -505,9 +548,15 @@ static void read_view(Iron_Flow *flow, Fact **value) {
             continue;
         }
         char msg[320];
-        snprintf(msg, sizeof(msg),
-                 "cannot %s '%s' while a view of it is in use (view taken at line %u)",
-                 c->what, c->place.root.name, p->origin->span.line);
+        if (c->through)
+            snprintf(msg, sizeof(msg),
+                     "cannot %s a part of '%s' while a view of that part is in use "
+                     "(view taken at line %u)",
+                     c->what, c->place.root.name, p->origin->span.line);
+        else
+            snprintf(msg, sizeof(msg),
+                     "cannot %s '%s' while a view of it is in use (view taken at line %u)",
+                     c->what, c->place.root.name, p->origin->span.line);
         report(f->ctx, IRON_ERR_VIEW_SOURCE, c->site->span, msg,
                "finish using the view first, or take it again after this change");
         c->reported = true;
@@ -540,11 +589,72 @@ static void ask_source(Iron_Flow *flow, Fact **state, Iron_Node *n) {
     }
 }
 
+/* What a view expression is a view of here: the sources of the values its
+ * binding may hold, or the place it is taken of. Appended to `out`
+ * (stb_ds). */
+static Iron_FlowPlace *through_sources(FnCtx *f, Fact **state, Iron_Node *view, Iron_FlowPlace *out) {
+    for (int guard = 0; view && guard < 64; guard++) {
+        if (view->kind == IRON_NODE_IDENT) {
+            Fact **value = slot(f, state, iron_flow_ident_binding(view).decl);
+            for (Fact *p = value ? *value : NULL; p; p = p->next) {
+                bool seen = false;
+                for (ptrdiff_t k = 0; k < arrlen(out) && !seen; k++)
+                    seen = out[k].depth == p->source.depth && out[k].truncated == p->source.truncated &&
+                           iron_flow_place_is_prefix(&out[k], &p->source);
+                if (!seen) arrput(out, p->source);
+            }
+            return out;
+        }
+        Iron_Node *src = view_source(view);
+        if (!src) return out;
+        if (!is_view(expr_type(src))) {
+            Iron_FlowPlace place;
+            if (iron_flow_place_of(src, &place)) arrput(out, place);
+            return out;
+        }
+        view = src;
+    }
+    return out;
+}
+
+/* A change made through a view replaces a value where it sits: the views
+ * of that value, or of a part of it, are views of what the change ended.
+ * A view of the list around it (the view the change goes through, a slice
+ * of it) is not affected. */
+static void change_through_view(Iron_Flow *flow, Fact **state, Change *c) {
+    FnCtx *f = iron_flow_ctx(flow);
+    Iron_FlowPlace *changed = through_sources(f, state, c->through, NULL);
+    for (ptrdiff_t k = 0; k < arrlen(changed); k++) {
+        for (int d = 0; d < c->under_depth; d++) {
+            if (changed[k].depth == IRON_FLOW_PLACE_MAX) { changed[k].truncated = true; break; }
+            changed[k].path[changed[k].depth++] = c->under[d];
+        }
+        if (c->under_truncated) changed[k].truncated = true;
+    }
+    for (size_t i = 0; i < slot_count(flow) && arrlen(changed); i++) {
+        for (Fact *p = state[i]; p; p = p->next) {
+            if (p->change) continue;
+            bool hit = false;
+            for (ptrdiff_t k = 0; k < arrlen(changed) && !hit; k++)
+                hit = iron_flow_place_is_prefix(&changed[k], &p->source);
+            if (!hit) continue;
+            Fact marked = *p;
+            marked.change = c;
+            insert_fact(flow, &state[i], &marked);
+        }
+    }
+    arrfree(changed);
+}
+
 static void change_source(Iron_Flow *flow, Fact **state, Iron_Node *n) {
     FnCtx *f = iron_flow_ctx(flow);
     if (f->ctx->live) return;
     Change *changes = hmget(f->changes, n);
     for (ptrdiff_t j = 0; j < arrlen(changes); j++) {
+        if (changes[j].through) {
+            change_through_view(flow, state, &changes[j]);
+            continue;
+        }
         for (size_t i = 0; i < slot_count(flow); i++) {
             for (Fact *p = state[i]; p; p = p->next) {
                 if (p->change || !iron_flow_place_overlaps(&changes[j].place, &p->source))

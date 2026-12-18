@@ -1,0 +1,23 @@
+-- A write through a writable view of one list (#2403) leaves a view of a
+-- part of an element of another list alone.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object In {
+    var label: String
+    var items: [String]
+    var n: Int
+    init(i: Int) {
+        self.label = name(i)
+        self.items = [name(i + 200)]
+        self.n = i
+    }
+    func rename(s: String) { self.label = s }
+}
+func main() {
+    var gs = [In(1), In(2)]
+    val hs = [In(3), In(4)]
+    val m = gs.view_mut()
+    val v = hs[0].items.view()
+    m[0].items = [name(5)]
+    m[0] = In(6)
+    println("{v[0]} {gs[0].label}")
+}

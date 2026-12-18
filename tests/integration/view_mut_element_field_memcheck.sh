@@ -36,6 +36,6 @@ for f in "${TESTS}"/integration/v4/regressions/view_mut_element_field_*.iron; do
     done
     runs=$((runs + 1))
 done
-[ "${runs}" -ge 4 ] || fail "only ${runs} programs found"
+[ "${runs}" -ge 11 ] || fail "only ${runs} programs found"
 
 echo "view_mut_element_field_memcheck OK (${runs} programs run clean, each in four builds)"

@@ -1,0 +1,22 @@
+-- A view of a part of an element is read after a write through a writable
+-- view replaced that part, or the element (#2403): E0370 on every build,
+-- as when the write names the list. Before, the read was of freed memory.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object In {
+    var label: String
+    var items: [String]
+    init(i: Int) {
+        self.label = name(i)
+        self.items = [name(i + 200)]
+    }
+}
+func main() {
+    var gs = [In(1), In(2)]
+    val m = gs.view_mut()
+    val v = m[0].items.view()
+    m[0].items = [name(5)]
+    println(v[0])
+    val b = m[1].label.bytes()
+    m[1].label = name(6)
+    println("{b[0]}")
+}

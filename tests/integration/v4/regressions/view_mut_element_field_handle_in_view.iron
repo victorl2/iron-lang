@@ -1,0 +1,24 @@
+-- An element of a read-only view that is a shared handle (#2404): a write
+-- past the handle is of the object it names, which the handle lets every
+-- holder change, so it is not a write through the view.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object In {
+    var label: String
+    var items: [String]
+    var n: Int
+    init(i: Int) {
+        self.label = name(i)
+        self.items = [name(i + 200)]
+        self.n = i
+    }
+    func rename(s: String) { self.label = s }
+    func grow(s: String) { self.items.push(s) }
+}
+func main() {
+    val hs = [shared In(1), shared In(2)]
+    val v = hs.view()
+    v[0].label = name(5)
+    v[1].rename(name(6))
+    v[1].items.push(name(7))
+    println("{hs[0].label} {hs[1].label} {hs[1].items.len()}")
+}
