@@ -57,7 +57,7 @@ func main() {
     -- In the working directory: "/tmp" is not a directory on Windows.
     val path = "iron_nocopy_capture_stdlib.txt"
     IO.write_file(path, "hello").expect("the temporary file is writable")
-    match FileHandle.open(path) {
+    match FileHandle.open(path, OpenMode.ReadWrite) {
         Result.Ok(fh) -> {
             println("{twice(func() -> Int { return fh.fd * 0 })}")
             val ft = spawn("ft") {

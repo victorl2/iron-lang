@@ -3,7 +3,7 @@
 -- it, so expect() on the binding would copy it; expect() on the call that
 -- makes the Result moves it out (accept/expect_moves).
 func main() {
-    val r = FileHandle.open("/tmp/iron_result_reject.txt")
-    val h = r.expect("a file")
-    h.close()
+    val r = LineReader.open("/tmp/iron_result_reject.txt")
+    var lines = r.expect("a file")
+    lines.close()
 }

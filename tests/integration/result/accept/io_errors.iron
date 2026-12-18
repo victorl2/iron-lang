@@ -13,6 +13,7 @@ func why(e: IOError) -> String {
         IOError.InvalidPath(path) -> return "InvalidPath({path.byte_len()} bytes)"
         IOError.TooLarge(path, limit) -> return "TooLarge({path}, {limit})"
         IOError.DiskFull(path, written) -> return "DiskFull({path}, {written})"
+        IOError.Closed(path) -> return "Closed({path})"
         IOError.Other(path, code, message) -> return "Other({path}, {code != 0}, {message.len() > 0})"
     }
     return ""
@@ -140,22 +141,22 @@ func main(args: [String]) {
     println("delete empty path: {done(IO.delete_file(""))}")
     println("exists: {IO.file_exists("a.txt")} {IO.file_exists("d")} {IO.file_exists("")} {IO.is_dir(".")} {IO.is_dir("a.txt")}")
 
-    match FileHandle.open("handle.txt") {
+    match FileHandle.open("handle.txt", OpenMode.ReadWrite) {
         Result.Ok(h) -> {
             println("open: {h.fd > 2}")
             h.close()
         }
         Result.Err(e) -> println("open: {why(e)}")
     }
-    match FileHandle.open("nowhere/handle.txt") {
+    match FileHandle.open("nowhere/handle.txt", OpenMode.ReadWrite) {
         Result.Ok(h) -> println("open missing directory: {h.fd}")
         Result.Err(e) -> println("open missing directory: {why(e)}")
     }
-    match FileHandle.open(".") {
+    match FileHandle.open(".", OpenMode.ReadWrite) {
         Result.Ok(h) -> println("open directory: {h.fd}")
         Result.Err(e) -> println("open directory: {why(e)}")
     }
-    match FileHandle.open("") {
+    match FileHandle.open("", OpenMode.ReadWrite) {
         Result.Ok(h) -> println("open empty path: {h.fd}")
         Result.Err(e) -> println("open empty path: {why(e)}")
     }

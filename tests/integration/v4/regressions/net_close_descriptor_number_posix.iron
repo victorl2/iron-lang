@@ -18,7 +18,7 @@ import io
 -- The descriptor a fresh open gets right now (closed again at once).
 func next_fd(path: String) -> Int {
     var fd = -1
-    match FileHandle.open(path) {
+    match FileHandle.open(path, OpenMode.ReadWrite) {
         Result.Ok(h) -> { fd = h.fd }
         Result.Err(_) -> {}
     }
@@ -98,7 +98,7 @@ func tcp_socket_second_close(l: TcpListener, port: Int, p: String, q: String) {
     val s = accept(l)
     val other = c
     TcpSocket.close(c)
-    match FileHandle.open(p) {
+    match FileHandle.open(p, OpenMode.ReadWrite) {
         Result.Ok(kept) -> {
             println("TcpSocket: a file took the closed socket's number: {kept.fd == c.fd}")
             TcpSocket.close(c)
@@ -137,7 +137,7 @@ func tcp_listener_second_close(p: String, q: String) {
     val (l, port) = listen_from(34700)
     val other = l
     TcpListener.close(l)
-    match FileHandle.open(p) {
+    match FileHandle.open(p, OpenMode.ReadWrite) {
         Result.Ok(kept) -> {
             println("TcpListener: a file took the closed listener's number: {kept.fd == l.fd}")
             TcpListener.close(l)
@@ -154,7 +154,7 @@ func udp_socket_second_close(p: String, q: String) {
     val lo = IPv4Addr.parse("127.0.0.1").expect("address")
     val other = u
     UdpSocket.close(u)
-    match FileHandle.open(p) {
+    match FileHandle.open(p, OpenMode.ReadWrite) {
         Result.Ok(kept) -> {
             println("UdpSocket: a file took the closed socket's number: {kept.fd == u.fd}")
             UdpSocket.close(u)

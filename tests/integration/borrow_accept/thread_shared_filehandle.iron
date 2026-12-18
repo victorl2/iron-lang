@@ -1,0 +1,61 @@
+-- B7: an open file is reached through a `shared FileHandle`, whose record
+-- (the descriptor and its stamp) is never written after it is made, so
+-- tasks may hold it (#2209). One task reads with read_at while another
+-- does; then one closes the file while the other still reads: each read
+-- gives its bytes or IOError.Closed. Run under the thread sanitizer by
+-- test_borrow_tsan: close() used to set `fd` to -1 in the record the
+-- other task was reading.
+import io
+
+func reads(h: shared FileHandle, rounds: Int) -> Int {
+    var good = 0
+    for i in range(rounds) {
+        match h.read_at((i % 100) * 10, 10) {
+            Result.Ok(piece) -> { if piece == "0123456789" { good += 1 } }
+            Result.Err(e) -> {
+                match e {
+                    IOError.Closed(_) -> { good += 1 }
+                    else -> {}
+                }
+            }
+        }
+    }
+    return good
+}
+
+//iron:borrow
+func main() {
+    val path = "iron_thread_shared_filehandle.txt"
+    IO.write_file(path, "0123456789".repeat(100)).expect("the file is written")
+    val h = FileHandle.open(path, OpenMode.Read).expect("the file opens")
+    val other = spawn("reader") {
+        return reads(h, 500)
+    }
+    val mine = reads(h, 500)
+    val theirs = await other
+    println("{mine} {theirs}")
+
+    val closer = spawn("closer") {
+        h.close()
+        return 0
+    }
+    -- reads until the close is seen, so that the two overlap
+    var wrong = 0
+    var seen = false
+    var rounds = 0
+    while not seen and rounds < 5000000 {
+        rounds += 1
+        match h.read_at(0, 10) {
+            Result.Ok(piece) -> { if piece != "0123456789" { wrong += 1 } }
+            Result.Err(e) -> {
+                match e {
+                    IOError.Closed(_) -> { seen = true }
+                    else -> { wrong += 1 }
+                }
+            }
+        }
+    }
+    await closer
+    println("{wrong} {seen} {h.fd >= 0} {h.size().is_err()}")
+    IO.delete_file(path).expect("the file is removed")
+}

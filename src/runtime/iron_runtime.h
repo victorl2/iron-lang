@@ -416,8 +416,9 @@ int64_t iron_io_error_kind(int sys_errno);
 int64_t iron_io_error_kind_at(const char *path, int *sys_errno, bool opened_as_file);
 void    iron_io_error_set(int64_t code, int sys_errno, int64_t count);
 int64_t iron_io_error_code(void);
-/* FileHandle.open(path) (write mode) / close: the descriptor, or -1. */
-int    iron_filehandle_open(const char *path, size_t len);
+/* FileHandle.open(path, mode): the descriptor, or -1. `mode` is the
+ * position of the OpenMode variant (Read, Write, Append, ReadWrite). */
+int    iron_filehandle_open(const char *path, size_t len, int mode);
 /* Every open descriptor of a FileHandle is registered under a stamp the
  * handle carries; close does nothing unless `fd` is still registered
  * under `stamp`, so a second close through a copy of the handle cannot
@@ -425,6 +426,9 @@ int    iron_filehandle_open(const char *path, size_t len);
 void    iron_filehandle_register(int fd);
 int64_t iron_filehandle_stamp(int fd);
 void    iron_filehandle_close(int fd, int64_t stamp);
+/* The drop of a FileHandle: the close, and the runtime forgets the path
+ * it kept for the errors of this handle. */
+void    iron_filehandle_drop(int fd, int64_t stamp);
 
 /* ── Atomics: C11 on every platform ──────────────────────────────────────── */
 typedef atomic_int iron_atomic_int;
@@ -1128,6 +1132,16 @@ void iron_panic_no_window(const char *call);
 __attribute__((noreturn))
 #endif
 void iron_panic_read_range(const char *what, int64_t value);
+/* A FileHandle operation given a negative count, offset or size (#2209),
+ * and write_at on a handle opened with OpenMode.Append. */
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noreturn))
+#endif
+void iron_panic_filehandle_argument(const char *operation, const char *what, int64_t value);
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noreturn))
+#endif
+void iron_panic_filehandle_append(void);
 
 /* A list of pixels shorter than the texture it updates, and a rectangle
  * that is not inside the texture (#1942). Called by the shims of
@@ -3107,7 +3121,23 @@ Iron_String           (Iron_string_char_at)(Iron_String self, int64_t i,
 #define Iron_string_char_at(...)         (Iron_string_char_at)(__VA_ARGS__, IRON_SITE)
 /* index_of and rindex_of of string.iron: the position, or -1. */
 int64_t               Iron_string__index_of(Iron_String self, Iron_String sub);
-int64_t               Iron_filehandle__open_fd(Iron_String path);
+int64_t               Iron_filehandle__open_fd(Iron_String path, int64_t mode);
+/* The operations of an open FileHandle (iron_os.c). Each takes the
+ * handle's descriptor and stamp and leaves this thread's last file error
+ * at 0 or at the failure. */
+Iron_String           Iron_filehandle__path(int64_t fd, int64_t stamp);
+Iron_String           Iron_filehandle__read(int64_t fd, int64_t stamp, int64_t max_bytes);
+Iron_String           Iron_filehandle__read_at(int64_t fd, int64_t stamp, int64_t offset,
+                                               int64_t max_bytes);
+int64_t               Iron_filehandle__write(int64_t fd, int64_t stamp, Iron_String data);
+int64_t               Iron_filehandle__write_at(int64_t fd, int64_t stamp, int64_t offset,
+                                                Iron_String data);
+int64_t               Iron_filehandle__sync(int64_t fd, int64_t stamp);
+int64_t               Iron_filehandle__truncate(int64_t fd, int64_t stamp, int64_t size);
+int64_t               Iron_filehandle__seek(int64_t fd, int64_t stamp, int64_t offset);
+int64_t               Iron_filehandle__position(int64_t fd, int64_t stamp);
+int64_t               Iron_filehandle__size(int64_t fd, int64_t stamp);
+int64_t               Iron_linereader__newline_at(Iron_String text, int64_t from);
 int64_t               Iron_filehandle__error_code(void);
 int64_t               Iron_filehandle__error_errno(void);
 int64_t               Iron_filehandle__error_count(void);

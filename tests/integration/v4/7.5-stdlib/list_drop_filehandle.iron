@@ -7,7 +7,7 @@ import io
 -- file is the Ok value of FileHandle.open, and a FileHandle has one owner,
 -- so the list holds the Results.
 
-func fd_of(opened: Result[FileHandle, IOError]) -> Int {
+func fd_of(opened: Result[shared FileHandle, IOError]) -> Int {
     match opened {
         Result.Ok(handle) -> { return handle.fd }
         Result.Err(_) -> { return -1 }
@@ -17,9 +17,9 @@ func fd_of(opened: Result[FileHandle, IOError]) -> Int {
 func main() {
     var fds: [Int] = []
     {
-        var handles: [Result[FileHandle, IOError]] = []
-        handles.push(FileHandle.open("iron_lh_a.txt"))
-        handles.push(FileHandle.open("iron_lh_b.txt"))
+        var handles: [Result[shared FileHandle, IOError]] = []
+        handles.push(FileHandle.open("iron_lh_a.txt", OpenMode.ReadWrite))
+        handles.push(FileHandle.open("iron_lh_b.txt", OpenMode.ReadWrite))
         println("opened: {handles.len()}")
         fds.push(fd_of(handles[0]))
         fds.push(fd_of(handles[1]))
@@ -27,9 +27,9 @@ func main() {
         -- scope exit: List drop iterates and closes each FileHandle
     }
     {
-        var again: [Result[FileHandle, IOError]] = []
-        again.push(FileHandle.open("iron_lh_a.txt"))
-        again.push(FileHandle.open("iron_lh_b.txt"))
+        var again: [Result[shared FileHandle, IOError]] = []
+        again.push(FileHandle.open("iron_lh_a.txt", OpenMode.ReadWrite))
+        again.push(FileHandle.open("iron_lh_b.txt", OpenMode.ReadWrite))
         println("reused: {fd_of(again[0]) == fds[0] and fd_of(again[1]) == fds[1]}")
     }
     IO.delete_file("iron_lh_a.txt")

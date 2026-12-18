@@ -26,6 +26,8 @@ enum IOError {
     -- No space left. The second value is the number of bytes that
     -- reached the file before the write stopped.
     DiskFull(String, Int),
+    -- The operation was asked of a FileHandle that was closed.
+    Closed(String),
     -- Anything else: the system's error number and its message.
     Other(String, Int, String),
 }
@@ -42,15 +44,41 @@ func __io_error(path: String) -> IOError {
     if code == 8008 { return IOError.NotDirectory(path) }
     if code == 8009 { return IOError.IsDirectory(path) }
     if code == 8012 { return IOError.DiskFull(path, FileHandle._error_count()) }
+    if code == 8013 { return IOError.Closed(path) }
     return IOError.Other(path, FileHandle._error_errno(), FileHandle._error_message())
 }
 
+-- How FileHandle.open opens a file.
+enum OpenMode {
+    -- Read only. The file must exist.
+    Read,
+    -- Write only. Creates the file, or empties an existing one.
+    Write,
+    -- Write only. Creates the file when it does not exist; every write
+    -- goes to the end of the file.
+    Append,
+    -- Read and write. Creates the file when it does not exist; an
+    -- existing file keeps its contents.
+    ReadWrite,
+}
+
 -- An open file. It owns its descriptor: a FileHandle is nocopy, and it
--- closes the file when it is dropped. The compiler provides `close` and
+-- closes the file when it is dropped. `open` gives it behind a `shared`
+-- handle, so the file is closed when the last reference to it ends, or
+-- by `close` through any of them. The compiler provides `close` and
 -- the drop (emit_ensure_filehandle).
+--
+-- Reads and writes are not buffered: each is done by the system when it
+-- is called, so a write that failed is known at the call and `close` has
+-- nothing left to lose. Every operation that can fail returns a Result
+-- whose IOError keeps the path the file was opened with. An operation on
+-- a handle that was closed is IOError.Closed. A negative count, offset
+-- or size is a panic.
 //iron:caps io
 nocopy object FileHandle {
-    -- The descriptor; -1 once this handle was closed.
+    -- The descriptor the file was opened under. It stays as it is when
+    -- the file is closed (the system may then give the number to another
+    -- file): the handle does not change once it is made.
     val fd: Int
     -- Which open of that descriptor number this handle is (0: none). The
     -- runtime closes the descriptor only for the handle whose stamp it
@@ -64,27 +92,149 @@ nocopy object FileHandle {
 }
 
 patch object FileHandle {
-    -- Opens `path` for reading and writing, creating the file when it
-    -- does not exist; an existing file keeps its contents.
+    -- Opens `path` as `mode` says.
     //iron:caps io
-    static func open(path: String) -> Result[FileHandle, IOError] {
-        val fd = FileHandle._open_fd(path)
+    static func open(path: String, mode: OpenMode) -> Result[shared FileHandle, IOError] {
+        var how = 3
+        match mode {
+            OpenMode.Read -> { how = 0 }
+            OpenMode.Write -> { how = 1 }
+            OpenMode.Append -> { how = 2 }
+            OpenMode.ReadWrite -> { how = 3 }
+        }
+        val fd = FileHandle._open_fd(path, how)
         if fd < 0 {
             return Result.Err(__io_error(path))
         }
         -- (`_adopt` is provided by the compiler: the handle of that
         -- descriptor, with the stamp the runtime registered it under)
-        return Result.Ok(FileHandle._adopt(fd))
+        return Result.Ok(shared FileHandle._adopt(fd))
     }
 
-    -- The runtime's open: the descriptor, or -1.
+    -- The runtime's open: the descriptor, or -1. `mode` is the position
+    -- of the OpenMode variant.
     //iron:caps io
-    static func _open_fd(path: String) -> Int {}
+    static func _open_fd(path: String, mode: Int) -> Int {}
 
     -- Closes the file now. The drop then does nothing, and a second close
     -- does nothing.
     //iron:caps io
     func close() {}
+
+    -- The next bytes of the file, at most `max_bytes` of them (and at
+    -- most what a String holds), and moves the position past them. ""
+    -- at the end of the file. On a file the piece is `max_bytes` long
+    -- unless the file ends first; on a pipe or a terminal it is what is
+    -- there: at least one byte, unless the other side has closed.
+    //iron:caps io
+    readonly func read(max_bytes: Int) -> Result[String, IOError] {
+        val data = FileHandle._read(self.fd, self.stamp, max_bytes)
+        if FileHandle._error_code() != 0 { return Result.Err(FileHandle._error(self.fd, self.stamp)) }
+        return Result.Ok(data)
+    }
+
+    -- The bytes from byte `offset` on, at most `max_bytes` of them, as
+    -- IO.read_range gives them: fewer when the file ends first, "" at or
+    -- past its end. The position does not move.
+    //iron:caps io
+    readonly func read_at(offset: Int, max_bytes: Int) -> Result[String, IOError] {
+        val data = FileHandle._read_at(self.fd, self.stamp, offset, max_bytes)
+        if FileHandle._error_code() != 0 { return Result.Err(FileHandle._error(self.fd, self.stamp)) }
+        return Result.Ok(data)
+    }
+
+    -- Writes all of `data` at the position (at the end of the file for a
+    -- handle opened with OpenMode.Append) and moves the position past
+    -- it. When the device is full, IOError.DiskFull keeps the number of
+    -- bytes that reached the file.
+    //iron:caps io
+    readonly func write(data: String) -> Result[Void, IOError] {
+        if FileHandle._write(self.fd, self.stamp, data) != 0 { return Result.Err(FileHandle._error(self.fd, self.stamp)) }
+        return Result.Ok()
+    }
+
+    -- Writes all of `data` at byte `offset`, extending the file when it
+    -- ends before. The position does not move. On a handle opened with
+    -- OpenMode.Append it is a panic: every write of such a handle goes
+    -- to the end.
+    //iron:caps io
+    readonly func write_at(offset: Int, data: String) -> Result[Void, IOError] {
+        if FileHandle._write_at(self.fd, self.stamp, offset, data) != 0 {
+            return Result.Err(FileHandle._error(self.fd, self.stamp))
+        }
+        return Result.Ok()
+    }
+
+    -- Returns when the system reports the bytes written so far on the
+    -- device. A write that returned Ok is in the system's memory; this
+    -- is the call that says it survives a power failure.
+    //iron:caps io
+    readonly func sync() -> Result[Void, IOError] {
+        if FileHandle._sync(self.fd, self.stamp) != 0 { return Result.Err(FileHandle._error(self.fd, self.stamp)) }
+        return Result.Ok()
+    }
+
+    -- Makes the file `size` bytes long: cuts what is past it, or extends
+    -- the file with zero bytes. The position does not move.
+    //iron:caps io
+    readonly func truncate(size: Int) -> Result[Void, IOError] {
+        if FileHandle._truncate(self.fd, self.stamp, size) != 0 { return Result.Err(FileHandle._error(self.fd, self.stamp)) }
+        return Result.Ok()
+    }
+
+    -- Sets the position to `offset` bytes from the start of the file. A
+    -- position past the end is allowed: a read there finds the end, a
+    -- write there extends the file. A pipe has no position (an error).
+    //iron:caps io
+    readonly func seek(offset: Int) -> Result[Void, IOError] {
+        if FileHandle._seek(self.fd, self.stamp, offset) != 0 { return Result.Err(FileHandle._error(self.fd, self.stamp)) }
+        return Result.Ok()
+    }
+
+    -- The position: the number of bytes between the start of the file
+    -- and the next byte `read` gives or `write` replaces.
+    //iron:caps io
+    readonly func position() -> Result[Int, IOError] {
+        val at = FileHandle._position(self.fd, self.stamp)
+        if FileHandle._error_code() != 0 { return Result.Err(FileHandle._error(self.fd, self.stamp)) }
+        return Result.Ok(at)
+    }
+
+    -- The size of the file now, in bytes.
+    //iron:caps io
+    readonly func size() -> Result[Int, IOError] {
+        val bytes = FileHandle._size(self.fd, self.stamp)
+        if FileHandle._error_code() != 0 { return Result.Err(FileHandle._error(self.fd, self.stamp)) }
+        return Result.Ok(bytes)
+    }
+
+    -- The IOError of the operation that just failed on the handle with
+    -- this descriptor and stamp.
+    //iron:caps io
+    static func _error(fd: Int, stamp: Int) -> IOError {
+        return __io_error(FileHandle._path(fd, stamp))
+    }
+
+    //iron:caps none
+    static func _path(fd: Int, stamp: Int) -> String {}
+    //iron:caps io
+    static func _read(fd: Int, stamp: Int, max_bytes: Int) -> String {}
+    //iron:caps io
+    static func _read_at(fd: Int, stamp: Int, offset: Int, max_bytes: Int) -> String {}
+    //iron:caps io
+    static func _write(fd: Int, stamp: Int, data: String) -> Int {}
+    //iron:caps io
+    static func _write_at(fd: Int, stamp: Int, offset: Int, data: String) -> Int {}
+    //iron:caps io
+    static func _sync(fd: Int, stamp: Int) -> Int {}
+    //iron:caps io
+    static func _truncate(fd: Int, stamp: Int, size: Int) -> Int {}
+    //iron:caps io
+    static func _seek(fd: Int, stamp: Int, offset: Int) -> Int {}
+    //iron:caps io
+    static func _position(fd: Int, stamp: Int) -> Int {}
+    //iron:caps io
+    static func _size(fd: Int, stamp: Int) -> Int {}
 
     //iron:caps none
     static func _error_code() -> Int {}
@@ -94,4 +244,105 @@ patch object FileHandle {
     static func _error_count() -> Int {}
     //iron:caps none
     static func _error_message() -> String {}
+}
+
+-- Reads a file one line at a time, in the memory of one piece of it. It
+-- holds a reference to the open file and the bytes read from it that no
+-- line has returned yet. The reader relies on the position of the file
+-- while it is in use: a program that keeps its own reference to the
+-- handle and reads, writes or seeks through it moves the position under
+-- the reader, which then goes on from there (`read_at` and `write_at` do
+-- not move it).
+//iron:caps io
+nocopy object LineReader {
+    val file: shared FileHandle
+    -- Bytes read from the file; those from `at` on belong to lines not
+    -- returned yet.
+    var pending: String
+    var at: Int
+    -- The file has given its last byte.
+    var ended: Bool
+
+    init(file: shared FileHandle) {
+        self.file = file
+        self.pending = ""
+        self.at = 0
+        self.ended = false
+    }
+}
+
+patch object LineReader {
+    -- Opens `path` for reading, from its first line. The reader holds
+    -- the only reference to the file, which is closed with the reader.
+    //iron:caps io
+    static func open(path: String) -> Result[LineReader, IOError] {
+        val file = try FileHandle.open(path, OpenMode.Read)
+        return Result.Ok(LineReader(file))
+    }
+
+    -- A reader of the open file `file`, from its position on. The reader
+    -- keeps a reference: the file stays open while the reader or another
+    -- reference lives, unless it is closed.
+    //iron:caps io
+    static func new(file: shared FileHandle) -> LineReader {
+        return LineReader(file)
+    }
+
+    -- The next line, without its line ending ("\n", or "\r\n"); null
+    -- after the last one. A last line that no line ending follows is a
+    -- line; an empty file has none. A line that is longer than a String
+    -- can hold is IOError.TooLarge.
+    //iron:caps io
+    func next() -> Result[String?, IOError] {
+        while true {
+            val found = LineReader._newline_at(self.pending, self.at)
+            if found >= 0 {
+                var stop = found
+                if stop > self.at and self.pending.byte_at(stop - 1) == 13 { stop = stop - 1 }
+                val line = self.pending.byte_slice(self.at, stop)
+                self.at = found + 1
+                return Result.Ok(line)
+            }
+            val left = self.pending.byte_len() - self.at
+            if self.ended {
+                if left == 0 { return Result.Ok(null) }
+                val last = self.pending.byte_slice(self.at, self.pending.byte_len())
+                self.pending = ""
+                self.at = 0
+                return Result.Ok(last)
+            }
+            -- No line ends in what is held: read more behind it. The
+            -- piece grows with the line, so a long line is copied a
+            -- number of times that does not grow with its length.
+            var room = 65536
+            if left > room { room = left }
+            val rest = self.pending.byte_slice(self.at, self.pending.byte_len())
+            if left + room > 4294967294 {
+                val path = FileHandle._path(self.file.fd, self.file.stamp)
+                return Result.Err(IOError.TooLarge(path, 4294967294))
+            }
+            val piece = try self.file.read(room)
+            if piece.byte_len() == 0 {
+                self.ended = true
+            }
+            self.pending = rest + piece
+            self.at = 0
+        }
+        return Result.Ok(null)
+    }
+
+    -- Closes the file now, for every reference to it, and forgets the
+    -- bytes no line has returned. `next` is then IOError.Closed.
+    //iron:caps io
+    func close() {
+        self.file.close()
+        self.pending = ""
+        self.at = 0
+        self.ended = false
+    }
+
+    -- The byte offset of the first "\n" of `text` at or after byte
+    -- `from`; -1 when there is none.
+    //iron:caps none
+    static func _newline_at(text: String, from: Int) -> Int {}
 }

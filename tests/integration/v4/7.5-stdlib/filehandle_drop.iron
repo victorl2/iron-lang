@@ -11,7 +11,7 @@ func main() {
     IO.write_file("iron_fh_drop.txt", "kept").expect("iron_fh_drop.txt is writable")
     var first = -1
     {
-        val opened = FileHandle.open("iron_fh_drop.txt")
+        val opened = FileHandle.open("iron_fh_drop.txt", OpenMode.ReadWrite)
         match opened {
             Result.Ok(fh) -> {
                 first = fh.fd
@@ -22,30 +22,30 @@ func main() {
         -- scope exit: the Result drops its FileHandle, which closes fd
     }
     var second = -1
-    match FileHandle.open("iron_fh_drop.txt") {
+    match FileHandle.open("iron_fh_drop.txt", OpenMode.ReadWrite) {
         Result.Ok(fh) -> {
             second = fh.fd
             fh.close()
             fh.close()
-            println("closed twice {fh.fd}")
+            println("closed twice {fh.fd == second} {fh.size().is_err()}")
         }
         Result.Err(_) -> { println("open failed") }
     }
     println("reused {first == second}")
     var third = -1
-    match FileHandle.open("iron_fh_drop.txt") {
+    match FileHandle.open("iron_fh_drop.txt", OpenMode.ReadWrite) {
         Result.Ok(fh) -> { third = fh.fd }
         Result.Err(_) -> { println("open failed") }
     }
     -- the matched temporary was dropped at the end of the match
     var fourth = -1
-    match FileHandle.open("iron_fh_drop.txt") {
+    match FileHandle.open("iron_fh_drop.txt", OpenMode.ReadWrite) {
         Result.Ok(fh) -> { fourth = fh.fd }
         Result.Err(_) -> { println("open failed") }
     }
     println("temporary reused {first == third and third == fourth}")
     println("contents {IO.read_file("iron_fh_drop.txt").expect("iron_fh_drop.txt is readable")}")
-    match FileHandle.open("") {
+    match FileHandle.open("", OpenMode.ReadWrite) {
         Result.Ok(fh) -> { println("empty path opened {fh.fd}") }
         Result.Err(e) -> {
             match e {
@@ -54,7 +54,7 @@ func main() {
             }
         }
     }
-    match FileHandle.open("iron_fh_drop_missing_dir/x.txt") {
+    match FileHandle.open("iron_fh_drop_missing_dir/x.txt", OpenMode.ReadWrite) {
         Result.Ok(fh) -> { println("missing directory opened {fh.fd}") }
         Result.Err(e) -> {
             match e {

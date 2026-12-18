@@ -5380,7 +5380,10 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
         }
 
         /* A channel or lock behind a `shared` handle (#1400): the same
-         * function, given the value the handle points to. */
+         * function, given the value the handle points to. So is the close
+         * of a file behind one (#2209): FileHandle.open gives a
+         * `shared FileHandle`, and its close was a call of a function
+         * that does not exist. */
         Iron_Type *res_recv_t = expr->method_call.object ? expr->method_call.object->type : NULL;
         bool res_through_handle = false;
         if (res_recv_t && res_recv_t->kind == IRON_TYPE_RC && res_recv_t->rc.inner &&
@@ -5388,7 +5391,9 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
             res_recv_t->rc.inner->object.decl->name &&
             (strcmp(res_recv_t->rc.inner->object.decl->name, "Channel") == 0 ||
              strcmp(res_recv_t->rc.inner->object.decl->name, "Mutex") == 0 ||
-             strcmp(res_recv_t->rc.inner->object.decl->name, "RWLock") == 0)) {
+             strcmp(res_recv_t->rc.inner->object.decl->name, "RWLock") == 0 ||
+             (strcmp(res_recv_t->rc.inner->object.decl->name, "FileHandle") == 0 &&
+              expr->method_call.method && strcmp(expr->method_call.method, "close") == 0))) {
             res_recv_t = res_recv_t->rc.inner;
             res_through_handle = true;
         }

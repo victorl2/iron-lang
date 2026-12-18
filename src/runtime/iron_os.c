@@ -31,6 +31,7 @@
   #include <fcntl.h>
   #include <pthread.h>
   #include <sched.h>
+  #include <sys/stat.h>
   #include <unistd.h>
 #endif
 #ifdef __APPLE__
@@ -351,27 +352,69 @@ Iron_String Iron_filehandle__error_message(void) {
 }
 
 /* ── FileHandle ─────────────────────────────────────────────────────────────
- * Opens the file for reading and writing, creating it when it does not
- * exist; an existing file keeps its contents (it used to be opened with
- * fopen "w", which truncated it, and the FILE was never freed). A path
- * that is empty or holds a zero byte opens nothing (-1). On failure the
- * reason is this thread's last file error. */
-int iron_filehandle_open(const char *path, size_t len) {
-    if (!path || len == 0 || memchr(path, '\0', len) != NULL) {
+ * FileHandle.open(path, mode). The four modes (the order of OpenMode in
+ * stdlib/filehandle.iron):
+ *
+ *   IRON_FH_READ        read only; the file must exist
+ *   IRON_FH_WRITE       write only; creates the file or empties it
+ *   IRON_FH_APPEND      write only; creates the file; every write goes to
+ *                       its end
+ *   IRON_FH_READ_WRITE  read and write; creates the file; an existing file
+ *                       keeps its contents
+ *
+ * A path that is empty or holds a zero byte opens nothing (-1), and a
+ * directory is refused in every mode (POSIX opens one for reading and
+ * fails at the first read). On failure the reason is this thread's last
+ * file error. */
+#define IRON_FH_READ        0
+#define IRON_FH_WRITE       1
+#define IRON_FH_APPEND      2
+#define IRON_FH_READ_WRITE  3
+
+static void fh_register(int fd, int mode, const char *path, size_t len);
+
+int iron_filehandle_open(const char *path, size_t len, int mode) {
+    if (!path || len == 0 || memchr(path, '\0', len) != NULL ||
+        mode < IRON_FH_READ || mode > IRON_FH_READ_WRITE) {
         iron_io_error_set(IRON_ERR_IO_INVALID_ARGUMENT, 0, 0);
         return -1;
     }
 #ifdef _WIN32
-    int fd = _open(path, _O_RDWR | _O_CREAT | _O_BINARY, _S_IREAD | _S_IWRITE);
+    int flags = _O_BINARY | _O_NOINHERIT;
+    switch (mode) {
+        case IRON_FH_READ:   flags |= _O_RDONLY; break;
+        case IRON_FH_WRITE:  flags |= _O_WRONLY | _O_CREAT | _O_TRUNC; break;
+        case IRON_FH_APPEND: flags |= _O_WRONLY | _O_CREAT | _O_APPEND; break;
+        default:             flags |= _O_RDWR | _O_CREAT; break;
+    }
+    int fd = _open(path, flags, _S_IREAD | _S_IWRITE);
 #else
-    int fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0666);
+    int flags = O_CLOEXEC;
+    switch (mode) {
+        case IRON_FH_READ:   flags |= O_RDONLY; break;
+        case IRON_FH_WRITE:  flags |= O_WRONLY | O_CREAT | O_TRUNC; break;
+        case IRON_FH_APPEND: flags |= O_WRONLY | O_CREAT | O_APPEND; break;
+        default:             flags |= O_RDWR | O_CREAT; break;
+    }
+    int fd = open(path, flags, 0666);
 #endif
     if (fd < 0) {
         int saved = errno;
         int64_t code = iron_io_error_kind_at(path, &saved, true);
         iron_io_error_set(code, saved, 0);
+        return -1;
     }
-    if (fd >= 0) iron_filehandle_register(fd);
+#ifndef _WIN32
+    if (mode == IRON_FH_READ) {
+        struct stat opened;
+        if (fstat(fd, &opened) == 0 && S_ISDIR(opened.st_mode)) {
+            close(fd);
+            iron_io_error_set(IRON_ERR_IO_IS_DIRECTORY, EISDIR, 0);
+            return -1;
+        }
+    }
+#endif
+    fh_register(fd, mode, path, len);
     return fd;
 }
 
@@ -381,11 +424,54 @@ int iron_filehandle_open(const char *path, size_t len) {
  * owner still holds the descriptor number, and the owner's drop then
  * closes that number again. By then the number may belong to another file
  * or socket of the program. So every open gets a stamp, the handle
- * carries it, and a close does something only while the descriptor is
- * still registered under that stamp: the first close of a handle closes
- * the file, every later one (through any copy) does nothing. */
+ * carries it, and a close or an operation does something only while the
+ * descriptor is still registered under that stamp: the first close of a
+ * handle closes the file, every later one (through any copy) does
+ * nothing, and a read or a write through a closed handle fails without
+ * reaching whatever has the number now.
+ *
+ * A handle is reached through a `shared` reference (FileHandle.open
+ * gives one), and the thread rule lets such a reference cross tasks. So a
+ * close can come from one task while an operation of another is inside
+ * the system: the entry counts the operations that run (`busy`), a close
+ * that finds one unregisters the stamp at once (no new operation starts)
+ * and leaves the descriptor open (`closing`), and the last operation to
+ * finish closes it. The number therefore cannot be given to another file
+ * while a call still uses it.
+ *
+ * The entry also keeps the path the file was opened with, for the IOError
+ * of an operation that fails (#2209), and the mode. Both stay after the
+ * close, under `last`, so that the error of a use after close names the
+ * file too. When a FileHandle is opened under the same descriptor number
+ * while the closed handle may still be held, its stamp and path move to
+ * a list of closed files (g_fh_closed), and the drop of the handle
+ * (iron_filehandle_drop) forgets them: a path is kept exactly as long as
+ * a handle can ask for it. */
+typedef struct {
+    int64_t stamp;   /* the open registered here; 0: none */
+    int64_t last;    /* the open `path` and `mode` belong to */
+    char   *path;    /* zero-terminated copy; NULL when not known */
+    size_t  path_len;
+    int     mode;
+    int     busy;    /* operations running on the descriptor now */
+    bool    closing; /* closed while busy: the last of them closes it */
+    bool    regular; /* a regular file (it has a position to guard) */
+} FhEntry;
+
+/* A file that was closed by close(), whose descriptor number has another
+ * file now, and whose handle has not been dropped yet. */
+typedef struct {
+    int64_t stamp;
+    char   *path;
+    size_t  path_len;
+} FhClosed;
+
+static FhClosed   *g_fh_closed;
+static size_t      g_fh_closed_len;
+static size_t      g_fh_closed_cap;
+
 static atomic_flag g_fh_lock = ATOMIC_FLAG_INIT;
-static int64_t    *g_fh_stamps;      /* by descriptor; 0: not a FileHandle's */
+static FhEntry    *g_fh;             /* by descriptor */
 static size_t      g_fh_cap;
 static int64_t     g_fh_next;
 
@@ -402,53 +488,592 @@ static void fh_unlock(void) {
     atomic_flag_clear_explicit(&g_fh_lock, memory_order_release);
 }
 
-void iron_filehandle_register(int fd) {
+static void fh_register(int fd, int mode, const char *path, size_t len) {
     if (fd < 0) return;
+    bool regular = false;
+#ifdef _WIN32
+    struct _stat64 opened;
+    if (_fstat64(fd, &opened) == 0 && (opened.st_mode & _S_IFREG)) regular = true;
+#else
+    struct stat opened;
+    if (fstat(fd, &opened) == 0 && S_ISREG(opened.st_mode)) regular = true;
+#endif
+    char *copy = NULL;
+    if (path) {
+        copy = (char *)malloc(len + 1);
+        if (!copy) iron_oom_abort("iron_os.c:fh_register");
+        memcpy(copy, path, len);
+        copy[len] = '\0';
+    }
     fh_lock();
     if ((size_t)fd >= g_fh_cap) {
         size_t cap = g_fh_cap ? g_fh_cap : 64;
         while (cap <= (size_t)fd) cap *= 2;
-        int64_t *grown = (int64_t *)realloc(g_fh_stamps, cap * sizeof(int64_t));
+        FhEntry *grown = (FhEntry *)realloc(g_fh, cap * sizeof(FhEntry));
         if (!grown) {
             fh_unlock();
-            iron_oom_abort("iron_os.c:iron_filehandle_register");
+            iron_oom_abort("iron_os.c:fh_register");
         }
-        memset(grown + g_fh_cap, 0, (cap - g_fh_cap) * sizeof(int64_t));
-        g_fh_stamps = grown;
+        memset(grown + g_fh_cap, 0, (cap - g_fh_cap) * sizeof(FhEntry));
+        g_fh = grown;
         g_fh_cap = cap;
     }
-    g_fh_stamps[fd] = ++g_fh_next;
+    FhEntry *entry = &g_fh[fd];
+    char *old = entry->path;
+    if (old && entry->last != 0) {
+        /* The file that had this number was closed by close() and its
+         * handle is not dropped yet: keep its path for it. */
+        if (g_fh_closed_len == g_fh_closed_cap) {
+            size_t cap = g_fh_closed_cap ? g_fh_closed_cap * 2 : 8;
+            FhClosed *grown = (FhClosed *)realloc(g_fh_closed, cap * sizeof(FhClosed));
+            if (!grown) {
+                fh_unlock();
+                iron_oom_abort("iron_os.c:fh_register");
+            }
+            g_fh_closed = grown;
+            g_fh_closed_cap = cap;
+        }
+        g_fh_closed[g_fh_closed_len].stamp = entry->last;
+        g_fh_closed[g_fh_closed_len].path = old;
+        g_fh_closed[g_fh_closed_len].path_len = entry->path_len;
+        g_fh_closed_len++;
+        old = NULL;
+    }
+    entry->stamp = ++g_fh_next;
+    entry->last = entry->stamp;
+    entry->path = copy;
+    entry->path_len = copy ? len : 0;
+    entry->mode = mode;
+    entry->busy = 0;
+    entry->closing = false;
+    entry->regular = regular;
     fh_unlock();
+    free(old);
+}
+
+void iron_filehandle_register(int fd) {
+    fh_register(fd, IRON_FH_READ_WRITE, NULL, 0);
 }
 
 int64_t iron_filehandle_stamp(int fd) {
     int64_t stamp = 0;
     if (fd < 0) return 0;
     fh_lock();
-    if ((size_t)fd < g_fh_cap) stamp = g_fh_stamps[fd];
+    if ((size_t)fd < g_fh_cap) stamp = g_fh[fd].stamp;
     fh_unlock();
     return stamp;
 }
 
-int64_t Iron_filehandle__open_fd(Iron_String path) {
-    return iron_filehandle_open(iron_string_cstr(&path), iron_string_byte_len(&path));
+int64_t Iron_filehandle__open_fd(Iron_String path, int64_t mode) {
+    if (mode < IRON_FH_READ || mode > IRON_FH_READ_WRITE) mode = -1;
+    return iron_filehandle_open(iron_string_cstr(&path), iron_string_byte_len(&path),
+                                (int)mode);
 }
 
-void iron_filehandle_close(int fd, int64_t stamp) {
+/* Closes the descriptor when it is still registered under `stamp`. With
+ * `forget`, the handle is going away too: nothing will ask for the path
+ * of this stamp again. */
+static void fh_close(int fd, int64_t stamp, bool forget) {
     if (fd < 0 || stamp == 0) return;
     bool owned = false;
+    char *path = NULL;
     fh_lock();
-    if ((size_t)fd < g_fh_cap && g_fh_stamps[fd] == stamp) {
-        g_fh_stamps[fd] = 0;
-        owned = true;
+    if ((size_t)fd < g_fh_cap && g_fh[fd].stamp == stamp) {
+        g_fh[fd].stamp = 0;
+        if (g_fh[fd].busy > 0) g_fh[fd].closing = true;   /* fh_end closes it */
+        else owned = true;
+    }
+    if (forget) {
+        if ((size_t)fd < g_fh_cap && g_fh[fd].last == stamp) {
+            path = g_fh[fd].path;
+            g_fh[fd].path = NULL;
+            g_fh[fd].path_len = 0;
+            g_fh[fd].last = 0;
+        } else {
+            for (size_t i = 0; i < g_fh_closed_len; i++) {
+                if (g_fh_closed[i].stamp != stamp) continue;
+                path = g_fh_closed[i].path;
+                g_fh_closed[i] = g_fh_closed[--g_fh_closed_len];
+                break;
+            }
+        }
     }
     fh_unlock();
+    free(path);
     if (!owned) return;
 #ifdef _WIN32
     _close(fd);
 #else
     close(fd);
 #endif
+}
+
+/* h.close(): the handle stays and may be asked again. */
+void iron_filehandle_close(int fd, int64_t stamp) {
+    fh_close(fd, stamp, false);
+}
+
+/* The drop of a FileHandle: closes the file when it is still open. */
+void iron_filehandle_drop(int fd, int64_t stamp) {
+    fh_close(fd, stamp, true);
+}
+
+/* The path the handle was opened with: of the open file, or of a file
+ * that was closed (under its descriptor number while no other FileHandle
+ * was opened there since, in the list of closed files after that). ""
+ * when it is not known: a descriptor that was registered without a path. */
+Iron_String Iron_filehandle__path(int64_t fd, int64_t stamp) {
+    Iron_String out = iron_string_from_cstr("", 0);
+    if (stamp == 0) return out;
+    fh_lock();
+    if (fd >= 0 && (uint64_t)fd < (uint64_t)g_fh_cap && g_fh[fd].last == stamp) {
+        if (g_fh[fd].path) out = iron_string_from_cstr(g_fh[fd].path, g_fh[fd].path_len);
+    } else {
+        for (size_t i = 0; i < g_fh_closed_len; i++) {
+            if (g_fh_closed[i].stamp != stamp) continue;
+            out = iron_string_from_cstr(g_fh_closed[i].path, g_fh_closed[i].path_len);
+            break;
+        }
+    }
+    fh_unlock();
+    return out;
+}
+
+/* ── The operations of an open FileHandle (#2209) ───────────────────────────
+ * Each is one or more system calls on the descriptor, with nothing held
+ * in the program between two calls: a write that failed is known when
+ * write() returns, and close() has nothing left to lose.
+ *
+ * Each starts by clearing this thread's last file error and checking that
+ * the descriptor is still registered under the handle's stamp. A handle
+ * that was closed fails with IRON_ERR_IO_CLOSED (IOError.Closed) without
+ * the call being made: the number may be another file's by now. A read
+ * through a handle opened for writing and a write or a truncate through
+ * one opened for reading (`need`) fail as the system fails them (EBADF),
+ * also without the call: the systems agree on refusing them and not on
+ * the number they refuse them with. */
+#define FH_NEED_NOTHING 0
+#define FH_NEED_READ    1
+#define FH_NEED_WRITE   2
+
+#ifdef _WIN32
+/* Windows has no read or write at an offset that leaves the position
+ * alone: the positional calls move it and put it back. So that a task
+ * that reads through the same file meanwhile does not see the moved
+ * position, every operation on a regular file holds a lock chosen by the
+ * descriptor number for its duration. A pipe or a device has no position
+ * and takes no lock: a read that waits there holds up nothing. */
+#define FH_POSITION_LOCKS 64
+static SRWLOCK g_fh_position[FH_POSITION_LOCKS];   /* zero is SRWLOCK_INIT */
+#endif
+
+/* The operation that began with fh_begin is over. */
+static void fh_end(int fd) {
+    bool close_now = false;
+#ifdef _WIN32
+    bool locked = false;
+#endif
+    fh_lock();
+    FhEntry *entry = &g_fh[fd];
+#ifdef _WIN32
+    locked = entry->regular;
+#endif
+    if (--entry->busy == 0 && entry->closing) {
+        entry->closing = false;
+        close_now = true;
+    }
+    fh_unlock();
+#ifdef _WIN32
+    if (locked) ReleaseSRWLockExclusive(&g_fh_position[fd % FH_POSITION_LOCKS]);
+    if (close_now) _close(fd);
+#else
+    if (close_now) close(fd);
+#endif
+}
+
+/* Starts an operation: true with the descriptor, and then fh_end is owed;
+ * false with the last file error set. */
+static bool fh_begin(int64_t fd, int64_t stamp, int need, int *out_fd, int *out_mode) {
+    iron_io_error_set(0, 0, 0);
+    bool open_here = false;
+    bool allowed = false;
+    bool regular = false;
+    int mode = IRON_FH_READ_WRITE;
+    if (fd >= 0 && stamp != 0) {
+        fh_lock();
+        if ((uint64_t)fd < (uint64_t)g_fh_cap && g_fh[fd].stamp == stamp) {
+            open_here = true;
+            mode = g_fh[fd].mode;
+            regular = g_fh[fd].regular;
+            allowed = !((need == FH_NEED_READ && mode != IRON_FH_READ &&
+                         mode != IRON_FH_READ_WRITE) ||
+                        (need == FH_NEED_WRITE && mode == IRON_FH_READ));
+            if (allowed) g_fh[fd].busy++;
+        }
+        fh_unlock();
+    }
+    if (!open_here) {
+        iron_io_error_set(IRON_ERR_IO_CLOSED, EBADF, 0);
+        return false;
+    }
+    if (!allowed) {
+        iron_io_error_set(IRON_ERR_IO_OTHER, EBADF, 0);
+        return false;
+    }
+#ifdef _WIN32
+    if (regular) AcquireSRWLockExclusive(&g_fh_position[fd % FH_POSITION_LOCKS]);
+#else
+    (void)regular;
+#endif
+    *out_fd = (int)fd;
+    if (out_mode) *out_mode = mode;
+    return true;
+}
+
+/* The failure of an operation on an open file. The kinds that speak of a
+ * path (not found, invalid, a directory) are for opening one: here only
+ * a refusal and a full device keep their kind, and the rest is the
+ * system's number and message. */
+static void fh_fail(int saved, int64_t count) {
+    int64_t kind = iron_io_error_kind(saved);
+    if (kind != IRON_ERR_IO_PERMISSION && kind != IRON_ERR_IO_DISK_FULL) kind = IRON_ERR_IO_OTHER;
+    iron_io_error_set(kind, saved, count);
+}
+
+/* One read() of at most `room` bytes at the position, or at `offset` when
+ * it is not negative (without moving the position). Returns the bytes
+ * read, 0 at the end, -1 with errno set. */
+static int64_t fh_read_some(int fd, char *into, size_t room, int64_t offset) {
+#ifdef _WIN32
+    unsigned int ask = room > (size_t)(1u << 30) ? (1u << 30) : (unsigned int)room;
+    if (offset < 0) return (int64_t)_read(fd, into, ask);
+    /* No pread: read at the offset and put the position back. A handle
+     * belongs to one task, so nothing else moves it in between. */
+    long long before = _lseeki64(fd, 0, SEEK_CUR);
+    if (before < 0) return -1;
+    if (_lseeki64(fd, (long long)offset, SEEK_SET) < 0) return -1;
+    int got = _read(fd, into, ask);
+    int saved = errno;
+    if (_lseeki64(fd, before, SEEK_SET) < 0 && got >= 0) return -1;
+    errno = saved;
+    return (int64_t)got;
+#else
+    size_t ask = room > (size_t)(1u << 30) ? (size_t)(1u << 30) : room;
+    for (;;) {
+        ssize_t got = offset < 0 ? read(fd, into, ask)
+                                 : pread(fd, into, ask, (off_t)offset);
+        if (got < 0 && errno == EINTR) continue;
+        return (int64_t)got;
+    }
+#endif
+}
+
+/* The most bytes one String holds (its length is a 32-bit field). */
+#define FH_STRING_MAX_BYTES ((uint64_t)UINT32_MAX - 1)
+
+/* The bytes left between `from` and the end of a regular file, and whether
+ * the descriptor is a regular file at all. `from` < 0: from the position. */
+static bool fh_regular_left(int fd, int64_t from, uint64_t *left) {
+    *left = 0;
+#ifdef _WIN32
+    struct _stat64 info;
+    if (_fstat64(fd, &info) != 0 || !(info.st_mode & _S_IFREG)) return false;
+    long long at = from < 0 ? _lseeki64(fd, 0, SEEK_CUR) : (long long)from;
+#else
+    struct stat info;
+    if (fstat(fd, &info) != 0 || !S_ISREG(info.st_mode)) return false;
+    off_t at = from < 0 ? lseek(fd, 0, SEEK_CUR) : (off_t)from;
+#endif
+    if (at < 0) return true;
+    if ((int64_t)info.st_size > (int64_t)at) *left = (uint64_t)info.st_size - (uint64_t)at;
+    return true;
+}
+
+/* read (offset < 0) and read_at. On a regular file the piece is max_bytes
+ * long unless the file ends first: the size the system reports is only
+ * the first guess (a /proc file reports 0, a file may grow), so reading
+ * goes on until the piece is full or a read finds the end. On anything
+ * else (a pipe, a FIFO, a terminal) the piece is what one read gives:
+ * waiting for more could wait for ever. */
+static Iron_String fh_read_open(int fd, int64_t offset, int64_t max_bytes);
+
+static Iron_String fh_read(int64_t fd64, int64_t stamp, int64_t offset, int64_t max_bytes) {
+    int fd;
+    if (!fh_begin(fd64, stamp, FH_NEED_READ, &fd, NULL)) return iron_string_from_cstr("", 0);
+    Iron_String piece = fh_read_open(fd, offset, max_bytes);
+    fh_end(fd);
+    return piece;
+}
+
+static Iron_String fh_read_open(int fd, int64_t offset, int64_t max_bytes) {
+    uint64_t limit = (uint64_t)max_bytes;
+    if (limit > FH_STRING_MAX_BYTES) limit = FH_STRING_MAX_BYTES;
+    if (limit == 0) return iron_string_from_cstr("", 0);
+#ifndef _WIN32
+    if (offset >= 0 && (int64_t)(off_t)offset != offset) {
+        fh_fail(EOVERFLOW, 0);
+        return iron_string_from_cstr("", 0);
+    }
+#endif
+    uint64_t left = 0;
+    bool regular = fh_regular_left(fd, offset, &left);
+    size_t cap;
+    if (regular) {
+        cap = (size_t)(left < limit ? left : limit);
+        if (cap == 0) cap = (size_t)(limit < 4096 ? limit : 4096);
+    } else {
+        cap = (size_t)(limit < 65536 ? limit : 65536);
+    }
+
+    /* The piece is built in place in a String (a String must not move
+     * between its allocation and its seal, so a wider one is made in the
+     * other slot and the roles are swapped). */
+    Iron_String slot[2];
+    int cur = 0;
+    char *bytes = NULL;
+    iron_string_alloc_bytes(&slot[cur], cap, &bytes);
+    size_t length = 0;
+    for (;;) {
+        int64_t at = offset < 0 ? -1 : offset + (int64_t)length;
+        if (offset >= 0 && at < offset) break;   /* past the largest offset */
+        char one = 0;
+        bool probing = false;
+        int64_t got;
+        if (length == cap) {
+            if (!regular || (uint64_t)cap >= limit) break;
+            /* The String is full and the piece may be longer: the guess
+             * was the size the system reported. Usually this is the end
+             * of the file, so one byte is asked for before a wider String
+             * is made: a piece is not held twice to learn that. */
+            probing = true;
+            got = fh_read_some(fd, &one, 1, at);
+        } else {
+            got = fh_read_some(fd, bytes + length, cap - length, at);
+        }
+        if (got < 0) {
+            int saved = errno;
+            /* An offset past what the file system can hold is past the
+             * end of every file there. */
+            if (regular && offset >= 0 && length == 0 &&
+                (saved == EINVAL || saved == EOVERFLOW || saved == EFBIG)) break;
+            iron_string_release(&slot[cur]);
+            fh_fail(saved, 0);
+            return iron_string_from_cstr("", 0);
+        }
+        if (got == 0) break;
+        if (probing) {
+            uint64_t wider = (uint64_t)cap * 2;
+            if (wider > limit) wider = limit;
+            char *wider_bytes = NULL;
+            iron_string_alloc_bytes(&slot[1 - cur], (size_t)wider, &wider_bytes);
+            memcpy(wider_bytes, bytes, length);
+            wider_bytes[length] = one;
+            iron_string_release(&slot[cur]);
+            cur = 1 - cur;
+            bytes = wider_bytes;
+            cap = (size_t)wider;
+        }
+        length += (size_t)got;
+        if (!regular) break;
+    }
+    iron_string_seal_text(&slot[cur], length);
+    return slot[cur];
+}
+
+Iron_String Iron_filehandle__read(int64_t fd, int64_t stamp, int64_t max_bytes) {
+    if (max_bytes < 0) iron_panic_filehandle_argument("read", "max_bytes", max_bytes);
+    return fh_read(fd, stamp, -1, max_bytes);
+}
+
+Iron_String Iron_filehandle__read_at(int64_t fd, int64_t stamp, int64_t offset,
+                                     int64_t max_bytes) {
+    if (offset < 0) iron_panic_filehandle_argument("read_at", "offset", offset);
+    if (max_bytes < 0) iron_panic_filehandle_argument("read_at", "max_bytes", max_bytes);
+    return fh_read(fd, stamp, offset, max_bytes);
+}
+
+/* write (offset < 0) and write_at: all of the bytes, in as many write()
+ * calls as the system needs. When it stops, the last file error holds the
+ * number of bytes that reached the file before (IOError.DiskFull keeps
+ * it). Returns 0, or the kind of the failure. */
+static int64_t fh_write_open(int fd, int64_t offset, Iron_String data);
+
+static int64_t fh_write(int64_t fd64, int64_t stamp, int64_t offset, Iron_String data,
+                        bool positional) {
+    int fd, mode;
+    if (!fh_begin(fd64, stamp, FH_NEED_WRITE, &fd, &mode)) return iron_io_error_code();
+    if (positional && mode == IRON_FH_APPEND) iron_panic_filehandle_append();
+    int64_t result = fh_write_open(fd, offset, data);
+    fh_end(fd);
+    return result;
+}
+
+static int64_t fh_write_open(int fd, int64_t offset, Iron_String data) {
+    const char *bytes = iron_string_cstr(&data);
+    size_t length = iron_string_byte_len(&data);
+    size_t done = 0;
+#ifndef _WIN32
+    if (offset >= 0 && (int64_t)(off_t)offset != offset) {
+        fh_fail(EOVERFLOW, 0);
+        return iron_io_error_code();
+    }
+#endif
+    while (done < length) {
+        size_t ask = length - done;
+        if (ask > (size_t)(1u << 30)) ask = (size_t)(1u << 30);
+#ifdef _WIN32
+        int put;
+        if (offset < 0) {
+            put = _write(fd, bytes + done, (unsigned int)ask);
+        } else {
+            long long before = _lseeki64(fd, 0, SEEK_CUR);
+            if (before < 0 ||
+                _lseeki64(fd, (long long)offset + (long long)done, SEEK_SET) < 0) {
+                put = -1;
+            } else {
+                put = _write(fd, bytes + done, (unsigned int)ask);
+                int saved = errno;
+                if (_lseeki64(fd, before, SEEK_SET) < 0 && put >= 0) put = -1;
+                else errno = saved;
+            }
+        }
+#else
+        ssize_t put = offset < 0
+            ? write(fd, bytes + done, ask)
+            : pwrite(fd, bytes + done, ask, (off_t)(offset + (int64_t)done));
+        if (put < 0 && errno == EINTR) continue;
+#endif
+        if (put < 0) {
+            fh_fail(errno, (int64_t)done);
+            return iron_io_error_code();
+        }
+        if (put == 0) {
+            /* Nothing was taken and no error was given: no room. */
+            fh_fail(ENOSPC, (int64_t)done);
+            return iron_io_error_code();
+        }
+        done += (size_t)put;
+    }
+    return 0;
+}
+
+int64_t Iron_filehandle__write(int64_t fd, int64_t stamp, Iron_String data) {
+    return fh_write(fd, stamp, -1, data, false);
+}
+
+/* write_at on a handle opened for appending has no meaning every system
+ * agrees on (Linux appends whatever the offset, others honour it), and
+ * the program asked for both in its own text: it stops. */
+int64_t Iron_filehandle__write_at(int64_t fd, int64_t stamp, int64_t offset,
+                                  Iron_String data) {
+    if (offset < 0) iron_panic_filehandle_argument("write_at", "offset", offset);
+    return fh_write(fd, stamp, offset, data, true);
+}
+
+/* sync: returns once the system reports the file's bytes on the device.
+ * macOS's fsync leaves them in the drive's cache; F_FULLFSYNC is the call
+ * that waits for the drive, where the file system has it. */
+int64_t Iron_filehandle__sync(int64_t fd64, int64_t stamp) {
+    int fd;
+    if (!fh_begin(fd64, stamp, FH_NEED_NOTHING, &fd, NULL)) return iron_io_error_code();
+    int result;
+#ifdef _WIN32
+    result = _commit(fd);
+#else
+#if defined(__APPLE__) && defined(F_FULLFSYNC)
+    do { result = fcntl(fd, F_FULLFSYNC); } while (result < 0 && errno == EINTR);
+    if (result < 0)
+#endif
+    do { result = fsync(fd); } while (result < 0 && errno == EINTR);
+#endif
+    if (result != 0) fh_fail(errno, 0);
+    fh_end(fd);
+    return result != 0 ? iron_io_error_code() : 0;
+}
+
+/* truncate: the file is `size` bytes long afterwards; what is added reads
+ * as zero bytes. The position does not move. */
+int64_t Iron_filehandle__truncate(int64_t fd64, int64_t stamp, int64_t size) {
+    if (size < 0) iron_panic_filehandle_argument("truncate", "size", size);
+    int fd;
+    if (!fh_begin(fd64, stamp, FH_NEED_WRITE, &fd, NULL)) return iron_io_error_code();
+    int failed = 0;
+#ifdef _WIN32
+    long long before = _lseeki64(fd, 0, SEEK_CUR);
+    failed = _chsize_s(fd, (long long)size);
+    if (failed == 0 && before >= 0) (void)_lseeki64(fd, before, SEEK_SET);
+#else
+    if ((int64_t)(off_t)size != size) {
+        failed = EFBIG;
+    } else {
+        int result;
+        do { result = ftruncate(fd, (off_t)size); } while (result < 0 && errno == EINTR);
+        if (result != 0) failed = errno ? errno : EIO;
+    }
+#endif
+    if (failed != 0) fh_fail(failed, 0);
+    fh_end(fd);
+    return failed != 0 ? iron_io_error_code() : 0;
+}
+
+/* seek: the position is `offset` bytes from the start. A position past
+ * the end is allowed, as the system allows it: a read there finds the
+ * end, a write there extends the file. */
+int64_t Iron_filehandle__seek(int64_t fd64, int64_t stamp, int64_t offset) {
+    if (offset < 0) iron_panic_filehandle_argument("seek", "offset", offset);
+    int fd;
+    if (!fh_begin(fd64, stamp, FH_NEED_NOTHING, &fd, NULL)) return iron_io_error_code();
+    int failed = 0;
+#ifdef _WIN32
+    if (_lseeki64(fd, (long long)offset, SEEK_SET) < 0) failed = errno ? errno : EIO;
+#else
+    if ((int64_t)(off_t)offset != offset) failed = EOVERFLOW;
+    else if (lseek(fd, (off_t)offset, SEEK_SET) < 0) failed = errno ? errno : EIO;
+#endif
+    if (failed != 0) fh_fail(failed, 0);
+    fh_end(fd);
+    return failed != 0 ? iron_io_error_code() : 0;
+}
+
+/* position: the bytes between the start and the position; -1 with the
+ * last file error set when the file has none (a pipe). */
+int64_t Iron_filehandle__position(int64_t fd64, int64_t stamp) {
+    int fd;
+    if (!fh_begin(fd64, stamp, FH_NEED_NOTHING, &fd, NULL)) return -1;
+#ifdef _WIN32
+    long long at = _lseeki64(fd, 0, SEEK_CUR);
+#else
+    off_t at = lseek(fd, 0, SEEK_CUR);
+#endif
+    if (at < 0) fh_fail(errno, 0);
+    fh_end(fd);
+    return at < 0 ? -1 : (int64_t)at;
+}
+
+/* size: the size of the file now; -1 with the last file error set. */
+int64_t Iron_filehandle__size(int64_t fd64, int64_t stamp) {
+    int fd;
+    if (!fh_begin(fd64, stamp, FH_NEED_NOTHING, &fd, NULL)) return -1;
+#ifdef _WIN32
+    struct _stat64 info;
+    bool failed = _fstat64(fd, &info) != 0;
+#else
+    struct stat info;
+    bool failed = fstat(fd, &info) != 0;
+#endif
+    if (failed) fh_fail(errno, 0);
+    fh_end(fd);
+    return failed ? -1 : (int64_t)info.st_size;
+}
+
+/* LineReader (stdlib/filehandle.iron): where the line that starts at byte
+ * `from` of `text` ends. */
+int64_t Iron_linereader__newline_at(Iron_String text, int64_t from) {
+    size_t length = iron_string_byte_len(&text);
+    if (from < 0 || (uint64_t)from >= (uint64_t)length) return -1;
+    const char *bytes = iron_string_cstr(&text);
+    const char *found = (const char *)memchr(bytes + from, '\n', length - (size_t)from);
+    return found ? (int64_t)(found - bytes) : -1;
 }
 
 /* ── Threads and locks ──────────────────────────────────────────────────── */

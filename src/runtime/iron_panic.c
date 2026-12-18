@@ -533,6 +533,58 @@ void iron_panic_no_window(const char *call) {
     abort();
 }
 
+/* A FileHandle operation with a negative count, offset or size (#2209):
+ * the caller could have ruled the number out, and nothing sensible stands
+ * in for it (a read of -1 bytes as "" would read as the end of the file).
+ * JSON channel:  {"panic":"filehandle_negative","operation":"read_at","argument":"offset","value":N}
+ * Text channel:  iron: FileHandle.read_at with a negative offset
+ *                  offset: <N> */
+void iron_panic_filehandle_argument(const char *operation, const char *what, int64_t value) {
+    fflush(stdout);  /* the program's earlier output comes first */
+    if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
+    const char *op = operation ? operation : "operation";
+    const char *name = what ? what : "argument";
+    if (iron_in_destructor) {
+        iron_destructor_panic("a FileHandle operation with a negative argument", name, 0);
+        /* noreturn: abort() inside */
+    }
+    if (s_iron_panic_format == 1) {
+        fputs("{\"panic\":\"filehandle_negative\",\"operation\":", stderr);
+        write_json_string(op);
+        fputs(",\"argument\":", stderr);
+        write_json_string(name);
+        fprintf(stderr, ",\"value\":%lld}\n", (long long)value);
+    } else {
+        fprintf(stderr, "iron: FileHandle.%s with a negative %s\n", op, name);
+        fprintf(stderr, "  %s: %lld\n", name, (long long)value);
+    }
+    fflush(stdout);
+    fflush(stderr);
+    abort();
+}
+
+/* write_at on a handle opened with OpenMode.Append: every write of such a
+ * handle goes to the end of the file, so a write at an offset is a
+ * contradiction in the program's own text.
+ * JSON channel:  {"panic":"filehandle_write_at_append"}
+ * Text channel:  iron: FileHandle.write_at on a file opened with OpenMode.Append */
+void iron_panic_filehandle_append(void) {
+    fflush(stdout);
+    if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
+    if (iron_in_destructor) {
+        iron_destructor_panic("FileHandle.write_at on a file opened with OpenMode.Append",
+                              "write_at", 0);
+    }
+    if (s_iron_panic_format == 1) {
+        fputs("{\"panic\":\"filehandle_write_at_append\"}\n", stderr);
+    } else {
+        fputs("iron: FileHandle.write_at on a file opened with OpenMode.Append\n", stderr);
+    }
+    fflush(stdout);
+    fflush(stderr);
+    abort();
+}
+
 /* IO.read_range with a negative offset or a negative max_bytes: no piece
  * of a file starts before its first byte or holds fewer than zero bytes,
  * and the caller could have ruled the number out (#1851). An empty piece

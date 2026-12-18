@@ -1,20 +1,17 @@
 #!/usr/bin/env bash
-# filehandle_moves.sh: a FileHandle moves with take() as any nocopy object
-# does, and an object may hold one in a plain field (#2209, #2299).
+# filehandle_moves.sh: an open file is held through the `shared
+# FileHandle` that FileHandle.open gives (#2209), and goes where any
+# handle goes.
 #
-#   1. take() of a FileHandle local was E0338 ("a resource of the runtime
-#      stays where it was made"): the handle was listed with the types that
-#      are reference counted behind their value, which it is not.
-#   2. An object with a field of type FileHandle or [FileHandle], and an
-#      enum with a [FileHandle] in a payload, were accepted and their C did
-#      not compile: Iron_FileHandle and its list were declared after the
-#      struct that holds one.
+# A reference is given on on some paths only, in a loop, out of an
+# optional local, into a Result, an object, an enum payload, a tuple, a
+# list and a map. Every file is closed exactly once, when its last
+# reference ends: no descriptor is left open (Linux), and no error or leak
+# under valgrind when it is installed. The program is accepted in the
+# three borrow modes.
 #
-# A handle is moved on some paths only, in a loop, out of an optional
-# local, into a Result, an object, an enum payload, a tuple, a list and a
-# map. Every file is closed exactly once: no descriptor is left open
-# (Linux), and no error or leak under valgrind when it is installed. The
-# program is accepted in the three borrow modes.
+# (Until FileHandle.open gave a shared handle this test moved a plain
+# FileHandle with take(), #2299; a program has no plain FileHandle now.)
 #
 # Usage: filehandle_moves.sh IRONC_BIN
 set -euo pipefail
@@ -27,10 +24,10 @@ cd "${WORK}"
 cat > shapes.iron <<'IRON'
 import io
 
--- A handle moved on some paths only, moved in a loop and assigned again,
--- moved out of an optional local, and moved into an object with a plain
--- FileHandle field, an enum payload, a tuple, a list and a map: every
--- file is closed once.
+-- A handle given on on some paths only, in a loop and assigned again,
+-- out of an optional local, and into an object field, an enum payload, a
+-- tuple, a list and a map: every file is closed once, when the last
+-- reference to it ends.
 func fds() -> Int {
     match IO.list_files("/proc/self/fd") {
         Result.Ok(names) -> { return names.len() }
@@ -38,10 +35,10 @@ func fds() -> Int {
     }
 }
 
-enum Slot { Empty, Full(FileHandle) }
+enum Slot { Empty, Full(shared FileHandle) }
 
 object Pair {
-    val a: FileHandle
+    val a: shared FileHandle
     val n: Int
 }
 
@@ -50,19 +47,19 @@ object Deep {
     init() { self.inner = null }
 }
 
-func open(p: String) -> Result[FileHandle, IOError] {
-    return FileHandle.open(p)
+func open(p: String) -> Result[shared FileHandle, IOError] {
+    return FileHandle.open(p, OpenMode.ReadWrite)
 }
 
 func branches(p: String, k: Int) -> Result[Int, IOError] {
     val h = try open(p)
     var out = 0
     if k == 1 {
-        val g = h.take()
+        val g = h
         out = g.fd
     } elif k == 2 {
-        var xs: [FileHandle] = []
-        xs.push(h.take())
+        var xs: [shared FileHandle] = []
+        xs.push(h)
         out = xs[0].fd
         val back = xs.pop()
         out = 2
@@ -76,7 +73,7 @@ func reassign(p: String) -> Result[Int, IOError] {
     var h = try open(p)
     var total = 0
     for i in range(3) {
-        val g = h.take()
+        val g = h
         if g.fd < 0 { total -= 100 }
         total += 1
         h = try open(p + "{i}")
@@ -85,26 +82,27 @@ func reassign(p: String) -> Result[Int, IOError] {
 }
 
 func optional_local(p: String) -> Result[Bool, IOError] {
-    var o: FileHandle? = try open(p)
-    var kept: FileHandle? = null
+    var o: shared FileHandle? = try open(p)
+    var kept: shared FileHandle? = null
     if o != null {
-        kept = o.take()
+        kept = o
+        o = null
     }
     return Result.Ok(kept != null)
 }
 
 func holders(p: String) -> Result[Int, IOError] {
     val a = try open(p + "a")
-    val pair = Pair(a.take(), 4)
+    val pair = Pair(a, 4)
     var d = Deep()
-    d.inner = pair.take()
+    d.inner = pair
     val b = try open(p + "b")
-    val s = Slot.Full(b.take())
+    val s = Slot.Full(b)
     val c = try open(p + "c")
-    val t = (c.take(), 7)
-    var m: Map[Int, FileHandle] = Map()
+    val t = (c, 7)
+    var m: Map[Int, shared FileHandle] = Map()
     val e = try open(p + "e")
-    m.put(1, e.take())
+    m.put(1, e)
     var n = 0
     match s {
         Slot.Full(h) -> { n = 1 }
@@ -113,21 +111,20 @@ func holders(p: String) -> Result[Int, IOError] {
     return Result.Ok(n + m.len())
 }
 
-func early(p: String, stop: Bool) -> Result[FileHandle, IOError] {
+func early(p: String, stop: Bool) -> Result[shared FileHandle, IOError] {
     val h = try open(p)
     if stop {
         return Result.Err(IOError.NotFound("early"))
     }
     defer println("deferred")
-    return Result.Ok(h.take())
+    return Result.Ok(h)
 }
 
 -- A handle inside other field types: a list of handles in a field and in
--- an enum payload (their C did not compile either), a generic object, an
--- object held by value in another, and a handle taken back out of an
--- optional field.
+-- an enum payload, a generic object, an object held by value in another,
+-- and a handle read back out of an optional field.
 object Keeper {
-    var file: FileHandle?
+    var file: shared FileHandle?
     init() { self.file = null }
 }
 
@@ -137,7 +134,7 @@ object Wrap[T] {
 }
 
 object Many {
-    var all: [FileHandle]
+    var all: [shared FileHandle]
     init() { self.all = [] }
 }
 
@@ -146,13 +143,14 @@ object Outer {
     val name: String
 }
 
-enum Carry { Nothing, Some([FileHandle]), Table(Map[String, [FileHandle]]) }
+enum Carry { Nothing, Some([shared FileHandle]), Table(Map[String, [shared FileHandle]]) }
 
 func from_field(p: String) -> Result[Int, IOError] {
     var k = Keeper()
     val h = try open(p)
-    k.file = h.take()
-    val out = k.file.take()
+    k.file = h
+    val out = k.file
+    k.file = null
     var n = 0
     if out != null { n = 1 }
     if k.file == null { n += 10 }
@@ -161,23 +159,23 @@ func from_field(p: String) -> Result[Int, IOError] {
 
 func inside(p: String) -> Result[Int, IOError] {
     val a = try open(p + "a")
-    val w = Wrap[FileHandle](a.take(), 3)
+    val w = Wrap[shared FileHandle](a, 3)
     var m = Many()
     for i in range(3) {
         val h = try open(p + "{i}")
-        m.all.push(h.take())
+        m.all.push(h)
     }
     val last = m.all.pop()
     val b = try open(p + "b")
-    val o = Outer(Pair(b.take(), 2), "x")
-    var l: [FileHandle] = []
+    val o = Outer(Pair(b, 2), "x")
+    var l: [shared FileHandle] = []
     val c = try open(p + "c")
-    l.push(c.take())
+    l.push(c)
     val carried = Carry.Some(l.take())
-    var t: Map[String, [FileHandle]] = Map()
-    var l2: [FileHandle] = []
+    var t: Map[String, [shared FileHandle]] = Map()
+    var l2: [shared FileHandle] = []
     val d = try open(p + "d")
-    l2.push(d.take())
+    l2.push(d)
     t.put("d", l2.take())
     val table = Carry.Table(t.take())
     var n = w.n + m.all.len() + o.pair.n

@@ -146,7 +146,7 @@ func main() {
         return c.lines
     }
     println("{callback("callback")} {in_task()} {tried().expect("tried")}")
-    val file = FileHandle.open("expect_moves.txt").expect("a file")
+    val file = FileHandle.open("expect_moves.txt", OpenMode.ReadWrite).expect("a file")
     println("file {file.fd > 2}")
     file.close()
 }

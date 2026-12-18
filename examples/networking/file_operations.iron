@@ -13,6 +13,7 @@ func reason(e: IOError) -> String {
         IOError.InvalidPath(path) -> "'{path}': not a usable path"
         IOError.TooLarge(path, limit) -> "{path}: larger than {limit} bytes"
         IOError.DiskFull(path, written) -> "{path}: no space left after {written} bytes"
+        IOError.Closed(path) -> "{path}: the file was closed"
         IOError.Other(path, code, message) -> "{path}: {message} (system error {code})"
     }
 }

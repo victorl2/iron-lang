@@ -1552,7 +1552,12 @@ void emit_ensure_filehandle(EmitCtx *ctx) {
 
     /* adopt makes the handle of a descriptor iron_filehandle_open just
      * returned (its stamp is the one the runtime registered it under);
-     * close closes it once and sets -1. */
+     * close closes it once. The record is never written after it is
+     * made: a handle is reached through a `shared` reference that tasks
+     * may hold (its fields are `val`, which is what the thread rule
+     * reads), so whether the file is closed is the runtime's to know,
+     * under its lock, and close used to race with every read of `fd`
+     * in another task by setting it to -1 (#2209). */
     iron_strbuf_appendf(&ctx->lifted_funcs,
         "static Iron_FileHandle Iron_FileHandle_adopt(int64_t fd) {\n"
         "    Iron_FileHandle fh; fh.fd = (int)fd;\n"
@@ -1560,13 +1565,10 @@ void emit_ensure_filehandle(EmitCtx *ctx) {
         "    return fh;\n"
         "}\n"
         "static void Iron_FileHandle_close(Iron_FileHandle *fh) {\n"
-        "    if (fh && fh->fd >= 0) {\n"
-        "        iron_filehandle_close(fh->fd, fh->stamp);\n"
-        "        fh->fd = -1;\n"
-        "    }\n"
+        "    if (fh) iron_filehandle_close(fh->fd, fh->stamp);\n"
         "}\n"
         "static void Iron_FileHandle_drop(Iron_FileHandle *fh) {\n"
-        "    Iron_FileHandle_close(fh);\n"
+        "    if (fh) iron_filehandle_drop(fh->fd, fh->stamp);\n"
         "}\n\n");
 }
 
