@@ -5137,7 +5137,14 @@ or copy per iteration. The rule, in `borrow_structural.c`:
   changes, by the replacement of the array, by a bounded vector that
   loses elements (`pop`, `remove`, `clear`: `loses_owned`) and by a list
   on the way to it that loses the element it is in. Adding to a bounded
-  vector moves nothing and is no hit.
+  vector moves nothing and is no hit. The loop may be a callee's: a
+  function that runs a function it is given inside its loop over such an
+  array (a global, a field of its receiver, a view it is given, a view of
+  a global) gives its caller the same hold as for a list, with `fixed`
+  set (`iter_during_visit`, `self_loop_fixed`, `global_loop_of`,
+  `view_arg_hold`; #2261, `for_element_by_*_global_loop*`,
+  `for_element_by_*_method_loop*`, `for_element_by_view_fixed_*`, near
+  misses in `borrow_accept/for_fixed_callee_loop_near_misses.iron`).
 - **An index is not compared**, as everywhere in B3: `xs[1] = v` in the
   iteration that reads `xs[0]` is rejected.
 - **Where it is an error.** A statement of the body of the loop itself

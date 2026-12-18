@@ -1,0 +1,23 @@
+-- B3 (#2261): a method that loops over an array of fixed size under its
+-- receiver is given a function that replaces an element of that array.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Shelf {
+    var names: [String; 3]
+    init() { self.names = [name(1), name(2), name(3)] }
+    func each(f: func() -> Void) {
+        var i = 0
+        for s in self.names {
+            if i == 0 { f() }
+            println(s.upper())
+            i += 1
+        }
+    }
+}
+var shelf = Shelf()
+func change() {
+    shelf.names[2] = name(9)
+}
+//iron:borrow
+func main() {
+    shelf.each(change)
+}

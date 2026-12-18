@@ -1,0 +1,25 @@
+-- B3 (#2261): the arm of a match on the variable of the callee's loop runs
+-- A default build keeps the payload (#2136): the arm holds the element.
+-- the function it was given, which replaces that element of a global array
+-- of fixed size.
+enum Bag {
+    Items([Int]),
+    None
+}
+var fixed: [Bag; 2] = [Bag.Items([1, 2, 3]), Bag.Items([4, 5, 6])]
+func change_fixed() { fixed[0] = Bag.None }
+func over_fixed(f: func() -> Void) {
+    for e in fixed {
+        match e {
+            Bag.Items(xs) -> {
+                f()
+                println("{xs[0]}")
+            }
+            Bag.None -> println("none")
+        }
+    }
+}
+//iron:borrow
+func main() {
+    over_fixed(change_fixed)
+}

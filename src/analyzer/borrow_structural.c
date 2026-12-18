@@ -277,6 +277,13 @@ static bool global_copy_followed(const Iron_Node *copy_decl, const Iron_Symbol *
                                  const Iron_Symbol *global);
 
 static bool is_view(const Iron_Type *t) { return t && t->kind == IRON_TYPE_VIEW; }
+
+/* An array of fixed size or a bounded vector whose elements own memory: a
+ * `for` loop over it holds it for element_change() and against its
+ * replacement (Hold.fixed, start_for). */
+static bool is_owning_fixed(const Iron_Type *t) {
+    return t && t->kind == IRON_TYPE_ARRAY && t->array.size >= 0 && gives_back(t->array.elem, 0);
+}
 static bool view_var_is_bound_once(const Iron_Node *decl);
 
 /* What a view is a view of (#2204). A view is two words, a pointer into the
@@ -905,13 +912,16 @@ static bool iter_during_visit(Iron_Visitor *v, Iron_Node *n) {
     if (n->kind == IRON_NODE_FOR) {
         const Iron_ForStmt *fs = (const Iron_ForStmt *)n;
         const Iron_Type *it = expr_type(fs->iterable);
-        bool list = !fs->is_parallel && !fs->is_comptime && (is_growable_list(it) || is_table(it));
+        /* An array of fixed size or a bounded vector whose elements own
+         * memory is held as a list is, for its elements (#2261). */
+        bool list = !fs->is_parallel && !fs->is_comptime &&
+                    (is_growable_list(it) || is_table(it) || is_owning_fixed(it));
         /* A loop over a view: over the parameter it is a view of. */
         const Iron_Node *over = fs->iterable;
         if (is_view(it) && !fs->is_parallel && !fs->is_comptime) {
             bool fixed;
             over = view_list(fs->iterable, &fixed);
-            list = over && !fixed;
+            list = over && (!fixed || gives_back(it->view.elem, 0));
         }
         int at = list ? param_index(x->decl, over) : -1;
         arrput(x->loops, at);
@@ -1006,6 +1016,15 @@ static bool self_loop_place(const Iron_Node *receiver, const Iron_Node *own, Pla
     if (under.stored > 0) out->stored = out->depth + under.stored;
     for (int i = 0; i < under.depth; i++) out->path[out->depth++] = under.path[i];
     return true;
+}
+
+/* Is the iterable of a loop of a method, under its receiver, an array of
+ * fixed size or a bounded vector, or a view of one (Hold.fixed)? */
+static bool self_loop_fixed(const Iron_Node *own) {
+    const Iron_Type *t = expr_type(own);
+    bool fixed = false;
+    if (is_view(t)) return view_list(own, &fixed) && fixed;
+    return is_owning_fixed(t);
 }
 
 /* Bit j: the function runs a `for` loop over its list, map or set parameter params[j]
@@ -2385,7 +2404,9 @@ static void callee_text(const Iron_Node *d, char *buf, size_t size) {
 
 /* ── Global lists a callee iterates while it runs a function it is given ─── */
 
-/* `func each(f) { for it in items { f(it) } }` with `items` a global: a
+/* `func each(f) { for it in items { f(it) } }` with `items` a global (a
+ * list, a map or a set, or an array of fixed size or a bounded vector whose
+ * elements own memory): a
  * function given for `f` runs while the loop over `items` is running, as
  * one given to `each(xs, f)` runs while `xs` is iterated
  * (iron_borrow_param_iterated_during). The caller names a global as the
@@ -2394,6 +2415,7 @@ typedef struct {
     Place            place;
     Iron_Span        span;      /* the iterable, in the callee */
     bool             is_table;
+    bool             fixed;     /* Hold.fixed */
     const Iron_Type *elem;
 } GlobalLoop;
 
@@ -2430,7 +2452,9 @@ typedef struct {
 
 static void global_loop_add(GlobalLoop **found, const GlobalLoop *g) {
     for (int i = 0; i < (int)arrlen(*found); i++)
-        if (same_place(&(*found)[i].place, &g->place) && (*found)[i].is_table == g->is_table) return;
+        if (same_place(&(*found)[i].place, &g->place) && (*found)[i].is_table == g->is_table &&
+            (*found)[i].fixed == g->fixed)
+            return;
     arrput(*found, *g);
 }
 
@@ -2446,17 +2470,22 @@ static bool global_loop_of(const Iron_Node *e, GlobalLoop *out) {
     if (is_view(t)) {
         /* A loop over a view of a global list. */
         bool fixed;
-        if (!view_list(e, &fixed) || fixed || !place_of(e, &out->place) ||
-            !place_is_global(&out->place))
+        if (!view_list(e, &fixed) || (fixed && !gives_back(t->view.elem, 0)) ||
+            !place_of(e, &out->place) || !place_is_global(&out->place))
             return false;
         out->span = e->span;
         out->elem = t->view.elem;
+        out->fixed = fixed;
         return true;
     }
     bool table = is_table(t);
-    if (!e || (!table && !is_growable_list(t)) || !place_of(e, &out->place) ||
+    /* An array of fixed size or a bounded vector whose elements own memory
+     * is read in place too (start_for). */
+    bool fixed = is_owning_fixed(t);
+    if (!e || (!table && !fixed && !is_growable_list(t)) || !place_of(e, &out->place) ||
         !place_is_global(&out->place))
         return false;
+    out->fixed = fixed;
     /* An `rc` list in a field: the field may be given another list. */
     if (out->place.depth > 0 && is_handle(t)) return false;
     out->span = e->span;
@@ -2550,7 +2579,8 @@ static bool global_loop_visit(Iron_Visitor *v, Iron_Node *n) {
             if (!self_loop_place(receiver, own[k], &g.place) || !place_is_global(&g.place)) continue;
             g.span = receiver->span;
             g.is_table = is_table(expr_type(own[k]));
-            g.elem = g.is_table ? NULL : reached(expr_type(own[k]))->array.elem;
+            g.elem = g.is_table ? NULL : loop_elem(expr_type(own[k]));
+            g.fixed = self_loop_fixed(own[k]);
             global_loop_add(x->found, &g);
         }
         arrfree(own);
@@ -2618,7 +2648,7 @@ uint64_t iron_borrow_param_global_loops_hash(const Iron_BorrowSummaries *table,
     uint64_t h = (uint64_t)arrlen(loops);
     for (int i = 0; i < (int)arrlen(loops); i++) {
         const GlobalLoop *g = &loops[i];
-        h = (h ^ (g->is_table ? 0x7461u : 0x6c69u)) * 0x100000001b3ull;
+        h = (h ^ (g->is_table ? 0x7461u : g->fixed ? 0x6669u : 0x6c69u)) * 0x100000001b3ull;
         for (const char *c = g->place.root_name; c && *c; c++) h = (h ^ (unsigned char)*c) * 0x100000001b3ull;
         for (int k = 0; k < g->place.depth; k++) {
             for (const char *c = g->place.path[k]; *c; c++) h = (h ^ (unsigned char)*c) * 0x100000001b3ull;
@@ -2645,6 +2675,7 @@ static void global_loop_holds(Structural *c, const Iron_Node *runner, int arg, H
         it.place = loops[i].place;
         it.span = loops[i].span;
         it.is_table = loops[i].is_table;
+        it.fixed = loops[i].fixed;
         it.elem = loops[i].elem;
         it.lambda_depth = c->lambda_depth;
         arrput(*held, it);
@@ -3117,10 +3148,18 @@ static void changed(Structural *c, const Iron_Node *at, const Place *place, cons
             if (already_e0370(c, at)) return;
             char name[160], msg[320];
             place_text(&h->place, name, sizeof(name));
-            snprintf(msg, sizeof(msg),
-                     "cannot %s array `%s` while a `for` loop over it is running",
-                     replaced ? "replace" : same ? "remove from" : "remove an element on the way to",
-                     name);
+            const char *does =
+                replaced ? "replace" : same ? "remove from" : "remove an element on the way to";
+            if (h->iterator) {
+                /* The loop is the callee's, which runs the code this is in. */
+                char who[120];
+                callee_text(h->iterator, who, sizeof(who));
+                snprintf(msg, sizeof(msg), "cannot %s array `%s` while `%s` iterates it", does,
+                         name, who);
+            } else {
+                snprintf(msg, sizeof(msg),
+                         "cannot %s array `%s` while a `for` loop over it is running", does, name);
+            }
             if (own_body)
                 iron_borrow_violation_always(c->fn, c->arena, c->diags, IRON_ERR_BORROW_STRUCTURAL,
                                              at->span, msg, NULL, h->span, ELEMENT_LABEL,
@@ -3708,12 +3747,16 @@ static void block_changes(Structural *c, const Iron_Node *n) {
  * the holds of the call are in force (its parameters are the callee's to
  * fill, and are not followed). */
 /* A view given to `decl`, which iterates it while it runs a function it is
- * given: the hold on the growable list the view is a view of. A list lent
- * to a view parameter is such an argument too. */
+ * given: the hold on the list or the array the view is a view of. A list
+ * lent to a view parameter is such an argument too. */
 static bool view_arg_hold(Structural *c, const Iron_Node *arg, const Iron_Node *decl, Hold *it) {
     bool fixed;
     memset(it, 0, sizeof(*it));
-    if (!view_list(arg, &fixed) || fixed || !place_of(arg, &it->place)) return false;
+    if (!view_list(arg, &fixed) || !place_of(arg, &it->place)) return false;
+    /* A view of an array of fixed size or of a bounded vector: held when a
+     * copy of an element refers to memory, as a loop over the array is. */
+    if (fixed && !gives_back(expr_type(arg)->view.elem, 0)) return false;
+    it->fixed = fixed;
     it->kind = HOLD_FOR;
     it->iterator = decl;
     it->span = arg->span;
@@ -3757,7 +3800,8 @@ static void function_value_restructures(Structural *c, const Iron_Node *call, co
             continue;
         }
         bool table = is_table(t);
-        if ((!table && !is_growable_list(t)) || !place_of(args[j], &it.place) ||
+        it.fixed = is_owning_fixed(t);
+        if ((!table && !it.fixed && !is_growable_list(t)) || !place_of(args[j], &it.place) ||
             (it.place.depth > 0 && is_handle(t)))
             continue;
         if (t == items) {
@@ -3784,6 +3828,7 @@ static void function_value_restructures(Structural *c, const Iron_Node *call, co
         it.span = receiver->span;
         it.is_table = is_table(expr_type(under[k]));
         it.elem = it.is_table ? NULL : loop_elem(expr_type(under[k]));
+        it.fixed = self_loop_fixed(under[k]);
         it.lambda_depth = c->lambda_depth;
         arrput(held, it);
     }
@@ -4038,7 +4083,9 @@ static void start_call(Structural *c, Iron_Node *call) {
                 continue;
             }
             bool table = is_table(t);
-            if ((!table && !is_growable_list(t)) || !place_of(args[j], &it.place)) continue;
+            it.fixed = is_owning_fixed(t);
+            if ((!table && !it.fixed && !is_growable_list(t)) || !place_of(args[j], &it.place))
+                continue;
             if ((it.place.depth > 0 && is_handle(t)) || !body || !root_is_stable(&it.place, body))
                 continue;
             if (t == items) {
@@ -4068,6 +4115,7 @@ static void start_call(Structural *c, Iron_Node *call) {
             it.span = receiver->span;
             it.is_table = is_table(expr_type(own[k]));
             it.elem = it.is_table ? NULL : loop_elem(expr_type(own[k]));
+            it.fixed = self_loop_fixed(own[k]);
             it.lambda_depth = c->lambda_depth;
             arrput(given, it);
         }

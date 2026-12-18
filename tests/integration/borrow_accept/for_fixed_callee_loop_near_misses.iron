@@ -1,0 +1,97 @@
+-- B3 (#2261), accepted: a function that loops over an array of fixed size
+-- or a bounded vector, a global, a field of its receiver or a view it is
+-- given, and runs a function it is given. That function changes nothing a
+-- variable of the loop refers to: the elements own no memory, the vector is
+-- added to, another array is changed, or the function runs after the loop.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var nums: [Int; 3] = [1, 2, 3]
+var names: [String; 2] = [name(1), name(2)]
+var other: [String; 2] = [name(3), name(4)]
+var grown: [String; <=4] = []
+func set_num() { nums[0] = 10 }
+func set_other() { other[1] = name(5) }
+func add_grown() { if grown.len() < 4 { grown.push(name(6)) } }
+func set_name() { names[1] = name(7) }
+func each_num(f: func() -> Void) -> Int {
+    var total = 0
+    for n in nums {
+        f()
+        total += n
+    }
+    return total
+}
+func each_name(f: func() -> Void) -> Int {
+    var total = 0
+    for s in names {
+        f()
+        total += s.len()
+    }
+    return total
+}
+func each_grown(f: func() -> Void) -> Int {
+    var total = 0
+    for s in grown {
+        f()
+        total += s.len()
+    }
+    return total
+}
+func each_then(f: func() -> Void) -> Int {
+    var total = 0
+    for s in names {
+        total += s.len()
+    }
+    f()
+    return total
+}
+func each_view(v: View[String], f: func() -> Void) -> Int {
+    var total = 0
+    for s in v {
+        f()
+        total += s.len()
+    }
+    return total
+}
+object Shelf {
+    var names: [String; 2]
+    var nums: [Int; 2]
+    init() {
+        self.names = [name(1), name(2)]
+        self.nums = [1, 2]
+    }
+    func each(f: func() -> Void) -> Int {
+        var total = 0
+        for s in self.names {
+            f()
+            total += s.len()
+        }
+        return total
+    }
+    func each_num(f: func() -> Void) -> Int {
+        var total = 0
+        for n in self.nums {
+            f()
+            total += n
+        }
+        return total
+    }
+}
+var shelf = Shelf()
+func set_shelf_num() { shelf.nums[0] = 20 }
+//iron:borrow
+func main() {
+    grown.push(name(1))
+    grown.push(name(2))
+    println("{each_num(set_num)}")
+    println("{each_name(set_other)}")
+    println("{each_name(func() { other[0] = name(8) })}")
+    println("{each_grown(add_grown)}")
+    println("{each_then(set_name)}")
+    println("{each_view(names.view(), set_other)}")
+    println("{shelf.each(set_other)}")
+    println("{shelf.each(set_shelf_num)}")
+    println("{shelf.each_num(set_shelf_num)}")
+    var mine = Shelf()
+    println("{mine.each(func() { mine.nums[0] = 5 })}")
+    println("{nums[0]} {other[1].len()} {grown.len()} {names[1].len()} {shelf.nums[0]} {mine.nums[0]}")
+}

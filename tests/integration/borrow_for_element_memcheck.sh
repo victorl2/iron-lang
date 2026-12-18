@@ -37,8 +37,14 @@
 #     method called through an interface, by a function value read out of
 #     a field or a list: an error with the checker) are the routes of
 #     #2135. for_element_by_function_value_lent is kept in a default build.
+#     for_element_by_*_global_loop*, _method_loop* and
+#     for_element_by_view_fixed_function_value, _view_fixed_global_loop
+#     (#2261): the loop over an array of fixed size or a bounded vector is
+#     in the function that is given the function value that changes it.
+#     for_element_by_fixed_global_loop_arm is kept in a default build.
 #   borrow_accept/for_element_near_misses.iron, for_view_near_misses.iron,
-#   for_route_near_misses.iron, for_route_callee_near_misses.iron
+#   for_route_near_misses.iron, for_route_callee_near_misses.iron,
+#   for_fixed_callee_loop_near_misses.iron
 #       accepted in the three modes, print their expected output and run
 #       without a memory error or a leak.
 #   borrow_for_element_gaps/*.iron   what the rule does not follow (a
@@ -101,10 +107,10 @@ for f in "${TESTS}"/compile_fail/borrow/for_element_*.iron; do
 done
 [ "${always}" -ge 30 ] || fail "only ${always} fixtures that are errors on every build"
 [ "${called}" -ge 38 ] || fail "only ${called} fixtures of a change made by a callee"
-[ "${kept}" -eq 5 ] || fail "${kept} fixtures said to be kept in a default build, expected 5"
+[ "${kept}" -eq 6 ] || fail "${kept} fixtures said to be kept in a default build, expected 6"
 
 for near in for_element_near_misses for_view_near_misses for_route_near_misses \
-            for_route_callee_near_misses; do
+            for_route_callee_near_misses for_fixed_callee_loop_near_misses; do
     f="${TESTS}/integration/borrow_accept/${near}.iron"
     [ -f "${f}" ] || fail "missing fixture: ${f}"
     for mode in "" "--borrow-check=on" "--borrow-check=strict"; do

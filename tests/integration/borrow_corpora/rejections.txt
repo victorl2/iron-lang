@@ -83,6 +83,7 @@ tests/integration/match_held/same_handle.iron | E0377 | correct-rejection
 tests/integration/match_held/second_handle.iron | E0377 | correct-rejection
 tests/integration/match_held/var_parameter_twice.iron | E0377 | correct-rejection
 tests/integration/match_held_quiet.iron | E0377 | over-rejection
+tests/integration/operand_kept/handed_out_for_remove.iron | E0377 | correct-rejection
 tests/integration/operand_kept/handed_out_lent_pop_field.iron | E0377 | correct-rejection
 tests/integration/operand_kept/handed_out_lent_remove_kept.iron | E0377 | correct-rejection
 tests/integration/operand_kept/handed_out_match_pop.iron | E0377 | correct-rejection
