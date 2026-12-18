@@ -1,0 +1,1 @@
+error[E0208]: cannot call 'Tile.blend' here: its receiver and its parameter 'o' reach one value in this call ('t'), and its parallel for writes 'self.fs[i]' in every turn while it uses 'o.fs[0]'

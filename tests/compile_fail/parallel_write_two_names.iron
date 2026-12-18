@@ -2,8 +2,9 @@
 // function and uses another name is right until a caller gives one value
 // for both (#2305): `b.mix(b)` makes `self` and `o` one object, and the
 // turns then write `xs[i]` while they read `xs[0]`. The call is E0208, for
-// the receiver, an argument or a part of either, and through the
-// functions that hand them on.
+// the receiver, an argument or a part of either, through the functions
+// that hand them on, for a loop in a `defer` or a lambda, and for a method
+// a `patch object` gave a type that is no object.
 //
 // The unmarked calls stay accepted: two values, a copy, another field,
 // `len()` and the turn's own element through the second name, and a
@@ -53,6 +54,22 @@ object Book {
     func hand(o: Book) {
         self.mix(o)
     }
+    func late(var o: Book) {
+        defer {
+            for i in range(4) parallel {
+                self.fs[i] = o.fs[0] + 1
+            }
+        }
+        o.fs[0] = 0
+    }
+    func in_lambda(var o: Book) {
+        run_it(func() {
+            for i in range(4) parallel {
+                self.fs[i] = o.fs[0] + 1
+            }
+        })
+        o.fs[0] = 0
+    }
     readonly func read_into(var o: Book) {
         for i in range(4) parallel {
             o.xs[i] = self.xs[0] + 1
@@ -73,6 +90,21 @@ object Desk {
             self.book.xs[i] = o.xs[0] + 1
         }
     }
+}
+object Tile {
+    var fs: [Int; 4]
+    init() { self.fs = [1, 2, 3, 4] }
+}
+patch object Int {
+    readonly func spread(var a: Tile, var o: Tile) {
+        for i in range(4) parallel {
+            a.fs[i] = o.fs[0] + self
+        }
+        o.fs[0] = 0
+    }
+}
+func run_it(f: func() -> Void) {
+    f()
 }
 func fill_from(var out: [Int], src: Book) {
     for i in range(4) parallel {
@@ -106,6 +138,15 @@ func main() {
     b.hand(b)   // E0208
     b.hand(c)
     b.read_into(b)   // E0208
+    b.late(b)   // E0208
+    b.late(c)
+    b.in_lambda(b)   // E0208
+    b.in_lambda(c)
+    var t = Tile()
+    var u = Tile()
+    val three = 3
+    three.spread(t, t)   // E0208
+    three.spread(t, u)
     d.refill(d.book)   // E0208
     d.refill(d.spare)
     d.book.mix(d.book)   // E0208

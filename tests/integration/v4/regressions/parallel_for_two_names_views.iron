@@ -1,0 +1,19 @@
+// A view of a fixed array that lies in an object, given beside the object
+// to a parameter that is not `var` (#2305): the turns write the array
+// through the view and read the copy of it that the parameter has. The
+// call that makes them one value is accepted, and the result is that of
+// the value the object had when the call was made.
+object Tile {
+    var fs: [Int; 4]
+    init() { self.fs = [1, 2, 3, 4] }
+}
+func refill(v: ViewMut[Int], o: Tile) {
+    for i in range(4) parallel {
+        v[i] = o.fs[0] + o.fs[3] + i
+    }
+}
+func main() {
+    var t = Tile()
+    refill(t.fs.view_mut(), t)
+    println("{t.fs[0]} {t.fs[1]} {t.fs[2]} {t.fs[3]}")
+}
