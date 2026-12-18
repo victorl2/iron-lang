@@ -60,6 +60,8 @@ WRITINGS = [
     ['--default', '--parallel', '--elements'],
     # #2301: the loop in a lambda or in a task.
     ['--wrapped', '--parallel'], ['--default', '--wrapped', '--parallel'],
+    # #2305: the loop in a function given one list under two names.
+    ['--twins'], ['--twins', '--parallel'], ['--default', '--twins', '--parallel'],
 ]
 TAKES = [[], ['--closures'], ['--objects'], ['--globals', '--blocks']]
 

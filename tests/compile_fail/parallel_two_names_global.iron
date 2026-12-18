@@ -1,0 +1,25 @@
+// The receiver of a method and a global the method names are one value
+// when the method is called on the global (#2305): the turns of the
+// parallel `for` write `self.xs[i]`, the global's own elements, and read
+// `ledger.xs[0]`. The function is right for any other receiver, so the
+// call is the error, also for a function that hands the global on.
+object Book {
+    var xs: [Int]
+    init() { self.xs = [1, 2, 3, 4] }
+    func settle() {
+        for i in range(4) parallel {
+            self.xs[i] = ledger.xs[0] + 1
+        }
+    }
+}
+var ledger = Book()
+func settle_all(var b: Book) {
+    b.settle()
+}
+func main() {
+    var mine = Book()
+    mine.settle()
+    settle_all(mine)
+    settle_all(ledger)
+    println("{mine.xs[0]} {ledger.xs[0]}")
+}

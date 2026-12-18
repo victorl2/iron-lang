@@ -96,6 +96,7 @@ the answers they give for the first writing (#1405).
 """
 
 import os
+import random
 
 PRELUDE = '''import atomic
 
@@ -228,6 +229,13 @@ HELPERS = {
 }
 """,
     'board': """object Board {
+    var xs: [Int]
+    init() {
+        self.xs = [0, 0]
+    }
+}
+""",
+    'slots': """object Slots {
     var xs: [Int]
     init() {
         self.xs = [0, 0]
@@ -941,6 +949,26 @@ def wrapped():
     return os.environ.get('THREAD_FUZZ_WRAPPED') == '1'
 
 
+def twins():
+    return os.environ.get('THREAD_FUZZ_TWINS') == '1'
+
+
+# `--twins` (#2305): a parallel `for` over a range whose body only uses the
+# plain lists is written in a function, and the list its turns write is
+# given to the function under two names. The ways are those a caller has:
+# the receiver and an argument, the list and the object that holds it. The
+# function reads through either name, so the loop is the loop it was.
+#   shape: (the function, the place written, the place read, the call)
+TWIN_SHAPES = {
+    'method': ('func {f}(o: Slots{ps})', 'self.xs', 'o.xs', '{a}.{f}({a}{bs})'),
+    'method_list': ('func {f}(o: [Int]{ps})', 'self.xs', 'o', '{a}.{f}({a}.xs{bs})'),
+    'free_list': ('func {f}(var w: [Int], o: Slots{ps})', 'w', 'o.xs', '{f}({a}.xs, {a}{bs})'),
+    'free_obj': ('func {f}(var w: Slots, o: [Int]{ps})', 'w.xs', 'o', '{f}({a}, {a}.xs{bs})'),
+    'wrap': ('func {f}(o: Slots{ps})', 'self.xs', 'o.xs', '{a}.wrap_{f}({a}{bs})'),
+    'one_name': ('func {f}(o: Slots{ps})', 'self.xs', 'self.xs', '{a}.{f}({a}{bs})'),
+}
+
+
 def _decl_line(how, name, of, handles=False):
     h = 'shared ' if handles and how.split(':')[0] in SYNC_DECLS else ''
     if how == 'new' and made():
@@ -1204,6 +1232,8 @@ def render(prog):
                 yield 'tally'
             elif s[0] == 'slots' and s[2] == 'board':
                 yield 'board'
+            elif s[0] == 'slots' and s[2] == 'list' and twins():
+                yield 'slots'
             elif s[0] == 'elem' and s[2] == 'call':
                 yield 'sum_ints'
             if s[0] in ('spawn', 'spawnr'):
@@ -1220,6 +1250,8 @@ def render(prog):
     if made():
         out += MADE_HELPERS.split('\n')
     out += _global_lines(prog)
+    main_at = len(out)
+    twin_funcs, twin_methods = [], []
     out += ['//iron:borrow', 'func main() {']
     # the function values the first thread binds before anything else
     for how, n, rw in sorted({(s[1][2:], s[2], s[3]) for s in _walk(prog.body)
@@ -1245,6 +1277,61 @@ def render(prog):
     lines = {}
     works = set()   # bindings of interface type: never copied implicitly
     boards = {s[1] for s in _walk(prog.body) if s[0] == 'slots' and s[2] != 'list'}
+    # `--twins`: a plain list is the field of an object of its own
+    held = {s[1] for s in _walk(prog.body) if s[0] == 'slots' and s[2] == 'list'} if twins() else set()
+
+    def elem_lines(xs, form):
+        uid[0] += 1
+        return {
+            'own': [f'{xs}[q] = {xs}[q] + 1'],
+            'ownr': [f'eat({xs}[q])'],
+            'len': [f'eat({xs}.len())'],
+            'const': [f'eat({xs}[0])'],
+            'calc': [f'eat({xs}[1 - q])'],
+            'call': [f'eat(sum_ints({xs}))'],
+            'iter': [f'for x{uid[0]} in {xs} {{', f'    eat(x{uid[0]})', '}'],
+        }[form]
+
+    def twin_fits(s):
+        body = s[1]
+        return (bool(body) and all(e[0] == 'elem' and e[1] in held for e in body) and
+                len({e[1] for e in body}) <= 2)
+
+    def twin(s, pad):
+        """The loop `s` as a call of a function that has it."""
+        body = s[1]
+        names = sorted({e[1] for e in body})
+        written = [n for n in names if any(e[1] == n and e[2] == 'own' for e in body)]
+        a = (written or names)[0]
+        rest = [n for n in names if n != a]
+        uid[0] += 1
+        f = f'turns{uid[0]}'
+        tr = random.Random(f'{len(twin_funcs)}:{body!r}')
+        shape = tr.choice(sorted(TWIN_SHAPES))
+        sig, wpath, rpath, call = TWIN_SHAPES[shape]
+        ps = bs = ''
+        if rest:
+            ps = (', var p: Slots' if rest[0] in written else ', p: Slots')
+            bs = ', ' + rest[0]
+        text = [sig.format(f=f, ps=ps) + ' {', '    for q in range(2) parallel {']
+        for e in body:
+            if e[1] != a:
+                xs = 'p.xs'
+            elif e[2] == 'own' or tr.random() < 0.3:
+                xs = wpath
+            else:
+                xs = rpath
+            text += ['        ' + ln for ln in elem_lines(xs, e[2])]
+            lines[id(e)] = len(out) + 1
+        text += ['    }', '}']
+        if shape == 'wrap':
+            text += [f'func wrap_{f}(o: Slots{ps}) {{',
+                     f'    self.{f}(o{", p" if rest else ""})', '}']
+        if wpath.startswith('self'):
+            twin_methods.extend('    ' + ln for ln in text)
+        else:
+            twin_funcs.extend(text)
+        return pad + call.format(f=f, a=a, bs=bs)
 
     def block(stmts, ind, depth, task):
         pad = '    ' * ind
@@ -1275,6 +1362,9 @@ def render(prog):
                 out.append(pad + '}')
             elif k == 'awaitr':
                 out.append(pad + f'val {s[2]} = await {s[1]}')
+            elif k == 'pfor' and twins() and not task and len(s) == 2 and twin_fits(s):
+                # (the lines of its statements are set to this one)
+                out.append(twin(s, pad))
             elif k == 'pfor':
                 # `--wrapped` (#2301): the loop is written in a lambda that
                 # is called at once, or in a task that is awaited at once.
@@ -1333,21 +1423,13 @@ def render(prog):
             elif k == 'turnlock':
                 out.append(pad + f'val {s[2]} = {s[1]}.lock()')
             elif k == 'slots':
-                out.append(pad + {'list': f'var {s[1]}: [Int] = [0, 0]',
+                out.append(pad + {'list': f'var {s[1]} = Slots()' if twins()
+                                  else f'var {s[1]}: [Int] = [0, 0]',
                                   'board': f'val {s[1]} = shared Board()',
                                   'again': f'val {s[1]} = {s[-1]}'}[s[2]])
             elif k == 'elem':
-                xs = s[1] + ('.xs' if s[1] in boards else '')
-                uid[0] += 1
-                out.extend(pad + ln for ln in {
-                    'own': [f'{xs}[q] = {xs}[q] + 1'],
-                    'ownr': [f'eat({xs}[q])'],
-                    'len': [f'eat({xs}.len())'],
-                    'const': [f'eat({xs}[0])'],
-                    'calc': [f'eat({xs}[1 - q])'],
-                    'call': [f'eat(sum_ints({xs}))'],
-                    'iter': [f'for x{uid[0]} in {xs} {{', f'    eat(x{uid[0]})', '}'],
-                }[s[2]])
+                xs = s[1] + ('.xs' if s[1] in boards or s[1] in held else '')
+                out.extend(pad + ln for ln in elem_lines(xs, s[2]))
             elif k == 'recv':
                 out.append(pad + f'{s[1]}.recv()')
             elif k == 'drain':
@@ -1367,6 +1449,11 @@ def render(prog):
 
     block(prog.body, 1, 0, False)
     out.append('}')
+    if twin_funcs or twin_methods:
+        out[main_at:main_at] = twin_funcs
+        end = out.index('}', out.index('object Slots {'))
+        out[end:end] = twin_methods
+        lines = {k: v + len(twin_funcs) + len(twin_methods) for k, v in lines.items()}
     return '\n'.join(out) + '\n', lines
 
 
