@@ -205,6 +205,12 @@ pf_borrow.BorrowGen) that returns the body of `scenario()`:
            the change only is no near miss: the next round reads its
            element as the loop copied it.
 
+  viewwrite a write through a view (#2403, #2404, #2405): a view of a part
+           of an element read after the part, or the element, was assigned
+           through a writable view of the list (E0370 on every build), a
+           write through a read-only view (E0235 on every build), and the
+           near misses, which are exact. See area_viewwrite.
+
   elemwrite an element changed under the `for` loop that reads it (#1538).
            The loop variable is the element as it sits in the list, so the
            string, the list or the handle in it is the one the list owns.
@@ -3992,6 +3998,187 @@ def area_elemunpinned(g):
     return b
 
 
+def area_viewwrite(g):
+    """A write through a view (#2403, #2404, #2405).
+
+    A write through a `ViewMut` replaces a value where it sits. A view of
+    that value, or of a part of it, read afterwards reads what the write
+    freed: E0370 on every build (`g.expect == 'always'`). The view the
+    write goes through, a slice of it and any other view of the list stay
+    good.
+
+    `writer` is the view written through: a `val`, a `var`, a `slice`, the
+    view made in the statement (`stmt`), a parameter of the function that
+    does it all (`param`), a `var` that is a view of one of two lists
+    (`either`), the result of a function that is given the view (`result`).
+    `part` is what the other view is of: the `items` of the element, the
+    `bytes` of its label. `taken` says whether it was taken through the
+    writer or of the list. `write` is the part assigned, the whole `elem`,
+    or the label appended to (`append`). `shape`: the read comes `after`
+    the write, or before it in a `loop` whose next round reads again.
+
+    Near misses, accepted and clean under valgrind: the view is read
+    `before` the write only, the `other` part of the element is written,
+    a number of the element is written (`scalar`), the view is taken
+    again after the write (`retake`), the view is of a part of an element
+    of the `twin` list, the view that is read is of the `whole` list.
+
+    `ro`: a write through a read-only `View` (held by a `val`, a `var`, a
+    parameter, made in the statement, the read-only form of a writable
+    one): a field, a number, a list of the element added to, an element of
+    it assigned, a method that changes the element. E0235 on every build.
+    Its near miss is the same write through the writable view (`rw`), for
+    a field and a number."""
+    g.family = 'viewwrite'
+    top(g, 'func vwname(i: Int) -> String {\n    return "name number {i} long enough for the heap"\n}')
+    top(g, 'func vwflag() -> Bool {\n    return true\n}')
+    top(g, 'object VWIn {\n    var label: String\n    var items: [String]\n    var n: Int\n'
+           '    init(i: Int) {\n        self.label = vwname(i)\n        self.items = [vwname(i + 200)]\n'
+           '        self.n = i\n    }\n    func rename(s: String) {\n        self.label = s\n    }\n}')
+    where = g.pick('local', 'global')
+    L = 'gs' if where == 'local' else 'vwgs'
+    T = 'hs' if where == 'local' else 'vwhs'
+    decl = []
+    if where == 'local':
+        decl += ['var gs = [VWIn(1), VWIn(2)]', 'var hs = [VWIn(3), VWIn(4)]']
+    else:
+        top(g, 'var vwgs: [VWIn] = [VWIn(1), VWIn(2)]')
+        top(g, 'var vwhs: [VWIn] = [VWIn(3), VWIn(4)]')
+    b = Body()
+
+    if g.chance(0.3):
+        # ---- a write through a read-only view, and its writable twin
+        holder = g.pick('val', 'var', 'param', 'stmt', 'as_view')
+        write = g.pick('field', 'scalar', 'compound', 'push', 'set', 'method')
+        rw = g.chance(0.25) and write in ('field', 'scalar', 'compound')
+        g.tag('viewwrite', 'ro', where, holder, write, 'rw' if rw else 'breaks')
+        make = f'{L}.view_mut()' if rw else f'{L}.view()'
+        vt = 'ViewMut[VWIn]' if rw else 'View[VWIn]'
+        stmts = []
+        if holder == 'stmt':
+            V = make
+        elif holder == 'as_view' and not rw:
+            stmts.append(f'val vwm = {L}.view_mut()')
+            V = 'vwm.as_view()'
+        elif holder == 'param':
+            V = 'v'
+        else:
+            stmts.append(f'{"var" if holder == "var" else "val"} v = {make}')
+            V = 'v'
+        stmts.append({'field': f'{V}[0].label = vwname(5)', 'scalar': f'{V}[1].n = 9',
+                      'compound': f'{V}[1].n += 9', 'push': f'{V}[0].items.push(vwname(5))',
+                      'set': f'{V}[0].items[0] = vwname(5)',
+                      'method': f'{V}[0].rename(vwname(5))'}[write])
+        for x in decl:
+            b.line(x)
+        if holder == 'param':
+            top(g, f'func vwwork(v: {vt}) {{\n' + '\n'.join('    ' + x for x in stmts) + '\n}')
+            b.line(f'vwwork({make})')
+        else:
+            for x in stmts:
+                b.line(x)
+        b.line(f'println("{{{L}[0].label}} {{{L}[1].n}} {{{L}[0].items.len()}}")')
+        b.line(f'println("{{{T}.len()}}")')
+        g.safe = rw
+        g.must = False
+        g.expect = 'safe' if rw else 'always'
+        g.code = 'E0235'
+        return b
+
+    writer = g.pick('val', 'val', 'var', 'slice', 'stmt', 'param', 'either', 'result')
+    part = g.pick('items', 'bytes')
+    taken = g.pick('writer', 'list')
+    if writer == 'stmt' or (writer == 'param' and taken == 'list'):
+        taken = 'list' if writer == 'stmt' else 'writer'
+    write = g.pick('part', 'part', 'elem', 'append' if part == 'bytes' else 'elem')
+    shape = g.pick('after', 'after', 'loop')
+    near = g.pick(None, None, None, 'before', 'other', 'scalar', 'retake', 'twin', 'whole')
+    if near in ('before', 'retake'):
+        shape = 'after'
+    if near in ('other', 'scalar'):
+        write = 'part'
+    if writer == 'either' and near == 'twin':
+        near = 'before'     # the writer may be a view of the twin
+    if writer == 'param' and near == 'twin' and where == 'local':
+        near = 'other'
+    if near in ('other', 'scalar'):
+        write = 'part'
+    if near in ('before', 'retake'):
+        shape = 'after'
+    g.tag('viewwrite', where, writer, part, taken, write, shape, near or 'breaks')
+
+    stmts = []
+    if writer in ('val', 'var'):
+        stmts.append(f'{writer} m = {L}.view_mut()')
+        W = 'm'
+    elif writer == 'slice':
+        stmts.append(f'val m = {L}.view_mut().slice(0, 2)')
+        W = 'm'
+    elif writer == 'stmt':
+        W = f'{L}.view_mut()'
+    elif writer == 'param':
+        W = 'm'
+    elif writer == 'either':
+        stmts.append(f'var m = {T}.view_mut()')
+        stmts.append(f'if vwflag() {{\n    m = {L}.view_mut()\n}}')
+        W = 'm'
+    else:
+        top(g, 'func vwfirst(m: ViewMut[VWIn]) -> ViewMut[VWIn] {\n    return m.slice(0, 1)\n}')
+        stmts.append(f'val m = {L}.view_mut()')
+        W = 'vwfirst(m)'
+    # the view that is read
+    base = (W if writer != 'result' else 'm') if taken == 'writer' else L
+    if near == 'twin':
+        base = T
+    if near == 'whole':
+        take = f'{L}.view()' if writer in ('stmt', 'param') and taken == 'list' and writer == 'stmt' else \
+               (f'{base}.as_view()' if taken == 'writer' else f'{L}.view()')
+        read = 'println("{v[0].n} {v.len()}")'
+    elif part == 'items':
+        take = f'{base}[0].items.view()'
+        read = 'println(v[0])'
+    else:
+        take = f'{base}[0].label.bytes()'
+        read = 'println("{v[0]}")'
+    stmts.append(f'{"var" if near == "retake" else "val"} v = {take}')
+    if near == 'other':
+        change = f'{W}[0].label = vwname(5)' if part == 'items' else f'{W}[0].items = [vwname(5)]'
+    elif near == 'scalar':
+        change = f'{W}[0].n = 5'
+    elif write == 'elem':
+        change = f'{W}[0] = VWIn(7)'
+    elif write == 'append':
+        change = f'{W}[0].label += " and a tail that makes the string move to a new block"'
+    elif part == 'items':
+        change = f'{W}[0].items = [vwname(5)]'
+    else:
+        change = f'{W}[0].label = vwname(5)'
+    if shape == 'loop':
+        stmts.append('for i in range(2) {\n    ' + read + '\n    ' + change + '\n}')
+    elif near == 'before':
+        stmts += [read, change]
+    elif near == 'retake':
+        stmts += [read, change, f'v = {take}', read]
+    else:
+        stmts += [change, read]
+
+    for x in decl:
+        b.line(x)
+    if writer == 'param':
+        top(g, 'func vwwork(m: ViewMut[VWIn]) {\n' + '\n'.join('    ' + ind(x) for x in stmts) + '\n}')
+        b.line(f'vwwork({L}.view_mut())')
+    else:
+        for x in stmts:
+            b.line(x)
+    b.line(f'println("{{{L}[0].label}} {{{L}[0].items[0]}} {{{L}[0].n}}")')
+    b.line(f'println("{{{T}.len()}}")')
+    g.safe = near is not None
+    g.must = False
+    g.expect = 'safe' if g.safe else 'always'
+    g.code = 'E0370'
+    return b
+
+
 def area_elemview(g):
     """`elemwrite` with a view (#2204): see area_elemwrite."""
     return area_elemwrite(g, view=True)
@@ -7618,6 +7805,7 @@ OWN['elemunpinned'] = area_elemunpinned
 OWN['paramcheck'] = area_paramcheck
 OWN['ifacepay'] = area_ifacepay
 OWN['viewread'] = area_viewread
+OWN['viewwrite'] = area_viewwrite
 
 
 def choose(g):
@@ -7705,6 +7893,20 @@ def settle(g, res):
             st = res['status'] = 'over_reject'
         else:
             st = res['status'] = 'agree'
+    if g.family == 'viewwrite':
+        # the breaks and the near misses are exact (area_viewwrite): a break
+        # is an error of every build, a near miss is accepted in every mode
+        # and runs clean
+        if g.expect == 'safe':
+            if st in ('rejected', 'false_reject', 'reject_ran'):
+                res['detail'] = f'a near miss that is rejected ({",".join(g.tags)}): {res.get("detail", "")}'
+                st = res['status'] = 'over_reject'
+            elif st != 'clean':
+                res['detail'] = f'a near miss that does not run clean ({",".join(g.tags)}): {st} {res.get("detail", "")}'
+                st = res['status'] = 'missed'
+        elif st != 'rejected' or res.get('code') != g.code:
+            res['detail'] = f'a write through a view that is not {g.code} without a flag ({",".join(g.tags)}): {st} {res.get("code")}'
+            st = res['status'] = 'missed'
     if g.family == 'matchview':
         # the breaks and the near misses are exact (area_matchview)
         want = getattr(g, 'expect', None)

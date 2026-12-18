@@ -904,6 +904,37 @@ The always-on view check also uses the forward flow engine. It reports
 changed view, including through an alias, a loop back-edge or a deferred
 body. Rebinding a view replaces only that binding’s value.
 
+A change made through a view (#2403; `m[i] = v`, `m[i].f = v`,
+`m.slice(a, b)[i].f = v`, `xs.view_mut()[i].f = v`, with `m` a `ViewMut`)
+is a change of the place the view is a view of, one element step and the
+fields of the target further down. What the view is a view of is read from
+the flow where the change happens (`change_through_view`): the sources of
+the values its binding may hold there, or the place the view expression is
+taken of. It ends the views whose source is that place or lies under it
+(`m[i].items.view()`, the bytes of `m[i].name`), and no view of the list
+around it: the element is replaced where it sits, so the view the write
+goes through, a slice of it and another view of the list stay good. Before,
+`m[i] = v` was no change at all and `m[i].f = v` was a change of a place
+rooted at the binding `m`, which no view of a part is rooted at; with `m` a
+parameter, whose source is the parameter itself, it ended `m` (#2405). As
+for a change that names the list, the index is not told apart (a view of a
+part of `m[0]` minds a write to the same part of `m[1]`) and an array of
+fixed size replaced where it sits ends a view of it. Not followed, as for
+any change a callee makes (the `view_callee` row): a writable view given to
+a function that writes through it while the caller reads a view of a part
+afterwards, and two view parameters that the caller gives one list (a view
+of a part taken through one, the write through the other). With the
+checker on those calls are the clash of "A view is held until it is last
+read"; a default build accepts them. `prog_fuzz_borrow_viewwrite`
+(`area_viewwrite`) writes the breaks and the near misses.
+
+The type checker does not let a write through a read-only `View` pass
+(#2404): `arg_source_is_mutable` answers no for a path through an element
+of one, whatever binding holds the view, and the assignment and the
+mutating call report it as E0235 (`place_in_read_only_view`). Past a
+`shared` or `weak` handle or a pointer in the path the write is of what the
+handle names, and the handle's own rule decides.
+
 The loan rule does not follow a channel as the holder of a pointer or a
 view sent on it when the thread rule reports that send
 (`iron_borrow_send_crosses_threads`). So a channel that is itself a global

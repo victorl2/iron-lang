@@ -994,6 +994,9 @@ static bool arg_source_is_mutable(TypeCtx *ctx, Iron_Node *arg) {
             Iron_IndexExpr *ix = (Iron_IndexExpr *)arg;
             Iron_Type *ot = ix->object ? ((Iron_ExprNode *)ix->object)->resolved_type : NULL;
             if (ot && ot->kind == IRON_TYPE_PTR) return ot->ptr.is_unchecked;
+            /* A read-only view lends nothing to change, whatever binding
+             * holds it (#2404). */
+            if (ot && ot->kind == IRON_TYPE_VIEW && !ot->view.is_mut) return false;
             return arg_source_is_mutable(ctx, ix->object);
         }
         /* Calls, literals, binops, unary, struct-literal, list-literal,
@@ -1130,6 +1133,28 @@ static void check_pure_param_write(TypeCtx *ctx, Iron_Node *place, Iron_Span spa
     snprintf(msg, sizeof(msg), "cannot write parameter '%s' in pure method", id->name);
     emit_error(ctx, IRON_ERR_PURE_PARAM_WRITE, span, msg, PURE_PARAM_WRITE_HELP);
 }
+/* Does the path of `place` pass an element of a read-only view
+ * (`v[i].items`, with v a View)? */
+static bool place_in_read_only_view(Iron_Node *place) {
+    for (Iron_Node *cur = place; cur; ) {
+        bool index = cur->kind == IRON_NODE_INDEX;
+        if (cur->kind == IRON_NODE_FIELD_ACCESS) cur = ((Iron_FieldAccess *)cur)->object;
+        else if (index) cur = ((Iron_IndexExpr *)cur)->object;
+        else break;
+        Iron_Type *vt = cur ? ((Iron_ExprNode *)cur)->resolved_type : NULL;
+        if (vt && vt->kind == IRON_TYPE_NULLABLE) vt = vt->nullable.inner;
+        if (!vt) continue;
+        /* Past a handle or a pointer the write is of what it names, not
+         * of the element that holds it. */
+        if (vt->kind == IRON_TYPE_RC || vt->kind == IRON_TYPE_WEAK_RC || vt->kind == IRON_TYPE_PTR)
+            return false;
+        if (index && vt->kind == IRON_TYPE_VIEW && !vt->view.is_mut) return true;
+    }
+    return false;
+}
+
+#define READ_ONLY_VIEW_HELP "take a writable view with view_mut() (the source must be var)"
+
 static void check_array_mutable(TypeCtx *ctx, Iron_Node *place, Iron_Span span,
                                 const char *what) {
     if (!place || arg_source_is_mutable(ctx, place)) {
@@ -1137,6 +1162,12 @@ static void check_array_mutable(TypeCtx *ctx, Iron_Node *place, Iron_Span span,
             mark_requires_mutable(ctx, place);
             check_pure_param_write(ctx, place, span);
         }
+        return;
+    }
+    if (place_in_read_only_view(place)) {
+        char vmsg[256];
+        snprintf(vmsg, sizeof(vmsg), "cannot %s what a read-only view is of", what);
+        emit_error(ctx, IRON_ERR_MUT_CALL_ON_VAL, span, vmsg, READ_ONLY_VIEW_HELP);
         return;
     }
     Iron_Symbol *root = iron_walk_to_root_binding(place);
@@ -6912,6 +6943,17 @@ static const char *readonly_hint(TypeCtx *ctx, Iron_Type *t, const char *method)
 static void check_mutating_receiver(TypeCtx *ctx, Iron_MethodCallExpr *mc,
                                     Iron_Node *receiver) {
     if (reject_narrowed_view_write(ctx, receiver, mc->span)) return;
+    /* An element of a read-only view, or a part of one, whatever binding
+     * holds the view (#2404). */
+    if (place_in_read_only_view(receiver)) {
+        char vmsg[256];
+        snprintf(vmsg, sizeof(vmsg),
+                 "cannot call mutable method '%s' through a read-only view",
+                 mc->method ? mc->method : "?");
+        const char *ro = readonly_hint(ctx, ((Iron_ExprNode *)receiver)->resolved_type, mc->method);
+        emit_error(ctx, IRON_ERR_MUT_CALL_ON_VAL, mc->span, vmsg, ro ? ro : READ_ONLY_VIEW_HELP);
+        return;
+    }
     Iron_Node *cur = receiver;
     bool via_element = false;
     for (;;) {
@@ -17005,6 +17047,15 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                         field_root_sym = root_id->resolved_sym;
                     }
                 }
+            }
+
+            /* A part of an element of a read-only view is not written
+             * either (`v[i].name = s`, #2404; `v[i] = x` is reported above). */
+            if (as->target && as->target->kind == IRON_NODE_FIELD_ACCESS &&
+                place_in_read_only_view(as->target)) {
+                emit_error(ctx, IRON_ERR_MUT_CALL_ON_VAL, as->target->span,
+                           "cannot assign through a read-only view", READ_ONLY_VIEW_HELP);
+                break;
             }
 
             /* An element write, or a field write inside an element, needs

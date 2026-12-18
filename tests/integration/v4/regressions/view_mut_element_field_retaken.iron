@@ -1,0 +1,25 @@
+-- A view of a part of an element that is taken again after the write
+-- through a writable view (#2403) is a view of the new value.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object In {
+    var label: String
+    var items: [String]
+    var n: Int
+    init(i: Int) {
+        self.label = name(i)
+        self.items = [name(i + 200)]
+        self.n = i
+    }
+    func rename(s: String) { self.label = s }
+}
+func main() {
+    var gs = [In(1), In(2)]
+    val m = gs.view_mut()
+    var v = m[0].items.view()
+    println(v[0])
+    m[0].items = [name(5)]
+    v = m[0].items.view()
+    println(v[0])
+    m[0] = In(8)
+    println("{m[0].items.view()[0]}")
+}

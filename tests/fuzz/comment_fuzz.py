@@ -38,6 +38,8 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 CORPUS = os.path.join(REPO, 'tests', 'integration', 'v4')
+REFLECTS = re.compile(r'\b(typeinfo|fields)\(')
+READS_COMMENTS = re.compile(r'\.(docs|tag)\(')
 MARKERS = re.compile(r'@(expect-panic|compile-only|expected-pass-after|file:|skip-no-optimize)')
 
 TEXT_BITS = ['note', 'x', '"', '""', '"{x}"', '{', '}', '{{', '/', '//', '///',
@@ -107,6 +109,10 @@ def fixtures():
                 continue
             src = open(path, encoding='utf-8', errors='replace').read()
             if '"""' in src or MARKERS.search(src[:2000]) or 'import' in src:
+                continue
+            # A program that reads documentation and directives by
+            # reflection prints what the comments say.
+            if REFLECTS.search(src) and READS_COMMENTS.search(src):
                 continue
             found.append((path, exp))
     return sorted(found)

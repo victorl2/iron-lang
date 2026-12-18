@@ -1,0 +1,38 @@
+-- A function that is given a writable view assigns the fields of its
+-- elements through it (#2405): a String, a list and a String appended to
+-- were E0370 at the next read of the parameter, as if the write ended the
+-- view it goes through. Through a parameter, a slice of one and the result
+-- of a function that is given one.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object In {
+    var label: String
+    var items: [String]
+    var n: Int
+    init(i: Int) {
+        self.label = name(i)
+        self.items = [name(i + 200)]
+        self.n = i
+    }
+    func rename(s: String) { self.label = s }
+}
+func relabel(m: ViewMut[In]) {
+    for i in range(m.len()) {
+        m[i].n = i + 10
+        m[i].label = name(i + 20)
+        m[i].items = [name(i + 30), name(i + 40)]
+    }
+    var k = 0
+    while k < m.len() {
+        m[k].label += "!"
+        k += 1
+    }
+}
+func first(m: ViewMut[In]) -> ViewMut[In] { return m.slice(0, 1) }
+func main() {
+    var gs = [In(1), In(2)]
+    relabel(gs.view_mut())
+    relabel(first(gs.view_mut()))
+    val m = gs.view_mut()
+    relabel(m.slice(1, 2))
+    for g in gs { println("{g.label} {g.n} {g.items.len()} {g.items[0]}") }
+}

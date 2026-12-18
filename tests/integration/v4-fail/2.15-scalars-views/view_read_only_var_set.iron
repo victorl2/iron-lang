@@ -1,0 +1,22 @@
+-- Nothing is written through a read-only View (#2404): E0235, as for
+-- `v[i] = x`. Before, the write was accepted and changed the list the view
+-- is of, a val list included.
+-- Here an element of a list of the element is assigned.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object In {
+    var label: String
+    var items: [String]
+    var n: Int
+    init(i: Int) {
+        self.label = name(i)
+        self.items = [name(i + 200)]
+        self.n = i
+    }
+    func rename(s: String) { self.label = s }
+}
+func main() {
+    var gs = [In(1), In(2)]
+    var v = gs.view()
+    v[0].items[0] = name(3)
+    println("{gs[0].label} {gs[1].n} {gs[0].items.len()}")
+}

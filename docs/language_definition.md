@@ -924,6 +924,17 @@ a deferred statement when its block exits.
 A temporary and a list or String reached through a heap, shared or pointer
 handle cannot be borrowed.
 
+<!-- unreleased -->
+A write through a `ViewMut` (`m[i] = v`, `m[i].name = s`) replaces a value
+where it sits. The view it goes through, a slice of it and any other view
+of the same list stay good. A view of the value that is replaced, or of a
+part of it (`m[i].items.view()`, the bytes of `m[i].name`), is a view of a
+source that changed, and reading it afterwards is `E0370`, as when the same
+write names the list. Nothing is written through a read-only `View`: not an
+element (`v[i] = x`), nor a field of one, a list inside one or a method
+that changes one (`E0235`), whatever binding holds the view.
+<!-- /unreleased -->
+
 ### 2.4 Tuples
 
 `(T1, T2, ...)` with at least two element types is a tuple type. A tuple
