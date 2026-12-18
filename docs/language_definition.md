@@ -5674,6 +5674,18 @@ gives it a view of. An element assigned through a writable view
 A change of the source of a live view that names the source is `E0370`
 already (section 2.3.1) and is reported once, as that.
 
+The run-time check of the loop is there for a view made where the loop
+starts: `for s in xs.view()`, and the same with `xs.view_mut()` or
+`xs.view_mut().as_view()`, when `xs` is a list, is compiled as the loop
+over `xs`, which reads the same elements. So code the checker does not
+follow that adds to `xs`, removes from it or replaces it under such a
+loop stops the program, and the loop variable is kept wherever the
+variable of a loop over `xs` is. A loop over any other view (a slice, a
+view bound to a name, a view parameter, the result of a call, a view of
+an array of fixed size or of a bounded vector) reads the view: it has no
+run-time check, and a list that such code adds to or removes from is
+read where it was.
+
 <!-- doctest-expect-error: E0377 -->
 ```iron
 object Order {

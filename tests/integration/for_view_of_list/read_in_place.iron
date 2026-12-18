@@ -1,0 +1,24 @@
+-- stays a view
+-- #2357: the views a `for` loop still reads as views, because no list is
+-- named in the loop header or because the loop over what is named does
+-- something else (a loop over an array of fixed size or a bounded vector
+-- reads a copy of its own). They run as before.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func show(v: View[String]) {
+    for s in v { println(s.upper()) }
+}
+func main() {
+    val xs: [String] = [name(1), name(2), name(3), name(4)]
+    for s in xs.view().slice(1, 3) { println(s) }
+    val v = xs.view()
+    for s in v { println("{s.len()}") }
+    show(xs.view())
+    val fixed: [Int; 3] = [1, 2, 3]
+    var t = 0
+    for x in fixed.view() { t += x }
+    val bounded: [Int; <=4] = [10, 20]
+    for x in bounded.view() { t += x }
+    val text = "abc"
+    for b in text.bytes() { t += Int(b) }
+    println("{t}")
+}

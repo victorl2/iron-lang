@@ -1,0 +1,28 @@
+-- @expect-panic: list changed while a pointer to one of its elements is in use
+-- #2357: a list grows past its capacity under a for loop over a view of it made in the loop
+-- header, by a function value read out of a field, which the checker does
+-- not follow. The loop is the loop over the list and pins it: the program
+-- stops. Before, a view pinned nothing and the loop went on in the buffer the list had left.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Store {
+    var xs: [String]
+    var hook: func() -> Void
+    init() {
+        self.xs = [name(1), name(2)]
+        self.hook = func() {}
+    }
+    func run() {
+        for x in self.xs.view() {
+            self.hook()
+            println(x.upper())
+        }
+    }
+}
+var store = Store()
+func chg() {
+    for i in range(40) { store.xs.push(name(i)) }
+}
+func main() {
+    store.hook = chg
+    store.run()
+}

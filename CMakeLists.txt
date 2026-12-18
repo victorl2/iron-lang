@@ -2255,6 +2255,20 @@ if(NOT WIN32)
             LABELS "integration;borrow" TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "for_round_iface_handed_memcheck (OK|SKIPPED)")
     endif()
+    # A `for` loop over a view of a list made in the loop header is the
+    # loop over the list (#2357): the same generated C with the view taken
+    # out of the header, the accepted programs run clean, and a list that
+    # grows, loses elements or is replaced under such a loop stops at the
+    # pin of the loop.
+    if(NOT WIN32)
+        add_test(
+            NAME test_for_view_of_list
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/for_view_of_list.sh $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
+        )
+        set_tests_properties(test_for_view_of_list PROPERTIES
+            LABELS "integration;borrow" TIMEOUT 900
+            PASS_REGULAR_EXPRESSION "for_view_of_list OK")
+    endif()
     # A pointer a method makes into the payload of an interface value ends
     # when the place it was made into takes another value or its storage
     # ends (#2105): the programs of tests/integration/iface_payload_pointer

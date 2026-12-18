@@ -5592,7 +5592,10 @@ of #1538 could be walked around with `.view()`: the loop variable is still
 the element as it sits in `xs`, a function the body calls replaced it, and
 every mode accepted a program that read freed memory. A view does not pin
 its list either, so a list that a callee added to under such a loop was
-read in the buffer it had left, with no stop at run time.
+read in the buffer it had left, with no stop at run time. (Since #2357 a
+loop over a view of a list made in the loop header is lowered as the loop
+over the list and has its pin; see "A loop over a view of a list is the
+loop over the list" below.)
 
 `view_origin` (in `borrow_structural.c`) gives a view-typed expression
 the expression it is a view of, and `place_of` goes on from there:
@@ -6088,6 +6091,85 @@ a construction, through a call, or beside a lambda written as an earlier
 operand), eleven changes and four near misses, flat, in a block, in a
 loop and under a condition, the read in place or in a closure made after, each program built and run so that an
 accepted stop and a rejected clean run both fail.
+
+### A loop over a view of a list is the loop over the list (#2357)
+
+#2204 gave a view a name for the checker. The generated code still knew a
+loop over a view as a loop over a pointer and a count: it pinned nothing,
+and it noted no element for its variable (`for_element_note` returns for
+a view). Two things followed, both for code the checker does not follow
+(a function value read out of a field, #1740):
+
+- a list that grew, lost elements or was replaced under `for x in
+  self.xs.view()` was read in the buffer it had left or at elements it
+  had dropped, accepted with `strict`, with no stop at run time (a loop
+  over `self.xs` stops at its pin);
+- the element the variable is a copy of was not noted, so what is taken
+  on that element for a loop over a list had nothing to be taken on; and
+  the keep for the round (#2287) cannot hold the place of a part that is
+  an interface value or an enum whose copy is not a count (#2326), since
+  a hold is an address and an address in a buffer nothing pins can come
+  to hold a value of another type.
+
+`for_view_list` (`hir_to_lir.c`) gives the loop its list: for an iterable
+that is `xs.view()`, `xs.view_mut()` or `.as_view()` of the latter, with
+`xs` a growable list whose elements are not interface values, the loop is
+lowered with `xs` as its source. `xs` is evaluated once, as the receiver
+of `view()` was. A view made there is the buffer and the count of the
+list at that moment, which is what the loop over the list takes, so both
+read the same elements: the generated C of the two loops is the same,
+byte for byte (`tests/integration/for_view_of_list.sh` compares them).
+No rule of the checker changes: it reads the program before this.
+
+Left as views, on purpose:
+
+- a list of interface values: it is stored by implementor and its own
+  loop reads it in another order (#2203 decides what a view of one is);
+- an array of fixed size and a bounded vector: a loop over one reads a
+  copy of its own (#2136), a view reads the elements in place;
+- a `heap` list (`val h = heap [1, 2]`, also in an arena): the binding
+  has the type of the list and is a handle to it, and a loop over the
+  handle does not build (#2393). `for_view_list` reads that off the
+  binding (the value of the allocation, or a slot typed as a pointer);
+- a view that is not made in the loop header: a slice, a `val` bound to
+  a view, a view parameter, the result of a call. The code has no list
+  to pin: the view may be of a list, of an array inside an object or of
+  a payload, and of a buffer the list has left since. Pinning the bytes
+  the view covers was looked at and not done: a stop at every free of a
+  block that holds pinned bytes needs the size of the block where it is
+  freed, which the lists know and the cells of objects, the payloads and
+  the aligned blocks do not give in one place.
+
+What it changes in the repository: see the PR of #2357 for the count
+(`compare_compiler_output.sh`, the three modes). No `check` result
+changes. A program that was accepted and now stops is one whose list
+grows past its capacity, loses elements, takes an element in the middle
+or is freed under a loop over a view of it. Most of them read freed
+memory before. Some did not: a list of numbers that is popped or
+cleared, or a list that takes an element within its capacity, leaves the
+bytes the view covers where they are, and the loop went on over elements
+the list no longer had, or met one twice. The pin does not tell these
+apart, for the view as for the list: it is the run-time rule of the loop
+over the list (#734), and a view whose list changes is an error where
+the checker sees it (E0370).
+
+Evidence: `test_for_view_of_list` (the same C for
+`for_view_of_list/same_as_list.iron` and `holds_interface.iron`, the
+program of the issue; the accepted ones clean under valgrind in two
+builds, `heap_list.iron` among them, which stays a view; `v4/regressions/for_view_list_{grown,popped,cleared,replaced}_by_function_value_panics.iron`
+stop at the pin with no invalid read, where main's compiler accepts each
+with `strict` and reads freed memory);
+`compile_fail/borrow/for_element_by_view_grows.iron`, built without the
+rule, stops at the pin where it read freed memory
+(`borrow_for_element_memcheck.sh`).
+
+Not closed (`tests/integration/borrow_for_element_gaps/`, pinned as
+accepted with an invalid read):
+
+- `view_bound_list_grows`: the list grows under a loop over a view bound
+  to a `val`;
+- `view_slice_holds_interface`: the variable of a loop over a slice is
+  not kept for the round.
 
 ### Globals of a library in its consumers (#1612)
 

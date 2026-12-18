@@ -1,0 +1,89 @@
+-- #2357: a `for` loop over a view of a list made in the loop header is the
+-- loop over the list. Every loop of this file is written over a view; the
+-- test builds the file again with the views taken out of the loop headers
+-- and requires the same generated C, then runs this one.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape {
+    readonly func label() -> String
+}
+object Circle impl Shape {
+    val tag: String
+    readonly func label() -> String { return self.tag }
+}
+object Holder {
+    var shape: Shape
+    var note: String
+    init(i: Int) {
+        self.shape = Circle(name(i))
+        self.note = name(i + 10)
+    }
+}
+enum Item { Empty, One(String), Many([String]) }
+object Row {
+    var cells: [String]
+    init(i: Int) { self.cells = [name(i), name(i + 1)] }
+}
+object Store {
+    var xs: [Holder]
+    var rows: [Row]
+    var items: [Item]
+    var hook: func() -> Void
+    init() {
+        self.xs = [Holder(1), Holder(2)]
+        self.rows = [Row(3), Row(5)]
+        self.items = [Item.Empty, Item.One(name(7)), Item.Many([name(8), name(9)])]
+        self.hook = func() {}
+    }
+    func run() {
+        for x in self.xs.view() {
+            self.hook()
+            println("{x.shape.label().upper()} {x.note}")
+        }
+        for r in self.rows.view() {
+            for c in r.cells.view() {
+                self.hook()
+                println(c.upper())
+            }
+        }
+        for it in self.items.view_mut() {
+            self.hook()
+            match it {
+                Item.Empty -> println("empty")
+                Item.One(s) -> println(s)
+                Item.Many(ss) -> println("{ss.len()}")
+            }
+        }
+    }
+    func first_long(n: Int) -> String {
+        for r in self.rows.view_mut().as_view() {
+            for c in r.cells.view() {
+                if c.len() > n { return c }
+            }
+        }
+        return ""
+    }
+}
+var names: [String] = [name(20), name(21), name(22)]
+func total(xs: [Int]) -> Int {
+    var t = 0
+    for x in xs.view() {
+        if x < 0 { continue }
+        if x > 100 { break }
+        t += x
+    }
+    return t
+}
+func main() {
+    var store = Store()
+    store.run()
+    println(store.first_long(3))
+    for s in names.view() { println(s.upper()) }
+    println("{total([1, 2, -3, 4, 500, 6])}")
+    var grid: [[Int]] = [[1, 2], [3, 4]]
+    var sum = 0
+    for i in range(2) {
+        for v in grid[i].view() { sum += v }
+    }
+    grid.push([5])
+    println("{sum} {grid.len()}")
+}

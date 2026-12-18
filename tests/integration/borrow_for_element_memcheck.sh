@@ -30,6 +30,10 @@
 #     for_element_by_view_* and for_element_view_* are the same for a loop
 #     over a view of the list and for an element written through a
 #     writable view (#2204).
+#     A fixture whose header says "Without the rule the pin of the loop
+#     stops it" is one whose list is added to under a loop over a view of
+#     it made in the loop header: that loop is the loop over the list and
+#     pins it (#2357), so the program stops there and reads nothing freed.
 #     for_element_shared_field* (a `shared` list kept in a field, changed
 #     in the body of its loop: an error on every build) and
 #     for_element_by_shared_field_method, _by_interface_*, _by_function_*
@@ -103,6 +107,8 @@ for f in "${TESTS}"/compile_fail/borrow/for_element_*.iron; do
     rc=$?
     grep -qE 'Invalid (read|write)' "${work}/${name}.vg" ||
         { [ "${rc}" -eq 134 ] && grep -q 'index out of bounds' "${work}/${name}.vg"; } ||
+        { [ "${rc}" -eq 134 ] && grep -q '^-- Without the rule the pin of the loop stops it' "${f}" &&
+          grep -q '^iron: list changed while a pointer to one of its elements is in use' "${work}/${name}.vg"; } ||
         { cat "${work}/${name}.vg"; fail "no failure at run time (exit ${rc}): ${f}"; }
 done
 [ "${always}" -ge 30 ] || fail "only ${always} fixtures that are errors on every build"

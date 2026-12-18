@@ -7202,6 +7202,73 @@ static bool match_growable_list(const Iron_Type *t) {
     return t && t->kind == IRON_TYPE_ARRAY && t->array.size < 0 && !t->array.is_bounded;
 }
 
+/* The list a `for` loop reads when its iterable is a view of a list made
+ * where the loop starts: `xs` for `xs.view()`, `xs.view_mut()` and
+ * `xs.view_mut().as_view()`; else the iterable itself. Such a view is the
+ * buffer and the count of the list as they are when the loop starts, which
+ * is what a loop over the list takes, so the two loops read the same
+ * elements. Lowered as a loop over the view, the loop pinned nothing and
+ * had no place for the element its variable is a copy of: the list could
+ * grow or lose elements under it with no stop at run time, and nothing the
+ * generated code does to keep the variable of a loop over a list (the pin,
+ * the hold of the element, the keep for the round) was done (#2357).
+ * Not a list of interface values, which is stored by implementor and is
+ * read in another order by its own loop; not an array of fixed size or a
+ * bounded vector, which a loop copies and a view reads in place. A view
+ * that is not made in the loop header (a binding, a parameter, a slice,
+ * the result of a call) names no list here and is read as a view. */
+static IronHIR_Expr *for_view_list(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *iterable) {
+    IronHIR_Expr *e = iterable;
+    for (int depth = 0; depth < 8 && e && e->kind == IRON_HIR_EXPR_METHOD_CALL &&
+                        e->method_call.intrinsic == IRON_INTR_VIEW_AS_READ &&
+                        e->method_call.arg_count == 0; depth++)
+        e = e->method_call.object;
+    if (!e || e->kind != IRON_HIR_EXPR_METHOD_CALL || e->method_call.arg_count != 0 ||
+        (e->method_call.intrinsic != IRON_INTR_LIST_VIEW &&
+         e->method_call.intrinsic != IRON_INTR_LIST_VIEW_MUT))
+        return iterable;
+    IronHIR_Expr *list = e->method_call.object;
+    const Iron_Type *lt = list ? list->type : NULL;
+    if (!match_growable_list(lt) || !lt->array.elem ||
+        lt->array.elem->kind == IRON_TYPE_INTERFACE)
+        return iterable;
+    const Iron_Type *vt = iterable->type;
+    if (!vt || vt->kind != IRON_TYPE_VIEW || !iron_type_equals(vt->view.elem, lt->array.elem))
+        return iterable;
+    /* A `heap` list (`val h = heap [1, 2]`, also in an arena) has the type
+     * of the list and is a handle to it: a view of it reads through the
+     * handle, a loop over it does not build. Only a binding holds one: the
+     * value of the allocation, the slot of a `var` (typed as a pointer),
+     * or a `val` that copied the handle out of such a slot. */
+    if (list->kind == IRON_HIR_EXPR_IDENT) {
+        IronHIR_VarId id = list->ident.var_id;
+        ptrdiff_t vi = hmgeti(ctx->val_binding_map, id);
+        ptrdiff_t ai = hmgeti(ctx->var_alloca_map, id);
+        IronLIR_ValueId value = ai >= 0 ? ctx->var_alloca_map[ai].value
+                              : vi >= 0 ? ctx->val_binding_map[vi].value
+                              : IRON_LIR_VALUE_INVALID;
+        IronLIR_Instr *def = value != IRON_LIR_VALUE_INVALID &&
+                             (ptrdiff_t)value < arrlen(ctx->current_func->value_table)
+                             ? ctx->current_func->value_table[value] : NULL;
+        const Iron_Type *storage = def && def->kind == IRON_LIR_ALLOCA ? def->alloca.alloc_type
+                                 : def ? def->type : NULL;
+        if (def && (def->kind == IRON_LIR_HEAP_ALLOC || def->kind == IRON_LIR_ARENA_ALLOC ||
+                    def->kind == IRON_LIR_RC_ALLOC ||
+                    !storage || storage->kind != IRON_TYPE_ARRAY))
+            return iterable;
+        if (def && def->kind == IRON_LIR_LOAD) {
+            IronLIR_ValueId slot = def->load.ptr;
+            IronLIR_Instr *a = slot != IRON_LIR_VALUE_INVALID &&
+                               (ptrdiff_t)slot < arrlen(ctx->current_func->value_table)
+                               ? ctx->current_func->value_table[slot] : NULL;
+            if (!a || a->kind != IRON_LIR_ALLOCA || !a->alloca.alloc_type ||
+                a->alloca.alloc_type->kind != IRON_TYPE_ARRAY)
+                return iterable;
+        }
+    }
+    return list;
+}
+
 /* The growable lists the subject of a match is read out of: `xs` for
  * `xs[i]`, `xs.get(i)` and `xs[i].state`, both lists for `gs[i].rows[k]`.
  * Innermost first; at most `max`. A list that is not a place to read
@@ -8448,6 +8515,8 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
         bool blocks = iterable && iterable->kind == IRON_HIR_EXPR_METHOD_CALL &&
                       iterable->method_call.intrinsic == IRON_INTR_VIEW_BLOCKS;
         IronHIR_Expr *source = blocks ? iterable->method_call.object : iterable;
+        /* A loop over a view of a list is the loop over the list (#2357). */
+        if (!blocks) source = for_view_list(ctx, source);
         /* A list a map lends is read in place by the whole loop: the
          * table stays pinned until the loop is left, on every way out. */
         int loan_scope_depth = 0;
