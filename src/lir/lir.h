@@ -400,6 +400,18 @@ struct IronLIR_Instr {
              * (iron_list_grow_pin). False on every other call; a pass that
              * drops it leaves the pin of a list, which stops more. */
             bool            pin_grows;
+            /* A `$match_hold` that yields the value the operation is given
+             * (#2088) takes the bytes of its key from that value
+             * (args[2]) and not from the place it holds: the operand is a
+             * part of a `for` variable that is kept for the round, which
+             * reads the value its element had when the round started
+             * whatever the element holds by now (#2326). The number of
+             * that keep in the function (IronLIR_Instr.round_keep), -1
+             * for a keep that is never taken out, 0 on every other call:
+             * iron_lir_prune_round_keeps sets it back to 0 with the keep
+             * it takes out, and the key takes the bytes of the place
+             * again. */
+            int             hold_key_round;
             /* The receiver is a `shared` handle to an interface value (an
              * Iron_I * in C) and the callee, the interface's dispatcher,
              * takes the value: the emitter passes `(*args[0])` (#1202). */

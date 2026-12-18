@@ -2684,6 +2684,114 @@ static void emit_lent_fields(EmitCtx *ctx, Iron_StrBuf *sb, struct Iron_ObjectDe
     free(flv);
 }
 
+/* ── The places a round of a `for` loop holds (#2326) ─────────────────────
+ * The variable of a `for` loop that is kept by what it owns (emit_lent_stmt
+ * with `$lent_pin_round`) may hold, in its own bytes, an interface value or
+ * an enum whose copy makes another value. A call or a match in the round
+ * holds such a part by its place, and what is released there is parked and
+ * freed when that call or arm ends: inside the round, under the round's
+ * pins on the buffers and cells of that same value. So the round holds the
+ * place of every such part itself: the parked value is shared by every
+ * hold of the place and is released by the last of them to end, which is
+ * the round's.
+ *
+ * `at` is the element where it lies in its list and `key` the round's slot
+ * with the bytes the element had when the round started. A list of objects
+ * may be kept in columns (`layout: soa`): `columns` is then the element's
+ * C name, and each member of the element is addressed in its column
+ * (Iron_List_<T>_field_<member>, which answers for either layout) from the
+ * list `_rlist` and the index `_rindex`. The slot says
+ * which parts there are (the value of an optional, the length of a
+ * vector), then and at the end, and the address of each part in it is the
+ * key of its hold. The walk goes through objects, tuples, optionals and
+ * vectors, and stops at what is not in the element's own bytes (a list, a
+ * map, a set, a box) and at each part it holds: what lies in an interface
+ * value or in an enum is released by the drop of that value, which is the
+ * one that parks. hir_to_lir.c (round_parts_held_by_place) asks for the
+ * holds by the same walk. */
+static void emit_parts_hold_stmt(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t,
+                                 const char *at, const char *key, bool hold,
+                                 const char *columns, int depth) {
+    if (!t || depth > 24) return;
+    size_t cap = strlen(at) + strlen(key) + 320;
+    bool iface = t->kind == IRON_TYPE_INTERFACE && t->interface.decl;
+    if (iface || t->kind == IRON_TYPE_ENUM) {
+        if (iface) {
+            if (!iface_needs_glue(ctx, t, false)) return;
+            emit_ensure_iface_glue(ctx, t, true);
+        } else if (!t->enu.decl || !t->enu.decl->has_payloads || !enum_needs_glue(ctx, t, false) ||
+                   iron_lir_copy_is_retain(ctx->module, t)) {
+            return;
+        }
+        const char *tc = emit_type_to_c((Iron_Type *)t, ctx);
+        if (hold)
+            iron_strbuf_appendf(sb, "        iron_match_hold((const void *)&%s, (const void *)&%s);\n",
+                                at, key);
+        else
+            iron_strbuf_appendf(sb, "        { void *_mp = iron_match_unhold((const void *)&%s); "
+                                    "if (_mp) { %s_%s((%s *)_mp); "
+                                    "iron_match_parked_free(_mp, _Alignof(%s)); } }\n",
+                                key, tc, iface ? "drop" : "free", tc, tc);
+        return;
+    }
+    char *a = (char *)malloc(cap);
+    char *k = (char *)malloc(cap);
+    if (!a || !k) iron_oom_abort("emit_helpers.c:emit_parts_hold_stmt");
+    if (emit_type_is_bvec(t)) {
+        Iron_StrBuf body = iron_strbuf_create(64);
+        snprintf(a, cap, "%s.data[_i%d]", at, depth);
+        snprintf(k, cap, "%s.data[_i%d]", key, depth);
+        emit_parts_hold_stmt(ctx, &body, t->array.elem, a, k, hold, NULL, depth + 1);
+        if (body.len > 0)
+            iron_strbuf_appendf(sb, "        for (int64_t _i%d = 0; _i%d < %s.len; _i%d++) {\n%s        }\n",
+                                depth, depth, key, depth, iron_strbuf_get(&body));
+        iron_strbuf_free(&body);
+    } else if (t->kind == IRON_TYPE_NULLABLE) {
+        Iron_StrBuf body = iron_strbuf_create(64);
+        snprintf(a, cap, "%s.value", at);
+        snprintf(k, cap, "%s.value", key);
+        emit_parts_hold_stmt(ctx, &body, t->nullable.inner, a, k, hold, NULL, depth + 1);
+        if (body.len > 0)
+            iron_strbuf_appendf(sb, "        if (%s.has_value) {\n%s        }\n", key,
+                                iron_strbuf_get(&body));
+        iron_strbuf_free(&body);
+    } else if (t->kind == IRON_TYPE_TUPLE) {
+        for (int i = 0; i < t->tuple.elem_count; i++) {
+            snprintf(a, cap, "%s.v%d", at, i);
+            snprintf(k, cap, "%s.v%d", key, i);
+            emit_parts_hold_stmt(ctx, sb, t->tuple.elem_types ? t->tuple.elem_types[i] : NULL, a, k,
+                                 hold, NULL, depth + 1);
+        }
+    } else if (t->kind == IRON_TYPE_OBJECT && t->object.decl) {
+        struct Iron_ObjectDecl *od = t->object.decl;
+        bool table = od->name && t->object.elem &&
+                     (strcmp(od->name, "Map") == 0 || strcmp(od->name, "Set") == 0);
+        if (!table && !emit_field_is_box(t)) {
+            for (int i = 0; i < od->field_count; i++) {
+                Iron_Field *f = (Iron_Field *)od->fields[i];
+                Iron_Type *ft = emit_field_type(f);
+                if (!ft || !f->name) continue;
+                const char *fc = emit_c_user_identifier(f->name, ctx->arena);
+                /* The element of a list that may be kept in columns: each
+                 * member is where its column has it. */
+                if (columns)
+                    snprintf(a, cap, "(*Iron_List_%s_field_%s(_rlist, _rindex))", columns, fc);
+                else
+                    snprintf(a, cap, "%s.%s", at, fc);
+                snprintf(k, cap, "%s.%s", key, fc);
+                emit_parts_hold_stmt(ctx, sb, ft, a, k, hold, NULL, depth + 1);
+            }
+        }
+    }
+    free(a);
+    free(k);
+}
+
+void emit_parts_holds(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const char *at,
+                      const char *key, bool hold, const char *columns) {
+    emit_parts_hold_stmt(ctx, sb, t, at, key, hold, columns, 0);
+}
+
 /* ── The copy a lent interface value is given from (#2088) ────────────────
  * The callee of a held call is given the bytes of the key, not those of
  * the place. A variant kept behind a pointer would still be read where

@@ -5800,7 +5800,12 @@ compiled code", below):
   refers to lives until the round ends.
 - An interface value, and an optional one, in a list of objects, in a
   field or in an array is held where it is: its release waits for the end
-  of the round.
+  of the round.<!-- unreleased --> So is an enum that is not copied by a count (a recursive
+  enum, one with a list payload, one whose payload has a `drop` or `copy`
+  block) in an element that is not copied for the round, and an enum
+  that is the element when a copy of it would run a `copy` or a `drop`
+  block: replaced in the round, it is released, and its `drop` blocks
+  run, when the round ends.<!-- /unreleased -->
 - A list, a map and a set are never copied implicitly. One that is the
   element, or that the element owns, is pinned for the round, and the
   loop variable goes on reading it where it is: an element of that list
@@ -5826,8 +5831,14 @@ or a foreign function, a function that itself assigns a global, a field
 or an element of something it did not create, or that makes such an
 assignment itself. Every other loop compiles to the code it compiled to
 before. Not kept yet: the variable of a loop over an array of fixed size
+<!-- unreleased -->
+or a bounded vector, and an element that holds a value that cannot be
+copied (a `Box`, a `nocopy` object, a lock, a channel, a file).
+<!-- /unreleased -->
+<!-- released:
 or a bounded vector, and an element that holds an interface value or is
 an enum whose payload has a `drop` or `copy` block.
+-->
 
 A view is held by itself as well, whether or not a loop is over it: from
 where it is taken to where it is last read, in the order of section 2.3.1.

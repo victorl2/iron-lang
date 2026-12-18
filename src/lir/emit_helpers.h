@@ -456,6 +456,14 @@ bool emit_impl_lent_unkept(EmitCtx *ctx, const Iron_IfaceImpl *im);
 void emit_lent_value(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const char *lv, bool pin,
                      bool take);
 bool emit_lent_value_takes(EmitCtx *ctx, const Iron_Type *t);
+/* The places a round of a `for` loop holds (#2326): a hold of every
+ * interface value and every enum whose copy makes another value in the own
+ * bytes of the element `at`, keyed by the same part of the round's slot
+ * `key`; with `hold` false the end of those holds, from the slot alone.
+ * `columns`: the C name of the element when its list may be kept in
+ * columns, read from `_rlist` at `_rindex`; NULL otherwise. */
+void emit_parts_holds(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const char *at,
+                      const char *key, bool hold, const char *columns);
 /* Makes the lists of a value that was handed over read as those of a copy (#2315). */
 void emit_adopt_value(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const char *lv);
 /* The glue of an element of a list of interface values (#2033):
