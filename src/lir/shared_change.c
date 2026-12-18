@@ -448,7 +448,8 @@ bool iron_lir_instr_changes_shared(IronLIR_Module *module, IronLIR_Func *fn, Iro
              * parked by a release at the held place while the hold lasts:
              * that release is an instruction of this function or of what
              * it calls, and is the change. The hold adds none. */
-            if (strcmp(name, "$match_hold") == 0 || strcmp(name, "$match_unhold") == 0)
+            if (strcmp(name, "$match_hold") == 0 || strcmp(name, "$match_unhold") == 0 ||
+                strcmp(name, "$parts_hold") == 0 || strcmp(name, "$parts_unhold") == 0)
                 return false;
             /* The same for the hold a round of a `for` loop has on its
              * element (#2218). */

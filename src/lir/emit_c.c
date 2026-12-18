@@ -7033,6 +7033,60 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 }
                 break;
             }
+            if (gname && ((strcmp(gname, "$parts_hold") == 0 && instr->call.arg_count == 3) ||
+                          (strcmp(gname, "$parts_unhold") == 0 && instr->call.arg_count == 1))) {
+                /* The places a round of a `for` loop holds (#2326,
+                 * emit_parts_holds): the slot of the round, and for the
+                 * start the list and the index the element was read at. */
+                bool hold = gname[7] == 'h';
+                IronLIR_ValueId ka = instr->call.args[0];
+                IronLIR_Instr *kin = (ka != IRON_LIR_VALUE_INVALID &&
+                                      ka < (IronLIR_ValueId)arrlen(fn->value_table))
+                                     ? fn->value_table[ka] : NULL;
+                Iron_Type *kt = (kin && kin->kind == IRON_LIR_ALLOCA) ? kin->alloca.alloc_type : NULL;
+                Iron_Type *lt = hold ? emit_get_value_type(fn, instr->call.args[1]) : NULL;
+                if (!kt || (hold && (!lt || lt->kind != IRON_TYPE_ARRAY || lt->array.size >= 0 ||
+                                     lt->array.is_bounded || emit_type_is_split_list(lt)))) {
+                    /* A hold that silently does nothing is a read of
+                     * freed memory: the build fails here. */
+                    emit_indent(sb, ind);
+                    iron_strbuf_appendf(sb, "#error \"round hold without its slot or its list\"\n");
+                    break;
+                }
+                const char *ktc = emit_type_to_c(kt, ctx);
+                /* A list of objects that may be kept in columns: each
+                 * member of the element is held where its column has
+                 * it. */
+                const char *columns = hold && emit_list_has_columns(ctx, lt) &&
+                                      kt->kind == IRON_TYPE_OBJECT && kt->object.decl
+                                      ? emit_mangle_name(kt->object.decl->name, ctx->arena) : NULL;
+                Iron_StrBuf walk = iron_strbuf_create(256);
+                emit_parts_holds(ctx, &walk, kt, "(*_rat)", "(*_rkey)", hold, columns);
+                if (walk.len > 0) {
+                    emit_indent(sb, ind);
+                    iron_strbuf_appendf(sb, "{ %s *_rkey = (%s *)", ktc, ktc);
+                    emit_receiver_addr(sb, fn, ctx, ka, ctx->current_block_id);
+                    iron_strbuf_appendf(sb, ";\n");
+                    if (hold) {
+                        emit_indent(sb, ind);
+                        iron_strbuf_appendf(sb, "  %s _rlist = ", emit_type_to_c(lt, ctx));
+                        emit_expr_to_buf(sb, instr->call.args[1], fn, ctx, ctx->current_block_id, 0);
+                        iron_strbuf_appendf(sb, "; int64_t _rindex = ");
+                        emit_expr_to_buf(sb, instr->call.args[2], fn, ctx, ctx->current_block_id, 0);
+                        iron_strbuf_appendf(sb, ";\n");
+                        emit_indent(sb, ind);
+                        if (columns)
+                            iron_strbuf_appendf(sb, "  (void)_rlist; (void)_rindex;\n");
+                        else
+                            iron_strbuf_appendf(sb, "  %s *_rat = &_rlist.items[_rindex];\n", ktc);
+                    }
+                    iron_strbuf_appendf(sb, "%s", iron_strbuf_get(&walk));
+                    emit_indent(sb, ind);
+                    iron_strbuf_appendf(sb, "}\n");
+                }
+                iron_strbuf_free(&walk);
+                break;
+            }
             if (gname && strcmp(gname, "$adopt") == 0 && instr->call.arg_count == 1) {
                 /* A value handed over where the program wrote a copy
                  * (keep_move.c): its lists are made to read as those of
@@ -7313,8 +7367,16 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     if (hold) {
                         iron_strbuf_appendf(sb, "*(%s *)", ktc);
                         emit_receiver_addr(sb, fn, ctx, ka, ctx->current_block_id);
-                        iron_strbuf_appendf(sb, " = *(const %s *)", ktc);
-                        emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
+                        if (instr->call.hold_key_round != 0 && yield_hold) {
+                            /* A part of a `for` variable kept for the
+                             * round: the key takes what the variable
+                             * reads (#2326). */
+                            iron_strbuf_appendf(sb, " = ");
+                            emit_expr_to_buf(sb, instr->call.args[2], fn, ctx, ctx->current_block_id, 0);
+                        } else {
+                            iron_strbuf_appendf(sb, " = *(const %s *)", ktc);
+                            emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
+                        }
                         iron_strbuf_appendf(sb, ";\n");
                         emit_indent(sb, ind);
                     }

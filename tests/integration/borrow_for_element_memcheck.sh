@@ -62,6 +62,11 @@
 #       the keep ends after the last statement that can read the variable,
 #       so they run as they did (a pin held to the end of the round would
 #       stop them).
+#   borrow_accept/for_round_held_parts.iron   the same for an element that
+#       holds an interface value (also an optional one, and in a vector)
+#       or an enum whose copy makes another value, and for an element that
+#       is such an enum (#2326): replaced as a whole, part by part, in a
+#       call that was lent the part and in an arm that matched it.
 #   borrow_for_element_stops/*.iron   the same where the element is or owns a
 #       list and the variable, or a view bound from it, is read after the
 #       change: accepted in the three modes, and stopped by the pin's
@@ -69,10 +74,14 @@
 #   borrow_for_element_gaps/*.iron   what the rule does not follow (a
 #       bounded vector emptied through an interface, a view kept in a
 #       `var`, the bytes of a String, an element that holds an interface
-#       value or is an enum whose payload has a `drop` block, #2326):
-#       accepted with strict. Those named in `kept_gaps` run clean,
-#       because the round keeps the element; the others read freed
-#       memory. When one comes to be rejected this fails: move the
+#       value or is an enum whose payload has a `drop` block): accepted
+#       with strict. Those named in `kept_gaps` run clean, because the
+#       round keeps the element (one that holds an interface value, or is
+#       an enum whose copy makes another value, by holding the place of
+#       that part as well, #2326); the others read freed memory: a
+#       bounded vector, the bytes of a String behind a view, and such an
+#       element under a loop over a view, which has no address that
+#       stays (#2357). When one comes to be rejected this fails: move the
 #       fixture to compile_fail/borrow.
 # Usage: borrow_for_element_memcheck.sh IRONC_BIN TESTS_DIR
 set -uo pipefail
@@ -160,7 +169,7 @@ done
 
 for near in for_element_near_misses for_view_near_misses for_route_near_misses \
             for_route_callee_near_misses for_round_keep function_value_field_list \
-            for_round_ends_early; do
+            for_round_ends_early for_round_held_parts; do
     f="${TESTS}/integration/borrow_accept/${near}.iron"
     [ -f "${f}" ] || fail "missing fixture: ${f}"
     for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
@@ -200,7 +209,7 @@ done
 [ "${stops}" -ge 1 ] || fail "no fixture in borrow_for_element_stops"
 
 # The gaps of the checker whose program the round's keep makes run clean.
-kept_gaps=" view_var "
+kept_gaps=" function_value_enum_block_payload function_value_holds_interface view_var "
 gaps=0
 gaps_kept=0
 for f in "${TESTS}"/integration/borrow_for_element_gaps/*.iron; do
