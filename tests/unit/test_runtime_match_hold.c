@@ -23,7 +23,13 @@
  * of an odd count, a hold outside the range and a parked hold stay; a view
  * whose binding lies in the element moves with it and the generation of
  * the pointers made from it ends; a view that reads a copy outside the
- * list stays. */
+ * list stays.
+ *
+ * The hold of a round of a `for` loop over a list of interface values
+ * (#2218): a round that reads a copy of its element is given the element
+ * again when a method that changed it where it is ends; a round whose
+ * element was replaced keeps reading the value it started with; a round
+ * without a copy and the rounds of other elements are left alone. */
 #include "unity.h"
 #include "runtime/iron_runtime.h"
 
@@ -394,6 +400,50 @@ void test_over_aligned_value_is_parked_aligned(void) {
     iron_match_parked_free(p, _Alignof(Wide));
 }
 
+void test_round_copy_is_refreshed_after_a_change_in_place(void) {
+    Val order[2] = { { 0, 0 }, { 0, 1 } };      /* stands for the order entries */
+    Val column[2] = { { 7, 10 }, { 7, 20 } };   /* the elements where the list keeps them */
+    Val copy0 = column[0], copy1 = column[1], twin0 = column[0];
+    int k0 = 0, k1 = 0, k2 = 0, k3 = 0;
+    iron_round_hold(&order[0], &k0, &copy0, sizeof(copy0));
+    iron_round_hold(&order[1], &k1, &copy1, sizeof(copy1));
+    iron_round_hold(&order[0], &k2, &twin0, sizeof(twin0));     /* a loop in the loop */
+    iron_round_hold(&order[0], &k3, NULL, 0);                   /* reads the column itself */
+    column[0].payload = 11;                     /* a method changed element 0 */
+    IRON_ROUND_REFRESH(&order[0], &column[0]);
+    TEST_ASSERT_EQUAL_INT64(11, copy0.payload);
+    TEST_ASSERT_EQUAL_INT64(11, twin0.payload);
+    TEST_ASSERT_EQUAL_INT64(20, copy1.payload);
+    TEST_ASSERT_NULL(iron_match_unhold(&k3));
+    TEST_ASSERT_NULL(iron_match_unhold(&k2));
+    TEST_ASSERT_NULL(iron_match_unhold(&k1));
+    TEST_ASSERT_NULL(iron_match_unhold(&k0));
+    /* No hold is left: the refresh does nothing. */
+    column[0].payload = 12;
+    IRON_ROUND_REFRESH(&order[0], &column[0]);
+    TEST_ASSERT_EQUAL_INT64(11, copy0.payload);
+}
+
+void test_round_whose_element_was_replaced_keeps_its_copy(void) {
+    Val order[1] = { { 0, 0 } };
+    Val column[1] = { { 7, 10 } };
+    Val copy = column[0];
+    int key = 0;
+    iron_round_hold(&order[0], &key, &copy, sizeof(copy));
+    /* The element is assigned: the list hands the old value over. */
+    Val old = column[0];
+    TEST_ASSERT_TRUE(iron_match_park_value_slow(&order[0], &old, sizeof(old), _Alignof(Val)));
+    column[0] = (Val){ 7, 30 };
+    /* A method then changes the new element where it is. */
+    column[0].payload = 31;
+    IRON_ROUND_REFRESH(&order[0], &column[0]);
+    TEST_ASSERT_EQUAL_INT64(10, copy.payload);
+    void *p = iron_match_unhold(&key);
+    TEST_ASSERT_NOT_NULL(p);
+    TEST_ASSERT_EQUAL_INT64(10, ((Val *)p)->payload);
+    iron_match_parked_free(p, _Alignof(Val));
+}
+
 void test_many_holds(void) {
     enum { N = 200 };
     static Val places[N], copies[N];
@@ -545,6 +595,8 @@ int main(void) {
     RUN_TEST(test_parked_hold_is_not_moved_by_a_reverse);
     RUN_TEST(test_view_in_a_reversed_element_moves_with_it);
     RUN_TEST(test_view_of_a_copy_stays_when_its_element_is_reversed);
+    RUN_TEST(test_round_copy_is_refreshed_after_a_change_in_place);
+    RUN_TEST(test_round_whose_element_was_replaced_keeps_its_copy);
     RUN_TEST(test_many_holds);
     return UNITY_END();
 }

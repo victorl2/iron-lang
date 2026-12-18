@@ -1,0 +1,47 @@
+// A `for` loop over a list of interface values whose round runs code that assigns an element of the list (#2218):
+// the element of the round and another one are replaced through a function value held in a local
+// (the checker follows it since #2135: E0377 with --borrow-check=on).
+interface Shape {
+    readonly func area() -> Int
+}
+object Circle impl Shape {
+    val r: Int
+    val marks: [Int]
+    val a: Int
+    val b: Int
+    val c: Int
+    val d: Int
+    val e: Int
+    val f: Int
+    val g: Int
+    val h: Int
+    val i: Int
+    val j: Int
+    val k: Int
+    val l: Int
+    readonly func area() -> Int { return self.marks[0] + self.r }
+}
+object Square impl Shape {
+    val s: Int
+    val tag: String
+    readonly func area() -> Int { return self.s + self.tag.len() }
+}
+func circle(r: Int) -> Circle { return Circle(r, [r, r + 1, r + 2], 1,2,3,4,5,6,7,8,9,10,11,12) }
+func square(s: Int) -> Square { return Square(s, "square number {s} long enough for the heap") }
+var cur: Int = 0
+var xs: [Shape] = [circle(3), square(4), circle(5), square(6)]
+
+func chg() { xs[2] = square(77)
+    xs[0] = square(78)
+    xs[0] = circle(79) }
+func nothing() {}
+func main() {
+    var hook: func() -> Void = nothing
+    var i = 0
+    for x in xs {
+        if i == 2 { hook = chg }
+        hook()
+        println("{x.area()}")
+        i += 1
+    }
+}

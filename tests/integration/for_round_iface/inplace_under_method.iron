@@ -1,0 +1,64 @@
+// A `for` loop over a list of interface values whose round runs code that changes an element of the list (#2218):
+// the loop runs inside a method that is changing an element of the list, and the method goes on changing it under the round: that round reads the element where it is.
+interface Shape {
+    readonly func area() -> Int
+    func grow()
+    func spin()
+}
+object Circle impl Shape {
+    var r: Int
+    var marks: [Int]
+    var a: Int
+    var b: Int
+    var c: Int
+    var d: Int
+    var e: Int
+    var f: Int
+    var g: Int
+    var h: Int
+    var i: Int
+    var j: Int
+    var k: Int
+    var l: Int
+    init(r: Int) { self.r = r
+        self.marks = [r, r + 1, r + 2]
+        self.a = 1
+        self.b = 2
+        self.c = 3
+        self.d = 4
+        self.e = 5
+        self.f = 6
+        self.g = 7
+        self.h = 8
+        self.i = 9
+        self.j = 10
+        self.k = 11
+        self.l = 12 }
+    readonly func area() -> Int { return self.marks[0] + self.r }
+    func grow() { self.r += 100
+        for q in range(40) { self.marks.push(q) } }
+    func spin() { for x in xs { self.r += 1000
+            for q in range(40) { self.marks.push(q) }
+            println("in {x.area()}") } }
+}
+object Square impl Shape {
+    var s: Int
+    var tag: String
+    init(s: Int) { self.s = s
+        self.tag = "square number {s} long enough for the heap" }
+    readonly func area() -> Int { return self.s + self.tag.len() }
+    func grow() { self.s += 100 }
+    func spin() { for x in xs { self.s += 1000
+            println("in {x.area()}") } }
+}
+func circle(r: Int) -> Circle { return Circle(r) }
+func square(s: Int) -> Square { return Square(s) }
+var cur: Int = 0
+var xs: [Shape] = [circle(3), square(4), circle(5), square(6)]
+func chg(i: Int) { if i % 2 == 0 { xs[i] = square(70 + i) } else { xs[i] = circle(70 + i) } }
+func other(i: Int) { val o = (i + 2) % 4
+    xs[o] = square(9)
+    xs[o] = circle(60 + i) }
+func main() { xs[0].spin()
+    xs[1].spin()
+    for x in xs { println("{x.area()}") } }

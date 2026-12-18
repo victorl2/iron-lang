@@ -168,6 +168,13 @@ void lower_genchecks(IronLIR_Module *module);
  * taken (#537). Runs first in iron_lir_optimize. */
 void iron_lir_prune_stack_scopes(IronLIR_Module *module);
 
+/* Removes the hold a `for` loop over a list of interface values has on its
+ * element for the round, and the copy of a large implementor that goes
+ * with it (IronLIR_Instr.index.for_element_copy), where nothing the round
+ * runs may change a place that is not a local of the function (#2218).
+ * Runs once, before SSA construction. */
+void iron_lir_prune_round_holds(IronLIR_Module *module);
+
 /* Look up the array parameter mode. Non-static so emit_c.c can call it.
  * Note: stb_ds shgeti modifies the map header internally, so info cannot be const. */
 /* Whether `value` is an operand of `instr`. */

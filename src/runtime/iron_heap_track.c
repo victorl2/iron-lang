@@ -357,11 +357,15 @@ static struct {
     /* Where the view keeps the generation of the pointers made from it
      * while it is at the subject (#2024); 0 there until one is made. */
     uint64_t *gen;
+    /* The copy of the element a round of a `for` loop reads
+     * (iron_round_hold, #2218) and its size, else NULL and 0. */
+    void *rcopy; size_t rsize;
 } *s_holds;
 static size_t s_nholds, s_holdcap;
 
 static void match_hold_add(const void *place, const void *key, void **view,
-                           const void *base, size_t size, uint64_t *gen) {
+                           const void *base, size_t size, uint64_t *gen,
+                           void *rcopy, size_t rsize) {
     pin_lock();
     if (s_nholds == s_holdcap) {
         size_t cap = s_holdcap ? s_holdcap * 2 : 16;
@@ -377,18 +381,37 @@ static void match_hold_add(const void *place, const void *key, void **view,
     s_holds[s_nholds].base = base;
     s_holds[s_nholds].size = size;
     s_holds[s_nholds].gen = gen;
+    s_holds[s_nholds].rcopy = rcopy;
+    s_holds[s_nholds].rsize = rsize;
     s_nholds++;
     atomic_fetch_add_explicit(&iron_match_hold_count, 1, memory_order_relaxed);
     pin_unlock();
 }
 
 void iron_match_hold(const void *place, const void *key) {
-    match_hold_add(place, key, NULL, NULL, 0, NULL);
+    match_hold_add(place, key, NULL, NULL, 0, NULL, NULL, 0);
+}
+
+void iron_round_hold(const void *place, const void *key, void *copy, size_t size) {
+    match_hold_add(place, key, NULL, NULL, 0, NULL, copy, copy ? size : 0);
+}
+
+/* A method that changes its receiver has ended on the element whose entry
+ * in the order of its list is `place`; `element` is where the list keeps
+ * it. The rounds that read a copy of the element and whose element is
+ * still the one in the list (an armed hold) read what the method left. */
+void iron_round_refresh_slow(const void *place, const void *element) {
+    pin_lock();
+    for (size_t i = 0; i < s_nholds; i++) {
+        if (s_holds[i].place != place || s_holds[i].parked || !s_holds[i].rcopy) continue;
+        if (s_holds[i].rcopy != element) memcpy(s_holds[i].rcopy, element, s_holds[i].rsize);
+    }
+    pin_unlock();
 }
 
 void iron_match_hold_view(const void *place, void **view, const void *base, size_t size,
                           uint64_t *gen) {
-    match_hold_add(place, view, view, base, size, gen);
+    match_hold_add(place, view, view, base, size, gen, NULL, 0);
 }
 
 /* The generation of the pointers made from a view while it is at its

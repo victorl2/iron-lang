@@ -2210,6 +2210,21 @@ if(NOT WIN32)
             LABELS "integration;borrow" TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "type_match_view_for_memcheck (OK|SKIPPED)")
     endif()
+    # A `for` loop over a list of interface values whose round runs code
+    # that assigns an element of the list (#2218): the variable is a copy of
+    # the element, so the round reads a large implementor out of a slot of
+    # its own and holds the element. A default build accepts the programs of
+    # tests/integration/for_round_iface; each prints the values of the
+    # element each round started with and runs clean, in four builds.
+    if(NOT WIN32)
+        add_test(
+            NAME test_for_round_iface_memcheck
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/for_round_iface_memcheck.sh $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
+        )
+        set_tests_properties(test_for_round_iface_memcheck PROPERTIES
+            LABELS "integration;borrow" TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "for_round_iface_memcheck (OK|SKIPPED)")
+    endif()
     # A pointer a method makes into the payload of an interface value ends
     # when the place it was made into takes another value or its storage
     # ends (#2105): the programs of tests/integration/iface_payload_pointer

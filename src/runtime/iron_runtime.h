@@ -180,6 +180,28 @@ extern _Atomic uint64_t iron_match_hold_count;
 extern _Atomic uint64_t iron_payload_gen_count;     /* described below, with the payload generations */
 void   iron_match_hold(const void *place, const void *key);
 void  *iron_match_unhold(const void *key);
+/* The same hold for a round of a `for` loop over a list of interface
+ * values (#2218). `place` is the element's entry in the order of the list.
+ * `copy`, when not NULL, is the round's copy of an implementor the list
+ * keeps in a column (`size` bytes): the variable reads it there, so that
+ * an assignment of another element, which may move the element in its
+ * column or give its slot to another value, changes nothing the round
+ * reads. The copy owns nothing. Two things keep what it names:
+ *   - an assignment of the element parks the value it replaces until the
+ *     round ends (as for any hold), and the copy goes on naming it;
+ *   - a method that changes the element where it is ends with
+ *     IRON_ROUND_REFRESH, which copies the element again, so the round
+ *     reads what the method left, as it would reading the column.
+ * A round that starts while such a method is running on its element reads
+ * the column itself (no copy): the receiver pin of the method stops
+ * whatever would move or replace the element. */
+void   iron_round_hold(const void *place, const void *key, void *copy, size_t size);
+void   iron_round_refresh_slow(const void *place, const void *element);
+#define IRON_ROUND_REFRESH(place, element)                                          \
+    do {                                                                            \
+        if (atomic_load_explicit(&iron_match_hold_count, memory_order_relaxed))     \
+            iron_round_refresh_slow((const void *)(place), (const void *)(element)); \
+    } while (0)
 /* The same hold for an arm of a type match that reads its subject, a local
  * binding, through a view of its own (#2019). `*view` points at the
  * binding (`base`, `size` bytes; `place` is the interface value in it,

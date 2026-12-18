@@ -1,0 +1,53 @@
+// Loops over a list of interface values in a program that assigns no element of such a list (#2218): the
+// variable of a large implementor is read where it sits and no round holds its element, whatever the round calls.
+interface Shape {
+    readonly func area() -> Int
+}
+object Circle impl Shape {
+    val r: Int
+    val marks: [Int]
+    val a: Int
+    val b: Int
+    val c: Int
+    val d: Int
+    val e: Int
+    val f: Int
+    val g: Int
+    val h: Int
+    val i: Int
+    val j: Int
+    val k: Int
+    val l: Int
+    readonly func area() -> Int { return self.marks[0] + self.r }
+}
+object Square impl Shape {
+    val s: Int
+    val tag: String
+    readonly func area() -> Int { return self.s + self.tag.len() }
+}
+func circle(r: Int) -> Circle { return Circle(r, [r, r + 1, r + 2], 1,2,3,4,5,6,7,8,9,10,11,12) }
+func square(s: Int) -> Square { return Square(s, "square number {s} long enough for the heap") }
+var cur: Int = 0
+var xs: [Shape] = [circle(3), square(4), circle(5), square(6)]
+
+
+func note(n: Int) { cur += n }
+func main() {
+    var t = 0
+    for x in xs { t += x.area() }
+    println("{t}")
+    for x in xs {
+        note(x.area())
+        println("area {x.area()}")
+    }
+    for x in xs {
+        match x {
+            Circle(c) -> { note(c.r)
+                println("circle {c.marks.sum()}") }
+            Square(q) -> { note(q.s)
+                println("square {q.tag}") }
+        }
+    }
+    xs.push(square(9))
+    println("{cur} {xs.len()}")
+}
