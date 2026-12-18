@@ -4252,6 +4252,43 @@ A map or set lookup borrows its key in the same way (9.10): with a
 where the owner ends. `m.put(t, v)` and `s.add(t)` of a binding are `E0286`:
 insertion takes ownership, so insert a fresh value.
 
+<!-- unreleased -->
+So a function or an `init` cannot keep a `nocopy` argument: `self.j = j`,
+`xs.push(j)` and `return j` are `E0286`, and `j.take()` of a parameter is
+`E0338`, because the caller still owns the value. A value to be kept by what
+it is handed to is made behind a `shared` handle (6.8.1), and the
+parameter and the field are `shared T`: `shared Journal("trades")`, or
+`shared j.take()` of a local whose type moves. A `Mutex`, a `Channel`, an
+`RWLock` and the other resources of the runtime stay where they are made,
+so one that is kept is constructed as `shared Mutex(0)` from the start. Every
+holder of the handle sees what the others do to the value, which is
+dropped once, when the last handle ends. A program's own wrapper around a
+file, a connection or a lock uses this form.
+
+```iron
+nocopy object Journal {
+    val name: String
+    drop {
+        println("close {self.name}")
+    }
+}
+
+object Reader {
+    val j: shared Journal
+    init(j: shared Journal) {
+        self.j = j
+    }
+}
+
+func main() {
+    val j = shared Journal("trades")
+    val a = Reader(j)
+    val b = Reader(j)
+    println("{a.j.name} {b.j.name}")
+}
+```
+<!-- /unreleased -->
+
 A closure or a thread can only borrow a `nocopy` value, as it borrows a
 list (6.8): a lambda passed directly as an argument to a callee that only
 calls it (3.7), or a `spawn` surely awaited in the block that starts it
