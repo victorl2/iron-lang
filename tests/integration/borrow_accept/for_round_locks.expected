@@ -1,0 +1,34 @@
+locked NAME NUMBER 1 LONG ENOUGH FOR THE HEAP
+locked 1
+locked NAME NUMBER 2 LONG ENOUGH FOR THE HEAP
+locked 2
+locked NAME NUMBER 3 LONG ENOUGH FOR THE HEAP
+locked 3
+set 100 20
+set 101 21
+set 102 22
+shared NAME NUMBER 20 LONG ENOUGH FOR THE HEAP 20
+shared NAME NUMBER 21 LONG ENOUGH FOR THE HEAP 21
+shared NAME NUMBER 22 LONG ENOUGH FOR THE HEAP 22
+queue NAME NUMBER 30 LONG ENOUGH FOR THE HEAP 30
+queue NAME NUMBER 31 LONG ENOUGH FOR THE HEAP 31
+queue NAME NUMBER 32 LONG ENOUGH FOR THE HEAP 32
+gated 39030 30
+gated 39031 31
+gated 39032 32
+exit NAME NUMBER 31 LONG ENOUGH FOR THE HEAP 31
+returned 31
+break NAME NUMBER 40 LONG ENOUGH FOR THE HEAP 40
+break NAME NUMBER 41 LONG ENOUGH FOR THE HEAP 41
+left name number 50 long enough for the heap 50
+round 0 starts
+replaced 0
+round 0 read 1
+drop res name number 1 long enough for the heap
+round 1 starts
+replaced 1
+round 1 read 2
+drop res name number 2 long enough for the heap
+done
+drop res name number 60 long enough for the heap
+drop res name number 61 long enough for the heap

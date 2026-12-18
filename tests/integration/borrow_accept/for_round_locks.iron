@@ -1,0 +1,199 @@
+-- #2381: the variable of a `for` loop whose element holds a lock or a
+-- channel in its own bytes is kept for the round: what the element owns is
+-- kept from its bytes, the lock or the channel by a count. A function
+-- value read out of a field (which the checker does not follow) replaces
+-- the element while the round runs: the variable reads the note, the lock
+-- and the channel the element had when the round started, and they are
+-- released when the round ends. Each loop below read freed memory before.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+
+interface Gate {
+    readonly func peek() -> Int
+}
+object Latch impl Gate {
+    var m: Mutex[Int]
+    var tag: String
+    init(i: Int) {
+        self.m = Mutex(i)
+        self.tag = name(i)
+    }
+    readonly func peek() -> Int { return self.tag.upper().len() * 1000 + self.m.lock().get() }
+}
+
+object Locked {
+    var m: Mutex[Int]
+    var note: String
+    init(i: Int) {
+        self.m = Mutex(i)
+        self.note = name(i)
+    }
+}
+object Shared {
+    var l: RWLock[String]
+    var n: Int
+    init(i: Int) {
+        self.l = RWLock(name(i))
+        self.n = i
+    }
+}
+object Queue {
+    var c: Channel[Int]
+    var note: String
+    init(i: Int) {
+        self.c = Channel[Int](2)
+        self.c.send(i)
+        self.note = name(i)
+    }
+}
+object Gated {
+    var gate: Gate
+    var n: Int
+    init(i: Int) {
+        self.gate = Latch(i)
+        self.n = i
+    }
+}
+
+-- What a lock guards is dropped when its last holder lets go: for the lock
+-- of an element the round replaced, that is the end of the round.
+object Res {
+    var s: String
+    init(i: Int) { self.s = name(i) }
+    drop { println("drop res {self.s}") }
+}
+object Guarded {
+    var m: Mutex[Res]
+    var n: Int
+    init(i: Int) {
+        self.m = Mutex(Res(i))
+        self.n = i
+    }
+}
+
+object Store {
+    var guarded: [Guarded]
+    var locked: [Locked]
+    var shared_: [Shared]
+    var queues: [Queue]
+    var gated: [Gated]
+    var hook: func(Int) -> Void
+    var swap: func(Int) -> Void
+    init() {
+        self.guarded = [Guarded(1), Guarded(2)]
+        self.locked = [Locked(1), Locked(2), Locked(3)]
+        self.shared_ = [Shared(1), Shared(2), Shared(3)]
+        self.queues = [Queue(1), Queue(2), Queue(3)]
+        self.gated = [Gated(1), Gated(2), Gated(3)]
+        self.hook = func(i: Int) {}
+        self.swap = func(i: Int) {}
+    }
+    -- The note and the lock of the element that was replaced.
+    func run_locked() {
+        var i = 0
+        for x in self.locked {
+            self.hook(i)
+            println("locked {x.note.upper()}")
+            val g = x.m.lock()
+            println("locked {g.get()}")
+            i = i + 1
+        }
+    }
+    -- The lock is written through the variable after the element left the
+    -- list: the write lands in the lock the round keeps.
+    func run_locked_set() {
+        var i = 0
+        for x in self.locked {
+            self.hook(i)
+            x.m.lock().set(100 + i)
+            println("set {x.m.lock().get()} {self.locked[i].m.lock().get()}")
+            i = i + 1
+        }
+    }
+    func run_shared() {
+        var i = 0
+        for x in self.shared_ {
+            self.hook(i)
+            println("shared {x.l.read().get().upper()} {x.n}")
+            i = i + 1
+        }
+    }
+    func run_queues() {
+        var i = 0
+        for x in self.queues {
+            self.hook(i)
+            println("queue {x.note.upper()} {x.c.recv()}")
+            i = i + 1
+        }
+    }
+    func run_gated() {
+        var i = 0
+        for x in self.gated {
+            self.hook(i)
+            println("gated {x.gate.peek()} {x.n}")
+            i = i + 1
+        }
+    }
+    -- Every way out of the round gives the count back.
+    func run_exits() -> Int {
+        var i = 0
+        for x in self.locked {
+            self.hook(i)
+            i = i + 1
+            if i == 1 { continue }
+            println("exit {x.note.upper()} {x.m.lock().get()}")
+            if i == 2 { return x.m.lock().get() }
+        }
+        return 0
+    }
+    func run_guarded() {
+        var i = 0
+        for x in self.guarded {
+            println("round {i} starts")
+            self.swap(i)
+            println("round {i} read {x.n}")
+            i = i + 1
+        }
+    }
+    func run_break() {
+        var i = 0
+        for x in self.queues {
+            self.hook(i)
+            println("break {x.note.upper()} {x.c.recv()}")
+            if i == 1 { break }
+            i = i + 1
+        }
+    }
+}
+
+var store = Store()
+var base: Int = 10
+func change(i: Int) {
+    store.locked[i] = Locked(base + i)
+    store.shared_[i] = Shared(base + i)
+    store.queues[i] = Queue(base + i)
+    store.gated[i] = Gated(base + i)
+}
+
+func change_guarded(i: Int) {
+    store.guarded[i] = Guarded(60 + i)
+    println("replaced {i}")
+}
+
+func main() {
+    store.hook = change
+    store.swap = change_guarded
+    store.run_locked()
+    base = 20
+    store.run_locked_set()
+    base = 30
+    store.run_shared()
+    store.run_queues()
+    store.run_gated()
+    base = 40
+    println("returned {store.run_exits()}")
+    base = 50
+    store.run_break()
+    println("left {store.locked[0].note} {store.locked[0].m.lock().get()}")
+    store.run_guarded()
+    println("done")
+}

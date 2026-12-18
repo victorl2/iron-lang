@@ -5699,6 +5699,15 @@ compiled code", below):
   then.
 - A `shared` or `weak` handle is kept by a count: the object the variable
   refers to lives until the round ends.
+- A `Mutex`, an `RWLock` and a `Channel` in the element are kept by a
+  count in the same way: the lock or the channel the variable refers to
+  lives until the round ends, also after the element was replaced, and
+  what it guards or queues is shared with whoever else holds it. When
+  the round was its last holder, the lock or the channel is freed at the
+  end of the round, and the `drop` block of a value it guards or still
+  queues runs then and not when the element was replaced. A
+  `FileHandle` owns no memory and is not kept: replacing its element
+  closes the file, for the loop variable as well.
 - An interface value, and an optional one, in a list of objects, in a
   field or in an array is held where it is: its release waits for the end
   of the round. So is an enum that is not copied by a count (a recursive
@@ -5737,10 +5746,9 @@ or a foreign function, a function that itself assigns a global, a field
 or an element of something it did not create, or that makes such an
 assignment itself. Every other loop compiles to the code it compiled to
 before. Not kept yet: the variable of a loop over an array of fixed size
-or a bounded vector,
+or a bounded vector, and,
 in a loop over a view, an element that holds an interface value or
-an enum that is not copied by a count, and an element that holds a
-lock, a channel or a file.
+an enum that is not copied by a count.
 <!-- /unreleased -->
 
 A list inside an element of another list or of an array (`rows[i]`,
