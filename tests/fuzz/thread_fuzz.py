@@ -2,9 +2,9 @@
 """The thread rule (B7) against its reference model (#1211,
 tests/fuzz/thread_model.py).
 
-    thread_fuzz.py run IRONC OUTDIR FIRST COUNT [-jN] [--reduce] [--handles] [--closures] [--globals] [--blocks] [--values] [--unfollowed] [--promised] [--deep] [--objects] [--takes] [--places] [--parallel] [--elements]
+    thread_fuzz.py run IRONC OUTDIR FIRST COUNT [-jN] [--reduce] [--handles] [--closures] [--globals] [--blocks] [--values] [--unfollowed] [--promised] [--deep] [--objects] [--takes] [--places] [--parallel] [--elements] [--twins]
     thread_fuzz.py suite IRONC OUTDIR        fixed seeds and the stored cases
-    thread_fuzz.py show SEED [--handles] [--closures] [--globals] [--blocks] [--values] [--unfollowed] [--promised] [--deep] [--objects] [--takes] [--places] [--parallel] [--elements] [--single]
+    thread_fuzz.py show SEED [--handles] [--closures] [--globals] [--blocks] [--values] [--unfollowed] [--promised] [--deep] [--objects] [--takes] [--places] [--parallel] [--elements] [--twins] [--single]
                                              print the program of a seed
     thread_fuzz.py cases IRONC OUTDIR        the stored cases only
 
@@ -127,6 +127,16 @@ and in the ways that reach another turn's element; one more loop is
 added, so the writing goes with `--parallel` or stands alone. A setting
 of the whole run, drawn from a stream of its own. `suite` runs it plain,
 with `--parallel` and with `--handles --parallel`.
+
+With `--twins` (#2305, which implies `--elements`) every plain list is
+the field of an object of its own, and a parallel `for` of `main` whose
+body only uses those lists is written in a function that `main` calls
+with the list its turns write given under two names: the receiver and an
+argument, the list and the object that holds it, in a method, a function
+or a method that hands both on. The function reads through either name.
+The tree is the one of `--elements`: the run, its races and the
+documented verdict are those of the same seed without the flag. `suite`
+runs it plain, with `--parallel` and with `--default --parallel`.
 
 With `--made` a new cell is made by a function (`Maker.cell(0)`, a
 `static func` named through its type, or `make_cell(0)`) where the other
@@ -2187,6 +2197,9 @@ def main(argv):
         os.environ['THREAD_FUZZ_PROMISED'] = '1'
     if '--elements' in argv:
         os.environ['THREAD_FUZZ_ELEMENTS'] = '1'
+    if '--twins' in argv:
+        os.environ['THREAD_FUZZ_TWINS'] = '1'
+        os.environ['THREAD_FUZZ_ELEMENTS'] = '1'
     if '--default' in argv:
         os.environ['THREAD_FUZZ_DEFAULT'] = '1'
     if '--made' in argv:
@@ -2269,6 +2282,17 @@ def main(argv):
             _, tot = run(ironc, outdir, range(1, 301), jobs, handles=h, parallel=f)
             if tot.get('MISSED') or tot.get('ELIDE') or tot.get('loose') or tot.get('other', 0) > 20:
                 bad += 1
+        # #2305: the loop in a function given one list under two names.
+        os.environ['THREAD_FUZZ_TWINS'] = '1'
+        for f, d in ((False, False), (True, False), (True, True)):
+            if d:
+                os.environ['THREAD_FUZZ_DEFAULT'] = '1'
+            _, tot = run(ironc, outdir, range(1, 301), jobs, parallel=f)
+            if (tot.get('MISSED') or tot.get('ELIDE') or (not d and tot.get('loose')) or
+                    tot.get('other', 0) > 20):
+                bad += 1
+        del os.environ['THREAD_FUZZ_DEFAULT']
+        del os.environ['THREAD_FUZZ_TWINS']
         del os.environ['THREAD_FUZZ_ELEMENTS']
         # #2216: the same programs with no marker and no `--borrow-check`.
         os.environ['THREAD_FUZZ_DEFAULT'] = '1'

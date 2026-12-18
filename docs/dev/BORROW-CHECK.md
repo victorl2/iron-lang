@@ -2847,14 +2847,161 @@ of a new object). No seed is newly accepted.
 **Not closed here.** A checked pointer taken before the loop is another
 name of what it points to, and so is one kept in an object the body uses
 (#2329). `self` and a parameter that are one object
-(`b.run(b)`, #2305): the method's turns write `self.xs[i]` and read
-`o.xs[0]`. A write of an outer binding before a declaration of the same
+(`b.run(b)`, #2305, closed by the next section): the method's turns write
+`self.xs[i]` and read `o.xs[0]`. A write of an outer binding before a declaration of the same
 name in the body (#2306, `E0208` compares names). A default build does
 not run the thread rule, so the second handle is accepted there, and so
 is a function that reads a global list whose own element the turn writes
 (#2216). A parallel `for` in a lambda, a task or a `defer` is not walked
 at all (#2301). A write through `view_mut()` of an outer list is not a
 write `E0208` sees, own element or not (#2323).
+
+### One value under two names of a function with a parallel `for` (#2305)
+
+The element rule (#2215) knows a value by its root binding. Two roots a
+function is given, its receiver, a parameter, a global it names, are two
+values in its body and one when its caller makes them so. `b.run(b)` makes
+`self` and `o` one object, and `self.xs[i] = o.xs[0]` in a parallel `for`
+of `run` is the race of #2215 under two names; it was accepted in every
+mode. So were a list and the object that holds it (`fill(b.xs, b)`,
+`b.run(b.xs)`), a part and the whole (`into(d, d.book)`), two `var`
+arguments of a type that owns no list (`E0328` compares two identifiers
+of a type that owns one), a pointer parameter given the receiver, the
+receiver that is the global the method reads, and each of these through
+functions that hand the value on. Nothing in `run` is wrong for any other
+argument, so, as for #1765, the fact belongs to the call.
+
+**The fact.** A *turn fact* of a function (`TurnFact`, `turn_fact_record`
+in `concurrency.c`) is a pair the element rule would have compared had the
+two roots been one: an own element a parallel `for` of the function
+writes, under one root, and a use in the body of that loop under another.
+The roots are the receiver, a parameter and a global; two globals are
+never one value and a local is its own value. It is read off the walk of
+the rule itself (`turn_use`), so a use is exactly what the rule calls a
+use, the variable of a loop over a place included, and a loop in a
+lambda, a task or a `defer` of the function gives its facts as any other.
+
+**At a call** (`turn_call_facts`, for a function, a method named on a value
+or through its type, an `init`, every implementor of an interface method,
+a method a `patch object` gave another type) each fact of the function
+called is placed through the receiver and the arguments
+(`turn_ref_at_call`). An argument is a place when it is a binding, fields
+and elements of one, `xs.get(k)`, a view of one, the address taken of one
+for a pointer parameter, or the variable of a `for` over one; anything
+else is a value of its own. When the two places have one root in the
+caller the three ways apart of the element rule are asked of them
+(`turn_fact_hits`: the same step is `[i]`, two field names or two literal
+indexes differ at a step, `len()`), and the call is `E0208` when none
+holds. When they have two roots that the caller's callers can name, the
+pair is a fact of the caller, so it reaches the call that makes the two
+one however many functions hand the value on (`check_turn_facts`: every
+call of the program once, then a worklist; it runs only when some
+parallel `for` gave a fact).
+
+```
+error[E0208]: cannot call 'B.run' here: its receiver and its parameter 'o' reach one value in this call ('b'), and its parallel for writes 'self.xs[i]' in every turn while it uses 'o.xs[0]': another turn may be writing what that reaches (E0208)
+```
+
+**Only shared memory counts.** A parameter that is not `var`, and the
+receiver of a `readonly` or `pure` method, are given the value in a C
+struct of their own: the fields, a fixed array and a bounded vector in
+them are a copy taken at the call, and the elements of a list, what lies
+behind a handle or a pointer, and what a view is of are the caller's. A
+`var` parameter, the receiver of a method that may change it, a global, a
+pointer given the address of a place and a view are the place itself. So
+each place of a fact keeps the step at which it was last copied (`copy`),
+each step says whether it leaves the bytes of the value it steps from
+(`heap`), and the use reaches what the turns write only when the written
+element lies behind such a step at or below the last copy. `b.run(b)`
+with `xs: [Int; 8]` and a parameter that is not `var` is accepted and has
+no race (the parameter reads its snapshot); with `var o`, or `xs: [Int]`,
+it is rejected. `tests/integration/borrow_accept/thread_parallel_for_two_names.iron`
+prints what a parameter sees after the receiver changed, so a change of
+the calling convention fails a test before it makes the rule wrong, and
+`test_borrow_tsan` runs it.
+
+**What is never copied.** A value that the calling convention lends
+(`iron_type_lent_part`: it is or holds a `nocopy` value, a lock or a
+channel; an interface value whose implementor is one does not count,
+the compiled call copies the struct around it) is given by address
+whatever the parameter says, and a view is the place it is of, so neither starts a copy
+(`turn_ref_root`). A pointer argument is the place it was given the
+address of; when the function reads the pointee into a parameter of its
+own callee, that callee's copy counts.
+
+**A copy of the written element.** The copy a parameter holds of the
+element the turns write, or of a part of it, is apart from it only when
+every byte of it is in the value: a number, a Bool, and an object, a
+fixed array, a bounded vector, a tuple, an optional or an enum made of
+those alone, with no `drop` or `copy` block (`turn_type_plain`).
+Anything else may share memory with what it was copied from. The
+compiled call copies an argument in depth only when its type owns no
+list and holds no interface value (`hold_kind` in `hir_to_lir.c`:
+`HOLD_COPY` against `HOLD_LENT`), and not for every origin of the
+argument (#2430); a value that owns a list is given as its bytes, so
+the string, the optional list and the enum payload in a copy of
+`rows[0]` are those `rows[0]` owns, and the turn that replaces
+`rows[0]` frees them under the others (use after free under
+ThreadSanitizer for a string read with `contains`, an optional list, a
+map, an enum payload, a tuple, a closure and an interface value; four
+runs each). So a use that ends at or under the written element reaches
+it, even from a copy, when its type is not plain (`owns` of the use),
+and a use that ends above it, a copy of the value around the element
+handed whole to a function, reaches it when the type of the element is
+not plain (`owns` of the write). So does a use that leaves its copy by
+a heap step below the end of the written path. `len()` reads no element
+and stays apart. This is on the safe side by intent: what the write
+replaces and what the function called reads of its parameter are not
+asked, so `self.rows[i].setn(k)` beside `o.name.len()` and a row
+handed to a function that reads one number of it are rejected with no
+race (#2443). The checked modes reject nearly all of these calls
+already (`E0377`: the argument is lent to a call that changes it); of
+505 probes this last step rejects, 12 passed `--borrow-check=on`
+before.
+
+**Places through calls.** `xs.get(k)` is `xs[k]` with its literal kept,
+also in the middle of a place (`rows.get(1).xs`); a slice or `as_view`
+of a view is the view with its indexes forgotten (`sliced`), since the
+slice renumbers them. No `E0208` is given at a call that already has an
+`E0328` inside its span: the two say the same thing and the second names
+the fix.
+
+**Recursion.** A function that calls itself with a longer place each
+time has a fact for every path. The facts of one pair (the same write and
+the same use of one loop) are counted per function: past 8 a new one is
+kept by its first four steps, literal indexes kept, and marked `wild`
+(it reaches whatever lies below); past 32 by its roots alone. Fewer
+things are known apart, never more, and the facts of a function are
+bounded. A place has at most 24 steps (`TURN_REF_MAX`), cut the same
+way. The facts are spread by a worklist over the call edges
+(`TurnEdge`): an edge is placed again only when its callee gained a fact
+since (`done`), so a chain of 3000 functions takes 0.35 s where a round
+over every call took 23 s.
+
+**The model.** `thread_fuzz.py --twins` writes the trees of `--elements`
+with every plain list in a `Slots` object and each parallel loop of
+`main` in a function or a method called with the list under two names
+(`TWIN_SHAPES`: the receiver and a parameter, the receiver and its list,
+two list parameters, a list and its object, through a wrapper, and one
+name as the control). It has its own random stream, so no program of
+another writing changes. On main it finds the hole in 7 of the first
+300 seeds.
+
+**Not closed here**, each accepted before and after, with an issue:
+a default build accepts the turns that reach another turn's element
+through a closure made before the loop, a second binding of a handle, a
+kept pointer or a function value, which the checked modes reject
+(#2429); a second name the function makes itself before the loop (a
+pointer, a view kept in a `val`: #2329, #2323); an own element of an
+array of lists or strings, whose assignment copies the whole array
+(#2418). One over-rejection is known: an argument whose type holds a
+fixed array or a bounded vector of values that own storage is copied in
+depth by the compiled call for some arguments and not for others, and
+the rule takes it as shared (#2430). More of the same kind: a copy of
+the element that is not plain data, read where the write does not
+replace what is read or handed whole to a function that reads only its
+plain fields, and an interface value given directly from a list of
+them, which the call pins (#2443).
 
 ### The turns of a parallel `for` in every build (#2216, #2214, #2301)
 

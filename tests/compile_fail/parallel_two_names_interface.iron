@@ -1,0 +1,36 @@
+// A copy of the written element shares the object behind an interface
+// value in it (#2305): `o` is a copy of `rows[0]`, its `s` is the object
+// `rows[0].s` owns, and the turn that replaces `rows[0]` frees it while
+// the others call `o.s.first()`. A parameter given another value is fine.
+interface Source { readonly func first() -> Int }
+object Feed impl Source {
+    var zs: [Int]
+    init(n: Int) { self.zs = [n, 2, 3] }
+    readonly func first() -> Int { return self.zs[0] }
+}
+func feed(n: Int) -> Source { return Feed(n) }
+object Row {
+    var s: Source
+    init(n: Int) { self.s = feed(n) }
+}
+object Book {
+    var rows: [Row]
+    var out: [Int]
+    init() {
+        self.rows = [Row(1), Row(1), Row(1), Row(1)]
+        self.out = [1, 2, 3, 4]
+    }
+    func refill(o: Row) {
+        for i in range(4) parallel {
+            self.rows[i] = Row(i)
+            self.out[i] = o.s.first()
+        }
+    }
+}
+func main() {
+    var b = Book()
+    val r = Row(7)
+    b.refill(r)
+    b.refill(b.rows[0])
+    println("{b.out[0]}")
+}

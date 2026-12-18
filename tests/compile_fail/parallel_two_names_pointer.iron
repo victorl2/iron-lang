@@ -1,0 +1,20 @@
+// A pointer parameter given the address of the receiver is the receiver
+// under a second name (#2305): the turns write `self.fs[i]` and read
+// `o.fs[0]`, the same array, whatever it is made of. A parameter that is
+// not a pointer would have had a copy of the fixed array.
+object Tile {
+    var fs: [Int; 4]
+    init() { self.fs = [1, 2, 3, 4] }
+    func blend(o: *Tile) {
+        for i in range(4) parallel {
+            self.fs[i] = o.fs[0] + 1
+        }
+    }
+}
+func main() {
+    var t = Tile()
+    val u = Tile()
+    t.blend(u)
+    t.blend(t)
+    println("{t.fs[0]} {u.fs[0]}")
+}

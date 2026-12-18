@@ -1,0 +1,22 @@
+// A view is where the list it was made of is (#2305): given a view of
+// `b.xs` to write and `b` to read, the turns write `v[i]`, an element of
+// `b.xs`, and read `o.xs[0]`. A view of the other list is apart.
+object Book {
+    var xs: [Int]
+    var ys: [Int]
+    init() {
+        self.xs = [1, 2, 3, 4]
+        self.ys = [5, 6, 7, 8]
+    }
+}
+func refill(v: ViewMut[Int], o: Book) {
+    for i in range(4) parallel {
+        v[i] = o.xs[0] + 1
+    }
+}
+func main() {
+    var b = Book()
+    refill(b.ys.view_mut(), b)
+    refill(b.xs.view_mut(), b)
+    println("{b.xs[0]} {b.ys[0]}")
+}

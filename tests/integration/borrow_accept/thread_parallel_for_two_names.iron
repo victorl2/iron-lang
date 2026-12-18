@@ -1,0 +1,103 @@
+// One value given to a function under two names, where the parallel
+// `for` of the function writes its own element under one and uses the
+// other (#2305): the near misses of
+// tests/compile_fail/parallel_write_two_names.iron. A parameter that is
+// not `var`, and the receiver of a `readonly` method, have their own copy
+// of the fields and of a fixed array in them, so the turns write what the
+// second name does not read. Nothing here races, and the thread sanitizer
+// must agree. The first lines pin what the rule relies on: the copy.
+object Book {
+    var xs: [Int]
+    var ys: [Int]
+    var fs: [Int; 8]
+    var n: Int
+    init() {
+        self.xs = []
+        self.ys = []
+        self.fs = [1, 2, 3, 4, 5, 6, 7, 8]
+        self.n = 1
+        for i in range(8) {
+            self.xs.push(i + 1)
+            self.ys.push(i + 1)
+        }
+    }
+    func copied(o: Book) {
+        self.fs[0] = 99
+        self.n = 99
+        self.xs[0] = 99
+        println("{o.fs[0]} {o.n} {o.xs[0]}")
+        self.fs[0] = 1
+        self.n = 1
+        self.xs[0] = 1
+    }
+    func fixed(o: Book) {
+        for i in range(8) parallel {
+            var k = 0
+            while k < 2000 {
+                self.fs[i] = o.fs[0] + o.n
+                k = k + 1
+            }
+        }
+    }
+    readonly func read_fixed(var o: Book) {
+        for i in range(8) parallel {
+            var k = 0
+            while k < 2000 {
+                o.fs[i] = self.fs[0] + 1
+                k = k + 1
+            }
+        }
+    }
+    func own(o: Book) {
+        for i in range(8) parallel {
+            var k = 0
+            while k < 2000 {
+                self.xs[i] = o.xs[i] + o.xs.len() + o.ys[0]
+                k = k + 1
+            }
+        }
+    }
+    func mix(o: Book) {
+        for i in range(8) parallel {
+            var k = 0
+            while k < 2000 {
+                self.xs[i] = o.xs[0] + 1
+                k = k + 1
+            }
+        }
+    }
+    func from_list(o: [Int]) {
+        for i in range(8) parallel {
+            var k = 0
+            while k < 2000 {
+                self.xs[i] = o[0] + 1
+                k = k + 1
+            }
+        }
+    }
+}
+
+func fill_from(var out: [Int], src: Book) {
+    for i in range(8) parallel {
+        var k = 0
+        while k < 2000 {
+            out[i] = src.xs[0] + 1
+            k = k + 1
+        }
+    }
+}
+
+//iron:borrow
+func main() {
+    var b = Book()
+    val c = Book()
+    b.copied(b)
+    b.fixed(b)
+    b.read_fixed(b)
+    b.own(b)
+    b.mix(c)
+    b.mix(b.copy())
+    b.from_list(b.ys)
+    fill_from(b.ys, b)
+    println("{b.fs[0]} {b.fs[7]} {b.xs[0]} {b.ys[0]}")
+}

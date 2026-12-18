@@ -1,0 +1,163 @@
+// A parallel `for` that writes its own element under one name of a
+// function and uses another name is right until a caller gives one value
+// for both (#2305): `b.mix(b)` makes `self` and `o` one object, and the
+// turns then write `xs[i]` while they read `xs[0]`. The call is E0208, for
+// the receiver, an argument or a part of either, through the functions
+// that hand them on, for a loop in a `defer` or a lambda, and for a method
+// a `patch object` gave a type that is no object.
+//
+// The unmarked calls stay accepted: two values, a copy, another field,
+// `len()` and the turn's own element through the second name, and a
+// value the function was given a copy of (a fixed array in an object
+// given to a parameter that is not `var`).
+object Book {
+    var xs: [Int]
+    var ys: [Int]
+    var fs: [Int; 4]
+    init() {
+        self.xs = [1, 2, 3, 4]
+        self.ys = [5, 6, 7, 8]
+        self.fs = [1, 2, 3, 4]
+    }
+    readonly func first() -> Int { return self.xs[0] }
+    func mix(o: Book) {
+        for i in range(4) parallel {
+            self.xs[i] = o.xs[0] + 1
+        }
+    }
+    func own(o: Book) {
+        for i in range(4) parallel {
+            self.xs[i] = o.xs[i] + o.xs.len() + o.ys[0]
+        }
+    }
+    func fixed(o: Book) {
+        for i in range(4) parallel {
+            self.fs[i] = o.fs[0] + 1
+        }
+    }
+    func fixed_var(var o: Book) {
+        for i in range(4) parallel {
+            self.fs[i] = o.fs[0] + 1
+        }
+        o.fs[0] = 0
+    }
+    func from_list(o: [Int]) {
+        for i in range(4) parallel {
+            self.xs[i] = o[0] + 1
+        }
+    }
+    func through(o: Book) {
+        for i in range(4) parallel {
+            self.xs[i] = o.first() + 1
+        }
+    }
+    func hand(o: Book) {
+        self.mix(o)
+    }
+    func late(var o: Book) {
+        defer {
+            for i in range(4) parallel {
+                self.fs[i] = o.fs[0] + 1
+            }
+        }
+        o.fs[0] = 0
+    }
+    func in_lambda(var o: Book) {
+        run_it(func() {
+            for i in range(4) parallel {
+                self.fs[i] = o.fs[0] + 1
+            }
+        })
+        o.fs[0] = 0
+    }
+    readonly func read_into(var o: Book) {
+        for i in range(4) parallel {
+            o.xs[i] = self.xs[0] + 1
+        }
+    }
+}
+object Desk {
+    var book: Book
+    var spare: Book
+    var rows: [Book]
+    init() {
+        self.book = Book()
+        self.spare = Book()
+        self.rows = [Book(), Book()]
+    }
+    func refill(o: Book) {
+        for i in range(4) parallel {
+            self.book.xs[i] = o.xs[0] + 1
+        }
+    }
+}
+object Tile {
+    var fs: [Int; 4]
+    init() { self.fs = [1, 2, 3, 4] }
+}
+patch object Int {
+    readonly func spread(var a: Tile, var o: Tile) {
+        for i in range(4) parallel {
+            a.fs[i] = o.fs[0] + self
+        }
+        o.fs[0] = 0
+    }
+}
+func run_it(f: func() -> Void) {
+    f()
+}
+func fill_from(var out: [Int], src: Book) {
+    for i in range(4) parallel {
+        out[i] = src.xs[0] + 1
+    }
+}
+func into(var d: Desk, o: Book) {
+    for i in range(4) parallel {
+        d.book.xs[i] = o.xs[0] + 1
+    }
+}
+func relay(var d: Desk) {
+    d.book.hand(d.book)   // E0208
+    d.book.hand(d.spare)
+}
+func main() {
+    var b = Book()
+    var c = Book()
+    var d = Desk()
+    b.mix(b)   // E0208
+    b.mix(c)
+    b.mix(b.copy())
+    Book.mix(b, b)   // E0208
+    b.own(b)
+    b.fixed(b)
+    b.fixed_var(b)   // E0208
+    b.from_list(b.xs)   // E0208
+    b.from_list(b.ys)
+    b.from_list(c.xs)
+    b.through(b)   // E0208
+    b.hand(b)   // E0208
+    b.hand(c)
+    b.read_into(b)   // E0208
+    b.late(b)   // E0208
+    b.late(c)
+    b.in_lambda(b)   // E0208
+    b.in_lambda(c)
+    var t = Tile()
+    var u = Tile()
+    val three = 3
+    three.spread(t, t)   // E0208
+    three.spread(t, u)
+    d.refill(d.book)   // E0208
+    d.refill(d.spare)
+    d.book.mix(d.book)   // E0208
+    d.book.mix(d.spare)
+    d.rows[0].mix(d.rows[1])
+    d.rows[0].mix(d.rows.get(0))   // E0208
+    fill_from(b.xs, b)   // E0208
+    fill_from(b.ys, b)
+    fill_from(c.xs, b)
+    into(d, d.book)   // E0208
+    into(d, d.spare)
+    relay(d)
+    println("{b.xs[0]} {c.xs[0]} {d.book.xs[0]}")
+}

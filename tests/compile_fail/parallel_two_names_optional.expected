@@ -1,0 +1,1 @@
+error[E0208]: cannot call 'Book.retag' here: its receiver and its parameter 't' reach one value in this call ('b'), and its parallel for writes 'self.rows[i]' in every turn while it uses 't'

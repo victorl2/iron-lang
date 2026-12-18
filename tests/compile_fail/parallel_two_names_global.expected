@@ -1,0 +1,1 @@
+error[E0208]: cannot call 'settle_all' here: its parameter 'b' and the global 'ledger' reach one value in this call ('ledger'), and the parallel for of 'Book.settle', which it calls, writes 'self.xs[i]' in every turn while it uses 'ledger.xs[0]'

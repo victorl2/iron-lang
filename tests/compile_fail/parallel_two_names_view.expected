@@ -1,0 +1,1 @@
+error[E0208]: cannot call 'refill' here: its parameter 'v' and its parameter 'o' reach one value in this call ('b'), and its parallel for writes 'v[i]' in every turn while it uses 'o.xs[0]'

@@ -8949,6 +8949,26 @@ writes (`row[0]`). A number or a Bool is read into the variable when its
 turn starts and may be used freely. Under the thread rule the same holds through a
 second binding of a `shared` object that holds the list (6.9.8).
 
+Two names of a function are one value when its caller gives it the same
+value for both. A method whose parallel `for` writes `self.xs[i]` and
+reads `o.xs[0]` is right for two objects, and `b.run(b)` makes them one:
+that call is `E0208`. A call is held to this for the receiver, for every
+argument and for a global the function names (`fill(b.xs, b)`,
+`b.run(b.xs)`, `g.run()` where `run` reads the global `g`), and through
+the functions that hand them on. Only memory that the two names really
+share counts. A parameter that is not `var`, like the receiver of a
+`readonly` or `pure` method, has its own copy of the fields of the value
+and of a fixed array or a bounded vector in them, taken when the call is
+made, and shares the elements of a list and what lies behind a handle; a
+value that is or holds a `nocopy` value is never copied. A copy of the
+element the turns write is that element unless it is plain data (numbers
+and Bools, and objects, fixed arrays, tuples, optionals and enums made
+of them alone): a string or a list in the copy is the one the element
+owns. So
+`b.run(b)` is accepted when `xs` is a `[Int; 8]` and the parameter is not
+`var`, and rejected when `xs` is a list or the parameter is `var`. Give
+the call a copy (`b.run(b.copy())`) for the value it only reads.
+
 When an iteration needs the element of another iteration, the loop is
 not parallel: the result would depend on which iteration ran first.
 Write a plain `for`:
