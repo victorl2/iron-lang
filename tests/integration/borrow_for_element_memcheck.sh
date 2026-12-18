@@ -12,21 +12,24 @@
 #     the others         carry no hint: an error on every build. The change
 #       is a statement of the body of the loop. Nothing but
 #       --no-borrow-check builds them.
-#     Built so, every one fails at run time: the loop variable is read
-#     after the element it is was replaced, which valgrind reports as an
-#     invalid read, or the program stops at a bounds check on the stale
-#     value. The rejection stands for a real failure. If code generation
-#     comes to keep the loop variable alive, this fails and the rule can be
-#     relaxed.
-#     The exception is a fixture whose second line says "A default build
-#     keeps": the variable is only lent to the function that replaces the
-#     element, or matched by the arm that calls it, and is not read again
-#     afterwards, so the keep of the operand and the hold of the subject,
-#     taken on the element, are enough (#2136). The checker still rejects
-#     it. Built without the hint it runs to its end with no memory error
-#     and no leak. for_element_by_type_match is one of them since the
-#     later round of its loop finds the array of the implementor a later
-#     element was given (#2236).
+#     Built so, the program replaces the element the loop variable is
+#     (or a part of it) while the loop runs. The generated code keeps the
+#     element for the round wherever the round may run code that replaces
+#     it (#2136, #2287), so what the fixture does at run time is one of:
+#       clean   it runs to its end with no memory error and no leak: the
+#               variable reads the value it had when the round started.
+#               Every fixture that is not named below.
+#       stops   the element owns a list, a map or a set, which is never
+#               copied: its buffer is pinned for the round, and the change
+#               that frees or moves it stops the program with the pin's
+#               panic (or with an index out of bounds), before anything
+#               reads freed memory.
+#       fails   not kept, and valgrind reports an invalid read: a loop over
+#               an array of fixed size or a bounded vector, which reads out
+#               of a copy of its own that owns nothing (#2136).
+#     The checker rejects every one of them all the same: the rule does not
+#     wait for the variable to be read again, and a keep costs a count or
+#     a pin in every round.
 #     for_element_by_view_* and for_element_view_* are the same for a loop
 #     over a view of the list and for an element written through a
 #     writable view (#2204).
@@ -40,12 +43,15 @@
 #     (the change is made by a method of the owner of such a list, by a
 #     method called through an interface, by a function value read out of
 #     a field or a list: an error with the checker) are the routes of
-#     #2135. for_element_by_function_value_lent is kept in a default build.
+#     #2135. Built without the rule, the round keeps the element in all but
+#     three: two stop at the pin (an inner list) and one loops over a
+#     fixed array (#2136).
 #     for_element_by_*_global_loop*, _method_loop* and
 #     for_element_by_view_fixed_function_value, _view_fixed_global_loop
 #     (#2261): the loop over an array of fixed size or a bounded vector is
 #     in the function that is given the function value that changes it.
-#     for_element_by_fixed_global_loop_arm is kept in a default build.
+#     Built without the rule, the two over a view and _fixed_global_loop_arm
+#     are kept and the other five read freed memory (#2136).
 #     for_element_by_interface_bounded_*, _array_*, _fixed_next_round and
 #     for_element_by_function_value_bounded_drained (#2288): a loop over a
 #     bounded vector or an array of fixed size, which no pin protects. The
@@ -54,15 +60,35 @@
 #     by a method called through an interface or a function value; or an
 #     element is ended after the round is done with its variable, and the
 #     next round reads it as the loop copied it.
+#     Built without the rule, all nine read freed memory (#2136).
 #   borrow_accept/for_element_near_misses.iron, for_view_near_misses.iron,
 #   for_route_near_misses.iron, for_route_callee_near_misses.iron,
 #   for_fixed_callee_loop_near_misses.iron, for_unpinned_near_misses.iron
 #       accepted in the three modes, print their expected output and run
 #       without a memory error or a leak.
+#   borrow_accept/for_round_keep.iron, function_value_field_list.iron
+#       the program of #2287 and its kin: a function value read out of a field, run in a loop over a
+#       list behind `self`, a handle or a `var` parameter, replaces the
+#       element. Accepted in the three modes (the checker does not follow
+#       the function value); the round keeps the element, so it prints
+#       what the variable held and runs without a memory error or a leak.
+#   borrow_accept/for_round_ends_early.iron   loops that read the
+#       variable and then replace the element, which ran before the keep:
+#       the keep ends after the last statement that can read the variable,
+#       so they run as they did (a pin held to the end of the round would
+#       stop them).
+#   borrow_for_element_stops/*.iron   the same where the element is or owns a
+#       list and the variable, a view bound from it or a pointer into it
+#       is read after the change: accepted in the three modes (in the
+#       default mode only where the fixture says so), and stopped by the
+#       pin's panic with no invalid read.
 #   borrow_for_element_gaps/*.iron   what the rule does not follow (a
-#       function value that replaces an element of a list behind `self`, a
-#       view kept in a `var`): accepted with strict, and the program reads
-#       freed memory. When one comes to be rejected this fails: move the
+#       view kept in a `var`, a view bound to a `val` or a slice, an
+#       element that holds an interface value or is an enum whose
+#       payload has a `drop` block, #2326):
+#       accepted with strict. Those named in `kept_gaps` run clean,
+#       because the round keeps the element; the others read freed
+#       memory. When one comes to be rejected this fails: move the
 #       fixture to compile_fail/borrow.
 # Usage: borrow_for_element_memcheck.sh IRONC_BIN TESTS_DIR
 set -uo pipefail
@@ -76,6 +102,8 @@ trap 'rm -rf "${work}"' EXIT
 always=0
 called=0
 kept=0
+stopped=0
+unkept=0
 for f in "${TESTS}"/compile_fail/borrow/for_element_*.iron; do
     name="$(basename "${f}" .iron)"
     for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
@@ -101,30 +129,54 @@ for f in "${TESTS}"/compile_fail/borrow/for_element_*.iron; do
                 { cat "${work}/${name}.log"; fail "does not build with --no-borrow-check: ${f}"; }
             always=$((always + 1)) ;;
     esac
-    if grep -q '^-- A default build keeps' "${f}"; then
-        valgrind -q --error-exitcode=77 --leak-check=full --errors-for-leak-kinds=definite,indirect \
-            "${work}/${name}.bin" > "${work}/${name}.out" 2> "${work}/${name}.vg"
-        rc=$?
-        [ "${rc}" -eq 0 ] && [ ! -s "${work}/${name}.vg" ] ||
-            { cat "${work}/${name}.vg"; fail "said to be kept in a default build, and a memory error, a leak or a failure at run time (exit ${rc}): ${f}"; }
-        kept=$((kept + 1))
-        continue
-    fi
-    valgrind -q --error-exitcode=77 "${work}/${name}.bin" > "${work}/${name}.out" 2> "${work}/${name}.vg"
+    case "${name}" in
+        for_element_bounded|for_element_bounded_clear|for_element_by_bounded_callee|\
+        for_element_by_fixed_callee|for_element_fixed_array|for_element_fixed_array_replaced|\
+        for_element_by_interface_fixed|for_element_by_bounded_global_loop|\
+        for_element_by_bounded_method_loop_lambda|for_element_by_fixed_global_loop|\
+        for_element_by_fixed_global_loop_relay|for_element_by_fixed_method_loop|\
+        for_element_by_interface_bounded_*|for_element_by_interface_array_*|\
+        for_element_by_interface_fixed_next_round|for_element_by_function_value_bounded_drained)
+            expect=fails ;;
+        for_element_by_method_grows|for_element_by_view_inner_list|for_element_field|\
+        for_element_inner_clear|for_element_inner_map|for_element_inner_push|for_element_object|\
+        for_element_by_interface_inner_list|for_element_shared_field_inner_list|\
+        for_element_by_view_grows)
+            expect=stops ;;
+        *)
+            expect=clean ;;
+    esac
+    valgrind -q --error-exitcode=77 --leak-check=full --errors-for-leak-kinds=definite,indirect \
+        "${work}/${name}.bin" > "${work}/${name}.out" 2> "${work}/${name}.vg"
     rc=$?
-    grep -qE 'Invalid (read|write)' "${work}/${name}.vg" ||
-        { [ "${rc}" -eq 134 ] && grep -q 'index out of bounds' "${work}/${name}.vg"; } ||
-        { [ "${rc}" -eq 134 ] && grep -q '^-- Without the rule the pin of the loop stops it' "${f}" &&
-          grep -q '^iron: list changed while a pointer to one of its elements is in use' "${work}/${name}.vg"; } ||
-        { cat "${work}/${name}.vg"; fail "no failure at run time (exit ${rc}): ${f}"; }
+    invalid=0
+    grep -qE 'Invalid (read|write)' "${work}/${name}.vg" && invalid=1
+    case "${expect}" in
+        clean)
+            [ "${rc}" -eq 0 ] && [ ! -s "${work}/${name}.vg" ] ||
+                { cat "${work}/${name}.vg"; fail "the round keeps the element, and a memory error, a leak or a failure at run time (exit ${rc}): ${f}"; }
+            kept=$((kept + 1)) ;;
+        stops)
+            [ "${invalid}" -eq 0 ] && [ "${rc}" -eq 134 ] &&
+                grep -qE 'list changed while a pointer to one of its elements is in use|index out of bounds' "${work}/${name}.vg" ||
+                { cat "${work}/${name}.vg"; fail "expected to stop at the pin with no invalid read (exit ${rc}): ${f}"; }
+            stopped=$((stopped + 1)) ;;
+        fails)
+            [ "${invalid}" -eq 1 ] ||
+                { cat "${work}/${name}.vg"; fail "listed as not kept, and no invalid read (exit ${rc}): take it off the list: ${f}"; }
+            unkept=$((unkept + 1)) ;;
+    esac
 done
 [ "${always}" -ge 30 ] || fail "only ${always} fixtures that are errors on every build"
 [ "${called}" -ge 59 ] || fail "only ${called} fixtures of a change made by a callee"
-[ "${kept}" -eq 6 ] || fail "${kept} fixtures said to be kept in a default build, expected 6"
+[ "${kept}" -ge 58 ] || fail "only ${kept} fixtures whose element the round keeps"
+[ "${stopped}" -eq 10 ] || fail "${stopped} fixtures stopped at the pin, expected 10"
+[ "${unkept}" -eq 21 ] || fail "${unkept} fixtures not kept, expected 21"
 
 for near in for_element_near_misses for_view_near_misses for_route_near_misses \
             for_route_callee_near_misses for_fixed_callee_loop_near_misses \
-            for_unpinned_near_misses; do
+            for_unpinned_near_misses for_round_keep function_value_field_list \
+            for_round_ends_early; do
     f="${TESTS}/integration/borrow_accept/${near}.iron"
     [ -f "${f}" ] || fail "missing fixture: ${f}"
     for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
@@ -143,18 +195,54 @@ for near in for_element_near_misses for_view_near_misses for_route_near_misses \
     done
 done
 
+stops=0
+for f in "${TESTS}"/integration/borrow_for_element_stops/*.iron; do
+    [ -e "${f}" ] || continue
+    name="stop_$(basename "${f}" .iron)"
+    for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
+        # A fixture that says so is for the default build: the checker has
+        # a rule for it.
+        [ -n "${mode}" ] && grep -q '^-- Default build only' "${f}" && continue
+        out="$("${IRONC}" check "${f}" ${mode} 2>&1)" || { echo "${out}"; fail "rejected (${mode:-default}): ${f}"; }
+    done
+    for flavor in "" "--release"; do
+        (cd "${work}" && "${IRONC}" build ${flavor} "${f}" -o "${name}.bin" > "${name}.log" 2>&1) ||
+            { cat "${work}/${name}.log"; fail "does not build (${flavor:-default}): ${f}"; }
+        valgrind -q --error-exitcode=77 "${work}/${name}.bin" > "${work}/${name}.out" 2> "${work}/${name}.vg"
+        rc=$?
+        [ "${rc}" -eq 134 ] && ! grep -qE 'Invalid (read|write)' "${work}/${name}.vg" &&
+            grep -q 'list changed while a pointer to one of its elements is in use' "${work}/${name}.vg" ||
+            { cat "${work}/${name}.vg"; fail "expected the pin's panic and no invalid read (${flavor:-default}, exit ${rc}): ${f}"; }
+    done
+    stops=$((stops + 1))
+done
+[ "${stops}" -ge 1 ] || fail "no fixture in borrow_for_element_stops"
+
+# The gaps of the checker whose program the round's keep makes run clean.
+kept_gaps=" view_var "
 gaps=0
+gaps_kept=0
 for f in "${TESTS}"/integration/borrow_for_element_gaps/*.iron; do
     [ -e "${f}" ] || continue
-    name="gap_$(basename "${f}" .iron)"
+    base="$(basename "${f}" .iron)"
+    name="gap_${base}"
     out="$("${IRONC}" check "${f}" --borrow-check=strict 2>&1)" ||
         { echo "${out}"; fail "a known gap is closed, move the fixture to compile_fail/borrow: ${f}"; }
     (cd "${work}" && "${IRONC}" build "${f}" --borrow-check=strict -o "${name}.bin" > "${name}.log" 2>&1) ||
         { cat "${work}/${name}.log"; fail "does not build: ${f}"; }
-    valgrind -q --error-exitcode=77 "${work}/${name}.bin" > "${work}/${name}.out" 2> "${work}/${name}.vg"
-    grep -qE 'Invalid (read|write)' "${work}/${name}.vg" ||
-        { cat "${work}/${name}.vg"; fail "a known gap no longer fails at run time, make it an accepted fixture: ${f}"; }
+    if [[ "${kept_gaps}" == *" ${base} "* ]]; then
+        valgrind -q --error-exitcode=77 --leak-check=full --errors-for-leak-kinds=definite,indirect \
+            "${work}/${name}.bin" > "${work}/${name}.out" 2> "${work}/${name}.vg"
+        rc=$?
+        [ "${rc}" -eq 0 ] && [ ! -s "${work}/${name}.vg" ] ||
+            { cat "${work}/${name}.vg"; fail "the round keeps the element of this gap, and a memory error, a leak or a failure at run time (exit ${rc}): ${f}"; }
+        gaps_kept=$((gaps_kept + 1))
+    else
+        valgrind -q --error-exitcode=77 "${work}/${name}.bin" > "${work}/${name}.out" 2> "${work}/${name}.vg"
+        grep -qE 'Invalid (read|write)' "${work}/${name}.vg" ||
+            { cat "${work}/${name}.vg"; fail "a known gap no longer fails at run time: add it to kept_gaps: ${f}"; }
+    fi
     gaps=$((gaps + 1))
 done
 
-echo "borrow_for_element_memcheck OK (${always} errors on every build, ${called} with the checker of which ${kept} kept in a default build, near misses clean, ${gaps} known gaps)"
+echo "borrow_for_element_memcheck OK (${always} errors on every build, ${called} with the checker; ${kept} kept for the round, ${stopped} stopped at the pin, ${unkept} not kept; near misses and the kept loops clean, ${stops} stopped by a pin, ${gaps} known gaps of which ${gaps_kept} kept)"

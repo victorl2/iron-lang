@@ -3623,8 +3623,8 @@ of #1538):
 - the variable read again after the call that replaced its element
   (`for s in xs { chg(); println(s) }`, `via(t) + via(t)`): the keep
   lasts for the call, and the variable goes on naming the old bytes. 12
-  of the `for_element_by_*` fixtures are of this kind (#2136 stays open
-  for it);
+  of the `for_element_by_*` fixtures were of this kind. Closed for a
+  loop over a list or a view by the keep for the round, below;
 - a later round of a loop over an array of fixed size or a bounded
   vector, which reads the element out of the copy the loop took when it
   started (#2136 as well);
@@ -3640,6 +3640,234 @@ A value that is not copied for a call (an object that owns a list,
 #2027) is kept by what the variable owns, which is what the element
 owns. A hold of an element of a list follows `reverse()`, here and for
 `match xs[i]` (#2020, below).
+
+**A `for` variable is kept for the round (#2136 decision A, #2287).** A
+keep at a call ends with the call, and the variable is read after it. And
+where the round runs a function value read out of storage, a method
+reached through an interface or a function without a body, the checker
+follows nothing (#2135, #1740): with the list behind `self`, a `var`
+parameter, a pointer or a handle such a program is accepted by `strict`,
+replaces the element where it sits, and the pin of the loop does not
+stop it, since the list does not change. So the generated code keeps the
+element from the start of each round to its end (`keep_for_round` in
+`hir_to_lir.c`), in every mode: the checker's verdict is not read, and
+`--elide-checks` removes none of it (`elide_checks.c` knows the pin of
+the loop and nothing of the keep).
+
+The keep is the one an operand lent by value gets for a call
+(`operand_hold_kind`, on the element `for_element_place` names), taken
+for the round:
+
+| The element | Kept by | A replacement in the round |
+|---|---|---|
+| a `String`, a function value, or an object, tuple, optional or enum made of these, of handles and of plain values | the copy a `val` binding makes, in a slot of the round (`$copy`, `$drop`): one count for each counted part | goes on; the variable reads the value it had |
+| an enum whose copy makes another value (a recursive payload), in a list | the same copy; the variable reads it | goes on |
+| an interface value or such an enum in an element that is held by its address | the hold of the place (`$match_hold`, the lists on the way pinned) | the release waits for the end of the round |
+| a handle; a list, a map, a set; a value that owns one; a value whose copy or drop would run a block | what it owns, from its bytes (`$lent_pin_round`, the walk of #2027): counts retained, buffers pinned | goes on when it only releases counts; stops with the pin's panic when it frees or moves a buffer the variable may read |
+
+The value that owns a list or a table is not cloned for the round, though
+decision A on #2136 names a copy "for the rest". A clone was built and
+measured against main on the 2968 fixtures that have an expected output:
+it changes what `borrow_accept/for_element_near_misses.iron` prints (the
+body assigns `gs[0].tags[0]` and reads `g.tags[0]`, which every mode
+accepts and which reads the new value through the buffer the variable
+shares with the element), and what such a program prints would then
+depend on whether the round happens to run other code that keeps it. The
+pin changes the output of none of them: the variable reads what it read
+before, and only a change that frees or moves a buffer it may read stops.
+
+A map or a set is pinned for the round by its storage alone
+(`EmitCtx.lent_storage`: the first array of the table, `keys` or `items`,
+which `rehash` and `free` hand to `iron_mem_free` before anything else,
+and `iron_mem_free` looks at the pins). The pin an operand gets
+(`__hash.pin`, on `st`) stops every `put`, `remove` and `clear`, because
+an operation may have been lent a value out of a slot. The variable of a
+loop reads the table through its own copy of the header and is lent no
+slot, so `books[i].levels.put(k, v)` run in the round goes on unless it
+has to grow the table, as it did before the round kept anything. A list
+keeps the pin it always had: `remove`, `pop`, `insert` and `clear` leave
+a header that names slots whose values moved or were released.
+
+Not kept: an element that holds an interface value anywhere, and one kept
+by what it owns with a part in its own bytes that is an enum whose copy
+is not a count (`round_part_held_by_place`): a part of it lent to a call
+or matched in the round is held by its place, which parks what is
+released there and frees it when the call or the arm ends, under the
+round's pin on the same buffers, and a round that ran before would stop
+(`operand_kept/kept_interface_in_element.iron`,
+`kept_carried_for_variable.iron`). These still read freed memory (#2326;
+`borrow_for_element_gaps/function_value_holds_interface.iron`,
+`function_value_enum_block_payload.iron`). Also not kept: a loop over a
+temporary (the loop's own); a loop over an array
+of fixed size or a bounded vector, whose copy of the array owns nothing
+yet (#2136, second half: `for_element_bounded*`, `for_element_fixed_array*`,
+`for_element_by_bounded_callee`, `for_element_by_fixed_callee` still read
+freed memory); a value that holds a lock, a channel or a file, which the
+operand keep leaves out as well. An interface value out of a list of
+interface values is not kept here: the loop holds it by its entry in the
+order of the list (#2218, `$round_hold`; `for_element_iface`).
+
+*Which rounds pay.* Every loop over a list or a view whose element owns
+memory gets the keep where it is lowered, and each instruction of a keep
+carries its number (`IronLIR_Instr.round_keep`, positive on the start,
+negative on the ends, which sit first on the scope of the round and so
+run last on every way out). `iron_lir_prune_round_keeps`
+(`lir_optimize.c`), run once after `iron_lir_hold_lent_params` and before
+SSA construction, takes the whole keep out again, slot included, where no
+instruction between its start and its ends may change a place that is
+not a local of the function: `iron_lir_instr_changes_shared` with the
+function's own locals left out, which is the question a function asks
+about what it was lent (`shared_change.h`), asked of the round. One call
+is added to what that table takes for harmless: `out.push(v)` on a list
+that is a local slot of the function (`round_quiet_call`). The runtime
+appends and releases nothing, and the buffer it may move lies in no
+element; the table counts it because a pin on a lent list asks about
+moved buffers too. A loop whose keep is taken out compiles to the C it
+compiled to before. A keep stays where the round runs a function value,
+a method through an interface, a function of a library or a foreign
+one, a function of the program that itself changes a place that is not
+its own, a runtime function given anything but plain values, or assigns
+through a handle, a pointer, a global or a `var` parameter. In a
+function lifted from a lambda, which is in SSA form before the pass
+runs, the keep that makes the variable read a copy stays (the copy is an
+operand of a phi by then).
+
+Measured (callgrind, release build, 200000 rounds each, the round calls a
+function value read out of a field of `self`), instructions added to a
+round: 39 for a `String`; 80 for an object of two Strings and an optional
+one; 135 for an object that owns a list (a count and a pin); 137 for one
+that owns a map; 534 for a recursive enum of two leaves, whose cells are
+copied (#2196). 42 for `self.last = s` and 39 for `m.put(s, n)` on a
+local map, which keep the round though they replace no element. 0 for
+`t = t + s.len()` and for `out.push(o.fills.len())` on a local list: the
+keep is taken out and the generated C is the C of main.
+
+*Where the keep ends.* The keep is for what reads the element as the
+round found it, and a pin held longer than that stops programs that ran:
+`for r in self.rows { println(r.cells[1]); self.hook() }` reads the
+variable and then replaces the element, every mode accepts it (the
+variable is not read after the change), and with a pin held to the end
+of the round the replacement stopped. The generated test of #2135 found
+it (`prog_fuzz_borrow_elemroute`, the near miss `before`: 17 of 300
+programs); no fixture had the shape. So the lowering offers an end of
+the keep wherever a statement of the round ends or a block of it begins,
+after the condition of an `if`, and on the way past the body of an `if`
+without `else` (`round_offer_end`; nothing is offered inside a loop of
+the body), and `iron_lir_settle_round_ends` (`lir_optimize.c`, run right
+after lowering) leaves, on every way through the round, the first one
+after which nothing that reads the element as it was can be reached
+before the round is over, and takes the others out.
+
+What reads it: the slot of the variable, the slot of the index (an
+element read where it sits), the values the start of the keep made, and
+by a fixed point over the function every value computed from one of
+these that can hold a pointer, and every slot of the function such a
+value may be written to: the slot a store names, and for a call the
+slots given beside the value whose type can hold a view or a pointer (a
+callee copies what it stores). It errs to the side of keeping: a
+narrowed optional, the variable of an inner loop and every temporary
+read the element. One thing is taken to own its value: a local declared
+with `val` or `var`, or bound by a pattern whose payload is copied for
+it, whose type holds no view and no pointer (`iron_type_may_borrow`),
+marked where it is declared (`round_mark_owned`: its slot, or the value
+it was bound to when that value was made by the declaration). A binding
+and an assignment copy (a count for a `String`, a handle or a function
+value; a list is never duplicated implicitly, E0328), and a view is
+stored in no field, tuple, optional, list or closure (E0369), so a view
+or a pointer in a local is the one way a local can still name memory of
+the element. A view bound in the round keeps it while the view can be
+read (`borrow_for_element_stops/view_read_after_change.iron` stops at
+the pin; main read freed memory). No end is used, and the keep lasts for
+the round, when a view is assigned to a variable made before the loop,
+which is read after the round (`view_kept_past_round.iron`); when a
+pointer into the element is written anywhere but straight into a local
+(a field behind a handle, a callee that may keep it), because code that
+names no local can read it back (`pointer_behind_handle.iron`); and in a
+function already in SSA form, where the two slots are gone. A global,
+the caller's variable and what lies behind a handle are otherwise not
+locals of the round: what is written there is read by other code, which
+the keep never covered.
+
+Which ends stay: the ways through the round are walked from the start of
+the keep with the state kept or ended. A good end reached while kept
+ends the keep; an end reached after that goes, the ends on the ways out
+of the round included. Where a way that ended the keep meets one that did
+not before another end, the ends used on the first are dropped and the
+walk is done again; in the worst case the keep ends where the round
+does. The way past an `if` without `else` gets a block of its own for
+its end, made when the function is done so that no other block is
+numbered differently, and taken out again when its end goes: a loop
+whose keep is taken out still compiles to the C of main.
+
+`borrow_accept/for_round_ends_early.iron` has the loops that must run as
+they did: the read and the change in a body, in the condition and the
+arms of an `if`, in an arm of a `match` with a payload, with copies of
+parts bound to locals, a `var` a closure shares, an interface value, the
+variable of an outer loop, and `continue`, `break` and `return` after
+the end; it changes the lists after each loop, which a pin left behind
+would stop. Two independent reviews wrote probe programs against it,
+2738 in all, of which 2480 build; each was built with main's compiler
+and this one and run under valgrind. They found what the first two forms
+of this got wrong (a view in a variable made before the loop and a
+pointer behind a handle, which ended the keep too early; a read and a
+change inside one statement, copies bound to locals, the binding of a
+match arm, a captured `var`, an interface value and an outer loop
+variable, which kept it too long), and on the final form no program has
+a memory error that main does not have. What still stops where main
+ran, three of the 2480: a read and a change inside a loop of the body
+(`while k < 1 { println(r.cells[1]); self.hook(); k += 1 }`), and a
+`var` view made before the loop that is given to a call beside a part of
+the element. A read that is after the change only on a way the run does
+not take (`if c { read } else { change } ... if rare { read }`) stops as
+well. These are the price of a pin (#2351). The pass that takes whole
+keeps out runs after this one, so a round that changes nothing before
+the variable is last read keeps nothing.
+
+*A `val` list of the function.* A loop over a part of a `val` of the
+function that owns its value, that no closure shares and that is reached
+through no handle (`place_is_private`, and the binding is no `var` and no
+parameter) gets no keep: the type checker lets nothing change such a list
+in any build (E0235, E0267), so no element of it can be replaced.
+`operand_kept_cost.iron` (`quiet_for_private_list`) is that loop, and
+pays nothing. A `var` list of the function is kept like any other: the
+round can hand it to a `var` parameter, or a writable view of it taken
+before the loop to a callee, and either replaces an element in a build
+that accepts it (`for_round/matrix.py`, places `local` and `localview`).
+A list taken by value is the caller's buffer and is kept (`byvalue`).
+
+A change of a local of the function written in the body of the loop
+itself does not keep the round (`for_element_handle`: a private list of
+handles assigned in the body): that is the error of every build, which
+only `--no-borrow-check` builds.
+
+The checker's rule is unchanged: E0377 does not wait for the variable to
+be read again, and the fixtures of `compile_fail/borrow/for_element_*`
+are rejected as before. What changed is what they do when built without
+the rule (`borrow_for_element_memcheck.sh`): of 89, 58 run clean under
+valgrind with leak checking, 10 stop at the pin (the element owns a list,
+a map or a set, or the list is added to under a loop over a view of it
+made in the loop header, #2357), and 21 still read freed memory (the
+kinds not kept: a loop over an array of fixed size or a bounded vector).
+Of the gaps in `borrow_for_element_gaps/`, `view_var`
+runs clean though the checker accepts it, and
+`function_value_field_list`, the program of #2287, moved to
+`borrow_accept/`; `view_bound_list_grows`,
+`view_slice_holds_interface` and the two fixtures of #2326 still read
+freed memory.
+`borrow_accept/for_round_keep.iron` is the
+program of #2287 with the list behind `self`, a handle in a field and a
+`var` parameter, for Strings, objects of Strings, handles, optionals and
+a recursive enum, with `break`, `continue` and `return` out of the
+round, a loop inside a loop, a map and an object that owns a map updated
+where they are, and an element with a `drop` block;
+`borrow_for_element_stops/` holds the cases that stop at the pin (the
+element is a list, the element owns one). `for_round/matrix.py` writes
+every kind of element by where the list is (a field of `self`, behind a
+handle in a field, a `var` parameter, a parameter taken by value, a local
+handed to a `var` parameter, a local whose writable view is given to a
+callee), the route, the change and the way out of the round: 1952
+programs, 1676 read what the model says and 276 stop at the pin, none with a memory error or a leak; with the compiler from before the keep 1456 read what the model says and 496 have a memory error or read another value.
+`test_for_round_matrix` runs one in nine.
 
 Cost, in instructions (callgrind, release build, before and after).
 2000 rounds over 8 elements, with a callee or an arm that assigns a
@@ -5598,8 +5826,9 @@ the element type, the place, the change, who makes it and a near miss,
 and checks the verdict in each case and, for a change by a callee, that
 the unchecked build does read freed memory.
 
-Not closed (accepted and wrong, `tests/integration/borrow_for_element_gaps/`,
-which the memory test pins as accepted with an invalid read):
+Not closed by the checker (accepted, `tests/integration/borrow_for_element_gaps/`,
+which the memory test pins as accepted, and as running clean or with an
+invalid read):
 
 - a default build checks the body of the loop only. A change by a callee
   is accepted there, as every other B3 case is, with no pin to stop it at
@@ -5607,14 +5836,17 @@ which the memory test pins as accepted with an invalid read):
   variable is only lent to the call that replaces it or matched by the
   arm that calls it (`for_element_by_lent_callee`,
   `for_element_by_match_callee`: the memory test runs both clean without
-  the hint). A variable that is read again after the change still reads
-  freed memory (12 other `for_element_by_*`, for which #2136 stays
-  open). `for_element_by_type_match` runs clean since #2236;
+  the hint). A variable that is read again after the change read freed
+  memory (12 other `for_element_by_*`) until the element was kept for
+  the round (#2287, "A `for` variable is kept for the round"); a loop
+  over an array of fixed size or a bounded vector still does (#2136).
+  `for_element_by_type_match` runs clean since #2236;
 - a method called through an interface, a function value read out of
   storage, a `shared` list kept in a field, a callee without a body: the
   rows of "Not followed" for B3, which for a change of the list end at
   the pin and for a change of an element ended at nothing. Closed by
-  #2135, next section, but for what is listed at its end.
+  #2135, next section, but for what is listed at its end; the function
+  value listed there is kept for the round since #2287.
 
 **The fix offered.** `borrow_fix.c` offers "Loop over `xs.copy()`" for a
 `for` hold (for an array of fixed size, a copy bound before the loop).
@@ -5765,8 +5997,11 @@ Evidence: `tests/compile_fail/borrow/for_element_shared_field*.iron` (5,
 on every build) and `for_element_by_shared_field_method`,
 `for_element_by_interface_*` (7), `for_element_by_function_*` (3) with the
 checker; `borrow_for_element_memcheck.sh` builds each without the rule
-and runs it under valgrind (an invalid read in each but one: `for_element_by_function_value_lent`
-is kept by the generated code, #2136, and runs clean);
+and runs it under valgrind (an invalid read in each but
+`for_element_by_function_value_lent` when the rule merged; since the
+round keeps the element, #2287, 13 of the 16 run clean, two stop at the
+pin and `for_element_by_interface_fixed`, a fixed array, still reads
+freed memory, #2136);
 `borrow_accept/for_route_near_misses.iron` and
 `for_route_callee_near_misses.iron`, accepted in the three modes
 and clean with leak checking; the area `elemroute` of the generated test
@@ -5775,13 +6010,16 @@ change and a near miss and checks the verdict in each mode and the read
 of freed memory.
 
 Not closed (`tests/integration/borrow_for_element_gaps/`, pinned as
-accepted with an invalid read; #2287):
+accepted with an invalid read):
 
 - a function value that replaces an element of a list behind `self`, a
-  `var` parameter, a pointer or a handle (`function_value_field_list`).
-  Rejecting it rejects the loops over rules and handlers above; the other
-  way is for the generated code to keep the element, as #2136 does for a
-  variable that is only lent;
+  `var` parameter, a pointer or a handle is still accepted: rejecting it
+  rejects the loops over rules and handlers above. It no longer reads
+  freed memory, because the generated code keeps the element for the
+  round (#2287, "A `for` variable is kept for the round";
+  `borrow_accept/function_value_field_list.iron`, which was pinned here
+  as a gap, and `for_round_keep.iron`). What that keep leaves out is
+  listed there (#2326);
 - (closed by #2288, next section: a bounded vector emptied and a place
   around a fixed array replaced by a route the structural rule does not
   read; the mark of "anything under it" and what a function whose line is

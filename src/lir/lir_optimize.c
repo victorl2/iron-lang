@@ -7592,7 +7592,8 @@ static const char *iter_pin_glue(IronLIR_Func *fn, IronLIR_Instr *in) {
     const char *n = call_callee_name(fn, in);
     if (n && (strcmp(n, "$iter_pin") == 0 || strcmp(n, "$iter_unpin") == 0 ||
               strcmp(n, "$hold_pin") == 0 || strcmp(n, "$hold_unpin") == 0 ||
-              strcmp(n, "$lent_pin") == 0 || strcmp(n, "$lent_unpin") == 0))
+              strcmp(n, "$lent_pin") == 0 || strcmp(n, "$lent_unpin") == 0 ||
+              strcmp(n, "$lent_pin_round") == 0 || strcmp(n, "$lent_unpin_round") == 0))
         return n;
     return NULL;
 }
@@ -7738,11 +7739,12 @@ static void prune_iter_pins(IronLIR_Module *module) {
                 bool map_pin = !g && hash_pin_call(fn, pin, "__hash.pin");
                 if (!map_pin &&
                     (!g || (strcmp(g, "$iter_pin") != 0 && strcmp(g, "$hold_pin") != 0 &&
-                            strcmp(g, "$lent_pin") != 0))) continue;
+                            strcmp(g, "$lent_pin") != 0 && strcmp(g, "$lent_pin_round") != 0))) continue;
                 bool held = map_pin || g[1] != 'i';
                 const char *unpin_name = map_pin ? "iron_list_iter_unpin"
                                          : g[1] == 'i' ? "$iter_unpin"
-                                         : g[1] == 'h' ? "$hold_unpin" : "$lent_unpin";
+                                         : g[1] == 'h' ? "$hold_unpin"
+                                         : strcmp(g, "$lent_pin") == 0 ? "$lent_unpin" : "$lent_unpin_round";
                 if (!summaries) summaries = iron_lir_compute_func_summaries(module);
                 if (held && !shared) shared = iron_lir_shared_change_compute(module);
                 IronLIR_ValueId list = map_pin ? pin->id : pin->call.args[0];
@@ -7882,6 +7884,719 @@ void iron_lir_hold_yield_place(IronLIR_Func *fn, IronLIR_Instr *hold) {
      * hold of an element of a list of interface values (#2033). */
     arrsetlen(hold->call.args, hold->call.arg_count - 1);
     hold->call.arg_count--;
+}
+
+/* ── The keep of a `for` variable for the round (#2136, #2287) ───────────
+ * hir_to_lir keeps the element a `for` variable copied from the start of
+ * each round to its end (keep_for_round) and marks the instructions of
+ * each keep with its number. A round in which nothing may change a place
+ * that is not a local of the function cannot replace the element: the
+ * question a function asks about the values it was lent
+ * (iron_lir_hold_lent_params), asked of the instructions between the start
+ * of the keep and its ends. Such a keep is taken out whole, with the slot
+ * it used, so the loop is the code it was without it. A keep stays where
+ *   - an instruction of the round may change such a place
+ *     (iron_lir_instr_changes_shared with the function's own locals left
+ *     out), or
+ *   - a way through the round reaches a return or runs out without
+ *     passing an end, or a block is not found, or
+ *   - a value the keep made is used by an instruction that is not part of
+ *     it (the variable's own slot is not such a value).
+ * Run on the functions as hir_to_lir flattened them, before SSA
+ * construction (a function lifted from a lambda is in SSA form by then:
+ * a copy its variable reads has become an operand of a phi, and that keep
+ * stays), and before the pins and the holds are looked at: what is left
+ * of a keep is then looked at by the rules of its own kind. */
+/* The calls of a round that replace no element, beside those
+ * shared_change.h knows.
+ *
+ * `out.push(v)` on a list that is a local of the function itself (not a
+ * global, not what a `var` parameter refers to, not a variable a closure
+ * shares): the runtime appends the value it is given and releases
+ * nothing. The buffer it may move is that local's, which lies in no
+ * element of another list; when the local is the list of the loop itself,
+ * the pin of the loop stops a move. So it replaces no element, whatever
+ * the element owns. (shared_change.h counts it as a change because a pin
+ * on a lent list asks about moved buffers as well.) */
+static bool round_quiet_call(IronLIR_Func *fn, IronLIR_Instr *in) {
+    if (in->kind != IRON_LIR_CALL || in->call.func_decl) return false;
+    const char *n = call_callee_name(fn, in);
+    /* The view an arm of a type match takes of its subject, and its end
+     * (#2019, #2192): as for `$match_hold`, the end releases a value only
+     * when it was parked, and a value is parked by a release at the held
+     * place while the view lasts, which is an instruction of the round or
+     * of what it calls, and is the change. The view adds none. */
+    if (n && (strcmp(n, "$match_view") == 0 || strcmp(n, "$match_unview") == 0)) return true;
+    if (!in->call.self_by_addr || in->call.arg_count != 2) return false;
+    size_t len = n ? strlen(n) : 0;
+    if (len < 16 || strncmp(n, "Iron_List_", 10) != 0 || strcmp(n + len - 5, "_push") != 0) return false;
+    IronLIR_ValueId r = in->call.args[0];
+    if (r == IRON_LIR_VALUE_INVALID || r >= (IronLIR_ValueId)arrlen(fn->value_table) ||
+        r <= (IronLIR_ValueId)(2 * fn->param_count))
+        return false;
+    IronLIR_Instr *d = fn->value_table[r];
+    /* The receiver is given by address: the slot, or the read of it. */
+    if (d && d->kind == IRON_LIR_LOAD) {
+        r = d->load.ptr;
+        if (r == IRON_LIR_VALUE_INVALID || r >= (IronLIR_ValueId)arrlen(fn->value_table) ||
+            r <= (IronLIR_ValueId)(2 * fn->param_count))
+            return false;
+        d = fn->value_table[r];
+    }
+    return d && d->kind == IRON_LIR_ALLOCA && !d->alloca.global_name &&
+           d->alloca.reference_param == 0 && !d->alloca.is_boxed && d->alloca.alloc_type &&
+           d->alloca.alloc_type->kind == IRON_TYPE_ARRAY;
+}
+
+/* ── Where the keep of a `for` variable ends ──────────────────────────────
+ * keep_for_round keeps the element for the round, and hir_to_lir offers an
+ * end of the keep wherever a statement of the round ends or a block of it
+ * begins, after the condition of an `if`, and on the way past the body of
+ * an `if` without `else` (round_offer_end). The keep is there for what
+ * reads the element as the round found it. So it may end where none of
+ * that can be read any more before the round is over, and it has to: an
+ * element that owns a list is kept by a pin on that list, and a round
+ * that reads the variable and then replaces the element (which every mode
+ * accepts: the variable is not read again) must not stop at a pin nothing
+ * needs.
+ *
+ * What may read the element as it was, for the keep `id` of a function:
+ *   - the slot of the variable and the slot of the index (an element read
+ *     where it sits is read through the index), marked by round_at, and
+ *     every value the start of the keep reads or makes;
+ *   - the result of an instruction that reads one of these, unless it is
+ *     a number or a truth value (which hold no pointer) or the value a
+ *     declared local was bound to, which the local owns (round_at -1,
+ *     round_mark_owned);
+ *   - when such an instruction may write: every slot of the function it
+ *     may write to (the slot a store names; for a call and the rest every
+ *     slot an operand was computed from that can hold a view or a
+ *     pointer: a callee copies what it stores), unless the slot is that
+ *     of a declared local that owns its value. A global, the caller's variable
+ *     and what lies behind a handle are not locals of the round: what is
+ *     written there is read by other code, which the keep never covered.
+ * One pass over the whole function to a fixed point. It errs to the side
+ * of keeping: the binding of a match arm, a narrowed optional, the
+ * variable of an inner loop and every temporary read the element.
+ *
+ * An offered end is good when no instruction that reads one of these is
+ * reached from it before the round is over (an end written on a way out
+ * of the round, or the start of the next round). No end is good when a
+ * slot made before the loop got such a value (a view kept in a variable
+ * of the function outlives the round), or when a pointer into the element
+ * is written anywhere but straight into a slot (a field behind a handle,
+ * a callee that may keep it: code that names no local can read it back):
+ * the keep then lasts for the round.
+ *
+ * Which ends stay: the ways through the round are walked from the start
+ * of the keep with the state "kept" or "ended"; a good end reached while
+ * kept ends the keep, and an end reached after that goes. Where a way
+ * that has ended the keep and one that has not meet before an end, the
+ * ends that were used on the first are no longer good, and the walk is
+ * done again: in the worst case the keep ends where the round does, as it
+ * was written. The block made for the way past an `if` goes again when
+ * its end does. */
+static bool round_plain_type(const Iron_Type *t) {
+    return t && (iron_type_is_numeric(t) || t->kind == IRON_TYPE_BOOL);
+}
+
+/* A declared local that owns its value: its slot, or the value it was
+ * bound to (hir_to_lir.c, round_mark_owned). */
+static bool round_owned(const IronLIR_Instr *d) {
+    return d && d->round_keep == 0 && d->round_at == -1;
+}
+
+/* The instructions that compute a value and write it nowhere. */
+static bool round_writes_nothing(IronLIR_InstrKind k) {
+    static const IronLIR_InstrKind quiet[] = {
+        IRON_LIR_CONST_INT, IRON_LIR_CONST_FLOAT, IRON_LIR_CONST_BOOL, IRON_LIR_CONST_STRING,
+        IRON_LIR_CONST_NULL, IRON_LIR_ADD, IRON_LIR_SUB, IRON_LIR_MUL, IRON_LIR_DIV, IRON_LIR_MOD,
+        IRON_LIR_EQ, IRON_LIR_NEQ, IRON_LIR_LT, IRON_LIR_LTE, IRON_LIR_GT, IRON_LIR_GTE,
+        IRON_LIR_AND, IRON_LIR_OR, IRON_LIR_SHL, IRON_LIR_SHR, IRON_LIR_BAND, IRON_LIR_BOR,
+        IRON_LIR_BXOR, IRON_LIR_NEG, IRON_LIR_NOT, IRON_LIR_BNOT, IRON_LIR_LOAD, IRON_LIR_GET_FIELD,
+        IRON_LIR_GET_INDEX, IRON_LIR_CAST, IRON_LIR_IS_NULL, IRON_LIR_IS_NOT_NULL, IRON_LIR_FUNC_REF,
+        IRON_LIR_JUMP, IRON_LIR_BRANCH, IRON_LIR_SWITCH, IRON_LIR_RETURN,
+        /* a value made of its operands, in memory of its own */
+        IRON_LIR_INTERP_STRING, IRON_LIR_CONSTRUCT, IRON_LIR_ARRAY_LIT, IRON_LIR_SLICE,
+        IRON_LIR_ADDR_OF, IRON_LIR_PTR_LOAD, IRON_LIR_PTR_OFFSET, IRON_LIR_PTR_DIFF,
+        IRON_LIR_MAKE_CLOSURE, IRON_LIR_HEAP_ALLOC, IRON_LIR_RC_ALLOC,
+        /* a count */
+        IRON_LIR_RC_RETAIN, IRON_LIR_RC_RELEASE, IRON_LIR_WEAK_RC_RETAIN, IRON_LIR_WEAK_RC_RELEASE,
+        IRON_LIR_WEAK_RC_DOWNGRADE, IRON_LIR_WEAK_RC_UPGRADE,
+    };
+    for (size_t i = 0; i < sizeof(quiet) / sizeof(quiet[0]); i++)
+        if (quiet[i] == k) return true;
+    return false;
+}
+
+/* The slots of the function `v` was computed from: marked in `reads` when
+ * they can hold a pointer and are not owned by a declared local. With
+ * `by_callee` the write is made by code that was given the value: it
+ * copies what it stores (a parameter is a value of its own), so only a
+ * slot whose type can hold a view or a pointer gets the element as it
+ * was from it. Returns whether one was newly marked. */
+static bool round_mark_slots(IronLIR_Func *fn, IronLIR_ValueId v, bool by_callee, bool *reads,
+                             int *stamp, int gen, IronLIR_ValueId **stack) {
+    bool changed = false;
+    ptrdiff_t n = arrlen(fn->value_table);
+    arrsetlen(*stack, 0);
+    arrput(*stack, v);
+    while (arrlen(*stack) > 0) {
+        IronLIR_ValueId cur = arrpop(*stack);
+        if (cur == IRON_LIR_VALUE_INVALID || (ptrdiff_t)cur >= n || stamp[cur] == gen) continue;
+        stamp[cur] = gen;
+        IronLIR_Instr *d = fn->value_table[cur];
+        if (!d) continue;
+        if (d->kind == IRON_LIR_ALLOCA) {
+            /* A slot of the function itself: what a global or the
+             * caller's variable holds is not the round's to keep. */
+            if (!reads[cur] && !round_plain_type(d->alloca.alloc_type) && !round_owned(d) &&
+                !d->alloca.global_name && d->alloca.reference_param == 0 &&
+                (!by_callee || iron_type_may_borrow(d->alloca.alloc_type))) {
+                reads[cur] = true;
+                changed = true;
+            }
+            continue;
+        }
+        /* A handle read out of a slot and given on: what is written
+         * through it is written behind the handle, not in the slot. */
+        if (by_callee && d->kind == IRON_LIR_LOAD && d->load.ptr != IRON_LIR_VALUE_INVALID &&
+            (ptrdiff_t)d->load.ptr < n && fn->value_table[d->load.ptr] &&
+            fn->value_table[d->load.ptr]->kind == IRON_LIR_ALLOCA) {
+            const Iron_Type *at = fn->value_table[d->load.ptr]->alloca.alloc_type;
+            if (at && (at->kind == IRON_TYPE_RC || at->kind == IRON_TYPE_WEAK_RC || at->kind == IRON_TYPE_PTR))
+                continue;
+        }
+        IronLIR_Operands operands = iron_lir_operands(d);
+        IronLIR_ValueId op;
+        while (iron_lir_next_operand(&operands, &op)) arrput(*stack, op);
+    }
+    return changed;
+}
+
+/* Whether the instruction, one that may write, is given a pointer into
+ * the element as it was and may put it where no slot of the function
+ * names it: any write but a store straight into a slot, and any call (the
+ * receiver a call is given by address is a slot, not a pointer value). */
+static bool round_gives_pointer(IronLIR_Func *fn, const IronLIR_Instr *in, const bool *reads) {
+    ptrdiff_t n = arrlen(fn->value_table);
+    if (in->kind == IRON_LIR_STORE && in->store.ptr != IRON_LIR_VALUE_INVALID &&
+        (ptrdiff_t)in->store.ptr < n && fn->value_table[in->store.ptr] &&
+        fn->value_table[in->store.ptr]->kind == IRON_LIR_ALLOCA)
+        return false;
+    IronLIR_Operands operands = iron_lir_operands(in);
+    IronLIR_ValueId op;
+    while (iron_lir_next_operand(&operands, &op)) {
+        if (op == IRON_LIR_VALUE_INVALID || (ptrdiff_t)op >= n || !reads[op]) continue;
+        const IronLIR_Instr *d = fn->value_table[op];
+        if (!d || d->kind == IRON_LIR_ALLOCA) continue;
+        const Iron_Type *t = d->type;
+        if (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+        if (t && t->kind == IRON_TYPE_PTR) return true;
+    }
+    return false;
+}
+
+static bool round_instr_reads(IronLIR_Func *fn, const IronLIR_Instr *in, const bool *reads) {
+    ptrdiff_t n = arrlen(fn->value_table);
+    IronLIR_Operands operands = iron_lir_operands(in);
+    IronLIR_ValueId op;
+    while (iron_lir_next_operand(&operands, &op))
+        if (op != IRON_LIR_VALUE_INVALID && (ptrdiff_t)op < n && reads[op]) return true;
+    return false;
+}
+
+static void round_successors(const IronLIR_Instr *in, IronLIR_BlockId **succ) {
+    arrsetlen(*succ, 0);
+    if (in->kind == IRON_LIR_JUMP) {
+        arrput(*succ, in->jump.target);
+    } else if (in->kind == IRON_LIR_BRANCH) {
+        arrput(*succ, in->branch.then_block);
+        arrput(*succ, in->branch.else_block);
+    } else if (in->kind == IRON_LIR_SWITCH) {
+        arrput(*succ, in->sw.default_block);
+        for (int k = 0; k < in->sw.case_count; k++) arrput(*succ, in->sw.case_blocks[k]);
+    }
+}
+
+/* Whether, from the instruction after `at` in `blk` and before the round
+ * of the keep `id` is over, an instruction that reads the element as it
+ * was is reached (`target` NULL), or the instruction `target` is. */
+static bool round_reached(IronLIR_Func *fn, int id, IronLIR_Block *blk, int at, const bool *reads,
+                          const IronLIR_Instr *target) {
+    bool reached = false;
+    struct { IronLIR_BlockId key; bool value; } *seen = NULL;
+    struct { IronLIR_Block *blk; int from; } *work = NULL, item = { blk, at + 1 };
+    IronLIR_BlockId *succ = NULL;
+    arrput(work, item);
+    while (arrlen(work) > 0 && !reached) {
+        item = arrpop(work);
+        for (int ii = item.from; ii < item.blk->instr_count && !reached; ii++) {
+            IronLIR_Instr *in = item.blk->instrs[ii];
+            if (target && in == target) {
+                reached = true;
+                break;
+            }
+            if (in->round_keep == -id) {
+                if (in->round_at < 0) continue; /* another offered end */
+                break;                          /* a way out of the round */
+            }
+            if (in->round_keep == id && in->kind != IRON_LIR_ALLOCA) break; /* the next round */
+            if (!target && round_instr_reads(fn, in, reads)) {
+                reached = true;
+                break;
+            }
+            if (in->kind == IRON_LIR_RETURN) break;
+            if (in->kind != IRON_LIR_JUMP && in->kind != IRON_LIR_BRANCH && in->kind != IRON_LIR_SWITCH)
+                continue;
+            round_successors(in, &succ);
+            for (ptrdiff_t k = 0; k < arrlen(succ); k++) {
+                if (hmgeti(seen, succ[k]) >= 0) continue;
+                hmput(seen, succ[k], true);
+                IronLIR_Block *nb = find_block(fn, succ[k]);
+                if (!nb) { reached = true; break; }
+                item.blk = nb;
+                item.from = 0;
+                arrput(work, item);
+            }
+            break;
+        }
+    }
+    arrfree(succ);
+    arrfree(work);
+    hmfree(seen);
+    return reached;
+}
+
+enum { ROUND_KEPT = 1, ROUND_ENDED = 2 };
+typedef struct { int key; int value; } RoundGroupEntry;
+typedef struct { const IronLIR_Instr *key; int value; } RoundExitEntry;
+
+/* An offered end of a keep: its group, where its first instruction is,
+ * whether it is good, and the states it is reached in. */
+typedef struct {
+    int group;
+    IronLIR_Block *blk;
+    int at;
+    bool good;
+    int state;
+} RoundOffer;
+
+/* Walks the ways through the round of the keep `id` from the instruction
+ * after `at` in `start`, with the offers as they stand. Sets the state
+ * each offer and each end on a way out is reached in (`exits`: by
+ * instruction). Returns the first instruction, of an offer that is good
+ * or of a way out, that is reached both kept and ended; NULL when there
+ * is none. */
+static const IronLIR_Instr *round_walk(IronLIR_Func *fn, int id, IronLIR_Block *start, int at,
+                                       RoundOffer *offers, RoundGroupEntry *by_group,
+                                       RoundExitEntry **exits) {
+    struct { IronLIR_BlockId key; int value; } *in_state = NULL;
+    IronLIR_BlockId *work = NULL, *succ = NULL;
+    const IronLIR_Instr *clash = NULL;
+    for (ptrdiff_t i = 0; i < arrlen(offers); i++) offers[i].state = 0;
+    hmfree(*exits);
+    /* The start block is entered in the middle the first time. */
+    for (int pass = 0; pass == 0 || arrlen(work) > 0; pass++) {
+        IronLIR_Block *blk = start;
+        int from = at + 1, state = ROUND_KEPT;
+        if (pass > 0) {
+            IronLIR_BlockId bid = arrpop(work);
+            blk = find_block(fn, bid);
+            if (!blk) continue;
+            from = 0;
+            state = hmget(in_state, bid);
+        }
+        int last_group = 0;
+        for (int ii = from; ii < blk->instr_count; ii++) {
+            IronLIR_Instr *in = blk->instrs[ii];
+            if (in->round_keep == -id && in->round_at < 0) {
+                if (-in->round_at == last_group) continue;
+                last_group = -in->round_at;
+                ptrdiff_t gi = hmgeti(by_group, last_group);
+                if (gi < 0) continue;
+                RoundOffer *o = &offers[by_group[gi].value];
+                o->state |= state;
+                if (o->good) state = ROUND_ENDED;
+                continue;
+            }
+            last_group = 0;
+            if (in->round_keep == -id) {
+                /* A way out of the round: every instruction of its end. */
+                for (int jj = ii; jj < blk->instr_count && blk->instrs[jj]->round_keep == -id &&
+                                  blk->instrs[jj]->round_at > 0; jj++) {
+                    ptrdiff_t ei = hmgeti(*exits, blk->instrs[jj]);
+                    hmput(*exits, blk->instrs[jj], (ei >= 0 ? (*exits)[ei].value : 0) | state);
+                }
+                break;
+            }
+            if (in->round_keep == id && in->kind != IRON_LIR_ALLOCA) break; /* the next round */
+            if (in->kind == IRON_LIR_RETURN) break;
+            if (in->kind != IRON_LIR_JUMP && in->kind != IRON_LIR_BRANCH && in->kind != IRON_LIR_SWITCH)
+                continue;
+            round_successors(in, &succ);
+            for (ptrdiff_t k = 0; k < arrlen(succ); k++) {
+                ptrdiff_t si = hmgeti(in_state, succ[k]);
+                int old = si >= 0 ? in_state[si].value : 0;
+                if ((old | state) == old) continue;
+                hmput(in_state, succ[k], old | state);
+                arrput(work, succ[k]);
+            }
+            break;
+        }
+    }
+    for (ptrdiff_t i = 0; i < arrlen(offers) && !clash; i++)
+        if (offers[i].good && offers[i].state == (ROUND_KEPT | ROUND_ENDED))
+            clash = offers[i].blk->instrs[offers[i].at];
+    for (ptrdiff_t i = 0; i < hmlen(*exits) && !clash; i++)
+        if ((*exits)[i].value == (ROUND_KEPT | ROUND_ENDED)) clash = (*exits)[i].key;
+    arrfree(work);
+    arrfree(succ);
+    hmfree(in_state);
+    return clash;
+}
+
+/* The block of a way past an `if` whose end went (it was not chosen, or the
+ * whole keep was taken out): the branch goes straight on again. */
+static void round_drop_empty_edges(IronLIR_Func *fn) {
+    int kept_blocks = 0;
+    for (int bi = 0; bi < fn->block_count; bi++) {
+        IronLIR_Block *blk = fn->blocks[bi];
+        if (blk->label && strcmp(blk->label, "round_else") == 0 && blk->instr_count == 1 &&
+            blk->instrs[0]->kind == IRON_LIR_JUMP) {
+            IronLIR_BlockId to = blk->instrs[0]->jump.target;
+            for (int bj = 0; bj < fn->block_count; bj++) {
+                IronLIR_Block *from = fn->blocks[bj];
+                if (from == blk || from->instr_count == 0) continue;
+                IronLIR_Instr *term = from->instrs[from->instr_count - 1];
+                if (term->kind == IRON_LIR_BRANCH && term->branch.else_block == blk->id)
+                    term->branch.else_block = to;
+            }
+            arrfree(blk->instrs);
+            blk->instrs = NULL;
+            blk->instr_count = 0;
+            continue;
+        }
+        fn->blocks[kept_blocks++] = blk;
+    }
+    if (kept_blocks != fn->block_count) {
+        arrsetlen(fn->blocks, kept_blocks);
+        fn->block_count = kept_blocks;
+    }
+}
+
+void iron_lir_settle_round_ends(IronLIR_Module *module) {
+    if (!module) return;
+    for (int fi = 0; fi < module->func_count; fi++) {
+        IronLIR_Func *fn = module->funcs[fi];
+        if (fn->is_extern || fn->block_count == 0) continue;
+        /* The keeps that have offered ends. */
+        struct { int key; bool value; } *keeps = NULL;
+        for (int bi = 0; bi < fn->block_count; bi++)
+            for (int ii = 0; ii < fn->blocks[bi]->instr_count; ii++) {
+                IronLIR_Instr *in = fn->blocks[bi]->instrs[ii];
+                if (in->round_keep < 0 && in->round_at < 0) hmput(keeps, -in->round_keep, true);
+            }
+        if (hmlen(keeps) == 0) {
+            hmfree(keeps);
+            continue;
+        }
+        ptrdiff_t nvals = arrlen(fn->value_table);
+        bool *reads = (bool *)malloc((size_t)(nvals + 1) * sizeof(bool));
+        bool *named = (bool *)malloc((size_t)(nvals + 1) * sizeof(bool));
+        int *stamp = (int *)calloc((size_t)(nvals + 1), sizeof(int));
+        if (!reads || !named || !stamp) iron_oom_abort("lir_optimize.c:iron_lir_settle_round_ends");
+        IronLIR_ValueId *stack = NULL;
+        int gen = 0;
+        /* The instructions that go. */
+        struct { const IronLIR_Instr *key; bool value; } *gone = NULL;
+        for (ptrdiff_t ki = 0; ki < hmlen(keeps); ki++) {
+            int id = keeps[ki].key;
+            memset(reads, 0, (size_t)(nvals + 1) * sizeof(bool));
+            memset(named, 0, (size_t)(nvals + 1) * sizeof(bool));
+            int slots = 0; /* the slot of the variable and the slot of the index */
+            IronLIR_ValueId first_named = IRON_LIR_VALUE_INVALID;
+            /* The start of the keep: one run of one block. */
+            IronLIR_Block *start = NULL;
+            int start_at = -1;
+            bool one_run = true;
+            RoundOffer *offers = NULL;
+            RoundGroupEntry *by_group = NULL;
+            for (int bi = 0; bi < fn->block_count; bi++)
+                for (int ii = 0; ii < fn->blocks[bi]->instr_count; ii++) {
+                    IronLIR_Instr *in = fn->blocks[bi]->instrs[ii];
+                    if (in->kind == IRON_LIR_ALLOCA) {
+                        if ((in->round_at == id || in->round_keep == id) &&
+                            in->id != IRON_LIR_VALUE_INVALID && (ptrdiff_t)in->id < nvals) {
+                            reads[in->id] = true;
+                            named[in->id] = in->round_at == id;
+                            if (in->round_at == id) {
+                                slots++;
+                                if (first_named == IRON_LIR_VALUE_INVALID || in->id < first_named)
+                                    first_named = in->id;
+                            }
+                        }
+                        continue;
+                    }
+                    if (in->round_keep == -id && in->round_at < 0) {
+                        if (hmgeti(by_group, -in->round_at) < 0) {
+                            RoundOffer o = { -in->round_at, fn->blocks[bi], ii, false, 0 };
+                            hmput(by_group, o.group, (int)arrlen(offers));
+                            arrput(offers, o);
+                        }
+                        continue;
+                    }
+                    if (in->round_keep != id) continue;
+                    if (start && (start != fn->blocks[bi] || start_at != ii - 1)) one_run = false;
+                    start = fn->blocks[bi];
+                    start_at = ii;
+                    if (in->id != IRON_LIR_VALUE_INVALID && (ptrdiff_t)in->id < nvals) reads[in->id] = true;
+                    IronLIR_Operands operands = iron_lir_operands(in);
+                    IronLIR_ValueId op;
+                    while (iron_lir_next_operand(&operands, &op))
+                        if (op != IRON_LIR_VALUE_INVALID && (ptrdiff_t)op < nvals) {
+                            IronLIR_Instr *d = fn->value_table[op];
+                            /* not the functions the keep calls */
+                            if (d && d->kind != IRON_LIR_FUNC_REF) reads[op] = true;
+                        }
+                }
+            /* Without both slots (a function already in SSA form) the
+             * reads of the variable cannot all be named, and without one
+             * start the ways through the round cannot be walked: the keep
+             * lasts for the round. */
+            bool settle = slots == 2 && start && one_run;
+            bool escapes = false;
+            for (bool changed = settle; changed;) {
+                changed = false;
+                for (int bi = 0; bi < fn->block_count; bi++)
+                    for (int ii = 0; ii < fn->blocks[bi]->instr_count; ii++) {
+                        IronLIR_Instr *in = fn->blocks[bi]->instrs[ii];
+                        if (in->kind == IRON_LIR_ALLOCA || !round_instr_reads(fn, in, reads)) continue;
+                        if (in->id != IRON_LIR_VALUE_INVALID && (ptrdiff_t)in->id < nvals && !reads[in->id] &&
+                            !round_owned(in) &&
+                            (!round_plain_type(in->type) ||
+                             (in->kind == IRON_LIR_LOAD && in->load.ptr != IRON_LIR_VALUE_INVALID &&
+                              (ptrdiff_t)in->load.ptr < nvals && named[in->load.ptr]))) {
+                            reads[in->id] = true;
+                            changed = true;
+                        }
+                        /* What it may write the value to. */
+                        if (round_writes_nothing(in->kind)) continue;
+                        /* A pointer into the element written anywhere but
+                         * straight into a slot (a field behind a handle, a
+                         * callee that may keep it) can be read back by
+                         * code that names no local: the keep lasts for the
+                         * round. */
+                        if (round_gives_pointer(fn, in, reads)) escapes = true;
+                        if (in->kind == IRON_LIR_STORE) {
+                            if (round_mark_slots(fn, in->store.ptr, false, reads, stamp, ++gen, &stack))
+                                changed = true;
+                            continue;
+                        }
+                        IronLIR_Operands operands = iron_lir_operands(in);
+                        IronLIR_ValueId op;
+                        while (iron_lir_next_operand(&operands, &op))
+                            if (round_mark_slots(fn, op, in->kind == IRON_LIR_CALL, reads, stamp, ++gen,
+                                                 &stack))
+                                changed = true;
+                    }
+            }
+            if (escapes) settle = false;
+            /* A slot made before the loop that got such a value is read
+             * after the round. */
+            for (IronLIR_ValueId v = 1; settle && v < first_named && (ptrdiff_t)v < nvals; v++) {
+                IronLIR_Instr *d = fn->value_table[v];
+                if (d && d->kind == IRON_LIR_ALLOCA && reads[v] && d->round_keep != id) settle = false;
+            }
+            for (ptrdiff_t oi = 0; settle && oi < arrlen(offers); oi++)
+                offers[oi].good = !round_reached(fn, id, offers[oi].blk, offers[oi].at, reads, NULL);
+            RoundExitEntry *exits = NULL;
+            while (settle) {
+                const IronLIR_Instr *clash = round_walk(fn, id, start, start_at, offers, by_group, &exits);
+                if (!clash) break;
+                /* The ends used on a way to it are no longer good. */
+                bool dropped = false;
+                for (ptrdiff_t oi = 0; oi < arrlen(offers); oi++) {
+                    if (!offers[oi].good || !(offers[oi].state & ROUND_KEPT)) continue;
+                    if (offers[oi].blk->instrs[offers[oi].at] == clash ||
+                        !round_reached(fn, id, offers[oi].blk, offers[oi].at, reads, clash))
+                        continue;
+                    offers[oi].good = false;
+                    dropped = true;
+                }
+                if (!dropped) settle = false;
+            }
+            for (int bi = 0; bi < fn->block_count; bi++)
+                for (int ii = 0; ii < fn->blocks[bi]->instr_count; ii++) {
+                    IronLIR_Instr *in = fn->blocks[bi]->instrs[ii];
+                    if (in->round_keep != -id || in->round_at == 0) continue;
+                    if (in->round_at < 0) {
+                        ptrdiff_t gi = hmgeti(by_group, -in->round_at);
+                        RoundOffer *o = gi >= 0 ? &offers[by_group[gi].value] : NULL;
+                        if (!settle || !o || !o->good || o->state != ROUND_KEPT) hmput(gone, in, true);
+                    } else if (settle) {
+                        ptrdiff_t ei = hmgeti(exits, in);
+                        if (ei >= 0 && exits[ei].value == ROUND_ENDED) hmput(gone, in, true);
+                    }
+                }
+            hmfree(exits);
+            hmfree(by_group);
+            arrfree(offers);
+        }
+        for (int bi = 0; bi < fn->block_count; bi++) {
+            IronLIR_Block *blk = fn->blocks[bi];
+            int n = 0;
+            for (int ii = 0; ii < blk->instr_count; ii++) {
+                IronLIR_Instr *in = blk->instrs[ii];
+                if (in->round_keep < 0 && hmgeti(gone, in) >= 0) continue;
+                blk->instrs[n++] = in;
+            }
+            if (n != blk->instr_count) {
+                arrsetlen(blk->instrs, n);
+                blk->instr_count = n;
+            }
+        }
+        round_drop_empty_edges(fn);
+        hmfree(gone);
+        hmfree(keeps);
+        arrfree(stack);
+        free(reads);
+        free(named);
+        free(stamp);
+    }
+}
+
+void iron_lir_prune_round_keeps(IronLIR_Module *module) {
+    if (!module) return;
+    IronLIR_SharedChangeEntry *shared = NULL;
+    bool computed = false;
+    for (int fi = 0; fi < module->func_count; fi++) {
+        IronLIR_Func *fn = module->funcs[fi];
+        if (fn->is_extern || fn->block_count == 0) continue;
+        /* The last instruction of the start of each keep. */
+        typedef struct { IronLIR_Block *blk; int at; } RoundStart;
+        struct { int key; RoundStart value; } *starts = NULL;
+        for (int bi = 0; bi < fn->block_count; bi++) {
+            IronLIR_Block *blk = fn->blocks[bi];
+            for (int ii = 0; ii < blk->instr_count; ii++) {
+                IronLIR_Instr *in = blk->instrs[ii];
+                if (in->round_keep <= 0 || in->kind == IRON_LIR_ALLOCA) continue;
+                ptrdiff_t si = hmgeti(starts, in->round_keep);
+                /* The start is one run of one block. */
+                if (si >= 0 && (starts[si].value.blk != blk || starts[si].value.at != ii - 1)) {
+                    starts[si].value.blk = NULL;
+                    continue;
+                }
+                RoundStart st = { blk, ii };
+                hmput(starts, in->round_keep, st);
+            }
+        }
+        struct { int key; bool value; } *dead = NULL;
+        for (ptrdiff_t si = 0; si < hmlen(starts); si++) {
+            int id = starts[si].key;
+            if (!starts[si].value.blk) continue;
+            if (!computed) {
+                shared = iron_lir_shared_change_compute(module);
+                computed = true;
+            }
+            bool may = false, ended_once = false;
+            struct { IronLIR_BlockId key; bool value; } *seen = NULL;
+            struct { IronLIR_Block *blk; int from; } *work = NULL,
+                item = { starts[si].value.blk, starts[si].value.at + 1 };
+            arrput(work, item);
+            while (arrlen(work) > 0 && !may) {
+                item = arrpop(work);
+                bool ended = false;
+                for (int ii = item.from; ii < item.blk->instr_count && !may; ii++) {
+                    IronLIR_Instr *in = item.blk->instrs[ii];
+                    if (in->round_keep == -id) {
+                        ended = ended_once = true;
+                        break;
+                    }
+                    if (in->round_keep == id ||
+                        (!round_quiet_call(fn, in) &&
+                         iron_lir_instr_changes_shared(module, fn, in, shared, true))) {
+                        may = true;
+                        break;
+                    }
+                    if (in->kind == IRON_LIR_RETURN) {
+                        may = true;
+                        break;
+                    }
+                    if (in->kind != IRON_LIR_JUMP && in->kind != IRON_LIR_BRANCH &&
+                        in->kind != IRON_LIR_SWITCH)
+                        continue;
+                    IronLIR_BlockId *succ = NULL;
+                    if (in->kind == IRON_LIR_JUMP) {
+                        arrput(succ, in->jump.target);
+                    } else if (in->kind == IRON_LIR_BRANCH) {
+                        arrput(succ, in->branch.then_block);
+                        arrput(succ, in->branch.else_block);
+                    } else {
+                        arrput(succ, in->sw.default_block);
+                        for (int k = 0; k < in->sw.case_count; k++) arrput(succ, in->sw.case_blocks[k]);
+                    }
+                    for (ptrdiff_t k = 0; k < arrlen(succ); k++) {
+                        if (hmgeti(seen, succ[k]) >= 0) continue;
+                        hmput(seen, succ[k], true);
+                        IronLIR_Block *nb = find_block(fn, succ[k]);
+                        if (!nb) { may = true; break; }
+                        item.blk = nb;
+                        item.from = 0;
+                        arrput(work, item);
+                    }
+                    arrfree(succ);
+                    ended = true;
+                    break;
+                }
+                if (!ended) may = true;
+            }
+            arrfree(work);
+            hmfree(seen);
+            if (may || !ended_once) continue;
+            /* No value of the keep is read outside it. */
+            struct { IronLIR_ValueId key; bool value; } *made = NULL;
+            for (int bi = 0; bi < fn->block_count; bi++)
+                for (int ii = 0; ii < fn->blocks[bi]->instr_count; ii++) {
+                    IronLIR_Instr *in = fn->blocks[bi]->instrs[ii];
+                    if ((in->round_keep == id || in->round_keep == -id) && in->id != IRON_LIR_VALUE_INVALID)
+                        hmput(made, in->id, true);
+                }
+            for (int bi = 0; bi < fn->block_count && !may; bi++)
+                for (int ii = 0; ii < fn->blocks[bi]->instr_count && !may; ii++) {
+                    IronLIR_Instr *in = fn->blocks[bi]->instrs[ii];
+                    if (in->round_keep == id || in->round_keep == -id) continue;
+                    IronLIR_Operands operands = iron_lir_operands(in);
+                    IronLIR_ValueId op;
+                    while (iron_lir_next_operand(&operands, &op))
+                        if (hmgeti(made, op) >= 0) { may = true; break; }
+                }
+            hmfree(made);
+            if (!may) {
+                hmput(dead, id, true);
+                hmput(dead, -id, true);
+            }
+        }
+        hmfree(starts);
+        if (hmlen(dead) > 0) {
+            for (int bi = 0; bi < fn->block_count; bi++) {
+                IronLIR_Block *blk = fn->blocks[bi];
+                int n = 0;
+                for (int ii = 0; ii < blk->instr_count; ii++) {
+                    IronLIR_Instr *in = blk->instrs[ii];
+                    if (in->round_keep != 0 && hmgeti(dead, in->round_keep) >= 0) continue;
+                    blk->instrs[n++] = in;
+                }
+                if (n != blk->instr_count) {
+                    arrsetlen(blk->instrs, n);
+                    blk->instr_count = n;
+                }
+            }
+            round_drop_empty_edges(fn);
+        }
+        hmfree(dead);
+    }
+    iron_lir_shared_change_free(shared);
 }
 
 /* ── Match subject holds (#1994) ──────────────────────────────────────────

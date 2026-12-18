@@ -1,0 +1,42 @@
+-- #2287: a view of a list the element owns is bound in the round, a
+-- function value replaces the element, and the view is read after it. The
+-- checker does not follow the function value, so the program is accepted
+-- in every mode. The keep of the round lasts until the view can no longer
+-- be read (a local that got a value read from the loop variable reads the
+-- element as the round found it), so the replacement stops at the pin
+-- instead of leaving the view naming a freed buffer.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Row {
+    var label: String
+    var cells: [String]
+    init(i: Int) {
+        self.label = name(i)
+        self.cells = [name(i + 10), name(i + 20)]
+    }
+}
+func tail(v: View[String]) -> String { return v[1] }
+object Sheet {
+    var rows: [Row]
+    var hook: func() -> Void
+    init() {
+        self.rows = [Row(1), Row(2)]
+        self.hook = func() {}
+    }
+    func show() {
+        for r in self.rows {
+            val v = r.cells.view()
+            println(r.label)
+            self.hook()
+            println(tail(v))
+        }
+    }
+}
+var sheet = Sheet()
+func redo_rows() {
+    sheet.rows[0] = Row(5)
+}
+func main() {
+    sheet.show()
+    sheet.hook = redo_rows
+    sheet.show()
+}

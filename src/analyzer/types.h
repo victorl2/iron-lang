@@ -327,6 +327,11 @@ bool iron_type_stores_held_place(const Iron_Type *t);
 /* As above, and also inside a list, a map or a set: a copy
  * of `t` would copy an interface value (#1523). */
 bool iron_type_held_interface(const Iron_Type *t);
+/* Whether a value of this type can hold a view of, or a pointer into,
+ * memory it does not own: false for a type made of numbers, Strings,
+ * handles, function values, interface values, and objects, tuples,
+ * optionals, enums and lists of these. */
+bool iron_type_may_borrow(const Iron_Type *t);
 bool iron_type_map_value_lends(const Iron_Type *t);
 /* A type that owns a list buffer or a hash table, directly or through
  * object fields (the E0328 rule, list_ownership.c): copying its bytes

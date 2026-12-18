@@ -1152,6 +1152,67 @@ bool iron_type_held_interface(const Iron_Type *t) {
     return holds_interface(t, path, 0, true);
 }
 
+/* Whether a value of this type can hold a view of, or a pointer into,
+ * memory it does not own. A local of a type that cannot owns what it
+ * holds: a binding and an assignment copy (a count for a String, a
+ * handle or a function value; a list is never duplicated implicitly,
+ * E0328), and a view is
+ * stored in no field, tuple, optional, list or closure (E0369). What is
+ * left is a view and a pointer, and a type that is not looked into counts
+ * as one that can (iron_lir_settle_round_ends). */
+static bool may_borrow_in(const Iron_Type *t, const Iron_Type **path, int depth) {
+    if (!t || depth >= 32) return true;
+    if (iron_type_is_numeric(t) || t->kind == IRON_TYPE_BOOL || t->kind == IRON_TYPE_STRING) return false;
+    /* A function value owns what it captured, by a count (a closure
+     * captures no view, E0369, and no list it would have to duplicate,
+     * E0328). */
+    if (t->kind == IRON_TYPE_FUNC) return false;
+    /* An interface value owns the value of its implementor. */
+    if (t->kind == IRON_TYPE_INTERFACE) return false;
+    /* A type that contains itself adds nothing the first visit misses. */
+    for (int i = 0; i < depth; i++)
+        if (path[i] == t) return false;
+    path[depth] = t;
+    if (t->kind == IRON_TYPE_NULLABLE) return may_borrow_in(t->nullable.inner, path, depth + 1);
+    if (t->kind == IRON_TYPE_ARRAY) return may_borrow_in(t->array.elem, path, depth + 1);
+    if (t->kind == IRON_TYPE_RC) return may_borrow_in(t->rc.inner, path, depth + 1);
+    if (t->kind == IRON_TYPE_WEAK_RC) return may_borrow_in(t->weak_rc.inner, path, depth + 1);
+    if (t->kind == IRON_TYPE_TUPLE) {
+        for (int i = 0; i < t->tuple.elem_count; i++)
+            if (may_borrow_in(t->tuple.elem_types[i], path, depth + 1)) return true;
+        return false;
+    }
+    if (t->kind == IRON_TYPE_ENUM) {
+        if (!t->enu.decl) return true;
+        if (!t->enu.decl->has_payloads) return false;
+        if (!t->enu.variant_payload_types) return true;
+        for (int v = 0; v < t->enu.decl->variant_count; v++) {
+            Iron_EnumVariant *ev = (Iron_EnumVariant *)t->enu.decl->variants[v];
+            if (!ev || ev->payload_count == 0) continue;
+            if (!t->enu.variant_payload_types[v]) return true;
+            for (int k = 0; k < ev->payload_count; k++)
+                if (may_borrow_in(t->enu.variant_payload_types[v][k], path, depth + 1)) return true;
+        }
+        return false;
+    }
+    if (t->kind == IRON_TYPE_OBJECT) {
+        Iron_ObjectDecl *od = t->object.decl;
+        if (!od) return true;
+        for (int i = 0; i < od->field_count; i++) {
+            Iron_Field *f = (Iron_Field *)od->fields[i];
+            Iron_Type *ft = f ? (f->resolved_type ? f->resolved_type : f->field_type_cached) : NULL;
+            if (may_borrow_in(ft, path, depth + 1)) return true;
+        }
+        return false;
+    }
+    return true;
+}
+
+bool iron_type_may_borrow(const Iron_Type *t) {
+    const Iron_Type *path[32];
+    return may_borrow_in(t, path, 0);
+}
+
 bool iron_type_map_value_lends(const Iron_Type *t) {
     return iron_type_held_interface(t) || iron_type_held_nocopy_part(t) != NULL;
 }

@@ -1,0 +1,233 @@
+-- #2287: the keep of a `for` variable ends where the round is done with
+-- it. Each loop here reads the variable, or binds a copy of a part of it,
+-- and then runs a function value that replaces the element. The variable
+-- is not read after the change, so every mode accepts the loop and it ran
+-- before the keep existed. The element owns a list, which is kept by a
+-- pin: a pin held to the end of the round would stop the replacement.
+-- The keep ends after the last read of the variable on every way through
+-- the round (in the body, in the arms of an `if` and a `match`, before
+-- `continue`, `break` and `return`), so these run as they did, and the
+-- lists are free to change after the loop.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+enum State { Open, Filled(String) }
+object Cell {
+    var v: String
+    var f: func() -> Void
+    init(v: String) {
+        self.v = v
+        self.f = func() {}
+    }
+}
+interface Sink {
+    func put(s: String) -> Void
+}
+object Out impl Sink {
+    var n: Int
+    init() { self.n = 0 }
+    func put(s: String) -> Void { self.n += s.len() }
+}
+object Row {
+    var label: String
+    var cells: [String]
+    var opt: String?
+    var h: shared Cell
+    var state: State
+    init(i: Int) {
+        self.label = name(i)
+        self.cells = [name(i + 10), name(i + 20)]
+        self.opt = name(i + 30)
+        self.h = shared Cell(name(i + 40))
+        self.state = State.Filled(name(i + 50))
+    }
+}
+object Sheet {
+    var rows: [Row]
+    var watch: [String]
+    var hook: func() -> Void
+    var n: Int
+    init() {
+        self.rows = [Row(1), Row(2), Row(3)]
+        self.watch = [name(91), name(92)]
+        self.hook = func() {}
+        self.n = 0
+    }
+    func after() {
+        self.rows[0].cells.push("after")
+        self.rows[1].cells = [name(70)]
+        println("after {self.rows[0].cells.len()} {self.rows[1].cells.len()} {self.n}")
+    }
+    func read_then_change() {
+        for r in self.rows {
+            println("{r.cells[1]}")
+            self.hook()
+        }
+        self.after()
+    }
+    func copies_bound() {
+        for r in self.rows {
+            val s = r.label
+            val k = r.cells.len()
+            val c = r.cells.copy()
+            val h = r.h
+            val o = r.opt
+            self.hook()
+            println("{s.upper()} {k} {c[1]} {h.v}")
+            if o != null { println(o) }
+        }
+        self.after()
+    }
+    func between_changes() {
+        for r in self.rows {
+            self.n += 1
+            println("{r.cells[0]}")
+            self.hook()
+            self.n += 1
+            self.hook()
+        }
+        self.after()
+    }
+    func inner_loop() {
+        for r in self.rows {
+            for c in r.cells { println(c) }
+            self.hook()
+        }
+        self.after()
+    }
+    func in_condition() {
+        for r in self.rows {
+            if r.cells.len() > 1 { self.hook() }
+            self.n += 1
+        }
+        self.after()
+    }
+    func in_if_body() {
+        for r in self.rows {
+            if self.n >= 0 {
+                println("{r.cells[1]}")
+                self.hook()
+            }
+        }
+        self.after()
+    }
+    func in_else_body() {
+        for r in self.rows {
+            if self.n < 0 {
+                self.n += 1
+            } else {
+                println("{r.cells[0]}")
+                self.hook()
+            }
+            self.n += 1
+        }
+        self.after()
+    }
+    func in_match_arm() {
+        for r in self.rows {
+            match r.state {
+                State.Filled(note) -> {
+                    println(note)
+                    self.hook()
+                }
+                State.Open -> {}
+            }
+            self.n += 1
+        }
+        self.after()
+    }
+    func captured() {
+        var last = ""
+        val report = func() { println(last) }
+        for r in self.rows {
+            last = r.label
+            self.hook()
+        }
+        report()
+        self.after()
+    }
+    func through_interface() {
+        var out: Sink = Out()
+        for r in self.rows {
+            out.put(r.label)
+            self.hook()
+        }
+        self.after()
+    }
+    func outer_variable() {
+        for w in self.watch {
+            for r in self.rows {
+                println("{w} {r.label}")
+                self.hook()
+            }
+        }
+        self.after()
+    }
+    func leaves_early() {
+        for r in self.rows {
+            println("{r.cells[1]}")
+            self.n += 1
+            if self.n % 2 == 0 { continue }
+            self.hook()
+            if self.n > 4 { break }
+            self.n += 1
+        }
+        self.after()
+    }
+    func leaves_before() {
+        for r in self.rows {
+            if self.n > 1 { break }
+            println("{r.cells[1]}")
+            self.n += 1
+            self.hook()
+        }
+        self.after()
+    }
+    func returns_after() {
+        for r in self.rows {
+            println("{r.cells[1]}")
+            self.hook()
+            if self.n > 0 { return }
+            self.n += 1
+        }
+    }
+}
+var sheet = Sheet()
+func redo_rows() {
+    sheet.rows[0] = Row(5)
+    sheet.rows[1] = Row(6)
+    sheet.rows[2] = Row(7)
+}
+func fresh() {
+    sheet = Sheet()
+    sheet.hook = redo_rows
+}
+func main() {
+    fresh()
+    sheet.read_then_change()
+    fresh()
+    sheet.copies_bound()
+    fresh()
+    sheet.between_changes()
+    fresh()
+    sheet.inner_loop()
+    fresh()
+    sheet.in_condition()
+    fresh()
+    sheet.in_if_body()
+    fresh()
+    sheet.in_else_body()
+    fresh()
+    sheet.in_match_arm()
+    fresh()
+    sheet.captured()
+    fresh()
+    sheet.through_interface()
+    fresh()
+    sheet.outer_variable()
+    fresh()
+    sheet.leaves_early()
+    fresh()
+    sheet.leaves_before()
+    fresh()
+    sheet.returns_after()
+    sheet.after()
+}

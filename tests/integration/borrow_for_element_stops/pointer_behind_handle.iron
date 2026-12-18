@@ -1,0 +1,54 @@
+-- Default build only: with the checker this is E0378.
+-- #2287: a pointer to a part of the loop variable is stored behind a
+-- handle, a function value replaces the element, and the pointer is read
+-- back through the handle in the same round. No local of the round names
+-- the pointer any more, so where the keep could end cannot be told: a
+-- pointer into the element written anywhere but straight into a local
+-- makes the keep last for the round, and the replacement stops at the
+-- pin instead of leaving the pointer naming freed memory.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Tick {
+    var px: String
+    init(i: Int) { self.px = name(i + 30) }
+}
+object Slot {
+    var p: ?*Tick
+    init() { self.p = null }
+}
+object Order {
+    var sym: String
+    var last: Tick
+    var fills: [Int]
+    init(i: Int) {
+        self.sym = name(i)
+        self.last = Tick(i)
+        self.fills = [i]
+    }
+}
+object Book {
+    var orders: [Order]
+    var on_fill: func(Int) -> Void
+    init() {
+        self.orders = [Order(1), Order(2)]
+        self.on_fill = func(i: Int) {}
+    }
+    func sweep() {
+        val sl = shared Slot()
+        var i = 0
+        for o in self.orders {
+            sl.p = o.last
+            self.on_fill(i)
+            val q = sl.p
+            if q != null { println(q.px) }
+            sl.p = null
+            i += 1
+        }
+    }
+}
+var book = Book()
+func archive(i: Int) { book.orders[i] = Order(i + 20) }
+func main() {
+    book.on_fill = archive
+    book.sweep()
+    println(book.orders[0].sym)
+}

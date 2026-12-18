@@ -1,0 +1,31 @@
+-- #2287: the element is itself a list, and a function value run in the
+-- round replaces it. The checker does not follow the function value, so
+-- the program is accepted in every mode. A list is never copied
+-- implicitly: the round pins its buffer, so the replacement stops the
+-- program with the pin's panic instead of leaving the loop variable
+-- naming a freed buffer.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Sheet {
+    var rows: [[String]]
+    var hook: func() -> Void
+    init() {
+        self.rows = [[name(1), name(2)], [name(3), name(4)]]
+        self.hook = func() {}
+    }
+    func show() {
+        for r in self.rows {
+            println("{r.len()}")
+            self.hook()
+            println("{r[1]}")
+        }
+    }
+}
+var sheet = Sheet()
+func redo_rows() {
+    sheet.rows[0] = [name(5), name(6)]
+}
+func main() {
+    sheet.show()
+    sheet.hook = redo_rows
+    sheet.show()
+}

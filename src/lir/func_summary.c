@@ -287,7 +287,9 @@ IronLIR_FuncSummaryEntry *iron_lir_compute_func_summaries(IronLIR_Module *module
                      * place's own count in between, and that is counted
                      * where it happens. */
                     if (callee && (strcmp(callee, "$lent_pin") == 0 ||
-                                   strcmp(callee, "$lent_unpin") == 0))
+                                   strcmp(callee, "$lent_unpin") == 0 ||
+                                   strcmp(callee, "$lent_pin_round") == 0 ||
+                                   strcmp(callee, "$lent_unpin_round") == 0))
                         continue;
                     /* Taking the hold of a match subject, and moving one
                      * along with a replaced element, frees nothing (#1994);

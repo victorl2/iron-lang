@@ -1,0 +1,40 @@
+-- #2287: the element owns a list, and a function value run in the round
+-- replaces the element. The checker does not follow the function value,
+-- so the program is accepted in every mode. A list is never copied
+-- implicitly: the round keeps what the element owns, the Strings by a
+-- count and the buffer of the list by a pin, so the replacement stops the
+-- program with the pin's panic instead of leaving the loop variable
+-- naming a freed buffer.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Row {
+    var label: String
+    var cells: [String]
+    init(i: Int) {
+        self.label = name(i)
+        self.cells = [name(i + 10), name(i + 20)]
+    }
+}
+object Sheet {
+    var rows: [Row]
+    var hook: func() -> Void
+    init() {
+        self.rows = [Row(1), Row(2)]
+        self.hook = func() {}
+    }
+    func show() {
+        for r in self.rows {
+            println("{r.label.upper()} {r.cells.len()}")
+            self.hook()
+            println("{r.cells[1]}")
+        }
+    }
+}
+var sheet = Sheet()
+func redo_rows() {
+    sheet.rows[0] = Row(5)
+}
+func main() {
+    sheet.show()
+    sheet.hook = redo_rows
+    sheet.show()
+}

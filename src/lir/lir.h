@@ -221,6 +221,20 @@ struct IronLIR_Instr {
     IronLIR_ValueId     id;       /* 0 = instruction produces no value (store, jump, etc.) */
     Iron_Type         *type;     /* result type; NULL for void-result instructions */
     Iron_Span          span;     /* source location -- carried from AST node */
+    /* The keep of a `for` variable for the round this instruction belongs
+     * to (hir_to_lir.c, keep_for_round): its number in the function,
+     * positive on what starts the keep and negative on what ends it. 0 on
+     * every other instruction. Read by iron_lir_prune_round_keeps only. */
+    int                round_keep;
+    /* On an instruction that ends a keep (negative round_keep): 1 when it
+     * is written on a way out of the round, and minus the number of its
+     * group when it is an end offered inside the round (hir_to_lir.c,
+     * round_offer_end). On an IRON_LIR_ALLOCA: the number of the keep
+     * whose loop variable, or whose index, the slot is; -1 for the slot of
+     * a declared local that owns its value. On any other instruction
+     * without a round_keep: -1 when it is the value such a local was bound
+     * to (round_mark_owned). Read by iron_lir_settle_round_ends only. */
+    int                round_at;
 
     union {
         /* IRON_LIR_CONST_INT */
