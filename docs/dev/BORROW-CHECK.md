@@ -4493,9 +4493,9 @@ counted parts the round retained; that the block has run by then is
 program).
 
 `tests/integration/for_round/matrix.py` has the kinds `boxed`, `token`,
-`named`, `res`, `ifbox`, `boxshape` and `slot` for it: 1296 programs, of
-which 1260 read what the model says and 36 stop at the pin; with the
-compiler from before the change 540 of them made a memory error or read
+`named`, `res`, `ifbox`, `boxshape` and `slot` for it: 1928 programs, of
+which 1872 read what the model says and 56 stop at the pin; with the
+compiler from before the change 804 of them made a memory error or read
 another value.
 
 *Which rounds pay.* Every loop over a list or a view whose element owns
