@@ -8959,7 +8959,8 @@ the functions that hand them on. Only memory that the two names really
 share counts. A parameter that is not `var`, like the receiver of a
 `readonly` or `pure` method, has its own copy of the fields of the value
 and of a fixed array or a bounded vector in them, taken when the call is
-made, and shares the elements of a list and what lies behind a handle. So
+made, and shares the elements of a list and what lies behind a handle; a
+value that is or holds a `nocopy` value is never copied. So
 `b.run(b)` is accepted when `xs` is a `[Int; 8]` and the parameter is not
 `var`, and rejected when `xs` is a list or the parameter is `var`. Give
 the call a copy (`b.run(b.copy())`) for the value it only reads.

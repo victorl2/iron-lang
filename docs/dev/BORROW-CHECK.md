@@ -2895,8 +2895,8 @@ indexes differ at a step, `len()`), and the call is `E0208` when none
 holds. When they have two roots that the caller's callers can name, the
 pair is a fact of the caller, so it reaches the call that makes the two
 one however many functions hand the value on (`check_turn_facts`: every
-call of the program, again until no function gains a fact; it runs only
-when some parallel `for` gave a fact).
+call of the program once, then a worklist; it runs only when some
+parallel `for` gave a fact).
 
 ```
 error[E0208]: cannot call 'B.run' here: its receiver and its parameter 'o' reach one value in this call ('b'), and its parallel for writes 'self.xs[i]' in every turn while it uses 'o.xs[0]': another turn may be writing what that reaches (E0208)
@@ -2920,20 +2920,60 @@ prints what a parameter sees after the receiver changed, so a change of
 the calling convention fails a test before it makes the rule wrong, and
 `test_borrow_tsan` runs it.
 
+**What is never copied.** A value that is or holds a `nocopy` value
+(`iron_type_nocopy_part`) is given by address whatever the parameter
+says, and a view is the place it is of, so neither starts a copy
+(`turn_ref_root`). A pointer argument is the place it was given the
+address of; when the function reads the pointee into a parameter of its
+own callee, that callee's copy counts.
+
+**A copy of the written element.** The copy a parameter holds of the
+element the turns write is apart from it only when the element owns no
+storage: `self.rows[i] = o.rows[0]` with rows of `[Int]` copies a list
+another turn is replacing. So a use that ends at or under the written
+element, of a type that owns storage (`owns`), reaches it even from a
+copy, and so does a use that leaves its copy by a heap step below the
+end of the written path. `len()` reads no element and stays apart.
+
+**Places through calls.** `xs.get(k)` is `xs[k]` with its literal kept,
+also in the middle of a place (`rows.get(1).xs`); a slice or `as_view`
+of a view is the view with its indexes forgotten (`sliced`), since the
+slice renumbers them. No `E0208` is given at a call that already has an
+`E0328` inside its span: the two say the same thing and the second names
+the fix.
+
 **Recursion.** A function that calls itself with a longer place each
-time has a fact for every path. Past 32 facts a new fact of a function
-is kept by its first four steps with no literal index, and past 128 by
-its roots: fewer things are known apart, never more, and the facts of a
-function are bounded, so the rounds end.
+time has a fact for every path. The facts of one pair (the same write and
+the same use of one loop) are counted per function: past 8 a new one is
+kept by its first four steps, literal indexes kept, and marked `wild`
+(it reaches whatever lies below); past 32 by its roots alone. Fewer
+things are known apart, never more, and the facts of a function are
+bounded. A place has at most 24 steps (`TURN_REF_MAX`), cut the same
+way. The facts are spread by a worklist over the call edges
+(`TurnEdge`): an edge is placed again only when its callee gained a fact
+since (`done`), so a chain of 3000 functions takes 0.35 s where a round
+over every call took 23 s.
+
+**The model.** `thread_fuzz.py --twins` writes the trees of `--elements`
+with every plain list in a `Slots` object and each parallel loop of
+`main` in a function or a method called with the list under two names
+(`TWIN_SHAPES`: the receiver and a parameter, the receiver and its list,
+two list parameters, a list and its object, through a wrapper, and one
+name as the control). It has its own random stream, so no program of
+another writing changes. On main it finds the hole in 7 of the first
+300 seeds.
 
 **Not closed here**, each accepted before and after, with an issue:
-a call through a function value (`val f = run; f(g)`); two bindings of
-one object behind a handle or a pointer given to one call
-(`h.run(h2)`, which the thread rule reports in the checked modes); a
-second name the function makes itself before the loop (a pointer, a view
-kept in a `val`: #2329, #2323). One over-rejection is known: an argument
-whose type holds a fixed array of values that own memory is copied in
-depth by the compiled call, which the rule does not know.
+a default build accepts the turns that reach another turn's element
+through a closure made before the loop, a second binding of a handle, a
+kept pointer or a function value, which the checked modes reject
+(#2429); a second name the function makes itself before the loop (a
+pointer, a view kept in a `val`: #2329, #2323); an own element of an
+array of lists or strings, whose assignment copies the whole array
+(#2418). One over-rejection is known: an argument whose type holds a
+fixed array or a bounded vector of values that own storage is copied in
+depth by the compiled call for some arguments and not for others, and
+the rule takes it as shared (#2430).
 
 ### The turns of a parallel `for` in every build (#2216, #2214, #2301)
 
