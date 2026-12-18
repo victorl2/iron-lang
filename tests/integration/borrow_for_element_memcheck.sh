@@ -67,21 +67,27 @@
 #       or an enum whose copy makes another value, and for an element that
 #       is such an enum (#2326): replaced as a whole, part by part, in a
 #       call that was lent the part and in an arm that matched it.
+#   borrow_accept/for_round_nocopy_parts.iron   the same for an element
+#       with a part that is never copied (#2360): a `nocopy` object, also
+#       one with a `drop` block, a box beside the part that is replaced,
+#       an interface value one of whose implementors holds a box, an enum
+#       with a `nocopy` payload.
 #   borrow_for_element_stops/*.iron   the same where the element is or owns a
 #       list and the variable, or a view bound from it, is read after the
-#       change: accepted in the three modes, and stopped by the pin's
-#       panic with no invalid read.
+#       change, or the element is or owns a box (#2360): accepted in the
+#       three modes, and stopped by the pin's panic with no invalid read.
 #   borrow_for_element_gaps/*.iron   what the rule does not follow (a
 #       bounded vector emptied through an interface, a view kept in a
 #       `var`, the bytes of a String, an element that holds an interface
-#       value or is an enum whose payload has a `drop` block): accepted
-#       with strict. Those named in `kept_gaps` run clean, because the
+#       value or is an enum whose payload has a `drop` block, an element
+#       that holds a lock): accepted with strict. Those named in `kept_gaps` run clean, because the
 #       round keeps the element (one that holds an interface value, or is
 #       an enum whose copy makes another value, by holding the place of
 #       that part as well, #2326); the others read freed memory: a
 #       bounded vector, the bytes of a String behind a view, and such an
 #       element under a loop over a view, which has no address that
-#       stays (#2357). When one comes to be rejected this fails: move the
+#       stays (#2357), and an element that holds a lock, which the keep
+#       leaves out (#2381). When one comes to be rejected this fails: move the
 #       fixture to compile_fail/borrow.
 # Usage: borrow_for_element_memcheck.sh IRONC_BIN TESTS_DIR
 set -uo pipefail
@@ -169,7 +175,7 @@ done
 
 for near in for_element_near_misses for_view_near_misses for_route_near_misses \
             for_route_callee_near_misses for_round_keep function_value_field_list \
-            for_round_ends_early for_round_held_parts; do
+            for_round_ends_early for_round_held_parts for_round_nocopy_parts; do
     f="${TESTS}/integration/borrow_accept/${near}.iron"
     [ -f "${f}" ] || fail "missing fixture: ${f}"
     for mode in "" "--borrow-check=on" "--borrow-check=strict"; do

@@ -1,0 +1,31 @@
+-- #2360: the element is a box, and a function value run in the round
+-- replaces it. Accepted in every mode (the checker does not follow the
+-- function value). The round pins the cell of the box, so the
+-- replacement stops the program with the pin's panic instead of leaving
+-- the loop variable naming a freed cell.
+object Sample { val a: Int }
+//iron:noborrow
+func peek(b: Box[Sample]) -> Int { return b.unwrap().a }
+object Store {
+    var xs: [Box[Sample]]
+    var hook: func() -> Void
+    init() {
+        self.xs = [Box(Sample(1)), Box(Sample(2))]
+        self.hook = func() {}
+    }
+    func show() {
+        for x in self.xs {
+            self.hook()
+            println("{peek(x)}")
+        }
+    }
+}
+var store = Store()
+func redo() {
+    store.xs[0] = Box(Sample(5))
+}
+func main() {
+    store.show()
+    store.hook = redo
+    store.show()
+}
