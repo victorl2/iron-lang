@@ -1,0 +1,60 @@
+-- Every way a function could keep a nocopy argument it was lent is an
+-- error (decided on #2299: no owning parameter, the kept value is a
+-- `shared` handle). One error on each marked line, in every mode.
+nocopy object Journal {
+    val lines: Int
+}
+
+object Holder {
+    var j: Journal?
+    var js: [Journal]
+    init() {
+        self.j = null
+        self.js = []
+    }
+}
+
+func into_field(var h: Holder, j: Journal) {
+    h.j = j // E0286
+}
+
+func into_list(var h: Holder, j: Journal) {
+    h.js.push(j) // E0286
+}
+
+func into_list_taken(var h: Holder, j: Journal) {
+    h.js.push(j.take()) // E0338
+}
+
+func returned(j: Journal) -> Journal {
+    return j // E0286
+}
+
+func returned_ok(j: Journal) -> Result[Journal, String] {
+    return Result.Ok(j) // E0286
+}
+
+func returned_shared(j: Journal) -> shared Journal {
+    return shared j // E0286
+}
+
+func returned_shared_taken(j: Journal) -> shared Journal {
+    return shared j.take() // E0338
+}
+
+func returned_copy(j: Journal) -> Journal {
+    return j.copy() // E0286
+}
+
+func bound(j: Journal) -> Int {
+    val k = j // E0286
+    return k.lines
+}
+
+func captured(j: Journal) -> func() -> Int {
+    return func() -> Int { return j.lines } // E0286
+}
+
+func main() {
+    println("unreachable")
+}

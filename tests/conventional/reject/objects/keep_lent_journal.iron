@@ -1,0 +1,22 @@
+// expect: E0286 every build
+// A reader keeps the journal it is handed. A parameter is lent by the
+// caller, which still owns the journal and drops it; to keep it, the
+// parameter and the field are `shared Journal` (#2299).
+nocopy object Journal {
+    val name: String
+    drop {
+        println("close {self.name}")
+    }
+}
+
+object Reader {
+    val j: Journal
+    init(j: Journal) {
+        self.j = j
+    }
+}
+
+func main() {
+    val r = Reader(Journal("trades"))
+    println(r.j.name)
+}
