@@ -5031,6 +5031,23 @@ on every way out (`key` is a slot of the loop that names the round):
   whatever would move or replace the element (`IRON_RECV_PIN_CHECK` in
   `_set`).
 
+- While such a method runs the copy still names what the element owned
+  when the round started, and only code that was handed the variable can
+  read it there (#2328): a callee given it by value, or given the binding
+  of a type match on it, a readonly method called on it, a method called
+  on the element itself with the variable as an argument, a later argument
+  of a call that was given it. Each of these hands the copy down through a
+  call that keeps the parts of the value it lends for as long as it runs
+  (#2032, #2088: a String, a handle and a function value are retained; a
+  list, a map, a set and what an object, an optional or an enum payload
+  owns are pinned). So the callee reads the value as it was at the call
+  where the method replaces a part that is retained, and the program stops
+  with the panic of the pin where the method grows or replaces a part that
+  is pinned. It does not read freed memory, and it stops only at a change
+  that frees a part the copy names. A closure cannot
+  capture the variable (E0328). With the checker on the program is E0377
+  (#2289).
+
 Both the hold and the copy are removed where no instruction of the round
 may change a place that is not a local of the function
 (`iron_lir_prune_round_holds`, by `shared_change.h`), and neither is
@@ -5044,9 +5061,6 @@ Not reached:
 - an inline implementor that owns memory and is changed where it is by a
   method while a round reads it: the variable is the bytes of the element
   and has no address to refresh (#2327);
-- the variable handed by value into a call that changes the same element
-  where it is and reads the variable again before that method returns:
-  the copy is refreshed when the method ends, not while it runs (#2328);
 - a library that assigns an element of a list of interface values the
   program loops over: the two are separate builds, the program takes its
   copy only when its own code assigns such an element, and the library's
@@ -5058,6 +5072,9 @@ builds under valgrind with leak checking, by
 `for_round_iface_memcheck.sh`, which also requires that the two quiet
 programs hold and copy nothing; `test_runtime_match_hold` for the
 refresh.
+`tests/integration/for_round_iface_handed/` (34 programs, #2328) in the
+same four builds under valgrind, by `for_round_iface_handed_memcheck.sh`:
+12 read the value as it was at the call and 22 stop at the change.
 
 **A pointer made from the view** (`emit_place_gen`) refers to what the
 view is at when the pointer is made, and its generation says how long
