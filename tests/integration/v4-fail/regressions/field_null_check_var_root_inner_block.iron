@@ -1,0 +1,25 @@
+-- @expected-error: E0204
+-- An assignment to the `var` local in an inner block ends the check of its
+-- field for the code after the block (#1838).
+object Desk {
+    var limit: Int?
+    var name: String?
+    init() {
+        self.limit = 5
+        self.name = "a name that is long enough for the heap"
+    }
+}
+func other() -> Desk {
+    var o = Desk()
+    o.name = null
+    o.limit = null
+    return o
+}
+func main() {
+    var d = Desk()
+    var k = 1
+    if d.name != null {
+        if k == 1 { d = other() }
+        println(d.name.upper())
+    }
+}

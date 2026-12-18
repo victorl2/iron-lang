@@ -29,6 +29,15 @@
 #       mode; here each is also rejected with the borrow checker on and
 #       strict, since the rule must hold in every mode.
 #   type_test_narrowing/accept/field_path_kept.iron   what stays narrowed.
+# A null check narrows a field of a `var` local and of a `var` parameter
+# by the same rule (#1838); a field of a global `var` or of a `var` that a
+# closure captures is not narrowed:
+#   v4-fail/regressions/field_null_check_var_root_*.iron   the read after
+#       the variable is assigned (also in an inner block, in a loop, by a
+#       `defer`), after a call, after a write through a second `var`
+#       parameter, and under a check that does not count.
+#   type_test_narrowing/accept/var_root_field_null_check_kept.iron   what
+#       stays narrowed; main rejected it before.
 # A null check does not narrow a global `var` (#1588): any function, and
 # any thread, may assign it after the check.
 #   v4-fail/regressions/global_var_null_check_*.iron  a use of the value
@@ -120,7 +129,7 @@ for f in "${TESTS}"/integration/v4-fail/regressions/field_type_test_*.iron "${TE
     done
     field_rejected=$((field_rejected + 1))
 done
-[ "${field_rejected}" -ge 16 ] || fail "only ${field_rejected} rejected field path fixtures found"
+[ "${field_rejected}" -ge 25 ] || fail "only ${field_rejected} rejected field path fixtures found"
 
 global_rejected=0
 for f in "${TESTS}"/integration/v4-fail/regressions/global_var_null_check_*.iron; do
@@ -193,6 +202,6 @@ for f in "${dir}"/accept/*.iron "${dir}"/match_form/*.iron; do
     done
     accepted=$((accepted + 1))
 done
-[ "${accepted}" -ge 4 ] || fail "only ${accepted} accepted fixtures found"
+[ "${accepted}" -ge 5 ] || fail "only ${accepted} accepted fixtures found"
 
 echo "type_test_narrowing OK (${rejected} rejected with E0348 in three modes; ${field_rejected} field path fixtures rejected in three modes; ${global_rejected} global var null checks rejected in three modes; ${binding_rejected} binding null checks rejected in three modes; ${accepted} accepted (one as the match form) ran clean in two builds)"

@@ -5683,10 +5683,13 @@ static bool narrow_refused_member_use(TypeCtx *ctx, Iron_Node *obj, const char *
 /* Check whether `expr` is a binary comparison of `sym_name != null` or
  * `sym_name == null`. Returns: 1 for != null, -1 for == null, 0 otherwise. */
 /* The narrowing key of a place: an identifier, or a field path (`p.nick`)
- * rooted at an identifier (#200). A field path narrows only when its root
- * is an immutable binding (a `val` or a read only parameter) that is not
- * an rc handle: nothing can change the field between the check and the
- * read. NULL when the place does not qualify. */
+ * rooted at an identifier (#200). The root of a field path is a binding
+ * that is not an rc handle or a pointer: a `val`, a parameter, or a `var`
+ * declared in the function (#1838). What ends the narrowing of a path is
+ * decided where it is narrowed (narrowing_set_place); a path whose root is
+ * a `var` is narrowed by a null check only, and not when the root is one a
+ * closure captures (narrow_root_refused). NULL when the place does not
+ * qualify. */
 static const char *narrowing_key(TypeCtx *ctx, Iron_Node *place) {
     if (!place) return NULL;
     if (place->kind == IRON_NODE_IDENT) return ((Iron_Ident *)place)->name;
@@ -5700,8 +5703,13 @@ static const char *narrowing_key(TypeCtx *ctx, Iron_Node *place) {
     if (!rid->name) return NULL;
     Iron_Symbol *sym = tc_lookup(ctx, rid->name);
     if (!sym) sym = rid->resolved_sym;
-    if (!sym || sym->is_mutable) return NULL;
+    if (!sym) return NULL;
     if (sym->sym_kind != IRON_SYM_VARIABLE && sym->sym_kind != IRON_SYM_PARAM) return NULL;
+    /* A `var` root: the caller's variable, or storage of this function.
+     * (A global is written by any function, the variable of a loop and a
+     * pattern binding are views of something else.) */
+    if (sym->is_mutable && sym->sym_kind != IRON_SYM_PARAM && !is_own_local_var(ctx, rid))
+        return NULL;
     Iron_Type *rt = sym->type;
     if (!rt || rt->kind == IRON_TYPE_RC || rt->kind == IRON_TYPE_WEAK_RC ||
         rt->kind == IRON_TYPE_PTR) return NULL;
@@ -5719,6 +5727,20 @@ static const char *narrowing_key(TypeCtx *ctx, Iron_Node *place) {
     for (int i = n - 1; i >= 0; i--)
         pos += (size_t)snprintf(key + pos, len - pos, ".%s", parts[i] ? parts[i] : "");
     return key;
+}
+
+/* The root of the field path `place` when it is a `var`, or NULL. */
+static Iron_Symbol *narrow_path_var_root(TypeCtx *ctx, Iron_Node *place, const char **name) {
+    Iron_Node *root = place;
+    while (root && root->kind == IRON_NODE_FIELD_ACCESS) root = ((Iron_FieldAccess *)root)->object;
+    if (!root || root == place || root->kind != IRON_NODE_IDENT) return NULL;
+    Iron_Ident *rid = (Iron_Ident *)root;
+    if (!rid->name) return NULL;
+    Iron_Symbol *sym = tc_lookup(ctx, rid->name);
+    if (!sym) sym = rid->resolved_sym;
+    if (!sym || !sym->is_mutable) return NULL;
+    if (name) *name = rid->name;
+    return sym;
 }
 
 static int classify_null_check(TypeCtx *ctx, Iron_Node *expr, const char **out_name) {
@@ -5951,6 +5973,12 @@ static void narrow_for_cond(TypeCtx *ctx, Iron_Node *cond, bool truth) {
                 return;
             }
         } else if (side) {
+            /* A field of a `var` (#1838) is not narrowed when a closure
+             * captures the `var`: what runs the closure, here or on another
+             * thread, replaces the whole value. */
+            const char *rname = NULL;
+            Iron_Symbol *rsym = narrow_path_var_root(ctx, side, &rname);
+            if (rsym && null_narrowing_refused(ctx, rname, rsym) != NULL_REFUSED_NOT) return;
             t = ((Iron_ExprNode *)side)->resolved_type;
         }
         if (t && t->kind == IRON_TYPE_NULLABLE) {
@@ -5976,6 +6004,8 @@ static void narrow_for_cond(TypeCtx *ctx, Iron_Node *cond, bool truth) {
         Iron_IsExpr *ie = (Iron_IsExpr *)cond;
         const char *ikey = ie->expr ? narrowing_key(ctx, ie->expr) : NULL;
         if (!ikey || !ie->type_name) return;
+        /* A type test narrows no path whose root is a `var` (#2022). */
+        if (narrow_path_var_root(ctx, ie->expr, NULL)) return;
         Iron_Type *opt = ((Iron_ExprNode *)ie->expr)->resolved_type;
         if (opt && opt->kind == IRON_TYPE_NULLABLE) opt = opt->nullable.inner;
         if (!opt || opt->kind != IRON_TYPE_INTERFACE) return;

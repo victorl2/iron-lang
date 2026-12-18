@@ -1,0 +1,112 @@
+-- A null check narrows a field of a `var` local and of a `var` parameter
+-- (#1838), until the next call, the next assignment to the variable or to
+-- the field, and the next write that may reach it. What stays narrowed:
+--   the program of the issue: two fields checked with `and`;
+--   the early return form;
+--   a write to another field of the variable, to a part of the checked
+--   value and to another local `var` ends nothing;
+--   a number field is read and updated in place;
+--   a path of two fields;
+--   after a call, or after the variable is assigned, the field is checked
+--   again;
+--   a loop checks the field in its body.
+object Note {
+    var text: String
+    var hits: Int
+    init(text: String) {
+        self.text = text
+        self.hits = 0
+    }
+}
+object Desk {
+    var limit: Int?
+    var name: String?
+    var note: Note?
+    var open: Bool
+    init() {
+        self.limit = 5
+        self.name = "a name that is long enough for the heap"
+        self.note = Note("a note that is long enough for the heap")
+        self.open = true
+    }
+}
+object Floor {
+    var desk: Desk
+    init() { self.desk = Desk() }
+}
+func show(s: String) { println("shown {s}") }
+
+func issue() {
+    var d = Desk()
+    if d.limit != null and d.name != null {
+        println("{d.limit + 1} {d.name.upper()}")
+    }
+}
+
+func early(var d: Desk) -> Int {
+    if d.name == null { return 0 }
+    var k = 0
+    k = k + 1
+    d.open = false
+    d.limit = 9
+    return d.name.len() + k
+}
+
+func parts() {
+    var d = Desk()
+    if d.note != null {
+        d.note.hits = 2
+        d.note.hits += 1
+        d.note.text = "changed"
+        println("{d.note.text} {d.note.hits}")
+    }
+    if d.limit != null {
+        d.limit += 1
+        val n = d.limit * 2
+        println("{n}")
+    }
+}
+
+func two_fields() {
+    var f = Floor()
+    if f.desk.name != null {
+        f.desk.open = false
+        println(f.desk.name.upper())
+    }
+}
+
+func again() {
+    var d = Desk()
+    if d.name != null {
+        show(d.name)
+        if d.name != null {
+            println(d.name.lower())
+        }
+    }
+    d = Desk()
+    if d.name != null {
+        println("{d.name.len()}")
+    }
+}
+
+func in_loop(var d: Desk) -> Int {
+    var total = 0
+    var i = 0
+    while i < 3 {
+        if d.limit != null {
+            total = total + d.limit
+        }
+        i = i + 1
+    }
+    return total
+}
+
+func main() {
+    issue()
+    var d = Desk()
+    println("{early(d)}")
+    parts()
+    two_fields()
+    again()
+    println("{in_loop(d)}")
+}

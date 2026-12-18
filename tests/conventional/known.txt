@@ -23,9 +23,9 @@ accept/closures/readonly_summaries.iron rejected:strict:E0277 #1836
 accept/enums/quote_cache.iron rejected:default:E0202 #1695
 accept/enums/quote_cache.iron rejected:on:E0202 #1695
 accept/enums/quote_cache.iron rejected:strict:E0202 #1695
-accept/strings/var_field_narrowing.iron rejected:default:E0202 #1838
-accept/strings/var_field_narrowing.iron rejected:on:E0202 #1838
-accept/strings/var_field_narrowing.iron rejected:strict:E0202 #1838
+accept/strings/var_field_narrowing.iron rejected:default:E0202 #2370
+accept/strings/var_field_narrowing.iron rejected:on:E0202 #2370
+accept/strings/var_field_narrowing.iron rejected:strict:E0202 #2370
 accept/tasks/shared_market_snapshot.iron rejected:on:E0379 #1839
 accept/tasks/shared_market_snapshot.iron rejected:strict:E0379 #1839
 packages/tasks_backtest_farm rejected:on:E0379 #1839
