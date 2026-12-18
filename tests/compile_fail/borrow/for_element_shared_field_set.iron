@@ -1,21 +1,17 @@
--- B3 (#1538), not followed: the loop is over a `shared` list kept in a
--- field. Such a loop starts no hold: the field may be given another list.
+-- B3 (#2135): `set` on a `shared` list kept in a field, in the body of the
+-- loop over that list.
 func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 object Log {
     var lines: shared [String]
     init() {
         self.lines = shared [name(1), name(2)]
     }
-    func redo() {
-        self.lines[0] = name(9)
-        self.lines[1] = name(8)
-    }
 }
-//iron:borrow
 func main() {
     var l = Log()
     for s in l.lines {
-        l.redo()
+        l.lines.set(0, name(9))
+        l.lines.set(1, name(8))
         println(s.upper())
     }
 }

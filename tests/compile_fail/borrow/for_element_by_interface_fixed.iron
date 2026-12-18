@@ -1,0 +1,25 @@
+-- B3 (#2135): an array of fixed size replaced by a method called through an
+-- interface. Nothing pins such an array, and a change that names it is its
+-- replacement.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Change {
+    func go() -> Void
+}
+var arr: [String; 2] = [name(1), name(2)]
+object Swap impl Change {
+    var k: Int
+    init() {
+        self.k = 1
+    }
+    func go() -> Void {
+        arr = [name(8), name(9)]
+    }
+}
+//iron:borrow
+func main() {
+    var c: Change = Swap()
+    for s in arr {
+        c.go()
+        println(s.upper())
+    }
+}

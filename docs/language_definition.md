@@ -5593,6 +5593,39 @@ under another (as for the other changes of this section) is `E0377` where
 borrow checking is on. The rule does not wait for the loop variable to be
 read again.
 
+A `shared` list kept in a field (`for s in l.lines`, with `lines` a
+`shared [String]`) is not held as a list, since the field may be given
+another list. Its elements are held all the same: `l.lines[0] = v` in the
+body of that loop is `E0377` on every build, as it is for any other list,
+when the body assigns no handle on the way to the list.
+
+Some changes are made by code whose body the rule above does not read: a
+method called through an interface, a function value read out of a field,
+a list, a global or a `var`, a function without a body, a method of the
+object that keeps a `shared` list in a field. For those the loop variable
+is held as the binding of a `match` arm is (below): for one round of the
+loop it views its element, and where borrow checking is on it is `E0377`
+when a call that may change that element is followed, in the same round,
+by a read of the variable, when the variable is lent to that call, or
+when a task reads it. A variable that is read before the call and not
+after it is accepted: the next round reads its own element. What such a
+call may change:
+
+- a call through an interface, what any method of the program that
+  implements it changes;
+- a function value, every global and every local that a closure shares.
+  A list behind `self`, a `var` parameter, a pointer or a handle is not
+  taken to be reached by it (6.9.12);
+- a function without a body, what its summary or the stub of its library
+  says, and for an argument it may change, anything under it;
+- a change behind a `shared` handle, an element of any `shared` list of
+  the same type: two handles may hold one list.
+
+Only a change that reaches the element counts here (the element, a part
+of it, a list stored in it, an array of fixed size replaced as a whole).
+The list itself added to or removed from by such code is stopped by the
+run-time check of the loop.
+
 A view is a view of a list, and both rules of this section see the list
 through it. A loop over `xs.view()`, `xs.view_mut()`, a slice of one, a
 `val` bound to one (or a `var` that is never assigned) or the result of a
@@ -7542,7 +7575,12 @@ body. It is not a proof about the program, for these reasons:
     read from a `var`, a field, a list element or a global, the result of
     a call, a parameter of a lambda. A loop
     over a list is accepted when such a value changes the list, and stops
-    at the list's run-time check. A task may call one only when its type
+    at the list's run-time check. When it replaces an element instead,
+    nothing stops the program: the loop variable read after the call is
+    `E0377` for a loop over a global or over a local that a closure
+    shares (6.9.7), and is accepted, and reads freed memory, for a loop
+    over a list behind `self`, a `var` parameter, a pointer or a handle.
+    A task may call one only when its type
     is `threadsafe func`, which is checked where the value is made for
     what the function does (6.9.8).<!-- /unreleased --><!-- released: A function value whose function the code that runs it cannot see: one
     read from a `var`, a field, a list element or a global, the result of

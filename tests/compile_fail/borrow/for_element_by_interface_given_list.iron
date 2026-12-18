@@ -1,0 +1,25 @@
+-- B3 (#2135): a local list given to a `var` parameter of a method called
+-- through an interface, which replaces its elements.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Change {
+    func go(var ys: [String]) -> Void
+}
+object Swap impl Change {
+    var k: Int
+    init() {
+        self.k = 1
+    }
+    func go(var ys: [String]) -> Void {
+        ys[0] = name(9)
+        ys[1] = name(8)
+    }
+}
+//iron:borrow
+func main() {
+    var c: Change = Swap()
+    var xs = [name(1), name(2)]
+    for s in xs {
+        c.go(xs)
+        println(s.upper())
+    }
+}

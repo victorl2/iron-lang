@@ -1,0 +1,80 @@
+-- B3 (#2135), accepted: a method called through an interface, itself or by
+-- a function the loop calls, changes the global the loop's list is in, and
+-- not an element of that list. The list of the signature names the global
+-- as a whole and keeps under that entry what each implementation changes
+-- in it: a number, a String beside the list, another list, a number in an
+-- element, the list added to after the last round.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Change {
+    func go() -> Void
+}
+object Row {
+    var label: String
+    var n: Int
+    init(i: Int) {
+        self.label = name(i)
+        self.n = i
+    }
+}
+object Book {
+    var rows: [Row]
+    var notes: [String]
+    var count: Int
+    var title: String
+    init() {
+        self.rows = [Row(1), Row(2)]
+        self.notes = [name(3)]
+        self.count = 0
+        self.title = name(5)
+    }
+}
+var book = Book()
+var grow = false
+object Bump impl Change {
+    var k: Int
+    init() {
+        self.k = 1
+    }
+    func go() -> Void {
+        if grow {
+            book.rows.push(Row(7))
+        }
+        book.count += 1
+        book.title = name(6 + book.count)
+        book.notes[0] = name(4)
+        book.notes.push(name(8))
+        book.rows[0].n = 7
+    }
+}
+func relay(var c: Change) {
+    c.go()
+}
+func twice(var c: Change) {
+    relay(c)
+    relay(c)
+}
+//iron:borrow
+func main() {
+    var c: Change = Bump()
+    for r in book.rows {
+        c.go()
+        println(r.label.upper())
+    }
+    for r in book.rows {
+        relay(c)
+        println(r.label.upper())
+    }
+    for r in book.rows {
+        twice(c)
+        println("{r.label} {r.n}")
+    }
+    grow = true
+    for r in book.rows {
+        println(r.label)
+        if r.n == 2 {
+            relay(c)
+            break
+        }
+    }
+    println("{book.count} {book.title} {book.rows.len()} {book.notes.len()}")
+}

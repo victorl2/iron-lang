@@ -88,6 +88,10 @@ typedef struct {
      * way: what follows is stored in that element, in the buffer of the
      * list. 0: no growable list on the way. */
     int                stored;
+    /* The path goes through a `shared` handle kept in a field or an
+     * element (shared_place): what a hold on the elements of a `shared`
+     * list in a field is compared with, and nothing else (#2135). */
+    bool               through_shared;
 } Place;
 
 typedef enum { HOLD_FOR, HOLD_ELEMENT } HoldKind;
@@ -106,6 +110,9 @@ typedef struct {
     const Iron_Type *elem;   /* the element type of a list */
     int       lambda_depth;  /* lambdas entered when the hold started */
     bool      far;           /* the loop is in `iterator`, over a global: `span` is there */
+    /* A `for` over a `shared` list kept in a field: held for
+     * element_change() alone, in the body of the loop itself (#2135). */
+    bool      elements_only;
 } Hold;
 
 static void callee_text(const Iron_Node *d, char *buf, size_t size);
@@ -406,10 +413,15 @@ static bool loop_variable_place(const Iron_Ident *id, Place *out) {
  * and elements of lists stored in place. False for anything else, and for
  * a path that goes through a pointer or an `rc` handle after the first
  * step, which may name another object later. */
+/* Set by shared_place(): a step out of a `shared` handle that is not a
+ * binding is taken as well. */
+static _Thread_local bool g_through_shared;
+
 static bool place_of(const Iron_Node *e, Place *out) {
     const char *rev[PLACE_MAX];
     bool grows[PLACE_MAX];   /* the step is an element of a growable list */
     int depth = 0;
+    int crossed = -1;        /* in `rev`: the step taken out of such a handle nearest the place */
     for (;;) {
         /* A view is named by what it is a view of (view_origin). */
         if (e && is_view(expr_type(e))) {
@@ -451,7 +463,11 @@ static bool place_of(const Iron_Node *e, Place *out) {
         if (!ot) return false;
         if (fa->object->kind != IRON_NODE_IDENT) {
             while (ot && ot->kind == IRON_TYPE_NULLABLE) ot = ot->nullable.inner;
-            if (!ot || ot->kind != IRON_TYPE_OBJECT) return false;
+            if (ot && ot->kind == IRON_TYPE_RC && g_through_shared) {
+                if (crossed < 0) crossed = depth;
+            } else if (!ot || ot->kind != IRON_TYPE_OBJECT) {
+                return false;
+            }
         }
         grows[depth] = false;
         rev[depth++] = fa->field;
@@ -462,6 +478,7 @@ static bool place_of(const Iron_Node *e, Place *out) {
     if (!id->name) return false;
     if (!id->resolved_sym && strcmp(id->name, "self") != 0) return false;
     if (loop_variable_place(id, out)) {
+        if (crossed >= 0) return false;
         if (out->depth + depth > PLACE_MAX) return false;
         for (int i = depth - 1; i >= 0; i--) {
             out->path[out->depth++] = rev[i];
@@ -511,7 +528,30 @@ static bool place_of(const Iron_Node *e, Place *out) {
         out->path[i] = rev[depth - 1 - i];
         if (grows[depth - 1 - i]) out->stored = i + 1;
     }
+    if (crossed >= 0) {
+        /* What a handle refers to is not stored where the handle is: no
+         * copy of the bytes around the handle has it. */
+        out->through_shared = true;
+        if (out->stored < depth - 1 - crossed) out->stored = depth - 1 - crossed;
+    }
     return true;
+}
+
+/* A place behind a `shared` handle that is kept in a field or in an
+ * element: `l.lines.items[..]` for `l.lines[0]` with `lines` a
+ * `shared [String]`. The same path names the same place for as long as no
+ * handle on the way is pointed elsewhere, which is why no list is held
+ * under such a name (see the head of this file). An element is: the loop
+ * that reads it and the statement that replaces it name it the same way,
+ * and start_for() starts the hold only when the body of the loop assigns
+ * no handle on the way. False for a place that crosses no such handle,
+ * which place_of() names. */
+static bool shared_place(const Iron_Node *e, Place *out) {
+    bool was = g_through_shared;
+    g_through_shared = true;
+    bool ok = place_of(e, out);
+    g_through_shared = was;
+    return ok && out->through_shared;
 }
 
 static bool same_root(const Place *a, const Place *b) {
@@ -2977,7 +3017,10 @@ static void report_element(Structural *c, const Iron_Node *at, const Hold *hold,
     hmput(c->reported, at, 1);
     if (already_e0370(c, at)) return;
     char name[160], msg[400];
-    place_text(&hold->place, name, sizeof(name));
+    Place list = hold->place;
+    /* `l.lines` for the list behind the handle `l.lines`. */
+    if (hold->elements_only) list.depth--;
+    place_text(&list, name, sizeof(name));
     if (hold->iterator) {
         char who[120];
         callee_text(hold->iterator, who, sizeof(who));
@@ -3049,11 +3092,16 @@ static void changed(Structural *c, const Iron_Node *at, const Place *place, cons
          * stops this program. */
         bool own_body = h->kind == HOLD_FOR && !h->iterator && !h->far &&
                         c->lambda_depth == h->lambda_depth;
+        /* A place behind a `shared` handle in a field is compared with the
+         * holds on the elements of such a list, and those with nothing
+         * else, in the body of their loop. */
+        if (place->through_shared != h->elements_only) continue;
+        if (h->elements_only && !own_body) continue;
         if (element_change(place, replaced, how->owned, h)) {
             report_element(c, at, h, place, replaced, table, own_body);
             return;
         }
-        if (how->inside) continue;
+        if (how->inside || h->elements_only) continue;
         if (h->fixed) {
             /* The array, or a place it is in, is given another value: the
              * elements the loop reads are ended, and no pin stops it.
@@ -3177,6 +3225,63 @@ static bool root_is_stable(const Place *place, Iron_Node *within) {
     return !x.found;
 }
 
+/* An assignment in `within` of a place that `handle` lies in or is: the
+ * handle may name another object afterwards. */
+typedef struct { const Place *handle; bool found; } RepointCtx;
+
+static bool repoint_visit(Iron_Visitor *v, Iron_Node *n) {
+    RepointCtx *x = (RepointCtx *)v->ctx;
+    if (n->kind != IRON_NODE_ASSIGN) return !x->found;
+    const Iron_Node *t = ((const Iron_AssignStmt *)n)->target;
+    Place place;
+    if (!t) return true;
+    if (!place_of(t, &place) && !shared_place(t, &place)) return true;
+    if (is_prefix(&place, x->handle)) x->found = true;
+    return !x->found;
+}
+
+/* `for s in l.lines` with `lines` a `shared [T]` kept in a field (or
+ * reached through `shared` handles kept in fields): no hold on the list,
+ * which the field may be given another of, and which the pin of the loop
+ * guards at run time. Its elements are another matter (#2135): `s` is the
+ * bytes of one, nothing stops `l.lines[0] = v` at run time, and the
+ * statement names the list as the loop does. Held for element_change()
+ * alone, against the statements of the body of the loop (an error on every
+ * build, as for any other list), when that body assigns no handle on the
+ * way to the list, whose name would then stand for another list. What a
+ * callee does to the elements is read by the rule for the loop variable in
+ * borrow_operands.c, with the borrow checker. */
+static void start_for_shared(Structural *c, Iron_ForStmt *fs) {
+    /* The loop is written over the handle and reads its `items`. */
+    const Iron_Node *handle = fs->iterable;
+    if (handle->kind == IRON_NODE_FIELD_ACCESS && !rc_list_items(expr_type(handle)) &&
+        ((const Iron_FieldAccess *)handle)->field &&
+        strcmp(((const Iron_FieldAccess *)handle)->field, "items") == 0)
+        handle = ((const Iron_FieldAccess *)handle)->object;
+    const Iron_Type *items = handle ? rc_list_items(expr_type(handle)) : NULL;
+    if (!items || !is_growable_list(items) || handle->kind != IRON_NODE_FIELD_ACCESS) return;
+    const Iron_Type *elem = reached(items)->array.elem;
+    if (!gives_back(elem, 0)) return;
+    Hold h;
+    memset(&h, 0, sizeof(h));
+    /* The handle: a place of its own, or one behind other handles. */
+    if (!place_of(handle, &h.place) && !shared_place(handle, &h.place)) return;
+    if (h.place.depth == 0 || h.place.depth >= PLACE_MAX) return;
+    if (!root_is_stable(&h.place, fs->body)) return;
+    RepointCtx x = { &h.place, false };
+    Iron_Visitor v = { &x, repoint_visit, NULL };
+    iron_ast_walk(fs->body, &v);
+    if (x.found) return;
+    /* The list behind it, as an element of it is written: `l.lines.items`. */
+    h.place.path[h.place.depth++] = "items";
+    h.place.through_shared = true;
+    h.kind = HOLD_FOR;
+    h.elements_only = true;
+    h.span = fs->iterable->span;
+    h.elem = elem;
+    hmput(c->for_bodies, (const Iron_Node *)fs->body, h);
+}
+
 static void start_for(Structural *c, Iron_ForStmt *fs) {
     if (fs->is_comptime || !fs->iterable || !fs->body) return;
     const Iron_Type *t = expr_type(fs->iterable);
@@ -3203,13 +3308,23 @@ static void start_for(Structural *c, Iron_ForStmt *fs) {
      * held when a copy of an element refers to memory (element_change). */
     bool fixed = !table && t && t->kind == IRON_TYPE_ARRAY && t->array.size >= 0 &&
                  gives_back(t->array.elem, 0);
-    if (!table && !fixed && !is_growable_list(t)) return;
+    if (!table && !fixed && !is_growable_list(t)) {
+        start_for_shared(c, fs);
+        return;
+    }
     Hold h;
     memset(&h, 0, sizeof(h));
     h.fixed = fixed;
-    if (!local_place(c, fs->iterable, &h.place)) return;
-    /* An `rc` list in a field: the field may be given another list. */
-    if (h.place.depth > 0 && is_handle(t)) return;
+    if (!local_place(c, fs->iterable, &h.place)) {
+        start_for_shared(c, fs);
+        return;
+    }
+    /* An `rc` list in a field: the field may be given another list. Its
+     * elements are held all the same (start_for_shared). */
+    if (h.place.depth > 0 && is_handle(t)) {
+        start_for_shared(c, fs);
+        return;
+    }
     if (!root_is_stable(&h.place, fs->body)) return;
     h.kind = HOLD_FOR;
     h.span = fs->iterable->span;
@@ -3471,6 +3586,8 @@ static void report_block(Structural *c, const Iron_Node *at, const Iron_Node *bl
 }
 
 static bool effect_hits(const Effect *e, const Place *place, bool table, const Hold *h) {
+    /* Held against the statements of the loop's own body alone. */
+    if (h->elements_only) return false;
     if (element_change(place, e->replaced, e->owned, h)) return true;
     if (e->handle || e->inside) return false;    /* no list changes */
     if (e->replaced) return is_prefix(place, &h->place);
@@ -4009,7 +4126,8 @@ static void direct_change(Structural *c, Iron_Node *n) {
                 Place taken;
                 how.replaced = true;
                 how.owned = true;
-                if (local_place(c, mc->object, &taken)) changed(c, n, &taken, &how, "replace");
+                if (local_place(c, mc->object, &taken) || shared_place(mc->object, &taken))
+                    changed(c, n, &taken, &how, "replace");
                 break;
             }
             const Iron_Type *t = expr_type(mc->object);
@@ -4018,21 +4136,23 @@ static void direct_change(Structural *c, Iron_Node *n) {
             const Iron_Type *set_elem = NULL;
             if (is_element_set(mc, &set_elem)) {
                 Place el;
-                if (local_place(c, mc->object, &place) && element_place(&place, t, &el))
+                if ((local_place(c, mc->object, &place) || shared_place(mc->object, &place)) &&
+                    element_place(&place, t, &el))
                     direct_assign(c, n, &el, set_elem);
                 break;
             }
             if (table && is_table_growth(mc->method)) {
                 how.inside = true;
                 how.is_table = true;
-                if (local_place(c, mc->object, &place) && !(place.depth > 0 && is_handle(t)))
+                if ((local_place(c, mc->object, &place) || shared_place(mc->object, &place)) &&
+                    !(place.depth > 0 && is_handle(t)))
                     changed(c, n, &place, &how, "add to");
                 break;
             }
             if ((!table && !is_growable_list(t) && !loses_owned(t, mc->method)) ||
                 !is_change(mc->method, table))
                 break;
-            if (!local_place(c, mc->object, &place)) break;
+            if (!local_place(c, mc->object, &place) && !shared_place(mc->object, &place)) break;
             how.shrinks = is_shrink(mc->method);
             how.is_table = table;
             changed(c, n, &place, &how,
@@ -4055,7 +4175,7 @@ static void direct_change(Structural *c, Iron_Node *n) {
                 (int)arrlen(c->holds) <= c->barrier)
                 break;
             Place place;
-            if (!local_place(c, ce->args[0], &place)) break;
+            if (!local_place(c, ce->args[0], &place) && !shared_place(ce->args[0], &place)) break;
             direct_assign(c, n, &place, expr_type(ce->args[0]));
             break;
         }
@@ -4063,7 +4183,7 @@ static void direct_change(Structural *c, Iron_Node *n) {
             const Iron_AssignStmt *as = (const Iron_AssignStmt *)n;
             if (!as->target || (int)arrlen(c->holds) <= c->barrier) break;
             Place place;
-            if (!local_place(c, as->target, &place)) break;
+            if (!local_place(c, as->target, &place) && !shared_place(as->target, &place)) break;
             const Iron_Type *t = expr_type(as->target);
             if (as->op != IRON_TOK_ASSIGN) {
                 /* `s += t` on a string frees the text that was there. */

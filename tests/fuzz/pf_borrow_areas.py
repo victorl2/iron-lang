@@ -163,6 +163,18 @@ pf_borrow.BorrowGen) that returns the body of `scenario()`:
   elemview  `elemwrite` with a view (#2204): the loop is over a view of the
            list, or the element is written through a writable view of it.
 
+  elemroute `elemwrite` by the routes the rule of #1538 did not follow
+           (#2135): the list is a `shared` list kept in a field and the
+           change is written in the body of the loop (an error of every
+           build) or made by a method of its owner; or the change is made
+           by a method called through an interface, by a function value
+           read out of a field or out of a list (an error with the
+           checker, and a read of freed memory under valgrind). Near
+           misses, which are exact: the twin list, after the loop, the
+           loop variable read before the call only, a number stored in
+           the element, a place behind a list stored in it; drawn only
+           when PF_BORROW_AREAS names it.
+
   elemwrite an element changed under the `for` loop that reads it (#1538).
            The loop variable is the element as it sits in the list, so the
            string, the list or the handle in it is the one the list owns.
@@ -3424,6 +3436,180 @@ def area_elemwrite(g, view=False):
     return b
 
 
+def area_elemroute(g):
+    """An element changed under the `for` loop that reads it, by a route the
+    rule of #1538 does not read (#2135).
+
+    `route` is who changes the element and where the list is:
+    `shared_body` (a `shared` list kept in a field, the change a statement
+    of the body of the loop: an error of every build), `shared_method`
+    (the same list, changed by a method of the object that has the field),
+    `iface` (a global list, changed by a method called through an
+    interface), `fnfield` (a global list, changed by a function value read
+    out of a field), `fnlist` (the same, read out of a list). `elem` is
+    `str` or `obj`; `change` is `elem`, `set`, `compound` (`+=` on a
+    string), `part` (a string stored in the element), `inner_replace` and
+    `inner_push` (a list stored in it).
+
+    `g.expect` as in area_elemwrite: `always`, `checker` (a default build
+    accepts it, the checker rejects it, and it reads freed memory under
+    valgrind) or `safe`. Near misses, which are exact: `other` (the twin
+    list, for `iface`: two `shared` handles of one type may hold the same
+    list, so the twin of a `shared` list is none), `after` (after the
+    loop), `before` (the loop variable is read before the change and not
+    after it: the next round reads its own element), `plain` (a number
+    stored in the element), `behind` (an element of a list stored in the
+    element). A function value may change anything a reference reaches, so
+    for those routes only `after` and `before` are near misses.
+
+    For `iface`, `via` is how the loop gets to the method: `direct`,
+    `callee` (a function the loop calls makes the call through the
+    interface) or `outer` (a method called through a second interface
+    does). `grows`: the method also adds to the list on a path that is not
+    taken, so that its list of changes names the list before the element.
+    Neither changes what is expected."""
+    g.family = 'elemwrite'
+    elem = g.pick('str', 'str', 'obj', 'obj')
+    route = g.pick('shared_body', 'shared_body', 'shared_method', 'shared_method',
+                   'iface', 'iface', 'iface', 'fnfield', 'fnfield', 'fnlist')
+    changes = ['elem', 'elem', 'set']
+    if elem == 'str':
+        changes.append('compound')
+    else:
+        changes += ['part', 'part', 'inner_replace', 'inner_push']
+    change = g.pick(*changes)
+    nears = [None, None, None, None, 'after']
+    if route != 'shared_body':
+        nears += ['before', 'before']
+    if route in ('shared_body', 'shared_method', 'iface'):
+        if elem == 'obj':
+            nears += ['plain', 'behind']
+    if route == 'iface':
+        nears += ['other', 'other']
+    near = g.pick(*nears)
+    if near in ('plain', 'behind'):
+        change = near
+
+    g.tops.append('func ername(i: Int) -> String {\n'
+                  '    return "name number {i} long enough for the heap"\n}')
+    if elem == 'obj':
+        g.tops.append('object ERIn {\n    var label: String\n    var list: [Int]\n'
+                      '    var tags: [String]\n    var n: Int\n    init(i: Int) {\n'
+                      '        self.label = ername(i)\n        self.list = [i, i + 1]\n'
+                      '        self.tags = [ername(i)]\n        self.n = i\n    }\n}')
+    elem_t = 'String' if elem == 'str' else 'ERIn'
+
+    def fresh(i):
+        return f'ername({i})' if elem == 'str' else f'ERIn({i})'
+
+    two = f'[{fresh(1)}, {fresh(2)}]'
+
+    def stmts_of(t):
+        out = []
+        for k in (0, 1):
+            e = f'{t}[{k}]'
+            if change == 'elem':
+                out.append(f'{e} = {fresh(7 + k)}')
+            elif change == 'set':
+                out.append(f'{t}.set({k}, {fresh(7 + k)})')
+            elif change == 'compound':
+                out.append(f'{e} += " and more text, so that it has to move"')
+            elif change == 'part':
+                out.append(f'{e}.label = ername({7 + k})')
+            elif change == 'inner_replace':
+                out.append(f'{e}.list = [7, 8, 9]')
+            elif change == 'inner_push':
+                out.append(f'for k in range(40) {{\n    {e}.list.push(k)\n}}')
+            elif change == 'plain':
+                out.append(f'{e}.n = {7 + k}')
+            else:
+                out.append(f'{e}.tags[0] = ername({7 + k})')
+        return out
+
+    def read(v):
+        if elem == 'str':
+            return f'println({v}.upper())'
+        if change in ('inner_replace', 'inner_push'):
+            return f'println("{{{v}.list[1]}}")'
+        if change == 'behind':
+            return f'println({v}.tags[0].upper())'
+        return f'println({v}.label.upper())'
+
+    b = Body()
+    shared = route in ('shared_body', 'shared_method')
+    if shared:
+        which = 'lines'
+        method = ''
+        if route == 'shared_method':
+            method = ('    func redo() {\n' +
+                      '\n'.join('        ' + ind(x, 2) for x in stmts_of(f'self.{which}')) + '\n    }\n')
+        g.tops.append(f'object ERLog {{\n    var lines: shared [{elem_t}]\n'
+                      f'    var quiet: shared [{elem_t}]\n    init() {{\n'
+                      f'        self.lines = shared {two}\n        self.quiet = shared {two}\n'
+                      f'    }}\n{method}}}')
+        b.line('var erl = ERLog()')
+        outer = 'erl.lines'
+        stmts = stmts_of(f'erl.{which}') if route == 'shared_body' else ['erl.redo()']
+    else:
+        g.tops.append(f'var erxs: [{elem_t}] = {two}\nvar erquiet: [{elem_t}] = {two}')
+        outer = 'erxs'
+        work = '\n'.join(ind(x) for x in stmts_of('erquiet' if near == 'other' else 'erxs'))
+        if route == 'iface':
+            g.tops.append('interface ERChange {\n    func go() -> Void\n}')
+            via = g.pick('direct', 'direct', 'callee', 'callee', 'outer')
+            grows = g.pick(False, False, True)
+            if grows:
+                target = 'erquiet' if near == 'other' else 'erxs'
+                work = f'    if self.k > 5 {{\n        {target}.push({fresh(3)})\n    }}\n' + work
+            g.tops.append('object ERSwap impl ERChange {\n    var k: Int\n    init() {\n'
+                          '        self.k = 1\n    }\n    func go() -> Void {\n    '
+                          + ind(work) + '\n    }\n}')
+            if via == 'direct':
+                b.line('var erc: ERChange = ERSwap()')
+                stmts = ['erc.go()']
+            elif via == 'callee':
+                g.tops.append('func errelay(var c: ERChange) {\n    c.go()\n}')
+                b.line('var erc: ERChange = ERSwap()')
+                stmts = ['errelay(erc)']
+            else:
+                g.tops.append('interface EROuter {\n    func run() -> Void\n}')
+                g.tops.append('object ERRunner impl EROuter {\n    var c: ERChange\n    init() {\n'
+                              '        self.c = ERSwap()\n    }\n    func run() -> Void {\n'
+                              '        self.c.go()\n    }\n}')
+                b.line('var ero: EROuter = ERRunner()')
+                stmts = ['ero.run()']
+            g.tag(via, 'grows' if grows else 'fixed')
+        else:
+            g.tops.append('func erwork() {\n' + work + '\n}')
+            if route == 'fnfield':
+                g.tops.append('object ERHook {\n    var f: func() -> Void\n'
+                              '    init(f: func() -> Void) {\n        self.f = f\n    }\n}')
+                b.line('val erh = ERHook(erwork)')
+                stmts = ['erh.f()']
+            else:
+                b.line('val erfs: [func() -> Void] = [erwork]')
+                stmts = ['erfs[0]()']
+    g.tag(route, elem, change, near or 'breaks')
+    b.open(f'for x in {outer}')
+    if near == 'before':
+        b.line(read('x'))
+    if near != 'after':
+        for x in stmts:
+            b.line(x)
+    if near != 'before':
+        b.line(read('x'))
+    b.close()
+    if near == 'after':
+        for x in stmts:
+            b.line(x)
+    b.line('println("done")')
+    g.safe = near is not None
+    g.must = False
+    g.expect = 'safe' if g.safe else 'always' if route == 'shared_body' else 'checker'
+    g.view_loop = False
+    return b
+
+
 def area_elemview(g):
     """`elemwrite` with a view (#2204): see area_elemwrite."""
     return area_elemwrite(g, view=True)
@@ -6219,6 +6405,7 @@ OWN = {'operand': area_operand, 'chanlocal': area_chanlocal, 'chanreach': area_c
        'elemwrite': area_elemwrite, 'elemview': area_elemview, 'operandlent': area_operandlent,
        'ifaceowned': area_ifaceowned, 'forkept': area_forkept, 'ifaceelem': area_ifaceelem}
 OWN['partsheld'] = area_partsheld
+OWN['elemroute'] = area_elemroute
 
 
 def choose(g):

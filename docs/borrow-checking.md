@@ -162,7 +162,10 @@ of a `for` loop is the element as it sits in the list, so the loop does not
 replace an element that owns memory (a string, a list, an object that
 holds one), a part of one, or change a list stored in one. Written in the
 body of the loop this is an error on every build; made by a function the
-body calls, it is one with the checker. Loop over indices and read the
+body calls, it is one with the checker. A change the checker cannot read
+from a body (a method called through an interface, a function kept in a
+field) is an error with the checker when the loop variable is read after
+the call or lent to it. Loop over indices and read the
 element where it is:
 
 ```iron

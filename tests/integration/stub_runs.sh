@@ -49,6 +49,24 @@ pub func invoke_keep(f: func() -> Void) {
 }
 -- Keeps it: it does not run during the call.
 pub func keep_only(f: func() -> Void) { kept = f }
+-- Keeps it and replaces an element of a list it is given: the stub cannot
+-- write what it changes, and states `all` (#2135).
+pub func keep_and_set(var xs: [String], f: func() -> Void) {
+    kept = f
+    xs[0] = "replaced by the library, long enough for the heap"
+}
+-- Replaces an element of a list it is given (#2135).
+pub func set_first(var xs: [String]) {
+    xs[0] = "replaced by the library, long enough for the heap"
+}
+-- Adds to the list on one path and replaces an element on the other: the
+-- list of changes names the list, and keeps the element under it (#2135).
+pub func grow_or_set(var xs: [String], yes: Bool) {
+    if yes {
+        xs.push("added by the library, long enough for the heap")
+    }
+    xs[0] = "replaced by the library, long enough for the heap"
+}
 -- Does nothing with it.
 pub func ignore(f: func() -> Void) { fired = fired + 1 }
 -- Calls it in a loop over a list it is given.
@@ -100,6 +118,8 @@ expect_line 'pub func via_iface(r: Runner, f: func() -> Void) {' '//iron:summary
 expect_line '    pub func run(f: func() -> Void) {' '//iron:summary calls(f)'
 grep -B4 -F 'pub func keep_only(f: func() -> Void) {' "${STUB}" | grep -q 'calls(f)' &&
     fail "keep_only states calls(f)"
+expect_line 'pub func keep_only(f: func() -> Void) {' '//iron:changes all'
+expect_line 'pub func keep_and_set(var xs: [String], f: func() -> Void) {' '//iron:changes all'
 grep -B4 -F 'pub func ignore(f: func() -> Void) {' "${STUB}" | grep -q 'calls(f)' &&
     fail "ignore states calls(f)"
 
@@ -310,6 +330,41 @@ both kept_not_called ok <<'IRON'
         println(s)
     }
 IRON
+# A library function whose changes the stub states as `all` (#2135): it
+# cannot name a variable of the program, so the element of the loop is its
+# to replace only when the call gives it the list. (Replacing an element
+# moves no list: no trap, the loop variable reads freed memory.)
+both all_given_the_list E0377 no-trap <<'IRON'
+    for s in names {
+        keep_and_set(names, calm)
+        println(s)
+    }
+IRON
+expect_line 'pub func set_first(var xs: [String]) {' '//iron:changes param(0){[String]}[]'
+expect_line 'pub func grow_or_set(var xs: [String], yes: Bool) {' \
+    '//iron:changes param(0){[String]} param(0){[String]}[]'
+# A library function that states the element it replaces, alone and under
+# the list it may add to (#2135).
+both element_stated E0377 no-trap <<'IRON'
+    for s in names {
+        set_first(names)
+        println(s)
+    }
+IRON
+both element_under_list E0377 no-trap <<'IRON'
+    for s in names {
+        grow_or_set(names, false)
+        println(s)
+    }
+IRON
+both all_given_another_list ok <<'IRON'
+    var others = ["other one long enough for the heap", "other two long enough for the heap"]
+    for s in names {
+        keep_and_set(others, calm)
+        println(s)
+    }
+    println(others[0])
+IRON
 both not_used ok <<'IRON'
     for s in names {
         ignore(func() { clear_names() })
@@ -352,6 +407,14 @@ both library_loop_reads ok <<'IRON'
     each(names, func(s: String) { calm() })
     println("{names.len()}")
 IRON
+
+# A stub that does not state what a function changes (#2135): the function
+# may change anything, the element the loop variable reads too.
+grep -v -F '//iron:changes' "${STUB}" > bare.iron-stub
+pack bare.iron-stub kept_not_called
+"${IRONC}" check --packed-source package.iron > check.log 2>&1 && fail "no stated changes: accepted"
+grep -q '`s` is an element of `names` as it sits there' check.log ||
+    { cat check.log; fail "no stated changes: the loop variable is not held"; }
 
 if [ -n "${OLD}" ]; then
     echo "newly rejected (accepted by the older compiler):${NEWLY}"

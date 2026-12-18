@@ -1,0 +1,38 @@
+-- B3 (#2135): a method called through an interface calls another through
+-- an interface, which replaces the element: the entry is kept from one
+-- signature's list to the next.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Change {
+    func go() -> Void
+}
+interface Outer {
+    func run() -> Void
+}
+var xs: [String] = [name(1), name(2)]
+object Swap impl Change {
+    var k: Int
+    init() {
+        self.k = 1
+    }
+    func go() -> Void {
+        xs[0] = name(9)
+        xs[1] = name(8)
+    }
+}
+object Runner impl Outer {
+    var c: Change
+    init() {
+        self.c = Swap()
+    }
+    func run() -> Void {
+        self.c.go()
+    }
+}
+//iron:borrow
+func main() {
+    var o: Outer = Runner()
+    for s in xs {
+        o.run()
+        println(s.upper())
+    }
+}

@@ -1,0 +1,29 @@
+-- B3 (#2135): a string stored in an element of a `shared` list kept in a
+-- field is replaced in the body of the loop over that list, in a method of
+-- the object that has the field.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Row {
+    var label: String
+    var n: Int
+    init(i: Int) {
+        self.label = name(i)
+        self.n = i
+    }
+}
+object Book {
+    var rows: shared [Row]
+    init() {
+        self.rows = shared [Row(1), Row(2)]
+    }
+    func show() {
+        for r in self.rows {
+            self.rows[0].label = name(9)
+            self.rows[1].label = name(8)
+            println(r.label.upper())
+        }
+    }
+}
+func main() {
+    var b = Book()
+    b.show()
+}

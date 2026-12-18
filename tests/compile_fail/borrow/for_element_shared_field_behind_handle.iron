@@ -1,0 +1,23 @@
+-- B3 (#2135): the `shared` list is kept in a field of an object that is
+-- itself reached through a `shared` handle kept in a field.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Log {
+    var lines: shared [String]
+    init() {
+        self.lines = shared [name(1), name(2)]
+    }
+}
+object App {
+    var log: shared Log
+    init() {
+        self.log = shared Log()
+    }
+}
+func main() {
+    var a = App()
+    for s in a.log.lines {
+        a.log.lines[0] = name(9)
+        a.log.lines[1] = name(8)
+        println(s.upper())
+    }
+}

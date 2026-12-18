@@ -52,6 +52,18 @@ typedef struct Iron_OperandWrite {
     Iron_OperandWriteKind base;       /* IRON_OPW_LENDS: the root of the place */
     int                   base_index; /* IRON_OPW_LENDS with base IRON_OPW_PARAM */
     bool                  by_address; /* IRON_OPW_LENDS */
+    /* A place given to a function without a body, which may change
+     * anything under it (#2135): kept through the callers of that
+     * function, so that an element of a list they are given counts as
+     * replaced. Not written to a stub. */
+    bool                  opaque;
+    /* An earlier entry of the list names a place this one lies in (a list
+     * that is added to, and here an element of it that is replaced). Every
+     * reader but one is answered by that entry and is not shown this one;
+     * the variable of a `for` loop is held to its element, which the entry
+     * for the list does not reach (#2135). Kept through the callers of the
+     * function, and written to a stub after the entry that covers it. */
+    bool                  covered;
     Iron_Span             cause;    /* where the function does it */
 } Iron_OperandWrite;
 
