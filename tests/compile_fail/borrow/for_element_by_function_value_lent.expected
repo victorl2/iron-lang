@@ -1,0 +1,1 @@
+error[E0377]: `s` is an element of `xs` as it sits there, and it is lent to a call that may change that element

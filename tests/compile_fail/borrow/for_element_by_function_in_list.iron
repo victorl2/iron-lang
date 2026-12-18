@@ -1,22 +1,16 @@
--- B3 (#1538), not followed: the element is replaced by a function value
--- read out of a field, which the rule cannot name (#1740).
+-- B3 (#2135): the element is replaced by a function value read out of a
+-- list.
 func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 var xs: [String] = [name(1), name(2)]
 func chg() {
     xs[0] = name(9)
     xs[1] = name(8)
 }
-object Hook {
-    var f: func() -> Void
-    init() {
-        self.f = chg
-    }
-}
 //iron:borrow
 func main() {
-    val h = Hook()
+    val fs: [func() -> Void] = [chg]
     for s in xs {
-        h.f()
+        fs[0]()
         println(s.upper())
     }
 }

@@ -1,7 +1,6 @@
--- B3 (#1538), not followed: the loop is over a `shared` list kept in a
--- field and its own body assigns the element. Such a loop starts no hold
--- (the field may be given another list), so not even the statement of the
--- body is seen, on any build.
+-- B3 (#2135): the loop is over a `shared` list kept in a field, and its
+-- body replaces the elements. The list is not held (the field may be given
+-- another list); its elements are. An error on every build.
 func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 object Log {
     var lines: shared [String]
@@ -9,7 +8,6 @@ object Log {
         self.lines = shared [name(1), name(2)]
     }
 }
-//iron:borrow
 func main() {
     var l = Log()
     for s in l.lines {

@@ -1,0 +1,24 @@
+-- B3 (#2135): the loop variable is lent to a function value read out of a field.
+-- A default build keeps the element for the call the variable is lent to
+-- (#2136). The function value replaces the element and then reads what it
+-- was lent.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xs: [String] = [name(1), name(2)]
+func chg(s: String) {
+    xs[0] = name(9)
+    xs[1] = name(8)
+    println(s.upper())
+}
+object Hook {
+    var f: func(String) -> Void
+    init() {
+        self.f = chg
+    }
+}
+//iron:borrow
+func main() {
+    val h = Hook()
+    for s in xs {
+        h.f(s)
+    }
+}

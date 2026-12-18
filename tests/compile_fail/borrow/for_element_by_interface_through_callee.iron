@@ -1,0 +1,30 @@
+-- B3 (#2135): the method is called through an interface by a function the
+-- loop calls. The list of the signature starts with the global as a whole;
+-- the element its implementation replaces is kept under that entry, in the
+-- list of the signature and of each function that calls through it.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Change {
+    func go() -> Void
+}
+var xs: [String] = [name(1), name(2)]
+object Swap impl Change {
+    var k: Int
+    init() {
+        self.k = 1
+    }
+    func go() -> Void {
+        xs[0] = name(9)
+        xs[1] = name(8)
+    }
+}
+func relay() {
+    var c: Change = Swap()
+    c.go()
+}
+//iron:borrow
+func main() {
+    for s in xs {
+        relay()
+        println(s.upper())
+    }
+}

@@ -1,7 +1,6 @@
 tests/integration/v4/regressions/ptr_cell_kept_in_list_pushed_in_if.iron | B1: a captured cell whose closure a local list keeps, grown under a condition (the list has no places; gap table, "A captured cell whose closure is kept in aggregate storage")
 tests/integration/v4/regressions/interface_replaced_by_own_method.iron | B3: an interface variable replaced by its own method (gap table; the must-fact was measured and not carried)
 tests/integration/v4/regressions/interface_replaced_by_own_method_callee.iron | B3: an interface variable replaced by its own method through a callee (gap table)
-tests/integration/v4/regressions/for_kept_function_run_later.iron | B3: a function kept by one call and run by a later one in a loop over the list it replaces (#1740; what a kept function value changes is not known where it is run)
 tests/integration/v4/regressions/for_function_from_list_element.iron | B3: a callee that loops over a global runs the function it is given out of a list (#1763, #1740; what an element holds is not known where it is called)
 tests/integration/v4/regressions/for_function_from_call_result.iron | B3: the function given to a callee that loops over a global is the result of a call (#1763, #1740; what a call returns is not known where it is given)
 tests/integration/v4/regressions/for_val_lambda_changes_parameter.iron | B3: a lambda bound to a `val` changes the list it is given, called in a loop over that list (#1763; its parameters are not tied to the arguments of the call)

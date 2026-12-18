@@ -1,0 +1,25 @@
+-- B3 (#2135): a list stored in an element of a `shared` list kept in a
+-- field grows in the body of the loop over that list: the loop variable
+-- has the old buffer.
+object Row {
+    var list: [Int]
+    init(i: Int) {
+        self.list = [i, i + 1]
+    }
+}
+object Book {
+    var rows: shared [Row]
+    init() {
+        self.rows = shared [Row(1), Row(2)]
+    }
+}
+func main() {
+    var b = Book()
+    for r in b.rows {
+        for k in range(40) {
+            b.rows[0].list.push(k)
+            b.rows[1].list.push(k)
+        }
+        println("{r.list[1]}")
+    }
+}

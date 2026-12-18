@@ -1,6 +1,7 @@
--- B3 (#1538), not followed: the element is replaced by a method called
--- through an interface. What an interface method changes is not read at
--- the call ("Not followed", a list changed through an interface).
+-- B3 (#2135): the method called through an interface adds to the list on
+-- one path and replaces an element on another. Its list of changes names
+-- the list first, which a loop leaves to its run-time check; the element
+-- named after it is kept under that entry and is what the loop is held to.
 func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 interface Change {
     func go() -> Void
@@ -12,6 +13,9 @@ object Swap impl Change {
         self.k = 1
     }
     func go() -> Void {
+        if self.k > 5 {
+            xs.push(name(3))
+        }
         xs[0] = name(9)
         xs[1] = name(8)
     }

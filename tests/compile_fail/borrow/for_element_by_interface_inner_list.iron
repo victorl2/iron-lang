@@ -1,0 +1,32 @@
+-- B3 (#2135): a list stored in the element grows in a method called
+-- through an interface: the loop variable has the old buffer.
+object Row {
+    var list: [Int]
+    init(i: Int) {
+        self.list = [i, i + 1]
+    }
+}
+interface Change {
+    func go() -> Void
+}
+var rows: [Row] = [Row(1), Row(2)]
+object Grow impl Change {
+    var k: Int
+    init() {
+        self.k = 1
+    }
+    func go() -> Void {
+        for k in range(40) {
+            rows[0].list.push(k)
+            rows[1].list.push(k)
+        }
+    }
+}
+//iron:borrow
+func main() {
+    var c: Change = Grow()
+    for r in rows {
+        c.go()
+        println("{r.list[1]}")
+    }
+}

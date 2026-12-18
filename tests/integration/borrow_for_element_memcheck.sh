@@ -30,15 +30,23 @@
 #     for_element_by_view_* and for_element_view_* are the same for a loop
 #     over a view of the list and for an element written through a
 #     writable view (#2204).
-#   borrow_accept/for_element_near_misses.iron, for_view_near_misses.iron
+#     for_element_shared_field* (a `shared` list kept in a field, changed
+#     in the body of its loop: an error on every build) and
+#     for_element_by_shared_field_method, _by_interface_*, _by_function_*
+#     (the change is made by a method of the owner of such a list, by a
+#     method called through an interface, by a function value read out of
+#     a field or a list: an error with the checker) are the routes of
+#     #2135. for_element_by_function_value_lent is kept in a default build.
+#   borrow_accept/for_element_near_misses.iron, for_view_near_misses.iron,
+#   for_route_near_misses.iron, for_route_callee_near_misses.iron
 #       accepted in the three modes, print their expected output and run
 #       without a memory error or a leak.
 #   borrow_for_element_gaps/*.iron   what the rule does not follow (a
-#       method called through an interface, a function value, a `shared`
-#       list kept in a field, a view kept in a `var`, the bytes of a
-#       String): accepted with strict, and the program reads freed
-#       memory. When one comes to be rejected this fails: move the
-#       fixture to compile_fail/borrow.
+#       function value that replaces an element of a list behind `self`, a
+#       bounded vector emptied through an interface, a view kept in a
+#       `var`, the bytes of a String): accepted with strict, and the
+#       program reads freed memory. When one comes to be rejected this
+#       fails: move the fixture to compile_fail/borrow.
 # Usage: borrow_for_element_memcheck.sh IRONC_BIN TESTS_DIR
 set -uo pipefail
 IRONC="$1"
@@ -91,11 +99,12 @@ for f in "${TESTS}"/compile_fail/borrow/for_element_*.iron; do
         { [ "${rc}" -eq 134 ] && grep -q 'index out of bounds' "${work}/${name}.vg"; } ||
         { cat "${work}/${name}.vg"; fail "no failure at run time (exit ${rc}): ${f}"; }
 done
-[ "${always}" -ge 25 ] || fail "only ${always} fixtures that are errors on every build"
-[ "${called}" -ge 30 ] || fail "only ${called} fixtures of a change made by a callee"
-[ "${kept}" -eq 3 ] || fail "${kept} fixtures said to be kept in a default build, expected 3"
+[ "${always}" -ge 30 ] || fail "only ${always} fixtures that are errors on every build"
+[ "${called}" -ge 38 ] || fail "only ${called} fixtures of a change made by a callee"
+[ "${kept}" -eq 4 ] || fail "${kept} fixtures said to be kept in a default build, expected 4"
 
-for near in for_element_near_misses for_view_near_misses; do
+for near in for_element_near_misses for_view_near_misses for_route_near_misses \
+            for_route_callee_near_misses; do
     f="${TESTS}/integration/borrow_accept/${near}.iron"
     [ -f "${f}" ] || fail "missing fixture: ${f}"
     for mode in "" "--borrow-check=on" "--borrow-check=strict"; do

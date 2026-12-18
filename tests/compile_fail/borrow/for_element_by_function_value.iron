@@ -1,0 +1,23 @@
+-- B3 (#2135): the element is replaced by a function value read out of a
+-- field. What it changes is not known where it is run: anything a
+-- reference reaches (#1740).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xs: [String] = [name(1), name(2)]
+func chg() {
+    xs[0] = name(9)
+    xs[1] = name(8)
+}
+object Hook {
+    var f: func() -> Void
+    init() {
+        self.f = chg
+    }
+}
+//iron:borrow
+func main() {
+    val h = Hook()
+    for s in xs {
+        h.f()
+        println(s.upper())
+    }
+}

@@ -1,0 +1,189 @@
+-- B3 (#2135): what the rule for the variable of a `for` loop accepts, where
+-- the element could be changed by a method called through an interface, by
+-- a function value or through a `shared` list kept in a field, and is not,
+-- or is no longer read. Accepted in the three modes; runs clean.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+-- A call through an interface stands for every method of the program that
+-- implements it: one interface for each thing that is done.
+interface Change {
+    func go() -> Void
+}
+interface Late {
+    func go() -> Void
+}
+interface Grow {
+    func go() -> Void
+}
+interface Sink {
+    func put(s: String) -> Void
+}
+var xs: [String] = [name(1), name(2)]
+var quiet: [String] = [name(3), name(4)]
+var bv: [String; <=4] = [name(5)]
+var count: Int = 0
+object Count impl Change {
+    var k: Int
+    init() {
+        self.k = 1
+    }
+    func go() -> Void {
+        count = count + 1
+    }
+}
+-- Replaces the elements of the twin list.
+object Twin impl Change {
+    var k: Int
+    init() {
+        self.k = 1
+    }
+    func go() -> Void {
+        quiet[0] = name(30 + count)
+        count = count + 1
+    }
+}
+-- Replaces the elements of the list itself.
+object Swap impl Late {
+    var k: Int
+    init() {
+        self.k = 1
+    }
+    func go() -> Void {
+        xs[0] = name(10 + count)
+        xs[1] = name(20 + count)
+        count = count + 1
+    }
+}
+-- Adds to a bounded vector, which moves nothing.
+object Add impl Grow {
+    var k: Int
+    init() {
+        self.k = 1
+    }
+    func go() -> Void {
+        if bv.len() < 4 {
+            bv.push(name(50 + count))
+        }
+        count = count + 1
+    }
+}
+object Keep impl Sink {
+    var got: [String]
+    init() {
+        self.got = []
+    }
+    func put(s: String) -> Void {
+        self.got.push(s)
+    }
+}
+object Row {
+    var label: String
+    var n: Int
+    var tags: [String]
+    init(i: Int) {
+        self.label = name(i)
+        self.n = i
+        self.tags = [name(i)]
+    }
+}
+object Log {
+    var lines: shared [String]
+    var other: shared [Int]
+    var rows: shared [Row]
+    var n: Int
+    init() {
+        self.lines = shared [name(1), name(2)]
+        self.other = shared [3, 4]
+        self.rows = shared [Row(1), Row(2)]
+        self.n = 0
+    }
+    func bump() {
+        self.n = self.n + 1
+    }
+    func renum() {
+        self.rows[0].n = 7
+        self.rows[1].n = 8
+    }
+    func retag() {
+        self.rows[0].tags[0] = name(5)
+        self.rows[1].tags[0] = name(6)
+    }
+    func redo_other() {
+        self.other[0] = 40 + self.n
+    }
+    func redo() {
+        self.lines[0] = name(60 + self.n)
+        self.lines[1] = name(70 + self.n)
+    }
+}
+object Hook {
+    var f: func() -> Void
+    init(f: func() -> Void) {
+        self.f = f
+    }
+}
+func swap_all() {
+    xs[0] = name(80 + count)
+    xs[1] = name(90 + count)
+    count = count + 1
+}
+//iron:borrow
+func main() {
+    -- an interface method that changes no list, and one that changes the twin
+    var c: Change = Count()
+    var t: Change = Twin()
+    for s in xs {
+        c.go()
+        t.go()
+        println(s.upper())
+    }
+    -- the variable is read before the change and not after it: the next
+    -- round reads its own element
+    var w: Late = Swap()
+    val h = Hook(swap_all)
+    for s in xs {
+        println(s.upper())
+        w.go()
+        h.f()
+    }
+    -- a local list that nothing else can reach
+    val ys = [name(1), name(2)]
+    for s in ys {
+        h.f()
+        w.go()
+        println(s.upper())
+    }
+    -- a bounded vector that a method called through an interface adds to
+    var a: Grow = Add()
+    for s in bv {
+        a.go()
+        println(s.upper())
+    }
+    -- a `shared` list kept in a field: another field of its owner, a list of
+    -- another type (two handles of one type may hold the same list), the
+    -- element read before the change only
+    var l = Log()
+    for s in l.lines {
+        l.bump()
+        l.redo_other()
+        l.other[1] = 41
+        println(s.upper())
+        l.redo()
+    }
+    -- a number written into an element, and a place behind a list stored
+    -- in it: neither is in the bytes the variable copied
+    for r in l.rows {
+        l.renum()
+        l.retag()
+        l.rows[1].n = 3
+        l.rows[1].tags[0] = name(6)
+        println("{r.label} {r.tags[0]}")
+    }
+    -- the variable lent to a method called through an interface that keeps
+    -- a copy and changes nothing the loop is over
+    var k: Sink = Keep()
+    for s in ys {
+        k.put(s)
+        println(s)
+    }
+    println("{count} {l.n}")
+}

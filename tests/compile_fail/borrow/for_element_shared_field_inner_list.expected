@@ -1,0 +1,1 @@
+error[E0377]: cannot add to or remove from a list inside an element of list `b.rows` while a `for` loop over it is running

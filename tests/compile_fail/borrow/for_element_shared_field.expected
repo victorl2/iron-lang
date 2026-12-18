@@ -1,0 +1,1 @@
+error[E0377]: cannot replace an element of list `l.lines` while a `for` loop over it is running
