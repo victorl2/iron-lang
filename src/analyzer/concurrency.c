@@ -1060,7 +1060,7 @@ static bool turn_elements_visit(Iron_Visitor *v, Iron_Node *n) {
             Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)n;
             const Iron_Type *rt = mc->object ? ((Iron_ExprNode *)mc->object)->resolved_type : NULL;
             if (!mc->method || strcmp(mc->method, "len") != 0 || mc->arg_count != 0 || !rt ||
-                rt->kind != IRON_TYPE_ARRAY || !is_turn_place(mc->object))
+                (rt->kind != IRON_TYPE_ARRAY && rt->kind != IRON_TYPE_VIEW) || !is_turn_place(mc->object))
                 return true;
             turn_use(t, mc->object, true);
             turn_walk_indexes(v, mc->object);
@@ -1199,6 +1199,8 @@ typedef struct {
     const char *name;
     bool        handle;   /* the root holds a handle or a pointer, not the value */
     bool        view;     /* the root holds a view */
+    bool        owns;     /* the value at the end owns storage outside its bytes (a use: it may
+                           * be read there) */
     TurnStep   *step;     /* of the arena */
     int         n;
     int         copy;     /* steps above the last copy of the value; -1: never copied */
@@ -1328,8 +1330,10 @@ static void turn_ref_root(ConcurrencyCtx *ctx, Iron_Node *decl, const Iron_Node 
     r->handle = turn_type_is_handle(ty);
     /* A view is where the list it was made of is: nothing is copied. */
     const Iron_Type *st = turn_strip_nullable(ty);
-    bool by_address = st && st->kind == IRON_TYPE_VIEW;
-    r->view = by_address;
+    r->view = st && st->kind == IRON_TYPE_VIEW;
+    /* A value that is, or holds, one that is never copied is given by its
+     * address whatever the parameter says. */
+    bool by_address = r->view || (ty && iron_type_nocopy_part(ty) != NULL);
     Iron_Node **params = NULL;
     int count = 0, recv = 0;
     bool self_copied = false, is_method = false;
@@ -1385,7 +1389,8 @@ static bool turn_step_same(const TurnStep *a, const TurnStep *b) {
 }
 
 static bool turn_ref_same(const TurnRef *a, const TurnRef *b) {
-    if (!turn_ref_same_root(a, b) || a->n != b->n || a->copy != b->copy || a->wild != b->wild)
+    if (!turn_ref_same_root(a, b) || a->n != b->n || a->copy != b->copy || a->wild != b->wild ||
+        a->owns != b->owns)
         return false;
     for (int k = 0; k < a->n; k++)
         if (!turn_step_same(&a->step[k], &b->step[k])) return false;
@@ -1453,17 +1458,13 @@ static const char *turn_decl_name(ConcurrencyCtx *ctx, const Iron_Node *decl) {
     return text ? text : "?";
 }
 
-/* Know less of a place: no index by its number, and at most `keep` steps. */
+/* Know less of a place: its first `keep` steps. */
 static bool turn_ref_widen(ConcurrencyCtx *ctx, TurnRef *r, int keep) {
     int n = r->n < keep ? r->n : keep;
     TurnStep *st = n > 0 ? iron_arena_alloc(ctx->arena, sizeof(TurnStep) * (size_t)n, _Alignof(TurnStep))
                          : NULL;
     if (n > 0 && !st) return false;
-    for (int k = 0; k < n; k++) {
-        st[k] = r->step[k];
-        st[k].lit = false;
-        st[k].val = 0;
-    }
+    for (int k = 0; k < n; k++) st[k] = r->step[k];
     if (n < r->n) r->wild = true;
     r->step = st;
     r->n = n;
@@ -1472,12 +1473,13 @@ static bool turn_ref_widen(ConcurrencyCtx *ctx, TurnRef *r, int keep) {
 }
 
 /* A function that calls itself with a longer place each time (`visit(
- * n.kids[0], o)`, `visit(n.kids[1], o)`) has a fact for every path. Past
- * TURN_FACTS_EXACT facts a new one is kept by its first steps only, and
- * past TURN_FACTS_MAX by its roots: fewer things are known apart, never
- * more, and the facts of a function are few. */
-#define TURN_FACTS_EXACT 32
-#define TURN_FACTS_MAX   128
+ * n.kids[0], o)`, `visit(n.kids[1], o)`) has a fact for every path, all
+ * of one loop's pair (`wtext`, `utext`: the strings of the fact the loop
+ * gave). Past TURN_FACTS_EXACT facts of one pair a new one is kept by its
+ * first steps only, and past TURN_FACTS_MAX by its roots: fewer things
+ * are known apart, never more, and the facts of a function are few. */
+#define TURN_FACTS_EXACT 8
+#define TURN_FACTS_MAX   32
 
 /* Add `f` to the facts of `decl`; false when it has it. */
 static bool turn_fact_add(ConcurrencyCtx *ctx, Iron_Node *decl, const TurnFact *given) {
@@ -1485,8 +1487,11 @@ static bool turn_fact_add(ConcurrencyCtx *ctx, Iron_Node *decl, const TurnFact *
     TurnFact *list = at >= 0 ? ctx->turn_facts[at].value : NULL;
     TurnFact wide = *given;
     const TurnFact *f = given;
-    if (arrlen(list) >= TURN_FACTS_EXACT) {
-        int keep = arrlen(list) >= TURN_FACTS_MAX ? 0 : 4;
+    int same = 0;
+    for (ptrdiff_t i = 0; i < arrlen(list); i++)
+        if (list[i].wtext == given->wtext && list[i].utext == given->utext) same++;
+    if (same >= TURN_FACTS_EXACT) {
+        int keep = same >= TURN_FACTS_MAX ? 0 : 4;
         if (!turn_ref_widen(ctx, &wide.w, keep) || !turn_ref_widen(ctx, &wide.u, keep)) return false;
         if (wide.w.wild) wide.d = -1;
         f = &wide;
@@ -1539,6 +1544,8 @@ static void turn_fact_record(TurnElements *t, Iron_Node *use, Iron_Node *root, I
         }
         if (f.w.wild) f.d = -1;
         f.is_len = is_len;
+        f.u.owns = iron_type_owns_list_storage(turn_expr_type(use)) ||
+                   iron_type_nocopy_part(turn_expr_type(use)) != NULL;
         f.use_span = use->span;
         f.wtext = turn_ref_text(ctx, &f.w, t->loop->var_name);
         f.utext = turn_ref_text(ctx, &f.u, t->loop->var_name);
@@ -1549,55 +1556,71 @@ static void turn_fact_record(TurnElements *t, Iron_Node *use, Iron_Node *root, I
 
 /* The place an argument is, for the function `ctx->cur_decl` that makes
  * the call: false for a value of its own (a call's result, a literal, a
- * copy), which is one with nothing. */
+ * copy), which is one with nothing. `*sliced`: it is a part of a view,
+ * whose positions are not those of what the view is of. */
 static bool turn_arg_ref(ConcurrencyCtx *ctx, Iron_Node *arg, TurnRef *out, TurnStep **steps, int depth,
-                         bool *address) {
-    if (!arg || depth > 16) return false;
-    /* The address of a place, taken for a pointer parameter: the place. */
-    if (arg->kind == IRON_NODE_UNARY && turn_type_is_handle(turn_expr_type(arg)) &&
-        ((Iron_UnaryExpr *)arg)->operand &&
-        !turn_type_is_handle(turn_expr_type(((Iron_UnaryExpr *)arg)->operand))) {
-        if (!address || depth > 0) return false;
-        *address = true;
-        return turn_arg_ref(ctx, ((Iron_UnaryExpr *)arg)->operand, out, steps, depth + 1, NULL);
+                         bool *address, bool *sliced) {
+    if (!arg || depth > 64) return false;
+    switch ((int)arg->kind) {
+        case IRON_NODE_UNARY: {
+            /* The address of a place, taken for a pointer parameter: the
+             * place. */
+            Iron_Node *operand = ((Iron_UnaryExpr *)arg)->operand;
+            if (!address || depth > 0 || !operand || !turn_type_is_handle(turn_expr_type(arg)) ||
+                turn_type_is_handle(turn_expr_type(operand)))
+                return false;
+            *address = true;
+            return turn_arg_ref(ctx, operand, out, steps, depth + 1, NULL, sliced);
+        }
+        case IRON_NODE_METHOD_CALL: {
+            Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)arg;
+            const Iron_Type *rt = turn_strip_nullable(turn_expr_type(mc->object));
+            const Iron_Type *vt = turn_strip_nullable(turn_expr_type(arg));
+            /* A view made of a list, an array or a view: where that is. */
+            bool view = mc->method && rt && vt && vt->kind == IRON_TYPE_VIEW &&
+                        (rt->kind == IRON_TYPE_ARRAY || rt->kind == IRON_TYPE_VIEW);
+            if (!view && !iron_is_lending_getter(arg)) return false;
+            if (!turn_arg_ref(ctx, mc->object, out, steps, depth + 1, NULL, sliced)) return false;
+            if (!view) {
+                turn_step_push(steps, arg, NULL);
+            } else if (mc->arg_count != 0 || (strcmp(mc->method, "view") != 0 &&
+                                              strcmp(mc->method, "view_mut") != 0 &&
+                                              strcmp(mc->method, "as_view") != 0)) {
+                *sliced = true;
+            }
+            return true;
+        }
+        case IRON_NODE_FIELD_ACCESS:
+        case IRON_NODE_INDEX: {
+            Iron_Node *object = arg->kind == IRON_NODE_FIELD_ACCESS ? ((Iron_FieldAccess *)arg)->object
+                                                                    : ((Iron_IndexExpr *)arg)->object;
+            if (!turn_arg_ref(ctx, object, out, steps, depth + 1, NULL, sliced)) return false;
+            turn_step_push(steps, arg, NULL);
+            /* (an index into a part of a view is not the index it reads as) */
+            if (*sliced && arg->kind == IRON_NODE_INDEX) (*steps)[arrlen(*steps) - 1].lit = false;
+            return true;
+        }
+        case IRON_NODE_IDENT: {
+            const Iron_ForStmt *fs = element_loop_of(arg);
+            if (!fs) {
+                turn_ref_root(ctx, ctx->cur_decl, arg, out);
+                return true;
+            }
+            if (!turn_arg_ref(ctx, fs->iterable, out, steps, depth + 1, NULL, sliced)) return false;
+            turn_step_push(steps, (const Iron_Node *)fs, NULL);
+            return true;
+        }
+        default:
+            return false;
     }
-    if (arg->kind == IRON_NODE_METHOD_CALL) {
-        Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)arg;
-        const Iron_Type *rt = turn_strip_nullable(turn_expr_type(mc->object));
-        bool view = mc->method && rt && rt->kind == IRON_TYPE_ARRAY &&
-                    (strcmp(mc->method, "view") == 0 || strcmp(mc->method, "view_mut") == 0);
-        if (!view && !iron_is_lending_getter(arg)) return false;
-        if (!turn_arg_ref(ctx, mc->object, out, steps, depth + 1, NULL)) return false;
-        if (!view) turn_step_push(steps, arg, NULL);
-        return true;
-    }
-    int k = 0;
-    Iron_Node *root = turn_place_root(arg, &k);
-    if (!root) return false;
-    const Iron_ForStmt *fs = element_loop_of(root);
-    if (fs) {
-        if (!turn_arg_ref(ctx, fs->iterable, out, steps, depth + 1, NULL)) return false;
-        turn_step_push(steps, (const Iron_Node *)fs, NULL);
-    } else {
-        turn_ref_root(ctx, ctx->cur_decl, root, out);
-    }
-    if (k > 64) return false;
-    Iron_Node *chain[64];
-    Iron_Node *n = arg;
-    for (int i = k - 1; i >= 0; i--) {
-        chain[i] = n;
-        n = n->kind == IRON_NODE_FIELD_ACCESS ? ((Iron_FieldAccess *)n)->object
-                                              : ((Iron_IndexExpr *)n)->object;
-    }
-    for (int i = 0; i < k; i++) turn_step_push(steps, chain[i], NULL);
-    return true;
 }
 
 /* The place `p` of a function called, in the function that calls it:
  * `*base` receives the number of steps the argument gave. */
 static bool turn_ref_at_call(ConcurrencyCtx *ctx, const TurnRef *p, Iron_Node *recv, Iron_Node **args,
-                             int argc, TurnRef *out, int *base) {
+                             int argc, TurnRef *out, int *base, bool *sliced) {
     *base = 0;
+    *sliced = false;
     if (p->root == TR_GLOBAL) {
         *out = *p;
         return true;
@@ -1605,7 +1628,8 @@ static bool turn_ref_at_call(ConcurrencyCtx *ctx, const TurnRef *p, Iron_Node *r
     Iron_Node *a = p->root == TR_SELF ? recv : (p->param < argc ? args[p->param] : NULL);
     TurnStep *st = NULL;
     bool address = false;
-    if (!a || !turn_arg_ref(ctx, a, out, &st, 0, &address)) {
+    *sliced = false;
+    if (!a || !turn_arg_ref(ctx, a, out, &st, 0, &address, sliced)) {
         arrfree(st);
         return false;
     }
@@ -1621,7 +1645,8 @@ static bool turn_ref_at_call(ConcurrencyCtx *ctx, const TurnRef *p, Iron_Node *r
             from = 1;
             *base -= 1;
         }
-        copy = -1;
+        /* (a copy the function made of what the pointer is to stays one) */
+        if (from == 0 || copy < 1) copy = -1;
     }
     for (int k = from; k < p->n; k++) arrpush(st, p->step[k]);
     /* What a view is of is known here: a list, or an array that lies in
@@ -1639,8 +1664,15 @@ static bool turn_ref_at_call(ConcurrencyCtx *ctx, const TurnRef *p, Iron_Node *r
             first->view = false;
         }
     }
+    /* A part of a view: the index into it is another index of the whole. */
+    if (*sliced && p->view && p->n > 0) {
+        TurnStep *first = &st[arrlen(st) - p->n];
+        first->lit = false;
+        first->turn = false;
+    }
     out->copy = copy >= 0 ? *base + copy : out->copy;
     out->wild = p->wild;
+    out->owns = p->owns;
     return turn_ref_keep(ctx, out, st);
 }
 
@@ -1660,10 +1692,13 @@ static bool turn_fact_hits(const TurnRef *w, int d, const TurnRef *u, bool is_le
     for (int k = 0; k < w->n && k < u->n; k++)
         if (turn_steps_apart(&w->step[k], &u->step[k])) return false;
     int copied = w->copy > u->copy ? w->copy : u->copy;
-    if (copied < 0 || w->wild) return true;
-    for (int k = copied; k < w->n; k++)
-        if (w->step[k].heap) return true;
-    return false;
+    if (copied < 0 || w->wild || u->wild) return true;
+    /* Below the last copy the two are one memory where a step leaves the
+     * bytes: on the way to the written element, or under it, where the
+     * use reads what the element owns and the write replaces or moves. */
+    for (int k = copied; k < w->n || k < u->n; k++)
+        if (k < w->n ? w->step[k].heap : u->step[k].heap) return true;
+    return u->n >= w->n && u->owns && !is_len;
 }
 
 static const char *turn_root_words(const TurnRef *r, char *buf, size_t size) {
@@ -1673,22 +1708,27 @@ static const char *turn_root_words(const TurnRef *r, char *buf, size_t size) {
     return buf;
 }
 
-/* The facts of `callee` at one call of it in ctx->cur_decl. `recv` is NULL
+/* The facts of `callee` at one call of it in ctx->cur_decl, from the
+ * `*done`th on (those before were placed here already). `recv` is NULL
  * for a new object. True when the caller gained a fact. */
 static bool turn_call_facts(ConcurrencyCtx *ctx, Iron_Node *call, Iron_Node *callee, Iron_Node *recv,
-                            Iron_Node **args, int argc) {
+                            Iron_Node **args, int argc, int *done) {
     ptrdiff_t at = hmgeti(ctx->turn_facts, callee);
     if (at < 0) return false;
     bool gained = false;
-    /* (the list may move when the caller is the callee) */
-    for (ptrdiff_t i = 0; i < arrlen(ctx->turn_facts[at].value); i++) {
+    ptrdiff_t first = *done;
+    *done = (int)arrlen(ctx->turn_facts[at].value);
+    /* (the list may move, and grow, when the caller is the callee: what
+     * is added is placed when the callee comes up again) */
+    for (ptrdiff_t i = first; i < *done; i++) {
         TurnFact f = ctx->turn_facts[at].value[i];
         TurnFact g = f;
         int wb = 0, ub = 0;
-        if (!turn_ref_at_call(ctx, &f.w, recv, args, argc, &g.w, &wb) ||
-            !turn_ref_at_call(ctx, &f.u, recv, args, argc, &g.u, &ub))
+        bool wsliced = false, usliced = false;
+        if (!turn_ref_at_call(ctx, &f.w, recv, args, argc, &g.w, &wb, &wsliced) ||
+            !turn_ref_at_call(ctx, &f.u, recv, args, argc, &g.u, &ub, &usliced))
             continue;
-        g.d = f.d >= 0 && !g.w.wild && wb + f.d < g.w.n ? wb + f.d : -1;
+        g.d = f.d >= 0 && !g.w.wild && !wsliced && wb + f.d < g.w.n ? wb + f.d : -1;
         if (!turn_ref_same_root(&g.w, &g.u)) {
             /* Two values here; one for a caller that makes them so. */
             if (g.w.root == TR_LOCAL || g.u.root == TR_LOCAL ||
@@ -1701,6 +1741,14 @@ static bool turn_call_facts(ConcurrencyCtx *ctx, Iron_Node *call, Iron_Node *cal
         if (!turn_fact_hits(&g.w, g.d, &g.u, g.is_len)) continue;
         if (hmgeti(ctx->turn_reported, call) >= 0) continue;
         hmput(ctx->turn_reported, call, 1);
+        /* `f(xs, xs)` for a `var` parameter is E0328 already. */
+        bool said = false;
+        for (int k = 0; !said && k < ctx->diags->count; k++) {
+            const Iron_Diagnostic *dg = &ctx->diags->items[k];
+            said = dg->code == IRON_ERR_LIST_IMPLICIT_COPY && dg->level == IRON_DIAG_ERROR &&
+                   span_within(dg->span, call->span);
+        }
+        if (said) continue;
         const char *name = turn_decl_name(ctx, callee);
         char a[120], b[120], where[260], msg[900], label[200];
         if (strcmp(f.origin, name) == 0) snprintf(where, sizeof(where), "its parallel for");
@@ -1722,10 +1770,34 @@ static bool turn_call_facts(ConcurrencyCtx *ctx, Iron_Node *call, Iron_Node *cal
     return gained;
 }
 
+/* One call of the program: what may be called, by whom, with what. */
+typedef struct {
+    Iron_Node  *caller;    /* NULL in the value of a global */
+    Iron_Node  *call;
+    Iron_Node  *callee;
+    Iron_Node  *recv;      /* NULL for a new object and a function */
+    Iron_Node **args;
+    int         argc;
+    int         done;      /* facts of the callee placed at this call */
+} TurnEdge;
+
+typedef struct { Iron_Node *key; int *value; } TurnEdgesOf;
+
 typedef struct {
     ConcurrencyCtx *ctx;
-    bool            gained;
+    TurnEdge       *edges;      /* stb_ds */
+    TurnEdgesOf    *by_callee;  /* stb_ds hash map: the edges that call it */
 } TurnCalls;
+
+static void turn_edge(TurnCalls *tc, Iron_Node *call, Iron_Node *callee, Iron_Node *recv,
+                      Iron_Node **args, int argc) {
+    TurnEdge e = { tc->ctx->cur_decl, call, callee, recv, args, argc, 0 };
+    ptrdiff_t at = hmgeti(tc->by_callee, callee);
+    int *list = at >= 0 ? tc->by_callee[at].value : NULL;
+    arrpush(list, (int)arrlen(tc->edges));
+    hmput(tc->by_callee, callee, list);
+    arrpush(tc->edges, e);
+}
 
 static void turn_call_methods(TurnCalls *tc, Iron_Node *call, const char *type_name, const char *method,
                               Iron_Node *recv, Iron_Node **args, int argc, bool on_type) {
@@ -1748,7 +1820,7 @@ static void turn_call_methods(TurnCalls *tc, Iron_Node *call, const char *type_n
                 n = argc - 1;
             }
         }
-        if (turn_call_facts(ctx, call, (Iron_Node *)md, r, a, n)) tc->gained = true;
+        turn_edge(tc, call, (Iron_Node *)md, r, a, n);
     }
 }
 
@@ -1765,12 +1837,9 @@ static bool turn_calls_visit(Iron_Visitor *v, Iron_Node *n) {
             int count = 0;
             Iron_MethodDecl **inits = iron_method_index_inits(ctx->methods, id->name, &count);
             for (int i = 0; i < count; i++)
-                if (inits[i] &&
-                    turn_call_facts(ctx, n, (Iron_Node *)inits[i], NULL, ce->args, ce->arg_count))
-                    tc->gained = true;
+                if (inits[i]) turn_edge(tc, n, (Iron_Node *)inits[i], NULL, ce->args, ce->arg_count);
         } else if (sym->decl_node && sym->decl_node->kind == IRON_NODE_FUNC_DECL) {
-            if (turn_call_facts(ctx, n, sym->decl_node, NULL, ce->args, ce->arg_count))
-                tc->gained = true;
+            turn_edge(tc, n, sym->decl_node, NULL, ce->args, ce->arg_count);
         }
     } else if (n->kind == IRON_NODE_CONSTRUCT) {
         Iron_ConstructExpr *ce = (Iron_ConstructExpr *)n;
@@ -1779,8 +1848,7 @@ static bool turn_calls_visit(Iron_Visitor *v, Iron_Node *n) {
                                       ? iron_method_index_inits(ctx->methods, ce->type_name, &count)
                                       : NULL;
         for (int i = 0; i < count; i++)
-            if (inits[i] && turn_call_facts(ctx, n, (Iron_Node *)inits[i], NULL, ce->args, ce->arg_count))
-                tc->gained = true;
+            if (inits[i]) turn_edge(tc, n, (Iron_Node *)inits[i], NULL, ce->args, ce->arg_count);
     } else if (n->kind == IRON_NODE_METHOD_CALL) {
         Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)n;
         if (!mc->object || !mc->method) return true;
@@ -1824,33 +1892,58 @@ static void check_turn_facts(ConcurrencyCtx *ctx) {
     if (ctx->turn_fact_count == 0 || !ctx->program) return;
     if (!ctx->methods)
         ctx->methods = iron_method_index_new(ctx->program->decls, ctx->program->decl_count);
-    TurnCalls tc = { ctx, true };
+    TurnCalls tc = { ctx, NULL, NULL };
     Iron_Visitor v = { .ctx = &tc, .visit_node = turn_calls_visit, .post_visit = NULL };
-    /* Each round but the last adds a fact, and a function has at most
-     * TURN_FACTS_MAX facts and one more for each pair of its roots. */
-    while (tc.gained) {
-        tc.gained = false;
-        for (int i = 0; i < ctx->program->decl_count; i++) {
-            if (iron_cancel_requested(ctx->cancel_flag)) return;
-            Iron_Node *decl = ctx->program->decls[i];
-            if (!decl) continue;
-            Iron_Node *body = NULL;
-            ctx->cur_decl = NULL;
-            if (decl->kind == IRON_NODE_FUNC_DECL) {
-                body = ((Iron_FuncDecl *)decl)->body;
-                ctx->cur_decl = decl;
-            } else if (decl->kind == IRON_NODE_METHOD_DECL) {
-                body = ((Iron_MethodDecl *)decl)->body;
-                ctx->cur_decl = decl;
-            } else if (decl->kind == IRON_NODE_VAL_DECL) {
-                body = ((Iron_ValDecl *)decl)->init;
-            } else if (decl->kind == IRON_NODE_VAR_DECL) {
-                body = ((Iron_VarDecl *)decl)->init;
+    for (int i = 0; i < ctx->program->decl_count; i++) {
+        Iron_Node *decl = ctx->program->decls[i];
+        if (!decl) continue;
+        Iron_Node *body = NULL;
+        ctx->cur_decl = NULL;
+        if (decl->kind == IRON_NODE_FUNC_DECL) {
+            body = ((Iron_FuncDecl *)decl)->body;
+            ctx->cur_decl = decl;
+        } else if (decl->kind == IRON_NODE_METHOD_DECL) {
+            body = ((Iron_MethodDecl *)decl)->body;
+            ctx->cur_decl = decl;
+        } else if (decl->kind == IRON_NODE_VAL_DECL) {
+            body = ((Iron_ValDecl *)decl)->init;
+        } else if (decl->kind == IRON_NODE_VAR_DECL) {
+            body = ((Iron_VarDecl *)decl)->init;
+        }
+        if (body) iron_ast_walk(body, &v);
+    }
+    /* The functions whose facts are new: those a loop gave one, then the
+     * callers that gained one. A function has at most TURN_FACTS_MAX
+     * facts of one loop's pair and one more for each pair of its roots,
+     * so the list empties. */
+    Iron_Node **work = NULL;
+    struct { Iron_Node *key; char value; } *queued = NULL;
+    for (ptrdiff_t i = 0; i < hmlen(ctx->turn_facts); i++) {
+        arrpush(work, ctx->turn_facts[i].key);
+        hmput(queued, ctx->turn_facts[i].key, 1);
+    }
+    while (arrlen(work) > 0 && !iron_cancel_requested(ctx->cancel_flag)) {
+        Iron_Node *callee = arrpop(work);
+        (void)hmdel(queued, callee);
+        ptrdiff_t at = hmgeti(tc.by_callee, callee);
+        if (at < 0) continue;
+        int *list = tc.by_callee[at].value;
+        for (ptrdiff_t i = 0; i < arrlen(list); i++) {
+            TurnEdge *e = &tc.edges[list[i]];
+            ctx->cur_decl = e->caller;
+            if (turn_call_facts(ctx, e->call, e->callee, e->recv, e->args, e->argc, &e->done) &&
+                hmgeti(queued, e->caller) < 0) {
+                arrpush(work, e->caller);
+                hmput(queued, e->caller, 1);
             }
-            if (body) iron_ast_walk(body, &v);
         }
     }
     ctx->cur_decl = NULL;
+    arrfree(work);
+    hmfree(queued);
+    for (ptrdiff_t i = 0; i < hmlen(tc.by_callee); i++) arrfree(tc.by_callee[i].value);
+    hmfree(tc.by_callee);
+    arrfree(tc.edges);
 }
 
 static void turn_facts_free(ConcurrencyCtx *ctx) {
