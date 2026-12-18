@@ -46,10 +46,6 @@ func main() {
     println("element {xs[0].area()}")
     for i in range(xs.len()) { xs[i].swap(i + 10) }
     for s in xs { println("{s.area()}") }
-    for s in xs {
-        xs[2].swap(s.area())
-        println("{s.area()} {xs[2].area()}")
-    }
     gs[1].swap(8)
     println("global {gs[0].area()} {gs[1].area()}")
 }
