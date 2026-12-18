@@ -1,0 +1,20 @@
+-- B3 (#2228): a view read after a function changed what it is a view of.
+-- Here the function that is given a function calls it with the view through
+-- a `val` bound to the parameter: the `val` is the parameter.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xs: [String] = [name(1), name(2)]
+func grow() {
+    for i in range(100) { xs.push(name(i)) }
+}
+func show_later(v: View[String]) {
+    grow()
+    println(v[0].upper())
+}
+func call_it(g: func(View[String]) -> Void, v: View[String]) {
+    val h = g
+    h(v)
+}
+//iron:borrow
+func main() {
+    call_it(show_later, xs.view())
+}

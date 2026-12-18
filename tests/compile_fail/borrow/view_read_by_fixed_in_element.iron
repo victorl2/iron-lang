@@ -1,0 +1,22 @@
+-- B3 (#2228): a view read after a function changed what it is a view of.
+-- Here a loop over a view of an array of fixed size stored in an element of a
+-- list that a function adds to: the elements are numbers and a loop over
+-- the array itself would not mind; the view points into the buffer the
+-- list left.
+object G {
+    var arr: [Int; 3]
+    init(i: Int) { self.arr = [i, i + 1, i + 2] }
+}
+var gs: [G] = [G(1), G(4)]
+func grow() {
+    for i in range(200) { gs.push(G(i)) }
+}
+//iron:borrow
+func main() {
+    var t = 0
+    for n in gs[0].arr.view() {
+        grow()
+        t += n
+    }
+    println("{t}")
+}

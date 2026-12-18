@@ -1,0 +1,22 @@
+-- B3 (#2228): a view read after a function changed what it is a view of.
+-- Here the function calls itself with its two views in each other's place.
+-- (Its clashes are found in another order on each pass: the compiler did
+-- not come to rest on this program.)
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xs: [String] = [name(1), name(2)]
+var ys: [String] = [name(3), name(4)]
+func grow() {
+    for i in range(100) { xs.push(name(i)) }
+}
+func rec(a: View[String], b: View[String], n: Int) {
+    if n > 0 {
+        rec(b, a, n - 1)
+        return
+    }
+    grow()
+    println(b[0].upper())
+}
+//iron:borrow
+func main() {
+    rec(xs.view(), ys.view(), 1)
+}

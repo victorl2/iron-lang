@@ -1,0 +1,22 @@
+-- B3 (#2228): a view read after a function changed what it is a view of.
+-- Here a String of two bytes is stored where it sits, here in an element of a
+-- list: the view of its bytes points into the buffer of the list, which a
+-- function grows.
+object G {
+    var tag: String
+    var n: Int
+    init(tag: String, n: Int) {
+        self.tag = tag
+        self.n = n
+    }
+}
+var gs: [G] = [G("ab", 1), G("cd", 2)]
+func grow() {
+    for i in range(200) { gs.push(G("ef", i)) }
+}
+//iron:borrow
+func main() {
+    val b = gs[0].tag.bytes()
+    grow()
+    println("{b[0]}")
+}

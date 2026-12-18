@@ -1,0 +1,28 @@
+-- B3 (#2228): a view read after a function changed what it is a view of.
+-- Here the function that is given by name takes a view of a list in an
+-- element of the view it is given, and reads it after that list grew.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xs: [String] = [name(1), name(2)]
+func grow() {
+    for i in range(100) { xs.push(name(i)) }
+}
+object G {
+    var list: [String]
+    init(i: Int) { self.list = [name(i)] }
+}
+var gs: [G] = [G(1), G(2)]
+func grow_inner() {
+    for i in range(100) { gs[0].list.push(name(i)) }
+}
+func late(v: View[G]) {
+    val w = v[0].list.view()
+    grow_inner()
+    println(w[0].upper())
+}
+func call_it(g: func(View[G]) -> Void, v: View[G]) {
+    g(v)
+}
+//iron:borrow
+func main() {
+    call_it(late, gs.view())
+}

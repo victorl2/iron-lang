@@ -187,6 +187,12 @@ pf_borrow.BorrowGen) that returns the body of `scenario()`:
            the element, a place behind a list stored in it; drawn only
            when PF_BORROW_AREAS names it.
 
+  viewread  a view read after a function that was called changed what it is
+           a view of (#2228): a list, the bytes of a String, an array of
+           fixed size or a short String stored in an element of a list
+           that grows, a list in an element that is lost, a bounded
+           vector that loses elements. See area_viewread.
+
   elemwrite an element changed under the `for` loop that reads it (#1538).
            The loop variable is the element as it sits in the list, so the
            string, the list or the handle in it is the one the list owns.
@@ -2161,9 +2167,6 @@ KNOWN_REJECTS = {'repair_call': 'store_adds', 'turns': 'store_adds',
 #   ptr_field_set a list reached through a pointer field of a `var` holder,
 #                 which a method may point elsewhere: which list the field
 #                 names is not followed (B3, `field_pointee`)
-#   view_callee   a view of a global list changed by a function the code
-#                 calls by name (the always-on view check follows direct
-#                 changes, `var` arguments and lambdas only)
 #   payload_getter  a pointer into the value of an interface place that
 #                 reaches the caller through a method of the object the
 #                 place is a field of: the summary does not say that the
@@ -2191,8 +2194,6 @@ def area_gap(tags):
         return 'narrow_setter'
     if {'iter2', 'shared', 'field'} <= t:
         return 'rc_list_field'
-    if {'views', 'global'} <= t and t & {'named', 'chain'}:
-        return 'view_callee'
     return None
 
 
@@ -3621,6 +3622,238 @@ def area_elemroute(g):
     g.must = False
     g.expect = 'safe' if g.safe else 'always' if route == 'shared_body' else 'checker'
     g.view_loop = False
+    return b
+
+
+def area_viewread(g):
+    """A view read after a function that was called changed what it is a
+    view of (#2228). A view pins and retains nothing; the always-on check
+    (E0370) sees a change that names the source, and the checker holds the
+    view from where it is taken to its last read against what a callee
+    does.
+
+    `src` is what the view is of: `list` (a global list of strings), `nums`
+    (a global list of numbers),
+    `field` (a list in a global object), `text` (the bytes of a global
+    String), `infixed` (an array of fixed size in an element of a global
+    list), `intext` (a String of two bytes in such an element, stored where
+    it sits), `inlong` (a String on the heap in such an element), `inner`
+    (a list in such an element), `bounded` (a global bounded vector of
+    strings). `change` is what ends it: the list `grow`s, is `clear`ed or
+    `replace`d, the object around it is replaced (`around`), the String is
+    assigned (`assign`), the list around the element grows (`outer_grow`)
+    or loses it (`outer_clear`), the bounded vector is drained (`drain`). A
+    list or a bounded vector that is `clear`ed is rejected too and reads no
+    freed memory (`g.stale_only`: the slots are zeroed, and the view reads
+    an element that is no longer there).
+    `vk` is the view: bound to a `val`, a `var` assigned on a branch
+    (`var2`), a `slice`, a parameter of a function that makes the call and
+    reads it (`param`), looped over with the call in the body (`loop`).
+    `via` is who makes the change: `callee`, `callee2`, a `method`, a
+    `closure` given to a function that runs it, the function `given` by
+    name, an `init`, an `init` that runs the lambda it is given
+    (`init_runs`), and with a view parameter also `stmt` (the statements
+    are the reader's own, and the call that gives it the view is the one
+    that knows) and `beside` (the reader runs a function it is given
+    beside the view). The list changes `spare` (room is made in it) and
+    `free` are a growable list's.
+
+    `g.expect`: `checker` for a break, which a default build accepts, the
+    checker rejects (E0377) and which reads freed memory when it runs
+    (PF_BORROW_MEMCHECK); `safe` for a near miss, accepted in every mode
+    and clean: `before` (the view is read before the call only), `other`
+    (the twin of the source is changed), `retake` (the view is taken again
+    after the call), `inplace` (an element or an array of fixed size is
+    given another value where it sits, the list around the inner list
+    grows, the bounded vector is added to: nothing the view reads moves)."""
+    g.family = 'elemwrite'
+    src = g.pick('list', 'list', 'nums', 'field', 'text', 'text', 'infixed', 'intext', 'inlong',
+                 'inner', 'bounded')
+    near = g.pick(None, None, None, None, None, 'before', 'other', 'retake', 'inplace')
+    vk = g.pick('val', 'val', 'var2', 'slice', 'param', 'loop')
+    via = g.pick('callee', 'callee', 'callee2', 'method', 'closure', 'given', 'init', 'init_runs',
+                 'stmt', 'beside')
+
+    top(g, 'func vrname(i: Int) -> String {\n'
+           '    return "name number {i} long enough for the heap"\n}')
+    top(g, 'func vrrun(f: func() -> Void) {\n    f()\n}')
+    top(g, 'func vrflag() -> Bool {\n    return true\n}')
+    top(g, 'object VRIn {\n    var arr: [Int; 3]\n    var list: [Int]\n    var tag: String\n'
+           '    var long: String\n    init(i: Int) {\n        self.arr = [i, i + 1, i + 2]\n'
+           '        self.list = [i, i + 1, i + 2]\n        self.tag = "ab"\n'
+           '        self.long = vrname(i)\n    }\n}')
+    top(g, 'object VRCfg {\n    var title: String\n    var rows: [String]\n    init(i: Int) {\n'
+           '        self.title = vrname(i)\n        self.rows = [vrname(i), vrname(i + 1)]\n    }\n}')
+
+    # the root R of the source and of its twin, what the view is taken of,
+    # the type of its elements, and the changes that end it
+    if src == 'list':
+        decl, of, elem = 'var {R}: [String] = [vrname(1), vrname(2)]', '{R}', 'String'
+        changes = {'grow': 'for k in range(64) {\n    {R}.push(vrname(k))\n}',
+                   'clear': '{R}.clear()', 'replace': '{R} = [vrname(7)]', 'free': '{R}.free()'}
+        inplace = '{R}[0] = vrname(9)'
+    elif src == 'nums':
+        decl, of, elem = 'var {R}: [Int] = [1, 2, 3]', '{R}', 'Int'
+        changes = {'grow': 'for k in range(4000) {\n    {R}.push(k)\n}',
+                   'spare': 'println("{{R}.spare(4000).len()}")', 'free': '{R}.free()',
+                   'replace': '{R} = [7, 8]'}
+        inplace = '{R}[0] = 9'
+    elif src == 'field':
+        decl, of, elem = 'var {R}: VRCfg = VRCfg(1)', '{R}.rows', 'String'
+        changes = {'grow': 'for k in range(64) {\n    {R}.rows.push(vrname(k))\n}',
+                   'replace': '{R}.rows = [vrname(7)]', 'around': '{R} = VRCfg(5)'}
+        inplace = '{R}.rows[0] = vrname(9)\n{R}.title = vrname(8)'
+    elif src == 'text':
+        decl, of, elem = 'var {R}: String = vrname(3)', '{R}', 'UInt8'
+        changes = {'assign': '{R} = vrname(4)'}
+        inplace = None
+    elif src in ('infixed', 'intext', 'inlong', 'inner'):
+        decl = 'var {R}: [VRIn] = [VRIn(1), VRIn(4)]'
+        grow = 'for k in range(200) {\n    {R}.push(VRIn(k))\n}'
+        if src == 'infixed':
+            of, elem = '{R}[0].arr', 'Int'
+            changes = {'outer_grow': grow, 'replace': '{R} = [VRIn(9)]'}
+            inplace = '{R}[0].arr = [7, 8, 9]'
+        elif src == 'intext':
+            of, elem = '{R}[0].tag', 'UInt8'
+            changes = {'outer_grow': grow}
+            inplace = None
+        elif src == 'inlong':
+            of, elem = '{R}[0].long', 'UInt8'
+            changes = {'assign': '{R}[0].long = vrname(8)', 'outer_clear': '{R}.clear()'}
+            inplace = None
+        else:
+            of, elem = '{R}[0].list', 'Int'
+            changes = {'grow': 'for k in range(64) {\n    {R}[0].list.push(k)\n}',
+                       'outer_clear': '{R}.clear()', 'replace': '{R} = [VRIn(9)]'}
+            inplace = grow
+    else:
+        decl = 'var {R}: [String; <=4] = [vrname(1), vrname(2), vrname(3)]'
+        of, elem = '{R}', 'String'
+        changes = {'drain': '{R}.pop()\n{R}.pop()\n{R}.pop()', 'clear': '{R}.clear()'}
+        inplace = '{R}.push(vrname(5))'
+    text = elem == 'UInt8'
+    if near == 'inplace' and inplace is None:
+        near = 'other'
+    change = g.pick(*sorted(changes))
+    if text and vk == 'slice':
+        vk = 'val'
+    if near == 'retake':
+        vk = 'var'
+        # the view taken again is read at [0]: the source may not be emptied
+        full = [c for c in sorted(changes) if c not in ('clear', 'outer_clear', 'drain', 'free')]
+        if full:
+            change = g.pick(*full)
+        else:
+            near = 'other'
+    if near == 'other' and vk == 'var2':
+        # the `var` is a view of the twin on the other branch
+        vk = 'val'
+    if via in ('stmt', 'beside'):
+        # the reader is the function that is given the view
+        if near in (None, 'other', 'before', 'inplace'):
+            vk = 'param'
+        else:
+            via = 'callee'
+    if near in ('before', 'inplace') and vk == 'loop':
+        # the variable of a loop over a view is a copy of the element: the
+        # rule of #2204 holds that one
+        vk = 'val'
+    top(g, decl.replace('{R}', 'vrsrc'))
+    top(g, decl.replace('{R}', 'vrtwin'))
+    take = (of.replace('{R}', 'vrsrc') + ('.bytes()' if text else '.view()'))
+    twin = (of.replace('{R}', 'vrtwin') + ('.bytes()' if text else '.view()'))
+    what = inplace if near == 'inplace' else changes[change]
+    work = what.replace('{R}', 'vrtwin' if near == 'other' else 'vrsrc')
+    top(g, 'func vrwork() {\n    ' + ind(work) + '\n}')
+    setup = []
+    if via == 'callee':
+        call = 'vrwork()'
+    elif via == 'callee2':
+        top(g, 'func vrwork2() {\n    vrwork()\n}')
+        call = 'vrwork2()'
+    elif via == 'method':
+        top(g, 'object VRDoer {\n    var n: Int\n    init(n: Int) {\n        self.n = n\n    }\n'
+               '    func run() {\n        self.n += 1\n        vrwork()\n    }\n}')
+        setup = ['var vrd = VRDoer(0)']
+        call = 'vrd.run()'
+    elif via == 'closure':
+        call = 'vrrun(func() {\n    vrwork()\n})'
+    elif via == 'given':
+        call = 'vrrun(vrwork)'
+    elif via == 'init_runs':
+        top(g, 'object VRRuns {\n    var n: Int\n    init(f: func() -> Void) {\n        self.n = 1\n'
+               '        f()\n    }\n}')
+        call = 'val vrr = VRRuns(func() {\n    vrwork()\n})\nprintln("{vrr.n}")'
+    elif via == 'stmt':
+        call = work
+    elif via == 'beside':
+        call = 'f()'
+    else:
+        top(g, 'object VRMake {\n    var n: Int\n    init(n: Int) {\n        self.n = n\n'
+               '        vrwork()\n    }\n}')
+        call = 'val vrm = VRMake(1)\nprintln("{vrm.n}")'
+
+    def read(v):
+        return f'println({v}[0].upper())' if elem == 'String' else f'println("{{{v}[0]}}")'
+
+    def use(b, v):
+        """the call and the reads around it, of the view named `v`"""
+        for x in setup:
+            b.line(x)
+        if near == 'before':
+            b.line(read(v))
+            b.line(call)
+        elif near == 'retake':
+            b.line(read(v))
+            b.line(call)
+            b.line(f'{v} = {take}')
+            b.line(read(v))
+        else:
+            b.line(call)
+            b.line(read(v))
+
+    g.tag('viewread', src, change, vk, via, near or 'breaks')
+    b = Body()
+    if vk == 'param':
+        inner = Body()
+        use(inner, 'v')
+        vt = 'Bytes' if text else f'View[{elem}]'
+        if via == 'beside':
+            top(g, f'func vrread(v: {vt}, f: func() -> Void) {{\n' + '\n'.join(inner.lines) + '\n}')
+            b.line(f'vrread({take}, vrwork)')
+        else:
+            top(g, f'func vrread(v: {vt}) {{\n' + '\n'.join(inner.lines) + '\n}')
+            b.line(f'vrread({take})')
+    elif vk == 'loop':
+        for x in setup:
+            b.line(x)
+        b.open(f'for x in {take}')
+        b.line(call)
+        b.line('println(x.upper())' if elem == 'String' else 'println("{x}")')
+        b.close()
+    else:
+        if vk == 'val':
+            b.line(f'val vw = {take}')
+        elif vk == 'slice':
+            b.line(f'val vw = {take}.slice(0, 1)')
+        elif vk == 'var':
+            b.line(f'var vw = {take}')
+        else:
+            b.line(f'var vw = {twin}')
+            b.open('if vrflag()')
+            b.line(f'vw = {take}')
+            b.close()
+        use(b, 'vw')
+    b.line('println("done")')
+    g.safe = near is not None
+    g.must = False
+    g.expect = 'safe' if g.safe else 'checker'
+    g.view_loop = False
+    # `clear()` leaves the slots of a list and of a bounded vector zeroed:
+    # the view reads an element that is no longer in the list, which is an
+    # empty string and no freed memory. Rejected all the same.
+    g.stale_only = src in ('list', 'bounded') and change == 'clear' and not g.safe
     return b
 
 
@@ -7248,6 +7481,7 @@ OWN['partsheld'] = area_partsheld
 OWN['elemroute'] = area_elemroute
 OWN['paramcheck'] = area_paramcheck
 OWN['ifacepay'] = area_ifacepay
+OWN['viewread'] = area_viewread
 
 
 def choose(g):
@@ -7330,7 +7564,7 @@ def settle(g, res):
             if not saw:
                 res['detail'] = f'an element changed under the loop over its list and no E0377 with the checker ({",".join(g.tags)}): {st}'
             st = res['status'] = 'missed'
-        elif os.environ.get('PF_BORROW_MEMCHECK') and not saw:
+        elif os.environ.get('PF_BORROW_MEMCHECK') and not saw and not getattr(g, 'stale_only', False):
             res['detail'] = f'built to read freed memory, and valgrind saw none ({",".join(g.tags)}): {st}'
             st = res['status'] = 'over_reject'
         else:

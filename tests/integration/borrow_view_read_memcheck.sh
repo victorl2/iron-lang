@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# A view read after a function changed what it is a view of (#2228), under
+# valgrind:
+#   compile_fail/borrow/view_read_by_*.iron   carry //iron:borrow and are
+#       rejected (E0377 and nothing else) as they are written, with
+#       --borrow-check=on and with strict. Without the hint the default
+#       mode accepts and builds each, and built so every one reads or
+#       writes freed memory: the view points into a buffer that the list
+#       left, into text that was given back, or past the end of a bounded
+#       vector. The rejection stands for a real failure. A view pins
+#       nothing and retains nothing, so if code generation comes to keep
+#       the source of a view this fails and the rule can be relaxed.
+#   borrow_accept/view_read_near_misses.iron   accepted in the three modes,
+#       prints its expected output and runs without a memory error or a
+#       leak, in a debug and in a release build.
+#   borrow_view_read_gaps/*.iron   what the rule does not follow: accepted
+#       with strict, and the program reads freed memory. When one comes to
+#       be rejected this fails: move the fixture to compile_fail/borrow.
+# Usage: borrow_view_read_memcheck.sh IRONC_BIN TESTS_DIR
+set -uo pipefail
+IRONC="$1"
+TESTS="$2"
+fail() { echo "FAIL: $*"; exit 1; }
+command -v valgrind > /dev/null 2>&1 || { echo "borrow_view_read_memcheck SKIPPED (no valgrind)"; exit 0; }
+work="$(mktemp -d)"
+trap 'rm -rf "${work}"' EXIT
+
+called=0
+for f in "${TESTS}"/compile_fail/borrow/view_read_by_*.iron; do
+    name="$(basename "${f}" .iron)"
+    grep -q '^ *//iron:borrow' "${f}" || fail "a change made by a callee needs the hint: ${f}"
+    for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
+        out="$("${IRONC}" check "${f}" ${mode} 2>&1)" && fail "accepted (${mode:-default}): ${f}"
+        grep -q 'error\[E0377\]' <<< "${out}" || { echo "${out}"; fail "no E0377 (${mode:-default}): ${f}"; }
+        [ -z "$(grep -o 'error\[E[0-9]*\]' <<< "${out}" | grep -v E0377)" ] ||
+            { echo "${out}"; fail "another error (${mode:-default}): ${f}"; }
+    done
+    grep -v '^ *//iron:borrow' "${f}" > "${work}/${name}.iron"
+    (cd "${work}" && "${IRONC}" check "${name}.iron" > "${name}.log" 2>&1) ||
+        { cat "${work}/${name}.log"; fail "rejected in the default mode without the hint: ${f}"; }
+    (cd "${work}" && "${IRONC}" build "${name}.iron" -o "${name}.bin" > "${name}.log" 2>&1) ||
+        { cat "${work}/${name}.log"; fail "does not build with the checker off: ${f}"; }
+    valgrind -q --error-exitcode=77 "${work}/${name}.bin" > "${work}/${name}.out" 2> "${work}/${name}.vg"
+    rc=$?
+    grep -qE 'Invalid (read|write)' "${work}/${name}.vg" ||
+        { cat "${work}/${name}.vg"; fail "no failure at run time (exit ${rc}): ${f}"; }
+    called=$((called + 1))
+done
+[ "${called}" -ge 44 ] || fail "only ${called} fixtures of a view read after a call"
+
+f="${TESTS}/integration/borrow_accept/view_read_near_misses.iron"
+[ -f "${f}" ] || fail "missing fixture: ${f}"
+for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
+    out="$("${IRONC}" check "${f}" ${mode} 2>&1)" || { echo "${out}"; fail "rejected (${mode:-default}): ${f}"; }
+done
+for flavor in "" "--release"; do
+    (cd "${work}" && "${IRONC}" build ${flavor} "${f}" -o near.bin > near.log 2>&1) ||
+        { cat "${work}/near.log"; fail "does not build (${flavor:-default}): ${f}"; }
+    valgrind -q --error-exitcode=77 --leak-check=full --errors-for-leak-kinds=definite \
+        "${work}/near.bin" > "${work}/near.out" 2> "${work}/near.vg"
+    rc=$?
+    [ "${rc}" -eq 0 ] && [ ! -s "${work}/near.vg" ] ||
+        { cat "${work}/near.vg"; fail "memory error, leak or failure at run time (${flavor:-default}, exit ${rc}): ${f}"; }
+    cmp -s "${work}/near.out" "${f%.iron}.expected" ||
+        { diff "${work}/near.out" "${f%.iron}.expected"; fail "unexpected output (${flavor:-default}): ${f}"; }
+done
+
+gaps=0
+for f in "${TESTS}"/integration/borrow_view_read_gaps/*.iron; do
+    [ -e "${f}" ] || continue
+    name="gap_$(basename "${f}" .iron)"
+    out="$("${IRONC}" check "${f}" --borrow-check=strict 2>&1)" ||
+        { echo "${out}"; fail "a known gap is closed, move the fixture to compile_fail/borrow: ${f}"; }
+    (cd "${work}" && "${IRONC}" build "${f}" --borrow-check=strict -o "${name}.bin" > "${name}.log" 2>&1) ||
+        { cat "${work}/${name}.log"; fail "does not build: ${f}"; }
+    valgrind -q --error-exitcode=77 "${work}/${name}.bin" > "${work}/${name}.out" 2> "${work}/${name}.vg"
+    grep -qE 'Invalid (read|write)' "${work}/${name}.vg" ||
+        { cat "${work}/${name}.vg"; fail "a known gap no longer fails at run time, make it an accepted fixture: ${f}"; }
+    gaps=$((gaps + 1))
+done
+
+echo "borrow_view_read_memcheck OK (${called} rejected with the checker and wrong at run time, near misses clean, ${gaps} known gaps)"

@@ -1,0 +1,1 @@
+error[E0377]: cannot call `use` here: it replaces `text` while a view of it that it holds is in use

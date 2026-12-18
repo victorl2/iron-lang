@@ -1,0 +1,13 @@
+-- B3 (#2228): a view read after a function changed what it is a view of.
+-- Here a function that assigns a global String and then reads the bytes it was
+-- given: the call that gives it the bytes of that String knows.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var text: String = name(5)
+func use(b: Bytes) {
+    text = name(3)
+    println("{b[0]}")
+}
+//iron:borrow
+func main() {
+    use(text.bytes())
+}

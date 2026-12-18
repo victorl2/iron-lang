@@ -5699,6 +5699,56 @@ func main() {
 Write the loop over indices (`for i in range(orders.len())`, reading
 `orders[i]`), collect the changes and apply them after the loop, or loop
 over `orders.copy()`.
+
+A view is held by itself as well, whether or not a loop is over it: from
+where it is taken to where it is last read, in the order of section 2.3.1.
+A view is a pointer into its source and a length, and nothing keeps the
+source where it is for it. A change of the source that names it is `E0370`.
+A change made in between by a function or a method that is called, by a
+closure or a function a callee is given and runs, by an `init`, or by a
+`drop` or `copy` block is `E0377` where borrow checking is on:
+
+- a view of a growable list: the list is added to, removed from or
+  replaced (`spare(n)` and `free()` count: the first may move the
+  elements, the second gives them back), what it is stored in is replaced,
+  or a list it is inside of loses the element;
+- the bytes of a String (`s.bytes()`): the String, or what it is stored in,
+  is assigned;
+- a view of an array of fixed size, of a bounded vector or of the bytes of
+  a String that is stored in an element of a growable list: that list is
+  added to, removed from or replaced (a String of 23 bytes or less is
+  stored where it sits, and the view points into the buffer of the list);
+- a view of a bounded vector whose elements own memory: the vector loses
+  elements or is replaced.
+
+An element that is given another value where it sits is accepted: the view
+reads the element that is there. So are an array of fixed size that is
+replaced, and a list that grows around the list the view is of. A function
+that reads a view it was given, or a view of a list it has through a `var`
+parameter or its receiver, after it changed a global, another `var`
+parameter or its receiver is accepted by itself: the call that makes the
+two one place is `E0377`. So is the call that gives a function or a
+closure that changes the source to a function that runs it and reads the
+view afterwards.
+
+<!-- doctest-expect-error: E0377 -->
+```iron
+var quotes: [String] = ["bid 101.25 for 300 shares", "ask 101.50 for 200 shares"]
+
+func record(line: String) {
+    quotes.push(line)
+}
+
+//iron:borrow
+func main() {
+    val seen = quotes.view()
+    record("bid 101.30 for 100 shares")
+    println(seen[0])
+}
+```
+
+Read what is needed from the view before the call, or take the view again
+after it.
 <!-- /unreleased -->
 
 A list inside an element of another list or of an array (`rows[i]`,
@@ -7633,11 +7683,13 @@ body. It is not a proof about the program, for these reasons:
     it touches a global another thread writes, which is a data race. -->
 <!-- unreleased -->
   - A view that is not named by one list (6.9.7): a `var` view that is
-    assigned, the bytes of a String (`s.bytes()`), `spare()`, and the
-    result of a function value. A loop over one holds nothing, and a view
-    that is not looped over holds nothing either: a function that changes
-    a global list or String while the caller has a view of it is accepted,
-    and the view is read after its buffer was freed.
+    assigned and the result of a function value. A loop over one holds no
+    element: an element that a function replaces under the loop is
+    accepted, and the loop variable is read after its memory was freed.
+    (The view itself is held, so a list that is added to or replaced is
+    reported.) The bytes and the spare room of a builder (`sb.bytes()`,
+    `sb.spare(n)`) are held by nothing: a function that adds to a global
+    builder while the caller has a view of it is accepted.
 <!-- /unreleased -->
   - A second name of an object that is not a followed copy of a handle
     (6.9.7): a local copy of a global `var` handle when a statement after

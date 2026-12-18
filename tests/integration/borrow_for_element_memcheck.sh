@@ -50,9 +50,9 @@
 #   borrow_for_element_gaps/*.iron   what the rule does not follow (a
 #       function value that replaces an element of a list behind `self`, a
 #       bounded vector emptied through an interface, a view kept in a
-#       `var`, the bytes of a String): accepted with strict, and the
-#       program reads freed memory. When one comes to be rejected this
-#       fails: move the fixture to compile_fail/borrow.
+#       `var`): accepted with strict, and the program reads freed memory.
+#       When one comes to be rejected this fails: move the fixture to
+#       compile_fail/borrow.
 # Usage: borrow_for_element_memcheck.sh IRONC_BIN TESTS_DIR
 set -uo pipefail
 IRONC="$1"

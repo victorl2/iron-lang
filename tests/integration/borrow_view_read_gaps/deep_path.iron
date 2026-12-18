@@ -1,0 +1,35 @@
+-- B3 (#2228), not followed: the list is nine steps from the global. A place
+-- has at most eight (PLACE_MAX): the view has no place to be held at, and
+-- the change is no effect of the function either. Accepted, and the view is
+-- read in the buffer the list left.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object G {
+    var list: [String]
+    init(i: Int) { self.list = [name(i)] }
+}
+object L1 {
+    var gs: [G]
+    init() { self.gs = [G(1)] }
+}
+object L2 {
+    var l1s: [L1]
+    init() { self.l1s = [L1()] }
+}
+object L3 {
+    var l2s: [L2]
+    init() { self.l2s = [L2()] }
+}
+object L4 {
+    var l3s: [L3]
+    init() { self.l3s = [L3()] }
+}
+var top: [L4] = [L4()]
+func deep() {
+    for i in range(100) { top[0].l3s[0].l2s[0].l1s[0].gs[0].list.push(name(i)) }
+}
+//iron:borrow
+func main() {
+    val v = top[0].l3s[0].l2s[0].l1s[0].gs[0].list.view()
+    deep()
+    println(v[0].upper())
+}

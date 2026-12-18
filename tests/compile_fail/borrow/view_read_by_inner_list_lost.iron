@@ -1,0 +1,15 @@
+-- B3 (#2228): a view read after a function changed what it is a view of.
+-- Here a view of a list stored in an element of a list that a function empties:
+-- the inner list ends with its element.
+object G {
+    var list: [Int]
+    init(i: Int) { self.list = [i, i + 1, i + 2] }
+}
+var gs: [G] = [G(1), G(4)]
+func drain() { gs.clear() }
+//iron:borrow
+func main() {
+    val v = gs[0].list.view()
+    drain()
+    println("{v[0]}")
+}
