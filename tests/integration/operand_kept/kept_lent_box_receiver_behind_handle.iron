@@ -4,8 +4,7 @@
 -- pointer holds, and reads what a function value it runs leaves there
 -- (`2`), where an object that owns no Box is read as it was at the call
 -- (`1`). A field behind the handle is kept like any other place. The
--- expected output records what happens today; see the issue named in
--- docs/dev/BORROW-CHECK.md ("A value that owns a Box").
+-- expected output records what happens today and changes with #2419.
 object Plain {
     var n: Int
     var s: String

@@ -1,8 +1,9 @@
 -- #2319, what is left as it was: a value that holds, beside a Box or
 -- without one, a part the keep of a lent value neither retains nor pins (a
--- lock, an object declared `nocopy`, an object with a `drop` block) is
+-- lock, an object declared `nocopy`, an object with a `drop` block), or an
+-- interface value, is
 -- lent where the caller keeps it. A second set of bytes of such a part
--- would be read after the `drop` of the caller's had run (#2320), so the
+-- would be read after the `drop` of the caller's had run (#2320, #2420), so the
 -- callee reads the variable itself and sees a change made to it there.
 -- The expected output records that, beside the value that owns only a
 -- Box, which is read as it was at the call.
@@ -41,6 +42,24 @@ object WithDrop {
     func set(i: Int) { self.n = i }
     drop { println("drop {self.n}") }
 }
+interface Shape {
+    readonly func size() -> Int
+}
+object Dot impl Shape {
+    val k: Int
+    readonly func size() -> Int { return self.k }
+}
+object WithShape {
+    var n: Int
+    var sh: Shape
+    var b: Box[Int]
+    init(n: Int) {
+        self.n = n
+        self.sh = Dot(n)
+        self.b = Box[Int](n)
+    }
+    func set(i: Int) { self.n = i }
+}
 object OnlyBox {
     var n: Int
     var b: Box[Int]
@@ -66,6 +85,10 @@ func read_with_drop(x: WithDrop, f: func() -> Void) -> Int {
     f()
     return x.n
 }
+func read_with_shape(x: WithShape, f: func() -> Void) -> Int {
+    f()
+    return x.n
+}
 func read_only_box(x: OnlyBox, f: func() -> Void) -> Int {
     f()
     return x.n
@@ -79,6 +102,8 @@ func main() {
     println("holds a lock: {read_with_lock(wl, func() { wl.set(2) })}")
     var wd = WithDrop(1)
     println("has a drop block: {read_with_drop(wd, func() { wd.set(2) })}")
+    var ws = WithShape(1)
+    println("holds an interface value: {read_with_shape(ws, func() { ws.set(2) })}")
     var ob = OnlyBox(1)
     println("owns only a Box: {read_only_box(ob, func() { ob.set(2) })}")
 }
