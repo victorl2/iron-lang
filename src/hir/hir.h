@@ -178,9 +178,10 @@ typedef struct {
     bool           is_boxed;     /* a var a closure writes: lives in a counted cell (#210) */
     bool           needs_storage; /* Ptr.of addresses this binding or a place inside it */
     bool           is_taken;     /* some `x.take()` moves this local binding out (#1473) */
-    /* With is_taken: the binding of a value match of a type with a
-     * destructor (#2245). It holds nothing until an arm stores its value,
-     * so its flag starts as moved. */
+    /* The binding of a value match (#2245). It holds nothing until an arm
+     * stores its value, so its flag starts as moved. Without a take() it
+     * has a flag only where its destruction can run a drop block (the
+     * zero value of every other type drops as nothing). */
     bool           starts_unset;
 } IronHIR_VarInfo;
 

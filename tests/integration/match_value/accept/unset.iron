@@ -1,0 +1,203 @@
+// The binding a match gives its value to holds nothing until an arm has
+// stored one (#2245): no destructor runs on it before that, whatever the
+// type (an enum, a tuple or an interface value that holds a value with a
+// destructor ran one on a zeroed value), also when a closure writes the
+// binding. The payload may have the name of the binding itself, and a
+// payload that owns a list (a tuple, an enum) moves like any other.
+nocopy object Journal {
+    var name: String
+    var lines: Int
+    init(name: String) {
+        self.name = name
+        self.lines = 0
+    }
+    drop {
+        println("closed '{self.name}' after {self.lines} lines")
+    }
+    func write(text: String) {
+        self.lines = self.lines + 1
+    }
+}
+
+enum Event {
+    Opened(Journal),
+    Idle,
+}
+
+enum Side { Buy, Sell, Hold }
+
+enum Batch {
+    Rows([String]),
+    Empty,
+}
+
+interface Shape {
+    readonly func area() -> Int
+}
+
+object Square impl Shape {
+    var side: Int
+    init(side: Int) {
+        self.side = side
+    }
+    drop {
+        println("square {self.side} dropped")
+    }
+    readonly func area() -> Int {
+        return self.side * self.side
+    }
+}
+
+func open(name: String) -> Result[Journal, String] {
+    if name == "" {
+        return Result.Err("no" + " name")
+    }
+    return Result.Ok(Journal(name))
+}
+
+func pair(ok: Bool) -> Result[(Journal, Int), Int] {
+    if ok {
+        return Result.Ok((Journal("in a tuple"), 1))
+    }
+    return Result.Err(1)
+}
+
+func shape(ok: Bool) -> Result[Shape, Int] {
+    if ok {
+        return Result.Ok(Square(3))
+    }
+    return Result.Err(1)
+}
+
+func rows(ok: Bool) -> Result[([String], Int), String] {
+    if ok {
+        return Result.Ok((["first" + " row", "second"], 2))
+    }
+    return Result.Err("no" + " rows")
+}
+
+func batch(ok: Bool) -> Result[Batch, String] {
+    if ok {
+        return Result.Ok(Batch.Rows(["only" + " row"]))
+    }
+    return Result.Err("no" + " batch")
+}
+
+func count(b: Batch) -> Int {
+    match b {
+        Batch.Rows(xs) -> return xs.len()
+        Batch.Empty -> return 0
+    }
+}
+
+func size(p: ([String], Int)) -> Int {
+    return 5
+}
+
+// An enum made by the arms.
+func event(s: Side) -> Int {
+    val e = match s {
+        Side.Buy -> Event.Opened(Journal("buy"))
+        Side.Sell -> Event.Idle
+        Side.Hold -> return -1
+    }
+    match e {
+        Event.Opened(j) -> return j.lines + 1
+        Event.Idle -> return 0
+    }
+}
+
+// A tuple and an interface value moved out of the subject.
+func tuple_value(ok: Bool) -> Int {
+    val t = match pair(ok) {
+        Result.Ok(v) -> v
+        Result.Err(_) -> return -1
+    }
+    return 1
+}
+
+func interface_value(ok: Bool) -> Int {
+    val s = match shape(ok) {
+        Result.Ok(v) -> v
+        Result.Err(_) -> return -1
+    }
+    return s.area()
+}
+
+// In a loop: one binding for each turn.
+func turns() -> Int {
+    var total = 0
+    for i in range(3) {
+        val s: Shape = match shape(i != 1) {
+            Result.Ok(v) -> v
+            Result.Err(_) -> Square(i + 10)
+        }
+        total += s.area()
+    }
+    return total
+}
+
+// A closure writes the binding, which then lives in a counted cell.
+func written_by_closure(name: String) -> Int {
+    var j = match open(name) {
+        Result.Ok(x) -> x
+        Result.Err(_) -> return -1
+    }
+    val write = func() -> Int {
+        j.write("a line")
+        return j.lines
+    }
+    val replace = func() {
+        j = Journal("replacement")
+    }
+    val n = write() + write()
+    replace()
+    return n + write()
+}
+
+// The payload has the name of the binding.
+func same_name(name: String) -> Int {
+    val j = match open(name) {
+        Result.Ok(j) -> j
+        Result.Err(_) -> return -1
+    }
+    val xs = match rows(name != "none") {
+        Result.Ok(xs) -> xs
+        Result.Err(_) -> return -2
+    }
+    val s: Shape = match shape(name == "one") {
+        Result.Ok(s) -> s
+        Result.Err(_) -> Square(7)
+    }
+    return size(xs) + s.area() + j.lines
+}
+
+// A payload that owns a list.
+func lists(ok: Bool) -> Int {
+    val p = match rows(ok) {
+        Result.Ok(v) -> v
+        Result.Err(_) -> return -1
+    }
+    val b = match batch(ok) {
+        Result.Ok(v) -> v
+        Result.Err(_) -> Batch.Empty
+    }
+    val e = rows(ok).expect("rows")
+    val f = batch(ok).expect("batch")
+    var moved = match rows(ok) {
+        Result.Ok(v) -> v
+        Result.Err(_) -> return -2
+    }
+    val last = moved.take()
+    return size(p) + count(b) + size(e) + count(f) + size(last)
+}
+
+func main() {
+    println("{event(Side.Buy)} {event(Side.Sell)} {event(Side.Hold)}")
+    println("{tuple_value(true)} {tuple_value(false)}")
+    println("{interface_value(true)} {interface_value(false)}")
+    println("{turns()}")
+    println("{written_by_closure("c1")} {written_by_closure("")}")
+    println("{same_name("one")} {same_name("")} {same_name("none")} {same_name("two")}")
+    println("{lists(true)} {lists(false)}")
+}

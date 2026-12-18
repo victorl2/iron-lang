@@ -16001,15 +16001,12 @@ static Iron_Type *define_destructured(TypeCtx *ctx, Iron_ValDecl *vd,
 /* A match gives a value of a type with a destructor when every arm gives
  * the value or leaves the function: the binding then holds a value
  * wherever it can be named, and until an arm has stored one its
- * destructor does not run (Iron_VarDecl.match_unset_guard). An arm that
- * leaves with `break` or `continue` is not accepted (#2245). */
+ * destructor does not run (the binding's flag starts as moved,
+ * IronHIR_VarInfo.starts_unset). An arm that leaves with `break` or
+ * `continue` is not accepted (#2245). */
 static void check_match_result_destructor(TypeCtx *ctx, Iron_VarDecl *vd, Iron_Type *t,
                                           Iron_Span span) {
-    if (!t || !type_has_destructor(ctx, t, 0)) return;
-    if (!vd->match_arm_leaves_loop) {
-        vd->match_unset_guard = true;
-        return;
-    }
+    if (!t || !type_has_destructor(ctx, t, 0) || !vd->match_arm_leaves_loop) return;
     emit_error(ctx, IRON_ERR_DROP_BINDING_UNINIT, span,
                "a match with an arm that leaves with `break` or `continue` cannot give "
                "a value of a type with a destructor",
@@ -16044,6 +16041,36 @@ static void move_payload_into_arm_value(TypeCtx *ctx, Iron_AssignStmt *as) {
     mc->resolved_type = vt;
     if (ctx->program) ctx->program->has_binding_take = true;
     as->value = (Iron_Node *)mc;
+}
+
+/* `val x = __match_N`, written by iron_match_value_lower when the match
+ * uses the name `x` itself (`val x = match r { Ok(x) -> x ... }`): the
+ * hidden binding has no other reader, so a value that is never copied
+ * implicitly moves out of it. */
+static void move_hidden_match_result(TypeCtx *ctx, Iron_Node **init) {
+    if (!init || !*init || (*init)->kind != IRON_NODE_IDENT) return;
+    Iron_Ident *id = (Iron_Ident *)*init;
+    if (!id->name || strncmp(id->name, "__match_", 8) != 0) return;
+    Iron_Symbol *sym = tc_lookup(ctx, id->name);
+    if (!sym || sym->sym_kind != IRON_SYM_VARIABLE || !sym->decl_node ||
+        sym->decl_node->kind != IRON_NODE_VAR_DECL ||
+        !((Iron_VarDecl *)sym->decl_node)->match_result)
+        return;
+    Iron_Type *vt = check_expr(ctx, *init);
+    if (!vt || vt->kind == IRON_TYPE_ERROR || !never_copied_implicitly(vt)) return;
+    Iron_MethodCallExpr *mc = ARENA_ALLOC(ctx->arena, Iron_MethodCallExpr);
+    if (!mc) return;
+    memset(mc, 0, sizeof(*mc));
+    mc->span = (*init)->span;
+    mc->kind = IRON_NODE_METHOD_CALL;
+    mc->object = *init;
+    mc->method = "take";
+    mc->moves_binding = true;
+    mc->moves_payload = true;
+    mc->moves_match_result = true;
+    mc->resolved_type = vt;
+    if (ctx->program) ctx->program->has_binding_take = true;
+    *init = (Iron_Node *)mc;
 }
 
 /* `name = value` written by iron_match_value_lower for an arm of a match
@@ -16242,6 +16269,7 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
         case IRON_NODE_VAL_DECL: {
             Iron_ValDecl *vd = (Iron_ValDecl *)node;
             int errs_before = ctx->diags->error_count;
+            move_hidden_match_result(ctx, &vd->init);
 
             /* A tuple destructure `val (a, b, ...) = expr` without a type:
              * each name takes its element of the initializer's type. With
@@ -16434,6 +16462,7 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
         case IRON_NODE_VAR_DECL: {
             Iron_VarDecl *vd = (Iron_VarDecl *)node;
             int errs_before = ctx->diags->error_count;
+            move_hidden_match_result(ctx, &vd->init);
             Iron_Type *decl_type = NULL;
 
             if (vd->type_ann) {

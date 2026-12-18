@@ -825,11 +825,6 @@ typedef struct {
      * with a destructor is given only by a match whose arms give the value
      * or leave the function (E0327, #2245). */
     bool               match_arm_leaves_loop;
-    /* With match_result, set by typecheck.c: the type has a destructor.
-     * The binding holds nothing until an arm stores its value, and its
-     * destructor runs only once one has (the flag of a binding moved by
-     * take(), which starts as moved). */
-    bool               match_unset_guard;
 } Iron_VarDecl;
 
 typedef struct {
@@ -1156,6 +1151,10 @@ typedef struct {
      * value the arm gives. The payload moves out and the subject, which
      * then holds nothing, is not dropped. */
     bool               moves_payload : 1;
+    /* With moves_payload: the receiver is instead the hidden binding of
+     * a value match, read once to initialize the binding the program
+     * declared (`val x = match r { Ok(x) -> x ... }`). */
+    bool               moves_match_result : 1;
     /* A take() of such a type that was reported (E0338): it moves
      * nothing, and no rule reads it as an unknown method. */
     bool               take_rejected : 1;

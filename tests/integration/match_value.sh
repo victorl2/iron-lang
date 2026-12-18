@@ -17,6 +17,11 @@
 #                      whose arms give it or return (#2245): the payload of
 #                      a subject nothing else owns moves out, in a function
 #                      with another error type, a task body and a callback
+#   accept/unset       the binding holds nothing until an arm has stored
+#                      its value: no destructor runs on it before, for an
+#                      enum, a tuple, an interface value and a binding a
+#                      closure writes; a payload with the binding's own
+#                      name; a payload that owns a list
 #   reject/*           what is not accepted: each line marked `// E0NNN`
 #                      gets exactly that error, and no other line any
 #

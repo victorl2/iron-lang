@@ -4077,6 +4077,31 @@ if(Python3_EXECUTABLE)
             --suite $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_ifaceptr_opts --opts ifaceptr_opts)
     set_tests_properties(prog_fuzz_ifaceptr_opts PROPERTIES
         LABELS "codegen" PROCESSORS 4 TIMEOUT 1800)
+    # Values moved out of a Result nothing else owns (pf_resmove, #2245):
+    # `call().expect(message)` and a match that gives a value. The model
+    # says where each destructor runs, once, and which programs must not
+    # build; `ironc check` with the borrow checker on and strict must give
+    # the build's verdict. The second entry requires the same outcome from
+    # the default pipeline, --no-optimize and --debug; the third runs the
+    # programs under valgrind, which sees a list freed twice or not at all.
+    add_test(NAME prog_fuzz_resmove
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+            --suite $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_resmove resmove)
+    set_tests_properties(prog_fuzz_resmove PROPERTIES
+        LABELS "codegen" PROCESSORS 4 TIMEOUT 1800)
+    add_test(NAME prog_fuzz_resmove_opts
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+            --suite $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_resmove_opts --opts resmove_opts)
+    set_tests_properties(prog_fuzz_resmove_opts PROPERTIES
+        LABELS "codegen" PROCESSORS 4 TIMEOUT 1800)
+    if(IRON_VALGRIND_PROGRAM)
+        add_test(NAME prog_fuzz_resmove_memcheck
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+                resmove $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_resmove_memcheck
+                1 80 -j4 --valgrind)
+        set_tests_properties(prog_fuzz_resmove_memcheck PROPERTIES
+            LABELS "codegen;memcheck" PROCESSORS 4 TIMEOUT 3600)
+    endif()
     # The json module against Python's json on random and corrupted
     # documents (tests/fuzz/json_fuzz.py). Fixed seeds.
     add_test(NAME json_fuzz

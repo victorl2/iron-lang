@@ -4644,7 +4644,16 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
             }
             IronLIR_ValueId v = lower_expr(ctx, expr->method_call.object);
             if (!ctx->current_block || block_is_terminated(ctx->current_block)) return v;
-            ptrdiff_t tfi = hmgeti(ctx->take_flags, owner->ident.var_id);
+            /* A payload whose binding is a copy of its own (a tuple or an
+             * enum that owns a list is copied into the binding, which then
+             * drops it, and so has a flag): the copy is what moves, and the
+             * subject keeps and drops the original. */
+            const IronHIR_Expr *pb = expr->method_call.object;
+            IronHIR_VarId moved = owner->ident.var_id;
+            if (pb && pb->kind == IRON_HIR_EXPR_IDENT &&
+                hmgeti(ctx->take_flags, pb->ident.var_id) >= 0)
+                moved = pb->ident.var_id;
+            ptrdiff_t tfi = hmgeti(ctx->take_flags, moved);
             if (tfi >= 0) {
                 Iron_Type *bt = iron_type_make_primitive(IRON_TYPE_BOOL);
                 IronLIR_Instr *yes = iron_lir_const_bool(ctx->current_func, ctx->current_block,
@@ -7941,7 +7950,9 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
         /* A binding some take() moves (#1473): its scope-exit drop tests a
          * flag, false from here, that take() sets. (A binding with no
          * drop needs none: moving it is reading it.) */
-        if (ctx->hir->name_table[vid].is_taken && drops_before >= 0 &&
+        if ((ctx->hir->name_table[vid].is_taken ||
+             (ctx->hir->name_table[vid].starts_unset && type_may_run_user_drop(ctx, type, 0))) &&
+            drops_before >= 0 &&
             let_depth <= (int)arrlen(ctx->drop_stacks) &&
             hmgeti(ctx->var_alloca_map, vid) >= 0 &&
             ctx->current_block && !block_is_terminated(ctx->current_block)) {
