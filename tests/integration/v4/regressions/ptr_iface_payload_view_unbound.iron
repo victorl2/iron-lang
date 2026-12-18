@@ -1,0 +1,40 @@
+// @expect-panic: stale pointer dereference
+// #2340 (left over from #2124): the element is assigned through a view
+// that is not bound: the target of the assignment is a part of the result
+// of a call, which gives no change (a write through a view bound to a
+// `val` is followed). The borrow checker accepts the program; the run-time
+// check of #2105 stops it.
+interface Shape {
+    func cell() -> *Cell
+    func grow(n: Int)
+}
+object Cell {
+    val v: Int
+    val marks: [Int]
+}
+object Circle impl Shape {
+    var c: Cell
+    init(c: Cell) { self.c = c.copy() }
+    func cell() -> *Cell { return self.c }
+    func grow(n: Int) { self.c = Cell(self.c.v + n, [n]) }
+}
+object Square impl Shape {
+    val pad: Int
+    var k: Cell
+    init(pad: Int, k: Cell) {
+        self.pad = pad
+        self.k = k.copy()
+    }
+    func cell() -> *Cell { return self.k }
+    func grow(n: Int) { self.k = Cell(self.k.v + n, [n]) }
+}
+func mk(n: Int) -> Shape {
+    if n % 2 == 0 { return Circle(Cell(n, [n, n])) }
+    return Square(4096, Cell(n, [n]))
+}
+func main() {
+    var arr: [Shape; 3] = [mk(2), mk(3), mk(4)]
+    val p = arr[0].cell()
+    arr.view_mut()[0] = mk(9)
+    println("{p.v}")
+}

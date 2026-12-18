@@ -1,0 +1,1 @@
+error[E0376]: `p` is used after the value `h.a` is a part of was assigned: it points into the value `h.a` held before

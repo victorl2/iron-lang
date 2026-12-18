@@ -1126,6 +1126,19 @@ static void builtin_changes(const Operands *c, const Iron_BorrowSummaries *table
     const Iron_BorrowBuiltin *b = iron_borrow_builtin((Iron_BorrowBuiltinRecv)recv, mc->method);
     /* `free()` has no row in the table: it ends the storage. */
     bool frees = mc->method && strcmp(mc->method, "free") == 0;
+    /* `reverse()` and `sort()` keep every slot of a list where it is. In a
+     * fixed array or a bounded vector the elements are the slots: one
+     * whose bytes include an interface value takes another value (#2124). */
+    if (recv == IRON_BORROW_BUILTIN_LIST && mc->method &&
+        (strcmp(mc->method, "reverse") == 0 || strcmp(mc->method, "sort") == 0)) {
+        const Iron_Type *at = referred(rt);
+        if (at && at->kind == IRON_TYPE_ARRAY && at->array.size >= 0 &&
+            iron_type_stores_interface(at->array.elem) && path_of(c, table, mc->object, &p)) {
+            extend(&p, NULL, true, NULL);
+            emit_place(sink, ctx, &p, n, NULL, (Iron_Span){0});
+        }
+        return;
+    }
     if (!frees && (!b || !b->summary)) return;
     bool restructures = frees || strstr(b->summary, "restructures(self)") != NULL;
     /* `set`, `fill`, `copy_from`: an element is replaced where it is. */
@@ -5196,6 +5209,434 @@ static bool walk_visit(Iron_Visitor *v, Iron_Node *n) {
             break;
     }
     return true;
+}
+
+/* ── The value a place of interface type holds (#2124) ────────────────────
+ *
+ * A method called on a place of interface type may return a pointer into
+ * `self`: into the value the place holds at the call, not into the place.
+ * The loan rules (borrow_loans.c) give that value an origin of its own and
+ * ask here where it ends: at every node that may give the place another
+ * value. The places and the changes are the ones of the rule above, read
+ * with one difference. An operand that is held by value is ended by a
+ * change inside it; the value of an interface place is not: a method that
+ * assigns a field of its receiver leaves the receiver where it is, and the
+ * pointer reads the field's new value. So a change ends the value when it
+ * writes the place itself or a place around it:
+ *
+ *   - an assignment, a `take()`, a callee that may write the place it was
+ *     given as `var` or reaches as a global, a function value that may
+ *     (the place is a global, a local a closure shares, or is reached
+ *     through a reference), a lambda written at the call, a `drop` or
+ *     `copy` block that runs there;
+ *   - through another name, when both are references and a value of the
+ *     same type lies along each (change_hits);
+ *   - `reverse()`, `sort()`, `clear()`, `pop()`, `remove()`, `insert()`
+ *     and `take()` of the fixed array or bounded vector the place is an
+ *     element of. `push()` moves nothing there. Two elements named by
+ *     different literal indices are two places, and `remove(k)` and
+ *     `insert(k, v)` with a literal `k` leave the elements below `k`.
+ *
+ * A place behind a handle is not written by a write of the handle, or of
+ * the place the handle is in: the object the pointer is into is where it
+ * was (its end, when the handle was the last, is the handle's rule). */
+
+typedef struct {
+    Hold        hold;
+    int         index[STEPS];   /* the literal index of an element step, or -1 */
+    const char *text;
+} WatchedPlace;
+
+struct Iron_PayloadWatch {
+    Operands      c;
+    WatchedPlace *places;   /* stb_ds */
+};
+
+Iron_PayloadWatch *iron_payload_watch_new(Iron_BorrowFunc *fn, const Iron_BorrowSummaries *summaries,
+                                          Iron_Arena *arena) {
+    Iron_PayloadWatch *w = calloc(1, sizeof(*w));
+    if (!w) return NULL;
+    w->c.fn = fn;
+    w->c.summaries = summaries;
+    w->c.arena = arena;
+    return w;
+}
+
+void iron_payload_watch_free(Iron_PayloadWatch *w) {
+    if (!w) return;
+    arrfree(w->places);
+    hmfree(w->c.shared_locals);
+    free(w);
+}
+
+/* The value of an integer literal written in decimal, or -1. */
+static int literal_index(const Iron_Node *e) {
+    if (!e || e->kind != IRON_NODE_INT_LIT) return -1;
+    const char *v = ((const Iron_IntLit *)e)->value;
+    if (!v || !*v) return -1;
+    long n = 0;
+    for (const char *d = v; *d; d++) {
+        if (*d == '_') continue;
+        if (*d < '0' || *d > '9' || n > 100000000) return -1;
+        n = n * 10 + (*d - '0');
+    }
+    return (int)n;
+}
+
+/* The literal index of every element step of the place `e`, in the order
+ * of path_of(): the number of steps. */
+static int place_indices(const Iron_BorrowSummaries *table, const Iron_Node *e, int *out) {
+    if (!e) return 0;
+    int d, at = -1;
+    switch ((int)e->kind) {
+        case IRON_NODE_UNARY:
+            if (((const Iron_UnaryExpr *)e)->op != (Iron_OpKind)IRON_OP_IMPLICIT_ADDRESS) return 0;
+            return place_indices(table, ((const Iron_UnaryExpr *)e)->operand, out);
+        case IRON_NODE_FIELD_ACCESS:
+            d = place_indices(table, ((const Iron_FieldAccess *)e)->object, out);
+            break;
+        case IRON_NODE_INDEX:
+            d = place_indices(table, ((const Iron_IndexExpr *)e)->object, out);
+            at = literal_index(((const Iron_IndexExpr *)e)->index);
+            break;
+        case IRON_NODE_METHOD_CALL: {
+            if (!is_getter(table, e)) return 0;
+            const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)e;
+            d = place_indices(table, mc->object, out);
+            /* The key of a map is not a position. */
+            if (builtin_recv(expr_type(mc->object)) == IRON_BORROW_BUILTIN_LIST && mc->arg_count > 0)
+                at = literal_index(mc->args[0]);
+            break;
+        }
+        default:
+            return 0;
+    }
+    if (d < STEPS) out[d] = at;
+    return d + 1;
+}
+
+int iron_payload_watch_place(Iron_PayloadWatch *w, const Iron_Node *e) {
+    if (!w || !e) return -1;
+    scan(&w->c);
+    WatchedPlace wp;
+    memset(&wp, 0, sizeof(wp));
+    if (!path_of(&w->c, w->c.summaries, e, &wp.hold.path)) return -1;
+    wp.hold.how = HELD_VALUE;
+    wp.hold.expr = e;
+    for (int i = 0; i < STEPS; i++) wp.index[i] = -1;
+    place_indices(w->c.summaries, e, wp.index);
+    const Path *p = &wp.hold.path;
+    for (int i = 0; i < (int)arrlen(w->places); i++) {
+        const WatchedPlace *o = &w->places[i];
+        const Path *q = &o->hold.path;
+        if (!same_variable(p, q) || p->depth != q->depth || p->cut != q->cut) continue;
+        bool same = true;
+        for (int k = 0; k < p->depth && same; k++)
+            same = step_eq(p->steps[k], q->steps[k]) && wp.index[k] == o->index[k];
+        if (same) return i;
+    }
+    /* As path_text(), with the index that was written. */
+    char buf[160];
+    const char *root = p->self ? "self" : p->root && p->root->name ? p->root->name : global_name(p->decl);
+    size_t at = (size_t)snprintf(buf, sizeof(buf), "%s", root ? root : "the result of a call");
+    for (int i = 0; i < p->depth && at < sizeof(buf); i++) {
+        if (p->steps[i]) at += (size_t)snprintf(buf + at, sizeof(buf) - at, ".%s", p->steps[i]);
+        else if (wp.index[i] >= 0) at += (size_t)snprintf(buf + at, sizeof(buf) - at, "[%d]", wp.index[i]);
+        else at += (size_t)snprintf(buf + at, sizeof(buf) - at, "[..]");
+    }
+    wp.text = iron_arena_strdup(w->c.arena, buf, strlen(buf));
+    arrput(w->places, wp);
+    return (int)arrlen(w->places) - 1;
+}
+
+const char *iron_payload_watch_text(const Iron_PayloadWatch *w, int place) {
+    return w && place >= 0 && place < (int)arrlen(w->places) ? w->places[place].text : NULL;
+}
+
+/* Is the place of a change, from its step `cfrom`, the watched place from
+ * its step `pfrom`, or a place around it? `qindex`: the literal indices of
+ * the change's element steps, when they are known. */
+static bool payload_covers(const WatchedPlace *wp, int pfrom, const Path *q, int cfrom,
+                           const int *qindex, bool freed) {
+    const Path *p = &wp->hold.path;
+    int pn = p->depth - pfrom, cn = q->depth - cfrom;
+    int common = pn < cn ? pn : cn;
+    for (int i = 0; i < common; i++) {
+        if (!step_eq(p->steps[pfrom + i], q->steps[cfrom + i])) return false;
+        if (!p->steps[pfrom + i] && qindex && wp->index[pfrom + i] >= 0 && qindex[cfrom + i] >= 0 &&
+            wp->index[pfrom + i] != qindex[cfrom + i])
+            return false;
+    }
+    /* Deeper than is kept: somewhere under the steps that agree. */
+    if (p->cut || q->cut) return true;
+    /* Inside the value: the place keeps it. */
+    if (cn > pn) return false;
+    /* The handle the place lies behind is written, or a place around
+     * that handle: the object is where it was. `free` ends the object. */
+    if (p->handle >= pfrom && cn <= p->handle - pfrom) return freed && cn == p->handle - pfrom;
+    return !freed;
+}
+
+/* `val v = xs.view_mut()` or `xs.view()`: element `i` of the view is
+ * element `i` of `xs`. A slice, a view from anywhere else or a `var` is
+ * some elements of some array. */
+static bool whole_view(const Iron_Node *decl) {
+    const Iron_ValDecl *vd = (const Iron_ValDecl *)decl;
+    const Iron_Node *init = vd->init;
+    if (!init || init->kind != IRON_NODE_METHOD_CALL) return false;
+    const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)init;
+    const Iron_Type *ot = mc->object ? strip_null(expr_type(mc->object)) : NULL;
+    return mc->method && mc->arg_count == 0 && ot && ot->kind == IRON_TYPE_ARRAY &&
+           (strcmp(mc->method, "view_mut") == 0 || strcmp(mc->method, "view") == 0);
+}
+
+static bool payload_hit(const Operands *c, const WatchedPlace *wp, const Change *ch,
+                        const int *qindex, bool freed) {
+    const Path *p = &wp->hold.path;
+    switch (ch->kind) {
+        case IRON_OPW_ALL: return true;
+        case IRON_OPW_CALLS: case IRON_OPW_BLOCKS: case IRON_OPW_LENDS: return false;
+        case IRON_OPW_GLOBALS: return is_mutable_global(p);
+        case IRON_OPW_UNKNOWN:
+            /* A lambda or a function named at the call: read apart. */
+            if (ch->arg_known) return false;
+            return is_mutable_global(p) || is_shared_local(c, p) || p->cut ||
+                   (p->alias >= 0 && !is_constant_global(p));
+        case IRON_OPW_PARAM: case IRON_OPW_SELF: case IRON_OPW_GLOBAL: case IRON_OPW_HANDLE:
+            break;
+    }
+    const Path *q = &ch->path;
+    if (same_variable(p, q)) return payload_covers(wp, 0, q, 0, qindex, freed);
+    /* A write through a view is a write of an element of what it is a
+     * view of: which array that is, the path does not say, so any inline
+     * array or bounded vector of that element type the place lies in may
+     * be the one. */
+    for (int k = 0; k < q->depth; k++) {
+        const Iron_Type *vt = strip_null(q->types[k]);
+        if (q->steps[k] || !vt || vt->kind != IRON_TYPE_VIEW || !vt->view.elem) continue;
+        for (int i = 0; i < p->depth; i++) {
+            const Iron_Type *ct = p->steps[i] ? NULL : referred(strip_null(p->types[i]));
+            if (!ct || ct->kind != IRON_TYPE_ARRAY || !ct->array.elem ||
+                !iron_type_equals(ct->array.elem, vt->view.elem))
+                continue;
+            /* (A view of the whole array: `v[1]` is the element 1.) */
+            if (wp->index[i] >= 0 && qindex && qindex[k] >= 0 && wp->index[i] != qindex[k] &&
+                q->root && q->decl && q->decl->kind == IRON_NODE_VAL_DECL && whole_view(q->decl))
+                continue;
+            if (payload_covers(wp, i + 1, q, k + 1, NULL, freed)) return true;
+        }
+    }
+    if (p->cut) return q->cut || q->indirect || q->alias >= 0;
+    if (q->cut) return p->indirect || p->alias >= 0;
+    if (p->alias < 0 || q->alias < 0 || (!p->indirect && !q->indirect)) return false;
+    if ((own_storage(p) && in_shared_object(q)) || (own_storage(q) && in_shared_object(p))) return false;
+    bool p_variable = variable_storage(p), q_variable = variable_storage(q);
+    for (int i = p->alias; i <= p->depth; i++) {
+        const Iron_Type *pt = referred(i < p->depth ? p->types[i] : p->type);
+        if (!pt) continue;
+        for (int j = q->alias; j <= q->depth; j++) {
+            const Iron_Type *qt = referred(j < q->depth ? q->types[j] : q->type);
+            if ((q_variable && j == 0 && i > 0) || (p_variable && i == 0 && j > 0)) continue;
+            if (qt && iron_type_equals(pt, qt) && payload_covers(wp, i, q, j, NULL, freed)) return true;
+        }
+    }
+    /* What the watched reference refers to may lie inside the value that
+     * is replaced: a `var` parameter given `h.sh`, and `h` assigned. */
+    const Iron_Type *seen[32];
+    int seen_count = 0;
+    const Iron_Type *referent = referred(p->alias < p->depth ? p->types[p->alias] : p->type);
+    const Iron_Type *replaced = freed ? referred(q->type) : end_type(q);
+    if (replaced && !owns_memory(replaced, 0)) return false;
+    return p->indirect && !kept_by_handle(p) &&
+           (!referent || !replaced || type_holds(replaced, referent, true, seen, &seen_count));
+}
+
+typedef struct {
+    Iron_PayloadWatch *w;
+    Iron_PayloadEndFn  hit;
+    void              *ctx;
+    const Iron_Node   *builtin;    /* a method of an inline array read here, not by its table row */
+    bool               freed;
+    const Iron_Node   *signature;  /* the callee, when its implementations are read one by one */
+} PayloadSink;
+
+static void payload_report(PayloadSink *s, const Change *ch, const int *qindex) {
+    for (int i = 0; i < (int)arrlen(s->w->places); i++) {
+        const WatchedPlace *wp = &s->w->places[i];
+        if (!payload_hit(&s->w->c, wp, ch, qindex, s->freed)) continue;
+        Iron_PayloadEnd e;
+        memset(&e, 0, sizeof(e));
+        e.place = i;
+        e.at = ch->at;
+        e.callee = ch->callee;
+        e.cause = ch->cause;
+        e.other = ch->kind == IRON_OPW_PARAM && !same_variable(&wp->hold.path, &ch->path);
+        e.around = ch->kind == IRON_OPW_PARAM && !e.other && !ch->path.cut &&
+                   ch->path.depth < wp->hold.path.depth;
+        e.kind = s->freed ? IRON_PAYLOAD_FREED
+               : ch->kind == IRON_OPW_UNKNOWN ? IRON_PAYLOAD_FUNCTION_VALUE
+               : ch->kind != IRON_OPW_PARAM ? IRON_PAYLOAD_CALLEE
+               : ch->callee ? IRON_PAYLOAD_CALLEE
+               : ch->at && ch->at->kind == IRON_NODE_ASSIGN ? IRON_PAYLOAD_ASSIGNED
+               : ch->given ? IRON_PAYLOAD_FUNCTION_VALUE : IRON_PAYLOAD_MOVED;
+        s->hit(s->ctx, &e);
+    }
+}
+
+static void payload_sink(void *ctx, const Change *ch) {
+    PayloadSink *s = ctx;
+    /* The row of the table says a list: an inline array is read by
+     * payload_inline(). */
+    if (s->builtin && ch->at == s->builtin && !ch->callee && ch->kind == IRON_OPW_PARAM && !ch->given)
+        return;
+    /* What the signature says of its receiver and its arguments is "it may
+     * be written somewhere": payload_node() reads each implementation. */
+    if (s->signature && ch->callee == s->signature && ch->kind == IRON_OPW_PARAM && ch->through)
+        return;
+    int qindex[STEPS];
+    for (int i = 0; i < STEPS; i++) qindex[i] = -1;
+    const Iron_Node *src = ch->through;
+    if (!src && !ch->callee && ch->at && ch->at->kind == IRON_NODE_ASSIGN)
+        src = ((const Iron_AssignStmt *)ch->at)->target;
+    if (!src && !ch->callee && ch->at && ch->at->kind == IRON_NODE_METHOD_CALL) {
+        const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)ch->at;
+        src = mc->object;
+        int d = place_indices(s->w->c.summaries, src, qindex);
+        /* `xs.set(i, v)`: the element `i`. */
+        if (mc->method && d < STEPS && d + 1 == ch->path.depth && mc->arg_count > 0 &&
+            (strcmp(mc->method, "set") == 0 || strcmp(mc->method, "set_unchecked") == 0))
+            qindex[d] = literal_index(mc->args[0]);
+        src = NULL;
+    }
+    if (src) place_indices(s->w->c.summaries, src, qindex);
+    payload_report(s, ch, qindex);
+}
+
+/* A built-in method of a fixed array or a bounded vector whose elements
+ * hold an interface value: which elements take another value. True when
+ * the call is one. */
+static bool payload_inline(PayloadSink *s, Iron_Node *n) {
+    if (n->kind != IRON_NODE_METHOD_CALL) return false;
+    const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)n;
+    if (!mc->object || !mc->method || iron_borrow_call_target(s->w->c.summaries, n)) return false;
+    if (mc->moves_binding || mc->take_rejected || mc->moves_place) return false;
+    const Iron_Type *at = referred(expr_type(mc->object));
+    if (!at || at->kind != IRON_TYPE_ARRAY || at->array.size < 0 ||
+        !iron_type_stores_interface(at->array.elem))
+        return false;
+    const char *m = mc->method;
+    bool all = strcmp(m, "clear") == 0 || strcmp(m, "pop") == 0 || strcmp(m, "take") == 0 ||
+               strcmp(m, "free") == 0;
+    bool from = strcmp(m, "remove") == 0 || strcmp(m, "insert") == 0;
+    bool one = strcmp(m, "set") == 0 || strcmp(m, "set_unchecked") == 0;
+    /* `reverse()` and `sort()` are in the list of changes (builtin_changes);
+     * `push()` and the methods that read move nothing. */
+    if (!all && !from && !one) return strcmp(m, "push") == 0;
+    Change ch;
+    memset(&ch, 0, sizeof(ch));
+    if (!path_of(&s->w->c, s->w->c.summaries, mc->object, &ch.path)) return true;
+    extend(&ch.path, NULL, true, NULL);
+    ch.kind = IRON_OPW_PARAM;
+    ch.at = n;
+    int qindex[STEPS];
+    for (int i = 0; i < STEPS; i++) qindex[i] = -1;
+    int d = place_indices(s->w->c.summaries, mc->object, qindex);
+    int k = (from || one) && mc->arg_count > 0 ? literal_index(mc->args[0]) : -1;
+    if (one && d < STEPS) qindex[d] = k;
+    if (!from || k < 0 || d >= STEPS) {
+        payload_report(s, &ch, qindex);
+        return true;
+    }
+    /* The elements from `k` on move; those below stay. */
+    for (int i = 0; i < (int)arrlen(s->w->places); i++) {
+        const WatchedPlace *wp = &s->w->places[i];
+        if (wp->hold.path.depth > d && !wp->hold.path.steps[d] && wp->index[d] >= 0 &&
+            wp->index[d] < k && same_variable(&wp->hold.path, &ch.path))
+            continue;
+        if (!payload_hit(&s->w->c, wp, &ch, qindex, false)) continue;
+        Iron_PayloadEnd e;
+        memset(&e, 0, sizeof(e));
+        e.place = i;
+        e.at = n;
+        e.kind = IRON_PAYLOAD_MOVED;
+        s->hit(s->ctx, &e);
+    }
+    return true;
+}
+
+/* The changes of the node `n`. The list of an interface signature says of
+ * the receiver and the `var` arguments only that a method may write them
+ * somewhere, which for B3 is a change and here is not one: a method that
+ * assigns a field of its receiver leaves the value in its place. So the
+ * implementations the program has are read one by one, where each says
+ * which place it writes. */
+static void payload_node(PayloadSink *s, Iron_Node *n) {
+    const Operands *c = &s->w->c;
+    const Iron_Node **impls = NULL;
+    const Iron_Node *callee = NULL;
+    if (n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL)
+        callee = iron_borrow_call_target(c->summaries, n);
+    if (callee && iron_borrow_operand_is_signature(callee))
+        iron_borrow_operand_implementations(c->summaries, callee, &impls);
+    const Iron_Node *was_builtin = s->builtin, *was_signature = s->signature;
+    s->builtin = payload_inline(s, n) ? n : NULL;
+    /* (A default body is read as the signature's own: its list is kept.) */
+    bool has_body = callee && callee->kind == IRON_NODE_FUNC_DECL && ((const Iron_FuncDecl *)callee)->body;
+    s->signature = arrlen(impls) > 0 && !has_body ? callee : NULL;
+    node_changes(c, c->summaries, n, payload_sink, s);
+    s->builtin = was_builtin;
+    s->signature = was_signature;
+    for (int i = 0; i < (int)arrlen(impls); i++)
+        callee_changes(c, c->summaries, n, impls[i], false, payload_sink, s);
+    arrfree(impls);
+}
+
+static bool payload_body_visit(Iron_Visitor *v, Iron_Node *n) {
+    payload_node(v->ctx, n);
+    return true;
+}
+
+void iron_payload_watch_node(Iron_PayloadWatch *w, Iron_Node *n, Iron_PayloadLambdaFn followed,
+                             Iron_PayloadEndFn hit, void *ctx) {
+    if (!w || !n || arrlen(w->places) == 0) return;
+    scan(&w->c);
+    PayloadSink s = { w, hit, ctx, NULL, false, NULL };
+    if (n->kind == IRON_NODE_FREE) {
+        /* `free h`: every place in the object is gone. */
+        Change ch;
+        memset(&ch, 0, sizeof(ch));
+        const Iron_Node *x = ((const Iron_FreeStmt *)n)->expr;
+        if (!x || !path_of(&w->c, w->c.summaries, x, &ch.path)) return;
+        ch.kind = IRON_OPW_PARAM;
+        ch.at = n;
+        s.freed = true;
+        payload_report(&s, &ch, NULL);
+        return;
+    }
+    if (n->kind == IRON_NODE_SPAWN) {
+        /* A task runs beside the function: what it changes is changed
+         * from here on. */
+        Iron_Visitor v = { &s, payload_body_visit, NULL };
+        if (((const Iron_SpawnStmt *)n)->body) iron_ast_walk(((const Iron_SpawnStmt *)n)->body, &v);
+        return;
+    }
+    payload_node(&s, n);
+    if (n->kind != IRON_NODE_CALL && n->kind != IRON_NODE_METHOD_CALL &&
+        n->kind != IRON_NODE_CONSTRUCT)
+        return;
+    /* A lambda written at the call may run during it. One the caller
+     * follows where it is written is read there. */
+    Iron_Node **args;
+    int argc;
+    const Iron_Node *receiver;
+    call_parts(n, &receiver, &args, &argc);
+    for (int i = 0; i < argc; i++) {
+        if (!args[i] || args[i]->kind != IRON_NODE_LAMBDA) continue;
+        if (followed && followed(ctx, args[i])) continue;
+        const Iron_LambdaExpr *le = (const Iron_LambdaExpr *)args[i];
+        Iron_Visitor v = { &s, payload_body_visit, NULL };
+        if (le->body) iron_ast_walk(le->body, &v);
+    }
 }
 
 void iron_borrow_rule_operands(Iron_BorrowFunc *fn, const Iron_BorrowSummaries *summaries,

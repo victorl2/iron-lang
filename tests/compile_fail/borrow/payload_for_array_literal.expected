@@ -1,0 +1,1 @@
+error[E0376]: what is read here points into the value of `sh`, which the body of the loop may replace before a later turn of the loop uses it

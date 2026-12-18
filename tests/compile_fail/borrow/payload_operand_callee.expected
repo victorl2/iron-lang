@@ -1,0 +1,1 @@
+error[E0376]: the pointer made here points into the value of `sh`, which `both` may replace before the operation uses it

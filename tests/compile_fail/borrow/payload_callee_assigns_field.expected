@@ -1,0 +1,1 @@
+error[E0376]: `p` is used after `set_a` may have replaced the value of `h.a`, which it points into

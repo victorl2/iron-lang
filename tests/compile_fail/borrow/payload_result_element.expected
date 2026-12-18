@@ -1,0 +1,1 @@
+error[E0376]: `q` is used after `sh` was assigned: it points into the value `sh` held before

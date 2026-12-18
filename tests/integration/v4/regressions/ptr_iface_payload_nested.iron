@@ -1,0 +1,41 @@
+// @expect-panic: stale pointer dereference
+// #2278 (left over from #2124): the value of `sh` holds an interface value
+// of its own, `cell` returns into that one, and `grow` replaces it. The
+// place `sh` keeps its value, so nothing B1 watches ends. The borrow
+// checker accepts the program; the run-time check of #2105 stops it.
+interface Inner {
+    func cell() -> *Cell
+}
+interface Shape {
+    func cell() -> *Cell
+    func grow(n: Int)
+}
+object Cell {
+    val v: Int
+    val marks: [Int]
+}
+object Dot impl Inner {
+    val c: Cell
+    func cell() -> *Cell { return self.c }
+}
+object Blob impl Inner {
+    val pad: Int
+    val c: Cell
+    func cell() -> *Cell { return self.c }
+}
+func mki(n: Int) -> Inner {
+    if n % 2 == 0 { return Dot(Cell(n, [n, n])) }
+    return Blob(4096, Cell(n, [n]))
+}
+object Ring impl Shape {
+    var inner: Inner
+    init(n: Int) { self.inner = mki(n) }
+    func cell() -> *Cell { return self.inner.cell() }
+    func grow(n: Int) { self.inner = mki(n) }
+}
+func main() {
+    var sh: Shape = Ring(2)
+    val p = sh.cell()
+    sh.grow(5)
+    println("{p.v}")
+}

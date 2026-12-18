@@ -1,0 +1,47 @@
+// @expect-panic: stale pointer dereference
+// #2278 (left over from #2124): one method keeps the pointer in a field of
+// `self`, another replaces the interface field it points into, a third
+// reads it. What a field points into is not carried from one method to
+// the next. The borrow checker accepts the program; the run-time check of
+// #2105 stops it.
+interface Shape {
+    func cell() -> *Cell
+}
+object Cell {
+    val v: Int
+    val marks: [Int]
+}
+object Circle impl Shape {
+    val c: Cell
+    func cell() -> *Cell { return self.c }
+}
+object Square impl Shape {
+    val pad: Int
+    val k: Cell
+    func cell() -> *Cell { return self.k }
+}
+func mk(n: Int) -> Shape {
+    if n % 2 == 0 { return Circle(Cell(n, [n, n])) }
+    return Square(4096, Cell(n, [n]))
+}
+object Book {
+    var sh: Shape
+    var p: ?*Cell
+    init(n: Int) {
+        self.sh = mk(n)
+        self.p = null
+    }
+    func mark() { self.p = self.sh.cell() }
+    func turn(n: Int) { self.sh = mk(n) }
+    func read() -> Int {
+        val q = self.p
+        if q != null { return q.v }
+        return 0
+    }
+}
+func main() {
+    var b = Book(2)
+    b.mark()
+    b.turn(5)
+    println("{b.read()}")
+}

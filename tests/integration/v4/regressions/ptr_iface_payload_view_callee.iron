@@ -1,0 +1,33 @@
+// @expect-panic: stale pointer dereference
+// #2278 (left over from #2124): the element is assigned by a function that
+// is given a view of the array. What a callee writes through a view
+// parameter is not in its list of changes (a write through a view in the
+// function itself is followed). The borrow checker accepts the program;
+// the run-time check of #2105 stops it.
+interface Shape {
+    func cell() -> *Cell
+}
+object Cell {
+    val v: Int
+    val marks: [Int]
+}
+object Circle impl Shape {
+    val c: Cell
+    func cell() -> *Cell { return self.c }
+}
+object Square impl Shape {
+    val pad: Int
+    val k: Cell
+    func cell() -> *Cell { return self.k }
+}
+func mk(n: Int) -> Shape {
+    if n % 2 == 0 { return Circle(Cell(n, [n, n])) }
+    return Square(4096, Cell(n, [n]))
+}
+func write_first(v: ViewMut[Shape]) { v[0] = mk(9) }
+func main() {
+    var arr: [Shape; 3] = [mk(2), mk(3), mk(4)]
+    val p = arr[0].cell()
+    write_first(arr.view_mut())
+    println("{p.v}")
+}

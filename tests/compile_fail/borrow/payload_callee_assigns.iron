@@ -1,0 +1,33 @@
+-- B1 (#2124): the place is handed as `var` to a function that assigns it.
+interface Shape {
+    func cell() -> *Cell
+}
+object Cell {
+    val v: Int
+    val marks: [Int]
+}
+object Circle impl Shape {
+    val r: Int
+    val c: Cell
+    func cell() -> *Cell { return self.c }
+}
+object Square impl Shape {
+    val s: Int
+    val t: Int
+    val k: Cell
+    func cell() -> *Cell { return self.k }
+}
+func mk(n: Int) -> Shape {
+    if n % 2 == 0 { return Circle(n, Cell(n, [n, n])) }
+    return Square(n, 4096, Cell(n, [n]))
+}
+
+func swap_in(var a: Shape) { a = mk(3) }
+
+//iron:borrow
+func main() {
+    var sh: Shape = mk(2)
+    val p = sh.cell()
+    swap_in(sh)
+    println("{p.v}")
+}

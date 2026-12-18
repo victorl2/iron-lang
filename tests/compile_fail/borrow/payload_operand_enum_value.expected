@@ -1,0 +1,1 @@
+error[E0376]: what is read here points into the value of `sh`, which `bump` may replace before the operation uses it

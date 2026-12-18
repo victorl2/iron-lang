@@ -1,0 +1,36 @@
+// @expect-panic: stale pointer dereference
+// #2278 (left over from #2124): the place is a field of a `shared` object
+// and the only handle is assigned. The last handle of an object whose
+// type holds an interface value is not followed (an interface value hides
+// what it reaches), so nothing ends the object. The borrow checker
+// accepts the program; the run-time check stops it.
+interface Shape {
+    func cell() -> *Cell
+}
+object Cell {
+    val v: Int
+    val marks: [Int]
+}
+object Circle impl Shape {
+    val c: Cell
+    func cell() -> *Cell { return self.c }
+}
+object Square impl Shape {
+    val pad: Int
+    val k: Cell
+    func cell() -> *Cell { return self.k }
+}
+func mk(n: Int) -> Shape {
+    if n % 2 == 0 { return Circle(Cell(n, [n, n])) }
+    return Square(4096, Cell(n, [n]))
+}
+object Holder {
+    var a: Shape
+    init(x: Int) { self.a = mk(x) }
+}
+func main() {
+    var s = shared Holder(2)
+    val p = s.a.cell()
+    s = shared Holder(4)
+    println("{p.v}")
+}

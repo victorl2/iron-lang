@@ -3566,6 +3566,18 @@ if(Python3_EXECUTABLE)
     set_tests_properties(prog_fuzz_borrow_clash PROPERTIES
         LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 600
         ENVIRONMENT "PF_BORROW_AREAS=clash")
+    # A pointer a method returns into the value of an interface place, read
+    # after the place came by another value (#2124): by an assignment, a
+    # callee, a function value, a method of an inline array, a later operand
+    # of the same call. Seeds of their own. A stop that is accepted and a
+    # near miss that is rejected both fail.
+    add_test(NAME prog_fuzz_borrow_ifacepay
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+            borrow $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_ifacepay 1 150 -j4
+            --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_ifacepay_runtime)
+    set_tests_properties(prog_fuzz_borrow_ifacepay PROPERTIES
+        LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 600
+        ENVIRONMENT "PF_BORROW_AREAS=ifacepay")
     # A list changed under a loop over it through a function value the code
     # that runs it can see (#1763): a `val` bound to a function, a lambda or
     # a parameter, in the loop's function or in the callee that iterates a

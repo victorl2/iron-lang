@@ -2164,6 +2164,10 @@ KNOWN_REJECTS = {'repair_call': 'store_adds', 'turns': 'store_adds',
 #   view_callee   a view of a global list changed by a function the code
 #                 calls by name (the always-on view check follows direct
 #                 changes, `var` arguments and lambdas only)
+#   payload_getter  a pointer into the value of an interface place that
+#                 reaches the caller through a method of the object the
+#                 place is a field of: the summary does not say that the
+#                 result lies in that value (B1, #2124)
 #   global_handle_copy  a local copy of a global handle that B3 does not
 #                 follow: the global is assigned later in the copy's block,
 #                 a lambda mentions the copy, the loop runs a function
@@ -2173,6 +2177,8 @@ def area_gap(tags):
     t = set(tags)
     if 'hcopy' in t and t & {'late_assign', 'lambda_names_copy', 'fn_param', 'field_handle'}:
         return 'global_handle_copy'
+    if 'payload_getter' in t:
+        return 'payload_getter'
     if {'ptrfield', 'retarget'} <= t:
         return 'ptr_field_set'
     if {'iter2', 'iface'} <= t:
@@ -6881,6 +6887,306 @@ def paramcheck_modes(g, ironc, d, name, res):
             res['printed'] = f'rc={rc} printed {out!r}, computed {g.want_out!r}'
 
 
+def area_ifacepay(g):
+    """A pointer a method returns into the value of an interface place,
+    used after the place took another value (#2124). The pointer borrows
+    from the value, not from the place: B1 ends it where the place is
+    changed, and the run stops at the read (`stale pointer dereference`,
+    #2105).
+
+    `place`: a local (`local`), a field of an object in a local (`field`),
+    an element of a fixed array (`elem`), a field of a heap object
+    (`heap`), a global (`global`), a `var` parameter (`param`).
+    `maker`: bound to a `val` (`bind`), returned by a function that was
+    handed the place as `var` (`helper`), stored in a field of a local
+    (`store`), kept there by a function (`keep`), or an operand of a call
+    whose later operand makes the change (`operand`), bound and then such
+    an operand (`boundop`), or the pointer field of an object the method
+    returns (`part`). An operand holds the pointer as it is, in an array
+    literal, an enum value or a construction, or through a call that
+    returns it (`op_array`, `op_enum`, `op_construct`, `op_through`); with
+    `op_lambda` the change is a lambda written as an earlier operand that
+    the callee runs before it reads the pointer.
+    `change`: an assignment (`assign`), of a concrete object (`concrete`),
+    a function the place is handed to as `var` (`callee`), a lambda a
+    function runs (`closure`), a lambda held by a `val` and called
+    (`heldfn`), the object or the array around the place assigned
+    (`whole`), a function that assigns the field of the object it is
+    handed (`fieldcallee`), `reverse()`, a function that assigns the global
+    (`setg`), `take()`, an assignment through a view of the array (`view`).
+    With `viaclosure` the read is in a lambda made after the change.
+    The read comes after the change, in the same block, in a block of its
+    own or in the next round of a loop; with `cond` the change is under a
+    condition the checker cannot see through, and either outcome happens.
+
+    Near misses (`g.safe`), which are exact: no change (`none`), the
+    change of another place of the same type (`other`), the pointer made
+    again after the change (`remade`), the read before the change
+    (`before`).
+
+    Not followed (`payload_getter`, BORROW-CHECK.md): the pointer comes
+    out of a method of the object that holds the interface value."""
+    g.family = 'ifacepay'
+    place = g.pick('local', 'local', 'field', 'field', 'elem', 'heap', 'global', 'param')
+    maker = g.pick('bind', 'bind', 'bind', 'helper', 'store', 'keep', 'operand', 'getter',
+                   'boundop', 'part')
+    viaclosure = g.chance(0.15)
+    near = g.pick(None, None, None, 'none', 'other', 'remade', 'before')
+    shape = g.pick('flat', 'flat', 'block', 'loop')
+    cond = g.chance(0.2)
+    if maker == 'getter' and place != 'field':
+        maker = 'bind'
+    if maker == 'getter':
+        near = None
+    if place in ('global', 'param') and near == 'other':
+        near = 'none'
+    changes = ['assign', 'assign', 'concrete', 'callee']
+    if place in ('local', 'field', 'elem', 'global'):
+        changes += ['closure']
+    if place in ('local', 'global'):
+        changes += ['heldfn']
+    if place in ('field', 'elem'):
+        changes += ['whole']
+    if place == 'field':
+        changes += ['fieldcallee']
+    if place == 'elem':
+        changes += ['reverse', 'view']
+    if place == 'global':
+        changes += ['setg']
+    if place == 'local' and maker != 'operand' and near is None and shape == 'flat':
+        changes += ['take']
+    change = g.pick(*changes)
+    if maker in ('operand', 'boundop'):
+        # the change is the later operand: a function that assigns its
+        # `var` parameter and returns a number
+        change, shape, cond = 'callee', 'flat', False
+        if near in ('remade', 'before'):
+            near = 'none'
+    if near == 'other' and change in ('whole', 'reverse', 'setg', 'heldfn', 'take'):
+        change = 'assign'
+    if change == 'view' and maker in ('helper', 'keep'):
+        # (a `var` argument of the array while a view of it is live is
+        # E0370 on every build)
+        maker = 'bind'
+    if maker not in ('bind', 'helper', 'part') or shape == 'loop':
+        viaclosure = False
+
+    g.tops.append("""object YPart {
+    val p: *Int
+    val n: Int
+}
+interface YShape {
+    func first() -> *Int
+    func part() -> YPart
+}
+object YDot impl YShape {
+    val x: Int
+    func first() -> *Int { return self.x }
+    func part() -> YPart { return YPart(self.x, 1) }
+}
+object YCrate impl YShape {
+    val a: Int
+    val b: Int
+    func first() -> *Int { return self.b }
+    func part() -> YPart { return YPart(self.b, 2) }
+}
+func ymk(n: Int) -> YShape {
+    if n % 2 == 0 { return YDot(n) }
+    return YCrate(n + 100, n)
+}
+object YHold {
+    var a: YShape
+    var b: YShape
+    init(x: Int, y: Int) {
+        self.a = ymk(x)
+        self.b = ymk(y)
+    }
+    func geta() -> *Int { return self.a.first() }
+}
+object YKeep {
+    var p: ?*Int
+    init() { self.p = null }
+}
+func yset(var s: YShape, n: Int) { s = ymk(n) }
+func yseta(var h: YHold, n: Int) { h.a = ymk(n) }
+func ysetb(var h: YHold, n: Int) { h.b = ymk(n) }
+func yget(var s: YShape) -> *Int { return s.first() }
+func ykeep(var k: YKeep, var s: YShape) { k.p = s.first() }
+func yrun(f: func() -> Void) { f() }
+func yshow(p: *Int, n: Int) { println("{p} {n}") }
+func ybump(var s: YShape, n: Int) -> Int {
+    s = ymk(n)
+    return n
+}
+enum YEv {
+    A(*Int),
+    B
+}
+func ysame(p: *Int) -> *Int { return p }
+func yfirst(xs: [*Int], n: Int) { println("{xs[0]} {n}") }
+func yshove(e: YEv, n: Int) {
+    match e {
+        YEv.A(p) -> println("{p} {n}")
+        YEv.B -> println("b")
+    }
+}
+func yshowpart(w: YPart, n: Int) { println("{w.p} {n}") }
+func yrunshow(f: func() -> Void, p: *Int) {
+    f()
+    println("{p}")
+}
+var yg: YShape = ymk(2)
+var yg2: YShape = ymk(4)
+func ysetg(n: Int) { yg = ymk(n) }""")
+
+    L = Body()
+    decl = {'local': 'var sh: YShape = ymk(2)\nvar sh2: YShape = ymk(4)',
+            'field': 'var ho = YHold(2, 3)',
+            'elem': 'var ar: [YShape; 2] = [ymk(2), ymk(3)]',
+            'heap': 'var hp = heap YHold(2, 3)\ndefer free hp',
+            'global': None, 'param': None}[place]
+    at = {'local': 'sh', 'field': 'ho.a', 'elem': 'ar[0]', 'heap': 'hp.a', 'global': 'yg',
+          'param': 's'}[place]
+    other = {'local': 'sh2', 'field': 'ho.b', 'elem': 'ar[1]', 'heap': 'hp.b', 'global': 'yg2',
+             'param': 's'}[place]
+    if decl:
+        L.line(decl)
+    target = other if near == 'other' else at
+    if change == 'heldfn':
+        L.line(f'val yf = func() {{ {target} = ymk(5) }}')
+    if change == 'view':
+        L.line('val yv = ar.view_mut()')
+    if maker in ('store', 'keep'):
+        L.line('var kp = YKeep()')
+
+    def make(first):
+        if maker == 'bind':
+            return f'{"var" if near == "remade" else "val"} p = {at}.first()' if first \
+                else f'p = {at}.first()'
+        if maker == 'helper':
+            return f'{"var" if near == "remade" else "val"} p = yget({at})' if first \
+                else f'p = yget({at})'
+        if maker == 'getter':
+            return 'val p = ho.geta()'
+        if maker == 'part':
+            return f'{"var" if near == "remade" else "val"} p = {at}.part().p' if first \
+                else f'p = {at}.part().p'
+        if maker == 'store':
+            return f'kp.p = {at}.first()'
+        return f'ykeep(kp, {at})'
+
+    def read():
+        if viaclosure:
+            return 'val yc = func() { println("{p}") }\nyc()'
+        if maker in ('bind', 'helper', 'getter', 'part'):
+            return 'println("{p}")'
+        return 'val q = kp.p\nif q != null {\n    println("{q}")\n}'
+
+    def changed():
+        t = target
+        if change == 'assign':
+            c = f'{t} = ymk(5)'
+        elif change == 'concrete':
+            c = f'{t} = YCrate(7, 8)'
+        elif change == 'callee':
+            c = f'yset({t}, 5)'
+        elif change == 'closure':
+            c = f'yrun(func() {{ {t} = ymk(5) }})'
+        elif change == 'heldfn':
+            c = 'yf()'
+        elif change == 'whole':
+            c = 'ho = YHold(5, 6)' if place == 'field' else 'ar = [ymk(5), ymk(6)]'
+        elif change == 'fieldcallee':
+            c = f'{"ysetb" if near == "other" else "yseta"}(ho, 5)'
+        elif change == 'reverse':
+            c = 'ar.reverse()'
+        elif change == 'view':
+            c = f'yv[{1 if near == "other" else 0}] = ymk(5)'
+        elif change == 'setg':
+            c = 'ysetg(5)'
+        else:
+            c = 'var yt = sh.take()\nyt = ymk(9)'
+        if cond:
+            c = f'if cond({g.k()}) {{\n' + '\n'.join('    ' + x for x in c.split('\n')) + '\n}'
+        return c
+
+    if maker in ('operand', 'boundop'):
+        later = {None: f'ybump({at}, 5)', 'other': f'ybump({other}, 5)', 'none': '1'}[near]
+        # how the operand holds the pointer: as it is, in an array
+        # literal, an enum value or a construction, through a call that
+        # returns it; or the change is a lambda written as an earlier
+        # operand, which the callee runs before it reads the pointer
+        wraps = ['plain', 'plain', 'array', 'enum', 'construct', 'through']
+        if place in ('local', 'field', 'elem', 'global'):
+            wraps += ['lambda']
+        wrap = g.pick(*wraps)
+        if maker == 'boundop':
+            L.line(f'val p = {at}.first()')
+        ptr = 'p' if maker == 'boundop' else f'{at}.first()'
+        if wrap == 'array':
+            L.line(f'yfirst([{ptr}], {later})')
+        elif wrap == 'enum':
+            L.line(f'yshove(YEv.A({ptr}), {later})')
+        elif wrap == 'construct':
+            L.line(f'yshowpart(YPart({ptr}, 1), {later})')
+        elif wrap == 'through':
+            L.line(f'yshow(ysame({ptr}), {later})')
+        elif wrap == 'lambda':
+            does = {None: f'{at} = ymk(5)', 'other': f'{other} = ymk(5)',
+                    'none': 'println("none")'}[near]
+            L.line(f'yrunshow(func() {{ {does} }}, {ptr})')
+        else:
+            L.line(f'yshow({ptr}, {later})')
+        g.tag(f'op_{wrap}')
+    elif shape == 'loop':
+        L.line(make(True))
+        if near == 'before':
+            # (a read in the first round only is one the checker cannot
+            # tell from a read in every round)
+            L.line('{\n' + '\n'.join('    ' + x for x in read().split('\n')) + '\n}')
+        L.line('var yi = 0')
+        L.open('while yi < 2')
+        if near != 'before':
+            L.line('{\n' + '\n'.join('    ' + x for x in read().split('\n')) + '\n}')
+        if near != 'none':
+            L.line(changed())
+        if near == 'remade':
+            L.line(make(False))
+        L.line('yi += 1')
+        L.close()
+    else:
+        L.line(make(True))
+        if near == 'before':
+            L.line('{\n' + '\n'.join('    ' + x for x in read().split('\n')) + '\n}')
+        if near != 'none':
+            if shape == 'block':
+                L.line('if true {\n' + '\n'.join('    ' + x for x in changed().split('\n')) + '\n}')
+            else:
+                L.line(changed())
+        if near == 'remade':
+            L.line(make(False))
+        if near != 'before':
+            L.line(read())
+
+    b = Body()
+    if place == 'param':
+        body = '\n'.join(L.lines)
+        g.tops.append(f'func ywork(var s: YShape) {{\n{body}\n}}')
+        b.line('var sh: YShape = ymk(2)')
+        b.line('ywork(sh)')
+    else:
+        b.lines = L.lines
+    b.line('println("done")')
+    g.tag(place, maker, change, shape, near or 'breaks', *(['cond'] if cond else []),
+          *(['viaclosure'] if viaclosure else []),
+          *(['payload_getter'] if maker == 'getter' else []),
+          *(['repair_call'] if maker == 'keep' and near == 'remade' else []))
+    g.safe = near is not None
+    g.must = False
+    g.maybe = cond
+    return b
+
+
 AREAS = {'lang': area_lang, 'iter2': area_iter, 'conc': area_conc, 'shapes': area_shapes,
          'views': area_views, 'comptime': area_comptime, 'stdlib': area_stdlib}
 # against the 11 of pf_borrow's own families (life 5, iter 3, consume 2,
@@ -6899,6 +7205,7 @@ OWN = {'operand': area_operand, 'chanlocal': area_chanlocal, 'chanreach': area_c
 OWN['partsheld'] = area_partsheld
 OWN['elemroute'] = area_elemroute
 OWN['paramcheck'] = area_paramcheck
+OWN['ifacepay'] = area_ifacepay
 
 
 def choose(g):
@@ -7123,6 +7430,26 @@ def settle(g, res):
         elif (st != 'rejected' or len(modes) != 3 or modes[0] != [1, [want]]
               or any(rc != 1 or want not in codes for rc, codes in modes[1:])):
             res['detail'] = f'code runs between the check and the read and the read is not one {want} ' + what
+            st = res['status'] = 'missed'
+    if g.family == 'ifacepay':
+        # the run-time check sees every break and the near misses are exact
+        # (area_ifacepay): a break that is accepted and a near miss that is
+        # rejected or does not run clean fail. A change under a condition
+        # may not happen in this run.
+        if g.safe:
+            if st == 'false_reject':
+                # (a pointer stored again by a function is added to the
+                # stale one: `store_adds`, below)
+                if not known_reject(g.tags):
+                    st = res['status'] = 'over_reject'
+            elif st != 'clean':
+                res['detail'] = f'a near miss that does not run clean ({",".join(g.tags)}): {st} {res.get("detail", "")}'
+                st = res['status'] = 'missed'
+        elif st == 'clean' or (st == 'reject_ran' and not getattr(g, 'maybe', False)):
+            res['detail'] = f'built to stop at the read of a pointer into a replaced value ({",".join(g.tags)}): {st}'
+            st = res['status'] = 'missed'
+        elif st in ('agree', 'site_verified') and res.get('panic') != 'stale pointer dereference':
+            res['detail'] = f'stopped elsewhere ({",".join(g.tags)}): {res.get("panic")}'
             st = res['status'] = 'missed'
     if g.family == 'chanreach' and g.safe and st == 'false_reject' and 'chan_outlives' not in g.tags:
         # the near misses are exact: the local outlives the channel

@@ -1,0 +1,206 @@
+-- B1 (#2124): a pointer a method returns into the value of an interface
+-- place is good while the place keeps that value. Every read here is of a
+-- value that is still there: another place was written, the pointer was
+-- made again, or the write is inside the value.
+interface Shape {
+    func cell() -> *Cell
+    func grow(n: Int)
+}
+object Cell {
+    var v: Int
+    val marks: [Int]
+    init(v: Int, marks: [Int]) {
+        self.v = v
+        self.marks = marks.copy()
+    }
+}
+object Circle impl Shape {
+    val r: Int
+    var c: Cell
+    init(r: Int, c: Cell) {
+        self.r = r
+        self.c = c.copy()
+    }
+    func cell() -> *Cell { return self.c }
+    func grow(n: Int) { self.c.v += n }
+}
+object Square impl Shape {
+    val s: Int
+    val t: Int
+    var k: Cell
+    init(s: Int, t: Int, k: Cell) {
+        self.s = s
+        self.t = t
+        self.k = k.copy()
+    }
+    func cell() -> *Cell { return self.k }
+    func grow(n: Int) { self.k = Cell(self.k.v + n, [n]) }
+}
+func mk(n: Int) -> Shape {
+    if n % 2 == 0 { return Circle(n, Cell(n, [n, n])) }
+    return Square(n, 4096, Cell(n, [n]))
+}
+object Holder {
+    var a: Shape
+    var b: Shape
+    var n: Int
+    init(x: Int, y: Int) {
+        self.a = mk(x)
+        self.b = mk(y)
+        self.n = 0
+    }
+}
+object Hub {
+    var p: ?*Cell
+    init() { self.p = null }
+}
+func set_b(var h: Holder) {
+    h.b = mk(7)
+    h.n = 4
+}
+func swap_in(var s: Shape) { s = mk(9) }
+func peek(var s: Shape) -> Int { return s.cell().v }
+func get_new(var s: Shape) -> *Cell {
+    s = mk(1)
+    return s.cell()
+}
+func keep_new(var h: Hub, var s: Shape) {
+    s = mk(11)
+    h.p = s.cell()
+}
+func show(c: *Cell, n: Int) { println("{c.v} {n}") }
+func swap_and_count(var s: Shape) -> Int {
+    s = mk(9)
+    return 1
+}
+func len_of(c: *Cell) -> Int { return c.marks.len() }
+func reads(c: *Cell, var s: Shape) { println("{c.v} {s.cell().v}") }
+
+-- Another field, by an assignment and by a function.
+func other_field() {
+    var h = Holder(2, 3)
+    val p = h.a.cell()
+    h.n = 7
+    h.b = mk(5)
+    set_b(h)
+    swap_in(h.b)
+    println("{p.v} {h.n}")
+}
+
+-- Another element, and the methods of a bounded vector that leave it.
+func other_element() {
+    var arr: [Shape; 2] = [mk(2), mk(3)]
+    val p = arr[0].cell()
+    arr[1] = mk(5)
+    println("{p.v}")
+    var vec: [Shape; <=4] = [mk(4), mk(5), mk(6)]
+    val q = vec[0].cell()
+    vec.push(mk(8))
+    val gone = vec.remove(1)
+    vec.insert(1, mk(10))
+    vec.set(2, mk(12))
+    println("{q.v} {vec.len()}")
+}
+
+-- Made again after the change, also in a loop.
+func made_again() {
+    var sh: Shape = mk(2)
+    var p = sh.cell()
+    println("{p.v}")
+    sh = mk(3)
+    p = sh.cell()
+    println("{p.v}")
+    for i in range(3) {
+        println("{p.v}")
+        sh = mk(i + 4)
+        p = sh.cell()
+    }
+    val q = get_new(sh)
+    println("{q.v}")
+    var hub = Hub()
+    keep_new(hub, sh)
+    val r = hub.p
+    if r != null { println("{r.v}") }
+}
+
+-- A method of the value writes its own fields: the place keeps the value,
+-- and the pointer reads what the field holds now.
+func written_inside() {
+    var a: Shape = mk(2)
+    var b: Shape = mk(3)
+    val p = a.cell()
+    val q = b.cell()
+    a.grow(5)
+    b.grow(5)
+    println("{p.v} {q.v} {q.marks.len()}")
+}
+
+-- Read before the change; not read after it.
+func before() {
+    var sh: Shape = mk(2)
+    val p = sh.cell()
+    println("{p.v}")
+    sh = mk(3)
+    println("{sh.cell().v}")
+}
+
+-- An operand that is used before the later operand runs, or beside a
+-- later operand that only reads the place.
+func operands() {
+    var sh: Shape = mk(2)
+    show(sh.cell(), peek(sh))
+    println("{len_of(sh.cell()) + peek(sh)}")
+    reads(sh.cell(), sh)
+    val n = sh.cell().v
+    swap_in(sh)
+    show(sh.cell(), n)
+}
+
+-- A pointer that is bound, beside a later operand that assigns another
+-- place; a number read through the pointer is a copy.
+func bound_operands() {
+    var sh: Shape = mk(2)
+    var other: Shape = mk(4)
+    val p = sh.cell()
+    show(p, peek(sh))
+    show(p, swap_and_count(other))
+    println("{p.v + swap_and_count(other)}")
+    val n = p.v
+    swap_in(sh)
+    println("{n}")
+}
+
+-- Another element assigned through a view of the whole array.
+func through_view() {
+    var arr: [Shape; 3] = [mk(2), mk(3), mk(4)]
+    val v = arr.view_mut()
+    val p = arr[0].cell()
+    v[1] = mk(9)
+    println("{p.v}")
+}
+
+-- A closure made while the pointer is good, and a loop over a list in the
+-- value whose body leaves the place alone.
+func closures_and_loops() {
+    var sh: Shape = mk(2)
+    var other: Shape = mk(4)
+    val p = sh.cell()
+    val f = func() -> Int { return p.v }
+    println("{f()}")
+    for m in sh.cell().marks {
+        other = mk(m + 5)
+        println("{m}")
+    }
+}
+
+func main() {
+    bound_operands()
+    through_view()
+    closures_and_loops()
+    other_field()
+    other_element()
+    made_again()
+    written_inside()
+    before()
+    operands()
+}

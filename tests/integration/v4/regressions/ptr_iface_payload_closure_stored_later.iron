@@ -1,0 +1,43 @@
+// @expect-panic: stale pointer dereference
+// #2338 (found with #2124): the closure is made before the pointer is
+// stored in the `var` it captures, so what the closure reads when it runs
+// is not what it held where it was written. The same program with an
+// object on the heap that is freed is accepted too. The borrow checker
+// accepts the program; the run-time check of #2105 stops it.
+interface Shape {
+    func cell() -> *Cell
+    func grow(n: Int)
+}
+object Cell {
+    val v: Int
+    val marks: [Int]
+}
+object Circle impl Shape {
+    var c: Cell
+    init(c: Cell) { self.c = c.copy() }
+    func cell() -> *Cell { return self.c }
+    func grow(n: Int) { self.c = Cell(self.c.v + n, [n]) }
+}
+object Square impl Shape {
+    val pad: Int
+    var k: Cell
+    init(pad: Int, k: Cell) {
+        self.pad = pad
+        self.k = k.copy()
+    }
+    func cell() -> *Cell { return self.k }
+    func grow(n: Int) { self.k = Cell(self.k.v + n, [n]) }
+}
+func mk(n: Int) -> Shape {
+    if n % 2 == 0 { return Circle(Cell(n, [n, n])) }
+    return Square(4096, Cell(n, [n]))
+}
+func main() {
+    var sh: Shape = mk(2)
+    var other: Shape = mk(4)
+    var p = other.cell()
+    val f = func() -> Int { return p.v }
+    p = sh.cell()
+    sh = mk(3)
+    println("{f()}")
+}

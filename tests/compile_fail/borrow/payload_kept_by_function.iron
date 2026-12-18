@@ -1,0 +1,40 @@
+-- B1 (#2124): a function keeps the pointer in the object it is handed, and
+-- the caller assigns the place afterwards.
+interface Shape {
+    func cell() -> *Cell
+}
+object Cell {
+    val v: Int
+    val marks: [Int]
+}
+object Circle impl Shape {
+    val r: Int
+    val c: Cell
+    func cell() -> *Cell { return self.c }
+}
+object Square impl Shape {
+    val s: Int
+    val t: Int
+    val k: Cell
+    func cell() -> *Cell { return self.k }
+}
+func mk(n: Int) -> Shape {
+    if n % 2 == 0 { return Circle(n, Cell(n, [n, n])) }
+    return Square(n, 4096, Cell(n, [n]))
+}
+object Hub {
+    var p: ?*Cell
+    init() { self.p = null }
+}
+
+func keep(var h: Hub, var s: Shape) { h.p = s.cell() }
+
+//iron:borrow
+func main() {
+    var hub = Hub()
+    var sh: Shape = mk(2)
+    keep(hub, sh)
+    sh = mk(3)
+    val q = hub.p
+    if q != null { println("{q.v}") }
+}
