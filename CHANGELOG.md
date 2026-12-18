@@ -3,7 +3,7 @@
 All notable changes to Iron are published as [GitHub releases](https://github.com/victorl2/iron-lang/releases).
 This file is generated from those release notes automatically on each publish.
 
-## v9.0.0-alpha: `Result` Across Networking and JSON, `try`, and a `match` That Gives a Value (2026-12-17)
+## v9.0.0-alpha: `Result` Across Networking and JSON, `try`, and a `match` That Gives a Value (2026-12-18)
 
 The full notes, with every breaking change, its diagnostic and what to
 write instead, are in [docs/release/v9.0.0-alpha.md](docs/release/v9.0.0-alpha.md).
@@ -29,6 +29,24 @@ write instead, are in [docs/release/v9.0.0-alpha.md](docs/release/v9.0.0-alpha.m
   arrives) and `OS.exit(code)` panics for a code outside 0..255; sockets
   written by hand take a stamp (`TcpSocket(fd, 0)`);
   raylib `Texture.update` takes `[UInt8]`.
+- **Breaking, added before the tag:** a field write or a changing method
+  on a call result is rejected (E0389, E0235); an integer `match` arm is
+  a constant (E0349) inside the subject's type (E0292); an enum payload,
+  fixed array or bounded vector that holds an interface value is never
+  copied implicitly (E0328); `[T; N]` and `[]` are not fixed array values
+  (E0202, E0282); a changing method through a `shared` handle in a
+  parallel `for` body is E0208; `encoding`, `crypto`, `mysql`, `url` and
+  `os` report failure with `Result`, `T?` or a panic; a `Duration` holds
+  nanoseconds (`ms` is gone, `to_ms()`), and `import time` declares
+  `Date`, `TimeOfDay`, `DateTime`, `Instant`, `Zone` and `TimeError`.
+- **Runs differently:** a default build stops where a list of interface
+  values is grown, cleared or replaced while one of its elements is lent
+  by value. This also stops a callee that only appends, which ran
+  correctly before (#2310).
+- `Decimal` (`import decimal`), calendar dates, times and three named
+  time zones (`import time`), `IO.read_range`, `Float.to_fixed`.
+- In optimized builds a copy made to keep an argument the caller was
+  about to drop is a move (`IRON_LIR_SKIP=keepmove` turns it off).
 - A `match` written where a value is expected gives the value of the arm
   that runs (E0396 to E0399). Manual section 4.7.1.
 - `x.take()` moves the value of a local binding that is never copied
