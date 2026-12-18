@@ -1,0 +1,38 @@
+// An optional list is given to a parameter as it is, not as a copy
+// (#2305): `t` is the list `rows[0]` owns, and the turn that replaces
+// `rows[0]` frees it under the others. Another value is fine.
+object Row {
+    var zs: [Int]
+    var name: String
+    var tag: [Int]?
+    init(n: Int) {
+        self.zs = [n, 2]
+        self.name = "row {n}"
+        self.tag = [n]
+    }
+}
+func first(t: [Int]?) -> Int {
+    if t != null { return t[0] }
+    return 0
+}
+object Book {
+    var rows: [Row]
+    var out: [Int]
+    init() {
+        self.rows = [Row(1), Row(1), Row(1), Row(1)]
+        self.out = [1, 2, 3, 4]
+    }
+    func retag(t: [Int]?) {
+        for i in range(4) parallel {
+            self.rows[i] = Row(i)
+            self.out[i] = first(t)
+        }
+    }
+}
+func main() {
+    var b = Book()
+    val r = Row(7)
+    b.retag(r.tag)
+    b.retag(b.rows[0].tag)
+    println("{b.out[0]}")
+}

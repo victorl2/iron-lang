@@ -1,0 +1,1 @@
+error[E0208]: cannot call 'Book.rename' here: its receiver and its parameter 'o' reach one value in this call ('b'), and its parallel for writes 'self.rows[i]' in every turn while it uses 'o.name'

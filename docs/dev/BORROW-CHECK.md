@@ -2930,18 +2930,34 @@ address of; when the function reads the pointee into a parameter of its
 own callee, that callee's copy counts.
 
 **A copy of the written element.** The copy a parameter holds of the
-element the turns write is apart from it only when the element owns no
-storage: `self.rows[i] = o.rows[0]` with rows of `[Int]` copies a list
-another turn is replacing. So a use that ends at or under the written
-element, of a type that owns storage outside its bytes (`owns`: a list,
-a map or a set at any depth of object fields, an interface value in it,
-whose object the copy shares, or a part that is never copied), reaches
-it even from a copy, and so does a use that leaves its copy by a heap step below the
-end of the written path. `len()` reads no element and stays apart. A string, an optional
-list, an enum payload and a fixed array of lists in the element are
-copied with it by the compiled call (measured for an element, `get(k)`
-and an element of a global: no report in 3 ThreadSanitizer runs of 48
-programs), so they are not `owns`.
+element the turns write, or of a part of it, is apart from it only when
+every byte of it is in the value: a number, a Bool, and an object, a
+fixed array, a bounded vector, a tuple, an optional or an enum made of
+those alone, with no `drop` or `copy` block (`turn_type_plain`).
+Anything else may share memory with what it was copied from. The
+compiled call copies an argument in depth only when its type owns no
+list and holds no interface value (`hold_kind` in `hir_to_lir.c`:
+`HOLD_COPY` against `HOLD_LENT`), and not for every origin of the
+argument (#2430); a value that owns a list is given as its bytes, so
+the string, the optional list and the enum payload in a copy of
+`rows[0]` are those `rows[0]` owns, and the turn that replaces
+`rows[0]` frees them under the others (use after free under
+ThreadSanitizer for a string read with `contains`, an optional list, a
+map, an enum payload, a tuple, a closure and an interface value; four
+runs each). So a use that ends at or under the written element reaches
+it, even from a copy, when its type is not plain (`owns` of the use),
+and a use that ends above it, a copy of the value around the element
+handed whole to a function, reaches it when the type of the element is
+not plain (`owns` of the write). So does a use that leaves its copy by
+a heap step below the end of the written path. `len()` reads no element
+and stays apart. This is on the safe side by intent: what the write
+replaces and what the function called reads of its parameter are not
+asked, so `self.rows[i].setn(k)` beside `o.name.len()` and a row
+handed to a function that reads one number of it are rejected with no
+race (#2443). The checked modes reject nearly all of these calls
+already (`E0377`: the argument is lent to a call that changes it); of
+505 probes this last step rejects, 12 passed `--borrow-check=on`
+before.
 
 **Places through calls.** `xs.get(k)` is `xs[k]` with its literal kept,
 also in the middle of a place (`rows.get(1).xs`); a slice or `as_view`
@@ -2981,9 +2997,11 @@ array of lists or strings, whose assignment copies the whole array
 (#2418). One over-rejection is known: an argument whose type holds a
 fixed array or a bounded vector of values that own storage is copied in
 depth by the compiled call for some arguments and not for others, and
-the rule takes it as shared (#2430). Two more: the copy handed whole to
-a function that reads only its plain fields, and an interface value
-given directly from a list of them, which the call pins (#2443).
+the rule takes it as shared (#2430). More of the same kind: a copy of
+the element that is not plain data, read where the write does not
+replace what is read or handed whole to a function that reads only its
+plain fields, and an interface value given directly from a list of
+them, which the call pins (#2443).
 
 ### The turns of a parallel `for` in every build (#2216, #2214, #2301)
 

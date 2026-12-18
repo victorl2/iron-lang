@@ -1,0 +1,36 @@
+// What a copy of the written element shares with it (#2305). A value that
+// owns a list is given to a parameter as its bytes, so the string in the
+// copy `o` of `rows[0]` is the string `rows[0]` owns, and the turn that
+// replaces `rows[0]` frees it under the others. Another value for the
+// parameter is fine.
+object Row {
+    var zs: [Int]
+    var name: String
+    var tag: [Int]?
+    init(n: Int) {
+        self.zs = [n, 2]
+        self.name = "row {n}"
+        self.tag = [n]
+    }
+}
+object Book {
+    var rows: [Row]
+    var out: [Int]
+    init() {
+        self.rows = [Row(1), Row(1), Row(1), Row(1)]
+        self.out = [1, 2, 3, 4]
+    }
+    func rename(o: Row) {
+        for i in range(4) parallel {
+            self.rows[i] = Row(i)
+            if o.name.contains("row") { self.out[i] = 1 }
+        }
+    }
+}
+func main() {
+    var b = Book()
+    val r = Row(7)
+    b.rename(r)
+    b.rename(b.rows[0])
+    println("{b.out[0]}")
+}

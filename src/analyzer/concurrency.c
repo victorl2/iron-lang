@@ -1199,8 +1199,9 @@ typedef struct {
     const char *name;
     bool        handle;   /* the root holds a handle or a pointer, not the value */
     bool        view;     /* the root holds a view */
-    bool        owns;     /* the value at the end owns storage outside its bytes (a use: it may
-                           * be read there) */
+    bool        owns;     /* a use: the value at its end is not plain data, so a copy of it
+                           * shares memory with what it was copied from; a write: the
+                           * same of the own element */
     TurnStep   *step;     /* of the arena */
     int         n;
     int         copy;     /* steps above the last copy of the value; -1: never copied */
@@ -1237,6 +1238,76 @@ static bool turn_elements_inline(const Iron_Type *t) {
 
 static const Iron_Type *turn_expr_type(const Iron_Node *n) {
     return n ? ((const Iron_ExprNode *)n)->resolved_type : NULL;
+}
+
+/* A value whose bytes are all of it: a number, a Bool, and an object, a
+ * fixed array, a bounded vector, a tuple, an optional or an enum made of
+ * such values only, with no `drop` or `copy` block. A copy of anything
+ * else may share memory with what it was copied from: the compiled call
+ * gives a value that owns a list as its bytes, with the bytes of every
+ * string, optional and enum payload in it still the caller's (#2305). */
+static bool turn_type_plain(ConcurrencyCtx *ctx, const Iron_Type *t, const Iron_Type **path, int depth) {
+    if (!t || depth >= 16) return false;
+    for (int i = 0; i < depth; i++)
+        if (path[i] == t) return false;
+    path[depth] = t;
+    switch (t->kind) {
+        case IRON_TYPE_INT: case IRON_TYPE_INT8: case IRON_TYPE_INT16: case IRON_TYPE_INT32:
+        case IRON_TYPE_INT64: case IRON_TYPE_UINT: case IRON_TYPE_UINT8: case IRON_TYPE_UINT16:
+        case IRON_TYPE_UINT32: case IRON_TYPE_UINT64: case IRON_TYPE_FLOAT: case IRON_TYPE_FLOAT32:
+        case IRON_TYPE_FLOAT64: case IRON_TYPE_BOOL: case IRON_TYPE_SIMD:
+            return true;
+        case IRON_TYPE_NULLABLE:
+            return turn_type_plain(ctx, t->nullable.inner, path, depth + 1);
+        case IRON_TYPE_ARRAY:
+            return t->array.size != -1 && turn_type_plain(ctx, t->array.elem, path, depth + 1);
+        case IRON_TYPE_TUPLE:
+            for (int i = 0; i < t->tuple.elem_count; i++)
+                if (!turn_type_plain(ctx, t->tuple.elem_types[i], path, depth + 1)) return false;
+            return true;
+        case IRON_TYPE_ENUM: {
+            if (!t->enu.decl) return false;
+            if (!t->enu.decl->has_payloads) return true;
+            if (!t->enu.variant_payload_types || iron_type_enum_has_boxed_payload(t)) return false;
+            for (int v = 0; v < t->enu.decl->variant_count; v++) {
+                Iron_EnumVariant *ev = (Iron_EnumVariant *)t->enu.decl->variants[v];
+                if (!ev) return false;
+                if (ev->payload_count > 0 && !t->enu.variant_payload_types[v]) return false;
+                for (int k = 0; k < ev->payload_count; k++)
+                    if (!turn_type_plain(ctx, t->enu.variant_payload_types[v][k], path, depth + 1))
+                        return false;
+            }
+            return true;
+        }
+        case IRON_TYPE_OBJECT: {
+            const Iron_ObjectDecl *od = t->object.decl;
+            if (!od || !od->name || od->is_nocopy || t->object.elem || iron_type_is_shared_handle(t) ||
+                iron_type_lent_part(t) || iron_type_nocopy_part(t))
+                return false;
+            if (!ctx->methods)
+                ctx->methods = iron_method_index_new(ctx->program->decls, ctx->program->decl_count);
+            int mn = 0;
+            Iron_MethodDecl **ms = iron_method_index_type_methods(ctx->methods, od->name, &mn);
+            for (int i = 0; i < mn; i++)
+                if (ms[i] && (ms[i]->is_drop || ms[i]->is_copy)) return false;
+            for (int i = 0; i < od->field_count; i++) {
+                const Iron_Field *f = (const Iron_Field *)od->fields[i];
+                const Iron_Type *ft = f ? (f->resolved_type ? f->resolved_type : f->field_type_cached) : NULL;
+                if (!turn_type_plain(ctx, ft, path, depth + 1)) return false;
+            }
+            return true;
+        }
+        case IRON_TYPE_STRING: case IRON_TYPE_INTERFACE: case IRON_TYPE_FUNC: case IRON_TYPE_RC:
+        case IRON_TYPE_WEAK_RC: case IRON_TYPE_PTR: case IRON_TYPE_VIEW: case IRON_TYPE_GENERIC_PARAM:
+        case IRON_TYPE_VOID: case IRON_TYPE_NULL: case IRON_TYPE_ERROR:
+            return false;
+    }
+    return false;
+}
+
+static bool turn_type_shares(ConcurrencyCtx *ctx, const Iron_Type *t) {
+    const Iron_Type *path[16];
+    return !turn_type_plain(ctx, t, path, 0);
 }
 
 static void turn_step_deref(TurnStep **out, const Iron_Type *from) {
@@ -1544,13 +1615,12 @@ static void turn_fact_record(TurnElements *t, Iron_Node *use, Iron_Node *root, I
         }
         if (f.w.wild) f.d = -1;
         f.is_len = is_len;
-        /* A copy of a value shares what the value owns outside its bytes
-         * when that is a list, a map or a set, the object behind an
-         * interface value, or something never copied. A string, an
-         * optional list and an enum payload are copied with the value. */
-        f.u.owns = iron_type_owns_list_storage(turn_expr_type(use)) ||
-                   iron_type_holds_interface(turn_expr_type(use)) ||
-                   iron_type_nocopy_part(turn_expr_type(use)) != NULL;
+        /* A copy of the written element, or of a part of it, is apart from
+         * it only when nothing in it lies outside its bytes; a copy of a
+         * value around the element holds a copy of the element. */
+        f.u.owns = turn_type_shares(ctx, turn_expr_type(use));
+        f.w.owns = turn_type_shares(ctx, turn_expr_type(tw->d >= 0 && tw->d < tw->place.n
+                                                        ? tw->place.step[tw->d] : tw->at));
         f.use_span = use->span;
         f.wtext = turn_ref_text(ctx, &f.w, t->loop->var_name);
         f.utext = turn_ref_text(ctx, &f.u, t->loop->var_name);
@@ -1703,7 +1773,8 @@ static bool turn_fact_hits(const TurnRef *w, int d, const TurnRef *u, bool is_le
      * use reads what the element owns and the write replaces or moves. */
     for (int k = copied; k < w->n || k < u->n; k++)
         if (k < w->n ? w->step[k].heap : u->step[k].heap) return true;
-    return u->n >= w->n && u->owns && !is_len;
+    if (is_len) return false;
+    return u->n >= w->n ? u->owns : w->owns;
 }
 
 static const char *turn_root_words(const TurnRef *r, char *buf, size_t size) {
