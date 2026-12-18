@@ -1,0 +1,60 @@
+-- As view_mut_element_field_assign (#2296): the view is of a list and of an
+-- array of fixed size behind `self`, of a bounded vector, of a global list,
+-- and is kept in a `var` that is given a view of another list.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object In {
+    var label: String
+    var n: Int
+    init(i: Int) {
+        self.label = name(i)
+        self.n = i
+    }
+}
+object Book {
+    var rows: [In]
+    var fixed: [In; 2]
+    init() {
+        self.rows = [In(1), In(2)]
+        self.fixed = [In(3), In(4)]
+    }
+    func relabel(k: Int) {
+        val m = self.rows.view_mut()
+        m[0].label = name(k)
+        m[1].n = k
+        val f = self.fixed.view_mut()
+        f[1].label = name(k + 1)
+        f[0].n = k + 1
+    }
+    func show() {
+        for r in self.rows { println("{r.label} {r.n}") }
+        for r in self.fixed { println("{r.label} {r.n}") }
+    }
+}
+var global_rows: [In] = [In(7), In(8)]
+func set_n(m: ViewMut[In], k: Int) {
+    for i in range(m.len()) { m[i].n = k + i }
+}
+func main() {
+    var b = Book()
+    b.relabel(20)
+    b.show()
+    var bv: [In; <=4] = []
+    bv.push(In(5))
+    bv.push(In(6))
+    val bm = bv.view_mut()
+    bm[1].label = name(30)
+    bm[0].n = 31
+    set_n(bm, 60)
+    for r in bv { println("{r.label} {r.n}") }
+    val gm = global_rows.view_mut()
+    gm[0].label = name(40)
+    set_n(gm.slice(1, 2), 70)
+    for r in global_rows { println("{r.label} {r.n}") }
+    var other = [In(9)]
+    var vm = b.rows.view_mut()
+    vm[0].label = name(50)
+    vm = other.view_mut()
+    vm[0].label = name(51)
+    b.show()
+    println(other[0].label)
+}

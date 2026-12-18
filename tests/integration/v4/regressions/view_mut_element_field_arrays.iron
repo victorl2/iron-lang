@@ -1,0 +1,44 @@
+-- As view_mut_element_field_assign (#2296): a String appended to, an array
+-- of fixed size replaced as a whole, integers through a view parameter, and
+-- whole elements that are arrays, nullable objects.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object P {
+    var label: String
+    var n: Int
+    var grid: [Int; 3]
+    var names: [String; 2]
+    init(i: Int) {
+        self.label = name(i)
+        self.n = i
+        self.grid = [i, i, i]
+        self.names = [name(i + 10), name(i + 20)]
+    }
+}
+func bump(m: ViewMut[P]) {
+    m[0].n = m[0].n + 100
+    m[1].n += 100
+    m[1].grid = [7, 8, 9]
+}
+func main() {
+    var ps = [P(1), P(2)]
+    val m = ps.view_mut()
+    m[0].label += " and more"
+    m[0].names = [name(31), name(32)]
+    bump(m)
+    for p in ps {
+        println("{p.label} {p.n} {p.grid[0]} {p.grid[1]} {p.grid[2]} {p.names[0]} {p.names[1]}")
+    }
+    var rows: [[Int; 3]] = [[1, 2, 3], [4, 5, 6]]
+    val rm = rows.view_mut()
+    rm[0] = [9, 9, 9]
+    println("{rows[0][0]} {rows[1][2]}")
+    var srows: [[String; 2]; 2] = [[name(1), name(2)], [name(3), name(4)]]
+    val sm = srows.view_mut()
+    sm[1] = [name(40), name(41)]
+    println("{srows[1][0]} {srows[1][1]}")
+    var opt: [P?] = [P(5), null]
+    val om = opt.view_mut()
+    om[1] = P(6)
+    val q = opt[1]
+    if q != null { println(q.label) }
+}

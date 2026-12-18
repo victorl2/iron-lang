@@ -2284,6 +2284,19 @@ if(NOT WIN32)
             LABELS "integration;borrow" TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "iface_payload_pointer_memcheck (OK|SKIPPED)")
     endif()
+    # A field of an element assigned through a writable view is stored in
+    # the element (#2296): the programs of
+    # tests/integration/v4/regressions/view_mut_element_field_* print their
+    # expected output, run clean and leak nothing, in four builds.
+    if(NOT WIN32)
+        add_test(
+            NAME test_view_mut_element_field_memcheck
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/view_mut_element_field_memcheck.sh $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
+        )
+        set_tests_properties(test_view_mut_element_field_memcheck PROPERTIES
+            LABELS "integration" TIMEOUT 900
+            PASS_REGULAR_EXPRESSION "view_mut_element_field_memcheck (OK|SKIPPED)")
+    endif()
     # `x is T` does not narrow a binding other code can replace (#2022): a
     # global `var`, a `var` a closure captures, a `var` parameter of
     # interface type. The programs of

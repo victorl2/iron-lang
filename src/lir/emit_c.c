@@ -2693,6 +2693,10 @@ static bool emit_vid_is_storage_path(IronLIR_Func *fn, IronLIR_ValueId vid) {
          * every copy of the list header); a bounded vector's elements live
          * inside the vector, so they are storage when the vector is. */
         Iron_Type *at = emit_get_value_type(fn, in->index.array);
+        /* A view's elements live in the storage it was made from, which
+         * every copy of the view names: a field stored through `m[i]` goes
+         * there, not into a loaded copy of the element (#2296). */
+        if (at && at->kind == IRON_TYPE_VIEW) return true;
         if (!at || at->kind != IRON_TYPE_ARRAY) return false;
         if (at->array.size >= 0 && !at->array.is_bounded) return true;
         if (at->array.is_bounded) return emit_vid_is_storage_path(fn, in->index.array);
