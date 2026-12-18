@@ -1,0 +1,1 @@
+error[E0377]: cannot replace an element of array `names` while `each2` iterates it

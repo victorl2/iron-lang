@@ -1,0 +1,28 @@
+-- B3 (#2261): the function that loops over a global bounded vector is given
+-- a function that replaces an element the loop has not reached yet.
+enum Bag {
+    Items([Int]),
+    None
+}
+var bv: [Bag; <=4] = []
+func change() {
+    bv[2] = Bag.None
+}
+func each(f: func() -> Void) {
+    var i = 0
+    for b in bv {
+        if i == 0 { f() }
+        match b {
+            Bag.Items(xs) -> println("each {xs.sum()}")
+            Bag.None -> println("each none")
+        }
+        i += 1
+    }
+}
+//iron:borrow
+func main() {
+    bv.push(Bag.Items([9]))
+    bv.push(Bag.Items([1, 2, 3]))
+    bv.push(Bag.Items([4, 5, 6]))
+    each(change)
+}

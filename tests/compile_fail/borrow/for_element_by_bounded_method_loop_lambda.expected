@@ -1,0 +1,1 @@
+error[E0377]: cannot remove from array `shelf.names` while `Shelf.each` iterates it

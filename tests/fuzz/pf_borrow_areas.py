@@ -4357,7 +4357,15 @@ def area_matchmoved(g):
     Every program checks what it reads (a wrong number stops the run at an
     index out of range) and runs under valgrind. Near misses (`g.safe`):
     the function value changes nothing (`other`), or the change is the
-    last thing the arm does (`last`)."""
+    last thing the arm does (`last`).
+
+    For the variable of a `for` loop, `where` is the loop (#2261): over the
+    global, in a method over a field of its receiver, over a view the
+    function is given, over a view of the global. With the checker the call
+    that gives the function value to the function that loops is E0377 in
+    each, for a list, an array of fixed size and a bounded vector alike. A
+    loop over a view holds no place for its round, so its arm may read the
+    freed payload in a default build (#2357): settle() takes that."""
     g.family = 'matchheld'
     payload = g.pick('list', 'list', 'obj', 'rec')
     box = g.pick('list', 'list', 'fixed', 'bounded', 'field', 'soa')
@@ -4427,7 +4435,19 @@ def area_matchmoved(g):
     tail = '.s' if part else ''
     at = {'index': f'gxs[{i}]', 'get': f'gxs.get({i})',
           'computed': f'gxs.get(mzero() + {i})', 'for': 'e'}[subject] + tail
+    # Where the loop of `subject == 'for'` is (#2261): over the global
+    # (`global`), in a method over a field of its receiver (`method`), over
+    # a view the function is given (`viewparam`) or over a view of the
+    # global (`viewglobal`). Drawn from a copy of the stream, so the
+    # programs of the seeds are the ones they were before it was drawn.
+    side = random.Random()
+    side.setstate(g.rng.getstate())
+    where = side.choice(('global', 'global', 'method', 'viewparam', 'viewglobal'))
+    if subject != 'for' or part:
+        where = 'global'
     g.tag(payload, box, move, subject, op, how, near or 'breaks', n, i)
+    if where != 'global':
+        g.tag(where)
     L = Body(1)
     L.line('var mhits = 0')
     change = 'f()'
@@ -4444,7 +4464,8 @@ def area_matchmoved(g):
         body = [change, read]
     if subject == 'for':
         L.line('var mround = 0')
-        L.open('for e in gxs')
+        L.open('for e in ' + {'global': 'gxs', 'method': 'self.xs', 'viewparam': 'mv',
+                              'viewglobal': 'gxs.view()'}[where])
         L.open(f'if mround == {i}')
     L.open(f'match {at}')
     L.open(f'{pat("v")} ->')
@@ -4463,15 +4484,36 @@ def area_matchmoved(g):
     # the computed index ran once for each time the subject was evaluated
     L.line(f'mbeat(mcalls, {(2 if how == "nest" else 1) if subject == "computed" else 0})')
     L.line('return 0')
-    g.tops.append('func mscene(f: func() -> Void) -> Int {\n' + '\n'.join(L.lines) + '\n}')
+    given = 'mquiet' if near == 'other' else 'mchange'
+    call = f'mscene({given})'
+    if where == 'method':
+        # the list is a field of a global object, and the loop is in a
+        # method of it
+        tops = []
+        for t in g.tops:
+            if t.startswith('var gxs: '):
+                decl, lit = t[len('var gxs: '):].split(' = ', 1)
+                t = (f'object MHold {{\n    var xs: {decl}\n    init() {{\n        self.xs = {lit}\n    }}\n'
+                     '    func mscene(f: func() -> Void) -> Int {\n'
+                     + '\n'.join('    ' + x for x in L.lines) + '\n    }\n}\nvar gh = MHold()')
+            elif t.startswith('func mchange()'):
+                t = t.replace('gxs', 'gh.xs')
+            tops.append(t)
+        g.tops[:] = tops
+        call = f'gh.mscene({given})'
+    elif where == 'viewparam':
+        g.tops.append('func mscene(mv: View[MBag], f: func() -> Void) -> Int {\n'
+                      + '\n'.join(L.lines) + '\n}')
+        call = f'mscene(gxs.view(), {given})'
+    else:
+        g.tops.append('func mscene(f: func() -> Void) -> Int {\n' + '\n'.join(L.lines) + '\n}')
     b = Body()
-    b.line(f'mbeat(mscene({"mquiet" if near == "other" else "mchange"}), {i + 1 if how == "ret" else 0})')
+    b.line(f'mbeat({call}, {i + 1 if how == "ret" else 0})')
     b.line('println("done")')
     # With the checker, the function value given to the function that
-    # loops is E0377 for a list and not yet for an array of fixed size or
-    # a bounded vector (#2261): either verdict is taken there, and the run
-    # is checked all the same.
-    g.safe = near is not None or (subject == 'for' and box in ('fixed', 'bounded'))
+    # loops is E0377 for a list, an array of fixed size and a bounded
+    # vector alike (#2261).
+    g.safe = near is not None
     g.must = False
     return b
 
@@ -7327,7 +7369,16 @@ def settle(g, res):
         # kept the payload, or the arm's view went to the parked value. With the checker the change that may reach the subject
         # is E0377 (`reject_ran`; `false_reject` for a near miss the "may"
         # also covers), and a break the checker accepts fails.
+        # A loop over a view pins nothing and its round holds no place, so
+        # the arm of such a loop may read the freed payload in a default
+        # build (#2357). The checker's verdict is what is asked of those
+        # programs (area_matchmoved, `viewparam` and `viewglobal`).
+        unheld = ('viewparam' in g.tags or 'viewglobal' in g.tags) and not g.safe and \
+            st == 'missed' and str(res.get('detail', '')).startswith('valgrind') and \
+            'B3' in (res.get('rules') or ())
         if st in ('clean', 'false_reject') and g.safe:
+            st = res['status'] = 'agree'
+        elif unheld:
             st = res['status'] = 'agree'
         elif st == 'reject_ran' and not g.safe and res.get('code') == 'E0377':
             st = res['status'] = 'agree'
