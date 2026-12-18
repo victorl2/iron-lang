@@ -4414,6 +4414,84 @@ the emitter's loop (every other element kind, a private list), read from
 a place the function assigns (#2377: the loop here retains it, the
 emitter's does not).
 
+**A value that owns a `Box` (#2319, triage of 2026-12-18).** A `Box` is
+`nocopy`, so a value that owns one is not copied for a call and its
+parameter takes a pointer (`iron_type_lent_part`, `const T *` in the C).
+The pointer was to the caller's place, for every reason an operand is
+kept or not, so the callee read what a function value it runs, the callee
+itself or a later operand of the call wrote there: `read(b, func() {
+b.set(2) })` returned 2 where an object that owns no `Box` returns 1, and
+a default build and the checker modes accept the program. Every method of
+such a type takes `self` by pointer (`is_mut_receiver_method`), a method
+that does not change its receiver included, so the receiver did the same.
+By the decisions on #2032 and #2088 the operation reads the value as it
+was when the operand was evaluated.
+
+- Which values (`iron_lir_lent_by_copy` in `shared_change.c`): a parameter
+  borrows the value, and everything it holds by value is a part the keep
+  of a lent value answers for: plain bytes, a `String`, a function value
+  or a handle (retained), a list, a map, a set or the cell of a `Box`
+  (pinned). Not a value that holds a lock, a channel, a file, an object
+  declared `nocopy`, an object with a `copy` or a `drop` block or an
+  interface value: a second set of bytes of such a part is what #2320 is
+  about, and the question is #2420. That value is lent where the caller
+  keeps it, as before (`kept_lent_box_beside_nocopy`).
+- How: `hold_kind` answers `HOLD_LENT`, so the operand is kept by what it
+  owns (above) under the conditions of `operand_needs_hold_for`, and the
+  keep yields the bytes: `$lent_pin(slot, value)` with a result, the form
+  #2088 gave a value that holds an interface value. `note_operand` gives
+  the result to a parameter that takes an address, and the emitter passes
+  the address of the kept bytes (`emit_lent_value_takes`). The receiver of
+  a method that does not change it (`IronHIR_Func.is_lent_receiver_method`,
+  set where `is_mut_receiver_method` is set only because of the type) goes
+  the same way in the method call path; where no keep is needed it is
+  given the place as before.
+- When, beyond the conditions of a pin: any write of the place counts,
+  not only one that frees what the value owns. So the keep is also taken
+  beside an operand given by address that may overlap (`f(o.inner, o)`
+  with `var o`: the callee writes a number through the address), and for
+  the callee's sake when the operand is a view (the payload an arm reads
+  in place), which the hold of the viewed place does not answer.
+- Taken out again by `prune_iter_pins` only where nothing between the keep
+  and its end writes a place the value may lie in
+  (`lent_copy_may_be_written`): a second table of `shared_change.c`,
+  `iron_lir_shared_write_compute`, is the table of #2007 with every store
+  to a place that is not the function's own counted, a number included
+  (`bump_global(g)` where the function does `g.set(x.n + 1)` frees nothing
+  and is quiet for a pin). It is computed only for a module that has such
+  a keep. Where the keep is removed the callee is given the place again.
+- A parameter of this kind is one the caller keeps
+  (`place_is_kept_parameter`): what it points at is the kept bytes, or a
+  place nothing writes during the call, so handing it on takes no second
+  keep.
+- The variable of a `for` loop (`of_element` in `note_operand`) is given
+  as the kept bytes whether or not the keep stays. The variable has the
+  bytes of its round, and the optimizer may render a read of it as a read
+  of the element where the list keeps it: with main's compiler
+  `for x in gxs { gxs[0].set(9)  q(x) }` over a global list gave `q` 9
+  where `x.n` in the same body is 1.
+- The cell of the `Box` is pinned from the kept bytes, so replacing or
+  freeing the `Box`, or assigning the variable, the field, the element or
+  the optional that holds the value, stops the program with the pin's
+  panic (`stopped_lent_box_*`); main went on and the callee read the new
+  value. The checker rejects each of these with E0377.
+
+Evidence: `operand_kept/kept_lent_box_value` (an argument, the receiver,
+a `String` of the value, a nested object, a field, an element of a list
+and of a fixed array, an optional in an object, a parameter handed down a
+recursion, a global the callee changes itself, a `for` variable: 13 of
+its 16 lines differ built by main's compiler, 33e88430), three `stopped_lent_box_*`
+programs, and the generated area `boxheld` (`prog_fuzz_borrow_boxheld`,
+seeds 1-200 under valgrind: the programs of `partsheld` with an object
+that also owns a `Box`, a number written where it is and the `Box`
+replaced).
+
+Not covered: the receiver reached through a `shared` handle or a pointer
+(`h.read(f)`, #2419, `kept_lent_box_receiver_behind_handle`): the keep
+asks about the type of the receiver expression, which is the handle; a
+method that is not marked `readonly` and does not change its receiver is
+given the place, as it is for an object that owns no `Box`.
+
 **An interface value (#2023).** It is lent as the bytes of the place, like
 an object, and may not be copied implicitly, so before #2023 nothing kept
 it: `go(sh, f)` with `f` a closure that assigns `sh` freed what `go` was
