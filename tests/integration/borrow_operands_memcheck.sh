@@ -64,6 +64,14 @@
 #       what it owns is kept while the later operands run, counted parts
 #       by a retain and buffers by a pin. kept_parts_* is checked for
 #       leaks in the default and the release build.
+#   operand_kept/stopped_stage_*.iron, kept_stage_elements.iron   the
+#       element a list stage (`forEach`, `map`, `filter`, `reduce`) hands
+#       to its function, which replaces it where it is (#2266): the stage
+#       is lowered as the loop it stands for, so the element is kept for
+#       the call by its kind. kept_stage_* is checked for leaks in the
+#       default and the release build. kept_stage_operands.iron: the
+#       list a `filter` goes over and a list given to `reduce` as the
+#       start value are read once, and stay whole.
 # Usage: borrow_operands_memcheck.sh IRONC_BIN TESTS_DIR
 set -uo pipefail
 IRONC="$1"
@@ -165,7 +173,7 @@ for f in "${TESTS}"/integration/operand_kept/kept_*.iron; do
     # operation ends (#2023), a copy made for the callee's sake is
     # dropped then (#2050), and what a lent value owns is let go then
     # (#2027, #2165): nothing is lost, in the release build either.
-    case "${name}" in kept_interface_*|kept_carried_*|kept_address_*|kept_lent_*|kept_parts_*)
+    case "${name}" in kept_interface_*|kept_carried_*|kept_address_*|kept_lent_*|kept_parts_*|kept_stage_*)
         for flag in "" "--release"; do
             (cd "${work}" && "${IRONC}" build "${f}" ${flag} -o "${name}.bin" > "${name}.log" 2>&1) ||
                 { cat "${work}/${name}.log"; fail "does not build (${flag:-default}): ${f}"; }
@@ -190,7 +198,7 @@ for f in "${TESTS}"/integration/operand_kept/stopped_*.iron; do
         { cat "${work}/${name}.out"; fail "stopped somewhere else: ${f}"; }
     stopped=$((stopped + 1))
 done
-[ "${stopped}" -ge 33 ] || fail "only ${stopped} stopped fixtures found"
+[ "${stopped}" -ge 36 ] || fail "only ${stopped} stopped fixtures found"
 handed=0
 for f in "${TESTS}"/integration/operand_kept/handed_out_*.iron; do
     name="$(basename "${f}" .iron)"
@@ -219,6 +227,11 @@ body() {   # the C function Iron_$1 of the program
 KEEPS='iron_string_retain|iron_rc_retain|iron_closure_retain|iron_list_iter_pin|_pin\(&|iron_match_hold|_copied\(&'
 PLACE_KEEPS='iron_list_iter_pin|_pin\(&|iron_match_hold'
 FOR_KEEPS='iron_match_hold|_copied\(&'
+# A list stage (#2266) has the pin of its list, as before, and the pin of
+# the loop it is lowered to: what the `stage` fixtures measure is the keep
+# of the element for each call (a retain, the walk of what it owns, a
+# hold of its place or a copy).
+STAGE_KEEPS='iron_string_retain|iron_closure_retain|\(\*_lent\)|iron_match_hold|_copied\(&'
 quiet=0
 for fn in $(grep -oE '^func quiet_[a-z0-9_]+' "${cost}" | cut -d' ' -f2); do
     b="$(body "${fn}")"
@@ -232,6 +245,7 @@ for fn in $(grep -oE '^func quiet_[a-z0-9_]+' "${cost}" | cut -d' ' -f2); do
         # pin where the body calls a function that may free: what the
         # `for` fixtures measure is the keep of the loop variable (#2136).
         quiet_for_*) pat="${FOR_KEEPS}" ;;
+        quiet_stage_*) pat="${STAGE_KEEPS}" ;;
         *) pat="${KEEPS}" ;;
     esac
     if grep -qE "${pat}" <<< "${b}"; then echo "${b}"; fail "${fn} keeps an operand that nothing can free"; fi
@@ -241,10 +255,12 @@ costly=0
 for fn in $(grep -oE '^func kept_[a-z0-9_]+' "${cost}" | cut -d' ' -f2); do
     b="$(body "${fn}")"
     [ -n "${b}" ] || fail "no C function for ${fn}"
-    grep -qE "${KEEPS}" <<< "${b}" || { echo "${b}"; fail "${fn} does not keep its operand"; }
+    pat="${KEEPS}"
+    case "${fn}" in kept_stage_*) pat="${STAGE_KEEPS}" ;; esac
+    grep -qE "${pat}" <<< "${b}" || { echo "${b}"; fail "${fn} does not keep its operand"; }
     costly=$((costly + 1))
 done
-{ [ "${quiet}" -ge 37 ] && [ "${costly}" -ge 30 ]; } || fail "cost fixture: ${quiet} quiet and ${costly} kept functions found"
+{ [ "${quiet}" -ge 41 ] && [ "${costly}" -ge 35 ]; } || fail "cost fixture: ${quiet} quiet and ${costly} kept functions found"
 
 # shared_change.c takes the natives of json and time to run no function
 # value of the program: none of them is given one or keeps one.

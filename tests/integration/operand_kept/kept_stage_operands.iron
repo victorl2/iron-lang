@@ -1,0 +1,48 @@
+-- The operands of a stage that is lowered as a loop (#2266) are read once,
+-- as for a call:
+--
+--   the list a `filter` goes over is the one the stage was called on, also
+--   when the function changes what the path to it reads (`grid[gi]` after
+--   `gi = 1`): the elements tested are the elements kept;
+--
+--   a list given to `reduce` as the start value is not released when the
+--   first result replaces the accumulator: the place it was read from is
+--   still whole afterwards.
+var grid: [[[Int]]] = []
+var gi = 0
+var rows: [[String]] = []
+var start: [String] = []
+
+func fold(seed: [String]) -> Int {
+    val all = rows.reduce(seed, func(a: [String], r: [String]) -> [String] {
+        var o = a.copy()
+        o.push(r[0])
+        return o.take()
+    })
+    return all.len()
+}
+
+func main() {
+    grid.push([[1], [2], [3]])
+    grid.push([[10]])
+    val k = grid[gi].filter(func(r: [Int]) -> Bool {
+        gi = 1
+        return r[0] < 5
+    })
+    for r in k { println("kept {r[0]}") }
+    println("gi {gi}")
+
+    rows.push(["a", "b"])
+    rows.push(["c"])
+    start.push("s{rows.len()}")
+    val all = rows.reduce(start, func(a: [String], r: [String]) -> [String] {
+        var o = a.copy()
+        o.push(r[0])
+        return o.take()
+    })
+    println("all {all.len()} {all[0]} {all[2]}")
+    println("start {start.len()} {start[0]}")
+    println("fold {fold(start)} {start[0]}")
+    val same = rows.reduce(start, func(a: [String], r: [String]) -> [String] { return a.copy() })
+    println("same {same.len()} {start[0]}")
+}

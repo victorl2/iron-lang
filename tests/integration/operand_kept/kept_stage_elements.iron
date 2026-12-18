@@ -1,0 +1,112 @@
+-- #2266: the element a list stage hands to its function is kept for the
+-- call. Each function below replaces, in its first round, the element it
+-- was handed, and then reads its parameter: it reads the value it was
+-- handed, and the replaced value is released when the call is done.
+--   - a recursive enum and an interface value: the place is held;
+--   - an object that owns counted parts and has a `drop` block: its
+--     parts are retained, and the block runs once, for the replacement.
+-- `filter` keeps the element as it is when the function has returned.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+enum Tree { Leaf(String), Fork(Tree, Tree) }
+func tree_len(t: Tree) -> Int {
+    match t {
+        Tree.Leaf(s) -> { return s.upper().len() }
+        Tree.Fork(l, r) -> { return tree_len(l) + tree_len(r) }
+    }
+    return 0
+}
+interface Shape {
+    readonly func area() -> Int
+}
+object Circle impl Shape {
+    val t: String
+    val marks: [Int]
+    readonly func area() -> Int { return self.t.upper().len() + self.marks[0] }
+}
+object Dot impl Shape {
+    val n: Int
+    readonly func area() -> Int { return self.n }
+}
+var drops = 0
+object Res {
+    var a: String
+    init(i: Int) { self.a = name(i) }
+    drop { drops += 1 }
+}
+func fork(i: Int) -> Tree { return Tree.Fork(Tree.Leaf(name(i)), Tree.Leaf(name(i + 1))) }
+var trees: [Tree] = []
+var shapes: [Shape] = []
+var held: [Res] = []
+var round = 0
+func cut() { trees[0] = Tree.Leaf("short") }
+func show(t: Tree) {
+    if round == 0 { cut() }
+    round += 1
+    println("named {tree_len(t)}")
+}
+func main() {
+    -- forEach, a lambda; the change is made by a function it calls.
+    trees.push(fork(1))
+    trees.push(fork(2))
+    round = 0
+    trees.forEach(func(t: Tree) {
+        if round == 0 { cut() }
+        round += 1
+        println("forEach {tree_len(t)}")
+    })
+    println("now {tree_len(trees[0])}")
+    -- forEach, a function of the program given by name.
+    trees[0] = fork(3)
+    round = 0
+    trees.forEach(show)
+    println("now {tree_len(trees[0])}")
+    -- map
+    trees[0] = fork(4)
+    round = 0
+    val lens = trees.map(func(t: Tree) -> Int {
+        if round == 0 { trees[0] = Tree.Leaf("short") }
+        round += 1
+        return tree_len(t)
+    })
+    println("map {lens[0]} {lens[1]}")
+    -- filter: the first element is kept as the function left it.
+    trees[0] = fork(5)
+    round = 0
+    val kept = trees.filter(func(t: Tree) -> Bool {
+        if round == 0 { trees[0] = Tree.Leaf("short") }
+        round += 1
+        return tree_len(t) > 10
+    })
+    println("filter {kept.len()} {tree_len(kept[0])} {tree_len(kept[1])}")
+    -- reduce, with an accumulator that owns memory.
+    trees[0] = fork(6)
+    round = 0
+    val all = trees.reduce("", func(a: String, t: Tree) -> String {
+        if round == 0 { trees[0] = Tree.Leaf("short") }
+        round += 1
+        return a + "{tree_len(t)} "
+    })
+    println("reduce {all}")
+    -- a list of interface values, by a value of another type
+    shapes.push(Circle(name(1), [1]))
+    shapes.push(Circle(name(2), [2]))
+    round = 0
+    shapes.forEach(func(s: Shape) {
+        if round == 0 { shapes[0] = Dot(3) }
+        round += 1
+        println("shape {s.area()}")
+    })
+    println("now {shapes[0].area()}")
+    -- an object with a `drop` block: the block runs for the replacement
+    -- and for nothing else.
+    held.push(Res(1))
+    held.push(Res(2))
+    round = 0
+    val before = drops
+    held.forEach(func(r: Res) {
+        if round == 0 { held[0] = Res(7) }
+        round += 1
+        println("res {r.a.upper().len()}")
+    })
+    println("drops {drops - before}")
+}

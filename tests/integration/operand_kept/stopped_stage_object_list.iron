@@ -1,0 +1,26 @@
+-- #2266: `forEach` hands its function the bytes of each element. An
+-- object that owns a list is kept by what it owns, as it is for a call of
+-- a function of the program (#2027): the list is pinned. The lambda
+-- replaces, through a function it calls, the element it was handed:
+-- freeing the list stops the program instead of leaving the parameter a
+-- freed list.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Crate {
+    var items: [String]
+    var tag: String
+    init(i: Int) {
+        self.items = [name(i), name(i + 1)]
+        self.tag = name(i + 2)
+    }
+}
+var xs: [Crate] = []
+func chg() { xs[0] = Crate(5) }
+func main() {
+    xs.push(Crate(1))
+    println("before")
+    xs.forEach(func(c: Crate) {
+        chg()
+        println("{c.items[0].upper().len()}")
+    })
+    println("not reached")
+}

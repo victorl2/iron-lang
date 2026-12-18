@@ -6241,6 +6241,26 @@ keeps an operand that is in use by value, in every mode:
   was made. No value is copied and no `copy` block runs; a `drop` block
   runs when the place is assigned, as for any assignment. A call of a
   function that changes no place but its own variables keeps nothing.
+- The element that `forEach`, `map`, `filter` or `reduce` hands to its
+  function is an operand of a call of that function, and is kept for the
+  call as the variable of a `for` loop given to the function would be: a
+  `String`, a handle and a value whose copy takes counts are held by the
+  function; an element that is a list, a map or a set is pinned; the
+  place of an interface value or of an enum is held; any other element is
+  kept by what it owns. With `var xs: [Crate]`, where `Crate` owns a
+  list, `xs.forEach(func(c: Crate) { xs[0] = Crate(5) ... })` stops with
+  the panic of a list in use when the assignment would free the list
+  `c` owns; over a list of an enum or of an interface type the function
+  goes on and reads the element it was handed, and the replaced value is
+  released when the call is done. The list is in use for the whole stage,
+  as it is for a `for` loop. A `filter` keeps a copy of the element as it
+  is when its function has returned. A fixed array and a bounded vector
+  are in use element by element for the whole stage: what every element
+  owns is kept, the stage reads the elements it was given, and replacing
+  any of them stops the program when that would free a list, a map or a
+  set the element owns. A stage over a temporary list, or
+  over a local list that no closure shares, keeps nothing: no function
+  can name its elements.
 
 An operand is kept when something that runs before the operation is done
 could free it: a later operand that is a call, a construction or anything
@@ -9865,6 +9885,13 @@ the result of the one before. `map` and `filter` may be anywhere; `reduce`,
 (`copy`, `len`, a slice, an index, ...) is not a stage: the chain ends
 before it and a new one may start after it. A chain is split wherever a
 rule below fails, and each part of two or more stages is fused on its own.
+<!-- unreleased -->
+A stage that keeps its element for each call (section 6.9.7: over a list
+another name can reach, whose elements are lists, maps, sets, interface
+values, or enums and objects that own one) runs as a loop of its own. It
+is not a stage of a chain: a chain may start with the list it returns,
+and `--warn-fusion-break` prints no note for it.
+<!-- /unreleased -->
 
 **The callbacks.** Each callback must be a named function or a lambda the
 compiler can see at the call: written there, or a `val` bound to one. A
