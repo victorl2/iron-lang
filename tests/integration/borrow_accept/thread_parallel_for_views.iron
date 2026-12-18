@@ -1,0 +1,69 @@
+// What a turn of a parallel `for` may still do with views (#2323): near
+// misses of tests/compile_fail/parallel_write_writable_view.iron. A
+// writable view of the turn's own element reaches that element alone, a
+// list of the turn is the turn's, and a read-only view of a list no turn
+// writes is a read. Nothing here races, and the thread sanitizer must agree.
+func poke(v: ViewMut[Int], k: Int, n: Int) { v[k] = n }
+func peek(v: View[Int], k: Int) -> Int { return v[k] }
+
+// A writable view of the turn's own row, bound and given to a function.
+//iron:borrow
+func own_rows() -> Int {
+    var rows: [[Int]] = []
+    for i in range(64) { rows.push([i, 0, 0]) }
+    for i in range(64) parallel {
+        val row = rows[i].view_mut()
+        row[1] = row[0] * 2
+        poke(rows[i].view_mut(), 2, i + 1)
+        rows[i].view_mut().slice(0, 1)[0] = i + 3
+    }
+    var total = 0
+    for row in rows { total = total + row[0] + row[1] + row[2] }
+    return total
+}
+
+// A list and a builder of the turn: its own to view, to grow and to free.
+//iron:borrow
+func own_lists() -> Int {
+    val sums = Mutex(0)
+    for i in range(64) parallel {
+        var mine = [i, i]
+        mine.view_mut()[1] = i + 1
+        val room = mine.spare(2)
+        room[0] = 7
+        mine.commit(1)
+        var sb = StringBuilder()
+        sb.push_str("ab")
+        val text = sb.finish()
+        val part = mine[0] + mine[1] + mine[2] + text.len()
+        mine.free()
+        val g = sums.lock()
+        val cur: Int = g.get()
+        g.set(cur + part)
+    }
+    val g = sums.lock()
+    val out: Int = g.get()
+    return out
+}
+
+// Read-only views of lists that no turn writes, into the turn's own
+// element of another list.
+//iron:borrow
+func read_views() -> Int {
+    var xs: [Int] = []
+    var out: [Int] = []
+    for i in range(64) {
+        xs.push(i)
+        out.push(0)
+    }
+    for i in range(64) parallel {
+        out[i] = peek(xs.view(), i) + xs.view()[0] + xs.view().len()
+    }
+    var total = 0
+    for n in out { total = total + n }
+    return total
+}
+
+func main() {
+    println("{own_rows()} {own_lists()} {read_views()}")
+}

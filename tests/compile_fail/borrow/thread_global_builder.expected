@@ -1,0 +1,1 @@
+error[E0380]: the parallel `for` calls `note`, which reads the global `log`, which is written without a lock

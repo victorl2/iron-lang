@@ -1,0 +1,23 @@
+// A function that writes a global list through a writable view, or grows
+// it with spare() and commit(), writes global state: a pure method may
+// not call it (#2323). The effects pass kept its own list of the list
+// methods that change their receiver, which had none of the three.
+var slots: [Int] = [1, 2, 3]
+func touch(k: Int) -> Int {
+    slots.view_mut()[0] = k
+    return k
+}
+func grow(k: Int) -> Int {
+    slots.spare(1)[0] = k
+    slots.commit(1)
+    return k
+}
+object Reader {
+    val base: Int
+    pure func through_view(k: Int) -> Int { return touch(k) + self.base }
+    pure func through_spare(k: Int) -> Int { return grow(k) + self.base }
+}
+func main() {
+    val r = Reader(1)
+    println("{r.through_view(4)} {r.through_spare(5)} {slots[0]}")
+}

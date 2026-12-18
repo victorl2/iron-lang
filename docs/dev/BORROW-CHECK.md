@@ -2853,8 +2853,72 @@ name in the body (#2306, `E0208` compares names). A default build does
 not run the thread rule, so the second handle is accepted there, and so
 is a function that reads a global list whose own element the turn writes
 (#2216). A parallel `for` in a lambda, a task or a `defer` is not walked
-at all (#2301). A write through `view_mut()` of an outer list is not a
-write `E0208` sees, own element or not (#2323).
+at all (#2301). A write through `view_mut()` of an outer list was not a
+write `E0208` saw, own element or not (#2323, closed: the next section).
+
+### A writable view is a write of the list (#2323)
+
+`E0208`, the thread rule and the purity tiers each asked "does this
+built-in list method change its receiver?" of a list of names of their
+own (`list_method_mutates` in concurrency.c and in borrow_threads.c,
+`is_list_mutator` in effects.c). All three had `push` to `set_unchecked`
+and none had `view_mut`, `spare`, `commit` or `free`. A write through a
+view names the list nowhere: the place written has the view as its root,
+a call result or a binding of the turn.
+
+```
+for i in range(20000) parallel {
+    xs.view_mut()[0] = "turn {i} writes element zero"
+}
+```
+
+Accepted in the three modes, 7 ThreadSanitizer reports in one run.
+
+**One list.** `iron_list_method_changes` (borrow_builtins.c) is the one
+answer for the three passes. `view_mut()` is in it: taking the view is
+the write, whatever is done with the view afterwards, since following a
+view to its writes (a `val`, a function given it, `slice()`) is what the
+three passes do not do and need not. `spare(n)` grows the storage,
+`commit(n)` changes the length, `free()` gives the storage back.
+`test_borrow_builtins` asks every built-in list method (the summaries,
+the list intrinsics, the names `resolve_array_builtin_method` types) to
+be a read or a change, so a method added later is classified or the test
+fails.
+
+**What each pass gains.**
+
+| Pass | Was accepted | Now |
+|---|---|---|
+| `E0208` (concurrency.c, every build) | `xs.view_mut()`, `xs.spare(n)`, `xs.commit(n)`, `xs.free()` on an outer list in the body, also in a field, behind a handle, on an array of fixed size | `E0208`; `xs[i].view_mut()` is the turn's own element as before |
+| `E0208` | a call in the target of an assignment (`xs.view_mut()[0] = v` has no binding as its root, and `mine[ys.pop()] = v` has a local one): the target was not walked | the target is walked as the value is |
+| `E0208` | every `StringBuilder` operation on an outer `var` builder; `take()` of an outer map or set | `E0208` (`method_call_mutates`), as the thread rule and the tiers had them |
+| thread rule (borrow_threads.c) | a task and its starter that both write a captured `var` list through `view_mut()`; a function that writes a global list through `view_mut()`, `spare()`, `commit()` or `free()`, called by two turns or by a task and its starter | `E0379`, `E0380` (`written_place`) |
+| thread rule | a function that changes a global `StringBuilder`, called by two turns | `E0380`: `writes_of` asked the method's summary, and an intrinsic has none |
+| purity tiers (effects.c) | a `pure` method that calls a function which writes a global list through `view_mut()`, `spare()` or `commit()` | `E0242`: `receiver_may_change` tested for an intrinsic before it tested for a list, and the three are intrinsics |
+
+A view declared outside the loop was already kept out of the body
+(`E0379`: a view cannot cross threads), and a `readonly` method cannot
+take a writable view of a field (`E0266`), so a method that hands one
+out is a method that may change its receiver.
+
+**What is rejected without a race.** A body that takes `xs.view_mut()`
+and writes only `v[i]`, or only reads through it. Following the view to
+see that would be a second rule; `xs[i] = ...` and `xs.view()` say the
+same. Turns that run one at a time are held to it as they are to
+`xs[0] = ...`.
+
+**Model.** `--views` (thread_fuzz.py, thread_model.py) writes, over the
+lists of `--elements` and on a stream of its own: a writable view used
+to write element 0, the own element, or only to read, bound or given to
+a function; `spare()` with `commit()`; a read-only view of the own
+element. Fixtures: `tests/compile_fail/parallel_write_writable_view.iron`
+(26 marked lines, default, `on` and `strict`),
+`tests/compile_fail/borrow/thread_task_writable_view.iron`,
+`thread_global_writable_view.iron`, `thread_global_spare_commit.iron`,
+`thread_global_list_free.iron`, `thread_global_builder.iron`,
+`tests/compile_fail/pure_calls_global_view_write.iron`, and what stays
+accepted in `tests/integration/borrow_accept/thread_parallel_for_views.iron`
+(under ThreadSanitizer in `test_borrow_tsan`).
 
 ### One value under two names of a function with a parallel `for` (#2305)
 

@@ -8,6 +8,8 @@
 #ifndef IRON_BORROW_BUILTINS_H
 #define IRON_BORROW_BUILTINS_H
 
+#include <stdbool.h>
+
 typedef enum {
     IRON_BORROW_BUILTIN_LIST = 0,       /* [T], [T; N], [T; <=N] */
     IRON_BORROW_BUILTIN_MAP,            /* Map[K, V] */
@@ -34,5 +36,17 @@ const Iron_BorrowBuiltin *iron_borrow_builtin(Iron_BorrowBuiltinRecv recv, const
 
 /* Every entry, for tests and reports. */
 const Iron_BorrowBuiltin *iron_borrow_builtins(int *count);
+
+/* Does the built-in list method `method` change the list it is called on,
+ * or hand out the means to (#2323)? Changing an element, the length or
+ * the storage all count, and so does `view_mut()`: what is written through
+ * the view is written in the list, and the place written then has the
+ * view as its root, not the list. `spare(n)` grows the storage, `commit(n)`
+ * changes the length and `free()` gives the storage back. */
+bool iron_list_method_changes(const char *method);
+
+/* The built-in list methods that only read the list. Every built-in list
+ * method is in one of the two lists (test_borrow_builtins). */
+bool iron_list_method_reads(const char *method);
 
 #endif /* IRON_BORROW_BUILTINS_H */

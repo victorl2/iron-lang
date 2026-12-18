@@ -8,6 +8,7 @@
 #include "analyzer/method_index.h"
 #include "analyzer/types.h"
 #include "hir/stdlib_origin.h"
+#include "analyzer/borrow_builtins.h"
 #include "vendor/stb_ds.h"
 
 #include <stdatomic.h>
@@ -412,14 +413,6 @@ static bool is_global_ident(EffCtx *c, Iron_Ident *id) {
            hmgeti(c->globals, id->resolved_sym->decl_node) >= 0;
 }
 
-static bool is_list_mutator(const char *m) {
-    static const char *const k[] = { "push", "pop", "set", "insert", "remove",
-                                     "clear", "reverse", "sort", "take",
-                                     "set_unchecked", NULL };
-    for (int i = 0; k[i]; i++) if (m && strcmp(m, k[i]) == 0) return true;
-    return false;
-}
-
 /* The value a method call is made on: `x` in `x.m()`, and in `T.m(x)`,
  * where the type is named and the receiver is the first argument. */
 static Iron_Node *call_receiver_of(Iron_MethodCallExpr *mc, const Iron_Node *target) {
@@ -444,12 +437,14 @@ static bool receiver_may_change(EffCtx *c, Iron_MethodCallExpr *mc, Iron_Node *r
     if (!recv || !mc->method) return false;
     const Iron_Type *t = ((Iron_ExprNode *)recv)->resolved_type;
     while (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+    /* (before the intrinsics: `view_mut()`, `spare()` and `commit()` of a
+     * list are intrinsics too, #2323) */
+    if (t && t->kind == IRON_TYPE_ARRAY) return iron_list_method_changes(mc->method);
     if (mc->intrinsic) {
         const Iron_IntrinsicInfo *info = iron_intrinsic_info((Iron_Intrinsic)mc->intrinsic);
         return info && (info->recv & IRON_INTR_RECV_SB) && !(info->recv & IRON_INTR_RECV_STATIC) &&
                info->id != IRON_INTR_SB_LEN && info->id != IRON_INTR_SB_BYTES;
     }
-    if (t && t->kind == IRON_TYPE_ARRAY) return is_list_mutator(mc->method);
     if (t && t->kind == IRON_TYPE_INTERFACE && t->interface.decl) {
         const Iron_InterfaceDecl *iface = t->interface.decl;
         const Iron_FuncDecl *sig = NULL;
@@ -468,10 +463,10 @@ static bool receiver_may_change(EffCtx *c, Iron_MethodCallExpr *mc, Iron_Node *r
     const char *tn = t && t->kind == IRON_TYPE_OBJECT && t->object.decl ? t->object.decl->name : NULL;
     if (tn && strcmp(tn, "Map") == 0)
         return strcmp(mc->method, "put") == 0 || strcmp(mc->method, "remove") == 0 ||
-               strcmp(mc->method, "clear") == 0;
+               strcmp(mc->method, "clear") == 0 || strcmp(mc->method, "take") == 0;
     if (tn && strcmp(tn, "Set") == 0)
         return strcmp(mc->method, "add") == 0 || strcmp(mc->method, "remove") == 0 ||
-               strcmp(mc->method, "clear") == 0;
+               strcmp(mc->method, "clear") == 0 || strcmp(mc->method, "take") == 0;
     if (target && target->kind == IRON_NODE_METHOD_DECL) {
         const Iron_MethodDecl *md = (const Iron_MethodDecl *)target;
         return !md->is_static && !md->is_readonly && !md->is_pure;

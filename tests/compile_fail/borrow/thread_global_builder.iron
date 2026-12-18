@@ -1,0 +1,12 @@
+-- A function that appends to a global `StringBuilder` writes the global:
+-- two turns of a parallel `for` that call it race (#2323).
+var log = StringBuilder()
+func note(k: Int) { log.push_str("a") }
+
+//iron:borrow
+func main() {
+    for i in range(1000) parallel {
+        note(i)
+    }
+    println("{log.len()}")
+}

@@ -1,0 +1,1 @@
+error[E0208]: cannot take a writable view of outer variable 'self' in parallel for body: every iteration could write any element through it; read through view(), or use mutex for shared state (E0208)

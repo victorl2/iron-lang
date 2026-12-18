@@ -1,0 +1,12 @@
+-- A function that takes a writable view of a global list writes the
+-- global: two turns of a parallel `for` that call it race (#2323).
+var slots: [Int] = [1, 2, 3]
+func touch(k: Int) { slots.view_mut()[0] = k }
+
+//iron:borrow
+func main() {
+    for i in range(1000) parallel {
+        touch(i)
+    }
+    println("{slots[0]}")
+}

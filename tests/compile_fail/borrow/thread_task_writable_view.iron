@@ -1,0 +1,14 @@
+-- A writable view of a captured `var` list is a write of the list: the
+-- task and the code that started it both write element 0 through one
+-- (#2323). Neither names the list in an assignment.
+//iron:borrow
+func main() {
+    var xs: [Int] = [1, 2, 3]
+    val t = spawn("writer") {
+        for k in range(1000) { xs.view_mut()[0] = k }
+        return 0
+    }
+    for k in range(1000) { xs.view_mut()[0] = k }
+    await t
+    println("{xs[0]}")
+}

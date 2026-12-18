@@ -55,5 +55,5 @@ for f in parallel_write_*.iron; do
     fi
 done
 echo "parallel write positions: $count fixtures"
-[ "$count" -eq 5 ] || fail=1
+[ "$count" -eq 6 ] || fail=1
 exit $fail

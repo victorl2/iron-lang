@@ -1,0 +1,1 @@
+error[E0380]: the parallel `for` calls `touch`, which reads the global `slots`, which is written without a lock

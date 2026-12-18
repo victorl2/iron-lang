@@ -2,9 +2,9 @@
 """The thread rule (B7) against its reference model (#1211,
 tests/fuzz/thread_model.py).
 
-    thread_fuzz.py run IRONC OUTDIR FIRST COUNT [-jN] [--reduce] [--handles] [--closures] [--globals] [--blocks] [--values] [--unfollowed] [--promised] [--deep] [--objects] [--takes] [--places] [--parallel] [--elements] [--twins]
+    thread_fuzz.py run IRONC OUTDIR FIRST COUNT [-jN] [--reduce] [--handles] [--closures] [--globals] [--blocks] [--values] [--unfollowed] [--promised] [--deep] [--objects] [--takes] [--places] [--parallel] [--elements] [--twins] [--views]
     thread_fuzz.py suite IRONC OUTDIR        fixed seeds and the stored cases
-    thread_fuzz.py show SEED [--handles] [--closures] [--globals] [--blocks] [--values] [--unfollowed] [--promised] [--deep] [--objects] [--takes] [--places] [--parallel] [--elements] [--twins] [--single]
+    thread_fuzz.py show SEED [--handles] [--closures] [--globals] [--blocks] [--values] [--unfollowed] [--promised] [--deep] [--objects] [--takes] [--places] [--parallel] [--elements] [--twins] [--views] [--single]
                                              print the program of a seed
     thread_fuzz.py cases IRONC OUTDIR        the stored cases only
 
@@ -137,6 +137,15 @@ or a method that hands both on. The function reads through either name.
 The tree is the one of `--elements`: the run, its races and the
 documented verdict are those of the same seed without the flag. `suite`
 runs it plain, with `--parallel` and with `--default --parallel`.
+
+With `--views` (#2323) some of what a turn does with a list of `--elements`
+is done through a view: a writable view (`view_mut()`) used to write
+element 0, the turn's own element or only to read, bound to a `val` or
+given to a function; room made with `spare()` and added with `commit()`;
+a read-only view of the turn's own element. The lists and loops are those
+of `--elements`, which it implies. A setting of the whole run, drawn from
+a stream of its own. `suite` runs it plain, with `--parallel` and, with no
+marker, with `--default --parallel`.
 
 With `--made` a new cell is made by a function (`Maker.cell(0)`, a
 `static func` named through its type, or `make_cell(0)`) where the other
@@ -1260,6 +1269,47 @@ def element_turns(prog, seed):
     return tags
 
 
+def view_turns(prog, seed):
+    """The writing `--views` (#2323), over the lists of `--elements`: some
+    of what a turn does with a list is done through a view instead. A
+    writable view (`view_mut()`), used to write element 0, the turn's own
+    element or only to read, bound to a `val` or given to a function; room
+    made with `spare()` and added with `commit()`; and a read-only view of
+    the turn's own element. Every form but the last is a write of the list
+    and rejected; the last is a use of the whole list. Drawn from a stream
+    of its own, after `--elements` has drawn from its, so the trees without
+    it are the ones of the same seed. Returns the tags of what was added."""
+    r = random.Random(seed * 32452843 + 2323)
+    tags = {'views'}
+    forms = list(tm.ELEM_VIEW_WRITES) + list(tm.ELEM_VIEW_READS) * 2
+    done = [0]
+
+    def go(stmts, force):
+        out = []
+        for s in stmts:
+            if s[0] == 'elem' and (force or r.random() < 0.3):
+                form = r.choice(forms)
+                tags.add('pview_' + form)
+                done[0] += 1
+                # (the own write stays in half of them: a view beside it)
+                if s[2] == 'own' and r.random() < 0.5:
+                    out.append(s)
+                out.append(('elem', s[1], form))
+                force = False
+            elif s[0] in ('pfor', 'loop', 'if0'):
+                out.append((s[0], go(s[1], force)) + tuple(s[2:]))
+                force = False
+            else:
+                out.append(s)
+        return out
+
+    body = go(prog.body, False)
+    if not done[0]:
+        body = go(prog.body, True)
+    prog.body = body
+    return tags
+
+
 def generate(seed, handles=False, closures=False, globals_=False, blocks=False, values=False,
              deep=False, objects=False, unfollowed=False, places=False, parallel=False):
     blocks = blocks or deep
@@ -1270,8 +1320,11 @@ def generate(seed, handles=False, closures=False, globals_=False, blocks=False, 
     if parallel:
         g.tags |= parallel_turns(p, seed)
     # `--elements` (#2215): a setting of the whole run, as `--takes` is.
-    if os.environ.get('THREAD_FUZZ_ELEMENTS') == '1':
+    if os.environ.get('THREAD_FUZZ_ELEMENTS') == '1' or os.environ.get('THREAD_FUZZ_VIEWS') == '1':
         g.tags |= element_turns(p, seed)
+    # `--views` (#2323): the same, over the lists of `--elements`.
+    if os.environ.get('THREAD_FUZZ_VIEWS') == '1':
+        g.tags |= view_turns(p, seed)
     if places:
         g.tags |= place_forms(p, seed)
     if objects:
@@ -2200,6 +2253,8 @@ def main(argv):
     if '--twins' in argv:
         os.environ['THREAD_FUZZ_TWINS'] = '1'
         os.environ['THREAD_FUZZ_ELEMENTS'] = '1'
+    if '--views' in argv:
+        os.environ['THREAD_FUZZ_VIEWS'] = '1'
     if '--default' in argv:
         os.environ['THREAD_FUZZ_DEFAULT'] = '1'
     if '--made' in argv:
@@ -2294,6 +2349,17 @@ def main(argv):
         del os.environ['THREAD_FUZZ_DEFAULT']
         del os.environ['THREAD_FUZZ_TWINS']
         del os.environ['THREAD_FUZZ_ELEMENTS']
+        # #2323: views of those lists, marked and not.
+        os.environ['THREAD_FUZZ_VIEWS'] = '1'
+        for f, d in ((False, False), (True, False), (True, True)):
+            if d:
+                os.environ['THREAD_FUZZ_DEFAULT'] = '1'
+            _, tot = run(ironc, outdir, range(1, 301), jobs, parallel=f)
+            if (tot.get('MISSED') or tot.get('ELIDE') or (not d and tot.get('loose')) or
+                    tot.get('other', 0) > 20):
+                bad += 1
+        del os.environ['THREAD_FUZZ_DEFAULT']
+        del os.environ['THREAD_FUZZ_VIEWS']
         # #2216: the same programs with no marker and no `--borrow-check`.
         os.environ['THREAD_FUZZ_DEFAULT'] = '1'
         for h in (False, True):

@@ -8944,7 +8944,14 @@ not write bindings of the enclosing scope (`E0208`); use a `Mutex` to accumulate
 assignment to the binding or to a part of it, a call of a method that
 may change it, and giving it or a part of it to a `var` parameter,
 whatever the callee does with it; the call counts wherever it stands in
-the body, a condition, an argument and a `defer` included. A method
+the body, a condition, an argument, the target of an assignment and a
+`defer` included. Taking a writable view of it is a write too, whatever
+the iteration then does with the view: `xs.view_mut()` is the means to
+write any element of `xs`, and the place written through it names the
+view, not the list (`xs.view_mut()[0] = i`, `val v = xs.view_mut()`, a
+function given the view). So are `spare(n)`, `commit(n)` and `free()` of
+a list, every operation of a `StringBuilder` but `len()` and `bytes()`,
+and `take()` of a map or a set. Read an outer list through `view()`. A method
 that may change it is one that is not `readonly` or `pure`, called on
 the binding or on a part of it: on the object a `shared` handle shares
 (`ledger.add(i)` with `val ledger = shared Ledger()` changes the one
