@@ -5785,7 +5785,7 @@ read of the element (`index.for_element_copy`) and holds the element for
 the round, `$round_hold(element, key)` on entry and `$round_unhold(key)`
 on every way out (`key` is a slot of the loop that names the round):
 
-    if (iron_recv_is_pinned(&list.circle_items[idx]))        /* see below */
+    if (iron_recv_row_is_pinned(&list.circle_items[idx]))    /* see below */
         x = (I){ .tag = T, .data.Circle = &list.circle_items[idx] };
     else { _fcN.Circle = list.circle_items[idx]; _fcpN = &_fcN; _fcnN = sizeof(Circle);
            x = (I){ .tag = T, .data.Circle = &_fcN.Circle }; }
@@ -5812,7 +5812,7 @@ on every way out (`key` is a slot of the loop that names the round):
 - A round that starts while such a method is running on its element finds
   the receiver pinned and reads the column, without a copy: the method
   goes on changing the element under the round, and its receiver pin stops
-  whatever would move or replace the element (`IRON_RECV_PIN_CHECK` in
+  whatever would move or replace the element (`IRON_RECV_ROW_CHECK` in
   `_set`).
 
 - While such a method runs the copy still names what the element owned
