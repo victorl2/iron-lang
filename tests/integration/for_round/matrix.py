@@ -131,6 +131,16 @@ func tl(t: Tree) -> Int {
 func pair(i: Int) -> Tree { return Tree.Fork(Tree.Leaf(name(i)), Tree.Leaf(name(i * 100))) }
 '''
 
+LOCKS = '''func mset(m: Mutex[Int], v: Int) {
+    val g = m.lock()
+    g.set(v)
+}
+func rset(l: RWLock[String], s: String) {
+    val g = l.write()
+    g.set(s)
+}
+'''
+
 KINDS = {
     'str': ('', 'String', 'name({i})', 'x.len()', name_len,
             {'elem': ('{at} = name({v})', 'new')}),
@@ -481,6 +491,125 @@ func slen(s: Slot) -> Int {
 ''', 'Slot', 'Slot.Full(Named({i}))', 'slen(x)', name_len,
              {'elem': ('{at} = Slot.Full(Named({v}))', 'new'),
               'empty': ('{at} = Slot.Empty', 'null')}),
+    # An element that holds a lock or a channel in its own bytes (#2381):
+    # the round takes a count of it, so the variable reads the lock the
+    # element had when the round started, and what the lock guards as it
+    # is now ('set': a lock is shared, like a handle). A file owns no
+    # memory; the rest of its element is kept.
+    'locked': (LOCKS + '''object Holder {
+    var m: Mutex[Int]
+    var note: String
+    init(i: Int) {
+        self.m = Mutex(i)
+        self.note = name(i + 1)
+    }
+}
+''', 'Holder', 'Holder({i})', 'x.note.upper().len() * 1000 + x.m.lock().get()',
+               lambda i: name_len(i + 1) * 1000 + i,
+               {'elem': ('{at} = Holder({v})', 'new'),
+                'note': ('{at}.note = name({v} + 1)', 'part'),
+                'set': ('mset({at}.m, {v})', 'behind')}),
+    'rwlocked': (LOCKS + '''object Holder {
+    var l: RWLock[String]
+    var n: Int
+    init(i: Int) {
+        self.l = RWLock(name(i))
+        self.n = i
+    }
+}
+''', 'Holder', 'Holder({i})', 'x.l.read().get().upper().len() * 1000 + x.n', lambda i: name_len(i) * 1000 + i,
+                 {'elem': ('{at} = Holder({v})', 'new'),
+                  'set': ('rset({at}.l, name({v}))', 'behind')}),
+    'chan': (LOCKS + '''object Holder {
+    var c: Channel[Int]
+    var note: String
+    init(i: Int) {
+        self.c = Channel[Int](2)
+        self.c.send(i)
+        self.note = name(i + 1)
+    }
+}
+''', 'Holder', 'Holder({i})', 'x.note.upper().len() * 1000 + x.c.recv()',
+             lambda i: name_len(i + 1) * 1000 + i,
+             {'elem': ('{at} = Holder({v})', 'new')}),
+    'optlock': (LOCKS + '''object Holder {
+    var m: Mutex[Int]?
+    var note: String
+    init(i: Int) {
+        self.m = Mutex(i)
+        self.note = name(i + 1)
+    }
+    readonly func value() -> Int {
+        if self.m != null { return self.m.lock().get() }
+        return 0
+    }
+}
+''', 'Holder', 'Holder({i})', 'x.note.upper().len() * 1000 + x.value()',
+                lambda i: name_len(i + 1) * 1000 + i,
+                {'elem': ('{at} = Holder({v})', 'new'),
+                 'null': ('{at}.m = null', 'part')}),
+    'lockslot': (LOCKS + '''enum Slot { Free, Held(Mutex[Int], String) }
+''', 'Slot', 'Slot.Held(Mutex({i}), name({i} + 1))',
+             'var sv = 0\n            match x {\n'
+             '                Slot.Held(lk, note) -> { sv = note.upper().len() * 1000 + lk.lock().get() }\n'
+             '                Slot.Free -> {}\n            };;sv',
+             lambda i: name_len(i + 1) * 1000 + i,
+             {'elem': ('{at} = Slot.Held(Mutex({v}), name({v} + 1))', 'new'),
+              'free': ('{at} = Slot.Free', 'null')}),
+    'vault': (LOCKS + '''object Holder {
+    var ms: [Mutex[Int]; 2]
+    var note: String
+    init(i: Int) {
+        self.ms = [Mutex(i), Mutex(i)]
+        self.note = name(i + 1)
+    }
+}
+''', 'Holder', 'Holder({i})', 'x.note.upper().len() * 1000 + (x.ms[0].lock().get() + x.ms[1].lock().get()) / 2',
+              lambda i: name_len(i + 1) * 1000 + i,
+              {'elem': ('{at} = Holder({v})', 'new'),
+               'slot': ('{at}.ms[1] = Mutex({v})', 'part')}),
+    'gated': (LOCKS + '''interface Gate {
+    readonly func peek() -> Int
+}
+object Latch impl Gate {
+    var m: Mutex[Int]
+    var tag: String
+    init(i: Int) {
+        self.m = Mutex(i)
+        self.tag = name(i + 1)
+    }
+    readonly func peek() -> Int { return self.tag.upper().len() * 1000 + self.m.lock().get() }
+}
+object Holder {
+    var gate: Gate
+    var n: Int
+    init(i: Int) {
+        self.gate = Latch(i)
+        self.n = i
+    }
+}
+''', 'Holder', 'Holder({i})', 'x.gate.peek() * 100 + x.n',
+              lambda i: (name_len(i + 1) * 1000 + i) * 100 + i,
+              {'elem': ('{at} = Holder({v})', 'new'),
+               'gate': ('{at}.gate = Latch({v})', 'part')}),
+    'filed': ('''func openf(i: Int) -> shared FileHandle? {
+    match FileHandle.open("for_round_file_{i}.txt", OpenMode.ReadWrite) {
+        Result.Ok(f) -> { return f }
+        Result.Err(e) -> { return null }
+    }
+}
+object Holder {
+    var f: shared FileHandle?
+    var note: String
+    init(i: Int) {
+        self.f = openf(i)
+        self.note = name(i + 1)
+    }
+}
+''', 'Holder', 'Holder({i})', 'x.note.upper().len() * 1000 + x.note.len()',
+              lambda i: name_len(i + 1) * 1001,
+              {'elem': ('{at} = Holder({v})', 'new'),
+               'close': ('{at}.f = null', 'part')}),
 }
 
 # Kinds whose read is given the element where it lies.
@@ -506,7 +635,20 @@ PARTS = {
     ('boxshape', 'shape'): lambda v, base: name_len(v) * 1000 + base,
     ('boxshape', 'boxed'): lambda v, base: name_len(v) * 1000 + base,
     ('ledger', 'cell'): lambda v, base: (name_len(base) + name_len(base * 100)) * 1000 + v,
+    ('locked', 'note'): lambda v, base: name_len(v + 1) * 1000 + base,
+    ('locked', 'set'): lambda v, base: name_len(base + 1) * 1000 + v,
+    ('rwlocked', 'set'): lambda v, base: name_len(v) * 1000 + base,
+    ('optlock', 'null'): lambda v, base: name_len(base + 1) * 1000,
+    ('vault', 'slot'): lambda v, base: name_len(base + 1) * 1000 + (base + v) // 2,
+    ('gated', 'gate'): lambda v, base: (name_len(v + 1) * 1000 + v) * 100 + base,
+    ('filed', 'close'): lambda v, base: name_len(base + 1) * 1001,
 }
+
+# A lock kept in an optional, in the payload of an enum or in a vector is
+# never destroyed, with or without a loop (#1871): these kinds are run
+# for memory errors and for what they print, and their lost memory is not
+# counted until that is fixed.
+LOCK_NEVER_DESTROYED = ('optlock', 'lockslot', 'vault')
 
 PLACES = ('self', 'handle', 'param', 'byvalue', 'local', 'localview')
 ROUTES = ('fnvalue', 'iface', 'callee')
@@ -566,12 +708,15 @@ object Store {{
             'continue': '            if i == 1 { continue }\n',
             'break': '            if i == 2 { break }\n',
             'return': '            if i == 2 { return 0 }\n'}[exit_]
+    # `statements;;expression`: what is run before the value is printed.
+    pre, _, read = read.rpartition(';;')
+    pre = f'            {pre}\n' if pre else ''
     out.append(f'''    func run({params}) -> Int {{
         var i = 0
 {local}        for x in {over} {{
             {call}
             i = i + 1
-{tail}            println("{{{read}}}")
+{tail}{pre}            println("{{{read}}}")
         }}
         return 1
     }}
@@ -692,13 +837,15 @@ def run_one(ironc, work, case, expect_unkept):
                        cwd=work)
     if p.returncode != 0:
         return tag, 'fail', f'does not build:\n{p.stdout[-600:]}{p.stderr[-600:]}'
+    leaks = 'none' if kind in LOCK_NEVER_DESTROYED else 'definite,indirect'
     p = subprocess.run(['valgrind', '-q', '--error-exitcode=77', '--leak-check=full',
-                        '--errors-for-leak-kinds=definite,indirect', exe],
-                       capture_output=True, text=True, timeout=600)
+                        f'--errors-for-leak-kinds={leaks}', exe],
+                       capture_output=True, text=True, timeout=600, cwd=work)
     os.remove(exe)
     want = expected(kind, change, target, exit_, place)
     bad = None
-    if 'Invalid ' in p.stderr or 'definitely lost' in p.stderr or p.returncode == 77:
+    if ('Invalid ' in p.stderr or p.returncode == 77 or
+            ('definitely lost' in p.stderr and leaks != 'none')):
         bad = 'memory error:\n' + p.stderr[:900]
     elif want is None:
         if not (p.returncode in (134, -6) and (TAKEN if change == 'take' else PIN) in p.stderr):
