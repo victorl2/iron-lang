@@ -6183,6 +6183,24 @@ keeps an operand that is in use by value, in every mode:
   moves the elements of a list, of an array of fixed size and of a bounded
   vector where they are, and a value that is held follows its element: it
   is released where the element went.
+- A part of the lent interface value whose release runs code cannot be
+  kept or pinned in that way: an object with a `drop` block, a lock or a
+  channel that the value holds by value (in a field, or inside an object,
+  an optional, a tuple, an array of fixed size or a bounded vector it
+  holds). There is one of it, the operation reads the bytes it was given,
+  and its `drop` block does not run under the operation. Replacing or
+  dropping such a part where the value is (a method of the interface that
+  assigns the field, called on the place while the value is lent) stops
+  the program with `a part of a value that is in use was released`,
+  before the `drop` block runs; moving it out with `take()`, `pop()` or
+  `remove()` stops with the panic of that operation. Assigning the whole
+  value is not stopped: the value it replaces is kept for the operation,
+  as described above, and its parts are dropped when the operation is
+  done. The same holds for an element of a list of interface values that
+  is lent, and for the variable of a `for` loop over such a list where
+  the variable is a copy of the element. A large value that is lent where
+  the variable keeps it (below) is read there, and replacing a part of it
+  is not stopped.
 - The operation reads the lent interface value as it was when the operand
   was evaluated, whatever type the value holds and however large that type
   is: with `func read(a: Shape, f: func() -> Void) -> Int` that calls `f`
