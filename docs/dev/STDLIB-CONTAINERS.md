@@ -223,9 +223,15 @@ these (RESEARCH Pattern 3; Box's `Box.new` / `Box.unwrap` are the
 precedent).
 
 `FileHandle.open` is an ordinary library function since #1868
-(`src/stdlib/filehandle.iron`): it returns `Result[FileHandle, IOError]`
-and builds the handle from the descriptor and the stamp the runtime
-registered it under (`iron_filehandle_register` in `src/runtime/iron_os.c`).
+(`src/stdlib/filehandle.iron`): it returns `Result[shared FileHandle,
+IOError]` since #2209 and builds the handle from the descriptor and the
+stamp the runtime registered it under (`fh_register` in
+`src/runtime/iron_os.c`). The operations on the open file (`read`,
+`write`, `seek` and the rest) are Iron methods that hand the descriptor
+and the stamp to the runtime, which refuses a handle that was closed
+(`IOError.Closed`) and counts the operations that run, so that a close
+from another task leaves the descriptor open until the last of them is
+over.
 `close` and the drop go through `iron_filehandle_close(fd, stamp)`, which
 closes only a descriptor that is still registered under that stamp:
 generated code copies the small handle record freely (a match subject, a

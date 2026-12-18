@@ -38,6 +38,7 @@ func describe(e: IOError) -> String {
         IOError.InvalidPath(path) -> { return "InvalidPath({path})" }
         IOError.TooLarge(path, limit) -> { return "TooLarge({path}, {limit})" }
         IOError.DiskFull(path, written) -> { return "DiskFull({path}, {written})" }
+        IOError.Closed(path) -> { return "Closed({path})" }
         IOError.Other(path, number, message) -> { return "Other({path}, {number}, {message})" }
     }
 }

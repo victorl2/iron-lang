@@ -9,7 +9,7 @@ func main() {
     var q: ?*P = null
     {
         var x = P(5)
-        val g = FileHandle.open("/dev/null")
+        val g = FileHandle.open("/dev/null", OpenMode.ReadWrite)
         val f = func() {
             x = P(6)
         }

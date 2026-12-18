@@ -2,10 +2,12 @@
 -- @req: STDLIB-09
 -- @expected-error: E0286
 -- @expected-pass-after: phase-33 (Wave 5 FileHandle nocopy)
--- FileHandle is nocopy; copying a FileHandle binding → E0286.
+-- An open file is reached through a `shared FileHandle`, which is copied
+-- as any handle is (#2209). What reads it with state of its own, a
+-- LineReader, is nocopy: copying a LineReader binding → E0286.
 
 func main() {
-    match FileHandle.open("/tmp/iron_fh_copy.txt") {
+    match LineReader.open("/tmp/iron_fh_copy.txt") {
         Result.Ok(a) -> {
             var b = a
             println("unreachable")

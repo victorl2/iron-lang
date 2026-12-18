@@ -86,7 +86,7 @@ Each table lists the operations of one module that can fail or report absence: t
 | Module | Fallible operations | Follow the rule | Do not | of which borderline | Status |
 |---|---|---|---|---|---|
 | Core types (String, views, lists, Map, Set, scalars, Box, Ptr, Arena, built-ins) | 82 | 77 | 5 | 5 | converted; the 5 borderline rows are left as they are on purpose |
-| IO and FileHandle | 19 | 16 | 3 | 3 | converted |
+| IO and FileHandle | 30 | 27 | 3 | 3 | converted |
 | Math | 9 | 8 | 1 | 1 | converted; the borderline row (`sign` of NaN) is left as it is on purpose |
 | Time | 30 | 27 | 3 | 3 | converted; the 3 borderline rows are left as they are on purpose; dates, instants and zones were written under the rule (#1818) |
 | OS (process environment) | 6 | 5 | 1 | 1 | converted; the borderline row is left as it is on purpose |
@@ -107,7 +107,7 @@ Each table lists the operations of one module that can fail or report absence: t
 | ml | 3384 | 24 | 3360 | 27 | not converted: #1889 |
 | SIMD | 5 | 5 | 0 | 0 | nothing to convert |
 | Decimal | 12 | 12 | 0 | 0 | follows the rule from its first version (#1900) |
-| Total (TLS not added) | 3962 | 361 | 3601 | 143 | |
+| Total (TLS not added) | 3973 | 372 | 3601 | 143 | |
 
 Of the 3360 ml operations that do not follow the rule, 3090 are the generated operators of `ml_ops.iron`, and almost all 3360 fail it in form only: they return the module's own `MlResult[T]` or `MlError?`, where a failure is already a separate case.
 
@@ -221,9 +221,9 @@ Fallible operations: 6. Follow the rule: 4. Do not: 2 (both borderline).
 
 ### IO and FileHandle (`src/stdlib/io.iron`, `src/stdlib/filehandle.iron`, `src/stdlib/iron_io.c`, `src/runtime/iron_os.c`): converted
 
-Fallible operations: 19. Follow the rule: 16. Do not: 3.
+Fallible operations: 30. Follow the rule: 27. Do not: 3.
 
-The 3 are borderline (`file_exists`, `is_dir`, `FileHandle.close`). The module is converted (#1868): every row with `Result` returns it now.
+The 3 are borderline (`file_exists`, `is_dir`, `FileHandle.close`). The module is converted (#1868): every row with `Result` returns it now. The operations of an open `FileHandle` and `LineReader` were added under the rule (#2209).
 
 | Operation | Failure today | Verdict | Under the rule |
 |---|---|---|---|
@@ -235,7 +235,11 @@ The 3 are borderline (`file_exists`, `is_dir`, `FileHandle.close`). The module i
 | `static func file_info(path: String) -> Result[FileInfo, IOError]` | A path that does not exist is `Ok` with `exists` false; one that cannot be examined is `Err(IOError)`. | fine: Result | unchanged |
 | `static func create_dir(path: String) -> Result[Void, IOError]`, `static func delete_file(path: String) -> Result[Void, IOError]`, `static func list_files(dir_path: String) -> Result[String, IOError]` (3) | `Err(IOError)`. A directory that is already there is `Ok` for `create_dir`; a missing file is `NotFound` for `delete_file`. | fine: Result | unchanged |
 | `static func write_stdout(s: String) -> Result[Void, IOError]`, `static func write_stderr(s: String) -> Result[Void, IOError]` (2) | `Err(IOError)` with `"stdout"` or `"stderr"` as the path. | fine: Result | unchanged |
-| `static func open(path: String) -> Result[FileHandle, IOError]` (on `FileHandle`) | `Err(IOError)`. The handle in an `Ok` is closed when the `Result` is dropped. | fine: Result | unchanged |
+| `static func open(path: String, mode: OpenMode) -> Result[shared FileHandle, IOError]` (on `FileHandle`) | `Err(IOError)`; `NotFound` for a file opened with `OpenMode.Read` that does not exist, `IsDirectory` for a directory in every mode. The file of an `Ok` is closed when the last reference to the handle ends. | fine: Result | unchanged |
+| `readonly func read(max_bytes: Int) -> Result[String, IOError]`, `readonly func read_at(offset: Int, max_bytes: Int) -> Result[String, IOError]` (on `FileHandle`) (2) | `Err(IOError)` with the path the file was opened with: `Closed(path)` through a handle that was closed, `Other(path, 9, ...)` through one opened for writing only, `Other(path, errno, message)` for `read_at` on a file that cannot be positioned (a pipe). `Ok("")` at the end of the file is the answer, not a failure. A negative `offset` or `max_bytes` is a panic. | fine: Result (panic on a broken invariant) | unchanged |
+| `readonly func write(data: String) -> Result[Void, IOError]`, `readonly func write_at(offset: Int, data: String) -> Result[Void, IOError]`, `readonly func truncate(size: Int) -> Result[Void, IOError]`, `readonly func sync() -> Result[Void, IOError]` (on `FileHandle`) (4) | `Err(IOError)`: `DiskFull(path, written)` with the bytes of that write that reached the file, `Closed(path)` through a handle that was closed, `Other(path, 9, ...)` through one opened for reading only. A negative `offset` or `size`, and `write_at` on a handle opened with `OpenMode.Append`, are panics. | fine: Result (panic on a broken invariant) | unchanged |
+| `readonly func seek(offset: Int) -> Result[Void, IOError]`, `readonly func position() -> Result[Int, IOError]`, `readonly func size() -> Result[Int, IOError]` (on `FileHandle`) (3) | `Err(IOError)`: `Other(path, errno, message)` for a file that has no position (a pipe), `Closed(path)` through a handle that was closed. A negative `offset` is a panic. | fine: Result (panic on a broken invariant) | unchanged |
+| `static func open(path: String) -> Result[LineReader, IOError]`, `func next() -> Result[String?, IOError]` (on `LineReader`) (2) | `Err(IOError)` as `FileHandle.open` with `OpenMode.Read` and as `read`; `TooLarge(path, limit)` for a line longer than a String holds; `Closed(path)` once the file was closed, by the reader or through another reference to the handle given to `LineReader.new(h)` (which cannot fail and is not a row). `Ok(null)` after the last line is the answer, not a failure. | fine: Result, absence as T? | unchanged |
 | `static func read_line() -> String?` | `null` when the input has ended. A read error on standard input is also reported as the end, since `getchar` returns `EOF` for both and `ferror` is not consulted (`Iron_io__read_line` in `iron_io.c`); bytes read before the error are returned as a last line. | fine: absence as T? | unchanged |
 | `static func file_exists(path: String) -> Bool`, `static func is_dir(path: String) -> Bool` (2) | `false` when the path does not exist, and also when it cannot be examined (permission denied on a parent, an empty path, a path with a zero byte) (`Iron_io_file_exists` and `Iron_io_is_dir` in `iron_io.c`). | borderline: a path that cannot be examined reads as one that is not there; documented, and `file_info` is the form that tells the two apart | unchanged |
 | `func close()` (on `FileHandle`) | The result of `close(2)` is discarded (`iron_filehandle_close` in `iron_os.c`). A second close does nothing. | borderline: failure silently ignored | unchanged |

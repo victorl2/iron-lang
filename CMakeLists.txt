@@ -3402,6 +3402,14 @@ if(Python3_EXECUTABLE)
             COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/filehandle_moves.sh $<TARGET_FILE:ironc>)
         set_tests_properties(test_filehandle_moves PROPERTIES
             LABELS "stdlib" TIMEOUT 300 PASS_REGULAR_EXPRESSION "filehandle_moves OK")
+        # An open FileHandle: the four OpenModes, every operation and its
+        # failures, the panics, LineReader against IO.read_lines, a handle
+        # moved into a Result and into an object, a pipe, a full device,
+        # and a 6 GiB file walked through one handle (#2209).
+        add_test(NAME test_filehandle_ops
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/filehandle_ops.sh $<TARGET_FILE:ironc>)
+        set_tests_properties(test_filehandle_ops PROPERTIES
+            LABELS "stdlib" TIMEOUT 900 PASS_REGULAR_EXPRESSION "filehandle_ops OK")
         # The backtester example: the committed results byte for byte, from
         # text and binary bars, in debug and release, and every failure as a
         # message (#1784).

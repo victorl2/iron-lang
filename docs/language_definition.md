@@ -4785,7 +4785,8 @@ A `take()` that cannot be written is `E0338`:
 - on a `Mutex`, an `RwLock`, a channel or another resource of the
   runtime, optional or not: it stays where it was made (a
   `FileHandle` is not one of them: it moves as any `nocopy` object
-  does);
+  does, though a program meets one only behind the `shared` handle that
+  `FileHandle.open` gives, section 9.5.1);
 - on a binding that views a value owned elsewhere: a `for` variable, a
   `match` payload, a binding narrowed by `is`, `self`, a part of
   a destructuring `val`;
@@ -9307,10 +9308,10 @@ variants. Four methods cover the common cases without one:
 does, and the `Result` keeps its own. They are therefore not available
 for a value that is never copied implicitly: one that owns a list, a map
 or a set, or holds an interface value (`E0328`), or a `nocopy` value such
-as a `FileHandle` (`E0286`). Such a value is used in the `Ok` arm of a
+<!-- unreleased -->as a `LineReader`<!-- /unreleased --><!-- released: as a `FileHandle` --> (`E0286`). Such a value is used in the `Ok` arm of a
 `match`, which lends it; `.copy()` there makes a second owner. <!-- unreleased -->`expect`
 on a `Result` that nothing else owns (the result of a call, of an `await`
-or of a `try`, as in `FileHandle.open(path, mode).expect("the log opens")`)
+or of a `try`, as in `LineReader.open(path).expect("the log opens")`)
 copies nothing: the value moves out of the `Result`, which ends there, so
 it is available for every type; only a `Result` kept in a binding, a
 field or an element goes on owning its value. A value match moves the
@@ -9540,7 +9541,7 @@ it and stops at a binary operator.
 
 **Ownership.** The value moves out of the `Result` that `try` is given, so
 `try` works for a value that is never copied implicitly (a list, a map, an
-interface value, a `nocopy` value such as a `FileHandle`), which
+interface value, a `nocopy` value such as a `LineReader`), which
 `value_or` and `expect` do not. This holds for a `Result` that the
 expression makes, such as the result of a call. `try r` on a binding, a
 field or an element `r` leaves `r` as it is and gives a copy of its value,
@@ -10094,7 +10095,8 @@ two paths that the failure is about.
 | `InvalidPath(path)` | the path names no file: it is empty, holds a zero byte or is too long; or the destination of a copy or move is its own source |
 | `TooLarge(path, limit)` | the file holds more than `limit` bytes: the `max_bytes` of the read, or what a `String` can hold |
 | `DiskFull(path, written)` | no space is left; `written` is the number of bytes that reached the file before the write stopped (0 for a copy, whose destination is removed) |
-| `Other(path, code, message)` | any other failure: the system's error number and its message (a read or write the device refused, a directory that is not empty) |
+<!-- unreleased -->| `Closed(path)` | the operation was asked of a `FileHandle` that was closed (section 9.5.1) |
+<!-- /unreleased -->| `Other(path, code, message)` | any other failure: the system's error number and its message (a read or write the device refused, a directory that is not empty) |
 
 A path that is empty or holds a zero byte names no file for every
 function: the tests report `false`, and the prefix before the zero byte is
@@ -10176,6 +10178,211 @@ true
 When a write fails, the file keeps the bytes that reached it, and what it
 held before a `write_file` is gone.
 
+<!-- unreleased -->
+```iron
+import io
+
+func describe(e: IOError) -> String {
+    match e {
+        IOError.NotFound(path) -> return "{path} does not exist"
+        IOError.TooLarge(path, limit) -> return "{path} holds more than {limit} bytes"
+        IOError.IsDirectory(path) -> return "{path} is a directory"
+        else -> return "another failure"
+    }
+    return ""
+}
+
+func size_of(path: String) -> String {
+    match IO.read_file_max(path, 16) {
+        Result.Ok(text) -> return "{text.byte_len()} bytes"
+        Result.Err(e) -> return describe(e)
+    }
+    return ""
+}
+
+func main() {
+    val path = "/tmp/iron_manual_io.txt"
+    IO.write_file(path, "one\ntwo\n").expect("the file is written")
+    println("{size_of(path)}, {size_of("/tmp/iron_manual_missing_file")}, {size_of("/tmp")}")
+    IO.append_file(path, "three and more\n").expect("the file is appended to")
+    println("{size_of(path)}")
+    match IO.read_lines(path) {
+        Result.Ok(lines) -> println("{lines.len()} lines, the second is {lines[1]}")
+        Result.Err(e) -> println(describe(e))
+    }
+    match IO.file_info(path) {
+        Result.Ok(info) -> println("{info.exists} {info.is_file} {info.size}")
+        Result.Err(e) -> println(describe(e))
+    }
+    println("{IO.extension("a/b.iron")} {IO.basename("a/b.iron")} {IO.join_path("a", "b")}")
+    println("{IO.delete_file(path).is_ok()} {IO.delete_file(path).is_err()} {IO.file_exists(path)}")
+    val _ = IO.delete_file(path)    -- cleaning up: nothing to do if it fails
+}
+```
+
+```output
+8 bytes, /tmp/iron_manual_missing_file does not exist, /tmp is a directory
+/tmp/iron_manual_io.txt holds more than 16 bytes
+3 lines, the second is two
+true true 23
+iron b.iron a/b
+true true false
+```
+
+#### 9.5.1 An open file: `FileHandle`
+
+`FileHandle.open(path, mode) -> Result[shared FileHandle, IOError]` opens
+a file and keeps it open, so that a program reads it or writes it a piece at a
+time, at the place it chooses, without opening it again. `FileHandle`,
+`OpenMode`, `LineReader` and `IOError` need no import. `mode` says what
+the file is opened for:
+
+| `OpenMode` | The file | Reads | Writes |
+|---|---|---|---|
+| `Read` | must exist | yes | no |
+| `Write` | is created, or emptied when it exists | no | at the position |
+| `Append` | is created when it does not exist | no | always at the end |
+| `ReadWrite` | is created when it does not exist; an existing file keeps its contents | yes | at the position |
+
+An open file has a position, the offset of the byte the next `read` gives
+or the next `write` replaces; it starts at 0. The operations:
+
+| Method | Result |
+|---|---|
+| `h.read(max_bytes: Int) -> Result[String, IOError]` | the next bytes, at most `max_bytes`, and the position moves past them; `""` at the end of the file. On a file the piece is `max_bytes` long unless the file ends first; on a pipe or a terminal it is what is there (at least one byte, unless the other side has closed) |
+| `h.read_at(offset: Int, max_bytes: Int) -> Result[String, IOError]` | the bytes from `offset` on, as `IO.read_range` gives them; the position does not move |
+| `h.write(data: String) -> Result[Void, IOError]` | writes all of `data` at the position (at the end, for `Append`) and moves the position past it |
+| `h.write_at(offset: Int, data: String) -> Result[Void, IOError]` | writes all of `data` at `offset`, extending the file when it ends before; the position does not move |
+| `h.seek(offset: Int) -> Result[Void, IOError]` | sets the position to `offset` bytes from the start; past the end is allowed (a read there finds the end, a write there extends the file) |
+| `h.position() -> Result[Int, IOError]` | the position |
+| `h.size() -> Result[Int, IOError]` | the size of the file now |
+| `h.truncate(size: Int) -> Result[Void, IOError]` | cuts the file to `size` bytes, or extends it with zero bytes; the position does not move |
+| `h.sync() -> Result[Void, IOError]` | returns when the system reports the bytes written so far on the device |
+| `h.close()` | closes the file now |
+
+Nothing is buffered in the program: each call is done by the system when
+it is made. A `write` that returned `Ok` is with the system, and `close()`
+has nothing left to write; `sync()` is the call that says the bytes
+survive a power failure, which a log needs before what it records is
+acted on. A piece holds at most what a `String` holds, and any bytes: a
+`String` is not required to be text.
+
+Every failure is an `IOError` with the path the file was opened with.
+`DiskFull(path, written)` keeps the number of bytes of that `write` that
+reached the file. Any operation after `close()` is `IOError.Closed(path)`.
+A read through a handle opened with `Write` or `Append`, and a write or a
+`truncate` through one opened with `Read`, are `IOError.Other(path, 9,
+"Bad file descriptor")`. A file that has no position (a pipe) fails `seek`,
+`position`, `read_at` and `write_at` with `Other`. A negative `max_bytes`,
+`offset` or `size` is a panic, and so is `write_at` on a handle opened
+with `Append`, whose writes all go to the end.
+
+`open` gives the file behind a `shared` handle (section 6.3), so an open
+file goes where any handle goes: it is returned from the function that
+opened it, kept in a field or a list, given to a function
+(`func load(h: shared FileHandle)`), and every copy of the handle is the
+same open file with the same position. The file is closed when the last
+reference to it ends, or at the first `close()` through any of them,
+whichever comes first; a later `close()` or the end of the last reference
+then does nothing, even when the descriptor number has been given to
+another file since, and the other references get `IOError.Closed` from
+then on. `h.fd` is the descriptor the file was opened under; a handle
+does not change once it is made, so the number stays when the file is
+closed. A
+program's own type that wraps an open file keeps a `shared FileHandle` in
+a field in the same way.
+
+Tasks may use one handle: an operation that runs while another task
+closes the file finishes on that file, and the next one is
+`IOError.Closed`. The position is one for all of them, so tasks that read
+or write the same file at places of their own use `read_at` and
+`write_at`, which do not depend on it.
+
+A `LineReader` reads a file one line at a time, in the memory of one
+piece of it. `LineReader.open(path) -> Result[LineReader, IOError]` opens
+the file for reading; the reader then holds the only reference, and the
+file is closed with the reader. `LineReader.new(h) -> LineReader` reads
+through a `shared FileHandle` the program opened, from its position on,
+and keeps a reference to it.
+`lines.next() -> Result[String?, IOError]` gives the next line without its
+line ending (`"\n"` or `"\r\n"`), and `null` after the last one. A last
+line that no line ending follows is a line, an empty file has none, and
+the lines are those `IO.read_lines` gives. `lines.close()` closes the
+file, for every reference to it; `next` is then `IOError.Closed`. A
+`LineReader` is `nocopy`: it holds the bytes it has read and not yet
+returned, which two readers cannot share.
+
+The reader owns the position of the file while it is in use. It reads
+ahead, so the position is past the lines it has returned, and a program
+that keeps its own reference and calls `read`, `write` or `seek` through
+it moves the position under the reader, which goes on from wherever it
+was left. `read_at`, `write_at`, `size` and `sync` do not touch the
+position and are safe beside a reader.
+
+```iron
+import io
+
+-- Two fixed-size records, the second replaced in place, and the lines of
+-- the file read back one at a time.
+func run(path: String) -> Result[Void, IOError] {
+    val out = try FileHandle.open(path, OpenMode.Write)
+    try out.write("AAPL 101.50\nMSFT 310.25\n")
+    try out.write_at(12, "MSFT 311.00\n")
+    try out.sync()
+    out.close()
+
+    val log = try FileHandle.open(path, OpenMode.Append)
+    try log.write("GOOG 142.75\n")
+    println("size {try log.size()}")
+    log.close()
+
+    val file = try FileHandle.open(path, OpenMode.Read)
+    println("record 1: {(try file.read_at(12, 11))}")
+    try file.seek(24)
+    println("from 24: {(try file.read(4))}, now at {try file.position()}")
+
+    var lines = try LineReader.open(path)
+    var count = 0
+    while true {
+        val line = try lines.next()
+        if line == null { break }
+        count += 1
+    }
+    println("{count} lines")
+
+    -- a reader given the open file, from the second record on
+    try file.seek(12)
+    var rest = LineReader.new(file)
+    val record = try rest.next()
+    if record != null { println("next record: {record}") }
+    file.close()
+    println("closed: {file.size().is_err()}")
+    return Result.Ok()
+}
+
+func main() {
+    val path = "/tmp/iron_manual_filehandle.txt"
+    match run(path) {
+        Result.Ok(_) -> println("done")
+        Result.Err(e) -> println("failed")
+    }
+    println("{FileHandle.open("/tmp/iron_manual_missing_file", OpenMode.Read).is_err()}")
+    val _ = IO.delete_file(path)    -- cleaning up: nothing to do if it fails
+}
+```
+
+```output
+size 36
+record 1: MSFT 311.00
+from 24: GOOG, now at 28
+3 lines
+next record: MSFT 311.00
+closed: true
+done
+true
+```
+<!-- /unreleased -->
+<!-- released:
 `FileHandle.open(path) -> Result[FileHandle, IOError]` opens the file for
 reading and writing, creating it when it does not exist (an existing file
 keeps its contents). `FileHandle` and `IOError` need no import. The handle
@@ -10187,7 +10394,7 @@ temporary, an element of a list, a field) or at the first `close()`,
 whichever comes first: a later `close()` or the drop then does nothing,
 even when the descriptor number has been given to another file since.
 
-```iron
+```text
 import io
 
 func describe(e: IOError) -> String {
@@ -10235,7 +10442,7 @@ func main() {
 }
 ```
 
-```output
+```text
 8 bytes, /tmp/iron_manual_missing_file does not exist, /tmp is a directory
 /tmp/iron_manual_io.txt holds more than 16 bytes
 3 lines, the second is two
@@ -10244,6 +10451,7 @@ iron b.iron a/b
 true true false
 open true
 ```
+-->
 
 ### 9.6 `time` (import)
 
@@ -10557,7 +10765,7 @@ no argument carries the element type and no expected type gives it
 | `Channel[T]` (nocopy) | `Channel[T](capacity: Int)`, `ch.send(v: T)`, `ch.recv() -> T` |
 | `Mutex[T]`, `MutexGuard[T]` (nocopy) | `Mutex(v)` or `Mutex[T](v)`, `m.lock() -> MutexGuard[T]`, `g.get() -> T`, `g.set(v: T)` |
 | `RWLock[T]`, `RWReadGuard[T]`, `RWWriteGuard[T]` (nocopy) | `RWLock(v)` or `RWLock[T](v)`, `l.read()`, `l.write()`, `g.get() -> T`, `g.set(v: T)` (write guard only) |
-| `FileHandle` (nocopy) | `FileHandle.open(path) -> Result[FileHandle, IOError]`, `h.close()`, field `fd: Int` |
+| `FileHandle` (nocopy) | <!-- unreleased -->`FileHandle.open(path, mode: OpenMode) -> Result[shared FileHandle, IOError]`, `read`, `read_at`, `write`, `write_at`, `seek`, `position`, `size`, `truncate`, `sync`, `h.close()`, field `fd: Int` (section 9.5.1)<!-- /unreleased --><!-- released: `FileHandle.open(path) -> Result[FileHandle, IOError]`, `h.close()`, field `fd: Int` --> |
 | `Map[K, V]`, `Set[T]` | section 9.10 |
 
 ### 9.10 `Hashable`, `Map` and `Set`

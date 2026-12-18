@@ -109,6 +109,7 @@ func ioe(e: IOError, root: String) -> String {
         IOError.InvalidPath(p) -> return "InvalidPath[" + rp(p, root) + "]"
         IOError.TooLarge(p, limit) -> return "TooLarge[" + rp(p, root) + "|{limit}]"
         IOError.DiskFull(p, written) -> return "DiskFull[" + rp(p, root) + "|{written}]"
+        IOError.Closed(p) -> return "Closed[" + rp(p, root) + "]"
         IOError.Other(p, number, message) -> return "Other[" + rp(p, root) + "]"
     }
 }
@@ -148,7 +149,7 @@ func fi(r: Result[FileInfo, IOError], root: String) -> String {
     }
 }
 
-func fh(r: Result[FileHandle, IOError], root: String) -> String {
+func fh(r: Result[shared FileHandle, IOError], root: String) -> String {
     match r {
         Result.Ok(h) -> return "ok:{h.fd >= 0}"
         Result.Err(e) -> return ioe(e, root)
@@ -280,9 +281,8 @@ class FS:
 ERRNO = {'ENOENT': 'NotFound', 'missing': 'NotFound', 'ENOTDIR': 'NotDirectory',
          'ENAMETOOLONG': 'InvalidPath', 'dir': 'IsDirectory'}
 
-# close() on the FileHandle bound in a match arm sets its `fd` to -1: the
-# binding is the payload of the matched Result, not a copy of it (#1868).
-CLOSE_SETS_FD = True
+# close() leaves the handle as it was made (`fd` keeps the number, #2209):
+# that the file is closed shows in what an operation answers.
 
 
 def ptext(rel):
@@ -569,7 +569,7 @@ class IoGen(StdGen):
         elif k == 'exists':
             self.raw(code, out, [f'IO.file_exists({pe})', f'IO.is_dir({pe})'], ['false', 'false'])
         elif k == 'handle':
-            self.raw(code, out, [f'fh(FileHandle.open({pe}), root)'], [bad])
+            self.raw(code, out, [f'fh(FileHandle.open({pe}, OpenMode.ReadWrite), root)'], [bad])
         elif k == 'lines':
             self.raw(code, out, [f'rl(IO.read_lines({pe}), root)'], [bad])
         elif k == 'list':
@@ -621,7 +621,7 @@ class IoGen(StdGen):
         if k == 'existing' and fs.files:
             rel = r.choice(sorted(fs.files))
             d = fs.files[rel]
-            self.raw(code, out, [f'fh(FileHandle.open({self.pexpr(rel)}), root)',
+            self.raw(code, out, [f'fh(FileHandle.open({self.pexpr(rel)}, OpenMode.ReadWrite), root)',
                                  f'rs(IO.read_file({self.pexpr(rel)}), root, 0, 0)'],
                      ['ok:true', f'ok:{len(d)}:{digest(d)}:'])
         elif k == 'new':
@@ -630,19 +630,19 @@ class IoGen(StdGen):
             if st == 'missing':
                 fs.files[rel] = b''
             txt = 'ok:true' if st in ('missing', 'file') else err(ERRNO[st], ptext(rel))
-            self.raw(code, out, [f'fh(FileHandle.open({self.pexpr(rel)}), root)',
+            self.raw(code, out, [f'fh(FileHandle.open({self.pexpr(rel)}, OpenMode.ReadWrite), root)',
                                  f'IO.file_exists({self.pexpr(rel)})'],
                      [txt, b2s(fs.lookup(rel) in ('file', 'dir'))])
         elif k == 'many':
-            # a FileHandle is nocopy: the handles stay in the Results that hold them
+            # the handles stay in the Results that hold them
             rel = self.rel_target('existing_file') if fs.files else ''
             if not fs.files or fs.lookup(rel) != 'file':
                 return None
             cnt = r.choice([10, 100, 300])
             hs, ok = self.fresh('hs'), self.fresh('ok')
-            code += [f'var {ok} = true', '{', f'    var {hs}: [Result[FileHandle, IOError]] = []',
+            code += [f'var {ok} = true', '{', f'    var {hs}: [Result[shared FileHandle, IOError]] = []',
                      f'    for i in range({cnt}) {{',
-                     f'        {hs}.push(FileHandle.open({self.pexpr(rel)}))',
+                     f'        {hs}.push(FileHandle.open({self.pexpr(rel)}, OpenMode.ReadWrite))',
                      f'        match {hs}[{hs}.len() - 1] {{',
                      '            Result.Ok(h) -> {', '                if h.fd < 0 {',
                      f'                    {ok} = false', '                }', '            }',
@@ -657,14 +657,14 @@ class IoGen(StdGen):
             if st == 'missing':
                 fs.files[rel] = b''
             tag = self.fresh('t')
-            shown = '{h.fd}' if CLOSE_SETS_FD else 'closed'
-            code += [f'match FileHandle.open({self.pexpr(rel)}) {{', '    Result.Ok(h) -> {',
+            shown = '{h.fd >= 0} {h.size().is_err()}'
+            code += [f'match FileHandle.open({self.pexpr(rel)}, OpenMode.ReadWrite) {{', '    Result.Ok(h) -> {',
                      '        h.close()', '        h.close()', f'        println("{tag} {shown}")', '    }',
                      f'    Result.Err(e) -> println("{tag} " + ioe(e, root))', '}']
-            out.append(f'{tag} ' + ('-1' if CLOSE_SETS_FD else 'closed'))
+            out.append(f'{tag} true true')
         elif k == 'bad':
             rel = r.choice(['nodir/x'] + [d for d in sorted(fs.dirs)])
-            self.raw(code, out, [f'fh(FileHandle.open({self.pexpr(rel)}), root)'],
+            self.raw(code, out, [f'fh(FileHandle.open({self.pexpr(rel)}, OpenMode.ReadWrite), root)'],
                      [err('NotFound' if rel == 'nodir/x' else 'IsDirectory', ptext(rel))])
         else:
             # a dropped handle is closed: the next open gets its descriptor
@@ -676,7 +676,7 @@ class IoGen(StdGen):
                 fs.files[rel] = b''
             a, b2 = self.fresh('fa'), self.fresh('fb')
             for v, init in ((a, -1), (b2, -2)):
-                code += [f'var {v} = {init}', f'match FileHandle.open({self.pexpr(rel)}) {{',
+                code += [f'var {v} = {init}', f'match FileHandle.open({self.pexpr(rel)}, OpenMode.ReadWrite) {{',
                          f'    Result.Ok(h) -> {v} = h.fd', '    Result.Err(_) -> {}', '}']
             self.raw(code, out, [f'{a} == {b2}'], ['true'])
         return Probe(code, out)
@@ -743,7 +743,7 @@ class IoGen(StdGen):
                                  f'IO.read_file({lit(P + "/noread")}).value_or("").byte_len()'],
                      [denied('noread'), 0])
         elif k == 'handle':
-            self.raw(code, out, [f'fh(FileHandle.open({lit(P + "/noread")}), root)'], [denied('noread')])
+            self.raw(code, out, [f'fh(FileHandle.open({lit(P + "/noread")}, OpenMode.ReadWrite), root)'], [denied('noread')])
         else:
             self.raw(code, out, [f'listing({lit(P + "/rodir")}, root)'], ['ok:inside|'])
         return Probe(code, out)

@@ -11,14 +11,14 @@ import io
 -- when the match ends).
 func next_fd(path: String) -> Int {
     var fd = -1
-    match FileHandle.open(path) {
+    match FileHandle.open(path, OpenMode.ReadWrite) {
         Result.Ok(h) -> { fd = h.fd }
         Result.Err(_) -> {}
     }
     return fd
 }
 
-func fd_of(r: Result[FileHandle, IOError]) -> Int {
+func fd_of(r: Result[shared FileHandle, IOError]) -> Int {
     match r {
         Result.Ok(h) -> return h.fd
         Result.Err(_) -> return -1
@@ -30,8 +30,8 @@ func fd_of(r: Result[FileHandle, IOError]) -> Int {
 -- that number, and the owner's drop must not close it.
 func stale_close_spares_the_next_file(p: String, q: String) -> Bool {
     var spared = false
-    var hs: [Result[FileHandle, IOError]] = []
-    hs.push(FileHandle.open(p))
+    var hs: [Result[shared FileHandle, IOError]] = []
+    hs.push(FileHandle.open(p, OpenMode.ReadWrite))
     match hs[0] {
         Result.Ok(h) -> h.close()
         Result.Err(_) -> {}
@@ -42,7 +42,7 @@ func stale_close_spares_the_next_file(p: String, q: String) -> Bool {
             Result.Err(_) -> {}
         }
     }
-    match FileHandle.open(q) {
+    match FileHandle.open(q, OpenMode.ReadWrite) {
         Result.Ok(kept) -> {
             hs.clear()
             -- `kept` is still open, so its number is not base
@@ -60,17 +60,17 @@ func main() {
     println("a matched temporary is closed: {next_fd(p) == base}")
 
     {
-        val r = FileHandle.open(p)
+        val r = FileHandle.open(p, OpenMode.ReadWrite)
         println("held by a binding: {fd_of(r) == base}")
     }
     println("a binding is closed: {next_fd(p) == base}")
 
     {
-        val r = FileHandle.open(p)
+        val r = FileHandle.open(p, OpenMode.ReadWrite)
         match r {
             Result.Ok(h) -> {
                 h.close()
-                println("after close() the handle reads -1: {h.fd == -1}")
+                println("after close() an operation is refused: {h.size().is_err()}")
                 h.close()
             }
             Result.Err(_) -> {}
@@ -80,19 +80,19 @@ func main() {
     println("closed by hand, then dropped: {next_fd(p) == base}")
 
     {
-        var hs: [Result[FileHandle, IOError]] = []
-        hs.push(FileHandle.open(p))
-        hs.push(FileHandle.open(q))
+        var hs: [Result[shared FileHandle, IOError]] = []
+        hs.push(FileHandle.open(p, OpenMode.ReadWrite))
+        hs.push(FileHandle.open(q, OpenMode.ReadWrite))
         println("two held by a list: {next_fd(p) != base}")
     }
     println("a list is closed: {next_fd(p) == base}")
 
-    FileHandle.open(p)
+    FileHandle.open(p, OpenMode.ReadWrite)
     println("an unused result is closed: {next_fd(p) == base}")
 
     {
-        val t = (FileHandle.open(p), 1)
-        val o: Result[FileHandle, IOError]? = FileHandle.open(q)
+        val t = (FileHandle.open(p, OpenMode.ReadWrite), 1)
+        val o: Result[shared FileHandle, IOError]? = FileHandle.open(q, OpenMode.ReadWrite)
         println("held by a tuple and an optional: {next_fd(p) != base}")
     }
     println("a tuple and an optional are closed: {next_fd(p) == base}")

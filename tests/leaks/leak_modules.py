@@ -166,6 +166,7 @@ func io_code(e: IOError) -> Int {
         IOError.InvalidPath(path) -> return 6000 + path.len()
         IOError.TooLarge(path, limit) -> return 7000 + path.len() + limit
         IOError.DiskFull(path, written) -> return 8000 + path.len() + written
+        IOError.Closed(path) -> return 8500 + path.len()
         IOError.Other(path, errno, message) -> return 9000 + path.len() + errno + message.len()
     }
     return 0
@@ -378,7 +379,7 @@ files.add('list_files_tmp', '''
 files.add('filehandle_open_close', '''
     val p = tmp_path("fh")
     var n = 0
-    match FileHandle.open(p) {
+    match FileHandle.open(p, OpenMode.ReadWrite) {
         Result.Ok(h) -> {
             n += h.fd % 2 + 1
             h.close()
@@ -391,7 +392,7 @@ files.add('filehandle_open_close', '''
 files.add('filehandle_open_drop', '''
     val p = tmp_path("fhd")
     var n = wr(p, text(i))
-    match FileHandle.open(p) {
+    match FileHandle.open(p, OpenMode.ReadWrite) {
         Result.Ok(h) -> n += h.fd % 2 + 1
         Result.Err(e) -> n += io_code(e)
     }
@@ -400,15 +401,15 @@ files.add('filehandle_open_drop', '''
 files.add('filehandle_two_open', '''
     val p = tmp_path("fh2")
     var n = wr(p, text(i))
-    val a = FileHandle.open(p)
-    val b = FileHandle.open(p)
+    val a = FileHandle.open(p, OpenMode.ReadWrite)
+    val b = FileHandle.open(p, OpenMode.ReadWrite)
     if a.is_ok() and b.is_ok() {
         n += 1
     }
     return n + rm(p)
 ''')
 files.add('filehandle_open_missing_dir', '''
-    match FileHandle.open(tmp_path("no_dir/inside.txt")) {
+    match FileHandle.open(tmp_path("no_dir/inside.txt"), OpenMode.ReadWrite) {
         Result.Ok(h) -> return 1
         Result.Err(e) -> return io_code(e)
     }
