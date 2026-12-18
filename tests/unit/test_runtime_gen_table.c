@@ -423,6 +423,72 @@ void test_recv_pin_in_range(void) {
     TEST_ASSERT_FALSE(iron_recv_pinned_in(obj, sizeof(obj)));
 }
 
+/* An element of a list of interface values lent by position is pinned at
+ * its slot, where the first field of the object is too (#2316): the pin of
+ * a row is found by what moves or replaces the row, and not by a write to a
+ * place inside the object. */
+void test_recv_pin_row_kind(void) {
+    char slot[48];
+    iron_recv_pin_at(slot, 1);
+    TEST_ASSERT_TRUE(iron_recv_row_is_pinned(slot));
+    TEST_ASSERT_TRUE(iron_recv_row_pinned(slot, sizeof(slot)));
+    TEST_ASSERT_FALSE(iron_recv_row_pinned(slot + 8, 40));           /* not the row */
+    TEST_ASSERT_FALSE(iron_recv_is_pinned(slot));                    /* the first field, written */
+    TEST_ASSERT_FALSE(iron_recv_pinned_in(slot, 16));
+    TEST_ASSERT_FALSE(iron_recv_pinned_in(slot, sizeof(slot)));
+    /* a method running on an interface value kept in the row stops the
+     * move of the row as well, wherever the value is in it */
+    iron_recv_pin_at(slot + 16, 0);
+    TEST_ASSERT_TRUE(iron_recv_is_pinned(slot + 16));
+    TEST_ASSERT_FALSE(iron_recv_row_is_pinned(slot + 16));
+    iron_recv_unpin_at(slot, 1);
+    TEST_ASSERT_FALSE(iron_recv_row_is_pinned(slot));
+    TEST_ASSERT_TRUE(iron_recv_row_pinned(slot, sizeof(slot)));
+    TEST_ASSERT_FALSE(iron_recv_row_pinned(slot, 16));
+    iron_recv_unpin_at(slot + 16, 0);
+    TEST_ASSERT_FALSE(iron_recv_row_pinned(slot, sizeof(slot)));
+    /* the two kinds at one address are counted apart */
+    iron_recv_pin_at(slot, 1);
+    iron_recv_pin(slot);
+    iron_recv_unpin_at(slot, 1);
+    TEST_ASSERT_FALSE(iron_recv_row_is_pinned(slot));
+    TEST_ASSERT_TRUE(iron_recv_is_pinned(slot));
+    iron_recv_unpin(slot);
+    TEST_ASSERT_FALSE(iron_recv_is_pinned(slot));
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_list_pin_count));
+}
+
+/* The payload generation of a row (#2316) ends where the row is replaced
+ * or moved, and a write to the first field of the object leaves it. */
+void test_payload_gen_row_kind(void) {
+    char slot[48];
+    uint64_t owner = iron_gen_new(false);
+    uint64_t row = iron_payload_gen_at(slot, owner, 1);
+    TEST_ASSERT_TRUE(row != owner && iron_gen_live(row));
+    TEST_ASSERT_EQUAL_UINT64(row, iron_payload_gen_at(slot, owner, 1));
+    /* the first field keeps an interface value of its own */
+    uint64_t field = iron_payload_gen(slot, owner);
+    TEST_ASSERT_TRUE(field != row && iron_gen_live(field));
+    iron_payload_replaced(slot, 16);                                 /* the field is written */
+    TEST_ASSERT_FALSE(iron_gen_live(field));
+    TEST_ASSERT_TRUE(iron_gen_live(row));
+    iron_payload_replaced(slot, sizeof(slot));                       /* every field is */
+    TEST_ASSERT_TRUE(iron_gen_live(row));
+    field = iron_payload_gen(slot + 16, owner);
+    iron_payload_row_replaced_slow(slot + 16, 32);                   /* not a row: what is inside ends */
+    TEST_ASSERT_FALSE(iron_gen_live(field));
+    TEST_ASSERT_TRUE(iron_gen_live(row));
+    field = iron_payload_gen(slot + 16, owner);
+    iron_payload_row_replaced_slow(slot, sizeof(slot));              /* the row is replaced */
+    TEST_ASSERT_FALSE(iron_gen_live(row));
+    TEST_ASSERT_FALSE(iron_gen_live(field));
+    /* the end of the owner ends a row like any other */
+    row = iron_payload_gen_at(slot, owner, 1);
+    TEST_ASSERT_TRUE(iron_gen_end(owner));
+    TEST_ASSERT_FALSE(iron_gen_live(row));
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_payload_gen_count));
+}
+
 int main(void) {
     iron_runtime_init(0, NULL);
     UNITY_BEGIN();
@@ -440,5 +506,7 @@ int main(void) {
     RUN_TEST(test_payload_gen_scopes);
     RUN_TEST(test_payload_gen_cross_thread);
     RUN_TEST(test_recv_pin_in_range);
+    RUN_TEST(test_recv_pin_row_kind);
+    RUN_TEST(test_payload_gen_row_kind);
     return UNITY_END();
 }

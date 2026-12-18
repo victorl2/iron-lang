@@ -106,7 +106,13 @@ until it ends (`iron_payload_gen`, iron_heap_track.c). It ends:
   inline methods of a bounded vector that move or remove elements
   (`pop`, `remove`, `insert`, `clear`, `reverse`, `sort`). The write of a
   value of the same implementor ends it too: what the old value owned is
-  gone, and one rule for every write is simpler to state than two;
+  gone, and one rule for every write is simpler to state than two.
+  An element lent by position is known by its slot in its implementor's
+  array, which is also the address of the first field of the object, so
+  its generation is of its own kind, a row (`iron_payload_gen_at`): only
+  `_set` ends it (`IRON_PAYLOAD_ROW_REPLACED`), and a method that replaces
+  an interface value in that field leaves the pointers made into the
+  element as they are (#2316);
 - when the owner ends: `iron_gen_end` for a slot generation (a heap or
   arena value, a shared object, a cell, a call's generation, another
   payload generation for an interface value inside a payload), and
@@ -215,6 +221,16 @@ that proof does. The pointer layout does not change either way.
   bounded vector moved by one of its methods (`IRON_RECV_PIN_CHECK_IN`,
   #2105; before, such a write went unnoticed and the method read the new
   value as its own type).
+  An element of a list of interface values lent by position is pinned at
+  its slot in its implementor's array, where the first field of the object
+  is too. Its pin is of its own kind, a row (`iron_recv_pin_at`), which
+  the writes above do not look for: what does is the assignment of the
+  element (`IRON_RECV_ROW_CHECK` in `Iron_SplitList_<I>_set` and
+  `<I>_assign_row`, which also stops for a method running on an interface
+  value kept anywhere in the row) and the read of a `for` round
+  (`iron_recv_row_is_pinned`). Before, a method that replaced an interface
+  value in the first field of its receiver was stopped as if the element
+  had been replaced (#2316).
 - A list with an element borrowed by a call is pinned: growing past
   capacity, removing, clearing or freeing it panics.
 - A `var` parameter takes the caller's place by address. A variable

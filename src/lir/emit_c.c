@@ -365,7 +365,7 @@ static void emit_split_read_copy(Iron_StrBuf *sb, EmitCtx *ctx, IronLIR_Instr *g
                                  const char *iface_c, Iron_IfaceImpl *impl, const char *elem) {
     const char *impl_c = emit_c_user_identifier(impl->type_name, ctx->arena);
     unsigned id = (unsigned)get->id;
-    iron_strbuf_appendf(sb, "if (iron_recv_is_pinned(&%s)) ", elem);
+    iron_strbuf_appendf(sb, "if (iron_recv_row_is_pinned(&%s)) ", elem);
     emit_val(sb, get->id);
     iron_strbuf_appendf(sb, " = ((%s){ .tag = %d, .data.%s = &%s }); else { ",
                         iface_c, impl->tag, impl_c, elem);
@@ -9005,11 +9005,13 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             iface_pin = iface_pin || round_recv;
             if (iface_pin) {
                 emit_indent(sb, ind);
-                iron_strbuf_appendf(sb, "const void *_ipin%u = ", (unsigned)instr->id);
-                if (projected) iron_strbuf_appendf(sb, "%s_pin_place(", iface);
+                /* An element lent by position is pinned as a row, at its
+                 * slot in its implementor's array (iron_recv_pin_at). */
+                iron_strbuf_appendf(sb, "int _ipr%u = 0; const void *_ipin%u = ", (unsigned)instr->id, (unsigned)instr->id);
+                if (projected) iron_strbuf_appendf(sb, "%s_pin_row(", iface);
                 emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
-                if (projected) iron_strbuf_appendf(sb, ")");
-                iron_strbuf_appendf(sb, "; iron_recv_pin(_ipin%u);\n", (unsigned)instr->id);
+                if (projected) iron_strbuf_appendf(sb, ", &_ipr%u)", (unsigned)instr->id);
+                iron_strbuf_appendf(sb, "; iron_recv_pin_at(_ipin%u, _ipr%u);\n", (unsigned)instr->id, (unsigned)instr->id);
             }
             if (round_recv) {
                 emit_indent(sb, ind);
@@ -9079,10 +9081,11 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 iron_strbuf_appendf(sb, "{ %s *_pl%u = (%s *)(", sic, (unsigned)instr->id, sic);
                 emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
                 iron_strbuf_appendf(sb, "); if (!(_pl%u->tag & IRON_IFACE_REF)) iron_self_gen = "
-                                        "iron_payload_gen(", (unsigned)instr->id);
+                                        "iron_payload_gen%s(", (unsigned)instr->id, rows ? "_at" : "");
                 if (rows) iron_strbuf_appendf(sb, "%s_pin_place(_pl%u)", sic, (unsigned)instr->id);
                 else iron_strbuf_appendf(sb, "_pl%u", (unsigned)instr->id);
-                iron_strbuf_appendf(sb, ", iron_self_gen); }\n");
+                if (rows) iron_strbuf_appendf(sb, ", iron_self_gen, _pl%u->tag == IRON_IFACE_ROW); }\n", (unsigned)instr->id);
+                else iron_strbuf_appendf(sb, ", iron_self_gen); }\n");
             }
         }
         /* Determine if this is a true C extern call — only those need Iron_String
@@ -9757,7 +9760,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
         }
         if (iface_pin) {
             emit_indent(sb, ind);
-            iron_strbuf_appendf(sb, "iron_recv_unpin(_ipin%u);\n", (unsigned)instr->id);
+            iron_strbuf_appendf(sb, "iron_recv_unpin_at(_ipin%u, _ipr%u);\n", (unsigned)instr->id, (unsigned)instr->id);
         }
         if (round_recv) {
             emit_indent(sb, ind);

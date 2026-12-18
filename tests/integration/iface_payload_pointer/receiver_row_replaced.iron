@@ -1,0 +1,46 @@
+-- #2316: a method is running on an element of a list of interface values
+-- whose first field keeps an interface value when a function it calls assigns
+-- the element an object of another implementor. The receiver pin of the
+-- element is no longer one a write of that field finds, and this write still
+-- finds it: the program stops at the assignment.
+interface Tag {
+    readonly func val_of() -> Int
+}
+object Thin impl Tag {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func val_of() -> Int { return self.n }
+}
+object Wide impl Tag {
+    var a: Int
+    var b: Int
+    init(n: Int) { self.a = n  self.b = n + 1 }
+    readonly func val_of() -> Int { return self.a + self.b }
+}
+interface Shape {
+    readonly func area() -> Int
+    func swap(i: Int)
+}
+object Small impl Shape {
+    var t: Tag
+    init(n: Int) { self.t = Thin(n) }
+    readonly func area() -> Int { return self.t.val_of() }
+    func swap(i: Int) {
+        self.t = Wide(i)
+        println("field {self.t.val_of()}")
+        change(i)
+        println("not reached {self.t.val_of()}")
+    }
+}
+object Other impl Shape {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func area() -> Int { return self.n }
+    func swap(i: Int) { self.n = i }
+}
+var xs: [Shape] = [Small(1), Other(2), Small(5)]
+func change(i: Int) { xs[0] = Other(i) }
+func main() {
+    xs[0].swap(3)
+    println("not reached {xs[0].area()}")
+}

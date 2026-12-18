@@ -1,0 +1,51 @@
+-- #2316: a method called on an element of a list of interface values replaces
+-- an interface value kept in the first field of its receiver. The element is
+-- pinned at its slot in its implementor's array, which is the address of that
+-- field too. Before, the write of the field stopped the program ("an
+-- interface value was replaced while one of its methods is running").
+interface Tag {
+    readonly func val_of() -> Int
+}
+object Thin impl Tag {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func val_of() -> Int { return self.n }
+}
+object Wide impl Tag {
+    var a: Int
+    var b: Int
+    init(n: Int) { self.a = n  self.b = n + 1 }
+    readonly func val_of() -> Int { return self.a + self.b }
+}
+interface Shape {
+    readonly func area() -> Int
+    func swap(i: Int)
+}
+object Small impl Shape {
+    var t: Tag
+    init(n: Int) { self.t = Thin(n) }
+    readonly func area() -> Int { return self.t.val_of() }
+    func swap(i: Int) {
+        self.t = Thin(i)
+        self.t = Wide(i)
+    }
+}
+object Other impl Shape {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func area() -> Int { return self.n }
+    func swap(i: Int) { self.n = i }
+}
+var gs: [Shape] = [Other(1), Small(2)]
+func main() {
+    var sh: Shape = Small(1)
+    sh.swap(2)
+    println("local {sh.area()}")
+    var xs: [Shape] = [Small(1), Other(2), Small(4)]
+    xs[0].swap(3)
+    println("element {xs[0].area()}")
+    for i in range(xs.len()) { xs[i].swap(i + 10) }
+    for s in xs { println("{s.area()}") }
+    gs[1].swap(8)
+    println("global {gs[0].area()} {gs[1].area()}")
+}

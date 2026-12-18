@@ -593,9 +593,9 @@ static void emit_split_edit_helpers(EmitCtx *ctx, Iron_StrBuf *sb, const char *i
         Iron_IfaceImpl *impl2 = &entry->impls[j];
         if (!impl2->is_alive) continue;
         const char *ln = lower_impl_name(ctx, impl2->type_name);
-        iron_strbuf_appendf(sb, "    case %d: IRON_RECV_PIN_CHECK(&_sl->%s_items[_oi]); "
-                            "IRON_RECV_PIN_CHECK(&_sl->%s_items[_sl->%s_count - 1]); break;\n",
-                            impl2->tag, ln, ln, ln);
+        iron_strbuf_appendf(sb, "    case %d: IRON_RECV_ROW_CHECK(&_sl->%s_items[_oi], sizeof(_sl->%s_items[0])); "
+                            "IRON_RECV_ROW_CHECK(&_sl->%s_items[_sl->%s_count - 1], sizeof(_sl->%s_items[0])); break;\n",
+                            impl2->tag, ln, ln, ln, ln, ln);
     }
     iron_strbuf_appendf(sb, "    default: break;\n    }\n");
     /* The pointers a method made into the element, called on it while it
@@ -608,8 +608,8 @@ static void emit_split_edit_helpers(EmitCtx *ctx, Iron_StrBuf *sb, const char *i
         Iron_IfaceImpl *impl2 = &entry->impls[j];
         if (!impl2->is_alive) continue;
         const char *ln = lower_impl_name(ctx, impl2->type_name);
-        iron_strbuf_appendf(sb, "    case %d: IRON_PAYLOAD_REPLACED(&_sl->%s_items[_oi]); "
-                            "if (_ot != _val.tag) IRON_PAYLOAD_REPLACED(&_sl->%s_items[_sl->%s_count - 1]); "
+        iron_strbuf_appendf(sb, "    case %d: IRON_PAYLOAD_ROW_REPLACED(&_sl->%s_items[_oi]); "
+                            "if (_ot != _val.tag) IRON_PAYLOAD_ROW_REPLACED(&_sl->%s_items[_sl->%s_count - 1]); "
                             "break;\n", impl2->tag, ln, ln, ln);
     }
     iron_strbuf_appendf(sb, "    default: break;\n    }\n");
@@ -1327,7 +1327,7 @@ void emit_split_collection_for_iface(EmitCtx *ctx, const char *iface_mangled,
         }
         iron_strbuf_appendf(sb, "default: __builtin_trap(); } }\n"
             "static inline void %s_assign_row(IronIfaceRow *row, %s value) { "
-            "IRON_RECV_PIN_CHECK(%s_project_row(row).data._iron_source); "
+            "IRON_RECV_ROW_CHECK(%s_project_row(row).data._iron_source, 1); "
             "Iron_SplitList_%s_set(row->list, row->index, value); }\n",
             iface_mangled, iface_mangled, iface_mangled, iface_mangled);
         /* The address a view of a type match arm is held by (#2019): the
@@ -1340,6 +1340,11 @@ void emit_split_collection_for_iface(EmitCtx *ctx, const char *iface_mangled,
             iface_mangled, iface_mangled, iface_mangled);
         iron_strbuf_appendf(sb, "static inline const void *%s_pin_place(%s *p) { "
             "return p->tag == IRON_IFACE_ROW ? %s_project_row(p->data._iron_source).data._iron_source : p; }\n",
+            iface_mangled, iface_mangled, iface_mangled);
+        /* The same for a receiver pin, which is of the kind of a row for
+         * an element lent by position (iron_recv_pin_at, #2316). */
+        iron_strbuf_appendf(sb, "static inline const void *%s_pin_row(%s *p, int *row) { "
+            "*row = p->tag == IRON_IFACE_ROW; return %s_pin_place(p); }\n",
             iface_mangled, iface_mangled, iface_mangled);
     }
     /* take(): the list moves out and the source is left empty (#174). */
