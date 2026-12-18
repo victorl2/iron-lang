@@ -1,9 +1,13 @@
 -- expect: E0328
+-- A Result kept in a binding goes on owning its table: expect() on the
+-- binding would copy it. expect() on the call itself moves it out
+-- (accept/expect_moves).
 func table() -> Result[Map[String, Int], String] {
     return Result.Err("none")
 }
 
 func main() {
-    val m = table().expect("a table")
+    val r = table()
+    val m = r.expect("a table")
     println("{m.len()}")
 }

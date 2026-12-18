@@ -13,6 +13,10 @@
 #   accept/ownership   strings, lists, objects, optionals, interface values
 #                      and a type with a destructor as the value, with arms
 #                      that leave before the value exists
+#   accept/destructor  a type with a destructor as the value of a match
+#                      whose arms give it or return (#2245): the payload of
+#                      a subject nothing else owns moves out, in a function
+#                      with another error type, a task body and a callback
 #   reject/*           what is not accepted: each line marked `// E0NNN`
 #                      gets exactly that error, and no other line any
 #

@@ -1,0 +1,152 @@
+-- expect() on a Result nothing else owns (the call's own result) moves the
+-- value of the Ok out of it (#2245): a value with a destructor, a list, a
+-- table and an interface value, none of which is copied implicitly. Each
+-- value is dropped once, by the binding that received it.
+enum OpenError {
+    Missing,
+    Denied(String),
+}
+
+nocopy object Journal {
+    var name: String
+    var lines: Int
+    init(name: String) {
+        self.name = name
+        self.lines = 0
+    }
+    drop {
+        println("closed {self.name} after {self.lines} lines")
+    }
+    func write(text: String) {
+        self.lines = self.lines + 1
+    }
+}
+
+object Ledger {
+    var rows: [String]
+    init() {
+        self.rows = ["opening" + " balance"]
+    }
+}
+
+interface Shape {
+    readonly func area() -> Int
+}
+
+object Square impl Shape {
+    var side: Int
+    init(side: Int) {
+        self.side = side
+    }
+    readonly func area() -> Int {
+        return self.side * self.side
+    }
+}
+
+object Desk {
+    var prefix: String
+    init(prefix: String) {
+        self.prefix = prefix
+    }
+    readonly func open(name: String) -> Result[Journal, OpenError] {
+        if name == "" {
+            return Result.Err(OpenError.Denied("no name at " + self.prefix))
+        }
+        return Result.Ok(Journal(self.prefix + name))
+    }
+    static func fresh(name: String) -> Result[Journal, OpenError] {
+        return Result.Ok(Journal("fresh " + name))
+    }
+}
+
+func open(name: String) -> Result[Journal, OpenError] {
+    if name == "" {
+        return Result.Err(OpenError.Missing)
+    }
+    return Result.Ok(Journal(name))
+}
+
+func names(ok: Bool) -> Result[[String], OpenError] {
+    if ok {
+        return Result.Ok(["first" + " name", "second"])
+    }
+    return Result.Err(OpenError.Denied("no" + " names"))
+}
+
+func table() -> Result[Map[String, Int], OpenError] {
+    var m = Map[String, Int]()
+    m.put("lots", 3)
+    return Result.Ok(m.take())
+}
+
+func ledger() -> Result[Ledger, OpenError] {
+    return Result.Ok(Ledger())
+}
+
+func shape() -> Result[Shape, OpenError] {
+    return Result.Ok(Square(3))
+}
+
+func name_of(ok: Bool) -> Result[String, OpenError] {
+    if ok {
+        return Result.Ok("tried")
+    }
+    return Result.Err(OpenError.Missing)
+}
+
+func lines_of(j: Journal) -> Int {
+    return j.lines
+}
+
+-- The operand of the call is a `try`, and the call's Result is expected.
+func tried() -> Result[Int, OpenError] {
+    var j = open(try name_of(true)).expect("after a try")
+    j.write("a")
+    return Result.Ok(j.lines)
+}
+
+-- A task body returns no Result of its own.
+func in_task() -> Int {
+    val h = spawn("journal") {
+        var j = open("task").expect("in a task")
+        j.write("a")
+        j.write("b")
+        return j.lines
+    }
+    return await h
+}
+
+func main() {
+    var j = open("main").expect("open " + "main")
+    j.write("a")
+    val desk = Desk("desk/")
+    var k = desk.open("method").expect("a method's result")
+    k.write("b")
+    k.write("c")
+    val s = Desk.fresh("static").expect("a static method's result")
+    val xs = names(true).expect("names")
+    val t = table().expect("a table")
+    val l = ledger().expect("a ledger")
+    val sh = shape().expect("a shape")
+    println("{xs.len()} {t.len()} {l.rows.len()} {sh.area()} {s.lines}")
+    -- As an argument: the value lives for the call.
+    println("{lines_of(open("argument").expect("an argument"))}")
+    -- Unused: dropped where the statement ends.
+    open("unused").expect("unused")
+    var total = 0
+    for i in range(3) {
+        var each = open("loop").expect("iteration {i}")
+        each.write("x")
+        total = total + each.lines + names(true).expect("names again").len()
+    }
+    println("total {total}")
+    val callback = func(name: String) -> Int {
+        var c = open(name).expect("in a callback")
+        c.write("a")
+        return c.lines
+    }
+    println("{callback("callback")} {in_task()} {tried().expect("tried")}")
+    val file = FileHandle.open("expect_moves.txt").expect("a file")
+    println("file {file.fd > 2}")
+    file.close()
+}

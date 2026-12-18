@@ -1,6 +1,9 @@
 -- expect: E0286
--- A nocopy value has one owner: it is used in the Ok arm of a match.
+-- A nocopy value has one owner. A Result kept in a binding goes on owning
+-- it, so expect() on the binding would copy it; expect() on the call that
+-- makes the Result moves it out (accept/expect_moves).
 func main() {
-    val h = FileHandle.open("/tmp/iron_result_reject.txt").expect("a file")
+    val r = FileHandle.open("/tmp/iron_result_reject.txt")
+    val h = r.expect("a file")
     h.close()
 }

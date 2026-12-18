@@ -20,6 +20,10 @@
 #   accept/discard     `val _ = call()` drops a Result on purpose: any
 #                      number of them in one scope, no W0620, each value
 #                      freed once (#2078)
+#   accept/expect_moves  expect() on the call's own Result moves the value
+#                      out (#2245): a value with a destructor, a list, a
+#                      table, an interface value and a FileHandle, in main,
+#                      in a task body and in a callback, each dropped once
 #   reject/*           what is not accepted, by error code (first line of
 #                      each file: `-- expect: E0NNN`)
 #
@@ -57,7 +61,7 @@ only_dropped() {
     [ "${all}" = "${dropped}" ] && [ "${w}" = "${dropped}" ]
 }
 
-for name in methods ownership parse handles io_errors discard; do
+for name in methods ownership parse handles io_errors discard expect_moves; do
     file="${SRC}/accept/${name}.iron"
     dropped=0
     if [ "${name}" = "ownership" ]; then dropped=4; fi
@@ -135,6 +139,50 @@ func main(args: [String]) {
     println("not reached")
 }
 IRON
+# The same where expect() moves the value out of the call's own Result
+# (#2245): the value of an Ok is used, and an Err stops the program
+# before anything is dropped twice or read.
+cat > stop_moved.iron <<'IRON'
+nocopy object Lease {
+    var id: Int
+    init(id: Int) { self.id = id }
+    drop { println("released {self.id}") }
+}
+
+func lease(id: Int) -> Result[Lease, String] {
+    if id > 0 { return Result.Ok(Lease(id)) }
+    return Result.Err("no lease")
+}
+
+func rows(ok: Bool) -> Result[[String], String] {
+    if ok { return Result.Ok(["a" + "b"]) }
+    return Result.Err("no rows")
+}
+
+func main(args: [String]) {
+    val l = lease(7).expect("the first lease")
+    println("{l.id} {rows(true).expect("rows").len()}")
+    if args.len() > 0 {
+        val none = rows(false).expect("the rows are read")
+        println("not reached {none.len()}")
+    }
+    val missing = lease(0).expect("the second lease is granted")
+    println("not reached {missing.id}")
+}
+IRON
+if "${IRONC}" build stop_moved.iron -o "${WORK}/stop_moved" > build.log 2>&1; then
+    rc=0; bash -c "./stop_moved > stop.out 2>&1" 2> /dev/null || rc=$?
+    if [ "${rc}" = "0" ] || ! grep -q "the second lease is granted" stop.out || grep -q "not reached" stop.out \
+        || [ "$(head -1 stop.out)" != "7 1" ]; then
+        note "moving expect on Err: status ${rc}"; cat stop.out
+    fi
+    rc=0; bash -c "./stop_moved list > stop.out 2>&1" 2> /dev/null || rc=$?
+    if [ "${rc}" = "0" ] || ! grep -q "the rows are read" stop.out || grep -q "not reached" stop.out; then
+        note "moving expect on a list Result that is Err: status ${rc}"; cat stop.out
+    fi
+else
+    note "stop_moved.iron does not build"; head -20 build.log
+fi
 if "${IRONC}" build stop.iron -o "${WORK}/stop" > build.log 2>&1; then
     rc=0; bash -c "./stop > stop.out 2>&1" 2> /dev/null || rc=$?
     if [ "${rc}" = "0" ] || ! grep -q "the quantity is a number" stop.out || grep -q "not reached" stop.out \

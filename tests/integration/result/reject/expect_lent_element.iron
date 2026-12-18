@@ -1,0 +1,22 @@
+-- expect: E0286
+-- `get` lends the element of a list: the list goes on owning the Result
+-- and the value in it, so expect() cannot move it out.
+nocopy object Lease {
+    var id: Int
+    init(id: Int) {
+        self.id = id
+    }
+    drop {
+        println("released {self.id}")
+    }
+}
+
+func lease(id: Int) -> Result[Lease, String] {
+    return Result.Ok(Lease(id))
+}
+
+func main() {
+    val all = [lease(1)]
+    val l = all.get(0).expect("a lease")
+    println("{l.id}")
+}

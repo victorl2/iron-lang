@@ -30,9 +30,11 @@
 -- MysqlConn, MysqlStmt, MysqlResult or MysqlPool that exists is a good
 -- one: none carries an error to test.
 --
--- A connection, a statement and a result have a destructor, so a `match`
--- cannot give one as its value (manual 4.7): take it with `try`, in a
--- function that returns a Result with the error type MysqlError, as above.
+-- A connection, a statement and a result have a destructor and one owner:
+-- take one out of the Result of the call that made it, with `try` in a
+-- function that returns a Result with the error type MysqlError, as above,
+-- or anywhere else with `expect(message)` or with a `match` that gives it
+-- as a value and whose Err arm returns (manual 4.7.1); both move it.
 --
 -- Connections, statements and results own native resources and are
 -- `nocopy`: they are released when their binding goes out of scope (a
