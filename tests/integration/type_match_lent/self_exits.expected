@@ -1,0 +1,17 @@
+drop 1 (10)
+drop 2 (20)
+run 20
+after 208 408
+run 49
+after 202 402
+drop 3 (101)
+drop 4 (201)
+drop 5 (12)
+drop 6 (22)
+run 44
+after 102 202
+dot 13
+dot 206
+dot 206
+run -1
+after 106 206

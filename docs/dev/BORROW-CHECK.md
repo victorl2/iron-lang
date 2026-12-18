@@ -5089,6 +5089,149 @@ by `borrow_match_view_memcheck.sh`, which also requires that
 area (`prog_fuzz_borrow_matchheld`, seeds of its own, run under valgrind:
 `PF_BORROW_MEMCHECK`), whose programs check the numbers they read.
 
+### A type match on a place whose value cannot be copied (#2397)
+
+A type match whose subject is not a local binding evaluates the subject
+once into a binding of its own (`__type_match`, `hir_lower.c`) and the
+arms read that binding. The binding was lowered as any `val`: copied out
+of the place and dropped when its scope ended. The copy glue of an
+interface clones what a copyable implementor owns and leaves a `nocopy`
+implementor as it is, so for such a value the binding was a second owner
+of the bytes in the place: the `drop` block of the object ran when the
+binding's scope ended and again when the place was released. A subject
+read with `get` out of a list (`match xs.get(i)`) was a view of the
+element with nothing to keep it, and an arm that assigned the element read
+freed memory.
+
+**What is generated.** For a subject that is a place
+(`iron_hir_expr_is_place`), whose type has a `nocopy` part
+(`iron_type_nocopy_part`: an interface one of whose implementors is or
+holds a `nocopy` object, or an optional of one) and that is not itself what
+a map lends, `hir_lower.c` marks the binding (`let.subject_lent`) and gives
+the match a block of its own. `hir_to_lir.c` (`lower_lent_subject`) lowers
+the binding as an operand that is kept for an operation (`note_operand`
+with `HOLD_PLACE`, the hold of #2023, #2032 and #2088), where the operation
+is the block of the match:
+
+    Iron_Shape key = <place>;  Iron_Shape_lent_pin(&key);
+    iron_match_hold(&<place>, &key);
+    __type_match = <the value the hold yields>;
+    ... the arms ...
+    Iron_Shape_lent_unpin(&key);
+    { void *p = iron_match_unhold(&key); if (p) { Iron_Shape_drop(p); ... } }
+
+The binding is neither copied nor dropped. The ends of the hold and of the
+pins are entries of the block's scope (`DROP_ENTRY_MATCH_UNHOLD`,
+`DROP_ENTRY_HOLD_UNPIN`), so they run on every way out of the match. The
+subject is written as the place that is held, once: `xs.get(i)` is read as
+`xs[i]` (`match_hold_place`) and a computed index below another step is
+evaluated into a binding first (`match_subject_index_once`), as for the
+subject of an enum match (#2020). An element of a list of interface values
+is held by its entry in the order of the list (#2033), which pins the list;
+a place inside an element of a growable list pins the lists it is read out
+of (`hold_subject_lists`). A table on the way to the subject stays pinned
+for the block (`iron_hir_scope_map_loans`).
+
+The hold is taken whether or not the place is private (`place_is_private`):
+an arm may name the place and assign it, and no rule of the checker reads a
+type match on a place as a view (`note_match`, `borrow_operands.c`: "a
+match on a copy"). `prune_match_holds` removes it where the arms can
+release nothing; the tests of the arms (`$is:`) lie between the hold and
+its ends and count as releasing nothing there
+(`type_match_lent_quiet.iron`).
+
+**What it does to a program.** One `drop` for each object. An arm that
+replaces the subject goes on reading the value it matched, which is parked
+until the match ends. Two things stop that ran before, both only for a
+subject of such a type: an arm that grows, shrinks or replaces a list the
+subject lies in, and a method called on the place that grows or frees a
+buffer the value owns. Before, the arm read a clone when the value was of
+a copyable implementor (and a twice owned object when it was not).
+
+**Held or copied, never lent without a keeper.** A binding that is not
+dropped and reads a place nothing holds would read freed memory where the
+arm replaces the subject, also for a value of a copyable implementor,
+which was read out of a clone before. So `lower_lent_subject` lends only
+what is kept, decided before anything is lowered, and answers `false` for
+the rest, which is then lowered as the copy it was:
+
+- *Held:* a place with an address (`operand_place_has_address`) or an
+  element of a list of interface values. `xs.get_unchecked(i)` on the way
+  is read as `xs[i]` (`lent_subject_indexed`; the index is then checked).
+  An optional place narrowed by a null check (`if l.sh != null { match
+  l.sh`) is held as the optional, and the binding is the value in what the
+  hold yields (`__type_held`).
+- *Lent without a hold of its own,* because something else keeps the
+  value where it lies. What the value owns is still kept from its bytes
+  for the match (`$lent_pin`, ended by `DROP_ENTRY_LENT_UNPIN`), so a
+  buffer that is freed or moved in place (a method of the object around
+  the subject that the arm calls) stops the program at the pin instead of
+  leaving the arm with it:
+  - a part of what a map lends (`m.get(k).shape`): the table stays pinned
+    for the block of the match;
+  - a part of the binding of an arm of a type match that was itself lent
+    its subject (`match b.o { Wrap(w) -> match w.inner`): it lies in the
+    value that match holds (`view_vars` value 3);
+  - a part of the binding of an arm of a type match on a local that is
+    read through a held view (`lower_type_view`: a variable a closure
+    shares, a `var` parameter, a `for` variable with an element to name):
+    a value replaced in the local is parked for that arm
+    (`type_view_owner`, 2);
+  - a part of the binding of an arm of a type match on a parameter of
+    interface type given by value: the function cannot assign it, and
+    every caller lends an interface value from a place it holds.
+- *Lent with another place held in its stead* (`hold_cover_place`), where
+  the subject is read through a binding that has no address the hold can
+  be given and the place that binding views is one only a statement naming
+  it can replace. The every build `E0377` knows the bindings of the match
+  around and not the binding of a type match on a part of one, so the
+  inner match holds the outer subject for its own block:
+  - a part of the binding of a pattern of an enum match on a private place
+    (`view_of_private_subject`, `view_vars` value 2): the enum is held;
+  - a part of the binding of an arm of a type match on a local that owns
+    its value (`type_view_owner`, 1): the local is held.
+- *Copied and dropped, as before the change* (#2433): a part of a narrowed
+  optional (`o.h.shape` with `o.h` optional); a part of a parameter nobody
+  keeps for the call (`unkept_params`: an object or an enum with a `nocopy`
+  part given by value, #2431, and every parameter of a function value); a
+  part of the binding of a pattern whose enum match keeps nothing for the
+  arm (`match_arm_kept`, `view_vars` value 4) or of a view that is no
+  pattern's; an enum subject that is private and cannot be read twice
+  without running code. A value of a `nocopy` implementor is still dropped
+  twice in these.
+
+A hold of a part of the binding of an enum arm (`h.shape` under `match
+self.slot { Slot.Full(h) -> ...`) is taken at the arm's own bytes and
+catches nothing by itself: the value is kept by the hold the enum match
+has on its subject, which is why the subject is lent only when that match
+keeps it (`match_arm_kept`). The pin that comes with the hold is what
+stops a change in place.
+
+A part of the value that is replaced where it lies (a method of the
+interface that assigns a field holding the `nocopy` object) is the case of
+#2320 for every hold of an interface value. A subject whose values can all
+be copied is a copy as before, except one read with `get` out of a list,
+which is still a view with nothing to keep it (#2409).
+
+**A hold that is removed and the loads of its result.** The binding is a
+slot the result of `$match_hold` is stored in, and `ssa_rename_recursive`
+points the entry of every load of that slot at the stored value. When
+`prune_match_holds` removed the hold (`iron_lir_hold_yield_place`) the
+loads were left answering for a call without a type, and the read of a
+field of the arm's binding was emitted as a C cast of a struct. Each load
+answers for itself again. A call that is lent an operand never stores the
+result in a slot, which is why this had not been seen.
+
+An implementor that holds a lock is the same case (#2399): the binding's
+drop destroyed the `Mutex` the place went on using.
+
+Evidence: `tests/integration/type_match_lent/` (38 programs: with the
+compiler before the change 36 drop a token twice or read freed memory and
+the two with a `Mutex` read a freed lock; one more program stops at the
+pin of its list) and `type_match_lent_quiet.iron`, run in the default,
+release, debug and unoptimized builds under valgrind with leak checking by
+`type_match_lent_memcheck.sh`.
+
 ### Elements that move inside a bounded vector (#2045)
 
 A bounded vector keeps its elements inline, so a hold on one of them, or

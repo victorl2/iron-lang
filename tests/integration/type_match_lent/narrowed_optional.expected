@@ -1,0 +1,20 @@
+small 10
+drop 1 (10)
+run 208
+run -1
+big 24 big11
+drop 2 (101)
+run 202
+drop 3 (201)
+run 402
+drop 4 (201)
+wide 24
+drop 5 (12)
+run -1
+run -1
+dot 13
+drop 6 (103)
+run 103
+drop 7 (203)
+run 203
+drop 8 (203)

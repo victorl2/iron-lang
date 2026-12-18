@@ -1,0 +1,12 @@
+small 10
+after 10
+drop 2 (12)
+small 300
+after 300
+big 604 big301
+after 610
+drop 1 (10)
+wide 604
+after 604
+drop 3 (300)
+drop 4 (302)

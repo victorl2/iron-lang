@@ -1,0 +1,130 @@
+// An object and an enum that hold a value of the interface are given to a
+// function by value from a global, and the function replaces the global
+// while a type match reads a part of the parameter. The caller keeps
+// nothing for such a parameter (#2431), so the match is not lent the
+// value: it reads a copy, as before #2397, and goes on reading what it
+// matched. (A value that holds the nocopy object is left out: it is
+// dropped twice here until #2433.)
+var made: Int = 0
+
+nocopy object Token {
+    var n: Int
+    var id: Int
+    init(n: Int) {
+        made = made + 1
+        self.n = n
+        self.id = made
+    }
+    readonly func read() -> Int { return self.n }
+    drop { println("drop {self.id} ({self.n})") }
+}
+interface Shape {
+    readonly func area() -> Int
+}
+object Small impl Shape {
+    var tok: Token
+    init(i: Int) { self.tok = Token(i) }
+    readonly func area() -> Int { return self.tok.read() }
+}
+object Big impl Shape {
+    var xs: [Int]
+    var name: String
+    init(i: Int) {
+        self.xs = [i, i + 1, i + 2]
+        self.name = "big{i}"
+    }
+    readonly func area() -> Int { return self.xs[0] + self.xs.len() }
+}
+object Wide impl Shape {
+    var a: Int
+    var b: Int
+    var c: Int
+    var d: Int
+    var e: Int
+    var f: Int
+    var tok: Token
+    init(i: Int) {
+        self.a = i
+        self.b = i
+        self.c = i
+        self.d = i
+        self.e = i
+        self.f = i
+        self.tok = Token(i)
+    }
+    readonly func area() -> Int { return self.a + self.tok.read() }
+}
+object Dot impl Shape {
+    var n: Int
+    init(i: Int) { self.n = i }
+    readonly func area() -> Int { return self.n }
+}
+func make(k: Int, i: Int) -> Shape {
+    if k == 0 { return Small(i) }
+    if k == 1 { return Big(i) }
+    if k == 2 { return Wide(i) }
+    return Dot(i)
+}
+func show(s: Shape) -> Int {
+    match s {
+        Small(sm) -> { return sm.tok.read() }
+        Big(b) -> { return b.xs[0] + b.xs[2] + b.name.len() }
+        Wide(w) -> { return w.a + w.tok.read() }
+        Dot(d) -> { return d.n }
+    }
+}
+object Holder {
+    var sh: Shape
+    init(k: Int, i: Int) { self.sh = make(k, i) }
+    func swap(k: Int, i: Int) { self.sh = make(k, i) }
+}
+enum Slot { Empty, Full(Holder) }
+var gs: Slot = Slot.Empty
+var gh: Holder = Holder(3, 0)
+func set_slot(k: Int) { gs = Slot.Full(Holder(k, 70 + k)) }
+func set_holder(k: Int) { gh = Holder(k, 80 + k) }
+func read_slot(s: Slot, k: Int) {
+    match s {
+        Slot.Full(h) -> {
+            match h.sh {
+                Small(sm) -> { println("small {sm.tok.read()}") }
+                Big(b) -> {
+                    set_slot(k)
+                    println("big {b.xs[0] + b.xs[2]} {b.name}")
+                }
+                Wide(w) -> { println("wide") }
+                Dot(d) -> {
+                    set_slot(k)
+                    println("dot {d.n}")
+                }
+            }
+        }
+        Slot.Empty -> { }
+    }
+}
+func read_holder(h: Holder, k: Int) {
+    match h.sh {
+        Small(sm) -> { println("small {sm.tok.read()}") }
+        Big(b) -> {
+            set_holder(k)
+            println("big {b.xs[0] + b.xs[2]} {b.name}")
+        }
+        Wide(w) -> { println("wide") }
+        Dot(d) -> {
+            set_holder(k)
+            println("dot {d.n}")
+        }
+    }
+}
+func main() {
+    for i in range(4) {
+        gs = Slot.Full(Holder(1, 10 + i))
+        read_slot(gs, 3)
+        read_slot(gs, 1)
+        gh = Holder(1, 20 + i)
+        read_holder(gh, 3)
+        read_holder(gh, 1)
+    }
+    gs = Slot.Empty
+    println("made {made}")
+}

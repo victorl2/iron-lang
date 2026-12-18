@@ -1,0 +1,42 @@
+// The subject of a type match is an element of a list of interface values
+// that cannot be copied (#2397): the match is lent the element where the
+// list keeps it, and the list is pinned until the match ends. An arm that
+// grows the list stops the program at the pin, as a call that was lent
+// the element does; it does not go on with an element that has moved.
+nocopy object Token {
+    var n: Int
+    init(n: Int) { self.n = n }
+    drop { println("drop {self.n}") }
+}
+interface Shape {
+    readonly func area() -> Int
+}
+object Small impl Shape {
+    var tok: Token
+    init(i: Int) { self.tok = Token(i) }
+    readonly func area() -> Int { return self.tok.n }
+}
+object Dot impl Shape {
+    var n: Int
+    init(i: Int) { self.n = i }
+    readonly func area() -> Int { return self.n }
+}
+func main() {
+    var xs: [Shape] = []
+    xs.push(Small(1))
+    match xs[0] {
+        Small(sm) -> {
+            println("before {sm.tok.n}")
+            xs.push(Dot(2))
+            xs.push(Dot(3))
+            xs.push(Dot(4))
+            xs.push(Dot(5))
+            xs.push(Dot(6))
+            xs.push(Dot(7))
+            xs.push(Dot(8))
+            xs.push(Dot(9))
+            println("not reached {sm.tok.n}")
+        }
+        Dot(d) -> { }
+    }
+}

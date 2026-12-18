@@ -1,0 +1,41 @@
+// The program of #2397: a type match on a field and on an element of a
+// list of interface values, where one implementor holds a nocopy object
+// with a drop block. Each token was dropped twice.
+nocopy object Token {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func read() -> Int { return self.n }
+    drop { println("drop {self.n}") }
+}
+interface Shape {
+    readonly func area() -> Int
+}
+object Small impl Shape {
+    var tok: Token
+    init(i: Int) { self.tok = Token(i) }
+    readonly func area() -> Int { return self.tok.read() }
+}
+object Dot impl Shape {
+    var n: Int
+    init(i: Int) { self.n = i }
+    readonly func area() -> Int { return self.n }
+}
+object Holder {
+    var sh: Shape
+    init(i: Int) { self.sh = Small(i) }
+}
+func main() {
+    val l = Holder(50)
+    match l.sh {
+        Small(sm) -> { println("arm reads {sm.tok.read()}") }
+        Dot(d) -> { }
+    }
+    println("end {l.sh.area()}")
+    var xs: [Shape] = []
+    xs.push(Small(60))
+    match xs[0] {
+        Small(sm) -> { println("arm reads {sm.tok.read()}") }
+        Dot(d) -> { }
+    }
+    println("end")
+}

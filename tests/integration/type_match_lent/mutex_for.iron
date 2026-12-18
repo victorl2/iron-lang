@@ -1,0 +1,55 @@
+// A type match on a field of the variable of a `for` loop, where the
+// implementor holds a Mutex (#2399): the match freed the lock under the
+// round, and the list released it again.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Gate {
+    readonly func peek() -> Int
+}
+object Latch impl Gate {
+    var m: Mutex[Int]
+    var tag: String
+    init(i: Int) {
+        self.m = Mutex(i)
+        self.tag = name(i)
+    }
+    readonly func peek() -> Int { return self.tag.upper().len() * 1000 + self.m.lock().get() }
+}
+object Open impl Gate {
+    var n: Int
+    init(i: Int) { self.n = i }
+    readonly func peek() -> Int { return self.n }
+}
+object Gated {
+    var gate: Gate
+    var n: Int
+    init(i: Int) {
+        if i % 2 == 0 {
+            self.gate = Latch(i)
+        } else {
+            self.gate = Open(i)
+        }
+        self.n = i
+    }
+}
+func main() {
+    var gs: [Gated] = []
+    for i in range(4) { gs.push(Gated(i)) }
+    for round in range(2) {
+        for g in gs {
+            match g.gate {
+                Latch(l) -> println("latch {l.tag.upper()} {l.m.lock().get()}")
+                Open(o) -> println("open {o.n}")
+            }
+        }
+    }
+    for i in range(4) {
+        match gs[i].gate {
+            Latch(l) -> {
+                gs[i].gate = Open(10 + i)
+                println("was latch {l.tag} {l.m.lock().get()}")
+            }
+            Open(o) -> println("open {o.n}")
+        }
+        println("left {gs[i].gate.peek()}")
+    }
+}

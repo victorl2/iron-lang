@@ -1,0 +1,160 @@
+// The subject of a type match is read from a place and cannot be copied:
+// one implementor of the interface holds a nocopy object (#2397).
+// Two fields of the receiver matched one inside the other, and the same
+// field matched again under its own arm; the arms assign both fields.
+// Each arm reads the value it matched, and every Token is dropped once.
+var made: Int = 0
+
+nocopy object Token {
+    var n: Int
+    var id: Int
+    init(n: Int) {
+        made = made + 1
+        self.n = n
+        self.id = made
+    }
+    readonly func read() -> Int { return self.n }
+    drop { println("drop {self.id} ({self.n})") }
+}
+interface Shape {
+    readonly func area() -> Int
+}
+object Small impl Shape {
+    var tok: Token
+    init(i: Int) { self.tok = Token(i) }
+    readonly func area() -> Int { return self.tok.read() }
+}
+object Big impl Shape {
+    var xs: [Int]
+    var name: String
+    init(i: Int) {
+        self.xs = [i, i + 1, i + 2]
+        self.name = "big{i}"
+    }
+    readonly func area() -> Int { return self.xs[0] + self.xs.len() }
+}
+object Wide impl Shape {
+    var a: Int
+    var b: Int
+    var c: Int
+    var d: Int
+    var e: Int
+    var f: Int
+    var tok: Token
+    init(i: Int) {
+        self.a = i
+        self.b = i
+        self.c = i
+        self.d = i
+        self.e = i
+        self.f = i
+        self.tok = Token(i)
+    }
+    readonly func area() -> Int { return self.a + self.tok.read() }
+}
+object Dot impl Shape {
+    var n: Int
+    init(i: Int) { self.n = i }
+    readonly func area() -> Int { return self.n }
+}
+func make(k: Int, i: Int) -> Shape {
+    if k == 0 { return Small(i) }
+    if k == 1 { return Big(i) }
+    if k == 2 { return Wide(i) }
+    return Dot(i)
+}
+func show(s: Shape) -> Int {
+    match s {
+        Small(sm) -> { return sm.tok.read() }
+        Big(b) -> { return b.xs[0] + b.xs[2] + b.name.len() }
+        Wide(w) -> { return w.a + w.tok.read() }
+        Dot(d) -> { return d.n }
+    }
+}
+object Holder {
+    var sh: Shape
+    init(k: Int, i: Int) { self.sh = make(k, i) }
+    func swap(k: Int, i: Int) { self.sh = make(k, i) }
+}
+object Two {
+    var a: Shape
+    var b: Shape
+    init(k: Int) {
+        self.a = make(k, 10 + k)
+        self.b = make((k + 1) % 4, 20 + k)
+    }
+    func change(k: Int) {
+        self.a = make((k + 2) % 4, 100 + k)
+        self.b = make((k + 3) % 4, 200 + k)
+    }
+    func run(k: Int) {
+        match self.a {
+            Small(osm) -> {
+                match self.b {
+                    Small(sm) -> {
+                        self.change(k)
+                        println("small {sm.tok.read()}")
+                    }
+                    Big(b) -> {
+                        self.change(k)
+                        println("big {b.xs[0] + b.xs[2]} {b.name}")
+                    }
+                    Wide(w) -> {
+                        self.change(k)
+                        println("wide {w.a + w.tok.read()}")
+                    }
+                    Dot(d) -> {
+                        self.change(k)
+                        println("dot {d.n}")
+                    }
+                }
+                match self.a {
+                    Small(sm) -> {
+                        self.change(k + 1)
+                        println("small {sm.tok.read()}")
+                    }
+                    Big(b) -> {
+                        self.change(k + 1)
+                        println("big {b.xs[0] + b.xs[2]} {b.name}")
+                    }
+                    Wide(w) -> {
+                        self.change(k + 1)
+                        println("wide {w.a + w.tok.read()}")
+                    }
+                    Dot(d) -> {
+                        self.change(k + 1)
+                        println("dot {d.n}")
+                    }
+                }
+                println("outer small {osm.tok.read()}")
+            }
+            else -> {
+                match self.a {
+                    Small(sm) -> {
+                        self.change(k)
+                        println("small {sm.tok.read()}")
+                    }
+                    Big(b) -> {
+                        self.change(k)
+                        println("big {b.xs[0] + b.xs[2]} {b.name}")
+                    }
+                    Wide(w) -> {
+                        self.change(k)
+                        println("wide {w.a + w.tok.read()}")
+                    }
+                    Dot(d) -> {
+                        self.change(k)
+                        println("dot {d.n}")
+                    }
+                }
+            }
+        }
+    }
+}
+func main() {
+    for k in range(4) {
+        var r = Two(k)
+        r.run(k)
+        println("after {show(r.a)} {show(r.b)}")
+    }
+}

@@ -1,0 +1,38 @@
+small 10
+drop 2 (510)
+drop 1 (10)
+after 1
+small 20
+drop 4 (520)
+drop 3 (20)
+after 2
+read 30
+drop 6 (530)
+drop 5 (30)
+big 24 big11
+drop 7 (511)
+after 1
+big 44 big21
+drop 8 (521)
+after 2
+read 69
+drop 9 (531)
+wide 24
+drop 11 (512)
+drop 10 (12)
+after 1
+wide 44
+drop 13 (522)
+drop 12 (22)
+after 2
+read 64
+drop 15 (532)
+drop 14 (32)
+dot 13
+drop 16 (513)
+after 1
+dot 23
+drop 17 (523)
+after 2
+read 33
+drop 18 (533)

@@ -6547,6 +6547,46 @@ copy what is needed (`val kept = steps.copy()`). The rule in full:
   running on an interface value kept in one of the elements, as an
   assignment of that value does: the method would go on with another
   element.
+
+**A type match on a place whose value cannot be copied.** The subject of
+a type match that is not a local variable is a field, an element or a
+global (`match self.shape`, `match xs[i]`, `match xs.get(i)`,
+`match rows[i].shape`). When no value of the interface can be copied,
+because one of its implementors is or holds a `nocopy` object, the match
+is lent the value where the place keeps it, as a call is lent an operand
+of interface type (above), from the `match` until the match is left, by
+the end of an arm or by `return`, `break` or `continue`:
+
+- There is one value and it has one owner, the place. Its `drop` blocks
+  run once, when the place lets go of it, and not again when the match
+  ends.
+- An arm reads the value it matched. A value the arm replaces in the
+  place (an assignment, a method or a function it calls, a function
+  value) is kept until the match ends and released then; a new read of
+  the place, in the arm or in what it calls, sees the new value.
+- A list the subject is an element of, or lies in, is pinned until the
+  match ends, with the panic described above for an arm that binds a
+  view. Assigning the matched element where it is moves no buffer and is
+  not stopped: the element it replaces is kept for the match.
+- A buffer the value owns (a list, a map or a set in a field of the
+  implementor) is pinned in the same way, so a method that grows or
+  frees it where the value lies, called on the place while the match
+  runs, is that panic.
+
+The checker reports none of these: the programs are accepted with and
+without borrow checking.
+
+A subject that is a part of the binding of an arm of a `match` around it
+(`match s { Slot.Full(h) -> match h.shape { ... } }`, `match o { Wrap(w)
+-> match w.shape { ... } }`) is lent in the same way, with the subject of
+the match around it kept for the inner match.
+
+Not every such subject is lent yet. A part of an optional narrowed by a
+null check (`o.h.shape` with `o.h` optional), a part of an object or an
+enum that the function was given by value and a part of a parameter of a
+function value are still read into a copy of the bytes that is dropped
+when the match ends: a `nocopy` object in such a value is dropped a second
+time.
 <!-- /unreleased -->
 
 #### 6.9.8 A task shares only what is safe to share

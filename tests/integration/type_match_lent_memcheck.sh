@@ -1,0 +1,119 @@
+#!/usr/bin/env bash
+# A type match whose subject is read from a place and cannot be copied
+# (one implementor of the interface is or holds a nocopy object), under
+# valgrind (#2397):
+#   type_match_lent/*.iron          the subject is a field of a local, of
+#       the receiver, of a global, of a `var` parameter, of a variable a
+#       closure writes, of a `heap` object, of an object behind a handle or
+#       a pointer, of an element of a list or of a bounded vector, of the
+#       variable of a `for` loop, of the payload of an enum arm or of what a
+#       map lends; an element of a list of interface values (indexed or
+#       read with `get`) or of an array of fixed size; a global; an optional
+#       field. The arms read the value they matched, and most replace the
+#       subject first (an assignment, a method, a function, a closure) or
+#       leave by `return`, `break` or `continue`. Every mode accepts each.
+#       Built in the default mode, with --release, --debug and
+#       --no-optimize, each prints its expected output, in which no drop
+#       block runs twice, and runs without a memory error or a leak. The
+#       binding of the match was a second owner of the bytes in the place:
+#       the compiler before the change drops a token twice in every one of
+#       them, and reads freed memory in list_get.iron. mutex_*.iron hold a
+#       Mutex instead (#2399): the lock was freed when the match ended.
+#       (No drop line twice: the tokens number themselves as they are
+#       made.) fields_only.iron did not compile once the hold of an arm
+#       that only reads fields was removed; get_unchecked.iron and
+#       narrowed_optional.iron are places written in a way that had to be
+#       read as the place it is before it could be held; nested_lent.iron
+#       is a match on a part of the binding of a match that is lent.
+#       enum_private.iron and type_view_local.iron are matches on a part
+#       of the binding of an arm around them, kept by a hold of the subject
+#       of that arm.
+#   type_match_lent/default_*.iron  accepted in the default mode only (the
+#       borrow checker rejects the call, E0377): a part of a parameter the
+#       caller does not keep (#2431) is not lent, and the program goes on
+#       reading the copy it matched, as before the change.
+#   type_match_lent/stops_*.iron    the arm grows the list its subject is
+#       an element of, or calls a function that replaces in place the part
+#       of a shared local it matched: the program stops at the pin, in
+#       every build, without a memory error.
+#   type_match_lent_quiet.iron      arms that release nothing: every mode
+#       accepts the file, its generated code holds nothing, and it prints
+#       its output with one drop for each token (the compiler before the
+#       change dropped a token on every round of its loop).
+# Usage: type_match_lent_memcheck.sh IRONC_BIN TESTS_DIR
+set -uo pipefail
+IRONC="$1"
+TESTS="$2"
+fail() { echo "FAIL: $*"; exit 1; }
+command -v valgrind > /dev/null 2>&1 || { echo "type_match_lent_memcheck SKIPPED (no valgrind)"; exit 0; }
+work="$(mktemp -d)"
+trap 'rm -rf "${work}"' EXIT
+
+lent=0
+stops=0
+for f in "${TESTS}"/integration/type_match_lent/*.iron; do
+    name="$(basename "${f}" .iron)"
+    modes=("" "--borrow-check=on" "--borrow-check=strict")
+    case "${name}" in default_*) modes=("") ;; esac
+    for mode in "${modes[@]}"; do
+        out="$("${IRONC}" check "${f}" ${mode} 2>&1)" ||
+            { echo "${out}"; fail "rejected (${mode:-default}): ${f}"; }
+    done
+    for flavor in "" "--release" "--debug" "--no-optimize"; do
+        (cd "${work}" && "${IRONC}" build ${flavor} "${f}" -o "${name}.bin" > "${name}.log" 2>&1) ||
+            { cat "${work}/${name}.log"; fail "does not build (${flavor:-default}): ${f}"; }
+        valgrind -q --error-exitcode=77 --leak-check=full --errors-for-leak-kinds=definite \
+            "${work}/${name}.bin" > "${work}/${name}.out" 2> "${work}/${name}.vg"
+        rc=$?
+        case "${name}" in
+        stops_*)
+            [ "${rc}" -ne 0 ] && [ "${rc}" -ne 77 ] ||
+                { cat "${work}/${name}.vg"; fail "does not stop (${flavor:-default}, exit ${rc}): ${f}"; }
+            grep -q 'list changed while a pointer to one of its elements is in use' "${work}/${name}.vg" ||
+                { cat "${work}/${name}.vg"; fail "does not stop at the pin of the list (${flavor:-default}): ${f}"; }
+            # (The program is aborted, so what it had allocated is not
+            # freed: only a read or a write of memory counts here.)
+            grep -qE 'Invalid (read|write|free)|uninitialised' "${work}/${name}.vg" &&
+                { cat "${work}/${name}.vg"; fail "memory error before the stop (${flavor:-default}): ${f}"; }
+            grep -q 'not reached' "${work}/${name}.out" &&
+                fail "the arm went on after the list grew (${flavor:-default}): ${f}"
+            ;;
+        *)
+            [ "${rc}" -eq 0 ] && [ ! -s "${work}/${name}.vg" ] ||
+                { cat "${work}/${name}.vg"; fail "memory error or failure at run time (${flavor:-default}, exit ${rc}): ${f}"; }
+            twice="$(grep '^drop ' "${work}/${name}.out" | sort | uniq -d)"
+            [ -z "${twice}" ] || { echo "${twice}"; fail "a drop block ran twice (${flavor:-default}): ${f}"; }
+            cmp -s "${work}/${name}.out" "${f%.iron}.expected" ||
+                { diff "${work}/${name}.out" "${f%.iron}.expected"; fail "unexpected output (${flavor:-default}): ${f}"; }
+            ;;
+        esac
+    done
+    case "${name}" in
+    stops_*) stops=$((stops + 1)) ;;
+    *) lent=$((lent + 1)) ;;
+    esac
+done
+[ "${lent}" -ge 39 ] || fail "only ${lent} fixtures found"
+[ "${stops}" -ge 2 ] || fail "no fixture that stops found"
+
+quiet="${TESTS}/integration/type_match_lent_quiet.iron"
+for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
+    out="$("${IRONC}" check "${quiet}" ${mode} 2>&1)" || { echo "${out}"; fail "rejected (${mode:-default}): ${quiet}"; }
+done
+(cd "${work}" && cp "${quiet}" quiet.iron && "${IRONC}" build --emit-c quiet.iron > quiet.log 2>&1) ||
+    { cat "${work}/quiet.log"; fail "does not build: ${quiet}"; }
+grep -qE 'iron_match_hold(_view)?\(' "${work}/.iron-build/quiet.c" &&
+    fail "a match whose arms release nothing holds its subject: ${quiet}"
+for flavor in "" "--release" "--debug" "--no-optimize"; do
+    (cd "${work}" && "${IRONC}" build ${flavor} quiet.iron -o quiet.bin > quiet.log 2>&1) ||
+        { cat "${work}/quiet.log"; fail "does not build (${flavor:-default}): ${quiet}"; }
+    valgrind -q --error-exitcode=77 --leak-check=full --errors-for-leak-kinds=definite \
+        "${work}/quiet.bin" > "${work}/quiet.out" 2> "${work}/quiet.vg"
+    rc=$?
+    [ "${rc}" -eq 0 ] && [ ! -s "${work}/quiet.vg" ] ||
+        { cat "${work}/quiet.vg"; fail "memory error or failure at run time (${flavor:-default}, exit ${rc}): ${quiet}"; }
+    printf '50000 7000\n8 15\ndrop 4\ndrop 50\n' | cmp -s - "${work}/quiet.out" ||
+        { cat "${work}/quiet.out"; fail "unexpected output (${flavor:-default}): ${quiet}"; }
+done
+
+echo "type_match_lent_memcheck OK (${lent} type matches on a place that cannot be copied drop each object once and run clean in four builds, ${stops} stops at the pin of its list, the arms that release nothing hold nothing)"
