@@ -221,6 +221,9 @@ typedef struct {
     const char *under[IRON_FLOW_PLACE_MAX];
     int under_depth;
     bool under_truncated;
+    /* The view is given to a function that may write through it: any
+     * element may be replaced. */
+    bool given;
 } Change;
 
 typedef struct Fact {
@@ -287,6 +290,41 @@ static void add_change(FnCtx *f, Iron_Node *event, Iron_Node *at, Iron_Node *pla
     Change *changes = hmget(f->changes, event);
     arrput(changes, change);
     hmput(f->changes, event, changes);
+}
+
+/* A writable view given to a function, which may assign an element or a
+ * part of one through it, as a list given to a `var` parameter may be
+ * changed: the views of an element or of a part of one end at the call.
+ * What the function does is not looked at, as for a `var` parameter. */
+static void add_view_given(FnCtx *f, Iron_Node *call, Iron_Node *view) {
+    if (f->ctx->live) return;
+    Change change = { .site = call, .through = view, .given = true };
+    change.under[0] = IRON_FLOW_ELEMENTS;
+    change.under_depth = 1;
+    Iron_Node *src = view;
+    while (src && !iron_flow_place_of(src, &change.place)) src = view_source(src);
+    if (!src) return;
+    change.what = "give";
+    Change *changes = hmget(f->changes, call);
+    arrput(changes, change);
+    hmput(f->changes, call, changes);
+}
+
+/* The arguments of a call that are writable views given as such: the
+ * parameter, when the function is known, is a `ViewMut` (a `View`
+ * parameter is lent the read-only form). */
+static void view_mut_arguments(FnCtx *f, Iron_Node *call, Iron_Node **params, int param_count,
+                               int first, Iron_Node **args, int count) {
+    for (int i = 0; i < count; i++) {
+        Iron_Type *at = expr_type(args[i]);
+        if (!is_view(at) || !at->view.is_mut) continue;
+        if (params && first + i < param_count && params[first + i] &&
+            params[first + i]->kind == IRON_NODE_PARAM) {
+            Iron_Type *pt = ((Iron_Param *)params[first + i])->resolved_type;
+            if (is_view(pt) && !pt->view.is_mut) continue;
+        }
+        add_view_given(f, call, args[i]);
+    }
 }
 
 /* A view cannot be captured, but a called closure can change the source of
@@ -386,8 +424,17 @@ static void collect_changes(FnCtx *f, Iron_Node *n) {
                 if (md) {
                     int first = iron_method_recv_count(md);
                     var_arguments(f, n, md->params, md->param_count, first, mc->args, mc->arg_count);
+                    view_mut_arguments(f, n, md->params, md->param_count, first, mc->args, mc->arg_count);
                     collect_invocations(f, n, NULL, (Iron_Node *)md, mc->args, mc->arg_count, first);
+                } else {
+                    view_mut_arguments(f, n, NULL, 0, 0, mc->args, mc->arg_count);
                 }
+            } else if (!mc->intrinsic && !mc->take_rejected && !mc->moves_binding &&
+                       !mc->moves_place && !(rt && rt->kind == IRON_TYPE_ARRAY) && !is_view(rt)) {
+                /* a method of an interface, of an enum, a function value
+                 * in a field: what it is given a writable view for is not
+                 * known */
+                view_mut_arguments(f, n, NULL, 0, 0, mc->args, mc->arg_count);
             }
             if (mutates) {
                 char what[96];
@@ -406,6 +453,8 @@ static void collect_changes(FnCtx *f, Iron_Node *n) {
             }
             collect_invocations(f, n, ce->callee, (Iron_Node *)fd, ce->args, ce->arg_count, 0);
             if (fd) var_arguments(f, n, fd->params, fd->param_count, 0, ce->args, ce->arg_count);
+            view_mut_arguments(f, n, fd ? fd->params : NULL, fd ? fd->param_count : 0, 0,
+                               ce->args, ce->arg_count);
             break;
         }
         default:
@@ -548,7 +597,12 @@ static void read_view(Iron_Flow *flow, Fact **value) {
             continue;
         }
         char msg[320];
-        if (c->through)
+        if (c->given)
+            snprintf(msg, sizeof(msg),
+                     "cannot give a writable view of '%s' to a function while a view of a part "
+                     "of an element is in use (view taken at line %u)",
+                     c->place.root.name, p->origin->span.line);
+        else if (c->through)
             snprintf(msg, sizeof(msg),
                      "cannot %s a part of '%s' while a view of that part is in use "
                      "(view taken at line %u)",
