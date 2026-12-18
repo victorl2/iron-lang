@@ -1,13 +1,13 @@
 /* test_unseen_code.c — every kind of node has a class in the one list of
  * places where code runs that the code around them cannot see into
- * (src/analyzer/unseen_code.c, #2219).
+ * (src/analyzer/unseen_code.h, #2219).
  *
  * The narrowing of a field path (#2080) and of a `var` parameter (#2219)
  * both end at those places. A kind of node added to the language without
- * a line in the list fails here: the checker treats it as running code
- * until it has one. The classes that run code are pinned below, so moving
- * a kind out of them is a change made on purpose, in two files;
- * tests/integration/unseen_code_places.py holds a program for each. */
+ * a line in the list does not compile. The classes that run code are
+ * pinned below, so moving a kind out of them is a change made on purpose,
+ * in two files; tests/integration/unseen_code_places.py holds a program
+ * for each. */
 
 #include "unity.h"
 #include "analyzer/unseen_code.h"

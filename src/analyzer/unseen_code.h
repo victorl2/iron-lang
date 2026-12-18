@@ -13,11 +13,11 @@
  *
  * This file is the one definition of those places. Every kind of node has
  * a class here (iron_unseen_code_of), and the types whose values run no
- * code of the program are listed here (iron_type_runs_no_user_code). A
- * kind without a class is treated as running code, and
- * tests/unit/test_unseen_code.c fails for it; tests/integration/
- * unseen_code_places.py requires a program for every kind that has one of
- * the classes that run code. A new statement, expression or kind of block
+ * code of the program are listed here (iron_type_runs_no_user_code): any
+ * other type is taken to run some. A kind of node added without a class
+ * does not compile, and tests/unit/test_unseen_code.c pins the kinds that
+ * run code; tests/integration/unseen_code_places.py requires a program
+ * for every one of them. A new statement, expression or kind of block
  * that runs code is added here, and nowhere else.
  */
 #ifndef IRON_UNSEEN_CODE_H
@@ -28,7 +28,7 @@
 #include "analyzer/types.h"
 
 typedef enum {
-    /* Not classified: treated as IRON_UNSEEN_ALWAYS. No kind may stay here. */
+    /* Not a kind of node: treated as IRON_UNSEEN_ALWAYS. */
     IRON_UNSEEN_UNCLASSIFIED = 0,
     /* Not executed where it stands: a declaration, an annotation, a pattern. */
     IRON_UNSEEN_NOT_CODE,
@@ -50,8 +50,78 @@ typedef enum {
     IRON_UNSEEN_AGAIN
 } Iron_UnseenCode;
 
-/* The class of a kind of node. */
-Iron_UnseenCode iron_unseen_code_of(Iron_NodeKind kind);
+/* One line for each kind of node; the line of a kind that runs code names
+ * what runs. There is no `default`: a kind added to Iron_NodeKind without a
+ * line here does not compile (-Werror=switch-enum). (In the header: the
+ * checker asks for every expression it checks.) */
+static inline Iron_UnseenCode iron_unseen_code_of(Iron_NodeKind kind) {
+    switch (kind) {
+        /* Declarations. */
+        case IRON_NODE_PROGRAM:         return IRON_UNSEEN_NOT_CODE;
+        case IRON_NODE_IMPORT_DECL:     return IRON_UNSEEN_NOT_CODE;
+        case IRON_NODE_OBJECT_DECL:     return IRON_UNSEEN_NOT_CODE;
+        case IRON_NODE_INTERFACE_DECL:  return IRON_UNSEEN_NOT_CODE;
+        case IRON_NODE_ENUM_DECL:       return IRON_UNSEEN_NOT_CODE;
+        case IRON_NODE_FUNC_DECL:       return IRON_UNSEEN_NOT_CODE;
+        case IRON_NODE_METHOD_DECL:     return IRON_UNSEEN_NOT_CODE;
+        case IRON_NODE_PARAM:           return IRON_UNSEEN_NOT_CODE;
+        case IRON_NODE_FIELD:           return IRON_UNSEEN_NOT_CODE;
+        case IRON_NODE_MATCH_CASE:      return IRON_UNSEEN_NOT_CODE;  /* see IRON_NODE_MATCH */
+        case IRON_NODE_ENUM_VARIANT:    return IRON_UNSEEN_NOT_CODE;
+        case IRON_NODE_TYPE_ANNOTATION: return IRON_UNSEEN_NOT_CODE;
+        case IRON_NODE_PATTERN:         return IRON_UNSEEN_NOT_CODE;  /* see IRON_NODE_MATCH */
+
+        /* Statements. */
+        case IRON_NODE_VAL_DECL:        return IRON_UNSEEN_BY_VALUE;  /* the binding takes a copy: `copy` */
+        case IRON_NODE_VAR_DECL:        return IRON_UNSEEN_BY_VALUE;  /* the same */
+        case IRON_NODE_ASSIGN:          return IRON_UNSEEN_BY_VALUE;  /* `drop` of the value replaced, `copy` of the new one */
+        case IRON_NODE_MATCH:           return IRON_UNSEEN_BY_VALUE;  /* an arm binds a copy of a payload and destroys it: `copy`, `drop` */
+        case IRON_NODE_FREE:            return IRON_UNSEEN_ALWAYS;  /* `drop` of what is freed */
+        case IRON_NODE_SPAWN:           return IRON_UNSEEN_LATER;  /* the body runs on another thread, from here on */
+        case IRON_NODE_DEFER:           return IRON_UNSEEN_LATER;  /* the body runs when the block ends */
+        case IRON_NODE_WHILE:           return IRON_UNSEEN_AGAIN;
+        case IRON_NODE_FOR:             return IRON_UNSEEN_AGAIN;  /* and each round binds a copy of an element */
+        case IRON_NODE_RETURN:          return IRON_UNSEEN_NOTHING;  /* nothing of the function runs after it */
+        case IRON_NODE_IF:              return IRON_UNSEEN_NOTHING;
+        case IRON_NODE_BLOCK:           return IRON_UNSEEN_NOTHING;  /* its `defer` bodies: see IRON_NODE_DEFER */
+        case IRON_NODE_BREAK:           return IRON_UNSEEN_NOTHING;
+        case IRON_NODE_CONTINUE:        return IRON_UNSEEN_NOTHING;
+        case IRON_NODE_LEAK:            return IRON_UNSEEN_NOTHING;  /* marks a binding: nothing runs */
+        case IRON_NODE_IN_ARENA:        return IRON_UNSEEN_NOTHING;  /* what the block builds is built by its statements */
+
+        /* Expressions. */
+        case IRON_NODE_INT_LIT:         return IRON_UNSEEN_NOTHING;
+        case IRON_NODE_FLOAT_LIT:       return IRON_UNSEEN_NOTHING;
+        case IRON_NODE_STRING_LIT:      return IRON_UNSEEN_NOTHING;
+        case IRON_NODE_BOOL_LIT:        return IRON_UNSEEN_NOTHING;
+        case IRON_NODE_NULL_LIT:        return IRON_UNSEEN_NOTHING;
+        case IRON_NODE_IDENT:           return IRON_UNSEEN_NOTHING;
+        case IRON_NODE_UNARY:           return IRON_UNSEEN_NOTHING;
+        case IRON_NODE_FIELD_ACCESS:    return IRON_UNSEEN_NOTHING;
+        case IRON_NODE_IS:              return IRON_UNSEEN_NOTHING;
+        case IRON_NODE_ERROR:           return IRON_UNSEEN_NOTHING;  /* reported where it was made */
+        case IRON_NODE_INTERP_STRING:   return IRON_UNSEEN_BY_VALUE;  /* the text of an object: `to_string` */
+        case IRON_NODE_BINARY:          return IRON_UNSEEN_BY_VALUE;  /* `==` and `!=`: `equals` */
+        case IRON_NODE_INDEX:           return IRON_UNSEEN_BY_VALUE;  /* a map subscript: `hash`, `equals` */
+        case IRON_NODE_CALL:            return IRON_UNSEEN_ALWAYS;
+        case IRON_NODE_METHOD_CALL:     return IRON_UNSEEN_ALWAYS;
+        case IRON_NODE_AWAIT:           return IRON_UNSEEN_ALWAYS;  /* other tasks run while this one waits */
+        case IRON_NODE_SLICE:           return IRON_UNSEEN_ALWAYS;  /* copies the elements */
+        case IRON_NODE_HEAP:            return IRON_UNSEEN_ALWAYS;  /* builds a value */
+        case IRON_NODE_RC:              return IRON_UNSEEN_ALWAYS;
+        case IRON_NODE_WEAK_RC_NULL:    return IRON_UNSEEN_ALWAYS;
+        case IRON_NODE_COMPTIME:        return IRON_UNSEEN_ALWAYS;  /* stands for the value it computed */
+        case IRON_NODE_CONSTRUCT:       return IRON_UNSEEN_ALWAYS;  /* `init`, and copies of the arguments */
+        case IRON_NODE_ENUM_CONSTRUCT:  return IRON_UNSEEN_ALWAYS;  /* copies of the payloads */
+        case IRON_NODE_ARRAY_LIT:       return IRON_UNSEEN_ALWAYS;  /* copies of the elements */
+        case IRON_NODE_MATCH_EXPR:      return IRON_UNSEEN_ALWAYS;  /* arms, and copies of what they bind and give */
+        case IRON_NODE_LAMBDA:          return IRON_UNSEEN_LATER;  /* copies what it captures; the body runs when called */
+
+        case IRON_NODE_COUNT:
+            break;
+    }
+    return IRON_UNSEEN_UNCLASSIFIED;
+}
 
 /* How a diagnostic names a node of this kind as what ended a check ("this
  * call"); "this expression" or "this statement" when it has no name of its

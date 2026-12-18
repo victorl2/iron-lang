@@ -279,6 +279,9 @@ typedef struct {
     int                null_refused_why;     /* a NullRefusal */
     const char        *null_refused_name;
     Iron_Span          null_refused_span;
+    /* The class of each kind of node (unseen_code.h), read once: the
+     * checker asks for every expression it checks. */
+    unsigned char      unseen_class[IRON_NODE_COUNT];
     Iron_Span          null_refused_at;      /* NULL_REFUSED_ENDED: what ended the check */
     const char        *null_refused_by;
     /* Field paths (`p.f`, `self.a.b`) that are narrowed or were: whether
@@ -4096,27 +4099,27 @@ static void narrowing_end_paths_for_write(TypeCtx *ctx, Iron_Node *target,
  * of that value has any. (An assignment is decided where it is checked:
  * narrowing_end_paths_for_write. The parts of an interpolated string are
  * decided one by one where they are checked.) */
-static const char *node_runs_unseen_code(Iron_Node *node) {
+static const char *node_runs_unseen_code(TypeCtx *ctx, Iron_Node *node) {
     if (!node) return NULL;
-    const char *name = iron_unseen_code_name(node->kind);
-    switch (iron_unseen_code_of(node->kind)) {
+    switch ((Iron_UnseenCode)ctx->unseen_class[node->kind]) {
         case IRON_UNSEEN_NOT_CODE:
         case IRON_UNSEEN_NOTHING:
         case IRON_UNSEEN_AGAIN:      /* ended where the loop is entered */
             return NULL;
         case IRON_UNSEEN_ALWAYS:
-            return name;
+            return iron_unseen_code_name(node->kind);
         case IRON_UNSEEN_LATER:
             /* A closure value copies what it captures, and a `spawn` body
              * runs from here on. A `defer` body runs when its block ends:
              * the block ends the narrowing there. */
-            return node->kind == IRON_NODE_DEFER ? NULL : name;
+            return node->kind == IRON_NODE_DEFER ? NULL : iron_unseen_code_name(node->kind);
         case IRON_UNSEEN_BY_VALUE:
             break;
         case IRON_UNSEEN_UNCLASSIFIED:
         default:
-            return name;
+            return iron_unseen_code_name(node->kind);
     }
+    const char *name = iron_unseen_code_name(node->kind);
     switch ((int)node->kind) {
         case IRON_NODE_BINARY: {
             /* `==` on a value with an `equals` block runs it. */
@@ -4161,20 +4164,22 @@ static const char *node_runs_unseen_code(Iron_Node *node) {
     }
 }
 
+typedef struct { TypeCtx *ctx; bool found; } PathEnderWalk;
+
 static bool has_path_ender_visit(Iron_Visitor *v, Iron_Node *n) {
-    bool *found = (bool *)v->ctx;
-    if (*found) return false;
-    if (node_runs_unseen_code(n)) *found = true;
-    return !*found;
+    PathEnderWalk *w = (PathEnderWalk *)v->ctx;
+    if (w->found) return false;
+    if (node_runs_unseen_code(w->ctx, n)) w->found = true;
+    return !w->found;
 }
 
 /* The operand of a condition runs code that may replace a field: a test to
  * its left says nothing about the field once it has run. */
-static bool cond_has_path_ender(Iron_Node *cond) {
-    bool found = false;
-    Iron_Visitor v = { .ctx = &found, .visit_node = has_path_ender_visit, .post_visit = NULL };
+static bool cond_has_path_ender(TypeCtx *ctx, Iron_Node *cond) {
+    PathEnderWalk w = { ctx, false };
+    Iron_Visitor v = { .ctx = &w, .visit_node = has_path_ender_visit, .post_visit = NULL };
     if (cond) iron_ast_walk(cond, &v);
-    return found;
+    return w.found;
 }
 
 /* The narrowed field path an operand is read through in place, or NULL:
@@ -4214,7 +4219,7 @@ static void check_operands_keep_narrowing(TypeCtx *ctx, Iron_Node **ops, int n,
         const char *key = operand_narrowed_path(ctx, ops[i], first_is_place && i == 0);
         if (!key) continue;
         for (int j = i + 1; j < n; j++) {
-            if (!ops[j] || !cond_has_path_ender(ops[j])) continue;
+            if (!ops[j] || !cond_has_path_ender(ctx, ops[j])) continue;
             char msg[512];
             snprintf(msg, sizeof(msg),
                      "'%s' is used here as what its test found, and a later operand of the "
@@ -5916,7 +5921,7 @@ static void narrow_for_cond(TypeCtx *ctx, Iron_Node *cond, bool truth) {
             ((int)be->op == (int)IRON_TOK_OR && !truth)) {
             narrow_for_cond(ctx, be->left, truth);
             /* The right operand runs after the left one's test. */
-            if (cond_has_path_ender(be->right)) narrowing_forget_paths(ctx);
+            if (cond_has_path_ender(ctx, be->right)) narrowing_forget_paths(ctx);
             narrowing_kill_written_in(ctx, be->right, true);
             narrow_for_cond(ctx, be->right, truth);
             return;
@@ -10250,7 +10255,7 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
         narrowing_reapply_kills(ctx, mark);
     }
     check_expr_operands_keep_narrowing(ctx, node);
-    const char *by = node_runs_unseen_code(node);
+    const char *by = node_runs_unseen_code(ctx, node);
     if (by) narrowing_end_paths(ctx, node->span, by, node);
     return t;
 }
@@ -16058,7 +16063,7 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
     /* What the statement itself runs (see unseen_code.h). An expression
      * used as a statement has been through check_expr. */
     if ((int)node->kind < (int)IRON_NODE_INT_LIT) {
-        const char *by = node_runs_unseen_code(node);
+        const char *by = node_runs_unseen_code(ctx, node);
         if (by) narrowing_end_paths(ctx, node->span, by, NULL);
     }
 }
@@ -17525,7 +17530,7 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                     for (int i = 0; i < n_conds; i++) {
                         /* A later condition ran after the tests of the
                          * earlier ones: what it runs may replace a field. */
-                        if (i > 0 && cond_has_path_ender(conds[i])) narrowing_forget_paths(ctx);
+                        if (i > 0 && cond_has_path_ender(ctx, conds[i])) narrowing_forget_paths(ctx);
                         narrow_for_cond(ctx, conds[i], false);
                     }
                 }
@@ -17933,7 +17938,7 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
              * a payload runs before the arm does (and its `drop` after it:
              * check_stmt ends the narrowing again after the match). */
             {
-                const char *by = node_runs_unseen_code(node);
+                const char *by = node_runs_unseen_code(ctx, node);
                 if (by) narrowing_end_paths(ctx, ms->span, by, NULL);
             }
             Iron_Type *prev_subject = ctx->match_subject_type;
@@ -20428,6 +20433,8 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
     sh_new_strdup(ctx.narrowed);
     ctx.narrow_paths        = NULL;
     ctx.narrow_reads        = NULL;
+    for (int k = 0; k < (int)IRON_NODE_COUNT; k++)
+        ctx.unseen_class[k] = (unsigned char)iron_unseen_code_of((Iron_NodeKind)k);
     ctx.narrow_ended_by_expr = 0;
     sh_new_strdup(ctx.narrow_paths);
     sh_new_strdup(ctx.mono_registry);

@@ -2244,20 +2244,6 @@ if(NOT WIN32)
             LABELS "integration" TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "type_test_narrowing OK")
     endif()
-    # Every place where code runs that the code around it cannot see into
-    # (src/analyzer/unseen_code.c, #2219) ends the narrowing of a `var`
-    # parameter and of a field path: one program for each kind of node the
-    # list gives a class that runs code, rejected in the three modes and
-    # accepted without the place. A kind that gains such a class without a
-    # program fails here.
-    add_test(
-        NAME test_unseen_code_places
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/unseen_code_places.py
-            $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}
-    )
-    set_tests_properties(test_unseen_code_places PROPERTIES
-        LABELS "integration" PROCESSORS 4 TIMEOUT 600
-        PASS_REGULAR_EXPRESSION "unseen_code_places OK")
     # What the thread rule accepts runs clean under the thread sanitizer
     # (#967). Skipped where the C compiler has no usable libtsan.
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
@@ -3075,6 +3061,21 @@ if(UNIX)
             ${CMAKE_SOURCE_DIR}/scripts/bench_check_cost.py
             $<TARGET_FILE:ironc> --runs 3 --max-ms 250 --ms-per-function 0.12
             --many-methods 2000)
+
+    # Every place where code runs that the code around it cannot see into
+    # (src/analyzer/unseen_code.h, #2219) ends the narrowing of a `var`
+    # parameter and of a field path: one program for each kind of node the
+    # list gives a class that runs code, rejected in the three modes and
+    # accepted without the place. A kind that gains such a class without a
+    # program fails here.
+    add_test(
+        NAME test_unseen_code_places
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/unseen_code_places.py
+            $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}
+    )
+    set_tests_properties(test_unseen_code_places PROPERTIES
+        LABELS "integration" PROCESSORS 4 TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "unseen_code_places OK")
 
     # The checker against existing code: the fixtures written to show a
     # memory error must be rejected as traps.txt says, and every program

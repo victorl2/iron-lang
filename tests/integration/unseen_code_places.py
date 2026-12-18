@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """A program for every place where code runs that the code around it cannot
-see into (src/analyzer/unseen_code.c, #2219).
+see into (src/analyzer/unseen_code.h, #2219).
 
 Two rules of the checker end what a null check found at those places: the
 narrowing of a `var` parameter, which is the caller's variable (#2219), and
 the narrowing of a field path that other code may write (#2080). For every
-kind of node that unseen_code.c gives a class that runs code, PLACES holds
+kind of node that unseen_code.h gives a class that runs code, PLACES holds
 at least one program text that puts a node of that kind between the check
 and the read. Each is tried in both forms (a `var` parameter, a field
 path through a shared handle) and must be
@@ -16,7 +16,7 @@ path through a shared handle) and must be
   - accepted in the three modes once the place is taken out and the rest
     is left as it was, so that the place is what ends the check.
 
-The test fails when unseen_code.c gives such a class to a kind that has no
+The test fails when unseen_code.h gives such a class to a kind that has no
 program here, and when a program here is for a kind that has no such
 class: a new place that runs code comes with its program.
 
@@ -186,10 +186,10 @@ def without(place):
 
 
 def classes(root):
-    src = open(os.path.join(root, 'src', 'analyzer', 'unseen_code.c')).read()
-    found = dict(re.findall(r'\[(IRON_NODE_[A-Z0-9_]+)\]\s*=\s*(IRON_UNSEEN_[A-Z_]+)', src))
+    src = open(os.path.join(root, 'src', 'analyzer', 'unseen_code.h')).read()
+    found = dict(re.findall(r'case (IRON_NODE_[A-Z0-9_]+):\s*return (IRON_UNSEEN_[A-Z_]+);', src))
     if len(found) < 50:
-        sys.exit(f'FAIL: only {len(found)} kinds read from unseen_code.c')
+        sys.exit(f'FAIL: only {len(found)} kinds read from unseen_code.h')
     return found
 
 
@@ -235,11 +235,11 @@ def main():
     fails = []
     for kind, cls in sorted(table.items()):
         if cls in RUNNING and not PLACES.get(kind) and kind not in NO_PROGRAM:
-            fails.append(f'{kind} is {cls} in unseen_code.c and has no program in PLACES')
+            fails.append(f'{kind} is {cls} in unseen_code.h and has no program in PLACES')
     for kind in sorted(PLACES):
         if table.get(kind) not in RUNNING:
             fails.append(f'PLACES has a program for {kind}, which is '
-                         f'{table.get(kind, "not classified")} in unseen_code.c')
+                         f'{table.get(kind, "not classified")} in unseen_code.h')
     work = tempfile.mkdtemp(prefix='unseen_places_')
     for kind, (reason, before, place, code) in sorted(NO_PROGRAM.items()):
         if PLACES.get(kind) or table.get(kind) not in RUNNING:
