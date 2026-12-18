@@ -3827,6 +3827,20 @@ if(Python3_EXECUTABLE)
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             ENVIRONMENT "PF_BORROW_AREAS=elemroute;PF_BORROW_MEMCHECK=1")
     endif()
+    # A loop that no pin protects (#2288): over an array of fixed size or a
+    # bounded vector, emptied or replaced, itself or a place around it, by
+    # a method called through an interface, a function that makes that call
+    # or a function value read out of a field. Adding to the vector or to
+    # the list on the way is a near miss. Seeds of their own.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME prog_fuzz_borrow_elemunpinned
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+                borrow $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_elemunpinned 1 200 -j4
+                --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_elemunpinned_runtime)
+        set_tests_properties(prog_fuzz_borrow_elemunpinned PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            ENVIRONMENT "PF_BORROW_AREAS=elemunpinned;PF_BORROW_MEMCHECK=1")
+    endif()
     # The same with a view (#2204): the loop is over a view of the list (as
     # it is, bound to a `val`, sliced, the read-only form of a writable
     # one), or it is over the list and the element is written through a

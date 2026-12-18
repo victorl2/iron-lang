@@ -46,17 +46,24 @@
 #     (#2261): the loop over an array of fixed size or a bounded vector is
 #     in the function that is given the function value that changes it.
 #     for_element_by_fixed_global_loop_arm is kept in a default build.
+#     for_element_by_interface_bounded_*, _array_*, _fixed_next_round and
+#     for_element_by_function_value_bounded_drained (#2288): a loop over a
+#     bounded vector or an array of fixed size, which no pin protects. The
+#     vector is emptied or loses an element, a place around the array is
+#     given another value or the list on the way to it loses the element,
+#     by a method called through an interface or a function value; or an
+#     element is ended after the round is done with its variable, and the
+#     next round reads it as the loop copied it.
 #   borrow_accept/for_element_near_misses.iron, for_view_near_misses.iron,
 #   for_route_near_misses.iron, for_route_callee_near_misses.iron,
-#   for_fixed_callee_loop_near_misses.iron
+#   for_fixed_callee_loop_near_misses.iron, for_unpinned_near_misses.iron
 #       accepted in the three modes, print their expected output and run
 #       without a memory error or a leak.
 #   borrow_for_element_gaps/*.iron   what the rule does not follow (a
 #       function value that replaces an element of a list behind `self`, a
-#       bounded vector emptied through an interface, a view kept in a
-#       `var`): accepted with strict, and the program reads freed memory.
-#       When one comes to be rejected this fails: move the fixture to
-#       compile_fail/borrow.
+#       view kept in a `var`): accepted with strict, and the program reads
+#       freed memory. When one comes to be rejected this fails: move the
+#       fixture to compile_fail/borrow.
 # Usage: borrow_for_element_memcheck.sh IRONC_BIN TESTS_DIR
 set -uo pipefail
 IRONC="$1"
@@ -112,11 +119,12 @@ for f in "${TESTS}"/compile_fail/borrow/for_element_*.iron; do
         { cat "${work}/${name}.vg"; fail "no failure at run time (exit ${rc}): ${f}"; }
 done
 [ "${always}" -ge 30 ] || fail "only ${always} fixtures that are errors on every build"
-[ "${called}" -ge 38 ] || fail "only ${called} fixtures of a change made by a callee"
+[ "${called}" -ge 59 ] || fail "only ${called} fixtures of a change made by a callee"
 [ "${kept}" -eq 6 ] || fail "${kept} fixtures said to be kept in a default build, expected 6"
 
 for near in for_element_near_misses for_view_near_misses for_route_near_misses \
-            for_route_callee_near_misses for_fixed_callee_loop_near_misses; do
+            for_route_callee_near_misses for_fixed_callee_loop_near_misses \
+            for_unpinned_near_misses; do
     f="${TESTS}/integration/borrow_accept/${near}.iron"
     [ -f "${f}" ] || fail "missing fixture: ${f}"
     for mode in "" "--borrow-check=on" "--borrow-check=strict"; do

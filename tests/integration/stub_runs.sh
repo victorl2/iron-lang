@@ -67,6 +67,72 @@ pub func grow_or_set(var xs: [String], yes: Bool) {
     }
     xs[0] = "replaced by the library, long enough for the heap"
 }
+-- Keeps the one it is given and runs the one it kept before (#2288).
+pub func swap_run(f: func() -> Void) {
+    val old = kept
+    kept = f
+    old()
+}
+-- A list behind a handle the library kept, and a function that replaces
+-- an element of it; its list of changes cannot be written (it also assigns
+-- the function it keeps) (#2288).
+pub object Board {
+    pub var lines: [String]
+    pub var pair: [String; 2]
+    pub init() {
+        self.lines = ["board one long enough for the heap", "board two long enough for the heap"]
+        self.pair = ["pair one long enough for the heap", "pair two long enough for the heap"]
+    }
+}
+var board: shared Board = shared Board()
+pub func hold_board(b: shared Board) { board = b }
+pub func wipe_board() {
+    board.lines[0] = "replaced by the library, long enough for the heap"
+    kept = kept
+}
+-- Replaces an element of the fixed array behind the handle. The type in
+-- its list of changes is `[String; 2]`, as a consumer's checker sees it,
+-- though the backend holds it as `[String; <=2]` by the time the stub is
+-- written (#2288).
+pub func set_pair() { board.pair[1] = "replaced by the library, long enough for the heap" }
+-- Adds to a bounded vector it is given, or empties it (#2288).
+pub func add_one(var bv: [String; <=4]) {
+    if bv.len() < 4 { bv.push("added by the library, long enough for the heap") }
+}
+pub func drain(var bv: [String; <=4]) { bv.clear() }
+-- More places under the vector it adds to than a list of changes keeps: 65
+-- places behind lists stored in the element, which the variable of a loop
+-- does not hold (it has the header of such a list and reads its buffer
+-- where it is), and then a String, which it does (#2288).
+pub object Leaf {
+    pub var a: String
+    pub var b: String
+    pub var c: String
+    pub var d: String
+    pub var e: String
+    pub init() {
+        self.a = "leaf a long enough for the heap"
+        self.b = "leaf b long enough for the heap"
+        self.c = "leaf c long enough for the heap"
+        self.d = "leaf d long enough for the heap"
+        self.e = "leaf e long enough for the heap"
+    }
+}
+pub object Wide {
+WIDE_FIELDS
+    pub var label: String
+    pub init() {
+WIDE_INITS
+        self.label = "wide label long enough for the heap"
+    }
+}
+pub func churn(var rows: [Wide; <=4], yes: Bool) {
+    if yes {
+        if rows.len() < 4 { rows.push(Wide()) }
+    }
+WIDE_WRITES
+    rows[0].label = "replaced by the library, long enough for the heap"
+}
 -- Does nothing with it.
 pub func ignore(f: func() -> Void) { fired = fired + 1 }
 -- Calls it in a loop over a list it is given.
@@ -96,6 +162,21 @@ pub object Shelf {
     pub func skip(f: func() -> Void) { fired = fired + 1 }
 }
 IRON
+{
+    fields=""; inits=""; writes=""
+    for i in $(seq 1 13); do
+        fields="${fields}    pub var t${i}: [Leaf]\n"
+        inits="${inits}        self.t${i} = [Leaf()]\n"
+        for part in a b c d e; do
+            writes="${writes}    rows[0].t${i}[0].${part} = \"another tag long enough for the heap\"\n"
+        done
+    done
+    awk -v f="${fields}" -v i="${inits}" -v w="${writes}" '
+        $0 == "WIDE_FIELDS" { printf "%s", f; next }
+        $0 == "WIDE_INITS" { printf "%s", i; next }
+        $0 == "WIDE_WRITES" { printf "%s", w; next }
+        { print }' src/lib.iron > src/lib.iron.new && mv src/lib.iron.new src/lib.iron
+}
 iron build > build.log 2>&1 || { cat build.log; fail "library build"; }
 STUB="${WORK}/lib/target/runs.iron-stub"
 [ -f "${STUB}" ] || fail "no stub"
@@ -118,13 +199,26 @@ expect_line 'pub func via_iface(r: Runner, f: func() -> Void) {' '//iron:summary
 expect_line '    pub func run(f: func() -> Void) {' '//iron:summary calls(f)'
 grep -B4 -F 'pub func keep_only(f: func() -> Void) {' "${STUB}" | grep -q 'calls(f)' &&
     fail "keep_only states calls(f)"
-expect_line 'pub func keep_only(f: func() -> Void) {' '//iron:changes all'
-expect_line 'pub func keep_and_set(var xs: [String], f: func() -> Void) {' '//iron:changes all'
+# What a list that cannot be written says after `all` (#2288): what the
+# function changes far from what it is given.
+expect_line 'pub func keep_only(f: func() -> Void) {' '//iron:changes all global(kept){}* blocks'
+expect_line 'pub func keep_and_set(var xs: [String], f: func() -> Void) {' '//iron:changes all global(kept){}* blocks'
+expect_line 'pub func swap_run(f: func() -> Void) {' '//iron:changes all blocks global(kept){}* runs'
+expect_line 'pub func wipe_board() {' \
+    '//iron:changes all handle{Board}{shared Board}.lines{[String]}[] global(kept){}* blocks'
+expect_line 'pub func set_pair() {' '//iron:changes handle{Board}{shared Board}.pair{[String; 2]}[]'
+expect_line 'pub func add_one(var bv: [String; <=4]) {' '//iron:changes param(0){[String; <=4]}+'
+expect_line 'pub func drain(var bv: [String; <=4]) {' '//iron:changes param(0){[String; <=4]}'
+grep -B4 -F 'pub func churn(var rows: [Wide; <=4], yes: Bool) {' "${STUB}" | grep -q '^//iron:changes param(0){\[Wide; <=4\]}\* ' ||
+    { grep -B4 -F 'pub func churn(' "${STUB}" | cut -c1-200; fail "churn does not state \`param(0){[Wide; <=4]}*\`"; }
 grep -B4 -F 'pub func ignore(f: func() -> Void) {' "${STUB}" | grep -q 'calls(f)' &&
     fail "ignore states calls(f)"
 
 cat > pre.iron <<'IRON'
 var names: [String] = ["name one long enough for the heap", "name two long enough for the heap"]
+var few: [String; <=4] = ["few one long enough for the heap", "few two long enough for the heap"]
+var rows: [Wide; <=4] = [Wide(), Wide()]
+func redo() { names[0] = "replaced by the program, long enough for the heap" }
 func clear_names() { names = [] }
 func grow() { names.push("another name long enough for the heap") }
 func calm() { println("{names.len()}") }
@@ -342,7 +436,7 @@ both all_given_the_list E0377 no-trap <<'IRON'
 IRON
 expect_line 'pub func set_first(var xs: [String]) {' '//iron:changes param(0){[String]}[]'
 expect_line 'pub func grow_or_set(var xs: [String], yes: Bool) {' \
-    '//iron:changes param(0){[String]} param(0){[String]}[]'
+    '//iron:changes param(0){[String]}+ param(0){[String]}[]'
 # A library function that states the element it replaces, alone and under
 # the list it may add to (#2135).
 both element_stated E0377 no-trap <<'IRON'
@@ -407,6 +501,87 @@ both library_loop_reads ok <<'IRON'
     each(names, func(s: String) { calm() })
     println("{names.len()}")
 IRON
+
+# What the stub states after `all` (#2288). A function the library kept and
+# runs in a later call: `runs`.
+both kept_run_later E0377 no-trap <<'IRON'
+    keep_only(redo)
+    for s in names {
+        swap_run(calm)
+        println(s)
+    }
+IRON
+both kept_run_after_the_loop ok <<'IRON'
+    keep_only(redo)
+    for s in names {
+        println(s)
+    }
+    swap_run(calm)
+IRON
+# An element replaced through a handle the library kept.
+both kept_handle E0377 no-trap <<'IRON'
+    val b = shared Board()
+    hold_board(b)
+    for s in b.lines {
+        wipe_board()
+        println(s)
+    }
+IRON
+both kept_handle_other_list ok <<'IRON'
+    val b = shared Board()
+    hold_board(b)
+    for s in names {
+        wipe_board()
+        println(s)
+    }
+IRON
+# An element of a fixed array replaced through the handle: the type the
+# stub names is the fixed array, not the bounded vector the backend made
+# of it.
+both kept_handle_fixed_array E0377 no-trap <<'IRON'
+    val b = shared Board()
+    hold_board(b)
+    for s in b.pair {
+        set_pair()
+        println(s)
+    }
+IRON
+# A bounded vector the library adds to (`+`) or empties.
+both bounded_added_to ok <<'IRON'
+    for s in few {
+        add_one(few)
+        println(s)
+    }
+IRON
+both bounded_emptied E0377 no-trap <<'IRON'
+    for s in few {
+        drain(few)
+        println(s)
+    }
+IRON
+# More places under the list than its list of changes keeps: `*`.
+both more_than_the_list_keeps E0377 no-trap <<'IRON'
+    for r in rows {
+        churn(rows, false)
+        println(r.label)
+    }
+IRON
+# Without the word the same program is accepted: the vector is added to,
+# and the places the list still names lie behind lists the variable does
+# not hold.
+sed 's|^\(//iron:changes param(0){\[Wide; <=4\]}\)\*|\1+|' "${STUB}" > nostar.iron-stub
+cmp -s "${STUB}" nostar.iron-stub && fail "no \`*\` to take out of the line of churn"
+pack nostar.iron-stub more_than_the_list_keeps
+"${IRONC}" check --borrow-check=strict --packed-source package.iron > check.log 2>&1 ||
+    { cat check.log; fail "the line of churn without \`*\`: rejected, so the case does not test the word"; }
+
+# A stub of format 8 has `all` alone, which does not say what the function
+# changes far from what it is given: anything (#2288).
+sed -e 's/^-- iron-stub-borrow: 9$/-- iron-stub-borrow: 8/' \
+    -e 's|^\( *//iron:changes all\) [^l].*$|\1|' "${STUB}" > format8.iron-stub
+pack format8.iron-stub kept_run_later
+"${IRONC}" check --packed-source package.iron > check.log 2>&1 && fail "format 8, a kept function run later: accepted"
+grep -q '^error\[E0377\]' check.log || { cat check.log; fail "format 8, a kept function run later: not E0377"; }
 
 # A stub that does not state what a function changes (#2135): the function
 # may change anything, the element the loop variable reads too.

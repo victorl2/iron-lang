@@ -1,0 +1,21 @@
+-- B3 (#2288): a bounded vector emptied by a function value read out of a
+-- field.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var bv: [String; <=4] = [name(1), name(2)]
+func drain() {
+    bv.clear()
+}
+object Hook {
+    var f: func() -> Void
+    init(f: func() -> Void) {
+        self.f = f
+    }
+}
+//iron:borrow
+func main() {
+    val h = Hook(drain)
+    for s in bv {
+        h.f()
+        println(s.upper())
+    }
+}

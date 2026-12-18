@@ -147,6 +147,10 @@ typedef struct Iron_Type {
              * Three states: dynamic (size=-1, is_bounded=false), strict (size>=0, is_bounded=false),
              * bounded (size>=0, is_bounded=true). */
             bool                       is_bounded;
+            /* A [T; N] the backend now holds as [T; <=N] (see
+             * iron_type_fixed_arrays_as_bounded). Only the stub writer reads
+             * it, to spell the type as the checker of a consumer will see it. */
+            bool                       was_fixed;
         } array;
 
         /* IRON_TYPE_VIEW: a borrowed window onto contiguous elements (a
@@ -251,6 +255,11 @@ Iron_Type *iron_type_make_array(Iron_Arena *a, Iron_Type *elem, int size, bool i
  * either. */
 void iron_type_track_fixed_arrays(void);
 void iron_type_fixed_arrays_as_bounded(void);
+
+/* iron_type_to_string as the checker saw the type: a [T; N] that the backend
+ * turned into [T; <=N] is spelled `[T; N]` again, at any depth. A library stub
+ * names types for a consumer's checker, to which the two are different types. */
+const char *iron_type_to_string_as_checked(const Iron_Type *t, Iron_Arena *a);
 
 /* Construct an object type backed by a declaration node */
 Iron_Type *iron_type_make_object(Iron_Arena *a, struct Iron_ObjectDecl *decl);

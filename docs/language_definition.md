@@ -5684,7 +5684,11 @@ loop it views its element, and where borrow checking is on it is `E0377`
 when a call that may change that element is followed, in the same round,
 by a read of the variable, when the variable is lent to that call, or
 when a task reads it. A variable that is read before the call and not
-after it is accepted: the next round reads its own element. What such a
+after it is accepted: the next round reads its own element. A loop over an
+array of fixed size or a bounded vector is the exception: it walks the
+elements as they were when it started, so there such a call is `E0377`
+whenever another round of the loop may follow it, read or not. Leaving
+the loop right after the call (`break`, `return`) is accepted. What such a
 call may change:
 
 - a call through an interface, what any method of the program that
@@ -5700,7 +5704,12 @@ call may change:
 Only a change that reaches the element counts here (the element, a part
 of it, a list stored in it, an array of fixed size replaced as a whole).
 The list itself added to or removed from by such code is stopped by the
-run-time check of the loop.
+run-time check of the loop. An array of fixed size and a bounded vector
+have no such check. For a loop over one, a change of the vector, or of a
+place it is stored in (the object that holds it given another value, the
+list on the way to it emptied), counts as a change of the element, unless
+it only adds to a list: `push` and `insert` on the bounded vector itself,
+or on a list on the way to it, release nothing the loop reads.
 
 A view is a view of a list, and both rules of this section see the list
 through it. A loop over `xs.view()`, `xs.view_mut()`, a slice of one, a
@@ -7630,6 +7639,22 @@ stub, `__iron_changes_types_<package>`, which the program's build resolves
 like any declaration; nothing calls it and no code is made for it. A
 private type named only there is declared in the stub like the others.
 
+<!-- unreleased -->
+After the steps of a place may stand `*`, when the function may change
+anything under the place, and `+`, when the place is a list that the
+function only adds to (`push`, `insert`), which releases no element of it.
+A line that starts with `all` goes on with the items above for what the
+function changes far from what a call gives it: through a pointer or a
+handle it kept, in a global of the library, by running a function it kept
+(`runs`), in the methods and blocks of the program (`calls`, `blocks`). A
+global whose types the stub cannot write is `global(NAME){}*`. `unlisted`
+after them says that the function changes more of that kind than the line
+lists; without it, a function whose line is `all` changes what it is
+given, what the items name, and nothing else. A stub written before these
+items (borrow format 8 and older) says `all` alone, which is read as
+`all unlisted`: rebuild the library.
+<!-- /unreleased -->
+
 What the `drop` and `copy` blocks of the library change, those of its
 private types included, is stated once more at the start of the stub, above
 a function without `pub` named `__iron_changes_blocks_<package>`: a program
@@ -8329,7 +8354,7 @@ and the file is committed with the code. Nobody writes it by hand.
 ```text
 # Borrow-check contracts of the public functions of this package (manual 6.9.17).
 # Written by `iron check --update-contracts`: commit it with the code, do not edit it.
-format 8
+format 9
 rules 156
 
 Slot.init() verified full

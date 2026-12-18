@@ -1,0 +1,26 @@
+-- B3 (#2288): an element of an array of fixed size replaced by a method
+-- called through an interface after the round is done with its variable.
+-- The loop walks the bytes it copied when it started: the next round reads
+-- the element that was released.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Change {
+    func go() -> Void
+}
+var arr: [String; 2] = [name(1), name(2)]
+object Drain impl Change {
+    var k: Int
+    init() {
+        self.k = 1
+    }
+    func go() -> Void {
+        arr[1] = name(9)
+    }
+}
+//iron:borrow
+func main() {
+    var c: Change = Drain()
+    for s in arr {
+        println(s.upper())
+        c.go()
+    }
+}

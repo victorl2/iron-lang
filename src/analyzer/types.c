@@ -216,6 +216,7 @@ Iron_Type *iron_type_make_func(Iron_Arena *a, Iron_Type **params, int count, Iro
 /* Fixed-size array tracking (see types.h): 0 = off, 1 = recording the
  * [T; N] types the checker creates, 2 = rewritten, new ones are bounded. */
 static int         g_fixed_mode = 0;
+static bool        g_spell_fixed = false;
 static Iron_Type **g_fixed_types = NULL;
 static size_t      g_fixed_count = 0, g_fixed_cap = 0;
 
@@ -231,7 +232,10 @@ void iron_type_track_fixed_arrays(void) {
 void iron_type_fixed_arrays_as_bounded(void) {
     for (size_t i = 0; i < g_fixed_count; i++) {
         Iron_Type *t = g_fixed_types[i];
-        if (t->kind == IRON_TYPE_ARRAY && t->array.size >= 0) t->array.is_bounded = true;
+        if (t->kind == IRON_TYPE_ARRAY && t->array.size >= 0) {
+            t->array.is_bounded = true;
+            t->array.was_fixed = true;
+        }
     }
     free(g_fixed_types);
     g_fixed_types = NULL;
@@ -247,6 +251,7 @@ Iron_Type *iron_type_make_array(Iron_Arena *a, Iron_Type *elem, int size, bool i
     if (size >= 0 && !is_bounded) {
         if (g_fixed_mode == 2) {
             is_bounded = true;
+            t->array.was_fixed = true;
         } else if (g_fixed_mode == 1) {
             if (g_fixed_count == g_fixed_cap) {
                 size_t ncap = g_fixed_cap ? g_fixed_cap * 2 : 64;
@@ -653,7 +658,7 @@ static const char *type_spelling(const Iron_Type *t, Iron_Arena *a, bool abi) {
                 snprintf(buf, buf_size, "[%s, align: %u]", elem, (unsigned)t->array.storage_align);
             } else if (t->array.size < 0) {
                 snprintf(buf, buf_size, "[%s]", elem);
-            } else if (t->array.is_bounded) {
+            } else if (t->array.is_bounded && !(g_spell_fixed && t->array.was_fixed)) {
                 /* Phase 23 VEC: emit `[T; <=N]` form for bounded vector (Pitfall 6). */
                 snprintf(buf, buf_size, "[%s; <=%d]", elem, t->array.size);
             } else {
@@ -768,6 +773,14 @@ static const char *type_spelling(const Iron_Type *t, Iron_Arena *a, bool abi) {
 
 const char *iron_type_to_string(const Iron_Type *t, Iron_Arena *a) {
     return type_spelling(t, a, false);
+}
+
+const char *iron_type_to_string_as_checked(const Iron_Type *t, Iron_Arena *a) {
+    bool was = g_spell_fixed;
+    g_spell_fixed = true;
+    const char *text = iron_type_to_string(t, a);
+    g_spell_fixed = was;
+    return text;
 }
 
 const char *iron_type_for_mangling(const Iron_Type *t, Iron_Arena *a) {

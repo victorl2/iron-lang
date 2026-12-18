@@ -1,0 +1,32 @@
+-- B3 (#2288): the list on the way to an array of fixed size loses the
+-- element the array is in, by a method called through an interface.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Change {
+    func go() -> Void
+}
+object Crate {
+    var arr: [String; 2]
+    var bv: [String; <=4]
+    init(i: Int) {
+        self.arr = [name(i), name(i + 1)]
+        self.bv = [name(i + 2), name(i + 3)]
+    }
+}
+var cratees: [Crate] = [Crate(1), Crate(5)]
+object Drain impl Change {
+    var k: Int
+    init() {
+        self.k = 1
+    }
+    func go() -> Void {
+        cratees.clear()
+    }
+}
+//iron:borrow
+func main() {
+    var c: Change = Drain()
+    for s in cratees[0].arr {
+        c.go()
+        println(s.upper())
+    }
+}

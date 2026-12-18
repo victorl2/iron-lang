@@ -1,0 +1,33 @@
+-- B3 (#2288): the object an array of fixed size is stored in is given
+-- another value by a method called through an interface. Nothing pins the
+-- array, and the elements the loop reads end with the old object.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Change {
+    func go() -> Void
+}
+object Crate {
+    var arr: [String; 2]
+    var bv: [String; <=4]
+    init(i: Int) {
+        self.arr = [name(i), name(i + 1)]
+        self.bv = [name(i + 2), name(i + 3)]
+    }
+}
+var crate: Crate = Crate(1)
+object Drain impl Change {
+    var k: Int
+    init() {
+        self.k = 1
+    }
+    func go() -> Void {
+        crate = Crate(7)
+    }
+}
+//iron:borrow
+func main() {
+    var c: Change = Drain()
+    for s in crate.arr {
+        c.go()
+        println(s.upper())
+    }
+}
