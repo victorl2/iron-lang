@@ -9057,7 +9057,7 @@ static EscSummary *var_gen_summaries(IronLIR_Module *module) {
 static const char *round_hold_glue(IronLIR_Func *fn, IronLIR_Instr *in) {
     if (in->kind != IRON_LIR_CALL || in->call.func_decl) return NULL;
     const char *n = call_callee_name(fn, in);
-    if (n && strcmp(n, "$round_hold") == 0 && in->call.arg_count == 2) return n;
+    if (n && strcmp(n, "$round_hold") == 0 && in->call.arg_count == 3) return n;
     if (n && strcmp(n, "$round_unhold") == 0 && in->call.arg_count == 1) return n;
     return NULL;
 }

@@ -340,18 +340,14 @@ static bool emit_split_read_copies(EmitCtx *ctx, IronLIR_Instr *get, const char 
            iface_variant_is_indirect(ctx, iface_c, impl->type_name);
 }
 
-/* Whether the loop of the element read `get` has a slot for such a copy:
- * some implementor of `entry` is kept in its column. */
+/* Whether the hold of the round that reads the element `get` is told what
+ * the variable reads (`_fcp<id>`, `_fcn<id>`): the copy of an implementor
+ * kept in its column, or the variable's own bytes for an implementor that
+ * lies in the interface value (#2327). */
 static bool emit_split_round_slot(EmitCtx *ctx, IronLIR_Instr *get, const char *iface_c,
                                   Iron_IfaceEntry *entry) {
-    if (!get || get->kind != IRON_LIR_GET_INDEX || !get->index.for_element_copy || !entry ||
-        !emit_iface_elements_assigned(ctx, iface_c))
-        return false;
-    for (int j = 0; j < entry->impl_count; j++)
-        if (entry->impls[j].is_alive &&
-            iface_variant_is_indirect(ctx, iface_c, entry->impls[j].type_name))
-            return true;
-    return false;
+    return get && get->kind == IRON_LIR_GET_INDEX && get->index.for_element_copy && entry &&
+           emit_iface_elements_assigned(ctx, iface_c);
 }
 
 /* `<value> = <the interface value of the copy of `elem`>;`, and the copy
@@ -410,10 +406,18 @@ static void emit_split_read_copy_slots(Iron_StrBuf *sb, EmitCtx *ctx, IronLIR_Fu
                                     emit_c_user_identifier(impl->type_name, ctx->arena));
             }
             if (open)
-                iron_strbuf_appendf(sb, " } _fc%u; void *_fcp%u = NULL; size_t _fcn%u = 0; "
-                                        "(void)_fc%u; (void)_fcp%u; (void)_fcn%u;\n",
-                                    (unsigned)in->id, (unsigned)in->id, (unsigned)in->id,
-                                    (unsigned)in->id, (unsigned)in->id, (unsigned)in->id);
+                iron_strbuf_appendf(sb, " } _fc%u; (void)_fc%u;\n", (unsigned)in->id, (unsigned)in->id);
+            /* What the hold of the round is told the variable reads: the
+             * copy above, or the variable's own bytes (`_fcp` is NULL and
+             * `_fcn` their size) for an implementor that lies in the
+             * interface value (#2327). */
+            if (entry) {
+                emit_indent(sb, 1);
+                iron_strbuf_appendf(sb, "void *_fcp%u = NULL; size_t _fcn%u = 0; "
+                                        "(void)_fcp%u; (void)_fcn%u;\n",
+                                    (unsigned)in->id, (unsigned)in->id,
+                                    (unsigned)in->id, (unsigned)in->id);
+            }
         }
     }
 }
@@ -2515,7 +2519,7 @@ static void emit_note_round_keys(EmitCtx *ctx, IronLIR_Func *fn) {
         IronLIR_Block *blk = fn->blocks[bi];
         for (int ii = 0; ii < blk->instr_count; ii++) {
             IronLIR_Instr *in = blk->instrs[ii];
-            if (in->kind != IRON_LIR_CALL || in->call.func_decl || in->call.arg_count != 2) continue;
+            if (in->kind != IRON_LIR_CALL || in->call.func_decl || in->call.arg_count != 3) continue;
             IronLIR_Instr *ref = emit_def_instr(fn, in->call.func_ptr);
             if (!ref || ref->kind != IRON_LIR_FUNC_REF || !ref->func_ref.func_name ||
                 strcmp(ref->func_ref.func_name, "$round_hold") != 0)
@@ -6600,9 +6604,22 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                         emit_indent(sb, ind + 1);
                         iron_strbuf_appendf(sb, "case %d: {\n", impl2->tag);
                         if (emit_split_round_slot(ctx, instr, sp_iface, sp_entry)) {
-                            /* (No copy of this round yet: emit_split_read_copy.) */
+                            /* (No copy of this round yet: emit_split_read_copy.)
+                             * An implementor that lies in the interface
+                             * value is the variable's own bytes, which the
+                             * hold of the round is told of by their size
+                             * (#2327). One kept by column or with fields
+                             * left out has no address a method changes it
+                             * at, and is not lent by position. */
                             emit_indent(sb, ind + 2);
-                            iron_strbuf_appendf(sb, "_fcp%u = NULL;\n", (unsigned)instr->id);
+                            iron_strbuf_appendf(sb, "_fcp%u = NULL; _fcn%u = ", (unsigned)instr->id,
+                                                (unsigned)instr->id);
+                            if (!el_soa && !el_reduced &&
+                                !iface_variant_is_indirect(ctx, sp_iface, impl2->type_name))
+                                iron_strbuf_appendf(sb, "sizeof(%s);\n",
+                                                    emit_mangle_name(impl2->type_name, ctx->arena));
+                            else
+                                iron_strbuf_appendf(sb, "0;\n");
                         }
                         if (el_soa && impl2->decl) {
                             const char *im2 = emit_mangle_name(impl2->type_name, ctx->arena);
@@ -7246,7 +7263,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                  * slot names the round. An interface none of whose
                  * implementors owns anything needs no hold. */
                 bool hold = gname[7] == 'h';
-                if (instr->call.arg_count != (hold ? 2 : 1)) break;
+                if (instr->call.arg_count != (hold ? 3 : 1)) break;
                 IronLIR_ValueId ka = instr->call.args[hold ? 1 : 0];
                 IronLIR_Instr *kin = emit_def_instr(fn, ka);
                 Iron_Type *kt = (kin && kin->kind == IRON_LIR_ALLOCA) ? kin->alloca.alloc_type : NULL;
@@ -7272,6 +7289,16 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                      * implementor kept in its column (iron_round_hold). */
                     bool slot = emit_split_round_slot(ctx, el, kc,
                                                       iron_iface_lookup(ctx->iface_reg, kt->interface.decl->name));
+                    /* An implementor that lies in the interface value is
+                     * read from the variable itself: the hold is told of
+                     * its bytes there (#2327). */
+                    if (slot) {
+                        iron_strbuf_appendf(sb, "if (!_fcp%u && _fcn%u) _fcp%u = (void *)&((%s *)",
+                                            (unsigned)el->id, (unsigned)el->id, (unsigned)el->id, kc);
+                        emit_receiver_addr(sb, fn, ctx, instr->call.args[2], ctx->current_block_id);
+                        iron_strbuf_appendf(sb, ")->data;\n");
+                        emit_indent(sb, ind);
+                    }
                     iron_strbuf_appendf(sb, "iron_round_hold((const void *)&(");
                     emit_expr_to_buf(sb, el->index.array, fn, ctx, ctx->current_block_id, 0);
                     iron_strbuf_appendf(sb, ")._order[");
