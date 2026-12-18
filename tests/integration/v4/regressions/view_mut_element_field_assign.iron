@@ -1,0 +1,79 @@
+-- A field of an element assigned through a writable view is stored in the
+-- element the view names (#2296). The store went into a loaded copy of the
+-- element: the element kept the value that had just been released and the
+-- new one leaked. Here a String, a field of a field, an object, a count and
+-- a compound assignment, through a view of a list, a slice of it, a view
+-- parameter, a view of an array of fixed size and of a list in a field; the
+-- index is evaluated once.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Inner {
+    var tag: String
+    var n: Int
+    init(t: String, n: Int) {
+        self.tag = t
+        self.n = n
+    }
+}
+object In {
+    var label: String
+    var inner: Inner
+    var items: [String]
+    var count: Int
+    init(i: Int) {
+        self.label = name(i)
+        self.inner = Inner(name(i + 100), i)
+        self.items = [name(i + 200)]
+        self.count = i
+    }
+    func rename(s: String) { self.label = s }
+}
+object Holder {
+    var cells: [In]
+    init() { self.cells = [In(5), In(6)] }
+}
+func through(m: ViewMut[In], i: Int) {
+    m[i].count += 5
+}
+func show(v: View[In]) {
+    for x in v {
+        println("{x.label} | {x.inner.tag} {x.inner.n} | {x.items.len()} {x.items[0]} | {x.count}")
+    }
+}
+func next(k: Int) -> Int {
+    println("next {k}")
+    return k
+}
+func main() {
+    var gs = [In(1), In(2)]
+    val m = gs.view_mut()
+    m[0].label = name(8)
+    m[1].inner.tag = name(9)
+    m[1].inner.n = 77
+    m[0].count = 41
+    m[0].count += 1
+    m[0].inner = Inner(name(12), 12)
+    m[next(1)].label = name(13)
+    show(gs)
+    through(m, 0)
+    through(m.slice(1, 2), 0)
+    show(gs)
+    var fixed: [In; 2] = [In(3), In(4)]
+    val fm = fixed.view_mut()
+    fm[1].label = name(14)
+    fm[0].inner.tag = name(15)
+    through(fm, 1)
+    show(fixed)
+    var h = Holder()
+    val hm = h.cells.view_mut()
+    hm[0].label = name(16)
+    show(h.cells)
+    var ints = [1, 2, 3]
+    val im = ints.view_mut()
+    im[1] = 20
+    im[2] += 5
+    println("{ints[0]} {ints[1]} {ints[2]}")
+    var strs = [name(1), name(2)]
+    val sm = strs.view_mut()
+    sm[0] = name(30)
+    println(strs[0])
+}

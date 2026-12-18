@@ -1,0 +1,62 @@
+-- As view_mut_element_field_assign (#2296): a field of interface type and a
+-- nullable field of the element, through a view, a slice of it and a slice
+-- made in the statement.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Named {
+    readonly func title() -> String
+}
+object A impl Named {
+    var label: String
+    init(i: Int) { self.label = name(i) }
+    readonly func title() -> String { return self.label }
+}
+object B impl Named {
+    var label: String
+    var extra: [String]
+    init(i: Int) {
+        self.label = name(i)
+        self.extra = [name(i + 1)]
+    }
+    readonly func title() -> String { return "{self.label} {self.extra.len()}" }
+}
+object Slot {
+    var a: A?
+    var who: Named
+    init(i: Int) {
+        self.a = A(i)
+        self.who = B(i)
+    }
+}
+func main() {
+    var ss = [Slot(1), Slot(2), Slot(3)]
+    val m = ss.view_mut()
+    m[0].a = A(10)
+    m[1].a = null
+    m[2].who = A(11)
+    val a0 = m[0].a
+    if a0 != null { println(a0.label) }
+    for s in ss {
+        val a = s.a
+        if a != null { println("{a.label} {s.who.title()}") } else { println("none {s.who.title()}") }
+    }
+    val tail = m.slice(1, 3)
+    tail[0].who = B(20)
+    tail[1].a = A(21)
+    for s in ss.view() {
+        val a = s.a
+        if a != null { println("{a.label} {s.who.title()}") } else { println("none {s.who.title()}") }
+    }
+    m.slice(0, 2)[1].a = null
+    m[0].a = null
+    for s in ss {
+        val a = s.a
+        if a != null { println(a.label) } else { println("none") }
+    }
+    for s in ss { println(s.who.title()) }
+    var i = 0
+    while i < m.len() {
+        m[i].who = B(50 + i)
+        i += 1
+    }
+    for s in m { println(s.who.title()) }
+}
