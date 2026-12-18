@@ -1,0 +1,24 @@
+-- B3 (#2228): a view read after a function changed what it is a view of.
+-- Here the callee gives a view of a global to the closure it is given, and
+-- the closure takes a view of a list in one of its elements and reads it
+-- after it called a function that adds to that list.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object G {
+    var list: [String]
+    init(i: Int) { self.list = [name(i)] }
+}
+var gs: [G] = [G(1), G(2)]
+func grow_inner() {
+    for i in range(100) { gs[0].list.push(name(i)) }
+}
+func give(g: func(View[G]) -> Void) {
+    g(gs.view())
+}
+//iron:borrow
+func main() {
+    give(func(v: View[G]) {
+        val w = v[0].list.view()
+        grow_inner()
+        println(w[0].upper())
+    })
+}

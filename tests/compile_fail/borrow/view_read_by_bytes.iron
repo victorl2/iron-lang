@@ -1,0 +1,12 @@
+-- B3 (#2228): a view read after a function changed what it is a view of.
+-- Here the bytes of a global String that a function assigns: the text the view
+-- points into is given back.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var text: String = name(3)
+func retext() { text = name(4) }
+//iron:borrow
+func main() {
+    val b = text.bytes()
+    retext()
+    println("{b[0]}")
+}

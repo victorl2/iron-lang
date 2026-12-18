@@ -1,0 +1,24 @@
+-- B3 (#2228): a view read after a function changed what it is a view of.
+-- Here the list is added to by the `drop` block of a value that ends in the
+-- function that is called.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xs: [String] = [name(1), name(2)]
+var ys: [String] = [name(3), name(4)]
+func grow() {
+    for i in range(100) { xs.push(name(i)) }
+}
+object Guard {
+    var n: Int
+    init(n: Int) { self.n = n }
+    drop { grow() }
+}
+func scoped() {
+    val g = Guard(1)
+    println("{g.n}")
+}
+//iron:borrow
+func main() {
+    val v = xs.view()
+    scoped()
+    println(v[0].upper())
+}

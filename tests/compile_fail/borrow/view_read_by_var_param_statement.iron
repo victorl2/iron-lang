@@ -1,0 +1,15 @@
+-- B3 (#2228): a view read after a function changed what it is a view of.
+-- Here a function that takes a view of a global, adds to the list it has through
+-- a `var` parameter and reads the view: the call that gives it that global
+-- for the parameter knows.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xs: [String] = [name(1), name(2)]
+func f(var l: [String]) {
+    val v = xs.view()
+    for i in range(100) { l.push(name(i)) }
+    println(v[0].upper())
+}
+//iron:borrow
+func main() {
+    f(xs)
+}

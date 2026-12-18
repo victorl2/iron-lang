@@ -1232,9 +1232,27 @@ void test_view_near_misses(void) {
     expect_verified(VIEWS "func f() {\n    vwalk(vother.view())\n}\n");
     expect_verified(VIEWS "func f() {\n    var ys = [1, 2, 3]\n    val m = ys.view_mut()\n"
                           "    for x in m {\n        m[0] = x\n    }\n}\n");
-    /* Not followed: a `var` view that is assigned (BORROW-CHECK.md). */
-    expect_verified(VIEWS "func f() {\n    var v = vother.view()\n    v = vg.view()\n"
-                          "    for x in v {\n        vgrow()\n    }\n}\n");
+}
+
+/* ── A view is held until it is last read (#2228) ────────────────────────── */
+
+void test_view_read_after_a_callee_changed_its_list(void) {
+    const char *msg = "cannot call `vgrow`, which adds to or removes from `vg`, while a view "
+                      "of it is in use";
+    expect_b3(VIEWS "func f() -> Int {\n    val v = vg.view()\n    vgrow()\n"
+                    "    return v[0]\n}\n", msg);
+    /* A `var` view that is assigned is no name of one list for the loop
+     * (BORROW-CHECK.md), and is held as the view it is: the next round
+     * reads it. */
+    expect_b3(VIEWS "func f() {\n    var v = vother.view()\n    v = vg.view()\n"
+                    "    for x in v {\n        vgrow()\n    }\n}\n", msg);
+    /* Read before the call only; a view of another list. */
+    expect_verified(VIEWS "func f() -> Int {\n    val v = vg.view()\n    val x = v[0]\n"
+                          "    vgrow()\n    return x\n}\n");
+    expect_verified(VIEWS "func f() -> Int {\n    val v = vg.view()\n    vgrow_other()\n"
+                          "    return v[0]\n}\n");
+    expect_verified(VIEWS "func f() -> Int {\n    var v = vg.view()\n    v = vother.view()\n"
+                          "    vgrow()\n    return v[0]\n}\n");
 }
 
 int main(void) {
@@ -1290,5 +1308,6 @@ int main(void) {
     RUN_TEST(test_loop_over_a_view_holds_the_list);
     RUN_TEST(test_callee_loops_over_the_view_it_is_given);
     RUN_TEST(test_view_near_misses);
+    RUN_TEST(test_view_read_after_a_callee_changed_its_list);
     return UNITY_END();
 }

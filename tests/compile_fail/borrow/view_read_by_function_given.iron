@@ -1,0 +1,16 @@
+-- B3 (#2228): a view read after a function changed what it is a view of.
+-- Here the function that adds to the list is given by name to a function that
+-- runs it.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xs: [String] = [name(1), name(2)]
+var ys: [String] = [name(3), name(4)]
+func grow() {
+    for i in range(100) { xs.push(name(i)) }
+}
+func apply(f: func() -> Void) { f() }
+//iron:borrow
+func main() {
+    val v = xs.view()
+    apply(grow)
+    println(v[0].upper())
+}

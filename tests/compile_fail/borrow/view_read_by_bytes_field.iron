@@ -1,0 +1,20 @@
+-- B3 (#2228): a view read after a function changed what it is a view of.
+-- Here the bytes of a String in a field of a global object that a function
+-- assigns.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Cfg {
+    var title: String
+    var n: Int
+    init(title: String, n: Int) {
+        self.title = title
+        self.n = n
+    }
+}
+var cfg: Cfg = Cfg(name(3), 1)
+func retitle() { cfg.title = name(4) }
+//iron:borrow
+func main() {
+    val b = cfg.title.bytes()
+    retitle()
+    println("{b[0]}")
+}

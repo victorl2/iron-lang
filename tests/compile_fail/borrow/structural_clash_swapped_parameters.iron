@@ -1,0 +1,21 @@
+-- B3: a function that calls itself with its two lists in each other's place
+-- holds one in a loop and changes the other through a global. Its clashes are
+-- found in another order on each pass, and the compiler did not come to rest
+-- on this program in any mode (found with #2228).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xs: [String] = [name(1), name(2)]
+var ys: [String] = [name(3), name(4)]
+func grow() {
+    for i in range(100) { xs.push(name(i)) }
+}
+func rec(var a: [String], var b: [String], n: Int) {
+    if n > 0 {
+        rec(b, a, n - 1)
+        return
+    }
+    for s in b { grow() }
+}
+//iron:borrow
+func main() {
+    rec(xs, ys, 1)
+}

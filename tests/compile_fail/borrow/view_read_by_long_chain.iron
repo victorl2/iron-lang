@@ -1,0 +1,37 @@
+-- B3 (#2228): a view read after a function changed what it is a view of.
+-- Here the view is twenty slices away from the list: it is followed to it.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xs: [String] = [name(1), name(2)]
+var ys: [String] = [name(3), name(4)]
+func grow() {
+    for i in range(100) { xs.push(name(i)) }
+}
+func show_later(v: View[String]) {
+    grow()
+    println(v[0].upper())
+}
+//iron:borrow
+func main() {
+    val v0 = xs.view()
+    val v1 = v0.slice(0, 2)
+    val v2 = v1.slice(0, 2)
+    val v3 = v2.slice(0, 2)
+    val v4 = v3.slice(0, 2)
+    val v5 = v4.slice(0, 2)
+    val v6 = v5.slice(0, 2)
+    val v7 = v6.slice(0, 2)
+    val v8 = v7.slice(0, 2)
+    val v9 = v8.slice(0, 2)
+    val v10 = v9.slice(0, 2)
+    val v11 = v10.slice(0, 2)
+    val v12 = v11.slice(0, 2)
+    val v13 = v12.slice(0, 2)
+    val v14 = v13.slice(0, 2)
+    val v15 = v14.slice(0, 2)
+    val v16 = v15.slice(0, 2)
+    val v17 = v16.slice(0, 2)
+    val v18 = v17.slice(0, 2)
+    val v19 = v18.slice(0, 2)
+    val v20 = v19.slice(0, 2)
+    show_later(v20)
+}

@@ -1,0 +1,15 @@
+-- B3 (#2228): a view read after a function changed what it is a view of.
+-- Here the loop over the view starts after the call: its elements are numbers,
+-- which no rule of the loop holds, and the buffer has moved.
+var ns: [Int] = [1, 2, 3]
+func grow() {
+    for i in range(1000) { ns.push(i) }
+}
+//iron:borrow
+func main() {
+    val v = ns.view()
+    var t = 0
+    grow()
+    for n in v { t += n }
+    println("{t}")
+}

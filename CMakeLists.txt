@@ -2182,6 +2182,20 @@ if(NOT WIN32)
             LABELS "integration;borrow" TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "borrow_for_element_memcheck (OK|SKIPPED)")
     endif()
+    # A view read after a function changed what it is a view of (#2228):
+    # each program of tests/compile_fail/borrow/view_read_by_* is rejected
+    # in the three modes, and reads or writes freed memory under valgrind
+    # when built without the rule; the near misses run clean and leak
+    # nothing; what the rule does not follow is pinned as accepted and wrong.
+    if(NOT WIN32)
+        add_test(
+            NAME test_borrow_view_read_memcheck
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/borrow_view_read_memcheck.sh $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
+        )
+        set_tests_properties(test_borrow_view_read_memcheck PROPERTIES
+            LABELS "integration;borrow" TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "borrow_view_read_memcheck (OK|SKIPPED)")
+    endif()
     # An arm of a type match whose subject, a local binding other code can
     # reach, is replaced while the arm runs (#2019): the arm reads the value
     # it matched through a view of its own. A default build accepts the
@@ -3774,6 +3788,24 @@ if(Python3_EXECUTABLE)
         set_tests_properties(prog_fuzz_borrow_elemview PROPERTIES
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             ENVIRONMENT "PF_BORROW_AREAS=elemview;PF_BORROW_MEMCHECK=1")
+    endif()
+    # A view read after a function that was called changed what it is a
+    # view of (#2228): a list, the bytes of a String, an array of fixed size
+    # or a String in an element of a list, a list in an element, a bounded
+    # vector; the view bound to a `val`, a `var` assigned on a branch, a
+    # slice, a parameter, looped over; the change made by a function, a
+    # chain of two, a method, a closure, a function given by name, an
+    # `init`. A break that the checker accepts, a break that valgrind does
+    # not see and a near miss that is rejected or does not run clean all
+    # fail. Seeds of their own.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME prog_fuzz_borrow_viewread
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+                borrow $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_viewread 1 300 -j4
+                --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_viewread_runtime)
+        set_tests_properties(prog_fuzz_borrow_viewread PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            ENVIRONMENT "PF_BORROW_AREAS=viewread;PF_BORROW_MEMCHECK=1")
     endif()
     # An interface value lent by value to an operation that runs code which
     # replaces the place it was read from (#2023): an argument, a receiver,

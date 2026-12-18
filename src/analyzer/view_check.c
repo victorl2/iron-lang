@@ -35,9 +35,11 @@ typedef struct {
     Iron_DiagList *diags;
     const _Atomic bool *cancel;
     Iron_MethodIndex *methods;   /* built on first use */
+    const Iron_ViewLive *live;   /* set: iron_view_live(), nothing is reported */
 } ViewCtx;
 
 static void report(ViewCtx *ctx, int code, Iron_Span span, const char *msg, const char *help) {
+    if (ctx->live) return;
     iron_diag_emit(ctx->diags, ctx->arena, IRON_DIAG_ERROR, code, span,
                    iron_arena_strdup(ctx->arena, msg, strlen(msg)), help);
 }
@@ -234,6 +236,8 @@ typedef struct {
 static void add_change(FnCtx *f, Iron_Node *event, Iron_Node *at, Iron_Node *place,
                        const char *what) {
     Change change = { .site = at };
+    /* The other reader asks about each event itself. */
+    if (f->ctx->live) return;
     if (!iron_flow_place_of(place, &change.place)) return;
     change.what = iron_arena_strdup(f->ctx->arena, what, strlen(what));
     Change *changes = hmget(f->changes, event);
@@ -435,6 +439,26 @@ static bool insert_fact(Iron_Flow *flow, Fact **set, const Fact *fact) {
     Fact *p = ARENA_ALLOC(iron_flow_arena(flow), Fact);
     if (!p) iron_oom_abort("view flow");
     *p = *fact;
+    FnCtx *f = iron_flow_ctx(flow);
+    if (f->ctx->live && fact->change && *set && !(*set)->change) {
+        /* For the other reader every event that may change a value marks
+         * it, and a value is asked about at every expression: the values
+         * no event has reached stay at the front, where ask_source()
+         * stops. The front is copied, since sets are shared. */
+        Fact *head = NULL, **tail = &head;
+        Fact *q = *set;
+        for (; q && !q->change; q = q->next) {
+            Fact *copy = ARENA_ALLOC(iron_flow_arena(flow), Fact);
+            if (!copy) iron_oom_abort("view flow");
+            *copy = *q;
+            *tail = copy;
+            tail = &copy->next;
+        }
+        p->next = q;
+        *tail = p;
+        *set = head;
+        return true;
+    }
     p->next = *set;
     *set = p;
     return true;
@@ -476,6 +500,10 @@ static void read_view(Iron_Flow *flow, Fact **value) {
     for (Fact *p = *value; p; p = p->next) {
         Change *c = p->change;
         if (!c || c->reported) continue;
+        if (f->ctx->live) {
+            f->ctx->live->live(f->ctx->live->ctx, c->site, p->origin);
+            continue;
+        }
         char msg[320];
         snprintf(msg, sizeof(msg),
                  "cannot %s '%s' while a view of it is in use (view taken at line %u)",
@@ -486,8 +514,35 @@ static void read_view(Iron_Flow *flow, Fact **value) {
     }
 }
 
+/* For the other reader: every view value made so far that `n` may change
+ * the source of, as its client says. One Change stands for the event. */
+static void ask_source(Iron_Flow *flow, Fact **state, Iron_Node *n) {
+    FnCtx *f = iron_flow_ctx(flow);
+    const Iron_ViewLive *live = f->ctx->live;
+    Change *event = NULL;
+    for (size_t i = 0; i < slot_count(flow); i++) {
+        /* The values no event has reached are at the front (insert_fact). */
+        for (Fact *p = state[i]; p && !p->change; p = p->next) {
+            if (!live->may_change(live->ctx, n, p->origin)) continue;
+            if (!event) {
+                Change *made = hmget(f->changes, n);
+                if (!made) {
+                    Change one = { .site = n };
+                    arrput(made, one);
+                    hmput(f->changes, n, made);
+                }
+                event = &made[0];
+            }
+            Fact marked = *p;
+            marked.change = event;
+            insert_fact(flow, &state[i], &marked);
+        }
+    }
+}
+
 static void change_source(Iron_Flow *flow, Fact **state, Iron_Node *n) {
     FnCtx *f = iron_flow_ctx(flow);
+    if (f->ctx->live) return;
     Change *changes = hmget(f->changes, n);
     for (ptrdiff_t j = 0; j < arrlen(changes); j++) {
         for (size_t i = 0; i < slot_count(flow); i++) {
@@ -504,9 +559,15 @@ static void change_source(Iron_Flow *flow, Fact **state, Iron_Node *n) {
 
 /* Keep an evaluated receiver or argument until its consumer runs: a later
  * argument can change its source in between. */
-static void consume(Iron_Flow *flow, Fact **state, Iron_Node *operand) {
-    Fact **value = slot(iron_flow_ctx(flow), state, operand);
+static void consume(Iron_Flow *flow, Fact **state, Iron_Node *event, Iron_Node *operand) {
+    FnCtx *f = iron_flow_ctx(flow);
+    Fact **value = slot(f, state, operand);
     if (value) {
+        /* Each value is in the set as it was made, at the front, however
+         * many events have marked it since (insert_fact). */
+        if (f->ctx->live && iron_flow_final(flow))
+            for (Fact *p = *value; p && !p->change; p = p->next)
+                f->ctx->live->given(f->ctx->live->ctx, event, operand, p->origin);
         read_view(flow, value);
         *value = NULL;
     }
@@ -549,14 +610,25 @@ static void view_expr(Iron_Flow *flow, void *s, Iron_Node *n) {
     change_source(flow, state, n);
     if (n->kind == IRON_NODE_METHOD_CALL) {
         Iron_MethodCallExpr *m = (Iron_MethodCallExpr *)n;
-        consume(flow, state, m->object);
-        for (int i = 0; i < m->arg_count; i++) consume(flow, state, m->args[i]);
+        consume(flow, state, n, m->object);
+        for (int i = 0; i < m->arg_count; i++) consume(flow, state, n, m->args[i]);
     } else if (n->kind == IRON_NODE_CALL) {
         Iron_CallExpr *c = (Iron_CallExpr *)n;
-        for (int i = 0; i < c->arg_count; i++) consume(flow, state, c->args[i]);
+        for (int i = 0; i < c->arg_count; i++) consume(flow, state, n, c->args[i]);
+    } else if (n->kind == IRON_NODE_CONSTRUCT && f->ctx->live && iron_flow_final(flow)) {
+        /* For the other reader only: what an `init` is given. */
+        Iron_ConstructExpr *c = (Iron_ConstructExpr *)n;
+        for (int i = 0; i < c->arg_count; i++) {
+            Fact **value = slot(f, state, c->args[i]);
+            for (Fact *p = value ? *value : NULL; p && !p->change; p = p->next)
+                f->ctx->live->given(f->ctx->live->ctx, n, c->args[i], p->origin);
+        }
     } else if (place_parent(n)) {
-        consume(flow, state, place_parent(n));
+        consume(flow, state, n, place_parent(n));
     }
+    /* After its operands were read: what a call does to the source of a
+     * view it was given is the callee's to answer for. */
+    if (f->ctx->live) ask_source(flow, state, n);
     if (out) *out = result;
 }
 
@@ -611,10 +683,11 @@ static void view_stmt(Iron_Flow *flow, void *s, Iron_Node *n) {
     if (n->kind != IRON_NODE_ASSIGN) return;
     Iron_AssignStmt *a = (Iron_AssignStmt *)n;
     change_source(flow, s, n);
+    if (((FnCtx *)iron_flow_ctx(flow))->ctx->live) ask_source(flow, s, n);
     if (a->target && a->target->kind == IRON_NODE_IDENT && is_view(expr_type(a->target)))
         bind_view(flow, s, iron_flow_ident_binding(a->target).decl, a->value);
     if (a->target && a->target->kind == IRON_NODE_INDEX)
-        consume(flow, s, ((Iron_IndexExpr *)a->target)->object);
+        consume(flow, s, n, ((Iron_IndexExpr *)a->target)->object);
 }
 
 static Iron_FlowClosureAction view_closure(Iron_Flow *flow, void *s, Iron_Node *n,
@@ -635,7 +708,7 @@ static void check_flow(FnCtx *f, Iron_Node *root) {
         Iron_Visitor mutations = { f, changes_visit, NULL };
         iron_ast_walk(root, &mutations);
     }
-    if (hmlen(f->changes) || f->result_source) {
+    if (hmlen(f->changes) || f->result_source || (f->ctx->live && hmlen(f->slots))) {
         Iron_Arena scratch = iron_arena_create(4096);
         Iron_FlowClient client = {
             .ctx = f, .state_size = (hmlenu(f->slots) + 1) * sizeof(Fact *),
@@ -722,10 +795,20 @@ static bool typepos_visit(Iron_Visitor *v, Iron_Node *n) {
     return true;
 }
 
+void iron_view_live(Iron_Program *program, Iron_Node *root, Iron_Arena *arena,
+                    const Iron_ViewLive *client) {
+    if (!program || !root || !client) return;
+    ViewCtx ctx = { program, arena, NULL, NULL, NULL, client };
+    FnCtx f = { 0 };
+    f.ctx = &ctx;
+    check_flow(&f, root);
+    iron_method_index_free(ctx.methods);
+}
+
 void iron_view_check(Iron_Program *program, Iron_Arena *arena, Iron_DiagList *diags,
                      const _Atomic bool *cancel_flag) {
     if (!program) return;
-    ViewCtx ctx = { program, arena, diags, cancel_flag, NULL };
+    ViewCtx ctx = { program, arena, diags, cancel_flag, NULL, NULL };
     for (int i = 0; i < program->decl_count; i++) {
         if (cancel_flag && atomic_load_explicit(cancel_flag, memory_order_relaxed)) break;
         Iron_Node *d = program->decls[i];

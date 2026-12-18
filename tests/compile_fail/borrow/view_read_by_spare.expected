@@ -1,0 +1,1 @@
+error[E0377]: cannot call `room`, which adds to or removes from `ns`, while a view of it is in use

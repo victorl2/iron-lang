@@ -1,0 +1,240 @@
+-- B3 (#2228), near misses of a view read after a function changed what it
+-- is a view of: accepted in the default mode, with --borrow-check=on and
+-- with strict, and each runs clean under valgrind
+-- (borrow_view_read_memcheck.sh).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xs: [String] = [name(1), name(2)]
+var ys: [String] = [name(3), name(4)]
+var text: String = name(5)
+var other: String = name(6)
+var fixed: [Int; 3] = [1, 2, 3]
+var names: [String; 2] = [name(7), name(8)]
+object G {
+    var list: [Int]
+    var arr: [Int; 3]
+    init(i: Int) {
+        self.list = [i, i + 1, i + 2]
+        self.arr = [i, i + 1, i + 2]
+    }
+}
+var gs: [G] = [G(1), G(4)]
+var one: G = G(7)
+func grow() {
+    for i in range(100) { xs.push(name(i)) }
+}
+func grow_gs() {
+    for i in range(100) { gs.push(G(i)) }
+}
+func set_first() { xs[0] = name(9) }
+func retext() { text = name(10) }
+func refix() { fixed = [7, 8, 9] }
+func rename() { names = [name(11), name(12)] }
+func reone() { one = G(9) }
+-- A view parameter that is read before the function changes the list.
+//iron:borrow
+func before(v: View[String]) {
+    println(v[0].upper())
+    grow()
+}
+
+-- The view is read before the call and not after it.
+//iron:borrow
+func read_first() {
+    val v = xs.view()
+    println(v[0].upper())
+    grow()
+}
+-- The view is taken again after the call.
+//iron:borrow
+func taken_again() {
+    var v = xs.view()
+    println(v[0].upper())
+    grow()
+    v = xs.view()
+    println(v[1].upper())
+}
+-- The call changes another list.
+//iron:borrow
+func another_list() {
+    val v = ys.view()
+    grow()
+    println(v[0].upper())
+}
+-- An element is replaced where it sits: the view reads the new one.
+//iron:borrow
+func element_replaced() {
+    val v = xs.view()
+    set_first()
+    println(v[0].upper())
+}
+-- An array of fixed size is replaced where it sits.
+//iron:borrow
+func fixed_replaced() {
+    val v = fixed.view()
+    refix()
+    println("{v[0]}")
+    val w = names.view()
+    rename()
+    println(w[0].upper())
+}
+-- A view of a local list, and a call that changes a global.
+//iron:borrow
+func local_list() {
+    val mine = [name(20), name(21)]
+    val v = mine.view()
+    grow()
+    println(v[0].upper())
+}
+-- The `var` is a view of the other list by the time of the call.
+//iron:borrow
+func var_moved_on() {
+    var v = xs.view()
+    println(v[0].upper())
+    v = ys.view()
+    grow()
+    println(v[0].upper())
+}
+-- The list around the list the view is of grows: its buffer stays.
+//iron:borrow
+func outer_grows() {
+    val v = gs[0].list.view()
+    grow_gs()
+    println("{v[0]}")
+}
+-- The view is read on one branch and the call is on the other.
+//iron:borrow
+func branches(first: Bool) {
+    val v = xs.view()
+    if first {
+        println(v[0].upper())
+    } else {
+        grow()
+    }
+}
+-- The bytes of one String, and a call that assigns another.
+//iron:borrow
+func other_text() {
+    val b = other.bytes()
+    retext()
+    println("{b[0]}")
+}
+-- The bytes of a local copy of the global String.
+//iron:borrow
+func copied_text() {
+    val s = text
+    val b = s.bytes()
+    retext()
+    println("{b[0]}")
+}
+-- An array of fixed size in a global object that is replaced where it sits.
+//iron:borrow
+func object_replaced() {
+    val v = one.arr.view()
+    reone()
+    println("{v[0]}")
+}
+-- A `var` view that may be one of two lists, neither of which the function
+-- it is given to changes.
+func show_later(v: View[String]) {
+    grow()
+    println(v[0].upper())
+}
+var zs: [String] = [name(13), name(14)]
+//iron:borrow
+func var_of_others(second: Bool) {
+    var v = ys.view()
+    if second { v = zs.view() }
+    show_later(v)
+}
+-- A `var` view that is a view of another list by the time it is given.
+//iron:borrow
+func var_given_moved_on() {
+    var v = xs.view()
+    v = ys.view()
+    show_later(v)
+}
+-- A function given by name to a function that calls it with the view: it
+-- reads the view before it changes the list, or the view is of another list.
+func call_it(g: func(View[String]) -> Void, v: View[String]) {
+    g(v)
+}
+//iron:borrow
+func given_reads_first() {
+    call_it(before, xs.view())
+    call_it(show_later, ys.view())
+}
+-- A function that takes a view of a global and runs the function it is
+-- given: after it read the view, or the view is of another list.
+func apply_after(f: func() -> Void) {
+    val v = xs.view()
+    println(v[0].upper())
+    f()
+}
+func apply_other(f: func() -> Void) {
+    val v = ys.view()
+    f()
+    println(v[0].upper())
+}
+//iron:borrow
+func holder_given() {
+    apply_after(grow)
+    apply_other(grow)
+}
+-- A function that calls itself with its two views in each other's place,
+-- given two views of a list it does not change.
+func swap(a: View[String], b: View[String], n: Int) {
+    if n > 0 {
+        swap(b, a, n - 1)
+        return
+    }
+    grow()
+    println(b[0].upper())
+}
+//iron:borrow
+func swapped() {
+    swap(ys.view(), zs.view(), 1)
+}
+-- A closure that is given a view of a global by the function it is given
+-- to, and reads it before it changes the global; a function called through
+-- a `val` bound to the parameter, after the view was read.
+func give(g: func(View[String]) -> Void) {
+    g(xs.view())
+}
+func apply_alias(f: func() -> Void) {
+    val v = xs.view()
+    println(v[0].upper())
+    val h = f
+    h()
+}
+//iron:borrow
+func closure_reads_first() {
+    give(func(v: View[String]) {
+        println(v[0].upper())
+        grow()
+    })
+    apply_alias(grow)
+}
+//iron:borrow
+func main() {
+    closure_reads_first()
+    var_of_others(true)
+    var_of_others(false)
+    var_given_moved_on()
+    given_reads_first()
+    holder_given()
+    swapped()
+    read_first()
+    taken_again()
+    another_list()
+    element_replaced()
+    fixed_replaced()
+    local_list()
+    var_moved_on()
+    outer_grows()
+    branches(true)
+    branches(false)
+    before(xs.view())
+    other_text()
+    copied_text()
+    object_replaced()
+}

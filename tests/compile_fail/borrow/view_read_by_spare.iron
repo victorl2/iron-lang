@@ -1,0 +1,13 @@
+-- B3 (#2228): a view read after a function changed what it is a view of.
+-- Here `spare(n)` makes room in the list, which moves its buffer.
+var ns: [Int] = [1, 2, 3]
+func room() {
+    val s = ns.spare(4000)
+    println("{s.len()}")
+}
+//iron:borrow
+func main() {
+    val v = ns.view()
+    room()
+    println("{v[0]}")
+}
