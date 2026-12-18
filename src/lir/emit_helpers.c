@@ -2520,8 +2520,9 @@ void emit_ensure_copy_fixup(EmitCtx *ctx, const char *obj_c_name,
  *     where it is given the place (`_lent_pin`).
  * The walk goes through objects, tuples, optionals, vectors, enums (by
  * tag) and interface values held by value: everything the drop glue would
- * release, except a Mutex, RWLock, Channel or FileHandle. The cell of a
- * Box is pinned and what lies behind it is not walked. */
+ * release. A Mutex, an RWLock and a Channel are counted and the keep takes
+ * a count (#2381); a FileHandle owns no memory and is passed over. The cell
+ * of a Box is pinned and what lies behind it is not walked. */
 static void emit_lent_fields(EmitCtx *ctx, Iron_StrBuf *sb, struct Iron_ObjectDecl *od,
                              const char *lv, bool pin, bool take, int depth);
 
@@ -2655,8 +2656,31 @@ static void emit_lent_stmt(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t,
             iron_strbuf_appendf(sb, "        %s((const void *)%s.inner.addr);\n", pinf, lv);
             return;
         }
-        if (emit_resource_field_kind(t) || (od->name && strcmp(od->name, "FileHandle") == 0))
+        const char *resource = emit_resource_field_kind(t);
+        if (resource) {
+            /* A lock or a channel is counted: the keep takes a count, as a
+             * guard and a spawned task do, and gives it back from the same
+             * bytes. The last count frees it, as the drop of its owner
+             * would have (#2381). The bytes are not cleared: they may be
+             * those of the place. */
+            const char *esc = emit_elem_c_escaped(ctx, t->object.elem);
+            const char *tc = emit_type_to_c((Iron_Type *)t, ctx);   /* seats the helpers */
+            if (!esc || !tc) return;
+            if (!pin)
+                iron_strbuf_appendf(sb, "        { %s _lr = %s; Iron_%s_%s_destroy(&_lr); }\n",
+                                    tc, lv, resource, esc);
+            else if (strcmp(resource, "Mutex") == 0)
+                iron_strbuf_appendf(sb, "        Iron_mutex_retain(%s);\n", lv);
+            else if (strcmp(resource, "Channel") == 0)
+                iron_strbuf_appendf(sb, "        Iron_channel_retain(%s);\n", lv);
+            else
+                iron_strbuf_appendf(sb, "        Iron_RWLock_%s_retain(%s);\n", esc, lv);
             return;
+        }
+        /* A file is a descriptor and a stamp and owns no memory: every
+         * operation and the close go by the stamp, which a file that has
+         * been closed no longer answers to (iron_filehandle_close). */
+        if (od->name && strcmp(od->name, "FileHandle") == 0) return;
         emit_lent_fields(ctx, sb, od, lv, pin, take, depth + 1);
     }
 }
@@ -2855,13 +2879,14 @@ static bool lent_fields_take(EmitCtx *ctx, struct Iron_ObjectDecl *od, int depth
     return false;
 }
 
-/* Whether a value of type `t` holds, by value, a part that the keep of a
- * lent value neither retains nor pins and whose release runs code or
- * gives a resource back: a lock, a channel, a file, an object declared
- * `nocopy` (a `Box` aside, whose cell is pinned) or one with a `drop`
- * block. A copy of the cell of such a value would be a second set of
- * bytes of that part, read by the callee after the `drop` of the caller's
- * has run when the caller's variable is changed where it is (#2320).
+/* Whether a value of type `t` holds, by value, a part whose release runs
+ * code or gives a resource back: a lock, a channel, a file, an object
+ * declared `nocopy` (a `Box` aside, whose cell is pinned) or one with a
+ * `drop` block. A copy of the cell of such a value would be a second set
+ * of bytes of that part, read by the callee after the `drop` of the
+ * caller's has run when the caller's variable is changed where it is
+ * (#2320). (The keep counts a lock and a channel since #2381; a value
+ * that holds one is lent where the caller keeps it all the same.)
  * `seen`: the interfaces on the way (stb_ds), which are not walked again. */
 static bool lent_fields_unkept(EmitCtx *ctx, struct Iron_ObjectDecl *od, const char ***seen,
                                int depth);

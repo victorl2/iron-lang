@@ -1,9 +1,8 @@
 -- B3 (#1538), not followed: the element is replaced by a function value
 -- read out of a field, which the rule cannot name (#1740), and the element
--- holds a lock. The round keeps an element by what it owns, and a lock, a
--- channel or a file is neither retained nor pinned by that keep, so such
--- an element is not kept at all (#2381): the variable reads the freed
--- bytes of the String.
+-- holds a lock. The round keeps the element by what it owns, the lock by
+-- a count (#2381), so the variable reads the note and the lock the
+-- element had and the program runs clean.
 func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 object Holder {
     var m: Mutex[Int]

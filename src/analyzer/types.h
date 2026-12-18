@@ -336,11 +336,6 @@ bool iron_type_enum_has_boxed_payload(const Iron_Type *t);
  * (iron_type_enum_has_boxed_payload). */
 bool iron_type_pattern_views_payload(const Iron_Type *t);
 const Iron_Type *iron_type_lent_part(const Iron_Type *t);
-/* The lock, channel or file (a `Mutex`, an `RWLock`, a `Channel`, a
- * `FileHandle`, a guard) a value of type `t` holds in its own bytes, also
- * in a declared implementor of an interface value it holds; NULL when it
- * holds none. */
-const Iron_Type *iron_type_resource_part(const Iron_Type *t);
 const Iron_Type *iron_type_nocopy_part(const Iron_Type *t);
 /* The same, also through the elements of dynamic lists, maps and sets: a
  * value a container read cannot copy (a copy of the list or table would
