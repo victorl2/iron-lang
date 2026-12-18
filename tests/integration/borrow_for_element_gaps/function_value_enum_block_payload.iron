@@ -1,0 +1,40 @@
+-- B3 (#1538), not followed: the element is replaced by a function value
+-- read out of a field, which the rule cannot name (#1740), and the element
+-- is an enum whose payload has a `drop` block: its copy would run code,
+-- so the round does not copy it, and an enum whose copy is not a count is
+-- not kept by what it owns either (#2326).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Pin {
+    var label: String
+    init(i: Int) { self.label = name(i) }
+    drop { println("drop pin") }
+}
+enum Item { Empty, One(Pin) }
+object Sheet {
+    var items: [Item]
+    var hook: func() -> Void
+    init() {
+        self.items = [Item.One(Pin(1)), Item.One(Pin(2))]
+        self.hook = func() {}
+    }
+    //iron:borrow
+    func show() {
+        for it in self.items {
+            self.hook()
+            match it {
+                Item.One(p) -> println(p.label.upper())
+                Item.Empty -> println("empty")
+            }
+        }
+    }
+}
+var sheet = Sheet()
+func redo() {
+    sheet.items[0] = Item.Empty
+    sheet.items[1] = Item.Empty
+}
+//iron:borrow
+func main() {
+    sheet.hook = redo
+    sheet.show()
+}

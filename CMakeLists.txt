@@ -3869,6 +3869,22 @@ if(Python3_EXECUTABLE)
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "lent_parts_matrix (OK|SKIPPED)")
     endif()
+    # The variable of a `for` loop is kept for the round where the round
+    # may run code that replaces its element (#2287): every kind of
+    # element by where the list is, the route of the change (a function
+    # value read out of a field, a method through an interface, a callee),
+    # the change and the way out of the round, built in the default mode
+    # and run under valgrind against what the variable must read. One
+    # program in nine here; the whole matrix (matrix.py without --stride)
+    # when the keep changes.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME test_for_round_matrix
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/for_round/matrix.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/for_round_matrix -j 4 --stride 9)
+        set_tests_properties(test_for_round_matrix PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "for_round_matrix (OK|SKIPPED)")
+    endif()
     # The variable of a `for` loop, or a part of it, lent by value or
     # matched while the element it copied is replaced (#2136): the keep of
     # the operand and the hold of the subject are taken on the element. A

@@ -175,6 +175,19 @@ void iron_lir_prune_stack_scopes(IronLIR_Module *module);
  * Runs once, before SSA construction. */
 void iron_lir_prune_round_holds(IronLIR_Module *module);
 
+/* Leaves one end of each keep of a `for` variable on every way through
+ * the round (hir_to_lir.c, keep_for_round): the first of the ends offered
+ * between the statements of the body after which no read of the variable,
+ * or of a local that got a value read from it, can be reached before the
+ * round is over; the end of the round when there is none. Run once, right
+ * after lowering, before any pass that reads the keeps. */
+void iron_lir_settle_round_ends(IronLIR_Module *module);
+
+/* Takes out the keep of a `for` variable for the round (hir_to_lir.c,
+ * keep_for_round) where nothing the round runs may change a place that is
+ * not a local of the function. Run once, before SSA construction. */
+void iron_lir_prune_round_keeps(IronLIR_Module *module);
+
 /* Look up the array parameter mode. Non-static so emit_c.c can call it.
  * Note: stb_ds shgeti modifies the map header internally, so info cannot be const. */
 /* Whether `value` is an operand of `instr`. */

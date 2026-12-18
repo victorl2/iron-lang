@@ -1,0 +1,121 @@
+-- #2287: the keep of a `for` variable ends where the round is done with
+-- it. Each loop here reads the variable, or binds a String or a number
+-- read from it, and then runs a function value that replaces the element.
+-- The variable is not read after the change, so every mode accepts the
+-- loop and it ran before the keep existed. The element owns a list, which
+-- is kept by a pin: a pin held to the end of the round would stop the
+-- replacement. The keep ends after the last statement that can read the
+-- variable, so these run as they did, on every way out of the round, and
+-- the lists are free to change after the loop.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Row {
+    var label: String
+    var cells: [String]
+    init(i: Int) {
+        self.label = name(i)
+        self.cells = [name(i + 10), name(i + 20)]
+    }
+}
+object Sheet {
+    var rows: [Row]
+    var hook: func() -> Void
+    var n: Int
+    init() {
+        self.rows = [Row(1), Row(2), Row(3)]
+        self.hook = func() {}
+        self.n = 0
+    }
+    func after() {
+        self.rows[0].cells.push("after")
+        self.rows[1].cells = [name(70)]
+        println("after {self.rows[0].cells.len()} {self.rows[1].cells.len()} {self.n}")
+    }
+    func read_then_change() {
+        for r in self.rows {
+            println("{r.cells[1]}")
+            self.hook()
+        }
+        self.after()
+    }
+    func label_bound() {
+        for r in self.rows {
+            val s = r.label
+            val k = r.cells.len()
+            self.hook()
+            println("{s.upper()} {k}")
+        }
+        self.after()
+    }
+    func between_changes() {
+        for r in self.rows {
+            self.n += 1
+            println("{r.cells[0]}")
+            self.hook()
+            self.n += 1
+            self.hook()
+        }
+        self.after()
+    }
+    func inner_loop() {
+        for r in self.rows {
+            for c in r.cells { println(c) }
+            self.hook()
+        }
+        self.after()
+    }
+    func leaves_early() {
+        for r in self.rows {
+            println("{r.cells[1]}")
+            self.n += 1
+            if self.n % 2 == 0 { continue }
+            self.hook()
+            if self.n > 4 { break }
+            self.n += 1
+        }
+        self.after()
+    }
+    func leaves_before() {
+        for r in self.rows {
+            if self.n > 1 { break }
+            println("{r.cells[1]}")
+            self.n += 1
+            self.hook()
+        }
+        self.after()
+    }
+    func returns_after() {
+        for r in self.rows {
+            println("{r.cells[1]}")
+            self.hook()
+            if self.n > 0 { return }
+            self.n += 1
+        }
+    }
+}
+var sheet = Sheet()
+func redo_rows() {
+    sheet.rows[0] = Row(5)
+    sheet.rows[1] = Row(6)
+    sheet.rows[2] = Row(7)
+}
+func fresh() {
+    sheet = Sheet()
+    sheet.hook = redo_rows
+}
+func main() {
+    fresh()
+    sheet.read_then_change()
+    fresh()
+    sheet.label_bound()
+    fresh()
+    sheet.between_changes()
+    fresh()
+    sheet.inner_loop()
+    fresh()
+    sheet.leaves_early()
+    fresh()
+    sheet.leaves_before()
+    fresh()
+    sheet.returns_after()
+    sheet.after()
+}

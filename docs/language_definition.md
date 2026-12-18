@@ -5679,6 +5679,54 @@ func main() {
 Write the loop over indices (`for i in range(orders.len())`, reading
 `orders[i]`), collect the changes and apply them after the loop, or loop
 over `orders.copy()`.
+
+*The loop variable kept in compiled code.* The rule above is the
+checker's, and it does not follow every way an element can be replaced: a
+function value read out of a field, an element or a global, a method
+reached through an interface and a function without a body are not
+followed when the list is behind `self`, a `var` parameter, a pointer or
+a handle (6.9.12), and a program the checker does not check is not held
+to the rule for what a callee does. Neither may read freed memory, so the
+compiled code keeps the element for each round of a loop over a list or
+a view, in every mode, as it keeps an operand in use ("Operands kept in
+compiled code", below):
+
+- A `String`, a function value, and an object, tuple, optional or enum
+  that may be copied implicitly and owns no list, map or set are held for
+  the round as a `val` binding would hold them. The loop variable reads
+  the value the element had when the round started, also after the
+  element was replaced; the next round reads the element the list has
+  then.
+- A `shared` or `weak` handle is kept by a count: the object the variable
+  refers to lives until the round ends.
+- An interface value, and an optional one, in a list of objects, in a
+  field or in an array is held where it is: its release waits for the end
+  of the round.
+- A list, a map and a set are never copied implicitly. One that is the
+  element, or that the element owns, is pinned for the round, and the
+  loop variable goes on reading it where it is: an element of that list
+  assigned in the round, or a value put into that map, is what the
+  variable reads afterwards. A change that would move or free the buffer
+  of the list (replacing the element, growing the list in it past its
+  capacity, removing from it, clearing it), or that replaces, frees or
+  grows the table of the map or the set, stops the program with a panic.
+  What else the element owns is kept by a count.
+
+The element is kept while the round can still read it: up to the last
+statement of the body of the loop that reads the loop variable or a local
+that got a view of a list in it. A round that reads the variable and then
+runs code that replaces the element, which the rule above accepts, is not
+stopped by a pin: nothing is kept any more when the replacement runs.
+
+Only a round that can run such code pays for this: one that calls a
+function value, a method through an interface, a function of a library
+or a foreign function, a function that itself assigns a global, a field
+or an element of something it did not create, or that makes such an
+assignment itself. Every other loop compiles to the code it compiled to
+before. Not kept yet: the variable of a loop over an array of fixed size
+or a bounded vector, an interface value in a list of interface values,
+and an element that holds an interface value or is an enum whose payload
+has a `drop` or `copy` block.
 <!-- /unreleased -->
 
 A list inside an element of another list or of an array (`rows[i]`,
@@ -7598,10 +7646,13 @@ body. It is not a proof about the program, for these reasons:
     a call, a parameter of a lambda. A loop
     over a list is accepted when such a value changes the list, and stops
     at the list's run-time check. When it replaces an element instead,
-    nothing stops the program: the loop variable read after the call is
+    the loop variable read after the call is
     `E0377` for a loop over a global or over a local that a closure
-    shares (6.9.7), and is accepted, and reads freed memory, for a loop
-    over a list behind `self`, a `var` parameter, a pointer or a handle.
+    shares (6.9.7). For a loop
+    over a list behind `self`, a `var` parameter, a pointer or a handle
+    the program is accepted, and the compiled code keeps the loop
+    variable for the round (6.9.7, "The loop variable kept in compiled
+    code"): it reads no freed memory.
     A task may call one only when its type
     is `threadsafe func`, which is checked where the value is made for
     what the function does (6.9.8).<!-- /unreleased --><!-- released: A function value whose function the code that runs it cannot see: one

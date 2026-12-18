@@ -6982,7 +6982,9 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 }
                 break;
             }
-            if (gname && (strcmp(gname, "$lent_pin") == 0 || strcmp(gname, "$lent_unpin") == 0) &&
+            if (gname && (strcmp(gname, "$lent_pin") == 0 || strcmp(gname, "$lent_unpin") == 0 ||
+                          strcmp(gname, "$lent_pin_round") == 0 ||
+                          strcmp(gname, "$lent_unpin_round") == 0) &&
                 (instr->call.arg_count == 1 || iron_lir_hold_yields(fn, instr))) {
                 /* What a value lent to an operation owns is kept for it
                  * (#2027): the slot holds the bytes the operation was
@@ -7007,7 +7009,11 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                  * at a copy of its cell, and the operation reads the slot. */
                 bool take = emit_hold_takes(fn, ka);
                 Iron_StrBuf walk = iron_strbuf_create(256);
+                /* For the round of a `for` loop (keep_for_round) a map or
+                 * a set is pinned by its storage alone. */
+                ctx->lent_storage = strstr(gname, "_round") != NULL;
                 emit_lent_value(ctx, &walk, kt, "(*_lent)", gname[6] == 'p', take);
+                ctx->lent_storage = false;
                 if (walk.len > 0) {
                     emit_indent(sb, ind);
                     iron_strbuf_appendf(sb, "{ %s *_lent = (%s *)", ktc, ktc);
