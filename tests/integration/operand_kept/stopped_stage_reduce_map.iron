@@ -1,0 +1,22 @@
+-- #2266: the element `reduce` hands its function is a map, in a list
+-- that is a field of an object behind a handle. The map is pinned for
+-- the call: the function replaces the element, and the program stops.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func table(i: Int) -> Map[String, String] {
+    var m = Map[String, String]()
+    m.put("k", name(i))
+    return m.take()
+}
+object Shelf {
+    var books: [Map[String, String]]
+    init() { self.books = [table(1), table(2)] }
+}
+var shelf = shared Shelf()
+func main() {
+    println("before")
+    val total = shelf.books.reduce(0, func(a: Int, m: Map[String, String]) -> Int {
+        shelf.books[0] = table(9)
+        return a + m.get_or("k", "none").upper().len()
+    })
+    println("not reached {total}")
+}

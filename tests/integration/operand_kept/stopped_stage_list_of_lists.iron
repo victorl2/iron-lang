@@ -1,0 +1,16 @@
+-- #2266: the element `map` hands its function is a list. It is pinned
+-- for the call, as a list lent to a function of the program is (#2007):
+-- the function replaces the element where it is, which would free the
+-- list its parameter names, and the program stops.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var rows: [[String]] = []
+func first_len(row: [String]) -> Int {
+    rows[0] = [name(9)]
+    return row[0].upper().len()
+}
+func main() {
+    rows.push([name(1), name(2)])
+    println("before")
+    val lens = rows.map(first_len)
+    println("not reached {lens[0]}")
+}

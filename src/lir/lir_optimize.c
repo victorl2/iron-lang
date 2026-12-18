@@ -7654,6 +7654,18 @@ static bool iter_instr_may_change_list(IronLIR_Module *module, IronLIR_Func *fn,
     case IRON_LIR_CALL: {
         if (iter_pin_glue(fn, in)) return false;
         const char *cname = call_callee_name(fn, in);
+        /* A call of a function value that this function made right here
+         * (`val f = func(...) { ... }` and `f(x)`, and the call a list
+         * stage is lowered to, #2266) runs the body of that lambda and
+         * nothing else: it changes what that body changes. What the body
+         * does to a variable it shares with this function counts in its
+         * own entry, as a store to a place that is not its own. */
+        if (!cname && !in->call.func_decl) {
+            IronLIR_ValueId fp = in->call.func_ptr;
+            IronLIR_Instr *fd = fp != IRON_LIR_VALUE_INVALID && fp < (IronLIR_ValueId)arrlen(fn->value_table)
+                                ? fn->value_table[fp] : NULL;
+            if (fd && fd->kind == IRON_LIR_MAKE_CLOSURE) cname = fd->make_closure.lifted_func_name;
+        }
         /* A view that holds nothing and its end (prune_match_views). */
         if (cname && !in->call.func_decl &&
             (strcmp(cname, "$match_alias") == 0 || strcmp(cname, "$match_unalias") == 0))

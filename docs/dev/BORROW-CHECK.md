@@ -3794,9 +3794,10 @@ on a `JsonTape` of three lists and a String) made
 `tests/benchmarks/problems/json_vector_dom` cost 641,656,289
 instructions where main costs 488,308,678; with the rule it costs
 488,484,833 (callgrind, release build). It does not apply to the
-parameter of a lambda, which a built-in may run without a call of the
-program (#2266), to `self`, or to a path through an element, a handle or
-a pointer, which the caller's walk does not follow.
+parameter of a lambda, which a built-in stage over a list of the
+caller's own runs without a call of the program ("A stage of a list
+pipeline", below), to `self`, or to a path through an element, a handle
+or a pointer, which the caller's walk does not follow.
 
 Taken out again by `prune_iter_pins`, with the fact that removes the pin
 of a lent list: every instruction between `$lent_pin` and `$lent_unpin`
@@ -3840,9 +3841,171 @@ given by address and a collection changed by the block of its elements
 (the lines left in `borrow_operands_unkept.txt`); a value of this kind
 read from a local of the caller and lent beside the object it lies in,
 given by address (`operand_lent_beside_owner_by_address`: no pin is
-taken because of an operand given by address, as for a list); and the
-parameter of a lambda that a built-in list method runs (#2266, which is
-so for every kind the callee does not hold itself).
+taken because of an operand given by address, as for a list).
+
+**A stage of a list pipeline (#2266).** `xs.forEach(f)`, `xs.map(f)`,
+`xs.filter(f)` and `xs.reduce(init, f)` reach the emitter as one call
+(`Iron_List_<T>_forEach` and the like), which it writes as a loop that
+hands `f` the bytes of each element. No call of the program is made, so
+none of the keeps above was taken: the list was pinned as the receiver
+of a reading call, which stops a change of the list, and a function that
+replaced the element it was handed where it is (`xs[0] = ...`, in the
+lambda or in anything it calls) freed what its parameter named. That was
+so for every kind the function does not hold itself: an element that is
+a list, a map or a set, an interface value, an enum whose copy is not a
+retain, and a value kept by what it owns. A function of the program
+given by name was no better off for a kind whose place is held: the
+stage runs the thunk `__fnref_<name>`, whose ordinary call holds the
+thunk's own parameter, not the element.
+
+Such a stage is now lowered as the loop it stands for
+(`lower_list_stage_loop` in `hir_to_lir.c`):
+
+    for el in xs { f(el) }                         forEach
+    for el in xs { out.push(f(el)) }               map
+    for el in xs { if f(el) { out.push(xs[at]) } } filter
+    for el in xs { acc = f(acc, el) }              reduce
+
+It is built as HIR (a `for` statement over the list, a call of the
+function value with the loop variable as its operand) and lowered by
+`lower_stmt`, so the element is kept exactly as the variable of a `for`
+loop lent to a call of a function value is (`for_element_note`,
+`operand_keep_place`): by its kind, on the element, with the list pinned
+for the loop, and with every keep pruned again where the function
+changes nothing. Whatever a later change makes of that keep holds for a
+stage as well.
+
+- When (`list_stage_needs_loop`): the method is one of the four and is
+  given a function; the element is of a kind the caller keeps
+  (`stage_element_is_kept_by_caller`: not `HOLD_NONE`, not `HOLD_RC`, not
+  a `HOLD_COPY` whose copy is a retain, which the function run holds
+  itself, #2007); and the list is a place that is not private
+  (`place_is_private`). A temporary (the later stages of a chain,
+  `make().map(f)`) and a list only this function can reach stay with the
+  emitter's loop, and with fusion: no function value can name their
+  elements.
+- The operands keep their order: the list is read first and held while
+  the arguments run, as for every reading call (#1522). The loop goes
+  over that value. For a list that grows it does so through a binding
+  that is not private (`__stage_list`), which is what a `for` loop over a
+  list another name can reach does with `__for_list`: each round reads
+  its element in the pinned buffer, and the element is kept for the call
+  by its kind.
+- A fixed array or a bounded vector is its elements, and a loop over one
+  reads a copy of the bytes: a later round would read an element that an
+  earlier round replaced, which is the open half of #2136 for a `for`
+  loop. main kept the array as the receiver of the call (a copy that ran
+  the `copy` and `drop` blocks of its elements, or the walk of a value
+  that is not copied), which the loop must not fall behind. So the stage
+  keeps everything the bytes it read own for as long as it runs
+  (`HOLD_PARTS` for the receiver: the walk of #2027, counted parts
+  retained and buffers pinned, no block run) and loops over those bytes
+  as its own (`__stage_bytes`, a private binding: no keep per call). A
+  function that replaces any element of the array, the one it was handed
+  or another, reads what the stage was given when the element owns
+  counted parts only, and is stopped by the pin when the replacement
+  frees a buffer.
+- The function value is read once and, when it is read from a place,
+  retained for the whole loop.
+- `map` pushes the result of the call, which moves in. `filter` keeps a
+  copy of the element as it is after the call, read where it lies
+  (`xs[at]`, with a counter of the loop's own; `$stage_kept`, or `copy()`
+  for an element that is a list): the loop variable is the bytes the
+  function was handed, whose keep ended with the call. The emitter's
+  loop read the element again as well. `xs` there is the value the stage
+  read at the start, in its pinned buffer, never the place read again:
+  the function may change what the path to the list reads (`grid[gi]`
+  after `gi = 1`), and the elements kept are those tested. Over a
+  bounded vector the variable is good for the whole stage and is what is
+  copied.
+- `reduce` starts from a copy of the start value with an owner of its own
+  and assigns the accumulator, which ends the one it replaces. A list
+  read from a place is copied with `copy()`: a copy for a new owner of a
+  list is the same buffer, and the first assignment would free the list
+  of the place (`kept_stage_operands.iron`).
+- The result is read from a slot of the loop (`__stage_out`,
+  `__stage_acc`) that no scope drops: it is the value of the call, owned
+  by whatever takes it, as the result of the emitter's loop is.
+
+Taken out again. The keeps of the loop are those of any `for` loop, and
+are pruned by the passes that prune those (`prune_iter_pins`,
+`prune_match_holds`, `iron_lir_hold_lent_params`). Two facts make that
+work for a stage, where the call is of a function value:
+
+- `iter_instr_may_change_list` takes a call of a function value that the
+  function made right there (the callee is a `MAKE_CLOSURE` of this
+  function: a lambda written at the stage, the thunk of a function given
+  by name) to change what the lambda's body changes, by the body's own
+  entry in the summaries. Before, every call of a function value counted
+  as a change, and the emitter's stage was let through by
+  `list_stage_is_quiet`, which asks the same of the same lambda. This
+  also prunes the keeps around `f(x)` in a function that made `f`
+  itself, wherever the value reaches the call without a slot in between.
+- the copy of an element that is copied (an enum whose copy makes another
+  value, read from a list) is made for the sake of that one lambda
+  (`stage_callee`, `HOLD_FOR_CALLEE`), and `iron_lir_hold_lent_params`
+  removes it where the lambda changes no place that is not its own.
+
+A lambda bound to a `val` and given by that name is read from the
+binding's slot, and neither fact applies: the element is kept although
+the lambda changes nothing (`kept_stage_bound_lambda` in
+`operand_kept_cost.iron`).
+
+Cost (callgrind, release build, a global list of 100 elements, the stage
+run 2,000 times; main and then with the change). An object that owns a
+list and a String, a lambda that reads: `forEach` 4,899,964 and
+3,500,539, `map` 11,827,494 and 11,954,097, `filter` (200 times)
+14,590,905 and 14,703,092, `reduce` 5,105,964 and 3,500,554. The same
+with a lambda that assigns a global String: `forEach` 14,499,964 and
+39,422,554 (125 instructions an element: a pin and its unpin for the
+list, a retain and a release for the String). A recursive enum, a
+lambda that reads: 6,499,964 and 7,706,543; one that assigns a global:
+11,701,042 and 118,215,963, which is the copy of the element for every
+call (#2196: an enum read from a list is copied, not held). A chain
+that starts with such a stage is no longer fused with it (manual 9.3.2).
+
+What a program sees, over a list: a function that replaces the element
+it was handed reads what it was handed when the element owns counted
+parts only or is an interface value or an enum (the place is held and
+the old value is released after the call), and is stopped by the pin's
+panic when the replacement would free a buffer the element owns (a
+list, a map, a set: by itself or in an object, an optional, an enum or a
+fixed array). No `copy` and no `drop` block runs for the stage: an
+element whose copy or drop runs one is kept by what it owns
+(`stage_operand` in `operand_needs_hold_for`), where any other call of
+a function value still makes the copy of a `val` binding (#1522). No
+verdict of `ironc check` changes: the checker already rejects these
+programs where it is on (E0377, "the function called is held to the
+same rule").
+
+`tests/integration/stage_keep/matrix.py` writes one program for every
+element kind (the 18 of the lent matrix, a list, a map, a recursive
+enum, an interface value with small and with large implementors, an
+optional one, and a String and an object of strings as controls), stage,
+form of the function (a lambda, a function by name, a function value in
+a binding), place of the list (a global, a field, a field behind a
+handle, a parameter, the variable of a `for` loop over a list of lists,
+a local the lambda shares, a global fixed array, a global bounded
+vector) and change (the element
+handed over replaced, the next one replaced, the list replaced or grown,
+the element changed where it is, another place replaced, nothing), each
+built in the default mode and run under valgrind: 6,771 programs. With
+main's compiler (134b9157) 1,554 of them read freed memory, 60 run a
+`copy` or `drop` block for the stage and 57 do not build (a stage on a
+fixed array or a bounded vector of interface values, #2378); with the
+loop none does: 3,761 run to the end and 3,010 are stopped by a pin. Of
+those stopped, 247 ran to the end on main without a memory error, all
+with a set or a map as the element or in it, replaced or grown by the
+function that holds it: the header the function was handed went stale
+and happened to be read from memory that was still there. An ordinary
+call that is lent such an element stops the same way (#2027). The suite
+runs one program in seventeen (`test_stage_keep_matrix`).
+
+Not covered: an element that holds a lock, a channel or a file, which
+no operand keep covers; the function value of a stage that stays with
+the emitter's loop (every other element kind, a private list), read from
+a place the function assigns (#2377: the loop here retains it, the
+emitter's does not).
 
 **An interface value (#2023).** It is lent as the bytes of the place, like
 an object, and may not be copied implicitly, so before #2023 nothing kept

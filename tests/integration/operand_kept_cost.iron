@@ -517,6 +517,65 @@ func kept_parts_private_named(n: Int) -> Int {
     return b.load(swap_crate(b))
 }
 
+-- #2266: the element a list stage hands to its function is kept for the
+-- call where the function may change a place that is not its own, and
+-- costs nothing where it changes none: the pin of the list, the keep of
+-- what the element owns and the copy of an enum element are all taken
+-- out again for a lambda written at the stage and a function given by
+-- name.
+enum Twig { Tip(String), Split(Twig, Twig) }
+func twig_size(t: Twig) -> Int {
+    match t {
+        Twig.Tip(s) -> { return s.len() }
+        Twig.Split(l, r) -> { return twig_size(l) + twig_size(r) }
+    }
+    return 0
+}
+object Stock {
+    var bins: [Bin]
+    var twigs: [Twig]
+    init() {
+        self.bins = [Bin(), Bin()]
+        self.twigs = [Twig.Split(Twig.Tip(name(20)), Twig.Tip(name(21)))]
+    }
+}
+var stage_sum = 0
+func quiet_stage_each_reader(k: shared Stock) -> Int {
+    k.bins.forEach(func(b: Bin) { stage_sum += bin_size(b) })
+    return stage_sum
+}
+func kept_stage_each_writer(k: shared Stock) -> Int {
+    k.bins.forEach(func(b: Bin) { stage_sum += bin_size_then_rename(b) })
+    return stage_sum
+}
+func quiet_stage_named_reader(k: shared Stock) -> Int { return k.bins.map(bin_size).len() }
+func kept_stage_named_writer(k: shared Stock) -> Int { return k.bins.map(bin_size_then_rename).len() }
+func quiet_stage_reduce_reader(k: shared Stock) -> Int {
+    return k.bins.reduce(0, func(a: Int, b: Bin) -> Int { return a + bin_size(b) })
+}
+func kept_stage_reduce_writer(k: shared Stock) -> Int {
+    return k.bins.reduce(0, func(a: Int, b: Bin) -> Int { return a + bin_size_then_rename(b) })
+}
+func quiet_stage_enum_reader(k: shared Stock) -> Int {
+    k.twigs.forEach(func(t: Twig) { stage_sum += twig_size(t) })
+    return stage_sum
+}
+func kept_stage_enum_writer(k: shared Stock) -> Int {
+    k.twigs.forEach(func(t: Twig) {
+        g = name(22)
+        stage_sum += twig_size(t)
+    })
+    return stage_sum
+}
+-- A lambda bound to a `val` is read from the binding's slot: the call is
+-- of a function value the keeps cannot see through, and the element is
+-- kept although this lambda changes nothing.
+func kept_stage_bound_lambda(k: shared Stock) -> Int {
+    val f = func(b: Bin) { stage_sum += bin_size(b) }
+    k.bins.forEach(f)
+    return stage_sum
+}
+
 func main() {
     val h = shared Shelf()
     var idx: Map[String, Int] = Map()
@@ -564,5 +623,10 @@ func main() {
     val pk = quiet_parts_no_later_code(1) + quiet_parts_private(1) + quiet_parts_proved(1) +
             kept_parts_private_named(1) + kept_parts_argument() + kept_parts_receiver()
     println("{pk}")
+    val sk = shared Stock()
+    val st = quiet_stage_each_reader(sk) + kept_stage_each_writer(sk) + quiet_stage_named_reader(sk) +
+            kept_stage_named_writer(sk) + quiet_stage_reduce_reader(sk) + kept_stage_reduce_writer(sk) +
+            quiet_stage_enum_reader(sk) + kept_stage_enum_writer(sk) + kept_stage_bound_lambda(sk)
+    println("{st}")
     println("{n} {c} {kept_interpolation(h)} {kept_operator(h)}")
 }

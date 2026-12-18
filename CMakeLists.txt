@@ -3931,6 +3931,20 @@ if(Python3_EXECUTABLE)
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "lent_parts_matrix (OK|SKIPPED)")
     endif()
+    # The element a list stage (`forEach`, `map`, `filter`, `reduce`) hands
+    # to its function is kept for the call (#2266): every kind of element
+    # by every stage, form of the function, place of the list and change
+    # the function makes, built in the default mode and run under
+    # valgrind. One program in seventeen here; the whole matrix (matrix.py
+    # without --stride) when the lowering of a stage changes.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME test_stage_keep_matrix
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/stage_keep/matrix.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/stage_keep_matrix -j 4 --stride 17)
+        set_tests_properties(test_stage_keep_matrix PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "stage_keep_matrix (OK|SKIPPED)")
+    endif()
     # The variable of a `for` loop, or a part of it, lent by value or
     # matched while the element it copied is replaced (#2136): the keep of
     # the operand and the hold of the subject are taken on the element. A

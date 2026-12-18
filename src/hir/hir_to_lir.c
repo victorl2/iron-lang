@@ -472,6 +472,13 @@ typedef struct {
     /* Set by operand_needs_hold_for when it answers HOLD_FOR_CALLEE, read
      * and cleared by the note_operand that follows. */
     const char *hold_callee;
+    /* The element operand of the call a list stage is lowered to
+     * (lower_list_stage_loop): kept without running a block of the program. */
+    const IronHIR_Expr *stage_operand;
+    /* The lambda that call runs, when it is written at the stage (or the
+     * thunk of a function given by name): the only code that can change
+     * the element while it is lent. NULL for any other function value. */
+    const char *stage_callee;
     VarValEntry     *val_binding_map; /* HIR VarId -> LIR ValueId (immutable, no alloca) */
     PayloadAliasEntry *payload_aliases; /* FileHandle bindings of match arms */
     ParamEntry      *param_map;       /* HIR VarId -> LIR param ValueId */
@@ -1681,8 +1688,9 @@ static bool place_is_private(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *e, IronHIR
  * recursion would pay at every level. Like a private place it is still
  * kept beside a later operand that runs code and names the binding.
  *
- * Not the parameter of a function value (a lambda): a built-in that runs
- * it (`forEach`, `map`) is no call of the program and keeps nothing. Not
+ * Not the parameter of a function value (a lambda): a built-in stage over
+ * a list of the caller's own (`forEach`, `map`; lower_list_stage_loop for
+ * the others) runs it with no call of the program and keeps nothing. Not
  * `self`, and not a path through an element, a handle or a pointer: the
  * caller's walk does not go into the elements of a list. `*root` is the
  * binding. */
@@ -1963,6 +1971,25 @@ static int operand_needs_hold_for(HIR_to_LIR_Ctx *ctx, IronHIR_Expr **ops, int n
         root = IRON_HIR_VAR_INVALID;
     }
     if (!is_private) {
+        /* The element a list stage hands to its function (#2266). The
+         * stage ran no `copy` and no `drop` block for it before it was
+         * lowered as a loop, and a call of a function of the program runs
+         * none either (#2027): what the element owns is kept, not a copy
+         * of a `val` binding, which is what any other call of a function
+         * value still makes (#1522). */
+        if (unknown_code && given == ctx->stage_operand && kind == HOLD_COPY) {
+            if (iron_lir_copy_runs_code(ctx->lir_module, e->type) ||
+                iron_lir_drop_runs_code(ctx->lir_module, e->type))
+                return HOLD_PARTS;
+            /* A copy (an enum whose copy makes another value, read from
+             * an element): made for the sake of the one function the
+             * stage runs, and taken out again where that function changes
+             * no place that is not its own (iron_lir_hold_lent_params). */
+            if (ctx->stage_callee) {
+                ctx->hold_callee = ctx->stage_callee;
+                return HOLD_FOR_CALLEE;
+            }
+        }
         if (unknown_code) return HOLD_YES;
         /* The callee is code of the program: it may itself change the list
          * or the map it was lent (#2007), or the place of an interface
@@ -4108,6 +4135,250 @@ static IronLIR_ValueId lower_var_argument(HIR_to_LIR_Ctx *ctx, bool is_var, Iron
     return place;
 }
 
+/* ── A stage of a list pipeline whose element has to be kept (#2266) ──────
+ * `xs.forEach(f)`, `xs.map(f)`, `xs.filter(f)` and `xs.reduce(init, f)`
+ * are loops the emitter writes: the function is handed the bytes of each
+ * element, and no call of the program is made, so none of the keeps of an
+ * operand (above) is taken. A function that replaced the element it was
+ * handed where it is (`xs[0] = ...`, in the lambda or in anything it
+ * calls) freed what its parameter named. The pin of the list does not
+ * stop that: the list itself does not change.
+ *
+ * A string, a handle and a value whose copy is a retain are held by the
+ * function that is run (#2007). For every other element that owns memory
+ * (a list, a map, a set, an interface value, an enum whose copy makes
+ * another value, an object that owns one of these or has a `copy` or
+ * `drop` block) the stage is lowered here as the loop it stands for, in
+ * which the function value is called as the program would call it:
+ *
+ *     for el in xs { f(el) }                         forEach
+ *     for el in xs { out.push(f(el)) }               map
+ *     for el in xs { if f(el) { out.push(el) } }     filter
+ *     for el in xs { acc = f(acc, el) }              reduce
+ *
+ * so the element is kept for each call as the variable of a `for` loop
+ * is (#2136, #2135): what it owns is pinned or retained, or its place is
+ * held, by its kind, the list is pinned for the loop, and each keep is
+ * taken out again where the function changes nothing. Nothing is done
+ * here for a list only this function can reach or for a temporary: no
+ * function value can name their elements. */
+static bool stage_element_is_kept_by_caller(HIR_to_LIR_Ctx *ctx, Iron_Type *et) {
+    HoldKind k = hold_kind(ctx, et);
+    if (k == HOLD_NONE || k == HOLD_RC) return false;
+    if (k == HOLD_COPY) return !iron_lir_copy_is_retain(ctx->lir_module, et);
+    return true;
+}
+
+/* 0: not a stage that is given a function; else the index of the function
+ * among the arguments, plus one. */
+static int list_stage_function_arg(const IronHIR_Expr *expr) {
+    const char *m = expr->method_call.method;
+    if (!m) return 0;
+    if ((strcmp(m, "forEach") == 0 || strcmp(m, "map") == 0 || strcmp(m, "filter") == 0) &&
+        expr->method_call.arg_count == 1)
+        return 1;
+    if (strcmp(m, "reduce") == 0 && expr->method_call.arg_count == 2) return 2;
+    return 0;
+}
+
+static bool list_stage_needs_loop(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *expr) {
+    int fa = list_stage_function_arg(expr);
+    IronHIR_Expr *ro = expr->method_call.object;
+    if (!fa || !ro || !ro->type || ro->type->kind != IRON_TYPE_ARRAY || !ro->type->array.elem)
+        return false;
+    IronHIR_Expr *fe = expr->method_call.args[fa - 1];
+    if (!fe || !type_gives_function(fe->type) || fe->type->kind != IRON_TYPE_FUNC) return false;
+    if (!stage_element_is_kept_by_caller(ctx, ro->type->array.elem)) return false;
+    IronHIR_VarId root = IRON_HIR_VAR_INVALID;
+    return iron_hir_expr_is_place(ro) && !place_is_private(ctx, ro, &root);
+}
+
+static IronLIR_ValueId lower_list_stage_loop(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
+    IronHIR_Module *hir = ctx->hir;
+    Iron_Span span = expr->span;
+    const char *m = expr->method_call.method;
+    bool is_each = strcmp(m, "forEach") == 0, is_map = strcmp(m, "map") == 0;
+    bool is_filter = strcmp(m, "filter") == 0, is_reduce = strcmp(m, "reduce") == 0;
+    IronHIR_Expr *ro = expr->method_call.object;
+    IronHIR_Expr *fn_e = expr->method_call.args[is_reduce ? 1 : 0];
+    IronHIR_Expr *init_e = is_reduce ? expr->method_call.args[0] : NULL;
+    Iron_Type *lt = ro->type, *et = lt->array.elem, *rt = expr->type;
+    Iron_Type *void_t = iron_type_make_primitive(IRON_TYPE_VOID);
+    Iron_Type *fn_ret = fn_e->type->func.return_type ? fn_e->type->func.return_type : void_t;
+    TempOwned *temps = NULL;
+
+    /* The operands in their order: the list, then the arguments.
+     *
+     * A list that grows is read first and held while the arguments run,
+     * as for every reading call (#1522), and the loop goes over that
+     * value through a binding that is not private, which is what a `for`
+     * loop over a list another name can reach does (for_element_note):
+     * each round reads its element in the pinned buffer, and the element
+     * is kept for the call by its kind.
+     *
+     * A fixed array or a bounded vector is its elements: the loop would
+     * read a copy of the bytes, and a later round would read an element
+     * that an earlier round replaced (#2136). The stage reads the bytes
+     * here, keeps everything they own for the whole stage (the walk of a
+     * value that is not copied, #2027: counted parts retained, buffers
+     * pinned), and the loop goes over those bytes, which are then the
+     * stage's own. No block of the program runs, and a function that
+     * replaces any element either reads what the stage was given or is
+     * stopped by a pin. */
+    int op_count = expr->method_call.arg_count + 1;
+    IronHIR_Expr *ops[3] = { ro, expr->method_call.args[0],
+                             op_count > 2 ? expr->method_call.args[1] : NULL };
+    bool grows = lt->array.size < 0 && !lt->array.is_bounded;
+    bool own_bytes = false;
+    IronHIR_Expr *iter = ro;
+    {
+        IronLIR_ValueId lv = lower_expr(ctx, ro);
+        if (lv == IRON_LIR_VALUE_INVALID || !ctx->current_block ||
+            block_is_terminated(ctx->current_block))
+            return IRON_LIR_VALUE_INVALID;
+        int hold = operand_needs_hold(ctx, ops, op_count, 0, false, NULL, false);
+        if (!grows && hold != HOLD_NO) {
+            hold = HOLD_PARTS;
+            own_bytes = true;
+        }
+        lv = note_operand(ctx, &temps, ro, lv, hold, NULL, span);
+        IronHIR_VarId lvar = iron_hir_alloc_var(hir, own_bytes ? "__stage_bytes" : "__stage_list",
+                                                lt, false);
+        hmput(ctx->val_binding_map, lvar, lv);
+        if (own_bytes) hmput(ctx->owned_vars, lvar, 1);
+        iter = iron_hir_expr_ident(hir, lvar, iron_hir_var_name(hir, lvar), lt, span);
+    }
+
+    /* The start value of a reduce: the accumulator is a value of its own. */
+    IronHIR_VarId out = IRON_HIR_VAR_INVALID;
+    IronLIR_ValueId out_slot = IRON_LIR_VALUE_INVALID;
+    IronHIR_Expr *out_e = NULL;
+    if (!is_each) {
+        IronLIR_ValueId first;
+        if (is_reduce) {
+            /* A list read from a place is copied: the accumulator is
+             * released when the first result replaces it, and nothing
+             * else makes a list another value (a copy for a new owner is
+             * the same buffer). */
+            IronHIR_Expr *start = init_e;
+            if (iron_hir_expr_is_place(init_e) && type_is_owned_list(init_e->type))
+                start = iron_hir_expr_method_call(hir, init_e, "copy", NULL, 0, init_e->type, span);
+            first = lower_expr_as(ctx, start, rt);
+            first = copy_for_new_owner(ctx, start, first, rt, span);
+        } else {
+            IronHIR_Expr *empty = iron_hir_expr_array_lit(hir, rt && rt->kind == IRON_TYPE_ARRAY
+                                                               ? rt->array.elem : et,
+                                                          NULL, 0, rt, span);
+            first = lower_expr_as(ctx, empty, rt);
+        }
+        if (first == IRON_LIR_VALUE_INVALID || !ctx->current_block ||
+            block_is_terminated(ctx->current_block)) {
+            release_owned_temps(ctx, &temps, span);
+            return IRON_LIR_VALUE_INVALID;
+        }
+        out = iron_hir_alloc_var(hir, is_reduce ? "__stage_acc" : "__stage_out", rt, true);
+        out_slot = emit_alloca_in_entry(ctx, rt, iron_hir_var_name(hir, out), span);
+        iron_lir_store(ctx->current_func, ctx->current_block, out_slot, first, span);
+        hmput(ctx->var_alloca_map, out, out_slot);
+        hmput(ctx->owned_vars, out, 1);
+        out_e = iron_hir_expr_ident(hir, out, iron_hir_var_name(hir, out), rt, span);
+    }
+
+    /* The function value, read once and, when another name can reach the
+     * place it is read from, kept for the whole loop: a function that
+     * assigns that place goes on running. */
+    IronLIR_ValueId fv = lower_expr(ctx, fn_e);
+    if (fv == IRON_LIR_VALUE_INVALID || !ctx->current_block ||
+        block_is_terminated(ctx->current_block)) {
+        release_owned_temps(ctx, &temps, span);
+        return IRON_LIR_VALUE_INVALID;
+    }
+    IronHIR_VarId fn_root = IRON_HIR_VAR_INVALID;
+    fv = note_operand(ctx, &temps, fn_e, fv,
+                      iron_hir_expr_is_place(fn_e) && !place_is_private(ctx, fn_e, &fn_root)
+                      ? HOLD_YES : HOLD_NO, NULL, span);
+    IronHIR_VarId fvar = iron_hir_alloc_var(hir, "__stage_fn", fn_e->type, false);
+    hmput(ctx->val_binding_map, fvar, fv);
+    hmput(ctx->owned_vars, fvar, 1);
+    IronHIR_Expr *f_ident = iron_hir_expr_ident(hir, fvar, iron_hir_var_name(hir, fvar),
+                                                fn_e->type, span);
+
+    IronHIR_VarId el = iron_hir_alloc_var(hir, "__stage_el", et, false);
+    IronHIR_Expr *el_e = iron_hir_expr_ident(hir, el, iron_hir_var_name(hir, el), et, span);
+    IronHIR_Expr **call_args = NULL;
+    if (is_reduce) arrput(call_args, out_e);
+    arrput(call_args, el_e);
+    IronHIR_Expr *call = iron_hir_expr_call(hir, f_ident, call_args, (int)arrlen(call_args),
+                                            fn_ret, span);
+    IronHIR_Block *body = iron_hir_block_create(hir);
+    if (is_each) {
+        iron_hir_block_add_stmt(body, iron_hir_stmt_expr(hir, call, span));
+    } else if (is_reduce) {
+        iron_hir_block_add_stmt(body, iron_hir_stmt_assign(hir, out_e, call, span));
+    } else {
+        /* A filter keeps the element as it is after the call, read where
+         * it lies: the variable is the bytes the function was handed, and
+         * the function may have replaced the element (the keep ends with
+         * the call). The loop counts its rounds for that read. Over
+         * bytes of the stage's own the variable is good for the whole
+         * stage, and is what is kept. */
+        IronHIR_Expr *kept = el_e;
+        IronHIR_Stmt *step = NULL;
+        if (is_filter && !own_bytes) {
+            Iron_Type *int_t = iron_type_make_primitive(IRON_TYPE_INT);
+            IronHIR_VarId at = iron_hir_alloc_var(hir, "__stage_at", int_t, true);
+            IronLIR_ValueId at_slot = emit_alloca_in_entry(ctx, int_t, iron_hir_var_name(hir, at), span);
+            IronLIR_Instr *zero = iron_lir_const_int(ctx->current_func, ctx->current_block, 0,
+                                                     int_t, span);
+            iron_lir_store(ctx->current_func, ctx->current_block, at_slot, zero->id, span);
+            hmput(ctx->var_alloca_map, at, at_slot);
+            hmput(ctx->owned_vars, at, 1);
+            IronHIR_Expr *at_e = iron_hir_expr_ident(hir, at, iron_hir_var_name(hir, at), int_t, span);
+            /* (Through the place itself where reading it runs nothing: the
+             * header of a list of interface values that the loop took may
+             * be behind the list after an element was replaced.) */
+            kept = iron_hir_expr_index(hir, iter,
+                                       at_e, et, span);
+            step = iron_hir_stmt_assign(
+                hir, at_e,
+                iron_hir_expr_binop(hir, IRON_HIR_BINOP_ADD, at_e,
+                                    iron_hir_expr_int_lit(hir, 1, int_t, span), int_t, span),
+                span);
+        }
+        IronHIR_Expr **push_args = NULL;
+        arrput(push_args, is_map ? call
+                                 : iron_hir_expr_method_call(hir, kept,
+                                                             type_is_owned_list(et) ? "copy" : "$stage_kept",
+                                                             NULL, 0, et, span));
+        IronHIR_Stmt *push = iron_hir_stmt_expr(
+            hir, iron_hir_expr_method_call(hir, out_e, "push", push_args, 1, void_t, span), span);
+        if (is_filter) {
+            IronHIR_Block *then_body = iron_hir_block_create(hir);
+            iron_hir_block_add_stmt(then_body, push);
+            iron_hir_block_add_stmt(body, iron_hir_stmt_if(hir, call, then_body, NULL, span));
+            if (step) iron_hir_block_add_stmt(body, step);
+        } else {
+            iron_hir_block_add_stmt(body, push);
+        }
+    }
+    const IronHIR_Expr *outer_stage = ctx->stage_operand;
+    const char *outer_callee = ctx->stage_callee;
+    ctx->stage_operand = el_e;
+    ctx->stage_callee = fn_e->kind == IRON_HIR_EXPR_CLOSURE ? fn_e->closure.lifted_name : NULL;
+    lower_stmt(ctx, iron_hir_stmt_for(hir, el, iter, body, span));
+    ctx->stage_operand = outer_stage;
+    ctx->stage_callee = outer_callee;
+
+    IronLIR_ValueId result = IRON_LIR_VALUE_INVALID;
+    if (ctx->current_block && !block_is_terminated(ctx->current_block)) {
+        if (!is_each)
+            result = iron_lir_load(ctx->current_func, ctx->current_block, out_slot, rt, span)->id;
+        release_owned_temps(ctx, &temps, span);
+    }
+    arrfree(temps);
+    return result;
+}
+
 static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
     if (!expr) return IRON_LIR_VALUE_INVALID;
     if (!ctx->current_block) return IRON_LIR_VALUE_INVALID; /* dead code after return */
@@ -4662,6 +4933,20 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                                ctx->take_flags[tfi].value, yes->id, span);
             }
             return v;
+        }
+        /* The element a filter keeps (lower_list_stage_loop): a copy of
+         * the value in the place with an owner of its own, whatever its
+         * type (an element that is a list is `copy()`, its clone). */
+        if (expr->method_call.method &&
+            strcmp(expr->method_call.method, "$stage_kept") == 0) {
+            IronLIR_ValueId v = lower_expr(ctx, expr->method_call.object);
+            if (v == IRON_LIR_VALUE_INVALID || !ctx->current_block ||
+                block_is_terminated(ctx->current_block))
+                return v;
+            IronLIR_ValueId tmp = emit_alloca_in_entry(ctx, type, "__kept", span);
+            iron_lir_store(ctx->current_func, ctx->current_block, tmp, v, span);
+            emit_lifecycle_glue_call(ctx, "$copy", tmp, span);
+            return iron_lir_load(ctx->current_func, ctx->current_block, tmp, type, span)->id;
         }
         /* `x.take()` that moves a value out of its place (#1473): the
          * value as it is, with no copy, and the place holds nothing. With
@@ -5464,6 +5749,10 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                                        s_arr, s_idx, s_val, span);
                     return IRON_LIR_VALUE_INVALID;
                 }
+                /* A stage that hands a function an element nothing else
+                 * keeps is the loop it stands for (#2266). */
+                if (!is_static_call && list_stage_needs_loop(ctx, expr))
+                    return lower_list_stage_loop(ctx, expr);
                 /* Collection: build the full "Iron_List_<elem_suffix>_<method>" name
                  * directly and return early. mangle_func_name() skips names that
                  * already start with "Iron_", so no double-prefixing. */
