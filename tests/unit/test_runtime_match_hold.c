@@ -31,9 +31,10 @@
  * element was replaced keeps reading the value it started with; a round
  * without a copy and the rounds of other elements are left alone.
  *
- * The guard of the bytes an operation was given a copy of (#2320): it
- * answers for any byte it shares with a range while its hold is armed, and
- * for iron_match_held_in; it stops answering when the value is parked and
+ * The guard of the bytes an operation was given a copy of (#2320): while
+ * its hold is armed it answers for a part of those bytes and not for bytes
+ * that hold all of them (the guard of an object a list keeps: for any byte
+ * of it); a guard is no hold; it stops answering when the value is parked and
  * ends with the hold; it ends on its own for a key with no hold; it
  * follows an element that is shifted, reversed, moved inside a list or
  * copied out to be released. */
@@ -588,24 +589,45 @@ void test_guard_answers_for_its_bytes_while_the_hold_is_armed(void) {
     iron_match_hold(&place[1], &key);
     iron_lent_guard(&key, &place[1], sizeof(Val));
     TEST_ASSERT_EQUAL_UINT64(1, atomic_load(&iron_lent_guard_count));
-    /* the whole value, a part of it, a range around it */
-    TEST_ASSERT_TRUE(iron_lent_guarded_in(&place[1], sizeof(Val)));
+    /* a part of the value: a field, its first and last byte, bytes that
+     * reach into it from a neighbour */
     TEST_ASSERT_TRUE(iron_lent_guarded_in(&place[1].payload, sizeof(int64_t)));
-    TEST_ASSERT_TRUE(iron_lent_guarded_in(place, sizeof(place)));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&place[1].tag, sizeof(int64_t)));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&place[1], 1));
     TEST_ASSERT_TRUE(iron_lent_guarded_in((char *)&place[1] + sizeof(Val) - 1, 1));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&place[0].payload, 2 * sizeof(int64_t)));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&place[1].payload, 2 * sizeof(int64_t)));
+    /* bytes that hold the whole value are the place it lies in: what is
+     * released there goes by the hold */
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&place[1], sizeof(Val)));
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(place, sizeof(place)));
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&place[1], 2 * sizeof(Val)));
     /* the neighbours, up to the first and from the last byte */
     TEST_ASSERT_FALSE(iron_lent_guarded_in(&place[0], sizeof(Val)));
     TEST_ASSERT_FALSE(iron_lent_guarded_in(&place[2], sizeof(Val)));
     TEST_ASSERT_FALSE(iron_lent_guarded_in(&place[1], 0));
     TEST_ASSERT_FALSE(iron_lent_guarded_in(NULL, 8));
-    /* take(), pop() and remove() ask the same registry */
-    TEST_ASSERT_TRUE(iron_match_held_in(&place[1].payload, sizeof(int64_t)));
-    TEST_ASSERT_FALSE(iron_match_held_in(&place[2], sizeof(Val)));
-    TEST_ASSERT_NULL(iron_match_unhold(&key));
-    TEST_ASSERT_FALSE(iron_lent_guarded_in(&place[1], sizeof(Val)));
+    /* a guard is no hold: what asks for a hold in a part is not answered */
     TEST_ASSERT_FALSE(iron_match_held_in(&place[1].payload, sizeof(int64_t)));
+    TEST_ASSERT_NULL(iron_match_unhold(&key));
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&place[1].payload, sizeof(int64_t)));
     TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
     TEST_ASSERT_EQUAL_UINT64(holds, atomic_load(&iron_match_hold_count));
+}
+
+void test_guard_of_an_object_answers_for_all_of_it(void) {
+    Val column[2] = { {1, 10}, {1, 20} };
+    Val key = column[1];
+    iron_match_hold(&key, &key);
+    iron_lent_guard_object(&key, &column[1], sizeof(Val));
+    /* the object is all of its only field: the same bytes */
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&column[1], sizeof(Val)));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&column[1].payload, sizeof(int64_t)));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(column, sizeof(column)));
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&column[0], sizeof(Val)));
+    TEST_ASSERT_NULL(iron_match_unhold(&key));
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&column[1], sizeof(Val)));
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
 }
 
 void test_guard_of_a_parked_value_is_not_in_force(void) {
@@ -632,13 +654,13 @@ void test_guard_without_a_hold_ends_when_it_is_taken_back(void) {
     Val key = place;
     uint64_t holds = atomic_load(&iron_match_hold_count);
     iron_lent_guard(&key, &place, sizeof(Val));
-    TEST_ASSERT_TRUE(iron_lent_guarded_in(&place, sizeof(Val)));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&place.payload, sizeof(int64_t)));
     iron_lent_unguard(&key);
-    TEST_ASSERT_FALSE(iron_lent_guarded_in(&place, sizeof(Val)));
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&place.payload, sizeof(int64_t)));
     /* and with the end of a hold that was never taken */
     iron_lent_guard(&key, &place, sizeof(Val));
     TEST_ASSERT_NULL(iron_match_unhold(&key));
-    TEST_ASSERT_FALSE(iron_lent_guarded_in(&place, sizeof(Val)));
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&place.payload, sizeof(int64_t)));
     TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
     TEST_ASSERT_EQUAL_UINT64(holds, atomic_load(&iron_match_hold_count));
 }
@@ -651,22 +673,23 @@ void test_guard_follows_shift_reverse_and_move(void) {
     iron_lent_guard(&key, &buf[2], sizeof(Val));
     /* remove(0): the elements behind it shift down */
     IRON_MATCH_SHIFTED(&buf[1], &buf[0], 3 * sizeof(Val));
-    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[1], sizeof(Val)));
-    TEST_ASSERT_FALSE(iron_lent_guarded_in(&buf[2], sizeof(Val)));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[1].payload, sizeof(int64_t)));
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&buf[2].payload, sizeof(int64_t)));
     /* reverse() of the four: index 1 goes to index 2 */
     IRON_MATCH_REVERSED(buf, 4, sizeof(Val));
-    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[2], sizeof(Val)));
-    TEST_ASSERT_FALSE(iron_lent_guarded_in(&buf[1], sizeof(Val)));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[2].payload, sizeof(int64_t)));
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&buf[1].payload, sizeof(int64_t)));
     /* a list of interface values moves the element inside its array */
     IRON_LENT_GUARD_MOVED(&buf[2], &buf[0], sizeof(Val));
-    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[0], sizeof(Val)));
-    TEST_ASSERT_FALSE(iron_lent_guarded_in(&buf[2], sizeof(Val)));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[0].payload, sizeof(int64_t)));
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&buf[2].payload, sizeof(int64_t)));
     /* the element that holds the whole value is copied out to be
      * released: hold and guard go to the copy */
     IRON_MATCH_SHIFTED(&buf[0], &buf[2], sizeof(Val));
     IRON_MATCH_MOVED(&buf[2], &out, sizeof(Val));
-    TEST_ASSERT_TRUE(iron_lent_guarded_in(&out, sizeof(Val)));
-    TEST_ASSERT_FALSE(iron_lent_guarded_in(buf, sizeof(buf)));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&out.payload, sizeof(int64_t)));
+    for (int i = 0; i < 4; i++)
+        TEST_ASSERT_FALSE(iron_lent_guarded_in(&buf[i].payload, sizeof(int64_t)));
     TEST_ASSERT_NULL(iron_match_unhold(&key));
     TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
 }
@@ -682,10 +705,10 @@ void test_guards_of_two_keys_end_separately(void) {
     TEST_ASSERT_EQUAL_UINT64(3, atomic_load(&iron_lent_guard_count));
     TEST_ASSERT_NULL(iron_match_unhold(&kb));
     TEST_ASSERT_EQUAL_UINT64(1, atomic_load(&iron_lent_guard_count));
-    TEST_ASSERT_FALSE(iron_lent_guarded_in(&b, sizeof(Val)));
-    TEST_ASSERT_TRUE(iron_lent_guarded_in(&a, sizeof(Val)));
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&b.payload, sizeof(int64_t)));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&a.payload, sizeof(int64_t)));
     TEST_ASSERT_NULL(iron_match_unhold(&ka));
-    TEST_ASSERT_FALSE(iron_lent_guarded_in(&a, sizeof(Val)));
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&a.payload, sizeof(int64_t)));
     TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
 }
 
@@ -716,6 +739,7 @@ int main(void) {
     RUN_TEST(test_round_copy_is_refreshed_after_a_change_in_place);
     RUN_TEST(test_round_whose_element_was_replaced_keeps_its_copy);
     RUN_TEST(test_guard_answers_for_its_bytes_while_the_hold_is_armed);
+    RUN_TEST(test_guard_of_an_object_answers_for_all_of_it);
     RUN_TEST(test_guard_of_a_parked_value_is_not_in_force);
     RUN_TEST(test_guard_without_a_hold_ends_when_it_is_taken_back);
     RUN_TEST(test_guard_follows_shift_reverse_and_move);

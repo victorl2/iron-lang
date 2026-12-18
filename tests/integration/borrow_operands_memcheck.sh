@@ -52,9 +52,14 @@
 #       a list of interface values, in the variable of a `for` loop) is
 #       replaced where the caller keeps the value: the program stops after
 #       printing "before", before the `drop` block runs, without a memory
-#       error. released_*_take: the part is moved out with take(), which
+#       error. released_interface_lock_in_object: the part is a lock,
+#       which the callee locked after it was destroyed (invalid reads,
+#       before). released_*_take: the part is moved out with take(), which
 #       stops with its own panic; handed_out_released_pop_part: with pop().
-#       kept_interface_nocopy_part: what goes on running.
+#       kept_interface_nocopy_part, kept_interface_nocopy_part_others:
+#       what goes on running (the whole value assigned, another value or
+#       element changed, an element without such a part replaced or taken
+#       out, the object the value is a field of replaced).
 #   operand_kept_cost.iron              where nothing can free the operand
 #       the generated C has no retain and no pin (functions quiet_*), and
 #       where something can it has one (functions kept_*).
@@ -243,7 +248,7 @@ for f in "${TESTS}"/integration/operand_kept/released_*.iron; do
     done
     released=$((released + 1))
 done
-[ "${released}" -ge 9 ] || fail "only ${released} released fixtures found"
+[ "${released}" -ge 10 ] || fail "only ${released} released fixtures found"
 
 # The cost: a retain or a pin only where something can free the operand.
 cost="${TESTS}/integration/operand_kept_cost.iron"

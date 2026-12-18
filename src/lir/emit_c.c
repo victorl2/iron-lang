@@ -2381,7 +2381,7 @@ static void emit_lent_guard_element(Iron_StrBuf *sb, EmitCtx *ctx, IronLIR_Func 
         const char *ln = emit_c_lower_user_identifier(im->type_name, ctx->arena);
         for (int k = 0; k < ind + 1; k++) iron_strbuf_appendf(&arms, "    ");
         iron_strbuf_appendf(&arms,
-            "case %d: iron_lent_guard((const void *)%s, (const void *)&(%s).%s_items[(%s)._order[%s].idx], "
+            "case %d: iron_lent_guard_object((const void *)%s, (const void *)&(%s).%s_items[(%s)._order[%s].idx], "
             "sizeof((%s).%s_items[0])); break;\n",
             im->tag, iron_strbuf_get(&ks), iron_strbuf_get(&ls), ln, iron_strbuf_get(&ls),
             iron_strbuf_get(&xs), iron_strbuf_get(&ls), ln);
@@ -2896,13 +2896,18 @@ static bool emit_bvec_method(Iron_StrBuf *sb, IronLIR_Instr *instr,
     /* An element that is or holds a part the keep of a lent value does not
      * keep, in a vector inside a value an operation was given a copy of:
      * handing it out is the same move (#2320). */
-    bool handout = held_places || emit_type_lent_unkept(ctx, bt->array.elem);
+    bool lent_part = emit_type_lent_unkept(ctx, bt->array.elem);
     if (strcmp(m, "pop") == 0) {
         iron_strbuf_appendf(sb,
             "if (_bv->len <= 0) iron_panic_bvec_oob(IRON_SITE, -1, _bv->len);\n");
         emit_indent(sb, ind + 1);
-        if (handout) {
+        if (held_places) {
             iron_strbuf_appendf(sb, "IRON_HANDOUT_CHECK(&_bv->data[_bv->len - 1], sizeof(%s), "
+                                    "\"pop\");\n", elem_c);
+            emit_indent(sb, ind + 1);
+        }
+        if (lent_part) {
+            iron_strbuf_appendf(sb, "IRON_LENT_HANDOUT_CHECK(&_bv->data[_bv->len - 1], sizeof(%s), "
                                     "\"pop\");\n", elem_c);
             emit_indent(sb, ind + 1);
         }
@@ -2944,9 +2949,14 @@ iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK_IN(&_bv->data[_bv->len - 1], sizeof
                                     "iron_payload_replaced(&_bv->data[_bi], "
                                     "(size_t)(_bv->len - _bi) * sizeof(%s));\n", elem_c, elem_c);
         }
-        if (handout) {
+        if (held_places) {
             emit_indent(sb, ind + 1);
             iron_strbuf_appendf(sb, "IRON_HANDOUT_CHECK(&_bv->data[_bi], sizeof(%s), "
+                                    "\"remove\");\n", elem_c);
+        }
+        if (lent_part) {
+            emit_indent(sb, ind + 1);
+            iron_strbuf_appendf(sb, "IRON_LENT_HANDOUT_CHECK(&_bv->data[_bi], sizeof(%s), "
                                     "\"remove\");\n", elem_c);
         }
         emit_indent(sb, ind + 1);
@@ -7128,6 +7138,14 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 iron_strbuf_appendf(sb, "IRON_TAKE_CHECK(");
                 emit_receiver_addr(sb, fn, ctx, tv, ctx->current_block_id);
                 iron_strbuf_appendf(sb, ", sizeof(%s));\n", emit_type_to_c(tt, ctx));
+                /* Nor is it a part, which nothing keeps, of a value an
+                 * operation was given a copy of (#2320). */
+                if (emit_type_lent_unkept(ctx, tt)) {
+                    emit_indent(sb, ind);
+                    iron_strbuf_appendf(sb, "IRON_LENT_TAKE_CHECK(");
+                    emit_receiver_addr(sb, fn, ctx, tv, ctx->current_block_id);
+                    iron_strbuf_appendf(sb, ", sizeof(%s));\n", emit_type_to_c(tt, ctx));
+                }
                 break;
             }
             if (gname && strcmp(gname, "$match_moved") == 0 && instr->call.arg_count == 2) {
@@ -7158,6 +7176,16 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     emit_receiver_addr(sb, fn, ctx, ma, ctx->current_block_id);
                     iron_strbuf_appendf(sb, ");\n");
                     break;
+                }
+                /* An element that is or holds a part nothing keeps, in
+                 * an array inside a value an operation was given a copy
+                 * of: it is about to be released, and the program stops
+                 * before anything of it is (#2320). */
+                if (emit_type_lent_unkept(ctx, mt)) {
+                    emit_indent(sb, ind);
+                    iron_strbuf_appendf(sb, "IRON_LENT_GUARD_CHECK(");
+                    emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
+                    iron_strbuf_appendf(sb, ", sizeof(%s));\n", emit_type_to_c(mt, ctx));
                 }
                 emit_indent(sb, ind);
                 iron_strbuf_appendf(sb, "IRON_MATCH_MOVED(");

@@ -371,7 +371,7 @@ static size_t s_nholds, s_holdcap;
  * of another value. An entry whose key has no hold (the element of a list
  * with no order) counts until it is taken back. Under the pin lock. */
 _Atomic uint64_t iron_lent_guard_count;
-static struct { const void *key; uintptr_t at; size_t size; } *s_guards;
+static struct { const void *key; uintptr_t at; size_t size; bool whole; } *s_guards;
 static size_t s_nguards, s_guardcap;
 
 /* Is the guard at `g` in force? Called with the pin lock held. */
@@ -381,18 +381,26 @@ static bool guard_armed(size_t g) {
     return true;
 }
 
-/* Does a guard in force share a byte with the `size` bytes at `lo`?
- * Called with the pin lock held. */
+/* Are the `size` bytes at `lo` a part of the bytes of a guard in force?
+ * For the guard of a place (an interface value where it lies): they share
+ * a byte with them without holding all of them. Bytes that hold the whole
+ * of the value are a place it lies in, and what is released there goes by
+ * the hold of the value (it is parked). For the guard of an object a list
+ * keeps (`whole`): they share a byte with them. The object can be all of
+ * its only field, and nothing releases it as a whole while its hold is
+ * armed (an assignment of the element parks it, the pin of the list stops
+ * the rest). Called with the pin lock held. */
 static bool guards_hit(uintptr_t lo, size_t size) {
     for (size_t g = 0; g < s_nguards; g++) {
         uintptr_t at = s_guards[g].at;
         if (at - lo >= size && lo - at >= s_guards[g].size) continue;
+        if (!s_guards[g].whole && at >= lo && s_guards[g].size <= size - (at - lo)) continue;
         if (guard_armed(g)) return true;
     }
     return false;
 }
 
-void iron_lent_guard(const void *key, const void *addr, size_t size) {
+static void guard_add(const void *key, const void *addr, size_t size, bool whole) {
     if (!addr || size == 0) return;
     pin_lock();
     if (s_nguards == s_guardcap) {
@@ -405,11 +413,20 @@ void iron_lent_guard(const void *key, const void *addr, size_t size) {
     s_guards[s_nguards].key = key;
     s_guards[s_nguards].at = (uintptr_t)addr;
     s_guards[s_nguards].size = size;
+    s_guards[s_nguards].whole = whole;
     s_nguards++;
     atomic_fetch_add_explicit(&iron_lent_guard_count, 1, memory_order_relaxed);
     /* The moves the holds follow are followed by the guards as well. */
     atomic_fetch_add_explicit(&iron_match_hold_count, 1, memory_order_relaxed);
     pin_unlock();
+}
+
+void iron_lent_guard(const void *key, const void *addr, size_t size) {
+    guard_add(key, addr, size, false);
+}
+
+void iron_lent_guard_object(const void *key, const void *addr, size_t size) {
+    guard_add(key, addr, size, true);
 }
 
 /* The guards of `key` end with its hold. Called with the pin lock held. */
@@ -548,20 +565,14 @@ void iron_match_parked_free(void *parked, size_t align) {
 }
 
 void iron_match_moved_slow(const void *from, const void *to, size_t size) {
-    bool part = false;
     pin_lock();
     /* A guarded value that lies in the bytes that moved is released from
-     * the copy with them, and its guard follows. Bytes that are only a
-     * part of a guarded value are a part the operation was given a copy
-     * of and that is about to be released: the program stops (#2320). */
+     * the copy with them, and its guard follows (#2320). */
     for (size_t g = 0; g < s_nguards; g++) {
         uintptr_t at = s_guards[g].at, lo = (uintptr_t)from;
         if (at >= lo && at - lo < size && s_guards[g].size <= size - (at - lo))
             s_guards[g].at = (uintptr_t)to + (at - lo);
-        else if ((at - lo < size || lo - at < s_guards[g].size) && guard_armed(g))
-            part = true;
     }
-    if (part) { pin_unlock(); iron_lent_guarded_panic(); }
     for (size_t i = 0; i < s_nholds; i++) {
         uintptr_t at = (uintptr_t)s_holds[i].place;
         if (s_holds[i].parked || at < (uintptr_t)from || at - (uintptr_t)from >= size) continue;
@@ -709,8 +720,6 @@ bool iron_match_held_in(const void *place, size_t size) {
         uintptr_t at = (uintptr_t)s_holds[i].place;
         held = !s_holds[i].parked && at >= (uintptr_t)place && at - (uintptr_t)place < size;
     }
-    /* A part of a value an operation was given a copy of (#2320). */
-    if (!held && s_nguards && size) held = guards_hit((uintptr_t)place, size);
     pin_unlock();
     return held;
 }

@@ -1,0 +1,11 @@
+1006 now 1008
+popped 2
+2002 now 2001
+frame 3 dropped
+drop 3
+3006 now 4006
+end
+frame 4 dropped
+drop 4
+drop 2
+drop 1

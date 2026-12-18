@@ -1,0 +1,31 @@
+-- #2320: the part is a lock, in an object the implementor holds by value.
+-- Replacing that object destroys the lock the callee was given the handle
+-- of, and the callee locked freed memory (a double free at the end of the
+-- call, before). The program stops where the lock would be destroyed.
+interface Shape {
+    readonly func area() -> Int
+    func renew(i: Int)
+}
+object Guarded {
+    var m: Mutex[Int]
+    init(i: Int) { self.m = Mutex(i) }
+}
+object Counter impl Shape {
+    var g: Guarded
+    init(i: Int) { self.g = Guarded(i) }
+    readonly func area() -> Int { return self.g.m.lock().get() }
+    func renew(i: Int) { self.g = Guarded(i) }
+}
+func go(a: Shape, f: func() -> Void) -> Int {
+    f()
+    return a.area()
+}
+func main() {
+    var sh: Shape = Counter(1)
+    println("{go(sh, func() { })}")
+    sh.renew(2)
+    println("{sh.area()}")
+    println("before")
+    println("{go(sh, func() { sh.renew(3) })}")
+    println("not reached")
+}
