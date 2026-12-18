@@ -141,7 +141,8 @@ class Client:
         self.diags = {}
         self.next_id = 0
         self.texts = {}
-        threading.Thread(target=self._read, daemon=True).start()
+        self.reader = threading.Thread(target=self._read, daemon=True)
+        self.reader.start()
 
     def _read(self):
         out = self.proc.stdout
@@ -211,7 +212,7 @@ class Client:
         status = self.proc.poll()
         if status is None:
             return
-        time.sleep(0.5)                    # what it wrote last may still be on its way
+        self.reader.join(10)               # what it wrote last is read before the end of its output
         if self.inbox.empty():
             raise AssertionError("the server exited with status %d while the test waited for %s"
                                  % (status, waiting_for))
