@@ -1,0 +1,9 @@
+task 1 one long enough to live on the heap
+task 2 two
+43
+a with a tail on the heap ok
+b with a tail on the heap ok
+7
+drop 7
+drop 1
+drop 2

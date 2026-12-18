@@ -113,6 +113,10 @@ typedef struct {
               * binding (#2019): it collects the reads. */
              IronHIR_Stmt *view; } value; } *type_views;
 
+    /* The variable of a collection loop over a list or a view: its HIR type
+     * is the iterable's, this is the element's (#2227). */
+    struct { IronHIR_VarId key; Iron_Type *value; } *loop_elems;
+
     /* ── Module-level globals (2026-07 remediation: true module storage) ──
      * Replaces the old per-function materialization scheme (immutable
      * pure-init globals re-LET per referencing function; everything else
@@ -227,6 +231,17 @@ static IronHIR_VarId lookup_var(IronHIR_LowerCtx *ctx, const char *name) {
         if (idx >= 0) return ctx->scope_stack[d][idx].value;
     }
     return IRON_HIR_VAR_INVALID;
+}
+
+/* A captured binding is stored in the environment as it is stored outside:
+ * a `T?` narrowed at its first use in the body is still a `T?`, whatever
+ * binds it (loop variable, destructure, match payload; #2332). */
+static void capture_keeps_optional(IronHIR_LowerCtx *ctx, Iron_CaptureEntry *cap,
+                                   IronHIR_VarId vid) {
+    if (!cap || vid == IRON_HIR_VAR_INVALID) return;
+    Iron_Type *st = hmgeti(ctx->loop_elems, vid) >= 0
+        ? hmget(ctx->loop_elems, vid) : hir_var_type(ctx->module, vid);
+    if (st && st->kind == IRON_TYPE_NULLABLE) cap->type = st;
 }
 
 /* ── Defer management ────────────────────────────────────────────────────── */
@@ -1237,6 +1252,7 @@ static void lower_spawn_binding(IronHIR_LowerCtx *ctx, Iron_SpawnStmt *ss,
         IronHIR_VarId *cap_var_ids = NULL;
         for (int c = 0; c < ss->capture_count; c++) {
             IronHIR_VarId vid = lookup_var(ctx, ss->captures[c].name);
+            capture_keeps_optional(ctx, &ss->captures[c], vid);
             arrput(cap_var_ids, vid);
         }
         spawn_s->spawn.capture_var_ids = cap_var_ids;
@@ -1659,6 +1675,7 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
                 IronHIR_VarId *cap_var_ids = NULL;
                 for (int c = 0; c < fs->pfor_capture_count; c++) {
                     IronHIR_VarId vid = lookup_var(ctx, fs->pfor_captures[c].name);
+                    capture_keeps_optional(ctx, &fs->pfor_captures[c], vid);
                     arrput(cap_var_ids, vid);
                 }
                 pfor_expr->parallel_for.capture_var_ids = cap_var_ids;
@@ -1783,6 +1800,13 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
             IronHIR_VarId loop_var = iron_hir_alloc_var(mod, hir_local_name(ctx, fs->var_name),
                                                          expr_type(fs->iterable),
                                                          false);
+            {   /* the element its slot holds (#2227) */
+                Iron_Type *itt = expr_type(fs->iterable);
+                Iron_Type *el = !itt ? NULL
+                    : itt->kind == IRON_TYPE_ARRAY ? itt->array.elem
+                    : itt->kind == IRON_TYPE_VIEW ? itt->view.elem : NULL;
+                if (el) hmput(ctx->loop_elems, loop_var, el);
+            }
             IronHIR_Expr *iterable = lower_expr_hir(ctx, fs->iterable);
 
             /* Map / Set iteration (#193) is a loop over a snapshot of the
@@ -2194,6 +2218,7 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
             IronHIR_VarId *cap_var_ids = NULL;
             for (int c = 0; c < ss->capture_count; c++) {
                 IronHIR_VarId vid = lookup_var(ctx, ss->captures[c].name);
+                capture_keeps_optional(ctx, &ss->captures[c], vid);
                 arrput(cap_var_ids, vid);
             }
             s->spawn.capture_var_ids = cap_var_ids;
@@ -2533,37 +2558,19 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
              * type is its iterable's.) */
             Iron_Type *iface_decl_t = (id->resolved_sym && id->resolved_sym->type)
                 ? id->resolved_sym->type : decl_t;
-            /* (The loop variable of a list or of a view: the element, an
-             * interface or an optional one, `for x in xs` over `[I?]` with
-             * `x != null` then `x is T`. #2283 for the view and the
-             * optional.) */
-            Iron_Type *iface_elem = !iface_decl_t ? NULL
-                : iface_decl_t->kind == IRON_TYPE_ARRAY ? iface_decl_t->array.elem
-                : iface_decl_t->kind == IRON_TYPE_VIEW ? iface_decl_t->view.elem : NULL;
-            Iron_Type *iface_base = iface_elem && iface_elem->kind == IRON_TYPE_NULLABLE
-                ? iface_elem->nullable.inner : iface_elem;
-            if (iface_base && iface_base->kind == IRON_TYPE_INTERFACE && id->resolved_type &&
-                id->resolved_type->kind != IRON_TYPE_ARRAY &&
-                id->resolved_type->kind != IRON_TYPE_VIEW)
-                iface_decl_t = iface_elem;
+            /* The variable of a loop over a list or a view: its HIR type is
+             * the iterable's, its slot holds the element recorded when the
+             * loop was lowered (#2227). Nothing is told from the type of
+             * the use, which may itself be a list or a view. */
+            Iron_Type *loop_elem = hmgeti(ctx->loop_elems, var_id) >= 0
+                ? hmget(ctx->loop_elems, var_id) : NULL;
+            if (loop_elem) { iface_decl_t = loop_elem; decl_t = loop_elem; }
             if (!ctx->lowering_assign_target &&
                 narrowed_is_iface_view(iface_decl_t, id->resolved_type)) {
                 IronHIR_Expr *slot = iron_hir_expr_ident(mod, var_id, id->name,
                                                          iface_decl_t, span);
                 return iron_hir_expr_cast(mod, slot, id->resolved_type, span);
             }
-            /* A loop variable over a `[T?]` or a `View[T?]` (its HIR type
-             * is the iterable's) narrowed the same way: its slot holds the
-             * T? element (#2283 for the view). */
-            Iron_Type *iter_elem = !decl_t ? NULL
-                : decl_t->kind == IRON_TYPE_ARRAY ? decl_t->array.elem
-                : decl_t->kind == IRON_TYPE_VIEW ? decl_t->view.elem : NULL;
-            if (iter_elem && iter_elem->kind == IRON_TYPE_NULLABLE &&
-                iter_elem->nullable.inner && id->resolved_type &&
-                id->resolved_type->kind != IRON_TYPE_ARRAY &&
-                id->resolved_type->kind != IRON_TYPE_VIEW &&
-                iron_type_equals(id->resolved_type, iter_elem->nullable.inner))
-                decl_t = iter_elem;
             if (!ctx->lowering_assign_target &&
                 narrowed_is_unwrap(decl_t, id->resolved_type)) {
                 IronHIR_Expr *slot = iron_hir_expr_ident(mod, var_id, id->name,
@@ -3154,6 +3161,7 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
             for (int c = 0; c < le->capture_count; c++) {
                 IronHIR_VarId vid = lookup_var(ctx, le->captures[c].name);
                 arrput(cap_var_ids, vid);
+                capture_keeps_optional(ctx, &le->captures[c], vid);
             }
             result->closure.capture_var_ids = cap_var_ids;
         }
@@ -4651,6 +4659,7 @@ IronHIR_Module *iron_hir_lower(Iron_Program *program, Iron_Scope *global_scope,
     }
     arrfree(ctx.scope_stack);
     hmfree(ctx.type_views);
+    hmfree(ctx.loop_elems);
     if (arrlen(ctx.library_inits) > 0) {
         size_t n = (size_t)arrlen(ctx.library_inits);
         module->library_inits = (const char **)iron_arena_alloc(

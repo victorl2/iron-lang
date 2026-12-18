@@ -3254,10 +3254,6 @@ def area_elemwrite(g, view=False):
             vk = 'view'
         if near == 'index':
             near = 'other'
-        if vk != 'wmut' and elem == 'opt':
-            # the narrowed variable of a loop over a view of optionals does
-            # not build (#2227)
-            elem = 'str'
         if vk == 'wmut':
             if via not in ('body', 'callee', 'callee2'):
                 via = 'body'

@@ -1,0 +1,59 @@
+-- A narrowed loop variable over a list or a view of optional nocopy
+-- objects, and of optional plain objects, borrowed by a lambda passed as a
+-- call argument, by an awaited spawn, or captured by stored closures
+-- (#2227, #2332). The capture keeps the stored optional; each Token is
+-- dropped exactly once, by the list that owns it.
+nocopy object Token {
+    val n: Int
+    val name: String
+    drop { println("drop {self.n}") }
+}
+object Box2 {
+    val s: String
+}
+func call(f: func() -> Int) -> Int { return f() }
+func use_tokens(xs: [Token?]) -> Int {
+    var t = 0
+    for x in xs {
+        if x != null {
+            t = t + call(func() -> Int { return x.n + 1 })
+        }
+    }
+    for x in xs.view() {
+        if x == null { continue }
+        t = t + call(func() -> Int { return x.name.len() })
+        val h = spawn("w") { println("task {x.n} {x.name}") }
+        await h
+    }
+    return t
+}
+func boxes(xs: [Box2?]) {
+    var fs: [func() -> String] = []
+    for x in xs {
+        if x != null { fs.push(func() -> String { return x.s + " with a tail on the heap ok" }) }
+    }
+    for f in fs { println(f()) }
+}
+func lists(xs: [[Token]?]) -> Int {
+    var t = 0
+    for x in xs.view() {
+        if x != null {
+            for y in x { t = t + y.n }
+        }
+    }
+    return t
+}
+func main() {
+    var xs: [Token?] = []
+    xs.push(Token(1, "one long enough to live on the heap"))
+    xs.push(null)
+    xs.push(Token(2, "two"))
+    println("{use_tokens(xs)}")
+    boxes([Box2("a"), null, Box2("b")])
+    var ls: [[Token]?] = []
+    var inner: [Token] = []
+    inner.push(Token(7, "seven"))
+    ls.push(inner.take())
+    ls.push(null)
+    println("{lists(ls)}")
+}
