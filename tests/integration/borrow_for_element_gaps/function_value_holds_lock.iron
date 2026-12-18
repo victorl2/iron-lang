@@ -1,0 +1,39 @@
+-- B3 (#1538), not followed: the element is replaced by a function value
+-- read out of a field, which the rule cannot name (#1740), and the element
+-- holds a lock. The round keeps an element by what it owns, and a lock, a
+-- channel or a file is neither retained nor pinned by that keep, so such
+-- an element is not kept at all (#2381): the variable reads the freed
+-- bytes of the String.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Holder {
+    var m: Mutex[Int]
+    var note: String
+    init(i: Int) {
+        self.m = Mutex(i)
+        self.note = name(i)
+    }
+}
+object Store {
+    var xs: [Holder]
+    var hook: func(Int) -> Void
+    init() {
+        self.xs = [Holder(0), Holder(1)]
+        self.hook = func(i: Int) {}
+    }
+    func run() {
+        var i = 0
+        for x in self.xs {
+            self.hook(i)
+            println("{x.note.upper()}")
+            i = i + 1
+        }
+    }
+}
+var store = Store()
+func change(i: Int) {
+    store.xs[i] = Holder(i + 10)
+}
+func main() {
+    store.hook = change
+    store.run()
+}

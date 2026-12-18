@@ -5716,6 +5716,14 @@ compiled code", below):
   capacity, removing from it, clearing it), or that replaces, frees or
   grows the table of the map or the set, stops the program with a panic.
   What else the element owns is kept by a count.
+- A `Box` and a `nocopy` object are never copied either. An element that
+  holds one, or an interface value one of whose implementors does, is
+  kept by what it owns: a `nocopy` object like any other object, part by
+  part, and a `Box` like a list. The box is pinned for the round and read
+  where it is, and replacing the element that holds it, or freeing the
+  box, stops the program with the same panic. The `drop` block of a
+  `nocopy` object in an element that the round replaces runs when it is
+  replaced, as it does outside a loop.
 
 The element is kept while the round can still read it: up to the last
 statement of the body of the loop that reads the loop variable or a local
@@ -5731,9 +5739,8 @@ assignment itself. Every other loop compiles to the code it compiled to
 before. Not kept yet: the variable of a loop over an array of fixed size
 or a bounded vector,
 in a loop over a view, an element that holds an interface value or
-an enum that is not copied by a count, and an element that holds a value
-that cannot be copied (a `Box`, a `nocopy` object, a lock, a channel, a
-file).
+an enum that is not copied by a count, and an element that holds a
+lock, a channel or a file.
 <!-- /unreleased -->
 
 A list inside an element of another list or of an array (`rows[i]`,

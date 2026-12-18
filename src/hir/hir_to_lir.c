@@ -1238,8 +1238,11 @@ static void release_owned_temps(HIR_to_LIR_Ctx *ctx, TempOwned **temps,
  *     no block of the program runs. A change that only releases counted
  *     parts goes on; one that frees or moves a buffer the operation may
  *     read stops the program with the pin's panic, as for a list.
- * A value that holds a lock, a channel or a file (iron_type_nocopy_part,
- * iron_type_lent_part) is not kept.
+ * A value with a part that is never copied (iron_type_nocopy_part,
+ * iron_type_lent_part: a `Box`, a `nocopy` object, a lock, a channel, a
+ * file) is not kept: it is lent where it lies. The variable of a `for`
+ * loop is the bytes of such a value and is kept for the round all the
+ * same (round_keeps_nocopy).
  *
  * When it is not needed, each a fact of the source alone:
  *   - no later operand runs code (operand_scan: no call, no construction,
@@ -2330,6 +2333,9 @@ static int round_parts_held_by_place(HIR_to_LIR_Ctx *ctx, const Iron_Type *t, in
  *     (borrow_accept/for_element_near_misses.iron reads through such a
  *     buffer), and what it prints would depend on whether the round
  *     happens to run other code that keeps it.
+ *     A value with a part that is never copied (a `Box`, a `nocopy`
+ *     object, an interface value with such an implementor) is kept the
+ *     same way, the cell of a box pinned like a buffer (#2360).
  * The keep is the same in a build with the borrow checker and in one
  * without: the checker does not follow a function value read out of
  * storage, so it proves nothing about such a round.
@@ -2345,11 +2351,10 @@ static int round_parts_held_by_place(HIR_to_LIR_Ctx *ctx, const Iron_Type *t, in
  * Not kept: the variable of a loop over a temporary, which the loop owns;
  * over an array of fixed size or a bounded vector, which the loop reads
  * out of a copy of its own that does not yet own what it copied (#2136);
- * a value that owns nothing; and what an operand lent by value is not kept
- * for either (operand_hold_kind): a value that holds a lock, a channel or
- * a file, and an interface value kept in the column of its implementor,
- * which has no one address to hold (#2033; the loop holds it itself,
- * #2218).
+ * a value that owns nothing; a value that holds a lock, a channel or a
+ * file in its own bytes (round_keeps_nocopy, #2381); and an interface
+ * value kept in the column of its implementor, which has no one address
+ * to hold (#2033; the loop holds it itself, #2218).
  *
  * A value kept by what it owns that holds, in its own bytes, an interface
  * value or an enum whose copy makes another value has the places of those

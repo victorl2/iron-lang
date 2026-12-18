@@ -3467,7 +3467,7 @@ for the round:
 | a `String`, a function value, or an object, tuple, optional or enum made of these, of handles and of plain values | the copy a `val` binding makes, in a slot of the round (`$copy`, `$drop`): one count for each counted part | goes on; the variable reads the value it had |
 | an enum whose copy makes another value (a recursive payload), in a list | the same copy; the variable reads it | goes on |
 | an interface value or such an enum in an element that is held by its address | the hold of the place (`$match_hold`, the lists on the way pinned) | the release waits for the end of the round |
-| a handle; a list, a map, a set; a value that owns one; a value whose copy or drop would run a block | what it owns, from its bytes (`$lent_pin_round`, the walk of #2027): counts retained, buffers pinned | goes on when it only releases counts; stops with the pin's panic when it frees or moves a buffer the variable may read |
+| a handle; a list, a map, a set; a value that owns one; a value whose copy or drop would run a block; a value with a part that is never copied (a `Box`, a `nocopy` object, an interface value with such an implementor) and no lock, channel or file in its own bytes (#2360) | what it owns, from its bytes (`$lent_pin_round`, the walk of #2027): counts retained, buffers pinned | goes on when it only releases counts; stops with the pin's panic when it frees or moves a buffer, or frees the cell of a box, the variable may read |
 
 The value that owns a list or a table is not cloned for the round, though
 decision A on #2136 names a copy "for the rest". A clone was built and
@@ -3564,13 +3564,61 @@ temporary (the loop's own); a loop over an array
 of fixed size or a bounded vector, whose copy of the array owns nothing
 yet (#2136, second half: `for_element_bounded*`, `for_element_fixed_array*`,
 `for_element_by_bounded_callee`, `for_element_by_fixed_callee` still read
-freed memory); a value that holds a lock, a channel or a file, which the
-operand keep leaves out as well, and with them, since `hold_kind` asks
-`iron_type_nocopy_part`, every value that holds a `Box` or a `nocopy`
-object and every interface value with such an implementor, which still
-read freed memory (#2360). An interface value out of a list of
-interface values is not kept here: the loop holds it by its entry in the
-order of the list (#2218, `$round_hold`; `for_element_iface`).
+freed memory); a value that holds a lock, a channel or a file in its
+own bytes, which still reads freed memory
+(`borrow_for_element_gaps/function_value_holds_lock.iron`, #2381). An
+interface value out of a list of interface values is not kept here: the
+loop holds it by its entry in the order of the list (#2218,
+`$round_hold`; `for_element_iface`).
+
+*Parts that are never copied (#2360).* An operand with a part that is
+never copied (`iron_type_nocopy_part`, `iron_type_lent_part`: a `Box`, a
+`nocopy` object, an interface value one of whose declared implementors
+is or holds either, an enum with such a payload) is lent where it lies
+and has no keep, so `hold_kind` answers `HOLD_NONE` for it. The variable
+of a loop is the bytes of such an element all the same (a method called
+on `x.b` reads the box through them), and it was given no keep at all:
+the three programs of #2360 read freed memory. `keep_for_round` now
+keeps such an element by what it owns (`round_keeps_nocopy`, then the
+row of the table above for a value that owns a list): the walk copies
+nothing, retains every counted part, pins every buffer and the cell of
+every box (`Iron_Box_<T>_free` looks at the pins), goes through a
+`nocopy` object as through any other and through every implementor of an
+interface value, and the places of its interface values and enums are
+held as for #2326. So an element that owns a box stops at the pin when
+the round replaces it or frees the box
+(`borrow_for_element_stops/element_owns_box.iron`, `element_is_box.iron`,
+`element_box_freed.iron`, `element_holds_box_owns_list.iron`), and one
+whose never-copied parts own no buffer and no cell goes on, the variable
+reading what the element had (`borrow_accept/for_round_nocopy_parts.iron`).
+What lies behind the cell of a box is not walked: it is read through the
+cell, where it is.
+
+The one kind the walk neither retains nor pins is a lock, a channel or a
+file (`emit_lent_stmt` leaves out `Mutex`, `RWLock`, `Channel` and
+`FileHandle`). `iron_type_resource_part` (`types.c`) says whether a value
+holds one in its own bytes: through fields, tuples, optionals, vectors
+and enum payloads and through every declared implementor of an interface
+value, a guard of a lock included, and not behind a list, a map, a set,
+a box or a handle, where the element is read through a buffer, a cell or
+a count the round has. An element for which it answers stays unkept
+(#2381); an interface whose implementors cannot be listed is taken to
+hold one.
+
+A value with such a part given to a function is lent where the element
+lies, as before (`operand_keep_place`): `f(x.slot)` reads the element as
+it is now, while `x.note` beside it reads the bytes of the variable. The
+`drop` block of a `nocopy` object runs when the round replaces the
+element, as it did, and the variable goes on reading the bytes, whose
+counted parts the round retained; that the block has run by then is
+#2382 (the round's side of #2320, whose decision is to stop the
+program).
+
+`tests/integration/for_round/matrix.py` has the kinds `boxed`, `token`,
+`named`, `res`, `ifbox`, `boxshape` and `slot` for it: 1296 programs, of
+which 1260 read what the model says and 36 stop at the pin; with the
+compiler from before the change 540 of them made a memory error or read
+another value.
 
 *Which rounds pay.* Every loop over a list or a view whose element owns
 memory gets the keep where it is lowered, and each instruction of a keep
