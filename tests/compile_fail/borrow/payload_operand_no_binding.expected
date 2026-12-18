@@ -1,0 +1,1 @@
+error[E0376]: the pointer made here points into the value of `g`, which `bump` may replace before the operation uses it

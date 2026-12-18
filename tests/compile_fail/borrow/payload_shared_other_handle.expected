@@ -1,0 +1,1 @@
+error[E0376]: `p` is used after an assignment that may have replaced the value of `s.a`, which it points into

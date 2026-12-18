@@ -1,0 +1,1 @@
+error[E0376]: the `var` parameter `h` still holds a pointer into the value `s` held before it was replaced when the function returns, and its final value is the caller's

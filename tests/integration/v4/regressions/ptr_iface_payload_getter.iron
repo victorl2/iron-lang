@@ -1,0 +1,37 @@
+// @expect-panic: stale pointer dereference
+// #2278 (left over from #2124): the pointer comes from a getter of a
+// concrete object, which returns into the value its interface field holds.
+// The summary of `get` says the result borrows from `self`, not from the
+// value of `self.a`, so the assignment of `h.a` ends nothing. The borrow
+// checker accepts the program; the run-time check of #2105 stops it.
+interface Shape {
+    func cell() -> *Cell
+}
+object Cell {
+    val v: Int
+    val marks: [Int]
+}
+object Circle impl Shape {
+    val c: Cell
+    func cell() -> *Cell { return self.c }
+}
+object Square impl Shape {
+    val pad: Int
+    val k: Cell
+    func cell() -> *Cell { return self.k }
+}
+func mk(n: Int) -> Shape {
+    if n % 2 == 0 { return Circle(Cell(n, [n, n])) }
+    return Square(4096, Cell(n, [n]))
+}
+object Holder {
+    var a: Shape
+    init(x: Int) { self.a = mk(x) }
+    func get() -> *Cell { return self.a.cell() }
+}
+func main() {
+    var h = Holder(2)
+    val p = h.get()
+    h.a = mk(5)
+    println("{p.v}")
+}

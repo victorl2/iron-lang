@@ -1,0 +1,1 @@
+error[E0376]: `p` is used after `bump` may have replaced the value of `sh`, which it points into

@@ -1,0 +1,1 @@
+error[E0376]: `p` is used after `change` may have replaced the value of `g`, which it points into

@@ -1122,6 +1122,7 @@ check still catches it. The gaps are listed below and in the manual
 | `tests/compile_fail/borrow/thread_promise_*` (19), `tests/integration/thread_promise/reject_*` (2), `tests/integration/thread_promise.sh` (`test_thread_promise`); `borrow_accept/thread_promise_near_misses`; `thread_fuzz.py --promised` | what a `threadsafe func` does (#2175): each place a named function or a lambda is made one, rejected with one `E0380` in the three modes (the two whose value is made in unmarked code: with the checker on), and the 17 of them that a second thread runs report a data race under the thread sanitizer when built with the rule off; the same places with functions that use an atomic, a `Mutex`, a channel or a global nobody writes, accepted and clean under the thread sanitizer; the generated programs against the model |
 | `tests/compile_fail/borrow/thread_unfollowed_*` (15), `stdlib/list_method_calls_function`; `borrow_accept/thread_unfollowed_near_misses`; `thread_fuzz.py --unfollowed` | a function value a task cannot follow (#1763): each place such a value is read from and each way it is run, rejected in the three modes (each races under the thread sanitizer when built by the compiler before the rule); the same calls through `threadsafe func` values, and a plain value a task only hands on, accepted and clean under the thread sanitizer; the generated programs against the model |
 | `thread_fuzz.py --values` (in `thread_fuzz`), `prog_fuzz_borrow_values` | the generated programs of the same rule: uses of globals by tasks through function values against the model, and lists changed under a loop through one, with near misses that must be accepted |
+| `prog_fuzz_borrow_ifacepay` | the generated programs of #2124: a pointer a method returns into the value of an interface place (a local, a field, an element, an object on the heap, a global, a `var` parameter), read after the place takes another value by an assignment, a callee, a function value, a method of an inline array or a later operand, with near misses that must be accepted; every program is built and run |
 | `tests/fuzz/stub_changes_fuzz.py` (`stub_changes_fuzz`, `stub_changes_fuzz_far`) | generated libraries and consumers (#1635): each consumer function has the same verdict against the stub and against the library's source; `--far` adds, on a random stream of its own, generic implementors, default methods and blocks of private types; `--globals` (`stub_changes_fuzz_globals`, #1612) adds, on another stream, `pub` globals of the library that its functions change and consumer functions that hold a place under one as an operand (same verdict from both builds) or loop over one (the stub build may reject what the source build accepts, never the reverse) |
 | `tests/integration/stub_globals.sh` | the globals of a library in a consumer of its stub (#1612): read, written, initialized before the program's and dropped after them, the same output as with the library's source; B3 and B7 over them with the verdict of the source build, and the one known over-rejection (a function that only writes an element of a list the consumer loops over) |
 | `tests/integration/borrow_stub.sh` | a library built, its stub's stamps and summaries, and a consumer checked against them, strict included. `globals(guarded)` is read from a rewritten stub: a library build does not prepend the standard library (`emit_archive` in `src/cli/build.c`), so a library cannot hold a `Mutex` or an atomic itself and no built stub states that item yet |
@@ -5480,6 +5481,186 @@ Not closed (`tests/integration/borrow_for_element_gaps/view_var.iron`,
   list, when that list grows: a loop over the array re-reads nothing that
   moved, a view of it points into the old buffer. Same row.
 
+### A pointer into the value of an interface place (#2124)
+
+A method called on a place of interface type runs on the value the place
+holds, where it is: `self` in `func cell() -> *Cell { return self.c }` is
+that storage, and the pointer it returns points into it. The storage ends
+when the place takes another value (manual 6.4; at run time the payload
+generation of #2105 ends there and a later read stops with `stale pointer
+dereference`). B1 had no origin for it: the result of `sh.cell()` borrowed
+from the variable `sh`, which lives on, so `val p = sh.cell(); sh = other;
+p.v` was accepted in every mode, and 18 of the 20 programs of
+`tests/integration/iface_payload_pointer` that stop were accepted.
+
+**The origin.** Each place of interface type that a function hands to a
+callee by reference (the receiver of a method, a `var` argument) gets one
+more column in the loan model, the value the place holds
+(`watch_payload`, `borrow_loans.c`). The argument owns it beside the
+column of its variable (`arg_sets`), so whatever the callee's summary
+lets flow out of that argument carries it: the result, a pointer stored
+through another parameter (`keep(hub, sh)`), a pointer left in a `var`
+parameter. A part of what the call returned holds what the result holds
+(`sh.wrapped().p`, `sh.both()[0]`, the address of `sh.cell().sub`): a
+field or an element of a call's result used to hold nothing (`loans_of`).
+Two expressions that name one place share one column: the same
+root and the same steps, with the same literal index where an element is
+named (`arr[0]` and `arr[1]` are two places; `arr[i]` is one place for
+every `i`). Nothing is inferred from the column: a summary speaks of the
+parameter, and each caller makes the column for its own place.
+
+**What ends it.** The changes of a statement or of an expression are the
+ones B3 already computes for operands in use (`node_changes`,
+`callee_changes`, the lists of `iron_borrow_structural_writes_of`); the
+payload watch (`iron_payload_watch_node`, `borrow_operands.c`) reads them
+for the watched places and B1 ends the columns they hit
+(`end_payloads`, reason `IRON_LOAN_END_PAYLOAD`). A change ends the value
+of a place when it writes:
+
+| the change | example | ends |
+|---|---|---|
+| the place | `sh = mk(3)`, `h.a = Square(1, 2)`, `arr[0] = v`, `sh.take()` for an optional | the place |
+| a place it is a part of | `h = Holder(5, 6)` for `h.a`; `arr = [a, b]` for `arr[0]` | the part |
+| an inline array or bounded vector of interface values, by a method that moves elements | `reverse()`, `sort()`, `clear()`, `pop()`; `remove(k)` and `insert(k, v)` end the elements at `k` and after when `k` is a literal and every element otherwise; `set(i, v)` one element; `push` none | those elements |
+| the same, by a callee | `swap_in(sh)` with `func swap_in(var s: Shape) { s = mk(3) }`; a function that assigns the global; a method that assigns the field of `self` the place is (`h.turn()`) | the place, when the callee's list says it writes it or a place around it |
+| by a function value | a lambda written at the call or bound to a `val` is read like a callee; any other function value that is run may write every place a function value can reach (the `UNKNOWN` change of B3) | as for B3 |
+| through another name | `q.a = v` where `q` may be the same object as `h` (two handles of one type), `free h` | the places behind a handle of that type |
+| through a view | `v[0] = x` with `v` a `ViewMut`: an element of any inline array or bounded vector of that element type the place lies in (which array the view is of is not in the path); with `val v = arr.view_mut()` and literal indices, only that element | those elements |
+| the end of the storage | the block of the variable ends, the object is freed | already rejected before (#2105 fixtures `stops_block_end`, `stops_heap_freed`) |
+
+A change *inside* the value does not end it: `sh.grow(5)` whose method
+assigns a field of `self` leaves the place with its value, and the
+pointer reads what the field holds now. The list of an interface
+signature says of its receiver only that some implementation may write
+it somewhere, which is a change for B3 and is not one here; so for a call
+through an interface the watch reads the implementations the program
+has, one by one (`payload_node`), and keeps the signature's own list when
+the signature has a default body.
+
+The read after the change is `E0376` with the place and the cause:
+"`p` is used after `sh` was assigned: it points into the value `sh` held
+before", "after `swap_in` may have replaced the value of `sh`, which it
+points into", "after the value `h.a` is a part of was assigned", and for a
+`var` parameter that still holds such a pointer when the function returns,
+the message of a pointer left in the caller's storage.
+
+**Operands.** An operation reads its operands in order and uses them
+after the last one was evaluated, so a pointer that is good where it is
+read may be dead where it is used. `stale_operands` looks at the operands
+of a call (the function value that is called is one), a construction, an
+array literal, an interpolated string, a binary operation and a
+subscript:
+
+- an operand that is no binding and carries such a pointer
+  (`show(sh.cell(), bump(sh))`, `show(sh.wrapped().p, bump(sh))`): a
+  later operand, or the call itself (a callee that replaces its own `var`
+  argument before reading the pointer it was given beside it), that ends
+  the place is reported at the operand. An array literal and an enum
+  value written as the operand carry what their elements carry
+  (`first([sh.cell()], bump(sh))`, `shove(Ev.A(sh.cell()), bump(sh))`:
+  the node of such a literal has no type of its own, `operand_carries`);
+- a lambda written as an *earlier* operand of a call runs, if the callee
+  runs it, while the callee holds the pointer a later operand made:
+  `run_then_show(func() { sh = mk(3) }, sh.cell())`. Its body is read for
+  the places the operand points into, as a later operand is;
+- a binding, or a part of one (`show(p, bump(sh))`, `show_sub(p.sub,
+  bump(sh))`, `Wrap(p, bump(sh))`, `g(bump(sh))` with `g` a closure that
+  holds the pointer): the read was good, and the row lost the value while
+  a later operand ran (the end recorded for the row lies inside that
+  operand): a use, at the operand. The binding is also looked for inside
+  what is built from it there (`bound_stale_read`): an element of an
+  array literal, the payload of an enum value, an argument of a
+  construction or of a call whose result takes it (`first([p], bump(sh))`,
+  `show_wrap(Wrap(p, 1), bump(sh))`, `show(same(p), bump(sh))`);
+- a value read through such a pointer where it is: a list
+  (`count(sh.cell().marks, bump(sh))`, `p.marks[bump(sh) - 1]`), a map,
+  and an object, a tuple or an enum that owns one (`show_sub(sh.cell().sub,
+  bump(sh))`, `p.sub.add(bump(sh))`; `read_in_place`). It holds what the
+  pointer holds. A number, a string and an object of plain fields are
+  copied where they are read and hold nothing (a method of such an
+  object reached through a pointer is `readonly` and runs on the copy);
+- the list a `for` loop goes through (`for m in sh.cell().marks { sh =
+  mk(3) }`, `for c in [p, p] { sh = mk(3) }`): the body is what runs
+  after it.
+
+A function with no bindings at all used to skip B1; it runs when the
+function hands a place of interface type to a call
+(`hands_interface_place`).
+
+**A closure made after the change** takes a copy of what it mentions: a
+binding whose value of an interface place is gone is read where the
+lambda is written.
+
+**Exactness.** Every rejection is of a read after a change that the lists
+say may happen, the same "may" facts as B3: a conditional assignment
+counts. Known over-rejections: `pop()` of a bounded vector ends every
+element though only the last one goes (which one is last is not known),
+`remove(i)` with a computed `i` likewise, a pointer stored by a call
+and repaired by a later call (the `store_adds` gap that exists for every
+stored pointer), and a callee given the pointer and the place together
+that reads the pointer only before it replaces the place
+(`use_then_swap(sh.cell(), sh)`: in which order the callee does the two
+is not in its list), a write through a view of another array of the same
+element type, and `m.put(k, v)` after `m.get(k).cell()` on a map of
+interface values (the run does not stop there; #2281). A callee that only
+changes the value from inside through its `var` parameter (`func gr(var
+s: Shape) { s.grow(1) }`: its list says "writes `s`" for the call through
+the interface, as B3 needs) and a callee that assigns another literal
+element of a `var` array parameter end the place too (#2281).
+
+**Not followed** (accepted, and stopped at run time by the check of
+#2105; #2278): a pointer that reaches the function as the result or the
+effect of *another* function that made it. A getter of a concrete object
+(`func get() -> *Cell { return self.a.cell() }`, then `h.a = v`), a
+function that returns into the value of a global, a pointer one method
+keeps in a field of `self` and another reads after a third replaced the
+interface field, and an interface value inside the value that a method
+of the value replaces (`ptr_iface_payload_getter`, `_global_result`,
+`_kept_in_self`, `_nested` in `tests/integration/v4/regressions`,
+`missed` in `traps.txt` and listed in `elide_parity_known.txt`). The
+missing fact is an entry of a summary: "the result points into the value
+of the place `<root>.<steps>`". Two more of the same kind: an element a
+callee assigns through a view parameter (`_view_callee`: what a callee
+writes through a view is not in its list of changes), and a place in a
+`shared` object whose only handle is assigned (`_shared_holder`: the last
+handle of an object whose type holds an interface value is not followed,
+the gap of the B1 row of "Not followed"). Three more routes of this rule
+(#2340): an element assigned through a view that is not bound
+(`arr.view_mut()[0] = v`: the target is a part of a call's result, which
+gives no change; `_view_unbound`), a `defer` of the callee that assigns
+its `var` parameter after the result was made (`_callee_defer`), and the
+initializer of a global, on which the loan rules do not run
+(`_global_initializer`). Two that are not of this rule and are open for
+every pointer: a closure made before the pointer is stored in the `var`
+it captures (#2338, `_closure_stored_later`) and a task that reads the
+pointer after the function ended what it points into (#2339,
+`_task_reads`). And one of B3: a loop over a list behind the pointer
+whose body calls a method of the value that replaces the object the list
+is in (#2341, `for_list_behind_iface_pointer_replaced_inside`). A receiver replaced while its own method
+runs is the B3 gap of the table below (the four `receiver_*` programs of
+`iface_payload_pointer`), not this rule.
+
+**Tests.** `tests/compile_fail/borrow/payload_*.iron` (49 programs, one
+`E0376` each, the same in the three modes), the accepted near misses of
+`tests/integration/borrow_accept/payload_near_misses.iron` (another
+field, another element, `push` and a later `remove`, the pointer made
+again, a write inside the value, a read before the change, an operand
+used before the later one runs, a bound pointer beside an operand that
+assigns another place, another element written through a view, a closure
+made while the pointer is good) and of `payload_operand_near_misses.iron`
+(literals, constructions, calls and lambdas beside a change of another
+place, a write inside the value by a lambda, an object of plain fields
+and a number read through the pointer), the 20 `stops_*` programs of
+`iface_payload_pointer` (all rejected now; the 11 `runs_*` accepted), and
+the generator area `ifacepay` of `prog_fuzz.py borrow`
+(`tests/fuzz/pf_borrow_areas.py`, drawn only when `PF_BORROW_AREAS` names
+it; `prog_fuzz_borrow_ifacepay` runs it): six kinds of place, eight ways the
+pointer is made (an operand as it is, in an array literal, an enum value or
+a construction, through a call, or beside a lambda written as an earlier
+operand), eleven changes and four near misses, flat, in a block, in a
+loop and under a condition, the read in place or in a closure made after, each program built and run so that an
+accepted stop and a rejected clean run both fail.
+
 ### Globals of a library in its consumers (#1612)
 
 A stub declares the `pub` globals of its library, so a consumer names
@@ -5568,7 +5749,7 @@ The table includes missed diagnostics and rejections of correct programs.
 | Forward flow (B1, B2, B7 and the always-on view check) | A condition read from a binding or returned by a call can lead to either branch. Forward flow resolves Boolean literals, negation and `and` or `or` when the operands determine the result. |
 | Heap ownership before B2 | After freeing a heap binding, assigning it a new allocation in each of two exhaustive match arms can still raise E0207 on the second arm. The separate heap checker in `escape.c` tracks releases in lexical order. It would need the release state at each branch entry and a join over its exits. Its W0607 warning also counts a `free` in an unreachable conditional. |
 | Linking a checked stub consumer | The `shapes` library in `borrow_stub.sh` and a packed consumer that only calls `stronger` both emit `Iron_slot_init`. Strict checking succeeds, then linking the consumer with `libshapes.a` reports a duplicate definition. Constructor emission for public stub types needs to agree with the library archive on which side supplies the definition. |
-| B1 | later uses of callback arguments beyond the first 64 slots; a restore to a save point of unknown age; a pointer stored in a `Mutex` or `RWLock` through a guard that is not a `val`, a directly tracked guard variable, a guard parameter (what the body stores through it is summarized as `p>g`), or the `lock()` call itself (`lent_from`) (a guard is held only by a local, a parameter or a temporary since E0386); a value with a `drop` of its own held in a `Mutex` or `RWLock`, whose type is not part of the lock's type; pointers into `shared` objects whose last handle cannot be identified (direct local handles are tracked in `borrow_rc.c`, handles in places of a confined local aggregate as holders, and one handle field in `rc_candidate`); a pointer to a list element that a function without a body leaves in storage of its caller, unless its declared summary says `stale(a)`; what a closure does when it runs, unless it is written at the call or held by a `val` or by a `var` that is never assigned and only called (`held_lambda`; and then only arena resets and restores, and the assignment of an interface variable), an element of a local list that has places (see "Places of a local aggregate") read at a constant index and called, when the value stored there is written as a lambda (`list_element_lambda`, the same effects), a known callback installed on a local keeper and invoked by a forwarding method or called through its field (`h.cb()`); unknown keepers, a closure read from a parameter, and an element at a computed index or of a list that has no places are not followed; a `shared` handle that a callee releases by assigning the `var` parameter it was given, unless the callee's whole body is that one assignment of a new `shared` allocation that does not read the parameter (`releases(a)`): a conditional assignment or a callee that may keep the old handle is not followed; a pointer into a `shared` object held by a row that stands for several pointers, a list or an object with more than one pointer field (`forget_aggregate_rc`), except a local list that starts empty, gets one append as a statement of the function body and is otherwise only passed to a function that reads every element (`rc_list_use`) or whose length is taken, and an element of a confined local list (places); a call-scoped pointer into a narrowed variable stored by a call (an unknown setter, an alias, a `var` parameter, a keeper or a map), read after the variable is given another value: a pointer to the whole payload is then stale at run time while a pointer to one of its fields is not, and B1 does not tell them apart (`narrow_setter` in the generated test); a captured `var` whose cell an unknown holder keeps past its block (a cell no closure keeps past the function ends with its block, and one whose closure is a part of a local list or object that is only called ends with that local's block: `find_dying_cells`, `aggregate_scope`, `ls_scope_exit`); a `drop` value reached through a `shared` handle, a pointer or a generic container (`type_has_drop` follows fields, tuples and lists held by value), except an entry of a confined local `Map[Int, V]` |
+| B1 | later uses of callback arguments beyond the first 64 slots; a restore to a save point of unknown age; a pointer stored in a `Mutex` or `RWLock` through a guard that is not a `val`, a directly tracked guard variable, a guard parameter (what the body stores through it is summarized as `p>g`), or the `lock()` call itself (`lent_from`) (a guard is held only by a local, a parameter or a temporary since E0386); a value with a `drop` of its own held in a `Mutex` or `RWLock`, whose type is not part of the lock's type; pointers into `shared` objects whose last handle cannot be identified (direct local handles are tracked in `borrow_rc.c`, handles in places of a confined local aggregate as holders, and one handle field in `rc_candidate`); a pointer to a list element that a function without a body leaves in storage of its caller, unless its declared summary says `stale(a)`; what a closure does when it runs, unless it is written at the call or held by a `val` or by a `var` that is never assigned and only called (`held_lambda`; and then only arena resets and restores, and the assignment of an interface variable), an element of a local list that has places (see "Places of a local aggregate") read at a constant index and called, when the value stored there is written as a lambda (`list_element_lambda`, the same effects), a known callback installed on a local keeper and invoked by a forwarding method or called through its field (`h.cb()`); unknown keepers, a closure read from a parameter, and an element at a computed index or of a list that has no places are not followed; a `shared` handle that a callee releases by assigning the `var` parameter it was given, unless the callee's whole body is that one assignment of a new `shared` allocation that does not read the parameter (`releases(a)`): a conditional assignment or a callee that may keep the old handle is not followed; a pointer into a `shared` object held by a row that stands for several pointers, a list or an object with more than one pointer field (`forget_aggregate_rc`), except a local list that starts empty, gets one append as a statement of the function body and is otherwise only passed to a function that reads every element (`rc_list_use`) or whose length is taken, and an element of a confined local list (places); a call-scoped pointer into a narrowed variable stored by a call (an unknown setter, an alias, a `var` parameter, a keeper or a map), read after the variable is given another value: a pointer to the whole payload is then stale at run time while a pointer to one of its fields is not, and B1 does not tell them apart (`narrow_setter` in the generated test); a captured `var` whose cell an unknown holder keeps past its block (a cell no closure keeps past the function ends with its block, and one whose closure is a part of a local list or object that is only called ends with that local's block: `find_dying_cells`, `aggregate_scope`, `ls_scope_exit`); a `drop` value reached through a `shared` handle, a pointer or a generic container (`type_has_drop` follows fields, tuples and lists held by value), except an entry of a confined local `Map[Int, V]`; a pointer into the value of an interface place that another function made: the result of a getter of a concrete object or of a function that returns into a global, a pointer one method keeps in a field of `self`, an interface value inside the value, an element a callee assigns through a view parameter, a place in a `shared` object whose type holds an interface value when its last handle goes (#2278; see "A pointer into the value of an interface place") |
 | B1, the other way | a store by a call is added to what the destination held unless the callee replaces the whole value (`replaces(a>b)`) or directly assigns a known field of the local. A setter that assigns on one path only, that does something after the assignment, that reads the field first, or that is called through a pointer alias, a `shared` handle or a part of a local, leaves the destination borrowing from what it was given before: a "may be used after" report on a program that replaced the pointer in time. `loan_setter_replaced_on_one_path` and `loan_setter_other_field_kept` pin the two commonest shapes; in both the report is right for the program as written. Removing an entry from a list or a map (`pop`, `remove`, `clear`) does not end the loans of what it held either (`store_adds` in the generated test) |
 | Empty list warning | Fields, parameters, globals and locals passed by name, addressed or captured can be changed through another name. Reassignment and potentially growing methods discard the fact. A length that may guard access also discards it. A length used only for printing or for the index of the same list preserves the fact. |
 | B2 | E0325 handles repeated awaits on every build. A user-defined method can reorder a list parameter between awaits, even if the method is named `len` or `is_empty`. B2 does not follow a handle in an element whose index is anything but proven integer function calls or `+`, `-`, `*`, `/`, `%` of integer literals, local bindings and fields of local values that no closure mentions and whose address is not taken (`index_known` in `borrow_consume.c`), or a handle a callee ends without proving the end on every path compatible with a known argument or with a later test of the immutable binding given for its entry test, in a place its summary names (`borrow_takes.c`: a parameter, fields of it, and at most one element at a literal or value-parameter index, not used again after the take and not mentioned by a closure or handed on); a lambda kept by a function value or by a callee without a body or a declared summary |
@@ -5801,6 +5982,7 @@ library of `borrow_stub.sh`, `caps/pointer_to_block` and
 | B1, a captured variable kept by a function variable in an outer block | The cell ends no later than the block of its last confined holder. Reading before that block ends remains valid. `cell_outer_holder_ends`, `cell_outer_holder_live`. |
 | B1, a borrowed guard passed to a helper that directly replaces the guarded pointer | The helper inherits the store and replacement facts. The caller knows which lock its guard represents and may repair that lock before reading it. `guard_parameter_store` (trap and accepted sibling). |
 | B2, division and integer function calls in a handle index | The same direct function called with equal stable operands has the same result when its body returns a single arithmetic expression over integer value parameters and literals. A write to an operand invalidates the slot. `consume_element_integer_call`, `integer_call_indices`. |
+| B1, a pointer into the value of an interface place, read after the place takes another value (#2124) | The place handed to the method gets a column of its own for the value it holds, which the result and whatever the callee stores carry; the changes B3 computes for operands end it (an assignment of the place or of a place around it, a moving method of an inline array, a callee, a function value, another name of the object). See "A pointer into the value of an interface place". `payload_*` (49 rejected), `payload_near_misses`, `payload_operand_near_misses`, `prog_fuzz_borrow_ifacepay`. Left: a pointer another function made (#2278); an unbound view, a `defer` of the callee, a global initializer (#2340). |
 
 Two decisions remain: unique `shared` handles and a `sendable` bound. The rest are extensions of
 what is there, and each can be judged the way the others were: write the

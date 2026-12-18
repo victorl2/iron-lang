@@ -1,0 +1,34 @@
+// @expect-panic: stale pointer dereference
+// #2278 (left over from #2124): the pointer is the result of a function
+// that returns into the value a global holds, and another function assigns
+// the global. No summary says the result points into the value of `g`.
+// The borrow checker accepts the program; the run-time check of #2105
+// stops it.
+interface Shape {
+    func cell() -> *Cell
+}
+object Cell {
+    val v: Int
+    val marks: [Int]
+}
+object Circle impl Shape {
+    val c: Cell
+    func cell() -> *Cell { return self.c }
+}
+object Square impl Shape {
+    val pad: Int
+    val k: Cell
+    func cell() -> *Cell { return self.k }
+}
+func mk(n: Int) -> Shape {
+    if n % 2 == 0 { return Circle(Cell(n, [n, n])) }
+    return Square(4096, Cell(n, [n]))
+}
+var g: Shape = mk(2)
+func get() -> *Cell { return g.cell() }
+func change() { g = mk(3) }
+func main() {
+    val p = get()
+    change()
+    println("{p.v}")
+}

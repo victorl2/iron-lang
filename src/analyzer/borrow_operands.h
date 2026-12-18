@@ -162,4 +162,42 @@ void iron_borrow_rule_operands(Iron_BorrowFunc *fn, const Iron_BorrowSummaries *
                                Iron_Arena *arena, Iron_DiagList *diags);
 void iron_borrow_structural_set_program(const Iron_Program *program);
 
+/* The value a place of interface type holds (#2124, borrow_operands.c):
+ * the places of one function that the loan rules watch, and the nodes that
+ * may give one of them another value. */
+typedef struct Iron_PayloadWatch Iron_PayloadWatch;
+typedef enum {
+    IRON_PAYLOAD_ASSIGNED,        /* the place, or a place around it, is assigned here */
+    IRON_PAYLOAD_MOVED,           /* `take()`, or a method that moves the elements of its array */
+    IRON_PAYLOAD_CALLEE,          /* `callee` may assign it (`cause`: where) */
+    IRON_PAYLOAD_FUNCTION_VALUE,  /* a function value that is run here may assign it */
+    IRON_PAYLOAD_FREED            /* the object the place is in is freed */
+} Iron_PayloadEndKind;
+typedef struct {
+    int                  place;
+    Iron_PayloadEndKind  kind;
+    const Iron_Node     *at;
+    const Iron_Node     *callee;
+    Iron_Span            cause;
+    bool                 other;   /* through another name the place may have */
+    bool                 around;  /* a place the watched one is a part of is written */
+} Iron_PayloadEnd;
+typedef void (*Iron_PayloadEndFn)(void *ctx, const Iron_PayloadEnd *end);
+/* Is the body of this lambda, written as an argument, read by the caller
+ * where it is written? */
+typedef bool (*Iron_PayloadLambdaFn)(void *ctx, const Iron_Node *lambda);
+Iron_PayloadWatch *iron_payload_watch_new(Iron_BorrowFunc *fn, const Iron_BorrowSummaries *summaries,
+                                          Iron_Arena *arena);
+void iron_payload_watch_free(Iron_PayloadWatch *w);
+/* The number of the place `e` names (the same for the same place), or -1
+ * when it names none. */
+int iron_payload_watch_place(Iron_PayloadWatch *w, const Iron_Node *e);
+/* The place as it is written: `h.sh`. */
+const char *iron_payload_watch_text(const Iron_PayloadWatch *w, int place);
+/* Every watched place the node `n` itself (not the nodes under it, but
+ * the body of a lambda written as its argument that `followed` denies, and
+ * the body of a task) may give another value. */
+void iron_payload_watch_node(Iron_PayloadWatch *w, Iron_Node *n, Iron_PayloadLambdaFn followed,
+                             Iron_PayloadEndFn hit, void *ctx);
+
 #endif

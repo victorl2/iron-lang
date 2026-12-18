@@ -1,0 +1,49 @@
+-- B1 (#2124): the place is handed as `var` to a method of an interface, and
+-- one implementation assigns it.
+interface Shape {
+    func cell() -> *Cell
+}
+object Cell {
+    val v: Int
+    val marks: [Int]
+}
+object Circle impl Shape {
+    val r: Int
+    val c: Cell
+    func cell() -> *Cell { return self.c }
+}
+object Square impl Shape {
+    val s: Int
+    val t: Int
+    val k: Cell
+    func cell() -> *Cell { return self.k }
+}
+func mk(n: Int) -> Shape {
+    if n % 2 == 0 { return Circle(n, Cell(n, [n, n])) }
+    return Square(n, 4096, Cell(n, [n]))
+}
+
+interface Runner {
+    func go(var s: Shape)
+}
+object Swapper impl Runner {
+    val k: Int
+    func go(var s: Shape) { s = mk(self.k) }
+}
+object Reader impl Runner {
+    val k: Int
+    func go(var s: Shape) { println("{s.cell().v}") }
+}
+func pick(n: Int) -> Runner {
+    if n == 0 { return Swapper(3) }
+    return Reader(1)
+}
+
+//iron:borrow
+func main() {
+    var sh: Shape = mk(2)
+    var r: Runner = pick(0)
+    val p = sh.cell()
+    r.go(sh)
+    println("{p.v}")
+}

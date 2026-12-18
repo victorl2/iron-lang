@@ -81,8 +81,8 @@
 #include <string.h>
 
 typedef struct { const Iron_Node *key; char value; } NodeSet;
-typedef struct { const Iron_Node *key; int value; } NodeIndex;
 typedef struct { const Iron_Node *key; const Iron_Node *value; } NodeNode;
+typedef struct { const Iron_Node *key; int value; } NodeIndex;
 
 /* What ends the storage of a binding. */
 typedef enum {
@@ -109,6 +109,9 @@ typedef struct {
     Iron_LoanEnd why;
     Via          by;
     bool         swapped;   /* REPLACED: an interface value was assigned, not a null */
+    int          payload;   /* PAYLOAD: how the place came by another value (Iron_PayloadEndKind) */
+    bool         other;     /* PAYLOAD: through another name of the place */
+    bool         around;    /* PAYLOAD: a place it is a part of was written */
     int          col1;      /* the column that ended, plus one; 0 when not known */
 } Dangle;
 
@@ -248,6 +251,16 @@ typedef struct {
     struct FieldRow { int owner; const char *field; const Iron_Type *type; const char *place; } *frows;   /* stb_ds; place: `h.p` */
     NodeIndex          *field_of;    /* the `x` of `x.f` -> the row of the field */
     bool                ending_swapped;
+    /* The value a place of interface type holds (#2124): the places a
+     * call hands by reference whose result may point into that value, the
+     * column of each, and the column by the argument that names it. */
+    Iron_PayloadWatch  *watch;
+    int                *watch_col;   /* stb_ds, per watched place */
+    NodeIndex          *payload_at;  /* argument -> column */
+    int                 ending_payload;
+    bool                ending_other, ending_around;
+    NodeSet            *stale_operands;  /* operands already reported */
+    NodeNode           *for_iterable;    /* the iterable of a `for` -> the loop */
     /* `iron check --why` (borrow_why.h): the state at a line. */
     struct Probe       *probe;
     /* While scanning. */
@@ -1216,7 +1229,13 @@ static void place_loans(Loans *c, void *state, const Iron_Node *place, uint64_t 
         e = obj;
     }
     int idx = binding_of(c, e);
-    if (idx < 0) return;
+    if (idx < 0) {
+        /* Behind a pointer a call returned: `sh.cell().sub` (#2124). */
+        if (through && (through->kind == IRON_NODE_CALL || through->kind == IRON_NODE_METHOD_CALL ||
+                        through->kind == IRON_NODE_FIELD_ACCESS || through->kind == IRON_NODE_INDEX))
+            loans_of(c, state, through, out, 0);
+        return;
+    }
     /* A place inside a nullable binding also borrows its payload (B3). */
     if (!through && c->payload_col[idx] >= 0 && (e != place || narrowed_var(c, e) >= 0)) set(out, c->payload_col[idx]);
     if (!through && c->kind[idx] == KIND_STACK && c->copy_use) {
@@ -1319,6 +1338,10 @@ static bool arg_sets(Loans *c, void *state, const Iron_Node *e, bool by_ref, Arg
         c->elems = false;
         int narrowed = narrowed_var(c, e);
         if (narrowed >= 0 && c->payload_col[narrowed] >= 0) set(o->own, c->payload_col[narrowed]);
+        /* The own storage of an interface value is what the place holds
+         * now (#2124). */
+        ptrdiff_t held = c->payload_at ? hmgeti(c->payload_at, e) : -1;
+        if (held >= 0) set(o->own, c->payload_at[held].value);
         loans_of(c, state, e, o->carried, depth + 1);
         o->row_count = store_rows(c, state, e, o->rows, 8);
     } else {
@@ -1402,7 +1425,18 @@ static void loans_of(Loans *c, void *state, const Iron_Node *e, uint64_t *out, i
             }
             bool through, aggregates;
             int idx = place_root(c, e, &through, &aggregates);
-            if (idx < 0) break;
+            if (idx < 0) {
+                /* A part of what a call returned holds what the result
+                 * holds: `sh.wrapd().p`, `sh.both()[0]` (#2124). */
+                const Iron_Node *root = e;
+                while (root && (root->kind == IRON_NODE_FIELD_ACCESS || root->kind == IRON_NODE_INDEX))
+                    root = root->kind == IRON_NODE_FIELD_ACCESS
+                               ? ((const Iron_FieldAccess *)root)->object
+                               : ((const Iron_IndexExpr *)root)->object;
+                if (root && (root->kind == IRON_NODE_CALL || root->kind == IRON_NODE_METHOD_CALL))
+                    loans_of(c, state, root, out, depth + 1);
+                break;
+            }
             /* A field that has a row of its own holds what that row says. */
             idx = projected_row(c, e, idx);
             if (idx < 0) break;
@@ -1766,6 +1800,67 @@ static void report_use(Loans *c, void *state, int row, Iron_Span at, bool by_dro
             iron_borrow_violation_labeled(c->fn, c->arena, c->diags, IRON_ERR_BORROW_STRUCTURAL,
                                           at, msg, NULL, d->where, label, hint);
             return;
+        case IRON_LOAN_END_PAYLOAD: {
+            /* The place is still there; the value the pointer was made
+             * into is not (#2124). */
+            const char *callee = d->by.callee ? decl_name(c, d->by.callee) : NULL;
+            char where[320];
+            cause_text(&d->by, where, sizeof(where));
+            switch ((Iron_PayloadEndKind)d->payload) {
+                case IRON_PAYLOAD_MOVED:
+                    snprintf(msg, sizeof(msg),
+                             "`%s` %s after the value of `%s`, which it points into, was moved", name,
+                             verb, o);
+                    snprintf(label, sizeof(label), "the value of `%s` is moved here", o);
+                    break;
+                case IRON_PAYLOAD_CALLEE:
+                    snprintf(msg, sizeof(msg),
+                             "`%s` %s after `%s` may have replaced the value of `%s`, which it "
+                             "points into", name, verb, callee ? callee : "a call", o);
+                    snprintf(label, sizeof(label), "`%s` may assign `%s` here%s",
+                             callee ? callee : "this call", o, where);
+                    break;
+                case IRON_PAYLOAD_FUNCTION_VALUE:
+                    snprintf(msg, sizeof(msg),
+                             "`%s` %s after a function value that may replace the value of `%s`, "
+                             "which it points into, was called", name, verb, o);
+                    snprintf(label, sizeof(label), "the function called here may assign `%s`", o);
+                    break;
+                case IRON_PAYLOAD_FREED:
+                    snprintf(msg, sizeof(msg),
+                             "`%s` %s after the object that may hold `%s`, whose value it points "
+                             "into, was freed", name, verb, o);
+                    snprintf(label, sizeof(label), "the object is freed here");
+                    break;
+                case IRON_PAYLOAD_ASSIGNED:
+                default:
+                    if (d->other) {
+                        snprintf(msg, sizeof(msg),
+                                 "`%s` %s after an assignment that may have replaced the value of "
+                                 "`%s`, which it points into", name, verb, o);
+                        snprintf(label, sizeof(label),
+                                 "what is assigned here may be `%s` under another name", o);
+                    } else if (d->around) {
+                        snprintf(msg, sizeof(msg),
+                                 "`%s` %s after the value `%s` is a part of was assigned: it "
+                                 "points into the value `%s` held before", name, verb, o, o);
+                        snprintf(label, sizeof(label), "`%s` is assigned with it here", o);
+                    } else {
+                        snprintf(msg, sizeof(msg),
+                                 "`%s` %s after `%s` was assigned: it points into the value `%s` "
+                                 "held before", name, verb, o, o);
+                        snprintf(label, sizeof(label), "`%s` is assigned here", o);
+                    }
+                    break;
+            }
+            snprintf(hint, sizeof(hint),
+                     "a pointer a method returns into an interface value is good while `%s` keeps "
+                     "that value: make the pointer again after the change, or keep a copy of what "
+                     "it points to", o);
+            note_path(c, row, d);
+            emit(c, at, msg, via_label(c, &c->via[row]), d->where, label, hint);
+            return;
+        }
         case IRON_LOAN_END_HANDLE:
             snprintf(msg, sizeof(msg),
                      "`%s` %s after the `shared` object it points into was released: `%s` held the "
@@ -1883,6 +1978,9 @@ static void end_named_origin(Loans *c, void *state, int col, Iron_Span where, Ir
         c->dangle[row].why = why;
         c->dangle[row].by = c->ending_by;
         c->dangle[row].swapped = c->ending_swapped;
+        c->dangle[row].payload = c->ending_payload;
+        c->dangle[row].other = c->ending_other;
+        c->dangle[row].around = c->ending_around;
         c->dangle[row].col1 = col + 1;
     }
 }
@@ -3063,6 +3161,8 @@ static void foreign_restore(Loans *c, Iron_Flow *f, void *state, int arena, int 
 }
 
 static void ls_expr_inner(Iron_Flow *f, void *state, Iron_Node *e);
+static void end_payloads(Loans *c, void *state, Iron_Node *n);
+static void stale_operands(Loans *c, Iron_Flow *f, void *state, Iron_Node *e);
 
 /* `f(g(&xs[i]))` where `g` returns the pointer it was given: the element
  * was lent to `g`, so what `f` receives is stale already. */
@@ -3489,6 +3589,20 @@ static void place_scope_exit(Loans *c, Iron_Flow *f, void *state, const Iron_Nod
     }
 }
 
+typedef struct { Iron_Flow *f; void *state; const Iron_Node *closure; } UseCtx;
+
+static bool capture_use_visit(Iron_Visitor *v, Iron_Node *n) {
+    UseCtx *x = v->ctx;
+    Loans *c = (Loans *)iron_flow_ctx(x->f);
+    if (n->kind != IRON_NODE_IDENT) return true;
+    Iron_FlowBinding b = iron_flow_ident_binding(n);
+    int idx = iron_flow_binding_index(c->table, b);
+    if (idx < 0 || idx >= c->n || inside(b.decl, x->closure)) return true;
+    if (c->dangle[idx].why != IRON_LOAN_END_PAYLOAD) return true;
+    use(x->f, x->state, idx, n);
+    return true;
+}
+
 static void ls_expr(Iron_Flow *f, void *state, Iron_Node *e) {
     Loans *c = (Loans *)iron_flow_ctx(f);
     probe_event(c, f, state, e);
@@ -3497,6 +3611,10 @@ static void ls_expr(Iron_Flow *f, void *state, Iron_Node *e) {
         if (site >= 0) forget_column(c, state, c->rc_first + site);
     }
     iron_rc_use(c->rc_locals, rc_sets(c, state), e);
+    /* What the callee stores and returns, it does after it replaced the
+     * place: the value that ends is the one from before the call. */
+    stale_operands(c, f, state, e);
+    end_payloads(c, state, e);
     if (c->track_call_pointers && iron_flow_final(f)) {
         const Iron_Node *ptr = NULL;
         if (e->kind == IRON_NODE_FIELD_ACCESS && ((Iron_FieldAccess *)e)->is_auto_deref)
@@ -3535,6 +3653,14 @@ static void ls_expr_inner(Iron_Flow *f, void *state, Iron_Node *e) {
     }
     if (e->kind == IRON_NODE_CALL) {
         apply_call(f, state, e);
+        return;
+    }
+    if (e->kind == IRON_NODE_LAMBDA && c->watch) {
+        /* The closure takes a copy of what it mentions: a pointer whose
+         * value of an interface place is gone is read here (#2124). */
+        UseCtx x = { f, state, e };
+        Iron_Visitor v = { &x, capture_use_visit, NULL };
+        if (((const Iron_LambdaExpr *)e)->body) iron_ast_walk(((const Iron_LambdaExpr *)e)->body, &v);
         return;
     }
     if (e->kind == IRON_NODE_RC) {
@@ -3594,6 +3720,10 @@ static void ls_stmt(Iron_Flow *f, void *state, Iron_Node *n) {
             forget_mutable_pointers(c, state);
     }
     ls_stmt_inner(f, state, n);
+    /* After the store: `sh = wrap(sh.cell())` leaves in `sh` a pointer
+     * into the value it held. */
+    if (n->kind == IRON_NODE_ASSIGN || n->kind == IRON_NODE_FREE || n->kind == IRON_NODE_SPAWN)
+        end_payloads(c, state, n);
     if (c->probe && n->kind == IRON_NODE_ASSIGN) {
         const Iron_Node *target = ((const Iron_AssignStmt *)n)->target;
         int row = plain_root(c, target);
@@ -3855,6 +3985,23 @@ static void ls_scope_exit(Iron_Flow *f, void *state, const Iron_Node *scope,
             if (!test(c->var_params, idx) ||
                 !(test(dang_some(c, state), idx) || test(dang_all(c, state), idx))) continue;
             const Dangle *d = &c->dangle[idx];
+            if (d->why == IRON_LOAN_END_PAYLOAD) {
+                /* What it points into is gone already: the caller would
+                 * read it (#2124). */
+                if (!claim(c, idx)) continue;
+                const char *name = row_name(c, idx), *o = d->origin ? d->origin : "?";
+                char msg[320], label[160];
+                snprintf(msg, sizeof(msg),
+                         "the `var` parameter `%s` %s a pointer into the value `%s` held before it "
+                         "was replaced when the function returns, and its final value is the "
+                         "caller's", name,
+                         test(dang_all(c, state), idx) ? "still holds" : "may still hold", o);
+                snprintf(label, sizeof(label), "the value of `%s` is replaced here", o);
+                emit(c, iron_flow_binding_at(c->table, idx).decl->span, msg, NULL, d->where, label,
+                     "store the pointer after the last change of the place it points into, or "
+                     "store a copy of the value");
+                continue;
+            }
             if (d->why != IRON_LOAN_END_SCOPE || !claim(c, idx)) continue;
             const char *name = row_name(c, idx), *o = d->origin ? d->origin : "?";
             char msg[320], label[160];
@@ -3997,6 +4144,381 @@ static int root_slot(const Loans *c, const Iron_Node *e, bool *shared) {
     if (c->slot_of_row[row] >= 0) return c->slot_of_row[row];
     if (c->pointee[row] >= 0) return c->param_slot[row];
     return -1;
+}
+
+/* A place of interface type handed by reference to a callee whose result,
+ * or another argument, may come to hold a pointer into its own storage:
+ * that storage is the value the place holds (manual 6.4), which ends where
+ * the place takes another one (#2124). The place gets a column for that
+ * value; borrow_operands.c says which nodes end it. Nothing is inferred
+ * from it: a summary speaks of the caller's place, and the caller reads
+ * the same fact where it hands the place over. */
+static void watch_payload(Loans *c, const Iron_Node *x) {
+    if (c->infer || !c->fn || !x) return;
+    const Iron_Node *place = x;
+    if (place->kind == IRON_NODE_UNARY &&
+        ((const Iron_UnaryExpr *)place)->op == (Iron_OpKind)IRON_OP_IMPLICIT_ADDRESS)
+        place = ((const Iron_UnaryExpr *)place)->operand;
+    const Iron_Type *t = place ? strip(expr_type(place)) : NULL;
+    if (!t || t->kind != IRON_TYPE_INTERFACE) return;
+    if (!c->watch) c->watch = iron_payload_watch_new(c->fn, c->summaries, c->arena);
+    int id = iron_payload_watch_place(c->watch, place);
+    if (id < 0) return;
+    while (id >= (int)arrlen(c->watch_col)) {
+        arrput(c->watch_col, (int)arrlen(c->col_owner));
+        arrput(c->col_owner, -1);
+        arrput(c->col_slot, -1);
+        arrput(c->col_addr, 0);
+    }
+    hmput(c->payload_at, x, c->watch_col[id]);
+}
+
+typedef struct { Loans *c; void *state; } PayloadEnds;
+
+static void payload_ended(void *ctx, const Iron_PayloadEnd *e) {
+    PayloadEnds *x = ctx;
+    Loans *c = x->c;
+    if (e->place < 0 || e->place >= (int)arrlen(c->watch_col)) return;
+    c->ending_by = (Via){ e->callee, e->cause, IRON_BORROW_FACT_COUNT, NULL, NULL };
+    c->ending_payload = (int)e->kind;
+    c->ending_other = e->other;
+    c->ending_around = e->around;
+    end_named_origin(c, x->state, c->watch_col[e->place], e->at ? e->at->span : (Iron_Span){0},
+                     IRON_LOAN_END_PAYLOAD, iron_payload_watch_text(c->watch, e->place));
+    c->ending_payload = 0;
+    c->ending_other = c->ending_around = false;
+    c->ending_by.callee = NULL;
+}
+
+/* A lambda written as an argument whose body the flow reads in place. */
+static bool payload_lambda_followed(void *ctx, const Iron_Node *lambda) {
+    PayloadEnds *x = ctx;
+    return x->c->arg_lambdas && hmgeti(x->c->arg_lambdas, lambda) >= 0 &&
+           hmget(x->c->arg_lambdas, lambda) == LAMBDA_INLINE;
+}
+
+/* The operands of an operation that takes more than one, in the order
+ * they are evaluated. */
+static int payload_operands(const Iron_Node *e, const Iron_Node **out, int max) {
+    Iron_Node **list = NULL;
+    int count = 0, n = 0;
+    switch ((int)e->kind) {
+        case IRON_NODE_CALL: {
+            /* A function value that is called is held while its arguments
+             * are evaluated: `g(bump(sh))`. */
+            const Iron_Node *callee = ((const Iron_CallExpr *)e)->callee;
+            if (callee && callee->kind != IRON_NODE_IDENT) out[n++] = callee;
+            else if (callee && iron_flow_ident_binding(callee).decl) out[n++] = callee;
+            list = ((const Iron_CallExpr *)e)->args;
+            count = ((const Iron_CallExpr *)e)->arg_count;
+            break;
+        }
+        case IRON_NODE_INDEX:
+            if (((const Iron_IndexExpr *)e)->object) out[n++] = ((const Iron_IndexExpr *)e)->object;
+            if (((const Iron_IndexExpr *)e)->index) out[n++] = ((const Iron_IndexExpr *)e)->index;
+            break;
+        case IRON_NODE_METHOD_CALL:
+            if (((const Iron_MethodCallExpr *)e)->object) out[n++] = ((const Iron_MethodCallExpr *)e)->object;
+            list = ((const Iron_MethodCallExpr *)e)->args;
+            count = ((const Iron_MethodCallExpr *)e)->arg_count;
+            break;
+        case IRON_NODE_CONSTRUCT:
+            list = ((const Iron_ConstructExpr *)e)->args;
+            count = ((const Iron_ConstructExpr *)e)->arg_count;
+            break;
+        case IRON_NODE_ENUM_CONSTRUCT:
+            list = ((const Iron_EnumConstruct *)e)->args;
+            count = ((const Iron_EnumConstruct *)e)->arg_count;
+            break;
+        case IRON_NODE_ARRAY_LIT:
+            list = ((const Iron_ArrayLit *)e)->elements;
+            count = ((const Iron_ArrayLit *)e)->element_count;
+            break;
+        case IRON_NODE_INTERP_STRING:
+            list = ((const Iron_InterpString *)e)->parts;
+            count = ((const Iron_InterpString *)e)->part_count;
+            break;
+        case IRON_NODE_BINARY:
+            if (((const Iron_BinaryExpr *)e)->left) out[n++] = ((const Iron_BinaryExpr *)e)->left;
+            if (((const Iron_BinaryExpr *)e)->right) out[n++] = ((const Iron_BinaryExpr *)e)->right;
+            break;
+        default:
+            break;
+    }
+    for (int i = 0; i < count && n < max; i++)
+        if (list[i]) out[n++] = list[i];
+    return n;
+}
+
+typedef struct {
+    Loans           *c;
+    const uint64_t  *held;       /* the columns an earlier operand carries */
+    Iron_PayloadEnd  end;
+    bool             found;
+} OperandEnds;
+
+static void operand_ended(void *ctx, const Iron_PayloadEnd *e) {
+    OperandEnds *x = ctx;
+    if (x->found || e->place < 0 || e->place >= (int)arrlen(x->c->watch_col)) return;
+    if (!test(x->held, x->c->watch_col[e->place])) return;
+    x->end = *e;
+    x->found = true;
+}
+
+static bool operand_lambda_followed(void *ctx, const Iron_Node *lambda) {
+    (void)ctx;
+    (void)lambda;
+    return true;   /* the walk below reads every node, a lambda's body too */
+}
+
+static bool operand_ends_visit(Iron_Visitor *v, Iron_Node *n) {
+    OperandEnds *x = v->ctx;
+    if (!x->found)
+        iron_payload_watch_node(x->c->watch, n, operand_lambda_followed, operand_ended, x);
+    return !x->found;
+}
+
+/* An operand of the operation `e` that carries a pointer into the value of
+ * an interface place, and a later operand, or the operation itself, that
+ * gives the place another value: the pointer is used by the operation
+ * after the value it points into is gone (#2124). The operand is no
+ * binding, so nothing else follows it:
+ *
+ *     show(sh.cell(), bump(sh))      bump assigns its `var` parameter
+ */
+/* Is a value of this type read where it is when it is an operand, and not
+ * copied: a list, a map, or an object, a tuple or an enum that owns one. A
+ * number, a string and an object of plain fields are copied where they
+ * are read. */
+static bool read_in_place(const Iron_Type *t, int depth) {
+    t = strip(t);
+    if (!t) return false;
+    switch ((int)t->kind) {
+        case IRON_TYPE_ARRAY: return true;
+        case IRON_TYPE_ENUM:  return !t->enu.decl || t->enu.decl->has_payloads;
+        case IRON_TYPE_TUPLE:
+            for (int i = 0; i < t->tuple.elem_count; i++)
+                if (read_in_place(t->tuple.elem_types[i], depth)) return true;
+            return false;
+        case IRON_TYPE_OBJECT: {
+            /* A built-in collection: `Map[K, V]`. */
+            if (t->object.elem || t->object.elem2) return true;
+            const Iron_ObjectDecl *od = t->object.decl;
+            if (!od) return false;
+            if (depth >= 6) return true;
+            for (int i = 0; i < od->field_count; i++) {
+                const Iron_Node *fn = od->fields[i];
+                if (!fn || fn->kind != IRON_NODE_FIELD) continue;
+                const Iron_Field *fd = (const Iron_Field *)fn;
+                const Iron_Type *ft = fd->resolved_type ? fd->resolved_type : fd->field_type_cached;
+                if (!ft && fd->type_ann) return true;   /* not resolved: assume it is */
+                if (read_in_place(ft, depth + 1)) return true;
+            }
+            return false;
+        }
+        default:
+            return false;
+    }
+}
+
+/* The pointer a value read as an operand is behind, when the value is read
+ * where it is while later operands run: `a.marks`, `a.sub` with a list in
+ * it, as an argument or as the receiver of a method. A number, a string
+ * and an object of plain fields are copied (a method of such an object is
+ * `readonly`, a pointer being read-only, and runs on the copy). */
+static const Iron_Node *place_behind_pointer(const Iron_Node *op) {
+    if (op && op->kind == IRON_NODE_UNARY &&
+        ((const Iron_UnaryExpr *)op)->op == (Iron_OpKind)IRON_OP_IMPLICIT_ADDRESS)
+        op = ((const Iron_UnaryExpr *)op)->operand;
+    if (!op) return NULL;
+    const Iron_Type *t = strip(expr_type(op));
+    if (!t) return NULL;
+    if (!read_in_place(t, 0)) return NULL;
+    for (const Iron_Node *e = op; e && (e->kind == IRON_NODE_FIELD_ACCESS || e->kind == IRON_NODE_INDEX);) {
+        const Iron_Node *obj = e->kind == IRON_NODE_FIELD_ACCESS
+                                   ? ((const Iron_FieldAccess *)e)->object
+                                   : ((const Iron_IndexExpr *)e)->object;
+        const Iron_Type *ot = obj ? strip(expr_type(obj)) : NULL;
+        if (ot && ot->kind == IRON_TYPE_PTR) return obj;
+        e = obj;
+    }
+    return NULL;
+}
+
+/* Can the operand carry a pointer? By its type, and for an array literal
+ * or an enum construction written as the operand (the type of the literal
+ * is the one its context gives it, which is not on the node) by what its
+ * elements are. */
+static bool operand_carries(const Iron_Node *op, int depth) {
+    if (!op || depth > 8) return false;
+    if (can_carry(expr_type(op), 0)) return true;
+    if (op->kind == IRON_NODE_ARRAY_LIT) {
+        const Iron_ArrayLit *a = (const Iron_ArrayLit *)op;
+        for (int i = 0; i < a->element_count; i++)
+            if (operand_carries(a->elements[i], depth + 1)) return true;
+    } else if (op->kind == IRON_NODE_ENUM_CONSTRUCT) {
+        const Iron_EnumConstruct *ec = (const Iron_EnumConstruct *)op;
+        for (int i = 0; i < ec->arg_count; i++)
+            if (operand_carries(ec->args[i], depth + 1)) return true;
+    }
+    return false;
+}
+
+static bool operand_reads_pointer(const Iron_Node *op) {
+    return operand_carries(op, 0) || place_behind_pointer(op);
+}
+
+/* What the operand `op` holds of the values of interface places while
+ * what follows it runs: the pointers it carries, and for a value read
+ * through a pointer where it is (`a.marks`, `sh.cell().sub`: not copied)
+ * what that pointer carries. False when it holds none. */
+static bool operand_holds_payload(Loans *c, void *state, const Iron_Node *op, uint64_t *held) {
+    if (operand_carries(op, 0)) {
+        loans_of(c, state, op, held, 0);
+    } else if (place_behind_pointer(op)) {
+        loans_of(c, state, place_behind_pointer(op), held, 0);
+    } else {
+        return false;
+    }
+    for (int k = 0; k < (int)arrlen(c->watch_col); k++)
+        if (test(held, c->watch_col[k])) return true;
+    return false;
+}
+
+static void report_stale_operand(Loans *c, const Iron_Node *op, const Iron_PayloadEnd *end,
+                                 Iron_Span fallback, const char *user, const char *who) {
+    if (hmgeti(c->stale_operands, op) >= 0) return;
+    hmput(c->stale_operands, op, 1);
+    const char *o = iron_payload_watch_text(c->watch, end->place);
+    const char *callee = end->callee ? decl_name(c, end->callee) : NULL;
+    bool made = op->kind == IRON_NODE_CALL || op->kind == IRON_NODE_METHOD_CALL;
+    char msg[400], label[200];
+    snprintf(msg, sizeof(msg),
+             "%s points into the value of `%s`, which %s%s%s may replace before %s uses it",
+             made ? "the pointer made here" : "what is read here", o, callee ? "`" : "",
+             callee ? callee : who,
+             callee ? "`" : "", user);
+    snprintf(label, sizeof(label), "`%s` may be assigned here", o);
+    emit(c, op->span, msg, NULL, end->at ? end->at->span : fallback, label,
+         "bind the pointer after the change, or bind a copy of what it points to before it");
+}
+
+/* A binding, or a part of one, that held the pointer when it was read as
+ * the operand `read` (or as a part of the array or the enum value that is
+ * built there, or as an argument of a call or a construction there whose
+ * result takes it) and has lost the value since: its row, or -1. */
+static int bound_stale_read(Loans *c, void *state, const Iron_Node *read, int depth) {
+    if (!read || depth > 8) return -1;
+    const Iron_Node *operand = read;   /* as written: `&p.sub` is a pointer */
+    if (read->kind == IRON_NODE_UNARY &&
+        ((const Iron_UnaryExpr *)read)->op == (Iron_OpKind)IRON_OP_IMPLICIT_ADDRESS &&
+        ((const Iron_UnaryExpr *)read)->operand)
+        read = ((const Iron_UnaryExpr *)read)->operand;
+    Iron_Node **parts = NULL;
+    int part_count = 0;
+    if (read->kind == IRON_NODE_ARRAY_LIT) {
+        parts = ((const Iron_ArrayLit *)read)->elements;
+        part_count = ((const Iron_ArrayLit *)read)->element_count;
+    } else if (read->kind == IRON_NODE_ENUM_CONSTRUCT) {
+        parts = ((const Iron_EnumConstruct *)read)->args;
+        part_count = ((const Iron_EnumConstruct *)read)->arg_count;
+    } else if (read->kind == IRON_NODE_CALL || read->kind == IRON_NODE_METHOD_CALL ||
+               read->kind == IRON_NODE_CONSTRUCT) {
+        /* What the result of a call or a construction takes from its
+         * arguments (`Wrap(p, 1)`, `same(p)`), it took before the later
+         * operand ran. */
+        if (!can_carry(expr_type(read), 0)) return -1;
+        if (read->kind == IRON_NODE_METHOD_CALL &&
+            call_effect(c, read, IRON_LOAN_RECEIVER).to_result) {
+            int row = bound_stale_read(c, state, ((const Iron_MethodCallExpr *)read)->object, depth + 1);
+            if (row >= 0) return row;
+        }
+        for (int i = 0; call_arg(read, i); i++) {
+            if (!call_effect(c, read, i).to_result) continue;
+            int row = bound_stale_read(c, state, call_arg(read, i), depth + 1);
+            if (row >= 0) return row;
+        }
+        return -1;
+    }
+    for (int i = 0; i < part_count; i++) {
+        int row = bound_stale_read(c, state, parts[i], depth + 1);
+        if (row >= 0) return row;
+    }
+    if (parts) return -1;
+    bool through, aggregates;
+    int row = place_root(c, read, &through, &aggregates);
+    if (row >= 0) row = projected_row(c, read, row);
+    if (row >= 0 && row < c->rows && c->dangle[row].why == IRON_LOAN_END_PAYLOAD &&
+        (test(dang_some(c, state), row) || test(dang_all(c, state), row)) &&
+        (operand_reads_pointer(operand) || operand_reads_pointer(read)))
+        return row;
+    return -1;
+}
+
+static void stale_operands(Loans *c, Iron_Flow *f, void *state, Iron_Node *e) {
+    if (!c->watch || c->infer || !iron_flow_final(f)) return;
+    /* The list a `for` loop goes through is read in every turn. */
+    ptrdiff_t loop = c->for_iterable ? hmgeti(c->for_iterable, (const Iron_Node *)e) : -1;
+    if (loop >= 0) {
+        const Iron_ForStmt *fs = (const Iron_ForStmt *)c->for_iterable[loop].value;
+        uint64_t *held = scratch(c);
+        if (!held) return;
+        if (fs->body && operand_holds_payload(c, state, e, held)) {
+            OperandEnds x = { c, held, { 0 }, false };
+            Iron_Visitor v = { &x, operand_ends_visit, NULL };
+            iron_ast_walk(fs->body, &v);
+            if (x.found) report_stale_operand(c, e, &x.end, e->span, "a later turn of the loop", "the body of the loop");
+        }
+    }
+    const Iron_Node *ops[64];
+    int count = payload_operands(e, ops, 64);
+    bool call = e->kind == IRON_NODE_CALL || e->kind == IRON_NODE_METHOD_CALL ||
+                e->kind == IRON_NODE_CONSTRUCT;
+    if (count < 2 && !(call && count == 1)) return;
+    for (int i = 0; i < count; i++) {
+        /* A binding that held the pointer when it was read as this
+         * operand, and lost the value while a later operand ran (the
+         * operands are behind us here): the operation uses it after. */
+        int row = bound_stale_read(c, state, ops[i], 0);
+        if (row >= 0) {
+            for (int j = i + 1; j < count; j++) {
+                if (!span_within(c->dangle[row].where, ops[j]->span)) continue;
+                report_use(c, state, row, ops[i]->span, false);
+                break;
+            }
+            continue;
+        }
+        uint64_t *held = scratch(c);
+        if (!held) return;
+        if (!operand_holds_payload(c, state, ops[i], held)) continue;
+        OperandEnds x = { c, held, { 0 }, false };
+        Iron_Visitor v = { &x, operand_ends_visit, NULL };
+        for (int j = i + 1; j < count && !x.found; j++) iron_ast_walk((Iron_Node *)ops[j], &v);
+        /* A lambda written as an earlier operand runs, if it does, while
+         * the operation holds the pointer: `run_then_show(func() { sh =
+         * mk(3) }, sh.cell())`. */
+        bool earlier = false;
+        for (int j = 0; j < i && call && !x.found; j++)
+            if (ops[j]->kind == IRON_NODE_LAMBDA && ((const Iron_LambdaExpr *)ops[j])->body) {
+                iron_ast_walk(((const Iron_LambdaExpr *)ops[j])->body, &v);
+                earlier = x.found;
+            }
+        if (earlier) {
+            report_stale_operand(c, ops[i], &x.end, e->span, "the operation", "a function written at the call");
+            continue;
+        }
+        /* The operation's own callee, while it holds the pointer. */
+        if (!x.found && call)
+            iron_payload_watch_node(c->watch, e, operand_lambda_followed, operand_ended, &x);
+        if (x.found) report_stale_operand(c, ops[i], &x.end, e->span, "the operation", "a later operand");
+    }
+}
+
+/* The values of interface places that the node `n` ends. */
+static void end_payloads(Loans *c, void *state, Iron_Node *n) {
+    if (!c->watch) return;
+    PayloadEnds x = { c, state };
+    iron_payload_watch_node(c->watch, n, payload_lambda_followed, payload_ended, &x);
 }
 
 static bool is_structural(const char *method) {
@@ -4160,6 +4682,7 @@ static void scan_call(Loans *c, Iron_Node *n) {
                 arrput(c->col_slot, -1);
                 arrput(c->col_addr, 0);
             }
+            watch_payload(c, x);
         }
         if (c->infer && p->writes) {
             /* What the callee assigns in its argument, this function
@@ -4857,6 +5380,8 @@ static void block_effects(Loans *c, const Iron_Node *n) {
 static bool scan_visit(Iron_Visitor *v, Iron_Node *n) {
     Loans *c = (Loans *)v->ctx;
     if (c->blocks) block_effects(c, n);
+    if (n->kind == IRON_NODE_FOR && !c->infer && ((const Iron_ForStmt *)n)->iterable)
+        hmput(c->for_iterable, (const Iron_Node *)((const Iron_ForStmt *)n)->iterable, (const Iron_Node *)n);
     switch ((int)n->kind) {
         case IRON_NODE_IDENT: {
             Iron_FlowBinding b = iron_flow_ident_binding(n);
@@ -5274,6 +5799,11 @@ static void loans_free(Loans *c) {
     arrfree(c->col_owner);
     arrfree(c->col_slot);
     arrfree(c->col_addr);
+    iron_payload_watch_free(c->watch);
+    arrfree(c->watch_col);
+    hmfree(c->payload_at);
+    hmfree(c->for_iterable);
+    hmfree(c->stale_operands);
     arrfree(c->spawned);
     arrfree(c->parents);
     arrfree(c->arenas);
@@ -5504,6 +6034,41 @@ static bool rc_aggregate(const Iron_Type *t, int depth) {
 static void probe_start(Loans *c, const Iron_Node *run_root);
 static void probe_done(Loans *c, bool ok);
 
+/* Does a call of the body hand over a place of interface type? */
+static bool interface_place_visit(Iron_Visitor *v, Iron_Node *n) {
+    bool *found = v->ctx;
+    if (*found) return false;
+    Iron_Node **args = NULL;
+    int argc = 0;
+    const Iron_Node *recv = NULL;
+    if (n->kind == IRON_NODE_METHOD_CALL) {
+        recv = ((const Iron_MethodCallExpr *)n)->object;
+        args = ((const Iron_MethodCallExpr *)n)->args;
+        argc = ((const Iron_MethodCallExpr *)n)->arg_count;
+    } else if (n->kind == IRON_NODE_CALL) {
+        args = ((const Iron_CallExpr *)n)->args;
+        argc = ((const Iron_CallExpr *)n)->arg_count;
+    } else {
+        return true;
+    }
+    for (int i = -1; i < argc && !*found; i++) {
+        const Iron_Node *x = i < 0 ? recv : args[i];
+        if (x && x->kind == IRON_NODE_UNARY &&
+            ((const Iron_UnaryExpr *)x)->op == (Iron_OpKind)IRON_OP_IMPLICIT_ADDRESS)
+            x = ((const Iron_UnaryExpr *)x)->operand;
+        const Iron_Type *t = x && x->kind != IRON_NODE_LAMBDA ? strip(expr_type(x)) : NULL;
+        if (t && t->kind == IRON_TYPE_INTERFACE) *found = true;
+    }
+    return !*found;
+}
+
+static bool hands_interface_place(Iron_Node *root) {
+    bool found = false;
+    Iron_Visitor v = { &found, interface_place_visit, NULL };
+    iron_ast_walk(root, &v);
+    return found;
+}
+
 static void loans_run(Loans *c) {
     Iron_Node *root = c->root;
     Iron_Arena *arena = c->arena;
@@ -5512,7 +6077,9 @@ static void loans_run(Loans *c) {
     c->table = iron_flow_bindings(root, arena);
     if (!c->table) return;
     c->n = iron_flow_binding_count(c->table);
-    if (c->n == 0 && !c->infer) return;
+    /* Nothing to follow without a binding, but an operand that points into
+     * the value of an interface place (stale_operands). */
+    if (c->n == 0 && !c->infer && !hands_interface_place(root)) return;
 
     Iron_Node **params;
     int param_count, recv = 0;

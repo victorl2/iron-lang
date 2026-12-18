@@ -1,0 +1,1 @@
+error[E0376]: `p` is used after the value of `arr[1]`, which it points into, was moved

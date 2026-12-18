@@ -1,0 +1,102 @@
+-- B1 (#2124): the list a `for` loop goes through is an array literal of
+-- the bound pointer, and the body assigns the place: the next turn reads
+-- the pointer.
+interface Shape {
+    func cell() -> *Cell
+    func grow(n: Int)
+}
+object Sub {
+    var w: Int
+    val tags: [Int]
+    init(w: Int) {
+        self.w = w
+        self.tags = [w, w + 1, w + 2]
+    }
+    readonly func add(n: Int) -> Int { return self.w + n + self.tags[0] }
+}
+object Plain {
+    val a: Int
+    val b: Int
+    readonly func sum(n: Int) -> Int { return self.a + self.b + n }
+}
+object Cell {
+    var v: Int
+    val marks: [Int]
+    var sub: Sub
+    var plain: Plain
+    var counts: Map[String, Int]
+    init(v: Int, marks: [Int]) {
+        self.v = v
+        self.marks = marks.copy()
+        self.sub = Sub(v)
+        self.plain = Plain(v, v)
+        self.counts = Map()
+        self.counts.put("v", v)
+    }
+}
+object Circle impl Shape {
+    val r: Int
+    var c: Cell
+    init(r: Int, c: Cell) {
+        self.r = r
+        self.c = c.copy()
+    }
+    func cell() -> *Cell { return self.c }
+    func grow(n: Int) { self.c.v += n }
+}
+object Square impl Shape {
+    val s: Int
+    val t: Int
+    var k: Cell
+    init(s: Int, t: Int, k: Cell) {
+        self.s = s
+        self.t = t
+        self.k = k.copy()
+    }
+    func cell() -> *Cell { return self.k }
+    func grow(n: Int) { self.k.v += n }
+}
+func mk(n: Int) -> Shape {
+    if n % 2 == 0 { return Circle(n, Cell(n, [n, n])) }
+    return Square(n, 4096, Cell(n, [n]))
+}
+object Wrap {
+    val p: *Cell
+    val n: Int
+}
+enum Ev {
+    A(*Cell),
+    B
+}
+func swap_in(var s: Shape) { s = mk(9) }
+func bump(var s: Shape, n: Int) -> Int {
+    s = mk(n)
+    return n
+}
+func same(c: *Cell) -> *Cell { return c }
+func show(c: *Cell, n: Int) { println("{c.v} {n}") }
+func show_wrap(w: Wrap, n: Int) { println("{w.p.v} {n}") }
+func show_sub(s: Sub, n: Int) { println("{s.w} {s.tags[0]} {n}") }
+func show_plain(q: Plain, n: Int) { println("{q.a} {n}") }
+func count(m: Map[String, Int], n: Int) -> Int { return m.len() + n }
+func first(xs: [*Cell], n: Int) -> Int { return xs[0].v + n }
+func shove(e: Ev, n: Int) {
+    match e {
+        Ev.A(c) -> println("{c.v} {n}")
+        Ev.B -> println("b")
+    }
+}
+func run_then_show(f: func() -> Void, c: *Cell) {
+    f()
+    println("{c.v}")
+}
+
+//iron:borrow
+func main() {
+    var sh: Shape = mk(2)
+    val p = sh.cell()
+    for c in [p, p] {
+        println("{c.v}")
+        sh = mk(3)
+    }
+}

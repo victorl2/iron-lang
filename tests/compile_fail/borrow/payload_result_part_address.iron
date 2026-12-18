@@ -1,0 +1,54 @@
+-- B1 (#2124): the pointer is the address of a part of what the method's
+-- result points to.
+interface Shape {
+    func cell() -> *Cell
+    func wrapped() -> Wrap
+    func both() -> [*Cell]
+}
+object Wrap {
+    val p: *Cell
+    val n: Int
+}
+object Sub {
+    val k: Int
+}
+object Cell {
+    val v: Int
+    val marks: [Int]
+    val sub: Sub
+}
+object Circle impl Shape {
+    val r: Int
+    val c: Cell
+    func cell() -> *Cell { return self.c }
+    func wrapped() -> Wrap { return Wrap(self.c, 1) }
+    func both() -> [*Cell] { return [self.c, self.c] }
+}
+object Square impl Shape {
+    val s: Int
+    val t: Int
+    val k: Cell
+    func cell() -> *Cell { return self.k }
+    func wrapped() -> Wrap { return Wrap(self.k, 2) }
+    func both() -> [*Cell] { return [self.k, self.k] }
+}
+func mk(n: Int) -> Shape {
+    if n % 2 == 0 { return Circle(n, Cell(n, [n, n], Sub(n))) }
+    return Square(n, 4096, Cell(n, [n], Sub(n)))
+}
+
+func show(c: *Cell, n: Int) { println("{c.v} {n}") }
+func show_sub(s: *Sub, n: Int) { println("{s.k} {n}") }
+func count(m: [Int], n: Int) -> Int { return m.len() + n }
+func bump(var s: Shape) -> Int {
+    s = mk(3)
+    return 1
+}
+
+//iron:borrow
+func main() {
+    var sh: Shape = mk(2)
+    val q: *Sub = sh.cell().sub
+    sh = mk(3)
+    println("{q.k}")
+}

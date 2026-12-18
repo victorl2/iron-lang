@@ -119,6 +119,76 @@ func main() {
 5
 ```
 
+<!-- unreleased -->
+**A pointer into the value of an interface variable (`E0376`).** A method
+called on a variable of interface type runs on the value the variable
+holds, and a pointer it returns from `self` points into that value. The
+pointer is good while the variable keeps the value: after the variable,
+the field or the element is assigned (directly, by a function it is given
+to, or with the object or the array it is a part of), the pointer is dead:
+
+<!-- doctest-expect-error: E0376 -->
+```iron
+interface Shape {
+    func side() -> *Side
+}
+object Side {
+    val length: Int
+}
+object Square impl Shape {
+    val own: Side
+    func side() -> *Side { return self.own }
+}
+object Plate impl Shape {
+    val weight: Int
+    val edge: Side
+    func side() -> *Side { return self.edge }
+}
+
+//iron:borrow
+func main() {
+    var shape: Shape = Square(Side(4))
+    val side = shape.side()
+    shape = Plate(9, Side(7))
+    println("{side.length}")
+}
+```
+
+Make the pointer again after the change, or keep a copy of what it points
+to:
+
+```iron
+interface Shape {
+    func side() -> *Side
+}
+object Side {
+    val length: Int
+}
+object Square impl Shape {
+    val own: Side
+    func side() -> *Side { return self.own }
+}
+object Plate impl Shape {
+    val weight: Int
+    val edge: Side
+    func side() -> *Side { return self.edge }
+}
+
+//iron:borrow
+func main() {
+    var shape: Shape = Square(Side(4))
+    val before = shape.side().length
+    shape = Plate(9, Side(7))
+    val side = shape.side()
+    println("{before} {side.length}")
+}
+```
+
+```output
+4 7
+```
+<!-- /unreleased -->
+
 **A list changed while it is iterated (`E0377`).** Iterate a copy, or use
 an index loop:
 
