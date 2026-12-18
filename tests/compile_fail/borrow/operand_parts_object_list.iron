@@ -1,0 +1,22 @@
+-- #2165: an object that owns a list is given by value, and a later argument
+-- replaces the whole object.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Crate {
+    var items: [String]
+    var tag: String
+    init(i: Int) {
+        self.items = [name(i), name(i + 1)]
+        self.tag = name(i + 2)
+    }
+}
+func width(c: Crate, n: Int) -> Int { return c.items[0].upper().len() + c.tag.upper().len() + n }
+func swap(var c: Crate) -> Int {
+    c = Crate(7)
+    return 1
+}
+
+//iron:borrow
+func main() {
+    var c = Crate(1)
+    println("{width(c, swap(c))}")
+}

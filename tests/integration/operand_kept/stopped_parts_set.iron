@@ -1,0 +1,21 @@
+-- #2165: a set is given by value, and a later argument replaces it.
+-- What the operand owns is kept while the later operands run: its lists,
+-- maps and sets are pinned, and the operand that would free one stops the
+-- program.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func count(s: Set[String], n: Int) -> Int {
+    var r = s.len()
+    if s.has(name(1)) { r = r + 10 }
+    return r + n
+}
+func reset(var s: Set[String]) -> Int {
+    s = Set[String]()
+    return 1
+}
+func main() {
+    println("before")
+    var s = Set[String]()
+    s.add(name(1))
+    println("{count(s, reset(s))}")
+    println("not reached")
+}

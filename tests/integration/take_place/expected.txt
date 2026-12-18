@@ -172,6 +172,7 @@ pure_method_var_param | on | E0243@50
 pure_method_var_param | strict | E0243@50
 receiver_then_write | default | ok
 receiver_then_write | on | E0377@63
+receiver_then_write | run | stops: iron: list changed while a pointer to one of its elements is in use
 receiver_then_write | strict | E0377@63
 self_field_method | default | ok
 self_field_method | on | ok

@@ -1,0 +1,98 @@
+-- #2165: an operand that may not be copied implicitly (an object that owns
+-- a list or holds an interface value) is given to the operation as its
+-- bytes. While the later operands run, every counted part is retained and
+-- every buffer is pinned. A later operand that replaces a counted part
+-- leaves the callee the part it was lent; one that writes an element where
+-- it is, or only reads, goes on; nothing is copied and nothing leaks.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape {
+    readonly func area() -> Int
+    readonly func label() -> String
+}
+object Dot impl Shape {
+    val k: Int
+    val nm: String
+    readonly func area() -> Int { return self.k }
+    readonly func label() -> String { return self.nm }
+}
+object Tag {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+object Crate {
+    var items: [String]
+    var tag: String
+    var sh: Shape
+    var opt: Shape?
+    var h: shared Tag
+    init(i: Int) {
+        self.items = [name(i), name(i + 1)]
+        self.tag = name(i + 2)
+        self.sh = Dot(i, name(i + 3))
+        self.opt = null
+        self.h = shared Tag(i)
+    }
+    readonly func show(n: Int) -> String {
+        var o = "none"
+        if self.opt != null { o = self.opt.label() }
+        return "{self.items[0]} / {self.tag} / {self.sh.label()} {self.sh.area()} / {o} / {self.h.n} / {n}"
+    }
+}
+func show(c: Crate, n: Int) -> String {
+    var o = "none"
+    if c.opt != null { o = c.opt.label() }
+    return "{c.items[0]} / {c.tag} / {c.sh.label()} {c.sh.area()} / {o} / {c.h.n} / {n}"
+}
+func retag(var s: String) -> Int {
+    s = name(50)
+    return 1
+}
+func reshape(var s: Shape) -> Int {
+    s = Dot(60, name(61))
+    return 2
+}
+func set_opt(var s: Shape?) -> Int {
+    s = Dot(70, name(71))
+    return 3
+}
+func rehandle(var c: Crate) -> Int {
+    c.h = shared Tag(80)
+    return 4
+}
+func write_first(var xs: [String]) -> Int {
+    xs[0] = name(90)
+    return 5
+}
+func reads(c: Crate, f: func(Int) -> Int) -> Int { return f(c.items.len()) }
+var g = Crate(100)
+func run(f: func() -> Int) -> Int { return f() }
+func main() {
+    var c = Crate(1)
+    -- An argument, then the receiver of a method that reads it: each later
+    -- operand replaces one counted part.
+    println(show(c, retag(c.tag)))
+    println(c.show(reshape(c.sh)))
+    println(show(c, set_opt(c.opt)))
+    println(c.show(rehandle(c)))
+    -- An element written where it is: the callee reads the list where it is.
+    println(show(c, write_first(c.items)))
+    -- A later operand that only reads, through a function value.
+    println(show(c, reads(c, func(n: Int) -> Int { return n + 6 })))
+    -- A global, a field of a list element, and a variable of a for loop.
+    println(g.show(retag(g.tag)))
+    println(show(g, reshape(g.sh)))
+    var cs: [Crate] = []
+    cs.push(Crate(200))
+    cs.push(Crate(300))
+    println(cs[0].show(retag(cs[0].tag)))
+    for x in cs {
+        println(show(x, retag(cs[1].tag)))
+    }
+    -- Beside a function value that replaces a counted part.
+    println(show(g, run(func() -> Int {
+        g.tag = name(400)
+        return 7
+    })))
+    println(show(g, 8))
+    println(c.show(9))
+}

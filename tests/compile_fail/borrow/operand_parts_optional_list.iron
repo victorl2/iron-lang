@@ -1,0 +1,17 @@
+-- #2165: an optional list is given by value, and a later argument sets it
+-- to null.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func first(xs: [String]?, n: Int) -> Int {
+    if xs != null { return xs[0].upper().len() + n }
+    return n
+}
+func drop_list(var xs: [String]?) -> Int {
+    xs = null
+    return 1
+}
+
+//iron:borrow
+func main() {
+    var xs: [String]? = [name(1), name(2)]
+    println("{first(xs, drop_list(xs))}")
+}

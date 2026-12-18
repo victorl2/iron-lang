@@ -3448,6 +3448,24 @@ The receiver of a `readonly` method is given the value and is kept like
 an argument. A `for` variable is kept as the element it copied (#2136),
 from the bytes of the variable.
 
+The later-operand side (#2165). `m.add(wipe(m.shape))`, where `add` is
+given the value of `m` and `wipe` assigns `null` to the field through a
+`var` parameter (or the argument is `m.shape.take()`, #1473, which is
+that write), read the bytes of `m` taken before `wipe` freed what they
+name. The keep above covers it: the receiver and every argument of these
+kinds are kept beside a later operand that runs code and beside a
+function value, and the program stops in `wipe` when the value owns a
+buffer and goes on with the parts it was given when it owns counted parts
+only. Guarded by `compile_fail/borrow/operand_parts_*` (rejected with
+E0377 in the three modes), `operand_kept/stopped_parts_*` and
+`kept_parts_values` (default build, under valgrind),
+`quiet_parts_*` and `kept_parts_*` in `operand_kept_cost.iron`, the
+generated area `partsheld` (`prog_fuzz_borrow_partsheld`, seeds 1-200
+under valgrind: the operand as an argument, as a receiver and beside a
+function value; the change by a closure or through a `var` parameter; in
+a local, a global, a field, an element), and
+`take_place/cases/receiver_then_write`, which is run again.
+
 A parameter handed on (`place_is_kept_parameter`). A function is lent
 the bytes of the caller's place, and the caller keeps what they own for
 the whole call wherever the function may change a place that is not its
