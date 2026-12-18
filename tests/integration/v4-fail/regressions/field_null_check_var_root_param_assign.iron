@@ -1,0 +1,27 @@
+-- @expected-error: E0204
+-- A null check on a field of a `var` parameter ends where the parameter is
+-- assigned (#1838).
+object Desk {
+    var limit: Int?
+    var name: String?
+    init() {
+        self.limit = 5
+        self.name = "a name that is long enough for the heap"
+    }
+}
+func other() -> Desk {
+    var o = Desk()
+    o.name = null
+    o.limit = null
+    return o
+}
+func f(var d: Desk) {
+    if d.name != null {
+        d = other()
+        println(d.name.upper())
+    }
+}
+func main() {
+    var d = Desk()
+    f(d)
+}

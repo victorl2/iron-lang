@@ -1,0 +1,27 @@
+-- @expected-error: E0204
+-- A check made before a loop does not hold in the loop: a later pass reads
+-- the field after the body assigned the `var` local (#1838).
+object Desk {
+    var limit: Int?
+    var name: String?
+    init() {
+        self.limit = 5
+        self.name = "a name that is long enough for the heap"
+    }
+}
+func other() -> Desk {
+    var o = Desk()
+    o.name = null
+    o.limit = null
+    return o
+}
+func main() {
+    var d = Desk()
+    var i = 0
+    if d.name == null { return }
+    while i < 2 {
+        println(d.name.upper())
+        d = other()
+        i = i + 1
+    }
+}

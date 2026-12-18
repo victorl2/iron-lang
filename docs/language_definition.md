@@ -501,8 +501,12 @@ read and written as a `T`: `if slot != null { into.push(slot.take()) }`,
 `if p != null { p.n += 1 }`. After a call, check it again, or read what is
 needed into a `val` before the call.
 A check also narrows a path of fields (`p.f`, `self.a.b`) from a `val`,
-a read-only parameter or `self`. A field is not the block's own, so the
-narrowing of a path ends where other code may have replaced the field:
+a parameter, `self` or a `var` declared in the function. A path from a
+`var` (`var d = Desk()`, `func f(var d: Desk)`) is narrowed by a null
+check and not by a type test, and not at all when the `var` is a global
+or is captured by a closure, which may replace the whole value. A field
+is not the block's own, so the narrowing of a path ends where other code
+may have replaced the field:
 
 - at a call, and at anything else that runs code written elsewhere (a
   construction, a list literal, a map subscript, a closure, an object
@@ -515,7 +519,8 @@ narrowing of a path ends where other code may have replaced the field:
 - at an assignment to a place that may be the field or contain it: the
   path itself (unless the value is of the narrowed type and has no `drop`
   block), what it is a field of (`self.inner = v` under a check of
-  `self.inner.note`), a field of another parameter, a `var` parameter, a
+  `self.inner.note`, `d = v` under a check of `d.name`), a field of
+  another parameter, a `var` parameter, a
   place behind a shared handle or a pointer. An assignment to another
   field of the same object, to a part of the checked value
   (`self.leg.qty = 1` under a check of `self.leg`), or to a `var` declared

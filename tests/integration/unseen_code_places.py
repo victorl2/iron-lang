@@ -7,8 +7,9 @@ narrowing of a `var` parameter, which is the caller's variable (#2219), and
 the narrowing of a field path that other code may write (#2080). For every
 kind of node that unseen_code.h gives a class that runs code, PLACES holds
 at least one program text that puts a node of that kind between the check
-and the read. Each is tried in both forms (a `var` parameter, a field
-path through a shared handle) and must be
+and the read. Each is tried in every form of the rule (a `var` parameter,
+a field path through a shared handle, a field of a `var` parameter and a
+field of a `var` local, #1838) and must be
 
   - rejected in the default mode, with --borrow-check=on and with
     --borrow-check=strict, with the code named (E0204, or E0377 for an
@@ -150,12 +151,14 @@ NO_PROGRAM = {
                         'var counts = Map[String, Int]()', 'val one = counts["a"]', 'E0202'),
 }
 
-# The same place in the two forms of the rule: (name, parameters, the
-# checked place, main).
+# The same place in the forms of the rule: (name, parameters, the checked
+# place, main, what the function declares first).
 FORMS = [
-    ('var parameter', 'var p: P?', 'p', '    gp = P(3)\n    f(gp)\n'),
+    ('var parameter', 'var p: P?', 'p', '    gp = P(3)\n    f(gp)\n', ''),
     ('field path', 'o: O', 'o.h.p',
-     '    val h = shared H()\n    gh = h\n    f(O(h))\n'),
+     '    val h = shared H()\n    gh = h\n    f(O(h))\n', ''),
+    ('field of a var parameter', 'var q: H', 'q.p', '    var h = H()\n    f(h)\n', ''),
+    ('field of a var local', '', 'q.p', '    f()\n', 'var q = H()'),
 ]
 
 
@@ -164,7 +167,8 @@ def indent(text, by):
 
 
 def program(form, before, place):
-    _, params, checked, main = form
+    _, params, checked, main, decl = form
+    before = decl + '\n' + before if decl else before
     read = f'println("{{{checked}.n}}")'
     if 'READ' in place:
         body = place.replace('READ', read)

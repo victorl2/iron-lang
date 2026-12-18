@@ -1,0 +1,26 @@
+-- @expected-error: E0204
+-- A `defer` in an inner block that assigns the `var` local runs when the
+-- block ends, and ends the check of its field (#1838).
+object Desk {
+    var limit: Int?
+    var name: String?
+    init() {
+        self.limit = 5
+        self.name = "a name that is long enough for the heap"
+    }
+}
+func other() -> Desk {
+    var o = Desk()
+    o.name = null
+    o.limit = null
+    return o
+}
+func main() {
+    var d = Desk()
+    if d.name != null {
+        {
+            defer d = other()
+        }
+        println(d.name.upper())
+    }
+}

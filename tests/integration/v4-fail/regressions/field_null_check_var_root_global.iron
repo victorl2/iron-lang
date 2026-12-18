@@ -1,0 +1,23 @@
+-- @expected-error: E0204
+-- A field of a global `var` is not narrowed: any function assigns the
+-- global (#1838, as #1588 for the global itself).
+object Desk {
+    var limit: Int?
+    var name: String?
+    init() {
+        self.limit = 5
+        self.name = "a name that is long enough for the heap"
+    }
+}
+func other() -> Desk {
+    var o = Desk()
+    o.name = null
+    o.limit = null
+    return o
+}
+var g = Desk()
+func main() {
+    if g.name != null {
+        println(g.name.upper())
+    }
+}

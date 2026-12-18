@@ -1,0 +1,25 @@
+-- @expected-error: E0204
+-- A field of a `var` that a closure captures is not narrowed (#1838): the
+-- closure replaces the whole value when something runs it.
+object Desk {
+    var limit: Int?
+    var name: String?
+    init() {
+        self.limit = 5
+        self.name = "a name that is long enough for the heap"
+    }
+}
+func other() -> Desk {
+    var o = Desk()
+    o.name = null
+    o.limit = null
+    return o
+}
+func main() {
+    var d = Desk()
+    val c = func() { d = other() }
+    if d.name != null {
+        println(d.name.upper())
+    }
+    c()
+}
