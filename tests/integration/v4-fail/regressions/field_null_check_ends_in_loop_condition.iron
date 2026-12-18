@@ -1,0 +1,29 @@
+-- @expected-error: E0204
+-- @expected-note: the test of 'o.h.p' holds up to here: this loop may replace the field
+-- The condition of a loop runs again after the body, which may have
+-- replaced the field: a check of a field path made before the loop does
+-- not count in it (#2219, the list of #2080). The second pass read the
+-- count of a null.
+object P {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+object H {
+    var p: P?
+    init() { self.p = P(3) }
+}
+object O { val h: shared H }
+func clear(h: shared H) { h.p = null }
+func go(o: O) -> Int {
+    var rounds = 0
+    if o.h.p != null {
+        while rounds < o.h.p.n {
+            clear(o.h)
+            rounds += 1
+        }
+    }
+    return rounds
+}
+func main() {
+    println("{go(O(shared H()))}")
+}

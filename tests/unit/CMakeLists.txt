@@ -769,6 +769,13 @@ target_link_libraries(test_borrow_config iron_compiler unity)
 add_test(NAME test_borrow_config COMMAND test_borrow_config)
 set_tests_properties(test_borrow_config PROPERTIES LABELS "unit")
 
+# The one list of places where code runs unseen (#2219): every kind of
+# node is classified.
+add_executable(test_unseen_code test_unseen_code.c)
+target_link_libraries(test_unseen_code iron_compiler unity)
+add_test(NAME test_unseen_code COMMAND test_unseen_code)
+set_tests_properties(test_unseen_code PROPERTIES LABELS "unit")
+
 # Phase 97 HELP-04: central help registry tests
 add_executable(test_help_registry
     test_help_registry.c

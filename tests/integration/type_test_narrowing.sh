@@ -50,6 +50,27 @@
 #       compiler.
 #   type_test_narrowing/accept/binding_null_check_kept.iron   what stays
 #       narrowed, and the forms to write.
+# A null check narrows a `var` parameter, which is the caller's variable,
+# until the next call or the next write to anything but a local of the
+# function (#2219): the rule of a field path.
+#   v4-fail/regressions/binding_null_check_var_param_*.iron   the read
+#       after a call, a write through another name, a `copy` block, a
+#       `to_string`, a match that binds a payload, an inner block with a
+#       `defer`, in a loop, and an operand used in place before a later
+#       operand that runs code. Checked with the binding fixtures above.
+#       Before, each was accepted in every mode and most printed the value
+#       of a null.
+#   v4-fail/regressions/field_null_check_ends_at_{match_copy,nested_defer}.iron
+#       the two places the list of #2080 did not have, for a field path.
+#   v4-fail/regressions/{binding_null_check_loop_condition,
+#       binding_null_check_var_param_loop_condition,
+#       field_null_check_ends_in_loop_condition}.iron   the condition of a
+#       loop runs again after the body: a check made before the loop does
+#       not count in it for what the body may assign (a local `var` it
+#       assigns, a `var` parameter, a field path). Before, each was
+#       accepted and the second pass read the value of a null.
+#   type_test_narrowing/accept/var_param_null_check_kept.iron   what stays
+#       narrowed, and the forms to write.
 # Usage: type_test_narrowing.sh IRONC_BIN TESTS_DIR
 set -uo pipefail
 IRONC="$1"
@@ -99,7 +120,7 @@ for f in "${TESTS}"/integration/v4-fail/regressions/field_type_test_*.iron "${TE
     done
     field_rejected=$((field_rejected + 1))
 done
-[ "${field_rejected}" -ge 13 ] || fail "only ${field_rejected} rejected field path fixtures found"
+[ "${field_rejected}" -ge 16 ] || fail "only ${field_rejected} rejected field path fixtures found"
 
 global_rejected=0
 for f in "${TESTS}"/integration/v4-fail/regressions/global_var_null_check_*.iron; do
@@ -136,7 +157,7 @@ for f in "${TESTS}"/integration/v4-fail/regressions/binding_null_check_*.iron; d
     done
     binding_rejected=$((binding_rejected + 1))
 done
-[ "${binding_rejected}" -ge 14 ] || fail "only ${binding_rejected} rejected binding null check fixtures found"
+[ "${binding_rejected}" -ge 29 ] || fail "only ${binding_rejected} rejected binding null check fixtures found"
 
 have_valgrind=0
 command -v valgrind > /dev/null 2>&1 && have_valgrind=1
@@ -172,6 +193,6 @@ for f in "${dir}"/accept/*.iron "${dir}"/match_form/*.iron; do
     done
     accepted=$((accepted + 1))
 done
-[ "${accepted}" -ge 3 ] || fail "only ${accepted} accepted fixtures found"
+[ "${accepted}" -ge 4 ] || fail "only ${accepted} accepted fixtures found"
 
 echo "type_test_narrowing OK (${rejected} rejected with E0348 in three modes; ${field_rejected} field path fixtures rejected in three modes; ${global_rejected} global var null checks rejected in three modes; ${binding_rejected} binding null checks rejected in three modes; ${accepted} accepted (one as the match form) ran clean in two builds)"

@@ -160,6 +160,18 @@ pf_borrow.BorrowGen) that returns the body of `scenario()`:
            Accepted in the default mode, run under valgrind with its
            numbers checked; drawn only when PF_BORROW_AREAS names it.
 
+  paramcheck a null check of a `var` parameter or of a field path through
+           a `shared` handle, and what stands between it and the read of
+           the place as what the check found (#2219, #2080): every place
+           where code runs that the function cannot see into
+           (src/analyzer/unseen_code.h), the caller's variable reached
+           through a global, a closure of the caller, a second `var`
+           parameter or a handle. A read after such a place is E0204 (E0377
+           for an operand used in place) on every build, whether the code
+           assigns null or not; the near misses, which are exact, are
+           accepted in the three modes and run under valgrind with their
+           output computed; drawn only when PF_BORROW_AREAS names it.
+
   elemview  `elemwrite` with a view (#2204): the loop is over a view of the
            list, or the element is written through a writable view of it.
 
@@ -6389,6 +6401,490 @@ def area_ifaceelem(g):
     return b
 
 
+# What stands between the check and the read in area_paramcheck: the name
+# of the class, the lines before the check, the lines of the place, and how
+# it is used. `stmt`: the read follows it. `inner`: the read stands inside
+# it, at READ. `self`: it is the read (E0377). `cond`: it is an operand of
+# the condition. `block` marks a place whose hidden code is a `copy`, `drop`
+# or `to_string` block (a near miss that runs keeps it harmless, so that
+# what runs when is not this area's subject); `norun` a place only rejected
+# programs hold (a thread).
+PC_ENDERS = {
+    'call': ([], ['khid()'], 'stmt', ''),
+    'callexpr': ([], ['kbeat(khidn(), 1)'], 'stmt', ''),
+    'direct': ([], ['DIRECT'], 'stmt', ''),
+    'method': (['var km = KM()'], ['km.go()'], 'stmt', ''),
+    'construct': ([], ['val kmade = KI()'], 'stmt', ''),
+    'heap': ([], ['val kboxed = heap KI()'], 'stmt', 'norun'),
+    'sharedval': ([], ['val kshd = shared KI()'], 'stmt', ''),
+    'listobj': (['val kt = KT(1)'], ['val kts = [kt]'], 'stmt', 'block'),
+    'listint': ([], ['val kns = [1, 2, 3]'], 'stmt', ''),
+    'slice': (['val knums = [1, 2, 3]'], ['val kpart = knums[0..2]'], 'stmt', ''),
+    'closureval': ([], ['val kg = func() { khid() }'], 'stmt', ''),
+    'copyval': (['val kt = KT(1)'], ['val ku = kt'], 'stmt', 'block'),
+    'copyvar': (['val kt = KT(1)'], ['var ku = kt'], 'stmt', 'block'),
+    'dropassign': (['val kd = KD(1)', 'var kd2 = KD(2)'], ['kd2 = kd'], 'stmt', 'block'),
+    'interp': (['val kshown = KS(1)'], ['val ktext = "{kshown}"'], 'stmt', 'block'),
+    'interpsame': (['val kshown = KS(1)'], ['val ktext = "{kshown} {READN}"'], 'inner', 'block'),
+    'equals': (['val kea = KN.A(1)', 'val keb = KN.B'], ['val ksame = kea == keb'], 'stmt', ''),
+    'mapget': (['var kmap = Map[String, Int]()', 'kmap.put("a", 1)'],
+               ['val kone = kmap.get_or("a", 0)'], 'stmt', ''),
+    'matchcopy': (['val ke = KE.A(KT(1))', 'var kz = 0'],
+                  ['match ke {', '    KE.A(u) -> { kz = u.k }', '    else -> { kz = 1 }', '}'],
+                  'stmt', 'block'),
+    'valuematch': (['val ke = KE.A(KT(1))'],
+                   ['val kz2 = match ke {', '    KE.A(u) -> u.k', '    else -> 0', '}'],
+                   'stmt', 'block'),
+    'enumcons': (['val kt = KT(1)'], ['val ke2 = KE.A(kt)'], 'stmt', 'block'),
+    'free': (['val kfb = heap KD(1)'], ['free kfb'], 'stmt', 'block'),
+    'innerdefer': (['var kc = true'], ['if kc {', '    defer { DIRECT }', '}'], 'stmt', ''),
+    'loopwhile': (['var ki = 0'], ['while ki < 2 {', '    READ', '    DIRECT', '    ki += 1', '}'],
+                  'inner', ''),
+    'loopbare': (['var ki = 0'], ['while ki < 2 {', '    READ', '    ki += 1', '}'], 'inner', ''),
+    'loopfor': (['val knums = [1, 2]'], ['for kx in knums {', '    READ', '    DIRECT', '}'],
+                'inner', ''),
+    'loopafter': (['var ki = 0'], ['while ki < 2 {', '    DIRECT', '    ki += 1', '}'], 'stmt', ''),
+    'paramwrite': ([], ['kn = 5'], 'stmt', ''),
+    'spawn': ([], ['spawn("kjob") { khid() }'], 'stmt', 'norun'),
+    'await': (['val kjob = spawn("kjob") { return khidn() }'], ['val kgot = await kjob'],
+              'stmt', 'norun'),
+    'ifcond': ([], ['if kcleared() {', '    kcount += 1', '}'], 'stmt', ''),
+    'ifcondread': ([], ['if kcleared() {', '    READ', '}'], 'inner', ''),
+    'elseonly': ([], ['if kl > 100 {', '    kl = 0', '} else {', '    DIRECT', '}'], 'stmt', ''),
+    'matcharm': ([], ['match kcol {', '    KC.Red -> { DIRECT }', '    else -> { kl = 0 }', '}'],
+                 'stmt', ''),
+    'exprorder': ([], ['ksum += khidn() + READN'], 'inner', ''),
+    'argorder': ([], ['kbeat(khidn(), READN)'], 'inner', ''),
+    'indexorder': (['val knums = [1, 2, 3]'], ['ksum += knums[khidn()] + READN'], 'inner', ''),
+    'interporder': ([], ['println("{khidn()} {READN}")'], 'inner', ''),
+    'retexpr': ([], ['return khidn() + READN'], 'inner', ''),
+    'deferread': ([], ['defer { ksum += READN }'], 'inner', ''),
+    'loopcond': (['var ki = 0'], ['while ki < READN {', '    DIRECT', '    ki += 1', '}'],
+                 'inner', ''),
+    'operand': ([], ['PL.rename(kfresh())'], 'self', ''),
+    'operandarg': ([], ['kshow(PL.name, kfresh())'], 'self', ''),
+    'opconcat': ([], ['val kcat = PL.name + kfresh()'], 'self', ''),
+    'opinterp': ([], ['val kcat = "{PL.name} {kfresh()}"'], 'self', ''),
+    'opequal': ([], ['val ksame2 = PL.name == kfresh()'], 'self', ''),
+    'oplist': ([], ['val kboth = [PL.name, kfresh()]'], 'self', ''),
+    'opassign': ([], ['PL.n += khidn()'], 'self', ''),
+    'opwhole': ([], ['kbeat(ktwo(PL, khidn()), 4)'], 'self', ''),
+    'andcall': ([], [], 'cond', ''),
+    'and3call': ([], [], 'cond', ''),
+    'elifcall': ([], [], 'cond', ''),
+    'orcall': ([], [], 'cond', ''),
+}
+PC_NAME = 'name number 3, long enough for the heap'
+
+
+def area_paramcheck(g):
+    """A null check of a `var` parameter, or of a field path through a
+    `shared` handle, and a read of the place as what the check found
+    (#2219, #2080). The parameter is the caller's variable and the field is
+    behind a handle others hold: the check holds only up to the next place
+    where code runs that the function cannot see into, or the next write to
+    anything but a local `var` of the function (src/analyzer/unseen_code.h
+    is the list of those places).
+
+    `place` is what is checked: a `var` parameter (`param`) or the path
+    `o.h.slot` (`field`). `reach` is how other code reaches it: the
+    caller's variable is a global a helper assigns (`global`), a local a
+    closure of the caller captures and hands in (`closure`), a local given
+    to two `var` parameters (`twice`), a field of a shared object whose
+    handle is given too (`handle`); the field path's object is reached
+    through a global copy of the handle (`ghandle`) or a second handle
+    given to the function (`handle2`). `check` is the form of the check:
+    `if p != null` (`if`), an early return (`ret`), `while p != null` of
+    one round (`while`), `p != null and ...` (`and`), the `else` of
+    `if p == null` (`else`), `not (p == null)` (`not`), an `else` that
+    returns (`elseret`). The hidden code assigns null to the place
+    (`nulls`) or adds to a counter (`harmless`); where the route cannot
+    carry the write into a block (a closure, a second parameter) the block
+    is harmless.
+
+    The class of what stands between the check and the read is a key of
+    PC_ENDERS: a call, a call in an expression, a write through the other
+    name, a method call, a construction, `heap`, `shared`, a list literal
+    of objects or of numbers, a slice, a closure value, a `val` or `var`
+    of a value with a `copy` block, an assignment that replaces a value
+    with a `drop` block, an object in a string (before the read or in the
+    same string), `==` on an enum with payloads, a read of a map (a method
+    call: a map has no subscript), a `match` statement and a value `match`
+    that bind a payload with a `copy` block, an enum value, `free`, an
+    inner block with a `defer`, a `while` or `for` loop begun after the
+    check (the read in its body or after it), a write to another `var`
+    parameter, `spawn`, `await`, the condition of an inner `if` (the read
+    after it or under it), one branch of an inner `if` or `match`, an
+    operand before the read in the same sum, call, subscript, string or
+    `return`, a `defer` that holds the read, a loop whose condition holds
+    the read (`loopcond`), a later operand of the operation the place is
+    used in (E0377: a method of the place, a call, `+`, a string, `==`, a
+    list literal, `+=`, the place itself as an argument), a later operand
+    of the condition (`andcall`, `and3call`, `orcall`), the condition of
+    an `elif` (`elifcall`). `where` puts the read or the place in an inner
+    `if`.
+
+    The oracle is exact in both directions. A program with such a place
+    between check and read is rejected by `ironc check` with one E0204 (one
+    E0377 for the operand shapes), and with --borrow-check=on and =strict
+    as well, whether the hidden code assigns null or not: accepted is
+    `missed`. Near misses (`g.safe`) are accepted in the three modes, run
+    under valgrind (PF_BORROW_MEMCHECK) and print what the generator
+    computed; a wrong number also stops the run at an index out of range:
+    the read comes before the place (`before`), what is needed is read
+    into a `val` first (`val`), the place is checked again after it
+    (`recheck`), only code that ends nothing stands between: writes of
+    number fields of the parameter, of locals, arithmetic, a `match` on a
+    plain enum, tests against null (`nonender`), the place is the last
+    statement of the block (`last`), a number read through the parameter
+    is an operand before one that runs the hidden code (`numoperand`), the
+    check is made in every round of a loop that reads and then runs the
+    place (`eachround`).
+    A rejected near miss is `over_reject`. The object has a `String`
+    field, so a read of a null's payload is one valgrind sees.
+
+    Not drawn: a write of a number field of the checked value, or of a
+    sibling field, through the handle of a field path
+    (`o.h.slot.n += 1`), which ends the check of the path today. The
+    read in the condition of a loop begun after the check (`loopcond`) was
+    accepted when this area was written, and is what it found."""
+    g.family = 'paramcheck'
+    place = g.pick('param', 'param', 'param', 'param', 'param', 'field', 'field')
+    if place == 'param':
+        reach = g.pick('global', 'global', 'closure', 'twice', 'handle')
+    else:
+        reach = g.pick('ghandle', 'handle2')
+    check = g.pick('if', 'if', 'ret', 'while', 'and', 'else', 'not', 'elseret')
+    nulls = g.pick(True, True, False)
+    near = g.pick(None, None, None, None, None, None, None, None, None, None, None, None,
+                  'before', 'val', 'recheck', 'nonender', 'last', 'numoperand', 'eachround')
+    cls = g.pick(*PC_ENDERS)
+    where = g.pick('flat', 'flat', 'readnested', 'endernested')
+    pre, lines, kind, flag = PC_ENDERS[cls]
+    if near is not None:
+        # a near miss holds a place the read can come before, and runs
+        # (a second round would free again)
+        while kind != 'stmt' or flag == 'norun' or (near == 'eachround' and cls == 'free'):
+            cls = g.pick(*PC_ENDERS)
+            pre, lines, kind, flag = PC_ENDERS[cls]
+        if flag == 'block':
+            nulls = False
+        where = 'flat'
+        if near in ('nonender', 'numoperand'):
+            cls, pre, lines = 'none', [], []
+    if kind == 'cond':
+        check = {'andcall': 'and', 'and3call': 'and3', 'elifcall': 'elif', 'orcall': 'or'}[cls]
+    if near == 'eachround':
+        check = g.pick('roundbreak', 'roundand')
+    if kind != 'stmt':
+        where = 'flat'
+    PL = 'p' if place == 'param' else 'o.h.slot'
+    # the hidden code: in a function or a block, and written in the scene
+    far = nulls and reach not in ('closure', 'twice')
+    if not far:
+        hidden = 'kcount += 1'
+    elif reach == 'global':
+        hidden = 'kgp = null'
+    else:
+        hidden = 'val h = kgh\n    if h != null {\n        h.slot = null\n    }'
+    direct = {'global': 'kgp = null', 'closure': 'kf()', 'twice': 'q = null',
+              'handle': 'h.slot = null', 'handle2': 'h2.slot = null', 'ghandle': 'khid()'}[reach]
+    if not nulls and reach != 'closure':
+        direct = 'kcount += 1'
+    # does the place, when it runs, assign null
+    scene_code = cls in ('direct', 'innerdefer', 'loopwhile', 'loopfor', 'loopafter', 'elseonly',
+                         'matcharm', 'loopcond')
+    silent = cls in ('listint', 'slice', 'closureval', 'equals', 'mapget', 'paramwrite', 'none')
+    kills = nulls and not silent and (scene_code or far)
+
+    top(g, 'object KP {\n    var n: Int\n    var name: String\n    init(n: Int) {\n        self.n = n\n'
+           '        self.name = "name number {n}, long enough for the heap"\n    }\n'
+           '    func rename(s: String) {\n        self.name = s\n    }\n}')
+    top(g, 'object KH {\n    var slot: KP?\n    var m: Int\n    init() {\n        self.slot = KP(3)\n'
+           '        self.m = 0\n    }\n}')
+    top(g, 'object KO {\n    val h: shared KH\n}')
+    top(g, 'var knone: [Int] = []')
+    top(g, 'func kbeat(n: Int, want: Int) {\n    if n != want {\n        println("{knone[5]}")\n    }\n}')
+    top(g, 'var kgp: KP? = null')
+    top(g, 'var kgh: shared KH? = null')
+    top(g, 'var kcount = 0')
+    top(g, f'func khid() {{\n    {hidden}\n}}')
+    top(g, 'func khidn() -> Int {\n    khid()\n    return 1\n}')
+    top(g, 'func kcleared() -> Bool {\n    khid()\n    return true\n}')
+    top(g, 'func kfresh() -> String {\n    khid()\n    return "fresh name, long enough for the heap"\n}')
+    top(g, 'func kshow(a: String, b: String) {\n    kbeat(a.len() + b.len(), 75)\n}')
+    top(g, 'func ktwo(a: KP, b: Int) -> Int {\n    return a.n + b\n}')
+    top(g, 'object KM {\n    var k: Int\n    init() {\n        self.k = 0\n    }\n'
+           '    func go() {\n        self.k = khidn()\n    }\n}')
+    top(g, 'object KI {\n    var k: Int\n    init() {\n        self.k = khidn()\n    }\n}')
+    top(g, 'object KT {\n    var k: Int\n    init(k: Int) {\n        self.k = k\n    }\n'
+           '    copy {\n        khid()\n    }\n}')
+    top(g, 'object KD {\n    var k: Int\n    init(k: Int) {\n        self.k = k\n    }\n'
+           '    drop {\n        khid()\n    }\n}')
+    top(g, 'object KS {\n    var k: Int\n    init(k: Int) {\n        self.k = k\n    }\n'
+           '    readonly func to_string() -> String {\n        return "KS{khidn()}"\n    }\n}')
+    top(g, 'enum KE {\n    A(KT),\n    B\n}')
+    top(g, 'enum KN {\n    A(Int),\n    B\n}')
+    top(g, 'enum KC {\n    Red,\n    Green\n}')
+
+    # what the run computes: the number of the object, the sum, the local
+    st = {'n': 3, 'sum': 0, 'kl': 1 if check == 'elseret' else 0, 'i': 0, 'out': []}
+
+    def fresh(stem):
+        st['i'] += 1
+        return f'{stem}{st["i"]}'
+
+    def read(final):
+        """A read of the place as what the check found. One that calls ends
+        the check itself, so it is drawn only as the last read."""
+        kinds = ['sum', 'sum', 'name'] + (['write'] if place == 'param' else [])
+        if final:
+            kinds += ['beat', 'print', 'len', 'named']
+        k = g.pick(*kinds)
+        if k == 'sum':
+            st['sum'] += st['n']
+            return [f'ksum += {PL}.n']
+        if k == 'name':
+            return [f'val {fresh("krs")} = {PL}.name']
+        if k == 'write':
+            st['n'] += 1
+            return [f'{PL}.n += 1']
+        if k == 'beat':
+            return [f'kbeat({PL}.n, {st["n"]})']
+        if k == 'print':
+            st['out'].append(f'n {st["n"]}')
+            return [f'println("n {{{PL}.n}}")']
+        if k == 'len':
+            st['sum'] += len(PC_NAME)
+            return [f'ksum += {PL}.name.len()']
+        v = fresh('krs')
+        st['sum'] += len(PC_NAME)
+        return [f'val {v} = {PL}.name', f'ksum += {v}.len()']
+
+    def quiet():
+        """A statement that ends nothing."""
+        kinds = ['local', 'copy', 'string', 'double', 'cap', 'alive', 'enum', 'localfield', 'test']
+        if place == 'param':
+            kinds += ['bump', 'set']
+        k = g.pick(*kinds)
+        if k == 'bump':
+            st['n'] += 1
+            return [f'{PL}.n += 1']
+        if k == 'set':
+            st['n'] += 2
+            return [f'{PL}.n = {PL}.n + 2']
+        if k == 'local':
+            st['kl'] += 1
+            return ['kl += 1']
+        if k == 'copy':
+            st['kl'] = st['n']
+            return [f'kl = {PL}.n']
+        if k == 'string':
+            return [f'kstr = {PL}.name']
+        if k == 'double':
+            return [f'val {fresh("kq")} = {PL}.n * 2']
+        if k == 'cap':
+            return ['if kl > 100 {', '    kl = 0', '}']
+        if k == 'alive':
+            return [f'val {fresh("kalive")} = {PL} != null']
+        if k == 'enum':
+            st['kl'] += 1
+            return ['match kcol {', '    KC.Red -> { kl += 1 }', '    else -> { kl += 2 }', '}']
+        if k == 'localfield':
+            return ['klo.n = 7']
+        st['kl'] += 1
+        return [f'if {PL}.n > 0 {{', '    kl += 1', '}']
+
+    def fill(text):
+        out = []
+        for x in text:
+            if 'READN' in x:
+                out.append(x.replace('READN', f'{PL}.n'))
+            elif x.strip() == 'READ':
+                out += [x.replace('READ', r) for r in read(True)]
+            else:
+                out.append(x.replace('DIRECT', direct).replace('PL', PL))
+        return out
+
+    body = []
+    if near is None:
+        # (a read under a condition that ended the check is an error each)
+        for _ in range(g.pick(0, 0, 1, 2) if kind != 'cond' else 0):
+            body += quiet()
+        if kind == 'cond':
+            body += read(True)
+        elif kind != 'stmt':
+            body += fill(lines)
+        else:
+            e = fill(lines)
+            if where == 'endernested':
+                e = ['if kl >= 0 {'] + ['    ' + x for x in e] + ['}']
+            body += e
+            if g.chance(0.3):
+                body.append('kl += 1')
+            r = read(True)
+            if where == 'readnested':
+                r = ['if kl >= 0 {'] + ['    ' + x for x in r] + ['}']
+            body += r
+    elif near == 'before':
+        if g.chance(0.5):
+            body += read(False)
+        body += read(True)
+        body += fill(lines)
+        st['kl'] += 1
+        body.append('kl += 1')
+    elif near == 'val':
+        body.append(f'val kv = {PL}.n')
+        body.append(f'val kvs = {PL}.name')
+        body += fill(lines)
+        st['sum'] += st['n'] + len(PC_NAME)
+        body += ['ksum += kv', f'kbeat(kv, {st["n"]})', 'ksum += kvs.len()']
+    elif near == 'recheck':
+        if g.chance(0.5):
+            body += read(False)
+        body += fill(lines)
+        keep = dict(st, out=list(st['out']))
+        r = read(True)
+        if kills:
+            # the place is null now: what the read would have done is undone
+            st.update(keep)
+            st['sum'] += 100
+        body += [f'if {PL} != null {{'] + ['    ' + x for x in r] + ['} else {', '    ksum += 100', '}']
+    elif near == 'nonender':
+        for _ in range(g.pick(1, 2, 3)):
+            body += quiet()
+            if g.chance(0.5):
+                body += read(False)
+        body += read(True)
+    elif near == 'last':
+        body += read(False)
+        body += quiet()
+        body += read(True)
+        body += fill(lines)
+    elif near == 'eachround':
+        # the check is made in every round: the second finds what the
+        # place of the first left
+        st['sum'] += st['n'] * (1 if kills else 2)
+        body += [f'ksum += {PL}.n'] + fill(lines) + ['kround += 1']
+    else:
+        if g.chance(0.5):
+            body.append(f'kbeat({PL}.n, khidn() + {st["n"] - 1})')
+        else:
+            st['sum'] += len(PC_NAME) + 1
+            body.append(f'ksum += {PL}.name.len() + khidn()')
+        kills = far
+
+    L = Body(1)
+    L.line('var ksum = 0')
+    for x in ('var kl = 0', 'var kstr = "a"', 'val kcol = KC.Red', 'var klo = KP(5)'):
+        L.line(x)
+    for x in pre:
+        L.line(x)
+    if check == 'if':
+        L.open(f'if {PL} != null')
+    elif check == 'not':
+        L.open(f'if not ({PL} == null)')
+    elif check == 'elseret':
+        L.line(f'if {PL} != null {{\n    kl += 1\n}} else {{\n    return -1\n}}')
+    elif check == 'or':
+        L.line(f'if {PL} == null or kcleared() {{\n    return -1\n}}')
+    elif check == 'and3':
+        L.open(f'if {PL} != null and {PL}.n > 0 and kcleared()')
+    elif check == 'roundbreak':
+        L.line('var kround = 0')
+        L.open('while kround < 2')
+        L.line(f'if {PL} == null {{\n    break\n}}')
+    elif check == 'roundand':
+        L.line('var kround = 0')
+        L.open(f'while {PL} != null and kround < 2')
+    elif check == 'ret':
+        L.line(f'if {PL} == null {{\n    return -1\n}}')
+    elif check == 'while':
+        L.open(f'while {PL} != null')
+    elif check == 'and':
+        if cls == 'andcall':
+            L.open(f'if {PL} != null and kcleared()')
+        else:
+            L.open(f'if {PL} != null and ' + g.pick('ksum == 0', f'{PL}.n > 0'))
+    elif check == 'else':
+        L.line(f'if {PL} == null {{\n    ksum = -1')
+        L.line('} else {')
+        L.depth += 1
+    else:
+        L.line(f'if {PL} == null {{\n    ksum = -1')
+        L.line('} elif kcleared() {\n    ksum = -2')
+        L.line('} else {')
+        L.depth += 1
+    for x in body:
+        L.line(x)
+    if check == 'while':
+        L.line('break')
+    if check not in ('ret', 'elseret', 'or'):
+        L.close()
+    L.line('return ksum + kl')
+
+    params = {'global': 'var p: KP?', 'closure': 'var p: KP?, kf: func() -> Void',
+              'twice': 'var p: KP?, var q: KP?', 'handle': 'var p: KP?, h: shared KH',
+              'ghandle': 'o: KO', 'handle2': 'o: KO, h2: shared KH'}[reach]
+    b = Body()
+    gone = 'kh.slot'
+    if reach == 'global':
+        b.line('kgp = KP(3)')
+        args, gone = 'kgp', 'kgp'
+    elif reach == 'closure':
+        b.line('var kv: KP? = KP(3)')
+        args, gone = 'kv, func() { ' + ('kv = null' if nulls else 'kcount += 1') + ' }', 'kv'
+    elif reach == 'twice':
+        b.line('var kv: KP? = KP(3)')
+        args, gone = 'kv, kv', 'kv'
+    else:
+        b.line('val kh = shared KH()')
+        b.line('kgh = kh')
+        args = {'handle': 'kh.slot, kh', 'ghandle': 'KO(kh)', 'handle2': 'KO(kh), kh'}[reach]
+    if cls == 'paramwrite':
+        params += ', var kn: Int'
+        b.line('var kwritten = 1')
+        args += ', kwritten'
+    g.tops.append(f'func kscene({params}) -> Int {{\n' + '\n'.join(L.lines) + '\n}')
+    total = st['sum'] + st['kl']
+    b.line(f'val kr = kscene({args})')
+    b.line('println("sum {kr}")')
+    b.line(f'println("gone {{{gone} == null}}")')
+    b.line(f'kbeat(kr, {total})')
+    b.line('kgp = null')
+    b.line('kgh = null')
+    g.want_out = '\n'.join(st['out'] + [f'sum {total}', f'gone {"true" if kills else "false"}',
+                                        'end']) + '\n'
+    g.tag(place, reach, check, 'nulls' if nulls and (far or scene_code) else 'harmless', cls,
+          near or 'breaks', where)
+    g.safe = near is not None
+    g.must = False
+    g.expect = 'safe' if g.safe else 'E0377' if kind == 'self' else 'E0204'
+    return b
+
+
+def paramcheck_modes(g, ironc, d, name, res):
+    """What area_paramcheck's oracle needs beyond pf_borrow.classify: the
+    codes of `ironc check` in the three modes, and for a near miss that ran
+    clean, what it printed against what the generator computed."""
+    import os
+    import re
+    import pf_borrow
+    d = os.path.abspath(d)
+    src = os.path.join(d, name + '.iron')
+    modes = []
+    for m in ([], ['--borrow-check=on'], ['--borrow-check=strict']):
+        rc, _, err = pf_borrow.run_cmd([ironc, 'check'] + m + [src])
+        modes.append([rc, re.findall(r'error\[(E\d{4})\]', err)])
+    res['modes'] = modes
+    if g.safe and res['status'] == 'clean':
+        rc, out, _ = pf_borrow.run_cmd([os.path.join(d, name + '.bin')], timeout=60, cwd=d)
+        if rc is None:
+            rc, out, _ = pf_borrow.run_cmd([os.path.join(d, name + '.bin')], timeout=60, cwd=d)
+        if rc != 0 or out != g.want_out:
+            res['printed'] = f'rc={rc} printed {out!r}, computed {g.want_out!r}'
+
+
 AREAS = {'lang': area_lang, 'iter2': area_iter, 'conc': area_conc, 'shapes': area_shapes,
          'views': area_views, 'comptime': area_comptime, 'stdlib': area_stdlib}
 # against the 11 of pf_borrow's own families (life 5, iter 3, consume 2,
@@ -6406,6 +6902,7 @@ OWN = {'operand': area_operand, 'chanlocal': area_chanlocal, 'chanreach': area_c
        'ifaceowned': area_ifaceowned, 'forkept': area_forkept, 'ifaceelem': area_ifaceelem}
 OWN['partsheld'] = area_partsheld
 OWN['elemroute'] = area_elemroute
+OWN['paramcheck'] = area_paramcheck
 
 
 def choose(g):
@@ -6437,8 +6934,11 @@ def classify(g, ironc, d, name, build=None):
     if getattr(g, 'own_build', False):
         build = None
     import borrow_model
-    return settle(g, pf_borrow.classify(ironc, d, name, src, safe=g.safe, build=build,
-                                        model=g.family in borrow_model.FAMILIES))
+    res = pf_borrow.classify(ironc, d, name, src, safe=g.safe, build=build,
+                             model=g.family in borrow_model.FAMILIES)
+    if g.family == 'paramcheck':
+        paramcheck_modes(g, ironc, d, name, res)
+    return settle(g, res)
 
 
 def settle(g, res):
@@ -6609,6 +7109,24 @@ def settle(g, res):
             st = res['status'] = 'agree'
         elif st != 'missed':
             res['detail'] = f'an interface value changed where it is: {st} ({",".join(g.tags)}): {res.get("detail", "")}'
+            st = res['status'] = 'missed'
+    if g.family == 'paramcheck' and st not in ('ironc_crash', 'cfail', 'timeout', 'switch', 'elide'):
+        # exact in both directions (area_paramcheck): one error of the code
+        # in the default mode and the code in the two others, or accepted
+        # in the three, a clean run and the output computed
+        want = getattr(g, 'expect', None)
+        modes = res.get('modes') or []
+        what = f'({",".join(g.tags)}): {st} {modes} {res.get("detail", "")}'
+        if want == 'safe':
+            if st in ('rejected', 'false_reject', 'reject_ran') or any(rc != 0 for rc, _ in modes):
+                res['detail'] = 'a near miss that is rejected ' + what
+                st = res['status'] = 'over_reject'
+            elif st != 'clean' or 'printed' in res:
+                res['detail'] = f'a near miss that does not run as computed {what} {res.get("printed", "")}'
+                st = res['status'] = 'missed'
+        elif (st != 'rejected' or len(modes) != 3 or modes[0] != [1, [want]]
+              or any(rc != 1 or want not in codes for rc, codes in modes[1:])):
+            res['detail'] = f'code runs between the check and the read and the read is not one {want} ' + what
             st = res['status'] = 'missed'
     if g.family == 'chanreach' and g.safe and st == 'false_reject' and 'chan_outlives' not in g.tags:
         # the near misses are exact: the local outlives the channel

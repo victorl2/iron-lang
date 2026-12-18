@@ -1,0 +1,18 @@
+-- @expected-error: E0204
+-- @expected-note: the null check of 'p' holds up to here: this assignment may assign the caller's variable
+-- The caller gives one variable to two `var` parameters: a write to the
+-- other parameter is a write to this one (#2219).
+object P {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+func f(var p: P?, var q: P?) {
+    if p != null {
+        q = null
+        println("{p.n}")
+    }
+}
+func main() {
+    var p: P? = P(3)
+    f(p, p)
+}

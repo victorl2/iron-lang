@@ -1,0 +1,27 @@
+-- @expected-error: E0204
+-- @expected-note: the null check of 'p' holds up to here: this call may assign the caller's variable
+-- The text of an object in a string is what its `to_string` returns: code
+-- written elsewhere (#2219).
+object P {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+var gp: P? = null
+func reset() { gp = null }
+object T {
+    var k: Int
+    init(k: Int) { self.k = k }
+    readonly func to_string() -> String {
+        reset()
+        return "T"
+    }
+}
+func f(var p: P?, t: T) {
+    if p != null {
+        println("{t} {p.n}")
+    }
+}
+func main() {
+    gp = P(3)
+    f(gp, T(1))
+}

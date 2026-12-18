@@ -1,0 +1,26 @@
+-- @expected-error: E0204
+-- The condition of an `elif` runs after the check failed to be null, and
+-- its call may assign the variable (#2219).
+object P {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+var gp: P? = null
+func reset() { gp = null }
+func cleared() -> Bool {
+    reset()
+    return false
+}
+func f(var p: P?) {
+    if p == null {
+        println("null")
+    } elif cleared() {
+        println("never")
+    } else {
+        println("{p.n}")
+    }
+}
+func main() {
+    gp = P(3)
+    f(gp)
+}

@@ -1,0 +1,26 @@
+-- @expected-error: E0204
+-- @expected-note: the test of 'o.h.p' holds up to here: this `defer`, whose body runs when the block ends, may replace the field
+-- The body of a `defer` runs when its block ends: after an inner block that
+-- has one, a field path is no longer narrowed (#2219, the list of #2080).
+-- The read printed the value of a null.
+object P {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+object H {
+    var p: P?
+    init() { self.p = P(3) }
+}
+object O { val h: shared H }
+func clear(h: shared H) { h.p = null }
+func go(o: O, c: Bool) {
+    if o.h.p != null {
+        if c {
+            defer { clear(o.h) }
+        }
+        println("{o.h.p.n}")
+    }
+}
+func main() {
+    go(O(shared H()), true)
+}

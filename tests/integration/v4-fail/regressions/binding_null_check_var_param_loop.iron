@@ -1,0 +1,23 @@
+-- @expected-error: E0204
+-- @expected-note: the null check of 'p' holds up to here: this loop may assign the caller's variable
+-- A loop body runs again after the code written below in it: a check made
+-- before the loop does not count in the body (#2219).
+object P {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+var gp: P? = null
+func reset() { gp = null }
+func f(var p: P?) {
+    if p == null { return }
+    var i = 0
+    while i < 2 {
+        println("{p.n}")
+        reset()
+        i += 1
+    }
+}
+func main() {
+    gp = P(3)
+    f(gp)
+}

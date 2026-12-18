@@ -343,6 +343,7 @@ add_library(iron_compiler STATIC
     src/analyzer/borrow_fix.c
     src/analyzer/borrow_why.c
     src/analyzer/unused_var.c
+    src/analyzer/unseen_code.c
     src/analyzer/caps.c
     src/analyzer/effects.c
     src/analyzer/method_index.c
@@ -2231,6 +2232,9 @@ if(NOT WIN32)
     # mode, and those of accept print their expected output and run clean.
     # The field path fixtures of #2080 (v4-fail/regressions/field_*) are
     # rejected in every mode too, and accept/field_path_kept runs clean.
+    # So are the `var` parameter fixtures of #2219
+    # (v4-fail/regressions/binding_null_check_var_param_*), and
+    # accept/var_param_null_check_kept runs clean.
     if(NOT WIN32)
         add_test(
             NAME test_type_test_narrowing
@@ -3058,6 +3062,21 @@ if(UNIX)
             $<TARGET_FILE:ironc> --runs 3 --max-ms 250 --ms-per-function 0.12
             --many-methods 2000)
 
+    # Every place where code runs that the code around it cannot see into
+    # (src/analyzer/unseen_code.h, #2219) ends the narrowing of a `var`
+    # parameter and of a field path: one program for each kind of node the
+    # list gives a class that runs code, rejected in the three modes and
+    # accepted without the place. A kind that gains such a class without a
+    # program fails here.
+    add_test(
+        NAME test_unseen_code_places
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/unseen_code_places.py
+            $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}
+    )
+    set_tests_properties(test_unseen_code_places PROPERTIES
+        LABELS "integration" PROCESSORS 4 TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "unseen_code_places OK")
+
     # The checker against existing code: the fixtures written to show a
     # memory error must be rejected as traps.txt says, and every program
     # that passes `ironc check` must be accepted, bar rejections.txt (#970).
@@ -3657,6 +3676,29 @@ if(Python3_EXECUTABLE)
         set_tests_properties(prog_fuzz_borrow_typeptr PROPERTIES
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             ENVIRONMENT "PF_BORROW_AREAS=typeptr;PF_BORROW_MEMCHECK=1")
+    endif()
+    # A null check of a `var` parameter, or of a field path through a
+    # shared handle, and every place where code runs that the function
+    # cannot see into between the check and the read (#2219, the list of
+    # src/analyzer/unseen_code.h): the caller's variable reached through a
+    # global, a closure of the caller, a second `var` parameter or a
+    # handle. A read after such a place that is accepted fails, whether the
+    # hidden code assigns null or not, and so does a near miss that is
+    # rejected in one of the three modes, prints another output than the
+    # one computed or, where valgrind is installed, reads freed memory or
+    # leaks. Seeds of their own.
+    add_test(NAME prog_fuzz_borrow_paramcheck
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+            borrow $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_paramcheck 1 700 -j4
+            --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_paramcheck_runtime)
+    if(IRON_MATCHHELD_VALGRIND)
+        set_tests_properties(prog_fuzz_borrow_paramcheck PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 600
+            ENVIRONMENT "PF_BORROW_AREAS=paramcheck;PF_BORROW_MEMCHECK=1")
+    else()
+        set_tests_properties(prog_fuzz_borrow_paramcheck PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 600
+            ENVIRONMENT "PF_BORROW_AREAS=paramcheck")
     endif()
     # An element changed under the `for` loop that reads it (#1538): the
     # elements strings, optionals, objects, enums, handles; the list a

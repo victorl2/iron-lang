@@ -1,0 +1,18 @@
+-- @expected-error: E0204
+-- @expected-note: the null check of 'p' holds up to here: this call may assign the caller's variable
+-- The check written as an early return ends at a call as well (#2219).
+object P {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+var gp: P? = null
+func reset() { gp = null }
+func f(var p: P?) -> Int {
+    if p == null { return -1 }
+    reset()
+    return p.n
+}
+func main() {
+    gp = P(3)
+    println("{f(gp)}")
+}

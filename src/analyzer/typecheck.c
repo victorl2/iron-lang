@@ -27,6 +27,7 @@
 #include "analyzer/int_convert.h"
 #include "analyzer/stdlib_private.h"
 #include "analyzer/typecheck.h"
+#include "analyzer/unseen_code.h"
 #include "analyzer/thread_safety.h"
 #include "analyzer/list_ownership.h"
 #include "analyzer/method_index.h"
@@ -141,6 +142,7 @@ typedef struct {
     bool        fixed;        /* in the storage of a `val` of this function */
     bool        type_test;    /* narrowed by `is`, not by a null check */
     bool        shadowed;     /* two bindings of this function share the root's name */
+    bool        var_param;    /* not a path: a `var` parameter, the caller's variable */
     bool        ended;        /* the narrowing was ended by other code */
     Iron_Span   ended_at;     /* the call or write that ended it */
     const char *ended_by;     /* "this call", "this assignment", ... */
@@ -277,6 +279,11 @@ typedef struct {
     int                null_refused_why;     /* a NullRefusal */
     const char        *null_refused_name;
     Iron_Span          null_refused_span;
+    /* The class of each kind of node (unseen_code.h), read once: the
+     * checker asks for every expression it checks. */
+    unsigned char      unseen_class[IRON_NODE_COUNT];
+    Iron_Span          null_refused_at;      /* NULL_REFUSED_ENDED: what ended the check */
+    const char        *null_refused_by;
     /* Field paths (`p.f`, `self.a.b`) that are narrowed or were: whether
      * the path leaves the storage of its root (through a shared handle or
      * a pointer), and what ended the narrowing, for the diagnostic of the
@@ -1592,7 +1599,7 @@ static bool type_mentions_error(const Iron_Type *t, int depth) {
 
 /* Why a null check of a binding does not narrow it (#1588, #1672). */
 enum { NULL_REFUSED_NOT = 0, NULL_REFUSED_GLOBAL, NULL_REFUSED_CAPTURED, NULL_REFUSED_DEFER,
-       NULL_REFUSED_VAR_ARG };
+       NULL_REFUSED_VAR_ARG, NULL_REFUSED_ENDED };
 
 static bool span_within(Iron_Span in, Iron_Span out) {
     if (in.line < out.line || (in.line == out.line && in.col < out.col)) return false;
@@ -1614,6 +1621,18 @@ static void null_refused_note(TypeCtx *ctx, int code, Iron_Span span) {
     ctx->null_refused_name = NULL;
     char msg[384], help[384];
     switch (ctx->null_refused_why) {
+        case NULL_REFUSED_ENDED:
+            /* The check of a `var` parameter held until other code ran
+             * (#2219): the note goes where it ended. */
+            snprintf(msg, sizeof(msg),
+                     "the null check of '%s' holds up to here: %s may assign the caller's "
+                     "variable, which the `var` parameter '%s' names", name,
+                     ctx->null_refused_by ? ctx->null_refused_by : "this", name);
+            snprintf(help, sizeof(help),
+                     "read what is needed before this point, or check '%s' again after it",
+                     name);
+            at = ctx->null_refused_at;
+            break;
         case NULL_REFUSED_CAPTURED:
             snprintf(msg, sizeof(msg),
                      "the null check of '%s' does not narrow it: a closure captures this `var`, "
@@ -3626,10 +3645,13 @@ static void narrowing_kill(TypeCtx *ctx, const char *name) {
     arrput(ctx->narrow_kills, iron_arena_strdup(ctx->arena, name, strlen(name)));
 }
 
+static void narrowing_ended_param_tag(TypeCtx *ctx, const char *name);
+
 /* After restoring a saved map: end again what was killed since `mark`. */
 static void narrowing_reapply_kills(TypeCtx *ctx, int mark) {
     for (ptrdiff_t i = mark; i < arrlen(ctx->narrow_kills); i++) {
-        (void)shdel(ctx->narrowed, ctx->narrow_kills[i]);
+        if (shdel(ctx->narrowed, ctx->narrow_kills[i]))
+            narrowing_ended_param_tag(ctx, ctx->narrow_kills[i]);
         if (ctx->range_facts && range_fact_live(ctx, ctx->narrow_kills[i]))
             range_fact_push(ctx, ctx->narrow_kills[i], NULL, (IntRange){ 0, 0 });
     }
@@ -3785,30 +3807,10 @@ static NarrowEntry *narrowing_copy(TypeCtx *ctx) {
 static bool is_path_key(const char *key) { return key && strchr(key, '.') != NULL; }
 
 /* Copying, replacing, destroying and comparing a value of this type runs no
- * code a program wrote (no `copy`, `drop`, `hash` or `equals` block). */
+ * code a program wrote: see unseen_code.h, the one list of what does. */
 static bool type_runs_no_user_code(const Iron_Type *t, int depth) {
-    if (!t || depth > 8) return false;
-    /* Every number type, Bool and String. */
-    if (t->kind <= IRON_TYPE_STRING) return true;
-    switch ((int)t->kind) {
-        case IRON_TYPE_NULL: case IRON_TYPE_VOID: case IRON_TYPE_SIMD:
-        case IRON_TYPE_ERROR:   /* reported where it was made */
-            return true;
-        case IRON_TYPE_ENUM:
-            /* An enum of plain variants is a number. */
-            return t->enu.decl && !t->enu.decl->has_payloads &&
-                   t->enu.type_arg_count == 0;
-        case IRON_TYPE_NULLABLE:
-            return type_runs_no_user_code(t->nullable.inner, depth + 1);
-        case IRON_TYPE_ARRAY:
-            return type_runs_no_user_code(t->array.elem, depth + 1);
-        case IRON_TYPE_TUPLE:
-            for (int i = 0; i < t->tuple.elem_count; i++)
-                if (!type_runs_no_user_code(t->tuple.elem_types[i], depth + 1)) return false;
-            return true;
-        default:
-            return false;
-    }
+    (void)depth;
+    return iron_type_runs_no_user_code(t);
 }
 
 /* The value of this type is stored inside the place that holds it, and is
@@ -3892,7 +3894,19 @@ static bool is_own_local_val(TypeCtx *ctx, Iron_Ident *id);
 static void narrowing_set_place(TypeCtx *ctx, const char *key, Iron_Node *place, Iron_Type *ty,
                                 bool type_test) {
     narrowing_set(ctx, key, ty);
-    if (!is_path_key(key)) return;
+    if (!is_path_key(key)) {
+        /* A `var` parameter is the caller's variable (#2219): its check
+         * lasts as long as that of a field path other code may write. The
+         * mark stays for the function, whatever shadows the name later. */
+        Iron_Symbol *sym = place && place->kind == IRON_NODE_IDENT ? tc_lookup(ctx, key) : NULL;
+        bool param = sym && sym->sym_kind == IRON_SYM_PARAM && sym->is_mutable && !type_test;
+        if (!param && shgeti(ctx->narrow_paths, key) < 0) return;
+        NarrowPathFacts *f = narrow_path_facts(ctx, key);
+        if (param) f->var_param = true;
+        f->ended = false;
+        f->ended_node = NULL;
+        return;
+    }
     PlacePath pp;
     bool is_path = place_path(place, &pp);
     NarrowPathFacts *f = narrow_path_facts(ctx, key);
@@ -3904,9 +3918,38 @@ static void narrowing_set_place(TypeCtx *ctx, const char *key, Iron_Node *place,
     f->ended_node = NULL;
 }
 
-/* A narrowed field path that other code may write. */
+/* A narrowed `var` parameter (#2219): from inside the function any call,
+ * and any write through another name, can reach the caller's variable. */
+static bool is_open_param(TypeCtx *ctx, const char *key) {
+    if (!key || (unsigned char)key[0] < ' ' || is_path_key(key)) return false;
+    ptrdiff_t i = shgeti(ctx->narrow_paths, key);
+    return i >= 0 && ctx->narrow_paths[i].value.var_param;
+}
+
+/* A narrowed place that other code may write: a field path that is not in
+ * the storage of a `val` of the function, or a `var` parameter. */
 static bool is_open_path(TypeCtx *ctx, const char *key) {
-    return is_path_key(key) && !narrow_path_facts(ctx, key)->fixed;
+    if (!is_path_key(key)) return is_open_param(ctx, key);
+    return !narrow_path_facts(ctx, key)->fixed;
+}
+
+#define NULL_ENDED_TAG '\x05'
+
+/* The check of the `var` parameter `name` was ended by other code, here or
+ * in a block that has just been left: remember it under a key of its own
+ * for the note on a read that needed the check. It scopes like the check
+ * did. */
+static void narrowing_ended_param_tag(TypeCtx *ctx, const char *name) {
+    if (!is_open_param(ctx, name)) return;
+    NarrowPathFacts *f = narrow_path_facts(ctx, name);
+    if (!f->ended || !f->ended_type) return;
+    size_t n = strlen(name);
+    char *rk = (char *)iron_arena_alloc(ctx->arena, n + 2, 1);
+    if (!rk) return;
+    rk[0] = NULL_ENDED_TAG;
+    memcpy(rk + 1, name, n + 1);
+    narrowing_set(ctx, rk, f->ended_type);
+    ctx->null_refused_any = true;
 }
 
 static void narrowing_end_path(TypeCtx *ctx, const char *key, Iron_Span at, const char *by,
@@ -3919,6 +3962,7 @@ static void narrowing_end_path(TypeCtx *ctx, const char *key, Iron_Span at, cons
     if (node) ctx->narrow_ended_by_expr++;
     f->ended_type = narrowing_get(ctx, key);
     narrowing_kill(ctx, key);
+    narrowing_ended_param_tag(ctx, key);
 }
 
 /* End the narrowing of every field path: code that the block cannot see
@@ -4017,7 +4061,7 @@ static void narrowing_end_paths_for_write(TypeCtx *ctx, Iron_Node *target,
     PlacePath tp;
     /* Replacing a value that has a `drop` or a `copy` block runs it. */
     if (!type_runs_no_user_code(target_type, 0) || !place_path(target, &tp)) {
-        narrowing_end_paths(ctx, at, "this assignment", NULL);
+        narrowing_end_paths(ctx, at, iron_unseen_code_name(IRON_NODE_ASSIGN), NULL);
         return;
     }
     bool own = !tp.leaves_root && is_own_local_var(ctx, tp.root);
@@ -4027,7 +4071,7 @@ static void narrowing_end_paths_for_write(TypeCtx *ctx, Iron_Node *target,
         const char *k = ctx->narrowed[i].key;
         if (!is_open_path(ctx, k)) continue;
         bool leaves = narrow_path_facts(ctx, k)->leaves_root;
-        bool same_root = strncmp(k, tp.root->name, rl) == 0 && k[rl] == '.';
+        bool same_root = strncmp(k, tp.root->name, rl) == 0 && (k[rl] == '.' || k[rl] == '\0');
         bool apart;
         if (same_root)
             /* Two paths from one binding that stay in its storage are the
@@ -4043,22 +4087,40 @@ static void narrowing_end_paths_for_write(TypeCtx *ctx, Iron_Node *target,
     }
     for (ptrdiff_t i = 0; i < arrlen(keys); i++) {
         const char *k = iron_arena_strdup(ctx->arena, keys[i], strlen(keys[i]));
-        if (k) narrowing_end_path(ctx, k, at, "this assignment", NULL);
+        if (k) narrowing_end_path(ctx, k, at, iron_unseen_code_name(IRON_NODE_ASSIGN), NULL);
     }
     arrfree(keys);
 }
 
-/* What an expression of this kind runs besides itself, or NULL: the reason
- * the narrowing of a field path does not last across it. `node` has been
- * checked. */
-static const char *expr_ends_paths(Iron_Node *node) {
+/* What a checked expression or statement runs besides itself, or NULL: the
+ * reason the narrowing of a field path, or of a `var` parameter, does not
+ * last across it. The classes are those of unseen_code.h; what is decided
+ * here is, for the kinds that run the blocks of a value, whether the type
+ * of that value has any. (An assignment is decided where it is checked:
+ * narrowing_end_paths_for_write. The parts of an interpolated string are
+ * decided one by one where they are checked.) */
+static const char *node_runs_unseen_code(TypeCtx *ctx, Iron_Node *node) {
     if (!node) return NULL;
-    switch ((int)node->kind) {
-        case IRON_NODE_INT_LIT: case IRON_NODE_FLOAT_LIT: case IRON_NODE_STRING_LIT:
-        case IRON_NODE_INTERP_STRING: case IRON_NODE_BOOL_LIT: case IRON_NODE_NULL_LIT:
-        case IRON_NODE_IDENT: case IRON_NODE_UNARY: case IRON_NODE_FIELD_ACCESS:
-        case IRON_NODE_IS: case IRON_NODE_ERROR:
+    switch ((Iron_UnseenCode)ctx->unseen_class[node->kind]) {
+        case IRON_UNSEEN_NOT_CODE:
+        case IRON_UNSEEN_NOTHING:
+        case IRON_UNSEEN_AGAIN:      /* ended where the loop is entered */
             return NULL;
+        case IRON_UNSEEN_ALWAYS:
+            return iron_unseen_code_name(node->kind);
+        case IRON_UNSEEN_LATER:
+            /* A closure value copies what it captures, and a `spawn` body
+             * runs from here on. A `defer` body runs when its block ends:
+             * the block ends the narrowing there. */
+            return node->kind == IRON_NODE_DEFER ? NULL : iron_unseen_code_name(node->kind);
+        case IRON_UNSEEN_BY_VALUE:
+            break;
+        case IRON_UNSEEN_UNCLASSIFIED:
+        default:
+            return iron_unseen_code_name(node->kind);
+    }
+    const char *name = iron_unseen_code_name(node->kind);
+    switch ((int)node->kind) {
         case IRON_NODE_BINARY: {
             /* `==` on a value with an `equals` block runs it. */
             Iron_BinaryExpr *be = (Iron_BinaryExpr *)node;
@@ -4070,8 +4132,7 @@ static const char *expr_ends_paths(Iron_Node *node) {
                 return NULL;
             Iron_Type *lt = be->left ? ((Iron_ExprNode *)be->left)->resolved_type : NULL;
             Iron_Type *rt = be->right ? ((Iron_ExprNode *)be->right)->resolved_type : NULL;
-            return type_runs_no_user_code(lt, 0) && type_runs_no_user_code(rt, 0)
-                ? NULL : "this comparison";
+            return type_runs_no_user_code(lt, 0) && type_runs_no_user_code(rt, 0) ? NULL : name;
         }
         case IRON_NODE_INDEX: {
             /* An element of a list or an array is read in place; a map
@@ -4081,35 +4142,44 @@ static const char *expr_ends_paths(Iron_Node *node) {
             if (ot && ot->kind == IRON_TYPE_NULLABLE) ot = ot->nullable.inner;
             return ot && (ot->kind == IRON_TYPE_ARRAY || ot->kind == IRON_TYPE_STRING ||
                           ot->kind == IRON_TYPE_VIEW || ot->kind == IRON_TYPE_TUPLE)
-                ? NULL : "this subscript";
+                ? NULL : name;
         }
-        case IRON_NODE_CALL: case IRON_NODE_METHOD_CALL: case IRON_NODE_AWAIT:
-            return "this call";
-        case IRON_NODE_LAMBDA:
-            return "this closure";
+        case IRON_NODE_VAL_DECL:
+            return type_runs_no_user_code(((Iron_ValDecl *)node)->declared_type, 0) ? NULL : name;
+        case IRON_NODE_VAR_DECL:
+            return type_runs_no_user_code(((Iron_VarDecl *)node)->declared_type, 0) ? NULL : name;
+        case IRON_NODE_MATCH: {
+            /* An arm binds a copy of what it matched and destroys it when
+             * the arm ends. A number and an enum of plain variants bind
+             * nothing that has a block. */
+            Iron_MatchStmt *ms = (Iron_MatchStmt *)node;
+            Iron_Type *st = ms->subject ? ((Iron_ExprNode *)ms->subject)->resolved_type : NULL;
+            return type_runs_no_user_code(st, 0) ? NULL : name;
+        }
+        case IRON_NODE_INTERP_STRING:
+        case IRON_NODE_ASSIGN:
+            return NULL;
         default:
-            /* A construction, a list literal, `heap`, `shared`, a value
-             * match: values are built and copied. */
-            return "this expression";
+            return name;
     }
 }
 
+typedef struct { TypeCtx *ctx; bool found; } PathEnderWalk;
+
 static bool has_path_ender_visit(Iron_Visitor *v, Iron_Node *n) {
-    bool *found = (bool *)v->ctx;
-    if (*found) return false;
-    if (((n->kind >= IRON_NODE_INT_LIT && n->kind <= IRON_NODE_MATCH_EXPR) ||
-         n->kind == IRON_NODE_ENUM_CONSTRUCT) && expr_ends_paths(n))
-        *found = true;
-    return !*found;
+    PathEnderWalk *w = (PathEnderWalk *)v->ctx;
+    if (w->found) return false;
+    if (node_runs_unseen_code(w->ctx, n)) w->found = true;
+    return !w->found;
 }
 
 /* The operand of a condition runs code that may replace a field: a test to
  * its left says nothing about the field once it has run. */
-static bool cond_has_path_ender(Iron_Node *cond) {
-    bool found = false;
-    Iron_Visitor v = { .ctx = &found, .visit_node = has_path_ender_visit, .post_visit = NULL };
+static bool cond_has_path_ender(TypeCtx *ctx, Iron_Node *cond) {
+    PathEnderWalk w = { ctx, false };
+    Iron_Visitor v = { .ctx = &w, .visit_node = has_path_ender_visit, .post_visit = NULL };
     if (cond) iron_ast_walk(cond, &v);
-    return found;
+    return w.found;
 }
 
 /* The narrowed field path an operand is read through in place, or NULL:
@@ -4123,12 +4193,18 @@ static const char *operand_narrowed_path(TypeCtx *ctx, Iron_Node *operand, bool 
     if (!place && t && (t->kind <= IRON_TYPE_BOOL ||
                         (t->kind == IRON_TYPE_ENUM && type_runs_no_user_code(t, 0))))
         return NULL;
-    for (Iron_Node *cur = operand;
-         cur && (cur->kind == IRON_NODE_FIELD_ACCESS || cur->kind == IRON_NODE_INDEX); ) {
+    Iron_Node *cur = operand;
+    while (cur && (cur->kind == IRON_NODE_FIELD_ACCESS || cur->kind == IRON_NODE_INDEX)) {
         ptrdiff_t i = hmgeti(ctx->narrow_reads, cur);
         if (i >= 0) return ctx->narrow_reads[i].value;
         cur = cur->kind == IRON_NODE_FIELD_ACCESS ? ((Iron_FieldAccess *)cur)->object
                                                   : ((Iron_IndexExpr *)cur)->object;
+    }
+    /* A narrowed `var` parameter at the root (#2219). (The target of an
+     * assignment to the parameter itself is read as declared.) */
+    if (cur && cur->kind == IRON_NODE_IDENT) {
+        ptrdiff_t i = hmgeti(ctx->narrow_reads, cur);
+        if (i >= 0) return ctx->narrow_reads[i].value;
     }
     return NULL;
 }
@@ -4143,11 +4219,12 @@ static void check_operands_keep_narrowing(TypeCtx *ctx, Iron_Node **ops, int n,
         const char *key = operand_narrowed_path(ctx, ops[i], first_is_place && i == 0);
         if (!key) continue;
         for (int j = i + 1; j < n; j++) {
-            if (!ops[j] || !cond_has_path_ender(ops[j])) continue;
+            if (!ops[j] || !cond_has_path_ender(ctx, ops[j])) continue;
             char msg[512];
             snprintf(msg, sizeof(msg),
                      "'%s' is used here as what its test found, and a later operand of the "
-                     "same operation may replace the field before it is used", key);
+                     "same operation may %s before it is used", key,
+                     is_path_key(key) ? "replace the field" : "assign the caller's variable");
             char help[512];
             snprintf(help, sizeof(help),
                      "evaluate the later operand into a `val` before this statement");
@@ -5479,6 +5556,17 @@ static int null_refused_here(TypeCtx *ctx, const char *name, Iron_Symbol *sym) {
     /* A check that ended where the binding was given to a `var` parameter. */
     rk[0] = NULL_VAR_ARG_TAG;
     if (narrowing_get(ctx, rk) != NULL && sym && sym->is_mutable) return NULL_REFUSED_VAR_ARG;
+    /* A check of a `var` parameter that a call or a write ended (#2219). */
+    rk[0] = NULL_ENDED_TAG;
+    if (narrowing_get(ctx, rk) != NULL && sym && sym->is_mutable &&
+        sym->sym_kind == IRON_SYM_PARAM) {
+        ptrdiff_t fi = shgeti(ctx->narrow_paths, name);
+        if (fi >= 0 && ctx->narrow_paths[fi].value.ended) {
+            ctx->null_refused_at = ctx->narrow_paths[fi].value.ended_at;
+            ctx->null_refused_by = ctx->narrow_paths[fi].value.ended_by;
+            return NULL_REFUSED_ENDED;
+        }
+    }
     return NULL_REFUSED_NOT;
 }
 
@@ -5833,7 +5921,7 @@ static void narrow_for_cond(TypeCtx *ctx, Iron_Node *cond, bool truth) {
             ((int)be->op == (int)IRON_TOK_OR && !truth)) {
             narrow_for_cond(ctx, be->left, truth);
             /* The right operand runs after the left one's test. */
-            if (cond_has_path_ender(be->right)) narrowing_forget_paths(ctx);
+            if (cond_has_path_ender(ctx, be->right)) narrowing_forget_paths(ctx);
             narrowing_kill_written_in(ctx, be->right, true);
             narrow_for_cond(ctx, be->right, truth);
             return;
@@ -5874,6 +5962,8 @@ static void narrow_for_cond(TypeCtx *ctx, Iron_Node *cond, bool truth) {
                 if (nlen + 2 <= sizeof(rk)) {
                     rk[0] = NULL_VAR_ARG_TAG;
                     memcpy(rk + 1, name, nlen + 1);
+                    (void)shdel(ctx->narrowed, rk);
+                    rk[0] = NULL_ENDED_TAG;
                     (void)shdel(ctx->narrowed, rk);
                 }
             }
@@ -6923,7 +7013,7 @@ static void check_var_param_arg(TypeCtx *ctx, Iron_Param *pp, Iron_Node *arg,
             (void)shdel(ctx->narrowed, fkey);
             Iron_Type *decl_t = check_expr(ctx, arg);
             if (decl_t && decl_t->kind == IRON_TYPE_NULLABLE)
-                narrowing_end_path(ctx, fkey, arg->span, "this call", NULL);
+                narrowing_end_path(ctx, fkey, arg->span, iron_unseen_code_name(IRON_NODE_CALL), NULL);
             else
                 narrowing_set(ctx, fkey, fto);   /* an `is T` view */
         }
@@ -10165,7 +10255,7 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
         narrowing_reapply_kills(ctx, mark);
     }
     check_expr_operands_keep_narrowing(ctx, node);
-    const char *by = expr_ends_paths(node);
+    const char *by = node_runs_unseen_code(ctx, node);
     if (by) narrowing_end_paths(ctx, node->span, by, node);
     return t;
 }
@@ -10243,7 +10333,8 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                  * code written elsewhere (see "Field paths"). */
                 if (n->parts[i]->kind != IRON_NODE_STRING_LIT &&
                     !type_runs_no_user_code(part_type, 0))
-                    narrowing_end_paths(ctx, n->parts[i]->span, "this interpolation",
+                    narrowing_end_paths(ctx, n->parts[i]->span,
+                                        iron_unseen_code_name(IRON_NODE_INTERP_STRING),
                                         n->parts[i]);
                 if (reject_opaque_access(ctx, part_type, n->parts[i]->span)) continue;
                 /* Skip string literals -- they are always stringifiable */
@@ -10444,6 +10535,12 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                 ctx->null_refused_name = id->name;
                 ctx->null_refused_span = id->span;
             }
+            /* A narrowed `var` parameter is read where the caller's
+             * variable lives (#2219): see check_operands_keep_narrowing. */
+            if (narrowed && is_open_param(ctx, id->name))
+                hmput(ctx->narrow_reads, node, id->name);
+            else if (hmlen(ctx->narrow_reads) > 0)
+                (void)hmdel(ctx->narrow_reads, node);
             if (narrowed) {
                 result = narrowed;
                 id->resolved_type = result;
@@ -15907,8 +16004,9 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
     if (later) {
         saved = narrowing_copy(ctx);
         mark = narrowing_mark(ctx);
-        narrowing_forget_paths(ctx);
+        /* (A `var` parameter first: its note is the one of a `defer`.) */
         if (node->kind == IRON_NODE_DEFER) narrowing_forget_vars_for_defer(ctx);
+        narrowing_forget_paths(ctx);
     }
     /* The value an assignment stores is read before the variable changes. */
     IntRange assigned = { 0, 0 };
@@ -15962,20 +16060,11 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
             if (range_fact_live(ctx, ctx->narrow_kills[i]))
                 range_fact_push(ctx, ctx->narrow_kills[i], NULL, (IntRange){ 0, 0 });
     }
-    switch ((int)node->kind) {
-        case IRON_NODE_VAL_DECL:
-            if (!type_runs_no_user_code(((Iron_ValDecl *)node)->declared_type, 0))
-                narrowing_end_paths(ctx, node->span, "this binding", NULL);
-            break;
-        case IRON_NODE_VAR_DECL:
-            if (!type_runs_no_user_code(((Iron_VarDecl *)node)->declared_type, 0))
-                narrowing_end_paths(ctx, node->span, "this binding", NULL);
-            break;
-        case IRON_NODE_FREE: case IRON_NODE_SPAWN:
-            narrowing_end_paths(ctx, node->span, "this statement", NULL);
-            break;
-        default:
-            break;
+    /* What the statement itself runs (see unseen_code.h). An expression
+     * used as a statement has been through check_expr. */
+    if ((int)node->kind < (int)IRON_NODE_INT_LIT) {
+        const char *by = node_runs_unseen_code(ctx, node);
+        if (by) narrowing_end_paths(ctx, node->span, by, NULL);
     }
 }
 
@@ -15989,6 +16078,15 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
             tc_push_scope(ctx, IRON_SCOPE_BLOCK);
             check_block_stmts(ctx, b->stmts, b->stmt_count);
             tc_pop_scope(ctx);
+            /* The `defer` bodies of the block run here, whatever they do:
+             * what a check found before the block is not known after it. */
+            for (int i = 0; i < b->stmt_count; i++) {
+                if (b->stmts[i] && b->stmts[i]->kind == IRON_NODE_DEFER) {
+                    narrowing_end_paths(ctx, b->stmts[i]->span,
+                                        iron_unseen_code_name(IRON_NODE_DEFER), NULL);
+                    break;
+                }
+            }
             break;
         }
 
@@ -16624,7 +16722,11 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                 if (hmlen(ctx->narrow_reads) > 0) check_operands_keep_narrowing(ctx, tv, 2, true);
                 const char *kept_key = path_key;
                 Iron_Type *kept = path_key ? narrowing_get(ctx, path_key) : NULL;
-                if (!kept && as->target && as->target->kind == IRON_NODE_FIELD_ACCESS &&
+                if (narrowed_to && is_open_param(ctx, narrowed_name)) {
+                    /* A `var` parameter assigned a value that is not null. */
+                    kept_key = narrowed_name;
+                    kept = narrowing_get(ctx, narrowed_name);
+                } else if (!kept && as->target && as->target->kind == IRON_NODE_FIELD_ACCESS &&
                     (int)as->op != (int)IRON_TOK_ASSIGN) {
                     /* `p.n += 1` on a narrowed `Int?` leaves an Int. */
                     kept_key = narrowing_key(ctx, as->target);
@@ -17428,7 +17530,7 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                     for (int i = 0; i < n_conds; i++) {
                         /* A later condition ran after the tests of the
                          * earlier ones: what it runs may replace a field. */
-                        if (i > 0 && cond_has_path_ender(conds[i])) narrowing_forget_paths(ctx);
+                        if (i > 0 && cond_has_path_ender(ctx, conds[i])) narrowing_forget_paths(ctx);
                         narrow_for_cond(ctx, conds[i], false);
                     }
                 }
@@ -17446,6 +17548,20 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
 
         case IRON_NODE_WHILE: {
             Iron_WhileStmt *ws = (Iron_WhileStmt *)node;
+            /* `while cur != null { ... cur = cur.next }`: the body runs with
+             * the condition true, so it narrows; a binding the body assigns
+             * is narrowed only through the condition (it may be null from
+             * the previous iteration otherwise). The condition runs again
+             * after the body, so it is checked without what the body ends
+             * (#2219): `while n < x.count { x = null }` read the count of
+             * a null on its second pass. */
+            NarrowEntry *loop_saved = narrowing_copy(ctx);
+            RangeFact *loop_ranges = ctx->range_facts;
+            int loop_kill_mark = narrowing_mark(ctx);
+            narrowing_kill_assigned_in(ctx, ws->body);
+            /* Nor is a field path, or a `var` parameter: the body may have
+             * run, and replaced it. */
+            narrowing_end_paths(ctx, ws->span, iron_unseen_code_name(IRON_NODE_WHILE), NULL);
             Iron_Type *cond_type = check_expr(ctx, ws->condition);
             check_bool_condition(ctx, cond_type, ws->span, "while condition must be Bool");
             /* Phase 85 INIT-04/06: while bodies may execute zero times, so
@@ -17456,16 +17572,6 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
             bool saved_par = ctx->loop_is_parallel;
             ctx->loop_depth++;
             ctx->loop_is_parallel = false;
-            /* `while cur != null { ... cur = cur.next }`: the body runs with
-             * the condition true, so it narrows; a binding the body assigns
-             * is narrowed only through the condition (it may be null from
-             * the previous iteration otherwise). */
-            NarrowEntry *loop_saved = narrowing_copy(ctx);
-            RangeFact *loop_ranges = ctx->range_facts;
-            int loop_kill_mark = narrowing_mark(ctx);
-            narrowing_kill_assigned_in(ctx, ws->body);
-            /* Nor is a field path: the body may have run, and replaced it. */
-            narrowing_end_paths(ctx, ws->span, "this loop", NULL);
             int loop_checked_mark = loop_outer_checked_push(ctx, ws->condition);
             narrow_for_cond(ctx, ws->condition, true);
             if (ctx->in_init_method && ctx->unassigned_fields) {
@@ -17747,7 +17853,7 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
             }
             /* A binding the body assigns may be null on the next pass. */
             narrowing_kill_assigned_in(ctx, fs->body);
-            narrowing_end_paths(ctx, fs->span, "this loop", NULL);
+            narrowing_end_paths(ctx, fs->span, iron_unseen_code_name(IRON_NODE_FOR), NULL);
             int loop_checked_mark = loop_outer_checked_push(ctx, NULL);
             /* The growable list this loop reads in place (#734). */
             bool iter_pushed = false;
@@ -17831,6 +17937,13 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                 emit_error(ctx, IRON_ERR_MATCH_SUBJECT_UNSUPPORTED,
                            ms->subject->span, msg,
                            "rewrite as an if/else chain");
+            }
+            /* An arm binds a copy of what it matched: the `copy` block of
+             * a payload runs before the arm does (and its `drop` after it:
+             * check_stmt ends the narrowing again after the match). */
+            {
+                const char *by = node_runs_unseen_code(ctx, node);
+                if (by) narrowing_end_paths(ctx, ms->span, by, NULL);
             }
             Iron_Type *prev_subject = ctx->match_subject_type;
             ctx->match_subject_type = subject_type;
@@ -20324,6 +20437,8 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
     sh_new_strdup(ctx.narrowed);
     ctx.narrow_paths        = NULL;
     ctx.narrow_reads        = NULL;
+    for (int k = 0; k < (int)IRON_NODE_COUNT; k++)
+        ctx.unseen_class[k] = (unsigned char)iron_unseen_code_of((Iron_NodeKind)k);
     ctx.narrow_ended_by_expr = 0;
     sh_new_strdup(ctx.narrow_paths);
     sh_new_strdup(ctx.mono_registry);

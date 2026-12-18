@@ -1,0 +1,27 @@
+-- @expected-error: E0377
+-- The parameter is used where the caller's variable lives, and a later
+-- operand of the same operation assigns the variable before the operation
+-- runs (#2219). The method read the name of a null: it printed 36, not 72.
+object P {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+object Q {
+    var name: String
+    init(s: String) { self.name = s }
+    func both(s: String) -> Int { return self.name.len() + s.len() }
+}
+var gq: Q? = null
+func fresh() -> String {
+    gq = null
+    return "fresh name, long enough for the heap"
+}
+func f(var q: Q?) {
+    if q != null {
+        println("{q.both(fresh())}")
+    }
+}
+func main() {
+    gq = Q("first name, long enough for the heap")
+    f(gq)
+}
