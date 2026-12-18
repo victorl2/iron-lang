@@ -2239,6 +2239,22 @@ if(NOT WIN32)
             LABELS "integration;borrow" TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "for_round_iface_memcheck (OK|SKIPPED)")
     endif()
+    # The variable of such a loop handed down to code that changes the
+    # element of the round where it is and reads the variable before the
+    # method that changes it has ended (#2328): the call that hands it down
+    # keeps what the round's copy names, so the programs of
+    # tests/integration/for_round_iface_handed read the value as it was at
+    # the call or stop at the change, and none reads freed memory, in four
+    # builds.
+    if(NOT WIN32)
+        add_test(
+            NAME test_for_round_iface_handed_memcheck
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/for_round_iface_handed_memcheck.sh $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
+        )
+        set_tests_properties(test_for_round_iface_handed_memcheck PROPERTIES
+            LABELS "integration;borrow" TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "for_round_iface_handed_memcheck (OK|SKIPPED)")
+    endif()
     # A pointer a method makes into the payload of an interface value ends
     # when the place it was made into takes another value or its storage
     # ends (#2105): the programs of tests/integration/iface_payload_pointer

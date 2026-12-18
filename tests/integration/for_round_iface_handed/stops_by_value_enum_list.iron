@@ -1,0 +1,80 @@
+// A `for` loop over a list of interface values whose round changes its own element where it is while the variable is handed down (#2328).
+// The variable is given to a function by value; the function changes the element and then reads its parameter. The method replaces an enum value whose payload is a list.
+// The element is changed where it is while the callee still reads the round's copy of it, so a default build stops at the change (the parts of a value lent by value are kept for the call) instead of reading freed memory.
+enum Pay {
+    None,
+    Some([Int]),
+    Name(String),
+}
+func pay_v(p: Pay) -> Int {
+    match p {
+        Pay.None -> { return 0 }
+        Pay.Some(v) -> { return v[0] }
+        Pay.Name(s) -> { return s.len() }
+    }
+}
+interface Shape {
+    readonly func area() -> Int
+    func grow() -> Int
+    func grow_with(o: Shape) -> Int
+    readonly func work(i: Int) -> Int
+}
+object Circle impl Shape {
+    var r: Int
+    var marks: Pay
+    var a: Int
+    var b: Int
+    var c: Int
+    var d: Int
+    var e: Int
+    var f: Int
+    var g: Int
+    var h: Int
+    init(r: Int) {
+        self.r = r
+        self.marks = Pay.Some([r, r + 1, r + 2])
+        self.a = 1
+        self.b = 2
+        self.c = 3
+        self.d = 4
+        self.e = 5
+        self.f = 6
+        self.g = 7
+        self.h = 8
+    }
+    readonly func area() -> Int { return pay_v(self.marks) + self.r }
+    func grow() -> Int {
+        self.r += 100
+        self.marks = Pay.Some([self.r, 1, 2, 3, 4, 5, 6, 7, 8, 9])
+        return 0
+    }
+    func grow_with(o: Shape) -> Int {
+        self.grow()
+        return o.area()
+    }
+    readonly func work(i: Int) -> Int {
+        xs[i].grow()
+        return self.area()
+    }
+}
+object Dot impl Shape {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func area() -> Int { return self.n }
+    func grow() -> Int { return 0 }
+    func grow_with(o: Shape) -> Int { return o.area() }
+    readonly func work(i: Int) -> Int { return self.n }
+}
+var xs: [Shape] = [Dot(4), Circle(3), Dot(7)]
+func swap_one() { xs[2] = Dot(5) }
+func f(s: Shape, i: Int) -> Int {
+    xs[i].grow()
+    return s.area()
+}
+func main() {
+    var i = 0
+    for x in xs {
+        println("{f(x, i)}")
+        i += 1
+    }
+}

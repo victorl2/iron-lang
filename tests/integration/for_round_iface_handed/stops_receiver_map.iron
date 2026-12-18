@@ -1,0 +1,65 @@
+// A `for` loop over a list of interface values whose round changes its own element where it is while the variable is handed down (#2328).
+// The variable is the receiver of a readonly method that changes the element by its position and then reads self. The method grows a map it owns.
+// The element is changed where it is while the callee still reads the round's copy of it, so a default build stops at the change (the parts of a value lent by value are kept for the call) instead of reading freed memory.
+interface Shape {
+    readonly func area() -> Int
+    func grow() -> Int
+    func grow_with(o: Shape) -> Int
+    readonly func work(i: Int) -> Int
+}
+object Circle impl Shape {
+    var r: Int
+    var marks: Map[Int, Int]
+    var a: Int
+    var b: Int
+    var c: Int
+    var d: Int
+    var e: Int
+    var f: Int
+    var g: Int
+    var h: Int
+    init(r: Int) {
+        self.r = r
+        self.marks = Map[Int, Int]()
+        self.marks.put(0, r)
+        self.a = 1
+        self.b = 2
+        self.c = 3
+        self.d = 4
+        self.e = 5
+        self.f = 6
+        self.g = 7
+        self.h = 8
+    }
+    readonly func area() -> Int { return self.marks.len() + self.r }
+    func grow() -> Int {
+        self.r += 100
+        for q in range(400) { self.marks.put(q + 1, q) }
+        return 0
+    }
+    func grow_with(o: Shape) -> Int {
+        self.grow()
+        return o.area()
+    }
+    readonly func work(i: Int) -> Int {
+        xs[i].grow()
+        return self.area()
+    }
+}
+object Dot impl Shape {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func area() -> Int { return self.n }
+    func grow() -> Int { return 0 }
+    func grow_with(o: Shape) -> Int { return o.area() }
+    readonly func work(i: Int) -> Int { return self.n }
+}
+var xs: [Shape] = [Dot(4), Circle(3), Dot(7)]
+func swap_one() { xs[2] = Dot(5) }
+func main() {
+    var i = 0
+    for x in xs {
+        println("{x.work(i)}")
+        i += 1
+    }
+}
