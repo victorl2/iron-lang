@@ -1,0 +1,165 @@
+-- @expect-panic: list changed while a pointer to one of its elements is in use
+-- The list of an object held inline in an interface value that is handed
+-- over reads as that of a copy (#2315).
+object Row {
+    var id: Int
+    var cells: [Float]
+    init(id: Int) {
+        self.id = id
+        self.cells = []
+    }
+    func grow() { self.cells.push(9.5) }
+}
+enum Cell {
+    Num(Int),
+    Many([Int]),
+    Rowed(Row),
+    Deep(Cell)
+}
+interface Face {
+    readonly func size() -> Int
+    func grow()
+    func walk() -> Int
+}
+object Small impl Face {
+    var cells: [Int]
+    init() { self.cells = [] }
+    readonly func size() -> Int { return self.cells.len() }
+    func grow() { self.cells.push(1) }
+    func walk() -> Int {
+        var n = 0
+        for x in self.cells {
+            if n == 0 { self.grow() }
+            n = n + 1
+        }
+        return n
+    }
+}
+object Wide impl Face {
+    var a: Int
+    var b: Int
+    var c: Int
+    var d: Int
+    var e: Int
+    var f: Int
+    var g: Int
+    var h: Int
+    var cells: [Int]
+    init() {
+        self.a = 0
+        self.b = 0
+        self.c = 0
+        self.d = 0
+        self.e = 0
+        self.f = 0
+        self.g = 0
+        self.h = 0
+        self.cells = []
+    }
+    readonly func size() -> Int { return self.cells.len() }
+    func grow() { self.cells.push(1) }
+    func walk() -> Int {
+        var n = 0
+        for x in self.cells {
+            if n == 0 { self.grow() }
+            n = n + 1
+        }
+        return n
+    }
+}
+object T {
+    var rows: [Row]
+    var cellv: [Cell]
+    var faces: [Face]
+    var one: Face?
+    var mode: Int
+    init(mode: Int) {
+        self.rows = []
+        self.cellv = []
+        self.faces = []
+        self.one = null
+        self.mode = mode
+    }
+    func keep_rows(l: [Row]) { self.rows = l.copy() }
+    func keep_cell(c: Cell) { self.cellv.push(c.copy()) }
+    func keep_face(f: Face) { self.faces.push(f.copy()) }
+    func keep_faces(f: [Face]) { self.faces = f.copy() }
+    func grow_row() { self.rows[1].cells.push(9.5) }
+    func walk_rows() {
+        for x in self.rows[1].cells {
+            if x == 0.0 { self.grow_row() }
+        }
+        println("rows walked {self.rows[1].cells.len()}")
+    }
+    func grow_cell(at: Int) { self.cellv.push(Cell.Num(at)) }
+    func walk_cell(at: Int) {
+        var n = 0
+        match self.cellv[at] {
+            Cell.Many(xs) -> {
+                for x in xs {
+                    if n == 0 { self.grow_cell(at) }
+                    n = n + 1
+                }
+            }
+            Cell.Rowed(r) -> {
+                for x in r.cells {
+                    if n == 0 { self.grow_cell(at) }
+                    n = n + 1
+                }
+            }
+            Cell.Deep(c) -> {
+                match c {
+                    Cell.Rowed(q) -> {
+                        for y in q.cells {
+                            if n == 0 { self.grow_cell(at) }
+                            n = n + 1
+                        }
+                    }
+                    else -> {}
+                }
+            }
+            else -> {}
+        }
+        println("cell {at} walked {n}")
+    }
+}
+func rows(n: Int) -> [Row] {
+    var l: [Row] = []
+    for i in range(n) {
+        l.push(Row(i))
+        for j in range(5) { l[i].cells.push(Float(j)) }
+    }
+    return l
+}
+func many(n: Int) -> Cell {
+    var l: [Int] = []
+    for i in range(n) { l.push(i) }
+    return Cell.Many(l.take())
+}
+func rowed() -> Cell {
+    var r = Row(1)
+    for j in range(5) { r.cells.push(Float(j)) }
+    return Cell.Rowed(r.copy())
+}
+func small() -> Face {
+    var s = Small()
+    for j in range(5) { s.grow() }
+    return s
+}
+func wide() -> Face {
+    var s = Wide()
+    for j in range(5) { s.grow() }
+    return s
+}
+func faces() -> [Face] {
+    var l: [Face] = []
+    l.push(small())
+    l.push(wide())
+    l.push(small())
+    return l
+}
+func main() {
+    var t = T(4)
+    t.keep_face(small())
+    println("face walked {t.faces[0].walk()}")
+}

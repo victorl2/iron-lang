@@ -1,0 +1,45 @@
+-- @expect-panic: list changed while a pointer to one of its elements is in use
+-- A list kept in columns inside a value that is handed over reads as that
+-- of a copy (#2315): it is cloned where the value is taken.
+object P {
+    var x: Int
+    var y: Float
+    init(x: Int) {
+        self.x = x
+        self.y = 0.5
+    }
+}
+object Grid {
+    var pts: [P, layout: soa]
+    var tag: Int
+    init() {
+        self.pts = []
+        self.tag = 1
+    }
+}
+object T {
+    var grids: [Grid]
+    init() { self.grids = [] }
+    func keep(g: Grid) { self.grids.push(g.copy()) }
+    func grow() { self.grids[0].pts.push(P(9)) }
+    func walk() {
+        var n = 0
+        for p in self.grids[0].pts {
+            if n == 0 { self.grow() }
+            n = n + 1
+        }
+        println("walked {n} {self.grids[0].pts.len()}")
+    }
+}
+func make() -> Grid {
+    var g = Grid()
+    for i in range(5) { g.pts.push(P(i)) }
+    return g
+}
+func main() {
+    var t = T()
+    t.keep(make())
+    t.walk()
+    t.grow()
+    println("end {t.grids[0].pts.len()} {t.grids[0].pts[5].x}")
+}

@@ -88,6 +88,7 @@ typedef struct {
                                          * "<Iface>:take" for _lent_take / _lent_untake (#2088) */
     struct { char *key; int value; } *lent_takes;  /* emit_iface_lent_takes, by interface:
                                                     * 0 no, 1 yes, 2 being looked at */
+    char        **emitted_adopt;        /* <T>_adopt already emitted (#2315) */
     char        **emitted_rc_lists;     /* Iron_List_rc_<T> types already emitted */
     /* Phase 26 POL-06 (Plan 26-03): per-type rc-drop trampoline synthesis dedup.
      * Parallel to emitted_drops; same arrput/arrlen/strcmp shape. The trampoline
@@ -432,6 +433,8 @@ bool emit_iface_lent_takes(EmitCtx *ctx, const Iron_Type *it);
 void emit_lent_value(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const char *lv, bool pin,
                      bool take);
 bool emit_lent_value_takes(EmitCtx *ctx, const Iron_Type *t);
+/* Makes the lists of a value that was handed over read as those of a copy (#2315). */
+void emit_adopt_value(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const char *lv);
 /* The glue of an element of a list of interface values (#2033):
  * `<Iface>_lent_pin_elem` and `<Iface>_lent_unpin_elem` walk what a large
  * implementor owns too, since the operation reads a copy of it, and take

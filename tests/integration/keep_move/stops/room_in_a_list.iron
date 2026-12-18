@@ -1,0 +1,26 @@
+-- @expect-panic: list changed while a pointer to one of its elements is in use
+-- A list that is handed over reads as its copy would (#2315): a copy has
+-- room for exactly its elements, so the push inside the walk must grow the
+-- list and the program stops, in every build.
+object T {
+    var kept: [Int]
+    init() { self.kept = [] }
+    func keep(l: [Int]) { self.kept = l.copy() }
+    func grow() { self.kept.push(9) }
+    func walk() {
+        for x in self.kept {
+            if x == 0 { self.grow() }
+        }
+        println("walked {self.kept.len()}")
+    }
+}
+func make(n: Int) -> [Int] {
+    var l: [Int] = []
+    for i in range(n) { l.push(i) }
+    return l
+}
+func main() {
+    var t = T()
+    t.keep(make(5))
+    t.walk()
+}

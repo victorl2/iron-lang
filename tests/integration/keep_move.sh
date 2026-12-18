@@ -16,6 +16,8 @@
 #     number and order;
 #   - with valgrind on the PATH the optimized build and the build without
 #     the pass run with no memory error and no leak.
+# The programs of keep_move/stops end with a runtime error: every build
+# prints the same and stops with the same error and exit status (#2315).
 # KEEP_MOVE_UPDATE=1 rewrites the .moves and .expected files from the
 # build without the pass and the report.
 set -u
@@ -82,7 +84,39 @@ for src in "$dir"/*.iron; do
         echo "keep_move: $name: the copies handed over are not those of $name.moves"; fail=1
     fi
 done
+# Programs that stop with a runtime error (#2315): the build that hands
+# values over stops where the builds that copy them stop, with the same
+# output before it. NAME.expected is the output and the error of the build
+# without the pass.
+m=0
+for src in "$dir"/stops/*.iron; do
+    [ -e "$src" ] || continue
+    name=$(basename "$src" .iron)
+    m=$((m + 1))
+    abs=$(cd "$(dirname "$src")" && pwd)/$name.iron
+    if ! IRON_KEEP_MOVE_REPORT=1 "$ironc" build "$abs" -o "$out/$name.on" > "$out/$name.on.log" 2>&1 ||
+       ! IRON_LIR_SKIP=keepmove "$ironc" build "$abs" -o "$out/$name.off" > "$out/$name.off.log" 2>&1 ||
+       ! "$ironc" build --debug "$abs" -o "$out/$name.debug" > "$out/$name.debug.log" 2>&1 ||
+       ! "$ironc" build --no-optimize "$abs" -o "$out/$name.noopt" > "$out/$name.noopt.log" 2>&1; then
+        cat "$out/$name".*.log; echo "keep_move: stops/$name does not build"; fail=1; continue
+    fi
+    if ! grep -q '^keep-move: .* hands ' "$out/$name.on.log"; then
+        echo "keep_move: stops/$name: no argument is handed over, so the program tests nothing"; fail=1
+    fi
+    for b in on off debug noopt; do
+        ("$out/$name.$b" 2>&1; echo "exit $?") 2> /dev/null | sed -e '/^exit/!s/^\( *site: \).*\//\1/' > "$out/$name.$b.out"
+    done
+    [ -n "${KEEP_MOVE_UPDATE:-}" ] && cp "$out/$name.off.out" "$dir/stops/$name.expected"
+    if grep -q '^exit 0$' "$out/$name.off.out"; then
+        echo "keep_move: stops/$name runs to the end: it belongs with the other programs"; fail=1
+    fi
+    for b in on off debug noopt; do
+        if ! diff "$dir/stops/$name.expected" "$out/$name.$b.out"; then
+            echo "keep_move: stops/$name ($b build) does not stop as stops/$name.expected says"; fail=1
+        fi
+    done
+done
 [ $n -gt 0 ] || { echo "keep_move: no fixture in $dir"; exit 1; }
 [ -n "$vg" ] || echo "keep_move: valgrind is not installed: memory was not checked"
-[ $fail -eq 0 ] && echo "keep_move: $n programs, same output with and without the pass"
+[ $fail -eq 0 ] && echo "keep_move: $n programs, same output with and without the pass; $m programs stop the same"
 exit $fail

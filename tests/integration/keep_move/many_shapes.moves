@@ -1,0 +1,4 @@
+many_shapes.iron:56: copy of `g` in t_keep: can hand it over
+owning form t_keep__own2
+many_shapes.iron:61: main hands `g` to t_keep
+1 parameters, 1 owning forms, 1 arguments handed over

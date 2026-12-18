@@ -253,19 +253,45 @@ the copy would have duplicated. A list's buffer and an interface value's
 cell were on the heap already; the object itself goes where the copy
 would have gone (the list's storage, the field).
 
-## A difference that is known
+## The room of a list
 
-A copy of a list has exactly as much room as it has elements and no
-pending `spare()`; a list handed over keeps both. A program can see it
-in one way: a push to a list while it is walked is allowed when it fits
-in the list's room and stops the program when it does not, so a program
-that makes such a push can stop in a build without the pass and run to
-the end with it (never the other way round; the same for a `commit`
-after a `spare` that the copy cancelled). Neither is a memory error.
-What to do about it (give the list handed over the room of a copy, or
-say so in the manual) is #2315. Every other statement of this note
-about "the same program" is about programs that do not stop with one of
-these two runtime errors.
+A copy of a list has exactly as much room as it has elements, no
+pending `spare()`, and no buffer at all when it is empty. A list that is
+handed over is the caller's list and had whatever room the caller's
+pushes left it. A program can see room in two ways: a push to a list
+while it is walked or lent is allowed when it fits in the list's room
+and stops the program when it does not, and a `commit` after a `spare`
+that a copy cancelled stops the program. Neither is a memory error, but
+a program that stopped in a `--debug` build would have run to the end in
+the default build, and the build a program is debugged in must stop
+where the build that runs in production stops (#2315).
+
+So where an owning form takes the value (the place of the copy it does
+not make), the glue `$adopt` runs on the slot of the value's bytes and
+leaves every list in it as its copy would be: `capacity = count` (a
+pending spare is a negative capacity, so this cancels it), and an empty
+list frees its buffer. It walks what the copy glue walks: the fields of
+objects, tuples, optionals, vectors, the payloads of the enum's variant
+(into the box of a payload that is the enum itself), the object behind
+an interface value (in the value or in its cell) and the elements of
+lists. Objects, enums and interface values get one C function each
+(`<T>_adopt`, `emit_adopt_value` in `emit_helpers.c`), since a type can
+hold itself. It allocates nothing and frees only the buffers of empty
+lists: for a list of 2000 rows it writes 2000 words where the copy made
+2000 allocations. A type that holds no list gets no glue. Two kinds of
+list have no single address for an element, a list kept in columns
+(`layout: soa`) and a list of interface values with one buffer for each
+implementor: such a list inside a value that is handed over is cloned
+and the original freed, which is the copy the program wrote for that
+one field.
+
+A function that passes its parameter on adopts nothing: the value is
+adopted once, by the function that keeps it.
+
+The next push to an adopted list reallocates, as it would on the copy.
+The buffer may be larger than `capacity` says; the runtime never reads
+the size of an allocation from the capacity except to copy that many
+elements when it grows.
 
 ## Where it stops
 

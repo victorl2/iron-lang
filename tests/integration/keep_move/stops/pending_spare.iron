@@ -1,0 +1,24 @@
+-- A copy of a list has no spare() pending (#2315): the commit stops the
+-- program whether the list was copied or handed over.
+object T {
+    var kept: [Int]
+    init() { self.kept = [] }
+    func keep(l: [Int]) { self.kept = l.copy() }
+    func finish() {
+        self.kept.commit(2)
+        println("committed {self.kept.len()}")
+    }
+}
+func make(n: Int) -> [Int] {
+    var l: [Int] = []
+    for i in range(n) { l.push(i) }
+    val tail = l.spare(4)
+    tail[0] = 7
+    tail[1] = 8
+    return l
+}
+func main() {
+    var t = T()
+    t.keep(make(5))
+    t.finish()
+}
