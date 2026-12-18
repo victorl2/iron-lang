@@ -216,6 +216,19 @@ jobs:
           echo "IRON_MYSQL_URL=mysql://root:ironci@127.0.0.1:3306/iron_test" >> "$GITHUB_ENV"
           echo "IRON_MYSQL_CA=$RUNNER_TEMP/mysql-ca.pem" >> "$GITHUB_ENV"
 
+      - name: Require the Wine tests on the runners that hold the Windows SDK
+        if: needs.changes.outputs.ci == 'true' && runner.os == 'Linux' && runner.environment == 'self-hosted'
+        run: |
+          # The image holds the SDK, the builtins and Wine
+          # (scripts/ci/self-hosted/Containerfile, #1797).
+          export IRON_WINSDK=/opt/iron-winsdk IRON_WINDOWS_BUILTINS=/opt/iron-windows-builtins
+          bash scripts/ci/self-hosted/check-image.sh
+          {
+            echo "IRON_WINSDK=$IRON_WINSDK"
+            echo "IRON_WINDOWS_BUILTINS=$IRON_WINDOWS_BUILTINS"
+            echo "IRON_WINDOWS_TESTS_REQUIRED=1"
+          } >> "$GITHUB_ENV"
+
       - name: Run unit tests with ASan and UBSan
         if: needs.changes.outputs.ci == 'true'
         env:
@@ -386,6 +399,19 @@ jobs:
 
       - name: Build
         run: cmake --build build
+
+      - name: Require the Wine tests on the runners that hold the Windows SDK
+        if: runner.os == 'Linux' && runner.environment == 'self-hosted'
+        run: |
+          # The image holds the SDK, the builtins and Wine
+          # (scripts/ci/self-hosted/Containerfile, #1797).
+          export IRON_WINSDK=/opt/iron-winsdk IRON_WINDOWS_BUILTINS=/opt/iron-windows-builtins
+          bash scripts/ci/self-hosted/check-image.sh
+          {
+            echo "IRON_WINSDK=$IRON_WINSDK"
+            echo "IRON_WINDOWS_BUILTINS=$IRON_WINDOWS_BUILTINS"
+            echo "IRON_WINDOWS_TESTS_REQUIRED=1"
+          } >> "$GITHUB_ENV"
 
       - name: Run unit tests
         run: ulimit -c 0 && ctest --test-dir build --output-on-failure -j4 -E "benchmark"
