@@ -1,0 +1,133 @@
+-- A closure, `spawn` body or `parallel` for body that captures a binding
+-- narrowed from `T?` to `T` stores it in its environment as `T?`, as the
+-- binding is stored outside, and reads it through the narrowing (#2332).
+-- The capture took the type of its first use, the narrowed `T`, unless the
+-- binding was a local, a `var` or a parameter, so for a loop variable, a
+-- destructure binding and a match payload the environment field was a `T`
+-- filled from a `T?` slot and the C did not compile.
+enum E { A(String?), B }
+
+func pair() -> (Int, String?) { return (4, "dd") }
+
+func ints(xs: [Int?]) -> Int {
+    var t = 0
+    for x in xs {
+        if x != null {
+            val f = func() -> Int { return x + 1 }
+            t = t + f()
+        }
+    }
+    for x in xs.view() {
+        if x != null {
+            val f = func() -> Int { return x + 1 }
+            t = t + f()
+        }
+    }
+    return t
+}
+
+func strings(xs: [String?]) {
+    for x in xs.view() {
+        if x != null {
+            val f = func() -> String { return x.upper() }
+            println(f())
+        }
+    }
+}
+
+func kept(xs: [String?]) {
+    var fs: [func() -> String] = []
+    for x in xs {
+        if x == null { continue }
+        fs.push(func() -> String { return x + " and a tail long enough for the heap" })
+    }
+    for x in xs.view() {
+        if x == null { continue }
+        fs.push(func() -> String { return x.upper() })
+    }
+    for f in fs { println(f()) }
+}
+
+func nested(xs: [Int?]) -> Int {
+    var t = 0
+    for x in xs {
+        if x != null {
+            val f = func() -> Int {
+                val g = func() -> Int { return x * 10 }
+                return g()
+            }
+            t = t + f()
+        }
+    }
+    return t
+}
+
+func destructured() {
+    val (n, s) = pair()
+    if s != null {
+        val f = func() -> String { return "{n} {s.upper()}" }
+        println(f())
+    }
+}
+
+func payload(e: E) {
+    match e {
+        E.A(s) -> {
+            if s != null {
+                val f = func() -> String { return s.upper() }
+                println(f())
+            }
+        }
+        E.B -> { println("b") }
+    }
+}
+
+func tasks(xs: [Int?]) {
+    for x in xs {
+        if x != null {
+            val t = spawn("w") { println("spawned {x + 1}") }
+            await t
+        }
+    }
+}
+
+func parallel_body(xs: [Int?]) {
+    val ys = [5]
+    for x in xs {
+        if x != null {
+            for y in ys parallel { println("parallel {x + y}") }
+        }
+    }
+}
+
+func controls(p: String?) {
+    val xs: [Int?] = [1, null]
+    for x in xs {
+        val f = func() -> Bool { return x != null }
+        println("{f()}")
+    }
+    val q: String? = "local"
+    if q != null {
+        val f = func() -> String { return q.upper() }
+        println(f())
+    }
+    if p != null {
+        val f = func() -> String { return p.upper() }
+        println(f())
+    }
+}
+
+func main() {
+    val xs: [Int?] = [1, null, 2]
+    println("{ints(xs)}")
+    strings(["a", null, "b"])
+    kept(["c", null, "d"])
+    println("{nested(xs)}")
+    destructured()
+    payload(E.A("pay"))
+    payload(E.A(null))
+    payload(E.B)
+    tasks(xs)
+    parallel_body(xs)
+    controls("param")
+}

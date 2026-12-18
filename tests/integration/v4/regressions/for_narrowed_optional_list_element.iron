@@ -1,0 +1,83 @@
+-- The variable of a `for` loop over a list or a view of optionals is read
+-- through its narrowing whatever the element is (#2227). The lowering told
+-- the loop variable from the list itself by the type of the use, so a
+-- variable narrowed to a list (`[Int]` from `[Int]?`) was read as the
+-- stored optional and the C did not compile. The element type is now
+-- recorded when the loop is lowered. The first two functions are the
+-- program of the issue, which #2285 had already made build.
+func upper_list(xs: [String?]) {
+    for x in xs {
+        if x != null { println(x.upper()) }
+    }
+    for x in xs {
+        if x == null { continue }
+        println(x.upper())
+    }
+}
+
+func upper_view(xs: [String?]) {
+    for x in xs.view() {
+        if x != null { println(x.upper()) }
+    }
+    for x in xs.view() {
+        if x == null { continue }
+        println(x.upper())
+    }
+}
+
+func int_lists(xs: [[Int]?]) -> Int {
+    var t = 0
+    for x in xs {
+        if x != null { t = t + x.len() + x[0] }
+    }
+    for x in xs.view() {
+        if x != null { t = t + x.len() + x[0] }
+    }
+    return t
+}
+
+func string_lists(xs: [[String]?]) -> Int {
+    var n = 0
+    for x in xs {
+        if x == null { continue }
+        for y in x { println(y.upper()) }
+        n = n + x.len()
+    }
+    for x in xs.view() {
+        if x == null { continue }
+        for y in x { println(y.upper()) }
+        n = n + x.len()
+    }
+    return n
+}
+
+func nested_optionals(xs: [[Int?]?]) -> Int {
+    var t = 0
+    for x in xs {
+        if x != null {
+            for y in x {
+                if y != null { t = t + y }
+            }
+        }
+    }
+    for x in xs.view() {
+        if x != null {
+            for y in x.view() {
+                if y != null { t = t + y }
+            }
+        }
+    }
+    return t
+}
+
+func main() {
+    val ss: [String?] = ["a", null, "b"]
+    upper_list(ss)
+    upper_view(ss)
+    val il: [[Int]?] = [[1, 2], null, [3]]
+    println("{int_lists(il)}")
+    val sl: [[String]?] = [["p", "a string long enough to live on the heap"], null, ["q"]]
+    println("{string_lists(sl)}")
+    val nl: [[Int?]?] = [[1, null], null, [3]]
+    println("{nested_optionals(nl)}")
+}
