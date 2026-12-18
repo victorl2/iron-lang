@@ -128,8 +128,15 @@ HANG_S = 120.0
 class Client:
     def __init__(self, ironls, root):
         self.root = root
+        # The server restarts itself (exit status 42) when its resident
+        # memory passes 1 GiB. A sanitizer build of it goes past that in a
+        # long session (1089 MiB in stdlib_visibility, where the ordinary
+        # build peaks at 127 MiB), so these tests run without the cap, as
+        # the soak, SLO and ThreadSanitizer harnesses do.
+        env = dict(os.environ)
+        env.setdefault("IRON_LSP_RSS_CAP_BYTES", "0")
         self.proc = subprocess.Popen([ironls], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                     stderr=subprocess.DEVNULL)
+                                     stderr=subprocess.DEVNULL, env=env)
         self.inbox = queue.Queue()
         self.diags = {}
         self.next_id = 0
@@ -177,6 +184,7 @@ class Client:
             try:
                 msg = self.inbox.get(timeout=0.2)
             except queue.Empty:
+                self._still_running("%s (id %d)" % (method, rid))
                 continue
             if msg.get("id") == rid and "method" not in msg:
                 if "error" in msg:
@@ -194,8 +202,19 @@ class Client:
             try:
                 self._absorb(self.inbox.get(timeout=0.2))
             except queue.Empty:
-                pass
+                self._still_running("a notification")
         return until()
+
+    def _still_running(self, waiting_for):
+        """A server that is gone does not answer: say so at once, with its
+        exit status, and do not report a hang after the whole wait."""
+        status = self.proc.poll()
+        if status is None:
+            return
+        time.sleep(0.5)                    # what it wrote last may still be on its way
+        if self.inbox.empty():
+            raise AssertionError("the server exited with status %d while the test waited for %s"
+                                 % (status, waiting_for))
 
     def uri(self, rel):
         return (Path(self.root) / rel).as_uri()
