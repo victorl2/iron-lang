@@ -1,0 +1,239 @@
+// #2322: a method call on an element of an array of fixed size or of a
+// bounded vector, and such an element handed to a `var` parameter, change
+// the variable the array is in. An optimized build returned the variable
+// as it was before the calls (the load for the return was forwarded to
+// the value stored first), so the lists came back empty and what was
+// pushed leaked.
+var made = 0
+var dropped = 0
+
+object Cell {
+    var n: Int
+    var xs: [Int]
+    init() {
+        self.n = 0
+        self.xs = []
+        made += 1
+    }
+    copy {
+        made += 1
+    }
+    drop {
+        dropped += 1
+    }
+    func bump() {
+        self.n = self.n + 1
+        self.xs.push(self.n)
+    }
+}
+
+interface Face {
+    func grow()
+    readonly func size() -> Int
+}
+
+object Small impl Face {
+    var cells: [Int]
+    init() {
+        self.cells = []
+    }
+    func grow() {
+        self.cells.push(1)
+    }
+    readonly func size() -> Int {
+        return self.cells.len()
+    }
+}
+
+object Rows {
+    var rows: [[Int]; 2]
+    init() {
+        self.rows = [[], []]
+    }
+}
+
+object Cells {
+    var ps: [Cell; 2]
+    var ks: [Int; 3]
+    init() {
+        self.ps = [Cell(), Cell()]
+        self.ks = [0, 0, 0]
+    }
+}
+
+object Deep {
+    var rows: [[[Int]; 2]; 2]
+    init() {
+        self.rows = [[[], []], [[], []]]
+    }
+}
+
+object Bounded {
+    var rows: [[Int]; <=4]
+    init() {
+        self.rows = []
+        self.rows.push([])
+        self.rows.push([])
+    }
+}
+
+object Faces {
+    var fs: [Face; 2]
+    init() {
+        self.fs = [Small(), Small()]
+    }
+}
+
+object Outer {
+    var inner: Rows
+    init() {
+        self.inner = Rows()
+    }
+}
+
+func add(var xs: [Int], v: Int) {
+    xs.push(v)
+}
+
+func inc(var k: Int) {
+    k = k + 1
+}
+
+func bump_cell(var c: Cell) {
+    c.n = c.n + 10
+}
+
+// the program of the issue
+func make_rows(n: Int) -> Rows {
+    var g = Rows()
+    for i in range(n) {
+        g.rows[0].push(i)
+    }
+    println("made {g.rows[0].len()}")
+    return g
+}
+
+// no loop, two elements, a copy taken after the calls
+func make_rows_straight() -> Rows {
+    var g = Rows()
+    g.rows[0].push(1)
+    g.rows[1].push(2)
+    g.rows[1].push(3)
+    val h = g.copy()
+    println("copy {h.rows[0].len()} {h.rows[1].len()}")
+    return g
+}
+
+// a local array, not a field
+func make_local(n: Int) -> [[Int]; 2] {
+    var rows: [[Int]; 2] = [[], []]
+    for i in range(n) {
+        rows[1].push(i)
+    }
+    return rows
+}
+
+// a method of the program on an element, a list in a field of an element
+func make_cells(n: Int) -> Cells {
+    var g = Cells()
+    for i in range(n) {
+        g.ps[1].bump()
+        g.ps[0].xs.push(i)
+    }
+    return g
+}
+
+func make_local_cells(n: Int) -> [Cell; 2] {
+    var ps: [Cell; 2] = [Cell(), Cell()]
+    for i in range(n) {
+        ps[1].bump()
+    }
+    return ps
+}
+
+// an array in an array
+func make_deep(n: Int) -> Deep {
+    var g = Deep()
+    for i in range(n) {
+        g.rows[1][0].push(i)
+    }
+    return g
+}
+
+// a bounded vector
+func make_bounded(n: Int) -> Bounded {
+    var g = Bounded()
+    for i in range(n) {
+        g.rows[1].push(i)
+    }
+    return g
+}
+
+// interface values held in the array
+func make_faces(n: Int) -> Faces {
+    var g = Faces()
+    for i in range(n) {
+        g.fs[1].grow()
+    }
+    return g
+}
+
+// the array two fields down
+func make_outer(n: Int) -> Outer {
+    var g = Outer()
+    for i in range(n) {
+        g.inner.rows[1].push(i)
+    }
+    return g
+}
+
+// the element, a field of the element and an Int element handed to a
+// `var` parameter
+func make_by_var(n: Int) -> Cells {
+    var g = Cells()
+    for i in range(n) {
+        bump_cell(g.ps[1])
+        inc(g.ks[2])
+        inc(g.ps[0].n)
+        add(g.ps[0].xs, i)
+    }
+    return g
+}
+
+func make_rows_by_var(n: Int) -> Rows {
+    var g = Rows()
+    for i in range(n) {
+        add(g.rows[0], i)
+    }
+    return g
+}
+
+func scenario() {
+    val a = make_rows(5)
+    println("rows {a.rows[0].len()} {a.rows[1].len()}")
+    val b = make_rows_straight()
+    println("straight {b.rows[0].len()} {b.rows[1].len()}")
+    val c = make_local(4)
+    println("local {c[0].len()} {c[1].len()}")
+    val d = make_cells(3)
+    println("cells {d.ps[1].n} {d.ps[1].xs.len()} {d.ps[0].xs.len()}")
+    val e = make_local_cells(3)
+    println("local cells {e[0].n} {e[1].n} {e[1].xs.len()}")
+    val f = make_deep(3)
+    println("deep {f.rows[1][0].len()} {f.rows[0][0].len()}")
+    val g = make_bounded(3)
+    println("bounded {g.rows[1].len()} {g.rows.len()}")
+    val h = make_faces(3)
+    println("faces {h.fs[0].size()} {h.fs[1].size()}")
+    val i = make_outer(2)
+    println("outer {i.inner.rows[1].len()}")
+    val j = make_by_var(3)
+    println("by var {j.ps[1].n} {j.ks[2]} {j.ps[0].n} {j.ps[0].xs.len()}")
+    val k = make_rows_by_var(3)
+    println("rows by var {k.rows[0].len()}")
+}
+
+func main() {
+    scenario()
+    println("live {made - dropped}")
+}

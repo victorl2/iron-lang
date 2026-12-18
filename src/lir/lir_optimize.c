@@ -1188,6 +1188,33 @@ static bool lir_vid_is_var_param(IronLIR_Func *fn, IronLIR_ValueId vid) {
     return fn->param_is_var[vid - 1];
 }
 
+/* A bounded vector is a value struct holding its elements inline, so an
+ * element of one in storage is storage too (unlike a dynamic list's
+ * elements, which live in a heap buffer every copy of the header shares). */
+static bool lir_vid_is_bvec(IronLIR_Func *fn, IronLIR_ValueId vid) {
+    if (vid == IRON_LIR_VALUE_INVALID || (ptrdiff_t)vid >= arrlen(fn->value_table)) return false;
+    IronLIR_Instr *in = fn->value_table[vid];
+    Iron_Type *t = in ? (in->kind == IRON_LIR_ALLOCA ? in->alloca.alloc_type : in->type) : NULL;
+    return t && t->kind == IRON_TYPE_ARRAY && (t->array.is_bounded || t->array.size >= 0);
+}
+
+/* An element write that changes the list value itself, not only memory
+ * its buffer points to: a bounded vector holds its elements inline, and
+ * an interface list (a split collection, #180) keeps its per-type counts
+ * and order inline and moves the element between its per-type arrays.
+ * `xs[i] = x` on either writes the slot at the root of the operand chain,
+ * like a field write: forwarding an earlier stored copy of the slot made
+ * the write land in that copy (#1242: the old element dropped by the
+ * write and again by the list's own drop). */
+static bool lir_set_index_writes_slot(IronLIR_Func *fn, IronLIR_ValueId vid) {
+    if (lir_vid_is_bvec(fn, vid)) return true;
+    if (vid == IRON_LIR_VALUE_INVALID || (ptrdiff_t)vid >= arrlen(fn->value_table)) return false;
+    IronLIR_Instr *in = fn->value_table[vid];
+    Iron_Type *t = in ? (in->kind == IRON_LIR_ALLOCA ? in->alloca.alloc_type : in->type) : NULL;
+    return t && t->kind == IRON_TYPE_ARRAY && !t->array.is_bounded && t->array.size < 0 &&
+           t->array.elem && t->array.elem->kind == IRON_TYPE_INTERFACE;
+}
+
 /* Copy Propagation: eliminate LOAD of single-store allocas.
  * For each alloca stored exactly once, replace all LOADs of that alloca
  * with the stored value, then rewrite all operands referencing the LOAD result. */
@@ -1215,6 +1242,20 @@ static IronLIR_ValueId lir_receiver_root_alloca(IronLIR_Func *fn, IronLIR_ValueI
             return vid;
         case IRON_LIR_LOAD:      vid = in->load.ptr;     break;
         case IRON_LIR_GET_FIELD: vid = in->field.object; break;
+        case IRON_LIR_GET_INDEX:
+            /* An element of an array of fixed size or of a bounded vector
+             * is inside the array's storage, and an element of a list of
+             * interface values is addressed through its list (as
+             * lir_storage_chain_root knows): `slot.rows[i].push(x)` changes
+             * the slot. An element of a dynamic list lives in the heap
+             * buffer every copy of the header shares. Without this step a
+             * later load of the slot was forwarded to the value stored
+             * before the call, and the object came back as it was before
+             * the pushes (#2322). */
+            if (!lir_set_index_writes_slot(fn, in->index.array))
+                return IRON_LIR_VALUE_INVALID;
+            vid = in->index.array;
+            break;
         case IRON_LIR_CAST: {
             /* The payload of a narrowed `T?` or interface binding is storage
              * inside the binding (`c.bump()` after `if c != null` renders
@@ -1245,33 +1286,6 @@ static IronLIR_ValueId lir_receiver_root_alloca(IronLIR_Func *fn, IronLIR_ValueI
  * the value-typed alloca it names. Returns that alloca, or INVALID when the
  * chain is rooted elsewhere (a pointer-shaped slot, a call result, a param).
  * *out_load receives the LOAD at the root. */
-/* A bounded vector is a value struct holding its elements inline, so an
- * element of one in storage is storage too (unlike a dynamic list's
- * elements, which live in a heap buffer every copy of the header shares). */
-static bool lir_vid_is_bvec(IronLIR_Func *fn, IronLIR_ValueId vid) {
-    if (vid == IRON_LIR_VALUE_INVALID || (ptrdiff_t)vid >= arrlen(fn->value_table)) return false;
-    IronLIR_Instr *in = fn->value_table[vid];
-    Iron_Type *t = in ? (in->kind == IRON_LIR_ALLOCA ? in->alloca.alloc_type : in->type) : NULL;
-    return t && t->kind == IRON_TYPE_ARRAY && t->array.is_bounded;
-}
-
-/* An element write that changes the list value itself, not only memory
- * its buffer points to: a bounded vector holds its elements inline, and
- * an interface list (a split collection, #180) keeps its per-type counts
- * and order inline and moves the element between its per-type arrays.
- * `xs[i] = x` on either writes the slot at the root of the operand chain,
- * like a field write: forwarding an earlier stored copy of the slot made
- * the write land in that copy (#1242: the old element dropped by the
- * write and again by the list's own drop). */
-static bool lir_set_index_writes_slot(IronLIR_Func *fn, IronLIR_ValueId vid) {
-    if (lir_vid_is_bvec(fn, vid)) return true;
-    if (vid == IRON_LIR_VALUE_INVALID || (ptrdiff_t)vid >= arrlen(fn->value_table)) return false;
-    IronLIR_Instr *in = fn->value_table[vid];
-    Iron_Type *t = in ? (in->kind == IRON_LIR_ALLOCA ? in->alloca.alloc_type : in->type) : NULL;
-    return t && t->kind == IRON_TYPE_ARRAY && !t->array.is_bounded && t->array.size < 0 &&
-           t->array.elem && t->array.elem->kind == IRON_TYPE_INTERFACE;
-}
-
 static IronLIR_ValueId lir_storage_chain_root(IronLIR_Func *fn, IronLIR_ValueId vid,
                                               IronLIR_ValueId *out_load) {
     for (int guard = 0; guard < 64; guard++) {
@@ -1559,6 +1573,12 @@ static bool run_copy_propagation(IronLIR_Module *module) {
                     for (int ai = 0; ai < in->call.arg_count; ai++) {
                         if (in->call.args_by_addr[ai]) {
                             if (store_info) hmdel(store_info, in->call.args[ai]);
+                            /* `f(slot.a[i])`: the callee writes inside the
+                             * slot at the root of the place. */
+                            IronLIR_ValueId root =
+                                lir_receiver_root_alloca(fn, in->call.args[ai]);
+                            if (store_info && root != IRON_LIR_VALUE_INVALID)
+                                hmdel(store_info, root);
                         }
                     }
                 }
@@ -1927,6 +1947,14 @@ static IronLIR_EscapeEntry *compute_escape_set(IronLIR_Func *fn) {
                     IronLIR_ValueId arg = in->call.args[ai];
                     ptrdiff_t idx = hmgeti(escaped, arg);
                     if (idx >= 0) escaped[idx].value = true;
+                    /* A place handed to a `var` parameter (`f(slot.a[i])`):
+                     * the callee writes inside the slot at its root. */
+                    if (in->call.args_by_addr && in->call.args_by_addr[ai]) {
+                        IronLIR_ValueId aroot = lir_receiver_root_alloca(fn, arg);
+                        ptrdiff_t ridx = aroot != IRON_LIR_VALUE_INVALID
+                                             ? hmgeti(escaped, aroot) : -1;
+                        if (ridx >= 0) escaped[ridx].value = true;
+                    }
                 }
                 /* Pointer-receiver call: the callee mutates the root slot of
                  * the receiver chain (`&(slot.a.b)`), so that slot escapes

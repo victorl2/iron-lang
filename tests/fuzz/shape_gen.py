@@ -51,7 +51,7 @@ SHAPES = ('scalar', 'list', 'map', 'opt', 'tuple', 'object', 'dropobj', 'enum', 
           'closure', 'shared', 'weak', 'sharedlist', 'generic', 'hkey', 'box', 'vec',
           'bvec')
 OPS = ('literal', 'destructure', 'match', 'dispatch', 'copy', 'move', 'drop', 'push',
-       'return', 'capture', 'defer', 'assign', 'held')
+       'return', 'capture', 'defer', 'assign', 'held', 'inplace')
 
 
 # the kind of the ill-typed variant that drops the annotation of a binding
@@ -102,6 +102,8 @@ class Gen:
         self.uses_generics = False
         # the random stream of the `held` probe (generate() sets it), or None
         self.held_rng = None
+        # likewise the stream of the `inplace` probe
+        self.inplace_rng = None
 
     # ------------------------------------------------------------ helpers
 
@@ -1740,6 +1742,111 @@ class Gen:
             out = [s1, s1]
         return Probe('held', [t], code, out, alts)
 
+    def p_inplace(self):
+        """A value changed where it is through a place that goes through an
+        element (#2322): a list inside a fixed array, a bounded vector or a
+        list, bare or in a field of an object (of an object), is pushed to
+        by a method call on the place or by a function that takes the place
+        as a `var` parameter, and a field of an element is assigned or
+        handed to a `var` parameter. The variable is then returned, or
+        printed where it is: it holds every change, and every object made
+        is dropped once."""
+        r = self.r
+        el = self.any_type(consumable=True, no_tup=True)
+        if self.has(el, 'Weak'):
+            # (the handle a weak one is made from is a local of the function
+            # the value is returned from)
+            raise Bail('weak')
+        lt = ('List', el)
+        if r.random() < 0.5:
+            inner, cell = lt, None
+        else:
+            cell = 'D' + str(len(self.objs) + 1)
+            self.objs[cell] = {'kind': 'drop', 'fields': [('var', lt), ('var', ('Int',))]}
+            inner = ('Obj', cell)
+        ck = r.choice(['Vec', 'Vec', 'BVec', 'BVec', 'List'])
+        ct = (ck, inner)
+        root, path = ct, ''
+        for _ in range(r.choice([0, 1, 1, 2])):
+            hn = 'D' + str(len(self.objs) + 1)
+            self.objs[hn] = {'kind': 'drop', 'fields': [('var', root), ('var', ('Int',))]}
+            root, path = ('Obj', hn), '.f0' + path
+        ts = self.syn(root)
+
+        def fresh_inner():
+            xs = ('List', [self.rand_val(el, 2) for _ in range(r.randint(0, 2))])
+            return xs if cell is None else ('O', [xs, r.choice(INTS)])
+
+        n = 2 if ck == 'Vec' else r.randint(1, 3)
+        elems = [fresh_inner() for _ in range(n)]
+        v = ({'Vec': 'V', 'BVec': 'U', 'List': 'List'}[ck], elems)
+        for _ in range(path.count('.f0')):
+            v = ('O', [v, r.choice(INTS)])
+
+        g = self.fresh('g')
+        body = []
+        body.append(f'var {g}: {ts} = {self.expr(root, v, body)}')
+        em = self.mang(el)
+        for _ in range(r.randint(1, 4)):
+            i = r.randrange(n)
+            place = f'{g}{path}[{i}]'
+            target = elems[i]
+            xs = target[1] if cell is None else target[1][0][1]
+            times = 1
+            lines = []
+            how = r.choice(['push', 'var list', 'var cell', 'field', 'var field'])
+            if cell is None and how in ('var cell', 'field', 'var field'):
+                how = r.choice(['push', 'var list'])
+            lp = place if cell is None else place + '.f0'
+            if r.random() < 0.3:
+                times = 2
+            if how in ('push', 'var list', 'var cell'):
+                nv = self.rand_val(el, 2)
+                e = self.expr(el, nv, lines)
+                for _ in range(times):
+                    xs.append(nv)
+            if how == 'push':
+                lines.append(f'{lp}.push({e})')
+            elif how == 'var list':
+                self.need('fn app_' + em,
+                          f'func app_{em}(var xs: {self.syn(lt)}, x: {self.syn(el)}) {{\n'
+                          f'    xs.push({self.consume("x", el)})\n}}')
+                lines.append(f'app_{em}({lp}, {e})')
+            elif how == 'var cell':
+                self.need('fn bump_' + cell,
+                          f'func bump_{cell}(var c: {cell}, x: {self.syn(el)}) {{\n'
+                          f'    c.f0.push({self.consume("x", el)})\n    c.f1 += 1\n}}')
+                lines.append(f'bump_{cell}({place}, {e})')
+                target[1][1] += times
+            elif how == 'field':
+                lines.append(f'{place}.f1 += 3')
+                target[1][1] += 3 * times
+            else:
+                self.need('fn inc', 'func inc(var k: Int) {\n    k += 1\n}')
+                lines.append(f'inc({place}.f1)')
+                target[1][1] += times
+            if times == 2:
+                lines = ['for j in range(2) {'] + ['    ' + l for l in lines] + ['}']
+            body += lines
+        sh = self.show_fn(root)
+        want = self.show(root, v)
+        if r.random() < 0.7:
+            f = self.fresh('mk')
+            if r.random() < 0.4:
+                body.append(f'println({sh}({g}))')
+                out = [want, want]
+            else:
+                out = [want]
+            body.append(f'return {g}')
+            self.need('fn ' + f, f'func {f}() -> {ts} {{\n' +
+                      '\n'.join('    ' + l for l in body) + '\n}')
+            w = self.fresh('w')
+            code = [f'val {w} = {f}()', f'println({sh}({w}))']
+        else:
+            code = body + [f'println({sh}({g}))']
+            out = [want]
+        return Probe('inplace', [root], code, out)
+
     def program(self, nprobes=None, only=None):
         r = self.r
         kinds = [(k, w) for k, w in self.KINDS if only is None or k in only]
@@ -1774,6 +1881,22 @@ class Gen:
             self.r = hr
             try:
                 p = self.p_held()
+                p.name = f'probe{len(self.probes) + 1}'
+                self.probes.append(p)
+            except (Bail, RecursionError):
+                (self.objs, self.enums, self.ifaces, self.decls, self.shows, self.k,
+                 self.uses_generics) = keep
+            finally:
+                self.r = r
+        # The `inplace` probe likewise, after it (#2322).
+        ir = self.inplace_rng
+        if ir is not None and (only is None or 'inplace' in only) and (
+                not kinds or ir.random() < 0.5):
+            keep = (dict(self.objs), dict(self.enums), dict(self.ifaces), dict(self.decls),
+                    set(self.shows), self.k, self.uses_generics)
+            self.r = ir
+            try:
+                p = self.p_inplace()
                 p.name = f'probe{len(self.probes) + 1}'
                 self.probes.append(p)
             except (Bail, RecursionError):
@@ -1833,6 +1956,7 @@ def generate(seed, maxdepth=3, nprobes=None, only=None):
     for attempt in range(50):
         g = Gen(random.Random(f'shapes-{seed}-{maxdepth}-{attempt}'), maxdepth)
         g.held_rng = random.Random(f'shapes-held-{seed}-{maxdepth}-{attempt}')
+        g.inplace_rng = random.Random(f'shapes-inplace-{seed}-{maxdepth}-{attempt}')
         try:
             g.program(nprobes, only)
         except (Bail, RecursionError):

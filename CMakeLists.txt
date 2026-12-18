@@ -3469,6 +3469,16 @@ if(Python3_EXECUTABLE)
                 $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
         set_tests_properties(test_match_value PROPERTIES
             LABELS "integration" TIMEOUT 600 PASS_REGULAR_EXPRESSION "match_value OK")
+        # An element of an array of fixed size or of a bounded vector handed
+        # by address (a `var` parameter, a receiver that is changed) has its
+        # index checked in every build (#2322).
+        add_test(NAME test_element_place_bounds
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/element_place_bounds.sh
+                $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}
+                ${CMAKE_BINARY_DIR}/element_place_bounds)
+        set_tests_properties(test_element_place_bounds PROPERTIES
+            LABELS "integration;codegen" TIMEOUT 600
+            PASS_REGULAR_EXPRESSION "element_place_bounds OK")
         # String and the views under the failure convention: positions and
         # ranges at their ends, the Int? of index_of, byte_at_or, and a
         # panic with the Iron line for every position, range, count and

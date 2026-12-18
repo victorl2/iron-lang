@@ -1,0 +1,75 @@
+// #2322: a field of a narrowed optional handed to a `var` parameter. With
+// the calls not written inline (IRON_LIR_SKIP=emitinline) the function wrote
+// into a copy of the payload, because the variable was not kept in storage.
+object P {
+    var n: Int
+    var m: Int
+    init(n: Int) {
+        self.n = n
+        self.m = 0
+    }
+}
+func inc(var k: Int) { k = k + 1 }
+func setp(var p: P) { p = P(50) }
+func v1() -> Int {
+    var o: P? = P(1)
+    if o != null {
+        inc(o.n)
+        inc(o.n)
+    }
+    var r = 0
+    if o != null { r = o.n }
+    return r
+}
+func v2() -> Int {
+    var o: P? = P(1)
+    var s = 0
+    if o != null {
+        inc(o.n)
+        val a = o.n
+        inc(o.n)
+        inc(o.m)
+        s = a * 100 + o.n * 10 + o.m
+    }
+    return s
+}
+func v3(c: Int) -> Int {
+    var o: P? = null
+    if c > 0 { o = P(c) }
+    var s = 0
+    for i in range(3) {
+        if o != null {
+            inc(o.n)
+            s = s + o.n
+        }
+    }
+    if o != null { s = s * 100 + o.n }
+    return s
+}
+func v4() -> Int {
+    var o: P? = P(1)
+    if o != null {
+        setp(o)
+        inc(o.n)
+    }
+    var r = 0
+    if o != null { r = o.n }
+    return r
+}
+func v5() -> Int {
+    var k: Int? = 5
+    if k != null {
+        inc(k)
+        inc(k)
+    }
+    var r = 0
+    if k != null { r = k }
+    return r
+}
+func main() {
+    println("v1 {v1()}")
+    println("v2 {v2()}")
+    println("v3 {v3(1)}")
+    println("v4 {v4()}")
+    println("v5 {v5()}")
+}

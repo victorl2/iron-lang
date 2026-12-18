@@ -1,0 +1,7 @@
+field: copy 0 variable 1
+field of a field: copy 0 variable 1
+object in a field: copy 0 variable 7
+assignment: copy 0 variable 1
+round 0: copy 0 variable 1
+round 1: copy 1 variable 2
+round 2: copy 2 variable 3

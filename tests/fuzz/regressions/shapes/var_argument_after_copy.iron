@@ -1,0 +1,50 @@
+// #2322: a field of a variable handed to a `var` parameter after the
+// variable was copied. The variable was not kept in storage, so the
+// function wrote into the value it was stored from, which the copy still
+// shared: the copy changed with the variable in an optimized build.
+object P {
+    var n: Int
+    init(n: Int) {
+        self.n = n
+    }
+}
+
+object Q {
+    var p: P
+    init() {
+        self.p = P(0)
+    }
+}
+
+func inc(var k: Int) {
+    k = k + 1
+}
+
+func setp(var p: P) {
+    p = P(7)
+}
+
+func main() {
+    var g = P(0)
+    val h = g
+    inc(g.n)
+    println("field: copy {h.n} variable {g.n}")
+    var q = Q()
+    val r = q
+    inc(q.p.n)
+    println("field of a field: copy {r.p.n} variable {q.p.n}")
+    var q2 = Q()
+    val r2 = q2
+    setp(q2.p)
+    println("object in a field: copy {r2.p.n} variable {q2.p.n}")
+    var g3 = P(0)
+    val h3 = g3
+    g3.n += 1
+    println("assignment: copy {h3.n} variable {g3.n}")
+    var g4 = P(0)
+    for i in range(3) {
+        val before = g4
+        inc(g4.n)
+        println("round {i}: copy {before.n} variable {g4.n}")
+    }
+}
