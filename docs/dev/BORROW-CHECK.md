@@ -2920,9 +2920,11 @@ prints what a parameter sees after the receiver changed, so a change of
 the calling convention fails a test before it makes the rule wrong, and
 `test_borrow_tsan` runs it.
 
-**What is never copied.** A value that is or holds a `nocopy` value
-(`iron_type_nocopy_part`) is given by address whatever the parameter
-says, and a view is the place it is of, so neither starts a copy
+**What is never copied.** A value that the calling convention lends
+(`iron_type_lent_part`: it is or holds a `nocopy` value, a lock or a
+channel; an interface value whose implementor is one does not count,
+the compiled call copies the struct around it) is given by address
+whatever the parameter says, and a view is the place it is of, so neither starts a copy
 (`turn_ref_root`). A pointer argument is the place it was given the
 address of; when the function reads the pointee into a parameter of its
 own callee, that callee's copy counts.
@@ -2931,9 +2933,15 @@ own callee, that callee's copy counts.
 element the turns write is apart from it only when the element owns no
 storage: `self.rows[i] = o.rows[0]` with rows of `[Int]` copies a list
 another turn is replacing. So a use that ends at or under the written
-element, of a type that owns storage (`owns`), reaches it even from a
-copy, and so does a use that leaves its copy by a heap step below the
-end of the written path. `len()` reads no element and stays apart.
+element, of a type that owns storage outside its bytes (`owns`: a list,
+a map or a set at any depth of object fields, an interface value in it,
+whose object the copy shares, or a part that is never copied), reaches
+it even from a copy, and so does a use that leaves its copy by a heap step below the
+end of the written path. `len()` reads no element and stays apart. A string, an optional
+list, an enum payload and a fixed array of lists in the element are
+copied with it by the compiled call (measured for an element, `get(k)`
+and an element of a global: no report in 3 ThreadSanitizer runs of 48
+programs), so they are not `owns`.
 
 **Places through calls.** `xs.get(k)` is `xs[k]` with its literal kept,
 also in the middle of a place (`rows.get(1).xs`); a slice or `as_view`
@@ -2973,7 +2981,9 @@ array of lists or strings, whose assignment copies the whole array
 (#2418). One over-rejection is known: an argument whose type holds a
 fixed array or a bounded vector of values that own storage is copied in
 depth by the compiled call for some arguments and not for others, and
-the rule takes it as shared (#2430).
+the rule takes it as shared (#2430). Two more: the copy handed whole to
+a function that reads only its plain fields, and an interface value
+given directly from a list of them, which the call pins (#2443).
 
 ### The turns of a parallel `for` in every build (#2216, #2214, #2301)
 
