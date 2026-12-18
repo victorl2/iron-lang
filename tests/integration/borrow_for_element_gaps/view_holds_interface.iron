@@ -1,0 +1,46 @@
+-- B3 (#1538), not followed: the element is replaced by a function value
+-- read out of a field (#1740) under a loop over a view of the list, and
+-- the element holds an interface value. The round of a loop over a list
+-- holds the place of such a part (#2326); a view pins nothing, the list
+-- under it may move (#2204), and an address in it cannot be held: the
+-- variable is not kept and reads freed memory (#2357).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape {
+    readonly func label() -> String
+}
+object Circle impl Shape {
+    val tag: String
+    readonly func label() -> String { return self.tag }
+}
+object Holder {
+    var shape: Shape
+    var note: String
+    init(i: Int) {
+        self.shape = Circle(name(i))
+        self.note = name(i + 10)
+    }
+}
+object Store {
+    var xs: [Holder]
+    var hook: func() -> Void
+    init() {
+        self.xs = [Holder(1), Holder(2)]
+        self.hook = func() {}
+    }
+    func run() {
+        for x in self.xs.view() {
+            self.hook()
+            println("{x.shape.label().upper()} {x.note}")
+        }
+    }
+}
+var store = Store()
+func chg() {
+    store.xs[0] = Holder(8)
+    store.xs[1] = Holder(9)
+}
+//iron:borrow
+func main() {
+    store.hook = chg
+    store.run()
+}

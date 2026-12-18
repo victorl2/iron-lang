@@ -1,8 +1,8 @@
 -- B3 (#1538), not followed: the element is replaced by a function value
 -- read out of a field, which the rule cannot name (#1740), and the element
--- holds an interface value, which the round does not keep: it cannot be
--- copied without running the implementor's code, and a pin would stop a
--- round whose operand is held by its place (#2326).
+-- holds an interface value. The round keeps what the element owns and
+-- holds the place of the interface value (#2326), so the variable reads
+-- the value the element had and the program runs clean.
 func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 interface Shape {
     readonly func label() -> String

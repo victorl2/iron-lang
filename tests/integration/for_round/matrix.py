@@ -41,7 +41,9 @@ builds each in the default mode and runs it under valgrind. A program
   - is stopped by the pin ("list changed while a pointer to one of its
     elements is in use") where the change frees or moves a buffer the
     variable may read: the element of the round under way is, or owns, a
-    list, a map or a set and is replaced, or its map is grown.
+    list, a map or a set and is replaced, or its map is grown; or by
+    "take() of a value that is in use" where the change moves a part the
+    round holds by its place out of the element (#2326).
 
   matrix.py IRONC WORKDIR [-j N] [--list] [--only SUBSTRING] [--stride N]
             [--expect-unkept]
@@ -56,6 +58,8 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 
 PIN = 'list changed while a pointer to one of its elements is in use'
+# A part the round holds by its place cannot be moved out of it (#2326).
+TAKEN = 'take() of a value that is in use'
 
 
 def name_len(i):
@@ -70,6 +74,63 @@ def name_len(i):
 # of that element becomes that of id v; 'behind' the same, and the variable
 # of the round under way sees it (it reads through a buffer it shares with
 # the element); 'stop' the pin stops the program.
+# The reads of the kinds of #2326 go through the bytes of each String
+# (`upper()`), so a String that was freed is a memory error under valgrind
+# and not only a wrong value: `len()` reads the value alone.
+SHAPES = '''interface Shape {
+    readonly func size() -> Int
+    func rename(s: String)
+}
+object Circle impl Shape {
+    var tag: String
+    init(s: String) { self.tag = s }
+    readonly func size() -> Int { return self.tag.upper().len() }
+    func rename(s: String) { self.tag = s }
+}
+object Wide impl Shape {
+    var tag: String
+    var a: Int
+    var b: Int
+    var c: Int
+    var d: Int
+    var e: Int
+    var f: Int
+    var g: Int
+    var h: Int
+    var i: Int
+    var j: Int
+    var k: Int
+    var l: Int
+    init(s: String) {
+        self.tag = s
+        self.a = 0
+        self.b = 0
+        self.c = 0
+        self.d = 0
+        self.e = 0
+        self.f = 0
+        self.g = 0
+        self.h = 0
+        self.i = 0
+        self.j = 0
+        self.k = 0
+        self.l = 0
+    }
+    readonly func size() -> Int { return self.tag.upper().len() }
+    func rename(s: String) { self.tag = s }
+}
+'''
+
+TREE = '''enum Tree { Leaf(String), Fork(Tree, Tree) }
+func tl(t: Tree) -> Int {
+    match t {
+        Tree.Leaf(s) -> { return s.upper().len() }
+        Tree.Fork(l, r) -> { return tl(l) + tl(r) }
+    }
+}
+func pair(i: Int) -> Tree { return Tree.Fork(Tree.Leaf(name(i)), Tree.Leaf(name(i * 100))) }
+'''
+
 KINDS = {
     'str': ('', 'String', 'name({i})', 'x.len()', name_len,
             {'elem': ('{at} = name({v})', 'new')}),
@@ -169,6 +230,156 @@ func grow(var m: Map[Int, Int]) {
     'listel': ('', '[String]', '[name({i}), name({i})]', 'x[0].len()', name_len,
                {'elem': ('{at} = [name({v}), name({v})]', 'stop'),
                 'cell': ('{at}[0] = name({v})', 'behind')}),
+    # An element kept by what it owns that holds, in its own bytes, an
+    # interface value or an enum whose copy makes another value (#2326):
+    # the round holds the place of that part, so a value replaced there is
+    # released when the round ends. Added after the kinds above, so the
+    # programs --stride picked before are the same.
+    'holder': (SHAPES + '''object Holder {
+    var shape: Shape
+    var note: String
+    var n: Int
+    init(i: Int) {
+        self.shape = Circle(name(i))
+        self.note = name(i + 1)
+        self.n = i
+    }
+}
+''', 'Holder', 'Holder({i})', 'x.shape.size() * 1000 + x.note.upper().len() + x.n',
+               lambda i: name_len(i) * 1000 + name_len(i + 1) + i,
+               {'elem': ('{at} = Holder({v})', 'new'),
+                'shape': ('{at}.shape = Circle(name({v}))', 'part'),
+                'other': ('{at}.shape = Wide(name({v}))', 'part'),
+                'inside': ('{at}.shape.rename(name({v}))', 'part')}),
+    # Two implementors are alive (`spare`), so the large one is kept behind
+    # a pointer: a change of the value where it is ('inside') is behind a
+    # cell the variable shares with the element and is what the variable
+    # reads, as for a list the element owns. With one implementor alive
+    # ('holder', 'inside') the value lies in the element's bytes and the
+    # variable reads what it had.
+    'wide': (SHAPES + '''object Holder {
+    var shape: Shape
+    var n: Int
+    init(i: Int) {
+        self.shape = Wide(name(i))
+        self.n = i
+    }
+}
+var spare: Shape = Circle(name(0))
+''', 'Holder', 'Holder({i})', 'x.shape.size() * 1000 + x.n', lambda i: name_len(i) * 1000 + i,
+             {'elem': ('{at} = Holder({v})', 'new'),
+              'shape': ('{at}.shape = Wide(name({v}))', 'part'),
+              'other': ('{at}.shape = Circle(name({v}))', 'part'),
+              'inside': ('{at}.shape.rename(name({v}))', 'behind')}),
+    'optshape': (SHAPES + '''object Holder {
+    var shape: Shape?
+    var n: Int
+    init(i: Int) {
+        self.shape = Circle(name(i))
+        self.n = i
+    }
+}
+func osz(s: Shape?) -> Int {
+    if s != null { return s.size() }
+    return 0
+}
+''', 'Holder', 'Holder({i})', 'osz(x.shape) * 1000 + x.n', lambda i: name_len(i) * 1000 + i,
+                 {'elem': ('{at} = Holder({v})', 'new'),
+                  'shape': ('{at}.shape = Circle(name({v}))', 'part'),
+                  'null': ('{at}.shape = null', 'part'),
+                  'take': ('val got = {at}.shape.take()', 'stop')}),
+    'vecshape': (SHAPES + '''object Holder {
+    var shapes: [Shape; 2]
+    var n: Int
+    init(i: Int) {
+        self.shapes = [Circle(name(i)), Wide(name(i))]
+        self.n = i
+    }
+}
+''', 'Holder', 'Holder({i})', '(x.shapes[0].size() + x.shapes[1].size()) * 500 + x.n',
+                 lambda i: name_len(i) * 1000 + i,
+                 {'elem': ('{at} = Holder({v})', 'new'),
+                  'slot': ('{at}.shapes[1] = Circle(name({v}))', 'part')}),
+    'shapes': (SHAPES + '''object Holder {
+    var shapes: [Shape]
+    var n: Int
+    init(i: Int) {
+        self.shapes = [Circle(name(i)), Wide(name(i))]
+        self.n = i
+    }
+}
+''', 'Holder', 'Holder({i})', 'x.shapes[0].size() * 1000 + x.n', lambda i: name_len(i) * 1000 + i,
+               {'elem': ('{at} = Holder({v})', 'stop')}),
+    'item': ('''var pins: Int = 0
+object Pin {
+    var label: String
+    init(i: Int) { self.label = name(i) }
+    drop { pins = pins + 1 }
+}
+enum Item { Empty, One(Pin) }
+func ilen(it: Item) -> Int {
+    match it {
+        Item.One(p) -> { return p.label.upper().len() }
+        Item.Empty -> { return 0 }
+    }
+}
+''', 'Item', 'Item.One(Pin({i}))', 'ilen(x)', name_len,
+             {'elem': ('{at} = Item.One(Pin({v}))', 'new'),
+              'empty': ('{at} = Item.Empty', 'null')}),
+    'bag': ('''enum Bag { Nothing, Some([String]) }
+func blen(b: Bag) -> Int {
+    match b {
+        Bag.Some(xs) -> { return xs[0].upper().len() }
+        Bag.Nothing -> { return 0 }
+    }
+}
+''', 'Bag', 'Bag.Some([name({i}), name({i})])', 'blen(x)', name_len,
+            {'elem': ('{at} = Bag.Some([name({v})])', 'new'),
+             'nothing': ('{at} = Bag.Nothing', 'null')}),
+    'node': (TREE + '''var nodes: Int = 0
+object Node {
+    var t: Tree
+    var n: Int
+    init(i: Int) {
+        self.t = pair(i)
+        self.n = i
+    }
+    drop { nodes = nodes + 1 }
+}
+''', 'Node', 'Node({i})', 'tl(x.t) * 1000 + x.n', lambda i: (name_len(i) + name_len(i * 100)) * 1000 + i,
+             {'elem': ('{at} = Node({v})', 'new'),
+              'tree': ('{at}.t = Tree.Leaf(name({v}))', 'part')}),
+    'ledger': (TREE + '''object Ledger {
+    var t: Tree
+    var fills: [Int]
+    init(i: Int) {
+        self.t = pair(i)
+        self.fills = [i, i + 1]
+    }
+}
+''', 'Ledger', 'Ledger({i})', 'tl(x.t) * 1000 + x.fills[0]',
+               lambda i: (name_len(i) + name_len(i * 100)) * 1000 + i,
+               {'elem': ('{at} = Ledger({v})', 'stop'),
+                'tree': ('{at}.t = Tree.Leaf(name({v}))', 'part'),
+                'cell': ('{at}.fills[0] = {v}', 'behind')}),
+}
+
+# What an element reads after a part of it was replaced with the new id
+# `v` (effect 'part'), `base` being the id the rest of it still has.
+PARTS = {
+    ('holder', 'shape'): lambda v, base: name_len(v) * 1000 + name_len(base + 1) + base,
+    ('holder', 'other'): lambda v, base: name_len(v) * 1000 + name_len(base + 1) + base,
+    ('holder', 'inside'): lambda v, base: name_len(v) * 1000 + name_len(base + 1) + base,
+    ('wide', 'shape'): lambda v, base: name_len(v) * 1000 + base,
+    ('wide', 'other'): lambda v, base: name_len(v) * 1000 + base,
+    ('wide', 'inside'): lambda v, base: name_len(v) * 1000 + base,
+    ('optshape', 'shape'): lambda v, base: name_len(v) * 1000 + base,
+    ('optshape', 'null'): lambda v, base: base,
+    ('optshape', 'take'): lambda v, base: base,
+    ('vecshape', 'slot'): lambda v, base: (name_len(base) + name_len(v)) * 500 + base,
+    ('node', 'tree'): lambda v, base: name_len(v) * 1000 + base,
+    ('ledger', 'tree'): lambda v, base: name_len(v) * 1000 + base,
+    ('ledger', 'cell'): lambda v, base: (name_len(base) + name_len(base * 100)) * 1000 + v,
 }
 
 PLACES = ('self', 'handle', 'param', 'byvalue', 'local', 'localview')
@@ -262,7 +473,7 @@ def expected(kind, change, target, exit_, place='self'):
         # the pin is on what the variable of the round under way reads
         if target == 'own':
             return None
-        effect = 'none' if change == 'grow' else 'new'
+        effect = {'grow': 'none', 'take': 'part'}.get(change, 'new')
     # each element: (id its read is modelled by, variant)
     state = [(i + 1, 'whole') for i in range(N)]
 
@@ -274,6 +485,9 @@ def expected(kind, change, target, exit_, place='self'):
             return name_len(i)
         if variant == 'sym':     # Order.sym replaced: fills[0] is the old one
             return name_len(i[0]) * 1000 + i[1]
+        if variant in ('part', 'behind') and (kind, change) in PARTS:
+            return PARTS[(kind, change)](i[0] if variant == 'part' else i[1],
+                                         i[1] if variant == 'part' else i[0])
         if variant == 'behind':  # the part behind the buffer is the new id
             if kind in ('order', 'book'):
                 return name_len(i[0]) * 1000 + i[1]
@@ -294,8 +508,8 @@ def expected(kind, change, target, exit_, place='self'):
         if effect in ('new', 'leaf', 'null'):
             state[t] = (v, {'new': 'whole'}.get(effect, effect))
             drops += 1
-        elif effect == 'sym':
-            state[t] = ((v, base), 'sym')
+        elif effect in ('sym', 'part'):
+            state[t] = ((v, base), effect)
         elif effect == 'behind':
             state[t] = ((base, v), 'behind')
         # the variable reads the element as it was when the round started,
@@ -361,7 +575,7 @@ def run_one(ironc, work, case, expect_unkept):
     if 'Invalid ' in p.stderr or 'definitely lost' in p.stderr or p.returncode == 77:
         bad = 'memory error:\n' + p.stderr[:900]
     elif want is None:
-        if not (p.returncode in (134, -6) and PIN in p.stderr):
+        if not (p.returncode in (134, -6) and (TAKEN if change == 'take' else PIN) in p.stderr):
             bad = f'expected the pin to stop it (exit {p.returncode}):\n{p.stdout[-300:]}{p.stderr[:600]}'
     elif p.returncode != 0:
         bad = f'exit {p.returncode}:\n{p.stderr[:900]}'

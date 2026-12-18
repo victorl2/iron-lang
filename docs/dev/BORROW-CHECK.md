@@ -3492,22 +3492,83 @@ has to grow the table, as it did before the round kept anything. A list
 keeps the pin it always had: `remove`, `pop`, `insert` and `clear` leave
 a header that names slots whose values moved or were released.
 
-Not kept: an element that holds an interface value anywhere, and one kept
-by what it owns with a part in its own bytes that is an enum whose copy
-is not a count (`round_part_held_by_place`): a part of it lent to a call
-or matched in the round is held by its place, which parks what is
-released there and frees it when the call or the arm ends, under the
-round's pin on the same buffers, and a round that ran before would stop
-(`operand_kept/kept_interface_in_element.iron`,
-`kept_carried_for_variable.iron`). These still read freed memory (#2326;
-`borrow_for_element_gaps/function_value_holds_interface.iron`,
-`function_value_enum_block_payload.iron`). Also not kept: a loop over a
+*Parts held by their place (#2326).* An element kept by what it owns may
+hold, in its own bytes (a field, an element of a tuple, the value of an
+optional, an element of a fixed array or a bounded vector kept in a
+field), an interface value or an enum whose copy is not a count (a
+recursive enum, one with a list payload, one whose payload has a `drop`
+or `copy` block); the element can be such an enum itself, when it is not
+copied for the round (its copy or its drop would run a block). A part of that
+kind lent to a call or matched in the round is held by its place, which
+parks what is released there and frees it when the call or the arm ends:
+inside the round, under the round's pins on the buffers and cells of that
+same value, so a round that ran before stopped at its own pin when the
+keep was first tried (`operand_kept/kept_interface_in_element.iron`,
+`kept_carried_for_variable.iron`), and such elements were left unkept and
+read freed memory. The round now holds the place of every such part
+itself (`$parts_hold(slot, list, index)` after `$lent_pin_round`, ended by
+`$parts_unhold(slot)` after `$lent_unpin_round`). The parked value is
+shared by every hold of the place and released by the last of them to
+end (`iron_heap_track.c`), which is the round's: a call or an arm inside
+the round frees nothing, and the value is dropped, with its `drop`
+blocks, when the round ends and nothing of it is pinned any more.
+
+`emit_parts_holds` (`emit_helpers.c`) walks the type of the element and
+writes one `iron_match_hold` for each part, from the bytes in the round's
+slot: the slot says which parts there are (an optional that has a value,
+the length of a vector) at the start and at the end, and the address of
+the part in the slot is the key of its hold. The walk goes through
+objects, tuples, optionals and vectors and stops at what is not in the
+element's own bytes (a list, a map, a set, a box) and at each part it
+holds, whose drop is the one that parks. `round_parts_held_by_place`
+(`hir_to_lir.c`) asks for the holds by the same walk and gives the
+variable no keep at all where a part may lie where the walk does not go.
+The address held is the one the loop read the element at: the loop's own
+list value and counter, in the buffer the loop has pinned, which neither
+moves nor is freed while the loop runs. A list of objects kept in columns
+(`layout: soa`) has each member of the element in its column, and the
+hold of a member is on `Iron_List_<T>_field_<member>(list, index)`, which
+answers for either layout; `@_moved` carries the holds along when the
+element is replaced, as for the hold of an operand (#2020).
+
+A list of interface values that the element owns is behind a buffer of
+its own: it is pinned as a whole by the registry of its columns, as a
+list lent to an operation is, and the variable reads it where it is.
+
+A call in the round that is lent an interface part of the variable by
+value, with the hold that yields the value the callee is given (#2088),
+takes the bytes of its key from the variable and not from the place
+(`IronLIR_Instr.call.hold_key_round`, the number of the keep of the
+round, set back to 0 by `iron_lir_prune_round_keeps` where it takes that
+keep out). The place holds whatever the element holds by now, and the
+callee was given the place's value whenever the interface had an
+implementor kept behind a pointer and the variable's value otherwise; the
+variable reads the value the element had when the round started, and so
+does a callee given a part of it.
+
+Cost of the holds, in instructions per round (callgrind, release build,
+200,000 rounds whose body calls a function that may replace the element,
+with the compiler before this change and after): an element that is an
+object with one interface field, 37 before and 234 after; an element with
+one field that is an enum whose copy is not a count, 19 before and 142
+after. The rounds that paid nothing before read freed memory. A round in
+which nothing changes shared state loses the keep and its holds
+(`iron_lir_prune_round_keeps`) and pays nothing.
+
+Not kept, and still reading freed memory: the variable of a loop over a
+view whose element has such a part
+(`borrow_for_element_gaps/view_holds_interface.iron`, #2357): a view
+pins nothing and the list under it may move (#2204), so no address in it
+can be held. Also not kept: a loop over a
 temporary (the loop's own); a loop over an array
 of fixed size or a bounded vector, whose copy of the array owns nothing
 yet (#2136, second half: `for_element_bounded*`, `for_element_fixed_array*`,
 `for_element_by_bounded_callee`, `for_element_by_fixed_callee` still read
 freed memory); a value that holds a lock, a channel or a file, which the
-operand keep leaves out as well. An interface value out of a list of
+operand keep leaves out as well, and with them, since `hold_kind` asks
+`iron_type_nocopy_part`, every value that holds a `Box` or a `nocopy`
+object and every interface value with such an implementor, which still
+read freed memory (#2360). An interface value out of a list of
 interface values is not kept here: the loop holds it by its entry in the
 order of the list (#2218, `$round_hold`; `for_element_iface`).
 
@@ -3607,10 +3668,17 @@ a map or a set), 8 still read freed memory (the kinds not kept, and
 `for_element_by_view_grows`, where the list moves under a view), and
 `for_element_view_mut_val` no longer reads freed memory and shows the
 leak of #2296. Of the gaps in `borrow_for_element_gaps/`, `view_var`
-runs clean though the checker accepts it, and
-`function_value_field_list`, the program of #2287, moved to
-`borrow_accept/`; `view_bytes`, `bounded_drained_by_interface` and the
-two fixtures of #2326 still read freed memory.
+runs clean though the checker accepts it, and so do the two fixtures of
+#2326 (`function_value_holds_interface`,
+`function_value_enum_block_payload`); `function_value_field_list`, the
+program of #2287, moved to `borrow_accept/`; `view_bytes`,
+`bounded_drained_by_interface` and `view_holds_interface` (#2357) still
+read freed memory.
+`borrow_accept/for_round_held_parts.iron` is the element of #2326 (an
+interface value, an optional one, two in a vector and a recursive enum in
+one object; an enum with a `drop` block in its payload; an enum with a
+list payload) replaced as a whole, part by part, where it is, in a call
+that was lent the part and in an arm that matched it.
 `borrow_accept/for_round_keep.iron` is the
 program of #2287 with the list behind `self`, a handle in a field and a
 `var` parameter, for Strings, objects of Strings, handles, optionals and
