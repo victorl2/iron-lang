@@ -2310,7 +2310,8 @@ static bool round_part_held_by_place(HIR_to_LIR_Ctx *ctx, const Iron_Type *t, in
  * a value that owns nothing; and what an operand lent by value is not kept
  * for either (operand_hold_kind): a value that holds a lock, a channel or
  * a file, and an interface value kept in the column of its implementor,
- * which has no one address to hold (#2033, #2218); and a value kept by
+ * which has no one address to hold (#2033; the loop holds it itself,
+ * #2218); and a value kept by
  * what it owns that holds an interface value or an enum whose copy makes
  * another value (round_part_held_by_place). */
 static void keep_for_round(HIR_to_LIR_Ctx *ctx, IronHIR_VarId vid, IronLIR_ValueId var_alloca,
@@ -2330,7 +2331,8 @@ static void keep_for_round(HIR_to_LIR_Ctx *ctx, IronHIR_VarId vid, IronLIR_Value
     /* An element of a list of interface values is held for an operation by
      * a hold of the whole list (#2033), under which a push that moves
      * nothing stops as well (#2310): held for a round, it would stop loops
-     * that run today. Its variable is not kept here (#2218). */
+     * that run today. Its variable is not kept here: the loop holds it by
+     * its entry in the order of the list (#2218). */
     if (place != var && operand_split_element(place)) return;
     /* The element of a list that is a part of a `val` of the function
      * (place_is_private, which for_element_note asked of the list, and
@@ -8827,8 +8829,10 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
         hmput(ctx->var_scope_map, stmt->for_loop.var_id, cur_scope_id(ctx));
         int for_base_depth = ctx->defer_depth;
         /* The element is kept for the round where the round may run code
-         * that replaces it (keep_for_round). */
-        if (!blocks && iter_scope_depth == 0 && arrlen(iter_temps) == 0 && source && source->type &&
+         * that replaces it (keep_for_round); an interface value in a list
+         * of interface values is held above (#2218). */
+        if (!blocks && !keep_round && iter_scope_depth == 0 && arrlen(iter_temps) == 0 && source &&
+            source->type &&
             (iter_is_view || (source->type->kind == IRON_TYPE_ARRAY && source->type->array.size < 0 &&
                               !source->type->array.is_bounded)))
             keep_for_round(ctx, stmt->for_loop.var_id, var_alloca, elem_val, elem_type, span);

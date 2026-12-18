@@ -5724,9 +5724,8 @@ or a foreign function, a function that itself assigns a global, a field
 or an element of something it did not create, or that makes such an
 assignment itself. Every other loop compiles to the code it compiled to
 before. Not kept yet: the variable of a loop over an array of fixed size
-or a bounded vector, an interface value in a list of interface values,
-and an element that holds an interface value or is an enum whose payload
-has a `drop` or `copy` block.
+or a bounded vector, and an element that holds an interface value or is
+an enum whose payload has a `drop` or `copy` block.
 <!-- /unreleased -->
 
 A list inside an element of another list or of an array (`rows[i]`,

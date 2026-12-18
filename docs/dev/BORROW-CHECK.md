@@ -3506,9 +3506,10 @@ temporary (the loop's own); a loop over an array
 of fixed size or a bounded vector, whose copy of the array owns nothing
 yet (#2136, second half: `for_element_bounded*`, `for_element_fixed_array*`,
 `for_element_by_bounded_callee`, `for_element_by_fixed_callee` still read
-freed memory); an interface value out of a list of interface values
-(#2033: `for_element_iface`); a value that holds a lock, a channel or a
-file, which the operand keep leaves out as well.
+freed memory); a value that holds a lock, a channel or a file, which the
+operand keep leaves out as well. An interface value out of a list of
+interface values is not kept here: the loop holds it by its entry in the
+order of the list (#2218, `$round_hold`; `for_element_iface`).
 
 *Which rounds pay.* Every loop over a list or a view whose element owns
 memory gets the keep where it is lowered, and each instruction of a keep
@@ -3600,9 +3601,9 @@ only `--no-borrow-check` builds.
 The checker's rule is unchanged: E0377 does not wait for the variable to
 be read again, and the fixtures of `compile_fail/borrow/for_element_*`
 are rejected as before. What changed is what they do when built without
-the rule (`borrow_for_element_memcheck.sh`): of 72, 53 run clean under
+the rule (`borrow_for_element_memcheck.sh`): of 72, 54 run clean under
 valgrind with leak checking, 9 stop at the pin (the element owns a list,
-a map or a set), 9 still read freed memory (the kinds not kept, and
+a map or a set), 8 still read freed memory (the kinds not kept, and
 `for_element_by_view_grows`, where the list moves under a view), and
 `for_element_view_mut_val` no longer reads freed memory and shows the
 leak of #2296. Of the gaps in `borrow_for_element_gaps/`, `view_var`

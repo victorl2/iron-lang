@@ -116,7 +116,7 @@ for f in "${TESTS}"/compile_fail/borrow/for_element_*.iron; do
     case "${name}" in
         for_element_bounded|for_element_bounded_clear|for_element_by_bounded_callee|\
         for_element_by_fixed_callee|for_element_fixed_array|for_element_fixed_array_replaced|\
-        for_element_iface|for_element_by_view_grows|for_element_by_interface_fixed)
+        for_element_by_view_grows|for_element_by_interface_fixed)
             expect=fails ;;
         for_element_by_method_grows|for_element_by_view_inner_list|for_element_field|\
         for_element_inner_clear|for_element_inner_map|for_element_inner_push|for_element_object|\
@@ -154,9 +154,9 @@ for f in "${TESTS}"/compile_fail/borrow/for_element_*.iron; do
 done
 [ "${always}" -ge 30 ] || fail "only ${always} fixtures that are errors on every build"
 [ "${called}" -ge 38 ] || fail "only ${called} fixtures of a change made by a callee"
-[ "${kept}" -ge 53 ] || fail "only ${kept} fixtures whose element the round keeps"
+[ "${kept}" -ge 54 ] || fail "only ${kept} fixtures whose element the round keeps"
 [ "${stopped}" -eq 9 ] || fail "${stopped} fixtures stopped at the pin, expected 9"
-[ "${unkept}" -eq 10 ] || fail "${unkept} fixtures not kept, expected 10"
+[ "${unkept}" -eq 9 ] || fail "${unkept} fixtures not kept, expected 9"
 
 for near in for_element_near_misses for_view_near_misses for_route_near_misses \
             for_route_callee_near_misses for_round_keep function_value_field_list \
