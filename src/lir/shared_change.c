@@ -697,7 +697,8 @@ bool iron_lir_drop_runs_code(IronLIR_Module *module, const Iron_Type *t) {
  * `*box` is set when a `Box` is among them. Not so, and nothing is known
  * here, for a lock, a channel, a file, an object declared `nocopy` other
  * than a `Box`, an object with a `copy` or a `drop` block, an interface
- * value and anything generic. */
+ * value and a type that is not resolved (an instance of a generic object
+ * is an object of its own, with the types of its fields). */
 static bool lent_parts_kept(GlueWalk *w, const Iron_Type *t, bool *box, int depth) {
     if (!t || depth > TYPE_DEPTH) return false;
     if (type_is_scalar(t)) return true;

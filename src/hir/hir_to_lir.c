@@ -2297,6 +2297,16 @@ static IronLIR_ValueId note_operand(HIR_to_LIR_Ctx *ctx, TempOwned **temps, Iron
          * the callee would read what a function value it runs leaves
          * there. The keep yields the kept bytes in the same way, and a
          * parameter that takes an address is given theirs. */
+        if (iron_lir_lent_by_copy(ctx->lir_module, at) && of_element) {
+            /* The variable of a `for` loop: the bytes it has are those of
+             * its round, and a read of the variable may be rendered as a
+             * read of the element where the list keeps it, which the body
+             * may have written since the round began. The operation is
+             * given the kept bytes whether or not the keep stays. */
+            if (slot) *slot = key;
+            IronLIR_Instr *lent = iron_lir_load(ctx->current_func, ctx->current_block, key, at, span);
+            return lent ? lent->id : av;
+        }
         if (iron_lir_lent_by_copy(ctx->lir_module, at)) {
             arrput(kept->call.args, av);
             kept->call.arg_count = 2;
@@ -6479,8 +6489,10 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                 if (hold_recv != HOLD_NO) {
                     self_val = lower_expr(ctx, expr->method_call.object);
                     IronLIR_ValueId lowered_self = self_val;
-                    self_val = note_operand(ctx, &temps, expr->method_call.object, self_val,
-                                            hold_recv, NULL, span);
+                    IronLIR_ValueId kept_at = self_val;
+                    note_operand(ctx, &temps, expr->method_call.object, self_val, hold_recv,
+                                 &kept_at, span);
+                    self_val = kept_at;
                     hold_address_operand(ctx, &temps, &addr_pins, mops, mop_count, 0, lowered_self,
                                          span);
                 } else {

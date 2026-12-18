@@ -6585,7 +6585,22 @@ def area_ifaceowned(g):
     return b
 
 
-def area_partsheld(g):
+def area_boxheld(g):
+    """The programs of area_partsheld with an object that also owns a
+    `Box` (#2319). Such an object is not copied for a call and its
+    parameter borrows it through a pointer; the callee is given the address
+    of the bytes the object had when the operand was evaluated, with what
+    they own kept, where the place may be written while the operation
+    runs. `kind` is an object that owns a list, a map, a set or a list in
+    an object it holds, or an optional object. Two changes are added:
+    `number`, a number of the object written where it is (the run goes on
+    and the callee read the number the object had when it was lent; in a
+    loop each round reads what the round before left), and `box`, the Box
+    replaced (the run stops at the pin of its cell)."""
+    return area_partsheld(g, boxed=True)
+
+
+def area_partsheld(g, boxed=False):
     """An operand that may not be copied implicitly, given by value while
     a later operand of the same operation, or a function value given
     beside it, changes it (#2165). The operation is given the bytes of the
@@ -6628,6 +6643,14 @@ def area_partsheld(g):
     route = g.pick('local', 'local', 'global', 'field', 'elem', 'fixed')
     change = g.pick('buffer', 'buffer', 'whole', 'counted', 'counted', 'within', 'other', 'reads')
     rounds = g.pick('direct', 'direct', 'loop')
+    if boxed:
+        # (drawn after the choices above; an object that holds an interface
+        # value beside the Box is lent where the caller keeps it)
+        if kind not in ('objlist', 'objmap', 'objset', 'nested', 'optobj'):
+            kind = g.pick('objlist', 'objmap', 'objset', 'nested')
+        change = g.pick(change, change, 'number', 'number', 'box')
+        if kind == 'optobj' and change in ('number', 'box'):
+            change = 'whole'
     is_obj = kind in OBJ
     if not is_obj:
         site = {'recv': 'arg', 'recvgiven': 'given'}.get(site, site)
@@ -6688,6 +6711,11 @@ def area_partsheld(g):
     g.tops.append('func pcall(f: func() -> Void) -> Int {\n    f()\n    return 0\n}')
     if is_obj or kind == 'optobj':
         body = f'var r = -1\n        {buf}\n        return r * 1000 + self.s.upper().len() - 40'
+        if boxed:
+            # `count` starts as `n`: 7 for each time it was raised
+            body += ' + (self.count - self.n) * 7'
+            field += '\n    var count: Int\n    var cell: Box[Int]'
+            init += '\n        self.count = k\n        self.cell = Box[Int](k)'
         g.tops.append(f'object PBag {{\n    val n: Int\n    var s: String\n    {field}\n    init(k: Int) {{\n'
                       f'        self.n = k\n        self.s = {text("k")}\n        {init}\n    }}\n'
                       f'    readonly func first() -> Int {{\n        {body}\n    }}\n'
@@ -6750,8 +6778,12 @@ def area_partsheld(g):
     X = 'a' if via == 'varparam' else target
     stmt = {'buffer': lambda: grow(X), 'whole': lambda: whole(X), 'other': lambda: whole(X),
             'counted': lambda: counted(X), 'within': lambda: within(X),
+            'number': lambda: f'{X}.count = {X}.count + 1',
+            'box': lambda: f'{X}.cell = Box[Int](5)',
             'reads': lambda: f'pseen = pseen + pread({X}, 0)'}[change]()
-    stops = change in ('buffer', 'whole')
+    stops = change in ('buffer', 'whole', 'box')
+    if boxed:
+        g.tag('boxed')
     g.tag(kind, site, via, route, change, rounds, 'breaks' if stops else 'runs')
     mf = None
     if via == 'varparam':
@@ -6771,6 +6803,8 @@ def area_partsheld(g):
         L.line(f'pbeat({use}, mwant)')
         if change == 'counted':
             L.line('mwant = 1050')
+        if change == 'number':
+            L.line('mwant = mwant + 7')
         L.line('mi += 1')
         L.close()
     else:
@@ -7863,6 +7897,7 @@ OWN = {'operand': area_operand, 'chanlocal': area_chanlocal, 'chanreach': area_c
        'elemwrite': area_elemwrite, 'elemview': area_elemview, 'operandlent': area_operandlent,
        'ifaceowned': area_ifaceowned, 'forkept': area_forkept, 'ifaceelem': area_ifaceelem}
 OWN['partsheld'] = area_partsheld
+OWN['boxheld'] = area_boxheld
 OWN['elemroute'] = area_elemroute
 OWN['elemunpinned'] = area_elemunpinned
 OWN['paramcheck'] = area_paramcheck

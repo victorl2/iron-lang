@@ -13,3 +13,4 @@ handed on: 1 2
 global: 1 2
 for variable: 2
 for variable: 9
+for variable, written before: 1 1 1

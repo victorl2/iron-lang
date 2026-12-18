@@ -93,6 +93,8 @@ func bump_global(x: Boxed) -> Int {
     global_boxed.set(x.n + 1)
     return x.n
 }
+func quiet_read(x: Boxed) -> Int { return x.n }
+var global_list: [Boxed] = []
 func main() {
     var p = Plain(1)
     println("plain: {read_plain(p, func() { p.set(2) })} {p.n}")
@@ -116,5 +118,12 @@ func main() {
     println("global: {bump_global(global_boxed)} {global_boxed.n}")
     for x in xs {
         println("for variable: {read_boxed(x, func() { xs[0].set(9)  xs[1].set(9) })}")
+    }
+    -- The variable of a loop has the bytes of its round: an element written
+    -- by the body before the call is not what the callee is given.
+    global_list.push(Boxed(1))
+    for x in global_list {
+        global_list[0].set(9)
+        println("for variable, written before: {x.n} {quiet_read(x)} {x.read(func() {})}")
     }
 }
