@@ -1,0 +1,101 @@
+-- #2310: an element of a list of interface values lent by value while the
+-- callee changes the list. The callee reads a copy of the bytes it was
+-- lent, and the hold is on the element's entry in the order of the list,
+-- which goes with the entry: the list grows past its capacity, other
+-- elements are inserted before the element and removed around it, the
+-- list is reversed, and an assignment of the element afterwards still
+-- parks the value the callee reads. Small and large implementors, a
+-- recursion that holds three elements at once, two operands of one list.
+interface Event {
+    readonly func size() -> Int
+}
+object Fill impl Event {
+    val qty: Int
+    val tag: String
+    readonly func size() -> Int { return self.qty + self.tag.len() }
+}
+object Quote impl Event {
+    val bid: Int
+    val ask: Int
+    readonly func size() -> Int { return self.ask - self.bid }
+}
+object Book impl Event {
+    val a: Int
+    val b: Int
+    val c: Int
+    val d: Int
+    val e: Int
+    val f: Int
+    val g: Int
+    val h: Int
+    val i: Int
+    val j: Int
+    val k: Int
+    val l: Int
+    val levels: [Int]
+    val name: String
+    readonly func size() -> Int { return self.a + self.l + self.levels.sum() + self.name.len() }
+}
+func book(n: Int) -> Book { return Book(n, n, n, n, n, n, n, n, n, n, n, n, [n, n], "book-{n}") }
+var events: [Event] = []
+-- grow, then assign the held element: the value is parked for the callee
+func h(e: Event) -> Int {
+    for i in range(100) { events.push(Fill(i, "f{i}")) }
+    events[1] = Quote(1, 2)
+    for i in range(100) { events.push(book(i)) }
+    events[1] = book(3)
+    return e.size()
+}
+func ins(e: Event) -> Int {
+    events.insert(0, Quote(0, 7))
+    events.insert(1, book(1))
+    events[3] = Fill(1, "x")
+    return e.size()
+}
+func rm(e: Event) -> Int {
+    val a = events.remove(0)
+    val b = events.pop()
+    events[0] = Quote(0, 1)
+    return e.size() + a.size() + b.size()
+}
+func rev(e: Event) -> Int {
+    for i in range(300) { events.push(Quote(0, i)) }
+    events.reverse()
+    events[events.len() - 2] = Quote(0, 5)
+    events.reverse()
+    return e.size()
+}
+func rec(e: Event, d: Int) -> Int {
+    for i in range(30) { events.push(Fill(i, "f{i}")) }
+    var below = 0
+    if d > 0 { below = rec(events[d], d - 1) }
+    events[d] = Quote(0, d)
+    return e.size() + below
+}
+func two(a: Event, b: Event) -> Int {
+    for i in range(300) { events.push(Quote(0, i)) }
+    events.insert(0, Quote(0, 1))
+    events[1] = Quote(0, 1)
+    events[2] = Quote(0, 2)
+    return a.size() * 100 + b.size()
+}
+func main() {
+    events.push(Quote(10, 12))
+    events.push(book(5))
+    println("{h(events[1])} {events[1].size()} {events.len()}")
+    events[1] = book(6)
+    println("{ins(events[1])} {events[3].size()} {events[0].size()} {events.len()}")
+    events[1] = Fill(5, "hello")
+    println("{rm(events[1])} {events[0].size()} {events.len()}")
+    events[1] = book(2)
+    println("{rev(events[1])} {events[1].size()} {events.len()}")
+    println("{h(events.get(1))} {events.len()}")
+    events.clear()
+    events.push(book(1))
+    events.push(Fill(2, "ab"))
+    events.push(book(3))
+    println("{rec(events[2], 2)} {events.len()}")
+    events[0] = book(1)
+    events[1] = Fill(2, "ab")
+    println("{two(events[0], events[1])} {events.len()} {events[1].size()} {events[2].size()}")
+}

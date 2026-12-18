@@ -1,0 +1,61 @@
+-- #2310: a queue of interface values drained by index while the handlers
+-- append to it. The element is lent by value and the list grows under
+-- the call: whether the push passes the capacity changes nothing. The
+-- first program is the one of the issue.
+interface Event {
+    readonly func size() -> Int
+}
+object Fill impl Event {
+    val qty: Int
+    val tag: String
+    readonly func size() -> Int { return self.qty + self.tag.len() }
+}
+object Quote impl Event {
+    val bid: Int
+    val ask: Int
+    readonly func size() -> Int { return self.ask - self.bid }
+}
+object Book impl Event {
+    val a: Int
+    val b: Int
+    val c: Int
+    val d: Int
+    val e: Int
+    val f: Int
+    val g: Int
+    val h: Int
+    val i: Int
+    val j: Int
+    val k: Int
+    val l: Int
+    val levels: [Int]
+    val name: String
+    readonly func size() -> Int { return self.a + self.l + self.levels.sum() + self.name.len() }
+}
+func book(n: Int) -> Book { return Book(n, n, n, n, n, n, n, n, n, n, n, n, [n, n], "book-{n}") }
+var events: [Event] = []
+func first(e: Event) -> Int {
+    for i in range(40) { events.push(Fill(i, "f{i}")) }
+    return e.size()
+}
+func handle(e: Event) -> Int {
+    if events.len() < 400 {
+        events.push(Fill(events.len(), "f{events.len()}"))
+        events.push(book(events.len()))
+    }
+    return e.size()
+}
+func main() {
+    events.push(Quote(10, 12))
+    println("{first(events[0])}")
+    println("{events.len()}")
+    events.clear()
+    events.push(Quote(10, 12))
+    var i = 0
+    var total = 0
+    while i < events.len() {
+        total += handle(events[i])
+        i += 1
+    }
+    println("{total} {events.len()}")
+}

@@ -5688,7 +5688,11 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             const char *hic = emit_type_to_c(type, ctx);
             Iron_IfaceEntry *he = iron_iface_lookup(ctx->iface_reg, type->interface.decl->name);
             emit_indent(sb, ind);
-            iron_strbuf_appendf(sb, "const void *_hp%u = NULL;\n", (unsigned)instr->id);
+            /* (`_hg`: the pin of an element lent by value, under which
+             * the list may grow, #2310. `_hp`: the pin of a loop that does
+             * not know the entry of its element.) */
+            iron_strbuf_appendf(sb, "const void *_hp%u = NULL, *_hg%u = NULL;\n",
+                                (unsigned)instr->id, (unsigned)instr->id);
             for (int j = 0; he && j < he->impl_count; j++) {
                 Iron_IfaceImpl *im = &he->impls[j];
                 if (!im->is_alive || !iface_variant_is_indirect(ctx, hic, im->type_name)) continue;
@@ -7049,8 +7053,12 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 Iron_Type *lt = emit_get_value_type(fn, lv);
                 if (get_stack_array_origin(ctx, lv) == IRON_LIR_VALUE_INVALID) {
                     emit_indent(sb, ind);
+                    /* The list an interface value lent by value was read
+                     * out of may grow under its pin (#2310). */
+                    bool grows = gname[1] == 'h' && instr->call.pin_grows;
                     iron_strbuf_appendf(sb, "%s((const void *)(",
-                                        gname[6] == 'p' ? "iron_list_iter_pin" : "iron_list_iter_unpin");
+                                        gname[6] == 'p' ? (grows ? "iron_list_grow_pin" : "iron_list_iter_pin")
+                                                        : (grows ? "iron_list_grow_unpin" : "iron_list_iter_unpin"));
                     emit_expr_to_buf(sb, lv, fn, ctx, ctx->current_block_id, 0);
                     /* A split list has one buffer per implementor: the
                      * pin is on the registry of them (#1562). */
@@ -7355,25 +7363,34 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     if (hold) {
                         /* The list is pinned for as long as the hold lasts,
                          * by the registry of its buffers as it was read
-                         * with the element: growing it, removing from it,
-                         * clearing or freeing it stops the program, and
-                         * the entries of the order stay where they are. */
-                        iron_strbuf_appendf(sb, "_hp%u = (const void *)(", (unsigned)ka);
-                        emit_expr_to_buf(sb, sel_list, fn, ctx, ctx->current_block_id, 0);
-                        iron_strbuf_appendf(sb, ")._tracked; iron_list_iter_pin(_hp%u);\n", (unsigned)ka);
+                         * with the element. The operation reads the bytes
+                         * in the key, so the list may grow under it and
+                         * other elements may be inserted and removed: the
+                         * hold goes with its entry (iron_list_grow_pin,
+                         * #2310; emit_split.c). Removing the element
+                         * itself, clearing the list, replacing or freeing
+                         * it stops the program. */
                         /* The variable of a loop over an `[I, unordered]`
                          * list that is read one implementor after another
                          * (in_split_loop): the list may have no order, and
                          * the loop does not know the element's entry in
                          * it. Such a list has no element to assign
-                         * (E0329), and the pin stops everything else that
+                         * (E0329), and the pin of a loop, which lets
+                         * nothing move, stops everything else that
                          * releases one. */
                         IronLIR_Instr *given = emit_def_instr(fn, instr->call.args[2]);
-                        if (ctx->in_split_loop && sel->id != instr->call.args[2] &&
+                        bool no_entry = ctx->in_split_loop && sel->id != instr->call.args[2] &&
                             (instr->call.args[2] == ctx->split_loop_item_vid ||
                              (given && given->kind == IRON_LIR_LOAD &&
-                              given->load.ptr == ctx->split_loop_var_alloca)))
-                            break;
+                              given->load.ptr == ctx->split_loop_var_alloca));
+                        iron_strbuf_appendf(sb, "_h%c%u = (const void *)(", no_entry ? 'p' : 'g',
+                                            (unsigned)ka);
+                        emit_expr_to_buf(sb, sel_list, fn, ctx, ctx->current_block_id, 0);
+                        iron_strbuf_appendf(sb, ")._tracked; _h%c%u = NULL; %s(_h%c%u);\n",
+                                            no_entry ? 'g' : 'p', (unsigned)ka,
+                                            no_entry ? "iron_list_iter_pin" : "iron_list_grow_pin",
+                                            no_entry ? 'p' : 'g', (unsigned)ka);
+                        if (no_entry) break;
                         emit_split_note_order_use(ctx, kc);
                         emit_indent(sb, ind);
                         iron_strbuf_appendf(sb, "iron_match_hold((const void *)&(");
@@ -7394,7 +7411,8 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                                                 "iron_match_parked_free(_mp, _Alignof(%s)); } }\n",
                                             kc, kc, kc);
                         emit_indent(sb, ind);
-                        iron_strbuf_appendf(sb, "iron_list_iter_unpin(_hp%u);\n", (unsigned)ka);
+                        iron_strbuf_appendf(sb, "iron_list_iter_unpin(_hp%u); iron_list_grow_unpin(_hg%u);\n",
+                                            (unsigned)ka, (unsigned)ka);
                     }
                     break;
                 }
@@ -8093,8 +8111,12 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                         emit_indent(sb, ind);
                         /* (Any push and a reverse too: the element is lent
                          * by its position. The pin is on the registry of
-                         * the list's buffers, emit_split.c.) */
-                        iron_strbuf_appendf(sb, "IRON_LIST_PIN_CHECK(");
+                         * the list's buffers, emit_split.c. The pin of an
+                         * element lent by value, #2310, stops only the
+                         * clear here: the others take its hold along or
+                         * look for it themselves.) */
+                        iron_strbuf_appendf(sb, "%s(", strcmp(coll_method, "clear") == 0
+                                                       ? "IRON_LIST_PIN_CHECK" : "IRON_LIST_GROW_CHECK");
                         emit_split_self_lvalue(sb, fn, ctx, self_arg);
                         iron_strbuf_appendf(sb, "._tracked);\n");
                     }
@@ -8567,7 +8589,14 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                             emit_indent(sb, ind + 1);
                             iron_strbuf_appendf(sb, "}\n");
                             /* (remove checks the pin: a pinned list keeps its
-                             * elements, #1562.) */
+                             * elements, #1562. The element that is lent by
+                             * value stops the program under the name the
+                             * program wrote, #2310.) */
+                            emit_indent(sb, ind + 1);
+                            iron_strbuf_appendf(sb,
+                                "IRON_LIST_HANDOUT_CHECK(_sp_pop_l->_tracked, "
+                                "&_sp_pop_l->_order[_sp_pop_l->_order_count - 1], "
+                                "sizeof(*_sp_pop_l->_order), \"pop\");\n");
                             emit_indent(sb, ind + 1);
                             emit_val(sb, instr->id);
                             iron_strbuf_appendf(sb,

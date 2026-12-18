@@ -390,6 +390,12 @@ typedef struct IronLIR_DropEntry_s {
 #define DROP_ENTRY_HOLD_UNPIN (-7)
 /* The end of the keep a type match has on what its subject owns (#2397). */
 #define DROP_ENTRY_LENT_UNPIN (-8)
+/* DROP_ENTRY_HOLD_UNPIN for a pin under which the list may grow (#2310):
+ * a pin is let go as the kind it was taken as. */
+#define DROP_ENTRY_HOLD_UNPIN_GROWS (-9)
+/* The round_glue of the same pin when a `for` variable is kept for the
+ * round: `$hold_unpin` with call.pin_grows. */
+#define ROUND_GLUE_UNPIN_GROWS "$hold_unpin+grows"
 
 /* An owned temporary passed as a call argument, released / dropped after
  * the call (value is the rc value, or the slot holding the object). */
@@ -402,6 +408,7 @@ typedef struct {
     bool            place;  /* the key of a held place (HOLD_PLACE): the hold ends */
     const char     *for_callee;  /* a copy kept only for this callee (HOLD_FOR_CALLEE) */
     bool            lent;   /* the bytes whose parts are kept (HOLD_LENT): they are let go */
+    bool            grows;  /* with `pin`: the list may grow under the pin (#2310) */
 } TempOwned;
 
 typedef struct {
@@ -1206,7 +1213,7 @@ static IronLIR_ValueId note_owned_temp(HIR_to_LIR_Ctx *ctx, TempOwned **temps,
     if (ae->kind == IRON_HIR_EXPR_STRING_LIT) return av;
     if (type_is_rc_like(at)) {
         if (rc_expr_transfers_ownership(ae)) {
-            TempOwned to = { av, at, false, false, false, false, NULL, false };
+            TempOwned to = { av, at, false, false, false, false, NULL, false, false };
             arrput(*temps, to);
         }
     } else if (!iron_hir_expr_is_place(ae) && type_needs_drop(at, ctx->program)) {
@@ -1214,7 +1221,7 @@ static IronLIR_ValueId note_owned_temp(HIR_to_LIR_Ctx *ctx, TempOwned **temps,
         iron_lir_store(ctx->current_func, ctx->current_block, ts, av, span);
         /* A loan of a temporary lasts through the caller's full expression. */
         bool statement_lifetime = iron_type_lent_part(at) != NULL;
-        TempOwned to = { ts, at, true, statement_lifetime, false, false, NULL, false };
+        TempOwned to = { ts, at, true, statement_lifetime, false, false, NULL, false, false };
         arrput(*temps, to);
         if (statement_lifetime)
             return register_statement_temp(ctx, at, ts, span);
@@ -1229,8 +1236,8 @@ static const char *list_elem_suffix(HIR_to_LIR_Ctx *ctx, Iron_Type *elem) {
     return iron_c_list_suffix(elem, ctx->lir_module, ctx->lir_arena);
 }
 
-static void emit_hold_pin(HIR_to_LIR_Ctx *ctx, const char *glue, IronLIR_ValueId list,
-                          Iron_Span span);
+static IronLIR_Instr *emit_hold_pin(HIR_to_LIR_Ctx *ctx, const char *glue, IronLIR_ValueId list,
+                                    Iron_Span span);
 static void release_owned_temps(HIR_to_LIR_Ctx *ctx, TempOwned **temps,
                                 Iron_Span span) {
     for (int ti = 0; ti < (int)arrlen(*temps); ti++) {
@@ -1241,8 +1248,10 @@ static void release_owned_temps(HIR_to_LIR_Ctx *ctx, TempOwned **temps,
             emit_lifecycle_glue_call(ctx, "$lent_unpin", (*temps)[ti].value, span);
         else if ((*temps)[ti].pin && !(*temps)[ti].type)   /* the token of a held map */
             intr_call(ctx, "iron_list_iter_unpin", NULL, &(*temps)[ti].value, 1, NULL, false, span);
-        else if ((*temps)[ti].pin)
-            emit_hold_pin(ctx, "$hold_unpin", (*temps)[ti].value, span);
+        else if ((*temps)[ti].pin) {
+            IronLIR_Instr *unpin = emit_hold_pin(ctx, "$hold_unpin", (*temps)[ti].value, span);
+            if (unpin) unpin->call.pin_grows = (*temps)[ti].grows;
+        }
         else if ((*temps)[ti].is_slot) {
             IronLIR_Instr *drop = emit_drop_glue_call(ctx, (*temps)[ti].value, span);
             if (drop) drop->call.hold_for = (*temps)[ti].for_callee;
@@ -2093,13 +2102,13 @@ static int operand_needs_hold(HIR_to_LIR_Ctx *ctx, IronHIR_Expr **ops, int n, in
     return operand_needs_hold_for(ctx, ops, n, i, unknown_code, by_addr, callee_runs, NULL);
 }
 
-static void emit_hold_pin(HIR_to_LIR_Ctx *ctx, const char *glue, IronLIR_ValueId list,
-                          Iron_Span span) {
-    if (!ctx->current_block || block_is_terminated(ctx->current_block)) return;
+static IronLIR_Instr *emit_hold_pin(HIR_to_LIR_Ctx *ctx, const char *glue, IronLIR_ValueId list,
+                                    Iron_Span span) {
+    if (!ctx->current_block || block_is_terminated(ctx->current_block)) return NULL;
     IronLIR_Instr *ref = iron_lir_func_ref(ctx->current_func, ctx->current_block, glue, NULL, span);
-    if (!ref) return;
+    if (!ref) return NULL;
     IronLIR_ValueId args[1] = { list };
-    iron_lir_call(ctx->current_func, ctx->current_block, NULL, ref->id, args, 1, NULL, span);
+    return iron_lir_call(ctx->current_func, ctx->current_block, NULL, ref->id, args, 1, NULL, span);
 }
 
 /* Note operand `ae`, lowered to `av`, for release after the operation:
@@ -2146,13 +2155,13 @@ static IronLIR_ValueId note_operand(HIR_to_LIR_Ctx *ctx, TempOwned **temps, Iron
     if (slot) *slot = av;
     if (kind == HOLD_RC) {
         emit_rc_retain_for_type(ctx, at, av, span);
-        TempOwned to = { av, at, false, false, false, false, NULL, false };
+        TempOwned to = { av, at, false, false, false, false, NULL, false, false };
         arrput(*temps, to);
         return av;
     }
     if (kind == HOLD_PIN) {
         emit_hold_pin(ctx, "$hold_pin", av, span);
-        TempOwned to = { av, at, false, false, true, false, NULL, false };
+        TempOwned to = { av, at, false, false, true, false, NULL, false, false };
         arrput(*temps, to);
         return av;
     }
@@ -2178,11 +2187,15 @@ static IronLIR_ValueId note_operand(HIR_to_LIR_Ctx *ctx, TempOwned **temps, Iron
         }
         /* A place inside an element of a growable list moves with the
          * buffer, and the hold goes by the address: the lists it is read
-         * out of are pinned for the operation, as they are for the arm of
-         * a match on such an element (match_subject_lists), so growing
-         * the list past its capacity, removing from it or freeing it
-         * stops the program instead of leaving the hold on an address
-         * the value has left. */
+         * out of are pinned for the operation, so that nothing leaves the
+         * hold on an address the value has left. The operation reads the
+         * bytes in the key, never the place, so the pin is the one under
+         * which a list may grow and its other elements may be inserted
+         * and removed, with the hold following the value (#2310,
+         * iron_list_grow_pin); clearing the list, removing the element
+         * the value is in, replacing or freeing the list stops the
+         * program. (The arm of a match on such an element reads the
+         * place: its lists are pinned outright, match_subject_lists.) */
         IronHIR_Expr *lists[4];
         /* (An element of a list of interface values is held by its entry
          * in the order of the list, and that hold pins the list itself:
@@ -2193,8 +2206,12 @@ static IronLIR_ValueId note_operand(HIR_to_LIR_Ctx *ctx, TempOwned **temps, Iron
             if (lv == IRON_LIR_VALUE_INVALID || !ctx->current_block ||
                 block_is_terminated(ctx->current_block))
                 return av;
-            emit_hold_pin(ctx, "$hold_pin", lv, span);
-            TempOwned lp = { lv, lists[li]->type, false, false, true, false, NULL, false };
+            bool grows = at->kind == IRON_TYPE_INTERFACE ||
+                         (at->kind == IRON_TYPE_NULLABLE && at->nullable.inner &&
+                          at->nullable.inner->kind == IRON_TYPE_INTERFACE);
+            IronLIR_Instr *pin = emit_hold_pin(ctx, "$hold_pin", lv, span);
+            if (pin) pin->call.pin_grows = grows;
+            TempOwned lp = { lv, lists[li]->type, false, false, true, false, NULL, false, grows };
             arrput(*temps, lp);
         }
         IronLIR_ValueId key = emit_alloca_in_entry(ctx, at, "__held_at", span);
@@ -2210,7 +2227,7 @@ static IronLIR_ValueId note_operand(HIR_to_LIR_Ctx *ctx, TempOwned **temps, Iron
             iron_lir_store(ctx->current_func, ctx->current_block, key, av, span);
             IronLIR_ValueId eargs[3] = { place, key, av };
             iron_lir_call(ctx->current_func, ctx->current_block, NULL, href->id, eargs, 3, NULL, span);
-            TempOwned to = { key, at, false, false, false, true, NULL, false };
+            TempOwned to = { key, at, false, false, false, true, NULL, false, false };
             arrput(*temps, to);
             IronLIR_Instr *lent = iron_lir_load(ctx->current_func, ctx->current_block, key, at, span);
             if (lent) av = lent->id;
@@ -2232,7 +2249,7 @@ static IronLIR_ValueId note_operand(HIR_to_LIR_Ctx *ctx, TempOwned **temps, Iron
         IronLIR_ValueId hargs[3] = { place, key, av };
         IronLIR_Instr *held = iron_lir_call(ctx->current_func, ctx->current_block, NULL, href->id,
                                             hargs, yields ? 3 : 2, yields ? vt : NULL, span);
-        TempOwned to = { key, at, false, false, false, true, NULL, false };
+        TempOwned to = { key, at, false, false, false, true, NULL, false, false };
         arrput(*temps, to);
         return yields && held ? held->id : av;
     }
@@ -2245,7 +2262,7 @@ static IronLIR_ValueId note_operand(HIR_to_LIR_Ctx *ctx, TempOwned **temps, Iron
         iron_lir_store(ctx->current_func, ctx->current_block, key, av, span);
         IronLIR_Instr *kept = emit_lifecycle_glue_call(ctx, "$lent_pin", key, span);
         if (!kept) return av;
-        TempOwned to = { key, at, false, false, false, false, NULL, true };
+        TempOwned to = { key, at, false, false, false, false, NULL, true, false };
         arrput(*temps, to);
         /* A value that holds an interface value: the keep yields the value
          * the operation is given, as the hold of an interface value does
@@ -2265,7 +2282,7 @@ static IronLIR_ValueId note_operand(HIR_to_LIR_Ctx *ctx, TempOwned **temps, Iron
         Iron_Type *token_t = iron_type_make_ptr(ctx->lir_arena,
                                                 iron_type_make_primitive(IRON_TYPE_UINT8), true);
         IronLIR_ValueId token = intr_call(ctx, "__hash.pin", NULL, &av, 1, token_t, true, span);
-        TempOwned to = { token, NULL, false, false, true, false, NULL, false };
+        TempOwned to = { token, NULL, false, false, true, false, NULL, false, false };
         arrput(*temps, to);
         return av;
     }
@@ -2278,7 +2295,7 @@ static IronLIR_ValueId note_operand(HIR_to_LIR_Ctx *ctx, TempOwned **temps, Iron
     } else {
         for_callee = NULL;
     }
-    TempOwned to = { ts, at, true, false, false, false, for_callee, false };
+    TempOwned to = { ts, at, true, false, false, false, for_callee, false, false };
     arrput(*temps, to);
     if (slot) *slot = ts;
     return iron_lir_load(ctx->current_func, ctx->current_block, ts, at, span)->id;
@@ -2470,7 +2487,8 @@ static void keep_for_round(HIR_to_LIR_Ctx *ctx, IronHIR_VarId vid, IronLIR_Value
             !block_is_terminated(ctx->current_block)) {
             /* Ended in the order release_owned_temps ends them. */
             for (ptrdiff_t i = arrlen(temps) - 1; i >= 0; i--) {
-                ends[end_count].glue = temps[i].place ? "$match_unhold" : "$hold_unpin";
+                ends[end_count].glue = temps[i].place ? "$match_unhold"
+                                     : temps[i].grows ? ROUND_GLUE_UNPIN_GROWS : "$hold_unpin";
                 ends[end_count++].on = temps[i].value;
             }
             arrfree(temps);
@@ -2609,12 +2627,12 @@ static void hold_address_operand(HIR_to_LIR_Ctx *ctx, TempOwned **temps, TempOwn
         } else if (d->kind == IRON_LIR_GET_INDEX && bt && bt->kind == IRON_TYPE_ARRAY && bt->array.size < 0 &&
             !bt->array.is_bounded && !fat_handle_value_source(ctx, below, &gen_source)) {
             emit_hold_pin(ctx, "$hold_pin", below, span);
-            TempOwned lp = { below, bt, false, false, true, false, NULL, false };
+            TempOwned lp = { below, bt, false, false, true, false, NULL, false, false };
             arrput(*pins, lp);
         } else if (d->kind == IRON_LIR_GET_FIELD && bt &&
                    (bt->kind == IRON_TYPE_RC || type_is_nullable_rc(bt))) {
             emit_rc_retain_for_type(ctx, bt, below, span);
-            TempOwned to = { below, bt, false, false, false, false, NULL, false };
+            TempOwned to = { below, bt, false, false, false, false, NULL, false, false };
             arrput(*temps, to);
         }
         v = below;
@@ -2705,8 +2723,8 @@ static void end_unless_moved(HIR_to_LIR_Ctx *ctx, IronLIR_Block *join_b, Iron_Sp
     switch_block(ctx, join_b);
 }
 
-static void emit_hold_pin(HIR_to_LIR_Ctx *ctx, const char *glue, IronLIR_ValueId list,
-                          Iron_Span span);
+static IronLIR_Instr *emit_hold_pin(HIR_to_LIR_Ctx *ctx, const char *glue, IronLIR_ValueId list,
+                                    Iron_Span span);
 static void emit_drop_entry(HIR_to_LIR_Ctx *ctx, IronLIR_DropEntry *entry, Iron_Span span) {
     /* Phase 28 ARENA-04 (Plan 28-04): arena-pop scope marker. Emit
      * IRON_LIR_ARENA_POP so the `in arena {}` block pops the TLS
@@ -2772,7 +2790,10 @@ static void emit_drop_entry(HIR_to_LIR_Ctx *ctx, IronLIR_DropEntry *entry, Iron_
         int from = blk->instr_count;
         if (strcmp(entry->round_glue, "$drop") == 0 || strcmp(entry->round_glue, "$lent_unpin_round") == 0)
             emit_lifecycle_glue_call(ctx, entry->round_glue, entry->alloca_id, span);
-        else
+        else if (strcmp(entry->round_glue, ROUND_GLUE_UNPIN_GROWS) == 0) {
+            IronLIR_Instr *unpin = emit_hold_pin(ctx, "$hold_unpin", entry->alloca_id, span);
+            if (unpin) unpin->call.pin_grows = true;
+        } else
             emit_hold_pin(ctx, entry->round_glue, entry->alloca_id, span);
         for (int i = from; ctx->current_block == blk && i < blk->instr_count; i++) {
             blk->instrs[i]->round_keep = -entry->round_id;
@@ -2780,8 +2801,9 @@ static void emit_drop_entry(HIR_to_LIR_Ctx *ctx, IronLIR_DropEntry *entry, Iron_
         }
         return;
     }
-    if (entry->scope_leave == DROP_ENTRY_HOLD_UNPIN) {
-        emit_hold_pin(ctx, "$hold_unpin", entry->alloca_id, span);
+    if (entry->scope_leave == DROP_ENTRY_HOLD_UNPIN || entry->scope_leave == DROP_ENTRY_HOLD_UNPIN_GROWS) {
+        IronLIR_Instr *unpin = emit_hold_pin(ctx, "$hold_unpin", entry->alloca_id, span);
+        if (unpin) unpin->call.pin_grows = entry->scope_leave == DROP_ENTRY_HOLD_UNPIN_GROWS;
         return;
     }
     if (entry->scope_leave == DROP_ENTRY_LENT_UNPIN) {
@@ -5118,7 +5140,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                 iron_lir_store(ctx->current_func, ctx->current_block, ts, func_ptr, span);
                 emit_lifecycle_glue_call(ctx, "$copy", ts, span);
                 func_ptr = iron_lir_load(ctx->current_func, ctx->current_block, ts, ct, span)->id;
-                TempOwned to = { ts, ct, true, false, false, false, NULL, false };
+                TempOwned to = { ts, ct, true, false, false, false, NULL, false, false };
                 arrput(temps, to);
             }
         } else if (field_callee != IRON_LIR_VALUE_INVALID) {
@@ -8632,7 +8654,7 @@ static bool lower_lent_subject(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
         iron_lir_store(ctx->current_func, ctx->current_block, key, value, span);
         IronLIR_Instr *kept = emit_lifecycle_glue_call(ctx, "$lent_pin", key, span);
         if (kept) {
-            TempOwned to = { key, held_type, false, false, false, false, NULL, true };
+            TempOwned to = { key, held_type, false, false, false, false, NULL, true, false };
             arrput(temps, to);
             arrput(kept->call.args, value);
             kept->call.arg_count = 2;
@@ -8664,7 +8686,8 @@ static bool lower_lent_subject(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
         IronLIR_DropEntry e = {0};
         e.alloca_id = temps[ti].value;
         if (temps[ti].place) e.scope_leave = DROP_ENTRY_MATCH_UNHOLD;
-        else if (temps[ti].pin && temps[ti].type) e.scope_leave = DROP_ENTRY_HOLD_UNPIN;
+        else if (temps[ti].pin && temps[ti].type)
+            e.scope_leave = temps[ti].grows ? DROP_ENTRY_HOLD_UNPIN_GROWS : DROP_ENTRY_HOLD_UNPIN;
         else if (temps[ti].lent) e.scope_leave = DROP_ENTRY_LENT_UNPIN;
         else continue;
         arrput(ctx->drop_stacks[ctx->defer_depth - 1], e);

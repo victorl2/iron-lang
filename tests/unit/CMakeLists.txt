@@ -1665,6 +1665,14 @@ target_link_libraries(test_runtime_match_hold iron_runtime unity)
 add_test(NAME test_runtime_match_hold COMMAND test_runtime_match_hold)
 set_tests_properties(test_runtime_match_hold PROPERTIES LABELS "unit" TIMEOUT 60)
 
+# The pin of a list while one of its elements is lent by value (#2310):
+# it follows the buffer that grows and is let go by the address it was
+# taken at, whatever lies there by then.
+add_executable(test_runtime_grow_pin test_runtime_grow_pin.c)
+target_link_libraries(test_runtime_grow_pin iron_runtime unity)
+add_test(NAME test_runtime_grow_pin COMMAND test_runtime_grow_pin)
+set_tests_properties(test_runtime_grow_pin PROPERTIES LABELS "unit" TIMEOUT 60)
+
 # iron_thread_adopt: a foreign thread gives its stack scope number back at
 # exit (#1100). Uses pthreads directly, as a native library's thread would.
 if(NOT WIN32)

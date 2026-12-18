@@ -387,6 +387,13 @@ struct IronLIR_Instr {
              * function changes no place that is not its own. NULL on every
              * other call. */
             const char     *hold_for;
+            /* A `$hold_pin` or `$hold_unpin` of a list that an interface
+             * value lent by value was read out of (#2310): the operation
+             * reads a copy of the value, so the list may grow under the
+             * pin and its other elements may be inserted and removed
+             * (iron_list_grow_pin). False on every other call; a pass that
+             * drops it leaves the pin of a list, which stops more. */
+            bool            pin_grows;
             /* The receiver is a `shared` handle to an interface value (an
              * Iron_I * in C) and the callee, the interface's dispatcher,
              * takes the value: the emitter passes `(*args[0])` (#1202). */

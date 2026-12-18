@@ -6258,16 +6258,59 @@ keeps an operand that is in use by value, in every mode:
   the replaced value runs when the operation is done. This holds for a
   variable, a field (behind a handle or a pointer as well), a global, an
   element of a fixed array and an optional variable narrowed by a null
-  check. When the place lies in an element of a list (`xs[i].shape`), the
-  list is held as well, like a list in use by value: a change that would
-  move or free its buffer stops the program with a panic. An element of
-  a list of interface values (`xs[i]`, `xs.get(i)`,
+  check. An element of a list of interface values (`xs[i]`, `xs.get(i)`,
   `xs.get_unchecked(i)`, the variable of a `for` loop over the list) is
-  held as well, and so is its list:
-  replacing the element while it is lent, by a value of the same type or
-  of another, leaves the operation reading the value it was given, and
-  `clear`, `pop`, `remove`, `insert`, growing the list past its capacity
-  and replacing or freeing it stop the program with the same panic.
+  held as well, and so is a place that lies in an element of a list
+  (`xs[i].shape`): replacing the element or the place while the value is
+  lent, by a value of the same type or of another, leaves the operation
+  reading the value it was given.
+- The list such an element is in may grow while the value is lent, and
+  other elements may be inserted into it and removed from it (`push`,
+  `insert`, and `pop` and `remove` of another element): the operation
+  reads the value it was given, so a queue can be drained by index while
+  the function that handles each element appends to it, whatever the
+  capacity of the list is at that moment.
+
+  ```iron
+  interface Event {
+      readonly func size() -> Int
+  }
+  object Fill impl Event {
+      val qty: Int
+      val tag: String
+      readonly func size() -> Int { return self.qty }
+  }
+  var events: [Event] = []
+  func handle(e: Event) -> Int {
+      if events.len() < 100 {
+          events.push(Fill(events.len(), "next"))
+      }
+      return e.size()
+  }
+  func main() {
+      events.push(Fill(1, "first"))
+      var total = 0
+      var i = 0
+      while i < events.len() {
+          total += handle(events[i])
+          i += 1
+      }
+      println("{events.len()} {total}")
+  }
+  ```
+
+  ```output
+  100 4951
+  ```
+
+  The element that is lent stays in its list for as long: `pop` or
+  `remove` of that element stops the program with `remove() of an element
+  that is in use` (`pop()` for `pop`), and `clear`, a new list in the place and freeing the
+  list stop it with `list changed while one of its elements is lent by
+  value`. A `for` loop over the list holds the whole list for itself
+  (section 4.6), so under its variable growing the list past its capacity
+  stops the program as in any loop. Giving the call a copy
+  (`handle(events[i].copy())`) lets it change the list in any way.
 - What the lent interface value owns is kept for the operation as well,
   so that a change of the value where it is (a method of the interface
   that changes its receiver, called on the place while the value is lent)

@@ -1153,9 +1153,32 @@ void iron_recv_pinned_panic(void) {
 /* A list whose element is borrowed by a call in progress was grown past its
  * capacity, shrunk or freed (#543). */
 void iron_list_pinned_panic(const void *buf) {
-    (void)buf;
     fflush(stdout);
     if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
+    /* The list is pinned only because one of its elements, or an interface
+     * value in one, was lent by value (#2310): no pointer into it exists,
+     * and the list may grow, so the text says what it may not do. */
+    if (buf && iron_list_is_grow_pinned(buf) && !iron_list_is_pinned_hard(buf)) {
+        if (iron_in_destructor) {
+            iron_destructor_panic_rule("list changed while one of its elements is lent by value", NULL, 0, "B3");
+        }
+        if (s_iron_panic_format == 1) {
+            fputs("{\"panic\":\"list_element_lent\"}\n", stderr);
+        } else {
+            fputs("iron: list changed while one of its elements is lent by value\n", stderr);
+            fputs("  a call that was given an element of the list by value, or a value kept in\n"
+                  "  one of its elements, or a `match` on the type of one, is still running;\n"
+                  "  the list can grow, and other elements can be inserted and removed, but\n"
+                  "  it cannot be cleared, replaced or freed until that is done, and a list\n"
+                  "  kept in columns (`layout: soa`) cannot change at all (give the call a\n"
+                  "  copy, `f(xs[i].copy())`, to change the list freely under it)\n", stderr);
+        }
+        iron_borrow_audit_note(iron_list_call_line > 0 ? iron_list_call_file : NULL,
+                               iron_list_call_line, "B3");
+        fflush(stdout);
+        fflush(stderr);
+        abort();
+    }
     if (iron_in_destructor) {
         iron_destructor_panic_rule("list changed while a pointer to one of its elements is in use", NULL, 0, "B3");
     }
@@ -1229,7 +1252,8 @@ void iron_lent_guarded_panic(void) {
     abort();
 }
 
-/* remove(i) or pop() on a bounded vector hands out an element that an
+/* remove(i) or pop() on a bounded vector, or on a list one of whose
+ * elements is lent by value (#2310), hands out an element that an
  * operation in progress reads where it was (#2045): as for take(), the
  * new owner may release it before the operation is done, and the release
  * would not be at the address the reader holds. */
@@ -1246,8 +1270,9 @@ void iron_element_held_panic(const char *op) {
     } else {
         fprintf(stderr, "iron: %s\n", what);
         fputs("  a call that was given the element or a part of it, or a match arm that\n"
-              "  reads it, is still running; the element cannot leave the bounded vector\n"
-              "  until it is done (assign the element instead, or remove it afterwards)\n", stderr);
+              "  reads it, is still running; the element cannot leave its list or bounded\n"
+              "  vector until it is done (assign the element instead, or remove it\n"
+              "  afterwards)\n", stderr);
     }
     iron_borrow_audit_note(NULL, 0, "B3");
     fflush(stdout);
