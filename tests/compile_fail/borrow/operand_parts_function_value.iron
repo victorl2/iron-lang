@@ -1,0 +1,17 @@
+-- #2165: an object that owns a list is given beside a function value that
+-- replaces the list, and the callee runs the function before it reads.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Crate {
+    var items: [String]
+    init(i: Int) { self.items = [name(i), name(i + 1)] }
+}
+func after(c: Crate, f: func() -> Void) -> Int {
+    f()
+    return c.items[0].upper().len()
+}
+
+//iron:borrow
+func main() {
+    var c = Crate(1)
+    println("{after(c, func() { c.items = [name(5)] })}")
+}

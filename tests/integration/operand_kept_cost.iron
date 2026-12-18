@@ -463,6 +463,60 @@ func quiet_lent_private() -> Int {
     return bin_size_then_rename(b)
 }
 
+-- #2165: an object that owns a list and holds an interface value is given
+-- as its bytes, as an argument and as the receiver of a method that is
+-- given the value; what it owns is kept (counted parts retained, buffers
+-- pinned) where a later operand can free it.
+interface Sized { readonly func size() -> Int }
+object Leaf impl Sized {
+    val nm: String
+    readonly func size() -> Int { return self.nm.len() }
+}
+object Crate {
+    var items: [String]
+    var top: Sized
+    init(i: Int) {
+        self.items = [name(i), name(i + 1)]
+        self.top = Leaf(name(i + 2))
+    }
+    readonly func load(n: Int) -> Int { return self.items.len() + self.top.size() + n }
+}
+func load_of(b: Crate, n: Int) -> Int { return b.items.len() + b.top.size() + n }
+var gcrate = Crate(1)
+func recrate() -> Int {
+    gcrate = Crate(5)
+    return 0
+}
+func swap_crate(var b: Crate) -> Int {
+    b = Crate(6)
+    return 1
+}
+func quiet_parts_private(n: Int) -> Int {
+    val b = Crate(n)
+    return load_of(b, key_of(n)) + b.load(key_of(n))
+}
+-- No later operand runs code, or the later operand runs a function that
+-- changes no place but its own, and so does the callee: nothing is kept.
+object Rack {
+    var items: [String]
+    var tag: String
+    init(i: Int) {
+        self.items = [name(i), name(i + 1)]
+        self.tag = name(i + 2)
+    }
+    readonly func load(n: Int) -> Int { return self.items.len() + self.tag.len() + n }
+}
+func rack_load(r: Rack, n: Int) -> Int { return r.items.len() + r.tag.len() + n }
+var grack = Rack(1)
+func quiet_parts_no_later_code(n: Int) -> Int { return rack_load(grack, n * 2) + grack.load(n) }
+func quiet_parts_proved(n: Int) -> Int { return rack_load(grack, key_of(n)) + grack.load(key_of(n)) }
+func kept_parts_argument() -> Int { return load_of(gcrate, recrate()) }
+func kept_parts_receiver() -> Int { return gcrate.load(recrate()) }
+func kept_parts_private_named(n: Int) -> Int {
+    var b = Crate(n)
+    return b.load(swap_crate(b))
+}
+
 func main() {
     val h = shared Shelf()
     var idx: Map[String, Int] = Map()
@@ -507,5 +561,8 @@ func main() {
             kept_lent_drop_block_to_writer(d) + quiet_lent_receiver_reads(d) +
             kept_lent_receiver_writes(d) + quiet_lent_private()
     println("{l}")
+    val pk = quiet_parts_no_later_code(1) + quiet_parts_private(1) + quiet_parts_proved(1) +
+            kept_parts_private_named(1) + kept_parts_argument() + kept_parts_receiver()
+    println("{pk}")
     println("{n} {c} {kept_interpolation(h)} {kept_operator(h)}")
 }

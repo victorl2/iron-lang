@@ -1,0 +1,33 @@
+-- #2165: the same receiver, and the argument moves the value out of the
+-- field with take() (#1473), which is the write `= null`.
+-- What the operand owns is kept while the later operands run: its lists,
+-- maps and sets are pinned, and the operand that would free one stops the
+-- program.
+interface Shape {
+    readonly func area() -> Int
+}
+object Square impl Shape {
+    val side: Int
+    var pad: [Int]
+    init(side: Int) {
+        self.side = side
+        self.pad = [side, side]
+    }
+    readonly func area() -> Int { return self.side * self.pad[0] }
+}
+func make(n: Int) -> Shape { return Square(n) }
+func gone(s: Shape?) -> Int { return 1 }
+object Meter {
+    var shape: Shape?
+    init() { self.shape = make(2) }
+    readonly func add(n: Int) -> Int {
+        if self.shape != null { return self.shape.area() + n }
+        return n
+    }
+}
+func main() {
+    println("before")
+    var m = Meter()
+    println("{m.add(gone(m.shape.take()))}")
+    println("not reached")
+}

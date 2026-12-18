@@ -5771,6 +5771,207 @@ def area_ifaceowned(g):
     return b
 
 
+def area_partsheld(g):
+    """An operand that may not be copied implicitly, given by value while
+    a later operand of the same operation, or a function value given
+    beside it, changes it (#2165). The operation is given the bytes of the
+    place, and nothing kept an object that owns a list, a map or a set or
+    holds an interface value, a set, or an optional list or map: the callee
+    read what the later operand freed. What the operand owns is now kept
+    while the later operands run, a counted part by a retain and a buffer
+    by a pin.
+
+    `kind` is the operand: an object that owns a list (`objlist`), a map,
+    a set, a list in an object it holds (`nested`), an interface value
+    whose implementor owns a list (`objiface`), an optional one
+    (`objoptiface`); an optional object that owns a list (`optobj`); a set,
+    an optional list, an optional map. Every object also owns a String.
+
+    `site`: an argument before the one that runs the change (`arg`), the
+    receiver of a method that is given the value (`recv`), an argument
+    beside a function value the callee runs before it reads (`given`), and
+    the receiver beside one (`recvgiven`). `via`: the change is made by a
+    closure, or by a function that is given the place for a `var`
+    parameter. `route` is the place: a local, a global, a field behind a
+    handle, an element of a list, an element of a fixed array.
+
+    `change`: the buffer is replaced or grown (`buffer`) or the whole
+    value is replaced (`whole`): the run stops at the pin. The String is
+    replaced (`counted`): the run goes on and the callee read the String
+    it was lent. Near misses, which run to the end: an element is written
+    where it is (`within`), another place of the same type is changed
+    (`other`), the later operand only reads (`reads`). In a loop of three
+    rounds each round reads what the round before left.
+
+    The test runs every program under valgrind (PF_BORROW_MEMCHECK): a
+    read of freed memory, a leak, a wrong number, a run that goes on past
+    a buffer that was freed and a stop where nothing was freed all fail."""
+    g.family = 'partsheld'
+    OBJ = ('objlist', 'objmap', 'objset', 'nested', 'objiface', 'objoptiface')
+    kind = g.pick(*(OBJ + ('objlist', 'optobj', 'set', 'optlist', 'optmap')))
+    site = g.pick('arg', 'arg', 'recv', 'recv', 'given', 'recvgiven')
+    via = g.pick('closure', 'varparam')
+    route = g.pick('local', 'local', 'global', 'field', 'elem', 'fixed')
+    change = g.pick('buffer', 'buffer', 'whole', 'counted', 'counted', 'within', 'other', 'reads')
+    rounds = g.pick('direct', 'direct', 'loop')
+    is_obj = kind in OBJ
+    if not is_obj:
+        site = {'recv': 'arg', 'recvgiven': 'given'}.get(site, site)
+        if route in ('elem', 'fixed'):
+            route = 'global'
+        if change in ('counted', 'within'):
+            change = 'whole' if change == 'counted' else 'other'
+        if kind != 'set' and change == 'buffer':
+            change = 'whole'    # an optional is replaced whole
+    if change == 'within' and kind not in ('objlist', 'nested'):
+        change = 'other'
+    if site in ('given', 'recvgiven') or change == 'reads':
+        via = 'closure'
+
+    text = lambda e: f'"y".repeat(40 + {e})'
+    # the buffer field of the object: its declaration, how init(k) fills
+    # it, the number it gives back, and the changes of place X
+    decl = []
+    if kind in ('objlist', 'optobj'):
+        field, init, buf = 'var parts: [Int]', 'self.parts = [k, 2, 3]', 'r = self.parts[0]'
+        grow = lambda X: g.pick(f'for i in range(64) {{\n    {X}.parts.push(i)\n}}',
+                                f'{X}.parts = [5, 5, 5, 5, 5, 5, 5, 5, 5]')
+        within = lambda X: f'{X}.parts[1] = 7'
+    elif kind == 'objmap':
+        field, init = 'var m: Map[Int, Int]', 'self.m = Map[Int, Int]()\n        self.m.put(0, k)'
+        buf = 'r = self.m.get_or(0, -1)'
+        grow = lambda X: g.pick(f'for i in range(64) {{\n    {X}.m.put(i + 1, 5)\n}}',
+                                f'{X}.m = Map[Int, Int]()')
+    elif kind == 'objset':
+        field, init = 'var m: Set[Int]', 'self.m = Set[Int]()\n        self.m.add(k)'
+        buf = 'if self.m.has(self.n) {\n            r = self.n\n        }'
+        grow = lambda X: g.pick(f'for i in range(64) {{\n    {X}.m.add(i + 100)\n}}',
+                                f'{X}.m = Set[Int]()')
+    elif kind == 'nested':
+        decl.append('object PIn {\n    var xs: [Int]\n    init(k: Int) {\n        self.xs = [k, 2, 3]\n    }\n}')
+        field, init, buf = 'var o: PIn', 'self.o = PIn(k)', 'r = self.o.xs[0]'
+        grow = lambda X: g.pick(f'{X}.o.xs = [5, 5, 5, 5, 5, 5, 5, 5, 5]', f'{X}.o = PIn(5)')
+        within = lambda X: f'{X}.o.xs[1] = 7'
+    elif kind in ('objiface', 'objoptiface'):
+        decl.append('interface PInner {\n    readonly func size() -> Int\n}')
+        decl.append('object PRow impl PInner {\n    val xs: [Int]\n'
+                    '    readonly func size() -> Int { return self.xs[0] }\n}')
+        decl.append('object PNum impl PInner {\n    val m: Int\n'
+                    '    readonly func size() -> Int { return self.m }\n}')
+        if kind == 'objiface':
+            field, init, buf = 'var t: PInner', 'self.t = PRow([k, 2, 3])', 'r = self.t.size()'
+            grow = lambda X: f'{X}.t = PNum(5)'
+        else:
+            field, init = 'var t: PInner?', 'self.t = PRow([k, 2, 3])'
+            buf = 'if self.t != null {\n            r = self.t.size()\n        }'
+            grow = lambda X: f'{X}.t = null'
+    for x in decl:
+        g.tops.append(x)
+    g.tops.append('var pnone: [Int] = []')
+    g.tops.append('var pseen: Int = 0')
+    g.tops.append('func pbeat(n: Int, want: Int) {\n    if n != want {\n        println("{pnone[5]}")\n    }\n}')
+    g.tops.append('func prun(f: func() -> Void) {\n    f()\n}')
+    g.tops.append('func pcall(f: func() -> Void) -> Int {\n    f()\n    return 0\n}')
+    if is_obj or kind == 'optobj':
+        body = f'var r = -1\n        {buf}\n        return r * 1000 + self.s.upper().len() - 40'
+        g.tops.append(f'object PBag {{\n    val n: Int\n    var s: String\n    {field}\n    init(k: Int) {{\n'
+                      f'        self.n = k\n        self.s = {text("k")}\n        {init}\n    }}\n'
+                      f'    readonly func first() -> Int {{\n        {body}\n    }}\n'
+                      f'    readonly func first_plus(n: Int) -> Int {{\n        {body} + n\n    }}\n'
+                      '    readonly func first_after(f: func() -> Void) -> Int {\n        f()\n'
+                      f'        {body}\n    }}\n}}')
+    if is_obj:
+        T, make, read = 'PBag', (lambda k: f'PBag({k})'), 'return a.first() + n'
+        whole = lambda X: f'{X} = PBag(50)'
+        counted = lambda X: f'{X}.s = {text(50)}'
+    elif kind == 'optobj':
+        T, make = 'PBag?', (lambda k: f'PBag({k})')
+        read = 'if a != null {\n        return a.first() + n\n    }\n    return -1'
+        whole = lambda X: f'{X} = null'
+    elif kind == 'set':
+        g.tops.append('func pmake(k: Int) -> Set[Int] {\n    var m = Set[Int]()\n    m.add(k)\n    return m\n}')
+        T, make = 'Set[Int]', (lambda k: f'pmake({k})')
+        read = 'if a.has(1) {\n        return 1001 + n\n    }\n    return 2002 + n'
+        whole = lambda X: f'{X} = pmake(50)'
+        grow = lambda X: f'for i in range(64) {{\n    {X}.add(i + 100)\n}}'
+    elif kind == 'optlist':
+        T, make = '[Int]?', (lambda k: f'[{k}, 2, 3]')
+        read = 'if a != null {\n        return a[0] * 1001 + n\n    }\n    return -1'
+        whole = lambda X: g.pick(f'{X} = null', f'{X} = [5, 5, 5, 5, 5, 5, 5, 5, 5]')
+    else:
+        g.tops.append('func pmake(k: Int) -> Map[Int, Int] {\n    var m = Map[Int, Int]()\n'
+                      '    m.put(0, k)\n    return m\n}')
+        T, make = 'Map[Int, Int]?', (lambda k: f'pmake({k})')
+        read = 'if a != null {\n        return a.get_or(0, -1) * 1001 + n\n    }\n    return -1'
+        whole = lambda X: f'{X} = null'
+    g.tops.append(f'func pread(a: {T}, n: Int) -> Int {{\n    {read}\n}}')
+    g.tops.append(f'func pafter(a: {T}, f: func() -> Void) -> Int {{\n    prun(f)\n    return pread(a, 0)\n}}')
+
+    b = Body()
+    L = Body(1)
+    params, call = '', 'pscene()'
+    if route == 'local':
+        L.line(f'var ms: {T} = {make(1)}')
+        L.line(f'var mo: {T} = {make(2)}')
+        place, twin = 'ms', 'mo'
+    elif route == 'global':
+        g.tops.append(f'var gps: {T} = {make(1)}')
+        g.tops.append(f'var gpo: {T} = {make(2)}')
+        place, twin = 'gps', 'gpo'
+    elif route == 'field':
+        g.tops.append(f'object PHold {{\n    var s: {T}\n    var o: {T}\n    init() {{\n'
+                      f'        self.s = {make(1)}\n        self.o = {make(2)}\n    }}\n}}')
+        params, call = 'a: shared PHold', 'pscene(ph)'
+        b.line('val ph = shared PHold()')
+        place, twin = 'a.s', 'a.o'
+    elif route == 'elem':
+        g.tops.append(f'var gpl: [{T}] = []')
+        b.line(f'gpl.push({make(1)})')
+        b.line(f'gpl.push({make(2)})')
+        place, twin = 'gpl[0]', 'gpl[1]'
+    else:
+        g.tops.append(f'var gpf: [{T}; 2] = [{make(1)}, {make(2)}]')
+        place, twin = 'gpf[0]', 'gpf[1]'
+    target = twin if change == 'other' else place
+    X = 'a' if via == 'varparam' else target
+    stmt = {'buffer': lambda: grow(X), 'whole': lambda: whole(X), 'other': lambda: whole(X),
+            'counted': lambda: counted(X), 'within': lambda: within(X),
+            'reads': lambda: f'pseen = pseen + pread({X}, 0)'}[change]()
+    stops = change in ('buffer', 'whole')
+    g.tag(kind, site, via, route, change, rounds, 'breaks' if stops else 'runs')
+    mf = None
+    if via == 'varparam':
+        g.tops.append(f'func pchg(var a: {T}) -> Int {{\n    ' + stmt.replace('\n', '\n    ') + '\n    return 0\n}')
+        later = f'pchg({target})'
+    else:
+        # written at the call: a closure kept in a `val` may not capture
+        # a value that owns a list (E0328)
+        mf = 'func() {\n' + '\n'.join('    ' + x for x in stmt.split('\n')) + '\n}'
+        later = f'pcall({mf})'
+    use = {'arg': f'pread({place}, {later})', 'recv': f'{place}.first_plus({later})',
+           'given': f'pafter({place}, {mf})', 'recvgiven': f'{place}.first_after({mf})'}[site]
+    L.line('var mwant = 1001')
+    if rounds == 'loop':
+        L.line('var mi = 0')
+        L.open('while mi < 3')
+        L.line(f'pbeat({use}, mwant)')
+        if change == 'counted':
+            L.line('mwant = 1050')
+        L.line('mi += 1')
+        L.close()
+    else:
+        L.line(f'pbeat({use}, mwant)')
+    L.line('return 0')
+    body = '\n'.join(L.lines)
+    g.tops.append(f'func pscene({params}) -> Int {{\n{body}\n}}')
+    b.line(f'pbeat({call}, 0)')
+    b.line('println("done")')
+    g.safe = not stops
+    g.must = False
+    g.expect = 'stop' if stops else 'kept'
+    return b
+
+
 def area_ifaceelem(g):
     """An element of a list of interface values lent by value to an
     operation while code the operation runs replaces the element (#2033).
@@ -6017,6 +6218,7 @@ OWN = {'operand': area_operand, 'chanlocal': area_chanlocal, 'chanreach': area_c
        'typeptr': area_typeptr, 'typefor': area_typefor, 'carried': area_carried,
        'elemwrite': area_elemwrite, 'elemview': area_elemview, 'operandlent': area_operandlent,
        'ifaceowned': area_ifaceowned, 'forkept': area_forkept, 'ifaceelem': area_ifaceelem}
+OWN['partsheld'] = area_partsheld
 
 
 def choose(g):
@@ -6200,7 +6402,7 @@ def settle(g, res):
         elif st != 'missed':
             res['detail'] = f'a kept operand: {st} ({",".join(g.tags)}): {res.get("detail", "")}'
             st = res['status'] = 'missed'
-    if g.family in ('ifaceowned', 'ifaceelem'):
+    if g.family in ('ifaceowned', 'ifaceelem', 'partsheld'):
         # accepted without a flag (area_ifaceowned, and area_ifaceelem, where
         # the buffer is the list the element is lent out of). A counted part is
         # retained: the run goes to its end with the numbers the callee was

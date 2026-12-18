@@ -1,0 +1,24 @@
+-- #2165: the receiver is a global object that owns a map, and an argument
+-- replaces the map.
+-- What the operand owns is kept while the later operands run: its lists,
+-- maps and sets are pinned, and the operand that would free one stops the
+-- program.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Book {
+    var by_name: Map[String, Int]
+    init(i: Int) {
+        self.by_name = Map()
+        self.by_name.put(name(i), i)
+    }
+    readonly func find(k: String, n: Int) -> Int { return self.by_name.get_or(k, 0) + n }
+}
+var book = Book(1)
+func clear_map(var m: Map[String, Int]) -> Int {
+    m = Map()
+    return 1
+}
+func main() {
+    println("before")
+    println("{book.find(name(1), clear_map(book.by_name))}")
+    println("not reached")
+}

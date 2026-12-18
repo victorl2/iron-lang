@@ -1,0 +1,23 @@
+-- #2165: a field of an element of a list is an object that owns a list
+-- through another object, and a later argument replaces the inner list.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Inner {
+    var items: [String]
+    init(i: Int) { self.items = [name(i)] }
+}
+object Outer {
+    var inner: Inner
+    init(i: Int) { self.inner = Inner(i) }
+    readonly func width(n: Int) -> Int { return self.inner.items[0].upper().len() + n }
+}
+func refill(var xs: [String]) -> Int {
+    xs = [name(9)]
+    return 1
+}
+
+//iron:borrow
+func main() {
+    var os: [Outer] = []
+    os.push(Outer(1))
+    println("{os[0].width(refill(os[0].inner.items))}")
+}

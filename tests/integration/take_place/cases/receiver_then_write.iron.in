@@ -1,5 +1,5 @@
 -- The receiver of a method is written by an argument.
--- not run: a default build reads freed memory in every writing (#2165).
+-- Run since #2165: what the receiver owns is kept while the argument runs.
 interface Shape {
     readonly func area() -> Int
 }

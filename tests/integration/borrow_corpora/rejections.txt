@@ -69,6 +69,7 @@ tests/integration/operand_kept/kept_interface_variant_size.iron | E0377 | correc
 tests/integration/operand_kept/kept_lent_parts.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_map_lookup.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_operators.iron | E0377 | correct-rejection
+tests/integration/operand_kept/kept_parts_values.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_string_argument.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_address_lent_element.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_address_list_method.iron | E0377 | correct-rejection
@@ -112,6 +113,12 @@ tests/integration/operand_kept/stopped_list_argument.iron | E0377 | correct-reje
 tests/integration/operand_kept/stopped_list_function_value.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_list_subscript.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_map_argument.iron | E0377 | correct-rejection
+tests/integration/operand_kept/stopped_parts_function_value.iron | E0377 | correct-rejection
+tests/integration/operand_kept/stopped_parts_global_map_field.iron | E0377 | correct-rejection
+tests/integration/operand_kept/stopped_parts_optional_list.iron | E0377 | correct-rejection
+tests/integration/operand_kept/stopped_parts_receiver_interface.iron | E0377 | correct-rejection
+tests/integration/operand_kept/stopped_parts_receiver_take.iron | E0377 | correct-rejection
+tests/integration/operand_kept/stopped_parts_set.iron | E0377 | correct-rejection
 tests/integration/operand_kept_cost.iron | E0377 | correct-rejection
 tests/integration/ordering/calls_order.iron | E0374 | raw-memory
 tests/integration/thread_promise/reject_global_initializer.iron | E0380 | correct-rejection
