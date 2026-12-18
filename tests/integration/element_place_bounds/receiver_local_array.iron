@@ -1,0 +1,23 @@
+// A method that changes its receiver, called on an element of a local
+// array of fixed size.
+object P {
+    var n: Int
+    init() {
+        self.n = 0
+    }
+    func bump() {
+        self.n = self.n + 1
+    }
+}
+
+func idx(n: Int) -> Int {
+    return n
+}
+
+func main() {
+    var ps: [P; 2] = [P(), P()]
+    ps[idx(1)].bump()
+    println("ok {ps[1].n}")
+    ps[idx(5)].bump()
+    println("not reached")
+}

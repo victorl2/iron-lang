@@ -1,0 +1,14 @@
+made 5
+rows 5 0
+copy 1 2
+straight 1 2
+local 0 4
+cells 3 3 3
+local cells 0 3 3
+deep 3 0
+bounded 3 2
+faces 0 3
+outer 2
+by var 30 3 3 3
+rows by var 3
+live 0

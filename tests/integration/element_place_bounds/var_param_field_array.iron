@@ -1,0 +1,28 @@
+// An Int element of an array in a field of a variable that is kept in
+// storage (a method changed it), handed to a `var` parameter.
+object G {
+    var ks: [Int; 3]
+    init() {
+        self.ks = [0, 0, 0]
+    }
+    func poke() {
+        self.ks[0] = 1
+    }
+}
+
+func inc(var k: Int) {
+    k = k + 1
+}
+
+func idx(n: Int) -> Int {
+    return n
+}
+
+func main() {
+    var g = G()
+    g.poke()
+    inc(g.ks[idx(2)])
+    println("ok {g.ks[2]}")
+    inc(g.ks[idx(3)])
+    println("not reached")
+}

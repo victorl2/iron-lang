@@ -1997,10 +1997,26 @@ static void emit_place_addr(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
         }
         if (at && at->kind == IRON_TYPE_ARRAY && at->array.is_bounded &&
             emit_vid_is_storage_path(fn, in->index.array)) {
+            /* Where a call reads or writes through the address
+             * (place_addr_checked), the index is checked here against the
+             * length in storage: the element read this address stands for
+             * is not emitted when nothing else uses its value, and its
+             * check went with it (an index past the end handed to a `var`
+             * parameter or used as a receiver wrote outside the vector,
+             * #2322). */
+            bool raw = ctx->place_addr_checked <= 0 ||
+                       (in->index.bounds_elide && !in->index.bounds_unchecked);
             iron_strbuf_appendf(sb, "&((*");
             emit_receiver_addr(sb, fn, ctx, in->index.array, use_block_id);
-            iron_strbuf_appendf(sb, ").data[");
+            iron_strbuf_appendf(sb, ").data[%s", raw ? "" :
+                                in->index.bounds_unchecked ? "IRON_UNCHECKED_IDX("
+                                                           : "iron_bounds_idx(");
             emit_expr_to_buf(sb, in->index.index, fn, ctx, use_block_id, 0);
+            if (!raw) {
+                iron_strbuf_appendf(sb, ", (int64_t)(*");
+                emit_receiver_addr(sb, fn, ctx, in->index.array, use_block_id);
+                iron_strbuf_appendf(sb, ").len, IRON_SITE)");
+            }
             iron_strbuf_appendf(sb, "])");
             return;
         }
@@ -4393,7 +4409,9 @@ void emit_expr_to_buf(Iron_StrBuf *sb, IronLIR_ValueId vid,
              * caller binding's alloca; render its address. Module-global
              * slot: already the static's address — verbatim. */
             if (instr->call.args_by_addr && instr->call.args_by_addr[i]) {
+                ctx->place_addr_checked++;
                 emit_receiver_addr(sb, fn, ctx, instr->call.args[i], use_block_id);
+                ctx->place_addr_checked--;
                 continue;
             }
             if (instr->call.self_through_handle && i == 0) {
@@ -6361,8 +6379,12 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                  * inlined), `_vN.field = v` wrote into the copy and the
                  * store was lost. Write through the binding's storage. */
                 iron_strbuf_appendf(sb, "(*");
+                /* (a write through the address: an element on the way is
+                 * bounds checked, #2322) */
+                ctx->place_addr_checked++;
                 emit_receiver_addr(sb, fn, ctx, instr->field.object,
                                    ctx->current_block_id);
+                ctx->place_addr_checked--;
                 iron_strbuf_appendf(sb, ").%s = ", field_c);
             } else {
                 emit_expr_to_buf(sb, instr->field.object, fn, ctx, ctx->current_block_id, 0);
@@ -9371,7 +9393,9 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                  * storage the receiver names (binding slot, capture env
                  * pointer, global, rc/heap pointee, or field chain) — never
                  * the address of a temporary copy. See emit_receiver_addr. */
+                ctx->place_addr_checked++;
                 emit_receiver_addr(sb, fn, ctx, arg_id, ctx->current_block_id);
+                ctx->place_addr_checked--;
                 continue;
             }
 
@@ -9449,7 +9473,9 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                  * `var` parameter had no declared slot to take). */
                 Iron_Type *type = emit_get_value_type(fn, arg_id);
                 bool pointer_slot = type && type->kind == IRON_TYPE_PTR;
+                ctx->place_addr_checked++;
                 emit_place_addr(sb, fn, ctx, arg_id, ctx->current_block_id, pointer_slot);
+                ctx->place_addr_checked--;
                 continue;
             }
 

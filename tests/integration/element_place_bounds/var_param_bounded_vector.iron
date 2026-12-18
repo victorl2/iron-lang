@@ -1,0 +1,18 @@
+// An Int element of a bounded vector handed to a `var` parameter: the
+// index is inside the capacity and past the length.
+func inc(var k: Int) {
+    k = k + 1
+}
+
+func idx(n: Int) -> Int {
+    return n
+}
+
+func main() {
+    var ks: [Int; <=4] = []
+    ks.push(1)
+    inc(ks[idx(0)])
+    println("ok {ks[0]}")
+    inc(ks[idx(2)])
+    println("not reached")
+}

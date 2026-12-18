@@ -11101,7 +11101,9 @@ static void ssa_stack_push(VarStackEntry **var_stacks_ptr, IronLIR_ValueId alloc
 typedef struct { IronLIR_ValueId key; bool value; } SsaAddrTakenEntry;
 static SsaAddrTakenEntry *g_ssa_addr_taken = NULL;
 
-static IronLIR_ValueId ssa_root_alloca(IronLIR_Func *fn, IronLIR_ValueId vid) {
+static IronLIR_ValueId ssa_root_alloca_ex(IronLIR_Func *fn, IronLIR_ValueId vid,
+                                          bool *through_element) {
+    if (through_element) *through_element = false;
     for (int guard = 0; guard < 64; guard++) {
         if (vid == IRON_LIR_VALUE_INVALID ||
             (ptrdiff_t)vid >= arrlen(fn->value_table)) return IRON_LIR_VALUE_INVALID;
@@ -11148,6 +11150,7 @@ static IronLIR_ValueId ssa_root_alloca(IronLIR_Func *fn, IronLIR_ValueId vid) {
             if (!ain || !ain->type || ain->type->kind != IRON_TYPE_ARRAY ||
                 !ain->type->array.is_bounded)
                 return IRON_LIR_VALUE_INVALID;
+            if (through_element) *through_element = true;
             vid = av;
             break;
         }
@@ -11155,6 +11158,10 @@ static IronLIR_ValueId ssa_root_alloca(IronLIR_Func *fn, IronLIR_ValueId vid) {
         }
     }
     return IRON_LIR_VALUE_INVALID;
+}
+
+static IronLIR_ValueId ssa_root_alloca(IronLIR_Func *fn, IronLIR_ValueId vid) {
+    return ssa_root_alloca_ex(fn, vid, NULL);
 }
 
 static void ssa_mark_addr_taken(IronLIR_Func *fn, IronLIR_ValueId vid) {
@@ -11186,8 +11193,34 @@ static void ssa_collect_addr_taken(IronLIR_Func *fn) {
             case IRON_LIR_CALL:
                 for (int ai = 0; ai < in->call.arg_count; ai++) {
                     ssa_mark_addr_taken(fn, in->call.args[ai]);
-                    if (in->call.args_by_addr && in->call.args_by_addr[ai])
-                        ssa_mark_addr_taken(fn, in->call.args[ai]);
+                    /* A place handed by address is addressed inside the
+                     * slot at its root, as a receiver chain is.
+                     *
+                     * Through an element of an array of fixed size or of a
+                     * bounded vector (`f(slot.rows[i])`): promoted, the
+                     * emitter addressed the element in a copy of the array
+                     * (the array read off the stored value is a
+                     * temporary), a callee with a `var` parameter wrote
+                     * into that copy and the slot kept the value stored
+                     * before the call (#2322).
+                     *
+                     * A `var` argument through fields only (`f(slot.a.b)`):
+                     * promoted, the callee wrote into the stored value
+                     * itself, which every other reader of it shares, so a
+                     * copy taken before the call (`val h = slot`) changed
+                     * with it.
+                     *
+                     * A place made of fields only that is lent (read, not
+                     * written) is addressed through the stored value and
+                     * stays promotable. */
+                    if (in->call.args_by_addr && in->call.args_by_addr[ai]) {
+                        bool through_element = false;
+                        bool is_var = in->call.var_scopes && in->call.var_scopes[ai] >= 0;
+                        IronLIR_ValueId root =
+                            ssa_root_alloca_ex(fn, in->call.args[ai], &through_element);
+                        if (root != IRON_LIR_VALUE_INVALID && (through_element || is_var))
+                            hmput(g_ssa_addr_taken, root, true);
+                    }
                 }
                 if (in->call.self_by_addr && in->call.arg_count > 0) {
                     IronLIR_ValueId root = ssa_root_alloca(fn, in->call.args[0]);

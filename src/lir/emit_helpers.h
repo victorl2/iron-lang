@@ -199,6 +199,13 @@ typedef struct {
      * the address of an indexed element for a pointer receiver: `&_vN` of
      * the temporary would hand the callee a copy. INVALID (0) when unused. */
     IronLIR_ValueId          force_inline_vid;
+    /* Above zero while the address of a place is written as the operand a
+     * call of the program reads or writes through (a `var` or lent
+     * argument, a receiver that is changed): an element of a bounded
+     * vector addressed inside storage then carries its bounds check
+     * (#2322). An address that is only recorded (the hold of a match
+     * subject, compared again after its element may be gone) does not. */
+    int                      place_addr_checked;
 
     /* Backward-referenced values hoisted to function entry (type _vN;).
      * At the definition site, emit assignment without type prefix. */

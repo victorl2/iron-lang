@@ -145,6 +145,18 @@ if(NOT WIN32)
     set_tests_properties(cg_iface_list_pop_discard PROPERTIES LABELS "codegen" TIMEOUT 120)
 endif()
 
+if(NOT WIN32)
+    # #2322: a field of a narrowed optional handed to a `var` parameter, with
+    # the calls not written inline.
+    add_test(NAME cg_var_param_narrowed_optional_field
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/fuzz/cg_check.sh $<TARGET_FILE:ironc>
+            ${_cg_reg}/var_param_narrowed_optional_field.iron
+            ${_cg_reg}/var_param_narrowed_optional_field.expected
+            ${CMAKE_BINARY_DIR}/cg_check/var_param_narrowed_optional_field)
+    set_tests_properties(cg_var_param_narrowed_optional_field PROPERTIES LABELS "codegen"
+        TIMEOUT 120 ENVIRONMENT "IRON_LIR_SKIP=emitinline")
+endif()
+
 # #2034: a copy made to keep an argument the caller was about to drop is a
 # move (src/lir/keep_move.c). The fixtures say which copies are handed over
 # and print the same with and without the pass; the fuzzer builds generated
