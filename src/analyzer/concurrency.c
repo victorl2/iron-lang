@@ -1333,7 +1333,7 @@ static void turn_ref_root(ConcurrencyCtx *ctx, Iron_Node *decl, const Iron_Node 
     r->view = st && st->kind == IRON_TYPE_VIEW;
     /* A value that is, or holds, one that is never copied is given by its
      * address whatever the parameter says. */
-    bool by_address = r->view || (ty && iron_type_nocopy_part(ty) != NULL);
+    bool by_address = r->view || (ty && iron_type_lent_part(ty) != NULL);
     Iron_Node **params = NULL;
     int count = 0, recv = 0;
     bool self_copied = false, is_method = false;
@@ -1544,7 +1544,12 @@ static void turn_fact_record(TurnElements *t, Iron_Node *use, Iron_Node *root, I
         }
         if (f.w.wild) f.d = -1;
         f.is_len = is_len;
+        /* A copy of a value shares what the value owns outside its bytes
+         * when that is a list, a map or a set, the object behind an
+         * interface value, or something never copied. A string, an
+         * optional list and an enum payload are copied with the value. */
         f.u.owns = iron_type_owns_list_storage(turn_expr_type(use)) ||
+                   iron_type_holds_interface(turn_expr_type(use)) ||
                    iron_type_nocopy_part(turn_expr_type(use)) != NULL;
         f.use_span = use->span;
         f.wtext = turn_ref_text(ctx, &f.w, t->loop->var_name);
