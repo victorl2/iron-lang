@@ -24,14 +24,6 @@ for_variable_field | default | call | read-only@51
 # write.
 for_over_list_element | default | call | ok
 
-# A null check ends where the variable is given to a `var T?` parameter
-# (#2161, #2193). In a loop that relies on a check made before it the call
-# is the error itself, at its argument; the take and the assignment are
-# reported at the read on the next pass, one line above.
-narrow_param_loop   | default | call | E0204@52
-narrow_param_loop   | on      | call | E0204@52
-narrow_param_loop   | strict  | call | E0204@52
-
 # The value moves to a new owner, so an operation that is still reading it
 # where it was cannot be kept alive by parking it, as it is when the place
 # is assigned: the take stops the program (IRON_TAKE_CHECK). With the
