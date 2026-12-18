@@ -219,6 +219,7 @@ tests/integration/thread_promise/reject_global_initializer.iron | E0380 | correc
 tests/integration/thread_promise/reject_unmarked_maker.iron | E0380 | correct-rejection
 tests/integration/try_position/global_read_before_try.iron | E0377 | correct-rejection
 tests/integration/try_position/var_named_twice_before_try.iron | E0377 | correct-rejection
+tests/integration/type_match_lent/default_unkept_param.iron | E0377 | correct-rejection
 tests/integration/type_match_view/captured_subject.iron | E0377 | correct-rejection
 tests/integration/type_match_view/closure_shared.iron | E0377 | correct-rejection
 tests/integration/type_match_view/control_flow.iron | E0377 | correct-rejection

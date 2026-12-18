@@ -7878,6 +7878,20 @@ void iron_lir_hold_yield_place(IronLIR_Func *fn, IronLIR_Instr *hold) {
             if (blk->instrs[ii] != hold) apply_replacements(blk->instrs[ii], repl);
     }
     hmfree(repl);
+    /* A load of a slot the result was stored in answers for the result
+     * (ssa_rename_recursive points its entry at the stored value): it
+     * answers for itself again, or the type of what it loads would be the
+     * type this call no longer has. An arm of a type match that is lent its
+     * subject reads the subject through such a load (#2397). */
+    for (int bi = 0; bi < fn->block_count; bi++) {
+        IronLIR_Block *blk = fn->blocks[bi];
+        for (int ii = 0; ii < blk->instr_count; ii++) {
+            IronLIR_Instr *in = blk->instrs[ii];
+            if (in != hold && in->id != IRON_LIR_VALUE_INVALID &&
+                in->id < (IronLIR_ValueId)arrlen(fn->value_table) && fn->value_table[in->id] == hold)
+                fn->value_table[in->id] = in;
+        }
+    }
     hold->type = NULL;
     /* The keep of a value is `$lent_pin(slot)` again, and the hold of a
      * place `$match_hold(place, key)`: three operands and no result is the
@@ -8667,6 +8681,10 @@ static bool match_hold_quiet_call(IronLIR_Module *module, IronLIR_Func *fn, Iron
     IronLIR_Func *own = gencheck_find_func(module, n);
     if (own && !own->is_extern && own->block_count > 0) return false;
     if (is_pure_builtin(n) || strcmp(n, "string_len") == 0) return true;
+    /* A type test compares a tag (`x is T`, the test of an arm of a type
+     * match, which lies between the hold of a subject that is lent to the
+     * match and its ends, #2397). */
+    if (!in->call.func_decl && strncmp(n, "$is:", 4) == 0) return true;
     size_t len = strlen(n);
     return strncmp(n, "Iron_List_", 10) == 0 && len > 14 && strcmp(n + len - 4, "_len") == 0;
 }

@@ -1,0 +1,19 @@
+big 42 big20
+wide 200
+drop 2 (100)
+outer small 10
+drop 1 (10)
+after 101 201
+drop 3 (201)
+drop 4 (21)
+big 24 big11
+after 101 201
+drop 5 (201)
+wide 24
+drop 6 (12)
+after 102 412
+drop 7 (102)
+drop 8 (23)
+dot 13
+after 214 406
+drop 9 (203)

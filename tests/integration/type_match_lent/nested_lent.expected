@@ -1,0 +1,18 @@
+small 10
+wrap 510
+drop 2 (510)
+drop 1 (10)
+after 1
+big 24 big11
+wrap 511
+drop 3 (511)
+after 2
+wide 24
+wrap 512
+drop 5 (512)
+drop 4 (12)
+after 1
+dot 13
+wrap 513
+after 513
+drop 6 (513)

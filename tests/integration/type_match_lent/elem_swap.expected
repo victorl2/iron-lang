@@ -1,0 +1,12 @@
+small 10
+drop 1 (10)
+after 100
+big 24 big11
+after 101
+wide 24
+drop 2 (12)
+after 212
+dot 13
+after 206
+drop 3 (101)
+drop 4 (103)

@@ -2224,6 +2224,21 @@ if(NOT WIN32)
             LABELS "integration;borrow" TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "type_match_view_for_memcheck (OK|SKIPPED)")
     endif()
+    # A type match on a field, an element or a global whose value cannot be
+    # copied (#2397): the match is lent the value where the place keeps it,
+    # so each object is dropped once and an arm that replaces the subject
+    # goes on reading what it matched. Every mode accepts the programs of
+    # tests/integration/type_match_lent; each prints its expected output
+    # and runs clean and leaks nothing, in four builds.
+    if(NOT WIN32)
+        add_test(
+            NAME test_type_match_lent_memcheck
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/type_match_lent_memcheck.sh $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
+        )
+        set_tests_properties(test_type_match_lent_memcheck PROPERTIES
+            LABELS "integration;borrow" TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "type_match_lent_memcheck (OK|SKIPPED)")
+    endif()
     # A `for` loop over a list of interface values whose round runs code
     # that assigns an element of the list (#2218): the variable is a copy of
     # the element, so the round reads a large implementor out of a slot of

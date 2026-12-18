@@ -1977,7 +1977,19 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
                 subj = iron_hir_alloc_var(mod, subj_name, scrut_ty, false);
                 IronHIR_Expr *sv = lower_expr_hir(ctx, ms->subject);
                 IronHIR_Stmt *let = iron_hir_stmt_let(mod, subj, scrut_ty, sv, false, span);
-                if (iron_hir_expr_is_borrowed_elem(sv) && iron_type_holds_interface(sv->type)) {
+                if (iron_hir_expr_is_place(sv) && iron_type_nocopy_part(scrut_ty) &&
+                    !iron_hir_map_get_lends(sv)) {
+                    /* A value that cannot be copied, read where another
+                     * owner keeps it (a field, an element, a global): the
+                     * binding owned the same bytes and dropped them a
+                     * second time, and an element read with `get` was
+                     * viewed with nothing to keep it (#2397). The match is
+                     * lent the value instead, for a block of its own; a
+                     * table on the way to it stays pinned for that block. */
+                    subject_block = iron_hir_block_create(mod);
+                    let->let.subject_lent = true;
+                    iron_hir_scope_map_loans(sv);
+                } else if (iron_hir_expr_is_borrowed_elem(sv) && iron_type_holds_interface(sv->type)) {
                     subject_block = iron_hir_block_create(mod);
                     sv->method_call.scoped_loan = true;
                     let->let.borrows = true;

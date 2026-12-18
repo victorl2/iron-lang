@@ -281,6 +281,13 @@ struct IronHIR_Stmt {
              * and points the reads at it (type_view_needed); otherwise
              * the statement lowers to nothing. */
             bool           type_view;
+            /* The subject of a type match read from a place that is not
+             * a local binding, of a type that cannot be copied: the match
+             * is lent the value. Lowering holds the place until the match
+             * is left and neither copies nor drops the binding; a place
+             * it cannot hold is copied and dropped like any binding
+             * (lower_lent_subject, #2397). */
+            bool           subject_lent;
             struct IronHIR_ViewUse *view_uses;
             /* `//iron:align=N` on the binding (IRON_ALIGN_CACHELINE for
              * cacheline); 0 = natural. The binding gets a stack slot. */

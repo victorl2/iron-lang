@@ -1,0 +1,65 @@
+// A type match that is lent its subject (#2397) and whose arms can release
+// nothing: they compute and call a method that frees nothing. The hold of
+// the place is removed again (prune_match_holds), so the match costs what
+// it did before it was lent the value.
+nocopy object Token {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func read() -> Int { return self.n }
+    drop { println("drop {self.n}") }
+}
+interface Shape {
+    readonly func area() -> Int
+}
+object Small impl Shape {
+    var tok: Token
+    init(i: Int) { self.tok = Token(i) }
+    readonly func area() -> Int { return self.tok.read() }
+}
+object Dot impl Shape {
+    var n: Int
+    init(i: Int) { self.n = i }
+    readonly func area() -> Int { return self.n }
+}
+object Holder {
+    var sh: Shape
+    var total: Int
+    init(i: Int) {
+        if i % 2 == 0 {
+            self.sh = Small(i)
+        } else {
+            self.sh = Dot(i)
+        }
+        self.total = 0
+    }
+    func step() -> Int {
+        match self.sh {
+            Small(sm) -> { self.total = self.total + sm.tok.read() }
+            Dot(d) -> { self.total = self.total + d.n }
+        }
+        return self.total
+    }
+}
+func sum(hs: [Holder], i: Int) -> Int {
+    var n = 0
+    match hs[i].sh {
+        Small(sm) -> { n = sm.tok.read() * 2 }
+        Dot(d) -> { n = d.n * 3 }
+    }
+    return n
+}
+func main() {
+    var a = Holder(50)
+    var b = Holder(7)
+    var i = 0
+    while i < 1000 {
+        a.step()
+        b.step()
+        i = i + 1
+    }
+    println("{a.total} {b.total}")
+    var hs: [Holder] = []
+    hs.push(Holder(4))
+    hs.push(Holder(5))
+    println("{sum(hs, 0)} {sum(hs, 1)}")
+}

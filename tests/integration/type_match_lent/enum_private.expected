@@ -1,0 +1,16 @@
+small 10
+drop 1 (10)
+after
+small 30
+drop 2 (30)
+big 24 big11
+after
+big 64 big31
+wide 24
+drop 3 (12)
+after
+wide 64
+drop 4 (32)
+dot 13
+after
+dot 33
