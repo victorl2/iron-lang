@@ -153,6 +153,23 @@ void     iron_recv_unpin(const void *addr);
 bool     iron_recv_is_pinned(const void *addr);
 bool     iron_recv_pinned_in(const void *place, size_t size);
 void     iron_recv_pinned_panic(void);
+/* The receiver pin of an element of a list of interface values lent by
+ * position (`row`) is kept apart from the pins of places of interface
+ * type: the element is pinned at its slot in its implementor's array,
+ * where the first field of the object is too, and a write to that field
+ * replaces nothing a method is running on (#2316). What moves a row or
+ * puts another object in its slot checks IRON_RECV_ROW_CHECK. */
+void     iron_recv_pin_at(const void *addr, int row);
+void     iron_recv_unpin_at(const void *addr, int row);
+bool     iron_recv_row_is_pinned(const void *slot);
+bool     iron_recv_row_pinned(const void *slot, size_t size);
+#define IRON_RECV_ROW_CHECK(p, n)                                                   \
+    do {                                                                            \
+        const void *_rc = (const void *)(p);                                        \
+        if (atomic_load_explicit(&iron_list_pin_count, memory_order_relaxed) &&     \
+            iron_recv_row_pinned(_rc, (n)))                                         \
+            iron_recv_pinned_panic();                                               \
+    } while (0)
 #define IRON_RECV_PIN_CHECK(p)                                                      \
     do {                                                                            \
         const void *_rc = (const void *)(p);                                        \
@@ -871,6 +888,19 @@ static inline void iron_payload_replaced(const void *place, size_t size) {
         iron_payload_replaced_slow(place, size);
 }
 #define IRON_PAYLOAD_REPLACED(p) iron_payload_replaced((const void *)(p), sizeof(*(p)))
+/* The same for an element of a list of interface values lent by position,
+ * which is known by its slot in its implementor's array (`row`). The slot
+ * is also the address of the first field of the object, so the generation
+ * of a row is kept apart: it ends when the row is replaced or moved
+ * (IRON_PAYLOAD_ROW_REPLACED, which also ends what IRON_PAYLOAD_REPLACED
+ * ends in the row), and a write to that field leaves it (#2316). */
+uint64_t iron_payload_gen_at(const void *place, uint64_t owner, int row);
+void     iron_payload_row_replaced_slow(const void *slot, size_t size);
+#define IRON_PAYLOAD_ROW_REPLACED(p)                                                \
+    do {                                                                            \
+        if (atomic_load_explicit(&iron_payload_gen_count, memory_order_relaxed))    \
+            iron_payload_row_replaced_slow((const void *)(p), sizeof(*(p)));        \
+    } while (0)
 
 /* Receiver pins: a method running on a value reached through a heap or
  * arena handle or a pointer pins the value's generation; ending a pinned

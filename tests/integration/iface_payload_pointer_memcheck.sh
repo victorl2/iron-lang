@@ -20,6 +20,13 @@
 #       array the value is in replaced or reversed): the program stops at
 #       the write with the message in its .stops file. Before, the method
 #       went on and read the new value as its own type.
+#   *_row_*     the value is an element of a list of interface values whose
+#       first field keeps an interface value (#2316). The element is known
+#       by its slot in its implementor's array, where that field is too: a
+#       method that replaces the field, or the object it is in, runs, and a
+#       pointer made into the element stays good; the element assigned
+#       another object stops the method that runs on it and the read of the
+#       pointer. Before, the write of the field stopped the program.
 # Each in the default build and with --release, --debug and --no-optimize.
 # Usage: iface_payload_pointer_memcheck.sh IRONC_BIN TESTS_DIR
 set -uo pipefail
@@ -60,8 +67,8 @@ for f in "${TESTS}"/integration/iface_payload_pointer/*.iron; do
     done
     if [ -f "${f%.iron}.stops" ]; then stops=$((stops + 1)); else runs=$((runs + 1)); fi
 done
-[ "${stops}" -ge 24 ] || fail "only ${stops} programs that stop found"
-[ "${runs}" -ge 11 ] || fail "only ${runs} programs that run found"
+[ "${stops}" -ge 27 ] || fail "only ${stops} programs that stop found"
+[ "${runs}" -ge 14 ] || fail "only ${runs} programs that run found"
 
 # The generated code asks the runtime for the payload generation where a
 # method is dispatched on a place of interface type, and tells it where a
@@ -73,5 +80,14 @@ grep -q 'iron_payload_gen(' "${work}/.iron-build/shape.c" ||
     fail "the dispatched call takes no payload generation"
 grep -q 'IRON_PAYLOAD_REPLACED(' "${work}/.iron-build/shape.c" ||
     fail "the write of an object that holds an interface value ends no payload generation"
+# An element lent by position is pinned, and known to the pointers made
+# into it, as a row (#2316).
+(cd "${work}" && cp "${TESTS}/integration/iface_payload_pointer/runs_row_pointer_kept.iron" row.iron &&
+    "${IRONC}" build --emit-c row.iron > row.log 2>&1) ||
+    { cat "${work}/row.log"; fail "does not build: runs_row_pointer_kept.iron"; }
+grep -q 'iron_recv_pin_at(' "${work}/.iron-build/row.c" ||
+    fail "the receiver pin of a call on an element lent by position is not of the kind of a row"
+grep -q 'iron_payload_gen_at(' "${work}/.iron-build/row.c" ||
+    fail "the payload generation of an element lent by position is not of the kind of a row"
 
 echo "iface_payload_pointer_memcheck OK (${stops} programs stop at the read or the write, ${runs} run clean, each in four builds)"

@@ -491,6 +491,27 @@ void iron_list_iter_unpin(const void *buf) { if (buf) addr_unpin(buf, 0); }
 void iron_recv_pin(const void *addr) { if (addr) addr_pin(addr, 1); }
 void iron_recv_unpin(const void *addr) { if (addr) addr_unpin(addr, 1); }
 bool iron_recv_is_pinned(const void *addr) { return addr_is_pinned(addr, 1); }
+/* An element of a list of interface values lent by position is pinned at
+ * its slot in its implementor's array, which holds the object itself: the
+ * slot is also the address of the first field of the object. So the pin of
+ * a row is of its own kind (2), which only what moves or replaces a row
+ * looks for: a write to a field of the receiver is not one (#2316). */
+void iron_recv_pin_at(const void *addr, int row) { if (addr) addr_pin(addr, row ? 2 : 1); }
+void iron_recv_unpin_at(const void *addr, int row) { if (addr) addr_unpin(addr, row ? 2 : 1); }
+bool iron_recv_row_is_pinned(const void *slot) { return addr_is_pinned(slot, 2); }
+/* The row at `slot`, of `size` bytes, is the receiver of a running method,
+ * or an interface value kept inside it is. */
+bool iron_recv_row_pinned(const void *slot, size_t size) {
+    uintptr_t lo = (uintptr_t)slot;
+    bool pinned = false;
+    if (!slot || size == 0) return false;
+    pin_lock();
+    for (size_t i = 0; i < s_npins && !pinned; i++)
+        pinned = (s_pins[i].kind == 2 && s_pins[i].buf == slot) ||
+                 (s_pins[i].kind == 1 && (uintptr_t)s_pins[i].buf - lo < size);
+    pin_unlock();
+    return pinned;
+}
 bool iron_recv_pinned_in(const void *place, size_t size) {
     uintptr_t lo = (uintptr_t)place;
     bool pinned = false;
@@ -1128,6 +1149,7 @@ bool iron_stack_live_slow(uint64_t gen) {
 typedef struct IronPayloadGen {
     const void *place;
     uint64_t gen, owner;
+    bool row;                       /* the place is a slot of a row (#2316) */
     struct IronPayloadGen *pnext;   /* same block of places */
     struct IronPayloadGen *onext;   /* same owner bucket */
 } IronPayloadGen;
@@ -1218,13 +1240,22 @@ static bool pl_note_scope(uint64_t owner) {
 }
 
 uint64_t iron_payload_gen(const void *place, uint64_t owner) {
+    return iron_payload_gen_at(place, owner, 0);
+}
+
+/* An element of a list of interface values lent by position is known by
+ * its slot in its implementor's array (`row`), where the first field of
+ * the object is too: its generation ends when the row is replaced or
+ * moved (iron_payload_row_replaced), not when that field takes another
+ * value (#2316). */
+uint64_t iron_payload_gen_at(const void *place, uint64_t owner, int row) {
     if (!place) return owner;
     bool stack = (owner & IRON_STACK_TAG) != 0;
     if (stack ? !iron_stack_gen_live(owner) : !iron_gen_live(owner)) return owner;
     pl_lock();
     if (s_pl_buckets) {
         for (IronPayloadGen *e = s_pl_places[pl_place_bucket(place)]; e; e = e->pnext) {
-            if (e->place == place && e->owner == owner) {
+            if (e->place == place && e->owner == owner && e->row == (row != 0)) {
                 uint64_t g = e->gen;
                 pl_unlock();
                 return g;
@@ -1237,6 +1268,7 @@ uint64_t iron_payload_gen(const void *place, uint64_t owner) {
     if (!e) { pl_unlock(); iron_oom_abort("payload generations"); }
     e->place = place;
     e->owner = owner;
+    e->row = row != 0;
     e->gen = iron_gen_new(false);
     size_t pb = pl_place_bucket(place), ob = pl_owner_bucket(owner);
     e->pnext = s_pl_places[pb]; s_pl_places[pb] = e;
@@ -1248,7 +1280,14 @@ uint64_t iron_payload_gen(const void *place, uint64_t owner) {
     return g;
 }
 
-void iron_payload_replaced_slow(const void *place, size_t size) {
+static void payload_replaced(const void *place, size_t size, bool row);
+void iron_payload_replaced_slow(const void *place, size_t size) { payload_replaced(place, size, false); }
+void iron_payload_row_replaced_slow(const void *slot, size_t size) { payload_replaced(slot, size, true); }
+
+/* The generations of the places in the `size` bytes at `place` end, and,
+ * when the bytes are a row that is replaced or moved, the generation of
+ * the row itself. */
+static void payload_replaced(const void *place, size_t size, bool row) {
     if (!place || size == 0) return;
     uintptr_t lo = (uintptr_t)place, hi = lo + (size - 1);
     IronPayloadGen *ended = NULL;
@@ -1263,7 +1302,7 @@ void iron_payload_replaced_slow(const void *place, size_t size) {
             while (*at) {
                 IronPayloadGen *e = *at;
                 uintptr_t a = (uintptr_t)e->place;
-                if (a < lo || a > hi) { at = &e->pnext; continue; }
+                if (a < lo || a > hi || (e->row && !(row && a == lo))) { at = &e->pnext; continue; }
                 *at = e->pnext;
                 pl_unlink_owner(e);
                 e->pnext = ended;

@@ -1,0 +1,51 @@
+-- #2316: the first field of the receiver is an object that keeps an interface
+-- value, and the method replaces the object, then the value in it. Before,
+-- either write stopped the program when the receiver was an element of a
+-- list of interface values.
+interface Tag {
+    readonly func val_of() -> Int
+}
+object Thin impl Tag {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func val_of() -> Int { return self.n }
+}
+object Wide impl Tag {
+    var a: Int
+    var b: Int
+    init(n: Int) { self.a = n  self.b = n + 1 }
+    readonly func val_of() -> Int { return self.a + self.b }
+}
+object Wrap {
+    var t: Tag
+    var k: Int
+    init(n: Int) { self.t = Thin(n)  self.k = n }
+}
+interface Shape {
+    readonly func area() -> Int
+    func swap(i: Int)
+}
+object Small impl Shape {
+    var w: Wrap
+    init(n: Int) { self.w = Wrap(n) }
+    readonly func area() -> Int { return self.w.t.val_of() + self.w.k }
+    func swap(i: Int) {
+        self.w = Wrap(i)
+        self.w.t = Wide(i)
+    }
+}
+object Other impl Shape {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func area() -> Int { return self.n }
+    func swap(i: Int) { self.n = i }
+}
+func main() {
+    var sh: Shape = Small(1)
+    sh.swap(2)
+    println("local {sh.area()}")
+    var xs: [Shape] = [Small(1), Other(2)]
+    xs[0].swap(3)
+    xs[1].swap(4)
+    println("element {xs[0].area()} {xs[1].area()}")
+}

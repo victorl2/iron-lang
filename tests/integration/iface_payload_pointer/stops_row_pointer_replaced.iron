@@ -1,0 +1,50 @@
+-- #2316: the pointer of runs_row_pointer_kept is read after the element was
+-- assigned another object of the same implementor: the element was replaced,
+-- and the read stops as before.
+interface Tag {
+    readonly func val_of() -> Int
+}
+object Thin impl Tag {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func val_of() -> Int { return self.n }
+}
+object Wide impl Tag {
+    var a: Int
+    var b: Int
+    init(n: Int) { self.a = n  self.b = n + 1 }
+    readonly func val_of() -> Int { return self.a + self.b }
+}
+object Cell {
+    val v: Int
+    val marks: [Int]
+}
+interface Shape {
+    func cell() -> *Cell
+    func swap(i: Int)
+}
+object Small impl Shape {
+    var t: Tag
+    val c: Cell
+    init(n: Int) { self.t = Thin(n)  self.c = Cell(n, [n, n, n]) }
+    func cell() -> *Cell { return self.c }
+    func swap(i: Int) { self.t = Wide(i) }
+}
+object Other impl Shape {
+    var n: Int
+    val c: Cell
+    init(n: Int) { self.n = n  self.c = Cell(n, [n]) }
+    func cell() -> *Cell { return self.c }
+    func swap(i: Int) { self.n = i }
+}
+func work(var s: Shape) {
+    val p = s.cell()
+    s.swap(3)
+    println("{p.marks.sum()}")
+    s = Small(9)
+    println("{p.marks.sum()}")
+}
+func main() {
+    var xs: [Shape] = [Small(2), Other(5), Small(4)]
+    work(xs[0])
+}
