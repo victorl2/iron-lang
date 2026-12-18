@@ -1,0 +1,24 @@
+-- #2319: the variable that holds a value owning a Box is assigned while the
+-- value is lent. The callee has the bytes the value had at the call, and
+-- the cell of the Box they name is pinned: the assignment, which would
+-- free the cell, stops the program. Here the value is an optional.
+object Boxed {
+    var n: Int
+    var cell: Box[Int]
+    init(n: Int) {
+        self.n = n
+        self.cell = Box[Int](n)
+    }
+}
+func read_optional(x: Boxed?, f: func() -> Void) -> Int {
+    f()
+    if x != null { return x.n }
+    return -1
+}
+func main() {
+    var o: Boxed? = Boxed(5)
+    println("optional {read_optional(o, func() {})}")
+    println("before")
+    println("optional {read_optional(o, func() { o = null })}")
+    println("not reached")
+}

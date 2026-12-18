@@ -1,0 +1,24 @@
+-- #2319: the receiver of a method that does not change it owns a Box, and
+-- a function value the method runs assigns the variable. The method reads
+-- the bytes the receiver had at the call; the cell of the Box they name is
+-- pinned, and the assignment that would free it stops the program.
+object Boxed {
+    var n: Int
+    var cell: Box[Int]
+    init(n: Int) {
+        self.n = n
+        self.cell = Box[Int](n)
+    }
+    func set(i: Int) { self.n = i }
+    readonly func read(f: func() -> Void) -> Int {
+        f()
+        return self.n
+    }
+}
+func main() {
+    var b = Boxed(3)
+    println("receiver {b.read(func() { b.set(4) })} {b.n}")
+    println("before")
+    println("receiver {b.read(func() { b = Boxed(5) })}")
+    println("not reached")
+}

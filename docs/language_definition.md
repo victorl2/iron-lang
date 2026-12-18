@@ -4261,7 +4261,7 @@ A map or set lookup borrows its key in the same way (9.10): with a
 `nocopy` key type, `m.has(t)`, `m.get(t)`, `m.get_or(t, d)` and
 `m.remove(t)` read `t` and leave it with its owner, whose `drop` runs once,
 where the owner ends. `m.put(t, v)` and `s.add(t)` of a binding are `E0286`:
-insertion takes ownership, so insert a fresh value.
+insertion takes ownership, so insert a fresh value.<!-- unreleased --> A value that is borrowed only because it owns a `Box` is read by the callee as it was when the call was made, like a value that is copied (section 6.9, "Operands kept in compiled code").<!-- /unreleased -->
 
 <!-- unreleased -->
 So a function or an `init` cannot keep a `nocopy` argument: `self.j = j`,
@@ -6410,6 +6410,25 @@ keeps an operand that is in use by value, in every mode:
   was made. No value is copied and no `copy` block runs; a `drop` block
   runs when the place is assigned, as for any assignment. A call of a
   function that changes no place but its own variables keeps nothing.
+- A value that owns a `Box` (in a field, an optional, the payload of an
+  enum or an element of a fixed array, or the `Box` itself) is not copied
+  for a call either: its parameter borrows it (section 6.7). It is kept
+  by what it owns in the same way, and the operation reads the value as it
+  was when the operand was evaluated, a number in it included: with
+  `func read(x: Boxed, f: func() -> Void) -> Int` that calls `f` and then
+  returns `x.n`, where `Boxed` owns a `Box`, `read(b, func() { b.set(2) })`
+  returns the `n` that `b` had before `set` ran, and `b.n` is 2 when the
+  call is done. The same holds for the receiver of a method that does not
+  change it, and for a change made by a later operand of the same call or
+  by the called function itself. The cell of the `Box` is pinned for the
+  operation: replacing or freeing the `Box`, or assigning the variable,
+  the field or the element that holds the value, stops the program with
+  the same panic. What lies in the cell is not copied: the operation reads
+  what the cell holds when it reads. A value that also holds a lock, a
+  channel, a file, a `nocopy` object other than a `Box`, an object with a
+  `copy` or a `drop` block or an interface value is the exception: it is
+  lent where the variable keeps it, and the operation sees a change made
+  to the variable there.
 - The element that `forEach`, `map`, `filter` or `reduce` hands to its
   function is an operand of a call of that function, and is kept for the
   call as the variable of a `for` loop given to the function would be: a

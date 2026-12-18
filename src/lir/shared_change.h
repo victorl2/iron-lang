@@ -45,6 +45,15 @@ bool iron_lir_shared_change_lookup(IronLIR_SharedChangeEntry *map, const char *n
 bool iron_lir_instr_changes_shared(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Instr *in,
                                    IronLIR_SharedChangeEntry *map, bool own_locals);
 
+/* The same table and the same question for a write of any kind (#2319):
+ * a function that stores a number in a field of a global changes nothing
+ * that owns memory, and still changes what a caller that lent the global
+ * through a pointer reads there. `true` in the first table is `true`
+ * here. */
+IronLIR_SharedChangeEntry *iron_lir_shared_write_compute(IronLIR_Module *module);
+bool iron_lir_instr_writes_shared(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Instr *in,
+                                  IronLIR_SharedChangeEntry *map, bool own_locals);
+
 /* Whether the copy a `val` binding makes of a value of type `t` only
  * retains what the value shares (a String, a function value, a handle, and
  * an object, tuple, optional or enum made of these and of numbers, with no
@@ -60,6 +69,18 @@ bool iron_lir_copy_runs_code(IronLIR_Module *module, const Iron_Type *t);
  * block) or code this module cannot see. A copy made for a call is dropped
  * after it, so such a value is not kept by a copy either (#2027). */
 bool iron_lir_drop_runs_code(IronLIR_Module *module, const Iron_Type *t);
+
+/* Whether a value of type `t`, which a parameter borrows through a
+ * pointer because it owns a `Box` (iron_type_lent_part), is lent as the
+ * bytes it had when the operand was evaluated (#2319): the only parts of
+ * it that may not be copied are `Box` cells, which the keep of a lent
+ * value pins, and everything else in it is retained, pinned or plain.
+ * The callee is then given the address of the kept bytes, not of the
+ * caller's place. False for a value that holds a lock, a channel, a file,
+ * an object declared `nocopy`, an object with a `copy` or a `drop` block
+ * or an interface value: that one is lent where the caller keeps it.
+ * Needs IronLIR_Module.user_glue. */
+bool iron_lir_lent_by_copy(IronLIR_Module *module, const Iron_Type *t);
 
 /* A function is lent its by-value arguments. Where its body may change a
  * place that is not its own (the table above), each parameter marked in

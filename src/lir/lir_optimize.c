@@ -7640,6 +7640,52 @@ static bool list_stage_is_quiet(IronLIR_Module *module, IronLIR_Func *fn, IronLI
     return true;
 }
 
+/* The slot or the parameter a place is read out of: `v` followed back
+ * through loads and reads of fields and elements. */
+static IronLIR_ValueId lent_place_root(IronLIR_Func *fn, IronLIR_ValueId v) {
+    for (int guard = 0; guard < 64; guard++) {
+        IronLIR_Instr *d = v != IRON_LIR_VALUE_INVALID && v < (IronLIR_ValueId)arrlen(fn->value_table)
+                           ? fn->value_table[v] : NULL;
+        if (!d) return v;
+        if (d->kind == IRON_LIR_LOAD) v = d->load.ptr;
+        else if (d->kind == IRON_LIR_GET_FIELD) v = d->field.object;
+        else if (d->kind == IRON_LIR_GET_INDEX) v = d->index.array;
+        else return v;
+    }
+    return IRON_LIR_VALUE_INVALID;
+}
+
+/* Between the keep of a value that owns a `Box` and its end (#2319): the
+ * operation is given the kept bytes so that it reads the value as it was
+ * when the operand was evaluated, and the keep is only removed where
+ * nothing in between writes a place the value may lie in. A write of a
+ * number counts, which no pin asks about. `root` is where the value was
+ * read from (lent_place_root): a store to another slot of this function
+ * is no write of it. */
+static bool lent_copy_may_be_written(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Instr *in,
+                                     IronLIR_SharedChangeEntry *writes, IronLIR_ValueId root) {
+    IronLIR_ValueId target = IRON_LIR_VALUE_INVALID;
+    switch ((int)in->kind) {
+    case IRON_LIR_STORE:     target = in->store.ptr; break;
+    case IRON_LIR_SET_FIELD: target = in->field.object; break;
+    case IRON_LIR_SET_INDEX: target = in->index.array; break;
+    case IRON_LIR_PTR_STORE: return true;
+    case IRON_LIR_CALL: {
+        if (iter_pin_glue(fn, in)) return false;
+        const char *cname = call_callee_name(fn, in);
+        IronLIR_Func *cf = gencheck_find_func(module, cname);
+        if (!cf || cf->is_extern || cf->block_count == 0)
+            return iron_lir_instr_writes_shared(module, fn, in, writes, false);
+        return iron_lir_shared_change_lookup(writes, cname);
+    }
+    default:
+        return iron_lir_instr_writes_shared(module, fn, in, writes, false);
+    }
+    IronLIR_ValueId troot = lent_place_root(fn, target);
+    if (troot == IRON_LIR_VALUE_INVALID || root == IRON_LIR_VALUE_INVALID || troot == root) return true;
+    return iron_lir_instr_writes_shared(module, fn, in, writes, true);
+}
+
 static bool iter_instr_may_change_list(IronLIR_Module *module, IronLIR_Func *fn,
                                        IronLIR_Instr *in, IronLIR_FuncSummaryEntry *summaries,
                                        IronLIR_SharedChangeEntry *shared, bool held) {
@@ -7724,6 +7770,7 @@ static bool iter_instr_may_change_list(IronLIR_Module *module, IronLIR_Func *fn,
 static void prune_iter_pins(IronLIR_Module *module) {
     IronLIR_FuncSummaryEntry *summaries = NULL;
     IronLIR_SharedChangeEntry *shared = NULL;
+    IronLIR_SharedChangeEntry *writes = NULL;   /* for the keep of a value that owns a Box */
     for (int fi = 0; fi < module->func_count; fi++) {
         IronLIR_Func *fn = module->funcs[fi];
         if (fn->is_extern || fn->block_count == 0) continue;
@@ -7748,6 +7795,16 @@ static void prune_iter_pins(IronLIR_Module *module) {
                 if (!summaries) summaries = iron_lir_compute_func_summaries(module);
                 if (held && !shared) shared = iron_lir_shared_change_compute(module);
                 IronLIR_ValueId list = map_pin ? pin->id : pin->call.args[0];
+                /* The keep of a value that owns a `Box` yields the bytes
+                 * the operation reads (#2319). */
+                bool by_copy = false;
+                IronLIR_ValueId copy_root = IRON_LIR_VALUE_INVALID;
+                if (!map_pin && strcmp(g, "$lent_pin") == 0 && iron_lir_hold_yields(fn, pin) &&
+                    iron_lir_lent_by_copy(module, pin->type)) {
+                    by_copy = true;
+                    copy_root = lent_place_root(fn, pin->call.args[1]);
+                    if (!writes) writes = iron_lir_shared_write_compute(module);
+                }
                 /* The region: everything reachable from the pin up to an
                  * unpin of the same list. */
                 bool may = false;
@@ -7768,6 +7825,9 @@ static void prune_iter_pins(IronLIR_Module *module) {
                             break;
                         }
                         if (iter_instr_may_change_list(module, fn, in, summaries, shared, held)) may = true;
+                        if (by_copy && in != pin &&
+                            lent_copy_may_be_written(module, fn, in, writes, copy_root))
+                            may = true;
                         if (in->kind == IRON_LIR_JUMP || in->kind == IRON_LIR_BRANCH ||
                             in->kind == IRON_LIR_SWITCH) {
                             IronLIR_BlockId succ[64];
@@ -7838,6 +7898,7 @@ static void prune_iter_pins(IronLIR_Module *module) {
     }
     if (summaries) iron_lir_func_summaries_free(summaries);
     iron_lir_shared_change_free(shared);
+    iron_lir_shared_change_free(writes);
 }
 
 /* ── A hold that yields the lent value (#2088) ────────────────────────────

@@ -98,6 +98,14 @@
 #       default and the release build. kept_stage_operands.iron: the
 #       list a `filter` goes over and a list given to `reduce` as the
 #       start value are read once, and stay whole.
+#   operand_kept/kept_lent_box_*.iron, stopped_lent_box_*.iron   a value
+#       that owns a Box, which a parameter borrows through a pointer
+#       (#2319): where the variable may be written while the operation
+#       runs, the callee is given the address of the bytes the value had
+#       when the operand was evaluated (an argument, the receiver of a
+#       method that does not change it), and the cell of the Box is
+#       pinned. kept_lent_box_beside_nocopy records what is lent where the
+#       caller keeps it as before.
 # Usage: borrow_operands_memcheck.sh IRONC_BIN TESTS_DIR
 set -uo pipefail
 IRONC="$1"

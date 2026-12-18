@@ -3970,6 +3970,20 @@ if(Python3_EXECUTABLE)
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             ENVIRONMENT "PF_BORROW_AREAS=partsheld;PF_BORROW_MEMCHECK=1")
     endif()
+    # The same programs with an object that also owns a Box, which a
+    # parameter borrows through a pointer (#2319): the callee reads the
+    # object as it was when the operand was evaluated, a number written
+    # where it is included, and replacing the Box stops at the pin of its
+    # cell. Under valgrind. Seeds of their own.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME prog_fuzz_borrow_boxheld
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+                borrow $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_boxheld 1 200 -j4
+                --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_boxheld_runtime)
+        set_tests_properties(prog_fuzz_borrow_boxheld PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            ENVIRONMENT "PF_BORROW_AREAS=boxheld;PF_BORROW_MEMCHECK=1")
+    endif()
     # A value the callee does not hold itself (an interface value, a
     # recursive enum, an object holding one, a fixed array of strings) lent
     # by value while the function value that replaces its place reaches the

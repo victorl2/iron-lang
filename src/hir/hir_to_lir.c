@@ -1367,6 +1367,10 @@ static HoldKind hold_kind(HIR_to_LIR_Ctx *ctx, Iron_Type *t) {
     if (!v || v->kind == IRON_TYPE_INTERFACE || v->kind == IRON_TYPE_PTR ||
         v->kind == IRON_TYPE_VIEW)
         return HOLD_NONE;
+    /* A value a parameter borrows because it owns a `Box`, and that owns
+     * nothing else the keep does not answer for: what it owns is kept and
+     * the operation is given the kept bytes (#2319). */
+    if (iron_lir_lent_by_copy(ctx->lir_module, t)) return HOLD_LENT;
     if (iron_type_lent_part(t) || iron_type_nocopy_part(t)) return HOLD_NONE;
     /* A value that is not copied for a call: a copy would clone a list or
      * a table, and an interface value is never copied implicitly. What it
@@ -2016,6 +2020,10 @@ static int operand_needs_hold_for(HIR_to_LIR_Ctx *ctx, IronHIR_Expr **ops, int n
      * reading it, which runs today: an operand given by address beside it
      * is no reason for one. */
     bool pins = kind == HOLD_PIN || kind == HOLD_MAP || kind == HOLD_LENT;
+    /* A value that owns a `Box` is given to the operation as the bytes
+     * that are kept (#2319): any write of the place it was read from
+     * counts, not only one that frees what it owns. */
+    bool by_copy = kind == HOLD_LENT && iron_lir_lent_by_copy(ctx->lir_module, e->type);
     IronHIR_VarId root = IRON_HIR_VAR_INVALID;
     bool is_private = place_is_private(ctx, e, &root);
     /* A parameter the caller keeps by what it owns, handed on (#2027). */
@@ -2070,6 +2078,10 @@ static int operand_needs_hold_for(HIR_to_LIR_Ctx *ctx, IronHIR_Expr **ops, int n
         if (by_addr && by_addr[j] && !pins && type_needs_drop(ops[j]->type, ctx->program) &&
             places_may_overlap(ctx, e, ops[j]))
             return HOLD_YES;
+        /* The callee may write a number through that address, and would
+         * read it back through the pointer it has to the same place. */
+        if (by_addr && by_addr[j] && by_copy && places_may_overlap(ctx, e, ops[j]))
+            return HOLD_YES;
         if (j < i) continue;
         OperandScan s = { is_private ? root : IRON_HIR_VAR_INVALID, false, false, ctx };
         operand_scan(ops[j], &s, 0);
@@ -2080,7 +2092,11 @@ static int operand_needs_hold_for(HIR_to_LIR_Ctx *ctx, IronHIR_Expr **ops, int n
      * reached through no handle or pointer lies in the place the view was
      * read out of, and the hold of that place covers it
      * (match_subject_needs_hold). A `for` variable is the element here. */
-    if (is_private || own_element || !callee_runs || !match_subject_needs_hold(ctx, e)) return HOLD_NO;
+    if (is_private || own_element || !callee_runs) return HOLD_NO;
+    /* (The hold of the place a view was read out of parks what is released
+     * there; it does not keep the callee from reading a number written
+     * there.) */
+    if (!by_copy && !match_subject_needs_hold(ctx, e)) return HOLD_NO;
     if (kind == HOLD_PLACE || kind == HOLD_LENT) return HOLD_YES;
     /* A value the callee holds itself needs nothing here. One it does not
      * hold (its copy is not a retain) is copied, unless the copy would run
@@ -2274,6 +2290,28 @@ static IronLIR_ValueId note_operand(HIR_to_LIR_Ctx *ctx, TempOwned **temps, Iron
             arrput(kept->call.args, av);
             kept->call.arg_count = 2;
             kept->type = at;
+            return kept->id;
+        }
+        /* A value a parameter borrows through a pointer because it owns a
+         * `Box` (#2319): the pointer would be to the caller's place, and
+         * the callee would read what a function value it runs leaves
+         * there. The keep yields the kept bytes in the same way, and a
+         * parameter that takes an address is given theirs. */
+        if (iron_lir_lent_by_copy(ctx->lir_module, at) && of_element) {
+            /* The variable of a `for` loop: the bytes it has are those of
+             * its round, and a read of the variable may be rendered as a
+             * read of the element where the list keeps it, which the body
+             * may have written since the round began. The operation is
+             * given the kept bytes whether or not the keep stays. */
+            if (slot) *slot = key;
+            IronLIR_Instr *lent = iron_lir_load(ctx->current_func, ctx->current_block, key, at, span);
+            return lent ? lent->id : av;
+        }
+        if (iron_lir_lent_by_copy(ctx->lir_module, at)) {
+            arrput(kept->call.args, av);
+            kept->call.arg_count = 2;
+            kept->type = at;
+            if (slot) *slot = kept->id;
             return kept->id;
         }
         return av;
@@ -6437,7 +6475,31 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                 callee_is_mut_receiver ||
                 strcmp(mangled, "timer_update") == 0 ||
                 strcmp(mangled, "timer_reset") == 0;
-            if (pointer_receiver_callee) {
+            /* A method that does not change its receiver takes it through
+             * a pointer all the same when the receiver owns a `Box`
+             * (is_lent_receiver_method). Given the address of the place,
+             * it would read what a function value it runs leaves there:
+             * where the receiver is kept for the call it is given the
+             * address of the kept bytes, like an argument (#2319). */
+            if (callee_tf && callee_tf->is_lent_receiver_method &&
+                iron_lir_lent_by_copy(ctx->lir_module, expr->method_call.object->type)) {
+                mop_by_addr[0] = false;
+                int hold_recv = operand_needs_hold(ctx, mops, mop_count, 0, false, mop_by_addr,
+                                                   method_runs);
+                if (hold_recv != HOLD_NO) {
+                    self_val = lower_expr(ctx, expr->method_call.object);
+                    IronLIR_ValueId lowered_self = self_val;
+                    IronLIR_ValueId kept_at = self_val;
+                    note_operand(ctx, &temps, expr->method_call.object, self_val, hold_recv,
+                                 &kept_at, span);
+                    self_val = kept_at;
+                    hold_address_operand(ctx, &temps, &addr_pins, mops, mop_count, 0, lowered_self,
+                                         span);
+                } else {
+                    mop_by_addr[0] = true;
+                }
+            }
+            if (self_val == IRON_LIR_VALUE_INVALID && pointer_receiver_callee) {
                 self_val = global_value_place(ctx, expr->method_call.object);
             }
             /* Pointer-receiver callee + receiver is a mutable binding with a
@@ -10929,6 +10991,12 @@ static void flatten_func(HIR_to_LIR_Ctx *ctx, IronHIR_Func *hir_func) {
             /* What a parameter of this kind owns is kept by the caller for
              * the call (place_is_kept_parameter). */
             if (by_value && !is_self && !is_lifted && hk == HOLD_LENT)
+                hmput(ctx->lent_params, hir_func->params[p].var_id, 1);
+            /* So is what a parameter that borrows a value owning a `Box`
+             * refers to (#2319): the bytes the caller keeps, or a place of
+             * the caller that nothing changes during the call. */
+            if (!by_value && !is_self && !is_lifted && lent_parameter(hir_func, p) &&
+                iron_lir_lent_by_copy(ctx->lir_module, pt))
                 hmput(ctx->lent_params, hir_func->params[p].var_id, 1);
             if (by_value && !is_self && !is_lifted && !hir_func->is_extern)
                 hmput(ctx->value_params, hir_func->params[p].var_id, 1);

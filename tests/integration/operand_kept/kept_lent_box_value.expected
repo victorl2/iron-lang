@@ -1,0 +1,16 @@
+plain: 1 2
+boxed: 1 2
+string: boxed value number 1 / boxed value renamed 3
+receiver: 2 4
+receiver string: boxed value renamed 3 / boxed value renamed 5
+nested: 11 22
+field: 2 3
+element: 1 2
+element receiver: 5 6
+array element: 1 2
+optional: 1 2
+handed on: 1 2
+global: 1 2
+for variable: 2
+for variable: 9
+for variable, written before: 1 1 1

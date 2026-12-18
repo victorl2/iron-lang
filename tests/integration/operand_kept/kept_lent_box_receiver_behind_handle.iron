@@ -1,0 +1,45 @@
+-- #2319, what is left as it was: the receiver of a method that does not
+-- change it, reached through a `shared` handle or a pointer, when the
+-- object owns a Box. The method is given the address the handle or the
+-- pointer holds, and reads what a function value it runs leaves there
+-- (`2`), where an object that owns no Box is read as it was at the call
+-- (`1`). A field behind the handle is kept like any other place. The
+-- expected output records what happens today and changes with #2419.
+object Plain {
+    var n: Int
+    var s: String
+    init(n: Int) {
+        self.n = n
+        self.s = "plain value number {n}"
+    }
+    func set(i: Int) { self.n = i }
+    readonly func read(f: func() -> Void) -> Int {
+        f()
+        return self.n
+    }
+}
+object Boxed {
+    var n: Int
+    var b: Box[Int]
+    init(n: Int) {
+        self.n = n
+        self.b = Box[Int](n)
+    }
+    func set(i: Int) { self.n = i }
+    readonly func read(f: func() -> Void) -> Int {
+        f()
+        return self.n
+    }
+}
+object Outer {
+    var inner: Boxed
+    init(n: Int) { self.inner = Boxed(n) }
+}
+func main() {
+    val hp = shared Plain(1)
+    println("handle, plain: {hp.read(func() { hp.set(2) })}")
+    val hb = shared Boxed(1)
+    println("handle, boxed: {hb.read(func() { hb.set(2) })}")
+    val ho = shared Outer(1)
+    println("field behind a handle: {ho.inner.read(func() { ho.inner.set(2) })}")
+}

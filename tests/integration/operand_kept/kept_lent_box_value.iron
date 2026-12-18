@@ -1,0 +1,129 @@
+-- #2319: a value that owns a Box is not copied for a call, and a parameter
+-- borrows it through a pointer. Given the address of the caller's variable,
+-- the callee read what a function value it runs left there: `boxed: 2`
+-- beside `plain: 1`. Where the variable may be written while the operation
+-- runs, the callee is given the address of the bytes the value had when
+-- the operand was evaluated, and what those bytes own is kept, so it reads
+-- the value as it was at the call, like a value that owns no Box. Each
+-- line shows what the callee read and what the variable holds afterwards.
+object Plain {
+    var n: Int
+    var s: String
+    init(n: Int) {
+        self.n = n
+        self.s = "plain value number {n}"
+    }
+    func set(i: Int) { self.n = i }
+}
+object Boxed {
+    var n: Int
+    var s: String
+    var b: Box[Int]
+    init(n: Int) {
+        self.n = n
+        self.s = "boxed value number {n}"
+        self.b = Box[Int](n)
+    }
+    func set(i: Int) { self.n = i }
+    func rename(i: Int) { self.s = "boxed value renamed {i}" }
+    readonly func read(f: func() -> Void) -> Int {
+        f()
+        return self.n
+    }
+    readonly func name(f: func() -> Void) -> String {
+        f()
+        return self.s
+    }
+}
+object Outer {
+    var inner: Boxed
+    var k: Int
+    init(n: Int) {
+        self.inner = Boxed(n)
+        self.k = n
+    }
+    func set(i: Int) {
+        self.inner.set(i)
+        self.k = i
+    }
+}
+object Wrap {
+    var o: Boxed?
+    var k: Int
+    init(n: Int) {
+        self.o = Boxed(n)
+        self.k = n
+    }
+    func set(i: Int) { self.k = i }
+}
+var global_boxed = Boxed(1)
+
+func read_plain(x: Plain, f: func() -> Void) -> Int {
+    f()
+    return x.n
+}
+func read_boxed(x: Boxed, f: func() -> Void) -> Int {
+    f()
+    return x.n
+}
+func name_boxed(x: Boxed, f: func() -> Void) -> String {
+    f()
+    return x.s
+}
+func read_outer(x: Outer, f: func() -> Void) -> Int {
+    f()
+    return x.inner.n * 10 + x.k
+}
+func read_wrap(x: Wrap, f: func() -> Void) -> Int {
+    f()
+    if x.o != null { return x.k }
+    return -1
+}
+-- The parameter is handed on: the bytes the first caller keeps are the
+-- ones every level reads.
+func read_deep(x: Boxed, f: func() -> Void, depth: Int) -> Int {
+    if depth == 0 {
+        f()
+        return x.n
+    }
+    return read_deep(x, f, depth - 1)
+}
+-- The callee changes the global it was lent by itself.
+func bump_global(x: Boxed) -> Int {
+    global_boxed.set(x.n + 1)
+    return x.n
+}
+func quiet_read(x: Boxed) -> Int { return x.n }
+var global_list: [Boxed] = []
+func main() {
+    var p = Plain(1)
+    println("plain: {read_plain(p, func() { p.set(2) })} {p.n}")
+    var b = Boxed(1)
+    println("boxed: {read_boxed(b, func() { b.set(2) })} {b.n}")
+    println("string: {name_boxed(b, func() { b.rename(3) })} / {b.s}")
+    println("receiver: {b.read(func() { b.set(4) })} {b.n}")
+    println("receiver string: {b.name(func() { b.rename(5) })} / {b.s}")
+    var w = Outer(1)
+    println("nested: {read_outer(w, func() { w.set(2) })} {w.inner.n}{w.k}")
+    println("field: {read_boxed(w.inner, func() { w.inner.set(3) })} {w.inner.n}")
+    var xs = [Boxed(1), Boxed(5)]
+    println("element: {read_boxed(xs[0], func() { xs[0].set(2) })} {xs[0].n}")
+    println("element receiver: {xs[1].read(func() { xs[1].set(6) })} {xs[1].n}")
+    var arr: [Boxed; 2] = [Boxed(1), Boxed(5)]
+    println("array element: {read_boxed(arr[0], func() { arr[0].set(2) })} {arr[0].n}")
+    var o = Wrap(1)
+    println("optional: {read_wrap(o, func() { o.set(2) })} {o.k}")
+    var d = Boxed(1)
+    println("handed on: {read_deep(d, func() { d.set(2) }, 3)} {d.n}")
+    println("global: {bump_global(global_boxed)} {global_boxed.n}")
+    for x in xs {
+        println("for variable: {read_boxed(x, func() { xs[0].set(9)  xs[1].set(9) })}")
+    }
+    -- The variable of a loop has the bytes of its round: an element written
+    -- by the body before the call is not what the callee is given.
+    global_list.push(Boxed(1))
+    for x in global_list {
+        global_list[0].set(9)
+        println("for variable, written before: {x.n} {quiet_read(x)} {x.read(func() {})}")
+    }
+}
