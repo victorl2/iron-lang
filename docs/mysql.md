@@ -46,10 +46,24 @@ the `Ok` and returns the `Err` to the caller, so the work is done in a
 function that returns a `Result` whose error is a `MysqlError`, and `main`
 decides what to do about a failure.
 
-Write it this way. A `MysqlConn` has one owner, so a `match` cannot give
-it as a value and `expect` cannot hand it out, and the `Ok` arm of a
-`match` only lends it for reading (`server_version()`, `is_open()`), which
-is not enough to run a query.
+A `MysqlConn` has one owner, and so have a statement and a result. Where
+the function's own error type is not `MysqlError`, or it returns no
+`Result` at all (`main`, a task body, a callback), the connection is
+taken out of the call's `Result` by a `match` that gives it as a value,
+or by `expect`, both of which move it:
+
+```text
+val conn = match Mysql.connect_url(url) {
+    Result.Ok(c) -> c
+    Result.Err(e) -> return Result.Err(AppError.Database(e))
+}
+val other = Mysql.connect_url(url).expect("the test database is up")
+```
+
+A `Result` kept in a binding goes on owning its connection: `expect` on
+the binding is `E0286`, and the `Ok` arm of a `match` on it only lends
+the connection for reading (`server_version()`, `is_open()`), which is not
+enough to run a query. Take the value out of the call itself.
 <!-- /unreleased -->
 <!-- released:
 ```text

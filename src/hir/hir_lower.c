@@ -112,6 +112,14 @@ typedef struct {
              /* The arm's view statement when the subject is a local
               * binding (#2019): it collects the reads. */
              IronHIR_Stmt *view; } value; } *type_views;
+    /* The one payload binding of a match arm -> the binding that holds the
+     * subject for the match alone (`__match_subj`), which it can move out
+     * of (#2245). */
+    struct { IronHIR_VarId key; IronHIR_VarId value; } *payload_owners;
+    /* The bindings of value matches that live in a counted cell (a `var`
+     * a closure writes), declared and not yet given their value: see
+     * finish_boxed_match_result. */
+    struct { Iron_VarDecl *decl; IronHIR_VarId hidden; int depth; IronHIR_Func *func; } *boxed_results;
 
     /* The variable of a collection loop over a list or a view: its HIR type
      * is the iterable's, this is the element's (#2227). */
@@ -1083,39 +1091,6 @@ static IronHIR_Expr *lower_ca_target_dual(IronHIR_LowerCtx *ctx,
 
 /* ── ADT pattern binding injection ────────────────────────────────────────── */
 
-/* A match subject whose value nothing else owns: a call, an await or an
- * enum construction, or a field or element read off one (`wrap().res`,
- * `make_list()[0]`), which lowering moves or copies out of the temporary.
- * A binding and a path rooted at one are owned by the binding;
- * `items.get(i)` on a list (and `m.get(k)` of a value holding a nocopy
- * part) lends the element, a field reached through a
- * pointer belongs to the pointee and an element of a view to its list. */
-static bool match_subject_is_temporary(const IronHIR_Expr *e) {
-    while (e && (e->kind == IRON_HIR_EXPR_FIELD_ACCESS || e->kind == IRON_HIR_EXPR_INDEX ||
-                 e->kind == IRON_HIR_EXPR_CAST)) {
-        const IronHIR_Expr *base = e->kind == IRON_HIR_EXPR_FIELD_ACCESS ? e->field_access.object
-                                 : e->kind == IRON_HIR_EXPR_INDEX        ? e->index.array
-                                                                         : e->cast.value;
-        if (base && base->type &&
-            ((e->kind == IRON_HIR_EXPR_FIELD_ACCESS && base->type->kind == IRON_TYPE_PTR) ||
-             (e->kind == IRON_HIR_EXPR_INDEX && base->type->kind == IRON_TYPE_VIEW)))
-            return false;
-        e = base;
-    }
-    if (!e) return false;
-    if (e->kind == IRON_HIR_EXPR_CALL || e->kind == IRON_HIR_EXPR_AWAIT ||
-        e->kind == IRON_HIR_EXPR_ENUM_CONSTRUCT || e->kind == IRON_HIR_EXPR_TRY)
-        return true;
-    if (e->kind != IRON_HIR_EXPR_METHOD_CALL || !e->method_call.method) return false;
-    if (iron_hir_map_get_lends(e)) return false;   /* the table's own value (#1313) */
-    const IronHIR_Expr *recv = e->method_call.object;
-    if (recv && recv->type && recv->type->kind == IRON_TYPE_ARRAY &&
-        (strcmp(e->method_call.method, "get") == 0 ||
-         strcmp(e->method_call.method, "get_unchecked") == 0))
-        return false;
-    return true;
-}
-
 /* Recursively inject IRON_HIR_STMT_LET nodes for pattern bindings into `out`.
  * scrut_expr: the HIR expression for the match scrutinee (or a sub-value for nested).
  * enum_type:  the Iron_Type of the value being matched (may be NULL for top-level,
@@ -1428,9 +1403,32 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
             return NULL;
         }
         IronHIR_Expr *init = vd->init ? lower_expr_hir(ctx, vd->init) : NULL;
+        if (vd->match_result && !init && vd->is_boxed) {
+            /* The binding of a value match that a closure writes lives in
+             * a counted cell, which the closures share and whose value
+             * they drop without asking the frame. The arms therefore store
+             * into a binding of the frame's own, which holds nothing until
+             * one has (below), and the cell is made from it once the match
+             * has run (finish_boxed_match_result), so that the cell never
+             * holds an unset value. */
+            IronHIR_VarId hidden = iron_hir_alloc_var(mod, "__match_value", ty, true);
+            mod->name_table[hidden].starts_unset = true;
+            declare_var(ctx, vd->name, hidden);
+            iron_hir_block_add_stmt(blk, iron_hir_stmt_let(mod, hidden, ty, NULL, true, span));
+            __typeof__(ctx->boxed_results[0]) pending = { vd, hidden, ctx->scope_depth,
+                                                          ctx->current_func };
+            arrput(ctx->boxed_results, pending);
+            return NULL;
+        }
         IronHIR_VarId id   = iron_hir_alloc_var(mod, hir_local_name(ctx, vd->name), ty, true);
         if (vd->is_boxed) iron_hir_var_set_boxed(mod, id);
         declare_var(ctx, vd->name, id);
+        /* The binding of a value match holds nothing until an arm stores
+         * its value: where its destruction can run a drop block, it tests
+         * the flag of a binding moved by take(), which starts as moved
+         * (#2245). An arm that leaves first, and the store itself, then
+         * drop nothing. */
+        if (vd->match_result && !init) mod->name_table[id].starts_unset = true;
         IronHIR_Stmt *s = iron_hir_stmt_let(mod, id, ty, init, true, span);
         s->let.align = vd->align;
         iron_hir_block_add_stmt(blk, s);
@@ -2053,10 +2051,12 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
          * the match, as `val r = make(); match r {...}` would, so it is
          * dropped when the match ends or an arm leaves it (#1119). */
         IronHIR_Block *match_blk = blk;
+        IronHIR_VarId subj_var = IRON_HIR_VAR_INVALID;
         if (scrut_ty && scrut_ty->kind == IRON_TYPE_ENUM && scrut_ty->enu.decl &&
-            scrut_ty->enu.decl->has_payloads && match_subject_is_temporary(scrut)) {
+            scrut_ty->enu.decl->has_payloads && iron_hir_expr_is_owned_temporary(scrut)) {
             match_blk = iron_hir_block_create(mod);
             IronHIR_VarId sv = iron_hir_alloc_var(mod, "__match_subj", scrut_ty, false);
+            subj_var = sv;
             iron_hir_block_add_stmt(match_blk,
                 iron_hir_stmt_let(mod, sv, scrut_ty, scrut, false, span));
             scrut = iron_hir_expr_ident(mod, sv, "__match_subj", scrut_ty, span);
@@ -2073,6 +2073,23 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
                 push_scope(ctx);
                 inject_pattern_let_stmts(ctx, mbody, scrut, scrut_ty,
                                           ast_pat, "", span);
+                /* The one payload of an arm of a subject held for the
+                 * match alone can move out of it (`$take_payload`, #2245):
+                 * the subject is then not dropped. */
+                if (subj_var != IRON_HIR_VAR_INVALID && ast_pat->binding_count == 1 &&
+                    ast_pat->binding_names && ast_pat->binding_names[0] &&
+                    !(ast_pat->nested_patterns && ast_pat->nested_patterns[0]) &&
+                    !iron_type_enum_has_boxed_payload(scrut_ty)) {
+                    int pvi = -1;
+                    for (int v = 0; v < scrut_ty->enu.decl->variant_count; v++) {
+                        Iron_EnumVariant *ev = (Iron_EnumVariant *)scrut_ty->enu.decl->variants[v];
+                        if (ev && ev->name && strcmp(ev->name, ast_pat->variant_name) == 0) pvi = v;
+                    }
+                    IronHIR_VarId pv = lookup_var(ctx, ast_pat->binding_names[0]);
+                    if (pvi >= 0 && pv != IRON_HIR_VAR_INVALID &&
+                        ((Iron_EnumVariant *)scrut_ty->enu.decl->variants[pvi])->payload_count == 1)
+                        hmput(ctx->payload_owners, pv, subj_var);
+                }
                 lower_block_hir(ctx, (Iron_Block *)mc->body, mbody);
                 pop_scope(ctx);
             } else {
@@ -2819,6 +2836,18 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
                 mod, loc_copy, iron_type_make_primitive(IRON_TYPE_STRING), span));
         }
         int arg_count = (int)arrlen(args);
+        /* `make().expect(message)` whose value is never copied implicitly
+         * (#2245): the value of the Ok moves out of the temporary, lowered
+         * by hir_to_lir (`$expect`). The prelude's function is not called. */
+        if (ce->callee && ce->callee->kind == IRON_NODE_IDENT &&
+            ((Iron_Ident *)ce->callee)->result_moves && arg_count == 2) {
+            IronHIR_Expr **margs = NULL;
+            arrput(margs, args[1]);
+            IronHIR_Expr *recv = args[0];
+            arrfree(args);
+            return iron_hir_expr_method_call(mod, recv, "$expect", margs, 1,
+                                             ce->resolved_type, span);
+        }
         bool saved_callee = ctx->lowering_callee;
         ctx->lowering_callee = ce->callee && ce->callee->kind == IRON_NODE_IDENT;
         IronHIR_Expr *callee = lower_expr_hir(ctx, ce->callee);
@@ -2855,6 +2884,38 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
              * the prelude's `__opt_take` (#1473): the place keeps null. */
             return iron_hir_expr_method_call(mod, lower_expr_hir(ctx, mc->object), "$take", NULL,
                                              0, mc->resolved_type, span);
+        }
+        if (mc->moves_payload) {
+            /* The value of a match arm that moves the arm's one payload
+             * out of a subject nothing else owns (#2245): the payload as
+             * it is, and the subject's binding is marked as holding
+             * nothing (`$take_payload` in hir_to_lir). Without the owner
+             * the move is refused there. */
+            IronHIR_Expr *payload = lower_expr_hir(ctx, mc->object);
+            IronHIR_Expr **owner = NULL;
+            ptrdiff_t oi = payload && payload->kind == IRON_HIR_EXPR_IDENT
+                ? hmgeti(ctx->payload_owners, payload->ident.var_id) : -1;
+            if (oi >= 0) {
+                IronHIR_VarId ov = ctx->payload_owners[oi].value;
+                mod->name_table[ov].is_taken = true;
+                /* (The payload's own binding, where it holds a copy.) */
+                mod->name_table[payload->ident.var_id].is_taken = true;
+                arrput(owner, iron_hir_expr_ident(mod, ov, "__match_subj",
+                                                  mod->name_table[ov].type, span));
+            }
+            else if (mc->moves_match_result && payload &&
+                     payload->kind == IRON_HIR_EXPR_IDENT &&
+                     payload->ident.var_id != IRON_HIR_VAR_INVALID) {
+                /* The hidden binding of a value match initializes the
+                 * binding the program declared (`val x = match r { Ok(x)
+                 * -> x ... }`): it is its own owner. */
+                IronHIR_VarId ov = payload->ident.var_id;
+                mod->name_table[ov].is_taken = true;
+                arrput(owner, iron_hir_expr_ident(mod, ov, payload->ident.name,
+                                                  mod->name_table[ov].type, span));
+            }
+            return iron_hir_expr_method_call(mod, payload, "$take_payload", owner,
+                                             (int)arrlen(owner), mc->resolved_type, span);
         }
         if (mc->moves_binding) {
             /* The move of #1473, lowered by hir_to_lir (`$take`). */
@@ -3427,6 +3488,60 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
 /* ── Block lowering helper ───────────────────────────────────────────────── */
 /* ─────────────────────────────────────────────────────────────────────────── */
 
+/* Does an arm of `m` give its value to the binding `name` (the store
+ * iron_match_value_lower wrote as the arm's last statement, or as that of
+ * a match the arm ends in)? */
+static bool match_gives_to(const Iron_MatchStmt *m, const char *name, int depth);
+static bool arm_gives_to(const Iron_Node *body, const char *name, int depth) {
+    if (!body || body->kind != IRON_NODE_BLOCK || depth > 64) return false;
+    const Iron_Block *b = (const Iron_Block *)body;
+    const Iron_Node *last = b->stmt_count > 0 ? b->stmts[b->stmt_count - 1] : NULL;
+    if (!last) return false;
+    if (last->kind == IRON_NODE_MATCH)
+        return match_gives_to((const Iron_MatchStmt *)last, name, depth + 1);
+    if (last->kind != IRON_NODE_ASSIGN) return false;
+    const Iron_AssignStmt *as = (const Iron_AssignStmt *)last;
+    return as->match_arm_value && as->target && as->target->kind == IRON_NODE_IDENT &&
+           ((const Iron_Ident *)as->target)->name &&
+           strcmp(((const Iron_Ident *)as->target)->name, name) == 0;
+}
+static bool match_gives_to(const Iron_MatchStmt *m, const char *name, int depth) {
+    for (int i = 0; i < m->case_count; i++) {
+        const Iron_MatchCase *mc = (const Iron_MatchCase *)m->cases[i];
+        if (mc && mc->kind == IRON_NODE_MATCH_CASE && arm_gives_to(mc->body, name, depth))
+            return true;
+    }
+    return arm_gives_to(m->else_body, name, depth);
+}
+
+/* `stmt`, just lowered into `out`, is the match that gives its value to a
+ * binding kept in a counted cell (the VAR_DECL case): the cell is made
+ * here, from the value the arms stored in the frame's own binding, which
+ * moves into it. From here on the name is the cell's. */
+static void finish_boxed_match_result(IronHIR_LowerCtx *ctx, Iron_Node *stmt, IronHIR_Block *out) {
+    if (!stmt || stmt->kind != IRON_NODE_MATCH) return;
+    IronHIR_Module *mod = ctx->module;
+    for (ptrdiff_t i = arrlen(ctx->boxed_results); i-- > 0;) {
+        Iron_VarDecl *vd = ctx->boxed_results[i].decl;
+        if (ctx->boxed_results[i].depth != ctx->scope_depth ||
+            ctx->boxed_results[i].func != ctx->current_func ||
+            !match_gives_to((const Iron_MatchStmt *)stmt, vd->name, 0))
+            continue;
+        IronHIR_VarId hidden = ctx->boxed_results[i].hidden;
+        Iron_Type *ty = mod->name_table[hidden].type;
+        IronHIR_VarId id = iron_hir_alloc_var(mod, hir_local_name(ctx, vd->name), ty, true);
+        iron_hir_var_set_boxed(mod, id);
+        IronHIR_Expr *value = iron_hir_expr_method_call(
+            mod, iron_hir_expr_ident(mod, hidden, "__match_value", ty, stmt->span), "$take", NULL,
+            0, ty, stmt->span);
+        IronHIR_Stmt *s = iron_hir_stmt_let(mod, id, ty, value, true, stmt->span);
+        s->let.align = vd->align;
+        iron_hir_block_add_stmt(out, s);
+        declare_var(ctx, vd->name, id);
+        arrdel(ctx->boxed_results, i);
+    }
+}
+
 static void lower_block_hir(IronHIR_LowerCtx *ctx, Iron_Block *block,
                              IronHIR_Block *out) {
     if (!block || !out) return;
@@ -3445,6 +3560,7 @@ static void lower_block_hir(IronHIR_LowerCtx *ctx, Iron_Block *block,
     push_defer_scope_hir(ctx);
     for (int i = 0; i < block->stmt_count; i++) {
         lower_stmt_hir(ctx, block->stmts[i]);
+        finish_boxed_match_result(ctx, block->stmts[i], out);
     }
     pop_defer_scope_hir(ctx);
     pop_scope(ctx);
@@ -3950,6 +4066,7 @@ static void lower_func_body_hir(IronHIR_LowerCtx *ctx,
     Iron_Block *body = (Iron_Block *)fd->body;
     for (int i = 0; i < body->stmt_count; i++) {
         lower_stmt_hir(ctx, body->stmts[i]);
+        finish_boxed_match_result(ctx, body->stmts[i], fn->body);
     }
 
     pop_defer_scope_hir(ctx);
@@ -3998,6 +4115,7 @@ static void lower_method_body_hir(IronHIR_LowerCtx *ctx, Iron_MethodDecl *md) {
     ctx->in_synth_setter = md->is_synth_accessor && md->param_count == 2;
     for (int i = 0; i < body->stmt_count; i++) {
         lower_stmt_hir(ctx, body->stmts[i]);
+        finish_boxed_match_result(ctx, body->stmts[i], fn->body);
     }
     ctx->in_synth_setter = false;
 
@@ -4660,6 +4778,8 @@ IronHIR_Module *iron_hir_lower(Iron_Program *program, Iron_Scope *global_scope,
     arrfree(ctx.scope_stack);
     hmfree(ctx.type_views);
     hmfree(ctx.loop_elems);
+    hmfree(ctx.payload_owners);
+    arrfree(ctx.boxed_results);
     if (arrlen(ctx.library_inits) > 0) {
         size_t n = (size_t)arrlen(ctx.library_inits);
         module->library_inits = (const char **)iron_arena_alloc(

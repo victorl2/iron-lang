@@ -1,0 +1,118 @@
+// What a match that gives a value of a type with a destructor does not
+// accept (#2245): an arm that leaves with `break` or `continue` (E0327);
+// the payload of a subject that something else owns, or one of several
+// payloads, which would be a second owner (E0286); a list payload of such
+// a subject (E0328); the payload used by a deferred block of the arm after
+// it has moved (E0337); the payload mentioned by a closure (E0338).
+enum OpenError { Missing }
+enum Two { Pair(Journal, Journal), None }
+
+nocopy object Journal {
+    var lines: Int
+    init(lines: Int) {
+        self.lines = lines
+    }
+    drop {
+        println("closed after {self.lines} lines")
+    }
+    readonly func size() -> Int {
+        return self.lines
+    }
+}
+
+func open(name: String) -> Result[Journal, OpenError] {
+    if name == "" {
+        return Result.Err(OpenError.Missing)
+    }
+    return Result.Ok(Journal(0))
+}
+
+func names() -> Result[[String], OpenError] {
+    return Result.Ok(["a"])
+}
+
+func two() -> Two {
+    return Two.Pair(Journal(1), Journal(2))
+}
+
+func in_a_loop(all: [String]) -> Int {
+    var total = 0
+    for name in all {
+        val j = match open(name) {
+            Result.Ok(x) -> x // E0327
+            Result.Err(_) -> continue
+        }
+        total = total + j.lines
+    }
+    while total < 10 {
+        val k: Journal = match open("k") { // E0327
+            Result.Ok(x) -> x
+            Result.Err(_) -> break
+        }
+        total = total + k.lines + 1
+    }
+    return total
+}
+
+func of_a_binding() -> Int {
+    val r = open("a")
+    val j = match r {
+        Result.Ok(x) -> x // E0286
+        Result.Err(_) -> return 0
+    }
+    val rs = names()
+    val xs = match rs {
+        Result.Ok(v) -> v // E0328
+        Result.Err(_) -> return 0
+    }
+    return j.lines + xs.len()
+}
+
+func one_of_two() -> Int {
+    val j = match two() {
+        Two.Pair(a, b) -> a // E0286
+        Two.None -> return 0
+    }
+    return j.lines
+}
+
+func not_the_arm_value() -> Int {
+    val j = match open("a") {
+        Result.Ok(x) -> {
+            val k = match open("b") {
+                Result.Ok(y) -> x // E0286
+                Result.Err(_) -> return 1
+            }
+            k.lines
+        }
+        Result.Err(_) -> return 0
+    }
+    return j
+}
+
+func used_after() -> Int {
+    val j = match open("a") {
+        Result.Ok(x) -> {
+            defer {
+                println("{x.size()}") // E0337
+            }
+            x
+        }
+        Result.Err(_) -> return 0
+    }
+    return j.lines
+}
+
+func in_a_closure() -> Int {
+    val xs = match names() {
+        Result.Ok(v) -> {
+            val f = func() -> Int {
+                return v.len() // E0328
+            }
+            println("{f()}")
+            v // E0338
+        }
+        Result.Err(_) -> return 0
+    }
+    return xs.len()
+}

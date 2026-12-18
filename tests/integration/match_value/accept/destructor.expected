@@ -1,0 +1,43 @@
+closed a after 2 lines
+true false
+closed b after 0 lines
+closed fallback after 0 lines
+0 0
+released 10
+released 20
+10 20
+closed c after 0 lines
+0 -1
+opened d
+closed d after 1 lines
+opened e
+closed e after 0 lines
+not opened
+1 99 -1
+closed f after 0 lines
+0 -1
+2 -1
+2 -1
+9 -1
+released 1
+released 1
+released 1
+1 -1
+closed g after 1 lines
+closed second after 0 lines
+0 -1
+closed h after 1 lines
+closed i after 1 lines
+2
+closed k after 0 lines
+closed inner after 0 lines
+0 0
+deferred
+closed l after 0 lines
+closed kept after 0 lines
+deferred
+closed kept after 0 lines
+0 -1
+closed m after 1 lines
+closed n after 1 lines
+1 -1 1 -1

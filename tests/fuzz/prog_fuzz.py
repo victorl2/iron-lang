@@ -45,6 +45,12 @@ Areas:
               results as constants, E0230 / E0231 / E0232
     dropord   destruction order of objects, interfaces, lists, closures, rc;
               reference cycles
+    resmove   values moved out of a Result nothing else owns (#2245):
+              `call().expect(message)` and a `match` that gives a value, for
+              a nocopy object, a list, a holder of both, an interface value
+              and a tuple or enum that owns a list, each dropped once; E0327, E0286 / E0328 and E0337 for
+              what must not build; the same verdict from `ironc check` with
+              the borrow checker on and strict
     nocopy    closures and spawns borrowing nocopy values (each dropped once)
               and the captures rejected with E0286 (#512)
     lockfield the same over values holding a Mutex, RWLock or Channel in a
@@ -118,7 +124,7 @@ from pf_lang import Bail, Expected  # noqa: E402
 AREAS = ('stmt', 'coll', 'obj', 'closure', 'conc', 'arena', 'num', 'generic', 'ptr', 'comptime',
          'numedge', 'genedge', 'ptredge', 'ctedge', 'strcoll', 'dropord',
          'sync', 'arenax', 'jsonp', 'crypto', 'http', 'reflect', 'nocopy', 'soa', 'fusible', 'ptrlife',
-         'lockfield', 'typetest', 'borrow', 'ifaceptr')
+         'lockfield', 'typetest', 'borrow', 'ifaceptr', 'resmove')
 
 
 def generator(area):
@@ -154,6 +160,9 @@ def expected_of(g, cached=False):
     e.any_output = bool(getattr(g, 'any_output', False))
     # files the program reads (comptime read_file), written next to it
     e.files = dict(getattr(g, 'files', None) or {})
+    # `ironc check` with the borrow checker on and strict must give the
+    # verdict of the build (pf_resmove)
+    e.check_modes = bool(getattr(g, 'check_modes', False))
     return e
 
 
@@ -392,6 +401,20 @@ def check_text(ironc, d, name, src_text, expected, mode='plain', rtlib=None,
         b = subprocess.run([ironc, 'build'] + list(build_args) + [src, '-o', exe], capture_output=True, text=True,
                            encoding='utf-8', errors='replace')
     out = b.stdout + b.stderr
+    if getattr(expected, 'check_modes', False):
+        # A rule decided in the type checker and the lowering holds with
+        # the borrow checker on and strict: the same verdict, and for a
+        # program that must not build one of its codes.
+        for flag in ('--borrow-check=on', '--borrow-check=strict'):
+            c = subprocess.run([ironc, 'check', flag, src], capture_output=True, text=True,
+                               encoding='utf-8', errors='replace')
+            ctext = c.stdout + c.stderr
+            if (c.returncode == 0) != (b.returncode == 0):
+                return ('wrong', f'`check {flag}` exits {c.returncode}, the build {b.returncode}:\n'
+                        + ctext[:2000], ('wrong', 'modes'))
+            if errors and not set(re.findall(r'error\[(E\d{4})\]', ctext)) & errors:
+                return ('wrong', f'`check {flag}` reports none of ' + ' or '.join(sorted(errors))
+                        + ':\n' + ctext[:2000], ('wrong', 'modes'))
     if errors:
         codes = set(re.findall(r'error\[(E\d{4})\]', out))
         if b.returncode != 0 and codes & errors:
@@ -926,7 +949,9 @@ SUITE = {'stmt': range(1, 9), 'coll': range(1, 9), 'obj': range(1, 9), 'closure'
          # pointers into the payload of an interface value (#2105): every
          # seed of the first 400 that reads a pointer after its place was
          # replaced read the new value as the old type before the fix
-         'ifaceptr': range(1, 61), 'ifaceptr_opts': range(1001, 1021)}
+         'ifaceptr': range(1, 61), 'ifaceptr_opts': range(1001, 1021),
+         # values moved out of a Result nothing else owns (#2245)
+         'resmove': range(1, 81), 'resmove_opts': range(1001, 1025)}
 # `--suite IRONC OUTDIR` runs these; the other areas have ctest entries of
 # their own (`--suite IRONC OUTDIR conc`, `... num generic ptr comptime`,
 # `... sync arenax`, `... jsonp crypto http`).

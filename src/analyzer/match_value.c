@@ -70,6 +70,7 @@ typedef struct {
     Iron_Node  *place;    /* T_PLACE: cloned into each arm */
     bool        arm_flag; /* the assignments are arm values of a result binding */
     int         stores;   /* arms that give a value */
+    bool        leaves_loop; /* an arm leaves with `break` or `continue` */
     Iron_VarDecl *decl;   /* T_BINDING: the binding, when this pass made it */
 } Target;
 
@@ -383,7 +384,10 @@ static void rewrite_arm(Ctx *c, Iron_Node *body, Iron_Span arm_span, Target *t) 
     }
     Iron_Node **last = &b->stmts[b->stmt_count - 1];
     switch ((int)(*last)->kind) {
-        case IRON_NODE_RETURN: case IRON_NODE_BREAK: case IRON_NODE_CONTINUE:
+        case IRON_NODE_BREAK: case IRON_NODE_CONTINUE:
+            t->leaves_loop = true;
+            return;
+        case IRON_NODE_RETURN:
         case IRON_NODE_ERROR:
             return;
         case IRON_NODE_MATCH:
@@ -419,6 +423,7 @@ static void rewrite_arms(Ctx *c, Iron_MatchStmt *m, Target *t) {
 static void give_arms(Ctx *c, Iron_MatchStmt *m, Target *t, int errs_before) {
     rewrite_arms(c, m, t);
     if (t->decl && c->reported != errs_before) t->decl->match_arm_error = true;
+    if (t->decl) t->decl->match_arm_leaves_loop = t->leaves_loop;
     if (t->stores == 0 && t->kind != T_RETURN && c->reported == errs_before)
         error(c, IRON_ERR_MATCH_ARM_NO_VALUE, m->span,
               "no arm of this match gives a value",
@@ -575,7 +580,7 @@ static bool hoist_match(Ctx *c, Iron_Node **slot, Iron_Node *type_ann) {
     if (!name) return false;
     Iron_Node *rb = make_result_binding(c, name, type_ann, true, keyword_span(e->span));
     push_stmt(c, c->out, c->out_n, rb);
-    Target t = { T_BINDING, name, NULL, true, 0, (Iron_VarDecl *)rb };
+    Target t = { T_BINDING, name, NULL, true, 0, false, (Iron_VarDecl *)rb };
     give_arms(c, m, &t, c->reported);
     lower_match(c, m, c->out, c->out_n, true);
     arrput(c->hoisted, m);
@@ -795,7 +800,7 @@ static void lower_stmt(Ctx *c, Iron_Node *s, Iron_Node ***out, int *n) {
                     c, vd->name, vd->type_ann, true, binding_span(vd->span, vd->name));
                 if (rb) rb->align = vd->align;
                 push_stmt(c, out, n, (Iron_Node *)rb);
-                Target t = { T_BINDING, vd->name, NULL, true, 0, rb };
+                Target t = { T_BINDING, vd->name, NULL, true, 0, false, rb };
                 give_arms(c, m, &t, c->reported);
                 lower_match_stmt(c, m, out, n);
                 declare(c, vd->name, B_VAL);
@@ -839,7 +844,7 @@ static void lower_stmt(Ctx *c, Iron_Node *s, Iron_Node ***out, int *n) {
                 vd->match_result = true;
                 vd->span = binding_span(vd->span, vd->name);
                 push_stmt(c, out, n, s);
-                Target t = { T_BINDING, vd->name, NULL, true, 0, vd };
+                Target t = { T_BINDING, vd->name, NULL, true, 0, false, vd };
                 give_arms(c, m, &t, c->reported);
                 lower_match_stmt(c, m, out, n);
                 declare(c, vd->name, B_VAR);
@@ -869,7 +874,7 @@ static void lower_stmt(Ctx *c, Iron_Node *s, Iron_Node ***out, int *n) {
                  * exactly that. */
                 Iron_MatchStmt *m = (Iron_MatchStmt *)((Iron_MatchExpr *)as->value)->match;
                 hmput(c->done, as->value, 1);
-                Target t = { T_PLACE, NULL, as->target, as->match_arm_value, 0, NULL };
+                Target t = { T_PLACE, NULL, as->target, as->match_arm_value, 0, false, NULL };
                 give_arms(c, m, &t, c->reported);
                 mark_done(c, as->target);
                 lower_match_stmt(c, m, out, n);
@@ -892,7 +897,7 @@ static void lower_stmt(Ctx *c, Iron_Node *s, Iron_Node ***out, int *n) {
                 ((Iron_MatchExpr *)r->value)->match->kind == IRON_NODE_MATCH) {
                 Iron_MatchStmt *m = (Iron_MatchStmt *)((Iron_MatchExpr *)r->value)->match;
                 hmput(c->done, r->value, 1);
-                Target t = { T_RETURN, NULL, NULL, false, 0, NULL };
+                Target t = { T_RETURN, NULL, NULL, false, 0, false, NULL };
                 give_arms(c, m, &t, c->reported);
                 lower_match_stmt(c, m, out, n);
                 return;

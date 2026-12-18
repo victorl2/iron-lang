@@ -1,0 +1,16 @@
+2 1 1 9 0
+0
+closed argument after 0 lines
+closed unused after 0 lines
+closed loop after 1 lines
+closed loop after 1 lines
+closed loop after 1 lines
+total 9
+closed callback after 1 lines
+closed task after 2 lines
+closed tried after 1 lines
+1 2 1
+file true
+closed fresh static after 0 lines
+closed desk/method after 2 lines
+closed main after 1 lines

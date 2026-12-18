@@ -2199,7 +2199,18 @@ therefore copied or moved as that assignment does it: a fresh value (a
 call's result, a construction, a literal) moves, a number or a string
 read from a binding or a payload is copied, and a value that is never
 copied implicitly (a list, an interface value, section 6.7) needs
-`.copy()` (`E0328`), also when it is a payload of the subject. Read from
+`.copy()` (`E0328`), also when it is a payload of a subject that
+something else owns. The one payload of an arm moves when the subject is
+a value nothing else owns (the result of a call, of an `await` or of a
+`try`, or an enum written in place) and the arm gives the payload itself
+as its last line: `val conn = match connect(url) { Result.Ok(c) -> c ... }`
+moves the connection out of the call's `Result`, which then holds nothing
+and is not dropped. A payload of a subject kept in a binding, a field or
+an element, one of several payloads of a variant, and a payload named
+anywhere but as the arm's value stay views (`E0286` for a `nocopy` value,
+`E0328` for a list or an interface value); a deferred block of the arm
+cannot use a payload that moved (`E0337`) and a closure cannot mention
+one (`E0338`). Read from
 the hidden binding, such a value can be lent (an argument) but not stored
 (an element of a list, a field of a construction): initialize a `val` with
 the match and move it with `take()`. The
@@ -2207,9 +2218,13 @@ bindings of an arm are views or copies of the subject exactly as in the
 statement (section 6.9.7), and the subject and the temporaries of the
 arms are dropped as they are there. A binding declared with `val` cannot
 be assigned after its match (`E0203`). Two limits follow from the binding
-being unset until an arm has run: its type cannot have a destructor
-(`E0327`; `return match ...` has no such binding and no such limit), and
-a match is not a place: nothing can be stored into it.
+being unset until an arm has run. Its type can have a destructor only
+when every arm gives the value or leaves the function with `return`, so
+that the binding holds a value wherever it can be named; the destructor
+does not run for a binding no arm has stored into. With an arm that
+leaves with `break` or `continue` such a type is `E0327` (`return match
+...` has no such binding and no such limit). And a match is not a place:
+nothing can be stored into it.
 
 **Order.** The subject is evaluated once, then the one arm that matches.
 A match that is the whole initializer, the whole right side of `=` or the
@@ -9160,7 +9175,13 @@ does, and the `Result` keeps its own. They are therefore not available
 for a value that is never copied implicitly: one that owns a list, a map
 or a set, or holds an interface value (`E0328`), or a `nocopy` value such
 as a `FileHandle` (`E0286`). Such a value is used in the `Ok` arm of a
-`match`, which lends it; `.copy()` there makes a second owner. <!-- unreleased -->A
+`match`, which lends it; `.copy()` there makes a second owner. <!-- unreleased -->`expect`
+on a `Result` that nothing else owns (the result of a call, of an `await`
+or of a `try`, as in `FileHandle.open(path, mode).expect("the log opens")`)
+copies nothing: the value moves out of the `Result`, which ends there, so
+it is available for every type; only a `Result` kept in a binding, a
+field or an element goes on owning its value. A value match moves the
+payload of such a `Result` the same way (section 4.7.1). A
 `Result` whose value or error is or holds an interface value is itself
 never copied implicitly, like any enum with such a payload (section 6.8):
 `val r2 = r` is `E0328`, and `r.copy()` copies it. <!-- /unreleased -->`value_or`

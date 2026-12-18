@@ -45,6 +45,16 @@ func __result_expect[T, E](r: Result[T, E], message: String) -> T {
     return __result_expect(r, message)
 }
 
+-- `make().expect(message)` where the value is never copied implicitly (a
+-- list, an interface value, a nocopy part): the Result is the call's own,
+-- so the value moves out of it. The checker names this function for such
+-- a call and the compiler writes the move in its place (`$expect` in
+-- hir_to_lir.c); the body, which copies nothing, is never run.
+func __result_expect_owned[T, E](r: Result[T, E], message: String) -> T {
+    assert(false, message)
+    return __result_expect_owned(r, message)
+}
+
 -- The same for a Result[Void, E]. No type parameter of a function can be
 -- Void (manual 2.1.1), so these name it.
 func __result_void_is_ok[E](r: Result[Void, E]) -> Bool {

@@ -1,0 +1,284 @@
+// A match gives a value of a type with a destructor when every arm gives
+// the value or leaves the function (#2245). The payload an arm binds moves
+// out of a subject nothing else owns (the call's own result); until an arm
+// has stored its value the binding holds nothing and its destructor does
+// not run. Each value is dropped once.
+enum OpenError {
+    Missing,
+    Denied(String),
+}
+
+enum AppError {
+    Open(OpenError),
+}
+
+nocopy object Journal {
+    var name: String
+    var lines: Int
+    init(name: String) {
+        self.name = name
+        self.lines = 0
+    }
+    drop {
+        println("closed {self.name} after {self.lines} lines")
+    }
+    func write(text: String) {
+        self.lines = self.lines + 1
+    }
+}
+
+object Lease {
+    var id: Int
+    init(id: Int) {
+        self.id = id
+    }
+    drop {
+        println("released {self.id}")
+    }
+}
+
+object Ledger {
+    var rows: [String]
+    init() {
+        self.rows = ["opening" + " balance"]
+    }
+}
+
+interface Shape {
+    readonly func area() -> Int
+}
+
+object Square impl Shape {
+    var side: Int
+    init(side: Int) {
+        self.side = side
+    }
+    readonly func area() -> Int {
+        return self.side * self.side
+    }
+}
+
+enum Side { Buy, Sell }
+
+func open(name: String) -> Result[Journal, OpenError] {
+    if name == "" {
+        return Result.Err(OpenError.Missing)
+    }
+    return Result.Ok(Journal(name))
+}
+
+func names(ok: Bool) -> Result[[String], OpenError] {
+    if ok {
+        return Result.Ok(["first" + " name", "second"])
+    }
+    return Result.Err(OpenError.Denied("no" + " names"))
+}
+
+func ledger(ok: Bool) -> Result[Ledger, OpenError] {
+    if ok {
+        return Result.Ok(Ledger())
+    }
+    return Result.Err(OpenError.Missing)
+}
+
+func shape(ok: Bool) -> Result[Shape, OpenError] {
+    if ok {
+        return Result.Ok(Square(3))
+    }
+    return Result.Err(OpenError.Missing)
+}
+
+func lease(ok: Bool) -> Result[Lease, OpenError] {
+    if ok {
+        return Result.Ok(Lease(1))
+    }
+    return Result.Err(OpenError.Missing)
+}
+
+func lines_of(j: Journal) -> Int {
+    return j.lines
+}
+
+// The function's own error type is not the library's.
+func converted(name: String) -> Result[Int, AppError] {
+    var j = match open(name) {
+        Result.Ok(x) -> x
+        Result.Err(e) -> return Result.Err(AppError.Open(e))
+    }
+    j.write("a")
+    j.write("b")
+    return Result.Ok(j.lines)
+}
+
+// Every arm gives a value.
+func with_default(name: String) -> Int {
+    val j = match open(name) {
+        Result.Ok(x) -> x
+        Result.Err(_) -> Journal("fallback")
+    }
+    return j.lines
+}
+
+func constructed(s: Side) -> Int {
+    val l = match s {
+        Side.Buy -> Lease(10)
+        Side.Sell -> Lease(20)
+    }
+    return l.id
+}
+
+func annotated(name: String) -> Int {
+    val j: Journal = match open(name) {
+        Result.Ok(x) -> x
+        Result.Err(_) -> return -1
+    }
+    return j.lines
+}
+
+// An arm that is a block: it may leave before its value.
+func block_arm(name: String, limit: Int) -> Int {
+    var j = match open(name) {
+        Result.Ok(x) -> {
+            println("opened {x.name}")
+            if x.lines >= limit {
+                return 99
+            }
+            x
+        }
+        Result.Err(_) -> {
+            println("not opened")
+            return -1
+        }
+    }
+    j.write("z")
+    return j.lines
+}
+
+// The match is an argument: its binding lives to the end of the function.
+func as_argument(name: String) -> Int {
+    return lines_of(match open(name) {
+        Result.Ok(x) -> x
+        Result.Err(_) -> return -1
+    })
+}
+
+func list_moves(ok: Bool) -> Int {
+    val xs = match names(ok) {
+        Result.Ok(v) -> v
+        Result.Err(_) -> return -1
+    }
+    return xs.len()
+}
+
+func holder_moves(ok: Bool) -> Int {
+    var l = match ledger(ok) {
+        Result.Ok(v) -> v
+        Result.Err(_) -> return -1
+    }
+    l.rows.push("more")
+    return l.rows.len()
+}
+
+func interface_moves(ok: Bool) -> Int {
+    val s = match shape(ok) {
+        Result.Ok(v) -> v
+        Result.Err(_) -> return -1
+    }
+    return s.area()
+}
+
+// A type that is copied implicitly: the arm's value is a copy, and the
+// matched value is dropped with its own.
+func copied(ok: Bool) -> Int {
+    val l = match lease(ok) {
+        Result.Ok(v) -> v
+        Result.Err(_) -> return -1
+    }
+    return l.id
+}
+
+func reassigned(name: String) -> Int {
+    var j = match open(name) {
+        Result.Ok(x) -> x
+        Result.Err(_) -> return -1
+    }
+    j.write("a")
+    j = Journal("second")
+    return j.lines
+}
+
+// In a loop, with an arm that returns: each iteration has its own value.
+func in_loop(all: [String]) -> Int {
+    var total = 0
+    for name in all {
+        var j = match open(name) {
+            Result.Ok(x) -> x
+            Result.Err(_) -> return total
+        }
+        j.write(name)
+        total = total + j.lines
+    }
+    return total
+}
+
+func nested(name: String) -> Int {
+    val j = match open(name) {
+        Result.Ok(x) -> x
+        Result.Err(_) -> match open("inner") {
+            Result.Ok(y) -> y
+            Result.Err(_) -> return -1
+        }
+    }
+    return j.lines
+}
+
+// A deferred block and another value with a destructor around the match.
+func with_defer(name: String) -> Int {
+    defer {
+        println("deferred")
+    }
+    val keep = Journal("kept")
+    val j = match open(name) {
+        Result.Ok(x) -> x
+        Result.Err(_) -> return keep.lines - 1
+    }
+    return j.lines
+}
+
+func in_task(name: String) -> Int {
+    val h = spawn("journal") {
+        var j = match open(name) {
+            Result.Ok(x) -> x
+            Result.Err(_) -> return -1
+        }
+        j.write("a")
+        return j.lines
+    }
+    return await h
+}
+
+func main() {
+    println("{converted("a").is_ok()} {converted("").is_ok()}")
+    println("{with_default("b")} {with_default("")}")
+    println("{constructed(Side.Buy)} {constructed(Side.Sell)}")
+    println("{annotated("c")} {annotated("")}")
+    println("{block_arm("d", 5)} {block_arm("e", 0)} {block_arm("", 5)}")
+    println("{as_argument("f")} {as_argument("")}")
+    println("{list_moves(true)} {list_moves(false)}")
+    println("{holder_moves(true)} {holder_moves(false)}")
+    println("{interface_moves(true)} {interface_moves(false)}")
+    println("{copied(true)} {copied(false)}")
+    println("{reassigned("g")} {reassigned("")}")
+    println("{in_loop(["h", "i", "", "j"])}")
+    println("{nested("k")} {nested("")}")
+    println("{with_defer("l")} {with_defer("")}")
+    val callback = func(name: String) -> Int {
+        var j = match open(name) {
+            Result.Ok(x) -> x
+            Result.Err(_) -> return -1
+        }
+        j.write("a")
+        return j.lines
+    }
+    println("{callback("m")} {callback("")} {in_task("n")} {in_task("")}")
+}

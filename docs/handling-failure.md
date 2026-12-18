@@ -361,6 +361,43 @@ anything that comes from outside the program, decide with `match`<!-- unreleased
 pass it up with `try`<!-- /unreleased -->. `value_or` and `expect` give a copy of the value, so
 they are not available for a list, a map or another value that is never
 copied implicitly: use `match`<!-- unreleased --> or `try`<!-- /unreleased --> there.
+<!-- unreleased -->
+
+That limit is for a `Result` kept in a binding, which goes on owning its
+value. On the call itself nothing is copied: the value moves out of the
+call's `Result`, whatever its type, so `IO.read_lines(path).expect("the
+file is read")` gives the list and `FileHandle.open(path,
+mode).expect("the log opens")` the open file. A `match` that gives a value
+does the same for the value of the `Ok` arm, with the `Err` arm free to
+return an error of the function's own type:
+
+```iron
+import io
+
+enum AppError {
+    Config(IOError),
+}
+
+func first_line(path: String) -> Result[String, AppError] {
+    val lines = match IO.read_lines(path) {
+        Result.Ok(all) -> all
+        Result.Err(e) -> return Result.Err(AppError.Config(e))
+    }
+    if lines.len() == 0 {
+        return Result.Ok("")
+    }
+    return Result.Ok(lines[0])
+}
+
+func main() {
+    println("{first_line("/nonexistent/iron.conf").is_err()}")
+}
+```
+
+```output
+true
+```
+<!-- /unreleased -->
 
 <!-- unreleased -->
 ## A number that may not fit
