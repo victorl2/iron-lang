@@ -128,6 +128,27 @@ added, so the writing goes with `--parallel` or stands alone. A setting
 of the whole run, drawn from a stream of its own. `suite` runs it plain,
 with `--parallel` and with `--handles --parallel`.
 
+With `--made` a new cell is made by a function (`Maker.cell(0)`, a
+`static func` named through its type, or `make_cell(0)`) where the other
+writings say `shared Cell(0)` (#2214). With `--wrapped` every parallel
+`for` is written in a lambda that is called at once or in a task that is
+awaited at once (#2301). Neither changes the tree: the run, its races and
+the documented verdict are those of the same seed without the flag.
+`suite` runs `--made` plain and with `--parallel`, and `--wrapped` with
+`--parallel`.
+
+With `--default` the program is built as conventional code is: `main` has
+no `//iron:borrow` and the check is `ironc check` with no `--borrow-check`
+(#2216). Such a build compares the turns of a parallel `for` and reports
+`E0208`; the other thread checks are those of the checked modes. So only
+a race between two turns of one loop counts (a task a turn starts is in
+the turn): accepted with one is `MISSED`, except where only a check of
+the checked modes finds it (`gap`: a function given a lock that keeps the
+handle past the guard, a captured value whose type hides what it holds),
+and a rejection is `ok` when the turns race or the documented rule
+rejects the marked program. `suite` runs it with `--parallel`, plain,
+with `--handles` and with `--wrapped`.
+
 Each program is generated as a tree, written as Iron, and checked with
 `ironc check --borrow-check`. The model runs the tree and lists its data
 races (happens-before, manual 7.5.2). The results:
@@ -1914,13 +1935,20 @@ CASES = {
 
 # ---------------------------------------------------------------- oracle
 
+def DEFAULT_BUILD():
+    """`--default`: the program has no `//iron:borrow` and is checked with
+    no `--borrow-check`, as conventional code is built."""
+    return os.environ.get('THREAD_FUZZ_DEFAULT') == '1'
+
+
 def check(ironc, path):
     """'accept', 'reject', 'other' or 'ELIDE', and the first error line.
     'ELIDE': the check with the standard library bodies the program cannot
     reach left out (the default, #1288) says other than the whole one."""
-    p = subprocess.run([ironc, 'check', '--borrow-check', path], capture_output=True,
+    mode = [] if DEFAULT_BUILD() else ['--borrow-check']
+    p = subprocess.run([ironc, 'check'] + mode + [path], capture_output=True,
                        text=True, timeout=120)
-    whole = subprocess.run([ironc, 'check', '--borrow-check', path], capture_output=True,
+    whole = subprocess.run([ironc, 'check'] + mode + [path], capture_output=True,
                            text=True, timeout=120,
                            env=dict(os.environ, IRON_STDLIB_WHOLE='1'))
     if (whole.returncode, whole.stdout, whole.stderr) != (p.returncode, p.stdout, p.stderr):
@@ -1938,17 +1966,36 @@ def check(ironc, path):
 
 def classify(ironc, outdir, name, prog):
     src, lines = tm.render(prog)
+    if DEFAULT_BUILD():
+        # (a comment in its place: the lines stay where they were)
+        assert src.count('//iron:borrow\nfunc main() {') == 1
+        src = src.replace('//iron:borrow\nfunc main() {', '-- no marker\nfunc main() {')
     path = os.path.join(outdir, name + '.iron')
     with open(path, 'w') as f:
         f.write(src)
     run = tm.Run(*tm.model_view(prog, lines))
     if run.stuck:
         return {'status': 'stuck', 'path': path}
-    racy = tm.races(prog, lines)
+    racy = tm.races(prog, lines, turns=DEFAULT_BUILD())
     got, why = check(ironc, path)
     said, said_why = tm.verdict(prog, lines)
     res = {'path': path, 'checker': got, 'why': why, 'races': racy, 'model': said,
            'model_why': said_why}
+    if DEFAULT_BUILD():
+        # Only the turns are compared: a race between two of them is
+        # rejected, and nothing is rejected that the marked program is not.
+        if got in ('other', 'ELIDE'):
+            res['status'] = got
+        elif got == 'accept':
+            # The other thread checks are those of the checked modes: a
+            # handle kept past its guard by a function given the lock, and
+            # a captured value whose type hides what it holds.
+            known = [r for r in racy if any(f == 'slip' or f.startswith('k:')
+                                            for f in r[2].split(' ')[0].split('/'))]
+            res['status'] = 'ok' if not racy else 'gap' if len(known) == len(racy) else 'MISSED'
+        else:
+            res['status'] = 'ok' if racy or said == 'reject' else 'strict'
+        return res
     single = None
     if prog.globals and prog.split and got in ('accept', 'reject'):
         # the same program, each global declared on its own
@@ -1964,8 +2011,13 @@ def classify(ironc, outdir, name, prog):
     elif got in ('other', 'ELIDE'):
         res['status'] = got
     elif got == 'accept' and racy:
-        # the documented rule accepts it too: a gap the manual lists
-        res['status'] = 'gap' if said == 'accept' else 'MISSED'
+        # the documented rule accepts it too: a gap the manual lists. With
+        # `--wrapped`, so is a race that is not between two turns: a task
+        # a turn leaves running is followed to the end of the lambda or
+        # the task the loop is written in and no further (#2353). The
+        # same seed without the flag is the test of everything else.
+        res['status'] = 'gap' if said == 'accept' or (
+            tm.wrapped() and not tm.races(prog, lines, turns=True)) else 'MISSED'
     elif got == 'accept':
         res['status'] = 'ok' if said == 'accept' else 'loose'
     elif racy:
@@ -2008,7 +2060,8 @@ def shrink(ironc, outdir, name, prog, want):
 
 def _stem(handles, closures, globals_=False, blocks=False, values=False, deep=False,
           objects=False, unfollowed=False, places=False, parallel=False):
-    return ('x' if os.environ.get('THREAD_FUZZ_TAKES') == '1' else '') + \
+    return ('n' if DEFAULT_BUILD() else '') + ('m' if tm.made() else '') + ('w' if tm.wrapped() else '') + \
+        ('x' if os.environ.get('THREAD_FUZZ_TAKES') == '1' else '') + \
         ('s' if os.environ.get('THREAD_FUZZ_PROMISED') == '1' else '') + \
         ('f' if parallel else '') + ('p' if places else '') + ('u' if unfollowed else '') + ('o' if objects else '') + ('d' if deep else '') + ('v' if values else '') + ('b' if blocks else '') + ('g' if globals_ else '') + ('k' if closures else '') + \
         ('h' if handles else 't')
@@ -2078,6 +2131,9 @@ def run(ironc, outdir, seeds, jobs=1, reduce=False, quiet=False, handles=False, 
           (', `var` objects' if objects else '') +
           (', places in an object' if places else '') +
           (', a parallel `for`' if parallel else '') +
+          (' in a lambda or a task' if parallel and tm.wrapped() else '') +
+          (', cells made by a function' if tm.made() else '') +
+          (', no marker and no --borrow-check' if DEFAULT_BUILD() else '') +
           (' (shared handles): ' if handles else ': ') + ', '.join(f'{k} {v}' for k, v in sorted(tot.items())), flush=True)
     return results, tot
 
@@ -2131,6 +2187,12 @@ def main(argv):
         os.environ['THREAD_FUZZ_PROMISED'] = '1'
     if '--elements' in argv:
         os.environ['THREAD_FUZZ_ELEMENTS'] = '1'
+    if '--default' in argv:
+        os.environ['THREAD_FUZZ_DEFAULT'] = '1'
+    if '--made' in argv:
+        os.environ['THREAD_FUZZ_MADE'] = '1'
+    if '--wrapped' in argv:
+        os.environ['THREAD_FUZZ_WRAPPED'] = '1'
     handles = '--handles' in argv
     closures = '--closures' in argv
     globals_ = '--globals' in argv
@@ -2208,6 +2270,31 @@ def main(argv):
             if tot.get('MISSED') or tot.get('ELIDE') or tot.get('loose') or tot.get('other', 0) > 20:
                 bad += 1
         del os.environ['THREAD_FUZZ_ELEMENTS']
+        # #2216: the same programs with no marker and no `--borrow-check`.
+        os.environ['THREAD_FUZZ_DEFAULT'] = '1'
+        for h in (False, True):
+            _, tot = run(ironc, outdir, range(1, 301), jobs, handles=h, parallel=True)
+            if tot.get('MISSED') or tot.get('ELIDE') or tot.get('other', 0) > 20:
+                bad += 1
+        del os.environ['THREAD_FUZZ_DEFAULT']
+        # #2214: new objects made by a function.
+        os.environ['THREAD_FUZZ_MADE'] = '1'
+        for p in (False, True):
+            _, tot = run(ironc, outdir, range(1, 301), jobs, parallel=p)
+            if tot.get('MISSED') or tot.get('ELIDE') or tot.get('loose') or tot.get('other', 0) > 20:
+                bad += 1
+        del os.environ['THREAD_FUZZ_MADE']
+        # #2301: the loop in a lambda or in a task, marked and not.
+        os.environ['THREAD_FUZZ_WRAPPED'] = '1'
+        for d in (False, True):
+            if d:
+                os.environ['THREAD_FUZZ_DEFAULT'] = '1'
+            _, tot = run(ironc, outdir, range(1, 301), jobs, parallel=True)
+            if (tot.get('MISSED') or tot.get('ELIDE') or (not d and tot.get('loose')) or
+                    tot.get('other', 0) > 20):
+                bad += 1
+        del os.environ['THREAD_FUZZ_DEFAULT']
+        del os.environ['THREAD_FUZZ_WRAPPED']
         return 1 if bad else 0
     if mode == 'run':
         first, count = int(argv[4]), int(argv[5])

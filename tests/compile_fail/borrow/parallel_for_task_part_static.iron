@@ -1,0 +1,31 @@
+-- #2354: the same write with the method named through its type,
+-- `Inner.bump(cell.inner)`: a mutating call on its first argument.
+object Inner {
+    var v: Int
+    init() {
+        self.v = 0
+    }
+    func bump() {
+        self.v += 1
+    }
+}
+
+object Cell {
+    var inner: Inner
+    init() {
+        self.inner = Inner()
+    }
+}
+
+//iron:borrow
+func main() {
+    val cell = shared Cell()
+    for q in range(2) parallel {
+        val t = spawn("t") {
+            Inner.bump(cell.inner)
+            return 0
+        }
+        await t
+    }
+    println("{cell.inner.v}")
+}

@@ -1,0 +1,28 @@
+-- The program of #2216: no marker and no `--borrow-check`, as
+-- conventional code is built. `E0208` reads the body and cannot know what
+-- `record` does with the handle; the comparison of the turns does, and
+-- runs for every parallel `for` in every build.
+object Ledger {
+    var entries: [Int]
+    init() {
+        self.entries = []
+    }
+    func add(x: Int) {
+        self.entries.push(x)
+    }
+    readonly func size() -> Int {
+        return self.entries.len()
+    }
+}
+
+func record(l: shared Ledger, x: Int) {
+    l.add(x)
+}
+
+func main() {
+    val ledger = shared Ledger()
+    for i in range(200000) parallel {
+        record(ledger, i)
+    }
+    println("{ledger.size()}")
+}

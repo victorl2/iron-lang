@@ -1,0 +1,1 @@
+error[E0208]: cannot mutate outer variable 'total' in parallel for body

@@ -444,6 +444,14 @@ bool iron_borrow_operand_any_blocks(void) {
     return g_blocks != NULL;
 }
 
+bool iron_borrow_operand_some_block(bool (*is_one)(const Iron_Node *block, void *ctx), void *ctx) {
+    read_blocks();
+    for (ptrdiff_t i = 0; i < shlen(g_blocks); i++)
+        for (ptrdiff_t k = 0; k < arrlen(g_blocks[i].value); k++)
+            if (is_one(g_blocks[i].value[k], ctx)) return true;
+    return false;
+}
+
 static bool is_expression(const Iron_Node *n) {
     return n->kind >= IRON_NODE_INT_LIT && n->kind <= IRON_NODE_AWAIT;
 }

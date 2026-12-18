@@ -104,4 +104,16 @@ if(NOT WIN32)
     )
     set_tests_properties(test_parallel_write_positions PROPERTIES
         LABELS "integration;compile-fail")
+    # E0379 for the turns of a parallel `for` in every build: the
+    # parallel_for_* fixtures with their marker taken out are rejected in
+    # the default mode too, and accepted there without `parallel` (#2216).
+    add_test(
+        NAME test_parallel_turns_every_build
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/compile_fail/parallel_turns_every_build.sh
+                ${CMAKE_BINARY_DIR}/ironc
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+    )
+    set_tests_properties(test_parallel_turns_every_build PROPERTIES
+        LABELS "integration;compile-fail"
+        PASS_REGULAR_EXPRESSION "parallel_turns_every_build OK")
 endif()

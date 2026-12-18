@@ -62,6 +62,7 @@
 #include "analyzer/method_index.h"
 #include "analyzer/scope.h"
 #include "analyzer/thread_safety.h"
+#include "hir/stdlib_origin.h"
 #include "lexer/lexer.h"
 #include "vendor/stb_ds.h"
 
@@ -2692,6 +2693,48 @@ static bool recv_of_new(Ctx *c, const Iron_Node *n, int depth) {
     return !k.bad;
 }
 
+/* `T.f(...)` with `f` a `static func` of the type `T` named there, or
+ * `f(...)` with `f` a function of the program: is everything the result
+ * reaches made by the call (#2214)? Yes when the callee has an Iron body
+ * with a complete summary, reads and writes no global, leaves no task
+ * running, and is given only inert values: it has nothing to reach an
+ * older object through, and nowhere to keep one it makes. */
+static bool call_makes_new(Ctx *c, const Iron_Node *n) {
+    Iron_Node *const *args;
+    int argc;
+    if (n->kind == IRON_NODE_METHOD_CALL) {
+        const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)n;
+        const Iron_Symbol *type = mc->object && mc->object->kind == IRON_NODE_IDENT
+                                      ? ((const Iron_Ident *)mc->object)->resolved_sym : NULL;
+        if (!type || type->sym_kind != IRON_SYM_TYPE) return false;
+        args = mc->args;
+        argc = mc->arg_count;
+    } else if (n->kind == IRON_NODE_CALL) {
+        const Iron_CallExpr *ce = (const Iron_CallExpr *)n;
+        const Iron_Symbol *f = !ce->desugared && !ce->is_primitive_cast && ce->callee &&
+                               ce->callee->kind == IRON_NODE_IDENT
+                                   ? ((const Iron_Ident *)ce->callee)->resolved_sym : NULL;
+        if (!f || f->sym_kind != IRON_SYM_FUNCTION) return false;
+        args = ce->args;
+        argc = ce->arg_count;
+    } else {
+        return false;
+    }
+    const Iron_Node *d = iron_borrow_call_target(c->summaries, n);
+    if (!d || iron_borrow_decl_is_foreign(d)) return false;
+    if (n->kind == IRON_NODE_METHOD_CALL
+            ? d->kind != IRON_NODE_METHOD_DECL || !((const Iron_MethodDecl *)d)->is_static
+            : d->kind != IRON_NODE_FUNC_DECL)
+        return false;
+    const Iron_BorrowSummary *s = iron_borrow_summary_of(c->summaries, d);
+    if (!s || s->incomplete || s->detaches || s->reads_globals || s->writes_globals ||
+        s->read_global_count || s->written_global_count || s->touches_guarded)
+        return false;
+    for (int i = 0; i < argc; i++)
+        if (!args[i] || !type_inert(((const Iron_ExprNode *)args[i])->resolved_type)) return false;
+    return true;
+}
+
 /* With `deep`, the value also brings nothing that could carry a handle
  * out later: what is not new is inert (type_inert), not merely free of
  * handles (a channel is neither). */
@@ -2740,6 +2783,7 @@ static bool fresh_in(Ctx *c, const Iron_Node *n, int depth, bool deep) {
                               !s->writes_globals && !s->written_global_count &&
                               !s->read_global_count);
             }
+            if (call_makes_new(c, n)) return true;
             if (!iron_loan_rc_factory(summaries, n)) return false;
             for (int i = 0; deep && i < ce->arg_count; i++)
                 if (!ce->args[i] || !type_inert(((const Iron_ExprNode *)ce->args[i])->resolved_type))
@@ -2752,7 +2796,7 @@ static bool fresh_in(Ctx *c, const Iron_Node *n, int depth, bool deep) {
             return init && fresh_in(c, init, depth + 1, deep);
         }
         case IRON_NODE_METHOD_CALL:
-            return recv_of_new(c, n, depth);
+            return call_makes_new(c, n) || recv_of_new(c, n, depth);
         default:
             return false;
     }
@@ -4072,6 +4116,21 @@ static bool turn_writes_visit(Iron_Visitor *v, Iron_Node *n) {
         t->at = n;
         t->cap = cap;
     }
+    /* A method that may change the value it is called on, called on a part
+     * of the object an outer handle shares (`cell.inner.bump()`,
+     * `Inner.bump(cell.inner)`): writes_of leaves a receiver reached
+     * through a handle to the caller, since it is not the binding's own
+     * storage, and the receiver is no handle for call_accesses. Every turn
+     * reaches the same part (#2216). */
+    if (!t->at && n->kind == IRON_NODE_METHOD_CALL) {
+        const Iron_Node *recv = changed_receiver(t->c, n, writes.call.decl);
+        const Iron_CaptureEntry *cap =
+            recv && written_handle(recv) ? turn_capture(t, (const Iron_Node *)place_root(recv)) : NULL;
+        if (cap && object_of_type(cap->type) && !turn_own_element(t, recv)) {
+            t->at = n;
+            t->cap = cap;
+        }
+    }
     /* What a call may write: the object its `shared` receiver or argument
      * shares. A handle the turn sends is written by whoever takes it. */
     CallAccess *acc = NULL;
@@ -4097,6 +4156,198 @@ static void turn_writes_post(Iron_Visitor *v, Iron_Node *n) {
     if (n->kind == IRON_NODE_SPAWN || n->kind == IRON_NODE_LAMBDA) t->closures--;
 }
 
+/* ── Can a turn hold an object it did not make? (#2216) ──────────────────── */
+
+/* May a value of type `t` hold, at any depth, a handle to an object of the
+ * declaration `type`? Yes for whatever shows nothing of what it holds: a
+ * function or interface value, a pointer, a view, a type parameter. What
+ * a lock holds and what a channel carries count. */
+static bool type_may_hold(const Iron_Type *t, const void *type, const void ***seen, int depth) {
+    if (!t || depth > 64) return true;
+    if (type_inert(t)) return false;
+    switch ((int)t->kind) {
+        case IRON_TYPE_RC:
+        case IRON_TYPE_WEAK_RC: {
+            const Iron_Type *in = t->kind == IRON_TYPE_RC ? t->rc.inner : t->weak_rc.inner;
+            if (!in) return true;
+            if (in->kind == IRON_TYPE_OBJECT && (const void *)in->object.decl == type) return true;
+            return type_may_hold(in, type, seen, depth + 1);
+        }
+        case IRON_TYPE_NULLABLE: return type_may_hold(t->nullable.inner, type, seen, depth + 1);
+        case IRON_TYPE_ARRAY:    return type_may_hold(t->array.elem, type, seen, depth + 1);
+        case IRON_TYPE_TUPLE:
+            for (int i = 0; i < t->tuple.elem_count; i++)
+                if (type_may_hold(t->tuple.elem_types[i], type, seen, depth + 1)) return true;
+            return false;
+        case IRON_TYPE_ENUM:
+            if (!t->enu.decl || !t->enu.variant_payload_types) return true;
+            for (int v = 0; v < t->enu.decl->variant_count; v++) {
+                const Iron_EnumVariant *ev = (const Iron_EnumVariant *)t->enu.decl->variants[v];
+                if (!ev || !t->enu.variant_payload_types[v]) continue;
+                for (int k = 0; k < ev->payload_count; k++)
+                    if (type_may_hold(t->enu.variant_payload_types[v][k], type, seen, depth + 1))
+                        return true;
+            }
+            return false;
+        case IRON_TYPE_OBJECT: {
+            const Iron_ObjectDecl *od = t->object.decl;
+            if (!od) return true;
+            if (t->object.elem && type_may_hold(t->object.elem, type, seen, depth + 1)) return true;
+            if (t->object.elem2 && type_may_hold(t->object.elem2, type, seen, depth + 1)) return true;
+            /* A lock, a channel, an atomic: what it holds or carries, not
+             * how the library keeps it. */
+            if (iron_sync_type(t)) return false;
+            for (ptrdiff_t i = 0; i < arrlen(*seen); i++)
+                if ((*seen)[i] == (const void *)od) return false;
+            arrput(*seen, (const void *)od);
+            for (int i = 0; i < od->field_count; i++) {
+                const Iron_Field *f = (const Iron_Field *)od->fields[i];
+                if (f && type_may_hold(f->resolved_type, type, seen, depth + 1)) return true;
+            }
+            return false;
+        }
+        default:
+            return true;
+    }
+}
+
+static bool value_may_hold(const Iron_Type *t, const void *type) {
+    const void **seen = NULL;
+    bool yes = type_may_hold(t, type, &seen, 0);
+    arrfree(seen);
+    return yes;
+}
+
+typedef struct {
+    Ctx *c;
+    const void *type;
+    bool found;
+} TurnOutside;
+
+/* Some global of the program that synchronizes its users (a `Mutex`, a
+ * `Channel`, an atomic) may hold an object of the declaration: a summary
+ * says only that such a global is touched, not which. */
+static bool guarded_global_may_hold(Ctx *c, const void *type) {
+    int total = c->program ? c->program->decl_count + c->program->prelude_decl_count : 0;
+    for (int i = 0; i < total; i++) {
+        const Iron_Node *d = c->program->decls[i];
+        if (!d) continue;
+        if (d->kind == IRON_NODE_VAR_DECL && ((const Iron_VarDecl *)d)->is_global) {
+            const char *name = ((const Iron_VarDecl *)d)->name;
+            if (global_is_guarded(d, name) && value_may_hold(global_type(d, name), type)) return true;
+        } else if (d->kind == IRON_NODE_VAL_DECL && ((const Iron_ValDecl *)d)->is_global) {
+            const Iron_ValDecl *v = (const Iron_ValDecl *)d;
+            for (int k = 0; k < (v->binding_count ? v->binding_count : 1); k++) {
+                const char *name = v->binding_count ? v->binding_names[k] : v->name;
+                if (global_is_guarded(d, name) && value_may_hold(global_type(d, name), type))
+                    return true;
+            }
+        }
+    }
+    return false;
+}
+
+/* A function the turn calls or names may hand it an object of the
+ * declaration that the turn did not make when it can read one from
+ * somewhere: a global that may hold one (one it reads or writes by name,
+ * a guarded one, or one its summary does not name), or code the summary
+ * does not show. */
+static bool callee_may_bring(Ctx *c, const Iron_Node *d, const void *type) {
+    /* Code that is not Iron: the standard library's runtime keeps no
+     * object of the program beyond what its summary says, and nothing is
+     * known of any other. */
+    if (iron_borrow_decl_is_foreign(d) && !iron_stdlib_origin_is_stub_file(d->span.filename))
+        return true;
+    const Iron_BorrowSummary *s = iron_borrow_summary_of(c->summaries, d);
+    /* A function value the callee runs that is not in view there is one
+     * it was given or read from a global: the first is the turn's to
+     * answer for (it made the value, or holds it from outside, and then
+     * its type says so), the second is in the lists below. What the
+     * function does when it runs is in the summary of the function that
+     * wrote the lambda or named the function (#1756). */
+    if (!s || s->incomplete || s->reads_globals || s->writes_globals) return true;
+    for (int pass = 0; pass < 2; pass++) {
+        const Iron_BorrowGlobal *set = pass ? s->written_globals : s->read_globals;
+        int count = pass ? s->written_global_count : s->read_global_count;
+        for (int i = 0; i < count; i++)
+            if (!set[i].decl || value_may_hold(global_type(set[i].decl, set[i].name), type))
+                return true;
+    }
+    return s->touches_guarded && guarded_global_may_hold(c, type);
+}
+
+static bool turn_outside_visit(Iron_Visitor *v, Iron_Node *n) {
+    TurnOutside *o = v->ctx;
+    if (o->found) return false;
+    switch ((int)n->kind) {
+        case IRON_NODE_IDENT: {
+            const Iron_Ident *id = (const Iron_Ident *)n;
+            const Iron_Node *g = global_of(id);
+            if (g) {
+                o->found = value_may_hold(global_type(g, id->name), o->type);
+            } else if (id->resolved_sym && id->resolved_sym->sym_kind == IRON_SYM_FUNCTION &&
+                       id->resolved_sym->decl_node) {
+                o->found = callee_may_bring(o->c, id->resolved_sym->decl_node, o->type);
+            }
+            break;
+        }
+        case IRON_NODE_CALL:
+        case IRON_NODE_METHOD_CALL:
+        case IRON_NODE_CONSTRUCT: {
+            const Iron_Node *d = iron_borrow_call_target(o->c->summaries, n);
+            if (d) {
+                o->found = callee_may_bring(o->c, d, o->type);
+            } else if (n->kind == IRON_NODE_METHOD_CALL) {
+                /* No one method: the one that runs is not in view. */
+                const Iron_Node *recv = ((const Iron_MethodCallExpr *)n)->object;
+                const Iron_Type *rt = recv ? ((const Iron_ExprNode *)recv)->resolved_type : NULL;
+                if (rt && rt->kind == IRON_TYPE_NULLABLE) rt = rt->nullable.inner;
+                o->found = !rt || rt->kind == IRON_TYPE_INTERFACE ||
+                           rt->kind == IRON_TYPE_GENERIC_PARAM;
+            }
+            break;
+        }
+        default:
+            break;
+    }
+    return !o->found;
+}
+
+static bool block_may_bring(const Iron_Node *block, void *ctx) {
+    const TurnOutside *o = ctx;
+    return callee_may_bring(o->c, block, o->type);
+}
+
+/* Every object of the declaration `type` that a turn of `loop` can reach
+ * is one the turn made, when nothing gives it another: no binding from
+ * outside the loop that may hold one (what the loop captures, and the
+ * list it goes over), no global that may, no function that can read a
+ * global or that the summaries do not show, and no `drop` or `copy`
+ * block in the program that can (a block runs with no call to show it).
+ * Two turns then never hold one object of the type. */
+static bool turn_reaches_outside(Ctx *c, const Iron_ForStmt *f, const void *type) {
+    TurnOutside o = { c, type, false };
+    if (c->blocks && iron_borrow_operand_some_block(block_may_bring, &o)) return true;
+    for (int i = 0; i < f->pfor_capture_count; i++)
+        if (value_may_hold(f->pfor_captures[i].type, type)) return true;
+    if (!turn_counts(f) &&
+        (!f->iterable || value_may_hold(((const Iron_ExprNode *)f->iterable)->resolved_type, type)))
+        return true;
+    Iron_Visitor v = { &o, turn_outside_visit, NULL };
+    iron_ast_walk(f->body, &v);
+    return o.found;
+}
+
+/* What check_turns finds is an error on every build (#2216): a parallel
+ * `for` is the one place where two threads are certain, and conventional
+ * code carries no marker. A task around the loop may have reported the
+ * same node by a rule that is an error in the checked modes only: that
+ * report is then the one of every build, and no second one is made. */
+static bool turn_report(Ctx *c, const Iron_Node *at) {
+    if (report_once(c, at)) return true;
+    return !iron_borrow_violation_promote(c->fn, IRON_ERR_BORROW_NOT_SENDABLE, at->span);
+}
+
 static void check_turns(Ctx *c, Iron_Node *loop) {
     const Iron_ForStmt *f = (const Iron_ForStmt *)loop;
     if (!f->body || turn_write_reported(c, loop)) return;
@@ -4110,7 +4361,7 @@ static void check_turns(Ctx *c, Iron_Node *loop) {
     if (tw.at) {
         const Iron_CaptureEntry *cap = tw.cap;
         const void *type = object_of_type(cap->type);
-        if (!report_once(c, tw.at)) return;
+        if (!turn_report(c, tw.at)) return;
         Iron_Span none;
         memset(&none, 0, sizeof(none));
         if (type) {
@@ -4129,8 +4380,8 @@ static void check_turns(Ctx *c, Iron_Node *loop) {
             snprintf(help, sizeof(help),
                      "give each turn a value of its own, or share it as a `Mutex` or an atomic");
         }
-        iron_borrow_violation_labeled(c->fn, c->arena, c->diags, IRON_ERR_BORROW_NOT_SENDABLE,
-                                      tw.at->span, msg, "written here, by any turn",
+        iron_borrow_violation_always(c->fn, c->arena, c->diags, IRON_ERR_BORROW_NOT_SENDABLE,
+                                     tw.at->span, msg, "written here, by any turn",
                                       cap->sym->decl_node ? cap->sym->span : none,
                                       cap->sym->decl_node ? "declared here, outside the loop" : NULL,
                                       help);
@@ -4142,7 +4393,16 @@ static void check_turns(Ctx *c, Iron_Node *loop) {
     Iron_Visitor v = { &hs, holder_scan_visit, holder_scan_post };
     iron_ast_walk(f->body, &v);
     arrfree(hs.parents);
-    const HolderUse *hit = NULL, *other = NULL;
+    /* The first pair in conflict whose object a turn may hold without
+     * having made it: an error on every build. When there is none, the
+     * first pair: every such object is then the turn's own, the scan
+     * could not tell the turn's objects from each other, no two turns
+     * share one, and the report is the checked modes' as before. One
+     * report per loop, and a pair of the second kind must not stand in
+     * front of one of the first. */
+    const HolderUse *hit = NULL, *other = NULL, *own_hit = NULL, *own_other = NULL;
+    const void **own_types = NULL;      /* types with no outside source */
+    bool every_build = false;
     for (ptrdiff_t i = 0; !hit && i < arrlen(h.uses); i++) {
         for (ptrdiff_t j = i; !hit && j < arrlen(h.uses); j++) {
             const HolderUse *a = &h.uses[i], *b = &h.uses[j];
@@ -4160,11 +4420,28 @@ static void check_turns(Ctx *c, Iron_Node *loop) {
             if (a->lock && b->lock && same_place(a->lock, b->lock) && lock_of_every_turn(&hs, a->lock))
                 continue;
             /* The write, through the path with no identity when it has one. */
-            hit = a->write && (a->how || !b->write) ? a : b->write ? b : a;
-            other = hit == a ? b : a;
+            const HolderUse *w = a->write && (a->how || !b->write) ? a : b->write ? b : a;
+            bool own = false;
+            for (ptrdiff_t k = 0; !own && k < arrlen(own_types); k++) own = own_types[k] == w->type;
+            if (!own && turn_reaches_outside(c, f, w->type)) {
+                hit = w;
+                other = hit == a ? b : a;
+                every_build = true;
+            } else {
+                if (!own) arrput(own_types, w->type);
+                if (!own_hit) {
+                    own_hit = w;
+                    own_other = w == a ? b : a;
+                }
+            }
         }
     }
-    if (hit && report_once(c, hit->at)) {
+    arrfree(own_types);
+    if (!hit) {
+        hit = own_hit;
+        other = own_other;
+    }
+    if (hit && (every_build ? turn_report(c, hit->at) : report_once(c, hit->at))) {
         const char *name = type_name_of(hit->type);
         const char *how = hit->how ? hit->how : "a binding of the loop's";
         if (!hit->how && !other->how && hit->sym && other->sym)
@@ -4187,10 +4464,10 @@ static void check_turns(Ctx *c, Iron_Node *loop) {
                  name);
         Iron_Span none;
         memset(&none, 0, sizeof(none));
-        iron_borrow_violation_labeled(c->fn, c->arena, c->diags, IRON_ERR_BORROW_NOT_SENDABLE,
-                                      hit->at->span, msg, "written here, by any turn",
-                                      other != hit ? other->at->span : none,
-                                      other != hit ? related : NULL, help);
+        (every_build ? iron_borrow_violation_always : iron_borrow_violation_labeled)(
+            c->fn, c->arena, c->diags, IRON_ERR_BORROW_NOT_SENDABLE, hit->at->span, msg,
+            "written here, by any turn", other != hit ? other->at->span : none,
+            other != hit ? related : NULL, help);
     }
     arrfree(h.uses);
     iron_arena_free(&scratch);
@@ -4873,9 +5150,13 @@ static bool threads_visit(Iron_Visitor *v, Iron_Node *node) {
         case IRON_NODE_FOR: {
             Iron_ForStmt *f = (Iron_ForStmt *)node;
             if (f->is_parallel) {
+                /* The turns first: what they find is an error on every
+                 * build, and what a capture alone shows is one in the
+                 * checked modes. One report per loop. */
                 int before = c->fn->violations;
-                check_captures(c, node, f->pfor_captures, f->pfor_capture_count);
-                if (c->fn->violations == before) check_turns(c, node);
+                check_turns(c, node);
+                if (c->fn->violations == before)
+                    check_captures(c, node, f->pfor_captures, f->pfor_capture_count);
             }
             break;
         }

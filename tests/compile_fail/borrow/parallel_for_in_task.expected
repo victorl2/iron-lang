@@ -1,0 +1,1 @@
+error[E0208]: cannot call mutating method 'add' on outer variable 'ledger' in parallel for body

@@ -1,0 +1,41 @@
+-- #2216: no marker here and no `--borrow-check`. The turn first writes an
+-- object it made itself through a `var`, which a default build accepts
+-- (no two turns hold one `Tally`), and then a `Ledger` it read from a
+-- field of an object declared outside the loop, which every turn reads.
+-- The loop gets one report, and the first write must not stand in front
+-- of the second: the error of every build is the one about the `Ledger`.
+object Tally {
+    var n: Int
+    init() {
+        self.n = 0
+    }
+    func bump() {
+        self.n += 1
+    }
+}
+
+object Ledger {
+    var entries: [Int]
+    init() {
+        self.entries = []
+    }
+    func add(x: Int) {
+        self.entries.push(x)
+    }
+}
+
+object Desk {
+    val book: shared Ledger
+    val name: String
+}
+
+func main() {
+    val desk = Desk(shared Ledger(), "d")
+    for i in range(100000) parallel {
+        var own = shared Tally()
+        own.bump()
+        var l = desk.book
+        l.add(i)
+    }
+    println("{desk.book.entries.len()}")
+}

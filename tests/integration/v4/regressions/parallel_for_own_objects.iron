@@ -1,0 +1,86 @@
+-- #2216: the turns of a parallel `for` are compared in every build, and a
+-- default build gains no rejection of a loop whose turns each write only
+-- objects they made themselves. Nothing here comes from outside the loop
+-- but a lock that holds a number, so no two turns hold one `Ledger`. The
+-- checked modes cannot yet tell these objects from each other and reject
+-- the loops (rejections.txt); a default build accepts them, as before.
+object Ledger {
+    var entries: [Int]
+    init() {
+        self.entries = []
+    }
+    func add(x: Int) {
+        self.entries.push(x)
+    }
+    readonly func size() -> Int {
+        return self.entries.len()
+    }
+}
+
+object Desk {
+    val book: shared Ledger
+    val name: String
+}
+
+object Node {
+    val book: shared Ledger
+    var hits: Int
+    init(b: shared Ledger) {
+        self.book = b
+        self.hits = 0
+    }
+}
+
+func add_under(total: Mutex[Int], n: Int) {
+    val g = total.lock()
+    val cur: Int = g.get()
+    g.set(cur + n)
+}
+
+func main() {
+    val total = Mutex(0)
+    -- A `var` that holds the turn's new object.
+    for i in range(64) parallel {
+        var l = shared Ledger()
+        l.add(i)
+        add_under(total, l.size())
+    }
+    -- A second binding of it.
+    for i in range(64) parallel {
+        val a = shared Ledger()
+        val b = a
+        b.add(i)
+        add_under(total, a.size())
+    }
+    -- A handle read from a field of an object the turn made.
+    for i in range(64) parallel {
+        val d = Desk(shared Ledger(), "d")
+        val b = d.book
+        b.add(i)
+        add_under(total, b.size())
+    }
+    -- Through an object with a written `init`.
+    for i in range(64) parallel {
+        val node = shared Node(shared Ledger())
+        node.book.add(i)
+        add_under(total, node.book.size())
+    }
+    -- The elements of a list the turn made.
+    for i in range(64) parallel {
+        val ls = [shared Ledger(), shared Ledger()]
+        for b in ls {
+            b.add(i)
+        }
+        add_under(total, ls.len())
+    }
+    -- A closure of the turn over its own object.
+    for i in range(64) parallel {
+        val l = shared Ledger()
+        val f = func(x: Int) {
+            l.add(x)
+        }
+        f(i)
+        add_under(total, l.size())
+    }
+    println("{total.lock().get()}")
+}

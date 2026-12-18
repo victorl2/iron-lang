@@ -1,0 +1,27 @@
+-- A parallel `for` in a task that is started on every turn of a loop: the
+-- task is reported in the checked modes for the same statement, and the
+-- turns of the parallel `for` in every build (#2216). No marker here.
+object Ledger {
+    var entries: [Int]
+    init() {
+        self.entries = []
+    }
+    func add(x: Int) {
+        self.entries.push(x)
+    }
+    readonly func size() -> Int {
+        return self.entries.len()
+    }
+}
+
+func main() {
+    val ledger = shared Ledger()
+    for k in range(2) {
+        spawn("worker") {
+            for i in range(100000) parallel {
+                val mine = ledger
+                mine.add(i)
+            }
+        }
+    }
+}

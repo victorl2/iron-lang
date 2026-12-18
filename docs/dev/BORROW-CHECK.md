@@ -2825,6 +2825,171 @@ is a function that reads a global list whose own element the turn writes
 at all (#2301). A write through `view_mut()` of an outer list is not a
 write `E0208` sees, own element or not (#2323).
 
+### The turns of a parallel `for` in every build (#2216, #2214, #2301)
+
+The comparison of turns of #1830 was a check of the thread rule, so it was
+an error in a function marked `//iron:borrow` or under `--borrow-check`.
+`E0208` is an error in every build, and it reads the loop body alone:
+the same write one step removed (`add_to(ledger, i)`, `val l = ledger`
+then `l.add(i)`, `desk.book.add(i)`, a task the turn starts) was accepted
+by a default build and corrupted the heap. The owner's decision on #2216:
+the comparison runs for every parallel `for` in every build.
+
+**The door.** The thread pass already runs for every function, whatever
+its enforcement; only the reporting differed. `check_turns` reports with
+`iron_borrow_violation_always`, as the other errors of every build do, so
+`//iron:noborrow` on the function and `--no-borrow-check` are what turn it
+off. It runs before `check_captures` (one report per loop, and the one of
+every build wins). A task around the loop may already have reported the
+same node by a rule of the checked modes (`report_once` is keyed by the
+node): `turn_report` then makes that report the error of every build
+(`iron_borrow_violation_promote`) instead of saying nothing.
+
+**Only when a turn can hold an object it did not make.** The first two
+checks of `check_turns` (an outer handle, an outer `var`) name a binding
+every turn holds, and are errors of every build as they stand. The third,
+the holder scan, reports a write through a path with no identity
+whenever a turn may reach an object of the type, and it cannot tell the
+objects a turn made from each other: `var l = shared Ledger()` then
+`l.add(i)`, `val b = a`, `d.book` of a `Desk` the turn built, the elements
+of a list of new handles and a closure of the turn over its own object
+are all rejected in the checked modes and race with nothing. A default
+build accepted them, and conventional code is written this way, so the
+report is an error of every build only when `turn_reaches_outside` says
+the turn can come by an object of the written type that it did not make:
+
+- something the loop captures, or the list it goes over, may hold a
+  handle to one (`type_may_hold`: yes for the type itself at any depth,
+  for what a lock holds and a channel carries, and for whatever shows
+  nothing of what it holds: a function or interface value, a pointer, a
+  view, a type parameter);
+- the body names a global that may hold one;
+- the body calls or names a function that can read one from somewhere
+  (`callee_may_bring`: no summary or an incomplete one, a global it
+  reads or writes by name that may hold one, globals its summary does
+  not name, a guarded global when some guarded global of the program
+  may hold one, code that is not Iron outside the standard library's
+  runtime), or calls a method of an interface value or of a type
+  parameter. A function value a callee runs that is not in view there
+  is not a source by itself: the value is one the callee was given (the
+  turn made it, or holds it from outside and its type says so) or read
+  from a global (in the lists), and what the function does when it runs
+  is in the summary of the function that wrote the lambda or named the
+  function (#1756). The leak programs (`tests/leaks`, generated, so not
+  in the corpus comparison) have such loops: a turn makes a list of
+  closures over new objects with a function that counts in an atomic
+  global, and runs them through a helper;
+- some `drop` or `copy` block of the program can (a block runs with no
+  call to show it).
+
+The scan keeps one pair per loop, so it takes the first pair in conflict
+whose type has an outside source, and the first pair of all only when
+there is none: a write of the turn's own object must not stand in front
+of a race between two turns (`parallel_for_unmarked_own_then_outside`;
+`--default --parallel --elements` had two such seeds).
+
+Otherwise every object of the type the turn reaches is one it made, no
+two turns hold one, and the report stays what it was on main: an error
+of the checked modes (`iron_borrow_violation_labeled`), nothing in a
+default build. An object made in a turn can only reach another turn
+through storage outside the loop, and each such storage is in the list
+above with a type that holds the object. A miss here would be a race a
+default build accepts and the checked modes reject, as before #2216;
+`thread_fuzz.py --default` counts such a program as `MISSED`.
+`tests/integration/v4/regressions/parallel_for_own_objects.iron` has the
+accepted shapes (run under ThreadSanitizer: no report), with a line in
+`rejections.txt` as an over-rejection of the checked modes (#2333);
+`parallel_for_unmarked_from_global` and `parallel_for_unmarked_from_capture`
+are the same writes with an outside source, rejected by a default build.
+
+The pair of #2215 (`b.xs[i] = c.xs[0]`, two bindings from outside the
+loop that may hold one object) is a report of the same scan, and both
+bindings are outside sources: an error of every build
+(`parallel_for_element_other_handle` with its marker taken out, in
+`parallel_turns_every_build.sh`).
+
+**No new over-rejection (#2214).** The checked modes rejected one correct
+program more than the default for this reason:
+`tests/integration/v4/regressions/parallel_for_static_calls.iron` builds
+a value in each turn with `Json.int(i)`, a `static func` named through
+its type, and the holder scan did not know the result was new.
+`call_makes_new` (used by `fresh_in`) answers for `T.f(...)` with `f` a
+`static func` of the type named there and for `f(...)` with `f` a
+function of the program: everything the result reaches is made by the
+call when the callee has an Iron body and a complete summary, reads and
+writes no global (the named lists, the unnamed flags and
+`touches_guarded`), leaves no task running, and is given only inert
+values (`type_inert`). Such a callee has nothing to reach an older
+object through and nowhere to keep one it makes. A callee given a handle
+(`thread_static_given_handle`) or one that reads a global
+(`thread_static_not_new`) is not one. `rejections.txt` loses its line for
+the regression program.
+
+**A loop the statement walk does not come to (#2301).** `E0208` walked
+statements from a function's block through `if`, `for`, `while`, `match`
+and `in`. A parallel `for` written in a lambda, in the body of a task, in
+a `defer` or in the value of a global was never looked at, and since
+#1830 `check_turns` leaves a body that writes an outer binding to
+`E0208`: such a write was accepted in every mode. `walk_hidden_loops`
+(concurrency.c) finds the parallel loops with anything else between them
+and the block the statement walk started at and walks each as a
+statement.
+
+**A method called on a part of the shared object (#2354).** The
+`--default --places --parallel` writing found a loop every mode accepted:
+
+```
+for q in range(2) parallel {
+    val t = spawn("t") {
+        cell.inner.bump()
+        return 0
+    }
+    await t
+}
+```
+
+`turn_writes_visit` reads `writes_of` and `call_accesses`. `writes_of`
+leaves a receiver reached through a handle to its caller
+(`mutated_receiver`: it is not the binding's own storage), and
+`cell.inner` is not a handle, so `call_accesses` had nothing. The walk
+now asks `changed_receiver` itself: a method that is not `readonly` or
+`pure`, called on a place inside the object an outer handle shares
+(`written_handle`), is a write of that object by every turn; the turn's
+own element (`cell.parts[q].bump()`) is not. `Inner.bump(cell.inner)` is
+the same call. Built by main, the loop is a ThreadSanitizer report in
+each of 3 runs. `parallel_for_task_part_method`, `parallel_for_task_part_static`.
+
+**A task a wrapper leaves running (#2353, open).** `--wrapped --parallel`
+also found a race the checked modes accept, on main too: a task a turn
+starts and does not await, in a loop written in a lambda, is followed to
+the end of the lambda and not after its call. The generator reports a
+race that is not between two turns as `gap` under `--wrapped`; the same
+seed without the flag tests the rest.
+
+**What a default build still does not find.** The other checks of the
+thread rule stay those of a borrow-checked function, and three of them
+find a race between two turns: a function given a lock that keeps the
+handle it takes from the guard after the guard is released (the error is
+in the callee), a function the turn calls that writes or reads a global
+(`E0380`: the turn's own element `G[i]` of a global list written beside a
+call of a function that reads the list is the shape of #2215 one step
+removed), and a captured function or interface value whose type hides
+what it holds; and a captured `ViewMut` written by the turns is found by
+the capture check, also of the checked modes (#2325). Manual 6.9.8 says so. `E0380` for a parallel `for` cannot
+simply be made an error of every build: it also rejects `G[i] = i`, which
+races with nothing, and a global written by a function under a lock that
+is another global.
+
+**The model.** `thread_fuzz.py --default` writes the program with no
+marker and checks it with no `--borrow-check`; only a race between two
+turns of one loop counts, `gap` is such a race that only a check of the
+checked modes finds. `--made` makes each new cell by a function
+(`Maker.cell(0)` or `make_cell(0)`), and `--wrapped` writes every
+parallel `for` in a lambda called at once or a task awaited at once.
+None of the three changes the tree of a seed. The counts are in the pull
+request.
+
+
 ### Two names of one list across a call (#1765)
 
 B3 knows one list by its name: a binding and a path of fields. Inside one

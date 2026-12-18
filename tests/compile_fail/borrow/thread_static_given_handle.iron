@@ -1,0 +1,29 @@
+-- A `static func` given a handle may hand the same one back (#2214): what
+-- it returns is not a new object, and the turns write the one ledger.
+object Ledger {
+    var entries: [Int]
+    init() {
+        self.entries = []
+    }
+    func add(x: Int) {
+        self.entries.push(x)
+    }
+    readonly func size() -> Int {
+        return self.entries.len()
+    }
+}
+
+object Books {
+    static func same(l: shared Ledger) -> shared Ledger {
+        return l
+    }
+}
+
+func main() {
+    val ledger = shared Ledger()
+    for i in range(200000) parallel {
+        val book = Books.same(ledger)
+        book.add(i)
+    }
+    println("{ledger.size()}")
+}
