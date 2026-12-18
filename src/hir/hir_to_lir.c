@@ -2504,6 +2504,18 @@ static int round_parts_held_by_place(HIR_to_LIR_Ctx *ctx, const Iron_Type *t, in
  * is parked until the round ends. Without that, a call or an arm in the
  * round that holds such a place would free the parked value when it ends,
  * under the round's pins on the buffers and cells of that same value. */
+/* A value hold_kind gives no keep because a part of it is never copied (a
+ * `Box`, a `nocopy` object, an interface value with such an implementor),
+ * that owns something, and all of whose parts the keep by what a value
+ * owns reaches: it holds no lock, channel or file in its own bytes. */
+static bool round_keeps_nocopy(HIR_to_LIR_Ctx *ctx, Iron_Type *t) {
+    const Iron_Type *v = t && t->kind == IRON_TYPE_NULLABLE ? t->nullable.inner : t;
+    if (!v || v->kind == IRON_TYPE_INTERFACE || v->kind == IRON_TYPE_PTR || v->kind == IRON_TYPE_VIEW)
+        return false;
+    if (!iron_type_lent_part(t) && !iron_type_nocopy_part(t)) return false;
+    return !iron_type_resource_part(t) && type_needs_drop(t, ctx->program);
+}
+
 static void keep_for_round(HIR_to_LIR_Ctx *ctx, IronHIR_VarId vid, IronLIR_ValueId var_alloca,
                            IronLIR_ValueId elem_val, Iron_Type *t, IronLIR_ValueId list_val,
                            const Iron_Type *lt, IronLIR_ValueId index_val, bool list_pinned,
@@ -2554,6 +2566,14 @@ static void keep_for_round(HIR_to_LIR_Ctx *ctx, IronHIR_VarId vid, IronLIR_Value
         kind = t->kind != IRON_TYPE_ENUM ? HOLD_NONE
              : type_is_lent_kind(t) ? HOLD_LENT
              : type_needs_copy_fixup(t, ctx->program) ? HOLD_COPY : HOLD_NONE;
+    /* An operand with a part that is never copied is lent where it lies
+     * and has no keep (hold_kind). The variable of a loop is the bytes of
+     * such an element all the same, so the round keeps what it owns: the
+     * cell of a `Box` is pinned, and a `nocopy` object is walked like any
+     * other, as is every implementor of an interface value. Only a lock,
+     * a channel or a file is neither retained nor pinned by that walk,
+     * and a value that holds one in its own bytes stays unkept (#2360). */
+    if (kind == HOLD_NONE && round_keeps_nocopy(ctx, t)) kind = HOLD_LENT;
     if (kind == HOLD_NONE) return;
     /* A copy that would run a `copy` block, or whose drop would run a
      * `drop` block, is not made: what the value owns is kept (#2027). */
