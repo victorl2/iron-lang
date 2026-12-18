@@ -193,6 +193,18 @@ pf_borrow.BorrowGen) that returns the body of `scenario()`:
            that grows, a list in an element that is lost, a bounded
            vector that loses elements. See area_viewread.
 
+  elemunpinned a loop over an array of fixed size or a bounded vector
+           (as a global, in a global object, in an element of a list) whose
+           elements are released by a method called through an interface, a
+           function that makes that call or a function value read out of a
+           field (#2288): the vector is emptied or loses an element, it or
+           a place around it is given another value, the list on the way
+           loses or replaces the element. Near misses, which are exact: the
+           vector, or the list on the way, is added to; after the loop; the
+           loop is left right after the change. Reading the variable before
+           the change only is no near miss: the next round reads its
+           element as the loop copied it.
+
   elemwrite an element changed under the `for` loop that reads it (#1538).
            The loop variable is the element as it sits in the list, so the
            string, the list or the handle in it is the one the list owns.
@@ -3857,6 +3869,129 @@ def area_viewread(g):
     return b
 
 
+def area_elemunpinned(g):
+    """A loop over an array of fixed size or a bounded vector, whose
+    elements a route the rule of #1538 does not read releases without
+    naming one (#2288). Such a loop has no pin: the vector emptied, or a
+    place around it replaced, is read after it was freed.
+
+    `where` is what the loop is over: `bv` (a global bounded vector), `gbv`
+    and `garr` (a bounded vector, an array of fixed size, in a global
+    object), `lbv` and `larr` (the same in an element of a global list).
+    `change`, by a method called through an interface (`iface`), a function
+    the loop calls that makes that call (`callee`) or a function value read
+    out of a field (`fnfield`): `clear`, `pop`, `remove` (of the vector),
+    `assign` (the vector, or the object or the list around it, is given
+    another value), `outer_clear`, `outer_pop` (the list on the way loses
+    the element), `outer_elem` (that element is replaced).
+
+    `g.expect` as in area_elemwrite. Near misses, which are exact: `push`
+    and `insert` (the vector is added to: nothing in it is released),
+    `outer_push` (the list on the way grows), `after`, `leave` (the variable
+    is read, then the change, then `break`). `late` is no near miss: the
+    variable is read before the change only, and the next round reads its
+    element as the loop copied it when it started."""
+    g.family = 'elemwrite'
+    where = g.pick('bv', 'bv', 'gbv', 'garr', 'lbv', 'larr')
+    route = g.pick('iface', 'iface', 'callee', 'fnfield')
+    bounded = where in ('bv', 'gbv', 'lbv')
+    in_list = where in ('lbv', 'larr')
+    changes = ['assign']
+    if bounded:
+        changes += ['clear', 'clear', 'pop', 'remove']
+    if in_list:
+        changes += ['outer_clear', 'outer_pop', 'outer_elem']
+    change = g.pick(*changes)
+    nears = [None, None, None, None, 'after', 'leave']
+    # a function value may change anything a reference reaches
+    if bounded and route != 'fnfield':
+        nears += ['push', 'push', 'insert']
+    if in_list and route != 'fnfield':
+        nears += ['outer_push', 'outer_push']
+    near = g.pick(*nears)
+    # the variable is read before the change only: the next round reads
+    # its element as the loop copied it
+    late = near is None and g.pick(False, False, True)
+
+    g.tops.append('func euname(i: Int) -> String {\n'
+                  '    return "name number {i} long enough for the heap"\n}')
+    g.tops.append('object EUBox {\n    var arr: [String; 2]\n    var bv: [String; <=4]\n'
+                  '    init(i: Int) {\n        self.arr = [euname(i), euname(i + 1)]\n'
+                  '        self.bv = [euname(i + 2), euname(i + 3)]\n    }\n}')
+    g.tops.append('var eubv: [String; <=4] = [euname(1), euname(2)]\n'
+                  'var eubox: EUBox = EUBox(1)\nvar euboxes: [EUBox] = [EUBox(1), EUBox(5)]')
+    outer = {'bv': 'eubv', 'gbv': 'eubox.bv', 'garr': 'eubox.arr',
+             'lbv': 'euboxes[0].bv', 'larr': 'euboxes[0].arr'}[where]
+    if near == 'push':
+        work = f'if {outer}.len() < 4 {{\n    {outer}.push(euname(9))\n}}'
+    elif near == 'insert':
+        work = f'if {outer}.len() < 4 {{\n    {outer}.insert(0, euname(9))\n}}'
+    elif near == 'outer_push':
+        work = 'euboxes.push(EUBox(9))'
+    elif change == 'clear':
+        work = f'{outer}.clear()'
+    elif change == 'pop':
+        work = f'if {outer}.len() > 0 {{\n    val gone = {outer}.pop()\n}}'
+    elif change == 'remove':
+        # the first element, which the round has read; `late`, the last
+        # one, which a later round reads (an index is not compared)
+        at = f'{outer}.len() - 1' if late else '0'
+        work = f'if {outer}.len() > 0 {{\n    {outer}.remove({at})\n}}'
+    elif change == 'outer_clear':
+        work = 'euboxes.clear()'
+    elif change == 'outer_pop':
+        work = 'while euboxes.len() > 0 {\n    val gone = euboxes.pop()\n}'
+    elif change == 'outer_elem':
+        work = 'euboxes[0] = EUBox(7)'
+    elif where == 'bv':
+        work = 'eubv = [euname(7)]'
+    elif where in ('gbv', 'garr'):
+        work = g.pick('eubox = EUBox(7)',
+                      'eubox.bv = [euname(7)]' if where == 'gbv'
+                      else 'eubox.arr = [euname(7), euname(8)]')
+    else:
+        work = 'euboxes = [EUBox(7)]'
+    b = Body()
+    if route == 'fnfield':
+        g.tops.append('func euwork() {\n    ' + ind(work) + '\n}')
+        g.tops.append('object EUHook {\n    var f: func() -> Void\n'
+                      '    init(f: func() -> Void) {\n        self.f = f\n    }\n}')
+        b.line('val euh = EUHook(euwork)')
+        stmts = ['euh.f()']
+    else:
+        g.tops.append('interface EUChange {\n    func go() -> Void\n}')
+        g.tops.append('object EUDrain impl EUChange {\n    var k: Int\n    init() {\n'
+                      '        self.k = 1\n    }\n    func go() -> Void {\n        '
+                      + ind(work, 2) + '\n    }\n}')
+        b.line('var euc: EUChange = EUDrain()')
+        if route == 'callee':
+            g.tops.append('func eurelay(var c: EUChange) {\n    c.go()\n}')
+            stmts = ['eurelay(euc)']
+        else:
+            stmts = ['euc.go()']
+    g.tag(where, route, change, near or ('late' if late else 'breaks'))
+    b.open(f'for x in {outer}')
+    if late or near == 'leave':
+        b.line('println(x.upper())')
+    if near != 'after':
+        for x in stmts:
+            b.line(x)
+    if near == 'leave':
+        b.line('break')
+    elif not late:
+        b.line('println(x.upper())')
+    b.close()
+    if near == 'after':
+        for x in stmts:
+            b.line(x)
+    b.line('println("done")')
+    g.safe = near is not None
+    g.must = False
+    g.expect = 'safe' if g.safe else 'checker'
+    g.view_loop = False
+    return b
+
+
 def area_elemview(g):
     """`elemwrite` with a view (#2204): see area_elemwrite."""
     return area_elemwrite(g, view=True)
@@ -7479,6 +7614,7 @@ OWN = {'operand': area_operand, 'chanlocal': area_chanlocal, 'chanreach': area_c
        'ifaceowned': area_ifaceowned, 'forkept': area_forkept, 'ifaceelem': area_ifaceelem}
 OWN['partsheld'] = area_partsheld
 OWN['elemroute'] = area_elemroute
+OWN['elemunpinned'] = area_elemunpinned
 OWN['paramcheck'] = area_paramcheck
 OWN['ifacepay'] = area_ifacepay
 OWN['viewread'] = area_viewread

@@ -1,0 +1,208 @@
+-- B3 (#2288): what the rule for a loop over an array of fixed size or a
+-- bounded vector accepts, where a method called through an interface
+-- changes the vector or a place around it and releases no element the loop
+-- still reads. Accepted in the three modes; runs clean.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+-- A call through an interface stands for every method of the program that
+-- implements it: one interface for each thing that is done.
+interface Push {
+    func go() -> Void
+}
+interface Insert {
+    func go() -> Void
+}
+interface Grow {
+    func go() -> Void
+}
+interface Drain {
+    func go() -> Void
+}
+interface Swap {
+    func go() -> Void
+}
+object Crate {
+    var arr: [String; 2]
+    var bv: [String; <=4]
+    init(i: Int) {
+        self.arr = [name(i), name(i + 1)]
+        self.bv = [name(i + 2), name(i + 3)]
+    }
+}
+var bv: [String; <=4] = [name(1), name(2)]
+var late: [String; <=4] = [name(3), name(4)]
+var crate: Crate = Crate(10)
+var crates: [Crate] = [Crate(20), Crate(30)]
+-- Adds to the vector: nothing in it is released.
+object Pusher impl Push {
+    var k: Int
+    init() {
+        self.k = 1
+    }
+    func go() -> Void {
+        if bv.len() < 4 {
+            bv.push(name(5))
+        }
+        if crate.bv.len() < 4 {
+            crate.bv.push(name(6))
+        }
+    }
+}
+object Inserter impl Insert {
+    var k: Int
+    init() {
+        self.k = 1
+    }
+    func go() -> Void {
+        if bv.len() < 4 {
+            bv.insert(0, name(7))
+        }
+    }
+}
+-- The list on the way to the array grows: the array moves with its
+-- element, and what its slots refer to stays.
+object Grower impl Grow {
+    var k: Int
+    init() {
+        self.k = 1
+    }
+    func go() -> Void {
+        crates.push(Crate(40))
+    }
+}
+object Drainer impl Drain {
+    var k: Int
+    init() {
+        self.k = 1
+    }
+    func go() -> Void {
+        late.clear()
+    }
+}
+object Swapper impl Swap {
+    var k: Int
+    init() {
+        self.k = 1
+    }
+    func go() -> Void {
+        crate = Crate(50)
+    }
+}
+-- A map hands out a copy of such a value: a loop over an array in it walks
+-- the copy, whatever is done to the map.
+interface Forget {
+    func go() -> Void
+}
+var table: Map[String, Crate] = Map()
+object Forgetter impl Forget {
+    var k: Int
+    init() {
+        self.k = 1
+    }
+    func go() -> Void {
+        table.remove("a")
+    }
+}
+-- An element replaced under a loop that never names its variable: no round
+-- reads an element.
+interface Replace {
+    func go() -> Void
+}
+var plain: [String; 2] = [name(60), name(61)]
+object Replacer impl Replace {
+    var k: Int
+    init() {
+        self.k = 1
+    }
+    func go() -> Void {
+        plain[1] = name(62)
+    }
+}
+-- A bounded vector stored in an element is added to: the element keeps
+-- every String it has, where it is.
+interface Fill {
+    func go() -> Void
+}
+var pair: [Crate; 2] = [Crate(70), Crate(80)]
+object Filler impl Fill {
+    var k: Int
+    init() {
+        self.k = 1
+    }
+    func go() -> Void {
+        if pair[1].bv.len() < 4 {
+            pair[1].bv.push(name(90))
+        }
+    }
+}
+func relay(var p: Push) {
+    p.go()
+}
+//iron:borrow
+func main() {
+    var push: Push = Pusher()
+    var insert: Insert = Inserter()
+    var grow: Grow = Grower()
+    var drain: Drain = Drainer()
+    var swap: Swap = Swapper()
+    for s in bv {
+        push.go()
+        println(s.upper())
+    }
+    for s in crate.bv {
+        relay(push)
+        println(s.upper())
+    }
+    for s in bv {
+        insert.go()
+        println(s.upper())
+    }
+    for s in crates[0].arr {
+        grow.go()
+        println(s.upper())
+    }
+    for s in crates[1].bv {
+        grow.go()
+        println(s.upper())
+    }
+    -- The loop is left right after the change: no round reads an element
+    -- that was released.
+    for s in late {
+        println(s.upper())
+        drain.go()
+        break
+    }
+    for s in crate.arr {
+        println(s.upper())
+        swap.go()
+        break
+    }
+    var forget: Forget = Forgetter()
+    var replace: Replace = Replacer()
+    var fill: Fill = Filler()
+    table.put("a", Crate(100))
+    for s in table.get("a").arr {
+        forget.go()
+        println(s.upper())
+    }
+    var rounds = 0
+    for s in plain {
+        replace.go()
+        rounds += 1
+    }
+    println("{rounds} {plain[1]}")
+    for k in pair {
+        fill.go()
+        println(k.bv[0].upper())
+    }
+    for k in pair {
+        println(k.bv[1].upper())
+        fill.go()
+    }
+    -- After the loop.
+    for s in crate.arr {
+        println(s.upper())
+    }
+    swap.go()
+    drain.go()
+    println("{bv.len()} {late.len()} {crates.len()} {crate.bv.len()}")
+}

@@ -55,7 +55,7 @@ typedef struct Iron_OperandWrite {
     /* A place given to a function without a body, which may change
      * anything under it (#2135): kept through the callers of that
      * function, so that an element of a list they are given counts as
-     * replaced. Not written to a stub. */
+     * replaced. Written to a stub as `*` after the place. */
     bool                  opaque;
     /* An earlier entry of the list names a place this one lies in (a list
      * that is added to, and here an element of it that is replaced). Every
@@ -64,6 +64,18 @@ typedef struct Iron_OperandWrite {
      * for the list does not reach (#2135). Kept through the callers of the
      * function, and written to a stub after the entry that covers it. */
     bool                  covered;
+    /* The place is a list that is only added to here (`push`, `insert`,
+     * `spare`): no element of it is released. A loop over an array of
+     * fixed size or a bounded vector, which no pin protects, is hit by a
+     * change of the vector or of a place around it unless the change says
+     * this (#2288). Not set: the place may lose or replace what it holds.
+     * Written to a stub as `+` after the place. */
+    bool                  adds;
+    /* IRON_OPW_ALL read from a library stub: what the function changes far
+     * from what the call gives it (through a handle it kept, by running a
+     * function it kept, in the methods and blocks of the program) is listed
+     * in the entries after this one. Not set: anything, anywhere. */
+    bool                  listed;
     Iron_Span             cause;    /* where the function does it */
 } Iron_OperandWrite;
 

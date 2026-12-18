@@ -5744,35 +5744,167 @@ change and a near miss and checks the verdict in each mode and the read
 of freed memory.
 
 Not closed (`tests/integration/borrow_for_element_gaps/`, pinned as
-accepted with an invalid read; #2287 and #2288):
+accepted with an invalid read; #2287):
 
 - a function value that replaces an element of a list behind `self`, a
   `var` parameter, a pointer or a handle (`function_value_field_list`).
   Rejecting it rejects the loops over rules and handlers above; the other
   way is for the generated code to keep the element, as #2136 does for a
   variable that is only lent;
-- a bounded vector emptied, and a list or a place around a fixed array
-  replaced, by a route the structural rule does not read
-  (`bounded_drained_by_interface`): the lists of changes do not tell
-  `push` from `clear`;
-- a function without a body that changes its argument, when a library
-  stub stands between it and the loop: the mark of "what it does under
-  the argument is not known" (`Iron_OperandWrite.opaque`) is kept in the
-  list of each caller in the program and is not written to a stub. (An
+- (closed by #2288, next section: a bounded vector emptied and a place
+  around a fixed array replaced by a route the structural rule does not
+  read; the mark of "anything under it" and what a function whose line is
+  `all` changes far from its arguments, through a library stub.) An
   `extern func` of a program states nothing and is taken to change
   nothing, #1132: the `//iron:noborrow` function that calls it answers
-  for it. The functions the mark is set for today are private runtime
-  functions of the standard library, so no fixture reaches it.)
-- a library function whose stub states `//iron:changes all`: counted for
-  the list the call gives it (a `var` parameter, a pointer, a handle, the
-  receiver; `stub_all_reaches`, `stub_runs.sh`), since a library cannot
-  name a variable of the program. That it may run a function it kept is
-  not taken from `all`: `keep_only(f)` has the same line. A stub that
-  states no list for the function is taken to change anything;
+  for it;
 - a loop written in the body of a task: the flow does not enter a task
   (the thread rule rejects the programs tried, E0380);
 - the callee of a call that is the loop variable (`for f in fs { f() }`
   with `f` replacing `fs[0]`): not counted as lent, as for a `match`.
+
+### A loop that no pin protects, and what a stub says after `all` (#2288)
+
+#2135 left three shapes accepted with `strict` that read freed memory,
+each for a fact the lists of changes did not carry. Probing them found a
+fourth, on main as well. All are in `borrow_operands.c`.
+
+**A list that is only added to** (`Iron_OperandWrite.adds`, `Path.adds`).
+An entry of a list of changes named a place and not what is done to it,
+so `bv.push(x)` and `bv.clear()` were the same entry `bv`. A loop over a
+growable list leaves both to its pin. An array of fixed size and a
+bounded vector have none: measured with valgrind on main, a method called
+through an interface that empties the vector (`clear`, `pop`, `remove`),
+assigns it, assigns the object it is stored in, or empties or assigns the
+list on the way to it (`for s in boxes[0].arr` and `boxes.clear()`,
+`boxes[0] = Box()`) is an invalid read in each case, and `push` or
+`insert` on the vector or on the list on the way runs clean. The entry of
+`push`, `insert` and `spare` on a list now says `adds`
+(`builtin_changes`); it goes through callers as the other marks do
+(`callee_changes`, `write_sink`), and two entries for one place keep it
+only when both say it (`add_write`). The list of an interface signature
+starts with what its summary says, a global as a whole: that entry says
+`adds` when the lists of the implementations that name the global itself
+all do (`iron_borrow_operand_write_summary`), or a function that calls
+through the interface would lose the fact. Every reader but the loop
+takes the entry as it took it before.
+
+**The loop** (`Hold.round_unpinned`, `steps_meet`). The hold of the
+variable of a loop whose outermost list is an array of fixed size or a
+bounded vector counts a change of the list or of a place around it,
+unless the change says `adds`. This is the rule the structural rule has
+for the changes it reads (`Hold.fixed`: the array replaced, a bounded
+vector that loses elements, a list on the way that loses the element),
+for the routes it does not read. A loop over a growable list, or over a
+list stored in a place, is as before: `xs = []`, `g = G()` over `g.xs`
+and `gs.clear()` over `gs[0].xs` stop at the pin (probed).
+
+**The next round** (`Hold.round_copied`, the fifth plane of the flow
+state, `ViewMatch.next_round`). #2135 reported a change that is followed
+by a read of the variable in the same round, since "the element of each
+round is read when the round starts". That holds for a list. A loop over
+an array of fixed size or a bounded vector walks the bytes it copied
+when it started: `for s in arr { println(s); c.go() }` with `go`
+replacing `arr[1]` was accepted, on main too, and the second round read
+the String that was released (also for `bv.clear()`, `g = G()` over
+`g.arr`). A change that hits such a hold inside a round sets a mark that
+the next declaration of the variable reads; the mark is cleared where
+the loop is entered (its iterable is evaluated), so a change before the
+loop, or in an earlier run of it, is nothing. Leaving the loop after the
+change (`break`, `return`) never reaches the declaration and is accepted.
+It is reported when the flow is done, and only if no read after the
+change in the same round was, which says more. The index is not
+compared, as everywhere in B3: `go` replacing `arr[0]`, which the loop
+has read, is rejected too. The nested forms (`for g in gs { for s in
+g.arr { ... } }`) were rejected already: the inner loop reads `g` again
+at each round.
+
+**What a stub says** (borrow format 9; `list_text`, `far_text_stub`,
+`stub_changes`). A stub had no word for three things the lists have, so a
+consumer of the stub accepted what a build with the library's source
+rejects:
+
+- `adds` is written `+` after the place and "anything under it"
+  (`opaque`: a callee without a body, more than `COVERED_MAX` places
+  under one entry) `*`. A bounded vector type is spelled in a line now
+  (`[String; <=4]` was refused for its `<`), so a library function that
+  adds to one it is given is told from one that empties it.
+- a list that cannot be written was `all`, which the loop took to reach
+  what the call gives the function and nothing else
+  (`stub_all_reaches`), since a library cannot name a variable of the
+  program. It can reach one all the same: by running a function it kept
+  (the issue's shape 3, `keep_only(redo)` then `swap_run(calm)` in the
+  loop), through a handle it kept (`wipe_board`, an invalid read through
+  the stub on main), through an implementation or a block of the
+  program. The line now goes on after `all` with the entries that are no
+  change of the receiver or of an argument, each as in a list
+  (`runs`, `calls(I.m)`, `blocks`, `globals`, `global(..)`,
+  `handle{T}..`); a global whose types cannot be written is
+  `global(NAME){}*`, a place behind a handle whose steps cannot be
+  `handle{T}{T}*`, and `unlisted` says that one could not be written at
+  all or that the list itself is "anything". The reader keeps the entries
+  after the `all` (`Iron_OperandWrite.listed`, which `add_write` reads),
+  the loop reads them as any others, and takes an `all` without `listed`
+  (one followed by `unlisted`, one of a stub of format 8) for anything.
+  Every other rule reads `all` as it did.
+- a type in a line is spelled as the checker saw it
+  (`iron_type_to_string_as_checked`). The stub is written after the
+  backend has turned every `[T; N]` into `[T; <=N]`
+  (`iron_type_fixed_arrays_as_bounded`), and a consumer's checker holds
+  the two for different types: spelled as the backend has it, a change of
+  an array of fixed size behind a handle would be compared with a type
+  the consumer never has. `Iron_Type.array.was_fixed` keeps which one it
+  was.
+
+Three things the rule leaves alone, each found by probing for a program
+that is rejected and runs clean:
+
+- a loop over an array read out of a `get` of a map that hands out a
+  copy (`in_map_copy`): the loop walks the copy, which nothing names;
+- a loop whose body never names its variable (`loop_reads_variable`): the
+  next round reads nothing;
+- an entry that says `adds` and ends at a bounded vector, under any loop
+  (`steps_meet`): a bounded vector stored in the element is stored inline,
+  so adding to it frees nothing the variable has. For a growable list in
+  the element the entry is counted as before (its buffer may move).
+
+What it rejects in the repository is counted in the pull request of #2288
+(`compare_compiler_output.sh`, the three modes).
+
+Evidence: `tests/compile_fail/borrow/for_element_by_interface_bounded_*`
+(4), `_array_*` (3), `_fixed_next_round` and
+`for_element_by_function_value_bounded_drained`, each of which
+`borrow_for_element_memcheck.sh` builds without the rule and runs under
+valgrind (an invalid read in each);
+`borrow_accept/for_unpinned_near_misses.iron`, accepted in the three
+modes and clean with leak checking; the area `elemunpinned` of the
+generated test (`prog_fuzz_borrow_elemunpinned`: where the vector or the
+array is, the route, the change, a near miss, and `late`, the change
+after the last read of the round); `stub_runs.sh` (`kept_run_later`,
+`kept_handle`, `bounded_added_to`, `bounded_emptied`,
+`more_than_the_list_keeps`, a stub of format 8, each with the same
+verdict against the stub and against the source).
+
+Not closed:
+
+- a function value still reaches a global and a shared local only, so a
+  bounded vector behind `self`, a `var` parameter, a pointer or a handle
+  that a function value empties is the gap of #2287, as for a list;
+- the interface routes through a stub cannot run today: a value of a
+  program type given to a library function as a library interface is
+  dispatched over no type (#1625), so `calls(I.m)` after `all` is
+  compared by verdict only;
+- a library global named without its types (`global(NAME){}*`: a generic
+  instance, `Map`, `Set`, a function type, a type of another package) is
+  compared by name only, so it hits no list of the consumer that the
+  global's object also reaches. No failing program was written for it:
+  the consumer would have to hand the library a handle that the library
+  stores under such a type. Taking the entry to hit every list behind a
+  parameter, the receiver, a pointer or a handle was tried and rejected
+  consumers that the source accepts;
+- a loop over a view (`for s in bv.view()`, a `val v = xs.view()`) whose
+  list is changed through an interface or a function value: its own
+  issue, on main as well.
 
 ### A view is named by the list it is a view of (#2204)
 

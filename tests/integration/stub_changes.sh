@@ -305,7 +305,7 @@ STUB="${WORK}/lib/target/cells.iron-stub"
 [ -f "${STUB}" ] || fail "no stub written"
 
 # What the stub states.
-grep -q '^-- iron-stub-borrow: 8$' "${STUB}" || fail "the stub is not of borrow format 8"
+grep -q '^-- iron-stub-borrow: 9$' "${STUB}" || fail "the stub is not of borrow format 9"
 expect_line() {   # $1: the declaration line, $2: the changes line above it
     grep -B1 -F -- "$1" "${STUB}" | head -1 | grep -qxF -- "$2" ||
         { grep -B3 -F -- "$1" "${STUB}"; fail "above \`$1\` the stub does not state \`$2\`"; }
@@ -314,7 +314,7 @@ expect_line 'pub func wipe(c: shared Cell) -> Int {' '//iron:changes handle{Cell
 expect_line 'pub func wipe_far(c: shared Cell) -> Int {' '//iron:changes handle{Cell}{shared Cell}.s'
 expect_line 'pub func wipe_grid(c: shared Cell) -> Int {' '//iron:changes handle{Cell}{shared Cell}.grid{[[String]]}[]'
 expect_line 'pub func wipe_var(var c: Cell) -> Int {' '//iron:changes param(0){Cell}.s'
-expect_line 'pub func grow(var xs: [String]) -> Int {' '//iron:changes param(0){[String]}'
+expect_line 'pub func grow(var xs: [String]) -> Int {' '//iron:changes param(0){[String]}+'
 expect_line 'pub func peek(c: shared Cell) -> Int {' '//iron:changes none'
 expect_line 'pub func bump(c: shared Cell) -> Int {' '//iron:changes none'
 expect_line '    pub func rename(k: String) -> Int {' '    //iron:changes self{Cell}.s'
@@ -327,7 +327,7 @@ grep -q '^//iron:changes calls(Poker.poke)' "${STUB}" || fail "poke_it does not 
 expect_line 'pub func tag_it(var t: Tagger) -> Int {' '//iron:changes calls(Tagger.tag) handle{Cell}{shared Cell}.xs handle{Cell}{shared Cell}.e blocks'
 expect_line 'pub func note(s: String) -> Int {' '//iron:changes handle{Registry}{shared Registry}.last'
 grep -q '^object Registry {$' "${STUB}" || fail "the stub does not declare Registry, which a list of changes names"
-expect_line 'pub func retwin(t: shared Twin) -> Int {' '//iron:changes all'
+expect_line 'pub func retwin(t: shared Twin) -> Int {' '//iron:changes all handle{Twin}{Twin}*'
 # What a function lends while it runs a function it is given (#1534).
 lends_of() {   # $1: the declaration line, $2: the item its line of changes ends with
     grep -B1 -F -- "$1" "${STUB}" | head -1 | grep -qE -- "^ *//iron:changes runs\\(1\\) .* $2\$" ||
@@ -789,7 +789,7 @@ unread() {   # $1: what was done to the stub; the stub is on stdin
 }
 pack "${STUB}" strict
 "${IRONC}" check --packed-source package.iron > check.log 2>&1 || { cat check.log; fail "strict: rejected with the stub as written"; }
-grep -v '^ *//iron:changes ' "${STUB}" | grep -v '^func __iron_changes_types' | sed 's/^-- iron-stub-borrow: 8$/-- iron-stub-borrow: 6/' | unread "format 6"
+grep -v '^ *//iron:changes ' "${STUB}" | grep -v '^func __iron_changes_types' | sed 's/^-- iron-stub-borrow: 9$/-- iron-stub-borrow: 6/' | unread "format 6"
 awk '{ if (NR > 1 && !(prev ~ /iron:changes/ && $0 ~ /^pub func peek\(/)) print prev; prev = $0 } END { print prev }' "${STUB}" | unread "no line"
 sed '/^pub func peek(/i //iron:changes none' "${STUB}" | unread "two lines"
 awk '{ if (prev ~ /iron:changes none/ && $0 ~ /^pub func peek\(/) sub(/none/, "handle{Nothing}{shared Cell}.s", prev); if (NR > 1) print prev; prev = $0 } END { print prev }' "${STUB}" | unread "a type that is not listed"
@@ -810,7 +810,7 @@ func main() {
     println("{got}")
 }
 IRON
-sed -e 's/^-- iron-stub-borrow: 8$/-- iron-stub-borrow: 7/' -e '/iron:changes/s/ lends[_a-z]*([0-9_]*)[^ ]*//g' "${STUB}" > edited.iron-stub
+sed -e 's/^-- iron-stub-borrow: 9$/-- iron-stub-borrow: 7/' -e '/iron:changes/s/ lends[_a-z]*([0-9_]*)[^ ]*//g' "${STUB}" > edited.iron-stub
 grep -q 'iron:changes.*lends' edited.iron-stub && fail "format 7: a lends item is left"
 pack edited.iron-stub lends
 "${IRONC}" check --packed-source package.iron > check.log 2>&1 && { cat check.log; fail "format 7: accepted"; }

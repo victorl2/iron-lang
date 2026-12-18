@@ -1,0 +1,1 @@
+error[E0377]: `s` is an element of `arr` as it was when the loop started, and an element may be changed before a later round of the loop reads it

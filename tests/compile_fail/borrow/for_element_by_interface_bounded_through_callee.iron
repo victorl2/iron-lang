@@ -1,0 +1,31 @@
+-- B3 (#2288): a bounded vector emptied by a method called through an
+-- interface, in a function the loop calls: the list of changes of that
+-- function says the vector may lose what it holds.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Change {
+    func go() -> Void
+}
+var bv: [String; <=4] = [name(1), name(2)]
+object Drain impl Change {
+    var k: Int
+    init() {
+        self.k = 1
+    }
+    func go() -> Void {
+        if self.k > 5 {
+            bv.push(name(3))
+        }
+        bv.clear()
+    }
+}
+func relay(var c: Change) {
+    c.go()
+}
+//iron:borrow
+func main() {
+    var c: Change = Drain()
+    for s in bv {
+        relay(c)
+        println(s.upper())
+    }
+}

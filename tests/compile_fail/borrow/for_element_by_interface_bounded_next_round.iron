@@ -1,7 +1,6 @@
--- B3 (#2135, #2288), not followed: a bounded vector emptied by a method called
--- through an interface. The rule for the loop variable counts a change
--- that reaches an element; a change of the list itself is left to the pin
--- of the loop, and a bounded vector has none.
+-- B3 (#2288): a bounded vector emptied by a method called through an
+-- interface after the round is done with its variable: the next round
+-- reads an element that was released.
 func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 interface Change {
     func go() -> Void
@@ -20,7 +19,7 @@ object Drain impl Change {
 func main() {
     var c: Change = Drain()
     for s in bv {
-        c.go()
         println(s.upper())
+        c.go()
     }
 }
