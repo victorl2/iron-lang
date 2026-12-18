@@ -1219,6 +1219,46 @@ void emit_early_list_decls(EmitCtx *ctx, const Iron_Type *t) {
     early_nested_list_decls(ctx, t, 0);
 }
 
+/* Iron_FileHandle, and the list of it, for a FileHandle anywhere inside t.
+ * Both are declared when they are first needed, and a struct that holds
+ * one by value (a field `h: FileHandle`, `hs: [FileHandle]`, a tuple or an
+ * optional of either) needs them before its own body: without this the C
+ * named a type that was declared further down ("unknown type name
+ * 'Iron_FileHandle'", #2209). */
+static void early_filehandle_decls(EmitCtx *ctx, const Iron_Type *t, int depth) {
+    if (!t || depth > 12) return;
+    switch ((int)t->kind) {
+    case IRON_TYPE_OBJECT:
+        if (t->object.decl && t->object.decl->name &&
+            strcmp(t->object.decl->name, "FileHandle") == 0) {
+            emit_ensure_filehandle(ctx);
+            break;
+        }
+        early_filehandle_decls(ctx, t->object.elem, depth + 1);
+        early_filehandle_decls(ctx, t->object.elem2, depth + 1);
+        break;
+    case IRON_TYPE_ARRAY: {
+        const Iron_Type *e = t->array.elem;
+        if (e && t->array.size < 0 && !t->array.is_bounded && e->kind == IRON_TYPE_OBJECT &&
+            e->object.decl && e->object.decl->name &&
+            strcmp(e->object.decl->name, "FileHandle") == 0) {
+            emit_ensure_object_list(ctx, e);
+            break;
+        }
+        early_filehandle_decls(ctx, e, depth + 1);
+        break;
+    }
+    case IRON_TYPE_NULLABLE: early_filehandle_decls(ctx, t->nullable.inner, depth + 1); break;
+    case IRON_TYPE_RC:       early_filehandle_decls(ctx, t->rc.inner, depth + 1); break;
+    case IRON_TYPE_TUPLE:
+        for (int i = 0; i < t->tuple.elem_count; i++)
+            early_filehandle_decls(ctx, t->tuple.elem_types[i], depth + 1);
+        break;
+    default:
+        break;
+    }
+}
+
 static void emit_mono_list_decls(EmitCtx *ctx) {
     IronLIR_Module *module = ctx->module;
     if (!module) return;
@@ -1534,6 +1574,7 @@ static void emit_object_struct_body(EmitCtx *ctx, IronLIR_TypeDecl *td,
             f->resolved_type->kind == IRON_TYPE_ERROR) continue;
         Iron_TypeAnnotation *ta = (Iron_TypeAnnotation *)f->type_ann;
         early_nested_list_decls(ctx, f->resolved_type, 0);
+        early_filehandle_decls(ctx, f->resolved_type, 0);
         /* (Any list: a list of Int16, UInt32... is declared on demand.) */
         if (ta->generic_arg_count > 0 || ta->is_weak_rc || ta->is_rc || ta->is_pointer ||
             ta->is_tuple || !ta->name || ta->is_array)
@@ -1750,7 +1791,10 @@ static void emit_enum_decl(EmitCtx *ctx, IronLIR_TypeDecl *td) {
         for (int j = 0; vpt && j < ed->variant_count; j++) {
             Iron_EnumVariant *ev = (Iron_EnumVariant *)ed->variants[j];
             for (int k = 0; vpt[j] && k < ev->payload_count; k++)
-                if (vpt[j][k]) early_nested_list_decls(ctx, vpt[j][k], 0);
+                if (vpt[j][k]) {
+                    early_nested_list_decls(ctx, vpt[j][k], 0);
+                    early_filehandle_decls(ctx, vpt[j][k], 0);
+                }
         }
         for (int j = 0; vpt && j < ed->variant_count; j++) {
             Iron_EnumVariant *ev = (Iron_EnumVariant *)ed->variants[j];

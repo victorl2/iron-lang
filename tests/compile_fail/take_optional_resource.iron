@@ -1,7 +1,7 @@
--- A lock, a channel, a file handle and the other resources of the runtime
--- stay where they were made, also when the binding or the field is
--- optional: moved out of an optional, the lock was never destroyed
--- (#1473).
+-- A lock, a channel and the other resources of the runtime stay where
+-- they were made, also when the binding or the field is optional: moved
+-- out of an optional, the lock was never destroyed (#1473). A FileHandle
+-- is not one of them and moves (#2209).
 object Keeper {
     var lock: Mutex[Int]?
     init() {

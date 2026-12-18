@@ -3317,6 +3317,13 @@ if(Python3_EXECUTABLE)
             COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/io_read_range.sh $<TARGET_FILE:ironc>)
         set_tests_properties(test_io_read_range PROPERTIES
             LABELS "stdlib" TIMEOUT 600 PASS_REGULAR_EXPRESSION "io_read_range OK")
+        # A FileHandle moves with take() into every kind of holder, an
+        # object holds one in a plain field, and each file is closed once
+        # (#2209, #2299).
+        add_test(NAME test_filehandle_moves
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/filehandle_moves.sh $<TARGET_FILE:ironc>)
+        set_tests_properties(test_filehandle_moves PROPERTIES
+            LABELS "stdlib" TIMEOUT 300 PASS_REGULAR_EXPRESSION "filehandle_moves OK")
         # The backtester example: the committed results byte for byte, from
         # text and binary bars, in debug and release, and every failure as a
         # message (#1784).
