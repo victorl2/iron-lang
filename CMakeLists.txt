@@ -3788,12 +3788,18 @@ if(Python3_EXECUTABLE)
     # take() on an optional place is the write `place = null` (#1473): each
     # case gets the same verdict, and does the same when run, written with
     # the take, with the assignment and with a call that assigns.
+    # The script is written for POSIX (the `resource` module, a diagnostic
+    # path without a drive letter, the name of the program it builds), so
+    # it has never run on Windows: not registered there until it is ported
+    # (#2348).
+    if(NOT WIN32)
     add_test(NAME test_take_place_gate
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/take_place/gate.py
             $<TARGET_FILE:iron>)
     set_tests_properties(test_take_place_gate PROPERTIES
         LABELS "integration;borrow" TIMEOUT 900
         PASS_REGULAR_EXPRESSION " 0 failure")
+    endif()
 
     # What a library function changes, read from its stub and from its
     # source (#1635): generated libraries and consumers, and every consumer
