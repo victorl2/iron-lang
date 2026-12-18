@@ -821,6 +821,15 @@ typedef struct {
     /* With match_result: an arm was rejected (E0397) and stores nothing,
      * so the binding is not reported as possibly unset as well. */
     bool               match_arm_error;
+    /* With match_result: an arm leaves with `break` or `continue`. A type
+     * with a destructor is given only by a match whose arms give the value
+     * or leave the function (E0327, #2245). */
+    bool               match_arm_leaves_loop;
+    /* With match_result, set by typecheck.c: the type has a destructor.
+     * The binding holds nothing until an arm stores its value, and its
+     * destructor runs only once one has (the flag of a binding moved by
+     * take(), which starts as moved). */
+    bool               match_unset_guard;
 } Iron_VarDecl;
 
 typedef struct {
@@ -1042,6 +1051,10 @@ typedef struct {
      * argument is the receiver inside a conversion the checker wrote, and
      * the method form is printed with the receiver alone. */
     bool                recv_widened;
+    /* With result_method "expect": the receiver is a temporary whose value
+     * is never copied implicitly, and the value of its Ok moves out of it
+     * (#2245). The call is lowered as that move, not as a call. */
+    bool                result_moves;
 } Iron_Ident;
 
 typedef struct {
@@ -1123,7 +1136,7 @@ typedef struct {
     /* Parsed from compiler-generated source (an interface default body
      * copied into an implementor): may use the generated-code forms such
      * as `T.__fields(...)` (#455). */
-    bool               is_generated;
+    bool               is_generated : 1;
     /* Set by typecheck.c on a generated `T.__fields(v1, ..., vn)`: built
      * from its field values in declaration order, without any init. */
     bool               is_memberwise : 1;
@@ -1137,6 +1150,12 @@ typedef struct {
      * ends until it is assigned again. A list, a map, a set and a task
      * handle keep their own take(). */
     bool               moves_binding : 1;
+    /* With moves_binding, written by typecheck.c and never by a program
+     * (#2245): the receiver is the one payload a match arm binds, the
+     * subject of the match is a value nothing else owns, and this is the
+     * value the arm gives. The payload moves out and the subject, which
+     * then holds nothing, is not dropped. */
+    bool               moves_payload : 1;
     /* A take() of such a type that was reported (E0338): it moves
      * nothing, and no rule reads it as an unknown method. */
     bool               take_rejected : 1;

@@ -22,6 +22,7 @@ static const char *const k_private_decls[] = {
     "__result_is_err",
     "__result_value_or",
     "__result_expect",
+    "__result_expect_owned",
     "__result_void_is_ok",
     "__result_void_is_err",
     "__result_void_expect",

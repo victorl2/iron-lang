@@ -552,6 +552,16 @@ static bool var_is_capture(HIR_to_LIR_Ctx *ctx, IronHIR_VarId vid);
 static IronLIR_ValueId lower_expr(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr);
 static IronLIR_ValueId lower_expr_region(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e);
 static void try_unsupported(HIR_to_LIR_Ctx *ctx, Iron_Span span);
+static int try_variant_index(const Iron_Type *t, const char *name);
+static int64_t enum_variant_runtime_value(Iron_Type *et, int vi);
+/* The checker marks an expect() as a move only on a receiver nothing else
+ * owns; a receiver that is not one here is never moved from. */
+static void expect_unsupported(HIR_to_LIR_Ctx *ctx, Iron_Span span) {
+    if (!ctx->diags) return;
+    iron_diag_emit(ctx->diags, ctx->lir_arena, IRON_DIAG_ERROR, IRON_ERR_TRY_POSITION, span,
+                   "the value cannot be moved out of this Result or match subject",
+                   "bind the value first and `match` on the binding");
+}
 static const char *box_helper_name(HIR_to_LIR_Ctx *ctx, const Iron_Type *elem,
                                    const char *suffix, const Iron_Type **res_elem);
 static void lower_block_stmts(HIR_to_LIR_Ctx *ctx, IronHIR_Block *block);
@@ -4569,6 +4579,81 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
             ctx->last_copy_glue = NULL;
             return copied;
         }
+        /* `make().expect(message)` that moves (#2245): the receiver is a
+         * Result nothing else owns. On an Err the program stops with the
+         * message, as the prelude's `__result_expect` stops it; on an Ok
+         * the value leaves the Result as it is, with no copy, and the
+         * Result, which then holds nothing, is not dropped. The message is
+         * evaluated after the receiver, as an argument is. */
+        if (expr->method_call.method &&
+            strcmp(expr->method_call.method, "$expect") == 0) {
+            IronHIR_Expr *op = expr->method_call.object;
+            IronHIR_Expr *msg = expr->method_call.arg_count == 1 ? expr->method_call.args[0] : NULL;
+            Iron_Type *rt = op ? op->type : NULL;
+            int ok_i = try_variant_index(rt, "Ok"), err_i = try_variant_index(rt, "Err");
+            if (!msg || ok_i < 0 || err_i < 0 || enum_has_boxed_payload(rt) ||
+                !iron_hir_expr_is_owned_temporary(op) || iron_hir_expr_is_place(op) ||
+                !type || type->kind == IRON_TYPE_VOID) {
+                expect_unsupported(ctx, span);
+                return IRON_LIR_VALUE_INVALID;
+            }
+            IronLIR_ValueId rv = lower_expr(ctx, op);
+            if (!ctx->current_block || block_is_terminated(ctx->current_block))
+                return IRON_LIR_VALUE_INVALID;
+            IronLIR_ValueId subj = emit_alloca_in_entry(ctx, rt, "__expect_subj", span);
+            iron_lir_store(ctx->current_func, ctx->current_block, subj, rv, span);
+            IronLIR_ValueId mv = lower_expr(ctx, msg);
+            if (!ctx->current_block || block_is_terminated(ctx->current_block))
+                return IRON_LIR_VALUE_INVALID;
+            TempOwned *temps = NULL;
+            note_owned_temp(ctx, &temps, msg, mv, span);
+            Iron_Type *int_type = iron_type_make_primitive(IRON_TYPE_INT);
+            Iron_Type *bool_type = iron_type_make_primitive(IRON_TYPE_BOOL);
+            IronLIR_ValueId loaded = iron_lir_load(ctx->current_func, ctx->current_block,
+                                                   subj, rt, span)->id;
+            IronLIR_ValueId tag = iron_lir_get_field(ctx->current_func, ctx->current_block,
+                                                     loaded, "tag", int_type, span)->id;
+            IronLIR_ValueId okv = iron_lir_const_int(ctx->current_func, ctx->current_block,
+                                                     enum_variant_runtime_value(rt, ok_i),
+                                                     int_type, span)->id;
+            IronLIR_ValueId is_ok = iron_lir_binop(ctx->current_func, ctx->current_block,
+                                                   IRON_LIR_EQ, tag, okv, bool_type, span)->id;
+            IronLIR_Instr *aref = iron_lir_func_ref(ctx->current_func, ctx->current_block,
+                                                    "assert", NULL, span);
+            IronLIR_ValueId aargs[2] = { is_ok, mv };
+            iron_lir_call(ctx->current_func, ctx->current_block, NULL, aref->id, aargs, 2,
+                          iron_type_make_primitive(IRON_TYPE_VOID), span);
+            release_owned_temps(ctx, &temps, span);
+            IronLIR_ValueId ol = iron_lir_load(ctx->current_func, ctx->current_block,
+                                               subj, rt, span)->id;
+            return iron_lir_get_field(ctx->current_func, ctx->current_block, ol,
+                                      "data.Ok._0", type, span)->id;
+        }
+        /* The value of a match arm that is the arm's one payload, moved out
+         * of a subject held for the match alone (#2245): the payload as it
+         * is, with no copy, and the subject's binding holds nothing: its
+         * flag says so and its scope-exit drop does not run. A subject
+         * with no flag has no drop to skip. */
+        if (expr->method_call.method &&
+            strcmp(expr->method_call.method, "$take_payload") == 0) {
+            IronHIR_Expr *owner = expr->method_call.arg_count == 1 ? expr->method_call.args[0] : NULL;
+            if (!owner || owner->kind != IRON_HIR_EXPR_IDENT ||
+                hmgeti(ctx->owned_vars, owner->ident.var_id) < 0) {
+                expect_unsupported(ctx, span);
+                return IRON_LIR_VALUE_INVALID;
+            }
+            IronLIR_ValueId v = lower_expr(ctx, expr->method_call.object);
+            if (!ctx->current_block || block_is_terminated(ctx->current_block)) return v;
+            ptrdiff_t tfi = hmgeti(ctx->take_flags, owner->ident.var_id);
+            if (tfi >= 0) {
+                Iron_Type *bt = iron_type_make_primitive(IRON_TYPE_BOOL);
+                IronLIR_Instr *yes = iron_lir_const_bool(ctx->current_func, ctx->current_block,
+                                                         true, bt, span);
+                iron_lir_store(ctx->current_func, ctx->current_block,
+                               ctx->take_flags[tfi].value, yes->id, span);
+            }
+            return v;
+        }
         /* `x.take()` that moves a value out of its place (#1473): the
          * value as it is, with no copy, and the place holds nothing. With
          * no argument the place is a local binding that ends: its storage
@@ -7868,8 +7953,11 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                     continue;
                 Iron_Type *bt = iron_type_make_primitive(IRON_TYPE_BOOL);
                 IronLIR_ValueId flag = emit_alloca_in_entry(ctx, bt, "__moved", span);
+                /* (The binding of a value match of a type with a destructor
+                 * holds nothing until an arm stores its value, #2245.) */
                 IronLIR_Instr *no = iron_lir_const_bool(ctx->current_func, ctx->current_block,
-                                                        false, bt, span);
+                                                        ctx->hir->name_table[vid].starts_unset,
+                                                        bt, span);
                 iron_lir_store(ctx->current_func, ctx->current_block, flag, no->id, span);
                 list[di].moved_flag = flag;
                 hmput(ctx->take_flags, vid, flag);

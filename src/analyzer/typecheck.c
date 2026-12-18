@@ -214,6 +214,14 @@ typedef struct {
     /* Checking an arm value of a value match as an assignment
      * (check_match_arm_value). */
     bool               in_match_arm_value;
+    /* The subject of the match being checked is a value nothing else owns
+     * (result_receiver_is_temporary), and, while an arm that binds the one
+     * payload of its variant is checked, that arm's pattern and the store
+     * of the value it gives when that is the arm's last statement
+     * (#2245): there the payload moves out of the subject. */
+    bool               match_subject_temporary;
+    const Iron_Node   *movable_pattern;
+    const Iron_Node   *movable_store;
     bool               in_pure_method;
     /* Phase 85 INIT-04/05/06/09/10/11/12/14: true when the enclosing method
      * is an is_init=true MethodDecl. Plan 85-02 reads this bit to drive the
@@ -9525,6 +9533,39 @@ static Iron_Type *check_try(TypeCtx *ctx, Iron_UnaryExpr *ue) {
     return value;
 }
 
+/* Is `e`, of a Result type, a value that nothing else owns: the result of
+ * a call, of an `await` or of a `try`, or a Result written in place? A
+ * binding, a field and an element are places, and so is what `get` lends
+ * of a list, a view, a map or a set. hir_lower.c decides the same for the
+ * subject of a `match` (match_subject_is_temporary) and checks this
+ * answer against its own. */
+static bool result_receiver_is_temporary(TypeCtx *ctx, Iron_Node *e) {
+    if (!e) return false;
+    switch ((int)e->kind) {
+    case IRON_NODE_CALL:
+        return !((const Iron_CallExpr *)e)->is_primitive_cast;
+    case IRON_NODE_AWAIT:
+    case IRON_NODE_ENUM_CONSTRUCT:
+        return true;
+    case IRON_NODE_UNARY:
+        return (int)((const Iron_UnaryExpr *)e)->op == IRON_TOK_TRY;
+    case IRON_NODE_METHOD_CALL: {
+        Iron_MethodCallExpr *m = (Iron_MethodCallExpr *)e;
+        if (receiver_names_type(m->object)) return true;
+        const Iron_Type *rt = m->object ? check_expr(ctx, m->object) : NULL;
+        if (!rt) return false;
+        if (rt->kind == IRON_TYPE_RC) rt = rt->rc.inner;
+        if (!rt || rt->kind == IRON_TYPE_ARRAY || rt->kind == IRON_TYPE_VIEW ||
+            rt->kind == IRON_TYPE_NULLABLE || rt->kind == IRON_TYPE_PTR ||
+            hash_container_kind(rt))
+            return false;
+        return true;
+    }
+    default:
+        return false;
+    }
+}
+
 /* `mc` is a method call on a Result: rewrite the node in place into the
  * call of the prelude function. Returns false, with the error reported,
  * when the method is not one of a Result or cannot be used on this one;
@@ -9554,6 +9595,7 @@ static bool rewrite_result_method(TypeCtx *ctx, Iron_Node *node, Iron_Type *recv
     }
     Iron_Type *T = recv->enu.type_arg_count == 2 ? recv->enu.type_args[0] : NULL;
     const char *func = k_result_methods[which].func;
+    bool moves = false;
     if (T && T->kind == IRON_TYPE_VOID && k_result_methods[which].void_func) {
         func = k_result_methods[which].void_func;
     } else if (k_result_methods[which].copies_value && T) {
@@ -9570,12 +9612,25 @@ static bool rewrite_result_method(TypeCtx *ctx, Iron_Node *node, Iron_Type *recv
             return false;
         }
         const Iron_Type *nc = iron_type_held_nocopy_part(T);
+        /* expect on a Result that nothing else owns (the call's own
+         * result): the value of the Ok moves out of it, as it does for
+         * `try`, and the Result ends there (#2245). */
+        if (strcmp(mc->method, "expect") == 0 &&
+            (nc || iron_type_owns_list(T) || iron_type_held_interface(T)) &&
+            result_receiver_is_temporary(ctx, mc->object)) {
+            moves = true;
+            func = "__result_expect_owned";
+        } else
         if (nc) {
             char op[32];
             snprintf(op, sizeof(op), "%s()", mc->method);
             iron_report_nocopy(ctx->diags, ctx->arena, mc->object, mc->span, false, nc,
                                iron_arena_strdup(ctx->arena, op, strlen(op)),
-                               "`match` on the Result and use the value in the Ok arm, which lends it");
+                               strcmp(mc->method, "expect") == 0
+                                   ? "the Result is kept in a place, which goes on owning the value: "
+                                     "call expect() on the call that makes the Result, or `match` "
+                                     "on the Result and use the value in the Ok arm, which lends it"
+                                   : "`match` on the Result and use the value in the Ok arm, which lends it");
             return false;
         }
         else if (iron_type_owns_list(T) || iron_type_held_interface(T)) {
@@ -9584,8 +9639,13 @@ static bool rewrite_result_method(TypeCtx *ctx, Iron_Node *node, Iron_Type *recv
                      iron_type_to_string(recv, ctx->arena),
                      iron_type_owns_list(T) ? "a list or a table" : "an interface value");
             emit_error(ctx, IRON_ERR_LIST_IMPLICIT_COPY, mc->span, msg,
-                       "`match` on the Result and use the value in the Ok arm, which lends it; "
-                       "write .copy() there for a copy of your own");
+                       strcmp(mc->method, "expect") == 0
+                           ? "the Result is kept in a place, which goes on owning the value: call "
+                             "expect() on the call that makes the Result, or `match` on the Result "
+                             "and use the value in the Ok arm, which lends it; write .copy() there "
+                             "for a copy of your own"
+                           : "`match` on the Result and use the value in the Ok arm, which lends it; "
+                             "write .copy() there for a copy of your own");
             return false;
         }
     }
@@ -9599,6 +9659,7 @@ static bool rewrite_result_method(TypeCtx *ctx, Iron_Node *node, Iron_Type *recv
     callee->kind = IRON_NODE_IDENT;
     callee->name = func;
     callee->result_method = k_result_methods[which].method;
+    callee->result_moves = moves;
     callee->resolved_sym = sym;
 
     int argc = mc->arg_count + 1;
@@ -9833,8 +9894,10 @@ static bool redirect_generic_call(TypeCtx *ctx, Iron_CallExpr *ce, Iron_Type *ex
     /* The call the checker wrote for a method (`r.is_ok()`, `p.take()`)
      * stays one: it is printed as the method, and the rules that read a
      * take as the statement's own write find it. */
-    if (ce->callee->kind == IRON_NODE_IDENT)
+    if (ce->callee->kind == IRON_NODE_IDENT) {
         nid->result_method = ((Iron_Ident *)ce->callee)->result_method;
+        nid->result_moves = ((Iron_Ident *)ce->callee)->result_moves;
+    }
     if (tmpl->kind == IRON_NODE_OBJECT_DECL && !explicit_args && !explicit_arg)
         ce->generic_callee = ce->callee;
     ce->callee = (Iron_Node *)nid;
@@ -11929,6 +11992,14 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
         }
 
         case IRON_NODE_METHOD_CALL: {
+            /* The move the checker wrote for the value of a match arm
+             * (move_payload_into_arm_value): already decided. */
+            if (((Iron_MethodCallExpr *)node)->moves_payload) {
+                Iron_MethodCallExpr *pm = (Iron_MethodCallExpr *)node;
+                Iron_Type *pt = check_expr(ctx, pm->object);
+                pm->resolved_type = result = pt;
+                break;
+            }
             Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)node;
             if (narrow_refused_member_use(ctx, mc->object, mc->method, mc->span)) {
                 for (int ai = 0; ai < mc->arg_count; ai++) (void)check_expr(ctx, mc->args[ai]);
@@ -15927,6 +15998,54 @@ static Iron_Type *define_destructured(TypeCtx *ctx, Iron_ValDecl *vd,
     return result;
 }
 
+/* A match gives a value of a type with a destructor when every arm gives
+ * the value or leaves the function: the binding then holds a value
+ * wherever it can be named, and until an arm has stored one its
+ * destructor does not run (Iron_VarDecl.match_unset_guard). An arm that
+ * leaves with `break` or `continue` is not accepted (#2245). */
+static void check_match_result_destructor(TypeCtx *ctx, Iron_VarDecl *vd, Iron_Type *t,
+                                          Iron_Span span) {
+    if (!t || !type_has_destructor(ctx, t, 0)) return;
+    if (!vd->match_arm_leaves_loop) {
+        vd->match_unset_guard = true;
+        return;
+    }
+    emit_error(ctx, IRON_ERR_DROP_BINDING_UNINIT, span,
+               "a match with an arm that leaves with `break` or `continue` cannot give "
+               "a value of a type with a destructor",
+               "every arm must give the value or leave the function with `return`: "
+               "return the match from a function (`return match ...`) and bind the call");
+}
+
+/* The value an arm gives is the one payload its pattern binds, the subject
+ * of the match is a value nothing else owns and the store is the arm's
+ * last statement (IRON_NODE_MATCH_CASE): a value that is never copied
+ * implicitly moves out of the subject. The store is written as the take()
+ * of the payload binding, the move every later pass knows. */
+static void move_payload_into_arm_value(TypeCtx *ctx, Iron_AssignStmt *as) {
+    if (!ctx->movable_store || ctx->movable_store != (const Iron_Node *)as ||
+        !as->value || as->value->kind != IRON_NODE_IDENT)
+        return;
+    Iron_Ident *id = (Iron_Ident *)as->value;
+    Iron_Symbol *sym = tc_lookup(ctx, id->name);
+    if (!sym || sym->decl_node != ctx->movable_pattern || sym->sym_kind != IRON_SYM_VARIABLE)
+        return;
+    Iron_Type *vt = check_expr(ctx, as->value);
+    if (!vt || vt->kind == IRON_TYPE_ERROR || !never_copied_implicitly(vt)) return;
+    Iron_MethodCallExpr *mc = ARENA_ALLOC(ctx->arena, Iron_MethodCallExpr);
+    if (!mc) return;
+    memset(mc, 0, sizeof(*mc));
+    mc->span = as->value->span;
+    mc->kind = IRON_NODE_METHOD_CALL;
+    mc->object = as->value;
+    mc->method = "take";
+    mc->moves_binding = true;
+    mc->moves_payload = true;
+    mc->resolved_type = vt;
+    if (ctx->program) ctx->program->has_binding_take = true;
+    as->value = (Iron_Node *)mc;
+}
+
 /* `name = value` written by iron_match_value_lower for an arm of a match
  * that gives a value (manual 4.7.1). The binding has the type of its
  * annotation, or of the first arm that gives a value; every other arm is
@@ -15939,6 +16058,7 @@ static void check_match_arm_value(TypeCtx *ctx, Iron_AssignStmt *as) {
         ? (Iron_VarDecl *)sym->decl_node : NULL;
     int first = ctx->diags->count;
     bool inferred = vd && !vd->type_ann;
+    move_payload_into_arm_value(ctx, as);
     if (vd && !vd->declared_type) {
         /* The first arm that gives a value: as `var name = value`. */
         int errs_before = ctx->diags->error_count;
@@ -15962,13 +16082,7 @@ static void check_match_arm_value(TypeCtx *ctx, Iron_AssignStmt *as) {
             vt = binding_type_complete(ctx, vt, as->value->span, vd->match_val ? "val" : "var",
                                        vd->name, NULL, errs_before);
         }
-        if (vt && type_has_destructor(ctx, vt, 0)) {
-            emit_error(ctx, IRON_ERR_DROP_BINDING_UNINIT, as->value->span,
-                       "a match cannot give a value of a type with a destructor",
-                       "a destructor must never run on an unset binding, and an arm "
-                       "may leave before the value exists: return the match from a "
-                       "function (`return match ...`) and bind the call");
-        }
+        check_match_result_destructor(ctx, vd, vt, as->value->span);
         if (vt && vt->kind == IRON_TYPE_OBJECT && vt->object.decl && vt->object.decl->is_nocopy &&
             (as->value->kind == IRON_NODE_IDENT || as->value->kind == IRON_NODE_INDEX ||
              as->value->kind == IRON_NODE_FIELD_ACCESS) && !iron_lent_parameter(as->value))
@@ -16330,12 +16444,7 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                  * arm may leave before it is set, so its type cannot have a
                  * destructor; without an annotation the first arm that
                  * gives a value gives the type (the ASSIGN case). */
-                if (decl_type && type_has_destructor(ctx, decl_type, 0))
-                    emit_error(ctx, IRON_ERR_DROP_BINDING_UNINIT, vd->span,
-                               "a match cannot give a value of a type with a destructor",
-                               "a destructor must never run on an unset binding, and an arm "
-                               "may leave before the value exists: return the match from a "
-                               "function (`return match ...`) and bind the call");
+                check_match_result_destructor(ctx, vd, decl_type, vd->span);
                 vd->declared_type = decl_type;
                 tc_define(ctx, vd->name, IRON_SYM_VARIABLE, (Iron_Node *)vd, vd->span,
                           !vd->match_val, decl_type);
@@ -17976,11 +18085,17 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                 if (by) narrowing_end_paths(ctx, ms->span, by, NULL);
             }
             Iron_Type *prev_subject = ctx->match_subject_type;
+            bool prev_temporary = ctx->match_subject_temporary;
             ctx->match_subject_type = subject_type;
+            ctx->match_subject_temporary =
+                subject_type && subject_type->kind == IRON_TYPE_ENUM && subject_type->enu.decl &&
+                subject_type->enu.decl->has_payloads &&
+                result_receiver_is_temporary(ctx, ms->subject);
             for (int i = 0; i < ms->case_count; i++) {
                 if (ms->cases[i]) check_stmt(ctx, ms->cases[i]);
             }
             ctx->match_subject_type = prev_subject;
+            ctx->match_subject_temporary = prev_temporary;
             if (ms->else_body) check_stmt(ctx, ms->else_body);
             /* A type match (#179): each implementor at most once, and all of
              * them unless there is an else arm (the set of implementors is
@@ -18575,7 +18690,43 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                                    : "an integer subject takes integer constants as arms");
                 }
             }
+            /* The arm binds the one payload of its variant, the subject is
+             * a value nothing else owns, and the arm ends in the store of
+             * the value it gives: that store may move the payload
+             * (check_match_arm_value). */
+            const Iron_Node *prev_pattern = ctx->movable_pattern;
+            const Iron_Node *prev_store = ctx->movable_store;
+            ctx->movable_pattern = NULL;
+            ctx->movable_store = NULL;
+            bool prev_temporary = ctx->match_subject_temporary;
+            if (prev_temporary && mc->pattern && mc->pattern->kind == IRON_NODE_PATTERN &&
+                mc->body && mc->body->kind == IRON_NODE_BLOCK) {
+                Iron_Pattern *p = (Iron_Pattern *)mc->pattern;
+                Iron_Block *b = (Iron_Block *)mc->body;
+                Iron_Type *st = ctx->match_subject_type;
+                int vi = st && st->kind == IRON_TYPE_ENUM && st->enu.decl && p->variant_name
+                    ? find_variant_index(st->enu.decl, p->variant_name) : -1;
+                Iron_Node *last = b->stmt_count > 0 ? b->stmts[b->stmt_count - 1] : NULL;
+                if (vi >= 0 && ((Iron_EnumVariant *)st->enu.decl->variants[vi])->payload_count == 1 &&
+                    p->binding_count == 1 && p->binding_names && p->binding_names[0] &&
+                    !(p->nested_patterns && p->nested_patterns[0]) &&
+                    !iron_type_enum_has_boxed_payload(st) &&
+                    last && last->kind == IRON_NODE_ASSIGN &&
+                    ((Iron_AssignStmt *)last)->match_arm_value &&
+                    ((Iron_AssignStmt *)last)->value &&
+                    ((Iron_AssignStmt *)last)->value->kind == IRON_NODE_IDENT &&
+                    strcmp(((Iron_Ident *)((Iron_AssignStmt *)last)->value)->name,
+                           p->binding_names[0]) == 0) {
+                    ctx->movable_pattern = mc->pattern;
+                    ctx->movable_store = last;
+                }
+            }
+            /* The arms of a match inside this arm have their own subject. */
+            ctx->match_subject_temporary = false;
             if (mc->body) check_stmt(ctx, mc->body);
+            ctx->match_subject_temporary = prev_temporary;
+            ctx->movable_pattern = prev_pattern;
+            ctx->movable_store = prev_store;
             tc_pop_scope(ctx);
             break;
         }

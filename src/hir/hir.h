@@ -178,6 +178,10 @@ typedef struct {
     bool           is_boxed;     /* a var a closure writes: lives in a counted cell (#210) */
     bool           needs_storage; /* Ptr.of addresses this binding or a place inside it */
     bool           is_taken;     /* some `x.take()` moves this local binding out (#1473) */
+    /* With is_taken: the binding of a value match of a type with a
+     * destructor (#2245). It holds nothing until an arm stores its value,
+     * so its flag starts as moved. */
+    bool           starts_unset;
 } IronHIR_VarInfo;
 
 /* ── Module-level global binding (2026-07 remediation: true globals) ───────
@@ -746,6 +750,9 @@ bool iron_hir_expr_is_borrowed_elem(const IronHIR_Expr *e);
 /* `m.get(k)` on a map whose value holds an interface or nocopy part: it lends the value
  * (the table's `_lend`, no copy fixup) instead of copying it (#1313). */
 bool iron_hir_map_get_lends(const IronHIR_Expr *e);
+/* A value nothing else owns: the result of a call, an await, a `try` or an
+ * enum construction, or a part read off one. */
+bool iron_hir_expr_is_owned_temporary(const IronHIR_Expr *e);
 /* Keeps every table that lends on the way to `e` pinned until the scope
  * its lowering runs in ends; whether there is one. */
 bool iron_hir_scope_map_loans(IronHIR_Expr *e);

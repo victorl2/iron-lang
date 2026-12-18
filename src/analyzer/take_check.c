@@ -109,6 +109,9 @@ static const char *decl_name(const Iron_Node *d) {
     if (!d) return "?";
     if (d->kind == IRON_NODE_VAL_DECL) return ((const Iron_ValDecl *)d)->name;
     if (d->kind == IRON_NODE_VAR_DECL) return ((const Iron_VarDecl *)d)->name;
+    if (d->kind == IRON_NODE_PATTERN && ((const Iron_Pattern *)d)->binding_count == 1 &&
+        ((const Iron_Pattern *)d)->binding_names && ((const Iron_Pattern *)d)->binding_names[0])
+        return ((const Iron_Pattern *)d)->binding_names[0];
     return "?";
 }
 
@@ -171,7 +174,10 @@ typedef struct {
 
 static bool decls_visit(Iron_Visitor *v, Iron_Node *n) {
     TkDecls *s = (TkDecls *)v;
-    if (n->kind == IRON_NODE_VAL_DECL || n->kind == IRON_NODE_VAR_DECL) hmput(s->own, n, true);
+    /* (A pattern declares the payload a value match may move out, #2245.) */
+    if (n->kind == IRON_NODE_VAL_DECL || n->kind == IRON_NODE_VAR_DECL ||
+        n->kind == IRON_NODE_PATTERN)
+        hmput(s->own, n, true);
     return true;
 }
 
@@ -281,8 +287,18 @@ static void use_binding(Tk *c, Iron_Node *ident, TkFlow *f, bool taking) {
         if (taking && slot->site == ident)
             snprintf(msg, sizeof(msg),
                      "'%s' is moved by this take() in an earlier iteration of the loop", name);
+        else if (d->kind == IRON_NODE_PATTERN)
+            /* The payload a value match gave as its value (#2245). */
+            snprintf(msg, sizeof(msg), "'%s' is used after the match gave it as its value%s",
+                     name, some);
         else
             snprintf(msg, sizeof(msg), "'%s' is used after take() moved its value out%s", name, some);
+        if (d->kind == IRON_NODE_PATTERN)
+            snprintf(help, sizeof(help),
+                     "the value an arm gives moves out of the matched value into the binding "
+                     "of the match: a deferred block of the arm runs after that, so use '%s' "
+                     "before the last line of the arm", name);
+        else
         snprintf(help, sizeof(help),
                  "a value moved by take() belongs to what received it: use it there, take a "
                  "copy first with %s.copy(), or assign '%s' a new value before this use",
@@ -513,8 +529,13 @@ static void tk_stmt(Tk *c, Iron_Node *n, TkFlow *f) {
             Iron_Node **bodies = NULL;
             for (int i = 0; i < m->case_count; i++) {
                 Iron_Node *cn = m->cases[i];
-                if (cn && cn->kind == IRON_NODE_MATCH_CASE)
+                if (cn && cn->kind == IRON_NODE_MATCH_CASE) {
                     arrput(bodies, ((Iron_MatchCase *)cn)->body);
+                    /* An arm binds its payload anew each time it runs: the
+                     * payload a value match moved out in an earlier
+                     * iteration (#2245) was that iteration's. */
+                    fresh_binding(c, ((Iron_MatchCase *)cn)->pattern, f);
+                }
             }
             /* The arms of a match on an enum cover it (E0224). For any
              * other subject keep the path on which no arm ran. */
@@ -653,12 +674,21 @@ static bool shared_report_visit(Iron_Visitor *v, Iron_Node *n) {
         return true;
     }
     bool task = closure->kind == IRON_NODE_SPAWN;
+    if (d->kind == IRON_NODE_PATTERN) {
+        /* The payload a value match gives as its value (#2245). */
+        snprintf(msg, sizeof(msg), "the match cannot give '%s' as its value: %s mentions it, so "
+                 "the arm is not the only code that can reach the value", decl_name(d),
+                 task ? "a spawn body" : "a closure");
+        snprintf(help, sizeof(help), "bind the match first and let the %s mention that binding",
+                 task ? "task" : "closure");
+    } else {
     snprintf(msg, sizeof(msg), "cannot take() '%s': %s mentions it, so this function is not "
              "the only one that can reach the value", decl_name(d),
              task ? "a spawn body" : "a closure");
     snprintf(help, sizeof(help), "move the value before the %s is written, or let the %s use a "
              "binding of its own (`var kept = %s.take()` and mention `kept` there)",
              task ? "spawn" : "closure", task ? "task" : "closure", decl_name(d));
+    }
     report(s->c, n, IRON_ERR_TAKE_SOURCE, msg, help, closure,
            task ? "the task that reads it" : "the closure that mentions it");
     return true;

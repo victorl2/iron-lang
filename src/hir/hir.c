@@ -888,6 +888,40 @@ bool iron_hir_map_get_lends(const IronHIR_Expr *e) {
            iron_type_map_value_lends(t->object.elem2);
 }
 
+/* A match subject, or the receiver of an expect() that moves, whose value
+ * nothing else owns: a call, an await or an
+ * enum construction, or a field or element read off one (`wrap().res`,
+ * `make_list()[0]`), which lowering moves or copies out of the temporary.
+ * A binding and a path rooted at one are owned by the binding;
+ * `items.get(i)` on a list (and `m.get(k)` of a value holding a nocopy
+ * part) lends the element, a field reached through a
+ * pointer belongs to the pointee and an element of a view to its list. */
+bool iron_hir_expr_is_owned_temporary(const IronHIR_Expr *e) {
+    while (e && (e->kind == IRON_HIR_EXPR_FIELD_ACCESS || e->kind == IRON_HIR_EXPR_INDEX ||
+                 e->kind == IRON_HIR_EXPR_CAST)) {
+        const IronHIR_Expr *base = e->kind == IRON_HIR_EXPR_FIELD_ACCESS ? e->field_access.object
+                                 : e->kind == IRON_HIR_EXPR_INDEX        ? e->index.array
+                                                                         : e->cast.value;
+        if (base && base->type &&
+            ((e->kind == IRON_HIR_EXPR_FIELD_ACCESS && base->type->kind == IRON_TYPE_PTR) ||
+             (e->kind == IRON_HIR_EXPR_INDEX && base->type->kind == IRON_TYPE_VIEW)))
+            return false;
+        e = base;
+    }
+    if (!e) return false;
+    if (e->kind == IRON_HIR_EXPR_CALL || e->kind == IRON_HIR_EXPR_AWAIT ||
+        e->kind == IRON_HIR_EXPR_ENUM_CONSTRUCT || e->kind == IRON_HIR_EXPR_TRY)
+        return true;
+    if (e->kind != IRON_HIR_EXPR_METHOD_CALL || !e->method_call.method) return false;
+    if (iron_hir_map_get_lends(e)) return false;   /* the table's own value (#1313) */
+    const IronHIR_Expr *recv = e->method_call.object;
+    if (recv && recv->type && recv->type->kind == IRON_TYPE_ARRAY &&
+        (strcmp(e->method_call.method, "get") == 0 ||
+         strcmp(e->method_call.method, "get_unchecked") == 0))
+        return false;
+    return true;
+}
+
 bool iron_hir_expr_is_borrowed_elem(const IronHIR_Expr *e) {
     if (!e || e->kind != IRON_HIR_EXPR_METHOD_CALL || !e->method_call.method) return false;
     /* `m.get(k)` on a Map hands out an owned copy (#193), not a view,
