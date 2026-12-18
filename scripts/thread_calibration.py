@@ -14,6 +14,11 @@ FIRST and COUNT default to 1 and 6000. For each writing and compiler:
     rejected without a race  the model ran the program and found no race
     ok, strict, loose, gap, other   the generator's results (its header)
 
+The `--default` writings are built as conventional code is: no marker and
+no `--borrow-check`. There a race counts when it is between two turns of
+one parallel `for`, and `gap` is such a race that only a check of the
+checked modes finds (docs/dev/BORROW-CHECK.md, #2216).
+
 The `--takes` writing (take() of an optional field as the write) is run with
 the new compiler only, plain and with three other writings: a compiler from
 before #1473 rejects those programs for another reason.
@@ -42,6 +47,19 @@ WRITINGS = [
     ['--parallel'], ['--handles', '--parallel'], ['--objects', '--parallel'],
     ['--places', '--parallel'],
     ['--elements'], ['--parallel', '--elements'], ['--handles', '--parallel', '--elements'],
+    # #2214: a new object made by a function.
+    ['--made'], ['--made', '--handles'], ['--made', '--parallel'],
+    # #2216: no marker and no `--borrow-check`. Only the races between two
+    # turns of one parallel `for` count (the generator's `--default`), and
+    # the seeds that changed are counted by what changed, not listed.
+    ['--default', '--parallel'], ['--default', '--handles', '--parallel'],
+    ['--default', '--objects', '--parallel'], ['--default', '--places', '--parallel'],
+    ['--default', '--made', '--parallel'],
+    # #2215 in a default build: another turn's element of a list in a
+    # `shared` object, reached through a second binding.
+    ['--default', '--parallel', '--elements'],
+    # #2301: the loop in a lambda or in a task.
+    ['--wrapped', '--parallel'], ['--default', '--wrapped', '--parallel'],
 ]
 TAKES = [[], ['--closures'], ['--objects'], ['--globals', '--blocks']]
 
@@ -84,17 +102,30 @@ def main(argv):
     old, new, outdir = os.path.abspath(args[0]), os.path.abspath(args[1]), args[2]
     first, count = (int(args[3]), int(args[4])) if len(args) == 5 else (1, 6000)
     bad = changed = 0
-    for flags in WRITINGS:
+    # THREAD_CAL_SLICE=a:b runs the writings a to b-1 of WRITINGS only (and
+    # the `--takes` ones when b is past the end): the whole list takes more
+    # than two hours on a busy machine.
+    lo, hi = 0, len(WRITINGS) + 1
+    if os.environ.get('THREAD_CAL_SLICE'):
+        lo, hi = (int(x) for x in os.environ['THREAD_CAL_SLICE'].split(':'))
+    writings, takes = WRITINGS[lo:hi], TAKES if hi > len(WRITINGS) else []
+    for flags in writings:
         a = run(old, flags, os.path.join(outdir, 'old'), first, count, jobs)
         b = run(new, flags, os.path.join(outdir, 'new'), first, count, jobs)
         ca, cb = counts(a), counts(b)
         print(f'== {" ".join(flags) or "plain"}\n  old: {ca}\n  new: {cb}', flush=True)
         bad += cb['accepted with a race']
+        moved = collections.Counter()
         for seed in sorted(a):
             if a[seed][:2] != b.get(seed, (None, None))[:2]:
                 changed += 1
-                print(f'  seed {seed}: old {a[seed]} -> new {b.get(seed)}', flush=True)
-    for flags in TAKES:
+                if '--default' in flags:
+                    moved[(a[seed][:2], b.get(seed, (None, None))[:2])] += 1
+                else:
+                    print(f'  seed {seed}: old {a[seed]} -> new {b.get(seed)}', flush=True)
+        for (was, now), n in sorted(moved.items()):
+            print(f'  {n} seed(s): old {was} -> new {now}', flush=True)
+    for flags in takes:
         b = run(new, flags + ['--takes'], os.path.join(outdir, 'new'), first, count, jobs)
         cb = counts(b)
         print(f'== --takes {" ".join(flags)}\n  new: {cb}', flush=True)

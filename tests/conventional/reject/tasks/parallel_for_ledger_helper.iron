@@ -1,4 +1,4 @@
-// expect: E0379
+// expect: E0379 every build
 // A parallel `for` over the day's trades: every iteration hands one shared
 // ledger to a helper that books into it, with no Mutex around it.
 object Trade {

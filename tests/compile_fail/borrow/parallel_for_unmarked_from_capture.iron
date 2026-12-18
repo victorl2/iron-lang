@@ -1,0 +1,27 @@
+-- #2216: no marker here and no `--borrow-check`. The turn writes
+-- through a binding of its own, read from a field of an object declared
+-- outside the loop: every turn reads the same handle. An error of every
+-- build, as the turn can hold a `Ledger` it did not make.
+object Ledger {
+    var entries: [Int]
+    init() {
+        self.entries = []
+    }
+    func add(x: Int) {
+        self.entries.push(x)
+    }
+}
+
+object Desk {
+    val book: shared Ledger
+    val name: String
+}
+
+func main() {
+    val desk = Desk(shared Ledger(), "d")
+    for i in range(100000) parallel {
+        var l = desk.book
+        l.add(i)
+    }
+    println("{desk.book.entries.len()}")
+}

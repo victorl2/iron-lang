@@ -216,6 +216,10 @@ void iron_borrow_violation_always(Iron_BorrowFunc *fn, Iron_Arena *arena, Iron_D
                                   const char *label, Iron_Span related_span,
                                   const char *related_label, const char *hint);
 
+/* Makes the violation of this code recorded at `span` during the check in
+ * progress an error on every build. False when there is none. */
+bool iron_borrow_violation_promote(Iron_BorrowFunc *fn, int code, Iron_Span span);
+
 /* Notes one step of the loan path of the violation the rule reports next:
  * `role` is "creation", "origin", "end", "use" or "related" (a static
  * string), `label` is copied when the violation is recorded. The door adds

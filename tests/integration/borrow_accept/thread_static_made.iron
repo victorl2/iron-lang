@@ -1,0 +1,107 @@
+// A value a task or a turn makes for itself with a function is its own
+// (#2214): a `static func` named through its type, or a function of the
+// program, that is given numbers and text, uses no global and leaves no
+// task running has nothing older to hand out. Near misses of
+// tests/compile_fail/borrow/thread_static_*.iron. Nothing here races, and
+// the thread sanitizer must agree.
+import json
+
+object Ledger {
+    var entries: [Int]
+    init() {
+        self.entries = []
+    }
+    func add(x: Int) {
+        self.entries.push(x)
+    }
+    readonly func size() -> Int {
+        return self.entries.len()
+    }
+}
+
+// An object held by value with a handle in it.
+object Desk {
+    val book: shared Ledger
+    val name: String
+}
+
+object Books {
+    static func empty() -> shared Ledger {
+        return shared Ledger()
+    }
+    static func seeded(first: Int) -> shared Ledger {
+        val book = shared Ledger()
+        book.add(first)
+        return book
+    }
+    static func desk(name: String) -> Desk {
+        return Desk(Books.empty(), name)
+    }
+}
+
+func new_desk(n: Int) -> Desk {
+    return Desk(Books.seeded(n), "desk {n}")
+}
+
+// The program of #2214: each task has its own `Json`.
+//iron:borrow
+func json_tasks() -> Int {
+    val total = Mutex(0)
+    val done = Channel[Int](4)
+    for i in range(4) {
+        spawn("t") {
+            val j = Json.int(i)
+            val n = j.int_or(0)
+            val g = total.lock()
+            val cur: Int = g.get()
+            g.set(cur + n)
+            done.send(1)
+        }
+    }
+    for i in range(4) {
+        done.recv()
+    }
+    val g = total.lock()
+    return g.get()
+}
+
+// Each task writes a ledger a static function made for it.
+//iron:borrow
+func static_tasks() -> Int {
+    val sizes = Channel[Int](8)
+    for i in range(8) {
+        spawn("writer") {
+            val book = Books.seeded(i)
+            book.add(i)
+            sizes.send(book.size())
+        }
+    }
+    var sum = 0
+    for i in range(8) {
+        sum += sizes.recv()
+    }
+    return sum
+}
+
+// The turns of a parallel `for`, with no marker: an object by value that
+// holds a handle, made by a static function and by a function.
+func turns() -> Int {
+    val total = Mutex(0)
+    for i in range(64) parallel {
+        var mine = Books.desk("turn")
+        mine.book.add(i)
+        var other = new_desk(i)
+        other.book.add(i)
+        val g = total.lock()
+        val cur: Int = g.get()
+        g.set(cur + mine.book.size() + other.book.size())
+    }
+    val g = total.lock()
+    return g.get()
+}
+
+func main() {
+    println("{json_tasks()}")
+    println("{static_tasks()}")
+    println("{turns()}")
+}

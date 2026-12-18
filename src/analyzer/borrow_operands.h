@@ -128,6 +128,9 @@ void iron_borrow_blocks_note(const Iron_BorrowSummaries *table, const Iron_Node 
 void iron_borrow_blocks_at(const Iron_Node *n, Iron_BlockReads *set, const Iron_Node ***out);
 /* Has the program any such block at all? */
 bool iron_borrow_operand_any_blocks(void);
+/* Is `is_one` true of some `drop` or `copy` block of the program (those a
+ * library's stub declares included)? */
+bool iron_borrow_operand_some_block(bool (*is_one)(const Iron_Node *block, void *ctx), void *ctx);
 /* Forget what was read of a program (its `drop` and `copy` blocks). */
 void iron_borrow_operand_forget(void);
 /* A method signature of an interface, with or without a default body. */

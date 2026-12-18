@@ -1137,6 +1137,50 @@ static void check_turn_elements(ConcurrencyCtx *ctx, Iron_ForStmt *loop, ptrdiff
 static void walk_stmts(ConcurrencyCtx *ctx, Iron_Node **stmts, int count);
 static void walk_stmt(ConcurrencyCtx *ctx, Iron_Node *node);
 
+/* A parallel `for` the statement walk does not come to (#2301): one written
+ * in a lambda, in the body of a task, in a `defer`, in a block that is the
+ * value of an expression. Its body writes what is outer to it as any other
+ * does, and it was never looked at. The statement walk goes from a block
+ * through `if`, `for`, `while`, `match` and `in`; a loop with anything else
+ * between it and the block the search starts at is one it missed, and is
+ * walked here. A loop the statement walk came to is not entered: its own
+ * walk searches its body. */
+typedef struct {
+    ConcurrencyCtx *ctx;
+    int             hidden;    /* nodes around this one the statement walk does not enter */
+} HiddenLoops;
+
+static bool statement_walk_enters(Iron_NodeKind kind) {
+    return kind == IRON_NODE_BLOCK || kind == IRON_NODE_IF || kind == IRON_NODE_FOR ||
+           kind == IRON_NODE_WHILE || kind == IRON_NODE_MATCH || kind == IRON_NODE_MATCH_CASE ||
+           kind == IRON_NODE_IN_ARENA;
+}
+
+static bool hidden_loops_visit(Iron_Visitor *v, Iron_Node *n) {
+    HiddenLoops *h = (HiddenLoops *)v->ctx;
+    if (n->kind == IRON_NODE_FOR && ((Iron_ForStmt *)n)->is_parallel) {
+        if (h->hidden > 0) walk_stmt(h->ctx, n);
+        return false;
+    }
+    if (!statement_walk_enters(n->kind)) h->hidden++;
+    return true;
+}
+
+static void hidden_loops_post(Iron_Visitor *v, Iron_Node *n) {
+    HiddenLoops *h = (HiddenLoops *)v->ctx;
+    if (!statement_walk_enters(n->kind)) h->hidden--;
+}
+
+/* `root` is a block the statement walk has been through, or the value of
+ * a global (`in_value`: no statement walk reaches anything in it). */
+static void walk_hidden_loops(ConcurrencyCtx *ctx, Iron_Node *root, bool in_value) {
+    if (!root) return;
+    HiddenLoops h = { ctx, in_value ? 1 : 0 };
+    Iron_Visitor v = { .ctx = &h, .visit_node = hidden_loops_visit,
+                       .post_visit = hidden_loops_post };
+    iron_ast_walk(root, &v);
+}
+
 /* After mutation checking in parallel-for bodies, also walk for nested
  * spawn/parallel-for blocks that need their own analysis. */
 static void walk_nested_in_parallel_body(ConcurrencyCtx *ctx, Iron_Node *node) {
@@ -1235,6 +1279,9 @@ static void walk_stmt(ConcurrencyCtx *ctx, Iron_Node *node) {
 
                 /* Walk nested spawn/parallel-for blocks inside the body */
                 walk_nested_in_parallel_body(ctx, fs->body);
+                /* And the parallel loops in its lambdas, tasks and defers:
+                 * this iteration's bindings are outer to them too. */
+                walk_hidden_loops(ctx, fs->body, false);
 
                 /* What the body does with the lists whose own element it,
                  * or a parallel loop inside it, writes. The loop around
@@ -2280,6 +2327,7 @@ static void analyze_function(ConcurrencyCtx *ctx, Iron_Node *body_node) {
     if (!body_node || body_node->kind != IRON_NODE_BLOCK) return;
     Iron_Block *body = (Iron_Block *)body_node;
     walk_stmts(ctx, body->stmts, body->stmt_count);
+    walk_hidden_loops(ctx, body_node, false);
     check_await_once(ctx, body_node);
 }
 
@@ -2426,8 +2474,15 @@ void iron_concurrency_check(Iron_Program *program, Iron_Scope *global_scope,
                 if (md->body) analyze_function(&ctx, md->body);
                 break;
             }
+            /* A global made from a lambda: the parallel loops in it. */
+            case IRON_NODE_VAL_DECL:
+                walk_hidden_loops(&ctx, ((Iron_ValDecl *)decl)->init, true);
+                break;
+            case IRON_NODE_VAR_DECL:
+                walk_hidden_loops(&ctx, ((Iron_VarDecl *)decl)->init, true);
+                break;
             /* -Wswitch-enum opt-out: concurrency analysis only runs on
-             * function and method bodies. */
+             * function and method bodies and the values of globals. */
             default:
                 break;
         }

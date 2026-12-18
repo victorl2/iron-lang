@@ -9,7 +9,10 @@ strings, optionals, results, closures, tasks with channels and a mutex.
   packages/<name>/            a correct package (iron.toml, src/, expected)
   reject/<area>/<name>.iron   a program with an ordinary mistake; its first
                               line is `// expect: E0NNN` and the checker must
-                              report that code with --borrow-check=on and strict
+                              report that code with --borrow-check=on and strict;
+                              `// expect: E0NNN every build` adds the default
+                              mode (an error conventional code gets with no
+                              marker, as the turns of a parallel `for`)
 
 Every correct program is checked in three modes (the default,
 --borrow-check=on, --borrow-check=strict), built, run and its output
@@ -148,13 +151,13 @@ def check_mistake(ironc, path):
     """Failures of one program with a mistake: every borrow-checked mode must report the code."""
     with open(path, encoding="utf-8") as f:
         first = f.readline()
-    m = re.match(r"//\s*expect:\s*(E\d+)", first)
+    m = re.match(r"//\s*expect:\s*(E\d+)(\s+every build)?", first)
     if not m:
         return ["no-expect-line"], []
     want = m.group(1)
     failures = []
     detail = []
-    for mode, flags in MODES[1:]:
+    for mode, flags in (MODES if m.group(2) else MODES[1:]):
         rc, out, err = run([ironc, "check", path] + flags)
         codes = set(CODE_RE.findall(out + err))
         if rc == 0:

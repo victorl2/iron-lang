@@ -180,6 +180,20 @@ bool iron_borrow_violation_at(const Iron_BorrowFunc *fn, int code, Iron_Span spa
     return false;
 }
 
+/* A violation already recorded for this place becomes an error on every
+ * build: a second rule found the same place wrong, and its finding is one
+ * (the turns of a parallel `for`, #2216). False when none is recorded. */
+bool iron_borrow_violation_promote(Iron_BorrowFunc *fn, int code, Iron_Span span) {
+    for (int i = 0; fn && fn->log && i < fn->log->count; i++) {
+        Iron_BorrowViolation *v = &fn->log->items[i];
+        if (v->code == code && v->span.line == span.line && v->span.col == span.col) {
+            v->always = true;
+            return true;
+        }
+    }
+    return false;
+}
+
 /* What a violation does to the function's stamp, whatever the enforcement. */
 static void account(Iron_BorrowFunc *fn, Iron_Arena *arena, int code, Iron_Span span,
                     const char *message) {

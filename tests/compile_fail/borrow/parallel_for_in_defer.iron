@@ -1,0 +1,11 @@
+-- A parallel `for` written in a `defer` was never checked for writes of
+-- outer bindings (#2301).
+func main() {
+    var seen: [Int] = []
+    defer {
+        for i in range(100000) parallel {
+            seen.push(i)
+        }
+    }
+    println("start")
+}

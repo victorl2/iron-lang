@@ -1,0 +1,32 @@
+-- A `static func` that hands out the handle a global holds makes no new
+-- object (#2214): every task reaches the one ledger.
+object Ledger {
+    var entries: [Int]
+    init() {
+        self.entries = []
+    }
+    func add(x: Int) {
+        self.entries.push(x)
+    }
+    readonly func size() -> Int {
+        return self.entries.len()
+    }
+}
+
+val BOOK = shared Ledger()
+
+object Books {
+    static func main_book() -> shared Ledger {
+        return BOOK
+    }
+}
+
+//iron:borrow
+func main() {
+    for i in range(4) {
+        spawn("writer") {
+            val book = Books.main_book()
+            book.add(i)
+        }
+    }
+}

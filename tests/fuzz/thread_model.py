@@ -95,6 +95,8 @@ name, so both statements of the rule read the tree as before and must give
 the answers they give for the first writing (#1405).
 """
 
+import os
+
 PRELUDE = '''import atomic
 
 object Cell {
@@ -912,8 +914,37 @@ SYNC_DECLS = {'flag', 'chan', 'mutex', 'mutexof', 'mutexh', 'rwlock', 'hchan', '
               'cchan', 'crwlock'}
 
 
+# `--made` (#2214): a new cell is made by a function, `Maker.cell(0)` (a
+# `static func` named through its type) or `make_cell(0)`, where the other
+# writings say `shared Cell(0)`. The function is given a number and uses
+# no global, so the object is as new as the one of the expression: the
+# run, its races and the documented verdict are those of the program
+# without it.
+MADE_HELPERS = '''object Maker {
+    static func cell(v: Int) -> shared Cell {
+        val c = shared Cell(v)
+        return c
+    }
+}
+
+func make_cell(v: Int) -> shared Cell {
+    return shared Cell(v)
+}
+'''
+
+
+def made():
+    return os.environ.get('THREAD_FUZZ_MADE') == '1'
+
+
+def wrapped():
+    return os.environ.get('THREAD_FUZZ_WRAPPED') == '1'
+
+
 def _decl_line(how, name, of, handles=False):
     h = 'shared ' if handles and how.split(':')[0] in SYNC_DECLS else ''
+    if how == 'new' and made():
+        return f'val {name} = ' + ('Maker.cell(0)' if sum(map(ord, name)) % 2 else 'make_cell(0)')
     if how == 'counter':
         return f'val {name} = make_counter()'
     if ':' in how:
@@ -1186,6 +1217,8 @@ def render(prog):
             text = text.replace('(m: Mutex[', '(m: shared Mutex[').replace('(ch: Channel[',
                                                                            '(ch: shared Channel[')
         out += text.split('\n')
+    if made():
+        out += MADE_HELPERS.split('\n')
     out += _global_lines(prog)
     out += ['//iron:borrow', 'func main() {']
     # the function values the first thread binds before anything else
@@ -1243,10 +1276,33 @@ def render(prog):
             elif k == 'awaitr':
                 out.append(pad + f'val {s[2]} = await {s[1]}')
             elif k == 'pfor':
+                # `--wrapped` (#2301): the loop is written in a lambda that
+                # is called at once, or in a task that is awaited at once.
+                # The first thread waits for it either way: the run, its
+                # races and the documented verdict are those of the loop
+                # written as a statement.
+                wrap = None
+                # (not with a plain list in the program: a closure and a
+                # task may only borrow one, E0328)
+                if wrapped() and not any(x[0] == 'decl' and x[1] == 'pair'
+                                         for x in _walk(prog.body)):
+                    uid[0] += 1
+                    wrap = ('lambda', f'pwrap{uid[0]}') if uid[0] % 2 else ('task', f'pwrap{uid[0]}')
+                    out.append(pad + (f'val {wrap[1]} = func() {{' if wrap[0] == 'lambda'
+                                      else f'val {wrap[1]} = spawn("{wrap[1]}") {{'))
+                    pad += '    '
+                    ind += 1
                 out.append(pad + (f'for {s[3]} in {s[2]} parallel {{' if len(s) > 2
                                   else 'for q in range(2) parallel {'))
                 block(s[1], ind + 1, depth, True)
                 out.append(pad + '}')
+                if wrap:
+                    ind -= 1
+                    pad = pad[4:]
+                    if wrap[0] == 'task':
+                        out.append(pad + '    return 0')
+                    out.append(pad + '}')
+                    out.append(pad + (f'{wrap[1]}()' if wrap[0] == 'lambda' else f'await {wrap[1]}'))
             elif k == 'sendk':
                 out.append(pad + f'{s[1]}.send({KW[s[3]][1].format(c=s[2])})')
             elif k == 'await':
@@ -1372,6 +1428,9 @@ class _Task:
         self.last = None
         self.done = False
         self.locks = frozenset()
+        # the turns of parallel `for` loops this thread runs in: one run of
+        # a loop -> which of its turns. A task started in a turn is in it.
+        self.turns = {}
 
 
 class Event:
@@ -1477,6 +1536,7 @@ class Run:
                 yield from self._access(task, s, env)
             elif k in ('spawn', 'spawnr'):
                 child = _Task(len(self.tasks))
+                child.turns = dict(task.turns)
                 self.tasks.append(child)
                 e = self._event(task, s, what='spawn')
                 child.last = e.id
@@ -1513,8 +1573,11 @@ class Run:
             elif k == 'pfor':
                 # two turns on two threads, both over before the loop is
                 kids = []
-                for _ in range(2):
+                self.loops = getattr(self, 'loops', 0) + 1
+                for turn_no in range(2):
                     child = _Task(len(self.tasks))
+                    child.turns = dict(task.turns)
+                    child.turns[self.loops] = turn_no
                     self.tasks.append(child)
                     child.last = self._event(task, s, what='spawn').id
                     turn = dict(env)
@@ -1556,6 +1619,7 @@ class Run:
                 # a callee starts a task nobody joins, which takes one
                 # handle from the channel and writes through it
                 child = _Task(len(self.tasks))
+                child.turns = dict(task.turns)
                 child.idle = True
                 self.tasks.append(child)
                 child.last = self._event(task, s, what='spawn').id
@@ -1609,6 +1673,7 @@ class Run:
                 task.locks = held
             elif kind == 'kdetach':
                 child = _Task(len(self.tasks))
+                child.turns = dict(task.turns)
                 self.tasks.append(child)
                 child.last = self._event(task, s, what='spawn').id
 
@@ -1644,6 +1709,7 @@ class Run:
             task.locks = held
         elif form == 'detach':
             child = _Task(len(self.tasks))
+            child.turns = dict(task.turns)
             self.tasks.append(child)
             e = self._event(task, s, what='spawn')
             child.last = e.id
@@ -1715,15 +1781,22 @@ class Run:
         return out
 
 
-def races(prog, lines=None):
+def races(prog, lines=None, turns=False):
     """The data races of PROG as [(line, line, how)], without repeats; `how`
     names the two ways the place was reached, the task-side one last when
-    one side is the first thread."""
+    one side is the first thread. With TURNS, only the races between two
+    turns of one parallel `for` (the tasks a turn starts are in the turn):
+    what a build with no marker and no `--borrow-check` rejects (#2216)."""
     seen, out = set(), []
     prog, lines = model_view(prog, lines)
-    for a, b in Run(prog, lines).races():
+    run = Run(prog, lines)
+    for a, b in run.races():
         if a.tid > b.tid:
             a, b = b, a
+        if turns:
+            ta, tb = run.tasks[a.tid].turns, run.tasks[b.tid].turns
+            if not any(k in tb and tb[k] != v for k, v in ta.items()):
+                continue
         key = (a.line, b.line, f'{a.form}/{b.form}' + ('' if a.tid == 0 else ' (two tasks)'))
         if key not in seen:
             seen.add(key)

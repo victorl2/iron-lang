@@ -1,0 +1,12 @@
+-- A parallel `for` written in a lambda was never checked for writes of
+-- outer bindings (#2301): `E0208`, as for the same loop in a function.
+func main() {
+    var total = 0
+    val run = func() {
+        for i in range(100000) parallel {
+            total = total + 1
+        }
+    }
+    run()
+    println("{total}")
+}

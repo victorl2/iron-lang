@@ -1,0 +1,35 @@
+-- #2354: a task a turn starts and awaits calls a method that changes a
+-- part of the object every turn holds. The receiver `cell.inner` is not a
+-- handle and not the binding's own storage, so neither list of writes the
+-- comparison of turns reads had it, and the loop was accepted in every
+-- mode (ThreadSanitizer: a data race in each run). `cell.inner.v = 3` in
+-- the same place was already this error.
+object Inner {
+    var v: Int
+    init() {
+        self.v = 0
+    }
+    func bump() {
+        self.v += 1
+    }
+}
+
+object Cell {
+    var inner: Inner
+    init() {
+        self.inner = Inner()
+    }
+}
+
+//iron:borrow
+func main() {
+    val cell = shared Cell()
+    for q in range(2) parallel {
+        val t = spawn("t") {
+            cell.inner.bump()
+            return 0
+        }
+        await t
+    }
+    println("{cell.inner.v}")
+}

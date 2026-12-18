@@ -1,0 +1,1 @@
+error[E0379]: every turn of the parallel `for` holds `cell`, and a turn may write the `shared Cell` it shares while another turn uses it

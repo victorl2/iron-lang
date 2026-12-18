@@ -1,0 +1,13 @@
+-- A parallel `for` in a lambda that a turn of another parallel `for`
+-- makes: the bindings of the turn are outer to the inner loop (#2301).
+func main() {
+    for k in range(4) parallel {
+        var count = 0
+        val fill = func() {
+            for i in range(100000) parallel {
+                count = count + 1
+            }
+        }
+        fill()
+    }
+}

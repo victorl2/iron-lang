@@ -250,7 +250,7 @@ tests/integration/v4/regressions/iface_list_field_read_through_pointer.iron | E0
 tests/integration/v4/regressions/iface_list_param_new_impl.iron | E0377 | correct-rejection
 tests/integration/v4/regressions/nocopy_capture_stdlib.iron | E0374 | raw-memory
 tests/integration/v4/regressions/ownership_leaks.iron | E0374 | raw-memory
-tests/integration/v4/regressions/parallel_for_static_calls.iron | E0379 | over-rejection
+tests/integration/v4/regressions/parallel_for_own_objects.iron | E0379 | over-rejection
 tests/integration/v4/regressions/ptr_of_storage.iron | E0374 | raw-memory
 tests/integration/v4/regressions/ptr_offset_diff.iron | E0374 | raw-memory
 tests/integration/v4/regressions/spawn_var_after_await.iron | E0379 | correct-rejection

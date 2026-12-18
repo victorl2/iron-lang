@@ -1,0 +1,29 @@
+-- #2216: no marker here and no `--borrow-check`. The handle the
+-- turn writes through is a binding of its own, and the function that gave
+-- it read a global: every turn gets the same object. A turn that could
+-- only hold objects it made is accepted by a default build
+-- (integration/v4/regressions/parallel_for_own_objects.iron); this one
+-- can hold another, so the comparison of turns is an error here too.
+object Ledger {
+    var entries: [Int]
+    init() {
+        self.entries = []
+    }
+    func add(x: Int) {
+        self.entries.push(x)
+    }
+}
+
+val BOOK = shared Ledger()
+
+func book() -> shared Ledger {
+    return BOOK
+}
+
+func main() {
+    for i in range(100000) parallel {
+        var l = book()
+        l.add(i)
+    }
+    println("{BOOK.entries.len()}")
+}
