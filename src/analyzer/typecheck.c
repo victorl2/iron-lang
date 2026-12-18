@@ -8984,7 +8984,7 @@ static bool runtime_resource_object(const Iron_Type *t) {
     if (!t || t->kind != IRON_TYPE_OBJECT || !t->object.decl || !t->object.decl->name) return false;
     static const char *const names[] = {
         "Box", "Mutex", "MutexGuard", "RWLock", "RWReadGuard", "RWWriteGuard",
-        "Channel", "FileHandle", "Arena", "StringBuilder",
+        "Channel", "Arena", "StringBuilder",
     };
     for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++)
         if (strcmp(t->object.decl->name, names[i]) == 0) return true;

@@ -4745,7 +4745,9 @@ A `take()` that cannot be written is `E0338`:
   `var`, a field of `self` in a `readonly` or `pure` method, a `val`
   global;
 - on a `Mutex`, an `RwLock`, a channel or another resource of the
-  runtime, optional or not: it stays where it was made;
+  runtime, optional or not: it stays where it was made (a
+  `FileHandle` is not one of them: it moves as any `nocopy` object
+  does);
 - on a binding that views a value owned elsewhere: a `for` variable, a
   `match` payload, a binding narrowed by `is`, `self`, a part of
   a destructuring `val`;
