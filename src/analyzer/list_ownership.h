@@ -38,6 +38,13 @@ Iron_Param *iron_lent_parameter(Iron_Node *value);
 bool iron_report_lent_use(Iron_Arena *arena, Iron_DiagList *diags, Iron_Node *value,
                           const char *operation, const char *effect);
 
+/* The decided way to keep a nocopy value handed to a function (#2299): the
+ * parameter is a `shared` handle. `name` is the parameter, `param_type` its
+ * declared type and `part` the nocopy part of that type. Arena text. */
+const char *iron_keep_through_shared_help(Iron_Arena *arena, const char *name,
+                                          const struct Iron_Type *param_type,
+                                          const struct Iron_Type *part);
+
 /* A dynamic list is never duplicated implicitly (#174). Where a list gets a
  * new owner (a binding initializer, an assignment, a constructor argument
  * that becomes a field, a list element, a push / insert / set argument, or

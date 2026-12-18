@@ -1,0 +1,1 @@
+a nocopy value is never copied: to keep it, declare the parameter `j: shared Journal`

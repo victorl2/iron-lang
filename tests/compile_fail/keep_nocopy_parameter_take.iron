@@ -1,0 +1,19 @@
+-- A function or an init cannot keep a nocopy argument: a parameter is lent
+-- by the caller, so take() of it is an error too (#2299). Its help names
+-- the `shared` form, not copy(), which is an error for a nocopy value.
+nocopy object Journal {
+    val lines: Int
+    drop { println("drop {self.lines}") }
+}
+
+object Reader {
+    val j: Journal
+    init(j: Journal) {
+        self.j = j.take()
+    }
+}
+
+func main() {
+    val r = Reader(Journal(1))
+    println("{r.j.lines}")
+}

@@ -305,10 +305,37 @@ bool iron_report_lent_use(Iron_Arena *arena, Iron_DiagList *diags, Iron_Node *va
     const Iron_Type *nc = iron_type_lent_part(t);
     const char *msg = iron_nocopy_message(arena, iron_ownership_expr(value, arena), t == nc,
                                           nc, operation, effect);
+    const Iron_Type *part = iron_type_nocopy_part(p->resolved_type);
+    const char *help = "read the parameter or lend it to another call; create a fresh value for a new owner";
+    if (part) {
+        char buf[512];
+        snprintf(buf, sizeof(buf), "read the parameter or lend it to another call; to keep it, %s",
+                 iron_keep_through_shared_help(arena, p->name, p->resolved_type, part));
+        help = iron_arena_strdup(arena, buf, strlen(buf));
+    }
     iron_diag_emit_labeled(diags, arena, IRON_DIAG_ERROR, IRON_ERR_COPY_OF_NOCOPY_TYPE,
-                           value->span, msg, NULL, p->span, "parameter lent by the caller", NULL,
-                           "read the parameter or lend it to another call; create a fresh value for a new owner");
+                           value->span, msg, NULL, p->span, "parameter lent by the caller", NULL, help);
     return true;
+}
+
+/* A nocopy value has one owner, and a parameter only borrows it: what a
+ * function keeps is a `shared` handle the caller hands in (#2299). The
+ * parameter of exactly the nocopy type is named with its new type; one
+ * that holds the part (an optional, a list, a tuple) names the part. */
+const char *iron_keep_through_shared_help(Iron_Arena *arena, const char *name,
+                                          const Iron_Type *param_type, const Iron_Type *part) {
+    char buf[384];
+    const char *tn = iron_type_to_string(part, arena);
+    const char *pretty = tn ? iron_generics_prettify(tn, arena) : NULL;
+    if (pretty) tn = pretty;
+    if (!tn) tn = "T";
+    if (param_type == part)
+        snprintf(buf, sizeof(buf), "declare the parameter `%s: shared %s` and hand in a `shared` "
+                 "handle, which drops the value when its last holder ends", name ? name : "x", tn);
+    else
+        snprintf(buf, sizeof(buf), "hold each %s behind a `shared` handle (`shared %s`) in the "
+                 "parameter's type and hand those in", tn, tn);
+    return iron_arena_strdup(arena, buf, strlen(buf));
 }
 
 /* A nocopy value (or one holding a nocopy field) that already has an

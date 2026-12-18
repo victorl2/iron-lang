@@ -1,0 +1,211 @@
+// A value that is never copied, kept by what it is handed to: the caller
+// makes it behind a `shared` handle and the keeper's parameter and field are
+// `shared T` (#2299). Each journal is dropped once, after its last holder.
+nocopy object Journal {
+    val name: String
+    var lines: Int
+    init(name: String) {
+        self.name = name
+        self.lines = 0
+    }
+    func write(n: Int) {
+        self.lines += n
+    }
+    drop {
+        println("close {self.name} after {self.lines} lines")
+    }
+}
+
+object Reader {
+    val j: shared Journal
+    init(j: shared Journal) {
+        self.j = j
+    }
+    readonly func count() -> Int {
+        return self.j.lines
+    }
+}
+
+// A keeper with its own drop holds the handle too.
+nocopy object Session {
+    val id: Int
+    val j: shared Journal
+    init(id: Int, j: shared Journal) {
+        self.id = id
+        self.j = j
+    }
+    drop {
+        println("end session {self.id}")
+    }
+}
+
+interface Source {
+    readonly func total() -> Int
+}
+
+object JournalSource impl Source {
+    val j: shared Journal
+    init(j: shared Journal) {
+        self.j = j
+    }
+    readonly func total() -> Int {
+        return self.j.lines
+    }
+}
+
+object Wrap[T] {
+    val item: shared T
+    init(item: shared T) {
+        self.item = item
+    }
+}
+
+object Registry {
+    var all: [shared Journal]
+    var last: shared Journal?
+    var by_name: Map[String, shared Journal]
+    init() {
+        self.all = []
+        self.last = null
+        self.by_name = Map()
+    }
+}
+
+// A plain function keeps the handle in a `var` parameter.
+func register(var r: Registry, j: shared Journal) {
+    r.all.push(j)
+    r.last = j
+    r.by_name.put(j.name, j)
+}
+
+func open(name: String) -> Result[shared Journal, String] {
+    if name == "" {
+        return Result.Err("no name")
+    }
+    return Result.Ok(shared Journal(name))
+}
+
+func reader_for(name: String) -> Result[Reader, String] {
+    val j = try open(name)
+    return Result.Ok(Reader(j))
+}
+
+func session_for(id: Int, name: String) -> Result[Session, String] {
+    val j = try open(name)
+    return Result.Ok(Session(id, j))
+}
+
+func counter(j: shared Journal) -> func() -> Int {
+    return func() -> Int { return j.lines }
+}
+
+func step_one() {
+    println("-- two readers over one handle")
+    val j = shared Journal("trades")
+    val a = Reader(j)
+    val b = Reader(j)
+    j.write(3)
+    println("{a.count()} {b.count()}")
+    val readers = [Reader(j), Reader(j)]
+    j.write(2)
+    println("{readers.len()} {readers[1].count()}")
+}
+
+func step_two() {
+    println("-- through a Result")
+    match reader_for("quotes") {
+        Result.Ok(r) -> {
+            r.j.write(4)
+            println("reader {r.count()}")
+        }
+        Result.Err(e) -> println("error {e}")
+    }
+    match reader_for("") {
+        Result.Ok(r) -> println("reader {r.count()}")
+        Result.Err(e) -> println("error {e}")
+    }
+    val j = open("fills").expect("opened")
+    j.write(1)
+    println("fills {j.lines}")
+}
+
+func step_three() {
+    println("-- kept by a function")
+    var r = Registry()
+    val j = shared Journal("orders")
+    register(r, j)
+    j.write(7)
+    val found = r.by_name.get("orders")
+    if found != null {
+        println("{r.all.len()} {r.all[0].lines} {found.lines}")
+    }
+    if r.last != null {
+        println("last kept")
+    }
+}
+
+func step_four() {
+    println("-- a local made shared at the call")
+    var j = Journal("audit")
+    j.write(2)
+    val r = Reader(shared j.take())
+    println("reader {r.count()}")
+}
+
+func step_five() {
+    println("-- a keeper with its own drop")
+    match session_for(9, "risk") {
+        Result.Ok(s) -> {
+            s.j.write(5)
+            println("session {s.id} {s.j.lines}")
+        }
+        Result.Err(e) -> println("error {e}")
+    }
+}
+
+func step_six() {
+    println("-- a closure, an interface, a generic")
+    val j = shared Journal("ticks")
+    val f = counter(j)
+    val sources: [Source] = [JournalSource(j), JournalSource(j)]
+    val w = Wrap[Journal](j)
+    w.item.write(6)
+    println("{f()} {sources[0].total() + sources[1].total()} {w.item.lines}")
+}
+
+object Gate {
+    val m: shared Mutex[Int]
+    val c: shared Channel[Int]
+    init(m: shared Mutex[Int], c: shared Channel[Int]) {
+        self.m = m
+        self.c = c
+    }
+    readonly func pass(n: Int) {
+        val g = self.m.lock()
+        g.set(g.get() + n)
+        self.c.send(n)
+    }
+}
+
+func step_seven() {
+    println("-- runtime resources made shared")
+    val m = shared Mutex(0)
+    val c: shared Channel[Int] = shared Channel(4)
+    val a = Gate(m, c)
+    val b = Gate(m, c)
+    a.pass(2)
+    b.pass(3)
+    val first: Int = c.recv()
+    val second: Int = c.recv()
+    println("{m.lock().get()} {first} {second}")
+}
+
+func main() {
+    step_one()
+    step_two()
+    step_three()
+    step_four()
+    step_five()
+    step_six()
+    step_seven()
+}

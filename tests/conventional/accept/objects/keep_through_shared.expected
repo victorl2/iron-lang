@@ -1,0 +1,26 @@
+-- two readers over one handle
+3 3
+2 5
+close trades after 5 lines
+-- through a Result
+reader 4
+close quotes after 4 lines
+error no name
+fills 1
+close fills after 1 lines
+-- kept by a function
+1 7 7
+last kept
+close orders after 7 lines
+-- a local made shared at the call
+reader 2
+close audit after 2 lines
+-- a keeper with its own drop
+session 9 5
+end session 9
+close risk after 5 lines
+-- a closure, an interface, a generic
+6 12 6
+close ticks after 6 lines
+-- runtime resources made shared
+5 2 3

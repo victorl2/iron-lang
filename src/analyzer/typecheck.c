@@ -9333,10 +9333,21 @@ static Iron_Type *check_value_take(TypeCtx *ctx, Iron_MethodCallExpr *mc, Iron_T
         return recv_t;
     }
     if (sym && sym->sym_kind == IRON_SYM_PARAM) {
-        char help[320];
-        snprintf(help, sizeof(help), "write %s.copy() for a value of your own; a `var` parameter "
-                 "of an optional type (`var %s: T?`) can be taken from, and the caller's place "
-                 "keeps null", id->name, id->name);
+        char help[768];
+        const Iron_Param *pd = d && d->kind == IRON_NODE_PARAM ? (const Iron_Param *)d : NULL;
+        const Iron_Type *part = pd ? iron_type_nocopy_part(pd->resolved_type) : NULL;
+        if (part)
+            /* copy() of a nocopy value is itself an error (E0286): name
+             * the form a function keeps such a value in (#2299). */
+            snprintf(help, sizeof(help), "a nocopy value is never copied: to keep it, %s; a `var` "
+                     "parameter of an optional type (`var %s: T?`) can be taken from, and the "
+                     "caller's place keeps null",
+                     iron_keep_through_shared_help(ctx->arena, id->name, pd->resolved_type, part),
+                     id->name);
+        else
+            snprintf(help, sizeof(help), "write %s.copy() for a value of your own; a `var` parameter "
+                     "of an optional type (`var %s: T?`) can be taken from, and the caller's place "
+                     "keeps null", id->name, id->name);
         take_source_error(ctx, mc, "a parameter is lent by the caller, which still owns the value and drops it",
                           iron_arena_strdup(ctx->arena, help, strlen(help)));
         return recv_t;

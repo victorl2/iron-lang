@@ -1,0 +1,19 @@
+-- A parameter that holds a nocopy value (an optional one) is lent as well:
+-- to keep it, the value is held behind a `shared` handle (#2299).
+nocopy object Journal {
+    val lines: Int
+}
+
+object Book {
+    val j: Journal?
+    init(j: Journal?) {
+        self.j = j
+    }
+}
+
+func main() {
+    val b = Book(Journal(1))
+    if b.j != null {
+        println("kept")
+    }
+}
