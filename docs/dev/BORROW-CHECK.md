@@ -5406,6 +5406,34 @@ place (`iron_match_held_in`) and stops the program
 (`iron_take_held_panic`, `take_in_use`) instead of letting the reader go
 on with freed memory. With the checker on the same programs are E0377.
 
+**A part that nothing keeps (#2320).** The same registry answers for the
+parts of a lent interface value that the keep of #2032 cannot keep: an
+object with a `drop` block, a lock, a channel, held by value. The
+operation reads the key of its hold, a copy of the bytes, so replacing
+such a part where the value lies ran its `drop` block under the reader.
+Parking the part would change when a `drop` block runs, so the program
+stops, as it does for a buffer that would be freed. `iron_lent_guard(key,
+addr, size)` records the bytes the copy was made from (the place of a
+`$match_hold` of an interface value; the element in the array of its
+implementor for a held element of a list of interface values and for a
+round of a `for` loop that copies the element by value). A guard counts
+while the hold with its key is armed, ends with it (`iron_match_unhold`)
+and follows the value where the holds do (`iron_match_moved_slow`,
+`_shifted_slow`, `_reversed_slow`, and `IRON_LENT_GUARD_MOVED` where a
+list of interface values moves an element inside an array). The stops:
+`IRON_LENT_GUARD_CHECK` at the head of the drop glue of an object with a
+`drop` block and of the destroy of a lock or a channel
+(`iron_lent_guarded_panic`, `part_in_use`); `iron_match_moved_slow` when
+bytes that are only a part of a guarded value are copied out to be
+released (an element of an array of fixed size that is assigned);
+`iron_match_held_in`, so `take()`, `pop()` and `remove()` stop with their
+own panic. A variant kept behind a pointer is not copied when the
+interface can hold such a part (`emit_iface_lent_takes`), is read where
+it is and lies outside the guarded bytes. Not covered: a value kept with
+`$lent_pin` (an object or a tuple lent by value that holds such a part),
+which has no place operand. Fixtures:
+`tests/integration/operand_kept/released_*.iron`.
+
 **The gate** (`tests/integration/take_place`, `test_take_place_gate`):
 each case is one program written three ways, `P.take()`, `P = null` and
 `wipe(P)` for a `func wipe(var p: T?)` the program declares. The three

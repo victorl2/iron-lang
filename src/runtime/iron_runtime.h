@@ -315,6 +315,54 @@ void   iron_element_held_panic(const char *op);
             iron_match_held_in((const void *)(place), (size)))                      \
             iron_element_held_panic(op);                                            \
     } while (0)
+/* A part of a held value that nothing keeps (#2320). An operation that is
+ * lent a value reads a copy of its bytes (the key of its hold), and what
+ * the value owns is retained or pinned from that copy (#2032). A part
+ * whose release runs code or gives a resource back (an object with a
+ * `drop` block, a lock, a channel) cannot be kept that way: there is one
+ * of it, and its release cannot be put off without changing when a `drop`
+ * block runs. So the bytes the copy was made from are guarded while the
+ * hold is armed: releasing such a part there, or moving it out, stops the
+ * program (iron_lent_guarded_panic; `take()`, `pop()` and `remove()` stop
+ * with their own panic). The checks are written where a value of a type
+ * that is or holds such a part is released or moved, and ask whether its
+ * bytes are a part of guarded ones (iron_lent_guarded_in): bytes that hold
+ * the whole of a guarded value are not, since replacing the whole value
+ * parks it as before. The guard ends with the hold.
+ * `key` is the key of the hold; iron_match_unhold ends its guards. */
+extern _Atomic uint64_t iron_lent_guard_count;
+void   iron_lent_guard(const void *key, const void *addr, size_t size);
+/* The same for an object a list of interface values keeps in the array of
+ * its implementor, which an operation or a round of a `for` loop reads a
+ * copy of: any byte of it counts, also when the part is all of it. */
+void   iron_lent_guard_object(const void *key, const void *addr, size_t size);
+void   iron_lent_unguard(const void *key);
+bool   iron_lent_guarded_in(const void *place, size_t size);
+void   iron_lent_guarded_panic(void);
+void   iron_lent_guard_moved_slow(const void *from, const void *to, size_t size);
+#define IRON_LENT_GUARD_CHECK(place, size)                                          \
+    do {                                                                            \
+        if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) &&   \
+            iron_lent_guarded_in((const void *)(place), (size)))                    \
+            iron_lent_guarded_panic();                                              \
+    } while (0)
+#define IRON_LENT_TAKE_CHECK(place, size)                                           \
+    do {                                                                            \
+        if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) &&   \
+            iron_lent_guarded_in((const void *)(place), (size)))                    \
+            iron_take_held_panic();                                                 \
+    } while (0)
+#define IRON_LENT_HANDOUT_CHECK(place, size, op)                                    \
+    do {                                                                            \
+        if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) &&   \
+            iron_lent_guarded_in((const void *)(place), (size)))                    \
+            iron_element_held_panic(op);                                            \
+    } while (0)
+#define IRON_LENT_GUARD_MOVED(from, to, size)                                       \
+    do {                                                                            \
+        if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed))     \
+            iron_lent_guard_moved_slow((const void *)(from), (const void *)(to), (size)); \
+    } while (0)
 /* Apply platform allocator defaults before the runtime starts threads. */
 void   iron_allocator_init(void);
 void  *iron_mem_copy(void *dst, const void *src, size_t n);

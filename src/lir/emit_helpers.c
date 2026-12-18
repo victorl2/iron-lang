@@ -1307,12 +1307,14 @@ void emit_ensure_mutex(EmitCtx *ctx, const Iron_Type *elem_type) {
             "%s"
             "}\n"
             "static void Iron_Mutex_%s_destroy(Iron_Mutex **m) {\n"
+            "    if (m && *m) IRON_LENT_GUARD_CHECK(m, sizeof(*m));\n"
             "    if (m && *m) { Iron_mutex_destroy_with(*m, Iron_Mutex_%s_elem_drop); *m = NULL; }\n"
             "}\n",
             esc, elem_c, elem_c, drop_v, esc, esc);
     } else {
         iron_strbuf_appendf(&ctx->lifted_funcs,
             "static void Iron_Mutex_%s_destroy(Iron_Mutex **m) {\n"
+            "    if (m && *m) IRON_LENT_GUARD_CHECK(m, sizeof(*m));\n"
             "    if (m && *m) { Iron_mutex_destroy(*m); *m = NULL; }\n"
             "}\n",
             esc);
@@ -1391,12 +1393,14 @@ void emit_ensure_channel(EmitCtx *ctx, const Iron_Type *elem_type) {
     if (*drop_v) {
         iron_strbuf_appendf(&ctx->lifted_funcs,
             "static void Iron_Channel_%s_destroy(Iron_Channel **ch) {\n"
+            "    if (ch && *ch) IRON_LENT_GUARD_CHECK(ch, sizeof(*ch));\n"
             "    if (ch && *ch) { Iron_channel_destroy_with(*ch, Iron_Channel_%s_elem_drop); *ch = NULL; }\n"
             "}\n\n",
             esc, esc);
     } else {
         iron_strbuf_appendf(&ctx->lifted_funcs,
             "static void Iron_Channel_%s_destroy(Iron_Channel **ch) {\n"
+            "    if (ch && *ch) IRON_LENT_GUARD_CHECK(ch, sizeof(*ch));\n"
             "    if (ch && *ch) { Iron_channel_destroy(*ch); *ch = NULL; }\n"
             "}\n\n",
             /* _destroy */ esc);
@@ -1452,6 +1456,7 @@ void emit_ensure_rwlock(EmitCtx *ctx, const Iron_Type *elem_type) {
         "    if (l) (void)IRON_ATOMIC_U64_FETCH_ADD_RELAXED(l->refs, 1);\n"
         "}\n"
         "static void Iron_RWLock_%s_destroy(%s **l) {\n"
+        "    if (l && *l) IRON_LENT_GUARD_CHECK(l, sizeof(*l));\n"
         "    if (l && *l && !iron_shared_release(&(*l)->refs)) { *l = NULL; return; }\n"
         "    if (l && *l) {\n"
         "%s"
@@ -2816,6 +2821,22 @@ static bool lent_fields_unkept(EmitCtx *ctx, struct Iron_ObjectDecl *od, const c
     return false;
 }
 
+bool emit_type_lent_unkept(EmitCtx *ctx, const Iron_Type *t) {
+    const char **seen = NULL;
+    bool unkept = lent_type_unkept(ctx, t, &seen, 0);
+    arrfree(seen);
+    return unkept;
+}
+
+bool emit_impl_lent_unkept(EmitCtx *ctx, const Iron_IfaceImpl *im) {
+    if (!im || !im->is_alive || !im->decl) return false;
+    if (im->decl->is_nocopy || od_has_lir_method(ctx, im->decl, "drop", NULL, 0)) return true;
+    const char **seen = NULL;
+    bool unkept = lent_fields_unkept(ctx, im->decl, &seen, 0);
+    arrfree(seen);
+    return unkept;
+}
+
 bool emit_iface_lent_takes(EmitCtx *ctx, const Iron_Type *it) {
     Iron_IfaceEntry *e = iface_entry_of(ctx, it);
     if (!e) return false;
@@ -3259,6 +3280,11 @@ void emit_ensure_drop(EmitCtx *ctx, const char *obj_c_name,
         if (od->name && build_drop_lir_name(od->name, lir_name, sizeof(lir_name))) {
             IronLIR_Func *lir_fn = emit_find_ir_func(ctx, lir_name);
             if (lir_fn) {
+                /* An operation that was given a copy of the bytes of this
+                 * object, inside a value it was lent, is still running:
+                 * the `drop` block does not run under it (#2320). */
+                iron_strbuf_appendf(&ctx->lifted_funcs,
+                    "    IRON_LENT_GUARD_CHECK(self, sizeof(*self));\n");
                 iron_strbuf_appendf(&ctx->lifted_funcs,
                     "    /* user drop body lowered: %s (Phase 24 DROP-01 / B4) */\n",
                     obj_c_name);

@@ -1,0 +1,45 @@
+-- #2320: the value is an element of a list of interface values. The list
+-- keeps the element in the array of its implementor and the callee reads
+-- a copy of it. An assignment that makes another element leave that array
+-- moves this one inside it: its guard follows, and replacing the `nocopy`
+-- object where the element went stops the program.
+nocopy object Token {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func read() -> Int { return self.n }
+    drop { println("drop {self.n}") }
+}
+interface Shape {
+    readonly func area() -> Int
+    func renew(i: Int)
+}
+object Dot impl Shape {
+    var n: Int
+    init(i: Int) { self.n = i }
+    readonly func area() -> Int { return self.n }
+    func renew(i: Int) { self.n = i }
+}
+object Small impl Shape {
+    var tok: Token
+    init(i: Int) { self.tok = Token(i) }
+    readonly func area() -> Int { return self.tok.read() }
+    func renew(i: Int) { self.tok = Token(i) }
+}
+func go(a: Shape, f: func() -> Void) -> Int {
+    f()
+    return a.area()
+}
+func main() {
+    var xs: [Shape] = []
+    xs.push(Small(1))
+    xs.push(Dot(7))
+    xs.push(Small(3))
+    println("{go(xs[0], func() { xs[2].renew(5) })} {xs[2].area()}")
+    val moved = go(xs[2], func() {
+        xs[0] = Dot(6)
+        println("before")
+        xs[2].renew(8)
+    })
+    println("{moved}")
+    println("not reached")
+}

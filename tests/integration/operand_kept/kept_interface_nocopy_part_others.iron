@@ -1,0 +1,77 @@
+-- #2320: an interface value that holds a `nocopy` object with a `drop`
+-- block is lent, and what is changed under the call is not that object:
+-- an element of an array of fixed size of plain objects the value holds
+-- is assigned, an element without such a part is taken out of a bounded
+-- vector it holds, and the object the value is a field of, which has a
+-- `drop` block of its own, is replaced as a whole (the value is parked
+-- for the callee). None of these releases a part the callee reads: the
+-- program is not stopped.
+nocopy object Token {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func read() -> Int { return self.n }
+    drop { println("drop {self.n}") }
+}
+interface Shape {
+    readonly func area() -> Int
+    func renew(i: Int)
+}
+interface Inner {
+    readonly func v() -> Int
+}
+object InDot impl Inner {
+    var n: Int
+    init(i: Int) { self.n = i }
+    readonly func v() -> Int { return self.n }
+}
+object Plain {
+    var s: String
+    init(i: Int) { self.s = "plain{i}" }
+}
+object Arrays impl Shape {
+    var tok: Token
+    var ps: [Plain; 2]
+    init(i: Int) {
+        self.tok = Token(i)
+        self.ps = [Plain(i), Plain(i)]
+    }
+    readonly func area() -> Int { return self.tok.read() * 1000 + self.ps[0].s.len() }
+    func renew(i: Int) { self.ps[0] = Plain(i) }
+}
+object Vectors impl Shape {
+    var tok: Token
+    var ps: [Inner; <=2]
+    init(i: Int) {
+        self.tok = Token(i)
+        self.ps = []
+        self.ps.push(InDot(i))
+        self.ps.push(InDot(i))
+    }
+    readonly func area() -> Int { return self.tok.read() * 1000 + self.ps.len() }
+    func renew(i: Int) {
+        val p = self.ps.pop()
+        println("popped {p.v()}")
+    }
+}
+object Frame {
+    var sh: Shape
+    var id: Int
+    init(i: Int) {
+        self.sh = Arrays(i)
+        self.id = i
+    }
+    drop { println("frame {self.id} dropped") }
+}
+func go(a: Shape, f: func() -> Void) -> Int {
+    f()
+    return a.area()
+}
+func main() {
+    var a: Shape = Arrays(1)
+    println("{go(a, func() { a.renew(555) })} now {a.area()}")
+    var v: Shape = Vectors(2)
+    println("{go(v, func() { v.renew(0) })} now {v.area()}")
+    var fr = Frame(3)
+    println("{go(fr.sh, func() { fr = Frame(4) })} now {fr.sh.area()}")
+    println("end")
+}

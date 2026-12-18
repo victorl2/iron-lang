@@ -1,0 +1,29 @@
+-- #2320: the part is an object that can be copied and has a `drop`
+-- block. The keep of a lent value copies nothing that runs code, so the
+-- callee reads the bytes of the caller's object: replacing it under the
+-- callee stops the program before the `drop` block runs.
+interface Shape {
+    readonly func area() -> Int
+    func renew(i: Int)
+}
+object Res {
+    var n: Int
+    init(i: Int) { self.n = i }
+    drop { println("drop {self.n}") }
+}
+object Holder impl Shape {
+    var r: Res
+    init(i: Int) { self.r = Res(i) }
+    readonly func area() -> Int { return self.r.n }
+    func renew(i: Int) { self.r = Res(i) }
+}
+func go(a: Shape, f: func() -> Void) -> Int {
+    f()
+    return a.area()
+}
+func main() {
+    var sh: Shape = Holder(1)
+    println("before")
+    println("{go(sh, func() { sh.renew(3) })}")
+    println("not reached")
+}

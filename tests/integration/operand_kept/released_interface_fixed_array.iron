@@ -1,0 +1,36 @@
+-- #2320: the `nocopy` object is an element of an array of fixed size the
+-- implementor holds. The element an assignment replaces is released from
+-- a copy of it, after the store: the program stops where the copy is
+-- made, before anything of the element is released.
+nocopy object Token {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func read() -> Int { return self.n }
+    drop { println("drop {self.n}") }
+}
+interface Shape {
+    readonly func area() -> Int
+    func renew(i: Int)
+}
+object Dot impl Shape {
+    var n: Int
+    init(i: Int) { self.n = i }
+    readonly func area() -> Int { return self.n }
+    func renew(i: Int) { self.n = i }
+}
+object Small impl Shape {
+    var ts: [Token; 2]
+    init(i: Int) { self.ts = [Token(i), Token(i + 1)] }
+    readonly func area() -> Int { return self.ts[0].read() }
+    func renew(i: Int) { self.ts[0] = Token(i) }
+}
+func go(a: Shape, f: func() -> Void) -> Int {
+    f()
+    return a.area()
+}
+func main() {
+    var sh: Shape = Small(1)
+    println("before")
+    println("{go(sh, func() { sh.renew(3) })}")
+    println("not reached")
+}

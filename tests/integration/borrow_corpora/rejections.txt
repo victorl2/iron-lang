@@ -121,6 +121,7 @@ tests/integration/operand_kept/handed_out_for_remove.iron | E0377 | correct-reje
 tests/integration/operand_kept/handed_out_lent_pop_field.iron | E0377 | correct-rejection
 tests/integration/operand_kept/handed_out_lent_remove_kept.iron | E0377 | correct-rejection
 tests/integration/operand_kept/handed_out_match_pop.iron | E0377 | correct-rejection
+tests/integration/operand_kept/handed_out_released_pop_part.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_address_operands.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_callee_list_element.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_callee_strings.iron | E0377 | correct-rejection
@@ -141,6 +142,8 @@ tests/integration/operand_kept/kept_interface_list_element_in_place.iron | E0377
 tests/integration/operand_kept/kept_interface_list_element_method.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_interface_list_element_nested.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_interface_nested.iron | E0377 | correct-rejection
+tests/integration/operand_kept/kept_interface_nocopy_part.iron | E0377 | correct-rejection
+tests/integration/operand_kept/kept_interface_nocopy_part_others.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_interface_values.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_interface_variant_size.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_lent_parts.iron | E0377 | correct-rejection
@@ -149,6 +152,15 @@ tests/integration/operand_kept/kept_operators.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_parts_values.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_stage_elements.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_string_argument.iron | E0377 | correct-rejection
+tests/integration/operand_kept/released_interface_drop_part.iron | E0377 | correct-rejection
+tests/integration/operand_kept/released_interface_field.iron | E0377 | correct-rejection
+tests/integration/operand_kept/released_interface_fixed_array.iron | E0377 | correct-rejection
+tests/integration/operand_kept/released_interface_list_element.iron | E0377 | correct-rejection
+tests/integration/operand_kept/released_interface_list_element_large.iron | E0377 | correct-rejection
+tests/integration/operand_kept/released_interface_lock_in_object.iron | E0377 | correct-rejection
+tests/integration/operand_kept/released_interface_nested_object.iron | E0377 | correct-rejection
+tests/integration/operand_kept/released_interface_nocopy_part.iron | E0377 | correct-rejection
+tests/integration/operand_kept/released_interface_take.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_address_lent_element.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_address_list_method.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_address_receiver_element.iron | E0377 | correct-rejection

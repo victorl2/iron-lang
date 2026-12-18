@@ -6,7 +6,8 @@
 -- variable. Such a value is lent where the caller keeps it, as before: the
 -- callee reads the token that is there, and each token is dropped once,
 -- never before it was last read. (A small variant that holds a `nocopy`
--- object is lent by its bytes and is not written here: #2320.)
+-- object is lent by its bytes: replacing the object there stops the
+-- program, released_interface_nocopy_part, #2320.)
 nocopy object Token {
     var n: Int
     init(n: Int) { self.n = n }

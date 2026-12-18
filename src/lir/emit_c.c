@@ -2344,6 +2344,64 @@ static int emit_count_uses(IronLIR_Func *fn, IronLIR_ValueId v) {
  * (emit_note_held_elements, emit_split_element_read), and the third
  * operand marks the hold as one of this kind: hir_to_lir.c stored the
  * value the operation is given in the key and gives it the key's bytes. */
+/* The guard of an element of a list of interface values that an
+ * operation, or a round of a `for` loop, reads a copy of (#2320,
+ * iron_lent_guard): the element where the list keeps it, in the array of
+ * its implementor, for each implementor that is or holds a part the keep
+ * of a lent value does not keep (emit_impl_lent_unkept). `key` is the key
+ * of the hold on the element. With `inline_only`, only the implementors
+ * the read copies by value: one kept in its column is read where it is,
+ * or through a copy that is made again when a method changed the element
+ * (IRON_ROUND_REFRESH). Nothing is written for an interface with no such
+ * implementor. */
+static void emit_lent_guard_element(Iron_StrBuf *sb, EmitCtx *ctx, IronLIR_Func *fn,
+                                    const Iron_Type *it, IronLIR_ValueId list,
+                                    IronLIR_ValueId index, IronLIR_ValueId key, bool inline_only,
+                                    int ind) {
+    Iron_IfaceEntry *e = it && it->kind == IRON_TYPE_INTERFACE && it->interface.decl
+                         ? iron_iface_lookup(ctx->iface_reg, it->interface.decl->name) : NULL;
+    if (!e) return;
+    const char *ic = emit_type_to_c((Iron_Type *)it, ctx);
+    Iron_StrBuf arms = iron_strbuf_create(128);
+    Iron_StrBuf ls = iron_strbuf_create(64), xs = iron_strbuf_create(64), ks = iron_strbuf_create(64);
+    emit_expr_to_buf(&ls, list, fn, ctx, ctx->current_block_id, 0);
+    emit_expr_to_buf(&xs, index, fn, ctx, ctx->current_block_id, 0);
+    emit_receiver_addr(&ks, fn, ctx, key, ctx->current_block_id);
+    for (int j = 0; j < e->impl_count; j++) {
+        Iron_IfaceImpl *im = &e->impls[j];
+        if (!emit_impl_lent_unkept(ctx, im)) continue;
+        if (inline_only && iface_variant_is_indirect(ctx, ic, im->type_name)) continue;
+        /* Kept whole in the array of its implementor: a reduced object
+         * and one kept field by field own nothing that is released. */
+        char soa_key[768];
+        snprintf(soa_key, sizeof(soa_key), "%s:%s", ic, im->type_name);
+        if ((ctx->soa_types && shgeti(ctx->soa_types, soa_key) >= 0) ||
+            emit_split_impl_is_reduced(ctx, ic, im->type_name))
+            continue;
+        const char *ln = emit_c_lower_user_identifier(im->type_name, ctx->arena);
+        for (int k = 0; k < ind + 1; k++) iron_strbuf_appendf(&arms, "    ");
+        iron_strbuf_appendf(&arms,
+            "case %d: iron_lent_guard_object((const void *)%s, (const void *)&(%s).%s_items[(%s)._order[%s].idx], "
+            "sizeof((%s).%s_items[0])); break;\n",
+            im->tag, iron_strbuf_get(&ks), iron_strbuf_get(&ls), ln, iron_strbuf_get(&ls),
+            iron_strbuf_get(&xs), iron_strbuf_get(&ls), ln);
+    }
+    if (arms.len > 0) {
+        emit_split_note_order_use(ctx, ic);
+        emit_indent(sb, ind);
+        iron_strbuf_appendf(sb, "switch ((%s)._order[%s].tag) {\n%s", iron_strbuf_get(&ls),
+                            iron_strbuf_get(&xs), iron_strbuf_get(&arms));
+        emit_indent(sb, ind + 1);
+        iron_strbuf_appendf(sb, "default: break;\n");
+        emit_indent(sb, ind);
+        iron_strbuf_appendf(sb, "}\n");
+    }
+    iron_strbuf_free(&arms);
+    iron_strbuf_free(&ls);
+    iron_strbuf_free(&xs);
+    iron_strbuf_free(&ks);
+}
+
 static IronLIR_Instr *emit_held_split_element(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_ValueId key) {
     ptrdiff_t at = ctx->held_split_keys ? hmgeti(ctx->held_split_keys, key) : -1;
     return at >= 0 ? emit_def_instr(fn, ctx->held_split_keys[at].value) : NULL;
@@ -2835,12 +2893,21 @@ static bool emit_bvec_method(Iron_StrBuf *sb, IronLIR_Instr *instr,
      * takes its holds along, and one that is handed out may not be held
      * (#2045). `reverse()` is #2020. */
     bool held_places = iron_type_stores_held_place(bt->array.elem);
+    /* An element that is or holds a part the keep of a lent value does not
+     * keep, in a vector inside a value an operation was given a copy of:
+     * handing it out is the same move (#2320). */
+    bool lent_part = emit_type_lent_unkept(ctx, bt->array.elem);
     if (strcmp(m, "pop") == 0) {
         iron_strbuf_appendf(sb,
             "if (_bv->len <= 0) iron_panic_bvec_oob(IRON_SITE, -1, _bv->len);\n");
         emit_indent(sb, ind + 1);
         if (held_places) {
             iron_strbuf_appendf(sb, "IRON_HANDOUT_CHECK(&_bv->data[_bv->len - 1], sizeof(%s), "
+                                    "\"pop\");\n", elem_c);
+            emit_indent(sb, ind + 1);
+        }
+        if (lent_part) {
+            iron_strbuf_appendf(sb, "IRON_LENT_HANDOUT_CHECK(&_bv->data[_bv->len - 1], sizeof(%s), "
                                     "\"pop\");\n", elem_c);
             emit_indent(sb, ind + 1);
         }
@@ -2885,6 +2952,11 @@ iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK_IN(&_bv->data[_bv->len - 1], sizeof
         if (held_places) {
             emit_indent(sb, ind + 1);
             iron_strbuf_appendf(sb, "IRON_HANDOUT_CHECK(&_bv->data[_bi], sizeof(%s), "
+                                    "\"remove\");\n", elem_c);
+        }
+        if (lent_part) {
+            emit_indent(sb, ind + 1);
+            iron_strbuf_appendf(sb, "IRON_LENT_HANDOUT_CHECK(&_bv->data[_bi], sizeof(%s), "
                                     "\"remove\");\n", elem_c);
         }
         emit_indent(sb, ind + 1);
@@ -7066,6 +7138,14 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 iron_strbuf_appendf(sb, "IRON_TAKE_CHECK(");
                 emit_receiver_addr(sb, fn, ctx, tv, ctx->current_block_id);
                 iron_strbuf_appendf(sb, ", sizeof(%s));\n", emit_type_to_c(tt, ctx));
+                /* Nor is it a part, which nothing keeps, of a value an
+                 * operation was given a copy of (#2320). */
+                if (emit_type_lent_unkept(ctx, tt)) {
+                    emit_indent(sb, ind);
+                    iron_strbuf_appendf(sb, "IRON_LENT_TAKE_CHECK(");
+                    emit_receiver_addr(sb, fn, ctx, tv, ctx->current_block_id);
+                    iron_strbuf_appendf(sb, ", sizeof(%s));\n", emit_type_to_c(tt, ctx));
+                }
                 break;
             }
             if (gname && strcmp(gname, "$match_moved") == 0 && instr->call.arg_count == 2) {
@@ -7096,6 +7176,16 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     emit_receiver_addr(sb, fn, ctx, ma, ctx->current_block_id);
                     iron_strbuf_appendf(sb, ");\n");
                     break;
+                }
+                /* An element that is or holds a part nothing keeps, in
+                 * an array inside a value an operation was given a copy
+                 * of: it is about to be released, and the program stops
+                 * before anything of it is (#2320). */
+                if (emit_type_lent_unkept(ctx, mt)) {
+                    emit_indent(sb, ind);
+                    iron_strbuf_appendf(sb, "IRON_LENT_GUARD_CHECK(");
+                    emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
+                    iron_strbuf_appendf(sb, ", sizeof(%s));\n", emit_type_to_c(mt, ctx));
                 }
                 emit_indent(sb, ind);
                 iron_strbuf_appendf(sb, "IRON_MATCH_MOVED(");
@@ -7152,6 +7242,12 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                         iron_strbuf_appendf(sb, ", _fcp%u, _fcn%u);\n", (unsigned)el->id, (unsigned)el->id);
                     else
                         iron_strbuf_appendf(sb, ", NULL, 0);\n");
+                    /* The variable is a copy of an implementor the read
+                     * copies by value: a part of the element that nothing
+                     * keeps is not released in the list during the round
+                     * (#2320). */
+                    emit_lent_guard_element(sb, ctx, fn, kt, el->index.array, el->index.index, ka,
+                                            true, ind);
                 } else {
                     iron_strbuf_appendf(sb, "{ void *_mp = iron_match_unhold((const void *)");
                     emit_receiver_addr(sb, fn, ctx, ka, ctx->current_block_id);
@@ -7277,6 +7373,10 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                         iron_strbuf_appendf(sb, "], (const void *)");
                         emit_receiver_addr(sb, fn, ctx, ka, ctx->current_block_id);
                         iron_strbuf_appendf(sb, ");\n");
+                        /* The operation reads the key: a part of the
+                         * element that nothing keeps is not released in
+                         * the list while it runs (#2320). */
+                        emit_lent_guard_element(sb, ctx, fn, kit, sel_list, sel_index, ka, false, ind);
                     } else {
                         iron_strbuf_appendf(sb, "{ void *_mp = iron_match_unhold((const void *)");
                         emit_receiver_addr(sb, fn, ctx, ka, ctx->current_block_id);
@@ -7331,6 +7431,24 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     iron_strbuf_appendf(sb, ", (const void *)");
                     emit_receiver_addr(sb, fn, ctx, ka, ctx->current_block_id);
                     iron_strbuf_appendf(sb, ");\n");
+                    if (iface && emit_type_lent_unkept(ctx, kit)) {
+                        /* The operation reads the bytes in the key. A part
+                         * of the value that the keep does not keep (an
+                         * object with a `drop` block, a lock, a channel)
+                         * is still the caller's, where the value lies:
+                         * releasing it there, or moving it out, while the
+                         * hold is armed stops the program (#2320). A
+                         * variant kept behind a pointer is read where it
+                         * is and lies outside these bytes. */
+                        emit_indent(sb, ind);
+                        iron_strbuf_appendf(sb, "iron_lent_guard((const void *)");
+                        emit_receiver_addr(sb, fn, ctx, ka, ctx->current_block_id);
+                        iron_strbuf_appendf(sb, ", (const void *)");
+                        if (kt != kit) iron_strbuf_appendf(sb, "&(*");
+                        emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
+                        if (kt != kit) iron_strbuf_appendf(sb, ").value");
+                        iron_strbuf_appendf(sb, ", sizeof(%s));\n", kc);
+                    }
                     if (iron_lir_hold_yields(fn, instr)) {
                         /* The value the operation is given: the key, or
                          * the value in it for a narrowed optional. */

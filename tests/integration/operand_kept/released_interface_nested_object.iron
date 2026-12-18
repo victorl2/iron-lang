@@ -1,0 +1,42 @@
+-- #2320: the `nocopy` object lies in an object the implementor holds by
+-- value, and the method replaces that object.
+nocopy object Token {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func read() -> Int { return self.n }
+    drop { println("drop {self.n}") }
+}
+interface Shape {
+    readonly func area() -> Int
+    func renew(i: Int)
+}
+object Dot impl Shape {
+    var n: Int
+    init(i: Int) { self.n = i }
+    readonly func area() -> Int { return self.n }
+    func renew(i: Int) { self.n = i }
+}
+object Inner {
+    var tok: Token
+    var k: Int
+    init(i: Int) {
+        self.tok = Token(i)
+        self.k = i
+    }
+}
+object Small impl Shape {
+    var inner: Inner
+    init(i: Int) { self.inner = Inner(i) }
+    readonly func area() -> Int { return self.inner.tok.read() }
+    func renew(i: Int) { self.inner = Inner(i) }
+}
+func go(a: Shape, f: func() -> Void) -> Int {
+    f()
+    return a.area()
+}
+func main() {
+    var sh: Shape = Small(1)
+    println("before")
+    println("{go(sh, func() { sh.renew(3) })}")
+    println("not reached")
+}

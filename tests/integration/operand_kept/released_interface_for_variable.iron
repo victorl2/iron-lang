@@ -1,0 +1,47 @@
+-- #2320: the variable of a `for` loop over a list of interface values is
+-- a copy of the element (#2218). Replacing the `nocopy` object of the
+-- round's own element, in the list, stops the program; replacing that of
+-- another element goes on.
+nocopy object Token {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func read() -> Int { return self.n }
+    drop { println("drop {self.n}") }
+}
+interface Shape {
+    readonly func area() -> Int
+    func renew(i: Int)
+}
+object Dot impl Shape {
+    var n: Int
+    init(i: Int) { self.n = i }
+    readonly func area() -> Int { return self.n }
+    func renew(i: Int) { self.n = i }
+}
+object Small impl Shape {
+    var tok: Token
+    init(i: Int) { self.tok = Token(i) }
+    readonly func area() -> Int { return self.tok.read() }
+    func renew(i: Int) { self.tok = Token(i) }
+}
+func main() {
+    var xs: [Shape] = []
+    xs.push(Small(1))
+    xs.push(Dot(7))
+    xs.push(Small(3))
+    for s in xs {
+        xs[2].renew(4)
+        if s.area() == 7 { break }
+        println("{s.area()}")
+    }
+    println("before")
+    var i = 0
+    var sum = 0
+    for s in xs {
+        if i == 2 { xs[2].renew(9) }
+        sum += s.area()
+        i += 1
+    }
+    println("{sum}")
+    println("not reached")
+}
