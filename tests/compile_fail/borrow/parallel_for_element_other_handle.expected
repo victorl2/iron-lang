@@ -1,0 +1,1 @@
+error[E0379]: a turn of the parallel `for` writes its own element in the `shared Board` that `board` holds, and `again` may hold the same object: another turn may be writing the element this one reaches through it

@@ -1,0 +1,169 @@
+// In a parallel `for` over a range, `xs[i]` with `i` the loop variable is
+// the turn's own element and may be written (manual 7.4). Every other turn
+// writes its own at the same time, so a body that writes `xs[i]` may not
+// reach another element of `xs`: by an index that is not the loop
+// variable, by a loop over the list, by giving the list or what holds it
+// to a call (#2215). The loop variable is the loop's: a binding of the
+// same name declared in the body is not, and a body that assigns it has
+// no element of its own. A parallel `for` inside the body is run by every
+// turn, so its own element is the outer turn's only when the outer loop
+// variable is an index of it too.
+//
+// The unmarked lines are what stays accepted: the turn's own element
+// read and written, another list, another field, the other row of a list
+// of lists named by a literal, `len()`, a copy taken before the loop, a
+// list of the turn, and turns that run one at a time.
+object Cell {
+    var v: Int
+    init(v: Int) { self.v = v }
+    func bump(by: Int) { self.v = self.v + by }
+}
+object Book {
+    var xs: [Int]
+    var ys: [Int]
+    var k: Int
+    init() {
+        self.xs = [1, 2, 3, 4]
+        self.ys = [5, 6, 7, 8]
+        self.k = 2
+    }
+    readonly func first() -> Int { return self.xs[0] }
+    readonly func scale() -> Int { return self.k }
+    func fill() {
+        for i in range(4) parallel {
+            self.xs[i] = self.first() // E0208
+            self.xs[i] = self.xs[0] // E0208
+            self.xs[i] = self.ys[0] + self.ys[i] + self.k + self.xs.len()
+        }
+    }
+}
+func sum(xs: [Int]) -> Int {
+    var t = 0
+    for x in xs { t = t + x }
+    return t
+}
+func first_of(b: Book) -> Int { return b.xs[0] }
+func set_int(var n: Int, by: Int) { n = n + by }
+
+func main() {
+    var xs = [1, 2, 3, 4]
+    val ys = [4, 3, 2, 1]
+    var g = [[1, 2, 3, 4], [5, 6, 7, 8], [9, 10, 11, 12], [13, 14, 15, 16]]
+    var cells = [Cell(1), Cell(2), Cell(3), Cell(4)]
+    var book = Book()
+    val lk = Mutex(0)
+    val first = xs[0]
+
+    for i in range(4) parallel {
+        xs[i] = xs[0] + 1 // E0208
+        xs[i] = xs[(i + 1) % 4] // E0208
+        xs[i] = sum(xs) // E0208
+        for x in xs { // E0208
+            println("{x}")
+        }
+        val n = xs[ys[i] - 1] // E0208
+        if xs[3] > n { // E0208
+            println("{xs[1]}") // E0208
+        }
+        val j = i
+        xs[i] = xs[j] // E0208
+        set_int(xs[i], xs[2]) // E0208
+        defer set_int(xs[i], xs[1]) // E0208
+
+        xs[i] = xs[i] + first + ys[0] + ys[i] + xs.len()
+        set_int(xs[i], ys[1])
+        var mine = [1, 2, 3, 4]
+        mine[i] = mine[0] + sum(mine)
+    }
+
+    // A binding of the loop variable's name is not the loop variable.
+    for i in range(4) parallel {
+        for i in range(2) {
+            xs[i] = 7 // E0208
+        }
+        if i > 1 {
+            val i = 0
+            xs[i] = 3 // E0208
+        }
+    }
+
+    // The loop variable assigned: no element is the turn's own.
+    for i in range(4) parallel {
+        xs[i] = 1 // E0208
+        i = 2
+    }
+
+    // A parallel `for` in the body: every outer turn runs it.
+    for i in range(4) parallel {
+        for j in range(4) parallel {
+            xs[j] = i // E0208
+            g[i][j] = i + j
+        }
+    }
+
+    // Two own elements of one list at two depths.
+    for i in range(4) parallel {
+        g[i] = [i, i, i, i] // E0208
+        g[0][i] = 4 // E0208
+    }
+
+    for i in range(4) parallel {
+        g[0][i] = g[1][i] + g[2][0] + g.len() + g[0].len()
+        g[0][i] = g[0][0] // E0208
+        val k = 1
+        g[0][i] = g[k][0] // E0208
+        g[0][i] = sum(g[0]) // E0208
+        // An integer literal is its value, whatever its writing: `010` is ten.
+        g[010][i] = g[10][0] // E0208
+        g[0x0][i] = g[0b1][0] + g[0x0][i]
+    }
+
+    for i in range(4) parallel {
+        cells[i].bump(cells[0].v) // E0208
+        cells[i].bump(cells[i].v + cells.len())
+    }
+
+    for i in range(4) parallel {
+        book.xs[i] = book.ys[i] + book.k + book.ys[0]
+        book.xs[i] = book.xs[1] // E0208
+        book.xs[i] = book.first() // E0208
+        book.xs[i] = book.scale() // E0208
+        book.xs[i] = first_of(book) // E0208
+    }
+
+    // The variable of a `for` over the list is an element of it in place,
+    // under another name. A number is read into the variable instead.
+    for row in g {
+        for i in range(4) parallel {
+            g[0][i] = row[1] // E0208
+            g[0][i] = row[i] + row.len()
+        }
+    }
+    for c in cells {
+        for i in range(4) parallel {
+            cells[i].bump(c.v) // E0208
+            cells[i].bump(ys.len())
+        }
+    }
+    for row in g {
+        for cell in row {
+            for i in range(4) parallel {
+                xs[i] = cell + i
+                g[1][i] = cell + row[i]
+            }
+        }
+    }
+    for x in xs {
+        for i in range(4) parallel {
+            xs[i] = x + i
+        }
+    }
+
+    // One turn at a time: no two turns beside each other.
+    for i in range(4) parallel {
+        val held = lk.lock()
+        xs[i] = xs[0] + held.get()
+    }
+    book.fill()
+    println("{xs[0]} {g[0][0]} {cells[0].v} {book.xs[0]}")
+}

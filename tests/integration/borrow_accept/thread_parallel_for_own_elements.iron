@@ -1,0 +1,151 @@
+// What a turn of a parallel `for` may do beside writing its own element
+// (#2215): near misses of tests/compile_fail/parallel_write_other_element.iron
+// and of tests/compile_fail/borrow/parallel_for_element_other_handle.iron.
+// Nothing here races, and the thread sanitizer must agree.
+object Cell {
+    var v: Int
+    init(v: Int) { self.v = v }
+    func bump(by: Int) { self.v = self.v + by }
+}
+
+object Book {
+    var xs: [Int]
+    var ys: [Int]
+    var k: Int
+    init() {
+        self.xs = []
+        self.ys = []
+        self.k = 3
+        for i in range(64) {
+            self.xs.push(i)
+            self.ys.push(2 * i)
+        }
+    }
+    // The other fields of the object whose list the turn writes.
+    //iron:borrow
+    func fill() {
+        for i in range(64) parallel {
+            self.xs[i] = self.ys[i] + self.ys[0] + self.k + self.xs.len()
+        }
+    }
+}
+
+func set_int(var n: Int, by: Int) { n = n + by }
+
+// The turn's own element read and written, another list, a copy taken
+// before the loop, `len()`.
+//iron:borrow
+func own_and_others() -> Int {
+    var xs: [Int] = []
+    var ys: [Int] = []
+    for i in range(64) {
+        xs.push(i)
+        ys.push(64 - i)
+    }
+    val first = xs[0]
+    for i in range(64) parallel {
+        xs[i] = xs[i] + first + ys[0] + ys[i] + xs.len()
+        set_int(xs[i], ys[1])
+    }
+    var t = 0
+    for x in xs { t = t + x }
+    return t
+}
+
+// Rows of a list of lists: the row named by another literal, the element
+// of this turn in another row, and the lengths.
+//iron:borrow
+func rows() -> Int {
+    var g: [[Int]] = []
+    for r in range(4) {
+        var row: [Int] = []
+        for c in range(64) { row.push(r + c) }
+        g.push(row.take())
+    }
+    for i in range(64) parallel {
+        g[0][i] = g[1][i] + g[2][0] + g.len() + g[0].len()
+    }
+    var t = 0
+    for x in g[0] { t = t + x }
+    return t
+}
+
+// A parallel `for` in the body: the element is indexed by both loop
+// variables.
+//iron:borrow
+func grid() -> Int {
+    var g: [[Int]] = []
+    for r in range(8) {
+        var row: [Int] = []
+        for c in range(8) { row.push(0) }
+        g.push(row.take())
+    }
+    for i in range(8) parallel {
+        for j in range(8) parallel {
+            g[i][j] = i * j
+        }
+    }
+    var t = 0
+    for row in g {
+        for x in row { t = t + x }
+    }
+    return t
+}
+
+// An element that is an object, changed by its method with what the turn
+// reads of the same element.
+//iron:borrow
+func cells() -> Int {
+    var cs: [Cell] = []
+    for i in range(64) { cs.push(Cell(i)) }
+    for i in range(64) parallel {
+        cs[i].bump(cs[i].v + cs.len())
+    }
+    var t = 0
+    for c in cs { t = t + c.v }
+    return t
+}
+
+// Two `shared` objects, each new and held by one binding: the element of
+// one is written from the other.
+//iron:borrow
+func two_objects() -> Int {
+    val dst = shared Book()
+    val src = shared Book()
+    for i in range(64) parallel {
+        dst.xs[i] = src.xs[0] + src.ys[i]
+    }
+    var t = 0
+    for x in dst.xs { t = t + x }
+    return t
+}
+
+// A list of the turn is the turn's.
+//iron:borrow
+func locals() -> Int {
+    val total = Mutex(0)
+    for i in range(8) parallel {
+        var mine = [1, 2, 3, 4, 5, 6, 7, 8]
+        mine[i] = mine[0] + mine[7]
+        var t = 0
+        for x in mine { t = t + x }
+        val g = total.lock()
+        g.set(g.get() + t)
+    }
+    val g = total.lock()
+    return g.get()
+}
+
+func main() {
+    var book = Book()
+    book.fill()
+    var t = 0
+    for x in book.xs { t = t + x }
+    println("{t}")
+    println("{own_and_others()}")
+    println("{rows()}")
+    println("{grid()}")
+    println("{cells()}")
+    println("{two_objects()}")
+    println("{locals()}")
+}

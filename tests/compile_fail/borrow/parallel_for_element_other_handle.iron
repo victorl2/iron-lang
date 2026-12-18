@@ -1,0 +1,23 @@
+-- The own element of a list in a `shared` object, written through one
+-- binding while the turn reads another element through a second binding
+-- of the same object (#2215). Through the one binding the read is E0208
+-- in every build (tests/compile_fail/parallel_write_other_element.iron).
+object Board {
+    var names: [String]
+    init() {
+        self.names = []
+    }
+}
+
+//iron:borrow
+func main() {
+    val board = shared Board()
+    for i in range(20000) {
+        board.names.push("seed {i}")
+    }
+    val again = board
+    for i in range(20000) parallel {
+        board.names[i] = again.names[0] + " and more text to allocate {i}"
+    }
+    println("{board.names[0].len()} {board.names[19999].len()}")
+}

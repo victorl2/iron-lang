@@ -217,6 +217,21 @@ def place_of(s):
 
 
 HELPERS = {
+    'sum_ints': """func sum_ints(xs: [Int]) -> Int {
+    var total = 0
+    for x in xs {
+        total += x
+    }
+    return total
+}
+""",
+    'board': """object Board {
+    var xs: [Int]
+    init() {
+        self.xs = [0, 0]
+    }
+}
+""",
     'parcel': 'object Parcel { val c: shared Cell }\n',
     'global_read': """var global_cell = Cell(0)
 
@@ -505,6 +520,22 @@ func tally_look(t: Tally) -> Int {
 #                                         body: `val guard = lock.lock()`,
 #                                         held to the end of the turn, so the
 #                                         turns run one at a time (#1830)
+#   ('slots', name, 'list')               `var name: [Int] = [0, 0]`: a list
+#                                         whose element `name[q]` is the own
+#                                         element of a turn of a ('pfor')
+#                                         over a range (#2215)
+#   ('slots', name, 'board')              `val name = shared Board()`: an
+#                                         object that holds such a list
+#   ('slots', name, 'again', board)       `val name = board`: a second
+#                                         binding of the object
+#   ('elem', name, form)                  in the body of a ('pfor') over a
+#                                         range; form: own (`name[q] =
+#                                         name[q] + 1`, the write) | ownr
+#                                         (`eat(name[q])`) | len | const
+#                                         (`eat(name[0])`) | calc
+#                                         (`eat(name[1 - q])`) | call (the
+#                                         list given to a function that
+#                                         reads it) | iter (a loop over it)
 #   ('sendk', chan, counter, <w>)        the value is made in the send
 #   ('spawnr', handle, body, name)        a task whose result is `name`
 #   ('awaitr', handle, name)              `val name = await handle`
@@ -1140,7 +1171,11 @@ def render(prog):
                 yield 'work'
             elif s[0] == 'decl' and s[1] in ('vobj', 'viface'):
                 yield 'tally'
-            elif s[0] in ('spawn', 'spawnr'):
+            elif s[0] == 'slots' and s[2] == 'board':
+                yield 'board'
+            elif s[0] == 'elem' and s[2] == 'call':
+                yield 'sum_ints'
+            if s[0] in ('spawn', 'spawnr'):
                 yield from helpers(s[2])
             elif s[0] in ('loop', 'if0', 'pfor'):
                 yield from helpers(s[1])
@@ -1176,6 +1211,7 @@ def render(prog):
     uid = [0]
     lines = {}
     works = set()   # bindings of interface type: never copied implicitly
+    boards = {s[1] for s in _walk(prog.body) if s[0] == 'slots' and s[2] != 'list'}
 
     def block(stmts, ind, depth, task):
         pad = '    ' * ind
@@ -1240,6 +1276,22 @@ def render(prog):
                 out.append(pad + f'{s[1]}.lock().set({s[2]})')
             elif k == 'turnlock':
                 out.append(pad + f'val {s[2]} = {s[1]}.lock()')
+            elif k == 'slots':
+                out.append(pad + {'list': f'var {s[1]}: [Int] = [0, 0]',
+                                  'board': f'val {s[1]} = shared Board()',
+                                  'again': f'val {s[1]} = {s[-1]}'}[s[2]])
+            elif k == 'elem':
+                xs = s[1] + ('.xs' if s[1] in boards else '')
+                uid[0] += 1
+                out.extend(pad + ln for ln in {
+                    'own': [f'{xs}[q] = {xs}[q] + 1'],
+                    'ownr': [f'eat({xs}[q])'],
+                    'len': [f'eat({xs}.len())'],
+                    'const': [f'eat({xs}[0])'],
+                    'calc': [f'eat({xs}[1 - q])'],
+                    'call': [f'eat(sum_ints({xs}))'],
+                    'iter': [f'for x{uid[0]} in {xs} {{', f'    eat(x{uid[0]})', '}'],
+                }[s[2]])
             elif k == 'recv':
                 out.append(pad + f'{s[1]}.recv()')
             elif k == 'drain':
@@ -1447,6 +1499,17 @@ class Run:
             elif k == 'turnlock':
                 # held from here to the end of the turn
                 task.locks = task.locks | {(env[s[1]].id, 'w')}
+            elif k == 'slots':
+                env[s[1]] = env[s[3]] if s[2] == 'again' else (_Cell(), _Cell())
+            elif k == 'elem':
+                # the element of each index is a place of its own
+                q = env['?q']
+                at = {'own': [q], 'ownr': [q], 'len': [], 'const': [0], 'calc': [1 - q],
+                      'call': [0, 1], 'iter': [0, 1]}[s[2]]
+                for i in at:
+                    w = s[2] == 'own'
+                    self._event(task, s, ('cell', env[s[1]][i].id), w,
+                                'write' if w else 'read').form = 'elem:' + s[2]
             elif k == 'pfor':
                 # two turns on two threads, both over before the loop is
                 kids = []
@@ -1455,6 +1518,7 @@ class Run:
                     self.tasks.append(child)
                     child.last = self._event(task, s, what='spawn').id
                     turn = dict(env)
+                    turn['?q'] = len(kids)      # the loop variable of this turn
                     if len(s) > 2:
                         turn[s[3]] = env[s[2]].c
                     self._spawned.append(self._thread(child, s[1], turn, 0))
@@ -1910,9 +1974,85 @@ def _hidden_verdict(prog, lines):
     return judge(prog.body, ())
 
 
+ELEM_OTHER = ('const', 'calc', 'call', 'iter')
+
+
+def _element_verdict(prog, lines):
+    """Why a program is rejected for what a turn does with a list whose own
+    element a turn writes (manual 7.4, #2215), or None. The body of a
+    parallel `for` over a range that writes `xs[q]` may use `xs` as `xs[q]`
+    and by `len()` and no other way; an own element written by a parallel
+    `for` inside the body is written by every turn of the outer one; and
+    when the list is in a `shared` object, the turn may not use another
+    binding that may hold the same object: one of the two must hold a new
+    object that nothing else holds. Turns that run one at a time (a lock of
+    the outer block taken first) are not compared."""
+    holds, second = {}, set()
+    for s in _walk(prog.body):
+        if s[0] == 'slots' and s[2] == 'board':
+            holds[s[1]] = s[1]
+        elif s[0] == 'slots' and s[2] == 'again':
+            holds[s[1]] = holds[s[3]]
+            second.add(holds[s[3]])
+
+    used = {s[1] for s in _walk(prog.body) if s[0] == 'elem'}
+
+    def sole(name):
+        # The binding holds a new object that nothing else holds: the one
+        # binding of its object, or a second binding made from a first that
+        # is named nowhere else (the object has moved to it).
+        if holds[name] == name:
+            return name not in second
+        return holds[name] not in used
+
+    def elems(stmts, depth):
+        for s in stmts:
+            if s[0] == 'elem':
+                yield s, depth
+            elif s[0] == 'pfor':
+                yield from elems(s[1], depth + 1)
+            elif s[0] in ('loop', 'if0'):
+                yield from elems(s[1], depth)
+
+    def judge(stmts):
+        for s in stmts:
+            r = None
+            if s[0] == 'pfor' and not (s[1] and s[1][0][0] == 'turnlock'):
+                found = list(elems(s[1], 0))
+                for e, depth in found:
+                    line = lines.get(id(e), 0)
+                    if e[2] != 'own':
+                        continue
+                    if depth:
+                        return (f'every turn runs the parallel `for` that writes its own '
+                                f'element of {e[1]}: line {line}')
+                    for o, _ in found:
+                        if o is e:
+                            continue
+                        if o[1] == e[1]:
+                            if o[2] in ELEM_OTHER:
+                                return (f'a turn writes its own element of {e[1]} and reaches '
+                                        f'another: line {lines.get(id(o), 0)}')
+                        elif e[1] in holds and o[1] in holds and not sole(e[1]) and \
+                                not sole(o[1]):
+                            return (f'a turn writes its own element through {e[1]} and uses '
+                                    f'{o[1]}, which may hold the same object: line {line}')
+            if s[0] in ('spawn', 'spawnr'):
+                r = judge(s[2])
+            elif s[0] in ('loop', 'if0', 'pfor'):
+                r = judge(s[1])
+            if r:
+                return r
+        return None
+    return judge(prog.body)
+
+
 def verdict(prog, lines=None):
     """('accept', '') or ('reject', why) as manual 6.9.8 states the rule."""
     lines = lines or {}
+    element = _element_verdict(prog, lines)
+    if element:
+        return 'reject', element
     hidden = _hidden_verdict(prog, lines)
     if hidden:
         return 'reject', hidden

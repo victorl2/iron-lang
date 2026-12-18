@@ -41,6 +41,7 @@ WRITINGS = [
     ['--places'], ['--handles', '--places'], ['--closures', '--places'], ['--objects', '--places'],
     ['--parallel'], ['--handles', '--parallel'], ['--objects', '--parallel'],
     ['--places', '--parallel'],
+    ['--elements'], ['--parallel', '--elements'], ['--handles', '--parallel', '--elements'],
 ]
 TAKES = [[], ['--closures'], ['--objects'], ['--globals', '--blocks']]
 

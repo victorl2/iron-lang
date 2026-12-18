@@ -6525,7 +6525,11 @@ the program has ("Values that hide state" below).
   is another lock in each turn, and orders two turns with nothing); the
   turn's own element, `xs[i]` with `i` the loop variable of a loop over a
   range (7.4); and an object the turn makes and keeps to itself, as for a
-  task. Turns that run one at a time are not compared at all: the first
+  task. The own element of a list in a `shared` object, written through
+  one binding (`b.xs[i] = ...`), is one element of that object: the turn
+  may not use an object of that type through another binding from outside
+  the loop (`c.xs[0]`, with `val c = b`), unless one of the two bindings
+  holds a new object that nothing else holds. Turns that run one at a time are not compared at all: the first
   statement of the body takes a lock declared outside the loop and holds
   it to the end of the turn (7.4). All of these are `E0379`. A write of an outer binding the body
   makes itself is `E0208` (7.4), in every build.
@@ -8601,6 +8605,70 @@ func main() {
 ```output
 28
 ```
+
+<!-- unreleased -->
+Every other iteration writes its own element at the same time, so a body
+that writes `xs[i]` may use `xs` as `xs[i]` and by `len()`, and in no
+other way (`E0208`): an index that is not the loop variable alone
+(`xs[0]`, `xs[i - 1]`, `xs[j]`), a loop over `xs`, and `xs` or the value
+that holds it given to a call may all reach an element that another
+iteration is writing. What is apart from the list may be used: another
+list, another field of the object that holds it (`b.ys[0]` beside
+`b.xs[i] = ...`), and another row named by a literal (`g[1][i]` and
+`g[2][0]` beside `g[0][i] = ...`). The rule reads the body alone, so it
+also rejects a read of an element that no iteration happens to write.
+The loop variable is the loop's: a binding of the same name declared in
+the body is another binding, and a body that assigns the loop variable
+has no element of its own. A parallel `for` in the body is run by every
+iteration, so the element it writes must be indexed by the outer loop
+variable too (`g[i][j]`). The variable of a `for` over the list that is
+around the parallel loop (`for row in g`) is an element of the list in
+place, under another name: the body may use it as it may use that
+element (`row[i]`, `row.len()`), and not to reach what another iteration
+writes (`row[0]`). A number or a Bool is read into the variable when its
+turn starts and may be used freely. Under the thread rule the same holds through a
+second binding of a `shared` object that holds the list (6.9.8).
+
+When an iteration needs the element of another iteration, the loop is
+not parallel: the result would depend on which iteration ran first.
+Write a plain `for`:
+
+```iron
+func main() {
+    var xs = [1, 0, 0, 0, 0]
+    for i in range(5) {
+        if i > 0 {
+            xs[i] = xs[i - 1] * 2
+        }
+    }
+    println("{xs[4]}")
+}
+```
+
+```output
+16
+```
+
+For an element that no iteration writes, take a copy before the loop:
+
+```iron
+func main() {
+    var xs = [10, 1, 2, 3, 4]
+    val first = xs[0]
+    for i in range(5) parallel {
+        if i != 0 {
+            xs[i] = xs[i] - first
+        }
+    }
+    println("{xs[1]} {xs[4]}")
+}
+```
+
+```output
+-9 -6
+```
+
+<!-- /unreleased --><!-- released: In this release a body that writes `xs[i]` and reaches another element of `xs` is not reported: do not write it. -->
 
 ### 7.5 Order of execution
 
