@@ -12,6 +12,30 @@
 #   over-rejection         the program is correct: a precision gap in the checker
 #   needs-summaries        correct, and accepted once summaries cover the call
 tests/integration/debug/panic_null.iron | E0374 | raw-memory
+tests/integration/for_round_iface/assign_then_inplace.iron | E0377 | correct-rejection
+tests/integration/for_round_iface/drop_block.iron | E0377 | correct-rejection
+tests/integration/for_round_iface/every_element.iron | E0377 | correct-rejection
+tests/integration/for_round_iface/exits.iron | E0377 | correct-rejection
+tests/integration/for_round_iface/function_value.iron | E0377 | correct-rejection
+tests/integration/for_round_iface/inplace_method.iron | E0377 | correct-rejection
+tests/integration/for_round_iface/inplace_nested.iron | E0377 | correct-rejection
+tests/integration/for_round_iface/inplace_recursion.iron | E0377 | correct-rejection
+tests/integration/for_round_iface/inplace_then_assign.iron | E0377 | correct-rejection
+tests/integration/for_round_iface/inplace_var_parameter.iron | E0377 | correct-rejection
+tests/integration/for_round_iface/match_and_round.iron | E0377 | correct-rejection
+tests/integration/for_round_iface/other_element_copy_kept.iron | E0377 | correct-rejection
+tests/integration/for_round_iface/other_element_field.iron | E0377 | correct-rejection
+tests/integration/for_round_iface/other_element_lent.iron | E0377 | correct-rejection
+tests/integration/for_round_iface/other_element_match.iron | E0377 | correct-rejection
+tests/integration/for_round_iface/other_element_method.iron | E0377 | correct-rejection
+tests/integration/for_round_iface/other_element_nested.iron | E0377 | correct-rejection
+tests/integration/for_round_iface/other_element_plain_data.iron | E0377 | correct-rejection
+tests/integration/for_round_iface/other_element_var_parameter.iron | E0377 | correct-rejection
+tests/integration/for_round_iface/own_element_field.iron | E0377 | correct-rejection
+tests/integration/for_round_iface/own_element_nested.iron | E0377 | correct-rejection
+tests/integration/for_round_iface/own_element_other_implementor.iron | E0377 | correct-rejection
+tests/integration/for_round_iface/own_element_same_implementor.iron | E0377 | correct-rejection
+tests/integration/for_round_iface/reverse_then_assign.iron | E0377 | correct-rejection
 tests/integration/iface_payload_pointer/stops_block_end.iron | E0376 | correct-rejection
 tests/integration/iface_payload_pointer/stops_heap_freed.iron | E0376 | correct-rejection
 tests/integration/keep_move/emptied_list.iron | E0377 | correct-rejection

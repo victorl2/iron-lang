@@ -4677,6 +4677,79 @@ requires that `type_match_view_for_quiet.iron` holds no view; the
 generated test's `typefor` area (`prog_fuzz_borrow_typefor`, seeds of its
 own, run under valgrind).
 
+**The variable itself, over a list of interface values (#2218).** An
+implementor too large to lie in the interface value is kept in its column
+and the variable pointed at it there. An assignment of *another* element
+that gives it another implementor takes that element out of its column,
+moves the column's last element into the slot, and may hand the freed
+slot to the next value that arrives (`Iron_SplitList_<I>__detach`, `_set`):
+the variable, and the binding of a type match on it, went on to read a
+different object. Nothing was freed, so nothing reported it.
+
+A loop over such a list that other code can reach keeps its variable for
+the round (decision A of #2136, for these lists). `hir_to_lir.c` marks the
+read of the element (`index.for_element_copy`) and holds the element for
+the round, `$round_hold(element, key)` on entry and `$round_unhold(key)`
+on every way out (`key` is a slot of the loop that names the round):
+
+    if (iron_recv_is_pinned(&list.circle_items[idx]))        /* see below */
+        x = (I){ .tag = T, .data.Circle = &list.circle_items[idx] };
+    else { _fcN.Circle = list.circle_items[idx]; _fcpN = &_fcN; _fcnN = sizeof(Circle);
+           x = (I){ .tag = T, .data.Circle = &_fcN.Circle }; }
+    iron_round_hold(&list._order[i], &key, _fcpN, _fcnN);
+    ...
+    { void *p = iron_match_unhold(&key); if (p) { I_drop(p); iron_match_parked_free(p, ...); } }
+
+- The copy (`_fcN`, a union of the implementors kept in columns, declared
+  before any label) owns nothing and does not move, so every pointer made
+  from the variable (a parameter given it by value, a receiver, the view
+  of an arm) stays good whatever happens to the columns.
+- An assignment of the element itself parks the value it replaces until
+  the round ends (the hold is by the entry in the order, as for the arm of
+  #2192), and the copy goes on naming it: the round reads the value it
+  started with, for an inline implementor too.
+- A method that changes its receiver, called on the element by its
+  position (`xs[i].grow()`, or `xs[i]` given to a `var` parameter and
+  changed there), would leave the copy naming what the method released.
+  Every such call on an interface some round holds an element of pins its
+  receiver and ends with `IRON_ROUND_REFRESH(entry, element)`
+  (`round_recv` in the call emitter): the rounds that hold the entry and
+  whose element is still the one in the list are given the element again,
+  and read what the method left, as they did when they read the column.
+- A round that starts while such a method is running on its element finds
+  the receiver pinned and reads the column, without a copy: the method
+  goes on changing the element under the round, and its receiver pin stops
+  whatever would move or replace the element (`IRON_RECV_PIN_CHECK` in
+  `_set`).
+
+Both the hold and the copy are removed where no instruction of the round
+may change a place that is not a local of the function
+(`iron_lir_prune_round_holds`, by `shared_change.h`), and neither is
+written for an interface whose list elements no code of the program
+assigns (`iface_elem_assigned`: no `_set` helper exists, and what takes
+an element out or moves one stops at the loop's pin). A loop over a
+temporary and over an unordered list keeps nothing.
+
+Not reached:
+
+- an inline implementor that owns memory and is changed where it is by a
+  method while a round reads it: the variable is the bytes of the element
+  and has no address to refresh (#2327);
+- the variable handed by value into a call that changes the same element
+  where it is and reads the variable again before that method returns:
+  the copy is refreshed when the method ends, not while it runs (#2328);
+- a library that assigns an element of a list of interface values the
+  program loops over: the two are separate builds, the program takes its
+  copy only when its own code assigns such an element, and the library's
+  `Iron_SplitList_<I>_set` parks nothing for a round it does not see
+  (read from the generator, not tested; the same limit as for the arm).
+
+Evidence: `tests/integration/for_round_iface/` (25 programs) in four
+builds under valgrind with leak checking, by
+`for_round_iface_memcheck.sh`, which also requires that the two quiet
+programs hold and copy nothing; `test_runtime_match_hold` for the
+refresh.
+
 **A pointer made from the view** (`emit_place_gen`) refers to what the
 view is at when the pointer is made, and its generation says how long
 that lasts (#2024):

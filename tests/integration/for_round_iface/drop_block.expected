@@ -1,0 +1,10 @@
+1
+drop big 1
+2
+drop small 2
+3
+drop big 3
+end
+drop big 71
+drop small 70
+drop small 72

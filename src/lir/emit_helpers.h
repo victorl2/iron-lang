@@ -264,6 +264,9 @@ typedef struct {
     /* interfaces with a list element that is held while it is lent by
      * value to an operation (`$match_hold` of the element, #2033) */
     struct { char *key; bool value; } *iface_elem_held;
+    /* interfaces with a list element that a round of a `for` loop holds
+     * (`$round_hold`, #2218) */
+    struct { char *key; bool value; } *iface_elem_round;
 
     /* Mangled element types that have a list with layout: soa somewhere in
      * the module: their Iron_List_<T> can hold columns (emit_structs.c). */

@@ -310,6 +310,114 @@ static void emit_split_elem_read_close(Iron_StrBuf *sb, EmitCtx *ctx,
                                   ? ") })" : ")");
 }
 
+/* Whether some code of the program assigns an element of a list of the
+ * interface `iface_c` where it is (`xs[i] = v`, or the element given to a
+ * `var` parameter or to a method that changes it): the fact that decides
+ * whether the list has an assignment helper at all
+ * (emit_prescan_split_collections, Iron_SplitList_<I>_set). Without one,
+ * nothing replaces an element of a list that a loop has pinned: what takes
+ * one out or moves one stops at the pin. */
+static bool emit_iface_elements_assigned(EmitCtx *ctx, const char *iface_c) {
+    return ctx->iface_elem_assigned && shgeti(ctx->iface_elem_assigned, iface_c) >= 0;
+}
+
+/* The variable of a `for` loop over a list of interface values is a copy
+ * of the element (#2218). An inline implementor is copied by the read; one
+ * kept in its column was read where it sits, and an assignment of another
+ * element that changes its implementor moves the last element of the
+ * column into the slot it leaves and may give the freed slot to the value
+ * it appends (Iron_SplitList_<I>_set), so the variable, and the binding of
+ * a type match on it, went on to read a different object. Such a read
+ * (index.for_element_copy) copies the bytes of the element into a slot of
+ * the loop, `_fc<id>`, and the interface value points there. The copy owns
+ * nothing, like the variable of any other loop: the element is held for
+ * the round (`$round_hold`), so what the copy names stays until the round
+ * ends. */
+static bool emit_split_read_copies(EmitCtx *ctx, IronLIR_Instr *get, const char *iface_c,
+                                   Iron_IfaceImpl *impl) {
+    return get && get->kind == IRON_LIR_GET_INDEX && get->index.for_element_copy &&
+           emit_iface_elements_assigned(ctx, iface_c) &&
+           iface_variant_is_indirect(ctx, iface_c, impl->type_name);
+}
+
+/* Whether the loop of the element read `get` has a slot for such a copy:
+ * some implementor of `entry` is kept in its column. */
+static bool emit_split_round_slot(EmitCtx *ctx, IronLIR_Instr *get, const char *iface_c,
+                                  Iron_IfaceEntry *entry) {
+    if (!get || get->kind != IRON_LIR_GET_INDEX || !get->index.for_element_copy || !entry ||
+        !emit_iface_elements_assigned(ctx, iface_c))
+        return false;
+    for (int j = 0; j < entry->impl_count; j++)
+        if (entry->impls[j].is_alive &&
+            iface_variant_is_indirect(ctx, iface_c, entry->impls[j].type_name))
+            return true;
+    return false;
+}
+
+/* `<value> = <the interface value of the copy of `elem`>;`, and the copy
+ * is noted for the hold of the round (`_fcp<id>`, `_fcn<id>`), which is
+ * told of it so that a method that changes the element where it is leaves
+ * the copy as it left the element (IRON_ROUND_REFRESH). An element that is
+ * the receiver of such a method right now is read where it is: the method
+ * goes on changing it under the round, and its receiver pin stops whatever
+ * would move or replace the element. */
+static void emit_split_read_copy(Iron_StrBuf *sb, EmitCtx *ctx, IronLIR_Instr *get,
+                                 const char *iface_c, Iron_IfaceImpl *impl, const char *elem) {
+    const char *impl_c = emit_c_user_identifier(impl->type_name, ctx->arena);
+    unsigned id = (unsigned)get->id;
+    iron_strbuf_appendf(sb, "if (iron_recv_is_pinned(&%s)) ", elem);
+    emit_val(sb, get->id);
+    iron_strbuf_appendf(sb, " = ((%s){ .tag = %d, .data.%s = &%s }); else { ",
+                        iface_c, impl->tag, impl_c, elem);
+    iron_strbuf_appendf(sb, "_fc%u.%s = %s; _fcp%u = &_fc%u; _fcn%u = sizeof(_fc%u.%s); ",
+                        id, impl_c, elem, id, id, id, id, impl_c);
+    emit_val(sb, get->id);
+    iron_strbuf_appendf(sb, " = ((%s){ .tag = %d, .data.%s = &_fc%u.%s }); }\n",
+                        iface_c, impl->tag, impl_c, id, impl_c);
+}
+
+/* The slots of those copies, one per loop, declared before any label of
+ * the function so that no jump crosses them: a union of the implementors
+ * that are kept in their columns. */
+static void emit_split_read_copy_slots(Iron_StrBuf *sb, EmitCtx *ctx, IronLIR_Func *fn) {
+    if (!ctx->iface_reg) return;
+    for (int bi = 0; bi < fn->block_count; bi++) {
+        IronLIR_Block *blk = fn->blocks[bi];
+        for (int ii = 0; ii < blk->instr_count; ii++) {
+            IronLIR_Instr *in = blk->instrs[ii];
+            if (in->kind != IRON_LIR_GET_INDEX || !in->index.for_element_copy ||
+                in->id == IRON_LIR_VALUE_INVALID || !in->type ||
+                in->type->kind != IRON_TYPE_INTERFACE || !in->type->interface.decl)
+                continue;
+            const char *iface_c = emit_mangle_name(in->type->interface.decl->name, ctx->arena);
+            if (!emit_iface_elements_assigned(ctx, iface_c)) continue;
+            Iron_IfaceEntry *entry = NULL;
+            for (int ri = 0; ri < (int)shlen(ctx->iface_reg->map) && !entry; ri++)
+                if (strcmp(emit_mangle_name(ctx->iface_reg->map[ri].value.iface_name, ctx->arena),
+                           iface_c) == 0)
+                    entry = &ctx->iface_reg->map[ri].value;
+            bool open = false;
+            for (int j = 0; entry && j < entry->impl_count; j++) {
+                Iron_IfaceImpl *impl = &entry->impls[j];
+                if (!impl->is_alive || !iface_variant_is_indirect(ctx, iface_c, impl->type_name))
+                    continue;
+                if (!open) {
+                    emit_indent(sb, 1);
+                    iron_strbuf_appendf(sb, "union {");
+                    open = true;
+                }
+                iron_strbuf_appendf(sb, " %s %s;", emit_mangle_name(impl->type_name, ctx->arena),
+                                    emit_c_user_identifier(impl->type_name, ctx->arena));
+            }
+            if (open)
+                iron_strbuf_appendf(sb, " } _fc%u; void *_fcp%u = NULL; size_t _fcn%u = 0; "
+                                        "(void)_fc%u; (void)_fcp%u; (void)_fcn%u;\n",
+                                    (unsigned)in->id, (unsigned)in->id, (unsigned)in->id,
+                                    (unsigned)in->id, (unsigned)in->id, (unsigned)in->id);
+        }
+    }
+}
+
 /* `Iron_J Iron_J_view_Iron_I(const Iron_I *p)`: the payload of *p as a J.
  * Emitted once into lifted_funcs. */
 static const char *emit_ensure_iface_view(EmitCtx *ctx, Iron_IfaceEntry *from,
@@ -2320,6 +2428,29 @@ static void emit_note_view_places(EmitCtx *ctx, IronLIR_Func *fn) {
             IronLIR_Instr *arr = emit_def_instr(fn, el->index.array);
             if (arr && arr->kind == IRON_LIR_LOAD && emit_count_uses(fn, arr->id) == 1)
                 hmput(ctx->view_place_only, arr->id, true);
+        }
+    }
+}
+
+/* The slot that names a round of a `for` loop (`$round_hold(element, key)`,
+ * #2218) is not written out where the hold is not: for an interface whose
+ * list elements no code of the program assigns. Called after
+ * emit_note_view_places, which starts the set. */
+static void emit_note_round_keys(EmitCtx *ctx, IronLIR_Func *fn) {
+    for (int bi = 0; bi < fn->block_count; bi++) {
+        IronLIR_Block *blk = fn->blocks[bi];
+        for (int ii = 0; ii < blk->instr_count; ii++) {
+            IronLIR_Instr *in = blk->instrs[ii];
+            if (in->kind != IRON_LIR_CALL || in->call.func_decl || in->call.arg_count != 2) continue;
+            IronLIR_Instr *ref = emit_def_instr(fn, in->call.func_ptr);
+            if (!ref || ref->kind != IRON_LIR_FUNC_REF || !ref->func_ref.func_name ||
+                strcmp(ref->func_ref.func_name, "$round_hold") != 0)
+                continue;
+            IronLIR_Instr *key = emit_def_instr(fn, in->call.args[1]);
+            Iron_Type *kt = key && key->kind == IRON_LIR_ALLOCA ? key->alloca.alloc_type : NULL;
+            if (!kt || kt->kind != IRON_TYPE_INTERFACE || !kt->interface.decl) continue;
+            if (emit_iface_elements_assigned(ctx, emit_type_to_c(kt, ctx))) continue;
+            hmput(ctx->view_place_only, key->id, true);
         }
     }
 }
@@ -6366,6 +6497,11 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                             ctx, sp_iface, impl2->type_name);
                         emit_indent(sb, ind + 1);
                         iron_strbuf_appendf(sb, "case %d: {\n", impl2->tag);
+                        if (emit_split_round_slot(ctx, instr, sp_iface, sp_entry)) {
+                            /* (No copy of this round yet: emit_split_read_copy.) */
+                            emit_indent(sb, ind + 2);
+                            iron_strbuf_appendf(sb, "_fcp%u = NULL;\n", (unsigned)instr->id);
+                        }
                         if (el_soa && impl2->decl) {
                             const char *im2 = emit_mangle_name(impl2->type_name, ctx->arena);
                             emit_indent(sb, ind + 2);
@@ -6395,6 +6531,12 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                             emit_val(sb, instr->id);
                             iron_strbuf_appendf(sb, " = %s_from_%s(_el);\n", sp_iface,
                                 emit_c_user_identifier(impl2->type_name, ctx->arena));
+                        } else if (emit_split_read_copies(ctx, instr, sp_iface, impl2)) {
+                            Iron_StrBuf el_sb = iron_strbuf_create(96);
+                            iron_strbuf_appendf(&el_sb, "%s.%s_items[%s]", arr_s, lower_name, sub_s);
+                            emit_indent(sb, ind + 2);
+                            emit_split_read_copy(sb, ctx, instr, sp_iface, impl2, iron_strbuf_get(&el_sb));
+                            iron_strbuf_free(&el_sb);
                         } else {
                             emit_indent(sb, ind + 2);
                             emit_val(sb, instr->id);
@@ -6961,6 +7103,62 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 iron_strbuf_appendf(sb, ", ");
                 emit_receiver_addr(sb, fn, ctx, ma, ctx->current_block_id);
                 iron_strbuf_appendf(sb, ", sizeof(%s));\n", emit_type_to_c(mt, ctx));
+                break;
+            }
+            if (gname && (strcmp(gname, "$round_hold") == 0 || strcmp(gname, "$round_unhold") == 0)) {
+                /* The hold a round of a `for` loop over a list of interface
+                 * values has on its element, and its end (#2218). The
+                 * element is held by its entry in the order of the list,
+                 * which the pin of the loop keeps where it is; an
+                 * assignment of the element hands the value it replaces
+                 * over to be parked (Iron_SplitList_<I>_set), and the end
+                 * of the round releases it. The address of the round's
+                 * slot names the round. An interface none of whose
+                 * implementors owns anything needs no hold. */
+                bool hold = gname[7] == 'h';
+                if (instr->call.arg_count != (hold ? 2 : 1)) break;
+                IronLIR_ValueId ka = instr->call.args[hold ? 1 : 0];
+                IronLIR_Instr *kin = emit_def_instr(fn, ka);
+                Iron_Type *kt = (kin && kin->kind == IRON_LIR_ALLOCA) ? kin->alloca.alloc_type : NULL;
+                IronLIR_Instr *el = hold ? emit_def_instr(fn, instr->call.args[0]) : NULL;
+                if (!kt || kt->kind != IRON_TYPE_INTERFACE || !kt->interface.decl ||
+                    (hold && (!el || el->kind != IRON_LIR_GET_INDEX ||
+                              !emit_type_is_split_list(emit_get_value_type(fn, el->index.array))))) {
+                    /* A hold that silently does nothing is a read of freed
+                     * memory, so the build fails here. */
+                    emit_indent(sb, ind);
+                    iron_strbuf_appendf(sb, "#error \"round hold without its slot or its element\"\n");
+                    break;
+                }
+                const char *kc = emit_type_to_c(kt, ctx);
+                /* No code assigns an element of such a list: nothing to
+                 * hold against. */
+                if (!emit_iface_elements_assigned(ctx, kc)) break;
+                if (!iface_needs_glue(ctx, kt, false)) break;
+                emit_ensure_iface_glue(ctx, kt, true);
+                emit_indent(sb, ind);
+                if (hold) {
+                    /* The hold is told of the round's copy of an
+                     * implementor kept in its column (iron_round_hold). */
+                    bool slot = emit_split_round_slot(ctx, el, kc,
+                                                      iron_iface_lookup(ctx->iface_reg, kt->interface.decl->name));
+                    iron_strbuf_appendf(sb, "iron_round_hold((const void *)&(");
+                    emit_expr_to_buf(sb, el->index.array, fn, ctx, ctx->current_block_id, 0);
+                    iron_strbuf_appendf(sb, ")._order[");
+                    emit_expr_to_buf(sb, el->index.index, fn, ctx, ctx->current_block_id, 0);
+                    iron_strbuf_appendf(sb, "], (const void *)");
+                    emit_receiver_addr(sb, fn, ctx, ka, ctx->current_block_id);
+                    if (slot)
+                        iron_strbuf_appendf(sb, ", _fcp%u, _fcn%u);\n", (unsigned)el->id, (unsigned)el->id);
+                    else
+                        iron_strbuf_appendf(sb, ", NULL, 0);\n");
+                } else {
+                    iron_strbuf_appendf(sb, "{ void *_mp = iron_match_unhold((const void *)");
+                    emit_receiver_addr(sb, fn, ctx, ka, ctx->current_block_id);
+                    iron_strbuf_appendf(sb, "); if (_mp) { %s_drop((%s *)_mp); "
+                                            "iron_match_parked_free(_mp, _Alignof(%s)); } }\n",
+                                        kc, kc, kc);
+                }
                 break;
             }
             if (gname && (strcmp(gname, "$match_hold") == 0 || strcmp(gname, "$match_unhold") == 0)) {
@@ -8632,17 +8830,36 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                         emit_val_is_checked_ptr_typed(fn, instr->call.args[0]));
         bool iface_pin = instr->call.self_by_addr && instr->call.pin_iface_recv &&
                          instr->call.arg_count > 0;
-        if (iface_pin) {
-            emit_indent(sb, ind);
+        /* A method that changes its receiver, called on an element of a
+         * list of interface values lent by position, while a round of a
+         * `for` loop over the list reads a copy of that element (#2218):
+         * the round reads what the method left (IRON_ROUND_REFRESH after
+         * the call), and a round that starts under the method finds the
+         * receiver pinned and reads the element where it is. So every such
+         * call on an interface some round holds an element of pins its
+         * receiver, whatever its callee may do. */
+        bool round_recv = false;
+        if (instr->call.self_by_addr && instr->call.arg_count > 0) {
             Iron_Type *receiver = emit_get_value_type(fn, instr->call.args[0]);
             if (receiver && receiver->kind == IRON_TYPE_PTR) receiver = receiver->ptr.pointee;
             const char *iface = receiver && receiver->kind == IRON_TYPE_INTERFACE ? emit_type_to_c(receiver, ctx) : NULL;
             bool projected = iface && shgeti(ctx->iface_elem_lent, iface) >= 0;
-            iron_strbuf_appendf(sb, "const void *_ipin%u = ", (unsigned)instr->id);
-            if (projected) iron_strbuf_appendf(sb, "%s_pin_place(", iface);
-            emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
-            if (projected) iron_strbuf_appendf(sb, ")");
-            iron_strbuf_appendf(sb, "; iron_recv_pin(_ipin%u);\n", (unsigned)instr->id);
+            round_recv = projected && shgeti(ctx->iface_elem_round, iface) >= 0;
+            iface_pin = iface_pin || round_recv;
+            if (iface_pin) {
+                emit_indent(sb, ind);
+                iron_strbuf_appendf(sb, "const void *_ipin%u = ", (unsigned)instr->id);
+                if (projected) iron_strbuf_appendf(sb, "%s_pin_place(", iface);
+                emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
+                if (projected) iron_strbuf_appendf(sb, ")");
+                iron_strbuf_appendf(sb, "; iron_recv_pin(_ipin%u);\n", (unsigned)instr->id);
+            }
+            if (round_recv) {
+                emit_indent(sb, ind);
+                iron_strbuf_appendf(sb, "const void *_irow%u = %s_view_place(", (unsigned)instr->id, iface);
+                emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
+                iron_strbuf_appendf(sb, ");\n");
+            }
         }
         if (gen_pin) {
             emit_indent(sb, ind);
@@ -9384,6 +9601,11 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
         if (iface_pin) {
             emit_indent(sb, ind);
             iron_strbuf_appendf(sb, "iron_recv_unpin(_ipin%u);\n", (unsigned)instr->id);
+        }
+        if (round_recv) {
+            emit_indent(sb, ind);
+            iron_strbuf_appendf(sb, "IRON_ROUND_REFRESH(_irow%u, _ipin%u);\n",
+                                (unsigned)instr->id, (unsigned)instr->id);
         }
         for (int i = instr->call.arg_count - 1; i >= 0; i--) {
             if (!lpinned[i]) continue;
@@ -13941,6 +14163,7 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
         }
         emit_note_view_places(ctx, fn);
         emit_note_held_elements(ctx, fn);
+        emit_note_round_keys(ctx, fn);
     }
 
     /* -- Phase 49: Pre-populate split_collection_ids for ARRAY_LIT instructions
@@ -14629,6 +14852,8 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
             }
         }
     }
+
+    emit_split_read_copy_slots(sb, ctx, fn);
 
     /* The buffer of every fill that stays in the function with a count
      * that is not a small constant (see the fill arm of the call emitter):

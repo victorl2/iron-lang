@@ -1,0 +1,38 @@
+// A `for` loop over a list of interface values whose round runs code that assigns an element of the list (#2218):
+// implementors with a `drop` block: the block of a replaced element runs once, when the round that reads it ends.
+interface Shape { readonly func area() -> Int }
+object Big impl Shape {
+    val r: Int
+    val a: Int
+    val b: Int
+    val c: Int
+    val d: Int
+    val e: Int
+    val f: Int
+    val g: Int
+    val h: Int
+    val i: Int
+    val j: Int
+    val k: Int
+    val l: Int
+    val m: Int
+    readonly func area() -> Int { return self.r }
+    drop { println("drop big {self.r}") }
+}
+object Small impl Shape {
+    val s: Int
+    readonly func area() -> Int { return self.s }
+    drop { println("drop small {self.s}") }
+}
+func big(r: Int) -> Big { return Big(r, 1,2,3,4,5,6,7,8,9,10,11,12,13) }
+var xs: [Shape] = [big(1), Small(2), big(3)]
+func chg(i: Int) { if i % 2 == 0 { xs[i] = Small(70 + i) } else { xs[i] = big(70 + i) } }
+func main() {
+    var i = 0
+    for x in xs {
+        chg(i)
+        println("{x.area()}")
+        i += 1
+    }
+    println("end")
+}

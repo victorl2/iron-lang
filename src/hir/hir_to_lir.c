@@ -378,6 +378,8 @@ typedef struct IronLIR_DropEntry_s {
 #define DROP_ENTRY_MAP_UNPIN (-2)
 #define DROP_ENTRY_MATCH_UNHOLD (-3)
 #define DROP_ENTRY_VIEW_UNHOLD (-4)
+/* The end of the hold a `for` loop has on its element for the round (#2218). */
+#define DROP_ENTRY_ROUND_UNHOLD (-6)
 
 /* An owned temporary passed as a call argument, released / dropped after
  * the call (value is the rc value, or the slot holding the object). */
@@ -2405,6 +2407,17 @@ static void emit_drop_entry(HIR_to_LIR_Ctx *ctx, IronLIR_DropEntry *entry, Iron_
         if (!ctx->current_block || block_is_terminated(ctx->current_block)) return;
         IronLIR_Instr *uref = iron_lir_func_ref(ctx->current_func, ctx->current_block,
                                                 "$match_unhold", NULL, span);
+        if (!uref) return;
+        IronLIR_ValueId uargs[1] = { entry->alloca_id };
+        iron_lir_call(ctx->current_func, ctx->current_block, NULL, uref->id, uargs, 1, NULL, span);
+        return;
+    }
+    /* The end of the hold a round of a `for` loop has on its element
+     * (#2218); alloca_id is the slot that names the round. */
+    if (entry->scope_leave == DROP_ENTRY_ROUND_UNHOLD) {
+        if (!ctx->current_block || block_is_terminated(ctx->current_block)) return;
+        IronLIR_Instr *uref = iron_lir_func_ref(ctx->current_func, ctx->current_block,
+                                                "$round_unhold", NULL, span);
         if (!uref) return;
         IronLIR_ValueId uargs[1] = { entry->alloca_id };
         iron_lir_call(ctx->current_func, ctx->current_block, NULL, uref->id, uargs, 1, NULL, span);
@@ -8469,17 +8482,71 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
         switch_block(ctx, body_blk);
         IronLIR_ValueId idx_body = iron_lir_load(ctx->current_func, body_blk, idx_alloca, int_type, span)->id;
         IronLIR_ValueId elem_val;
+        /* The variable of a loop over a list of interface values that other
+         * code can reach is kept for the round (#2218, and the decision on
+         * #2136 for these lists). The variable is the bytes of the element,
+         * copied without a retain, and an implementor too large to lie in
+         * the interface value was not even copied: the variable pointed at
+         * it in the column of its implementor. Code the round runs may
+         * assign an element of the list, which the pin of the loop allows.
+         * Assigning another element can move the last element of a column
+         * into the slot of one that leaves for another implementor and
+         * give the freed slot to the value that arrives, so the variable
+         * went on to read a different object; assigning the element itself
+         * releases what the variable names.
+         *
+         * So the round reads a copy of a large implementor, in a slot of
+         * the loop (index.for_element_copy, emit_c.c), and holds the
+         * element by its entry in the order of the list
+         * (`$round_hold(element, key)`): an assignment of the element
+         * parks the value it replaces until the round ends
+         * (`$round_unhold(key)`, Iron_SplitList_<I>_set), as it does
+         * for the arm of a type match on the variable (#2192). A method
+         * that changes the element where it is leaves the copy as it left
+         * the element (IRON_ROUND_REFRESH, emit_c.c), and a round that
+         * starts under such a method reads the element where it is.
+         *
+         * Both are taken out again where nothing the round runs may change
+         * a place that is not a local of the function
+         * (iron_lir_prune_round_holds), and neither is written out for an
+         * interface whose list elements no code of the program assigns
+         * (emit_c.c). Not kept: a loop over a
+         * temporary, which the loop owns, and over an unordered list, whose
+         * elements have no position to assign (E0329). */
+        bool keep_round = false;
         if (blocks) {
             IronLIR_ValueId offset = iron_lir_binop(ctx->current_func, body_blk, IRON_LIR_MUL,
                                                     idx_body, lanes, int_type, span)->id;
             IronLIR_ValueId args[] = { iterable_val, offset, fill };
             elem_val = intr_call(ctx, "iron_t_simd_load_or", NULL, args, 3, elem_type, false, span);
         } else {
-            elem_val = iron_lir_get_index(ctx->current_func, body_blk, iterable_val,
-                                          idx_body, elem_type, span)->id;
+            IronLIR_Instr *get = iron_lir_get_index(ctx->current_func, body_blk, iterable_val,
+                                                    idx_body, elem_type, span);
+            elem_val = get->id;
+            keep_round = pin_scope_depth != 0 && elem_type->kind == IRON_TYPE_INTERFACE &&
+                         elem_type->interface.decl && !source->type->array.is_unordered;
+            get->index.for_element_copy = keep_round;
         }
         iron_lir_store(ctx->current_func, body_blk, var_alloca, elem_val, span);
         push_defer_scope(ctx);
+        /* The element is held for the round, first on the round's scope so
+         * that the hold ends last on every way out of it. */
+        if (keep_round) {
+            IronLIR_Instr *href = iron_lir_func_ref(ctx->current_func, ctx->current_block,
+                                                    "$round_hold", NULL, span);
+            if (href) {
+                /* The round is named by a slot of its own, so that the
+                 * variable stays the plain value it is in any other loop. */
+                IronLIR_ValueId key = emit_alloca_in_entry(ctx, elem_type, "__round", span);
+                IronLIR_ValueId hargs[2] = { elem_val, key };
+                iron_lir_call(ctx->current_func, ctx->current_block, NULL, href->id,
+                              hargs, 2, NULL, span);
+                IronLIR_DropEntry re = {0};
+                re.alloca_id = key;
+                re.scope_leave = DROP_ENTRY_ROUND_UNHOLD;
+                arrput(ctx->drop_stacks[ctx->defer_depth - 1], re);
+            }
+        }
         /* The loop variable is a local of the iteration: a pointer to it
          * kept past the iteration dangles (it named a slot of the enclosing
          * scope that held a view of an element the list may have dropped). */
@@ -10352,6 +10419,8 @@ IronLIR_Module *iron_hir_to_lir(IronHIR_Module *hir, Iron_Program *program,
 
     /* ── Pass 1.6: what each function was lent (#2007) ── */
     iron_lir_hold_lent_params(lir_module);
+    /* The holds of `for` rounds that no round needs (#2218). */
+    iron_lir_prune_round_holds(lir_module);
 
     /* ── Pass 2: SSA construction for each function ── */
     for (int fi = 0; fi < lir_module->func_count; fi++) {

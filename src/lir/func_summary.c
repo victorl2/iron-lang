@@ -299,6 +299,15 @@ IronLIR_FuncSummaryEntry *iron_lir_compute_func_summaries(IronLIR_Module *module
                                    strcmp(callee, "$match_unalias") == 0 ||
                                    strcmp(callee, "$match_moved") == 0))
                         continue;
+                    /* The hold of a round of a `for` loop and its end
+                     * (#2218). The end releases a value only when it was
+                     * parked, and a value is parked by an assignment of
+                     * the held element while the round runs: that
+                     * assignment is an instruction of this function or of
+                     * what it calls, and is counted where it happens. */
+                    if (callee && (strcmp(callee, "$round_hold") == 0 ||
+                                   strcmp(callee, "$round_unhold") == 0))
+                        continue;
                     if (!callee) {
                         /* extern / indirect-unresolved → fully pessimistic. */
                         summary_or_into(&cur, iron_lir_func_summary_pessimistic());

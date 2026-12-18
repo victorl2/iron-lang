@@ -101,7 +101,7 @@ for f in "${TESTS}"/compile_fail/borrow/for_element_*.iron; do
 done
 [ "${always}" -ge 30 ] || fail "only ${always} fixtures that are errors on every build"
 [ "${called}" -ge 38 ] || fail "only ${called} fixtures of a change made by a callee"
-[ "${kept}" -eq 4 ] || fail "${kept} fixtures said to be kept in a default build, expected 4"
+[ "${kept}" -eq 5 ] || fail "${kept} fixtures said to be kept in a default build, expected 5"
 
 for near in for_element_near_misses for_view_near_misses for_route_near_misses \
             for_route_callee_near_misses; do

@@ -336,6 +336,18 @@ struct IronLIR_Instr {
              * site in a non-debug build is UB, like C. Default false via
              * alloc_instr's memset. */
             bool            bounds_unchecked;
+            /* GET_INDEX only: this is the element read of a `for` loop over
+             * a list of interface values whose variable is kept for the
+             * round (#2218, hir_to_lir.c): the C emitter copies an
+             * implementor that is kept in its column into a slot of the
+             * loop, so that an assignment of another element, which may
+             * compact the column or reuse a slot of it, does not change
+             * what the variable reads. Set by hir_to_lir together with the
+             * round's hold (`$round_hold`); cleared with that hold where
+             * nothing the round runs can change a place that is not a
+             * local (prune_round_holds). Default false via alloc_instr's
+             * memset. */
+            bool            for_element_copy;
         } index;
 
         /* IRON_LIR_CALL */

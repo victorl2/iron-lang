@@ -1,0 +1,36 @@
+// A `for` loop over a list of interface values whose round runs code that assigns an element of the list (#2218):
+// a large implementor that owns nothing: there is nothing to hold, the copy alone keeps the values.
+interface Shape { readonly func area() -> Int }
+object Big impl Shape {
+    val r: Int
+    val a: Int
+    val b: Int
+    val c: Int
+    val d: Int
+    val e: Int
+    val f: Int
+    val g: Int
+    val h: Int
+    val i: Int
+    val j: Int
+    val k: Int
+    val l: Int
+    val m: Int
+    readonly func area() -> Int { return self.r + self.m }
+}
+object Small impl Shape {
+    val s: Int
+    readonly func area() -> Int { return self.s }
+}
+func big(r: Int) -> Big { return Big(r, 1,2,3,4,5,6,7,8,9,10,11,12,13) }
+var xs: [Shape] = [big(1), big(2), big(3)]
+var cur = 0
+func chg() { if cur == 0 { xs[0] = Small(9)
+        xs[0] = big(60) }
+    cur += 1 }
+func main() {
+    for x in xs {
+        if x.area() == 16 { chg() }
+        println("{x.area()}")
+    }
+}

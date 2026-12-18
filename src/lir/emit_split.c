@@ -92,6 +92,30 @@ static void note_held_element(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_Instr *cal
     shput(ctx->iface_elem_held, name, true);
 }
 
+/* An element of a list of interface values held for a round of the `for`
+ * loop over the list (`$round_hold(element, key)`, #2218): the hold is on
+ * the element's entry in the order of the list, where an assignment of
+ * the element parks the value it replaces (Iron_SplitList_<I>_set). */
+static void note_round_element(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_Instr *call) {
+    if (call->kind != IRON_LIR_CALL || call->call.func_decl || call->call.arg_count != 2 ||
+        (size_t)call->call.func_ptr >= (size_t)arrlen(fn->value_table))
+        return;
+    IronLIR_Instr *ref = fn->value_table[call->call.func_ptr];
+    if (!ref || ref->kind != IRON_LIR_FUNC_REF || !ref->func_ref.func_name ||
+        strcmp(ref->func_ref.func_name, "$round_hold") != 0 ||
+        (size_t)call->call.args[0] >= (size_t)arrlen(fn->value_table))
+        return;
+    IronLIR_Instr *el = fn->value_table[call->call.args[0]];
+    if (!el || el->kind != IRON_LIR_GET_INDEX) return;
+    Iron_Type *t = emit_get_value_type(fn, el->index.array);
+    if (!t || t->kind != IRON_TYPE_ARRAY || t->array.size >= 0 || t->array.is_bounded) return;
+    Iron_Type *elem = t->array.elem;
+    if (!elem || elem->kind != IRON_TYPE_INTERFACE || !elem->interface.decl) return;
+    /* (The order of the list is used by the loop's read of the element:
+     * the hold adds no use of its own.) */
+    shput(ctx->iface_elem_round, emit_mangle_name(elem->interface.decl->name, ctx->arena), true);
+}
+
 void emit_prescan_split_collections(EmitCtx *ctx) {
     /* P7 local auto-narrowing applies to every module, not only modules that
      * happen to have an interface registry.  Field compression shares the
@@ -113,6 +137,7 @@ void emit_prescan_split_collections(EmitCtx *ctx) {
                     note_lent_element(ctx, fn, in2->addr_of.target);
                 note_viewed_element(ctx, fn, in2);
                 note_held_element(ctx, fn, in2);
+                note_round_element(ctx, fn, in2);
                 if (in2->kind == IRON_LIR_CALL && in2->call.args_by_addr)
                     for (int i = 0; i < in2->call.arg_count; i++)
                         if (in2->call.args_by_addr[i]) note_lent_element(ctx, fn, in2->call.args[i]);
@@ -590,10 +615,13 @@ static void emit_split_edit_helpers(EmitCtx *ctx, Iron_StrBuf *sb, const char *i
      * element leaves the list as an interface value that owns it and is
      * parked for the arm instead of being released. The view is held by
      * the element's entry in the order, which stays where it is while the
-     * list is lent. Only a program with such an arm has this text. */
+     * list is lent. The same for the round of a `for` loop that holds its
+     * element (#2218). Only a program with such an arm or such a round has
+     * this text. */
     bool row_views = (entry->viewed && (shgeti(ctx->iface_elem_lent, iface_mangled) >= 0 ||
                                         shgeti(ctx->iface_elem_viewed, iface_mangled) >= 0)) ||
-                     shgeti(ctx->iface_elem_held, iface_mangled) >= 0;
+                     shgeti(ctx->iface_elem_held, iface_mangled) >= 0 ||
+                     shgeti(ctx->iface_elem_round, iface_mangled) >= 0;
     if (row_views) {
         iron_strbuf_appendf(sb, "    bool _parked = false;\n"
                                 "    if (iron_match_held_any()) {\n"
