@@ -372,6 +372,11 @@ typedef struct IronLIR_DropEntry_s {
      * Bool that is true once its value has been moved out. The drop runs
      * only while it is false. 0 (no such slot) for every other entry. */
     IronLIR_ValueId moved_flag;
+    /* scope_leave == DROP_ENTRY_ROUND_END: the glue that ends a keep of a
+     * `for` variable for the round (keep_for_round), called on alloca_id,
+     * and the number of that keep in its function. */
+    const char     *round_glue;
+    int             round_id;
 } IronLIR_DropEntry;
 /* scope_leave value of the entry that ends a for loop's pin on its list. */
 #define DROP_ENTRY_ITER_UNPIN (-1)
@@ -380,6 +385,7 @@ typedef struct IronLIR_DropEntry_s {
 #define DROP_ENTRY_VIEW_UNHOLD (-4)
 /* The end of the hold a `for` loop has on its element for the round (#2218). */
 #define DROP_ENTRY_ROUND_UNHOLD (-6)
+#define DROP_ENTRY_ROUND_END (-5)
 
 /* An owned temporary passed as a call argument, released / dropped after
  * the call (value is the rc value, or the slot holding the object). */
@@ -466,6 +472,24 @@ typedef struct {
     struct { IronHIR_VarId key; struct ForElement value; } *for_elements;
     /* the lists of the loops that pinned them, as for_element_note named them */
     struct { const IronHIR_Expr *key; int value; } *for_lists;
+    int round_keeps;                  /* keeps of a `for` variable made so far (keep_for_round) */
+    int round_made;                   /* the keep the last keep_for_round made and marked, or 0 */
+    int round_offer;                  /* the group of the end being offered (round_offer_end), or 0 */
+    int round_groups;                 /* groups of offered ends made so far */
+    /* The rounds being lowered whose keep may end early, innermost last:
+     * the keep, the scope its ends are on, and how many loops were open
+     * when its body began. */
+    struct RoundOpen { int id; int depth; int loops; } *rounds_open;
+    /* The `if` statements without `else` lowered in such a round: the
+     * keep may end on the way past the body, which has no block yet
+     * (round_edge_blocks). */
+    struct RoundEdge {
+        IronLIR_Instr *branch;
+        IronLIR_BlockId merge;
+        int id, end_count;
+        struct { IronLIR_ValueId on; const char *glue; } ends[4];
+        Iron_Span span;
+    } *round_edges;
     /* Method name -> whether String's method of that name is the runtime's
      * (string_method_reads_values). */
     struct { char *key; bool value; } *string_stub_cache;
@@ -572,6 +596,11 @@ static void expect_unsupported(HIR_to_LIR_Ctx *ctx, Iron_Span span) {
 static const char *box_helper_name(HIR_to_LIR_Ctx *ctx, const Iron_Type *elem,
                                    const char *suffix, const Iron_Type **res_elem);
 static void lower_block_stmts(HIR_to_LIR_Ctx *ctx, IronHIR_Block *block);
+static void round_offer_end(HIR_to_LIR_Ctx *ctx, Iron_Span span);
+static void round_note_edge(HIR_to_LIR_Ctx *ctx, IronLIR_Instr *branch, IronLIR_BlockId merge,
+                            Iron_Span span);
+static void round_mark_owned(HIR_to_LIR_Ctx *ctx, IronHIR_VarId vid, const Iron_Type *type,
+                             ptrdiff_t first);
 static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt);
 static void ssa_construct_func(IronLIR_Func *fn);
 static bool block_is_terminated(IronLIR_Block *block);
@@ -2232,6 +2261,244 @@ static IronLIR_ValueId note_operand(HIR_to_LIR_Ctx *ctx, TempOwned **temps, Iron
     return iron_lir_load(ctx->current_func, ctx->current_block, ts, at, span)->id;
 }
 
+/* Whether a value of type `t` holds, in its own bytes (a field, a payload,
+ * an element of a fixed array or a bounded vector; not behind a list or a
+ * table), a part that an operand is held by its place for: an interface
+ * value, or an enum whose copy makes another value (hold_kind). Such a
+ * part read out of a `for` variable and lent to a call is held where it
+ * is: what is released there is parked and freed when the call returns.
+ * A round that had pinned the buffers and cells of that part would stop
+ * there, in a program that ran before
+ * (operand_kept/kept_interface_in_element.iron,
+ * kept_carried_for_variable.iron). An enum whose copy is a count (payloads
+ * of Strings, handles and plain values) is no such part: nothing in it is
+ * pinned and no operand is held by its place. */
+static bool round_part_held_by_place(HIR_to_LIR_Ctx *ctx, const Iron_Type *t, int depth) {
+    if (!t || depth > 24) return false;
+    switch ((int)t->kind) {
+        case IRON_TYPE_INTERFACE:
+            return true;
+        case IRON_TYPE_NULLABLE:
+            return round_part_held_by_place(ctx, t->nullable.inner, depth + 1);
+        case IRON_TYPE_ARRAY:
+            if (t->array.size < 0 && !t->array.is_bounded) return false;
+            return round_part_held_by_place(ctx, t->array.elem, depth + 1);
+        case IRON_TYPE_TUPLE:
+            for (int i = 0; i < t->tuple.elem_count; i++)
+                if (round_part_held_by_place(ctx, t->tuple.elem_types[i], depth + 1)) return true;
+            return false;
+        case IRON_TYPE_ENUM:
+            return t->enu.decl && t->enu.decl->has_payloads &&
+                   !iron_lir_copy_is_retain(ctx->lir_module, t);
+        case IRON_TYPE_OBJECT: {
+            Iron_ObjectDecl *od = t->object.decl;
+            if (!od) return false;
+            if (t->object.elem && od->name &&
+                (strcmp(od->name, "Map") == 0 || strcmp(od->name, "Set") == 0))
+                return false;
+            for (int i = 0; i < od->field_count; i++) {
+                Iron_Field *f = (Iron_Field *)od->fields[i];
+                Iron_Type *ft = f ? (f->resolved_type ? f->resolved_type : f->field_type_cached) : NULL;
+                if (round_part_held_by_place(ctx, ft, depth + 1)) return true;
+            }
+            return false;
+        }
+        default:
+            return false;
+    }
+}
+
+/* ── The variable of a `for` loop, kept for the round (#2136, #2287) ─────
+ * The variable of `for s in xs` is the bytes of the element, copied without
+ * a retain. Code the round runs may replace the element where it sits: a
+ * function the body calls, a method, a function value read out of a field,
+ * a method reached through an interface, a foreign function. The list does
+ * not change, so the pin of the loop does not stop it, and the variable
+ * goes on naming what the replaced element owned. A keep taken at a call
+ * (operand_needs_hold_for) ends with the call; the variable is read after
+ * it.
+ *
+ * So the element is kept from the start of the round to its end, on every
+ * way out of the round:
+ * The keep is the one an operand lent by value gets for a call
+ * (operand_hold_kind), taken for the round:
+ *   - an interface value, an optional one, or an enum whose copy makes
+ *     another value, in an element that is held by its address: the place
+ *     is held ($match_hold, with the lists on the way pinned), and what
+ *     is released there while the round runs is parked until its end;
+ *   - a value that may be copied implicitly and owns no list, map or set
+ *     (a String, a function value, an object, tuple, optional or enum
+ *     made of these, of handles and of plain values): the copy a `val`
+ *     binding would make, in a slot of the round, dropped when the round
+ *     ends. A copy that is only a count leaves the variable reading its
+ *     own bytes; one that is another value (a recursive enum in a list,
+ *     whose cells are copied) is what the variable reads;
+ *   - a handle, a list, a map or a set, a value that owns one, and one
+ *     whose copy or drop would run a block of the program: what it owns
+ *     is kept from its bytes ($lent_pin, #2027): every counted part is
+ *     retained and every buffer pinned. Nothing is cloned and no block of
+ *     the program runs, and the variable goes on reading what it read
+ *     before: a change behind a buffer it shares with the element (an
+ *     element of a list the element owns, assigned in the round) is seen
+ *     as it always was. A change that only releases counted parts goes
+ *     on; one that frees or moves a buffer the variable may read stops
+ *     the program with the pin's panic, the run-time end of what E0377
+ *     rejects where the checker sees it. A clone for the round was tried
+ *     and not taken: it changes what an accepted program prints
+ *     (borrow_accept/for_element_near_misses.iron reads through such a
+ *     buffer), and what it prints would depend on whether the round
+ *     happens to run other code that keeps it.
+ * The keep is the same in a build with the borrow checker and in one
+ * without: the checker does not follow a function value read out of
+ * storage, so it proves nothing about such a round.
+ *
+ * A round that runs nothing of the kind needs none, and that is most
+ * loops. The instructions of each keep carry its number
+ * (IronLIR_Instr.round_keep: positive for what starts it, negative for
+ * what ends it), and iron_lir_prune_round_keeps takes the whole keep out
+ * again where nothing between its start and its ends may change a place
+ * that is not a local of the function (shared_change.h): the question a
+ * function asks about what it was lent, asked of the round.
+ *
+ * Not kept: the variable of a loop over a temporary, which the loop owns;
+ * over an array of fixed size or a bounded vector, which the loop reads
+ * out of a copy of its own that does not yet own what it copied (#2136);
+ * a value that owns nothing; and what an operand lent by value is not kept
+ * for either (operand_hold_kind): a value that holds a lock, a channel or
+ * a file, and an interface value kept in the column of its implementor,
+ * which has no one address to hold (#2033; the loop holds it itself,
+ * #2218); and a value kept by
+ * what it owns that holds an interface value or an enum whose copy makes
+ * another value (round_part_held_by_place). */
+static void keep_for_round(HIR_to_LIR_Ctx *ctx, IronHIR_VarId vid, IronLIR_ValueId var_alloca,
+                           IronLIR_ValueId elem_val, Iron_Type *t, Iron_Span span) {
+    if (!t || elem_val == IRON_LIR_VALUE_INVALID ||
+        !ctx->current_block || block_is_terminated(ctx->current_block) || ctx->defer_depth <= 0)
+        return;
+    IronLIR_Func *fn = ctx->current_func;
+    IronLIR_Block *blk = ctx->current_block;
+    int from = blk->instr_count;
+    IronLIR_ValueId first = fn->next_value_id;
+    struct { const char *glue; IronLIR_ValueId on; } ends[8];
+    int end_count = 0;
+
+    IronHIR_Expr *var = iron_hir_expr_ident(ctx->hir, vid, iron_hir_var_name(ctx->hir, vid), t, span);
+    IronHIR_Expr *place = operand_keep_place(ctx, var);
+    /* An element of a list of interface values is held for an operation by
+     * a hold of the whole list (#2033), under which a push that moves
+     * nothing stops as well (#2310): held for a round, it would stop loops
+     * that run today. Its variable is not kept here: the loop holds it by
+     * its entry in the order of the list (#2218). */
+    if (place != var && operand_split_element(place)) return;
+    /* The element of a list that is a part of a `val` of the function
+     * (place_is_private, which for_element_note asked of the list, and
+     * the binding is not a `var`): the type checker lets nothing change
+     * such a list in any build (no assignment, no method that changes it,
+     * no `var` argument, no writable view: E0235, E0267), no closure
+     * shares it and it is reached through no handle, so no element of it
+     * can be replaced. A `var` list is not left out: `setit(mine)` with a
+     * `var` parameter, and a writable view taken before the loop and
+     * given to a callee, replace an element in a build that accepts them.
+     * Nor is a parameter: a list taken by value is the caller's buffer. */
+    IronHIR_VarId private_var = IRON_HIR_VAR_INVALID;
+    if (place != var && place_is_private(ctx, place, &private_var) &&
+        !ctx->hir->name_table[private_var].is_mutable) {
+        ptrdiff_t ai = hmgeti(ctx->var_alloca_map, private_var);
+        ptrdiff_t vi = hmgeti(ctx->val_binding_map, private_var);
+        IronLIR_ValueId def = ai >= 0 ? ctx->var_alloca_map[ai].value
+                            : vi >= 0 ? ctx->val_binding_map[vi].value : IRON_LIR_VALUE_INVALID;
+        if (def != IRON_LIR_VALUE_INVALID && def > (IronLIR_ValueId)(2 * fn->param_count)) return;
+    }
+    /* The kind an operand lent by value is kept by, and no keep where it
+     * has none (operand_hold_kind). Without an element to name (a view),
+     * the kind of the value, and an interface value is not kept: it is
+     * held by its place or not at all (#2033). */
+    HoldKind kind = place != var ? operand_hold_kind(ctx, place) : hold_kind(ctx, t);
+    if (place == var && kind == HOLD_PLACE)
+        kind = t->kind != IRON_TYPE_ENUM ? HOLD_NONE
+             : type_is_lent_kind(t) ? HOLD_LENT
+             : type_needs_copy_fixup(t, ctx->program) ? HOLD_COPY : HOLD_NONE;
+    if (kind == HOLD_NONE) return;
+    /* A copy that would run a `copy` block, or whose drop would run a
+     * `drop` block, is not made: what the value owns is kept (#2027). */
+    if (kind == HOLD_COPY && (iron_type_held_interface(t) || iron_type_lent_part(t) ||
+                              iron_type_nocopy_part(t) ||
+                              iron_lir_copy_runs_code(ctx->lir_module, t) ||
+                              iron_lir_drop_runs_code(ctx->lir_module, t)))
+        kind = HOLD_LENT;
+    /* A value kept by what it owns is not kept when it holds an interface
+     * value anywhere (a list of them is pinned as a whole, and an element
+     * of it could then not take another implementor), or when a part of
+     * it that lies in its bytes is one an operand is held by its place
+     * for (round_part_held_by_place): its variable still reads freed memory
+     * when the element is replaced (#2326;
+     * borrow_for_element_gaps/function_value_holds_interface.iron). */
+    if (kind == HOLD_LENT && (iron_type_held_interface(t) || round_part_held_by_place(ctx, t, 0)))
+        return;
+    if (place != var && kind == HOLD_PLACE) {
+        TempOwned *temps = NULL;
+        (void)note_operand(ctx, &temps, var, elem_val, HOLD_YES, NULL, span);
+        bool held = false, other = false;
+        for (ptrdiff_t i = 0; i < arrlen(temps); i++) {
+            if (temps[i].place) held = true;
+            else if (!(temps[i].pin && temps[i].type)) other = true;
+        }
+        if (held && !other && arrlen(temps) <= 8 && ctx->current_block &&
+            !block_is_terminated(ctx->current_block)) {
+            /* Ended in the order release_owned_temps ends them. */
+            for (ptrdiff_t i = arrlen(temps) - 1; i >= 0; i--) {
+                ends[end_count].glue = temps[i].place ? "$match_unhold" : "$hold_unpin";
+                ends[end_count++].on = temps[i].value;
+            }
+            arrfree(temps);
+        } else {
+            release_owned_temps(ctx, &temps, span);     /* no hold was taken: by the bytes */
+            if (!ctx->current_block || block_is_terminated(ctx->current_block)) return;
+        }
+    }
+    if (end_count == 0) {
+        IronLIR_ValueId slot = emit_alloca_in_entry(ctx, t, "__round", span);
+        iron_lir_store(fn, ctx->current_block, slot, elem_val, span);
+        if (kind == HOLD_COPY) {
+            if (!emit_lifecycle_glue_call(ctx, "$copy", slot, span)) return;
+            /* A copy that is a count is the same value: the variable goes
+             * on reading the bytes it has. One that is more (an enum with
+             * cells of its own) is another value, and the variable reads
+             * it. */
+            if (!iron_lir_copy_is_retain(ctx->lir_module, t)) {
+                IronLIR_ValueId copy = iron_lir_load(fn, ctx->current_block, slot, t, span)->id;
+                iron_lir_store(fn, ctx->current_block, var_alloca, copy, span);
+            }
+            ends[end_count].glue = "$drop";
+        } else {
+            if (!emit_lifecycle_glue_call(ctx, "$lent_pin_round", slot, span)) return;
+            ends[end_count].glue = "$lent_unpin_round";
+        }
+        ends[end_count++].on = slot;
+    }
+    /* Marked only when the keep is straight-line code of the round's first
+     * block: a keep that is not marked is never taken out. */
+    int id = 0;
+    if (ctx->current_block == blk) {
+        id = ++ctx->round_keeps;
+        ctx->round_made = id;
+        for (int i = from; i < blk->instr_count; i++) blk->instrs[i]->round_keep = id;
+        IronLIR_Block *entry = ctx->entry_block;
+        for (int i = 0; entry && entry != blk && i < entry->instr_count; i++)
+            if (entry->instrs[i]->kind == IRON_LIR_ALLOCA && entry->instrs[i]->id >= first)
+                entry->instrs[i]->round_keep = id;
+    }
+    /* First on the round's scope, so they run last on every way out. */
+    for (int i = end_count - 1; i >= 0; i--) {
+        IronLIR_DropEntry de = {0};
+        de.alloca_id = ends[i].on;
+        de.scope_leave = DROP_ENTRY_ROUND_END;
+        de.round_glue = ends[i].glue;
+        de.round_id = id;
+        arrput(ctx->drop_stacks[ctx->defer_depth - 1], de);
+    }
+}
+
 /* ── Operands given by address (#2008) ───────────────────────────────────
  * A `var` argument and the receiver of a method that changes it are given
  * to the callee as the address of the place. The place is found when the
@@ -2415,6 +2682,8 @@ static void end_unless_moved(HIR_to_LIR_Ctx *ctx, IronLIR_Block *join_b, Iron_Sp
     switch_block(ctx, join_b);
 }
 
+static void emit_hold_pin(HIR_to_LIR_Ctx *ctx, const char *glue, IronLIR_ValueId list,
+                          Iron_Span span);
 static void emit_drop_entry(HIR_to_LIR_Ctx *ctx, IronLIR_DropEntry *entry, Iron_Span span) {
     /* Phase 28 ARENA-04 (Plan 28-04): arena-pop scope marker. Emit
      * IRON_LIR_ARENA_POP so the `in arena {}` block pops the TLS
@@ -2469,6 +2738,23 @@ static void emit_drop_entry(HIR_to_LIR_Ctx *ctx, IronLIR_DropEntry *entry, Iron_
         if (!uref) return;
         IronLIR_ValueId uargs[1] = { entry->alloca_id };
         iron_lir_call(ctx->current_func, ctx->current_block, NULL, uref->id, uargs, 1, NULL, span);
+        return;
+    }
+    /* The end of the keep a `for` variable has for the round
+     * (keep_for_round); alloca_id is what the glue is given. */
+    if (entry->scope_leave == DROP_ENTRY_ROUND_END) {
+        if (!ctx->current_block || block_is_terminated(ctx->current_block) || !entry->round_glue)
+            return;
+        IronLIR_Block *blk = ctx->current_block;
+        int from = blk->instr_count;
+        if (strcmp(entry->round_glue, "$drop") == 0 || strcmp(entry->round_glue, "$lent_unpin_round") == 0)
+            emit_lifecycle_glue_call(ctx, entry->round_glue, entry->alloca_id, span);
+        else
+            emit_hold_pin(ctx, entry->round_glue, entry->alloca_id, span);
+        for (int i = from; ctx->current_block == blk && i < blk->instr_count; i++) {
+            blk->instrs[i]->round_keep = -entry->round_id;
+            blk->instrs[i]->round_at = ctx->round_offer ? -ctx->round_offer : 1;
+        }
         return;
     }
     if (entry->scope_leave == DROP_ENTRY_ITER_UNPIN) {
@@ -7978,6 +8264,11 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
         IronHIR_VarId vid  = stmt->let.var_id;
         Iron_Type    *type = stmt->let.type;
         bool is_mut        = stmt->let.is_mutable;
+        ptrdiff_t let_first_value = arrlen(ctx->current_func->value_table);
+        /* Whether the local owns its value (round_mark_owned): a binding
+         * with a value of its own, and the binding of a pattern whose
+         * payload is copied for it (a String, a handle). */
+        bool let_owned = !stmt->let.borrows;
         /* A binding with a value of its own; a match pattern's payload
          * binding views its subject (place_is_private). */
         if (!stmt->let.borrows) hmput(ctx->owned_vars, vid, 1);
@@ -8082,7 +8373,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                     ctx->defer_depth <= (int)arrlen(ctx->drop_stacks)) {
                     /* (The type tells the pump whether the cell holds a
                      * closure, #246.) */
-                    IronLIR_DropEntry de = { alloca_id, type, false, false, NULL, true, 0, 0 };
+                    IronLIR_DropEntry de = { alloca_id, type, false, false, NULL, true, 0, 0, NULL, 0 };
                     arrput(ctx->drop_stacks[ctx->defer_depth - 1], de);
                 }
             }
@@ -8105,7 +8396,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                  * initializer (the handle assigned later leaked). */
                 if (type_is_rc_like(type) && ctx->defer_depth > 0 && ctx->drop_stacks &&
                     ctx->defer_depth <= (int)arrlen(ctx->drop_stacks)) {
-                    IronLIR_DropEntry de = { alloca_id, type, false, false, NULL, false, 0, 0 };
+                    IronLIR_DropEntry de = { alloca_id, type, false, false, NULL, false, 0, 0, NULL, 0 };
                     arrput(ctx->drop_stacks[ctx->defer_depth - 1], de);
                 }
             }
@@ -8134,7 +8425,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                 if (!boxed && type_is_rc_like(type) && ctx->defer_depth > 0 &&
                     ctx->drop_stacks &&
                     ctx->defer_depth <= (int)arrlen(ctx->drop_stacks)) {
-                    IronLIR_DropEntry de = { alloca_id, type, false, false, NULL, false, 0, 0 };
+                    IronLIR_DropEntry de = { alloca_id, type, false, false, NULL, false, 0, 0, NULL, 0 };
                     arrput(ctx->drop_stacks[ctx->defer_depth - 1], de);
                 }
             }
@@ -8146,7 +8437,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
             if (!boxed && !var_is_capture(ctx, vid) && !var_enum_borrows &&
                 type_needs_drop(type, ctx->program) && ctx->defer_depth > 0 &&
                 ctx->drop_stacks && ctx->defer_depth <= (int)arrlen(ctx->drop_stacks)) {
-                IronLIR_DropEntry de = { alloca_id, type, false, false, NULL, false, 0, 0 };
+                IronLIR_DropEntry de = { alloca_id, type, false, false, NULL, false, 0, 0, NULL, 0 };
                 arrput(ctx->drop_stacks[ctx->defer_depth - 1], de);
             }
         } else if (type && type->kind == IRON_TYPE_INTERFACE) {
@@ -8178,7 +8469,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
             if (!var_is_capture(ctx, vid) && !stmt->let.borrows &&
                 type_needs_drop(type, ctx->program) && ctx->defer_depth > 0 &&
                 ctx->drop_stacks && ctx->defer_depth <= (int)arrlen(ctx->drop_stacks)) {
-                IronLIR_DropEntry de = { alloca_id, type, false, false, NULL, false, 0, 0 };
+                IronLIR_DropEntry de = { alloca_id, type, false, false, NULL, false, 0, 0, NULL, 0 };
                 arrput(ctx->drop_stacks[ctx->defer_depth - 1], de);
             }
         } else {
@@ -8214,6 +8505,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
              * arm's end, so the next match on the subject, or its own drop,
              * freed the buffer again. */
             bool pattern_borrows = stmt->let.borrows && iron_type_pattern_views_payload(type);
+            if (!pattern_borrows && !enum_borrows) let_owned = true;
             /* The temporary of `val (a, b) = f()` or `= (xs, 1)`: its
              * elements move into the bindings, which drop them; the
              * temporary is not dropped. */
@@ -8239,7 +8531,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                 }
                 emit_copy_fixup_at(ctx, stmt->let.init, type, alloca_id, span);
                 /* Push drop entry using alloca_id (is_direct_value=false → &alloca) */
-                IronLIR_DropEntry de = { alloca_id, type, false, false, NULL, false, 0, 0 };
+                IronLIR_DropEntry de = { alloca_id, type, false, false, NULL, false, 0, 0, NULL, 0 };
                 arrput(ctx->drop_stacks[ctx->defer_depth - 1], de);
             } else {
                 if (stmt->let.init) {
@@ -8302,7 +8594,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                         if (!rc_expr_transfers_ownership(stmt->let.init)) {
                             emit_rc_retain_for_type(ctx, type, init_val, span);
                         }
-                        IronLIR_DropEntry de = { init_val, type, true, false, NULL, false, 0, 0 };
+                        IronLIR_DropEntry de = { init_val, type, true, false, NULL, false, 0, 0, NULL, 0 };
                         arrput(ctx->drop_stacks[ctx->defer_depth - 1], de);
                     }
                 }
@@ -8344,6 +8636,8 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
             (int)arrlen(ctx->drop_stacks[let_depth - 1]) > drops_before &&
             type_may_run_user_drop(ctx, type, 0))
             open_scope_after_droppable(ctx);
+        /* A local with a value of its own owns it (round_mark_owned). */
+        if (let_owned) round_mark_owned(ctx, vid, type, let_first_value);
         break;
     }
 
@@ -8687,9 +8981,14 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
             ? new_block(ctx, make_label(ctx, "if_else"))
             : merge_block;
 
+        /* The keep of a round may end once the condition is read, and on
+         * the way past the body (round_offer_end). */
+        round_offer_end(ctx, span);
+
         /* Emit BRANCH terminator */
-        iron_lir_branch(ctx->current_func, ctx->current_block, cond,
-                        then_block->id, else_block->id, span);
+        IronLIR_Instr *if_branch = iron_lir_branch(ctx->current_func, ctx->current_block, cond,
+                                                   then_block->id, else_block->id, span);
+        if (!stmt->if_else.else_body) round_note_edge(ctx, if_branch, merge_block->id, span);
 
         /* Lower then body (push defer scope to track block-level defers) */
         switch_block(ctx, then_block);
@@ -8835,7 +9134,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
         if (arrlen(iter_temps) == 1 && iter_temps[0].is_slot) {
             push_defer_scope(ctx);
             iter_scope_depth = ctx->defer_depth;
-            IronLIR_DropEntry de = { iter_temps[0].value, iter_temps[0].type, false, false, NULL, false, 0, 0 };
+            IronLIR_DropEntry de = { iter_temps[0].value, iter_temps[0].type, false, false, NULL, false, 0, 0, NULL, 0 };
             arrput(ctx->drop_stacks[ctx->defer_depth - 1], de);
             arrfree(iter_temps);
             iter_temps = NULL;
@@ -9019,9 +9318,48 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
             ctx->current_func->value_table[var_alloca]->alloca.scope_id = cur_scope_id(ctx);
         hmput(ctx->var_scope_map, stmt->for_loop.var_id, cur_scope_id(ctx));
         int for_base_depth = ctx->defer_depth;
+        /* The element is kept for the round where the round may run code
+         * that replaces it (keep_for_round); an interface value in a list
+         * of interface values is held above (#2218). */
+        /* Not the loop a list stage is lowered to (#2266): its variable is
+         * read once, as the operand of the call of the stage's function,
+         * and is kept there for that call. */
+        bool stage_loop = ctx->stage_operand && ctx->stage_operand->kind == IRON_HIR_EXPR_IDENT &&
+                          ctx->stage_operand->ident.var_id == stmt->for_loop.var_id;
+        if (!blocks && !keep_round && !stage_loop && iter_scope_depth == 0 && arrlen(iter_temps) == 0 &&
+            source && source->type &&
+            (iter_is_view || (source->type->kind == IRON_TYPE_ARRAY && source->type->array.size < 0 &&
+                              !source->type->array.is_bounded)))
+            keep_for_round(ctx, stmt->for_loop.var_id, var_alloca, elem_val, elem_type, span);
+        int round = ctx->round_made;
+        ctx->round_made = 0;
         struct HIR_LoopTarget flt = { exit_blk->id, inc_blk->id, for_base_depth };
         arrput(ctx->loops, flt);
-        lower_block_stmts(ctx, stmt->for_loop.body);
+        IronHIR_Block *round_body = stmt->for_loop.body;
+        if (round > 0 && round_body) {
+            /* The keep may end before the round does (round_offer_end).
+             * The variable and the index are named for the pass that
+             * decides where: an element read where it sits is read through
+             * the index. */
+            IronLIR_ValueId named[2] = { var_alloca, idx_alloca };
+            for (int k = 0; k < 2; k++)
+                if (named[k] != IRON_LIR_VALUE_INVALID &&
+                    (ptrdiff_t)named[k] < arrlen(ctx->current_func->value_table) &&
+                    ctx->current_func->value_table[named[k]] &&
+                    ctx->current_func->value_table[named[k]]->kind == IRON_LIR_ALLOCA)
+                    ctx->current_func->value_table[named[k]]->round_at = round;
+            struct RoundOpen open = { round, for_base_depth - 1, (int)arrlen(ctx->loops) };
+            arrput(ctx->rounds_open, open);
+            for (int i = 0; i < round_body->stmt_count; i++) {
+                if (!ctx->current_block) break; /* dead code after return */
+                lower_stmt(ctx, round_body->stmts[i]);
+                /* After the last statement the round ends anyway. */
+                if (i + 1 < round_body->stmt_count) round_offer_end(ctx, round_body->stmts[i]->span);
+            }
+            (void)arrpop(ctx->rounds_open);
+        } else {
+            lower_block_stmts(ctx, round_body);
+        }
         arrpop(ctx->loops);
         if (ctx->for_elements) (void)hmdel(ctx->for_elements, stmt->for_loop.var_id);
         if (ctx->for_var_elements) (void)hmdel(ctx->for_var_elements, stmt->for_loop.var_id);
@@ -9608,7 +9946,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
         int arena_base_depth = ctx->defer_depth;
         /* Register the arena-pop marker so every exit edge runs the pop. */
         if (ctx->drop_stacks && arena_base_depth <= (int)arrlen(ctx->drop_stacks)) {
-            IronLIR_DropEntry pop_entry = { IRON_LIR_VALUE_INVALID, NULL, false, true, NULL, false, 0, 0 };
+            IronLIR_DropEntry pop_entry = { IRON_LIR_VALUE_INVALID, NULL, false, true, NULL, false, 0, 0, NULL, 0 };
             arrput(ctx->drop_stacks[arena_base_depth - 1], pop_entry);
         }
         lower_block_stmts(ctx, stmt->in_arena.body);
@@ -9724,11 +10062,120 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
     ctx->statement_temps = outer;
 }
 
+/* ── Where the keep of a `for` variable may end (keep_for_round) ─────────
+ * The keep is needed while the variable, or a local that got a view of
+ * what it owns, may still be read. An end of the keep is offered wherever
+ * a statement of the round ends or a block of it begins, after the
+ * condition of an `if`, and on the way past the body of an `if` without
+ * `else`; iron_lir_settle_round_ends (lir_optimize.c) leaves, on every way
+ * through the round, the first one after which no such read is reached,
+ * and takes the others out. Nothing is offered inside a loop of the body:
+ * what one turn is done with the next may read. */
+static bool round_offers_here(HIR_to_LIR_Ctx *ctx) {
+    if (arrlen(ctx->rounds_open) == 0) return false;
+    struct RoundOpen *ro = &ctx->rounds_open[arrlen(ctx->rounds_open) - 1];
+    return (int)arrlen(ctx->loops) == ro->loops && ro->depth >= 0 &&
+           ro->depth < (int)arrlen(ctx->drop_stacks) && ctx->current_block &&
+           !block_is_terminated(ctx->current_block);
+}
+
+static void round_offer_end(HIR_to_LIR_Ctx *ctx, Iron_Span span) {
+    if (!round_offers_here(ctx)) return;
+    struct RoundOpen *ro = &ctx->rounds_open[arrlen(ctx->rounds_open) - 1];
+    ctx->round_offer = ++ctx->round_groups;
+    for (ptrdiff_t e = arrlen(ctx->drop_stacks[ro->depth]) - 1; e >= 0; e--) {
+        IronLIR_DropEntry *de = &ctx->drop_stacks[ro->depth][e];
+        if (de->scope_leave == DROP_ENTRY_ROUND_END && de->round_id == ro->id)
+            emit_drop_entry(ctx, de, span);
+    }
+    ctx->round_offer = 0;
+}
+
+/* The way past the body of an `if` without `else`, for the round being
+ * lowered: noted here, and given a block of its own when the function is
+ * done (round_edge_blocks), so that no block of the function is numbered
+ * differently for it. */
+static void round_note_edge(HIR_to_LIR_Ctx *ctx, IronLIR_Instr *branch, IronLIR_BlockId merge,
+                            Iron_Span span) {
+    if (!branch || arrlen(ctx->rounds_open) == 0) return;
+    struct RoundOpen *ro = &ctx->rounds_open[arrlen(ctx->rounds_open) - 1];
+    if ((int)arrlen(ctx->loops) != ro->loops || ro->depth < 0 ||
+        ro->depth >= (int)arrlen(ctx->drop_stacks))
+        return;
+    struct RoundEdge edge = { branch, merge, ro->id, 0, { { 0, NULL } }, span };
+    for (ptrdiff_t e = arrlen(ctx->drop_stacks[ro->depth]) - 1; e >= 0; e--) {
+        IronLIR_DropEntry *de = &ctx->drop_stacks[ro->depth][e];
+        if (de->scope_leave != DROP_ENTRY_ROUND_END || de->round_id != ro->id) continue;
+        if (edge.end_count == 4) return;
+        edge.ends[edge.end_count].on = de->alloca_id;
+        edge.ends[edge.end_count++].glue = de->round_glue;
+    }
+    if (edge.end_count > 0) arrput(ctx->round_edges, edge);
+}
+
+static void round_edge_blocks(HIR_to_LIR_Ctx *ctx) {
+    IronLIR_Block *saved = ctx->current_block;
+    for (ptrdiff_t i = 0; i < arrlen(ctx->round_edges); i++) {
+        struct RoundEdge *edge = &ctx->round_edges[i];
+        if (edge->branch->kind != IRON_LIR_BRANCH || edge->branch->branch.else_block != edge->merge)
+            continue;
+        IronLIR_Block *blk = new_block(ctx, "round_else");
+        if (!blk) continue;
+        switch_block(ctx, blk);
+        ctx->round_offer = ++ctx->round_groups;
+        for (int e = 0; e < edge->end_count; e++) {
+            IronLIR_DropEntry de = {0};
+            de.alloca_id = edge->ends[e].on;
+            de.scope_leave = DROP_ENTRY_ROUND_END;
+            de.round_glue = edge->ends[e].glue;
+            de.round_id = edge->id;
+            emit_drop_entry(ctx, &de, edge->span);
+        }
+        ctx->round_offer = 0;
+        iron_lir_jump(ctx->current_func, blk, edge->merge, edge->span);
+        edge->branch->branch.else_block = blk->id;
+    }
+    arrsetlen(ctx->round_edges, 0);
+    ctx->current_block = saved;
+}
+
+/* A declared local that owns its value, for iron_lir_settle_round_ends:
+ * the slot of the local, or the value bound when the local has no slot
+ * and the value was made by its own declaration (a value that was there
+ * before may be a view some earlier statement reads). */
+static void round_mark_owned(HIR_to_LIR_Ctx *ctx, IronHIR_VarId vid, const Iron_Type *type,
+                             ptrdiff_t first) {
+    if (iron_type_may_borrow(type)) return;
+    IronLIR_Func *fn = ctx->current_func;
+    ptrdiff_t ai = hmgeti(ctx->var_alloca_map, vid);
+    IronLIR_ValueId v = IRON_LIR_VALUE_INVALID;
+    if (ai >= 0) {
+        v = ctx->var_alloca_map[ai].value;
+        if (v == IRON_LIR_VALUE_INVALID || (ptrdiff_t)v >= arrlen(fn->value_table) || !fn->value_table[v] ||
+            fn->value_table[v]->kind != IRON_LIR_ALLOCA)
+            return;
+    } else {
+        ptrdiff_t bi = hmgeti(ctx->val_binding_map, vid);
+        if (bi < 0) return;
+        v = ctx->val_binding_map[bi].value;
+        if (v == IRON_LIR_VALUE_INVALID || (ptrdiff_t)v < first || (ptrdiff_t)v >= arrlen(fn->value_table) ||
+            !fn->value_table[v] || fn->value_table[v]->kind == IRON_LIR_ALLOCA)
+            return;
+    }
+    if (fn->value_table[v]->round_keep == 0 && fn->value_table[v]->round_at == 0)
+        fn->value_table[v]->round_at = -1;
+}
+
 static void lower_block_stmts(HIR_to_LIR_Ctx *ctx, IronHIR_Block *block) {
     if (!block) return;
+    /* A block of a round whose keep may end early (round_offer_end). */
+    bool offers = round_offers_here(ctx);
+    Iron_Span none = {0};
+    if (offers) round_offer_end(ctx, block->stmt_count > 0 ? block->stmts[0]->span : none);
     for (int i = 0; i < block->stmt_count; i++) {
         if (!ctx->current_block) break; /* dead code after return */
         lower_stmt(ctx, block->stmts[i]);
+        if (offers) round_offer_end(ctx, block->stmts[i]->span);
     }
 }
 
@@ -9996,6 +10443,8 @@ static void flatten_func(HIR_to_LIR_Ctx *ctx, IronHIR_Func *hir_func) {
     /* Lower function body (push function-level defer scope) */
     push_defer_scope(ctx);
     ctx->function_scope_depth = ctx->defer_depth - 1; /* depth before function scope */
+    arrsetlen(ctx->rounds_open, 0);
+    arrsetlen(ctx->round_edges, 0);
     if (hir_func->body) {
         lower_block_stmts(ctx, hir_func->body);
     }
@@ -10030,6 +10479,7 @@ static void flatten_func(HIR_to_LIR_Ctx *ctx, IronHIR_Func *hir_func) {
         }
     }
     pop_defer_scope(ctx);
+    round_edge_blocks(ctx);
 }
 
 /* ── Pass 2: SSA construction via dominance frontiers ───────────────────── */
@@ -10736,7 +11186,7 @@ static void synthesize_module_deinit(HIR_to_LIR_Ctx *ctx) {
          * A global of a library is dropped by the library. */
         if (g->const_init || g->is_library_decl || !global_needs_cleanup(ctx, g->type)) continue;
         IronLIR_ValueId slot = get_global_slot(ctx, g);
-        IronLIR_DropEntry de = { slot, g->type, false, false, NULL, false, 0, 0 };
+        IronLIR_DropEntry de = { slot, g->type, false, false, NULL, false, 0, 0, NULL, 0 };
         arrput(ctx->drop_stacks[ctx->defer_depth - 1], de);
         span0 = g->span;
     }
@@ -10880,9 +11330,13 @@ IronLIR_Module *iron_hir_to_lir(IronHIR_Module *hir, Iron_Program *program,
     }
 
     /* ── Pass 1.6: what each function was lent (#2007) ── */
+    /* Where the keep of each `for` variable ends (keep_for_round). */
+    iron_lir_settle_round_ends(lir_module);
     iron_lir_hold_lent_params(lir_module);
     /* The holds of `for` rounds that no round needs (#2218). */
     iron_lir_prune_round_holds(lir_module);
+    /* The keeps of `for` variables that no round needs (keep_for_round). */
+    iron_lir_prune_round_keeps(lir_module);
 
     /* ── Pass 2: SSA construction for each function ── */
     for (int fi = 0; fi < lir_module->func_count; fi++) {
@@ -10922,6 +11376,8 @@ IronLIR_Module *iron_hir_to_lir(IronHIR_Module *hir, Iron_Program *program,
      * next function starts). */
     hmfree(ctx.var_param_ids);
     arrfree(ctx.loops);
+    arrfree(ctx.rounds_open);
+    arrfree(ctx.round_edges);
     arrfree(ctx.scope_ids);
     hmfree(ctx.var_scope_map);
 

@@ -437,7 +437,8 @@ bool iron_lir_instr_changes_shared(IronLIR_Module *module, IronLIR_Func *fn, Iro
              * its own count go while the keep lasted, and that release is
              * an instruction of this function or of what it calls, and is
              * the change. The keep adds none. */
-            if (strcmp(name, "$lent_pin") == 0 || strcmp(name, "$lent_unpin") == 0)
+            if (strcmp(name, "$lent_pin") == 0 || strcmp(name, "$lent_unpin") == 0 ||
+                strcmp(name, "$lent_pin_round") == 0 || strcmp(name, "$lent_unpin_round") == 0)
                 return false;
             /* A handed-over value's lists are trimmed to their elements
              * (#2315): no count moves and nothing the program wrote runs. */

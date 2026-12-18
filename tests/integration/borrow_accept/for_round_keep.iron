@@ -1,0 +1,363 @@
+-- #2287: a function value run in a round of a `for` loop replaces the
+-- element the loop variable reads. The checker does not follow a function
+-- value read out of storage when the list is behind `self`, a `var`
+-- parameter or a handle, so each program here is accepted in every mode;
+-- the generated code keeps the element for the round, so the variable is
+-- read as it was when the round started and no freed memory is read.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+
+-- A list of Strings in a field, the function value in a field (the issue).
+object Board {
+    var names: [String]
+    var hook: func() -> Void
+    init() {
+        self.names = [name(1), name(2)]
+        self.hook = func() {}
+    }
+    func show() {
+        for s in self.names {
+            self.hook()
+            println(s.upper())
+        }
+    }
+    func show_early() -> String {
+        for s in self.names {
+            self.hook()
+            if s.len() > 3 { return s.upper() }
+        }
+        return "none"
+    }
+    func show_jumps() {
+        var round = 0
+        for s in self.names {
+            round = round + 1
+            self.hook()
+            if round == 1 { continue }
+            println(s)
+            break
+        }
+    }
+}
+var board = Board()
+func redo() {
+    board.names[0] = name(9)
+    board.names[1] = name(8)
+}
+
+-- An object made of Strings and plain values: a count for each String.
+object Row {
+    var label: String
+    var note: String?
+    var n: Int
+    init(i: Int) {
+        self.label = name(i)
+        self.note = name(i + 10)
+        self.n = i
+    }
+}
+object Sheet {
+    var rows: [Row]
+    var hook: func() -> Void
+    init() {
+        self.rows = [Row(1), Row(2)]
+        self.hook = func() {}
+    }
+    func show() {
+        for r in self.rows {
+            self.hook()
+            if r.note != null { println("{r.label.upper()} {r.note} {r.n}") }
+        }
+    }
+}
+var sheet = Sheet()
+func redo_rows() {
+    sheet.rows[0] = Row(5)
+    sheet.rows[1] = Row(6)
+}
+
+-- A recursive enum: the variable reads a copy of its own.
+enum Tree { Leaf(String), Fork(Tree, Tree) }
+func tl(t: Tree) -> Int {
+    match t {
+        Tree.Leaf(s) -> { return s.upper().len() }
+        Tree.Fork(l, r) -> { return tl(l) + tl(r) }
+    }
+}
+func pair(i: Int) -> Tree { return Tree.Fork(Tree.Leaf(name(i)), Tree.Leaf(name(i + 100))) }
+object Wood {
+    var trees: [Tree]
+    var hook: func() -> Void
+    init() {
+        self.trees = [pair(1), pair(3)]
+        self.hook = func() {}
+    }
+    func show() {
+        for t in self.trees {
+            self.hook()
+            println("{tl(t)}")
+            match t {
+                Tree.Leaf(s) -> println(s)
+                Tree.Fork(l, r) -> println("{tl(l)} {tl(r)}")
+            }
+        }
+    }
+}
+var wood = Wood()
+func redo_trees() {
+    wood.trees[0] = Tree.Leaf(name(9))
+    wood.trees[1] = Tree.Leaf(name(8))
+}
+
+-- Handles and optionals.
+object Bx {
+    var s: String
+    init(s: String) { self.s = s }
+}
+object Shelf {
+    var boxes: [shared Bx]
+    var maybe: [String?]
+    var hook: func() -> Void
+    init() {
+        self.boxes = [shared Bx(name(1)), shared Bx(name(2))]
+        self.maybe = [name(3), null]
+        self.hook = func() {}
+    }
+    func show() {
+        for b in self.boxes {
+            self.hook()
+            println(b.s.upper())
+        }
+        for m in self.maybe {
+            self.hook()
+            if m != null { println(m.upper()) } else { println("null") }
+        }
+    }
+}
+var shelf = Shelf()
+func redo_shelf() {
+    shelf.boxes[0] = shared Bx(name(7))
+    shelf.boxes[1] = shared Bx(name(6))
+    shelf.maybe[0] = name(30)
+    shelf.maybe[1] = name(31)
+}
+
+-- The list behind a handle kept in a field, and behind a `var` parameter.
+object Log {
+    var lines: [String]
+    init() { self.lines = [name(1), name(2)] }
+}
+object Reader {
+    var log: shared Log
+    var hook: func() -> Void
+    init() {
+        self.log = shared Log()
+        self.hook = func() {}
+    }
+    func show() {
+        for s in self.log.lines {
+            self.hook()
+            println(s.upper())
+        }
+    }
+    func show_given(var xs: [String]) {
+        xs.push(name(3))
+        for s in xs {
+            self.hook()
+            println(s.upper())
+        }
+    }
+}
+var reader = Reader()
+func redo_log() {
+    reader.log.lines[0] = name(9)
+    reader.log.lines[1] = name(8)
+}
+var given: [String] = [name(1), name(2)]
+func redo_given() {
+    given[0] = name(9)
+    given[1] = name(8)
+}
+
+-- A loop inside a loop: both variables are kept.
+object Grid {
+    var rows: [Row]
+    var marks: [String]
+    var hook: func() -> Void
+    init() {
+        self.rows = [Row(1), Row(2)]
+        self.marks = [name(3), name(4)]
+        self.hook = func() {}
+    }
+    func show() {
+        for r in self.rows {
+            for m in self.marks {
+                self.hook()
+                println("{r.label} {m.upper()}")
+            }
+        }
+    }
+}
+var grid = Grid()
+func redo_grid() {
+    grid.rows[0] = Row(7)
+    grid.rows[1] = Row(8)
+    grid.marks[0] = name(30)
+    grid.marks[1] = name(40)
+}
+
+-- An optional interface value is held where it is.
+interface Shape {
+    readonly func label() -> String
+}
+object Circle impl Shape {
+    val tag: String
+    readonly func label() -> String { return self.tag }
+}
+object Zoo {
+    var maybe: [Shape?]
+    var hook: func() -> Void
+    init() {
+        self.maybe = [Circle(name(1)), Circle(name(2))]
+        self.hook = func() {}
+    }
+    func show() {
+        for m in self.maybe {
+            self.hook()
+            if m != null { println(m.label().upper()) }
+        }
+    }
+}
+var zoo = Zoo()
+func redo_zoo() {
+    zoo.maybe[0] = Circle(name(7))
+    zoo.maybe[1] = Circle(name(8))
+}
+
+-- A map that is the element, and a map the element owns, updated where it
+-- is by the function value: nothing moves, the round stops nothing, and
+-- the variable reads the table as it is now, as it did before the round
+-- kept anything. The element that owns a list has a cell of that list
+-- assigned: the same.
+object Level {
+    var sym: String
+    var sizes: Map[Int, Int]
+    var marks: [String]
+    init(i: Int) {
+        self.sym = name(i)
+        self.sizes = Map[Int, Int]()
+        self.sizes.put(1, i)
+        self.marks = [name(i + 50)]
+    }
+}
+func prices(i: Int) -> Map[String, Int] {
+    var m = Map[String, Int]()
+    m.put("k", i)
+    return m
+}
+object Ladder {
+    var maps: [Map[String, Int]]
+    var levels: [Level]
+    var hook: func() -> Void
+    init() {
+        self.maps = []
+        self.levels = [Level(1), Level(2)]
+        self.hook = func() {}
+    }
+    func show() {
+        for m in self.maps {
+            self.hook()
+            println("{m.get("k")} {m.len()}")
+        }
+        for l in self.levels {
+            self.hook()
+            println("{l.sym.upper()} {l.sizes.get(1)} {l.marks[0]}")
+        }
+    }
+}
+var ladder = Ladder()
+func redo_ladder() {
+    ladder.maps[0].put("k", 40)
+    ladder.maps[1].put("k", 41)
+    ladder.levels[0].sizes.put(1, 50)
+    ladder.levels[1].sizes.put(1, 51)
+    ladder.levels[0].marks[0] = name(60)
+    ladder.levels[1].marks[0] = name(61)
+}
+
+-- An element with a `drop` block and an enum whose payload is a String:
+-- kept by what it owns, and the block runs once, when the element is
+-- replaced.
+enum Kind { Plain, Named(String) }
+object Tagged {
+    var label: String
+    var kind: Kind
+    init(i: Int) {
+        self.label = name(i)
+        self.kind = Kind.Named(name(i + 100))
+    }
+    drop { println("drop tagged") }
+}
+object Tags {
+    var rows: [Tagged]
+    var hook: func() -> Void
+    init() {
+        self.rows = [Tagged(1), Tagged(2)]
+        self.hook = func() {}
+    }
+    func show() {
+        for r in self.rows {
+            self.hook()
+            println(r.label.upper())
+            match r.kind {
+                Kind.Named(s) -> println(s.upper())
+                Kind.Plain -> println("plain")
+            }
+        }
+    }
+}
+var tags = Tags()
+func redo_tags() {
+    tags.rows[0] = Tagged(5)
+    tags.rows[1] = Tagged(6)
+}
+
+-- A list that is a local of the function: nothing the round calls can
+-- name it, and its keep is taken out. (The round that hands such a list
+-- over itself, and a list taken by value, which is the caller's buffer,
+-- are in for_round/matrix.py, places `local` and `byvalue`: the checker
+-- rejects them.)
+func local_list() {
+    val quiet = [name(3), name(4)]
+    for s in quiet {
+        redo()
+        println(s.upper())
+    }
+}
+
+func main() {
+    board.hook = redo
+    board.show()
+    println(board.show_early())
+    board.show_jumps()
+    sheet.hook = redo_rows
+    sheet.show()
+    wood.hook = redo_trees
+    wood.show()
+    shelf.hook = redo_shelf
+    shelf.show()
+    reader.hook = redo_log
+    reader.show()
+    reader.hook = redo_given
+    reader.show_given(given)
+    grid.hook = redo_grid
+    grid.show()
+    zoo.hook = redo_zoo
+    zoo.show()
+    ladder.maps.push(prices(1))
+    ladder.maps.push(prices(2))
+    ladder.hook = redo_ladder
+    ladder.show()
+    tags.hook = redo_tags
+    tags.show()
+    local_list()
+}

@@ -3203,8 +3203,12 @@ def area_elemwrite(g, view=False):
 
     `g.expect`: `always` for a break written in the body, which `check`
     rejects without a flag (E0377); `checker` for a break made by something
-    the body calls, which a default build accepts, the checker rejects, and
-    which reads freed memory when it is run (seen under valgrind:
+    the body calls, which a default build accepts and the checker rejects:
+    when it is run the loop variable is kept for the round and the run is
+    clean, or stops at the pin when the element owns a list whose buffer
+    the change frees or moves (`g.kept`, #2287), except over an array of
+    fixed size or a bounded vector, where it reads freed memory (seen
+    under valgrind:
     PF_BORROW_MEMCHECK); `safe` for a near miss, which every mode accepts
     and which runs clean. Near misses, which are exact: `other` (the twin
     list), `after` (after the loop), `plain` (a number stored in the
@@ -3464,6 +3468,14 @@ def area_elemwrite(g, view=False):
     g.safe = near is not None
     g.must = False
     g.expect = 'safe' if g.safe else 'always' if via == 'body' else 'checker'
+    # The generated code keeps the loop variable for the round when the body
+    # can run code that reaches the list (#2136 decision A, #2287), so a
+    # break made by something the body calls runs clean in a build without
+    # the checker, or stops at the pin of a list the element owns (settle).
+    # An array of fixed size and a bounded vector are looped
+    # over as a copy that owns nothing: their variable is not kept yet,
+    # unless the loop is over a view of them, which reads the place.
+    g.kept = not inplace or (bool(vk) and vk != 'wmut')
     # A change that names the source of a live view is E0370 before it is E0377.
     g.view_loop = bool(vk) and vk != 'wmut'
     return b
@@ -3485,8 +3497,10 @@ def area_elemroute(g):
     `inner_push` (a list stored in it).
 
     `g.expect` as in area_elemwrite: `always`, `checker` (a default build
-    accepts it, the checker rejects it, and it reads freed memory under
-    valgrind) or `safe`. Near misses, which are exact: `other` (the twin
+    accepts it, the checker rejects it, and it read freed memory under
+    valgrind until the round kept the element, #2287: it now runs clean, or
+    stops at the pin when the element owns a list the change frees or
+    moves) or `safe`. Near misses, which are exact: `other` (the twin
     list, for `iface`: two `shared` handles of one type may hold the same
     list, so the twin of a `shared` list is none), `after` (after the
     loop), `before` (the loop variable is read before the change and not
@@ -3640,6 +3654,9 @@ def area_elemroute(g):
     g.must = False
     g.expect = 'safe' if g.safe else 'always' if route == 'shared_body' else 'checker'
     g.view_loop = False
+    # every list of this area is a growable list: built without the rule,
+    # the round keeps its element (#2287), as in area_elemwrite
+    g.kept = True
     return b
 
 
@@ -7888,6 +7905,17 @@ def settle(g, res):
             if not saw:
                 res['detail'] = f'an element changed under the loop over its list and no E0377 with the checker ({",".join(g.tags)}): {st}'
             st = res['status'] = 'missed'
+        elif getattr(g, 'kept', False):
+            # the loop variable is kept for the round: the run is clean, or,
+            # for an element that owns a list (`obj`), stops at the pin when
+            # the change frees or moves the buffer of that list
+            stopped = 'obj' in g.tags and st in ('agree', 'site_verified') and \
+                res.get('panic') is not None
+            if saw or (st != 'reject_ran' and not stopped):
+                res['detail'] = f'the loop variable is kept for the round and the run is not clean ({",".join(g.tags)}): {st} {res.get("detail", "")}'
+                st = res['status'] = 'missed'
+            else:
+                st = res['status'] = 'agree'
         elif os.environ.get('PF_BORROW_MEMCHECK') and not saw and not getattr(g, 'stale_only', False):
             res['detail'] = f'built to read freed memory, and valgrind saw none ({",".join(g.tags)}): {st}'
             st = res['status'] = 'over_reject'
