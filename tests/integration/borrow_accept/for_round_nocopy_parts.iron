@@ -1,0 +1,269 @@
+-- #2360: the variable of a `for` loop whose element has a part that is
+-- never copied (a `Box`, a `nocopy` object, an interface value one of
+-- whose declared implementors holds either, an enum with a `nocopy`
+-- payload) is kept for the round by what the element owns: counted parts
+-- are retained, buffers and the cell of a box pinned, and the places of
+-- its interface values and enums held. A function value read out of a
+-- field (which the checker does not follow) replaces the element, or a
+-- part of it, while the round runs: the variable reads what the element
+-- had when the round started. Each loop below read freed memory before.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+
+var drops: Int = 0
+
+-- A `nocopy` object that owns nothing, in an element that owns a String.
+nocopy object Token { val id: Int }
+object Ticket {
+    var tok: Token
+    var note: String
+    init(i: Int) {
+        self.tok = Token(i)
+        self.note = name(i)
+    }
+}
+
+-- A `nocopy` object that owns a String, as the element and in a field,
+-- also an optional one.
+nocopy object Named {
+    var label: String
+    init(i: Int) { self.label = name(i) }
+}
+object Badge {
+    var who: Named
+    var spare: Named?
+    var note: String
+    init(i: Int) {
+        self.who = Named(i)
+        self.spare = Named(i + 1)
+        self.note = name(i + 2)
+    }
+}
+func spare_len(n: Named?) -> Int {
+    if n != null { return n.label.upper().len() }
+    return 0
+}
+
+-- A `nocopy` object with a `drop` block: the block runs when the element
+-- is replaced, and the variable goes on reading the bytes it has, whose
+-- String the round retained (#2382 is about the block running then).
+nocopy object Res {
+    var label: String
+    init(i: Int) { self.label = name(i) }
+    drop { drops = drops + 1 }
+}
+
+-- A box: its cell is pinned for the round. A part beside it is replaced.
+object Sample { val a: Int }
+//iron:noborrow
+func peek(b: Box[Sample]) -> Int { return b.unwrap().a }
+object Crate {
+    var b: Box[Sample]
+    var empty: Box[Int]
+    var note: String
+    init(i: Int) {
+        self.b = Box(Sample(i))
+        self.empty = Box.null()
+        self.note = name(i)
+    }
+}
+
+-- An interface value with an implementor that holds a box: declared and
+-- never constructed (`Shelf`, the program of #2360), and constructed
+-- (`Frame`).
+interface Shape {
+    readonly func size() -> Int
+}
+object Lister impl Shape {
+    var tags: [String]
+    init(i: Int) { self.tags = [name(i), name(i + 1)] }
+    readonly func size() -> Int { return self.tags[0].upper().len() * 100 + self.tags.len() }
+}
+object Boxed impl Shape {
+    var tag: String
+    var b: Box[Int]
+    init(i: Int) {
+        self.tag = name(i)
+        self.b = Box(i)
+    }
+    readonly func size() -> Int { return self.tag.upper().len() }
+}
+object Shelf {
+    var shape: Shape
+    var note: String
+    init(i: Int) {
+        self.shape = Lister(i)
+        self.note = name(i + 1)
+    }
+}
+interface Solid {
+    readonly func weight() -> Int
+}
+object Plain impl Solid {
+    var tag: String
+    init(i: Int) { self.tag = name(i) }
+    readonly func weight() -> Int { return self.tag.upper().len() }
+}
+object Sealed impl Solid {
+    var tag: String
+    var b: Box[Int]
+    init(i: Int) {
+        self.tag = name(i)
+        self.b = Box(i)
+    }
+    readonly func weight() -> Int { return self.tag.upper().len() + 1 }
+}
+object Frame {
+    var solid: Solid
+    var note: String
+    init(i: Int) {
+        self.solid = Sealed(i)
+        self.note = name(i + 1)
+    }
+}
+
+-- An enum with a `nocopy` payload in an element. A value with a `nocopy`
+-- part given to a function is lent where it lies, so `slot_len` reads the
+-- element as it is now; the String beside it is read from the variable.
+enum Slot { Empty, Full(Named) }
+func slot_len(s: Slot) -> Int {
+    match s {
+        Slot.Full(t) -> { return t.label.upper().len() }
+        Slot.Empty -> { return 0 }
+    }
+}
+object Rack {
+    var slot: Slot
+    var note: String
+    init(i: Int) {
+        self.slot = Slot.Full(Named(i))
+        self.note = name(i + 1)
+    }
+}
+
+object Store {
+    var tickets: [Ticket]
+    var names: [Named]
+    var badges: [Badge]
+    var res: [Res]
+    var crates: [Crate]
+    var shelves: [Shelf]
+    var frames: [Frame]
+    var racks: [Rack]
+    var hook: func(Int) -> Void
+    init() {
+        self.tickets = [Ticket(1), Ticket(2)]
+        self.names = [Named(1), Named(2)]
+        self.badges = [Badge(1), Badge(2)]
+        self.res = [Res(1), Res(2)]
+        self.crates = [Crate(1), Crate(2)]
+        self.shelves = [Shelf(1), Shelf(2)]
+        self.frames = [Frame(1), Frame(2)]
+        self.racks = [Rack(1), Rack(2)]
+        self.hook = func(i: Int) {}
+    }
+    func run_tickets() {
+        var i = 0
+        for x in self.tickets {
+            self.hook(i)
+            println("ticket {x.tok.id} {x.note.upper()}")
+            i = i + 1
+        }
+    }
+    func run_names() {
+        var i = 0
+        for x in self.names {
+            self.hook(i)
+            println("named {x.label.upper()}")
+            i = i + 1
+        }
+    }
+    func run_badges() {
+        var i = 0
+        for x in self.badges {
+            self.hook(i)
+            println("badge {x.who.label.upper()} {spare_len(x.spare)} {x.note.upper()}")
+            i = i + 1
+        }
+    }
+    func run_res() {
+        var i = 0
+        for x in self.res {
+            self.hook(i)
+            println("res {x.label.upper()} drops {drops}")
+            i = i + 1
+        }
+    }
+    func run_crates() {
+        var i = 0
+        for x in self.crates {
+            self.hook(i)
+            println("crate {peek(x.b)} {x.empty.is_null()} {x.note.upper()}")
+            i = i + 1
+        }
+    }
+    func run_shelves() {
+        var i = 0
+        for x in self.shelves {
+            self.hook(i)
+            println("shelf {x.shape.size()} {x.note.upper()}")
+            i = i + 1
+        }
+    }
+    func run_frames() {
+        var i = 0
+        for x in self.frames {
+            self.hook(i)
+            println("frame {x.solid.weight()} {x.note.upper()}")
+            if i == 0 { i = i + 1
+                continue }
+            i = i + 1
+        }
+    }
+    func run_racks() -> Int {
+        var i = 0
+        for x in self.racks {
+            self.hook(i)
+            println("rack {slot_len(x.slot)} {x.note.upper()}")
+            if i == 1 { return i }
+            i = i + 1
+        }
+        return 0
+    }
+}
+var store = Store()
+func new_ticket(i: Int) { store.tickets[i] = Ticket(i + 100000) }
+func new_name(i: Int) { store.names[i] = Named(i + 100000) }
+func new_badge(i: Int) { store.badges[i] = Badge(i + 100000) }
+func no_spare(i: Int) { store.badges[i].spare = null }
+func new_res(i: Int) { store.res[i] = Res(i + 100000) }
+func new_crate_note(i: Int) { store.crates[i].note = name(i + 100000) }
+func next_crate(i: Int) { store.crates[(i + 1) % 2] = Crate(i + 100000) }
+func new_shelf(i: Int) { store.shelves[i] = Shelf(i + 100000) }
+func new_frame(i: Int) { store.frames[i] = Frame(i + 100000) }
+func new_solid(i: Int) { store.frames[i].solid = Plain(i + 100000) }
+func new_rack(i: Int) { store.racks[i] = Rack(i + 100000) }
+func main() {
+    store.hook = new_ticket
+    store.run_tickets()
+    store.hook = new_name
+    store.run_names()
+    store.hook = new_badge
+    store.run_badges()
+    store.hook = no_spare
+    store.run_badges()
+    store.hook = new_res
+    store.run_res()
+    store.hook = new_crate_note
+    store.run_crates()
+    store.hook = next_crate
+    store.run_crates()
+    store.hook = new_shelf
+    store.run_shelves()
+    store.hook = new_frame
+    store.run_frames()
+    store.hook = new_solid
+    store.run_frames()
+    store.hook = new_rack
+    println("{store.run_racks()}")
+    println("drops {drops}")
+}

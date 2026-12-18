@@ -362,7 +362,129 @@ object Node {
                {'elem': ('{at} = Ledger({v})', 'stop'),
                 'tree': ('{at}.t = Tree.Leaf(name({v}))', 'part'),
                 'cell': ('{at}.fills[0] = {v}', 'behind')}),
+    # An element with a part that is never copied (#2360): a `Box`, a
+    # `nocopy` object, an interface value one of whose implementors holds
+    # a `Box`, an enum with a `nocopy` payload. The round keeps what the
+    # element owns from its bytes; the cell of a box is pinned, so
+    # replacing the element that owns it stops at the pin.
+    'boxed': ('''object Sample { val a: Int }
+//iron:noborrow
+func peek(b: Box[Sample]) -> Int { return b.unwrap().a }
+object Holder {
+    var b: Box[Sample]
+    var note: String
+    init(i: Int) {
+        self.b = Box(Sample(i))
+        self.note = name(i)
+    }
 }
+''', 'Holder', 'Holder({i})', 'x.note.upper().len() * 1000 + peek(x.b)', lambda i: name_len(i) * 1000 + i,
+              {'elem': ('{at} = Holder({v})', 'stop'),
+               'note': ('{at}.note = name({v})', 'sym')}),
+    'token': ('''nocopy object Token { val id: Int }
+object Holder {
+    var tok: Token
+    var note: String
+    init(i: Int) {
+        self.tok = Token(i)
+        self.note = name(i)
+    }
+}
+''', 'Holder', 'Holder({i})', 'x.note.upper().len() * 1000 + x.tok.id', lambda i: name_len(i) * 1000 + i,
+              {'elem': ('{at} = Holder({v})', 'new'),
+               'note': ('{at}.note = name({v})', 'sym')}),
+    'named': ('''nocopy object Named {
+    var label: String
+    var n: Int
+    init(i: Int) {
+        self.label = name(i)
+        self.n = i
+    }
+}
+''', 'Named', 'Named({i})', 'x.label.upper().len() * 1000 + x.n', lambda i: name_len(i) * 1000 + i,
+              {'elem': ('{at} = Named({v})', 'new'),
+               'label': ('{at}.label = name({v})', 'sym')}),
+    # The `drop` block of the replaced object runs when it is replaced;
+    # the variable goes on reading the bytes it has, whose String the
+    # round retained.
+    'res': ('''nocopy object Res {
+    var label: String
+    var n: Int
+    init(i: Int) {
+        self.label = name(i)
+        self.n = i
+    }
+    drop { drops = drops + 1 }
+}
+''', 'Res', 'Res({i})', 'x.label.upper().len() * 1000 + x.n', lambda i: name_len(i) * 1000 + i,
+            {'elem': ('{at} = Res({v})', 'new')}),
+    'ifbox': (SHAPES + '''object Boxed impl Shape {
+    var tag: String
+    var b: Box[Int]
+    init(s: String) {
+        self.tag = s
+        self.b = Box(7)
+    }
+    readonly func size() -> Int { return self.tag.upper().len() }
+    func rename(s: String) { self.tag = s }
+}
+object Holder {
+    var shape: Shape
+    var note: String
+    var n: Int
+    init(i: Int) {
+        self.shape = Circle(name(i))
+        self.note = name(i + 1)
+        self.n = i
+    }
+}
+''', 'Holder', 'Holder({i})', 'x.shape.size() * 1000 + x.note.upper().len() + x.n',
+              lambda i: name_len(i) * 1000 + name_len(i + 1) + i,
+              {'elem': ('{at} = Holder({v})', 'new'),
+               'shape': ('{at}.shape = Circle(name({v}))', 'part'),
+               'boxed': ('{at}.shape = Boxed(name({v}))', 'part')}),
+    'boxshape': (SHAPES + '''object Boxed impl Shape {
+    var tag: String
+    var b: Box[Int]
+    init(s: String) {
+        self.tag = s
+        self.b = Box(7)
+    }
+    readonly func size() -> Int { return self.tag.upper().len() }
+    func rename(s: String) { self.tag = s }
+}
+object Holder {
+    var shape: Shape
+    var n: Int
+    init(i: Int) {
+        self.shape = Boxed(name(i))
+        self.n = i
+    }
+}
+''', 'Holder', 'Holder({i})', 'x.shape.size() * 1000 + x.n', lambda i: name_len(i) * 1000 + i,
+                 {'elem': ('{at} = Holder({v})', 'new'),
+                  'shape': ('{at}.shape = Circle(name({v}))', 'part'),
+                  'boxed': ('{at}.shape = Boxed(name({v}))', 'part')}),
+    # A value with a `nocopy` part given to a function is lent where it
+    # lies (LIVE): the call reads the element as it is now.
+    'slot': ('''nocopy object Named {
+    var label: String
+    init(i: Int) { self.label = name(i) }
+}
+enum Slot { Empty, Full(Named) }
+func slen(s: Slot) -> Int {
+    match s {
+        Slot.Full(t) -> { return t.label.upper().len() }
+        Slot.Empty -> { return 0 }
+    }
+}
+''', 'Slot', 'Slot.Full(Named({i}))', 'slen(x)', name_len,
+             {'elem': ('{at} = Slot.Full(Named({v}))', 'new'),
+              'empty': ('{at} = Slot.Empty', 'null')}),
+}
+
+# Kinds whose read is given the element where it lies.
+LIVE = ('slot',)
 
 # What an element reads after a part of it was replaced with the new id
 # `v` (effect 'part'), `base` being the id the rest of it still has.
@@ -379,6 +501,10 @@ PARTS = {
     ('vecshape', 'slot'): lambda v, base: (name_len(base) + name_len(v)) * 500 + base,
     ('node', 'tree'): lambda v, base: name_len(v) * 1000 + base,
     ('ledger', 'tree'): lambda v, base: name_len(v) * 1000 + base,
+    ('ifbox', 'shape'): lambda v, base: name_len(v) * 1000 + name_len(base + 1) + base,
+    ('ifbox', 'boxed'): lambda v, base: name_len(v) * 1000 + name_len(base + 1) + base,
+    ('boxshape', 'shape'): lambda v, base: name_len(v) * 1000 + base,
+    ('boxshape', 'boxed'): lambda v, base: name_len(v) * 1000 + base,
     ('ledger', 'cell'): lambda v, base: (name_len(base) + name_len(base * 100)) * 1000 + v,
 }
 
@@ -514,7 +640,7 @@ def expected(kind, change, target, exit_, place='self'):
             state[t] = ((base, v), 'behind')
         # the variable reads the element as it was when the round started,
         # except behind a buffer it shares with the element
-        seen = state[r] if effect == 'behind' else at_start
+        seen = state[r] if effect == 'behind' or kind in LIVE else at_start
         i = r + 1
         if exit_ == 'continue' and i == 1:
             continue
@@ -528,7 +654,7 @@ def expected(kind, change, target, exit_, place='self'):
     # a list that is a local of the function is dropped when it returns
     if place in ('local', 'localview'):
         drops += N
-    lines.append(f'drops {drops if kind == "tagged" else 0}')
+    lines.append(f'drops {drops if kind in ("tagged", "res") else 0}')
     return lines
 
 
