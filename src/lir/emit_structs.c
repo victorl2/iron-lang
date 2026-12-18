@@ -800,7 +800,11 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
         "@ @_create_with_capacity(int64_t cap) {\n"
         "  @ out = @_create();\n  if (cap > 0) @_reserve_impl(&out, cap);\n  return out;\n}\n");
 
-    /* Mutation. */
+    /* Mutation. Under the pin of an element lent by value (#2310,
+     * iron_list_grow_pin) a list kept in rows grows and has other elements
+     * inserted and removed, and the holds follow the values. A list kept
+     * in columns stops as under any pin: each member has its own address
+     * there, and growing it frees the block (IRON_LIST_FREE). */
     SOA("void @_push(@ *self, $ v) {\n"
         "  if (self->count >= self->capacity) {\n"
         "    int64_t cap = self->capacity ? self->capacity * 2 : 8;\n"
@@ -818,20 +822,25 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
         "  @_write(self, i, v);\n}\n"
         "$ @_pop(@ *self) {\n"
         "  if (self->count <= 0) iron_panic_index_oob(\"Iron_List_$_pop\", 0, -1, self->count);\n"
-        "  IRON_LIST_PIN_CHECK(self->items);\n"
+        "  if (self->soa) IRON_LIST_PIN_CHECK(self->items);\n"
+        "  else IRON_LIST_HANDOUT_CHECK(self->items, &self->items[self->count - 1], sizeof($), \"pop\");\n"
         "  return @_read(*self, --self->count);\n}\n"
         "$ @_remove(@ *self, int64_t i) {\n"
         "  if ((uint64_t)i >= (uint64_t)self->count)\n"
         "    iron_panic_index_oob(\"Iron_List_$_remove\", 0, i, self->count);\n"
-        "  IRON_LIST_PIN_CHECK(self->items);\n"
+        "  if (self->soa) IRON_LIST_PIN_CHECK(self->items);\n"
+        "  else IRON_LIST_HANDOUT_CHECK(self->items, &self->items[i], sizeof($), \"remove\");\n"
         "  $ out = @_read(*self, i);\n"
+        "  if (!self->soa) IRON_MATCH_SHIFTED(&self->items[i + 1], &self->items[i], (size_t)(self->count - i - 1) * sizeof($));\n"
         "  @_move(self, i, i + 1, self->count - i - 1);\n"
         "  self->count--;\n  return out;\n}\n"
         "void @_insert(@ *self, int64_t i, $ v) {\n"
         "  if ((uint64_t)i > (uint64_t)self->count)\n"
         "    iron_panic_index_oob(\"Iron_List_$_insert\", 0, i, self->count + 1);\n"
-        "  IRON_LIST_PIN_CHECK(self->items);\n"
+        "  if (self->soa) IRON_LIST_PIN_CHECK(self->items);\n"
+        "  else IRON_LIST_GROW_CHECK(self->items);\n"
         "  @_push(self, v);\n"
+        "  if (!self->soa) IRON_MATCH_SHIFTED(&self->items[i], &self->items[i + 1], (size_t)(self->count - 1 - i) * sizeof($));\n"
         "  @_move(self, i + 1, i, self->count - 1 - i);\n"
         "  @_write(self, i, v);\n}\n"
         "void @_reverse(@ *self) {\n"

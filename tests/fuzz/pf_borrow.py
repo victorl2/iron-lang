@@ -122,7 +122,9 @@ PANICS = ('dangling stack pointer to frame', 'stale pointer dereference',
           'unwrap() on null Box', 'task has already been moved or awaited',
           # a map loop reaching an entry removed during it (no generated
           # program reads a key it did not put)
-          'key not found in map')
+          'key not found in map',
+          # the element lent by value, handed to a new owner (#2310)
+          'of an element that is in use')
 
 
 class Body:

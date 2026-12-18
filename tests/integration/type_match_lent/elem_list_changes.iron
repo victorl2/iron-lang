@@ -1,0 +1,124 @@
+// The subject of a type match is read from a place and cannot be copied:
+// one implementor of the interface holds a nocopy object (#2397).
+// A field of an element of a list of objects; the arm appends forty
+// elements, so that the buffer the element lies in moves, inserts one in
+// front of it, assigns the field where the element is now, and removes
+// the one in front again (#2310: the list may grow while a value in one
+// of its elements is lent, and the hold moves with the element). The
+// list is cleared when the match is over.
+// Each arm reads the value it matched, and every Token is dropped once.
+var made: Int = 0
+
+nocopy object Token {
+    var n: Int
+    var id: Int
+    init(n: Int) {
+        made = made + 1
+        self.n = n
+        self.id = made
+    }
+    readonly func read() -> Int { return self.n }
+    drop { println("drop {self.id} ({self.n})") }
+}
+interface Shape {
+    readonly func area() -> Int
+}
+object Small impl Shape {
+    var tok: Token
+    init(i: Int) { self.tok = Token(i) }
+    readonly func area() -> Int { return self.tok.read() }
+}
+object Big impl Shape {
+    var xs: [Int]
+    var name: String
+    init(i: Int) {
+        self.xs = [i, i + 1, i + 2]
+        self.name = "big{i}"
+    }
+    readonly func area() -> Int { return self.xs[0] + self.xs.len() }
+}
+object Wide impl Shape {
+    var a: Int
+    var b: Int
+    var c: Int
+    var d: Int
+    var e: Int
+    var f: Int
+    var tok: Token
+    init(i: Int) {
+        self.a = i
+        self.b = i
+        self.c = i
+        self.d = i
+        self.e = i
+        self.f = i
+        self.tok = Token(i)
+    }
+    readonly func area() -> Int { return self.a + self.tok.read() }
+}
+object Dot impl Shape {
+    var n: Int
+    init(i: Int) { self.n = i }
+    readonly func area() -> Int { return self.n }
+}
+func make(k: Int, i: Int) -> Shape {
+    if k == 0 { return Small(i) }
+    if k == 1 { return Big(i) }
+    if k == 2 { return Wide(i) }
+    return Dot(i)
+}
+func show(s: Shape) -> Int {
+    match s {
+        Small(sm) -> { return sm.tok.read() }
+        Big(b) -> { return b.xs[0] + b.xs[2] + b.name.len() }
+        Wide(w) -> { return w.a + w.tok.read() }
+        Dot(d) -> { return d.n }
+    }
+}
+object Holder {
+    var sh: Shape
+    init(k: Int, i: Int) { self.sh = make(k, i) }
+    func swap(k: Int, i: Int) { self.sh = make(k, i) }
+}
+func main() {
+    var hs: [Holder] = []
+    for k in range(4) { hs.push(Holder(k, 10 + k)) }
+    for k in range(4) {
+        match hs[k].sh {
+            Small(sm) -> {
+                for j in range(40) { hs.push(Holder(j % 4, 200 + j)) }
+                hs.insert(0, Holder(0, 300))
+                println("small {sm.tok.read()}")
+                hs[k + 1].sh = make(2, 400)
+                println("small {sm.tok.read()}")
+                val gone = hs.remove(0)
+                println("gone {show(gone.sh)}")
+            }
+            Big(b) -> {
+                for j in range(40) { hs.push(Holder(j % 4, 200 + j)) }
+                hs.insert(0, Holder(1, 300))
+                println("big {b.xs[0] + b.xs[2]} {b.name}")
+                hs[k + 1].sh = make(0, 400)
+                println("big {b.xs[0] + b.xs[2]} {b.name}")
+                val gone = hs.remove(0)
+                println("gone {show(gone.sh)}")
+            }
+            Wide(w) -> {
+                for j in range(40) { hs.push(Holder(j % 4, 200 + j)) }
+                hs.insert(0, Holder(2, 300))
+                println("wide {w.a + w.tok.read()}")
+                hs[k + 1].sh = make(3, 400)
+                println("wide {w.a + w.tok.read()}")
+                val gone = hs.remove(0)
+                println("gone {show(gone.sh)}")
+            }
+            Dot(d) -> {
+                for j in range(40) { hs.push(Holder(j % 4, 200 + j)) }
+                println("dot {d.n}")
+            }
+        }
+        println("after {show(hs[k].sh)} {hs.len()}")
+    }
+    hs.clear()
+    println("cleared")
+}

@@ -3706,12 +3706,13 @@ when it was copied.
 
 A hold of a place inside an element of a list pins that list
 (`match_subject_lists`), as it does for an operand beside a function value
-(#2023). So a callee that grows the list it was lent an interface value
-out of stops with the pin's panic, also when it does not read the
-parameter again; main's compiler ran such a program and read freed memory
-when it did read (`operand_kept/stopped_interface_callee_grows`). The
-checker rejects the call with E0377 where it runs. An enum in an element
-is copied instead and its callee may grow the list.
+(#2023), by the pin under which the list may grow (#2310, "The pin of an
+element lent by value", below). So a callee that grows the list it was
+lent an interface value out of runs, and the hold goes with the value
+(`operand_kept/kept_interface_in_element_list_changes`); one that clears
+the list or removes the element stops. The checker rejects the call with
+E0377 where it runs. An enum in an element is copied instead and its
+callee may change the list in any way.
 
 **A `for` variable is the element it copied (#2136).** The variable of
 `for t in ts` is the bytes of the element, copied without a retain: what
@@ -4437,12 +4438,14 @@ the address `Iron_Optional_<Iface>_drop` hands to `Iron_<Iface>_drop`).
   another way, below. Not what a getter lends from any other list.
 - A place inside an element of a growable list (`xs[i].s`) moves with the
   buffer, and the hold goes by the address. The lists the place is read
-  out of are pinned for the operation (`$hold_pin`, found by
-  `match_subject_lists` as for the arm of a match on such an element):
-  growing the list past its capacity, removing from it, clearing or
-  freeing it under the call stops the program with the pin's panic
-  (`stopped_interface_in_element`). Replacing the field or the whole
-  element where it is, and a push within the capacity, go on
+  out of are pinned for the operation (`$hold_pin` with `pin_grows`, found
+  by `match_subject_lists` as for the arm of a match on such an element),
+  by the pin of an element lent by value (#2310, below): the list grows
+  past its capacity and other elements are inserted and removed, and the
+  hold follows the value (`kept_interface_in_element_list_changes`);
+  clearing the list, removing the element the value is in, replacing or
+  freeing the list stops the program (`stopped_interface_in_element_*`).
+  Replacing the field or the whole element where it is goes on
   (`kept_interface_in_element`). Before the pin, a function value that
   grew the list and then assigned the field released the value at the new
   address, which nothing held. As for a match, a list that cannot be read
@@ -4481,12 +4484,12 @@ place the view of a `for` variable is held by since #2192:
     _v15 = _v13;                                   /* the key: what the call is given */
     if (_v15.tag == <large>) { _hb15_<tag> = *_v15.data.<T>; _v15.data.<T> = &_hb15_<tag>; }
     Iron_Shape_lent_pin_elem(&_v15);               /* what the element owns, #2032 */
-    _hp15 = _v11._tracked; iron_list_iter_pin(_hp15);
+    _hg15 = _v11._tracked; _hp15 = NULL; iron_list_grow_pin(_hg15);
     iron_match_hold(&_v11._order[0], &_v15);
     Iron_go(_v15, f);
     Iron_Shape_lent_unpin_elem(&_v15);
     { void *_mp = iron_match_unhold(&_v15); if (_mp) { Iron_Shape_drop(_mp); ... } }
-    iron_list_iter_unpin(_hp15);
+    iron_list_iter_unpin(_hp15); iron_list_grow_unpin(_hg15);
 
 - Lowering (`note_operand`, `operand_split_element`): the operand is
   `xs[i]`, `xs.get(i)` or `xs.get_unchecked(i)` (the same read under
@@ -4512,16 +4515,24 @@ place the view of a `for` variable is held by since #2192:
   of a loop is not touched: after the call it names the element where
   the list keeps it, as before (#2136).
 - The hold pins the list itself, by the registry of its buffers as the
-  element was read (`_tracked`): growing the list past its capacity,
-  `pop`, `remove`, `insert`, `clear`, and replacing or freeing the list
-  stop the program, so an entry stays where it is while it is held. The
-  lists around it need no pin: the order and the registry do not move
-  with the list header. The list need not be a place that can be read
-  again (`rows[pick()].items[0]`). The read that names the element of a
-  `for` variable is not emitted (`emit_note_held_elements`); the load of
-  the list it reads is, since the hold names the list by it.
+  element was read (`_tracked`), with the pin of an element lent by value
+  (#2310, below). The operation reads the key, so the list grows past its
+  capacity under it, and `insert`, and `pop` and `remove` of other
+  elements, go on: the hold is on the entry and goes where the entry goes
+  (`_iron_sl_realloc_tracked` through `iron_list_grow_bytes`, and
+  `IRON_MATCH_SHIFTED` in `insert` and `remove`). `pop` and `remove` of
+  the element that is held, `clear`, and replacing or freeing the list
+  stop the program. The lists around it need no pin: the order and the
+  registry do not move with the list header, and the free of the list
+  finds the pin. The list need not be a place that can be read again
+  (`rows[pick()].items[0]`). The read that names the element of a `for`
+  variable is not emitted (`emit_note_held_elements`); the load of the
+  list it reads is, since the hold names the list by it. Under the
+  variable of a loop the loop's own pin still stops every change that
+  moves an entry.
 - The variable of a loop over an `[I, unordered]` list that is read one
-  implementor after another (`in_split_loop`) is held by the pin alone:
+  implementor after another (`in_split_loop`) is held by the pin of a
+  loop alone (`_hp`, `iron_list_iter_pin`), under which nothing moves:
   the list may have no order, and the loop does not know the entry of the
   element it reads. Such a list has no element to assign under its own
   name (E0329); under a `[I]` name it has, which is #2286.
@@ -4534,8 +4545,65 @@ place the view of a `for` variable is held by since #2192:
 - `reverse()` swaps entries, and the holds go with them
   (`IRON_MATCH_REVERSED` over the order, #2020, below). In a program that
   lends an element of such a list by address, `reverse()` and every `push`
-  of a pinned list stop at the pin, as before (`emit_c.c`, "Any push and a
-  reverse too").
+  of a list pinned for a pointer or a loop stop at the pin, as before
+  (`emit_c.c`, "Any push and a reverse too"); the pin of an element lent
+  by value stops none of them there.
+
+**The pin of an element lent by value (#2310).** The hold of an element of
+a list of interface values, and of an interface value in an element of an
+ordinary list, used to pin the list outright, so a callee that appended to
+the list it was lent an element of stopped when the push passed the
+capacity. Nothing reads the list under such a hold: the operation is
+given the key (a copy of the bytes, and of the cell of a large variant),
+and what the value owns is kept from the key. What the pin has to prevent
+is a hold left on an address its value has left, since the next release
+at that address would be parked and later dropped as the held type. So
+the pin (`iron_list_grow_pin`, `iron_heap_track.c`) stops everything the
+pin of a list stops except the operations that take the holds along:
+
+| operation | under the pin of an element lent by value |
+|---|---|
+| a push past the capacity, `reserve` | the buffer moves; the pin and the holds in it follow (`iron_list_grow_bytes`, `iron_list_grow_storage`: every list grows through one of the two). While anything is held the growth takes a new block, moves pin and holds, and frees the old block last (`iron_list_grow_slow`), not `realloc`: between the free inside `realloc` and the move of the holds another thread could be given the old address, take a hold there, and see it moved into this list |
+| `insert(i, v)` | the elements behind `i` shift with their holds (`IRON_MATCH_SHIFTED`) |
+| `remove(i)`, `pop()` of another element | the same |
+| `remove(i)`, `pop()` of the element that is held, or that the held place lies in | stops: `remove() of an element that is in use`, `pop()` for `pop` (`IRON_LIST_HANDOUT_CHECK`, the stop of a bounded vector, #2045) |
+| `reverse()` | the holds go with the values (#2020) |
+| `clear()`, a new list in the place, the free of the list, anything else that frees or moves the buffer (`iron_mem_free`, `iron_mem_realloc`) | stops: `list changed while one of its elements is lent by value` |
+| any of these on a list kept in columns (`soa`) | stops as under any pin: each member has its own address there |
+
+A pin of another kind on the same buffer (a `for` loop, a pointer to an
+element, a list operand) stops what it stopped before; the operations
+above ask `iron_list_is_pinned_hard` first. The pin is taken by buffer
+address and follows the buffer (`iron_list_grow_begin` / `_end`); the code
+that took it lets it go by the address it pinned, which its list value
+still reads (a list value is a variable of the generated C, never an
+expression written out again), and the newest entry of the thread with
+that address is the one: two lists pinned for one operation have two
+addresses, a pin taken under the operation has ended, and one of an
+operation further out is older. The address the buffer has now is not
+used: a list that grew may lie where another was pinned
+(`tests/unit/test_runtime_grow_pin.c`). In
+the LIR it is the `$hold_pin` of #2023 with `call.pin_grows` set, and its
+`$hold_unpin` carries the flag as well: a pin is let go as the kind it
+was taken as, so every path that ends such a pin later than the operation
+takes the kind along (the subject of a type match that is lent its value,
+`DROP_ENTRY_HOLD_UNPIN_GROWS`; the variable of a `for` loop kept for the
+round, `ROUND_GLUE_UNPIN_GROWS`). An unpin of the other kind would leave
+the pin in place, and a `clear()` after the operation would stop. The
+arm of such a type match may change the list as a callee may
+(`type_match_lent/split_list_changes.iron`, `elem_list_changes.iron`,
+`stops_element_removed.iron`, `stops_list_cleared.iron`). The growth of any list also moves the holds that lie in its
+buffer when it has no pin at all (the order of a list of interface values
+is pinned by its registry), which before left them on the old address.
+
+Fixtures: `operand_kept/kept_interface_list_element_queue` (the program of
+the issue and a queue drained by index while handlers append),
+`kept_interface_list_element_list_changes`,
+`kept_interface_in_element_list_changes`, the stops
+`stopped_interface_list_element_{cleared,list_replaced,popped,removed}` and
+`stopped_interface_in_element_{cleared,list_replaced,removed}`; generated:
+the area `ifaceelem` (`grow`, `insert`, `growset`, `insertset`,
+`removeother`, `popother`).
 - What a change of the element where it is would free (a method of the
   interface called on `xs[i]` by a function value) is kept as for any
   held place (#2032): a `String` is retained, a list is pinned. For a
@@ -5375,7 +5443,11 @@ drop destroyed the `Mutex` the place went on using.
 Evidence: `tests/integration/type_match_lent/` (38 programs: with the
 compiler before the change 36 drop a token twice or read freed memory and
 the two with a `Mutex` read a freed lock; one more program stops at the
-pin of its list) and `type_match_lent_quiet.iron`, run in the default,
+pin of its list. Since #2310 an arm may grow the list its subject lies
+in, as a callee that was lent the element may, and the pin is the one of
+an element lent by value: `split_list_changes.iron` and
+`elem_list_changes.iron` run, `stops_element_removed.iron` and
+`stops_list_cleared.iron` stop) and `type_match_lent_quiet.iron`, run in the default,
 release, debug and unoptimized builds under valgrind with leak checking by
 `type_match_lent_memcheck.sh`.
 

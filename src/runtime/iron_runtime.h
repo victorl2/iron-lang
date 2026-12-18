@@ -134,6 +134,17 @@ void     iron_list_iter_pin(const void *buf);     /* a for loop over the list (#
 void     iron_list_iter_unpin(const void *buf);
 void     iron_list_pinned_panic(const void *buf);
 bool     iron_list_is_pinned(const void *buf);
+/* The pin of a list while one of its elements, or an interface value in
+ * one, is lent by value to an operation (#2310, iron_heap_track.c): the
+ * list may grow and other elements may be inserted and removed, and the
+ * holds follow the values; everything else stops as under any pin. */
+void     iron_list_grow_pin(const void *buf);
+void     iron_list_grow_unpin(const void *addr);
+bool     iron_list_is_grow_pinned(const void *buf);
+bool     iron_list_is_pinned_hard(const void *buf);
+bool     iron_list_grow_begin(const void *p);
+void     iron_list_grow_end(const void *p, const void *q);
+void     iron_list_handout_slow(const void *buf, const void *place, size_t size, const char *op);
 /* Receiver pins of interface values (#650): a method dispatched on an
  * interface value other code can reach pins the value's storage for the
  * call; replacing or dropping a pinned value panics. */
@@ -166,6 +177,28 @@ void     iron_recv_pinned_panic(void);
         if (_pc && atomic_load_explicit(&iron_list_pin_count, memory_order_relaxed) && \
             iron_list_is_pinned(_pc))                                               \
             iron_list_pinned_panic(_pc);                                            \
+    } while (0)
+/* The same check for an operation that takes the holds along (#2310): an
+ * insert, which shifts the elements behind the index and may grow the
+ * list. Only a pin that is not the pin of an element lent by value stops
+ * it. */
+#define IRON_LIST_GROW_CHECK(p)                                                     \
+    do {                                                                            \
+        const void *_pc = (const void *)(p);                                        \
+        if (_pc && atomic_load_explicit(&iron_list_pin_count, memory_order_relaxed) && \
+            iron_list_is_pinned_hard(_pc))                                          \
+            iron_list_pinned_panic(_pc);                                            \
+    } while (0)
+/* And for `pop()` and `remove(i)`, which hand the `size` bytes at `place`
+ * to a new owner: under the pin of an element lent by value the element
+ * may go unless it is the one that is lent, or holds it (the stop of
+ * IRON_HANDOUT_CHECK; `op` is the name of the method). `buf` is what the
+ * list is pinned by. */
+#define IRON_LIST_HANDOUT_CHECK(buf, place, size, op)                               \
+    do {                                                                            \
+        const void *_pc = (const void *)(buf);                                      \
+        if (_pc && atomic_load_explicit(&iron_list_pin_count, memory_order_relaxed)) \
+            iron_list_handout_slow(_pc, (const void *)(place), (size), (op));       \
     } while (0)
 /* The subject of a `match` whose arm reads a payload where the subject
  * keeps it (#1994). While such an arm runs, the place the subject was read
@@ -2474,7 +2507,7 @@ static inline int64_t iron_list_growth_capacity(int64_t capacity, size_t element
         /* LIST-01: pop on empty read items[-1] and corrupted count to -1 */ \
         if (self->count <= 0) \
             iron_panic_index_oob("Iron_List_" #suffix "_pop", 0, -1, self->count); \
-        IRON_LIST_PIN_CHECK(self->items); \
+        IRON_LIST_HANDOUT_CHECK(self->items, &self->items[self->count - 1], sizeof(T), "pop"); \
         return self->items[--self->count]; \
     } \
     T Iron_List_##suffix##_remove(Iron_List_##suffix *self, int64_t index) { \
@@ -2482,8 +2515,10 @@ static inline int64_t iron_list_growth_capacity(int64_t capacity, size_t element
         /* Removes and returns items[index], shifting the tail down. */ \
         if ((uint64_t)index >= (uint64_t)self->count) \
             iron_panic_index_oob("Iron_List_" #suffix "_remove", 0, index, self->count); \
-        IRON_LIST_PIN_CHECK(self->items); \
+        IRON_LIST_HANDOUT_CHECK(self->items, &self->items[index], sizeof(T), "remove"); \
         T removed = self->items[index]; \
+        IRON_MATCH_SHIFTED(&self->items[index + 1], &self->items[index], \
+                (size_t)(self->count - index - 1) * sizeof(T)); \
         iron_mem_move(&self->items[index], &self->items[index + 1], \
                 (size_t)(self->count - index - 1) * sizeof(T)); \
         self->count--; \
@@ -2493,8 +2528,10 @@ static inline int64_t iron_list_growth_capacity(int64_t capacity, size_t element
         /* index == count appends. */ \
         if ((uint64_t)index > (uint64_t)self->count) \
             iron_panic_index_oob("Iron_List_" #suffix "_insert", 0, index, self->count + 1); \
-        IRON_LIST_PIN_CHECK(self->items); \
+        IRON_LIST_GROW_CHECK(self->items); \
         Iron_List_##suffix##_push(self, item); \
+        IRON_MATCH_SHIFTED(&self->items[index], &self->items[index + 1], \
+                (size_t)(self->count - 1 - index) * sizeof(T)); \
         iron_mem_move(&self->items[index + 1], &self->items[index], \
                 (size_t)(self->count - 1 - index) * sizeof(T)); \
         self->items[index] = item; \
@@ -2608,7 +2645,7 @@ static inline int64_t iron_list_growth_capacity(int64_t capacity, size_t element
         /* LIST-01: pop on empty read items[-1] and corrupted count to -1 */ \
         if (self->count <= 0) \
             iron_panic_index_oob("Iron_List_" #suffix "_pop", 0, -1, self->count); \
-        IRON_LIST_PIN_CHECK(self->items); \
+        IRON_LIST_HANDOUT_CHECK(self->items, &self->items[self->count - 1], sizeof(T), "pop"); \
         return self->items[--self->count]; \
     } \
     T Iron_List_##suffix##_remove(Iron_List_##suffix *self, int64_t index) { \
@@ -2616,8 +2653,10 @@ static inline int64_t iron_list_growth_capacity(int64_t capacity, size_t element
         /* Removes and returns items[index], shifting the tail down. */ \
         if ((uint64_t)index >= (uint64_t)self->count) \
             iron_panic_index_oob("Iron_List_" #suffix "_remove", 0, index, self->count); \
-        IRON_LIST_PIN_CHECK(self->items); \
+        IRON_LIST_HANDOUT_CHECK(self->items, &self->items[index], sizeof(T), "remove"); \
         T removed = self->items[index]; \
+        IRON_MATCH_SHIFTED(&self->items[index + 1], &self->items[index], \
+                (size_t)(self->count - index - 1) * sizeof(T)); \
         iron_mem_move(&self->items[index], &self->items[index + 1], \
                 (size_t)(self->count - index - 1) * sizeof(T)); \
         self->count--; \
@@ -2627,8 +2666,10 @@ static inline int64_t iron_list_growth_capacity(int64_t capacity, size_t element
         /* index == count appends. */ \
         if ((uint64_t)index > (uint64_t)self->count) \
             iron_panic_index_oob("Iron_List_" #suffix "_insert", 0, index, self->count + 1); \
-        IRON_LIST_PIN_CHECK(self->items); \
+        IRON_LIST_GROW_CHECK(self->items); \
         Iron_List_##suffix##_push(self, item); \
+        IRON_MATCH_SHIFTED(&self->items[index], &self->items[index + 1], \
+                (size_t)(self->count - 1 - index) * sizeof(T)); \
         iron_mem_move(&self->items[index + 1], &self->items[index], \
                 (size_t)(self->count - 1 - index) * sizeof(T)); \
         self->items[index] = item; \

@@ -39,6 +39,17 @@
 #       interface value and is not copied for a call (an object that owns
 #       a list, an optional list or map, a set, a fixed array of interface
 #       values, the receiver of a `readonly` method, a `for` variable).
+#       stopped_interface_list_element_*.iron, stopped_interface_in_element_*.iron
+#       (#2033, #2310): an element of a list of interface values, or an
+#       interface value in an element of a list, lent by value. The list
+#       may grow and other elements may be inserted and removed while
+#       the call runs (kept_interface_list_element_list_changes,
+#       kept_interface_list_element_queue,
+#       kept_interface_in_element_list_changes). Clearing the list and
+#       putting a new one in its place stop the program ("one of its
+#       elements is lent by value"), and so does removing the element
+#       that is lent ("remove() of an element that is in use", "pop()"
+#       for pop).
 #   operand_kept/handed_out_*.iron      `remove(i)` or `pop()` on a bounded
 #       vector hands out the element a call or an arm is reading (#2045):
 #       the new owner releases it where no hold looks, so the program
@@ -110,6 +121,12 @@ no_memory_error() {
 }
 stopped_by_pin() {
     [ "${rc}" -eq 134 ] && grep -q "${PIN_MESSAGE}" "${work}/$1.vg" && no_memory_error "$1"
+}
+# The stop of a list one of whose elements is lent by value (#2310): the
+# list may grow, so the text is not the one of a pointer into it.
+LENT_MESSAGE='^iron: list changed while one of its elements is lent by value'
+stopped_by_message() {
+    [ "${rc}" -eq 134 ] && grep -q "$2" "${work}/$1.vg" && no_memory_error "$1"
 }
 
 rejected=0
@@ -203,17 +220,32 @@ for f in "${TESTS}"/integration/operand_kept/kept_*.iron; do
 done
 [ "${shapes}" -ge 15 ] || fail "only ${shapes} kept fixtures found"
 stopped=0
+lent_stops=0
 for f in "${TESTS}"/integration/operand_kept/stopped_*.iron; do
     name="$(basename "${f}" .iron)"
     (cd "${work}" && "${IRONC}" build "${f}" -o "${name}.bin" > "${name}.log" 2>&1) ||
         { cat "${work}/${name}.log"; fail "does not build: ${f}"; }
     run "${name}"
-    stopped_by_pin "${name}" || { cat "${work}/${name}.vg"; fail "not stopped by the pin (exit ${rc}): ${f}"; }
+    case "${name}" in
+    stopped_interface_list_element_popped|stopped_interface_list_element_removed|stopped_interface_in_element_removed)
+        op=remove
+        case "${name}" in *_popped) op=pop ;; esac
+        stopped_by_message "${name}" "^iron: ${op}() of an element that is in use" ||
+            { cat "${work}/${name}.vg"; fail "not stopped where the lent element is handed out (exit ${rc}): ${f}"; }
+        lent_stops=$((lent_stops + 1)) ;;
+    stopped_interface_list_element_cleared|stopped_interface_list_element_list_replaced|stopped_interface_in_element_cleared|stopped_interface_in_element_list_replaced)
+        stopped_by_message "${name}" "${LENT_MESSAGE}" ||
+            { cat "${work}/${name}.vg"; fail "not stopped by the pin of a lent element (exit ${rc}): ${f}"; }
+        lent_stops=$((lent_stops + 1)) ;;
+    *)
+        stopped_by_pin "${name}" || { cat "${work}/${name}.vg"; fail "not stopped by the pin (exit ${rc}): ${f}"; } ;;
+    esac
     [ "$(tail -n 1 "${work}/${name}.out")" = "before" ] ||
         { cat "${work}/${name}.out"; fail "stopped somewhere else: ${f}"; }
     stopped=$((stopped + 1))
 done
 [ "${stopped}" -ge 36 ] || fail "only ${stopped} stopped fixtures found"
+[ "${lent_stops}" -eq 7 ] || fail "${lent_stops} stops of a lent element found, 7 expected"
 handed=0
 for f in "${TESTS}"/integration/operand_kept/handed_out_*.iron; do
     name="$(basename "${f}" .iron)"
@@ -258,8 +290,8 @@ body() {   # the C function Iron_$1 of the program
     awk -v f="Iron_$1" '$0 ~ ("^[A-Za-z_][A-Za-z0-9_ *]* " f "\\(.*\\) \\{$") { on = 1 } on { print } on && /^}/ { exit }' \
         "${work}/.iron-build/cost.c"
 }
-KEEPS='iron_string_retain|iron_rc_retain|iron_closure_retain|iron_list_iter_pin|_pin\(&|iron_match_hold|_copied\(&'
-PLACE_KEEPS='iron_list_iter_pin|_pin\(&|iron_match_hold'
+KEEPS='iron_string_retain|iron_rc_retain|iron_closure_retain|iron_list_iter_pin|iron_list_grow_pin|_pin\(&|iron_match_hold|_copied\(&'
+PLACE_KEEPS='iron_list_iter_pin|iron_list_grow_pin|_pin\(&|iron_match_hold'
 FOR_KEEPS='iron_match_hold|_copied\(&'
 # A list stage (#2266) has the pin of its list, as before, and the pin of
 # the loop it is lowered to: what the `stage` fixtures measure is the keep

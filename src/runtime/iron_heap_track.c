@@ -318,7 +318,173 @@ void iron_list_unpin(const void *buf, uint64_t gen) {
     if (buf) addr_unpin(buf, 0);
 }
 
-bool iron_list_is_pinned(const void *buf) { return addr_is_pinned(buf, 0); }
+/* ── The pin of an element lent by value (#2310) ─────────────────────────
+ * An interface value in a growable list that is lent by value to an
+ * operation is held by the place it was read from (iron_match_hold), and
+ * the operation reads a copy of the bytes, never the place. So the list
+ * may grow, and elements other than the held one may be inserted and
+ * removed, while the operation runs: the holds follow the values
+ * (iron_list_grow_bytes, IRON_MATCH_SHIFTED). Everything else that would
+ * move or release the element without a release at its place (clear, the
+ * free of the list, pop or remove of the element itself, a sort) still
+ * stops the program, since a hold left on an address its value has left
+ * would park whatever is released there next.
+ *
+ * That is this pin: it stops what the pin of a list stops (it is counted
+ * in iron_list_pin_count and answers iron_list_is_pinned), except in the
+ * operations that take the holds along, which ask iron_list_is_pinned_hard.
+ * It follows the buffer when the list grows (`buf`). The code that took it
+ * lets it go by the address it pinned (`orig`): the list value it read
+ * before the operation, which the generated C keeps in a variable of its
+ * own (a list value is never written out again where it is used). The
+ * newest entry of the thread with that address is the one. Two lists
+ * pinned for one operation were alive together and have two addresses;
+ * a pin taken under the operation, on a list that came to lie where
+ * this one was, has ended; and a pin of an operation further out that
+ * was taken at the same address is older. The address the buffer has now
+ * says nothing: a list that grew may lie where another one was pinned. */
+static struct { const void *buf; const void *orig; const void *owner; bool moving; } *s_epins;
+static size_t s_nepins, s_epincap;
+static _Thread_local char s_epin_thread;
+
+void iron_list_grow_pin(const void *buf) {
+    if (!buf) return;
+    pin_lock();
+    if (s_nepins == s_epincap) {
+        size_t cap = s_epincap ? s_epincap * 2 : 16;
+        void *n = realloc(s_epins, cap * sizeof(*s_epins));
+        if (!n) { pin_unlock(); iron_oom_abort("pins"); }
+        s_epins = n;
+        s_epincap = cap;
+    }
+    s_epins[s_nepins].buf = buf;
+    s_epins[s_nepins].orig = buf;
+    s_epins[s_nepins].owner = &s_epin_thread;
+    s_epins[s_nepins].moving = false;
+    s_nepins++;
+    atomic_fetch_add_explicit(&iron_list_pin_count, 1, memory_order_relaxed);
+    pin_unlock();
+}
+
+void iron_list_grow_unpin(const void *addr) {
+    if (!addr) return;
+    pin_lock();
+    for (size_t i = s_nepins; i-- > 0;) {
+        if (s_epins[i].owner != &s_epin_thread || s_epins[i].orig != addr) continue;
+        if (i + 1 < s_nepins)
+            memmove(&s_epins[i], &s_epins[i + 1], (s_nepins - i - 1) * sizeof(*s_epins));
+        s_nepins--;
+        atomic_fetch_sub_explicit(&iron_list_pin_count, 1, memory_order_relaxed);
+        break;
+    }
+    pin_unlock();
+}
+
+/* Under the pin lock. A buffer that is being moved by the growth of its
+ * list (iron_list_grow_begin) does not count: its allocator may free it. */
+static bool grow_pinned_locked(const void *buf) {
+    for (size_t i = 0; i < s_nepins; i++)
+        if (s_epins[i].buf == buf && !s_epins[i].moving) return true;
+    return false;
+}
+
+bool iron_list_is_grow_pinned(const void *buf) {
+    pin_lock();
+    bool pinned = grow_pinned_locked(buf);
+    pin_unlock();
+    return pinned;
+}
+
+bool iron_list_is_pinned_hard(const void *buf) { return addr_is_pinned(buf, 0); }
+
+bool iron_list_is_pinned(const void *buf) {
+    return addr_is_pinned(buf, 0) || iron_list_is_grow_pinned(buf);
+}
+
+/* The buffer `p` of a list is about to be given to its allocator to grow.
+ * True when it is pinned for an element lent by value and by nothing
+ * else: the pin steps aside until iron_list_grow_end. A buffer with any
+ * other pin is left as it is, and the allocator stops the program. */
+bool iron_list_grow_begin(const void *p) {
+    bool held = false;
+    pin_lock();
+    bool hard = false;
+    for (size_t i = 0; i < s_npins && !hard; i++)
+        hard = s_pins[i].buf == p && s_pins[i].kind == 0;
+    for (size_t i = 0; !hard && i < s_nepins; i++) {
+        if (s_epins[i].buf != p) continue;
+        s_epins[i].moving = true;
+        held = true;
+    }
+    pin_unlock();
+    return held;
+}
+
+/* The buffer is at `q` now (`p` again when it did not move, NULL when the
+ * allocation failed and it is still at `p`). */
+void iron_list_grow_end(const void *p, const void *q) {
+    pin_lock();
+    for (size_t i = 0; i < s_nepins; i++) {
+        if (s_epins[i].buf != p || !s_epins[i].moving) continue;
+        s_epins[i].moving = false;
+        if (q) s_epins[i].buf = q;
+    }
+    pin_unlock();
+}
+
+/* The growth of a list buffer while something in the program is pinned or
+ * held (iron_list_grow_bytes, iron_list_grow_storage). `stored` is the
+ * alignment the list carries (NULL when it carries none): a packed list
+ * (IRON_LIST_PACKED) leaves the cell it was laid out in, as in
+ * iron_list_aligned_grow.
+ *
+ * With nothing held, the pin of an element lent by value steps aside for
+ * the allocator and follows the buffer; any other pin is left, and the
+ * allocator stops the program.
+ *
+ * While anything is held the old block stays allocated until the pin and
+ * the holds have moved to the new one, so no other thread can be given
+ * its address in between and take a hold there that would be moved too.
+ * Whatever holds a value in the `old_bytes` at `p`, or a place inside
+ * one, follows the value to the new buffer, as it follows an element
+ * that shifts (IRON_MATCH_SHIFTED): a later release of the value there
+ * parks it for the operation that reads it. */
+void *iron_list_grow_slow(void *p, size_t old_bytes, size_t bytes, size_t align, uint16_t *stored) {
+    if (!atomic_load_explicit(&iron_match_hold_count, memory_order_relaxed)) {
+        bool held = iron_list_grow_begin(p);
+        void *q = align <= 16 ? iron_mem_realloc(p, bytes)
+                : stored      ? iron_list_aligned_grow(p, old_bytes, bytes, align, stored)
+                              : iron_mem_realloc_aligned(p, old_bytes, bytes, align);
+        if (held) iron_list_grow_end(p, q);
+        return q;
+    }
+    if (addr_is_pinned(p, 0)) iron_list_pinned_panic(p);
+    bool packed = stored && align == IRON_LIST_PACKED;
+    void *q = (align > 16 && !packed) ? iron_mem_alloc_aligned(bytes, align) : iron_mem_alloc(bytes);
+    if (!q) return NULL;
+    memcpy(q, p, old_bytes < bytes ? old_bytes : bytes);
+    pin_lock();
+    for (size_t i = 0; i < s_nepins; i++)
+        if (s_epins[i].buf == p) s_epins[i].buf = q;
+    pin_unlock();
+    iron_match_shifted_slow(p, q, old_bytes);
+    if (packed) {
+        iron_weak_rc_release(((void **)p)[-1]);
+        *stored = 0;
+    } else if (align > 16) {
+        iron_mem_free_aligned(p);
+    } else {
+        iron_mem_free(p);
+    }
+    return q;
+}
+
+/* IRON_LIST_HANDOUT_CHECK, when something is pinned. */
+void iron_list_handout_slow(const void *buf, const void *place, size_t size, const char *op) {
+    if (addr_is_pinned(buf, 0)) iron_list_pinned_panic(buf);
+    if (iron_list_is_grow_pinned(buf) && iron_match_held_in(place, size))
+        iron_element_held_panic(op);
+}
 /* A for loop over a list pins its buffer while it runs (#734). */
 void iron_list_iter_pin(const void *buf) { if (buf) addr_pin(buf, 0); }
 void iron_list_iter_unpin(const void *buf) { if (buf) addr_unpin(buf, 0); }

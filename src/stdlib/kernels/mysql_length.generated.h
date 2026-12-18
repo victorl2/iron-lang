@@ -34,7 +34,7 @@ static inline void *_iron_sl_track(void ***tracked_arr, int *count, int *cap, in
     return ptr;
 }
 static inline void *_iron_sl_realloc_tracked(void ***tracked_arr, int *count, int *cap, int slots, size_t align, size_t old_bytes, void *old, size_t sz) {
-    if (old) IRON_LIST_PIN_CHECK(*tracked_arr);
+    if (old) IRON_LIST_GROW_CHECK(*tracked_arr);
     void *p = iron_list_grow_bytes(old, old_bytes, sz, align);
     if (!p) return NULL;
     if (old) {

@@ -307,11 +307,34 @@ void iron_list_aligned_free(void *p, size_t align);
 static inline void *iron_list_alloc_bytes(size_t bytes, size_t align) {
     return align > 16 ? iron_mem_alloc_aligned(bytes, align) : iron_mem_alloc(bytes);
 }
+/* The buffer of a list grows through one of the two functions below. A
+ * buffer pinned only for an element lent by value may move (#2310,
+ * iron_list_grow_pin): the pin steps aside for the allocator and follows
+ * the buffer. Whatever holds a value in the `old_bytes` at `p`, or a
+ * place inside one, follows the value to the new buffer, as it follows an
+ * element that shifts (IRON_MATCH_SHIFTED): a later release of the value
+ * there parks it for the operation that reads it. */
+/* While anything is pinned or held, the growth is done out of line
+ * (iron_list_grow_slow): a pin of an element lent by value steps aside for
+ * the allocator and follows the buffer, and while anything is held the
+ * buffer is not handed to realloc at all. Between the moment realloc frees
+ * the old block and the moment the holds are moved, another thread could
+ * be given the old address and take a hold of its own there, which would
+ * then be moved into this list; so the new block is allocated, pin and
+ * holds move, and the old block is freed last. With nothing pinned and
+ * nothing held there is nothing to move. */
+void *iron_list_grow_slow(void *p, size_t old_bytes, size_t bytes, size_t align, uint16_t *stored);
+static inline bool iron_list_grows_watched(void *p) {
+    return p && __builtin_expect((atomic_load_explicit(&iron_list_pin_count, memory_order_relaxed) |
+                                  atomic_load_explicit(&iron_match_hold_count, memory_order_relaxed)) != 0, 0);
+}
 static inline void *iron_list_grow_bytes(void *p, size_t old_bytes, size_t bytes, size_t align) {
+    if (iron_list_grows_watched(p)) return iron_list_grow_slow(p, old_bytes, bytes, align, NULL);
     return align > 16 ? iron_mem_realloc_aligned(p, old_bytes, bytes, align) : iron_mem_realloc(p, bytes);
 }
 static inline void *iron_list_grow_storage(void *p, size_t old_bytes, size_t bytes, size_t natural, uint16_t *stored) {
     size_t align = iron_list_alignment(natural, *stored);
+    if (iron_list_grows_watched(p)) return iron_list_grow_slow(p, old_bytes, bytes, align, stored);
     return align > 16 ? iron_list_aligned_grow(p, old_bytes, bytes, align, stored) : iron_mem_realloc(p, bytes);
 }
 static inline void iron_list_free_bytes(void *p, size_t align) {

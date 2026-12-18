@@ -1,0 +1,45 @@
+// The subject of a type match is a field of an element of a list of
+// objects, and cannot be copied (#2397): the match is lent the value
+// where the element keeps it. An arm may grow the list (#2310), and the
+// hold moves with the element; an arm that clears the list stops the
+// program, as a call that was lent the value does. It does not go on with
+// a value whose element was released.
+nocopy object Token {
+    var n: Int
+    init(n: Int) { self.n = n }
+    drop { println("drop {self.n}") }
+}
+interface Shape {
+    readonly func area() -> Int
+}
+object Small impl Shape {
+    var tok: Token
+    init(i: Int) { self.tok = Token(i) }
+    readonly func area() -> Int { return self.tok.n }
+}
+object Dot impl Shape {
+    var n: Int
+    init(i: Int) { self.n = i }
+    readonly func area() -> Int { return self.n }
+}
+object Holder {
+    var sh: Shape
+    init(k: Int, i: Int) {
+        if k == 0 { self.sh = Small(i) } else { self.sh = Dot(i) }
+    }
+}
+func main() {
+    var hs: [Holder] = []
+    hs.push(Holder(1, 0))
+    hs.push(Holder(0, 1))
+    match hs[1].sh {
+        Small(sm) -> {
+            println("before {sm.tok.n}")
+            for k in range(20) { hs.push(Holder(1, k)) }
+            println("grown {sm.tok.n} {hs.len()}")
+            hs.clear()
+            println("not reached {sm.tok.n}")
+        }
+        Dot(d) -> { }
+    }
+}

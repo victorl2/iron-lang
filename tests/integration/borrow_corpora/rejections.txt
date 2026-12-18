@@ -136,12 +136,15 @@ tests/integration/operand_kept/kept_interface_carried.iron | E0377 | correct-rej
 tests/integration/operand_kept/kept_interface_changed_in_cell.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_interface_changed_in_place.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_interface_in_element.iron | E0377 | correct-rejection
+tests/integration/operand_kept/kept_interface_in_element_list_changes.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_interface_large_variant_cell.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_interface_large_variant_nocopy.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_interface_list_element.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_interface_list_element_in_place.iron | E0377 | correct-rejection
+tests/integration/operand_kept/kept_interface_list_element_list_changes.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_interface_list_element_method.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_interface_list_element_nested.iron | E0377 | correct-rejection
+tests/integration/operand_kept/kept_interface_list_element_queue.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_interface_nested.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_interface_nocopy_part.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_interface_nocopy_part_others.iron | E0377 | correct-rejection
@@ -170,14 +173,13 @@ tests/integration/operand_kept/stopped_callee_callback_field.iron | E0377 | corr
 tests/integration/operand_kept/stopped_callee_changes_map.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_callee_replaces_list.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_interface_box.iron | E0374 E0377 | correct-rejection
-tests/integration/operand_kept/stopped_interface_callee_grows.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_interface_enum_payload.iron | E0377 | correct-rejection
-tests/integration/operand_kept/stopped_interface_in_element.iron | E0377 | correct-rejection
+tests/integration/operand_kept/stopped_interface_in_element_cleared.iron | E0377 | correct-rejection
+tests/integration/operand_kept/stopped_interface_in_element_list_replaced.iron | E0377 | correct-rejection
+tests/integration/operand_kept/stopped_interface_in_element_removed.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_interface_large_variant_list_grows.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_interface_list_element_cleared.iron | E0377 | correct-rejection
-tests/integration/operand_kept/stopped_interface_list_element_inserted.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_interface_list_element_large_part_grows.iron | E0377 | correct-rejection
-tests/integration/operand_kept/stopped_interface_list_element_list_grows.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_interface_list_element_list_replaced.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_interface_list_element_part_grows.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_interface_list_element_popped.iron | E0377 | correct-rejection

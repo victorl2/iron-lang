@@ -6794,7 +6794,7 @@ def area_ifaceelem(g):
     address and is released in its column. The generated code holds the
     element by its entry in the order, parks what an assignment of the
     element would release, and pins the list for as long as the hold
-    lasts.
+    lasts, by the pin under which it may grow (#2310).
 
     `size` is the implementor that is lent: `small`, kept in the interface
     value, or `large`, which the list lends through a pointer into its
@@ -6816,11 +6816,18 @@ def area_ifaceelem(g):
     what it was lent: another implementor (`dot`), the same one
     (`refill`), the element and the last of its column, more than once
     (`twice`), `reverse()` and the element where it then lies (`reverse`),
-    a push within the capacity and the element (`pushfit`). The run stops
-    at the pin of the list: `clear`, `remove`, `insert`, growing past the
-    capacity (`grow`), a new list in the place (`renew`). `how`: once
-    (`direct`) or in a loop of three rounds, each reading what the round
-    before left (`loop`).
+    a push within the capacity and the element (`pushfit`). The list may
+    grow and other elements may be inserted and removed while the element
+    is lent (#2310), and the hold goes with the entry: growing past the
+    capacity (`grow`), an insert before the element (`insert`), and each
+    followed by an assignment of the element where it then lies, which
+    parks what the callee reads (`growset`, `insertset`, and after the
+    remove of another element, `removeother`, or a pop, `popother`). The
+    run stops: `clear`, a new list in the place (`renew`), the `remove` of
+    the element that is lent; and under the variable of a loop, which
+    pins the list for the loop, every change that moves an entry. `how`:
+    once (`direct`) or in a loop of three rounds, each reading what the
+    round before left (`loop`).
 
     The route `unordered` is a global `[IShow, unordered]`, whose loop reads
     one implementor after another and which has no element to assign: every
@@ -6837,6 +6844,7 @@ def area_ifaceelem(g):
     g.family = 'ifaceelem'
     KEPT = ('dot', 'refill', 'twice', 'reverse', 'pushfit')
     STOPS = ('clear', 'remove', 'insert', 'grow', 'renew')
+    MOVES = ('growset', 'insertset', 'removeother', 'popother')
     size = g.pick('small', 'large')
     route = g.pick('global', 'global', 'field', 'nested')
     read = g.pick('index', 'index', 'computed', 'get', 'unchecked', 'forvar')
@@ -6857,9 +6865,18 @@ def area_ifaceelem(g):
         route, read, how, near = 'unordered', 'forvar', 'direct', None
         site = 'arg' if site == 'callee' else site
         op = g.pick('pushonce', 'pushonce', 'clear', 'grow', 'renew')
-    stops = op in STOPS
-    if stops:
+    # (drawn after everything above, #2310: the list changes under the hold
+    # and the element is assigned afterwards)
+    more = g.pick(None, None, None, 'growset', 'insertset', 'removeother', 'popother')
+    if more and not unordered:
+        op = more
+    if op in STOPS or op in MOVES:
         near, how = None, 'direct'
+    # The list may grow and other elements may be inserted and removed
+    # while the element is lent (#2310). A loop over the list pins it for
+    # its own sake: under the variable of a loop every one of these stops.
+    stops = op in ('clear', 'renew', 'remove') or \
+        (read == 'forvar' and op in ('grow', 'insert') + MOVES)
     if near == 'other' and op not in ('dot', 'refill'):
         op = 'dot'
 
@@ -6939,8 +6956,34 @@ def area_ifaceelem(g):
         change = [f'{xs}.insert(0, IDot(71))']
     elif op == 'grow':
         change = [f'for gi in range(200) {{\n    {xs}.push(IDot(gi))\n}}']
+    elif op == 'growset':
+        change = [f'for gi in range(200) {{\n    {xs}.push(IDot(gi))\n}}', f'{xs}[{idx}] = IDot(50)']
+    elif op == 'insertset':
+        change = [f'{xs}.insert(0, IDot(71))', f'{xs}.insert({idx + 2}, {full(72)})',
+                  f'{xs}[{idx + 1}] = IDot(50)']
+    elif op == 'removeother':
+        # the element at 1 is never the one that is lent (0 or 2)
+        change = [f'val gone = {xs}.remove(1)', f'{xs}[{idx - 1 if idx > 1 else idx}] = IDot(50)']
+    elif op == 'popother':
+        change = [f'val gone = {xs}.pop()', f'{xs}[{idx}] = IDot(50)']
     else:
         change = [f'{xs} = []']
+    # what the list holds afterwards: (position, first())
+    lent = idx + 1 if idx == 0 else 2
+    if op == 'grow':
+        after = [(idx, lent), (3, 3), (1, 9), (203, 199)]
+    elif op == 'insert':
+        after = [(0, 71), (idx + 1, lent), (4, 3), (2, 9)]
+    elif op == 'growset':
+        after = [(idx, 50), (3, 3), (1, 9), (203, 199)]
+    elif op == 'insertset':
+        after = [(0, 71), (idx + 1, 50), (idx + 2, 72), (5, 3)]
+    elif op == 'removeother':
+        after = [(idx - 1 if idx > 1 else idx, 50), (2, 3)]
+    elif op == 'popother':
+        after = [(idx, 50), (1, 9)]
+    else:
+        after = None
     lines = '\n'.join('    ' + ln for c in change for ln in c.split('\n'))
     if site == 'callee':
         g.tops.append(f'func iself(a: IShow) -> Int {{\n{lines}\n    return a.first()\n}}')
@@ -7001,7 +7044,10 @@ def area_ifaceelem(g):
         L.close()
     else:
         once()
-    if not stops and not unordered:
+    if not stops and not unordered and after is not None:
+        for at, want in after:
+            L.line(f'ibeat({xs}[{at}].first(), {want})')
+    elif not stops and not unordered:
         # what the list holds afterwards
         L.line(f'ibeat({xs}[{idx}].first(), {"mwant" if near == "other" else 50})')
         L.line(f'ibeat({xs}[3].first(), {50 if near == "other" else 3})')
@@ -8052,7 +8098,8 @@ def settle(g, res):
         # subject; a build that fails, a wrong number, a memory error, a
         # leak, a run past a moved buffer and a stop where nothing moved
         # all fail.
-        stopped = res.get('panic') == 'list changed while'
+        # (the element that is lent, handed to a new owner by remove(): #2310)
+        stopped = res.get('panic') in ('list changed while', 'of an element that is in use')
         if getattr(g, 'expect', None) == 'stop':
             if stopped:
                 st = res['status'] = 'agree'

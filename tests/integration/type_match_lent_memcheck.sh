@@ -32,10 +32,13 @@
 #       borrow checker rejects the call, E0377): a part of a parameter the
 #       caller does not keep (#2431) is not lent, and the program goes on
 #       reading the copy it matched, as before the change.
-#   type_match_lent/stops_*.iron    the arm grows the list its subject is
-#       an element of, or calls a function that replaces in place the part
-#       of a shared local it matched: the program stops at the pin, in
-#       every build, without a memory error.
+#   type_match_lent/stops_*.iron    the arm removes the element its subject
+#       is, or clears the list an element of which holds its subject, after
+#       growing the list, or calls a function that replaces in place the
+#       part of a shared local it matched: the program stops, in every
+#       build, without a memory error. (An arm that only grows the list,
+#       or inserts or removes other elements, runs: #2310,
+#       split_list_changes.iron and elem_list_changes.iron.)
 #   type_match_lent_quiet.iron      arms that release nothing: every mode
 #       accepts the file, its generated code holds nothing, and it prints
 #       its output with one drop for each token (the compiler before the
@@ -69,14 +72,19 @@ for f in "${TESTS}"/integration/type_match_lent/*.iron; do
         stops_*)
             [ "${rc}" -ne 0 ] && [ "${rc}" -ne 77 ] ||
                 { cat "${work}/${name}.vg"; fail "does not stop (${flavor:-default}, exit ${rc}): ${f}"; }
-            grep -q 'list changed while a pointer to one of its elements is in use' "${work}/${name}.vg" ||
+            case "${name}" in
+            stops_element_removed) text='^iron: remove\(\) of an element that is in use' ;;
+            stops_list_cleared) text='^iron: list changed while one of its elements is lent by value' ;;
+            *) text='^iron: list changed while a pointer to one of its elements is in use' ;;
+            esac
+            grep -qE "${text}" "${work}/${name}.vg" ||
                 { cat "${work}/${name}.vg"; fail "does not stop at the pin of the list (${flavor:-default}): ${f}"; }
             # (The program is aborted, so what it had allocated is not
             # freed: only a read or a write of memory counts here.)
             grep -qE 'Invalid (read|write|free)|uninitialised' "${work}/${name}.vg" &&
                 { cat "${work}/${name}.vg"; fail "memory error before the stop (${flavor:-default}): ${f}"; }
             grep -q 'not reached' "${work}/${name}.out" &&
-                fail "the arm went on after the list grew (${flavor:-default}): ${f}"
+                fail "the arm went on after the change (${flavor:-default}): ${f}"
             ;;
         *)
             [ "${rc}" -eq 0 ] && [ ! -s "${work}/${name}.vg" ] ||

@@ -1,0 +1,61 @@
+-- #2310: an interface value in a field of an element of a list, lent by
+-- value; the callee puts a new list in the place.
+-- The list may grow and lose other elements while the value is lent, but
+-- the element the value is in stays: this change would release it, or
+-- hand it to a new owner, where no hold looks, and stops the program.
+interface Shape {
+    readonly func area() -> Int
+}
+object Circle impl Shape {
+    val r: Int
+    val marks: [Int]
+    readonly func area() -> Int { return self.r + self.marks.sum() }
+}
+object Square impl Shape {
+    val s: Int
+    val t: Int
+    val u: Int
+    readonly func area() -> Int { return self.s }
+}
+object Big impl Shape {
+    val a: Int
+    val b: Int
+    val c: Int
+    val d: Int
+    val e: Int
+    val f: Int
+    val g: Int
+    val h: Int
+    val i: Int
+    val j: Int
+    val k: Int
+    val l: Int
+    val name: String
+    readonly func area() -> Int { return self.a + self.l + self.name.len() }
+}
+func big(n: Int) -> Big { return Big(n, n, n, n, n, n, n, n, n, n, n, n, "big-{n}") }
+object Slot {
+    var s: Shape
+    init(k: Int) {
+        if k == 0 { self.s = Circle(3, [1, 2, 3]) } else {
+            if k < 0 { self.s = big(0 - k) } else { self.s = Square(k, 1, 1) }
+        }
+    }
+}
+var xs: [Slot] = []
+func grows(a: Shape) -> Int {
+    for i in range(100) { xs.push(Slot(i + 1)) }
+    return a.area()
+}
+func changes(a: Shape) -> Int {
+    xs = []
+    return a.area()
+}
+func main() {
+    xs.push(Slot(0))
+    xs.push(Slot(1))
+    println("{grows(xs[0].s)}")
+    println("before")
+    println("{changes(xs[0].s)}")
+    println("not reached")
+}

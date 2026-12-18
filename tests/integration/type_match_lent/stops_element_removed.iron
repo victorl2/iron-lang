@@ -1,8 +1,9 @@
 // The subject of a type match is an element of a list of interface values
 // that cannot be copied (#2397): the match is lent the element where the
-// list keeps it, and the list is pinned until the match ends. An arm that
-// grows the list stops the program at the pin, as a call that was lent
-// the element does; it does not go on with an element that has moved.
+// list keeps it. An arm may grow the list (#2310), and the hold moves with
+// the element; an arm that removes the element it matched stops the
+// program, as a call that was lent the element does. It does not go on
+// with a value that has left its list.
 nocopy object Token {
     var n: Int
     init(n: Int) { self.n = n }
@@ -23,8 +24,9 @@ object Dot impl Shape {
 }
 func main() {
     var xs: [Shape] = []
+    xs.push(Dot(0))
     xs.push(Small(1))
-    match xs[0] {
+    match xs[1] {
         Small(sm) -> {
             println("before {sm.tok.n}")
             xs.push(Dot(2))
@@ -35,7 +37,10 @@ func main() {
             xs.push(Dot(7))
             xs.push(Dot(8))
             xs.push(Dot(9))
-            println("not reached {sm.tok.n}")
+            xs.insert(0, Dot(10))
+            println("grown {sm.tok.n} {xs.len()}")
+            val gone = xs.remove(2)
+            println("not reached {sm.tok.n} {gone.area()}")
         }
         Dot(d) -> { }
     }

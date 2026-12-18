@@ -1,9 +1,8 @@
 -- #2033: an element of a list of interface values lent by value; a function
 -- value the callee runs clears the list.
--- The list is pinned for as long as the element is held, as a list is for
--- an element lent out of it by address, and what the element owns is
--- pinned with it (#2032): the change stops the program with the pin's
--- panic instead of freeing what the callee reads.
+-- The list may grow while the element is lent (#2310), but the element
+-- itself stays: clearing the list would release it where no hold looks,
+-- and stops the program instead.
 interface Shape {
     readonly func area() -> Int
     func grow(n: Int)

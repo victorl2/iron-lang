@@ -3941,9 +3941,12 @@ if(Python3_EXECUTABLE)
         # by `xs[i]`, `xs.get(i)`, `xs.get_unchecked(i)` or the variable of a
         # loop. The element is
         # held by its entry in the order of the list: a replacement, a
-        # `reverse()` and a push within the capacity run and the callee
-        # reads what it was lent; `clear`, `remove`, `insert`, growing and
-        # a new list stop at the pin. Under valgrind. Seeds of their own.
+        # `reverse()`, a push, an insert and the remove of another element
+        # run and the callee reads what it was lent, also when the list
+        # grew past its capacity (#2310); `clear`, the `remove` of the
+        # element and a new list stop, and so does every change that moves
+        # an entry under the variable of a loop. Under valgrind. Seeds of
+        # their own.
         add_test(NAME prog_fuzz_borrow_ifaceelem
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
                 borrow $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_ifaceelem 1 300 -j4
