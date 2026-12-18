@@ -426,6 +426,14 @@ void emit_ensure_iface_lent_glue(EmitCtx *ctx, const Iron_Type *it, bool take);
  * pointer, itself or in an interface value it holds by value: the callee
  * of a held call is then given the key of the hold, not the place. */
 bool emit_iface_lent_takes(EmitCtx *ctx, const Iron_Type *it);
+/* Whether a value of type `t` holds, by value, a part that the keep of a
+ * lent value neither retains nor pins and whose release runs code or gives
+ * a resource back (a lock, a channel, a file, a `nocopy` object other than
+ * a `Box`, an object with a `drop` block): the bytes an operation is given
+ * a copy of are guarded while it runs (iron_lent_guard, #2320).
+ * emit_impl_lent_unkept: the same for one implementor of an interface. */
+bool emit_type_lent_unkept(EmitCtx *ctx, const Iron_Type *t);
+bool emit_impl_lent_unkept(EmitCtx *ctx, const Iron_IfaceImpl *im);
 /* The same walk for a value of any type lent to an operation (#2027):
  * appends to `sb` the statements that retain and pin (`pin`), or let go,
  * every part the value at the C lvalue `lv` owns. Nothing is appended for

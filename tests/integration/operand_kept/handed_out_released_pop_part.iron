@@ -1,0 +1,44 @@
+-- #2320: the `nocopy` object is the last element of a bounded vector the
+-- implementor holds, and pop() hands it to a new owner, which drops it
+-- while the callee reads its bytes.
+nocopy object Token {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func read() -> Int { return self.n }
+    drop { println("drop {self.n}") }
+}
+interface Shape {
+    readonly func area() -> Int
+    func renew(i: Int)
+}
+object Dot impl Shape {
+    var n: Int
+    init(i: Int) { self.n = i }
+    readonly func area() -> Int { return self.n }
+    func renew(i: Int) { self.n = i }
+}
+object Small impl Shape {
+    var ts: [Token; <=2]
+    init(i: Int) {
+        self.ts = []
+        self.ts.push(Token(i))
+    }
+    readonly func area() -> Int {
+        if self.ts.len() > 0 { return self.ts[0].read() }
+        return -1
+    }
+    func renew(i: Int) {
+        val t = self.ts.pop()
+        println("popped")
+    }
+}
+func go(a: Shape, f: func() -> Void) -> Int {
+    f()
+    return a.area()
+}
+func main() {
+    var sh: Shape = Small(1)
+    println("before")
+    println("{go(sh, func() { sh.renew(3) })}")
+    println("not reached")
+}

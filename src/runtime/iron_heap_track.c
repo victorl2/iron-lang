@@ -363,6 +363,89 @@ static struct {
 } *s_holds;
 static size_t s_nholds, s_holdcap;
 
+/* ── Parts of a held value that nothing keeps (iron_runtime.h, #2320) ────
+ * One entry for each run of bytes an operation was given a copy of and in
+ * which a part lies whose release runs code or gives a resource back. An
+ * entry belongs to the hold with the same key and counts while that hold
+ * is armed: once the value was parked, the bytes at the address are those
+ * of another value. An entry whose key has no hold (the element of a list
+ * with no order) counts until it is taken back. Under the pin lock. */
+_Atomic uint64_t iron_lent_guard_count;
+static struct { const void *key; uintptr_t at; size_t size; } *s_guards;
+static size_t s_nguards, s_guardcap;
+
+/* Is the guard at `g` in force? Called with the pin lock held. */
+static bool guard_armed(size_t g) {
+    for (size_t i = s_nholds; i-- > 0;)
+        if (s_holds[i].key == s_guards[g].key) return !s_holds[i].parked;
+    return true;
+}
+
+/* Does a guard in force share a byte with the `size` bytes at `lo`?
+ * Called with the pin lock held. */
+static bool guards_hit(uintptr_t lo, size_t size) {
+    for (size_t g = 0; g < s_nguards; g++) {
+        uintptr_t at = s_guards[g].at;
+        if (at - lo >= size && lo - at >= s_guards[g].size) continue;
+        if (guard_armed(g)) return true;
+    }
+    return false;
+}
+
+void iron_lent_guard(const void *key, const void *addr, size_t size) {
+    if (!addr || size == 0) return;
+    pin_lock();
+    if (s_nguards == s_guardcap) {
+        size_t cap = s_guardcap ? s_guardcap * 2 : 16;
+        void *n = realloc(s_guards, cap * sizeof(*s_guards));
+        if (!n) { pin_unlock(); iron_oom_abort("lent guards"); }
+        s_guards = n;
+        s_guardcap = cap;
+    }
+    s_guards[s_nguards].key = key;
+    s_guards[s_nguards].at = (uintptr_t)addr;
+    s_guards[s_nguards].size = size;
+    s_nguards++;
+    atomic_fetch_add_explicit(&iron_lent_guard_count, 1, memory_order_relaxed);
+    /* The moves the holds follow are followed by the guards as well. */
+    atomic_fetch_add_explicit(&iron_match_hold_count, 1, memory_order_relaxed);
+    pin_unlock();
+}
+
+/* The guards of `key` end with its hold. Called with the pin lock held. */
+static void guards_end(const void *key) {
+    for (size_t g = s_nguards; g-- > 0;) {
+        if (s_guards[g].key != key) continue;
+        s_guards[g] = s_guards[--s_nguards];
+        atomic_fetch_sub_explicit(&iron_lent_guard_count, 1, memory_order_relaxed);
+        atomic_fetch_sub_explicit(&iron_match_hold_count, 1, memory_order_relaxed);
+    }
+}
+
+void iron_lent_unguard(const void *key) {
+    pin_lock();
+    guards_end(key);
+    pin_unlock();
+}
+
+bool iron_lent_guarded_in(const void *place, size_t size) {
+    if (!place || size == 0) return false;
+    pin_lock();
+    bool hit = guards_hit((uintptr_t)place, size);
+    pin_unlock();
+    return hit;
+}
+
+/* The `size` bytes at `from` now lie at `to` (an element that moved inside
+ * its list): the guards on them follow. */
+void iron_lent_guard_moved_slow(const void *from, const void *to, size_t size) {
+    uintptr_t lo = (uintptr_t)from;
+    pin_lock();
+    for (size_t g = 0; g < s_nguards; g++)
+        if (s_guards[g].at - lo < size) s_guards[g].at += (uintptr_t)to - lo;
+    pin_unlock();
+}
+
 static void match_hold_add(const void *place, const void *key, void **view,
                            const void *base, size_t size, uint64_t *gen,
                            void *rcopy, size_t rsize) {
@@ -440,6 +523,7 @@ void *iron_match_unhold(const void *key) {
     /* The newest entry of the key: an arm of a function that is running
      * twice on one frame address cannot be, and the newest is the one a
      * loop or a recursion took last. */
+    if (s_nguards) guards_end(key);
     for (size_t i = s_nholds; i-- > 0;) {
         if (s_holds[i].key != key) continue;
         IronMatchParked *p = s_holds[i].parked;
@@ -464,7 +548,20 @@ void iron_match_parked_free(void *parked, size_t align) {
 }
 
 void iron_match_moved_slow(const void *from, const void *to, size_t size) {
+    bool part = false;
     pin_lock();
+    /* A guarded value that lies in the bytes that moved is released from
+     * the copy with them, and its guard follows. Bytes that are only a
+     * part of a guarded value are a part the operation was given a copy
+     * of and that is about to be released: the program stops (#2320). */
+    for (size_t g = 0; g < s_nguards; g++) {
+        uintptr_t at = s_guards[g].at, lo = (uintptr_t)from;
+        if (at >= lo && at - lo < size && s_guards[g].size <= size - (at - lo))
+            s_guards[g].at = (uintptr_t)to + (at - lo);
+        else if ((at - lo < size || lo - at < s_guards[g].size) && guard_armed(g))
+            part = true;
+    }
+    if (part) { pin_unlock(); iron_lent_guarded_panic(); }
     for (size_t i = 0; i < s_nholds; i++) {
         uintptr_t at = (uintptr_t)s_holds[i].place;
         if (s_holds[i].parked || at < (uintptr_t)from || at - (uintptr_t)from >= size) continue;
@@ -496,6 +593,8 @@ void iron_match_shifted_slow(const void *from, const void *to, size_t size) {
     uint64_t *ended = few;
     size_t    nended = 0, endcap = sizeof(few) / sizeof(few[0]);
     pin_lock();
+    for (size_t g = 0; g < s_nguards; g++)
+        if (s_guards[g].at - lo < size) s_guards[g].at += by;
     for (size_t i = 0; i < s_nholds; i++) {
         uintptr_t at = (uintptr_t)s_holds[i].place;
         /* A parked entry reads its own block and waits for no release. */
@@ -544,6 +643,13 @@ void iron_match_reversed_slow(const void *base, size_t count, size_t size) {
     uint64_t *ended = few;
     size_t    nended = 0, endcap = sizeof(few) / sizeof(few[0]);
     pin_lock();
+    for (size_t g = 0; g < s_nguards; g++) {
+        uintptr_t at = s_guards[g].at;
+        if (at - lo >= span) continue;
+        size_t from = (at - lo) / size;
+        s_guards[g].at = at + (uintptr_t)(((ptrdiff_t)(count - 1 - from) - (ptrdiff_t)from) *
+                                          (ptrdiff_t)size);
+    }
     for (size_t i = 0; i < s_nholds; i++) {
         uintptr_t at = (uintptr_t)s_holds[i].place;
         /* A parked entry reads its own block and waits for no release. */
@@ -603,6 +709,8 @@ bool iron_match_held_in(const void *place, size_t size) {
         uintptr_t at = (uintptr_t)s_holds[i].place;
         held = !s_holds[i].parked && at >= (uintptr_t)place && at - (uintptr_t)place < size;
     }
+    /* A part of a value an operation was given a copy of (#2320). */
+    if (!held && s_nguards && size) held = guards_hit((uintptr_t)place, size);
     pin_unlock();
     return held;
 }

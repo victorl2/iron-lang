@@ -45,6 +45,16 @@
 #       stops after printing "before", without a memory error. The
 #       elements that only shift keep their holds and the program runs
 #       (kept_interface_bounded_moved, match_held/bounded_vector_moved).
+#   operand_kept/released_*.iron        a part of an interface value lent
+#       by value that the keep does not keep (#2320: a `nocopy` object or
+#       an object with a `drop` block, held by value, in a field, in an
+#       object or an array of fixed size the value holds, in an element of
+#       a list of interface values, in the variable of a `for` loop) is
+#       replaced where the caller keeps the value: the program stops after
+#       printing "before", before the `drop` block runs, without a memory
+#       error. released_*_take: the part is moved out with take(), which
+#       stops with its own panic; handed_out_released_pop_part: with pop().
+#       kept_interface_nocopy_part: what goes on running.
 #   operand_kept_cost.iron              where nothing can free the operand
 #       the generated C has no retain and no pin (functions quiet_*), and
 #       where something can it has one (functions kept_*).
@@ -215,6 +225,25 @@ for f in "${TESTS}"/integration/operand_kept/handed_out_*.iron; do
     handed=$((handed + 1))
 done
 [ "${handed}" -ge 4 ] || fail "only ${handed} handed-out fixtures found"
+released=0
+for f in "${TESTS}"/integration/operand_kept/released_*.iron; do
+    name="$(basename "${f}" .iron)"
+    message='a part of a value that is in use was released'
+    case "${name}" in *_take*) message='take() of a value that is in use' ;; esac
+    for flag in "" "--release"; do
+        (cd "${work}" && "${IRONC}" build "${f}" ${flag} -o "${name}.bin" > "${name}.log" 2>&1) ||
+            { cat "${work}/${name}.log"; fail "does not build (${flag:-default}): ${f}"; }
+        run "${name}"
+        { [ "${rc}" -eq 134 ] && grep -q "^iron: ${message}" "${work}/${name}.vg" &&
+            no_memory_error "${name}"; } ||
+            { cat "${work}/${name}.vg"; fail "not stopped where the part is released (${flag:-default}, exit ${rc}): ${f}"; }
+        # The last line: no `drop` block ran between "before" and the stop.
+        [ "$(tail -n 1 "${work}/${name}.out")" = "before" ] ||
+            { cat "${work}/${name}.out"; fail "stopped somewhere else (${flag:-default}): ${f}"; }
+    done
+    released=$((released + 1))
+done
+[ "${released}" -ge 9 ] || fail "only ${released} released fixtures found"
 
 # The cost: a retain or a pin only where something can free the operand.
 cost="${TESTS}/integration/operand_kept_cost.iron"

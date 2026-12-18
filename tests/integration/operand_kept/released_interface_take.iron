@@ -1,0 +1,41 @@
+-- #2320: the `nocopy` object is in an optional field and is moved out
+-- with take(): its new owner drops it while the callee reads its bytes.
+-- The program stops with the panic of a take() of a value in use.
+nocopy object Token {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func read() -> Int { return self.n }
+    drop { println("drop {self.n}") }
+}
+interface Shape {
+    readonly func area() -> Int
+    func renew(i: Int)
+}
+object Dot impl Shape {
+    var n: Int
+    init(i: Int) { self.n = i }
+    readonly func area() -> Int { return self.n }
+    func renew(i: Int) { self.n = i }
+}
+object Small impl Shape {
+    var tok: Token?
+    init(i: Int) { self.tok = Token(i) }
+    readonly func area() -> Int {
+        if self.tok != null { return self.tok.read() }
+        return -1
+    }
+    func renew(i: Int) {
+        val t = self.tok.take()
+        println("taken")
+    }
+}
+func go(a: Shape, f: func() -> Void) -> Int {
+    f()
+    return a.area()
+}
+func main() {
+    var sh: Shape = Small(1)
+    println("before")
+    println("{go(sh, func() { sh.renew(3) })}")
+    println("not reached")
+}

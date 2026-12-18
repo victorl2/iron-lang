@@ -1,0 +1,51 @@
+-- #2320: the interface value is a field of an object, and an optional
+-- field of one.
+nocopy object Token {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func read() -> Int { return self.n }
+    drop { println("drop {self.n}") }
+}
+interface Shape {
+    readonly func area() -> Int
+    func renew(i: Int)
+}
+object Dot impl Shape {
+    var n: Int
+    init(i: Int) { self.n = i }
+    readonly func area() -> Int { return self.n }
+    func renew(i: Int) { self.n = i }
+}
+object Small impl Shape {
+    var tok: Token
+    init(i: Int) { self.tok = Token(i) }
+    readonly func area() -> Int { return self.tok.read() }
+    func renew(i: Int) { self.tok = Token(i) }
+}
+func go(a: Shape, f: func() -> Void) -> Int {
+    f()
+    return a.area()
+}
+func goo(a: Shape?, f: func() -> Void) -> Int {
+    f()
+    if a != null { return a.area() }
+    return -1
+}
+object W {
+    var s: Shape
+    var o: Shape?
+    init(i: Int) {
+        self.s = Dot(i)
+        self.o = Small(i + 100)
+    }
+    func renew(i: Int) {
+        if self.o != null { self.o.renew(i) }
+    }
+}
+func main() {
+    var w = W(5)
+    println("{go(w.s, func() { w.s.renew(6) })} {w.s.area()}")
+    println("before")
+    println("{goo(w.o, func() { w.renew(7) })}")
+    println("not reached")
+}

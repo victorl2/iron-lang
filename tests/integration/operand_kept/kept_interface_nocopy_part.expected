@@ -1,0 +1,22 @@
+drop 1
+1 now 4
+drop 5
+drop 4
+4 now 6
+drop 6
+6 now 8
+8 now 9
+10
+drop 10
+11
+drop 21
+21 now 24
+drop 24
+23 now 26 23
+round 26
+round 70
+round 23
+drop 23
+end 29
+drop 29
+drop 11

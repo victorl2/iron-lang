@@ -1,0 +1,42 @@
+-- #2320: an interface value lent by value holds a `nocopy` object with a
+-- `drop` block. The callee reads a copy of the bytes of the value; a
+-- function value it runs replaces the object in the caller's variable.
+-- The `drop` block of the old object would run under the callee, which
+-- goes on reading its bytes: the program stops before it runs. A change
+-- of another variable, and of this one once the call is done, goes on.
+nocopy object Token {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func read() -> Int { return self.n }
+    drop { println("drop {self.n}") }
+}
+interface Shape {
+    readonly func area() -> Int
+    func renew(i: Int)
+}
+object Dot impl Shape {
+    var n: Int
+    init(i: Int) { self.n = i }
+    readonly func area() -> Int { return self.n }
+    func renew(i: Int) { self.n = i }
+}
+object Small impl Shape {
+    var tok: Token
+    init(i: Int) { self.tok = Token(i) }
+    readonly func area() -> Int { return self.tok.read() }
+    func renew(i: Int) { self.tok = Token(i) }
+}
+func go(a: Shape, f: func() -> Void) -> Int {
+    f()
+    return a.area()
+}
+func main() {
+    var sh: Shape = Small(1)
+    var other: Shape = Small(5)
+    println("{go(sh, func() { other.renew(6) })} {other.area()}")
+    sh.renew(2)
+    println("{sh.area()}")
+    println("before")
+    println("{go(sh, func() { sh.renew(3) })}")
+    println("not reached")
+}

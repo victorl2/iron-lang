@@ -542,13 +542,15 @@ static void emit_split_edit_helpers(EmitCtx *ctx, Iron_StrBuf *sb, const char *i
             "        int64_t _last = _sl->%s_count - 1;\n"
             "        if (_oi != _last) {\n"
             "            _sl->%s_items[_oi] = _sl->%s_items[_last];\n"
+            /* The guard of the element that moved goes with it (#2320). */
+            "            IRON_LENT_GUARD_MOVED(&_sl->%s_items[_last], &_sl->%s_items[_oi], sizeof(_sl->%s_items[0]));\n"
             "            for (int64_t _k = 0; _k < _sl->_order_count; _k++)\n"
             "                if (_sl->_order[_k].tag == %d && _sl->_order[_k].idx == _last) { _sl->_order[_k].idx = _oi; break; }\n"
             "        }\n"
             "        _sl->%s_count--;\n"
             "        break;\n"
             "    }\n",
-            impl2->tag, ln, ln, ln, impl2->tag, ln);
+            impl2->tag, ln, ln, ln, ln, ln, ln, impl2->tag, ln);
     }
     iron_strbuf_appendf(sb, "    default: break;\n    }\n}\n\n");
 

@@ -1,0 +1,60 @@
+-- #2320: what goes on running for an interface value that holds a
+-- `nocopy` object with a `drop` block. Assigning the variable parks the
+-- value for the callee, which reads the object it was given, and the
+-- object is dropped when the call is done; the value that took its place
+-- is not the callee's and can be changed at once. A value whose
+-- implementor has no such part is changed as before, and a change made
+-- when the call is done is not stopped.
+nocopy object Token {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func read() -> Int { return self.n }
+    drop { println("drop {self.n}") }
+}
+interface Shape {
+    readonly func area() -> Int
+    func renew(i: Int)
+}
+object Dot impl Shape {
+    var n: Int
+    init(i: Int) { self.n = i }
+    readonly func area() -> Int { return self.n }
+    func renew(i: Int) { self.n = i }
+}
+object Small impl Shape {
+    var tok: Token
+    init(i: Int) { self.tok = Token(i) }
+    readonly func area() -> Int { return self.tok.read() }
+    func renew(i: Int) { self.tok = Token(i) }
+}
+func go(a: Shape, f: func() -> Void) -> Int {
+    f()
+    return a.area()
+}
+func main() {
+    var sh: Shape = Small(1)
+    println("{go(sh, func() { sh = Small(4) })} now {sh.area()}")
+    val parked = go(sh, func() {
+        sh = Small(5)
+        sh.renew(6)
+    })
+    println("{parked} now {sh.area()}")
+    println("{go(sh, func() { sh = Dot(8) })} now {sh.area()}")
+    println("{go(sh, func() { sh.renew(9) })} now {sh.area()}")
+    sh = Small(10)
+    println("{go(sh, func() { })}")
+    sh.renew(11)
+    println("{sh.area()}")
+    var xs: [Shape] = []
+    xs.push(Small(21))
+    xs.push(Dot(27))
+    xs.push(Small(23))
+    println("{go(xs[0], func() { xs[0] = Small(24) })} now {xs[0].area()}")
+    println("{go(xs[2], func() { xs[0] = Dot(26) })} now {xs[0].area()} {xs[2].area()}")
+    for s in xs {
+        xs[1].renew(70)
+        println("round {s.area()}")
+    }
+    xs[2].renew(29)
+    println("end {xs[2].area()}")
+}

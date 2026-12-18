@@ -1150,6 +1150,33 @@ void iron_take_held_panic(void) {
     abort();
 }
 
+/* A part of a value that an operation in progress was given a copy of was
+ * about to be released where the value is kept (#2320): an object with a
+ * `drop` block, a lock or a channel inside the value, replaced or dropped
+ * by something the operation ran. The operation would go on reading the
+ * bytes of a part whose `drop` block has run. A list or a `Box` in such a
+ * value stops the program in the same way when it would be freed. */
+void iron_lent_guarded_panic(void) {
+    fflush(stdout);
+    if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
+    if (iron_in_destructor) {
+        iron_destructor_panic_rule("a part of a value that is in use was released", NULL, 0, "B3");
+    }
+    if (s_iron_panic_format == 1) {
+        fputs("{\"panic\":\"part_in_use\"}\n", stderr);
+    } else {
+        fputs("iron: a part of a value that is in use was released\n", stderr);
+        fputs("  a call that was given the value, or a for loop that reads it, is still\n"
+              "  running; a part of it with a drop block, a lock or a channel cannot be\n"
+              "  replaced or dropped until it is done (assign the whole value instead, or\n"
+              "  change the part afterwards)\n", stderr);
+    }
+    iron_borrow_audit_note(NULL, 0, "B3");
+    fflush(stdout);
+    fflush(stderr);
+    abort();
+}
+
 /* remove(i) or pop() on a bounded vector hands out an element that an
  * operation in progress reads where it was (#2045): as for take(), the
  * new owner may release it before the operation is done, and the release
