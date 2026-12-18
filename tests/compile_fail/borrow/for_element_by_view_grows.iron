@@ -1,6 +1,8 @@
--- B3 (#2204): the list is added to by a function the body calls. A view
--- does not pin its list, so nothing stops this at run time: the loop goes
--- on in the buffer the list left.
+-- B3 (#2204): the list is added to by a function the body calls.
+-- Without the rule the pin of the loop stops it: a loop over a view of a
+-- list made in its header pins the list as a loop over the list does
+-- (#2357). Before that nothing stopped it at run time, and the loop went
+-- on in the buffer the list had left.
 func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 var xs: [String] = [name(1), name(2)]
 func grow() {

@@ -1,0 +1,45 @@
+-- #2357: the program of the issue. Its loop is the loop over `self.xs`:
+-- the test requires the same generated C with the view taken out of the
+-- loop header, so what keeps the variable of that loop keeps this one. It
+-- is not run here: until the keep for the round of #2287 and #2326 is in,
+-- both loops read the elements the hook replaced.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape {
+    readonly func label() -> String
+}
+object Circle impl Shape {
+    val tag: String
+    readonly func label() -> String { return self.tag }
+}
+object Holder {
+    var shape: Shape
+    var note: String
+    init(i: Int) {
+        self.shape = Circle(name(i))
+        self.note = name(i + 10)
+    }
+}
+object Store {
+    var xs: [Holder]
+    var hook: func() -> Void
+    init() {
+        self.xs = [Holder(1), Holder(2)]
+        self.hook = func() {}
+    }
+    func run() {
+        for x in self.xs.view() {
+            self.hook()
+            println("{x.shape.label().upper()} {x.note}")
+        }
+    }
+}
+var store = Store()
+func chg() {
+    store.xs[0] = Holder(8)
+    store.xs[1] = Holder(9)
+}
+//iron:borrow
+func main() {
+    store.hook = chg
+    store.run()
+}

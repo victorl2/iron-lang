@@ -1,0 +1,47 @@
+-- Known gap (#2357): the variable of a loop over a view that is not made
+-- in the loop header (here a slice; the same for a binding, a parameter
+-- and the result of a call) is not kept for the round: the generated code
+-- has no list to pin and no place for the element. A function value read
+-- out of a field, which the checker does not follow, replaces the
+-- elements and the variable reads freed memory. The loop over
+-- `self.xs.view()` is the loop over the list and is kept as that one is.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape {
+    readonly func label() -> String
+}
+object Circle impl Shape {
+    val tag: String
+    readonly func label() -> String { return self.tag }
+}
+object Holder {
+    var shape: Shape
+    var note: String
+    init(i: Int) {
+        self.shape = Circle(name(i))
+        self.note = name(i + 10)
+    }
+}
+object Store {
+    var xs: [Holder]
+    var hook: func() -> Void
+    init() {
+        self.xs = [Holder(1), Holder(2)]
+        self.hook = func() {}
+    }
+    func run() {
+        for x in self.xs.view().slice(0, 2) {
+            self.hook()
+            println("{x.shape.label().upper()} {x.note}")
+        }
+    }
+}
+var store = Store()
+func chg() {
+    store.xs[0] = Holder(8)
+    store.xs[1] = Holder(9)
+}
+//iron:borrow
+func main() {
+    store.hook = chg
+    store.run()
+}

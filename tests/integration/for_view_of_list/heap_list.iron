@@ -1,0 +1,26 @@
+-- stays a view
+-- leaks: the lists in the arena by design, the freed ones by #2394
+-- #2357: a `heap` list, on the heap or in an arena, has the type of the
+-- list and is a handle to it. A loop over a view of one reads through the
+-- handle as before; it is not lowered as the loop over the list, which
+-- does not build for a handle (#2393).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func main() {
+    val a = Arena(65536)
+    val h = heap(in: a) [1, 2, 3]
+    var t = 0
+    for x in h.view() { t += x }
+    in a {
+        val k = heap [4, 5]
+        for x in k.view() { t += x }
+    }
+    var g = heap [name(1), name(2)]
+    for s in g.view() { println(s.upper()) }
+    for s in g.view_mut() { println(s) }
+    for s in g.view_mut().as_view() { t += s.len() }
+    val v = heap [10, 20]
+    for x in v.view() { t += x }
+    println("{t}")
+    free g
+    free v
+}
