@@ -2772,6 +2772,9 @@ typedef struct {
     /* A task or a parallel `for` inside the closure the binding is
      * declared in uses it with that closure (turn_local_private). */
     bool nested;
+    /* A use in any task or parallel `for` of the function is a use by the
+     * binding (binding_sole): only a lambda keeps the handle. */
+    bool anywhere;
 } Confine;
 
 /* A value put into what the binding reaches, or given to a call beside
@@ -2889,6 +2892,11 @@ static bool confine_visit(Iron_Visitor *v, Iron_Node *n) {
             if (k->closures[c] == k->home) inside = true;
             else if (k->closures[c]->kind == IRON_NODE_LAMBDA) break;
         }
+        if (k->anywhere) {
+            inside = true;
+            for (ptrdiff_t c = arrlen(k->closures) - 1; inside && c >= 0; c--)
+                if (k->closures[c]->kind == IRON_NODE_LAMBDA) inside = false;
+        }
         if (!inside || !use_confined(k)) k->escapes = true;
     }
     if (is_closure_node(n)) arrput(k->closures, (const Iron_Node *)n);
@@ -2933,6 +2941,35 @@ static bool binding_confined(Ctx *c, const Iron_Symbol *sym, const Iron_Node *st
     }
     if (!init || !fresh_value(c, init)) return false;
     Confine k = { .c = c, .decl = d, .start = start, .sends = sends };
+    Iron_Visitor v = { &k, confine_visit, confine_post };
+    iron_ast_walk((Iron_Node *)c->fn->decl, &v);
+    arrfree(k.parents);
+    arrfree(k.closures);
+    return k.homed && !k.escapes;
+}
+
+/* The binding holds a new object and no other binding, field, element,
+ * closure or callee ever holds it: every use, in whatever task or
+ * parallel `for` of the function, reaches into the object or gives it to
+ * a call that does not keep it. An object reached through another binding
+ * is then another object (#2215). */
+static bool binding_sole(Ctx *c, const Iron_Symbol *sym) {
+    const Iron_Node *d = sym ? sym->decl_node : NULL;
+    const Iron_Node *init = NULL;
+    if (!d) return false;
+    if (d->kind == IRON_NODE_VAL_DECL) {
+        const Iron_ValDecl *vd = (const Iron_ValDecl *)d;
+        if (vd->is_global || vd->binding_count) return false;
+        init = vd->init;
+    } else if (d->kind == IRON_NODE_VAR_DECL) {
+        const Iron_VarDecl *vd = (const Iron_VarDecl *)d;
+        if (vd->is_global) return false;
+        init = vd->init;
+    } else {
+        return false;
+    }
+    if (!init || !fresh_value(c, init)) return false;
+    Confine k = { .c = c, .decl = d, .anywhere = true };
     Iron_Visitor v = { &k, confine_visit, confine_post };
     iron_ast_walk((Iron_Node *)c->fn->decl, &v);
     arrfree(k.parents);
@@ -4109,7 +4146,17 @@ static void check_turns(Ctx *c, Iron_Node *loop) {
     for (ptrdiff_t i = 0; !hit && i < arrlen(h.uses); i++) {
         for (ptrdiff_t j = i; !hit && j < arrlen(h.uses); j++) {
             const HolderUse *a = &h.uses[i], *b = &h.uses[j];
-            if (a->type != b->type || !(a->write || b->write) || !(a->how || b->how)) continue;
+            if (a->type != b->type || !(a->write || b->write)) continue;
+            if (!(a->how || b->how)) {
+                /* Two bindings from outside the loop. A write through one
+                 * that is not the turn's own element was reported above;
+                 * what is left is `b.xs[i] = c.xs[0]` (#2215): the own
+                 * element of a list in the object, and another element of
+                 * it when `c` is the same object. Not when one of the two
+                 * holds a new object that nothing else holds. */
+                if (!a->sym || !b->sym || a->sym == b->sym) continue;
+                if (binding_sole(c, a->sym) || binding_sole(c, b->sym)) continue;
+            }
             if (a->lock && b->lock && same_place(a->lock, b->lock) && lock_of_every_turn(&hs, a->lock))
                 continue;
             /* The write, through the path with no identity when it has one. */
@@ -4120,10 +4167,18 @@ static void check_turns(Ctx *c, Iron_Node *loop) {
     if (hit && report_once(c, hit->at)) {
         const char *name = type_name_of(hit->type);
         const char *how = hit->how ? hit->how : "a binding of the loop's";
-        snprintf(msg, sizeof(msg),
-                 "a turn of the parallel `for` writes a `shared %s` it reaches through %s, and "
-                 "the checker cannot tell it from the `%s` another turn uses at the same time",
-                 name, how, name);
+        if (!hit->how && !other->how && hit->sym && other->sym)
+            snprintf(msg, sizeof(msg),
+                     "a turn of the parallel `for` writes its own element in the `shared %s` that "
+                     "`%s` holds, and `%s` may hold the same object: another turn may be writing "
+                     "the element this one reaches through it",
+                     name, hit->sym->name ? hit->sym->name : "?",
+                     other->sym->name ? other->sym->name : "?");
+        else
+            snprintf(msg, sizeof(msg),
+                     "a turn of the parallel `for` writes a `shared %s` it reaches through %s, and "
+                     "the checker cannot tell it from the `%s` another turn uses at the same time",
+                     name, how, name);
         snprintf(related, sizeof(related), "%s by another turn here%s%s",
                  other->write ? "written" : "read", other->how ? ", through " : "",
                  other->how ? other->how : "");

@@ -20,6 +20,8 @@
 #include "util/strbuf.h"
 
 #include <string.h>
+#include <errno.h>
+#include <stdlib.h>
 #include <stdio.h>
 #include <stddef.h>
 #include <stdatomic.h>
@@ -69,6 +71,14 @@ typedef struct {
     /* Loop variable of the innermost parallel for (its element is private
      * to one iteration: xs[i] with i the loop variable is disjoint). */
     const char   *par_loop_var;
+    /* That loop: the variable is told from a binding of the same name
+     * declared inside the body by what the identifier resolves to. */
+    const Iron_Node *par_loop;
+    /* stb_ds: the own elements (`xs[i]`) the parallel loops being walked
+     * write, of bindings declared outside them. Each loop checks the ones
+     * written in its body, a nested parallel loop's included, against
+     * every other use of the list (check_turn_elements). */
+    Iron_Node   **own_writes;
     Iron_Program *program;
 
     /* local_names below this index belong to the code around the innermost
@@ -339,9 +349,13 @@ static void collect_spawn_refs(ConcurrencyCtx *ctx, Iron_Node *node) {
 /* Forward declaration */
 /* True when `n` is exactly the current parallel loop variable. */
 static bool is_par_loop_var(ConcurrencyCtx *ctx, Iron_Node *n) {
-    return ctx->par_loop_var && n && n->kind == IRON_NODE_IDENT &&
-           ((Iron_Ident *)n)->name &&
-           strcmp(((Iron_Ident *)n)->name, ctx->par_loop_var) == 0;
+    if (!ctx->par_loop_var || !n || n->kind != IRON_NODE_IDENT || !((Iron_Ident *)n)->name ||
+        strcmp(((Iron_Ident *)n)->name, ctx->par_loop_var) != 0)
+        return false;
+    /* A `val i` or the variable of a plain `for i` declared in the body has
+     * the name and is not the loop variable (#2215). */
+    const Iron_Symbol *sym = ((Iron_Ident *)n)->resolved_sym;
+    return !sym || !ctx->par_loop || sym->decl_node == ctx->par_loop;
 }
 
 /* `outer[i]` where i is the parallel loop variable: each iteration owns a
@@ -350,6 +364,14 @@ static bool is_par_loop_var(ConcurrencyCtx *ctx, Iron_Node *n) {
 static bool is_own_element(ConcurrencyCtx *ctx, Iron_Node *n) {
     return n && n->kind == IRON_NODE_INDEX &&
            is_par_loop_var(ctx, ((Iron_IndexExpr *)n)->index);
+}
+
+/* is_own_element for a place the body writes whose root is an outer
+ * binding: the write is kept for check_turn_elements. */
+static bool writes_own_element(ConcurrencyCtx *ctx, Iron_Node *n) {
+    if (!is_own_element(ctx, n)) return false;
+    arrpush(ctx->own_writes, n);
+    return true;
 }
 
 static bool list_method_mutates(const char *m) {
@@ -512,7 +534,7 @@ static bool par_expr_visit(Iron_Visitor *v, Iron_Node *n) {
                     md = iron_method_index_find(ctx->methods, tn, mc->method, NULL);
                 }
                 if (md && !md->is_static && !md->is_readonly && !md->is_pure &&
-                    !name_is_local(ctx, rr) && !is_own_element(ctx, recv)) {
+                    !name_is_local(ctx, rr) && !writes_own_element(ctx, recv)) {
                     char msg[256];
                     snprintf(msg, sizeof(msg),
                              "cannot call mutating method '%s' on outer variable '%s' "
@@ -522,8 +544,8 @@ static bool par_expr_visit(Iron_Visitor *v, Iron_Node *n) {
                 }
                 break;
             }
-            if (root && !name_is_local(ctx, root) && !is_own_element(ctx, mc->object) &&
-                method_call_mutates(ctx, mc, true)) {
+            if (root && !name_is_local(ctx, root) && method_call_mutates(ctx, mc, true) &&
+                !writes_own_element(ctx, mc->object)) {
                 char msg[256];
                 snprintf(msg, sizeof(msg),
                          "cannot call mutating method '%s' on outer variable '%s' "
@@ -564,7 +586,7 @@ static bool par_expr_visit(Iron_Visitor *v, Iron_Node *n) {
             const char *root = var_arg ? expr_ident_name(n) : NULL;
             /* As for an assignment: `f(outer[i])` with i the parallel loop
              * variable hands over this iteration's own element. */
-            if (root && !name_is_local(ctx, root) && !is_own_element(ctx, n)) {
+            if (root && !name_is_local(ctx, root) && !writes_own_element(ctx, n)) {
                 char msg[256];
                 snprintf(msg, sizeof(msg),
                          "cannot pass outer variable '%s' to a 'var' parameter in parallel "
@@ -605,7 +627,7 @@ static void check_stmt_for_mutation(ConcurrencyCtx *ctx, Iron_Node *node) {
             /* If the target root is NOT in our local set, it's an outer variable.
              * `outer[i] = v` with i the parallel loop variable writes this
              * iteration's own element and is allowed. */
-            if (!name_is_local(ctx, name) && !is_own_element(ctx, as->target)) {
+            if (!name_is_local(ctx, name) && !writes_own_element(ctx, as->target)) {
                 char msg[256];
                 snprintf(msg, sizeof(msg),
                          "cannot mutate outer variable '%s' in parallel for body; "
@@ -704,6 +726,412 @@ static void check_body_stmts(ConcurrencyCtx *ctx, Iron_Node **stmts, int count) 
     }
 }
 
+/* ── The other elements of a list whose own element a turn writes (#2215) ──
+ *
+ * `xs[i]` with `i` the loop variable is the turn's own element and may be
+ * written. Every other turn writes its own at the same time, so a turn may
+ * not use the list in a way that reaches another turn's element: an index
+ * that is not the loop variable, a loop over the list, the list given to a
+ * call or copied. The rule reads the body alone.
+ *
+ * A place is its root binding and the steps from it, a field or an index
+ * each. The write is `L[i]`, with `i` at step `d`. Another place of the
+ * same root is apart from every other turn's write when
+ *   (a) its step `d` is `[i]` too: the two turns differ there;
+ *   (b) it and the write differ at one step, by two field names or by two
+ *       integer literals: two parts of the value;
+ *   (c) it has at most `d` steps and is the receiver of `len()`: no write
+ *       of an element changes the length of the list or of one around it.
+ * Anything else may be an element another turn is writing. A value is a
+ * tree, so two places that differ at a step do not overlap; an object
+ * reached through two `shared` handles is not, and that is the thread
+ * rule's (check_turns, borrow_threads.c). */
+
+typedef struct {
+    Iron_Node  *root;   /* the identifier */
+    Iron_Node **step;   /* IRON_NODE_FIELD_ACCESS or IRON_NODE_INDEX, root first; of the arena */
+    int         n;
+    bool        ok;     /* rooted at an identifier */
+} TurnPlace;
+
+/* The root of a place, and the number of steps to it. */
+static Iron_Node *turn_place_root(Iron_Node *n, int *steps) {
+    int k = 0;
+    while (n && (n->kind == IRON_NODE_FIELD_ACCESS || n->kind == IRON_NODE_INDEX)) {
+        k++;
+        n = n->kind == IRON_NODE_FIELD_ACCESS ? ((Iron_FieldAccess *)n)->object
+                                              : ((Iron_IndexExpr *)n)->object;
+    }
+    if (steps) *steps = k;
+    return n && n->kind == IRON_NODE_IDENT ? n : NULL;
+}
+
+static bool is_turn_place(Iron_Node *n) { return turn_place_root(n, NULL) != NULL; }
+
+/* A place of any depth: a place too deep to compare would be a use the
+ * rule does not see. */
+static TurnPlace turn_place_of(Iron_Arena *arena, Iron_Node *n) {
+    TurnPlace p;
+    memset(&p, 0, sizeof(p));
+    int k = 0;
+    Iron_Node *root = turn_place_root(n, &k);
+    if (!root) return p;
+    if (k > 0) {
+        p.step = iron_arena_alloc(arena, sizeof(Iron_Node *) * (size_t)k, _Alignof(Iron_Node *));
+        if (!p.step) return p;
+        for (int i = k - 1; i >= 0; i--) {
+            p.step[i] = n;
+            n = n->kind == IRON_NODE_FIELD_ACCESS ? ((Iron_FieldAccess *)n)->object
+                                                  : ((Iron_IndexExpr *)n)->object;
+        }
+    }
+    p.root = root;
+    p.n = k;
+    p.ok = true;
+    return p;
+}
+
+static bool same_root(const Iron_Node *a, const Iron_Node *b) {
+    const Iron_Ident *x = (const Iron_Ident *)a, *y = (const Iron_Ident *)b;
+    if (x->resolved_sym && y->resolved_sym) return x->resolved_sym == y->resolved_sym;
+    return x->name && y->name && strcmp(x->name, y->name) == 0;
+}
+
+static bool span_within(Iron_Span in, Iron_Span out) {
+    if (in.filename != out.filename) return false;
+    if (in.line < out.line || (in.line == out.line && in.col < out.col)) return false;
+    return in.line < out.end_line || (in.line == out.end_line && in.col <= out.end_col);
+}
+
+static bool is_var_of_loop(const Iron_Node *n, const Iron_ForStmt *loop) {
+    if (!n || n->kind != IRON_NODE_IDENT) return false;
+    const Iron_Symbol *sym = ((const Iron_Ident *)n)->resolved_sym;
+    return sym && sym->decl_node == (const Iron_Node *)loop;
+}
+
+static bool step_is_turn(const Iron_Node *step, const Iron_ForStmt *loop) {
+    return step->kind == IRON_NODE_INDEX && is_var_of_loop(((const Iron_IndexExpr *)step)->index, loop);
+}
+
+/* Two steps that name two parts of one value. */
+static bool steps_apart(const Iron_Node *a, const Iron_Node *b) {
+    if (a->kind != b->kind) return false;
+    if (a->kind == IRON_NODE_FIELD_ACCESS) {
+        const char *x = ((const Iron_FieldAccess *)a)->field, *y = ((const Iron_FieldAccess *)b)->field;
+        return x && y && strcmp(x, y) != 0;
+    }
+    const Iron_Node *i = ((const Iron_IndexExpr *)a)->index, *j = ((const Iron_IndexExpr *)b)->index;
+    if (!i || !j || i->kind != IRON_NODE_INT_LIT || j->kind != IRON_NODE_INT_LIT) return false;
+    const char *x = ((const Iron_IntLit *)i)->value, *y = ((const Iron_IntLit *)j)->value;
+    if (!x || !y || !*x || !*y) return false;
+    /* The lexer keeps every integer literal in decimal, whatever its
+     * writing: `010` is ten. */
+    char *ex = NULL, *ey = NULL;
+    errno = 0;
+    unsigned long long vx = strtoull(x, &ex, 10), vy = strtoull(y, &ey, 10);
+    return !errno && ex && ey && !*ex && !*ey && vx != vy;
+}
+
+typedef struct {
+    Iron_Node *at;      /* the place written */
+    TurnPlace  place;
+    int        d;       /* the step that is `[i]` */
+} TurnWrite;
+
+typedef struct {
+    ConcurrencyCtx     *ctx;
+    const Iron_ForStmt *loop;
+    TurnWrite          *writes;   /* stb_ds */
+    bool                var_written;
+    Iron_Node          *var_write_at;
+} TurnElements;
+
+/* The loop whose variable `root` is, when that variable is the element in
+ * place: `for row in g` makes `row` another name of an element of `g`
+ * for the body of the loop. A number or a Bool is read into the variable
+ * when its turn starts, and `range` has no elements. */
+static const Iron_ForStmt *element_loop_of(const Iron_Node *root) {
+    const Iron_Symbol *sym = ((const Iron_Ident *)root)->resolved_sym;
+    if (!sym || !sym->decl_node || sym->decl_node->kind != IRON_NODE_FOR) return NULL;
+    const Iron_ForStmt *fs = (const Iron_ForStmt *)sym->decl_node;
+    if (!fs->iterable) return NULL;
+    const Iron_Type *ty = ((const Iron_ExprNode *)root)->resolved_type;
+    if (!ty) ty = sym->type;
+    if (ty && (iron_type_is_numeric(ty) || ty->kind == IRON_TYPE_BOOL)) return NULL;
+    if (fs->iterable->kind == IRON_NODE_CALL) {
+        const Iron_CallExpr *call = (const Iron_CallExpr *)fs->iterable;
+        const Iron_Ident *id = call->callee && call->callee->kind == IRON_NODE_IDENT
+                                   ? (const Iron_Ident *)call->callee : NULL;
+        if (id && id->name && strcmp(id->name, "range") == 0 && id->resolved_sym &&
+            !id->resolved_sym->decl_node)
+            return NULL;
+    }
+    return fs;
+}
+
+/* Does the expression name the binding `root`, itself or as the element
+ * of a loop over it? */
+typedef struct { const Iron_Node *root; bool found; } TurnNames;
+
+static bool turn_names_visit(Iron_Visitor *v, Iron_Node *n) {
+    TurnNames *tn = v->ctx;
+    if (tn->found) return false;
+    if (n->kind != IRON_NODE_IDENT) return true;
+    if (same_root(n, tn->root)) {
+        tn->found = true;
+    } else {
+        const Iron_ForStmt *fs = element_loop_of(n);
+        if (fs) iron_ast_walk(fs->iterable, v);
+    }
+    return !tn->found;
+}
+
+/* The place a use reaches, with the variable of a loop over a place
+ * replaced by that place and one step for the element (the loop itself:
+ * no index and no field, so it is apart from nothing). `*opaque` is set
+ * to the iterable when the loop is over something that is not a place (a
+ * call, a view): what it reaches is then whatever it names. */
+static bool turn_place_expand(TurnElements *t, Iron_Node *use, Iron_Node ***steps, Iron_Node **root,
+                              Iron_Node **opaque) {
+    Iron_Node *r = turn_place_root(use, NULL);
+    if (!r) return false;
+    /* A loop of the body: its iterable is a use the walk comes to, and
+     * its element is where that use is. */
+    const Iron_ForStmt *fs = element_loop_of(r);
+    if (fs && ((const Iron_Node *)fs == (const Iron_Node *)t->loop ||
+               span_within(fs->span, t->loop->body->span)))
+        fs = NULL;
+    if (fs) {
+        if (!turn_place_root(fs->iterable, NULL)) {
+            if (!*opaque) *opaque = fs->iterable;
+            *root = r;
+            return true;
+        }
+        if (!turn_place_expand(t, fs->iterable, steps, root, opaque)) return false;
+        if (*opaque) return true;
+        arrput(*steps, (Iron_Node *)fs);
+    } else {
+        *root = r;
+    }
+    ptrdiff_t at = arrlen(*steps);
+    int k = 0;
+    (void)turn_place_root(use, &k);
+    arrsetlen(*steps, at + k);
+    for (int i = k - 1; i >= 0; i--) {
+        (*steps)[at + i] = use;
+        use = use->kind == IRON_NODE_FIELD_ACCESS ? ((Iron_FieldAccess *)use)->object
+                                                  : ((Iron_IndexExpr *)use)->object;
+    }
+    return true;
+}
+
+static void turn_use(TurnElements *t, Iron_Node *use, bool is_len) {
+    Iron_Node *own_root = turn_place_root(use, NULL);
+    if (!own_root) return;
+    Iron_Node **steps = NULL, *root = NULL, *opaque = NULL;
+    if (!turn_place_expand(t, use, &steps, &root, &opaque)) {
+        arrfree(steps);
+        return;
+    }
+    TurnPlace p = { .root = root, .n = (int)arrlen(steps), .ok = true };
+    bool any = false;
+    for (ptrdiff_t w = 0; !any && w < arrlen(t->writes); w++) {
+        if (use == t->writes[w].at) continue;
+        if (opaque) {
+            TurnNames tn = { t->writes[w].place.root, false };
+            Iron_Visitor nv = { .ctx = &tn, .visit_node = turn_names_visit, .post_visit = NULL };
+            iron_ast_walk(opaque, &nv);
+            any = tn.found;
+        } else {
+            any = same_root(root, t->writes[w].place.root);
+        }
+    }
+    if (!any) {
+        arrfree(steps);
+        return;
+    }
+    if (p.n > 0) {
+        p.step = iron_arena_alloc(t->ctx->arena, sizeof(Iron_Node *) * (size_t)p.n, _Alignof(Iron_Node *));
+        if (p.step) memcpy(p.step, steps, sizeof(Iron_Node *) * (size_t)p.n);
+        else p.ok = false;
+    }
+    arrfree(steps);
+    if (!p.ok) {
+        /* Out of memory: not a use the rule may leave unseen. */
+        emit_err(t->ctx, IRON_ERR_PARALLEL_MUTATION, use->span,
+                 "out of memory while checking the elements a parallel for body uses (E0208)");
+        return;
+    }
+    for (ptrdiff_t w = 0; w < arrlen(t->writes); w++) {
+        const TurnWrite *tw = &t->writes[w];
+        if (use == tw->at) continue;
+        if (opaque) {
+            /* The element of a loop over a call or a view that names the
+             * list: nothing is known of where it lies. */
+            TurnNames tn = { tw->place.root, false };
+            Iron_Visitor nv = { .ctx = &tn, .visit_node = turn_names_visit, .post_visit = NULL };
+            iron_ast_walk(opaque, &nv);
+            if (!tn.found) continue;
+        } else {
+            if (!same_root(p.root, tw->place.root)) continue;
+            if (p.n > tw->d && step_is_turn(p.step[tw->d], t->loop)) continue;
+            if (is_len && p.n <= tw->d) continue;
+            bool apart = false;
+            for (int k = 0; !apart && k < p.n && k < tw->place.n; k++)
+                apart = steps_apart(p.step[k], tw->place.step[k]);
+            if (apart) continue;
+        }
+        /* A write that is not of the turn's own element is reported as
+         * one: one error for it is enough. */
+        for (int i = 0; i < t->ctx->diags->count; i++) {
+            const Iron_Diagnostic *dg = &t->ctx->diags->items[i];
+            if (dg->code == IRON_ERR_PARALLEL_MUTATION && dg->span.filename == use->span.filename &&
+                dg->span.line == use->span.line && dg->span.col == use->span.col)
+                return;
+        }
+        const char *name = ((Iron_Ident *)tw->place.root)->name ? ((Iron_Ident *)tw->place.root)->name
+                                                                : "?";
+        const char *var = t->loop->var_name ? t->loop->var_name : "i";
+        char msg[400], help[400];
+        if (!same_root(own_root, tw->place.root))
+            snprintf(msg, sizeof(msg),
+                     "cannot use '%s' in parallel for body: it is an element of '%s' in place, "
+                     "every turn writes its own element of '%s', and another turn may be "
+                     "writing what this reaches (E0208)",
+                     ((Iron_Ident *)own_root)->name ? ((Iron_Ident *)own_root)->name : "?", name, name);
+        else
+            snprintf(msg, sizeof(msg),
+                     "cannot use '%s' this way in parallel for body: every turn writes its own "
+                     "element of it, and another turn may be writing the element this reaches "
+                     "(E0208)",
+                     name);
+        snprintf(help, sizeof(help),
+                 "index it by '%s' alone; write a plain `for` when a turn needs another turn's "
+                 "element (`xs[i] = f(xs[i - 1])`), and copy an element no turn writes before "
+                 "the loop (`val first = xs[0]`)",
+                 var);
+        iron_diag_emit_labeled(t->ctx->diags, t->ctx->arena, IRON_DIAG_ERROR,
+                               IRON_ERR_PARALLEL_MUTATION, use->span,
+                               iron_arena_strdup(t->ctx->arena, msg, strlen(msg)),
+                               "not the turn's own element", tw->at->span,
+                               "the turn's own element is written here", NULL,
+                               iron_arena_strdup(t->ctx->arena, help, strlen(help)));
+        return;
+    }
+}
+
+static bool turn_elements_visit(Iron_Visitor *v, Iron_Node *n);
+
+/* The index expressions of a place are code of their own. */
+static void turn_walk_indexes(Iron_Visitor *v, Iron_Node *n) {
+    while (n && (n->kind == IRON_NODE_FIELD_ACCESS || n->kind == IRON_NODE_INDEX)) {
+        if (n->kind == IRON_NODE_INDEX) {
+            Iron_IndexExpr *ix = (Iron_IndexExpr *)n;
+            if (ix->index) iron_ast_walk(ix->index, v);
+            for (int i = 1; i < ix->type_arg_count; i++)
+                if (ix->type_args[i]) iron_ast_walk(ix->type_args[i], v);
+            n = ix->object;
+        } else {
+            n = ((Iron_FieldAccess *)n)->object;
+        }
+    }
+}
+
+static bool turn_elements_visit(Iron_Visitor *v, Iron_Node *n) {
+    TurnElements *t = v->ctx;
+    switch ((int)n->kind) {
+        case IRON_NODE_METHOD_CALL: {
+            Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)n;
+            const Iron_Type *rt = mc->object ? ((Iron_ExprNode *)mc->object)->resolved_type : NULL;
+            if (!mc->method || strcmp(mc->method, "len") != 0 || mc->arg_count != 0 || !rt ||
+                rt->kind != IRON_TYPE_ARRAY || !is_turn_place(mc->object))
+                return true;
+            turn_use(t, mc->object, true);
+            turn_walk_indexes(v, mc->object);
+            return false;
+        }
+        case IRON_NODE_IDENT:
+        case IRON_NODE_FIELD_ACCESS:
+        case IRON_NODE_INDEX:
+            if (!is_turn_place(n)) return true;
+            turn_use(t, n, false);
+            turn_walk_indexes(v, n);
+            return false;
+        default:
+            return true;
+    }
+}
+
+/* The loop variable assigned or given to a `var` parameter: `xs[i]` is
+ * then not one element for the whole turn. */
+static bool turn_var_written_visit(Iron_Visitor *v, Iron_Node *n) {
+    TurnElements *t = v->ctx;
+    if (t->var_written) return false;
+    Iron_Node *w = NULL;
+    if (n->kind == IRON_NODE_ASSIGN) w = ((Iron_AssignStmt *)n)->target;
+    else if (n->kind == IRON_NODE_IDENT && ((Iron_Ident *)n)->is_var_arg) w = n;
+    if (w && is_var_of_loop(w, t->loop)) {
+        t->var_written = true;
+        t->var_write_at = n;
+    }
+    return !t->var_written;
+}
+
+/* `first`: the index in ctx->own_writes of the first write found in this
+ * loop's body. */
+static void check_turn_elements(ConcurrencyCtx *ctx, Iron_ForStmt *loop, ptrdiff_t first) {
+    if (ctx->turns_locked || !loop->body || arrlen(ctx->own_writes) <= first) return;
+    TurnElements t = { .ctx = ctx, .loop = loop };
+    Iron_Visitor wv = { .ctx = &t, .visit_node = turn_var_written_visit, .post_visit = NULL };
+    iron_ast_walk(loop->body, &wv);
+    for (ptrdiff_t i = first; i < arrlen(ctx->own_writes); i++) {
+        Iron_Node *at = ctx->own_writes[i];
+        if (!is_turn_place(at)) continue;
+        TurnWrite tw = { .at = at, .place = turn_place_of(ctx->arena, at), .d = -1 };
+        if (!tw.place.ok) {
+            emit_err(ctx, IRON_ERR_PARALLEL_MUTATION, at->span,
+                     "out of memory while checking the elements a parallel for body uses (E0208)");
+            continue;
+        }
+        /* A binding of the turn: each turn has one. */
+        const Iron_Symbol *sym = ((Iron_Ident *)tw.place.root)->resolved_sym;
+        if (sym && sym->decl_node && sym->decl_node != (const Iron_Node *)loop &&
+            span_within(sym->span, loop->body->span))
+            continue;
+        for (int k = tw.place.n - 1; tw.d < 0 && k >= 0; k--)
+            if (step_is_turn(tw.place.step[k], loop)) tw.d = k;
+        const char *name = ((Iron_Ident *)tw.place.root)->name ? ((Iron_Ident *)tw.place.root)->name
+                                                               : "?";
+        char msg[400];
+        if (tw.d < 0) {
+            /* The own element of a parallel loop inside this one: every
+             * turn of this loop runs that loop. */
+            snprintf(msg, sizeof(msg),
+                     "cannot mutate outer variable '%s' in parallel for body: the parallel for "
+                     "around this one runs it in every turn, and the element written is not "
+                     "indexed by '%s'; use mutex for shared state (E0208)",
+                     name, loop->var_name ? loop->var_name : "?");
+            emit_err(ctx, IRON_ERR_PARALLEL_MUTATION, at->span, msg);
+            continue;
+        }
+        if (t.var_written) {
+            snprintf(msg, sizeof(msg),
+                     "cannot mutate outer variable '%s' in parallel for body: the body assigns "
+                     "the loop variable '%s', so the element written is not the turn's own; "
+                     "use mutex for shared state (E0208)",
+                     name, loop->var_name ? loop->var_name : "?");
+            emit_err(ctx, IRON_ERR_PARALLEL_MUTATION, at->span, msg);
+            continue;
+        }
+        arrpush(t.writes, tw);
+    }
+    if (arrlen(t.writes) > 0) {
+        Iron_Visitor v = { .ctx = &t, .visit_node = turn_elements_visit, .post_visit = NULL };
+        iron_ast_walk(loop->body, &v);
+    }
+    arrfree(t.writes);
+}
+
 /* ── Walk the full function body looking for parallel-for statements ────────── */
 
 static void walk_stmts(ConcurrencyCtx *ctx, Iron_Node **stmts, int count);
@@ -790,6 +1218,9 @@ static void walk_stmt(ConcurrencyCtx *ctx, Iron_Node *node) {
                 }
                 const char *prev_loop_var = ctx->par_loop_var;
                 ctx->par_loop_var = fs->var_name;
+                const Iron_Node *prev_loop = ctx->par_loop;
+                ctx->par_loop = node;
+                ptrdiff_t first_own = arrlen(ctx->own_writes);
                 bool prev_locked = ctx->turns_locked;
                 ctx->turns_locked = iron_parallel_for_one_turn_at_a_time(node);
 
@@ -805,11 +1236,18 @@ static void walk_stmt(ConcurrencyCtx *ctx, Iron_Node *node) {
                 /* Walk nested spawn/parallel-for blocks inside the body */
                 walk_nested_in_parallel_body(ctx, fs->body);
 
+                /* What the body does with the lists whose own element it,
+                 * or a parallel loop inside it, writes. The loop around
+                 * this one looks at the same writes when it is done. */
+                check_turn_elements(ctx, fs, first_own);
+                if (!prev_in_parallel) arrsetlen(ctx->own_writes, first_own);
+
                 /* Restore local names to pre-parallel-for state */
                 arrsetlen(ctx->local_names, saved_count);
                 ctx->local_floor = prev_floor;
                 ctx->in_parallel = prev_in_parallel;
                 ctx->par_loop_var = prev_loop_var;
+                ctx->par_loop = prev_loop;
                 ctx->turns_locked = prev_locked;
             } else {
                 /* Sequential for: walk body recursively for nested parallel fors */
@@ -1937,6 +2375,7 @@ bool iron_parallel_for_writes_outer(Iron_Program *program, Iron_Node *loop,
     if (methods) *methods = ctx.methods;
     else if (ctx.methods) iron_method_index_free(ctx.methods);
     arrfree(ctx.local_names);
+    arrfree(ctx.own_writes);
     arrfree(ctx.spawn_writes);
     arrfree(ctx.spawn_reads);
     arrfree(ctx.spawn_mutable_reads);
@@ -1995,6 +2434,7 @@ void iron_concurrency_check(Iron_Program *program, Iron_Scope *global_scope,
     }
 
     arrfree(ctx.local_names);
+    arrfree(ctx.own_writes);
     arrfree(ctx.spawn_writes);
     arrfree(ctx.spawn_reads);
     arrfree(ctx.spawn_mutable_reads);

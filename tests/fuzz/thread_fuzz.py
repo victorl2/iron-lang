@@ -2,9 +2,9 @@
 """The thread rule (B7) against its reference model (#1211,
 tests/fuzz/thread_model.py).
 
-    thread_fuzz.py run IRONC OUTDIR FIRST COUNT [-jN] [--reduce] [--handles] [--closures] [--globals] [--blocks] [--values] [--unfollowed] [--promised] [--deep] [--objects] [--takes] [--places] [--parallel]
+    thread_fuzz.py run IRONC OUTDIR FIRST COUNT [-jN] [--reduce] [--handles] [--closures] [--globals] [--blocks] [--values] [--unfollowed] [--promised] [--deep] [--objects] [--takes] [--places] [--parallel] [--elements]
     thread_fuzz.py suite IRONC OUTDIR        fixed seeds and the stored cases
-    thread_fuzz.py show SEED [--handles] [--closures] [--globals] [--blocks] [--values] [--unfollowed] [--promised] [--deep] [--objects] [--takes] [--places] [--parallel] [--single]
+    thread_fuzz.py show SEED [--handles] [--closures] [--globals] [--blocks] [--values] [--unfollowed] [--promised] [--deep] [--objects] [--takes] [--places] [--parallel] [--elements] [--single]
                                              print the program of a seed
     thread_fuzz.py cases IRONC OUTDIR        the stored cases only
 
@@ -118,6 +118,15 @@ leaves running, in a closure or in a parallel `for` of its own; or it
 uses only what it declares. Drawn from a stream of its own, so the trees
 without it are the ones of the same seed. `suite` runs it plain and with
 `--handles`.
+
+With `--elements` (#2215) the turns of the parallel `for` loops over a
+range write their own element of a list (`xs[q]`, `q` the loop variable)
+and use the list, another list, or a list in a `shared` object through a
+second binding, in the ways that are the turn's own element or `len()`
+and in the ways that reach another turn's element; one more loop is
+added, so the writing goes with `--parallel` or stands alone. A setting
+of the whole run, drawn from a stream of its own. `suite` runs it plain,
+with `--parallel` and with `--handles --parallel`.
 
 Each program is generated as a tree, written as Iron, and checked with
 `ironc check --borrow-check`. The model runs the tree and lists its data
@@ -1125,6 +1134,101 @@ def parallel_turns(prog, seed):
     return tags
 
 
+def element_turns(prog, seed):
+    """The writing `--elements` (#2215): lists whose own element the turns
+    of a parallel `for` over a range write. The lists are declared before
+    everything else: plain lists, and lists in a `shared` object that may
+    have a second binding. Each parallel `for` over a range (those of
+    `--parallel`, the ones inside a turn included, and one more that is
+    added) gets some of: the write of the turn's own element, a read of
+    it, `len()`, and the ways to another element (a literal index, a
+    computed one, the list given to a function, a loop over it), of the
+    same list, of another list, or through another binding of the object.
+    Drawn from a stream of its own; the trees without it are the ones of
+    the same seed. Returns the tags of what was added."""
+    r = random.Random(seed * 15485863 + 2215)
+    tags = {'elements'}
+    lists = ['slots1', 'slots2']
+    decls = [('slots', n, 'list') for n in lists]
+    boards = []
+    if r.random() < 0.5:
+        tags.add('elem_board')
+        decls.append(('slots', 'board1', 'board'))
+        boards.append('board1')
+        if r.random() < 0.6:
+            decls.append(('slots', 'again1', 'again', 'board1'))
+            boards.append('again1')
+        if r.random() < 0.5:
+            decls.append(('slots', 'board2', 'board'))
+            boards.append('board2')
+            if r.random() < 0.3:
+                decls.append(('slots', 'again2', 'again', 'board2'))
+                boards.append('again2')
+    safe = ['ownr', 'len']
+    other = list(tm.ELEM_OTHER)
+
+    def elems():
+        how = r.choice(['own', 'own', 'own_other', 'own_other', 'own_other', 'readers',
+                        'two_lists', 'two_lists', 'handles', 'handles', 'handles'])
+        if how == 'handles' and len(boards) < 2:
+            how = 'own_other'
+        names = boards if how == 'handles' or (boards and r.random() < 0.3) else lists
+        if how == 'two_lists' and len(names) < 2:
+            names = lists
+        a = r.choice(names)
+        tags.add('pelem_' + how)
+        out = []
+        if how != 'readers':
+            out.append(('elem', a, 'own'))
+        if how == 'own':
+            out += [('elem', a, r.choice(safe)) for _ in range(r.randint(0, 2))]
+        elif how in ('own_other', 'readers'):
+            out += [('elem', a, r.choice(other + safe)) for _ in range(r.randint(1, 2))]
+        else:
+            b = r.choice([n for n in names if n != a])
+            out += [('elem', b, r.choice(other + safe + ['own']))
+                    for _ in range(r.randint(1, 2))]
+        r.shuffle(out)
+        return out
+
+    def into(body, nested, serial):
+        # (after the lock of turns that run one at a time)
+        new = list(body)
+        for e in elems():
+            new.insert(r.randint(1 if serial else 0, len(new)), e)
+        if nested:
+            tags.add('pelem_nested')
+        return new
+
+    def go(stmts, nested):
+        out = []
+        for s in stmts:
+            if s[0] == 'pfor':
+                serial = bool(s[1]) and s[1][0][0] == 'turnlock'
+                inner = go(s[1], True)
+                if len(s) == 2 and r.random() < 0.7:
+                    inner = into(inner, nested, serial)
+                out.append(('pfor', inner) + tuple(s[2:]))
+            elif s[0] in ('loop', 'if0'):
+                out.append((s[0], go(s[1], nested)) + tuple(s[2:]))
+            else:
+                # (a task is not entered: it only borrows a plain list, E0328)
+                out.append(s)
+        return out
+
+    body = go(prog.body, False)
+    first = max([i for i, s in enumerate(body) if s[0] == 'decl'] + [-1]) + 1
+    if r.random() < 0.6 or not any(s[0] == 'elem' for s in tm._walk(body)):
+        tags.add('pelem_loop')
+        inner = into([], False, False)
+        if r.random() < 0.2:
+            # a parallel `for` of the turn
+            inner.insert(r.randint(0, len(inner)), ('pfor', into([], True, False)))
+        body.insert(r.randint(first, len(body)), ('pfor', inner))
+    prog.body = decls + body
+    return tags
+
+
 def generate(seed, handles=False, closures=False, globals_=False, blocks=False, values=False,
              deep=False, objects=False, unfollowed=False, places=False, parallel=False):
     blocks = blocks or deep
@@ -1134,6 +1238,9 @@ def generate(seed, handles=False, closures=False, globals_=False, blocks=False, 
         g.tags.add('results_channel')
     if parallel:
         g.tags |= parallel_turns(p, seed)
+    # `--elements` (#2215): a setting of the whole run, as `--takes` is.
+    if os.environ.get('THREAD_FUZZ_ELEMENTS') == '1':
+        g.tags |= element_turns(p, seed)
     if places:
         g.tags |= place_forms(p, seed)
     if objects:
@@ -2022,6 +2129,8 @@ def main(argv):
         os.environ['THREAD_FUZZ_TAKES'] = '1'
     if '--promised' in argv:
         os.environ['THREAD_FUZZ_PROMISED'] = '1'
+    if '--elements' in argv:
+        os.environ['THREAD_FUZZ_ELEMENTS'] = '1'
     handles = '--handles' in argv
     closures = '--closures' in argv
     globals_ = '--globals' in argv
@@ -2093,6 +2202,12 @@ def main(argv):
             _, tot = run(ironc, outdir, range(1, 301), jobs, handles=h, parallel=True)
             if tot.get('MISSED') or tot.get('ELIDE') or tot.get('loose') or tot.get('other', 0) > 20:
                 bad += 1
+        os.environ['THREAD_FUZZ_ELEMENTS'] = '1'
+        for h, f in ((False, False), (False, True), (True, True)):
+            _, tot = run(ironc, outdir, range(1, 301), jobs, handles=h, parallel=f)
+            if tot.get('MISSED') or tot.get('ELIDE') or tot.get('loose') or tot.get('other', 0) > 20:
+                bad += 1
+        del os.environ['THREAD_FUZZ_ELEMENTS']
         return 1 if bad else 0
     if mode == 'run':
         first, count = int(argv[4]), int(argv[5])

@@ -2678,8 +2678,151 @@ there for a spawn in a loop and now reach the turns too.
 **Not closed here.** A default build runs `E0208` and not the thread
 rule, so the shapes of the table that are `E0379` are still accepted
 without `//iron:borrow` or `--borrow-check` (#2216, the owner's). A turn
-that reads another turn's element (`out[i] = out[0] + 1`) is accepted in
-every mode (#2215, the owner's: it changes manual 7.4).
+that reads another turn's element (`out[i] = out[0] + 1`) was accepted in
+every mode (#2215): the next section.
+
+### The other elements of a list whose own element a turn writes (#2215)
+
+`xs[i]` with `i` the loop variable is the turn's own element, and
+`E0208` and `check_turns` both leave a write of it alone. Nothing looked
+at what else the body does with `xs`:
+
+```
+for i in range(20000) parallel {
+    out[i] = out[0] + " and more text to allocate {i}"
+}
+```
+
+Turn 0 writes `out[0]` while every other turn reads it (a ThreadSanitizer
+report in each run; with strings the reader copies a string the writer
+frees). The owner's decision (2026-12-17, on the issue): a body that
+writes `xs[i]` may not index `xs` by anything but the loop variable,
+iterate it, or hand the whole list to a call.
+
+**The rule (`check_turn_elements`, concurrency.c, every build, `E0208`).**
+Each place the body writes that `E0208` lets through as an own element is
+kept (`writes_own_element`, the four sites that asked `is_own_element`).
+When the walk of a parallel `for` is done, every use of a root binding
+with such a write, anywhere in the body (a condition, an argument, a
+`defer`, a lambda, a task, a loop inside it), is compared with the
+write. A place is its root binding and its steps, a field or an index
+each; the write is `L[i]` with `[i]` at step `d`. A use is apart from
+every other turn's write when
+
+- its step `d` is `[i]` too (`xs[i]`, `xs[i].v`, `g[k][i]` beside
+  `g[0][i] = ...`): the two turns differ at that step;
+- it differs from the write at one step by two field names or two
+  integer literals (`b.ys[0]` beside `b.xs[i] = ...`, `g[1][0]` beside
+  `g[0][i] = ...`): another part of the value;
+- it is the receiver of `len()` on a list and has at most `d` steps: no
+  write of an element changes the length of the list or of a list around
+  it.
+
+A place has as many steps as it is written with (none is too deep to
+compare), and an integer literal is compared by its value, which the
+lexer keeps in decimal whatever its writing (`g[010]` is `g[10]`).
+
+**Another name of an element.** The variable of a `for` over a place
+(`for row in g`) around the parallel loop is the element in place. A use
+rooted at it is compared as the place the loop is over, one step for the
+element (the loop itself: it is `[i]` of no turn and apart from nothing)
+and the steps of the use: `row[0]` beside `g[0][i] = ...` is `g[?][0]`
+and is reported, `row[i]` and `row.len()` are not, and `row` of a loop
+over `b.ys` beside `b.xs[i] = ...` is apart by the field. Loops nest
+(`for cell in row`). A loop over something that is not a place (a call,
+a view) reaches anything of every binding its iterable names. A number
+or a Bool is read into the variable when the turn of that loop starts
+(the generated C captures it by value) and is not followed; `range` has
+no elements. A loop inside the body is not expanded: its iterable is a
+use the walk comes to. The model does not write this shape (its lists
+hold `Int`); it is guarded by the marked lines of
+`tests/compile_fail/parallel_write_other_element.iron` alone.
+
+Everything else is reported at the use, with the write as the related
+place and the two ways out in the help (a plain `for`; a copy taken
+before the loop). A value is a tree, so two places that differ at a step
+do not overlap. The rule is local: it reads the loop body and nothing
+else, and so rejects a read of an element no turn writes
+(`if i != 0 { xs[i] = xs[i] - xs[0] }`), as decided.
+
+Three holes of the same family are closed with it, each accepted in
+every mode before:
+
+| Shape | Example | Now |
+|---|---|---|
+| a binding with the loop variable's name | `for i in range(2) { xs[i] = 7 }` or `val i = 0`, `xs[i] = 3` in the body | `E0208`: `is_par_loop_var` asks what the identifier resolves to |
+| the loop variable assigned | `xs[i] = 1`, `i = 2` | `E0208`: the body has no own element (flow is not followed) |
+| a parallel `for` in the body | `for j in range(4) parallel { xs[j] = i }` in a turn | `E0208`: every outer turn runs the inner loop, so its own element must have the outer loop variable as an index too (`g[i][j]`); the kept writes of a loop are looked at again by each parallel loop around it |
+
+Turns that run one at a time (`iron_parallel_for_one_turn_at_a_time`) are
+not looked at. A write that is not an own element is reported as before
+and not a second time as a use.
+
+**Through a second handle (`check_turns`, borrow_threads.c, `E0379`).**
+The rule above follows one root binding. When the list is in a `shared`
+object, another binding may hold the same object:
+
+```
+val board = shared Board()
+val again = board
+for i in range(20000) parallel {
+    board.names[i] = again.names[0] + "..."
+}
+```
+
+`TurnWrites` leaves the own element alone and the holder scan paired two
+uses only when one of them had no identity. Two bindings from outside
+the loop (`how == NULL`, two symbols) of one type, one of them written,
+now conflict unless one of the two is `binding_sole`: a `val` or `var`
+with a new object that no other binding, field, element, closure or
+callee ever holds (the `Confine` walk with `anywhere`: a use in any task
+or parallel `for` of the function is a use by the binding, a lambda is
+not). A write through such a pair that is not an own element was `E0379`
+already. Through one binding the use is `E0208` above.
+
+**The model.** `('slots', name, how)` declares a list, a `shared Board`
+that holds one, or a second binding of a board; `('elem', name, form)`
+in a turn is the write of the own element (`name[q] = name[q] + 1`), a
+read of it, `len()`, or one of the ways to another element (a literal
+index, `1 - q`, the list given to a function, a loop over it). The run
+gives each element a place of its own and each turn its index;
+`_element_verdict` states the rule. `thread_fuzz.py --elements` (a stream
+of its own; a setting of the whole run as `--takes` is) declares two
+lists and up to two boards with second bindings, puts such statements in
+the parallel loops over a range that `--parallel` made (those inside a
+turn included, after the lock of turns that run one at a time) and adds
+one loop of its own. `suite` runs it plain, with `--parallel` and with
+`--handles --parallel`, 300 seeds each.
+
+**Calibration** (seeds 1 to 6000, main 72a9d478 against the change). The
+25 writings that existed give the same answer for every seed with both
+compilers, and the four `--takes` writings accept no program with a
+race. The three new ones:
+
+| Writing | main: accepted with a race | change: accepted with a race | change: accept / reject | rejected without a race, main / change |
+|---|---|---|---|---|
+| `--elements` | 725 | 0 | 697 / 5303 | 662 / 682 |
+| `--parallel --elements` | 986 | 0 | 832 / 5168 | 392 / 426 |
+| `--handles --parallel --elements` | 986 | 0 | 832 / 5168 | 392 / 426 |
+
+2792 seeds change, every one from accepted to rejected: 2466 by `E0208`
+and 238 by `E0379` are programs the model runs into a race (7 of them
+the generator had listed as a known gap), and 88 by `E0379` are programs
+with no race in the run: the second binding of a `shared Board` that the
+rule cannot tell from the first (two bindings, neither the only holder
+of a new object). No seed is newly accepted.
+
+**Not closed here.** A checked pointer taken before the loop is another
+name of what it points to, and so is one kept in an object the body uses
+(#2329). `self` and a parameter that are one object
+(`b.run(b)`, #2305): the method's turns write `self.xs[i]` and read
+`o.xs[0]`. A write of an outer binding before a declaration of the same
+name in the body (#2306, `E0208` compares names). A default build does
+not run the thread rule, so the second handle is accepted there, and so
+is a function that reads a global list whose own element the turn writes
+(#2216). A parallel `for` in a lambda, a task or a `defer` is not walked
+at all (#2301). A write through `view_mut()` of an outer list is not a
+write `E0208` sees, own element or not (#2323).
 
 ### Two names of one list across a call (#1765)
 

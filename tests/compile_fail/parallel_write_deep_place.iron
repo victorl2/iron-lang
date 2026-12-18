@@ -1,0 +1,174 @@
+// A place of any depth is compared (#2215): the own element of a list
+// forty objects down, and another element of that list.
+object A0 {
+    var names: [Int]
+    init() { self.names = [1, 2, 3, 4] }
+}
+object A1 {
+    var c: A0
+    init() { self.c = A0() }
+}
+object A2 {
+    var c: A1
+    init() { self.c = A1() }
+}
+object A3 {
+    var c: A2
+    init() { self.c = A2() }
+}
+object A4 {
+    var c: A3
+    init() { self.c = A3() }
+}
+object A5 {
+    var c: A4
+    init() { self.c = A4() }
+}
+object A6 {
+    var c: A5
+    init() { self.c = A5() }
+}
+object A7 {
+    var c: A6
+    init() { self.c = A6() }
+}
+object A8 {
+    var c: A7
+    init() { self.c = A7() }
+}
+object A9 {
+    var c: A8
+    init() { self.c = A8() }
+}
+object A10 {
+    var c: A9
+    init() { self.c = A9() }
+}
+object A11 {
+    var c: A10
+    init() { self.c = A10() }
+}
+object A12 {
+    var c: A11
+    init() { self.c = A11() }
+}
+object A13 {
+    var c: A12
+    init() { self.c = A12() }
+}
+object A14 {
+    var c: A13
+    init() { self.c = A13() }
+}
+object A15 {
+    var c: A14
+    init() { self.c = A14() }
+}
+object A16 {
+    var c: A15
+    init() { self.c = A15() }
+}
+object A17 {
+    var c: A16
+    init() { self.c = A16() }
+}
+object A18 {
+    var c: A17
+    init() { self.c = A17() }
+}
+object A19 {
+    var c: A18
+    init() { self.c = A18() }
+}
+object A20 {
+    var c: A19
+    init() { self.c = A19() }
+}
+object A21 {
+    var c: A20
+    init() { self.c = A20() }
+}
+object A22 {
+    var c: A21
+    init() { self.c = A21() }
+}
+object A23 {
+    var c: A22
+    init() { self.c = A22() }
+}
+object A24 {
+    var c: A23
+    init() { self.c = A23() }
+}
+object A25 {
+    var c: A24
+    init() { self.c = A24() }
+}
+object A26 {
+    var c: A25
+    init() { self.c = A25() }
+}
+object A27 {
+    var c: A26
+    init() { self.c = A26() }
+}
+object A28 {
+    var c: A27
+    init() { self.c = A27() }
+}
+object A29 {
+    var c: A28
+    init() { self.c = A28() }
+}
+object A30 {
+    var c: A29
+    init() { self.c = A29() }
+}
+object A31 {
+    var c: A30
+    init() { self.c = A30() }
+}
+object A32 {
+    var c: A31
+    init() { self.c = A31() }
+}
+object A33 {
+    var c: A32
+    init() { self.c = A32() }
+}
+object A34 {
+    var c: A33
+    init() { self.c = A33() }
+}
+object A35 {
+    var c: A34
+    init() { self.c = A34() }
+}
+object A36 {
+    var c: A35
+    init() { self.c = A35() }
+}
+object A37 {
+    var c: A36
+    init() { self.c = A36() }
+}
+object A38 {
+    var c: A37
+    init() { self.c = A37() }
+}
+object A39 {
+    var c: A38
+    init() { self.c = A38() }
+}
+object A40 {
+    var c: A39
+    init() { self.c = A39() }
+}
+func main() {
+    var r = A40()
+    for i in range(4) parallel {
+        r.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.names[i] = r.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.names[0] + 1 // E0208
+        r.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.names[i] = r.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.names[i] + r.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.names.len()
+    }
+    println("{r.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.c.names[0]}")
+}
