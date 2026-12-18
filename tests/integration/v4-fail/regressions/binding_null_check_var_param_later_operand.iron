@@ -1,7 +1,7 @@
 -- @expected-error: E0377
 -- The parameter is used where the caller's variable lives, and a later
 -- operand of the same operation assigns the variable before the operation
--- runs (#2219).
+-- runs (#2219). The method read the name of a null: it printed 36, not 72.
 object P {
     var n: Int
     init(n: Int) { self.n = n }
@@ -9,7 +9,7 @@ object P {
 object Q {
     var name: String
     init(s: String) { self.name = s }
-    func rename(s: String) { self.name = s }
+    func both(s: String) -> Int { return self.name.len() + s.len() }
 }
 var gq: Q? = null
 func fresh() -> String {
@@ -18,7 +18,7 @@ func fresh() -> String {
 }
 func f(var q: Q?) {
     if q != null {
-        q.rename(fresh())
+        println("{q.both(fresh())}")
     }
 }
 func main() {

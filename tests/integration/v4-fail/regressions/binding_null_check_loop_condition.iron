@@ -1,0 +1,20 @@
+-- @expected-error: E0204
+-- A local `var` that the body of a loop assigns is not narrowed in the
+-- condition of the loop by a check made before it (#2219): the condition
+-- runs again after the assignment. The second pass read the count of a
+-- null and the loop ran once instead of three times.
+object P {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+func main() {
+    var x: P? = P(3)
+    var rounds = 0
+    if x != null {
+        while rounds < x.n {
+            x = null
+            rounds += 1
+        }
+    }
+    println("{rounds}")
+}

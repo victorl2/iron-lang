@@ -467,7 +467,10 @@ Comparing a `T?` that was not checked with a value (`x == 3`, `s < "a"`)
 is an error (`E0204`; `E0202` for `<`, `>`, `<=` and `>=`): check it first, as in `x != null and x == 3`. A
 binding assigned inside a loop or a closure is not
 narrowed there by an outer check, since the assignment may already have
-run. <!-- unreleased -->A global `var` is not narrowed by a check, in any of
+run. <!-- unreleased -->The condition of a `while` loop is part of the loop: it runs
+again after the body, so it does not read as checked a binding that the
+body assigns (`while n < x.count { x = null }` is an error at `x.count`;
+write `while x != null and n < x.count`). A global `var` is not narrowed by a check, in any of
 these forms: any function, and any thread, may assign it after the check,
 so a use of its value is the error it is without the check, with a note
 at the read. Bind the value first (`val v = g`) and check the binding,
@@ -518,9 +521,10 @@ narrowing of a path ends where other code may have replaced the field:
   (`self.leg.qty = 1` under a check of `self.leg`), or to a `var` declared
   in the function (unless the path crosses a pointer or a view, which may
   name that `var`), ends nothing;
-- at the start of the body of a loop, a closure, a `defer` and a `spawn`,
-  which run again or later, and at the end of a block that holds a
-  `defer`, whose body runs there.
+- at the start of a loop (its condition included, which runs again after
+  the body) and of the body of a closure, a `defer` and a `spawn`, which
+  run again or later, and at the end of a block that holds a `defer`,
+  whose body runs there.
 
 The read that follows is the error it would be without the check, with a
 note at the place where the narrowing ended. An operand used in place

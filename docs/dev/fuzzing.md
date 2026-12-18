@@ -262,6 +262,37 @@ python3 tests/fuzz/prog_fuzz.py conc build/ironc /tmp/pf 1 50 -j2 --helgrind /tm
 python3 tests/fuzz/prog_fuzz.py http build/ironc /tmp/pf 7 --reduce
 ```
 
+The `borrow` area also has areas that are drawn only when the environment
+variable `PF_BORROW_AREAS` names them, each with a ctest of its own
+(`tests/fuzz/pf_borrow_areas.py`, the `OWN` table). `paramcheck` (ctest
+`prog_fuzz_borrow_paramcheck`, #2219) is the one for null checks that other
+code can undo: a check of a `var` parameter, which is the caller's variable,
+or of a field path through a `shared` handle. Each program draws the form
+of the check (`if`, an early return, `while`, `and`, `else`, `not`), how
+other code reaches the place (a global, a closure of the caller, the same
+variable given to two `var` parameters, a second handle), and what stands
+between the check and the read: one of the places where code runs that the
+function cannot see into, from the list in `src/analyzer/unseen_code.h` (a
+call, a construction, a `copy`, `drop` or `to_string` block, a write
+through another name, a loop, a `defer`, a later operand of the same
+operation, and so on; `PC_ENDERS` names them). The oracle is exact in both
+directions. A read after such a place must be one E0204 (one E0377 where
+the place is an operand used in place) in the default mode and an error
+with `--borrow-check=on` and `=strict`, whether the hidden code assigns
+null or only counts: an accepted program is `missed`. A near miss (the
+read comes first, the value is read into a `val`, the place is checked
+again, only writes of numbers and locals stand between, the check is made
+in every round of a loop) must be accepted in the three modes, run clean
+under valgrind and print the output the generator computed: a rejected one
+is `over_reject`. The area found that a read in the condition of a loop begun after
+the check was accepted (the condition runs again after the body), for a
+`var` parameter, a field path and a plain local alike.
+
+```sh
+PF_BORROW_AREAS=paramcheck PF_BORROW_MEMCHECK=1 python3 tests/fuzz/prog_fuzz.py \
+    borrow build/ironc /tmp/pf 1 700 -j4 --cached-runtime /tmp/pf_rt
+```
+
 `--asan RTDIR` and `--tsan RTDIR` build a sanitizer runtime into RTDIR
 (OpenSSL included where its headers are installed). `--helgrind RTDIR` and
 `--drd RTDIR` build programs and runtime at `-O0` with the runtime's

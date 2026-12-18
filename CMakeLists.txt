@@ -3677,6 +3677,29 @@ if(Python3_EXECUTABLE)
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             ENVIRONMENT "PF_BORROW_AREAS=typeptr;PF_BORROW_MEMCHECK=1")
     endif()
+    # A null check of a `var` parameter, or of a field path through a
+    # shared handle, and every place where code runs that the function
+    # cannot see into between the check and the read (#2219, the list of
+    # src/analyzer/unseen_code.h): the caller's variable reached through a
+    # global, a closure of the caller, a second `var` parameter or a
+    # handle. A read after such a place that is accepted fails, whether the
+    # hidden code assigns null or not, and so does a near miss that is
+    # rejected in one of the three modes, prints another output than the
+    # one computed or, where valgrind is installed, reads freed memory or
+    # leaks. Seeds of their own.
+    add_test(NAME prog_fuzz_borrow_paramcheck
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+            borrow $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_paramcheck 1 700 -j4
+            --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_paramcheck_runtime)
+    if(IRON_MATCHHELD_VALGRIND)
+        set_tests_properties(prog_fuzz_borrow_paramcheck PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 600
+            ENVIRONMENT "PF_BORROW_AREAS=paramcheck;PF_BORROW_MEMCHECK=1")
+    else()
+        set_tests_properties(prog_fuzz_borrow_paramcheck PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 600
+            ENVIRONMENT "PF_BORROW_AREAS=paramcheck")
+    endif()
     # An element changed under the `for` loop that reads it (#1538): the
     # elements strings, optionals, objects, enums, handles; the list a
     # local, a global, a field, an array of fixed size; the change in the

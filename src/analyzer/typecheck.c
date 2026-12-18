@@ -17548,6 +17548,20 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
 
         case IRON_NODE_WHILE: {
             Iron_WhileStmt *ws = (Iron_WhileStmt *)node;
+            /* `while cur != null { ... cur = cur.next }`: the body runs with
+             * the condition true, so it narrows; a binding the body assigns
+             * is narrowed only through the condition (it may be null from
+             * the previous iteration otherwise). The condition runs again
+             * after the body, so it is checked without what the body ends
+             * (#2219): `while n < x.count { x = null }` read the count of
+             * a null on its second pass. */
+            NarrowEntry *loop_saved = narrowing_copy(ctx);
+            RangeFact *loop_ranges = ctx->range_facts;
+            int loop_kill_mark = narrowing_mark(ctx);
+            narrowing_kill_assigned_in(ctx, ws->body);
+            /* Nor is a field path, or a `var` parameter: the body may have
+             * run, and replaced it. */
+            narrowing_end_paths(ctx, ws->span, iron_unseen_code_name(IRON_NODE_WHILE), NULL);
             Iron_Type *cond_type = check_expr(ctx, ws->condition);
             check_bool_condition(ctx, cond_type, ws->span, "while condition must be Bool");
             /* Phase 85 INIT-04/06: while bodies may execute zero times, so
@@ -17558,16 +17572,6 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
             bool saved_par = ctx->loop_is_parallel;
             ctx->loop_depth++;
             ctx->loop_is_parallel = false;
-            /* `while cur != null { ... cur = cur.next }`: the body runs with
-             * the condition true, so it narrows; a binding the body assigns
-             * is narrowed only through the condition (it may be null from
-             * the previous iteration otherwise). */
-            NarrowEntry *loop_saved = narrowing_copy(ctx);
-            RangeFact *loop_ranges = ctx->range_facts;
-            int loop_kill_mark = narrowing_mark(ctx);
-            narrowing_kill_assigned_in(ctx, ws->body);
-            /* Nor is a field path: the body may have run, and replaced it. */
-            narrowing_end_paths(ctx, ws->span, iron_unseen_code_name(IRON_NODE_WHILE), NULL);
             int loop_checked_mark = loop_outer_checked_push(ctx, ws->condition);
             narrow_for_cond(ctx, ws->condition, true);
             if (ctx->in_init_method && ctx->unassigned_fields) {

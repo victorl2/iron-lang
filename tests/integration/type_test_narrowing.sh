@@ -62,6 +62,13 @@
 #       of a null.
 #   v4-fail/regressions/field_null_check_ends_at_{match_copy,nested_defer}.iron
 #       the two places the list of #2080 did not have, for a field path.
+#   v4-fail/regressions/{binding_null_check_loop_condition,
+#       binding_null_check_var_param_loop_condition,
+#       field_null_check_ends_in_loop_condition}.iron   the condition of a
+#       loop runs again after the body: a check made before the loop does
+#       not count in it for what the body may assign (a local `var` it
+#       assigns, a `var` parameter, a field path). Before, each was
+#       accepted and the second pass read the value of a null.
 #   type_test_narrowing/accept/var_param_null_check_kept.iron   what stays
 #       narrowed, and the forms to write.
 # Usage: type_test_narrowing.sh IRONC_BIN TESTS_DIR
@@ -113,7 +120,7 @@ for f in "${TESTS}"/integration/v4-fail/regressions/field_type_test_*.iron "${TE
     done
     field_rejected=$((field_rejected + 1))
 done
-[ "${field_rejected}" -ge 15 ] || fail "only ${field_rejected} rejected field path fixtures found"
+[ "${field_rejected}" -ge 16 ] || fail "only ${field_rejected} rejected field path fixtures found"
 
 global_rejected=0
 for f in "${TESTS}"/integration/v4-fail/regressions/global_var_null_check_*.iron; do
@@ -150,7 +157,7 @@ for f in "${TESTS}"/integration/v4-fail/regressions/binding_null_check_*.iron; d
     done
     binding_rejected=$((binding_rejected + 1))
 done
-[ "${binding_rejected}" -ge 27 ] || fail "only ${binding_rejected} rejected binding null check fixtures found"
+[ "${binding_rejected}" -ge 29 ] || fail "only ${binding_rejected} rejected binding null check fixtures found"
 
 have_valgrind=0
 command -v valgrind > /dev/null 2>&1 && have_valgrind=1
