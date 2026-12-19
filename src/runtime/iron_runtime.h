@@ -3112,6 +3112,11 @@ IRON_CHECK_FN IRON_NORETURN void iron_dbg_panic_key_missing(const char *f, int l
         if (at < 0) iron_panic_key_missing(site_file, site_line); \
         return m->vals[at]; \
     } \
+    IRON_HT_CHECK_FN V *NAME##_lend_ref_at(const NAME *m, K key, const char *site_file, int site_line) { \
+        int64_t at = NAME##_find(m, &key); \
+        if (at < 0) iron_panic_key_missing(site_file, site_line); \
+        return &m->vals[at]; \
+    } \
     IRON_HT_FN V NAME##_get_or(const NAME *m, K key, V dflt) { \
         int64_t at = NAME##_find(m, &key); \
         if (at < 0) return dflt; \

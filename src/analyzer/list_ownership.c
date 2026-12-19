@@ -818,3 +818,21 @@ void iron_list_ownership_check(Iron_Program *program, Iron_Arena *arena,
     }
     iron_method_index_free(c.methods);
 }
+
+/* Is `node` a `get` or a `get_unchecked` of a list, or a `get` of a map,
+ * that lends its result where the collection keeps it: a value with an
+ * interface value or a `nocopy` part in it (manual 6.8, 9.10)? */
+bool iron_ast_get_lends(const Iron_Node *node) {
+    if (!node || node->kind != IRON_NODE_METHOD_CALL) return false;
+    const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)node;
+    if (!mc->method || !mc->object) return false;
+    bool get = strcmp(mc->method, "get") == 0;
+    if (!get && strcmp(mc->method, "get_unchecked") != 0) return false;
+    const Iron_Type *t = ((const Iron_ExprNode *)mc->object)->resolved_type;
+    if (t && t->kind == IRON_TYPE_RC) t = t->rc.inner;
+    if (!t) return false;
+    if (t->kind == IRON_TYPE_ARRAY) return iron_type_map_value_lends(t->array.elem);
+    return get && t->kind == IRON_TYPE_OBJECT && t->object.decl && t->object.decl->name &&
+           strcmp(t->object.decl->name, "Map") == 0 && t->object.elem2 &&
+           iron_type_map_value_lends(t->object.elem2);
+}

@@ -123,6 +123,11 @@ static Iron_Ident *expr_root_ident(Iron_Node *node) {
             return expr_root_ident(((Iron_FieldAccess *)node)->object);
         case IRON_NODE_INDEX:
             return expr_root_ident(((Iron_IndexExpr *)node)->object);
+        /* What a `get` lends is in its collection: a method that changes
+         * it changes the collection (#1832). */
+        case IRON_NODE_METHOD_CALL:
+            return iron_ast_get_lends(node)
+                       ? expr_root_ident(((Iron_MethodCallExpr *)node)->object) : NULL;
         /* -Wswitch-enum opt-out: identifier-root extractor only handles the
          * three kinds that can be aliased storage locations. */
         default:

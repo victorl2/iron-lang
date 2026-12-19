@@ -397,7 +397,7 @@ static Iron_IfaceEntry *emit_dispatcher_of(EmitCtx *ctx, const char *c_name,
 static bool emit_hash_call_lends_key(const char *c_name) {
     if (!c_name || (strncmp(c_name, "Iron_Map_", 9) != 0 && strncmp(c_name, "Iron_Set_", 9) != 0))
         return false;
-    static const char *const lends[] = { "_has", "_get", "_lend", "_lookup", "_get_or",
+    static const char *const lends[] = { "_has", "_get", "_lend", "_lend_ref", "_lookup", "_get_or",
                                          "_remove", NULL };
     size_t n = strlen(c_name);
     for (int i = 0; lends[i]; i++) {
