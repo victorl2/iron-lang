@@ -1,0 +1,17 @@
+-- @expect-panic: list changed while a pointer to one of its elements is in use
+-- clear() of a list of strings lent to a function as `var`, under a for
+-- loop over the list (#1842): the loop ran its three rounds and read the
+-- cleared elements as "". The clear of a String list looks at the pin, as
+-- every other clear does, and the program stops in the first round.
+func wipe(var xs: [String]) {
+    xs.clear()
+}
+
+func main() {
+    var xs: [String] = ["ann", "bob", "cy"]
+    for x in xs {
+        println("[{x}]")
+        wipe(xs)
+    }
+    println("{xs.len()}")
+}

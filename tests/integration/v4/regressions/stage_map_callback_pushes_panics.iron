@@ -1,0 +1,13 @@
+-- @expect-panic: list changed while a pointer to one of its elements is in use
+-- The function given to map pushes to the list the stage runs over
+-- (#1842): the list is in use for the stage and the push stops the program.
+func main() {
+    var xs = [1, 2, 3, 4, 5, 6, 7, 8]
+    val ys = xs.map(func(x: Int) -> Int {
+        if x > 3 {
+            xs.push(x * 10)
+        }
+        return x + 1
+    })
+    println("{xs.len()} {ys.len()}")
+}

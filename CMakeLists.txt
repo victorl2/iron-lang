@@ -4153,6 +4153,22 @@ if(Python3_EXECUTABLE)
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "stage_keep_matrix (OK|SKIPPED)")
     endif()
+    # A list in use by a `for` loop or a stage (`forEach`, `map`, `filter`,
+    # `reduce`, a chain of them) cannot lose its buffer (#1842): every
+    # stage by kind of element, place of the list and change (push past
+    # the capacity, clear, remove, pop, insert, take, a new list), built
+    # in the default mode. A change under the loop or the stage stops the
+    # program, one after the stage is done goes on. One program in
+    # nineteen here; the whole matrix (matrix.py without --stride) when
+    # the pin of a list or the lowering of a stage changes.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME test_list_in_use_matrix
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/list_in_use/matrix.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/list_in_use_matrix -j 4 --stride 19)
+        set_tests_properties(test_list_in_use_matrix PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "list_in_use_matrix (OK|SKIPPED)")
+    endif()
     # The variable of a `for` loop is kept for the round where the round
     # may run code that replaces its element (#2287): every kind of
     # element by where the list is, the route of the change (a function
