@@ -106,7 +106,9 @@ start)
             --memory="$mysql_memory" \
             -e MYSQL_ROOT_PASSWORD=ironci -e MYSQL_DATABASE=iron_test \
             "$mysql_image" --max-allowed-packet=67108864 \
-            --mysql-native-password=ON >/dev/null
+            --mysql-native-password=ON \
+            --innodb-flush-log-at-trx-commit=0 --sync-binlog=0 --skip-log-bin \
+            --innodb-doublewrite=OFF >/dev/null
     done
 
     # A successful ping can still precede usable TLS and table operations.

@@ -32,6 +32,24 @@ scripts of the repository:
 podman build -t localhost/iron-runner:latest -f scripts/ci/self-hosted/Containerfile .
 ```
 
+## MySQL
+
+A job that needs MySQL starts a server of its own with
+`scripts/ci/mysql_server.sh start "$RUNNER_TEMP/iron-mysql"` (the step
+"Start a MySQL server" of `ci.yml`, once the diff on #1726 is in): a fresh data
+directory, a free port on 127.0.0.1, and the two `IRON_MYSQL_*` lines for
+`$GITHUB_ENV`. Two jobs never share a server, a database or a user name, and
+`runner-job-cleanup.sh` stops whatever server a job leaves.
+
+Disk syncs are off (`--innodb-flush-log-at-trx-commit=0`, no binary log, no
+doublewrite, `--innodb-flush-method=nosync`, and `eatmydata` from the image
+around mysqld). On this server, with the agents working, one `fdatasync` took a
+median of 0.45 s (up to 1.2 s): with default durability a server took 31 to
+83 s to initialise and `test_inventory_service` failed 3 runs of 4, its
+commits holding row locks past the service's 2 s statement limit (#1726).
+A CI database is thrown away after the job, so durability buys nothing.
+`eatmydata` is in the `Containerfile`: rebuild the image after a change there.
+
 ## The Windows SDK in the image
 
 The image holds Microsoft's Windows SDK and CRT headers and import

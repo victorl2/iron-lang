@@ -287,10 +287,20 @@ func run(url: String) -> Result[Void, MysqlError] {
     four.health_check = 0
     val killp = try Mysql.open_pool(base, four)
     val ids = try four_ids(killp)
+    var in_list = "0"
     for id in ids {
         try admin.run("KILL {id}")
+        in_list = in_list + ",{id}"
     }
-    Time.sleep(200)
+    -- KILL returns before the server has closed the connection, and a
+    -- statement sent before that fails rather than being retried: wait
+    -- until the server lists none of the four (#1726).
+    var waited = 0
+    while waited < 10000 and first_int(admin.query("SELECT COUNT(*) FROM information_schema.processlist WHERE id IN ({in_list})")) > 0 {
+        Time.sleep(50)
+        waited += 50
+    }
+    check(waited < 10000, "the server closed the killed connections within 10 s")
     var recovered = 0
     var r = 0
     while r < 8 {
