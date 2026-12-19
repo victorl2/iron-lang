@@ -195,7 +195,7 @@ data	torch::data::samplers::DistributedRandomSampler	MlSampler.distributed_rando
 data	torch::data::samplers::DistributedSequentialSampler	MlSampler.distributed_sequential	verified	test_ml_frontend frontend/data		
 data	torch::data::samplers::StreamSampler		missing			with StreamDataset
 data	torch::data::samplers::Sampler::save/load (to a file)	MlSampler.save_to, load_from	verified	test_ml_frontend frontend/data		
-data	torch::data::samplers::Sampler::save/load (into an archive)	MlSampler.save, load	implemented			
+data	torch::data::samplers::Sampler::save/load (into an archive)	MlSampler.save, load	verified	test_ml_backend param_groups		
 data	torch::data::transforms::Stack<>	MlExample.stack	verified	test_ml_frontend frontend/data		
 data	torch::data::transforms::Normalize<>	MlTransforms.normalize	verified	test_ml_frontend frontend/data		
 data	torch::data::transforms::Lambda		missing			any threadsafe func given to MlMapDataset.new covers it
@@ -209,7 +209,7 @@ autograd	torch::Tensor::grad_fn	Tensor.grad_fn_name	verified	test_ml_frontend fr
 autograd	at::GradMode, at::AutoGradMode, torch::NoGradGuard	Ml.is_grad_enabled, Ml.set_grad_enabled, MlGradModeGuard, MlNoGradGuard	verified	test_ml_frontend frontend/autograd		
 autograd	c10::InferenceMode	MlInferenceModeGuard, Ml.is_inference_mode_enabled	verified	test_ml_frontend frontend/autograd		
 autograd	torch::autograd::DetectAnomalyGuard, AnomalyMode::is_enabled	Ml.is_anomaly_enabled, MlAnomalyGuard	verified	test_ml_frontend frontend/autograd		
-autograd	torch::autograd::AnomalyMode::set_enabled	Ml.set_anomaly_enabled	implemented			
+autograd	torch::autograd::AnomalyMode::set_enabled	Ml.set_anomaly_enabled	verified	test_ml_backend param_groups		
 autograd	torch::Tensor::register_hook	Tensor.register_hook	verified	test_ml_frontend frontend/function		threadsafe func; runs on the engine's thread
 autograd	torch::Tensor::remove_hook	Tensor.remove_hook	verified	test_ml_frontend frontend/function		
 autograd	torch::autograd::Function<T>	MlFunction, Ml.apply	verified	test_ml_frontend frontend/function		threadsafe interface; apply keeps a copy
@@ -220,7 +220,7 @@ autograd	torch::autograd::Engine::queue_callback		missing			run code after backw
 autograd	torch::autograd::Function<T>::setup_context		missing			forward saves what backward needs
 optim	torch::optim::Optimizer	MlOptimizer.step, step_with, zero_grad, save, load, save_to, load_from	verified	test_ml_frontend frontend/optim		zero_grad, step, step_with, param groups, save and load
 optim	torch::optim::OptimizerParamGroup	MlOptimizer.add_param_group_sgd, group_count, lr	verified	test_ml_frontend frontend/optim		a group with SGD options; the learning rates read back per group
-optim	torch::optim::OptimizerParamGroup (other options, set_lr, params)	MlOptimizer.add_param_group, add_param_group_adam, add_param_group_adagrad, add_param_group_rmsprop, set_lr, group_params	implemented			
+optim	torch::optim::OptimizerParamGroup (other options, set_lr, params)	MlOptimizer.add_param_group, add_param_group_adam, add_param_group_adagrad, add_param_group_rmsprop, set_lr, group_params	verified	test_ml_backend param_groups		
 optim	torch::optim::SGD	MlOptimizer.sgd, MlSGDOptions	verified	test_ml_frontend frontend/optim		
 optim	torch::optim::Adam	MlOptimizer.adam, MlAdamOptions	verified	test_ml_frontend frontend/optim		
 optim	torch::optim::AdamW	MlOptimizer.adamw, MlAdamOptions.adamw_defaults	verified	test_ml_frontend frontend/optim		

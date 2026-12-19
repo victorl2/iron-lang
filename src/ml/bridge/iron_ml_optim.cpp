@@ -187,6 +187,18 @@ IronMlStatus iron_ml_optimizer_add_param_group(IronMlOptimizer *o, IronMlTensor 
     return checked(message, [&] {
         require(o);
         std::vector<at::Tensor> ps = tensor_list(params, n);
+        // A parameter already in a group would be stepped once for each
+        // group it is in. LibTorch's C++ optimizers do not look; PyTorch's
+        // add_param_group refuses it, and so does the bridge.
+        for (const auto &group : o->optimizer->param_groups()) {
+            for (const auto &have : group.params()) {
+                for (size_t i = 0; i < ps.size(); i++) {
+                    if (ps[i].unsafeGetTensorImpl() == have.unsafeGetTensorImpl())
+                        throw ArgumentError{"parameter " + std::to_string(i) +
+                                            " of the new group is already in a group of this optimizer"};
+                }
+            }
+        }
         if (has_options) {
             check_buffer(nums, n_nums);
             check_buffer(ints, n_ints);

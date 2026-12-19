@@ -1,0 +1,23 @@
+save a model: ok
+save an optimizer: ok
+save a tensor list: ok
+saved over an older file: ok
+into a directory that does not exist: error
+onto a directory: error
+a model to a full device: error
+an optimizer to a full device: error
+a tensor list to a full device: error
+a model past the size limit: error
+a tensor list past the size limit: error
+a new file past the size limit: error
+no part of the new file is left: true
+the model file holds the saved model: true
+tensor list of 2
+still running
+over a file protected against writing: error
+the protected file holds the saved model: true
+files left: list.pt model.pt opt.pt 
+loaded the saved model: true
+tensor list of 0
+MlInputArchive.load_from: damaged, the record archive/data/0
+Ml.load_tensors: damaged

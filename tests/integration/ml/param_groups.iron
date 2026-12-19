@@ -1,0 +1,222 @@
+// Three bound surfaces that had no test (#1780, frontend inventory rows
+// `implemented`): an optimizer's parameter groups and their learning
+// rates, anomaly mode set without a guard, and a sampler saved into and
+// loaded from an archive. Run by run_ml_tests.sh on the CPU and on the
+// GPU: `param_groups cpu|cuda DIR`. Each check prints true.
+import io
+import ml
+import os
+
+func must[T](r: MlResult[T]) -> T {
+    match r {
+        MlResult.Ok(v) -> return v
+        MlResult.Err(e) -> {
+            println("FAIL {e.to_string()}")
+            OS.exit(1)
+        }
+    }
+    return must(r)
+}
+
+func expect_ok(e: MlError?) {
+    if e != null {
+        println("FAIL {e.to_string()}")
+        OS.exit(1)
+    }
+}
+
+func tensors(r: MlResult[[Tensor]]) -> [Tensor] {
+    match r {
+        MlResult.Ok(v) -> return v.copy()
+        MlResult.Err(e) -> {
+            println("FAIL {e.to_string()}")
+            OS.exit(1)
+        }
+    }
+    return []
+}
+
+// A batch of indices, empty at the end of the epoch.
+func batch(r: MlResult[[Int]?]) -> [Int] {
+    match r {
+        MlResult.Ok(v) -> {
+            if v != null {
+                return v.copy()
+            }
+        }
+        MlResult.Err(e) -> {
+            println("FAIL {e.to_string()}")
+            OS.exit(1)
+        }
+    }
+    return []
+}
+
+func layer(device: MlDevice) -> MlLinear {
+    val m = must(MlLinear.new(3, 2))
+    expect_ok(m.to(device))
+    return m
+}
+
+// The sum of every parameter of both layers: its gradient is 1 everywhere.
+func loss_of(a: MlLinear, b: MlLinear) -> Tensor {
+    var total = must(must(a.parameters()[0].sum()).add_tensor(must(a.parameters()[1].sum())))
+    total = must(total.add_tensor(must(b.parameters()[0].sum())))
+    return must(total.add_tensor(must(b.parameters()[1].sum())))
+}
+
+func copies(m: MlLinear) -> (Tensor, Tensor) {
+    return (must(must(m.parameters()[0].detach()).clone()), must(must(m.parameters()[1].detach()).clone()))
+}
+
+// Whether every parameter of m is `before - lr` (a step of plain SGD on a
+// gradient of 1), within one part in a million.
+func moved_by(m: MlLinear, before: (Tensor, Tensor), lr: Float) -> Bool {
+    val (w, b) = before
+    val o = MlAllcloseOpOptions(0.000001, 0.000001, false)
+    val w_ok = must(m.parameters()[0].allclose_with(must(w.sub_scalar(MlScalar.float(lr))), o))
+    val b_ok = must(m.parameters()[1].allclose_with(must(b.sub_scalar(MlScalar.float(lr))), o))
+    return w_ok and b_ok
+}
+
+func groups(device: MlDevice) {
+    println("-- parameter groups")
+    Ml.manual_seed(5)
+    val a = layer(device)
+    val b = layer(device)
+    val opt = must(MlOptimizer.sgd(a.parameters(), MlSGDOptions.of(0.25)))
+    println("one group: {opt.group_count() == 1}")
+    expect_ok(opt.add_param_group_sgd(b.parameters(), MlSGDOptions.of(0.5)))
+    println("two groups: {opt.group_count() == 2}")
+    println("their rates: {must(opt.lr(0)) == 0.25 and must(opt.lr(1)) == 0.5}")
+    val gp = tensors(opt.group_params(1))
+    println("the second group holds the second layer: {gp.len() == 2 and gp[0].is_alias_of(b.parameters()[0]) and gp[1].is_alias_of(b.parameters()[1])}")
+    var before_a = copies(a)
+    var before_b = copies(b)
+    expect_ok(opt.zero_grad())
+    expect_ok(loss_of(a, b).backward())
+    expect_ok(opt.step())
+    println("each group steps by its own rate: {moved_by(a, before_a, 0.25) and moved_by(b, before_b, 0.5)}")
+    expect_ok(opt.set_lr(1, 0.125))
+    println("set_lr changes one group: {must(opt.lr(0)) == 0.25 and must(opt.lr(1)) == 0.125}")
+    before_a = copies(a)
+    before_b = copies(b)
+    expect_ok(opt.zero_grad())
+    expect_ok(loss_of(a, b).backward())
+    expect_ok(opt.step())
+    println("the next step uses the new rate: {moved_by(a, before_a, 0.25) and moved_by(b, before_b, 0.125)}")
+    // A group without options takes the optimizer's defaults.
+    val c = layer(device)
+    expect_ok(opt.add_param_group(c.parameters()))
+    println("a group with the defaults: {opt.group_count() == 3 and must(opt.lr(2)) == 0.25}")
+    // A group that does not exist.
+    var missing = 0
+    match opt.lr(7) {
+        MlResult.Ok(v) -> println("FAIL lr(7) is {v}")
+        MlResult.Err(e) -> { missing += 1 }
+    }
+    if opt.set_lr(-1, 0.5) != null {
+        missing += 1
+    }
+    match opt.group_params(3) {
+        MlResult.Ok(ts) -> println("FAIL group_params(3) has {ts.len()}")
+        MlResult.Err(e) -> { missing += 1 }
+    }
+    println("a group that does not exist is an error: {missing == 3}")
+    // A parameter in two groups is refused, as upstream.
+    println("a parameter in two groups is an error: {opt.add_param_group(a.parameters()) != null}")
+    // The other optimizers' groups.
+    val adam = must(MlOptimizer.adam(a.parameters(), MlAdamOptions.defaults()))
+    var o = MlAdamOptions.defaults()
+    o.lr = 0.5
+    expect_ok(adam.add_param_group_adam(b.parameters(), o))
+    println("adam group: {adam.group_count() == 2 and must(adam.lr(1)) == 0.5}")
+    val adagrad = must(MlOptimizer.adagrad(a.parameters(), MlAdagradOptions.defaults()))
+    var g = MlAdagradOptions.defaults()
+    g.lr = 0.5
+    expect_ok(adagrad.add_param_group_adagrad(b.parameters(), g))
+    println("adagrad group: {adagrad.group_count() == 2 and must(adagrad.lr(1)) == 0.5}")
+    val rmsprop = must(MlOptimizer.rmsprop(a.parameters(), MlRMSpropOptions.defaults()))
+    var r = MlRMSpropOptions.defaults()
+    r.lr = 0.5
+    expect_ok(rmsprop.add_param_group_rmsprop(b.parameters(), r))
+    println("rmsprop group: {rmsprop.group_count() == 2 and must(rmsprop.lr(1)) == 0.5}")
+    // Options of another optimizer are refused.
+    println("sgd options on adam are an error: {adam.add_param_group_sgd(c.parameters(), MlSGDOptions.of(0.5)) != null}")
+}
+
+// sqrt at 0 has an infinite derivative; times a gradient of 0 that is NaN.
+func nan_backward(device: MlDevice) -> MlError? {
+    val x = must(Ml.zeros_with([1], MlTensorOptions.of(MlDtype.Float64, device)))
+    val leaf = x.requires_grad_()
+    val y = must(must(x.sqrt()).mul_scalar(MlScalar.float(0.0)))
+    return must(y.sum()).backward()
+}
+
+func anomaly(device: MlDevice) {
+    println("-- anomaly mode")
+    println("off at the start: {not Ml.is_anomaly_enabled()}")
+    println("a NaN gradient passes: {nan_backward(device) == null}")
+    Ml.set_anomaly_enabled(true, true)
+    println("on: {Ml.is_anomaly_enabled()}")
+    val e = nan_backward(device)
+    var named = false
+    if e != null {
+        named = e.message.contains("returned nan values")
+    }
+    println("a NaN gradient is an error that names the function: {named}")
+    Ml.set_anomaly_enabled(false, true)
+    println("off again: {not Ml.is_anomaly_enabled() and nan_backward(device) == null}")
+}
+
+func same(a: [Int], b: [Int]) -> Bool {
+    if a.len() != b.len() or a.len() == 0 {
+        return false
+    }
+    for i in range(a.len()) {
+        if a[i] != b[i] {
+            return false
+        }
+    }
+    return true
+}
+
+func sampler(dir: String) {
+    println("-- a sampler in an archive")
+    Ml.manual_seed(9)
+    val s = must(MlSampler.random(10))
+    val first = batch(s.next(3))
+    // Saved after its first batch, beside another value, in one archive.
+    val out = MlOutputArchive.new()
+    val inner = MlOutputArchive.new()
+    expect_ok(s.save(inner))
+    expect_ok(out.write_archive("sampler", inner))
+    expect_ok(out.write_int("epoch", 4))
+    val path = IO.join_path(dir, "iron_param_groups_sampler.pt")
+    expect_ok(out.save_to(path))
+    val second = batch(s.next(3))
+    val third = batch(s.next(3))
+    // Another sampler, from another seed, continues where the first was.
+    Ml.manual_seed(77)
+    val t = must(MlSampler.random(10))
+    val archive = must(MlInputArchive.load_from(path))
+    expect_ok(t.load(must(archive.read_archive("sampler"))))
+    println("the value beside it: {must(archive.read_int("epoch")) == 4}")
+    println("the loaded sampler continues: {same(batch(t.next(3)), second) and same(batch(t.next(3)), third)}")
+    val _ = IO.delete_file(path)
+}
+
+func main(args: [String]) {
+    var device = MlDevice.cpu()
+    if args[0] == "cuda" {
+        if not Ml.cuda_is_available() {
+            println("SKIP: no CUDA device")
+            return
+        }
+        device = MlDevice.cuda(0)
+    }
+    groups(device)
+    anomaly(device)
+    sampler(args[1])
+    println("live tensors at exit: {Ml.live_tensors()}")
+}

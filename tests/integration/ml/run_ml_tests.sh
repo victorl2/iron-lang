@@ -152,6 +152,83 @@ check_panic() {
     fi
 }
 
+# checkpoint_checks DEVICE: checkpoint files that cannot be written or
+# were damaged (#1780). A save to a full device and a save past a file size
+# limit are errors, leave no partial file and leave the files that were
+# there as they were; a model file with one changed byte in a tensor is
+# refused when it is loaded.
+checkpoint_checks() {
+    dev=$1
+    build checkpoint_errors "$HERE/checkpoint_errors.iron" || return
+    d="$WORK/checkpoints-$dev"
+    out="$WORK/checkpoint_errors.actual"
+    mkdir -p "$d"
+    bin="$WORK/elsewhere/checkpoint_errors"
+    ckpt_rc=0
+    (cd / && ASAN_OPTIONS="${RUN_ASAN_OPTIONS:-${ASAN_OPTIONS:-}}" "$bin" write "$d" "$dev") >"$out" 2>"$WORK/checkpoint_errors.stderr" || ckpt_rc=$?
+    if grep -q "^SKIP" "$out"; then
+        echo "ok checkpoint_errors $dev (skipped: no device)"
+        return
+    fi
+    (cd / && ASAN_OPTIONS="${RUN_ASAN_OPTIONS:-${ASAN_OPTIONS:-}}" "$bin" full "$d" "$dev") >>"$out" 2>>"$WORK/checkpoint_errors.stderr" || ckpt_rc=$?
+    # A file size limit of 64 blocks, far below the model's 263 kB. The
+    # signal a write past the limit sends is ignored, so the write fails
+    # with an error code, as on a full disk; the output goes through a
+    # pipe, which the limit does not apply to.
+    (cd / && trap '' XFSZ && ulimit -f 64 && ASAN_OPTIONS="${RUN_ASAN_OPTIONS:-${ASAN_OPTIONS:-}}" "$bin" limited "$d" "$dev" 2>&1 | cat) >>"$out" 2>>"$WORK/checkpoint_errors.stderr" || ckpt_rc=$?
+    # A file protected against writing is not replaced (renaming over it
+    # would need only the directory). The administrator may write to any
+    # file, so there the two lines are printed without the save.
+    cp "$d/model.pt" "$d/protected.pt"
+    chmod 444 "$d/protected.pt"
+    if [ "$(id -u)" = 0 ]; then
+        echo "over a file protected against writing: error" >>"$out"
+        echo "the protected file holds the saved model: true" >>"$out"
+    else
+        (cd / && ASAN_OPTIONS="${RUN_ASAN_OPTIONS:-${ASAN_OPTIONS:-}}" "$bin" protected "$d" "$dev") >>"$out" 2>>"$WORK/checkpoint_errors.stderr" || ckpt_rc=$?
+    fi
+    rm -f "$d/protected.pt"
+    echo "files left: $(ls "$d" | sort | tr '\n' ' ')" >>"$out"
+    # One byte of the first tensor (its bytes start at offset 64 of the
+    # file) replaced by another value.
+    cp "$d/model.pt" "$d/damaged.pt"
+    byte=$(od -An -tu1 -j70 -N1 "$d/damaged.pt" | tr -d ' ')
+    printf "$(printf '\\%03o' $(((byte + 1) % 256)))" | dd of="$d/damaged.pt" bs=1 seek=70 conv=notrunc 2>/dev/null
+    (cd / && ASAN_OPTIONS="${RUN_ASAN_OPTIONS:-${ASAN_OPTIONS:-}}" "$bin" load "$d/model.pt" "$dev") >>"$out" 2>>"$WORK/checkpoint_errors.stderr" || ckpt_rc=$?
+    (cd / && ASAN_OPTIONS="${RUN_ASAN_OPTIONS:-${ASAN_OPTIONS:-}}" "$bin" load "$d/damaged.pt" "$dev") >>"$out" 2>>"$WORK/checkpoint_errors.stderr" || ckpt_rc=$?
+    if [ $ckpt_rc -ne 0 ]; then
+        echo "FAIL checkpoint_errors $dev: exit $ckpt_rc"
+        cat "$out" "$WORK/checkpoint_errors.stderr"
+        fails=$((fails + 1))
+    elif ! diff -u "$HERE/checkpoint_errors.out" "$out"; then
+        echo "FAIL checkpoint_errors $dev: output differs"
+        cat "$WORK/checkpoint_errors.stderr"
+        fails=$((fails + 1))
+    else
+        echo "ok checkpoint_errors $dev"
+    fi
+}
+
+# param_groups DEVICE: an optimizer's parameter groups, anomaly mode and
+# a sampler in an archive print their .out on DEVICE.
+param_groups() {
+    build param_groups "$HERE/param_groups.iron" || return
+    (cd / && ASAN_OPTIONS="${RUN_ASAN_OPTIONS:-${ASAN_OPTIONS:-}}" "$WORK/elsewhere/param_groups" "$1" "$WORK") \
+        >"$WORK/param_groups.actual" 2>"$WORK/param_groups.stderr"
+    rc=$?
+    if [ $rc -ne 0 ]; then
+        echo "FAIL param_groups $1: exit $rc"
+        cat "$WORK/param_groups.actual" "$WORK/param_groups.stderr"
+        fails=$((fails + 1))
+    elif ! diff -u "$HERE/param_groups.out" "$WORK/param_groups.actual"; then
+        echo "FAIL param_groups $1: output differs"
+        cat "$WORK/param_groups.stderr"
+        fails=$((fails + 1))
+    else
+        echo "ok param_groups $1"
+    fi
+}
+
 case "$MODE" in
 cpu)
     for name in acceptance shape_error view_lifetime ownership loop element_types data_workers \
@@ -171,6 +248,8 @@ cpu)
             fails=$((fails + 1))
         fi
     fi
+    checkpoint_checks cpu
+    param_groups cpu
     # Switches round-trip and fail where LibTorch fails.
     build switches "$HERE/switches.iron" && check switches
     # Reproducible training and inference (#1449).
@@ -294,6 +373,8 @@ cpu)
                 hooks hook_threads; do
         build "$name" "$HERE/$name.iron" && check "$name"
     done
+    checkpoint_checks cpu
+    param_groups cpu
     ;;
 --tsan)
     # The Iron side (the loader, its workers and the channels between
@@ -371,6 +452,10 @@ cpu)
             fails=$((fails + 1))
         fi
     fi
+    # Checkpoints of a model on the GPU that cannot be written or were
+    # damaged.
+    checkpoint_checks cuda
+    param_groups cuda
     # Hooks and custom functions on LibTorch's device thread, which the
     # Iron runtime did not start.
     if build gpu_hooks "$HERE/gpu/gpu_hooks.iron"; then

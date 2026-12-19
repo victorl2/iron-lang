@@ -1,0 +1,156 @@
+// Checkpoint files that cannot be written or were damaged (#1780), run by
+// run_ml_tests.sh in several steps:
+//   write DIR DEVICE    save a model, an optimizer and a tensor list
+//   full DIR DEVICE     save to a device with no space left: an error
+//   limited DIR DEVICE  run with a file size limit below the checkpoint's
+//                       size: every save is an error, and the files of
+//                       `write` are still there and load with its values
+//   protected DIR DEVICE  save over a file that may not be written: an
+//                       error, and the file is as it was
+//   load PATH DEVICE    load a model file: the saved model, or what is damaged
+// A save that fails used to end the process inside LibTorch, and a file
+// with a changed byte in a tensor used to load as other numbers.
+import io
+import ml
+import os
+
+func must[T](r: MlResult[T]) -> T {
+    match r {
+        MlResult.Ok(v) -> return v
+        MlResult.Err(e) -> {
+            println("FAIL {e.to_string()}")
+            OS.exit(1)
+        }
+    }
+    return must(r)
+}
+
+func expect_ok(e: MlError?) {
+    if e != null {
+        println("FAIL {e.to_string()}")
+        OS.exit(1)
+    }
+}
+
+func device_of(name: String) -> MlDevice {
+    if name == "cuda" {
+        return MlDevice.cuda(0)
+    }
+    return MlDevice.cpu()
+}
+
+func model(seed: Int, device: MlDevice) -> MlLinear {
+    Ml.manual_seed(seed)
+    val m = must(MlLinear.new(256, 256))
+    expect_ok(m.to(device))
+    return m
+}
+
+// Whether m has the parameters of the model `write` saved (seed 1), bit
+// for bit.
+func is_saved_model(m: MlLinear, device: MlDevice) -> Bool {
+    val saved = model(1, device).parameters()
+    val got = m.parameters()
+    for i in range(saved.len()) {
+        if not must(saved[i].equal(got[i])) {
+            return false
+        }
+    }
+    return true
+}
+
+// "ok", or "error" for the error this test is about: a file that cannot be
+// written. Anything else is printed whole.
+func outcome(e: MlError?) -> String {
+    if e == null {
+        return "ok"
+    }
+    if e.message.contains("cannot write") {
+        return "error"
+    }
+    return e.to_string()
+}
+
+func main(args: [String]) {
+    val mode = args[0]
+    val device = device_of(args[2])
+    if args[2] == "cuda" and not Ml.cuda_is_available() {
+        println("SKIP: no CUDA device")
+        return
+    }
+    val model_path = IO.join_path(args[1], "model.pt")
+    val opt_path = IO.join_path(args[1], "opt.pt")
+    val list_path = IO.join_path(args[1], "list.pt")
+    if mode == "write" {
+        val m = model(1, device)
+        val opt = must(MlOptimizer.adam(m.parameters(), MlAdamOptions.defaults()))
+        println("save a model: {outcome(m.save_to(model_path))}")
+        println("save an optimizer: {outcome(opt.save_to(opt_path))}")
+        println("save a tensor list: {outcome(Ml.save_tensors(list_path, m.parameters()))}")
+        println("saved over an older file: {outcome(m.save_to(model_path))}")
+        println("into a directory that does not exist: {outcome(m.save_to(IO.join_path(args[1], "none/model.pt")))}")
+        println("onto a directory: {outcome(m.save_to(args[1]))}")
+    } elif mode == "full" {
+        // /dev/full takes no byte (Linux); where there is none the lines
+        // are printed without the saves.
+        var a = "error"
+        var b = "error"
+        var c = "error"
+        if IO.file_exists("/dev/full") {
+            val m = model(1, device)
+            val opt = must(MlOptimizer.adam(m.parameters(), MlAdamOptions.defaults()))
+            a = outcome(m.save_to("/dev/full"))
+            b = outcome(opt.save_to("/dev/full"))
+            c = outcome(Ml.save_tensors("/dev/full", m.parameters()))
+        }
+        println("a model to a full device: {a}")
+        println("an optimizer to a full device: {b}")
+        println("a tensor list to a full device: {c}")
+    } elif mode == "limited" {
+        val other = model(2, device)
+        val opt = must(MlOptimizer.adam(other.parameters(), MlAdamOptions.defaults()))
+        println("a model past the size limit: {outcome(other.save_to(model_path))}")
+        println("a tensor list past the size limit: {outcome(Ml.save_tensors(list_path, other.parameters()))}")
+        println("a new file past the size limit: {outcome(other.save_to(IO.join_path(args[1], "new.pt")))}")
+        println("no part of the new file is left: {not IO.file_exists(IO.join_path(args[1], "new.pt"))}")
+        // The files of `write` are as they were.
+        val m = model(3, device)
+        expect_ok(m.load_from(model_path))
+        println("the model file holds the saved model: {is_saved_model(m, device)}")
+        match Ml.load_tensors(list_path) {
+            MlResult.Ok(ts) -> println("tensor list of {ts.len()}")
+            MlResult.Err(x) -> println("FAIL {x.to_string()}")
+        }
+        println("still running")
+    } elif mode == "protected" {
+        // protected.pt is a copy of the model file that may not be written.
+        val other = model(2, device)
+        val path = IO.join_path(args[1], "protected.pt")
+        println("over a file protected against writing: {outcome(other.save_to(path))}")
+        val m = model(3, device)
+        expect_ok(m.load_from(path))
+        println("the protected file holds the saved model: {is_saved_model(m, device)}")
+    } elif mode == "load" {
+        val m = model(3, device)
+        val e = m.load_from(args[1])
+        if e == null {
+            println("loaded the saved model: {is_saved_model(m, device)}")
+        } elif e.message.contains("is damaged: the record") {
+            val rest = e.message.split("the record ")
+            val name = rest[1].split(" has the checksum")
+            println("{e.op}: damaged, the record {name[0]}")
+        } else {
+            println(e.to_string())
+        }
+        match Ml.load_tensors(args[1]) {
+            MlResult.Ok(ts) -> println("tensor list of {ts.len()}")
+            MlResult.Err(x) -> {
+                if x.message.contains("is damaged: the record") {
+                    println("{x.op}: damaged")
+                } else {
+                    println(x.to_string())
+                }
+            }
+        }
+    }
+}
