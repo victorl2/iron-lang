@@ -3426,11 +3426,25 @@ if(Python3_EXECUTABLE)
     # tests/fuzz/thread_fuzz.py): the stored races, each still rejected, and
     # fixed seeds. A program the checker accepts must have no data race
     # under the happens-before relation of manual 7.5.2.
-    add_test(NAME thread_fuzz
+    # It runs in parts (#2452): thread_fuzz_0 is the stored cases and each
+    # later part at most PART_SEEDS seeds of the table SUITE, so that a part
+    # stays within its limit on the sanitized macOS job as groups are added.
+    # thread_fuzz_parts fails when the table needs more parts than are
+    # registered here; raise the count with it.
+    set(IRON_THREAD_FUZZ_PARTS 6)
+    foreach(k RANGE 0 ${IRON_THREAD_FUZZ_PARTS})
+        add_test(NAME thread_fuzz_${k}
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/thread_fuzz.py
+                suite $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/thread_fuzz_${k}
+                --part ${k}/${IRON_THREAD_FUZZ_PARTS} -j4)
+        set_tests_properties(thread_fuzz_${k} PROPERTIES
+            LABELS "fuzz;borrow;ordering" PROCESSORS 4 TIMEOUT 900)
+    endforeach()
+    add_test(NAME thread_fuzz_parts
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/thread_fuzz.py
-            suite $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/thread_fuzz -j4)
-    set_tests_properties(thread_fuzz PROPERTIES
-        LABELS "fuzz;borrow;ordering" PROCESSORS 4 TIMEOUT 900)
+            parts ${IRON_THREAD_FUZZ_PARTS})
+    set_tests_properties(thread_fuzz_parts PROPERTIES
+        LABELS "unit;ci" PASS_REGULAR_EXPRESSION "thread_fuzz parts OK" TIMEOUT 60)
     # The same for numeric types, generics, pointers and Box, and comptime
     # (expected compile errors and panics included).
     # layout: soa lists: the v4/soa fixtures print the same with the layout

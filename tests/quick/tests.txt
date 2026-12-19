@@ -138,6 +138,7 @@ test_stub_iface_list
 test_stub_iface_default_self
 test_stub_private_types
 test_thread_adopt_failure
+thread_fuzz_parts
 
 # Programs that must be rejected: the compile-fail corpus, the negative
 # acceptance corpus, and the wording and position of diagnostics.
