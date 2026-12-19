@@ -1,0 +1,38 @@
+// The list is a field of the receiver and behind a global object; the method
+// is called on the element by a method of the object and by a function.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape {
+    readonly func label() -> String
+    func rename(n: Int)
+}
+object Square impl Shape {
+    var s: Int
+    var tag: String
+    init(s: Int) { self.s = s  self.tag = name(s) }
+    readonly func label() -> String { return "{self.tag} {self.s}" }
+    func rename(n: Int) { self.tag = name(n)  self.s = n }
+}
+object Dot impl Shape {
+    var tags: [String]
+    init(s: Int) { self.tags = [name(s)] }
+    readonly func label() -> String { return self.tags[self.tags.len() - 1] }
+    func rename(n: Int) { self.tags = [name(n), name(n + 1)] }
+}
+object Store {
+    var xs: [Shape]
+    init() { self.xs = [Square(1), Dot(2), Square(3)] }
+    func touch(i: Int) { self.xs[i].rename(20 + i) }
+    func run() {
+        var i = 0
+        for x in self.xs {
+            self.touch(i)
+            println(x.label())
+            again(i)
+            println(x.label())
+            i += 1
+        }
+    }
+}
+var store = Store()
+func again(i: Int) { store.xs[i].rename(40 + i) }
+func main() { store.run() }

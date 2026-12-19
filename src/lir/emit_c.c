@@ -2510,7 +2510,7 @@ static void emit_note_view_places(EmitCtx *ctx, IronLIR_Func *fn) {
     }
 }
 
-/* The slot that names a round of a `for` loop (`$round_hold(element, key)`,
+/* The slot that names a round of a `for` loop (`$round_hold(element, key, variable)`,
  * #2218) is not written out where the hold is not: for an interface whose
  * list elements no code of the program assigns. Called after
  * emit_note_view_places, which starts the set. */

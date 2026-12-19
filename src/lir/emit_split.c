@@ -93,7 +93,7 @@ static void note_held_element(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_Instr *cal
 }
 
 /* An element of a list of interface values held for a round of the `for`
- * loop over the list (`$round_hold(element, key)`, #2218): the hold is on
+ * loop over the list (`$round_hold(element, key, variable)`, #2218): the hold is on
  * the element's entry in the order of the list, where an assignment of
  * the element parks the value it replaces (Iron_SplitList_<I>_set). */
 static void note_round_element(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_Instr *call) {

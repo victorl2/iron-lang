@@ -9801,7 +9801,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
          * So the round reads a copy of a large implementor, in a slot of
          * the loop (index.for_element_copy, emit_c.c), and holds the
          * element by its entry in the order of the list
-         * (`$round_hold(element, key)`): an assignment of the element
+         * (`$round_hold(element, key, variable)`): an assignment of the element
          * parks the value it replaces until the round ends
          * (`$round_unhold(key)`, Iron_SplitList_<I>_set), as it does
          * for the arm of a type match on the variable (#2192). A method

@@ -2270,6 +2270,23 @@ if(NOT WIN32)
             LABELS "integration;borrow" TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "for_round_iface_handed_memcheck (OK|SKIPPED)")
     endif()
+    # The same loop when the implementor lies in the interface value
+    # (#2327): the variable is the bytes of the element, and a method that
+    # changes the element where it is released what they name. The hold of
+    # the round is told where the variable is and the end of the method
+    # gives the round the element again, so the programs of
+    # tests/integration/for_round_iface_inline read what the method left
+    # and run clean in four builds; for_round_iface_inline_gaps pins what
+    # is not reached.
+    if(NOT WIN32)
+        add_test(
+            NAME test_for_round_iface_inline_memcheck
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/for_round_iface_inline_memcheck.sh $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
+        )
+        set_tests_properties(test_for_round_iface_inline_memcheck PROPERTIES
+            LABELS "integration;borrow" TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "for_round_iface_inline_memcheck (OK|SKIPPED)")
+    endif()
     # A `for` loop over a view of a list made in the loop header is the
     # loop over the list (#2357): the same generated C with the view taken
     # out of the header, the accepted programs run clean, and a list that

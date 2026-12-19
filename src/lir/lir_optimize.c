@@ -9037,7 +9037,7 @@ static EscSummary *var_gen_summaries(IronLIR_Module *module) {
 
 /* ── The hold of a `for` variable for the round (#2218) ───────────────────
  * hir_to_lir holds the element of every round of a loop over a list of
- * interface values that other code can reach (`$round_hold(element, key)`
+ * interface values that other code can reach (`$round_hold(element, key, variable)`
  * where the round starts, `$round_unhold(key)` on every way out of it) and marks the read of the element as one that copies a large
  * implementor (index.for_element_copy). Both answer an assignment of an
  * element of the list while the round runs. An element is assigned by a

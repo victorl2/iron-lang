@@ -5924,8 +5924,9 @@ different object. Nothing was freed, so nothing reported it.
 A loop over such a list that other code can reach keeps its variable for
 the round (decision A of #2136, for these lists). `hir_to_lir.c` marks the
 read of the element (`index.for_element_copy`) and holds the element for
-the round, `$round_hold(element, key)` on entry and `$round_unhold(key)`
-on every way out (`key` is a slot of the loop that names the round):
+the round, `$round_hold(element, key, variable)` on entry and
+`$round_unhold(key)` on every way out (`key` is a slot of the loop that
+names the round):
 
     if (iron_recv_row_is_pinned(&list.circle_items[idx]))    /* see below */
         x = (I){ .tag = T, .data.Circle = &list.circle_items[idx] };
@@ -5956,6 +5957,31 @@ on every way out (`key` is a slot of the loop that names the round):
   goes on changing the element under the round, and its receiver pin stops
   whatever would move or replace the element (`IRON_RECV_ROW_CHECK` in
   `_set`).
+- An implementor that lies in the interface value (a small one, and the
+  only implementor of an interface whatever its size) is copied by the
+  read into the variable itself, and the same method left the variable
+  naming what it released: a String or a list of the element it replaced,
+  the buffer a list of the element grew out of, the implementor of an
+  interface value in a field (#2327). The hold is told where the variable
+  is: `$round_hold(element, key, variable)`, written out as
+
+      case T: _fcpN = NULL; _fcnN = sizeof(Square); x_value = I_from_Square(list.square_items[idx]);
+      ...
+      x = x_value;
+      if (!_fcpN && _fcnN) _fcpN = (void *)&((I *)&x)->data;
+      iron_round_hold(&list._order[i], &key, _fcpN, _fcnN);
+
+  so `IRON_ROUND_REFRESH` copies the element into the bytes of the
+  variable as it does into the slot of a column, and the round reads what
+  the method left whatever the layout of the implementor (before, a
+  number of a small implementor read after the method was the number the
+  round started with, and that of a large one the number the method
+  left). The slot of the variable is an argument of the hold, so it
+  escapes (`compute_escape_set`) and every read of the variable after a
+  call is a read of the slot; where the hold is pruned the variable is
+  the value it is in any other loop. An implementor kept by column or
+  with fields left out (`_Stor`) is not registered (`_fcnN = 0`): its
+  element has no address a method changes it at.
 
 - While such a method runs the copy still names what the element owned
   when the round started, and only code that was handed the variable can
@@ -5984,9 +6010,16 @@ temporary and over an unordered list keeps nothing.
 
 Not reached:
 
-- an inline implementor that owns memory and is changed where it is by a
-  method while a round reads it: the variable is the bytes of the element
-  and has no address to refresh (#2327);
+- a round that starts while a method is running on its element, for an
+  implementor that lies in the interface value: the variable is a copy of
+  bytes the method goes on changing through `self`, and the round is given
+  the element again only when a method ends. Accepted by the checker in
+  every mode (the same loop over a list of objects is E0377) and reads
+  what the method released: #2473, pinned in
+  `tests/integration/for_round_iface_inline_gaps/loop_under_method.iron`.
+  Keeping what the copy owns for the whole round would stop a method that
+  grows a list of its own after its last read of the variable; the keep
+  that ends at the last read is that of #2287;
 - a library that assigns an element of a list of interface values the
   program loops over: the two are separate builds, the program takes its
   copy only when its own code assigns such an element, and the library's
@@ -6001,6 +6034,11 @@ refresh.
 `tests/integration/for_round_iface_handed/` (34 programs, #2328) in the
 same four builds under valgrind, by `for_round_iface_handed_memcheck.sh`:
 12 read the value as it was at the call and 22 stop at the change.
+`tests/integration/for_round_iface_inline/` (11 programs, #2327) in the
+same four builds under valgrind, by `for_round_iface_inline_memcheck.sh`:
+10 read freed memory before, each reads what the method left; the script
+also requires that the hold is told of the variable and that the known
+gap still reads freed memory.
 
 **A pointer made from the view** (`emit_place_gen`) refers to what the
 view is at when the pointer is made, and its generation says how long
