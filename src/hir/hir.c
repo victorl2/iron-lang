@@ -981,5 +981,8 @@ bool iron_hir_expr_is_place(const IronHIR_Expr *e) {
           : e->kind == IRON_HIR_EXPR_INDEX        ? e->index.array
                                                    : e->cast.value;
     }
-    return e && (e->kind == IRON_HIR_EXPR_IDENT || iron_hir_expr_is_borrowed_elem(e));
+    /* A value read through a pointer is the pointee's: the pointer owns
+     * nothing, and neither does whoever reads through it (#2395). */
+    return e && (e->kind == IRON_HIR_EXPR_IDENT || e->kind == IRON_HIR_EXPR_DEREF ||
+                 iron_hir_expr_is_borrowed_elem(e));
 }

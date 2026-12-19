@@ -43,10 +43,11 @@ function type, no list of tuples, a stored closure captures no list); a
 program that does not compile fails the test, so a scenario cannot drop
 out silently.
 
-The *feature* programs (`strings`, `lists`, `locks`, `arenas`, `takes`) hold the
+The *feature* programs (`strings`, `lists`, `locks`, `arenas`, `pointers`, `takes`) hold the
 operations that belong to one type: string methods and `StringBuilder`,
 `map` / `filter` / `reduce`, slices, bounded vectors, locks as fields,
-guards, atomics, arenas, `Box`, and `take()` of an optional field,
+guards, atomics, arenas, `Box`, a String read through a pointer (#2395:
+the reader releases nothing), and `take()` of an optional field,
 element, `var` parameter and global (#1473: nothing copied, each value
 dropped once by the owner it moved to). The *module* programs (`leak_modules.py --list`) do the same for
 the standard library: `files`, `json`, `time`, `os_log`, `url`, `crypto`,
