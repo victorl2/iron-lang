@@ -7377,14 +7377,56 @@ static bool decl_in_stdlib_prelude(const Iron_Program *program, const Iron_Node 
            d->span.line < (uint32_t)program->user_source_start_line;
 }
 
+/* E0303: an init called on a value that already exists. */
+static void report_init_on_value(TypeCtx *ctx, Iron_MethodCallExpr *mc,
+                                 const Iron_MethodDecl *md) {
+    const char *tn = md->type_name ? md->type_name : "T";
+    char msg[256], help[320];
+    if (md->init_name)
+        snprintf(msg, sizeof(msg),
+                 "init '%s.%s' makes a new '%s' and cannot be called on a value",
+                 tn, md->init_name, tn);
+    else
+        snprintf(msg, sizeof(msg),
+                 "init of '%s' makes a new '%s' and cannot be called on a value", tn, tn);
+    char make[128];
+    if (md->init_name) snprintf(make, sizeof(make), "%s.%s(...)", tn, md->init_name);
+    else snprintf(make, sizeof(make), "%s(...)", tn);
+    bool on_self = mc->object && mc->object->kind == IRON_NODE_IDENT &&
+                   ((Iron_Ident *)mc->object)->name &&
+                   strcmp(((Iron_Ident *)mc->object)->name, "self") == 0;
+    if (on_self)
+        snprintf(help, sizeof(help),
+                 "assign the fields of `self` here, or let the owner of the value "
+                 "replace it: `x = %s`", make);
+    else
+        snprintf(help, sizeof(help), "to replace the value, assign a new one: `x = %s`", make);
+    emit_error(ctx, IRON_ERR_INIT_ON_VALUE, mc->span, msg, help);
+}
+
 /* Argument check for a call that resolved to method `md`.
  * via_type: the call names the type (`T.m(...)`). Lowering then treats
  * `T.m(x, ...)` as `x.m(...)` when the argument count covers the receiver
  * and the first argument has type T; otherwise it synthesizes a receiver
  * (the stdlib module convention, `Math.sqrt(x)`). The check mirrors that. */
-static void check_method_call_args(TypeCtx *ctx, Iron_MethodCallExpr *mc,
+static bool check_method_call_args(TypeCtx *ctx, Iron_MethodCallExpr *mc,
                                    Iron_MethodDecl *md, bool via_type) {
-    if (md->is_array_extension) return;
+    if (md->is_array_extension) return false;
+    /* An init makes an object: it writes every field without releasing
+     * what the field held and is not counted as a change of the object.
+     * Run on a value that exists (`x.init(...)`, `x.named(...)`), it
+     * leaked the old fields and replaced them under whoever was reading
+     * them (#2494). `self.init(...)` in an init body is E0251, reported
+     * by the caller. */
+    if (md->is_init && !via_type) {
+        bool delegation = ctx->in_init_method && mc->object &&
+                          mc->object->kind == IRON_NODE_IDENT &&
+                          ((Iron_Ident *)mc->object)->name &&
+                          strcmp(((Iron_Ident *)mc->object)->name, "self") == 0;
+        if (!delegation) report_init_on_value(ctx, mc, md);
+        for (int i = 0; i < mc->arg_count; i++) (void)check_expr(ctx, mc->args[i]);
+        return true;
+    }
     if (md->is_static && !via_type) {
         /* `v.f()` on a static function: there is no receiver to pass. */
         char msg[256], help[256];
@@ -7402,6 +7444,12 @@ static void check_method_call_args(TypeCtx *ctx, Iron_MethodCallExpr *mc,
             ctx, ((Iron_Param *)md->params[0])->type_ann);
         Iron_Type *a0 = ((Iron_ExprNode *)mc->args[0])->resolved_type;
         args_include_receiver = self_t && a0 && iron_type_equals(self_t, a0);
+        /* `T.init(x, ...)` with one argument more than the init takes and
+         * an `x` of type T is the same call spelled on the type. */
+        if (args_include_receiver && md->is_init) {
+            report_init_on_value(ctx, mc, md);
+            return true;
+        }
     }
     /* `T.m()` on a method of a program's own type: the call has no value
      * for `self`, and the method used to run on an uninitialized one. The
@@ -7418,12 +7466,13 @@ static void check_method_call_args(TypeCtx *ctx, Iron_MethodCallExpr *mc,
                  "if it does not use `self`",
                  md->method_name ? md->method_name : "m", md->method_name ? md->method_name : "m");
         emit_error(ctx, IRON_ERR_METHOD_ON_TYPE, mc->span, msg, help);
-        return;
+        return false;
     }
-    if (md->generic_param_count > 0) return;
+    if (md->generic_param_count > 0) return false;
     int first = (iron_method_recv_count(md) == 1 && !args_include_receiver) ? 1 : 0;
     check_call_params(ctx, mc, md->params, md->param_count, first,
                       md->type_name, md->method_name);
+    return false;
 }
 
 static bool type_ann_mentions_self(Iron_Node *n) {
@@ -13498,10 +13547,13 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                                             ctx, md->type_name, md->method_name),
                                     md->span, mc->span, true, what_m);
                             }
-                            check_method_call_args(
-                                ctx, mc, md,
-                                obj_id->resolved_sym &&
-                                obj_id->resolved_sym->sym_kind == IRON_SYM_TYPE);
+                            if (check_method_call_args(
+                                    ctx, mc, md,
+                                    obj_id->resolved_sym &&
+                                    obj_id->resolved_sym->sym_kind == IRON_SYM_TYPE)) {
+                                result = iron_type_make_primitive(IRON_TYPE_ERROR);
+                                break;
+                            }
                             if (md->resolved_return_type) {
                                 result = md->resolved_return_type;
                             }
@@ -13851,7 +13903,10 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                     tc_methods(ctx), type_name_ni, mc->method, &ni_n);
                 for (int i = 0; i < ni_n; i++) {
                     Iron_MethodDecl *md = ni_cands[i];
-                    check_method_call_args(ctx, mc, md, false);
+                    if (check_method_call_args(ctx, mc, md, false)) {
+                        result = iron_type_make_primitive(IRON_TYPE_ERROR);
+                        break;
+                    }
                     /* `cs[0].bump()`, `p.inner.bump()`: a method that writes
                      * self needs a mutable path to the receiver, as the
                      * identifier receiver above does. */

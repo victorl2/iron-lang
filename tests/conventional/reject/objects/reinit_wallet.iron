@@ -1,0 +1,30 @@
+// expect: E0303 every build
+// A wallet is emptied by calling its init again. An init makes a new
+// object: it writes every field and releases nothing, so the position
+// the wallet held would leak. The wallet is replaced by assignment,
+// `w = Wallet(0)` (#2494).
+object Position {
+    var lots: Int
+    var name: String
+    init(lots: Int) {
+        self.lots = lots
+        self.name = "position of {lots} lots, long enough for the heap"
+    }
+}
+
+object Wallet {
+    var p: Position?
+    init(lots: Int) {
+        if lots > 0 {
+            self.p = Position(lots)
+        } else {
+            self.p = null
+        }
+    }
+}
+
+func main() {
+    var w = Wallet(3)
+    w.init(0)
+    println("{w.p == null}")
+}

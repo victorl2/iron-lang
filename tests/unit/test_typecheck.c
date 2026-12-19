@@ -101,6 +101,26 @@ static bool has_error(int code) {
     return false;
 }
 
+/* Check if the help of any diagnostic contains the given substring. */
+static bool has_error_help_substring(const char *needle) {
+    for (int i = 0; i < g_diags.count; i++) {
+        if (g_diags.items[i].suggestion &&
+            strstr(g_diags.items[i].suggestion, needle) != NULL) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* How many times a specific error code was emitted */
+static int count_errors(int code) {
+    int n = 0;
+    for (int i = 0; i < g_diags.count; i++) {
+        if (g_diags.items[i].code == code) n++;
+    }
+    return n;
+}
+
 /* Check if any diagnostic message contains the given substring. Used by
  * Phase 86 PATCH tests to lock ASCII-only message substrings without
  * coupling to the full diagnostic wording. */
@@ -2500,6 +2520,153 @@ void test_init_delegation_via_self_init_emits_E0251(void) {
         "func main() {}\n"
     );
     TEST_ASSERT_TRUE(has_error(IRON_ERR_INIT_DELEGATION));
+    /* Reported once, as the delegation it is. */
+    TEST_ASSERT_FALSE(has_error(IRON_ERR_INIT_ON_VALUE));
+}
+
+void test_init_on_binding_emits_E0303(void) {
+    /* #2494: `p.init(2)` on a value that exists wrote the fields without releasing what they held. */
+    parse_and_resolve(
+        "object P {\n"
+        "  var x: Int\n"
+        "  var name: String\n"
+        "  init(v: Int) { self.x = v  self.name = \"a\" }\n"
+        "  init named(v: Int) { self.x = v + 1  self.name = \"b\" }\n"
+        "}\n"
+        "func main() { var p = P(1)  p.init(2) }\n"
+    );
+    TEST_ASSERT_EQUAL_INT(1, count_errors(IRON_ERR_INIT_ON_VALUE));
+    TEST_ASSERT_TRUE(has_error_msg_substring("init of 'P' makes a new 'P'"));
+}
+
+void test_named_init_on_binding_emits_E0303(void) {
+    /* A named init called on a value is the same call. */
+    parse_and_resolve(
+        "object P {\n"
+        "  var x: Int\n"
+        "  var name: String\n"
+        "  init(v: Int) { self.x = v  self.name = \"a\" }\n"
+        "  init named(v: Int) { self.x = v + 1  self.name = \"b\" }\n"
+        "}\n"
+        "func main() { var p = P(1)  p.named(2) }\n"
+    );
+    TEST_ASSERT_EQUAL_INT(1, count_errors(IRON_ERR_INIT_ON_VALUE));
+    TEST_ASSERT_TRUE(has_error_msg_substring("init 'P.named' makes a new 'P'"));
+}
+
+void test_self_init_in_method_emits_E0303(void) {
+    /* `self.init(0)` and `self.named(0)` in a method. */
+    parse_and_resolve(
+        "object P {\n"
+        "  var x: Int\n"
+        "  var name: String\n"
+        "  init(v: Int) { self.x = v  self.name = \"a\" }\n"
+        "  init named(v: Int) { self.x = v + 1  self.name = \"b\" }\n"
+        "  func reset() { self.init(0) }\n"
+        "  func again() { self.named(0) }\n"
+        "}\n"
+        "func main() {}\n"
+    );
+    TEST_ASSERT_EQUAL_INT(2, count_errors(IRON_ERR_INIT_ON_VALUE));
+    /* A method cannot assign `self`: the help names what it can do. */
+    TEST_ASSERT_TRUE(has_error_help_substring("assign the fields of `self`"));
+}
+
+void test_init_on_places_emits_E0303(void) {
+    /* An element, a field, the result of a call, a heap and a shared object, a narrowed optional, a var parameter, a captured variable. */
+    parse_and_resolve(
+        "object P {\n"
+        "  var x: Int\n"
+        "  var name: String\n"
+        "  init(v: Int) { self.x = v  self.name = \"a\" }\n"
+        "  init named(v: Int) { self.x = v + 1  self.name = \"b\" }\n"
+        "}\n"
+        "object W { var p: P  init() { self.p = P(1) }  func f() { self.p.init(2) } }\n"
+        "func mk() -> P { return P(1) }\n"
+        "func g(var q: P) { q.init(3) }\n"
+        "func main() {\n"
+        "  var xs: [P] = [P(1)]\n"
+        "  xs[0].init(2)\n"
+        "  mk().named(3)\n"
+        "  var h = heap P(3)\n"
+        "  h.init(4)\n"
+        "  free h\n"
+        "  val s = shared P(3)\n"
+        "  s.named(5)\n"
+        "  var o: P? = P(3)\n"
+        "  if o != null { o.init(6) }\n"
+        "  var c = P(1)\n"
+        "  val f = func() { c.init(7) }\n"
+        "  f()\n"
+        "}\n"
+    );
+    TEST_ASSERT_EQUAL_INT(8, count_errors(IRON_ERR_INIT_ON_VALUE));
+}
+
+void test_init_on_value_spelled_on_type_emits_E0303(void) {
+    /* `P.init(p, 2)` was taken as `p.init(2)`. */
+    parse_and_resolve(
+        "object P {\n"
+        "  var x: Int\n"
+        "  var name: String\n"
+        "  init(v: Int) { self.x = v  self.name = \"a\" }\n"
+        "  init named(v: Int) { self.x = v + 1  self.name = \"b\" }\n"
+        "}\n"
+        "func main() { var p = P(1)  P.init(p, 2)  val q = P.init(P(1), 2) }\n"
+    );
+    TEST_ASSERT_EQUAL_INT(2, count_errors(IRON_ERR_INIT_ON_VALUE));
+}
+
+void test_init_on_other_value_in_init_emits_E0303(void) {
+    /* In an init body, on a value other than `self` (`self.init()` there is E0251). */
+    parse_and_resolve(
+        "object P {\n"
+        "  var x: Int\n"
+        "  var name: String\n"
+        "  init(v: Int) { self.x = v  self.name = \"a\" }\n"
+        "  init named(v: Int) { self.x = v + 1  self.name = \"b\" }\n"
+        "}\n"
+        "object W {\n"
+        "  var p: P\n"
+        "  init() { self.p = P(1)  self.p.init(2) }\n"
+        "  init z(var o: W) { self.p = P(1)  o.init() }\n"
+        "}\n"
+        "func main() {}\n"
+    );
+    TEST_ASSERT_EQUAL_INT(2, count_errors(IRON_ERR_INIT_ON_VALUE));
+    TEST_ASSERT_FALSE(has_error(IRON_ERR_INIT_DELEGATION));
+}
+
+void test_init_on_value_result_has_no_type(void) {
+    /* The rejected call has no value to go on with: one error. */
+    parse_and_resolve(
+        "object P {\n"
+        "  var x: Int\n"
+        "  var name: String\n"
+        "  init(v: Int) { self.x = v  self.name = \"a\" }\n"
+        "  init named(v: Int) { self.x = v + 1  self.name = \"b\" }\n"
+        "}\n"
+        "func main() { var p = P(1)  val q = p.init(2)  println(\"{q.x}\") }\n"
+    );
+    TEST_ASSERT_EQUAL_INT(1, count_errors(IRON_ERR_INIT_ON_VALUE));
+    TEST_ASSERT_EQUAL_INT(1, g_diags.error_count);
+}
+
+void test_init_through_type_ok(void) {
+    /* `P.init(1)`, `P.named(1)`, `Self.named(1)` in a method, and assignment, make a new value. */
+    parse_and_resolve(
+        "object P {\n"
+        "  var x: Int\n"
+        "  var name: String\n"
+        "  init(v: Int) { self.x = v  self.name = \"a\" }\n"
+        "  init named(v: Int) { self.x = v + 1  self.name = \"b\" }\n"
+        "  func fresh() -> P { return Self.named(1) }\n"
+        "}\n"
+        "object W { var p: P  init() { self.p = P.init(1) }  func reset() { self.p = P.named(2) } }\n"
+        "func main() { var p = P.init(1)  p = P.named(2)  p = P(3)  var w = W()  w.reset()  println(\"{p.fresh().x}\") }\n"
+    );
+    TEST_ASSERT_FALSE(has_error(IRON_ERR_INIT_ON_VALUE));
+    TEST_ASSERT_EQUAL_INT(0, g_diags.error_count);
 }
 
 void test_method_call_Type_args_not_delegation(void) {
@@ -4211,6 +4378,15 @@ int main(void) {
     RUN_TEST(test_init_delegation_to_named_emits_E0251);
     RUN_TEST(test_init_delegation_via_self_init_emits_E0251);
     RUN_TEST(test_method_call_Type_args_not_delegation);
+    /* #2494: an init is not called on a value that exists (E0303). */
+    RUN_TEST(test_init_on_binding_emits_E0303);
+    RUN_TEST(test_named_init_on_binding_emits_E0303);
+    RUN_TEST(test_self_init_in_method_emits_E0303);
+    RUN_TEST(test_init_on_places_emits_E0303);
+    RUN_TEST(test_init_on_value_spelled_on_type_emits_E0303);
+    RUN_TEST(test_init_on_other_value_in_init_emits_E0303);
+    RUN_TEST(test_init_on_value_result_has_no_type);
+    RUN_TEST(test_init_through_type_ok);
 
     /* Phase 85 INIT Plan 85-02 Task 2: call-site dispatch + INIT-16 regression. */
     RUN_TEST(test_construct_dispatches_to_anonymous_init);

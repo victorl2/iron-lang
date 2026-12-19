@@ -1,0 +1,25 @@
+// expect: E0303 every build
+// A named init called on an element of a list, to bring the element back
+// to its opening state. It is the same call: `Quote.flat(...)` makes a new
+// quote, which is assigned to the element (#2494).
+object Quote {
+    var bid: Int
+    var ask: Int
+    var venue: String
+    init(bid: Int, ask: Int) {
+        self.bid = bid
+        self.ask = ask
+        self.venue = "the venue of the quote {bid} / {ask}"
+    }
+    init flat(px: Int) {
+        self.bid = px
+        self.ask = px
+        self.venue = "no venue, flat at {px}"
+    }
+}
+
+func main() {
+    var book: [Quote] = [Quote(99, 101), Quote(98, 102)]
+    book[1].flat(100)
+    println("{book[1].bid} {book[1].ask} {book[1].venue}")
+}

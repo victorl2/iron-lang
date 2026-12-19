@@ -1,0 +1,36 @@
+// expect: E0303 every build
+// `reset` runs the init on the object it is called on. A method on the
+// position the wallet held, still running when `reset` is called, would
+// go on with the bytes of a position that is no longer there. A method
+// assigns the fields it resets (#2494).
+object Position {
+    var lots: Int
+    var name: String
+    init(lots: Int) {
+        self.lots = lots
+        self.name = "position of {lots} lots, long enough for the heap"
+    }
+}
+
+object Wallet {
+    var p: Position?
+    var fills: [Int]
+    init(lots: Int) {
+        self.fills = []
+        if lots > 0 {
+            self.p = Position(lots)
+        } else {
+            self.p = null
+        }
+    }
+    func reset() {
+        self.init(0)
+    }
+}
+
+func main() {
+    var w = Wallet(3)
+    w.fills.push(1)
+    w.reset()
+    println("{w.p == null} {w.fills.len()}")
+}
