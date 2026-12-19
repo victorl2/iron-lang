@@ -2894,7 +2894,15 @@ def area_values(g):
              to a `val` that calls it (`wrapped`), by its name (`direct`),
              or `veach2(f)` hands it on through a `val` bound to `veach`
              (`relay`); the function given is named, a `val` bound to a
-             named function, a `val` bound to a lambda, or a lambda
+             named function, a `val` bound to a lambda, or a lambda.
+             Who loops and who calls is the `route` (#2372): the function
+             itself (no tag); the loop hands the value to a method that
+             calls it (`handed`) or to an `init` that does (`inithanded`);
+             the loop is in an `init` (`init`); a static method hands the
+             value on to `veach` (`staticrelay`); and, for a list in a
+             field, a method hands it on to the method of its receiver
+             that loops (`selfrelay`), or to the method of a field of its
+             receiver that does (`fieldrelay`)
 
     Every break aborts at the list's run-time check. Near misses
     (`g.safe`), which are exact: the change is of the other list
@@ -2912,6 +2920,7 @@ def area_values(g):
         g.tops.append('object VBag {\n    var xs: [Int]\n    var quiet: [Int]\n    init() {\n'
                       '        self.xs = [1, 2, 3]\n        self.quiet = [4, 5, 6]\n    }\n}\n'
                       'var vbag = VBag()')
+    bag_at = len(g.tops) - 1
     g.tops.append('func veat(n: Int) {\n}')
     g.tops.append('func vrun(f: func() -> Void) {\n    f()\n}')
     g.tops.append('func vkeep(f: func() -> Void) {\n}')
@@ -2931,18 +2940,68 @@ def area_values(g):
         if relay == 'direct' and given in ('named', 'lambda'):
             given = g.pick('val', 'lam')
         near = g.pick(None, None, None, 'other', 'unrun', 'outside')
+        # Who loops and who calls (#2372). Drawn from a copy of the stream,
+        # so the other draws of a seed are the ones they were before.
+        side = random.Random()
+        side.setstate(g.rng.getstate())
+        route = side.choice(('func', 'func', 'func', 'func', 'handed', 'inithanded', 'init',
+                             'staticrelay', 'selfrelay', 'fieldrelay'))
+        if relay == 'relay':
+            route = 'func'
+        if route in ('selfrelay', 'fieldrelay') and place != 'field':
+            route = 'handed'
+        if route == 'fieldrelay':
+            items, quiet = 'vwrap.inner.xs', 'vwrap.inner.quiet'
         g.tag(where, place, op, relay, given, near or 'breaks')
+        if route != 'func':
+            g.tag(route)
         bind = {'bound': '    val g = f\n', 'relay': '    val g = f\n',
                 'wrapped': '    val g = func(x: Int) {\n        f(x)\n    }\n', 'direct': ''}[relay]
         name = 'f' if relay == 'direct' else 'g'
+        over = 'self.xs' if route in ('selfrelay', 'fieldrelay') else items
+        call = {'handed': f'vrn.run({name})',
+                'inithanded': f'val vk2 = VK2({name})\n        veat(vk2.n)'}.get(route, f'{name}(x)')
+        if route == 'handed':
+            g.tops.append('object VRn {\n    var n: Int\n    init() {\n        self.n = 0\n    }\n'
+                          '    func run(k: func(Int) -> Void) {\n        k(0)\n    }\n}\n'
+                          'var vrn = VRn()')
+        elif route == 'inithanded':
+            g.tops.append('object VK2 {\n    var n: Int\n    init(k: func(Int) -> Void) {\n'
+                          '        self.n = 0\n        k(0)\n    }\n}')
         if near == 'unrun':
-            loop = f'    for x in {items} {{\n        veat(x)\n    }}'
+            loop = f'    for x in {over} {{\n        veat(x)\n    }}'
         elif near == 'outside':
-            loop = f'    for x in {items} {{\n        veat(x)\n    }}\n    {name}(0)'
+            loop = f'    for x in {over} {{\n        veat(x)\n    }}\n    {name}(0)'
         else:
-            loop = f'    for x in {items} {{\n        {name}(x)\n    }}'
-        g.tops.append('func veach(f: func(Int) -> Void) {\n' + bind + loop + '\n}')
+            loop = f'    for x in {over} {{\n        {call}\n    }}'
         run = 'veach'
+        if route in ('selfrelay', 'fieldrelay'):
+            # the loop is in a method of the object that has the list
+            walk = '\n'.join(ind(x) for x in
+                             ('func walk(f: func(Int) -> Void) {\n' + bind + loop + '\n}').split('\n'))
+            relayed = ('    func over(f: func(Int) -> Void) {\n        self.walk(f)\n    }\n'
+                       if route == 'selfrelay' else '')
+            g.tops[bag_at] = ('object VBag {\n    var xs: [Int]\n    var quiet: [Int]\n    init() {\n'
+                              '        self.xs = [1, 2, 3]\n        self.quiet = [4, 5, 6]\n    }\n'
+                              + walk + '\n' + relayed + '}\nvar vbag = VBag()')
+            run = 'vbag.over'
+            if route == 'fieldrelay':
+                g.tops.append('object VWrap {\n    var inner: VBag\n    init() {\n'
+                              '        self.inner = VBag()\n    }\n'
+                              '    func over(f: func(Int) -> Void) {\n        self.inner.walk(f)\n    }\n}\n'
+                              'var vwrap = VWrap()')
+                run = 'vwrap.over'
+        elif route == 'init':
+            body = '\n'.join(ind(x) for x in ('    self.n = 0\n' + bind + loop).split('\n'))
+            g.tops.append('object VK {\n    var n: Int\n    init(f: func(Int) -> Void) {\n'
+                          + body + '\n    }\n}')
+            run = 'val vk = VK'
+        else:
+            g.tops.append('func veach(f: func(Int) -> Void) {\n' + bind + loop + '\n}')
+        if route == 'staticrelay':
+            g.tops.append('object VS {\n    var n: Int\n    init() {\n        self.n = 0\n    }\n'
+                          '    static func over(f: func(Int) -> Void) {\n        veach(f)\n    }\n}')
+            run = 'VS.over'
         if relay == 'relay':
             g.tops.append('func veach2(f: func(Int) -> Void) {\n    val h = veach\n    h(f)\n}')
             run = 'veach2'

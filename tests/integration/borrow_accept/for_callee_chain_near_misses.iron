@@ -1,0 +1,146 @@
+-- B3 (#2372), accepted: a function value handed on through a method of the
+-- receiver, a method of a field, a static method, an interface method or an
+-- `init` to the loop that runs it, or handed by the loop to a method or an
+-- `init` that calls it. The function changes another list than the one the
+-- loop is over, or it runs after the loop.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object P {
+    var name: String
+    init(i: Int) { self.name = name(i) }
+}
+var g: [P] = [P(1), P(2)]
+var other: [P] = [P(3), P(4)]
+func set_other() { other[0].name = name(5) }
+func pop_other() { if other.len() > 1 { other.pop() } }
+func set_g() { g[1].name = name(6) }
+object Rn {
+    var n: Int
+    init() { self.n = 0 }
+    func run(k: func() -> Void) { k() }
+}
+var rn = Rn()
+object K2 {
+    var n: Int
+    init(k: func() -> Void) {
+        self.n = 1
+        k()
+    }
+}
+object H {
+    var xs: [P]
+    var ys: [P]
+    init() {
+        self.xs = [P(1), P(2)]
+        self.ys = [P(3), P(4)]
+    }
+    func walk(f: func() -> Void) -> Int {
+        var total = 0
+        for s in self.xs {
+            f()
+            total += s.name.len()
+        }
+        return total
+    }
+    func over(f: func() -> Void) -> Int { return self.walk(f) }
+    func then(f: func() -> Void) -> Int {
+        var total = 0
+        for s in self.xs {
+            total += s.name.len()
+        }
+        self.late(f)
+        return total
+    }
+    func late(f: func() -> Void) { f() }
+    func handed(f: func() -> Void) -> Int {
+        var total = 0
+        for s in self.xs {
+            rn.run(f)
+            val k = K2(f)
+            total += s.name.len() + k.n
+        }
+        return total
+    }
+}
+var h = H()
+var h2 = H()
+func set_ys() { h.ys[1].name = name(7) }
+func set_xs() { h.xs[1].name = name(8) }
+func set_h2() { h2.xs[1].name = name(9) }
+object W {
+    var inner: H
+    init() { self.inner = H() }
+    func over(f: func() -> Void) -> Int { return self.inner.walk(f) }
+}
+var w = W()
+object M {
+    var n: Int
+    init() { self.n = 0 }
+    func walk(v: View[P], f: func() -> Void) -> Int {
+        var total = 0
+        for s in v {
+            f()
+            total += s.name.len()
+        }
+        return total
+    }
+    static func each(v: View[P], f: func() -> Void) -> Int {
+        var total = 0
+        for s in v {
+            f()
+            total += s.name.len()
+        }
+        return total
+    }
+    static func relay(v: View[P], f: func() -> Void) -> Int { return M.each(v.slice(0, 2), f) }
+}
+var m = M()
+func relay(v: View[P], f: func() -> Void) -> Int { return m.walk(v, f) }
+interface Runner {
+    func over(v: View[P], f: func() -> Void) -> Int
+}
+object X impl Runner {
+    var n: Int
+    init() { self.n = 0 }
+    func over(v: View[P], f: func() -> Void) -> Int {
+        var total = 0
+        for s in v {
+            f()
+            total += s.name.len()
+        }
+        return total
+    }
+}
+object K {
+    var n: Int
+    init(v: View[P], f: func() -> Void) {
+        self.n = 0
+        for s in v {
+            f()
+            self.n += s.name.len()
+        }
+    }
+}
+//iron:borrow
+func main() {
+    -- another list of the same receiver, and the list of another object
+    println("{h.over(set_ys)}")
+    println("{h.over(set_h2)}")
+    println("{h.over(func() { h.ys[0].name = name(10) })}")
+    -- after the loop
+    println("{h.then(set_xs)}")
+    -- handed by the loop to a method and to an `init`
+    println("{h.handed(set_ys)}")
+    -- through a method of a field: the list of another object
+    println("{w.over(set_xs)}")
+    -- a view parameter of a method, of a static method, through a function
+    println("{m.walk(g.view(), set_other)}")
+    println("{M.relay(g.view(), pop_other)}")
+    println("{relay(g.view(), set_other)}")
+    println("{relay(other.view(), set_g)}")
+    -- through an interface, and in an `init`
+    var r: Runner = X()
+    println("{r.over(g.view(), set_other)}")
+    val k = K(g.view(), set_other)
+    println("{k.n}")
+    println("{g.len()} {other.len()} {h.xs[1].name.len()} {h.ys[1].name.len()}")
+}

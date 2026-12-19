@@ -1,0 +1,24 @@
+-- B3 (#2372): a method hands the function it is given to another method of
+-- its receiver, which loops over a list of the receiver and calls it. The
+-- function takes an element off that list. Without the rule the pin of the
+-- loop stops it.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object P {
+    var name: String
+    init(i: Int) { self.name = name(i) }
+}
+object H {
+    var xs: [P]
+    init() { self.xs = [P(1), P(2)] }
+    func walk(f: func() -> Void) {
+        for s in self.xs {
+            f()
+            println(s.name.upper())
+        }
+    }
+    func over(f: func() -> Void) { self.walk(f) }
+}
+var h = H()
+func change() { h.xs.pop() }
+//iron:borrow
+func main() { h.over(change) }

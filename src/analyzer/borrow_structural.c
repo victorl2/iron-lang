@@ -2252,23 +2252,27 @@ static void callee_text(const Iron_Node *d, char *buf, size_t size) {
  * that parameter (Loops), named as the callee names them:
  *
  *   - a parameter it iterates: a list, a map or a set, an array of fixed
- *     size or a bounded vector whose elements own memory, a view. The
- *     caller's argument says which list that is;
+ *     size or a bounded vector whose elements own memory, a view, a
+ *     `shared` list. The caller's argument says which list that is;
  *   - a list, map or set under its receiver (`self.rows`,
- *     `self.a.rows[i].cells`): the caller's receiver says where it is;
+ *     `self.a.rows[i].cells`) or under a `var` parameter (`o.rows`): the
+ *     caller's receiver or argument says where it is. A parameter that is
+ *     not `var` is the caller's value lent for the call, which a change of
+ *     it under the call is reported for already, or a copy;
  *   - a global, which the caller names as the callee does (#1725).
  *
- * The function is called by the callee itself (`f()`), or by what the
- * callee hands it to when that calls it (its summary's `calls`): a
- * function, a method of an object or of an interface (every
- * implementation), an `init`. The loops of the one it is handed to are
- * running too, and are loops of this callee when it can name them: over an
- * argument it gave (its own parameter, or a view or a slice of one; a list
- * under its receiver; a global), under the receiver it called the method
- * on, or over a global. Every function the value reaches is read once,
- * however long the chain, and a chain that comes back to a function ends
- * when nothing new is found (#2372): a function left out is a loop the
- * caller does not see. */
+ * The function is called by the callee itself (`f()`), by what the callee
+ * hands it to when that calls it (its summary's `calls`): a function, a
+ * method of an object or of an interface (every implementation), an
+ * `init`; or by a lambda the callee gives to one of those, which runs it
+ * (`each(func() { f() })`). The loops of the one it is handed to are
+ * running too, and are loops of this callee where it can name them: over
+ * an argument it gave (its own parameter, or a view or a slice of one; a
+ * list under its receiver or under a `var` parameter; a global), under the
+ * receiver it called the method on, or over a global. Every function the
+ * value reaches is read once, however long the chain, and a chain that
+ * comes back to a function ends when nothing new is found (#2372): a
+ * function left out is a loop the caller does not see. */
 typedef struct {
     Place            place;
     Iron_Span        span;      /* the iterable, in the callee */
@@ -2277,19 +2281,24 @@ typedef struct {
     const Iron_Type *elem;
 } GlobalLoop;
 
-/* A list, a map or a set under the receiver: the path from `self`. */
+#define UNDER_SELF (-1)
+
+/* What a loop is over, from a parameter or from the receiver: the
+ * parameter itself (no path), or a list, a map or a set reached from it by
+ * a path of fields and elements. */
 typedef struct {
+    int              root;      /* index in params[] (the receiver counted), or UNDER_SELF */
     const char      *path[PLACE_MAX];
     int              depth;
     int              stored;    /* as Place.stored, counted in `path` */
+    /* With a path; the argument says what a parameter itself is. */
     bool             is_table;
     bool             fixed;     /* Hold.fixed */
     const Iron_Type *elem;
-} SelfLoop;
+} UnderLoop;
 
 typedef struct {
-    uint64_t    params;   /* bit j: params[j] of the declaration, the receiver counted */
-    SelfLoop   *self;     /* stb_ds */
+    UnderLoop  *under;    /* stb_ds */
     GlobalLoop *globals;  /* stb_ds */
 } Loops;
 
@@ -2299,7 +2308,7 @@ static _Thread_local LoopsSlot *g_loops;
 
 static void global_loops_forget(void) {
     for (int i = 0; i < (int)hmlen(g_loops); i++) {
-        arrfree(g_loops[i].value->self);
+        arrfree(g_loops[i].value->under);
         arrfree(g_loops[i].value->globals);
         free(g_loops[i].value);
     }
@@ -2313,13 +2322,26 @@ static bool place_is_global(const Place *p) {
                  (d->kind == IRON_NODE_VAL_DECL && ((const Iron_ValDecl *)d)->is_global));
 }
 
-/* `self.f`, `self.a.f`, `self.rows[i]`, and `r` in a loop over
- * `self.rows`: a list or a table stored in place under the receiver. */
-static bool is_self_field(const Iron_Node *decl, const Iron_Node *e) {
-    Place p;
-    if (decl->kind != IRON_NODE_METHOD_DECL || ((const Iron_MethodDecl *)decl)->is_static || !e)
-        return false;
-    return place_of(e, &p) && p.depth > 0 && strcmp(p.root_name, "self") == 0;
+static bool has_own_self(const Iron_Node *decl) {
+    return decl->kind == IRON_NODE_METHOD_DECL && !((const Iron_MethodDecl *)decl)->is_static;
+}
+
+/* `self`, in a method that has a receiver. */
+static bool is_own_self(const Iron_Node *decl, const Iron_Node *e) {
+    return has_own_self(decl) && e && e->kind == IRON_NODE_IDENT && ((const Iron_Ident *)e)->name &&
+           strcmp(((const Iron_Ident *)e)->name, "self") == 0;
+}
+
+/* The index in the declaration's params[] (the receiver counted) of the
+ * parameter declared by `node`, or -1. */
+static int param_slot(const Iron_Node *decl, const Iron_Node *node) {
+    Iron_Node **params = decl->kind == IRON_NODE_FUNC_DECL ? ((const Iron_FuncDecl *)decl)->params
+                                                           : ((const Iron_MethodDecl *)decl)->params;
+    int count = decl->kind == IRON_NODE_FUNC_DECL ? ((const Iron_FuncDecl *)decl)->param_count
+                                                  : ((const Iron_MethodDecl *)decl)->param_count;
+    for (int i = 0; node && i < count; i++)
+        if (params[i] == node) return i;
+    return -1;
 }
 
 /* The index in the declaration's params[] (the receiver counted) of the
@@ -2338,17 +2360,11 @@ static int param_index(const Iron_Node *decl, const Iron_Node *ident) {
     if (!ident || ident->kind != IRON_NODE_IDENT) return -1;
     const Iron_Symbol *sym = ((const Iron_Ident *)ident)->resolved_sym;
     if (!sym || !sym->decl_node || sym->decl_node->kind != IRON_NODE_PARAM) return -1;
-    Iron_Node **params = decl->kind == IRON_NODE_FUNC_DECL ? ((const Iron_FuncDecl *)decl)->params
-                                                           : ((const Iron_MethodDecl *)decl)->params;
-    int count = decl->kind == IRON_NODE_FUNC_DECL ? ((const Iron_FuncDecl *)decl)->param_count
-                                                  : ((const Iron_MethodDecl *)decl)->param_count;
-    for (int i = 0; i < count && i < 64; i++)
-        if (params[i] == sym->decl_node) return i;
-    return -1;
+    return param_slot(decl, sym->decl_node);
 }
 
-/* Is the iterable of a loop of a method, under its receiver, an array of
- * fixed size or a bounded vector, or a view of one (Hold.fixed)? */
+/* Is the iterable of a loop an array of fixed size or a bounded vector, or
+ * a view of one (Hold.fixed)? */
 static bool self_loop_fixed(const Iron_Node *own) {
     const Iron_Type *t = expr_type(own);
     bool fixed = false;
@@ -2356,14 +2372,22 @@ static bool self_loop_fixed(const Iron_Node *own) {
     return is_owning_fixed(t);
 }
 
-/* The place a loop of a method over `own`, under its receiver, holds where
- * the method is called on `receiver`: the receiver's place and the path
- * from `self` to the list. Not under a receiver that is a handle, unless it
- * is the caller's own `self` (`own_self`), which is the same object for the
- * whole call. */
-static bool self_loop_place(const Iron_Node *receiver, const SelfLoop *own, bool own_self,
-                            Place *out) {
-    if ((!own_self && is_handle(expr_type(receiver))) || !place_of(receiver, out) ||
+/* An argument as the call writes it: the place given for a `var`
+ * parameter is the operand of the address the call takes. */
+static const Iron_Node *given_place(const Iron_Node *arg) {
+    if (arg && arg->kind == IRON_NODE_UNARY &&
+        ((const Iron_UnaryExpr *)arg)->op == (Iron_OpKind)IRON_OP_IMPLICIT_ADDRESS)
+        return ((const Iron_UnaryExpr *)arg)->operand;
+    return arg;
+}
+
+/* The place a loop of a callee over `own`, a path from its receiver or from
+ * a `var` parameter, holds where the callee is given `base` for that: the
+ * place of `base` and the path. Not under a handle, which may be pointed
+ * elsewhere meanwhile, unless it is the caller's own `self` (`own_self`),
+ * which is the same object for the whole call. */
+static bool under_place(const Iron_Node *base, const UnderLoop *own, bool own_self, Place *out) {
+    if ((!own_self && is_handle(expr_type(base))) || !place_of(base, out) ||
         out->depth + own->depth > PLACE_MAX)
         return false;
     if (own->stored > 0) out->stored = out->depth + own->stored;
@@ -2386,6 +2410,19 @@ static bool global_loop_of(const Iron_Node *e, GlobalLoop *out) {
         out->fixed = fixed;
         return true;
     }
+    /* A global `shared` list, by its name: the list in its handle, as a
+     * call that is given it holds it (arg_loop_hold). */
+    const Iron_Type *items = e && e->kind == IRON_NODE_IDENT ? rc_list_items(t) : NULL;
+    if (items && is_growable_list(items)) {
+        if (!place_of(e, &out->place) || !place_is_global(&out->place) ||
+            out->place.depth >= PLACE_MAX)
+            return false;
+        out->place.path[out->place.depth++] = "items";
+        out->place.root_is_list_handle = true;
+        out->span = e->span;
+        out->elem = reached(items)->array.elem;
+        return true;
+    }
     bool table = is_table(t);
     /* An array of fixed size or a bounded vector whose elements own memory
      * is read in place too (start_for). */
@@ -2402,24 +2439,44 @@ static bool global_loop_of(const Iron_Node *e, GlobalLoop *out) {
     return true;
 }
 
-/* What a loop over `e` in `decl` iterates, as `decl` names it: at most one
- * of a parameter, a place under the receiver and a global. The same for an
- * argument `decl` gives for a parameter its callee iterates. */
+/* The place `p`, in `decl`, as a path from the receiver of `decl` or from
+ * one of its `var` parameters: `out->root`, `path`, `depth`, `stored`. */
+static bool under_of_place(const Iron_Node *decl, const Place *p, UnderLoop *out) {
+    if (p->depth == 0) return false;
+    if (has_own_self(decl) && strcmp(p->root_name, "self") == 0) {
+        out->root = UNDER_SELF;
+    } else {
+        const Iron_Node *d = p->root ? p->root->decl_node : NULL;
+        if (!d || d->kind != IRON_NODE_PARAM || !((const Iron_Param *)d)->is_var || p->root_is_handle)
+            return false;
+        out->root = param_slot(decl, d);
+        if (out->root < 0) return false;
+    }
+    out->depth = p->depth;
+    out->stored = p->stored;
+    for (int i = 0; i < p->depth; i++) out->path[i] = p->path[i];
+    return true;
+}
+
+/* What a loop over `e` in `decl` iterates, as `decl` names it: a parameter
+ * or a place under the receiver or a `var` parameter, or a global. The
+ * same for an argument `decl` gives for a parameter its callee iterates. */
 typedef struct {
-    int        param;      /* index in params[], or -1 */
-    bool       has_self;
-    SelfLoop   self;
+    bool       has_under;
+    UnderLoop  under;
     GlobalLoop global;     /* no root: not a global */
 } LoopSite;
 
 static void loop_site(const Iron_Node *decl, const Iron_Node *e, LoopSite *out) {
     memset(out, 0, sizeof(*out));
-    out->param = -1;
     const Iron_Type *t = e ? expr_type(e) : NULL;
     if (!t) return;
     /* An array of fixed size or a bounded vector whose elements own memory
      * is held as a list is, for its elements (#2261). */
     bool list = is_growable_list(t) || is_table(t) || is_owning_fixed(t);
+    /* A `shared` list by its name: the list in its handle. */
+    const Iron_Type *items = e->kind == IRON_NODE_IDENT ? rc_list_items(t) : NULL;
+    if (items && is_growable_list(items)) list = true;
     /* A loop over a view: over what it is a view of. */
     const Iron_Node *over = e;
     if (is_view(t)) {
@@ -2428,29 +2485,29 @@ static void loop_site(const Iron_Node *decl, const Iron_Node *e, LoopSite *out) 
         list = over && (!fixed || gives_back(t->view.elem, 0));
     }
     if (!list) return;
-    out->param = param_index(decl, over);
+    int at = param_index(decl, over);
     Place p;
-    if (is_self_field(decl, e) && place_of(e, &p)) {
-        out->has_self = true;
-        out->self.depth = p.depth;
-        out->self.stored = p.stored;
-        for (int i = 0; i < p.depth; i++) out->self.path[i] = p.path[i];
-        out->self.is_table = is_table(t);
-        out->self.elem = out->self.is_table ? NULL : loop_elem(t);
-        out->self.fixed = self_loop_fixed(e);
+    if (at >= 0) {
+        out->has_under = true;
+        out->under.root = at;
+    } else if (place_of(e, &p) && under_of_place(decl, &p, &out->under)) {
+        out->has_under = true;
+        out->under.is_table = is_table(t);
+        out->under.elem = out->under.is_table ? NULL : loop_elem(t);
+        out->under.fixed = self_loop_fixed(e);
     }
     if (!global_loop_of(e, &out->global)) memset(&out->global, 0, sizeof(out->global));
 }
 
-static bool loops_add_self(Loops *l, const SelfLoop *s) {
-    for (int i = 0; i < (int)arrlen(l->self); i++) {
-        const SelfLoop *o = &l->self[i];
-        bool same = o->depth == s->depth && o->is_table == s->is_table && o->fixed == s->fixed &&
-                    o->stored == s->stored;
+static bool loops_add_under(Loops *l, const UnderLoop *s) {
+    for (int i = 0; i < (int)arrlen(l->under); i++) {
+        const UnderLoop *o = &l->under[i];
+        bool same = o->root == s->root && o->depth == s->depth && o->stored == s->stored &&
+                    (s->depth == 0 || (o->is_table == s->is_table && o->fixed == s->fixed));
         for (int k = 0; same && k < s->depth; k++) same = strcmp(o->path[k], s->path[k]) == 0;
         if (same) return false;
     }
-    arrput(l->self, *s);
+    arrput(l->under, *s);
     return true;
 }
 
@@ -2465,11 +2522,7 @@ static bool loops_add_global(Loops *l, const GlobalLoop *g) {
 
 static bool loops_add_site(Loops *l, const LoopSite *s) {
     bool grew = false;
-    if (s->param >= 0 && !((l->params >> s->param) & 1u)) {
-        l->params |= (uint64_t)1 << s->param;
-        grew = true;
-    }
-    if (s->has_self && loops_add_self(l, &s->self)) grew = true;
+    if (s->has_under && loops_add_under(l, &s->under)) grew = true;
     if (s->global.place.root && loops_add_global(l, &s->global)) grew = true;
     return grew;
 }
@@ -2492,8 +2545,9 @@ static void bodies_of(const Iron_BorrowSummaries *table, const Iron_Node *decl,
 typedef struct { const Iron_Node *decl; const Iron_Node *fparam; } LoopWork;
 
 /* `call`, in `decl`, hands the function `decl` was given (the one `into`
- * is about) to `callee` for `fparam`: the loops of `callee` around its
- * calls of `fparam` are loops of `decl`, where it can name them. */
+ * is about) to `callee` for `fparam`, or gives `callee` for `fparam` a
+ * lambda that runs it: the loops of `callee` around its calls of `fparam`
+ * are loops of `decl`, where it can name them. */
 typedef struct {
     const Iron_Node *call;
     const Iron_Node *decl;
@@ -2502,12 +2556,20 @@ typedef struct {
     const Iron_Node *fparam;
 } LoopRelay;
 
+/* A lambda the walk is inside that the callee of `call` runs before it
+ * returns: the one written as its argument `arg`, or (`arg` < 0) one bound
+ * to a `val` that the call names. */
+typedef struct { const Iron_Node *call; int arg; } LoopFrame;
+typedef struct { const Iron_Node *key; LoopFrame value; } LambdaFrame;
+
 typedef struct {
     const Iron_BorrowSummaries *table;
     const Iron_Node  *decl;
     const Iron_Node  *fparam;
     int               nested;    /* lambdas and tasks that run at another time */
     NodeSet          *run_now;   /* lambdas a callee runs before it returns */
+    LambdaFrame      *run_by;    /* such a lambda -> the call that runs it */
+    LoopFrame        *frames;    /* stb_ds: those the walk is inside */
     LoopSite         *active;    /* stb_ds: one per enclosing `for` */
     Loops            *found;
     LoopRelay       **relays;
@@ -2515,15 +2577,60 @@ typedef struct {
     BoundWalk         bound;     /* lambdas bound to a `val`, read where they run */
 } LoopWalk;
 
-static void loops_active(LoopWalk *x) {
+/* The callee of `call` calls what it is given for its argument `i`, and
+ * that runs the function the walk is about. */
+static void loop_relays_add(LoopWalk *x, const Iron_Node *call, const Iron_Node *callee, int i) {
+    const Iron_Node **bodies = NULL;
+    bodies_of(x->table, callee, &bodies);
+    for (int b = 0; b < (int)arrlen(bodies); b++) {
+        Iron_Node **bp, *bbody;
+        int bcount, brecv;
+        decl_params(bodies[b], &bp, &bcount, &brecv, &bbody);
+        if (brecv + i >= bcount || !bp[brecv + i]) continue;
+        bool known = false;
+        for (int k = 0; !known && k < (int)arrlen(*x->relays); k++)
+            known = (*x->relays)[k].call == call && (*x->relays)[k].into == x->found &&
+                    (*x->relays)[k].fparam == bp[brecv + i];
+        if (known) continue;
+        LoopRelay r = { call, x->decl, x->found, bodies[b], bp[brecv + i] };
+        arrput(*x->relays, r);
+        LoopWork w = { bodies[b], bp[brecv + i] };
+        arrput(*x->todo, w);
+    }
+    arrfree(bodies);
+}
+
+/* The function the walk is about is called here: the loops around this
+ * place are running, and so are those of the callees that run the lambdas
+ * this place is in. */
+static void loops_called(LoopWalk *x) {
     for (int i = 0; i < (int)arrlen(x->active); i++) loops_add_site(x->found, &x->active[i]);
+    for (int f = 0; f < (int)arrlen(x->frames); f++) {
+        const LoopFrame *fr = &x->frames[f];
+        const Iron_Node *callee = target_of(x->table, fr->call);
+        if (!effect_decl(callee)) continue;
+        Iron_Node **params, *body, **args;
+        int count, recv, arg_count;
+        const Iron_Node *receiver;
+        decl_params(callee, &params, &count, &recv, &body);
+        call_args(fr->call, &receiver, &args, &arg_count);
+        if (count - recv != arg_count) continue;
+        for (int i = 0; i < arg_count; i++) {
+            if (fr->arg >= 0 ? i != fr->arg : !iron_borrow_bound_lambda(args[i])) continue;
+            if (!param_called(x->table, callee, recv + i)) continue;
+            loop_relays_add(x, fr->call, callee, i);
+        }
+    }
 }
 
 static bool loop_walk_visit(Iron_Visitor *v, Iron_Node *n) {
     LoopWalk *x = (LoopWalk *)v->ctx;
     /* A lambda given to a callee that calls it runs here, inside the
      * loops around that call: `brun(func() { f(x) })` (#1725). */
-    if (n->kind == IRON_NODE_LAMBDA && hmgeti(x->run_now, (const Iron_Node *)n) >= 0) return true;
+    if (n->kind == IRON_NODE_LAMBDA && hmgeti(x->run_now, (const Iron_Node *)n) >= 0) {
+        if (x->nested == 0) arrput(x->frames, hmget(x->run_by, (const Iron_Node *)n));
+        return true;
+    }
     if (n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_SPAWN) { x->nested++; return true; }
     if (x->nested > 0) return true;
     if (n->kind == IRON_NODE_FOR) {
@@ -2536,55 +2643,79 @@ static bool loop_walk_visit(Iron_Visitor *v, Iron_Node *n) {
     if (n->kind != IRON_NODE_CALL && n->kind != IRON_NODE_METHOD_CALL &&
         n->kind != IRON_NODE_CONSTRUCT)
         return true;
+    Iron_Node **args;
+    int arg_count;
+    const Iron_Node *receiver;
+    call_args(n, &receiver, &args, &arg_count);
     lambdas_run_by(x->table, n, &x->run_now);
+    for (int i = 0; i < arg_count; i++) {
+        if (!args[i] || args[i]->kind != IRON_NODE_LAMBDA ||
+            hmgeti(x->run_now, (const Iron_Node *)args[i]) < 0)
+            continue;
+        LoopFrame fr;
+        memset(&fr, 0, sizeof(fr));
+        fr.call = n;
+        fr.arg = i;
+        hmput(x->run_by, (const Iron_Node *)args[i], fr);
+    }
     /* A lambda bound to a `val`, run by this call: read here, inside the
-     * loops around the call, which are what a reading depends on. */
-    bound_lambdas_walk(x->table, n, v, &x->bound, x->active,
-                       (size_t)arrlen(x->active) * sizeof(LoopSite));
+     * loops around the call and the lambdas the call is in, which are what
+     * a reading depends on. */
+    {
+        LoopFrame fr;
+        memset(&fr, 0, sizeof(fr));
+        fr.call = n;
+        fr.arg = -1;
+        arrput(x->frames, fr);
+        size_t sites = (size_t)arrlen(x->active) * sizeof(LoopSite);
+        size_t frames = (size_t)arrlen(x->frames) * sizeof(LoopFrame);
+        char *ctx = malloc(sites + frames);
+        if (ctx) {
+            if (sites) memcpy(ctx, x->active, sites);
+            memcpy(ctx + sites, x->frames, frames);
+            bound_lambdas_walk(x->table, n, v, &x->bound, ctx, sites + frames);
+            free(ctx);
+        }
+        (void)arrpop(x->frames);
+    }
     if (n->kind == IRON_NODE_CALL && is_fparam(((const Iron_CallExpr *)n)->callee, x->fparam))
-        loops_active(x);
+        loops_called(x);
     /* Handed on: `each(xs, f)` in `each2(xs, f)`, `r.run(f)`, `T(f)`. */
     const Iron_Node *callee = target_of(x->table, n);
     if (!effect_decl(callee)) return true;
-    Iron_Node **params, *body, **args;
-    int count, recv, arg_count;
-    const Iron_Node *receiver;
+    Iron_Node **params, *body;
+    int count, recv;
     decl_params(callee, &params, &count, &recv, &body);
-    call_args(n, &receiver, &args, &arg_count);
     if (count - recv != arg_count) return true;
     for (int i = 0; i < arg_count; i++) {
         if (!is_fparam(args[i], x->fparam)) continue;
         if (!param_called(x->table, callee, recv + i)) continue;
-        loops_active(x);
-        const Iron_Node **bodies = NULL;
-        bodies_of(x->table, callee, &bodies);
-        for (int b = 0; b < (int)arrlen(bodies); b++) {
-            Iron_Node **bp, *bbody;
-            int bcount, brecv;
-            decl_params(bodies[b], &bp, &bcount, &brecv, &bbody);
-            if (brecv + i >= bcount || !bp[brecv + i]) continue;
-            LoopRelay r = { n, x->decl, x->found, bodies[b], bp[brecv + i] };
-            arrput(*x->relays, r);
-            LoopWork w = { bodies[b], bp[brecv + i] };
-            arrput(*x->todo, w);
-        }
-        arrfree(bodies);
+        loops_called(x);
+        loop_relays_add(x, n, callee, i);
     }
     return true;
 }
 
 static void loop_walk_leave(Iron_Visitor *v, Iron_Node *n) {
     LoopWalk *x = (LoopWalk *)v->ctx;
-    if (n->kind == IRON_NODE_LAMBDA && hmgeti(x->run_now, (const Iron_Node *)n) >= 0) return;
+    if (n->kind == IRON_NODE_LAMBDA && hmgeti(x->run_now, (const Iron_Node *)n) >= 0) {
+        if (x->nested == 0 && arrlen(x->frames) > 0) (void)arrpop(x->frames);
+        return;
+    }
     if (n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_SPAWN) x->nested--;
     else if (n->kind == IRON_NODE_FOR && x->nested == 0 && arrlen(x->active) > 0)
         (void)arrpop(x->active);
 }
 
-static bool is_own_self(const Iron_Node *decl, const Iron_Node *e) {
-    return decl->kind == IRON_NODE_METHOD_DECL && !((const Iron_MethodDecl *)decl)->is_static &&
-           e && e->kind == IRON_NODE_IDENT && ((const Iron_Ident *)e)->name &&
-           strcmp(((const Iron_Ident *)e)->name, "self") == 0;
+/* What the callee of `call` is given for the root of one of its loops: the
+ * receiver, or the argument for that parameter. `recv` is the callee's. */
+static const Iron_Node *loop_base(const Iron_Node *call, const UnderLoop *own, int recv) {
+    Iron_Node **args;
+    int arg_count;
+    const Iron_Node *receiver;
+    call_args(call, &receiver, &args, &arg_count);
+    if (own->root == UNDER_SELF || own->root < recv) return receiver;
+    return own->root - recv < arg_count ? given_place(args[own->root - recv]) : NULL;
 }
 
 /* Gives `r->into` what the callee's loops are in the function that makes
@@ -2593,38 +2724,33 @@ static bool loop_relay(const LoopRelay *r) {
     ptrdiff_t at = hmgeti(g_loops, r->fparam);
     if (at < 0) return false;
     const Loops *theirs = g_loops[at].value;
-    Iron_Node **params, *body, **args;
-    int count, recv, arg_count;
-    const Iron_Node *receiver;
+    Iron_Node **params, *body;
+    int count, recv;
     decl_params(r->callee, &params, &count, &recv, &body);
-    call_args(r->call, &receiver, &args, &arg_count);
     bool grew = false;
-    /* A parameter it iterates: the argument given for it. */
-    for (int j = 0; theirs->params && j < count && j < 64; j++) {
-        if (!((theirs->params >> j) & 1u)) continue;
-        const Iron_Node *a = j < recv ? receiver : j - recv < arg_count ? args[j - recv] : NULL;
-        LoopSite s;
-        loop_site(r->decl, a, &s);
-        if (loops_add_site(r->into, &s)) grew = true;
-    }
-    /* A list under its receiver: under the receiver of the call. */
-    for (int k = 0; receiver && k < (int)arrlen(theirs->self); k++) {
-        const SelfLoop *own = &theirs->self[k];
-        bool own_self = is_own_self(r->decl, receiver);
+    for (int k = 0; k < (int)arrlen(theirs->under); k++) {
+        const UnderLoop *own = &theirs->under[k];
+        const Iron_Node *base = loop_base(r->call, own, recv);
+        if (!base) continue;
+        if (own->depth == 0) {
+            /* A parameter it iterates: the argument given for it. */
+            LoopSite s;
+            loop_site(r->decl, base, &s);
+            if (loops_add_site(r->into, &s)) grew = true;
+            continue;
+        }
+        /* A list under its receiver or a `var` parameter: under what the
+         * call gives for that. */
         Place p;
-        if (!self_loop_place(receiver, own, own_self, &p)) continue;
-        if (r->decl->kind == IRON_NODE_METHOD_DECL && !((const Iron_MethodDecl *)r->decl)->is_static &&
-            strcmp(p.root_name, "self") == 0 && p.depth > 0) {
-            SelfLoop mine = *own;
-            mine.depth = p.depth;
-            mine.stored = p.stored;
-            for (int i = 0; i < p.depth; i++) mine.path[i] = p.path[i];
-            if (loops_add_self(r->into, &mine)) grew = true;
+        if (!under_place(base, own, is_own_self(r->decl, base), &p)) continue;
+        UnderLoop mine = *own;
+        if (under_of_place(r->decl, &p, &mine)) {
+            if (loops_add_under(r->into, &mine)) grew = true;
         } else if (place_is_global(&p)) {
             GlobalLoop g;
             memset(&g, 0, sizeof(g));
             g.place = p;
-            g.span = receiver->span;
+            g.span = base->span;
             g.is_table = own->is_table;
             g.elem = own->elem;
             g.fixed = own->fixed;
@@ -2659,11 +2785,20 @@ static const Loops *loops_during(const Iron_BorrowSummaries *table, const Iron_N
         int wcount, wrecv;
         decl_params(w.decl, &wp, &wcount, &wrecv, &wbody);
         if (!wbody) continue;
-        LoopWalk x = { table, w.decl, w.fparam, 0, NULL, NULL, l, &relays, &todo, { NULL, NULL } };
+        LoopWalk x;
+        memset(&x, 0, sizeof(x));
+        x.table = table;
+        x.decl = w.decl;
+        x.fparam = w.fparam;
+        x.found = l;
+        x.relays = &relays;
+        x.todo = &todo;
         Iron_Visitor v = { &x, loop_walk_visit, loop_walk_leave };
         iron_ast_walk(wbody, &v);
         bound_free(&x.bound);
         arrfree(x.active);
+        arrfree(x.frames);
+        hmfree(x.run_by);
         hmfree(x.run_now);
     }
     /* What a callee iterates reaches the function that handed it the value,
@@ -2699,10 +2834,10 @@ uint64_t iron_borrow_param_loops_hash(const Iron_BorrowSummaries *table, const I
         if (arg < 0 || recv + arg >= count || !params[recv + arg]) continue;
         const Loops *l = loops_during(table, bodies[b], params[recv + arg]);
         if (!l) continue;
-        h = (h ^ l->params) * 0x100000001b3ull;
-        h = (h ^ (uint64_t)arrlen(l->self)) * 0x100000001b3ull;
-        for (int i = 0; i < (int)arrlen(l->self); i++) {
-            const SelfLoop *s = &l->self[i];
+        h = (h ^ (uint64_t)arrlen(l->under)) * 0x100000001b3ull;
+        for (int i = 0; i < (int)arrlen(l->under); i++) {
+            const UnderLoop *s = &l->under[i];
+            h = (h ^ (uint64_t)(s->root + 2)) * 0x100000001b3ull;
             h = (h ^ (s->is_table ? 0x7461u : s->fixed ? 0x6669u : 0x6c69u)) * 0x100000001b3ull;
             h = (h ^ (uint64_t)s->stored) * 0x100000001b3ull;
             for (int k = 0; k < s->depth; k++) {
@@ -4653,25 +4788,27 @@ static void callee_loop_holds(Structural *c, const Iron_Node *call, const Iron_N
             const Loops *l = loops_during(c->summaries, bodies[b], params[recv + arg]);
             if (!l) continue;
             Hold it;
-            for (int j = 0; pass == 0 && l->params && j < count && j < 64; j++) {
-                if (!((l->params >> j) & 1u)) continue;
-                const Iron_Node *a = j < recv ? receiver
-                                   : j - recv < arg_count ? args[j - recv] : NULL;
-                if (!a || !arg_loop_hold(c, a, bodies[b], &it)) continue;
+            for (int k = 0; pass < 2 && k < (int)arrlen(l->under); k++) {
+                const UnderLoop *own = &l->under[k];
+                bool of_receiver = own->root == UNDER_SELF || own->root < recv;
+                if (of_receiver != (pass == 1)) continue;
+                const Iron_Node *base = loop_base(call, own, recv);
+                if (!base) continue;
+                if (own->depth == 0) {
+                    if (!arg_loop_hold(c, base, bodies[b], &it)) continue;
+                } else {
+                    memset(&it, 0, sizeof(it));
+                    if (!under_place(base, own, c->decl && is_own_self(c->decl, base), &it.place))
+                        continue;
+                    it.kind = HOLD_FOR;
+                    it.iterator = bodies[b];
+                    it.span = base->span;
+                    it.is_table = own->is_table;
+                    it.elem = own->elem;
+                    it.fixed = own->fixed;
+                    it.lambda_depth = c->lambda_depth;
+                }
                 if (body && !root_is_stable(&it.place, body)) continue;
-                arrput(*held, it);
-            }
-            for (int k = 0; pass == 1 && receiver && k < (int)arrlen(l->self); k++) {
-                memset(&it, 0, sizeof(it));
-                if (!self_loop_place(receiver, &l->self[k], false, &it.place)) continue;
-                if (body && !root_is_stable(&it.place, body)) continue;
-                it.kind = HOLD_FOR;
-                it.iterator = bodies[b];
-                it.span = receiver->span;
-                it.is_table = l->self[k].is_table;
-                it.elem = l->self[k].elem;
-                it.fixed = l->self[k].fixed;
-                it.lambda_depth = c->lambda_depth;
                 arrput(*held, it);
             }
             for (int k = 0; pass == 2 && k < (int)arrlen(l->globals); k++) {

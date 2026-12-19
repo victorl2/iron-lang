@@ -61,9 +61,21 @@
 #     element is ended after the round is done with its variable, and the
 #     next round reads it as the loop copied it.
 #     Built without the rule, all nine read freed memory (#2136).
+#     for_element_by_method_loop_handed_*, _method_relay_*,
+#     _method_view_param_loop, _function_relay_method_view,
+#     _static_method_relay_view, _interface_view_param_loop*,
+#     _view_slice_relay and _init_*loop (#2372): the function value reaches
+#     the loop that runs it through a method of the receiver or of a field,
+#     a static method, an interface method or an `init`, or the loop hands
+#     it to a method or an `init` that calls it. Built without the rule,
+#     the round keeps the element in thirteen, _method_relay_receiver_pop
+#     stops at the pin of the loop, and _interface_view_param_loop_pop
+#     reads freed memory: nothing pins a list under a loop over a view of
+#     it that the loop was given.
 #   borrow_accept/for_element_near_misses.iron, for_view_near_misses.iron,
 #   for_route_near_misses.iron, for_route_callee_near_misses.iron,
-#   for_fixed_callee_loop_near_misses.iron, for_unpinned_near_misses.iron
+#   for_fixed_callee_loop_near_misses.iron, for_unpinned_near_misses.iron,
+#   for_callee_chain_near_misses.iron
 #       accepted in the three modes, print their expected output and run
 #       without a memory error or a leak.
 #   borrow_accept/for_round_keep.iron, function_value_field_list.iron
@@ -136,12 +148,13 @@ for f in "${TESTS}"/compile_fail/borrow/for_element_*.iron; do
         for_element_by_bounded_method_loop_lambda|for_element_by_fixed_global_loop|\
         for_element_by_fixed_global_loop_relay|for_element_by_fixed_method_loop|\
         for_element_by_interface_bounded_*|for_element_by_interface_array_*|\
-        for_element_by_interface_fixed_next_round|for_element_by_function_value_bounded_drained)
+        for_element_by_interface_fixed_next_round|for_element_by_function_value_bounded_drained|\
+        for_element_by_interface_view_param_loop_pop)
             expect=fails ;;
         for_element_by_method_grows|for_element_by_view_inner_list|for_element_field|\
         for_element_inner_clear|for_element_inner_map|for_element_inner_push|for_element_object|\
         for_element_by_interface_inner_list|for_element_shared_field_inner_list|\
-        for_element_by_view_grows)
+        for_element_by_view_grows|for_element_by_method_relay_receiver_pop)
             expect=stops ;;
         *)
             expect=clean ;;
@@ -168,15 +181,15 @@ for f in "${TESTS}"/compile_fail/borrow/for_element_*.iron; do
     esac
 done
 [ "${always}" -ge 30 ] || fail "only ${always} fixtures that are errors on every build"
-[ "${called}" -ge 59 ] || fail "only ${called} fixtures of a change made by a callee"
-[ "${kept}" -ge 58 ] || fail "only ${kept} fixtures whose element the round keeps"
-[ "${stopped}" -eq 10 ] || fail "${stopped} fixtures stopped at the pin, expected 10"
-[ "${unkept}" -eq 21 ] || fail "${unkept} fixtures not kept, expected 21"
+[ "${called}" -ge 74 ] || fail "only ${called} fixtures of a change made by a callee"
+[ "${kept}" -ge 71 ] || fail "only ${kept} fixtures whose element the round keeps"
+[ "${stopped}" -eq 11 ] || fail "${stopped} fixtures stopped at the pin, expected 11"
+[ "${unkept}" -eq 22 ] || fail "${unkept} fixtures not kept, expected 22"
 
 for near in for_element_near_misses for_view_near_misses for_route_near_misses \
             for_route_callee_near_misses for_fixed_callee_loop_near_misses \
             for_unpinned_near_misses for_round_keep function_value_field_list \
-            for_round_ends_early; do
+            for_round_ends_early for_callee_chain_near_misses; do
     f="${TESTS}/integration/borrow_accept/${near}.iron"
     [ -f "${f}" ] || fail "missing fixture: ${f}"
     for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
