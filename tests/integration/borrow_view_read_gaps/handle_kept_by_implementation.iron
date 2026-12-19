@@ -1,0 +1,22 @@
+-- B3 (#2376), not followed (#2565): the view is of a `shared` list, and the
+-- callee changes that list through another handle, which it reads out of
+-- a field of its second argument. The clash of `go` is between its view
+-- parameter and `s.b`; at the call the roots are two locals, and nothing
+-- says that the handle in `p.b` is `b`. Accepted, and the view is read in
+-- the buffer the list left.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Pusher {
+    var b: shared [String]
+    init(b: shared [String]) { self.b = b }
+    func run() { for i in range(100) { self.b.push(name(i)) } }
+}
+func go(v: View[String], var s: Pusher) {
+    s.run()
+    println(v[0].upper())
+}
+//iron:borrow
+func main() {
+    val b: shared [String] = shared [name(1), name(2)]
+    var p = Pusher(b)
+    go(b.view(), p)
+}

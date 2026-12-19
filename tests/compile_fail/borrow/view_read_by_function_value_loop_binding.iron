@@ -1,9 +1,10 @@
--- Known gap (#2357): a loop over a view that is not made in the loop
--- header (a binding, a parameter, a slice, the result of a call) names no
--- list for the generated code, so it pins nothing: the list grows under
--- the loop through a function value read out of a field, which the checker
--- does not follow, and the loop goes on in the buffer the list left. The
--- same loop over `self.xs.view()` stops at the pin of the loop.
+-- B3 (#2376): a view read after a change the rule of #2228 did not follow:
+-- a loop over a view that is not made in the loop header (a binding, a
+-- parameter, a slice, the result of a call) names no list for the
+-- generated code, so it pins nothing (#2357): the list grows under the
+-- loop through a function value read out of a field, and the loop goes on
+-- in the buffer the list left. The same loop over `self.xs.view()` is the
+-- loop over the list and stops at its pin.
 func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 object Store {
     var xs: [String]

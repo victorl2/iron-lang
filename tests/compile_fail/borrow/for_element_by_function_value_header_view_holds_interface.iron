@@ -1,0 +1,39 @@
+-- B3 (#2376, #2357): a loop over a view of a list made in the loop header
+-- is the loop over the list, so its variable is the element as it sits
+-- there: a function value read out of a field may replace a part of it
+-- before the round is done with the variable, as under `for w in ws`.
+-- The element holds an interface value and is not kept for the round
+-- (#2326): built without the rule, the variable reads the String the
+-- function value gave back.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Hooks {
+    var after: func() -> Void
+    init(f: func() -> Void) { self.after = f }
+}
+interface Step { func run() }
+object Quiet impl Step {
+    var n: Int
+    init() { self.n = 0 }
+    func run() { self.n += 1 }
+}
+object W {
+    var s: Step
+    var tag: String
+    init() {
+        self.s = Quiet()
+        self.tag = name(4)
+    }
+}
+var ws: [W] = []
+func repw() { ws[0].tag = name(9) }
+//iron:borrow
+func play(h: Hooks) {
+    for w in ws.view() {
+        h.after()
+        println(w.tag.upper())
+    }
+}
+func main() {
+    ws.push(W())
+    play(Hooks(repw))
+}

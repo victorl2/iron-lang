@@ -10,9 +10,12 @@
 #       vector. The rejection stands for a real failure. A view pins
 #       nothing and retains nothing, so if code generation comes to keep
 #       the source of a view this fails and the rule can be relaxed.
-#   borrow_accept/view_read_near_misses.iron   accepted in the three modes,
-#       prints its expected output and runs without a memory error or a
-#       leak, in a debug and in a release build.
+#   borrow_accept/view_read_near_misses.iron, view_route_near_misses.iron
+#       accepted in the three modes; each prints its expected output and
+#       runs without a memory error or a leak, in a debug and in a release
+#       build. The second holds the near misses of the routes of #2376: a
+#       method called through an interface, a function value read out of
+#       storage, a function given beside the view.
 #   borrow_view_read_gaps/*.iron   what the rule does not follow: accepted
 #       with strict, and the program reads freed memory. When one comes to
 #       be rejected this fails: move the fixture to compile_fail/borrow.
@@ -46,9 +49,10 @@ for f in "${TESTS}"/compile_fail/borrow/view_read_by_*.iron; do
         { cat "${work}/${name}.vg"; fail "no failure at run time (exit ${rc}): ${f}"; }
     called=$((called + 1))
 done
-[ "${called}" -ge 44 ] || fail "only ${called} fixtures of a view read after a call"
+[ "${called}" -ge 83 ] || fail "only ${called} fixtures of a view read after a call"
 
-f="${TESTS}/integration/borrow_accept/view_read_near_misses.iron"
+for f in "${TESTS}/integration/borrow_accept/view_read_near_misses.iron" \
+         "${TESTS}/integration/borrow_accept/view_route_near_misses.iron"; do
 [ -f "${f}" ] || fail "missing fixture: ${f}"
 for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
     out="$("${IRONC}" check "${f}" ${mode} 2>&1)" || { echo "${out}"; fail "rejected (${mode:-default}): ${f}"; }
@@ -63,6 +67,7 @@ for flavor in "" "--release"; do
         { cat "${work}/near.vg"; fail "memory error, leak or failure at run time (${flavor:-default}, exit ${rc}): ${f}"; }
     cmp -s "${work}/near.out" "${f%.iron}.expected" ||
         { diff "${work}/near.out" "${f%.iron}.expected"; fail "unexpected output (${flavor:-default}): ${f}"; }
+done
 done
 
 gaps=0

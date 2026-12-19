@@ -1,0 +1,294 @@
+-- B3 (#2376), near misses of a view read after a change made through an
+-- interface, by a function value read out of storage, or by a function
+-- given beside the view: accepted in the default mode, with
+-- --borrow-check=on and with strict, and each runs clean under valgrind
+-- (borrow_view_read_memcheck.sh).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xs: [String] = [name(1), name(2)]
+var ys: [String] = [name(3), name(4)]
+func grow() {
+    for i in range(100) { xs.push(name(i)) }
+}
+func grow_ys() {
+    for i in range(100) { ys.push(name(i)) }
+}
+func set_first() { xs[0] = name(9) }
+func run(f: func() -> Void) { f() }
+
+interface Step {
+    func step() -> Void
+}
+-- An implementation that changes another list.
+object Other impl Step {
+    var n: Int
+    init() { self.n = 0 }
+    func step() -> Void {
+        self.n += 1
+        grow_ys()
+    }
+}
+-- An implementation that gives an element another value where it sits.
+object InPlace impl Step {
+    var n: Int
+    init() { self.n = 0 }
+    func step() -> Void {
+        self.n += 1
+        set_first()
+    }
+}
+-- An implementation that adds to a list of its own.
+object Own impl Step {
+    var log: [String]
+    init() { self.log = [name(20)] }
+    func step() -> Void {
+        for i in range(50) { self.log.push(name(i)) }
+    }
+}
+object Hooks {
+    var after: func() -> Void
+    init(f: func() -> Void) { self.after = f }
+}
+object Book {
+    var items: [String]
+    var after: func() -> Void
+    init(f: func() -> Void) {
+        self.items = [name(30), name(31)]
+        self.after = f
+    }
+    -- A view of a list of the receiver, read after a function value ran:
+    -- the caller answers for what the receiver is.
+    func flush() {
+        val v = self.items.view()
+        self.after()
+        println(v[0].upper())
+    }
+}
+
+-- No implementation of the method changes the list the view is of.
+//iron:borrow
+func through_interface(var s: Step) {
+    val v = xs.view()
+    s.step()
+    println(v[0].upper())
+}
+-- The same through a callee.
+func relay(var s: Step) { s.step() }
+//iron:borrow
+func through_callee(var s: Step) {
+    val v = xs.view()
+    relay(s)
+    println(v[1].upper())
+}
+-- The view is read before the method is called, and not after it.
+object Grower impl Step {
+    var n: Int
+    init() { self.n = 0 }
+    func step() -> Void {
+        self.n += 1
+        for i in range(100) { ys.push(name(i)) }
+    }
+}
+//iron:borrow
+func read_first(var s: Step) {
+    val v = ys.view()
+    println(v[0].upper())
+    s.step()
+}
+-- The view is taken again after the method was called.
+//iron:borrow
+func taken_again(var s: Step) {
+    var v = ys.view()
+    println(v[0].upper())
+    s.step()
+    v = ys.view()
+    println(v[1].upper())
+}
+-- A function value read out of a field, and a view of a local list that
+-- nothing else refers to: no function made elsewhere reaches it.
+//iron:borrow
+func local_list(h: Hooks) {
+    var mine: [String] = [name(40), name(41)]
+    val v = mine.view()
+    h.after()
+    println(v[0].upper())
+    mine.push(name(42))
+}
+-- The view is read before the function value is run.
+//iron:borrow
+func value_read_first(h: Hooks) {
+    val v = xs.view()
+    println(v[0].upper())
+    h.after()
+}
+-- The view is taken again after the function value ran.
+//iron:borrow
+func value_taken_again(fs: [func() -> Void]) {
+    var v = xs.view()
+    println(v[0].upper())
+    fs[0]()
+    v = xs.view()
+    println(v[1].upper())
+}
+-- A view of a `var` parameter read after a function value ran, given a
+-- local list of the caller.
+func reads_after(var list: [String], h: Hooks) {
+    val v = list.view()
+    h.after()
+    println(v[0].upper())
+}
+//iron:borrow
+func gives_local(h: Hooks) {
+    var mine: [String] = [name(50), name(51)]
+    reads_after(mine, h)
+}
+-- The receiver is a local object.
+//iron:borrow
+func local_receiver() {
+    var b = Book(grow)
+    b.flush()
+}
+-- A function the function was given is given a function that changes
+-- another list, and a lambda that does.
+//iron:borrow
+func given_quiet(g: func(func() -> Void) -> Void) {
+    val v = xs.view()
+    g(grow_ys)
+    g(func() { grow_ys() })
+    println(v[0].upper())
+}
+-- A view parameter given to a function the function was given, beside a
+-- function that changes another list.
+func show(v: View[String], f: func() -> Void) {
+    f()
+    println(v[0].upper())
+}
+func call_it(g: func(View[String], func() -> Void) -> Void, v: View[String]) {
+    g(v, grow_ys)
+}
+//iron:borrow
+func beside_quiet() {
+    call_it(show, xs.view())
+}
+-- A closure bound to a `val` hands on a function that changes another
+-- list.
+func apply(f: func() -> Void) {
+    val v = xs.view()
+    f()
+    println(v[1].upper())
+}
+func top(f: func() -> Void) {
+    val h = func() { apply(f) }
+    h()
+}
+//iron:borrow
+func bound_quiet() {
+    top(grow_ys)
+}
+-- A callee hands the function it is given to a function it was given.
+func hand(r: func(func() -> Void) -> Void, f: func() -> Void) { r(f) }
+//iron:borrow
+func handed_quiet() {
+    val v = xs.view()
+    hand(run, grow_ys)
+    hand(run, func() { set_first() })
+    println(v[0].upper())
+}
+-- The implementation runs the function it is given while it holds a view,
+-- and the function changes another list.
+interface Each {
+    func each(f: func() -> Void) -> Void
+}
+object Walker impl Each {
+    var n: Int
+    init() { self.n = 0 }
+    func each(f: func() -> Void) -> Void {
+        val v = xs.view()
+        f()
+        println(v[0].upper())
+    }
+}
+//iron:borrow
+func each_quiet(var e: Each) {
+    e.each(grow_ys)
+}
+
+-- A function that holds a view of `ys` while it runs what it is given.
+func apply_ys(f: func() -> Void) {
+    val v = ys.view()
+    f()
+    println(v[0].upper())
+}
+-- A closure bound to a `val` and only called by that name hands on the
+-- function its maker was given: the caller, which names it, is asked.
+//iron:borrow
+func hands_through_closure(f: func() -> Void) {
+    val h = func() {
+        val inner = func() { apply_ys(f) }
+        inner()
+    }
+    h()
+}
+//iron:borrow
+func closure_quiet() {
+    hands_through_closure(grow)
+}
+-- An array of fixed size outside every list: no change ends a view of
+-- it, so a function value read out of storage is no threat to it.
+var pair: [String; 2] = [name(40), name(41)]
+//iron:borrow
+func fixed_array(h: Hooks) {
+    val v = pair.view()
+    h.after()
+    println(v[1].upper())
+}
+-- A loop over a view made in the loop header is the loop over the list:
+-- a function value read out of storage is held against it as against
+-- that loop, and this one changes another list.
+object Tape {
+    var cells: [String]
+    var hook: func() -> Void
+    init() {
+        self.cells = [name(50), name(51)]
+        self.hook = grow_ys
+    }
+    func play() {
+        for c in self.cells.view() {
+            self.hook()
+            println(c.upper())
+        }
+    }
+}
+var tape = Tape()
+//iron:borrow
+func header_loop() {
+    tape.play()
+}
+
+func main() {
+    var other: Step = Other()
+    var in_place: Step = InPlace()
+    var own: Step = Own()
+    var grower: Step = Grower()
+    through_interface(other)
+    through_interface(in_place)
+    through_interface(own)
+    through_callee(other)
+    read_first(grower)
+    taken_again(grower)
+    val h = Hooks(grow)
+    local_list(h)
+    value_read_first(h)
+    value_taken_again([grow])
+    gives_local(h)
+    local_receiver()
+    given_quiet(run)
+    beside_quiet()
+    bound_quiet()
+    handed_quiet()
+    var w: Each = Walker()
+    each_quiet(w)
+    closure_quiet()
+    fixed_array(h)
+    header_loop()
+    println("{xs.len()} {ys.len()}")
+}

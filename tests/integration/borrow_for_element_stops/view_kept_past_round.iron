@@ -1,7 +1,10 @@
+-- Default build only: with the checker this is E0377 (#2376: a function
+-- value read out of a field may change what a view that is read after it
+-- ran reads).
 -- #2287: a view of a list the element owns is assigned to a variable made
 -- before the loop, a function value replaces the element in the same
--- round, and the view is read after the loop. The checker does not follow
--- the function value, so the program is accepted in every mode. A view in
+-- round, and the view is read after the loop. No function is marked, so
+-- the default build accepts the program. A view in
 -- a variable of the function outlives the round, so the keep of the round
 -- does not end early: the replacement stops at the pin instead of leaving
 -- the view naming a freed buffer.
