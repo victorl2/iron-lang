@@ -1,0 +1,20 @@
+-- #2377: the function a list stage runs is read from a global, and the
+-- function puts another one in that global: the environment of the function
+-- that is running (the string it captured) would be released under it.
+var f: func(Int) -> Int = func(x: Int) -> Int { return 0 }
+var nums: [Int] = []
+func swap_fn() { f = func(x: Int) -> Int { return 7 } }
+func mk(k: String) -> func(Int) -> Int {
+    return func(x: Int) -> Int {
+        swap_fn()
+        return x + k.upper().len()
+    }
+}
+//iron:borrow
+func main() {
+    nums.push(1)
+    nums.push(2)
+    f = mk("a string long enough to be on the heap {nums.len()}")
+    val r = nums.map(f)
+    println("{r[0]} {r[1]}")
+}

@@ -575,6 +575,24 @@ func kept_stage_bound_lambda(k: shared Stock) -> Int {
     k.bins.forEach(f)
     return stage_sum
 }
+-- The function a stage runs (#2377) is kept where another name can reach
+-- the place it is read from; a local only this function reaches, a lambda
+-- and a function of the program need nothing.
+var stage_fn: func(Int) -> Int = func(x: Int) -> Int { return x + 1 }
+var stage_pred: func(Int) -> Bool = func(x: Int) -> Bool { return x > 1 }
+func quiet_stage_function_local(xs: [Int]) -> Int {
+    val f = func(x: Int) -> Int { return x + 2 }
+    return xs.map(f).len()
+}
+-- A parameter is the caller's value: the function that is running may be
+-- what replaces the place it was read from.
+func kept_stage_function_parameter(xs: [Int], f: func(Int) -> Int) -> Int { return xs.map(f).len() }
+func quiet_stage_function_lambda(xs: [Int]) -> Int {
+    return xs.map(func(x: Int) -> Int { return x + 1 }).len()
+}
+func quiet_stage_function_named(xs: [Int]) -> Int { return xs.map(key_of).len() }
+func kept_stage_function_global(xs: [Int]) -> Int { return xs.map(stage_fn).len() }
+func kept_stage_function_filter(xs: [Int]) -> Int { return xs.filter(stage_pred).len() }
 
 func main() {
     val h = shared Shelf()
@@ -628,5 +646,10 @@ func main() {
             kept_stage_named_writer(sk) + quiet_stage_reduce_reader(sk) + kept_stage_reduce_writer(sk) +
             quiet_stage_enum_reader(sk) + kept_stage_enum_writer(sk) + kept_stage_bound_lambda(sk)
     println("{st}")
+    val sx = [1, 2, 3]
+    val sf = kept_stage_function_parameter(sx, stage_fn) + quiet_stage_function_lambda(sx) +
+             quiet_stage_function_named(sx) + kept_stage_function_global(sx) + quiet_stage_function_local(sx) +
+             kept_stage_function_filter(sx)
+    println("{sf}")
     println("{n} {c} {kept_interpolation(h)} {kept_operator(h)}")
 }

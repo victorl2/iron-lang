@@ -37,6 +37,14 @@ builds each in the default mode and runs it under valgrind. A program
   - runs no `copy` block for the stage, and no `drop` block but that of
     the value the function replaces.
 
+The function value itself is kept for the stage too (#2377): a second set
+of programs (form `held`, change `function`, after all the others so that a
+stride draws the same programs from the first set) reads the function from
+a global binding, and the function, which captured a string, puts another
+function in that binding in its first round. The stage goes on with the
+function it read, for every kind of element, also where the loop is the
+emitter's (a string, an object of strings, a list only one name reaches).
+
 A fixed array and a bounded vector are their elements: the stage keeps
 everything the array owns for as long as it runs and reads the bytes it
 was given, so a function that replaces any element, the one it was handed
@@ -239,6 +247,80 @@ def program(kind, stage, form, place, change):
     return ''.join(out) + ''.join(main)
 
 
+def held_program(kind, stage, place):
+    """The function is read from a global binding and replaces it (#2377)."""
+    decls, typ, mk, read, _ = KINDS[kind]
+    if place == 'fixed' and stage == 'filter':
+        return None
+    used = {'global': 'xs', 'field': 'h.v', 'handle': 'k.v', 'param': 'ps', 'for': 'row',
+            'shared_local': 'ys', 'fixed': 'fx', 'bounded': 'bv'}[place]
+    ret, params, sig, ftype = '', f'p: {typ}', 'Void', f'func({typ}) -> Void'
+    if stage == 'map':
+        ret, sig, ftype = '        return name(round)\n', 'String', f'func({typ}) -> String'
+    elif stage == 'filter':
+        ret, sig, ftype = '        return true\n', 'Bool', f'func({typ}) -> Bool'
+    elif stage == 'reduce':
+        ret, params, sig = '        return a + "x"\n', f'a: String, p: {typ}', 'String'
+        ftype = f'func(String, {typ}) -> String'
+    arrow = '' if sig == 'Void' else ' -> ' + sig
+    # The function that takes the place of the one that is running: the
+    # stage never runs it.
+    other = f'func({params}){arrow} {{\n        got = -100\n{ret}    }}'
+    out = [PRELUDE, decls]
+    out.append(f'func mk(i: Int) -> {typ} {{\n    {mk}\n}}\n')
+    out.append(f'func rd(p: {typ}) -> Int {{ return {read} }}\n')
+    out.append('var got = 0\nvar round = 0\n')
+    out.append(f'var fv: {ftype} = {other}\n')
+    out.append(f'func swap_fv() {{\n    fv = {other}\n}}\n')
+    # The function the stage is given owns what it captured.
+    out.append(f'func first(tag: String) -> {ftype} {{\n    return func({params}){arrow} {{\n'
+               f'        if round == 0 {{ swap_fv() }}\n        round += 1\n'
+               f'        got += {read} + tag.upper().len() - name(3).len()\n{ret}    }}\n}}\n')
+    if place in ('global', 'param'):
+        out.append(f'var xs: [{typ}] = []\n')
+    elif place in ('field', 'handle'):
+        out.append(f'object Holder {{\n    var v: [{typ}]\n    init() {{ self.v = [mk(1), mk(2)] }}\n}}\n')
+        out.append('var h = Holder()\n' if place == 'field' else 'var k = shared Holder()\n')
+    elif place == 'for':
+        out.append(f'var rows: [[{typ}]] = []\n')
+    elif place == 'fixed':
+        out.append(f'var fx: [{typ}; 2] = [mk(1), mk(2)]\n')
+    elif place == 'bounded':
+        out.append(f'var bv: [{typ}; <=4] = []\n')
+    if stage == 'forEach':
+        run, after = f'{used}.forEach(fv)', ''
+    elif stage == 'map':
+        run = f'val r = {used}.map(fv)'
+        after = '    if r.len() != 2 or r[1].len() != name(2).len() { got = -1 }\n'
+    elif stage == 'filter':
+        run = f'val r = {used}.filter(fv)'
+        after = '    if r.len() != 2 { got = -1 }\n    if rd(r[0]) + rd(r[1]) != want { got = -2 }\n'
+    else:
+        run = f'val r = {used}.reduce("", fv)'
+        after = '    if r != "xx" { got = -1 }\n'
+    check = '    if got == want { println("ok") } else { println("WRONG {got} {want}") }\n'
+    main = ['func main() {\n', '    val want = rd(mk(1)) + rd(mk(2))\n']
+    if place in ('global', 'param'):
+        main.append('    xs.push(mk(1))\n    xs.push(mk(2))\n')
+    elif place == 'for':
+        main.append('    rows.push([mk(1), mk(2)])\n')
+    elif place == 'bounded':
+        main.append('    bv.push(mk(1))\n    bv.push(mk(2))\n')
+    elif place == 'shared_local':
+        main.append(f'    var ys: [{typ}] = [mk(1), mk(2)]\n')
+    main.append('    fv = first(name(3))\n')
+    if place == 'param':
+        out.append(f'func walk(ps: [{typ}], want: Int) {{\n    {run}\n{after}{check}}}\n')
+        main.append('    walk(xs, want)\n')
+    elif place == 'for':
+        inner = (run + '\n' + after + check).replace('\n    ', '\n        ')
+        main.append(f'    for row in rows {{\n        {inner}    }}\n')
+    else:
+        main.append(f'    {run}\n{after}{check}')
+    main.append('}\n')
+    return ''.join(out) + ''.join(main)
+
+
 def cases():
     for kind in KINDS:
         for stage in STAGES:
@@ -248,6 +330,13 @@ def cases():
                         text = program(kind, stage, form, place, change)
                         if text is not None:
                             yield f'{kind}-{stage}-{form}-{place}-{change}', text
+    # After the others: a stride draws what it drew before from those.
+    for kind in KINDS:
+        for stage in STAGES:
+            for place in PLACES:
+                text = held_program(kind, stage, place)
+                if text is not None:
+                    yield f'{kind}-{stage}-held-{place}-function', text
 
 
 def run_one(ironc, work, name, text):
@@ -312,7 +401,9 @@ def main():
             verdicts = True; i += 1
         else:
             pos.append(args[i]); i += 1
-    todo = [(n, t) for n, t in cases() if only is None or only in n][::stride]
+    todo = [(n, t) for n, t in cases() if only is None or only in n]
+    todo = ([c for c in todo if '-held-' not in c[0]][::stride] +
+            [c for c in todo if '-held-' in c[0]][::stride])
     if listing:
         for n, _ in todo:
             print(n)
