@@ -1,0 +1,26 @@
+-- B7: the task reads a parameter of the lambda while the lambda writes
+-- the object it was given under another name, before the `await`
+-- (#2353).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+    func bump() {
+        self.v += 1
+    }
+}
+
+//iron:borrow
+func main() {
+    val cell = shared Cell(0)
+    val f = func(c: shared Cell) {
+        val t = spawn("t") {
+            println("{c.v}")
+            return 0
+        }
+        cell.bump()
+        await t
+    }
+    f(cell)
+}

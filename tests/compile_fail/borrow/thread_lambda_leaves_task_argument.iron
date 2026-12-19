@@ -1,0 +1,27 @@
+-- B7: a lambda that leaves a task running, written as the argument of a
+-- function that calls it (#2353).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+    func bump() {
+        self.v += 1
+    }
+}
+
+func apply(f: func() -> Void) {
+    f()
+}
+
+//iron:borrow
+func main() {
+    val cell = shared Cell(0)
+    apply(func() {
+        spawn("t") {
+            println("{cell.v}")
+            return 0
+        }
+    })
+    cell.bump()
+}

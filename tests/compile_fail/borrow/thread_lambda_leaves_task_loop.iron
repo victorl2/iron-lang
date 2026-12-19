@@ -1,0 +1,26 @@
+-- B7: the lambda is called at the end of each turn of a loop: the write
+-- at the start of the next turn races with the task it left (#2353).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+    func bump() {
+        self.v += 1
+    }
+}
+
+//iron:borrow
+func main() {
+    val cell = shared Cell(0)
+    val f = func() {
+        spawn("t") {
+            println("{cell.v}")
+            return 0
+        }
+    }
+    for i in range(2) {
+        cell.bump()
+        f()
+    }
+}

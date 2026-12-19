@@ -1,0 +1,27 @@
+-- B7: a task a turn of a parallel `for` starts and does not await, the
+-- loop written in a lambda: the task runs on after the call of the
+-- lambda (#2353, `thread_fuzz.py --wrapped --parallel` seed 4727).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+    func bump() {
+        self.v += 1
+    }
+}
+
+//iron:borrow
+func main() {
+    val cell = shared Cell(0)
+    val f = func() {
+        for q in range(2) parallel {
+            spawn("t") {
+                println("{cell.v}")
+                return 0
+            }
+        }
+    }
+    f()
+    cell.bump()
+}

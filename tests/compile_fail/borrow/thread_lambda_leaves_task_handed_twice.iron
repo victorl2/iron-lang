@@ -1,0 +1,27 @@
+-- B7: a lambda handed to a function may be run more than once: two
+-- tasks it starts and leaves running write the object (#2353).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+    func bump() {
+        self.v += 1
+    }
+}
+
+func twice(f: func() -> Void) {
+    f()
+    f()
+}
+
+//iron:borrow
+func main() {
+    val cell = shared Cell(0)
+    twice(func() {
+        spawn("t") {
+            cell.bump()
+            return 0
+        }
+    })
+}

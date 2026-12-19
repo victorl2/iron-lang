@@ -1,0 +1,25 @@
+-- B7: the task a lambda leaves running reads a captured `var` that the
+-- code after the call of the lambda writes (#2353).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+    func bump() {
+        self.v += 1
+    }
+}
+
+//iron:borrow
+func main() {
+    var n = 0
+    val f = func() {
+        spawn("t") {
+            println("{n}")
+            return 0
+        }
+    }
+    f()
+    n = n + 1
+    println("{n}")
+}

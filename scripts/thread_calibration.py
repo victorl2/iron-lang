@@ -73,6 +73,10 @@ WRITINGS = [
     ['--turns', '--parallel'], ['--default', '--turns', '--parallel'],
     ['--default', '--turns', '--handles', '--parallel'],
     ['--default', '--turns', '--wrapped', '--parallel'],
+    # #2353: a task with no handle started through a lambda.
+    ['--started'], ['--started', '--handles'], ['--started', '--closures'],
+    ['--started', '--objects'], ['--started', '--globals'], ['--started', '--parallel'],
+    ['--started', '--wrapped', '--parallel'],
 ]
 TAKES = [[], ['--closures'], ['--objects'], ['--globals', '--blocks']]
 
