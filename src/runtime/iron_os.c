@@ -1913,23 +1913,116 @@ void *iron_mem_realloc_aligned(void *p, size_t old_size, size_t new_size, size_t
  * console close on Windows) no longer end the process: the handler records
  * the first signal and the program polls OS.shutdown_signal() to drain and
  * exit on its own. A second signal of either kind ends the process at once,
- * so a stuck shutdown can still be interrupted. */
-static volatile sig_atomic_t os_shutdown_signo = 0;
+ * so a stuck shutdown can still be interrupted.
+ *
+ * The signal also ends a Time.sleep of the main thread (manual 9.6), on
+ * every system (#2224). The main thread is the one that ran
+ * iron_runtime_init, which notes itself with iron_os_note_main_thread().
+ *   POSIX: the system may give a signal sent to the process to any thread
+ *     that does not block it. The thread that got it records it, and when
+ *     that is not the main thread it sends the signal on to the main
+ *     thread, where the handler runs once more only to end the sleep
+ *     (EINTR) and counts nothing.
+ *   Windows: a console control handler runs in a thread of its own and
+ *     interrupts nothing, so the handler sets an event and the sleep of
+ *     the main thread waits on that event with the time as its limit
+ *     (iron_os_sleep_ms). */
+/* Written by a handler in any thread and read by any thread: only through
+ * the atomic builtins, which are safe in a signal handler. */
+static int os_shutdown_signo = 0;
+#define OS_SIGNO_LOAD()   __atomic_load_n(&os_shutdown_signo, __ATOMIC_SEQ_CST)
+#define OS_SIGNO_STORE(v) __atomic_store_n(&os_shutdown_signo, (v), __ATOMIC_SEQ_CST)
 
 #ifdef _WIN32
+static volatile LONG os_main_thread_id = 0;
+/* Auto-reset, created once by the first OS.trap_shutdown_signals() and
+ * kept for the life of the process. Only the main thread waits on it. */
+static volatile PVOID os_wake_event = NULL;
+/* Held by the handler while it records the signal and sets the event, and
+ * by the sleep while it clears the event. Without it a main thread that
+ * was awake could read the record, begin a sleep and clear the event
+ * before the handler had set it, and that sleep would be cut. */
+static SRWLOCK os_wake_lock = SRWLOCK_INIT;
+
+void iron_os_note_main_thread(void) {
+    InterlockedExchange(&os_main_thread_id, (LONG)GetCurrentThreadId());
+}
+
 static BOOL WINAPI os_console_handler(DWORD kind) {
     switch (kind) {
     case CTRL_C_EVENT: case CTRL_BREAK_EVENT: case CTRL_CLOSE_EVENT:
-    case CTRL_SHUTDOWN_EVENT:
-        if (os_shutdown_signo != 0) ExitProcess(130);
-        os_shutdown_signo = kind == CTRL_C_EVENT ? 2 : 15;
+    case CTRL_SHUTDOWN_EVENT: {
+        AcquireSRWLockExclusive(&os_wake_lock);
+        if (OS_SIGNO_LOAD() != 0) {
+            ReleaseSRWLockExclusive(&os_wake_lock);
+            ExitProcess(130);
+        }
+        OS_SIGNO_STORE(kind == CTRL_C_EVENT ? 2 : 15);
+        HANDLE ev = (HANDLE)InterlockedCompareExchangePointer(&os_wake_event, NULL, NULL);
+        if (ev) SetEvent(ev);
+        ReleaseSRWLockExclusive(&os_wake_lock);
+        if (kind == CTRL_C_EVENT || kind == CTRL_BREAK_EVENT) return TRUE;
+        /* Console close and system shutdown: Windows ends the process as
+         * soon as this handler returns, whatever it returns, and otherwise
+         * when its own limit runs out (about five seconds for a close).
+         * The program drains and exits within that time only if the
+         * handler does not return, so it waits here; the exit of the
+         * program ends this thread. */
+        Sleep(INFINITE);
         return TRUE;
+    }
     default:
         return FALSE;
     }
 }
 
+/* Time.sleep on Windows, ms > 0. A sleep of the main thread ends when the
+ * console handler records a signal during it; every other sleep is whole.
+ * As on POSIX, a signal that was recorded while the main thread was awake
+ * cuts no later sleep: the event is cleared when the sleep begins. Sleep
+ * and the wait take an unsigned 32-bit count whose last value means "for
+ * ever", so a long sleep goes in steps. */
+void iron_os_sleep_ms(int64_t ms) {
+    HANDLE ev = (HANDLE)InterlockedCompareExchangePointer(&os_wake_event, NULL, NULL);
+    if (ev && (LONG)GetCurrentThreadId() != os_main_thread_id) ev = NULL;
+    if (ev) {
+        AcquireSRWLockExclusive(&os_wake_lock);
+        ResetEvent(ev);
+        ReleaseSRWLockExclusive(&os_wake_lock);
+    }
+    /* A wait with a limit may come back up to one tick of the system
+     * timer (15.6 ms) before the limit, and a sleep is never shorter than
+     * its time: the monotonic clock of Time.now_ms decides when it is
+     * over. */
+    LARGE_INTEGER freq, start, now;
+    QueryPerformanceFrequency(&freq);
+    QueryPerformanceCounter(&start);
+    for (;;) {
+        QueryPerformanceCounter(&now);
+        uint64_t ticks = (uint64_t)(now.QuadPart - start.QuadPart);
+        uint64_t f = (uint64_t)freq.QuadPart;
+        uint64_t elapsed = ticks / f * 1000u + ticks % f * 1000u / f;
+        if (elapsed >= (uint64_t)ms) return;
+        uint64_t left = (uint64_t)ms - elapsed;
+        DWORD step = left > 0x7fffffffu ? (DWORD)0x7fffffffu : (DWORD)left;
+        if (!ev) {
+            Sleep(step);
+        } else if (WaitForSingleObject(ev, step) != WAIT_TIMEOUT) {
+            /* WAIT_OBJECT_0: a signal. WAIT_FAILED cannot happen with a
+             * handle that is never closed; it must not become a loop that
+             * does not sleep, so it ends the sleep too. */
+            return;
+        }
+    }
+}
+
 void Iron_os_trap_shutdown_signals(void) {
+    if (InterlockedCompareExchangePointer(&os_wake_event, NULL, NULL) == NULL) {
+        HANDLE ev = CreateEventW(NULL, FALSE, FALSE, NULL);
+        /* Without the event the trap still works and a sleep is whole, as
+         * before #2224. Two threads that trap at once: one event stays. */
+        if (ev && InterlockedCompareExchangePointer(&os_wake_event, ev, NULL) != NULL) CloseHandle(ev);
+    }
     if (!SetConsoleCtrlHandler(os_console_handler, TRUE)) {
         DWORD code = GetLastError();
         char msg[256];
@@ -1941,13 +2034,50 @@ void Iron_os_trap_shutdown_signals(void) {
     }
 }
 #else
+static pthread_t os_main_thread;
+static volatile sig_atomic_t os_main_thread_known = 0;
+
+void iron_os_note_main_thread(void) {
+    os_main_thread = pthread_self();
+    os_main_thread_known = 1;
+}
+
+/* Set by a thread that sent the signal on to the main thread, cleared by
+ * the main thread's handler when that copy arrives. */
+static int os_wake_forwarded = 0;
+
 static void os_shutdown_handler(int signo) {
-    if (os_shutdown_signo != 0) {
+    int saved_errno = errno;
+    bool on_main = true;
+#ifndef __EMSCRIPTEN__
+    on_main = !os_main_thread_known || pthread_equal(pthread_self(), os_main_thread);
+    /* The copy another thread sent on: it has done its work by running
+     * here, and is not a second signal. */
+    if (on_main && __atomic_exchange_n(&os_wake_forwarded, 0, __ATOMIC_SEQ_CST) != 0) {
+        errno = saved_errno;
+        return;
+    }
+#endif
+    if (OS_SIGNO_LOAD() != 0) {
         signal(signo, SIG_DFL);
         raise(signo);
         return;
     }
-    os_shutdown_signo = signo;
+    /* Recorded by the thread that got the signal, so that it counts even
+     * when the main thread blocks it, and a second one ends the process
+     * whichever thread gets it. */
+    OS_SIGNO_STORE(signo);
+#ifndef __EMSCRIPTEN__
+    if (!on_main) {
+        /* pthread_kill is async-signal-safe. If the system refuses, the
+         * main thread sleeps on, as before #2224. */
+        __atomic_store_n(&os_wake_forwarded, 1, __ATOMIC_SEQ_CST);
+        if (pthread_kill(os_main_thread, signo) != 0) {
+            __atomic_store_n(&os_wake_forwarded, 0, __ATOMIC_SEQ_CST);
+        }
+    }
+#endif
+    errno = saved_errno;
 }
 
 /* Install the shutdown handler for one signal. A program that asked for
@@ -1974,7 +2104,7 @@ void Iron_os_trap_shutdown_signals(void) {
 #endif
 
 /* The first signal, or 0 for none; os.iron turns the 0 into null. */
-int64_t Iron_os__shutdown_signal(void) { return (int64_t)os_shutdown_signo; }
+int64_t Iron_os__shutdown_signal(void) { return (int64_t)OS_SIGNO_LOAD(); }
 
 int64_t Iron_os_pid(void) {
 #ifdef _WIN32

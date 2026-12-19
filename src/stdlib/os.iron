@@ -23,6 +23,7 @@ patch object OS {
     -- Catch SIGINT and SIGTERM (on Windows Ctrl+C, Ctrl+Break and closing the
     -- console) instead of ending the process, so a service can stop accepting
     -- work, drain and exit cleanly. Poll OS.shutdown_signal() afterwards. A
+    -- Time.sleep the main thread is in ends when the signal arrives. A
     -- second signal ends the process immediately. If the system refuses a
     -- handler the program stops with the system's error: it would otherwise
     -- be killed by a signal it believes it traps.

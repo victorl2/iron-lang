@@ -10787,13 +10787,16 @@ on the supported systems, so no function of the module returns an error.
 `Time.sleep` can return before its time. On POSIX systems a signal whose
 handler runs in the sleeping thread ends the sleep, and the sleep is not
 resumed. A program that called `OS.trap_shutdown_signals()` (section
-9.6.1) relies on this: when SIGINT or SIGTERM arrives, the main thread
-leaves its `Time.sleep` at once, so a loop that sleeps and then polls
+9.6.1) relies on this: when SIGINT or SIGTERM arrives (on Windows Ctrl+C,
+Ctrl+Break or the closing of the console), the main thread leaves its
+`Time.sleep` at once, so a loop that sleeps and then polls
 `OS.shutdown_signal()` sees the signal without waiting for the sleep to
-end. The system chooses the thread that handles a signal sent to the
-process (Linux chooses the main thread), so a sleep in another thread
-usually runs to its end, and on Windows no signal ends a sleep: a loop
-that must notice a shutdown quickly on every system sleeps in short steps.
+end. This holds on every system and whichever thread the system gives the
+signal to. Only a sleep the main thread is in when the signal arrives is
+cut: a signal that arrived
+while it was awake cuts no later sleep, and a sleep in another thread runs
+to its end, so a task that must notice a shutdown quickly sleeps in short
+steps.
 `Time.sleep` does not say that it was cut short; a program that needs the
 whole time measures it with `Time.now_ms()` and sleeps again.
 <!-- /unreleased -->
@@ -10843,7 +10846,10 @@ For long-running programs: `OS.trap_shutdown_signals()` makes SIGINT and
 SIGTERM (Ctrl+C, Ctrl+Break and closing the console on Windows) set a flag
 instead of ending the process, and <!-- unreleased -->`OS.shutdown_signal() -> Int?`<!-- /unreleased --><!-- released: `OS.shutdown_signal() -> Int` --> returns
 the first such signal received (2 or 15), or <!-- unreleased -->`null` when none has arrived<!-- /unreleased --><!-- released: 0 -->, for the program to poll and
-shut down cleanly; a second signal ends the process at once.
+shut down cleanly; a second signal ends the process at once.<!-- unreleased --> When the
+console is closed, Windows ends the process a few seconds later (about
+five) whatever the program does: that is the time it has to drain and
+return from `main`.<!-- /unreleased -->
 `OS.exit(code)` ends the process with an exit status (after flushing
 standard output; drops, defers and other tasks do not run),
 `OS.pid() -> Int` is the process id and `OS.cpu_count() -> Int` the

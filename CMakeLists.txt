@@ -3061,6 +3061,21 @@ if(Python3_FOUND AND (WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
         set_tests_properties(perf_windows_broker_rate PROPERTIES SKIP_RETURN_CODE 77)
     endif()
 endif()
+# Console control events end the sleep of the main thread, and a program
+# drains when its console closes (#2224). A real Windows console (a
+# pseudoconsole) is needed: Windows only.
+if(Python3_FOUND AND WIN32)
+    add_test(
+        NAME test_windows_sleep_signal
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/windows/sleep_signal/run.py
+                $<TARGET_FILE:ironc>
+    )
+    set_tests_properties(test_windows_sleep_signal PROPERTIES
+        LABELS "integration;stdlib"
+        PASS_REGULAR_EXPRESSION "sleep_signal OK"
+        TIMEOUT 600
+    )
+endif()
 # Exercise the real mixer thread without an audio device or a window system.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_library(raylib_headless STATIC src/stdlib/iron_raylib.c

@@ -21,7 +21,9 @@ tests/integration/foreign_callbacks/adapter.c 2
 tests/integration/ml/data_workers.iron 3
 tests/integration/os_failure/process.iron 1
 tests/integration/os_failure_convention.sh 1
+tests/integration/time_failure/signal_awake.iron 1
 tests/integration/time_failure/sleep_signal.iron 6
+tests/integration/time_failure/sleep_signal_task.iron 2
 tests/integration/time_failure_convention.sh 1
 tests/integration/v4/regressions/globals_wait_for_global_pool.iron 2
 tests/integration/v4/regressions/http_close_wakes_accept.iron 1

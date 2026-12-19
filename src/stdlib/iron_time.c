@@ -67,16 +67,26 @@ int64_t Iron_time_now_ns(void) {
  *
  * The result of nanosleep is ignored on purpose (manual 9.6). With a
  * positive time its only failure is EINTR: a signal whose handler ran in
- * this thread, such as the one OS.trap_shutdown_signals() installs, ends
- * the sleep early, and the loop that polls OS.shutdown_signal() wakes at
- * once. The sleep is not resumed. On Windows nothing ends a sleep early:
- * the console handler runs in a thread of its own. */
+ * this thread ends the sleep early, and the sleep is not resumed. The
+ * handler of OS.trap_shutdown_signals() always runs in the main thread
+ * (iron_os.c sends the signal on to it from any other thread), so the
+ * loop of the main thread that sleeps and polls OS.shutdown_signal()
+ * wakes at once. On Windows a console control handler interrupts nothing:
+ * the sleep is iron_os_sleep_ms (iron_os.c), which for the main thread
+ * waits on the event that handler sets (#2224). */
+#ifdef _WIN32
+void iron_os_sleep_ms(int64_t ms);
+#endif
 void Iron_time_sleep(int64_t ms) {
     if (ms <= 0) return;
+#ifdef _WIN32
+    iron_os_sleep_ms(ms);
+#else
     struct timespec ts;
     ts.tv_sec  = (time_t)(ms / 1000);
     ts.tv_nsec = (long)((ms % 1000) * 1000000L);
     (void)nanosleep(&ts, NULL);
+#endif
 }
 
 /* ── Elapsed time ────────────────────────────────────────────────────────── */

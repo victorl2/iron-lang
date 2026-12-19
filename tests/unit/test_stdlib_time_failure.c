@@ -14,8 +14,9 @@
  * No result depends on how long something took (docs/dev/ci-gates.md): a
  * sleep that should have ended and did not runs into the limit of the test.
  *
- * POSIX only (fork, pipe, signals): not built on Windows, where nothing
- * ends a sleep early.
+ * POSIX only (fork, pipe, signals): not built on Windows, where the sleep
+ * of the main thread waits on an event the console handler sets
+ * (tests/windows/sleep_signal).
  */
 #include "unity.h"
 
@@ -35,6 +36,7 @@
 #include <unistd.h>
 
 void    Iron_os_trap_shutdown_signals(void);
+void    iron_os_note_main_thread(void);
 int64_t Iron_os__shutdown_signal(void);
 
 void setUp(void)    {}
@@ -208,6 +210,62 @@ void test_sleep_after_a_trapped_signal_is_whole(void) {
     TEST_ASSERT_TRUE(mono_ms() - before >= 120);
 }
 
+/* A trapped signal that the system gives to another thread than the main
+ * one is recorded by that thread and sent on to the main thread, whose
+ * sleep it then ends (#2224). A signal sent to the process goes to any
+ * thread that does not block it; here a second thread sends SIGTERM to
+ * itself, which is that case made certain. The main thread blocks SIGTERM
+ * meanwhile, so what the handler did can be read without hitting a moment:
+ * the signal is recorded although the main thread blocks it, a copy is
+ * pending for the main thread, and when the main thread lets the copy in
+ * it is not taken for a second signal, which would end the process. That a
+ * handler which runs in the sleeping thread ends the sleep is the test
+ * above. In a child process: the record of the trap is for the life of a
+ * process. */
+static void *signal_myself(void *arg) {
+    (void)arg;
+    /* The mask of the main thread came with the thread. */
+    sigset_t term;
+    sigemptyset(&term);
+    sigaddset(&term, SIGTERM);
+    pthread_sigmask(SIG_UNBLOCK, &term, NULL);
+    pthread_kill(pthread_self(), SIGTERM);
+    return NULL;
+}
+
+void test_trapped_signal_in_another_thread_goes_to_the_main_thread(void) {
+    fflush(stdout);
+    pid_t pid = fork();
+    TEST_ASSERT_NOT_EQUAL(-1, pid);
+    if (pid == 0) {
+        sigset_t term, old, pending;
+        sigemptyset(&term);
+        sigaddset(&term, SIGTERM);
+        iron_os_note_main_thread();
+        Iron_os_trap_shutdown_signals();
+        if (pthread_sigmask(SIG_BLOCK, &term, &old) != 0) _exit(10);
+        pthread_t other;
+        if (pthread_create(&other, NULL, signal_myself, NULL) != 0) _exit(11);
+        if (pthread_join(other, NULL) != 0) _exit(12);
+        if (Iron_os__shutdown_signal() != SIGTERM) _exit(13);   /* not recorded where it arrived */
+        if (sigpending(&pending) != 0) _exit(14);
+        if (sigismember(&pending, SIGTERM) != 1) _exit(15);     /* not sent on to this thread */
+        if (pthread_sigmask(SIG_SETMASK, &old, NULL) != 0) _exit(16);   /* a second signal would end here */
+        if (sigpending(&pending) != 0) _exit(17);
+        if (sigismember(&pending, SIGTERM) != 0) _exit(18);     /* the copy did not arrive */
+        if (Iron_os__shutdown_signal() != SIGTERM) _exit(19);
+        /* The copy was counted as nothing: the next signal is the second
+         * one and ends the process. */
+        raise(SIGTERM);
+        _exit(20);
+    }
+    int status = 0;
+    TEST_ASSERT_EQUAL_INT(pid, waitpid(pid, &status, 0));
+    TEST_ASSERT_FALSE_MESSAGE(WIFEXITED(status), "the child left by a check: see its exit status");
+    TEST_ASSERT_TRUE(WIFSIGNALED(status));
+    TEST_ASSERT_EQUAL_INT(SIGTERM, WTERMSIG(status));
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_unreadable_clock_stops_the_program);
@@ -216,6 +274,7 @@ int main(void) {
     RUN_TEST(test_sleep_of_zero_or_less_returns);
     RUN_TEST(test_sleep_lasts_its_time_without_a_signal);
     RUN_TEST(test_signal_whose_handler_runs_ends_the_sleep);
+    RUN_TEST(test_trapped_signal_in_another_thread_goes_to_the_main_thread);
     RUN_TEST(test_sleep_after_a_trapped_signal_is_whole);
     return UNITY_END();
 }
