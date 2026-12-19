@@ -1,0 +1,22 @@
+-- A second name made inside the function from a pointer parameter
+-- (#2329, seen with #2305): the loop names a local, so the call that gives
+-- the receiver as the argument is not what shows it.
+object B {
+    var xs: [Int]
+    init() {
+        self.xs = [1, 2, 3, 4, 5, 6, 7, 8]
+    }
+    //iron:borrow
+    func run(o: *B) {
+        val p: *B = o
+        for i in range(8) parallel {
+            self.xs[i] = p.xs[0] + 1
+        }
+    }
+}
+
+func main() {
+    var b = B()
+    b.run(b)
+    println("{b.xs[0]}")
+}

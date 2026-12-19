@@ -65,6 +65,10 @@ WRITINGS = [
     # and a read-only view.
     ['--views'], ['--parallel', '--views'], ['--handles', '--parallel', '--views'],
     ['--default', '--parallel', '--views'],
+    # #2329: a list under a second name made before the loop: a checked
+    # pointer to the object that holds it, a row of a list of lists in place.
+    ['--pointers'], ['--parallel', '--pointers'],
+    ['--handles', '--parallel', '--elements', '--pointers'],
     # #2301: the loop in a lambda or in a task.
     ['--wrapped', '--parallel'], ['--default', '--wrapped', '--parallel'],
     # #2305: the loop in a function given one list under two names.

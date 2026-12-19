@@ -6743,8 +6743,18 @@ the program has ("Values that hide state" below).
 - **Pointers and views.** A value the task captures may not hold a checked
   pointer or a view, which point into storage another thread owns. A
   read-only pointer (`*T`) is allowed when the task is over before the code
-  that started it goes on: in a parallel `for`, and in a spawn surely
-  awaited in its own block.
+  that started it goes on: <!-- unreleased -->in a spawn surely awaited in its own block. A
+  parallel `for` may not capture one, by itself or in a value that holds
+  it (a field, an element, an optional): its turns run beside each other,
+  a turn may write its own element of a list (7.4), and a pointer taken
+  before the loop is a second name of the list, of the object that holds
+  it or of one element, through which a turn reaches what another turn
+  is writing. The loop is rejected whatever its body does with the
+  pointer, as a function whose parallel `for` uses a pointer parameter
+  is for every call. Name the binding itself in the body (`book.xs[i]`),
+  or copy what the turns need before the loop
+  (`val first = p.xs[0]`).<!-- /unreleased --><!-- released: in a parallel `for`, and in a spawn surely
+  awaited in its own block. In this release a parallel `for` that captures a checked pointer is not reported: do not read through one what the iterations write. -->
 - **Values that hide state.** The type of a function value or of an
   interface value does not show what the value holds. The program does: a
   `func` value is one of the program's closures of that type, and an
@@ -9099,7 +9109,10 @@ place, under another name: the body may use it as it may use that
 element (`row[i]`, `row.len()`), and not to reach what another iteration
 writes (`row[0]`). A number or a Bool is read into the variable when its
 turn starts and may be used freely. Under the thread rule the same holds through a
-second binding of a `shared` object that holds the list (6.9.8).
+second binding of a `shared` object that holds the list (6.9.8). A
+checked pointer taken before the loop would be one more name of the
+list, and under the thread rule a parallel `for` may not capture one at
+all (6.9.8, "Pointers and views").
 
 Two names of a function are one value when its caller gives it the same
 value for both. A method whose parallel `for` writes `self.xs[i]` and

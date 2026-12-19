@@ -2,13 +2,13 @@
 """The thread rule (B7) against its reference model (#1211,
 tests/fuzz/thread_model.py).
 
-    thread_fuzz.py run IRONC OUTDIR FIRST COUNT [-jN] [--reduce] [--handles] [--closures] [--globals] [--blocks] [--values] [--unfollowed] [--promised] [--deep] [--objects] [--takes] [--places] [--parallel] [--elements] [--twins] [--views] [--turns]
+    thread_fuzz.py run IRONC OUTDIR FIRST COUNT [-jN] [--reduce] [--handles] [--closures] [--globals] [--blocks] [--values] [--unfollowed] [--promised] [--deep] [--objects] [--takes] [--places] [--parallel] [--elements] [--twins] [--views] [--turns] [--pointers]
     thread_fuzz.py suite IRONC OUTDIR [--part K/N]
                                              fixed seeds and the stored cases; with --part,
                                              part K of them (0 the stored cases, 1 to N the
                                              seeds of SUITE, at most PART_SEEDS each)
     thread_fuzz.py parts [N]                 list the parts; fails unless there are N
-    thread_fuzz.py show SEED [--handles] [--closures] [--globals] [--blocks] [--values] [--unfollowed] [--promised] [--deep] [--objects] [--takes] [--places] [--parallel] [--elements] [--twins] [--views] [--turns] [--turns] [--single]
+    thread_fuzz.py show SEED [--handles] [--closures] [--globals] [--blocks] [--values] [--unfollowed] [--promised] [--deep] [--objects] [--takes] [--places] [--parallel] [--elements] [--twins] [--views] [--turns] [--pointers] [--single]
                                              print the program of a seed
     thread_fuzz.py cases IRONC OUTDIR        the stored cases only
 
@@ -150,6 +150,19 @@ a read-only view of the turn's own element. The lists and loops are those
 of `--elements`, which it implies. A setting of the whole run, drawn from
 a stream of its own. `suite` runs it plain, with `--parallel` and, with no
 marker, with `--default --parallel`.
+
+With `--pointers` (#2329) one or two parallel `for` loops more are
+written over lists that a turn can reach under a
+second name made before the loop: a list in an object and a checked
+pointer to the object (`val far1: *Slots = shelf1`), held in a local or in
+a field of an object; and the rows of a list of lists with the variable of
+a plain `for` over it around the loop (`for row1 in grid1`), which is a
+row in place. A turn writes its own element of the list or not, and reads
+through the second name in every way of `--elements`. A loop that names a
+pointer is rejected whatever it does; the loop variable is held to the
+rule of the own element. A setting of the whole run, drawn from a stream
+of its own; goes with any other flag. `suite` runs it plain, with
+`--parallel` and with `--handles --parallel --elements`.
 
 With `--made` a new cell is made by a function (`Maker.cell(0)`, a
 `static func` named through its type, or `make_cell(0)`) where the other
@@ -1468,6 +1481,54 @@ def turn_globals(prog, seed):
     return tags
 
 
+def pointer_turns(prog, seed):
+    """The writing `--pointers` (#2329): lists of their own that a turn
+    reaches under a second name made before the loop. A
+    list in an object, with a checked pointer to the object in a local or
+    in a field of another object; and a list of lists with a plain `for`
+    over it around the parallel `for`, whose variable is a row in place.
+    Each gets a parallel `for` over a range of its own: the write of the
+    turn's own element or not, and one or two uses through the second
+    name, of every form of `--elements` that reads. Drawn from a stream of
+    its own, so
+    the trees without it are the ones of the same seed. Returns the tags of
+    what was added."""
+    r = random.Random(seed * 49979687 + 2329)
+    tags = {'pointers'}
+    reads = ['ownr', 'len'] + list(tm.ELEM_OTHER)
+    decls, loops = [], []
+    which = r.choice(['ptr', 'ptr', 'row', 'row', 'both'])
+    if which in ('ptr', 'both'):
+        how = r.choice(['ptr', 'ptr', 'hold'])
+        tags.add('pptr_' + how)
+        decls += [('slots', 'shelf1', 'shelf'), ('slots', 'far1', how, 'shelf1')]
+        inner = [('elem', 'far1', r.choice(reads)) for _ in range(r.randint(1, 2))]
+        if r.random() < 0.7:
+            tags.add('pptr_own')
+            inner.append(('elem', 'shelf1', 'own'))
+        if r.random() < 0.3:
+            inner.append(('elem', 'shelf1', r.choice(reads)))
+        r.shuffle(inner)
+        loops.append(('pfor', inner))
+    if which in ('row', 'both'):
+        tags.add('prow')
+        decls.append(('slots', 'grid1', 'grid'))
+        inner = [('elem', 'row1', r.choice(reads)) for _ in range(r.randint(1, 2))]
+        if r.random() < 0.75:
+            tags.add('prow_own')
+            inner.append(('elem', r.choice(['grid1.0', 'grid1.1']), 'own'))
+        if r.random() < 0.3:
+            inner.append(('elem', r.choice(['grid1.0', 'grid1.1']), r.choice(reads)))
+        r.shuffle(inner)
+        loops.append(('each', [('pfor', inner)], 'grid1', 'row1'))
+    body = list(prog.body)
+    first = max([i for i, s in enumerate(body) if s[0] in ('decl', 'slots')] + [-1]) + 1
+    for loop in loops:
+        body.insert(r.randint(first, len(body)), loop)
+    prog.body = body[:first] + decls + body[first:]
+    return tags
+
+
 def generate(seed, handles=False, closures=False, globals_=False, blocks=False, values=False,
              deep=False, objects=False, unfollowed=False, places=False, parallel=False):
     blocks = blocks or deep
@@ -1483,6 +1544,9 @@ def generate(seed, handles=False, closures=False, globals_=False, blocks=False, 
     # `--views` (#2323): the same, over the lists of `--elements`.
     if os.environ.get('THREAD_FUZZ_VIEWS') == '1':
         g.tags |= view_turns(p, seed)
+    # `--pointers` (#2329): lists under a second name, beside those.
+    if os.environ.get('THREAD_FUZZ_POINTERS') == '1':
+        g.tags |= pointer_turns(p, seed)
     if places:
         g.tags |= place_forms(p, seed)
     if objects:
@@ -2433,7 +2497,7 @@ def cases(ironc, outdir, handles=False):
 # `thread_fuzz.py parts` then reports more parts, the count in
 # CMakeLists.txt (IRON_THREAD_FUZZ_PARTS) is raised with it (#2452).
 SUITE_ENV = ('TAKES', 'PROMISED', 'ELEMENTS', 'TWINS', 'VIEWS', 'DEFAULT', 'MADE', 'WRAPPED',
-             'TURNS')
+             'TURNS', 'POINTERS')
 SUITE = [
     ((), {}, 400, 'plain'),
     ((), {'handles': True}, 400, 'plain'),
@@ -2484,6 +2548,10 @@ SUITE = [
     (('TURNS',), {'parallel': True}, 300, 'plain'),
     (('TURNS', 'DEFAULT'), {'parallel': True}, 300, 'unmarked'),
     (('TURNS', 'DEFAULT', 'WRAPPED'), {'parallel': True}, 300, 'unmarked'),
+    # #2329: a list under a second name: a pointer, a row in place.
+    (('POINTERS',), {}, 300, 'plain'),
+    (('POINTERS',), {'parallel': True}, 300, 'plain'),
+    (('POINTERS', 'ELEMENTS'), {'handles': True, 'parallel': True}, 300, 'plain'),
 ]
 # A part of `suite` holds at most this many seeds: about 30 s on an
 # unsanitized Linux build and an estimated 400 s on the sanitized macOS job,
@@ -2595,6 +2663,8 @@ def main(argv):
         os.environ['THREAD_FUZZ_ELEMENTS'] = '1'
     if '--views' in argv:
         os.environ['THREAD_FUZZ_VIEWS'] = '1'
+    if '--pointers' in argv:
+        os.environ['THREAD_FUZZ_POINTERS'] = '1'
     if '--default' in argv:
         os.environ['THREAD_FUZZ_DEFAULT'] = '1'
     if '--turns' in argv:

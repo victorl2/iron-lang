@@ -246,6 +246,13 @@ HELPERS = {
     }
 }
 """,
+    'peek': """object Peek {
+    val src: *Slots
+    init(s: *Slots) {
+        self.src = s
+    }
+}
+""",
     'parcel': 'object Parcel { val c: shared Cell }\n',
     'global_read': """var global_cell = Cell(0)
 
@@ -542,6 +549,20 @@ func tally_look(t: Tally) -> Int {
 #                                         object that holds such a list
 #   ('slots', name, 'again', board)       `val name = board`: a second
 #                                         binding of the object
+#   with `--pointers` (#2329):
+#   ('slots', name, 'shelf')              `var name = Slots()`: an object
+#                                         that holds such a list
+#   ('slots', name, 'ptr', shelf)         `val name: *Slots = shelf`: a
+#                                         checked pointer to the object
+#   ('slots', name, 'hold', shelf)        `val name = Peek(shelf)`: an
+#                                         object with the pointer in a field
+#   ('slots', name, 'grid')               `var name: [[Int]] = [[0, 0],
+#                                         [0, 0]]`; its rows are the lists
+#                                         `name.0` and `name.1` of an
+#                                         ('elem') (`name[0]`, `name[1]`)
+#   ('each', body, grid, name)            `for name in grid`: `name` is one
+#                                         row of the grid in place, a list
+#                                         of an ('elem') in the body
 #   ('elem', name, form)                  in the body of a ('pfor') over a
 #                                         range; form: own (`name[q] =
 #                                         name[q] + 1`, the write) | ownr
@@ -1075,7 +1096,7 @@ def _walk(stmts):
         yield s
         if s[0] in ('spawn', 'spawnr'):
             yield from _walk(s[2])
-        elif s[0] in ('loop', 'if0', 'pfor'):
+        elif s[0] in ('loop', 'if0', 'pfor', 'each'):
             yield from _walk(s[1])
 
 
@@ -1551,13 +1572,17 @@ def render(prog):
                 yield 'board'
             elif s[0] == 'slots' and s[2] == 'list' and twins():
                 yield 'slots'
+            elif s[0] == 'slots' and s[2] in ('shelf', 'hold'):
+                yield 'slots'
+                if s[2] == 'hold':
+                    yield 'peek'
             elif s[0] == 'elem' and s[2] == 'call':
                 yield 'sum_ints'
             elif s[0] == 'elem' and s[2] == 'vcall':
                 yield 'poke'
             if s[0] in ('spawn', 'spawnr'):
                 yield from helpers(s[2])
-            elif s[0] in ('loop', 'if0', 'pfor'):
+            elif s[0] in ('loop', 'if0', 'pfor', 'each'):
                 yield from helpers(s[1])
     for h in sorted(set(helpers(prog.body))):
         text = HELPERS[h]
@@ -1596,7 +1621,9 @@ def render(prog):
     uid = [0]
     lines = {}
     works = set()   # bindings of interface type: never copied implicitly
-    boards = {s[1] for s in _walk(prog.body) if s[0] == 'slots' and s[2] != 'list'}
+    boards = {s[1] for s in _walk(prog.body) if s[0] == 'slots' and s[2] in ('board', 'again', 'shelf', 'ptr')}
+    # `--pointers` (#2329): the list behind a pointer in a field
+    peeks = {s[1] for s in _walk(prog.body) if s[0] == 'slots' and s[2] == 'hold'}
     # `--twins`: a plain list is the field of an object of its own
     held = {s[1] for s in _walk(prog.body) if s[0] == 'slots' and s[2] == 'list'} if twins() else set()
 
@@ -1757,9 +1784,20 @@ def render(prog):
                 out.append(pad + {'list': f'var {s[1]} = Slots()' if twins()
                                   else f'var {s[1]}: [Int] = [0, 0]',
                                   'board': f'val {s[1]} = shared Board()',
-                                  'again': f'val {s[1]} = {s[-1]}'}[s[2]])
+                                  'again': f'val {s[1]} = {s[-1]}',
+                                  'shelf': f'var {s[1]} = Slots()',
+                                  'ptr': f'val {s[1]}: *Slots = {s[-1]}',
+                                  'hold': f'val {s[1]} = Peek({s[-1]})',
+                                  'grid': f'var {s[1]}: [[Int]] = [[0, 0], [0, 0]]'}[s[2]])
+            elif k == 'each':
+                out.append(pad + f'for {s[3]} in {s[2]} {{')
+                block(s[1], ind + 1, depth, task)
+                out.append(pad + '}')
             elif k == 'elem':
-                xs = s[1] + ('.xs' if s[1] in boards or s[1] in held else '')
+                xs = s[1] + ('.xs' if s[1] in boards or s[1] in held else
+                             '.src.xs' if s[1] in peeks else '')
+                if '.' in s[1]:
+                    xs = '{}[{}]'.format(*s[1].split('.'))      # a row of a grid
                 out.extend(pad + ln for ln in elem_lines(xs, s[2]))
             elif k == 'recv':
                 out.append(pad + f'{s[1]}.recv()')
@@ -1978,7 +2016,12 @@ class Run:
                 # held from here to the end of the turn
                 task.locks = task.locks | {(env[s[1]].id, 'w')}
             elif k == 'slots':
-                env[s[1]] = env[s[3]] if s[2] == 'again' else (_Cell(), _Cell())
+                if s[2] == 'grid':
+                    for row in ('0', '1'):
+                        env[f'{s[1]}.{row}'] = (_Cell(), _Cell())
+                else:
+                    # (a pointer is its object under another name)
+                    env[s[1]] = env[s[3]] if s[2] in ('again', 'ptr', 'hold') else (_Cell(), _Cell())
             elif k == 'elem':
                 # the element of each index is a place of its own
                 q = env.get('?q', 0)
@@ -2058,6 +2101,11 @@ class Run:
             elif k == 'loop':
                 for i in range(2):
                     yield from self._block(task, s[1], dict(env), counters + [i])
+            elif k == 'each':
+                for row in ('0', '1'):
+                    turn = dict(env)
+                    turn[s[3]] = env[f'{s[2]}.{row}']
+                    yield from self._block(task, s[1], turn, counters)
             elif k == 'if0':
                 if counters[-1] == 0:
                     r = yield from self._block(task, s[1], dict(env), counters)
@@ -2491,6 +2539,35 @@ def _view_verdict(prog, lines):
     return None
 
 
+ELEM_POINTERS = ('ptr', 'hold')
+
+
+def _pointer_verdict(prog, lines):
+    """Why a program is rejected for a checked pointer that a parallel
+    `for` captures (manual 6.9.8, #2329), or None. The pointer, or the
+    object that holds it in a field, is declared outside the loop, and a
+    turn names it: whatever the turn does with it, and whether or not a
+    turn writes what it points to. The turns of a parallel `for` are not
+    a task that is over before its starter goes on: they run beside each
+    other."""
+    far = {s[1] for s in _walk(prog.body) if s[0] == 'slots' and s[2] in ELEM_POINTERS}
+
+    def judge(stmts, turn):
+        for s in stmts:
+            r = None
+            if s[0] == 'elem' and turn and s[1] in far:
+                return (f'a parallel `for` captures {s[1]}, which is or holds a checked '
+                        f'pointer: line {lines.get(id(s), 0)}')
+            if s[0] in ('spawn', 'spawnr'):
+                r = judge(s[2], turn)
+            elif s[0] in ('loop', 'if0', 'pfor', 'each'):
+                r = judge(s[1], turn or s[0] == 'pfor')
+            if r:
+                return r
+        return None
+    return judge(prog.body, False)
+
+
 def _element_verdict(prog, lines):
     """Why a program is rejected for what a turn does with a list whose own
     element a turn writes (manual 7.4, #2215), or None. The body of a
@@ -2500,8 +2577,12 @@ def _element_verdict(prog, lines):
     when the list is in a `shared` object, the turn may not use another
     binding that may hold the same object: one of the two must hold a new
     object that nothing else holds. Turns that run one at a time (a lock of
-    the outer block taken first) are not compared."""
+    the outer block taken first) are not compared. The variable of a `for`
+    over a list of lists that is around the loop is one of those lists in
+    place (#2329): a body that writes its own element of one of them may
+    use the variable as that list, by its own element and `len()`."""
     holds, second = {}, set()
+    rows = {s[3]: s[2] for s in _walk(prog.body) if s[0] == 'each'}
     for s in _walk(prog.body):
         if s[0] == 'slots' and s[2] == 'board':
             holds[s[1]] = s[1]
@@ -2525,7 +2606,7 @@ def _element_verdict(prog, lines):
                 yield s, depth
             elif s[0] == 'pfor':
                 yield from elems(s[1], depth + 1)
-            elif s[0] in ('loop', 'if0'):
+            elif s[0] in ('loop', 'if0', 'each'):
                 yield from elems(s[1], depth)
 
     def judge(stmts):
@@ -2551,9 +2632,13 @@ def _element_verdict(prog, lines):
                                 not sole(o[1]):
                             return (f'a turn writes its own element through {e[1]} and uses '
                                     f'{o[1]}, which may hold the same object: line {line}')
+                        elif rows.get(o[1]) == e[1].split('.')[0] and o[2] in ELEM_OTHER:
+                            return (f'a turn writes its own element of a row of {rows[o[1]]} '
+                                    f'and reaches another through {o[1]}, a row in place: '
+                                    f'line {lines.get(id(o), 0)}')
             if s[0] in ('spawn', 'spawnr'):
                 r = judge(s[2])
-            elif s[0] in ('loop', 'if0', 'pfor'):
+            elif s[0] in ('loop', 'if0', 'pfor', 'each'):
                 r = judge(s[1])
             if r:
                 return r
@@ -2575,6 +2660,9 @@ def verdict(prog, lines=None):
     element = _element_verdict(prog, lines)
     if element:
         return 'reject', element
+    pointer = _pointer_verdict(prog, lines)
+    if pointer:
+        return 'reject', pointer
     hidden = _hidden_verdict(prog, lines)
     if hidden:
         return 'reject', hidden

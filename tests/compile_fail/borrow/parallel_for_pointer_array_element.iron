@@ -1,0 +1,13 @@
+-- A pointer to one element of an array of fixed size, read by the turns
+-- that write the elements (#2329).
+//iron:borrow
+func main() {
+    var a: [String; 4] = ["a", "b", "c", "d"]
+    val p: *String = a[0]
+    for k in range(3000) {
+        for i in range(4) parallel {
+            a[i] = "{p} more {i} {k}"
+        }
+    }
+    println("{a[0].len()}")
+}

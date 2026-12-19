@@ -1,0 +1,28 @@
+-- No turn writes anything here: a parallel `for` that captures a checked
+-- pointer is rejected whatever its body does with it (#2329, the rule a
+-- task that is given one has). Here the pointer is an element of a list.
+-- Read through the binding itself (`book.xs[i]`), or copy what is needed
+-- before the loop.
+object Book {
+    var xs: [String]
+    init() {
+        self.xs = []
+    }
+}
+
+//iron:borrow
+func main() {
+    var book = Book()
+    for c in range(20000) {
+        book.xs.push("seed {c}")
+    }
+    val ps: [*Book] = [book]
+    val total = Mutex(0)
+    for i in range(20000) parallel {
+        val n = ps[0].xs[i].len()
+        val g = total.lock()
+        val cur: Int = g.get()
+        g.set(cur + n)
+    }
+    println("{total.lock().get()}")
+}
