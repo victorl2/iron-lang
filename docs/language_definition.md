@@ -6717,6 +6717,15 @@ enum that the function was given by value and a part of a parameter of a
 function value are still read into a copy of the bytes that is dropped
 when the match ends: a `nocopy` object in such a value is dropped a second
 time.
+
+When every value of the interface can be copied, a subject that is a
+field, an element or a global is copied for the match, and the copy is
+released when the block the `match` is written in ends. `match xs[i]`,
+`match xs.get(i)` and `match xs.get_unchecked(i)` are the same read: a
+`copy` block of the implementor runs, the list is not pinned, and an arm
+that assigns the element or empties the list goes on reading the value it
+matched. Only what `m.get(k)` of a map lends is read where the table keeps
+it, with the table pinned as described above.
 <!-- /unreleased -->
 
 #### 6.9.8 A task shares only what is safe to share

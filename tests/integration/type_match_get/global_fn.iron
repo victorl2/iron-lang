@@ -1,0 +1,33 @@
+// match xs.get(i) on a list of interface values that can be copied (#2409).
+// A global list, changed by a function the arm calls.
+interface Shape {
+    readonly func area() -> Int
+}
+object Big impl Shape {
+    var xs: [Int]
+    var name: String
+    init(i: Int) { self.xs = [i, i + 1, i + 2]
+        self.name = "big{i}" }
+    copy { println("copy Big {self.xs[0]}") }
+    drop { println("drop Big {self.xs[0]}") }
+    readonly func area() -> Int { return self.xs[0] }
+    func bump() { self.xs.push(99) }
+}
+object Dot impl Shape {
+    var n: Int
+    init(i: Int) { self.n = i }
+    readonly func area() -> Int { return self.n }
+}
+var gs: [Shape] = []
+func swap() { gs[0] = Dot(9) }
+func main() {
+    gs.push(Big(10))
+    match gs.get(0) {
+        Big(b) -> {
+            swap()
+            println("big {b.xs[2]} {b.name}")
+        }
+        else -> { println("else") }
+    }
+    println("after {gs[0].area()}")
+}
