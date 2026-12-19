@@ -100,8 +100,9 @@
 #       element that holds an interface value or is an enum whose
 #       payload has a `drop` block, #2326):
 #       accepted with strict. Those named in `kept_gaps` run clean,
-#       because the round keeps the element; the others read freed
-#       memory. When one comes to be rejected this fails: move the
+#       because the round keeps the element; those named in
+#       `guarded_gaps` are stopped by the guard of the round before the
+#       `drop` block runs (#2382); the others read freed memory. When one comes to be rejected this fails: move the
 #       fixture to compile_fail/borrow.
 # Usage: borrow_for_element_memcheck.sh IRONC_BIN TESTS_DIR
 set -uo pipefail
@@ -261,6 +262,9 @@ done
 
 # The gaps of the checker whose program the round's keep makes run clean.
 kept_gaps=" view_var "
+# Those the guard of the round stops (#2382).
+guarded_gaps=" function_value_enum_block_payload "
+gaps_guarded=0
 gaps=0
 gaps_kept=0
 for f in "${TESTS}"/integration/borrow_for_element_gaps/*.iron; do
@@ -278,6 +282,14 @@ for f in "${TESTS}"/integration/borrow_for_element_gaps/*.iron; do
         [ "${rc}" -eq 0 ] && [ ! -s "${work}/${name}.vg" ] ||
             { cat "${work}/${name}.vg"; fail "the round keeps the element of this gap, and a memory error, a leak or a failure at run time (exit ${rc}): ${f}"; }
         gaps_kept=$((gaps_kept + 1))
+    elif [[ "${guarded_gaps}" == *" ${base} "* ]]; then
+        valgrind -q --error-exitcode=77 "${work}/${name}.bin" > "${work}/${name}.out" 2> "${work}/${name}.vg"
+        rc=$?
+        [ "${rc}" -eq 134 ] && ! grep -qE 'Invalid (read|write)' "${work}/${name}.vg" &&
+            grep -q 'an element that a for loop is reading was released' "${work}/${name}.vg" &&
+            ! grep -q '^drop' "${work}/${name}.out" ||
+            { cat "${work}/${name}.vg"; fail "the guard of the round stops this gap before a drop block runs, and it did not (exit ${rc}): ${f}"; }
+        gaps_guarded=$((gaps_guarded + 1))
     else
         valgrind -q --error-exitcode=77 "${work}/${name}.bin" > "${work}/${name}.out" 2> "${work}/${name}.vg"
         grep -qE 'Invalid (read|write)' "${work}/${name}.vg" ||
@@ -286,4 +298,4 @@ for f in "${TESTS}"/integration/borrow_for_element_gaps/*.iron; do
     gaps=$((gaps + 1))
 done
 
-echo "borrow_for_element_memcheck OK (${always} errors on every build, ${called} with the checker; ${kept} kept for the round, ${stopped} stopped at the pin, ${unkept} not kept; near misses and the kept loops clean, ${stops} stopped by a pin, ${drops} by the guard of a round, ${gaps} known gaps of which ${gaps_kept} kept)"
+echo "borrow_for_element_memcheck OK (${always} errors on every build, ${called} with the checker; ${kept} kept for the round, ${stopped} stopped at the pin, ${unkept} not kept; near misses and the kept loops clean, ${stops} stopped by a pin, ${drops} by the guard of a round, ${gaps} known gaps of which ${gaps_kept} kept and ${gaps_guarded} stopped by the guard)"

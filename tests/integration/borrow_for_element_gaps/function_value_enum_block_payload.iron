@@ -2,7 +2,8 @@
 -- read out of a field, which the rule cannot name (#1740), and the element
 -- is an enum whose payload has a `drop` block: its copy would run code,
 -- so the round does not copy it, and an enum whose copy is not a count is
--- not kept by what it owns either (#2326).
+-- not kept by what it owns either (#2326). The round guards the element
+-- (#2382): the program stops before the `drop` block runs.
 func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 object Pin {
     var label: String
