@@ -629,6 +629,7 @@ static bool is_borrow_flag(const char *arg) {
            strncmp(arg, "--why=", 6) == 0 || strncmp(arg, "--why-summary=", 14) == 0 ||
            strcmp(arg, "--emit-witness") == 0 || strncmp(arg, "--emit-witness=", 15) == 0 ||
            strcmp(arg, "--report-caps") == 0 || strncmp(arg, "--report-caps=", 14) == 0 ||
+           strncmp(arg, "--extern-header=", 16) == 0 ||
            strcmp(arg, "--no-borrow-cache") == 0 || strcmp(arg, "--update-contracts") == 0 ||
            strcmp(arg, "--elide-checks") == 0 || strcmp(arg, "--no-elide-checks") == 0 ||
            strcmp(arg, "--warnings-as-errors") == 0 || strcmp(arg, "--no-warnings-as-errors") == 0 ||
@@ -1935,7 +1936,7 @@ static int cmd_check(int argc, char **argv) {
         "--borrow-check", "--borrow-check=", "--no-borrow-check", "--no-borrow-cache",
         "--report-borrow", "--report-borrow=", "--format", "--format=", "--why", "--why=",
         "--why-summary", "--why-summary=", "--emit-witness", "--emit-witness=", "--update-contracts",
-        "--report-caps", "--report-caps=", "--update-ratchet", "--borrow-base=", "--borrow-base",
+        "--report-caps", "--report-caps=", "--extern-header=", "--update-ratchet", "--borrow-base=", "--borrow-base",
         "--warnings-as-errors", "--no-warnings-as-errors", NULL };
     if (reject_unknown_args("check", argc, argv, allowed, 0) != 0) return 1;
     for (int i = 2; i < argc; i++)

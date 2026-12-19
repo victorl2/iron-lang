@@ -713,6 +713,7 @@ add_library(ironc_cli OBJECT
     src/cli/debug_locations.c
     src/cli/build_web.c
     src/cli/check.c
+    src/cli/extern_header.c
     src/cli/borrow_witness.c
     src/cli/fmt.c
     src/cli/test_runner.c
@@ -2882,6 +2883,14 @@ if(Python3_FOUND)
                      $<TARGET_FILE:ironc>)
     set_tests_properties(test_extern_string_zero PROPERTIES
         PASS_REGULAR_EXPRESSION "extern_string_zero OK" LABELS "integration" TIMEOUT 1800)
+    # `check --extern-header` holds a program and the C behind its extern
+    # funcs together: prototypes and layout assertions (#2448).
+    add_test(NAME test_extern_header
+             COMMAND ${Python3_EXECUTABLE}
+                     ${CMAKE_SOURCE_DIR}/tests/integration/extern_header.py
+                     $<TARGET_FILE:ironc>)
+    set_tests_properties(test_extern_header PROPERTIES
+        PASS_REGULAR_EXPRESSION "extern_header OK" LABELS "integration" TIMEOUT 1800)
     add_test(NAME test_stdlib_scope
              COMMAND ${Python3_EXECUTABLE}
                      ${CMAKE_SOURCE_DIR}/tests/integration/stdlib_scope.py
