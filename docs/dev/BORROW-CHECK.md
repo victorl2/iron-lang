@@ -6759,13 +6759,32 @@ clearing, sorting or freeing the list stops as under that pin. A computed
 index on the way to the array is evaluated once (`match_subject_index_once`),
 so that the lists can be read a second time. No guard is taken, and the
 loop is as before, when a list on the way cannot be named again (a list a
-call hands out), over a temporary, over a part of a `val` of the function
-that nothing else reaches, and for the loop a list stage is lowered to.
-A build fails (`#error`) rather than write a guard without the address of
-its array. Fixtures: `borrow_for_element_drops/loop_*.iron`,
+call hands out, #2597), over a temporary, and over a part of a `val` of
+the function that nothing else reaches. A build fails (`#error`) rather
+than write a guard without the address of its array: the array of a
+parameter given by value is guarded where the caller keeps the object
+(`emit_lent_param_part`), and that of an element `get()` hands out where
+the list keeps it (`match_hold_place`).
+
+A list stage (`forEach`, `map`, `filter`, `reduce`) over such an array is
+lowered to the loop it stands for (`list_stage_needs_loop`) and takes the
+guard where it reads the array (`lower_list_stage_loop`, `stage_guard`):
+its function may replace what the stage has handed out already, and the
+element it was handed counts as read until the function returns.
+
+An assignment to an element stops by what the element holds, not by its
+type. The old value is copied out and released from the copy
+(`$match_moved`); the guards on it follow to the copy, and a part of the
+element of a round that is copied out is guarded there as well
+(`iron_match_moved_slow`), so the drop glue of an object with a `drop`
+block stops the program and a value that holds none at the moment (a null
+optional, a variant without such a payload, an implementor that releases
+nothing) is released; `$match_released` then ends those guards
+(`iron_lent_guard_released`). `take()`, `pop()` and `remove()` still stop
+by the type of the element (#2599). Fixtures: `borrow_for_element_drops/loop_*.iron`,
 `borrow_accept/for_loop_guard_near_misses.iron`, the containers `fixed`
 and `bounded` of `tests/integration/for_round/matrix.py`,
-`test_span_guard_*` in `tests/unit/test_runtime_match_hold.c`. Not
+`borrow_accept/for_loop_guard_exact.iron`, `test_span_guard_*` in `tests/unit/test_runtime_match_hold.c`. Not
 covered: what else an element of such an array owns (a `String`, a list),
 which the loop still reads after it was released (#2136).
 

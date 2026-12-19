@@ -875,6 +875,41 @@ void test_span_guard_out_of_order_and_empty(void) {
     TEST_ASSERT_FALSE(iron_lent_guarded_in(buf, sizeof(buf)));
 }
 
+/* An element a loop has not read yet is assigned: its bytes are copied out
+ * and released there. The guard answers for the copy while it is released
+ * and ends with the release, and the other elements stay guarded. A part
+ * of the element of a round that is copied out is guarded for the release
+ * too, and the guard of the round stays (#2398). */
+void test_span_guard_ends_with_the_release_of_the_copy(void) {
+    Val buf[3] = { { 1, 1 }, { 2, 2 }, { 3, 3 } };
+    Val out = { 0, 0 };
+    int span = 0, round = 0;
+    iron_lent_guard_span(&span, buf, sizeof(Val), 3);
+    IRON_MATCH_MOVED(&buf[2], &out, sizeof(Val));
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&buf[2], sizeof(Val)));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&out, sizeof(Val)));
+    IRON_LENT_GUARD_RELEASED(&out, sizeof(Val));
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&out, sizeof(Val)));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[0], sizeof(Val)));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[1], sizeof(Val)));
+    /* the round of the element that was replaced finds no guard to take */
+    IRON_LENT_GUARD_SPAN_NEXT(&span, 0, NULL);
+    IRON_LENT_GUARD_SPAN_NEXT(&span, 1, NULL);
+    IRON_LENT_GUARD_SPAN_NEXT(&span, 2, &round);
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
+    /* a part of the element a round guards */
+    iron_lent_guard_round(&round, buf, sizeof(buf));
+    int64_t part = 0;
+    IRON_MATCH_MOVED(&buf[1].payload, &part, sizeof(part));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&part, sizeof(part)));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(buf, sizeof(buf)));
+    IRON_LENT_GUARD_RELEASED(&part, sizeof(part));
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&part, sizeof(part)));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(buf, sizeof(buf)));
+    IRON_LENT_UNGUARD(&round);
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_unheld_place_is_released_at_once);
@@ -912,6 +947,7 @@ int main(void) {
     RUN_TEST(test_span_guard_gives_up_one_element_a_round);
     RUN_TEST(test_span_guard_follows_what_moves_element_by_element);
     RUN_TEST(test_span_guard_out_of_order_and_empty);
+    RUN_TEST(test_span_guard_ends_with_the_release_of_the_copy);
     RUN_TEST(test_many_holds);
     return UNITY_END();
 }

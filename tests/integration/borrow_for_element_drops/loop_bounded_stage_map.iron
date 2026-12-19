@@ -1,0 +1,30 @@
+-- #2398: map over a bounded vector, as loop_fixed_stage_each. The function
+-- removes the last element, which the stage has not handed out yet.
+-- Panic: pop() of an element that is in use
+-- Default build only: the checker rejects the change under the loop (E0377).
+func name(i: Int) -> String { return "tok {i} long enough for the heap" }
+nocopy object Res {
+    var label: String
+    init(i: Int) { self.label = name(i) }
+    drop { println("drop {self.label}") }
+}
+var bv: [Res; <= 4] = [Res(1), Res(2), Res(3)]
+var armed = false
+func drop_last(r: Res) { println("removed {r.label}") }
+func change() {
+    if armed { drop_last(bv.pop()) }
+}
+func walk() -> Int {
+    val ns = bv.map(func(r: Res) -> Int {
+        change()
+        println("read {r.label}")
+        return 1
+    })
+    return ns.len()
+}
+func main() {
+    println("mapped {walk()}")
+    println("before")
+    armed = true
+    println("mapped {walk()}")
+}

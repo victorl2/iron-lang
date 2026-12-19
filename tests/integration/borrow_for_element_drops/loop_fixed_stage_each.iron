@@ -1,0 +1,27 @@
+-- #2398: forEach over an array of fixed size is the loop it stands for.
+-- The function it is given replaces an element the stage has not handed
+-- out yet.
+-- Default build only: the checker rejects the change under the loop (E0377).
+func name(i: Int) -> String { return "tok {i} long enough for the heap" }
+nocopy object Res {
+    var label: String
+    init(i: Int) { self.label = name(i) }
+    drop { println("drop {self.label}") }
+}
+var fa: [Res; 3] = [Res(1), Res(2), Res(3)]
+var armed = false
+func change() {
+    if armed { fa[2] = Res(30) }
+}
+func walk() {
+    fa.forEach(func(r: Res) {
+        change()
+        println("read {r.label}")
+    })
+}
+func main() {
+    walk()
+    println("before")
+    armed = true
+    walk()
+}

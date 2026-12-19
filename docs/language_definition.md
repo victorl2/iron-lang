@@ -5859,7 +5859,11 @@ compiled code", below):
   between. A list the array is an element of may grow, and may gain and
   lose other elements, under the loop; clearing or sorting it, or
   removing the element the array is in, stops the program, and a list
-  kept in columns (`layout: soa`) may not change at all.
+  kept in columns (`layout: soa`) may not change at all. Assigning an
+  element that holds no such object at the moment (an optional that is
+  null) is not stopped. `forEach`, `map`, `filter` and `reduce` over such
+  an array are that loop: the function they are given may replace the
+  elements it has been handed already, and not the one it is reading.
 
 The element is kept while the round can still read it: until the loop
 variable, and a view of a list in it bound to a local, can no longer be
