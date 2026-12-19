@@ -2557,8 +2557,8 @@ typedef struct {
 } LoopRelay;
 
 /* A lambda the walk is inside that the callee of `call` runs before it
- * returns: the one written as its argument `arg`, or (`arg` < 0) one bound
- * to a `val` that the call names. */
+ * returns: the one given for its argument `arg`, written there or bound to
+ * a `val` the argument names. */
 typedef struct { const Iron_Node *call; int arg; } LoopFrame;
 typedef struct { const Iron_Node *key; LoopFrame value; } LambdaFrame;
 
@@ -2607,7 +2607,7 @@ static void loops_called(LoopWalk *x) {
     for (int i = 0; i < (int)arrlen(x->active); i++) loops_add_site(x->found, &x->active[i]);
     for (int f = 0; f < (int)arrlen(x->frames); f++) {
         const LoopFrame *fr = &x->frames[f];
-        const Iron_Node *callee = target_of(x->table, fr->call);
+        const Iron_Node *callee = fr->call ? target_of(x->table, fr->call) : NULL;
         if (!effect_decl(callee)) continue;
         Iron_Node **params, *body, **args;
         int count, recv, arg_count;
@@ -2615,11 +2615,56 @@ static void loops_called(LoopWalk *x) {
         decl_params(callee, &params, &count, &recv, &body);
         call_args(fr->call, &receiver, &args, &arg_count);
         if (count - recv != arg_count) continue;
-        for (int i = 0; i < arg_count; i++) {
-            if (fr->arg >= 0 ? i != fr->arg : !iron_borrow_bound_lambda(args[i])) continue;
-            if (!param_called(x->table, callee, recv + i)) continue;
-            loop_relays_add(x, fr->call, callee, i);
+        if (fr->arg >= arg_count || !param_called(x->table, callee, recv + fr->arg)) continue;
+        loop_relays_add(x, fr->call, callee, fr->arg);
+    }
+}
+
+/* Reads the body of a lambda bound to a `val` where it runs: inside the
+ * loops around this place and the lambdas this place is in, which are what
+ * a reading depends on, and inside `frame` when a callee runs it. */
+static void loop_bound_lambda(LoopWalk *x, Iron_Visitor *v, const Iron_Node *lambda,
+                              const LoopFrame *frame) {
+    if (frame) arrput(x->frames, *frame);
+    size_t sites = (size_t)arrlen(x->active) * sizeof(LoopSite);
+    size_t frames = (size_t)arrlen(x->frames) * sizeof(LoopFrame);
+    char *ctx = malloc(sites + frames + 1);
+    if (ctx) {
+        if (sites) memcpy(ctx, x->active, sites);
+        if (frames) memcpy(ctx + sites, x->frames, frames);
+        if (bound_enter(&x->bound, lambda, ctx, sites + frames)) {
+            iron_ast_walk(((const Iron_LambdaExpr *)lambda)->body, v);
+            bound_leave(&x->bound);
         }
+        free(ctx);
+    }
+    if (frame) (void)arrpop(x->frames);
+}
+
+/* The lambdas bound to a `val` that `call` runs before it returns: the one
+ * it calls by that name, and each one given by name to a callee that may
+ * call it, which runs inside that callee's loops around its parameter. */
+static void loop_bound_lambdas(LoopWalk *x, Iron_Visitor *v, const Iron_Node *call) {
+    if (call->kind == IRON_NODE_CALL && !((const Iron_CallExpr *)call)->desugared) {
+        const Iron_Node *l = iron_borrow_bound_lambda(((const Iron_CallExpr *)call)->callee);
+        if (l) loop_bound_lambda(x, v, l, NULL);
+    }
+    const Iron_Node *callee = target_of(x->table, call);
+    if (!effect_decl(callee)) return;
+    Iron_Node **params, *body, **args;
+    int count, recv, arg_count;
+    const Iron_Node *receiver;
+    decl_params(callee, &params, &count, &recv, &body);
+    call_args(call, &receiver, &args, &arg_count);
+    if (count - recv != arg_count) return;
+    for (int i = 0; i < arg_count; i++) {
+        const Iron_Node *l = iron_borrow_bound_lambda(args[i]);
+        if (!l || !param_called(x->table, callee, recv + i)) continue;
+        LoopFrame fr;
+        memset(&fr, 0, sizeof(fr));
+        fr.call = call;
+        fr.arg = i;
+        loop_bound_lambda(x, v, l, &fr);
     }
 }
 
@@ -2658,26 +2703,7 @@ static bool loop_walk_visit(Iron_Visitor *v, Iron_Node *n) {
         fr.arg = i;
         hmput(x->run_by, (const Iron_Node *)args[i], fr);
     }
-    /* A lambda bound to a `val`, run by this call: read here, inside the
-     * loops around the call and the lambdas the call is in, which are what
-     * a reading depends on. */
-    {
-        LoopFrame fr;
-        memset(&fr, 0, sizeof(fr));
-        fr.call = n;
-        fr.arg = -1;
-        arrput(x->frames, fr);
-        size_t sites = (size_t)arrlen(x->active) * sizeof(LoopSite);
-        size_t frames = (size_t)arrlen(x->frames) * sizeof(LoopFrame);
-        char *ctx = malloc(sites + frames);
-        if (ctx) {
-            if (sites) memcpy(ctx, x->active, sites);
-            memcpy(ctx + sites, x->frames, frames);
-            bound_lambdas_walk(x->table, n, v, &x->bound, ctx, sites + frames);
-            free(ctx);
-        }
-        (void)arrpop(x->frames);
-    }
+    loop_bound_lambdas(x, v, n);
     if (n->kind == IRON_NODE_CALL && is_fparam(((const Iron_CallExpr *)n)->callee, x->fparam))
         loops_called(x);
     /* Handed on: `each(xs, f)` in `each2(xs, f)`, `r.run(f)`, `T(f)`. */

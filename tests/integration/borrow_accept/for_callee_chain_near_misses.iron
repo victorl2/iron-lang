@@ -2,7 +2,9 @@
 -- receiver, a method of a field, a static method, an interface method or an
 -- `init` to the loop that runs it, or handed by the loop to a method or an
 -- `init` that calls it. The function changes another list than the one the
--- loop is over, or it runs after the loop.
+-- loop is over, or it runs after the loop. The same for a lambda that
+-- calls the function and is given to the function that loops, and for a
+-- loop over a list of a `var` parameter.
 func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 object P {
     var name: String
@@ -60,9 +62,34 @@ object H {
         }
         return total
     }
+    func wrapped(f: func() -> Void) -> Int { return self.walk(func() { f() }) }
 }
 var h = H()
 var h2 = H()
+var spare: [P] = [P(1), P(2), P(3)]
+func pop_spare() { spare.pop() }
+func two(xs: View[P], a: func() -> Void, b: func() -> Void) -> Int {
+    var total = 0
+    for s in xs {
+        a()
+        total += s.name.len()
+    }
+    b()
+    return total
+}
+func relay_two(xs: View[P], f: func() -> Void) -> Int {
+    val done = func() { f() }
+    val tick = func() { }
+    return two(xs, tick, done)
+}
+func over_var(var o: H, f: func() -> Void) -> Int {
+    var total = 0
+    for s in o.xs {
+        f()
+        total += s.name.len()
+    }
+    return total
+}
 func set_ys() { h.ys[1].name = name(7) }
 func set_xs() { h.xs[1].name = name(8) }
 func set_h2() { h2.xs[1].name = name(9) }
@@ -142,5 +169,11 @@ func main() {
     println("{r.over(g.view(), set_other)}")
     val k = K(g.view(), set_other)
     println("{k.n}")
-    println("{g.len()} {other.len()} {h.xs[1].name.len()} {h.ys[1].name.len()}")
+    -- a lambda that calls the function: the loop is over another list, or
+    -- the lambda is the one the callee runs after its loop
+    println("{h.wrapped(set_ys)}")
+    println("{relay_two(spare.view(), pop_spare)}")
+    -- a list of a `var` parameter: the function changes another object
+    println("{over_var(h2, set_xs)}")
+    println("{g.len()} {other.len()} {spare.len()} {h.xs[1].name.len()} {h.ys[1].name.len()}")
 }

@@ -64,11 +64,15 @@
 #     for_element_by_method_loop_handed_*, _method_relay_*,
 #     _method_view_param_loop, _function_relay_method_view,
 #     _static_method_relay_view, _interface_view_param_loop*,
-#     _view_slice_relay and _init_*loop (#2372): the function value reaches
-#     the loop that runs it through a method of the receiver or of a field,
-#     a static method, an interface method or an `init`, or the loop hands
-#     it to a method or an `init` that calls it. Built without the rule,
-#     the round keeps the element in thirteen, _method_relay_receiver_pop
+#     _view_slice_relay, _init_*loop, _wrapped_lambda_*, _var_param_*,
+#     _shared_list_relay and _view_param_past_64 (#2372): the function
+#     value reaches the loop that runs it through a method of the receiver
+#     or of a field, a static method, an interface method or an `init`, or
+#     inside a lambda the function that loops is given; the loop hands it
+#     to a method or an `init` that calls it; the loop is over a list of a
+#     `var` parameter, a `shared` list handed on, or a parameter after the
+#     64th. Built without the rule,
+#     the round keeps the element in nineteen, _method_relay_receiver_pop
 #     stops at the pin of the loop, and _interface_view_param_loop_pop
 #     reads freed memory: nothing pins a list under a loop over a view of
 #     it that the loop was given.
@@ -181,8 +185,8 @@ for f in "${TESTS}"/compile_fail/borrow/for_element_*.iron; do
     esac
 done
 [ "${always}" -ge 30 ] || fail "only ${always} fixtures that are errors on every build"
-[ "${called}" -ge 74 ] || fail "only ${called} fixtures of a change made by a callee"
-[ "${kept}" -ge 71 ] || fail "only ${kept} fixtures whose element the round keeps"
+[ "${called}" -ge 80 ] || fail "only ${called} fixtures of a change made by a callee"
+[ "${kept}" -ge 77 ] || fail "only ${kept} fixtures whose element the round keeps"
 [ "${stopped}" -eq 11 ] || fail "${stopped} fixtures stopped at the pin, expected 11"
 [ "${unkept}" -eq 22 ] || fail "${unkept} fixtures not kept, expected 22"
 

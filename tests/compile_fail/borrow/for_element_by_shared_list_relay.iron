@@ -1,0 +1,19 @@
+-- B3 (#2372): a function hands the `shared` list and the function it is
+-- given to the function that loops over the list and calls the function.
+-- The function replaces a part of an element of that list.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object P {
+    var name: String
+    init(i: Int) { self.name = name(i) }
+}
+var g: shared [P] = shared [P(1), P(2)]
+func change() { g[1].name = name(8) }
+func each(xs: shared [P], f: func() -> Void) {
+    for s in xs {
+        f()
+        println(s.name.upper())
+    }
+}
+func over(xs: shared [P], f: func() -> Void) { each(xs, f) }
+//iron:borrow
+func main() { over(g, change) }

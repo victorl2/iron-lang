@@ -2899,10 +2899,12 @@ def area_values(g):
              itself (no tag); the loop hands the value to a method that
              calls it (`handed`) or to an `init` that does (`inithanded`);
              the loop is in an `init` (`init`); a static method hands the
-             value on to `veach` (`staticrelay`); and, for a list in a
-             field, a method hands it on to the method of its receiver
-             that loops (`selfrelay`), or to the method of a field of its
-             receiver that does (`fieldrelay`)
+             value on to `veach` (`staticrelay`); a function gives `veach`
+             a lambda that calls the value (`lamrelay`); and, for a list
+             in a field, a method hands it on to the method of its
+             receiver that loops (`selfrelay`), or to the method of a
+             field of its receiver that does (`fieldrelay`), or the loop
+             is over the list of a `var` parameter (`varparam`)
 
     Every break aborts at the list's run-time check. Near misses
     (`g.safe`), which are exact: the change is of the other list
@@ -2945,11 +2947,11 @@ def area_values(g):
         side = random.Random()
         side.setstate(g.rng.getstate())
         route = side.choice(('func', 'func', 'func', 'func', 'handed', 'inithanded', 'init',
-                             'staticrelay', 'selfrelay', 'fieldrelay'))
+                             'staticrelay', 'selfrelay', 'fieldrelay', 'lamrelay', 'varparam'))
         if relay == 'relay':
             route = 'func'
-        if route in ('selfrelay', 'fieldrelay') and place != 'field':
-            route = 'handed'
+        if route in ('selfrelay', 'fieldrelay', 'varparam') and place != 'field':
+            route = 'handed' if route != 'varparam' else 'lamrelay'
         if route == 'fieldrelay':
             items, quiet = 'vwrap.inner.xs', 'vwrap.inner.quiet'
         g.tag(where, place, op, relay, given, near or 'breaks')
@@ -2958,7 +2960,9 @@ def area_values(g):
         bind = {'bound': '    val g = f\n', 'relay': '    val g = f\n',
                 'wrapped': '    val g = func(x: Int) {\n        f(x)\n    }\n', 'direct': ''}[relay]
         name = 'f' if relay == 'direct' else 'g'
-        over = 'self.xs' if route in ('selfrelay', 'fieldrelay') else items
+        over = 'self.xs' if route in ('selfrelay', 'fieldrelay') else \
+            'o.xs' if route == 'varparam' else items
+        lead = 'vbag, ' if route == 'varparam' else ''
         call = {'handed': f'vrn.run({name})',
                 'inithanded': f'val vk2 = VK2({name})\n        veat(vk2.n)'}.get(route, f'{name}(x)')
         if route == 'handed':
@@ -2996,8 +3000,14 @@ def area_values(g):
             g.tops.append('object VK {\n    var n: Int\n    init(f: func(Int) -> Void) {\n'
                           + body + '\n    }\n}')
             run = 'val vk = VK'
+        elif route == 'varparam':
+            g.tops.append('func veach(var o: VBag, f: func(Int) -> Void) {\n' + bind + loop + '\n}')
         else:
             g.tops.append('func veach(f: func(Int) -> Void) {\n' + bind + loop + '\n}')
+        if route == 'lamrelay':
+            g.tops.append('func vwrap(f: func(Int) -> Void) {\n'
+                          '    veach(func(x: Int) {\n        f(x)\n    })\n}')
+            run = 'vwrap'
         if route == 'staticrelay':
             g.tops.append('object VS {\n    var n: Int\n    init() {\n        self.n = 0\n    }\n'
                           '    static func over(f: func(Int) -> Void) {\n        veach(f)\n    }\n}')
@@ -3008,15 +3018,15 @@ def area_values(g):
         g.tops.append(f'func vchange() {{\n    {change_of(near)}\n}}')
         g.tops.append('func vchange_it(x: Int) {\n    vchange()\n}')
         if given == 'named':
-            b.line(f'{run}(vchange_it)')
+            b.line(f'{run}({lead}vchange_it)')
         elif given == 'val':
             b.line('val vf = vchange_it')
-            b.line(f'{run}(vf)')
+            b.line(f'{run}({lead}vf)')
         elif given == 'lam':
             b.line('val vf = func(x: Int) {\n    vchange()\n}')
-            b.line(f'{run}(vf)')
+            b.line(f'{run}({lead}vf)')
         else:
-            b.line(f'{run}(func(x: Int) {{\n    vchange()\n}})')
+            b.line(f'{run}({lead}func(x: Int) {{\n    vchange()\n}})')
         b.line(f'println("{{{items}.len()}}")')
         g.safe = near is not None
         g.must = False
