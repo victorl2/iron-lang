@@ -76,11 +76,12 @@ class Fixture:
             subprocess.run(command, cwd=work, check=True, **kwargs)
 
         # 1. The library, with the Windows cross compiler. A second build
-        #    leaves one export out.
+        #    leaves one export out, a third two.
         dll = [args.mingw, "-std=c17", "-O2", "-Wall", "-Wextra", "-Werror", "-shared",
                "-static-libgcc", str(HERE / "standin.c")]
         run([*dll, "-o", "standin.dll"])
         run([*dll, "-DSB_OMIT_CANCEL", "-o", "standin_nocancel.dll"])
+        run([*dll, "-DSB_OMIT_CANCEL", "-DSB_OMIT_STATS", "-o", "standin_notwo.dll"])
         # 2. The adapter, with Iron's own clang and no system headers: the
         #    runtime header and the library's header are all it includes.
         resource = subprocess.check_output([clang, "-print-resource-dir"], text=True).strip()
@@ -183,6 +184,20 @@ def cases(fx, args):
     if "the library has no export SbCancelOrder (Windows error 127)" not in out:
         raise Failure(f"missing export: {out}")
     print("missing export:", out.strip())
+    _, out, _ = fx.run("run", "standin_notwo.dll", 4, 1000, 100, timeout=HANG_SECONDS, expect=3)
+    if "the library has no exports SbCancelOrder, SbGetStats (Windows error 127)" not in out:
+        raise Failure(f"two missing exports: {out}")
+    print("two missing exports:", out.strip())
+
+    # Close against calls in flight: in each of 40 sessions a second task
+    # calls the library through the guard without pause while the main
+    # thread closes it. Every answer is the label or the refusal, and no
+    # call reaches the DLL after it is unloaded (the process would crash).
+    lines, _, _ = fx.run("race", "standin.dll", 4, 0, 100, 0, 0, 40, timeout=HANG_SECONDS)
+    race = fields(lines["sessions"][0])
+    print(lines["sessions"][0])
+    if race["racer_calls"] == 0:
+        raise Failure("close race: the racing task made no guarded call")
 
     # The process is killed in the middle of a run. Nothing of it may be
     # left behind, and the next run must start clean.

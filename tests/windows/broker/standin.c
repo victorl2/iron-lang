@@ -2,7 +2,8 @@
  * Built with MinGW-w64:
  *   x86_64-w64-mingw32-gcc -std=c17 -O2 -shared -static-libgcc standin.c -o standin.dll
  * -DSB_OMIT_CANCEL builds the variant without SbCancelOrder, for the
- * missing-export test. */
+ * missing-export test; with -DSB_OMIT_STATS as well, SbGetStats is missing
+ * too, for the test that names every missing export. */
 #include <windows.h>
 #include <string.h>
 #include "standin.h"
@@ -423,12 +424,14 @@ EXPORT int32_t SB_CALL SbCancelOrder(int64_t order_id) {
 }
 #endif
 
+#ifndef SB_OMIT_STATS
 EXPORT int32_t SB_CALL SbGetStats(SbStats *out) {
     if (!g_running) return SB_ERR_STATE;
     if (!out) return SB_ERR_ARGUMENT;
     fill_stats(out);
     return SB_OK;
 }
+#endif
 
 EXPORT int32_t SB_CALL SbFinalize(SbStats *out) {
     if (refuse_in_callback()) return SB_ERR_IN_CALLBACK;

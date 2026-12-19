@@ -11,7 +11,7 @@ The guide for binding such a library is
 | File | What |
 |---|---|
 | `standin.h`, `standin.c` | the library: its interface and the DLL, built with MinGW-w64 |
-| `adapter.c` | the C adapter between the library and Iron; needs no Windows SDK |
+| `adapter.c` | the C adapter between the library and Iron; loads, binds, guards and closes the DLL with the runtime's `iron_library_*` helper; needs no Windows SDK |
 | `ntapi.def` | the one function the adapter imports from outside the runtime bundle (`NtQuerySystemInformation`, for the handle count) |
 | `client/` | the Iron package: `binding.iron` (the raw calls) and `main.iron` (the program) |
 | `run.py` | builds everything, runs the cases and, on request, the soak |
@@ -106,6 +106,8 @@ The cases:
 | teardown | 40 open, run and close cycles in one process; callbacks race every close; the handle count does not grow with the cycles |
 | missing DLL | the program reports `cannot load absent.dll (Windows error 126)` and exits 3 |
 | missing export | the program reports `the library has no export SbCancelOrder (Windows error 127)` and exits 3 |
+| two missing exports | the program reports `the library has no exports SbCancelOrder, SbGetStats (Windows error 127)` and exits 3 |
+| close race | 40 sessions; in each a second task calls the library through the guard without pause while the main thread closes it; every answer is the label or the refusal, and the process does not crash |
 | killed | the process is killed mid-run; the next run passes |
 
 The program writes its `sample` lines with `IO.write_stdout`, unbuffered,

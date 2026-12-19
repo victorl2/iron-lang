@@ -1,9 +1,11 @@
 /* adapter.c: the only code that knows both the library's ABI (standin.h)
- * and Iron's (runtime/iron_runtime.h). It loads the DLL at run time, binds
- * its exports, turns each callback into one call of an Iron function value
- * and converts text between UTF-16 and UTF-8 with the runtime's
- * iron_string_from_utf16 and iron_utf16_from_utf8, which fail on invalid
- * text instead of replacing it and need no import.
+ * and Iron's (runtime/iron_runtime.h). It loads the DLL at run time and
+ * binds its exports with the runtime's helper (iron_library_open), guards
+ * every call into it (iron_library_enter and _leave), turns each callback
+ * into one call of an Iron function value and converts text between UTF-16
+ * and UTF-8 with the runtime's iron_string_from_utf16 and
+ * iron_utf16_from_utf8, which fail on invalid text instead of replacing it
+ * and need no import.
  *
  * It needs no Windows SDK: the Win32 functions it calls are declared here
  * and imported through the runtime bundle's kernel32 import library, except
@@ -18,18 +20,9 @@
 
 typedef void *HANDLE;
 #define WINAPI __stdcall
-__declspec(dllimport) HANDLE WINAPI LoadLibraryW(const SbWide *path);
-__declspec(dllimport) void *WINAPI GetProcAddress(HANDLE module, const char *name);
-__declspec(dllimport) int WINAPI FreeLibrary(HANDLE module);
-__declspec(dllimport) uint32_t WINAPI GetLastError(void);
 __declspec(dllimport) int WINAPI QueryPerformanceCounter(int64_t *ticks);
 __declspec(dllimport) int WINAPI QueryPerformanceFrequency(int64_t *ticks);
 __declspec(dllimport) HANDLE WINAPI GetCurrentProcess(void);
-typedef struct { void *opaque; } Lock;                         /* SRWLOCK */
-__declspec(dllimport) void WINAPI AcquireSRWLockShared(Lock *lock);
-__declspec(dllimport) void WINAPI ReleaseSRWLockShared(Lock *lock);
-__declspec(dllimport) void WINAPI AcquireSRWLockExclusive(Lock *lock);
-__declspec(dllimport) void WINAPI ReleaseSRWLockExclusive(Lock *lock);
 __declspec(dllimport) int WINAPI GetProcessHandleCount(HANDLE process, uint32_t *count);
 __declspec(dllimport) uint32_t WINAPI GetCurrentProcessId(void);
 __declspec(dllimport) int32_t WINAPI NtQuerySystemInformation(int32_t cls, void *out, uint32_t size, uint32_t *needed);
@@ -52,20 +45,14 @@ enum { OPEN_OK = 0, OPEN_NO_LIBRARY = 1, OPEN_NO_EXPORT = 2, OPEN_REFUSED = 3, O
 typedef void (*Handler)(void *env, int64_t kind, int64_t thread, int64_t sequence, int64_t a,
                         int64_t b, double price, Iron_String text, int64_t tick);
 
-static HANDLE g_module;
-/* Every call into the library holds this shared; sbClose takes it
- * exclusively before the DLL is unloaded. A call made by another thread
- * after, or while, the library closes is answered SB_ERR_STATE instead of
- * jumping into unmapped code. */
-static Lock g_calls;
-static volatile int g_open;
-static int call_begin(void) {
-    AcquireSRWLockShared(&g_calls);
-    if (g_open) return 1;
-    ReleaseSRWLockShared(&g_calls);
-    return 0;
-}
-static void call_end(void) { ReleaseSRWLockShared(&g_calls); }
+/* Every call into the library is bracketed by call_begin and call_end. A
+ * call made by another thread after, or while, the library closes is
+ * answered SB_ERR_STATE instead of jumping into unmapped code, and sbClose
+ * unloads only once no call is in flight. */
+static Iron_Library g_library;
+static int call_begin(void) { return iron_library_enter(&g_library); }
+static void call_end(void) { iron_library_leave(&g_library); }
+static SbInitializeFn g_initialize;
 static SbSubscribeFn g_subscribe;
 static SbSetLabelFn g_set_label;
 static SbGetLabelFn g_get_label;
@@ -74,6 +61,18 @@ static SbSendOrderFn g_send_order;
 static SbCancelOrderFn g_cancel_order;
 static SbGetStatsFn g_get_stats;
 static SbFinalizeFn g_finalize;
+/* Bound all at once: a missing name leaves every slot null and nothing loaded. */
+static const Iron_LibraryExport g_exports[] = {
+    IRON_LIBRARY_EXPORT("SbInitialize", g_initialize),
+    IRON_LIBRARY_EXPORT("SbSubscribe", g_subscribe),
+    IRON_LIBRARY_EXPORT("SbSetLabel", g_set_label),
+    IRON_LIBRARY_EXPORT("SbGetLabel", g_get_label),
+    IRON_LIBRARY_EXPORT("SbSnapshot", g_snapshot),
+    IRON_LIBRARY_EXPORT("SbSendOrder", g_send_order),
+    IRON_LIBRARY_EXPORT("SbCancelOrder", g_cancel_order),
+    IRON_LIBRARY_EXPORT("SbGetStats", g_get_stats),
+    IRON_LIBRARY_EXPORT("SbFinalize", g_finalize),
+};
 static Iron_Closure g_handler;
 static SbStats g_stats;
 static char g_error[200];
@@ -89,19 +88,9 @@ static int64_t ticks(void) {
     return t;
 }
 
-static void set_error(const char *what, const char *name, uint32_t code) {
+static void set_error(const char *text) {
     size_t n = 0;
-    for (const char *p = what; *p && n < sizeof g_error - 1; p++) g_error[n++] = *p;
-    for (const char *p = name; p && *p && n < sizeof g_error - 1; p++) g_error[n++] = *p;
-    if (code) {
-        char digits[12];
-        int d = 0;
-        do { digits[d++] = (char)('0' + code % 10); code /= 10; } while (code);
-        const char *label = " (Windows error ";
-        for (const char *p = label; *p && n < sizeof g_error - 14; p++) g_error[n++] = *p;
-        while (d) g_error[n++] = digits[--d];
-        g_error[n++] = ')';
-    }
+    for (const char *p = text; *p && n < sizeof g_error - 1; p++) g_error[n++] = *p;
     g_error[n] = 0;
 }
 
@@ -165,44 +154,14 @@ static void SB_CALL on_status(SbSource source, int32_t code, int64_t sequence) {
     deliver(source.kind, source.thread, sequence, code, 0, 0.0, NULL, 0, ticks());
 }
 
-static void *bind(const char *name, int *missing) {
-    void *p = GetProcAddress(g_module, name);
-    if (!p && !*missing) {
-        *missing = 1;
-        set_error("the library has no export ", name, GetLastError());
-    }
-    return p;
-}
-
 int64_t sbOpen(const char *path, Iron_Closure handler, int64_t threads, int64_t rate,
                int64_t text_every, int64_t heartbeat_ms) {
-    if (g_module) return OPEN_TWICE;        /* the first open's error text is left alone */
-    SbWide wide[260];
-    /* A result above the capacity means nothing was converted. */
-    int64_t n = iron_utf16_from_utf8(path, IRON_NUL_TERMINATED, true, wide, 260);
-    if (n < 0 || n > 260) {
-        set_error("the library path is not valid UTF-8 or is too long", NULL, 0);
-        return OPEN_BAD_PATH;
-    }
-    g_module = LoadLibraryW(wide);
-    if (!g_module) {
-        set_error("cannot load ", path, GetLastError());
-        return OPEN_NO_LIBRARY;
-    }
-    int missing = 0;
-    SbInitializeFn initialize = (SbInitializeFn)bind("SbInitialize", &missing);
-    g_subscribe = (SbSubscribeFn)bind("SbSubscribe", &missing);
-    g_set_label = (SbSetLabelFn)bind("SbSetLabel", &missing);
-    g_get_label = (SbGetLabelFn)bind("SbGetLabel", &missing);
-    g_snapshot = (SbSnapshotFn)bind("SbSnapshot", &missing);
-    g_send_order = (SbSendOrderFn)bind("SbSendOrder", &missing);
-    g_cancel_order = (SbCancelOrderFn)bind("SbCancelOrder", &missing);
-    g_get_stats = (SbGetStatsFn)bind("SbGetStats", &missing);
-    g_finalize = (SbFinalizeFn)bind("SbFinalize", &missing);
-    if (missing) {
-        FreeLibrary(g_module);
-        g_module = NULL;
-        return OPEN_NO_EXPORT;
+    switch (iron_library_open(&g_library, path, g_exports, sizeof g_exports / sizeof g_exports[0])) {
+    case IRON_LIBRARY_OK: break;
+    case IRON_LIBRARY_ALREADY_OPEN: return OPEN_TWICE;   /* the first open's error text is left alone */
+    case IRON_LIBRARY_NO_EXPORT: set_error(iron_library_error(&g_library)); return OPEN_NO_EXPORT;
+    case IRON_LIBRARY_BAD_PATH: set_error(iron_library_error(&g_library)); return OPEN_BAD_PATH;
+    default: set_error(iron_library_error(&g_library)); return OPEN_NO_LIBRARY;
     }
     QueryPerformanceFrequency(&g_frequency);
     SbCallbacks callbacks = { sizeof callbacks, on_quote, on_text, on_order, on_status };
@@ -215,21 +174,21 @@ int64_t sbOpen(const char *path, Iron_Closure handler, int64_t threads, int64_t 
     g_order_thread = threads;
     g_delivered = g_stray = g_adopt_failed = g_convert_failed = 0;
     __atomic_store_n(&g_active, 1, __ATOMIC_SEQ_CST);
-    /* Open for calls before SbInitialize: callbacks begin before it
-     * returns, and a callback may call the library. */
-    AcquireSRWLockExclusive(&g_calls);
-    g_open = 1;
-    ReleaseSRWLockExclusive(&g_calls);
-    int32_t rc = initialize(&callbacks, &config);
+    /* The library is open for guarded calls once iron_library_open
+     * returned: callbacks begin before SbInitialize returns, and a
+     * callback may call the library. */
+    int32_t rc = 0;
+    if (call_begin()) {
+        rc = g_initialize(&callbacks, &config);
+        call_end();
+    }
     if (rc != SB_OK) {
-        AcquireSRWLockExclusive(&g_calls);
-        g_open = 0;
-        ReleaseSRWLockExclusive(&g_calls);
         __atomic_store_n(&g_active, 0, __ATOMIC_SEQ_CST);
+        iron_library_close(&g_library);
         iron_closure_release(g_handler);
-        FreeLibrary(g_module);
-        g_module = NULL;
-        set_error("SbInitialize refused the configuration", NULL, 0);
+        g_handler.env = NULL;
+        g_handler.fn = NULL;
+        set_error("SbInitialize refused the configuration");
         return OPEN_REFUSED;
     }
     return OPEN_OK;
@@ -238,24 +197,23 @@ int64_t sbOpen(const char *path, Iron_Closure handler, int64_t threads, int64_t 
 const char *sbLastError(void) { return g_error; }
 
 /* SbFinalize joins the library's threads; callbacks keep arriving, and are
- * delivered, until it returns. Only then is the handler released and the
- * DLL unloaded. Returns the library's result, or 1 when the unload failed. */
+ * delivered, until it returns. Only then is the DLL unloaded and the
+ * handler released. Returns the library's result, or 1 when the unload
+ * failed. The guard is held across SbFinalize: it is a count, not a lock,
+ * so a callback that calls the library meanwhile is not blocked, and a
+ * second close on another thread cannot unload under it. */
 int64_t sbClose(void) {
-    if (!g_module) return SB_ERR_STATE;
-    /* Not under the lock: a callback that is running may be inside a call
-     * to the library, and SbFinalize waits for that callback. */
+    if (!call_begin()) return SB_ERR_STATE;
     int32_t rc = g_finalize(&g_stats);
+    call_end();
     if (rc != SB_OK) return rc;
-    AcquireSRWLockExclusive(&g_calls);
-    g_open = 0;
-    ReleaseSRWLockExclusive(&g_calls);
+    int closed = iron_library_close(&g_library);
+    if (closed != IRON_LIBRARY_OK && closed != IRON_LIBRARY_UNLOAD_FAILED) return SB_ERR_STATE;
     __atomic_store_n(&g_active, 0, __ATOMIC_SEQ_CST);
     iron_closure_release(g_handler);
     g_handler.env = NULL;
     g_handler.fn = NULL;
-    int unloaded = FreeLibrary(g_module);
-    g_module = NULL;
-    return unloaded ? SB_OK : 1;
+    return closed == IRON_LIBRARY_OK ? SB_OK : 1;
 }
 
 int64_t sbSubscribe(const char *symbol) {

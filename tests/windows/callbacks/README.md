@@ -12,7 +12,8 @@ Windows threads and calls two `WINAPI` callbacks. Three streams default to
 84, 467 and 100 events per second. Extra traffic includes a 256-event burst,
 two sequential short-lived threads, a synchronous nested call, and a final
 notice per stream before the threads exit. `adapter.c` translates the DLL's
-ABI to the matching Iron runtime ABI. `layout.iron` separately reads an
+ABI to the matching Iron runtime ABI; it loads, binds, guards and unloads
+the DLL with the runtime's `iron_library_*` helper. `layout.iron` separately reads an
 aligned struct pointer and passes and returns a 16-byte struct by value.
 
 From an x64 Visual Studio Developer prompt with Python, x64 MinGW-w64 GCC
