@@ -357,6 +357,40 @@ static bool emit_arg_lent_cast(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_ValueId a
     return true;
 }
 
+/* The interface whose generated dispatcher a C name is
+ * (`Iron_<interface>_<method>`), and the signature of the method. Where an
+ * interface's name continues another's (`Feed` and `Feed_x`), the method
+ * tells them apart: the rest of the name is a method of the interface. The
+ * first interface whose name starts the callee's is the answer when no
+ * signature is found, as it was before. */
+static Iron_IfaceEntry *emit_dispatcher_of(EmitCtx *ctx, const char *c_name,
+                                           Iron_FuncDecl **sig) {
+    if (sig) *sig = NULL;
+    if (!ctx->iface_reg || !c_name || strncmp(c_name, "Iron_", 5) != 0) return NULL;
+    Iron_IfaceEntry *first = NULL;
+    for (int ri = 0; ri < (int)shlen(ctx->iface_reg->map); ri++) {
+        Iron_IfaceEntry *ent = &ctx->iface_reg->map[ri].value;
+        size_t nl = strlen(ent->iface_name);
+        bool starts = true;
+        for (size_t ci = 0; ci < nl && starts; ci++) {
+            char ch = ent->iface_name[ci];
+            if (ch >= 'A' && ch <= 'Z') ch = (char)(ch + ('a' - 'A'));
+            if (c_name[5 + ci] != ch) starts = false;
+        }
+        if (!starts || c_name[5 + nl] != '_') continue;
+        if (!first) first = ent;
+        const char *mname = c_name + 5 + nl + 1;
+        for (int mi = 0; ent->iface_decl && mi < ent->iface_decl->method_count; mi++) {
+            Iron_FuncDecl *ms = (Iron_FuncDecl *)ent->iface_decl->method_sigs[mi];
+            if (!ms || ms->kind != IRON_NODE_FUNC_DECL || !ms->name ||
+                strcmp(ms->name, mname) != 0) continue;
+            if (sig) *sig = ms;
+            return ent;
+        }
+    }
+    return first;
+}
+
 /* A method of a table that reads the key it is given and keeps nothing of
  * it (iron_runtime.h: has, get, lend, lookup, get_or and remove look the
  * key up; put and add take it). */
@@ -9846,49 +9880,25 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                                 callee_resolved = emit_resolve_func_c_name(ctx,
                                     fn->value_table[fp]->func_ref.func_name);
                             }
-                            if (callee_resolved) {
-                                for (int ri2 = 0; ri2 < (int)shlen(ctx->iface_reg->map); ri2++) {
-                                    Iron_IfaceEntry *ent = &ctx->iface_reg->map[ri2].value;
-                                    size_t nl = strlen(ent->iface_name);
-                                    char *lp = (char *)iron_arena_alloc(ctx->arena, 5 + nl + 1, 1);
-                                    if (!lp) iron_oom_abort("emit_c.c:emit_instr iface_lower");
-                                    memcpy(lp, "Iron_", 5);
-                                    for (size_t ci2 = 0; ci2 < nl; ci2++) {
-                                        char ch = ent->iface_name[ci2];
-                                        lp[5+ci2] = (ch >= 'A' && ch <= 'Z')
-                                            ? (char)(ch + ('a' - 'A')) : ch;
-                                    }
-                                    lp[5+nl] = '\0';
-                                    if (strncmp(callee_resolved, lp, 5+nl) == 0 &&
-                                        callee_resolved[5+nl] == '_') {
-                                        param_iface_t = ent->iface_type;
-                                        if (!param_iface_t && ent->iface_decl) {
-                                            /* Use interface name to find the type */
-                                            param_iface_t = (Iron_Type *)1; /* sentinel */
-                                        }
-                                        /* The receiver is the dispatcher's
-                                         * interface; another argument has the
-                                         * type the method's signature gives. */
-                                        if (i == 0) {
-                                            param_iface_name = ent->iface_name;
-                                        } else if (ent->iface_decl) {
-                                            const char *mname = callee_resolved + 5 + nl + 1;
-                                            for (int mi = 0; mi < ent->iface_decl->method_count; mi++) {
-                                                Iron_FuncDecl *ms =
-                                                    (Iron_FuncDecl *)ent->iface_decl->method_sigs[mi];
-                                                if (!ms || ms->kind != IRON_NODE_FUNC_DECL ||
-                                                    !ms->name || strcmp(ms->name, mname) != 0 ||
-                                                    i - 1 >= ms->param_count) continue;
-                                                Iron_Param *mp = (Iron_Param *)ms->params[i - 1];
-                                                Iron_Type *mt = mp ? mp->resolved_type : NULL;
-                                                if (mt && mt->kind == IRON_TYPE_INTERFACE &&
-                                                    mt->interface.decl)
-                                                    param_iface_name = mt->interface.decl->name;
-                                                break;
-                                            }
-                                        }
-                                        break;
-                                    }
+                            Iron_FuncDecl *ms = NULL;
+                            Iron_IfaceEntry *ent = emit_dispatcher_of(ctx, callee_resolved, &ms);
+                            if (ent) {
+                                param_iface_t = ent->iface_type;
+                                if (!param_iface_t && ent->iface_decl) {
+                                    /* Use interface name to find the type */
+                                    param_iface_t = (Iron_Type *)1; /* sentinel */
+                                }
+                                /* The receiver is the dispatcher's
+                                 * interface; another argument has the
+                                 * type the method's signature gives. */
+                                if (i == 0) {
+                                    param_iface_name = ent->iface_name;
+                                } else if (ms && i - 1 < ms->param_count) {
+                                    Iron_Param *mp = (Iron_Param *)ms->params[i - 1];
+                                    Iron_Type *mt = mp ? mp->resolved_type : NULL;
+                                    if (mt && mt->kind == IRON_TYPE_INTERFACE &&
+                                        mt->interface.decl)
+                                        param_iface_name = mt->interface.decl->name;
                                 }
                             }
                         }
@@ -9943,10 +9953,18 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     if (!wrapped) {
                         const char *lt = NULL, *lcell = NULL;
                         bool lends = callee_ir_name || has_env_arg;
-                        if (!lends && i == 1 && !instr->call.func_decl) {
+                        if (!lends && !instr->call.func_decl) {
+                            /* A lookup in a table, or the dispatcher of an
+                             * interface method, which hands its parameters
+                             * to the implementor's method as they are. */
                             IronLIR_Instr *hr = emit_def_instr(fn, instr->call.func_ptr);
-                            lends = hr && hr->kind == IRON_LIR_FUNC_REF &&
-                                    emit_hash_call_lends_key(hr->func_ref.func_name);
+                            const char *rn = hr && hr->kind == IRON_LIR_FUNC_REF
+                                             ? hr->func_ref.func_name : NULL;
+                            Iron_FuncDecl *dsig = NULL;
+                            lends = rn && ((i == 1 && emit_hash_call_lends_key(rn)) ||
+                                           (!emit_find_ir_func(ctx, rn) &&
+                                            emit_dispatcher_of(ctx, emit_resolve_func_c_name(ctx, rn),
+                                                               &dsig) && dsig));
                         }
                         if (lends && emit_arg_lent_cast(ctx, fn, arg_id, &lt, &lcell)) {
                             EmitLentCell lc = { lt, lcell, i };
