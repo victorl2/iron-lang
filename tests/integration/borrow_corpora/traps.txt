@@ -67,7 +67,9 @@ tests/integration/v4/regressions/for_list_field_popped.iron | list-changed | E03
 tests/integration/v4/regressions/for_list_grown_by_callee.iron | list-changed | E0377
 tests/integration/v4/regressions/for_list_rc_cleared.iron | list-changed | E0377
 tests/integration/v4/regressions/for_list_soa_grown_by_callee.iron | list-changed | E0377
+tests/integration/v4/regressions/for_nested_string_list_cleared_through_var_parameter_panics.iron | list-changed | E0377
 tests/integration/v4/regressions/for_string_list_cleared_by_callee.iron | list-changed | E0377
+tests/integration/v4/regressions/for_string_list_cleared_through_var_parameter_panics.iron | list-changed | E0377
 tests/integration/v4/regressions/for_val_lambda_changes_parameter.iron | list-changed | missed: checker-gap
 tests/integration/v4/regressions/for_view_list_cleared_by_function_value_panics.iron | list-changed | missed: checker-gap
 tests/integration/v4/regressions/for_view_list_grown_by_function_value_panics.iron | list-changed | missed: checker-gap
@@ -213,6 +215,10 @@ tests/integration/v4/regressions/receiver_interface_replaced_in_method.iron | in
 tests/integration/v4/regressions/receiver_rc_field_released_in_method.iron | in-use | E0376
 tests/integration/v4/regressions/stack_pointer_escapes_block.iron | dangling | E0376
 tests/integration/v4/regressions/stack_pointer_escapes_object.iron | dangling | E0376
+tests/integration/v4/regressions/stage_filter_callback_pushes_panics.iron | list-changed | E0377
+tests/integration/v4/regressions/stage_foreach_callback_pushes_panics.iron | list-changed | E0377
+tests/integration/v4/regressions/stage_map_callback_pushes_panics.iron | list-changed | E0377
+tests/integration/v4/regressions/stage_reduce_callback_pushes_panics.iron | list-changed | E0377
 tests/integration/v4/regressions/stale_pointer_argument.iron | stale | E0376
 tests/integration/v4/regressions/string_method_through_dangling.iron | dangling | E0376
 tests/integration/v4/regressions/var_param_arena_field_reset.iron | in-use | E0376

@@ -1,0 +1,15 @@
+-- @expect-panic: list changed while a pointer to one of its elements is in use
+-- clear() of a list of lists of strings lent to a function as `var`,
+-- under a for loop over the list (#1842).
+func wipe(var xs: [[String]]) {
+    xs.clear()
+}
+
+func main() {
+    var xs: [[String]] = [["ann"], ["bob"], ["cy"]]
+    for x in xs {
+        println("[{x[0]}]")
+        wipe(xs)
+    }
+    println("{xs.len()}")
+}
