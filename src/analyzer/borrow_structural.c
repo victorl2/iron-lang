@@ -2918,9 +2918,16 @@ static ptrdiff_t clash_scan(const Iron_Node *decl) {
     Iron_Node **params, *body;
     int count, recv;
     decl_params(decl, &params, &count, &recv, &body);
-    /* The signature of an interface method has no body that is run: see
-     * "Not followed", a list changed through an interface. */
-    if (body && !iron_borrow_decl_is_foreign(decl) && !iron_borrow_operand_is_signature(decl)) {
+    /* The signature of an interface method has no body that is run: a call
+     * through it runs one of the methods that implement it, and has the
+     * clashes of each (signature_clashes). */
+    if (iron_borrow_operand_is_signature(decl)) {
+        const Iron_Node **impls = NULL;
+        iron_borrow_operand_implementations(g_effect_summaries, decl, &impls);
+        for (int i = 0; i < (int)arrlen(impls); i++)
+            if (impls[i] != decl && effect_decl(impls[i])) arrput(slot.edges, impls[i]);
+        arrfree(impls);
+    } else if (body && !iron_borrow_decl_is_foreign(decl)) {
         Iron_Visitor v = { &slot, scan_visit, NULL };
         iron_ast_walk(body, &v);
     }
@@ -5349,10 +5356,57 @@ static void structural_free(Structural *c) {
     arrfree(c->made_symbols);
 }
 
+/* The clashes of the signature of an interface method: those of every
+ * method that implements it (#2473). A call through the interface runs one
+ * of them, and which one is not known where the call is written, as for
+ * what such a call changes (the operand rule) and reaches (the thread
+ * rule). `xs[i].sweep()` on a list of interface values is then held to
+ * what `sweep` does in each implementor, exactly as the same call on a
+ * list of objects is held to the one method it runs: a loop over `xs`
+ * under which the method changes its receiver is a loop over the list the
+ * receiver lies in.
+ *
+ * A root that is a parameter is the same parameter of the signature: the
+ * two lists differ only in what stands for the receiver. A clash about a
+ * function the method is given (Clash.runs) is not handed on: the
+ * parameter of the signature is not followed to what each implementor
+ * does with it ("Not followed", B3). */
+static Clash *signature_clashes(const Iron_Node *sig) {
+    const Iron_Node **impls = NULL;
+    ClashSet set = { NULL, NULL, NULL };
+    Iron_Node **sparams, **iparams, *body;
+    int scount, srecv, icount, irecv;
+    decl_params(sig, &sparams, &scount, &srecv, &body);
+    iron_borrow_operand_implementations(g_effect_summaries, sig, &impls);
+    for (int i = 0; i < (int)arrlen(impls); i++) {
+        if (impls[i] == sig || !effect_decl(impls[i])) continue;
+        decl_params(impls[i], &iparams, &icount, &irecv, &body);
+        const Clash *theirs = clashes_of(impls[i]);
+        for (int k = 0; k < (int)arrlen(theirs); k++) {
+            Clash m = theirs[k];
+            if (m.runs || m.gives) continue;
+            bool named = true;
+            int *roots[2] = { &m.hold.root, &m.change.root };
+            for (int r = 0; r < 2; r++) {
+                if (*roots[r] < 0) continue;            /* the receiver, a global */
+                int at = *roots[r] - irecv + srecv;
+                if (*roots[r] < irecv || at >= scount) named = false;
+                *roots[r] = at;
+            }
+            if (named) clash_put(&set, &m);
+        }
+    }
+    arrfree(impls);
+    hmfree(set.heads);
+    arrfree(set.next);
+    return set.list;
+}
+
 /* The clashes of one function, from those its callees have now (stb_ds,
  * the caller's). The body is walked as the rule walks it, with the same
  * holds, and nothing is reported. */
 static Clash *compute_clashes(const Iron_Node *decl) {
+    if (iron_borrow_operand_is_signature(decl)) return signature_clashes(decl);
     ptrdiff_t at = clash_scan(decl);
     bool walk = g_clash_scans[at].may_hold;
     const Iron_Node **edges = g_clash_scans[at].edges;

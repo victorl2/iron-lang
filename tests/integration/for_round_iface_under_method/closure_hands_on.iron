@@ -1,0 +1,29 @@
+// A closure hands the variable of a round under a method of its element to a function that
+// tests its type: the function is given the value, not the bytes that name the element (#2473).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape {
+    readonly func label() -> String
+    func sweep()
+}
+object Dot impl Shape {
+    var tag: String
+    init(s: Int) { self.tag = name(s) }
+    readonly func label() -> String { return self.tag }
+    func sweep() { self.tag = name(77) }
+}
+object Square impl Shape {
+    var s: Int
+    var tag: String
+    init(s: Int) { self.s = s  self.tag = name(s) }
+    readonly func label() -> String { return self.tag }
+    func sweep() {
+        for x in xs {
+            self.tag = name(self.s + 100)
+            run(func() { show(x) })
+        }
+    }
+}
+var xs: [Shape] = [Square(1), Dot(2), Square(3)]
+func run(f: func() -> Void) { f() }
+func show(s: Shape) { if s is Square { println("square {s.tag}") } else { println("not a square") } }
+func main() { xs[0].sweep() }

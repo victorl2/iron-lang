@@ -2303,6 +2303,35 @@ static void emit_iface_union(EmitCtx *ctx, Iron_IfaceEntry *entry) {
                             iface_mangled, member, iface_mangled, member, iface_mangled, member);
     }
     iron_strbuf_appendf(sb, "default: return *p; } }\n");
+    /* The value behind a borrowed interface value, which may be a
+     * descriptor of the place it lies in (a row of its list, an element a
+     * method is running on, #2473), for a reader that owns nothing of it
+     * (a closure that captured the variable of a for loop). Unlike
+     * `_read_ref` it makes no block for an implementor kept by pointer:
+     * the value points at the implementor where it lies. */
+    if (lent_rows || (ctx->iface_elem_assigned &&
+                      shgeti(ctx->iface_elem_assigned, iface_mangled) >= 0)) {
+        iron_strbuf_appendf(sb, "static inline %s %s_borrowed_value(%s *p) { ",
+                            iface_mangled, iface_mangled, iface_mangled);
+        if (lent_rows) iron_strbuf_appendf(sb, "%s resolved; if (p->tag == IRON_IFACE_ROW) { "
+            "resolved = %s_project_row(p->data._iron_source); p = &resolved; } ", iface_mangled, iface_mangled);
+        iron_strbuf_appendf(sb, "switch ((unsigned)p->tag) {\n");
+        for (int j = 0; j < entry->impl_count; j++) {
+            Iron_IfaceImpl *im = &entry->impls[j];
+            if (!im->is_alive) continue;
+            const char *member = emit_c_user_identifier(im->type_name, ctx->arena);
+            char key[512];
+            snprintf(key, sizeof(key), "%s:%s", iface_mangled, im->type_name);
+            if (shgeti(ctx->indirect_variants, key) >= 0)
+                iron_strbuf_appendf(sb, "case IRON_IFACE_REF | %s_TAG_%s: return (%s){ .tag = %s_TAG_%s, .data.%s = %s_ref_%s(p) };\n",
+                                    iface_mangled, member, iface_mangled, iface_mangled, member, member,
+                                    iface_mangled, member);
+            else
+                iron_strbuf_appendf(sb, "case IRON_IFACE_REF | %s_TAG_%s: return %s_from_%s(*%s_ref_%s(p));\n",
+                                    iface_mangled, member, iface_mangled, member, iface_mangled, member);
+        }
+        iron_strbuf_appendf(sb, "default: return *p; } }\n");
+    }
     iron_strbuf_appendf(sb, "static inline void %s_store_ref(%s *p, %s value) { IRON_RECV_PIN_CHECK(p); ",
                         iface_mangled, iface_mangled, iface_mangled);
     if (lent_rows) iron_strbuf_appendf(sb, "if (p->tag == IRON_IFACE_ROW) { "

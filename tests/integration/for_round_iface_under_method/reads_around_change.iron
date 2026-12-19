@@ -1,0 +1,27 @@
+// The variable is read before and after the change, with no call between the two that the round
+// could be given the element again by (#2473): the first read is the element as the round found it,
+// the second as the method left it.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape {
+    readonly func label() -> String
+    func sweep()
+    func retag(n: Int)
+}
+object Dot impl Shape {
+    var tag: String
+    init(s: Int) { self.tag = name(s) }
+    readonly func label() -> String { return self.tag }
+    func sweep() { self.tag = name(77) }
+    func retag(n: Int) { self.tag = name(n) }
+}
+var xs: [Shape] = [Square(1), Dot(2), Square(3)]
+object Square impl Shape {
+    var s: Int
+    var tag: String
+    init(s: Int) { self.s = s  self.tag = name(s) }
+    readonly func label() -> String { return self.tag.upper() }
+    func retag(n: Int) { self.tag = name(n) }
+
+    func sweep() { for x in xs { val a = x.label()  self.tag = name(self.s + 10)  val b = x.label()  println(a + b) } }
+}
+func main() { xs[0].sweep() }

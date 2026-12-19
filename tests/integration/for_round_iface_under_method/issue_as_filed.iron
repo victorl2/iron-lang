@@ -1,11 +1,10 @@
-// Known gap of #2327, filed as #2473: the loop runs inside a method that is
+// The program of #2473 as it was filed, kept until then as the known gap of
+// #2327 (for_round_iface_inline_gaps): the loop runs inside a method that is
 // running on an element of the list, and the method replaces a String of its
 // receiver during the round of that element. Square lies in the interface
-// value, so the variable is a copy of bytes the method goes on changing; the
-// round is given the element again only when a method ends. The checker
-// accepts the program in every mode and the variable reads the String the
-// method released. (An implementor kept in its column is read where it lies:
-// for_round_iface/inplace_under_method.iron.)
+// value, so the variable was a copy of bytes the method went on changing and
+// read the String the method released; the round now reads the element where
+// it lies.
 func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 interface Shape {
     readonly func label() -> String

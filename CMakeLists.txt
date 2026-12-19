@@ -2302,7 +2302,7 @@ if(NOT WIN32)
     # gives the round the element again, so the programs of
     # tests/integration/for_round_iface_inline read what the method left
     # and run clean in four builds; for_round_iface_inline_gaps pins what
-    # is not reached.
+    # is not reached (nothing since #2473).
     if(NOT WIN32)
         add_test(
             NAME test_for_round_iface_inline_memcheck
@@ -2311,6 +2311,24 @@ if(NOT WIN32)
         set_tests_properties(test_for_round_iface_inline_memcheck PROPERTIES
             LABELS "integration;borrow" TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "for_round_iface_inline_memcheck (OK|SKIPPED)")
+    endif()
+    # The same loop started inside a method of its own element (#2473):
+    # the method goes on changing the element through `self` under the
+    # round. An implementor that lies in the interface value was copied
+    # into the variable, which read what the method released; the round
+    # now reads its element where it lies, as it did for an implementor
+    # kept in its column. The programs of
+    # tests/integration/for_round_iface_under_method run clean in four
+    # builds and are E0377 with the checker on; those of
+    # for_round_iface_under_method_stops stop at the receiver pin.
+    if(NOT WIN32)
+        add_test(
+            NAME test_for_round_iface_under_method_memcheck
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/for_round_iface_under_method_memcheck.sh $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
+        )
+        set_tests_properties(test_for_round_iface_under_method_memcheck PROPERTIES
+            LABELS "integration;borrow" TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "for_round_iface_under_method_memcheck (OK|SKIPPED)")
     endif()
     # A `for` loop over a view of a list made in the loop header is the
     # loop over the list (#2357): the same generated C with the view taken
@@ -4127,6 +4145,23 @@ if(Python3_EXECUTABLE)
         set_tests_properties(prog_fuzz_borrow_forkept PROPERTIES
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             ENVIRONMENT "PF_BORROW_AREAS=forkept;PF_BORROW_MEMCHECK=1")
+    endif()
+    # A `for` loop over a list of interface values started inside a method
+    # that is running on an element of that list (#2473): the round of the
+    # receiver reads it where it lies, for an implementor in the interface
+    # value and for one in its column, and the call is E0377 with the
+    # checker on. Every program compares each read of the variable with the
+    # element read by its position and runs under valgrind. A break every
+    # function of which is verified, a near miss that is rejected, a wrong
+    # number, a memory error and a leak all fail. Seeds of their own.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME prog_fuzz_borrow_undermethod
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+                borrow $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_undermethod 1 150 -j4
+                --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_undermethod_runtime)
+        set_tests_properties(prog_fuzz_borrow_undermethod PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            ENVIRONMENT "PF_BORROW_AREAS=undermethod;PF_BORROW_MEMCHECK=1")
     endif()
     # The same pointer with more drawn (#1639): where the channel reaches
     # (another task, a closure, a callee), a `shared` handle, an object that

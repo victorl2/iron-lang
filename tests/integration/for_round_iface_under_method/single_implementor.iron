@@ -1,0 +1,17 @@
+// An interface with one implementor keeps it in the interface value whatever its size (#2473).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape {
+    readonly func label() -> String
+    func sweep()
+}
+object Big impl Shape {
+    var a: Int  var b: Int  var c: Int  var d: Int  var e: Int  var f: Int  var g: Int  var h: Int
+    var i: Int  var j: Int  var k: Int  var l: Int  var m: Int  var n: Int
+    var tag: String
+    init(s: Int) { self.a = s self.b = s self.c = s self.d = s self.e = s self.f = s self.g = s self.h = s
+        self.i = s self.j = s self.k = s self.l = s self.m = s self.n = s  self.tag = name(s) }
+    readonly func label() -> String { return self.tag.upper() }
+    func sweep() { for x in xs { self.tag = name(self.a + 10)  self.a += 1  println(x.label()) } }
+}
+var xs: [Shape] = [Big(1), Big(3)]
+func main() { xs[0].sweep()  xs[1].sweep() }

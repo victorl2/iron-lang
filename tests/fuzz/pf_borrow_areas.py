@@ -150,6 +150,15 @@ pf_borrow.BorrowGen) that returns the body of `scenario()`:
            Accepted in the default mode, run under valgrind with its
            numbers checked; drawn only when PF_BORROW_AREAS names it.
 
+  undermethod a `for` loop over a list of interface values started inside a
+           method that is running on an element of that list and changes
+           its receiver in the loop (#2473): the round of the receiver
+           reads it where it lies, whatever the layout of the implementor,
+           and the call is E0377 with the checker on. Near misses, which
+           are exact: the receiver is an element of another list, the
+           change comes after the loop, the loop changes nothing; drawn
+           only when PF_BORROW_AREAS names it.
+
   ifaceelem an element of a list of interface values lent by value to a
            function of the program while the element is replaced by a
            function value, the callee or a later operand (#2033). The
@@ -7179,6 +7188,169 @@ PC_ENDERS = {
 PC_NAME = 'name number 3, long enough for the heap'
 
 
+def area_undermethod(g):
+    """A `for` loop over a list of interface values that starts inside a
+    method which is running on an element of that list (#2473).
+
+    `uwalk` runs on the element `r` of the list and changes its receiver in
+    every round of a loop over the list. `layout` is the implementor of
+    that element: one that lies in the interface value (`small`), one kept
+    in its column (`large`), or the only implementor of the interface,
+    which lies in the interface value whatever its size (`single_small`,
+    `single_large`). `part` is what the method changes besides a number: a
+    String it replaces (`string`), a list it grows (`grow`) or replaces
+    (`renew`), nothing (`number`). `where` is the function that has the
+    loop: the method (`method`), another method of the receiver (`other`),
+    a function with a `var` parameter the method hands `self` to
+    (`helper`). `reach` is how the method is called: on the element by its
+    position (`position`), in a function that is given the position
+    (`callee`), on a `var` parameter of interface type that was given the
+    element (`varparam`). `place` is the list: a global, or a field of a
+    global object (`field`). `use` is how the round reads its variable
+    after the change: a readonly method (`method`), a function it is lent
+    to (`lent`), the arm of a type match (`match`); `twice` reads it
+    before the change as well.
+
+    The variable of the round of the receiver is the receiver, whatever
+    the layout: every read is compared with the element read by its
+    position, and the test runs the program under valgrind
+    (PF_BORROW_MEMCHECK), so a stale number, a read of what the method
+    released and a leak all fail. The call that runs the method is E0377
+    with the checker on (a call through an interface has the clashes of
+    the methods that implement it): a break every function of which is
+    verified fails. Near misses (`g.safe`), which are exact and are
+    accepted in every mode: the receiver is an element of another list
+    of the same interface (`distinct`), the change comes after the loop
+    (`after`), the loop changes nothing (`quiet`), and a change of a
+    number alone (`number`), which releases nothing and still has to be
+    read where it lies."""
+    g.family = 'undermethod'
+    layout = g.pick('small', 'small', 'large', 'single_small', 'single_large')
+    part = g.pick('string', 'string', 'grow', 'renew', 'number')
+    where = g.pick('method', 'method', 'other', 'helper')
+    reach = g.pick('position', 'position', 'callee', 'varparam')
+    place = g.pick('global', 'global', 'field')
+    use = g.pick('method', 'method', 'lent', 'match')
+    twice = g.chance(0.3)
+    near = g.pick(None, None, None, 'distinct', 'after', 'quiet')
+    r = g.pick(0, 1, 2)
+    g.tag(layout, part, where, reach, place, use, 'twice' if twice else 'once', f'r{r}',
+          near or 'breaks')
+
+    single = layout.startswith('single')
+    mine = 'ULarge' if layout.endswith('large') else 'USmall'
+    types = [mine] if single else ['USmall', 'ULarge']
+    pad = ['a', 'b', 'c', 'd', 'e', 'f', 'h', 'i', 'j', 'k', 'l', 'm']
+    xs = 'uw.items' if place == 'field' else 'uxs'
+
+    owned = {'string': 'var tag: String', 'grow': 'var pts: [Int]', 'renew': 'var pts: [Int]',
+             'number': None}[part]
+    made = {'string': 'self.tag = uname(n)', 'grow': 'self.pts = [n, n, n]',
+            'renew': 'self.pts = [n, n, n]', 'number': None}[part]
+    size = {'string': '{0}.tag.len()', 'grow': '{0}.pts.len()', 'renew': '{0}.pts.len()',
+            'number': '7'}[part]
+
+    def change(t):
+        out = [f'{t}.n += 10']
+        if part == 'string':
+            out.append(f'{t}.tag = uname({t}.n * 97)')
+        elif part == 'grow':
+            out.append(f'for q in range(40) {{\n    {t}.pts.push(q)\n}}')
+        elif part == 'renew':
+            out.append(f'{t}.pts = [{t}.n, {t}.n, {t}.n, {t}.n, {t}.n]')
+        return out
+
+    reads = [0]
+
+    def read(i):
+        reads[0] += 1
+        got = {'lent': 'usum(x)', 'match': f'um{reads[0]}'}.get(use, 'x.sum()')
+        out = []
+        if use == 'match':
+            out.append(f'var {got} = 0')
+            arms = '\n'.join(f'    {t}(q) -> {{\n        {got} = q.n * 1000 + {size.format("q")}\n    }}'
+                             for t in types)
+            out.append('match x {\n' + arms + '\n}')
+        out.append(f'ubeat({got}, {xs}[{i}].sum())')
+        return out
+
+    def loop(t):
+        out = ['var ui = 0', f'for x in {xs} {{']
+        body = []
+        if twice:
+            body += read('ui')
+        if near not in ('after', 'quiet'):
+            body += change(t)
+        body += read('ui')
+        body.append('ui += 1')
+        out += ['    ' + y for x in body for y in x.split('\n')]
+        out.append('}')
+        if near == 'after':
+            out += change(t)
+        return out
+
+    g.tops.append('func uname(i: Int) -> String {\n'
+                  '    return "name number {i} that is long enough for the heap"\n}')
+    g.tops.append('var unone: [Int] = []')
+    g.tops.append('func ubeat(n: Int, want: Int) {\n    if n != want {\n        println("{unone[5]}")\n    }\n}')
+    g.tops.append('interface UShape {\n    readonly func sum() -> Int\n    func uwalk()\n}')
+    for t in types:
+        fields = ['var n: Int'] + ([owned] if owned else [])
+        inits = ['self.n = n'] + ([made] if made else [])
+        if t == 'ULarge':
+            fields += [f'var {x}: Int' for x in pad]
+            inits += [f'self.{x} = n' for x in pad]
+        if where == 'method':
+            walk, extra = loop('self'), ''
+        elif where == 'other':
+            walk = ['self.uinner()']
+            extra = '    func uinner() {\n' + '\n'.join('        ' + x for y in loop('self')
+                                                          for x in y.split('\n')) + '\n    }\n'
+        else:
+            walk = [f'uhelp_{t}(self)']
+            extra = ''
+            g.tops.append(f'func uhelp_{t}(var o: {t}) {{\n' +
+                          '\n'.join('    ' + x for y in loop('o') for x in y.split('\n')) + '\n}')
+        g.tops.append(
+            f'object {t} impl UShape {{\n' + ''.join(f'    {x}\n' for x in fields) +
+            '    init(n: Int) {\n' + ''.join(f'        {x}\n' for x in inits) + '    }\n' +
+            f'    readonly func sum() -> Int {{\n        return self.n * 1000 + {size.format("self")}\n    }}\n' +
+            '    func uwalk() {\n' + '\n'.join('        ' + x for y in walk for x in y.split('\n')) +
+            '\n    }\n' + extra + '}')
+    g.tops.append('func usum(s: UShape) -> Int {\n    return s.sum()\n}')
+    elems = [f'{mine if i == r else types[(i + 1) % len(types)]}({i + 1})' for i in range(3)]
+    if place == 'field':
+        g.tops.append('object UWorld {\n    var items: [UShape]\n    init() {\n'
+                      f'        self.items = [{", ".join(elems)}]\n    }}\n}}')
+        g.tops.append('var uw: UWorld = UWorld()')
+    else:
+        g.tops.append(f'var uxs: [UShape] = [{", ".join(elems)}]')
+    # the receiver of a near miss that is another list's element
+    g.tops.append(f'var uys: [UShape] = [{mine}(8), {mine}(9)]')
+    target = 'uys' if near == 'distinct' else xs
+    at = r if near != 'distinct' else r % 2
+    b = Body()
+    if reach == 'position':
+        b.line(f'{target}[{at}].uwalk()')
+    elif reach == 'callee':
+        g.tops.append(f'func ugo(i: Int) {{\n    {target}[i].uwalk()\n}}')
+        b.line(f'ugo({at})')
+    else:
+        g.tops.append('func urelay(var s: UShape) {\n    s.uwalk()\n}')
+        b.line(f'urelay({target}[{at}])')
+    b.line(f'var utotal = 0')
+    b.open(f'for x in {xs}')
+    b.line('utotal += x.sum()')
+    b.close()
+    b.line('println("{utotal} {uys[0].sum()}")')
+    # A number written into the element releases nothing: the rule does not
+    # hold it (as for a list of objects), every mode accepts the program,
+    # and the round still reads the number where it lies.
+    g.safe = near is not None or part == 'number'
+    g.must = False
+    return b
+
+
 def area_paramcheck(g):
     """A null check of a `var` parameter, or of a field path through a
     `shared` handle, and a read of the place as what the check found
@@ -7910,6 +8082,7 @@ OWN['paramcheck'] = area_paramcheck
 OWN['ifacepay'] = area_ifacepay
 OWN['viewread'] = area_viewread
 OWN['viewwrite'] = area_viewwrite
+OWN['undermethod'] = area_undermethod
 
 
 def choose(g):
@@ -8138,6 +8311,25 @@ def settle(g, res):
             st = res['status'] = 'agree'
         elif st != 'missed':
             res['detail'] = f'a kept operand: {st} ({",".join(g.tags)}): {res.get("detail", "")}'
+            st = res['status'] = 'missed'
+    if g.family == 'undermethod':
+        # exact in both directions (area_undermethod). A break: the call
+        # that runs the method is E0377 with the checker on, a default
+        # build accepts it and the run goes to its end with the numbers of
+        # the element (the round reads it where it lies). A near miss:
+        # every function is verified and the run is clean. A wrong number,
+        # a memory error and a leak fail both.
+        if g.safe:
+            if st in ('rejected', 'false_reject', 'reject_ran'):
+                res['detail'] = f'a near miss that is rejected ({",".join(g.tags)}): {res.get("detail", "")}'
+                st = res['status'] = 'over_reject'
+            elif st != 'clean':
+                res['detail'] = f'a near miss that does not run clean ({",".join(g.tags)}): {st} {res.get("detail", "")}'
+                st = res['status'] = 'missed'
+        elif st == 'reject_ran' and res.get('code') == 'E0377':
+            st = res['status'] = 'agree'
+        elif st != 'missed':
+            res['detail'] = f'a loop under a method of its own element: {st} ({",".join(g.tags)}): {res.get("detail", "")}'
             st = res['status'] = 'missed'
     if g.family in ('ifaceowned', 'ifaceelem', 'partsheld'):
         # accepted without a flag (area_ifaceowned, and area_ifaceelem, where

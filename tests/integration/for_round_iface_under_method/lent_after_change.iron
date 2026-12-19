@@ -1,0 +1,36 @@
+// The variable of a round under a method of its element is lent to a function after the change
+// (#2473).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape {
+    readonly func label() -> String
+    func sweep()
+    func retag(n: Int)
+}
+object Dot impl Shape {
+    var tag: String
+    init(s: Int) { self.tag = name(s) }
+    readonly func label() -> String { return self.tag }
+    func sweep() { self.tag = name(77) }
+    func retag(n: Int) { self.tag = name(n) }
+}
+var xs: [Shape] = [Square(1), Dot(2), Square(3)]
+object Square impl Shape {
+    var s: Int
+    var tag: String
+    init(s: Int) { self.s = s  self.tag = name(s) }
+    readonly func label() -> String { return self.tag.upper() }
+    func retag(n: Int) { self.tag = name(n) }
+
+    func sweep() {
+        var keep: [Shape] = []
+        for x in xs {
+            self.tag = name(self.s + 10)
+            self.s += 1
+            show(x)
+        }
+        self.tag = name(1000)
+        for k in keep { println(k.label()) }
+    }
+}
+func show(s: Shape) { println(s.label()) }
+func main() { xs[0].sweep() }
