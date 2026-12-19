@@ -10,6 +10,16 @@ before the fix may stop at the run-time check the error is about, and the
 fixed one runs past it, so when the first run stopped its output only has
 to be the start of the second's.
 
+A program that reads freed memory before its fix has no output to compare:
+what it prints is whatever the freed block holds, which is the old bytes
+on one system and other bytes on another (the macOS job, #2452). Such a
+trap is a known hole of the default build and is listed in FREED_READ with
+its issue: the fixed program must still build and run to the same exit
+status, and its output is not compared. Where valgrind is installed every
+program is also run under it before its fix, so that a trap that reads
+freed memory and is not listed, and a listed trap that no longer does,
+both fail.
+
 Usage: borrow_fix_behaviour.py IRONC TESTS_DIR
 Prints the counts and `borrow_fix_behaviour OK`.
 """
@@ -28,6 +38,13 @@ DIRECTIVE = re.compile(r"^[ \t]*//iron:(borrow|strict)[ \t]*$", re.M)
 # How long one program may run. The programs take milliseconds; the limit
 # ends a hang and is far above what a busy machine needs (#1825).
 RUN_SECONDS = 300
+# Traps whose program reads freed memory in a default build before the fix,
+# with the issue that holds the hole. Take a trap out when its issue closes.
+FREED_READ = {
+    # a String of a bounded vector emptied under the loop that reads it
+    "for_element_by_bounded_callee.iron": "#2136",
+}
+VALGRIND = shutil.which("valgrind")
 
 
 def check(ironc, path, cwd):
@@ -52,21 +69,34 @@ def apply(text, edits):
     return data.decode()
 
 
-def run(ironc, text, work, name):
-    """Build and run `text` with the borrow check off: (built, exit, output)."""
+def run(ironc, text, work, name, memcheck=False):
+    """Build and run `text` with the borrow check off: (built, exit, output),
+    and with `memcheck`, where valgrind is installed, a fourth value: whether
+    the run read freed memory (None when that was not looked at)."""
     d = tempfile.mkdtemp(dir=work)
     src = os.path.join(d, name)
     open(src, "w").write(DIRECTIVE.sub("", text))
     b = subprocess.run([ironc, "build", "--no-borrow-check", name, "-o", "prog"], cwd=d,
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=300)
     if b.returncode != 0:
-        return False, None, b.stdout.decode(errors="replace")
+        return (False, None, b.stdout.decode(errors="replace")) + ((None,) if memcheck else ())
     try:
         p = subprocess.run([os.path.join(d, "prog")], cwd=d, stdin=subprocess.DEVNULL,
                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=RUN_SECONDS)
-        return True, p.returncode, p.stdout.decode(errors="replace")
+        res = (True, p.returncode, p.stdout.decode(errors="replace"))
+        if memcheck:
+            freed = None
+            if VALGRIND:
+                v = subprocess.run([VALGRIND, "-q", os.path.join(d, "prog")], cwd=d,
+                                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                   stderr=subprocess.PIPE, timeout=RUN_SECONDS)
+                err = v.stderr.decode(errors="replace")
+                freed = "Invalid read" in err or "Invalid write" in err or \
+                    "Invalid free" in err
+            res += (freed,)
+        return res
     except subprocess.TimeoutExpired:
-        return True, "timeout", ""
+        return (True, "timeout", "") + ((None,) if memcheck else ())
     finally:
         shutil.rmtree(d, ignore_errors=True)
 
@@ -91,8 +121,16 @@ def one(args):
             if label != "keeps-behaviour":
                 continue
             if before is None:
-                before = run(ironc, text, work, name)
-            built, code, out = before
+                before = run(ironc, text, work, name, memcheck=True)
+                freed = before[3]
+                if freed and name not in FREED_READ:
+                    failures.append("%s: the program reads freed memory before its fix and is "
+                                    "not in FREED_READ: file the hole and list the trap" % name)
+                elif freed is False and name in FREED_READ:
+                    failures.append("%s: the program no longer reads freed memory before its "
+                                    "fix (%s): take it out of FREED_READ" %
+                                    (name, FREED_READ[name]))
+            built, code, out = before[:3]
             if not built:
                 skipped += 1
                 continue
@@ -104,7 +142,11 @@ def one(args):
             compared += 1
             if code != 0:
                 stopped += 1
-            same = out == out2 if code == 0 else out2.startswith(out)
+            if name in FREED_READ:
+                # nothing to compare the output with; the exit status still is
+                same = code == code2
+            else:
+                same = out == out2 if code == 0 else out2.startswith(out)
             if code == "timeout" or code2 == "timeout" or not same or code2 != 0 and code == 0:
                 failures.append("%s: %s: before (exit %s) %r, after (exit %s) %r" %
                                 (name, fix["title"], code, out, code2, out2))
