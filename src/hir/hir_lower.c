@@ -3138,7 +3138,9 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
             return iron_hir_expr_method_call(mod, arr, "char_at", cargs, 1,
                                              arr->type, span);
         }
-        return iron_hir_expr_index(mod, arr, idx, ix->resolved_type, span);
+        IronHIR_Expr *elem = iron_hir_expr_index(mod, arr, idx, ix->resolved_type, span);
+        if (elem) elem->index.unchecked = ix->unchecked;
+        return elem;
     }
 
     /* ── Slice ───────────────────────────────────────────────────────────── */

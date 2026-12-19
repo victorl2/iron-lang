@@ -1223,6 +1223,10 @@ typedef struct {
     Iron_Node        **type_args;
     int                type_arg_count;
     bool               is_var_arg; /* given to a `var` parameter (see Iron_Ident) */
+    /* Written by typecheck.c and never by a program: the subscript stands
+     * for an `xs.get_unchecked(i)` whose element a method changes where
+     * the list keeps it (#1832), and is not checked against the length. */
+    bool               unchecked;
 } Iron_IndexExpr;
 
 typedef struct {

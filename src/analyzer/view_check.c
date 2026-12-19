@@ -21,6 +21,7 @@
 #include "analyzer/borrow_flow.h"
 #include "analyzer/borrow_summary.h"
 #include "analyzer/intrinsics.h"
+#include "analyzer/list_ownership.h"
 #include "analyzer/method_index.h"
 #include "analyzer/scope.h"
 #include "analyzer/types.h"
@@ -242,6 +243,43 @@ typedef struct {
     struct { Iron_Node *key; bool value; } *bad_returns;
 } FnCtx;
 
+/* The place an expression names, as iron_flow_place_of gives it, where
+ * what a `get` lends is an element of its collection too (#1832): a
+ * method called on it changes the collection, and a view of a part of it
+ * (`xs.get(0).bytes()`, an argument of the same call) is a view of the
+ * collection. A map's value is one step, like the element of a list. */
+static bool view_place_of(const Iron_Node *expr, Iron_FlowPlace *out) {
+    const char *steps[64];
+    int n = 0;
+    const Iron_Node *e = expr;
+    bool lent = false;
+    for (;;) {
+        if (n == 64) return false;
+        if (e && e->kind == IRON_NODE_FIELD_ACCESS) {
+            steps[n++] = ((const Iron_FieldAccess *)e)->field;
+            e = ((const Iron_FieldAccess *)e)->object;
+        } else if (e && e->kind == IRON_NODE_INDEX) {
+            steps[n++] = IRON_FLOW_ELEMENTS;
+            e = ((const Iron_IndexExpr *)e)->object;
+        } else if (e && iron_ast_get_lends(e)) {
+            steps[n++] = IRON_FLOW_ELEMENTS;
+            e = ((const Iron_MethodCallExpr *)e)->object;
+            lent = true;
+        } else {
+            break;
+        }
+    }
+    if (!lent) return iron_flow_place_of(expr, out);
+    Iron_FlowBinding root = iron_flow_ident_binding(e);
+    if (!root.decl) return false;
+    memset(out, 0, sizeof(*out));
+    out->root = root;
+    out->truncated = n > IRON_FLOW_PLACE_MAX;
+    out->depth = out->truncated ? IRON_FLOW_PLACE_MAX : n;
+    for (int i = 0; i < out->depth; i++) out->path[i] = steps[n - 1 - i];
+    return true;
+}
+
 /* The view a place is reached through: the object of the index step
  * nearest the root whose object is a view (`m` in `m[i].f.g`, the call in
  * `m.slice(a, b)[i]`). A view is stored in nothing, so there is at most
@@ -275,12 +313,12 @@ static void add_change(FnCtx *f, Iron_Node *event, Iron_Node *at, Iron_Node *pla
     /* The other reader asks about each event itself. */
     if (f->ctx->live) return;
     change.through = place_through_view(place, &change);
-    if (!iron_flow_place_of(place, &change.place)) {
+    if (!view_place_of(place, &change.place)) {
         /* (`xs.view_mut()[0].f = v`: the message names the place by its
          * source when it has no binding at its root.) */
         if (!change.through) return;
         Iron_Node *src = change.through;
-        while (src && !iron_flow_place_of(src, &change.place)) src = view_source(src);
+        while (src && !view_place_of(src, &change.place)) src = view_source(src);
         if (!src) return;
     }
     change.what = iron_arena_strdup(f->ctx->arena, what, strlen(what));
@@ -446,7 +484,7 @@ static bool collect_views(Iron_Visitor *v, Iron_Node *n) {
         } else {
             Iron_Node *source = view_source(n);
             if (source) collect_projection(f, source);
-            iron_flow_place_of(source, &origin.source);
+            view_place_of(source, &origin.source);
         }
         hmput(f->slots, n, origin);
         if (n->kind == IRON_NODE_VAL_DECL)
@@ -609,7 +647,7 @@ static Iron_FlowPlace *through_sources(FnCtx *f, Fact **state, Iron_Node *view, 
         if (!src) return out;
         if (!is_view(expr_type(src))) {
             Iron_FlowPlace place;
-            if (iron_flow_place_of(src, &place)) arrput(out, place);
+            if (view_place_of(src, &place)) arrput(out, place);
             return out;
         }
         view = src;

@@ -4142,6 +4142,63 @@ static bool hash_method_lends_arg(const char *method, int arg_index) {
             strcmp(method, "has") == 0 || strcmp(method, "remove") == 0);
 }
 
+/* The receiver of a method that changes it is the value where its
+ * collection keeps it when a `get` lends it (#1832): `m.get(k).run()`,
+ * `xs.get(i).run()` and a part of such a value (`m.get(k).h.run()`) ran
+ * the method on a copy of the bytes, so the collection kept the old value
+ * and released what the method had released already (#2410). The `get`
+ * is marked here: a list's is then read as `xs[i]`, a map's gives the
+ * address of the value in the table (`__hash.lend_ref`), which stays
+ * pinned for the statement as for any `get` that lends (pin_map_get). */
+static void mark_lent_receiver_place(IronHIR_Expr *recv) {
+    IronHIR_Expr *e = recv;
+    for (;;) {
+        if (e && e->kind == IRON_HIR_EXPR_FIELD_ACCESS) {
+            /* a field reached through a handle or a pointer is not in the
+             * collection */
+            const Iron_Type *ot = e->field_access.object ? e->field_access.object->type : NULL;
+            if (!ot || ot->kind != IRON_TYPE_OBJECT) return;
+            e = e->field_access.object;
+            continue;
+        }
+        /* An element of a bounded vector or of an array of fixed size is
+         * inside the value that holds it (`m.get(k).slots[0].run()`); the
+         * elements of a growable list are reached from a copy as well. */
+        IronHIR_Expr *arr = NULL;
+        if (e && e->kind == IRON_HIR_EXPR_INDEX) arr = e->index.array;
+        else if (e && e->kind == IRON_HIR_EXPR_METHOD_CALL && e->method_call.method &&
+                 (strcmp(e->method_call.method, "get") == 0 ||
+                  strcmp(e->method_call.method, "get_unchecked") == 0) &&
+                 e->method_call.arg_count == 1)
+            arr = e->method_call.object;
+        if (arr && arr->type && arr->type->kind == IRON_TYPE_ARRAY && arr->type->array.size >= 0) {
+            e = arr;
+            continue;
+        }
+        break;
+    }
+    if (!e || e->kind != IRON_HIR_EXPR_METHOD_CALL || !iron_hir_expr_is_borrowed_elem(e) ||
+        !e->type || !iron_type_map_value_lends(e->type))
+        return;
+    if (e->type->kind != IRON_TYPE_OBJECT && e->type->kind != IRON_TYPE_INTERFACE) return;
+    if (!iron_hir_map_get_lends(e)) {
+        /* A list of interface values is read by row already; a bounded
+         * vector's `get` is its subscript. */
+        const Iron_Type *lt = e->method_call.object ? e->method_call.object->type : NULL;
+        if (!lt || lt->kind != IRON_TYPE_ARRAY || lt->array.size >= 0 || lt->array.is_bounded ||
+            e->type->kind == IRON_TYPE_INTERFACE || e->method_call.arg_count != 1)
+            return;
+    }
+    e->method_call.lend_place = true;
+}
+
+/* The type of the call of a map's `get`: the address of the value for a
+ * `get` marked by mark_lent_receiver_place. */
+static Iron_Type *lent_place_type(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *expr, Iron_Type *type) {
+    if (!expr->method_call.lend_place || !iron_hir_map_get_lends(expr)) return type;
+    return iron_type_make_ptr(ctx->lir_arena, type, true);
+}
+
 static void pin_map_get(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr, IronLIR_ValueId receiver,
                         TempOwned *temps, bool by_addr, Iron_Span span) {
     if (!iron_hir_map_get_lends(expr)) return;
@@ -4178,6 +4235,18 @@ static IronLIR_ValueId lower_intrinsic(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr,
     IronLIR_ValueId *args = NULL;
     TempOwned *temps = NULL;
     if (!is_static) {
+        /* A StringBuilder a `get` lends is written where its collection
+         * keeps it (#1832): a copy of its bytes would grow a buffer the
+         * collection never sees. */
+        switch (id) {
+            case IRON_INTR_SB_PUSH_BYTE: case IRON_INTR_SB_PUSH_BYTES: case IRON_INTR_SB_PUSH_STR:
+            case IRON_INTR_SB_PUSH_INT: case IRON_INTR_SB_PUSH_UINT: case IRON_INTR_SB_SPARE:
+            case IRON_INTR_SB_COMMIT: case IRON_INTR_SB_RESERVE: case IRON_INTR_SB_FINISH:
+            case IRON_INTR_SB_LEN: case IRON_INTR_SB_CLEAR: case IRON_INTR_SB_BYTES:
+                mark_lent_receiver_place(obj);
+                break;
+            default: break;
+        }
         IronLIR_ValueId self = lower_expr(ctx, obj);
         if (is_nocopy_object(recv_t)) self = note_owned_temp(ctx, &temps, obj, self, span);
         arrput(args, self);
@@ -5574,6 +5643,9 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                     }
                     TempOwned *temps = NULL;
                     if (self_val == IRON_LIR_VALUE_INVALID) {
+                        /* a Box a `get` lends is the one its collection
+                         * keeps (#1832): `bs.get(0).free()` freed a copy */
+                        mark_lent_receiver_place(expr->method_call.object);
                         self_val = lower_expr(ctx, expr->method_call.object);
                         self_val = note_owned_temp(ctx, &temps, expr->method_call.object, self_val, span);
                     }
@@ -5704,7 +5776,8 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
             const char *m = expr->method_call.method;
             /* A map lends values holding an interface or nocopy part. */
             const char *tm = strcmp(m, "copy") == 0 ? "clone"
-                           : iron_hir_map_get_lends(expr) ? "lend"
+                           : iron_hir_map_get_lends(expr)
+                                 ? (expr->method_call.lend_place ? "lend_ref" : "lend")
                                : strcmp(m, "find") == 0 ? "lookup" : m;
             size_t nl = strlen(tm) + 8;
             char *fn = (char *)iron_arena_alloc(ctx->lir_arena, nl, 1);
@@ -5762,7 +5835,8 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
             int cargc = (int)arrlen(cargs);
             IronLIR_Instr *cref = iron_lir_func_ref(ctx->current_func, ctx->current_block, fn, NULL, span);
             IronLIR_Instr *ccall = iron_lir_call(ctx->current_func, ctx->current_block, NULL,
-                                                 cref->id, cargs, cargc, type, span);
+                                                 cref->id, cargs, cargc,
+                                                 lent_place_type(ctx, expr, type), span);
             ccall->call.self_by_addr = false;   /* the rc handle is the table pointer */
             pin_map_get(ctx, expr, self_val, htemps, false, span);
             release_owned_temps(ctx, &htemps, span);
@@ -5802,7 +5876,8 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                  * per-type table function once the emitter knows the C names
                  * (emit_resolve_hash_calls). copy() is the table's clone. */
                 const char *tm = strcmp(m, "copy") == 0 ? "clone"
-                               : iron_hir_map_get_lends(expr) ? "lend"
+                               : iron_hir_map_get_lends(expr)
+                                     ? (expr->method_call.lend_place ? "lend_ref" : "lend")
                                : strcmp(m, "find") == 0 ? "lookup" : m;
                 size_t nl = strlen(tm) + 8;
                 char *fn = (char *)iron_arena_alloc(ctx->lir_arena, nl, 1);
@@ -5918,7 +5993,8 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                     ctx->current_block, fname, NULL, span);
                 cref->func_ref.res_elem = res_elem;
                 IronLIR_Instr *ccall = iron_lir_call(ctx->current_func,
-                    ctx->current_block, NULL, cref->id, cargs, cargc, type, span);
+                    ctx->current_block, NULL, cref->id, cargs, cargc,
+                    is_hash ? lent_place_type(ctx, expr, type) : type, span);
                 /* helpers take T* / Iron_***; a `shared` handle is that
                  * address already */
                 ccall->call.self_by_addr = !res_through_handle;
@@ -6041,14 +6117,17 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                 }
                 if (expr->method_call.method &&
                     (strcmp(expr->method_call.method, "get_unchecked") == 0 ||
-                     (strcmp(expr->method_call.method, "get") == 0 && iron_type_holds_interface(type))) &&
+                     (strcmp(expr->method_call.method, "get") == 0 &&
+                      (iron_type_holds_interface(type) || expr->method_call.lend_place))) &&
                     expr->method_call.arg_count == 1) {
                     IronLIR_ValueId u_arr = lower_expr(ctx, expr->method_call.object);
                     IronLIR_ValueId u_idx = lower_expr(ctx, expr->method_call.args[0]);
                     IronLIR_Instr *u_get = iron_lir_get_index(ctx->current_func,
                         ctx->current_block, u_arr, u_idx, type, span);
                     u_get->index.bounds_unchecked = strcmp(expr->method_call.method, "get_unchecked") == 0;
-                    if (iron_type_holds_interface(type)) {
+                    /* The element is used where the list keeps it: a list
+                     * that is a temporary lives until the statement ends. */
+                    if (iron_type_holds_interface(type) || expr->method_call.lend_place) {
                         TempOwned *temps = NULL;
                         note_owned_temp(ctx, &temps, expr->method_call.object, u_arr, span);
                         keep_getter_temps(ctx, temps, expr->method_call.scoped_loan, span);
@@ -6524,6 +6603,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                     mop_by_addr[0] = true;
                 }
             }
+            if (callee_is_mut_receiver) mark_lent_receiver_place(expr->method_call.object);
             if (self_val == IRON_LIR_VALUE_INVALID && pointer_receiver_callee) {
                 self_val = global_value_place(ctx, expr->method_call.object);
             }
@@ -6604,6 +6684,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
             /* args[0] IS the receiver — skip synth_self, consume it here and
              * let the loop below start at i=1. */
             IronHIR_Expr *recv = expr->method_call.args[0];
+            if (callee_is_mut_receiver) mark_lent_receiver_place(recv);
             IronLIR_ValueId self_val = lower_expr(ctx, recv);
             if (is_nocopy_object(recv->type)) self_val = note_owned_temp(ctx, &temps, recv, self_val, span);
             arrput(args, self_val);
@@ -6750,8 +6831,10 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
             IronLIR_ValueId args[] = {arr, idx};
             return intr_call(ctx, "iron_simd_lane", NULL, args, 2, type, false, span);
         }
-        IronLIR_ValueId ev = iron_lir_get_index(ctx->current_func, ctx->current_block,
-                                                arr, idx, type, span)->id;
+        IronLIR_Instr *elem = iron_lir_get_index(ctx->current_func, ctx->current_block,
+                                                 arr, idx, type, span);
+        if (expr->index.unchecked) elem->index.bounds_unchecked = true;
+        IronLIR_ValueId ev = elem->id;
         if (hold_list) emit_hold_pin(ctx, "$hold_unpin", arr, span);
         return take_from_owned_temp(ctx, &temps, ev, type, NULL, span);
     }

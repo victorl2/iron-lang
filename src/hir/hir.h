@@ -446,6 +446,10 @@ struct IronHIR_Expr {
             int            arg_count;
             int            intrinsic;  /* Iron_Intrinsic (analyzer/intrinsics.h), 0 = none */
             bool scoped_loan; /* getter lent to a loop binding or match arm */
+            /* A `get` that lends, read as the receiver of a method that
+             * changes it or as what a part of that receiver is in: the
+             * value is used where the collection keeps it (#1832). */
+            bool lend_place;
         } method_call;
 
         /* IRON_HIR_EXPR_FIELD_ACCESS */
@@ -458,6 +462,7 @@ struct IronHIR_Expr {
         struct {
             IronHIR_Expr *array;
             IronHIR_Expr *index;
+            bool unchecked;   /* stands for a get_unchecked (Iron_IndexExpr) */
         } index;
 
         /* IRON_HIR_EXPR_SLICE */

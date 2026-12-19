@@ -2653,11 +2653,16 @@ handle the copy holds (`l.lock().get().bump()`), and an interface value
 is lent, not copied. A method chain on any other fresh value
 (`Builder().add(1).build()`) is allowed. A value that `get` or
 `get_unchecked` lends (one with an interface value or a `nocopy` part in
-it, 6.8 and 9.10) is still in its collection, so a mutating method called
-on it, or on a part of it, needs a collection that can be changed, as
-`xs[i].run()` does: on a `val` list or map, on a parameter that is not
-`var` and on a field of `self` in a `readonly` method,
-`handlers.get(i).run()` is `E0235`.<!-- /unreleased -->
+it, 6.8 and 9.10) is still in its collection: a mutating method called
+on it, or on a part of it that is lent too, changes the value the
+collection holds (`handlers.get(name).run()` on a
+`Map[String, Handler]` runs the handler the map keeps), and so needs a
+collection that can be changed, as `xs[i].run()` does: on a `val` list or
+map, on a parameter that is not `var` and on a field of `self` in a
+`readonly` method the call is `E0235`. While the method runs on a value
+a map lends, the map cannot change: a `put`, `remove` or `clear` of it
+from inside the method is a panic, as in a `for` loop over what `get`
+lends.<!-- /unreleased -->
 <!-- unreleased -->A write of a
 `var` parameter is an assignment to it, to a field of it or to an element
 of it, a call on it or on a part of it that may change it (a method of a
