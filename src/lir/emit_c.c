@@ -2723,6 +2723,31 @@ static void emit_note_view_places(EmitCtx *ctx, IronLIR_Func *fn) {
     }
 }
 
+/* Whether `vid` is a by-value parameter that is lent (the C parameter is a
+ * pointer to the caller's place), or a part of one that lies in its bytes:
+ * the array of a loop over a parameter is guarded where the caller keeps
+ * it (#2398). */
+static bool emit_lent_param_part(IronLIR_Func *fn, IronLIR_ValueId vid) {
+    for (int depth = 0; depth < 64; depth++) {
+        if (vid != IRON_LIR_VALUE_INVALID && vid >= 1 && vid <= (IronLIR_ValueId)fn->param_count)
+            return fn->param_is_lent && fn->param_is_lent[vid - 1];
+        IronLIR_Instr *in = emit_def_instr(fn, vid);
+        if (!in) return false;
+        if (in->kind == IRON_LIR_GET_FIELD && in->field.field) {
+            vid = in->field.object;
+        } else if (in->kind == IRON_LIR_GET_INDEX) {
+            Iron_Type *at = emit_get_value_type(fn, in->index.array);
+            if (!at || at->kind != IRON_TYPE_ARRAY || at->array.size < 0) return false;
+            vid = in->index.array;
+        } else if (emit_is_optional_unwrap(fn, in)) {
+            vid = in->cast.value;
+        } else {
+            return false;
+        }
+    }
+    return false;
+}
+
 /* The `$loop_guard(array, span)` call of `fn` that `slot` belongs to
  * (hir_to_lir.c, loop_guard_start, #2398): `slot` is its span, or the key
  * a `$loop_guard_skip(span, index, key)` gives a round. NULL: none. */
@@ -7792,7 +7817,8 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 if ((!skip && what[0]) || !lt || lt->kind != IRON_TYPE_ARRAY || lt->array.size < 0 ||
                     !lt->array.elem || !kin || kin->kind != IRON_LIR_ALLOCA ||
                     (skip ? instr->call.arg_count < 2 || instr->call.arg_count > 3
-                          : !emit_vid_is_storage_path(fn, instr->call.args[0]))) {
+                          : !emit_vid_is_storage_path(fn, instr->call.args[0]) &&
+                            !emit_lent_param_part(fn, instr->call.args[0]))) {
                     /* A guard that silently does nothing is a `drop` block
                      * run under the loop: the build fails here. */
                     emit_indent(sb, ind);

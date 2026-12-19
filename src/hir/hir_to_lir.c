@@ -2793,6 +2793,7 @@ static bool loop_guard_wanted(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *source) {
  * hands out): the guard could be left on an address the array has left,
  * and no guard is taken. */
 static bool match_growable_list(const Iron_Type *t);
+static IronHIR_Expr *match_hold_place(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e, int depth);
 static bool match_subject_computes_inner_index(const IronHIR_Expr *e);
 static IronHIR_Expr *match_subject_index_once(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e, int depth);
 static bool loop_guard_lists(IronHIR_Expr *source, IronHIR_Expr **out, int max, int *count) {
@@ -10012,6 +10013,10 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
             if (match_subject_computes_inner_index(guarded))
                 guarded = match_subject_index_once(ctx, guarded, 0);
             if (!ctx->current_block || block_is_terminated(ctx->current_block)) guarded = NULL;
+            /* An element a `get` hands out is read where the list keeps
+             * it, as an index reads it (match_hold_place): the array is
+             * guarded there. */
+            if (guarded) guarded = match_hold_place(ctx, guarded, 0);
             if (guarded && !loop_guard_lists(guarded, guard_lists, 8, &guard_list_count)) guarded = NULL;
         }
         IronLIR_ValueId iterable_val = lower_expr(ctx, guarded ? guarded : source);
