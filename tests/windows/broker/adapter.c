@@ -17,6 +17,13 @@
  *   llvm-dlltool -m i386:x86-64 -d ntapi.def -l sbntapi.lib      (the handle count only) */
 #include "standin.h"
 #include "runtime/iron_runtime.h"
+/* Written by `iron check --extern-header=broker_extern.h` from the client
+ * package (run.py does it before compiling this file): the prototype of
+ * every function the binding declares with `extern func`, and assertions
+ * that SbOrderState has the layout of the Iron object of that name. A
+ * definition below, or the record in standin.h, that differs from the
+ * binding does not compile. */
+#include "broker_extern.h"
 
 typedef void *HANDLE;
 #define WINAPI __stdcall
@@ -41,9 +48,9 @@ enum { OPEN_OK = 0, OPEN_NO_LIBRARY = 1, OPEN_NO_EXPORT = 2, OPEN_REFUSED = 3, O
 
 /* The Iron handler: threadsafe func(Int, Int, Int, Int, Int, Float, String, Int) -> Void
  * (kind, thread, sequence, a, b, price, text, tick). An Iron function value
- * is a code pointer that takes its environment first. */
-typedef void (*Handler)(void *env, int64_t kind, int64_t thread, int64_t sequence, int64_t a,
-                        int64_t b, double price, Iron_String text, int64_t tick);
+ * is a code pointer that takes its environment first; the generated header
+ * spells that C type from the binding's declaration of sbOpen. */
+typedef IronExtern_sbOpen_handler Handler;
 
 /* Every call into the library is bracketed by call_begin and call_end. A
  * call made by another thread after, or while, the library closes is
@@ -159,8 +166,13 @@ static void SB_CALL on_text(SbSource source, int64_t sequence, const SbWide *tex
     deliver(source.kind, source.thread, sequence, units, 0, 0.0, text, units, ticks());
 }
 
+/* The last order state the library reported. Written on the library's
+ * order thread only, and read by sbLastOrder after sbClose has joined it. */
+static SbOrderState g_last_order;
+
 static void SB_CALL on_order(SbOrderState state, const SbWide *account) {
     int64_t tick = ticks();
+    g_last_order = state;
     deliver(2, g_order_thread, state.sequence, state.order_id,
             (int64_t)state.state | (int64_t)state.filled << 8, state.average_price,
             account, wide_length(account, 8), tick);
@@ -251,6 +263,10 @@ int64_t sbClose(void) {
     lifecycle_unlock();
     return rc;
 }
+
+/* The library's naturally aligned record, by value, as the Iron object
+ * SbOrderState mirrors it. Call it after sbClose. */
+SbOrderState sbLastOrder(void) { return g_last_order; }
 
 int64_t sbSubscribe(const char *symbol) {
     SbWide wide[64];

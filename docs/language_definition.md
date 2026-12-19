@@ -3191,7 +3191,8 @@ The declaration must use the type whose width the C function has: a C
 `int` parameter or result is `Int32`, `unsigned int` is `UInt32`, and
 `Int` is only right for `long long`, `int64_t` and types of the same
 width. The compiler does not check the declaration against the C one, and
-a wrong width passes or reads the wrong number of bits: declaring
+a wrong width passes or reads the wrong number of bits<!-- unreleased --> unless the C
+side includes the header of `check --extern-header` (below)<!-- /unreleased -->: declaring
 `strcmp` with a result of `Int` reads a negative result as a large
 positive number. Arguments follow the usual rules for a parameter type, so
 an `Int` value is passed to an `Int32` parameter as `Int32(x)`. <!-- unreleased -->A `String` argument that holds a zero byte stops the program at the call, with a panic that gives the line, the position of the zero byte and the length of the string: the C function would read the text only up to that byte. <!-- /unreleased -->On return, Iron copies the bytes before the first zero
@@ -3214,6 +3215,27 @@ func main() {
 ```output
 5000000000 true true
 ```
+
+<!-- unreleased -->
+`ironc check --extern-header=FILE main.iron` (`iron check
+--extern-header=FILE` in a package) writes a C header for the program's
+own `extern func` declarations: the prototype of each, with the C types
+of the table above, and for each object their signatures hand to C (by
+value, behind a `*unchecked` pointer, in a field of such an object, in a
+parameter of a function type) `_Static_assert`s that the C type of the
+same name has the object's size and alignment and each field of the same
+name at the same offset, of the same size and of the same kind (signed,
+unsigned, floating, `bool`). The C file that defines the functions
+includes it after the library's header, and a definition or a record
+that differs is then an error of the C compiler. For a parameter of a
+function type whose parameters and result are of the table below, the
+header also declares the C type to call it through, named
+`IronExtern_<function>_<parameter>`. A declaration with no C form (a
+list, an interface value, an object holding one, a fixed-size array) is
+written as a comment that says why, and gets no prototype or assertion.
+The header is written only for a program without errors.
+[The guide](foreign-libraries.md#the-header-of-the-binding) shows its use.
+<!-- /unreleased -->
 
 In a borrow-checked function a direct call to an `extern func` is an error
 (`E0374`): the call goes in a function marked `//iron:noborrow` (section

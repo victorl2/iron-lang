@@ -55,6 +55,11 @@ func consume(q: shared Channel[shared Event], threads: Int, pauseMs: Int, quiet:
     var received = 0
     var terminal = 0
     var finalized = 0
+    -- The last order event: its sequence, order id, state and fill, price.
+    var lastSeq = -1
+    var lastId = 0
+    var lastState = 0
+    var lastPrice = 0.0
     val symbol = symbolText()
     while true {
         val e: shared Event = q.recv()
@@ -112,6 +117,10 @@ func consume(q: shared Channel[shared Event], threads: Int, pauseMs: Int, quiet:
             }
             states[id % window] = state
             if state >= 3 { terminal += 1 }
+            lastSeq = e.seq
+            lastId = id
+            lastState = e.b
+            lastPrice = e.price
         } else {
             assert(e.kind == 3, "callback kind")
             if e.a == 4 { finalized += 1 }
@@ -129,6 +138,14 @@ func consume(q: shared Channel[shared Event], threads: Int, pauseMs: Int, quiet:
     assert(terminal == Broker.stat(9, 0) and terminal == Broker.stat(8, 0),
            "order totals differ from the library's")
     assert(finalized == 1, "exactly one finalized status")
+    -- The library's record by value, read through the Iron object that
+    -- mirrors it: the five fields of the last order event.
+    if lastSeq >= 0 {
+        val last = Broker.lastOrder()
+        assert(last.sequence == lastSeq and last.order_id == lastId, "mirrored record: sequence and order id")
+        assert(Int(last.state) + Int(last.filled) * 256 == lastState and last.average_price == lastPrice,
+               "mirrored record: state, fill and average price")
+    }
     assert(Broker.cancelOrder(1) == -1 and Broker.sendOrder(0, 1, 1.0, 1, "late") == -1,
            "a call after close is refused, not made")
     if not quiet { println("orders sent={sent} terminal={terminal}") }

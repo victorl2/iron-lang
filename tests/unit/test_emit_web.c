@@ -254,7 +254,7 @@ void test_emit_web_no_iron_main_function(void) {
 /* ── Test 7: extern prototypes + struct bodies present in web output ──────
  *
  * Regression for the FFI-fix gap: cf06593 wired auto-generated extern
- * prototypes and bare-name struct bodies into iron_lir_emit_c (native) but
+ * prototypes and the struct bodies they name into iron_lir_emit_c (native) but
  * left emit_web_module untouched, so `iron build --target=web` produced
  * generated C with no `void InitWindow(...)` forward decl and no
  * `struct Color { ... }` body. emcc then failed with
@@ -266,10 +266,12 @@ void test_emit_web_no_iron_main_function(void) {
  * WindowShouldClose returning Bool with no params), one more for the
  * 64-bit `Int` (llabs), and the canonical
  * web main loop. After emit_web_module runs the output must contain:
- *   - struct Color { ... }   (bare name, not Iron_Color)
+ *   - struct Iron_Color { ... }   (the one C name of the object: an object
+ *     an extern func takes by value is named as every other object, so a
+ *     list or a field of it names a type that exists, #2520)
  *   - void InitWindow(int32_t _p0, int32_t _p1, const char *_p2);
  *   - int64_t llabs(int64_t _p0);   (#877: Int is int64_t, never C int)
- *   - void ClearBackground(Color _p0);
+ *   - void ClearBackground(Iron_Color _p0);
  *   - bool WindowShouldClose(void);
  */
 static IronLIR_Module *build_module_with_raylib_extern_decls(Iron_Arena *a) {
@@ -296,7 +298,7 @@ static IronLIR_Module *build_module_with_raylib_extern_decls(Iron_Arena *a) {
     init_params[2] = string_type;
     iron_lir_module_add_extern(mod, "InitWindow", "InitWindow", init_params, 3, NULL);
 
-    /* ClearBackground(Color) → emit `void ClearBackground(Color _p0);` */
+    /* ClearBackground(Color) → emit `void ClearBackground(Iron_Color _p0);` */
     Iron_Type **cb_params = (Iron_Type **)iron_arena_alloc(
         a, sizeof(Iron_Type *), _Alignof(Iron_Type *));
     cb_params[0] = color_type;
@@ -330,12 +332,12 @@ void test_emit_web_extern_prototypes_and_struct_bodies(void) {
                                     NULL, false, false);
     TEST_ASSERT_NOT_NULL(c);
 
-    /* Color struct body must use the bare name (not Iron_Color) because
-     * Color appears in an extern decl's parameter list. */
-    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(c, "struct Color"),
-        "emit_web_module must emit struct Color body via emit_type_decls");
-    TEST_ASSERT_NULL_MESSAGE(strstr(c, "struct Iron_Color"),
-        "Color appears in an extern decl, so emit_object_type_name should pick the bare name");
+    /* The struct body has the object's one C name, also when the object
+     * appears in the parameter list of an extern decl (#2520). */
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(c, "struct Iron_Color"),
+        "emit_web_module must emit the struct Iron_Color body via emit_type_decls");
+    TEST_ASSERT_NULL_MESSAGE(strstr(c, "struct Color"),
+        "an object an extern func takes by value has one C name, Iron_Color (#2520)");
 
     /* Extern function prototypes — emit_extern_prototypes formats them
      * with `_p<i>` parameter names. */
@@ -346,7 +348,7 @@ void test_emit_web_extern_prototypes_and_struct_bodies(void) {
         strstr(c, "int64_t llabs(int64_t _p0);"),
         "an Int parameter and result of an extern must be int64_t (#877)");
     TEST_ASSERT_NOT_NULL_MESSAGE(
-        strstr(c, "void ClearBackground(Color _p0);"),
+        strstr(c, "void ClearBackground(Iron_Color _p0);"),
         "ClearBackground forward declaration missing — extern prototype loop did not run on web target");
     TEST_ASSERT_NOT_NULL_MESSAGE(
         strstr(c, "bool WindowShouldClose(void);"),

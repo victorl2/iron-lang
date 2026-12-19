@@ -23,26 +23,6 @@ static void append_escaped(Iron_StrBuf *sb, const char *s, const char *bad) {
     }
 }
 
-/* An object that an extern function takes or returns is declared by the
- * C header under its own name. */
-static bool object_is_extern_c(const IronLIR_Module *mod, const char *name) {
-    if (!mod || !name) return false;
-    for (int ei = 0; ei < mod->extern_decl_count; ei++) {
-        const IronLIR_ExternDecl *ed = mod->extern_decls[ei];
-        for (int pi = 0; pi < ed->param_count; pi++) {
-            const Iron_Type *pt = ed->param_types[pi];
-            if (pt && pt->kind == IRON_TYPE_OBJECT && pt->object.decl &&
-                strcmp(pt->object.decl->name, name) == 0)
-                return true;
-        }
-        const Iron_Type *rt = ed->return_type;
-        if (rt && rt->kind == IRON_TYPE_OBJECT && rt->object.decl &&
-            strcmp(rt->object.decl->name, name) == 0)
-            return true;
-    }
-    return false;
-}
-
 static bool is_c_identifier(const char *s) {
     if (!s || !*s) return false;
     for (const char *c = s; *c; c++)
@@ -97,7 +77,13 @@ static const char *object_c_name(const Iron_Type *t, const IronLIR_Module *mod,
 
 const char *iron_c_object_name(const char *name, const IronLIR_Module *mod,
                                Iron_Arena *arena) {
-    if (object_is_extern_c(mod, name)) return name;
+    /* One name for an object wherever it is written. An object that an
+     * `extern func` takes or returns used to keep its Iron name here (the
+     * generated unit once included the C header that declared it), while
+     * a field, a list or an optional of it was spelled Iron_<name>, a
+     * type that did not exist (#2448). The unit defines the struct
+     * itself, and a C function is called with it by layout, not by name. */
+    (void)mod;
     return emit_mangle_name(name, arena);
 }
 

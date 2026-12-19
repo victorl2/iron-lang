@@ -1,0 +1,72 @@
+-- What `check --extern-header` writes for declarations that have no C
+-- form, next to those that have one (tests/integration/extern_header.py
+-- compares the header with shapes_extern.h).
+import math
+
+object Point {
+    val x: Float
+    val y: Float
+}
+
+-- A list is not a C type: C may hold a pointer to a Path, nothing more.
+object Path {
+    val points: [Point]
+    val closed: Bool
+}
+
+-- A fixed-size array field is not the C array of the same length.
+object Grid {
+    val cells: [Int32; 4]
+}
+
+-- `short` is a name C cannot use for a field.
+object Named {
+    val short: Int
+}
+
+-- Holds a record by pointer and a function value.
+object Hooks {
+    val origin: *unchecked Point
+    val path: *unchecked Path
+    val on_close: threadsafe func(Int) -> Void
+    val label: String
+}
+
+-- An order points to its legs, and a leg holds its order by value.
+object Order {
+    val first: *unchecked Leg
+    val id: Int
+}
+
+object Leg {
+    val parent: Order
+    val quantity: Int32
+}
+
+-- No field: C may declare a type of this name itself.
+object Session {}
+
+threadsafe interface Listener {
+    func heard(n: Int)
+}
+
+extern func init_window(width: Int32, height: Int32, title: String)
+extern func scalars(a: Int8, b: UInt16, c: UInt, d: Float32, e: Bool) -> UInt8
+extern func raw(p: *unchecked Int32, q: ?*unchecked Void, r: *unchecked Void) -> ?*unchecked Void
+extern func maybeName(id: Int) -> String?
+extern func pathLength(path: *unchecked Path) -> Float
+extern func pathCopy(path: Path) -> Int
+extern func pointSum(points: [Point]) -> Float
+extern func gridOf(g: *unchecked Grid) -> Int
+extern func namedOf(n: *unchecked Named) -> Int
+extern func hooksOpen(hooks: Hooks) -> Bool
+extern func listen(listener: Listener) -> Bool
+extern func onPoint(handler: threadsafe func(Point, Int) -> Void) -> Bool
+extern func onText(handler: threadsafe func(String, Int32) -> String, struct: Int) -> Bool
+extern func submit(order: *unchecked Order, unix: Int, NULL: Int) -> Int
+extern func sessionOpen() -> *unchecked Session
+extern func InitWindow(width: Int32)
+
+func main() {
+    println("{Math.sqrt(4.0)}")
+}

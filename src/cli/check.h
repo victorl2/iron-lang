@@ -27,6 +27,9 @@ typedef struct {
      * error (cli/borrow_witness.h); with DIR, store the confirmed ones. */
     bool        witness;
     const char *witness_dir;
+    /* --extern-header=FILE: the C header of the program's extern funcs
+     * (cli/extern_header.h), written when the program has no error. */
+    const char *extern_header;
 } IronCheckOpts;
 
 int iron_check(const char *source_path, bool verbose, bool strict_v3,

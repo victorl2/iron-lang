@@ -56,6 +56,7 @@ const IronCliFlag IRON_CLI_FLAGS[] = {
     { "check", "--emit-witness[=DIR]", NULL, "off",    "Run the program to confirm each borrow error; store confirmed ones as fixtures in DIR" },
     { "check", "--update-contracts",   NULL, "off",    "Write iron.borrow: the borrow-check contracts of the package's public functions" },
     { "check", "--report-caps[=json]", NULL, "off",    "List every function's capabilities (io, net, spawn, ...), then totals" },
+    { "check", "--extern-header=FILE", NULL, NULL,    "Write a C header of the program's extern funcs: prototypes, and layout assertions for the objects they hand to C" },
     { "check", "--update-ratchet",     NULL, "off",    "Raise min_verified and min_fully_verified in iron.toml to the current counts" },
     { "test", "--borrow-check[=MODE]", NULL, "off",   "Report borrow-check failures as errors (on, strict)" },
     { "test", "--no-borrow-check",    NULL, "off",    "Do not enforce the borrow checker, whatever iron.toml says, nor its errors of every build" },

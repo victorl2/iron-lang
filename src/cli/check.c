@@ -16,6 +16,7 @@
 #include "analyzer/borrow_summary.h"
 #include "parser/ast.h"
 #include "cli/borrow_witness.h"
+#include "cli/extern_header.h"
 #include "analyzer/caps.h"
 #include "analyzer/stdlib_prepend.h"
 #include "diagnostics/diagnostics.h"
@@ -720,6 +721,26 @@ int iron_check(const char *source_path, bool verbose, bool strict_v3,
     }
 
     int exit_code = (diags.error_count > 0 || result.has_errors) ? 1 : 0;
+    /* `--extern-header`: only for a program that checks. The types of a
+     * program with errors are not all known, and a header written from
+     * them would assert a guess. */
+    if (opts && opts->extern_header) {
+        if (exit_code != 0) {
+            fprintf(stderr, "error: --extern-header: %s is not written, because the program "
+                            "has errors\n", opts->extern_header);
+        } else {
+            IronExternHeaderStats stats = { 0, 0, 0 };
+            if (!iron_extern_header_write(result.program, stdlib_prepended_lines + 1, source_path,
+                                          opts->extern_header, &arena, &stats)) {
+                exit_code = 1;
+            } else if (stats.unchecked > 0) {
+                fprintf(stderr, "note: --extern-header: %d declaration%s no C form and %s "
+                                "written as a comment in %s\n", stats.unchecked,
+                        stats.unchecked == 1 ? " has" : "s have",
+                        stats.unchecked == 1 ? "is" : "are", opts->extern_header);
+            }
+        }
+    }
     /* --warnings-as-errors: the diagnostics above stay warnings; the status
      * and one last line say that they stop the build. */
     if (exit_code == 0 && iron_warnings_as_errors_count(&diags) > 0) exit_code = 1;

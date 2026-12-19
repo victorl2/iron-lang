@@ -232,6 +232,7 @@ static int ironc_main(int argc, char **argv) {
     const char *why_summary_arg = NULL;  /* check --why-summary <func> */
     bool emit_witness = false;          /* check --emit-witness[=DIR] */
     const char *witness_dir = NULL;
+    const char *extern_header = NULL;
     bool update_contracts = false;   /* --update-contracts (borrow_contract.h) */
     int report_caps = 0;     /* --report-caps: 1 text, 2 json */
     bool update_ratchet = false;     /* --update-ratchet (borrow_ratchet.h) */
@@ -405,6 +406,15 @@ static int ironc_main(int argc, char **argv) {
         } else if (strncmp(argv[i], "--emit-witness=", 15) == 0) {
             emit_witness = true;
             witness_dir = argv[i] + 15;
+        } else if (strncmp(argv[i], "--extern-header=", 16) == 0) {
+            extern_header = argv[i] + 16;
+            if (!*extern_header) {
+                fprintf(stderr, "error: --extern-header takes a file: --extern-header=FILE\n");
+                return 1;
+            }
+        } else if (strcmp(argv[i], "--extern-header") == 0) {
+            fprintf(stderr, "error: --extern-header takes a file: --extern-header=FILE\n");
+            return 1;
         } else if (strcmp(argv[i], "--format") == 0) {
             fprintf(stderr, "error: --format takes a value: --format=json or --format=text\n");
             return 1;
@@ -669,6 +679,11 @@ static int ironc_main(int argc, char **argv) {
         fprintf(stderr, "error: give --why or --why-summary, not both\n");
         return 1;
     }
+    if (extern_header && strcmp(cmd, "check") != 0) {
+        fprintf(stderr, "error: --extern-header belongs to the check command: "
+                        "%s check --extern-header=FILE main.iron\n", IRON_BINARY_NAME);
+        return 1;
+    }
     if (emit_witness && strcmp(cmd, "check") != 0) {
         fprintf(stderr, "error: --emit-witness belongs to the check command: "
                         "%s check --emit-witness main.iron\n", IRON_BINARY_NAME);
@@ -782,7 +797,8 @@ static int ironc_main(int argc, char **argv) {
         IronCheckOpts check_opts = { .report_borrow = report_borrow, .json = format_json,
                                      .why_summary = why_summary_arg,
                                      .witness = emit_witness, .witness_dir = witness_dir,
-                                     .report_caps = report_caps };
+                                     .report_caps = report_caps,
+                                     .extern_header = extern_header };
         char why_file[4096];
         if (why_arg) {
             /* <file>:<line>[:<col>], the numbers taken from the right. */

@@ -1,0 +1,62 @@
+-- The Iron side of tests/integration/extern_header.py: objects that mirror
+-- the records of library.h under the same names, and the functions of
+-- adapter.c. `ironc check --extern-header` writes the C header that holds
+-- the two sides together.
+object FeedSource {
+    val thread: Int32
+    val kind: Int32
+}
+
+object FeedOrder {
+    val side: UInt8
+    val code: Int
+    val flags: UInt16
+}
+
+object FeedState {
+    val id: Int
+    val price: Float
+    val source: FeedSource
+    val ratio: Float32
+    val live: Bool
+    val user: *unchecked Void
+    val last: *unchecked FeedOrder
+}
+
+-- No C header declares this one.
+object Local {
+    val a: Int
+    val b: Int32
+}
+
+extern func feedSource(thread: Int32, kind: Int32) -> FeedSource
+extern func feedOrderSum(o: FeedOrder) -> Int
+extern func feedState() -> *unchecked FeedState
+extern func feedBump(s: FeedState, by: Float) -> FeedState
+extern func feedLocal(l: Local) -> Int
+extern func feedName(prefix: String, n: Int32) -> String
+extern func feedCall(h: threadsafe func(Int, Float, String) -> Bool, n: Int) -> Bool
+
+//iron:noborrow: The adapter keeps nothing it is given; the pointers it returns are to its static records.
+func main() {
+    val s = feedSource(Int32(3), Int32(-4))
+    assert(s.thread == Int32(3) and s.kind == Int32(-4), "record by value out")
+    -- The same object as a list element and as an optional.
+    val sources: [FeedSource] = [s, feedSource(Int32(5), Int32(6))]
+    val maybe: FeedSource? = sources[1]
+    assert(sources.len() == 2 and sources[1].kind == Int32(6) and maybe != null, "record in a list and an optional")
+    assert(feedOrderSum(FeedOrder(UInt8(2), 5000000000, UInt16(40))) == 5000000042, "record by value in")
+    val p = feedState()
+    assert(p.id == 9000000001 and p.price == 101.25 and p.source.thread == Int32(3), "record by pointer")
+    assert(p.source.kind == Int32(4) and p.ratio == Float32(0.5) and p.live, "nested record, Float32 and Bool")
+    assert(p.last.side == UInt8(1) and p.last.code == 5000000000 and p.last.flags == UInt16(7), "pointer field")
+    val b = feedBump(FeedState(p.id, p.price, p.source, p.ratio, p.live, p.user, p.last), 0.5)
+    assert(b.id == 9000000002 and b.price == 101.75 and b.source.kind == Int32(-4), "large record both ways")
+    assert(b.ratio == Float32(1.0) and not b.live and b.last.flags == UInt16(7), "large record tail")
+    assert(feedLocal(Local(4, Int32(2))) == 42, "record of the program")
+    assert(feedName("tick", Int32(7)) == "tick7", "text both ways")
+    assert(feedCall(func(n: Int, x: Float, text: String) -> Bool {
+        return n == 7 and x == 0.5 and text == "seven"
+    }, 7), "handler through the typedef of the header")
+    println("extern header program ok")
+}
