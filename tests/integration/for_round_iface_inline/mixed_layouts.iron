@@ -1,0 +1,45 @@
+// One list holds an implementor that lies in the interface value and one kept
+// in its column: the variable reads what the method left in either.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape {
+    readonly func label() -> String
+    func rename(n: Int)
+}
+object Small impl Shape {
+    var tag: String
+    init(s: Int) { self.tag = name(s) }
+    readonly func label() -> String { return self.tag }
+    func rename(n: Int) { self.tag = name(n) }
+}
+object Wide impl Shape {
+    var tag: String
+    var a: Int
+    var b: Int
+    var c: Int
+    var d: Int
+    var e: Int
+    var f: Int
+    var g: Int
+    var h: Int
+    var i: Int
+    var j: Int
+    var k: Int
+    var l: Int
+    init(s: Int) {
+        self.tag = name(s)
+        self.a = s  self.b = s  self.c = s  self.d = s  self.e = s  self.f = s
+        self.g = s  self.h = s  self.i = s  self.j = s  self.k = s  self.l = s
+    }
+    readonly func label() -> String { return "{self.tag} {self.a + self.l}" }
+    func rename(n: Int) { self.tag = name(n)  self.a = n  self.l = n }
+}
+var xs: [Shape] = [Small(1), Wide(2), Small(3), Wide(4)]
+func g(i: Int) { xs[i].rename(10 + i) }
+func main() {
+    var i = 0
+    for x in xs {
+        g(i)
+        println(x.label())
+        i += 1
+    }
+}

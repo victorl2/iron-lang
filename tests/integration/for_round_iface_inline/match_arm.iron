@@ -1,0 +1,45 @@
+// The binding of an arm of a type match on the variable is read after the
+// method changed the element.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape {
+    readonly func label() -> String
+    readonly func total() -> Int
+    func rename(n: Int)
+    func grow(n: Int)
+}
+object Square impl Shape {
+    var s: Int
+    var tag: String
+    var pts: [Int]
+    init(s: Int) {
+        self.s = s
+        self.tag = name(s)
+        self.pts = [s, s]
+    }
+    readonly func label() -> String { return self.tag.upper() }
+    readonly func total() -> Int { return self.pts.sum() + self.s }
+    func rename(n: Int) { self.tag = name(n)  self.s = n }
+    func grow(n: Int) { for q in range(n) { self.pts.push(q) } }
+}
+object Dot impl Shape {
+    var tag: String
+    init(s: Int) { self.tag = name(s) }
+    readonly func label() -> String { return self.tag }
+    readonly func total() -> Int { return self.tag.len() }
+    func rename(n: Int) { self.tag = name(n) }
+    func grow(n: Int) { self.tag = name(n * 1000) }
+}
+var xs: [Shape] = [Square(1), Dot(2), Square(3)]
+func g(i: Int) -> Int { xs[i].rename(100 + i)  xs[i].grow(40)  return i }
+func show(x: Shape, k: Int) { println("{x.label()} {x.total()} {k}") }
+func main() {
+    var i = 0
+    for x in xs {
+        match x {
+            Square(q) -> { g(i)  println("{q.tag} {q.pts.sum()} {q.s}") }
+            Dot(d) -> { g(i)  println(d.tag) }
+        }
+        println("{x.label()} {x.total()}")
+        i += 1
+    }
+}

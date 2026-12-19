@@ -9801,7 +9801,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
          * So the round reads a copy of a large implementor, in a slot of
          * the loop (index.for_element_copy, emit_c.c), and holds the
          * element by its entry in the order of the list
-         * (`$round_hold(element, key)`): an assignment of the element
+         * (`$round_hold(element, key, variable)`): an assignment of the element
          * parks the value it replaces until the round ends
          * (`$round_unhold(key)`, Iron_SplitList_<I>_set), as it does
          * for the arm of a type match on the variable (#2192). A method
@@ -9841,9 +9841,16 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                 /* The round is named by a slot of its own, so that the
                  * variable stays the plain value it is in any other loop. */
                 IronLIR_ValueId key = emit_alloca_in_entry(ctx, elem_type, "__round", span);
-                IronLIR_ValueId hargs[2] = { elem_val, key };
+                /* The hold is told where the variable is (#2327): an
+                 * implementor that lies in the interface value is the
+                 * variable's own bytes, and a method that changes the
+                 * element where it is leaves them as it left the element
+                 * (IRON_ROUND_REFRESH), as it does the copy of one kept in
+                 * a column. Being an argument, the slot of the variable is
+                 * read again after every call (compute_escape_set). */
+                IronLIR_ValueId hargs[3] = { elem_val, key, var_alloca };
                 iron_lir_call(ctx->current_func, ctx->current_block, NULL, href->id,
-                              hargs, 2, NULL, span);
+                              hargs, 3, NULL, span);
                 IronLIR_DropEntry re = {0};
                 re.alloca_id = key;
                 re.scope_leave = DROP_ENTRY_ROUND_UNHOLD;

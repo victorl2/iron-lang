@@ -9037,7 +9037,7 @@ static EscSummary *var_gen_summaries(IronLIR_Module *module) {
 
 /* ── The hold of a `for` variable for the round (#2218) ───────────────────
  * hir_to_lir holds the element of every round of a loop over a list of
- * interface values that other code can reach (`$round_hold(element, key)`
+ * interface values that other code can reach (`$round_hold(element, key, variable)`
  * where the round starts, `$round_unhold(key)` on every way out of it) and marks the read of the element as one that copies a large
  * implementor (index.for_element_copy). Both answer an assignment of an
  * element of the list while the round runs. An element is assigned by a
@@ -9057,13 +9057,57 @@ static EscSummary *var_gen_summaries(IronLIR_Module *module) {
 static const char *round_hold_glue(IronLIR_Func *fn, IronLIR_Instr *in) {
     if (in->kind != IRON_LIR_CALL || in->call.func_decl) return NULL;
     const char *n = call_callee_name(fn, in);
-    if (n && strcmp(n, "$round_hold") == 0 && in->call.arg_count == 2) return n;
+    if (n && strcmp(n, "$round_hold") == 0 &&
+        (in->call.arg_count == 3 || in->call.arg_count == 2))
+        return n;
     if (n && strcmp(n, "$round_unhold") == 0 && in->call.arg_count == 1) return n;
     return NULL;
 }
 
+/* The interfaces an element of whose lists some code of the module lends
+ * by address: `xs[i]` as the receiver of a method that changes it, as a
+ * `var` argument, or under `&`. Only such a call ends by giving the rounds
+ * that hold the element their element again (IRON_ROUND_REFRESH, emit_c.c,
+ * which asks the same of the same instructions: note_lent_element in
+ * emit_split.c; the emitter refuses a hold that was not told of its
+ * variable for an interface it finds lent). An element of an array of
+ * fixed size counts here too: more is no harm. */
+typedef struct { const void *key; bool value; } RoundLentIface;
+static void round_note_lent(IronLIR_Func *fn, IronLIR_ValueId v, RoundLentIface **lent) {
+    if (v == IRON_LIR_VALUE_INVALID || v >= (IronLIR_ValueId)arrlen(fn->value_table)) return;
+    IronLIR_Instr *el = fn->value_table[v];
+    if (!el || el->kind != IRON_LIR_GET_INDEX || !el->type) return;
+    Iron_Type *t = el->type;
+    if (t->kind == IRON_TYPE_PTR && t->ptr.pointee) t = t->ptr.pointee;
+    if (t->kind != IRON_TYPE_INTERFACE || !t->interface.decl) return;
+    hmput(*lent, (const void *)t->interface.decl, true);
+}
+static RoundLentIface *round_lent_ifaces(IronLIR_Module *module) {
+    RoundLentIface *lent = NULL;
+    hmput(lent, (const void *)module, true);        /* never NULL: computed once */
+    for (int fi = 0; fi < module->func_count; fi++) {
+        IronLIR_Func *fn = module->funcs[fi];
+        if (!fn || fn->is_extern || fn->block_count == 0) continue;
+        for (int bi = 0; bi < fn->block_count; bi++) {
+            IronLIR_Block *blk = fn->blocks[bi];
+            for (int ii = 0; ii < blk->instr_count; ii++) {
+                IronLIR_Instr *in = blk->instrs[ii];
+                if (in->kind == IRON_LIR_ADDR_OF) round_note_lent(fn, in->addr_of.target, &lent);
+                if (in->kind != IRON_LIR_CALL) continue;
+                if (in->call.args_by_addr)
+                    for (int i = 0; i < in->call.arg_count; i++)
+                        if (in->call.args_by_addr[i]) round_note_lent(fn, in->call.args[i], &lent);
+                if (in->call.self_by_addr && in->call.arg_count > 0)
+                    round_note_lent(fn, in->call.args[0], &lent);
+            }
+        }
+    }
+    return lent;
+}
+
 void iron_lir_prune_round_holds(IronLIR_Module *module) {
     if (!module) return;
+    RoundLentIface *lent = NULL;
     IronLIR_SharedChangeEntry *shared = NULL;
     for (int fi = 0; fi < module->func_count; fi++) {
         IronLIR_Func *fn = module->funcs[fi];
@@ -9162,6 +9206,20 @@ void iron_lir_prune_round_holds(IronLIR_Module *module) {
                         }
                     }
                 }
+                /* A hold that stays is told where the variable is only
+                 * where a method may give the round its element again
+                 * (#2327): for any other interface the variable stays the
+                 * plain value it is in any other loop. */
+                if (hmgeti(dead, hold) < 0 && hold->call.arg_count == 3) {
+                    IronLIR_Instr *ks = key != IRON_LIR_VALUE_INVALID &&
+                                        key < (IronLIR_ValueId)arrlen(fn->value_table)
+                                        ? fn->value_table[key] : NULL;
+                    Iron_Type *kt = ks && ks->kind == IRON_LIR_ALLOCA ? ks->alloca.alloc_type : NULL;
+                    if (!lent) lent = round_lent_ifaces(module);
+                    if (kt && kt->kind == IRON_TYPE_INTERFACE && kt->interface.decl &&
+                        hmgeti(lent, (const void *)kt->interface.decl) < 0)
+                        hold->call.arg_count = 2;
+                }
                 arrfree(ends);
                 arrfree(work);
                 hmfree(seen);
@@ -9183,6 +9241,7 @@ void iron_lir_prune_round_holds(IronLIR_Module *module) {
         }
         hmfree(dead);
     }
+    hmfree(lent);
     iron_lir_shared_change_free(shared);
 }
 

@@ -244,7 +244,10 @@ void  *iron_match_unhold(const void *key);
  *     reads what the method left, as it would reading the column.
  * A round that starts while such a method is running on its element reads
  * the column itself (no copy): the receiver pin of the method stops
- * whatever would move or replace the element. */
+ * whatever would move or replace the element.
+ * For an implementor that lies in the interface value, `copy` is the
+ * bytes of the loop variable itself (#2327): the variable is the copy,
+ * and IRON_ROUND_REFRESH leaves it as the method left the element. */
 void   iron_round_hold(const void *place, const void *key, void *copy, size_t size);
 void   iron_round_refresh_slow(const void *place, const void *element);
 #define IRON_ROUND_REFRESH(place, element)                                          \

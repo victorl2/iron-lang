@@ -1,0 +1,45 @@
+// An interface with one implementor keeps it in the interface value whatever
+// its size (#2327, first comment): a method that grows a list of the element
+// and changes a number of it, called on the element of the round by a function
+// the round calls. The variable read the buffer the list left.
+interface Shape {
+    readonly func area() -> Int
+    func grow()
+}
+object Circle impl Shape {
+    var a: Int
+    var b: Int
+    var c: Int
+    var d: Int
+    var e: Int
+    var f: Int
+    var g: Int
+    var h: Int
+    var i: Int
+    var j: Int
+    var k: Int
+    var l: Int
+    var m: Int
+    var n: Int
+    var pts: [Int]
+    init(r: Int) {
+        self.a = r self.b = r self.c = r self.d = r self.e = r self.f = r self.g = r
+        self.h = r self.i = r self.j = r self.k = r self.l = r self.m = r self.n = r
+        self.pts = [r, r, r]
+    }
+    readonly func area() -> Int { return self.pts.sum() + self.a }
+    func grow() {
+        self.a = self.a + 100
+        for q in range(40) { self.pts.push(q) }
+    }
+}
+var xs: [Shape] = [Circle(1), Circle(2)]
+func g(i: Int) { xs[i].grow() }
+func main() {
+    var i = 0
+    for x in xs {
+        g(i)
+        println("{x.area()}")
+        i += 1
+    }
+}

@@ -1,0 +1,46 @@
+// The element of the round is replaced, by a value of another implementor and
+// by one of the same, and a method then changes the new element: the round
+// goes on reading the value it started with, which is kept until it ends.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape {
+    readonly func label() -> String
+    func rename(n: Int)
+}
+object Square impl Shape {
+    var s: Int
+    var tag: String
+    init(s: Int) { self.s = s  self.tag = name(s) }
+    readonly func label() -> String { return "{self.tag} {self.s}" }
+    func rename(n: Int) { self.tag = name(n)  self.s = n }
+}
+object Dot impl Shape {
+    var tag: String
+    init(s: Int) { self.tag = name(s) }
+    readonly func label() -> String { return self.tag }
+    func rename(n: Int) { self.tag = name(n) }
+}
+var xs: [Shape] = [Square(1), Dot(2), Square(3), Dot(4)]
+func other(i: Int) {
+    if i % 2 == 0 { xs[i] = Dot(50 + i) } else { xs[i] = Square(50 + i) }
+    xs[i].rename(60 + i)
+}
+func same(i: Int) {
+    if i % 2 == 0 { xs[i] = Square(70 + i) } else { xs[i] = Dot(70 + i) }
+    xs[i].rename(80 + i)
+}
+func main() {
+    var i = 0
+    for x in xs {
+        other(i)
+        println(x.label())
+        i += 1
+    }
+    for x in xs { println(x.label()) }
+    i = 0
+    for x in xs {
+        same(i)
+        println(x.label())
+        i += 1
+    }
+    for x in xs { println(x.label()) }
+}

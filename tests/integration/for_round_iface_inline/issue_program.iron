@@ -1,0 +1,29 @@
+// The program of #2327: a function the round calls runs, on the element of the
+// round, a method that replaces a String the element owns. Square lies in the
+// interface value, so the variable is the bytes of the element: it read the
+// String the method released. The round is given the element again when the
+// method ends and reads the new name.
+interface Shape {
+    readonly func label() -> String
+    func rename()
+}
+object Square impl Shape {
+    var s: Int
+    var tag: String
+    init(s: Int) {
+        self.s = s
+        self.tag = "square number {s} long enough for the heap"
+    }
+    readonly func label() -> String { return self.tag.upper() }
+    func rename() { self.tag = "another name for square {self.s}, also on the heap" }
+}
+var xs: [Shape] = [Square(1), Square(2)]
+func g(i: Int) { xs[i].rename() }
+func main() {
+    var i = 0
+    for x in xs {
+        g(i)
+        println(x.label())
+        i += 1
+    }
+}
