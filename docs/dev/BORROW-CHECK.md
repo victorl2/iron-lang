@@ -2459,6 +2459,44 @@ or channel signal made the model drop the signal, and the model let a
 signal end the task's use of a `var`. Item 7 above now says what the
 checker does and the manual says: only an `await` ends it.
 
+
+### What `get` lends is a part of its collection (#2410)
+
+`xs.get(i)`, `xs.get_unchecked(i)` and `m.get(k)` lend the value where the
+collection keeps it when the value holds an interface value or a part
+that is never copied (manual 6.8, 9.10; `iron_ast_get_lends`,
+list_ownership.c). A method that changes its receiver, called on what is
+lent, changes the collection. The thread rule and the rule for the turns
+of a parallel `for` walked a place through fields and subscripts only, so
+the call was no write of anything:
+
+| Shape (all accepted before, in every mode) | Example |
+|---|---|
+| a task and its starter | `spawn { m.get(k).hit() }` beside `m.get(k).hit()`, `m.get(k).count()`, `m.len()` |
+| the starter writes, the task reads | `spawn { xs.get(0).count() }` beside `xs.get(0).hit()` |
+| two tasks | `spawn { m.get(k).hit() }` twice |
+| a field that holds the collection, `self` in a method, a `var` parameter | `spawn { self.book.get(k).hit() }` beside `self.book.get(k).hit()` |
+| a second binding of a handle | `val d = c`, `spawn { c.get(0).count() }` beside `d.get(0).hit()` |
+| the turns of a parallel `for` (`E0208`, every build) | `for i in range(n) parallel { m.get(k).hit() }` |
+
+The same programs written `xs[0].hit()` or `m.put(k, v)` were `E0379` and
+`E0208`. `place_root`, `mutated_receiver` and `written_handle`
+(borrow_threads.c) and `expr_root_ident` (concurrency.c) now step from
+such a call to its collection, as they step from a subscript to its
+list. A `get` that hands out a copy is a call like any other, and a
+`readonly` or `pure` method on what is lent is a read, as before.
+
+The model's generator had no such access. `thread_fuzz.py --lent` (with
+`--objects`; a setting of the whole run that draws nothing) keeps the
+object of every `var` in a list or a map of one entry and writes each
+access through `get` or `get_unchecked`; the object holds a `nocopy`
+part, so it is lent. The trees, the races and the documented verdict are
+those of `--objects`. A program that starts a task its block does not
+await uses maps only: a list such a task captures is `E0328` whatever the
+task does. `suite` runs it plain, with `--closures`, with `--parallel`
+and in a default build, and `scripts/thread_calibration.py` has five
+writings of it.
+
 ### A place in an object is written wherever it is (#2168)
 
 Four places in `borrow_threads.c` decided, each in its own way, whether a

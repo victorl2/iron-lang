@@ -1,0 +1,44 @@
+// expect: E0379
+// Each account keeps its open file handle, so the list lends an account
+// where it keeps it. A task posts to the first account through get()
+// while the code that started it reads the same account.
+nocopy object Journal {
+    var lines: [String]
+
+    init() {
+        self.lines = []
+    }
+}
+
+object Account {
+    var balance: Int
+    var journal: Journal
+
+    init() {
+        self.balance = 0
+        self.journal = Journal()
+    }
+
+    func post(amount: Int) {
+        self.balance += amount
+        self.journal.lines.push("posted {amount}")
+    }
+
+    readonly func entries() -> Int {
+        return self.journal.lines.len()
+    }
+}
+
+func main() {
+    var accounts: [Account] = []
+    accounts.push(Account())
+    val poster = spawn("poster") {
+        for i in range(1000) {
+            accounts.get(0).post(i)
+        }
+        return 0
+    }
+    val seen = accounts.get(0).entries()
+    await poster
+    println("{seen} {accounts.get(0).entries()}")
+}
