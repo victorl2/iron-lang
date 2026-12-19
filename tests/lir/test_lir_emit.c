@@ -694,6 +694,8 @@ void test_emit_stdlib_stub_no_cstr_wrap(void) {
     TEST_ASSERT_NOT_NULL(strstr(result, "io_file_exists("));
     TEST_ASSERT_NULL_MESSAGE(strstr(result, "iron_string_cstr"),
         "Stdlib stub call should NOT wrap string args in iron_string_cstr()");
+    TEST_ASSERT_NULL_MESSAGE(strstr(result, "iron_string_extern_arg"),
+        "Stdlib stub call should NOT check string args as a C extern's are");
 
     iron_lir_optimize_info_free(&opt_info);
     iron_arena_free(&out_arena);
@@ -701,7 +703,7 @@ void test_emit_stdlib_stub_no_cstr_wrap(void) {
     iron_arena_free(&ir_arena);
 }
 
-/* ── Test 11: True C extern SHOULD wrap string args in iron_string_cstr ──── */
+/* ── Test 11: True C extern SHOULD check and wrap string args ───────────── */
 
 void test_emit_true_extern_cstr_wrap(void) {
     Iron_Arena ir_arena = iron_arena_create(131072);
@@ -737,9 +739,13 @@ void test_emit_true_extern_cstr_wrap(void) {
     const char *result = iron_lir_emit_c(mod, &out_arena, &g_diags, &opt_info, NULL, false, false);
 
     TEST_ASSERT_NOT_NULL(result);
-    /* True C extern: string arg SHOULD be wrapped in iron_string_cstr */
-    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(result, "iron_string_cstr"),
-        "True C extern call should wrap string args in iron_string_cstr()");
+    /* True C extern: the string arg becomes a C string through
+     * iron_string_extern_arg, which stops the program for a string that
+     * holds a zero byte (#2448). */
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(result, "iron_string_extern_arg(&"),
+        "True C extern call should pass string args through iron_string_extern_arg()");
+    TEST_ASSERT_NULL_MESSAGE(strstr(result, "iron_string_cstr"),
+        "True C extern call should not pass string args unchecked");
 
     iron_lir_optimize_info_free(&opt_info);
     iron_arena_free(&out_arena);
