@@ -63,6 +63,8 @@ BROKEN = [
     ("BAD_NESTED", "the field source of the C type FeedState is not a FeedSource"),
     ("BAD_POINTEE", "the field last of the C type FeedState is not a pointer to FeedOrder"),
     ("BAD_NOT_POINTER", "incompatible operand types ('double' and 'void *')"),
+    ("BAD_ARRAY", "the field user of the C type FeedState is not a pointer as the Iron field is"),
+    ("BAD_ARRAY_OF_RECORD", "the field last of the C type FeedState is not a pointer to FeedOrder"),
     ("BAD_PACK_LEFT_ON", "this header is included while #pragma pack or -fpack-struct is in force"),
     ("-fpack-struct=1", "this header is included while #pragma pack or -fpack-struct is in force"),
 ]
@@ -123,6 +125,12 @@ def main():
             if run.returncode == 0 or message not in run.stderr:
                 fail(f"{macro}: expected a C error with `{message}`", run)
 
+        # A pointer the library declares volatile is still that pointer.
+        run = sh([*cc, "-DGOOD_VOLATILE", "-Wno-incompatible-pointer-types-discards-qualifiers",
+                  "-c", HERE / "adapter.c", "-o", "volatile.o"], work)
+        if run.returncode != 0:
+            fail("a `const volatile FeedOrder *` field was refused", run)
+
         # 3. What has no C form is a comment, and the header still compiles.
         shapes = work / "shapes_extern.h"
         run = sh([ironc, "check", f"--extern-header={shapes}", HERE / "shapes.iron"], work)
@@ -164,9 +172,9 @@ def main():
         source = work / "source.iron"
         shutil.copy(HERE / "records.iron", source)
         run = sh([ironc, "check", f"--extern-header={source}", source], work)
-        if (run.returncode == 0 or "is an Iron source file" not in run.stderr
+        if (run.returncode == 0 or "exists and was not written by this option" not in run.stderr
                 or source.read_text(encoding="utf-8") != (HERE / "records.iron").read_text(encoding="utf-8")):
-            fail("--extern-header naming an Iron source file wrote over it or passed", run)
+            fail("--extern-header naming a file it did not write wrote over it or passed", run)
         cxx = sh([*cc[:1], "-x", "c++", "-I", work, "-I", HERE, "-I", ROOT / "src", "-fsyntax-only",
                   "-include", "stdint.h", header], work)
         if cxx.returncode == 0 or "this header is C (C11)" not in cxx.stderr:

@@ -448,6 +448,10 @@ static void emit_func(Header *h, Iron_StrBuf *out, const Iron_FuncDecl *fd) {
     iron_strbuf_free(&handlers);
 }
 
+/* How a file this option wrote begins. */
+static const char *const k_first_line =
+    "/* The extern funcs of an Iron program, written by `check --extern-header`.\n";
+
 static const char *const k_intro =
     " *\n"
     " * Include it in the C file that defines these functions, after the header\n"
@@ -502,17 +506,30 @@ static const char *const k_macros =
     "    IRON_EXTERN_PLACE(T, f); \\\n"
     "    _Static_assert(_Generic((((T *)0)->f), F: 1, default: 0), \\\n"
     "        \"the field \" #f \" of the C type \" #T \" is not a \" #F \" as the Iron field is\")\n"
+    "/* An array of the size of a pointer is not one: its type is not the\n"
+    " * type it has as a value. (Told apart by clang and gcc only.) */\n"
+    "#if defined(__clang__) || defined(__GNUC__)\n"
+    "#define IRON_EXTERN_NOT_ARRAY(x) \\\n"
+    "    __builtin_types_compatible_p(__typeof__(x), __typeof__(0 ? (x) : (x)))\n"
+    "#else\n"
+    "#define IRON_EXTERN_NOT_ARRAY(x) 1\n"
+    "#endif\n"
     "/* A pointer to the object F: the C field points to F, or to void. */\n"
     "#define IRON_EXTERN_FIELD_TO(T, f, F) \\\n"
     "    IRON_EXTERN_PLACE(T, f); \\\n"
-    "    _Static_assert(_Generic((((T *)0)->f), F *: 1, const F *: 1, void *: 1, \\\n"
-    "                            const void *: 1, default: 0), \\\n"
+    "    _Static_assert(IRON_EXTERN_NOT_ARRAY(((T *)0)->f) && \\\n"
+    "                   _Generic((((T *)0)->f), F *: 1, const F *: 1, volatile F *: 1, \\\n"
+    "                            const volatile F *: 1, void *: 1, const void *: 1, \\\n"
+    "                            volatile void *: 1, const volatile void *: 1, default: 0), \\\n"
     "        \"the field \" #f \" of the C type \" #T \" is not a pointer to \" #F \" as the Iron field is\")\n"
-    "/* Any other pointer: the C field is a pointer. One that is not does not\n"
-    " * compile here (`incompatible operand types`). */\n"
+    "/* Any other pointer: the C field is a pointer. A floating number or a\n"
+    " * record there does not compile (`incompatible operand types`); an\n"
+    " * integer of the size of a pointer, a handle, gets the compiler's\n"
+    " * warning about a pointer and an integer and no error. */\n"
     "#define IRON_EXTERN_FIELD_POINTER(T, f) \\\n"
     "    IRON_EXTERN_PLACE(T, f); \\\n"
-    "    _Static_assert(sizeof(0 ? (((T *)0)->f) : (void *)0) == sizeof(void *), \\\n"
+    "    _Static_assert(IRON_EXTERN_NOT_ARRAY(((T *)0)->f) && \\\n"
+    "                   sizeof(0 ? (((T *)0)->f) : (void *)0) == sizeof(void *), \\\n"
     "        \"the field \" #f \" of the C type \" #T \" is not a pointer as the Iron field is\")\n"
     "#endif\n";
 
@@ -564,8 +581,8 @@ void iron_extern_header_emit(const Iron_Program *program, int user_start_line,
     }
 
     (void)source_name;   /* a package is checked as one packed source: no file names it */
-    fprintf(out, "/* The extern funcs of an Iron program, written by `check --extern-header`.\n"
-                 " * Do not edit: write it again when a declaration changes.\n%s", k_intro);
+    fprintf(out, "%s * Do not edit: write it again when a declaration changes.\n%s",
+            k_first_line, k_intro);
     fprintf(out, "#ifndef %s\n#define %s\n\n", iron_strbuf_get(&guard), iron_strbuf_get(&guard));
     fputs("#include <stdbool.h>\n#include <stddef.h>\n#include <stdint.h>\n", out);
     if (h.needs_runtime) fputs("#include \"runtime/iron_runtime.h\"\n", out);
@@ -595,12 +612,6 @@ static const char *base_name(const char *path) {
 bool iron_extern_header_write(const Iron_Program *program, int user_start_line,
                               const char *source_path, const char *path,
                               Iron_Arena *arena, IronExternHeaderStats *stats) {
-    size_t plen = strlen(path);
-    if (plen >= 5 && strcmp(path + plen - 5, ".iron") == 0) {
-        fprintf(stderr, "error: --extern-header: %s is an Iron source file; name a C header, "
-                        "for example --extern-header=extern.h\n", path);
-        return false;
-    }
     FILE *mem = tmpfile();
     if (!mem) {
         fprintf(stderr, "error: --extern-header: cannot make a temporary file\n");
@@ -619,17 +630,27 @@ bool iron_extern_header_write(const Iron_Program *program, int user_start_line,
         return false;
     }
 
-    /* The same text already there: leave the file and its time alone. */
+    /* The same text already there: leave the file and its time alone.
+     * Any other file that is there is written over only if this option
+     * wrote it: a mistyped path must not cost a source file. */
     FILE *old = fopen(path, "rb");
     if (old) {
         char *have = (char *)malloc((size_t)size + 2);
         size_t n = have ? fread(have, 1, (size_t)size + 1, old) : 0;
         bool same = have && n == (size_t)size && memcmp(have, text, n) == 0;
+        size_t mark = strlen(k_first_line);
+        bool ours = have && (n == 0 || (n >= mark && memcmp(have, k_first_line, mark) == 0));
         free(have);
         fclose(old);
         if (same) {
             free(text);
             return true;
+        }
+        if (!ours) {
+            free(text);
+            fprintf(stderr, "error: --extern-header: %s exists and was not written by this option; "
+                            "name another file or delete it\n", path);
+            return false;
         }
     }
     FILE *f = fopen(path, "wb");

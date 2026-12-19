@@ -58,17 +58,30 @@
     IRON_EXTERN_PLACE(T, f); \
     _Static_assert(_Generic((((T *)0)->f), F: 1, default: 0), \
         "the field " #f " of the C type " #T " is not a " #F " as the Iron field is")
+/* An array of the size of a pointer is not one: its type is not the
+ * type it has as a value. (Told apart by clang and gcc only.) */
+#if defined(__clang__) || defined(__GNUC__)
+#define IRON_EXTERN_NOT_ARRAY(x) \
+    __builtin_types_compatible_p(__typeof__(x), __typeof__(0 ? (x) : (x)))
+#else
+#define IRON_EXTERN_NOT_ARRAY(x) 1
+#endif
 /* A pointer to the object F: the C field points to F, or to void. */
 #define IRON_EXTERN_FIELD_TO(T, f, F) \
     IRON_EXTERN_PLACE(T, f); \
-    _Static_assert(_Generic((((T *)0)->f), F *: 1, const F *: 1, void *: 1, \
-                            const void *: 1, default: 0), \
+    _Static_assert(IRON_EXTERN_NOT_ARRAY(((T *)0)->f) && \
+                   _Generic((((T *)0)->f), F *: 1, const F *: 1, volatile F *: 1, \
+                            const volatile F *: 1, void *: 1, const void *: 1, \
+                            volatile void *: 1, const volatile void *: 1, default: 0), \
         "the field " #f " of the C type " #T " is not a pointer to " #F " as the Iron field is")
-/* Any other pointer: the C field is a pointer. One that is not does not
- * compile here (`incompatible operand types`). */
+/* Any other pointer: the C field is a pointer. A floating number or a
+ * record there does not compile (`incompatible operand types`); an
+ * integer of the size of a pointer, a handle, gets the compiler's
+ * warning about a pointer and an integer and no error. */
 #define IRON_EXTERN_FIELD_POINTER(T, f) \
     IRON_EXTERN_PLACE(T, f); \
-    _Static_assert(sizeof(0 ? (((T *)0)->f) : (void *)0) == sizeof(void *), \
+    _Static_assert(IRON_EXTERN_NOT_ARRAY(((T *)0)->f) && \
+                   sizeof(0 ? (((T *)0)->f) : (void *)0) == sizeof(void *), \
         "the field " #f " of the C type " #T " is not a pointer as the Iron field is")
 #endif
 

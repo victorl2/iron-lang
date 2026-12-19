@@ -56,11 +56,17 @@ typedef struct {
 #endif
 #ifdef BAD_NOT_POINTER
     double user;
+#elif defined(BAD_ARRAY)
+    char user[8];                      /* the size of a pointer, and not one */
 #else
     void *user;
 #endif
 #ifdef BAD_POINTEE
     const FeedSource *last;
+#elif defined(BAD_ARRAY_OF_RECORD)
+    FeedSource last[1];
+#elif defined(GOOD_VOLATILE)
+    const volatile FeedOrder *last;
 #elif !defined(BAD_MISSING)
     const FeedOrder *last;
 #endif

@@ -419,7 +419,11 @@ Rules for the C side:
 
 Two things the assertions cannot see: a field the C record has where
 the Iron object has padding, and what a `void *` or a pointer to a
-scalar points to.
+scalar points to. An integer of the size of a pointer (a handle) where
+the Iron field is a pointer gets the C compiler's warning, not an error.
+A nested record the library declares without a name
+(`struct { double x, y; } origin;`) has no type to compare with: name it
+first, `typedef __typeof__(((Outer *)0)->origin) Point;`.
 
 What has no C form is written into the header as a comment that says
 why, and `check` prints how many there are:
@@ -441,8 +445,8 @@ why, and `check` prints how many there are:
 `check` writes the header only for a program without errors, and leaves
 the file untouched when its text would not change, so a build that
 depends on it is not rerun. Write the header before compiling the
-adapter, as the first step of the build. It does not write over a file
-named `.iron`.
+adapter, as the first step of the build. It writes over a file only if
+`check --extern-header` wrote that file.
 <!-- /unreleased -->
 
 ## The application
