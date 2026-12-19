@@ -216,6 +216,35 @@ those libraries cannot be found, it turns cuDNN off and LibTorch runs its
 own CUDA kernels instead; installing cuDNN 9 where the dynamic loader finds
 it (`libcudnn_graph.so.9`) turns it back on.
 
+<!-- unreleased -->
+What happens on a GPU, checked on an RTX 4080 with the `cu132` package:
+
+- **Mixed devices.** An operation on tensors of two devices, a module on
+  one device given an input on the other, and a loss of two devices are
+  `Torch` errors that name both devices. Nothing is moved for you.
+- **A module and its optimizer.** `to(device)` moves a module's parameters
+  and buffers in place, so an optimizer made before the move still steps
+  the same tensors. Its own state does not move: an Adam, Adagrad or
+  RMSprop optimizer that has already taken a step returns a device
+  mismatch error from every later `step()`. Move the model first, then
+  make the optimizer, as in PyTorch.
+- **Out of memory.** An allocation the GPU cannot hold is an `OutOfMemory`
+  error. The tensors the program holds stay valid, and once it drops
+  some of them the next allocation succeeds.
+- **An index out of range.** On the CPU, an index past the end
+  (`embedding`, `index_select`, a class in `cross_entropy_loss`) is an
+  `Index` error at the call. On CUDA the kernel checks it on the device:
+  the call returns `Ok`, a later call returns `CUDA error: device-side
+  assert triggered`, and so does every CUDA call after it for the rest of
+  the process (CPU tensors still work). Check indices on the CPU first
+  when they come from outside the program.
+- **Pinned memory.** `t.pin_memory()` copies a CPU tensor into
+  page-locked memory, and `MlTensorOptions`'s `pin_memory` makes a factory
+  do it; `is_pinned()` tells. `to_device_with` with `non_blocking` set
+  starts the copy of a pinned tensor to the GPU without waiting for it. A
+  dataset may return pinned tensors from its worker tasks.
+<!-- /unreleased -->
+
 `MlDtype` lists LibTorch's element types (`Float32`, `Float64`, `Float16`,
 `BFloat16`, `Int8`, `Int16`, `Int32`, `Int64`, `UInt8`, `Bool`,
 `Complex64`, `Complex128`, and `Other` for the rest); `dtype_name()` gives
@@ -461,7 +490,7 @@ threadsafe object Cube impl MlFunction {
         ...  // return Ok([x^3])
     }
     readonly func backward(ctx: MlAutogradContext, grads: [Tensor?]) -> MlResult[[Tensor?]] {
-        ...  // ctx.saved()[0] is x; return Ok([3 x^2 * grads[0]])
+        ...  // ctx.saved() is Ok([x]); return Ok([3 x^2 * grads[0]])
     }
 }
 
@@ -595,6 +624,17 @@ C++ after `torch::manual_seed(s)`, and its archive has the same layout.
 | `to(device)`, `to_dtype(dtype)`, `zero_grad()` | `to`, `zero_grad(true)` |
 | `save(archive)`, `load(archive)`, `save_to(path)`, `load_from(path)` | `save`, `load`, `torch::save` / `torch::load` of a module |
 | `to_string()` | `operator<<` |
+
+<!-- unreleased -->
+`load` and `load_from` do what LibTorch's C++ modules do: each parameter
+and buffer becomes the tensor of the file. The model does not check the
+file against itself: a file saved from a layer of other sizes loads
+without an error and the layer then has those sizes, and a file saved on
+another device leaves the model on that device. To place a file's tensors,
+load it with `module().load(MlInputArchive.load_from_to(path, device))`.
+Whether `load` should instead copy into the model's own parameters and
+refuse other sizes is open (#2497).
+<!-- /unreleased -->
 
 A model is an object that implements `MlLayer`: it holds an `MlModule`,
 registers its layers as submodules, and calls their `forward` from its own.
