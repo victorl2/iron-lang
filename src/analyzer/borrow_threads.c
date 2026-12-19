@@ -3811,6 +3811,55 @@ static const char *holder_how(const Iron_Node *x) {
 
 /* One access of the task: through the handle expression `x`, or, when `x`
  * is NULL, to an object reached beyond one (call_accesses). */
+typedef struct {
+    const Iron_Node *param;
+    bool found;
+} LambdaParam;
+
+static bool lambda_param_visit(Iron_Visitor *v, Iron_Node *n) {
+    LambdaParam *k = v->ctx;
+    if (n->kind == IRON_NODE_LAMBDA) {
+        const Iron_LambdaExpr *le = (const Iron_LambdaExpr *)n;
+        for (int i = 0; i < le->param_count; i++) k->found |= le->params[i] == k->param;
+    }
+    return !k->found;
+}
+
+/* Is the declaration a parameter of a lambda of the function, or a local
+ * that copies one by name: a `val` declared with it, a `var` declared
+ * with it or assigned it? */
+static bool lambda_param_in(Ctx *c, const Iron_Node *d, int depth) {
+    if (!d) return false;
+    if (depth > 16) return true;
+    if (d->kind == IRON_NODE_VAL_DECL) {
+        const Iron_ValDecl *vd = (const Iron_ValDecl *)d;
+        if (vd->is_global || vd->binding_count || !vd->init || vd->init->kind != IRON_NODE_IDENT)
+            return false;
+        return lambda_param_in(c, iron_flow_ident_binding(vd->init).decl, depth + 1);
+    }
+    if (d->kind == IRON_NODE_VAR_DECL) {
+        const Iron_VarDecl *vd = (const Iron_VarDecl *)d;
+        if (vd->is_global) return false;
+        VarValues vv = { .decl = d };
+        Iron_Visitor vis = { &vv, var_values_visit, NULL };
+        iron_ast_walk((Iron_Node *)c->fn->decl, &vis);
+        if (vd->init) arrput(vv.values, (const Iron_Node *)vd->init);
+        bool found = false;
+        for (ptrdiff_t i = 0; i < arrlen(vv.values) && !found; i++)
+            found = vv.values[i]->kind == IRON_NODE_IDENT &&
+                    lambda_param_in(c, iron_flow_ident_binding(vv.values[i]).decl, depth + 1);
+        arrfree(vv.values);
+        return found;
+    }
+    if (d->kind != IRON_NODE_PARAM) return false;
+    LambdaParam k = { d, false };
+    Iron_Visitor v = { &k, lambda_param_visit, NULL };
+    iron_ast_walk((Iron_Node *)c->fn->decl, &v);
+    return k.found;
+}
+
+static bool lambda_param(Ctx *c, const Iron_Node *d) { return lambda_param_in(c, d, 0); }
+
 static void holder_record(HolderScan *hs, const Iron_Node *at, const Iron_Node *x, const void *type,
                           bool write, const Iron_Node *given, const Iron_Node *root) {
     const char *how = !given ? "what a call is given"
@@ -3836,7 +3885,12 @@ static void holder_record(HolderScan *hs, const Iron_Node *at, const Iron_Node *
          * capture's own window follows. */
         bool known = x->kind == IRON_NODE_IDENT && !holder_own(hs, iron_flow_ident_binding(x));
         bool read_guard = false;
-        if (known) {
+        if (known && lambda_param(hs->c, iron_flow_ident_binding(x).decl)) {
+            /* A parameter of a lambda around the task holds what each
+             * call gives it: any object of its type the function names,
+             * a new one included (#2353). */
+            how = "a parameter of the lambda around it";
+        } else if (known) {
             /* A capture holding a new object nothing but the task holds. */
             if (!hs->turns && binding_renews(hs->c, ((const Iron_Ident *)x)->resolved_sym, hs->task))
                 return;

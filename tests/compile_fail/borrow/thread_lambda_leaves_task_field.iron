@@ -1,0 +1,33 @@
+-- B7: the task a lambda leaves running reaches the object through a
+-- field, with no identity; the code after the call writes an object of
+-- that type (#2353).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+    func bump() {
+        self.v += 1
+    }
+}
+
+object Holder {
+    var c: shared Cell
+    init(c: shared Cell) {
+        self.c = c
+    }
+}
+
+//iron:borrow
+func main() {
+    val cell = shared Cell(0)
+    val h = shared Holder(cell)
+    val f = func() {
+        spawn("t") {
+            println("{h.c.v}")
+            return 0
+        }
+    }
+    f()
+    cell.bump()
+}

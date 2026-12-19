@@ -160,6 +160,18 @@ the documented verdict are those of the same seed without the flag.
 `suite` runs `--made` plain and with `--parallel`, and `--wrapped` with
 `--parallel`.
 
+With `--started` (#2353) every task with no handle is started through a
+lambda: one bound to a `val` and called at once, handed by that name to a
+function that calls it, written as the argument of that function, or
+called by a second lambda. The lambda has returned when the next
+statement runs and the task has not, so the run and its races are those
+of the same seed without the flag. The documented verdict differs in two
+ways: a lambda handed to a function may run more than once, so its task
+is one started in a loop; and with a lambda between a local and the task
+that names it, what the local reaches is not private to it. `suite` runs
+it plain, with `--handles`, `--closures`, `--objects` and `--parallel`,
+and with `--wrapped --parallel`.
+
 With `--turns` (#2325) the program declares globals that the turns of its
 parallel `for` loops use through functions: a `var` that holds an `Int`,
 a `shared Cell`, a list of `Int`, an object that holds a `Map` and a lock. A turn writes or reads one by
@@ -2251,13 +2263,8 @@ def classify(ironc, outdir, name, prog):
     elif got in ('other', 'ELIDE'):
         res['status'] = got
     elif got == 'accept' and racy:
-        # the documented rule accepts it too: a gap the manual lists. With
-        # `--wrapped`, so is a race that is not between two turns: a task
-        # a turn leaves running is followed to the end of the lambda or
-        # the task the loop is written in and no further (#2353). The
-        # same seed without the flag is the test of everything else.
-        res['status'] = 'gap' if said == 'accept' or (
-            tm.wrapped() and not tm.races(prog, lines, turns=True)) else 'MISSED'
+        # the documented rule accepts it too: a gap the manual lists
+        res['status'] = 'gap' if said == 'accept' else 'MISSED'
     elif got == 'accept':
         res['status'] = 'ok' if said == 'accept' else 'loose'
     elif racy:
@@ -2434,7 +2441,7 @@ def cases(ironc, outdir, handles=False):
 # `thread_fuzz.py parts` then reports more parts, the count in
 # CMakeLists.txt (IRON_THREAD_FUZZ_PARTS) is raised with it (#2452).
 SUITE_ENV = ('TAKES', 'PROMISED', 'ELEMENTS', 'TWINS', 'VIEWS', 'DEFAULT', 'MADE', 'WRAPPED',
-             'TURNS')
+             'TURNS', 'STARTED')
 SUITE = [
     ((), {}, 400, 'plain'),
     ((), {'handles': True}, 400, 'plain'),
@@ -2485,6 +2492,13 @@ SUITE = [
     (('TURNS',), {'parallel': True}, 300, 'plain'),
     (('TURNS', 'DEFAULT'), {'parallel': True}, 300, 'unmarked'),
     (('TURNS', 'DEFAULT', 'WRAPPED'), {'parallel': True}, 300, 'unmarked'),
+    # #2353: a task with no handle started through a lambda.
+    (('STARTED',), {}, 400, 'plain'),
+    (('STARTED',), {'handles': True}, 300, 'plain'),
+    (('STARTED',), {'closures': True}, 300, 'plain'),
+    (('STARTED',), {'objects': True}, 300, 'plain'),
+    (('STARTED',), {'parallel': True}, 300, 'plain'),
+    (('STARTED', 'WRAPPED'), {'parallel': True}, 300, 'plain'),
 ]
 # A part of `suite` holds at most this many seeds: about 30 s on an
 # unsanitized Linux build and an estimated 400 s on the sanitized macOS job,
