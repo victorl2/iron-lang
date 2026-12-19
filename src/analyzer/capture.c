@@ -193,6 +193,25 @@ static const struct Iron_Type *capture_nocopy_part(const Iron_CaptureEntry *c) {
     return iron_type_nocopy_part(c->type);
 }
 
+/* The nocopy part a captured value keeps in a list, a map or a set it owns
+ * (an object with a `[Locked]` field, a map of them, a list of lists), when
+ * it holds none by value (#2400). The env's copy of such a value copied
+ * the container element by element, and a nocopy element has no copy: the
+ * clone shared each lock, channel and nocopy object with the binding and
+ * the end of the closure or the task destroyed them under it. Such a
+ * capture is a borrow like one of the nocopy part itself. */
+static const struct Iron_Type *capture_kept_nocopy_part(const Iron_CaptureEntry *c) {
+    if (!c || c->is_mutable || capture_nocopy_part(c)) return NULL;
+    if (c->sym && c->sym->decl_node && c->sym->decl_node->kind == IRON_NODE_VAL_DECL) {
+        Iron_ValDecl *vd = (Iron_ValDecl *)c->sym->decl_node;
+        if (vd->init && vd->init->kind == IRON_NODE_HEAP) return NULL;
+    }
+    const struct Iron_Type *t = c->type;
+    if (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+    if (iron_type_is_shared_handle(t)) return NULL;
+    return iron_type_held_nocopy_part(c->type);
+}
+
 /* ── Does a callee keep a closure it is given? ───────────────────────────
  *
  * A function-typed parameter escapes when the body uses it other than by
@@ -1226,8 +1245,13 @@ static void find_captures(CaptureCtx *ctx, Iron_LambdaExpr *le) {
         for (int ci = 0; ci < count; ci++) {
             const struct Iron_Type *nc = capture_nocopy_part(&arr[ci]);
             if (!nc) {
-                if (ctx->lambda_use == LUSE_ARG_BORROW && capture_borrows_interface(&arr[ci]))
+                const struct Iron_Type *kept = capture_kept_nocopy_part(&arr[ci]);
+                if (ctx->lambda_use == LUSE_ARG_BORROW &&
+                    (kept || capture_borrows_interface(&arr[ci])))
                     arr[ci].is_borrowed = true;
+                else if (kept && !capture_only_borrows(&arr[ci]))
+                    /* (one that holds a list is E0328, reported above) */
+                    report_nocopy_capture(ctx, &arr[ci], kept, NOCOPY_CAPTURE_CLOSURE, le->span);
                 continue;
             }
             if (ctx->lambda_use == LUSE_ARG_BORROW) arr[ci].is_borrowed = true;
@@ -1321,8 +1345,12 @@ static void find_spawn_captures(CaptureCtx *ctx, Iron_SpawnStmt *ss) {
             const struct Iron_Type *nc = capture_nocopy_part(&arr[ci]);
             if (!nc) {
                 /* (an interface value is borrowed the same way, #1376) */
-                if (ctx->spawn_strict_await && capture_borrows_interface(&arr[ci]))
+                const struct Iron_Type *kept = capture_kept_nocopy_part(&arr[ci]);
+                if (ctx->spawn_strict_await && (kept || capture_borrows_interface(&arr[ci])))
                     arr[ci].is_borrowed = true;
+                else if (kept && !capture_only_borrows(&arr[ci]))
+                    /* (one that holds a list is E0328, reported above) */
+                    report_nocopy_capture(ctx, &arr[ci], kept, NOCOPY_CAPTURE_SPAWN, ss->span);
                 continue;
             }
             if (ctx->spawn_strict_await) arr[ci].is_borrowed = true;

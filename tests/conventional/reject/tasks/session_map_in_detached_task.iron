@@ -1,0 +1,23 @@
+// expect: E0286 every build
+// The sessions are in a map and the task is never awaited, so the task
+// cannot borrow the map: a copy of it would close every session twice.
+import time
+
+nocopy object Session {
+    val id: Int
+    val peer: String
+    drop { println("closed {self.id}") }
+}
+
+func open() -> Map[Int, Session] {
+    var m: Map[Int, Session] = Map()
+    m.put(1, Session(1, "first peer of the registry, long enough"))
+    return m
+}
+
+func main() {
+    val sessions = open()
+    spawn("report") { println("{sessions.len()} sessions") }
+    Time.sleep(20)
+    println("{sessions.len()}")
+}
