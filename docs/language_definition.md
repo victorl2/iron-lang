@@ -2602,7 +2602,9 @@ only through the name of its type: on a value that exists (`x.init(args)`,
 `x.name(args)`, `self.init(args)` in a method, `Name.init(x, args)`) it is
 `E0303`. A value is replaced by assignment, `x = Name(args)`, which
 releases what the old value held; a method, which cannot assign `self`,
-assigns the fields.<!-- /unreleased -->
+assigns the fields. An `init` is not a method of an interface the object
+implements: a named `init` with the name of an interface's method is
+`E0205`.<!-- /unreleased -->
 
 `//iron:align=N` directly above an object, field, local `val` or local
 `var` raises its alignment to a power of two from 1 through 4096.

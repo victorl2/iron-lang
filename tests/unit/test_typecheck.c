@@ -2652,6 +2652,36 @@ void test_init_on_value_result_has_no_type(void) {
     TEST_ASSERT_EQUAL_INT(1, g_diags.error_count);
 }
 
+void test_init_as_interface_method_emits_E0205(void) {
+    /* An init named as an interface's method was taken as the method, and
+     * a call through the interface ran it on a value that exists. */
+    parse_and_resolve(
+        "interface R { func reset(k: Int) }\n"
+        "object X impl R {\n"
+        "  var n: Int\n"
+        "  init(n: Int) { self.n = n }\n"
+        "  init reset(k: Int) { self.n = k }\n"
+        "}\n"
+        "func main() { var r: R = X(3)  r.reset(5) }\n"
+    );
+    TEST_ASSERT_TRUE(has_error(IRON_ERR_MISSING_IFACE_METHOD));
+    TEST_ASSERT_TRUE(has_error_msg_substring("its 'reset' is an init"));
+}
+
+void test_method_as_interface_method_beside_init_ok(void) {
+    parse_and_resolve(
+        "interface R { func reset(k: Int) }\n"
+        "object X impl R {\n"
+        "  var n: Int\n"
+        "  init(n: Int) { self.n = n }\n"
+        "  init zero() { self.n = 0 }\n"
+        "  func reset(k: Int) { self.n = k }\n"
+        "}\n"
+        "func main() { var r: R = X.zero()  r.reset(5) }\n"
+    );
+    TEST_ASSERT_EQUAL_INT(0, g_diags.error_count);
+}
+
 void test_init_through_type_ok(void) {
     /* `P.init(1)`, `P.named(1)`, `Self.named(1)` in a method, and assignment, make a new value. */
     parse_and_resolve(
@@ -4387,6 +4417,8 @@ int main(void) {
     RUN_TEST(test_init_on_other_value_in_init_emits_E0303);
     RUN_TEST(test_init_on_value_result_has_no_type);
     RUN_TEST(test_init_through_type_ok);
+    RUN_TEST(test_init_as_interface_method_emits_E0205);
+    RUN_TEST(test_method_as_interface_method_beside_init_ok);
 
     /* Phase 85 INIT Plan 85-02 Task 2: call-site dispatch + INIT-16 regression. */
     RUN_TEST(test_construct_dispatches_to_anonymous_init);

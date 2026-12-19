@@ -20356,8 +20356,24 @@ static void check_interface_completeness(TypeCtx *ctx, Iron_Program *program) {
                 }
                 if (!method_name) continue;
 
-                bool found =
-                    iron_method_index_find(tc_methods(ctx), od->name, method_name, NULL) != NULL;
+                Iron_MethodDecl *impl_md =
+                    iron_method_index_find(tc_methods(ctx), od->name, method_name, NULL);
+                bool found = impl_md != NULL;
+                /* An init named as the interface's method is not the
+                 * method: a call through the interface would run it on a
+                 * value that exists (E0303 for a call written on the
+                 * object, #2494). */
+                if (impl_md && impl_md->is_init) {
+                    char msg[512], help[256];
+                    snprintf(msg, sizeof(msg),
+                             "object '%s' implements '%s' but its '%s' is an init, "
+                             "which makes a new '%s', not a method",
+                             od->name, iface_name, method_name, od->name);
+                    snprintf(help, sizeof(help),
+                             "declare `func %s(...)` and assign the fields in it", method_name);
+                    emit_error(ctx, IRON_ERR_MISSING_IFACE_METHOD, impl_md->span, msg, help);
+                    continue;
+                }
 
                 if (!found) {
                     /* Phase 87-03 IFACE-03: interface methods with a default
