@@ -1,0 +1,33 @@
+// match xs.get(i) on a list of interface values that can be copied (#2409).
+// The arms return; the list is a parameter.
+interface Shape {
+    readonly func area() -> Int
+}
+object Big impl Shape {
+    var xs: [Int]
+    var name: String
+    init(i: Int) { self.xs = [i, i + 1, i + 2]
+        self.name = "big{i}" }
+    copy { println("copy Big {self.xs[0]}") }
+    drop { println("drop Big {self.xs[0]}") }
+    readonly func area() -> Int { return self.xs[0] }
+    func bump() { self.xs.push(99) }
+}
+object Dot impl Shape {
+    var n: Int
+    init(i: Int) { self.n = i }
+    readonly func area() -> Int { return self.n }
+}
+func find(xs: [Shape], i: Int) -> Int {
+    match xs.get(i) {
+        Big(b) -> { return b.xs[1] }
+        Dot(d) -> { return d.n }
+    }
+    return -1
+}
+func main() {
+    var xs: [Shape] = []
+    xs.push(Big(10))
+    xs.push(Dot(3))
+    println("{find(xs, 0)} {find(xs, 1)}")
+}

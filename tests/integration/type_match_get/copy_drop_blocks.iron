@@ -1,0 +1,32 @@
+// match xs.get(i) on a list of interface values that can be copied (#2409).
+// An implementor with a copy and a drop block: the match reads a copy, as match xs[i] does, and every copy is dropped once.
+interface Shape {
+    readonly func area() -> Int
+}
+object Big impl Shape {
+    var xs: [Int]
+    var name: String
+    init(i: Int) { self.xs = [i, i + 1, i + 2]
+        self.name = "big{i}" }
+    copy { println("copy Big {self.xs[0]}") }
+    drop { println("drop Big {self.xs[0]}") }
+    readonly func area() -> Int { return self.xs[0] }
+    func bump() { self.xs.push(99) }
+}
+object Dot impl Shape {
+    var n: Int
+    init(i: Int) { self.n = i }
+    readonly func area() -> Int { return self.n }
+}
+func main() {
+    var xs: [Shape] = []
+    xs.push(Big(10))
+    match xs.get(0) {
+        Big(b) -> {
+            xs[0] = Dot(5)
+            println("big {b.xs[0] + b.xs[2]} {b.name}")
+        }
+        Dot(d) -> { println("dot {d.n}") }
+    }
+    println("after {xs[0].area()}")
+}
