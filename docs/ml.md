@@ -795,6 +795,13 @@ an object it could write is rejected where it declares `impl MlDataset`:
 error[E0840]: `Counting` implements `threadsafe interface MlDataset`, but its field `tally` is a `shared Tally`, which has the `var` field `count`
 ```
 
+<!-- unreleased -->
+Options the loader refuses are the error of the first batch of every
+epoch, and no worker is started: a batch size below 1, a negative number
+of workers, and with workers a `max_jobs` below 1. Without workers
+`max_jobs` is not used.
+<!-- /unreleased -->
+
 State a dataset must change goes behind a lock: a `shared Mutex[T]` field
 of a thread-safe `T` is allowed.
 

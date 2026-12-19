@@ -137,6 +137,47 @@ func main() {
     // Dropped before the first batch: the workers wait for a job.
     drop_idle()
     println("after the drops: {Ml.live_tensors() - base} live tensors")
+    bad_options()
+}
+
+// Options the loader refuses are the error of its first batch, not a
+// panic: a negative worker count or max_jobs used to make a channel of no
+// capacity (#1780). Without workers max_jobs is not used.
+func bad_options() {
+    first_of("batch size 0", MlDataLoaderOptions(0, 0, null, true, false))
+    first_of("batch size -2, workers 2", MlDataLoaderOptions(-2, 2, null, true, false))
+    first_of("workers -1", MlDataLoaderOptions(2, -1, null, true, false))
+    first_of("workers -1, max_jobs 4", MlDataLoaderOptions(2, -1, 4, true, false))
+    first_of("workers 2, max_jobs 0", MlDataLoaderOptions(2, 2, 0, true, false))
+    first_of("workers 2, max_jobs -1", MlDataLoaderOptions(2, 2, -1, true, false))
+    first_of("workers 0, max_jobs 0", MlDataLoaderOptions(2, 0, 0, true, false))
+    first_of("workers 0, max_jobs -1", MlDataLoaderOptions(2, 0, -1, true, false))
+    first_of("workers 0, max_jobs -7", MlDataLoaderOptions(2, 0, -7, true, false))
+}
+
+func first_of(label: String, options: MlDataLoaderOptions) {
+    var loader = MlDataLoader.new(Numbers(4, -1, 0), sequential(4), options)
+    val b = loader.next()
+    if b == null {
+        println("{label}: no batch")
+    } else {
+        println("{label}: {text(b)}")
+    }
+    val after = loader.next()
+    if after == null {
+        println("{label}: then the end")
+    } else {
+        println("{label}: then {text(after)}")
+    }
+    // The epoch after it: the options are refused again, and a loader
+    // that could not start its workers does not go on without them.
+    loader.reset()
+    val again = loader.next()
+    if again == null {
+        println("{label}: next epoch, no batch")
+    } else {
+        println("{label}: next epoch, {text(again)}")
+    }
 }
 
 func any_order() {
