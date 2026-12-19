@@ -5230,12 +5230,53 @@ the hold instead of the place:
   object declared `nocopy` other than a `Box`, whose cell is pinned, and
   an object with a `drop` block, in an implementor or in a value it holds
   by value). `emit_iface_lent_takes` is false for it and the callee is
-  lent the cell where the caller keeps it, as before #2088. The copy
-  would be a second set of bytes of such a part, and the callee would read
-  it after the `drop` of the caller's had run
-  (`kept_interface_large_variant_nocopy`). A small variant is lent that
-  way already, by its bytes: that is #2320, and the difference between
-  the sizes stays for such an interface until it is closed.
+  lent the cell where the caller keeps it. A copy would be a second set of
+  bytes of such a part.
+- **Every implementor of such an interface lies behind a pointer (#2391,
+  operator decision of 2026-12-18).** A small implementor lay in the
+  interface value, so the bytes in the key of the hold were a second set
+  of bytes of the part: `use(l, func() { l.close() })` with a `nocopy`
+  connection in `l` told the callee the connection was usable after
+  `close()` had run, and a large implementor answered the other way.
+  `emit_iface_union` (`emit_structs.c`) marks every live implementor
+  indirect when one of them is or holds such a part
+  (`emit_impl_lent_unkept`), whatever the sizes. The key then holds the
+  tag and the pointer, the callee reads the one object, and nothing of
+  the calling convention changes: the same C is written for the call. The
+  cost is one allocation for each value of such an interface that is
+  built (not for an element of a list of interface values, which lies in
+  the column of its implementor either way).
+- The part is still the caller's: replacing it, dropping it or moving it
+  out in the cell while the hold is armed stops the program (#2320). The
+  guard is on the cell, for each implementor with such a part
+  (`iron_lent_guard_object(key, cell, sizeof implementor)` at the hold;
+  the emitter writes `#error` if such an implementor were ever inline).
+  Before, a large implementor was read in place without a guard and its
+  part could be replaced under the callee
+  (`released_interface_large_nocopy_part` stops now). Assigning the whole
+  value parks it, cell and all, as before.
+- An element of a list of such interface values has no cell: it lies in
+  the column of its implementor, and the operation is given a copy this
+  function keeps (`_hb<key>_<tag>`, #2033). For such an interface the hold
+  is `iron_lent_copy_hold(entry, key, copy, size, unkeep, keep)`, the hold
+  of a round with the glue of the key: every call of a method that
+  changes its receiver on an element lent by position, and of a function
+  given the element as a `var` argument, ends with `IRON_ROUND_REFRESH`
+  (`round_recv` in the call emitter, now also for an interface with a held
+  element and such a part), which lets go what the copy owns
+  (`<I>_lent_unpin_elem_key`), copies the element again and keeps what it
+  owns (`<I>_lent_pin_elem_key`). The glue runs without the pin lock, and
+  the holds are looked up again after each call. The variable of a `for`
+  loop over such a list is the copy of a round (#2218) and is refreshed in
+  the same way; its guard (`emit_lent_guard_element`) is now registered
+  for every implementor, since none lies in the interface value.
+- Not closed: a reader that runs while the method is still running on the
+  element (a function value that captured the callee's parameter, called
+  from inside the method) reads the copy as it was when the method
+  started. The refresh is at the end of the call. A round has the same
+  window since #2218. Reading the element in its column instead would
+  need the pin of an element lent by address, which stops every `push`
+  under the call (#2310 took that stop away for a by-value element).
 - Cost, measured with callgrind on a release build (`--release`), one
   call of `read(l, f)` with a large variant of nine `Int` fields: see the
   pull request of #2088. It falls only on calls that are held and whose
@@ -6604,9 +6645,9 @@ list of interface values moves an element inside an array). The stops:
 bytes that are only a part of a guarded value are copied out to be
 released (an element of an array of fixed size that is assigned);
 `iron_match_held_in`, so `take()`, `pop()` and `remove()` stop with their
-own panic. A variant kept behind a pointer is not copied when the
-interface can hold such a part (`emit_iface_lent_takes`), is read where
-it is and lies outside the guarded bytes. Not covered: a value kept with
+own panic. Every implementor of an interface that can hold such a part
+lies behind a pointer (#2391), is read where it is, and the guard of a
+place is on its cell. Not covered: a value kept with
 `$lent_pin` (an object or a tuple lent by value that holds such a part),
 which has no place operand. Fixtures:
 `tests/integration/operand_kept/released_*.iron`.

@@ -71,6 +71,12 @@
 #       what goes on running (the whole value assigned, another value or
 #       element changed, an element without such a part replaced or taken
 #       out, the object the value is a field of replaced).
+#       kept_interface_nocopy_changed_in_place (#2391): a `nocopy`
+#       object in the value is changed where it is and no `drop` block
+#       runs. The callee reads the one object, wherever the value lies
+#       and whatever the size of the implementor; a large implementor
+#       whose part is replaced stops like a small one
+#       (released_interface_large_nocopy_part).
 #   operand_kept_cost.iron              where nothing can free the operand
 #       the generated C has no retain and no pin (functions quiet_*), and
 #       where something can it has one (functions kept_*).

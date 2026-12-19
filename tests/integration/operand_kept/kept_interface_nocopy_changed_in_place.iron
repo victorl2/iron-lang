@@ -1,0 +1,137 @@
+-- #2391: an interface value that holds a `nocopy` object is lent to a
+-- by-value parameter, and a function value the callee runs changes the
+-- object where it is (a method of the object, no `drop` block runs). There
+-- is one set of bytes of a `nocopy` object: the callee reads the object
+-- the caller keeps and sees the change, whatever the size of the
+-- implementor and wherever the value lies (a variable, a field, an element
+-- of an array of fixed size, an element of a list of interface values read
+-- by position, with `get` or as the variable of a `for` loop). Before, the
+-- callee of a small implementor, and of every element of a list, read a
+-- second copy of the bytes and was told the connection was usable after
+-- `close()` had run. An implementor without such a part is read the same
+-- way in such an interface. Assigning the whole value parks it for the
+-- callee, which goes on reading the object it was given.
+nocopy object Conn {
+    var open: Bool
+    init() { self.open = true }
+    func close() { self.open = false }
+    readonly func usable() -> Bool { return self.open }
+}
+interface Link {
+    readonly func usable() -> Bool
+    func close()
+}
+object Tcp impl Link {
+    var c: Conn
+    init() { self.c = Conn() }
+    readonly func usable() -> Bool { return self.c.usable() }
+    func close() { self.c.close() }
+}
+object Big impl Link {
+    var c: Conn
+    val p1: Int
+    val p2: Int
+    val p3: Int
+    val p4: Int
+    val p5: Int
+    val p6: Int
+    val p7: Int
+    val p8: Int
+    val p9: Int
+    val p10: Int
+    val p11: Int
+    init() {
+        self.c = Conn()
+        self.p1 = 0
+        self.p2 = 0
+        self.p3 = 0
+        self.p4 = 0
+        self.p5 = 0
+        self.p6 = 0
+        self.p7 = 0
+        self.p8 = 0
+        self.p9 = 0
+        self.p10 = 0
+        self.p11 = 0
+    }
+    readonly func usable() -> Bool { return self.c.usable() }
+    func close() { self.c.close() }
+}
+object Plain impl Link {
+    var open: Bool
+    init() { self.open = true }
+    readonly func usable() -> Bool { return self.open }
+    func close() { self.open = false }
+}
+object Holder {
+    var l: Link
+    init(big: Bool) {
+        if big { self.l = Big() } else { self.l = Tcp() }
+    }
+}
+func use(l: Link, f: func() -> Void) -> Bool {
+    f()
+    return l.usable()
+}
+func shut(var l: Link) { l.close() }
+var arr: [Link; 2] = [Tcp(), Big()]
+func main() {
+    var l: Link = Tcp()
+    println("variable, small: {use(l, func() { l.close() })} then {l.usable()}")
+    var b: Link = Big()
+    println("variable, large: {use(b, func() { b.close() })} then {b.usable()}")
+    var p: Link = Plain()
+    println("variable, no such part: {use(p, func() { p.close() })} then {p.usable()}")
+    var v: Link = Tcp()
+    println("var parameter: {use(v, func() { shut(v) })} then {v.usable()}")
+    var h = Holder(false)
+    println("field, small: {use(h.l, func() { h.l.close() })} then {h.l.usable()}")
+    var hb = Holder(true)
+    println("field, large: {use(hb.l, func() { hb.l.close() })} then {hb.l.usable()}")
+    println("fixed array, small: {use(arr[0], func() { arr[0].close() })} then {arr[0].usable()}")
+    println("fixed array, large: {use(arr[1], func() { arr[1].close() })} then {arr[1].usable()}")
+    var xs: [Link] = []
+    xs.push(Tcp())
+    xs.push(Big())
+    xs.push(Plain())
+    xs.push(Tcp())
+    xs.push(Big())
+    println("element, small: {use(xs[0], func() { xs[0].close() })} then {xs[0].usable()}")
+    println("element, large: {use(xs[1], func() { xs[1].close() })} then {xs[1].usable()}")
+    println("element, no such part: {use(xs[2], func() { xs[2].close() })} then {xs[2].usable()}")
+    println("element, get: {use(xs.get(3), func() { xs[3].close() })} then {xs[3].usable()}")
+    println("element, var parameter: {use(xs[4], func() { shut(xs[4]) })} then {xs[4].usable()}")
+    var ys: [Link] = []
+    ys.push(Tcp())
+    ys.push(Big())
+    var k = 0
+    for y in ys {
+        println("for variable {k}: {use(y, func() { ys[k].close() })} then {ys[k].usable()}")
+        k = k + 1
+    }
+    var zs: [Link] = []
+    zs.push(Tcp())
+    zs.push(Big())
+    val grown = use(zs[1], func() {
+        zs.push(Tcp())
+        zs.push(Big())
+        zs.push(Big())
+        zs[1].close()
+    })
+    println("list grows: {grown} then {zs[1].usable()}")
+    println("another element leaves: {use(zs[1], func() { zs[0] = Plain() })} then {zs[1].usable()}")
+    var w: Link = Tcp()
+    val whole = use(w, func() {
+        w.close()
+        w = Tcp()
+    })
+    println("whole value assigned: {whole} then {w.usable()}")
+    var ws: [Link] = []
+    ws.push(Tcp())
+    val element = use(ws[0], func() {
+        ws[0] = Big()
+        ws[0].close()
+    })
+    println("whole element assigned: {element} then {ws[0].usable()}")
+    println("end")
+}

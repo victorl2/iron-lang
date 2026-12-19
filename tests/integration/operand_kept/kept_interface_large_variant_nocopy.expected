@@ -1,8 +1,7 @@
 callee 2002
 2002 now 2002
 drop 2
-callee 2003
-2003 now 2003
+2003
 callee 2003
 drop 3
 2003 now 4004

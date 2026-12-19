@@ -1,6 +1,6 @@
 // A `for` loop over a list of interface values whose round changes its own element where it is while the variable is handed down (#2328).
 // The variable is given to a function by value; the function changes the element and then reads its parameter. The method replaces a String it owns. The implementor is nocopy.
-// What the method releases is kept for the call, so the callee reads the value as it was when the call was made.
+// The interface can hold a part there is one of, so the callee reads the element as the list keeps it and sees what the method left (#2391); what the method releases is not read.
 interface Shape {
     readonly func area() -> Int
     func grow() -> Int

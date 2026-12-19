@@ -181,6 +181,7 @@ tests/integration/operand_kept/kept_interface_list_element_method.iron | E0377 |
 tests/integration/operand_kept/kept_interface_list_element_nested.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_interface_list_element_queue.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_interface_nested.iron | E0377 | correct-rejection
+tests/integration/operand_kept/kept_interface_nocopy_changed_in_place.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_interface_nocopy_part.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_interface_nocopy_part_others.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_interface_optional_field.iron | E0377 | correct-rejection
@@ -197,6 +198,7 @@ tests/integration/operand_kept/kept_string_argument.iron | E0377 | correct-rejec
 tests/integration/operand_kept/released_interface_drop_part.iron | E0377 | correct-rejection
 tests/integration/operand_kept/released_interface_field.iron | E0377 | correct-rejection
 tests/integration/operand_kept/released_interface_fixed_array.iron | E0377 | correct-rejection
+tests/integration/operand_kept/released_interface_large_nocopy_part.iron | E0377 | correct-rejection
 tests/integration/operand_kept/released_interface_list_element.iron | E0377 | correct-rejection
 tests/integration/operand_kept/released_interface_list_element_large.iron | E0377 | correct-rejection
 tests/integration/operand_kept/released_interface_lock_in_object.iron | E0377 | correct-rejection

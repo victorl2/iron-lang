@@ -6371,8 +6371,8 @@ keeps an operand that is in use by value, in every mode:
   kept or pinned in that way: an object with a `drop` block, a lock or a
   channel that the value holds by value (in a field, or inside an object,
   an optional, a tuple, an array of fixed size or a bounded vector it
-  holds). There is one of it, the operation reads the bytes it was given,
-  and its `drop` block does not run under the operation. Replacing or
+  holds). There is one of it, the operation reads it where the value
+  keeps it, and its `drop` block does not run under the operation. Replacing or
   dropping such a part where the value is (a method of the interface that
   assigns the field, called on the place while the value is lent) stops
   the program with `a part of a value that is in use was released`,
@@ -6381,10 +6381,9 @@ keeps an operand that is in use by value, in every mode:
   value is not stopped: the value it replaces is kept for the operation,
   as described above, and its parts are dropped when the operation is
   done. The same holds for an element of a list of interface values that
-  is lent, and for the variable of a `for` loop over such a list where
-  the variable is a copy of the element. A large value that is lent where
-  the variable keeps it (below) is read there, and replacing a part of it
-  is not stopped.
+  is lent, and for the variable of a `for` loop over such a list. The operation reads a value of
+  such an interface where the variable keeps it (below), whatever its
+  size, and replacing a part of it is stopped in the same way.
 - The operation reads the lent interface value as it was when the operand
   was evaluated, whatever type the value holds and however large that type
   is: with `func read(a: Shape, f: func() -> Void) -> Int` that calls `f`
@@ -6397,8 +6396,15 @@ keeps an operand that is in use by value, in every mode:
   object, an element of a fixed array) and inside an element of a list of
   interface values. An interface whose values can hold a lock, a channel,
   a file, a `nocopy` object other than a `Box`, or an object with a `drop`
-  block is the exception: a large value of it is lent where the variable
-  keeps it, and the operation sees such a change. (A list, a map,
+  block is the exception: there is one of such a part, so a value of
+  that interface is lent where the variable keeps it, whatever type it
+  holds and however large that type is, and the operation sees such a
+  change: with a `nocopy` connection in the value, a callee that runs a
+  function value which closes the connection reads a closed connection
+  afterwards. An element of a list of such interface values, and the
+  variable of a `for` loop over one, are read in the same way: the
+  operation reads what a method that changed the element left, once that
+  method has ended. (A list, a map,
   a set and a `Box`
   the value owns are not copied: what the operation reads in them is what
   they hold when it reads, and a change that would move or free them is
