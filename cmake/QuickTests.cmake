@@ -1,7 +1,7 @@
 # The quick subset (#1730): the tests named in tests/quick/tests.txt carry
 # the CTest label `quick`, on top of the labels they already have. This is
-# the subset that runs on every pull request before it merges and must
-# finish within five minutes (docs/dev/quick-tests.md).
+# the subset that runs on every pull request before it merges, held to
+# five minutes by its record (docs/dev/quick-tests.md).
 #
 # Included at the end of the top-level CMakeLists.txt, after every test is
 # registered: a set_tests_properties(... LABELS ...) that ran later would

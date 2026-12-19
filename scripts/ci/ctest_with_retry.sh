@@ -105,6 +105,11 @@ fi
 if [ -s "$prefix-retried.txt" ]; then
     echo "ctest: second pass required by $(wc -l < "$prefix-retried.txt") test(s):"
     sed 's/^/  /' "$prefix-retried.txt"
+    if [ "${GITHUB_ACTIONS:-}" = "true" ]; then
+        # An annotation on the pull request; it does not fail the job (#2104).
+        names=$(tr '\n' ' ' < "$prefix-retried.txt" | sed 's/ *$//; s/  */, /g')
+        echo "::warning title=ctest second pass::$names"
+    fi
 else
     echo "ctest: no second pass was needed"
 fi

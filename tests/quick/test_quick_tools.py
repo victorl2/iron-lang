@@ -2,14 +2,16 @@
 """The guard on the quick subset's limit does guard (#1730): a record over
 five minutes, a test added without a new record and a record whose numbers
 are not one run's are each refused; the build targets of the subset are
-found in commands and environments; a run's report goes over the limit when
-the run did.
+found in commands and environments; a run's report fails only when the tests
+that ran took more than twice their record, and a run over five minutes is
+warned about and passes (#2104).
 
 Usage: test_quick_tools.py QUICK_TOOLS_PY
 """
 
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -101,10 +103,34 @@ class Files(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def run_tool(self, *args):
+    def run_tool(self, *args, env=None):
+        # The tests run inside the quick check on GitHub Actions, where
+        # GITHUB_ACTIONS and QUICK_RECORDING may be set: each test says
+        # what it wants.
+        environment = {key: value for key, value in os.environ.items()
+                       if key not in ("GITHUB_ACTIONS", "QUICK_RECORDING")}
+        environment.update(env or {})
         return subprocess.run(
             [sys.executable, str(TOOLS_PATH), *map(str, args)],
-            capture_output=True, text=True, check=False)
+            capture_output=True, text=True, check=False, env=environment)
+
+    def write_times(self, tests):
+        """A record of the given {name: seconds}, as quick.sh --record writes."""
+        path = self.dir / "times.txt"
+        total = sum(tests.values())
+        wall = max([total / 8, *tests.values()]) if tests else 0.0
+        path.write_text(f"jobs 8\nwall_seconds {wall:.2f}\ntest_seconds {total:.2f}\n" +
+                        "".join(f"test {n} {t:.2f}\n" for n, t in sorted(tests.items())))
+        return path
+
+    def write_retried(self, names):
+        (self.dir / "r-retried.txt").write_text("".join(f"{n}\n" for n in names))
+
+    def report(self, tests, wall_ms, recorded, limit=300, env=None):
+        """Run `report` against a record of `recorded` ({name: seconds})."""
+        times = self.write_times(recorded)
+        return self.run_tool("report", tests, self.dir / "r", wall_ms, limit, 4, times,
+                             env=env)
 
     def write_tests(self, names):
         path = self.dir / "tests.json"
@@ -180,7 +206,7 @@ class Files(unittest.TestCase):
         self.assertEqual(failed, set())
         self.assertEqual(skipped, {
             "b": "b SKIP: no valgrind", "c": "SKIP_RETURN_CODE=77", "d": "disabled"})
-        done = self.run_tool("report", tests, self.dir / "r", 1000, 300, 4)
+        done = self.report(tests, 1000, {"a": 1.0, "b": 50.0, "c": 50.0, "d": 50.0})
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertNotIn("failed", done.stdout + done.stderr)
         self.assertIn("skipped 3 of 4", done.stdout)
@@ -233,26 +259,147 @@ class Files(unittest.TestCase):
             '<testcase name="u" time="1" status="run"><system-out>ok</system-out></testcase>'
             "</testsuite>")
         self.assertEqual(quick_tools.fixture_counts(str(self.dir / "r")), (15, 6))
-        done = self.run_tool("report", tests, self.dir / "r", 1000, 300, 4)
+        recorded = {"s1": 1.0, "s2": 1.0, "u": 1.0}
+        done = self.report(tests, 1000, recorded)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("6 of 15 fixtures were unchanged", done.stdout)
         # No runner in the run: nothing is said.
         self.write_junit("-first.xml", [("s1", 1, "run"), ("s2", 1, "run"), ("u", 1, "run")])
-        done = self.run_tool("report", tests, self.dir / "r", 1000, 300, 4)
+        done = self.report(tests, 1000, recorded)
         self.assertNotIn("unchanged", done.stdout)
 
-    def test_report_is_3_over_the_limit_and_0_within(self):
+    def test_a_run_over_five_minutes_passes_with_a_warning(self):
+        # The regression of #2104: every test passed and the run went over
+        # 300 s on a slow runner. That warns; it does not fail.
         tests = self.write_tests(["a"])
         self.write_junit("-first.xml", [("a", 1.0, "run")])
-        within = self.run_tool("report", tests, self.dir / "r", 300000, 300, 8)
+        within = self.report(tests, 300000, {"a": 1.0})
         self.assertEqual(within.returncode, 0, within.stderr)
-        over = self.run_tool("report", tests, self.dir / "r", 300001, 300, 8)
-        self.assertEqual(over.returncode, 3, over.stderr)
+        self.assertNotIn("over the time limit", within.stdout)
+        over = self.report(tests, 300001, {"a": 1.0})
+        self.assertEqual(over.returncode, 0, over.stderr)
+        self.assertIn("over the time limit: the test run took 300.0 s (limit 300 s)",
+                      over.stdout)
+        self.assertIn("does not fail the run", over.stdout)
+
+    def test_the_reported_instance_passes(self):
+        # The numbers of the issue: 362.8 s, 1127.6 test-seconds against a
+        # record of 794.7.
+        tests = self.write_tests(["a"])
+        self.write_junit("-first.xml", [("a", 1127.6, "run")])
+        done = self.report(tests, 362800, {"a": 794.7})
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("over the time limit", done.stdout)
+        self.assertIn("the 1 tests that ran took 1127.6 s; the record has 794.7 s "
+                      "for them (1.42 times", done.stdout)
+
+    def test_exactly_twice_the_record_passes_and_over_it_fails(self):
+        tests = self.write_tests(["a", "b"])
+        self.write_junit("-first.xml", [("a", 20.0, "run"), ("b", 40.0, "run")])
+        self.assertEqual(self.report(tests, 1000, {"a": 10.0, "b": 20.0}).returncode, 0)
+        self.write_junit("-first.xml", [("a", 20.0, "run"), ("b", 40.01, "run")])
+        over = self.report(tests, 1000, {"a": 10.0, "b": 20.0})
+        self.assertEqual(over.returncode, 3, over.stdout + over.stderr)
+        self.assertIn("2.00 times the 30.0 s of their record (limit 2 times)", over.stderr)
+
+    def test_a_run_faster_than_the_record_passes(self):
+        # The record of passes left fixtures out: the run is far below.
+        tests = self.write_tests(["shard"])
+        self.write_junit("-first.xml", [("shard", 3.0, "run")])
+        done = self.report(tests, 1000, {"shard": 120.0})
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("(0.03 times", done.stdout)
+
+    def test_a_skipped_test_is_left_out_of_the_record_side(self):
+        # b was skipped: if its 100 s of record counted, 50 s would be
+        # within twice 110 s. Left out, 50 s is over twice 10 s.
+        tests = self.write_tests(["a", "b"])
+        self.write_junit("-first.xml", [
+            ("a", 50.0, "run"), ("b", 0.0, "notrun", "SKIP_RETURN_CODE=77")])
+        over = self.report(tests, 1000, {"a": 10.0, "b": 100.0})
+        self.assertEqual(over.returncode, 3, over.stdout + over.stderr)
+        self.assertIn("1 skipped", over.stdout)
+        # The mirror: within twice the record of a alone.
+        self.write_junit("-first.xml", [
+            ("a", 20.0, "run"), ("b", 0.0, "notrun", "SKIP_RETURN_CODE=77")])
+        self.assertEqual(self.report(tests, 1000, {"a": 10.0, "b": 100.0}).returncode, 0)
+
+    def test_a_test_with_a_second_pass_is_left_out_and_named(self):
+        # A timeout of 900 s and its passing rerun add up in the JUnit
+        # times; one flake must not fail the ratio.
+        tests = self.write_tests(["a", "flaky"])
+        self.write_junit("-first.xml", [("a", 10.0, "run"), ("flaky", 900.0, "fail")])
+        self.write_junit("-retry.xml", [("flaky", 5.0, "run")])
+        self.write_retried(["flaky"])
+        done = self.report(tests, 1000, {"a": 10.0, "flaky": 5.0})
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("needed a second pass and passed it: flaky", done.stdout)
+        self.assertIn("1 with a second pass", done.stdout)
+        self.assertIn("(1.00 times", done.stdout)
+
+    def test_a_test_with_no_recorded_time_is_left_out_and_named(self):
+        tests = self.write_tests(["a", "new"])
+        self.write_junit("-first.xml", [("a", 10.0, "run"), ("new", 500.0, "run")])
+        done = self.report(tests, 1000, {"a": 10.0})
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("1 with no recorded time (new)", done.stdout)
+
+    def test_a_failed_run_is_not_judged_by_the_ratio(self):
+        tests = self.write_tests(["a", "b"])
+        self.write_junit("-first.xml", [("a", 100.0, "run"), ("b", 1.0, "fail")])
+        done = self.report(tests, 400000, {"a": 1.0, "b": 1.0},
+                           env={"GITHUB_ACTIONS": "true"})
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("failed: b", done.stderr)
+        self.assertNotIn("::error", done.stdout)
+        self.assertNotIn("does not fail the run", done.stdout)
+
+    def test_a_recording_run_is_not_compared_with_the_record_it_replaces(self):
+        tests = self.write_tests(["a"])
+        self.write_junit("-first.xml", [("a", 100.0, "run")])
+        done = self.report(tests, 1000, {"a": 1.0}, env={"QUICK_RECORDING": "1"})
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("recording; this run is not compared", done.stdout)
+        # Without the variable the same run fails.
+        self.assertEqual(self.report(tests, 1000, {"a": 1.0}).returncode, 3)
+
+    def test_a_missing_or_malformed_record_is_status_2_and_named(self):
+        tests = self.write_tests(["a"])
+        self.write_junit("-first.xml", [("a", 1.0, "run")])
+        missing = self.dir / "no-such-times.txt"
+        done = self.run_tool("report", tests, self.dir / "r", 1000, 300, 4, missing)
+        self.assertEqual(done.returncode, 2, done.stdout + done.stderr)
+        self.assertIn("cannot read the record", done.stderr)
+        self.assertIn(str(missing), done.stderr)
+        bad = self.dir / "bad-times.txt"
+        bad.write_text("jobs 8\nwall_seconds 1\n")
+        done = self.run_tool("report", tests, self.dir / "r", 1000, 300, 4, bad)
+        self.assertEqual(done.returncode, 2, done.stdout + done.stderr)
+        self.assertIn(str(bad), done.stderr)
+
+    def test_annotations_only_on_github_actions(self):
+        tests = self.write_tests(["a", "flaky"])
+        self.write_junit("-first.xml", [("a", 50.0, "run"), ("flaky", 1.0, "fail")])
+        self.write_junit("-retry.xml", [("flaky", 1.0, "run")])
+        self.write_retried(["flaky"])
+        recorded = {"a": 10.0, "flaky": 1.0}
+        done = self.report(tests, 400000, recorded, env={"GITHUB_ACTIONS": "true"})
+        self.assertEqual(done.returncode, 3, done.stdout + done.stderr)
+        lines = done.stdout.splitlines()
+        self.assertTrue(any(line.startswith("::warning title=quick over the time limit::")
+                            for line in lines), done.stdout)
+        self.assertTrue(any(line.startswith("::warning title=quick second pass::")
+                            for line in lines), done.stdout)
+        self.assertTrue(any(line.startswith("::error title=quick over twice the record::")
+                            for line in lines), done.stdout)
+        plain = self.report(tests, 400000, recorded)
+        self.assertEqual(plain.returncode, 3)
+        self.assertNotIn("::", plain.stdout + plain.stderr)
 
     def test_report_refuses_a_run_that_left_a_test_out(self):
         tests = self.write_tests(["a", "b"])
         self.write_junit("-first.xml", [("a", 1.0, "run")])
-        done = self.run_tool("report", tests, self.dir / "r", 1000, 300, 8)
+        done = self.report(tests, 1000, {"a": 1.0, "b": 1.0})
         self.assertEqual(done.returncode, 2)
         self.assertIn("not run: b", done.stderr)
 
@@ -264,6 +411,40 @@ class Files(unittest.TestCase):
         times.write_text("jobs 8\nwall_seconds 1\ntest_seconds 1\ntest a 1\ntest a 1\n")
         with self.assertRaises(SystemExit):
             quick_tools.read_record(times)
+
+
+
+class Comparison(unittest.TestCase):
+    def test_an_annotation_stays_one_line(self):
+        self.assertEqual(quick_tools.annotation("warning", "t", "50% done\r\nnext"),
+                         "::warning title=t::50%25 done%0D%0Anext")
+        with self.assertRaises(AssertionError):
+            quick_tools.annotation("warning", "a: b", "m")
+        with self.assertRaises(AssertionError):
+            quick_tools.annotation("notice", "t", "m")
+
+    def test_only_tests_that_ran_passed_once_and_were_recorded_count(self):
+        names = ["ran", "skip", "retry", "new", "absent"]
+        times = {"ran": 4.0, "skip": 0.0, "retry": 905.0, "new": 7.0}
+        recorded = {"ran": 2.0, "skip": 50.0, "retry": 5.0, "absent": 30.0}
+        measured, total, compared, left_out = quick_tools.compared_with_record(
+            names, times, {"skip": "SKIP"}, {"retry"}, recorded)
+        self.assertEqual((measured, total, compared), (4.0, 2.0, ["ran"]))
+        self.assertEqual(left_out, {"skipped": ["skip"], "retried": ["retry"],
+                                    "unrecorded": ["new"]})
+
+    def test_two_tests_of_one_name_are_one_entry_on_both_sides(self):
+        # junit_times sums them, and so did the record.
+        measured, total, compared, _ = quick_tools.compared_with_record(
+            ["a", "a"], {"a": 6.0}, {}, set(), {"a": 3.0})
+        self.assertEqual((measured, total, compared), (6.0, 3.0, ["a"]))
+
+    def test_names_this_configuration_does_not_register_are_not_counted(self):
+        # A sanitizer build registers no cost tests (quick-passed-over.txt):
+        # their record is not on the recorded side.
+        measured, total, _, _ = quick_tools.compared_with_record(
+            ["a"], {"a": 1.0}, {}, set(), {"a": 1.0, "cost": 99.0})
+        self.assertEqual((measured, total), (1.0, 1.0))
 
 
 if __name__ == "__main__":

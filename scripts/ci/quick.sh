@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # The quick subset (#1730): builds what the tests labelled `quick` need,
-# runs them, and fails when a test fails or when the run takes longer than
-# five minutes. This is what runs on every pull request before it merges;
-# docs/dev/quick-tests.md has the rule and how the subset is chosen.
+# runs them, and fails when a test fails or when the tests that ran took
+# more than twice what tests/quick/times.txt records for them (#2104). A run
+# over five minutes is reported and warned about; it does not fail. This is
+# what runs on every pull request before it merges; docs/dev/quick-tests.md
+# has the rule and how the subset is chosen.
 #
 # Usage: scripts/ci/quick.sh [options]
 #   --build-dir DIR   build directory (default: build-quick in the checkout)
@@ -24,15 +26,18 @@
 #                         origin/main), for the file-list check.
 #   QUICK_REQUIRE_BASE=1  fail when QUICK_BASE is not a commit of this clone,
 #                         instead of saying that the check was not run.
-#   QUICK_LIMIT_SECONDS   the limit on the test run (default 300). The limit
-#                         is the owner's; raise it nowhere but in a decision.
+#   QUICK_LIMIT_SECONDS   the run over this many seconds is warned about
+#                         (default 300, the owner's five minutes). It does not
+#                         fail the run: the record holds the five minutes,
+#                         through test_quick_budget (#2104).
 #   IRON_TEST_NO_RESULT_CACHE=1   run every fixture, skipping none that is
 #                         unchanged since it last passed
 #                         (docs/dev/test-result-cache.md).
 #
-# Exit status: 0 passed within the limit; 1 a test failed, or the branch
-# takes back a merged change; 2 usage, configure or build error; 3 every
-# test passed but the run went over the limit.
+# Exit status: 0 every test passed; 1 a test failed, or the branch takes
+# back a merged change; 2 usage, configure or build error, or no readable
+# record; 3 every test passed but the tests that ran took more than twice
+# their recorded time.
 set -uo pipefail
 
 script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -151,7 +156,8 @@ ctest_rc=$?
 end_ns=$(date +%s%N)
 wall_ms=$(( (end_ns - start_ns) / 1000000 ))
 
-report_args=(report "$tests_json" "$result_prefix" "$wall_ms" "$limit" "$jobs")
+report_args=(report "$tests_json" "$result_prefix" "$wall_ms" "$limit" "$jobs" \
+    "$repo/tests/quick/times.txt")
 if [ "$ctest_rc" -ne 0 ]; then
     grep -E "\*\*\*|tests passed|tests failed|second pass" "$build_dir/quick-ctest.log" >&2
     "$python_bin" "$script_dir/quick_tools.py" "${report_args[@]}"
@@ -162,8 +168,8 @@ fi
 "$python_bin" "$script_dir/quick_tools.py" "${report_args[@]}"
 report_rc=$?
 if [ "$report_rc" -eq 3 ]; then
-    echo "quick: every test passed, but the run went over the limit of ${limit} s." >&2
-    echo "quick: take tests out of tests/quick/tests.txt; do not raise the limit." >&2
+    echo "quick: every test passed, but the tests that ran took more than twice their recorded time." >&2
+    echo "quick: if the subset or the corpus grew, take tests out of tests/quick/tests.txt or raise IRON_QUICK_SAMPLE; if it did not, the machine is that slow: run it again. Do not raise the factor." >&2
     exit 3
 elif [ "$report_rc" -ne 0 ]; then
     exit 2
