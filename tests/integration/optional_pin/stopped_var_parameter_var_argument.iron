@@ -1,0 +1,37 @@
+-- #2336: the value of a narrowed var parameter given to a var parameter; the callee
+-- sets the caller's variable to null.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Hub { var n: Int  init(n: Int) { self.n = n } }
+object Part {
+    var n: Int
+    var nm: String
+    var hub: shared Hub
+    var xs: [Int]
+    var f: func(Int) -> Int
+    init(n: Int) {
+        self.n = n
+        self.nm = name(n)
+        self.hub = shared Hub(n)
+        self.xs = [n, n]
+        self.f = func(x: Int) -> Int { return x + 1 }
+    }
+    func go() -> Int {
+        clear()
+        val g = self.f
+        return self.nm.len() + self.n + self.hub.n + self.xs.sum() + g(1)
+    }
+}
+func bump(var p: Part) -> Int {
+    clear()
+    p.n += 1
+    val g = p.f
+    return p.nm.len() + p.n + p.hub.n + p.xs.sum() + g(1)
+}
+var gp: Part? = Part(3)
+func clear() { gp = null }
+func f(var p: Part?) { if p != null { println("{bump(p)}") } }
+func main() {
+    println("before")
+    f(gp)
+    println("not reached")
+}

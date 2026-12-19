@@ -1150,6 +1150,30 @@ void iron_recv_pinned_panic(void) {
     abort();
 }
 
+/* An optional place was left null while a call given the address of the
+ * value in it was running (#2336): a method that changes its receiver, or
+ * a `var` parameter. */
+void iron_opt_pinned_panic(void) {
+    fflush(stdout);
+    if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
+    if (iron_in_destructor) {
+        iron_destructor_panic_rule("a value was set to null while a call that changes it is running", NULL, 0, "B3");
+    }
+    if (s_iron_panic_format == 1) {
+        fputs("{\"panic\":\"value_set_null\"}\n", stderr);
+    } else {
+        fputs("iron: a value was set to null while a call that changes it is running\n", stderr);
+        fputs("  a method called on the value of an optional place, or a call given it as a\n"
+              "  `var` argument, is still running; the place must hold a value until the\n"
+              "  call returns (bind the value first: `val v = place`, or set the place to\n"
+              "  null afterwards)\n", stderr);
+    }
+    iron_borrow_audit_note(NULL, 0, "B3");
+    fflush(stdout);
+    fflush(stderr);
+    abort();
+}
+
 /* A list whose element is borrowed by a call in progress was grown past its
  * capacity, shrunk or freed (#543). */
 void iron_list_pinned_panic(const void *buf) {

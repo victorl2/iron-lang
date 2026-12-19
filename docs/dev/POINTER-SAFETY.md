@@ -231,6 +231,18 @@ that proof does. The pointer layout does not change either way.
   (`iron_recv_row_is_pinned`). Before, a method that replaced an interface
   value in the first field of its receiver was stopped as if the element
   had been replaced (#2316).
+- The value of an optional place that other code can reach, given by
+  address (the receiver of a method that changes it, a `var` argument, or
+  a part of the value as one; #2336), is pinned by the address of the
+  optional's flag while the call runs, unless the callee leaves no place
+  null (`iron_lir_null_change_compute`). The check is made after every
+  write that can clear a flag (`IRON_OPT_PIN_CHECK`): a store of a value
+  whose bytes hold an optional, and a call of a function without a body
+  that is given the address of such bytes. A place left null stops the
+  program; a place given another value goes on. The pins are those of
+  the thread; a write made by another task is seen after an `await` or a
+  `parallel` loop. BORROW-CHECK.md, "The value of an optional place given
+  by address".
 - A list with an element borrowed by a call is pinned: growing past
   capacity, removing, clearing or freeing it panics.
 - A `var` parameter takes the caller's place by address. A variable

@@ -1,0 +1,10 @@
+optional above set to null: 40
+was null: 0
+optional above given a new value: 44
+interface value set to null: 46
+was null inside: 0
+plain field, optional above set to null: 42
+plain field, optional above given a new value: 52
+optional handle above set to null: 54
+optional handle above given a new handle: 56
+steps: 7

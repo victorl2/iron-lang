@@ -284,6 +284,12 @@ struct IronLIR_Instr {
              * slot is the live storage — emit_c must free/drop the slot,
              * not the value that initialised it. */
             bool        addr_taken;
+            /* A slot nothing but this function's own instructions can
+             * reach (never addressed, not shared with a closure, not a
+             * global): no call pins an optional in it, so a store to it
+             * needs no look at the pins (#2336, set by
+             * iron_lir_prune_stack_scopes). */
+            bool        opt_private;
             /* A var a closure writes (#210): the slot is a counted cell
              * shared with every env that captured it. emit_c renders the
              * alloca as `T *_vN_box = iron_cell_alloc(...)` with `_vN`
@@ -423,6 +429,15 @@ struct IronLIR_Instr {
              * interface value that other code can reach (a capture cell, a
              * global, a field) pins the value's storage for the call. */
             bool            pin_iface_recv;
+            /* Optional pins (#2336). Bit i: argument i is given by address
+             * (the receiver of a method that changes it, a `var`
+             * argument), the address lies in the value of an optional
+             * place that other code can reach, and the callee may leave a
+             * place null: the optional is pinned for the call, and a write
+             * that leaves it null stops the program
+             * (iron_lir_optional_place_below, IRON_OPT_PIN_CHECK_IN). An
+             * argument past the 64th is not marked and is pinned always. */
+            uint64_t        pin_opt_mask;
             /* 2026-07 remediation (ARENA-10 arena-OOM panic name): when the
              * call is an Arena ctor stub (arena_new / arena_new_threadsafe /
              * arena_with_capacity) bound by a LET, hir_to_lir records the
@@ -1167,6 +1182,23 @@ void iron_lir_module_add_extern(IronLIR_Module *mod,
                                 const char *iron_name, const char *c_name,
                                 Iron_Type **param_types, int param_count,
                                 Iron_Type *return_type);
+
+/* The optional place a by-address operand reaches its storage through
+ * (#2336): `v` names a place (the receiver of a method that changes it, a
+ * `var` argument), and going down from it through fields of objects and
+ * tuples held by value and elements of fixed and bounded arrays the next
+ * step is the value of an optional (`T?` read as `T` where a null check
+ * narrowed it). Returns the value that names the optional, and
+ * IRON_LIR_VALUE_INVALID when there is none on the way: the walk ends at
+ * a handle, a pointer, an element of a list that grows, an interface
+ * value read as its implementor, and at anything that is not a place.
+ * Call it again with the result for an optional the first one lies in. */
+IronLIR_ValueId iron_lir_optional_place_below(IronLIR_Func *fn, IronLIR_ValueId v);
+/* Whether `in` writes a value whose bytes may hold the flag of an
+ * optional (iron_type_stores_optional) to a place a call could have
+ * pinned: not a field of the object an `init` is making, and not a local
+ * slot marked IronLIR_Instr.alloca.opt_private. */
+bool iron_lir_store_may_null_optional(IronLIR_Func *fn, IronLIR_Instr *in);
 
 /* Whether `in` (a STORE, SET_FIELD or SET_INDEX) may replace an interface
  * value where it is: the value written, or the place it is written to, is

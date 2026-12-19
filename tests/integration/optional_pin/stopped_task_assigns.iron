@@ -1,0 +1,29 @@
+-- #2336: the callee starts a task that leaves the place null and waits
+-- for it. The pins are those of the thread, so the task's own write stops
+-- nothing; the task that pinned looks at its pins when the `await`
+-- returns. (The thread rule rejects the task's write where it runs:
+-- E0380.)
+object P {
+    var n: Int
+    var name: String
+    init(n: Int) { self.n = n  self.name = "name number {n}, long enough for the heap" }
+    func go() -> Int {
+        clear()
+        return self.name.len() + self.n
+    }
+}
+object W {
+    var p: P?
+    init(k: Int) { self.p = P(k) }
+    func run() -> Int { if self.p != null { return self.p.go() }  return -1 }
+}
+var gw: W = W(3)
+func clear() {
+    val t = spawn("t") { gw.p = null }
+    await t
+}
+func main() {
+    println("before")
+    println("{gw.run()}")
+    println("not reached")
+}

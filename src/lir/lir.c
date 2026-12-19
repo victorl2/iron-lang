@@ -1089,3 +1089,106 @@ bool iron_lir_store_replaces_iface(IronLIR_Func *fn, IronLIR_Instr *in) {
         return iron_type_stores_interface(pt->array.elem);
     return iron_type_stores_interface(pt);
 }
+
+/* ── Optional places a call is given the value of by address (#2336) ──── */
+
+IronLIR_ValueId iron_lir_optional_place_below(IronLIR_Func *fn, IronLIR_ValueId v) {
+    bool known = false;
+    for (int depth = 0; depth < 64; depth++) {
+        if (v == IRON_LIR_VALUE_INVALID || v >= (IronLIR_ValueId)arrlen(fn->value_table))
+            return IRON_LIR_VALUE_INVALID;
+        IronLIR_Instr *d = fn->value_table[v];
+        if (!d) return IRON_LIR_VALUE_INVALID;
+        if (d->kind == IRON_LIR_CAST) {
+            Iron_Type *dst = d->cast.target_type;
+            Iron_Type *src = replaced_value_type(fn, d->cast.value, &known);
+            if (!known || !src || !dst || src->kind != IRON_TYPE_NULLABLE ||
+                dst->kind == IRON_TYPE_NULLABLE)
+                return IRON_LIR_VALUE_INVALID;
+            /* An optional handle read as the handle: the place is the
+             * object behind it. An optional interface value read as one
+             * of its implementors: the place is in the interface value. */
+            Iron_Type *inner = src->nullable.inner;
+            if (dst->kind == IRON_TYPE_RC || dst->kind == IRON_TYPE_WEAK_RC ||
+                dst->kind == IRON_TYPE_PTR ||
+                (inner && inner->kind == IRON_TYPE_INTERFACE && dst->kind != IRON_TYPE_INTERFACE))
+                return IRON_LIR_VALUE_INVALID;
+            return d->cast.value;
+        }
+        if (d->kind == IRON_LIR_GET_FIELD) {
+            Iron_Type *ot = replaced_value_type(fn, d->field.object, &known);
+            if (!known || !ot || (ot->kind != IRON_TYPE_OBJECT && ot->kind != IRON_TYPE_TUPLE))
+                return IRON_LIR_VALUE_INVALID;
+            v = d->field.object;
+        } else if (d->kind == IRON_LIR_GET_INDEX) {
+            Iron_Type *at = replaced_value_type(fn, d->index.array, &known);
+            if (!known || !at || at->kind != IRON_TYPE_ARRAY ||
+                (at->array.size < 0 && !at->array.is_bounded))
+                return IRON_LIR_VALUE_INVALID;
+            v = d->index.array;
+        } else {
+            return IRON_LIR_VALUE_INVALID;
+        }
+    }
+    return IRON_LIR_VALUE_INVALID;
+}
+
+bool iron_lir_store_may_null_optional(IronLIR_Func *fn, IronLIR_Instr *in) {
+    IronLIR_ValueId value, place;
+    if (in->kind == IRON_LIR_STORE) { value = in->store.value; place = in->store.ptr; }
+    else if (in->kind == IRON_LIR_SET_FIELD) { value = in->field.value; place = in->field.object; }
+    else if (in->kind == IRON_LIR_SET_INDEX) { value = in->index.value; place = in->index.array; }
+    else return false;
+    /* The object an `init` is making: nothing else has it yet. */
+    if (in->kind == IRON_LIR_SET_FIELD && fn->is_init && fn->param_count >= 1 && place == 1)
+        return false;
+    /* A local slot nothing else can reach, or a part of the value in it:
+     * the place written is the slot itself, or a field or an element of a
+     * value held in it by value. A place behind a handle, a pointer or a
+     * view read out of the slot is not in the slot (`o.h.p = null` with
+     * `o` a private local and `h` a handle). */
+    IronLIR_ValueId root = place;
+    {
+        bool pknown = false;
+        Iron_Type *pt = replaced_value_type(fn, place, &pknown);
+        IronLIR_Instr *pi = place != IRON_LIR_VALUE_INVALID &&
+                            place < (IronLIR_ValueId)arrlen(fn->value_table) ? fn->value_table[place] : NULL;
+        bool in_value;
+        if (in->kind == IRON_LIR_STORE)
+            in_value = pi && pi->kind == IRON_LIR_ALLOCA;
+        else if (in->kind == IRON_LIR_SET_FIELD)
+            in_value = pknown && pt && (pt->kind == IRON_TYPE_OBJECT || pt->kind == IRON_TYPE_TUPLE);
+        else
+            in_value = pknown && pt && pt->kind == IRON_TYPE_ARRAY;
+        if (!in_value) root = IRON_LIR_VALUE_INVALID;
+    }
+    for (int depth = 0; depth < 64; depth++) {
+        IronLIR_Instr *pd = root != IRON_LIR_VALUE_INVALID &&
+                            root < (IronLIR_ValueId)arrlen(fn->value_table) ? fn->value_table[root] : NULL;
+        if (!pd) break;
+        if (pd->kind == IRON_LIR_ALLOCA) {
+            if (pd->alloca.opt_private) return false;
+            break;
+        }
+        bool known = false;
+        if (pd->kind == IRON_LIR_LOAD) {
+            Iron_Type *st = replaced_value_type(fn, pd->load.ptr, &known);
+            if (!known || !st || st->kind == IRON_TYPE_PTR || st->kind == IRON_TYPE_RC ||
+                st->kind == IRON_TYPE_WEAK_RC || st->kind == IRON_TYPE_NULLABLE)
+                break;
+            root = pd->load.ptr;
+        } else if (pd->kind == IRON_LIR_GET_FIELD) {
+            Iron_Type *ot = replaced_value_type(fn, pd->field.object, &known);
+            if (!known || !ot || (ot->kind != IRON_TYPE_OBJECT && ot->kind != IRON_TYPE_TUPLE)) break;
+            root = pd->field.object;
+        } else {
+            break;
+        }
+    }
+    bool known = false;
+    Iron_Type *vt = replaced_value_type(fn, value, &known);
+    if (!known || !vt) return true;
+    /* A value that becomes an optional in the write (`p.tag = "x"` for a
+     * field of type `String?`) leaves no place null. */
+    return iron_type_stores_optional(vt);
+}

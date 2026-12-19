@@ -1,0 +1,76 @@
+-- #2336: an interface value read through the value of an optional that a
+-- null check narrowed (`self.a.t` where `a` is an `A?`, with `t` a `Tag` or
+-- a `Tag?` narrowed in turn) is the receiver of a readonly method, and the
+-- method replaces the optional above it: with null, with a new value, or
+-- only the interface value in it; the optional may be a handle. The value of the optional is at the
+-- address of the optional, so the place of the interface value has one
+-- address and is held for the call. Before, the path through the narrowed
+-- optional was taken for a place without an address and nothing kept the
+-- value: the method read the list the replacement had freed.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Tag { readonly func peek() -> Int }
+object Thin impl Tag {
+    var l: [Int]
+    var s: String
+    init(n: Int) { self.l = [n, n]  self.s = name(n) }
+    readonly func peek() -> Int {
+        change()
+        return self.l.sum() + self.s.len()
+    }
+}
+object A { var t: Tag?  init(n: Int) { self.t = Thin(n) } }
+object B { var t: Tag  init(n: Int) { self.t = Thin(n) } }
+object S {
+    var a: A?
+    var b: B?
+    init() { self.a = A(1)  self.b = B(2) }
+    func inner() -> Int {
+        if self.a != null { if self.a.t != null { return self.a.t.peek() } }
+        return 0
+    }
+    func plain() -> Int {
+        if self.b != null { return self.b.t.peek() }
+        return 0
+    }
+}
+func wipe(var s: S) { if s.a != null { s.a.t = null } }
+-- the optional above is a handle: the object the value lies in is freed
+-- when the handle is the last one
+object Leaf { var t: Tag  init(n: Int) { self.t = Thin(n) } }
+object R {
+    var h: shared Leaf?
+    init(n: Int) { self.h = shared Leaf(n) }
+    func handle() -> Int {
+        if self.h != null { return self.h.t.peek() }
+        return 0
+    }
+}
+var one: S = S()
+var two: R = R(8)
+var step: Int = 0
+func change() {
+    step += 1
+    if step == 1 { one.a = null }
+    if step == 2 { one.a = A(5) }
+    if step == 3 { wipe(one) }
+    if step == 4 { one.b = null }
+    if step == 5 { one.b = B(6) }
+    if step == 6 { two.h = null }
+    if step == 7 { two.h = shared Leaf(1) }
+}
+func main() {
+    println("optional above set to null: {one.inner()}")
+    println("was null: {one.inner()}")
+    one.a = A(3)
+    println("optional above given a new value: {one.inner()}")
+    one.a = A(4)
+    println("interface value set to null: {one.inner()}")
+    println("was null inside: {one.inner()}")
+    println("plain field, optional above set to null: {one.plain()}")
+    one.b = B(7)
+    println("plain field, optional above given a new value: {one.plain()}")
+    println("optional handle above set to null: {two.handle()}")
+    two.h = shared Leaf(9)
+    println("optional handle above given a new handle: {two.handle()}")
+    println("steps: {step}")
+}

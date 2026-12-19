@@ -1,0 +1,17 @@
+-- #2336: the method itself assigns the place it was called on.
+object Pos {
+    var qty: Int
+    var tag: String
+    init(qty: Int) { self.qty = qty  self.tag = "tag number {qty} long enough for the heap" }
+    func close() -> Int {
+        gq = null
+        return self.qty + self.tag.len()
+    }
+}
+var gq: Pos? = Pos(42)
+func f(var q: Pos?) { if q != null { println("{q.close()}") } }
+func main() {
+    println("before")
+    f(gq)
+    println("not reached")
+}

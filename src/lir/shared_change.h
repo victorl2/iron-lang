@@ -35,6 +35,17 @@ typedef struct { char *key; bool value; } IronLIR_SharedChangeEntry;
  * iron_lir_shared_change_free. */
 IronLIR_SharedChangeEntry *iron_lir_shared_change_compute(IronLIR_Module *module);
 void iron_lir_shared_change_free(IronLIR_SharedChangeEntry *map);
+
+/* The same table with one more change counted (#2336): a store, anywhere
+ * but in a local slot of the function's own, of a value that is or holds
+ * an optional, whether or not it owns memory. `false` for a function then
+ * also means that no place that held a value when the function was called
+ * is null while it runs: a call that is given the address of the value of
+ * an optional place needs no pin on it (IronLIR_Instr.call.pin_opt_mask).
+ * Every other way to leave a place null (`take()`, a list reversed or
+ * changed by the runtime, a function value, a function without a body) is
+ * a change in the table above already. Look up and free as that one. */
+IronLIR_SharedChangeEntry *iron_lir_null_change_compute(IronLIR_Module *module);
 bool iron_lir_shared_change_lookup(IronLIR_SharedChangeEntry *map, const char *name);
 
 /* Whether `in` of `fn` may change a place that is not a local of `fn`.

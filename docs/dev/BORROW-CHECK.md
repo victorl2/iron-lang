@@ -3708,6 +3708,131 @@ binding: the list is pinned, and the handle is released at the end of the
 statement. Not covered: a place in a `heap` or arena list bound to a name,
 whose handle carries a generation that the call checks.
 
+**The value of an optional place given by address (#2336).** A null
+check narrows a `var` parameter of type `T?` and a path of fields, and a
+method that changes its receiver, or a `var` parameter, is then given the
+address of the value inside the optional (`&place.value`,
+`emit_place_addr`). The narrowing rules end the check where other code
+runs between the check and the use (#2097, #2219); here the call is the
+use. A callee that reaches the place under another name and leaves it
+null (`gp = null` for a `var` parameter whose argument is the global, a
+field cleared through a second handle, the object the field belongs to
+replaced, `take()`) went on with the bytes of no value: a count of 0, a
+null handle, a null function value (accepted in every mode; clang folded
+one such program to the branch that was not taken). A place that is not
+optional has no such state: a callee that replaces it reads the new
+value where it is, and that stays so.
+
+There is no value to keep (the callee changes the place), so the place is
+pinned and leaving it null stops the program:
+
+- `mark_optional_pins` (`lir_optimize.c`, with the other receiver pins)
+  sets `call.pin_opt_mask` for each operand given by address that reaches
+  its storage through the value of an optional
+  (`iron_lir_optional_place_below`: down from the operand through fields
+  of objects and tuples held by value and elements of fixed and bounded
+  arrays; not through a handle, a pointer, an element of a list that
+  grows or an interface value read as its implementor, behind which the
+  bytes are not the optional's). Not for a place in a local slot nothing
+  else reaches (`opt_slot_private`: not a global, a `var` parameter, a
+  view of a match arm, a closure's cell, a slot whose address is taken
+  or that a call it is given to by address may return a pointer or a view
+  to, as `Ptr.of` does), unless the same call is given that local by
+  address in another operand (`d.q.go(d)`: the callee has the place under
+  another name),
+  and not where the callee leaves no place null. Not for a receiver that
+  is a handle either (`self.q.h.inc()` with `h` a `shared H`): the method
+  is given the handle, which the call retains, and no address in the place
+  (`optional_pin/kept_handle_receiver`; a handle given as a `var` argument
+  is the address of the place and is pinned).
+- "Leaves no place null" is `iron_lir_null_change_compute`
+  (`shared_change.c`): the table of #2007 with one more change counted, a
+  store outside the function's own locals of a value whose bytes may hold
+  an optional (`iron_type_stores_optional`), whether or not it owns
+  memory. Every other way to clear a flag is a change in that table
+  already (a function value, a method reached through an interface, a
+  function without a body, `take()`).
+- `emit_c.c` writes `iron_opt_pin(&place.has_value)` before the call and
+  `iron_opt_unpin` after it, for the optional nearest the operand and
+  for each optional that one lies in. A flag that is clear when it is
+  pinned stops the program there (an operand that ran after the place
+  was read left it null).
+- A pinned flag is set, so a pinned flag that is clear is a place left
+  null under its call. `IRON_OPT_PIN_CHECK()` (one load of the thread-local
+  `iron_opt_pin_count` when nothing is pinned) follows every instruction
+  that can clear one (`emit_may_null_optional`): a `STORE`, `SET_FIELD`,
+  `SET_INDEX` or `PTR_STORE` of a value whose type stores an optional,
+  an interface value or an enum with payloads (which may put another
+  variant over the object a call runs in), anywhere but in the object an
+  `init` is making or a local slot marked `alloca.opt_private`; and a
+  call of a function without a body (the runtime's `reverse`, an element
+  moved, a foreign function) that is given the address of such bytes, a
+  handle or a pointer to them. The function that writes is not the one
+  that pinned, so the check asks for any pinned flag, not for an address.
+- The pins are those of the thread (`iron_heap_track.c`, thread-local,
+  no lock): the check reads every flag its thread pinned, and a flag
+  pinned by a call of another task is a byte that task may be writing
+  (with one table for all threads ThreadSanitizer reported a race between
+  two tasks that each work on a place of their own,
+  `borrow_accept/thread_optional_pins`). A task that leaves null a place
+  a call of another task is using is therefore not stopped at its write:
+  the task that pinned looks at its pins after an `await` and after a
+  `parallel` loop, the first points at which it can see such a write
+  without a race (`optional_pin/stopped_task_assigns`). The thread rule
+  rejects the write without a lock where it runs (E0380).
+
+Exact in both directions for a place reached through fields, optionals
+and fixed arrays: the program stops if and only if the place is null
+while the call runs (`optional_pin/stopped_*`, 18 programs: each read
+the bytes of no value built by main; `optional_pin/kept_values`: the
+place given another value, another place left null, a call under a call
+on the same place, a local). Where the checker runs it may reject the
+call first (five of the 18 with `--borrow-check=strict`: E0377 where the
+receiver is an element of a list the callee changes, E0380 for the task,
+E0374 for the unchecked pointer). The checker has
+no rule of its own for this: a call whose callee may assign the place it
+was given the value of is accepted, and stops when it does.
+
+The stop is at the change, not at a later read: a method that reads
+`self`, sets the place it was called through to null as its last action
+and returns stops too, as the same method stops today when the place is
+an element of a list it clears ("list changed while a pointer to one of
+its elements is in use", #543) or an interface value it replaces (#650).
+The owner of the place clears it after the call returns.
+
+Not covered, each the same before the fix: a call of `init` by name on
+the object the place is a field of (`gw.init(0)`: an `init` counts as
+the making of a new object everywhere, #2494); a write through an
+unchecked pointer whose type was cast away (`Ptr.cast[Void]` given to a
+foreign `memset`, a cast to an object of numbers), or through an
+unchecked pointer to the caller's local that the callee kept somewhere
+other than its result.
+
+Cost (`optional_pin/cost.iron`): none where the callee writes numbers
+only or the place is a local (`quiet_*`); a pin and its unpin at a call
+whose callee stores a value that owns memory or holds an optional
+outside its own locals
+(`pinned_*`: the flag's address pushed on the thread's list of pins
+and popped, no lock); one load of the thread's pin count after each
+store of such a value.
+
+**An interface value in a null-checked field (#2336).** `self.t.peek()`
+with `t: Tag?` and `peek` `readonly` gives the callee the bytes of the
+value. The hold of the place (`HOLD_PLACE`, #2023) was taken for a
+null-checked binding (`narrowed_optional_binding`) and not for a
+null-checked field, which counted as a place without an address: a callee
+that replaced the field read the list the replacement freed. A field of
+something that has one address is now held the same way, by the address
+of the optional (`operand_kept/kept_interface_optional_field`: 16 errors
+under valgrind built by main). The walk that asks whether a place has one
+address (`operand_place_has_address`) also goes through the value of a
+narrowed optional on the way to a field (`self.a.t` with `a: A?`, `t` a
+`Tag` or a `Tag?` narrowed in turn): the value is at the address of the
+optional (`operand_kept/kept_interface_under_optional`: invalid reads
+built by main), also when that optional is a handle (`a: shared Leaf?`;
+the narrowed type is compared by value, the type of a narrowed optional
+handle is not the same node as the optional's inner type).
+
 When an operand is not kept (`operand_needs_hold`), each fact read from the
 operation's own source:
 

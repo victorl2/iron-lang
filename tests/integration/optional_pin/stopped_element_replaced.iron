@@ -1,0 +1,43 @@
+-- #2336: the object is an element of a list and the element is replaced where it is.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Hub { var n: Int  init(n: Int) { self.n = n } }
+object Part {
+    var n: Int
+    var nm: String
+    var hub: shared Hub
+    var xs: [Int]
+    var f: func(Int) -> Int
+    init(n: Int) {
+        self.n = n
+        self.nm = name(n)
+        self.hub = shared Hub(n)
+        self.xs = [n, n]
+        self.f = func(x: Int) -> Int { return x + 1 }
+    }
+    func go() -> Int {
+        clear()
+        val g = self.f
+        return self.nm.len() + self.n + self.hub.n + self.xs.sum() + g(1)
+    }
+}
+func bump(var p: Part) -> Int {
+    clear()
+    p.n += 1
+    val g = p.f
+    return p.nm.len() + p.n + p.hub.n + p.xs.sum() + g(1)
+}
+object Desk {
+    var p: Part?
+    init(k: Int) { if k > 0 { self.p = Part(k) } else { self.p = null } }
+    func run() -> Int {
+        if self.p != null { return self.p.go() }
+        return -1
+    }
+}
+var ds: [Desk] = [Desk(3), Desk(0)]
+func clear() { ds[0] = Desk(0) }
+func main() {
+    println("before")
+    println("{ds[0].run()}")
+    println("not reached")
+}

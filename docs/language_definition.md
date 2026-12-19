@@ -541,7 +541,20 @@ that stays inside a `val` declared in the function (it passes through no
 shared handle and no pointer) stays narrowed to the end of the block, as
 nothing else can write there. To keep what a check found across a call,
 read what is needed before the call, or bind the field first
-(`val note = self.note`) and check the binding.<!-- /unreleased --> Comparing a value whose type is not nullable with `null` warns
+(`val note = self.note`) and check the binding.
+
+A method that changes its receiver, and a `var` parameter, work on the
+checked value where it is: `if self.leg != null { self.leg.fill(q) }`,
+`if p != null { bump(p) }`. Code such a call runs may reach the place
+under another name. When it leaves the place null while the call is still
+running (an assignment of `null` or of an optional that is null, a
+`take()`, the object the place is a field of replaced by one whose field
+is null), the program stops with
+`a value was set to null while a call that changes it is running`: the
+call would go on with no value. A place that is given another value does
+not stop, and the call sees the new value, as it does for a place that is
+not optional. A `readonly` method and a parameter that is not `var` are
+given the value the check found, which is kept for the call (6.8).<!-- /unreleased --> Comparing a value whose type is not nullable with `null` warns
 (`W0616`): the answer is known before the program runs.
 
 ```iron

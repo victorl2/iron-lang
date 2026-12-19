@@ -1,0 +1,34 @@
+-- #2336: two tasks each run calls that pin an optional place of their own
+-- (the value of `w.q` is the receiver of a method that gives the place a
+-- new value). The pins are those of the thread: the check after a write
+-- in one task reads no flag the other task is writing. With one table for
+-- all threads ThreadSanitizer reported a race here.
+object Q {
+    var n: Int
+    var name: String
+    init(n: Int) { self.n = n  self.name = "name number {n}, long enough for the heap" }
+    func renew(var w: X, i: Int) -> Int {
+        w.q = mk(i)
+        return self.n
+    }
+}
+object X { var q: Q?  init(k: Int) { self.q = Q(k) } }
+func mk(i: Int) -> Q? { return Q(i) }
+func work(var w: X, n: Int) -> Int {
+    var k = 0
+    for i in range(n) { if w.q != null { k += w.q.renew(w, i) } }
+    return k
+}
+func main() {
+    val a = spawn("a") {
+        var d = X(3)
+        if work(d, 20000) < 0 { println("never") }
+    }
+    val b = spawn("b") {
+        var d = X(4)
+        if work(d, 20000) < 0 { println("never") }
+    }
+    await a
+    await b
+    println("done")
+}

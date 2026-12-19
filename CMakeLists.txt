@@ -2125,6 +2125,31 @@ if(NOT WIN32)
             LABELS "integration;borrow" TIMEOUT 900
             PASS_REGULAR_EXPRESSION "borrow_operands_memcheck (OK|SKIPPED)")
     endif()
+    # An optional place left null under a call that was given the address
+    # of its value (#2336): the program stops, under valgrind.
+    if(NOT WIN32)
+        add_test(
+            NAME test_optional_pin_memcheck
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/optional_pin_memcheck.sh $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
+        )
+        set_tests_properties(test_optional_pin_memcheck PROPERTIES
+            LABELS "integration;borrow" TIMEOUT 900
+            PASS_REGULAR_EXPRESSION "optional_pin_memcheck (OK|SKIPPED)")
+    endif()
+    # The same, generated (#2336): where the place is, how the call is
+    # given the value, what the callee does to the place, what the value
+    # owns. A stop exactly where the place is null under the call, the
+    # computed output everywhere else.
+    if(NOT WIN32)
+        add_test(
+            NAME test_optional_pin_matrix
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/optional_pin_matrix.py
+                    $<TARGET_FILE:ironc> --jobs 4
+        )
+        set_tests_properties(test_optional_pin_matrix PROPERTIES
+            LABELS "integration;borrow" PROCESSORS 4 TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "optional_pin_matrix (OK|SKIPPED)")
+    endif()
     # Elements of a bounded vector shifted or handed out under a reader
     # that holds one by its address (#2045): every sequence of one or two
     # operations against each kind of reader, the output a model predicts

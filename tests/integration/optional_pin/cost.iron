@@ -1,0 +1,52 @@
+-- #2336: where the pin of an optional place is taken and where it is not.
+-- optional_pin_memcheck.sh reads the generated C: a function named quiet_*
+-- has no iron_opt_pin, a function named pinned_* has one.
+object Pos {
+    var qty: Int
+    var avg: Float
+    var tags: [String]
+    var note: String?
+    init(qty: Int) { self.qty = qty  self.avg = 0.0  self.tags = []  self.note = null }
+    -- writes numbers only: leaves no place null
+    func add(n: Int, px: Float) { self.qty += n  self.avg = px }
+    -- stores a value that owns memory in a place that is not its own
+    func tag(t: String) { self.tags.push(t) }
+    -- stores an optional
+    func forget() { self.note = null }
+}
+interface Feed { func tick(n: Int) }
+object Quiet impl Feed { var n: Int  init() { self.n = 0 }  func tick(n: Int) { self.n += n } }
+object Book {
+    var pos: Pos?
+    var feed: Quiet?
+    init() { self.pos = Pos(1)  self.feed = Quiet() }
+    func quiet_numbers(n: Int) { if self.pos != null { self.pos.add(n, 1.5) } }
+    func pinned_push(t: String) { if self.pos != null { self.pos.tag(t) } }
+    func pinned_optional() { if self.pos != null { self.pos.forget() } }
+    func quiet_known_method(n: Int) { if self.feed != null { self.feed.tick(n) } }
+}
+func add_to(var p: Pos, n: Int) { p.qty += n }
+func note_on(var p: Pos, t: String) { p.note = t }
+func quiet_var_argument(var p: Pos?, n: Int) { if p != null { add_to(p, n) } }
+func pinned_var_argument(var p: Pos?, t: String) { if p != null { note_on(p, t) } }
+func quiet_local(n: Int) -> Int {
+    var p: Pos? = Pos(n)
+    if p != null { p.tag("local")  return p.tags.len() }
+    return 0
+}
+func quiet_local_object(n: Int) -> Int {
+    var b = Book()
+    if b.pos != null { b.pos.tag("local") }
+    return n
+}
+func main() {
+    var b = Book()
+    b.quiet_numbers(2)
+    b.pinned_push("a")
+    b.pinned_optional()
+    b.quiet_known_method(3)
+    var p: Pos? = Pos(4)
+    quiet_var_argument(p, 1)
+    pinned_var_argument(p, "n")
+    println("{quiet_local(1)} {quiet_local_object(2)}")
+}
