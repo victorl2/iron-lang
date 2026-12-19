@@ -1,0 +1,47 @@
+-- B3 (#2344), not followed: the loop is over a list of the variable of an
+-- outer loop, and a method called through an interface adds to the
+-- builder of an element of the inner list. The round keeps nothing of a
+-- builder, which is three numbers (#2360): the variable goes on with the
+-- buffer the builder left.
+object Row {
+    var sb: StringBuilder
+    var n: Int
+    init(n: Int) {
+        self.sb = StringBuilder.with_capacity(8)
+        self.sb.push_str("ab")
+        self.n = n
+    }
+}
+object Deep {
+    var items: [Row]
+    init() { self.items = [Row(1), Row(2)] }
+}
+var deep: [Deep] = [Deep(), Deep()]
+interface Step {
+    func run()
+}
+object Idle impl Step {
+    var k: Int
+    init() { self.k = 0 }
+    func run() {}
+}
+object Grow impl Step {
+    var k: Int
+    init() { self.k = 0 }
+    func run() {
+        for i in range(400) { deep[0].items[0].sb.push_str("more text for the builder") }
+    }
+}
+//iron:borrow
+func main() {
+    var st: Step = Idle()
+    st.run()
+    st = Grow()
+    for d in deep {
+        for r in d.items {
+            st.run()
+            val b = r.sb.bytes()
+            println("{b[0]}")
+        }
+    }
+}

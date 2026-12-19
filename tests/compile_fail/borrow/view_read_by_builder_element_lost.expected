@@ -1,0 +1,1 @@
+error[E0377]: cannot call `drain`, which removes from `rows`, while a view of `rows[..].sb` is in use

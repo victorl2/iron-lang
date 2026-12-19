@@ -61,9 +61,19 @@
 #     element is ended after the round is done with its variable, and the
 #     next round reads it as the loop copied it.
 #     Built without the rule, all nine read freed memory (#2136).
+#     for_element_builder* and for_element_by_builder_* (#2344): the
+#     element holds a `StringBuilder`, or is one, that is added to,
+#     finished or given another value under the loop, by the body of the
+#     loop, a function, a method, a closure, a `drop` block, a method
+#     called through an interface or a function value, or by a function
+#     the list was lent to under another name. A builder is three
+#     numbers: the round keeps nothing of it, and the variable goes on
+#     with the address of the buffer the builder left.
+#     Built without the rule, all twenty read freed memory.
 #   borrow_accept/for_element_near_misses.iron, for_view_near_misses.iron,
 #   for_route_near_misses.iron, for_route_callee_near_misses.iron,
-#   for_fixed_callee_loop_near_misses.iron, for_unpinned_near_misses.iron
+#   for_fixed_callee_loop_near_misses.iron, for_unpinned_near_misses.iron,
+#   builder_near_misses.iron, builder_lent_near_misses.iron
 #       accepted in the three modes, print their expected output and run
 #       without a memory error or a leak.
 #   borrow_accept/for_round_keep.iron, function_value_field_list.iron
@@ -85,7 +95,9 @@
 #   borrow_for_element_gaps/*.iron   what the rule does not follow (a
 #       view kept in a `var`, a view bound to a `val` or a slice, an
 #       element that holds an interface value or is an enum whose
-#       payload has a `drop` block, #2326):
+#       payload has a `drop` block, #2326; an element that holds a
+#       StringBuilder changed by a function value read out of a field,
+#       #2344):
 #       accepted with strict. Those named in `kept_gaps` run clean,
 #       because the round keeps the element; the others read freed
 #       memory. When one comes to be rejected this fails: move the
@@ -136,7 +148,8 @@ for f in "${TESTS}"/compile_fail/borrow/for_element_*.iron; do
         for_element_by_bounded_method_loop_lambda|for_element_by_fixed_global_loop|\
         for_element_by_fixed_global_loop_relay|for_element_by_fixed_method_loop|\
         for_element_by_interface_bounded_*|for_element_by_interface_array_*|\
-        for_element_by_interface_fixed_next_round|for_element_by_function_value_bounded_drained)
+        for_element_by_interface_fixed_next_round|for_element_by_function_value_bounded_drained|\
+        for_element_builder*|for_element_by_builder_*)
             expect=fails ;;
         for_element_by_method_grows|for_element_by_view_inner_list|for_element_field|\
         for_element_inner_clear|for_element_inner_map|for_element_inner_push|for_element_object|\
@@ -167,16 +180,16 @@ for f in "${TESTS}"/compile_fail/borrow/for_element_*.iron; do
             unkept=$((unkept + 1)) ;;
     esac
 done
-[ "${always}" -ge 30 ] || fail "only ${always} fixtures that are errors on every build"
-[ "${called}" -ge 59 ] || fail "only ${called} fixtures of a change made by a callee"
+[ "${always}" -ge 33 ] || fail "only ${always} fixtures that are errors on every build"
+[ "${called}" -ge 76 ] || fail "only ${called} fixtures of a change made by a callee"
 [ "${kept}" -ge 58 ] || fail "only ${kept} fixtures whose element the round keeps"
 [ "${stopped}" -eq 10 ] || fail "${stopped} fixtures stopped at the pin, expected 10"
-[ "${unkept}" -eq 21 ] || fail "${unkept} fixtures not kept, expected 21"
+[ "${unkept}" -eq 41 ] || fail "${unkept} fixtures not kept, expected 41"
 
 for near in for_element_near_misses for_view_near_misses for_route_near_misses \
             for_route_callee_near_misses for_fixed_callee_loop_near_misses \
             for_unpinned_near_misses for_round_keep function_value_field_list \
-            for_round_ends_early; do
+            for_round_ends_early builder_near_misses builder_lent_near_misses; do
     f="${TESTS}/integration/borrow_accept/${near}.iron"
     [ -f "${f}" ] || fail "missing fixture: ${f}"
     for mode in "" "--borrow-check=on" "--borrow-check=strict"; do

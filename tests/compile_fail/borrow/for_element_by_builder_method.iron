@@ -1,0 +1,24 @@
+-- B3 (#2344): a method called on another element adds to its builder.
+object Row {
+    var sb: StringBuilder
+    var n: Int
+    init(n: Int) {
+        self.sb = StringBuilder.with_capacity(8)
+        self.sb.push_str("ab")
+        self.n = n
+    }
+}
+patch object Row {
+    func more() {
+        for i in range(400) { self.sb.push_str("more text for the builder") }
+    }
+}
+//iron:borrow
+func main() {
+    var rows: [Row] = [Row(1), Row(2)]
+    for r in rows {
+        rows[0].more()
+        val b = r.sb.bytes()
+        println("{b[0]}")
+    }
+}

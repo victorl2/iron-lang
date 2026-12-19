@@ -1,0 +1,21 @@
+-- B3 (#2344): the bytes of a builder in an element of a list, read after a
+-- function added to the builder of an element (which one is not asked).
+object Row {
+    var sb: StringBuilder
+    var n: Int
+    init(n: Int) {
+        self.sb = StringBuilder.with_capacity(8)
+        self.sb.push_str("ab")
+        self.n = n
+    }
+}
+var rows: [Row] = [Row(1), Row(2)]
+func more() {
+    for i in range(400) { rows[0].sb.push_str("more text for the builder") }
+}
+//iron:borrow
+func main() {
+    val b = rows[0].sb.bytes()
+    more()
+    println("{b[0]}")
+}

@@ -1,0 +1,14 @@
+-- B3 (#2344): one builder is given to a function twice, to add to and to
+-- read. The function takes the bytes of the one it reads and adds them to
+-- the other until its buffer moves.
+func append(var dst: StringBuilder, src: StringBuilder) {
+    val b = src.bytes()
+    for i in range(400) { dst.push_bytes(b) }
+}
+//iron:borrow
+func main() {
+    var out = StringBuilder.with_capacity(8)
+    out.push_str("ab")
+    append(out, out)
+    println("{out.len()}")
+}

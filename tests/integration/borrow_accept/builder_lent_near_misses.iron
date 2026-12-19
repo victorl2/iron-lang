@@ -1,0 +1,93 @@
+-- B3 (#2344), accepted: a value that holds a StringBuilder is lent to the
+-- function it is given to where it lies. Nothing here changes a builder
+-- while the function that was lent it holds a view of its bytes or walks
+-- the list it is in.
+object Row {
+    var sb: StringBuilder
+    var n: Int
+    init(n: Int) {
+        self.sb = StringBuilder.with_capacity(8)
+        self.sb.push_str("ab")
+        self.n = n
+    }
+}
+object Log {
+    var sb: StringBuilder
+    init() { self.sb = StringBuilder.with_capacity(4) }
+}
+patch object Log {
+    -- The bytes of the builder of the parameter go into the builder of
+    -- `self`, which is another one.
+    func add(r: Row) {
+        self.sb.push_bytes(r.sb.bytes())
+        self.sb.push_int(r.n)
+    }
+    func size() -> Int { return self.sb.len() }
+}
+var rows: [Row] = [Row(1), Row(2)]
+var other: [Row] = [Row(3), Row(4)]
+var out: StringBuilder = StringBuilder.with_capacity(8)
+var out2: StringBuilder = StringBuilder.with_capacity(8)
+
+func more_other() {
+    for i in range(400) { other[0].sb.push_str("more text for the builder") }
+}
+func more_out2() {
+    for i in range(400) { out2.push_str("more text") }
+}
+-- The loop is over the list that was lent; the list changed is another.
+func walk(rs: [Row]) {
+    for r in rs {
+        more_other()
+        val b = r.sb.bytes()
+        println("{b[0]} {b.len()}")
+    }
+}
+-- The view is of the builder that was lent; the one changed is another.
+func read(sb: StringBuilder) {
+    val b = sb.bytes()
+    more_out2()
+    println("{b[0]} {b.len()}")
+}
+-- Two builders: one read, one added to.
+func append(var dst: StringBuilder, src: StringBuilder) {
+    val b = src.bytes()
+    for i in range(300) { dst.push_bytes(b) }
+}
+func total(rs: [Row]) -> Int {
+    var t = 0
+    for r in rs { t = t + r.sb.len() + r.n }
+    return t
+}
+func show(r: Row) {
+    val b = r.sb.bytes()
+    println("{b[0]} {r.n}")
+}
+func write_row(var sb: StringBuilder, r: Row) {
+    sb.push_int(r.n)
+    sb.push_bytes(r.sb.bytes())
+}
+
+func main() {
+    out.push_str("xy")
+    out2.push_str("zz")
+    walk(rows)
+    read(out)
+    append(out, out2)
+    println("{out.len()} {out2.len()}")
+    println("{total(rows)}")
+    rows[0].sb.push_str("more")
+    println("{total(rows)}")
+    for r in rows { show(r) }
+    for i in range(2) {
+        rows[i].sb.push_str("grow grow grow grow grow")
+        show(rows[i])
+    }
+    var text = StringBuilder.with_capacity(4)
+    var lg = Log()
+    for r in rows {
+        write_row(text, r)
+        lg.add(r)
+    }
+    println("{text.len()} {lg.size()}")
+}

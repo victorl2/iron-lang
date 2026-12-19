@@ -1,0 +1,41 @@
+-- B3 (#2344), the route of #2135: a method called through an interface adds
+-- to the builder. The rule for the loop variable holds a loop whose elements
+-- hold a builder.
+object Row {
+    var sb: StringBuilder
+    var n: Int
+    init(n: Int) {
+        self.sb = StringBuilder.with_capacity(8)
+        self.sb.push_str("ab")
+        self.n = n
+    }
+}
+interface Step {
+    func run()
+}
+object Idle impl Step {
+    var k: Int
+    init() { self.k = 0 }
+    func run() { self.k = self.k + 1 }
+}
+object Grow impl Step {
+    var k: Int
+    init() { self.k = 0 }
+    func run() {
+        for i in range(400) { rows[0].sb.push_str("more text for the builder") }
+    }
+}
+var rows: [Row] = [Row(1), Row(2)]
+func pick(n: Int) -> Step {
+    if n > 0 { return Grow() }
+    return Idle()
+}
+//iron:borrow
+func main() {
+    var s = pick(1)
+    for r in rows {
+        s.run()
+        val b = r.sb.bytes()
+        println("{b[0]}")
+    }
+}

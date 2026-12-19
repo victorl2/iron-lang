@@ -5715,10 +5715,18 @@ vector `xs`, these are `E0377`:
   element given to a `var` parameter that is assigned), or a part stored in
   it is (`xs[i].name = v`, a method called on an element that assigns a
   field), and what was there owns memory: a string, a list, a map or a
-  set, a function, an interface value, a `shared` or `weak` handle, or an
-  optional, an object, an array or an enum that holds one;
+  set, a `StringBuilder`, a function, an interface value, a `shared` or
+  `weak` handle, or an optional, an object, an array or an enum that holds
+  one;
 - a list, a map or a set stored in an element is added to, removed from
   or replaced (`xs[i].items.push(v)`, `xs[i].index.put(k, v)`);
+- a `StringBuilder` that is the element, or is stored in it, is changed
+  (`xs[i].out.push_str(s)`): added to (`push_str`, `push_byte`,
+  `push_bytes`, `push_int`, `push_uint`), given room (`reserve`,
+  `spare`), emptied (`clear`) or finished (`finish`). A builder is the
+  address of its buffer and two numbers, and the loop variable would go
+  on with the buffer the builder left. `len()`, `bytes()` and `commit(n)`
+  move nothing and are accepted;
 - an array of fixed size or a bounded vector whose elements own memory
   is given another value as a whole, or the bounded vector loses elements
   (`pop`, `remove`, `clear`). Adding to a bounded vector moves nothing
@@ -5774,7 +5782,8 @@ call may change:
   the same type: two handles may hold one list.
 
 Only a change that reaches the element counts here (the element, a part
-of it, a list stored in it, an array of fixed size replaced as a whole).
+of it, a list or a `StringBuilder` stored in it, an array of fixed size
+replaced as a whole).
 The list itself added to or removed from by such code is stopped by the
 run-time check of the loop. An array of fixed size and a bounded vector
 have no such check. For a loop over one, a change of the vector, or of a
@@ -5895,6 +5904,17 @@ closure or a function a callee is given and runs, by an `init`, or by a
   or a list it is inside of loses the element;
 - the bytes of a String (`s.bytes()`): the String, or what it is stored in,
   is assigned;
+- the bytes or the spare room of a `StringBuilder` (`sb.bytes()`,
+  `sb.spare(n)`): the builder is added to, given room, emptied or finished
+  (every method but `len()`, `bytes()` and `commit(n)`), it or what it is
+  stored in is assigned, or a list it is inside of loses the element. A
+  list that grows around the builder is accepted: the builder moves with
+  its element, and its buffer stays where it is. A builder, and a value
+  that holds one, is never copied: a function that is given it by value
+  reads the caller's, so `read(out)` is rejected when `read` takes
+  `sb.bytes()` of its parameter and then adds to `out` by its own name,
+  and so is `append(out, out)` when `append` adds to its first parameter
+  under the bytes of its second;
 - a view of an array of fixed size, of a bounded vector or of the bytes of
   a String that is stored in an element of a growable list: that list is
   added to, removed from or replaced (a String of 23 bytes or less is
@@ -8095,9 +8115,7 @@ body. It is not a proof about the program, for these reasons:
     element: an element that a function replaces under the loop is
     accepted, and the loop variable is read after its memory was freed.
     (The view itself is held, so a list that is added to or replaced is
-    reported.) The bytes and the spare room of a builder (`sb.bytes()`,
-    `sb.spare(n)`) are held by nothing: a function that adds to a global
-    builder while the caller has a view of it is accepted.
+    reported.)
 <!-- /unreleased -->
   - A second name of an object that is not a followed copy of a handle
     (6.9.7): a local copy of a global `var` handle when a statement after

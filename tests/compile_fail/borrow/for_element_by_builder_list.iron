@@ -1,0 +1,17 @@
+-- B3 (#2344): the elements of the list are builders.
+var sbs: [StringBuilder] = []
+func more() {
+    for i in range(400) { sbs[0].push_str("more text for the builder") }
+}
+//iron:borrow
+func main() {
+    sbs.push(StringBuilder.with_capacity(8))
+    sbs.push(StringBuilder.with_capacity(8))
+    sbs[0].push_str("ab")
+    sbs[1].push_str("ab")
+    for s in sbs {
+        more()
+        val b = s.bytes()
+        println("{b[0]}")
+    }
+}

@@ -1,0 +1,29 @@
+-- B3 (#2344): a function is given the global list by value, which lends
+-- it where it lies (its elements hold a builder, so nothing is copied),
+-- and under its own loop over the parameter calls a function that adds to
+-- the builder of an element through the global: the call that lends the
+-- list is the one that is wrong.
+object Row {
+    var sb: StringBuilder
+    var n: Int
+    init(n: Int) {
+        self.sb = StringBuilder.with_capacity(8)
+        self.sb.push_str("ab")
+        self.n = n
+    }
+}
+var rows: [Row] = [Row(1), Row(2)]
+func more() {
+    for i in range(400) { rows[0].sb.push_str("more text for the builder") }
+}
+func walk(rs: [Row]) {
+    for r in rs {
+        more()
+        val b = r.sb.bytes()
+        println("{b[0]}")
+    }
+}
+//iron:borrow
+func main() {
+    walk(rows)
+}

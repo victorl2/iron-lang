@@ -1,0 +1,28 @@
+-- B3 (#2344): an element that holds a builder is lent to a function that
+-- gives it on to the function it was given, which takes the bytes of the
+-- builder and adds to it through the global.
+object Row {
+    var sb: StringBuilder
+    var n: Int
+    init(n: Int) {
+        self.sb = StringBuilder.with_capacity(8)
+        self.sb.push_str("ab")
+        self.n = n
+    }
+}
+var rows: [Row] = [Row(1), Row(2)]
+func more() {
+    for i in range(400) { rows[0].sb.push_str("more text for the builder") }
+}
+func apply(r: Row, f: func(Row) -> Void) {
+    f(r)
+}
+func show(r: Row) {
+    val b = r.sb.bytes()
+    more()
+    println("{b[0]}")
+}
+//iron:borrow
+func main() {
+    apply(rows[0], show)
+}

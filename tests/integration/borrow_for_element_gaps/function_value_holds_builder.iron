@@ -1,0 +1,39 @@
+-- B3 (#2344), not followed: a function value read out of a field, which
+-- the rule cannot name for a list behind `self` (#1740), adds to the
+-- builder of an element. The round keeps nothing of a builder, which is
+-- three numbers (#2360): the variable goes on with the buffer the builder
+-- left.
+object Row {
+    var sb: StringBuilder
+    var n: Int
+    init(n: Int) {
+        self.sb = StringBuilder.with_capacity(8)
+        self.sb.push_str("ab")
+        self.n = n
+    }
+}
+object Tab {
+    var rows: [Row]
+    var hook: func() -> Void
+    init(hook: func() -> Void) {
+        self.rows = [Row(1), Row(2)]
+        self.hook = hook
+    }
+    func walk() {
+        for r in self.rows {
+            self.hook()
+            val b = r.sb.bytes()
+            println("{b[0]}")
+        }
+    }
+}
+func idle() {}
+var g: Tab = Tab(idle)
+func more() {
+    for i in range(400) { g.rows[0].sb.push_str("more text for the builder") }
+}
+//iron:borrow
+func main() {
+    g.hook = more
+    g.walk()
+}

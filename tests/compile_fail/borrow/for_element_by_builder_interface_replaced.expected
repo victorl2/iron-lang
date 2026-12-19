@@ -1,0 +1,1 @@
+error[E0377]: `r` is an element of `rows` as it sits there, and that element may be changed before this round of the loop is done with `r`

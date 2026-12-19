@@ -1,0 +1,20 @@
+-- B3 (#2344): the builder in an element is given another value in the body
+-- of the loop: the buffer of the one that was there is given back.
+object Row {
+    var sb: StringBuilder
+    var n: Int
+    init(n: Int) {
+        self.sb = StringBuilder.with_capacity(8)
+        self.sb.push_str("ab")
+        self.n = n
+    }
+}
+func main() {
+    var rows: [Row] = [Row(1), Row(2)]
+    for r in rows {
+        rows[0].sb = StringBuilder.with_capacity(4)
+        rows[1].sb = StringBuilder.with_capacity(4)
+        val b = r.sb.bytes()
+        println("{b[0]}")
+    }
+}

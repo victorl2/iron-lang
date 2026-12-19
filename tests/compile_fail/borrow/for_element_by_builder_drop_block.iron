@@ -1,0 +1,29 @@
+-- B3 (#2344): the `drop` block of a value that ends in the body of the loop
+-- adds to the builder.
+object Row {
+    var sb: StringBuilder
+    var n: Int
+    init(n: Int) {
+        self.sb = StringBuilder.with_capacity(8)
+        self.sb.push_str("ab")
+        self.n = n
+    }
+}
+var rows: [Row] = [Row(1), Row(2)]
+object Noisy {
+    var n: Int
+    init(n: Int) { self.n = n }
+    drop { for i in range(400) { rows[0].sb.push_str("more text for the builder") } }
+}
+func make() -> Int {
+    val x = Noisy(1)
+    return x.n
+}
+//iron:borrow
+func main() {
+    for r in rows {
+        val n = make()
+        val b = r.sb.bytes()
+        println("{b[0]} {n}")
+    }
+}

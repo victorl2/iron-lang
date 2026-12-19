@@ -1,0 +1,14 @@
+-- B3 (#2344): the spare room of a global builder, written after a function
+-- added to the builder.
+var sb: StringBuilder = StringBuilder.with_capacity(8)
+func more() {
+    for i in range(400) { sb.push_str("more text for the builder") }
+}
+//iron:borrow
+func main() {
+    sb.push_str("ab")
+    val w = sb.spare(4)
+    more()
+    w[0] = 65
+    println("{w[0]}")
+}

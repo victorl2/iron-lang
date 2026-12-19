@@ -1,0 +1,41 @@
+-- B3 (#2344), not followed: the loop is over a view of the list, which the
+-- rule for what a loop cannot read (#2135) does not hold, and a method
+-- called through an interface adds to the builder of an element. The
+-- round keeps nothing of a builder, which is three numbers (#2360): the
+-- variable goes on with the buffer the builder left.
+object Row {
+    var sb: StringBuilder
+    var n: Int
+    init(n: Int) {
+        self.sb = StringBuilder.with_capacity(8)
+        self.sb.push_str("ab")
+        self.n = n
+    }
+}
+var rows: [Row] = [Row(1), Row(2)]
+interface Step {
+    func run()
+}
+object Idle impl Step {
+    var k: Int
+    init() { self.k = 0 }
+    func run() {}
+}
+object Grow impl Step {
+    var k: Int
+    init() { self.k = 0 }
+    func run() {
+        for i in range(400) { rows[0].sb.push_str("more text for the builder") }
+    }
+}
+//iron:borrow
+func main() {
+    var st: Step = Idle()
+    st.run()
+    st = Grow()
+    for r in rows.view() {
+        st.run()
+        val b = r.sb.bytes()
+        println("{b[0]}")
+    }
+}

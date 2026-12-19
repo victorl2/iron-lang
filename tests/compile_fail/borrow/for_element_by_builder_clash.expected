@@ -1,0 +1,1 @@
+error[E0377]: cannot call `Tab.walk` here: it changes a StringBuilder inside an element of list `g.rows` while its own `for` loop over it is running

@@ -1,0 +1,14 @@
+-- B3 (#2344): a view read after a function changed what it is a view of.
+-- Here the bytes of a global builder that a function adds to: the buffer the
+-- view points into is the one the builder left. (A known gap of #2228.)
+var sb: StringBuilder = StringBuilder.with_capacity(8)
+func more() {
+    for i in range(400) { sb.push_str("more text for the builder") }
+}
+//iron:borrow
+func main() {
+    sb.push_str("ab")
+    val b = sb.bytes()
+    more()
+    println("{b[0]}")
+}
