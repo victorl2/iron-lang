@@ -52,6 +52,17 @@ every resting order when the library accepts it, and follows each order
 through its states. The handler calls `SbSnapshot` inside the callback and
 tries `SbSendOrder` there once, which must be refused.
 
+The adapter converts every text with the runtime's `iron_string_from_utf16`
+and `iron_utf16_from_utf8` (`src/runtime/iron_runtime.h`) and imports no
+Win32 conversion function. A callback text that is not valid UTF-16 is
+counted and delivered as the empty string, and the program requires that
+count to be 0. Before the first session the program runs the adapter's
+`sbTextSelfTest`, which checks the two functions as built for Windows: a
+lone surrogate, a pair, a kept zero unit, sizing, a short buffer left
+untouched, invalid UTF-8 and a zero byte with a terminator. Each session
+also checks that a label longer than the library's 64 units is refused
+and leaves the label as it was.
+
 After `close` the program compares, per thread number, what it received
 with what the library says it sent, and requires every order to have
 reached a final state exactly once.
