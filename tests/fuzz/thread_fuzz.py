@@ -3,7 +3,11 @@
 tests/fuzz/thread_model.py).
 
     thread_fuzz.py run IRONC OUTDIR FIRST COUNT [-jN] [--reduce] [--handles] [--closures] [--globals] [--blocks] [--values] [--unfollowed] [--promised] [--deep] [--objects] [--takes] [--places] [--parallel] [--elements] [--twins] [--views]
-    thread_fuzz.py suite IRONC OUTDIR        fixed seeds and the stored cases
+    thread_fuzz.py suite IRONC OUTDIR [--part K/N]
+                                             fixed seeds and the stored cases; with --part,
+                                             part K of them (0 the stored cases, 1 to N the
+                                             seeds of SUITE, at most PART_SEEDS each)
+    thread_fuzz.py parts [N]                 list the parts; fails unless there are N
     thread_fuzz.py show SEED [--handles] [--closures] [--globals] [--blocks] [--values] [--unfollowed] [--promised] [--deep] [--objects] [--takes] [--places] [--parallel] [--elements] [--twins] [--views] [--single]
                                              print the program of a seed
     thread_fuzz.py cases IRONC OUTDIR        the stored cases only
@@ -2243,6 +2247,161 @@ def cases(ironc, outdir, handles=False):
     return bad
 
 
+# The seeds of `suite`, one group to a line, in the order they run: the
+# THREAD_FUZZ_* variables the group sets (every other one is unset while it
+# runs), the writing passed to `run`, the last seed (the first is 1) and what
+# fails the group. `plain`: a MISSED, ELIDE or loose program, or more than 20
+# `other`; `split`: those and a SPLIT; `unmarked` (no marker and no
+# `--borrow-check`, #2216): those of `plain` but loose, which the default
+# build is allowed. A new group goes at the end of this list; when
+# `thread_fuzz.py parts` then reports more parts, the count in
+# CMakeLists.txt (IRON_THREAD_FUZZ_PARTS) is raised with it (#2452).
+SUITE_ENV = ('TAKES', 'PROMISED', 'ELEMENTS', 'TWINS', 'VIEWS', 'DEFAULT', 'MADE', 'WRAPPED')
+SUITE = [
+    ((), {}, 400, 'plain'),
+    ((), {'handles': True}, 400, 'plain'),
+    ((), {'closures': True}, 200, 'plain'),
+    ((), {'handles': True, 'closures': True}, 200, 'plain'),
+    ((), {'globals_': True}, 200, 'split'),
+    ((), {'handles': True, 'globals_': True}, 200, 'split'),
+    ((), {'globals_': True, 'blocks': True}, 200, 'split'),
+    ((), {'handles': True, 'globals_': True, 'blocks': True}, 200, 'split'),
+    ((), {'globals_': True, 'blocks': True, 'deep': True}, 200, 'split'),
+    ((), {'handles': True, 'globals_': True, 'blocks': True, 'deep': True}, 200, 'split'),
+    ((), {'values': True}, 200, 'split'),
+    ((), {'handles': True, 'values': True}, 200, 'split'),
+    ((), {'unfollowed': True}, 200, 'split'),
+    ((), {'handles': True, 'unfollowed': True}, 200, 'split'),
+    ((), {'objects': True}, 400, 'plain'),
+    ((), {'handles': True, 'objects': True}, 400, 'plain'),
+    ((), {'closures': True, 'objects': True}, 400, 'plain'),
+    (('TAKES',), {}, 200, 'plain'),
+    (('TAKES',), {'closures': True}, 100, 'plain'),
+    (('PROMISED',), {}, 200, 'split'),
+    (('PROMISED',), {'handles': True}, 200, 'split'),
+    ((), {'places': True}, 400, 'plain'),
+    ((), {'handles': True, 'places': True}, 400, 'plain'),
+    ((), {'parallel': True}, 300, 'plain'),
+    ((), {'handles': True, 'parallel': True}, 300, 'plain'),
+    (('ELEMENTS',), {}, 300, 'plain'),
+    (('ELEMENTS',), {'parallel': True}, 300, 'plain'),
+    (('ELEMENTS',), {'handles': True, 'parallel': True}, 300, 'plain'),
+    # #2305: the loop in a function given one list under two names.
+    (('ELEMENTS', 'TWINS'), {}, 300, 'plain'),
+    (('ELEMENTS', 'TWINS'), {'parallel': True}, 300, 'plain'),
+    (('ELEMENTS', 'TWINS', 'DEFAULT'), {'parallel': True}, 300, 'unmarked'),
+    # #2323: views of those lists, marked and not.
+    (('VIEWS',), {}, 300, 'plain'),
+    (('VIEWS',), {'parallel': True}, 300, 'plain'),
+    (('VIEWS', 'DEFAULT'), {'parallel': True}, 300, 'unmarked'),
+    # #2216: the same programs with no marker and no `--borrow-check`.
+    (('DEFAULT',), {'parallel': True}, 300, 'unmarked'),
+    (('DEFAULT',), {'handles': True, 'parallel': True}, 300, 'unmarked'),
+    # #2214: new objects made by a function.
+    (('MADE',), {}, 300, 'plain'),
+    (('MADE',), {'parallel': True}, 300, 'plain'),
+    # #2301: the loop in a lambda or in a task, marked and not.
+    (('WRAPPED',), {'parallel': True}, 300, 'plain'),
+    (('DEFAULT', 'WRAPPED'), {'parallel': True}, 300, 'unmarked'),
+]
+# A part of `suite` holds at most this many seeds: about 30 s on an
+# unsanitized Linux build and an estimated 400 s on the sanitized macOS job,
+# whose limit is 900 s (#2452).
+PART_SEEDS = 2000
+
+
+def group_name(group):
+    env, kwargs, _, _ = group
+    return '+'.join([e.lower() for e in env] + [k.rstrip('_') for k in kwargs]) or 'plain'
+
+
+def group_failed(pred, tot):
+    if tot.get('MISSED') or tot.get('ELIDE') or tot.get('other', 0) > 20:
+        return True
+    if pred != 'unmarked' and tot.get('loose'):
+        return True
+    return pred == 'split' and bool(tot.get('SPLIT'))
+
+
+def run_group(ironc, outdir, group, jobs):
+    env, kwargs, last, pred = group
+    saved = {e: os.environ.get('THREAD_FUZZ_' + e) for e in SUITE_ENV}
+    try:
+        for e in SUITE_ENV:
+            if e in env:
+                os.environ['THREAD_FUZZ_' + e] = '1'
+            else:
+                os.environ.pop('THREAD_FUZZ_' + e, None)
+        _, tot = run(ironc, outdir, range(1, last + 1), jobs, **kwargs)
+    finally:
+        for e, v in saved.items():
+            if v is None:
+                os.environ.pop('THREAD_FUZZ_' + e, None)
+            else:
+                os.environ['THREAD_FUZZ_' + e] = v
+    return group_failed(pred, tot)
+
+
+def parts():
+    """The groups of SUITE in order, cut into parts of at most PART_SEEDS
+    seeds. Part 0 of `suite --part` is the stored cases; part K (1 to N) is
+    parts()[K - 1]."""
+    out, cur, n = [], [], 0
+    for g in SUITE:
+        if cur and n + g[2] > PART_SEEDS:
+            out.append(cur)
+            cur, n = [], 0
+        cur.append(g)
+        n += g[2]
+    if cur:
+        out.append(cur)
+    return out
+
+
+def check_parts(expected):
+    ps = parts()
+    bad = 0
+    names = [group_name(g) for g in SUITE]
+    for name in sorted({x for x in names if names.count(x) > 1}):
+        print(f'thread_fuzz parts: two groups are named {name}', flush=True)
+        bad += 1
+    placed = [group_name(g) for p in ps for g in p]
+    if sorted(placed) != sorted(names):
+        print('thread_fuzz parts: the parts do not hold each group once', flush=True)
+        bad += 1
+    print('part 0: the stored cases, plain and with shared handles')
+    for i, p in enumerate(ps, 1):
+        seeds = sum(g[2] for g in p)
+        print(f'part {i}: {seeds} seeds, {len(p)} groups: {", ".join(group_name(g) for g in p)}')
+        if seeds > PART_SEEDS:
+            print(f'thread_fuzz parts: part {i} has {seeds} seeds, more than {PART_SEEDS}; '
+                  'split its group', flush=True)
+            bad += 1
+    if expected is not None and expected != len(ps):
+        print(f'thread_fuzz parts: the suite has {len(ps)} seed parts and CMakeLists.txt '
+              f'registers {expected}: raise IRON_THREAD_FUZZ_PARTS in CMakeLists.txt to '
+              f'{len(ps)}', flush=True)
+        bad += 1
+    if bad:
+        return 1
+    print(f'{sum(g[2] for g in SUITE)} seeds in {len(SUITE)} groups, {len(ps)} seed parts')
+    print('thread_fuzz parts OK', flush=True)
+    return 0
+
+
+def suite(ironc, outdir, jobs, which):
+    """Runs the parts listed in `which` (0 is the stored cases)."""
+    bad = 0
+    ps = parts()
+    for k in which:
+        if k == 0:
+            bad += cases(ironc, outdir) + cases(ironc, outdir, True)
+        else:
+            for g in ps[k - 1]:
+                bad += run_group(ironc, outdir, g, jobs)
+    return 1 if bad else 0
+
+
 def main(argv):
     if '--takes' in argv:
         os.environ['THREAD_FUZZ_TAKES'] = '1'
@@ -2276,6 +2435,8 @@ def main(argv):
                         unfollowed, places, parallel)
         print(tm.render(prog.like(split='--single' not in argv))[0])
         return 0
+    if len(argv) >= 2 and argv[1] == 'parts':
+        return check_parts(int(argv[2]) if len(argv) >= 3 else None)
     if len(argv) < 4:
         print(__doc__)
         return 2
@@ -2284,108 +2445,17 @@ def main(argv):
     if mode == 'cases':
         return 1 if cases(ironc, outdir) + cases(ironc, outdir, True) else 0
     if mode == 'suite':
-        bad = cases(ironc, outdir) + cases(ironc, outdir, True)
-        for h, k, last in ((False, False, 400), (True, False, 400), (False, True, 200),
-                           (True, True, 200)):
-            _, tot = run(ironc, outdir, range(1, last + 1), jobs, handles=h, closures=k)
-            if tot.get('MISSED') or tot.get('ELIDE') or tot.get('loose') or tot.get('other', 0) > 20:
-                bad += 1
-        for h, b, d in ((False, False, False), (True, False, False), (False, True, False),
-                        (True, True, False), (False, True, True), (True, True, True)):
-            _, tot = run(ironc, outdir, range(1, 201), jobs, handles=h, globals_=True, blocks=b,
-                         deep=d)
-            if (tot.get('MISSED') or tot.get('ELIDE') or tot.get('SPLIT') or tot.get('loose') or
-                    tot.get('other', 0) > 20):
-                bad += 1
-        for h in (False, True):
-            _, tot = run(ironc, outdir, range(1, 201), jobs, handles=h, values=True)
-            if (tot.get('MISSED') or tot.get('ELIDE') or tot.get('SPLIT') or tot.get('loose') or
-                    tot.get('other', 0) > 20):
-                bad += 1
-        for h in (False, True):
-            _, tot = run(ironc, outdir, range(1, 201), jobs, handles=h, unfollowed=True)
-            if (tot.get('MISSED') or tot.get('ELIDE') or tot.get('SPLIT') or tot.get('loose') or
-                    tot.get('other', 0) > 20):
-                bad += 1
-        for h, k in ((False, False), (True, False), (False, True)):
-            _, tot = run(ironc, outdir, range(1, 401), jobs, handles=h, closures=k, objects=True)
-            if tot.get('MISSED') or tot.get('ELIDE') or tot.get('loose') or tot.get('other', 0) > 20:
-                bad += 1
-        os.environ['THREAD_FUZZ_TAKES'] = '1'
-        for k, last in ((False, 200), (True, 100)):
-            _, tot = run(ironc, outdir, range(1, last + 1), jobs, closures=k)
-            if tot.get('MISSED') or tot.get('ELIDE') or tot.get('loose') or tot.get('other', 0) > 20:
-                bad += 1
-        del os.environ['THREAD_FUZZ_TAKES']
-        os.environ['THREAD_FUZZ_PROMISED'] = '1'
-        for h in (False, True):
-            _, tot = run(ironc, outdir, range(1, 201), jobs, handles=h)
-            if (tot.get('MISSED') or tot.get('ELIDE') or tot.get('SPLIT') or tot.get('loose') or
-                    tot.get('other', 0) > 20):
-                bad += 1
-        del os.environ['THREAD_FUZZ_PROMISED']
-        for h in (False, True):
-            _, tot = run(ironc, outdir, range(1, 401), jobs, handles=h, places=True)
-            if tot.get('MISSED') or tot.get('ELIDE') or tot.get('loose') or tot.get('other', 0) > 20:
-                bad += 1
-        for h in (False, True):
-            _, tot = run(ironc, outdir, range(1, 301), jobs, handles=h, parallel=True)
-            if tot.get('MISSED') or tot.get('ELIDE') or tot.get('loose') or tot.get('other', 0) > 20:
-                bad += 1
-        os.environ['THREAD_FUZZ_ELEMENTS'] = '1'
-        for h, f in ((False, False), (False, True), (True, True)):
-            _, tot = run(ironc, outdir, range(1, 301), jobs, handles=h, parallel=f)
-            if tot.get('MISSED') or tot.get('ELIDE') or tot.get('loose') or tot.get('other', 0) > 20:
-                bad += 1
-        # #2305: the loop in a function given one list under two names.
-        os.environ['THREAD_FUZZ_TWINS'] = '1'
-        for f, d in ((False, False), (True, False), (True, True)):
-            if d:
-                os.environ['THREAD_FUZZ_DEFAULT'] = '1'
-            _, tot = run(ironc, outdir, range(1, 301), jobs, parallel=f)
-            if (tot.get('MISSED') or tot.get('ELIDE') or (not d and tot.get('loose')) or
-                    tot.get('other', 0) > 20):
-                bad += 1
-        del os.environ['THREAD_FUZZ_DEFAULT']
-        del os.environ['THREAD_FUZZ_TWINS']
-        del os.environ['THREAD_FUZZ_ELEMENTS']
-        # #2323: views of those lists, marked and not.
-        os.environ['THREAD_FUZZ_VIEWS'] = '1'
-        for f, d in ((False, False), (True, False), (True, True)):
-            if d:
-                os.environ['THREAD_FUZZ_DEFAULT'] = '1'
-            _, tot = run(ironc, outdir, range(1, 301), jobs, parallel=f)
-            if (tot.get('MISSED') or tot.get('ELIDE') or (not d and tot.get('loose')) or
-                    tot.get('other', 0) > 20):
-                bad += 1
-        del os.environ['THREAD_FUZZ_DEFAULT']
-        del os.environ['THREAD_FUZZ_VIEWS']
-        # #2216: the same programs with no marker and no `--borrow-check`.
-        os.environ['THREAD_FUZZ_DEFAULT'] = '1'
-        for h in (False, True):
-            _, tot = run(ironc, outdir, range(1, 301), jobs, handles=h, parallel=True)
-            if tot.get('MISSED') or tot.get('ELIDE') or tot.get('other', 0) > 20:
-                bad += 1
-        del os.environ['THREAD_FUZZ_DEFAULT']
-        # #2214: new objects made by a function.
-        os.environ['THREAD_FUZZ_MADE'] = '1'
-        for p in (False, True):
-            _, tot = run(ironc, outdir, range(1, 301), jobs, parallel=p)
-            if tot.get('MISSED') or tot.get('ELIDE') or tot.get('loose') or tot.get('other', 0) > 20:
-                bad += 1
-        del os.environ['THREAD_FUZZ_MADE']
-        # #2301: the loop in a lambda or in a task, marked and not.
-        os.environ['THREAD_FUZZ_WRAPPED'] = '1'
-        for d in (False, True):
-            if d:
-                os.environ['THREAD_FUZZ_DEFAULT'] = '1'
-            _, tot = run(ironc, outdir, range(1, 301), jobs, parallel=True)
-            if (tot.get('MISSED') or tot.get('ELIDE') or (not d and tot.get('loose')) or
-                    tot.get('other', 0) > 20):
-                bad += 1
-        del os.environ['THREAD_FUZZ_DEFAULT']
-        del os.environ['THREAD_FUZZ_WRAPPED']
-        return 1 if bad else 0
+        part = next((argv[i + 1] for i, a in enumerate(argv[:-1]) if a == '--part'), None)
+        if part is None:
+            return suite(ironc, outdir, jobs, range(len(parts()) + 1))
+        k, n = (int(x) for x in part.split('/'))
+        count = len(parts())
+        if n != count or not 0 <= k <= n:
+            print(f'thread_fuzz: --part {part} does not match the suite, which has {count} seed '
+                  f'parts (0 is the stored cases, 1 to {count} the seeds): '
+                  f'raise IRON_THREAD_FUZZ_PARTS in CMakeLists.txt to {count}', flush=True)
+            return 2
+        return suite(ironc, outdir, jobs, [k])
     if mode == 'run':
         first, count = int(argv[4]), int(argv[5])
         _, tot = run(ironc, outdir, range(first, first + count), jobs, '--reduce' in argv,

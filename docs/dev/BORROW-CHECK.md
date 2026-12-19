@@ -1152,7 +1152,7 @@ check still catches it. The gaps are listed below and in the manual
 | `tests/compile_fail/borrow/structural_for_val_*`, `structural_callee_for_val_*`, `structural_callee_for_wrapped_parameter`, `structural_for_named_function_in_callee`, `thread_val_*`, `thread_named_function_argument`; `borrow_accept/review_function_value_near_misses`, `thread_function_value_near_misses` | a function value the code can see (#1763): the reduced programs of each shape, rejected in the three modes, and the near misses, which run to their end (the thread one under the thread sanitizer) |
 | `tests/compile_fail/borrow/thread_promise_*` (19), `tests/integration/thread_promise/reject_*` (2), `tests/integration/thread_promise.sh` (`test_thread_promise`); `borrow_accept/thread_promise_near_misses`; `thread_fuzz.py --promised` | what a `threadsafe func` does (#2175): each place a named function or a lambda is made one, rejected with one `E0380` in the three modes (the two whose value is made in unmarked code: with the checker on), and the 17 of them that a second thread runs report a data race under the thread sanitizer when built with the rule off; the same places with functions that use an atomic, a `Mutex`, a channel or a global nobody writes, accepted and clean under the thread sanitizer; the generated programs against the model |
 | `tests/compile_fail/borrow/thread_unfollowed_*` (15), `stdlib/list_method_calls_function`; `borrow_accept/thread_unfollowed_near_misses`; `thread_fuzz.py --unfollowed` | a function value a task cannot follow (#1763): each place such a value is read from and each way it is run, rejected in the three modes (each races under the thread sanitizer when built by the compiler before the rule); the same calls through `threadsafe func` values, and a plain value a task only hands on, accepted and clean under the thread sanitizer; the generated programs against the model |
-| `thread_fuzz.py --values` (in `thread_fuzz`), `prog_fuzz_borrow_values` | the generated programs of the same rule: uses of globals by tasks through function values against the model, and lists changed under a loop through one, with near misses that must be accepted |
+| `thread_fuzz.py --values` (in the `thread_fuzz_*` parts), `prog_fuzz_borrow_values` | the generated programs of the same rule: uses of globals by tasks through function values against the model, and lists changed under a loop through one, with near misses that must be accepted |
 | `prog_fuzz_borrow_ifacepay` | the generated programs of #2124: a pointer a method returns into the value of an interface place (a local, a field, an element, an object on the heap, a global, a `var` parameter), read after the place takes another value by an assignment, a callee, a function value, a method of an inline array or a later operand, with near misses that must be accepted; every program is built and run |
 | `tests/fuzz/stub_changes_fuzz.py` (`stub_changes_fuzz`, `stub_changes_fuzz_far`) | generated libraries and consumers (#1635): each consumer function has the same verdict against the stub and against the library's source; `--far` adds, on a random stream of its own, generic implementors, default methods and blocks of private types; `--globals` (`stub_changes_fuzz_globals`, #1612) adds, on another stream, `pub` globals of the library that its functions change and consumer functions that hold a place under one as an operand (same verdict from both builds) or loop over one (the stub build may reject what the source build accepts, never the reverse) |
 | `tests/integration/stub_globals.sh` | the globals of a library in a consumer of its stub (#1612): read, written, initialized before the program's and dropped after them, the same output as with the library's source; B3 and B7 over them with the verdict of the source build, and the one known over-rejection (a function that only writes an element of a list the consumer loops over) |
@@ -1664,8 +1664,14 @@ as the model states it:
 | `strict` | rejected with no race where `verdict` accepts: the checker rejects more than the manual says | listed |
 | `SPLIT` | with `--globals`: the program whose globals are declared by destructuring is not answered as the same program with one declaration for each global | fails |
 
-`thread_fuzz` (the stored cases and seeds 1 to 400) runs in every suite,
-and the `threads` job of `fuzz.yml` runs 40,000 new programs a night and
+The fixed seeds of every writing and the stored cases run in every suite
+as the tests `thread_fuzz_0` (the stored cases) to `thread_fuzz_6`, each
+a part of at most 2000 seeds of the table `SUITE` in `thread_fuzz.py`, so
+that a part stays within its time limit on the sanitized macOS job
+(#2452). A new group of seeds goes at the end of `SUITE`; when that needs
+one more part, `thread_fuzz_parts` (in the quick subset) fails and names
+the count to raise in `CMakeLists.txt`. The `threads` job of `fuzz.yml`
+runs 40,000 new programs a night and
 reduces what it finds. The generator's shapes: accesses beside one task
 or two, tasks in loops with bindings declared again on each turn and
 awaits that are skipped, tasks started by tasks (awaited, named or
