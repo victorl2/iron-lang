@@ -2728,6 +2728,132 @@ static void keep_for_round(HIR_to_LIR_Ctx *ctx, IronHIR_VarId vid, IronLIR_Value
     }
 }
 
+/* ── The guard of a loop over an array of fixed size or a bounded vector ──
+ * (#2398) Such a loop reads every element out of a copy of the array it
+ * took when it started, and the copy owns nothing (#2136). An object with
+ * a `drop` block that lies in the bytes of an element has one owner, the
+ * array: replaced there by code the loop runs, its block ran and a round
+ * went on to read the object, the round of that element or a later one.
+ * No keep can stand in for it (a second owner would run the block
+ * twice), so the elements are guarded where they lie, as the element of a
+ * round over a list is (keep_for_round, #2382), and releasing such an
+ * object there stops the program before its block runs:
+ *
+ *   `$loop_guard(array, span)` when the loop starts: every element the
+ *       copy has (iron_lent_guard_span); `span` is a slot of the loop;
+ *   `$loop_guard_take(key)` and `$loop_guard_skip(span, index, key)` when
+ *       a round starts: the element of the round leaves the guard of the
+ *       loop and is guarded under `key`, a slot of the round, until the
+ *       round is done with its variable;
+ *   `$loop_unguard(slot)` ends either.
+ *
+ * So an element is guarded from the start of the loop until its own round
+ * has read its variable for the last time, and one whose round is over
+ * may be replaced. The guard of the round is a keep like any other
+ * (`$loop_guard_take` is its start): its end is settled by
+ * iron_lir_settle_round_ends, and it is taken out where nothing between
+ * its start and its ends may change a place that is not a local of the
+ * function (iron_lir_prune_round_keeps), which leaves
+ * `$loop_guard_skip(span, index)`: the element leaves the guard of the
+ * loop and is guarded no longer. The guard of the loop is a keep as well,
+ * from before the first round to every way out of the loop, and goes the
+ * same way with its skips when the loop runs nothing of the kind.
+ *
+ * Not guarded: a loop over a temporary, which the loop owns; over a part
+ * of a `val` of the function that nothing else can reach (as for
+ * keep_for_round); over an array whose elements hold no such object
+ * (round_drop_part; what else an element owns is still read after it was
+ * released, #2136). */
+static bool loop_guard_wanted(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *source) {
+    Iron_Type *lt = source ? source->type : NULL;
+    if (!lt || lt->kind != IRON_TYPE_ARRAY || lt->array.size < 0 || !lt->array.elem ||
+        !iron_hir_expr_is_place(source) || !round_drop_part(ctx, lt->array.elem, 0))
+        return false;
+    IronHIR_VarId private_var = IRON_HIR_VAR_INVALID;
+    if (place_is_private(ctx, source, &private_var) &&
+        !ctx->hir->name_table[private_var].is_mutable) {
+        ptrdiff_t ai = hmgeti(ctx->var_alloca_map, private_var);
+        ptrdiff_t vi = hmgeti(ctx->val_binding_map, private_var);
+        IronLIR_ValueId def = ai >= 0 ? ctx->var_alloca_map[ai].value
+                            : vi >= 0 ? ctx->val_binding_map[vi].value : IRON_LIR_VALUE_INVALID;
+        if (def != IRON_LIR_VALUE_INVALID &&
+            def > (IronLIR_ValueId)(2 * ctx->current_func->param_count))
+            return false;
+    }
+    return true;
+}
+
+/* Mark the instructions `blk` got since `from`, and the slots made in the
+ * entry block since `first`, as the start of a new keep; its number. */
+static int round_keep_mark(HIR_to_LIR_Ctx *ctx, IronLIR_Block *blk, int from, IronLIR_ValueId first) {
+    int id = ++ctx->round_keeps;
+    for (int i = from; i < blk->instr_count; i++) blk->instrs[i]->round_keep = id;
+    IronLIR_Block *entry = ctx->entry_block;
+    for (int i = 0; entry && entry != blk && i < entry->instr_count; i++)
+        if (entry->instrs[i]->kind == IRON_LIR_ALLOCA && entry->instrs[i]->id >= first)
+            entry->instrs[i]->round_keep = id;
+    return id;
+}
+
+/* The guard of the loop, written where the loop took its copy `array`.
+ * Returns the slot that names it, and opens the scope it ends on. */
+static IronLIR_ValueId loop_guard_start(HIR_to_LIR_Ctx *ctx, IronLIR_ValueId array, Iron_Span span) {
+    if (array == IRON_LIR_VALUE_INVALID || !ctx->current_block || block_is_terminated(ctx->current_block))
+        return IRON_LIR_VALUE_INVALID;
+    IronLIR_Func *fn = ctx->current_func;
+    IronLIR_Block *blk = ctx->current_block;
+    int from = blk->instr_count;
+    IronLIR_ValueId first = fn->next_value_id;
+    IronLIR_Instr *gref = iron_lir_func_ref(fn, blk, "$loop_guard", NULL, span);
+    if (!gref) return IRON_LIR_VALUE_INVALID;
+    IronLIR_ValueId gkey = emit_alloca_in_entry(ctx, iron_type_make_primitive(IRON_TYPE_BOOL),
+                                                "__loop_guard", span);
+    IronLIR_ValueId gargs[2] = { array, gkey };
+    iron_lir_call(fn, blk, NULL, gref->id, gargs, 2, NULL, span);
+    int id = round_keep_mark(ctx, blk, from, first);
+    push_defer_scope(ctx);
+    IronLIR_DropEntry de = {0};
+    de.alloca_id = gkey;
+    de.scope_leave = DROP_ENTRY_ROUND_END;
+    de.round_glue = "$loop_unguard";
+    de.round_id = id;
+    arrput(ctx->drop_stacks[ctx->defer_depth - 1], de);
+    return gkey;
+}
+
+/* The guard of the round that reads the element `index` of a loop whose
+ * guard is `gkey`; first on the round's scope. */
+static void loop_guard_round(HIR_to_LIR_Ctx *ctx, IronLIR_ValueId gkey, IronLIR_ValueId index,
+                             Iron_Span span) {
+    if (!ctx->current_block || block_is_terminated(ctx->current_block) || ctx->defer_depth <= 0) return;
+    IronLIR_Func *fn = ctx->current_func;
+    IronLIR_Block *blk = ctx->current_block;
+    int from = blk->instr_count;
+    IronLIR_ValueId first = fn->next_value_id;
+    IronLIR_Instr *tref = iron_lir_func_ref(fn, blk, "$loop_guard_take", NULL, span);
+    if (!tref) return;
+    IronLIR_ValueId akey = emit_alloca_in_entry(ctx, iron_type_make_primitive(IRON_TYPE_BOOL),
+                                                "__round_guard", span);
+    IronLIR_ValueId targs[1] = { akey };
+    iron_lir_call(fn, blk, NULL, tref->id, targs, 1, NULL, span);
+    int id = round_keep_mark(ctx, blk, from, first);
+    ctx->round_made = id;
+    /* Not a part of the keep: it stays, without its key, when the keep is
+     * taken out. After the start, so that the round before does not reach
+     * it as a read of the slot. */
+    IronLIR_Instr *sref = iron_lir_func_ref(fn, blk, "$loop_guard_skip", NULL, span);
+    if (sref) {
+        IronLIR_ValueId sargs[3] = { gkey, index, akey };
+        iron_lir_call(fn, blk, NULL, sref->id, sargs, 3, NULL, span);
+    }
+    IronLIR_DropEntry de = {0};
+    de.alloca_id = akey;
+    de.scope_leave = DROP_ENTRY_ROUND_END;
+    de.round_glue = "$loop_unguard";
+    de.round_id = id;
+    arrput(ctx->drop_stacks[ctx->defer_depth - 1], de);
+}
+
 /* ── Operands given by address (#2008) ───────────────────────────────────
  * A `var` argument and the receiver of a method that changes it are given
  * to the callee as the address of the place. The place is found when the
@@ -9864,6 +9990,19 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                 }
             }
         }
+        /* A loop over an array of fixed size or a bounded vector guards
+         * the elements it has not finished reading against the release
+         * of an object with a `drop` block (#2398). Not the loop a list
+         * stage is lowered to (#2266). */
+        bool stage_loop = ctx->stage_operand && ctx->stage_operand->kind == IRON_HIR_EXPR_IDENT &&
+                          ctx->stage_operand->ident.var_id == stmt->for_loop.var_id;
+        int guard_scope_depth = 0;
+        IronLIR_ValueId loop_gkey = IRON_LIR_VALUE_INVALID;
+        if (!blocks && !stage_loop && iter_scope_depth == 0 && arrlen(iter_temps) == 0 &&
+            pin_scope_depth == 0 && loop_guard_wanted(ctx, source)) {
+            loop_gkey = loop_guard_start(ctx, iterable_val, span);
+            if (loop_gkey != IRON_LIR_VALUE_INVALID) guard_scope_depth = ctx->defer_depth;
+        }
         /* The loop variable borrows each element from the list: returning
          * it hands the caller a copy instead of moving the slot. */
         hmput(ctx->loop_vars, stmt->for_loop.var_id, 1);
@@ -10030,8 +10169,8 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
         /* Not the loop a list stage is lowered to (#2266): its variable is
          * read once, as the operand of the call of the stage's function,
          * and is kept there for that call. */
-        bool stage_loop = ctx->stage_operand && ctx->stage_operand->kind == IRON_HIR_EXPR_IDENT &&
-                          ctx->stage_operand->ident.var_id == stmt->for_loop.var_id;
+        if (loop_gkey != IRON_LIR_VALUE_INVALID)
+            loop_guard_round(ctx, loop_gkey, idx_body, span);
         if (!blocks && !keep_round && !stage_loop && iter_scope_depth == 0 && arrlen(iter_temps) == 0 &&
             source && source->type &&
             (iter_is_view || (source->type->kind == IRON_TYPE_ARRAY && source->type->array.size < 0 &&
@@ -10096,6 +10235,10 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
         release_owned_temps(ctx, &iter_temps, span);
         if (iter_scope_depth > 0) {
             emit_scope_defers(ctx, iter_scope_depth - 1, span);
+            pop_defer_scope(ctx);
+        }
+        if (guard_scope_depth > 0) {
+            emit_scope_defers(ctx, guard_scope_depth - 1, span);
             pop_defer_scope(ctx);
         }
         if (pin_scope_depth > 0) {

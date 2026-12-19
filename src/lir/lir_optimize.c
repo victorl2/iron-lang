@@ -7872,6 +7872,10 @@ static bool iter_instr_may_change_list(IronLIR_Module *module, IronLIR_Func *fn,
         if (cname && !in->call.func_decl &&
             (strcmp(cname, "$round_guard") == 0 || strcmp(cname, "$round_unguard") == 0))
             return false;
+        /* The same for the guard of a loop over an array of fixed size or
+         * a bounded vector and of its rounds (#2398). */
+        if (cname && !in->call.func_decl && strncmp(cname, "$loop_guard", 11) == 0) return false;
+        if (cname && !in->call.func_decl && strcmp(cname, "$loop_unguard") == 0) return false;
         IronLIR_Func *cf = gencheck_find_func(module, cname);
         if (!cf || cf->is_extern || cf->block_count == 0) {
             /* Printing changes no list; every other runtime function, glue
@@ -8688,6 +8692,16 @@ void iron_lir_settle_round_ends(IronLIR_Module *module) {
     }
 }
 
+/* `$loop_guard_skip(span, index[, key])`, which a round of a loop over an
+ * array of fixed size or a bounded vector starts with (hir_to_lir.c,
+ * loop_guard_round, #2398). It names the slot of the guard of the loop
+ * and that of the guard of the round without being a part of either. */
+static bool loop_guard_skip(IronLIR_Func *fn, IronLIR_Instr *in) {
+    if (in->kind != IRON_LIR_CALL || in->call.func_decl || in->call.arg_count < 2) return false;
+    const char *n = call_callee_name(fn, in);
+    return n && strcmp(n, "$loop_guard_skip") == 0;
+}
+
 void iron_lir_prune_round_keeps(IronLIR_Module *module) {
     if (!module) return;
     IronLIR_SharedChangeEntry *shared = NULL;
@@ -8788,6 +8802,8 @@ void iron_lir_prune_round_keeps(IronLIR_Module *module) {
                 for (int ii = 0; ii < fn->blocks[bi]->instr_count && !may; ii++) {
                     IronLIR_Instr *in = fn->blocks[bi]->instrs[ii];
                     if (in->round_keep == id || in->round_keep == -id) continue;
+                    /* (it goes, or loses its key, with the keep: below) */
+                    if (loop_guard_skip(fn, in)) continue;
                     IronLIR_Operands operands = iron_lir_operands(in);
                     IronLIR_ValueId op;
                     while (iron_lir_next_operand(&operands, &op))
@@ -8801,12 +8817,32 @@ void iron_lir_prune_round_keeps(IronLIR_Module *module) {
         }
         hmfree(starts);
         if (hmlen(dead) > 0) {
+            /* What the keeps that go made: the slot of a guard of a loop
+             * over an array of fixed size or a bounded vector, or of the
+             * guard of one of its rounds (#2398). */
+            struct { IronLIR_ValueId key; bool value; } *unmade = NULL;
+            for (int bi = 0; bi < fn->block_count; bi++)
+                for (int ii = 0; ii < fn->blocks[bi]->instr_count; ii++) {
+                    IronLIR_Instr *in = fn->blocks[bi]->instrs[ii];
+                    if (in->round_keep != 0 && hmgeti(dead, in->round_keep) >= 0 &&
+                        in->id != IRON_LIR_VALUE_INVALID)
+                        hmput(unmade, in->id, true);
+                }
             for (int bi = 0; bi < fn->block_count; bi++) {
                 IronLIR_Block *blk = fn->blocks[bi];
                 int n = 0;
                 for (int ii = 0; ii < blk->instr_count; ii++) {
                     IronLIR_Instr *in = blk->instrs[ii];
                     if (in->round_keep != 0 && hmgeti(dead, in->round_keep) >= 0) continue;
+                    if (loop_guard_skip(fn, in)) {
+                        /* `$loop_guard_skip(span, index[, key])`: without
+                         * the guard of the loop there is nothing to take
+                         * an element out of; without the guard of the
+                         * round the element is guarded no longer. */
+                        if (hmgeti(unmade, in->call.args[0]) >= 0) continue;
+                        if (in->call.arg_count == 3 && hmgeti(unmade, in->call.args[2]) >= 0)
+                            in->call.arg_count = 2;
+                    }
                     blk->instrs[n++] = in;
                 }
                 if (n != blk->instr_count) {
@@ -8814,6 +8850,7 @@ void iron_lir_prune_round_keeps(IronLIR_Module *module) {
                     blk->instr_count = n;
                 }
             }
+            hmfree(unmade);
             round_drop_empty_edges(fn);
         }
         hmfree(dead);

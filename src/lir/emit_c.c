@@ -2723,6 +2723,29 @@ static void emit_note_view_places(EmitCtx *ctx, IronLIR_Func *fn) {
     }
 }
 
+/* The `$loop_guard(array, span)` call of `fn` that `slot` belongs to
+ * (hir_to_lir.c, loop_guard_start, #2398): `slot` is its span, or the key
+ * a `$loop_guard_skip(span, index, key)` gives a round. NULL: none. */
+static IronLIR_Instr *emit_loop_guard_of(IronLIR_Func *fn, IronLIR_ValueId slot) {
+    for (int pass = 0; pass < 2; pass++)
+        for (int bi = 0; bi < fn->block_count; bi++) {
+            IronLIR_Block *blk = fn->blocks[bi];
+            for (int ii = 0; ii < blk->instr_count; ii++) {
+                IronLIR_Instr *in = blk->instrs[ii];
+                if (in->kind != IRON_LIR_CALL || in->call.func_decl) continue;
+                IronLIR_Instr *ref = emit_def_instr(fn, in->call.func_ptr);
+                if (!ref || ref->kind != IRON_LIR_FUNC_REF || !ref->func_ref.func_name) continue;
+                if (pass == 0 && in->call.arg_count == 2 && in->call.args[1] == slot &&
+                    strcmp(ref->func_ref.func_name, "$loop_guard") == 0)
+                    return in;
+                if (pass == 1 && in->call.arg_count == 3 && in->call.args[2] == slot &&
+                    strcmp(ref->func_ref.func_name, "$loop_guard_skip") == 0)
+                    return emit_loop_guard_of(fn, in->call.args[0]);
+            }
+        }
+    return NULL;
+}
+
 /* The slot that names a round of a `for` loop (`$round_hold(element, key, variable)`,
  * #2218) is not written out where the hold is not: for an interface whose
  * list elements no code of the program assigns. Called after
@@ -7723,6 +7746,69 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     }
                 }
                 if (!gt || !emit_type_drop_part(ctx, gt)) break;
+                emit_indent(sb, ind);
+                iron_strbuf_appendf(sb, "IRON_LENT_UNGUARD(");
+                emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
+                iron_strbuf_appendf(sb, ");\n");
+                break;
+            }
+            if (gname && strncmp(gname, "$loop_guard", 11) == 0) {
+                /* The guard of a loop over an array of fixed size or a
+                 * bounded vector, which reads a copy of the array, and of
+                 * its rounds (hir_to_lir.c, loop_guard_start, #2398):
+                 * an object with a `drop` block in an element the loop
+                 * has not finished reading is not released where the
+                 * array lies. Nothing is written for elements without
+                 * such a part. */
+                const char *what = gname + 11;
+                if (strcmp(what, "_take") == 0) break;   /* the start of the round's keep */
+                bool skip = strcmp(what, "_skip") == 0;
+                IronLIR_Instr *start = skip ? emit_loop_guard_of(fn, instr->call.args[0]) : instr;
+                Iron_Type *lt = start && start->call.arg_count == 2
+                                ? emit_get_value_type(fn, start->call.args[0]) : NULL;
+                IronLIR_Instr *kin = start ? emit_def_instr(fn, start->call.args[1]) : NULL;
+                if ((!skip && what[0]) || !lt || lt->kind != IRON_TYPE_ARRAY || lt->array.size < 0 ||
+                    !lt->array.elem || !kin || kin->kind != IRON_LIR_ALLOCA ||
+                    (skip ? instr->call.arg_count < 2 || instr->call.arg_count > 3
+                          : !emit_vid_is_storage_path(fn, instr->call.args[0]))) {
+                    /* A guard that silently does nothing is a `drop` block
+                     * run under the loop: the build fails here. */
+                    emit_indent(sb, ind);
+                    iron_strbuf_appendf(sb, "#error \"loop guard without its array or its slot\"\n");
+                    break;
+                }
+                if (!emit_type_drop_part(ctx, lt->array.elem)) break;
+                emit_indent(sb, ind);
+                if (skip) {
+                    iron_strbuf_appendf(sb, "IRON_LENT_GUARD_SPAN_NEXT(");
+                    emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
+                    iron_strbuf_appendf(sb, ", ");
+                    emit_expr_to_buf(sb, instr->call.args[1], fn, ctx, ctx->current_block_id, 0);
+                    iron_strbuf_appendf(sb, ", ");
+                    if (instr->call.arg_count == 3)
+                        emit_receiver_addr(sb, fn, ctx, instr->call.args[2], ctx->current_block_id);
+                    else
+                        iron_strbuf_appendf(sb, "NULL");
+                    iron_strbuf_appendf(sb, ");\n");
+                    break;
+                }
+                const char *ltc = emit_type_to_c(lt, ctx);
+                iron_strbuf_appendf(sb, "{ %s *_lg = (%s *)", ltc, ltc);
+                emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
+                iron_strbuf_appendf(sb, "; iron_lent_guard_span((const void *)");
+                emit_receiver_addr(sb, fn, ctx, instr->call.args[1], ctx->current_block_id);
+                iron_strbuf_appendf(sb, ", (const void *)_lg->data, sizeof(_lg->data[0]), "
+                                        "(size_t)_lg->len); }\n");
+                break;
+            }
+            if (gname && strcmp(gname, "$loop_unguard") == 0 && instr->call.arg_count == 1) {
+                /* The end of the guard of such a loop, or of one of its
+                 * rounds: nothing where the guard wrote nothing. */
+                IronLIR_Instr *start = emit_loop_guard_of(fn, instr->call.args[0]);
+                Iron_Type *lt = start ? emit_get_value_type(fn, start->call.args[0]) : NULL;
+                if (lt && lt->kind == IRON_TYPE_ARRAY && lt->array.elem &&
+                    !emit_type_drop_part(ctx, lt->array.elem))
+                    break;
                 emit_indent(sb, ind);
                 iron_strbuf_appendf(sb, "IRON_LENT_UNGUARD(");
                 emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
