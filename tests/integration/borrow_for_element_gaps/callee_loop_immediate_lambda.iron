@@ -1,0 +1,23 @@
+-- B3 (#2372), not followed: a lambda that calls the function it was given, called where it is
+-- written, in a loop over a view: the callee of such a call is a value. Accepted, and the loop
+-- reads an element the function took off the list.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object P {
+    var name: String
+    init(i: Int) { self.name = name(i) }
+}
+var g: [P] = [P(1), P(2)]
+func pop() { g.pop() }
+func each(v: View[P], f: func() -> Void) {
+    for s in v {
+        f()
+        println(s.name.upper())
+    }
+}
+func relay(v: View[P], f: func() -> Void) {
+    for s in v {
+        (func() { f() })()
+        println(s.name.upper())
+    }
+}
+func main() { relay(g.view(), pop) }

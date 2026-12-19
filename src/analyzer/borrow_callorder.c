@@ -111,28 +111,53 @@ static void add_then_uses(Order *x, int slot, uint64_t used) {
     x->changed = true;
 }
 
+/* The declaration a call runs, whose summary says what it does with the
+ * functions it is given: a function, a method, the function a `val` is
+ * bound to, or the `init` of the type the call constructs, which runs what
+ * it is given as a function does (#2372). `first` is the index in its
+ * params[] of the parameter the first argument is given for. */
+static const Iron_Node *runner_of(const Iron_BorrowSummaries *table, const Iron_Node *n,
+                                  Iron_Node ***args, int *argc, int *first) {
+    *first = 0;
+    if (n->kind == IRON_NODE_CALL) {
+        *args = ((const Iron_CallExpr *)n)->args;
+        *argc = ((const Iron_CallExpr *)n)->arg_count;
+    } else if (n->kind == IRON_NODE_METHOD_CALL) {
+        *args = ((const Iron_MethodCallExpr *)n)->args;
+        *argc = ((const Iron_MethodCallExpr *)n)->arg_count;
+    } else if (n->kind == IRON_NODE_CONSTRUCT) {
+        *args = ((const Iron_ConstructExpr *)n)->args;
+        *argc = ((const Iron_ConstructExpr *)n)->arg_count;
+    } else {
+        return NULL;
+    }
+    const Iron_Node *decl = iron_borrow_callee_of(table, n);
+    if (!decl && n->kind != IRON_NODE_CONSTRUCT) decl = iron_borrow_bound_callee(n);
+    if (!decl && n->kind != IRON_NODE_METHOD_CALL) {
+        decl = iron_borrow_call_target(table, n);
+        if (!decl || decl->kind != IRON_NODE_METHOD_DECL) return NULL;
+        const Iron_MethodDecl *md = (const Iron_MethodDecl *)decl;
+        *first = iron_method_recv_count(md);
+        return md->param_count - *first == *argc ? decl : NULL;
+    }
+    if (!decl) return NULL;
+    if (n->kind == IRON_NODE_METHOD_CALL && decl->kind == IRON_NODE_METHOD_DECL) {
+        *first = ((const Iron_MethodDecl *)decl)->param_count - *argc;
+        if (*first < 0) return NULL;
+    }
+    return decl;
+}
+
 /* A call that hands one of the function's parameters on to a callee that
  * calls it: the parameter is called during this call, and what the callee
  * uses after calling it is used after it, through the arguments the
  * callee is given for those slots. */
 static void relay(Order *x, Iron_Flow *f, uint64_t *called, const Iron_Node *n) {
-    const Iron_Node *decl = iron_borrow_callee_of(x->table, n);
-    if (!decl) decl = iron_borrow_bound_callee(n);
-    if (!decl) return;
-    const Iron_BorrowSummary *cs = iron_borrow_summary_of(x->table, decl);
-    if (!cs) return;
     Iron_Node **args;
-    int argc, first = 0;
-    if (n->kind == IRON_NODE_CALL) {
-        args = ((const Iron_CallExpr *)n)->args;
-        argc = ((const Iron_CallExpr *)n)->arg_count;
-    } else {
-        args = ((const Iron_MethodCallExpr *)n)->args;
-        argc = ((const Iron_MethodCallExpr *)n)->arg_count;
-        if (decl->kind == IRON_NODE_METHOD_DECL)
-            first = ((const Iron_MethodDecl *)decl)->param_count - argc;
-        if (first < 0) return;
-    }
+    int argc, first;
+    const Iron_Node *decl = runner_of(x->table, n, &args, &argc, &first);
+    const Iron_BorrowSummary *cs = decl ? iron_borrow_summary_of(x->table, decl) : NULL;
+    if (!cs) return;
     for (int i = 0; i < argc; i++) {
         const Iron_Node *a = args[i];
         int mine = slot_of_function(x, a);
@@ -194,22 +219,11 @@ static void bound_lambda_run(LambdaCalls *k, const Iron_Node *lambda) {
 static void bound_lambdas_at(LambdaCalls *k, const Iron_Node *n) {
     if (n->kind == IRON_NODE_CALL && !((const Iron_CallExpr *)n)->desugared)
         bound_lambda_run(k, iron_borrow_bound_lambda(((const Iron_CallExpr *)n)->callee));
-    const Iron_Node *decl = iron_borrow_callee_of(k->x->table, n);
-    if (!decl) decl = iron_borrow_bound_callee(n);
+    Iron_Node **args;
+    int argc, first;
+    const Iron_Node *decl = runner_of(k->x->table, n, &args, &argc, &first);
     const Iron_BorrowSummary *cs = decl ? iron_borrow_summary_of(k->x->table, decl) : NULL;
     if (!cs) return;
-    Iron_Node **args;
-    int argc, first = 0;
-    if (n->kind == IRON_NODE_CALL) {
-        args = ((const Iron_CallExpr *)n)->args;
-        argc = ((const Iron_CallExpr *)n)->arg_count;
-    } else {
-        args = ((const Iron_MethodCallExpr *)n)->args;
-        argc = ((const Iron_MethodCallExpr *)n)->arg_count;
-        if (decl->kind == IRON_NODE_METHOD_DECL)
-            first = ((const Iron_MethodDecl *)decl)->param_count - argc;
-        if (first < 0) return;
-    }
     for (int i = 0; i < argc; i++) {
         const Iron_Node *l = iron_borrow_bound_lambda(args[i]);
         if (l && iron_borrow_summary_param(cs, iron_borrow_summary_slot(cs, decl, first + i))->calls)
@@ -218,22 +232,11 @@ static void bound_lambdas_at(LambdaCalls *k, const Iron_Node *n) {
 }
 
 static void lambdas_run_at(LambdaCalls *k, const Iron_Node *n) {
-    const Iron_Node *decl = iron_borrow_callee_of(k->x->table, n);
-    if (!decl) decl = iron_borrow_bound_callee(n);
+    Iron_Node **args;
+    int argc, first;
+    const Iron_Node *decl = runner_of(k->x->table, n, &args, &argc, &first);
     const Iron_BorrowSummary *cs = decl ? iron_borrow_summary_of(k->x->table, decl) : NULL;
     if (!cs) return;
-    Iron_Node **args;
-    int argc, first = 0;
-    if (n->kind == IRON_NODE_CALL) {
-        args = ((const Iron_CallExpr *)n)->args;
-        argc = ((const Iron_CallExpr *)n)->arg_count;
-    } else {
-        args = ((const Iron_MethodCallExpr *)n)->args;
-        argc = ((const Iron_MethodCallExpr *)n)->arg_count;
-        if (decl->kind == IRON_NODE_METHOD_DECL)
-            first = ((const Iron_MethodDecl *)decl)->param_count - argc;
-        if (first < 0) return;
-    }
     for (int i = 0; i < argc; i++)
         if (args[i] && args[i]->kind == IRON_NODE_LAMBDA &&
             iron_borrow_summary_param(cs, iron_borrow_summary_slot(cs, decl, first + i))->calls)
@@ -259,7 +262,9 @@ static bool lambda_calls_visit(Iron_Visitor *v, Iron_Node *n) {
         if (slot >= 0 && slot < IRON_BORROW_SUMMARY_MAX_SLOTS) k->mentioned |= (uint64_t)1 << slot;
         return true;
     }
-    if (n->kind != IRON_NODE_CALL && n->kind != IRON_NODE_METHOD_CALL) return true;
+    if (n->kind != IRON_NODE_CALL && n->kind != IRON_NODE_METHOD_CALL &&
+        n->kind != IRON_NODE_CONSTRUCT)
+        return true;
     lambdas_run_at(k, n);
     bound_lambdas_at(k, n);
     if (n->kind == IRON_NODE_CALL) {
@@ -267,22 +272,11 @@ static bool lambda_calls_visit(Iron_Visitor *v, Iron_Node *n) {
         if (callee && callee->kind == IRON_NODE_IDENT) lambda_called(k, slot_of_function(k->x, callee));
     }
     /* Handed on to a callee that calls it. */
-    const Iron_Node *decl = iron_borrow_callee_of(k->x->table, n);
-    if (!decl) decl = iron_borrow_bound_callee(n);
+    Iron_Node **args;
+    int argc, first;
+    const Iron_Node *decl = runner_of(k->x->table, n, &args, &argc, &first);
     const Iron_BorrowSummary *cs = decl ? iron_borrow_summary_of(k->x->table, decl) : NULL;
     if (!cs) return true;
-    Iron_Node **args;
-    int argc, first = 0;
-    if (n->kind == IRON_NODE_CALL) {
-        args = ((const Iron_CallExpr *)n)->args;
-        argc = ((const Iron_CallExpr *)n)->arg_count;
-    } else {
-        args = ((const Iron_MethodCallExpr *)n)->args;
-        argc = ((const Iron_MethodCallExpr *)n)->arg_count;
-        if (decl->kind == IRON_NODE_METHOD_DECL)
-            first = ((const Iron_MethodDecl *)decl)->param_count - argc;
-        if (first < 0) return true;
-    }
     for (int i = 0; i < argc; i++) {
         const Iron_Node *a = args[i];
         if (a && a->kind == IRON_NODE_IDENT &&
@@ -312,10 +306,11 @@ static void lambdas_of_call(Order *x, Iron_Flow *f, uint64_t *called, const Iron
 static void order_event(Iron_Flow *f, void *state, Iron_Node *n) {
     Order *x = iron_flow_ctx(f);
     uint64_t *called = state;
-    if (n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL) {
+    if (n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL ||
+        n->kind == IRON_NODE_CONSTRUCT) {
         relay(x, f, called, n);
         lambdas_of_call(x, f, called, n);
-        if (n->kind == IRON_NODE_METHOD_CALL) goto uses;
+        if (n->kind != IRON_NODE_CALL) goto uses;
         const Iron_Node *callee = ((const Iron_CallExpr *)n)->callee;
         int slot = slot_of_function(x, callee);
         if (slot >= 0 && slot < x->s->param_count) set_calls(x, f, called, slot);

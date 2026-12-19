@@ -1,0 +1,23 @@
+-- B3 (#2372), not followed: a lambda that calls the function, made by another function and
+-- handed to the function that loops over a view: the result of a call is a
+-- value nothing shows the function of. Accepted, and the loop
+-- reads an element the function took off the list.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object P {
+    var name: String
+    init(i: Int) { self.name = name(i) }
+}
+var g: [P] = [P(1), P(2)]
+func pop() { g.pop() }
+func each(v: View[P], f: func() -> Void) {
+    for s in v {
+        f()
+        println(s.name.upper())
+    }
+}
+func mk(f: func() -> Void) -> func() -> Void { return func() { f() } }
+func relay(v: View[P], f: func() -> Void) {
+    val k = mk(f)
+    each(v, k)
+}
+func main() { relay(g.view(), pop) }

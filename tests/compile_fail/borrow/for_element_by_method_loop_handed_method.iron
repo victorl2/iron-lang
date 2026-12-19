@@ -1,0 +1,28 @@
+-- B3 (#2372): a method loops over a list of its receiver and hands the
+-- function it is given to a method of another object, which calls it. The
+-- function replaces a part of an element of that list.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object P {
+    var name: String
+    init(i: Int) { self.name = name(i) }
+}
+object Rn {
+    var n: Int
+    init() { self.n = 0 }
+    func run(k: func() -> Void) { k() }
+}
+var rn = Rn()
+object H {
+    var xs: [P]
+    init() { self.xs = [P(1), P(2)] }
+    func over(f: func() -> Void) {
+        for s in self.xs {
+            rn.run(f)
+            println(s.name.upper())
+        }
+    }
+}
+var h = H()
+func change() { h.xs[1].name = name(8) }
+//iron:borrow
+func main() { h.over(change) }

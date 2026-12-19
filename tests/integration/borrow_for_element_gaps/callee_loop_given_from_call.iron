@@ -1,0 +1,18 @@
+-- B3 (#2372), not followed: the function given to the function that loops over a view is the
+-- result of a call. Accepted, and the loop
+-- reads an element the function took off the list.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object P {
+    var name: String
+    init(i: Int) { self.name = name(i) }
+}
+var g: [P] = [P(1), P(2)]
+func pop() { g.pop() }
+func each(v: View[P], f: func() -> Void) {
+    for s in v {
+        f()
+        println(s.name.upper())
+    }
+}
+func pick() -> func() -> Void { return pop }
+func main() { each(g.view(), pick()) }

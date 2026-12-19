@@ -1,0 +1,22 @@
+-- B3 (#2372): a function gives the function that loops over a global list
+-- a lambda bound to a `val` that calls the function it was given. The
+-- function replaces a part of an element of that list.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object P {
+    var name: String
+    init(i: Int) { self.name = name(i) }
+}
+var g: [P] = [P(1), P(2)]
+func change() { g[1].name = name(8) }
+func each(f: func() -> Void) {
+    for s in g {
+        f()
+        println(s.name.upper())
+    }
+}
+func over(f: func() -> Void) {
+    val k = func() { f() }
+    each(k)
+}
+//iron:borrow
+func main() { over(change) }
