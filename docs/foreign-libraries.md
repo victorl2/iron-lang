@@ -41,7 +41,8 @@ A binding has three parts, and each has one job.
 Iron cannot do the adapter's work itself today: it cannot call a function
 pointer it got from `GetProcAddress`, an Iron function value is not a C
 function pointer, and it has no declaration for a packed record or a
-UTF-16 string.
+UTF-16 string.<!-- unreleased --> For the adapter, the runtime header converts
+UTF-16 text (rule 5 below).<!-- /unreleased -->
 
 ## The adapter
 
@@ -81,6 +82,19 @@ convention (section 5.8, "Function values given to C"):
 Keep a handler to these: for any other type the convention is not
 specified. Pass `env` also when it is null.
 
+<!-- unreleased -->
+```c
+/* threadsafe func(Int, Int, Float, String) -> Void */
+typedef void (*Handler)(void *env, int64_t kind, int64_t sequence, double price, Iron_String text);
+
+/* The library's UTF-16 text: `units` code units, no terminator needed. */
+Iron_String s;                         /* an owned copy; the empty string on failure */
+if (!iron_string_from_utf16(&s, text, units)) g_convert_failed++;
+((Handler)(void *)g_handler.fn)(g_handler.env, kind, sequence, price, s);
+iron_string_release(&s);
+```
+<!-- /unreleased -->
+<!-- released:
 ```c
 /* threadsafe func(Int, Int, Float, String) -> Void */
 typedef void (*Handler)(void *env, int64_t kind, int64_t sequence, double price, Iron_String text);
@@ -89,6 +103,7 @@ Iron_String s = iron_string_from_cstr(utf8, byte_count);   /* copies */
 ((Handler)(void *)g_handler.fn)(g_handler.env, kind, sequence, price, s);
 iron_string_release(&s);
 ```
+-->
 
 Nothing checks the C typedef against the Iron declaration: write the Iron
 type next to the typedef, as above.
@@ -117,7 +132,33 @@ corrupt memory silently.
    naturally aligned record can be mirrored by an Iron `object` with the
    same fields in the same order, passed by value or read through
    `*unchecked T`, but nothing verifies the match.
-5. **Convert text at the boundary.** Iron strings are UTF-8. Use
+5. <!-- unreleased -->**Convert text at the boundary with the runtime's functions.** Iron
+   strings are UTF-8. `runtime/iron_runtime.h` has one function for each
+   direction. Both treat text that is not valid as an error and never
+   replace anything with U+FFFD.
+   - `bool iron_string_from_utf16(Iron_String *out, const uint16_t *units, int64_t count)`
+     makes an owned Iron string. It returns false for an unpaired
+     surrogate, and `*out` is then the empty string; release `*out` either
+     way. You decide what a failure delivers: the stand-in adapter counts
+     it and delivers the empty string.
+   - `int64_t iron_utf16_from_utf8(const char *utf8, int64_t bytes, bool terminate, uint16_t *out, int64_t capacity)`
+     writes into your buffer and returns the units the result needs, or
+     `-1` for text that is not well-formed UTF-8. With `terminate` it writes
+     a zero unit after the text and counts it, and a zero byte inside the
+     text is an error, because the library would stop there.
+
+   Pass the unit or byte count for a counted buffer, or
+   `IRON_NUL_TERMINATED` for text that ends at its first zero. A zero unit
+   inside a counted buffer is kept as a zero byte, and a zero byte as a
+   zero unit. **A result greater than `capacity` means nothing was
+   written**: test `n < 0 || n > capacity`, never `n <= 0`, and note that
+   `0` is the successful conversion of the empty text. To size a buffer,
+   call once with `NULL, 0` and again with a buffer of the size returned.
+   For a buffer the library fills, ask the library for the size, then pass
+   exactly that size, and use the result only if the library filled that
+   many units.
+   A `String` passed to an `extern func` arrives as a NUL-terminated
+   `const char *`, so a string with a zero byte in it is cut short there.<!-- /unreleased --><!-- released: **Convert text at the boundary.** Iron strings are UTF-8. Use
    `WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, ...)` on the way in
    and `MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, ...)` on the way
    out, and decide what a failed conversion does. Pass the unit count for
@@ -125,7 +166,7 @@ corrupt memory silently.
    library fills, ask for the size, then pass exactly that size, and use
    the result only if the library filled that many units.
    A `String` passed to an `extern func` arrives as a NUL-terminated
-   `const char *`, so a string with a zero byte in it is cut short there.
+   `const char *`, so a string with a zero byte in it is cut short there. -->
 6. **Open the door before the library starts and close it before the DLL
    is unloaded.** A callback may call back into the library before your
    open function has returned. Another Iron thread may call into the
@@ -276,7 +317,8 @@ itself calls them: `LoadLibraryW`, `LoadLibraryExW`, `GetProcAddress`,
 `AcquireSRWLockExclusive`, `AcquireSRWLockShared`, `ReleaseSRWLockExclusive`,
 `ReleaseSRWLockShared`, `TryAcquireSRWLockExclusive`, `TryAcquireSRWLockShared`,
 `GetCurrentProcess`, `GetCurrentProcessId`, `GetProcessHandleCount`,
-`K32GetProcessMemoryInfo` and `Sleep`. Declare them and nothing more is needed.
+`K32GetProcessMemoryInfo` and `Sleep`. Declare them and nothing more is needed.<!-- unreleased -->
+The UTF-16 conversions of rule 5 are part of the runtime and need no import.<!-- /unreleased -->
 
 Any other Win32 function needs an import library of its own: list it in a
 `.def` file and make the library with `llvm-dlltool`. The stand-in's adapter
@@ -339,6 +381,6 @@ wine broker.exe
 | The C signature of the handler matches the Iron one | no | the typedef in the adapter |
 | An `extern func` declaration matches the C function | no | the declaration |
 | A mirrored record has the C layout | no | `_Static_assert` in C; read packed records in C |
-| Text is valid and complete | no | the conversion flags in the adapter |
+| Text is valid and complete | no | <!-- unreleased -->testing the result of each conversion function<!-- /unreleased --><!-- released: the conversion flags in the adapter --> |
 | No call reaches the DLL after it is unloaded | no | the lock in the adapter |
 | The library's rules about callbacks | no | where you make each call |

@@ -1840,6 +1840,38 @@ void         iron_string_alloc_bytes(Iron_String *s, size_t byte_len, char **byt
 void         iron_string_seal_bytes(Iron_String *s, size_t byte_len);
 void         iron_string_seal_text(Iron_String *s, size_t byte_len);
 
+/* UTF-16 for foreign boundaries: for C adapters, not reachable from Iron
+ * code (iron_string.c). Invalid input is an error result; nothing is ever
+ * replaced by U+FFFD. */
+
+/* As a count of units or bytes: the text ends at its first zero. No other
+ * negative count is accepted, so a wrong count from a library is an error
+ * and not an unbounded read. */
+#define IRON_NUL_TERMINATED INT64_MIN
+
+/* UTF-16 to an owned Iron string. `count` units are converted, zero units
+ * included (each becomes a zero byte), and no unit after them is read; with
+ * IRON_NUL_TERMINATED the units before the first zero are. False for an
+ * unpaired surrogate (a high one as the last counted unit is unpaired), a
+ * negative count, a null pointer with a nonzero count, or a result of 4 GiB
+ * or more. *out is always a valid string afterwards, the empty one on
+ * failure: release it with iron_string_release either way. */
+bool         iron_string_from_utf16(Iron_String *out, const uint16_t *units, int64_t count);
+
+/* UTF-8 to UTF-16 in the caller's buffer. `bytes` bytes of `utf8` are
+ * converted, or those before the first zero with IRON_NUL_TERMINATED. With
+ * `terminate` a zero unit is written after the text and counted, and a
+ * zero byte inside the text is an error (the receiver would stop there);
+ * without it a zero byte becomes a zero unit. Returns the units the result
+ * needs, or -1 for text that is not well-formed UTF-8 (or a negative count,
+ * or a null pointer with a nonzero count). The buffer is written only when
+ * `capacity` is at least the result, and then with exactly that many units;
+ * otherwise nothing is written. So (NULL, 0) asks for the size, and a
+ * result greater than `capacity` means "not converted": test
+ * `n < 0 || n > capacity`, never `n <= 0`. */
+int64_t      iron_utf16_from_utf8(const char *utf8, int64_t bytes, bool terminate,
+                                  uint16_t *out, int64_t capacity);
+
 /* ── Phase 26 POL-06: rc policy runtime API ──────────────────────────────────
  *
  * Replaces the pre-v4 control-block-plus-value shape entirely.

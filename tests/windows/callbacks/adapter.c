@@ -28,7 +28,9 @@ static int64_t counter(void) {
     return t.QuadPart;
 }
 
-static void deliver(int64_t lane, int64_t seq, double price, const char *label, int64_t tick) {
+/* `label` is the library's UTF-16 (NUL-terminated); it becomes an owned
+ * Iron string once the thread is adopted. */
+static void deliver(int64_t lane, int64_t seq, double price, const wchar_t *label, int64_t tick) {
     if (adopt) require(iron_thread_adopt(), "registering callback thread cleanup");
     if (lane == 3) {
         uint64_t scope = iron_stack_enter();
@@ -43,7 +45,9 @@ static void deliver(int64_t lane, int64_t seq, double price, const char *label, 
     typedef void (*Handler)(void *, int64_t, int64_t, double, Iron_String, int64_t);
     Handler fn;
     memcpy(&fn, &handler.fn, sizeof fn);
-    Iron_String name = iron_string_from_cstr(label, strlen(label));
+    Iron_String name;
+    require(iron_string_from_utf16(&name, (const uint16_t *)label, label ? IRON_NUL_TERMINATED : 0),
+            "UTF-16 callback");
     fn(handler.env, lane, seq, price, name, tick);
     iron_string_release(&name);
 }
@@ -52,14 +56,11 @@ static void WINAPI on_tick(const PulseQuote *q, PulseKey key, const wchar_t *lab
     int64_t now = counter();
     require(q->version == 1 && q->key.stream == key.stream && q->key.weight == key.weight
             && weighted == q->price + key.weight, "packed and by-value arguments");
-    char utf8[128];
-    require(WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, label, -1, utf8, sizeof utf8,
-                                NULL, NULL) != 0, "UTF-16 callback");
-    deliver(key.stream, q->sequence, q->price, utf8, now);
+    deliver(key.stream, q->sequence, q->price, label, now);
 }
 
 static void WINAPI on_notice(int64_t stream, int64_t sequence) {
-    deliver(stream, sequence, 0.0, "", counter());
+    deliver(stream, sequence, 0.0, NULL, counter());
 }
 
 bool feedOpen(Iron_Closure cb, bool adopt_threads, int64_t rate_percent) {
@@ -89,8 +90,9 @@ bool feedOpen(Iron_Closure cb, bool adopt_threads, int64_t rate_percent) {
 
 bool feedSubscribe(const char *symbol) {
     wchar_t wide[128];
-    return MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, symbol, -1, wide, 128)
-        && subscribe_fn(wide);
+    /* A result above the capacity means nothing was converted. */
+    int64_t n = iron_utf16_from_utf8(symbol, IRON_NUL_TERMINATED, true, (uint16_t *)wide, 128);
+    return n >= 0 && n <= 128 && subscribe_fn(wide);
 }
 
 const char *feedLabel(void) {
@@ -100,8 +102,11 @@ const char *feedLabel(void) {
     require(cap > 1 && cap <= 64 && fill_fn(wide, cap - 1) == cap && wide[0] == L'!',
             "short caller buffer");
     require(fill_fn(wide, cap) == cap && wide[cap-1] == 0, "exact caller buffer");
-    require(WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide, cap, utf8, sizeof utf8,
-                                NULL, NULL) != 0, "filled UTF-16 text");
+    Iron_String text;
+    require(iron_string_from_utf16(&text, (const uint16_t *)wide, cap - 1)
+            && iron_string_byte_len(&text) < sizeof utf8, "filled UTF-16 text");
+    memcpy(utf8, iron_string_cstr(&text), iron_string_byte_len(&text) + 1);
+    iron_string_release(&text);
     return utf8;
 }
 

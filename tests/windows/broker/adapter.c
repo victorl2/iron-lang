@@ -1,7 +1,9 @@
 /* adapter.c: the only code that knows both the library's ABI (standin.h)
  * and Iron's (runtime/iron_runtime.h). It loads the DLL at run time, binds
  * its exports, turns each callback into one call of an Iron function value
- * and converts text between UTF-16 and UTF-8.
+ * and converts text between UTF-16 and UTF-8 with the runtime's
+ * iron_string_from_utf16 and iron_utf16_from_utf8, which fail on invalid
+ * text instead of replacing it and need no import.
  *
  * It needs no Windows SDK: the Win32 functions it calls are declared here
  * and imported through the runtime bundle's kernel32 import library, except
@@ -20,10 +22,6 @@ __declspec(dllimport) HANDLE WINAPI LoadLibraryW(const SbWide *path);
 __declspec(dllimport) void *WINAPI GetProcAddress(HANDLE module, const char *name);
 __declspec(dllimport) int WINAPI FreeLibrary(HANDLE module);
 __declspec(dllimport) uint32_t WINAPI GetLastError(void);
-__declspec(dllimport) int WINAPI WideCharToMultiByte(uint32_t cp, uint32_t flags, const SbWide *in, int units,
-                                                     char *out, int cap, const char *def, int *used);
-__declspec(dllimport) int WINAPI MultiByteToWideChar(uint32_t cp, uint32_t flags, const char *in, int bytes,
-                                                     SbWide *out, int cap);
 __declspec(dllimport) int WINAPI QueryPerformanceCounter(int64_t *ticks);
 __declspec(dllimport) int WINAPI QueryPerformanceFrequency(int64_t *ticks);
 __declspec(dllimport) HANDLE WINAPI GetCurrentProcess(void);
@@ -44,9 +42,6 @@ typedef struct {
            PrivateUsage;
 } ProcessMemory;
 __declspec(dllimport) int WINAPI K32GetProcessMemoryInfo(HANDLE process, ProcessMemory *out, uint32_t size);
-#define CP_UTF8 65001u
-#define MB_ERR_INVALID_CHARS 0x08u
-#define WC_ERR_INVALID_CHARS 0x80u
 
 enum { OPEN_OK = 0, OPEN_NO_LIBRARY = 1, OPEN_NO_EXPORT = 2, OPEN_REFUSED = 3, OPEN_TWICE = 4,
        OPEN_BAD_PATH = 5 };
@@ -113,7 +108,9 @@ static void set_error(const char *what, const char *name, uint32_t code) {
 /* Every callback comes through here, on a thread the library owns (or, for
  * the last status, on the thread inside sbClose). `text` is UTF-16 that
  * belongs to the library: it is converted to an owned Iron string before
- * the handler runs, and nothing of the library's is kept afterwards. */
+ * the handler runs, and nothing of the library's is kept afterwards. Text
+ * that is not valid UTF-16 (an unpaired surrogate) is counted and
+ * delivered as the empty string. */
 static void deliver(int64_t kind, int64_t thread, int64_t sequence, int64_t a, int64_t b,
                     double price, const SbWide *text, int units, int64_t tick) {
     if (!g_active) {
@@ -126,16 +123,9 @@ static void deliver(int64_t kind, int64_t thread, int64_t sequence, int64_t a, i
         __atomic_fetch_add(&g_adopt_failed, 1, __ATOMIC_RELAXED);
         return;
     }
-    char utf8[256];
-    int bytes = 0;
-    if (units > 0) {
-        bytes = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, text, units, utf8, sizeof utf8, NULL, NULL);
-        if (bytes <= 0) {
-            __atomic_fetch_add(&g_convert_failed, 1, __ATOMIC_RELAXED);
-            bytes = 0;
-        }
-    }
-    Iron_String s = iron_string_from_cstr(utf8, (size_t)bytes);
+    Iron_String s;
+    if (!iron_string_from_utf16(&s, text, units))       /* s is the empty string then */
+        __atomic_fetch_add(&g_convert_failed, 1, __ATOMIC_RELAXED);
     Handler fn = (Handler)(void *)g_handler.fn;
     fn(g_handler.env, kind, thread, sequence, a, b, price, s, tick);
     iron_string_release(&s);
@@ -188,8 +178,10 @@ int64_t sbOpen(const char *path, Iron_Closure handler, int64_t threads, int64_t 
                int64_t text_every, int64_t heartbeat_ms) {
     if (g_module) return OPEN_TWICE;        /* the first open's error text is left alone */
     SbWide wide[260];
-    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wide, 260)) {
-        set_error("the library path is not valid UTF-8 or is too long", NULL, GetLastError());
+    /* A result above the capacity means nothing was converted. */
+    int64_t n = iron_utf16_from_utf8(path, IRON_NUL_TERMINATED, true, wide, 260);
+    if (n < 0 || n > 260) {
+        set_error("the library path is not valid UTF-8 or is too long", NULL, 0);
         return OPEN_BAD_PATH;
     }
     g_module = LoadLibraryW(wide);
@@ -268,22 +260,22 @@ int64_t sbClose(void) {
 
 int64_t sbSubscribe(const char *symbol) {
     SbWide wide[64];
-    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, symbol, -1, wide, 64)) return SB_ERR_ARGUMENT;
+    int64_t n = iron_utf16_from_utf8(symbol, IRON_NUL_TERMINATED, true, wide, 64);
+    if (n < 0 || n > 64) return SB_ERR_ARGUMENT;
     if (!call_begin()) return SB_ERR_STATE;
     int32_t rc = g_subscribe(wide);
     call_end();
     return rc;
 }
 
-/* A counted buffer out: the units without the terminator. */
+/* A counted buffer out: the units without the terminator (0 for the
+ * empty label, which is a success). */
 int64_t sbSetLabel(const char *text) {
     SbWide wide[64];
-    int bytes = 0;
-    while (text[bytes]) bytes++;
-    int units = bytes ? MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text, bytes, wide, 64) : 0;
-    if (bytes && units <= 0) return SB_ERR_ARGUMENT;
+    int64_t units = iron_utf16_from_utf8(text, IRON_NUL_TERMINATED, false, wide, 64);
+    if (units < 0 || units > 64) return SB_ERR_ARGUMENT;
     if (!call_begin()) return SB_ERR_STATE;
-    int32_t rc = g_set_label(wide, units);
+    int32_t rc = g_set_label(wide, (int32_t)units);
     call_end();
     return rc;
 }
@@ -301,8 +293,16 @@ const char *sbLabel(void) {
     int filled = units > 0 && units <= 64 && g_get_label(wide, units) == units;
     call_end();
     if (!filled) return utf8;
-    int bytes = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide, units, utf8, sizeof utf8 - 1, NULL, NULL);
-    utf8[bytes > 0 ? bytes : 0] = 0;
+    /* An extern func returns a C string: the converted text is copied out
+     * when it fits, and invalid or oversized text is the empty one. */
+    Iron_String s;
+    if (iron_string_from_utf16(&s, wide, units) && iron_string_byte_len(&s) < sizeof utf8) {
+        const char *p = iron_string_cstr(&s);
+        size_t n = iron_string_byte_len(&s);
+        for (size_t i = 0; i < n; i++) utf8[i] = p[i];
+        utf8[n] = 0;
+    }
+    iron_string_release(&s);
     return utf8;
 }
 
@@ -322,8 +322,8 @@ int64_t sbSendOrder(int64_t side, int64_t code, double price, int64_t quantity, 
     order.code = code;
     order.price = price;
     order.quantity = (int32_t)quantity;
-    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, account, -1, order.account, 8))
-        return SB_ERR_ARGUMENT;
+    int64_t n = iron_utf16_from_utf8(account, IRON_NUL_TERMINATED, true, order.account, 8);
+    if (n < 0 || n > 8) return SB_ERR_ARGUMENT;
     if (!call_begin()) return SB_ERR_STATE;
     int64_t id = g_send_order(&order);
     call_end();
@@ -335,6 +335,43 @@ int64_t sbCancelOrder(int64_t id) {
     int32_t rc = g_cancel_order(id);
     call_end();
     return rc;
+}
+
+/* The runtime's UTF-16 conversions as built for Windows: 0 when every case
+ * holds, otherwise the number of the first one that does not. */
+int64_t sbTextSelfTest(void) {
+    Iron_String s;
+    static const SbWide lone[2] = { 'a', 0xD83D };
+    if (iron_string_from_utf16(&s, lone, 2)) return 1;
+    if (iron_string_byte_len(&s) != 0) return 2;
+    iron_string_release(&s);
+    static const SbWide pair[3] = { 0xD83D, 0xDCC8, 0x00E9 };       /* 📈 é */
+    if (!iron_string_from_utf16(&s, pair, 3) || iron_string_byte_len(&s) != 6
+        || iron_string_codepoint_count(&s) != 2) return 3;
+    const unsigned char *p = (const unsigned char *)iron_string_cstr(&s);
+    if (p[0] != 0xF0 || p[3] != 0x88 || p[4] != 0xC3 || p[5] != 0xA9) return 4;
+    iron_string_release(&s);
+    static const SbWide zero[3] = { 'x', 0, 'y' };
+    if (!iron_string_from_utf16(&s, zero, 3) || iron_string_byte_len(&s) != 3
+        || iron_string_cstr(&s)[1] != 0) return 5;
+    iron_string_release(&s);
+    if (!iron_string_from_utf16(&s, zero, IRON_NUL_TERMINATED) || iron_string_byte_len(&s) != 1) return 6;
+    iron_string_release(&s);
+    const char *text = "a\xC3\xA9\xF0\x9F\x93\x88";                   /* a é 📈: 4 units */
+    if (iron_utf16_from_utf8(text, IRON_NUL_TERMINATED, false, NULL, 0) != 4) return 7;
+    SbWide buf[6] = { 0xAAAA, 0xAAAA, 0xAAAA, 0xAAAA, 0xAAAA, 0xAAAA };
+    if (iron_utf16_from_utf8(text, IRON_NUL_TERMINATED, true, buf, 4) != 5) return 8;
+    for (int i = 0; i < 6; i++) if (buf[i] != 0xAAAA) return 9;    /* short buffer untouched */
+    if (iron_utf16_from_utf8(text, IRON_NUL_TERMINATED, true, buf, 6) != 5) return 10;
+    if (buf[0] != 'a' || buf[1] != 0x00E9 || buf[2] != 0xD83D || buf[3] != 0xDCC8 || buf[4] != 0
+        || buf[5] != 0xAAAA) return 11;
+    if (iron_utf16_from_utf8("\xED\xA0\x80", 3, false, buf, 6) != -1) return 12;    /* a surrogate */
+    if (iron_utf16_from_utf8("\xC0\x80", 2, false, buf, 6) != -1) return 13;        /* overlong */
+    if (buf[0] != 'a') return 14;                                   /* errors write nothing */
+    if (iron_utf16_from_utf8("a\0b", 3, true, buf, 6) != -1) return 15;
+    if (iron_utf16_from_utf8("a\0b", 3, false, buf, 6) != 3 || buf[1] != 0) return 16;
+    if (iron_utf16_from_utf8("", IRON_NUL_TERMINATED, false, buf, 6) != 0) return 17;
+    return 0;
 }
 
 /* The library's own counts: live while it runs, final after sbClose. */

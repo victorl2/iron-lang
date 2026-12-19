@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
+#include <stdio.h>
 
 /* ── Unity boilerplate ───────────────────────────────────────────────────── */
 
@@ -246,6 +247,288 @@ void test_Iron_abs(void) {
     TEST_ASSERT_EQUAL_INT64(0, Iron_abs(0));
 }
 
+/* ── UTF-16 for foreign boundaries (#1454) ───────────────────────────────── */
+
+/* Reference encoders, written apart from the runtime's. */
+static int ref_utf8(uint32_t cp, uint8_t *o) {
+    if (cp < 0x80) { o[0] = (uint8_t)cp; return 1; }
+    if (cp < 0x800) { o[0] = (uint8_t)(0xC0 | (cp >> 6)); o[1] = (uint8_t)(0x80 | (cp & 0x3F)); return 2; }
+    if (cp < 0x10000) {
+        o[0] = (uint8_t)(0xE0 | (cp >> 12)); o[1] = (uint8_t)(0x80 | ((cp >> 6) & 0x3F));
+        o[2] = (uint8_t)(0x80 | (cp & 0x3F)); return 3;
+    }
+    o[0] = (uint8_t)(0xF0 | (cp >> 18)); o[1] = (uint8_t)(0x80 | ((cp >> 12) & 0x3F));
+    o[2] = (uint8_t)(0x80 | ((cp >> 6) & 0x3F)); o[3] = (uint8_t)(0x80 | (cp & 0x3F)); return 4;
+}
+
+static int ref_utf16(uint32_t cp, uint16_t *o) {
+    if (cp < 0x10000) { o[0] = (uint16_t)cp; return 1; }
+    o[0] = (uint16_t)(0xD800 | ((cp - 0x10000) >> 10));
+    o[1] = (uint16_t)(0xDC00 | ((cp - 0x10000) & 0x3FF));
+    return 2;
+}
+
+static int is_empty_string(const Iron_String *s) {
+    Iron_String empty = iron_string_from_cstr("", 0);
+    return memcmp(s, &empty, sizeof empty) == 0;
+}
+
+static void fill_aa(uint16_t *b, size_t n) {
+    for (size_t i = 0; i < n; i++) b[i] = 0xAAAA;
+}
+
+static int all_aa(const uint16_t *b, size_t n) {
+    for (size_t i = 0; i < n; i++) if (b[i] != 0xAAAA) return 0;
+    return 1;
+}
+
+/* Every scalar value, both directions, against the reference encoders. */
+void test_utf16_every_scalar_both_ways(void) {
+    long bad = 0;
+    uint32_t first_bad = 0;
+    for (uint32_t cp = 0; cp <= 0x10FFFF; cp++) {
+        if (cp >= 0xD800 && cp <= 0xDFFF) continue;
+        uint8_t u8[4]; uint16_t want[2], got[3];
+        int n8 = ref_utf8(cp, u8), n16 = ref_utf16(cp, want);
+        got[0] = got[1] = got[2] = 0xAAAA;
+        int64_t n = iron_utf16_from_utf8((const char *)u8, n8, false, got, 3);
+        int ok = n == n16 && got[0] == want[0] && (n16 == 1 || got[1] == want[1])
+                 && got[n16] == 0xAAAA;
+        Iron_String s;
+        ok = ok && iron_string_from_utf16(&s, want, n16);
+        ok = ok && iron_string_byte_len(&s) == (size_t)n8
+                && memcmp(iron_string_cstr(&s), u8, (size_t)n8) == 0
+                && iron_string_codepoint_count(&s) == 1;
+        iron_string_release(&s);
+        if (!ok && bad++ == 0) first_bad = cp;
+    }
+    if (bad) {
+        char msg[80];
+        snprintf(msg, sizeof msg, "%ld scalars wrong, first U+%04X", bad, (unsigned)first_bad);
+        TEST_FAIL_MESSAGE(msg);
+    }
+}
+
+void test_utf16_unpaired_surrogates_are_errors(void) {
+    for (uint32_t u = 0xD800; u <= 0xDFFF; u++) {
+        uint16_t alone[1] = { (uint16_t)u };
+        uint16_t first[2] = { (uint16_t)u, 'a' };
+        uint16_t last[2] = { 'a', (uint16_t)u };
+        uint16_t middle[3] = { 'a', (uint16_t)u, 'b' };
+        const uint16_t *cases[4] = { alone, first, last, middle };
+        int64_t counts[4] = { 1, 2, 2, 3 };
+        for (int c = 0; c < 4; c++) {
+            Iron_String s = iron_string_from_cstr("not empty", 9);
+            TEST_ASSERT_FALSE(iron_string_from_utf16(&s, cases[c], counts[c]));
+            TEST_ASSERT_TRUE(is_empty_string(&s));
+            iron_string_release(&s);
+        }
+    }
+    Iron_String s;
+    uint16_t low_high[2] = { 0xDC00, 0xD800 };
+    TEST_ASSERT_FALSE(iron_string_from_utf16(&s, low_high, 2));
+    uint16_t high_high[3] = { 0xD800, 0xD800, 0xDC00 };
+    TEST_ASSERT_FALSE(iron_string_from_utf16(&s, high_high, 3));
+    TEST_ASSERT_TRUE(iron_string_from_utf16(&s, high_high + 1, 2));
+    TEST_ASSERT_EQUAL_size_t(4, iron_string_byte_len(&s));
+    iron_string_release(&s);
+    /* A count that ends between the halves of a real pair. */
+    uint16_t pair[3] = { 0xD83D, 0xDE00, 0 };
+    TEST_ASSERT_FALSE(iron_string_from_utf16(&s, pair, 1));
+    TEST_ASSERT_TRUE(is_empty_string(&s));
+    TEST_ASSERT_TRUE(iron_string_from_utf16(&s, pair, IRON_NUL_TERMINATED));
+    TEST_ASSERT_EQUAL_MEMORY("\xF0\x9F\x98\x80", iron_string_cstr(&s), 4);
+    iron_string_release(&s);
+}
+
+void test_utf16_zero_unit_in_counted_buffer_is_kept(void) {
+    uint16_t units[4] = { 'a', 0, 0x00E9, 0 };
+    Iron_String s;
+    TEST_ASSERT_TRUE(iron_string_from_utf16(&s, units, 3));
+    TEST_ASSERT_EQUAL_size_t(4, iron_string_byte_len(&s));
+    TEST_ASSERT_EQUAL_size_t(3, iron_string_codepoint_count(&s));
+    TEST_ASSERT_EQUAL_MEMORY("a\0\xC3\xA9", iron_string_cstr(&s), 4);
+    iron_string_release(&s);
+    TEST_ASSERT_TRUE(iron_string_from_utf16(&s, units, IRON_NUL_TERMINATED));
+    TEST_ASSERT_EQUAL_size_t(1, iron_string_byte_len(&s));
+    TEST_ASSERT_EQUAL_STRING("a", iron_string_cstr(&s));
+    iron_string_release(&s);
+}
+
+/* The counted units end a malloc block, so a read past the count is an
+ * error under AddressSanitizer; a high surrogate as the last counted unit
+ * is unpaired whatever lies beyond. */
+void test_utf16_reads_nothing_after_the_count(void) {
+    uint16_t *units = malloc(3 * sizeof(uint16_t));
+    TEST_ASSERT_NOT_NULL(units);
+    units[0] = 'o'; units[1] = 'k'; units[2] = '!';
+    Iron_String s;
+    TEST_ASSERT_TRUE(iron_string_from_utf16(&s, units, 3));
+    TEST_ASSERT_EQUAL_STRING("ok!", iron_string_cstr(&s));
+    iron_string_release(&s);
+    units[2] = 0xD83D;
+    TEST_ASSERT_FALSE(iron_string_from_utf16(&s, units, 3));
+    free(units);
+
+    uint16_t garbage[3] = { 'x', 0xD83D, 0xDE00 };
+    TEST_ASSERT_FALSE(iron_string_from_utf16(&s, garbage, 2));
+    TEST_ASSERT_TRUE(iron_string_from_utf16(&s, garbage, 1));
+    TEST_ASSERT_EQUAL_STRING("x", iron_string_cstr(&s));
+    iron_string_release(&s);
+}
+
+void test_utf16_inline_heap_and_long_results(void) {
+    uint16_t units[2000];
+    for (int i = 0; i < 2000; i++) units[i] = 'x';
+    Iron_String s;
+    TEST_ASSERT_TRUE(iron_string_from_utf16(&s, units, 23));
+    TEST_ASSERT_EQUAL_UINT8(0, s.heap.flags & 0x01);
+    TEST_ASSERT_EQUAL_size_t(23, iron_string_byte_len(&s));
+    iron_string_release(&s);
+    TEST_ASSERT_TRUE(iron_string_from_utf16(&s, units, 24));
+    TEST_ASSERT_EQUAL_UINT8(1, s.heap.flags & 0x01);
+    TEST_ASSERT_EQUAL_size_t(24, iron_string_byte_len(&s));
+    TEST_ASSERT_EQUAL_UINT32(24, s.heap.codepoint_count);
+    TEST_ASSERT_EQUAL_UINT8(0, (uint8_t)iron_string_cstr(&s)[24]);
+    iron_string_release(&s);
+    /* 11 two-byte characters and one ASCII: 23 bytes, inline. */
+    for (int i = 0; i < 11; i++) units[i] = 0x00E9;
+    TEST_ASSERT_TRUE(iron_string_from_utf16(&s, units, 12));
+    TEST_ASSERT_EQUAL_UINT8(0, s.heap.flags & 0x01);
+    TEST_ASSERT_EQUAL_size_t(23, iron_string_byte_len(&s));
+    TEST_ASSERT_EQUAL_size_t(12, iron_string_codepoint_count(&s));
+    iron_string_release(&s);
+    /* 1000 surrogate pairs: 4000 bytes, 1000 characters, counted once. */
+    for (int i = 0; i < 2000; i += 2) { units[i] = 0xD83D; units[i + 1] = 0xDE00; }
+    TEST_ASSERT_TRUE(iron_string_from_utf16(&s, units, 2000));
+    TEST_ASSERT_EQUAL_size_t(4000, iron_string_byte_len(&s));
+    TEST_ASSERT_EQUAL_UINT32(1000, s.heap.codepoint_count);
+    TEST_ASSERT_EQUAL_size_t(1000, iron_string_codepoint_count(&s));
+    TEST_ASSERT_EQUAL_MEMORY("\xF0\x9F\x98\x80", iron_string_cstr(&s) + 3996, 4);
+    iron_string_release(&s);
+}
+
+void test_utf16_failure_and_argument_cases(void) {
+    Iron_String s;
+    uint16_t units[2] = { 'a', 0 };
+    TEST_ASSERT_TRUE(iron_string_from_utf16(&s, NULL, 0));
+    TEST_ASSERT_TRUE(is_empty_string(&s));
+    iron_string_release(&s);
+    TEST_ASSERT_TRUE(iron_string_from_utf16(&s, units + 1, IRON_NUL_TERMINATED));
+    TEST_ASSERT_TRUE(is_empty_string(&s));
+    TEST_ASSERT_FALSE(iron_string_from_utf16(&s, units, -1));
+    TEST_ASSERT_TRUE(is_empty_string(&s));
+    TEST_ASSERT_FALSE(iron_string_from_utf16(&s, units, INT64_MIN + 1));
+    TEST_ASSERT_FALSE(iron_string_from_utf16(&s, NULL, 3));
+    TEST_ASSERT_TRUE(is_empty_string(&s));
+    TEST_ASSERT_FALSE(iron_string_from_utf16(&s, NULL, IRON_NUL_TERMINATED));
+    TEST_ASSERT_TRUE(is_empty_string(&s));
+    iron_string_release(&s);  /* releasing the empty string is harmless */
+    iron_string_release(&s);
+}
+
+void test_utf8_to_utf16_invalid_input_writes_nothing(void) {
+    static const struct { const char *b; int n; } bad[] = {
+        { "\x80", 1 }, { "a\xBF", 2 }, { "\xC0\x80", 2 }, { "\xC1\xBF", 2 },
+        { "\xE0\x80\x80", 3 }, { "\xE0\x9F\xBF", 3 }, { "\xED\xA0\x80", 3 },
+        { "\xED\xBF\xBF", 3 }, { "\xF0\x80\x80\x80", 4 }, { "\xF0\x8F\xBF\xBF", 4 },
+        { "\xF4\x90\x80\x80", 4 }, { "\xF5\x80\x80\x80", 4 }, { "\xFF", 1 },
+        { "\xFE", 1 }, { "\xC3\x28", 2 }, { "ok\xE2\x82", 4 },
+    };
+    uint16_t buf[16];
+    for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        for (int term = 0; term < 2; term++) {
+            fill_aa(buf, 16);
+            TEST_ASSERT_EQUAL_INT64(-1, iron_utf16_from_utf8(bad[i].b, bad[i].n, term, buf, 16));
+            TEST_ASSERT_TRUE(all_aa(buf, 16));
+        }
+    }
+    /* Each valid sequence cut short at every length, at the end and
+     * followed by more text. */
+    static const char *good[] = { "\xC3\xA9", "\xE2\x82\xAC", "\xF0\x9F\x98\x80", "\xF4\x8F\xBF\xBF" };
+    for (size_t g = 0; g < 4; g++) {
+        int len = (int)strlen(good[g]);
+        TEST_ASSERT_GREATER_THAN_INT64(0, iron_utf16_from_utf8(good[g], len, false, NULL, 0));
+        for (int cut = 1; cut < len; cut++) {
+            char text[8];
+            memcpy(text, good[g], (size_t)cut);
+            text[cut] = 'z';
+            fill_aa(buf, 16);
+            TEST_ASSERT_EQUAL_INT64(-1, iron_utf16_from_utf8(text, cut, false, buf, 16));
+            TEST_ASSERT_EQUAL_INT64(-1, iron_utf16_from_utf8(text, cut + 1, false, buf, 16));
+            TEST_ASSERT_TRUE(all_aa(buf, 16));
+        }
+    }
+}
+
+void test_utf8_to_utf16_two_call_sizing(void) {
+    const char *text = "a\xC3\xA9\xE2\x82\xAC\xF0\x9F\x98\x80";  /* a é € 😀 */
+    int64_t bytes = (int64_t)strlen(text);
+    uint16_t buf[8];
+    int64_t need = iron_utf16_from_utf8(text, bytes, false, NULL, 0);
+    TEST_ASSERT_EQUAL_INT64(5, need);
+    fill_aa(buf, 8);
+    TEST_ASSERT_EQUAL_INT64(5, iron_utf16_from_utf8(text, bytes, false, buf, need - 1));
+    TEST_ASSERT_TRUE(all_aa(buf, 8));
+    TEST_ASSERT_EQUAL_INT64(5, iron_utf16_from_utf8(text, bytes, false, buf, -3));
+    TEST_ASSERT_TRUE(all_aa(buf, 8));
+    TEST_ASSERT_EQUAL_INT64(5, iron_utf16_from_utf8(text, bytes, false, buf, need));
+    uint16_t want[5] = { 'a', 0x00E9, 0x20AC, 0xD83D, 0xDE00 };
+    TEST_ASSERT_EQUAL_HEX16_ARRAY(want, buf, 5);
+    TEST_ASSERT_EQUAL_HEX16(0xAAAA, buf[5]);
+    /* Terminated: one more unit, written and counted. */
+    TEST_ASSERT_EQUAL_INT64(6, iron_utf16_from_utf8(text, bytes, true, NULL, 0));
+    fill_aa(buf, 8);
+    TEST_ASSERT_EQUAL_INT64(6, iron_utf16_from_utf8(text, bytes, true, buf, 5));
+    TEST_ASSERT_TRUE(all_aa(buf, 8));
+    TEST_ASSERT_EQUAL_INT64(6, iron_utf16_from_utf8(text, IRON_NUL_TERMINATED, true, buf, 6));
+    TEST_ASSERT_EQUAL_HEX16_ARRAY(want, buf, 5);
+    TEST_ASSERT_EQUAL_HEX16(0, buf[5]);
+    TEST_ASSERT_EQUAL_HEX16(0xAAAA, buf[6]);
+    /* Back again gives the same bytes. */
+    Iron_String s;
+    TEST_ASSERT_TRUE(iron_string_from_utf16(&s, buf, IRON_NUL_TERMINATED));
+    TEST_ASSERT_EQUAL_STRING(text, iron_string_cstr(&s));
+    iron_string_release(&s);
+}
+
+void test_utf8_to_utf16_terminate_and_zero_bytes(void) {
+    uint16_t buf[8];
+    fill_aa(buf, 8);
+    TEST_ASSERT_EQUAL_INT64(-1, iron_utf16_from_utf8("a\0b", 3, true, buf, 8));
+    TEST_ASSERT_TRUE(all_aa(buf, 8));
+    TEST_ASSERT_EQUAL_INT64(3, iron_utf16_from_utf8("a\0b", 3, false, buf, 8));
+    TEST_ASSERT_EQUAL_HEX16('a', buf[0]);
+    TEST_ASSERT_EQUAL_HEX16(0, buf[1]);
+    TEST_ASSERT_EQUAL_HEX16('b', buf[2]);
+    TEST_ASSERT_EQUAL_HEX16(0xAAAA, buf[3]);
+    /* A C string to a counted buffer: no terminator is written. */
+    fill_aa(buf, 8);
+    TEST_ASSERT_EQUAL_INT64(3, iron_utf16_from_utf8("abc", IRON_NUL_TERMINATED, false, buf, 8));
+    TEST_ASSERT_EQUAL_HEX16('c', buf[2]);
+    TEST_ASSERT_EQUAL_HEX16(0xAAAA, buf[3]);
+    /* Empty text: 0 is success without a terminator, 1 with one. */
+    fill_aa(buf, 8);
+    TEST_ASSERT_EQUAL_INT64(0, iron_utf16_from_utf8("", 0, false, buf, 8));
+    TEST_ASSERT_EQUAL_INT64(0, iron_utf16_from_utf8(NULL, 0, false, buf, 8));
+    TEST_ASSERT_EQUAL_INT64(0, iron_utf16_from_utf8("", IRON_NUL_TERMINATED, false, buf, 8));
+    TEST_ASSERT_TRUE(all_aa(buf, 8));
+    TEST_ASSERT_EQUAL_INT64(1, iron_utf16_from_utf8(NULL, 0, true, buf, 8));
+    TEST_ASSERT_EQUAL_HEX16(0, buf[0]);
+    TEST_ASSERT_EQUAL_HEX16(0xAAAA, buf[1]);
+    TEST_ASSERT_EQUAL_INT64(1, iron_utf16_from_utf8("", IRON_NUL_TERMINATED, true, NULL, 0));
+}
+
+void test_utf8_to_utf16_argument_errors(void) {
+    uint16_t buf[4];
+    fill_aa(buf, 4);
+    TEST_ASSERT_EQUAL_INT64(-1, iron_utf16_from_utf8(NULL, 3, false, buf, 4));
+    TEST_ASSERT_EQUAL_INT64(-1, iron_utf16_from_utf8(NULL, IRON_NUL_TERMINATED, true, buf, 4));
+    TEST_ASSERT_EQUAL_INT64(-1, iron_utf16_from_utf8("abc", -1, false, buf, 4));
+    TEST_ASSERT_EQUAL_INT64(-1, iron_utf16_from_utf8("abc", INT64_MIN + 1, false, buf, 4));
+    TEST_ASSERT_TRUE(all_aa(buf, 4));
+}
+
 /* ── main ────────────────────────────────────────────────────────────────── */
 
 int main(void) {
@@ -267,6 +550,18 @@ int main(void) {
     RUN_TEST(test_intern_different_strings);
     RUN_TEST(test_paged_intern_preserves_embedded_nul_and_aliases);
     RUN_TEST(test_string_release_consumes_owned_but_not_interned_storage);
+
+    /* UTF-16 for foreign boundaries (#1454) */
+    RUN_TEST(test_utf16_every_scalar_both_ways);
+    RUN_TEST(test_utf16_unpaired_surrogates_are_errors);
+    RUN_TEST(test_utf16_zero_unit_in_counted_buffer_is_kept);
+    RUN_TEST(test_utf16_reads_nothing_after_the_count);
+    RUN_TEST(test_utf16_inline_heap_and_long_results);
+    RUN_TEST(test_utf16_failure_and_argument_cases);
+    RUN_TEST(test_utf8_to_utf16_invalid_input_writes_nothing);
+    RUN_TEST(test_utf8_to_utf16_two_call_sizing);
+    RUN_TEST(test_utf8_to_utf16_terminate_and_zero_bytes);
+    RUN_TEST(test_utf8_to_utf16_argument_errors);
 
     /* Iron_Rc + Iron_Weak: legacy v1.x API removed in Phase 26 Plan 26-01.
      * Coverage migrated to tests/unit/test_rc_layout.c +

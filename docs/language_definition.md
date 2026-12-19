@@ -3331,8 +3331,11 @@ after the DLL has joined every producer, then unload the DLL.
 The adapter reads packed or unaligned fields according to the vendor's
 C declaration and copies borrowed text before returning. For Windows
 wide strings, count UTF-16 code units, including the terminator when
-the API requires it. Convert with `WideCharToMultiByte` on reception
-and `MultiByteToWideChar` on transmission. An Iron callback can send the
+the API requires it. <!-- unreleased -->Convert with `iron_string_from_utf16` on reception
+and `iron_utf16_from_utf8` on transmission, both declared in
+`runtime/iron_runtime.h`; each reports invalid text as an error result
+instead of replacing it.<!-- /unreleased --><!-- released: Convert with `WideCharToMultiByte` on reception
+and `MultiByteToWideChar` on transmission. --> An Iron callback can send the
 owned values to a `shared Channel` captured by the handler. Keep its
 consumer running through finalization. A bounded channel can block a
 producer when full. A synchronous call back into the DLL can re-enter

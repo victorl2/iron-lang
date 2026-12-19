@@ -15,6 +15,7 @@ extern func sbStat(which: Int, index: Int) -> Int
 extern func sbProcess(which: Int) -> Int
 extern func sbRecordDelay(tick: Int)
 extern func sbDelay(percent: Int) -> Int
+extern func sbTextSelfTest() -> Int
 
 //iron:noborrow: The adapter holds its own share of the handler from open until close has joined every library thread.
 pub object Broker {
@@ -38,4 +39,6 @@ pub object Broker {
     pub static func process(which: Int) -> Int { return sbProcess(which) }
     pub static func recordDelay(tick: Int) { sbRecordDelay(tick) }
     pub static func delay(percent: Int) -> Int { return sbDelay(percent) }
+    -- 0 when the runtime's UTF-16 conversions hold as built for Windows.
+    pub static func textSelfTest() -> Int { return sbTextSelfTest() }
 }
