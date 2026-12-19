@@ -3438,7 +3438,10 @@ program):
   Reading and writing such a field are both uses<!-- unreleased -->;
 - the three fields of a `Decimal` (section 9.14), which hold its
   invariants: a program makes one with `Decimal.parse`, `from_int`,
-  `from_scaled` or `from_float`<!-- /unreleased -->.
+  `from_scaled` or `from_float`;
+- `stamp` of `HttpServer` and `HttpConnection`, which says which socket
+  the value owns: a program gets one from `Http.listen`,
+  `HttpServer.accept` or `HttpPoller.next`<!-- /unreleased -->.
 
 An object with such a field has no field-wise constructor in a program:
 `JsonBuffer(4096)` is `E0320`. Values of these types come from the

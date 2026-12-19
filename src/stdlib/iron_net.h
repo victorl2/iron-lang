@@ -359,8 +359,43 @@ const char *iron_net_last_argument(void);
 int64_t     iron_net_code_of_sys(int64_t e);
 const char *iron_net_resolve_text(int64_t eai);
 
-/* Close a server-side connection without resetting it while the peer is
- * still sending (see iron_net.c). */
-void iron_net_lingering_close(int64_t fd);
+/* ── For the modules of the library whose values own a socket through a
+ * registration of this module (http: HttpServer, HttpConnection; the
+ * server side of a WebSocket made from an HttpConnection). See "Which
+ * socket value owns an open descriptor" in iron_net.c. ── */
+
+/* Registers a descriptor the caller just opened or accepted: its stamp,
+ * or 0 when there is no memory for the entry (the caller closes the
+ * descriptor). `peer`: a connection, whose endpoint is the other side. */
+int64_t iron_net_adopt(int64_t fd, bool peer);
+
+/* Starts an operation on the socket a value owns. 0, with *hold to give
+ * to iron_net_release: the descriptor stays open, and stays this
+ * registration's, until then. Otherwise IRON_ERR_NET_CLOSED (the socket
+ * was closed, or the value owns nothing: stamp 0) or IRON_ERR_NET_BAD_FD,
+ * and nothing may be done with `fd`. */
+int  iron_net_hold(int64_t fd, int64_t stamp, void **hold);
+void iron_net_release(void *hold);
+/* Whether a close was asked for while the hold is kept: what the socket
+ * reports from then on (an end of stream, a reset) is that close. */
+bool iron_net_hold_closing(const void *hold);
+
+/* Closes a connection a value owns without resetting it while the peer
+ * is still sending (see iron_net.c). Only the first close of the
+ * registration does anything. `only_if_input`: linger only when input is
+ * waiting, close at once otherwise. A value that owns nothing (stamp 0)
+ * closes nothing. */
+void iron_net_close_lingering(int64_t fd, int64_t stamp, bool only_if_input);
+
+/* Whether the hold's registration is still named by `stamp` and no close
+ * was asked for: false once the socket was closed or given to a new owner
+ * (iron_net_restamp) while the hold is kept. */
+bool iron_net_hold_names(const void *hold, int64_t stamp);
+
+/* Gives the socket of a value to a new owner: the registration gets a new
+ * stamp (returned; 0 when the value does not own an open socket, or a
+ * close was asked for), and every copy of the old value from then on
+ * names a closed socket. Operations in progress keep their hold. */
+int64_t iron_net_restamp(int64_t fd, int64_t stamp);
 
 #endif /* IRON_NET_H */

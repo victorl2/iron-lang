@@ -1,5 +1,6 @@
 #include "runtime/iron_runtime.h"
 #include "stdlib/iron_http.h"
+#include "stdlib/iron_net.h"
 #include "stdlib/iron_http_bench.h"
 #include "picohttpparser.h"
 
@@ -261,7 +262,7 @@ static int listen_on(int port) {
 static int serve_iron(int listener, size_t total) {
     int fd = accept(listener, NULL, NULL);
     if (fd < 0) return 1;
-    Iron_HttpConnection connection = {fd};
+    Iron_HttpConnection connection = {fd, iron_net_adopt(fd, true)};
     Iron_HttpResponse response = Iron_http__text_response(
         200, iron_string_from_literal("ok", 2));
     for (size_t i = 0; i < total; i++) {

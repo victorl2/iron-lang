@@ -104,12 +104,19 @@ source compatibility and do nothing. `http` has no `release` function.<!-- /unre
 compatibility and do nothing. -->
 
 Resource handles have a separate lifetime: close or transfer the server,
-connection, client, or socket when you are done with it. <!-- unreleased -->An `HttpClient`,
-`HttpsServer`, `HttpsPendingConnection` or `HttpsConnection` is a small
+connection, client, or socket when you are done with it. <!-- unreleased -->An `HttpServer`,
+`HttpConnection`, `HttpClient`, `HttpsServer`, `HttpsPendingConnection` or
+`HttpsConnection` is a small
 value that copies freely, into a task or a list, and every copy names the
 same native resource. Closing it through any copy closes it for all of
 them: a second close does nothing, and any other call through any copy
-fails with `HttpError.Closed` instead of touching what was freed. A close while
+(for a connection also `HttpPoller.park` and `discard`)
+fails with `HttpError.Closed` instead of touching what was freed, or a file
+or socket the program opened since, even when the system gave that one
+the same descriptor number. Values of these types come from the library
+only: an `HttpServer` from `Http.listen`, an `HttpConnection` from
+`HttpServer.accept` or `HttpPoller.next`; writing one by hand
+(`HttpConnection(fd)`) is `E0320`. A close while
 another task is inside a call on the same value waits for that call, and
 wakes it when it is an accept or a read: it returns with an error at once
 rather than at its timeout. <!-- /unreleased --><!-- released: Close each
@@ -592,7 +599,7 @@ On the server, first read the HTTP request and then transfer connection
 ownership with `HttpConnection.upgrade_websocket` or
 `HttpsConnection.upgrade_websocket`. A server imports both modules:
 `import websocket` alone does not give the names of `http`. A successful upgrade owns the original
-connection, so do not close it separately<!-- unreleased --> (closing the `HttpsConnection` afterwards does nothing; for an `HttpConnection` it must not be done)<!-- /unreleased -->. A
+connection, so do not close it separately<!-- unreleased --> (closing the `HttpConnection` or the `HttpsConnection` afterwards does nothing, and every other call on it fails with `HttpError.Closed`: the WebSocket owns the socket)<!-- /unreleased -->. A
 failed upgrade leaves the connection with the caller. See
 [websocket_echo_server.iron](../examples/networking/websocket_echo_server.iron)
 and

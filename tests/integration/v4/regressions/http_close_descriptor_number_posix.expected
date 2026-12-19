@@ -1,0 +1,34 @@
+HttpConnection: a file took the closed connection's number: true
+HttpConnection: a second close spares the file: true
+HttpConnection: read and send after close: Closed Closed Closed
+HttpConnection: they left the file open: true
+HttpConnection: a new connection took the number: true
+HttpConnection: the new connection's first request: /b1
+HttpConnection: the stale copy's send and read: Closed Closed
+HttpConnection: the request read ahead is still the new connection's: /b2
+HttpConnection: the new connection's send: ok, the client read stale: false, fresh: true
+HttpServer: a file took the closed server's number: true
+HttpServer: a second close spares the file: true
+HttpServer: accept after close: Closed
+HttpServer: port after close: Closed
+HttpServer: poller after close: Closed
+HttpServer: they left the file open: true
+HttpPoller: the request: /a
+HttpPoller: a file took the discarded connection's number: true
+HttpPoller: a second discard spares the file: true
+HttpPoller: park after discard: Closed
+HttpPoller: it left the file open: true
+HttpPoller: the request: /b
+HttpPoller: parked: ok
+HttpPoller: a file took the number of the connection closed while parked: true
+HttpPoller: nothing is handed out for it: TimedOut
+HttpPoller: closing the poller spares the file: true
+HttpPoller: a connection took the closed listener's number: true
+HttpPoller: it is parked: ok
+HttpPoller: it is handed out with its request: /parked
+WebSocket: read through the upgraded connection: Closed
+WebSocket: a second upgrade of it: true
+WebSocket: open after HttpConnection.close: true
+WebSocket: sent after HttpConnection.close: true, the client read it: true
+WebSocket: a file took the session's number: true
+WebSocket: HttpConnection.close after the session ended spares the file: true

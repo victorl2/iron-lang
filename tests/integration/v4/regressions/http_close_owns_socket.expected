@@ -1,0 +1,22 @@
+connection: read through the closed value: Closed
+connection: send through the closed value: Closed
+connection 0 opened since: asked /later0, answered ok, the client read its answer: true, a stale one: false
+connection 1 opened since: asked /later1, answered ok, the client read its answer: true, a stale one: false
+connection 2 opened since: asked /later2, answered ok, the client read its answer: true, a stale one: false
+connection 3 opened since: asked /later3, answered ok, the client read its answer: true, a stale one: false
+connection 4 opened since: asked /later4, answered ok, the client read its answer: true, a stale one: false
+connection 5 opened since: asked /later5, answered ok, the client read its answer: true, a stale one: false
+server: accept through the closed value: Closed
+server: port of the closed value: Closed
+server: poller of the closed value: Closed
+server 0 opened since: still listening: ok
+server 1 opened since: still listening: ok
+server 2 opened since: still listening: ok
+server 3 opened since: still listening: ok
+upgraded: read through the connection: Closed
+upgraded: send through the connection: Closed
+upgraded: the session sent after HttpConnection.close: true, the client read it: true, a stale answer: false
+not upgraded: the upgrade fails: true
+not upgraded: the connection still answers: ok
+not upgraded: the client read the answer: true
+closed during upgrades: the upgrader saw the close in 20 of 20 rounds, closes that closed nothing: 0

@@ -1068,6 +1068,81 @@ void test_http_client_close_under_requests_in_other_threads(void) {
     Iron_httpserver_close(server);
 }
 
+typedef struct ConnectionReader {
+    Iron_HttpConnection connection;
+    int64_t error;
+} ConnectionReader;
+
+static void *read_on_closing_connection(void *pointer) {
+    ConnectionReader *reader = (ConnectionReader *)pointer;
+    Iron_HttpRequest request = Iron_httpconnection__read_request(
+        reader->connection, 4096, 4096, TEST_IO_TIMEOUT_MS);
+    reader->error = iron_http_last_code();
+    Iron_httprequest_dispose(request);
+    return NULL;
+}
+
+/* One task closes a connection while another reads on a copy of it and
+ * the client sends nothing (#1970). The reader ends with
+ * IRON_ERR_NET_CLOSED whether the close finds it waiting or comes first,
+ * never with a timeout or an end of stream; and the value owns nothing
+ * afterwards: a second close, a read, a send, the port and an accept
+ * through a closed server all fail as closed.
+ *
+ * No step is ordered by a pause and no elapsed time is asserted: a close
+ * that does not wake the reader leaves it waiting out the limit, and the
+ * test fails on its error code. */
+void test_http_connection_close_under_a_read_in_another_thread(void) {
+    int64_t port = 0;
+    Iron_HttpServer server = make_server(&port);
+    for (int round = 0; round < 20; round++) {
+        Iron_Result_TcpSocket_Error client = Iron_Net_tcp_dial_result(
+            istr("127.0.0.1"), port, TEST_IO_TIMEOUT_MS);
+        TEST_ASSERT_EQUAL_INT64(0, client.v1.code);
+        Iron_HttpConnection accepted = Iron_httpserver__accept(server, TEST_IO_TIMEOUT_MS);
+        TEST_ASSERT_EQUAL_INT64(0, iron_http_last_code());
+        TEST_ASSERT_NOT_EQUAL(0, accepted.stamp);
+        ConnectionReader reader = { accepted, 0 };
+        HTTP_THREAD reader_thread;
+        TEST_ASSERT_EQUAL_INT(0, thread_start(
+            &reader_thread, read_on_closing_connection, &reader));
+        /* Odd rounds let the reader reach its wait; the result is the
+         * same when it does not. */
+        if (round % 2) for (int i = 0; i < 20; i++) pool_pause_one_millisecond();
+        Iron_httpconnection_close(accepted);
+        TEST_ASSERT_EQUAL_INT(0, thread_join(reader_thread));
+        TEST_ASSERT_EQUAL_INT64(IRON_ERR_NET_CLOSED, reader.error);
+
+        Iron_httpconnection_close(accepted);
+        Iron_HttpRequest late = Iron_httpconnection__read_request(
+            accepted, 4096, 4096, 10);
+        TEST_ASSERT_EQUAL_INT64(IRON_ERR_NET_CLOSED, iron_http_last_code());
+        TEST_ASSERT_EQUAL_INT64(16, Iron_http__error_kind());   /* HttpError.Closed */
+        Iron_httprequest_dispose(late);
+        Iron_HttpResponse response = Iron_http__text_response(200, istr("late"));
+        TEST_ASSERT_EQUAL_INT64(IRON_ERR_NET_CLOSED,
+                                Iron_httpconnection__send(accepted, response, false, 10));
+        Iron_httpresponse_dispose(response);
+        Iron_tcpsocket_close(client.v0);
+    }
+    /* A value that never held a socket closes nothing and is closed. */
+    Iron_HttpConnection nothing = { 0, 0 };
+    Iron_httpconnection_close(nothing);
+    Iron_HttpRequest none = Iron_httpconnection__read_request(nothing, 4096, 4096, 10);
+    TEST_ASSERT_EQUAL_INT64(IRON_ERR_NET_CLOSED, iron_http_last_code());
+    Iron_httprequest_dispose(none);
+
+    Iron_httpserver_close(server);
+    Iron_httpserver_close(server);
+    TEST_ASSERT_EQUAL_INT64(-1, Iron_httpserver__port(server));
+    TEST_ASSERT_EQUAL_INT64(IRON_ERR_NET_CLOSED, iron_http_last_code());
+    Iron_HttpConnection late_accept = Iron_httpserver__accept(server, 10);
+    TEST_ASSERT_EQUAL_INT64(-1, late_accept.fd);
+    TEST_ASSERT_EQUAL_INT64(IRON_ERR_NET_CLOSED, iron_http_last_code());
+    TEST_ASSERT_EQUAL_INT64(0, Iron_httppollernative_open(server, 0));
+    TEST_ASSERT_EQUAL_INT64(IRON_ERR_NET_CLOSED, iron_http_last_code());
+}
+
 #ifndef _WIN32
 /* The descriptor limit is reached while a client waits in the listen
  * queue. accept fails, the listener stays ready, and next() used to
@@ -1076,7 +1151,7 @@ void test_http_client_close_under_requests_in_other_threads(void) {
 void test_http_poller_next_reports_a_refused_accept(void) {
     int64_t port = 0;
     Iron_HttpServer server = make_server(&port);
-    int64_t poller = Iron_httppollernative_open(server.fd, 0);
+    int64_t poller = Iron_httppollernative_open(server, 0);
     TEST_ASSERT_NOT_EQUAL(0, poller);
     Iron_Result_TcpSocket_Error client = Iron_Net_tcp_dial_result(
         istr("127.0.0.1"), port, TEST_IO_TIMEOUT_MS);
@@ -1094,7 +1169,7 @@ void test_http_poller_next_reports_a_refused_accept(void) {
 
     /* No elapsed time is asserted: waiting for the timeout would end in
      * a timeout code, which is what the kind below rules out. */
-    int64_t refused = Iron_httppollernative_next(poller, 3000);
+    Iron_HttpConnection refused = Iron_httppollernative_next(poller, 3000);
     int64_t code = iron_http_last_code();
     int64_t kind = Iron_http__error_kind();
     int64_t sys = Iron_http__error_errno();
@@ -1103,7 +1178,7 @@ void test_http_poller_next_reports_a_refused_accept(void) {
     int restored = setrlimit(RLIMIT_NOFILE, &before);
 
     TEST_ASSERT_EQUAL_INT(0, restored);
-    TEST_ASSERT_EQUAL_INT64(-1, refused);
+    TEST_ASSERT_EQUAL_INT64(-1, refused.fd);
     TEST_ASSERT_NOT_EQUAL(IRON_ERR_NET_TIMEOUT, code);
     TEST_ASSERT_NOT_EQUAL(0, code);
     TEST_ASSERT_EQUAL_INT64(5, kind);          /* HttpError.Connect */
@@ -1127,9 +1202,9 @@ void test_http_poller_next_reports_a_refused_accept(void) {
         requester, (const uint8_t *)"GET / HTTP/1.1\r\nHost: a\r\n\r\n", 27,
         TEST_IO_TIMEOUT_MS);
     TEST_ASSERT_EQUAL_INT64(0, sent.v1.code);
-    int64_t ready = Iron_httppollernative_next(poller, TEST_IO_TIMEOUT_MS);
+    Iron_HttpConnection ready = Iron_httppollernative_next(poller, TEST_IO_TIMEOUT_MS);
     TEST_ASSERT_EQUAL_INT64(0, iron_http_last_code());
-    TEST_ASSERT_TRUE(ready >= 0);
+    TEST_ASSERT_TRUE(ready.fd >= 0);
 
     /* park on a closed poller closes the connection and says so. */
     Iron_httppollernative_close(poller);
@@ -1163,6 +1238,7 @@ int main(void) {
     RUN_TEST(test_http_client_pool_bounds_concurrent_connections);
     RUN_TEST(test_http_client_closed_twice_then_used);
     RUN_TEST(test_http_client_close_under_requests_in_other_threads);
+    RUN_TEST(test_http_connection_close_under_a_read_in_another_thread);
 #ifndef _WIN32
     RUN_TEST(test_http_poller_next_reports_a_refused_accept);
 #endif

@@ -2,6 +2,7 @@
 #include "runtime/iron_errors.h"
 #include "runtime/iron_runtime.h"
 #include "stdlib/iron_http.h"
+#include "stdlib/iron_net.h"
 
 #include <errno.h>
 #include <pthread.h>
@@ -87,7 +88,7 @@ static Iron_HttpRequest parse_request(const char *wire, size_t len,
         *error = -1;
         return out;
     }
-    Iron_HttpConnection connection = {pair[1]};
+    Iron_HttpConnection connection = {pair[1], iron_net_adopt(pair[1], true)};
     out = Iron_httpconnection__read_request(
         connection, max_header, max_body, IO_TIMEOUT_MS);
     *error = iron_http_last_code();
@@ -267,7 +268,7 @@ static void test_pipelined_requests(void) {
     CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0, "pipeline socketpair");
     CHECK(write_all(pair[0], (const uint8_t *)wire, strlen(wire)), "pipeline write");
     (void)shutdown(pair[0], SHUT_WR);
-    Iron_HttpConnection connection = {pair[1]};
+    Iron_HttpConnection connection = {pair[1], iron_net_adopt(pair[1], true)};
     Iron_HttpRequest one = Iron_httpconnection__read_request(connection, 4096, 4096, IO_TIMEOUT_MS);
     int64_t one_error = iron_http_last_code();
     Iron_HttpRequest two = Iron_httpconnection__read_request(connection, 4096, 4096, IO_TIMEOUT_MS);
@@ -308,6 +309,7 @@ static void test_expect_continue(void) {
     ExpectReader reader;
     memset(&reader, 0, sizeof(reader));
     reader.connection.fd = pair[1];
+    reader.connection.stamp = iron_net_adopt(pair[1], true);
     pthread_t thread;
     CHECK(pthread_create(&thread, NULL, read_expected_request, &reader) == 0,
           "expect reader thread");
@@ -333,7 +335,7 @@ static void test_body_free_serialization(void) {
         CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0, "serialize socketpair");
         Iron_HttpResponse response = Iron_http__response(
             statuses[i], istr("X-Test: yes"), istr("must-not-be-sent"));
-        Iron_HttpConnection connection = {pair[1]};
+        Iron_HttpConnection connection = {pair[1], iron_net_adopt(pair[1], true)};
         int64_t error = Iron_httpconnection__send(
             connection, response, false, IO_TIMEOUT_MS);
         (void)shutdown(pair[1], SHUT_WR);

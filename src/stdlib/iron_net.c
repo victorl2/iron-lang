@@ -329,9 +329,12 @@ static int iron_net_poll(int64_t fd, short events, int timeout_ms) {
  * without the lock.
  *
  * A value with stamp 0 and a descriptor >= 0 was not made by this module:
- * it names a descriptor it does not own (the http, websocket and mysql
- * modules manage theirs themselves and call the engines below this way).
- * Operations on it act on that number, as they always did. */
+ * it names a descriptor it does not own (the TLS side of http, the client
+ * side of websocket and mysql manage theirs themselves and call the
+ * engines below this way). Operations on it act on that number, as they
+ * always did. An HttpServer, an HttpConnection and the WebSocket made
+ * from one own their socket through a registration here (#1970), by the
+ * entry points at "For http and websocket" below. */
 
 #define IRON_NET_SLOT_BITS   24
 #define IRON_NET_SLOT_MASK   (((int64_t)1 << IRON_NET_SLOT_BITS) - 1)
@@ -1204,9 +1207,9 @@ void Iron_tcpsocket_close(Iron_TcpSocket s) {
  * connection, and the reset can destroy the response before the peer has
  * read it. So the write side is shut down first and what the peer still
  * sends is read and dropped, bounded in time (a 50 ms gap ends it, 1 s at
- * most) and size (1 MiB). */
-void iron_net_lingering_close(int64_t fd) {
-    if (fd < 0) return;
+ * most) and size (1 MiB). The descriptor is the caller's alone: its
+ * registration has ended and nothing else can reach it. */
+static void iron_net_linger_and_close(int64_t fd) {
 #ifdef _WIN32
     shutdown((SOCKET)fd, SD_SEND);
 #else
@@ -1229,6 +1232,98 @@ void iron_net_lingering_close(int64_t fd) {
         total += (size_t)n;
     }
     IRON_NET_CLOSE(fd);
+}
+
+void iron_net_close_lingering(int64_t fd, int64_t stamp, bool only_if_input) {
+    if (fd < 0 || stamp == 0) return;
+    net_lock();
+    IronNetOwned *e = net_find_locked(fd, stamp);
+    if (!e || atomic_load_explicit(&e->closing, memory_order_acquire)) {
+        net_unlock();
+        return;
+    }
+    atomic_store_explicit(&e->closing, 1, memory_order_release);
+    if (e->users > 0) {
+        /* Another task is reading or writing: wake it; the descriptor is
+         * closed when it leaves (iron_net_unpin). */
+#ifdef _WIN32
+        shutdown((SOCKET)fd, SD_BOTH);
+#else
+        shutdown((int)fd, SHUT_RDWR);
+#endif
+        net_unlock();
+        return;
+    }
+    /* The registration ends here, so no value names the descriptor any
+     * more; it stays open, and so its number stays taken, until the close
+     * below. */
+    net_release_locked(e);
+    net_unlock();
+    if (only_if_input) {
+#ifdef _WIN32
+        u_long avail = 0;
+        bool waiting = ioctlsocket((SOCKET)fd, FIONREAD, &avail) == 0 && avail > 0;
+#else
+        char b;
+        bool waiting = recv((int)fd, &b, 1, MSG_PEEK | MSG_DONTWAIT) > 0;
+#endif
+        if (!waiting) {
+            IRON_NET_CLOSE(fd);
+            return;
+        }
+    }
+    iron_net_linger_and_close(fd);
+}
+
+/* ── For http and websocket (iron_net.h) ─────────────────────────────── */
+
+int64_t iron_net_adopt(int64_t fd, bool peer) {
+    return iron_net_own(fd, peer);
+}
+
+int iron_net_hold(int64_t fd, int64_t stamp, void **hold) {
+    IronNetOwned *own = NULL;
+    *hold = NULL;
+    if (fd < 0) return IRON_ERR_NET_BAD_FD;
+    /* A value of those modules that owns nothing holds no socket. */
+    if (stamp == 0) return IRON_ERR_NET_CLOSED;
+    int code = iron_net_pin(fd, stamp, &own);
+    *hold = own;
+    return code;
+}
+
+void iron_net_release(void *hold) {
+    iron_net_unpin((IronNetOwned *)hold);
+}
+
+bool iron_net_hold_closing(const void *hold) {
+    return iron_net_closing((const IronNetOwned *)hold);
+}
+
+int64_t iron_net_restamp(int64_t fd, int64_t stamp) {
+    int64_t fresh = 0;
+    if (fd < 0 || stamp == 0) return 0;
+    net_lock();
+    IronNetOwned *e = net_find_locked(fd, stamp);
+    if (e && !atomic_load_explicit(&e->closing, memory_order_acquire)) {
+        /* The entry stays where it is, so an operation in progress keeps
+         * its pin; only the name changes. */
+        g_net_generation++;
+        fresh = (g_net_generation << IRON_NET_SLOT_BITS) | (stamp & IRON_NET_SLOT_MASK);
+        e->stamp = fresh;
+    }
+    net_unlock();
+    return fresh;
+}
+
+bool iron_net_hold_names(const void *hold, int64_t stamp) {
+    const IronNetOwned *own = (const IronNetOwned *)hold;
+    if (!own) return false;
+    net_lock();
+    bool names = own->stamp == stamp &&
+        !atomic_load_explicit(&((IronNetOwned *)own)->closing, memory_order_acquire);
+    net_unlock();
+    return names;
 }
 
 void Iron_tcplistener_close(Iron_TcpListener l) {

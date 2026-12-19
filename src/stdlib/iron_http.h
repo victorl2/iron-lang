@@ -6,8 +6,10 @@
 #include "runtime/iron_runtime.h"
 
 /* These layouts must match src/stdlib/http.iron exactly. */
-typedef struct Iron_HttpServer { int64_t fd; } Iron_HttpServer;
-typedef struct Iron_HttpConnection { int64_t fd; } Iron_HttpConnection;
+/* `stamp` is the registration of the socket in iron_net.c: the value owns
+ * the descriptor only while it is registered under that stamp (#1970). */
+typedef struct Iron_HttpServer { int64_t fd; int64_t stamp; } Iron_HttpServer;
+typedef struct Iron_HttpConnection { int64_t fd; int64_t stamp; } Iron_HttpConnection;
 typedef struct Iron_HttpsServer { int64_t fd; int64_t context; } Iron_HttpsServer;
 typedef struct Iron_HttpsPendingConnection {
     int64_t fd;
@@ -153,10 +155,10 @@ bool Iron_http__header_absent(void);
 /* HttpPoller (http.iron): readiness-driven keep-alive serving. A handle is
  * an opaque pointer. open answers 0, next -1 and park a code on a failure,
  * each with the cause in the thread's last HTTP error. */
-int64_t Iron_httppollernative_open(int64_t listen_fd, int64_t idle_timeout);
-int64_t Iron_httppollernative_next(int64_t h, int64_t timeout);
-int64_t Iron_httppollernative_park(int64_t h, int64_t fd);
-void Iron_httppollernative_discard(int64_t h, int64_t fd);
+int64_t Iron_httppollernative_open(Iron_HttpServer server, int64_t idle_timeout);
+Iron_HttpConnection Iron_httppollernative_next(int64_t h, int64_t timeout);
+int64_t Iron_httppollernative_park(int64_t h, Iron_HttpConnection connection);
+void Iron_httppollernative_discard(int64_t h, Iron_HttpConnection connection);
 void Iron_httppollernative_close(int64_t h);
 void Iron_httppollernative_free(int64_t h);
 int64_t Iron_httppollernative_count(int64_t h, int64_t what);
@@ -173,5 +175,10 @@ bool iron_http_tls_connection_take(Iron_HttpsConnection connection,
                                    int64_t *fd, struct Iron_TlsStream **tls);
 void iron_http_tls_connection_taken(Iron_HttpsConnection connection);
 void iron_http_tls_connection_give_back(Iron_HttpsConnection connection);
+
+/* The WebSocket upgrade of a plain connection took its socket
+ * (iron_websocket.c): what the http side still kept for the connection,
+ * the bytes read ahead with its last request, is dropped. */
+void iron_http_connection_taken(Iron_HttpConnection connection);
 
 #endif
