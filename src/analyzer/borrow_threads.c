@@ -3827,15 +3827,18 @@ static bool lambda_param_visit(Iron_Visitor *v, Iron_Node *n) {
 
 /* Is the declaration a parameter of a lambda of the function, or a local
  * that copies one by name: a `val` declared with it, a `var` declared
- * with it or assigned it? */
-static bool lambda_param_in(Ctx *c, const Iron_Node *d, int depth) {
+ * with it or assigned it? Each declaration is looked at once: a cycle of
+ * `var`s that copy each other adds no value. */
+static bool lambda_param_in(Ctx *c, const Iron_Node *d, const Iron_Node ***seen) {
     if (!d) return false;
-    if (depth > 16) return true;
+    for (ptrdiff_t i = 0; i < arrlen(*seen); i++)
+        if ((*seen)[i] == d) return false;
+    arrput(*seen, d);
     if (d->kind == IRON_NODE_VAL_DECL) {
         const Iron_ValDecl *vd = (const Iron_ValDecl *)d;
         if (vd->is_global || vd->binding_count || !vd->init || vd->init->kind != IRON_NODE_IDENT)
             return false;
-        return lambda_param_in(c, iron_flow_ident_binding(vd->init).decl, depth + 1);
+        return lambda_param_in(c, iron_flow_ident_binding(vd->init).decl, seen);
     }
     if (d->kind == IRON_NODE_VAR_DECL) {
         const Iron_VarDecl *vd = (const Iron_VarDecl *)d;
@@ -3847,7 +3850,7 @@ static bool lambda_param_in(Ctx *c, const Iron_Node *d, int depth) {
         bool found = false;
         for (ptrdiff_t i = 0; i < arrlen(vv.values) && !found; i++)
             found = vv.values[i]->kind == IRON_NODE_IDENT &&
-                    lambda_param_in(c, iron_flow_ident_binding(vv.values[i]).decl, depth + 1);
+                    lambda_param_in(c, iron_flow_ident_binding(vv.values[i]).decl, seen);
         arrfree(vv.values);
         return found;
     }
@@ -3858,7 +3861,12 @@ static bool lambda_param_in(Ctx *c, const Iron_Node *d, int depth) {
     return k.found;
 }
 
-static bool lambda_param(Ctx *c, const Iron_Node *d) { return lambda_param_in(c, d, 0); }
+static bool lambda_param(Ctx *c, const Iron_Node *d) {
+    const Iron_Node **seen = NULL;
+    bool found = lambda_param_in(c, d, &seen);
+    arrfree(seen);
+    return found;
+}
 
 static void holder_record(HolderScan *hs, const Iron_Node *at, const Iron_Node *x, const void *type,
                           bool write, const Iron_Node *given, const Iron_Node *root) {
