@@ -1721,6 +1721,77 @@ uint64_t iron_thread_os_id(void);
  * on any thread and needs nothing. Returns false if the OS could not
  * register cleanup. Do not enter Iron on failure. A later call can retry. */
 bool iron_thread_adopt(void);
+
+/* ── A foreign library loaded at run time, for C adapters (#1455) ──
+ *
+ * An adapter that loads a vendor's library by path binds its exports in
+ * one call, brackets every call into it with enter and leave, and closes
+ * it once no call is in flight:
+ *
+ *   static Iron_Library g_library;                  // static, never freed
+ *   static SbSendFn g_send;                         // one variable per export
+ *   static const Iron_LibraryExport g_exports[] = {
+ *       IRON_LIBRARY_EXPORT("SbSend", g_send),
+ *   };
+ *   if (iron_library_open(&g_library, path, g_exports, 1) != IRON_LIBRARY_OK)
+ *       report(iron_library_error(&g_library));
+ *   if (iron_library_enter(&g_library)) { g_send(...); iron_library_leave(&g_library); }
+ *   iron_library_close(&g_library);
+ *
+ * - An Iron_Library has static storage and is never freed; all zero is
+ *   "never opened". The exports table outlives it (static const): close
+ *   writes null into every slot through it.
+ * - open loads the file and looks up every name. Only when all are found
+ *   are the slots written, and then the library is open for calls before
+ *   open returns, so a callback that fires during the library's own
+ *   initialise call can make guarded calls. On any failure nothing stays
+ *   loaded, every slot is null and enter answers false. Several missing
+ *   names are all named in the error text, in table order.
+ * - enter answers false before open, after close and from the moment a
+ *   close has begun; the slots must not be called then. After true, call
+ *   through the slots and then leave, on the same thread. enter nests,
+ *   also from a callback inside a guarded call, and never blocks.
+ * - close refuses new calls, waits until every call in flight has left,
+ *   nulls the slots and unloads. A call that never returns therefore
+ *   blocks close. Of several concurrent closes exactly one answers OK.
+ *   A thread inside a guarded call (of any library) is refused with
+ *   IRON_LIBRARY_IN_CALL instead of waiting for itself. After close the
+ *   library can be opened again.
+ * - Left to the adapter: call the library's own finalise function before
+ *   close; never close from one of the library's callbacks (the unload
+ *   would remove the code under the callback's frame); release what the
+ *   callbacks use only after close answered OK or UNLOAD_FAILED.
+ * - The loader exists on Windows (LoadLibraryW of the UTF-8 path, with its
+ *   search order). Elsewhere open answers IRON_LIBRARY_UNSUPPORTED.
+ * - iron_library_error is the text of the last failed open or close; read
+ *   it on the thread that got the failure, before the next open or close. */
+typedef struct { _Alignas(16) unsigned char opaque[512]; } Iron_Library;
+typedef struct { const char *name; void *slot; } Iron_LibraryExport;
+/* `variable` is the function pointer variable that receives the export; a
+ * variable that is not pointer-sized does not compile. */
+#define IRON_LIBRARY_EXPORT(name, variable)                                        \
+    { (name), (void *)((char *)&(variable) + 0 * sizeof(struct {                   \
+          _Static_assert(sizeof(variable) == sizeof(void *),                       \
+                         "the slot of an export is a function pointer variable");  \
+          char c; })) }
+enum {
+    IRON_LIBRARY_OK = 0,
+    IRON_LIBRARY_NOT_LOADED,     /* the OS could not load the file */
+    IRON_LIBRARY_NO_EXPORT,      /* one or more names are missing; nothing stays loaded */
+    IRON_LIBRARY_ALREADY_OPEN,   /* open of a library that is open, opening or closing */
+    IRON_LIBRARY_BAD_PATH,       /* the path is not valid UTF-8 */
+    IRON_LIBRARY_UNSUPPORTED,    /* this platform has no loader */
+    IRON_LIBRARY_NOT_OPEN,       /* close of a library that is not open (or lost to another close) */
+    IRON_LIBRARY_IN_CALL,        /* close by a thread inside iron_library_enter */
+    IRON_LIBRARY_UNLOAD_FAILED   /* the OS refused the unload; the library is closed all the same */
+};
+int  iron_library_open(Iron_Library *lib, const char *utf8_path,
+                       const Iron_LibraryExport *exports, size_t count);
+const char *iron_library_error(const Iron_Library *lib);
+bool iron_library_enter(Iron_Library *lib);
+void iron_library_leave(Iron_Library *lib);
+int  iron_library_close(Iron_Library *lib);
+
 int  iron_thread_join(iron_thread_t t);
 int  iron_thread_detach(iron_thread_t t);
 iron_thread_t iron_thread_self(void);
