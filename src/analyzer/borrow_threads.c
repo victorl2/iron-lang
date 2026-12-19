@@ -25,8 +25,9 @@
  * and closes it when the matching await runs on that path, unless the task
  * may leave another task running (task_unended):
  *
- *   - a read-only pointer is let through when the task is surely awaited
- *     (and in a parallel `for`, which waits for its body);
+ *   - a read-only pointer is let through when the task is a spawn that
+ *     is surely awaited (not in a parallel `for`: it waits for its body,
+ *     and its turns run beside each other, #2329);
  *   - a handle to an object that can be written is reported only when the
  *     code around the spawn uses the same binding inside the window, and a
  *     handle sent on a channel only when the sender uses its binding again;
@@ -4537,7 +4538,11 @@ static void check_captures(Ctx *c, Iron_Node *task, const Iron_CaptureEntry *cap
     for (int i = 0; i < count; i++) {
         const Iron_CaptureEntry *cap = &caps[i];
         Iron_ThreadPart part;
-        bool bad = iron_thread_unsafe_type(cap->type, waited, false, &part);
+        /* A pointer is let through for a spawn that is surely awaited. Not
+         * for a parallel `for`: its turns run beside each other, a turn may
+         * write its own element of a list, and the pointer is a second name
+         * of the list or of one element that another turn writes (#2329). */
+        bool bad = iron_thread_unsafe_type(cap->type, waited && task->kind == IRON_NODE_SPAWN, false, &part);
         /* A function value itself: the closure it was made from says more
          * than its type does, when it is in view. */
         bool own_func = bad && hidden_func_itself(cap->type, &part);

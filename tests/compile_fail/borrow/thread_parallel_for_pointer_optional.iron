@@ -1,0 +1,27 @@
+-- A pointer that may be null, narrowed in the turn and given to a
+-- function (#2329).
+object Book {
+    var xs: [String]
+    init() {
+        self.xs = []
+    }
+}
+
+func peek(p: *Book) -> String {
+    return p.xs[10000]
+}
+
+//iron:borrow
+func main() {
+    var book = Book()
+    for c in range(20000) {
+        book.xs.push("seed {c}")
+    }
+    val p: ?*Book = book
+    for i in range(20000) parallel {
+        if p != null {
+            book.xs[i] = peek(p) + " and more text {i}"
+        }
+    }
+    println("{book.xs[0].len()}")
+}

@@ -1,0 +1,24 @@
+-- A checked pointer taken before a parallel `for` is a second name of
+-- what it points to (#2329): the turns write their own element of the
+-- list and read another through the pointer. The turns of the loop run
+-- beside each other, so the loop is not a task that is over before the
+-- code that started it goes on, and the pointer may not cross into it.
+object Book {
+    var xs: [String]
+    init() {
+        self.xs = []
+    }
+}
+
+//iron:borrow
+func main() {
+    var book = Book()
+    for c in range(20000) {
+        book.xs.push("seed {c}")
+    }
+    val p: *Book = book
+    for i in range(20000) parallel {
+        book.xs[i] = p.xs[10000] + " and more text {i}"
+    }
+    println("{book.xs[0].len()}")
+}

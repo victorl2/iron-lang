@@ -1,0 +1,32 @@
+-- The pointer in a field of an object built before the loop (#2329): the
+-- turns call a method of the object, which reads through the pointer the
+-- list whose own element they write.
+object Book {
+    var xs: [String]
+    init() {
+        self.xs = []
+    }
+}
+
+object Reader {
+    val src: *Book
+    init(b: *Book) {
+        self.src = b
+    }
+    readonly func first() -> String {
+        return self.src.xs[10000]
+    }
+}
+
+//iron:borrow
+func main() {
+    var book = Book()
+    for c in range(20000) {
+        book.xs.push("seed {c}")
+    }
+    val r = Reader(book)
+    for i in range(20000) parallel {
+        book.xs[i] = r.first() + " and more text {i}"
+    }
+    println("{book.xs[0].len()}")
+}

@@ -1,0 +1,24 @@
+// expect: E0379
+// A backtest pass that rescales every bar of a series against a reference
+// bar, in parallel. The reference is reached through a pointer to the
+// series taken before the loop: a second name of the list whose elements
+// the iterations are writing.
+object Series {
+    var closes: [Float]
+
+    init() {
+        self.closes = []
+    }
+}
+
+func main() {
+    var series = Series()
+    for i in range(100000) {
+        series.closes.push(100.0 + Float(i % 50))
+    }
+    val reference: *Series = series
+    for i in range(100000) parallel {
+        series.closes[i] = series.closes[i] / reference.closes[0]
+    }
+    println("{series.closes[0]} {series.closes[99999]}")
+}

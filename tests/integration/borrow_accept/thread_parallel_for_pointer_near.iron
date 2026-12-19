@@ -1,0 +1,69 @@
+// What stays accepted beside a parallel `for` that may not capture a
+// checked pointer (#2329): near misses of
+// tests/compile_fail/borrow/thread_parallel_for_pointer_capture.iron and its
+// neighbours. Nothing here races, and the thread sanitizer must agree.
+object Book {
+    var xs: [Int]
+    init() {
+        self.xs = []
+        for i in range(64) {
+            self.xs.push(i)
+        }
+    }
+}
+
+func head(p: *Book) -> Int {
+    return p.xs[0]
+}
+
+// The pointer is used before the loop and after it, not in it: what the
+// turns need is copied through it first.
+//iron:borrow
+func pointer_around_the_loop() -> Int {
+    var book = Book()
+    val p: *Book = book
+    val first = p.xs[0] + 7
+    val n = p.xs.len()
+    for i in range(64) parallel {
+        book.xs[i] = book.xs[i] + first + n
+    }
+    return head(p) + p.xs[63]
+}
+
+// A pointer taken by the turn, to an object the turn made.
+//iron:borrow
+func pointer_of_the_turn() -> Int {
+    var out: [Int] = []
+    for i in range(64) {
+        out.push(0)
+    }
+    for i in range(64) parallel {
+        val mine = Book()
+        val p: *Book = mine
+        out[i] = head(p) + p.xs[i]
+    }
+    return out[0] + out[63]
+}
+
+// The variable of a `for` over the rows that is around the loop is a row
+// in place: the turn may use it as it uses its own element of a row.
+//iron:borrow
+func row_in_place() -> Int {
+    var grid: [[Int]] = [[], []]
+    for i in range(64) {
+        grid[0].push(i)
+        grid[1].push(2 * i)
+    }
+    for row in grid {
+        for i in range(64) parallel {
+            grid[0][i] = grid[0][i] + row[i] + row.len()
+        }
+    }
+    return grid[0][0] + grid[0][63]
+}
+
+func main() {
+    println("{pointer_around_the_loop()}")
+    println("{pointer_of_the_turn()}")
+    println("{row_in_place()}")
+}

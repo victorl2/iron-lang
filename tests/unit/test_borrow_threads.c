@@ -152,6 +152,37 @@ void test_read_only_pointer_is_fine_when_the_task_is_awaited(void) {
                     "}\n");
 }
 
+/* The turns of a parallel `for` run beside each other: the loop is waited
+ * for, and is still no task that is over before its starter goes on
+ * (#2329). */
+void test_pointer_captured_by_a_parallel_for(void) {
+    expect_b7("func f() -> Int {\n"
+              "    val x = P(9)\n"
+              "    val p: *P = x\n"
+              "    for i in range(4) parallel {\n"
+              "        val seen = p.hp + i\n"
+              "    }\n"
+              "    return x.hp\n"
+              "}\n",
+              IRON_ERR_BORROW_NOT_SENDABLE,
+              "the parallel `for` captures `p`, which cannot cross threads: it is a checked "
+              "pointer (`*P`)");
+}
+
+void test_pointer_of_the_turn_is_the_turn_s_own(void) {
+    expect_verified("func f() -> Int {\n"
+                    "    val x = P(9)\n"
+                    "    val p: *P = x\n"
+                    "    val before = p.hp\n"
+                    "    for i in range(4) parallel {\n"
+                    "        val mine = P(i)\n"
+                    "        val q: *P = mine\n"
+                    "        val seen = q.hp + before\n"
+                    "    }\n"
+                    "    return p.hp\n"
+                    "}\n");
+}
+
 void test_await_in_a_branch_is_not_a_sure_await(void) {
     expect_b7("func f(wait: Bool) -> Int {\n"
               "    val x = P(9)\n"
@@ -1047,6 +1078,8 @@ int main(void) {
     RUN_TEST(test_deferred_read_and_join_in_interpolation);
     RUN_TEST(test_pointer_captured_by_a_task_that_is_not_awaited);
     RUN_TEST(test_read_only_pointer_is_fine_when_the_task_is_awaited);
+    RUN_TEST(test_pointer_captured_by_a_parallel_for);
+    RUN_TEST(test_pointer_of_the_turn_is_the_turn_s_own);
     RUN_TEST(test_await_in_a_branch_is_not_a_sure_await);
     RUN_TEST(test_pointer_inside_a_captured_object);
     RUN_TEST(test_plain_object_is_copied_into_the_task);

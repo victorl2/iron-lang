@@ -1,0 +1,1 @@
+error[E0379]: the parallel `for` captures `p`, which cannot cross threads: it is a checked pointer (`*B`)

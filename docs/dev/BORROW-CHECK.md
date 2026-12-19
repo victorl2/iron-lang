@@ -2852,7 +2852,7 @@ of a new object). No seed is newly accepted.
 
 **Not closed here.** A checked pointer taken before the loop is another
 name of what it points to, and so is one kept in an object the body uses
-(#2329). `self` and a parameter that are one object
+(#2329, closed below for the checked modes). `self` and a parameter that are one object
 (`b.run(b)`, #2305, closed by the next section): the method's turns write
 `self.xs[i]` and read `o.xs[0]`. A write of an outer binding before a declaration of the same
 name in the body (#2306, `E0208` compares names). A default build does
@@ -2924,6 +2924,64 @@ element. Fixtures: `tests/compile_fail/parallel_write_writable_view.iron`
 `thread_global_list_free.iron`, `thread_global_builder.iron`,
 `tests/compile_fail/pure_calls_global_view_write.iron`, and what stays
 accepted in `tests/integration/borrow_accept/thread_parallel_for_views.iron`
+(under ThreadSanitizer in `test_borrow_tsan`).
+
+### A parallel `for` captures no checked pointer (#2329)
+
+A checked pointer taken before a parallel `for` is a second name of what
+it points to. The element rule (#2215) knows a list by its root binding,
+so `book.xs[i] = p.xs[10000]` with `val p: *Book = book` was the race of
+#2215 under a name the rule does not follow, accepted in every mode. So
+were the pointer in a field of an object built before the loop, in an
+optional, in a list, a pointer to one element of a fixed array, and a
+pointer kept in a `val` from a pointer parameter (the call rule of #2305
+sees the parameter, and the loop names the local).
+
+**Cause.** `check_captures` asked `iron_thread_unsafe_type` with
+`allow_ro_ptr` for every task that is waited for, and a parallel `for` is
+waited for. The allowance is right for a spawn that is surely awaited:
+the starter does nothing between the spawn and the await that the window
+does not see. It is wrong for the turns of a loop, which are code around
+each other, and one of which may write its own element.
+
+**Rule** (decided on the issue, option 1). Under the thread rule a
+parallel `for` that captures a checked pointer, or a value whose type
+holds one, is `E0379`, as a task that is given one is. `check_captures`
+passes `allow_ro_ptr` for a spawn only. It is stated by the type of the
+capture and reads nothing else, so it also rejects a body that only
+reads through the pointer while no turn writes. A function whose
+parallel `for` uses a pointer parameter was already `E0379` at every
+call (borrow_tasks.c); it is now reported in the function as well, which
+is where the loop is.
+
+**What is not changed.** A spawn surely awaited may still capture a
+pointer. A pointer the turn takes itself is the turn's own. The report is
+an error of a borrow-checked function and of the checked modes: a default
+build with no marker still accepts the loop (#2429).
+
+**Model.** `--pointers` (thread_fuzz.py, thread_model.py), on a stream of
+its own and with any other flag, adds lists that a turn reaches under a
+second name made before the loop: a list in an object and a pointer to
+the object, in a local (`val far1: *Slots = shelf1`) or in a field
+(`Peek(shelf1)`), and a list of lists with a plain `for` over it around
+the parallel one (`for row1 in grid1`), whose variable is a row in place.
+The second was already held to the element rule (`E0208`, manual 7.4)
+and had no generator. A loop that names a pointer is rejected whatever
+it does; the row is held to the own element and `len()` when a turn
+writes its own element of a row. On main the writing finds the hole in
+16 of the first 300 seeds (accepted with a race) and 15 more that the
+rule as decided rejects and main accepts without a race.
+
+Fixtures: `tests/compile_fail/borrow/thread_parallel_for_pointer_capture.iron`,
+`_in_field`, `_optional`, `_array_element`, `_from_parameter` (each
+races under ThreadSanitizer when built by the compiler before the fix)
+and `_read_only` (rejected without a race), named `thread_...` and not
+`parallel_for_...` because `test_parallel_turns_every_build` holds every
+`parallel_for_*` fixture that expects `E0379` to a default build, which
+this report is not yet (#2429);
+`tests/conventional/reject/tasks/parallel_for_reference_bar_pointer.iron`;
+and what stays accepted in
+`tests/integration/borrow_accept/thread_parallel_for_pointer_near.iron`
 (under ThreadSanitizer in `test_borrow_tsan`).
 
 ### One value under two names of a function with a parallel `for` (#2305)
@@ -3062,7 +3120,8 @@ a default build accepts the turns that reach another turn's element
 through a closure made before the loop, a second binding of a handle, a
 kept pointer or a function value, which the checked modes reject
 (#2429); a second name the function makes itself before the loop (a
-pointer, a view kept in a `val`: #2329, #2323); an own element of an
+pointer, a view kept in a `val`: #2329, closed in the section above for
+the checked modes, and #2323); an own element of an
 array of lists or strings, whose assignment copies the whole array
 (#2418). One over-rejection is known: an argument whose type holds a
 fixed array or a bounded vector of values that own storage is copied in
