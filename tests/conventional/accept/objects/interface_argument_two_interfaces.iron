@@ -1,0 +1,117 @@
+// An object that implements two interfaces, given to a parameter of each.
+// The conversion made for the call named the first interface that lists
+// the object, whatever the parameter's type was, and the C did not compile
+// (found with #2280). It names the parameter's interface, for a function,
+// a method and a method reached through an interface.
+interface Priced {
+    readonly func value() -> Int
+}
+
+interface Named {
+    readonly func name() -> String
+}
+
+object Label impl Named {
+    val text: String
+    init(text: String) {
+        self.text = text
+    }
+    readonly func name() -> String {
+        return self.text
+    }
+}
+
+object Tick impl Priced {
+    val px: Int
+    init(px: Int) {
+        self.px = px
+    }
+    readonly func value() -> Int {
+        return self.px
+    }
+}
+
+object Position impl Named, Priced {
+    val a: Int
+    val b: Int
+    val c: Int
+    val d: Int
+    val e: Int
+    val f: Int
+    val g: Int
+    val h: Int
+    val qty: Int
+    val symbol: String
+    init(symbol: String, qty: Int) {
+        self.a = 0
+        self.b = 0
+        self.c = 0
+        self.d = 0
+        self.e = 0
+        self.f = 0
+        self.g = 0
+        self.h = 0
+        self.qty = qty
+        self.symbol = symbol
+    }
+    readonly func value() -> Int {
+        return self.qty * 10
+    }
+    readonly func name() -> String {
+        return self.symbol
+    }
+}
+
+interface Printer {
+    readonly func line(n: Named, p: Priced) -> String
+}
+
+object Plain impl Printer {
+    val sep: String
+    init(sep: String) {
+        self.sep = sep
+    }
+    readonly func line(n: Named, p: Priced) -> String {
+        return "{n.name()}{self.sep}{p.value()}"
+    }
+}
+
+object Loud impl Printer {
+    val mark: String
+    init(mark: String) {
+        self.mark = mark
+    }
+    readonly func line(n: Named, p: Priced) -> String {
+        return "{self.mark}{n.name()} {p.value()}{self.mark}"
+    }
+}
+
+func name_of(n: Named) -> String {
+    return n.name()
+}
+
+func value_of(p: Priced) -> Int {
+    return p.value()
+}
+
+func describe(n: Named, p: Priced, m: Named) -> String {
+    return "{n.name()} {p.value()} {m.name()}"
+}
+
+func main() {
+    val pos = Position("PETR4", 3)
+    println("{name_of(pos)} {value_of(pos)} {name_of(Position("VALE3", 1))} {value_of(Position("ITUB4", 2))}")
+    println(describe(pos, pos, Position("ABEV3", 9)))
+    println(describe(Label("cash"), Tick(4), pos))
+    val plain = Plain(": ")
+    val loud: Printer = Loud("!")
+    println(plain.line(pos, pos))
+    println(plain.line(Position("BBAS3", 5), Tick(1)))
+    println(loud.line(pos, pos))
+    println(loud.line(Label("none"), Position("WEGE3", 7)))
+    var t = 0
+    for k in range(100) {
+        t += value_of(Position("X", k)) + name_of(Position("YZ", k)).len()
+    }
+    println("{t}")
+}
