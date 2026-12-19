@@ -400,6 +400,15 @@ struct IronLIR_Instr {
              * (iron_list_grow_pin). False on every other call; a pass that
              * drops it leaves the pin of a list, which stops more. */
             bool            pin_grows;
+            /* A `$match_hold` taken for a type match that is lent its
+             * subject (lower_lent_subject, #2397), not for a call. The
+             * arms read the value the hold yields, and an arm that changes
+             * the subject where it is kept and does not read its binding
+             * again is ordinary code: the bytes are not recorded against
+             * a change where they are (iron_lent_copy_guard, #2391).
+             * False on every other call; a pass that drops it leaves the
+             * record, which stops more. */
+            bool            subject_hold;
             /* The receiver is a `shared` handle to an interface value (an
              * Iron_I * in C) and the callee, the interface's dispatcher,
              * takes the value: the emitter passes `(*args[0])` (#1202). */

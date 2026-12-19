@@ -1,0 +1,32 @@
+-- #2391, #2573: an element of a list of interface values is given to a
+-- method of the same element, which closes the connection and then reads
+-- its argument: a copy of the element made before the method ran. The
+-- program stops when the method that changes the object is called.
+nocopy object Conn {
+    var open: Bool
+    init() { self.open = true }
+    func close() { self.open = false }
+    readonly func usable() -> Bool { return self.open }
+}
+interface Link {
+    readonly func usable() -> Bool
+    func close_then(o: Link) -> Bool
+}
+object Tcp impl Link {
+    var c: Conn
+    init() { self.c = Conn() }
+    readonly func usable() -> Bool { return self.c.usable() }
+    func close_then(o: Link) -> Bool {
+        self.c.close()
+        return o.usable()
+    }
+}
+func main() {
+    var xs: [Link] = []
+    xs.push(Tcp())
+    xs.push(Tcp())
+    println("{xs[0].close_then(xs[1])} {xs[0].usable()}")
+    println("before")
+    println("{xs[1].close_then(xs[1])}")
+    println("not reached")
+}

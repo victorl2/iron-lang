@@ -1,0 +1,50 @@
+-- #2391: the implementor holds a `nocopy` object and, beside it, a bounded
+-- vector of interface values without such a part. A method takes an element
+-- out of the vector under a call the value is lent to by value. The
+-- `nocopy` object is not touched, but the callee reads a copy of the whole
+-- implementor: the program stops when the method is entered (it ran
+-- before, the callee reading the vector as it was).
+nocopy object Token {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func read() -> Int { return self.n }
+    drop { println("drop {self.n}") }
+}
+interface Shape {
+    readonly func area() -> Int
+    func renew(i: Int)
+}
+interface Inner {
+    readonly func v() -> Int
+}
+object InDot impl Inner {
+    var n: Int
+    init(i: Int) { self.n = i }
+    readonly func v() -> Int { return self.n }
+}
+object Vectors impl Shape {
+    var tok: Token
+    var ps: [Inner; <=2]
+    init(i: Int) {
+        self.tok = Token(i)
+        self.ps = []
+        self.ps.push(InDot(i))
+        self.ps.push(InDot(i))
+    }
+    readonly func area() -> Int { return self.tok.read() * 1000 + self.ps.len() }
+    func renew(i: Int) {
+        val p = self.ps.pop()
+        println("popped {p.v()}")
+    }
+}
+func go(a: Shape, f: func() -> Void) -> Int {
+    f()
+    return a.area()
+}
+func main() {
+    var v: Shape = Vectors(2)
+    println("{go(v, func() { })} now {v.area()}")
+    println("before")
+    println("{go(v, func() { v.renew(0) })} now {v.area()}")
+    println("not reached")
+}

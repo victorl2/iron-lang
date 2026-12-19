@@ -1,6 +1,6 @@
--- #2320: the `nocopy` object lies in an object the implementor holds by
+-- #2320: the object with a `drop` block lies in an object the implementor holds by
 -- value, and the method replaces that object.
-nocopy object Token {
+object Token {
     var n: Int
     init(n: Int) { self.n = n }
     readonly func read() -> Int { return self.n }

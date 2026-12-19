@@ -1,0 +1,72 @@
+-- #2391: the variable of a `for` loop over a list of interface values is
+-- given to a call, which reads a copy of it. The round itself reads what a
+-- method left (#2218): changing the element in a round that hands the
+-- variable to nobody goes on running.
+nocopy object Conn {
+    var open: Bool
+    init() { self.open = true }
+    func close() { self.open = false }
+    readonly func usable() -> Bool { return self.open }
+}
+interface Link {
+    readonly func usable() -> Bool
+    func close()
+}
+object Tcp impl Link {
+    var c: Conn
+    init() { self.c = Conn() }
+    readonly func usable() -> Bool { return self.c.usable() }
+    func close() { self.c.close() }
+}
+object Big impl Link {
+    var c: Conn
+    val p1: Int
+    val p2: Int
+    val p3: Int
+    val p4: Int
+    val p5: Int
+    val p6: Int
+    val p7: Int
+    val p8: Int
+    val p9: Int
+    val p10: Int
+    val p11: Int
+    init() {
+        self.c = Conn()
+        self.p1 = 0
+        self.p2 = 0
+        self.p3 = 0
+        self.p4 = 0
+        self.p5 = 0
+        self.p6 = 0
+        self.p7 = 0
+        self.p8 = 0
+        self.p9 = 0
+        self.p10 = 0
+        self.p11 = 0
+    }
+    readonly func usable() -> Bool { return self.c.usable() }
+    func close() { self.c.close() }
+}
+func use(l: Link, f: func() -> Void) -> Bool {
+    f()
+    return l.usable()
+}
+func main() {
+    var xs: [Link] = []
+    xs.push(Tcp())
+    xs.push(Big())
+    var k = 0
+    for y in xs {
+        xs[k].close()
+        println("round {y.usable()}")
+        k = k + 1
+    }
+    var ys: [Link] = []
+    ys.push(Tcp())
+    println("before")
+    for y in ys {
+        println("{use(y, func() { ys[0].close() })}")
+    }
+    println("not reached")
+}

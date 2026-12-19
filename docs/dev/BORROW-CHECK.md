@@ -6519,7 +6519,8 @@ programs hold and copy nothing; `test_runtime_match_hold` for the
 refresh.
 `tests/integration/for_round_iface_handed/` (34 programs, #2328) in the
 same four builds under valgrind, by `for_round_iface_handed_memcheck.sh`:
-12 read the value as it was at the call and 22 stop at the change.
+10 read the value as it was at the call and 24 stop at the change (the
+four whose implementor is `nocopy` stop when the method is entered, #2391).
 `tests/integration/for_round_iface_inline/` (14 programs, #2327) in the
 same four builds under valgrind, by `for_round_iface_inline_memcheck.sh`:
 11 read freed memory before, each reads what the method left; the script
@@ -6730,6 +6731,109 @@ it is and lies outside the guarded bytes. Not covered: a value kept with
 `$lent_pin` (an object or a tuple lent by value that holds such a part),
 which has no place operand. Fixtures:
 `tests/integration/operand_kept/released_*.iron`.
+
+**A `nocopy` object changed where it is (#2391, operator decision
+of 2026-12-18).** The guard of #2320 stops a part that is replaced, dropped
+or moved out. A part that is changed where it is by a method runs no `drop`
+block and was not stopped: `use(l, func() { l.close() })`, with a `nocopy`
+connection in the implementor of `l`, told the callee the connection was
+usable after `close()` had run, because the callee reads the bytes of the
+by-value parameter (a small implementor, and every element of a list of
+interface values, whose copy is `_hb<key>_<tag>` for a large one).
+
+The decision was option 3 of the issue (lend such a value where the
+variable keeps it), with option 2 (stop the program) if the change reaches
+beyond the emitter of such calls. It does. Keeping every implementor of
+such an interface behind a pointer makes the callee read the one object
+with no change to the call, and was written and measured (branch
+`2391/layout-experiment`): the lowering takes a by-value interface
+parameter, and an object that holds one, to be bytes of the callee's own
+whose parts the caller's hold keeps from the key. With the cell shared,
+the caller's hold pins the cell and keeps nothing in it, and the callee
+lends a part onward without a hold. A probing pass of about 950 programs
+found three kinds of read of freed memory that main does not have for a
+small implementor (an object holding the interface value lent by value
+and replaced; an interface value inside the implementor replaced while
+the callee had lent it on; a counted part of the implementor lent on from
+the binding of a type match), a stop that was lost for a part inside an
+inner interface value, and programs that newly stopped at the pin of the
+cell. Main has the first of these for a large implementor (#2576). So:
+
+- `iron_lent_copy_guard(key, addr, size)` (`iron_heap_track.c`) records
+  the bytes an operation reads a copy of, in the table of the guards of
+  #2320 with a flag: such an entry does not answer for a release
+  (`guards_hit` skips it), ends with the guards of its key, counts while
+  the hold of its key is armed (a parked value is no longer at the
+  address) and follows an element that moves (`iron_lent_guard_moved_slow`
+  and the moves of the holds).
+- Recorded at the hold of an interface place whose interface can hold
+  a `nocopy` object by value (`emit_type_lent_single`: an object declared
+  `nocopy`, a `Box` aside, itself or in a field, an array of fixed size,
+  an optional or an object the type holds by value): the `data` of the value where it
+  lies, which is the implementor it keeps inline. The bytes of the whole
+  value are not used: an object with one field has the bytes of that
+  field, and a method of the holder would be taken for a method of the
+  value. At the hold of an element of a list of such values: the element
+  in the array of its implementor, with the guard of #2320
+  (`emit_lent_guard_element`, `copy`). Not for a round of a `for` loop,
+  whose copy is made again when the method has ended (#2218).
+- An interface that releases nothing has no hold (`iface_needs_glue`).
+  When it can hold such a part (a `nocopy` object without a `drop` block:
+  the program of the issue) the hold is written as the copy guard alone,
+  and `$match_unhold` as `iron_lent_unguard(key)`;
+  `emit_note_held_elements` records its elements.
+- The check is at the head of the method, not at its calls:
+  `IRON_LENT_CHANGE_CHECK(self, sizeof(*self))` in every method that
+  changes its receiver (`is_mut_receiver_method`, not `readonly`, not an
+  init, not a `drop` block) of an object type that is or holds such a
+  part. It asks whether the receiver lies inside recorded bytes
+  (`iron_lent_copy_holds`: inside, not merely sharing a byte, so the
+  method of an object the value is a field of passes). Every way to the
+  method comes through its head: the dispatcher of the interface, a `var`
+  parameter, a method of the part called by a method of the implementor,
+  the binding of a type match. Cost where nothing is recorded: one relaxed
+  load.
+- A large implementor in a variable or a field is lent where it is kept
+  (`emit_iface_lent_takes`), nothing is recorded for it, and the callee
+  sees the change. The two sizes still differ for such an interface: one
+  stops, the other reads the object.
+- The hold of the subject of a type match (`lower_lent_subject`, #2397)
+  records nothing (`call.subject_hold`, set in `note_operand`): an arm
+  that changes the subject where it is kept and does not read its binding
+  again, `Tcp(t) -> { if t.usable() { self.close_at(i) } }`, is ordinary
+  code, and the record cannot tell it from an arm that reads the binding
+  afterwards. That arm reads the object as it was, which the checker
+  reports for a local subject only (#2584).
+- Not covered: a value that is wrapped at the call from an object of a
+  concrete type, which no hold names (#2572); an element of a list of
+  interface values bound to a `var` parameter and lent on from there,
+  whose hold records the bytes of the row reference (#2585). And one stop too many: an
+  interface that releases nothing whose whole value is assigned under the
+  call and then changed stops, although the callee reads its own copy,
+  because nothing parks the value there and the record stays; the same
+  when the lent holder or element is removed and its neighbour, now at
+  the address, is changed (#2577). A
+  field cannot be assigned through the binding of a type match (E0234), so
+  a method is the only way to change the object where it is.
+
+- Only an object declared `nocopy` is one of a kind in this sense. A lock,
+  a channel, a file and an object with a `drop` block that is not
+  `nocopy` are read as they were at the call, as #2328 states for the
+  variable of a `for` loop (`for_round_iface_handed/reads_drop_*`,
+  `reads_lock_*`): what the method releases is kept or stopped by the
+  guard of #2320, and the stop of #2391 is not asked for them.
+- The stop comes before the stops of #2320 and #2328 for a `nocopy`
+  implementor, since the method that would release the part is stopped
+  at its head (`released_interface_nocopy_part`, `released_interface_take`,
+  `for_round_iface_handed/stops_nocopy_*`). It also stops a method that
+  changes only a plain part beside the `nocopy` object
+  (`changed_interface_nocopy_beside_array`, `_beside_vector`): the price
+  of option 2 that the issue names.
+
+Fixtures: `tests/integration/operand_kept/changed_*.iron` (10, each stops
+after "before", in four builds) and
+`kept_interface_nocopy_changed_elsewhere` and
+`kept_interface_nocopy_match_subject` for what goes on running.
 
 **The gate** (`tests/integration/take_place`, `test_take_place_gate`):
 each case is one program written three ways, `P.take()`, `P = null` and

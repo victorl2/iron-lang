@@ -18,7 +18,12 @@
 #       runs to its end without a memory error or a leak;
 #   stops_*.iron    the method grows or replaces a part that is pinned: the
 #       program stops there with the panic of the pin, after printing what
-#       the rounds before it printed, and valgrind reports nothing.
+#       the rounds before it printed, and valgrind reports nothing;
+#   stops_nocopy_*.iron    the implementor is declared nocopy, so there is
+#       one of it and the callee may not read a copy of it that the element
+#       has left behind (#2391): the program stops when the method that
+#       changes the element is entered, whatever that method releases, with
+#       "an object that is in use was changed".
 # No program reads freed memory. The variable is handed down by value
 # (through one call, two, a recursion, a function value, a generic
 # function, a nested loop), as the receiver of a readonly method, as the
@@ -69,7 +74,11 @@ for f in "${TESTS}"/integration/for_round_iface_handed/*.iron; do
                 { cat "${work}/${name}.vg"; fail "did not stop (${flavor:-default}, exit ${rc}): ${f}"; }
             grep -q '^==' "${work}/${name}.vg" &&
                 { cat "${work}/${name}.vg"; fail "memory error before the stop (${flavor:-default}): ${f}"; }
-            grep -q '^iron: list changed while a pointer to one of its elements is in use' "${work}/${name}.vg" ||
+            case "${name}" in
+            stops_nocopy_*) why='^iron: an object that is in use was changed' ;;
+            *) why='^iron: list changed while a pointer to one of its elements is in use' ;;
+            esac
+            grep -q "${why}" "${work}/${name}.vg" ||
                 { cat "${work}/${name}.vg"; fail "stopped for another reason (${flavor:-default}): ${f}"; }
             ;;
         *) fail "a fixture is named reads_ or stops_: ${f}" ;;
@@ -84,6 +93,6 @@ for f in "${TESTS}"/integration/for_round_iface_handed/*.iron; do
         fail "no round reads a copy of a large implementor: ${f}"
     case "${name}" in reads_*) reads=$((reads + 1)) ;; *) stops=$((stops + 1)) ;; esac
 done
-[ "${reads}" -ge 12 ] && [ "${stops}" -ge 22 ] || fail "only ${reads} reads_ and ${stops} stops_ fixtures found"
+[ "${reads}" -ge 10 ] && [ "${stops}" -ge 24 ] || fail "only ${reads} reads_ and ${stops} stops_ fixtures found"
 
 echo "for_round_iface_handed_memcheck OK (${reads} programs read the value as it was at the call and ${stops} stop at the change, in four builds, none reads freed memory)"

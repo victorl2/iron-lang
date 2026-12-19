@@ -4,6 +4,11 @@
 -- The `drop` block of the old object would run under the callee, which
 -- goes on reading its bytes: the program stops before it runs. A change
 -- of another variable, and of this one once the call is done, goes on.
+-- The object is declared `nocopy`, so the program stops as soon as the
+-- method that changes the value is entered under the call (#2391), with
+-- "an object that is in use was changed": before the replacement that
+-- stops an object with a `drop` block that is not `nocopy`
+-- (released_interface_drop_part).
 nocopy object Token {
     var n: Int
     init(n: Int) { self.n = n }

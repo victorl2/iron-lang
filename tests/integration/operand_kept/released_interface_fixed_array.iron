@@ -1,8 +1,8 @@
--- #2320: the `nocopy` object is an element of an array of fixed size the
+-- #2320: the object with a `drop` block is an element of an array of fixed size the
 -- implementor holds. The element an assignment replaces is released from
 -- a copy of it, after the store: the program stops where the copy is
 -- made, before anything of the element is released.
-nocopy object Token {
+object Token {
     var n: Int
     init(n: Int) { self.n = n }
     readonly func read() -> Int { return self.n }

@@ -1,0 +1,107 @@
+-- #2391: what goes on running for an interface that can hold a `nocopy`
+-- object. A large value is lent where the variable keeps it, so the callee
+-- reads the object that is there and sees the change. An implementor
+-- without such a part is read as it was at the call (#2088). Changing the
+-- object when the call is done, reading it under the call, changing another
+-- value, and assigning the whole value and then changing the value that took
+-- its place (the callee reads the one it was given, which is parked) are not
+-- stopped. The list may grow under a call that was lent an element.
+nocopy object Conn {
+    var open: Bool
+    init() { self.open = true }
+    func close() { self.open = false }
+    readonly func usable() -> Bool { return self.open }
+}
+interface Link {
+    readonly func usable() -> Bool
+    func close()
+}
+object Tcp impl Link {
+    var c: Conn
+    init() { self.c = Conn() }
+    readonly func usable() -> Bool { return self.c.usable() }
+    func close() { self.c.close() }
+}
+object Big impl Link {
+    var c: Conn
+    val p1: Int
+    val p2: Int
+    val p3: Int
+    val p4: Int
+    val p5: Int
+    val p6: Int
+    val p7: Int
+    val p8: Int
+    val p9: Int
+    val p10: Int
+    val p11: Int
+    init() {
+        self.c = Conn()
+        self.p1 = 0
+        self.p2 = 0
+        self.p3 = 0
+        self.p4 = 0
+        self.p5 = 0
+        self.p6 = 0
+        self.p7 = 0
+        self.p8 = 0
+        self.p9 = 0
+        self.p10 = 0
+        self.p11 = 0
+    }
+    readonly func usable() -> Bool { return self.c.usable() }
+    func close() { self.c.close() }
+}
+object Plain impl Link {
+    var open: Bool
+    init() { self.open = true }
+    readonly func usable() -> Bool { return self.open }
+    func close() { self.open = false }
+}
+func use(l: Link, f: func() -> Void) -> Bool {
+    f()
+    return l.usable()
+}
+object Holder {
+    var l: Link
+    init() { self.l = Big() }
+}
+func main() {
+    var b: Link = Big()
+    println("large: {use(b, func() { b.close() })} then {b.usable()}")
+    var h = Holder()
+    println("large in a field: {use(h.l, func() { h.l.close() })} then {h.l.usable()}")
+    var p: Link = Plain()
+    println("no such part: {use(p, func() { p.close() })} then {p.usable()}")
+    var l: Link = Tcp()
+    println("read under the call: {use(l, func() { println("  {l.usable()}") })}")
+    var o: Link = Tcp()
+    println("another value: {use(l, func() { o.close() })} then {o.usable()}")
+    val whole = use(l, func() {
+        l = Tcp()
+        l.close()
+    })
+    println("whole value assigned, then changed: {whole} then {l.usable()}")
+    var a: Link = Tcp()
+    println("{use(a, func() { })}")
+    a.close()
+    println("after the call: {a.usable()}")
+    var xs: [Link] = []
+    xs.push(Tcp())
+    xs.push(Plain())
+    println("element without such a part: {use(xs[1], func() { xs[1].close() })} then {xs[1].usable()}")
+    val grown = use(xs[0], func() {
+        xs.push(Tcp())
+        xs.push(Big())
+        xs.push(Tcp())
+        xs.push(Tcp())
+        xs[2].close()
+    })
+    println("list grows: {grown} then {xs[2].usable()} {xs.len()}")
+    val swapped = use(xs[0], func() {
+        xs[0] = Big()
+        xs[0].close()
+    })
+    println("element assigned, then changed: {swapped} then {xs[0].usable()}")
+    println("end")
+}

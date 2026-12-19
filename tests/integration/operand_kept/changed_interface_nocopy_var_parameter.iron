@@ -1,0 +1,29 @@
+-- #2391: the object is changed through a `var` parameter the value is
+-- given to, and the value is a global.
+nocopy object Conn {
+    var open: Bool
+    init() { self.open = true }
+    func close() { self.open = false }
+    readonly func usable() -> Bool { return self.open }
+}
+interface Link {
+    readonly func usable() -> Bool
+    func close()
+}
+object Tcp impl Link {
+    var c: Conn
+    init() { self.c = Conn() }
+    readonly func usable() -> Bool { return self.c.usable() }
+    func close() { self.c.close() }
+}
+func use(l: Link, f: func() -> Void) -> Bool {
+    f()
+    return l.usable()
+}
+func shut(var l: Link) { l.close() }
+var gl: Link = Tcp()
+func main() {
+    println("before")
+    println("{use(gl, func() { shut(gl) })}")
+    println("not reached")
+}

@@ -2590,7 +2590,7 @@ static int emit_count_uses(IronLIR_Func *fn, IronLIR_ValueId v) {
 static void emit_lent_guard_element(Iron_StrBuf *sb, EmitCtx *ctx, IronLIR_Func *fn,
                                     const Iron_Type *it, IronLIR_ValueId list,
                                     IronLIR_ValueId index, IronLIR_ValueId key, bool inline_only,
-                                    int ind) {
+                                    bool copy, int ind) {
     Iron_IfaceEntry *e = it && it->kind == IRON_TYPE_INTERFACE && it->interface.decl
                          ? iron_iface_lookup(ctx->iface_reg, it->interface.decl->name) : NULL;
     if (!e) return;
@@ -2615,9 +2615,20 @@ static void emit_lent_guard_element(Iron_StrBuf *sb, EmitCtx *ctx, IronLIR_Func 
         for (int k = 0; k < ind + 1; k++) iron_strbuf_appendf(&arms, "    ");
         iron_strbuf_appendf(&arms,
             "case %d: iron_lent_guard_object((const void *)%s, (const void *)&(%s).%s_items[(%s)._order[%s].idx], "
-            "sizeof((%s).%s_items[0])); break;\n",
+            "sizeof((%s).%s_items[0]));%s",
             im->tag, iron_strbuf_get(&ks), iron_strbuf_get(&ls), ln, iron_strbuf_get(&ls),
-            iron_strbuf_get(&xs), iron_strbuf_get(&ls), ln);
+            iron_strbuf_get(&xs), iron_strbuf_get(&ls), ln, copy ? "" : " break;\n");
+        /* The operation reads a copy the function keeps, which nothing
+         * makes again: the element is not changed where the list keeps it
+         * while the operation runs (#2391). */
+        if (copy && !emit_impl_lent_single(ctx, im))
+            iron_strbuf_appendf(&arms, " break;\n");
+        else if (copy)
+            iron_strbuf_appendf(&arms,
+                " iron_lent_copy_guard((const void *)%s, (const void *)&(%s).%s_items[(%s)._order[%s].idx], "
+                "sizeof((%s).%s_items[0])); break;\n",
+                iron_strbuf_get(&ks), iron_strbuf_get(&ls), ln, iron_strbuf_get(&ls),
+                iron_strbuf_get(&xs), iron_strbuf_get(&ls), ln);
     }
     if (arms.len > 0) {
         emit_split_note_order_use(ctx, ic);
@@ -2692,8 +2703,12 @@ static void emit_note_held_elements(EmitCtx *ctx, IronLIR_Func *fn) {
                 emit_count_uses(fn, el->id) == 1) {
                 hmput(ctx->view_place_only, el->id, true);
             }
-            /* An interface whose values release nothing has no hold. */
-            if (!iface_needs_glue(ctx, key->alloca.alloc_type, false)) continue;
+            /* An interface whose values release nothing has no hold,
+             * unless they can hold an object declared nocopy: the
+             * element is then recorded for the operation (#2391). */
+            if (!iface_needs_glue(ctx, key->alloca.alloc_type, false) &&
+                !emit_type_lent_single(ctx, key->alloca.alloc_type))
+                continue;
             hmput(ctx->held_split_keys, key->id, el->id);
         }
     }
@@ -7739,7 +7754,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                      * keeps is not released in the list during the round
                      * (#2320). */
                     emit_lent_guard_element(sb, ctx, fn, kt, el->index.array, el->index.index, ka,
-                                            true, ind);
+                                            true, false, ind);
                 } else {
                     iron_strbuf_appendf(sb, "{ void *_mp = iron_match_unhold((const void *)");
                     emit_receiver_addr(sb, fn, ctx, ka, ctx->current_block_id);
@@ -7786,7 +7801,55 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     iron_strbuf_appendf(sb, "#error \"match hold without the subject's copy\"\n");
                     break;
                 }
-                if (iface ? !iface_needs_glue(ctx, kit, false) : !enum_needs_glue(ctx, kt, false)) break;
+                if (iface ? !iface_needs_glue(ctx, kit, false) : !enum_needs_glue(ctx, kt, false)) {
+                    /* Nothing of the value is released, so nothing is held.
+                     * An interface whose values can hold an object there
+                     * is one of still gives the operation a copy of its
+                     * bytes: the bytes the copy was made from are recorded
+                     * for the hold, so that the object is not changed
+                     * where it is under the operation (#2391). */
+                    if (!iface || !emit_type_lent_single(ctx, kit)) break;
+                    /* (The hold of the subject of a type match records
+                     * nothing: call.subject_hold. Its end finds no entry.) */
+                    if (hold && instr->call.subject_hold) break;
+                    const char *nkc = emit_type_to_c(kit, ctx);
+                    emit_indent(sb, ind);
+                    if (!hold) {
+                        iron_strbuf_appendf(sb, "iron_lent_unguard((const void *)");
+                        emit_receiver_addr(sb, fn, ctx, ka, ctx->current_block_id);
+                        iron_strbuf_appendf(sb, ");\n");
+                        break;
+                    }
+                    IronLIR_Instr *nsel = kt == kit ? emit_held_split_element(ctx, fn, ka) : NULL;
+                    IronLIR_ValueId nlist = IRON_LIR_VALUE_INVALID, nindex = IRON_LIR_VALUE_INVALID;
+                    if (nsel && !emit_split_element_read(ctx, fn, nsel, &nlist, &nindex)) nsel = NULL;
+                    if (elem_hold && !nsel) {
+                        iron_strbuf_appendf(sb, "#error \"hold of a list element without its read\"\n");
+                        break;
+                    }
+                    if (nsel) {
+                        /* (The variable of a loop over an `[I, unordered]`
+                         * list read one implementor after another has no
+                         * entry to find its element by: see below.) */
+                        IronLIR_Instr *ngiven = emit_def_instr(fn, instr->call.args[2]);
+                        bool no_entry = ctx->in_split_loop && nsel->id != instr->call.args[2] &&
+                            (instr->call.args[2] == ctx->split_loop_item_vid ||
+                             (ngiven && ngiven->kind == IRON_LIR_LOAD &&
+                              ngiven->load.ptr == ctx->split_loop_var_alloca));
+                        iron_strbuf_appendf(sb, "(void)0;\n");
+                        if (!no_entry)
+                            emit_lent_guard_element(sb, ctx, fn, kit, nlist, nindex, ka, false, true, ind);
+                        break;
+                    }
+                    iron_strbuf_appendf(sb, "iron_lent_copy_guard((const void *)");
+                    emit_receiver_addr(sb, fn, ctx, ka, ctx->current_block_id);
+                    iron_strbuf_appendf(sb, ", (const void *)&(*(%s *)", nkc);
+                    if (kt != kit) iron_strbuf_appendf(sb, "&(*");
+                    emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
+                    if (kt != kit) iron_strbuf_appendf(sb, ").value");
+                    iron_strbuf_appendf(sb, ").data, sizeof(((%s *)0)->data));\n", nkc);
+                    break;
+                }
                 if (iface) emit_ensure_iface_glue(ctx, kit, true);
                 const char *kc = emit_type_to_c(iface ? kit : kt, ctx);
                 /* An element of a list of interface values (#2033). The
@@ -7882,7 +7945,8 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                         /* The operation reads the key: a part of the
                          * element that nothing keeps is not released in
                          * the list while it runs (#2320). */
-                        emit_lent_guard_element(sb, ctx, fn, kit, sel_list, sel_index, ka, false, ind);
+                        emit_lent_guard_element(sb, ctx, fn, kit, sel_list, sel_index, ka, false,
+                                                !instr->call.subject_hold, ind);
                     } else {
                         iron_strbuf_appendf(sb, "{ void *_mp = iron_match_unhold((const void *)");
                         emit_receiver_addr(sb, fn, ctx, ka, ctx->current_block_id);
@@ -7955,6 +8019,21 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                         emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
                         if (kt != kit) iron_strbuf_appendf(sb, ").value");
                         iron_strbuf_appendf(sb, ", sizeof(%s));\n", kc);
+                        /* Nor is an object declared nocopy changed there
+                         * while the operation reads the copy (#2391,
+                         * IRON_LENT_CHANGE_CHECK at the head of a method
+                         * that changes its receiver): the implementor
+                         * where the value keeps it inline. */
+                        if (emit_type_lent_single(ctx, kit) && !instr->call.subject_hold) {
+                        emit_indent(sb, ind);
+                        iron_strbuf_appendf(sb, "iron_lent_copy_guard((const void *)");
+                        emit_receiver_addr(sb, fn, ctx, ka, ctx->current_block_id);
+                        iron_strbuf_appendf(sb, ", (const void *)&(*(%s *)", kc);
+                        if (kt != kit) iron_strbuf_appendf(sb, "&(*");
+                        emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
+                        if (kt != kit) iron_strbuf_appendf(sb, ").value");
+                        iron_strbuf_appendf(sb, ").data, sizeof(((%s *)0)->data));\n", kc);
+                        }
                     }
                     if (iron_lir_hold_yields(fn, instr)) {
                         /* The value the operation is given: the key, or
@@ -15386,6 +15465,31 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
 
     ctx->indent = 1;
     emit_set_lent_parameters(fn);
+
+    /* ── A method that changes its receiver, on an object declared nocopy
+     * (#2391). An operation that was lent an interface value reads a copy
+     * of its bytes. When the receiver is, or is a part of, an object such
+     * a copy was made of (an implementor that is or holds a `nocopy`
+     * object, of which there is one), the operation would go on reading
+     * the object as it was: the program stops before the method changes anything (IRON_LENT_CHANGE_CHECK;
+     * the bytes are recorded at the hold, `$match_hold`). Every way to the
+     * method comes through here: a call on the place, the dispatcher of the
+     * interface, a `var` parameter, the binding of a type match. An init
+     * builds a value and a `drop` block ends one: neither changes one
+     * that is read. A method that does not change its receiver is not
+     * asked, nor is a type that neither is nor holds such a part. */
+    if (fn->is_mut_receiver_method && !fn->is_readonly && !fn->is_extern &&
+        !ctx->in_init_method && !ctx->in_drop_method && fn->param_count > 0) {
+        Iron_Type *self_t = fn->params[0].type;
+        if (self_t && self_t->kind == IRON_TYPE_PTR) self_t = self_t->ptr.pointee;
+        if (self_t && self_t->kind == IRON_TYPE_OBJECT && emit_type_lent_single(ctx, self_t)) {
+            emit_indent(sb, 1);
+            /* The name of the first parameter as the signature wrote it
+             * (a debug build names it). */
+            const char *self_c = emit_vname(1);
+            iron_strbuf_appendf(sb, "IRON_LENT_CHANGE_CHECK(%s, sizeof(*%s));\n", self_c, self_c);
+        }
+    }
 
     /* ── Phase 24 DROP-04 (Plan 24-03): drop-method panic-trap prologue ──────
      * If this function is a user-written drop body (name ends "_drop"), set

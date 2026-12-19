@@ -1,0 +1,32 @@
+-- #2391: the value is an element of a list of interface values, which
+-- the operation reads from a copy whatever the size of its implementor.
+-- Changing another element goes on running.
+nocopy object Conn {
+    var open: Bool
+    init() { self.open = true }
+    func close() { self.open = false }
+    readonly func usable() -> Bool { return self.open }
+}
+interface Link {
+    readonly func usable() -> Bool
+    func close()
+}
+object Tcp impl Link {
+    var c: Conn
+    init() { self.c = Conn() }
+    readonly func usable() -> Bool { return self.c.usable() }
+    func close() { self.c.close() }
+}
+func use(l: Link, f: func() -> Void) -> Bool {
+    f()
+    return l.usable()
+}
+func main() {
+    var xs: [Link] = []
+    xs.push(Tcp())
+    xs.push(Tcp())
+    println("{use(xs[0], func() { xs[1].close() })} {xs[1].usable()}")
+    println("before")
+    println("{use(xs.get(0), func() { xs[0].close() })}")
+    println("not reached")
+}
