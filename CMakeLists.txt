@@ -2493,7 +2493,11 @@ if(NOT WIN32)
     set_tests_properties(test_ml_prune_parity PROPERTIES
         LABELS "integration;ml" PASS_REGULAR_EXPRESSION "ml_prune_parity OK"
         TIMEOUT 14400 PROCESSORS 2)
-    if(NOT IRON_ENABLE_SANITIZERS)
+    # Not in a coverage build either (#1726): valgrind 3.22 stops on a binary
+    # built with -fprofile-instr-generate (Assertion 'in_rx' failed in
+    # m_debuginfo/readelf.c), and an instruction budget means nothing for an
+    # instrumented compiler.
+    if(NOT IRON_ENABLE_SANITIZERS AND NOT IRON_ENABLE_COVERAGE)
         add_test(NAME test_ml_check_budget
                  COMMAND sh ${CMAKE_SOURCE_DIR}/tests/integration/ml/check_budget.sh
                          $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR} 300)
@@ -3201,7 +3205,11 @@ if(UNIX)
             $<TARGET_FILE:ironc> --runs 3 --max-share 0.5 ${_borrow_cost_abs}
             --max-warm-ratio 1.25 --max-cold-ratio 1.75)
 
-    if(NOT IRON_ENABLE_SANITIZERS AND UNIX)
+    # Not in a coverage build (#1726): valgrind 3.22 stops on a binary
+    # built with -fprofile-instr-generate (Assertion 'in_rx' failed in
+    # m_debuginfo/readelf.c), and an instruction budget means nothing for an
+    # instrumented compiler.
+    if(NOT IRON_ENABLE_SANITIZERS AND NOT IRON_ENABLE_COVERAGE AND UNIX)
         add_test(NAME test_diagnostic_budget
             COMMAND sh ${CMAKE_SOURCE_DIR}/tests/integration/diagnostic_budget.sh
                        $<TARGET_FILE:ironc>)
@@ -3211,7 +3219,9 @@ if(UNIX)
 
     # The cost of `ironc check` grows about linearly with the field accesses
     # of a program (#1592): a ratio of instruction counts, not a time.
-    if(NOT IRON_ENABLE_SANITIZERS AND UNIX)
+    # Not in a coverage build: valgrind cannot load the instrumented ironc
+    # (see test_diagnostic_budget above, #1726).
+    if(NOT IRON_ENABLE_SANITIZERS AND NOT IRON_ENABLE_COVERAGE AND UNIX)
         add_test(NAME test_check_field_scaling
             COMMAND sh ${CMAKE_SOURCE_DIR}/tests/integration/check_field_scaling.sh
                        $<TARGET_FILE:ironc>)
@@ -3350,6 +3360,16 @@ if(UNIX)
         set_tests_properties(test_fetch_verified PROPERTIES
             LABELS "unit;ci" TIMEOUT 120)
     endif()
+
+    # The coverage run gives the verdict of the tree (#1726): no valgrind
+    # budget on the instrumented ironc, one corrupt profile does not fail
+    # the merge.
+    add_test(NAME test_ci_coverage_run
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_SOURCE_DIR}/tests/ci/test_coverage_run.py
+            ${CMAKE_SOURCE_DIR})
+    set_tests_properties(test_ci_coverage_run PROPERTIES
+        LABELS "unit;ci" TIMEOUT 120 PASS_REGULAR_EXPRESSION "coverage_run OK")
 
     add_test(NAME test_timeout_policy
         COMMAND ${Python3_EXECUTABLE}
