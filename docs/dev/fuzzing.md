@@ -90,6 +90,18 @@ seeds (`-seed=11`, `-seed=23`, ...): every new seed tried so far reached code
 the earlier ones had not. Twenty minutes per seed is a good pre-merge round
 for a parser or lowering change.
 
+The nightly job builds with the runner's system clang (18), which reports
+some undefined behaviour that the pinned clang no longer reports, null
+pointer plus zero in C among them (#2040). So a sanitizer build with the
+pinned toolchain can pass while the nightly targets stop on their seeds.
+`scripts/ci/ubsan_trap_sweep.py --clang clang-18 --build-dir /tmp/build-trap`
+builds `ironc` with that clang and `-fsanitize=undefined
+-fsanitize-trap=undefined` (no sanitizer runtime needed), runs `ironc check`
+on every `.iron` file under `tests/` and on an empty file with
+`IRON_STDLIB_WHOLE=1`, and fails when a run traps. It exits 77 when the
+clang it is given does not report null pointer arithmetic. It does not
+link libFuzzer, so it also works where the fuzz targets cannot be built.
+
 ## Reading a failure
 
 libFuzzer names the artifact after what happened:

@@ -1,0 +1,36 @@
+// A static factory with no parameters builds the default settings of an
+// order book; methods with no parameters read and reset them. (#2040: the
+// effects pass once formed a pointer from the null parameter list of such
+// a method.)
+object BookSettings {
+    var depth: Int
+    var tick: Int
+
+    init(depth: Int, tick: Int) {
+        self.depth = depth
+        self.tick = tick
+    }
+
+    static func defaults() -> BookSettings {
+        return BookSettings(10, 5)
+    }
+
+    static func zero_depth() -> Int {
+        return 0
+    }
+
+    func span() -> Int {
+        return self.depth * self.tick
+    }
+
+    func clear() {
+        self.depth = BookSettings.zero_depth()
+    }
+}
+
+func main() {
+    var s = BookSettings.defaults()
+    println("depth {s.depth} tick {s.tick} span {s.span()}")
+    s.clear()
+    println("after clear: depth {s.depth} span {s.span()}")
+}

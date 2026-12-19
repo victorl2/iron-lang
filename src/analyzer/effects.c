@@ -501,6 +501,9 @@ static bool var_arg_is_global(EffCtx *c, Iron_Node *n, const Iron_Node *target) 
     } else if (target->kind == IRON_NODE_METHOD_DECL) {
         const Iron_MethodDecl *md = (const Iron_MethodDecl *)target;
         int recv = iron_method_recv_count(md);
+        /* No parameter after the receiver: `params` may be null, and null
+         * plus zero is undefined. The loop below would run zero times. */
+        if (md->param_count <= recv) return false;
         params = md->params + recv;
         paramc = md->param_count - recv;
     } else {
