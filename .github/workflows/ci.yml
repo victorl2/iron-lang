@@ -55,6 +55,18 @@ jobs:
         # Windows runs in build-and-test-windows below: a Release build of the
         # compiler and the v4 corpus through tests/windows/run_v4.ps1.
         os: [ubuntu-latest, macos-latest]
+        # The hosted Mac runs the suite at about two tests at a time, which
+        # took four hours in one job (#2188). It is split in four jobs, each
+        # taking every fourth test (ctest -I shard,,4), so the slow tests
+        # spread over them. Linux runs the whole suite in one job.
+        shard: [1, 2, 3, 4]
+        exclude:
+          - os: ubuntu-latest
+            shard: 2
+          - os: ubuntu-latest
+            shard: 3
+          - os: ubuntu-latest
+            shard: 4
       fail-fast: false
 
     # Do not allocate a Mac for a result that only needs reporting.
@@ -234,7 +246,9 @@ jobs:
         env:
           ASAN_OPTIONS: detect_leaks=0:abort_on_error=1:detect_stack_use_after_return=1
           UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
-        run: ulimit -c 0 && ctest --test-dir build --output-on-failure -j4 -E "benchmark"
+          SHARD: ${{ matrix.os == 'macos-latest' && format('-I {0},,4', matrix.shard) || '' }}
+        # SHARD is unquoted on purpose: it is two words or none.
+        run: ulimit -c 0 && ctest --test-dir build --output-on-failure -j4 -E "benchmark" $SHARD
 
       - name: Verify binaries exist
         if: needs.changes.outputs.ci == 'true'
@@ -243,7 +257,7 @@ jobs:
           test -x build/ironc && echo "ironc binary OK"
 
       - name: Run integration tests
-        if: needs.changes.outputs.ci == 'true'
+        if: needs.changes.outputs.ci == 'true' && matrix.shard == 1
         env:
           ASAN_OPTIONS: detect_leaks=0:abort_on_error=1:detect_stack_use_after_return=1
           UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
