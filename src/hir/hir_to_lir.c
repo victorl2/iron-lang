@@ -2477,6 +2477,12 @@ static bool round_drop_part(HIR_to_LIR_Ctx *ctx, const Iron_Type *t, int depth) 
                 (strcmp(od->name, "Map") == 0 || strcmp(od->name, "Set") == 0 ||
                  strcmp(od->name, "Box") == 0))
                 return false;
+            /* A lock, a channel and a file are released by the runtime,
+             * and the round keeps them by what they own (#2381). */
+            if ((t->object.elem && (strcmp(od->name, "Mutex") == 0 || strcmp(od->name, "RWLock") == 0 ||
+                                    strcmp(od->name, "Channel") == 0)) ||
+                strcmp(od->name, "FileHandle") == 0)
+                return false;
             ptrdiff_t gi = ctx->lir_module ? shgeti(ctx->lir_module->user_glue, od->name) : -1;
             if (gi >= 0 && (ctx->lir_module->user_glue[gi].value & 1)) return true;
             for (int i = 0; i < od->field_count; i++) {
