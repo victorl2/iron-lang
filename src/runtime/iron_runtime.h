@@ -423,6 +423,29 @@ void   iron_lent_guard(const void *key, const void *addr, size_t size);
  * its implementor, which an operation or a round of a `for` loop reads a
  * copy of: any byte of it counts, also when the part is all of it. */
 void   iron_lent_guard_object(const void *key, const void *addr, size_t size);
+/* An object declared `nocopy` that is changed where it is (#2391). An
+ * operation that was lent an interface value reads a copy of its bytes.
+ * When the value is or holds an object declared `nocopy`, the copy is a
+ * second set of bytes of an object there is one of, and a method that changes
+ * the object where the owner keeps it would leave the operation reading
+ * it as it was (told that a connection is usable after it was closed). So
+ * the bytes the copy was made from are recorded for as long as the hold
+ * is armed (the implementor where the value keeps it inline; the element
+ * of a list of interface values in the array of its implementor), and a
+ * method that changes its receiver, of a type that is or holds such a
+ * part, asks at its head whether its receiver lies inside recorded bytes:
+ * the program stops (iron_lent_changed_panic). A value kept behind a
+ * pointer is read where it is and is not recorded. The entry ends with
+ * the guards of its key. */
+void   iron_lent_copy_guard(const void *key, const void *addr, size_t size);
+bool   iron_lent_copy_holds(const void *place, size_t size);
+void   iron_lent_changed_panic(void);
+#define IRON_LENT_CHANGE_CHECK(place, size)                                         \
+    do {                                                                            \
+        if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) &&   \
+            iron_lent_copy_holds((const void *)(place), (size)))                    \
+            iron_lent_changed_panic();                                              \
+    } while (0)
 void   iron_lent_unguard(const void *key);
 bool   iron_lent_guarded_in(const void *place, size_t size);
 void   iron_lent_guarded_panic(void);

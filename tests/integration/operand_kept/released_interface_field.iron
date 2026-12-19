@@ -1,6 +1,6 @@
 -- #2320: the interface value is a field of an object, and an optional
 -- field of one.
-nocopy object Token {
+object Token {
     var n: Int
     init(n: Int) { self.n = n }
     readonly func read() -> Int { return self.n }

@@ -65,12 +65,34 @@
 #       printing "before", before the `drop` block runs, without a memory
 #       error. released_interface_lock_in_object: the part is a lock,
 #       which the callee locked after it was destroyed (invalid reads,
-#       before). released_*_take: the part is moved out with take(), which
-#       stops with its own panic; handed_out_released_pop_part: with pop().
+#       before). handed_out_released_pop_part: the part is handed out
+#       with pop(), which stops with its own panic.
+#       released_interface_nocopy_part, released_interface_take: the part
+#       is declared `nocopy`, so the program stops earlier, when the
+#       method that replaces it or takes it out is entered (#2391, below).
 #       kept_interface_nocopy_part, kept_interface_nocopy_part_others:
 #       what goes on running (the whole value assigned, another value or
-#       element changed, an element without such a part replaced or taken
-#       out, the object the value is a field of replaced).
+#       element changed, the object the value is a field of replaced).
+#   operand_kept/changed_*.iron         an object declared `nocopy`
+#       (#2391), held by value in an interface value lent by value, is
+#       changed where the caller keeps it by a method of the value (the
+#       object itself or a plain part beside it), and no `drop` block
+#       need run: the callee reads a copy of the bytes and would read the object as it was
+#       (a connection usable after close()). The program stops after
+#       printing "before" with `an object that is in use was changed`,
+#       without a memory error: the value in a variable, a global given
+#       to a `var` parameter, a field, an element of an array of fixed
+#       size, an element of a list of interface values (small and large
+#       implementor), the variable of a `for` loop, an element given
+#       to a method of the same element (#2573), a plain part beside
+#       the object (an element of an array of fixed size assigned, an
+#       element taken out of a bounded vector).
+#       kept_interface_nocopy_changed_elsewhere: what goes on running (a
+#       large value read where it is kept, an implementor without such a
+#       part, a change after the call or of another value, the whole
+#       value assigned and then changed, the list growing).
+#       kept_interface_nocopy_match_subject: an arm of a type match
+#       that changes its subject where it is kept.
 #   operand_kept_cost.iron              where nothing can free the operand
 #       the generated C has no retain and no pin (functions quiet_*), and
 #       where something can it has one (functions kept_*).
@@ -274,7 +296,9 @@ released=0
 for f in "${TESTS}"/integration/operand_kept/released_*.iron; do
     name="$(basename "${f}" .iron)"
     message='a part of a value that is in use was released'
-    case "${name}" in *_take*) message='take() of a value that is in use' ;; esac
+    # A nocopy object is stopped earlier, when the method that changes the
+    # value it is in is entered (#2391).
+    case "${name}" in *_nocopy_part|*_take) message='an object that is in use was changed' ;; esac
     for flag in "" "--release"; do
         (cd "${work}" && "${IRONC}" build "${f}" ${flag} -o "${name}.bin" > "${name}.log" 2>&1) ||
             { cat "${work}/${name}.log"; fail "does not build (${flag:-default}): ${f}"; }
@@ -289,6 +313,23 @@ for f in "${TESTS}"/integration/operand_kept/released_*.iron; do
     released=$((released + 1))
 done
 [ "${released}" -ge 10 ] || fail "only ${released} released fixtures found"
+changed=0
+for f in "${TESTS}"/integration/operand_kept/changed_*.iron; do
+    name="$(basename "${f}" .iron)"
+    for flag in "" "--release" "--debug" "--no-optimize"; do
+        (cd "${work}" && "${IRONC}" build "${f}" ${flag} -o "${name}.bin" > "${name}.log" 2>&1) ||
+            { cat "${work}/${name}.log"; fail "does not build (${flag:-default}): ${f}"; }
+        run "${name}"
+        { [ "${rc}" -eq 134 ] && grep -q "^iron: an object that is in use was changed" "${work}/${name}.vg" &&
+            no_memory_error "${name}"; } ||
+            { cat "${work}/${name}.vg"; fail "not stopped where the object is changed (${flag:-default}, exit ${rc}): ${f}"; }
+        # The last line: the callee read nothing after the change.
+        [ "$(tail -n 1 "${work}/${name}.out")" = "before" ] ||
+            { cat "${work}/${name}.out"; fail "stopped somewhere else (${flag:-default}): ${f}"; }
+    done
+    changed=$((changed + 1))
+done
+[ "${changed}" -ge 10 ] || fail "only ${changed} changed fixtures found"
 
 # The cost: a retain or a pin only where something can free the operand.
 cost="${TESTS}/integration/operand_kept_cost.iron"

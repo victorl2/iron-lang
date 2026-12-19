@@ -3,7 +3,7 @@
 -- a copy of it. An assignment that makes another element leave that array
 -- moves this one inside it: its guard follows, and replacing the `nocopy`
 -- object where the element went stops the program.
-nocopy object Token {
+object Token {
     var n: Int
     init(n: Int) { self.n = n }
     readonly func read() -> Int { return self.n }

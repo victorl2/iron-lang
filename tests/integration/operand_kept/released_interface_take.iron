@@ -1,6 +1,11 @@
 -- #2320: the `nocopy` object is in an optional field and is moved out
 -- with take(): its new owner drops it while the callee reads its bytes.
 -- The program stops with the panic of a take() of a value in use.
+-- The object is declared `nocopy`, so the program stops as soon as the
+-- method that changes the value is entered under the call (#2391), with
+-- "an object that is in use was changed": before the replacement that
+-- stops an object with a `drop` block that is not `nocopy`
+-- (released_interface_drop_part).
 nocopy object Token {
     var n: Int
     init(n: Int) { self.n = n }

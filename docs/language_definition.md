@@ -6407,6 +6407,28 @@ keeps an operand that is in use by value, in every mode:
   the variable is a copy of the element. A large value that is lent where
   the variable keeps it (below) is read there, and replacing a part of it
   is not stopped.
+- Nor can an object declared `nocopy` be changed where it is while the
+  operation reads the value it is in. The operation reads a copy of the
+  bytes of the lent interface value, and for an object declared `nocopy`
+  (other than a `Box`) that copy is a second set of bytes of an object
+  there is one of: the operation would go on reading it as it
+  was, and be told that a connection is usable after `close()` ran. So a
+  method that changes its receiver, called on such an object where the
+  value is kept (a method of the interface called on the variable, the
+  variable given to a `var` parameter, a method of the object itself)
+  while the value is lent, stops the program with `an object that is in
+  use was changed`, before it changes anything, also when the method
+  changes only a plain part of the value beside the object. A method that does not
+  change its receiver is not stopped, nor is a change made before the call
+  or when it is done, a change of another value, a method of an object the
+  value is only a field of, or assigning the whole value (which is kept
+  for the operation, as above). The same holds for an element of a list of
+  interface values that is lent, and for the variable of a `for` loop over
+  such a list that is given to a call; the loop itself reads what the
+  method left. A large value that is lent where the variable keeps it
+  (below) is not stopped: the operation reads the object that is there.
+  An interface value whose type holds no such part is read as it was at
+  the call and is not stopped either.
 - The operation reads the lent interface value as it was when the operand
   was evaluated, whatever type the value holds and however large that type
   is: with `func read(a: Shape, f: func() -> Void) -> Int` that calls `f`

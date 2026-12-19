@@ -1,7 +1,7 @@
 -- #2320: an element of a list of interface values whose implementor the
 -- list keeps behind a pointer. The callee is given a copy of the element
--- (#2033), so replacing the `nocopy` object in the list stops the program.
-nocopy object Token {
+-- (#2033), so replacing the object with a `drop` block in the list stops the program.
+object Token {
     var n: Int
     init(n: Int) { self.n = n }
     readonly func read() -> Int { return self.n }

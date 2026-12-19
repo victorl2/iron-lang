@@ -1308,6 +1308,30 @@ void iron_lent_guarded_panic(void) {
     abort();
 }
 
+/* A method changes, where its owner keeps it, an object declared nocopy
+ * that an operation still running was given a copy of the bytes of
+ * (#2391): the operation would go on reading the object as it was. */
+void iron_lent_changed_panic(void) {
+    fflush(stdout);
+    if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
+    if (iron_in_destructor) {
+        iron_destructor_panic_rule("an object that is in use was changed", NULL, 0, "B3");
+    }
+    if (s_iron_panic_format == 1) {
+        fputs("{\"panic\":\"changed_in_use\"}\n", stderr);
+    } else {
+        fputs("iron: an object that is in use was changed\n", stderr);
+        fputs("  a call that was given the value this object is in is still running and\n"
+              "  reads a copy of it as it was; an object declared nocopy, of which there\n"
+              "  is one, cannot be changed where it is until the call is done (change it\n"
+              "  before the call or afterwards)\n", stderr);
+    }
+    iron_borrow_audit_note(NULL, 0, "B3");
+    fflush(stdout);
+    fflush(stderr);
+    abort();
+}
+
 /* remove(i) or pop() on a bounded vector, or on a list one of whose
  * elements is lent by value (#2310), hands out an element that an
  * operation in progress reads where it was (#2045): as for take(), the

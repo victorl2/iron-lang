@@ -1,0 +1,44 @@
+-- #2391: the implementor holds a `nocopy` object and, beside it, an array
+-- of fixed size of plain objects. A method assigns an element of the array
+-- under a call the value is lent to by value. The `nocopy` object is not
+-- touched, but the callee reads a copy of the whole implementor, and the
+-- method that changes it may change the object as well: the program stops
+-- when the method is entered (it ran before, the callee reading the array
+-- as it was).
+nocopy object Token {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func read() -> Int { return self.n }
+    drop { println("drop {self.n}") }
+}
+interface Shape {
+    readonly func area() -> Int
+    func renew(i: Int)
+}
+object Plain {
+    var s: String
+    init(i: Int) { self.s = "plain{i}" }
+}
+object Arrays impl Shape {
+    var tok: Token
+    var ps: [Plain; 2]
+    init(i: Int) {
+        self.tok = Token(i)
+        self.ps = [Plain(i), Plain(i)]
+    }
+    readonly func area() -> Int { return self.tok.read() * 1000 + self.ps[0].s.len() }
+    func renew(i: Int) { self.ps[0] = Plain(i) }
+}
+func go(a: Shape, f: func() -> Void) -> Int {
+    f()
+    return a.area()
+}
+func main() {
+    var a: Shape = Arrays(1)
+    println("{go(a, func() { })} now {a.area()}")
+    a.renew(22)
+    println("{a.area()}")
+    println("before")
+    println("{go(a, func() { a.renew(555) })} now {a.area()}")
+    println("not reached")
+}

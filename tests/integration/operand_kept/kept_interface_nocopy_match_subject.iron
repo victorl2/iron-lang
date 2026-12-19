@@ -1,0 +1,77 @@
+-- #2391: a type match is lent its subject (a list element, a field), and
+-- an arm changes the subject where it is kept without reading its binding
+-- again: closing the connection it matched. That is ordinary code and is
+-- not stopped: the hold of the subject of a match records nothing against
+-- a change of the `nocopy` object (only a call that was lent the value
+-- does). With a local variable or a `for` variable as the subject the arm
+-- reads the place and nothing was recorded either.
+nocopy object Conn {
+    var open: Bool
+    init() { self.open = true }
+    func close() { self.open = false }
+    readonly func usable() -> Bool { return self.open }
+}
+interface Link {
+    readonly func usable() -> Bool
+    func close()
+}
+object Tcp impl Link {
+    var c: Conn
+    init() { self.c = Conn() }
+    readonly func usable() -> Bool { return self.c.usable() }
+    func close() { self.c.close() }
+}
+object Udp impl Link {
+    var c: Conn
+    var n: Int
+    init() { self.c = Conn()  self.n = 0 }
+    readonly func usable() -> Bool { return self.c.usable() }
+    func close() { self.c.close() }
+}
+func use(l: Link, f: func() -> Void) -> Bool {
+    f()
+    return l.usable()
+}
+object Farm {
+    var items: [Link]
+    init() { self.items = [] }
+    func closeAt(i: Int) { self.items[i].close() }
+    func tick() {
+        for i in range(self.items.len()) {
+            match self.items[i] {
+                Tcp(t) -> { if t.usable() { self.closeAt(i) } }
+                Udp(u) -> { }
+            }
+        }
+    }
+}
+func main() {
+    var xs: [Link] = []
+    xs.push(Tcp())
+    xs.push(Udp())
+    var k = 0
+    for y in xs {
+        match y {
+            Tcp(t) -> { if t.usable() { xs[k].close() } }
+            Udp(u) -> { }
+        }
+        k += 1
+    }
+    println("for variable as the subject: runs")
+    var l: Link = Tcp()
+    match l {
+        Tcp(t) -> { if t.usable() { l.close() } }
+        Udp(u) -> { }
+    }
+    println("local variable as the subject: runs")
+    var f = Farm()
+    f.items.push(Tcp())
+    f.tick()
+    println("list element as the subject, changed by a method: {f.items[0].usable()}")
+    match xs[1] {
+        Tcp(t) -> { }
+        Udp(u) -> { if u.usable() { xs[1].close() } }
+    }
+    println("list element as the subject: {xs[1].usable()}")
+    println("end")
+}
