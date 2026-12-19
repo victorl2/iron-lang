@@ -1,0 +1,26 @@
+// expect: E0328 every build
+// The inner block starts and awaits a second task under the same name. The
+// first task, which reads the list, is never awaited and may outlive it.
+import time
+
+func label(i: Int) -> String { return "label number {i}, long enough for the heap" }
+
+func work() -> Int {
+    val xs = [label(1), label(2)]
+    val t = spawn("slow") {
+        Time.sleep(20)
+        println("{xs[0]}")
+        return 1
+    }
+    {
+        val t = spawn("fast") { return 2 }
+        val k = await t
+        println("{k}")
+    }
+    return 3
+}
+
+func main() {
+    println("{work()}")
+    Time.sleep(60)
+}
