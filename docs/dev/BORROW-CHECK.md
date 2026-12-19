@@ -5979,7 +5979,13 @@ names the round):
   left). The slot of the variable is an argument of the hold, so it
   escapes (`compute_escape_set`) and every read of the variable after a
   call is a read of the slot; where the hold is pruned the variable is
-  the value it is in any other loop. An implementor kept by column or
+  the value it is in any other loop. So it is where no code of the
+  program lends an element of a list of that interface by address (a
+  receiver that is changed, a `var` argument, `&`): no method can give
+  the round its element again, and `iron_lir_prune_round_holds` leaves
+  the hold its first two operands (the emitter asks the same question of
+  the same instructions, `note_lent_element`, and fails the build with
+  `round hold without its variable` if the two ever disagree). An implementor kept by column or
   with fields left out (`_Stor`) is not registered (`_fcnN = 0`): its
   element has no address a method changes it at.
 
