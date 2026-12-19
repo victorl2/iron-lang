@@ -1,0 +1,25 @@
+-- parameter groups
+one group: true
+two groups: true
+their rates: true
+the second group holds the second layer: true
+each group steps by its own rate: true
+set_lr changes one group: true
+the next step uses the new rate: true
+a group with the defaults: true
+a group that does not exist is an error: true
+a parameter in two groups is an error: true
+adam group: true
+adagrad group: true
+rmsprop group: true
+sgd options on adam are an error: true
+-- anomaly mode
+off at the start: true
+a NaN gradient passes: true
+on: true
+a NaN gradient is an error that names the function: true
+off again: true
+-- a sampler in an archive
+the value beside it: true
+the loaded sampler continues: true
+live tensors at exit: 0

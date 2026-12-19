@@ -10,9 +10,22 @@
 #include <ATen/autocast_mode.h>
 #include <ATen/detail/CUDAHooksInterface.h>
 
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cerrno>
+#include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <functional>
 #include <mutex>
 #include <thread>
+
+#if !defined(_WIN32)
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 // An autocast region (upstream torch.autocast): the state it replaced on
 // its thread, restored when it ends.
@@ -45,6 +58,349 @@ std::string path_of(const char *path, int64_t len) {
     check_buffer(path, len);
     if (len == 0) throw ArgumentError{"the path is empty"};
     return std::string(path, static_cast<size_t>(len));
+}
+
+// ── Writing an archive file ─────────────────────────────────────────────────
+//
+// LibTorch's own save_to(filename) ends the process when a write fails (a
+// full disk, a quota): its stream writer throws while the first exception
+// is still unwinding. So the bridge gives LibTorch a writer that cannot
+// fail and does the file work itself: the bytes go to a new temporary file
+// beside the target, every write is checked, the file is flushed to the
+// disk and renamed over the target. A failed save is an error, leaves no
+// partial file, and leaves a checkpoint that was already at the path as it
+// was. A file protected against writing is refused. A target that exists
+// and is not a regular file (a device, a pipe) is written in place, and so
+// is a target in a directory where no temporary file can be made; the
+// writes are checked there too, but a failed one leaves a partial file.
+class ArchiveFile {
+  public:
+    explicit ArchiveFile(const std::string &path) : target_(path) {
+        std::string real = path;
+#if !defined(_WIN32)
+        struct stat st;
+        bool exists = ::stat(path.c_str(), &st) == 0;
+        if (exists && S_ISDIR(st.st_mode)) fail_with("it is a directory");
+        if (exists && !S_ISREG(st.st_mode)) in_place_ = true;
+        // A link that names no file yet: the file is made through it.
+        struct stat link;
+        if (!exists && ::lstat(path.c_str(), &link) == 0 && S_ISLNK(link.st_mode)) in_place_ = true;
+        if (exists && S_ISREG(st.st_mode)) {
+            // Renaming over a file needs only the directory, so a file
+            // protected against writing is refused here, as a write to
+            // it would be.
+            if (::access(path.c_str(), W_OK) != 0) fail_with(std::strerror(errno));
+            had_mode_ = true;
+            mode_ = st.st_mode & 07777;
+            // A link to a file is followed: the file it names is replaced.
+            if (char *resolved = ::realpath(path.c_str(), nullptr)) {
+                real = resolved;
+                std::free(resolved);
+            } else {
+                in_place_ = true;
+            }
+        }
+#endif
+        final_ = real;
+        if (!in_place_) open_temporary();
+        if (in_place_) {
+            name_ = real;
+            file_ = std::fopen(name_.c_str(), "wb");
+            if (!file_) fail_with(std::strerror(errno));
+        }
+    }
+
+    ArchiveFile(const ArchiveFile &) = delete;
+    ArchiveFile &operator=(const ArchiveFile &) = delete;
+
+    ~ArchiveFile() {
+        if (file_) std::fclose(file_);
+        if (!committed_ && !in_place_ && !name_.empty()) std::remove(name_.c_str());
+    }
+
+    // LibTorch's writer: it always reports every byte written, and the
+    // first failure is kept for commit. Without data it asks for n bytes
+    // to be skipped, which are written as zeros.
+    size_t write(const void *data, size_t n) {
+        if (error_ != 0 || n == 0) return n;
+        if (data) {
+            if (std::fwrite(data, 1, n, file_) != n) error_ = errno ? errno : EIO;
+            return n;
+        }
+        static const char zeros[4096] = {};
+        for (size_t left = n; left > 0 && error_ == 0;) {
+            size_t part = std::min(left, sizeof zeros);
+            if (std::fwrite(zeros, 1, part, file_) != part) error_ = errno ? errno : EIO;
+            left -= part;
+        }
+        return n;
+    }
+
+    std::function<size_t(const void *, size_t)> writer() {
+        return [this](const void *data, size_t n) { return write(data, n); };
+    }
+
+    void commit() {
+        if (error_ == 0 && std::fflush(file_) != 0) error_ = errno ? errno : EIO;
+#if !defined(_WIN32)
+        if (error_ == 0 && !synchronize(fileno(file_))) error_ = errno;
+        if (error_ == 0 && had_mode_ && !in_place_) (void)::fchmod(fileno(file_), mode_);
+#endif
+        int closed = std::fclose(file_);
+        file_ = nullptr;
+        if (error_ == 0 && closed != 0) error_ = errno ? errno : EIO;
+        if (error_ != 0) fail_with(std::strerror(error_));
+        if (!in_place_) {
+            if (std::rename(name_.c_str(), final_.c_str()) != 0) fail_with(std::strerror(errno));
+#if !defined(_WIN32)
+            // The new name is on the disk once its directory is.
+            std::string dir = final_;
+            size_t slash = dir.find_last_of('/');
+            dir = slash == std::string::npos ? std::string(".") : slash == 0 ? std::string("/") : dir.substr(0, slash);
+            int fd = ::open(dir.c_str(), O_RDONLY);
+            if (fd >= 0) {
+                (void)::fsync(fd);
+                ::close(fd);
+            }
+#endif
+        }
+        committed_ = true;
+    }
+
+  private:
+    // The temporary file beside the target, made new (never one another
+    // process is writing). Where one cannot be made there (a directory
+    // this process may not write to, a name too long for the suffix) the
+    // target is written in place, as LibTorch does it.
+    void open_temporary() {
+#if defined(_WIN32)
+        in_place_ = true;
+#else
+        static std::atomic<uint64_t> serial{0};
+        for (int attempt = 0; attempt < 100; attempt++) {
+            name_ = final_ + ".tmp." + std::to_string(static_cast<long>(::getpid())) + "." +
+                    std::to_string(serial.fetch_add(1, std::memory_order_relaxed));
+            int fd = ::open(name_.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0666);
+            if (fd >= 0) {
+                file_ = ::fdopen(fd, "wb");
+                if (!file_) {
+                    int e = errno;
+                    ::close(fd);
+                    std::remove(name_.c_str());
+                    name_.clear();
+                    fail_with(std::strerror(e));
+                }
+                return;
+            }
+            if (errno == EEXIST) continue;
+            if (errno == EACCES || errno == EPERM || errno == EROFS || errno == ENAMETOOLONG) {
+                name_.clear();
+                in_place_ = true;
+                return;
+            }
+            int e = errno;
+            name_.clear();
+            fail_with(std::strerror(e));
+        }
+        name_.clear();
+        fail_with("no temporary file name is free");
+#endif
+    }
+
+#if !defined(_WIN32)
+    // The file's bytes on the disk. A device or a pipe has nothing to
+    // synchronize.
+    static bool synchronize(int fd) {
+#if defined(F_FULLFSYNC)
+        if (::fcntl(fd, F_FULLFSYNC) == 0) return true;
+#endif
+        if (::fsync(fd) == 0) return true;
+        return errno == EINVAL || errno == EROFS || errno == ENOTSUP || errno == ENOTTY || errno == EBADF;
+    }
+#endif
+
+    [[noreturn]] void fail_with(const char *why) {
+        TORCH_CHECK(false, "cannot write ", target_, ": ", why);
+        std::abort();
+    }
+
+    std::string target_;
+    std::string final_;
+    std::string name_;
+    std::FILE *file_ = nullptr;
+    int error_ = 0;
+    bool in_place_ = false;
+    bool committed_ = false;
+    bool had_mode_ = false;
+    unsigned mode_ = 0;
+};
+
+// ── Checking an archive file ────────────────────────────────────────────────
+//
+// An archive is a zip file whose directory holds the CRC-32 of every
+// record. LibTorch's reader is built without the check, so a checkpoint
+// with damaged tensor bytes loads as other numbers. The bridge checks the
+// stored records (tensors and pickles are stored, not compressed) before
+// LibTorch reads the file. A file it cannot follow is left to LibTorch,
+// which reports what is wrong with it; a record whose directory entry has
+// no checksum (written with checksums off) is not checked.
+
+uint32_t crc32_update(uint32_t crc, const unsigned char *data, size_t n) {
+    static const auto table = [] {
+        std::array<std::array<uint32_t, 256>, 8> t{};
+        for (uint32_t i = 0; i < 256; i++) {
+            uint32_t c = i;
+            for (int k = 0; k < 8; k++) c = (c & 1) ? 0xEDB88320u ^ (c >> 1) : c >> 1;
+            t[0][i] = c;
+        }
+        for (uint32_t i = 0; i < 256; i++)
+            for (int k = 1; k < 8; k++) t[k][i] = (t[k - 1][i] >> 8) ^ t[0][t[k - 1][i] & 0xFF];
+        return t;
+    }();
+    crc = ~crc;
+    while (n >= 8) {
+        uint32_t a = crc ^ (static_cast<uint32_t>(data[0]) | static_cast<uint32_t>(data[1]) << 8 |
+                            static_cast<uint32_t>(data[2]) << 16 | static_cast<uint32_t>(data[3]) << 24);
+        crc = table[7][a & 0xFF] ^ table[6][(a >> 8) & 0xFF] ^ table[5][(a >> 16) & 0xFF] ^ table[4][a >> 24] ^
+              table[3][data[4]] ^ table[2][data[5]] ^ table[1][data[6]] ^ table[0][data[7]];
+        data += 8;
+        n -= 8;
+    }
+    while (n-- > 0) crc = table[0][(crc ^ *data++) & 0xFF] ^ (crc >> 8);
+    return ~crc;
+}
+
+uint64_t le(const unsigned char *p, int bytes) {
+    uint64_t v = 0;
+    for (int i = bytes - 1; i >= 0; i--) v = (v << 8) | p[i];
+    return v;
+}
+
+bool seek_to(std::FILE *f, uint64_t offset) {
+#if defined(_WIN32)
+    return _fseeki64(f, static_cast<long long>(offset), SEEK_SET) == 0;
+#else
+    return ::fseeko(f, static_cast<off_t>(offset), SEEK_SET) == 0;
+#endif
+}
+
+bool read_at(std::FILE *f, uint64_t offset, unsigned char *out, size_t n) {
+    return seek_to(f, offset) && std::fread(out, 1, n, f) == n;
+}
+
+void verify_archive_checksums(const std::string &path) {
+    std::FILE *f = std::fopen(path.c_str(), "rb");
+    if (!f) return;
+    struct Close {
+        std::FILE *f;
+        ~Close() { std::fclose(f); }
+    } close{f};
+#if defined(_WIN32)
+    if (_fseeki64(f, 0, SEEK_END) != 0) return;
+    long long end = _ftelli64(f);
+#else
+    if (::fseeko(f, 0, SEEK_END) != 0) return;
+    off_t end = ::ftello(f);
+#endif
+    if (end < 22) return;
+    uint64_t size = static_cast<uint64_t>(end);
+
+    // The end record: in the last 64 KiB + 22 bytes.
+    size_t tail_n = static_cast<size_t>(std::min<uint64_t>(size, 65535 + 22));
+    std::vector<unsigned char> tail(tail_n);
+    if (!read_at(f, size - tail_n, tail.data(), tail_n)) return;
+    int64_t at = -1;
+    for (int64_t i = static_cast<int64_t>(tail_n) - 22; i >= 0; i--) {
+        if (le(&tail[static_cast<size_t>(i)], 4) == 0x06054b50u) {
+            at = i;
+            break;
+        }
+    }
+    if (at < 0) return;
+    const unsigned char *eocd = &tail[static_cast<size_t>(at)];
+    uint64_t eocd_offset = size - tail_n + static_cast<uint64_t>(at);
+    uint64_t entries = le(eocd + 10, 2);
+    uint64_t dir_size = le(eocd + 12, 4);
+    uint64_t dir_offset = le(eocd + 16, 4);
+    if (entries == 0xFFFFu || dir_size == 0xFFFFFFFFu || dir_offset == 0xFFFFFFFFu) {
+        // Zip64: the locator sits just before the end record.
+        unsigned char loc[20];
+        if (eocd_offset < 20 || !read_at(f, eocd_offset - 20, loc, 20) || le(loc, 4) != 0x07064b50u) return;
+        unsigned char rec[56];
+        if (!read_at(f, le(loc + 8, 8), rec, 56) || le(rec, 4) != 0x06064b50u) return;
+        entries = le(rec + 32, 8);
+        dir_size = le(rec + 40, 8);
+        dir_offset = le(rec + 48, 8);
+    }
+    if (dir_offset > size || dir_size > size - dir_offset || dir_size > (uint64_t{1} << 31)) return;
+    std::vector<unsigned char> dir(static_cast<size_t>(dir_size));
+    if (dir_size > 0 && !read_at(f, dir_offset, dir.data(), dir.size())) return;
+
+    std::vector<unsigned char> buffer(1 << 20);
+    size_t pos = 0;
+    // The records of an archive do not overlap, so no more bytes are
+    // checked than the file has: entries that all name one record would
+    // otherwise be read again and again.
+    uint64_t checked_bytes = 0;
+    for (uint64_t e = 0; e < entries; e++) {
+        if (pos + 46 > dir.size() || le(&dir[pos], 4) != 0x02014b50u) return;
+        const unsigned char *h = &dir[pos];
+        uint64_t method = le(h + 10, 2);
+        uint32_t stored_crc = static_cast<uint32_t>(le(h + 16, 4));
+        uint64_t packed = le(h + 20, 4);
+        uint64_t unpacked = le(h + 24, 4);
+        size_t name_n = static_cast<size_t>(le(h + 28, 2));
+        size_t extra_n = static_cast<size_t>(le(h + 30, 2));
+        size_t comment_n = static_cast<size_t>(le(h + 32, 2));
+        uint64_t local = le(h + 42, 4);
+        if (pos + 46 + name_n + extra_n + comment_n > dir.size()) return;
+        std::string name(reinterpret_cast<const char *>(h + 46), name_n);
+        // Zip64 sizes and offset: the extra field 0x0001 holds those that
+        // are all ones above, in this order.
+        const unsigned char *x = h + 46 + name_n;
+        const unsigned char *x_end = x + extra_n;
+        while (x + 4 <= x_end) {
+            uint64_t id = le(x, 2);
+            size_t n = static_cast<size_t>(le(x + 2, 2));
+            if (n > static_cast<size_t>(x_end - x) - 4) break;
+            if (id == 0x0001) {
+                const unsigned char *v = x + 4;
+                const unsigned char *v_end = v + n;
+                if (unpacked == 0xFFFFFFFFu && v + 8 <= v_end) { unpacked = le(v, 8); v += 8; }
+                if (packed == 0xFFFFFFFFu && v + 8 <= v_end) { packed = le(v, 8); v += 8; }
+                if (local == 0xFFFFFFFFu && v + 8 <= v_end) { local = le(v, 8); v += 8; }
+            }
+            x += 4 + n;
+        }
+        pos += 46 + name_n + extra_n + comment_n;
+        // Stored records only; a compressed one (source text) is read by
+        // LibTorch's inflater, which fails on damaged input.
+        if (method != 0 || packed != unpacked || (stored_crc == 0 && unpacked > 0)) continue;
+        unsigned char lh[30];
+        if (!read_at(f, local, lh, 30) || le(lh, 4) != 0x04034b50u) return;
+        uint64_t data = local + 30 + le(lh + 26, 2) + le(lh + 28, 2);
+        if (data > size || unpacked > size - data) return;
+        if (unpacked > size - checked_bytes) return;
+        checked_bytes += unpacked;
+        if (!seek_to(f, data)) return;
+        uint32_t crc = 0;
+        uint64_t left = unpacked;
+        while (left > 0) {
+            size_t n = static_cast<size_t>(std::min<uint64_t>(left, buffer.size()));
+            if (std::fread(buffer.data(), 1, n, f) != n) return;
+            crc = crc32_update(crc, buffer.data(), n);
+            left -= n;
+        }
+        if (crc != stored_crc) {
+            char found[16], expected[16];
+            std::snprintf(found, sizeof found, "%08x", crc);
+            std::snprintf(expected, sizeof expected, "%08x", stored_crc);
+            for (char &c : name)
+                if (static_cast<unsigned char>(c) < 0x20 || static_cast<unsigned char>(c) > 0x7E) c = '?';
+            TORCH_CHECK(false, "the archive ", path, " is damaged: the record ", name, " has the checksum ", found,
+                        ", and the archive says ", expected);
+        }
+    }
 }
 
 std::optional<c10::Device> load_device(int32_t type, int64_t index) {
@@ -258,7 +614,9 @@ IronMlStatus iron_ml_output_archive_save_to(IronMlOutputArchive *a, const char *
                                             int64_t path_len, char **message) {
     return checked(message, [&] {
         require_archive(a);
-        a->archive.save_to(path_of(path, path_len));
+        ArchiveFile file(path_of(path, path_len));
+        a->archive.save_to(file.writer());
+        file.commit();
     });
 }
 
@@ -271,6 +629,7 @@ IronMlStatus iron_ml_input_archive_load(const char *path, int64_t path_len, int3
         if (!out) throw ArgumentError{"no output slot"};
         std::string p = path_of(path, path_len);
         auto device = load_device(device_type, device_index);
+        verify_archive_checksums(p);
         made = std::make_unique<IronMlInputArchive>();
         made->archive.load_from(p, device);
     });
@@ -378,7 +737,9 @@ IronMlStatus iron_ml_save_tensors(IronMlTensor *const *items, int64_t n, const c
                                   int64_t path_len, char **message) {
     return checked(message, [&] {
         std::vector<at::Tensor> ts = tensor_list(items, n);
-        torch::save(ts, path_of(path, path_len));
+        ArchiveFile file(path_of(path, path_len));
+        torch::save(ts, file.writer());
+        file.commit();
     });
 }
 
@@ -386,7 +747,9 @@ IronMlStatus iron_ml_load_tensors(const char *path, int64_t path_len, IronMlTens
                                   int64_t *count, char **message) {
     return produce_list(out, count, message, [&] {
         std::vector<at::Tensor> ts;
-        torch::load(ts, path_of(path, path_len));
+        std::string p = path_of(path, path_len);
+        verify_archive_checksums(p);
+        torch::load(ts, p);
         return ts;
     });
 }
