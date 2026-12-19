@@ -5314,7 +5314,7 @@ def area_typeview(g):
     return b
 
 
-def area_typefor(g):
+def area_typefor(g, early=False):
     """An arm of a type match on the variable of a `for` loop, where code
     the arm runs replaces the element the variable is a copy of (#2192).
     The variable is the bytes of the element, copied without a retain: a
@@ -5350,7 +5350,15 @@ def area_typefor(g):
     Every program checks what it reads against what the arm matched, and
     the test runs it under valgrind (PF_BORROW_MEMCHECK). Near misses
     (`g.safe`): the change is of a twin of the list (`other`), comes after
-    the match (`after`), or is the last thing the arm does (`last`)."""
+    the match (`after`), or is the last thing the arm does (`last`).
+
+    With `early` (area_typeearly, #2493) the loop is over a list of
+    interface values, whose round keeps the variable (#2218), and the
+    round makes the change once more before the match starts: the element
+    is already another value when the arm is entered, and the arm, which
+    changes it again, still reads the value the round started with. `big`
+    then makes the implementor the arm names one that is kept in the
+    column of its type."""
     g.family = 'typefor'
     payload = g.pick('list', 'list', 'plain')
     opt = g.pick(False, False, True)
@@ -5367,17 +5375,28 @@ def area_typefor(g):
         how = 'direct'
     if near == 'other' and route == 'selfmeth':
         near = None
+    big = False
+    if early:
+        big = g.pick(False, True)
+        cont, opt = 'list', False
+        if op == 'null':
+            op = 'other'
+        if near in ('after', 'last'):
+            near = None
 
+    # the fields that make FRound too large to lie in the interface value
+    pad = ''.join(f'    val p{k}: Int\n' for k in range(8)) if big else ''
+    padv = ', 0' * 8 if big else ''
     g.tops.append('interface FShape {\n    readonly func first() -> Int\n}')
     if payload == 'list':
-        g.tops.append('object FRound impl FShape {\n    val n: Int\n    val parts: [Int]\n'
+        g.tops.append(f'object FRound impl FShape {{\n    val n: Int\n    val parts: [Int]\n{pad}'
                       '    readonly func first() -> Int { return self.parts[0] }\n}')
-        full = lambda k: f'FRound(1, [{k}, 2, 3])'
+        full = lambda k: f'FRound(1, [{k}, 2, 3]{padv})'
         got = lambda v: f'{v}.parts[0]'
     else:
-        g.tops.append('object FRound impl FShape {\n    val n: Int\n    val k: Int\n'
+        g.tops.append(f'object FRound impl FShape {{\n    val n: Int\n    val k: Int\n{pad}'
                       '    readonly func first() -> Int { return self.k }\n}')
-        full = lambda k: f'FRound(1, {k})'
+        full = lambda k: f'FRound(1, {k}{padv})'
         got = lambda v: f'{v}.k'
     g.tops.append('object FFlat impl FShape {\n    val a: Int\n    val b: Int\n    val c: Int\n'
                   '    readonly func first() -> Int { return self.a }\n}')
@@ -5421,6 +5440,8 @@ def area_typefor(g):
         g.tops.append(f'func fswap() {{\n    {"fgo" if near == "other" else "fgs"}[fcur][0] = {fresh}\n}}')
         over, change = 'frow', 'fswap()'
     g.tag(payload, 'opt' if opt else 'plainelem', cont, route, op, how, near or 'breaks')
+    if early:
+        g.tag('early', 'big' if big else 'inline')
 
     L.line('var fhits = 0')
     L.line('var fi = 0')
@@ -5431,6 +5452,8 @@ def area_typefor(g):
     if route != 'nested':
         L.line('fcur = fi')
         L.line('fi += 1')
+    if early:
+        L.line(change)
     L.open('match fx')
     L.open('FRound(v) ->')
     L.line('fhits += 1')
@@ -5492,6 +5515,12 @@ def area_typefor(g):
     g.safe = near is not None
     g.must = False
     return b
+
+
+def area_typeearly(g):
+    """area_typefor for a round that replaces its own element before the
+    type match on the variable starts (#2493). Seeds of its own."""
+    return area_typefor(g, early=True)
 
 
 def area_ifaceheld(g):
@@ -8071,7 +8100,7 @@ OWN = {'operand': area_operand, 'chanlocal': area_chanlocal, 'chanreach': area_c
        'wide': area_wide, 'blocks': area_blocks, 'clash': area_clash, 'values': area_values,
        'elempath': area_elempath, 'hcopy': area_hcopy, 'matchview': area_matchview,
        'matchheld': area_matchheld, 'matchmoved': area_matchmoved, 'typeview': area_typeview, 'ifaceheld': area_ifaceheld,
-       'typeptr': area_typeptr, 'typefor': area_typefor, 'carried': area_carried,
+       'typeptr': area_typeptr, 'typefor': area_typefor, 'typeearly': area_typeearly, 'carried': area_carried,
        'elemwrite': area_elemwrite, 'elemview': area_elemview, 'operandlent': area_operandlent,
        'ifaceowned': area_ifaceowned, 'forkept': area_forkept, 'ifaceelem': area_ifaceelem}
 OWN['partsheld'] = area_partsheld

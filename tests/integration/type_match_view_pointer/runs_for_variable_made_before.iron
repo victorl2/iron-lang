@@ -1,6 +1,8 @@
--- #2192: the subject is the variable of a `for` loop. The pointer is made
--- from the binding while it is the variable and read after a function
--- replaced the element: it ended when the value was parked.
+-- #2192, #2493: the subject is the variable of a `for` loop over a list of
+-- interface values. The pointer is made from the binding and read after a
+-- function replaced the element: the loop keeps the variable for the
+-- round, the arm reads the variable all along, and the pointer refers to
+-- the value the arm matched until the arm ends.
 interface Shape {
     readonly func area() -> Int
 }

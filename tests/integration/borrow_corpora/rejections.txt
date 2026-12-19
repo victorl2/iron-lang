@@ -81,6 +81,8 @@ tests/integration/for_round_iface_inline/issue_program.iron | E0377 | correct-re
 tests/integration/for_round_iface_inline/match_arm.iron | E0377 | correct-rejection
 tests/integration/for_round_iface_inline/mixed_layouts.iron | E0377 | correct-rejection
 tests/integration/for_round_iface_inline/nested.iron | E0377 | correct-rejection
+tests/integration/for_round_iface_inline/owns_nothing.iron | E0377 | correct-rejection
+tests/integration/for_round_iface_inline/owns_nothing_match_arm.iron | E0377 | correct-rejection
 tests/integration/for_round_iface_inline/replaced_then_changed.iron | E0377 | correct-rejection
 tests/integration/for_round_iface_inline/single_implementor.iron | E0377 | correct-rejection
 tests/integration/for_round_iface_inline/var_parameter.iron | E0377 | correct-rejection
@@ -291,17 +293,23 @@ tests/integration/type_match_view_for/optional_fixed_array.iron | E0377 | correc
 tests/integration/type_match_view_for/optional_list.iron | E0377 | correct-rejection
 tests/integration/type_match_view_for/plain_data.iron | E0377 | correct-rejection
 tests/integration/type_match_view_for/receiver_field.iron | E0377 | correct-rejection
+tests/integration/type_match_view_for/replaced_before_match.iron | E0377 | correct-rejection
+tests/integration/type_match_view_for/replaced_before_match_large.iron | E0377 | correct-rejection
+tests/integration/type_match_view_for/replaced_before_match_plain_data.iron | E0377 | correct-rejection
+tests/integration/type_match_view_for/replaced_before_match_receiver_field.iron | E0377 | correct-rejection
+tests/integration/type_match_view_for/replaced_before_match_var_parameter.iron | E0377 | correct-rejection
+tests/integration/type_match_view_for/replaced_before_second_match.iron | E0377 | correct-rejection
 tests/integration/type_match_view_for/value_parameter.iron | E0377 | correct-rejection
 tests/integration/type_match_view_for/var_parameter.iron | E0377 | correct-rejection
 tests/integration/type_match_view_for/view.iron | E0377 | correct-rejection
 tests/integration/type_match_view_pointer/runs_for_variable_made_after.iron | E0377 | correct-rejection
+tests/integration/type_match_view_pointer/runs_for_variable_made_before.iron | E0377 | correct-rejection
 tests/integration/type_match_view_pointer/runs_made_after.iron | E0377 | correct-rejection
 tests/integration/type_match_view_pointer/runs_private_subject.iron | E0376 | over-rejection
 tests/integration/type_match_view_pointer/stops_after_the_arm.iron | E0376 E0377 | correct-rejection
 tests/integration/type_match_view_pointer/stops_captured_subject.iron | E0377 | correct-rejection
 tests/integration/type_match_view_pointer/stops_closure_shared.iron | E0377 | correct-rejection
 tests/integration/type_match_view_pointer/stops_for_variable_after_the_arm.iron | E0376 | correct-rejection
-tests/integration/type_match_view_pointer/stops_for_variable_made_before.iron | E0377 | correct-rejection
 tests/integration/type_match_view_pointer/stops_in_a_loop.iron | E0377 | correct-rejection
 tests/integration/type_match_view_pointer/stops_kept_in_an_object.iron | E0376 | correct-rejection
 tests/integration/type_match_view_pointer/stops_list_element.iron | E0377 | correct-rejection

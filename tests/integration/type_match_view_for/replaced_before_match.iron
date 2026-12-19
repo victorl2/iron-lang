@@ -1,0 +1,31 @@
+-- #2493: the round of a loop over a global list of interface values
+-- replaces its own element with another implementor before the type match
+-- on the variable starts, and the arm replaces the element again. The
+-- variable is the value the round started with, and so is the binding of
+-- the arm, until the arm ends (before, the second line read the Dot as a
+-- Square).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape { readonly func label() -> String }
+object Square impl Shape {
+    var tag: String
+    init(s: Int) { self.tag = name(s) }
+    readonly func label() -> String { return self.tag }
+}
+object Dot impl Shape {
+    var tag: String
+    init(s: Int) { self.tag = name(s) }
+    readonly func label() -> String { return self.tag }
+}
+var xs: [Shape] = [Square(1), Dot(2)]
+func g(i: Int) { xs[i] = Dot(1000 + i) }
+func main() {
+    var i = 0
+    for x in xs {
+        g(i)
+        match x {
+            Square(q) -> { println("sq {q.tag}")  g(i)  println("sq {q.tag}") }
+            else -> { println("other {x.label()}") }
+        }
+        i += 1
+    }
+}

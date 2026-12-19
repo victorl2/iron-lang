@@ -11,12 +11,29 @@
 #       value that assigns the element. A default build accepts each (with
 #       --borrow-check=on each is E0377, the loop over a view too since
 #       #2204). The variable is the bytes of the element, copied without a
-#       retain, so the arm reads its binding through a view held at the
-#       element, which goes to the parked value when the element is
-#       assigned: built in the default mode, with --release, --debug and
-#       --no-optimize, each prints its expected output and runs without a
-#       memory error or a leak. Before, all but plain_data.iron read freed
-#       memory.
+#       retain, so the element is held while the arm reads its binding: by
+#       the arm, at the address of the element, or, for a list of
+#       interface values, by the round of the loop, which keeps the value
+#       it started with until it ends (#2218). Built in the default mode,
+#       with --release, --debug and --no-optimize, each prints its expected
+#       output and runs without a memory error or a leak. Before, all but
+#       plain_data.iron read freed memory.
+#   type_match_view_for/replaced_before_*.iron    the round replaces its
+#       own element before the match starts, and the arm replaces it again
+#       (#2493): the arm reads the value the round started with. Before,
+#       the arm's own hold, taken by the element's entry in the order of
+#       the list, was a hold of the second value, and the binding went on
+#       to read that one, another implementor, as the type the arm matched.
+#       No arm of these loops over a list of interface values takes a hold
+#       of its own: the program assigns an element, so the round keeps the
+#       variable.
+#   a library assigns the element (the library and the program are two
+#       builds): a program that assigns no element of such a list has no
+#       round that holds, and its arm keeps the hold by the element's
+#       entry, which the library parks for; a program that assigns one too
+#       is left to its round, also when the library replaced the element
+#       before the match started (before, that one ended with a
+#       segmentation fault).
 #   type_match_view_for_quiet.iron    arms that release nothing, a loop
 #       over a temporary and one over an unordered list: every mode accepts
 #       the file and its generated code holds no view.
@@ -50,11 +67,16 @@ for f in "${TESTS}"/integration/type_match_view_for/*.iron; do
     done
     (cd "${work}" && cp "${f}" "${name}.iron" && "${IRONC}" build --emit-c "${name}.iron" > "${name}.log" 2>&1) ||
         { cat "${work}/${name}.log"; fail "does not build: ${f}"; }
-    grep -qE 'iron_match_hold(_view)?\(' "${work}/.iron-build/${name}.c" ||
-        fail "no arm holds the element of its subject: ${f}"
+    grep -qE 'iron_(match|round)_hold\(' "${work}/.iron-build/${name}.c" ||
+        fail "neither an arm nor a round holds the element of the subject: ${f}"
+    # The arm of a loop over a list of interface values reads the variable
+    # the round keeps: a hold of its own by the element's entry in the
+    # order of the list is a hold of whatever the entry has by then (#2493).
+    grep -qE 'iron_match_hold_view\(.*_order\[' "${work}/.iron-build/${name}.c" &&
+        fail "an arm holds an element of a list of interface values by its entry: ${f}"
     viewed=$((viewed + 1))
 done
-[ "${viewed}" -ge 14 ] || fail "only ${viewed} fixtures found"
+[ "${viewed}" -ge 20 ] || fail "only ${viewed} fixtures found"
 
 quiet="${TESTS}/integration/type_match_view_for_quiet.iron"
 for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
@@ -76,4 +98,122 @@ for flavor in "" "--release" "--debug" "--no-optimize"; do
         { cat "${work}/quiet.out"; fail "unexpected output (${flavor:-default}): ${quiet}"; }
 done
 
-echo "type_match_view_for_memcheck OK (${viewed} loops whose arm's element is replaced run clean in four builds, the arms that release nothing hold no view)"
+# A library replaces the element under the arm of the program.
+IRON="$(dirname "${IRONC}")/iron"
+[ -x "${IRON}" ] || fail "no iron next to ${IRONC}"
+mkdir -p "${work}/lib/src"
+cat > "${work}/lib/iron.toml" <<'TOML'
+[package]
+name = "wares"
+version = "0.1.0"
+type = "lib"
+TOML
+cat > "${work}/lib/src/lib.iron" <<'LIB'
+pub func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+pub interface Order {
+    readonly func label() -> String
+}
+pub object Limit impl Order {
+    pub val tag: String
+    pub val pts: [Int]
+    pub readonly func label() -> String { return self.tag }
+}
+pub object Market impl Order {
+    pub val tag: String
+    pub readonly func label() -> String { return self.tag }
+}
+pub func cancel(var xs: [Order], i: Int) { xs[i] = Market(name(700 + i)) }
+pub func walk(var xs: [Order]) -> Int {
+    var n = 0
+    var i = 0
+    for x in xs {
+        match x {
+            Limit(l) -> {
+                cancel(xs, i)
+                n += l.pts.len()
+            }
+            else -> { n += 1 }
+        }
+        i += 1
+    }
+    return n
+}
+LIB
+(cd "${work}/lib" && PATH="$(dirname "${IRONC}"):${PATH}" "${IRON}" build > build.log 2>&1) ||
+    { cat "${work}/lib/build.log"; fail "the library does not build"; }
+stub="${work}/lib/target/wares.iron-stub"
+[ -f "${stub}" ] || fail "the library wrote no stub"
+# The program assigns no element: the arm holds the element by its entry.
+cat > "${work}/reads.iron" <<'APP'
+func main() {
+    var os: [Order] = [Limit(name(1), [1, 2, 3]), Market(name(2)), Limit(name(3), [4, 5, 6])]
+    var i = 0
+    for x in os {
+        match x {
+            Limit(l) -> {
+                cancel(os, i)
+                println("{l.tag} {l.pts.sum()}")
+            }
+            else -> { println("other {x.label()}") }
+        }
+        i += 1
+    }
+    for x in os { println(x.label()) }
+}
+APP
+# The program assigns one too, and the library replaces the element of the
+# third round before the match starts: the arm is left to the round.
+cat > "${work}/assigns.iron" <<'APP'
+func mine(var xs: [Order], i: Int) { xs[i] = Market(name(900 + i)) }
+func main() {
+    var os: [Order] = [Limit(name(1), [1, 2, 3]), Market(name(2)), Limit(name(3), [4, 5, 6])]
+    var i = 0
+    for x in os {
+        if i == 2 { cancel(os, i) }
+        match x {
+            Limit(l) -> {
+                cancel(os, i)
+                println("{l.tag} {l.pts.sum()}")
+                mine(os, i)
+                println("{l.tag} {l.pts.sum()}")
+            }
+            else -> { println("other {x.label()}") }
+        }
+        println("x {x.label()}")
+        i += 1
+    }
+    for x in os { println(x.label()) }
+}
+APP
+n1="name number 1 long enough for the heap"
+n2="name number 2 long enough for the heap"
+n3="name number 3 long enough for the heap"
+printf '%s\n' "${n1} 6" "other ${n2}" "${n3} 15" \
+    "name number 700 long enough for the heap" "${n2}" "name number 702 long enough for the heap" > "${work}/reads.expected"
+printf '%s\n' "${n1} 6" "${n1} 6" "x ${n1}" "other ${n2}" "x ${n2}" "${n3} 15" "${n3} 15" "x ${n3}" \
+    "name number 900 long enough for the heap" "${n2}" "name number 902 long enough for the heap" > "${work}/assigns.expected"
+for app in reads assigns; do
+    {
+        printf '%s\n' "-- @file: \"wares.iron-stub\" @line: 1 @lines: $(wc -l < "${stub}" | tr -d ' ')"
+        cat "${stub}"
+        printf '%s\n' "-- @file: \"${app}.iron\" @line: 1"
+        cat "${work}/${app}.iron"
+    } > "${work}/${app}_package.iron"
+    (cd "${work}" && "${IRONC}" build --packed-source "${app}_package.iron" -Llib/target -lwares -o "${app}.bin" > "${app}.log" 2>&1) ||
+        { cat "${work}/${app}.log"; fail "the program does not build against the library: ${app}"; }
+    valgrind -q --error-exitcode=77 --leak-check=full --errors-for-leak-kinds=definite \
+        "${work}/${app}.bin" > "${work}/${app}.out" 2> "${work}/${app}.vg"
+    rc=$?
+    [ "${rc}" -eq 0 ] && [ ! -s "${work}/${app}.vg" ] ||
+        { cat "${work}/${app}.vg"; fail "memory error or failure at run time (exit ${rc}): a library replaces the element (${app})"; }
+    cmp -s "${work}/${app}.out" "${work}/${app}.expected" ||
+        { diff "${work}/${app}.out" "${work}/${app}.expected"; fail "unexpected output: a library replaces the element (${app})"; }
+    (cd "${work}" && "${IRONC}" build --emit-c --packed-source "${app}_package.iron" > "${app}.log" 2>&1) ||
+        { cat "${work}/${app}.log"; fail "does not build: ${app}"; }
+done
+grep -qE 'iron_match_hold_view\(.*_order\[' "${work}/.iron-build/reads_package.c" ||
+    fail "the arm of a program that assigns no element does not hold the element a library can replace"
+grep -qE 'iron_match_hold_view\(.*_order\[' "${work}/.iron-build/assigns_package.c" &&
+    fail "an arm holds an element of a list of interface values by its entry where the round keeps the variable"
+
+echo "type_match_view_for_memcheck OK (${viewed} loops whose arm's element is replaced run clean in four builds, the arms that release nothing hold no view, a library's assignment is held against by the arm or by the round)"

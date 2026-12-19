@@ -1,0 +1,27 @@
+-- #2493: as replaced_before_match.iron, for a list of the function's own
+-- that a function replaces an element of through a `var` parameter.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape { readonly func label() -> String }
+object Square impl Shape {
+    var tag: String
+    init(s: Int) { self.tag = name(s) }
+    readonly func label() -> String { return self.tag }
+}
+object Dot impl Shape {
+    var tag: String
+    init(s: Int) { self.tag = name(s) }
+    readonly func label() -> String { return self.tag }
+}
+func g(var ys: [Shape], i: Int) { ys[i] = Dot(1000 + i) }
+func main() {
+    var xs: [Shape] = [Square(1), Dot(2)]
+    var i = 0
+    for x in xs {
+        g(xs, i)
+        match x {
+            Square(q) -> { println("sq {q.tag}")  g(xs, i)  println("sq {q.tag}") }
+            else -> { println("other {x.label()}") }
+        }
+        i += 1
+    }
+}

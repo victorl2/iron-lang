@@ -1,0 +1,49 @@
+-- #2516: as owns_nothing.iron, with an arm of a type match on the
+-- variable. The arm holds nothing of its own and reads the variable: the
+-- hold of the round gives it what a method left in the element, and holds
+-- it to the value the round started with once the element is assigned.
+interface Shape {
+    readonly func label() -> Int
+    func grow(n: Int)
+}
+object Sq impl Shape {
+    var s: Int
+    var l: Int
+    init(s: Int) {
+        self.s = s
+        self.l = s * 2
+    }
+    readonly func label() -> Int { return self.s * 1000 + self.l }
+    func grow(n: Int) { self.l += n }
+}
+object Dot impl Shape {
+    var s: Int
+    init(s: Int) { self.s = s }
+    readonly func label() -> Int { return 0 - self.s }
+    func grow(n: Int) { self.s += n }
+}
+var ys: [Shape] = [Sq(1), Dot(2), Sq(3)]
+func put(i: Int) { ys[i] = Dot(100 + i) }
+func grow_y(i: Int) { ys[i].grow(30) }
+func main() {
+    var i = 0
+    for y in ys {
+        match y {
+            Sq(q) -> {
+                println("sq {q.s} {q.l}")
+                grow_y(i)
+                println("sq {q.s} {q.l}")
+                put(i)
+                grow_y(i)
+                println("sq {q.s} {q.l}")
+            }
+            else -> {
+                grow_y(i)
+                println("other {y.label()}")
+            }
+        }
+        println("y {y.label()}")
+        i += 1
+    }
+    for y in ys { println("{y.label()}") }
+}
