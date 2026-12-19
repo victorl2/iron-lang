@@ -11,7 +11,7 @@ The guide for binding such a library is
 | File | What |
 |---|---|
 | `standin.h`, `standin.c` | the library: its interface and the DLL, built with MinGW-w64 |
-| `adapter.c` | the C adapter between the library and Iron; loads, binds, guards and closes the DLL with the runtime's `iron_library_*` helper; needs no Windows SDK |
+| `adapter.c` | the C adapter between the library and Iron; loads, binds, guards and closes the DLL with the runtime's `iron_library_*` helper; needs no Windows SDK. It includes `broker_extern.h`, which `run.py` writes from the client with `iron check --extern-header`: the prototypes of the binding's `extern func`s, the C type of the handler, and the assertion that `SbOrderState` has the layout of the Iron object that mirrors it. The test also checks that a binding that drifts (a field of another width, a parameter of another type) stops the adapter from compiling |
 | `ntapi.def` | the one function the adapter imports from outside the runtime bundle (`NtQuerySystemInformation`, for the handle count) |
 | `client/` | the Iron package: `binding.iron` (the raw calls) and `main.iron` (the program) |
 | `run.py` | builds everything, runs the cases and, on request, the soak |

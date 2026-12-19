@@ -82,21 +82,55 @@ class Fixture:
         run([*dll, "-o", "standin.dll"])
         run([*dll, "-DSB_OMIT_CANCEL", "-o", "standin_nocancel.dll"])
         run([*dll, "-DSB_OMIT_CANCEL", "-DSB_OMIT_STATS", "-o", "standin_notwo.dll"])
-        # 2. The adapter, with Iron's own clang and no system headers: the
-        #    runtime header and the library's header are all it includes.
+        # 2. The header of the binding's extern funcs, written from the
+        #    Iron package (#2448). The adapter includes it, so a function
+        #    or a record that differs from the binding does not compile.
+        iron = str(Path(ironc).with_name("iron" + suffix))
+        client = work / "client"
+        shutil.copytree(HERE / "client", client)
+        subprocess.run([iron, "check", f"--extern-header={work / 'broker_extern.h'}"],
+                       cwd=client, check=True)
+        #    The adapter, with Iron's own clang and no system headers: the
+        #    runtime header, the library's header and that one are all it
+        #    includes.
         resource = subprocess.check_output([clang, "-print-resource-dir"], text=True).strip()
-        run([clang, "--target=x86_64-pc-windows-msvc", "-std=gnu17", "-O2", "-Wall", "-Wextra",
-             "-Werror", "-nostdinc", "-isystem", str(Path(resource) / "include"),
-             "-I", str(ROOT / "src"), "-c", str(HERE / "adapter.c"), "-o", "adapter.obj"])
+        adapter = [clang, "--target=x86_64-pc-windows-msvc", "-std=gnu17", "-O2", "-Wall", "-Wextra",
+                   "-Werror", "-nostdinc", "-isystem", str(Path(resource) / "include"),
+                   "-I", str(ROOT / "src"), "-I", str(work), "-c", str(HERE / "adapter.c")]
+        run([*adapter, "-o", "adapter.obj"])
         run([ar, "rcs", "adapter.lib", "adapter.obj"])
+        #    A binding that drifts from the library is refused by the C
+        #    compiler: a field of another width, a parameter of another type.
+        binding = (HERE / "client/src/binding.iron").read_text(encoding="utf-8")
+        for name, edits, message in [
+                ("field", [("    pub val filled: Int32\n", "    pub val filled: Int\n")],
+                 "the field filled of the C type SbOrderState does not have the size of the Iron field"),
+                ("parameter", [("extern func sbCancelOrder(id: Int) -> Int",
+                                "extern func sbCancelOrder(id: Int32) -> Int"),
+                               ("return sbCancelOrder(id)", "return sbCancelOrder(Int32(id))")],
+                 "conflicting types for 'sbCancelOrder'")]:
+            text = binding
+            for old, new in edits:
+                if text.count(old) != 1:
+                    raise Failure(f"binding.iron no longer holds `{old.strip()}` once")
+                text = text.replace(old, new)
+            drifted = work / f"drifted {name}"
+            shutil.copytree(HERE / "client", drifted / "client")
+            (drifted / "client/src/binding.iron").write_text(text, encoding="utf-8")
+            (drifted / "client/src/main.iron").write_text("func main() {}\n", encoding="utf-8")
+            subprocess.run([iron, "check", f"--extern-header={drifted / 'broker_extern.h'}"],
+                           cwd=drifted / "client", check=True)
+            command = [str(drifted) if a == str(work) else a for a in adapter]
+            refused = subprocess.run([*command, "-o", "refused.obj"], cwd=work, capture_output=True,
+                                     text=True, encoding="utf-8", errors="replace")
+            if refused.returncode == 0 or message not in refused.stderr:
+                raise Failure(f"a drifted {name}: the adapter compiled, or failed without "
+                              f"`{message}`:\n{refused.stderr}")
         # 3. The runtime bundle's kernel32 import library carries the Win32
         #    functions the adapter calls; ntdll, for the handle count, is not
         #    a bundle DLL and needs an import library of its own.
         run([dlltool, "-m", "i386:x86-64", "-d", str(HERE / "ntapi.def"), "-l", "sbntapi.lib"])
         # 4. The Iron package: checked in every borrow mode, built strict.
-        iron = str(Path(ironc).with_name("iron" + suffix))
-        client = work / "client"
-        shutil.copytree(HERE / "client", client)
         for options in ([], ["--borrow-check=on"], ["--borrow-check=strict"]):
             subprocess.run([iron, "check", *options], cwd=client, check=True)
         subprocess.run([iron, "build", "--release", "--borrow-check=strict", "--target=windows-x86_64",

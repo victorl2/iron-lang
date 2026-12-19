@@ -6,6 +6,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include "runtime/iron_runtime.h"
+/* The prototypes of the client's extern funcs and the C type of its
+ * handler, written by `iron check --extern-header` (#2448). */
+#include "client_extern.h"
 
 /* Loaded, bound, guarded and unloaded with the runtime's helper (#1455). */
 static Iron_Library library;
@@ -51,8 +54,7 @@ static void deliver(int64_t lane, int64_t seq, double price, const wchar_t *labe
         }
         iron_stack_leave(scope);
     }
-    typedef void (*Handler)(void *, int64_t, int64_t, double, Iron_String, int64_t);
-    Handler fn;
+    IronExtern_feedOpen_callback fn;
     memcpy(&fn, &handler.fn, sizeof fn);
     Iron_String name;
     require(iron_string_from_utf16(&name, (const uint16_t *)label, label ? IRON_NUL_TERMINATED : 0),

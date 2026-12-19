@@ -139,8 +139,11 @@ iron_string_release(&s);
 ```
 -->
 
-Nothing checks the C typedef against the Iron declaration: write the Iron
-type next to the typedef, as above.
+<!-- unreleased -->You do not have to write that typedef: the header of the binding
+([below](#the-header-of-the-binding)) spells it from the Iron declaration,
+as `IronExtern_sbOpen_handler` for the parameter `handler` of `sbOpen`.
+<!-- /unreleased --><!-- released: Nothing checks the C typedef against the Iron declaration: write the Iron
+type next to the typedef, as above. -->
 
 ### Rules for the adapter
 
@@ -165,7 +168,9 @@ corrupt memory silently.
    `_Static_assert` on `sizeof` and on each `offsetof` you rely on. A
    naturally aligned record can be mirrored by an Iron `object` with the
    same fields in the same order, passed by value or read through
-   `*unchecked T`, but nothing verifies the match.
+   `*unchecked T`<!-- unreleased -->, and the header of the binding
+   ([below](#the-header-of-the-binding)) makes the C compiler verify the
+   match.<!-- /unreleased --><!-- released: , but nothing verifies the match. -->
 5. <!-- unreleased -->**Convert text at the boundary with the runtime's functions.** Iron
    strings are UTF-8. `runtime/iron_runtime.h` has one function for each
    direction. Both treat text that is not valid as an error and never
@@ -319,6 +324,103 @@ only gives back unchanged, pass a `*unchecked Void`.
 The comment after `//iron:noborrow:` is your statement of why the raw
 calls are sound. The borrow checker takes your word for it.
 
+<!-- unreleased -->
+## The header of the binding
+
+The adapter defines in C what the binding module declares in Iron, and
+the two must agree: a parameter of another width, or a record with a
+field in another place, passes or reads the wrong bytes without any
+error. `check` writes a C header that makes the C compiler hold them
+together:
+
+```sh
+iron check --extern-header=build/broker_extern.h      # in the package
+ironc check --extern-header=build/broker_extern.h main.iron
+```
+
+The header holds, for the package's own code (the standard library's
+`extern func`s are not listed):
+
+- **the prototype of every `extern func`**, with the C types of the table
+  in the manual (section 5.8). Include the header in the adapter and a
+  function defined with another parameter, result or parameter count is
+  `error: conflicting types for 'sbCancelOrder'`;
+- **the C type of every handler**: for a parameter `handler` of `sbOpen`
+  whose type is `threadsafe func(Int, String) -> Void`, the typedef
+  `IronExtern_sbOpen_handler`, a `void (*)(void *env, int64_t,
+  Iron_String)`. Call `handler.fn` through it;
+- **layout assertions for every object the signatures hand to C**, by
+  value, behind a `*unchecked` pointer, in a field of such an object or
+  in a parameter of a handler. For each one the header declares a struct
+  with the layout the compiled program gives the object, and asserts
+  that the C type of the same name has the same size and alignment, and
+  each field of the same name the same offset, the same size and the
+  same kind: signed, unsigned, floating or `bool`.
+
+<!-- doctest-skip: Declares a function of the adapter. tests/windows/broker/run.py builds and runs the full program. -->
+```iron
+-- binding.iron: mirrors SbOrderState of the library's header
+pub object SbOrderState {
+    pub val order_id: Int
+    pub val state: Int32
+    pub val filled: Int32
+    pub val average_price: Float
+    pub val sequence: Int
+}
+extern func sbLastOrder() -> SbOrderState
+```
+
+```c
+/* adapter.c */
+#include "standin.h"                 /* the library: declares SbOrderState */
+#include "runtime/iron_runtime.h"
+#include "broker_extern.h"           /* written by check --extern-header */
+
+SbOrderState sbLastOrder(void) { return g_last_order; }
+```
+
+Declare `filled` as `Int` in the binding and the adapter stops compiling:
+`static assertion failed ...: the field filled of the C type SbOrderState
+does not have the size of the Iron field`. The assertions are evaluated by
+the C compiler for the target the adapter is built for, so one header
+serves every target.
+
+Rules for the C side:
+
+- Each mirrored object must be a C type **of the same name, with fields
+  of the same names**, before the header is included. When the library
+  calls the record something else, write `typedef LibName Name;` first;
+  when its fields have other names, the record is not mirrored: read it
+  in the adapter.
+- For a record that only the Iron program declares, write
+  `typedef struct IronExtern_Name Name;` before the include. The header
+  completes that struct, so the adapter uses the Iron layout itself.
+- A pointer is `Name *`, never `const Name *`, and a `String` parameter
+  is `const char *`: define the adapter's functions with exactly the
+  types of the prototypes.
+- `Int` is `int64_t`, which is `long long` on Windows and `long` on
+  Linux. A library function declared with the other of the two has the
+  same width and is still reported as a conflict there.
+
+What has no C form is written into the header as a comment that says
+why, and `check` prints how many there are:
+
+- an object with a field that is not a scalar, a `*unchecked` pointer, a
+  `String`, a function or another such object (a list, a fixed-size array
+  `[T; N]`, an optional, an interface value, an enum) gets no assertion.
+  The header declares its name as a type C can only point to, so an
+  adapter that declares a record of that name with fields gets a
+  conflict instead of a silent mismatch;
+- an `extern func` that takes or returns such an object by value, or a
+  list, an interface value or another type without a C declaration, gets
+  no prototype.
+
+`check` writes the header only for a program without errors, and leaves
+the file untouched when its text would not change, so a build that
+depends on it is not rerun. Write the header before compiling the
+adapter, as the first step of the build.
+<!-- /unreleased -->
+
 ## The application
 
 <!-- doctest-skip: Needs the binding above and its adapter. tests/windows/broker/run.py builds and runs the full program. -->
@@ -376,6 +478,17 @@ handler ends the process, on a library thread as on the main thread.
 The adapter, with the pinned clang and no system headers. `<iron>` is the
 directory that holds `bin/ironc`; in a source checkout use `-I src`.
 
+<!-- unreleased -->
+```sh
+(cd client && iron check --extern-header=../build/broker_extern.h)
+TC="$(ironc toolchain path)/bin"
+"$TC/clang" --target=x86_64-pc-windows-msvc -std=gnu17 -O2 -nostdinc \
+    -isystem "$("$TC/clang" -print-resource-dir)/include" -I <iron>/lib \
+    -I build -c adapter.c -o adapter.obj
+"$TC/llvm-ar" rcs adapter.lib adapter.obj
+```
+<!-- /unreleased -->
+<!-- released:
 ```sh
 TC="$(ironc toolchain path)/bin"
 "$TC/clang" --target=x86_64-pc-windows-msvc -std=gnu17 -O2 -nostdinc \
@@ -383,6 +496,7 @@ TC="$(ironc toolchain path)/bin"
     -c adapter.c -o adapter.obj
 "$TC/llvm-ar" rcs adapter.lib adapter.obj
 ```
+-->
 
 The Windows runtime's `kernel32` import library carries the functions an
 adapter needs to load a library at run time, whether or not the runtime
@@ -453,9 +567,9 @@ wine broker.exe
 | <!-- unreleased -->A function inside an interface value passed to C is safe on several threads | yes: an interface type the parameter hands over must be a `threadsafe interface`, or the type of a field written `threadsafe` (`E0841`), and the object behind the value is checked where it is declared or stored (`E0840`) | nothing<!-- /unreleased --> |
 | <!-- unreleased -->A function stored through a raw pointer is safe on several threads | no | passing the function as a parameter or in a `threadsafe` field<!-- /unreleased --><!-- released: A function hidden from the declaration (a field of an object passed to C, a function stored through a raw pointer) is safe on several threads | no | declaring the field `threadsafe`, or passing the function as a parameter --> |
 | The handler outlives the registration | no | retain and release in the adapter |
-| The C signature of the handler matches the Iron one | no | the typedef in the adapter |
-| An `extern func` declaration matches the C function | no | the declaration |
-| A mirrored record has the C layout | no | `_Static_assert` in C; read packed records in C |
+| The C signature of the handler matches the Iron one | <!-- unreleased -->the header of `check --extern-header` spells the C type | calling the handler through that type<!-- /unreleased --><!-- released: no | the typedef in the adapter --> |
+| An `extern func` declaration matches the C function | <!-- unreleased -->by the C compiler, against the prototypes of `check --extern-header` | including that header in the file that defines the functions, and writing it before each build<!-- /unreleased --><!-- released: no | the declaration --> |
+| A mirrored record has the C layout | <!-- unreleased -->by the C compiler, against the assertions of `check --extern-header`: size, alignment, and each field's offset, size and kind | including that header after the library's; reading packed records in C<!-- /unreleased --><!-- released: no | `_Static_assert` in C; read packed records in C --> |
 | Text is valid and complete | no | <!-- unreleased -->testing the result of each conversion function<!-- /unreleased --><!-- released: the conversion flags in the adapter --> |
 | No call reaches the DLL after it is unloaded | no | <!-- unreleased -->bracketing every call with `iron_library_enter` and `iron_library_leave`<!-- /unreleased --><!-- released: the lock in the adapter --> |
 | The library's rules about callbacks | no | where you make each call |

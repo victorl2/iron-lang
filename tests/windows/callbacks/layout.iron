@@ -1,15 +1,19 @@
-object Key {
-    val lane: Int
+-- Mirrors `PulseKey` of pulse.h: the same name, the same fields in the
+-- same order. run.py writes layout_extern.h from this file with
+-- `ironc check --extern-header`, and layout.c includes it: a record or a
+-- function that differs does not compile.
+object PulseKey {
+    val stream: Int
     val weight: Float
 }
-extern func alignedKey() -> *unchecked Key
-extern func offsetKey(k: Key) -> Key
+extern func alignedKey() -> *unchecked PulseKey
+extern func offsetKey(k: PulseKey) -> PulseKey
 
 //iron:noborrow
 func main() {
     val p = alignedKey()
-    assert(p.lane == 5000000000 and p.weight == 0.125)
-    val k = offsetKey(Key(p.lane, p.weight))
-    assert(k.lane == 5000000001 and k.weight == 0.625)
+    assert(p.stream == 5000000000 and p.weight == 0.125)
+    val k = offsetKey(PulseKey(p.stream, p.weight))
+    assert(k.stream == 5000000001 and k.weight == 0.625)
     println("aligned pointer and by-value struct")
 }

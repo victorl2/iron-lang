@@ -66,6 +66,16 @@ def exercise(args, work):
     run([cc, "-std=c17", "-O2", "-shared", "-static-libgcc", str(HERE / "pulse.c"),
          "-o", "pulse.dll"])
     checked_failure([ironc, "check", str(HERE / "unsafe_capture.iron")], "E0840", work)
+    # The headers of the extern funcs (#2448): layout.c and adapter.c
+    # include them, so a function or a record that differs from the Iron
+    # declarations does not compile.
+    iron = Path(ironc).with_name("iron.exe" if WINDOWS else "iron")
+    client = work / "client"
+    shutil.copytree(HERE / "client", client)
+    run([ironc, "check", f"--extern-header={work / 'layout_extern.h'}", str(HERE / "layout.iron")])
+    subprocess.run([str(iron), "check", f"--extern-header={work / 'client_extern.h'}"],
+                   cwd=client, check=True)
+    flags += ["-I", str(work)]
     for source, archive in [("layout", "liblayout.a"), ("adapter", "adapter.lib")]:
         run([clang, *flags, "-c", str(HERE / f"{source}.c"), "-o", f"{source}.obj"])
         run([ar, "rcs", archive, f"{source}.obj"])
@@ -77,9 +87,6 @@ def exercise(args, work):
     shutil.copytree(ROOT / "tests/integration/package_adapter", package)
     run([clang, *flags, "-c", str(package / "answer.c"), "-o", "answer.obj"])
     run([ar, "rcs", "answer.lib", "answer.obj"])
-    iron = Path(ironc).with_name("iron.exe" if WINDOWS else "iron")
-    client = work / "client"
-    shutil.copytree(HERE / "client", client)
     for options in ([], ["--borrow-check=on"], ["--borrow-check=strict"]):
         subprocess.run([str(iron), "check", *options], cwd=client, check=True)
     subprocess.run([str(iron), "build", "--borrow-check=strict", "--target=windows-x86_64",

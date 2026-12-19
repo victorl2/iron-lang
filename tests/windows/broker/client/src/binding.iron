@@ -1,10 +1,24 @@
 -- The binding: every raw call into the adapter is here, behind checked
 -- methods. The application above it needs no borrow annotation.
+
+-- Mirrors the library's record of the same name (standin.h): the same
+-- fields, in the same order, under the same names. `iron check
+-- --extern-header` writes the assertions that hold the two together, and
+-- the adapter includes them.
+pub object SbOrderState {
+    pub val order_id: Int
+    pub val state: Int32
+    pub val filled: Int32
+    pub val average_price: Float
+    pub val sequence: Int
+}
+
 extern func sbOpen(path: String,
                    handler: threadsafe func(Int, Int, Int, Int, Int, Float, String, Int) -> Void,
                    threads: Int, rate: Int, textEvery: Int, heartbeatMs: Int) -> Int
 extern func sbLastError() -> String
 extern func sbClose() -> Int
+extern func sbLastOrder() -> SbOrderState
 extern func sbSubscribe(symbol: String) -> Int
 extern func sbSetLabel(text: String) -> Int
 extern func sbLabel() -> String
@@ -27,6 +41,8 @@ pub object Broker {
     }
     pub static func error() -> String { return sbLastError() }
     pub static func close() -> Int { return sbClose() }
+    -- The last order state the library reported; read it after `close`.
+    pub static func lastOrder() -> SbOrderState { return sbLastOrder() }
     pub static func subscribe(symbol: String) -> Int { return sbSubscribe(symbol) }
     pub static func setLabel(text: String) -> Int { return sbSetLabel(text) }
     pub static func label() -> String { return sbLabel() }

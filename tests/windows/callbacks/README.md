@@ -15,6 +15,9 @@ notice per stream before the threads exit. `adapter.c` translates the DLL's
 ABI to the matching Iron runtime ABI; it loads, binds, guards and unloads
 the DLL with the runtime's `iron_library_*` helper. `layout.iron` separately reads an
 aligned struct pointer and passes and returns a 16-byte struct by value.
+`adapter.c` and `layout.c` include the header `check --extern-header`
+writes from the Iron side, so a function or a record that differs from
+its Iron declaration does not compile.
 
 From an x64 Visual Studio Developer prompt with Python, x64 MinGW-w64 GCC
 and the matching Iron runtime bundle available, run
