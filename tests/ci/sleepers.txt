@@ -28,6 +28,7 @@ tests/integration/v4/regressions/http_close_wakes_accept.iron 1
 tests/integration/v4/regressions/http_failure_causes.iron 1
 tests/integration/v4/regressions/net_close_owns_descriptor.iron 3
 tests/integration/v4/regressions/net_failure_causes.iron 2
+tests/integration/v4/regressions/websocket_close_wakes_receive.iron 1
 tests/integration/v4-fail/regressions/stdlib_float_to_int_arg.iron 2
 tests/leaks/leak_gen.py 2
 tests/leaks/leak_modules.py 11
@@ -59,8 +60,9 @@ tests/unit/test_stdlib_http.c 2
 tests/unit/test_stdlib_net_dns.c 2
 tests/unit/test_stdlib_net_tcp.c 6
 tests/unit/test_stdlib_time_failure.c 1
-tests/unit/test_stdlib_tls.c 2
+tests/unit/test_stdlib_tls.c 4
 tests/unit/test_stdlib_tls_errors.c 4
+tests/unit/test_stdlib_websocket.c 2
 tests/unit/test_weak_rc_upgrade_race.c 1
 tests/windows/adapter_imports.c 2
 tests/windows/broker/client/src/main.iron 2

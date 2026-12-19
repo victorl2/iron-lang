@@ -7,6 +7,7 @@
 #include "stdlib/iron_websocket.h"
 #include "support/websocket_test.h"
 
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -69,6 +70,9 @@ typedef struct WsServerCase {
     Iron_String text;
     Iron_String binary;
     Iron_String protocol;
+    atomic_int release;     /* modes 14, 15: the test lets the peer go on */
+    Iron_WebSocket socket;  /* mode 16: the socket, for the test to close */
+    atomic_int ready;       /* mode 16: `socket` is set */
 } WsServerCase;
 
 enum { WS_WRITERS = 24 };
@@ -114,6 +118,15 @@ static void release_server_case(WsServerCase *test) {
     iron_string_release(&test->text);
     iron_string_release(&test->binary);
     iron_string_release(&test->protocol);
+}
+
+static void short_pause(int ms) {
+#ifdef _WIN32
+    Sleep((DWORD)ms);
+#else
+    struct timespec pause = { 0, (long)ms * 1000 * 1000 };
+    nanosleep(&pause, NULL);
+#endif
 }
 
 static void *serve_websocket(void *pointer) {
@@ -247,7 +260,52 @@ static void *serve_websocket(void *pointer) {
             else if (ping != IRON_WS_ERROR_CLOSED_BY_PEER) test->error = ping ? ping : -63;
         }
         ws_received_release(close);
-    } else if (test->mode == 7) {
+    } else if (test->mode == 11) {
+        /* #1980: two messages for two receiving threads, then the close. */
+        test->error = Iron_websocket__send_text(socket, istr("one"), TEST_IO_TIMEOUT_MS);
+        if (!test->error)
+            test->error = Iron_websocket__send_text(socket, istr("two"), TEST_IO_TIMEOUT_MS);
+        if (!test->error) {
+            WsReceived close = ws_receive(socket, TEST_IO_TIMEOUT_MS);
+            if (close.error != 0 || close.kind != IRON_WEBSOCKET_CLOSE)
+                test->error = close.error ? close.error : -70;
+            ws_received_release(close);
+        }
+    } else if (test->mode == 12) {
+        /* #1980: takes what the writers send until the client is gone. */
+        for (;;) {
+            WsReceived message = ws_receive(socket, TEST_IO_TIMEOUT_MS);
+            int64_t error = message.error;
+            ws_received_release(message);
+            if (error) break;
+        }
+    } else if (test->mode == 14) {
+        /* #1980: reads nothing, so the writers of the client fill the
+         * connection and wait in their writes. Holds the connection until
+         * the test says so. */
+        while (!atomic_load(&test->release)) short_pause(10);
+    } else if (test->mode == 15) {
+        /* #1980: reads nothing until the test says so, then everything
+         * up to the client's close frame. */
+        while (!atomic_load(&test->release)) short_pause(10);
+        for (;;) {
+            WsReceived message = ws_receive(socket, TEST_IO_TIMEOUT_MS);
+            int64_t error = message.error;
+            int64_t kind = message.kind;
+            ws_received_release(message);
+            if (error) { test->error = error; break; }
+            if (kind == IRON_WEBSOCKET_CLOSE) break;
+        }
+    } else if (test->mode == 16) {
+        /* #1980: the socket under test is this side's. The test closes
+         * it from its own thread while this receive is in progress. */
+        test->socket = socket;
+        atomic_store(&test->ready, 1);
+        WsReceived message = ws_receive(socket, TEST_IO_TIMEOUT_MS);
+        test->error = message.error;
+        ws_received_release(message);
+        return NULL;
+    } else if (test->mode == 7 || test->mode == 13) {
         WsReceived close = ws_receive(socket, TEST_IO_TIMEOUT_MS);
         if (close.error != 0 || close.kind != IRON_WEBSOCKET_CLOSE)
             test->error = close.error ? close.error : -40;
@@ -691,6 +749,361 @@ void test_websocket_stale_handle_after_close_and_abort(void) {
     }
 }
 
+/* ── #1980: close or abort while another thread is inside a call ───────────
+ * A program stops a reader by closing the socket from another task. The
+ * session was freed and its descriptor closed under the receive, which
+ * went on reading both and returned only at its own deadline. */
+
+typedef struct ReaderCase {
+    Iron_WebSocket socket;
+    int64_t error;
+    int64_t kind;
+    char text[16];
+} ReaderCase;
+
+static void *receive_one(void *pointer) {
+    ReaderCase *reader = (ReaderCase *)pointer;
+    WsReceived message = ws_receive(reader->socket, TEST_IO_TIMEOUT_MS);
+    reader->error = message.error;
+    reader->kind = message.kind;
+    size_t length = iron_string_byte_len(&message.data);
+    if (length >= sizeof(reader->text)) length = sizeof(reader->text) - 1;
+    memcpy(reader->text, iron_string_cstr(&message.data), length);
+    reader->text[length] = '\0';
+    ws_received_release(message);
+    return NULL;
+}
+
+/* Lets the other threads get inside their calls. Only a lower bound:
+ * a call that had not started by the time of the close finds the socket
+ * closed and reports the same thing. */
+static void let_calls_start(void) { short_pause(200); }
+
+static Iron_WebSocket connect_to_case(int64_t port, WsOpened *connected) {
+    char url[128];
+    snprintf(url, sizeof(url), "ws://127.0.0.1:%lld/", (long long)port);
+    *connected = ws_connect(istr(url), istr(""), 1024, TEST_IO_TIMEOUT_MS);
+    TEST_ASSERT_EQUAL_INT64(0, connected->error);
+    return connected->socket;
+}
+
+/* The receive is woken and fails as closed. Its deadline is the test's
+ * limit for a hang, so a receive that is not woken fails the test. */
+void test_websocket_abort_wakes_a_receive_in_another_thread(void) {
+    int64_t port = 0;
+    WsServerCase server;
+    WS_THREAD server_thread, reader_thread;
+    start_server_case(&server, &server_thread, 6, &port);
+    WsOpened connected;
+    ReaderCase reader = { connect_to_case(port, &connected), 0, 0, "" };
+    TEST_ASSERT_EQUAL_INT(0, thread_start(&reader_thread, receive_one, &reader));
+    let_calls_start();
+    Iron_websocket_abort(reader.socket);
+    TEST_ASSERT_EQUAL_INT(0, thread_join(reader_thread));
+    TEST_ASSERT_EQUAL_INT64(IRON_WS_ERROR_CLOSED, reader.error);
+    TEST_ASSERT_FALSE(Iron_websocket_is_open(reader.socket));
+    TEST_ASSERT_EQUAL_INT(0, thread_join(server_thread));
+    ws_opened_release(connected);
+    release_server_case(&server);
+    Iron_httpserver_close(server.server);
+}
+
+/* close gets the receive out between two frames, then does its
+ * handshake on a stream that is still in step: the peer sees the close
+ * frame and the close succeeds. */
+void test_websocket_close_wakes_a_receive_in_another_thread(void) {
+    int64_t port = 0;
+    WsServerCase server;
+    WS_THREAD server_thread, reader_thread;
+    start_server_case(&server, &server_thread, 13, &port);
+    WsOpened connected;
+    ReaderCase reader = { connect_to_case(port, &connected), 0, 0, "" };
+    TEST_ASSERT_EQUAL_INT(0, thread_start(&reader_thread, receive_one, &reader));
+    let_calls_start();
+    TEST_ASSERT_EQUAL_INT64(0, Iron_websocket__close(
+        reader.socket, 1000, istr("done"), TEST_IO_TIMEOUT_MS));
+    TEST_ASSERT_EQUAL_INT(0, thread_join(reader_thread));
+    TEST_ASSERT_EQUAL_INT64(IRON_WS_ERROR_CLOSED, reader.error);
+    TEST_ASSERT_EQUAL_INT(0, thread_join(server_thread));
+    /* The server received the close frame as a message. */
+    TEST_ASSERT_EQUAL_INT64(0, server.error);
+    ws_opened_release(connected);
+    release_server_case(&server);
+    Iron_httpserver_close(server.server);
+}
+
+/* Two receives on one socket take turns: each gets one whole message. */
+void test_websocket_two_receiving_threads_take_turns(void) {
+    int64_t port = 0;
+    WsServerCase server;
+    WS_THREAD server_thread, threads[2];
+    start_server_case(&server, &server_thread, 11, &port);
+    WsOpened connected;
+    Iron_WebSocket socket = connect_to_case(port, &connected);
+    ReaderCase readers[2] = { { socket, 0, 0, "" }, { socket, 0, 0, "" } };
+    for (int i = 0; i < 2; i++)
+        TEST_ASSERT_EQUAL_INT(0, thread_start(&threads[i], receive_one, &readers[i]));
+    for (int i = 0; i < 2; i++) {
+        TEST_ASSERT_EQUAL_INT(0, thread_join(threads[i]));
+        TEST_ASSERT_EQUAL_INT64(0, readers[i].error);
+        TEST_ASSERT_EQUAL_INT64(IRON_WEBSOCKET_TEXT, readers[i].kind);
+    }
+    int first = strcmp(readers[0].text, "one") == 0 ? 0 : 1;
+    TEST_ASSERT_EQUAL_STRING("one", readers[first].text);
+    TEST_ASSERT_EQUAL_STRING("two", readers[1 - first].text);
+    TEST_ASSERT_EQUAL_INT64(0, Iron_websocket__close(
+        socket, 1000, istr(""), TEST_IO_TIMEOUT_MS));
+    TEST_ASSERT_EQUAL_INT(0, thread_join(server_thread));
+    TEST_ASSERT_EQUAL_INT64(0, server.error);
+    ws_opened_release(connected);
+    release_server_case(&server);
+    Iron_httpserver_close(server.server);
+}
+
+/* A second receive whose deadline passes while another thread holds the
+ * turn leaves the socket as it was. */
+void test_websocket_receive_waiting_for_its_turn_times_out_usable(void) {
+    int64_t port = 0;
+    WsServerCase server;
+    WS_THREAD server_thread, reader_thread;
+    start_server_case(&server, &server_thread, 6, &port);
+    WsOpened connected;
+    ReaderCase reader = { connect_to_case(port, &connected), 0, 0, "" };
+    TEST_ASSERT_EQUAL_INT(0, thread_start(&reader_thread, receive_one, &reader));
+    /* Whichever of the two has the turn, the server sends nothing: this
+     * receive ends at its deadline with the socket usable. */
+    WsReceived second = ws_receive(reader.socket, 300);
+    TEST_ASSERT_EQUAL_INT64(IRON_WS_ERROR_TIMED_OUT, second.error);
+    TEST_ASSERT_TRUE(second.flag);
+    ws_received_release(second);
+    TEST_ASSERT_TRUE(Iron_websocket_is_open(reader.socket));
+    Iron_websocket_abort(reader.socket);
+    TEST_ASSERT_EQUAL_INT(0, thread_join(reader_thread));
+    TEST_ASSERT_EQUAL_INT64(IRON_WS_ERROR_CLOSED, reader.error);
+    TEST_ASSERT_EQUAL_INT(0, thread_join(server_thread));
+    ws_opened_release(connected);
+    release_server_case(&server);
+    Iron_httpserver_close(server.server);
+}
+
+static void *send_until_closed(void *pointer) {
+    WriterCase *writer = (WriterCase *)pointer;
+    char payload[512];
+    memset(payload, 'a' + writer->index % 26, sizeof(payload));
+    do {
+        writer->error = Iron_websocket__send_bytes(
+            writer->socket, istrn(payload, sizeof(payload)), TEST_IO_TIMEOUT_MS);
+    } while (writer->error == 0);
+    return NULL;
+}
+
+/* Senders, a receiver and is_open in other threads while the socket is
+ * aborted or closed: every call ends, and ends as closed. */
+void test_websocket_calls_in_other_threads_end_as_closed(void) {
+    enum { SENDERS = 6 };
+    for (int use_abort = 0; use_abort < 2; use_abort++) {
+        int64_t port = 0;
+        WsServerCase server;
+        WS_THREAD server_thread, reader_thread, threads[SENDERS];
+        start_server_case(&server, &server_thread, 12, &port);
+        WsOpened connected;
+        Iron_WebSocket socket = connect_to_case(port, &connected);
+        ReaderCase reader = { socket, 0, 0, "" };
+        WriterCase writers[SENDERS];
+        TEST_ASSERT_EQUAL_INT(0, thread_start(&reader_thread, receive_one, &reader));
+        for (int i = 0; i < SENDERS; i++) {
+            writers[i].socket = socket;
+            writers[i].index = i;
+            writers[i].error = 0;
+            TEST_ASSERT_EQUAL_INT(0, thread_start(&threads[i], send_until_closed, &writers[i]));
+        }
+        let_calls_start();
+        if (use_abort) Iron_websocket_abort(socket);
+        else TEST_ASSERT_EQUAL_INT64(0, Iron_websocket__close(
+            socket, 1000, istr(""), TEST_IO_TIMEOUT_MS));
+        TEST_ASSERT_FALSE(Iron_websocket_is_open(socket));
+        for (int i = 0; i < SENDERS; i++) {
+            TEST_ASSERT_EQUAL_INT(0, thread_join(threads[i]));
+            TEST_ASSERT_EQUAL_INT64(IRON_WS_ERROR_CLOSED, writers[i].error);
+        }
+        TEST_ASSERT_EQUAL_INT(0, thread_join(reader_thread));
+        TEST_ASSERT_EQUAL_INT64(IRON_WS_ERROR_CLOSED, reader.error);
+        TEST_ASSERT_EQUAL_INT(0, thread_join(server_thread));
+        ws_opened_release(connected);
+        release_server_case(&server);
+        Iron_httpserver_close(server.server);
+    }
+}
+
+/* Writers that wait in a write, because the peer reads nothing, are
+ * woken by an abort and fail as closed. Their deadline is the test's
+ * limit for a hang. */
+void test_websocket_abort_wakes_writers_waiting_in_a_write(void) {
+    enum { SENDERS = 4 };
+    int64_t port = 0;
+    WsServerCase server;
+    WS_THREAD server_thread, threads[SENDERS];
+    start_server_case(&server, &server_thread, 14, &port);
+    WsOpened connected;
+    Iron_WebSocket socket = connect_to_case(port, &connected);
+    WriterCase writers[SENDERS];
+    for (int i = 0; i < SENDERS; i++) {
+        writers[i].socket = socket;
+        writers[i].index = i;
+        writers[i].error = 0;
+        TEST_ASSERT_EQUAL_INT(0, thread_start(&threads[i], send_until_closed, &writers[i]));
+    }
+    let_calls_start();
+    Iron_websocket_abort(socket);
+    for (int i = 0; i < SENDERS; i++) {
+        TEST_ASSERT_EQUAL_INT(0, thread_join(threads[i]));
+        TEST_ASSERT_EQUAL_INT64(IRON_WS_ERROR_CLOSED, writers[i].error);
+    }
+    atomic_store(&server.release, 1);
+    TEST_ASSERT_EQUAL_INT(0, thread_join(server_thread));
+    ws_opened_release(connected);
+    release_server_case(&server);
+    Iron_httpserver_close(server.server);
+}
+
+static atomic_long empty_frames_sent;
+
+static void *send_empty_until_closed(void *pointer) {
+    WriterCase *writer = (WriterCase *)pointer;
+    do {
+        writer->error = Iron_websocket__send_bytes(
+            writer->socket, istr(""), TEST_IO_TIMEOUT_MS);
+        if (writer->error == 0) atomic_fetch_add(&empty_frames_sent, 1);
+    } while (writer->error == 0);
+    return NULL;
+}
+
+typedef struct CloserCase {
+    Iron_WebSocket socket;
+    int64_t timeout;
+    int64_t error;
+} CloserCase;
+
+static void *close_from_thread(void *pointer) {
+    CloserCase *closer = (CloserCase *)pointer;
+    closer->error = Iron_websocket__close(
+        closer->socket, 1000, istr("done"), closer->timeout);
+    return NULL;
+}
+
+/* Writers that wait in a write, because the peer reads nothing, are
+ * stopped by a close and fail as closed. A send stopped before any byte
+ * of its frame went out leaves the stream in step: the close frame
+ * follows whole frames, the peer answers it and close succeeds. The
+ * frames are empty, so each is one write of six bytes, but the system
+ * may still take part of one when the connection fills up; then the
+ * frame is cut, no close frame can follow it and close says the socket
+ * had failed. Which of the two a run sees is the system's choice (the
+ * test says which in its output); that the writers and close return,
+ * and what each reports, is not. */
+void test_websocket_close_stops_waiting_writers_and_still_closes(void) {
+    enum { SENDERS = 3 };
+    int64_t port = 0;
+    WsServerCase server;
+    WS_THREAD server_thread, closer_thread, threads[SENDERS];
+    start_server_case(&server, &server_thread, 15, &port);
+    WsOpened connected;
+    Iron_WebSocket socket = connect_to_case(port, &connected);
+    WriterCase writers[SENDERS];
+    atomic_store(&empty_frames_sent, 0);
+    for (int i = 0; i < SENDERS; i++) {
+        writers[i].socket = socket;
+        writers[i].index = i;
+        writers[i].error = 0;
+        TEST_ASSERT_EQUAL_INT(0, thread_start(&threads[i], send_empty_until_closed, &writers[i]));
+    }
+    /* Until no frame went out for a while: the writers wait. */
+    long sent = -1;
+    for (int still = 0; still < 15; ) {
+        short_pause(20);
+        long now = atomic_load(&empty_frames_sent);
+        still = now == sent ? still + 1 : 0;
+        sent = now;
+    }
+    CloserCase closer = { socket, TEST_IO_TIMEOUT_MS, 0 };
+    TEST_ASSERT_EQUAL_INT(0, thread_start(&closer_thread, close_from_thread, &closer));
+    let_calls_start();
+    atomic_store(&server.release, 1);
+    TEST_ASSERT_EQUAL_INT(0, thread_join(closer_thread));
+    for (int i = 0; i < SENDERS; i++) {
+        TEST_ASSERT_EQUAL_INT(0, thread_join(threads[i]));
+        TEST_ASSERT_EQUAL_INT64(IRON_WS_ERROR_CLOSED, writers[i].error);
+    }
+    TEST_ASSERT_EQUAL_INT(0, thread_join(server_thread));
+    TEST_ASSERT_TRUE(closer.error == 0 || closer.error == IRON_WS_ERROR_FAILED);
+    if (closer.error == 0) {
+        /* The peer received the close frame after whole frames only. */
+        TEST_ASSERT_EQUAL_INT64(0, server.error);
+        TEST_MESSAGE("close under waiting writers: closing handshake done");
+    } else {
+        TEST_MESSAGE("close under waiting writers: a frame was cut");
+    }
+    ws_opened_release(connected);
+    release_server_case(&server);
+    Iron_httpserver_close(server.server);
+}
+
+typedef struct TrickleCase {
+    Iron_TcpSocket raw;
+    int trickle;    /* 0: part of a frame, then nothing */
+} TrickleCase;
+
+/* The start of a masked binary frame of 1000 bytes, then nothing, or
+ * the rest a byte at a time until the connection is gone. */
+static void *send_part_of_a_frame(void *pointer) {
+    TrickleCase *test = (TrickleCase *)pointer;
+    const uint8_t head[] = { 0x82, 0x80 | 126, 1000 >> 8, 1000 & 0xff,
+                             1, 2, 3, 4, 'a', 'b', 'c' };
+    Iron_Result_Int_Error sent = Iron_net_tcp_send_bytes(
+        test->raw, head, sizeof(head), TEST_IO_TIMEOUT_MS);
+    for (int i = 0; test->trickle && sent.v1.code == 0 && i < 900; i++) {
+        short_pause(10);
+        sent = Iron_net_tcp_send_bytes(
+            test->raw, (const uint8_t *)"x", 1, TEST_IO_TIMEOUT_MS);
+    }
+    return NULL;
+}
+
+/* close while a receive in another thread is inside a frame. The
+ * receive fails as closed and close returns within its own time limit,
+ * not the receive's: at once when the frame has stalled (the stream is
+ * out of step, so there is no handshake: Failed), at its deadline when
+ * bytes keep arriving (the connection is cut: TimedOut). Which of the
+ * two a run sees depends on how the threads are scheduled; that close
+ * returns, and the receive with it, does not. */
+void test_websocket_close_is_bounded_under_a_receive_inside_a_frame(void) {
+    for (int trickle = 0; trickle < 2; trickle++) {
+        int64_t port = 0;
+        WsServerCase server;
+        WS_THREAD server_thread, peer_thread;
+        start_server_case(&server, &server_thread, 16, &port);
+        TrickleCase peer = { raw_upgrade(port), trickle };
+        while (!atomic_load(&server.ready)) short_pause(10);
+        TEST_ASSERT_EQUAL_INT(0, thread_start(&peer_thread, send_part_of_a_frame, &peer));
+        let_calls_start();
+        int64_t closed = Iron_websocket__close(server.socket, 1000, istr(""), 400);
+        TEST_ASSERT_TRUE(closed == IRON_WS_ERROR_FAILED ||
+                         closed == IRON_WS_ERROR_TIMED_OUT);
+        TEST_MESSAGE(closed == IRON_WS_ERROR_TIMED_OUT
+            ? (trickle ? "close under a frame that keeps arriving: cut at the deadline"
+                       : "close under a stalled frame: cut at the deadline")
+            : (trickle ? "close under a frame that keeps arriving: the receive left at a stall"
+                       : "close under a stalled frame: the receive left at once"));
+        TEST_ASSERT_EQUAL_INT(0, thread_join(server_thread));
+        TEST_ASSERT_EQUAL_INT64(IRON_WS_ERROR_CLOSED, server.error);
+        TEST_ASSERT_FALSE(Iron_websocket_is_open(server.socket));
+        TEST_ASSERT_EQUAL_INT(0, thread_join(peer_thread));
+        Iron_tcpsocket_close(peer.raw);
+        release_server_case(&server);
+        Iron_httpserver_close(server.server);
+    }
+}
+
 void test_websocket_failed_receive_fails_the_connection(void) {
     int64_t port = 0;
     WsServerCase server;
@@ -861,6 +1274,14 @@ int main(void) {
     RUN_TEST(test_websocket_serializes_concurrent_writers);
     RUN_TEST(test_websocket_64_bit_length_binary_roundtrip);
     RUN_TEST(test_websocket_stale_handle_after_close_and_abort);
+    RUN_TEST(test_websocket_abort_wakes_a_receive_in_another_thread);
+    RUN_TEST(test_websocket_close_wakes_a_receive_in_another_thread);
+    RUN_TEST(test_websocket_two_receiving_threads_take_turns);
+    RUN_TEST(test_websocket_receive_waiting_for_its_turn_times_out_usable);
+    RUN_TEST(test_websocket_calls_in_other_threads_end_as_closed);
+    RUN_TEST(test_websocket_abort_wakes_writers_waiting_in_a_write);
+    RUN_TEST(test_websocket_close_stops_waiting_writers_and_still_closes);
+    RUN_TEST(test_websocket_close_is_bounded_under_a_receive_inside_a_frame);
     RUN_TEST(test_websocket_failed_receive_fails_the_connection);
     RUN_TEST(test_websocket_sends_nothing_after_close_frame);
     RUN_TEST(test_websocket_rejects_control_byte_ending_a_header);
