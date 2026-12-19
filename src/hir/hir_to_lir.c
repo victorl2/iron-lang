@@ -9861,6 +9861,13 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                  * (IRON_ROUND_REFRESH), as it does the copy of one kept in
                  * a column. Being an argument, the slot of the variable is
                  * read again after every call (compute_escape_set). */
+                /* And (#2473): a round
+                 * that starts while a method is running on its element
+                 * reads the element where it is, whatever the layout of
+                 * its implementor, so every read of the variable must be a
+                 * read of its slot (emit_c.c, the load of a round variable).
+                 * As an argument the slot is not made a value of the
+                 * function and no load of it is forwarded past a call. */
                 IronLIR_ValueId hargs[3] = { elem_val, key, var_alloca };
                 iron_lir_call(ctx->current_func, ctx->current_block, NULL, href->id,
                               hargs, 3, NULL, span);

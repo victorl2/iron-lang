@@ -1,0 +1,20 @@
+// The method grows a list of its receiver in each round and the round reads the list (#2473): the
+// variable read the buffer the list left.
+interface Shape {
+    readonly func area() -> Int
+    func grow()
+}
+object Poly impl Shape {
+    var pts: [Int]
+    init(r: Int) { self.pts = [r, r, r] }
+    readonly func area() -> Int { return self.pts.sum() }
+    func grow() { for x in xs { for q in range(40) { self.pts.push(q) }  println("{x.area()}") } }
+}
+object Dot impl Shape {
+    var r: Int
+    init(r: Int) { self.r = r }
+    readonly func area() -> Int { return self.r }
+    func grow() { self.r += 1 }
+}
+var xs: [Shape] = [Poly(1), Dot(2), Poly(3)]
+func main() { xs[0].grow()  xs[2].grow() }

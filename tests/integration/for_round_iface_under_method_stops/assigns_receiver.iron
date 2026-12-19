@@ -1,0 +1,23 @@
+// Code a round under a method runs assigns the element the method is running on (#2473): the round
+// reads that element where it lies, and the receiver pin of the method stops the assignment.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape {
+    readonly func label() -> String
+    func sweep()
+}
+object Square impl Shape {
+    var s: Int
+    var tag: String
+    init(s: Int) { self.s = s  self.tag = name(s) }
+    readonly func label() -> String { return self.tag.upper() }
+    func sweep() { for x in xs { put(0)  println(x.label()) } }
+}
+object Dot impl Shape {
+    var tag: String
+    init(s: Int) { self.tag = name(s) }
+    readonly func label() -> String { return self.tag }
+    func sweep() { self.tag = name(77) }
+}
+var xs: [Shape] = [Square(1), Dot(2), Square(3)]
+func put(i: Int) { xs[i] = Dot(50 + i) }
+func main() { xs[0].sweep() }

@@ -1,0 +1,29 @@
+// A closure that captures the variable of a for loop over interface values, in a round that
+// changes another element where it lies: the closure is given the variable itself outside a
+// round under a method of its element, and reads what the method left (#2327, #2473).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape {
+    readonly func label() -> String
+    func retag(n: Int)
+}
+object Dot impl Shape {
+    var tag: String
+    init(s: Int) { self.tag = name(s) }
+    readonly func label() -> String { return self.tag }
+    func retag(n: Int) { self.tag = name(n) }
+}
+object Square impl Shape {
+    var s: Int
+    var tag: String
+    init(s: Int) { self.s = s  self.tag = name(s) }
+    readonly func label() -> String { return self.tag }
+    func retag(n: Int) { self.tag = name(n) }
+}
+var xs: [Shape] = [Square(1), Dot(2), Square(3)]
+func run(f: func() -> Void) { f() }
+func main() {
+    for x in xs {
+        xs[2].retag(4)
+        run(func() { println(x.label()) })
+    }
+}

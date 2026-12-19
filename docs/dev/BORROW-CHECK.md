@@ -3293,6 +3293,32 @@ error[E0377]: cannot call `G.walk` here: it changes list `g.list` while its own 
 A call that already has E0328 or E0330 at one of its arguments gets no
 second report (`f(g, g)` for two `var` parameters).
 
+**The clashes of a call through an interface (#2473).** The signature of
+an interface method has no body, and had no clashes: `xs[i].sweep()` on a
+list of interface values, with a `sweep` that loops over `xs` and changes
+its receiver in the round, was accepted in every mode where the same call
+on a list of objects is E0377. The signature now has the clashes of every
+method that implements it (`signature_clashes`): which one a call runs is
+not known where the call is written, as for what such a call changes (the
+operand rule) and what it reaches (the thread rule). A root that is a
+parameter is the same parameter of the signature, and the receiver is the
+receiver; the clash is then placed at the call like any other, and handed
+on by a function that makes the call on its own parameters. The methods
+are edges of the signature in the scan (`clash_scan`), so they are
+computed first and a cycle through an interface settles as any other.
+
+```
+error[E0377]: cannot call `sweep` here: it replaces a part of an element of list `xs` while its own `for` loop over it is running
+```
+
+Not handed on: a clash about a function the method is given
+(`Clash.runs`, `Clash.gives`); the parameter of a signature is not
+followed to what each implementor does with it. An implementor in a
+library is read from its stub, which has no clashes (#1770). What a call
+through an interface *changes* under a loop of the caller is still the
+B3 row of "Not followed": that is the list of changes of the signature,
+not its clashes.
+
 **Cost.** Most calls cannot give a callee one place under two names, and
 for those the clashes of the callee are never asked for (`call_may_clash`):
 a clash is reported only when an argument or the receiver is rooted at a
@@ -3335,8 +3361,7 @@ Not closed, each as before this change:
   not what it holds meanwhile (#1770; the same kind of fact as
   #1760). A method called on the global is rejected on both sides: through
   the stub the operand rule takes the receiver of a bodiless method as
-  lent. A method called through an interface has no clashes either (the
-  signature has no body; "Not followed", B3);
+  lent;
 - a second handle of unknown identity: two handles read out of fields
   (#1731 is the same fact for the thread rule). A `val` copy of a global
   handle is followed since #1769: see "A local copy of a global handle";
@@ -6119,6 +6144,53 @@ names the round):
   `round hold without its variable` if the two ever disagree). An implementor kept by column or
   with fields left out (`_Stor`) is not registered (`_fcnN = 0`): its
   element has no address a method changes it at.
+- The same round for an implementor that lies in the interface value (a
+  small one, and the only implementor of an interface whatever its size)
+  had no pointer to read through: the read copied the bytes of the element
+  into the variable, and the method went on changing the element through
+  `self` (plain stores, in the method, in another method of the receiver,
+  in a function it hands `self` to), so the variable named the String or
+  the buffer the method released and showed the numbers the round started
+  with (#2473). The read of the element now notes whether the element is
+  the receiver of a method right now, and where it lies:
+
+      case T: _frN = iron_recv_row_is_pinned(&list.square_items[idx]);
+              if (_frN) _fdN = (I){ .tag = IRON_IFACE_REF | T, .data._iron_source = &list.square_items[idx] };
+              x_value = I_from_Square(list.square_items[idx]);
+      ...
+      v = _frN ? I_read_ref(&_fdN) : x;          /* every read of the variable */
+
+  `_fdN` is the form a `var` parameter of interface type is given
+  (`IRON_IFACE_REF`), and `I_read_ref` makes an ordinary interface value
+  of what it refers to, so nothing that is handed the value sees the
+  form. Whatever addresses the variable instead of loading it is given
+  `(_frN ? &_fdN : <the variable>)` by the one place that writes the
+  address of a slot (`emit_receiver_addr`): the view of an arm of a type
+  match (`$match_view`, `$match_alias`), a list of a narrowed variable
+  handed to a built-in (`x.pts.sum()` under `if x is Square`), a closure
+  that captures the variable. Outside such a round each of them is given
+  the slot of the variable, whose bytes the end of a method gives the
+  element again (#2327, `closure_reads_variable`). A closure reads a captured interface
+  value with `<I>_borrowed_value`, which follows a row or an element
+  descriptor to the value and makes no block for an implementor kept by
+  pointer; a plain copy of the descriptor's bytes failed every type test
+  and ran the last arm of a type match on the wrong implementor
+  (`closure_type_match`, `closure_hands_on`; the same happened for a
+  variable captured by its row, `IRON_IFACE_ROW`, which is what a round
+  whose hold is pruned still captures). The variable of such a round is the
+  element, whatever the layout of the implementor: it reads what the
+  method left, and what would move or replace the element stops at the
+  receiver pin, which outlasts the round
+  (`for_round_iface_under_method_stops/`). The hold names the slot of the
+  variable (`$round_hold(element, key, variable)`): as an argument the
+  slot is not made a value of the function and no load of it is forwarded
+  past a call, so each read of the variable is a load the emitter sees;
+  where the hold is pruned the variable is the value it is in any other
+  loop. An implementor kept by field or with fields left out (`_Stor`) is
+  not lent by its position, so no method runs on it where it lies.
+  `for_round_iface/inplace_under_method.iron` has both layouts in one
+  list: the round of the small implementor showed `1044` where the
+  number was `2044`, as the round of the large one showed all along.
 
 - While such a method runs the copy still names what the element owned
   when the round started, and only code that was handed the variable can
@@ -6147,16 +6219,6 @@ temporary and over an unordered list keeps nothing.
 
 Not reached:
 
-- a round that starts while a method is running on its element, for an
-  implementor that lies in the interface value: the variable is a copy of
-  bytes the method goes on changing through `self`, and the round is given
-  the element again only when a method ends. Accepted by the checker in
-  every mode (the same loop over a list of objects is E0377) and reads
-  what the method released: #2473, pinned in
-  `tests/integration/for_round_iface_inline_gaps/loop_under_method.iron`.
-  Keeping what the copy owns for the whole round would stop a method that
-  grows a list of its own after its last read of the variable; the keep
-  that ends at the last read is that of #2287;
 - a library that assigns an element of a list of interface values the
   program loops over: the two are separate builds, the program takes its
   copy only when its own code assigns such an element, and the library's
@@ -6176,6 +6238,15 @@ same four builds under valgrind, by `for_round_iface_inline_memcheck.sh`:
 11 read freed memory before, each reads what the method left; the script
 also requires that the hold is told of the variable and that the known
 gap still reads freed memory.
+`tests/integration/for_round_iface_under_method/` (18 programs, #2473) in
+the same four builds under valgrind, by
+`for_round_iface_under_method_memcheck.sh`: 15 were accepted in the
+three modes and read freed memory before, 2 ran the wrong arm of a type
+match inside a closure, 1 keeps the closure capture as it was; each
+reads the element where it lies; the two programs of
+`for_round_iface_under_method_stops/` stop at the receiver pin. With the
+checker on each is E0377 at the call that runs the method ("The clashes
+of a call through an interface", below).
 
 **A pointer made from the view** (`emit_place_gen`) refers to what the
 view is at when the pointer is made, and its generation says how long

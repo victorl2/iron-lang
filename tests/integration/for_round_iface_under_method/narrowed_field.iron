@@ -1,0 +1,29 @@
+// A round under a method of its element narrows its variable with `is` and reads a list field of
+// it after the receiver replaced that list: the field is read in the element where it lies, and
+// not in the bytes taken when the round reached the element (#2473).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape {
+    readonly func label() -> String
+    func sweep()
+}
+object Dot impl Shape {
+    var tag: String
+    init(s: Int) { self.tag = name(s) }
+    readonly func label() -> String { return self.tag }
+    func sweep() { self.tag = name(77) }
+}
+object Square impl Shape {
+    var s: Int
+    var tag: String
+    var pts: [Int]
+    init(s: Int) { self.s = s  self.tag = name(s)  self.pts = [s, s + 1] }
+    readonly func label() -> String { return self.tag }
+    func sweep() {
+        for x in xs {
+            self.pts = [7, 8, 9, 10]
+            if x is Square { println("{x.pts.sum()} {x.pts.len()}") }
+        }
+    }
+}
+var xs: [Shape] = [Square(1), Dot(2), Square(3)]
+func main() { xs[0].sweep() }

@@ -1,0 +1,24 @@
+// Code a round under a method runs gives another element another implementor, which would move
+// the element the method is running on to the slot that element leaves in the column (#2473): the
+// receiver pin of the method stops the assignment.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape {
+    readonly func label() -> String
+    func sweep()
+}
+object Square impl Shape {
+    var s: Int
+    var tag: String
+    init(s: Int) { self.s = s  self.tag = name(s) }
+    readonly func label() -> String { return self.tag.upper() }
+    func sweep() { for x in xs { put(1)  println(x.label()) } }
+}
+object Dot impl Shape {
+    var tag: String
+    init(s: Int) { self.tag = name(s) }
+    readonly func label() -> String { return self.tag }
+    func sweep() { self.tag = name(77) }
+}
+var xs: [Shape] = [Dot(1), Square(2), Square(3)]
+func put(i: Int) { xs[i] = Dot(50 + i) }
+func main() { xs[2].sweep() }

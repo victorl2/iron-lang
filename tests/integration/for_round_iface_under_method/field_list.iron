@@ -1,0 +1,36 @@
+// The list is a field of an object, and the method is given that object (#2473): it loops over the
+// list its receiver lies in and changes the receiver in each round.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape {
+    readonly func label() -> String
+    func sweep(var w: World)
+}
+object Square impl Shape {
+    var s: Int
+    var tag: String
+    init(s: Int) { self.s = s  self.tag = name(s) }
+    readonly func label() -> String { return self.tag.upper() }
+    func sweep(var w: World) {
+        for x in w.items {
+            self.tag = name(self.s + 10)
+            self.s += 1
+            println(x.label())
+        }
+    }
+}
+object Dot impl Shape {
+    var tag: String
+    init(s: Int) { self.tag = name(s) }
+    readonly func label() -> String { return self.tag }
+    func sweep(var w: World) { self.tag = name(77) }
+}
+object World {
+    var items: [Shape]
+    init() { self.items = [Square(1), Dot(2), Square(3)] }
+}
+func main() {
+    var w = World()
+    w.items[0].sweep(w)
+    w.items[2].sweep(w)
+    for x in w.items { println(x.label()) }
+}

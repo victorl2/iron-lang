@@ -1,0 +1,45 @@
+// The same method in an implementor that lies in the interface value (Small) and in one kept in its
+// column (Large), each run on its own element (#2473): both rounds read the number and the String
+// the method left. Before, the round of Small showed the number it started with and read the String
+// the method released, and the round of Large showed what the method left.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape {
+    readonly func show() -> String
+    func sweep()
+}
+object Small impl Shape {
+    var n: Int
+    var tag: String
+    init(n: Int) { self.n = n  self.tag = name(n) }
+    readonly func show() -> String { return "{self.n} {self.tag}" }
+    func sweep() {
+        for x in xs {
+            self.n += 100
+            self.tag = name(self.n)
+            println(x.show())
+        }
+    }
+}
+object Large impl Shape {
+    var n: Int
+    var tag: String
+    var a: Int  var b: Int  var c: Int  var d: Int  var e: Int  var f: Int
+    var g: Int  var h: Int  var i: Int  var j: Int  var k: Int  var l: Int
+    init(n: Int) { self.n = n  self.tag = name(n)
+        self.a = 1 self.b = 2 self.c = 3 self.d = 4 self.e = 5 self.f = 6
+        self.g = 7 self.h = 8 self.i = 9 self.j = 10 self.k = 11 self.l = 12 }
+    readonly func show() -> String { return "{self.n} {self.tag}" }
+    func sweep() {
+        for x in xs {
+            self.n += 100
+            self.tag = name(self.n)
+            println(x.show())
+        }
+    }
+}
+var xs: [Shape] = [Small(1), Large(1)]
+func main() {
+    xs[0].sweep()
+    xs[1].sweep()
+    for x in xs { println(x.show()) }
+}

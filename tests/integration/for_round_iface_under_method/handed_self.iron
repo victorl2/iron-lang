@@ -1,0 +1,27 @@
+// The method hands `self` to a function with a `var` parameter, and that function loops over the
+// list and changes the element through the parameter (#2473).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape {
+    readonly func label() -> String
+    func sweep()
+    func retag(n: Int)
+}
+object Dot impl Shape {
+    var tag: String
+    init(s: Int) { self.tag = name(s) }
+    readonly func label() -> String { return self.tag }
+    func sweep() { self.tag = name(77) }
+    func retag(n: Int) { self.tag = name(n) }
+}
+var xs: [Shape] = [Square(1), Dot(2), Square(3)]
+object Square impl Shape {
+    var s: Int
+    var tag: String
+    init(s: Int) { self.s = s  self.tag = name(s) }
+    readonly func label() -> String { return self.tag.upper() }
+    func retag(n: Int) { self.tag = name(n) }
+
+    func sweep() { self.tag = name(5)  walk(self) }
+}
+func walk(var q: Square) { for x in xs { q.tag = name(q.s + 10)  println(x.label()) } }
+func main() { xs[0].sweep() }

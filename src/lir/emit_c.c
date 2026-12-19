@@ -440,6 +440,14 @@ static bool emit_iface_elements_assigned(EmitCtx *ctx, const char *iface_c) {
     return ctx->iface_elem_assigned && shgeti(ctx->iface_elem_assigned, iface_c) >= 0;
 }
 
+/* Whether `<I>_borrowed_value` exists (emit_structs.c): the interface has
+ * elements lent by their position or assigned where they lie, the two ways
+ * a borrowed interface value comes to be a descriptor of its place. */
+static bool emit_iface_has_borrowed_value(EmitCtx *ctx, const char *iface_c) {
+    return (ctx->iface_elem_lent && shgeti(ctx->iface_elem_lent, iface_c) >= 0) ||
+           emit_iface_elements_assigned(ctx, iface_c);
+}
+
 /* The variable of a `for` loop over a list of interface values is a copy
  * of the element (#2218). An inline implementor is copied by the read; one
  * kept in its column was read where it sits, and an assignment of another
@@ -467,6 +475,63 @@ static bool emit_split_round_slot(EmitCtx *ctx, IronLIR_Instr *get, const char *
                                   Iron_IfaceEntry *entry) {
     return get && get->kind == IRON_LIR_GET_INDEX && get->index.for_element_copy && entry &&
            emit_iface_elements_assigned(ctx, iface_c);
+}
+
+/* A round that starts while a method is running on its element (#2473).
+ * The receiver of such a method is the element where it lies, pinned for
+ * the call, and the method goes on changing it under the round: with plain
+ * stores through `self`, in the functions it hands `self` to. An
+ * implementor kept in its column is read where it is by such a round
+ * (emit_split_read_copy). One that lies in the interface value was copied
+ * into the variable, which went on naming what the method released (a
+ * String, the buffer of a list) and showed the numbers the round started
+ * with, where the same program with a larger implementor showed the ones
+ * the method left.
+ *
+ * So the read of the element notes, for an implementor that lies in the
+ * interface value, whether the element is the receiver of a method right
+ * now (`_fr<id>`) and where it lies (`_fd<id>`, an interface value that
+ * refers to the element: IRON_IFACE_REF, the form a `var` parameter is
+ * given), and every read of the variable in such a round is a read of the
+ * element (`<I>_read_ref(&_fd<id>)`, emit_round_var_read): the variable is
+ * the element, as it is for the column. The receiver pin of the method
+ * outlasts the round and stops whatever would move or replace the element
+ * (IRON_RECV_ROW_CHECK in `_set`), so the address stays good.
+ *
+ * Whether the read `get` of implementor `impl` takes part: the round is
+ * held, some code lends an element of such a list by its address (only
+ * then does a method run on an element where it lies, and only then does
+ * the hold name the variable, iron_lir_prune_round_holds), the implementor
+ * lies in the interface value, and it is stored
+ * whole (one kept by field or with fields left out is not lent by its
+ * position, so no method runs on it where it lies). */
+static bool emit_split_reads_in_place(EmitCtx *ctx, IronLIR_Instr *get, const char *iface_c,
+                                      Iron_IfaceImpl *impl) {
+    if (!get || get->kind != IRON_LIR_GET_INDEX || !get->index.for_element_copy ||
+        !ctx->iface_elem_lent || shgeti(ctx->iface_elem_lent, iface_c) < 0 || !impl->is_alive ||
+        iface_variant_is_indirect(ctx, iface_c, impl->type_name))
+        return false;
+    char soa_key[768];
+    snprintf(soa_key, sizeof(soa_key), "%s:%s", iface_c, impl->type_name);
+    if (ctx->soa_types && shgeti(ctx->soa_types, soa_key) >= 0) return false;
+    return !emit_split_impl_is_reduced(ctx, iface_c, impl->type_name);
+}
+
+/* Whether the loop of the element read `get` has the two slots: some
+ * implementor of `entry` is read in place by a round under its method. */
+static bool emit_split_round_in_place(EmitCtx *ctx, IronLIR_Instr *get, const char *iface_c,
+                                      Iron_IfaceEntry *entry) {
+    for (int j = 0; entry && j < entry->impl_count; j++)
+        if (emit_split_reads_in_place(ctx, get, iface_c, &entry->impls[j])) return true;
+    return false;
+}
+
+/* The element read whose round the slot `slot` is the variable of, when
+ * that round may read its element in place: the third operand of the hold
+ * of the round (`$round_hold(element, key, variable)`). NULL: none. */
+static IronLIR_Instr *emit_round_var_element(EmitCtx *ctx, IronLIR_ValueId slot) {
+    ptrdiff_t at = ctx->round_var_elements ? hmgeti(ctx->round_var_elements, slot) : -1;
+    return at < 0 ? NULL : ctx->round_var_elements[at].value;
 }
 
 /* `<value> = <the interface value of the copy of `elem`>;`, and the copy
@@ -535,6 +600,14 @@ static void emit_split_read_copy_slots(Iron_StrBuf *sb, EmitCtx *ctx, IronLIR_Fu
                 iron_strbuf_appendf(sb, "void *_fcp%u = NULL; size_t _fcn%u = 0; "
                                         "(void)_fcp%u; (void)_fcn%u;\n",
                                     (unsigned)in->id, (unsigned)in->id,
+                                    (unsigned)in->id, (unsigned)in->id);
+            }
+            /* The element where it lies, for a round that starts under a
+             * method running on it (#2473). */
+            if (emit_split_round_in_place(ctx, in, iface_c, entry)) {
+                emit_indent(sb, 1);
+                iron_strbuf_appendf(sb, "%s _fd%u; bool _fr%u = false; (void)_fd%u; (void)_fr%u;\n",
+                                    iface_c, (unsigned)in->id, (unsigned)in->id,
                                     (unsigned)in->id, (unsigned)in->id);
             }
         }
@@ -2031,6 +2104,21 @@ static void emit_place_addr(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
                 return;
             }
         }
+        /* The variable of a round that started under a method running on
+         * its element is the element where it lies (#2473): a place
+         * inside the variable (a list of a narrowed variable given to a
+         * built-in by its address, the view of a type match arm) is that
+         * place of the element. `_fd` refers to the element in the form
+         * a `var` parameter of interface type is given, which whatever
+         * addresses a part through an interface value understands
+         * (`<I>_ref_<T>`, `<I>_read_ref`). */
+        IronLIR_Instr *rel = ctx->round_var_raw ? NULL : emit_round_var_element(ctx, vid);
+        if (rel) {
+            iron_strbuf_appendf(sb, "(_fr%u ? &_fd%u : &", (unsigned)rel->id, (unsigned)rel->id);
+            emit_val(sb, vid);
+            iron_strbuf_appendf(sb, ")");
+            return;
+        }
         iron_strbuf_appendf(sb, "&");
         emit_val(sb, vid);
         return;
@@ -2640,6 +2728,8 @@ static void emit_note_view_places(EmitCtx *ctx, IronLIR_Func *fn) {
  * list elements no code of the program assigns. Called after
  * emit_note_view_places, which starts the set. */
 static void emit_note_round_keys(EmitCtx *ctx, IronLIR_Func *fn) {
+    hmfree(ctx->round_var_elements);
+    ctx->round_var_elements = NULL;
     for (int bi = 0; bi < fn->block_count; bi++) {
         IronLIR_Block *blk = fn->blocks[bi];
         for (int ii = 0; ii < blk->instr_count; ii++) {
@@ -2652,6 +2742,14 @@ static void emit_note_round_keys(EmitCtx *ctx, IronLIR_Func *fn) {
             IronLIR_Instr *key = emit_def_instr(fn, in->call.args[1]);
             Iron_Type *kt = key && key->kind == IRON_LIR_ALLOCA ? key->alloca.alloc_type : NULL;
             if (!kt || kt->kind != IRON_TYPE_INTERFACE || !kt->interface.decl) continue;
+            /* The variable of a round that may read its element in place
+             * (#2473), by its slot. */
+            IronLIR_Instr *el = emit_def_instr(fn, in->call.args[0]);
+            IronLIR_Instr *var = in->call.arg_count == 3 ? emit_def_instr(fn, in->call.args[2]) : NULL;
+            if (var && var->kind == IRON_LIR_ALLOCA && ctx->iface_reg &&
+                emit_split_round_in_place(ctx, el, emit_type_to_c(kt, ctx),
+                                          iron_iface_lookup(ctx->iface_reg, kt->interface.decl->name)))
+                hmput(ctx->round_var_elements, var->id, el);
             if (emit_iface_elements_assigned(ctx, emit_type_to_c(kt, ctx))) continue;
             hmput(ctx->view_place_only, key->id, true);
         }
@@ -6078,6 +6176,22 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
     case IRON_LIR_LOAD: {
         /* A load of a fused intermediate's slot (never written). */
         if (ctx->fusion_dead && hmgeti(ctx->fusion_dead, (const void *)instr) >= 0) break;
+        /* A read of the variable of a round that started under a method
+         * running on its element is a read of the element where it lies
+         * (#2473, emit_split_reads_in_place). */
+        {
+            IronLIR_Instr *rel = emit_round_var_element(ctx, instr->load.ptr);
+            if (rel) {
+                emit_indent(sb, ind);
+                if (!is_hoisted) iron_strbuf_appendf(sb, "%s ", emit_type_to_c(instr->type, ctx));
+                emit_val(sb, instr->id);
+                iron_strbuf_appendf(sb, " = _fr%u ? %s_read_ref(&_fd%u) : ", (unsigned)rel->id,
+                                    emit_type_to_c(instr->type, ctx), (unsigned)rel->id);
+                emit_val(sb, instr->load.ptr);
+                iron_strbuf_appendf(sb, ";\n");
+                break;
+            }
+        }
         /* Split-loop body: the loop variable's slot is dead storage there;
          * read the per-branch item instead. */
         if (ctx->in_split_loop &&
@@ -6117,6 +6231,18 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                         (unsigned)instr->span.line);
                     iron_strbuf_appendf(sb, "*((%s *)(%s_e->%s).addr));\n", vt,
                                         cap->is_mutable ? "*" : "", cap_c_name(cap->name, ctx));
+                } else if (cap->is_borrowed && !cap->is_mutable && cap->type &&
+                           cap->type->kind == IRON_TYPE_INTERFACE &&
+                           emit_iface_has_borrowed_value(ctx, emit_type_to_c(cap->type, ctx))) {
+                    /* A borrowed interface value can be a descriptor of
+                     * the place it lies in (the variable of a for loop
+                     * captured by its row, or by its element while a
+                     * method runs on it, #2473): its bytes are not the
+                     * value, so a type test on a plain copy of them took
+                     * the wrong arm. */
+                    const char *ic = emit_type_to_c(cap->type, ctx);
+                    iron_strbuf_appendf(sb, "%s_borrowed_value((%s *)_e->%s);\n", ic, ic,
+                                        cap_c_name(cap->name, ctx));
                 } else if (cap->is_mutable || cap->is_borrowed) {
                     /* var capture or nocopy borrow: dereference pointer field */
                     iron_strbuf_appendf(sb, "*_e->%s;\n", cap_c_name(cap->name, ctx));
@@ -6820,6 +6946,22 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                             else
                                 iron_strbuf_appendf(sb, "0;\n");
                         }
+                        if (emit_split_round_in_place(ctx, instr, sp_iface, sp_entry)) {
+                            /* Whether this round starts under a method
+                             * that is running on its element, and where
+                             * the element lies (#2473). */
+                            emit_indent(sb, ind + 2);
+                            if (emit_split_reads_in_place(ctx, instr, sp_iface, impl2))
+                                iron_strbuf_appendf(sb,
+                                    "_fr%u = iron_recv_row_is_pinned(&%s.%s_items[%s]); "
+                                    "if (_fr%u) _fd%u = ((%s){ .tag = IRON_IFACE_REF | %d, "
+                                    ".data._iron_source = &%s.%s_items[%s] });\n",
+                                    (unsigned)instr->id, arr_s, lower_name, sub_s,
+                                    (unsigned)instr->id, (unsigned)instr->id, sp_iface, impl2->tag,
+                                    arr_s, lower_name, sub_s);
+                            else
+                                iron_strbuf_appendf(sb, "_fr%u = false;\n", (unsigned)instr->id);
+                        }
                         if (el_soa && impl2->decl) {
                             const char *im2 = emit_mangle_name(impl2->type_name, ctx->arena);
                             emit_indent(sb, ind + 2);
@@ -7509,7 +7651,13 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     if (slot && instr->call.arg_count == 3) {
                         iron_strbuf_appendf(sb, "if (!_fcp%u && _fcn%u) _fcp%u = (void *)&((%s *)",
                                             (unsigned)el->id, (unsigned)el->id, (unsigned)el->id, kc);
+                        /* (the bytes of the slot itself, also in a round
+                         * that reads its element in place, #2473: the
+                         * slot is not read there, and `_fd` is not a
+                         * value) */
+                        ctx->round_var_raw = true;
                         emit_receiver_addr(sb, fn, ctx, instr->call.args[2], ctx->current_block_id);
+                        ctx->round_var_raw = false;
                         iron_strbuf_appendf(sb, ")->data;\n");
                         emit_indent(sb, ind);
                     }
@@ -7771,6 +7919,9 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     iron_strbuf_appendf(sb, "#error \"type match view without its slot\"\n");
                     break;
                 }
+                /* (In a round that reads its element in place the address
+                 * of the variable is that of the element, #2473:
+                 * emit_place_addr.) */
                 iron_strbuf_appendf(sb, "%s = (%s *)", emit_vname(instr->id), emit_type_to_c(vt, ctx));
                 emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
                 iron_strbuf_appendf(sb, ";\n");
@@ -7814,6 +7965,9 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 }
                 const char *vc = emit_type_to_c(vt, ctx);
                 const char *vn = emit_vname(instr->id);
+                /* (In a round that reads its element in place the address
+                 * of the variable is that of the element, #2473:
+                 * emit_place_addr.) */
                 iron_strbuf_appendf(sb, "%s = (%s *)", vn, vc);
                 emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
                 iron_strbuf_appendf(sb, ";\n");

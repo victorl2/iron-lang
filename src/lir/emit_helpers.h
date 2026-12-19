@@ -179,6 +179,10 @@ typedef struct {
     /* per function: values that only name the element a `for` variable's
      * view is held at (emit_note_view_places); written where they are used */
     struct { IronLIR_ValueId key; bool value; } *view_place_only;
+    /* The slot of the variable of a round that may read its element in
+     * place -> the read of that element (#2473; emit_note_round_keys). */
+    struct { IronLIR_ValueId key; IronLIR_Instr *value; } *round_var_elements;
+    bool round_var_raw;      /* the address being written is the slot itself, for the hold (#2327) */
     /* the keys of the holds on an element of a list of interface values
      * (`$match_hold`, #2033), each with the read of its element
      * (emit_note_held_elements) */

@@ -62,6 +62,7 @@ done
 
 gaps=0
 for f in "${TESTS}"/integration/for_round_iface_inline_gaps/*.iron; do
+    [ -e "${f}" ] || continue   # none left: #2473 closed the last one
     name="gap_$(basename "${f}" .iron)"
     for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
         out="$("${IRONC}" check "${f}" ${mode} 2>&1)" ||

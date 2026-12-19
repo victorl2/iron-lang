@@ -9,7 +9,7 @@
 #       variable is read by a method, by the arm of a type match, by a
 #       function it is lent to, by copy(), in a nested loop, and after
 #       return, continue and break. A default build accepts each (with
-#       --borrow-check=on each is E0377, except inplace_under_method.iron). The variable
+#       --borrow-check=on each is E0377). The variable
 #       is a copy of the element: the round reads a large implementor out
 #       of a slot of its own and holds the element, so each program prints
 #       the values of the element each round started with, in the default
@@ -58,16 +58,13 @@ held=0
 for f in "${TESTS}"/integration/for_round_iface/*.iron; do
     name="$(basename "${f}" .iron)"
     out="$("${IRONC}" check "${f}" 2>&1)" || { echo "${out}"; fail "rejected in the default mode: ${f}"; }
-    case "${name}" in
-    # The loop runs inside the method that changes the element: the
-    # checker accepts it.
-    inplace_under_method) ;;
-    *)
-        for mode in "--borrow-check=on" "--borrow-check=strict"; do
-            out="$("${IRONC}" check "${f}" ${mode} 2>&1)" && fail "accepted (${mode}): ${f}"
-            grep -q 'error\[E0377\]' <<< "${out}" || { echo "${out}"; fail "no E0377 (${mode}): ${f}"; }
-        done ;;
-    esac
+    # (inplace_under_method.iron, where the loop runs inside the method
+    # that changes the element, as well: a call through an interface has
+    # the clashes of the methods that implement it, #2473.)
+    for mode in "--borrow-check=on" "--borrow-check=strict"; do
+        out="$("${IRONC}" check "${f}" ${mode} 2>&1)" && fail "accepted (${mode}): ${f}"
+        grep -q 'error\[E0377\]' <<< "${out}" || { echo "${out}"; fail "no E0377 (${mode}): ${f}"; }
+    done
     run_four "${f}" "${name}" "${f%.iron}.expected"
     (cd "${work}" && cp "${f}" "${name}.iron" && "${IRONC}" build --emit-c "${name}.iron" > "${name}.log" 2>&1) ||
         { cat "${work}/${name}.log"; fail "does not build: ${f}"; }
