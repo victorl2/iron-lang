@@ -1,0 +1,26 @@
+// match xs.get(i) on a list of interface values that can be copied (#2409).
+// An array of fixed size.
+interface Shape {
+    readonly func area() -> Int
+}
+object Big impl Shape {
+    var xs: [Int]
+    init(i: Int) { self.xs = [i, i + 1, i + 2] }
+    readonly func area() -> Int { return self.xs[0] }
+}
+object Dot impl Shape {
+    var n: Int
+    init(i: Int) { self.n = i }
+    readonly func area() -> Int { return self.n }
+}
+func main() {
+    var xs: [Shape; 2] = [Big(10), Dot(1)]
+    match xs.get(0) {
+        Big(b) -> {
+            xs[0] = Dot(5)
+            println("big {b.xs[0] + b.xs[2]}")
+        }
+        Dot(d) -> { println("dot {d.n}") }
+    }
+    println("after {xs[0].area()}")
+}

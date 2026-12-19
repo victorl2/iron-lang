@@ -1,0 +1,5 @@
+copy Big 10
+drop Big 10
+big 22 big10
+after 5
+drop Big 10

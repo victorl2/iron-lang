@@ -1989,7 +1989,12 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
                     subject_block = iron_hir_block_create(mod);
                     let->let.subject_lent = true;
                     iron_hir_scope_map_loans(sv);
-                } else if (iron_hir_expr_is_borrowed_elem(sv) && iron_type_holds_interface(sv->type)) {
+                } else if (iron_hir_map_get_lends(sv) && iron_type_holds_interface(sv->type)) {
+                    /* What a map lends is viewed for the match and its
+                     * table stays pinned. A `get` of a list has nothing
+                     * that keeps the element while the arms run, so it is
+                     * copied for the match as `xs[i]` is: an arm that
+                     * replaced the element read freed memory (#2409). */
                     subject_block = iron_hir_block_create(mod);
                     sv->method_call.scoped_loan = true;
                     let->let.borrows = true;
