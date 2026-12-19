@@ -1,0 +1,49 @@
+-- #2382: the element holds an object with a `drop` block in a field, and a
+-- method called on the element where it lies, by a function value the round
+-- runs, assigns the field. The other fields of the element may change under
+-- the round (the first call of the hook adds to `n`); the token may not.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Token {
+    var label: String
+    init(i: Int) { self.label = name(i) }
+    drop { println("drop {self.label}") }
+}
+object Holder {
+    var tok: Token
+    var n: Int
+    init(i: Int) {
+        self.tok = Token(i)
+        self.n = i
+    }
+    func renew(i: Int) { self.tok = Token(i) }
+}
+object Store {
+    var xs: [Holder]
+    var hook: func(Int) -> Void
+    init() {
+        self.xs = [Holder(0), Holder(1)]
+        self.hook = func(i: Int) {}
+    }
+    func run() {
+        var i = 0
+        for x in self.xs {
+            self.hook(i)
+            println("{x.tok.label.upper()} {x.n}")
+            i = i + 1
+        }
+    }
+}
+var store = Store()
+func bump(i: Int) {
+    store.xs[i].n = store.xs[i].n + 100
+}
+func change(i: Int) {
+    store.xs[i].renew(i + 10)
+}
+func main() {
+    store.hook = bump
+    store.run()
+    println("before")
+    store.hook = change
+    store.run()
+}

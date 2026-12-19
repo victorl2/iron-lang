@@ -1,0 +1,54 @@
+next element
+drop name number 1 long enough for the heap
+  NAME NUMBER 0 LONG ENOUGH FOR THE HEAP
+drop name number 2 long enough for the heap
+  NAME NUMBER 10 LONG ENOUGH FOR THE HEAP
+drop name number 0 long enough for the heap
+  NAME NUMBER 11 LONG ENOUGH FOR THE HEAP
+after the last read
+  NAME NUMBER 12 LONG ENOUGH FOR THE HEAP
+drop name number 12 long enough for the heap
+  NAME NUMBER 10 LONG ENOUGH FOR THE HEAP
+drop name number 10 long enough for the heap
+  NAME NUMBER 11 LONG ENOUGH FOR THE HEAP
+drop name number 11 long enough for the heap
+left early
+  NAME NUMBER 20 LONG ENOUGH FOR THE HEAP
+drop name number 20 long enough for the heap
+drop name number 21 long enough for the heap
+reversed
+drop name number 22 long enough for the heap
+  NAME NUMBER 20 LONG ENOUGH FOR THE HEAP
+  NAME NUMBER 21 LONG ENOUGH FOR THE HEAP
+  NAME NUMBER 20 LONG ENOUGH FOR THE HEAP
+again
+  NAME NUMBER 30 LONG ENOUGH FOR THE HEAP
+  NAME NUMBER 21 LONG ENOUGH FOR THE HEAP
+  NAME NUMBER 20 LONG ENOUGH FOR THE HEAP
+  NAME NUMBER 30 LONG ENOUGH FOR THE HEAP
+  NAME NUMBER 30 LONG ENOUGH FOR THE HEAP
+  NAME NUMBER 21 LONG ENOUGH FOR THE HEAP
+  NAME NUMBER 20 LONG ENOUGH FOR THE HEAP
+  NAME NUMBER 21 LONG ENOUGH FOR THE HEAP
+  NAME NUMBER 30 LONG ENOUGH FOR THE HEAP
+  NAME NUMBER 21 LONG ENOUGH FOR THE HEAP
+  NAME NUMBER 20 LONG ENOUGH FOR THE HEAP
+  NAME NUMBER 20 LONG ENOUGH FOR THE HEAP
+drop name number 20 long enough for the heap
+other parts
+drop name number 100 long enough for the heap
+  NAME NUMBER 0 LONG ENOUGH FOR THE HEAP NAME NUMBER 80 LONG ENOUGH FOR THE HEAP 1
+drop name number 101 long enough for the heap
+  NAME NUMBER 1 LONG ENOUGH FOR THE HEAP NAME NUMBER 81 LONG ENOUGH FOR THE HEAP 1
+end
+drop name number 200 long enough for the heap
+drop name number 90 long enough for the heap
+drop name number 80 long enough for the heap
+drop name number 0 long enough for the heap
+drop name number 201 long enough for the heap
+drop name number 91 long enough for the heap
+drop name number 81 long enough for the heap
+drop name number 1 long enough for the heap
+drop name number 30 long enough for the heap
+drop name number 21 long enough for the heap
+drop name number 22 long enough for the heap

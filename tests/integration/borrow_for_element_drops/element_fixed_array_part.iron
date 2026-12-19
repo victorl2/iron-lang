@@ -1,0 +1,38 @@
+-- #2382: the objects with a `drop` block lie in an array of fixed size the
+-- element holds; one of them is assigned by code the round runs.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Token {
+    var label: String
+    init(i: Int) { self.label = name(i) }
+    drop { println("drop {self.label}") }
+}
+object Pair {
+    var toks: [Token; 2]
+    init(i: Int) { self.toks = [Token(i), Token(i + 100)] }
+}
+object Store {
+    var xs: [Pair]
+    var hook: func(Int) -> Void
+    init() {
+        self.xs = [Pair(0), Pair(1)]
+        self.hook = func(i: Int) {}
+    }
+    func run() {
+        var i = 0
+        for x in self.xs {
+            self.hook(i)
+            println("{x.toks[0].label.upper()} {x.toks[1].label.upper()}")
+            i = i + 1
+        }
+    }
+}
+var store = Store()
+func change(i: Int) {
+    store.xs[i].toks[1] = Token(i + 10)
+}
+func main() {
+    store.run()
+    println("before")
+    store.hook = change
+    store.run()
+}

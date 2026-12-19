@@ -7867,6 +7867,11 @@ static bool iter_instr_may_change_list(IronLIR_Module *module, IronLIR_Func *fn,
         if (cname && !in->call.func_decl &&
             (strcmp(cname, "$round_hold") == 0 || strcmp(cname, "$round_unhold") == 0))
             return false;
+        /* The guard a round has on its element, and its end (#2382): a
+         * note of an address, taken back. */
+        if (cname && !in->call.func_decl &&
+            (strcmp(cname, "$round_guard") == 0 || strcmp(cname, "$round_unguard") == 0))
+            return false;
         IronLIR_Func *cf = gencheck_find_func(module, cname);
         if (!cf || cf->is_extern || cf->block_count == 0) {
             /* Printing changes no list; every other runtime function, glue

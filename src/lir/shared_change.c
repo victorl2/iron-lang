@@ -466,6 +466,10 @@ static bool instr_changes(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Inst
              * element (#2218). */
             if (strcmp(name, "$round_hold") == 0 || strcmp(name, "$round_unhold") == 0)
                 return false;
+            /* The guard a round has on its element, and its end (#2382):
+             * a note of an address, taken back. */
+            if (strcmp(name, "$round_guard") == 0 || strcmp(name, "$round_unguard") == 0)
+                return false;
             /* A view that holds nothing, and its end (prune_match_views). */
             if (strcmp(name, "$match_alias") == 0 || strcmp(name, "$match_unalias") == 0)
                 return false;

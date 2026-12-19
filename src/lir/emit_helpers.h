@@ -445,6 +445,10 @@ bool emit_iface_lent_takes(EmitCtx *ctx, const Iron_Type *it);
  * a copy of are guarded while it runs (iron_lent_guard, #2320).
  * emit_impl_lent_unkept: the same for one implementor of an interface. */
 bool emit_type_lent_unkept(EmitCtx *ctx, const Iron_Type *t);
+/* Whether a value of type `t` holds, by value, an object with a `drop`
+ * block: the part of the element of a `for` loop that the round guards
+ * (iron_lent_guard_round, #2382). */
+bool emit_type_drop_part(EmitCtx *ctx, const Iron_Type *t);
 bool emit_impl_lent_unkept(EmitCtx *ctx, const Iron_IfaceImpl *im);
 /* The same walk for a value of any type lent to an operation (#2027):
  * appends to `sb` the statements that retain and pin (`pin`), or let go,

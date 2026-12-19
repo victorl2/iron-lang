@@ -1,0 +1,29 @@
+-- Default build only
+-- #2382: the list is a local of the function, handed to a callee by a `var`
+-- parameter, which replaces the element (the checker rejects the call with
+-- E0377; the default mode builds it).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+nocopy object Token {
+    var label: String
+    init(i: Int) { self.label = name(i) }
+    drop { println("drop {self.label}") }
+}
+func change(var xs: [Token], i: Int) {
+    if i >= 0 { xs[i] = Token(i + 10) }
+}
+func walk(on: Bool) {
+    var mine: [Token] = [Token(0), Token(1)]
+    var i = 0
+    for x in mine {
+        var at = -1
+        if on { at = i }
+        change(mine, at)
+        println("{x.label.upper()}")
+        i = i + 1
+    }
+}
+func main() {
+    walk(false)
+    println("before")
+    walk(true)
+}
