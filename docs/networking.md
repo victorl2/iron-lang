@@ -598,9 +598,30 @@ failed upgrade leaves the connection with the caller. See
 and
 [websocket_echo_secure_server.iron](../examples/networking/websocket_echo_secure_server.iron).
 
+<!-- unreleased -->
+A `WebSocket` is a small value that copies freely, into a task or a list,
+and every copy names the same connection. One task may receive from a
+socket while multiple tasks send; complete frame writes are serialized.
+Receives take turns as well: a second task that calls `receive` waits,
+within its own timeout, for the one in progress, and each gets one whole
+message.
+
+Closing or aborting the socket in one task is how a program stops another
+that waits in `receive`. The call in progress, a receive or a send, fails
+with `WebSocketError.Closed` (at once after `abort`, within a tenth of a
+second after `close`), and only when it has returned is the connection
+closed. `close` still performs its closing handshake: a receive it stopped
+between two messages loses nothing, and the handshake reads on from there.
+A call that is in the middle of a message when `close` is called may
+finish it; if it is still there when the timeout of the `close` has
+passed, the connection is cut and the `close` reports `TimedOut`.
+Every call after it, through any copy, fails with `WebSocketError.Closed`.
+<!-- /unreleased -->
+<!-- released:
 One task may receive from a socket while multiple tasks send; complete frame
 writes are serialized. There must be only one receiving task, and close/abort
 must not race other operations.
+-->
 
 <!-- unreleased -->
 ### What a failure says
@@ -1383,8 +1404,10 @@ it after `close` closes it. The poller does not own the listener. -->
 `parked()`, `waiting()`, `accepted()` and `expired()` report its counts.
 [apps/inventory](../apps/inventory/) is a complete service built this way. A slow connection occupies its handler until its deadline expires, so
 give every public endpoint bounded header and body sizes and finite
-timeouts. One task may receive from a WebSocket while several tasks send
-(complete frames are serialized); there must be only one receiver.
+timeouts. <!-- unreleased -->Several tasks may send on a WebSocket and receive from it
+(complete frames are serialized, and receives take turns), and closing it
+in one task stops a receive in another.<!-- /unreleased --><!-- released: One task may receive from a WebSocket while several tasks send
+(complete frames are serialized); there must be only one receiver. -->
 
 ## API summary
 

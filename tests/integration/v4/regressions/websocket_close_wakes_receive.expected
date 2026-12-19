@@ -1,0 +1,9 @@
+abort: reader Closed
+abort: open false
+abort: peer Transport
+close: Ok
+close: reader Closed
+close: peer close 1000 done
+turns: text one text two
+turns: Ok
+turns: peer close 1000 read

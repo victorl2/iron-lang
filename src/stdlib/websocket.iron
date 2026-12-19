@@ -6,9 +6,11 @@
 -- or as an empty message (manual 9.11).
 --
 -- String values carry exact bytes in Iron, so binary messages use String too.
--- A socket supports one receiving task and any number of sending tasks; frame
--- writes are serialized. Timeouts are milliseconds and cover the complete
--- operation rather than restarting after each partial read/write.
+-- Any number of tasks may send on a socket and receive from it: frame
+-- writes are serialized and receives take turns. Closing or aborting the
+-- socket in one task stops the calls other tasks have in progress, which
+-- fail with WebSocketError.Closed. Timeouts are milliseconds and cover the
+-- complete operation rather than restarting after each partial read/write.
 --
 -- The server side upgrades a connection of the http module, and a failed
 -- connect is reported as the NetError of the net module, so this file
@@ -276,7 +278,10 @@ patch object WebSocket {
     -- sent), when the peer did not answer in the budget (TimedOut) and on
     -- a socket that had failed (Failed). abort closes immediately. Use
     -- either operation once; the socket is closed after it whatever the
-    -- result says.
+    -- result says. A receive or a send another task has in progress on
+    -- the socket fails with Closed and has returned before the connection
+    -- is closed: closing the socket is how a reader in another task is
+    -- stopped.
     static func close(socket: WebSocket, code: Int, reason: String, timeout: Int) -> Result[Void, WebSocketError] {
         return WebSocket._done(WebSocket._close(socket, code, reason, timeout))
     }

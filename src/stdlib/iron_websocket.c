@@ -27,6 +27,8 @@ enum {
     WS_MAX_URL = 8192,
     WS_MAX_HOST = 1024,
     WS_MAX_REASON = 123,     /* a close frame holds 125 bytes: code + reason */
+    WS_WAIT_SLICE_MS = 100,  /* a call that waits asks this often whether
+                              * the socket is being closed under it */
     WS_ERROR_TEXT = 160
 };
 
@@ -40,6 +42,12 @@ typedef struct WsSession {
     size_t max_message;
     int is_client;
     int open;
+    /* Who is inside a call on the session ("Handles" below), under
+     * ws_slots_lock. */
+    int64_t users;       /* calls in progress */
+    int receiving;       /* one of them is reading frames */
+    atomic_int closing;  /* a close or an abort waits for those calls to
+                          * leave: a call that would wait returns */
     /* What the two directions know of each other, under state_lock: a
      * sender reads what the receiving task wrote and the reverse. */
     iron_mutex_t state_lock;
@@ -624,6 +632,67 @@ static Iron_Result_Int_Error transport_write(WsTransport transport,
                                     Iron_deadline_remaining_ms(deadline));
 }
 
+/* A close or an abort in another task waits for this call to leave. */
+static bool session_closing(WsSession *session) {
+    return session && atomic_load_explicit(&session->closing,
+                                           memory_order_acquire) != 0;
+}
+
+/* The next piece of a wait that runs until `deadline`. */
+static Iron_Deadline wait_slice(Iron_Deadline deadline) {
+    int remaining = Iron_deadline_remaining_ms(deadline);
+    return Iron_deadline_from_timeout_ms(
+        remaining > WS_WAIT_SLICE_MS ? WS_WAIT_SLICE_MS : remaining);
+}
+
+/* transport_read and transport_write for a call on a session. The call
+ * holds the session and its descriptor for as long as it runs (it is
+ * pinned), so a close or an abort in another task has to get it out: the
+ * wait runs in slices, and once the socket is being closed a read or a
+ * write that could not finish answers IRON_ERR_NET_CLOSED. An abort also
+ * shuts the socket down, and what the call then sees (an end of stream,
+ * a reset) is that abort, not something the peer did. `session` NULL (the
+ * opening handshake, before a session exists) is a plain read or write. */
+static Iron_Result_Int_Error session_read(WsSession *session,
+                                           WsTransport transport,
+                                           uint8_t *buffer, int64_t capacity,
+                                           Iron_Deadline deadline) {
+    if (!session) return transport_read(transport, buffer, capacity, deadline);
+    for (;;) {
+        Iron_Result_Int_Error read = transport_read(
+            transport, buffer, capacity, wait_slice(deadline));
+        if (read.v1.code == 0 && read.v0 > 0) return read;
+        if (session_closing(session)) {
+            read.v0 = 0;
+            read.v1.code = IRON_ERR_NET_CLOSED;
+            return read;
+        }
+        if (read.v1.code != IRON_ERR_NET_TIMEOUT ||
+            Iron_deadline_remaining_ms(deadline) <= 0) return read;
+    }
+}
+
+static Iron_Result_Int_Error session_write(WsSession *session,
+                                            WsTransport transport,
+                                            const uint8_t *buffer,
+                                            int64_t length,
+                                            Iron_Deadline deadline) {
+    if (!session) return transport_write(transport, buffer, length, deadline);
+    for (;;) {
+        Iron_Result_Int_Error write = transport_write(
+            transport, buffer, length, wait_slice(deadline));
+        /* What went out is reported with the error, as the transport
+         * does. */
+        if (write.v1.code == 0 || write.v0 > 0) return write;
+        if (session_closing(session)) {
+            write.v1.code = IRON_ERR_NET_CLOSED;
+            return write;
+        }
+        if (write.v1.code != IRON_ERR_NET_TIMEOUT ||
+            Iron_deadline_remaining_ms(deadline) <= 0) return write;
+    }
+}
+
 static void transport_close(WsTransport transport) {
     if (transport.tls) iron_tls_stream_close(transport.tls);
     Iron_tcpsocket_close(transport.socket);
@@ -631,10 +700,17 @@ static void transport_close(WsTransport transport) {
 
 /* Reads exactly `length` bytes of a frame. `inside` says bytes of the
  * frame were consumed before this read; a failure inside a frame, or
- * between the fragments of a message, leaves the stream out of step. */
+ * between the fragments of a message, leaves the stream out of step.
+ *
+ * A read cut short because the socket is being closed by another task
+ * fails as closed. When no byte of a frame was consumed (also between
+ * the fragments of a message: what was gathered stays in the session)
+ * the stream is in step, and the flag of the error says so: the closing
+ * handshake of that close reads on from here. */
 static int64_t read_exact(WsSession *session, uint8_t *buffer, size_t length,
                           bool inside, Iron_Deadline deadline) {
     size_t used = 0;
+    bool in_frame = inside;
     if (session->fragment_opcode != 0) inside = true;
     if (session->prefetch_pos < session->prefetch_len) {
         size_t available = session->prefetch_len - session->prefetch_pos;
@@ -652,8 +728,11 @@ static int64_t read_exact(WsSession *session, uint8_t *buffer, size_t length,
     while (used < length) {
         size_t remaining = length - used;
         int64_t request = remaining > INT_MAX ? INT_MAX : (int64_t)remaining;
-        Iron_Result_Int_Error read = transport_read(
-            session->transport, buffer + used, request, deadline);
+        Iron_Result_Int_Error read = session_read(
+            session, session->transport, buffer + used, request, deadline);
+        if (read.v1.code == IRON_ERR_NET_CLOSED && session_closing(session))
+            return ws_fail_full(IRON_WS_ERROR_CLOSED, 0, 0,
+                                !in_frame && used == 0, NULL, 0);
         if (read.v1.code != 0)
             return ws_fail_io(read.v1.code, ws_system_error(),
                               session->transport.tls != NULL,
@@ -666,16 +745,18 @@ static int64_t read_exact(WsSession *session, uint8_t *buffer, size_t length,
 }
 
 /* Writes all of `bytes`; *written grows by what went out, also on a
- * failure. */
-static int64_t write_all(WsTransport transport, const uint8_t *bytes,
+ * failure. `session` is the session the call is on, NULL before one
+ * exists (see session_write). */
+static int64_t write_all(WsSession *session, WsTransport transport,
+                         const uint8_t *bytes,
                          size_t length, Iron_Deadline deadline,
                          size_t *written) {
     size_t sent = 0;
     while (sent < length) {
         size_t remaining = length - sent;
         int64_t request = remaining > INT_MAX ? INT_MAX : (int64_t)remaining;
-        Iron_Result_Int_Error write = transport_write(
-            transport, bytes + sent, request, deadline);
+        Iron_Result_Int_Error write = session_write(
+            session, transport, bytes + sent, request, deadline);
         if (write.v0 > 0) {
             sent += (size_t)write.v0;
             if (written) *written += (size_t)write.v0;
@@ -685,6 +766,12 @@ static int64_t write_all(WsTransport transport, const uint8_t *bytes,
             /* A TLS record that could not go out whole may be part on the
              * wire: nothing tells, so the stream counts as cut. */
             if (transport.tls) inside = true;
+            /* Stopped because the socket is being closed by another
+             * task: the flag says nothing of the frame went out, so the
+             * stream is in step for the close frame of that close. */
+            if (write.v1.code == IRON_ERR_NET_CLOSED && session_closing(session))
+                return ws_fail_full(IRON_WS_ERROR_CLOSED, 0, 0, !inside,
+                                    NULL, 0);
             return ws_fail_io(write.v1.code, ws_system_error(),
                               transport.tls != NULL, inside);
         }
@@ -749,14 +836,40 @@ static void session_free(WsSession *session) {
  * pointer: close and abort free the session, and a later call through a
  * copy of the old value (is_open after close, a second close) found freed
  * memory (#607). A stale handle now resolves to no session: is_open is
- * false and the other calls fail as closed. */
+ * false and the other calls fail as closed.
+ *
+ * A program copies the value into tasks, and closing or aborting the
+ * socket in one task is how it stops another that waits in receive. The
+ * session used to be freed, and its descriptor closed, under that call,
+ * which went on reading both (#1980). So:
+ *
+ *   - a call pins the session for as long as it runs (ws_pin, ws_unpin);
+ *   - close and abort take the session out of the table (ws_begin_close:
+ *     no later call finds it, and of two closes one does nothing), make
+ *     the calls in progress leave and wait until the last has left
+ *     (ws_wait_idle). Only then is anything sent for the close, the
+ *     descriptor closed or the session freed. Such a call fails as
+ *     closed: within one slice of its wait after a close, at once after
+ *     an abort, which also shuts the socket down. A call stopped before
+ *     it consumed or sent any byte of a frame leaves the stream in step
+ *     for the closing handshake; one stopped inside a frame fails the
+ *     session. A call that is still inside a frame when the time limit
+ *     of the close has passed is cut off the same way as by an abort;
+ *   - one call at a time reads frames (ws_receive_enter): a second
+ *     receive waits for the first, within its own deadline, instead of
+ *     reading the same bytes into the same buffers. */
 typedef struct WsSlot { WsSession *session; uint32_t generation; } WsSlot;
 static WsSlot *ws_slots;
 static uint32_t ws_slot_count, ws_slot_cap;
 static iron_mutex_t ws_slots_lock;
+/* A call left a session that is being closed, or a receive ended. */
+static iron_cond_t ws_slots_changed;
 static iron_once_t ws_slots_once = IRON_ONCE_INIT;
 
-static void ws_slots_init(void) { iron_mutex_init(&ws_slots_lock); }
+static void ws_slots_init(void) {
+    iron_mutex_init(&ws_slots_lock);
+    iron_cond_init(&ws_slots_changed);
+}
 
 static int64_t ws_register(WsSession *session) {
     iron_once(&ws_slots_once, ws_slots_init);
@@ -784,39 +897,146 @@ static int64_t ws_register(WsSession *session) {
     return handle;
 }
 
-static WsSession *ws_lookup(int64_t handle) {
+/* The slot a handle names while its session is registered, else NULL.
+ * Call with the lock held. */
+static WsSlot *ws_slot_locked(int64_t handle) {
     if (handle <= 0) return NULL;
     uint32_t index = (uint32_t)(handle & 0xffffffff);
     uint32_t generation = (uint32_t)(handle >> 32);
-    if (index == 0) return NULL;
+    if (index == 0 || index > ws_slot_count) return NULL;
+    WsSlot *slot = &ws_slots[index - 1];
+    if (!slot->session || (slot->generation & 0x7fffffffu) != generation)
+        return NULL;
+    return slot;
+}
+
+/* Starts a call on a socket: its session, which stays whole and keeps
+ * its descriptor until ws_unpin, or NULL when the socket was closed or
+ * aborted (or never was one). */
+static WsSession *ws_pin(int64_t handle) {
+    if (handle <= 0) return NULL;
     iron_once(&ws_slots_once, ws_slots_init);
     iron_mutex_lock(&ws_slots_lock);
-    WsSession *session = NULL;
-    if (index <= ws_slot_count && ws_slots[index - 1].session &&
-        (ws_slots[index - 1].generation & 0x7fffffffu) == generation)
-        session = ws_slots[index - 1].session;
+    WsSlot *slot = ws_slot_locked(handle);
+    WsSession *session = slot ? slot->session : NULL;
+    if (session) session->users++;
     iron_mutex_unlock(&ws_slots_lock);
     return session;
 }
 
-/* Takes the session out of the table: the caller is the one that frees
- * it. NULL when the handle is stale, so of two closes one does nothing. */
-static WsSession *ws_take(int64_t handle) {
+static void ws_unpin(WsSession *session) {
+    iron_mutex_lock(&ws_slots_lock);
+    session->users--;
+    if (session->users == 0 && session_closing(session))
+        iron_cond_broadcast(&ws_slots_changed);
+    iron_mutex_unlock(&ws_slots_lock);
+}
+
+/* Ends a call that answers with an error kind (0: none). Whatever a call
+ * met on a socket that another task was closing under it, what it
+ * reports is that close. */
+static int64_t ws_unpin_with(WsSession *session, int64_t error) {
+    if (error != 0 && session_closing(session))
+        error = ws_fail(IRON_WS_ERROR_CLOSED);
+    ws_unpin(session);
+    return error;
+}
+
+/* Begins the close of a socket: takes the session out of the table, so
+ * the caller is the one that frees it. NULL when the handle is stale, so
+ * of two closes one does nothing. The calls in progress still hold the
+ * session: ws_wait_idle comes next. */
+static WsSession *ws_begin_close(int64_t handle) {
     if (handle <= 0) return NULL;
-    uint32_t index = (uint32_t)(handle & 0xffffffff);
-    uint32_t generation = (uint32_t)(handle >> 32);
-    if (index == 0) return NULL;
     iron_once(&ws_slots_once, ws_slots_init);
     iron_mutex_lock(&ws_slots_lock);
+    WsSlot *slot = ws_slot_locked(handle);
     WsSession *session = NULL;
-    if (index <= ws_slot_count && ws_slots[index - 1].session &&
-        (ws_slots[index - 1].generation & 0x7fffffffu) == generation) {
-        session = ws_slots[index - 1].session;
-        ws_slots[index - 1].session = NULL;
-        ws_slots[index - 1].generation++;
+    if (slot) {
+        session = slot->session;
+        slot->session = NULL;
+        slot->generation++;
+        atomic_store_explicit(&session->closing, 1, memory_order_release);
+        /* A receive that waits for its turn. */
+        iron_cond_broadcast(&ws_slots_changed);
     }
     iron_mutex_unlock(&ws_slots_lock);
     return session;
+}
+
+/* Waits until no call is in progress on a session ws_begin_close gave:
+ * from then on it is the caller's alone, to use, close and free.
+ *
+ * `wake` shuts the socket down when a call is in progress, so that one
+ * blocked in a read or a write returns at once (abort). A close that goes
+ * on to send its close frame cannot do that: the calls leave on their
+ * own, within a slice of their wait when nothing moves. One that keeps
+ * making progress inside a frame (a large message from a slow peer)
+ * could stay for as long as its own deadline allows, so the wait is
+ * bounded by `deadline`, the close's, and by two slices at least: then
+ * the socket is shut down all the same. True when that happened: the
+ * connection is cut and there is no closing handshake to do. */
+static bool ws_wait_idle(WsSession *session, int wake, Iron_Deadline deadline) {
+    bool cut = false;
+    Iron_Deadline floor = Iron_deadline_from_timeout_ms(2 * WS_WAIT_SLICE_MS);
+    iron_mutex_lock(&ws_slots_lock);
+    while (session->users > 0) {
+        int remaining = Iron_deadline_remaining_ms(deadline);
+        int least = Iron_deadline_remaining_ms(floor);
+        if (least > remaining) remaining = least;
+        if ((wake || remaining <= 0) && !cut) {
+            int64_t fd = session->transport.socket.fd;
+#ifdef _WIN32
+            shutdown((SOCKET)fd, SD_BOTH);
+#else
+            shutdown((int)fd, SHUT_RDWR);
+#endif
+            cut = true;
+        }
+        if (cut) {
+            iron_cond_wait(&ws_slots_changed, &ws_slots_lock);
+        } else {
+            (void)iron_cond_timedwait_ms(
+                &ws_slots_changed, &ws_slots_lock,
+                remaining > WS_WAIT_SLICE_MS ? WS_WAIT_SLICE_MS : remaining);
+        }
+    }
+    /* Nothing is left to wake: the caller's own reads and writes on the
+     * session run to their deadlines. */
+    atomic_store_explicit(&session->closing, 0, memory_order_release);
+    iron_mutex_unlock(&ws_slots_lock);
+    return cut;
+}
+
+/* Takes the turn to read frames from the session, waiting until
+ * `deadline` for a receive in progress in another task. 0, or the error
+ * kind: the deadline passed (the socket is as it was), or the socket is
+ * being closed. */
+static int64_t ws_receive_enter(WsSession *session, Iron_Deadline deadline) {
+    int64_t error = 0;
+    iron_mutex_lock(&ws_slots_lock);
+    while (session->receiving && !error) {
+        int remaining = Iron_deadline_remaining_ms(deadline);
+        if (session_closing(session)) {
+            error = ws_fail(IRON_WS_ERROR_CLOSED);
+        } else if (remaining <= 0) {
+            error = ws_fail_timeout(true);
+        } else {
+            (void)iron_cond_timedwait_ms(
+                &ws_slots_changed, &ws_slots_lock,
+                remaining > WS_WAIT_SLICE_MS ? WS_WAIT_SLICE_MS : remaining);
+        }
+    }
+    if (!error) session->receiving = 1;
+    iron_mutex_unlock(&ws_slots_lock);
+    return error;
+}
+
+static void ws_receive_leave(WsSession *session) {
+    iron_mutex_lock(&ws_slots_lock);
+    session->receiving = 0;
+    iron_cond_broadcast(&ws_slots_changed);
+    iron_mutex_unlock(&ws_slots_lock);
 }
 
 /* Why nothing can be sent or received on the session, 0 when it can.
@@ -903,15 +1123,19 @@ static int64_t send_frame(WsSession *session, uint8_t opcode,
     }
     lock_send(session);
     int64_t error = session_refusal(session, opcode == 8 ? 2 : 1);
+    /* A frame that waited for its turn while another task began to close
+     * the socket is not started. */
+    if (!error && session_closing(session))
+        error = ws_fail_full(IRON_WS_ERROR_CLOSED, 0, 0, true, NULL, 0);
     if (error) {
         unlock_send(session);
         return error;
     }
     size_t written = 0;
-    error = write_all(session->transport, header, header_length, deadline, &written);
+    error = write_all(session, session->transport, header, header_length, deadline, &written);
     if (!error && length > 0) {
         if (!session->is_client) {
-            error = write_all(session->transport, payload, length, deadline, &written);
+            error = write_all(session, session->transport, payload, length, deadline, &written);
         } else {
             uint8_t buffer[4096];
             size_t offset = 0;
@@ -920,14 +1144,17 @@ static int64_t send_frame(WsSession *session, uint8_t opcode,
                 if (count > sizeof(buffer)) count = sizeof(buffer);
                 for (size_t i = 0; i < count; i++)
                     buffer[i] = payload[offset + i] ^ mask[(offset + i) & 3];
-                error = write_all(session->transport, buffer, count, deadline, &written);
+                error = write_all(session, session->transport, buffer, count, deadline, &written);
                 offset += count;
             }
         }
     }
     if (error) {
-        /* Only a deadline that cut nothing leaves the socket as it was. */
-        if (!(error == IRON_WS_ERROR_TIMED_OUT && ws_last.flag))
+        /* Only a deadline that cut nothing leaves the socket as it was,
+         * and a close in another task that stopped this send before any
+         * byte of the frame went out (write_all). */
+        if (!((error == IRON_WS_ERROR_TIMED_OUT ||
+               error == IRON_WS_ERROR_CLOSED) && ws_last.flag))
             session_fail(session, written > 0 || session->transport.tls != NULL);
     } else if (opcode == 8) {
         iron_mutex_lock(&session->state_lock);
@@ -1000,7 +1227,7 @@ static int64_t invalid_utf8(WsSession *session, Iron_Deadline deadline) {
     return ws_fail(IRON_WS_ERROR_INVALID_UTF8);
 }
 
-static int64_t ws_receive_frames(WsSession *session, int64_t timeout,
+static int64_t ws_receive_frames(WsSession *session, Iron_Deadline deadline,
                                  Iron_String *data);
 
 /* One message of the session: 0 with *data, the kind and the close code
@@ -1010,35 +1237,47 @@ static int64_t session_receive(WsSession *session, int64_t timeout,
     ws_last_clear();
     if (timeout < 0) return ws_fail_argument("timeout");
     if (!session->open) return ws_fail(IRON_WS_ERROR_CLOSED);
-    int64_t refused = session_refusal(session, 0);
-    if (refused) return refused;
-    int64_t error = ws_receive_frames(session, timeout, data);
-    /* A failed receive (a protocol error, a message too large, invalid
-     * UTF-8, a transport error or a deadline part way through a frame)
-     * leaves the byte stream out of step: the connection is failed and
-     * later receives say so instead of reading frame data as headers. A
-     * deadline before any byte of a frame arrived keeps it usable. */
-    if (error != 0 && !(error == IRON_WS_ERROR_TIMED_OUT && ws_last.flag))
-        session_fail(session, 0);
+    Iron_Deadline deadline = Iron_deadline_from_timeout_ms(timeout);
+    int64_t waited = ws_receive_enter(session, deadline);
+    if (waited) return waited;
+    int64_t error = session_refusal(session, 0);
+    if (!error) {
+        error = ws_receive_frames(session, deadline, data);
+        /* A failed receive (a protocol error, a message too large,
+         * invalid UTF-8, a transport error or a deadline part way through
+         * a frame) leaves the byte stream out of step: the connection is
+         * failed and later receives say so instead of reading frame data
+         * as headers. A deadline before any byte of a frame arrived keeps
+         * it usable, and so does a close in another task that stopped
+         * this receive between two frames (read_exact). */
+        if (error != 0 &&
+            !((error == IRON_WS_ERROR_TIMED_OUT ||
+               error == IRON_WS_ERROR_CLOSED) && ws_last.flag))
+            session_fail(session, 0);
+    }
+    ws_receive_leave(session);
     return error;
 }
 
 Iron_String Iron_websocket__receive(Iron_WebSocket socket, int64_t timeout) {
     ws_last_clear();
     Iron_String data = ws_cstr("");
-    WsSession *session = ws_lookup(socket.handle);
+    WsSession *session = ws_pin(socket.handle);
     if (!session) {
         ws_fail(IRON_WS_ERROR_CLOSED);
         return data;
     }
-    (void)session_receive(session, timeout, &data);
+    (void)ws_unpin_with(session, session_receive(session, timeout, &data));
     return data;
 }
 
-static int64_t ws_receive_frames(WsSession *session, int64_t timeout,
+static int64_t ws_receive_frames(WsSession *session, Iron_Deadline deadline,
                                  Iron_String *data) {
-    Iron_Deadline deadline = Iron_deadline_from_timeout_ms(timeout);
 next_frame: ;
+    /* Between two frames a close in another task stops a receive without
+     * a wait, however much the peer goes on sending. */
+    if (session_closing(session))
+        return ws_fail_full(IRON_WS_ERROR_CLOSED, 0, 0, true, NULL, 0);
     uint8_t head[2];
     int64_t error = read_exact(session, head, sizeof(head), false, deadline);
     if (error) return error;
@@ -1150,8 +1389,12 @@ next_frame: ;
                 error = send_frame(session, 10, payload, (size_t)length, deadline);
                 if (error) {
                     /* The ping is not handed over without its pong, so
-                     * the session does not go on from here. */
-                    ws_last.flag = false;
+                     * the session does not go on from here. Unless the
+                     * socket is being closed by another task and nothing
+                     * of the pong went out: the stream is in step, and
+                     * that close sends its close frame next. */
+                    if (!(error == IRON_WS_ERROR_CLOSED && ws_last.flag))
+                        ws_last.flag = false;
                     free(payload);
                     return error;
                 }
@@ -1511,7 +1754,7 @@ Iron_WebSocket Iron_websocket__connect(
     }
     memcpy(request + used, "\r\n", 2); used += 2;
     size_t written = 0;
-    int64_t error = write_all(transport, (const uint8_t *)request, used, deadline, &written);
+    int64_t error = write_all(NULL, transport, (const uint8_t *)request, used, deadline, &written);
     free(request);
     if (error) {
         /* Nothing of the connection is left to use, whatever was sent. */
@@ -1707,14 +1950,15 @@ static Iron_WebSocket upgrade_server(WsTransport transport,
     }
     Iron_Deadline deadline = Iron_deadline_from_timeout_ms(timeout);
     size_t written = 0;
-    int64_t error = write_all(transport, (const uint8_t *)response,
+    int64_t error = write_all(NULL, transport, (const uint8_t *)response,
                               (size_t)length, deadline, &written);
     free(response);
     if (error) {
         /* The connection goes back to the caller, with part of an answer
          * on it when the deadline cut the write. */
         if (error == IRON_WS_ERROR_TIMED_OUT) ws_last.flag = written == 0 && !transport.tls;
-        WsSession *taken = ws_take(socket.handle);
+        /* Nobody was given the handle, so no call is in progress. */
+        WsSession *taken = ws_begin_close(socket.handle);
         session_free(taken);
         return ws_none();
     }
@@ -1755,42 +1999,49 @@ Iron_WebSocket Iron_httpconnection__upgrade_websocket(
 int64_t Iron_websocket__send_text(Iron_WebSocket socket, Iron_String data,
                                   int64_t timeout) {
     ws_last_clear();
-    WsSession *session = ws_lookup(socket.handle);
+    WsSession *session = ws_pin(socket.handle);
     const uint8_t *bytes = (const uint8_t *)iron_string_cstr(&data);
     size_t length = iron_string_byte_len(&data);
     if (!session) return ws_fail(IRON_WS_ERROR_CLOSED);
-    if (timeout < 0) return ws_fail_argument("timeout");
-    if (!utf8_valid(bytes, length)) return ws_fail(IRON_WS_ERROR_INVALID_UTF8);
-    return send_frame(session, 1, bytes, length,
-                      Iron_deadline_from_timeout_ms(timeout));
+    int64_t error;
+    if (timeout < 0) error = ws_fail_argument("timeout");
+    else if (!utf8_valid(bytes, length)) error = ws_fail(IRON_WS_ERROR_INVALID_UTF8);
+    else error = send_frame(session, 1, bytes, length,
+                            Iron_deadline_from_timeout_ms(timeout));
+    return ws_unpin_with(session, error);
 }
 
 int64_t Iron_websocket__send_bytes(Iron_WebSocket socket, Iron_String data,
                                    int64_t timeout) {
     ws_last_clear();
-    WsSession *session = ws_lookup(socket.handle);
+    WsSession *session = ws_pin(socket.handle);
     if (!session) return ws_fail(IRON_WS_ERROR_CLOSED);
-    if (timeout < 0) return ws_fail_argument("timeout");
-    return send_frame(session, 2,
+    int64_t error;
+    if (timeout < 0) error = ws_fail_argument("timeout");
+    else error = send_frame(session, 2,
         (const uint8_t *)iron_string_cstr(&data), iron_string_byte_len(&data),
         Iron_deadline_from_timeout_ms(timeout));
+    return ws_unpin_with(session, error);
 }
 
 int64_t Iron_websocket__ping(Iron_WebSocket socket, Iron_String data,
                              int64_t timeout) {
     ws_last_clear();
-    WsSession *session = ws_lookup(socket.handle);
+    WsSession *session = ws_pin(socket.handle);
     size_t length = iron_string_byte_len(&data);
     if (!session) return ws_fail(IRON_WS_ERROR_CLOSED);
-    if (timeout < 0) return ws_fail_argument("timeout");
-    if (length > 125) return ws_fail_argument("data");
-    return send_frame(session, 9,
+    int64_t error;
+    if (timeout < 0) error = ws_fail_argument("timeout");
+    else if (length > 125) error = ws_fail_argument("data");
+    else error = send_frame(session, 9,
         (const uint8_t *)iron_string_cstr(&data), length,
         Iron_deadline_from_timeout_ms(timeout));
+    return ws_unpin_with(session, error);
 }
 
-/* Closes the transport and frees the session; `drain` says our close
- * frame went out and the peer may still be sending. */
+/* Closes the transport and frees the session, which is the caller's
+ * alone (ws_wait_idle); `drain` says our close frame went out and the
+ * peer may still be sending. */
 static void session_end(WsSession *session, Iron_Deadline deadline, int drain) {
     /* Closing a socket that still has unread input sends a reset, which
      * can destroy the close frame (and data) the peer has not read yet.
@@ -1825,7 +2076,7 @@ int64_t Iron_websocket__close(Iron_WebSocket socket, int64_t code,
     ws_last_clear();
     /* From here the socket is this call's: a second close, or an abort,
      * through a copy of the value finds nothing. */
-    WsSession *session = ws_take(socket.handle);
+    WsSession *session = ws_begin_close(socket.handle);
     const uint8_t *reason_bytes = (const uint8_t *)iron_string_cstr(&reason);
     size_t reason_length = iron_string_byte_len(&reason);
     if (!session) return ws_fail(IRON_WS_ERROR_CLOSED);
@@ -1838,11 +2089,24 @@ int64_t Iron_websocket__close(Iron_WebSocket socket, int64_t code,
         argument = "code";
     else if (reason_length > WS_MAX_REASON) argument = "reason";
     if (argument || !utf8_valid(reason_bytes, reason_length)) {
+        (void)ws_wait_idle(session, 1, Iron_deadline_from_timeout_ms(0));
         session_end(session, Iron_deadline_from_timeout_ms(0), 0);
         return argument ? ws_fail_argument(argument)
                         : ws_fail(IRON_WS_ERROR_INVALID_UTF8);
     }
+    /* A task inside a receive or a send on a copy of the value leaves
+     * first, failing as closed: a receive between two frames, so the
+     * handshake below reads on where it stopped; a send once it would
+     * wait. The socket is not shut down for it, since the close frame
+     * still has to go out. */
     Iron_Deadline deadline = Iron_deadline_from_timeout_ms(timeout);
+    if (ws_wait_idle(session, 0, deadline)) {
+        /* A call was still inside a frame when the budget ran out: the
+         * connection had to be cut to get it out, and no close frame
+         * can follow half a frame. */
+        session_end(session, deadline, 0);
+        return ws_fail_timeout(false);
+    }
     int64_t error = 0;
     if (!session_close_sent(session)) {
         uint8_t payload[125];
@@ -1869,26 +2133,33 @@ int64_t Iron_websocket__close(Iron_WebSocket socket, int64_t code,
 }
 
 void Iron_websocket_abort(Iron_WebSocket socket) {
-    WsSession *session = ws_take(socket.handle);
+    WsSession *session = ws_begin_close(socket.handle);
     if (!session) return;
+    /* A task inside a call on a copy of the value is woken and leaves
+     * before the descriptor is closed and the session freed. */
+    (void)ws_wait_idle(session, 1, Iron_deadline_from_timeout_ms(0));
     if (session->open) transport_close(session->transport);
     session->open = 0;
     session_free(session);
 }
 
 bool Iron_websocket_is_open(Iron_WebSocket socket) {
-    WsSession *session = ws_lookup(socket.handle);
-    if (!session || !session->open) return false;
+    WsSession *session = ws_pin(socket.handle);
+    if (!session) return false;
     iron_mutex_lock(&session->state_lock);
-    bool open = !session->failed && !session->close_received;
+    bool open = session->open && !session->failed && !session->close_received;
     iron_mutex_unlock(&session->state_lock);
+    ws_unpin(session);
     return open;
 }
 
 Iron_String Iron_websocket_protocol(Iron_WebSocket socket) {
-    WsSession *session = ws_lookup(socket.handle);
-    if (!session || !session->protocol) return ws_cstr("");
-    return ws_string(session->protocol, session->protocol_len);
+    WsSession *session = ws_pin(socket.handle);
+    if (!session) return ws_cstr("");
+    Iron_String protocol = session->protocol
+        ? ws_string(session->protocol, session->protocol_len) : ws_cstr("");
+    ws_unpin(session);
+    return protocol;
 }
 
 int64_t iron_websocket_fuzz_frames(const uint8_t *data, size_t length,
@@ -1914,6 +2185,7 @@ int64_t iron_websocket_fuzz_frames(const uint8_t *data, size_t length,
         session->prefetch_len = length;
     }
     int64_t handle = ws_register(session);
+    if (handle == 0) { session_free(session); close(pair[0]); return -1; }
     Iron_WebSocket socket = { handle };
     int64_t received = 0;
     for (int i = 0; i < 4096; i++) {

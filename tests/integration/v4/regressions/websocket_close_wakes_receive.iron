@@ -1,0 +1,138 @@
+-- Closing or aborting a WebSocket in one task while another task waits in
+-- receive on a copy of the value is how a program stops its reader. The
+-- session was freed and its descriptor closed under the receive, which
+-- went on reading both and returned only at its own deadline (#1980).
+-- The receive now fails as Closed at once, close still does its closing
+-- handshake, and two receives on one socket take turns.
+import http
+import websocket
+import time
+
+-- The limit of every wait: it ends a hang and is far from what any
+-- machine takes (#1825). A receive that is not woken runs into it.
+val WAIT = 120000
+
+func upgraded(server: HttpServer) -> WebSocket {
+    match HttpServer.accept(server, WAIT) {
+        Result.Ok(connection) -> {
+            match HttpConnection.read_request(connection, 16384, 1024, WAIT) {
+                Result.Ok(request) -> {
+                    match HttpConnection.upgrade_websocket(connection, request, 65536, WAIT) {
+                        Result.Ok(socket) -> return socket
+                        Result.Err(e) -> println("upgrade {e}")
+                    }
+                }
+                Result.Err(e) -> println("request {e}")
+            }
+        }
+        Result.Err(e) -> println("accept {e}")
+    }
+    return WebSocket(0)
+}
+
+-- What the next receive gives.
+func received(socket: WebSocket) -> String {
+    match WebSocket.receive(socket, WAIT) {
+        Result.Ok(m) -> {
+            match m {
+                WebSocketMessage.Text(t) -> return "text {t}"
+                WebSocketMessage.Close(code, reason) -> return "close {code} {reason}"
+                else -> return "another message"
+            }
+        }
+        Result.Err(e) -> {
+            match e {
+                WebSocketError.Closed -> return "Closed"
+                -- The connection ended without a close frame.
+                WebSocketError.Transport(_, _, _) -> return "Transport"
+                else -> return "another error: {e}"
+            }
+        }
+    }
+}
+
+-- A peer that sends `messages` and then says what it receives next.
+func serve(server: HttpServer, messages: [String]) -> String {
+    val socket = upgraded(server)
+    for m in messages {
+        match WebSocket.send_text(socket, m, WAIT) {
+            Result.Ok(_) -> {}
+            Result.Err(e) -> println("send {e}")
+        }
+    }
+    val seen = received(socket)
+    WebSocket.abort(socket)
+    return seen
+}
+
+func connect(server: HttpServer) -> WebSocket {
+    val port = HttpServer.port(server).expect("port")
+    match WebSocket.connect("ws://127.0.0.1:{port}/x", "", 65536, WAIT) {
+        Result.Ok(socket) -> return socket
+        Result.Err(e) -> println("connect {e}")
+    }
+    return WebSocket(0)
+}
+
+
+-- Lets the reader get inside its receive. Only a lower bound: a receive
+-- that had not started by the time of the close finds the socket closed
+-- and reports the same thing.
+func let_reader_start() {
+    Time.sleep(200)
+}
+
+func main() {
+    val own = Http.listen("127.0.0.1", 0).expect("listen")
+    val nothing: [String] = []
+
+    -- abort: the reader is woken, the peer sees the stream end
+    val abort_peer = spawn("abort-peer") {
+        return serve(own, nothing)
+    }
+    val aborted = connect(own)
+    val abort_reader = spawn("abort-reader") {
+        return received(aborted)
+    }
+    let_reader_start()
+    WebSocket.abort(aborted)
+    println("abort: reader {await abort_reader}")
+    println("abort: open {WebSocket.is_open(aborted)}")
+    println("abort: peer {await abort_peer}")
+
+    -- close: the reader is woken and the closing handshake still happens
+    val close_peer = spawn("close-peer") {
+        return serve(own, nothing)
+    }
+    val closed = connect(own)
+    val close_reader = spawn("close-reader") {
+        return received(closed)
+    }
+    let_reader_start()
+    println("close: {WebSocket.close(closed, 1000, "done", WAIT)}")
+    println("close: reader {await close_reader}")
+    println("close: peer {await close_peer}")
+
+    -- two receives on one socket: each gets one whole message
+    val turn_peer = spawn("turn-peer") {
+        return serve(own, ["one", "two"])
+    }
+    val both = connect(own)
+    val first = spawn("first") {
+        return received(both)
+    }
+    val second = spawn("second") {
+        return received(both)
+    }
+    val a = await first
+    val b = await second
+    if a < b {
+        println("turns: {a} {b}")
+    } else {
+        println("turns: {b} {a}")
+    }
+    println("turns: {WebSocket.close(both, 1000, "read", WAIT)}")
+    println("turns: peer {await turn_peer}")
+
+    HttpServer.close(own)
+}

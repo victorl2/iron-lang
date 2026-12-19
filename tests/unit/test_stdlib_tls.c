@@ -205,6 +205,43 @@ static void *serve_wss_once(void *pointer) {
     return NULL;
 }
 
+/* #1980: says nothing; what it receives next is the client's close frame
+ * (error 0) or the end of the connection. */
+static void *serve_wss_silent(void *pointer) {
+    TlsServerCase *test = (TlsServerCase *)pointer;
+    Iron_HttpsConnection accepted = Iron_httpsserver__accept(test->server, TEST_IO_TIMEOUT_MS);
+    int64_t accepted_error = iron_http_last_code();
+    if (accepted_error != 0) {
+        test->error = accepted_error;
+        return NULL;
+    }
+    Iron_HttpRequest request = Iron_httpsconnection__read_request(
+        accepted, 16384, 1024, TEST_IO_TIMEOUT_MS);
+    int64_t request_error = iron_http_last_code();
+    if (request_error != 0) {
+        test->error = request_error;
+        Iron_httprequest_dispose(request);
+        Iron_httpsconnection_close(accepted);
+        return NULL;
+    }
+    WsOpened upgraded = ws_upgrade_tls(
+        accepted, request, istr(""), 1024, TEST_IO_TIMEOUT_MS);
+    Iron_httprequest_dispose(request);
+    if (upgraded.error != 0) {
+        test->error = upgraded.error;
+        ws_opened_release(upgraded);
+        Iron_httpsconnection_close(accepted);
+        return NULL;
+    }
+    WsReceived message = ws_receive(upgraded.socket, TEST_IO_TIMEOUT_MS);
+    if (message.error != 0) test->error = message.error;
+    else if (message.kind != IRON_WEBSOCKET_CLOSE) test->error = -3;
+    ws_received_release(message);
+    Iron_websocket_abort(upgraded.socket);
+    ws_opened_release(upgraded);
+    return NULL;
+}
+
 static void *serve_wss_concurrent(void *pointer) {
     TlsServerCase *test = (TlsServerCase *)pointer;
     Iron_HttpsConnection accepted = Iron_httpsserver__accept(test->server, TEST_IO_TIMEOUT_MS);
@@ -800,6 +837,56 @@ void test_wss_verified_upgrade_and_message_roundtrip(void) {
     Iron_httpsserver_close(server.server);
 }
 
+static void *receive_wss_once(void *pointer) {
+    WssReaderCase *reader = (WssReaderCase *)pointer;
+    WsReceived message = ws_receive(reader->socket, TEST_IO_TIMEOUT_MS);
+    reader->error = message.error;
+    ws_received_release(message);
+    return NULL;
+}
+
+/* #1980: close or abort while another thread waits in receive on the
+ * same socket, over TLS. The receive is woken and fails as closed (its
+ * deadline is the test's limit for a hang), the stream and the session
+ * are freed only after it has left, and close still does its handshake:
+ * the server receives the close frame. */
+void test_wss_close_and_abort_wake_a_receive_in_another_thread(void) {
+    for (int use_abort = 0; use_abort < 2; use_abort++) {
+        int64_t port = 0;
+        TlsServerCase server;
+        memset(&server, 0, sizeof(server));
+        server.server = make_tls_server(&port);
+        TLS_THREAD thread, reader_thread;
+        TEST_ASSERT_EQUAL_INT(0, thread_start(&thread, serve_wss_silent, &server));
+        char url[128];
+        snprintf(url, sizeof(url), "wss://localhost:%lld/events", (long long)port);
+        WsOpened connected = ws_connect_with_ca(
+            istr(url), istr(""), istr(certificate_path), 1024, TEST_IO_TIMEOUT_MS);
+        TEST_ASSERT_EQUAL_INT64(0, connected.error);
+        WssReaderCase reader = { connected.socket, 0 };
+        TEST_ASSERT_EQUAL_INT(0, thread_start(&reader_thread, receive_wss_once, &reader));
+        /* Lets the reader get inside its receive. Only a lower bound: a
+         * receive that starts after the close reports the same thing. */
+#ifdef _WIN32
+        Sleep(200);
+#else
+        struct timespec pause = { 0, 200 * 1000 * 1000 };
+        nanosleep(&pause, NULL);
+#endif
+        if (use_abort) Iron_websocket_abort(connected.socket);
+        else TEST_ASSERT_EQUAL_INT64(0, Iron_websocket__close(
+            connected.socket, 1000, istr("done"), TEST_IO_TIMEOUT_MS));
+        TEST_ASSERT_EQUAL_INT(0, thread_join(reader_thread));
+        TEST_ASSERT_EQUAL_INT64(IRON_WS_ERROR_CLOSED, reader.error);
+        TEST_ASSERT_FALSE(Iron_websocket_is_open(connected.socket));
+        TEST_ASSERT_EQUAL_INT(0, thread_join(thread));
+        if (use_abort) TEST_ASSERT_NOT_EQUAL(0, server.error);
+        else TEST_ASSERT_EQUAL_INT64(0, server.error);
+        ws_opened_release(connected);
+        Iron_httpsserver_close(server.server);
+    }
+}
+
 /* #1882: a wss connect that TLS refuses is IRON_WS_ERROR_TLS, and what the
  * Iron side reads is the TLS layer's record of that failure, also when
  * other TLS work replaced the thread's last TLS error in between. */
@@ -891,6 +978,7 @@ int main(void) {
     RUN_TEST(test_https_connection_close_under_a_read_in_another_thread);
     RUN_TEST(test_wss_verified_upgrade_and_message_roundtrip);
     RUN_TEST(test_wss_concurrent_reader_and_writers);
+    RUN_TEST(test_wss_close_and_abort_wake_a_receive_in_another_thread);
     RUN_TEST(test_wss_untrusted_certificate_keeps_the_tls_cause);
     return UNITY_END();
 }
