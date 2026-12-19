@@ -1,0 +1,19 @@
+// expect: E0286 every build
+// The desk lives on the heap and owns accounts with locks. The task reads
+// it through the binding; its result would be a second owner of the locks.
+object Account {
+    val balance: Mutex[Int]
+    val owner: String
+}
+
+object Desk {
+    val accounts: [Account]
+}
+
+func main() {
+    val d = heap Desk([Account(Mutex(100), "first owner of the desk, long enough")])
+    val t = spawn("pick") { return d }
+    val e = await t
+    println("{e.accounts.len()} {d.accounts.len()}")
+    free d
+}
