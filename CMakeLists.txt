@@ -2884,6 +2884,7 @@ if(Python3_FOUND)
     )
     set_tests_properties(test_windows_adapter_imports PROPERTIES
         PASS_REGULAR_EXPRESSION "adapter_imports OK"
+        SKIP_RETURN_CODE 77
         LABELS "integration"
         TIMEOUT 300
     )
@@ -2963,7 +2964,9 @@ if(Python3_FOUND AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     )
 endif()
 # A stand-in market-data and order-routing DLL driven by an Iron program
-# under Wine (#1783). Without IRON_RT_DIR the runtime bundle is built from
+# (#1783): under Wine on Linux, natively on Windows, where the job's
+# IRON_RT_DIR names the runtime built from the checkout (#2449). On Linux,
+# without IRON_RT_DIR the runtime bundle is built from
 # this checkout when IRON_WINSDK names the pinned Windows SDK (#1797), and
 # is otherwise the development release's when the runtime sources match
 # it. Skipped (77) without Wine, the MinGW-w64 compiler or such a runtime;
@@ -2971,7 +2974,7 @@ endif()
 # three, that is a failure. RUN_SERIAL: it reports
 # callback rates and delays. It requires a rate (50,000 callbacks a second)
 # only as perf_windows_broker_rate, by hand (#1825).
-if(Python3_FOUND AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+if(Python3_FOUND AND (WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
     add_test(
         NAME test_windows_broker_standin
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/windows/broker/run.py

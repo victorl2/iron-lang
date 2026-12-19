@@ -4,6 +4,7 @@
 -- thread's callbacks arrive complete and in order and routes orders.
 import time
 import os
+import io
 
 object Event {
     val kind: Int
@@ -149,8 +150,11 @@ func register(q: shared Channel[shared Event], p: Plan) -> Int {
     return Broker.open(p.dll, handler, p.threads, p.rate, 5000, 100)
 }
 
+-- The harness reads these lines while the program runs (the kill case waits
+-- for the first one, the soak prints them as they come). println into a pipe
+-- is buffered until exit on a native build, so they are written unbuffered.
 func sample(label: String, sec: Int) {
-    println("sample {label} sec={sec} delivered={Broker.stat(20, 0)} working_set={Broker.process(0)} private={Broker.process(1)} handles={Broker.process(2)}")
+    IO.write_stdout("sample {label} sec={sec} delivered={Broker.stat(20, 0)} working_set={Broker.process(0)} private={Broker.process(1)} handles={Broker.process(2)}\n").expect("standard output is open")
 }
 
 -- One open, run and close. Returns the callbacks received, or -1 when the

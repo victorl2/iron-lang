@@ -1,10 +1,9 @@
 # A stand-in market-data and order-routing library, driven from Iron
 
 This directory proves that an Iron program for 64-bit Windows can drive a
-foreign DLL of the kind a broker ships, under Wine on Linux. The DLL here
-is a stand-in written for the test. No vendor library, header or service
-is involved. The harness is written to run natively on Windows too; that
-run is not registered with ctest until a Windows job has passed it.
+foreign DLL of the kind a broker ships, under Wine on Linux and natively
+on Windows. The DLL here is a stand-in written for the test. No vendor
+library, header or service is involved.
 
 The guide for binding such a library is
 [docs/foreign-libraries.md](../../../docs/foreign-libraries.md).
@@ -82,8 +81,9 @@ by passing the flag; it is never redistributed.
 
 The test exits 77 (skipped) when Wine, the compiler or a runtime is
 missing. With `IRON_WINDOWS_TESTS_REQUIRED=1` it fails instead; the CI
-runners that have all three set it, so the test never skips there. On
-Linux ctest runs it as `test_windows_broker_standin`.
+Linux runners that have all three set it, so the test never skips there.
+ctest runs it as `test_windows_broker_standin`, on Linux and on Windows;
+the hosted Windows job runs it natively against the runtime it builds.
 
 The cases:
 
@@ -96,6 +96,11 @@ The cases:
 | missing DLL | the program reports `cannot load absent.dll (Windows error 126)` and exits 3 |
 | missing export | the program reports `the library has no export SbCancelOrder (Windows error 127)` and exits 3 |
 | killed | the process is killed mid-run; the next run passes |
+
+The program writes its `sample` lines with `IO.write_stdout`, unbuffered,
+because the harness reads them while the program runs: `println` into a
+pipe is buffered until exit on a native build, and the killed case would
+then wait for a line the program prints only as it ends (#2449).
 
 A panic inside a callback is covered by
 [../callbacks](../callbacks/README.md).
@@ -140,4 +145,5 @@ A consumer that stops for one second holds a library thread inside its
 callback for 0.96 s (the remaining callbacks queue in the channel's 4096
 places first); nothing is lost.
 
-Not measured here: native Windows, and Wine versions other than 9.0.
+Not measured here: native Windows (the Windows job runs the cases, not
+the soak), and Wine versions other than 9.0.

@@ -280,6 +280,12 @@ are never committed, attached to a release or put in a bundle
 (`scripts/rt/winsdk.py check`). `test_windows_runtime_on_linux` covers the
 helper, the pins and, on a machine with the SDK, that it is the pinned one.
 
+The hosted Windows job (`build-and-test-windows`) also runs
+`test_windows_broker_standin`, natively against the runtime it builds
+from the checkout (#2449). `test_windows_adapter_imports` checks its lists
+everywhere and is reported Skipped where there is neither Windows nor Wine
+to run its probe.
+
 ## Required status checks
 
 The `main` ruleset requires one check, the only one a pull request
