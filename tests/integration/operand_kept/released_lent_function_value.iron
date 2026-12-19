@@ -1,0 +1,25 @@
+-- #2390: the operation is a call of a function value.
+object Res {
+    var n: Int
+    init(i: Int) { self.n = i }
+    drop { println("drop {self.n}") }
+}
+object Holder {
+    var r: Res
+    var k: Int
+    init(i: Int) {
+        self.r = Res(i)
+        self.k = i
+    }
+}
+func read(h: Holder, f: func() -> Void) -> Int {
+    f()
+    return h.r.n
+}
+func main() {
+    var h = Holder(1)
+    val fv = read
+    println("before")
+    println("{fv(h, func() { h.r = Res(2) })}")
+    println("not reached")
+}

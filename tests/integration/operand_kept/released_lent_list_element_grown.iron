@@ -1,0 +1,30 @@
+-- #2390: the list the element was read from grows first, so the element
+-- has moved when its part is replaced: the guard follows it.
+object Res {
+    var n: Int
+    init(i: Int) { self.n = i }
+    drop { println("drop {self.n}") }
+}
+object Holder {
+    var r: Res
+    var k: Int
+    init(i: Int) {
+        self.r = Res(i)
+        self.k = i
+    }
+}
+func read(h: Holder, f: func() -> Void) -> Int {
+    f()
+    return h.r.n
+}
+var hs: [Holder] = []
+func grow_and_replace() {
+    for i in range(40) { hs.push(Holder(10 + i)) }
+    hs[0].r = Res(7)
+}
+func main() {
+    hs.push(Holder(1))
+    println("before")
+    println("{read(hs[0], grow_and_replace)}")
+    println("not reached")
+}

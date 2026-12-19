@@ -1,0 +1,24 @@
+-- #2390: the value is the receiver of a method that does not change it.
+object Res {
+    var n: Int
+    init(i: Int) { self.n = i }
+    drop { println("drop {self.n}") }
+}
+object Holder {
+    var r: Res
+    var k: Int
+    init(i: Int) {
+        self.r = Res(i)
+        self.k = i
+    }
+    readonly func read(f: func() -> Void) -> Int {
+        f()
+        return self.r.n
+    }
+}
+func main() {
+    var h = Holder(1)
+    println("before")
+    println("{h.read(func() { h.r = Res(2) })}")
+    println("not reached")
+}

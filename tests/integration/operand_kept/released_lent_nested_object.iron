@@ -1,0 +1,37 @@
+-- #2390: the part lies two objects deep, and the object between is
+-- assigned.
+object Res {
+    var n: Int
+    init(i: Int) { self.n = i }
+    drop { println("drop {self.n}") }
+}
+object Holder {
+    var r: Res
+    var k: Int
+    init(i: Int) {
+        self.r = Res(i)
+        self.k = i
+    }
+}
+func read(h: Holder, f: func() -> Void) -> Int {
+    f()
+    return h.r.n
+}
+object Outer {
+    var h: Holder
+    var z: Int
+    init(i: Int) {
+        self.h = Holder(i)
+        self.z = i
+    }
+}
+func ro(o: Outer, f: func() -> Void) -> Int {
+    f()
+    return o.h.r.n
+}
+func main() {
+    var o = Outer(1)
+    println("before")
+    println("{ro(o, func() { o.h = Holder(2) })}")
+    println("not reached")
+}

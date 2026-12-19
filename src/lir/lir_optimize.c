@@ -1376,6 +1376,8 @@ static LirRecvLoadEntry *lir_collect_receiver_loads(IronLIR_Func *fn) {
                      (strcmp(fn->value_table[in->call.func_ptr]->func_ref.func_name,
                              "$match_hold") == 0 ||
                       strcmp(fn->value_table[in->call.func_ptr]->func_ref.func_name,
+                             "$lent_guard") == 0 ||
+                      strcmp(fn->value_table[in->call.func_ptr]->func_ref.func_name,
                              "$match_moved") == 0))
                 /* The hold of a match subject names the place the subject
                  * was read from (#1994), and an element that is replaced
@@ -7730,8 +7732,14 @@ static const char *iter_pin_glue(IronLIR_Func *fn, IronLIR_Instr *in) {
     if (in->kind != IRON_LIR_CALL || in->call.func_decl) return NULL;
     /* `$lent_pin(slot, value)` yields the value the operation is given
      * (#2088, iron_lir_hold_yields). */
-    if (in->call.arg_count != 1 && !iron_lir_hold_yields(fn, in)) return NULL;
     const char *n = call_callee_name(fn, in);
+    /* The guard on the bytes a lent value lies in, `$lent_guard(place,
+     * key)`, and its end, `$lent_unguard(key)` (#2390): it takes and gives
+     * back nothing, and is removed where nothing in between changes a
+     * place that is not the function's own. */
+    if (n && in->call.arg_count == 2 && !in->type && strcmp(n, "$lent_guard") == 0) return n;
+    if (n && in->call.arg_count == 1 && strcmp(n, "$lent_unguard") == 0) return n;
+    if (in->call.arg_count != 1 && !iron_lir_hold_yields(fn, in)) return NULL;
     if (n && (strcmp(n, "$iter_pin") == 0 || strcmp(n, "$iter_unpin") == 0 ||
               strcmp(n, "$hold_pin") == 0 || strcmp(n, "$hold_unpin") == 0 ||
               strcmp(n, "$lent_pin") == 0 || strcmp(n, "$lent_unpin") == 0 ||
@@ -7928,15 +7936,18 @@ static void prune_iter_pins(IronLIR_Module *module) {
                 bool map_pin = !g && hash_pin_call(fn, pin, "__hash.pin");
                 if (!map_pin &&
                     (!g || (strcmp(g, "$iter_pin") != 0 && strcmp(g, "$hold_pin") != 0 &&
-                            strcmp(g, "$lent_pin") != 0 && strcmp(g, "$lent_pin_round") != 0))) continue;
+                            strcmp(g, "$lent_pin") != 0 && strcmp(g, "$lent_pin_round") != 0 &&
+                            strcmp(g, "$lent_guard") != 0))) continue;
+                bool guard = !map_pin && strcmp(g, "$lent_guard") == 0;
                 bool held = map_pin || g[1] != 'i';
                 const char *unpin_name = map_pin ? "iron_list_iter_unpin"
+                                         : guard ? "$lent_unguard"
                                          : g[1] == 'i' ? "$iter_unpin"
                                          : g[1] == 'h' ? "$hold_unpin"
                                          : strcmp(g, "$lent_pin") == 0 ? "$lent_unpin" : "$lent_unpin_round";
                 if (!summaries) summaries = iron_lir_compute_func_summaries(module);
                 if (held && !shared) shared = iron_lir_shared_change_compute(module);
-                IronLIR_ValueId list = map_pin ? pin->id : pin->call.args[0];
+                IronLIR_ValueId list = map_pin ? pin->id : pin->call.args[guard ? 1 : 0];
                 /* The keep of a value that owns a `Box` yields the bytes
                  * the operation reads (#2319). */
                 bool by_copy = false;
@@ -7947,6 +7958,12 @@ static void prune_iter_pins(IronLIR_Module *module) {
                     copy_root = lent_place_root(fn, pin->call.args[1]);
                     if (!writes) writes = iron_lir_shared_write_compute(module);
                 }
+                /* (A guard, #2390, answers the release of a part whose
+                 * release runs code: the drop of a value that is not a
+                 * local's, a `drop` block, a take(), a list changed by the
+                 * runtime are each a change of a place that is not the
+                 * function's own, the fact that removes the pin of a held
+                 * list.) */
                 /* The region: everything reachable from the pin up to an
                  * unpin of the same list. */
                 bool may = false;

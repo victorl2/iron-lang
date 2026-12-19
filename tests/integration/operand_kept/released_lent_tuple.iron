@@ -1,0 +1,17 @@
+-- #2390: a tuple that holds an object with a `drop` block.
+object Res {
+    var n: Int
+    init(i: Int) { self.n = i }
+    drop { println("drop {self.n}") }
+}
+func rt(t: (Res, Int), f: func() -> Void) -> Int {
+    f()
+    val (r, k) = t
+    return r.n + k
+}
+func main() {
+    var t = (Res(1), 5)
+    println("before")
+    println("{rt(t, func() { t = (Res(2), 6) })}")
+    println("not reached")
+}

@@ -1,0 +1,25 @@
+-- #2390: the whole object that holds the part is assigned under the
+-- callee, which drops the part.
+object Res {
+    var n: Int
+    init(i: Int) { self.n = i }
+    drop { println("drop {self.n}") }
+}
+object Holder {
+    var r: Res
+    var k: Int
+    init(i: Int) {
+        self.r = Res(i)
+        self.k = i
+    }
+}
+func read(h: Holder, f: func() -> Void) -> Int {
+    f()
+    return h.r.n
+}
+func main() {
+    var h = Holder(1)
+    println("before")
+    println("{read(h, func() { h = Holder(2) })}")
+    println("not reached")
+}

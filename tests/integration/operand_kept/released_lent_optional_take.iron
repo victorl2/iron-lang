@@ -1,0 +1,24 @@
+-- #2390: a `nocopy` object in an optional field of the lent object is
+-- moved out with take(): the program stops with the panic of a take() of
+-- a value in use.
+nocopy object Token {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func read() -> Int { return self.n }
+    drop { println("drop {self.n}") }
+}
+object OH {
+    var t: Token?
+    init(i: Int) { self.t = Token(i) }
+}
+func ro(h: OH, f: func() -> Void) -> Int {
+    f()
+    if h.t != null { return h.t.read() }
+    return -1
+}
+func main() {
+    var h = OH(1)
+    println("before")
+    println("{ro(h, func() { val x = h.t.take() })}")
+    println("not reached")
+}

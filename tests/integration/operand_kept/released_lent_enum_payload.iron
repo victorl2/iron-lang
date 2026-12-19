@@ -1,0 +1,22 @@
+-- #2390: an enum whose payload is a `nocopy` object, lent by value and
+-- assigned under the callee.
+nocopy object Token {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func read() -> Int { return self.n }
+    drop { println("drop {self.n}") }
+}
+enum Slot { Empty, Full(Token) }
+func rs(s: Slot, f: func() -> Void) -> Int {
+    f()
+    match s {
+        Slot.Full(t) -> { return t.read() }
+        Slot.Empty -> { return -1 }
+    }
+}
+func main() {
+    var s = Slot.Full(Token(1))
+    println("before")
+    println("{rs(s, func() { s = Slot.Empty })}")
+    println("not reached")
+}

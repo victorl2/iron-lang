@@ -1,0 +1,28 @@
+-- #2390: an object that owns nothing to retain or pin holds an object
+-- with a `drop` block and is lent by value. A function value the callee
+-- runs replaces that part in the caller's variable: the callee would go
+-- on reading the bytes of a part whose `drop` block has run, so the
+-- program stops before it runs.
+object Res {
+    var n: Int
+    init(i: Int) { self.n = i }
+    drop { println("drop {self.n}") }
+}
+object Holder {
+    var r: Res
+    var k: Int
+    init(i: Int) {
+        self.r = Res(i)
+        self.k = i
+    }
+}
+func read(h: Holder, f: func() -> Void) -> Int {
+    f()
+    return h.r.n
+}
+func main() {
+    var h = Holder(1)
+    println("before")
+    println("{read(h, func() { h.r = Res(2) })}")
+    println("not reached")
+}

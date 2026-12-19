@@ -1,0 +1,21 @@
+-- #2390: the part is in an optional field, which is set to null.
+object Res {
+    var n: Int
+    init(i: Int) { self.n = i }
+    drop { println("drop {self.n}") }
+}
+object OH {
+    var r: Res?
+    init(i: Int) { self.r = Res(i) }
+}
+func ro(h: OH, f: func() -> Void) -> Int {
+    f()
+    if h.r != null { return h.r.n }
+    return -1
+}
+func main() {
+    var h = OH(1)
+    println("before")
+    println("{ro(h, func() { h.r = null })}")
+    println("not reached")
+}
