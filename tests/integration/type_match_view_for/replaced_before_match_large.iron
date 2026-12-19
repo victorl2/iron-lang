@@ -1,0 +1,76 @@
+-- #2493: as replaced_before_match.iron, for an implementor that owns a
+-- list and is kept in the column of its type; the function that replaces
+-- the element also changes the new element where it is (before, the arm
+-- read other bytes as the list and the program ended with a segmentation
+-- fault).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape {
+    readonly func label() -> String
+    func rename(i: Int)
+    func grow(n: Int)
+}
+object Square impl Shape {
+    var tag: String
+    var pts: [Int]
+    var s: Int
+    var a: Int
+    var b: Int
+    var c: Int
+    var d: Int
+    var e: Int
+    var f: Int
+    var g: Int
+    var h: Int
+    init(s: Int) {
+        self.tag = name(s)
+        self.pts = [s, s + 1, s + 2]
+        self.s = s
+        self.a = 1
+        self.b = 2
+        self.c = 3
+        self.d = 4
+        self.e = 5
+        self.f = 6
+        self.g = 7
+        self.h = 8
+    }
+    readonly func label() -> String { return self.tag }
+    func rename(i: Int) { self.tag = name(i) }
+    func grow(n: Int) {
+        var k = 0
+        while k < n {
+            self.pts.push(k)
+            k += 1
+        }
+    }
+}
+object Dot impl Shape {
+    var tag: String
+    init(s: Int) { self.tag = name(s) }
+    readonly func label() -> String { return self.tag }
+    func rename(i: Int) { self.tag = name(i) }
+    func grow(n: Int) { self.tag = name(n) }
+}
+var xs: [Shape] = [Square(1), Dot(2), Square(3), Dot(4)]
+func g(i: Int) -> Int {
+    xs[i] = Dot(5)
+    xs[i].rename(300 + i)
+    xs[i].grow(20)
+    return i
+}
+func main() {
+    var i = 0
+    for x in xs {
+        g(i)
+        match x {
+            Square(q) -> {
+                println("sq {q.tag} {q.pts.sum()} {q.s}")
+                g(i)
+                println("sq {q.tag} {q.pts.len()} {q.s}")
+            }
+            else -> { println("other {x.label()}") }
+        }
+        i += 1
+    }
+    for x in xs { println(x.label()) }
+}

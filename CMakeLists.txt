@@ -3878,6 +3878,20 @@ if(Python3_EXECUTABLE)
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             ENVIRONMENT "PF_BORROW_AREAS=typefor;PF_BORROW_MEMCHECK=1")
     endif()
+    # The same arm over a list of interface values whose round replaces its
+    # own element once before the match starts (#2493): the arm, which
+    # replaces it again, reads the value the round started with, for an
+    # implementor that lies in the interface value and for one kept in the
+    # column of its type. Seeds of their own.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME prog_fuzz_borrow_typeearly
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+                borrow $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_typeearly 1 120 -j4
+                --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_typeearly_runtime)
+        set_tests_properties(prog_fuzz_borrow_typeearly PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            ENVIRONMENT "PF_BORROW_AREAS=typeearly;PF_BORROW_MEMCHECK=1")
+    endif()
     # A checked pointer made from the binding of such an arm (#2024): made
     # before or after the subject is replaced, read in the arm, by a
     # function it is handed to, in a loop, after the arm; the subject

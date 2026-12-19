@@ -1,0 +1,52 @@
+-- #2493: as replaced_before_match.iron, for implementors that own
+-- nothing, one of them kept in the column of its type: the arm reads the
+-- value the round started with (before, the program ended with a
+-- segmentation fault).
+interface Shape { readonly func label() -> Int }
+object Square impl Shape {
+    val side: Int
+    readonly func label() -> Int { return self.side }
+}
+object Dot impl Shape {
+    val x: Int
+    readonly func label() -> Int { return self.x }
+}
+object Wide impl Shape {
+    val r: Int
+    val a: Int
+    val b: Int
+    val c: Int
+    val d: Int
+    val e: Int
+    val f: Int
+    val g: Int
+    val h: Int
+    val i: Int
+    val j: Int
+    val k: Int
+    readonly func label() -> Int { return self.r + self.k }
+}
+func wide(r: Int) -> Wide { return Wide(r, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11) }
+var xs: [Shape] = [Square(1), Dot(2), wide(3), Square(4)]
+func g(i: Int) { if i % 2 == 0 { xs[i] = Dot(1000 + i) } else { xs[i] = wide(2000 + i) } }
+func main() {
+    var i = 0
+    for x in xs {
+        g(i)
+        match x {
+            Square(q) -> {
+                println("square {q.side}")
+                g(i)
+                println("square {q.side}")
+            }
+            Wide(w) -> {
+                println("wide {w.r} {w.k}")
+                g(i)
+                println("wide {w.r} {w.k}")
+            }
+            else -> { println("other {x.label()}") }
+        }
+        i += 1
+    }
+    for x in xs { println("{x.label()}") }
+}

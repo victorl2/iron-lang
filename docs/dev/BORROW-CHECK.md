@@ -6149,7 +6149,8 @@ operands, `$match_view(variable, element)` (`type_view_for_element` in
 
     T *_vN = &x;
     iron_match_hold(<place of the element>, &_vN);            /* an element with an address */
-    iron_match_hold_view(&list._order[i], &_vN, _vN, sizeof(T), &_vN_vg);   /* a list of interface values */
+    /* a list of interface values: nothing where the round keeps the variable, else */
+    iron_match_hold_view(&list._order[i], &_vN, _vN, sizeof(T), &_vN_vg);
 
 The element is named by the loop's own values (`ForVarElement`: the list
 value the loop took when it started and its counter), and there are two
@@ -6169,15 +6170,46 @@ forms, by whether the element has an address:
   copy of its own, so the place is the storage the loop's list names,
   where reading that again only reads (`match_place_reads_only`);
 - a list of interface values has no one address for an element (each
-  implementor has its column), so its hold is by the element's entry in
-  the order of the list (`&list._order[i]`) and it is a view that moves:
-  `Iron_SplitList_<I>_set` parks by that entry, hands the element over as
-  an interface value that owns it, and the pointer of the arm follows it
-  there. The text is generated for an interface whose elements are lent
-  or viewed this way (`iface_elem_viewed`, `note_viewed_element` in
-  `emit_split.c`), and the order index is kept for it. An entry of the
+  implementor has its column). Where the program assigns an element of a
+  list of that interface, the loop keeps the variable for the round
+  (`$round_hold`, #2218, below): an assignment of the element parks the
+  value the round started with until the round ends, which is after the
+  arm, and the variable goes on naming it. There the arm reads the
+  variable and holds nothing of its own (`emit_view_left_to_round` in
+  `emit_c.c`: the pointer is set, the end of the view ends the pointers
+  made from it), and the pointer of the arm never moves.
+
+  Until #2493 the arm took a hold of its own in that case too, by the
+  element's entry in the order of the list
+  (`iron_match_hold_view(&list._order[i], ...)`), and its pointer
+  followed the value there when the element was assigned. A hold by the
+  entry is a hold of whatever the entry has when the hold is taken. A
+  round that had already replaced its own element
+  (`chg(i); match x { Square(q) -> { chg(i); q.tag } }`) entered the arm
+  for the value it started with, which was parked, while the entry held
+  the new value, of another implementor: the second replacement parked
+  that one for the arm and moved the arm's pointer to it, and the binding
+  read a `Dot` as a `Square` (a wrong value, or a segmentation fault where
+  the layouts differ; the same for a second `match x` started inside the
+  arm after the element was replaced, for a replacement by the same
+  implementor, and for implementors that own nothing). The fact the arm
+  needed, that the element is still the value the variable copied, is
+  the one the hold of the round has, and a round that keeps its variable
+  makes the arm's hold unnecessary.
+
+  Where no code of the build assigns such an element the round holds
+  nothing (there is no `Iron_SplitList_<I>_set` to hold against), and
+  only a library can replace the element. There the arm keeps the hold
+  by the entry it had: the library's `_set` parks for it, hands the
+  element over as an interface value that owns it, and the pointer of
+  the arm follows it there (`iface_elem_viewed`, `note_viewed_element`
+  in `emit_split.c`; the order index is kept for it). An entry of the
   order does not move while the loop's pin is held, which is what makes
-  following sound here.
+  following sound. The library case of `type_match_view_for_memcheck.sh`
+  holds both: a program that assigns nothing runs clean with the hold by
+  the entry, and one that assigns too is left to its round (before, it
+  read the element the library put there as the matched type and ended
+  with a segmentation fault).
 
 The read of the element that names the place is not emitted
 (`emit_note_view_places`): it would copy the element, and for an array of
@@ -6204,8 +6236,8 @@ What this does not reach, each accepted by a default build as before:
 - the variable itself read after the element was replaced
   (`chg(); println(x.area())`, or a second `match x` under the first)
   when no arm holds the element at that point: an arm whose binding is
-  not read holds nothing, and for a list of interface values only the
-  binding of the arm follows the value (#2136);
+  not read holds nothing (#2136; not so for a list of interface values,
+  whose round keeps the variable, #2218);
 - a later round of a loop over an array of fixed size, which reads its
   element out of the copy the loop took when it started (#2136);
 - a method of the element that replaces a part of it in place, called
@@ -6213,12 +6245,19 @@ What this does not reach, each accepted by a default build as before:
 - a library that assigns an element of a list of interface values the
   program views: the two are separate builds and the library's
   `Iron_SplitList_<I>_set` has no parking text unless the library itself
-  views or lends such an element (read from the generator, not tested).
+  views, holds or lends such an element (read from the generator; the
+  library of the test has a loop of its own that does).
 
-A pointer made from the binding follows the rule of the next paragraph:
-made while the view is at the variable it ends when the element is parked
-or the arm ends, whichever is first. (For an element with an address the
-variable is never left, so that pointer is good until the arm ends.)
+A pointer made from the binding follows the rule of the next paragraph
+where the view moves (the hold by the entry, in a build that assigns no
+element): made while the view is at the variable it ends when the element
+is parked or the arm ends, whichever is first. Where the variable is
+never left (an element with an address, and a list of interface values
+whose round keeps the variable) the pointer is a pointer to the variable
+and is good until the arm ends, also after the element was replaced
+(`runs_for_variable_made_before.iron`; until #2493 a pointer made from the
+binding of an arm over a list of interface values always ended when the
+element was parked).
 Before, such a pointer read after the arm read the variable, which lives for the round; it now stops with
 "stale pointer dereference" (`stops_for_variable_after_the_arm.iron`).
 With the checker on that read is `E0376` as before: the binding is the
@@ -6228,13 +6267,21 @@ Cost: see the pull request of #2192 for the instruction counts. An arm
 that keeps its view pays the two short critical sections of the pin lock
 named below, once for each round that enters the arm.
 
-Evidence: `tests/integration/type_match_view_for/` (14 programs; 12 read
-freed memory before, one reads plain numbers, one is a loop over a view),
+Evidence: `tests/integration/type_match_view_for/` (20 programs; 12 read
+freed memory before #2192, one reads plain numbers, one is a loop over a
+view, and the six `replaced_before_*` programs are those of #2493: with
+the compiler before it four print the values of the element that
+replaced the round's and two end with a segmentation fault),
 run in the default, release, debug and unoptimized builds under valgrind
 with leak checking by `type_match_view_for_memcheck.sh`, which also
-requires that `type_match_view_for_quiet.iron` holds no view; the
+requires that `type_match_view_for_quiet.iron` holds no view, that no
+arm of these programs holds an element by its entry in the order of a
+list, and runs the library case named above; the
 generated test's `typefor` area (`prog_fuzz_borrow_typefor`, seeds of its
-own, run under valgrind).
+own, run under valgrind) and its `typeearly` area
+(`prog_fuzz_borrow_typeearly`, #2493: the round replaces its element once
+before the match starts; of its 120 programs 102 read the wrong element
+with the compiler before the change).
 
 **The variable itself, over a list of interface values (#2218).** An
 implementor too large to lie in the interface value is kept in its column
@@ -6359,6 +6406,17 @@ names the round):
   `for_round_iface/inplace_under_method.iron` has both layouts in one
   list: the round of the small implementor showed `1044` where the
   number was `2044`, as the round of the large one showed all along.
+- An interface none of whose implementors owns anything has nothing to
+  keep alive, and its hold was not written out (`iface_needs_glue`). The
+  hold is also what the end of the method goes by, and what holds the
+  round to the value it started with once the element is assigned: a
+  hold that was told of its variable (three operands) is written out for
+  such an interface too, and its end frees the parked bytes without a
+  drop (#2516). Before, `for x in xs { bump(i); x.n }` read the number
+  the round started with when `Shape` had only implementors of plain
+  numbers and no arm of a type match in the program viewed it (an arm
+  that does marks the interface viewed, which gives it drop glue), and
+  the number the method left otherwise.
 
 - While such a method runs the copy still names what the element owned
   when the round started, and only code that was handed the variable can
@@ -6391,7 +6449,9 @@ Not reached:
   program loops over: the two are separate builds, the program takes its
   copy only when its own code assigns such an element, and the library's
   `Iron_SplitList_<I>_set` parks nothing for a round it does not see
-  (read from the generator, not tested; the same limit as for the arm).
+  (the same limit as for the arm). A library function that changes the
+  element in place does not give the round its element again either;
+  both read freed memory, #2546.
 
 Evidence: `tests/integration/for_round_iface/` (25 programs) in four
 builds under valgrind with leak checking, by
@@ -6401,11 +6461,12 @@ refresh.
 `tests/integration/for_round_iface_handed/` (34 programs, #2328) in the
 same four builds under valgrind, by `for_round_iface_handed_memcheck.sh`:
 12 read the value as it was at the call and 22 stop at the change.
-`tests/integration/for_round_iface_inline/` (12 programs, #2327) in the
+`tests/integration/for_round_iface_inline/` (14 programs, #2327) in the
 same four builds under valgrind, by `for_round_iface_inline_memcheck.sh`:
 11 read freed memory before, each reads what the method left; the script
 also requires that the hold is told of the variable and that the known
-gap still reads freed memory.
+gap still reads freed memory. The two `owns_nothing*` programs are those
+of the paragraph on an interface that owns nothing (#2516).
 `tests/integration/for_round_iface_under_method/` (18 programs, #2473) in
 the same four builds under valgrind, by
 `for_round_iface_under_method_memcheck.sh`: 15 were accepted in the

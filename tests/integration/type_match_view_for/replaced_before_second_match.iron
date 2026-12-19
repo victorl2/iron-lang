@@ -1,0 +1,37 @@
+-- #2493: the arm replaces the element of its round and then starts a
+-- second type match on the variable, whose arm replaces the element again:
+-- both arms read the value the round started with (before, the fourth line
+-- read the Dot as a Square).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape { readonly func label() -> String }
+object Square impl Shape {
+    var tag: String
+    init(s: Int) { self.tag = name(s) }
+    readonly func label() -> String { return self.tag }
+}
+object Dot impl Shape {
+    var tag: String
+    init(s: Int) { self.tag = name(s) }
+    readonly func label() -> String { return self.tag }
+}
+var xs: [Shape] = [Square(1), Dot(2)]
+func g(i: Int) { xs[i] = Dot(1000 + i) }
+func main() {
+    var i = 0
+    for x in xs {
+        match x {
+            Square(q) -> {
+                println("sq {q.tag}")
+                g(i)
+                println("sq {q.tag}")
+                match x {
+                    Square(r) -> { println("in {r.tag}")  g(i)  println("in {r.tag}") }
+                    else -> { println("in other") }
+                }
+                println("sq {q.tag}")
+            }
+            else -> { println("other {x.label()}") }
+        }
+        i += 1
+    }
+}

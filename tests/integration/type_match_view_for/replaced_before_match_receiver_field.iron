@@ -1,0 +1,39 @@
+-- #2493: as replaced_before_match.iron, for a list in a field of the
+-- receiver that a method replaces an element of; the implementor the arm
+-- names owns a list.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape { readonly func label() -> String }
+object Square impl Shape {
+    val tag: String
+    val pts: [Int]
+    readonly func label() -> String { return self.tag }
+}
+object Dot impl Shape {
+    val tag: String
+    readonly func label() -> String { return self.tag }
+}
+object Bag {
+    var items: [Shape]
+    init() { self.items = [Square(name(1), [1, 2, 3]), Dot(name(2)), Square(name(3), [3, 4, 5])] }
+    func put(i: Int) { self.items[i] = Dot(name(1000 + i)) }
+    func scene() {
+        var i = 0
+        for x in self.items {
+            self.put(i)
+            match x {
+                Square(q) -> {
+                    println("sq {q.tag} {q.pts.sum()}")
+                    self.put(i)
+                    println("sq {q.tag} {q.pts.sum()}")
+                }
+                else -> { println("other {x.label()}") }
+            }
+            i += 1
+        }
+        for x in self.items { println(x.label()) }
+    }
+}
+func main() {
+    var b = Bag()
+    b.scene()
+}

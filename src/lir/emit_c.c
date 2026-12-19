@@ -2756,6 +2756,54 @@ static void emit_note_round_keys(EmitCtx *ctx, IronLIR_Func *fn) {
     }
 }
 
+/* The `$round_hold(element, key[, variable])` call of `fn` whose key is
+ * `key` (#2218), or NULL. */
+static IronLIR_Instr *emit_round_hold_of_key(IronLIR_Func *fn, IronLIR_ValueId key) {
+    for (int bi = 0; bi < fn->block_count; bi++) {
+        IronLIR_Block *blk = fn->blocks[bi];
+        for (int ii = 0; ii < blk->instr_count; ii++) {
+            IronLIR_Instr *in = blk->instrs[ii];
+            if (in->kind != IRON_LIR_CALL || in->call.func_decl || in->call.arg_count < 2 ||
+                in->call.args[1] != key)
+                continue;
+            IronLIR_Instr *ref = emit_def_instr(fn, in->call.func_ptr);
+            if (ref && ref->kind == IRON_LIR_FUNC_REF && ref->func_ref.func_name &&
+                strcmp(ref->func_ref.func_name, "$round_hold") == 0)
+                return in;
+        }
+    }
+    return NULL;
+}
+
+/* Whether the view `view` (`$match_view(variable, element)`, #2192) of a
+ * `for` variable over a list of interface values is left to the round of
+ * its loop (#2493): the arm reads the variable and holds nothing.
+ *
+ * Such a loop keeps its variable for the round where the program assigns
+ * an element of a list of that interface (`$round_hold`, #2218): the value
+ * the round started with is parked when its element is assigned and lives
+ * until the round ends, which is after the arm, and the variable goes on
+ * naming it. A hold of the arm's own could only go by the element's entry
+ * in the order of the list, and that is a hold of whatever the entry has
+ * when the arm starts: once the round replaced its own element it is
+ * another value, of another implementor, and a view that followed it
+ * there read it as the type the arm matched.
+ *
+ * Where no code of this build assigns such an element the round holds
+ * nothing (emit_iface_elements_assigned), and only a library can replace
+ * the element: the arm keeps the hold it had, by the entry, which the
+ * library's Iron_SplitList_<I>_set parks for. */
+static bool emit_view_left_to_round(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_Instr *view) {
+    if (!view || view->kind != IRON_LIR_CALL || view->call.arg_count != 2) return false;
+    IronLIR_Instr *el = emit_def_instr(fn, view->call.args[1]);
+    if (!el || el->kind != IRON_LIR_GET_INDEX) return false;
+    Iron_Type *lt = emit_get_value_type(fn, el->index.array);
+    if (!emit_type_is_split_list(lt) || !lt->array.elem ||
+        lt->array.elem->kind != IRON_TYPE_INTERFACE || !lt->array.elem->interface.decl)
+        return false;
+    return emit_iface_elements_assigned(ctx, emit_type_to_c(lt->array.elem, ctx));
+}
+
 /* Whether the pointer `ptr` of a type match view is set by `$match_alias`:
  * the view of a `for` variable whose arm releases nothing. */
 static bool emit_view_is_alias(IronLIR_Func *fn, IronLIR_ValueId ptr) {
@@ -7630,8 +7678,23 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 /* No code assigns an element of such a list: nothing to
                  * hold against. */
                 if (!emit_iface_elements_assigned(ctx, kc)) break;
-                if (!iface_needs_glue(ctx, kt, false)) break;
-                emit_ensure_iface_glue(ctx, kt, true);
+                /* An interface none of whose implementors owns anything
+                 * has nothing to keep alive. Its hold is still what tells
+                 * the end of a method that changed the element where it
+                 * is which rounds read the element (IRON_ROUND_REFRESH),
+                 * and what tells an assignment of the element that the
+                 * round goes on reading the value it started with: a hold
+                 * that was told of its variable is written out for such
+                 * an interface too (#2516; before, the variable read what
+                 * the method left only when some arm of a type match in
+                 * the program viewed the interface, which gives it
+                 * glue). */
+                bool glue = iface_needs_glue(ctx, kt, false);
+                if (!glue) {
+                    IronLIR_Instr *hc = hold ? instr : emit_round_hold_of_key(fn, ka);
+                    if (!hc || hc->call.arg_count != 3) break;
+                }
+                if (glue) emit_ensure_iface_glue(ctx, kt, true);
                 emit_indent(sb, ind);
                 if (hold) {
                     /* The hold is told of the round's copy of an
@@ -7680,9 +7743,14 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 } else {
                     iron_strbuf_appendf(sb, "{ void *_mp = iron_match_unhold((const void *)");
                     emit_receiver_addr(sb, fn, ctx, ka, ctx->current_block_id);
-                    iron_strbuf_appendf(sb, "); if (_mp) { %s_drop((%s *)_mp); "
-                                            "iron_match_parked_free(_mp, _Alignof(%s)); } }\n",
-                                        kc, kc, kc);
+                    if (glue)
+                        iron_strbuf_appendf(sb, "); if (_mp) { %s_drop((%s *)_mp); "
+                                                "iron_match_parked_free(_mp, _Alignof(%s)); } }\n",
+                                            kc, kc, kc);
+                    else
+                        /* the parked value owns nothing */
+                        iron_strbuf_appendf(sb, "); if (_mp) iron_match_parked_free(_mp, _Alignof(%s)); }\n",
+                                            kc);
                 }
                 break;
             }
@@ -7951,10 +8019,12 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                  * release, and the arm never reads it.
                  *
                  * A list of interface values keeps its elements by
-                 * implementor, and the variable of a large implementor
-                 * points into that column: the view is held by the
-                 * element's entry in the order of the list, which the pin
-                 * of the loop keeps where it is, and goes to the value
+                 * implementor and has no address to hold. Where the round
+                 * of the loop keeps the variable the arm reads it and
+                 * holds nothing (emit_view_left_to_round, #2493).
+                 * Otherwise the view is held by the element's entry in
+                 * the order of the list, which the pin of the loop keeps
+                 * where it is, and goes to the value
                  * Iron_SplitList_<I>_set hands over when it parks. */
                 Iron_Type *vt = emit_type_view_type(fn, instr->id);
                 IronLIR_Instr *el = emit_def_instr(fn, instr->call.args[1]);
@@ -7972,6 +8042,10 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
                 iron_strbuf_appendf(sb, ";\n");
                 emit_indent(sb, ind);
+                if (emit_view_left_to_round(ctx, fn, instr)) {
+                    iron_strbuf_appendf(sb, "/* the round keeps the variable */\n");
+                    break;
+                }
                 bool split = emit_type_is_split_list(emit_get_value_type(fn, el->index.array));
                 if (!split) {
                     iron_strbuf_appendf(sb, "iron_match_hold((const void *)");
@@ -8042,6 +8116,14 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                  * address parks the interface value alone, also where the
                  * element is an optional of one. */
                 IronLIR_Instr *vcall = emit_def_instr(fn, pv);
+                /* A view that was left to the round of its loop holds
+                 * nothing (#2493): only the pointers made from it end. */
+                if (emit_view_left_to_round(ctx, fn, vcall)) {
+                    emit_indent(sb, ind);
+                    iron_strbuf_appendf(sb, "if (%s_vg) iron_match_view_gen_end(&%s_vg);\n",
+                                        emit_vname(pv), emit_vname(pv));
+                    break;
+                }
                 IronLIR_Instr *vel = vcall && vcall->kind == IRON_LIR_CALL && vcall->call.arg_count == 2
                                      ? emit_def_instr(fn, vcall->call.args[1]) : NULL;
                 if (vel && vel->kind == IRON_LIR_GET_INDEX && vt->kind == IRON_TYPE_NULLABLE &&

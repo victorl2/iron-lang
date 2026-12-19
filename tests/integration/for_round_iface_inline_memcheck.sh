@@ -17,7 +17,9 @@
 #       variable reads what the method left, in the default mode, with
 #       --release, --debug and --no-optimize, without a memory error or a
 #       leak. A default build accepts each; with --borrow-check=on each is
-#       E0377.
+#       E0377. owns_nothing*.iron: no implementor owns anything, and the
+#       hold is written out all the same, since it is what the end of the
+#       method goes by (#2516).
 #   for_round_iface_inline_gaps/*.iron    what this does not reach, pinned:
 #       accepted in every mode, reads freed memory. A fixture that runs
 #       clean has been closed and moves to the directory above.
@@ -58,7 +60,7 @@ for f in "${TESTS}"/integration/for_round_iface_inline/*.iron; do
         fail "no method gives the round its element again: ${f}"
     read_again=$((read_again + 1))
 done
-[ "${read_again}" -ge 12 ] || fail "only ${read_again} fixtures found"
+[ "${read_again}" -ge 14 ] || fail "only ${read_again} fixtures found"
 
 gaps=0
 for f in "${TESTS}"/integration/for_round_iface_inline_gaps/*.iron; do

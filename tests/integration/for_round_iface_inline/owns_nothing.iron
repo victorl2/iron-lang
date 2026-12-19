@@ -1,0 +1,43 @@
+-- #2516: no implementor of the interface owns anything, so the hold of the
+-- round has nothing to keep alive. It is still what gives the round its
+-- element again when a method changed it where it is: the variable reads
+-- what the method left. Before, the loop printed the numbers the round
+-- started with (1002, -2, 3006): the hold was written out for such an
+-- interface only when some arm of a type match in the program viewed it.
+interface Shape {
+    readonly func label() -> Int
+    func grow(n: Int)
+}
+object Sq impl Shape {
+    var s: Int
+    var l: Int
+    init(s: Int) {
+        self.s = s
+        self.l = s * 2
+    }
+    readonly func label() -> Int { return self.s * 1000 + self.l }
+    func grow(n: Int) { self.l += n }
+}
+object Dot impl Shape {
+    var s: Int
+    init(s: Int) { self.s = s }
+    readonly func label() -> Int { return 0 - self.s }
+    func grow(n: Int) { self.s += n }
+}
+var xs: [Shape] = [Sq(1), Dot(2), Sq(3)]
+func put(i: Int) { xs[i] = Dot(100 + i) }
+func grow_x(i: Int) { xs[i].grow(30) }
+func main() {
+    var i = 0
+    for x in xs {
+        grow_x(i)
+        println("x {x.label()}")
+        if i == 1 {
+            put(i)
+            grow_x(i)
+            println("x {x.label()}")
+        }
+        i += 1
+    }
+    for x in xs { println("{x.label()}") }
+}
