@@ -7,7 +7,8 @@
 # The subject is copied for the match, as it is for `match xs[i]`.
 #   type_match_get/*.iron   the list is a local, a parameter, a global, a
 #       field of the receiver or of an element of another list, what a map
-#       lends, an element of a list of lists or an array of fixed size; the
+#       lends, an element of a list of lists or an array of fixed size (a
+#       list that is the result of a call is read in place); the
 #       arms replace the element or empty the list (an assignment, clear,
 #       a function they call) and read the value they matched afterwards,
 #       or leave by return, break or continue. Every mode accepts each.
@@ -45,5 +46,5 @@ for f in "${TESTS}"/integration/type_match_get/*.iron; do
     done
     count=$((count + 1))
 done
-[ "${count}" -ge 16 ] || fail "only ${count} fixtures found"
+[ "${count}" -ge 17 ] || fail "only ${count} fixtures found"
 echo "type_match_get_memcheck OK (${count} programs)"
