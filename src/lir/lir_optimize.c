@@ -7876,6 +7876,7 @@ static bool iter_instr_may_change_list(IronLIR_Module *module, IronLIR_Func *fn,
          * a bounded vector and of its rounds (#2398). */
         if (cname && !in->call.func_decl && strncmp(cname, "$loop_guard", 11) == 0) return false;
         if (cname && !in->call.func_decl && strcmp(cname, "$loop_unguard") == 0) return false;
+        if (cname && !in->call.func_decl && strcmp(cname, "$match_released") == 0) return false;
         IronLIR_Func *cf = gencheck_find_func(module, cname);
         if (!cf || cf->is_extern || cf->block_count == 0) {
             /* Printing changes no list; every other runtime function, glue

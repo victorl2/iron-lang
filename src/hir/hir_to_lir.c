@@ -9820,6 +9820,9 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
             if (el_old != IRON_LIR_VALUE_INVALID) {
                 if (el_rc) emit_rc_release_for_type(ctx, el_t, el_old, span);
                 else       emit_drop_glue_call(ctx, el_old, span);
+                /* The copy is released: the guards of rounds that followed
+                 * the element to it end (`$match_released`, #2398). */
+                if (!el_rc && round_drop_part(ctx, el_t, 0)) emit_hold_pin(ctx, "$match_released", el_old, span);
             }
         } else if (ctx->diags) {
             /* The type checker rejects every other target (E0389); never
@@ -9995,14 +9998,16 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
          * is read out of are pinned for it, so a computed index on the
          * way is evaluated once, here, as for the subject of a match
          * (match_subject_index_once): the array as it is lowered names
-         * the same place when its lists are read again. Not the loop a
-         * list stage is lowered to (#2266). */
+         * the same place when its lists are read again. The loop a list
+         * stage is lowered to (#2266) is such a loop as well: the stage
+         * keeps what the array owns by a count, which an object with a
+         * `drop` block is not. */
         bool stage_loop = ctx->stage_operand && ctx->stage_operand->kind == IRON_HIR_EXPR_IDENT &&
                           ctx->stage_operand->ident.var_id == stmt->for_loop.var_id;
         IronHIR_Expr *guard_lists[8];
         int guard_list_count = 0;
         IronHIR_Expr *guarded = NULL;
-        if (!blocks && !stage_loop && loop_guard_wanted(ctx, source)) {
+        if (!blocks && loop_guard_wanted(ctx, source)) {
             guarded = source;
             if (match_subject_computes_inner_index(guarded))
                 guarded = match_subject_index_once(ctx, guarded, 0);

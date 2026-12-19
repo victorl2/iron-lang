@@ -299,7 +299,8 @@ IronLIR_FuncSummaryEntry *iron_lir_compute_func_summaries(IronLIR_Module *module
                                    strcmp(callee, "$match_view") == 0 ||
                                    strcmp(callee, "$match_alias") == 0 ||
                                    strcmp(callee, "$match_unalias") == 0 ||
-                                   strcmp(callee, "$match_moved") == 0))
+                                   strcmp(callee, "$match_moved") == 0 ||
+                                   strcmp(callee, "$match_released") == 0))
                         continue;
                     /* The hold of a round of a `for` loop and its end
                      * (#2218). The end releases a value only when it was

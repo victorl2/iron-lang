@@ -7668,11 +7668,15 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                  * before anything of it is (#2320). */
                 if (emit_type_lent_unkept(ctx, mt)) {
                     emit_indent(sb, ind);
-                    /* The same for an element with a `drop` block in it
-                     * that a round of a `for` loop keeps, or that lies in
-                     * the element it keeps (#2382). */
-                    iron_strbuf_appendf(sb, "%s(", emit_type_drop_part(ctx, mt)
-                                                   ? "IRON_LENT_GUARD_CHECK" : "IRON_LENT_PART_CHECK");
+                    /* An element with a `drop` block in it that a round
+                     * of a `for` loop guards, or that lies in the element
+                     * it guards (#2382), is not stopped here: the guard
+                     * goes to the copy with it (iron_match_moved_slow),
+                     * and the drop glue of an object that has such a
+                     * block stops the program there. An element that
+                     * holds no such object at the moment (an optional
+                     * that is null) is released (#2398). */
+                    iron_strbuf_appendf(sb, "IRON_LENT_PART_CHECK(");
                     emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
                     iron_strbuf_appendf(sb, ", sizeof(%s));\n", emit_type_to_c(mt, ctx));
                 }
@@ -7754,6 +7758,20 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 iron_strbuf_appendf(sb, "IRON_LENT_UNGUARD(");
                 emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
                 iron_strbuf_appendf(sb, ");\n");
+                break;
+            }
+            if (gname && strcmp(gname, "$match_released") == 0 && instr->call.arg_count == 1) {
+                /* The copy an assigned element was released from: the
+                 * guards of rounds that followed the element to it end
+                 * (#2398). Nothing for an element without an object that
+                 * has a `drop` block. */
+                IronLIR_Instr *cin = emit_def_instr(fn, instr->call.args[0]);
+                Iron_Type *ct = (cin && cin->kind == IRON_LIR_ALLOCA) ? cin->alloca.alloc_type : NULL;
+                if (!ct || !emit_type_drop_part(ctx, ct)) break;
+                emit_indent(sb, ind);
+                iron_strbuf_appendf(sb, "IRON_LENT_GUARD_RELEASED(");
+                emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
+                iron_strbuf_appendf(sb, ", sizeof(%s));\n", emit_type_to_c(ct, ctx));
                 break;
             }
             if (gname && strncmp(gname, "$loop_guard", 11) == 0) {

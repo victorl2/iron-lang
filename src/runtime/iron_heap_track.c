@@ -807,6 +807,19 @@ bool iron_lent_guarded_part(const void *place, size_t size) {
     return hit;
 }
 
+/* The value an assignment copied to the `size` bytes at `copy`
+ * (iron_match_moved_slow) has been released from there: the guards of
+ * rounds that went with it, or were put on the copy, end. What a round
+ * was reading at the place is gone without a `drop` block having run (the
+ * program would have stopped), and the place holds another value. */
+void iron_lent_guard_released(const void *copy, size_t size) {
+    uintptr_t lo = (uintptr_t)copy;
+    pin_lock();
+    for (size_t g = s_nguards; g-- > 0;)
+        if (s_guards[g].round && s_guards[g].at - lo < size) guard_del(g);
+    pin_unlock();
+}
+
 /* The `size` bytes at `from` now lie at `to` (an element that moved inside
  * its list): the guards on them follow. */
 void iron_lent_guard_moved_slow(const void *from, const void *to, size_t size) {
@@ -924,11 +937,20 @@ void iron_match_moved_slow(const void *from, const void *to, size_t size) {
     /* A guarded value that lies in the bytes that moved is released from
      * the copy with them, and its guard follows (#2320). */
     guards_single((uintptr_t)from, size);
-    for (size_t g = 0; g < s_nguards; g++) {
+    bool part = false;
+    for (size_t g = 0, n = s_nguards; g < n; g++) {
         uintptr_t at = s_guards[g].at, lo = (uintptr_t)from;
         if (at >= lo && at - lo < size && s_guards[g].size <= size - (at - lo))
             s_guards[g].at = (uintptr_t)to + (at - lo);
+        else if (s_guards[g].round && (at - lo < size || lo - at < s_guards[g].size))
+            part = true;
     }
+    /* Bytes that are only a part of the element a round guards (an
+     * element of an array of fixed size the element holds): the copy is
+     * guarded for as long as it takes to release it
+     * (iron_lent_guard_released), so that a `drop` block in it stops the
+     * program and a value without one is released (#2398). */
+    if (part) guard_put(to, (uintptr_t)to, size, true, true, 1, 0);
     for (size_t i = 0; i < s_nholds; i++) {
         uintptr_t at = (uintptr_t)s_holds[i].place;
         if (s_holds[i].parked || at < (uintptr_t)from || at - (uintptr_t)from >= size) continue;

@@ -474,6 +474,9 @@ static bool instr_changes(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Inst
              * size or a bounded vector (#2398). */
             if (strncmp(name, "$loop_guard", 11) == 0 || strcmp(name, "$loop_unguard") == 0)
                 return false;
+            /* The end of the guards on the copy an assigned element was
+             * released from (#2398): the assignment is the change. */
+            if (strcmp(name, "$match_released") == 0) return false;
             /* A view that holds nothing, and its end (prune_match_views). */
             if (strcmp(name, "$match_alias") == 0 || strcmp(name, "$match_unalias") == 0)
                 return false;

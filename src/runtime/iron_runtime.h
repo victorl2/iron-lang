@@ -453,6 +453,19 @@ void   iron_lent_guard_span_next(const void *span, size_t index, const void *key
                                       (const void *)(key));                         \
     } while (0)
 void   iron_lent_unguard(const void *key);
+/* An assigned element is copied out and released from the copy
+ * (IRON_MATCH_MOVED), and the guards of rounds on it, or on a value it is
+ * a part of, answer for the copy while it is released: an object with a
+ * `drop` block in it stops the program at its drop glue, and a value that
+ * holds none at the moment (an optional that is null, a variant without
+ * such a payload) is released. IRON_LENT_GUARD_RELEASED, after the
+ * release, ends those guards (#2398). */
+void   iron_lent_guard_released(const void *copy, size_t size);
+#define IRON_LENT_GUARD_RELEASED(copy, size)                                        \
+    do {                                                                            \
+        if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed))     \
+            iron_lent_guard_released((const void *)(copy), (size));                 \
+    } while (0)
 bool   iron_lent_guarded_in(const void *place, size_t size);
 bool   iron_lent_guarded_part(const void *place, size_t size);
 /* Whether the guard the last check of this thread found was that of a
