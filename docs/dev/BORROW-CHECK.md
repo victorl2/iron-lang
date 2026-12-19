@@ -6034,9 +6034,9 @@ refresh.
 `tests/integration/for_round_iface_handed/` (34 programs, #2328) in the
 same four builds under valgrind, by `for_round_iface_handed_memcheck.sh`:
 12 read the value as it was at the call and 22 stop at the change.
-`tests/integration/for_round_iface_inline/` (11 programs, #2327) in the
+`tests/integration/for_round_iface_inline/` (12 programs, #2327) in the
 same four builds under valgrind, by `for_round_iface_inline_memcheck.sh`:
-10 read freed memory before, each reads what the method left; the script
+11 read freed memory before, each reads what the method left; the script
 also requires that the hold is told of the variable and that the known
 gap still reads freed memory.
 

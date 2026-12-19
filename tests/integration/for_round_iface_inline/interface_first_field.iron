@@ -1,0 +1,40 @@
+// The part the method replaces is an interface value in a field of the
+// element, and the value it held owns a list (#2327, third comment). The field
+// is the first of the element: since #2316 the write is no longer taken for a
+// replacement of the element and stopped, so the variable read the list.
+interface Tag { readonly func val_of() -> Int }
+object Thin impl Tag {
+    var l: [Int]
+    init(n: Int) { self.l = [n, n] }
+    readonly func val_of() -> Int { return self.l.sum() }
+}
+object Wide impl Tag {
+    var a: Int
+    var b: Int
+    init(n: Int) { self.a = n  self.b = n + 1 }
+    readonly func val_of() -> Int { return self.a + self.b }
+}
+interface Shape {
+    func swap(i: Int)
+    readonly func area() -> Int
+}
+object Small impl Shape {
+    var t: Tag
+    var k: Int
+    init(n: Int) { self.t = Thin(n)  self.k = n }
+    func swap(i: Int) { self.t = Wide(i) }
+    readonly func area() -> Int { return self.t.val_of() }
+}
+object Other impl Shape {
+    var n: Int
+    init(n: Int) { self.n = n }
+    func swap(i: Int) { self.n = i }
+    readonly func area() -> Int { return self.n }
+}
+var xs: [Shape] = [Small(1), Other(2)]
+func main() {
+    for s in xs {
+        xs[0].swap(3)
+        println("{s.area()}")
+    }
+}

@@ -74,6 +74,7 @@ tests/integration/for_round_iface_handed/stops_recursion_list.iron | E0377 | cor
 tests/integration/for_round_iface_inline/exits.iron | E0377 | correct-rejection
 tests/integration/for_round_iface_inline/field_list.iron | E0377 | correct-rejection
 tests/integration/for_round_iface_inline/interface_field.iron | E0377 | correct-rejection
+tests/integration/for_round_iface_inline/interface_first_field.iron | E0377 | correct-rejection
 tests/integration/for_round_iface_inline/interpolated.iron | E0377 | correct-rejection
 tests/integration/for_round_iface_inline/issue_program.iron | E0377 | correct-rejection
 tests/integration/for_round_iface_inline/match_arm.iron | E0377 | correct-rejection

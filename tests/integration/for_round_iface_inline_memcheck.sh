@@ -58,7 +58,7 @@ for f in "${TESTS}"/integration/for_round_iface_inline/*.iron; do
         fail "no method gives the round its element again: ${f}"
     read_again=$((read_again + 1))
 done
-[ "${read_again}" -ge 11 ] || fail "only ${read_again} fixtures found"
+[ "${read_again}" -ge 12 ] || fail "only ${read_again} fixtures found"
 
 gaps=0
 for f in "${TESTS}"/integration/for_round_iface_inline_gaps/*.iron; do
@@ -75,4 +75,4 @@ for f in "${TESTS}"/integration/for_round_iface_inline_gaps/*.iron; do
     gaps=$((gaps + 1))
 done
 
-echo "for_round_iface_inline_memcheck OK (${read_again} loops read what a method left in an element that lies in the interface value, in four builds; ${gaps} known gaps)"
+echo "for_round_iface_inline_memcheck OK (${read_again} loops read what a method left in an element that lies in the interface value, in four builds; known gaps: ${gaps})"
