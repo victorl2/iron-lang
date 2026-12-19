@@ -174,6 +174,8 @@ func session(p: Plan) -> Int {
     }
     assert(Broker.snapshot() == -3, "snapshot outside a callback is refused")
     assert(Broker.setLabel(labelText()) == 0 and Broker.label() == labelText(), "counted UTF-16 round trip")
+    assert(Broker.setLabel("this label is longer than the sixty-four code units the library keeps") == -4
+           and Broker.label() == labelText(), "a label too long is refused and the label is unchanged")
     assert(Broker.setLabel("") == 0 and Broker.label() == "", "empty counted buffer")
     assert(Broker.subscribe(symbolText()) == 0, "NUL-terminated UTF-16 in")
     if not quiet { sample("start", 0) }
@@ -231,6 +233,8 @@ func main(args: [String]) {
     val rate = args[3].to_int().expect("rate per thread is a whole number")
     val milliseconds = args[4].to_int().expect("milliseconds is a whole number")
     val p = Plan(args[1], quoteThreads, rate, milliseconds, pauseMs, sampleSeconds, quiet)
+    val selfTest = Broker.textSelfTest()
+    assert(selfTest == 0, "UTF-16 conversion case {selfTest} failed")
     if mode == "run" {
         val received = session(p)
         if received < 0 { OS.exit(3) }

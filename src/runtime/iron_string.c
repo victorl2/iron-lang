@@ -1380,6 +1380,123 @@ static int iron__utf8_seq(const uint8_t *p, int64_t n) {
     return len;
 }
 
+/* ── UTF-16 for foreign boundaries (#1454) ───────────────────────────────── */
+
+/* Bytes of the UTF-8 form of units[0..count), written to `out` when it is
+ * not NULL; -1 for an unpaired surrogate, -2 when the result would pass
+ * `limit` bytes. Never reads units[count] or later. */
+static int64_t iron__utf16_to_utf8(const uint16_t *units, int64_t count,
+                                   char *out, int64_t limit) {
+    int64_t n = 0;
+    for (int64_t i = 0; i < count; i++) {
+        uint32_t u = units[i];
+        int k;
+        if (u < 0x80) k = 1;
+        else if (u < 0x800) k = 2;
+        else if (u < 0xD800 || u > 0xDFFF) k = 3;
+        else {
+            if (u > 0xDBFF || i + 1 >= count) return -1;
+            uint32_t lo = units[i + 1];
+            if (lo < 0xDC00 || lo > 0xDFFF) return -1;
+            u = 0x10000 + ((u - 0xD800) << 10) + (lo - 0xDC00);
+            i++;
+            k = 4;
+        }
+        if (n > limit - k) return -2;
+        if (out) {
+            uint8_t *o = (uint8_t *)out + n;
+            if (k == 1) {
+                o[0] = (uint8_t)u;
+            } else if (k == 2) {
+                o[0] = (uint8_t)(0xC0 | u >> 6);
+                o[1] = (uint8_t)(0x80 | (u & 0x3F));
+            } else if (k == 3) {
+                o[0] = (uint8_t)(0xE0 | u >> 12);
+                o[1] = (uint8_t)(0x80 | (u >> 6 & 0x3F));
+                o[2] = (uint8_t)(0x80 | (u & 0x3F));
+            } else {
+                o[0] = (uint8_t)(0xF0 | u >> 18);
+                o[1] = (uint8_t)(0x80 | (u >> 12 & 0x3F));
+                o[2] = (uint8_t)(0x80 | (u >> 6 & 0x3F));
+                o[3] = (uint8_t)(0x80 | (u & 0x3F));
+            }
+        }
+        n += k;
+    }
+    return n;
+}
+
+bool iron_string_from_utf16(Iron_String *out, const uint16_t *units, int64_t count) {
+    memset(out, 0, sizeof(*out));                 /* the empty string */
+    if (count == IRON_NUL_TERMINATED) {
+        if (!units) return false;
+        count = 0;
+        while (units[count]) count++;
+    }
+    if (count < 0) return false;
+    if (count == 0) return true;
+    if (!units) return false;
+    /* A string holds at most UINT32_MAX - 1 bytes; a larger result from a
+     * library's count is an error here, not an abort in the allocator. */
+    int64_t bytes = iron__utf16_to_utf8(units, count, NULL, (int64_t)UINT32_MAX - 1);
+    if (bytes < 0) return false;
+    char *dst;
+    iron_string_alloc_bytes(out, (size_t)bytes, &dst);
+    iron__utf16_to_utf8(units, count, dst, bytes);
+    iron_string_seal_text(out, (size_t)bytes);
+    return true;
+}
+
+int64_t iron_utf16_from_utf8(const char *utf8, int64_t bytes, bool terminate,
+                             uint16_t *out, int64_t capacity) {
+    if (bytes == IRON_NUL_TERMINATED) {
+        if (!utf8) return -1;
+        bytes = 0;
+        while (utf8[bytes]) bytes++;
+    }
+    if (bytes < 0) return -1;
+    if (!utf8) {
+        if (bytes != 0) return -1;
+        utf8 = "";
+    }
+    const uint8_t *p = (const uint8_t *)utf8;
+    /* Validate and size the whole text first: an error, like a short
+     * buffer, leaves the buffer untouched. */
+    int64_t need = terminate ? 1 : 0;
+    for (int64_t i = 0; i < bytes; ) {
+        if (terminate && p[i] == 0) return -1;
+        int k = iron__utf8_seq(p + i, bytes - i);
+        if (!k) return -1;
+        need += k == 4 ? 2 : 1;
+        i += k;
+    }
+    if (!out || capacity < need) return need;
+    int64_t o = 0;
+    for (int64_t i = 0; i < bytes; ) {
+        uint32_t c = p[i];
+        if (c < 0x80) {
+            out[o++] = (uint16_t)c;
+            i += 1;
+        } else if (c < 0xE0) {
+            out[o++] = (uint16_t)((c & 0x1F) << 6 | (p[i + 1] & 0x3F));
+            i += 2;
+        } else if (c < 0xF0) {
+            out[o++] = (uint16_t)((c & 0x0F) << 12 | (uint32_t)(p[i + 1] & 0x3F) << 6
+                                  | (p[i + 2] & 0x3F));
+            i += 3;
+        } else {
+            uint32_t cp = (c & 0x07) << 18 | (uint32_t)(p[i + 1] & 0x3F) << 12
+                          | (uint32_t)(p[i + 2] & 0x3F) << 6 | (p[i + 3] & 0x3F);
+            cp -= 0x10000;
+            out[o++] = (uint16_t)(0xD800 + (cp >> 10));
+            out[o++] = (uint16_t)(0xDC00 + (cp & 0x3FF));
+            i += 4;
+        }
+    }
+    if (terminate) out[o++] = 0;
+    return need;
+}
+
 bool iron_bytes_valid_utf8(Iron_View_uint8_t b) {
     int64_t i = 0;
     while (i < b.len) {
