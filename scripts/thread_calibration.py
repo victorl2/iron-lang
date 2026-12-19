@@ -77,6 +77,8 @@ WRITINGS = [
     ['--lent', '--objects'], ['--lent', '--handles', '--objects'],
     ['--lent', '--closures', '--objects'], ['--lent', '--objects', '--parallel'],
     ['--default', '--lent', '--objects', '--parallel'],
+    ['--lent', '--turns', '--parallel'], ['--default', '--lent', '--turns', '--parallel'],
+    ['--default', '--lent', '--turns', '--wrapped', '--parallel'],
 ]
 TAKES = [[], ['--closures'], ['--objects'], ['--globals', '--blocks']]
 

@@ -2486,6 +2486,24 @@ such a call to its collection, as they step from a subscript to its
 list. A `get` that hands out a copy is a call like any other, and a
 `readonly` or `pure` method on what is lent is a read, as before.
 
+The same write made by a callee was not in its summary: a method whose
+body calls `self.c.get(0).hit()` did not write `self`, and a function
+that calls `g.get(0).hit()` did not write the global `g`, so a task that
+called either on a global, and the turns of a parallel `for` in every
+build, went unseen (`g.bump()` in a task beside `g.bump()`; `for i in
+range(8) parallel { bump() }`). `scan_call` (borrow_loans.c) asks
+`lent_root_slot` and `lent_root_of` for the two facts the thread rule
+reads of a summary, `writes` and `changes`, and for the globals written;
+the facts about pointers (`restructures`, `stale`, the loans) keep
+`root_slot` and `root_of`, which stop at a call.
+
+Not changed: a turn of a parallel `for` that changes its own element
+through `get` (`xs.get(i).hit()`) is `E0208`, where `xs[i].hit()` is
+accepted: the rule for a turn's own element (check_turn_elements) reads
+subscripts only. And a method that is not `readonly`, called on what a
+`val` collection or a parameter that is not `var` lends, is the receiver
+question of #1832.
+
 The model's generator had no such access. `thread_fuzz.py --lent` (with
 `--objects`; a setting of the whole run that draws nothing) keeps the
 object of every `var` in a list or a map of one entry and writes each
@@ -2493,9 +2511,11 @@ access through `get` or `get_unchecked`; the object holds a `nocopy`
 part, so it is lent. The trees, the races and the documented verdict are
 those of `--objects`. A program that starts a task its block does not
 await uses maps only: a list such a task captures is `E0328` whatever the
-task does. `suite` runs it plain, with `--closures`, with `--parallel`
-and in a default build, and `scripts/thread_calibration.py` has five
-writings of it.
+task does. With `--turns` the `var` globals the turns use through
+functions hold a list of one such object and the book global a map of
+one. `suite` runs it plain, with `--closures`, with `--parallel`, with
+`--turns` and in a default build, and `scripts/thread_calibration.py` has
+eight writings of it.
 
 ### A place in an object is written wherever it is (#2168)
 

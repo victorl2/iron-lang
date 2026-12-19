@@ -815,6 +815,12 @@ def lent_value(name):
     return f'{name}.get_unchecked(0)' if lent_kind(name) == 'unchecked' else f'{name}.get(0)'
 
 
+def lent_global(name):
+    """What `get` lends of the `tvar` global `name` in the `--lent` writing:
+    the global holds a list of one object."""
+    return f'{name}.get(0)' if sum(ord(ch) for ch in name) % 2 else f'{name}.get_unchecked(0)'
+
+
 def _lent_decl(name, ty):
     if lent_kind(name) == 'map':
         return f'var {name} = {ty.lower()}_map()'
@@ -1487,7 +1493,19 @@ def _turn_lines(prog):
     init = {'tvar': 'var {n} = 0', 'tcell': 'val {n} = shared Cell(0)',
             'tlist': 'var {n}: [Int] = [0, 0]', 'tlock': 'val {n} = Mutex(0)',
             'tbook': 'var {n} = TBook()'}
-    if any(kind == 'tbook' for _, kind in prog.turn_globals):
+    # `--lent` (#2410): a `tvar` holds a list of one object and a book a
+    # map of one, and what was a write of the global is a method that
+    # changes the object, called on what `get` lends of it.
+    lent_vars = {n for n, kind in prog.turn_globals if kind == 'tvar'} if lent() else set()
+    if lent():
+        init['tvar'] = 'var {n}: [Tally] = [Tally()]'
+    if any(kind == 'tbook' for _, kind in prog.turn_globals) and lent():
+        out += ['object TBook {', '    var m: Map[Int, Tally]', '    init() {',
+                '        self.m = Map()', '        self.m.put(0, Tally())', '    }',
+                '    func putm(x: Int) {', '        self.m.get(0).bump()', '    }',
+                '    readonly func size() -> Int {', '        return self.m.get(0).peek()',
+                '    }', '}']
+    elif any(kind == 'tbook' for _, kind in prog.turn_globals):
         out += ['object TBook {', '    var m: Map[Int, Int]', '    init() {',
                 '        self.m = Map()', '    }', '    func putm(x: Int) {',
                 '        self.m.put(x, x)', '    }', '    readonly func size() -> Int {',
@@ -1501,17 +1519,20 @@ def _turn_lines(prog):
     used |= {('fn', n, rw) for how, n, rw in used if how in ('val', 'arg') and rw == 'w'}
     for how, n, rw in sorted(used):
         w = rw == 'w'
+        bump, value = f'{n} = {n} + 1', n
+        if n in lent_vars:
+            bump, value = f'{lent_global(n)}.bump()', f'{lent_global(n)}.peek()'
         if how == 'fn':
-            out += ([f'func {n}_bump() {{', f'    {n} = {n} + 1', '}'] if w else
-                    [f'func {n}_read() -> Int {{', f'    return {n}', '}'])
+            out += ([f'func {n}_bump() {{', f'    {bump}', '}'] if w else
+                    [f'func {n}_read() -> Int {{', f'    return {value}', '}'])
         elif how == 'look':
-            out += [f'func {n}_look() {{', f'    eat({n})', '}']
+            out += [f'func {n}_look() {{', f'    eat({value})', '}']
         elif how == 'drop':
             out += [f'object TDrop{rw.upper()}{n} {{', '    val k: Int', '    drop {',
-                    f'        {n} = {n} + 1' if w else f'        eat({n})', '    }', '}']
+                    f'        {bump}' if w else f'        eat({value})', '    }', '}']
         elif how == 'locked':
             out += [f'func {n}_locked() {{', f'    val guard = {lock_of[n]}.lock()',
-                    f'    {n} = {n} + 1', '}']
+                    f'    {bump}', '}']
         elif how == 'cfn':
             out += ([f'func {n}_set() {{', f'    {n}.v = {n}.v + 1', '}'] if w else
                     [f'func {n}_get() -> Int {{', f'    return {n}.v', '}'])
@@ -1542,6 +1563,8 @@ def _turn_acc_lines(prog, how, n, rw, uid):
     if how in ('fn', 'fn2'):
         tail = '2' if how == 'fn2' else ''
         return [f'{n}_bump{tail}()'] if w else [f'eat({n}_read{tail}())']
+    if how == 'name' and lent() and dict(prog.turn_globals).get(n) == 'tvar':
+        return [f'{lent_global(n)}.bump()'] if w else [f'eat({lent_global(n)}.peek())']
     if how == 'name':
         return [f'{n} = {n} + 1'] if w else [f'eat({n})']
     fn = f'{n}_bump' if w else f'{n}_look'
@@ -1662,7 +1685,10 @@ def render(prog):
                 yield from helpers(s[2])
             elif s[0] in ('loop', 'if0', 'pfor'):
                 yield from helpers(s[1])
-    for h in sorted(set(helpers(prog.body))):
+    wanted = set(helpers(prog.body))
+    if lent() and any(kind in ('tvar', 'tbook') for _, kind in prog.turn_globals):
+        wanted.add('tally')
+    for h in sorted(wanted):
         text = LENT_TALLY if h == 'tally' and lent() else HELPERS[h]
         if prog.handles:
             # the parameter is the handle

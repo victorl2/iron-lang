@@ -103,8 +103,11 @@ holds a part that is never copied, so the collection lends it where it is
 kept, and a method that changes it changes the collection: the checker
 must answer each access as the access of the `var` it was. The same
 trees, the same races and the same documented verdict as `--objects`;
-a setting of the whole run, as `--takes` is. `suite` runs it plain, with
-`--closures`, with `--parallel` and in a default build.
+a setting of the whole run, as `--takes` is. With `--turns` the `var`
+globals the turns use through functions hold a list of one such object,
+and the book global a map of one, changed the same way. `suite` runs it
+plain, with `--closures`, with `--parallel`, with `--turns` and in a
+default build.
 
 With `--objects` every `var` of a program holds an object, or an
 interface value, instead of an `Int` (#1829), and is written and read the
@@ -2497,10 +2500,13 @@ SUITE = [
     (('TURNS', 'DEFAULT', 'WRAPPED'), {'parallel': True}, 300, 'unmarked'),
     # #2410: a `var` object held in a list or a map and reached as what
     # `get` lends of it.
-    (('LENT',), {'objects': True}, 300, 'plain'),
-    (('LENT',), {'closures': True, 'objects': True}, 200, 'plain'),
-    (('LENT',), {'objects': True, 'parallel': True}, 300, 'plain'),
+    (('LENT',), {'objects': True}, 200, 'plain'),
+    (('LENT',), {'closures': True, 'objects': True}, 100, 'plain'),
+    (('LENT',), {'objects': True, 'parallel': True}, 200, 'plain'),
     (('LENT', 'DEFAULT'), {'objects': True, 'parallel': True}, 300, 'unmarked'),
+    # and a global a turn changes the same way, through functions (#2325)
+    (('LENT', 'TURNS'), {'parallel': True}, 300, 'plain'),
+    (('LENT', 'TURNS', 'DEFAULT'), {'parallel': True}, 300, 'unmarked'),
 ]
 # A part of `suite` holds at most this many seeds: about 30 s on an
 # unsanitized Linux build and an estimated 400 s on the sanitized macOS job,
