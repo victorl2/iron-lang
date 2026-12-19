@@ -1,0 +1,1 @@
+error[E0377]: cannot call `more`, which changes a StringBuilder that is an element of list `sbs`, while a `for` loop over it is running

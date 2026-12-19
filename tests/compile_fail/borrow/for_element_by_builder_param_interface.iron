@@ -1,0 +1,42 @@
+-- B3 (#2344): as for_element_by_builder_param_list, and the builder is
+-- changed by a method called through an interface, whose body the loop of
+-- the function cannot be compared with: the list is lent to a call that
+-- may change the builder of an element it is still reading.
+object Row {
+    var sb: StringBuilder
+    var n: Int
+    init(n: Int) {
+        self.sb = StringBuilder.with_capacity(8)
+        self.sb.push_str("ab")
+        self.n = n
+    }
+}
+var rows: [Row] = [Row(1), Row(2)]
+interface Step {
+    func run()
+}
+object Grow impl Step {
+    var k: Int
+    init() { self.k = 0 }
+    func run() {
+    for i in range(400) { rows[0].sb.push_str("more text for the builder") }
+    }
+}
+object Idle impl Step {
+    var k: Int
+    init() { self.k = 0 }
+    func run() {}
+}
+var st: Step = Idle()
+func walk(rs: [Row]) {
+    for r in rs {
+        st.run()
+        val b = r.sb.bytes()
+        println("{b[0]}")
+    }
+}
+//iron:borrow
+func main() {
+    st = Grow()
+    walk(rows)
+}

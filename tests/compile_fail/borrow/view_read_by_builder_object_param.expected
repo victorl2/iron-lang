@@ -1,0 +1,1 @@
+error[E0377]: cannot call `read` here: it changes `g.sb` while a view of it that it holds is in use

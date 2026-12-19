@@ -1,0 +1,27 @@
+-- B3 (#2344): `finish()` gives the buffer to the String it returns, which
+-- gives it back when it ends.
+object Row {
+    var sb: StringBuilder
+    var n: Int
+    init(n: Int) {
+        self.sb = StringBuilder.with_capacity(8)
+        self.sb.push_str("ab")
+        self.n = n
+    }
+}
+var rows: [Row] = [Row(1), Row(2)]
+func done() -> Int {
+    rows[0].sb.push_str(" and text enough to be kept on the heap")
+    rows[1].sb.push_str(" and text enough to be kept on the heap")
+    val a = rows[0].sb.finish()
+    val b = rows[1].sb.finish()
+    return a.len() + b.len()
+}
+//iron:borrow
+func main() {
+    for r in rows {
+        val n = done()
+        val b = r.sb.bytes()
+        println("{b[0]} {n}")
+    }
+}

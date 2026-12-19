@@ -1,0 +1,24 @@
+-- B3 (#2344), the program of the issue: a function the body calls adds to
+-- the builder in an element of a global list. Nothing a function did to a
+-- builder was an effect its callers saw.
+object Row {
+    var sb: StringBuilder
+    var n: Int
+    init(n: Int) {
+        self.sb = StringBuilder.with_capacity(8)
+        self.sb.push_str("ab")
+        self.n = n
+    }
+}
+var rows: [Row] = [Row(1), Row(2)]
+func more() {
+    for i in range(400) { rows[0].sb.push_str("more text for the builder") }
+}
+//iron:borrow
+func main() {
+    for r in rows {
+        more()
+        val b = r.sb.bytes()
+        println("{b[0]}")
+    }
+}

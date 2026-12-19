@@ -1,0 +1,19 @@
+-- B3 (#2344): the same in an array of fixed size, which is held when its
+-- elements own memory: a builder does, though its fields are numbers.
+object Row {
+    var sb: StringBuilder
+    var n: Int
+    init(n: Int) {
+        self.sb = StringBuilder.with_capacity(8)
+        self.sb.push_str("ab")
+        self.n = n
+    }
+}
+func main() {
+    var rows: [Row; 2] = [Row(1), Row(2)]
+    for r in rows {
+        for i in range(400) { rows[0].sb.push_str("more text for the builder") }
+        val b = r.sb.bytes()
+        println("{b[0]}")
+    }
+}

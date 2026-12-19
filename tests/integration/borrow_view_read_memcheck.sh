@@ -7,7 +7,8 @@
 #       mode accepts and builds each, and built so every one reads or
 #       writes freed memory: the view points into a buffer that the list
 #       left, into text that was given back, or past the end of a bounded
-#       vector. The rejection stands for a real failure. A view pins
+#       vector, into the buffer a StringBuilder left (view_read_by_builder_*,
+#       #2344). The rejection stands for a real failure. A view pins
 #       nothing and retains nothing, so if code generation comes to keep
 #       the source of a view this fails and the rule can be relaxed.
 #   borrow_accept/view_read_near_misses.iron   accepted in the three modes,
@@ -46,7 +47,7 @@ for f in "${TESTS}"/compile_fail/borrow/view_read_by_*.iron; do
         { cat "${work}/${name}.vg"; fail "no failure at run time (exit ${rc}): ${f}"; }
     called=$((called + 1))
 done
-[ "${called}" -ge 44 ] || fail "only ${called} fixtures of a view read after a call"
+[ "${called}" -ge 60 ] || fail "only ${called} fixtures of a view read after a call"
 
 f="${TESTS}/integration/borrow_accept/view_read_near_misses.iron"
 [ -f "${f}" ] || fail "missing fixture: ${f}"

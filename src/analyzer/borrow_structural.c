@@ -38,7 +38,8 @@
  * bytes, copied without a retain. So an element may not be changed under
  * the loop either (#1538): the element or a part of it that owns memory
  * given another value, a list or a map stored in place in it grown, shrunk
- * or replaced. See element_change(). In the body of the loop itself that
+ * or replaced, a StringBuilder stored in place in it added to, emptied or
+ * finished (#2344). See element_change(). In the body of the loop itself that
  * is an error on every build; through a call it is reported with the
  * rest. A loop over a fixed array whose elements own memory holds it the
  * same way (Hold.fixed).
@@ -62,7 +63,9 @@
  * (#2228, HOLD_VIEW): a call in between that changes what it is a view of,
  * so that the view would read storage that was given back, is reported as
  * a change under a loop is. Where views are read is the flow of
- * view_check.c (iron_view_live); see view_round(). */
+ * view_check.c (iron_view_live); see view_round(). The bytes and the spare
+ * room of a StringBuilder are held the same way against what changes the
+ * builder (#2344). */
 
 #include "analyzer/borrow.h"
 #include "analyzer/borrow_operands.h"
@@ -110,7 +113,8 @@ typedef enum {
     VIEW_OF_TEXT,      /* a String: into its buffer, or into the String where it sits */
     VIEW_OF_BOUNDED,   /* a bounded vector: stored where it sits, and it has a length */
     VIEW_OF_FIXED,     /* an array of fixed size: stored where it sits */
-    VIEW_OF_PARAM      /* a view parameter: whatever the caller gave a view of */
+    VIEW_OF_PARAM,     /* a view parameter: whatever the caller gave a view of */
+    VIEW_OF_BUILDER    /* a StringBuilder: into its buffer, which no list holds */
 } ViewOf;
 
 typedef struct {
@@ -245,10 +249,66 @@ static bool is_handle(const Iron_Type *t) {
     return t && (t->kind == IRON_TYPE_PTR || t->kind == IRON_TYPE_RC);
 }
 
+/* A `StringBuilder` where it lies, or an optional one (string.iron): three words, of which the
+ * first is the address of a buffer that every method which adds to the
+ * builder may move, and that `finish()` gives to the String it returns. */
+static bool is_builder(const Iron_Type *t) {
+    while (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+    return t && t->kind == IRON_TYPE_OBJECT && t->object.decl && t->object.decl->name &&
+           strcmp(t->object.decl->name, "StringBuilder") == 0;
+}
+
+/* The methods of a builder that change it under a copy of its bytes or a
+ * view of its buffer: what E0370 takes to change a builder that is named
+ * (view_check.c). `commit(n)` moves nothing and `len()` and `bytes()` read. */
+static bool is_builder_change(const Iron_MethodCallExpr *mc) {
+    switch ((int)mc->intrinsic) {
+        case IRON_INTR_SB_PUSH_BYTE: case IRON_INTR_SB_PUSH_BYTES: case IRON_INTR_SB_PUSH_STR:
+        case IRON_INTR_SB_PUSH_INT: case IRON_INTR_SB_PUSH_UINT: case IRON_INTR_SB_SPARE:
+        case IRON_INTR_SB_RESERVE: case IRON_INTR_SB_FINISH: case IRON_INTR_SB_CLEAR:
+            return true;
+        default:
+            return false;
+    }
+}
+
+/* Does a value of this type hold a builder that a function given the value
+ * reaches where its caller has it: the value is a builder, or an object, an
+ * optional, a tuple, an array or a list that holds one? Such a value is
+ * never copied (a builder is `nocopy`): a parameter of this type is lent
+ * where it lies, and the elements of a list are the caller's. */
+static bool lends_builder(const Iron_Type *t, int depth) {
+    if (!t || depth > 12) return false;
+    switch ((int)t->kind) {
+        case IRON_TYPE_NULLABLE:
+            return lends_builder(t->nullable.inner, depth + 1);
+        case IRON_TYPE_ARRAY:
+            return lends_builder(t->array.elem, depth + 1);
+        case IRON_TYPE_TUPLE:
+            for (int i = 0; i < t->tuple.elem_count; i++)
+                if (lends_builder(t->tuple.elem_types[i], depth + 1)) return true;
+            return false;
+        case IRON_TYPE_OBJECT: {
+            const Iron_ObjectDecl *od = t->object.decl;
+            if (!od || t->object.elem || t->object.elem2) return false;
+            if (is_builder(t)) return true;
+            for (int i = 0; i < od->field_count; i++) {
+                const Iron_Field *f = (const Iron_Field *)od->fields[i];
+                const Iron_Type *ft = f ? (f->resolved_type ? f->resolved_type : f->field_type_cached)
+                                        : NULL;
+                if (f && f->kind == IRON_NODE_FIELD && lends_builder(ft, depth + 1)) return true;
+            }
+            return false;
+        }
+        default:
+            return false;
+    }
+}
+
 /* Does a value of this type own memory that replacing it gives back: a
- * string, a list, a map or a set, a function value, an interface value, a
- * `shared` or `weak` handle, and an object, an optional, an array of fixed
- * size or an enum that holds one? A copy of the bytes of such a value, which
+ * string, a list, a map or a set, a builder, a function value, an interface
+ * value, a `shared` or `weak` handle, and an object, an optional, an array
+ * of fixed size or an enum that holds one? A copy of the bytes of such a value, which
  * is what the variable of a `for` loop is, refers to that memory. A number,
  * a Bool, a checked pointer and a view own none; a type that is not known is
  * taken to. */
@@ -283,6 +343,8 @@ static bool gives_back(const Iron_Type *t, int depth) {
         case IRON_TYPE_OBJECT: {
             const Iron_ObjectDecl *od = t->object.decl;
             if (!od || t->object.elem || t->object.elem2) return true;
+            /* Its fields are numbers, and one of them is its buffer (#2344). */
+            if (is_builder(t)) return true;
             for (int i = 0; i < od->field_count; i++) {
                 const Iron_Field *f = (const Iron_Field *)od->fields[i];
                 const Iron_Type *ft = f ? (f->resolved_type ? f->resolved_type : f->field_type_cached)
@@ -343,7 +405,8 @@ static bool view_var_is_bound_once(const Iron_Node *decl);
  * The result is an expression that is not a view (the list or the array),
  * or a parameter of a view type. NULL when the source is not one of these:
  * a `var` view that is assigned, which is a view of one list or another; the bytes of a String or
- * of a builder and `spare()`, which no list holds; the result of a
+ * of a builder and `spare()`, which no list holds (view_hold follows them
+ * to the String and the builder, `text`); the result of a
  * function value; a view chosen by an `if` or a `match`. Nothing is held
  * for those (see "Not followed" in BORROW-CHECK.md). */
 /* The element type of what a `for` loop is over: a list, or a view. */
@@ -351,9 +414,10 @@ static const Iron_Type *loop_elem(const Iron_Type *t) {
     return is_view(t) ? t->view.elem : reached(t)->array.elem;
 }
 
-/* `text`: the bytes of a String and the spare room of a list are followed
- * to the String and the list as well, for the hold of a view (view_hold):
- * no loop is held by them. */
+/* `text`: the bytes of a String, the spare room of a list and the bytes
+ * and the spare room of a builder are followed to the String, the list and
+ * the builder as well, for the hold of a view (view_hold): no loop is held
+ * by them. */
 static const Iron_Node *view_origin_of(const Iron_Node *e, bool text) {
     for (int steps = 0; e && steps < (1 << 20); steps++) {
         if (!is_view(expr_type(e))) return e;
@@ -364,7 +428,9 @@ static const Iron_Node *view_origin_of(const Iron_Node *e, bool text) {
             if (mc->intrinsic == IRON_INTR_LIST_VIEW || mc->intrinsic == IRON_INTR_LIST_VIEW_MUT ||
                 mc->intrinsic == IRON_INTR_VIEW_SLICE || mc->intrinsic == IRON_INTR_VIEW_AS_READ ||
                 (text && (mc->intrinsic == IRON_INTR_STRING_BYTES ||
-                          mc->intrinsic == IRON_INTR_LIST_SPARE))) {
+                          mc->intrinsic == IRON_INTR_LIST_SPARE ||
+                          mc->intrinsic == IRON_INTR_SB_BYTES ||
+                          mc->intrinsic == IRON_INTR_SB_SPARE))) {
                 e = mc->object;
                 continue;
             }
@@ -1131,6 +1197,12 @@ typedef struct {
      * text (view_hit), so the assignment of a global String is kept where
      * no loop over a list would ask for it (#2228). */
     bool               text;
+    /* inside: the place is a StringBuilder that is added to, emptied or
+     * finished (is_builder_change). Its buffer moves or is given away: a
+     * copy of its bytes (the variable of a loop over what it is in) and a
+     * view of its bytes are left with the old one (#2344). Kept wherever
+     * the builder is, as the text of a String is. */
+    bool               builder;
     int                stored;     /* as Place.stored, counted in `path` */
     Iron_Span          cause;      /* where the function does it */
 } Effect;
@@ -1458,7 +1530,7 @@ static bool same_effect(const Effect *a, const Effect *b) {
     if (a->root != b->root || a->global != b->global || a->depth != b->depth ||
         a->replaced != b->replaced || a->is_table != b->is_table || a->whole != b->whole ||
         a->handle != b->handle || a->shrinks != b->shrinks || a->inside != b->inside ||
-        a->owned != b->owned || a->stored != b->stored)
+        a->owned != b->owned || a->stored != b->stored || a->builder != b->builder)
         return false;
     if (a->root == ROOT_SHARED && !iron_type_equals(a->elem, b->elem)) return false;
     for (int i = 0; i < a->depth; i++)
@@ -1486,7 +1558,8 @@ static uint64_t effect_key(const Effect *e) {
     uint64_t x = (uint64_t)(uint32_t)e->root | ((uint64_t)e->depth << 32) |
                  (e->replaced ? 1ull << 40 : 0) | (e->is_table ? 1ull << 41 : 0) |
                  (e->whole ? 1ull << 42 : 0) | (e->handle ? 1ull << 43 : 0) |
-                 (e->shrinks ? 1ull << 44 : 0) | (e->inside ? 1ull << 45 : 0);
+                 (e->shrinks ? 1ull << 44 : 0) | (e->inside ? 1ull << 45 : 0) |
+                 (e->builder ? 1ull << 46 : 0);
     h = (h ^ x) * 0x100000001b3ull;
     h = (h ^ (uint64_t)(uintptr_t)e->global) * 0x100000001b3ull;
     for (int i = 0; i < e->depth; i++) {
@@ -1536,8 +1609,13 @@ static bool effect_root(const Place *place, const Iron_Node *decl, Effect *e) {
     if (d->kind == IRON_NODE_PARAM) {
         const Iron_Param *p = (const Iron_Param *)d;
         /* A parameter passed by value is the callee's own copy. A view is
-         * a view of the caller's list. */
-        if (!p->is_var && !is_handle(p->resolved_type) && !is_view(p->resolved_type))
+         * a view of the caller's list, and a value that holds a builder is
+         * lent where the caller has it: a view of that builder, and the
+         * variable of a loop over a list of such values, are left with the
+         * buffer the builder leaves when the function changes it under
+         * another name (#2344). */
+        if (!p->is_var && !is_handle(p->resolved_type) && !is_view(p->resolved_type) &&
+            !lends_builder(p->resolved_type, 0))
             return false;
         for (int i = recv; i < count; i++)
             if (params[i] == d) { e->root = i; return true; }
@@ -1892,6 +1970,22 @@ static void inside_effect(EffectWalk *w, const Place *place, bool table, bool te
     add_effect(&w->found, &e);
 }
 
+/* The builder at `place` is added to, emptied or finished (Effect.builder).
+ * Kept for every place the callers can name: a view of its bytes is held
+ * wherever the builder is, and a loop finds it inside an element. */
+static void builder_effect(EffectWalk *w, const Place *place, Iron_Span at) {
+    Effect e;
+    memset(&e, 0, sizeof(e));
+    if (!effect_root(place, w->decl, &e)) return;
+    e.depth = place->depth;
+    for (int i = 0; i < place->depth; i++) e.path[i] = place->path[i];
+    e.stored = place->stored;
+    e.inside = true;
+    e.builder = true;
+    e.cause = at;
+    add_effect(&w->found, &e);
+}
+
 /* The place `place`, of type `t`, is given another value. */
 static void assign_effect(EffectWalk *w, const Place *place, const Iron_Type *t, Iron_Span at) {
     if (!may_hold_list(t)) {
@@ -2008,6 +2102,14 @@ static bool effect_visit(Iron_Visitor *v, Iron_Node *n) {
             if (place_of(mc->object, &place) && !(place.depth > 0 && is_handle(t)))
                 inside_effect(w, &place, true, false, n->span);
         }
+        if (is_builder(t) && is_builder_change(mc)) {
+            /* The builder lies in the place: `t` is no handle. (One behind
+             * a `shared` handle read out of a field has no name here; no
+             * view is taken through a handle, E0370, and the variable of a
+             * loop that is a handle is no copy of the object.) */
+            if (place_of(mc->object, &place)) builder_effect(w, &place, n->span);
+            return true;
+        }
         if (mc->method && (table || is_growable_list(t) || loses_owned(t, mc->method)) &&
             is_change(mc->method, table) &&
             place_of(mc->object, &place) && !(place.depth > 0 && is_handle(t)) &&
@@ -2052,7 +2154,8 @@ static bool effect_visit(Iron_Visitor *v, Iron_Node *n) {
         if (!effect_root(&place, w->decl, &mine)) continue;
         /* As inside_effect(): a global is inside an element only below one
          * of its own. */
-        if (mine.inside && mine.root == ROOT_GLOBAL && !has_element_step(&place) && !mine.text)
+        if (mine.inside && mine.root == ROOT_GLOBAL && !has_element_step(&place) && !mine.text &&
+            !mine.builder)
             continue;
         mine.depth = place.depth;
         mine.stored = place.stored;
@@ -2971,8 +3074,10 @@ static void clash_add(Structural *c, const Effect *hold, const Hold *held, Iron_
     if (hold->root == ROOT_SHARED || change->root == ROOT_SHARED || change->handle) return;
     if (hold->root == ROOT_GLOBAL && change->root == ROOT_GLOBAL) return;
     if (hold->root == change->root && hold->root != ROOT_GLOBAL) return;
-    /* The text of a global String: only a view of its bytes minds. */
-    if (change->text && change->root == ROOT_GLOBAL && held->kind != HOLD_VIEW) {
+    /* The text of a global String, the buffer of a global builder: only a
+     * view of its bytes minds. */
+    if ((change->text || change->builder) && change->root == ROOT_GLOBAL &&
+        held->kind != HOLD_VIEW) {
         bool element = false;
         for (int i = 0; i < change->depth; i++) element = element || is_element_step(change->path[i]);
         if (!element) return;
@@ -3002,6 +3107,7 @@ static void note_clashes(Structural *c, const Place *place, const Effect *how, b
     change.owned = how->owned;
     change.inside = how->inside;
     change.text = how->text;
+    change.builder = how->builder;
     change.is_table = table;
     change.cause = cause;
     for (int k = (int)arrlen(c->holds) - 1 + own_count; k >= 0; k--) {
@@ -3167,6 +3273,7 @@ static bool clash_given(Structural *c, const Iron_Node *call, const Iron_Node *f
         change.owned = kf->change.owned;
         change.inside = kf->change.inside;
         change.text = kf->change.text;
+        change.builder = kf->change.builder;
         change.is_table = table;
         change.cause = kf->change.cause;
         clash_add(c, &hold, &held, kf->span, kf->holder, &change);
@@ -3237,6 +3344,7 @@ static bool clash_runs(Structural *c, const Iron_Node *call, const Iron_Node *ca
         change.owned = e->owned;
         change.inside = e->inside;
         change.text = e->text;
+        change.builder = e->builder;
         change.is_table = table;
         change.cause = e->cause;
         clash_add(c, &hold, h, k->span, k->holder, &change);
@@ -3338,6 +3446,7 @@ static bool clash_placed(Structural *c, const Iron_Node *call, const Iron_Node *
     change.owned = k->change.owned;
     change.inside = k->change.inside;
     change.text = k->change.text;
+    change.builder = k->change.builder;
     change.is_table = table;
     change.cause = k->change.cause;
     hold.elem = k->hold.elem;
@@ -3395,6 +3504,11 @@ static bool call_clashes(Structural *c, const Iron_Node *call, const Iron_Node *
  *     pointer to an element of the list (HOLD_ELEMENT) ends the same way;
  *   - a String: the text is given back when the String, or anything it is
  *     in, is given another value;
+ *   - a StringBuilder (`bytes()`, `spare(n)`): the buffer moves when the
+ *     builder is added to, is the String's after `finish()`, and is given
+ *     back when the builder, or anything it is in, is given another value
+ *     or a list on the way to it loses the element it is in. The builder
+ *     itself may move with the list it is stored in: the buffer stays;
  *   - an array of fixed size or a bounded vector: it is stored where it
  *     sits, and what replaces it is written to the same bytes, which the
  *     view then reads. Nothing ends it there. A bounded vector that loses
@@ -3418,7 +3532,8 @@ static void direct_change(Structural *c, Iron_Node *n);
 static bool view_inner(const Hold *h, Place *inner) {
     *inner = h->place;
     if (h->view_of == VIEW_OF_LIST) return true;
-    if (h->place.stored <= 0) return false;
+    /* The buffer of a builder is its own, wherever the builder is stored. */
+    if (h->view_of == VIEW_OF_BUILDER || h->place.stored <= 0) return false;
     inner->depth = h->place.stored - 1;
     return true;
 }
@@ -3432,8 +3547,12 @@ static bool view_hit(const Effect *e, const Place *place, bool table, const Hold
     bool counted = h->view_of == VIEW_OF_BOUNDED && h->owns;
     if (e->replaced) {
         if (has_inner && is_prefix(place, &inner)) return true;
-        return (h->view_of == VIEW_OF_TEXT || counted) && is_prefix(place, &h->place);
+        return (h->view_of == VIEW_OF_TEXT || h->view_of == VIEW_OF_BUILDER || counted) &&
+               is_prefix(place, &h->place);
     }
+    /* A builder that is added to, emptied or finished: its buffer moved or
+     * was given away. */
+    if (e->builder) return h->view_of == VIEW_OF_BUILDER && same_place(place, &h->place);
     /* What is left is a list that is added to or removed from. */
     if (table || e->inside) return false;
     if (has_inner && same_place(place, &inner)) return true;
@@ -3444,8 +3563,8 @@ static bool view_hit(const Effect *e, const Place *place, bool table, const Hold
 }
 
 /* The hold of a view of `e`: a view-typed expression, or what a view was
- * taken of (a list, an array, a String). False when it has no place, when
- * it is the bytes of a builder or the result of a function value, and when
+ * taken of (a list, an array, a String, a builder). False when it has no
+ * place, when it is the result of a function value, and when
  * nothing a function can do ends it (an array of fixed size outside every
  * growable list whose elements own nothing). */
 static bool view_source_hold(const Iron_Node *e, Hold *h) {
@@ -3465,6 +3584,11 @@ static bool view_source_hold(const Iron_Node *e, Hold *h) {
     if (!place_of(src, &h->place)) return false;
     if (t->kind == IRON_TYPE_STRING) {
         h->view_of = VIEW_OF_TEXT;
+        h->owns = true;
+        return true;
+    }
+    if (is_builder(t)) {
+        h->view_of = VIEW_OF_BUILDER;
         h->owns = true;
         return true;
     }
@@ -3725,7 +3849,9 @@ static void view_change_text(const Effect *e, const Place *place, const Hold *ho
     if (place) place_text(place, changed_name, sizeof(changed_name));
     bool same = !place || same_place(place, &hold->place);
     const char *verb;
-    if (e->root == ROOT_SHARED)
+    if (e->builder)
+        verb = third_person ? "changes" : "change";
+    else if (e->root == ROOT_SHARED)
         verb = third_person ? "may add to or remove from" : "add to or remove from";
     else if (e->replaced)
         verb = third_person ? "replaces" : "replace";
@@ -3755,7 +3881,10 @@ static void report_view_change(Structural *c, const Iron_Node *at, const Hold *h
  *     or a place stored in it is (`xs[i].name = v`), and what was there owned
  *     memory (gives_back);
  *   - a list, a map or a set stored in it is added to, removed from or
- *     replaced (`xs[i].items.push(v)`): the copy has the old buffer.
+ *     replaced (`xs[i].items.push(v)`): the copy has the old buffer;
+ *   - a StringBuilder stored in it, or that is the element, is added to,
+ *     emptied or finished (`xs[i].sb.push_str(s)`, Effect.builder): the
+ *     copy has the address of the buffer the builder left (#2344).
  *
  * Which element is not asked: an index names another element after any
  * change of the order, and the loop variable is some element. What lies
@@ -3776,10 +3905,16 @@ static bool element_change(const Place *place, bool replaced, bool owned, const 
 
 /* What an element change does, for a message: `replaces an element of`,
  * `replaces a part of an element of`, `adds to or removes from a list inside
- * an element of`. */
+ * an element of`, `changes a StringBuilder inside an element of`. */
 static const char *element_change_text(const Place *place, bool replaced, bool table,
-                                       const Hold *h, bool third_person) {
+                                       bool builder, const Hold *h, bool third_person) {
     bool whole = place->depth == h->place.depth + 1;
+    if (builder && whole)
+        return third_person ? "changes a StringBuilder that is an element of"
+                            : "change a StringBuilder that is an element of";
+    if (builder)
+        return third_person ? "changes a StringBuilder inside an element of"
+                            : "change a StringBuilder inside an element of";
     if (replaced && whole) return third_person ? "replaces an element of" : "replace an element of";
     if (replaced)
         return third_person ? "replaces a part of an element of" : "replace a part of an element of";
@@ -3807,7 +3942,7 @@ static const char *held_thing(const Hold *h) {
  * nothing stops the program at run time (the list does not change), so it
  * is an error of every build (the decision recorded on #1538). */
 static void report_element(Structural *c, const Iron_Node *at, const Hold *hold, const Place *place,
-                           bool replaced, bool table, bool always) {
+                           bool replaced, bool table, bool builder, bool always) {
     if (c->collect || hmgeti(c->reported, at) >= 0) return;
     hmput(c->reported, at, 1);
     if (already_e0370(c, at)) return;
@@ -3820,11 +3955,11 @@ static void report_element(Structural *c, const Iron_Node *at, const Hold *hold,
         char who[120];
         callee_text(hold->iterator, who, sizeof(who));
         snprintf(msg, sizeof(msg), "cannot %s %s `%s` while `%s` iterates it",
-                 element_change_text(place, replaced, table, hold, false), held_thing(hold), name,
+                 element_change_text(place, replaced, table, builder, hold, false), held_thing(hold), name,
                  who);
     } else {
         snprintf(msg, sizeof(msg), "cannot %s %s `%s` while a `for` loop over it is running",
-                 element_change_text(place, replaced, table, hold, false), held_thing(hold), name);
+                 element_change_text(place, replaced, table, builder, hold, false), held_thing(hold), name);
     }
     if (always)
         iron_borrow_violation_always(c->fn, c->arena, c->diags, IRON_ERR_BORROW_STRUCTURAL,
@@ -3926,7 +4061,7 @@ static void changed(Structural *c, const Iron_Node *at, const Place *place, cons
             return;
         }
         if (element_change(place, replaced, how->owned, h)) {
-            report_element(c, at, h, place, replaced, table, own_body);
+            report_element(c, at, h, place, replaced, table, how->builder, own_body);
             return;
         }
         if (how->inside || h->elements_only) continue;
@@ -4234,7 +4369,7 @@ static void report_call(Structural *c, const Iron_Node *call, const Iron_Node *c
     const char *changes = e->root == ROOT_SHARED ? "may change" : "changes";
     if (place && e->root != ROOT_SHARED && element_change(place, e->replaced, e->owned, hold)) {
         /* An element of the list the loop is over (#1538). */
-        const char *does = element_change_text(place, e->replaced, e->is_table, hold, true);
+        const char *does = element_change_text(place, e->replaced, e->is_table, e->builder, hold, true);
         snprintf(label, sizeof(label), "`%s` %s it%s", who, does, where);
         if (hold->iterator) {
             char runner[120];
@@ -4346,7 +4481,8 @@ static void report_clash(Structural *c, const Iron_Node *call, const Iron_Node *
         element_change(&changed_place, k->change.replaced, k->change.owned, hold)) {
         /* An element of the list the callee's loop is over (#1538). */
         const char *does =
-            element_change_text(&changed_place, k->change.replaced, k->change.is_table, hold, true);
+            element_change_text(&changed_place, k->change.replaced, k->change.is_table,
+                                k->change.builder, hold, true);
         snprintf(label, sizeof(label), "`%s` %s it under another name%s", who, does, where);
         snprintf(msg, sizeof(msg),
                  "cannot call `%s` here: it %s %s `%s` while its own `for` loop over it is running",
@@ -4434,7 +4570,7 @@ static void report_block(Structural *c, const Iron_Node *at, const Iron_Node *bl
         return;
     }
     bool element = place.root && element_change(&place, e->replaced, e->owned, hold);
-    if (element) does = element_change_text(&place, e->replaced, e->is_table, hold, true);
+    if (element) does = element_change_text(&place, e->replaced, e->is_table, e->builder, hold, true);
     if (e->root == ROOT_SHARED)
         snprintf(label, sizeof(label), "%s adds to or removes from a shared list of this type%s",
                  who, where);
@@ -5115,6 +5251,15 @@ static void direct_change(Structural *c, Iron_Node *n) {
                     changed(c, n, &place, &how, "add to");
                 break;
             }
+            if (is_builder(t) && is_builder_change(mc)) {
+                /* The copy of its bytes in the variable of a loop, and a
+                 * view of its bytes, keep the buffer it leaves (#2344). */
+                how.inside = true;
+                how.builder = true;
+                if (local_place(c, mc->object, &place) || shared_place(mc->object, &place))
+                    changed(c, n, &place, &how, "change");
+                break;
+            }
             if ((!table && !is_growable_list(t) && !loses_owned(t, mc->method)) ||
                 !is_change(mc->method, table))
                 break;
@@ -5297,7 +5442,7 @@ static uint64_t effect_hash(uint64_t h, const Effect *e) {
                  (e->replaced ? 1ull << 40 : 0) | (e->is_table ? 1ull << 41 : 0) |
                  (e->shrinks ? 1ull << 44 : 0) | (e->inside ? 1ull << 45 : 0) |
                  (e->owned ? 1ull << 46 : 0) | (e->text ? 1ull << 47 : 0) |
-                 ((uint64_t)e->stored << 48);
+                 ((uint64_t)e->stored << 48) | (e->builder ? 1ull << 56 : 0);
     h = (h ^ x) * 0x100000001b3ull;
     for (const char *s = e->global && e->global->name ? e->global->name : ""; *s; s++)
         h = (h ^ (unsigned char)*s) * 0x100000001b3ull;

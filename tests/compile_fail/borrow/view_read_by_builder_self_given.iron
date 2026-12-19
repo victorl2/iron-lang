@@ -1,0 +1,25 @@
+-- B3 (#2344): an object with a builder is given to its own method, which
+-- takes the bytes of the builder of its parameter and adds to the builder
+-- of `self`: the same one.
+object Row {
+    var sb: StringBuilder
+    var n: Int
+    init(n: Int) {
+        self.sb = StringBuilder.with_capacity(8)
+        self.sb.push_str("ab")
+        self.n = n
+    }
+}
+patch object Row {
+    func absorb(other: Row) {
+        val b = other.sb.bytes()
+        for i in range(400) { self.sb.push_str("more text for the builder") }
+        println("{b[0]}")
+    }
+}
+//iron:borrow
+func main() {
+    var g = Row(1)
+    g.absorb(g)
+    println("{g.sb.len()}")
+}

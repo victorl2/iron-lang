@@ -1,0 +1,116 @@
+-- B3 (#2344), near misses of a StringBuilder changed under a copy of its
+-- bytes or a view of its buffer: accepted in the default mode, with
+-- --borrow-check=on and with strict, and each runs clean under valgrind
+-- (borrow_for_element_memcheck.sh).
+object Row {
+    var sb: StringBuilder
+    var n: Int
+    init(n: Int) {
+        self.sb = StringBuilder.with_capacity(8)
+        self.sb.push_str("ab")
+        self.n = n
+    }
+    func more() {
+        for i in range(40) { self.sb.push_str("more text for the builder") }
+    }
+}
+object Deep {
+    var items: [Row]
+    init() { self.items = [Row(1)] }
+}
+object Report {
+    var out: StringBuilder
+    init() { self.out = StringBuilder.with_capacity(8) }
+    func line(n: Int) {
+        self.out.push_str("row ")
+        self.out.push_int(n)
+        self.out.push_byte(10)
+    }
+}
+var rows: [Row] = [Row(1), Row(2)]
+var others: [Row] = [Row(3), Row(4)]
+var deep: [Deep] = [Deep(), Deep()]
+var out: StringBuilder = StringBuilder.with_capacity(8)
+
+-- A builder that is no part of what the loop is over.
+func emit(n: Int) {
+    for i in range(40) { out.push_str("more text for the builder") }
+    out.push_int(n)
+}
+func write_row(var to: StringBuilder, n: Int) {
+    to.push_str("row ")
+    to.push_int(n)
+}
+-- The builder of an element of another list.
+func more_others() {
+    for i in range(40) { others[0].sb.push_str("more text for the builder") }
+}
+-- The builder lies behind a list stored in the element: the loop variable
+-- reads the buffer that list has now, and in it the builder that is there.
+func more_behind() {
+    for i in range(40) { deep[0].items[0].sb.push_str("more text for the builder") }
+}
+func more_rows() {
+    for i in range(40) { rows[0].sb.push_str("more text for the builder") }
+}
+func grow_rows() {
+    for i in range(100) { rows.push(Row(i)) }
+}
+-- A value that holds a builder is lent where it lies: the callee reads the
+-- builder that is there, as the code before the call left it.
+func show(r: Row) {
+    val b = r.sb.bytes()
+    println("{b[0]} {b.len()}")
+}
+
+func main() {
+    var report = Report()
+    var text = StringBuilder.with_capacity(4)
+    for r in rows {
+        emit(r.n)
+        write_row(text, r.n)
+        report.line(r.n)
+        more_others()
+        val b = r.sb.bytes()
+        println("{b[0]} {b.len()}")
+    }
+    println("{out.len()} {text.len()} {report.out.len()}")
+    -- Over indices the element is read where it is.
+    for i in range(rows.len()) {
+        more_rows()
+        rows[i].more()
+        val b = rows[i].sb.bytes()
+        println("{b[0]} {b.len()}")
+    }
+    for d in deep {
+        more_behind()
+        val b = d.items[0].sb.bytes()
+        println("{b[0]} {b.len()}")
+    }
+    for i in range(40) { rows[0].sb.push_str("more text for the builder") }
+    show(rows[0])
+    -- A view read before the call only, and one taken again after it.
+    var v = rows[1].sb.bytes()
+    println("{v[0]} {v.len()}")
+    more_rows()
+    v = rows[0].sb.bytes()
+    println("{v[0]} {v.len()}")
+    -- The list the builder's element is in grows: the builder moves with
+    -- the element, its buffer stays where it is.
+    val kept = rows[1].sb.bytes()
+    grow_rows()
+    println("{kept[0]} {kept.len()} {rows.len()}")
+    -- The spare room, written and kept before anything else is added.
+    val w = text.spare(4)
+    w[0] = 65
+    text.commit(1)
+    emit(1)
+    val t = text.bytes()
+    println("{t[t.len() - 1]} {text.len()}")
+    val o = out.bytes()
+    println("{o.len()}")
+    emit(2)
+    val s = out.finish()
+    val made = report.out.finish()
+    println("{s.len()} {made.len()} {out.len()}")
+}

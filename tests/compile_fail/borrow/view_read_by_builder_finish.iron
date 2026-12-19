@@ -1,0 +1,14 @@
+-- B3 (#2344): `finish()` gives the buffer to the String it returns, which
+-- gives it back when it ends.
+var sb: StringBuilder = StringBuilder.with_capacity(8)
+func done() -> Int {
+    val s = sb.finish()
+    return s.len()
+}
+//iron:borrow
+func main() {
+    sb.push_str("ab and more text to be on the heap, longer than 23 bytes")
+    val b = sb.bytes()
+    val n = done()
+    println("{b[0]} {n}")
+}

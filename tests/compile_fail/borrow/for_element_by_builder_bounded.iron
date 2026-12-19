@@ -1,0 +1,23 @@
+-- B3 (#2344): a loop over a bounded vector, which is held when its elements
+-- own memory.
+object Row {
+    var sb: StringBuilder
+    var n: Int
+    init(n: Int) {
+        self.sb = StringBuilder.with_capacity(8)
+        self.sb.push_str("ab")
+        self.n = n
+    }
+}
+var rows: [Row; <=4] = [Row(1), Row(2)]
+func more() {
+    for i in range(400) { rows[0].sb.push_str("more text for the builder") }
+}
+//iron:borrow
+func main() {
+    for r in rows {
+        more()
+        val b = r.sb.bytes()
+        println("{b[0]}")
+    }
+}

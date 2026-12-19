@@ -4020,6 +4020,24 @@ if(Python3_EXECUTABLE)
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             ENVIRONMENT "PF_BORROW_AREAS=viewread;PF_BORROW_MEMCHECK=1")
     endif()
+    # A StringBuilder changed under a copy of its bytes or a view of its
+    # buffer (#2344): in an element of a list, an array of fixed size or a
+    # bounded vector under the loop that reads the element (added to,
+    # finished, emptied, given another value, by the body of the loop, a
+    # function, a method, a `var` parameter, a closure, an interface method
+    # or a function value), or under a view of its bytes or its spare
+    # room. A break that the checker accepts, a break that valgrind does
+    # not see and a near miss that is rejected or does not run clean all
+    # fail. Seeds of their own.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME prog_fuzz_borrow_builder
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+                borrow $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_builder 1 200 -j4
+                --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_builder_runtime)
+        set_tests_properties(prog_fuzz_borrow_builder PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            ENVIRONMENT "PF_BORROW_AREAS=builder;PF_BORROW_MEMCHECK=1")
+    endif()
     # A write through a view (#2403, #2404, #2405): a view of a part of an
     # element read after the part or the element was assigned through a
     # writable view of the list is E0370 on every build, a write through a

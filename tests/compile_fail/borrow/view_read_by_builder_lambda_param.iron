@@ -1,0 +1,26 @@
+-- B3 (#2344): a function value is given an element that holds a builder,
+-- which lends it where it lies. Its body takes the bytes of the builder
+-- and calls a function that adds to it through the global: a function
+-- value may change anything, so the element is held for the call.
+object Row {
+    var sb: StringBuilder
+    var n: Int
+    init(n: Int) {
+        self.sb = StringBuilder.with_capacity(8)
+        self.sb.push_str("ab")
+        self.n = n
+    }
+}
+var rows: [Row] = [Row(1)]
+func more() {
+    for i in range(400) { rows[0].sb.push_str("more text for the builder") }
+}
+//iron:borrow
+func main() {
+    val read = func(r: Row) {
+        val b = r.sb.bytes()
+        more()
+        println("{b[0]}")
+    }
+    read(rows[0])
+}

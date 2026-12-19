@@ -202,6 +202,12 @@ pf_borrow.BorrowGen) that returns the body of `scenario()`:
            that grows, a list in an element that is lost, a bounded
            vector that loses elements. See area_viewread.
 
+  builder  a StringBuilder changed under a copy of its bytes or a view of
+           its buffer (#2344): in an element of a list, an array of fixed
+           size or a bounded vector under the loop that reads the element,
+           or under a view of its bytes or of its spare room. See
+           area_builder.
+
   elemunpinned a loop over an array of fixed size or a bounded vector
            (as a global, in a global object, in an element of a list) whose
            elements are released by a method called through an interface, a
@@ -3904,6 +3910,263 @@ def area_viewread(g):
     # break is rejected (E0377) and its run stops before it reads freed
     # memory. The other sources have no such count and are read freed.
     g.loop_stops = vk == 'loop' and src in ('list', 'nums', 'field', 'inner') and not g.safe
+    return b
+
+
+def area_builder(g):
+    """A StringBuilder that is changed while something still has the buffer
+    it then leaves (#2344). A builder is three numbers, the first the
+    address of its buffer: every method that adds to it may move the
+    buffer, `finish()` gives it to a String, and a builder that is given
+    another value gives it back.
+
+    `shape` is what is left with the old buffer: the variable of a `for`
+    loop over what the builder is stored in (`loop`: the variable is the
+    bytes of the element), or a view of the builder (`view`).
+
+    With `loop`, `place` is what the loop is over: a global `list` of
+    objects that hold a builder, an array of fixed size (`fixed`), a
+    bounded vector (`bounded`), a list of objects that hold such an object
+    (`nested`), a list of builders (`builders`). With `view` it is where
+    the builder is: a `global`, a `field` of a global object, an `element`
+    of a global list; `vk` is the view: its `bytes`, its `spare` room, its
+    bytes given to a function that makes the call and reads them (`param`).
+
+    `change`: text is added (`grow`), bytes (`bytes`), numbers (`ints`),
+    room is reserved (`reserve`) or made (`spare`), the builder is finished
+    (`finish`), emptied (`clear`: rejected, and nothing is freed,
+    `g.stale_only`), given another value (`assign`), the element it is in
+    is (`elem`), the list loses the element (`outer_clear`, a view only).
+    `via` is who does it: the body of the loop (`stmt`, an error on every
+    build), a `callee`, a chain of two (`callee2`), a `method`, a function
+    given the builder for a `var` parameter (`var_param`), a `closure` a
+    function runs, the function `given` by name, and under a loop a method
+    called through an interface (`iface`) and a function value read out of
+    a list (`fnvalue`), which the rule for the loop variable reads.
+
+    `lent`: the loop, or the view, is in a function that is given the list
+    or the builder by value. A value that holds a builder is never copied,
+    so the function has the caller's, and the change reaches it under the
+    global's name: the call that lends it is the one rejected.
+
+    `g.expect` as in area_elemwrite: `always`, `checker` (accepted by a
+    default build, E0377 with the checker, and a read of freed memory at run
+    time), `safe` for a near miss: the builder of the twin is changed
+    (`other`), the loop is over indices and reads the element where it is
+    (`index`), the builder lies behind a list stored in the element
+    (`behind`), the view is read before the call only (`before`) or taken
+    again after it (`retake`), the list the builder's element is in grows
+    (`outer_grow`: the builder moves, its buffer does not)."""
+    g.family = 'elemwrite'
+    shape = g.pick('loop', 'loop', 'view')
+    near = g.pick(None, None, None, None, None, 'other', 'near', 'near')
+    top(g, 'object BRow {\n    var sb: StringBuilder\n    var n: Int\n    init(n: Int) {\n'
+           '        self.sb = StringBuilder.with_capacity(8)\n        self.sb.push_str("ab")\n'
+           '        self.n = n\n    }\n}')
+    top(g, 'func brun(f: func() -> Void) {\n    f()\n}')
+    setup = []
+    via_setup = []
+    ptype = None
+    grows = {'grow': 'for k in range(400) {\n    {B}.push_str("more text for the builder")\n}',
+             'bytes': 'for k in range(4000) {\n    {B}.push_byte(65)\n}',
+             'ints': 'for k in range(2000) {\n    {B}.push_int(k)\n}',
+             'reserve': '{B}.reserve(4000)',
+             'spare': 'val room = {B}.spare(4000)\nprintln("{room.len()}")'}
+    changes = dict(grows)
+    changes['finish'] = ('{B}.push_str(" and text enough to be kept on the heap")\n'
+                         'val made = {B}.finish()\nprintln("{made.len()}")')
+    changes['clear'] = '{B}.clear()'
+    changes['assign'] = '{B} = StringBuilder.with_capacity(4)'
+    if shape == 'loop':
+        place = g.pick('list', 'list', 'fixed', 'bounded', 'nested', 'builders')
+        via = g.pick('stmt', 'callee', 'callee', 'callee2', 'method', 'var_param', 'closure',
+                     'given', 'iface', 'fnvalue')
+        if near == 'near':
+            near = g.pick('index', 'behind')
+        if near == 'behind':
+            place = 'behind'
+        if near and via == 'fnvalue':
+            # a function value read out of storage may change anything a
+            # reference reaches: the rule for the loop variable rejects the
+            # near misses too, as for every other element (area_elemroute)
+            via = 'callee'
+        vk = 'for'
+        if place == 'list':
+            decl, builder, part = 'var {R}: [BRow] = [BRow(1), BRow(2)]', '{R}[0].sb', '.sb'
+            changes['elem'] = '{R}[0] = BRow(7)'
+            ptype = '[BRow]'
+        elif place == 'fixed':
+            decl, builder, part = 'var {R}: [BRow; 2] = [BRow(1), BRow(2)]', '{R}[0].sb', '.sb'
+            changes['elem'] = '{R}[0] = BRow(7)'
+            ptype = '[BRow; 2]'
+        elif place == 'bounded':
+            decl, builder, part = 'var {R}: [BRow; <=4] = [BRow(1), BRow(2)]', '{R}[0].sb', '.sb'
+            changes['elem'] = '{R}[0] = BRow(7)'
+        elif place == 'nested':
+            top(g, 'object BOut {\n    var inner: BRow\n    init(n: Int) {\n'
+                   '        self.inner = BRow(n)\n    }\n}')
+            decl, builder, part = ('var {R}: [BOut] = [BOut(1), BOut(2)]', '{R}[0].inner.sb',
+                                   '.inner.sb')
+            changes['elem'] = '{R}[0] = BOut(7)'
+            ptype = '[BOut]'
+        elif place == 'behind':
+            top(g, 'object BDeep {\n    var items: [BRow]\n    init(n: Int) {\n'
+                   '        self.items = [BRow(n)]\n    }\n}')
+            decl, builder, part = ('var {R}: [BDeep] = [BDeep(1), BDeep(2)]', '{R}[0].items[0].sb',
+                                   '.items[0].sb')
+        else:
+            decl, builder, part = 'var {R}: [StringBuilder] = []', '{R}[0]', ''
+            ptype = '[StringBuilder]'
+            for r in ('bsrc', 'btwin'):
+                setup += [f'{r}.push(StringBuilder.with_capacity(8))',
+                          f'{r}.push(StringBuilder.with_capacity(8))',
+                          f'{r}[0].push_str("ab")', f'{r}[1].push_str("ab")']
+    else:
+        place = g.pick('global', 'global', 'field', 'element')
+        via = g.pick('callee', 'callee', 'callee2', 'method', 'closure', 'given')
+        vk = g.pick('bytes', 'bytes', 'spare', 'param')
+        if near == 'near':
+            near = g.pick('before', 'retake', 'outer_grow')
+        if near == 'outer_grow':
+            place = 'element'
+        if near in ('before', 'retake') and vk == 'param':
+            vk = 'bytes'
+        if vk == 'param' and via == 'method':
+            # the reader makes the call: it has no object of the scenario
+            via = 'callee'
+        if place == 'global':
+            decl, builder = 'var {R}: StringBuilder = StringBuilder.with_capacity(8)', '{R}'
+            setup += ['bsrc.push_str("ab")', 'btwin.push_str("ab")']
+        elif place == 'field':
+            decl, builder = 'var {R}: BRow = BRow(1)', '{R}.sb'
+            changes['elem'] = '{R} = BRow(7)'
+        else:
+            decl, builder = 'var {R}: [BRow] = [BRow(1), BRow(2)]', '{R}[0].sb'
+            changes['elem'] = '{R}[0] = BRow(7)'
+            changes['outer_clear'] = '{R}.clear()'
+    # a near miss goes on reading the builder: it is added to, not emptied
+    if near == 'outer_grow':
+        change, what = 'outer_grow', 'for k in range(200) {\n    {R}.push(BRow(k))\n}'
+    else:
+        names = sorted(grows) if near or via == 'var_param' else sorted(changes)
+        if via == 'stmt' and near is None:
+            # the String `finish()` made lives to the end of the round
+            names = [c for c in names if c != 'finish']
+        change = g.pick(*names)
+        what = changes[change]
+    root = 'btwin' if near == 'other' else 'bsrc'
+    target = builder.replace('{R}', root)
+    work = what.replace('{B}', target).replace('{R}', root)
+    top(g, decl.replace('{R}', 'bsrc'))
+    top(g, decl.replace('{R}', 'btwin'))
+    top(g, 'func bwork() {\n    ' + ind(work) + '\n}')
+    if via == 'callee':
+        call = 'bwork()'
+    elif via == 'callee2':
+        top(g, 'func bwork2() {\n    bwork()\n}')
+        call = 'bwork2()'
+    elif via == 'method':
+        top(g, 'object BDoer {\n    var n: Int\n    init(n: Int) {\n        self.n = n\n    }\n'
+               '    func run() {\n        self.n += 1\n        bwork()\n    }\n}')
+        via_setup.append('var bd = BDoer(0)')
+        call = 'bd.run()'
+    elif via == 'var_param':
+        top(g, 'func bfill(var sb: StringBuilder) {\n    '
+               + ind(what.replace('{B}', 'sb')) + '\n}')
+        call = f'bfill({target})'
+    elif via == 'closure':
+        call = 'brun(func() {\n    bwork()\n})'
+    elif via == 'given':
+        call = 'brun(bwork)'
+    elif via == 'iface':
+        top(g, 'interface BStep {\n    func run()\n}')
+        top(g, 'object BIdle impl BStep {\n    var k: Int\n    init() {\n        self.k = 0\n    }\n'
+               '    func run() {\n        self.k += 1\n    }\n}')
+        top(g, 'object BActs impl BStep {\n    var k: Int\n    init() {\n        self.k = 0\n    }\n'
+               '    func run() {\n        self.k += 1\n        bwork()\n    }\n}')
+        top(g, 'func bpick(n: Int) -> BStep {\n    if n > 0 {\n        return BActs()\n    }\n'
+               '    return BIdle()\n}')
+        via_setup.append('var bstep = bpick(1)')
+        call = 'bstep.run()'
+    elif via == 'fnvalue':
+        top(g, 'var bhooks: [func() -> Void] = [bwork]')
+        call = 'val bhook = bhooks[0]\nbhook()'
+    else:
+        call = work
+    # lent: drawn last, so that it changes no other choice
+    lent = g.pick(False, False, True)
+    if shape == 'loop':
+        # the body's own change, and a list of the element, are other rules
+        lent = lent and ptype is not None and via != 'stmt' and near in (None, 'other')
+    else:
+        # a function that changes what it was lent, under another name,
+        # is rejected whatever it has read (the operand rule does not know
+        # the order): `before` and `retake` are no near misses there
+        lent = lent and vk == 'bytes' and near in (None, 'other')
+    g.tag('builder', shape, place, change, vk, via, near or 'breaks', 'lent' if lent else 'own')
+    b = Body()
+    for x in setup:
+        b.line(x)
+    if not lent:
+        for x in via_setup:
+            b.line(x)
+    if lent:
+        inner = Body()
+        for x in via_setup:
+            inner.line(x)
+        if shape == 'loop':
+            inner.open('for x in xs')
+            inner.line(call)
+            inner.line(f'val bb = x{part}.bytes()')
+            inner.line('println("{bb[0]}")')
+            inner.close()
+            top(g, f'func blent(xs: {ptype}) {{\n' + '\n'.join(inner.lines) + '\n}')
+            b.line('blent(bsrc)')
+        else:
+            inner.line('val vw = sb.bytes()')
+            inner.line(call)
+            inner.line('println("{vw[0]}")')
+            top(g, 'func blent(sb: StringBuilder) {\n' + '\n'.join(inner.lines) + '\n}')
+            b.line('blent(' + builder.replace('{R}', 'bsrc') + ')')
+    elif shape == 'loop':
+        if near == 'index':
+            b.open('for i in range(2)')
+            b.line(call)
+            b.line(f'val bb = bsrc[i]{part}.bytes()')
+        else:
+            b.open('for x in bsrc')
+            b.line(call)
+            b.line(f'val bb = x{part}.bytes()')
+        b.line('println("{bb[0]}")')
+        b.close()
+    else:
+        take = builder.replace('{R}', 'bsrc') + ('.spare(4)' if vk == 'spare' else '.bytes()')
+        read = 'vw[0] = 65\nprintln("{vw[0]}")' if vk == 'spare' else 'println("{vw[0]}")'
+        if vk == 'param':
+            top(g, 'func bread(vw: Bytes) {\n    ' + ind(call) + '\n    println("{vw[0]}")\n}')
+            b.line(f'bread({take})')
+        elif near == 'before':
+            b.line(f'val vw = {take}')
+            b.line(read)
+            b.line(call)
+        elif near == 'retake':
+            b.line(f'var vw = {take}')
+            b.line(read)
+            b.line(call)
+            b.line(f'vw = {take}')
+            b.line(read)
+        else:
+            b.line(f'val vw = {take}')
+            b.line(call)
+            b.line(read)
+    b.line('println("done")')
+    g.safe = near is not None
+    g.must = False
+    g.expect = 'safe' if g.safe else 'always' if via == 'stmt' else 'checker'
+    g.view_loop = False
+    g.loop_stops = False
+    # `clear()` keeps the buffer: what is read is stale, and not freed
+    g.stale_only = change == 'clear' and not g.safe
     return b
 
 
@@ -8110,6 +8373,7 @@ OWN['elemunpinned'] = area_elemunpinned
 OWN['paramcheck'] = area_paramcheck
 OWN['ifacepay'] = area_ifacepay
 OWN['viewread'] = area_viewread
+OWN['builder'] = area_builder
 OWN['viewwrite'] = area_viewwrite
 OWN['undermethod'] = area_undermethod
 

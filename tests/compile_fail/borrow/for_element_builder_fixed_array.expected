@@ -1,0 +1,1 @@
+error[E0377]: cannot change a StringBuilder inside an element of array `rows` while a `for` loop over it is running

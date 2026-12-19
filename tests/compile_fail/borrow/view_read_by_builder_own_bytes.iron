@@ -1,0 +1,21 @@
+-- B3 (#2344): a function adds the bytes of the builder of its parameter
+-- to a global builder, and is lent that global: the bytes are read while
+-- the buffer they are in moves. The view is never given a name.
+object Row {
+    var sb: StringBuilder
+    var n: Int
+    init(n: Int) {
+        self.sb = StringBuilder.with_capacity(8)
+        self.sb.push_str("ab")
+        self.n = n
+    }
+}
+var g: Row = Row(1)
+func double(p: Row) {
+    for k in range(50) { g.sb.push_bytes(p.sb.bytes()) }
+}
+//iron:borrow
+func main() {
+    double(g)
+    println("{g.sb.len()}")
+}

@@ -1,0 +1,17 @@
+-- B3 (#2344): a builder given by value is lent where it lies (it is
+-- `nocopy`). The function takes its bytes, calls a function that adds to
+-- the same builder through the global, and reads the bytes.
+var out: StringBuilder = StringBuilder.with_capacity(8)
+func more() {
+    for i in range(400) { out.push_str("more text for the builder") }
+}
+func read(sb: StringBuilder) {
+    val b = sb.bytes()
+    more()
+    println("{b[0]}")
+}
+//iron:borrow
+func main() {
+    out.push_str("ab")
+    read(out)
+}

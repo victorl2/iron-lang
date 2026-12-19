@@ -1,0 +1,1 @@
+error[E0377]: cannot call `more`, which changes a StringBuilder inside an element of array `rows`, while a `for` loop over it is running

@@ -1,0 +1,19 @@
+-- B3 (#2344): the `drop` block of a value a function makes adds to the
+-- builder.
+var out: StringBuilder = StringBuilder.with_capacity(8)
+object Noisy {
+    var n: Int
+    init(n: Int) { self.n = n }
+    drop { for i in range(400) { out.push_str("more text for the builder") } }
+}
+func make() {
+    val x = Noisy(1)
+    println("{x.n}")
+}
+//iron:borrow
+func main() {
+    out.push_str("ab")
+    val b = out.bytes()
+    make()
+    println("{b[0]}")
+}

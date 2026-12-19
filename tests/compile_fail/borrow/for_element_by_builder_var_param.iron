@@ -1,0 +1,23 @@
+-- B3 (#2344): the builder of an element is given to a `var` parameter of a
+-- function that adds to it.
+object Row {
+    var sb: StringBuilder
+    var n: Int
+    init(n: Int) {
+        self.sb = StringBuilder.with_capacity(8)
+        self.sb.push_str("ab")
+        self.n = n
+    }
+}
+func more(var sb: StringBuilder) {
+    for i in range(400) { sb.push_str("more text for the builder") }
+}
+//iron:borrow
+func main() {
+    var rows: [Row] = [Row(1), Row(2)]
+    for r in rows {
+        more(rows[0].sb)
+        val b = r.sb.bytes()
+        println("{b[0]}")
+    }
+}

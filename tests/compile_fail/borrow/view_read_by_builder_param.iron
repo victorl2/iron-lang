@@ -1,0 +1,16 @@
+-- B3 (#2344): a function is given the bytes of a global builder and reads
+-- them after it called a function that adds to the builder: the call that
+-- gives it that view is the one that is wrong.
+var sb: StringBuilder = StringBuilder.with_capacity(8)
+func more() {
+    for i in range(400) { sb.push_str("more text for the builder") }
+}
+func read(b: Bytes) {
+    more()
+    println("{b[0]}")
+}
+//iron:borrow
+func main() {
+    sb.push_str("ab")
+    read(sb.bytes())
+}

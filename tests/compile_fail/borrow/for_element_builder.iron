@@ -1,0 +1,20 @@
+-- B3 (#2344): a StringBuilder stored in an element is added to in the body
+-- of the loop that reads the element. The loop variable is the bytes of the
+-- element, and with them the address of the buffer the builder then leaves.
+object Row {
+    var sb: StringBuilder
+    var n: Int
+    init(n: Int) {
+        self.sb = StringBuilder.with_capacity(8)
+        self.sb.push_str("ab")
+        self.n = n
+    }
+}
+func main() {
+    var rows: [Row] = [Row(1), Row(2)]
+    for r in rows {
+        for i in range(400) { rows[0].sb.push_str("more text for the builder") }
+        val b = r.sb.bytes()
+        println("{b[0]}")
+    }
+}

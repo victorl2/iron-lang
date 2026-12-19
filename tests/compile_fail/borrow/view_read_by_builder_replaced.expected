@@ -1,0 +1,1 @@
+error[E0377]: cannot call `renew`, which replaces `rows[..]`, while a view of `rows[..].sb` is in use

@@ -1,0 +1,26 @@
+-- B3 (#2344): the builder lies in an object stored in the element.
+object Row {
+    var sb: StringBuilder
+    var n: Int
+    init(n: Int) {
+        self.sb = StringBuilder.with_capacity(8)
+        self.sb.push_str("ab")
+        self.n = n
+    }
+}
+object Outer {
+    var inner: Row
+    init(n: Int) { self.inner = Row(n) }
+}
+var rows: [Outer] = [Outer(1), Outer(2)]
+func more() {
+    for i in range(400) { rows[0].inner.sb.push_str("more text for the builder") }
+}
+//iron:borrow
+func main() {
+    for r in rows {
+        more()
+        val b = r.inner.sb.bytes()
+        println("{b[0]}")
+    }
+}

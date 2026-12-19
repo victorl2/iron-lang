@@ -1,0 +1,20 @@
+-- B3 (#2344): the object the builder lies in is given another value.
+object Row {
+    var sb: StringBuilder
+    var n: Int
+    init(n: Int) {
+        self.sb = StringBuilder.with_capacity(8)
+        self.sb.push_str("ab")
+        self.n = n
+    }
+}
+var rows: [Row] = [Row(1), Row(2)]
+func renew() {
+    rows[0] = Row(3)
+}
+//iron:borrow
+func main() {
+    val b = rows[0].sb.bytes()
+    renew()
+    println("{b[0]}")
+}

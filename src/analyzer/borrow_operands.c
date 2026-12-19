@@ -208,6 +208,42 @@ static bool owns_memory(const Iron_Type *t, int depth) {
     }
 }
 
+/* Does a value of this type hold a `StringBuilder` where it lies: a
+ * builder, or an object, an optional, a tuple or an array of fixed size
+ * that holds one? Its fields are numbers, so owns_memory() says no, and for
+ * an operand that is right: a value with a builder in it is never copied,
+ * it is lent where it lies, and reads the builder that is there. The
+ * variable of a `for` loop is a copy of the bytes of its element all the
+ * same, and keeps the buffer a builder left (#2344): the rule for that
+ * variable asks this as well. */
+static bool builder_part(const Iron_Type *t, int depth) {
+    if (!t || depth > 12) return false;
+    switch ((int)t->kind) {
+        case IRON_TYPE_NULLABLE:
+            return builder_part(t->nullable.inner, depth + 1);
+        case IRON_TYPE_ARRAY:
+            return t->array.size >= 0 && builder_part(t->array.elem, depth + 1);
+        case IRON_TYPE_TUPLE:
+            for (int i = 0; i < t->tuple.elem_count; i++)
+                if (builder_part(t->tuple.elem_types[i], depth + 1)) return true;
+            return false;
+        case IRON_TYPE_OBJECT: {
+            const Iron_ObjectDecl *od = t->object.decl;
+            if (!od || t->object.elem || t->object.elem2) return false;
+            if (named(t, "StringBuilder")) return true;
+            for (int i = 0; i < od->field_count; i++) {
+                const Iron_Field *f = (const Iron_Field *)od->fields[i];
+                const Iron_Type *ft = f ? (f->resolved_type ? f->resolved_type : f->field_type_cached)
+                                        : NULL;
+                if (f && f->kind == IRON_NODE_FIELD && builder_part(ft, depth + 1)) return true;
+            }
+            return false;
+        }
+        default:
+            return false;
+    }
+}
+
 /* ── Blocks a value runs without a call being written ────────────────────── */
 
 /* The `drop` and `copy` blocks of the program by the name of their type,
@@ -1408,8 +1444,10 @@ static void node_changes(const Operands *c, const Iron_BorrowSummaries *table, I
         const Iron_AssignStmt *as = (const Iron_AssignStmt *)n;
         Path p;
         if (!as->target || !path_of(c, table, as->target, &p)) return;
-        /* A number written into a place frees nothing. */
-        if (!owns_memory(p.type, 0)) return;
+        /* A number written into a place frees nothing. A builder that is
+         * replaced gives back its buffer, which the variable of a loop
+         * over what it is in may still have (builder_part). */
+        if (!owns_memory(p.type, 0) && !builder_part(p.type, 0)) return;
         emit_place(sink, ctx, &p, n, NULL, (Iron_Span){0});
         return;
     }
@@ -2868,9 +2906,13 @@ static bool steps_meet(const Hold *h, int pfrom, const Path *ch, int cfrom) {
      * element that is released. */
     const Iron_Type *held = strip_null(p->type);
     /* A callee that is running may have read an element before it is
-     * replaced: that is harmless only for elements that own no memory. */
+     * replaced: that is harmless only for elements that own no memory
+     * (the variable of a loop of the callee is the bytes of the element:
+     * a builder in it counts, builder_part). */
     if (cn > pn && !p->cut && !ch->steps[cfrom + pn] && held && held->kind == IRON_TYPE_ARRAY &&
-        held->array.size < 0 && (!h->during || !owns_memory(held->array.elem, 0)))
+        held->array.size < 0 &&
+        (!h->during ||
+         (!owns_memory(held->array.elem, 0) && !builder_part(held->array.elem, 0))))
         return false;
     /* A change behind a handle the held value holds is not in the value. */
     if (cn > pn && !p->cut && ch->handle >= p->depth - pfrom + cfrom && ch->handle < ch->depth)
@@ -3260,7 +3302,10 @@ static void report(Operands *c, const Iron_Node *op, const Hold *h, const Change
         own ? "lent here until the call returns"
             : h->how == HELD_ADDRESS ? "its place is taken here for the operation"
                                      : "read here, in use until the operation has run",
-        own ? "pass a copy of it, or make the change after the call"
+        /* A value that holds a builder has no copy to pass. */
+        own ? builder_part(h->path.type, 0)
+                  ? "make the change after the call, or before it"
+                  : "pass a copy of it, or make the change after the call"
             : h->how == HELD_ADDRESS
                   ? "evaluate the later operand into a `val` before this statement"
                   : "evaluate the later operand into a `val` before this statement, or pass a copy of the earlier one");
@@ -3339,8 +3384,20 @@ static bool later_visit(Iron_Visitor *v, Iron_Node *n) {
 }
 
 /* How the operand `e` is held while the operands after it are evaluated. */
+/* `lent`: the value is given to a call that is about to run. One that
+ * holds a `StringBuilder` and owns nothing else (the builder, an object
+ * or an array of fixed size of them) is never copied: the callee has the
+ * caller's while it runs, and a view or a loop variable it took of it is
+ * left with the buffer a change of the builder gives back (#2344). Held
+ * for the call, as a value that owns a list is. The rule that reads the
+ * callee's body (borrow_structural.c, the clash) reports the same where
+ * it can; this is what answers for a callee it cannot read: a function
+ * value, a lambda, a method called through an interface, and a view the
+ * callee never binds (`g.sb.push_bytes(p.sb.bytes())` with `p` lent
+ * `g`). While the operands are evaluated nothing of this is held: the
+ * callee reads the builder that is there when it starts. */
 static Hold hold_of(Operands *c, const Iron_BorrowSummaries *table, const Iron_Node *e,
-                    bool by_address) {
+                    bool by_address, bool lent) {
     Hold h;
     memset(&h, 0, sizeof(h));
     h.expr = e;
@@ -3361,7 +3418,8 @@ static Hold hold_of(Operands *c, const Iron_BorrowSummaries *table, const Iron_N
     }
     /* A handle that is the result of a call is held by the temporary. */
     if (!h.path.root && !h.path.self && h.path.depth == 0) return h;
-    if (owns_memory(h.path.type, 0)) h.how = HELD_VALUE;
+    if (owns_memory(h.path.type, 0) || (lent && builder_part(h.path.type, 0)))
+        h.how = HELD_VALUE;
     return h;
 }
 
@@ -3398,7 +3456,7 @@ static void check_operands(Operands *c, const Iron_Node *op, Iron_Node **operand
             iron_ast_walk(e, &v);
         }
         holds[n] = stored && stored[i] ? (Hold){ .how = HELD_NOT, .expr = e }
-                                       : hold_of(c, c->summaries, e, address && address[i]);
+                                       : hold_of(c, c->summaries, e, address && address[i], false);
         if (holds[n].how != HELD_NOT) held++;
         n++;
     }
@@ -3576,7 +3634,7 @@ static int call_holds(Operands *c, const Iron_BorrowSummaries *table, CallScratc
         bool function = address[i] && is_func_type(ot);
         holds[i] = (stored[i] || kept_alive || i == kept)
                        ? (Hold){ .how = HELD_NOT, .expr = operands[i] }
-                       : hold_of(c, table, operands[i], address[i] && !function);
+                       : hold_of(c, table, operands[i], address[i] && !function, true);
         holds[i].during = true;
         /* By address: the receiver of a method, and an element given to a
          * `var` parameter (the older part of this rule does not follow a
@@ -4518,7 +4576,7 @@ static const Iron_Type *shared_list_items(const Iron_Type *t) {
  *
  * Held: a list, a `shared` list, an array of fixed size or a bounded
  * vector that is a place (not the result of a call), whose elements own
- * memory. The element of each round is read when the round starts, so
+ * memory or hold a `StringBuilder` (builder_part). The element of each round is read when the round starts, so
  * nothing is carried from one round to the next. An error with the borrow
  * checker only, as every change the body of the loop does not make itself
  * (#1538): a default build accepts it. */
@@ -4555,7 +4613,9 @@ static void note_loop(Operands *c, const Iron_Node *n) {
     const Iron_Type *t = strip_null(((const Iron_ExprNode *)fs->iterable)->resolved_type);
     const Iron_Type *items = shared_list_items(t);
     const Iron_Type *lt = items ? strip_null(items) : t;
-    if (!lt || lt->kind != IRON_TYPE_ARRAY || !owns_memory(lt->array.elem, 0)) return;
+    if (!lt || lt->kind != IRON_TYPE_ARRAY ||
+        (!owns_memory(lt->array.elem, 0) && !builder_part(lt->array.elem, 0)))
+        return;
     ViewMatch m;
     memset(&m, 0, sizeof(m));
     scan(c);
@@ -5015,9 +5075,10 @@ static void view_sink(void *ctx, const Change *ch) {
         if (s->freed && p->depth == 0) continue;
         if (vm->loop) {
             /* A number, a Bool or a plain enum written into the element
-             * frees nothing the variable refers to. */
+             * frees nothing the variable refers to. A builder that is
+             * changed leaves its buffer. */
             const Iron_Type *written = ch->kind == IRON_OPW_PARAM ? end_type(&ch->path) : NULL;
-            if (written && !owns_memory(written, 0)) continue;
+            if (written && !owns_memory(written, 0) && !builder_part(written, 0)) continue;
             /* A function value has no `var` parameter (E0395): a place it
              * is given by value is not replaced through the argument. */
             if (ch->kind == IRON_OPW_PARAM && ch->given) continue;
