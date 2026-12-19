@@ -921,7 +921,49 @@ typedef struct Window {
     /* Count what a call may write through the binding it is given, or a
      * method through its receiver, as a write (task_may_write). */
     bool may_writes;
+    /* The lambdas the spawn is written in, innermost first, up to the body
+     * the window is followed in: a task one of them leaves running runs on
+     * after the lambda returns (#2353). */
+    const struct Via *via;   /* stb_ds */
 } Window;
+
+/* A lambda around the spawn. One held by a local `val` that is only
+ * called runs at its calls, and its body is followed there; any other
+ * may run from where it is written on. */
+typedef struct Via {
+    Iron_Node *lambda;
+    bool       only_called;
+} Via;
+
+static const Via *via_of(const Window *w, const Iron_Node *lambda) {
+    for (ptrdiff_t i = 0; lambda && i < arrlen(w->via); i++)
+        if (w->via[i].lambda == lambda) return &w->via[i];
+    return NULL;
+}
+
+typedef struct {
+    const Via *via;   /* stb_ds */
+    bool named;
+} ViaNamed;
+
+static bool via_named_visit(Iron_Visitor *v, Iron_Node *n) {
+    ViaNamed *k = v->ctx;
+    if (n->kind == IRON_NODE_IDENT) {
+        const Iron_Node *d = iron_flow_ident_binding(n).decl;
+        const Iron_Node *init = d && d->kind == IRON_NODE_VAL_DECL ? ((const Iron_ValDecl *)d)->init : NULL;
+        for (ptrdiff_t i = 0; init && i < arrlen(k->via); i++) k->named |= k->via[i].lambda == init;
+    }
+    return !k->named;
+}
+
+/* Does the code under `n` (a lambda, a task) name the `val` of a lambda
+ * that may run the spawn? */
+static bool via_named_in(const Window *w, Iron_Node *n) {
+    ViaNamed k = { w->via, false };
+    Iron_Visitor v = { &k, via_named_visit, NULL };
+    iron_ast_walk(n, &v);
+    return k.named;
+}
 
 typedef struct {
     bool active;
@@ -1000,7 +1042,8 @@ static void body_access(Window *w, Iron_Node *body) {
 static void callback_access(Window *w, Iron_Node *call, const CallArgs *actuals) {
     if (call->kind == IRON_NODE_CALL) {
         Iron_Node *body = lambda_value(((Iron_CallExpr *)call)->callee);
-        if (body) { body_access(w, body); return; }
+        /* (The flow itself runs a lambda around the spawn at its calls.) */
+        if (body) { if (!via_of(w, body)) body_access(w, body); return; }
     }
     if (!actuals->decl) return;
     const Iron_BorrowSummary *s = iron_borrow_summary_of(w->c->summaries, actuals->decl);
@@ -1904,7 +1947,33 @@ static bool window_alias(Window *w, WindowState *s, const Iron_Node *id) {
 
 static bool task_may_write(Ctx *c, Iron_Node *task, const Iron_Symbol *sym);
 
+static void window_step(Iron_Flow *f, void *state, Iron_Node *n);
+
+/* A call of a lambda the spawn is written in runs the spawn: the body is
+ * followed from the state at the call, and what it leaves (a task still
+ * running, or one it awaited) is the state after the call (#2353). */
 static void window_node(Iron_Flow *f, void *state, Iron_Node *n) {
+    Window *w = iron_flow_ctx(f);
+    window_step(f, state, n);
+    if (w->measuring || !w->via || n->kind != IRON_NODE_CALL) return;
+    const Via *via = via_of(w, lambda_value(((Iron_CallExpr *)n)->callee));
+    if (via) iron_flow_call_lambda_once(f, state, via->lambda);
+}
+
+/* What a call reaches. A call of a lambda the spawn is written in is
+ * followed in its body, which window_node runs after this: the call
+ * itself reaches only what it is given. */
+static void window_call_accesses(const Window *w, const Iron_Node *n, CallAccess **out) {
+    if (n->kind == IRON_NODE_CALL && w->via &&
+        via_of(w, lambda_value(((Iron_CallExpr *)n)->callee))) {
+        const Iron_CallExpr *ce = (const Iron_CallExpr *)n;
+        for (int i = 0; i < ce->arg_count; i++) value_accesses(ce->args[i], out);
+        return;
+    }
+    call_accesses(w->c, n, out);
+}
+
+static void window_step(Iron_Flow *f, void *state, Iron_Node *n) {
     Window *w = iron_flow_ctx(f);
     WindowState *s = state;
     if (w->measuring) {
@@ -1964,7 +2033,7 @@ static void window_node(Iron_Flow *f, void *state, Iron_Node *n) {
             const void *type = object_of_handle(y);
             if (type) arrput(acc, ((CallAccess){ y, type, NULL, true, NULL }));
         } else if (n->kind != IRON_NODE_ASSIGN) {
-            call_accesses(w->c, n, &acc);
+            window_call_accesses(w, n, &acc);
             /* A send by the code beside the task: what is sent, unless it
              * is a new object made in the send (#1505). */
             const Iron_Node *sent = sent_access(w->c, n);
@@ -2048,7 +2117,7 @@ static void window_node(Iron_Flow *f, void *state, Iron_Node *n) {
     }
     if (!w->found && (w->may_writes || w->rc)) {
         CallAccess *acc = NULL;
-        call_accesses(w->c, n, &acc);
+        window_call_accesses(w, n, &acc);
         if (!w->may_writes) value_accesses(sent_value(w->c, n), &acc);
         /* A method that may change a part of the object (`h.part.bump()`):
          * the other places a node writes are followed from their root
@@ -2093,6 +2162,20 @@ static Iron_FlowClosureAction window_closure(Iron_Flow *f, void *state, Iron_Nod
         return IRON_FLOW_CLOSURE_SKIP;
     }
     if (kind == IRON_FLOW_CLOSURE_PARALLEL_FOR) return IRON_FLOW_CLOSURE_INLINE;
+    /* A lambda around the spawn that is not only called (it is given to a
+     * function, stored, returned, named by another closure) may run from
+     * here on, any number of times. */
+    if (kind == IRON_FLOW_CLOSURE_LAMBDA) {
+        const Via *via = via_of(w, n);
+        return via && !via->only_called ? IRON_FLOW_CLOSURE_INLINE : IRON_FLOW_CLOSURE_SKIP;
+    }
+    /* Another task that may run a lambda around the spawn starts the task
+     * at a time of its own, and its `await` does not end what it started. */
+    if (kind == IRON_FLOW_CLOSURE_SPAWN && n != w->start && w->via && via_named_in(w, n)) {
+        WindowState *s = state;
+        s->active = s->lost = true;
+        s->captured = -1;
+    }
     bool other_task = n != w->start && ((WindowState *)state)->active && !w->found &&
                       iron_flow_final(f) && kind == IRON_FLOW_CLOSURE_SPAWN;
     if (other_task && w->sym) {
@@ -3390,18 +3473,90 @@ static bool task_unended(Ctx *c, const Iron_Node *task) {
     return l.unended;
 }
 
+typedef struct {
+    Ctx *c;
+    const Iron_Node *start;
+    Via *via;                       /* stb_ds */
+    const Iron_Node **around;       /* stb_ds: the lambdas around the node */
+    const Iron_Node **parents;      /* stb_ds */
+    bool changed;
+} ViaBuild;
+
+static bool via_build_visit(Iron_Visitor *v, Iron_Node *n) {
+    ViaBuild *k = v->ctx;
+    /* What the node makes run the spawn: the spawn itself, or the `val`
+     * of a lambda that may run it. */
+    bool runs = n == k->start;
+    if (n->kind == IRON_NODE_IDENT) {
+        const Iron_Node *d = iron_flow_ident_binding(n).decl;
+        const Iron_Node *init = d && d->kind == IRON_NODE_VAL_DECL ? ((const Iron_ValDecl *)d)->init : NULL;
+        for (ptrdiff_t i = 0; init && i < arrlen(k->via); i++) runs |= k->via[i].lambda == init;
+    }
+    for (ptrdiff_t i = 0; runs && i < arrlen(k->around); i++) {
+        bool have = false;
+        for (ptrdiff_t j = 0; j < arrlen(k->via); j++) have |= k->via[j].lambda == k->around[i];
+        if (have) continue;
+        const Iron_Node *parent = NULL;
+        for (ptrdiff_t j = arrlen(k->parents) - 1; j >= 0 && !parent; j--)
+            if (k->parents[j] == k->around[i]) parent = j ? k->parents[j - 1] : NULL;
+        Via via = { (Iron_Node *)k->around[i], lambda_only_called(k->c, k->around[i], parent) };
+        arrput(k->via, via);
+        k->changed = true;
+    }
+    if (n->kind == IRON_NODE_LAMBDA) arrput(k->around, (const Iron_Node *)n);
+    arrput(k->parents, (const Iron_Node *)n);
+    return true;
+}
+
+static void via_build_post(Iron_Visitor *v, Iron_Node *n) {
+    ViaBuild *k = v->ctx;
+    if (arrlen(k->parents) && arrlast(k->parents) == n) (void)arrpop(k->parents);
+    if (n->kind == IRON_NODE_LAMBDA && arrlen(k->around) && arrlast(k->around) == n)
+        (void)arrpop(k->around);
+}
+
+/* The lambdas under `root` that may run the spawn: those it is written
+ * in, and those that name the `val` of one of them. */
+static Via *via_build(Ctx *c, Iron_Node *root, const Iron_Node *start) {
+    ViaBuild k = { .c = c, .start = start };
+    do {
+        k.changed = false;
+        Iron_Visitor v = { &k, via_build_visit, via_build_post };
+        iron_ast_walk(root, &v);
+    } while (k.changed);
+    arrfree(k.around);
+    arrfree(k.parents);
+    return k.via;
+}
+
 static Window run_window(Window w, Iron_Node *root) {
     Ctx *c = w.c;
+    Via *own_via = NULL;
     if (w.start && !w.measuring) w.unended = task_unended(c, w.start);
     if (!root) {
         /* The body that executes the spawn. A parallel `for` is a loop of
          * the body it stands in: a task one of its turns starts and does
          * not await runs on after the loop (#1830). */
         root = (Iron_Node *)c->fn->decl;
+        Iron_Node *inner = NULL;
         for (ptrdiff_t i = arrlen(c->scopes) - 1; i >= 0; i--) {
             if (c->scopes[i]->kind == IRON_NODE_FOR) continue;
+            /* A lambda returns while a task it started may still run: the
+             * window goes on in the body around the lambda (#2353). */
+            if (c->scopes[i]->kind == IRON_NODE_LAMBDA && w.start && !w.measuring) {
+                if (!inner) inner = c->scopes[i];
+                continue;
+            }
             root = c->scopes[i];
             break;
+        }
+        if (inner) {
+            /* A task that is over on every way out of the lambda it is
+             * started in is compared with that lambda's body alone. */
+            Window in = run_window(w, inner);
+            if (in.found || !in.outstanding) return in;
+            own_via = via_build(c, root, w.start);
+            w.via = own_via;
         }
     }
     w.root = root;
@@ -3416,6 +3571,10 @@ static Window run_window(Window w, Iron_Node *root) {
     if (!iron_flow_run(&client, root, &scratch, c->cancel)) w.found = NULL;
     iron_arena_free(&scratch);
     w.rc = NULL;
+    if (own_via) {
+        arrfree(own_via);
+        w.via = NULL;
+    }
     return w;
 }
 

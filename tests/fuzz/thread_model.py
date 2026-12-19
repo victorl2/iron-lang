@@ -1003,6 +1003,63 @@ def wrapped():
     return os.environ.get('THREAD_FUZZ_WRAPPED') == '1'
 
 
+def started():
+    return os.environ.get('THREAD_FUZZ_STARTED') == '1'
+
+
+STARTED_HELPERS = '''func run_it(f: func() -> Void) {
+    f()
+}
+'''
+# How the n-th task with no handle (in the order the program is written)
+# is started: its lambda is called at once, handed to a function that
+# calls it, written as the argument of that function, or called by a
+# second lambda.
+STARTED_SHAPES = ('call', 'hand', 'arg', 'relay')
+
+
+def started_fits(prog):
+    # (not with a plain list in the program: a closure and a task may only
+    # borrow one, E0328)
+    return started() and not any(x[0] == 'decl' and x[1] == 'pair' for x in _walk(prog.body))
+
+
+def started_view(prog, lines):
+    """The program as the documented rule reads it under `--started`: a
+    lambda that is handed to a function may be run any number of times
+    (6.9.8), so the task it starts is a task started in a loop. A lambda
+    that is only called runs where it is called. Such a spawn is marked
+    (a fourth part, `lambda`): what its task names from outside is named
+    by a closure. Returns the program and the lines of its statements."""
+    if not started_fits(prog):
+        return prog, lines
+    out_lines = dict(lines)
+    n = [0]
+
+    def same(new, old):
+        out_lines[id(new)] = lines.get(id(old), 0)
+        return new
+
+    def go(stmts):
+        res = []
+        for s in stmts:
+            k = s[0]
+            if k in ('spawn', 'spawnr'):
+                how = None
+                if k == 'spawn' and not s[1]:
+                    how = STARTED_SHAPES[n[0] % 4]
+                    n[0] += 1
+                t = same((k, s[1], go(s[2])) + tuple(s[3:]) + (('lambda',) if how else ()), s)
+                res.append(same(('loop', [t]), s) if how in ('hand', 'arg') else t)
+            elif k in ('loop', 'if0', 'pfor'):
+                res.append(same((k, go(s[1])) + tuple(s[2:]), s))
+            else:
+                res.append(s)
+        return res
+
+    return prog.like(go(prog.body)), out_lines
+
+
 def twins():
     return os.environ.get('THREAD_FUZZ_TWINS') == '1'
 
@@ -1568,6 +1625,8 @@ def render(prog):
         out += text.split('\n')
     if made():
         out += MADE_HELPERS.split('\n')
+    if started():
+        out += STARTED_HELPERS.split('\n')
     out += _global_lines(prog)
     out += _turn_lines(prog)
     main_at = len(out)
@@ -1594,6 +1653,7 @@ def render(prog):
         elif how == 'tshold':
             out.append(f'    val tshold_{n}_{rw} = SafeHold({n}_does_{rw})')
     uid = [0]
+    started_n = [0]
     lines = {}
     works = set()   # bindings of interface type: never copied implicitly
     boards = {s[1] for s in _walk(prog.body) if s[0] == 'slots' and s[2] != 'list'}
@@ -1680,11 +1740,40 @@ def render(prog):
                 out.extend(pad + ln for ln in _turn_acc_lines(prog, s[1], s[2], s[3], uid[0]))
             elif k == 'spawn':
                 uid[0] += 1
+                # `--started` (#2353): a task with no handle is started by
+                # a lambda: one called at once, handed to a function that
+                # calls it, written as the argument of that function, or
+                # called by a second lambda. The lambda has returned when
+                # the next statement runs and the task has not: the run,
+                # its races and the documented verdict are those of the
+                # spawn written as a statement.
+                start = None
+                if started_fits(prog) and not s[1]:
+                    start = (STARTED_SHAPES[started_n[0] % 4], f'start{uid[0]}')
+                    started_n[0] += 1
+                    out.append(pad + ('run_it(func() {' if start[0] == 'arg'
+                                      else f'val {start[1]} = func() {{'))
+                    pad += '    '
+                    ind += 1
                 head = f'val {s[1]} = ' if s[1] else ''
                 out.append(pad + f'{head}spawn("task{uid[0]}") {{')
                 block(s[2], ind + 1, depth, True)
                 out.append(pad + '    return 0')
                 out.append(pad + '}')
+                if start:
+                    ind -= 1
+                    pad = pad[4:]
+                    how, f = start
+                    out.append(pad + ('})' if how == 'arg' else '}'))
+                    if how == 'call':
+                        out.append(pad + f'{f}()')
+                    elif how == 'hand':
+                        out.append(pad + f'run_it({f})')
+                    elif how == 'relay':
+                        out.append(pad + f'val go_{f} = func() {{')
+                        out.append(pad + f'    {f}()')
+                        out.append(pad + '}')
+                        out.append(pad + f'go_{f}()')
             elif k == 'spawnr':
                 uid[0] += 1
                 out.append(pad + f'val {s[1]} = spawn("task{uid[0]}") {{')
@@ -2383,6 +2472,17 @@ def _uses(prog):
                 if spawn is not None:
                     captured.setdefault(s[2], set()).add(spawn)
             elif s[0] in ('spawn', 'spawnr'):
+                if s[0] == 'spawn' and s[3:] == ('lambda',):
+                    # `--started`: a lambda lies between the task and
+                    # what it names from outside, and may run more than
+                    # once for each time that is declared: what such a
+                    # local reaches is not private to it (6.9.8).
+                    own = {x[2] for x in _walk(s[2]) if x[0] == 'decl'}
+                    for x in _walk(s[2]):
+                        for name in ((x[2],) if x[0] in ('acc', 'sendh') else
+                                     (x[3],) if x[0] == 'decl' and x[3] else ()):
+                            if name not in own:
+                                note(name)['lambda'] = True
                 go(s[2], id(s) if spawn is None else spawn, path + (id(s),))
             elif s[0] == 'pfor':
                 pfors.append(s)
@@ -2564,6 +2664,7 @@ def _element_verdict(prog, lines):
 def verdict(prog, lines=None):
     """('accept', '') or ('reject', why) as manual 6.9.8 states the rule."""
     lines = lines or {}
+    prog, lines = started_view(prog, lines)
     if prog.turn_globals:
         named = _turn_checked_verdict(prog, lines)
         if named:
@@ -2612,7 +2713,8 @@ def verdict(prog, lines=None):
         place: what it reaches is reached through nothing else, so it is
         known the way a local handle is (6.9.8)."""
         box = decls[name]
-        return moved(of, box['at']) and confined(name) and box['forms'] <= IN_PLACE
+        return (moved(of, box['at']) and confined(name) and box['forms'] <= IN_PLACE
+                and not box.get('lambda'))
 
     def moved(of, at):
         """A new object whose handle is named once, here, beside its

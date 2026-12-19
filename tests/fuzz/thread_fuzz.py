@@ -2301,7 +2301,7 @@ def shrink(ironc, outdir, name, prog, want):
 def _stem(handles, closures, globals_=False, blocks=False, values=False, deep=False,
           objects=False, unfollowed=False, places=False, parallel=False):
     return ('n' if DEFAULT_BUILD() else '') + \
-        ('q' if os.environ.get('THREAD_FUZZ_TURNS') == '1' else '') + ('m' if tm.made() else '') + ('w' if tm.wrapped() else '') + \
+        ('q' if os.environ.get('THREAD_FUZZ_TURNS') == '1' else '') + ('m' if tm.made() else '') + ('w' if tm.wrapped() else '') + ('l' if tm.started() else '') + \
         ('x' if os.environ.get('THREAD_FUZZ_TAKES') == '1' else '') + \
         ('s' if os.environ.get('THREAD_FUZZ_PROMISED') == '1' else '') + \
         ('f' if parallel else '') + ('p' if places else '') + ('u' if unfollowed else '') + ('o' if objects else '') + ('d' if deep else '') + ('v' if values else '') + ('b' if blocks else '') + ('g' if globals_ else '') + ('k' if closures else '') + \
@@ -2376,6 +2376,7 @@ def run(ironc, outdir, seeds, jobs=1, reduce=False, quiet=False, handles=False, 
           (', globals the turns use through functions'
            if os.environ.get('THREAD_FUZZ_TURNS') == '1' else '') +
           (', cells made by a function' if tm.made() else '') +
+          (', tasks started by a lambda' if tm.started() else '') +
           (', no marker and no --borrow-check' if DEFAULT_BUILD() else '') +
           (' (shared handles): ' if handles else ': ') + ', '.join(f'{k} {v}' for k, v in sorted(tot.items())), flush=True)
     return results, tot
@@ -2603,6 +2604,8 @@ def main(argv):
         os.environ['THREAD_FUZZ_MADE'] = '1'
     if '--wrapped' in argv:
         os.environ['THREAD_FUZZ_WRAPPED'] = '1'
+    if '--started' in argv:
+        os.environ['THREAD_FUZZ_STARTED'] = '1'
     handles = '--handles' in argv
     closures = '--closures' in argv
     globals_ = '--globals' in argv
