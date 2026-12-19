@@ -564,6 +564,8 @@ void iron_runtime_init(int argc, char **argv) {
     /* glibc otherwise creates up to eight arenas per CPU. Configure its
      * bounded default before the runtime creates any worker threads. */
     iron_allocator_init();
+    /* The thread whose Time.sleep a trapped signal ends (iron_os.c). */
+    iron_os_note_main_thread();
     iron__ensure_intern_lock();
     IRON_MUTEX_LOCK(s_intern_lock);
     if (s_intern_table == NULL) {

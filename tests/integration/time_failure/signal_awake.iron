@@ -1,0 +1,21 @@
+-- A trapped signal that arrives while the main thread is awake is
+-- recorded and cuts no later sleep (#2224): the sleep after it is a whole
+-- one, on every system. The test sends the signal once the program has
+-- printed "ready"; the loop ends when the signal is recorded. The length
+-- of the sleep is only bounded from below.
+import io
+import os
+import time
+
+func main() {
+    OS.trap_shutdown_signals()
+    IO.write_stdout("ready\n").expect("standard output is open")
+    var polls = 0
+    while OS.shutdown_signal() == null {
+        polls += 1
+    }
+    println("recorded while awake: {OS.shutdown_signal()}")
+    val before = Time.now_ms()
+    Time.sleep(300)
+    println("the sleep after it is whole: {Time.now_ms() - before >= 300}")
+}

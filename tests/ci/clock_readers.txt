@@ -29,6 +29,7 @@ tests/integration/debug/debug_panic_smoke.sh 1
 tests/integration/ml/gpu/gpu.iron 4
 tests/integration/ordering/calls_order.iron 1
 tests/integration/result_cache_smoke.sh 1
+tests/integration/time_failure/signal_awake.iron 2
 tests/integration/time_failure/sleep_signal.iron 9
 tests/integration/v3-archive/smoke_test.iron 1
 tests/integration/v3-archive/test_time.iron 1

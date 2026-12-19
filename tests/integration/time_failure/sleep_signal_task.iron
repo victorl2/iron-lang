@@ -1,0 +1,26 @@
+-- A trapped signal that the system gives to another thread than the main
+-- one still ends the sleep of the main thread (#2224).
+-- time_failure_convention.sh sends SIGTERM to the thread of the task
+-- "poller" (tgkill), which is what a system does that picks any thread for
+-- a signal sent to the process. The sleep of the main thread is an hour:
+-- one the signal did not end runs into the limit of the test. The task
+-- sleeps in short steps, as the manual tells a thread other than the main
+-- one to do.
+import io
+import os
+import time
+
+func main() {
+    OS.trap_shutdown_signals()
+    val poller = spawn("poller") {
+        while OS.shutdown_signal() == null {
+            Time.sleep(20)
+        }
+        return OS._shutdown_signal()
+    }
+    IO.write_stdout("ready\n").expect("standard output is open")
+    Time.sleep(3600000)
+    println("the sleep of the main thread ended, signal: {OS.shutdown_signal()}")
+    val seen = await poller
+    println("the task saw: {seen}")
+}

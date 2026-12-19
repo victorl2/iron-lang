@@ -1338,6 +1338,10 @@ void iron_panic_trap_signal(const char *signal_name, long error_code, const char
 #ifndef _WIN32
 void iron_os_trap_signal(int signo, const char *name);
 #endif
+/* The calling thread is the main thread: the one whose Time.sleep a signal
+ * trapped by OS.trap_shutdown_signals() ends (#2224). Called by
+ * iron_runtime_init. */
+void iron_os_note_main_thread(void);
 
 /* The count of a fill(n, v), checked once before anything is allocated: a
  * negative count panics, and a count whose elements cannot be addressed is
