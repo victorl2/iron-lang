@@ -1,0 +1,123 @@
+-- A method that changes its receiver, called on what `get` or
+-- `get_unchecked` lends (a value with an interface value or a `nocopy`
+-- part in it, which the collection keeps), changes the collection: the
+-- collection is held to the rule of `xs[i].m()` (#1832).
+interface Handler {
+    func run() -> Int
+    readonly func seen() -> Int
+}
+object Adder impl Handler {
+    var total: Int
+    init() {
+        self.total = 0
+    }
+    func run() -> Int {
+        self.total += 1
+        return self.total
+    }
+    readonly func seen() -> Int {
+        return self.total
+    }
+}
+object Slot {
+    var h: Handler
+    init() {
+        self.h = Adder()
+    }
+    func run() -> Int {
+        return self.h.run()
+    }
+}
+nocopy object Res {
+    var n: Int
+    init() {
+        self.n = 0
+    }
+    func run() -> Int {
+        self.n += 1
+        return self.n
+    }
+}
+object Bag {
+    var hs: [Handler]
+    var n: Int
+    init() {
+        self.hs = [Adder()]
+        self.n = 0
+    }
+    func run() -> Int {
+        self.n += 1
+        return self.n
+    }
+}
+object Desk {
+    var hs: [Handler]
+    var by_name: Map[String, Handler]
+    init() {
+        self.hs = [Adder()]
+        self.by_name = Map[String, Handler]()
+        self.by_name.put("a", Adder())
+    }
+    readonly func peek() -> Int {
+        val a = self.hs.get(0).run() // E0235
+        val b = self.by_name.get("a").run() // E0235
+        return a + b + self.hs.get(0).seen() + self.by_name.get("a").seen()
+    }
+    func touch() -> Int {
+        return self.hs.get(0).run() + self.by_name.get("a").run()
+    }
+}
+func list_param(xs: [Handler]) -> Int {
+    return xs.get(0).run() // E0235
+}
+func list_param_unchecked(xs: [Handler]) -> Int {
+    return xs.get_unchecked(0).run() // E0235
+}
+func map_param(m: Map[String, Handler]) -> Int {
+    return m.get("a").run() // E0235
+}
+func slot_param(xs: [Slot], m: Map[String, Slot]) -> Int {
+    val a = xs.get(0).run() // E0235
+    val b = xs.get(0).h.run() // E0235
+    val c = m.get("a").run() // E0235
+    val d = m.get("a").h.run() // E0235
+    return a + b + c + d
+}
+func res_param(xs: [Res], m: Map[String, Res]) -> Int {
+    val a = xs.get(0).run() // E0235
+    val b = m.get("a").run() // E0235
+    return a + b
+}
+func bag_param(xs: [Bag], m: Map[String, Bag]) -> Int {
+    val a = xs.get(0).run() // E0235
+    val b = xs.get(0).hs.get(0).run() // E0235
+    val c = xs.get(0).hs[0].run() // E0235
+    val d = m.get("a").run() // E0235
+    val e = m.get("a").hs.get(0).run() // E0235
+    return a + b + c + d + e
+}
+func nested_param(xss: [[Handler]], m: Map[String, [Handler]]) -> Int {
+    val a = xss.get(0).get(0).run() // E0235
+    val b = m.get("a").get(0).run() // E0235
+    val c = m.get("a")[0].run() // E0235
+    return a + b + c
+}
+func var_params(var xs: [Handler], var m: Map[String, Handler], var bs: [Bag]) -> Int {
+    return xs.get(0).run() + m.get("a").run() + bs.get(0).hs.get(0).run()
+}
+func readers(xs: [Handler], m: Map[String, Handler]) -> Int {
+    return xs.get(0).seen() + m.get("a").seen()
+}
+func main() {
+    val xs: [Handler] = [Adder()]
+    val a = xs.get(0).run() // E0235
+    var ys: [Handler] = [Adder()]
+    val b = ys.get(0).run()
+    var m = Map[String, Handler]()
+    m.put("a", Adder())
+    val c = m.get("a").run()
+    var rs: [Res] = [Res()]
+    rs.get(0).n = 3 // E0389
+    val d = Desk()
+    println("{a} {b} {c} {d.peek()} {readers(ys, m)}")
+}
