@@ -1936,9 +1936,14 @@ static int cmd_check(int argc, char **argv) {
         "--borrow-check", "--borrow-check=", "--no-borrow-check", "--no-borrow-cache",
         "--report-borrow", "--report-borrow=", "--format", "--format=", "--why", "--why=",
         "--why-summary", "--why-summary=", "--emit-witness", "--emit-witness=", "--update-contracts",
-        "--report-caps", "--report-caps=", "--extern-header=", "--update-ratchet", "--borrow-base=", "--borrow-base",
+        "--report-caps", "--report-caps=", "--extern-header", "--extern-header=", "--update-ratchet", "--borrow-base=", "--borrow-base",
         "--warnings-as-errors", "--no-warnings-as-errors", NULL };
     if (reject_unknown_args("check", argc, argv, allowed, 0) != 0) return 1;
+    for (int i = 2; i < argc; i++)
+        if (strcmp(argv[i], "--extern-header") == 0 || strcmp(argv[i], "--extern-header=") == 0) {
+            fprintf(stderr, "error: --extern-header takes a file: --extern-header=FILE\n");
+            return 1;
+        }
     for (int i = 2; i < argc; i++)
         if (strcmp(argv[i], "--why") == 0 || strcmp(argv[i], "--why-summary") == 0) {
             fprintf(stderr, "error: %s takes a value: %s=%s\n", argv[i], argv[i],

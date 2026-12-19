@@ -216,6 +216,10 @@ def main():
             run = sh([*cc, "-I", package, "-c", package / "checked.c", "-o", "checked.o"], work)
             if run.returncode != 0:
                 fail("the package's adapter does not compile against its header", run)
+        for bare in ("--extern-header", "--extern-header="):
+            run = sh([iron, "check", bare], package)
+            if run.returncode == 0 or "--extern-header takes a file" not in run.stderr:
+                fail(f"iron check {bare}: expected `--extern-header takes a file`", run)
 
     if failures:
         print(f"extern_header: {len(failures)} failure(s)")
