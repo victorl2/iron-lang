@@ -1,0 +1,28 @@
+-- B7: a second task, started after the call of the lambda, writes the
+-- object the task the lambda left running reads (#2353).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+    func bump() {
+        self.v += 1
+    }
+}
+
+//iron:borrow
+func main() {
+    val cell = shared Cell(0)
+    val f = func() {
+        spawn("t") {
+            println("{cell.v}")
+            return 0
+        }
+    }
+    f()
+    val u = spawn("u") {
+        cell.bump()
+        return 0
+    }
+    await u
+}

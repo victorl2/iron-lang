@@ -1,0 +1,24 @@
+-- B7: a lambda that leaves a task running is called twice: the task of
+-- the second call writes the object beside the task of the first (#2353).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+    func bump() {
+        self.v += 1
+    }
+}
+
+//iron:borrow
+func main() {
+    val cell = shared Cell(0)
+    val f = func() {
+        spawn("t") {
+            cell.bump()
+            return 0
+        }
+    }
+    f()
+    f()
+}

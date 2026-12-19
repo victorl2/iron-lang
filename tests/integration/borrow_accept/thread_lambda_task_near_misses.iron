@@ -1,0 +1,131 @@
+-- B7 near misses of #2353: a task a lambda starts is followed after the
+-- call of the lambda only when the lambda leaves it running. A lambda
+-- that awaits its task has ended it when it returns, a lambda that is
+-- never called starts nothing, what is written before the call does not
+-- meet the task, and a lock orders the two sides.
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+    func bump() {
+        self.v += 1
+    }
+}
+
+func apply(f: func() -> Void) {
+    f()
+}
+
+func sum_of(c: shared Cell) -> Int {
+    var s = 0
+    for k in range(1000) {
+        s = s + c.v
+    }
+    return s
+}
+
+//iron:borrow
+func main() {
+    -- The lambda awaits the task it starts: the write after the call, and
+    -- between two calls, is after the task.
+    val cell = shared Cell(1)
+    var seen = 0
+    val counted = func() {
+        val t = spawn("counted") {
+            return sum_of(cell)
+        }
+        seen = seen + await t
+    }
+    counted()
+    cell.bump()
+    counted()
+    cell.bump()
+    -- The same lambda handed to a function that calls it.
+    apply(counted)
+    cell.bump()
+    println("{seen} {cell.v}")
+
+    -- A lambda that is never called starts no task.
+    val idle = shared Cell(0)
+    val never = func() {
+        spawn("never") {
+            idle.bump()
+            return 0
+        }
+    }
+    idle.bump()
+    println("{idle.v}")
+
+    -- Written before the call, and not used after it.
+    val early = shared Cell(0)
+    val later = func() {
+        spawn("later") {
+            return sum_of(early)
+        }
+    }
+    early.bump()
+    later()
+
+    -- Two tasks the lambda leaves running only read.
+    val fixed = shared Cell(5)
+    val reader = func() {
+        spawn("reader") {
+            return sum_of(fixed)
+        }
+    }
+    reader()
+    reader()
+
+    -- A new object for each call of the lambda.
+    val own = func() {
+        val mine = shared Cell(0)
+        spawn("own") {
+            mine.bump()
+            return 0
+        }
+    }
+    own()
+    own()
+
+    -- A new object on each turn, used by the lambda's task alone.
+    for i in range(2) {
+        val turn = shared Cell(i)
+        val start = func() {
+            spawn("turn") {
+                turn.bump()
+                return 0
+            }
+        }
+        start()
+    }
+
+    -- A task that uses a parameter of the lambda and is awaited in it:
+    -- nothing else of that type is used while it runs.
+    val given = shared Cell(3)
+    var got = 0
+    val through = func(c: shared Cell) {
+        val t = spawn("through") {
+            return sum_of(c)
+        }
+        got = got + await t
+    }
+    through(given)
+    given.bump()
+    println("{got} {given.v}")
+
+    -- A lock orders the task the lambda left running and the code after
+    -- the call.
+    val total = Mutex(0)
+    val locked = func() {
+        spawn("locked") {
+            val g = total.lock()
+            g.set(g.get() + 1)
+            return 0
+        }
+    }
+    locked()
+    val g = total.lock()
+    g.set(g.get() + 10)
+    println("{g.get() >= 10}")
+}
