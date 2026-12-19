@@ -1,0 +1,47 @@
+-- #2384: an interface value lent by value owns a list of lists. Replacing
+-- an inner list where it is leaves the outer buffer in place and is not
+-- stopped by the pin of the lent value (kept_interface_list_contents).
+-- When the callee is in a loop over that inner list, or has lent it on,
+-- the loop's own pin stops the replacement: the callee never reads the
+-- list that was freed.
+interface Shape {
+    readonly func sum(f: func() -> Void) -> Int
+    func quiet()
+    func change()
+}
+object Grid impl Shape {
+    var r: Int
+    var rows: [[Int]]
+    init(r: Int) {
+        self.r = r
+        self.rows = [[r, r + 1, r + 2]]
+    }
+    readonly func sum(f: func() -> Void) -> Int {
+        var t = 0
+        for v in self.rows[0] {
+            f()
+            t += v
+        }
+        return t + self.r
+    }
+    func quiet() { self.r += 100 }
+    func change() {
+        self.r += 100
+        self.rows[0] = [70, 71, 72, 73, 74, 75, 76, 77, 78]
+    }
+}
+object Dot impl Shape {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func sum(f: func() -> Void) -> Int { return self.n }
+    func quiet() {}
+    func change() {}
+}
+var g: Shape = Grid(3)
+func total(s: Shape, f: func() -> Void) -> Int { return s.sum(f) }
+func main() {
+    println("{total(g, func() { g.quiet() })}")
+    println("before")
+    println("{total(g, func() { g.change() })}")
+    println("not reached")
+}
