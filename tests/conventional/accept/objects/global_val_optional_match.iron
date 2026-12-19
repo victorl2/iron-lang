@@ -1,0 +1,25 @@
+// A global `val` of optional object type, narrowed by its null check, and a
+// `match` on an enum field of it (#2021): the generated C reads the field of
+// the value inside the optional.
+enum Book {
+    Levels([Int]),
+    Empty
+}
+
+object Venue {
+    var book: Book
+    init() {
+        self.book = Book.Levels([101, 102, 103])
+    }
+}
+
+val primary: Venue? = Venue()
+
+func main() {
+    if primary != null {
+        match primary.book {
+            Book.Levels(xs) -> println("best {xs[0]} of {xs.len()}")
+            Book.Empty -> println("empty")
+        }
+    }
+}
