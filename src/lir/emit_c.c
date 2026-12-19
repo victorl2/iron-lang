@@ -288,6 +288,31 @@ static bool iface_variant_is_indirect(EmitCtx *ctx, const char *iface_c,
     return ctx->indirect_variants && shgeti(ctx->indirect_variants, key) >= 0;
 }
 
+/* An object given where a parameter has an interface type is converted for
+ * the call. For an implementor the interface value keeps behind a pointer
+ * the conversion allocates a cell, and the callee is only lent the value:
+ * it copies what it keeps and drops nothing. The cell is therefore the
+ * caller's to free once the call has returned (#2280). The converted value
+ * is held in a temporary declared ahead of the call's statement. */
+typedef struct {
+    const char *iface_c;
+    const char *member;
+    int arg;
+} EmitLentCell;
+
+static void emit_insert_text(Iron_StrBuf *sb, size_t at, const char *text, size_t n) {
+    if (at > sb->len || n == 0) return;
+    size_t tail = sb->len - at;
+    char *keep = (char *)malloc(tail + 1);
+    if (!keep) iron_oom_abort("emit_c.c:emit_insert_text");
+    memcpy(keep, sb->data + at, tail);
+    sb->len = at;
+    sb->data[sb->len] = '\0';
+    iron_strbuf_append(sb, text, n);
+    iron_strbuf_append(sb, keep, tail);
+    free(keep);
+}
+
 /* An element read out of a split list (#180) is a borrowed interface
  * value: a boxed implementor points at the element in the list's storage
  * (boxed implementors are always stored whole, see split_layout_kind)
@@ -7046,6 +7071,9 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
     /* ── Call ───────────────────────────────────────────────────────────── */
 
     case IRON_LIR_CALL: {
+        /* The cells made to convert object arguments for this call. */
+        size_t call_text_at = sb->len;
+        EmitLentCell *lent_cells = NULL;
         /* Phase 49: Fusion chain dispatch — skip interior nodes, emit fused loop at terminal */
         if (ctx->fusion_chain_member) {
             ptrdiff_t fc_idx = hmgeti(ctx->fusion_chain_member, instr->id);
@@ -9705,6 +9733,11 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                         arg_t2->object.decl && ctx->iface_reg) {
                         /* Check callee parameter type — look up the IR function */
                         Iron_Type *param_iface_t = NULL;
+                        /* The interface the parameter has, when it is known.
+                         * An object that implements several interfaces was
+                         * converted to the first of them in the registry
+                         * whatever the parameter's type was. */
+                        const char *param_iface_name = NULL;
                         if (callee_ir_name) {
                             IronLIR_Func *callee_fn2 = emit_find_ir_func(ctx, callee_ir_name);
                             if (callee_fn2 && i < callee_fn2->param_count) {
@@ -9712,6 +9745,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                                 if (pt2 && pt2->kind == IRON_TYPE_INTERFACE &&
                                     pt2->interface.decl) {
                                     param_iface_t = pt2;
+                                    param_iface_name = pt2->interface.decl->name;
                                 }
                             }
                         }
@@ -9750,25 +9784,66 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                                             /* Use interface name to find the type */
                                             param_iface_t = (Iron_Type *)1; /* sentinel */
                                         }
+                                        /* The receiver is the dispatcher's
+                                         * interface; another argument has the
+                                         * type the method's signature gives. */
+                                        if (i == 0) {
+                                            param_iface_name = ent->iface_name;
+                                        } else if (ent->iface_decl) {
+                                            const char *mname = callee_resolved + 5 + nl + 1;
+                                            for (int mi = 0; mi < ent->iface_decl->method_count; mi++) {
+                                                Iron_FuncDecl *ms =
+                                                    (Iron_FuncDecl *)ent->iface_decl->method_sigs[mi];
+                                                if (!ms || ms->kind != IRON_NODE_FUNC_DECL ||
+                                                    !ms->name || strcmp(ms->name, mname) != 0 ||
+                                                    i - 1 >= ms->param_count) continue;
+                                                Iron_Param *mp = (Iron_Param *)ms->params[i - 1];
+                                                Iron_Type *mt = mp ? mp->resolved_type : NULL;
+                                                if (mt && mt->kind == IRON_TYPE_INTERFACE &&
+                                                    mt->interface.decl)
+                                                    param_iface_name = mt->interface.decl->name;
+                                                break;
+                                            }
+                                        }
                                         break;
                                     }
                                 }
                             }
                         }
                         if (param_iface_t) {
-                            /* Find which interface this object implements */
+                            /* Find which interface this object implements:
+                             * the parameter's when the object implements
+                             * it, the first that lists the object if not. */
+                            bool named = false;
+                            for (int ri2 = 0; param_iface_name && !named &&
+                                              ri2 < (int)shlen(ctx->iface_reg->map); ri2++) {
+                                Iron_IfaceEntry *ent = &ctx->iface_reg->map[ri2].value;
+                                if (strcmp(ent->iface_name, param_iface_name) != 0) continue;
+                                for (int ji2 = 0; ji2 < ent->impl_count; ji2++)
+                                    if (strcmp(ent->impls[ji2].type_name,
+                                               arg_t2->object.decl->name) == 0) named = true;
+                            }
                             for (int ri2 = 0; ri2 < (int)shlen(ctx->iface_reg->map); ri2++) {
                                 Iron_IfaceEntry *ent = &ctx->iface_reg->map[ri2].value;
+                                if (named && strcmp(ent->iface_name, param_iface_name) != 0) continue;
                                 for (int ji2 = 0; ji2 < ent->impl_count; ji2++) {
                                     if (strcmp(ent->impls[ji2].type_name,
                                               arg_t2->object.decl->name) == 0) {
                                         const char *im2 = emit_mangle_name(ent->iface_name, ctx->arena);
-                                        iron_strbuf_appendf(sb, "%s_from_%s(",
-                                            im2, emit_c_user_identifier(
-                                                arg_t2->object.decl->name, ctx->arena));
+                                        const char *mem2 = emit_c_user_identifier(
+                                            arg_t2->object.decl->name, ctx->arena);
+                                        bool cell = iface_variant_is_indirect(
+                                            ctx, im2, arg_t2->object.decl->name);
+                                        if (cell) {
+                                            EmitLentCell lc = { im2, mem2, i };
+                                            arrput(lent_cells, lc);
+                                            iron_strbuf_appendf(sb, "(_ifl%u_%d = ",
+                                                                (unsigned)instr->id, i);
+                                        }
+                                        iron_strbuf_appendf(sb, "%s_from_%s(", im2, mem2);
                                         emit_iface_wrap_operand(sb, arg_id, fn, ctx,
                                                                 ctx->current_block_id, 0);
-                                        iron_strbuf_appendf(sb, ")");
+                                        iron_strbuf_appendf(sb, cell ? "))" : ")");
                                         wrapped = true;
                                         break;
                                     }
@@ -9789,6 +9864,21 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
         emit_debug_list_check(sb, &dbg_list, instr->call.arg_count);
         iron_strbuf_appendf(sb, ";\n");
         if (emit_call_hands_var_gens(instr)) iron_strbuf_appendf(sb, "    iron_stk.var_gens = NULL;\n");
+        if (lent_cells) {
+            Iron_StrBuf decls = iron_strbuf_create(128);
+            for (int lc = 0; lc < (int)arrlen(lent_cells); lc++) {
+                emit_indent(&decls, ind);
+                iron_strbuf_appendf(&decls, "%s _ifl%u_%d;\n", lent_cells[lc].iface_c,
+                                    (unsigned)instr->id, lent_cells[lc].arg);
+                emit_indent(sb, ind);
+                iron_strbuf_appendf(sb, "iron_mem_free(_ifl%u_%d.data.%s);\n",
+                                    (unsigned)instr->id, lent_cells[lc].arg,
+                                    lent_cells[lc].member);
+            }
+            emit_insert_text(sb, call_text_at, iron_strbuf_get(&decls), decls.len);
+            iron_strbuf_free(&decls);
+            arrfree(lent_cells);
+        }
         if (c_optional_ptr) {
             unsigned id = (unsigned)instr->id;
             const char *type = emit_type_to_c(instr->type, ctx);
