@@ -1,0 +1,73 @@
+// An object is replaced by assignment: `w = Wallet(0)`, an element by
+// `book[1] = Quote.flat(100)`, and a method resets the fields of `self`.
+// What the old value held is released each time (#2494: calling the init
+// on the old value released nothing).
+object Position {
+    var lots: Int
+    var name: String
+    init(lots: Int) {
+        self.lots = lots
+        self.name = "position of {lots} lots, long enough for the heap"
+    }
+}
+
+object Wallet {
+    var p: Position?
+    var fills: [Int]
+    init(lots: Int) {
+        self.fills = []
+        if lots > 0 {
+            self.p = Position(lots)
+        } else {
+            self.p = null
+        }
+    }
+    func reset() {
+        self.p = null
+        self.fills = []
+    }
+    func lots() -> Int {
+        if self.p != null {
+            return self.p.lots
+        }
+        return 0
+    }
+}
+
+object Quote {
+    var bid: Int
+    var ask: Int
+    var venue: String
+    init(bid: Int, ask: Int) {
+        self.bid = bid
+        self.ask = ask
+        self.venue = "the venue of the quote {bid} / {ask}"
+    }
+    init flat(px: Int) {
+        self.bid = px
+        self.ask = px
+        self.venue = "no venue, flat at {px}"
+    }
+}
+
+func main() {
+    var w = Wallet(3)
+    w.fills.push(1)
+    println("{w.lots()} {w.fills.len()}")
+    w.reset()
+    println("{w.lots()} {w.fills.len()}")
+    w = Wallet(5)
+    w.fills.push(2)
+    println("{w.lots()} {w.fills.len()}")
+    w = Wallet.init(7)
+    println("{w.lots()} {w.fills.len()}")
+    w = Wallet(0)
+    println("{w.lots()} {w.fills.len()}")
+
+    var book: [Quote] = [Quote(99, 101), Quote(98, 102)]
+    book[1] = Quote.flat(100)
+    book[0] = Quote(97, 103)
+    for q in book {
+        println("{q.bid} {q.ask} {q.venue}")
+    }
+}

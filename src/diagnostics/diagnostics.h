@@ -792,6 +792,7 @@ void iron_diag_set_user_start_line(uint32_t line);
 /* Static functions and `Self` in interfaces (#455). */
 #define IRON_ERR_STATIC_ON_VALUE          350   /* `v.f()` where f is a static function: call it as `T.f()` */
 #define IRON_ERR_METHOD_ON_TYPE           351   /* `T.m()` where m is a method: it needs a receiver value */
+#define IRON_ERR_INIT_ON_VALUE            303   /* `x.init(...)`, `x.named(...)`, `T.init(x, ...)`: an init called on a value that already exists (#2494) */
 #define IRON_ERR_IFACE_STATIC_MISMATCH    352   /* implementor's function is static and the interface's is not, or the reverse */
 #define IRON_ERR_IFACE_SIGNATURE          353   /* implementor's parameters or result differ from the interface signature (Self = the implementor) */
 #define IRON_ERR_IFACE_VALUE_CALL         354   /* calling a static function, or a method taking `Self`, through an interface value */

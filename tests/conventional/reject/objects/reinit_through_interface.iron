@@ -1,0 +1,34 @@
+// expect: E0205 every build
+// The feed's `reset` is written as a named init, to satisfy the interface
+// and to build a feed in one declaration. A call through the interface
+// would run the init on a feed that exists and release nothing of what
+// it held. The interface's method is a `func` that assigns the fields
+// (#2494).
+interface Resettable {
+    func reset(depth: Int)
+    readonly func label() -> String
+}
+
+object Feed impl Resettable {
+    var depth: Int
+    var symbol: String
+    init(symbol: String) {
+        self.depth = 1
+        self.symbol = "feed of {symbol}, long enough for the heap"
+    }
+    init reset(depth: Int) {
+        self.depth = depth
+        self.symbol = "feed without a symbol, at depth {depth}"
+    }
+    readonly func label() -> String {
+        return "{self.symbol} ({self.depth})"
+    }
+}
+
+func main() {
+    var feeds: [Resettable] = [Feed("ES"), Feed("NQ")]
+    feeds[0].reset(5)
+    for f in feeds {
+        println(f.label())
+    }
+}

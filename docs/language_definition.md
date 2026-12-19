@@ -2597,7 +2597,14 @@ may not read a field before assigning it (`E0246`), call a method on the
 partially built `self` (`E0249`), return early (`E0250`), delegate to
 another `init` (`E0251`) or return a value (`E0252`). An object has at
 most one anonymous `init` (`E0201`). `Name.init(args)` is an explicit
-spelling of `Name(args)`.
+spelling of `Name(args)`.<!-- unreleased --> An `init` makes a new object and is called
+only through the name of its type: on a value that exists (`x.init(args)`,
+`x.name(args)`, `self.init(args)` in a method, `Name.init(x, args)`) it is
+`E0303`. A value is replaced by assignment, `x = Name(args)`, which
+releases what the old value held; a method, which cannot assign `self`,
+assigns the fields. An `init` is not a method of an interface the object
+implements: a named `init` with the name of an interface's method is
+`E0205`.<!-- /unreleased -->
 
 `//iron:align=N` directly above an object, field, local `val` or local
 `var` raises its alignment to a power of two from 1 through 4096.
@@ -12310,6 +12317,7 @@ codes cited in this manual:
 | E0292 | a literal or constant expression that does not fit the type it takes |
 | E0293 | missing return |
 | E0299, E0301, E0302 | dereferencing a `weak`; `shared` inside an arena block; `shared` applied to an optional value |
+| <!-- unreleased -->E0303 | an `init` called on a value that exists: `x.init(args)`, `x.name(args)`, `Name.init(x, args)` (5.3)<!-- /unreleased --> |
 | E0310, E0311, E0312 | invalid cast; constant does not fit; constant index out of range |
 | E0314 | possibly uninitialized `var` |
 | E0320, E0321 | private declaration used from another file, or a name private to the standard library used in a program; standalone `func Type.method` form |

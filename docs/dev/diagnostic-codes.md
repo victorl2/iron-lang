@@ -142,6 +142,7 @@ the invalid internal state being reported.
 | E0300 | `IRON_ERR_WEAK_RC_DOWNGRADE_NOT_RC` | `.weak()` receiver is not a `shared` value. | `P().weak()` | emitted |
 | E0301 | `IRON_ERR_RC_IN_ARENA` | Reference-counted allocation appears in an arena block. | Use `shared P()` inside `in arena`. | emitted |
 | E0302 | `IRON_ERR_SHARED_OF_OPTIONAL` | `shared` is applied to an optional value: the result would be a handle to the optional, not the optional handle `shared P?`. The help gives the rewrite with the binding's name, `if x != null { shared x }`, or says to bind the value first. | `shared x` where `x: P?`. | emitted |
+| E0303 | `IRON_ERR_INIT_ON_VALUE` | An `init`, anonymous or named, is called on a value that exists. An init writes every field without releasing what it held and is not counted as a change of the object; a value is replaced by assignment. | `p.init(2)`, `self.init(0)` in a method, `xs[0].named(1)`, `P.init(p, 2)`. | emitted |
 | E0309 | `IRON_ERR_DUPLICATE_MATCH_ARM` | Match repeats an already listed arm. | Two `Color.Red` arms. | emitted |
 | E0310 | `IRON_ERR_INVALID_CAST` | Requested conversion is not supported. | Convert an object with `Int(p)`. | emitted |
 | E0311 | `IRON_ERR_CAST_OVERFLOW` | Constant conversion is out of range. | `Int8(300)`. | emitted |
