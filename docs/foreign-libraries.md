@@ -192,7 +192,11 @@ corrupt memory silently.
    exactly that size, and use the result only if the library filled that
    many units.
    A `String` passed to an `extern func` arrives as a NUL-terminated
-   `const char *`, so a string with a zero byte in it is cut short there.<!-- /unreleased --><!-- released: **Convert text at the boundary.** Iron strings are UTF-8. Use
+   `const char *`. A string with a zero byte in it would be cut short
+   there, so passing one stops the program at the call (`iron: a String
+   that holds a zero byte was passed to an extern func`, with the line,
+   the position of the zero byte and the length). Text that may hold one
+   is checked in Iron before the call, with `contains("\0")`.<!-- /unreleased --><!-- released: **Convert text at the boundary.** Iron strings are UTF-8. Use
    `WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, ...)` on the way in
    and `MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, ...)` on the way
    out, and decide what a failed conversion does. Pass the unit count for

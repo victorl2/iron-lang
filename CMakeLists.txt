@@ -2874,6 +2874,14 @@ if(Python3_FOUND)
                      $<TARGET_FILE:ironc>)
     set_tests_properties(test_emit_c_name PROPERTIES
         PASS_REGULAR_EXPRESSION "emit_c_name OK" LABELS "integration" TIMEOUT 300)
+    # A String that holds a zero byte stops the program at the call of
+    # an extern func instead of reaching C cut short (#2448, #2489).
+    add_test(NAME test_extern_string_zero
+             COMMAND ${Python3_EXECUTABLE}
+                     ${CMAKE_SOURCE_DIR}/tests/integration/extern_string_zero.py
+                     $<TARGET_FILE:ironc>)
+    set_tests_properties(test_extern_string_zero PROPERTIES
+        PASS_REGULAR_EXPRESSION "extern_string_zero OK" LABELS "integration" TIMEOUT 1800)
     add_test(NAME test_stdlib_scope
              COMMAND ${Python3_EXECUTABLE}
                      ${CMAKE_SOURCE_DIR}/tests/integration/stdlib_scope.py
