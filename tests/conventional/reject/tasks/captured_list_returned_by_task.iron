@@ -1,0 +1,11 @@
+// expect: E0328 every build
+// The task reads the list of the function that started it and returns it:
+// the function still owns the list, so the result would be a second owner.
+func label(i: Int) -> String { return "label number {i}, long enough for the heap" }
+
+func main() {
+    val xs = [label(1), label(2)]
+    val t = spawn("pick") { return xs }
+    val ys = await t
+    println("{ys.len()} {xs.len()}")
+}

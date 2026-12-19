@@ -1,0 +1,46 @@
+// A closure or a task may return a value it captured when it holds a copy
+// of its own: an object with a list of plain values, a map of strings, an
+// optional list. The binding keeps its value (#2592).
+func label(i: Int) -> String { return "label number {i}, long enough for the heap" }
+
+object Basket {
+    val prices: [Int]
+    val names: [String]
+}
+
+func names() -> Map[Int, String] {
+    var m: Map[Int, String] = Map()
+    m.put(1, label(1))
+    m.put(2, label(2))
+    return m
+}
+
+func some() -> [String]? { return [label(3)] }
+
+func basket_of(f: func() -> Basket) -> Basket { return f() }
+func names_of(f: func() -> Map[Int, String]) -> Map[Int, String] { return f() }
+func list_of(f: func() -> [String]?) -> [String]? { return f() }
+
+func main() {
+    val b = Basket([1, 2, 3], [label(4), label(5)])
+    val t = spawn("basket") { return b }
+    val from_task = await t
+    val from_closure = basket_of(func() -> Basket { return b })
+    println("{from_task.prices.len()} {from_closure.names[1]} {b.names[0]}")
+
+    val m = names()
+    val u = spawn("names") { return m }
+    val mt = await u
+    val mc = names_of(func() -> Map[Int, String] { return m })
+    println("{mt.len()} {mc.len()} {m.len()}")
+
+    val o = some()
+    val oc = list_of(func() -> [String]? { return o })
+    if oc != null { println("{oc.len()}") }
+    if o != null { println("{o[0]}") }
+
+    val xs = [label(6), label(7)]
+    val v = spawn("copy") { return xs.copy() }
+    val ys = await v
+    println("{ys.len()} {xs[1]}")
+}
