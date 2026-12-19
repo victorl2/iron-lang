@@ -319,6 +319,10 @@ bool iron_type_holds_interface(const Iron_Type *t);
  * type is one, or keeps one in a field, a tuple part, an optional, a fixed
  * array or an enum payload): a store of such a value replaces it (#2105). */
 bool iron_type_stores_interface(const Iron_Type *t);
+/* Whether the bytes of a value of type `t` may hold the flag of an optional
+ * a call can pin (#2336): an optional, or one in a field, a tuple part or
+ * an element of a fixed or bounded array. Unknown types say yes. */
+bool iron_type_stores_optional(const Iron_Type *t);
 /* Whether the bytes of a value of type `t` include a place that generated
  * code may hold by its address (iron_match_hold): an interface value or
  * an enum with payloads, kept as above. An operation that moves such

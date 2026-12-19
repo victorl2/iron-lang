@@ -359,32 +359,40 @@ static bool runtime_reads_values(IronLIR_Module *fn_module, IronLIR_Func *fn, Ir
 
 /* ── Instructions ────────────────────────────────────────────────────────── */
 
+/* What a table counts as a change: the release of memory a place owns
+ * (#2007), any write (#2319), or a write that may leave an optional place
+ * null as well (#2336). */
+enum { CHANGE_OWNED = 0, CHANGE_WRITES = 1, CHANGE_OPTIONALS = 2 };
+
 /* Storing `value` where `target` says: a change of a place of somebody
  * else when the slot is not this function's and the value owns memory. */
 static bool store_changes(IronLIR_Func *fn, IronLIR_ValueId target, IronLIR_ValueId value,
-                          bool own_locals, bool part, bool writes) {
+                          bool own_locals, bool part, int what) {
     if (own_locals && (part ? own_value_slot(fn, target) : own_slot(fn, target))) return false;
     /* Asked whether anything is written at all (#2319): a number is. */
-    if (writes) return true;
+    if (what == CHANGE_WRITES) return true;
     /* A null written over a value that owns memory ends that value: the
      * type of the constant does not say what was there. */
     Iron_Type *vt = value_type(fn, value);
     if (vt && vt->kind == IRON_TYPE_NULL) return true;
+    /* A value that is or holds an optional may leave a place null that
+     * held a value, whether or not it owns memory (#2336). */
+    if (what == CHANGE_OPTIONALS && iron_type_stores_optional(vt)) return true;
     return type_may_own(vt, 0);
 }
 
 static bool instr_changes(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Instr *in,
-                          IronLIR_SharedChangeEntry *map, bool own_locals, bool writes) {
+                          IronLIR_SharedChangeEntry *map, bool own_locals, int what) {
     switch (in->kind) {
     case IRON_LIR_STORE:
-        return store_changes(fn, in->store.ptr, in->store.value, own_locals, false, writes);
+        return store_changes(fn, in->store.ptr, in->store.value, own_locals, false, what);
     case IRON_LIR_SET_FIELD:
         /* An `init` writes the fields of the object it is making, which
          * nothing else has yet, and drops no earlier value of a field
          * (hir_to_lir.c, cur_is_init). */
         if (own_locals && fn->is_init && fn->param_count >= 1 && in->field.object == 1)
             return false;
-        return store_changes(fn, in->field.object, in->field.value, own_locals, true, writes);
+        return store_changes(fn, in->field.object, in->field.value, own_locals, true, what);
     case IRON_LIR_SET_INDEX: {
         /* An element of a list of interface values is appended to the
          * array of the new value's implementor, which may grow (#1562). */
@@ -393,10 +401,12 @@ static bool instr_changes(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Inst
         if (!at || at->kind != IRON_TYPE_ARRAY ||
             (at->array.elem && at->array.elem->kind == IRON_TYPE_INTERFACE))
             return true;
-        return store_changes(fn, in->index.array, in->index.value, own_locals, true, writes);
+        return store_changes(fn, in->index.array, in->index.value, own_locals, true, what);
     }
     case IRON_LIR_PTR_STORE:
-        return writes || type_may_own(value_type(fn, in->ptr_store.value), 0);
+        if (what == CHANGE_OPTIONALS && iron_type_stores_optional(value_type(fn, in->ptr_store.value)))
+            return true;
+        return what == CHANGE_WRITES || type_may_own(value_type(fn, in->ptr_store.value), 0);
 
     case IRON_LIR_RC_RELEASE: {
         Iron_Type *t = value_type(fn, in->rc_release.target);
@@ -544,12 +554,12 @@ static bool instr_changes(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Inst
 
 bool iron_lir_instr_changes_shared(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Instr *in,
                                    IronLIR_SharedChangeEntry *map, bool own_locals) {
-    return instr_changes(module, fn, in, map, own_locals, false);
+    return instr_changes(module, fn, in, map, own_locals, CHANGE_OWNED);
 }
 
 bool iron_lir_instr_writes_shared(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Instr *in,
                                   IronLIR_SharedChangeEntry *map, bool own_locals) {
-    return instr_changes(module, fn, in, map, own_locals, true);
+    return instr_changes(module, fn, in, map, own_locals, CHANGE_WRITES);
 }
 
 /* ── The table ───────────────────────────────────────────────────────────── */
@@ -564,17 +574,21 @@ void iron_lir_shared_change_free(IronLIR_SharedChangeEntry *map) {
     if (map) shfree(map);
 }
 
-static IronLIR_SharedChangeEntry *shared_compute(IronLIR_Module *module, bool writes);
+static IronLIR_SharedChangeEntry *shared_compute(IronLIR_Module *module, int what);
 
 IronLIR_SharedChangeEntry *iron_lir_shared_change_compute(IronLIR_Module *module) {
-    return shared_compute(module, false);
+    return shared_compute(module, CHANGE_OWNED);
 }
 
 IronLIR_SharedChangeEntry *iron_lir_shared_write_compute(IronLIR_Module *module) {
-    return shared_compute(module, true);
+    return shared_compute(module, CHANGE_WRITES);
 }
 
-static IronLIR_SharedChangeEntry *shared_compute(IronLIR_Module *module, bool writes) {
+IronLIR_SharedChangeEntry *iron_lir_null_change_compute(IronLIR_Module *module) {
+    return shared_compute(module, CHANGE_OPTIONALS);
+}
+
+static IronLIR_SharedChangeEntry *shared_compute(IronLIR_Module *module, int what) {
     IronLIR_SharedChangeEntry *map = NULL;
     if (!module) return map;
     /* Start from "changes nothing" for every function with a body; a call
@@ -596,7 +610,7 @@ static IronLIR_SharedChangeEntry *shared_compute(IronLIR_Module *module, bool wr
             for (int bi = 0; bi < fn->block_count && !changes; bi++) {
                 IronLIR_Block *blk = fn->blocks[bi];
                 for (int ii = 0; ii < blk->instr_count && !changes; ii++)
-                    changes = instr_changes(module, fn, blk->instrs[ii], map, true, writes);
+                    changes = instr_changes(module, fn, blk->instrs[ii], map, true, what);
             }
             if (changes) {
                 e->value = true;

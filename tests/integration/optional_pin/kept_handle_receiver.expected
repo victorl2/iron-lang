@@ -1,0 +1,6 @@
+place set to null: 41 true
+object replaced: 41 true
+element of an array of handles: 57 true
+place given a new value: 41 false
+var parameter: 41 true
+was null: -1

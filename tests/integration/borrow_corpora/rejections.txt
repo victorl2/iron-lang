@@ -162,6 +162,8 @@ tests/integration/operand_kept/kept_interface_list_element_queue.iron | E0377 | 
 tests/integration/operand_kept/kept_interface_nested.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_interface_nocopy_part.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_interface_nocopy_part_others.iron | E0377 | correct-rejection
+tests/integration/operand_kept/kept_interface_optional_field.iron | E0377 | correct-rejection
+tests/integration/operand_kept/kept_interface_under_optional.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_interface_values.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_interface_variant_size.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_lent_box_value.iron | E0377 | correct-rejection
@@ -234,6 +236,11 @@ tests/integration/operand_kept/stopped_stage_list_of_lists.iron | E0377 | correc
 tests/integration/operand_kept/stopped_stage_object_list.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_stage_reduce_map.iron | E0377 | correct-rejection
 tests/integration/operand_kept_cost.iron | E0377 | correct-rejection
+tests/integration/optional_pin/stopped_element_replaced.iron | E0377 | correct-rejection
+tests/integration/optional_pin/stopped_element_reversed.iron | E0377 | correct-rejection
+tests/integration/optional_pin/stopped_handle_field_receiver.iron | E0377 | correct-rejection
+tests/integration/optional_pin/stopped_local_behind_pointer.iron | E0374 | raw-memory
+tests/integration/optional_pin/stopped_task_assigns.iron | E0380 | correct-rejection
 tests/integration/ordering/calls_order.iron | E0374 | raw-memory
 tests/integration/thread_promise/reject_global_initializer.iron | E0380 | correct-rejection
 tests/integration/thread_promise/reject_unmarked_maker.iron | E0380 | correct-rejection

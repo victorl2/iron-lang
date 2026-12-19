@@ -265,6 +265,69 @@ static bool addr_is_pinned(const void *buf, int kind) {
     return pinned;
 }
 
+/* ── Optional places a call is using where they are (iron_runtime.h,
+ * #2336) ───────────────────────────────────────────────────────────────
+ * The flags of the optionals the calls of this thread have pinned, in the
+ * order they were pinned (a call unpins what it pinned before it returns,
+ * so the last pinned is the first unpinned). A thread has its own: the
+ * check after a write reads every pinned flag, and a flag pinned by a
+ * call of another thread is a byte that thread may be writing (a place
+ * given another value). The first pins are kept in place; a deeper nest
+ * of calls moves to the heap and gives the memory back when the nest is
+ * that shallow again. */
+#define IRON_OPT_PINS_INLINE 32
+_Thread_local uint32_t iron_opt_pin_count;
+static _Thread_local const void *s_opt_first[IRON_OPT_PINS_INLINE];
+static _Thread_local const void **s_opt_more;
+static _Thread_local uint32_t s_opt_more_cap;
+
+static const void **opt_pin_slot(uint32_t i) {
+    return i < IRON_OPT_PINS_INLINE ? &s_opt_first[i] : &s_opt_more[i - IRON_OPT_PINS_INLINE];
+}
+
+void iron_opt_pin(const void *flag) {
+    if (!flag) return;
+    /* The place holds no value already: an operand that ran after the
+     * place was read left it null, and the call would start on the bytes
+     * of no value. */
+    if (!*(const volatile unsigned char *)flag) iron_opt_pinned_panic();
+    uint32_t n = iron_opt_pin_count;
+    if (n >= IRON_OPT_PINS_INLINE && n - IRON_OPT_PINS_INLINE == s_opt_more_cap) {
+        uint32_t cap = s_opt_more_cap ? s_opt_more_cap * 2 : 64;
+        void *m = realloc(s_opt_more, (size_t)cap * sizeof(*s_opt_more));
+        if (!m) iron_oom_abort("optional pins");
+        s_opt_more = m;
+        s_opt_more_cap = cap;
+    }
+    *opt_pin_slot(n) = flag;
+    iron_opt_pin_count = n + 1;
+}
+
+void iron_opt_unpin(const void *flag) {
+    if (!flag) return;
+    uint32_t n = iron_opt_pin_count;
+    for (uint32_t i = n; i > 0; i--) {
+        if (*opt_pin_slot(i - 1) != flag) continue;
+        for (uint32_t k = i; k < n; k++) *opt_pin_slot(k - 1) = *opt_pin_slot(k);
+        iron_opt_pin_count = --n;
+        break;
+    }
+    if (n <= IRON_OPT_PINS_INLINE && s_opt_more) {
+        free(s_opt_more);
+        s_opt_more = NULL;
+        s_opt_more_cap = 0;
+    }
+}
+
+/* Is an optional this thread has pinned null now? Asked after a write
+ * that may have cleared its flag. */
+bool iron_opt_pinned_null(void) {
+    uint32_t n = iron_opt_pin_count;
+    for (uint32_t i = 0; i < n; i++)
+        if (!*(const volatile unsigned char *)*opt_pin_slot(i)) return true;
+    return false;
+}
+
 static IronRowRef *s_rows;
 _Atomic unsigned iron_row_count;
 

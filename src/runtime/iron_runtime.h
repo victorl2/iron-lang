@@ -188,6 +188,40 @@ bool     iron_recv_row_pinned(const void *slot, size_t size);
             iron_recv_pinned_in(_rc, (n)))                                          \
             iron_recv_pinned_panic();                                               \
     } while (0)
+/* The value of an optional place that a call is using where it is (#2336).
+ * A method that changes its receiver, and a `var` parameter, are given the
+ * address of the value: for a place of type `T?` that a null check
+ * narrowed, the address of the value inside the optional. Code the call
+ * runs may reach the place under another name and leave it null (an
+ * assignment of `null` or of an optional that is null, of the object the
+ * place is a field of, `take()`, a `reverse()` of the list it lies in),
+ * and the call would go on with the bytes of no value. So such a call
+ * pins the place for as long as it runs, by the address of the flag that
+ * says whether the optional holds a value. A pinned flag is set when it is
+ * pinned (the null check that narrowed the place holds up to the call),
+ * so a pinned flag that is clear is a place left null under its call:
+ * every write that may clear one looks at the pins afterwards and stops
+ * the program (iron_opt_pinned_panic). A place that was given another
+ * value goes on: the call sees the new value where it is, as it does for
+ * a place that is not optional.
+ *
+ * The pins are those of the thread: the check reads the flags the calls
+ * of its own thread pinned and no byte another thread may be writing. A
+ * task that leaves null a place a call of another task is using does not
+ * stop there; the task that pinned looks again when an `await` or a
+ * `parallel` loop returns (the first point at which it can see what
+ * another task wrote without a race). The thread rule rejects such a
+ * write without a lock where it runs (E0380). */
+extern _Thread_local uint32_t iron_opt_pin_count;
+void     iron_opt_pin(const void *flag);
+void     iron_opt_unpin(const void *flag);
+bool     iron_opt_pinned_null(void);
+void     iron_opt_pinned_panic(void);
+#define IRON_OPT_PIN_CHECK()                                                        \
+    do {                                                                            \
+        if (iron_opt_pin_count && iron_opt_pinned_null())                           \
+            iron_opt_pinned_panic();                                                \
+    } while (0)
 #define IRON_LIST_PIN_CHECK(p)                                                      \
     do {                                                                            \
         const void *_pc = (const void *)(p);                                        \

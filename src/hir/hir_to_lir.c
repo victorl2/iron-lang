@@ -1844,13 +1844,19 @@ static bool type_gives_function(const Iron_Type *t) {
  * of interface values, which is kept in a column for each type and
  * released there, not a converted place, and not what a getter lends. An
  * optional binding narrowed by a null check is the binding
- * (narrowed_optional_binding). */
+ * (narrowed_optional_binding), and an optional field narrowed by one is
+ * the field (#2336): the value in it is released at the address of the
+ * optional, which is the address of its value. */
+static bool operand_place_has_address(const IronHIR_Expr *e);
 static const IronHIR_Expr *narrowed_optional_binding(const IronHIR_Expr *e) {
     const IronHIR_Expr *in = e && e->kind == IRON_HIR_EXPR_CAST ? e->cast.value : NULL;
-    if (!in || in->kind != IRON_HIR_EXPR_IDENT || !in->type || !e->type ||
-        in->type->kind != IRON_TYPE_NULLABLE || in->type->nullable.inner != e->type)
+    if (!in || !in->type || !e->type ||
+        in->type->kind != IRON_TYPE_NULLABLE || !iron_type_equals(in->type->nullable.inner, e->type))
         return NULL;
-    return in;
+    if (in->kind == IRON_HIR_EXPR_IDENT) return in;
+    /* A field of something that has one address (a binding, a field, an
+     * element of a list that keeps whole elements). */
+    return in->kind == IRON_HIR_EXPR_FIELD_ACCESS && operand_place_has_address(in) ? in : NULL;
 }
 
 static bool operand_place_has_address(const IronHIR_Expr *e) {
@@ -1859,6 +1865,13 @@ static bool operand_place_has_address(const IronHIR_Expr *e) {
         if (e->kind == IRON_HIR_EXPR_IDENT) return true;
         if (e->kind == IRON_HIR_EXPR_FIELD_ACCESS) {
             e = e->field_access.object;
+        } else if (e->kind == IRON_HIR_EXPR_CAST && e->cast.value && e->cast.value->type &&
+                   e->cast.value->type->kind == IRON_TYPE_NULLABLE &&
+                   iron_type_equals(e->cast.value->type->nullable.inner, e->type)) {
+            /* The value of an optional narrowed by a null check, on the way
+             * to a field of it (`self.a.t` where `a` is an `A?`): the value
+             * is at the address of the optional. */
+            e = e->cast.value;
         } else if (e->kind == IRON_HIR_EXPR_INDEX) {
             const Iron_Type *at = e->index.array ? e->index.array->type : NULL;
             if (!at || at->kind != IRON_TYPE_ARRAY || !at->array.elem) return false;

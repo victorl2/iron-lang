@@ -7371,6 +7371,120 @@ static void mark_pinned_receivers(IronLIR_Module *module) {
     if (have) iron_lir_func_summaries_free(summaries);
 }
 
+/* Optional pins (#2336): a call given the address of the value of an
+ * optional place (iron_lir_optional_place_below) that other code can reach
+ * pins the place, unless the callee leaves no place null
+ * (iron_lir_null_change_compute). A place in a local slot nothing else
+ * reaches is never pinned, and such a slot is marked so that a store to it
+ * looks at no pin (IronLIR_Instr.alloca.opt_private). */
+
+/* A local slot that no code but this function's own can write while one
+ * of its calls runs. */
+static bool opt_slot_private(IronLIR_Func *fn, IronLIR_ValueId slot) {
+    if (slot == IRON_LIR_VALUE_INVALID || slot >= (IronLIR_ValueId)arrlen(fn->value_table)) return false;
+    IronLIR_Instr *a = fn->value_table[slot];
+    /* Not a global, a `var` parameter, the view of a match arm (a
+     * reference slot), a cell a closure shares, or a slot that holds a
+     * pointer or a view to the place. */
+    if (!a || a->kind != IRON_LIR_ALLOCA || a->alloca.global_name || a->alloca.reference_param ||
+        a->alloca.is_boxed || !a->alloca.alloc_type || a->alloca.alloc_type->kind == IRON_TYPE_PTR ||
+        a->alloca.alloc_type->kind == IRON_TYPE_VIEW)
+        return false;
+    if (fn->capture_count > 0 && alloca_is_capture_alias(fn, slot)) return false;
+    /* A slot given to a call by address is lent for that call only, and
+     * the function does nothing else while the call runs; a slot whose
+     * address is taken (`&x`) can be reached at any time. */
+    for (int bi = 0; bi < fn->block_count; bi++) {
+        IronLIR_Block *blk = fn->blocks[bi];
+        for (int ii = 0; ii < blk->instr_count; ii++) {
+            IronLIR_Instr *in = blk->instrs[ii];
+            if (in->kind == IRON_LIR_ADDR_OF && scope_place_root(fn, in->addr_of.target, 0) == slot)
+                return false;
+            /* A call that is given the slot by address and returns a
+             * pointer or a view may return one to the slot (`Ptr.of(x)`,
+             * a function with a `var` parameter that returns its
+             * address). */
+            if (in->kind != IRON_LIR_CALL) continue;
+            Iron_Type *rt = in->type;
+            if (rt && rt->kind == IRON_TYPE_NULLABLE) rt = rt->nullable.inner;
+            if (!rt || (rt->kind != IRON_TYPE_PTR && rt->kind != IRON_TYPE_VIEW)) continue;
+            for (int ai = 0; ai < in->call.arg_count; ai++) {
+                bool by_addr = (in->call.self_by_addr && ai == 0) ||
+                               (in->call.args_by_addr && in->call.args_by_addr[ai]);
+                if (by_addr && scope_place_root(fn, in->call.args[ai], 0) == slot) return false;
+            }
+        }
+    }
+    return true;
+}
+
+/* Whether `call` is given the slot `root`, or a place in it, by address in
+ * an operand other than `skip`: the callee then has the place under
+ * another name (`d.q.go(d)` with a `var` parameter). */
+static bool opt_slot_lent_twice(IronLIR_Func *fn, IronLIR_Instr *call, int skip, IronLIR_ValueId root) {
+    for (int ai = 0; ai < call->call.arg_count; ai++) {
+        if (ai == skip) continue;
+        bool by_addr = (call->call.self_by_addr && ai == 0) ||
+                       (call->call.args_by_addr && call->call.args_by_addr[ai]);
+        if (by_addr && scope_place_root(fn, call->call.args[ai], 0) == root) return true;
+    }
+    return false;
+}
+
+static void mark_optional_pins(IronLIR_Module *module) {
+    IronLIR_SharedChangeEntry *nulls = NULL;
+    bool have = false;
+    for (int fi = 0; fi < module->func_count; fi++) {
+        IronLIR_Func *fn = module->funcs[fi];
+        if (fn->is_extern || fn->block_count == 0) continue;
+        for (int bi = 0; bi < fn->block_count; bi++) {
+            IronLIR_Block *blk = fn->blocks[bi];
+            for (int ii = 0; ii < blk->instr_count; ii++) {
+                IronLIR_Instr *in = blk->instrs[ii];
+                if (in->kind == IRON_LIR_ALLOCA) {
+                    in->alloca.opt_private = in->id != IRON_LIR_VALUE_INVALID &&
+                                             iron_type_stores_optional(in->alloca.alloc_type) &&
+                                             opt_slot_private(fn, in->id);
+                    continue;
+                }
+                if (in->kind != IRON_LIR_CALL) continue;
+                in->call.pin_opt_mask = 0;
+                for (int ai = 0; ai < in->call.arg_count && ai < 64; ai++) {
+                    bool by_addr = (in->call.self_by_addr && ai == 0) ||
+                                   (in->call.args_by_addr && in->call.args_by_addr[ai]);
+                    if (!by_addr ||
+                        iron_lir_optional_place_below(fn, in->call.args[ai]) == IRON_LIR_VALUE_INVALID)
+                        continue;
+                    /* A receiver that is a handle: the method is given the
+                     * handle, which the call retains, and no address in the
+                     * place the handle was read from. (A `var` argument of
+                     * handle type is the address of the place.) */
+                    if (ai == 0 && in->call.self_by_addr &&
+                        !(in->call.args_by_addr && in->call.args_by_addr[0])) {
+                        IronLIR_ValueId rv = in->call.args[0];
+                        Iron_Type *rt = rv < (IronLIR_ValueId)arrlen(fn->value_table) &&
+                                        fn->value_table[rv] ? fn->value_table[rv]->type : NULL;
+                        if (rt && (rt->kind == IRON_TYPE_RC || rt->kind == IRON_TYPE_WEAK_RC)) continue;
+                    }
+                    IronLIR_ValueId root = scope_place_root(fn, in->call.args[ai], 0);
+                    if (root != IRON_LIR_VALUE_INVALID && opt_slot_private(fn, root) &&
+                        !opt_slot_lent_twice(fn, in, ai, root))
+                        continue;
+                    const char *cname = call_callee_name(fn, in);
+                    IronLIR_Func *cf = gencheck_find_func(module, cname);
+                    bool may = true;
+                    if (cf && !cf->is_extern && cf->block_count > 0) {
+                        if (!have) { nulls = iron_lir_null_change_compute(module); have = true; }
+                        may = iron_lir_shared_change_lookup(nulls, cname);
+                    }
+                    if (may) in->call.pin_opt_mask |= (uint64_t)1 << ai;
+                }
+            }
+        }
+    }
+    if (have) iron_lir_shared_change_free(nulls);
+}
+
 /* ── Pointer escape (#537 scope cost) ─────────────────────────────────────
  * A scope can only have a dereference after it ends if a pointer to one of
  * its locals leaves it. A pointer escapes when it, or a value derived from
@@ -9252,6 +9366,7 @@ void iron_lir_prune_stack_scopes(IronLIR_Module *module) {
     prune_match_holds(module, false);
     mark_self_gen(module);
     mark_pinned_receivers(module);
+    mark_optional_pins(module);
     EscSummary *esc_sums = esc_param_summaries(module);
     EscSummary *var_sums = var_gen_summaries(module);
     for (int fi = 0; fi < module->func_count; fi++) {

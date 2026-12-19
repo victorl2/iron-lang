@@ -1,0 +1,25 @@
+-- #2336: the place is in a local whose address `Ptr.of` handed out: the
+-- local is not one nothing else reaches, and the callee leaves the place
+-- null through the pointer.
+object Q {
+    var n: Int
+    var name: String
+    init(n: Int) { self.n = n  self.name = "name number {n}, long enough for the heap" }
+    func gog() -> Int {
+        wipe()
+        return self.name.len() + self.n
+    }
+}
+object X { var q: Q?  init(k: Int) { self.q = Q(k) } }
+var gp: ?*unchecked X = null
+func wipe() {
+    var q = gp
+    if q != null { q.q = null }
+}
+func main() {
+    var d = X(3)
+    gp = Ptr.of(d)
+    println("before")
+    if d.q != null { println("{d.q.gog()}") }
+    println("not reached")
+}

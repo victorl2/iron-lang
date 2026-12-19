@@ -4894,6 +4894,74 @@ static bool emit_stores_iface(IronLIR_Func *fn, IronLIR_Instr *instr) {
     return false;
 }
 
+/* Whether the bytes a function without a body is given the address of may
+ * hold the flag of an optional a call has pinned (#2336): a value that
+ * stores one, or a list, a map, a set or a box of such values, which the
+ * runtime changes where they are (`reverse()`, an element set or moved). */
+static bool emit_type_reaches_optional(const Iron_Type *t, int depth) {
+    if (!t || depth > 8) return true;
+    if (t->kind == IRON_TYPE_PTR) return emit_type_reaches_optional(t->ptr.pointee, depth + 1);
+    if (t->kind == IRON_TYPE_RC) return emit_type_reaches_optional(t->rc.inner, depth + 1);
+    if (t->kind == IRON_TYPE_NULLABLE) return true;
+    if (t->kind == IRON_TYPE_ARRAY) return emit_type_reaches_optional(t->array.elem, depth + 1);
+    if (t->kind == IRON_TYPE_OBJECT && (t->object.elem || t->object.elem2)) {
+        if (t->object.elem && emit_type_reaches_optional(t->object.elem, depth + 1)) return true;
+        return t->object.elem2 && emit_type_reaches_optional(t->object.elem2, depth + 1);
+    }
+    return iron_type_stores_optional(t);
+}
+
+/* Whether `instr` may leave null an optional place that a call running
+ * above it has pinned: a store of a value that is or holds an optional
+ * anywhere but in a local nothing else reaches, and a call of a function
+ * without a body (the runtime, a foreign function) that is given the
+ * address of bytes that may hold one. Calls of functions with a body look
+ * at the pins after their own writes. */
+static bool emit_may_null_optional(IronLIR_Func *fn, EmitCtx *ctx, IronLIR_Instr *instr) {
+    switch ((int)instr->kind) {
+    case IRON_LIR_STORE:
+    case IRON_LIR_SET_FIELD:
+    case IRON_LIR_SET_INDEX:
+        return iron_lir_store_may_null_optional(fn, instr);
+    case IRON_LIR_PTR_STORE:
+        return iron_type_stores_optional(emit_get_value_type(fn, instr->ptr_store.value));
+    case IRON_LIR_AWAIT:
+    case IRON_LIR_PARALLEL_FOR:
+        /* What another task wrote is seen from here on: the pins are
+         * those of the thread, and the task that ended checked its own. */
+        return true;
+    case IRON_LIR_CALL: {
+        IronLIR_Instr *ref = emit_def_instr(fn, instr->call.func_ptr);
+        const char *name = instr->call.func_decl ? instr->call.func_decl->name
+                         : ref && ref->kind == IRON_LIR_FUNC_REF ? ref->func_ref.func_name : NULL;
+        if (!name || name[0] == '$') return false;   /* a function value has a body; glue is no call */
+        bool reaches = false;
+        for (int i = 0; i < instr->call.arg_count && !reaches; i++) {
+            bool by_addr = (instr->call.self_by_addr && i == 0) || instr->call.self_through_handle ||
+                           (instr->call.args_by_addr && instr->call.args_by_addr[i]);
+            Iron_Type *at = emit_get_value_type(fn, instr->call.args[i]);
+            /* A handle, a pointer and a view give the callee the bytes
+             * they name however they are passed. */
+            if (!by_addr && at && at->kind != IRON_TYPE_PTR && at->kind != IRON_TYPE_RC &&
+                !(at->kind == IRON_TYPE_NULLABLE && at->nullable.inner &&
+                  (at->nullable.inner->kind == IRON_TYPE_PTR || at->nullable.inner->kind == IRON_TYPE_RC)))
+                continue;
+            if (at && at->kind == IRON_TYPE_NULLABLE && !by_addr) at = at->nullable.inner;
+            reaches = emit_type_reaches_optional(at, 0);
+        }
+        if (!reaches) return false;
+        for (int i = 0; ctx->module && i < ctx->module->func_count; i++) {
+            IronLIR_Func *cf = ctx->module->funcs[i];
+            if (cf->name && strcmp(cf->name, name) == 0)
+                return cf->is_extern || cf->block_count == 0;
+        }
+        return true;
+    }
+    default:
+        return false;
+    }
+}
+
 /* Keep whole-row descriptors live through the call that borrows them. */
 static void emit_end_row_refs(Iron_StrBuf *sb, IronLIR_Instr *instr,
                               EmitCtx *ctx, ptrdiff_t lent_before) {
@@ -5014,6 +5082,12 @@ void emit_instr(Iron_StrBuf *sb, IronLIR_Instr *instr,
     if (list_site) {
         emit_indent(sb, ctx->indent);
         iron_strbuf_appendf(sb, "iron_list_call_line = 0;\n");
+    }
+    /* A write that may leave null an optional place whose value a call is
+     * using where it is (#2336): look at the pins once it is done. */
+    if (!hold_key && emit_may_null_optional(fn, ctx, instr)) {
+        emit_indent(sb, ctx->indent);
+        iron_strbuf_appendf(sb, "IRON_OPT_PIN_CHECK();\n");
     }
     if (arrlen(ctx->soa_borrows) > 0) emit_end_row_refs(sb, instr, ctx, lent_before);
     /* --debug: a local declared up front takes the function's first line
@@ -9209,6 +9283,26 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 iron_strbuf_appendf(sb, ");\n");
             }
         }
+        /* Optional pins (#2336): an operand given by address that lies in
+         * the value of an optional place other code can reach. The place
+         * is pinned by the address of its flag for the call, and a write
+         * that leaves it null stops the program (IRON_OPT_PIN_CHECK). */
+        int opt_pins = 0;
+        for (int i = 0; i < instr->call.arg_count; i++) {
+            bool by_addr = (instr->call.self_by_addr && i == 0) ||
+                           (instr->call.args_by_addr && instr->call.args_by_addr[i]);
+            if (!by_addr || (i < 64 && !(instr->call.pin_opt_mask & ((uint64_t)1 << i)))) continue;
+            for (IronLIR_ValueId ov = iron_lir_optional_place_below(fn, instr->call.args[i]);
+                 ov != IRON_LIR_VALUE_INVALID && emit_vid_is_storage_path(fn, ov);
+                 ov = iron_lir_optional_place_below(fn, ov)) {
+                emit_indent(sb, ind);
+                iron_strbuf_appendf(sb, "const void *_opin%u_%d = &(*", (unsigned)instr->id, opt_pins);
+                emit_receiver_addr(sb, fn, ctx, ov, ctx->current_block_id);
+                iron_strbuf_appendf(sb, ").has_value; iron_opt_pin(_opin%u_%d);\n",
+                                    (unsigned)instr->id, opt_pins);
+                opt_pins++;
+            }
+        }
         if (gen_pin) {
             emit_indent(sb, ind);
             iron_strbuf_appendf(sb, "uint64_t _gpin%u = (", (unsigned)instr->id);
@@ -10037,6 +10131,10 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
         if (iface_pin) {
             emit_indent(sb, ind);
             iron_strbuf_appendf(sb, "iron_recv_unpin_at(_ipin%u, _ipr%u);\n", (unsigned)instr->id, (unsigned)instr->id);
+        }
+        for (int k = opt_pins - 1; k >= 0; k--) {
+            emit_indent(sb, ind);
+            iron_strbuf_appendf(sb, "iron_opt_unpin(_opin%u_%d);\n", (unsigned)instr->id, k);
         }
         if (round_recv) {
             emit_indent(sb, ind);

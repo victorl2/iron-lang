@@ -1,0 +1,19 @@
+-- #2336: the place is in a local of the caller that nothing else reaches,
+-- and the same call is given the local a second time, as a `var` argument:
+-- the callee has the place under another name and leaves it null.
+object Q {
+    var n: Int
+    var name: String
+    init(n: Int) { self.n = n  self.name = "name number {n}, long enough for the heap" }
+    func gow(var w: X) -> Int {
+        w.q = null
+        return self.name.len() + self.n
+    }
+}
+object X { var q: Q?  init(k: Int) { self.q = Q(k) } }
+func main() {
+    var d = X(3)
+    println("before")
+    if d.q != null { println("{d.q.gow(d)}") }
+    println("not reached")
+}

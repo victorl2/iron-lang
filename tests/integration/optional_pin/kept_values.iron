@@ -1,0 +1,96 @@
+-- #2336: what goes on running. The place a call uses the value of is pinned
+-- only against being left null: another value assigned to it is seen by the
+-- call where it is, as for a place that is not optional; a place that is set
+-- to null after the call, another place set to null under it, a call under a
+-- call on the same place, and a value in a local of the function's own.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Part {
+    var n: Int
+    var nm: String
+    var xs: [Int]
+    init(n: Int) {
+        self.n = n
+        self.nm = name(n)
+        self.xs = [n, n]
+    }
+    -- replaces the place it was called on with another value
+    func swap() -> Int {
+        replace()
+        return self.nm.len() + self.n + self.xs.sum()
+    }
+    -- sets another place to null
+    func other() -> Int {
+        clear_other()
+        self.n += 1
+        return self.nm.len() + self.n + self.xs.sum()
+    }
+    -- calls itself on the same place, through the global
+    func down(k: Int) -> Int {
+        self.n += 1
+        if k > 0 { return again(k - 1) + 1 }
+        return self.n
+    }
+    func rename(i: Int) { self.nm = name(i)  self.xs.push(i) }
+}
+func bump(var p: Part) -> Int {
+    replace()
+    p.n += 1
+    return p.nm.len() + p.n + p.xs.sum()
+}
+object Desk {
+    var p: Part?
+    var q: Part?
+    init(k: Int) { self.p = Part(k)  self.q = Part(k + 1) }
+    func swap() -> Int {
+        if self.p != null { return self.p.swap() }
+        return -1
+    }
+    func other() -> Int {
+        if self.p != null { return self.p.other() }
+        return -1
+    }
+    func down(k: Int) -> Int {
+        if self.p != null { return self.p.down(k) }
+        return -1
+    }
+    func bump() -> Int {
+        if self.p != null { return bump(self.p) }
+        return -1
+    }
+    func rename(i: Int) {
+        if self.p != null { self.p.rename(i) }
+    }
+    func show() -> String {
+        if self.p != null { return self.p.nm }
+        return "none"
+    }
+}
+var gd: Desk = Desk(3)
+var count: Int = 0
+func replace() { count += 1  gd.p = Part(10 + count) }
+func clear_other() { gd.q = null }
+func again(k: Int) -> Int { return gd.down(k) }
+func via(var p: Part?) -> Int {
+    if p != null { return p.swap() }
+    return -1
+}
+func local() -> Int {
+    var d = Desk(7)
+    var total = 0
+    if d.p != null { total += d.p.other() }
+    var p: Part? = Part(8)
+    if p != null { total += p.other() }
+    return total
+}
+func main() {
+    println("swap {gd.swap()}")
+    println("bump {gd.bump()}")
+    println("via {via(gd.p)}")
+    println("other {gd.other()} {gd.q == null}")
+    println("down {gd.down(3)}")
+    gd.rename(5)
+    println("renamed {gd.show()}")
+    gd.p = null
+    println("after {gd.swap()} {gd.p == null}")
+    println("local {local()}")
+}

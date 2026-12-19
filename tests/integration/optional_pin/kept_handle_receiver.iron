@@ -1,0 +1,45 @@
+-- #2336: a method called on a handle that is read from the value of an
+-- optional place is given the handle, which the call retains, and no
+-- address in the place: the place may be left null while the method runs,
+-- and the method goes on with the object the handle keeps alive. Nothing
+-- is pinned for such a call. (A handle given as a `var` argument is the
+-- address of the place: see stopped_handle_field_var_argument.)
+object H {
+    var n: Int
+    var name: String
+    init(k: Int) { self.n = k  self.name = "handle name long enough for the heap" }
+    func inc() -> Int { clear()  self.n += 1  return self.n + self.name.len() }
+}
+object Q {
+    var h: shared H
+    var hs: [shared H; 2]
+    init() { self.h = shared H(4)  self.hs = [shared H(10), shared H(20)] }
+}
+object W {
+    var q: Q?
+    init(k: Int) { if k > 0 { self.q = Q() } else { self.q = null } }
+    func field() -> Int { if self.q != null { return self.q.h.inc() } return -1 }
+    func element() -> Int { if self.q != null { return self.q.hs[1].inc() } return -1 }
+}
+func through(var q: Q?) -> Int { if q != null { return q.h.inc() } return -1 }
+var gw: W = W(1)
+var step: Int = 0
+func clear() {
+    step += 1
+    if step == 1 { gw.q = null }
+    if step == 2 { gw = W(0) }
+    if step == 3 { gw.q = null }
+    if step == 4 { gw.q = Q() }
+}
+func main() {
+    println("place set to null: {gw.field()} {gw.q == null}")
+    gw.q = Q()
+    println("object replaced: {gw.field()} {gw.q == null}")
+    gw.q = Q()
+    println("element of an array of handles: {gw.element()} {gw.q == null}")
+    gw.q = Q()
+    println("place given a new value: {gw.field()} {gw.q == null}")
+    step = 0
+    println("var parameter: {through(gw.q)} {gw.q == null}")
+    println("was null: {gw.field()}")
+}

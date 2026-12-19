@@ -1,0 +1,19 @@
+-- #2336: the value owns nothing, so nothing is freed: before, the method went
+-- on with the bytes of no value and the program printed 0.
+object Pos {
+    var qty: Int
+    init(qty: Int) { self.qty = qty }
+    func add(n: Int) -> Int {
+        clear()
+        self.qty += n
+        return self.qty
+    }
+}
+var gq: Pos? = Pos(42)
+func clear() { gq = null }
+func f(var q: Pos?) { if q != null { println("{q.add(1)}") } }
+func main() {
+    println("before")
+    f(gq)
+    println("not reached")
+}

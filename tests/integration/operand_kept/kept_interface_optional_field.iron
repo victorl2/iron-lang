@@ -1,0 +1,87 @@
+-- #2336: an interface value read from an optional field that a null check
+-- narrowed is given to a callee (the receiver of a readonly method, an
+-- argument), and the callee replaces the field: with another implementor,
+-- with null, with the same implementor. The place of the field is held for
+-- the call, as that of a null-checked binding is, so the callee reads the
+-- value it was given. Before, nothing kept it: the callee read the list the
+-- replacement had freed.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Tag { readonly func peek() -> Int }
+object Thin impl Tag {
+    var l: [Int]
+    var s: String
+    init(n: Int) { self.l = [n, n]  self.s = name(n) }
+    readonly func peek() -> Int {
+        change()
+        return self.l.sum() + self.s.len()
+    }
+}
+-- large beside Thin: kept behind a pointer
+object Wide impl Tag {
+    var a: Int
+    var b: Int
+    var c: Int
+    var d: Int
+    var e: Int
+    var f: Int
+    var g: Int
+    var l: [Int]
+    init(n: Int) {
+        self.a = n  self.b = n  self.c = n  self.d = n  self.e = n  self.f = n  self.g = n
+        self.l = [n, n, n]
+    }
+    readonly func peek() -> Int {
+        change()
+        return self.a + self.g + self.l.sum()
+    }
+}
+func look(t: Tag) -> Int { return t.peek() }
+object Small {
+    var k: Int
+    var t: Tag?
+    init(n: Int) { self.k = n  self.t = Thin(n) }
+    func receiver() -> Int {
+        if self.t != null { return self.t.peek() }
+        return 0
+    }
+    func argument() -> Int {
+        if self.t != null { return look(self.t) }
+        return 0
+    }
+}
+object Holder { var t: Tag?  init(n: Int) { self.t = Wide(n) } }
+object Owner { val h: shared Holder }
+var one: Small = Small(1)
+var gh: shared Holder? = null
+var step: Int = 0
+func change() {
+    step += 1
+    if step == 1 { one.t = Wide(3) }
+    if step == 2 { one.t = null }
+    if step == 3 { one.t = Thin(7) }
+    if step == 4 { one.t = Wide(9) }
+    val h = gh
+    if h != null {
+        if step == 5 { h.t = Thin(4) }
+        if step == 6 { h.t = null }
+    }
+}
+func through(o: Owner) -> Int {
+    if o.h.t != null { return o.h.t.peek() }
+    return 0
+}
+func main() {
+    println("replaced by another implementor: {one.receiver()}")
+    println("replaced by null: {one.receiver()}")
+    println("was null: {one.receiver()}")
+    one.t = Thin(2)
+    println("replaced by the same implementor: {one.argument()}")
+    println("replaced by a large one: {one.argument()}")
+    val h = shared Holder(5)
+    gh = h
+    val o = Owner(h)
+    println("through a handle: {through(o)}")
+    println("through a handle, null: {through(o)}")
+    println("through a handle, was null: {through(o)}")
+    println("steps: {step}")
+}

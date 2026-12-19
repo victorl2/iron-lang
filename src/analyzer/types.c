@@ -1137,6 +1137,76 @@ bool iron_type_stores_interface(const Iron_Type *t) {
     return stores_interface(t, path, 0, false);
 }
 
+/* Whether the bytes of a value of type `t` may hold the flag of an
+ * optional that a call can pin (#2336, iron_runtime.h): the type is an
+ * optional, or keeps one in a field, a tuple part or an element of a fixed
+ * or bounded array. A list, a map, a set, a pointer and a handle keep
+ * theirs elsewhere. A call pins an optional it reaches from a place
+ * through fields, such elements and other optionals only, but that place
+ * may itself lie in the payload of an enum or in an interface value (the
+ * `self` of a method of an implementor), so those say yes as well.
+ * Every type that is not known says yes: a yes for a place that holds no
+ * optional costs one load, a no would miss a write. */
+static bool stores_optional(const Iron_Type *t, const Iron_Type **path, int depth) {
+    if (!t || depth >= 64) return true;
+    for (int i = 0; i < depth; i++)
+        if (path[i] == t) return false;
+    path[depth] = t;
+    if (iron_type_is_numeric(t)) return false;
+    switch ((int)t->kind) {
+        case IRON_TYPE_NULLABLE:
+        case IRON_TYPE_NULL:
+            return true;
+        case IRON_TYPE_BOOL:
+        case IRON_TYPE_VOID:
+        case IRON_TYPE_STRING:
+        case IRON_TYPE_PTR:
+        case IRON_TYPE_RC:
+        case IRON_TYPE_WEAK_RC:
+        case IRON_TYPE_FUNC:
+        case IRON_TYPE_VIEW:
+        case IRON_TYPE_SIMD:
+            return false;
+        case IRON_TYPE_ENUM:
+            /* A write of an enum with payloads or of an interface value
+             * may put another variant over an object a call is running
+             * in: the look at the pins costs one load there. */
+            return t->enu.decl ? t->enu.decl->has_payloads : true;
+        case IRON_TYPE_INTERFACE:
+            return true;
+        case IRON_TYPE_ARRAY:
+            if (t->array.size < 0 && !t->array.is_bounded) return false;
+            return stores_optional(t->array.elem, path, depth + 1);
+        case IRON_TYPE_TUPLE:
+            if (!t->tuple.elem_types) return true;
+            for (int i = 0; i < t->tuple.elem_count; i++)
+                if (stores_optional(t->tuple.elem_types[i], path, depth + 1)) return true;
+            return false;
+        case IRON_TYPE_OBJECT: {
+            Iron_ObjectDecl *od = t->object.decl;
+            if (!od || !od->name) return true;
+            if (strcmp(od->name, "Map") == 0 || strcmp(od->name, "Set") == 0) return false;
+            /* An instance of a generic object: its fields are written
+             * with the parameters, which may stand for an optional. */
+            if (od->generic_param_count > 0 || od->extends_name || t->object.elem || t->object.elem2)
+                return true;
+            for (int i = 0; i < od->field_count; i++) {
+                Iron_Field *f = (Iron_Field *)od->fields[i];
+                Iron_Type *ft = f ? (f->resolved_type ? f->resolved_type : f->field_type_cached) : NULL;
+                if (stores_optional(ft, path, depth + 1)) return true;
+            }
+            return false;
+        }
+        default:
+            return true;
+    }
+}
+
+bool iron_type_stores_optional(const Iron_Type *t) {
+    const Iron_Type *path[64];
+    return stores_optional(t, path, 0);
+}
+
 bool iron_type_stores_held_place(const Iron_Type *t) {
     const Iron_Type *path[64];
     return stores_interface(t, path, 0, true);
