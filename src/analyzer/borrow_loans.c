@@ -72,6 +72,7 @@
 #include "analyzer/borrow_why.h"
 #include "analyzer/scope.h"
 #include "analyzer/types.h"
+#include "hir/stdlib_origin.h"
 #include "lexer/lexer.h"
 #include "vendor/stb_ds.h"
 
@@ -4120,6 +4121,25 @@ static void own_writes(Loans *c, int slot) {
     c->own_changed = true;
 }
 
+/* A list, a map or a set under what parameter `slot` is rooted at, or in
+ * the global `ident` names, is changed where it is (#2435). */
+static void own_changes(Loans *c, int slot) {
+    Iron_BorrowParamSummary *p = own_param(c, slot);
+    if (!p || p->changes) return;
+    if (slot == 0 && c->own->has_self && c->root->kind == IRON_NODE_METHOD_DECL &&
+        ((const Iron_MethodDecl *)c->root)->is_init)
+        return;
+    p->changes = true;
+    c->own_changed = true;
+}
+
+static void own_changed_global(Loans *c, const Iron_Node *ident) {
+    const Iron_Symbol *sym = ((const Iron_Ident *)ident)->resolved_sym;
+    if (iron_borrow_global_is_guarded(sym->decl_node, sym->name)) own_flag(c, &c->own->touches_guarded);
+    if (iron_borrow_summary_add_changed_global(c->own, sym->decl_node, sym->name, c->root, c->keep))
+        c->own_changed = true;
+}
+
 /* The slot of the parameter whose caller-side storage `e` reaches into:
  * `self.items`, `p.x` for a pointer or `var` parameter. -1 when it is not
  * one; `shared` when the way goes through an `rc` handle or a global. */
@@ -4571,6 +4591,15 @@ static void scan_call(Loans *c, Iron_Node *n) {
                     c->stores_global = true;
                     if (is_global_var(c, root_of(recv))) own_global(c, root_of(recv), true);
                 }
+            } else if (iron_borrow_collection_method_changes(strip(expr_type(recv)), mc->method)) {
+                /* A list, a map or a set changed where it is: for the
+                 * thread rule a write of what holds it (a parameter's
+                 * object, a global), as an assignment of one of its
+                 * fields is (#2435). A fact of its own: the rules about
+                 * pointers read what moves from their own lists. */
+                int slot = root_slot(c, recv, &shared);
+                if (slot >= 0) own_changes(c, slot);
+                else if (is_global_var(c, root_of(recv))) own_changed_global(c, root_of(recv));
             } else if (is_arena_type(expr_type(recv)) && mc->method &&
                        strcmp(mc->method, "reset") == 0) {
                 int slot = root_slot(c, recv, &shared);
@@ -4611,6 +4640,13 @@ static void scan_call(Loans *c, Iron_Node *n) {
         if (k.s->touches_guarded) own_flag(c, &c->own->touches_guarded);
         if (k.s->handle_lock) own_flag(c, &c->own->handle_lock);
         if (k.s->runs_unknown) own_flag(c, &c->own->runs_unknown);
+        /* Not through `AtomicInt` and `AtomicBool`: what orders two
+         * threads there is the object, which its type shows where it is
+         * shared, and one a function makes for itself orders nothing. */
+        if (k.s->calls_foreign ||
+            (iron_borrow_callee_foreign(k.decl) &&
+             !(c->root && iron_stdlib_origin_is_stub_file(c->root->span.filename))))
+            own_flag(c, &c->own->calls_foreign);
         /* A call in a closure or a task of the function's own is not made
          * by whoever calls the function: the closure may be handed to the
          * main thread, and the task is reported where it is started. */
@@ -4631,6 +4667,10 @@ static void scan_call(Loans *c, Iron_Node *n) {
         if (recv && k.decl->kind == IRON_NODE_METHOD_DECL && is_global_var(c, root_of(recv)) &&
             iron_borrow_summary_writes_slot(k.s, iron_borrow_summary_self_slot(k.s)))
             own_global(c, root_of(recv), true);
+        if (recv && k.decl->kind == IRON_NODE_METHOD_DECL && is_global_var(c, root_of(recv)) &&
+            iron_borrow_summary_self_slot(k.s) >= 0 &&
+            iron_borrow_summary_param(k.s, iron_borrow_summary_self_slot(k.s))->changes)
+            own_changed_global(c, root_of(recv));
     }
     for (int a = IRON_LOAN_RECEIVER; a < argc; a++) {
         const Iron_Node *x = a < 0 ? recv : args[a];
@@ -4665,6 +4705,18 @@ static void scan_call(Loans *c, Iron_Node *n) {
             if (to >= 0) fact(c, to, IRON_BORROW_FACT_STALE, -1, false, n->span);
         }
         if (p->short_args && !c->infer) c->checks_short_args = true;
+        if (c->infer && p->changes) {
+            /* As for `writes` below. */
+            bool shared;
+            int to = root_slot(c, x, &shared);
+            if (to >= 0) own_changes(c, to);
+            const Iron_Node *g = x;
+            if (g->kind == IRON_NODE_UNARY &&
+                ((const Iron_UnaryExpr *)g)->op == (Iron_OpKind)IRON_OP_IMPLICIT_ADDRESS)
+                g = ((const Iron_UnaryExpr *)g)->operand;
+            if (a >= 0 && g != x && g && is_global_var(c, root_of(g)))
+                own_changed_global(c, root_of(g));
+        }
         bool flows = p->to_result || p->to_param || p->escapes;
         if (!flows && !p->restructures && !p->resets && !p->writes) continue;
         /* The summary may speak of the argument's own storage: it needs a
@@ -5346,6 +5398,7 @@ static void fn_value_effects(Loans *c, const Iron_Node *decl) {
     if (s->touches_guarded) own_flag(c, &c->own->touches_guarded);
     if (s->handle_lock) own_flag(c, &c->own->handle_lock);
     if (s->runs_unknown) own_flag(c, &c->own->runs_unknown);
+    if (s->calls_foreign || iron_borrow_callee_foreign(decl)) own_flag(c, &c->own->calls_foreign);
     if (s->unfollowed_call && !c->own->unfollowed_call) {
         c->own->unfollowed_call = s->unfollowed_call;
         c->own_changed = true;

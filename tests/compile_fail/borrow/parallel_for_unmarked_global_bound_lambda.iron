@@ -1,0 +1,21 @@
+-- #2325: no marker here and no `--borrow-check`. The turns call a lambda
+-- bound outside the loop, which calls the function that writes the global
+-- list; and the loop is written in a lambda that is called at once.
+var SEEN: [Int] = []
+
+func note(x: Int) {
+    SEEN.push(x)
+}
+
+func main() {
+    val each = func(x: Int) {
+        note(x)
+    }
+    val all = func() {
+        for i in range(100000) parallel {
+            each(i)
+        }
+    }
+    all()
+    println("{SEEN.len()}")
+}

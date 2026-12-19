@@ -3238,6 +3238,174 @@ None of the three changes the tree of a seed. The counts are in the pull
 request.
 
 
+### What the turns of a parallel `for` do to globals, in every build (#2325)
+
+After #2216 a default build compared the turns for what they capture
+(`E0379`) and read the body for writes (`E0208`). A global is not a
+capture, and `E0208` reads the body and no further, so a turn that ran a
+function which wrote a global was accepted by a default build and
+rejected by the checked modes (`E0380`): `bump()` with
+`func bump() { N = N + 1 }`, and `G[i] = peek()` where `peek` reads the
+list whose own element the turn writes (from #2215). Both race on every
+run of 100,000 turns.
+
+`E0380` as the checked modes have it could not become an error of every
+build: it holds a task to more than two turns can get wrong. It rejects
+`G[i] = i` on a global list, a global written under a lock that is
+another global (a global is guarded only when its own type is a lock, a
+channel or an atomic) and a read of a global that some function writes
+at another time. The decision on the issue (the operator's, option 1): a
+narrow rule for every build, turn against turn only.
+
+**The rule.** `turn_globals` runs for each parallel `for` that
+`check_turns` compares (not when `E0208` is reported in the loop, not
+when the turns run one at a time). It reads the body as the task's
+reading does, with the same functions (`task_node_globals`,
+`check_callee_globals`, `task_function_value`, `check_block_globals`), so
+that what is a call for a task is one for a turn: a call by name, a
+method, a construction, a `drop` or `copy` block where a value is copied
+or ended, a function named as a value, a `val` bound to a function or to
+a lambda written outside the loop, whose body is then read as the
+turn's. While `Ctx.turn` is set those functions report nothing: they
+keep what they find (`turn_found`) and note whether a lock was met
+(`TurnPass.ordered`). At the end of the body the findings are errors of
+every build (`iron_borrow_violation_always`) when no lock was met, and
+are dropped when one was. A finding is one of:
+
+- a function the turn runs writes a global (`written_globals` of its
+  summary, which is what it writes itself or through what it calls); a
+  lambda bound outside the loop writes one by name;
+- such a function reads a global whose own element the turn writes
+  (`TurnPass.own`: the globals at the root of a write `G[i] = v` in the
+  body with `i` the variable of this loop over a range).
+
+A global the body names itself is left to `E0208`.
+
+**A lock could order the turns.** A default build has no guard rule and
+no lock places for functions that are not marked, so the reading does
+not ask which lock is held where. Any way to a lock keeps the loop with
+the checked modes:
+
+- a global named in the reading (the body, a lambda it follows) whose
+  type is not `type_lock_free`: a `Mutex`, an `RWLock`, a `Channel`, an
+  atomic, a task handle, or something that holds one at any depth,
+  through `shared` and `weak` handles too, or that does not show what it
+  holds (a function or interface value, a pointer, a view, a type
+  parameter);
+- a callee whose summary lists such a global, or has `touches_guarded`,
+  `handle_lock`, `runs_unknown`, `unfollowed_call`, globals it does not
+  name (`reads_globals`, `writes_globals`) or a global with no
+  declaration (a library's);
+- a callee that is not in view: no summary, an incomplete one, a
+  declared one outside the standard library's runtime (a library's stub,
+  a contract: neither carries the inferred facts above), code that is
+  not Iron (`iron_borrow_callee_foreign`: an `extern func`, a function
+  of a `.iron-stub`, and the standard library's atomic operations on a
+  bare handle, `AtomicNative`, over which a compare-and-swap loop is a
+  lock that no type shows), a function that calls such code at any depth
+  (the new inferred fact `calls_foreign`, joined like `runs_unknown`: a
+  C function can take a lock and return with it held; the fact stops at
+  the library's own `AtomicInt` and `AtomicBool`, whose type shows the
+  atomic wherever two turns could share one, so that an atomic a turn
+  makes for itself is not a way to a lock), a function value
+  nothing shows the function of, a method of an interface value or of a
+  type parameter for which no one target is known;
+- a name from outside the loop whose value is not `type_lock_free`: a
+  capture, the loop variable (the list the loop goes over), and any
+  local of a lambda bound outside the loop. A function value the reading
+  follows (`iron_borrow_function_value`: a named function, a lambda with
+  a body) is read instead.
+
+A binding declared in the body is the turn's own: a lock a turn makes
+orders nothing between two turns, and a lock it was handed came from one
+of the sources above.
+
+`type_lock_free` keeps the enums it has entered as it keeps the objects:
+an enum that holds itself (`Link(Int, shared Chain)`) would otherwise run
+to the depth limit and count as a way to a lock
+(`parallel_for_unmarked_global_beside_enum`).
+
+**What a summary counts as a write (#2435).** The findings are read from
+`written_globals`, and inference recorded a write of what a receiver is
+rooted at for an assignment and for the methods that change the
+structure of a growable list only. A `Map` or a `Set` changed where it is
+(`put`, `add`, `remove`, `clear`, `take`) and a list changed in place
+(`set`, `sort`, `reverse`, `set_unchecked`) recorded nothing, while the
+thread rule's own list of writes (`written_place`) had them. So `G.put(x,
+x)` in a callee was a read of `G` (rejected in the checked modes through
+the program-wide list of written globals, missed by the rule above), and
+a method that did `self.m.put(x, x)`, called on a global by a function a
+task runs, was accepted in every mode with a race. Both lists are now
+one (`iron_borrow_collection_method_changes`), and `scan_call` records
+`changes` for the parameter the receiver is rooted at, or the global among
+the summary's `changed_globals` (`thread_global_map_in_method`,
+`thread_global_list_sorted_in_method`, `parallel_for_unmarked_global_map`;
+`thread_fuzz.py --turns` has the map in an object, 44 seeds of 6000
+accepted with a race by main in the marked writing). The facts are the thread
+rule's own (`changes` on a parameter, `changed_globals` on a summary,
+joined and handed up like `writes` and `written_globals`, read in
+`borrow_threads.c` only): the operand rule, the loop rules and the lists
+of `borrow_structural.c` say what each change of a collection moves, and
+`written_globals` in their hands would answer "anything in the global
+may have moved" for a `push` to a bounded vector that keeps every
+element where it is (`borrow_accept/for_unpinned_near_misses`). A callee that
+takes a writable view of a global list, or calls `spare`, `commit` or
+`free` on it (#2323), is in the same list of methods, so three fixtures
+of that change now read "which writes the global `slots`" where the
+callee was reported as a reader of a global written elsewhere. They are
+inferred only: a library stub does not carry them, so a function of a
+library that changes a collection of a global of the library in place
+is not seen through its stub, as before.
+
+**The cache.** The result of a function with a parallel `for` now also
+depends on whether a global its callees name may hold a lock and on
+`calls_foreign` of a callee. The first is in the callee's own key
+(the types of the expressions it names) and a caller's key holds its
+callees' keys; the second is in `summary_sig`.
+`borrow_cache_stale.sh` has the three edits (a field of a global's
+object stops being a lock, a function two calls down stops taking a lock
+or calling C).
+
+**Rejects only what the checked modes reject.** The two findings are
+reports the task's reading makes in a marked function: a callee that
+writes a global, and a write of a global by the body (`G[i] = v` is one
+for `report_global`). A default build gains no other rejection; the
+three race-free shapes of the issue stay accepted by it
+(`tests/integration/v4/regressions/parallel_for_globals_ordered.iron`,
+clean under ThreadSanitizer, with a line in `rejections.txt` as an
+over-rejection of the checked modes).
+
+**One report per global.** The reading at the loop runs before the
+task's reading of the body. A finding marks its global in `c->reported`,
+so the task's reading reports nothing more for it, and in
+`c->turn_reported`, so a second loop does not repeat it. In the checked
+modes the report of a loop whose turn writes its own element and calls a
+reader is now the one about the reader (`calls peek, which reads the
+global G, and every turn writes its own element of G`) where it was the
+write (`writes the global G without a lock`). The reading keeps its own
+`bound_done`, `called_idents` and `seen_idents`: the task's reading that
+follows must find the lambdas unread.
+
+**Not exact.** `set(i)` with `func set(i: Int) { G[i] = i }` races with
+nothing and is rejected, and so is `G[i] = n()` where `n` reads only
+`G.len()`: a summary lists a global as written or read and no more. Both
+are rejected by the checked modes as well. In the other direction a loop
+that a lock could order is accepted by a default build whether or not
+the lock is held around the write (`thread_fuzz.py --default --turns`
+counts these as `gap`): mark the function `//iron:borrow`.
+
+**The model.** `thread_fuzz.py --turns` (with `--parallel`) declares a
+`var` that holds an `Int`, a `shared Cell`, a list and a lock as globals
+and has the turns use them through a function, a function that calls it,
+a function value, a function given by name, a `drop` block, by name,
+under the lock (taken by the function or by the turn), and as the turn's
+own element beside functions that read or write the list; a task of a
+turn may make the use. `thread_model.py` runs the program (`turn_view`)
+and states the rule of a default build (`turn_default_verdict`,
+`turn_ordered`). With `--default` a rejection (`E0380`) of a program
+whose turns do not race and that the rule accepts is `NARROW`, a failure
+like `MISSED`.
+
 ### Two names of one list across a call (#1765)
 
 B3 knows one list by its name: a binding and a path of fields. Inside one

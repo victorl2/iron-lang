@@ -6904,16 +6904,42 @@ the program has ("Values that hide state" below).
   itself, because nothing declared outside the loop that it uses, no
   global it names and no global that a function it calls reads or writes
   can hold one. No two turns share such an object, and the rule above does not yet
-  tell the turn's own objects from each other. The other checks of this
-  section stay those of a borrow-checked function, and four of them are
-  what finds a race between two turns: a function that is given a lock
-  and keeps the handle it takes from the guard after the guard is
-  released ("A handle taken from a guard ends before the guard", below),
-  a function the turn calls that writes a global with no lock (`E0380`),
-  a function value or an interface value the loop captures whose type
-  hides what it holds, and a `ViewMut` the loop captures. In a function
-  that is not borrow-checked a turn that races in one of these ways is
-  accepted: mark the function `//iron:borrow`.
+  tell the turn's own objects from each other.
+  **What the turns do to globals, in every build.** A write of a global
+  by a statement of the body is `E0208` (7.4). A turn may not run a
+  function that writes a global either: a function it calls or names, at
+  any depth of calls, a `drop` or `copy` block of a value it copies or
+  ends, a lambda bound outside the loop that it calls. And where a turn
+  writes its own element of a global list (`G[i] = ...`, 7.4), it may not
+  run a function that reads that global: the element read may be the one
+  another turn is writing. Both are `E0380` in every build, unless a lock
+  could order the turns. A function that is not borrow-checked does not
+  say which lock is held where, so the loop is left to the checked modes
+  when there is any way to a lock: the body, or a function a turn runs,
+  names a global that is or may hold a `Mutex`, an `RWLock`, a `Channel`
+  or an atomic, or a function or interface value, which does not show
+  what it holds; the loop captures a value that may hold one, or goes
+  over a list of them; or a turn runs code that is not in view (a
+  function value that nothing shows the function of, an `extern func`, a
+  function of a library's stub). A lock a turn makes orders nothing
+  between two turns. This is less than a task of a borrow-checked
+  function is held to, which may not write a global, or read one that
+  some function writes, whatever lock is held: a global written under a
+  lock that is another global, and a global that is only read while the
+  loop runs, are accepted here. It is not exact in one direction: a function
+  that is given the loop variable and writes the turn's own element
+  (`set(i)`) is rejected, as a function that is given the whole list is
+  (7.4).
+  The other checks of this section stay those of a borrow-checked
+  function, and four of them are what finds a race between two turns: a
+  function that is given a lock and keeps the handle it takes from the
+  guard after the guard is released ("A handle taken from a guard ends
+  before the guard", below), a function that writes a global in a loop
+  whose turns a lock could order, a function value or an interface value
+  the loop captures whose type hides what it holds, and a `ViewMut` the
+  loop captures. In a function that is not borrow-checked a turn that
+  races in one of these ways is accepted: mark the function
+  `//iron:borrow`.
 <!-- /unreleased -->
   **Locks.** An access through what a guard's `get()` hands out, made
   while the guard is held, is ordered by the lock against every other
@@ -8992,7 +9018,9 @@ other as well (6.9.8, "The turns of a parallel `for`"), in every build:
 a function that is given the handle and writes the object, a copy of the
 handle made in the iteration, a handle read from a field or an element
 and a task the iteration starts are `E0379` with no `//iron:borrow` and
-no `--borrow-check`. A parallel `for` is held to all of this wherever it
+no `--borrow-check`. So is what an iteration does to a global through a
+function it runs (`E0380`): `bump()` where `bump` writes a global, and
+`G[i] = peek()` where `peek` reads the list `G`. A parallel `for` is held to all of this wherever it
 is written: in a lambda, in the body of a task, in a `defer` and in the
 value of a global too.<!-- /unreleased --><!-- released: In this release a call that gives an outer binding to a `var` parameter, a mutating method called in the condition of an `if` or in a `defer`, a mutating method called through a `shared` handle or on an interface value, and one named through its type, are not reported: do not write them. -->
 With `i` the
@@ -12291,7 +12319,7 @@ codes cited in this manual:
 | E0377 | a list added to, removed from or replaced, directly or by a function that is called, while a `for` loop over it runs or a call holds a pointer to one of its elements; a map or set losing entries in a loop over it; an operand read in place and changed by a later operand of the same call, construction, operator, interpolation, subscript or compound assignment, or lent to a call that changes it; <!-- unreleased -->an operand used in place through a narrowed path of fields and followed, in the same operation, by an operand that may replace the field (an error on every build); the subject of a `match` replaced while an arm reads its payload in place (an error on every build when the subject is a variable or a path of fields); an element that owns memory, or such a part of it, replaced while a `for` loop over its list or array runs (an error on every build when the body of the loop does it); <!-- /unreleased -->a pointer into a nullable used after it was set to a value that may be null, in a borrow-checked function |
 | E0378 | a value that borrows from a local stored in a global or in a `shared` object, or passed to a function that keeps its argument in such a place, in a borrow-checked function |
 | E0379 | a task captures, a callee gives to a task, or a channel is sent, a value that is not safe to share between threads, or a captured `var` is written while the other thread may use it, in a borrow-checked function<!-- unreleased -->; a turn of a parallel `for` that writes what another turn may reach (6.9.8), in every build<!-- /unreleased --> |
-| E0380 | a task writes a global, or reads one that a function writes, without a lock, or reads one that holds a value hiding state (6.9.8), in a borrow-checked function |
+| E0380 | a task writes a global, or reads one that a function writes, without a lock, or reads one that holds a value hiding state (6.9.8), in a borrow-checked function<!-- unreleased -->; a turn of a parallel `for` that runs a function which writes a global, or which reads a global list whose own element the turn writes, where no lock could order the turns (6.9.8), in every build<!-- /unreleased --> |
 | E0381 | a call in a function checked as `strict` can reach a function that is not verified and not enforced |
 | E0382 | `//iron:summary` outside the standard library and library stubs (summaries are inferred for Iron code and declared only by the standard library); in those, a malformed one, or one above a declaration that is not a function without an Iron body; a malformed `//iron:stamp`, or one outside a library stub; `//iron:changes` outside a library stub, or not above a function or method |
 | E0383 | pointee access or arithmetic on an opaque unchecked pointer |

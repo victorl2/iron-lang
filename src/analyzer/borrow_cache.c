@@ -875,6 +875,7 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
                    (s->writes_globals ? 8u : 0u) | (s->detaches ? 16u : 0u) |
                    (s->declared ? 32u : 0u) | (s->touches_guarded ? 64u : 0u) |
                    (s->handle_lock ? 4096u : 0u) | (s->runs_unknown ? 8192u : 0u) |
+                   (s->calls_foreign ? 16384u : 0u) |
                    (s->main_thread ? 128u : 0u) | (s->integer_function ? 256u : 0u) |
                    (s->reads_elements ? 512u : 0u) | (s->appends_element ? 1024u : 0u) |
                    (s->returns_pointer_arg ? 2048u : 0u));
@@ -900,6 +901,7 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
         h = mix(h, p->short_args);
         h = mix(h, p->replaces ^ 0x7265706c61636573ull);
         h = mix(h, p->then_uses + (p->calls ? 0x9e3779b97f4a7c15ull : 0u));
+        h = mix(h, p->changes ? 0x6368616e676573ull : 0u);
     }
     for (int i = 0; i < s->task_fact_count; i++) {
         const Iron_TaskFact *fact = &s->task_facts[i];
@@ -921,6 +923,12 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
         h = mix_str(h, s->written_globals[i].in);
         h = mix(h, s->written_globals[i].decl ? 1u : 0u);
         h = mix(h, s->written_globals[i].assigned ? 1u : 0u);
+    }
+    h = mix(h, (uint64_t)s->changed_global_count);
+    for (int i = 0; i < s->changed_global_count; i++) {
+        h = mix_str(h, s->changed_globals[i].name);
+        h = mix_str(h, s->changed_globals[i].in);
+        h = mix(h, s->changed_globals[i].decl ? 1u : 0u);
     }
     return h;
 }

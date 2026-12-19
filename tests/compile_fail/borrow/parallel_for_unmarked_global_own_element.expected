@@ -1,0 +1,1 @@
+error[E0380]: the parallel `for` calls `peek`, which reads the global `G`, and every turn writes its own element of `G`: the element read may be the one another turn is writing

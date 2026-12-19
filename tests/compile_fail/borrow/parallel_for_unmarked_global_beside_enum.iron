@@ -1,0 +1,29 @@
+-- #2325: no marker here and no `--borrow-check`. The function the turns
+-- call reads a global whose type is an enum that holds itself. Nothing in
+-- it is or hides a lock, so nothing could order the turns, and the write
+-- of `N` is the error it is beside any other global.
+var N = 0
+
+enum Chain {
+    End,
+    Link(Int, shared Chain)
+}
+
+val HEAD = Chain.Link(1, shared Chain.End)
+
+func step() {
+    match HEAD {
+        Chain.Link(k, rest) -> {
+            N = N + k
+        }
+        Chain.End -> {
+        }
+    }
+}
+
+func main() {
+    for i in range(100000) parallel {
+        step()
+    }
+    println("{N}")
+}

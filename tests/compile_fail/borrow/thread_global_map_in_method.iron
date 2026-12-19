@@ -1,0 +1,29 @@
+-- #2435: a method that puts an entry in a `Map` its object holds changes
+-- the object, and called on a global it writes the global: the task and
+-- the first thread run `add` at the same time.
+object Book {
+    var m: Map[Int, Int]
+    init() {
+        self.m = Map()
+    }
+    func putm(x: Int) {
+        self.m.put(x, x)
+    }
+}
+
+var A = Book()
+
+func add(x: Int) {
+    A.putm(x)
+}
+
+//iron:borrow
+func main() {
+    val t = spawn("w") {
+        add(1)
+        return 0
+    }
+    add(2)
+    await t
+    println("{A.m.len()}")
+}

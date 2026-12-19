@@ -3,6 +3,7 @@
 #include "analyzer/borrow_summary.h"
 #include "analyzer/generics.h"
 #include "analyzer/borrow_stub.h"
+#include "analyzer/borrow_builtins.h"
 #include "analyzer/borrow.h"
 #include "analyzer/borrow_alloc.h"
 #include "analyzer/borrow_contract.h"
@@ -156,13 +157,14 @@ bool iron_borrow_summary_writes_slot(const Iron_BorrowSummary *s, int slot) {
 bool iron_borrow_summary_is_default(const Iron_BorrowSummary *s) {
     if (!s) return true;
     if (s->task_fact_count || s->shared_type_count || s->reads_globals || s->writes_globals || s->detaches ||
-        s->read_global_count || s->written_global_count || s->touches_guarded ||
-        s->main_thread || s->unfollowed_call || s->calls_field)
+        s->read_global_count || s->written_global_count || s->changed_global_count ||
+        s->touches_guarded || s->main_thread || s->unfollowed_call || s->calls_field)
         return false;
     for (int i = 0; i < s->param_count; i++) {
         const Iron_BorrowParamSummary *p = &s->params[i];
         if (p->to_result || p->to_param || p->task.line || p->escapes || p->restructures || p->resets ||
-            p->releases || p->consumes || p->stale || p->calls || p->writes || p->lent || p->replaces)
+            p->releases || p->consumes || p->stale || p->calls || p->writes || p->changes || p->lent ||
+            p->replaces)
             return false;
     }
     return true;
@@ -317,6 +319,21 @@ static bool add_one_global(Iron_BorrowSummary *s, const Iron_Node *global_decl, 
                  : add_global(&s->read_globals, &s->read_global_count, g, arena);
 }
 
+bool iron_borrow_summary_add_changed_global(Iron_BorrowSummary *s, const Iron_Node *global_decl,
+                                            const char *name, const Iron_Node *toucher,
+                                            Iron_Arena *arena) {
+    name = name ? global_decl_names(global_decl, name, strlen(name)) : NULL;
+    if (!s || !name || iron_borrow_global_is_guarded(global_decl, name)) return false;
+    Iron_BorrowGlobal g = { name, global_decl, NULL, false };
+    DeclShape shape;
+    if (toucher && decl_shape(toucher, &shape) && shape.name) {
+        char label[256];
+        decl_label(&shape, label, sizeof(label));
+        g.in = summary_string(arena, label, strlen(label));
+    }
+    return add_global(&s->changed_globals, &s->changed_global_count, g, arena);
+}
+
 bool iron_borrow_summary_set_unfollowed(Iron_BorrowSummary *s, const Iron_Node *caller,
                                         Iron_Arena *arena) {
     if (!s || s->unfollowed_call) return false;
@@ -337,6 +354,9 @@ bool iron_borrow_summary_join_globals(Iron_BorrowSummary *dst, const Iron_Borrow
     for (int i = 0; i < src->written_global_count; i++)
         changed |= add_global(&dst->written_globals, &dst->written_global_count,
                               src->written_globals[i], arena);
+    for (int i = 0; i < src->changed_global_count; i++)
+        changed |= add_global(&dst->changed_globals, &dst->changed_global_count,
+                              src->changed_globals[i], arena);
     return changed;
 }
 
@@ -375,6 +395,7 @@ bool iron_borrow_summary_join(Iron_BorrowSummary *dst, const Iron_BorrowSummary 
         if (direct & ~d->direct) { d->direct |= direct; changed = true; }
         if (p->calls && !d->calls) { d->calls = true; changed = true; }
         if (p->writes && !d->writes) { d->writes = true; changed = true; }
+        if (p->changes && !d->changes) { d->changes = true; changed = true; }
         /* consumes requires a definite callee. */
         if (p->lent && !d->lent) { d->lent = true; changed = true; }
         if (p->then_uses & ~d->then_uses) { d->then_uses |= p->then_uses; changed = true; }
@@ -398,6 +419,7 @@ bool iron_borrow_summary_join(Iron_BorrowSummary *dst, const Iron_BorrowSummary 
     if (src->touches_guarded && !dst->touches_guarded) { dst->touches_guarded = true; changed = true; }
     if (src->handle_lock && !dst->handle_lock) { dst->handle_lock = true; changed = true; }
     if (src->runs_unknown && !dst->runs_unknown) { dst->runs_unknown = true; changed = true; }
+    if (src->calls_foreign && !dst->calls_foreign) { dst->calls_foreign = true; changed = true; }
     if (src->main_thread && !dst->main_thread) { dst->main_thread = src->main_thread; changed = true; }
     if (src->unfollowed_call && !dst->unfollowed_call) {
         dst->unfollowed_call = src->unfollowed_call;
@@ -773,6 +795,34 @@ void iron_borrow_guard_setter(const Iron_Node *decl, Iron_BorrowSummary *s,
     s->params[from].to_param |= dest;
     s->params[from].replaces |= dest;
     s->params[from].direct |= (uint8_t)(1u << IRON_BORROW_FACT_TO_PARAM);
+}
+
+bool iron_borrow_collection_method_changes(const Iron_Type *t, const char *method) {
+    if (!t || !method) return false;
+    const char *const *names = NULL;
+    static const char *const map[] = { "put", "remove", "clear", "take", NULL };
+    static const char *const set[] = { "add", "remove", "clear", "take", NULL };
+    if (t->kind == IRON_TYPE_ARRAY) {
+        return iron_list_method_changes(method);
+    } else if (t->kind == IRON_TYPE_OBJECT && t->object.decl && t->object.decl->name) {
+        if (strcmp(t->object.decl->name, "Map") == 0) names = map;
+        else if (strcmp(t->object.decl->name, "Set") == 0) names = set;
+    }
+    for (int i = 0; names && names[i]; i++)
+        if (strcmp(method, names[i]) == 0) return true;
+    return false;
+}
+
+bool iron_borrow_callee_foreign(const Iron_Node *decl) {
+    if (!decl || (decl->kind != IRON_NODE_FUNC_DECL && decl->kind != IRON_NODE_METHOD_DECL))
+        return false;
+    if (!iron_borrow_decl_is_foreign(decl)) return false;
+    if (!iron_stdlib_origin_is_stub_file(decl->span.filename)) return true;
+    /* The atomic operations of the standard library on a bare handle (an
+     * `Int`): a compare-and-swap loop over one is a lock that no type
+     * shows. `AtomicInt` and `AtomicBool` are built on them. */
+    return decl->kind == IRON_NODE_METHOD_DECL && ((const Iron_MethodDecl *)decl)->type_name &&
+           strcmp(((const Iron_MethodDecl *)decl)->type_name, "AtomicNative") == 0;
 }
 
 /* The runtime target of a regular call or an explicit object initializer.

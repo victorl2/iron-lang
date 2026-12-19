@@ -1,0 +1,1 @@
+error[E0380]: task `w` calls `tidy`, which writes the global `B` without a lock

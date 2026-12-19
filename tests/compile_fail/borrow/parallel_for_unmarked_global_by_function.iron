@@ -1,0 +1,15 @@
+-- #2325: no marker here and no `--borrow-check`. `E0208` reads the body of
+-- the loop and no further, and the write of the global is in a function
+-- the turns call: two turns run `bump` at the same time.
+var N = 0
+
+func bump() {
+    N = N + 1
+}
+
+func main() {
+    for i in range(100000) parallel {
+        bump()
+    }
+    println("{N}")
+}

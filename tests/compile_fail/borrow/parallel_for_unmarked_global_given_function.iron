@@ -1,0 +1,24 @@
+-- #2325: no marker here and no `--borrow-check`. The function that writes
+-- the global is given by name to a function that calls what it is given,
+-- two calls down.
+var N = 0
+
+func bump() {
+    N = N + 1
+}
+
+func run(f: func() -> Void) {
+    f()
+}
+
+func twice(f: func() -> Void) {
+    run(f)
+    run(f)
+}
+
+func main() {
+    for i in range(100000) parallel {
+        twice(bump)
+    }
+    println("{N}")
+}

@@ -1,0 +1,1 @@
+error[E0380]: task `worker` calls `bump`, which writes the global `N` without a lock

@@ -1,0 +1,1 @@
+error[E0380]: the parallel `for` calls `note`, which writes the global `SEEN` without a lock

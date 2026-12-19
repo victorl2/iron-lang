@@ -1,0 +1,121 @@
+-- #2325: a default build holds the turns of a parallel `for` to what the
+-- functions they run do to globals, and gains no rejection of a loop
+-- whose turns cannot race: the turn's own element of a global list, a
+-- global that a function writes under a lock, a global that is only read
+-- while the loop runs, and a function that reads another global than the
+-- list whose own element the turn writes. Nothing here follows which lock
+-- is held where, so every way to a lock keeps the loop with the checked
+-- modes, which reject these loops for the global alone (rejections.txt).
+import atomic
+
+var SLOTS: [Int] = []
+var TOTAL = 0
+var LIMIT = 0
+var HITS = 0
+val GATE = Mutex(0)
+val BUSY = AtomicBool.new(false)
+
+object Desk {
+    val gate: Mutex[Int]
+    val name: String
+}
+
+val DESK = shared Desk(Mutex(0), "front")
+
+interface Step {
+    readonly func run()
+}
+
+object Count impl Step {
+    val k: Int
+    readonly func run() {
+        val g = GATE.lock()
+        HITS = HITS + 1
+    }
+}
+
+func add(x: Int) {
+    val g = GATE.lock()
+    TOTAL = TOTAL + x
+}
+
+func raise() {
+    TOTAL = TOTAL + 1
+}
+
+func raise_alone() {
+    while not BUSY.compare_and_set(false, true) {}
+    TOTAL = TOTAL + 1
+    BUSY.set(false)
+}
+
+func enter(flag: AtomicBool) {
+    while not flag.compare_and_set(false, true) {}
+}
+
+func limit() -> Int {
+    return LIMIT
+}
+
+func set_limit(x: Int) {
+    LIMIT = x
+}
+
+func main() {
+    for i in range(64) {
+        SLOTS.push(0)
+    }
+    set_limit(3)
+    -- the turn's own element, and a function that reads another global
+    for i in range(64) parallel {
+        SLOTS[i] = i + limit()
+    }
+    -- written by a function, under a lock that is another global
+    for i in range(64) parallel {
+        add(1)
+    }
+    -- the lock is taken by the turn
+    for i in range(64) parallel {
+        val g = GATE.lock()
+        raise()
+    }
+    -- a lock the loop captured
+    val own = Mutex(0)
+    for i in range(64) parallel {
+        val g = own.lock()
+        raise()
+    }
+    -- a lock in an object a global shares
+    for i in range(64) parallel {
+        val g = DESK.gate.lock()
+        raise()
+    }
+    -- a method of an interface value: the one that runs takes the lock
+    for i in range(64) parallel {
+        val s: Step = Count(i)
+        s.run()
+    }
+    -- an atomic as a lock: a global one in a function, one the loop
+    -- captured, and a bare handle
+    for i in range(64) parallel {
+        raise_alone()
+    }
+    val busy = AtomicBool.new(false)
+    for i in range(64) parallel {
+        enter(busy)
+        raise()
+        busy.set(false)
+    }
+    val h = AtomicNative.new(0)
+    for i in range(64) parallel {
+        while not AtomicNative.cas(h, 0, 1) {}
+        raise()
+        AtomicNative.store(h, 0)
+    }
+    AtomicNative.free(h)
+    var sum = 0
+    for x in SLOTS {
+        sum = sum + x
+    }
+    println("{sum} {TOTAL} {HITS} {limit()}")
+}

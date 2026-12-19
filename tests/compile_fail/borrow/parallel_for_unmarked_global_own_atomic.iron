@@ -1,0 +1,21 @@
+-- #2325: no marker here and no `--borrow-check`. An atomic that a turn
+-- makes for itself orders nothing between two turns: each turn spins on
+-- its own, and `bump` runs in two turns at the same time. (A global or a
+-- captured atomic keeps the loop with the checked modes.)
+import atomic
+
+var N = 0
+
+func bump() {
+    N = N + 1
+}
+
+func main() {
+    for i in range(100000) parallel {
+        val busy = AtomicBool.new(false)
+        while not busy.compare_and_set(false, true) {}
+        bump()
+        busy.set(false)
+    }
+    println("{N}")
+}

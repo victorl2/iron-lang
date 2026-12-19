@@ -1,0 +1,16 @@
+-- #2325: no marker here and no `--borrow-check`. The function that writes
+-- the global is held by a `val` declared outside the loop, and the turns
+-- call it by that name.
+var N = 0
+
+func bump() {
+    N = N + 1
+}
+
+func main() {
+    val f = bump
+    for i in range(100000) parallel {
+        f()
+    }
+    println("{N}")
+}
