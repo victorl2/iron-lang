@@ -1,0 +1,28 @@
+// A field that is an optional list of optional objects (#1815): the struct
+// of the element must be written before the list types that name it. The
+// field is built both null and with elements, some of them null.
+object Fill {
+    val qty: Int
+}
+
+object Order {
+    val fills: [Fill?]?
+}
+
+func filled(o: Order) -> Int {
+    var total = 0
+    if o.fills != null {
+        for f in o.fills {
+            if f != null {
+                total += f.qty
+            }
+        }
+    }
+    return total
+}
+
+func main() {
+    val open = Order(null)
+    val part = Order([Fill(4), null, Fill(5)])
+    println("{filled(open)} {filled(part)}")
+}
