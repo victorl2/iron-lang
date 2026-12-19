@@ -518,22 +518,31 @@ static bool captured_return_visit(Iron_Visitor *v, Iron_Node *n) {
     /* (a parameter, a loop variable or a pattern binding of the enclosing
      * function is not a local check_return lets move) */
     if (!d || (d->kind != IRON_NODE_VAL_DECL && d->kind != IRON_NODE_VAR_DECL)) return true;
-    if (d && d->kind == IRON_NODE_VAL_DECL &&
-        (((const Iron_ValDecl *)d)->is_global ||
-         (((const Iron_ValDecl *)d)->init && ((const Iron_ValDecl *)d)->init->kind == IRON_NODE_HEAP)))
-        return true;   /* not in the env, or the env holds its handle */
-    if (d && d->kind == IRON_NODE_VAR_DECL && ((const Iron_VarDecl *)d)->is_global) return true;
+    if (d->kind == IRON_NODE_VAL_DECL ? ((const Iron_ValDecl *)d)->is_global
+                                      : ((const Iron_VarDecl *)d)->is_global)
+        return true;   /* not in the env */
     const Iron_Type *t = node_type(value);
     if (!t) return true;
+    /* A lock or a channel counts like any other nocopy part: the env holds
+     * a reference of its own, and the result would be one more owner with
+     * no reference. So does the value behind a `heap` binding. */
     const Iron_Type *nc = iron_type_nocopy_part(t);
     if (!nc) nc = iron_type_kept_nocopy_part(t);
-    if (nc && !iron_type_is_shared_handle(strip_nullable(t))) {
+    /* (an optional lock or channel is never destroyed, #1871, so nothing
+     * is freed twice: left as it is until that is settled) */
+    if (nc && t->kind == IRON_TYPE_NULLABLE && iron_type_is_shared_handle(strip_nullable(t)))
+        return true;
+    if (nc) {
         /* (the type checker reports a nocopy object itself in a lambda) */
         if (w->in_lambda && t == nc && nc->kind == IRON_TYPE_OBJECT) return true;
         iron_report_nocopy(w->c->diags, w->c->arena, value, value->span, t == nc, nc, "return",
                            "return a fresh value, or return a shared reference to share ownership");
         return true;
     }
+    /* (a `heap` list is read through its handle, as on the binding) */
+    if (d->kind == IRON_NODE_VAL_DECL && ((const Iron_ValDecl *)d)->init &&
+        ((const Iron_ValDecl *)d)->init->kind == IRON_NODE_HEAP)
+        return true;
     if (t->kind == IRON_TYPE_ARRAY && is_dynamic_list(t))
         require_fresh_list_only(w->c, value);
     return true;

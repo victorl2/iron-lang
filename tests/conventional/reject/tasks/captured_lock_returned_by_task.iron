@@ -1,0 +1,10 @@
+// expect: E0286 every build
+// The task holds its own reference to the lock while it runs. Returning
+// the lock would add an owner that holds none.
+func main() {
+    val balance = Mutex(100)
+    val t = spawn("pick") { return balance }
+    val other = await t
+    other.lock().set(7)
+    println("{balance.lock().get()}")
+}
