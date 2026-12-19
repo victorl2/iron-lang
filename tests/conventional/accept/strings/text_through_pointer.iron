@@ -1,0 +1,105 @@
+-- A String read through a pointer stays the caller's (#2395): a method
+-- called through `*String` and a pointer interpolated into a text read the
+-- pointee and release nothing. The texts are built at run time, so each
+-- has its own heap block; valgrind sees a release that does not belong.
+var banner: String = ""
+
+object Account {
+    val owner: String
+}
+
+object Label {
+    val text: *String
+    readonly func width() -> Int { return self.text.len() }
+    readonly func show() -> String { return "<{self.text}>" }
+}
+
+func name(i: Int) -> String {
+    return "account holder number {i}, a name long enough for the heap"
+}
+
+func width(p: *String) -> Int { return p.len() }
+
+func framed(p: *String) -> String { return "[{p}]" }
+
+func has(p: *String, part: String) -> Bool { return p.contains(part) }
+
+func maybe(p: ?*String) -> Int {
+    if p != null { return p.len() }
+    return 0
+}
+
+func count_chars(p: *String) -> Int {
+    var n = 0
+    for c in p.chars() { n += 1 }
+    return n
+}
+
+func steps(p: *String) -> Int {
+    var n = 0
+    while n < p.len() { n += 7 }
+    if p.contains("no such part") { return 0 }
+    return n + p.trim().len() + p.split(" ").len()
+}
+
+func same(p: *String, q: *String) -> Bool {
+    return p.len() == q.len() and "{p}" == "{q}"
+}
+
+-- The pointee is replaced while the call that reads it is still being put
+-- together: the reader keeps the text it started with.
+func replace_banner() -> String {
+    banner = name(8)
+    return "number 7"
+}
+
+func had(p: *String) -> Bool { return p.contains(replace_banner()) }
+
+func was(p: *String) -> String { return "{p} / {replace_banner()}" }
+
+func main() {
+    val s = name(1)
+    var t = 0
+    t += width(s)
+    println(s)
+    println("{t}")
+
+    println(framed(s))
+    println("{has(s, "holder")} {has(s, "nobody")} {maybe(s)} {count_chars(s)} {steps(s)}")
+    println(s)
+
+    val p: *String = s
+    println("{p.len()} {p} {p.upper()}")
+    val f = func() -> Int { return p.len() + "{p}".len() }
+    println("{f()} {f()}")
+    println(s)
+
+    val label = Label(s)
+    println("{label.width()} {label.show()} {label.width()}")
+
+    val shared_acc = shared Account(name(2))
+    val heap_acc = heap Account(name(3))
+    println("{width(shared_acc.owner)} {framed(heap_acc.owner)}")
+    println("{shared_acc.owner} | {heap_acc.owner}")
+    free(heap_acc)
+
+    var names: [String] = []
+    var accounts: [Account] = []
+    for i in range(6) {
+        names.push(name(10 + i))
+        accounts.push(Account(name(20 + i)))
+    }
+    var total = 0
+    for i in range(6) { total += width(names[i]) + framed(accounts[i].owner).len() }
+    for n in names { total += width(n) }
+    println("{total} {names[5]} {accounts[5].owner}")
+
+    val trimmed = s.trim()
+    println("{same(s, trimmed)} {same(s, names[0])}")
+
+    banner = name(7)
+    println("{had(banner)} {banner}")
+    banner = name(7)
+    println(was(banner))
+    println(banner)
+}

@@ -2509,6 +2509,187 @@ func boxed_len(b: Box[Big]) -> Int {
 ])
 
 
+# A value read through a pointer stays where it is (#2395): a String
+# method called through `*String` and a pointer interpolated into a text
+# released the caller's String, which was read afterwards. Every scenario
+# reads the value again after the call that was given its address.
+feature('pointers', RES_DECL + '''
+
+var banner: String = ""
+
+object Label {
+    val text: *String
+    readonly func width() -> Int {
+        return self.text.len()
+    }
+    readonly func show() -> String {
+        return "<{self.text}>"
+    }
+}
+
+object Owner {
+    val name: String
+}
+
+func width(p: *String) -> Int {
+    return p.len()
+}
+
+func framed(p: *String) -> String {
+    return "[{p}]"
+}
+
+func maybe(p: ?*String) -> Int {
+    if p != null {
+        return p.len()
+    }
+    return 0
+}
+
+func steps(p: *String) -> Int {
+    var n = 0
+    while n < p.len() {
+        n += 7
+    }
+    for c in p.chars() {
+        n += 1
+    }
+    if p.contains("no such part") {
+        return 0
+    }
+    return n + p.trim().len() + p.split("-").len()
+}
+
+func same(p: *String, q: *String) -> Bool {
+    return p.len() == q.len() and "{p}" == "{q}"
+}
+
+func res_len(p: *Res) -> Int {
+    return p.name.len() + p.n % 7
+}
+
+func replace_banner(i: Int) -> String {
+    banner = text(i + 1)
+    return "number"
+}
+
+func had(p: *String, i: Int) -> Bool {
+    return p.contains(replace_banner(i))
+}
+
+func was(p: *String, i: Int) -> String {
+    return "{p}/{replace_banner(i)}"
+}
+
+//iron:noborrow
+func boxed_text(b: Box[String]) -> Int {
+    val p: *unchecked String = b.unwrap()
+    return p.byte_len() + p.upper().len() + p.len()
+}''', [
+    ('method_through_parameter', '''
+    val s = text(i)
+    var t = 0
+    t += width(s)
+    t += steps(s) + maybe(s)
+    return t + s.len()
+'''),
+    ('interpolated_through_parameter', '''
+    val s = text(i)
+    val a = framed(s)
+    val b = "{framed(s)}{framed(a)}"
+    return a.len() + b.len() + s.len()
+'''),
+    ('local_pointer', '''
+    val s = text(i)
+    val p: *String = s
+    var t = p.len() + p.upper().len()
+    val a = "{p}:{p}"
+    for j in range(3) {
+        t += p.len() + "{p}".len()
+    }
+    return t + a.len() + s.len()
+'''),
+    ('pointer_in_field', '''
+    val s = text(i)
+    val l = Label(s)
+    val a = l.show()
+    return l.width() + a.len() + l.width() + s.len()
+'''),
+    ('pointer_in_closure', '''
+    val s = text(i)
+    val p: *String = s
+    val f = func() -> Int {
+        return p.len() + "{p}".len()
+    }
+    return f() + f() + s.len()
+'''),
+    ('field_of_handle', '''
+    val a = shared Owner(text(i))
+    val h = heap Owner(text(i + 1))
+    val t = width(a.name) + framed(h.name).len() + steps(a.name)
+    val u = a.name.len() + h.name.len()
+    free h
+    return t + u
+'''),
+    ('list_elements', '''
+    var names: [String] = []
+    var owners: [Owner] = []
+    for j in range(4) {
+        names.push(text(i + j))
+        owners.push(Owner(text(i - j)))
+    }
+    var t = 0
+    for j in range(4) {
+        t += width(names[j]) + framed(owners[j].name).len()
+    }
+    for n in names {
+        t += width(n) + framed(n).len()
+    }
+    return t + names[3].len() + owners[3].name.len()
+'''),
+    ('two_pointers', '''
+    val s = text(i)
+    val u = s.trim()
+    val v = text(i + 1)
+    var t = 0
+    if same(s, u) {
+        t += 1
+    }
+    if same(s, v) {
+        t += 2
+    }
+    return t + s.len() + u.len() + v.len()
+'''),
+    ('pointee_replaced_under_method', '''
+    banner = text(i)
+    var t = 0
+    if had(banner, i) {
+        t += 1
+    }
+    t += banner.len()
+    banner = ""
+    return t
+'''),
+    ('pointee_replaced_under_interpolation', '''
+    banner = text(i)
+    val a = was(banner, i)
+    val t = a.len() + banner.len()
+    banner = ""
+    return t
+'''),
+    ('object_through_pointer', '''
+    val r = mk_res(i)
+    val t = res_len(r) + res_len(r)
+    return t + use_res(r)
+'''),
+    ('unchecked_pointer', '''
+    val b = Box(text(i))
+    val t = boxed_text(b) + boxed_text(b)
+    b.free()
+    return t
+'''),
+])
+
 # Not a feature: three scenarios that lose memory on purpose, which the
 # runner's --self-test must report (a string no one releases, a handle
 # cycle with no weak link, an object whose drop block never runs).
