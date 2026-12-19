@@ -283,6 +283,16 @@ void  *iron_match_unhold(const void *key);
  * bytes of the loop variable itself (#2327): the variable is the copy,
  * and IRON_ROUND_REFRESH leaves it as the method left the element. */
 void   iron_round_hold(const void *place, const void *key, void *copy, size_t size);
+/* The same hold for an operation that was lent an element of a list of
+ * interface values whose interface can hold a part there is one of
+ * (#2391). `copy` is the operation's copy of the element (`size` bytes),
+ * read through the key. IRON_ROUND_REFRESH gives it the element again
+ * after a method changed the element where the list keeps it, so the
+ * operation reads the object as it is. What the copy owns is kept from the
+ * key: `unkeep(key)` runs before the bytes are taken again and `keep(key)`
+ * after. */
+void   iron_lent_copy_hold(const void *place, const void *key, void *copy, size_t size,
+                           void (*unkeep)(void *), void (*keep)(void *));
 void   iron_round_refresh_slow(const void *place, const void *element);
 #define IRON_ROUND_REFRESH(place, element)                                          \
     do {                                                                            \

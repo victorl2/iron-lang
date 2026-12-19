@@ -2582,15 +2582,12 @@ static int emit_count_uses(IronLIR_Func *fn, IronLIR_ValueId v) {
  * iron_lent_guard): the element where the list keeps it, in the array of
  * its implementor, for each implementor that is or holds a part the keep
  * of a lent value does not keep (emit_impl_lent_unkept). `key` is the key
- * of the hold on the element. With `inline_only`, only the implementors
- * the read copies by value: one kept in its column is read where it is,
- * or through a copy that is made again when a method changed the element
- * (IRON_ROUND_REFRESH). Nothing is written for an interface with no such
- * implementor. */
+ * of the hold on the element. The copy is made again when a method that
+ * changed the element has ended (IRON_ROUND_REFRESH), not while it runs.
+ * Nothing is written for an interface with no such implementor. */
 static void emit_lent_guard_element(Iron_StrBuf *sb, EmitCtx *ctx, IronLIR_Func *fn,
                                     const Iron_Type *it, IronLIR_ValueId list,
-                                    IronLIR_ValueId index, IronLIR_ValueId key, bool inline_only,
-                                    int ind) {
+                                    IronLIR_ValueId index, IronLIR_ValueId key, int ind) {
     Iron_IfaceEntry *e = it && it->kind == IRON_TYPE_INTERFACE && it->interface.decl
                          ? iron_iface_lookup(ctx->iface_reg, it->interface.decl->name) : NULL;
     if (!e) return;
@@ -2603,7 +2600,6 @@ static void emit_lent_guard_element(Iron_StrBuf *sb, EmitCtx *ctx, IronLIR_Func 
     for (int j = 0; j < e->impl_count; j++) {
         Iron_IfaceImpl *im = &e->impls[j];
         if (!emit_impl_lent_unkept(ctx, im)) continue;
-        if (inline_only && iface_variant_is_indirect(ctx, ic, im->type_name)) continue;
         /* Kept whole in the array of its implementor: a reduced object
          * and one kept field by field own nothing that is released. */
         char soa_key[768];
@@ -7671,12 +7667,14 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                         iron_strbuf_appendf(sb, ", _fcp%u, _fcn%u);\n", (unsigned)el->id, (unsigned)el->id);
                     else
                         iron_strbuf_appendf(sb, ", NULL, 0);\n");
-                    /* The variable is a copy of an implementor the read
-                     * copies by value: a part of the element that nothing
-                     * keeps is not released in the list during the round
-                     * (#2320). */
+                    /* The variable reads a copy of the element, which is
+                     * given the element again only when a method that
+                     * changed it has ended: a part of the element that
+                     * nothing keeps is not released in the list during
+                     * the round (#2320), whatever the size of the
+                     * implementor (#2391). */
                     emit_lent_guard_element(sb, ctx, fn, kt, el->index.array, el->index.index, ka,
-                                            true, ind);
+                                            ind);
                 } else {
                     iron_strbuf_appendf(sb, "{ void *_mp = iron_match_unhold((const void *)");
                     emit_receiver_addr(sb, fn, ctx, ka, ctx->current_block_id);
@@ -7804,17 +7802,43 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                         if (no_entry) break;
                         emit_split_note_order_use(ctx, kc);
                         emit_indent(sb, ind);
-                        iron_strbuf_appendf(sb, "iron_match_hold((const void *)&(");
+                        /* An interface whose values can hold a part
+                         * there is one of (#2391): the copy the key reads
+                         * is given the element again when a method changed
+                         * it where the list keeps it (IRON_ROUND_REFRESH,
+                         * as for the copy of a round), so the operation
+                         * reads the object as it is and not a second,
+                         * stale set of its bytes. */
+                        bool fresh = emit_type_lent_unkept(ctx, kit);
+                        if (fresh) {
+                            iron_strbuf_appendf(sb, "{ void *_hc = NULL; size_t _hn = 0;");
+                            for (int j = 0; se && j < se->impl_count; j++) {
+                                Iron_IfaceImpl *im = &se->impls[j];
+                                if (!im->is_alive || !iface_variant_is_indirect(ctx, kc, im->type_name))
+                                    continue;
+                                iron_strbuf_appendf(sb, " if ((*(%s *)", kc);
+                                emit_receiver_addr(sb, fn, ctx, ka, ctx->current_block_id);
+                                iron_strbuf_appendf(sb, ").tag == %d) { _hc = &_hb%u_%d; _hn = sizeof(_hb%u_%d); }",
+                                                    im->tag, (unsigned)ka, im->tag, (unsigned)ka, im->tag);
+                            }
+                            iron_strbuf_appendf(sb, " iron_lent_copy_hold((const void *)&(");
+                        } else {
+                            iron_strbuf_appendf(sb, "iron_match_hold((const void *)&(");
+                        }
                         emit_expr_to_buf(sb, sel_list, fn, ctx, ctx->current_block_id, 0);
                         iron_strbuf_appendf(sb, ")._order[");
                         emit_expr_to_buf(sb, sel_index, fn, ctx, ctx->current_block_id, 0);
                         iron_strbuf_appendf(sb, "], (const void *)");
                         emit_receiver_addr(sb, fn, ctx, ka, ctx->current_block_id);
-                        iron_strbuf_appendf(sb, ");\n");
+                        if (fresh)
+                            iron_strbuf_appendf(sb, ", _hc, _hn, %s_lent_unpin_elem_key, "
+                                                    "%s_lent_pin_elem_key); }\n", kc, kc);
+                        else
+                            iron_strbuf_appendf(sb, ");\n");
                         /* The operation reads the key: a part of the
                          * element that nothing keeps is not released in
                          * the list while it runs (#2320). */
-                        emit_lent_guard_element(sb, ctx, fn, kit, sel_list, sel_index, ka, false, ind);
+                        emit_lent_guard_element(sb, ctx, fn, kit, sel_list, sel_index, ka, ind);
                     } else {
                         iron_strbuf_appendf(sb, "{ void *_mp = iron_match_unhold((const void *)");
                         emit_receiver_addr(sb, fn, ctx, ka, ctx->current_block_id);
@@ -7871,22 +7895,49 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     emit_receiver_addr(sb, fn, ctx, ka, ctx->current_block_id);
                     iron_strbuf_appendf(sb, ");\n");
                     if (iface && emit_type_lent_unkept(ctx, kit)) {
-                        /* The operation reads the bytes in the key. A part
-                         * of the value that the keep does not keep (an
-                         * object with a `drop` block, a lock, a channel)
-                         * is still the caller's, where the value lies:
-                         * releasing it there, or moving it out, while the
-                         * hold is armed stops the program (#2320). A
-                         * variant kept behind a pointer is read where it
-                         * is and lies outside these bytes. */
-                        emit_indent(sb, ind);
-                        iron_strbuf_appendf(sb, "iron_lent_guard((const void *)");
-                        emit_receiver_addr(sb, fn, ctx, ka, ctx->current_block_id);
-                        iron_strbuf_appendf(sb, ", (const void *)");
-                        if (kt != kit) iron_strbuf_appendf(sb, "&(*");
-                        emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
-                        if (kt != kit) iron_strbuf_appendf(sb, ").value");
-                        iron_strbuf_appendf(sb, ", sizeof(%s));\n", kc);
+                        /* Every implementor of such an interface lies
+                         * behind a pointer (#2391, emit_iface_union): the
+                         * key holds the pointer, and the operation reads
+                         * the one object where the value keeps it. A part
+                         * of it that the keep does not keep (an object
+                         * with a `drop` block, a lock, a channel) is not
+                         * released or moved out there while the hold is
+                         * armed: the program stops (#2320). Assigning the
+                         * whole value parks it, cell and all. */
+                        Iron_IfaceEntry *ge = iron_iface_lookup(ctx->iface_reg, kit->interface.decl->name);
+                        const char *ktc = emit_type_to_c(kt, ctx);
+                        Iron_StrBuf kb = iron_strbuf_create(64);
+                        emit_receiver_addr(&kb, fn, ctx, ka, ctx->current_block_id);
+                        Iron_StrBuf arms = iron_strbuf_create(128);
+                        for (int j = 0; ge && j < ge->impl_count; j++) {
+                            Iron_IfaceImpl *im = &ge->impls[j];
+                            if (!emit_impl_lent_unkept(ctx, im)) continue;
+                            if (!iface_variant_is_indirect(ctx, kc, im->type_name)) {
+                                iron_strbuf_appendf(&arms, "#error \"an implementor with a part there is one of lies in the interface value\"\n");
+                                continue;
+                            }
+                            const char *mc = emit_c_user_identifier(im->type_name, ctx->arena);
+                            for (int k = 0; k < ind + 1; k++) iron_strbuf_appendf(&arms, "    ");
+                            iron_strbuf_appendf(&arms,
+                                "case %d: iron_lent_guard_object((const void *)%s, (const void *)(*(const %s *)%s)%s.data.%s, "
+                                "sizeof(*(*(const %s *)%s)%s.data.%s)); break;\n",
+                                im->tag, iron_strbuf_get(&kb), ktc, iron_strbuf_get(&kb),
+                                kt != kit ? ".value" : "", mc, ktc, iron_strbuf_get(&kb),
+                                kt != kit ? ".value" : "", mc);
+                        }
+                        if (arms.len > 0) {
+                            emit_indent(sb, ind);
+                            if (kt != kit) iron_strbuf_appendf(sb, "if ((*(const %s *)%s).has_value) ", ktc, iron_strbuf_get(&kb));
+                            iron_strbuf_appendf(sb, "switch ((*(const %s *)%s)%s.tag) {\n%s", ktc,
+                                                iron_strbuf_get(&kb), kt != kit ? ".value" : "",
+                                                iron_strbuf_get(&arms));
+                            emit_indent(sb, ind + 1);
+                            iron_strbuf_appendf(sb, "default: break;\n");
+                            emit_indent(sb, ind);
+                            iron_strbuf_appendf(sb, "}\n");
+                        }
+                        iron_strbuf_free(&arms);
+                        iron_strbuf_free(&kb);
                     }
                     if (iron_lir_hold_yields(fn, instr)) {
                         /* The value the operation is given: the key, or
@@ -9418,7 +9469,9 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             if (receiver && receiver->kind == IRON_TYPE_PTR) receiver = receiver->ptr.pointee;
             const char *iface = receiver && receiver->kind == IRON_TYPE_INTERFACE ? emit_type_to_c(receiver, ctx) : NULL;
             bool projected = iface && shgeti(ctx->iface_elem_lent, iface) >= 0;
-            round_recv = projected && shgeti(ctx->iface_elem_round, iface) >= 0;
+            round_recv = projected && (shgeti(ctx->iface_elem_round, iface) >= 0 ||
+                                       (shgeti(ctx->iface_elem_held, iface) >= 0 &&
+                                        emit_type_lent_unkept(ctx, receiver)));
             iface_pin = iface_pin || round_recv;
             if (iface_pin) {
                 emit_indent(sb, ind);

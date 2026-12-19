@@ -2974,6 +2974,13 @@ static void ensure_iface_lent_glue(EmitCtx *ctx, const Iron_Type *it, bool take,
             iron_strbuf_get(&body));
         iron_strbuf_free(&body);
     }
+    /* The same two by the key of a hold, for the refresh of the copy an
+     * operation was lent (iron_lent_copy_hold, #2391). */
+    if (elem && emit_type_lent_unkept(ctx, it))
+        iron_strbuf_appendf(&ctx->lifted_funcs,
+            "static void %s_lent_pin_elem_key(void *key) { %s_lent_pin_elem((%s *)key); }\n"
+            "static void %s_lent_unpin_elem_key(void *key) { %s_lent_unpin_elem((%s *)key); }\n\n",
+            ic, ic, ic, ic, ic, ic);
     ctx->lent_storage = storage;
 }
 

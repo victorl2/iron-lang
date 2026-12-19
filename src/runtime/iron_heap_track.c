@@ -610,6 +610,11 @@ static struct {
     /* The copy of the element a round of a `for` loop reads
      * (iron_round_hold, #2218) and its size, else NULL and 0. */
     void *rcopy; size_t rsize;
+    /* For the copy an operation was lent (iron_lent_copy_hold, #2391):
+     * the glue that lets go what the copy owns and keeps it again, run
+     * around a refresh with the key of the hold. NULL for a round, whose
+     * copy owns nothing. */
+    void (*unkeep)(void *); void (*keep)(void *);
 } *s_holds;
 static size_t s_nholds, s_holdcap;
 
@@ -713,9 +718,10 @@ void iron_lent_guard_moved_slow(const void *from, const void *to, size_t size) {
     pin_unlock();
 }
 
-static void match_hold_add(const void *place, const void *key, void **view,
-                           const void *base, size_t size, uint64_t *gen,
-                           void *rcopy, size_t rsize) {
+static void match_hold_add_kept(const void *place, const void *key, void **view,
+                                const void *base, size_t size, uint64_t *gen,
+                                void *rcopy, size_t rsize, void (*unkeep)(void *),
+                                void (*keep)(void *)) {
     pin_lock();
     if (s_nholds == s_holdcap) {
         size_t cap = s_holdcap ? s_holdcap * 2 : 16;
@@ -733,9 +739,17 @@ static void match_hold_add(const void *place, const void *key, void **view,
     s_holds[s_nholds].gen = gen;
     s_holds[s_nholds].rcopy = rcopy;
     s_holds[s_nholds].rsize = rsize;
+    s_holds[s_nholds].unkeep = unkeep;
+    s_holds[s_nholds].keep = keep;
     s_nholds++;
     atomic_fetch_add_explicit(&iron_match_hold_count, 1, memory_order_relaxed);
     pin_unlock();
+}
+
+static void match_hold_add(const void *place, const void *key, void **view,
+                           const void *base, size_t size, uint64_t *gen,
+                           void *rcopy, size_t rsize) {
+    match_hold_add_kept(place, key, view, base, size, gen, rcopy, rsize, NULL, NULL);
 }
 
 void iron_match_hold(const void *place, const void *key) {
@@ -746,17 +760,46 @@ void iron_round_hold(const void *place, const void *key, void *copy, size_t size
     match_hold_add(place, key, NULL, NULL, 0, NULL, copy, copy ? size : 0);
 }
 
+void iron_lent_copy_hold(const void *place, const void *key, void *copy, size_t size,
+                         void (*unkeep)(void *), void (*keep)(void *)) {
+    match_hold_add_kept(place, key, NULL, NULL, 0, NULL, copy, copy ? size : 0,
+                        copy ? unkeep : NULL, copy ? keep : NULL);
+}
+
 /* A method that changes its receiver has ended on the element whose entry
  * in the order of its list is `place`; `element` is where the list keeps
  * it. The rounds that read a copy of the element and whose element is
- * still the one in the list (an armed hold) read what the method left. */
+ * still the one in the list (an armed hold) read what the method left.
+ * So does an operation that was lent the element (#2391): what its copy
+ * owns is let go before the bytes are taken again and kept after, by the
+ * glue of the hold, which runs without the lock (it pins and unpins). The
+ * holds are looked up again by key after each call. */
 void iron_round_refresh_slow(const void *place, const void *element) {
-    pin_lock();
-    for (size_t i = 0; i < s_nholds; i++) {
-        if (s_holds[i].place != place || s_holds[i].parked || !s_holds[i].rcopy) continue;
-        if (s_holds[i].rcopy != element) memcpy(s_holds[i].rcopy, element, s_holds[i].rsize);
+    size_t from = 0;
+    for (;;) {
+        const void *key = NULL;
+        void (*unkeep)(void *) = NULL, (*keep)(void *) = NULL;
+        void *copy = NULL; size_t size = 0;
+        pin_lock();
+        for (; from < s_nholds; from++) {
+            if (s_holds[from].place != place || s_holds[from].parked || !s_holds[from].rcopy) continue;
+            if (s_holds[from].rcopy == element) continue;
+            if (!s_holds[from].unkeep) {
+                memcpy(s_holds[from].rcopy, element, s_holds[from].rsize);
+                continue;
+            }
+            key = s_holds[from].key;
+            unkeep = s_holds[from].unkeep; keep = s_holds[from].keep;
+            copy = s_holds[from].rcopy; size = s_holds[from].rsize;
+            from++;
+            break;
+        }
+        pin_unlock();
+        if (!key) return;
+        unkeep((void *)key);
+        memcpy(copy, element, size);
+        keep((void *)key);
     }
-    pin_unlock();
 }
 
 void iron_match_hold_view(const void *place, void **view, const void *base, size_t size,

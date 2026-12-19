@@ -2179,6 +2179,17 @@ static void emit_iface_union(EmitCtx *ctx, Iron_IfaceEntry *entry) {
         if (sz > largest_size)  largest_size = sz;
     }
     bool has_indirect = (largest_size > 2 * smallest_size && largest_size > 64);
+    /* An interface whose values can hold a part there is one of (a
+     * `nocopy` object, a lock, a channel, a file, an object with a `drop`
+     * block: emit_impl_lent_unkept) keeps every implementor behind a
+     * pointer, whatever its size (#2391). The bytes of such a value are
+     * then the tag and the pointer, so an operation that is lent the value
+     * reads the one object where its owner keeps it and sees a change made
+     * to it there; inline, the operation read a second set of bytes of the
+     * part, stale once a method changed the part in its place. */
+    bool all_indirect = false;
+    for (int j = 0; j < entry->impl_count && !all_indirect; j++)
+        all_indirect = emit_impl_lent_unkept(ctx, &entry->impls[j]);
 
     /* Union of concrete types */
     iron_strbuf_appendf(sb, "typedef union {\n");
@@ -2190,9 +2201,9 @@ static void emit_iface_union(EmitCtx *ctx, Iron_IfaceEntry *entry) {
         const char *impl_mangled = emit_mangle_name(impl->type_name, ctx->arena);
         const char *impl_c = emit_c_user_identifier(impl->type_name, ctx->arena);
         bool is_indirect = false;
-        if (has_indirect && impl->decl) {
+        if ((has_indirect || all_indirect) && impl->decl) {
             int sz = emit_estimate_type_size(impl->decl);
-            if (sz > 2 * smallest_size && sz > 64) {
+            if (all_indirect || (sz > 2 * smallest_size && sz > 64)) {
                 is_indirect = true;
                 /* Track this variant as indirect (arena-alloc key for stb_ds) */
                 char ikey_buf[512];
