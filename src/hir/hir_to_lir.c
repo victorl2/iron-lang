@@ -2403,15 +2403,47 @@ static bool round_part_held_by_place(HIR_to_LIR_Ctx *ctx, const Iron_Type *t, in
  * element of a tuple, of an array of fixed size or of a bounded vector,
  * the value of an optional, the payload of an enum that is not in a cell;
  * not behind a list, a table, a box or a handle), an object with a `drop`
- * block. An interface value may: its implementors are known where the
- * code is written, and nothing is written there when none has one
+ * block. An interface value does when an object declared to implement it
+ * does; the implementors that are built are known where the code is
+ * written, and nothing is written there when none of those has one
  * (emit_type_drop_part). Such a part of the element of a `for` loop is
  * guarded for the round (keep_for_round, #2382). */
 static bool round_drop_part(HIR_to_LIR_Ctx *ctx, const Iron_Type *t, int depth) {
     if (!t || depth > 24) return false;
     switch ((int)t->kind) {
-        case IRON_TYPE_INTERFACE:
-            return true;
+        case IRON_TYPE_INTERFACE: {
+            /* One of the objects declared to implement it has such a part
+             * (a generic one is not looked into: it may). */
+            const Iron_Program *p = ctx->program;
+            const Iron_InterfaceDecl *id = t->interface.decl;
+            if (!p || !id || !id->name) return true;
+            int n = p->decl_count + p->prelude_decl_count;
+            for (int i = 0; i < n; i++) {
+                const Iron_Node *d = p->decls[i];
+                if (!d || d->kind != IRON_NODE_OBJECT_DECL) continue;
+                const Iron_ObjectDecl *od = (const Iron_ObjectDecl *)d;
+                bool names = false;
+                for (int j = 0; j < od->implements_count && !names; j++)
+                    names = od->implements_names[j] && strcmp(od->implements_names[j], id->name) == 0;
+                if (!names) continue;
+                if (od->generic_param_count > 0) return true;
+                const char *on = od->is_patch && od->target_type_name ? od->target_type_name : od->name;
+                const Iron_ObjectDecl *whole = NULL;
+                for (int k = 0; on && k < n && !whole; k++) {
+                    const Iron_Node *e = p->decls[k];
+                    if (!e || e->kind != IRON_NODE_OBJECT_DECL) continue;
+                    const Iron_ObjectDecl *eo = (const Iron_ObjectDecl *)e;
+                    if (!eo->is_patch && eo->name && strcmp(eo->name, on) == 0) whole = eo;
+                }
+                if (!whole) return true;
+                Iron_Type probe;
+                memset(&probe, 0, sizeof(probe));
+                probe.kind = IRON_TYPE_OBJECT;
+                probe.object.decl = (Iron_ObjectDecl *)whole;
+                if (round_drop_part(ctx, &probe, depth + 1)) return true;
+            }
+            return false;
+        }
         case IRON_TYPE_NULLABLE:
             return round_drop_part(ctx, t->nullable.inner, depth + 1);
         case IRON_TYPE_ARRAY:

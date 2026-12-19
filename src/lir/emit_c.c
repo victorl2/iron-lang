@@ -7704,6 +7704,25 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 break;
             }
             if (gname && strcmp(gname, "$round_unguard") == 0 && instr->call.arg_count == 1) {
+                /* Nothing where the guard of this slot wrote nothing (an
+                 * element without such a part). */
+                Iron_Type *gt = NULL;
+                for (int gb = 0; gb < fn->block_count && !gt; gb++) {
+                    IronLIR_Block *gblk = fn->blocks[gb];
+                    for (int gi = 0; gi < gblk->instr_count && !gt; gi++) {
+                        IronLIR_Instr *g = gblk->instrs[gi];
+                        if (g->kind != IRON_LIR_CALL || g->call.func_decl || g->call.arg_count != 2 ||
+                            g->call.args[1] != instr->call.args[0])
+                            continue;
+                        IronLIR_Instr *gref = emit_def_instr(fn, g->call.func_ptr);
+                        if (!gref || gref->kind != IRON_LIR_FUNC_REF || !gref->func_ref.func_name ||
+                            strcmp(gref->func_ref.func_name, "$round_guard") != 0)
+                            continue;
+                        IronLIR_Instr *gel = emit_def_instr(fn, g->call.args[0]);
+                        gt = gel ? gel->type : NULL;
+                    }
+                }
+                if (!gt || !emit_type_drop_part(ctx, gt)) break;
                 emit_indent(sb, ind);
                 iron_strbuf_appendf(sb, "IRON_LENT_UNGUARD(");
                 emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
