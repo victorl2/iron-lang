@@ -6504,6 +6504,13 @@ keeps an operand that is in use by value, in every mode:
   set the element owns. A stage over a temporary list, or
   over a local list that no closure shares, keeps nothing: no function
   can name its elements.
+- The function that `forEach`, `map`, `filter` or `reduce` is given is
+  read once, before the first element, and kept for the whole stage, as
+  the function value of an ordinary call is kept for the call. With
+  `var f: func(Int) -> Int`, a function that assigns `f` while
+  `xs.map(f)` runs it goes on running, with what it captured, for every
+  element; the function put in `f` runs for the next stage that reads
+  `f`.
 
 An operand is kept when something that runs before the operation is done
 could free it: a later operand that is a call, a construction or anything

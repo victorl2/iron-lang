@@ -4832,6 +4832,45 @@ verdict of `ironc check` changes: the checker already rejects these
 programs where it is on (E0377, "the function called is held to the
 same rule").
 
+**The function a stage runs (#2377).** The loop above retains the
+function value for as long as it runs. The emitter's loop, which every
+other stage still is (an element the function holds itself or that owns
+nothing, a list only one name reaches, a temporary), did not: it read
+`.fn` once and `.env` from the operand in every round, and the operand
+was the read of the place, which the emitter writes where it is used.
+With `var f: func(Int) -> Int` in a global, a function that assigned `f`
+while `xs.map(f)` ran it released its own environment (what it had
+captured) in the first round, and every later round called the old code
+with the environment of the new function. That was so for every element
+type and for `forEach`, `filter` and `reduce` alike.
+
+The collection call now keeps the operand (`lower_expr`, the argument
+loop of a list method in `hir_to_lir.c`): the argument of a stage that
+is its function (`list_stage_function_arg`), when it is a place that is
+not private (`place_is_private`), is noted with `HOLD_YES`, which for a
+function value is a retain before the stage and a release after it. The
+retained value is a value of the function with a name of its own, so the
+emitter's loop reads both halves from it. The condition is the one
+`lower_list_stage_loop` uses. A parameter counts as such a place: the
+caller's place may be the one that is assigned. A lambda written at the
+stage, a function of the program given by name, the result of a call and
+a local that no closure shares are not kept
+(`quiet_stage_function_*` and `kept_stage_function_*` in
+`operand_kept_cost.iron`). Nothing prunes this keep: the stage runs a
+function value, and what that does is not known where the stage is.
+
+`stage_keep/matrix.py` writes the programs (form `held`, change
+`function`: every element kind, stage and place of the list, a function
+read from a global that captured a string and replaces the global in
+its first round): 806 programs, of which 158 read freed memory on main
+(the 648 others are lowered as the loop) and none does now.
+`operand_kept/kept_stage_function.iron` has the places a function is
+read from (a global, a field, the object replaced, `self`, a field
+behind a handle, an element of a list, the list cleared, a `var`
+parameter, a local the function shares) and
+`compile_fail/borrow/operand_stage_function_replaced.iron` the program
+of the issue. No verdict of `ironc check` changes.
+
 `tests/integration/stage_keep/matrix.py` writes one program for every
 element kind (the 18 of the lent matrix, a list, a map, a recursive
 enum, an interface value with small and with large implementors, an

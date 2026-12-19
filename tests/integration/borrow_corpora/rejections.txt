@@ -196,6 +196,7 @@ tests/integration/operand_kept/kept_map_lookup.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_operators.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_parts_values.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_stage_elements.iron | E0377 | correct-rejection
+tests/integration/operand_kept/kept_stage_function.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_string_argument.iron | E0377 | correct-rejection
 tests/integration/operand_kept/released_interface_drop_part.iron | E0377 | correct-rejection
 tests/integration/operand_kept/released_interface_field.iron | E0377 | correct-rejection

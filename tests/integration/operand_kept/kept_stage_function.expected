@@ -1,0 +1,17 @@
+map 39 40 41
+map again 7 7
+filter 2 2
+forEach 120
+reduce 120
+field 39 41
+object replaced 39 41
+self 39 41
+handle 39 41
+element 39 41
+list cleared 39 41 0
+var parameter 39 41
+strings 76 77
+fixed 39 41
+local 39 41
+chain 3
+second stage 7 7

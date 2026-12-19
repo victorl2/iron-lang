@@ -6213,6 +6213,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                  * after the call. */
                 bool stores_elem = strcmp(coll_method, "push") == 0 ||
                                    strcmp(coll_method, "insert") == 0;
+                int stage_fn_arg = list_stage_function_arg(expr);
                 for (int i = 0; i < expr->method_call.arg_count; i++) {
                     IronHIR_Expr *ae = expr->method_call.args[i];
                     IronLIR_ValueId av = lower_expr(ctx, ae);
@@ -6224,10 +6225,21 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                     } else if (is_elem) {
                         av = copy_for_new_owner(ctx, ae, av, ae->type, span);
                     } else {
-                        av = note_operand(ctx, &coll_temps, ae, av,
-                                          operand_needs_hold(ctx, coll_ops, coll_op_count, i + 1,
-                                                             false, NULL, false),
-                                          NULL, span);
+                        int hold = operand_needs_hold(ctx, coll_ops, coll_op_count, i + 1,
+                                                      false, NULL, false);
+                        /* The function a stage runs (#2377): the loop is
+                         * the emitter's, so no call of the program keeps
+                         * the function value, and a function that assigns
+                         * the place it was read from released the
+                         * environment it was running with. It is read
+                         * once and kept for the stage, as the loop of
+                         * lower_list_stage_loop keeps it. */
+                        if (!is_static_call && i + 1 == stage_fn_arg && ae &&
+                            type_gives_function(ae->type) && iron_hir_expr_is_place(ae)) {
+                            IronHIR_VarId fn_root = IRON_HIR_VAR_INVALID;
+                            if (!place_is_private(ctx, ae, &fn_root)) hold = HOLD_YES;
+                        }
+                        av = note_operand(ctx, &coll_temps, ae, av, hold, NULL, span);
                     }
                     /* A `T?` list's element argument: a T value or a null
                      * literal becomes an Iron_Optional_<T>. */

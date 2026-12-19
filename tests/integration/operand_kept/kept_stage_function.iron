@@ -1,0 +1,151 @@
+-- #2377: the function a list stage runs is read once and kept for the
+-- stage. Each function here captured a string and, in its first round,
+-- replaces the place the stage read it from (a global, a field, an element
+-- of a list, a field behind a handle, a local the function shares). The
+-- stage goes on with the function it read: every round reads the captured
+-- string, and the function put in its place runs only for a later stage.
+-- The loops are the emitter's (numbers, strings, a list only one name
+-- reaches); kept_stage_elements has those lowered as a loop.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+
+var f: func(Int) -> Int = func(x: Int) -> Int { return 0 }
+var p: func(Int) -> Bool = func(x: Int) -> Bool { return false }
+var each: func(Int) -> Void = func(x: Int) { }
+var fold: func(Int, Int) -> Int = func(a: Int, x: Int) -> Int { return 0 }
+var words: func(String) -> Int = func(s: String) -> Int { return 0 }
+var nums: [Int] = []
+var total = 0
+
+object Holder {
+    var cb: func(Int) -> Int
+    init() { self.cb = func(x: Int) -> Int { return 0 } }
+    func run() -> [Int] { return nums.map(self.cb) }
+}
+var held = Holder()
+var handle = shared Holder()
+var fs: [func(Int) -> Int] = []
+
+func replace_element() { fs[0] = func(y: Int) -> Int { return 7 } }
+func clear_list() { fs.clear() }
+func make_f(k: String, which: Int) -> func(Int) -> Int {
+    return func(x: Int) -> Int {
+        if which == 0 { f = func(y: Int) -> Int { return 7 } }
+        if which == 1 { held.cb = func(y: Int) -> Int { return 7 } }
+        if which == 2 { held = Holder() }
+        if which == 3 { handle.cb = func(y: Int) -> Int { return 7 } }
+        if which == 4 { replace_element() }
+        if which == 5 { clear_list() }
+        return x + k.upper().len()
+    }
+}
+func make_p(k: String) -> func(Int) -> Bool {
+    return func(x: Int) -> Bool {
+        p = func(y: Int) -> Bool { return false }
+        return x + k.upper().len() > 39
+    }
+}
+func make_each(k: String) -> func(Int) -> Void {
+    return func(x: Int) {
+        each = func(y: Int) { total += 1000 }
+        total += x + k.upper().len()
+    }
+}
+func make_fold(k: String) -> func(Int, Int) -> Int {
+    return func(a: Int, x: Int) -> Int {
+        fold = func(b: Int, y: Int) -> Int { return 0 }
+        return a + x + k.upper().len()
+    }
+}
+func make_words(k: String) -> func(String) -> Int {
+    return func(s: String) -> Int {
+        words = func(t: String) -> Int { return 7 }
+        return s.len() + k.upper().len()
+    }
+}
+func through(h: shared Holder, xs: [Int]) -> [Int] { return xs.map(h.cb) }
+func given(var g: func(Int) -> Int) -> [Int] {
+    val r = nums.map(g)
+    g = func(y: Int) -> Int { return 9 }
+    return r
+}
+
+func main() {
+    nums.push(1)
+    nums.push(2)
+    nums.push(3)
+
+    f = make_f(name(1), 0)
+    val a = nums.map(f)
+    println("map {a[0]} {a[1]} {a[2]}")
+    val again = nums.map(f)
+    println("map again {again[0]} {again[2]}")
+
+    p = make_p(name(1))
+    val b = nums.filter(p)
+    println("filter {b.len()} {b[0]}")
+
+    each = make_each(name(1))
+    nums.forEach(each)
+    println("forEach {total}")
+
+    fold = make_fold(name(1))
+    println("reduce {nums.reduce(0, fold)}")
+
+    held.cb = make_f(name(1), 1)
+    val c = nums.map(held.cb)
+    println("field {c[0]} {c[2]}")
+    held.cb = make_f(name(1), 2)
+    val d = nums.map(held.cb)
+    println("object replaced {d[0]} {d[2]}")
+    held.cb = make_f(name(1), 1)
+    val e = held.run()
+    println("self {e[0]} {e[2]}")
+
+    handle.cb = make_f(name(1), 3)
+    val g = through(handle, nums)
+    println("handle {g[0]} {g[2]}")
+
+    fs.push(make_f(name(1), 4))
+    val h = nums.map(fs[0])
+    println("element {h[0]} {h[2]}")
+    fs[0] = make_f(name(1), 5)
+    val i = nums.map(fs[0])
+    println("list cleared {i[0]} {i[2]} {fs.len()}")
+
+    f = make_f(name(1), 0)
+    val j = given(f)
+    println("var parameter {j[0]} {j[2]}")
+
+    -- A list only this function reaches, of strings.
+    var names: [String] = []
+    names.push(name(2))
+    names.push(name(30))
+    words = make_words(name(1))
+    val k = names.map(words)
+    println("strings {k[0]} {k[1]}")
+
+    -- A fixed array.
+    val fixed: [Int; 3] = [1, 2, 3]
+    f = make_f(name(1), 0)
+    val l = fixed.map(f)
+    println("fixed {l[0]} {l[2]}")
+
+    -- A local that the function shares.
+    val tag = name(1)
+    var local: func(Int) -> Int = func(x: Int) -> Int { return 0 }
+    local = func(x: Int) -> Int {
+        local = func(y: Int) -> Int { return 7 }
+        return x + tag.upper().len()
+    }
+    val m = nums.map(local)
+    println("local {m[0]} {m[2]}")
+
+    -- Two stages: each reads its function when it starts.
+    f = make_f(name(1), 0)
+    p = make_p(name(1))
+    val n = nums.map(f).filter(p)
+    println("chain {n.len()}")
+    f = make_f(name(1), 0)
+    val o = nums.map(f).map(f)
+    println("second stage {o[0]} {o[2]}")
+}
