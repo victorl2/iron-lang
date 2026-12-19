@@ -3,7 +3,7 @@
 All notable changes to Iron are published as [GitHub releases](https://github.com/victorl2/iron-lang/releases).
 This file is generated from those release notes automatically on each publish.
 
-## v9.0.0-alpha: `Result` Across Networking and JSON, `try`, and a `match` That Gives a Value (2026-12-18)
+## v9.0.0-alpha: `Result` Across Networking and JSON, `try`, and a `match` That Gives a Value (2026-12-19)
 
 The full notes, with every breaking change, its diagnostic and what to
 write instead, are in [docs/release/v9.0.0-alpha.md](docs/release/v9.0.0-alpha.md).
@@ -39,12 +39,27 @@ write instead, are in [docs/release/v9.0.0-alpha.md](docs/release/v9.0.0-alpha.m
   `os` report failure with `Result`, `T?` or a panic; a `Duration` holds
   nanoseconds (`ms` is gone, `to_ms()`), and `import time` declares
   `Date`, `TimeOfDay`, `DateTime`, `Instant`, `Zone` and `TimeError`.
+- **Breaking, merged on the last day:** the turns of a parallel `for`
+  are compared in every build, so a turn that writes a `shared` object
+  through a function, a second binding or a field is E0379 without the
+  borrow checker; a parallel `for` body that writes `xs[i]` may use `xs`
+  only as `xs[i]` and `xs.len()`, and a call that gives its function
+  one value under two names is rejected (E0208); a view of a part of an
+  element read after a write through a writable view is E0370, and a
+  write through a read-only `View` is E0235; `FileHandle.open` takes an
+  `OpenMode` and returns a `Result[shared FileHandle, IOError]` (E0216
+  for `open(path)`), and `IOError` has the variant `Closed` (E0224 for
+  a `match` that names every variant).
 - **Runs differently:** a default build stops where a list of interface
-  values is grown, cleared or replaced while one of its elements is lent
-  by value. This also stops a callee that only appends, which ran
-  correctly before (#2310).
+  values is cleared or replaced, or loses the element itself, while one
+  of its elements is lent by value; the list may grow, and other
+  elements may be inserted and removed (#2033, #2310). An index past the
+  end of a fixed array or a bounded vector whose element is handed by
+  address stops the program, where an optimized build wrote outside
+  the array (#2322). `h.fd` of a `FileHandle` keeps its number after
+  `close()`.
 - `Decimal` (`import decimal`), calendar dates, times and three named
-  time zones (`import time`), `IO.read_range`, `Float.to_fixed`.
+  time zones (`import time`), `IO.read_range`, `Float.to_fixed`, and an open file: `FileHandle` with `read`, `read_at`, `write`, `write_at`, `seek`, `truncate` and `sync`, and `LineReader`. Manual section 9.5.1.
 - In optimized builds a copy made to keep an argument the caller was
   about to drop is a move (`IRON_LIR_SKIP=keepmove` turns it off).
 - A `match` written where a value is expected gives the value of the arm
@@ -105,14 +120,13 @@ write instead, are in [docs/release/v9.0.0-alpha.md](docs/release/v9.0.0-alpha.m
   and a call that gives it a lambda or a named function that changes the
   place is rejected: `s.run(func() { s.items = [] })` where `run(f)` does
   `after(self.items, f)`. A lambda kept in a `val` is compared like one
-  written at the call. Library stubs state the fact (`lends`, borrow
-  format 8); a library built before lends any place until it is built
-  again. Manual section 6.9.7.
+  written at the call. Library stubs state the fact (`lends`); the stub format is 9 and the rules version 170, and a library built before lends any place until it is built again.
+  Manual section 6.9.7.
 - `ironc check` no longer runs for ever on a function that calls itself
   with two of its `var` parameters, or two of its function parameters,
   exchanged (`walk(b, a)` in `walk(a, b)`).
 - **Breaking, for every program:** `try` is a keyword and can no longer
-  name a binding, a function, a field or a type (E0175, E0102). There is
+  name a binding (E0175), a function, a field or a type (E0101). There is
   no other spelling for such a name: rename it.
 - `try expr`, for an `expr` of type `Result[T, E]`, is the value of the
   `Ok`; on an `Err` the function returns that `Err` to its caller after
