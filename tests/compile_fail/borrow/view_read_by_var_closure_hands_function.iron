@@ -1,0 +1,21 @@
+-- B3 (#2376): a view read after a change the rule of #2228 did not follow:
+-- a closure assigned to a `var` hands the function its maker was given to a
+-- function that holds a view while it runs it.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xs: [String] = [name(1), name(2)]
+func grow() {
+    for i in range(100) { xs.push(name(i)) }
+}
+func apply(f: func() -> Void) {
+    val v = xs.view()
+    f()
+    println(v[0].upper())
+}
+func nop() {}
+//iron:borrow
+func top(f: func() -> Void) {
+    var h = nop
+    h = func() { apply(f) }
+    h()
+}
+func main() { top(grow) }

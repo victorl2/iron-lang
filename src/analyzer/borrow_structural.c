@@ -145,6 +145,7 @@ static void callee_text(const Iron_Node *d, char *buf, size_t size);
 typedef struct { const Iron_Node *key; Hold value; } ForBody;
 typedef struct { const Iron_Node *key; Hold *value; } LambdaHolds;   /* stb_ds array of holds */
 typedef struct { const Iron_Node *key; char value; } NodeSet;
+typedef struct { const Iron_Symbol *key; char value; } SharedLocal;
 
 /* The lambdas bound to a `val` that one walk reads where they run: see
  * bound_enter(). */
@@ -173,6 +174,9 @@ typedef struct {
     const Iron_Node *decl;          /* the function walked */
     struct ClashSet *collect;       /* set: nothing is reported, the clashes of `decl` are listed */
     int              later;         /* lambdas and tasks entered that run at another time */
+    int              asked_later;   /* of those: lambdas only called by name, while every
+                                     * one entered is (lambda_called_only): the calls
+                                     * read the body, where the callers are asked */
     BoundWalk        bound;         /* lambdas bound to a `val`, read where they run */
     /* Views (#2228): see view_round(). */
     bool             saw_view;      /* the body mentions a view */
@@ -186,6 +190,13 @@ typedef struct {
      * is reported or listed, `probe_hit` is the answer. */
     bool             probing;
     bool             probe_hit;
+    /* note_clashes() is given a change that only a view minds (one made
+     * through an interface, #2376): the other holds are passed over. */
+    bool             views_only;
+    /* A function value of an origin the code does not show (#2376): the
+     * nodes asked (1: runs one, 2: does not), and the locals of the
+     * function that something else may refer to (unknown_reaches). */
+    NodeSet         *unknown_runs;
 } Structural;
 
 static bool already_e0370(const Structural *c, const Iron_Node *at);
@@ -1144,6 +1155,11 @@ typedef struct {
     int              generation;   /* the pass that last computed it */
     bool             open;         /* being computed: a recursive call reads what is there */
     bool             final;
+    /* What it changes through a method called through an interface: the
+     * effects of every implementation, by itself or through its callees
+     * (stb_ds). Kept apart from `effects`, which no rule read a signature
+     * for, and read for a view that is held alone (routed_of, #2376). */
+    Effect          *routed;
 } EffectSlot;
 
 /* One table per check of a program (iron_borrow_structural_begin). */
@@ -1386,6 +1402,7 @@ void iron_borrow_structural_begin(const Iron_BorrowSummaries *summaries) {
     for (int i = 0; i < (int)hmlen(g_effects); i++) {
         arrfree(g_effects[i].effects);
         arrfree(g_effects[i].writes);
+        arrfree(g_effects[i].routed);
     }
     hmfree(g_effects);
     clashes_forget();
@@ -1555,6 +1572,7 @@ static bool effect_root(const Place *place, const Iron_Node *decl, Effect *e) {
 static bool is_change(const char *m, bool table);
 static bool is_shrink(const char *m);
 static const Effect *effects_of(const Iron_Node *decl);
+static const Effect *routed_of(const Iron_Node *decl);
 static bool effect_decl(const Iron_Node *decl);
 
 /* A list the function reaches through an `rc` handle that is not one of
@@ -1656,7 +1674,18 @@ typedef struct {
     bool             blocks;   /* the program has `drop` or `copy` blocks */
     int              replay;   /* inside a lambda bound to a `val`, read where it runs */
     BoundWalk        bound;    /* those lambdas: what one changes is the same wherever it runs */
+    EffectSet        routed;   /* EffectSlot.routed */
+    /* Lambdas given to a function value (one the function was given, one
+     * read out of storage), and how many of them the walk is inside: what
+     * their bodies change is kept in `routed`, since whether that function
+     * runs them is not known and no rule before #2376 took it to. */
+    NodeSet         *run_by_value;
+    int              by_value;
 } EffectWalk;
+
+static EffectSet *found_of(EffectWalk *w) {
+    return w->by_value > 0 ? &w->routed : &w->found;
+}
 
 /* Does an effect of a block reach something away from the value the block
  * runs for? A global, or a shared list of some element type: the receiver
@@ -1682,7 +1711,15 @@ static void block_effects(EffectWalk *w, const Iron_Node *n) {
             Effect mine = theirs[k];
             mine.cause = at;
             mine.kept = false;
-            add_effect(&w->found, &mine);
+            add_effect(found_of(w), &mine);
+        }
+        theirs = routed_of(blocks[i]);
+        for (int k = 0; k < (int)arrlen(theirs); k++) {
+            if (!effect_is_far(&theirs[k])) continue;
+            Effect mine = theirs[k];
+            mine.cause = at;
+            mine.kept = false;
+            add_effect(&w->routed, &mine);
         }
     }
     arrfree(blocks);
@@ -1772,7 +1809,15 @@ static void named_function_effects(EffectWalk *w, const Iron_Node *call) {
             Effect mine = theirs[k];
             mine.cause = call->span;
             mine.kept = false;
-            add_effect(&w->found, &mine);
+            add_effect(found_of(w), &mine);
+        }
+        theirs = routed_of(fn);
+        for (int k = 0; k < (int)arrlen(theirs); k++) {
+            if (!effect_is_far(&theirs[k])) continue;
+            Effect mine = theirs[k];
+            mine.cause = call->span;
+            mine.kept = false;
+            add_effect(&w->routed, &mine);
         }
     }
 }
@@ -1889,7 +1934,7 @@ static void inside_effect(EffectWalk *w, const Place *place, bool table, bool te
     e.is_table = table;
     e.inside = true;
     e.cause = at;
-    add_effect(&w->found, &e);
+    add_effect(found_of(w), &e);
 }
 
 /* The place `place`, of type `t`, is given another value. */
@@ -1911,7 +1956,160 @@ static void assign_effect(EffectWalk *w, const Place *place, const Iron_Type *t,
     e.stored = place->stored;
     e.replaced = true;
     e.owned = gives_back(t, 0);
-    add_effect(&w->found, &e);
+    add_effect(found_of(w), &e);
+}
+
+/* A call of a function value: one this function was given, or one read out
+ * of storage (`h.after()`, `fs[i]()`, a `var`). No body is read for it
+ * where it is called. Not a lambda bound to a `val` or a function a `val`
+ * names, which are read. */
+static bool value_call_in(const Iron_BorrowSummaries *table, const Iron_Node *call) {
+    if (call->kind == IRON_NODE_METHOD_CALL)
+        return !target_of(table, call) && iron_borrow_field_call(table, call) != NULL;
+    if (call->kind != IRON_NODE_CALL) return false;
+    const Iron_CallExpr *ce = (const Iron_CallExpr *)call;
+    if (ce->desugared || !ce->callee || target_of(table, call)) return false;
+    const Iron_Type *t = expr_type(ce->callee);
+    if (!t || t->kind != IRON_TYPE_FUNC) return false;
+    const Iron_Node *d = iron_borrow_function_value(ce->callee);
+    return !d || d->kind == IRON_NODE_PARAM;
+}
+
+/* Does `decl` run the function it is given for params[index] (the receiver
+ * counted) by handing it to a function value, or to a callee that does?
+ * Its list of changes says so (IRON_OPW_UNKNOWN for that parameter); the
+ * summary's `calls` (param_called) says it of a parameter the function or
+ * a callee calls. Read for a view that is held alone (#2376). */
+static bool param_run_listed(const Iron_Node *decl, int index) {
+    if (!effect_decl(decl)) return false;
+    const Iron_OperandWrite *ws = iron_borrow_structural_writes_of(decl);
+    for (int i = 0; i < (int)arrlen(ws); i++)
+        if (ws[i].kind == IRON_OPW_UNKNOWN && ws[i].index == index) return true;
+    return false;
+}
+
+/* A call of a function value that is given functions: one named there
+ * changes what it changes away from its parameters when the function value
+ * runs it, and the body of a lambda written there is the function's own.
+ * Whether it runs them is not known; a view that is held is compared with
+ * all of it (EffectSlot.routed, #2376). */
+static void value_call_effects(EffectWalk *w, Iron_Visitor *v, const Iron_Node *call) {
+    Iron_Node **args;
+    int arg_count;
+    const Iron_Node *receiver;
+    call_args(call, &receiver, &args, &arg_count);
+    for (int i = 0; i < arg_count; i++) {
+        const Iron_Node *a = args[i];
+        if (!a) continue;
+        if (a->kind == IRON_NODE_LAMBDA) {
+            hmput(w->run_by_value, a, 1);
+            continue;
+        }
+        const Iron_Node *bound = iron_borrow_bound_lambda(a);
+        if (bound) {
+            if (!bound_enter(&w->bound, bound, NULL, 0)) continue;
+            w->replay++;
+            w->by_value++;
+            iron_ast_walk(((const Iron_LambdaExpr *)bound)->body, v);
+            w->by_value--;
+            w->replay--;
+            bound_leave(&w->bound);
+            continue;
+        }
+        const Iron_Node *fn = a->kind == IRON_NODE_IDENT ? iron_borrow_function_value(a) : NULL;
+        if (!fn || fn->kind != IRON_NODE_FUNC_DECL || fn == w->decl) continue;
+        for (int list = 0; list < 2; list++) {
+            const Effect *theirs = list == 0 ? effects_of(fn) : routed_of(fn);
+            for (int k = 0; k < (int)arrlen(theirs); k++) {
+                if (!effect_is_far(&theirs[k])) continue;
+                Effect mine = theirs[k];
+                mine.cause = call->span;
+                mine.kept = false;
+                add_effect(&w->routed, &mine);
+            }
+        }
+    }
+}
+
+/* The same for a call of a function the code names, and the functions it
+ * is given for parameters it hands to a function value (param_run_listed)
+ * and does not call itself. */
+static void listed_run_effects(EffectWalk *w, Iron_Visitor *v, const Iron_Node *call,
+                               const Iron_Node *callee) {
+    Iron_Node **params, *body, **args;
+    int count, recv, arg_count;
+    const Iron_Node *receiver;
+    decl_params(callee, &params, &count, &recv, &body);
+    call_args(call, &receiver, &args, &arg_count);
+    if (count - recv != arg_count) return;
+    for (int i = 0; i < arg_count; i++) {
+        const Iron_Node *a = args[i];
+        const Iron_Type *t = a ? expr_type(a) : NULL;
+        if (!a || (a->kind != IRON_NODE_LAMBDA && (!t || t->kind != IRON_TYPE_FUNC))) continue;
+        if (param_called(g_effect_summaries, callee, recv + i) ||
+            !param_run_listed(callee, recv + i))
+            continue;
+        if (a->kind == IRON_NODE_LAMBDA) {
+            hmput(w->run_by_value, a, 1);
+            continue;
+        }
+        const Iron_Node *bound = iron_borrow_bound_lambda(a);
+        if (bound) {
+            if (!bound_enter(&w->bound, bound, NULL, 0)) continue;
+            w->replay++;
+            w->by_value++;
+            iron_ast_walk(((const Iron_LambdaExpr *)bound)->body, v);
+            w->by_value--;
+            w->replay--;
+            bound_leave(&w->bound);
+            continue;
+        }
+        const Iron_Node *fn = a->kind == IRON_NODE_IDENT ? iron_borrow_function_value(a) : NULL;
+        if (!fn || fn->kind != IRON_NODE_FUNC_DECL || fn == w->decl) continue;
+        for (int list = 0; list < 2; list++) {
+            const Effect *theirs = list == 0 ? effects_of(fn) : routed_of(fn);
+            for (int k = 0; k < (int)arrlen(theirs); k++) {
+                if (!effect_is_far(&theirs[k])) continue;
+                Effect mine = theirs[k];
+                mine.cause = call->span;
+                mine.kept = false;
+                add_effect(&w->routed, &mine);
+            }
+        }
+    }
+}
+
+/* The effects `theirs` of `callee`, as the call `n` makes them in the
+ * function that is walked: each is placed through the arguments and added
+ * to `set` when the callers of that function can name the place. */
+static void bring_effects(EffectWalk *w, EffectSet *set, const Effect *theirs, const Iron_Node *n,
+                          const Iron_Node *callee) {
+    for (int i = 0; i < (int)arrlen(theirs); i++) {
+        Place place;
+        bool table;
+        if (theirs[i].root == ROOT_SHARED) {
+            Effect same = theirs[i];
+            same.cause = n->span;
+            add_effect(set, &same);
+            continue;
+        }
+        if (!effect_place(&theirs[i], n, callee, &place, &table)) continue;
+        Effect mine = theirs[i];
+        mine.cause = n->span;
+        mine.kept = false;
+        mine.global = NULL;
+        mine.is_table = table;
+        mine.whole = false;
+        if (!effect_root(&place, w->decl, &mine)) continue;
+        /* As inside_effect(): a global is inside an element only below one
+         * of its own. */
+        if (mine.inside && mine.root == ROOT_GLOBAL && !has_element_step(&place) && !mine.text)
+            continue;
+        mine.depth = place.depth;
+        mine.stored = place.stored;
+        for (int k = 0; k < place.depth; k++) mine.path[k] = place.path[k];
+        add_effect(set, &mine);
+    }
 }
 
 static bool effect_visit(Iron_Visitor *v, Iron_Node *n) {
@@ -1927,6 +2125,11 @@ static bool effect_visit(Iron_Visitor *v, Iron_Node *n) {
      * function returns: its body is the function's. Any other lambda, and
      * a task, runs at a time this walk does not follow. */
     if (n->kind == IRON_NODE_LAMBDA && hmgeti(w->run_now, (const Iron_Node *)n) >= 0) return true;
+    if (n->kind == IRON_NODE_LAMBDA && w->nested == 0 && w->run_by_value &&
+        hmgeti(w->run_by_value, (const Iron_Node *)n) >= 0) {
+        w->by_value++;
+        return true;
+    }
     if (n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_SPAWN) { w->nested++; return true; }
     if (w->nested > 0) return true;
     Effect e;
@@ -1955,7 +2158,7 @@ static bool effect_visit(Iron_Visitor *v, Iron_Node *n) {
                 e.replaced = true;
                 e.handle = true;
                 e.kept = handle_kept(w, &e, n->span);
-                add_effect(&w->found, &e);
+                add_effect(found_of(w), &e);
             }
             /* The object a `shared` handle let go of may end with it. */
             if (ht && ht->kind == IRON_TYPE_RC) inside_effect(w, &place, false, false, n->span);
@@ -1978,7 +2181,7 @@ static bool effect_visit(Iron_Visitor *v, Iron_Node *n) {
         e.stored = place.stored;
         e.replaced = true;
         e.owned = true;
-        add_effect(&w->found, &e);
+        add_effect(found_of(w), &e);
         return true;
     }
     if (n->kind != IRON_NODE_CALL && n->kind != IRON_NODE_METHOD_CALL &&
@@ -2017,54 +2220,40 @@ static bool effect_visit(Iron_Visitor *v, Iron_Node *n) {
             e.stored = place.stored;
             e.is_table = table;
             e.shrinks = !table && is_shrink(mc->method);
-            add_effect(&w->found, &e);
+            add_effect(found_of(w), &e);
             return true;
         }
         if (mc->method && !table && is_growable_list(t) && is_change(mc->method, false) &&
             shared_list(mc->object)) {
             e.root = ROOT_SHARED;
             e.elem = reached(t)->array.elem;
-            add_effect(&w->found, &e);
+            add_effect(found_of(w), &e);
             return true;
         }
     }
     /* A call: what its callee changes, seen through the arguments. `T(...)`
      * calls the `init` of `T`. */
     const Iron_Node *callee = target_of(g_effect_summaries, n);
-    if (!callee) return true;
-    const Effect *theirs = effects_of(callee);
-    for (int i = 0; i < (int)arrlen(theirs); i++) {
-        Place place;
-        bool table;
-        if (theirs[i].root == ROOT_SHARED) {
-            Effect same = theirs[i];
-            same.cause = n->span;
-            add_effect(&w->found, &same);
-            continue;
-        }
-        if (!effect_place(&theirs[i], n, callee, &place, &table)) continue;
-        Effect mine = theirs[i];
-        mine.cause = n->span;
-        mine.kept = false;
-        mine.global = NULL;
-        mine.is_table = table;
-        mine.whole = false;
-        if (!effect_root(&place, w->decl, &mine)) continue;
-        /* As inside_effect(): a global is inside an element only below one
-         * of its own. */
-        if (mine.inside && mine.root == ROOT_GLOBAL && !has_element_step(&place) && !mine.text)
-            continue;
-        mine.depth = place.depth;
-        mine.stored = place.stored;
-        for (int k = 0; k < place.depth; k++) mine.path[k] = place.path[k];
-        add_effect(&w->found, &mine);
+    if (!callee) {
+        if (value_call_in(g_effect_summaries, n)) value_call_effects(w, v, n);
+        return true;
     }
+    listed_run_effects(w, v, n, callee);
+    bring_effects(w, found_of(w), effects_of(callee), n, callee);
+    /* What the callee changes through an interface, and for a call through
+     * one what its implementations change (the callee is the signature). */
+    bring_effects(w, &w->routed, routed_of(callee), n, callee);
     return true;
 }
 
 static void effect_leave(Iron_Visitor *v, Iron_Node *n) {
     EffectWalk *w = (EffectWalk *)v->ctx;
     if (n->kind == IRON_NODE_LAMBDA && hmgeti(w->run_now, (const Iron_Node *)n) >= 0) return;
+    if (n->kind == IRON_NODE_LAMBDA && w->nested == 0 && w->run_by_value &&
+        hmgeti(w->run_by_value, (const Iron_Node *)n) >= 0) {
+        w->by_value--;
+        return;
+    }
     if (n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_SPAWN) w->nested--;
 }
 
@@ -2160,25 +2349,63 @@ static Effect *summary_effects(const Iron_Node *decl) {
     return effect_set_take(&found);
 }
 
-static Effect *compute_effects(const Iron_Node *decl, Iron_OperandWrite **writes) {
+/* What a call through the interface signature `sig` may change: what each
+ * method that implements it changes, by itself and through an interface
+ * in turn, with the parameters of the implementation named as those of the
+ * signature (stb_ds, the caller's). */
+static Effect *signature_routed(const Iron_Node *sig) {
+    EffectSet set = { NULL, NULL, NULL };
+    const Iron_Node **impls = NULL;
+    Iron_Node **sparams, **iparams, *body;
+    int scount, srecv, icount, irecv;
+    decl_params(sig, &sparams, &scount, &srecv, &body);
+    iron_borrow_operand_implementations(g_effect_summaries, sig, &impls);
+    for (int i = 0; i < (int)arrlen(impls); i++) {
+        if (impls[i] == sig || !effect_decl(impls[i])) continue;
+        decl_params(impls[i], &iparams, &icount, &irecv, &body);
+        for (int list = 0; list < 2; list++) {
+            const Effect *theirs = list == 0 ? effects_of(impls[i]) : routed_of(impls[i]);
+            for (int k = 0; k < (int)arrlen(theirs); k++) {
+                Effect m = theirs[k];
+                m.kept = false;
+                if (m.root >= 0) {
+                    int at = m.root - irecv + srecv;
+                    if (m.root < irecv || at >= scount) continue;
+                    m.root = at;
+                }
+                add_effect(&set, &m);
+            }
+        }
+    }
+    arrfree(impls);
+    return effect_set_take(&set);
+}
+
+static Effect *compute_effects(const Iron_Node *decl, Iron_OperandWrite **writes,
+                               Effect **routed) {
     Iron_Node **params, *body;
     int count, recv;
     decl_params(decl, &params, &count, &recv, &body);
     *writes = NULL;
+    *routed = NULL;
+    bool signature = iron_borrow_operand_is_signature(decl);
     /* A runtime stub of the standard library has an empty body, which says
      * nothing: its declared summary does. */
     if (!body || iron_borrow_decl_is_foreign(decl)) {
         iron_borrow_operand_write_summary(g_effect_summaries, decl, writes);
+        if (signature) *routed = signature_routed(decl);
         return summary_effects(decl);
     }
     EffectWalk w = { decl, { NULL, NULL, NULL }, 0, NULL, NULL, NULL, NULL,
-                     iron_borrow_operand_any_blocks(), 0, { NULL, NULL } };
+                     iron_borrow_operand_any_blocks(), 0, { NULL, NULL }, { NULL, NULL, NULL },
+                     NULL, 0 };
     collect_keeps(&w, body);
     Iron_Visitor v = { &w, effect_visit, effect_leave };
     iron_ast_walk(body, &v);
     bound_free(&w.bound);
     arrfree(w.keeps);
     hmfree(w.run_now);
+    hmfree(w.run_by_value);
     hmfree(w.read_in_place);
     /* Nothing for the parameters: a value passed by value is lent, not
      * copied, and it is not ended where the function returns (the caller
@@ -2187,12 +2414,15 @@ static Effect *compute_effects(const Iron_Node *decl, Iron_OperandWrite **writes
      * compiler to that. */
     iron_borrow_operand_write_params(g_effect_summaries, decl, &w.writes);
     *writes = w.writes;
-    if (iron_borrow_operand_is_signature(decl)) {
+    *routed = effect_set_take(&w.routed);
+    if (signature) {
         /* A default body under an interface signature: what runs is its
          * copy in each implementor, or the implementor's own method. */
         arrfree(*writes);
         *writes = NULL;
         iron_borrow_operand_write_summary(g_effect_summaries, decl, writes);
+        arrfree(*routed);
+        *routed = signature_routed(decl);
     }
     return effect_set_take(&w.found);
 }
@@ -2278,7 +2508,7 @@ static const Iron_Node **callees_of(const Iron_Node *decl) {
 }
 
 static void effect_slot_open(const Iron_Node *decl) {
-    EffectSlot slot = { decl, NULL, NULL, 0, true, false };
+    EffectSlot slot = { decl, NULL, NULL, 0, true, false, NULL };
     hmputs(g_effects, slot);
 }
 
@@ -2346,15 +2576,19 @@ static const Effect *effects_of(const Iron_Node *decl) {
         g_cycle = false;
         for (int i = 0; i < (int)arrlen(order); i++) {
             Iron_OperandWrite *writes = NULL;
-            Effect *found = compute_effects(order[i], &writes);
+            Effect *routed = NULL;
+            Effect *found = compute_effects(order[i], &writes, &routed);
             ptrdiff_t slot = hmgeti(g_effects, order[i]);
             if (!effects_stable(g_effects[slot].effects, found) ||
+                !effects_stable(g_effects[slot].routed, routed) ||
                 !writes_stable(g_effects[slot].writes, writes))
                 g_grew = true;
             arrfree(g_effects[slot].effects);
             arrfree(g_effects[slot].writes);
+            arrfree(g_effects[slot].routed);
             g_effects[slot].effects = found;
             g_effects[slot].writes = writes;
+            g_effects[slot].routed = routed;
             g_effects[slot].generation = g_generation;
         }
         /* Every function read was computed earlier in this pass: one pass
@@ -2377,6 +2611,15 @@ static const Effect *effects_of(const Iron_Node *decl) {
     return at >= 0 ? g_effects[at].effects : NULL;
 }
 
+/* What a function changes through a method called through an interface
+ * (EffectSlot.routed). */
+static const Effect *routed_of(const Iron_Node *decl) {
+    if (!effect_decl(decl)) return NULL;
+    (void)effects_of(decl);
+    ptrdiff_t at = hmgeti(g_effects, decl);
+    return at >= 0 ? g_effects[at].routed : NULL;
+}
+
 const Iron_OperandWrite *iron_borrow_structural_writes_of(const Iron_Node *decl) {
     if (!effect_decl(decl)) return NULL;
     (void)effects_of(decl);
@@ -2386,10 +2629,7 @@ const Iron_OperandWrite *iron_borrow_structural_writes_of(const Iron_Node *decl)
 
 static uint64_t clashes_hash(const Iron_Node *decl);
 
-uint64_t iron_borrow_structural_effects_hash(const Iron_Node *decl) {
-    const Effect *list = effects_of(decl);
-    uint64_t h = 0x9e3779b97f4a7c15ull ^ (uint64_t)arrlen(list);
-    h = (h ^ iron_borrow_operand_writes_hash(iron_borrow_structural_writes_of(decl))) * 0x100000001b3ull;
+static uint64_t effect_list_hash(uint64_t h, const Effect *list) {
     for (int i = 0; i < (int)arrlen(list); i++) {
         const Effect *e = &list[i];
         uint64_t x = (uint64_t)(uint32_t)e->root | ((uint64_t)e->depth << 32) |
@@ -2414,6 +2654,19 @@ uint64_t iron_borrow_structural_effects_hash(const Iron_Node *decl) {
         if (e->cause.filename)
             for (const char *s = e->cause.filename; *s; s++) h = (h ^ (unsigned char)*s) * 0x100000001b3ull;
         h = (h ^ (((uint64_t)e->cause.line << 32) | e->cause.col)) * 0x100000001b3ull;
+    }
+    return h;
+}
+
+uint64_t iron_borrow_structural_effects_hash(const Iron_Node *decl) {
+    const Effect *list = effects_of(decl);
+    uint64_t h = 0x9e3779b97f4a7c15ull ^ (uint64_t)arrlen(list);
+    h = (h ^ iron_borrow_operand_writes_hash(iron_borrow_structural_writes_of(decl))) * 0x100000001b3ull;
+    h = effect_list_hash(h, list);
+    const Effect *routed = routed_of(decl);
+    if (arrlen(routed) > 0) {
+        h = (h ^ (uint64_t)arrlen(routed) ^ 0x726f75746564ull) * 0x100000001b3ull;
+        h = effect_list_hash(h, routed);
     }
     h = (h ^ clashes_hash(decl)) * 0x100000001b3ull;
     return h;
@@ -2450,7 +2703,10 @@ static void callee_text(const Iron_Node *d, char *buf, size_t size) {
                  md->method_name ? md->method_name : "?");
     } else {
         const Iron_FuncDecl *fd = (const Iron_FuncDecl *)d;
-        snprintf(buf, size, "%s", fd->name ? fd->name : "?");
+        /* A method called through an interface: `Step.run`. */
+        const char *iface = iron_borrow_operand_signature_interface(d);
+        if (iface) snprintf(buf, size, "%s.%s", iface, fd->name ? fd->name : "?");
+        else snprintf(buf, size, "%s", fd->name ? fd->name : "?");
     }
 }
 
@@ -2765,11 +3021,18 @@ typedef struct {
      * What is changed is what that function changes: `change` says
      * nothing. */
     int              runs;
+    /* `runs` is RUNS_UNKNOWN: the view is read after the function ran a
+     * function value of an origin the code does not show (one read out of
+     * storage), by itself or through what it calls. What that changes is
+     * not known anywhere: the call that gives the function a view of a
+     * place such a value can reach is in error (unknown_reaches, #2376). */
     /* With `runs`, not 0: the function does not read the view after it ran
      * that function, it gives it the view, as argument `gives - 1`. What
      * happens to it there the clashes of that function say. */
     int              gives;
 } Clash;
+
+#define RUNS_UNKNOWN 0x7fff   /* past every parameter: `runs - 1` names none */
 
 typedef struct ClashSet {
     Clash      *list;    /* stb_ds, in the order found */
@@ -2800,7 +3063,165 @@ static _Thread_local ScanSlot  *g_clash_scans;
 static _Thread_local int        g_clash_generation;
 static _Thread_local bool       g_clash_cycle;
 
+/* The locals of a function that something else may refer to: a lambda
+ * captured one, or its address was taken. A function value of an origin
+ * the code does not show may change those (unknown_reaches, #2376). Kept
+ * for the program. */
+typedef struct { const Iron_Node *key; SharedLocal *value; bool scanned; } SharedSlot;
+static _Thread_local SharedSlot *g_shared_locals;
+
+static bool shared_scan_visit(Iron_Visitor *v, Iron_Node *n) {
+    SharedLocal **set = (SharedLocal **)v->ctx;
+    if (n->kind == IRON_NODE_UNARY &&
+        ((const Iron_UnaryExpr *)n)->op == (Iron_OpKind)IRON_OP_IMPLICIT_ADDRESS) {
+        const Iron_Node *e = ((const Iron_UnaryExpr *)n)->operand;
+        while (e && (e->kind == IRON_NODE_FIELD_ACCESS || e->kind == IRON_NODE_INDEX))
+            e = e->kind == IRON_NODE_FIELD_ACCESS ? ((const Iron_FieldAccess *)e)->object
+                                                  : ((const Iron_IndexExpr *)e)->object;
+        if (e && e->kind == IRON_NODE_IDENT && ((const Iron_Ident *)e)->resolved_sym)
+            hmput(*set, (const Iron_Symbol *)((const Iron_Ident *)e)->resolved_sym, 1);
+    } else if (n->kind == IRON_NODE_LAMBDA) {
+        const Iron_LambdaExpr *le = (const Iron_LambdaExpr *)n;
+        for (int i = 0; i < le->capture_count; i++)
+            if (le->captures[i].sym) hmput(*set, (const Iron_Symbol *)le->captures[i].sym, 1);
+    }
+    return true;
+}
+
+static bool local_is_shared(const Iron_Node *decl, const Iron_Symbol *sym) {
+    if (!decl || !sym) return false;
+    ptrdiff_t at = hmgeti(g_shared_locals, decl);
+    if (at < 0) {
+        SharedSlot slot = { decl, NULL, true };
+        Iron_Visitor v = { &slot.value, shared_scan_visit, NULL };
+        iron_ast_walk((Iron_Node *)decl, &v);
+        hmputs(g_shared_locals, slot);
+        at = hmgeti(g_shared_locals, decl);
+    }
+    SharedLocal *set = g_shared_locals[at].value;
+    return set && hmgeti(set, sym) >= 0;
+}
+
+/* The lambdas of a function that are bound to a `val` and only ever called
+ * by that name (`val h = func() { ... }`, `h()`): each runs where it is
+ * called and nowhere else, so its body is read there (run_bound) and the
+ * reading where it is written adds nothing about the functions the
+ * function was given. One whose name is used any other way (returned,
+ * stored, given on, bound again) may run when no caller is asked. Kept for
+ * the program. */
+typedef struct {
+    NodeSet *callees;   /* names in callee position */
+    NodeSet *bound;     /* lambdas bound to a local `val` */
+    NodeSet *escapes;   /* of those: the name is used otherwise */
+} CalledOnly;
+typedef struct { const Iron_Node *key; NodeSet *value; } CalledSlot;
+static _Thread_local CalledSlot *g_called_only;
+
+static bool called_scan_visit(Iron_Visitor *v, Iron_Node *n) {
+    CalledOnly *s = (CalledOnly *)v->ctx;
+    if (n->kind == IRON_NODE_CALL) {
+        const Iron_CallExpr *ce = (const Iron_CallExpr *)n;
+        if (ce->callee && ce->callee->kind == IRON_NODE_IDENT)
+            hmput(s->callees, (const Iron_Node *)ce->callee, 1);
+    } else if (n->kind == IRON_NODE_VAL_DECL) {
+        const Iron_ValDecl *vd = (const Iron_ValDecl *)n;
+        if (!vd->is_global && vd->init && vd->init->kind == IRON_NODE_LAMBDA)
+            hmput(s->bound, (const Iron_Node *)vd->init, 1);
+    } else if (n->kind == IRON_NODE_IDENT && hmgeti(s->callees, (const Iron_Node *)n) < 0) {
+        const Iron_Node *l = iron_borrow_bound_lambda(n);
+        if (l) hmput(s->escapes, l, 1);
+    }
+    return true;
+}
+
+static bool lambda_called_only(const Iron_Node *decl, const Iron_Node *lambda) {
+    if (!decl || !lambda) return false;
+    ptrdiff_t at = hmgeti(g_called_only, decl);
+    if (at < 0) {
+        CalledOnly scan = { NULL, NULL, NULL };
+        Iron_Visitor v = { &scan, called_scan_visit, NULL };
+        iron_ast_walk((Iron_Node *)decl, &v);
+        for (int i = 0; i < (int)hmlen(scan.escapes); i++)
+            (void)hmdel(scan.bound, scan.escapes[i].key);
+        hmfree(scan.callees);
+        hmfree(scan.escapes);
+        CalledSlot slot = { decl, scan.bound };
+        hmputs(g_called_only, slot);
+        at = hmgeti(g_called_only, decl);
+    }
+    NodeSet *set = g_called_only[at].value;
+    return set && hmgeti(set, lambda) >= 0;
+}
+
+/* The views a `for` loop makes in its header over a growable list
+ * (`for x in xs.view()`, `.view_mut()`, `.view_mut().as_view()`): such a
+ * loop is the loop over the list (#2357, for_view_list in hir_to_lir.c),
+ * it pins the list and keeps its variable as that loop does, and it holds
+ * the list as that loop does (start_for). A function value of an origin
+ * the code does not show is held against it the way it is against a loop
+ * over the list, not the way it is against a view that is read where
+ * nothing is pinned (#2376). Not a list of interface values, a bounded
+ * vector, an array of fixed size or a `heap` list: their loops read a
+ * view. Kept for the program. */
+static _Thread_local CalledSlot *g_header_views;
+
+static bool header_scan_visit(Iron_Visitor *v, Iron_Node *n) {
+    NodeSet **set = (NodeSet **)v->ctx;
+    if (n->kind != IRON_NODE_FOR) return true;
+    const Iron_ForStmt *fs = (const Iron_ForStmt *)n;
+    if (fs->is_comptime || fs->is_parallel || !fs->iterable) return true;
+    const Iron_Node *e = fs->iterable;
+    const Iron_Type *vt = expr_type(e);
+    if (!is_view(vt)) return true;
+    const Iron_Node *chain[10];
+    int count = 0;
+    while (count < 8 && e && e->kind == IRON_NODE_METHOD_CALL &&
+           ((const Iron_MethodCallExpr *)e)->intrinsic == IRON_INTR_VIEW_AS_READ &&
+           ((const Iron_MethodCallExpr *)e)->arg_count == 0) {
+        chain[count++] = e;
+        e = ((const Iron_MethodCallExpr *)e)->object;
+    }
+    if (!e || e->kind != IRON_NODE_METHOD_CALL) return true;
+    const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)e;
+    if (mc->arg_count != 0 ||
+        (mc->intrinsic != IRON_INTR_LIST_VIEW && mc->intrinsic != IRON_INTR_LIST_VIEW_MUT))
+        return true;
+    chain[count++] = e;
+    const Iron_Type *lt = mc->object ? expr_type(mc->object) : NULL;
+    if (!lt || lt->kind != IRON_TYPE_ARRAY || lt->array.size >= 0 || lt->array.is_bounded ||
+        !lt->array.elem || lt->array.elem->kind == IRON_TYPE_INTERFACE ||
+        !iron_type_equals(vt->view.elem, lt->array.elem))
+        return true;
+    for (int i = 0; i < count; i++) hmput(*set, chain[i], 1);
+    return true;
+}
+
+static bool header_view_of_list(const Iron_Node *decl, const Hold *h) {
+    if (!decl || h->kind != HOLD_VIEW || h->view_of != VIEW_OF_LIST || !h->origin ||
+        h->place.root_is_list_handle)
+        return false;
+    ptrdiff_t at = hmgeti(g_header_views, decl);
+    if (at < 0) {
+        CalledSlot slot = { decl, NULL };
+        Iron_Visitor v = { &slot.value, header_scan_visit, NULL };
+        iron_ast_walk((Iron_Node *)decl, &v);
+        hmputs(g_header_views, slot);
+        at = hmgeti(g_header_views, decl);
+    }
+    NodeSet *set = g_header_views[at].value;
+    return set && hmgeti(set, h->origin) >= 0;
+}
+
 static void clashes_forget(void) {
+    for (int i = 0; i < (int)hmlen(g_header_views); i++) hmfree(g_header_views[i].value);
+    hmfree(g_header_views);
+    g_header_views = NULL;
+    for (int i = 0; i < (int)hmlen(g_called_only); i++) hmfree(g_called_only[i].value);
+    hmfree(g_called_only);
+    g_called_only = NULL;
+    for (int i = 0; i < (int)hmlen(g_shared_locals); i++) hmfree(g_shared_locals[i].value);
+    hmfree(g_shared_locals);
+    g_shared_locals = NULL;
     for (int i = 0; i < (int)hmlen(g_clashes); i++) arrfree(g_clashes[i].clashes);
     hmfree(g_clashes);
     g_clashes = NULL;
@@ -2857,7 +3278,9 @@ static bool call_may_clash(const Iron_Node *decl, const Iron_Node *call, bool ha
          * callee may hold a view of a global while it runs it, or give it
          * one (Clash.runs). */
         const Iron_Type *at = expr_type(a);
-        if (at && at->kind == IRON_TYPE_FUNC && iron_borrow_function_value(a)) {
+        /* (Also a function value read out of storage: what it changes is
+         * not known, and the callee may hold a view while it runs it.) */
+        if (at && at->kind == IRON_TYPE_FUNC) {
             may = true;
             break;
         }
@@ -2873,6 +3296,12 @@ static bool call_may_clash(const Iron_Node *decl, const Iron_Node *call, bool ha
         Effect e;
         memset(&e, 0, sizeof(e));
         if (place_is_global(&places[n]) || (handed && effect_root(&places[n], decl, &e))) may = true;
+        /* What a function value the callee runs may reach (a clash with
+         * RUNS_UNKNOWN): behind a handle, or a local that is shared. */
+        if (places[n].root_is_handle || places[n].root_is_rc || places[n].root_is_list_handle ||
+            places[n].through_shared || local_is_shared(decl, places[n].root) ||
+            (places[n].depth > 0 && is_handle(expr_type(a))))
+            may = true;
         for (int k = 0; !may && k < n; k++) may = same_root(&places[k], &places[n]);
         n++;
     }
@@ -3008,6 +3437,7 @@ static void note_clashes(Structural *c, const Place *place, const Effect *how, b
         bool mine = k >= (int)arrlen(c->holds);
         if (!mine && k < c->barrier) break;
         const Hold *h = mine ? &own[k - (int)arrlen(c->holds)] : &c->holds[k];
+        if (c->views_only && h->kind != HOLD_VIEW) continue;
         if (same_root(&h->place, place)) continue;
         Effect hold;
         if (!place_effect(&h->place, c->decl, &hold)) continue;
@@ -3095,6 +3525,178 @@ static void report_call(Structural *c, const Iron_Node *call, const Iron_Node *c
                         const Effect *e, const Hold *hold, const Place *place);
 static int param_index(const Iron_Node *decl, const Iron_Node *ident);
 
+static bool is_call_node(const Iron_Node *n);
+
+#define VIEW_LABEL "the view is taken here and read after the call"
+#define VIEW_HINT \
+    "read what is needed from the view before the call, or take the view again after it"
+
+/* ── A function value of an origin the code does not show (#2376) ────────── */
+
+/* `h.after()`, `fs[i]()`, `f()` with `f` a `var` or a global, or a callee
+ * that runs one: a function value read out of storage has no body to read
+ * where it runs, and what it changes is not known (the operand rule lists
+ * it as IRON_OPW_UNKNOWN, through the callers). A view pins nothing, so one
+ * that is read after such a function ran is held to this: the function may
+ * have changed every place it can reach, which is every place but a local
+ * of the function that nothing else refers to. */
+
+static bool runs_unknown(Structural *c, const Iron_Node *n) {
+    ptrdiff_t at = hmgeti(c->unknown_runs, n);
+    if (at >= 0) return c->unknown_runs[at].value == 1;
+    bool runs = iron_borrow_operand_runs_unknown(c->summaries, c->decl, (Iron_Node *)n);
+    hmput(c->unknown_runs, n, (char)(runs ? 1 : 2));
+    return runs;
+}
+
+/* May a function value of an origin the code does not show change what the
+ * view `h` reads? A global, and what lies behind a pointer or a handle, it
+ * may: it was made somewhere that can name them. A local of this function
+ * it reaches when a lambda captured it or its address was taken. Not a
+ * parameter or the receiver, which the callers answer for (a clash), and
+ * not a view parameter. */
+static bool unknown_reaches(Structural *c, const Hold *h) {
+    if (h->kind != HOLD_VIEW || h->view_of == VIEW_OF_PARAM) return false;
+    if (header_view_of_list(c->decl, h)) return false;
+    const Place *p = &h->place;
+    /* An array of fixed size, or a bounded vector of elements that own
+     * nothing, outside every list: no change ends a view of it (view_hit). */
+    if ((h->view_of == VIEW_OF_FIXED || (h->view_of == VIEW_OF_BOUNDED && !h->owns)) &&
+        p->stored <= 0 && !(h->owns && has_element_step(p)))
+        return false;
+    if (place_is_global(p)) return true;
+    if (p->root_is_handle || p->root_is_rc || p->root_is_list_handle || p->through_shared)
+        return true;
+    if (!p->root || (p->root_name && strcmp(p->root_name, "self") == 0)) return false;
+    const Iron_Node *d = p->root->decl_node;
+    if (!d || d->kind == IRON_NODE_PARAM) return false;
+    /* A global of a library (library_global_symbol). */
+    if (d->kind != IRON_NODE_VAL_DECL && d->kind != IRON_NODE_VAR_DECL) return true;
+    return local_is_shared(c->decl, p->root);
+}
+
+#define UNKNOWN_HINT \
+    "read what is needed from the view before the call, or take the view again after it; a" \
+    " function that is named where it is given, or a lambda written there, is read for what it" \
+    " changes"
+
+/* `callee`: the function that runs the function value (NULL: the call at
+ * `at` does). `held_by`: the callee holds the view itself, and `hold` is
+ * what it was given a view of. */
+static void report_unknown(Structural *c, const Iron_Node *at, const Iron_Node *callee,
+                           const Hold *hold, bool held_by) {
+    if (c->collect || hmgeti(c->reported, at) >= 0) return;
+    hmput(c->reported, at, 1);
+    if (already_e0370(c, at)) return;
+    char name[160], who[200], msg[480];
+    place_text(&hold->place, name, sizeof(name));
+    if (callee) callee_text(callee, who, sizeof(who));
+    if (held_by && callee) {
+        snprintf(msg, sizeof(msg),
+                 "cannot call `%s` here: it runs a function value, which may change `%s`, while a "
+                 "view of `%s` that it holds is in use",
+                 who, name, name);
+        iron_borrow_violation_labeled(
+            c->fn, c->arena, c->diags, IRON_ERR_BORROW_STRUCTURAL, at->span, msg,
+            "what a function value read out of storage changes is not known", hold->span,
+            "this view is read after the function value ran",
+            "give it a view of a `copy()`, or let it read the view before it runs the function "
+            "value");
+        return;
+    }
+    const Iron_MethodDecl *block = callee && callee->kind == IRON_NODE_METHOD_DECL
+                                       ? (const Iron_MethodDecl *)callee : NULL;
+    if (block && (block->is_drop || block->is_copy))
+        snprintf(msg, sizeof(msg),
+                 "this value may be copied, replaced or ended here, which runs the `%s` block of "
+                 "`%s`: it runs a function value that may change `%s`, while a view of it is in use",
+                 block->is_copy ? "copy" : "drop", block->type_name ? block->type_name : "?", name);
+    else if (callee && is_call_node(at))
+        snprintf(msg, sizeof(msg),
+                 "cannot call `%s`, which runs a function value that may change `%s`, while a view "
+                 "of it is in use",
+                 who, name);
+    else if (is_call_node(at))
+        snprintf(msg, sizeof(msg),
+                 "cannot run a function value, which may change `%s`, while a view of it is in use",
+                 name);
+    else
+        snprintf(msg, sizeof(msg),
+                 "this value may be copied, replaced or ended here, which runs a `drop` or `copy` "
+                 "block that runs a function value: it may change `%s`, while a view of it is in "
+                 "use",
+                 name);
+    iron_borrow_violation_labeled(c->fn, c->arena, c->diags, IRON_ERR_BORROW_STRUCTURAL, at->span,
+                                  msg, "what a function value read out of storage changes is not known",
+                                  hold->span, VIEW_LABEL, UNKNOWN_HINT);
+}
+
+/* The view `h` is read after a function value of an origin the code does
+ * not show ran, at `at` (by `callee`, when the node is a call of a function
+ * the code names; `held_by`: as for report_unknown). In error when such a
+ * function may reach what the view reads; a clash of this function when
+ * its callers name that place. True when a report was made. */
+static bool unknown_held(Structural *c, const Iron_Node *at, const Iron_Node *callee,
+                         const Hold *h, Iron_Span span, const Iron_Node *holder, bool held_by) {
+    if (h->kind != HOLD_VIEW || header_view_of_list(c->decl, h)) return false;
+    if (unknown_reaches(c, h)) {
+        if (c->collect) return false;
+        report_unknown(c, at, callee, h, held_by);
+        return true;
+    }
+    Clash n;
+    memset(&n, 0, sizeof(n));
+    if (!c->collect || c->later > 0 || !place_effect(&h->place, c->decl, &n.hold)) return false;
+    n.hold.elem = h->elem;
+    n.kind = HOLD_VIEW;
+    n.span = span;
+    n.holder = holder;
+    n.view_of = h->view_of;
+    n.owns = h->owns;
+    n.runs = RUNS_UNKNOWN;
+    clash_put(c->collect, &n);
+    return false;
+}
+
+/* A call written in a lambda that runs at a time this walk does not follow
+ * (one that is kept, returned, or given to a function that keeps it), which
+ * runs a function the function was given or gives one to its callee: no
+ * caller of the function is asked what that function changes when the
+ * lambda runs, so it is a function value of an origin the code does not
+ * show there. */
+static bool later_runs_given(Structural *c, const Iron_Node *call) {
+    if (c->later == c->asked_later || !is_call_node(call)) return false;
+    Iron_Node **args;
+    int arg_count;
+    const Iron_Node *receiver = NULL;
+    call_args(call, &receiver, &args, &arg_count);
+    if (call->kind == IRON_NODE_CALL &&
+        fn_param_index(c->decl, ((const Iron_CallExpr *)call)->callee) >= 0)
+        return true;
+    for (int i = 0; i < arg_count; i++)
+        if (args[i] && fn_param_index(c->decl, args[i]) >= 0) return true;
+    return false;
+}
+
+/* The node `n` under the views that are held and those in `own`: when it
+ * runs a function value of an origin the code does not show, each of them
+ * is asked. True when a report was made. */
+static bool unknown_run(Structural *c, const Iron_Node *n, const Hold *own, int own_count) {
+    int held = (int)arrlen(c->holds);
+    bool view = false;
+    for (int k = 0; !view && k < own_count; k++) view = own[k].kind == HOLD_VIEW;
+    for (int k = held - 1; !view && k >= c->barrier; k--) view = c->holds[k].kind == HOLD_VIEW;
+    if (!view || !(runs_unknown(c, n) || later_runs_given(c, n))) return false;
+    const Iron_Node *callee = is_call_node(n) ? target_of(c->summaries, n) : NULL;
+    for (int k = held - 1 + own_count; k >= 0; k--) {
+        bool mine = k >= held;
+        if (!mine && k < c->barrier) break;
+        const Hold *h = mine ? &own[k - held] : &c->holds[k];
+        if (unknown_held(c, n, callee, h, h->span, c->decl, false)) return true;
+    }
+    return false;
+}
+
 /* The hold of the clash `k` of a callee, which is on its view parameter or
  * on a place under it, when that parameter is the view `given`: the view
  * itself, or the place under the list it is a view of (a loop over the
@@ -3144,6 +3746,14 @@ static bool clash_given(Structural *c, const Iron_Node *call, const Iron_Node *f
     const Clash *theirs = clashes_of(fn);
     for (int i = 0; i < (int)arrlen(theirs); i++) {
         const Clash *kf = &theirs[i];
+        if (kf->runs == RUNS_UNKNOWN && kf->hold.root == k->gives - 1) {
+            /* It reads the view after it ran a function value. */
+            Hold under;
+            if (hold_under_view(kf, h, &under) &&
+                unknown_held(c, call, fn, &under, kf->span, kf->holder, true))
+                return true;
+            continue;
+        }
         if (kf->runs || kf->hold.root != k->gives - 1 || kf->change.root != ROOT_GLOBAL) continue;
         Hold held;
         if (!hold_under_view(kf, h, &held)) continue;
@@ -3174,49 +3784,27 @@ static bool clash_given(Structural *c, const Iron_Node *call, const Iron_Node *f
     return false;
 }
 
-/* A clash that waits for a function (Clash.runs): the callee of `call`
- * reads the view `h` after it ran what it was given for a parameter. A
- * function given by name is compared here, by the globals it changes; this
- * function's own parameter handed on makes the clash this function's; a
- * lambda gets the hold where its body is walked (runs_holds). True when a
- * report was made. */
-static bool clash_runs(Structural *c, const Iron_Node *call, const Iron_Node *callee,
-                       const Clash *k, const Hold *h) {
-    Iron_Node **params, *body, **args;
-    int count, recv, arg_count;
-    const Iron_Node *receiver;
-    decl_params(callee, &params, &count, &recv, &body);
-    call_args(call, &receiver, &args, &arg_count);
-    int at = k->runs - 1 - recv;
-    if (at < 0 || at >= arg_count || count - recv != arg_count || !args[at]) return false;
-    const Iron_Node *arg = args[at];
+/* The function `fn`, named where it is given, runs while the view `h` is
+ * held and read afterwards: by `runner`, which was given both (Clash.runs),
+ * or by a function value the view is given to or is live across (`runner`
+ * NULL). What `fn` changes of a global, by itself or through an interface,
+ * is compared with the view or made a clash of this function; a function
+ * value of an origin the code does not show that it runs is asked as one
+ * run here. `span`, `holder`: where the view is held. True when a report
+ * was made. */
+static bool function_changes_held(Structural *c, const Iron_Node *call, const Iron_Node *fn,
+                                  const Iron_Node *runner, const Hold *h, Iron_Span span,
+                                  const Iron_Node *holder) {
     bool handed = c->collect && c->later == 0;
-    int mine = fn_param_index(c->decl, arg);
-    if (mine >= 0) {
-        Effect hold;
-        if (!handed || !place_effect(&h->place, c->decl, &hold)) return false;
-        hold.is_table = h->is_table;
-        hold.elem = h->elem;
-        Clash n;
-        memset(&n, 0, sizeof(n));
-        n.hold = hold;
-        n.kind = h->kind;
-        n.span = k->span;
-        n.holder = k->holder;
-        n.fixed = h->fixed;
-        n.view_of = h->view_of;
-        n.owns = h->owns;
-        n.runs = mine + 1;
-        n.gives = k->gives;
-        clash_put(c->collect, &n);
-        return false;
-    }
-    const Iron_Node *fn = iron_borrow_function_value(arg);
-    if (!fn || fn->kind != IRON_NODE_FUNC_DECL || !((const Iron_FuncDecl *)fn)->body) return false;
-    if (k->gives) return clash_given(c, call, fn, k, h);
-    const Effect *effects = effects_of(fn);
-    for (int i = 0; i < (int)arrlen(effects); i++) {
-        const Effect *e = &effects[i];
+    if (iron_borrow_operand_function_runs_unknown(c->summaries, fn) &&
+        unknown_held(c, call, runner ? runner : fn, h, span, holder, runner != NULL))
+        return true;
+    /* What the function changes, and for the view what it changes through
+     * an interface. */
+    const Effect *own_effects = effects_of(fn), *routed = routed_of(fn);
+    int own_count = (int)arrlen(own_effects);
+    for (int i = 0; i < own_count + (int)arrlen(routed); i++) {
+        const Effect *e = i < own_count ? &own_effects[i] : &routed[i - own_count];
         Place place;
         bool table;
         if (e->root != ROOT_GLOBAL || !effect_place(e, call, fn, &place, &table)) continue;
@@ -3239,9 +3827,67 @@ static bool clash_runs(Structural *c, const Iron_Node *call, const Iron_Node *ca
         change.text = e->text;
         change.is_table = table;
         change.cause = e->cause;
-        clash_add(c, &hold, h, k->span, k->holder, &change);
+        clash_add(c, &hold, h, span, holder, &change);
     }
     return false;
+}
+
+/* A clash that waits for a function (Clash.runs): the callee of `call`
+ * reads the view `h` after it ran what it was given for a parameter. A
+ * function given by name is compared here, by the globals it changes; this
+ * function's own parameter handed on makes the clash this function's; a
+ * lambda gets the hold where its body is walked (runs_holds). True when a
+ * report was made. */
+static bool clash_runs(Structural *c, const Iron_Node *call, const Iron_Node *callee,
+                       const Clash *k, const Hold *h) {
+    Iron_Node **params, *body, **args;
+    int count, recv, arg_count;
+    const Iron_Node *receiver;
+    decl_params(callee, &params, &count, &recv, &body);
+    call_args(call, &receiver, &args, &arg_count);
+    int at = k->runs - 1 - recv;
+    if (at < 0 || at >= arg_count || count - recv != arg_count || !args[at]) return false;
+    const Iron_Node *arg = args[at];
+    bool handed = c->collect && c->later == 0;
+    int mine = fn_param_index(c->decl, arg);
+    if (mine >= 0) {
+        Effect hold;
+        /* In a lambda that runs later: no caller is asked what the
+         * function changes (later_runs_given). */
+        if (c->later > c->asked_later)
+            return unknown_held(c, call, callee, h, k->span, k->holder, true);
+        if (!handed || !place_effect(&h->place, c->decl, &hold)) return false;
+        hold.is_table = h->is_table;
+        hold.elem = h->elem;
+        Clash n;
+        memset(&n, 0, sizeof(n));
+        n.hold = hold;
+        n.kind = h->kind;
+        n.span = k->span;
+        n.holder = k->holder;
+        n.fixed = h->fixed;
+        n.view_of = h->view_of;
+        n.owns = h->owns;
+        n.runs = mine + 1;
+        n.gives = k->gives;
+        clash_put(c->collect, &n);
+        return false;
+    }
+    const Iron_Node *fn = iron_borrow_function_value(arg);
+    if (!fn) {
+        /* A function value read out of storage: what it changes, and what
+         * it does with a view it is given, is not known. */
+        const Iron_Type *at_type = expr_type(arg);
+        if (!at_type || at_type->kind != IRON_TYPE_FUNC) return false;
+        return unknown_held(c, call, callee, h, k->span, k->holder, true);
+    }
+    /* A parameter of a lambda (the function's own were asked above): no
+     * call names what the lambda is given. */
+    if (fn->kind == IRON_NODE_PARAM)
+        return unknown_held(c, call, callee, h, k->span, k->holder, true);
+    if (fn->kind != IRON_NODE_FUNC_DECL || !((const Iron_FuncDecl *)fn)->body) return false;
+    if (k->gives) return clash_given(c, call, fn, k, h);
+    return function_changes_held(c, call, fn, callee, h, k->span, k->holder);
 }
 
 /* The views the argument `arg` of a call may be when it has no one name
@@ -3306,12 +3952,43 @@ static void lambda_view_params(Structural *c, const Iron_Node *call, const Iron_
     }
 }
 
+/* A clash of the callee that reads a view after it ran a function value
+ * (RUNS_UNKNOWN), where the receiver or the argument the view is under is
+ * a handle read out of a field or an element: the place has no name here
+ * (effect_place), and whatever else holds the handle reaches the object,
+ * a function value among it. True when a report was made. */
+static bool unknown_behind_handle(Structural *c, const Iron_Node *call, const Iron_Node *callee,
+                                  const Clash *k) {
+    if (c->collect || k->kind != HOLD_VIEW || k->view_of == VIEW_OF_PARAM) return false;
+    Iron_Node **args;
+    int arg_count;
+    const Iron_Node *receiver = NULL;
+    call_args(call, &receiver, &args, &arg_count);
+    const Iron_Node *arg = k->hold.root == ROOT_SELF ? receiver
+                                                      : clash_root_argument(k, call, callee);
+    if (arg && arg->kind == IRON_NODE_UNARY &&
+        ((const Iron_UnaryExpr *)arg)->op == (Iron_OpKind)IRON_OP_IMPLICIT_ADDRESS)
+        arg = ((const Iron_UnaryExpr *)arg)->operand;
+    Hold h;
+    memset(&h, 0, sizeof(h));
+    if (!arg || !is_handle(expr_type(arg)) || !place_of(arg, &h.place) || h.place.depth == 0)
+        return false;
+    for (int i = 0; i < k->hold.depth && h.place.depth < PLACE_MAX; i++)
+        h.place.path[h.place.depth++] = k->hold.path[i];
+    h.place.through_shared = true;
+    h.view_of = k->view_of;
+    h.owns = k->owns;
+    clash_hold_as(k, &h);
+    return unknown_held(c, call, callee, &h, k->span, k->holder, true);
+}
+
 /* One clash of the callee of `call` whose hold is `h` here. True when a
  * report was made. */
 static bool clash_placed(Structural *c, const Iron_Node *call, const Iron_Node *callee,
                          const Clash *k, Hold *h) {
     Place changed_place;
     bool table;
+    if (k->runs == RUNS_UNKNOWN) return unknown_held(c, call, callee, h, k->span, k->holder, true);
     if (k->runs) return clash_runs(c, call, callee, k, h);
     if (!effect_place(&k->change, call, callee, &changed_place, &table)) return false;
     if (!h->fixed && k->kind == HOLD_FOR && held_view_of_fixed(k, call, callee)) {
@@ -3367,7 +4044,11 @@ static bool call_clashes(Structural *c, const Iron_Node *call, const Iron_Node *
         const Clash *k = &theirs[i];
         Hold h;
         if (!c->view_pass) {
-            if (clash_hold(k, call, callee, &h) && clash_placed(c, call, callee, k, &h)) return true;
+            if (clash_hold(k, call, callee, &h)) {
+                if (clash_placed(c, call, callee, k, &h)) return true;
+            } else if (k->runs == RUNS_UNKNOWN && unknown_behind_handle(c, call, callee, k)) {
+                return true;
+            }
             continue;
         }
         const Hold *may_be = views_given_for(c, clash_root_argument(k, call, callee));
@@ -3584,6 +4265,9 @@ static bool view_hold_may_change(Structural *c, Iron_Node *n, const Hold *h) {
             if (blocks[b] == c->decl || !effect_decl(blocks[b])) continue;
             const Effect *effects = effects_of(blocks[b]);
             for (int i = 0; !far && i < (int)arrlen(effects); i++) far = effect_is_far(&effects[i]);
+            effects = routed_of(blocks[b]);
+            for (int i = 0; !far && i < (int)arrlen(effects); i++) far = effect_is_far(&effects[i]);
+            if (!far) far = iron_borrow_operand_function_runs_unknown(c->summaries, blocks[b]);
         }
         arrfree(blocks);
         if (far) return true;
@@ -3604,6 +4288,13 @@ static bool view_hold_may_change(Structural *c, Iron_Node *n, const Hold *h) {
         c->barrier = barrier;
         if (c->probe_hit) return true;
     }
+    /* A function value of an origin the code does not show is run: the
+     * second walk says whether it reaches what the view reads. */
+    if (runs_unknown(c, n)) {
+        Effect a;
+        if (unknown_reaches(c, h)) return true;
+        if (c->collect && c->later == 0 && place_effect(&h->place, c->decl, &a)) return true;
+    }
     if (!call) return false;
     if (n->kind == IRON_NODE_CALL && ((const Iron_CallExpr *)n)->desugared) return false;
     Iron_Node **args;
@@ -3616,21 +4307,28 @@ static bool view_hold_may_change(Structural *c, Iron_Node *n, const Hold *h) {
         return true;
     /* A function this function was given, run here or handed to a callee:
      * what it changes the callers know (Clash.runs). */
-    if (c->collect && c->later == 0) {
+    {
         Effect a;
         bool given = n->kind == IRON_NODE_CALL &&
                      fn_param_index(c->decl, ((const Iron_CallExpr *)n)->callee) >= 0;
         for (int i = 0; !given && i < arg_count; i++)
             given = args[i] && fn_param_index(c->decl, args[i]) >= 0;
-        if (given && place_effect(&h->place, c->decl, &a)) return true;
+        if (given && c->collect && place_effect(&h->place, c->decl, &a)) return true;
+        /* In a lambda that runs later no caller is asked (the second walk
+         * knows where the call is written: later_runs_given). */
+        if (given && unknown_reaches(c, h)) return true;
     }
     const Iron_Node *callee = target_of(c->summaries, n);
     if (!callee) return iron_borrow_field_call(c->summaries, n) != NULL;
     const Iron_BorrowSummary *s = iron_borrow_summary_of(c->summaries, callee);
     if (s && s->calls_field) return true;
-    const Effect *effects = effects_of(callee);
-    for (int i = 0; i < (int)arrlen(effects); i++) {
-        const Effect *e = &effects[i];
+    /* What the callee changes, and what it changes through an interface
+     * (for a call through one, the callee is the signature and that is what
+     * its implementations change). */
+    const Effect *own_effects = effects_of(callee), *routed = routed_of(callee);
+    int own_count = (int)arrlen(own_effects);
+    for (int i = 0; i < own_count + (int)arrlen(routed); i++) {
+        const Effect *e = i < own_count ? &own_effects[i] : &routed[i - own_count];
         if (e->root == ROOT_SHARED) {
             if (h->elem && h->place.root_is_rc && iron_type_equals(h->elem, e->elem)) return true;
             continue;
@@ -3669,6 +4367,14 @@ static void view_is_live(void *ctx, Iron_Node *n, Iron_Node *origin) {
     if (made) arrfree(may_be);
 }
 
+/* A call of a function value: one this function was given, or one read out
+ * of storage (`h.after()`, `fs[i]()`, a `var`). No body is read for it
+ * where it is called. Not a lambda bound to a `val` or a function a `val`
+ * names, which are read. */
+static bool is_value_call(Structural *c, const Iron_Node *call) {
+    return value_call_in(c->summaries, call);
+}
+
 /* The operand `operand` of `n` may be the view taken at `origin`. Kept for
  * an argument that has no one name (a `var` view that is assigned), which
  * the first walk could not place for the clashes of the callee, and for
@@ -3677,8 +4383,9 @@ static void view_is_given(void *ctx, Iron_Node *n, Iron_Node *operand, Iron_Node
     Structural *c = (Structural *)ctx;
     if (!is_call_node(n)) return;
     Hold named;
-    bool to_given = c->collect && n->kind == IRON_NODE_CALL &&
-                    fn_param_index(c->decl, ((const Iron_CallExpr *)n)->callee) >= 0;
+    /* (Also a view given to a function value read out of storage, and one
+     * given beside a function: start_call, #2376.) */
+    bool to_given = is_value_call(c, n);
     int count;
     bool made;
     const Hold *may_be = view_holds_of(c, origin, &count, &made);
@@ -3710,9 +4417,6 @@ static void views_live_at(Structural *c, const Iron_Node *n, Hold **holds) {
     }
 }
 
-#define VIEW_LABEL "the view is taken here and read after the call"
-#define VIEW_HINT \
-    "read what is needed from the view before the call, or take the view again after it"
 
 /* What a change does to the source of a held view, for a message: `does`
  * (`adds to or removes from list `gs``) and `of`, what the view is of (`it`
@@ -4474,6 +5178,58 @@ static bool effect_hits(const Effect *e, const Place *place, bool table, const H
     return same_place(place, &h->place) && h->is_table == table;
 }
 
+/* What `callee` changes through a method called through an interface
+ * (routed_of), as the call `call` makes it here, compared with the views
+ * that are held and with those in `own`. A loop or a pointer to an element
+ * is not asked: a list that changes under one stops the program at its pin,
+ * and no rule before this one read what an implementation does. With
+ * `only_far` the callee is a function given by name, which someone else
+ * calls: only what it changes away from its parameters counts. True when a
+ * report was made. */
+static bool routed_changes(Structural *c, const Iron_Node *call, const Iron_Node *callee,
+                           bool only_far, const Hold *own, int own_count) {
+    int held = (int)arrlen(c->holds);
+    bool view = false;
+    for (int k = 0; !view && k < own_count; k++) view = own[k].kind == HOLD_VIEW;
+    for (int k = held - 1; !view && k >= c->barrier; k--) view = c->holds[k].kind == HOLD_VIEW;
+    if (!view) return false;
+    const Effect *routed = routed_of(callee);
+    for (int i = 0; i < (int)arrlen(routed); i++) {
+        const Effect *e = &routed[i];
+        Place place;
+        bool table;
+        if (only_far && !effect_is_far(e)) continue;
+        if (e->root == ROOT_SHARED) {
+            for (int k = held - 1 + own_count; k >= 0; k--) {
+                bool mine = k >= held;
+                if (!mine && k < c->barrier) break;
+                const Hold *h = mine ? &own[k - held] : &c->holds[k];
+                if (h->kind != HOLD_VIEW || !h->elem || !h->place.root_is_rc ||
+                    !iron_type_equals(h->elem, e->elem))
+                    continue;
+                report_call(c, call, callee, e, h, NULL);
+                return true;
+            }
+            continue;
+        }
+        if (!effect_place(e, call, callee, &place, &table)) continue;
+        if (c->collect && !e->handle) {
+            c->views_only = true;
+            note_clashes(c, &place, e, table, e->cause, own, own_count);
+            c->views_only = false;
+        }
+        for (int k = held - 1 + own_count; k >= 0; k--) {
+            bool mine = k >= held;
+            if (!mine && k < c->barrier) break;
+            const Hold *h = mine ? &own[k - held] : &c->holds[k];
+            if (h->kind != HOLD_VIEW || !view_hit(e, &place, table, h)) continue;
+            report_call(c, call, callee, e, h, &place);
+            return true;
+        }
+    }
+    return false;
+}
+
 /* What a called function does to a list it can reach: its body, and the
  * bodies of what it calls, are read for the lists they change (effects_of),
  * and each is placed in this function through the arguments of the call.
@@ -4489,6 +5245,7 @@ static bool call_restructures(Structural *c, const Iron_Node *call, const Hold *
      * by the first, but for a view argument with no one name.) */
     if (call_clashes(c, call, callee)) return true;
     if ((int)arrlen(c->holds) <= c->barrier && own_count == 0) return false;
+    if (routed_changes(c, call, callee, false, own, own_count)) return true;
     const Effect *effects = effects_of(callee);
     for (int i = 0; c->collect && i < (int)arrlen(effects); i++) {
         Place place;
@@ -4538,9 +5295,24 @@ static void block_changes(Structural *c, const Iron_Node *n) {
     iron_borrow_blocks_at(n, c->read_in_place, &blocks);
     for (int b = 0; b < (int)arrlen(blocks); b++) {
         if (blocks[b] == c->decl || !effect_decl(blocks[b])) continue;
-        const Effect *effects = effects_of(blocks[b]);
-        for (int i = 0; i < (int)arrlen(effects); i++) {
-            const Effect *e = &effects[i];
+        /* A block that runs a function value read out of storage. */
+        if (iron_borrow_operand_function_runs_unknown(c->summaries, blocks[b])) {
+            bool told = false;
+            for (int k = (int)arrlen(c->holds) - 1; !told && k >= c->barrier; k--)
+                told = unknown_held(c, n, blocks[b], &c->holds[k], c->holds[k].span, c->decl,
+                                    false);
+            if (told) {
+                arrfree(blocks);
+                return;
+            }
+        }
+        /* What the block changes, and for a view that is held what it
+         * changes through an interface (routed_of). */
+        const Effect *effects = effects_of(blocks[b]), *routed = routed_of(blocks[b]);
+        int direct = (int)arrlen(effects);
+        for (int i = 0; i < direct + (int)arrlen(routed); i++) {
+            bool views = i >= direct;
+            const Effect *e = views ? &routed[i - direct] : &effects[i];
             if (!effect_is_far(e)) continue;
             if (c->collect && e->root == ROOT_GLOBAL) {
                 Place place;
@@ -4551,10 +5323,13 @@ static void block_changes(Structural *c, const Iron_Node *n) {
                 place.depth = e->depth;
                 for (int d = 0; d < e->depth; d++) place.path[d] = e->path[d];
                 place.stored = e->stored;
+                c->views_only = views;
                 note_clashes(c, &place, e, e->is_table, e->cause, NULL, 0);
+                c->views_only = false;
             }
             for (int k = (int)arrlen(c->holds) - 1; k >= c->barrier; k--) {
                 const Hold *h = &c->holds[k];
+                if (views && h->kind != HOLD_VIEW) continue;
                 bool hit;
                 if (e->root == ROOT_SHARED) {
                     hit = !h->is_table && h->elem && h->place.root_is_rc &&
@@ -4615,7 +5390,20 @@ static void function_value_restructures(Structural *c, const Iron_Node *call, co
     call_args(call, &given_receiver, &given_args, &given_count);
     const Iron_Node *fn = iron_borrow_function_value(given_args[i]);
     if (!fn || fn->kind != IRON_NODE_FUNC_DECL || !((const Iron_FuncDecl *)fn)->body) return;
-    if (!param_called(c->summaries, decl, first + i)) return;
+    if (!param_called(c->summaries, decl, first + i)) {
+        /* The callee hands it to a function value, which may run it: the
+         * views that are held are compared with what it changes (#2376). */
+        if (!param_run_listed(decl, first + i)) return;
+        int held_count = (int)arrlen(c->holds);
+        for (int k = held_count - 1 + own_count; k >= 0; k--) {
+            bool mine = k >= held_count;
+            if (!mine && k < c->barrier) break;
+            Hold h = mine ? own[k - held_count] : c->holds[k];
+            if (h.kind == HOLD_VIEW && function_changes_held(c, call, fn, NULL, &h, h.span, c->decl))
+                return;
+        }
+        return;
+    }
     /* The lists the callee iterates while it calls it, besides the
      * elements the call borrows. */
     Hold *held = NULL;
@@ -4679,6 +5467,7 @@ static void function_value_restructures(Structural *c, const Iron_Node *call, co
     own = held;
     own_count = (int)arrlen(held);
     if ((int)arrlen(c->holds) <= c->barrier && own_count == 0) { arrfree(held); return; }
+    if (routed_changes(c, call, fn, true, own, own_count)) { arrfree(held); return; }
     const Effect *effects = effects_of(fn);
     for (int e = 0; e < (int)arrlen(effects); e++) {
         Place place;
@@ -4790,9 +5579,18 @@ static void run_bound(Structural *c, const Iron_Node *lambda, const Hold *given)
     int count = (int)arrlen(c->holds);
     for (int i = 0; i < (int)arrlen(given); i++) arrput(c->holds, given[i]);
     int all = (int)arrlen(c->holds);
-    /* With nothing held, the reading where the lambda is written said all. */
-    if (all > c->barrier &&
-        bound_enter(&c->bound, lambda, &c->holds[c->barrier],
+    /* With nothing held, the reading where the lambda is written said all,
+     * but for the clashes it hands on: that reading is of code that runs
+     * later, and a function this function was given that the body hands
+     * to a callee is run here (`val h = func() { apply(f) }`, `h()`:
+     * Clash.runs, #2376). */
+    bool hands_on = c->collect && c->later == 0;
+    /* Called in a lambda that runs later: the reading where it is written
+     * left the functions the function was given to this one
+     * (lambda_called_only), and here no caller is asked. */
+    bool unasked = c->later > c->asked_later && lambda_called_only(c->decl, lambda);
+    if ((all > c->barrier || hands_on || unasked) &&
+        bound_enter(&c->bound, lambda, all > c->barrier ? &c->holds[c->barrier] : NULL,
                     (size_t)(all - c->barrier) * sizeof(Hold))) {
         c->lambda_depth++;
         Iron_Visitor v = { c, walk_visit, walk_leave };
@@ -4847,7 +5645,8 @@ static void start_call(Structural *c, Iron_Node *call) {
             element_lists(c, place, &h, &elements);
         }
     }
-    call_restructures(c, call, elements, (int)arrlen(elements));
+    if (!call_restructures(c, call, elements, (int)arrlen(elements)))
+        unknown_run(c, call, elements, (int)arrlen(elements));
     if (call->kind == IRON_NODE_CONSTRUCT && !arrlen(elements) &&
         (int)arrlen(c->holds) <= c->barrier && !c->collect) {
         /* `T(...)` with nothing held: the lambdas it is given are met as
@@ -4900,7 +5699,9 @@ static void start_call(Structural *c, Iron_Node *call) {
                 : args[i];
             int mine = given ? fn_param_index(c->decl, given) : -1;
             if (mine < 0) continue;
-            if (i >= 0 && (!runner || !param_called(c->summaries, runner, first + i))) continue;
+            if (i >= 0 && (!runner || (!param_called(c->summaries, runner, first + i) &&
+                                       !param_run_listed(runner, first + i))))
+                continue;
             for (int k = 0; k < (int)arrlen(elements); k++) {
                 Clash n;
                 memset(&n, 0, sizeof(n));
@@ -4922,6 +5723,17 @@ static void start_call(Structural *c, Iron_Node *call) {
     /* The same walk: a view this call gives to a function the function was
      * given (`g(v)`). What `g` does with it its clashes say, to the caller
      * that knows `g` (Clash.gives). */
+    /* (In a lambda that runs later no caller is asked: the view is given
+     * to a function value of an origin the code does not show.) */
+    if (c->view_pass && c->later > c->asked_later && call->kind == IRON_NODE_CALL &&
+        fn_param_index(c->decl, ((const Iron_CallExpr *)call)->callee) >= 0) {
+        bool told = false;
+        for (int i = 0; !told && i < arg_count; i++) {
+            const Hold *may_be = views_given_for(c, args[i]);
+            for (int g = 0; !told && g < (int)arrlen(may_be); g++)
+                told = unknown_held(c, call, NULL, &may_be[g], may_be[g].span, c->decl, false);
+        }
+    }
     int to_mine = c->view_pass && c->collect && c->later == 0 && call->kind == IRON_NODE_CALL
                       ? fn_param_index(c->decl, ((const Iron_CallExpr *)call)->callee) : -1;
     for (int i = 0; to_mine >= 0 && i < arg_count; i++) {
@@ -4940,6 +5752,82 @@ static void start_call(Structural *c, Iron_Node *call) {
             n.gives = i + 1;
             clash_put(c->collect, &n);
         }
+    }
+
+    /* The same walk: a call of a function value (one this function was
+     * given, one read out of storage). It has no body to read, so the views
+     * that are read after the call, and the views the call gives it, are
+     * taken to be read after every function it is given beside them has
+     * run, as an argument is read when a call returns after the closures
+     * given beside it (#2376). */
+    if (c->view_pass && is_value_call(c, call)) {
+        Hold *held = NULL;
+        int live = 0;
+        for (int k = 0; k < (int)arrlen(elements); k++)
+            if (elements[k].kind == HOLD_VIEW) { arrput(held, elements[k]); live++; }
+        for (int i = 0; i < arg_count; i++) {
+            const Hold *may_be = views_given_for(c, args[i]);
+            for (int g = 0; g < (int)arrlen(may_be); g++) {
+                Hold h = may_be[g];
+                h.lambda_depth = c->lambda_depth;
+                arrput(held, h);
+            }
+        }
+        bool reported = hmgeti(c->reported, (const Iron_Node *)call) >= 0;
+        /* A view given to a function value read out of storage, or beside
+         * one: what it does before it reads the view is not known. (The
+         * views live across the call were asked above, unknown_run.) */
+        for (int k = live; !reported && k < (int)arrlen(held) && runs_unknown(c, call); k++)
+            reported = unknown_held(c, call, NULL, &held[k], held[k].span, c->decl, false);
+        for (int i = 0; arrlen(held) > 0 && i < arg_count; i++) {
+            const Iron_Node *a = args[i];
+            const Iron_Type *at = a ? expr_type(a) : NULL;
+            const Iron_Node *lambda = a ? lambda_given(a) : NULL;
+            if (lambda) {
+                Hold *given = NULL;
+                Iron_Node *body = ((Iron_LambdaExpr *)lambda)->body;
+                for (int k = 0; k < (int)arrlen(held); k++)
+                    if (body && root_is_stable(&held[k].place, body)) arrput(given, held[k]);
+                if (lambda != a) {
+                    run_bound(c, lambda, given);
+                    arrfree(given);
+                    continue;
+                }
+                ptrdiff_t before = hmgeti(c->inline_lambdas, lambda);
+                if (before >= 0) arrfree(c->inline_lambdas[before].value);
+                hmput(c->inline_lambdas, lambda, given);
+                continue;
+            }
+            if (!at || at->kind != IRON_TYPE_FUNC) continue;
+            int mine = fn_param_index(c->decl, a);
+            if (mine >= 0) {
+                /* In a lambda that runs later no caller is asked. */
+                for (int k = live; c->later > c->asked_later && !reported && k < (int)arrlen(held);
+                     k++)
+                    reported = unknown_held(c, call, NULL, &held[k], held[k].span, c->decl, false);
+                /* What it changes the callers know (Clash.runs). */
+                for (int k = 0; c->collect && c->later == 0 && k < (int)arrlen(held); k++) {
+                    Clash n;
+                    memset(&n, 0, sizeof(n));
+                    if (!place_effect(&held[k].place, c->decl, &n.hold)) continue;
+                    n.hold.elem = held[k].elem;
+                    n.kind = HOLD_VIEW;
+                    n.span = held[k].span;
+                    n.holder = c->decl;
+                    n.view_of = held[k].view_of;
+                    n.owns = held[k].owns;
+                    n.runs = mine + 1;
+                    clash_put(c->collect, &n);
+                }
+                continue;
+            }
+            const Iron_Node *fn = iron_borrow_function_value(a);
+            if (!fn || fn->kind != IRON_NODE_FUNC_DECL || !((const Iron_FuncDecl *)fn)->body)
+                continue;
+            for (int k = 0; !reported && k < (int)arrlen(held); k++)
+                reported = function_changes_held(c, call, fn, NULL, &held[k], held[k].span, c->decl);
+        }
+        arrfree(held);
     }
 
     /* A method of a global interface variable, given a lambda it calls. */
@@ -4968,7 +5856,27 @@ static void start_call(Structural *c, Iron_Node *call) {
         if (!lambda) continue;
         /* Only a call the callee can reach runs the function while the
          * hold is live. */
-        if (!param_called(c->summaries, runner, first + i)) continue;
+        if (!param_called(c->summaries, runner, first + i)) {
+            /* The callee hands it to a function value, which may run it:
+             * the views that are read after the call are held in its body
+             * (the second walk, #2376). */
+            if (!c->view_pass || !param_run_listed(runner, first + i)) continue;
+            Hold *views = NULL;
+            Iron_Node *lbody = ((Iron_LambdaExpr *)lambda)->body;
+            for (int k = 0; k < (int)arrlen(elements); k++)
+                if (elements[k].kind == HOLD_VIEW && lbody &&
+                    root_is_stable(&elements[k].place, lbody))
+                    arrput(views, elements[k]);
+            if (lambda != args[i]) {
+                run_bound(c, lambda, views);
+                arrfree(views);
+                continue;
+            }
+            ptrdiff_t prior = hmgeti(c->inline_lambdas, lambda);
+            if (prior >= 0) arrfree(c->inline_lambdas[prior].value);
+            hmput(c->inline_lambdas, lambda, views);
+            continue;
+        }
         Hold *given = NULL;
         Iron_Node *body = ((Iron_LambdaExpr *)lambda)->body;
         for (int k = 0; k < (int)arrlen(elements); k++)
@@ -5228,6 +6136,7 @@ static bool walk_visit(Iron_Visitor *v, Iron_Node *n) {
             } else {
                 /* It runs at a time this pass does not follow. */
                 c->barrier = (int)arrlen(c->holds);
+                if (c->later == c->asked_later && lambda_called_only(c->decl, n)) c->asked_later++;
                 c->later++;
             }
             c->lambda_depth++;
@@ -5265,8 +6174,10 @@ static void walk_leave(Iron_Visitor *v, Iron_Node *n) {
         c->barrier = arrpop(c->saved);
         arrsetlen(c->holds, count);
         c->lambda_depth--;
-        if (n->kind == IRON_NODE_SPAWN || hmgeti(c->inline_lambdas, (const Iron_Node *)n) < 0)
+        if (n->kind == IRON_NODE_SPAWN || hmgeti(c->inline_lambdas, (const Iron_Node *)n) < 0) {
+            if (n->kind == IRON_NODE_LAMBDA && c->asked_later == c->later) c->asked_later--;
             c->later--;
+        }
     }
     if (!c->view_pass && hmgeti(c->for_bodies, (const Iron_Node *)n) >= 0 && arrlen(c->holds) > 0)
         (void)arrpop(c->holds);
@@ -5352,6 +6263,7 @@ static void structural_free(Structural *c) {
     for (int i = 0; i < (int)hmlen(c->lambda_views); i++) arrfree(c->lambda_views[i].value);
     hmfree(c->lambda_views);
     hmfree(c->view_holds);
+    hmfree(c->unknown_runs);
     for (int i = 0; i < (int)arrlen(c->made_symbols); i++) free(c->made_symbols[i]);
     arrfree(c->made_symbols);
 }
@@ -5384,10 +6296,17 @@ static Clash *signature_clashes(const Iron_Node *sig) {
         const Clash *theirs = clashes_of(impls[i]);
         for (int k = 0; k < (int)arrlen(theirs); k++) {
             Clash m = theirs[k];
-            if (m.runs || m.gives) continue;
             bool named = true;
+            if (m.runs && m.runs != RUNS_UNKNOWN) {
+                /* The parameter whose function it runs, or gives the view
+                 * to, as the signature counts it (#2376). */
+                int at = m.runs - 1 - irecv + srecv;
+                if (m.runs - 1 < irecv || at >= scount) named = false;
+                m.runs = at + 1;
+            }
             int *roots[2] = { &m.hold.root, &m.change.root };
-            for (int r = 0; r < 2; r++) {
+            /* (A clash that waits for a function names no change.) */
+            for (int r = 0; r < (m.runs ? 1 : 2); r++) {
                 if (*roots[r] < 0) continue;            /* the receiver, a global */
                 int at = *roots[r] - irecv + srecv;
                 if (*roots[r] < irecv || at >= scount) named = false;

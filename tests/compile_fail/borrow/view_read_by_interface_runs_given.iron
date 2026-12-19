@@ -1,0 +1,21 @@
+-- B3 (#2376): a view read after a change the rule of #2228 did not follow:
+-- an implementation holds the view while it runs the function it is given, and the call through the interface names that function.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xs: [String] = [name(1), name(2)]
+func grow() {
+    for i in range(100) { xs.push(name(i)) }
+}
+interface Step { func each(f: func() -> Void) }
+object Walker impl Step {
+    var n: Int
+    init(n: Int) { self.n = n }
+    func each(f: func() -> Void) {
+        val v = xs.view()
+        f()
+        println(v[0].upper())
+    }
+}
+//iron:borrow
+func go(var s: Step) { s.each(grow) }
+func main() { var g = Walker(0)
+    go(g) }

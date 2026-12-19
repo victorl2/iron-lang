@@ -202,6 +202,12 @@ pf_borrow.BorrowGen) that returns the body of `scenario()`:
            that grows, a list in an element that is lost, a bounded
            vector that loses elements. See area_viewread.
 
+  viewroute `viewread` by the routes the rule of #2228 did not follow
+           (#2376): the change is made by a method called through an
+           interface, by a function value read out of storage, or by a
+           function given beside the view to a function the reader was
+           given. See area_viewread.
+
   elemunpinned a loop over an array of fixed size or a bounded vector
            (as a global, in a global object, in an element of a list) whose
            elements are released by a method called through an interface, a
@@ -3669,7 +3675,7 @@ def area_elemroute(g):
     return b
 
 
-def area_viewread(g):
+def area_viewread(g, routes=False):
     """A view read after a function that was called changed what it is a
     view of (#2228). A view pins and retains nothing; the always-on check
     (E0370) sees a change that names the source, and the checker holds the
@@ -3709,7 +3715,27 @@ def area_viewread(g):
     (the twin of the source is changed), `retake` (the view is taken again
     after the call), `inplace` (an element or an array of fixed size is
     given another value where it sits, the list around the inner list
-    grows, the bounded vector is added to: nothing the view reads moves)."""
+    grows, the bounded vector is added to: nothing the view reads moves).
+
+    With `routes` (the area `viewroute`, #2376) the change is made by a
+    route that has no one body to read where the call is written. `route`:
+      - a method called through an interface, where the view is held
+        (`iface`), in a callee (`iface_callee`), or in an implementation of
+        a second interface (`iface_outer`);
+      - a function value of an origin the code does not show: read out of
+        a field (`fnfield`), out of a list (`fnelem`), out of a `var`
+        (`fnvar`), run by a callee (`fn_callee`) or by a function that is
+        given by name (`fn_named`), or one the view is given to
+        (`field_view`);
+      - a function given beside the view to a function the reader was
+        given: `value_named` and `value_lambda` (the view is live across
+        `run(f)`), `given_fn` (`g(v, vrwork)`), and `bound` (a closure bound
+        to a `val` hands the function it was given to the reader).
+    The interface routes and the functions given by name are exact: every
+    near miss is accepted. What a function value read out of storage
+    changes is not known, so with one the twin and the change in place are
+    rejected as well, and run clean (`g.stale_only`); so is a view given to
+    one that reads it before the change only."""
     g.family = 'elemwrite'
     src = g.pick('list', 'list', 'nums', 'field', 'text', 'text', 'infixed', 'intext', 'inlong',
                  'inner', 'bounded')
@@ -3717,6 +3743,12 @@ def area_viewread(g):
     vk = g.pick('val', 'val', 'var2', 'slice', 'param', 'loop')
     via = g.pick('callee', 'callee', 'callee2', 'method', 'closure', 'given', 'init', 'init_runs',
                  'stmt', 'beside')
+    route = None
+    if routes:
+        route = g.pick('iface', 'iface', 'iface_callee', 'iface_outer', 'fnfield', 'fnfield',
+                       'fnelem', 'fnvar', 'fn_callee', 'fn_named', 'field_view', 'value_named',
+                       'value_lambda', 'given_fn', 'bound')
+        via = 'beside' if route == 'given_fn' else 'callee'
 
     top(g, 'func vrname(i: Int) -> String {\n'
            '    return "name number {i} long enough for the heap"\n}')
@@ -3803,6 +3835,24 @@ def area_viewread(g):
         # the variable of a loop over a view is a copy of the element: the
         # rule of #2204 holds that one
         vk = 'val'
+    if route == 'given_fn' and via != 'beside':
+        route = 'iface'
+    if route == 'field_view':
+        # the view is given to the function value, which is the reader
+        if near == 'retake':
+            route = 'fnfield'
+        else:
+            vk = 'param'
+    if route in ('value_named', 'value_lambda', 'bound') and vk in ('param', 'loop'):
+        # the view is taken in the function that is given the function
+        vk = 'val'
+    if route in ('fnfield', 'fnelem', 'fnvar', 'fn_callee', 'fn_named') and vk == 'loop' and \
+            src in ('list', 'nums', 'field', 'inner'):
+        # a loop over a view of a growable list made in the loop header is
+        # the loop over the list (#2357): a function value read out of
+        # storage is held against it as against that loop, which is the
+        # rule of another area (the fixtures for_view_list_*_panics pin it)
+        vk = 'val'
     top(g, decl.replace('{R}', 'vrsrc'))
     top(g, decl.replace('{R}', 'vrtwin'))
     take = (of.replace('{R}', 'vrsrc') + ('.bytes()' if text else '.view()'))
@@ -3811,7 +3861,53 @@ def area_viewread(g):
     work = what.replace('{R}', 'vrtwin' if near == 'other' else 'vrsrc')
     top(g, 'func vrwork() {\n    ' + ind(work) + '\n}')
     setup = []
-    if via == 'callee':
+    hook = ('object VRHook {\n    var f: func() -> Void\n    init(f: func() -> Void) {\n'
+            '        self.f = f\n    }\n}')
+    step = ('interface VRStep {\n    func run() -> Void\n}\n'
+            'object VRSwap impl VRStep {\n    var n: Int\n    init() {\n        self.n = 1\n    }\n'
+            '    func run() -> Void {\n        self.n += 1\n        vrwork()\n    }\n}')
+    if route in ('iface', 'iface_callee', 'iface_outer'):
+        top(g, step)
+        if route == 'iface':
+            setup = ['var vrs: VRStep = VRSwap()']
+            call = 'vrs.run()'
+        elif route == 'iface_callee':
+            top(g, 'func vrrelay(var s: VRStep) {\n    s.run()\n}')
+            setup = ['var vrs: VRStep = VRSwap()']
+            call = 'vrrelay(vrs)'
+        else:
+            top(g, 'interface VROuter {\n    func go() -> Void\n}\n'
+                   'object VRRunner impl VROuter {\n    var s: VRStep\n    init() {\n'
+                   '        self.s = VRSwap()\n    }\n    func go() -> Void {\n'
+                   '        self.s.run()\n    }\n}')
+            setup = ['var vro: VROuter = VRRunner()']
+            call = 'vro.go()'
+    elif route in ('fnfield', 'fn_callee'):
+        top(g, hook)
+        setup = ['val vrh = VRHook(vrwork)']
+        call = 'vrh.f()'
+        if route == 'fn_callee':
+            top(g, 'func vrfire(h: VRHook) {\n    h.f()\n}')
+            call = 'vrfire(vrh)'
+    elif route == 'fnelem':
+        setup = ['val vrfs: [func() -> Void] = [vrwork]']
+        call = 'vrfs[0]()'
+    elif route == 'fnvar':
+        setup = ['var vrf = vrwork']
+        call = 'vrf()'
+    elif route == 'fn_named':
+        top(g, hook)
+        top(g, 'func vrnamed() {\n    val h = VRHook(vrwork)\n    h.f()\n}')
+        call = 'vrrun(vrnamed)'
+    elif route == 'field_view':
+        call = 'vrwork()'
+    elif route == 'value_named':
+        call = 'run(vrwork)'
+    elif route == 'value_lambda':
+        call = 'run(func() {\n    vrwork()\n})'
+    elif route == 'bound':
+        call = 'f()'
+    elif via == 'callee':
         call = 'vrwork()'
     elif via == 'callee2':
         top(g, 'func vrwork2() {\n    vrwork()\n}')
@@ -3857,13 +3953,27 @@ def area_viewread(g):
             b.line(call)
             b.line(read(v))
 
-    g.tag('viewread', src, change, vk, via, near or 'breaks')
+    if route:
+        g.tag('viewroute', route, src, change, vk, near or 'breaks')
+    else:
+        g.tag('viewread', src, change, vk, via, near or 'breaks')
     b = Body()
     if vk == 'param':
         inner = Body()
         use(inner, 'v')
         vt = 'Bytes' if text else f'View[{elem}]'
-        if via == 'beside':
+        if route == 'given_fn':
+            top(g, f'func vrread(v: {vt}, f: func() -> Void) {{\n' + '\n'.join(inner.lines) + '\n}')
+            top(g, f'func vrcallit(g: func({vt}, func() -> Void) -> Void, v: {vt}) {{\n'
+                   '    g(v, vrwork)\n}')
+            b.line(f'vrcallit(vrread, {take})')
+        elif route == 'field_view':
+            top(g, f'func vrread(v: {vt}) {{\n' + '\n'.join(inner.lines) + '\n}')
+            top(g, f'object VRShow {{\n    var cb: func({vt}) -> Void\n'
+                   f'    init(f: func({vt}) -> Void) {{\n        self.cb = f\n    }}\n}}')
+            b.line('val vrsh = VRShow(vrread)')
+            b.line(f'vrsh.cb({take})')
+        elif via == 'beside':
             top(g, f'func vrread(v: {vt}, f: func() -> Void) {{\n' + '\n'.join(inner.lines) + '\n}')
             b.line(f'vrread({take}, vrwork)')
         else:
@@ -3889,22 +3999,52 @@ def area_viewread(g):
             b.line(f'vw = {take}')
             b.close()
         use(b, 'vw')
+    if route in ('value_named', 'value_lambda', 'bound'):
+        # the statements so far are those of a function that is given a
+        # function, and the body of the program calls it
+        if route == 'bound':
+            top(g, 'func vrhost(f: func() -> Void) {\n' + '\n'.join(b.lines) + '\n}')
+            top(g, 'func vrtop(f: func() -> Void) {\n    val h = func() {\n        vrhost(f)\n'
+                   '    }\n    h()\n}')
+            b = Body()
+            b.line('vrtop(vrwork)')
+        else:
+            top(g, 'func vrhost(run: func(func() -> Void) -> Void) {\n' + '\n'.join(b.lines)
+                   + '\n}')
+            b = Body()
+            b.line('vrhost(vrrun)')
     b.line('println("done")')
     g.safe = near is not None
+    # A function value read out of storage may change anything it can
+    # reach: the twin and a change in place are rejected with it, and a
+    # view that is given to one or beside a function is taken to be read
+    # after the change. Those programs run clean.
+    coarse = (route in ('fnfield', 'fnelem', 'fnvar', 'fn_callee', 'fn_named', 'field_view')
+              and near in ('other', 'inplace')) or \
+             (route in ('given_fn', 'field_view') and near == 'before')
+    if coarse:
+        g.safe = False
     g.must = False
     g.expect = 'safe' if g.safe else 'checker'
     g.view_loop = False
     # `clear()` leaves the slots of a list and of a bounded vector zeroed:
     # the view reads an element that is no longer in the list, which is an
     # empty string and no freed memory. Rejected all the same.
-    g.stale_only = src in ('list', 'bounded') and change == 'clear' and not g.safe
+    g.stale_only = (src in ('list', 'bounded') and change == 'clear' and not g.safe) or coarse
     # A `for` over a view of a growable list made in the loop header is the
     # loop over the list (#2367): every build counts the changes of the list
     # and stops the loop at the next round ("list changed while"), so the
     # break is rejected (E0377) and its run stops before it reads freed
     # memory. The other sources have no such count and are read freed.
-    g.loop_stops = vk == 'loop' and src in ('list', 'nums', 'field', 'inner') and not g.safe
+    g.loop_stops = vk == 'loop' and src in ('list', 'nums', 'field', 'inner') and not g.safe \
+        and not coarse
     return b
+
+
+def area_viewroute(g):
+    """`viewread` by the routes the rule of #2228 did not follow (#2376):
+    see area_viewread."""
+    return area_viewread(g, routes=True)
 
 
 def area_elemunpinned(g):
@@ -8110,6 +8250,7 @@ OWN['elemunpinned'] = area_elemunpinned
 OWN['paramcheck'] = area_paramcheck
 OWN['ifacepay'] = area_ifacepay
 OWN['viewread'] = area_viewread
+OWN['viewroute'] = area_viewroute
 OWN['viewwrite'] = area_viewwrite
 OWN['undermethod'] = area_undermethod
 
