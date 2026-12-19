@@ -10018,6 +10018,11 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                     ctx->current_func->value_table[named[k]]->round_at = round;
             struct RoundOpen open = { round, for_base_depth - 1, (int)arrlen(ctx->loops) };
             arrput(ctx->rounds_open, open);
+            /* Before the first statement as well: a round that never reads
+             * its variable keeps nothing, and the code it runs may replace
+             * the element (#2382: the guard of an element with a `drop`
+             * block would stop a round that reads nothing of it). */
+            if (round_body->stmt_count > 0) round_offer_end(ctx, round_body->stmts[0]->span);
             for (int i = 0; i < round_body->stmt_count; i++) {
                 if (!ctx->current_block) break; /* dead code after return */
                 lower_stmt(ctx, round_body->stmts[i]);

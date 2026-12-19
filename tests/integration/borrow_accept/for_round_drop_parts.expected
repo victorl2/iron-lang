@@ -35,6 +35,11 @@ again
   NAME NUMBER 20 LONG ENOUGH FOR THE HEAP
   NAME NUMBER 20 LONG ENOUGH FOR THE HEAP
 drop name number 20 long enough for the heap
+never read
+drop name number 30 long enough for the heap
+drop name number 21 long enough for the heap
+drop name number 22 long enough for the heap
+  5 rounds, name number 404 long enough for the heap
 other parts
 drop name number 100 long enough for the heap
   NAME NUMBER 0 LONG ENOUGH FOR THE HEAP NAME NUMBER 80 LONG ENOUGH FOR THE HEAP 1
@@ -49,6 +54,6 @@ drop name number 201 long enough for the heap
 drop name number 91 long enough for the heap
 drop name number 81 long enough for the heap
 drop name number 1 long enough for the heap
-drop name number 30 long enough for the heap
+drop name number 20 long enough for the heap
 drop name number 21 long enough for the heap
 drop name number 22 long enough for the heap
