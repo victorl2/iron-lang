@@ -228,8 +228,13 @@ corrupt memory silently.
    `IRON_LIBRARY_UNLOAD_FAILED`, which also means closed): of two closes
    at once only one gets it, so the handler is released once. Never close
    from one of the library's callbacks: the unload would remove the code
-   the callback returns into. A thread inside a guarded call is refused
-   (`IRON_LIBRARY_IN_CALL`) instead of waiting for itself.
+   the callback returns into. Set a thread-local flag while your handler
+   runs and refuse close while it is set, and refuse it too when
+   `iron_library_in_call()` answers true, both before the finalise call,
+   which cannot be undone. Run your open and close functions one at a
+   time under a lock of your own, which callbacks never take: the
+   handler and the library's initialise and finalise calls belong
+   together.
 <!-- /unreleased -->
 <!-- released:
 6. **Open the door before the library starts and close it before the DLL

@@ -1763,8 +1763,14 @@ bool iron_thread_adopt(void);
  *   callbacks use only after close answered OK or UNLOAD_FAILED.
  * - The loader exists on Windows (LoadLibraryW of the UTF-8 path, with its
  *   search order). Elsewhere open answers IRON_LIBRARY_UNSUPPORTED.
+ * - iron_library_in_call answers whether the calling thread is inside a
+ *   guarded call of any library: an adapter asks it before the library's
+ *   finalise call, which cannot be undone when close then refuses.
  * - iron_library_error is the text of the last failed open or close; read
- *   it on the thread that got the failure, before the next open or close. */
+ *   it on the thread that got the failure. It is reliable when the
+ *   adapter does not open or close one library on two threads at once,
+ *   which it should not do anyway: its own state around the library (a
+ *   registered handler) needs the same order. */
 typedef struct { _Alignas(16) unsigned char opaque[512]; } Iron_Library;
 typedef struct { const char *name; void *slot; } Iron_LibraryExport;
 /* `variable` is the function pointer variable that receives the export; a
@@ -1789,6 +1795,7 @@ int  iron_library_open(Iron_Library *lib, const char *utf8_path,
                        const Iron_LibraryExport *exports, size_t count);
 const char *iron_library_error(const Iron_Library *lib);
 bool iron_library_enter(Iron_Library *lib);
+bool iron_library_in_call(void);
 void iron_library_leave(Iron_Library *lib);
 int  iron_library_close(Iron_Library *lib);
 

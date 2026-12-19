@@ -37,7 +37,7 @@ typedef struct {
 __declspec(dllimport) int WINAPI K32GetProcessMemoryInfo(HANDLE process, ProcessMemory *out, uint32_t size);
 
 enum { OPEN_OK = 0, OPEN_NO_LIBRARY = 1, OPEN_NO_EXPORT = 2, OPEN_REFUSED = 3, OPEN_TWICE = 4,
-       OPEN_BAD_PATH = 5 };
+       OPEN_BAD_PATH = 5, OPEN_IN_CALLBACK = 6 };
 
 /* The Iron handler: threadsafe func(Int, Int, Int, Int, Int, Float, String, Int) -> Void
  * (kind, thread, sequence, a, b, price, text, tick). An Iron function value
@@ -52,6 +52,20 @@ typedef void (*Handler)(void *env, int64_t kind, int64_t thread, int64_t sequenc
 static Iron_Library g_library;
 static int call_begin(void) { return iron_library_enter(&g_library); }
 static void call_end(void) { iron_library_leave(&g_library); }
+/* sbOpen and sbClose run one at a time: the handler, g_active and the
+ * library's own initialise and finalise calls belong together. Callbacks
+ * never take this lock (they are refused first), so holding it across
+ * SbFinalize, which waits for callbacks, cannot deadlock. */
+static iron_once_t g_lifecycle_once = IRON_ONCE_INIT;
+static iron_mutex_t g_lifecycle;
+static void lifecycle_init(void) { iron_mutex_init(&g_lifecycle); }
+static void lifecycle_lock(void) {
+    iron_once(&g_lifecycle_once, lifecycle_init);
+    iron_mutex_lock(&g_lifecycle);
+}
+static void lifecycle_unlock(void) { iron_mutex_unlock(&g_lifecycle); }
+/* Set while this thread runs the Iron handler inside a callback. */
+static _Thread_local int t_in_callback;
 static SbInitializeFn g_initialize;
 static SbSubscribeFn g_subscribe;
 static SbSetLabelFn g_set_label;
@@ -116,7 +130,9 @@ static void deliver(int64_t kind, int64_t thread, int64_t sequence, int64_t a, i
     if (!iron_string_from_utf16(&s, text, units))       /* s is the empty string then */
         __atomic_fetch_add(&g_convert_failed, 1, __ATOMIC_RELAXED);
     Handler fn = (Handler)(void *)g_handler.fn;
+    t_in_callback++;
     fn(g_handler.env, kind, thread, sequence, a, b, price, s, tick);
+    t_in_callback--;
     iron_string_release(&s);
     __atomic_fetch_add(&g_delivered, 1, __ATOMIC_RELAXED);
 }
@@ -154,8 +170,8 @@ static void SB_CALL on_status(SbSource source, int32_t code, int64_t sequence) {
     deliver(source.kind, source.thread, sequence, code, 0, 0.0, NULL, 0, ticks());
 }
 
-int64_t sbOpen(const char *path, Iron_Closure handler, int64_t threads, int64_t rate,
-               int64_t text_every, int64_t heartbeat_ms) {
+static int64_t open_locked(const char *path, Iron_Closure handler, int64_t threads, int64_t rate,
+                           int64_t text_every, int64_t heartbeat_ms) {
     switch (iron_library_open(&g_library, path, g_exports, sizeof g_exports / sizeof g_exports[0])) {
     case IRON_LIBRARY_OK: break;
     case IRON_LIBRARY_ALREADY_OPEN: return OPEN_TWICE;   /* the first open's error text is left alone */
@@ -177,7 +193,7 @@ int64_t sbOpen(const char *path, Iron_Closure handler, int64_t threads, int64_t 
     /* The library is open for guarded calls once iron_library_open
      * returned: callbacks begin before SbInitialize returns, and a
      * callback may call the library. */
-    int32_t rc = 0;
+    int32_t rc = SB_ERR_STATE;
     if (call_begin()) {
         rc = g_initialize(&callbacks, &config);
         call_end();
@@ -194,6 +210,15 @@ int64_t sbOpen(const char *path, Iron_Closure handler, int64_t threads, int64_t 
     return OPEN_OK;
 }
 
+int64_t sbOpen(const char *path, Iron_Closure handler, int64_t threads, int64_t rate,
+               int64_t text_every, int64_t heartbeat_ms) {
+    if (t_in_callback || iron_library_in_call()) return OPEN_IN_CALLBACK;
+    lifecycle_lock();
+    int64_t rc = open_locked(path, handler, threads, rate, text_every, heartbeat_ms);
+    lifecycle_unlock();
+    return rc;
+}
+
 const char *sbLastError(void) { return g_error; }
 
 /* SbFinalize joins the library's threads; callbacks keep arriving, and are
@@ -202,7 +227,7 @@ const char *sbLastError(void) { return g_error; }
  * failed. The guard is held across SbFinalize: it is a count, not a lock,
  * so a callback that calls the library meanwhile is not blocked, and a
  * second close on another thread cannot unload under it. */
-int64_t sbClose(void) {
+static int64_t close_locked(void) {
     if (!call_begin()) return SB_ERR_STATE;
     int32_t rc = g_finalize(&g_stats);
     call_end();
@@ -214,6 +239,17 @@ int64_t sbClose(void) {
     g_handler.env = NULL;
     g_handler.fn = NULL;
     return closed == IRON_LIBRARY_OK ? SB_OK : 1;
+}
+
+/* From a callback, or from inside any guarded call, close is refused
+ * before SbFinalize: the unload would remove the code the callback
+ * returns into, and a finalise that close then refused cannot be undone. */
+int64_t sbClose(void) {
+    if (t_in_callback || iron_library_in_call()) return SB_ERR_IN_CALLBACK;
+    lifecycle_lock();
+    int64_t rc = close_locked();
+    lifecycle_unlock();
+    return rc;
 }
 
 int64_t sbSubscribe(const char *symbol) {

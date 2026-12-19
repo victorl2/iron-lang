@@ -1625,6 +1625,8 @@ void iron_library_leave(Iron_Library *lib) {
     library_exit(l);
 }
 
+bool iron_library_in_call(void) { return t_library_calls != 0; }
+
 const char *iron_library_error(const Iron_Library *lib) {
     return ((const struct iron_library *)(const void *)lib->opaque)->error;
 }
@@ -1634,13 +1636,24 @@ static void library_null_slots(const Iron_LibraryExport *exports, size_t count) 
     for (size_t i = 0; i < count; i++) memcpy(exports[i].slot, &none, sizeof none);
 }
 
-/* Appends to error[] at *n, keeping room for the terminator; true while it fits. */
+/* Appends to error[] at *n, keeping `reserve` bytes and the terminator
+ * free; true while it fits. */
 static bool library_append(struct iron_library *l, size_t *n, size_t reserve, const char *text) {
     size_t len = strlen(text);
     if (*n + len + reserve >= sizeof l->error) return false;
     memcpy(l->error + *n, text, len + 1);
     *n += len;
     return true;
+}
+/* The first missing name is always shown, cut short with "..." when it
+ * does not fit whole. */
+static void library_append_cut(struct iron_library *l, size_t *n, size_t reserve, const char *text) {
+    if (library_append(l, n, reserve, text)) return;
+    size_t room = sizeof l->error - 1 - reserve - *n;
+    if (room <= 3) return;
+    memcpy(l->error + *n, text, room - 3);
+    memcpy(l->error + *n + room - 3, "...", 4);
+    *n += room;
 }
 
 int iron_library_open(Iron_Library *lib, const char *utf8_path,
@@ -1684,7 +1697,7 @@ int iron_library_open(Iron_Library *lib, const char *utf8_path,
     unsigned long missing_code = 0;
     for (size_t i = 0; i < count; i++) {
         unsigned long c = 0;
-        found[i] = library_os_symbol(module, exports[i].name, &c);
+        found[i] = exports[i].name ? library_os_symbol(module, exports[i].name, &c) : NULL;
         if (!found[i]) {
             if (!missing) { first_missing = i; missing_code = c; }
             missing++;
@@ -1701,8 +1714,9 @@ int iron_library_open(Iron_Library *lib, const char *utf8_path,
         size_t reserve = strlen(tail) + 32;
         for (size_t i = first_missing; i < count; i++) {
             if (found[i]) continue;
-            if (listed && !library_append(l, &n, reserve, ", ")) break;
-            if (!library_append(l, &n, reserve, exports[i].name)) break;
+            const char *name = exports[i].name ? exports[i].name : "(null)";
+            if (!listed) library_append_cut(l, &n, reserve, name);
+            else if (!library_append(l, &n, reserve, ", ") || !library_append(l, &n, reserve, name)) break;
             listed++;
         }
         if (listed < missing) {

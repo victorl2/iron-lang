@@ -145,6 +145,8 @@ func register(q: shared Channel[shared Event], p: Plan) -> Int {
             if kind == 0 and thread == 0 and seq == 50 {
                 -- Not legal here: the library must refuse it and say so.
                 assert(Broker.sendOrder(0, a, price, 1, "no") == -2, "order inside a callback")
+                -- The adapter refuses a close here, before the finalise call.
+                assert(Broker.close() == -2, "close inside a callback")
             }
             q.send(shared Event(kind, thread, seq, a, b, price, text, tick))
         }

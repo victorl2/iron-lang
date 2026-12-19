@@ -154,6 +154,31 @@ static void test_missing_exports(void) {
     CHECK(strlen(t) < 240);
     for (int i = 0; i < MANY; i++) CHECK(slots[i] == NULL);
     CHECK(!atomic_load(&fake_mapped));
+
+    /* A first missing name too long for the text is shown cut short, and
+     * the others are counted. */
+    static char longname[300];
+    memset(longname, 'L', sizeof longname - 1);
+    memcpy(longname, "Missing", 7);
+    static CallFn a, b;
+    static Iron_LibraryExport two[2];
+    two[0].name = longname; two[0].slot = &a;
+    two[1].name = "MissingToo"; two[1].slot = &b;
+    static Iron_Library lib2;
+    fake_missing[0] = "Missing*";
+    CHECK(iron_library_open(&lib2, "fake.dll", two, 2) == IRON_LIBRARY_NO_EXPORT);
+    fake_missing[0] = NULL;
+    t = iron_library_error(&lib2);
+    CHECK(strncmp(t, "the library has no exports MissingLLL", 37) == 0);
+    CHECK(strstr(t, "... and 1 more (Windows error 127)") != NULL);
+    CHECK(strlen(t) < 240);
+
+    /* A table entry without a name is missing, not a crash. */
+    static Iron_LibraryExport unnamed[1];
+    unnamed[0].name = NULL; unnamed[0].slot = &a;
+    CHECK(iron_library_open(&lib2, "fake.dll", unnamed, 1) == IRON_LIBRARY_NO_EXPORT);
+    CHECK(strcmp(iron_library_error(&lib2), "the library has no export (null) (Windows error 0)") == 0);
+    CHECK(!atomic_load(&fake_mapped));
 }
 
 static void test_open_twice(void) {
@@ -173,13 +198,16 @@ static void test_open_twice(void) {
 static void test_close_inside_call(void) {
     reset_fake();
     CHECK(open_lib() == IRON_LIBRARY_OK);
+    CHECK(!iron_library_in_call());
     CHECK(iron_library_enter(&g_lib));
+    CHECK(iron_library_in_call());
     CHECK(iron_library_enter(&g_lib));            /* nests */
     CHECK(iron_library_close(&g_lib) == IRON_LIBRARY_IN_CALL);
     CHECK(g_call(1) == 2);                        /* still open */
     iron_library_leave(&g_lib);
     CHECK(iron_library_close(&g_lib) == IRON_LIBRARY_IN_CALL);
     iron_library_leave(&g_lib);
+    CHECK(!iron_library_in_call());
     CHECK(iron_library_enter(&g_lib));
     iron_library_leave(&g_lib);
     CHECK(iron_library_close(&g_lib) == IRON_LIBRARY_OK);
