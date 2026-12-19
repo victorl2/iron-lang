@@ -758,6 +758,69 @@ OBJECT_FORMS = {
 VAR_DECLS = ('var', 'vobj', 'viface')
 
 
+# `--lent` (#2410): a `var` that holds an object holds a list or a map of
+# one entry instead, and the object is reached as what `get` lends of it:
+# `name.get(0)` of a map or a list, `name.get_unchecked(0)` of a list. The
+# object has a part that is never copied, so the collection lends it where
+# it is kept, and a method that changes it changes the collection: each
+# access is the access of the `var` it was. A write that has no form on a
+# lent value (a field assignment is E0389, a `var` argument needs a place,
+# a method of a part that shares nothing is E0235) is the method call.
+LENT_FORMS = {
+    'vo:method': ('{x}.bump()', 'eat({x}.peek())'),
+    'vo:field': ('{x}.bump()', 'eat({x}.n)'),
+    'vo:static': ('Tally.bump({x})', 'eat(Tally.peek({x}))'),
+    'vo:part': ('{x}.tick()', 'eat({x}.part.peek())'),
+    'vo:arg': ('{x}.bump()', 'eat(tally_look({x}))'),
+    'vo:iface': ('{x}.tick()', 'eat({x}.level())'),
+}
+LENT_KINDS = ('map', 'list', 'unchecked')
+
+
+def lent():
+    return os.environ.get('THREAD_FUZZ_LENT') == '1'
+
+
+# Set by render(): the program starts a task that the block which starts
+# it does not await. A list such a task captures is E0328 whatever the
+# task does with it, so every `var` of the program is a map.
+_LENT_MAPS_ONLY = [False]
+
+
+def _awaited_where_started(stmts):
+    for i, s in enumerate(stmts):
+        if s[0] in ('spawn', 'spawnr'):
+            at = next((k for k in range(i + 1, len(stmts))
+                       if stmts[k][0] == 'await' and stmts[k][1] == s[1]), None)
+            # a `continue` on the way leaves the turn before the await
+            if at is None or any(t[0] == 'continue' for t in _walk(stmts[i + 1:at])):
+                return False
+            if not _awaited_where_started(s[2]):
+                return False
+        elif s[0] in ('loop', 'if0', 'pfor') and not _awaited_where_started(s[1]):
+            return False
+    return True
+
+
+def lent_kind(name):
+    """How the `var` `name` holds its object in the `--lent` writing: by its
+    name, so that the declaration and every access agree and nothing is
+    drawn."""
+    if _LENT_MAPS_ONLY[0]:
+        return 'map'
+    return LENT_KINDS[sum(ord(ch) for ch in name) % len(LENT_KINDS)]
+
+
+def lent_value(name):
+    return f'{name}.get_unchecked(0)' if lent_kind(name) == 'unchecked' else f'{name}.get(0)'
+
+
+def _lent_decl(name, ty):
+    if lent_kind(name) == 'map':
+        return f'var {name} = {ty.lower()}_map()'
+    return f'var {name}: [{ty}] = [Tally()]'
+
+
 def is_var_form(form):
     return form in ('var', 'vlam') or form in OBJECT_FORMS
 
@@ -797,6 +860,9 @@ def _acc_lines(form, name, rw, uid, deep=False, takes=False, place=None):
     if place and not takes:
         write, read = PLACES[place]
         return [(write if w else read).format(x=PLACE_HANDLES[form].format(n=name))]
+    if form in OBJECT_FORMS and lent():
+        write, read = LENT_FORMS[form]
+        return [(write if w else read).format(x=lent_value(name))]
     if form in OBJECT_FORMS:
         write, read = OBJECT_FORMS[form]
         return [(write if w else read).format(n=name)]
@@ -1003,6 +1069,40 @@ def wrapped():
     return os.environ.get('THREAD_FUZZ_WRAPPED') == '1'
 
 
+# The `tally` helpers of the `--lent` writing: a `Tally` holds a part that
+# is never copied, so a list or a map of them lends its entries, and two
+# functions make the one-entry map.
+LENT_TALLY = HELPERS['tally'].replace('''interface Meter {''', '''nocopy object Seal {
+    var k: Int
+    init() {
+        self.k = 0
+    }
+}
+
+interface Meter {''').replace('''    var part: Part
+    init() {
+        self.n = 0
+''', '''    var part: Part
+    var seal: Seal
+    init() {
+        self.n = 0
+        self.seal = Seal()
+''') + '''
+func tally_map() -> Map[Int, Tally] {
+    var m: Map[Int, Tally] = Map()
+    m.put(0, Tally())
+    return m
+}
+
+func meter_map() -> Map[Int, Meter] {
+    var m: Map[Int, Meter] = Map()
+    m.put(0, Tally())
+    return m
+}
+'''
+assert LENT_TALLY.count('Seal') == 3
+
+
 def twins():
     return os.environ.get('THREAD_FUZZ_TWINS') == '1'
 
@@ -1041,6 +1141,8 @@ def _decl_line(how, name, of, handles=False):
         if kind == 'cvault':
             return f'val {name} = shared Vault[{ty}](Mutex[{ty}]({make.format(c=of)}))'
         return f'val {name} = {h}Channel[{ty}](8)'
+    if how in ('vobj', 'viface') and lent():
+        return _lent_decl(name, 'Tally' if how == 'vobj' else 'Meter')
     return {
         'new': f'val {name} = shared Cell(0)',
         'alias': f'val {name} = {of}',
@@ -1511,6 +1613,7 @@ def render(prog):
     """The program as Iron source, and the line of every statement (by
     identity of its tuple)."""
     takes = getattr(prog, 'takes', False)
+    _LENT_MAPS_ONLY[0] = lent() and not _awaited_where_started(prog.body)
     out = (TAKES_PRELUDE if takes else PRELUDE).split('\n')
     # (the `takes` writing has its own `Cell`, and no place of #2168)
     if not takes and any(s[0] == 'acc' and place_of(s) for s in _walk(prog.body)):
@@ -1560,7 +1663,7 @@ def render(prog):
             elif s[0] in ('loop', 'if0', 'pfor'):
                 yield from helpers(s[1])
     for h in sorted(set(helpers(prog.body))):
-        text = HELPERS[h]
+        text = LENT_TALLY if h == 'tally' and lent() else HELPERS[h]
         if prog.handles:
             # the parameter is the handle
             text = text.replace('(m: Mutex[', '(m: shared Mutex[').replace('(ch: Channel[',

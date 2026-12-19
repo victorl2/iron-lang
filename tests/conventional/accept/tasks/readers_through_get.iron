@@ -1,0 +1,51 @@
+// A task and the code that started it both read strategies that a map and
+// a list lend through get(). Nothing is changed while the task runs: the
+// strategies are fed before it starts, and the map and the list are
+// changed again after it is awaited.
+interface Strategy {
+    func on_bar(close: Int)
+    readonly func signal() -> Int
+}
+
+object Momentum impl Strategy {
+    var last: Int
+    var score: Int
+
+    init() {
+        self.last = 0
+        self.score = 0
+    }
+
+    func on_bar(close: Int) {
+        if close > self.last {
+            self.score += 1
+        }
+        self.last = close
+    }
+
+    readonly func signal() -> Int {
+        return self.score
+    }
+}
+
+func fed(closes: [Int]) -> Momentum {
+    var m = Momentum()
+    for close in closes {
+        m.on_bar(close)
+    }
+    return m
+}
+
+func main() {
+    var book = Map[String, Strategy]()
+    book.put("momentum", fed([3, 5, 4, 8]))
+    var bench: [Strategy] = [fed([2, 1, 6])]
+    val watcher = spawn("watcher") {
+        return book.get("momentum").signal() + bench.get(0).signal()
+    }
+    val here = book.get("momentum").signal() + bench.get_unchecked(0).signal()
+    val there = await watcher
+    book.put("late", fed([1, 2]))
+    bench.get(0).on_bar(9)
+    println("{here} {there} {book.get("late").signal()} {bench.get(0).signal()}")
+}
