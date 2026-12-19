@@ -76,6 +76,15 @@ LINE = re.compile(r'LEAKRUN iters=(\d+) early=(-?\d+) late=(-?\d+) made=(\d+) dr
 
 
 ENV = dict(os.environ)
+# The ml program is "ml on the CPU". On a machine with an NVIDIA driver the
+# compiler selects the CUDA package by itself, and the program is then
+# linked with libtorch_cuda.so, whose static initialiser loses 24 bytes
+# under valgrind (CachingHostAllocator.cpp): the run of all scenarios
+# failed, every scenario was run alone, each a few minutes of valgrind
+# loading the CUDA libraries, and the test stopped at its time limit
+# (#1780). A machine without the cpu package skips the program, as a
+# machine without any package does.
+ENV.setdefault('IRON_ML_BACKEND', 'cpu')
 
 
 def sh(cmd, timeout):
