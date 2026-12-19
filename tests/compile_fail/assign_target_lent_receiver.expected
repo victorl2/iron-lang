@@ -1,0 +1,1 @@
+error[E0235]: cannot call mutable method 'run' on what get() lends of immutable binding 'xs'

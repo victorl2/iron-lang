@@ -2651,7 +2651,13 @@ a value with a handle, a pointer, a view, a function or an interface
 value in it, or with a `nocopy` part: a method may write through the
 handle the copy holds (`l.lock().get().bump()`), and an interface value
 is lent, not copied. A method chain on any other fresh value
-(`Builder().add(1).build()`) is allowed.<!-- /unreleased -->
+(`Builder().add(1).build()`) is allowed. A value that `get` or
+`get_unchecked` lends (one with an interface value or a `nocopy` part in
+it, 6.8 and 9.10) is still in its collection, so a mutating method called
+on it, or on a part of it, needs a collection that can be changed, as
+`xs[i].run()` does: on a `val` list or map, on a parameter that is not
+`var` and on a field of `self` in a `readonly` method,
+`handlers.get(i).run()` is `E0235`.<!-- /unreleased -->
 <!-- unreleased -->A write of a
 `var` parameter is an assignment to it, to a field of it or to an element
 of it, a call on it or on a part of it that may change it (a method of a

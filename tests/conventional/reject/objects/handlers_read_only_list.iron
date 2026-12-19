@@ -1,0 +1,29 @@
+// expect: E0235
+// A function is given a list of handlers it does not declare `var` and
+// runs one through `get`. The handler keeps a total, so the call changes
+// an element of a list the function may only read.
+interface Handler {
+    func run(n: Int) -> Int
+}
+
+object Adder impl Handler {
+    var total: Int
+
+    init() {
+        self.total = 0
+    }
+
+    func run(n: Int) -> Int {
+        self.total += n
+        return self.total
+    }
+}
+
+func run_first(handlers: [Handler], n: Int) -> Int {
+    return handlers.get(0).run(n)
+}
+
+func main() {
+    var handlers: [Handler] = [Adder()]
+    println("{run_first(handlers, 2)} {run_first(handlers, 3)}")
+}
