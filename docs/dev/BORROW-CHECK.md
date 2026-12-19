@@ -5270,13 +5270,26 @@ the hold instead of the place:
   loop over such a list is the copy of a round (#2218) and is refreshed in
   the same way; its guard (`emit_lent_guard_element`) is now registered
   for every implementor, since none lies in the interface value.
-- Not closed: a reader that runs while the method is still running on the
-  element (a function value that captured the callee's parameter, called
-  from inside the method) reads the copy as it was when the method
-  started. The refresh is at the end of the call. A round has the same
-  window since #2218. Reading the element in its column instead would
-  need the pin of an element lent by address, which stops every `push`
-  under the call (#2310 took that stop away for a by-value element).
+- Not closed (#2573): a reader that runs while the method is still running
+  on the element reads the copy as it was when the method started, since
+  the refresh is at the end of the call. A closure cannot carry the copy
+  into the method (E0286 for a `nocopy` part), so the reader is the method
+  itself, or a function it calls, given the element as an argument:
+  `xs[0].close_then(xs[0])`. A round has the same window since #2218.
+  Reading the element in its column instead would need the pin of an
+  element lent by address, which stops every `push` under the call (#2310
+  took that stop away for a by-value element).
+- Not closed (#2572): an object of a concrete type given to a parameter of
+  such an interface is wrapped at the call, and the wrapping copies it
+  (`<I>_from_<T>`, into a cell the call frees). The callee reads that
+  copy. Pointing the cell at the object needs the keep of a place lent by
+  address, which the lowering decides.
+- Cost of #2391, measured with callgrind on a release build: a call that
+  is held costs about 250 instructions more where main wrote no hold for
+  the interface (an interface with no glue: the cell is pinned, the hold
+  and the guard are registered and taken back), and building a value
+  costs about 160 more (the allocation and the free of the cell). Program
+  in the pull request.
 - Cost, measured with callgrind on a release build (`--release`), one
   call of `read(l, f)` with a large variant of nine `Int` fields: see the
   pull request of #2088. It falls only on calls that are held and whose
