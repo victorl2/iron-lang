@@ -18,11 +18,16 @@ What runs, with the toolchain ironc pins:
    not compile.
 2. Each BAD_ macro of library.h and adapter.c breaks one thing (a width, a
    sign, an order, an integer where a float is, packing, a missing or an
-   extra field, a parameter, a result, a parameter count): each must be
-   an error of the C compiler that names what differs.
+   extra field, another record of the same size, a pointer to another
+   record, a number where a pointer is, a parameter, a result, a
+   parameter count), and so does packing left in force at the include
+   (`#pragma pack` without its pop, `-fpack-struct`): each must be an
+   error of the C compiler that names what differs.
 3. shapes.iron: declarations with no C form (a list, an interface value,
    an object holding a list or a fixed-size array) are written as
-   comments that say why. The text is compared with shapes_extern.h.
+   comments that say why, a record held by value by the record it points
+   to is written after it, and no parameter name reaches the C file. The
+   text is compared with shapes_extern.h.
 4. The option: a program with errors writes nothing and fails; an
    unchanged header keeps its modification time; it belongs to `check`;
    `iron check` takes it for a package; the standard library's own extern
@@ -55,6 +60,11 @@ BROKEN = [
     ("BAD_RESULT", "conflicting types for 'feedBump'"),
     ("BAD_COUNT", "conflicting types for 'feedBump'"),
     ("BAD_SCALAR", "conflicting types for 'feedName'"),
+    ("BAD_NESTED", "the field source of the C type FeedState is not a FeedSource"),
+    ("BAD_POINTEE", "the field last of the C type FeedState is not a pointer to FeedOrder"),
+    ("BAD_NOT_POINTER", "incompatible operand types ('double' and 'void *')"),
+    ("BAD_PACK_LEFT_ON", "this header is included while #pragma pack or -fpack-struct is in force"),
+    ("-fpack-struct=1", "this header is included while #pragma pack or -fpack-struct is in force"),
 ]
 
 failures = []
@@ -108,16 +118,17 @@ def main():
 
         # 2. Every difference is a C compile error that names it.
         for macro, message in BROKEN:
-            run = sh([*cc, f"-D{macro}", "-c", HERE / "adapter.c", "-o", "broken.o"], work)
+            option = macro if macro.startswith("-") else f"-D{macro}"
+            run = sh([*cc, option, "-c", HERE / "adapter.c", "-o", "broken.o"], work)
             if run.returncode == 0 or message not in run.stderr:
                 fail(f"{macro}: expected a C error with `{message}`", run)
 
         # 3. What has no C form is a comment, and the header still compiles.
         shapes = work / "shapes_extern.h"
         run = sh([ironc, "check", f"--extern-header={shapes}", HERE / "shapes.iron"], work)
-        note = "note: --extern-header: 6 declarations have no C form"
+        note = "note: --extern-header: 8 declarations have no C form"
         if run.returncode != 0 or note not in run.stderr:
-            fail("shapes.iron: expected the header and the note of 6 declarations", run)
+            fail("shapes.iron: expected the header and the note of 8 declarations", run)
         elif shapes.read_text(encoding="utf-8") != (HERE / "shapes_extern.h").read_text(encoding="utf-8"):
             diff = sh(["diff", "-u", HERE / "shapes_extern.h", shapes], work)
             fail("shapes.iron: the header differs from tests/integration/extern_header/shapes_extern.h", diff)
@@ -136,7 +147,7 @@ def main():
                            + "\nextern func feedMore(n: Int32) -> Int32\n", encoding="utf-8")
         run = sh([ironc, "check", f"--extern-header={header}", changed], work)
         if (run.returncode != 0 or header.stat().st_mtime == 1_000_000_000
-                or "int32_t feedMore(int32_t n);" not in header.read_text(encoding="utf-8")):
+                or "int32_t feedMore(int32_t _p0);" not in header.read_text(encoding="utf-8")):
             fail("a changed program did not rewrite the header", run)
 
         wrong = work / "wrong.iron"
@@ -150,6 +161,16 @@ def main():
                   HERE / "records.iron"], work)
         if run.returncode == 0 or "cannot write" not in run.stderr:
             fail("a header that cannot be written did not fail the check", run)
+        source = work / "source.iron"
+        shutil.copy(HERE / "records.iron", source)
+        run = sh([ironc, "check", f"--extern-header={source}", source], work)
+        if (run.returncode == 0 or "is an Iron source file" not in run.stderr
+                or source.read_text(encoding="utf-8") != (HERE / "records.iron").read_text(encoding="utf-8")):
+            fail("--extern-header naming an Iron source file wrote over it or passed", run)
+        cxx = sh([*cc[:1], "-x", "c++", "-I", work, "-I", HERE, "-I", ROOT / "src", "-fsyntax-only",
+                  "-include", "stdint.h", header], work)
+        if cxx.returncode == 0 or "this header is C (C11)" not in cxx.stderr:
+            fail("the header included in C++ does not say that it is C", cxx)
         for command, message in [
                 (["build", f"--extern-header={header}", HERE / "records.iron"],
                  "--extern-header belongs to the check command"),

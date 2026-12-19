@@ -43,20 +43,34 @@ typedef struct {
     int64_t id;
     double price;
 #endif
+#ifdef BAD_NESTED
+    struct { float thread, kind; } source;     /* the size of a FeedSource, not one */
+#else
     FeedSource source;
+#endif
     float ratio;
 #ifdef BAD_BOOL
     uint8_t live;
 #else
     bool live;
 #endif
+#ifdef BAD_NOT_POINTER
+    double user;
+#else
     void *user;
-#ifndef BAD_MISSING
+#endif
+#ifdef BAD_POINTEE
+    const FeedSource *last;
+#elif !defined(BAD_MISSING)
     const FeedOrder *last;
 #endif
 #ifdef BAD_EXTRA
     int64_t reserved;
 #endif
 } FeedState;
+
+#ifdef BAD_PACK_LEFT_ON
+#pragma pack(push, 1)                  /* a packed record follows, and the pop is forgotten */
+#endif
 
 #endif

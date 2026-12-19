@@ -355,7 +355,11 @@ The header holds, for the package's own code (the standard library's
   with the layout the compiled program gives the object, and asserts
   that the C type of the same name has the same size and alignment, and
   each field of the same name the same offset, the same size and the
-  same kind: signed, unsigned, floating or `bool`.
+  same kind: a scalar is signed, unsigned, floating or `bool` as the
+  Iron field is, a nested record is the C record of that name, a
+  `String` an `Iron_String`, a function an `Iron_Closure`, a pointer to
+  a mirrored object a pointer to the C record of that name (or a
+  `void *`), and any other pointer a pointer.
 
 <!-- doctest-skip: Declares a function of the adapter. tests/windows/broker/run.py builds and runs the full program. -->
 ```iron
@@ -395,12 +399,27 @@ Rules for the C side:
 - For a record that only the Iron program declares, write
   `typedef struct IronExtern_Name Name;` before the include. The header
   completes that struct, so the adapter uses the Iron layout itself.
-- A pointer is `Name *`, never `const Name *`, and a `String` parameter
-  is `const char *`: define the adapter's functions with exactly the
-  types of the prototypes.
+- A pointer parameter or result is `Name *`, never `const Name *`, and a
+  `String` parameter is `const char *`: define the adapter's functions
+  with exactly the types of the prototypes. The prototypes name no
+  parameter; the Iron declaration is in the comment above each.
 - `Int` is `int64_t`, which is `long long` on Windows and `long` on
   Linux. A library function declared with the other of the two has the
   same width and is still reported as a conflict there.
+- A field the library declares as a C `enum` is the integer type the
+  target's compiler gives the enum: `Int32` for 64-bit Windows. Where
+  the compiler makes it unsigned (clang and gcc on Linux, for an enum
+  without negative values) the same field needs `UInt32`.
+- Include the header where no packing is in force. After a
+  `#pragma pack(push, 1)` without its `pop`, or under `-fpack-struct`,
+  the header's own structs would be packed too and prove nothing, so it
+  refuses to compile there.
+- The header is C (C11). An adapter written in C++ keeps the functions
+  it gives Iron in a C file.
+
+Two things the assertions cannot see: a field the C record has where
+the Iron object has padding, and what a `void *` or a pointer to a
+scalar points to.
 
 What has no C form is written into the header as a comment that says
 why, and `check` prints how many there are:
@@ -410,15 +429,20 @@ why, and `check` prints how many there are:
   `[T; N]`, an optional, an interface value, an enum) gets no assertion.
   The header declares its name as a type C can only point to, so an
   adapter that declares a record of that name with fields gets a
-  conflict instead of a silent mismatch;
+  conflict instead of a silent mismatch. When the library has a type of
+  that name which Iron only passes around by pointer (a handle), define
+  `IRON_EXTERN_HAVE_Name` before the include and the header leaves the
+  name alone;
 - an `extern func` that takes or returns such an object by value, or a
   list, an interface value or another type without a C declaration, gets
-  no prototype.
+  no prototype. Neither does a second `extern func` that names a C
+  function already declared (`init_window` and `InitWindow`).
 
 `check` writes the header only for a program without errors, and leaves
 the file untouched when its text would not change, so a build that
 depends on it is not rerun. Write the header before compiling the
-adapter, as the first step of the build.
+adapter, as the first step of the build. It does not write over a file
+named `.iron`.
 <!-- /unreleased -->
 
 ## The application

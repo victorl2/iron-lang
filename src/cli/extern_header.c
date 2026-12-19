@@ -43,6 +43,10 @@ typedef struct {
      * layout is not asked of the C side. */
     bool                dry;
     Judged             *judged;
+    /* Records a pointer or a function type leads to. They are written
+     * after the record or the function that reaches them is complete: a
+     * record may hold by value the very record that points to it. */
+    const Iron_ObjectDecl **reached;
     IronExternHeaderStats stats;
 } Header;
 
@@ -134,6 +138,39 @@ static Record *record_of(Header *h, const Iron_ObjectDecl *od) {
 static RecordState visit_record(Header *h, const Iron_ObjectDecl *od, const char **why);
 static const char *record_reason(Header *h, const Iron_ObjectDecl *od);
 
+/* A user object C can name: not the library's, not generic. */
+static const Iron_ObjectDecl *user_object(const Header *h, const Iron_Type *t) {
+    if (!t || t->kind != IRON_TYPE_OBJECT || !t->object.decl || t->object.elem) return NULL;
+    const Iron_ObjectDecl *od = t->object.decl;
+    if (in_library(h, od->span) || !c_identifier(od->name) || od->generic_param_count > 0)
+        return NULL;
+    return od;
+}
+
+/* Notes the records `t` hands to C without making them part of a layout:
+ * behind a pointer, or in the signature of a function value. */
+static void reach(Header *h, const Iron_Type *t) {
+    if (!t || h->dry) return;
+    if (t->kind == IRON_TYPE_PTR && t->ptr.is_unchecked) {
+        reach(h, t->ptr.pointee);
+    } else if (t->kind == IRON_TYPE_FUNC) {
+        for (int i = 0; i < t->func.param_count; i++) reach(h, t->func.param_types[i]);
+        reach(h, t->func.return_type);
+    } else if (user_object(h, t)) {
+        arrput(h->reached, t->object.decl);
+    }
+}
+
+/* Writes every record noted by `reach`, and those they lead to. Called
+ * when no record is half written. */
+static void write_reached(Header *h) {
+    while (arrlen(h->reached) > 0) {
+        const Iron_ObjectDecl *od = arrpop(h->reached);
+        const char *ignored = NULL;
+        (void)visit_record(h, od, &ignored);
+    }
+}
+
 /* The C spelling of `t` at `at`, or NULL with `*why` set when the type has
  * no C declaration this header can write. `layout` asks for the spelling
  * inside the struct that stands for the Iron layout: a pointer is a
@@ -155,12 +192,10 @@ static const char *spell(Header *h, const Iron_Type *t, Position at, bool layout
     case IRON_TYPE_FUNC: {
         /* The value is an Iron_Closure whatever the signature; the records
          * the signature names are still handed to C. */
-        const char *ignored = NULL;
         if (h->dry) return "Iron_Closure";
         for (int i = 0; i < t->func.param_count; i++)
-            (void)spell(h, t->func.param_types[i], AT_VALUE, false, &ignored);
-        if (t->func.return_type && t->func.return_type->kind != IRON_TYPE_VOID)
-            (void)spell(h, t->func.return_type, AT_VALUE, false, &ignored);
+            reach(h, t->func.param_types[i]);
+        reach(h, t->func.return_type);
         h->needs_runtime = true;
         return "Iron_Closure";
     }
@@ -168,31 +203,30 @@ static const char *spell(Header *h, const Iron_Type *t, Position at, bool layout
         if (!t->ptr.is_unchecked) break;
         const Iron_Type *p = t->ptr.pointee;
         if (!p || p->kind == IRON_TYPE_VOID) return "void *";
-        if (p->kind == IRON_TYPE_OBJECT && p->object.decl && !p->object.elem &&
-            !in_library(h, p->object.decl->span) && c_identifier(p->object.decl->name) &&
-            p->object.decl->generic_param_count == 0) {
-            const char *ignored = NULL;
-            if (!h->dry) (void)visit_record(h, p->object.decl, &ignored);
+        if (user_object(h, p)) {
+            if (!h->dry) arrput(h->reached, p->object.decl);
             return layout ? "void *" : fmt(h, "%s *", p->object.decl->name);
         }
+        /* A pointer to a scalar, a String, a function value or another
+         * pointer. (An object is not visited at once through any of
+         * them: it waits in `reached`.) */
         const char *inner_why = NULL;
         const char *inner = spell(h, p, AT_VALUE, false, &inner_why);
         if (!inner) break;
         return layout ? "void *" : fmt(h, "%s *", inner);
     }
     case IRON_TYPE_OBJECT: {
-        const Iron_ObjectDecl *od = t->object.decl;
-        if (!od || t->object.elem || in_library(h, od->span) || !c_identifier(od->name) ||
-            od->generic_param_count > 0)
-            break;
-        const char *rec_why = NULL;
-        bool mirrored = h->dry ? !(rec_why = record_reason(h, od))
-                               : visit_record(h, od, &rec_why) == REC_MIRRORED;
-        if (!mirrored) {
-            *why = fmt(h, "the object %s has no C layout here (%s)", od->name,
-                       rec_why ? rec_why : "it holds itself");
+        const Iron_ObjectDecl *od = user_object(h, t);
+        if (!od) break;
+        const char *rec_why = record_reason(h, od);
+        if (rec_why) {
+            *why = fmt(h, "the object %s has no C layout here (%s)", od->name, rec_why);
             return NULL;
         }
+        /* By value: its struct comes before whatever holds it. (It
+         * cannot be half written here: an object does not hold itself by
+         * value, and what a pointer leads to waits in `reached`.) */
+        if (!h->dry) (void)visit_record(h, od, &rec_why);
         return layout ? fmt(h, "struct IronExtern_%s", od->name) : od->name;
     }
     default:
@@ -254,14 +288,34 @@ static RecordState visit_record(Header *h, const Iron_ObjectDecl *od, const char
     Iron_StrBuf asserts = iron_strbuf_create(256);
     for (int i = 0; !reason && i < od->field_count; i++) {
         const Iron_Field *f = (const Iron_Field *)od->fields[i];
+        const Iron_Type *ft = f->resolved_type;
         const char *field_why = NULL;
-        const char *c = spell(h, f->resolved_type, AT_VALUE, true, &field_why);
-        const char *kind = NULL;
-        (void)scalar_c(f->resolved_type, &kind);
-        if (!c) c = "?";
+        const char *c = spell(h, ft, AT_VALUE, true, &field_why);
+        if (!c) {
+            /* record_reason accepted the field: this is not reached. */
+            reason = fmt(h, "the field `%s`: %s", f->name, field_why ? field_why : "?");
+            break;
+        }
         iron_strbuf_appendf(&body, "    %s%s%s;\n", c, c[strlen(c) - 1] == '*' ? "" : " ", f->name);
-        iron_strbuf_appendf(&asserts, "IRON_EXTERN_FIELD(%s, %s, IRON_EXTERN_%s);\n",
-                            od->name, f->name, kind ? kind : "ANY");
+        const char *kind = NULL;
+        (void)scalar_c(ft, &kind);
+        /* (An object without a C layout is declared by this header,
+         * possibly further down: its name is not used here.) */
+        const Iron_ObjectDecl *pointee = ft->kind == IRON_TYPE_PTR ? user_object(h, ft->ptr.pointee) : NULL;
+        if (pointee && record_reason(h, pointee)) pointee = NULL;
+        if (kind)
+            iron_strbuf_appendf(&asserts, "IRON_EXTERN_FIELD(%s, %s, IRON_EXTERN_%s);\n",
+                                od->name, f->name, kind);
+        else if (pointee)
+            iron_strbuf_appendf(&asserts, "IRON_EXTERN_FIELD_TO(%s, %s, %s);\n",
+                                od->name, f->name, pointee->name);
+        else if (ft->kind == IRON_TYPE_PTR)
+            iron_strbuf_appendf(&asserts, "IRON_EXTERN_FIELD_POINTER(%s, %s);\n", od->name, f->name);
+        else
+            /* A record, a String or a function value: the C field has
+             * that very type. */
+            iron_strbuf_appendf(&asserts, "IRON_EXTERN_FIELD_OF(%s, %s, %s);\n", od->name, f->name,
+                                user_object(h, ft) ? ft->object.decl->name : c);
     }
 
     /* (The records the fields hold were added while this one waited.) */
@@ -271,9 +325,13 @@ static RecordState visit_record(Header *h, const Iron_ObjectDecl *od, const char
         rec->why = reason;
         iron_strbuf_appendf(&h->types,
             "\n/* object %s: no layout is asserted, because %s.\n"
-            " * C code may hold a pointer to it and nothing more. */\n"
-            "typedef struct IronExternOpaque_%s %s;\n",
-            od->name, reason, od->name, od->name);
+            " * C code may hold a pointer to it and nothing more. When the C side\n"
+            " * declares a type of this name itself, define IRON_EXTERN_HAVE_%s\n"
+            " * before this file is included: nothing then checks that type. */\n"
+            "#ifndef IRON_EXTERN_HAVE_%s\n"
+            "typedef struct IronExternOpaque_%s %s;\n"
+            "#endif\n",
+            od->name, reason, od->name, od->name, od->name, od->name);
         h->stats.unchecked++;
     } else {
         rec->state = REC_MIRRORED;
@@ -289,22 +347,25 @@ static RecordState visit_record(Header *h, const Iron_ObjectDecl *od, const char
     return rec->state;
 }
 
-/* A parameter keeps its Iron name when C can use it and no type of the
- * header has it. */
-static const char *param_name(Header *h, const Iron_FuncDecl *fd, int i) {
-    const Iron_Param *p = (const Iron_Param *)fd->params[i];
-    const char *name = p ? p->name : NULL;
-    bool usable = c_identifier(name);
-    for (int r = 0; usable && r < (int)arrlen(h->records); r++)
-        if (strcmp(h->records[r].decl->name, name) == 0) usable = false;
-    for (int j = 0; usable && j < i; j++) {
-        const Iron_Param *q = (const Iron_Param *)fd->params[j];
-        if (q && q->name && strcmp(q->name, name) == 0) usable = false;
+/* The declaration as Iron writes it, for the comment above the prototype.
+ * (The prototype itself names no parameter: an Iron name may be a macro
+ * or a type in the C file, `unix`, `NULL`, `near`.) */
+static const char *iron_signature(Header *h, const Iron_FuncDecl *fd) {
+    Iron_StrBuf sb = iron_strbuf_create(128);
+    iron_strbuf_appendf(&sb, "extern func %s(", fd->name);
+    for (int i = 0; i < fd->param_count; i++) {
+        const Iron_Param *p = (const Iron_Param *)fd->params[i];
+        const Iron_Type *pt = fd->resolved_param_types ? fd->resolved_param_types[i] : NULL;
+        iron_strbuf_appendf(&sb, "%s%s%s: %s", i ? ", " : "", p && p->is_var ? "var " : "",
+                            p && p->name ? p->name : "?", type_text(h, pt));
     }
-    if (usable) return name;
-    char buf[32];
-    snprintf(buf, sizeof(buf), "_p%d", i);
-    return fmt(h, "%s", buf);
+    iron_strbuf_appendf(&sb, ")");
+    const Iron_Type *rt = fd->resolved_return_type;
+    if (rt && rt->kind != IRON_TYPE_VOID) iron_strbuf_appendf(&sb, " -> %s", type_text(h, rt));
+    /* (No type is spelled with the two characters that end a C comment.) */
+    const char *text = iron_arena_strdup(h->arena, iron_strbuf_get(&sb), sb.len);
+    iron_strbuf_free(&sb);
+    return text && !strstr(text, "*/") ? text : fd->name;
 }
 
 /* The C function type a function value is called through (manual 5.8):
@@ -332,10 +393,9 @@ static bool handler_typedef(Header *h, Iron_StrBuf *out, const Iron_FuncDecl *fd
     }
     if (ok) {
         h->needs_runtime = true;
-        iron_strbuf_appendf(out, "/* %s: call `%s.fn` through this type, `%s.env` first. */\n"
+        iron_strbuf_appendf(out, "/* The parameter `%s`: call its `fn` through this type, its `env` first. */\n"
                             "typedef %s (*IronExtern_%s_%s)(void *env%s);\n",
-                            type_text(h, ft), p->name, p->name, ret, fd->extern_c_name,
-                            p->name, iron_strbuf_get(&sb));
+                            p->name, ret, fd->extern_c_name, p->name, iron_strbuf_get(&sb));
     }
     iron_strbuf_free(&sb);
     return ok;
@@ -370,17 +430,16 @@ static void emit_func(Header *h, Iron_StrBuf *out, const Iron_FuncDecl *fd) {
             break;
         }
         if (pt->kind == IRON_TYPE_FUNC) (void)handler_typedef(h, &handlers, fd, i, pt);
-        bool star = c[strlen(c) - 1] == '*';
-        iron_strbuf_appendf(&sig, "%s%s%s%s", i ? ", " : "", c, star ? "" : " ",
-                            param_name(h, fd, i));
+        iron_strbuf_appendf(&sig, "%s%s%s_p%d", i ? ", " : "", c,
+                            c[strlen(c) - 1] == '*' ? "" : " ", i);
     }
     if (bad) {
-        iron_strbuf_appendf(out, "\n/* extern func %s: no prototype is written, because of %s: %s. */\n",
-                            fd->name, bad, why ? why : "?");
+        iron_strbuf_appendf(out, "\n/* %s\n * No prototype is written, because of %s: %s. */\n",
+                            iron_signature(h, fd), bad, why ? why : "?");
         h->stats.unchecked++;
     } else {
         bool star = ret[strlen(ret) - 1] == '*';
-        iron_strbuf_appendf(out, "\n/* extern func %s */\n%s%s%s%s(%s);\n", fd->name,
+        iron_strbuf_appendf(out, "\n/* %s */\n%s%s%s%s(%s);\n", iron_signature(h, fd),
                             iron_strbuf_get(&handlers), ret, star ? "" : " ",
                             fd->extern_c_name, fd->param_count ? iron_strbuf_get(&sig) : "void");
         h->stats.funcs++;
@@ -400,16 +459,23 @@ static const char *const k_intro =
     " * included, with fields of the same names. For a record the library\n"
     " * declares under another name, write `typedef LibraryName Name;`. For a\n"
     " * record only the Iron program declares, write\n"
-    " * `typedef struct IronExtern_Name Name;`, which this file completes. */\n";
+    " * `typedef struct IronExtern_Name Name;`, which this file completes.\n"
+    " *\n"
+    " * Not seen by these assertions: a field the C record has where the Iron\n"
+    " * object has padding, and what a `void *` or a pointer to a scalar points\n"
+    " * to. */\n";
 
 static const char *const k_macros =
+    "\n"
+    "#ifdef __cplusplus\n"
+    "#error \"this header is C (C11): include it in the C file that defines the extern funcs\"\n"
+    "#endif\n"
     "\n"
     "#ifndef IRON_EXTERN_RECORD\n"
     "#define IRON_EXTERN_SIGNED 1\n"
     "#define IRON_EXTERN_UNSIGNED 2\n"
     "#define IRON_EXTERN_FLOATING 3\n"
     "#define IRON_EXTERN_BOOL 4\n"
-    "#define IRON_EXTERN_ANY 0\n"
     "/* `char` is whichever of the two the platform makes it. */\n"
     "#define IRON_EXTERN_KIND(x, want) _Generic((x), \\\n"
     "    signed char: 1, short: 1, int: 1, long: 1, long long: 1, \\\n"
@@ -421,15 +487,45 @@ static const char *const k_macros =
     "        \"the C type \" #T \" does not have the size of the Iron object \" #T); \\\n"
     "    _Static_assert(_Alignof(T) == _Alignof(struct IronExtern_##T), \\\n"
     "        \"the C type \" #T \" does not have the alignment of the Iron object \" #T)\n"
-    "#define IRON_EXTERN_FIELD(T, f, kind) \\\n"
+    "#define IRON_EXTERN_PLACE(T, f) \\\n"
     "    _Static_assert(offsetof(T, f) == offsetof(struct IronExtern_##T, f), \\\n"
     "        \"the field \" #f \" of the C type \" #T \" is not at the offset of the Iron field\"); \\\n"
     "    _Static_assert(sizeof(((T *)0)->f) == sizeof(((struct IronExtern_##T *)0)->f), \\\n"
-    "        \"the field \" #f \" of the C type \" #T \" does not have the size of the Iron field\"); \\\n"
-    "    _Static_assert((kind) == IRON_EXTERN_ANY || \\\n"
-    "                   IRON_EXTERN_KIND(((T *)0)->f, (kind)) == (kind), \\\n"
+    "        \"the field \" #f \" of the C type \" #T \" does not have the size of the Iron field\")\n"
+    "/* A scalar: signed, unsigned, floating or bool, as the Iron field is. */\n"
+    "#define IRON_EXTERN_FIELD(T, f, kind) \\\n"
+    "    IRON_EXTERN_PLACE(T, f); \\\n"
+    "    _Static_assert(IRON_EXTERN_KIND(((T *)0)->f, (kind)) == (kind), \\\n"
     "        \"the field \" #f \" of the C type \" #T \" is not \" #kind \" as the Iron field is\")\n"
+    "/* A record, a String or a function value: the C field has the type F. */\n"
+    "#define IRON_EXTERN_FIELD_OF(T, f, F) \\\n"
+    "    IRON_EXTERN_PLACE(T, f); \\\n"
+    "    _Static_assert(_Generic((((T *)0)->f), F: 1, default: 0), \\\n"
+    "        \"the field \" #f \" of the C type \" #T \" is not a \" #F \" as the Iron field is\")\n"
+    "/* A pointer to the object F: the C field points to F, or to void. */\n"
+    "#define IRON_EXTERN_FIELD_TO(T, f, F) \\\n"
+    "    IRON_EXTERN_PLACE(T, f); \\\n"
+    "    _Static_assert(_Generic((((T *)0)->f), F *: 1, const F *: 1, void *: 1, \\\n"
+    "                            const void *: 1, default: 0), \\\n"
+    "        \"the field \" #f \" of the C type \" #T \" is not a pointer to \" #F \" as the Iron field is\")\n"
+    "/* Any other pointer: the C field is a pointer. One that is not does not\n"
+    " * compile here (`incompatible operand types`). */\n"
+    "#define IRON_EXTERN_FIELD_POINTER(T, f) \\\n"
+    "    IRON_EXTERN_PLACE(T, f); \\\n"
+    "    _Static_assert(sizeof(0 ? (((T *)0)->f) : (void *)0) == sizeof(void *), \\\n"
+    "        \"the field \" #f \" of the C type \" #T \" is not a pointer as the Iron field is\")\n"
     "#endif\n";
+
+/* The Iron layout is the natural one. Under `#pragma pack` or
+ * `-fpack-struct` the structs of this header would be packed with the C
+ * records they are compared with, and every assertion would hold for a
+ * layout the Iron program does not have. */
+static const char *const k_packing =
+    "\n"
+    "struct IronExternPacking_%s { char c; int64_t x; };\n"
+    "_Static_assert(offsetof(struct IronExternPacking_%s, x) == _Alignof(int64_t),\n"
+    "    \"this header is included while #pragma pack or -fpack-struct is in force: \"\n"
+    "    \"an Iron object has the natural layout, so restore the packing before the include\");\n";
 
 void iron_extern_header_emit(const Iron_Program *program, int user_start_line,
                              const char *source_name, const char *guard_name,
@@ -445,9 +541,18 @@ void iron_extern_header_emit(const Iron_Program *program, int user_start_line,
         if (!d || d->kind != IRON_NODE_FUNC_DECL) continue;
         const Iron_FuncDecl *fd = (const Iron_FuncDecl *)d;
         if (!fd->is_extern || !fd->extern_c_name || in_library(&h, fd->span)) continue;
-        if (shgeti(seen, fd->extern_c_name) >= 0) continue;
+        if (shgeti(seen, fd->extern_c_name) >= 0) {
+            /* One C function has one prototype. Whether the declarations
+             * agree is the compiler's to say when the program is built. */
+            iron_strbuf_appendf(&funcs, "\n/* extern func %s: the C function %s is declared above; "
+                                "this declaration of it is not written. */\n",
+                                fd->name, fd->extern_c_name);
+            h.stats.unchecked++;
+            continue;
+        }
         shput(seen, fd->extern_c_name, 1);
         emit_func(&h, &funcs, fd);
+        write_reached(&h);
     }
     shfree(seen);
 
@@ -458,13 +563,15 @@ void iron_extern_header_emit(const Iron_Program *program, int user_start_line,
         iron_strbuf_append_char(&guard, keep ? (*c >= 'a' && *c <= 'z' ? (char)(*c - 32) : *c) : '_');
     }
 
-    fprintf(out, "/* The extern funcs of %s, written by `check --extern-header`.\n"
-                 " * Do not edit: write it again when a declaration changes.\n%s",
-            source_name ? source_name : "the program", k_intro);
+    (void)source_name;   /* a package is checked as one packed source: no file names it */
+    fprintf(out, "/* The extern funcs of an Iron program, written by `check --extern-header`.\n"
+                 " * Do not edit: write it again when a declaration changes.\n%s", k_intro);
     fprintf(out, "#ifndef %s\n#define %s\n\n", iron_strbuf_get(&guard), iron_strbuf_get(&guard));
     fputs("#include <stdbool.h>\n#include <stddef.h>\n#include <stdint.h>\n", out);
     if (h.needs_runtime) fputs("#include \"runtime/iron_runtime.h\"\n", out);
     fputs(k_macros, out);
+    fprintf(out, k_packing, iron_strbuf_get(&guard) + strlen("IRON_EXTERN_HEADER_"),
+            iron_strbuf_get(&guard) + strlen("IRON_EXTERN_HEADER_"));
     fputs(iron_strbuf_get(&h.types), out);
     fputs(iron_strbuf_get(&funcs), out);
     fprintf(out, "\n#endif /* %s */\n", iron_strbuf_get(&guard));
@@ -475,6 +582,7 @@ void iron_extern_header_emit(const Iron_Program *program, int user_start_line,
     iron_strbuf_free(&h.types);
     arrfree(h.records);
     arrfree(h.judged);
+    arrfree(h.reached);
 }
 
 static const char *base_name(const char *path) {
@@ -487,6 +595,12 @@ static const char *base_name(const char *path) {
 bool iron_extern_header_write(const Iron_Program *program, int user_start_line,
                               const char *source_path, const char *path,
                               Iron_Arena *arena, IronExternHeaderStats *stats) {
+    size_t plen = strlen(path);
+    if (plen >= 5 && strcmp(path + plen - 5, ".iron") == 0) {
+        fprintf(stderr, "error: --extern-header: %s is an Iron source file; name a C header, "
+                        "for example --extern-header=extern.h\n", path);
+        return false;
+    }
     FILE *mem = tmpfile();
     if (!mem) {
         fprintf(stderr, "error: --extern-header: cannot make a temporary file\n");

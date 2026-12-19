@@ -12,7 +12,17 @@ typedef struct IronExtern_Local Local;
 #include "records_extern.h"
 
 static const FeedOrder g_order = { 1, INT64_C(5000000000), 7 };
-static FeedState g_state = { INT64_C(9000000001), 101.25, { 3, 4 }, 0.5f, true, &g_state, &g_order };
+static FeedState g_state;
+
+static void fill_state(void) {
+    g_state.id = INT64_C(9000000001);
+    g_state.price = 101.25;
+    g_state.source.thread = 3;
+    g_state.source.kind = 4;
+    g_state.ratio = 0.5f;
+    g_state.live = true;
+    g_state.last = (void *)&g_order;
+}
 
 FeedSource feedSource(int32_t thread, int32_t kind) {
     FeedSource s = { thread, kind };
@@ -25,7 +35,10 @@ int64_t feedOrderSum(FeedOrder *o) { return o->side + o->code + o->flags; }
 int64_t feedOrderSum(FeedOrder o) { return o.side + o.code + o.flags; }
 #endif
 
-FeedState *feedState(void) { return &g_state; }
+FeedState *feedState(void) {
+    fill_state();
+    return &g_state;
+}
 
 #ifdef BAD_RESULT
 int32_t feedBump(FeedState s, double by) { return (int32_t)(s.price + by); }
