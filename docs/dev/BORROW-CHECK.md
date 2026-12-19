@@ -2972,10 +2972,13 @@ writes its own element of a row. On main the writing finds the hole in
 16 of the first 300 seeds (accepted with a race) and 15 more that the
 rule as decided rejects and main accepts without a race.
 
-Fixtures: `tests/compile_fail/borrow/parallel_for_pointer_capture.iron`,
+Fixtures: `tests/compile_fail/borrow/thread_parallel_for_pointer_capture.iron`,
 `_in_field`, `_optional`, `_array_element`, `_from_parameter` (each
 races under ThreadSanitizer when built by the compiler before the fix)
-and `_read_only` (rejected without a race);
+and `_read_only` (rejected without a race), named `thread_...` and not
+`parallel_for_...` because `test_parallel_turns_every_build` holds every
+`parallel_for_*` fixture that expects `E0379` to a default build, which
+this report is not yet (#2429);
 `tests/conventional/reject/tasks/parallel_for_reference_bar_pointer.iron`;
 and what stays accepted in
 `tests/integration/borrow_accept/thread_parallel_for_pointer_near.iron`

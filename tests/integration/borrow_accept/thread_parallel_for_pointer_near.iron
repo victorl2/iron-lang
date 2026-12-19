@@ -1,6 +1,6 @@
 // What stays accepted beside a parallel `for` that may not capture a
 // checked pointer (#2329): near misses of
-// tests/compile_fail/borrow/parallel_for_pointer_capture.iron and its
+// tests/compile_fail/borrow/thread_parallel_for_pointer_capture.iron and its
 // neighbours. Nothing here races, and the thread sanitizer must agree.
 object Book {
     var xs: [Int]
