@@ -3889,6 +3889,12 @@ def area_viewread(g):
     # the view reads an element that is no longer in the list, which is an
     # empty string and no freed memory. Rejected all the same.
     g.stale_only = src in ('list', 'bounded') and change == 'clear' and not g.safe
+    # A `for` over a view of a growable list made in the loop header is the
+    # loop over the list (#2367): every build counts the changes of the list
+    # and stops the loop at the next round ("list changed while"), so the
+    # break is rejected (E0377) and its run stops before it reads freed
+    # memory. The other sources have no such count and are read freed.
+    g.loop_stops = vk == 'loop' and src in ('list', 'nums', 'field', 'inner') and not g.safe
     return b
 
 
@@ -7994,6 +8000,15 @@ def settle(g, res):
                 res.get('panic') is not None
             if saw or (st != 'reject_ran' and not stopped):
                 res['detail'] = f'the loop variable is kept for the round and the run is not clean ({",".join(g.tags)}): {st} {res.get("detail", "")}'
+                st = res['status'] = 'missed'
+            else:
+                st = res['status'] = 'agree'
+        elif getattr(g, 'loop_stops', False):
+            # the loop over a view of a growable list stops at its count
+            # (area_viewread): a run that reads freed memory, or that ends
+            # without the stop, is a miss
+            if saw or 'list changed while' not in str(res.get('panic') or ''):
+                res['detail'] = f'the loop over a view of a list did not stop before a read of freed memory ({",".join(g.tags)}): {st} {res.get("detail", "")}'
                 st = res['status'] = 'missed'
             else:
                 st = res['status'] = 'agree'
