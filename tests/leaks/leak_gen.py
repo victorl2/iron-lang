@@ -1469,7 +1469,8 @@ object Cart_$ID impl Hauler_$ID {
 # the call (#2280). A wagon is kept behind a pointer in the interface value
 # (it is large next to a sled), so the conversion makes a cell: the callee is
 # lent the value and the caller frees the cell, also when the callee copies
-# the parameter to keep it (#2318).
+# the parameter to keep it (#2318). The same for an optional of the interface
+# and for the receiver given on.
 
 scenario('interface_argument', '''
     val a = Wagon_$ID(mk(i), 1, 2, 3, 4, 5, 6, 7, i)
@@ -1478,7 +1479,8 @@ scenario('interface_argument', '''
     val team: Team_$ID = Pair_$ID(i)
     t += team.drive(a, Wagon_$ID(mk(i + 2), 1, 2, 3, 4, 5, 6, 7, i))
     t += Solo_$ID(i).drive(Sled_$ID(i), a)
-    return t + pull_twice_$ID(a, 2)
+    t += maybe_$ID(a) + maybe_$ID(Wagon_$ID(mk(i + 3), 1, 2, 3, 4, 5, 6, 7, i)) + maybe_$ID(null)
+    return t + pull_twice_$ID(a, 2) + a.hitched()
 ''', decls='''
 interface Puller_$ID {
     readonly func pull() -> Int
@@ -1496,6 +1498,9 @@ object Wagon_$ID impl Puller_$ID {
     val n: Int
     readonly func pull() -> Int {
         return use(self.load) + self.n % 3
+    }
+    readonly func hitched() -> Int {
+        return pull_$ID(self) + maybe_$ID(self)
     }
 }
 
@@ -1526,6 +1531,13 @@ object Solo_$ID impl Team_$ID {
 
 func pull_$ID(p: Puller_$ID) -> Int {
     return p.pull()
+}
+
+func maybe_$ID(p: Puller_$ID?) -> Int {
+    if p != null {
+        return p.pull()
+    }
+    return 0
 }
 
 func pull_twice_$ID(p: Puller_$ID, n: Int) -> Int {

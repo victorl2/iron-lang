@@ -47,6 +47,10 @@ object Order impl Priced {
     readonly func value() -> Int {
         return self.px * self.qty + self.fee
     }
+    // The receiver itself, given on.
+    readonly func checked() -> Int {
+        return value_of(self) + worth(self)
+    }
 }
 
 object Basket impl Priced {
@@ -76,6 +80,11 @@ object Basket impl Priced {
             t += p
         }
         return t
+    }
+    // The receiver of a method that changes it, given on.
+    func grow() -> Int {
+        self.parts.push(value_of(self))
+        return larger(self, self) + worth(self)
     }
     drop {
         closed += 1
@@ -162,6 +171,14 @@ func relay(o: Order, b: Basket) -> Int {
     return value_of(o) + larger(b, o)
 }
 
+// An optional of the interface: the conversion is a value of its own.
+func worth(p: Priced?) -> Int {
+    if p != null {
+        return p.value()
+    }
+    return -1
+}
+
 func show(p: Priced) {
     println("left with {p.value()}")
 }
@@ -209,6 +226,9 @@ func main() {
     println("{book.total()} {best.p.value()} {first.p.value()} closed {closed}")
 
     println("{relay(o, b)} {relay(Order(3, 3, 3), Basket(1))} closed {closed}")
+    println("{worth(o)} {worth(b)} {worth(Basket(3))} {worth(Tick(2))} {worth(null)}")
+    var g = Basket(1)
+    println("{o.checked()} {g.grow()} {g.grow()} {g.parts.len()}")
     println("{scoped(1)} {scoped(2)}")
     println("{value_of(o) + value_of(b)} closed {closed}")
 }

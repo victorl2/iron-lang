@@ -1,0 +1,85 @@
+// A table whose keys are interface values, asked about an object: the key
+// is converted for the lookup. `has`, `get`, `get_or` and `remove` only
+// read the key, so the cell made for a large implementor (Account next to
+// Code) was lost on every lookup (found with #2280). `put` and `add` take
+// the key and keep its cell.
+object Code impl Hashable {
+    val n: Int
+    init(n: Int) {
+        self.n = n
+    }
+    pure func hash() -> Int {
+        return self.n
+    }
+    pure func equals(o: Hashable) -> Bool {
+        if o is Code {
+            return o.n == self.n
+        }
+        return false
+    }
+}
+
+object Account impl Hashable {
+    val branch: Int
+    val number: Int
+    val digit: Int
+    val kind: Int
+    val opened: Int
+    val owner: Int
+    val limit: Int
+    val tier: Int
+    val flags: Int
+    init(branch: Int, number: Int) {
+        self.branch = branch
+        self.number = number
+        self.digit = 0
+        self.kind = 1
+        self.opened = 2
+        self.owner = 3
+        self.limit = 4
+        self.tier = 5
+        self.flags = 6
+    }
+    pure func hash() -> Int {
+        return self.branch * 31 + self.number
+    }
+    pure func equals(o: Hashable) -> Bool {
+        if o is Account {
+            return o.branch == self.branch and o.number == self.number
+        }
+        return false
+    }
+}
+
+func main() {
+    var balance: Map[Hashable, Int] = Map()
+    var seen: Set[Hashable] = Set()
+    for k in range(50) {
+        balance.put(Account(1, k % 10), k)
+        balance.put(Code(k % 7), k)
+        seen.add(Account(2, k % 4))
+        seen.add(Code(k % 3))
+    }
+    var hits = 0
+    var sum = 0
+    for k in range(50) {
+        val a = Account(1, k)
+        if balance.has(a) {
+            hits += 1
+            sum += balance.get(a)
+        }
+        if balance.has(Account(1, k + 5)) {
+            hits += 1
+        }
+        sum += balance.get_or(Account(3, k), 1)
+        if seen.has(Account(2, k)) {
+            hits += 1
+        }
+        if seen.has(Code(k)) {
+            hits += 1
+        }
+    }
+    println("{hits} {sum} {balance.len()} {seen.len()}")
+    println("{balance.remove(Account(1, 3))} {balance.remove(Account(9, 9))} {seen.remove(Account(2, 1))} {seen.remove(Code(8))}")
+    println("{balance.len()} {seen.len()} {balance.has(Account(1, 3))} {balance.has(Code(2))}")
+}
