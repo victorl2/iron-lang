@@ -7,10 +7,9 @@ name: Full CI
 # release, before it is published (docs/dev/release-runbook.md). The runs
 # it starts report on their own; this run lists them.
 on:
-  # Once a day on main, three hours before the release window (04:00 UTC), so
-  # that what only the full suite finds is known the day it merged (#2188).
-  schedule:
-    - cron: '0 1 * * *'
+  # Started once a day on main by the server that hosts the runners, four
+  # hours before the release window: a schedule here fired up to five hours
+  # late (#2188).
   workflow_dispatch:
     inputs:
       ref:

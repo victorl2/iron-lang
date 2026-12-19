@@ -90,8 +90,7 @@ class RequiredWorkflowTests(unittest.TestCase):
 
     def test_full_ci_starts_every_test_workflow(self):
         workflow = read_workflow("full-ci.yml")
-        # By hand, and once a day on main before the release window (#2188).
-        self.assertEqual({"workflow_dispatch", "schedule"}, set(workflow["on"]))
+        self.assertEqual({"workflow_dispatch"}, set(workflow["on"]))
         self.assertEqual("main", workflow["on"]["workflow_dispatch"]["inputs"]["ref"]["default"])
         self.assertEqual("false", workflow["on"]["workflow_dispatch"]["inputs"]["long"]["default"])
         script = workflow["jobs"]["start"]["steps"][0]["run"]
