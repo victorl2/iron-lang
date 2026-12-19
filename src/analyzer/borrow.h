@@ -279,21 +279,12 @@ bool iron_borrow_send_crosses_threads(Iron_BorrowFunc *fn, Iron_Program *program
  * through it (borrow_threads.c)? */
 bool iron_borrow_param_only_read(const struct Iron_BorrowSummaries *table, const Iron_Node *decl,
                                  const Iron_Node *param);
-/* B3. Bit j: the function runs a `for` loop over its list parameter params[j]
- * and calls the function parameter `fparam` in it, itself or through a
- * function it hands both to whose summary (`table`) says it calls it
- * (borrow_structural.c). */
-uint64_t iron_borrow_param_iterated_during(const struct Iron_BorrowSummaries *table,
-                                           const Iron_Node *decl, const Iron_Node *fparam);
-/* The method runs a `for` loop over a list field of its receiver and calls
- * `fparam` in it. */
-bool iron_borrow_param_self_iterated_during(const struct Iron_BorrowSummaries *table,
-                                            const Iron_Node *decl, const Iron_Node *fparam);
-/* A hash of the global lists, maps and sets `decl` iterates while it calls
- * the function given for params[index], itself or through what it hands
- * it to (borrow_structural.c): what B3 reads of such a callee. */
-uint64_t iron_borrow_param_global_loops_hash(const struct Iron_BorrowSummaries *table,
-                                             const Iron_Node *decl, int index);
+/* B3. A hash of the loops `decl` is running while it calls the function
+ * given for params[index], itself or through what it hands it to: over its
+ * parameters, under its receiver and over globals (borrow_structural.c).
+ * For the signature of an interface method, those of its implementations. */
+uint64_t iron_borrow_param_loops_hash(const struct Iron_BorrowSummaries *table,
+                                      const Iron_Node *decl, int index);
 /* B3 reads the bodies of the functions a call can reach for the lists they
  * change. Starts the table of what was read for one check of a program;
  * call it before the keys are built and before the rule runs. */

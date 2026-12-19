@@ -1003,8 +1003,6 @@ static uint64_t callee_sig(Iron_BorrowKeys *k, const Iron_Node *d) {
         h = mix_str(h, global->resolved_sym->decl_node->span.filename);
         h = mix_str(h, field->name);
     }
-    /* B3 reads the body of a callee that takes a function for the lists it
-     * iterates while it calls it; whether it calls it is in its summary. */
     {
         Iron_Node **params = NULL;
         int count = 0;
@@ -1025,21 +1023,20 @@ static uint64_t callee_sig(Iron_BorrowKeys *k, const Iron_Node *d) {
             /* B7 reads whether it only reads through a `shared` parameter. */
             if (pt && pt->kind == IRON_TYPE_RC)
                 h = mix(h, 0x726400u + (iron_borrow_param_only_read(k->summaries, d, pn) ? 1u : 0u));
-            if (pt && pt->kind == IRON_TYPE_NULLABLE) pt = pt->nullable.inner;
-            if (!pt || pt->kind != IRON_TYPE_FUNC) continue;
-            h = mix(h, iron_borrow_param_iterated_during(k->summaries, d, pn));
-            h = mix(h, iron_borrow_param_self_iterated_during(k->summaries, d, pn) ? 0x5e1fu : 0u);
         }
-        /* And the global lists it iterates meanwhile, itself or through
-         * what it hands the function to; for the signature of an interface
-         * method, those of its implementations. */
+        /* B3 reads the bodies of a callee that takes a function, and of
+         * what it hands the function to, for the loops that are running
+         * while the function is called: over its parameters, under its
+         * receiver and over globals. For the signature of an interface
+         * method, those of its implementations. Whether it calls the
+         * function is in its summary. */
         for (int i = 0; i < count; i++) {
             const Iron_Node *pn = params[i];
             if (!pn || pn->kind != IRON_NODE_PARAM) continue;
             const Iron_Type *pt = ((const Iron_Param *)pn)->resolved_type;
             if (pt && pt->kind == IRON_TYPE_NULLABLE) pt = pt->nullable.inner;
             if (pt && pt->kind == IRON_TYPE_FUNC)
-                h = mix(h, iron_borrow_param_global_loops_hash(k->summaries, d, i));
+                h = mix(h, iron_borrow_param_loops_hash(k->summaries, d, i));
         }
     }
     /* B3 also reads which lists a callee changes, through what it calls. */
