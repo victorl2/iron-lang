@@ -352,6 +352,8 @@ nocopy object MlDataLoader {
     val jobs: shared Channel[MlDataJob]
     val done: shared Channel[MlDataDone]
     var tasks: [Task[Int]]
+    // What new refused in the options: the error of every epoch.
+    val refused: MlError?
     var error: MlError?
     var epoch: Int
     var sent: Int
@@ -368,6 +370,7 @@ nocopy object MlDataLoader {
         self.jobs = jobs
         self.done = done
         self.tasks = tasks.take()
+        self.refused = error
         self.error = error
         self.epoch = 0
         self.sent = 0
@@ -393,8 +396,14 @@ nocopy object MlDataLoader {
         if error != null {
             workers = 0
         }
-        val jobs = shared Channel[MlDataJob](jobs_n + workers + 1)
-        val done = shared Channel[MlDataDone](jobs_n + 1)
+        // Without workers no batch is requested ahead and max_jobs is not
+        // used, whatever its value: the channels keep their smallest size.
+        var ahead = 0
+        if workers > 0 {
+            ahead = jobs_n
+        }
+        val jobs = shared Channel[MlDataJob](ahead + workers + 1)
+        val done = shared Channel[MlDataDone](ahead + 1)
         var tasks: [Task[Int]] = []
         for w in range(workers) {
             val h = MlDataSupport.worker(dataset, jobs, done)
@@ -413,9 +422,12 @@ nocopy object MlDataLoader {
     // the dataset's size and the workers are given the first batches.
     func begin() {
         self.started = true
-        if self.error != null {
+        if self.refused != null {
+            self.error = self.refused
             return
         }
+        // An error of an epoch that was ended early goes with its batches.
+        self.error = null
         // Wait for what the workers still have of the last epoch: they
         // finish every job they were given, and the results are dropped.
         while self.in_flight > 0 {

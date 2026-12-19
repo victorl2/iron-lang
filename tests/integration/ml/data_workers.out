@@ -15,3 +15,30 @@ busy: 0 1
 full: 0 1
 idle: dropped
 after the drops: 0 live tensors
+batch size 0: error: the batch size must be positive
+batch size 0: then the end
+batch size 0: next epoch, error: the batch size must be positive
+batch size -2, workers 2: error: the batch size must be positive
+batch size -2, workers 2: then the end
+batch size -2, workers 2: next epoch, error: the batch size must be positive
+workers -1: error: the number of workers must not be negative
+workers -1: then the end
+workers -1: next epoch, error: the number of workers must not be negative
+workers -1, max_jobs 4: error: the number of workers must not be negative
+workers -1, max_jobs 4: then the end
+workers -1, max_jobs 4: next epoch, error: the number of workers must not be negative
+workers 2, max_jobs 0: error: max_jobs must be positive
+workers 2, max_jobs 0: then the end
+workers 2, max_jobs 0: next epoch, error: max_jobs must be positive
+workers 2, max_jobs -1: error: max_jobs must be positive
+workers 2, max_jobs -1: then the end
+workers 2, max_jobs -1: next epoch, error: max_jobs must be positive
+workers 0, max_jobs 0: 0 1
+workers 0, max_jobs 0: then 2 3
+workers 0, max_jobs 0: next epoch, 0 1
+workers 0, max_jobs -1: 0 1
+workers 0, max_jobs -1: then 2 3
+workers 0, max_jobs -1: next epoch, 0 1
+workers 0, max_jobs -7: 0 1
+workers 0, max_jobs -7: then 2 3
+workers 0, max_jobs -7: next epoch, 0 1
