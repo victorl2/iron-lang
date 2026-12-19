@@ -1687,6 +1687,21 @@ target_link_libraries(test_thread_adopt_failure iron_runtime)
 add_test(NAME test_thread_adopt_failure COMMAND test_thread_adopt_failure)
 set_tests_properties(test_thread_adopt_failure PROPERTIES LABELS "unit" TIMEOUT 30)
 
+# A library loaded at run time (#1455): the guard, binding and close against a
+# fake loader; supplies iron_os.c in place of its archive member. POSIX
+# threads drive it; the Windows loader runs in test_windows_broker_standin.
+if(NOT WIN32)
+    find_package(Threads REQUIRED)
+    add_executable(test_runtime_library test_runtime_library.c)
+    target_link_libraries(test_runtime_library iron_runtime Threads::Threads)
+    add_test(NAME test_runtime_library COMMAND test_runtime_library)
+    set_tests_properties(test_runtime_library PROPERTIES LABELS "unit" TIMEOUT 300)
+    add_executable(test_runtime_library_unsupported test_runtime_library_unsupported.c)
+    target_link_libraries(test_runtime_library_unsupported iron_runtime)
+    add_test(NAME test_runtime_library_unsupported COMMAND test_runtime_library_unsupported)
+    set_tests_properties(test_runtime_library_unsupported PROPERTIES LABELS "unit" TIMEOUT 30)
+endif()
+
 add_executable(test_runtime_stack_pointer_dangling test_runtime_stack_pointer_dangling.c)
 target_link_libraries(test_runtime_stack_pointer_dangling iron_runtime unity)
 add_test(NAME test_runtime_stack_pointer_dangling COMMAND test_runtime_stack_pointer_dangling)

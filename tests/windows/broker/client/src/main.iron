@@ -25,6 +25,7 @@ object Plan {
     val pauseMs: Int
     val sampleSeconds: Int
     val quiet: Bool
+    val race: Bool
 }
 
 func symbolText() -> String { return "SYNTH-FUT é 📈 long enough to live on the heap" }
@@ -144,10 +145,27 @@ func register(q: shared Channel[shared Event], p: Plan) -> Int {
             if kind == 0 and thread == 0 and seq == 50 {
                 -- Not legal here: the library must refuse it and say so.
                 assert(Broker.sendOrder(0, a, price, 1, "no") == -2, "order inside a callback")
+                -- The adapter refuses a close here, before the finalise call.
+                assert(Broker.close() == -2, "close inside a callback")
             }
             q.send(shared Event(kind, thread, seq, a, b, price, text, tick))
         }
     return Broker.open(p.dll, handler, p.threads, p.rate, 5000, 100)
+}
+
+-- Calls the library through the adapter's guard without pause until a
+-- close refuses it, racing that close. Runs outside any callback.
+func race(enabled: Bool) -> Int {
+    if not enabled { return 0 }
+    val want = labelText()
+    var calls = 0
+    while true {
+        val got = Broker.label()
+        if got == "" { break }
+        assert(got == want, "a call racing close answered neither the label nor the refusal")
+        calls += 1
+    }
+    return calls
 }
 
 -- The harness reads these lines while the program runs (the kill case waits
@@ -156,6 +174,8 @@ func register(q: shared Channel[shared Event], p: Plan) -> Int {
 func sample(label: String, sec: Int) {
     IO.write_stdout("sample {label} sec={sec} delivered={Broker.stat(20, 0)} working_set={Broker.process(0)} private={Broker.process(1)} handles={Broker.process(2)}\n").expect("standard output is open")
 }
+
+var racerCalls = 0
 
 -- One open, run and close. Returns the callbacks received, or -1 when the
 -- library could not be opened.
@@ -178,6 +198,9 @@ func session(p: Plan) -> Int {
            and Broker.label() == labelText(), "a label too long is refused and the label is unchanged")
     assert(Broker.setLabel("") == 0 and Broker.label() == "", "empty counted buffer")
     assert(Broker.subscribe(symbolText()) == 0, "NUL-terminated UTF-16 in")
+    val racing = p.race
+    if racing { assert(Broker.setLabel(labelText()) == 0, "label for the racing task") }
+    val racer = spawn("racer") { return race(racing) }
     if not quiet { sample("start", 0) }
     var waited = 0
     var nextSample = p.sampleSeconds * 1000
@@ -194,6 +217,8 @@ func session(p: Plan) -> Int {
     if not quiet { sample("end", waited / 1000) }
     val closed = Broker.close()
     assert(closed == 0, "close")
+    racerCalls += await racer
+    assert(Broker.label() == "", "a call after close is refused")
     q.send(shared Event(-1, 0, 0, 0, 0, 0.0, "", 0))
     val received = await consumer
     var sent = 0
@@ -228,11 +253,11 @@ func main(args: [String]) {
     if args.len() > 5 { pauseMs = args[5].to_int().expect("pause ms is a whole number") }
     if args.len() > 6 { sampleSeconds = args[6].to_int().expect("sample seconds is a whole number") }
     if args.len() > 7 { count = args[7].to_int().expect("sessions is a whole number") }
-    val quiet = mode == "sessions"
+    val quiet = mode == "sessions" or mode == "race"
     val quoteThreads = args[2].to_int().expect("quote threads is a whole number")
     val rate = args[3].to_int().expect("rate per thread is a whole number")
     val milliseconds = args[4].to_int().expect("milliseconds is a whole number")
-    val p = Plan(args[1], quoteThreads, rate, milliseconds, pauseMs, sampleSeconds, quiet)
+    val p = Plan(args[1], quoteThreads, rate, milliseconds, pauseMs, sampleSeconds, quiet, mode == "race")
     val selfTest = Broker.textSelfTest()
     assert(selfTest == 0, "UTF-16 conversion case {selfTest} failed")
     if mode == "run" {
@@ -241,7 +266,7 @@ func main(args: [String]) {
         println("ok received={received}")
         return
     }
-    assert(mode == "sessions", "mode")
+    assert(mode == "sessions" or mode == "race", "mode")
     -- Open, run and close many times in one process: every close races
     -- callbacks, and nothing may accumulate from one session to the next.
     var total = 0
@@ -260,6 +285,6 @@ func main(args: [String]) {
         }
         i += 1
     }
-    println("sessions count={count} received={total} during_finalize={during} handles_after_5={handles} handles_end={Broker.process(2)} working_set_after_5={workingSet} working_set_end={Broker.process(0)}")
+    println("sessions count={count} received={total} during_finalize={during} handles_after_5={handles} handles_end={Broker.process(2)} working_set_after_5={workingSet} working_set_end={Broker.process(0)} racer_calls={racerCalls}")
     println("ok received={total}")
 }

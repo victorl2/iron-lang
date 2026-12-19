@@ -1495,6 +1495,274 @@ int iron_cond_timedwait_ms(iron_cond_t *cv, iron_mutex_t *lock, int timeout_ms) 
 
 #endif
 
+/* ── A foreign library loaded at run time (iron_runtime.h, #1455) ───────── */
+
+/* The OS part is three hooks. A unit test defines IRON_LIBRARY_TEST_LOADER
+ * and supplies its own (tests/unit/test_runtime_library.c). Each hook that
+ * fails stores the OS error code in *code before anything else runs. */
+#if defined(IRON_LIBRARY_TEST_LOADER)
+static void *library_os_load(const char *utf8_path, int *status, unsigned long *code);
+static void *library_os_symbol(void *module, const char *name, unsigned long *code);
+static bool  library_os_unload(void *module, unsigned long *code);
+#elif defined(_WIN32)
+static void *library_os_load(const char *utf8_path, int *status, unsigned long *code) {
+    int units = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8_path, -1, NULL, 0);
+    if (units <= 0) {
+        *code = GetLastError();
+        *status = IRON_LIBRARY_BAD_PATH;
+        return NULL;
+    }
+    wchar_t *wide = (wchar_t *)malloc((size_t)units * sizeof(wchar_t));
+    if (!wide) iron_oom_abort("iron_library_open");
+    HMODULE module = NULL;
+    if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8_path, -1, wide, units) != units) {
+        *code = GetLastError();
+        *status = IRON_LIBRARY_BAD_PATH;
+    } else {
+        module = LoadLibraryW(wide);
+        if (!module) {
+            *code = GetLastError();
+            *status = IRON_LIBRARY_NOT_LOADED;
+        }
+    }
+    free(wide);
+    return (void *)module;
+}
+static void *library_os_symbol(void *module, const char *name, unsigned long *code) {
+    void *p = (void *)GetProcAddress((HMODULE)module, name);
+    if (!p) *code = GetLastError();
+    return p;
+}
+static bool library_os_unload(void *module, unsigned long *code) {
+    if (FreeLibrary((HMODULE)module)) return true;
+    *code = GetLastError();
+    return false;
+}
+#else
+/* No loader here: a program linked with the runtime bundle on Linux is a
+ * static executable, where dlopen cannot work, and a dlopen reference in
+ * this file would add a libdl dependency to every program on older glibc. */
+static void *library_os_load(const char *utf8_path, int *status, unsigned long *code) {
+    (void)utf8_path;
+    *code = 0;
+    *status = IRON_LIBRARY_UNSUPPORTED;
+    return NULL;
+}
+static void *library_os_symbol(void *module, const char *name, unsigned long *code) {
+    (void)module; (void)name; *code = 0;
+    return NULL;
+}
+static bool library_os_unload(void *module, unsigned long *code) {
+    (void)module; *code = 0;
+    return false;
+}
+#endif
+
+enum { LIBRARY_CLOSED = 0, LIBRARY_OPENING, LIBRARY_OPEN, LIBRARY_CLOSING };
+
+/* The guard is a count of the calls in flight and a state, not a reader
+ * lock: a thread that holds a reader lock and takes it again deadlocks
+ * once a writer queues between the two, which is what a guarded call
+ * that fires a callback making another guarded call would do while a
+ * close waits. All atomics are sequentially consistent: enter writes
+ * `calls` and then reads `state`, close writes `state` and then reads
+ * `calls`, so either the call backs out or the close sees it. */
+struct iron_library {
+    atomic_int  state;
+    atomic_long calls;        /* threads between a counted enter and its exit */
+    atomic_int  locks_ready;  /* lock and idle made; never destroyed */
+    iron_mutex_t lock;
+    iron_cond_t  idle;        /* broadcast when calls reaches 0 during a close */
+    void *module;
+    const Iron_LibraryExport *exports;
+    size_t count;
+    char error[240];          /* written only by the thread that won open or close */
+};
+_Static_assert(sizeof(struct iron_library) <= sizeof(((Iron_Library *)0)->opaque), "Iron_Library storage");
+_Static_assert(_Alignof(struct iron_library) <= 16, "Iron_Library alignment");
+#define LIBRARY(lib) ((struct iron_library *)(void *)(lib)->opaque)
+
+/* Guarded calls the calling thread is inside, of any library. */
+static _Thread_local unsigned long t_library_calls;
+
+/* Shared by leave and by a refused enter: a refused enter raised the count
+ * for a moment, and a close may have seen it and be waiting. */
+static void library_exit(struct iron_library *l) {
+    long left = atomic_fetch_sub(&l->calls, 1) - 1;
+    if (left < 0) {
+        fflush(stdout);
+        fputs("fatal: iron_library_leave without a matching iron_library_enter\n", stderr);
+        fflush(stderr);
+        abort();
+    }
+    if (left == 0 && atomic_load(&l->state) == LIBRARY_CLOSING) {
+        iron_mutex_lock(&l->lock);
+        iron_cond_broadcast(&l->idle);
+        iron_mutex_unlock(&l->lock);
+    }
+}
+
+bool iron_library_enter(Iron_Library *lib) {
+    struct iron_library *l = LIBRARY(lib);
+    atomic_fetch_add(&l->calls, 1);
+    if (atomic_load(&l->state) != LIBRARY_OPEN) {
+        library_exit(l);
+        return false;
+    }
+    t_library_calls++;
+    return true;
+}
+
+void iron_library_leave(Iron_Library *lib) {
+    struct iron_library *l = LIBRARY(lib);
+    if (t_library_calls == 0) {
+        fflush(stdout);
+        fputs("fatal: iron_library_leave on a thread that is not inside iron_library_enter\n", stderr);
+        fflush(stderr);
+        abort();
+    }
+    t_library_calls--;
+    library_exit(l);
+}
+
+bool iron_library_in_call(void) { return t_library_calls != 0; }
+
+const char *iron_library_error(const Iron_Library *lib) {
+    return ((const struct iron_library *)(const void *)lib->opaque)->error;
+}
+
+static void library_null_slots(const Iron_LibraryExport *exports, size_t count) {
+    void *none = NULL;
+    for (size_t i = 0; i < count; i++) memcpy(exports[i].slot, &none, sizeof none);
+}
+
+/* Appends to error[] at *n, keeping `reserve` bytes and the terminator
+ * free; true while it fits. */
+static bool library_append(struct iron_library *l, size_t *n, size_t reserve, const char *text) {
+    size_t len = strlen(text);
+    if (*n + len + reserve >= sizeof l->error) return false;
+    memcpy(l->error + *n, text, len + 1);
+    *n += len;
+    return true;
+}
+/* The first missing name is always shown, cut short with "..." when it
+ * does not fit whole. */
+static void library_append_cut(struct iron_library *l, size_t *n, size_t reserve, const char *text) {
+    if (library_append(l, n, reserve, text)) return;
+    size_t room = sizeof l->error - 1 - reserve - *n;
+    if (room <= 3) return;
+    memcpy(l->error + *n, text, room - 3);
+    memcpy(l->error + *n + room - 3, "...", 4);
+    *n += room;
+}
+
+int iron_library_open(Iron_Library *lib, const char *utf8_path,
+                      const Iron_LibraryExport *exports, size_t count) {
+    struct iron_library *l = LIBRARY(lib);
+    int expected = LIBRARY_CLOSED;
+    if (!atomic_compare_exchange_strong(&l->state, &expected, LIBRARY_OPENING))
+        return IRON_LIBRARY_ALREADY_OPEN;   /* the error text belongs to the winner */
+    if (!atomic_load(&l->locks_ready)) {
+        iron_mutex_init(&l->lock);
+        iron_cond_init(&l->idle);
+        atomic_store(&l->locks_ready, 1);
+    }
+    l->error[0] = 0;
+    library_null_slots(exports, count);
+
+    int status = IRON_LIBRARY_OK;
+    unsigned long code = 0;
+    void *module = library_os_load(utf8_path ? utf8_path : "", &status, &code);
+    if (!module) {
+        if (status == IRON_LIBRARY_BAD_PATH)
+            snprintf(l->error, sizeof l->error, "the library path is not valid UTF-8");
+        else if (status == IRON_LIBRARY_UNSUPPORTED)
+            snprintf(l->error, sizeof l->error,
+                     "loading a library at run time is not supported on this platform");
+        else {
+            status = IRON_LIBRARY_NOT_LOADED;
+            /* a long path is cut short in the text only */
+            snprintf(l->error, sizeof l->error, "cannot load %.180s (Windows error %lu)",
+                     utf8_path ? utf8_path : "", code);
+        }
+        atomic_store(&l->state, LIBRARY_CLOSED);
+        return status;
+    }
+
+    /* Every name is looked up before any slot is written: a half-bound
+     * table is what this helper exists to prevent. */
+    void **found = count ? (void **)calloc(count, sizeof(void *)) : NULL;
+    if (count && !found) iron_oom_abort("iron_library_open");
+    size_t missing = 0, first_missing = 0;
+    unsigned long missing_code = 0;
+    for (size_t i = 0; i < count; i++) {
+        unsigned long c = 0;
+        found[i] = exports[i].name ? library_os_symbol(module, exports[i].name, &c) : NULL;
+        if (!found[i]) {
+            if (!missing) { first_missing = i; missing_code = c; }
+            missing++;
+        }
+    }
+    if (missing) {
+        unsigned long unload_code = 0;
+        (void)library_os_unload(module, &unload_code);
+        char tail[48];
+        snprintf(tail, sizeof tail, " (Windows error %lu)", missing_code);
+        size_t n = 0, listed = 0;
+        library_append(l, &n, 0, missing == 1 ? "the library has no export " : "the library has no exports ");
+        /* room for the tail and an " and <k> more" */
+        size_t reserve = strlen(tail) + 32;
+        for (size_t i = first_missing; i < count; i++) {
+            if (found[i]) continue;
+            const char *name = exports[i].name ? exports[i].name : "(null)";
+            if (!listed) library_append_cut(l, &n, reserve, name);
+            else if (!library_append(l, &n, reserve, ", ") || !library_append(l, &n, reserve, name)) break;
+            listed++;
+        }
+        if (listed < missing) {
+            if (listed && n >= 2 && l->error[n - 2] == ',' && l->error[n - 1] == ' ') n -= 2;
+            l->error[n] = 0;
+            char more[32];
+            snprintf(more, sizeof more, " and %zu more", missing - listed);
+            library_append(l, &n, 0, more);
+        }
+        library_append(l, &n, 0, tail);
+        free(found);
+        atomic_store(&l->state, LIBRARY_CLOSED);
+        return IRON_LIBRARY_NO_EXPORT;
+    }
+    for (size_t i = 0; i < count; i++) memcpy(exports[i].slot, &found[i], sizeof(void *));
+    free(found);
+    l->module = module;
+    l->exports = exports;
+    l->count = count;
+    atomic_store(&l->state, LIBRARY_OPEN);   /* last: after the slots */
+    return IRON_LIBRARY_OK;
+}
+
+int iron_library_close(Iron_Library *lib) {
+    struct iron_library *l = LIBRARY(lib);
+    /* Before any state change: a close that waited for this thread's own
+     * call would never return. */
+    if (t_library_calls) return IRON_LIBRARY_IN_CALL;
+    int expected = LIBRARY_OPEN;
+    if (!atomic_compare_exchange_strong(&l->state, &expected, LIBRARY_CLOSING))
+        return IRON_LIBRARY_NOT_OPEN;
+    iron_mutex_lock(&l->lock);
+    while (atomic_load(&l->calls) != 0) iron_cond_wait(&l->idle, &l->lock);
+    iron_mutex_unlock(&l->lock);
+    library_null_slots(l->exports, l->count);
+    unsigned long code = 0;
+    bool unloaded = library_os_unload(l->module, &code);
+    l->module = NULL;
+    l->exports = NULL;
+    l->count = 0;
+    if (unloaded) l->error[0] = 0;
+    else snprintf(l->error, sizeof l->error, "the library could not be unloaded (Windows error %lu)", code);
+    atomic_store(&l->state, LIBRARY_CLOSED);   /* last: after the unload */
+    return unloaded ? IRON_LIBRARY_OK : IRON_LIBRARY_UNLOAD_FAILED;
+}
+
 /* ── Environment and command line ───────────────────────────────────────── */
 
 #ifdef _WIN32

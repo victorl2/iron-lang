@@ -52,6 +52,39 @@ Win32 functions it calls itself, so it compiles without any system header.
 
 ### Loading the library
 
+<!-- unreleased -->
+The runtime header has a helper for this (`iron_library_open`): give it
+the path and a table of the exports, each with the variable that receives
+it, and it loads the DLL and binds the whole table in one call.
+
+```c
+static Iron_Library g_library;                     /* static, never freed */
+static SbInitializeFn g_initialize;
+static SbFinalizeFn g_finalize;
+static const Iron_LibraryExport g_exports[] = {
+    IRON_LIBRARY_EXPORT("SbInitialize", g_initialize),
+    IRON_LIBRARY_EXPORT("SbFinalize", g_finalize),
+};
+
+int rc = iron_library_open(&g_library, utf8_path, g_exports, 2);
+if (rc != IRON_LIBRARY_OK) { /* report iron_library_error(&g_library) */ }
+```
+
+Every name is looked up before any variable is written. If one is
+missing, nothing stays loaded, every variable is null, and the text names
+each missing export: `the library has no export SbCancelOrder (Windows
+error 127)`, or `the library has no exports SbCancelOrder, SbGetStats
+(Windows error 127)` for two. A file that cannot be loaded gives `cannot
+load absent.dll (Windows error 126)`. `IRON_LIBRARY_EXPORT` does not
+compile for a variable that is not the size of a function pointer.
+Return a code to Iron and let the Iron program decide what to do; the
+test's program prints the reason and exits with status 3.
+
+The helper loads with `LoadLibraryW`, so the search order below is
+Windows'. It exists only for Windows; on other targets
+`iron_library_open` answers `IRON_LIBRARY_UNSUPPORTED`.
+<!-- /unreleased -->
+<!-- released:
 ```c
 g_module = LoadLibraryW(wide_path);
 if (!g_module) { /* report GetLastError(): 126 is "module not found" */ }
@@ -63,6 +96,7 @@ Look up every export before calling any of them, and report the first one
 that is missing by name. Return a code to Iron and let the Iron program
 decide what to do; the test's program prints the reason and exits with
 status 3.
+-->
 
 ### The handler
 
@@ -167,6 +201,42 @@ corrupt memory silently.
    the result only if the library filled that many units.
    A `String` passed to an `extern func` arrives as a NUL-terminated
    `const char *`, so a string with a zero byte in it is cut short there. -->
+<!-- unreleased -->
+6. **Guard every call into the library.** A callback may call back into
+   the library before your open function has returned, and another Iron
+   thread may call into it while, or after, you close it. Bracket every
+   call with `iron_library_enter` and `iron_library_leave`; when enter
+   answers false, return an error instead of calling, which would jump
+   into unmapped code:
+
+   ```c
+   if (!iron_library_enter(&g_library)) return SB_ERR_STATE;
+   int32_t rc = g_cancel_order(id);
+   iron_library_leave(&g_library);
+   ```
+
+   The library is open for guarded calls as soon as `iron_library_open`
+   has bound it, so a callback during the initialise call can use it. The
+   guard is a count, not a lock: a callback inside a guarded call can make
+   another guarded call, and nothing blocks while the library is open.
+7. **Close in order.** Call the library's finalise function (inside the
+   guard, so another thread's close cannot unload under it), then
+   `iron_library_close`. Close refuses new calls, waits until every call
+   in flight has left, writes null into each variable of the table and
+   unloads the DLL; a call that never returns therefore blocks it. Release
+   the handler only after close has returned `IRON_LIBRARY_OK` (or
+   `IRON_LIBRARY_UNLOAD_FAILED`, which also means closed): of two closes
+   at once only one gets it, so the handler is released once. Never close
+   from one of the library's callbacks: the unload would remove the code
+   the callback returns into. Set a thread-local flag while your handler
+   runs and refuse close while it is set, and refuse it too when
+   `iron_library_in_call()` answers true, both before the finalise call,
+   which cannot be undone. Run your open and close functions one at a
+   time under a lock of your own, which callbacks never take: the
+   handler and the library's initialise and finalise calls belong
+   together.
+<!-- /unreleased -->
+<!-- released:
 6. **Open the door before the library starts and close it before the DLL
    is unloaded.** A callback may call back into the library before your
    open function has returned. Another Iron thread may call into the
@@ -177,6 +247,7 @@ corrupt memory silently.
    of jumping into unmapped code.
 7. **Do not hold that lock across the finalise call.** The library waits
    there for callbacks that may be inside a call you guard.
+-->
 
 ### What is legal inside a callback
 
@@ -382,5 +453,5 @@ wine broker.exe
 | An `extern func` declaration matches the C function | no | the declaration |
 | A mirrored record has the C layout | no | `_Static_assert` in C; read packed records in C |
 | Text is valid and complete | no | <!-- unreleased -->testing the result of each conversion function<!-- /unreleased --><!-- released: the conversion flags in the adapter --> |
-| No call reaches the DLL after it is unloaded | no | the lock in the adapter |
+| No call reaches the DLL after it is unloaded | no | <!-- unreleased -->bracketing every call with `iron_library_enter` and `iron_library_leave`<!-- /unreleased --><!-- released: the lock in the adapter --> |
 | The library's rules about callbacks | no | where you make each call |

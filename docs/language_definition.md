@@ -3327,6 +3327,13 @@ Iron. If the OS cannot register cleanup, return a failure to the library
 or stop the process. After successful adoption, invoke the typed code
 pointer with the environment as its first argument. Release the closure
 after the DLL has joined every producer, then unload the DLL.
+<!-- unreleased -->
+The runtime header's `iron_library_open`, `iron_library_enter`,
+`iron_library_leave` and `iron_library_close` do the loading part: they
+bind a table of exports in one call, naming every missing export, guard
+each call into the DLL, and unload it only once no call is in flight
+([the guide](foreign-libraries.md#loading-the-library)).
+<!-- /unreleased -->
 
 The adapter reads packed or unaligned fields according to the vendor's
 C declaration and copies borrowed text before returning. For Windows
@@ -12178,7 +12185,9 @@ and UTF-16 conversion, the performance counter, SRW locks and a few process
 queries ([the foreign-library guide](foreign-libraries.md#building) lists
 them), so such an adapter links with only `-L` and `-l` for itself. Any
 other Win32 function needs an import library of its own, made with
-`llvm-dlltool` from a `.def` file. Each release publishes
+`llvm-dlltool` from a `.def` file.<!-- unreleased --> An adapter that loads
+its DLL with the runtime's `iron_library_open` needs none of the loading
+functions itself.<!-- /unreleased --> Each release publishes
 `iron-rt-<version>-<target>.tar.gz` with a `.sha256` sidecar; `ironc`
 looks for the bundle at `$IRON_RT_DIR/<target>`, then in
 `<prefix>/lib/iron/rt/<target>`, then in `~/.iron/rt/<version>/<target>`,

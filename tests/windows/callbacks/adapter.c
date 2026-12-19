@@ -7,11 +7,20 @@
 #include <string.h>
 #include "runtime/iron_runtime.h"
 
-static HMODULE module;
+/* Loaded, bound, guarded and unloaded with the runtime's helper (#1455). */
+static Iron_Library library;
+static PulseInitFn init_fn;
 static PulseSubscribeFn subscribe_fn;
 static PulseFillFn fill_fn;
 static PulseEchoFn echo_fn;
 static PulseFinalizeFn finish_fn;
+static const Iron_LibraryExport exports[] = {
+    IRON_LIBRARY_EXPORT("PulseInit", init_fn),
+    IRON_LIBRARY_EXPORT("PulseSubscribe", subscribe_fn),
+    IRON_LIBRARY_EXPORT("PulseFill", fill_fn),
+    IRON_LIBRARY_EXPORT("PulseEcho", echo_fn),
+    IRON_LIBRARY_EXPORT("PulseFinalize", finish_fn),
+};
 static Iron_Closure handler;
 static bool adopt;
 static uint32_t first_thread;
@@ -65,15 +74,9 @@ static void WINAPI on_notice(int64_t stream, int64_t sequence) {
 
 bool feedOpen(Iron_Closure cb, bool adopt_threads, int64_t rate_percent) {
     require(rate_percent > 0 && rate_percent <= 1000, "rate must be 1..1000 percent");
-    module = LoadLibraryW(L".\\pulse.dll");
-    if (!module) return false;
-    PulseInitFn init = (PulseInitFn)GetProcAddress(module, "PulseInit");
-    subscribe_fn = (PulseSubscribeFn)GetProcAddress(module, "PulseSubscribe");
-    fill_fn = (PulseFillFn)GetProcAddress(module, "PulseFill");
-    echo_fn = (PulseEchoFn)GetProcAddress(module, "PulseEcho");
-    finish_fn = (PulseFinalizeFn)GetProcAddress(module, "PulseFinalize");
-    if (!init || !subscribe_fn || !fill_fn || !echo_fn || !finish_fn) {
-        FreeLibrary(module);
+    if (iron_library_open(&library, ".\\pulse.dll", exports, sizeof exports / sizeof exports[0])
+        != IRON_LIBRARY_OK) {
+        fprintf(stderr, "%s\n", iron_library_error(&library));
         return false;
     }
     handler = cb;
@@ -82,9 +85,14 @@ bool feedOpen(Iron_Closure cb, bool adopt_threads, int64_t rate_percent) {
     QueryPerformanceFrequency(&frequency);
     int scale = (int)rate_percent;
     const int rates[] = {84 * scale / 100, 467 * scale / 100, scale};
-    if (init(on_tick, on_notice, rates)) return true;
+    bool started = false;
+    if (iron_library_enter(&library)) {
+        started = init_fn(on_tick, on_notice, rates);
+        iron_library_leave(&library);
+    }
+    if (started) return true;
+    iron_library_close(&library);
     iron_closure_release(handler);
-    FreeLibrary(module);
     return false;
 }
 
@@ -92,16 +100,22 @@ bool feedSubscribe(const char *symbol) {
     wchar_t wide[128];
     /* A result above the capacity means nothing was converted. */
     int64_t n = iron_utf16_from_utf8(symbol, IRON_NUL_TERMINATED, true, (uint16_t *)wide, 128);
-    return n >= 0 && n <= 128 && subscribe_fn(wide);
+    if (n < 0 || n > 128) return false;
+    if (!iron_library_enter(&library)) return false;
+    bool ok = subscribe_fn(wide);
+    iron_library_leave(&library);
+    return ok;
 }
 
 const char *feedLabel(void) {
     static char utf8[128];  /* called by the registering thread only; extern copies the result */
     wchar_t wide[64] = {L'!'};
+    require(iron_library_enter(&library), "label of an open feed");
     int cap = fill_fn(NULL, 0);
     require(cap > 1 && cap <= 64 && fill_fn(wide, cap - 1) == cap && wide[0] == L'!',
             "short caller buffer");
     require(fill_fn(wide, cap) == cap && wide[cap-1] == 0, "exact caller buffer");
+    iron_library_leave(&library);
     Iron_String text;
     require(iron_string_from_utf16(&text, (const uint16_t *)wide, cap - 1)
             && iron_string_byte_len(&text) < sizeof utf8, "filled UTF-16 text");
@@ -110,12 +124,18 @@ const char *feedLabel(void) {
     return utf8;
 }
 
-void feedEcho(void) { echo_fn(); }
+void feedEcho(void) {
+    if (!iron_library_enter(&library)) return;
+    echo_fn();
+    iron_library_leave(&library);
+}
 
 int64_t feedFinish(void) {
+    require(iron_library_enter(&library), "finish an open feed");
     int64_t total = finish_fn();
+    iron_library_leave(&library);
+    require(iron_library_close(&library) == IRON_LIBRARY_OK, "unload after join");
     iron_closure_release(handler);
-    require(FreeLibrary(module) != 0, "unload after join");
     return total;
 }
 
