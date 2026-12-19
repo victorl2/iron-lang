@@ -1465,6 +1465,147 @@ object Cart_$ID impl Hauler_$ID {
 }
 ''')
 
+# An object given where a parameter has an interface type is converted for
+# the call (#2280). A wagon is kept behind a pointer in the interface value
+# (it is large next to a sled), so the conversion makes a cell: the callee is
+# lent the value and the caller frees the cell, also when the callee copies
+# the parameter to keep it (#2318). The same for an optional of the interface
+# and for the receiver given on.
+
+scenario('interface_argument', '''
+    val a = Wagon_$ID(mk(i), 1, 2, 3, 4, 5, 6, 7, i)
+    var t = pull_$ID(a) + pull_$ID(Wagon_$ID(mk(i + 1), 1, 2, 3, 4, 5, 6, 7, i))
+    t += pull_$ID(Sled_$ID(i)) + pull_$ID(a)
+    val team: Team_$ID = Pair_$ID(i)
+    t += team.drive(a, Wagon_$ID(mk(i + 2), 1, 2, 3, 4, 5, 6, 7, i))
+    t += Solo_$ID(i).drive(Sled_$ID(i), a)
+    t += maybe_$ID(a) + maybe_$ID(Wagon_$ID(mk(i + 3), 1, 2, 3, 4, 5, 6, 7, i)) + maybe_$ID(null)
+    return t + pull_twice_$ID(a, 2) + a.hitched()
+''', decls='''
+interface Puller_$ID {
+    readonly func pull() -> Int
+}
+
+object Wagon_$ID impl Puller_$ID {
+    val load: $T
+    val a: Int
+    val b: Int
+    val c: Int
+    val d: Int
+    val e: Int
+    val f: Int
+    val g: Int
+    val n: Int
+    readonly func pull() -> Int {
+        return use(self.load) + self.n % 3
+    }
+    readonly func hitched() -> Int {
+        return pull_$ID(self) + maybe_$ID(self)
+    }
+}
+
+object Sled_$ID impl Puller_$ID {
+    val n: Int
+    readonly func pull() -> Int {
+        return self.n % 3
+    }
+}
+
+interface Team_$ID {
+    readonly func drive(p: Puller_$ID, q: Puller_$ID) -> Int
+}
+
+object Pair_$ID impl Team_$ID {
+    val n: Int
+    readonly func drive(p: Puller_$ID, q: Puller_$ID) -> Int {
+        return p.pull() + q.pull() + self.n % 2
+    }
+}
+
+object Solo_$ID impl Team_$ID {
+    val n: Int
+    readonly func drive(p: Puller_$ID, q: Puller_$ID) -> Int {
+        return q.pull() + self.n % 2
+    }
+}
+
+func pull_$ID(p: Puller_$ID) -> Int {
+    return p.pull()
+}
+
+func maybe_$ID(p: Puller_$ID?) -> Int {
+    if p != null {
+        return p.pull()
+    }
+    return 0
+}
+
+func pull_twice_$ID(p: Puller_$ID, n: Int) -> Int {
+    if n == 0 {
+        return p.pull()
+    }
+    return pull_twice_$ID(p, n - 1) + pull_$ID(p)
+}
+''')
+
+scenario('interface_argument_kept', '''
+    val a = Van_$ID(mk(i), 1, 2, 3, 4, 5, 6, 7, i)
+    val first = Garage_$ID(a)
+    val second = Garage_$ID(Van_$ID(mk(i + 1), 1, 2, 3, 4, 5, 6, 7, i))
+    var lot = Lot_$ID()
+    lot.park(a)
+    lot.park(Van_$ID(mk(i + 2), 1, 2, 3, 4, 5, 6, 7, i))
+    lot.park(Bike_$ID(i))
+    var t = first.kept.haul() + second.kept.haul()
+    for v in lot.kept {
+        t += v.haul()
+    }
+    return t
+''', decls='''
+interface Mover_$ID {
+    readonly func haul() -> Int
+}
+
+object Van_$ID impl Mover_$ID {
+    val load: $T
+    val a: Int
+    val b: Int
+    val c: Int
+    val d: Int
+    val e: Int
+    val f: Int
+    val g: Int
+    val n: Int
+    readonly func haul() -> Int {
+        return use(self.load) + self.n % 3
+    }
+}
+
+object Bike_$ID impl Mover_$ID {
+    val n: Int
+    readonly func haul() -> Int {
+        return self.n % 3
+    }
+}
+
+object Garage_$ID {
+    val kept: Mover_$ID
+    init(m: Mover_$ID) {
+        self.kept = m.copy()
+    }
+}
+
+object Lot_$ID {
+    var kept: [Mover_$ID]
+    init() {
+        self.kept = []
+    }
+    func park(m: Mover_$ID) {
+        self.kept.push(m.copy())
+    }
+}
+''', when=lambda k: k.copy)
+
 # Closures.
 
 scenario('closure_capture', '''

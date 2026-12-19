@@ -1,0 +1,234 @@
+// An object given where a parameter has an interface type is converted for
+// the call. For an implementor the interface value keeps behind a pointer
+// (Order, Basket: large next to Tick) the conversion made a cell that
+// nothing freed, one per call (#2280), also when the callee copies its
+// parameter to keep it (#2318). The callee is lent the value: the caller
+// frees the cell when the call has returned, and the object is dropped
+// once, by its owner.
+interface Priced {
+    readonly func value() -> Int
+}
+
+var closed = 0
+
+object Tick impl Priced {
+    val px: Int
+    init(px: Int) {
+        self.px = px
+    }
+    readonly func value() -> Int {
+        return self.px
+    }
+}
+
+object Order impl Priced {
+    val id: Int
+    val px: Int
+    val qty: Int
+    val fee: Int
+    val tax: Int
+    val day: Int
+    val lot: Int
+    val leg: Int
+    val seq: Int
+    val tag: String
+    init(id: Int, px: Int, qty: Int) {
+        self.id = id
+        self.px = px
+        self.qty = qty
+        self.fee = 1
+        self.tax = 2
+        self.day = 3
+        self.lot = 4
+        self.leg = 5
+        self.seq = 6
+        self.tag = "order {id}"
+    }
+    readonly func value() -> Int {
+        return self.px * self.qty + self.fee
+    }
+    // The receiver itself, given on.
+    readonly func checked() -> Int {
+        return value_of(self) + worth(self)
+    }
+}
+
+object Basket impl Priced {
+    val a: Int
+    val b: Int
+    val c: Int
+    val d: Int
+    val e: Int
+    val f: Int
+    val g: Int
+    val h: Int
+    var parts: [Int]
+    init(n: Int) {
+        self.a = n
+        self.b = n
+        self.c = n
+        self.d = n
+        self.e = n
+        self.f = n
+        self.g = n
+        self.h = n
+        self.parts = [n, n + 1, n + 2]
+    }
+    readonly func value() -> Int {
+        var t = 0
+        for p in self.parts {
+            t += p
+        }
+        return t
+    }
+    // The receiver of a method that changes it, given on.
+    func grow() -> Int {
+        self.parts.push(value_of(self))
+        return larger(self, self) + worth(self)
+    }
+    drop {
+        closed += 1
+    }
+}
+
+interface Rule {
+    readonly func allows(p: Priced) -> Bool
+}
+
+object Cap impl Rule {
+    val most: Int
+    init(most: Int) {
+        self.most = most
+    }
+    readonly func allows(p: Priced) -> Bool {
+        return p.value() <= self.most
+    }
+}
+
+object Floor impl Rule {
+    val least: Int
+    init(least: Int) {
+        self.least = least
+    }
+    readonly func allows(p: Priced) -> Bool {
+        return p.value() >= self.least
+    }
+}
+
+object Book {
+    var kept: [Priced]
+    init() {
+        self.kept = []
+    }
+    func add(p: Priced) {
+        self.kept.push(p.copy())
+    }
+    readonly func total() -> Int {
+        var t = 0
+        for p in self.kept {
+            t += p.value()
+        }
+        return t
+    }
+}
+
+object Best {
+    var p: Priced
+    init(p: Priced) {
+        self.p = p.copy()
+    }
+}
+
+func value_of(p: Priced) -> Int {
+    return p.value()
+}
+
+func kind(p: Priced) -> String {
+    match p {
+        Tick(t) -> { return "tick {t.px}" }
+        Order(o) -> { return o.tag }
+        Basket(b) -> { return "basket of {b.parts.len()}" }
+    }
+}
+
+func larger(a: Priced, b: Priced) -> Int {
+    if a.value() > b.value() {
+        return value_of(a)
+    }
+    return value_of(b)
+}
+
+func depth(p: Priced, n: Int) -> Int {
+    if n == 0 {
+        return p.value()
+    }
+    return depth(p, n - 1) + depth(Basket(n), 0)
+}
+
+// The caller's own parameter, passed on: it was not converted at all and
+// the C did not compile.
+func relay(o: Order, b: Basket) -> Int {
+    return value_of(o) + larger(b, o)
+}
+
+// An optional of the interface: the conversion is a value of its own.
+func worth(p: Priced?) -> Int {
+    if p != null {
+        return p.value()
+    }
+    return -1
+}
+
+func show(p: Priced) {
+    println("left with {p.value()}")
+}
+
+func scoped(n: Int) -> Int {
+    val o = Order(n, 2, 3)
+    defer show(o)
+    defer show(Basket(n))
+    if n > 1 {
+        return value_of(o)
+    }
+    return value_of(Basket(n))
+}
+
+func main() {
+    var t = 0
+    for k in range(200) {
+        t += value_of(Order(k, 2, 3))
+        t += value_of(Basket(k))
+        val o = Order(k, 1, 1)
+        t += value_of(o) + value_of(o)
+        t += value_of(Tick(k))
+    }
+    println("{t} closed {closed}")
+
+    val o = Order(7, 10, 2)
+    val b = Basket(4)
+    println("{kind(o)}, {kind(b)}, {kind(Tick(9))}, {kind(Basket(1))}")
+    println("{larger(o, b)} {larger(b, Basket(40))} {larger(Order(1, 1, 1), Tick(50))} {larger(o, o)}")
+    println("{value_of(Basket(value_of(Order(1, value_of(b), 1))))}")
+    println("{depth(o, 3)} closed {closed}")
+
+    val cap: Rule = Cap(20)
+    val floor = Floor(20)
+    println("{cap.allows(o)} {cap.allows(b)} {cap.allows(Basket(1))} {floor.allows(o)} {floor.allows(Basket(1))}")
+
+    var book = Book()
+    book.add(o)
+    book.add(b)
+    book.add(Basket(2))
+    book.add(Order(2, 3, 4))
+    book.add(Tick(5))
+    val best = Best(Basket(30))
+    val first = Best(o)
+    println("{book.total()} {best.p.value()} {first.p.value()} closed {closed}")
+
+    println("{relay(o, b)} {relay(Order(3, 3, 3), Basket(1))} closed {closed}")
+    println("{worth(o)} {worth(b)} {worth(Basket(3))} {worth(Tick(2))} {worth(null)}")
+    var g = Basket(1)
+    println("{o.checked()} {g.grow()} {g.grow()} {g.parts.len()}")
+    println("{scoped(1)} {scoped(2)}")
+    println("{value_of(o) + value_of(b)} closed {closed}")
+}
