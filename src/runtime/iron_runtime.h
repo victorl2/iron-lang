@@ -434,7 +434,38 @@ void   iron_lent_guard_object(const void *key, const void *addr, size_t size);
  * the guards of rounds out. `key` is a slot of the round; the guard ends
  * with IRON_LENT_UNGUARD. */
 void   iron_lent_guard_round(const void *key, const void *addr, size_t size);
+/* The same for a loop over an array of fixed size or a bounded vector
+ * (#2398), which reads every element out of a copy of the array it took
+ * when it started: an object with a `drop` block in an element the loop
+ * has not finished reading is not released where the array lies. `span`
+ * is a slot of the loop and names the guard of the `count` elements of
+ * `size` bytes at `addr`. At the start of the round that reads the
+ * element `index`, iron_lent_guard_span_next takes that element out of the
+ * guard and, given a `key` (a slot of the round), guards it under that key
+ * until the round is done with its variable. Both end with
+ * IRON_LENT_UNGUARD. */
+void   iron_lent_guard_span(const void *span, const void *addr, size_t size, size_t count);
+void   iron_lent_guard_span_next(const void *span, size_t index, const void *key);
+#define IRON_LENT_GUARD_SPAN_NEXT(span, index, key)                                 \
+    do {                                                                            \
+        if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed))     \
+            iron_lent_guard_span_next((const void *)(span), (size_t)(index),        \
+                                      (const void *)(key));                         \
+    } while (0)
 void   iron_lent_unguard(const void *key);
+/* An assigned element is copied out and released from the copy
+ * (IRON_MATCH_MOVED), and the guards of rounds on it, or on a value it is
+ * a part of, answer for the copy while it is released: an object with a
+ * `drop` block in it stops the program at its drop glue, and a value that
+ * holds none at the moment (an optional that is null, a variant without
+ * such a payload) is released. IRON_LENT_GUARD_RELEASED, after the
+ * release, ends those guards (#2398). */
+void   iron_lent_guard_released(const void *copy, size_t size);
+#define IRON_LENT_GUARD_RELEASED(copy, size)                                        \
+    do {                                                                            \
+        if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed))     \
+            iron_lent_guard_released((const void *)(copy), (size));                 \
+    } while (0)
 bool   iron_lent_guarded_in(const void *place, size_t size);
 bool   iron_lent_guarded_part(const void *place, size_t size);
 /* Whether the guard the last check of this thread found was that of a

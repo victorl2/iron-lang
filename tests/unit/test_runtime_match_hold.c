@@ -767,6 +767,149 @@ void test_round_guard_follows_its_element(void) {
     TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
 }
 
+/* The guard of a loop over an array of fixed size or a bounded vector
+ * (#2398): every element the loop has not finished reading. The round
+ * that reads an element takes it out, under a key of its own or for good. */
+void test_span_guard_gives_up_one_element_a_round(void) {
+    Val buf[4] = { { 1, 1 }, { 2, 2 }, { 3, 3 }, { 4, 4 } };
+    int span = 0, round = 0;
+    uint64_t holds = atomic_load(&iron_match_hold_count);
+    iron_lent_guard_span(&span, buf, sizeof(Val), 3);
+    TEST_ASSERT_EQUAL_UINT64(1, atomic_load(&iron_lent_guard_count));
+    for (int i = 0; i < 3; i++) TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[i].payload, sizeof(int64_t)));
+    TEST_ASSERT_TRUE(iron_lent_guard_hit_round());
+    /* what the loop did not copy is not guarded, and no release that runs
+     * no `drop` block is stopped */
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&buf[3], sizeof(Val)));
+    TEST_ASSERT_FALSE(iron_lent_guarded_part(&buf[1], sizeof(Val)));
+    /* round 0 keeps its element under its own key */
+    IRON_LENT_GUARD_SPAN_NEXT(&span, 0, &round);
+    TEST_ASSERT_EQUAL_UINT64(2, atomic_load(&iron_lent_guard_count));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[0], sizeof(Val)));
+    IRON_LENT_UNGUARD(&round);
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&buf[0], sizeof(Val)));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[1], sizeof(Val)));
+    /* round 1 has no guard of its own: its element is free at once */
+    IRON_LENT_GUARD_SPAN_NEXT(&span, 1, NULL);
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&buf[1], sizeof(Val)));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[2], sizeof(Val)));
+    /* the loop is left before round 2 */
+    IRON_LENT_UNGUARD(&span);
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(buf, sizeof(buf)));
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
+    TEST_ASSERT_EQUAL_UINT64(holds, atomic_load(&iron_match_hold_count));
+}
+
+/* The elements of a bounded vector shift and are reversed one by one, and
+ * one is copied out to be released: the guard of the loop follows each
+ * element, and the round still finds its own by its index in the copy. */
+void test_span_guard_follows_what_moves_element_by_element(void) {
+    Val buf[6] = { { 1, 1 }, { 2, 2 }, { 3, 3 }, { 0, 0 }, { 0, 0 }, { 0, 0 } };
+    Val out = { 0, 0 };
+    int span = 0, round = 0;
+    iron_lent_guard_span(&span, buf, sizeof(Val), 3);
+    IRON_LENT_GUARD_SPAN_NEXT(&span, 0, NULL);
+    /* insert(2, x): the last element moves up, the one before it stays */
+    IRON_MATCH_SHIFTED(&buf[2], &buf[3], sizeof(Val));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[1], sizeof(Val)));
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&buf[2], sizeof(Val)));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[3], sizeof(Val)));
+    /* reverse() of the four: 1 goes to 2, 3 goes to 0 */
+    IRON_MATCH_REVERSED(buf, 4, sizeof(Val));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[0], sizeof(Val)));
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&buf[1], sizeof(Val)));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[2], sizeof(Val)));
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&buf[3], sizeof(Val)));
+    /* round 1 reads the element that was at index 1 and is at 2 now */
+    IRON_LENT_GUARD_SPAN_NEXT(&span, 1, &round);
+    IRON_LENT_UNGUARD(&round);
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&buf[2], sizeof(Val)));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[0], sizeof(Val)));
+    /* the element of round 2 is assigned: copied out to be released, and
+     * the guard is where the `drop` block would run */
+    IRON_MATCH_MOVED(&buf[0], &out, sizeof(Val));
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&buf[0], sizeof(Val)));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&out, sizeof(Val)));
+    IRON_LENT_UNGUARD(&span);
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&out, sizeof(Val)));
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
+    /* the whole array moves with the buffer of the list it lies in */
+    iron_lent_guard_span(&span, buf, sizeof(Val), 3);
+    Val other[6];
+    IRON_MATCH_SHIFTED(buf, other, sizeof(buf));
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(buf, sizeof(buf)));
+    for (int i = 0; i < 3; i++) TEST_ASSERT_TRUE(iron_lent_guarded_in(&other[i], sizeof(Val)));
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&other[3], sizeof(Val)));
+    IRON_LENT_GUARD_SPAN_NEXT(&span, 0, NULL);
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&other[0], sizeof(Val)));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&other[1], sizeof(Val)));
+    IRON_LENT_UNGUARD(&span);
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
+}
+
+void test_span_guard_out_of_order_and_empty(void) {
+    Val buf[4] = { { 1, 1 }, { 2, 2 }, { 3, 3 }, { 4, 4 } };
+    int span = 0, round = 0;
+    /* an empty vector has nothing to guard, and its rounds never start */
+    iron_lent_guard_span(&span, buf, sizeof(Val), 0);
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
+    iron_lent_guard_span_next(&span, 0, &round);
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
+    /* an element in the middle leaves two runs behind */
+    iron_lent_guard_span(&span, buf, sizeof(Val), 4);
+    iron_lent_guard_span_next(&span, 2, &round);
+    TEST_ASSERT_EQUAL_UINT64(3, atomic_load(&iron_lent_guard_count));
+    IRON_LENT_UNGUARD(&round);
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[0], sizeof(Val)));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[1], sizeof(Val)));
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&buf[2], sizeof(Val)));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[3], sizeof(Val)));
+    /* an index the guard no longer has, or never had, changes nothing */
+    iron_lent_guard_span_next(&span, 2, &round);
+    iron_lent_guard_span_next(&span, 9, &round);
+    TEST_ASSERT_EQUAL_UINT64(2, atomic_load(&iron_lent_guard_count));
+    iron_lent_guard_span_next(&span, 3, NULL);
+    iron_lent_guard_span_next(&span, 1, NULL);
+    iron_lent_guard_span_next(&span, 0, NULL);
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(buf, sizeof(buf)));
+}
+
+/* An element a loop has not read yet is assigned: its bytes are copied out
+ * and released there. The guard answers for the copy while it is released
+ * and ends with the release, and the other elements stay guarded. A part
+ * of the element of a round that is copied out is guarded for the release
+ * too, and the guard of the round stays (#2398). */
+void test_span_guard_ends_with_the_release_of_the_copy(void) {
+    Val buf[3] = { { 1, 1 }, { 2, 2 }, { 3, 3 } };
+    Val out = { 0, 0 };
+    int span = 0, round = 0;
+    iron_lent_guard_span(&span, buf, sizeof(Val), 3);
+    IRON_MATCH_MOVED(&buf[2], &out, sizeof(Val));
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&buf[2], sizeof(Val)));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&out, sizeof(Val)));
+    IRON_LENT_GUARD_RELEASED(&out, sizeof(Val));
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&out, sizeof(Val)));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[0], sizeof(Val)));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[1], sizeof(Val)));
+    /* the round of the element that was replaced finds no guard to take */
+    IRON_LENT_GUARD_SPAN_NEXT(&span, 0, NULL);
+    IRON_LENT_GUARD_SPAN_NEXT(&span, 1, NULL);
+    IRON_LENT_GUARD_SPAN_NEXT(&span, 2, &round);
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
+    /* a part of the element a round guards */
+    iron_lent_guard_round(&round, buf, sizeof(buf));
+    int64_t part = 0;
+    IRON_MATCH_MOVED(&buf[1].payload, &part, sizeof(part));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&part, sizeof(part)));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(buf, sizeof(buf)));
+    IRON_LENT_GUARD_RELEASED(&part, sizeof(part));
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&part, sizeof(part)));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(buf, sizeof(buf)));
+    IRON_LENT_UNGUARD(&round);
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_unheld_place_is_released_at_once);
@@ -801,6 +944,10 @@ int main(void) {
     RUN_TEST(test_guards_of_two_keys_end_separately);
     RUN_TEST(test_round_guard_counts_only_where_a_drop_block_runs);
     RUN_TEST(test_round_guard_follows_its_element);
+    RUN_TEST(test_span_guard_gives_up_one_element_a_round);
+    RUN_TEST(test_span_guard_follows_what_moves_element_by_element);
+    RUN_TEST(test_span_guard_out_of_order_and_empty);
+    RUN_TEST(test_span_guard_ends_with_the_release_of_the_copy);
     RUN_TEST(test_many_holds);
     return UNITY_END();
 }

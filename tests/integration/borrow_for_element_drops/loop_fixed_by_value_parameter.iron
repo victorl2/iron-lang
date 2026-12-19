@@ -1,0 +1,31 @@
+-- #2398: the array is a field of a parameter given by value. The object is
+-- lent where the caller keeps it, so the loop guards the elements there:
+-- the function it calls replaces one in the caller's object.
+-- Default build only: the checker rejects the change under the loop (E0377).
+func name(i: Int) -> String { return "tok {i} long enough for the heap" }
+nocopy object Res {
+    var label: String
+    init(i: Int) { self.label = name(i) }
+    drop { println("drop {self.label}") }
+}
+object Holder {
+    var rs: [Res; 2]
+    init() { self.rs = [Res(1), Res(2)] }
+}
+var holder = Holder()
+var armed = false
+func change() {
+    if armed { holder.rs[1] = Res(9) }
+}
+func walk(h: Holder) {
+    for r in h.rs {
+        change()
+        println("read {r.label}")
+    }
+}
+func main() {
+    walk(holder)
+    println("before")
+    armed = true
+    walk(holder)
+}

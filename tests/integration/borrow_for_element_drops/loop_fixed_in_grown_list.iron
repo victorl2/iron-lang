@@ -1,0 +1,43 @@
+-- Default build only
+-- #2398: the array lies in an element of a list that grows under the loop,
+-- so the array moves with the buffer; the guards follow it, and the
+-- element assigned afterwards is still the one a later round reads.
+func name(i: Int) -> String { return "tok {i} long enough for the heap" }
+nocopy object Res {
+    var label: String
+    init(i: Int) { self.label = name(i) }
+    drop { println("drop {self.label}") }
+}
+object Arr {
+    var rs: [Res; 2]
+    init(i: Int) { self.rs = [Res(i), Res(i + 100)] }
+}
+var xs: [Arr] = [Arr(0)]
+var armed = false
+func grow() {
+    var k = 0
+    while k < 200 {
+        xs.push(Arr(1000 + k))
+        k = k + 1
+    }
+}
+func change(i: Int) {
+    if i == 0 {
+        grow()
+        if armed { xs[0].rs[1] = Res(11) }
+    }
+}
+func run() {
+    var i = 0
+    for r in xs[0].rs {
+        change(i)
+        println("read {r.label}")
+        i = i + 1
+    }
+}
+func main() {
+    run()
+    println("before")
+    armed = true
+    run()
+}

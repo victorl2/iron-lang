@@ -1,0 +1,26 @@
+slot tok 1 long enough for the heap
+each tok 11 long enough for the heap
+each tok 12 long enough for the heap
+drop tok 11 long enough for the heap
+each tok 13 long enough for the heap
+drop tok 12 long enough for the heap
+mapped 2 of 4
+drop tok 42 long enough for the heap
+param tok 31 long enough for the heap
+param tok 32 long enough for the heap
+param tok 41 long enough for the heap
+param tok 49 long enough for the heap
+end
+drop tok 41 long enough for the heap
+drop tok 49 long enough for the heap
+drop tok 31 long enough for the heap
+drop tok 32 long enough for the heap
+drop tok 21 long enough for the heap
+drop tok 22 long enough for the heap
+drop tok 62 long enough for the heap
+drop tok 63 long enough for the heap
+drop tok 51 long enough for the heap
+drop tok 52 long enough for the heap
+drop tok 13 long enough for the heap
+drop tok 1 long enough for the heap
+drop tok 5 long enough for the heap
