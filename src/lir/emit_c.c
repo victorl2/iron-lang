@@ -3220,6 +3220,10 @@ static bool emit_bvec_method(Iron_StrBuf *sb, IronLIR_Instr *instr,
      * by whoever takes it, under the round. */
     const char *lent_check = emit_type_drop_part(ctx, bt->array.elem) ? "IRON_LENT_HANDOUT_CHECK"
                                                                        : "IRON_LENT_PART_HANDOUT_CHECK";
+    /* An element that moves inside the vector takes along its holds, and
+     * the guard a loop over the vector has on an object with a `drop`
+     * block in it (#2398). */
+    bool shifts = held_places || emit_type_drop_part(ctx, bt->array.elem);
     if (strcmp(m, "pop") == 0) {
         iron_strbuf_appendf(sb,
             "if (_bv->len <= 0) iron_panic_bvec_oob(IRON_SITE, -1, _bv->len);\n");
@@ -3289,7 +3293,7 @@ iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK_IN(&_bv->data[_bv->len - 1], sizeof
         iron_strbuf_appendf(sb,
             "iron_mem_move(&_bv->data[_bi], &_bv->data[_bi + 1], "
             "(size_t)(_bv->len - _bi - 1) * sizeof(%s));\n", elem_c);
-        if (held_places) {
+        if (shifts) {
             emit_indent(sb, ind + 1);
             iron_strbuf_appendf(sb,
                 "IRON_MATCH_SHIFTED(&_bv->data[_bi + 1], &_bv->data[_bi], "
@@ -3325,7 +3329,7 @@ iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK_IN(&_bv->data[_bv->len - 1], sizeof
         iron_strbuf_appendf(sb,
             "iron_mem_move(&_bv->data[_bi + 1], &_bv->data[_bi], "
             "(size_t)(_bv->len - _bi) * sizeof(%s));\n", elem_c);
-        if (held_places) {
+        if (shifts) {
             emit_indent(sb, ind + 1);
             iron_strbuf_appendf(sb,
                 "IRON_MATCH_SHIFTED(&_bv->data[_bi], &_bv->data[_bi + 1], "

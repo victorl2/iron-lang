@@ -545,7 +545,10 @@ void *iron_list_grow_slow(void *p, size_t old_bytes, size_t bytes, size_t align,
 /* IRON_LIST_HANDOUT_CHECK, when something is pinned. */
 void iron_list_handout_slow(const void *buf, const void *place, size_t size, const char *op) {
     if (addr_is_pinned(buf, 0)) iron_list_pinned_panic(buf);
-    if (iron_list_is_grow_pinned(buf) && iron_match_held_in(place, size))
+    /* (or guarded: an element with a `drop` block of an array the list
+     * keeps, which a loop over the array has not finished reading, #2398) */
+    if (iron_list_is_grow_pinned(buf) &&
+        (iron_match_held_in(place, size) || iron_lent_guarded_in(place, size)))
         iron_element_held_panic(op);
 }
 /* A for loop over a list pins its buffer while it runs (#734). */

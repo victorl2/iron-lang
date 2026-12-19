@@ -2783,6 +2783,37 @@ static bool loop_guard_wanted(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *source) {
     return true;
 }
 
+/* The growable lists the array `source` of such a loop is read out of, to
+ * be pinned for the loop: the guard goes by the address of the elements,
+ * and an element of a growable list moves with its buffer. The loop reads
+ * its copy and never the place, so the pin is the one under which a list
+ * grows and has its other elements inserted and removed, with the guard
+ * following the array (iron_list_grow_pin, #2310). False when a list on
+ * the way cannot be named a second time (more than `max`, a list a call
+ * hands out): the guard could be left on an address the array has left,
+ * and no guard is taken. */
+static bool match_growable_list(const Iron_Type *t);
+static bool match_subject_computes_inner_index(const IronHIR_Expr *e);
+static IronHIR_Expr *match_subject_index_once(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e, int depth);
+static bool loop_guard_lists(IronHIR_Expr *source, IronHIR_Expr **out, int max, int *count) {
+    int steps = 0;
+    IronHIR_Expr *e = source;
+    for (int depth = 0; e; depth++) {
+        if (depth >= 32) return false;
+        IronHIR_Expr *list = NULL;
+        if (e->kind == IRON_HIR_EXPR_FIELD_ACCESS) e = e->field_access.object;
+        else if (e->kind == IRON_HIR_EXPR_CAST) e = e->cast.value;
+        else if (e->kind == IRON_HIR_EXPR_INDEX) e = list = e->index.array;
+        else if (e->kind == IRON_HIR_EXPR_METHOD_CALL && iron_hir_expr_is_borrowed_elem(e))
+            e = list = e->method_call.object;
+        else if (e->kind == IRON_HIR_EXPR_IDENT) break;
+        else return false;
+        if (list && match_growable_list(list->type)) steps++;
+    }
+    *count = match_subject_lists(source, out, max);
+    return *count == steps;
+}
+
 /* Mark the instructions `blk` got since `from`, and the slots made in the
  * entry block since `first`, as the start of a new keep; its number. */
 static int round_keep_mark(HIR_to_LIR_Ctx *ctx, IronLIR_Block *blk, int from, IronLIR_ValueId first) {
@@ -2797,13 +2828,27 @@ static int round_keep_mark(HIR_to_LIR_Ctx *ctx, IronLIR_Block *blk, int from, Ir
 
 /* The guard of the loop, written where the loop took its copy `array`.
  * Returns the slot that names it, and opens the scope it ends on. */
-static IronLIR_ValueId loop_guard_start(HIR_to_LIR_Ctx *ctx, IronLIR_ValueId array, Iron_Span span) {
+static IronLIR_ValueId loop_guard_start(HIR_to_LIR_Ctx *ctx, IronLIR_ValueId array,
+                                        IronHIR_Expr **lists, int list_count, Iron_Span span) {
     if (array == IRON_LIR_VALUE_INVALID || !ctx->current_block || block_is_terminated(ctx->current_block))
         return IRON_LIR_VALUE_INVALID;
     IronLIR_Func *fn = ctx->current_func;
+    /* The lists are read again, which runs nothing (match_subject_lists). */
+    IronLIR_ValueId pinned[8];
+    for (int li = 0; li < list_count; li++) {
+        pinned[li] = lower_expr(ctx, lists[li]);
+        if (pinned[li] == IRON_LIR_VALUE_INVALID || !ctx->current_block ||
+            block_is_terminated(ctx->current_block))
+            return IRON_LIR_VALUE_INVALID;
+    }
     IronLIR_Block *blk = ctx->current_block;
     int from = blk->instr_count;
     IronLIR_ValueId first = fn->next_value_id;
+    for (int li = 0; li < list_count; li++) {
+        IronLIR_Instr *pin = emit_hold_pin(ctx, "$hold_pin", pinned[li], span);
+        if (!pin) return IRON_LIR_VALUE_INVALID;
+        pin->call.pin_grows = true;
+    }
     IronLIR_Instr *gref = iron_lir_func_ref(fn, blk, "$loop_guard", NULL, span);
     if (!gref) return IRON_LIR_VALUE_INVALID;
     IronLIR_ValueId gkey = emit_alloca_in_entry(ctx, iron_type_make_primitive(IRON_TYPE_BOOL),
@@ -2812,6 +2857,15 @@ static IronLIR_ValueId loop_guard_start(HIR_to_LIR_Ctx *ctx, IronLIR_ValueId arr
     iron_lir_call(fn, blk, NULL, gref->id, gargs, 2, NULL, span);
     int id = round_keep_mark(ctx, blk, from, first);
     push_defer_scope(ctx);
+    /* Ended last to first: the guard, then the pins. */
+    for (int li = 0; li < list_count; li++) {
+        IronLIR_DropEntry pe = {0};
+        pe.alloca_id = pinned[li];
+        pe.scope_leave = DROP_ENTRY_ROUND_END;
+        pe.round_glue = ROUND_GLUE_UNPIN_GROWS;
+        pe.round_id = id;
+        arrput(ctx->drop_stacks[ctx->defer_depth - 1], pe);
+    }
     IronLIR_DropEntry de = {0};
     de.alloca_id = gkey;
     de.scope_leave = DROP_ENTRY_ROUND_END;
@@ -9935,7 +9989,27 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
             push_defer_scope(ctx);
             loan_scope_depth = ctx->defer_depth;
         }
-        IronLIR_ValueId iterable_val = lower_expr(ctx, source);
+        /* A loop over an array of fixed size or a bounded vector guards
+         * the elements it has not finished reading against the release
+         * of an object with a `drop` block (#2398). The lists the array
+         * is read out of are pinned for it, so a computed index on the
+         * way is evaluated once, here, as for the subject of a match
+         * (match_subject_index_once): the array as it is lowered names
+         * the same place when its lists are read again. Not the loop a
+         * list stage is lowered to (#2266). */
+        bool stage_loop = ctx->stage_operand && ctx->stage_operand->kind == IRON_HIR_EXPR_IDENT &&
+                          ctx->stage_operand->ident.var_id == stmt->for_loop.var_id;
+        IronHIR_Expr *guard_lists[8];
+        int guard_list_count = 0;
+        IronHIR_Expr *guarded = NULL;
+        if (!blocks && !stage_loop && loop_guard_wanted(ctx, source)) {
+            guarded = source;
+            if (match_subject_computes_inner_index(guarded))
+                guarded = match_subject_index_once(ctx, guarded, 0);
+            if (!ctx->current_block || block_is_terminated(ctx->current_block)) guarded = NULL;
+            if (guarded && !loop_guard_lists(guarded, guard_lists, 8, &guard_list_count)) guarded = NULL;
+        }
+        IronLIR_ValueId iterable_val = lower_expr(ctx, guarded ? guarded : source);
         IronLIR_ValueId fill = blocks ? lower_expr(ctx, iterable->method_call.args[0])
                                       : IRON_LIR_VALUE_INVALID;
         finish_statement_temps(ctx, span);
@@ -9990,17 +10064,11 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                 }
             }
         }
-        /* A loop over an array of fixed size or a bounded vector guards
-         * the elements it has not finished reading against the release
-         * of an object with a `drop` block (#2398). Not the loop a list
-         * stage is lowered to (#2266). */
-        bool stage_loop = ctx->stage_operand && ctx->stage_operand->kind == IRON_HIR_EXPR_IDENT &&
-                          ctx->stage_operand->ident.var_id == stmt->for_loop.var_id;
+        /* The guard of the loop (loop_guard_start, #2398). */
         int guard_scope_depth = 0;
         IronLIR_ValueId loop_gkey = IRON_LIR_VALUE_INVALID;
-        if (!blocks && !stage_loop && iter_scope_depth == 0 && arrlen(iter_temps) == 0 &&
-            pin_scope_depth == 0 && loop_guard_wanted(ctx, source)) {
-            loop_gkey = loop_guard_start(ctx, iterable_val, span);
+        if (guarded && iter_scope_depth == 0 && arrlen(iter_temps) == 0 && pin_scope_depth == 0) {
+            loop_gkey = loop_guard_start(ctx, iterable_val, guard_lists, guard_list_count, span);
             if (loop_gkey != IRON_LIR_VALUE_INVALID) guard_scope_depth = ctx->defer_depth;
         }
         /* The loop variable borrows each element from the list: returning
