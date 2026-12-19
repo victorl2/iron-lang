@@ -9725,9 +9725,11 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 } else {
                     /* Interface wrapping: if arg is concrete object and the
                      * callee parameter expects an interface type, wrap it */
-                    Iron_Type *arg_t2 = (arg_id < (IronLIR_ValueId)arrlen(fn->value_table) &&
-                                         fn->value_table[arg_id])
-                                        ? fn->value_table[arg_id]->type : NULL;
+                    /* (A parameter of the enclosing function has no
+                     * instruction in the value table: its type comes from
+                     * the signature. An object parameter passed on to an
+                     * interface parameter was not converted.) */
+                    Iron_Type *arg_t2 = emit_get_value_type(fn, arg_id);
                     bool wrapped = false;
                     if (arg_t2 && arg_t2->kind == IRON_TYPE_OBJECT &&
                         arg_t2->object.decl && ctx->iface_reg) {
@@ -9746,6 +9748,20 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                                     pt2->interface.decl) {
                                     param_iface_t = pt2;
                                     param_iface_name = pt2->interface.decl->name;
+                                }
+                            }
+                        }
+                        /* A function value: its type gives the parameter's.
+                         * The object was passed as it is, and the C did not
+                         * compile. */
+                        if (!param_iface_t && !callee_ir_name && has_env_arg) {
+                            Iron_Type *fvt = emit_get_value_type(fn, instr->call.func_ptr);
+                            if (fvt && fvt->kind == IRON_TYPE_FUNC && i < fvt->func.param_count) {
+                                Iron_Type *pt3 = fvt->func.param_types[i];
+                                if (pt3 && pt3->kind == IRON_TYPE_INTERFACE &&
+                                    pt3->interface.decl && pt3->interface.decl->name) {
+                                    param_iface_t = pt3;
+                                    param_iface_name = pt3->interface.decl->name;
                                 }
                             }
                         }

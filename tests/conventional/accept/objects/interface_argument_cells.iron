@@ -156,6 +156,12 @@ func depth(p: Priced, n: Int) -> Int {
     return depth(p, n - 1) + depth(Basket(n), 0)
 }
 
+// The caller's own parameter, passed on: it was not converted at all and
+// the C did not compile.
+func relay(o: Order, b: Basket) -> Int {
+    return value_of(o) + larger(b, o)
+}
+
 func show(p: Priced) {
     println("left with {p.value()}")
 }
@@ -202,6 +208,7 @@ func main() {
     val first = Best(o)
     println("{book.total()} {best.p.value()} {first.p.value()} closed {closed}")
 
+    println("{relay(o, b)} {relay(Order(3, 3, 3), Basket(1))} closed {closed}")
     println("{scoped(1)} {scoped(2)}")
     println("{value_of(o) + value_of(b)} closed {closed}")
 }

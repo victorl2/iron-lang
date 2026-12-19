@@ -1,0 +1,86 @@
+// An object given to a function value whose parameter has an interface
+// type. It was passed as it is and the C did not compile (found with
+// #2280). It is converted as for a call of a named function, and the cell
+// made for a large implementor (Order next to Tick) is freed after the call.
+interface Priced {
+    readonly func value() -> Int
+}
+
+object Tick impl Priced {
+    val px: Int
+    init(px: Int) {
+        self.px = px
+    }
+    readonly func value() -> Int {
+        return self.px
+    }
+}
+
+object Order impl Priced {
+    val id: Int
+    val px: Int
+    val qty: Int
+    val fee: Int
+    val tax: Int
+    val day: Int
+    val lot: Int
+    val leg: Int
+    val seq: Int
+    val tag: String
+    init(id: Int, px: Int, qty: Int) {
+        self.id = id
+        self.px = px
+        self.qty = qty
+        self.fee = 1
+        self.tax = 2
+        self.day = 3
+        self.lot = 4
+        self.leg = 5
+        self.seq = 6
+        self.tag = "order {id}"
+    }
+    readonly func value() -> Int {
+        return self.px * self.qty + self.fee
+    }
+}
+
+object Desk {
+    val score: func(Priced) -> Int
+    init(score: func(Priced) -> Int) {
+        self.score = score
+    }
+    readonly func rate(o: Order) -> Int {
+        val f = self.score
+        return f(o)
+    }
+}
+
+func value_of(p: Priced) -> Int {
+    return p.value()
+}
+
+func apply(f: func(Priced) -> Int, p: Priced) -> Int {
+    return f(p)
+}
+
+func apply_to_order(f: func(Priced) -> Int, n: Int) -> Int {
+    return f(Order(n, n, n)) + f(Tick(n))
+}
+
+func main() {
+    val o = Order(1, 10, 2)
+    val f = value_of
+    val bonus = 5
+    val g = func(p: Priced) -> Int {
+        return p.value() * 2 + bonus
+    }
+    println("{f(o)} {f(Order(2, 3, 4))} {f(Tick(8))} {g(o)} {g(Order(3, 1, 1))}")
+    println("{apply(value_of, o)} {apply(g, Order(4, 2, 2))} {apply_to_order(g, 3)}")
+    val desk = Desk(g)
+    println("{desk.rate(o)}")
+    var t = 0
+    for k in range(100) {
+        t += f(Order(k, 1, 1)) + g(Order(k, 2, 1)) + apply_to_order(f, k)
+    }
+    println("{t}")
+}
