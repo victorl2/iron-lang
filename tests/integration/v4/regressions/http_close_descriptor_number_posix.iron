@@ -1,0 +1,258 @@
+-- @posix-only
+-- A close or a use of an HttpServer or an HttpConnection after its close
+-- does not reach the file or socket that took the descriptor number
+-- (#1970): the POSIX form, as net_close_descriptor_number_posix.iron is
+-- for the sockets of the net module.
+--
+-- Both values were the descriptor number alone. On POSIX the system hands
+-- out the lowest free number, so a file or a connection opened right
+-- after a close takes the closed one's number, and a second close, a
+-- read, a send, a park or a discard through a copy of the closed value
+-- acted on it. The same held for a connection upgraded to a WebSocket:
+-- the session owned the descriptor and HttpConnection.close closed it
+-- under the session.
+import http
+import net
+import io
+import websocket
+
+val WAIT = 5000
+
+-- The descriptor a fresh open gets right now (closed again at once).
+func next_fd(path: String) -> Int {
+    var fd = -1
+    match FileHandle.open(path, OpenMode.ReadWrite) {
+        Result.Ok(h) -> { fd = h.fd }
+        Result.Err(_) -> {}
+    }
+    return fd
+}
+
+-- "ok", or the variant of the error.
+func outcome[T](r: Result[T, HttpError]) -> String {
+    match r {
+        Result.Ok(_) -> return "ok"
+        Result.Err(e) -> return "{e}"
+    }
+    return ""
+}
+
+func done(r: Result[Void, HttpError]) -> String {
+    match r {
+        Result.Ok(_) -> return "ok"
+        Result.Err(e) -> return "{e}"
+    }
+    return ""
+}
+
+func target(r: Result[HttpRequest, HttpError]) -> String {
+    match r {
+        Result.Ok(got) -> return got.target
+        Result.Err(e) -> return "failed: {e}"
+    }
+    return ""
+}
+
+func dial(port: Int) -> TcpSocket {
+    return Net.tcp_dial("127.0.0.1", port, WAIT).expect("dial")
+}
+
+func read_all(s: TcpSocket) -> String {
+    var got = ""
+    var going = true
+    while going {
+        match TcpSocket.read(s, 4096, WAIT) {
+            Result.Ok(part) -> {
+                if part != null {
+                    got = got + part
+                } else {
+                    going = false
+                }
+            }
+            Result.Err(_) -> { going = false }
+        }
+    }
+    return got
+}
+
+-- close, open a file, close again and use the value: the file stays open.
+func connection_second_close(server: HttpServer, port: Int, p: String, q: String) {
+    val client = dial(port)
+    val c = HttpServer.accept(server, WAIT).expect("accept")
+    val other = c
+    HttpConnection.close(c)
+    match FileHandle.open(p, OpenMode.ReadWrite) {
+        Result.Ok(kept) -> {
+            println("HttpConnection: a file took the closed connection's number: {kept.fd == c.fd}")
+            HttpConnection.close(c)
+            HttpConnection.close(other)
+            println("HttpConnection: a second close spares the file: {next_fd(q) != kept.fd}")
+            val read = outcome(HttpConnection.read_request(other, 8192, 100, 100))
+            val sent = done(HttpConnection.send_response(other, Http.text_response(200, "stale"), 100))
+            val kept_alive = done(HttpConnection.send_response_keep_alive(other, Http.text_response(200, "stale"), true, 100))
+            println("HttpConnection: read and send after close: {read} {sent} {kept_alive}")
+            println("HttpConnection: they left the file open: {next_fd(q) != kept.fd}")
+        }
+        Result.Err(_) -> println("HttpConnection: open failed")
+    }
+    TcpSocket.close(client)
+}
+
+-- close, accept again: what a stale copy sends does not reach the new
+-- connection, its close does not end it, and it does not drop the request
+-- the new connection read ahead.
+func connection_stale_copy(server: HttpServer, port: Int) {
+    val a = dial(port)
+    val stale = HttpServer.accept(server, WAIT).expect("accept")
+    HttpConnection.close(stale)
+    TcpSocket.close(a)
+    val b = dial(port)
+    val fresh = HttpServer.accept(server, WAIT).expect("accept")
+    println("HttpConnection: a new connection took the number: {fresh.fd == stale.fd}")
+    TcpSocket.write(b, "GET /b1 HTTP/1.1\r\nHost: b\r\n\r\nGET /b2 HTTP/1.1\r\nHost: b\r\n\r\n", WAIT).expect("write")
+    println("HttpConnection: the new connection's first request: {target(HttpConnection.read_request(fresh, 8192, 100, WAIT))}")
+    val stale_send = done(HttpConnection.send_response(stale, Http.text_response(200, "stale"), 1000))
+    val stale_read = outcome(HttpConnection.read_request(stale, 8192, 100, 1000))
+    HttpConnection.close(stale)
+    println("HttpConnection: the stale copy's send and read: {stale_send} {stale_read}")
+    println("HttpConnection: the request read ahead is still the new connection's: {target(HttpConnection.read_request(fresh, 8192, 100, WAIT))}")
+    val fresh_send = done(HttpConnection.send_response(fresh, Http.text_response(200, "fresh"), WAIT))
+    HttpConnection.close(fresh)
+    val answer = read_all(b)
+    println("HttpConnection: the new connection's send: {fresh_send}, the client read stale: {answer.contains("stale")}, fresh: {answer.contains("fresh")}")
+    TcpSocket.close(b)
+}
+
+func server_second_close(p: String, q: String) {
+    val server = Http.listen("127.0.0.1", 0).expect("listen")
+    val other = server
+    HttpServer.close(server)
+    match FileHandle.open(p, OpenMode.ReadWrite) {
+        Result.Ok(kept) -> {
+            println("HttpServer: a file took the closed server's number: {kept.fd == server.fd}")
+            HttpServer.close(server)
+            HttpServer.close(other)
+            println("HttpServer: a second close spares the file: {next_fd(q) != kept.fd}")
+            println("HttpServer: accept after close: {outcome(HttpServer.accept(other, 100))}")
+            println("HttpServer: port after close: {outcome(HttpServer.port(other))}")
+            println("HttpServer: poller after close: {outcome(Http.poller(other, 0))}")
+            println("HttpServer: they left the file open: {next_fd(q) != kept.fd}")
+        }
+        Result.Err(_) -> println("HttpServer: open failed")
+    }
+}
+
+-- A connection of a poller: discarded, then discarded and parked again
+-- through a copy; and one the program closed itself while it was parked,
+-- whose slot the poller still holds when it closes.
+func poller_stale_copy(server: HttpServer, port: Int, p: String, q: String) {
+    val poller = Http.poller(server, 0).expect("poller")
+    val a = dial(port)
+    TcpSocket.write(a, "GET /a HTTP/1.1\r\nHost: a\r\n\r\n", WAIT).expect("write")
+    val c = poller.next(WAIT).expect("next")
+    println("HttpPoller: the request: {target(HttpConnection.read_request(c, 8192, 100, WAIT))}")
+    poller.discard(c)
+    match FileHandle.open(p, OpenMode.ReadWrite) {
+        Result.Ok(kept) -> {
+            println("HttpPoller: a file took the discarded connection's number: {kept.fd == c.fd}")
+            poller.discard(c)
+            HttpConnection.close(c)
+            println("HttpPoller: a second discard spares the file: {next_fd(q) != kept.fd}")
+            println("HttpPoller: park after discard: {done(poller.park(c))}")
+            println("HttpPoller: it left the file open: {next_fd(q) != kept.fd}")
+        }
+        Result.Err(_) -> println("HttpPoller: open failed")
+    }
+    TcpSocket.close(a)
+
+    val b = dial(port)
+    TcpSocket.write(b, "GET /b HTTP/1.1\r\nHost: b\r\n\r\n", WAIT).expect("write")
+    val d = poller.next(WAIT).expect("next")
+    println("HttpPoller: the request: {target(HttpConnection.read_request(d, 8192, 100, WAIT))}")
+    HttpConnection.send_response_keep_alive(d, Http.text_response(200, "ok"), true, WAIT).expect("send")
+    println("HttpPoller: parked: {done(poller.park(d))}")
+    HttpConnection.close(d)
+    match FileHandle.open(p, OpenMode.ReadWrite) {
+        Result.Ok(kept) -> {
+            println("HttpPoller: a file took the number of the connection closed while parked: {kept.fd == d.fd}")
+            println("HttpPoller: nothing is handed out for it: {outcome(poller.next(200))}")
+            poller.close()
+            println("HttpPoller: closing the poller spares the file: {next_fd(q) != kept.fd}")
+        }
+        Result.Err(_) -> println("HttpPoller: open failed")
+    }
+    poller.close()
+    TcpSocket.close(b)
+}
+
+-- After the upgrade the WebSocket owns the socket: the HttpConnection
+-- value closes nothing and reads nothing, and the session still works.
+func upgraded_connection(server: HttpServer, port: Int, p: String, q: String) {
+    val client = dial(port)
+    TcpSocket.write(client, "GET /ws HTTP/1.1\r\nHost: a\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n", WAIT).expect("write")
+    val c = HttpServer.accept(server, WAIT).expect("accept")
+    val request = HttpConnection.read_request(c, 8192, 100, WAIT).expect("request")
+    match HttpConnection.upgrade_websocket(c, request, 65536, WAIT) {
+        Result.Ok(socket) -> {
+            HttpConnection.close(c)
+            println("WebSocket: read through the upgraded connection: {outcome(HttpConnection.read_request(c, 8192, 100, 100))}")
+            println("WebSocket: a second upgrade of it: {HttpConnection.upgrade_websocket(c, request, 65536, 100).is_err()}")
+            println("WebSocket: open after HttpConnection.close: {WebSocket.is_open(socket)}")
+            val sent = WebSocket.send_text(socket, "after-close", WAIT).is_ok()
+            WebSocket.abort(socket)
+            val got = read_all(client)
+            println("WebSocket: sent after HttpConnection.close: {sent}, the client read it: {got.contains("after-close")}")
+            match FileHandle.open(p, OpenMode.ReadWrite) {
+                Result.Ok(kept) -> {
+                    println("WebSocket: a file took the session's number: {kept.fd == c.fd}")
+                    HttpConnection.close(c)
+                    println("WebSocket: HttpConnection.close after the session ended spares the file: {next_fd(q) != kept.fd}")
+                }
+                Result.Err(_) -> println("WebSocket: open failed")
+            }
+        }
+        Result.Err(e) -> println("WebSocket: no upgrade: {e}")
+    }
+    TcpSocket.close(client)
+}
+
+-- A poller whose listener the program closed: a connection of another
+-- server that takes the listener's number and is parked is handed out
+-- when its request arrives. The poller took the event for one of the
+-- listener, accepted nothing and never handed the connection out.
+func poller_listener_number(other: HttpServer, port: Int) {
+    val listener = Http.listen("127.0.0.1", 0).expect("listen")
+    val poller = Http.poller(listener, 0).expect("poller")
+    val client = dial(port)
+    HttpServer.close(listener)
+    val c = HttpServer.accept(other, WAIT).expect("accept")
+    println("HttpPoller: a connection took the closed listener's number: {c.fd == listener.fd}")
+    println("HttpPoller: it is parked: {done(poller.park(c))}")
+    TcpSocket.write(client, "GET /parked HTTP/1.1\r\nHost: a\r\n\r\n", WAIT).expect("write")
+    match poller.next(WAIT) {
+        Result.Ok(ready) -> {
+            println("HttpPoller: it is handed out with its request: {target(HttpConnection.read_request(ready, 8192, 100, WAIT))}")
+            poller.discard(ready)
+        }
+        Result.Err(e) -> println("HttpPoller: it is never handed out: {e}")
+    }
+    poller.close()
+    TcpSocket.close(client)
+}
+
+func main() {
+    val p = "http_close_descriptor_number_posix_a.txt"
+    val q = "http_close_descriptor_number_posix_b.txt"
+    val server = Http.listen("127.0.0.1", 0).expect("listen")
+    val port = HttpServer.port(server).expect("port")
+
+    connection_second_close(server, port, p, q)
+    connection_stale_copy(server, port)
+    server_second_close(p, q)
+    poller_stale_copy(server, port, p, q)
+    poller_listener_number(server, port)
+    upgraded_connection(server, port, p, q)
+    HttpServer.close(server)
+    val removed_a = IO.delete_file(p)
+    val removed_b = IO.delete_file(q)
+}

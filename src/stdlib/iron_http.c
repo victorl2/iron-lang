@@ -638,8 +638,14 @@ typedef struct HttpTransport {
     HttpMemoryTransport *memory;
 } HttpTransport;
 
+/* Bytes read past the end of a message, kept for the next read on the
+ * same connection. An entry is named by the descriptor and the stamp of
+ * its registration (0 for the connections this file owns by a handle), so
+ * what one connection left is never read, or dropped, as another's that
+ * got the number later (#1970). */
 typedef struct HttpPendingInput {
     int64_t fd;
+    int64_t stamp;
     uint8_t *data;
     size_t len;
     struct HttpPendingInput *next;
@@ -664,11 +670,12 @@ static void http_pending_lock_release(void) {
 }
 #endif
 
-static void http_pending_store(int64_t fd, uint8_t *data, size_t len) {
+static void http_pending_store(int64_t fd, int64_t stamp, uint8_t *data, size_t len) {
     if (len == 0) { free(data); return; }
     HttpPendingInput *entry = (HttpPendingInput *)malloc(sizeof(*entry));
     if (!entry) { free(data); return; }
     entry->fd = fd;
+    entry->stamp = stamp;
     entry->data = data;
     entry->len = len;
     http_pending_lock_acquire();
@@ -677,13 +684,13 @@ static void http_pending_store(int64_t fd, uint8_t *data, size_t len) {
     http_pending_lock_release();
 }
 
-static uint8_t *http_pending_take(int64_t fd, size_t *len) {
+static uint8_t *http_pending_take(int64_t fd, int64_t stamp, size_t *len) {
     uint8_t *data = NULL;
     *len = 0;
     http_pending_lock_acquire();
     HttpPendingInput **link = &http_pending_inputs;
     while (*link) {
-        if ((*link)->fd == fd) {
+        if ((*link)->fd == fd && (*link)->stamp == stamp) {
             HttpPendingInput *entry = *link;
             *link = entry->next;
             data = entry->data;
@@ -698,19 +705,19 @@ static uint8_t *http_pending_take(int64_t fd, size_t *len) {
 }
 
 /* Whether input read ahead on `fd` is waiting for its next reader. */
-static int http_pending_has(int64_t fd) {
+static int http_pending_has(int64_t fd, int64_t stamp) {
     int found = 0;
     http_pending_lock_acquire();
     for (HttpPendingInput *entry = http_pending_inputs; entry; entry = entry->next) {
-        if (entry->fd == fd) { found = 1; break; }
+        if (entry->fd == fd && entry->stamp == stamp) { found = 1; break; }
     }
     http_pending_lock_release();
     return found;
 }
 
-static void http_pending_clear(int64_t fd) {
+static void http_pending_clear(int64_t fd, int64_t stamp) {
     size_t len = 0;
-    uint8_t *data = http_pending_take(fd, &len);
+    uint8_t *data = http_pending_take(fd, stamp, &len);
     (void)len;
     free(data);
 }
@@ -828,7 +835,7 @@ static Iron_Result_Int_Error transport_write(HttpTransport transport,
 
 static void transport_close(HttpTransport transport) {
     if (transport.memory) return;
-    http_pending_clear(transport.socket.fd);
+    http_pending_clear(transport.socket.fd, transport.socket.stamp);
     if (transport.tls) iron_tls_stream_close(transport.tls);
     Iron_tcpsocket_close(transport.socket);
 }
@@ -1075,7 +1082,7 @@ static HttpHead receive_head(HttpTransport transport, size_t max_header,
         return h;
     }
     http_last.limit = (int64_t)max_header;
-    h.data = http_pending_take(transport.socket.fd, &h.len);
+    h.data = http_pending_take(transport.socket.fd, transport.socket.stamp, &h.len);
     /* Most heads fit in one small read: start with a buffer for that and
      * grow toward max_header only for the ones that do not. Pending bytes
      * from a pipelined read may already include the whole next message. */
@@ -1237,7 +1244,7 @@ static void reader_save_pending(HttpReader *r) {
         memcpy(data, r->prefix + r->prefix_pos, prefix_left);
     if (buffer_left)
         memcpy(data + prefix_left, r->buf + r->pos, buffer_left);
-    http_pending_store(r->transport.socket.fd, data, total);
+    http_pending_store(r->transport.socket.fd, r->transport.socket.stamp, data, total);
     r->prefix_pos = r->prefix_len;
     r->pos = r->len;
 }
@@ -1754,8 +1761,20 @@ static int64_t http_accept_failed(int64_t listen_fd, int64_t code) {
     return code;
 }
 
+/* ── HttpServer and HttpConnection own their socket (#1970) ────────────────
+ * Both are small records a program copies freely, and both used to be the
+ * descriptor number alone: a close through one copy left every other copy
+ * naming a number the system hands out again, so a second close, a read
+ * or a send through such a copy acted on another file or socket of the
+ * program. They are now registered in iron_net.c as the sockets of the
+ * net module are, and carry the stamp of the registration: close ends it,
+ * a later close through any copy does nothing, and every other call
+ * through such a copy is IRON_ERR_NET_CLOSED without a descriptor being
+ * touched. A call holds the registration while it runs, so a close in
+ * another task waits for it to leave before the number is given back. */
+
 Iron_HttpServer Iron_http__listen(Iron_String host, int64_t port) {
-    Iron_HttpServer out = { -1 };
+    Iron_HttpServer out = { -1, 0 };
     http_last_begin(0);
     http_last.phase = "listen";
     http_net_begin();
@@ -1764,27 +1783,48 @@ Iron_HttpServer Iron_http__listen(Iron_String host, int64_t port) {
         http_last_end(http_listen_failed(host, port, lr.v1.code));
         return out;
     }
+    int64_t stamp = iron_net_adopt(lr.v0.fd, false);
+    if (stamp == 0) {
+        Iron_tcplistener_close(lr.v0);
+        http_last_end(IRON_ERR_NET_NO_MEMORY);
+        return out;
+    }
     out.fd = lr.v0.fd;
+    out.stamp = stamp;
     return out;
 }
 
 Iron_HttpConnection Iron_httpserver__accept(Iron_HttpServer server,
                                             int64_t timeout) {
-    Iron_HttpConnection out = { -1 };
+    Iron_HttpConnection out = { -1, 0 };
     http_last_begin(timeout);
     http_last.phase = "accept";
     if (timeout < 0) {
         http_last_end(http_bad_argument("timeout"));
         return out;
     }
-    Iron_TcpListener listener = { server.fd, 0 };
+    /* Held here as well as inside the accept, so that the port of a
+     * failure is asked of this listener and of nothing that got its
+     * number. */
+    void *hold = NULL;
+    int refused = iron_net_hold(server.fd, server.stamp, &hold);
+    if (refused) {
+        http_last_end(refused);
+        return out;
+    }
+    Iron_TcpListener listener = { server.fd, server.stamp };
     http_net_begin();
     Iron_Result_TcpSocket_Error ar = Iron_TcpListener_accept_result(listener, timeout);
     if (ar.v1.code != 0) {
-        http_last_end(http_accept_failed(server.fd, ar.v1.code));
+        int64_t code = ar.v1.code == IRON_ERR_NET_CLOSED
+            ? ar.v1.code : http_accept_failed(server.fd, ar.v1.code);
+        iron_net_release(hold);
+        http_last_end(code);
         return out;
     }
+    iron_net_release(hold);
     out.fd = ar.v0.fd;
+    out.stamp = ar.v0.stamp;
     return out;
 }
 
@@ -1812,20 +1852,53 @@ static int64_t http_port_of(int64_t fd) {
 
 int64_t Iron_httpserver__port(Iron_HttpServer server) {
     http_last_begin(0);
-    return http_port_of(server.fd);
+    void *hold = NULL;
+    int refused = iron_net_hold(server.fd, server.stamp, &hold);
+    if (refused) {
+        http_last.phase = "listen";
+        http_last_end(refused);
+        return -1;
+    }
+    int64_t port = http_port_of(server.fd);
+    iron_net_release(hold);
+    return port;
 }
 
 void Iron_httpserver_close(Iron_HttpServer server) {
-    Iron_TcpListener l = { server.fd, 0 };
+    /* A value that owns nothing closes nothing. */
+    if (server.stamp == 0) return;
+    Iron_TcpListener l = { server.fd, server.stamp };
     Iron_tcplistener_close(l);
 }
 
 void Iron_httpconnection_close(Iron_HttpConnection connection) {
     /* A handler often closes right after answering a request it rejected
      * (too large, malformed) with part of it still unread: a plain close
-     * would reset the connection and the client could lose the answer. */
-    http_pending_clear(connection.fd);
-    iron_net_lingering_close(connection.fd);
+     * would reset the connection and the client could lose the answer.
+     * The registration ends first: a reader still inside a call drops
+     * what it reads ahead once it sees the close, and what was kept
+     * before is dropped here. */
+    iron_net_close_lingering(connection.fd, connection.stamp, false);
+    http_pending_clear(connection.fd, connection.stamp);
+}
+
+void iron_http_connection_taken(Iron_HttpConnection connection) {
+    http_pending_clear(connection.fd, connection.stamp);
+}
+
+/* A call on a plain connection is over with `code`: what the socket
+ * reported after another task closed the connection is that close, and
+ * nothing read ahead is kept for a connection that is gone, closed or
+ * taken by a WebSocket while the call ran. The one that ends the
+ * connection drops what was kept after it ended it, and this asks after
+ * it stored, so whichever comes last finds the bytes. */
+static int64_t http_connection_end(Iron_HttpConnection connection, void *hold,
+                                   int64_t code) {
+    if (code != 0 && iron_net_hold_closing(hold)) code = IRON_ERR_NET_CLOSED;
+    if (!iron_net_hold_names(hold, connection.stamp))
+        http_pending_clear(connection.fd, connection.stamp);
+    iron_net_release(hold);
+    return code;
 }
 
 Iron_HttpsServer Iron_http__listen_tls(Iron_String host, int64_t port,
@@ -2006,7 +2079,7 @@ Iron_HttpsConnection Iron_httpspendingconnection__handshake(
 void Iron_httpspendingconnection_close(Iron_HttpsPendingConnection connection) {
     HttpTlsPending *pending = https_pending_take(connection);
     if (!pending) return;
-    http_pending_clear(pending->fd);
+    http_pending_clear(pending->fd, 0);
     Iron_TcpSocket socket = { pending->fd, 0 };
     Iron_tcpsocket_close(socket);
     iron_tls_server_context_free(pending->context);
@@ -2075,7 +2148,7 @@ void Iron_httpsconnection_close(Iron_HttpsConnection connection) {
     iron_mutex_unlock(&http_handle_lock);
     if (in_use) http_shutdown_fd(state->fd);
     http_handle_retire(connection.tls);
-    http_pending_clear(state->fd);
+    http_pending_clear(state->fd, 0);
     iron_tls_stream_close(state->tls);
     Iron_TcpSocket socket = { state->fd, 0 };
     Iron_tcpsocket_close(socket);
@@ -2332,9 +2405,17 @@ Iron_HttpRequest Iron_httpconnection__read_request(Iron_HttpConnection connectio
                                                     int64_t timeout) {
     Iron_HttpRequest out = http_request_empty();
     http_last_begin(timeout);
-    HttpTransport transport = { { connection.fd, 0 }, NULL, NULL };
-    http_last_end(read_request_into(transport, max_header_bytes,
-                                    max_body_bytes, timeout, &out));
+    void *hold = NULL;
+    int refused = iron_net_hold(connection.fd, connection.stamp, &hold);
+    if (refused) {
+        http_last.phase = "receive";
+        http_last_end(refused);
+        return out;
+    }
+    HttpTransport transport = { { connection.fd, connection.stamp }, NULL, NULL };
+    int64_t code = read_request_into(transport, max_header_bytes,
+                                     max_body_bytes, timeout, &out);
+    http_last_end(http_connection_end(connection, hold, code));
     return out;
 }
 
@@ -2555,9 +2636,16 @@ int64_t Iron_httpconnection__send(Iron_HttpConnection connection,
                                   Iron_HttpResponse response,
                                   bool keep_alive, int64_t timeout) {
     http_last_begin(timeout);
-    HttpTransport transport = { { connection.fd, 0 }, NULL, NULL };
-    return http_last_end(
-        send_response_transport(transport, response, keep_alive, timeout));
+    void *hold = NULL;
+    int refused = iron_net_hold(connection.fd, connection.stamp, &hold);
+    if (refused) {
+        http_last.phase = "send";
+        return http_last_end(refused);
+    }
+    HttpTransport transport = { { connection.fd, connection.stamp }, NULL, NULL };
+    int64_t code = send_response_transport(transport, response, keep_alive,
+                                           timeout);
+    return http_last_end(http_connection_end(connection, hold, code));
 }
 
 int64_t Iron_httpsconnection__send(Iron_HttpsConnection connection,
@@ -3196,7 +3284,7 @@ uint64_t iron_http_bench_parse_requests(
     const int64_t memory_fd = INT64_MIN + 9112;
     uint64_t checksum = 0;
     *error_out = 0;
-    http_pending_clear(memory_fd);
+    http_pending_clear(memory_fd, 0);
     for (size_t repetition = 0; repetition < repetitions; repetition++) {
         HttpMemoryTransport memory;
         memset(&memory, 0, sizeof(memory));
@@ -3212,7 +3300,7 @@ uint64_t iron_http_bench_parse_requests(
             if (request_error != 0) {
                 *error_out = request_error;
                 Iron_httprequest_dispose(request);
-                http_pending_clear(memory_fd);
+                http_pending_clear(memory_fd, 0);
                 return checksum;
             }
             checksum += iron_string_byte_len(&request.method) * 3u +
@@ -3222,7 +3310,7 @@ uint64_t iron_http_bench_parse_requests(
                         (uint64_t)request.keep_alive;
             Iron_httprequest_dispose(request);
         }
-        http_pending_clear(memory_fd);
+        http_pending_clear(memory_fd, 0);
     }
     return checksum;
 }
@@ -3350,10 +3438,22 @@ void Iron_httpclient_close(Iron_HttpClient handle) {
  * that request, answers it and parks the connection again, or closes it.
  *
  * Slot states: WAITING (accepted, no bytes yet), PARKED (between requests),
- * ACTIVE (handed out by next(), owned by a worker). Only WAITING and PARKED
- * connections are watched and expire after idle_timeout milliseconds; an
- * ACTIVE connection is the worker's to park, discard or close. Interest is
+ * READY (request bytes arrived, queued for next()), ACTIVE (handed out by
+ * next(), owned by a worker). Only WAITING and PARKED connections are
+ * watched and expire after idle_timeout milliseconds; an ACTIVE
+ * connection is the worker's to park, discard or close. Interest is
  * one-shot, so an fd is returned once per park.
+ *
+ * Ownership (#1970): the poller registers what it accepts in iron_net.c
+ * and every slot, and every connection next() hands out, carries the
+ * stamp of that registration. park() and discard() take the connection
+ * value and act only while it still owns its socket; the poller closes
+ * what it holds by the stamp. So a connection the program closed itself
+ * while the poller held it, whose number the system then gave to another
+ * file or socket, is never closed, read or handed out through the slot it
+ * left behind. The listener is held only while the poller accepts from
+ * it: closing the HttpServer stops the accepting, and a listener that got
+ * the number later is not accepted from.
  *
  * Thread safety: any thread may park or discard, and any number of threads
  * may call next() at once: a server can run one accept loop that hands
@@ -3388,12 +3488,14 @@ enum {
     HTTP_POLL_WAITING = 1,
     HTTP_POLL_PARKED = 2,
     HTTP_POLL_ACTIVE = 3,
+    HTTP_POLL_READY = 4,
     HTTP_POLL_EVENTS = 256,
     HTTP_POLL_ACCEPT_BURST = 256
 };
 
 typedef struct HttpPollSlot {
     int64_t fd;
+    int64_t stamp;          /* the registration of fd in iron_net.c */
     uint64_t since_ms;
     int state;
     int registered;
@@ -3401,6 +3503,8 @@ typedef struct HttpPollSlot {
 
 typedef struct HttpPollerState {
     int64_t listen_fd;
+    int64_t listen_stamp;
+    int64_t listen_port;    /* for the failures next() reports */
     int64_t idle_timeout;
     int closed;
 #if defined(HTTP_POLLER_EPOLL)
@@ -3424,7 +3528,7 @@ typedef struct HttpPollerState {
     int32_t *pos_by_fd;     /* fd -> index in slots, -1 when absent */
     size_t pos_cap;
 #endif
-    int64_t *ready;         /* ring of fds handed out by next() */
+    Iron_HttpConnection *ready;   /* ring of connections for next() to hand out */
     size_t ready_head, ready_count, ready_cap;
     uint64_t last_sweep_ms;
     int64_t accepted, expired;
@@ -3449,13 +3553,23 @@ static void http_poller_unlock(HttpPollerState *st) {
 #endif
 }
 
-static void http_poller_close_fd(int64_t fd) {
-    /* What was read ahead on this connection goes with it: the number is
-     * given to the next connection, which would read it as its own. */
-    http_pending_clear(fd);
+/* Closes a connection the poller holds, if `stamp` still owns it, with
+ * what was read ahead on it. */
+static void http_poller_close_fd(int64_t fd, int64_t stamp) {
+    if (stamp == 0) return;
+    Iron_TcpSocket s = { fd, stamp };
+    Iron_tcpsocket_close(s);
+    http_pending_clear(fd, stamp);
+}
+
+#ifdef HTTP_POLLER_POLL
+/* The wake sockets of the poll() backend are the poller's own and never
+ * leave it. */
+static void http_poller_close_wake(int64_t fd) {
     Iron_TcpSocket s = { fd, 0 };
     Iron_tcpsocket_close(s);
 }
+#endif
 
 static long http_poller_find(HttpPollerState *st, int64_t fd) {
 #ifdef _WIN32
@@ -3468,13 +3582,14 @@ static long http_poller_find(HttpPollerState *st, int64_t fd) {
 #endif
 }
 
-static HttpPollSlot *http_poller_add(HttpPollerState *st, int64_t fd, int state,
-                                     uint64_t now) {
+static HttpPollSlot *http_poller_add(HttpPollerState *st, int64_t fd, int64_t stamp,
+                                     int state, uint64_t now) {
     long existing = http_poller_find(st, fd);
     if (existing >= 0) {
         /* The fd number was closed by its owner and reused by the kernel:
          * whatever registration it had went with the old descriptor. */
         HttpPollSlot *slot = &st->slots[existing];
+        slot->stamp = stamp;
         slot->state = state;
         slot->since_ms = now;
         slot->registered = 0;
@@ -3502,6 +3617,7 @@ static HttpPollSlot *http_poller_add(HttpPollerState *st, int64_t fd, int state,
 #endif
     HttpPollSlot *slot = &st->slots[st->count++];
     slot->fd = fd;
+    slot->stamp = stamp;
     slot->since_ms = now;
     slot->state = state;
     slot->registered = 0;
@@ -3521,10 +3637,10 @@ static void http_poller_remove_at(HttpPollerState *st, size_t i) {
     }
 }
 
-static int http_poller_push_ready(HttpPollerState *st, int64_t fd) {
+static int http_poller_push_ready(HttpPollerState *st, int64_t fd, int64_t stamp) {
     if (st->ready_count == st->ready_cap) {
         size_t cap = st->ready_cap ? st->ready_cap * 2 : 64;
-        int64_t *grown = (int64_t *)malloc(cap * sizeof(*grown));
+        Iron_HttpConnection *grown = (Iron_HttpConnection *)malloc(cap * sizeof(*grown));
         if (!grown) return 0;
         for (size_t i = 0; i < st->ready_count; i++)
             grown[i] = st->ready[(st->ready_head + i) % st->ready_cap];
@@ -3533,7 +3649,10 @@ static int http_poller_push_ready(HttpPollerState *st, int64_t fd) {
         st->ready_cap = cap;
         st->ready_head = 0;
     }
-    st->ready[(st->ready_head + st->ready_count) % st->ready_cap] = fd;
+    Iron_HttpConnection *entry =
+        &st->ready[(st->ready_head + st->ready_count) % st->ready_cap];
+    entry->fd = fd;
+    entry->stamp = stamp;
     st->ready_count++;
     return 1;
 }
@@ -3678,24 +3797,46 @@ static int64_t http_poller_accept_one(int64_t listen_fd, int *sys) {
  * An accept the system refused is kept for next() to report: the listener
  * stays ready, so swallowing it made next() spin until its timeout and
  * then say "timed out". */
-static void http_poller_accept_burst(HttpPollerState *st, uint64_t now) {
+static int http_poller_accept_burst(HttpPollerState *st, uint64_t now) {
+    /* Accept only from the listener the poller was opened on: once the
+     * program closed the HttpServer its number may be another socket's,
+     * also one of this poller's connections. The number is forgotten
+     * then, and 0 tells the caller that an event on it is not the
+     * listener's. */
+    void *listener = NULL;
+    if (iron_net_hold(st->listen_fd, st->listen_stamp, &listener) != 0) {
+        st->listen_fd = -1;
+        return 0;
+    }
     for (int i = 0; i < HTTP_POLL_ACCEPT_BURST; i++) {
         int sys = 0;
         int64_t fd = http_poller_accept_one(st->listen_fd, &sys);
         if (fd < 0) {
-            if (sys != 0) st->fail_sys = sys;
-            return;
+            /* What accept reports of a listener being closed by another
+             * task is that close, not a refusal of the system. */
+            if (sys != 0 && !iron_net_hold_closing(listener)) st->fail_sys = sys;
+            break;
         }
         http_poller_set_socket_options(fd);
-        HttpPollSlot *slot = http_poller_add(st, fd, HTTP_POLL_WAITING, now);
+        int64_t stamp = iron_net_adopt(fd, true);
+        if (stamp == 0) {
+            /* No memory for the registration: the descriptor was never
+             * anybody's but this function's. */
+            Iron_TcpSocket unowned = { fd, 0 };
+            Iron_tcpsocket_close(unowned);
+            continue;
+        }
+        HttpPollSlot *slot = http_poller_add(st, fd, stamp, HTTP_POLL_WAITING, now);
         if (!slot || !http_poller_arm(st, slot)) {
             long at = http_poller_find(st, fd);
             if (at >= 0) http_poller_remove_at(st, (size_t)at);
-            http_poller_close_fd(fd);
+            http_poller_close_fd(fd, stamp);
             continue;
         }
         st->accepted++;
     }
+    iron_net_release(listener);
+    return 1;
 }
 
 /* True when a peer that signalled hang-up has nothing left to read. */
@@ -3716,18 +3857,48 @@ static void http_poller_on_ready(HttpPollerState *st, int64_t fd, int hangup) {
     if (at < 0) return;
     HttpPollSlot *slot = &st->slots[at];
     if (slot->state != HTTP_POLL_WAITING && slot->state != HTTP_POLL_PARKED) return;
-    if (hangup && http_poller_peer_gone(fd)) {
-        http_poller_forget(st, slot);
+    int64_t stamp = slot->stamp;
+    /* The program may have closed the connection itself while it was
+     * watched: the slot then names a number that is no longer this
+     * connection's, and is only forgotten. */
+    void *hold = NULL;
+    if (iron_net_hold(fd, stamp, &hold) != 0) {
+        slot->registered = 0;
         http_poller_remove_at(st, (size_t)at);
-        http_poller_close_fd(fd);
+        http_pending_clear(fd, stamp);
         return;
     }
-    slot->state = HTTP_POLL_ACTIVE;
-    if (!http_poller_push_ready(st, fd)) {
+    int gone = hangup && http_poller_peer_gone(fd);
+    iron_net_release(hold);
+    if (gone) {
         http_poller_forget(st, slot);
         http_poller_remove_at(st, (size_t)at);
-        http_poller_close_fd(fd);
+        http_poller_close_fd(fd, stamp);
+        return;
     }
+    slot->state = HTTP_POLL_READY;
+    if (!http_poller_push_ready(st, fd, stamp)) {
+        http_poller_forget(st, slot);
+        http_poller_remove_at(st, (size_t)at);
+        http_poller_close_fd(fd, stamp);
+    }
+}
+
+/* Takes slot `i` out of the poller and closes its connection. The watch
+ * is removed only while the number is still that connection's: the
+ * program may have closed it itself, and the number may be another
+ * descriptor's since. */
+static void http_poller_drop_slot(HttpPollerState *st, size_t i) {
+    HttpPollSlot *slot = &st->slots[i];
+    int64_t fd = slot->fd;
+    int64_t stamp = slot->stamp;
+    void *hold = NULL;
+    if (iron_net_hold(fd, stamp, &hold) == 0) {
+        http_poller_forget(st, slot);
+        iron_net_release(hold);
+    }
+    http_poller_remove_at(st, i);
+    http_poller_close_fd(fd, stamp);
 }
 
 static void http_poller_sweep(HttpPollerState *st, uint64_t now) {
@@ -3739,17 +3910,15 @@ static void http_poller_sweep(HttpPollerState *st, uint64_t now) {
         HttpPollSlot *slot = &st->slots[i];
         if ((slot->state == HTTP_POLL_WAITING || slot->state == HTTP_POLL_PARKED) &&
             now - slot->since_ms >= (uint64_t)st->idle_timeout) {
-            int64_t fd = slot->fd;
-            http_poller_forget(st, slot);
-            http_poller_remove_at(st, i);
-            http_poller_close_fd(fd);
+            http_poller_drop_slot(st, i);
             st->expired++;
         }
     }
 }
 
 /* `Http.poller`: the handle, or 0 with the cause recorded. */
-int64_t Iron_httppollernative_open(int64_t listen_fd, int64_t idle_timeout) {
+int64_t Iron_httppollernative_open(Iron_HttpServer server, int64_t idle_timeout) {
+    int64_t listen_fd = server.fd;
     http_last_begin(0);
     http_last.phase = "listen";
     if (listen_fd < 0) {
@@ -3760,21 +3929,27 @@ int64_t Iron_httppollernative_open(int64_t listen_fd, int64_t idle_timeout) {
         http_last_end(http_bad_argument("idle_timeout"));
         return 0;
     }
-    /* A server the program closed: asked before anything is opened, since
-     * the descriptor opened next could take the number the server had. */
-    {
-        int sys = 0;
-        if (http_local_port(listen_fd, &sys) < 0 && sys != 0) {
-            http_last_end(IRON_ERR_NET_CLOSED);
-            return 0;
-        }
+    /* A server the program closed fails here; the listener is held until
+     * the poller watches it, so the number stays this server's. */
+    void *listener = NULL;
+    int refused = iron_net_hold(listen_fd, server.stamp, &listener);
+    if (refused) {
+        http_last_end(refused);
+        return 0;
     }
     HttpPollerState *st = (HttpPollerState *)calloc(1, sizeof(*st));
     if (!st) {
+        iron_net_release(listener);
         http_last_end(IRON_ERR_NET_NO_MEMORY);
         return 0;
     }
     int fail_sys = 0;
+    st->listen_stamp = server.stamp;
+    {
+        int ignored = 0;
+        int64_t port = http_local_port(listen_fd, &ignored);
+        st->listen_port = port > 0 ? port : 0;
+    }
 #if defined(HTTP_POLLER_EPOLL)
     st->ep = st->wake_fd = -1;
 #elif defined(HTTP_POLLER_KQUEUE)
@@ -3814,6 +3989,7 @@ int64_t Iron_httppollernative_open(int64_t listen_fd, int64_t idle_timeout) {
         if (lock_error != 0) { fail_sys = lock_error; goto fail; }
     }
 #endif
+    iron_net_release(listener);
     return (int64_t)(intptr_t)st;
 fail:
     /* A descriptor that is not open is a server the program closed; what
@@ -3826,21 +4002,20 @@ fail:
     } else
 #endif
     {
-        int ignored = 0;
-        int64_t port = http_local_port(listen_fd, &ignored);
-        http_last.port = port > 0 ? port : 0;
+        http_last.port = st->listen_port;
         http_last.sys = fail_sys;
         http_last_end(fail_sys != 0 ? iron_net_code_of_sys(fail_sys)
                                     : IRON_ERR_NET_UNKNOWN);
     }
+    iron_net_release(listener);
 #if defined(HTTP_POLLER_EPOLL)
     if (st->ep >= 0) close(st->ep);
     if (st->wake_fd >= 0) close(st->wake_fd);
 #elif defined(HTTP_POLLER_KQUEUE)
     if (st->kq >= 0) close(st->kq);
 #else
-    http_poller_close_fd(st->wake_read);
-    http_poller_close_fd(st->wake_write);
+    http_poller_close_wake(st->wake_read);
+    http_poller_close_wake(st->wake_write);
 #endif
     free(st);
     return 0;
@@ -3865,12 +4040,13 @@ static void http_poller_wait(HttpPollerState *st, int wait_ms) {
     now = Iron_monotonic_now_ms();
     for (int i = 0; i < n; i++) {
         int fd = evs[i].data.fd;
-        if (fd == (int)st->listen_fd) {
-            http_poller_accept_burst(st, now);
-        } else if (fd == st->wake_fd) {
+        if (fd == st->wake_fd) {
             uint64_t v;
             ssize_t r = read(st->wake_fd, &v, sizeof(v));
             (void)r;
+        } else if (st->listen_fd >= 0 && fd == (int)st->listen_fd &&
+                   http_poller_accept_burst(st, now)) {
+            /* accepted from the listener */
         } else {
             int hangup = (evs[i].events & (EPOLLRDHUP | EPOLLHUP | EPOLLERR)) != 0;
             http_poller_on_ready(st, fd, hangup);
@@ -3892,8 +4068,9 @@ static void http_poller_wait(HttpPollerState *st, int wait_ms) {
     for (int i = 0; i < n; i++) {
         if (evs[i].filter == EVFILT_USER) continue;
         int64_t fd = (int64_t)evs[i].ident;
-        if (fd == st->listen_fd) {
-            http_poller_accept_burst(st, now);
+        if (st->listen_fd >= 0 && fd == st->listen_fd &&
+            http_poller_accept_burst(st, now)) {
+            /* accepted from the listener */
         } else {
             int hangup = (evs[i].flags & (EV_EOF | EV_ERROR)) != 0;
             http_poller_on_ready(st, fd, hangup);
@@ -3917,10 +4094,18 @@ static void http_poller_wait(HttpPollerState *st, int wait_ms) {
     pfds[np].events = POLLIN;
     pfds[np].revents = 0;
     np++;
-    pfds[np].fd = st->listen_fd;
-    pfds[np].events = POLLIN;
-    pfds[np].revents = 0;
-    np++;
+    /* The listener is watched by its number, so it is held for the wait:
+     * a server the program closed is not watched, and one closed during
+     * the wait keeps its number until the wait is over. */
+    void *listener = NULL;
+    size_t first_slot = 1;
+    if (iron_net_hold(st->listen_fd, st->listen_stamp, &listener) == 0) {
+        pfds[np].fd = st->listen_fd;
+        pfds[np].events = POLLIN;
+        pfds[np].revents = 0;
+        np++;
+        first_slot = 2;
+    }
     for (size_t i = 0; i < st->count; i++) {
         if (st->slots[i].state != HTTP_POLL_WAITING && st->slots[i].state != HTTP_POLL_PARKED) continue;
         pfds[np].fd = st->slots[i].fd;
@@ -3941,6 +4126,8 @@ static void http_poller_wait(HttpPollerState *st, int wait_ms) {
 #endif
     http_poller_lock(st);
     st->poll_waiters--;
+    int listener_ready = first_slot == 2 && n > 0 && pfds[1].revents;
+    iron_net_release(listener);
     if (wait_sys != 0 && !st->closed) st->fail_sys = wait_sys;
     /* Retry a notification if a local datagram was dropped under load. */
     if (n == 0) st->wake_pending = 0;
@@ -3950,54 +4137,66 @@ static void http_poller_wait(HttpPollerState *st, int wait_ms) {
             if (recv(st->wake_read, &byte, 1, 0) == 1) st->wake_pending = 0;
         }
         now = Iron_monotonic_now_ms();
-        for (size_t i = 2; i < np; i++) {
+        for (size_t i = first_slot; i < np; i++) {
             if (!pfds[i].revents) continue;
             int hangup = (pfds[i].revents & (POLLHUP | POLLERR)) != 0;
             http_poller_on_ready(st, (int64_t)pfds[i].fd, hangup);
         }
-        if (pfds[1].revents) http_poller_accept_burst(st, now);
+        if (listener_ready) (void)http_poller_accept_burst(st, now);
     }
     free(pfds);
 #endif
     (void)now;
 }
 
-/* `HttpPoller.next`: the descriptor of a connection with request bytes
- * waiting, or -1 with the cause recorded. */
-int64_t Iron_httppollernative_next(int64_t h, int64_t timeout) {
+/* `HttpPoller.next`: a connection with request bytes waiting, or one
+ * that names nothing with the cause recorded. */
+Iron_HttpConnection Iron_httppollernative_next(int64_t h, int64_t timeout) {
     HttpPollerState *st = (HttpPollerState *)(intptr_t)h;
+    Iron_HttpConnection out = { -1, 0 };
     http_last_begin(timeout);
     http_last.phase = "accept";
     if (!st) {
         http_last_end(IRON_ERR_NET_CLOSED);
-        return -1;
+        return out;
     }
     if (timeout < 0) {
         http_last_end(http_bad_argument("timeout"));
-        return -1;
+        return out;
     }
     Iron_Deadline deadline = Iron_deadline_from_timeout_ms(timeout);
     http_poller_lock(st);
     st->callers++;
     int64_t code = 0;
-    int64_t fd = -1;
     for (;;) {
         if (st->closed) {
             code = IRON_ERR_NET_CLOSED;
             break;
         }
         if (st->ready_count) {
-            fd = st->ready[st->ready_head];
+            Iron_HttpConnection ready = st->ready[st->ready_head];
             st->ready_head = (st->ready_head + 1) % st->ready_cap;
             st->ready_count--;
+            long at = http_poller_find(st, ready.fd);
+            int queued = at >= 0 && st->slots[at].stamp == ready.stamp &&
+                         st->slots[at].state == HTTP_POLL_READY;
+            /* A connection the program closed through a copy while it
+             * waited here is not handed out. */
+            void *hold = NULL;
+            if (!queued || iron_net_hold(ready.fd, ready.stamp, &hold) != 0) {
+                if (queued) http_poller_remove_at(st, (size_t)at);
+                http_pending_clear(ready.fd, ready.stamp);
+                continue;
+            }
+            iron_net_release(hold);
+            st->slots[at].state = HTTP_POLL_ACTIVE;
+            out = ready;
             break;
         }
         /* Nothing to hand out, and the system refused an accept or the
          * wait itself: that is the answer, once. */
         if (st->fail_sys != 0) {
-            int ignored = 0;
-            int64_t port = http_local_port(st->listen_fd, &ignored);
-            http_last.port = port > 0 ? port : 0;
+            http_last.port = st->listen_port;
             http_last.sys = st->fail_sys;
             code = iron_net_code_of_sys(st->fail_sys);
             /* An error number the table does not know still fails. */
@@ -4028,19 +4227,28 @@ int64_t Iron_httppollernative_next(int64_t h, int64_t timeout) {
     st->callers--;
     http_poller_unlock(st);
     http_last_end(code);
-    return fd;
+    return out;
 }
 
 /* `HttpPoller.park`: 0, or the code with the cause recorded. A connection
  * that cannot be watched is closed, as before, and now the caller is
  * told. */
-int64_t Iron_httppollernative_park(int64_t h, int64_t fd) {
+int64_t Iron_httppollernative_park(int64_t h, Iron_HttpConnection connection) {
     HttpPollerState *st = (HttpPollerState *)(intptr_t)h;
+    int64_t fd = connection.fd;
+    int64_t stamp = connection.stamp;
     http_last_begin(0);
     http_last.phase = "accept";
     if (fd < 0) return http_last_end(http_bad_argument("connection"));
+    /* The connection is held while the poller takes it: a value whose
+     * connection was closed is refused here and nothing is watched or
+     * closed in its name. */
+    void *hold = NULL;
+    int refused = iron_net_hold(fd, stamp, &hold);
+    if (refused) return http_last_end(refused);
     if (!st) {
-        http_poller_close_fd(fd);
+        iron_net_release(hold);
+        http_poller_close_fd(fd, stamp);
         return http_last_end(IRON_ERR_NET_CLOSED);
     }
     http_poller_lock(st);
@@ -4048,30 +4256,40 @@ int64_t Iron_httppollernative_park(int64_t h, int64_t fd) {
         long at = http_poller_find(st, fd);
         if (at >= 0) http_poller_remove_at(st, (size_t)at);
         http_poller_unlock(st);
-        http_poller_close_fd(fd);
+        iron_net_release(hold);
+        http_poller_close_fd(fd, stamp);
         return http_last_end(IRON_ERR_NET_CLOSED);
     }
     uint64_t now = Iron_monotonic_now_ms();
     long at = http_poller_find(st, fd);
     HttpPollSlot *slot;
-    if (at >= 0) {
+    int64_t code = 0;
+    if (at >= 0 && st->slots[at].stamp == stamp) {
         slot = &st->slots[at];
+        if (slot->state != HTTP_POLL_ACTIVE) {
+            /* Parked twice, by two copies of the value: it is watched
+             * already, or waits in the queue of next() (READY). */
+            http_poller_unlock(st);
+            iron_net_release(hold);
+            return 0;
+        }
         slot->state = HTTP_POLL_PARKED;
         slot->since_ms = now;
     } else {
+        /* A connection the poller did not hand out (HttpServer.accept),
+         * or one whose number an earlier connection left a slot for. */
         http_poller_set_socket_options(fd);
-        slot = http_poller_add(st, fd, HTTP_POLL_PARKED, now);
+        slot = http_poller_add(st, fd, stamp, HTTP_POLL_PARKED, now);
     }
-    int64_t code = 0;
     if (!slot) {
         code = IRON_ERR_NET_NO_MEMORY;
-    } else if (http_pending_has(fd)) {
+    } else if (http_pending_has(fd, stamp)) {
         /* The next request was read ahead with the last one (the client
          * sent both at once): nothing more will arrive to announce it, so
          * the connection is ready now. */
         http_poller_forget(st, slot);
-        slot->state = HTTP_POLL_ACTIVE;
-        if (http_poller_push_ready(st, fd)) http_poller_wake(st);
+        slot->state = HTTP_POLL_READY;
+        if (http_poller_push_ready(st, fd, stamp)) http_poller_wake(st);
         else code = IRON_ERR_NET_NO_MEMORY;
     } else {
         errno = 0;
@@ -4084,46 +4302,45 @@ int64_t Iron_httppollernative_park(int64_t h, int64_t fd) {
         at = http_poller_find(st, fd);
         if (at >= 0) http_poller_remove_at(st, (size_t)at);
         http_poller_unlock(st);
-        http_poller_close_fd(fd);
+        iron_net_release(hold);
+        http_poller_close_fd(fd, stamp);
         return http_last_end(code);
     }
     http_poller_unlock(st);
+    iron_net_release(hold);
     return 0;
 }
 
-/* Close a connection whose peer may still be sending (a request rejected
- * before it was read: too large, malformed). Closing with unread input
- * makes the kernel reset the connection, and the reset can destroy the
- * answer before the client reads it; so stop sending, read and drop what
- * arrives for a short while, then close. */
-static void http_poller_close_draining(int64_t fd) {
-    /* Only a connection with input still waiting needs the lingering close
-     * (it waits for the peer); the usual discard closes at once. */
-    char b;
-#ifdef _WIN32
-    u_long avail = 0;
-    bool pending = ioctlsocket((SOCKET)fd, FIONREAD, &avail) == 0 && avail > 0;
-    (void)b;
-#else
-    bool pending = recv((int)fd, &b, 1, MSG_PEEK | MSG_DONTWAIT) > 0;
-#endif
-    if (pending) iron_net_lingering_close(fd);
-    else http_poller_close_fd(fd);
-}
-
-void Iron_httppollernative_discard(int64_t h, int64_t fd) {
+/* `HttpPoller.discard`: close a connection taken from next(). Its peer
+ * may still be sending (a request rejected before it was read: too large,
+ * malformed). Closing with unread input makes the kernel reset the
+ * connection, and the reset can destroy the answer before the client
+ * reads it; so when input is waiting, stop sending, read and drop what
+ * arrives for a short while, then close (iron_net_close_lingering). The
+ * usual discard closes at once. A value whose connection was closed
+ * already discards nothing. */
+void Iron_httppollernative_discard(int64_t h, Iron_HttpConnection connection) {
     HttpPollerState *st = (HttpPollerState *)(intptr_t)h;
-    if (fd < 0) return;
+    int64_t fd = connection.fd;
+    int64_t stamp = connection.stamp;
+    if (fd < 0 || stamp == 0) return;
     if (st) {
         http_poller_lock(st);
         long at = http_poller_find(st, fd);
-        if (at >= 0) {
-            http_poller_forget(st, &st->slots[at]);
+        if (at >= 0 && st->slots[at].stamp == stamp) {
+            /* The watch is removed only while the descriptor is still
+             * this connection's. */
+            void *hold = NULL;
+            if (iron_net_hold(fd, stamp, &hold) == 0) {
+                http_poller_forget(st, &st->slots[at]);
+                iron_net_release(hold);
+            }
             http_poller_remove_at(st, (size_t)at);
         }
         http_poller_unlock(st);
     }
-    http_poller_close_draining(fd);
+    iron_net_close_lingering(fd, stamp, true);
+    http_pending_clear(fd, stamp);
 }
 
 void Iron_httppollernative_close(int64_t h) {
@@ -4137,20 +4354,10 @@ void Iron_httppollernative_close(int64_t h) {
             i--;
             HttpPollSlot *slot = &st->slots[i];
             if (slot->state == HTTP_POLL_ACTIVE) continue;
-            int64_t fd = slot->fd;
-            http_poller_forget(st, slot);
-            http_poller_remove_at(st, i);
-            http_poller_close_fd(fd);
+            /* Watched, or queued for a next() that will not come. */
+            http_poller_drop_slot(st, i);
         }
-        /* Handed out by the poll but never taken by next(). */
-        while (st->ready_count) {
-            int64_t fd = st->ready[st->ready_head];
-            st->ready_head = (st->ready_head + 1) % st->ready_cap;
-            st->ready_count--;
-            long at = http_poller_find(st, fd);
-            if (at >= 0) http_poller_remove_at(st, (size_t)at);
-            http_poller_close_fd(fd);
-        }
+        st->ready_count = 0;
         http_poller_wake(st);
     }
     http_poller_unlock(st);
@@ -4167,8 +4374,8 @@ void Iron_httppollernative_free(int64_t h) {
 #elif defined(HTTP_POLLER_KQUEUE)
     close(st->kq);
 #else
-    http_poller_close_fd(st->wake_read);
-    http_poller_close_fd(st->wake_write);
+    http_poller_close_wake(st->wake_read);
+    http_poller_close_wake(st->wake_write);
 #endif
 #ifdef _WIN32
     DeleteCriticalSection(&st->lock);

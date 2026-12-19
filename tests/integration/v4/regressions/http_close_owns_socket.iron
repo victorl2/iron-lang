@@ -1,0 +1,210 @@
+-- An HttpServer or an HttpConnection reaches only the socket it was made
+-- for (#1970).
+--
+-- Both values other freely and used to be the descriptor number alone.
+-- After a close the system hands that number to a socket the program
+-- opens later, so a second close (or a read, a send or an accept through
+-- a copy) acted on that other socket. Now the value also says which
+-- socket it owns, and once that socket is closed every operation through
+-- any copy touches nothing: a close does nothing, the others fail with
+-- HttpError.Closed.
+--
+-- This fixture runs on every system, so it does not say which number the
+-- system hands out next: several sockets are opened after the close and
+-- kept, the stale value is closed and used again, and every socket opened
+-- since must still work. The POSIX fact, with a file in place of the
+-- sockets, the poller and the pipelined bytes, is
+-- http_close_descriptor_number_posix.iron.
+import http
+import net
+import websocket
+
+val WAIT = 5000
+
+func outcome[T](r: Result[T, HttpError]) -> String {
+    match r {
+        Result.Ok(_) -> return "ok"
+        Result.Err(e) -> return "{e}"
+    }
+    return ""
+}
+
+func done(r: Result[Void, HttpError]) -> String {
+    match r {
+        Result.Ok(_) -> return "ok"
+        Result.Err(e) -> return "{e}"
+    }
+    return ""
+}
+
+func target(r: Result[HttpRequest, HttpError]) -> String {
+    match r {
+        Result.Ok(got) -> return got.target
+        Result.Err(e) -> return "failed: {e}"
+    }
+    return ""
+}
+
+func read_all(s: TcpSocket) -> String {
+    var got = ""
+    var going = true
+    while going {
+        match TcpSocket.read(s, 4096, WAIT) {
+            Result.Ok(part) -> {
+                if part != null {
+                    got = got + part
+                } else {
+                    going = false
+                }
+            }
+            Result.Err(_) -> { going = false }
+        }
+    }
+    return got
+}
+
+func connections(server: HttpServer, port: Int) {
+    val first = Net.tcp_dial("127.0.0.1", port, WAIT).expect("dial")
+    val stale = HttpServer.accept(server, WAIT).expect("accept")
+    val other = stale
+    HttpConnection.close(stale)
+    TcpSocket.close(first)
+
+    var clients: [TcpSocket] = []
+    var later: [HttpConnection] = []
+    for i in range(6) {
+        val client = Net.tcp_dial("127.0.0.1", port, WAIT).expect("dial")
+        TcpSocket.write(client, "GET /later{i} HTTP/1.1\r\nHost: a\r\n\r\n", WAIT).expect("write")
+        clients.push(client)
+        later.push(HttpServer.accept(server, WAIT).expect("accept"))
+    }
+    HttpConnection.close(stale)
+    HttpConnection.close(other)
+    println("connection: read through the closed value: {outcome(HttpConnection.read_request(other, 8192, 100, 100))}")
+    println("connection: send through the closed value: {done(HttpConnection.send_response(other, Http.text_response(200, "stale"), 100))}")
+    for i in range(6) {
+        val asked = target(HttpConnection.read_request(later[i], 8192, 100, WAIT))
+        val sent = done(HttpConnection.send_response(later[i], Http.text_response(200, "fresh{i}"), WAIT))
+        HttpConnection.close(later[i])
+        val answer = read_all(clients[i])
+        println("connection {i} opened since: asked {asked}, answered {sent}, the client read its answer: {answer.contains("fresh{i}")}, a stale one: {answer.contains("stale")}")
+        TcpSocket.close(clients[i])
+    }
+}
+
+func servers() {
+    val stale = Http.listen("127.0.0.1", 0).expect("listen")
+    val other = stale
+    HttpServer.close(stale)
+    var later: [HttpServer] = []
+    for i in range(4) {
+        later.push(Http.listen("127.0.0.1", 0).expect("listen"))
+    }
+    HttpServer.close(stale)
+    HttpServer.close(other)
+    println("server: accept through the closed value: {outcome(HttpServer.accept(other, 100))}")
+    println("server: port of the closed value: {outcome(HttpServer.port(other))}")
+    println("server: poller of the closed value: {outcome(Http.poller(other, 0))}")
+    for i in range(4) {
+        println("server {i} opened since: still listening: {outcome(HttpServer.port(later[i]))}")
+        HttpServer.close(later[i])
+    }
+}
+
+-- After the upgrade the WebSocket owns the socket and the HttpConnection
+-- value owns nothing.
+func upgraded(server: HttpServer, port: Int) {
+    val client = Net.tcp_dial("127.0.0.1", port, WAIT).expect("dial")
+    TcpSocket.write(client, "GET /ws HTTP/1.1\r\nHost: a\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n", WAIT).expect("write")
+    val c = HttpServer.accept(server, WAIT).expect("accept")
+    val request = HttpConnection.read_request(c, 8192, 100, WAIT).expect("request")
+    match HttpConnection.upgrade_websocket(c, request, 65536, WAIT) {
+        Result.Ok(socket) -> {
+            HttpConnection.close(c)
+            println("upgraded: read through the connection: {outcome(HttpConnection.read_request(c, 8192, 100, 100))}")
+            println("upgraded: send through the connection: {done(HttpConnection.send_response(c, Http.text_response(200, "stale"), 100))}")
+            val sent = WebSocket.send_text(socket, "after-close", WAIT).is_ok()
+            WebSocket.abort(socket)
+            val got = read_all(client)
+            println("upgraded: the session sent after HttpConnection.close: {sent}, the client read it: {got.contains("after-close")}, a stale answer: {got.contains("stale")}")
+        }
+        Result.Err(e) -> println("upgraded: no upgrade: {e}")
+    }
+    TcpSocket.close(client)
+}
+
+-- An upgrade that fails leaves the connection with the caller.
+func not_upgraded(server: HttpServer, port: Int) {
+    val client = Net.tcp_dial("127.0.0.1", port, WAIT).expect("dial")
+    TcpSocket.write(client, "GET /plain HTTP/1.1\r\nHost: a\r\n\r\n", WAIT).expect("write")
+    val c = HttpServer.accept(server, WAIT).expect("accept")
+    val request = HttpConnection.read_request(c, 8192, 100, WAIT).expect("request")
+    println("not upgraded: the upgrade fails: {HttpConnection.upgrade_websocket(c, request, 65536, WAIT).is_err()}")
+    println("not upgraded: the connection still answers: {done(HttpConnection.send_response(c, Http.text_response(400, "plain"), WAIT))}")
+    HttpConnection.close(c)
+    println("not upgraded: the client read the answer: {read_all(client).contains("plain")}")
+    TcpSocket.close(client)
+}
+
+func refused_as_closed(r: Result[WebSocket, WebSocketError]) -> Bool {
+    match r {
+        Result.Ok(_) -> return false
+        Result.Err(e) -> {
+            match e {
+                WebSocketError.Closed -> return true
+                else -> return false
+            }
+        }
+    }
+    return false
+}
+
+-- A close in one task while another is inside upgrades that fail: the
+-- close is not lost. The upgrade used to take the connection for the
+-- attempt and give it back, and a close that came in between found
+-- nothing to close and left the connection open.
+func closed_during_upgrades(server: HttpServer, port: Int) {
+    var lost = 0
+    var seen = 0
+    for round in range(20) {
+        val client = Net.tcp_dial("127.0.0.1", port, WAIT).expect("dial")
+        TcpSocket.write(client, "GET /plain HTTP/1.1\r\nHost: a\r\n\r\n", WAIT).expect("write")
+        val c = HttpServer.accept(server, WAIT).expect("accept")
+        val request = HttpConnection.read_request(c, 8192, 100, WAIT).expect("request")
+        -- Not an upgrade request, so every upgrade fails; the task goes
+        -- on until one fails because the connection is closed. The close
+        -- comes once the task is at it.
+        val started = shared Channel[Int](1)
+        val upgrader = spawn("upgrader") {
+            var tries = 0
+            while tries < 2000000 {
+                if refused_as_closed(HttpConnection.upgrade_websocket(c, request, 65536, WAIT)) {
+                    return 1
+                }
+                if tries == 100 { started.send(1) }
+                tries += 1
+            }
+            return 0
+        }
+        started.recv()
+        HttpConnection.close(c)
+        seen += await upgrader
+        if HttpConnection.send_response(c, Http.text_response(200, "x"), 100).is_ok() {
+            lost += 1
+            HttpConnection.close(c)
+        }
+        TcpSocket.close(client)
+    }
+    println("closed during upgrades: the upgrader saw the close in {seen} of 20 rounds, closes that closed nothing: {lost}")
+}
+
+func main() {
+    val server = Http.listen("127.0.0.1", 0).expect("listen")
+    val port = HttpServer.port(server).expect("port")
+    connections(server, port)
+    servers()
+    upgraded(server, port)
+    not_upgraded(server, port)
+    closed_during_upgrades(server, port)
+    HttpServer.close(server)
+}

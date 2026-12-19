@@ -387,7 +387,6 @@ func serving() {
     val poller = Http.poller(server, 0).expect("poller")
     println("next, no request: {failed(poller.next(50))}")
     println("next, timeout: {failed(poller.next(-1))}")
-    println("park, no connection: {done(poller.park(HttpConnection(-1)))}")
     val client = Net.tcp_dial("127.0.0.1", port, WAIT).expect("dial")
     TcpSocket.write(client, "GET /x HTTP/1.1\r\nHost: a\r\n\r\n", WAIT).expect("write")
     val connection = poller.next(WAIT).expect("next")

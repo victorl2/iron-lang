@@ -31,7 +31,7 @@ tests/integration/v4/regressions/net_failure_causes.iron 2
 tests/integration/v4/regressions/websocket_close_wakes_receive.iron 1
 tests/integration/v4-fail/regressions/stdlib_float_to_int_arg.iron 2
 tests/leaks/leak_gen.py 2
-tests/leaks/leak_modules.py 11
+tests/leaks/leak_modules.py 12
 tests/lsp/invariant/test_crash_dump_written.sh 4
 tests/lsp/invariant/test_parent_death_detection.sh 3
 tests/lsp/invariant/test_rss_cap_trips_exit_42.sh 1

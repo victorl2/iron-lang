@@ -89,11 +89,12 @@ class Module:
         # program whose round is slow for a reason that has an issue.
         self.rounds_divisor = rounds_divisor
         self.scen = []      # (name, body, slow)
+        self.guard = ''     # statements every scenario starts with
         self.after = ''     # statements run after every scenario
 
     def add(self, name, body, slow=False):
         assert all(name != s[0] for s in self.scen), name
-        self.scen.append((name, body.strip('\n'), slow))
+        self.scen.append((name, self.guard + body.strip('\n'), slow))
 
 
 MODS = {}
@@ -2430,22 +2431,72 @@ func err_of[T](r: Result[T, HttpError]) -> Int {
     return 0
 }
 
+-- The library makes every HttpServer and HttpConnection (#1970): no value
+-- written by hand stands for the one a failed listen or accept did not
+-- give. What stands for it is a server and a connection the library made
+-- and this program closed: a call on one is HttpError.Closed and a close
+-- of one does nothing. `ok` is false when they could not be made (no
+-- listener: the LEAKSKIP line says why); the scenarios then do nothing.
+object HttpStandIns {
+    val server: Result[HttpServer, HttpError]
+    val connection: Result[HttpConnection, HttpError]
+    val ok: Bool
+}
+
+func stand_ins() -> HttpStandIns {
+    var listening = Http.listen("127.0.0.1", 0)
+    var tries = 0
+    while listening.is_err() and tries < 90 {
+        Time.sleep(1000)
+        listening = Http.listen("127.0.0.1", 0)
+        tries += 1
+    }
+    match listening {
+        Result.Ok(server) -> {
+            val dialed = Net.tcp_dial("127.0.0.1", HttpServer.port(server).value_or(0), 5000)
+            val accepted = HttpServer.accept(server, 5000)
+            match accepted {
+                Result.Ok(connection) -> { HttpConnection.close(connection) }
+                Result.Err(e) -> { println("LEAKSKIP no connection: {why(e)}") }
+            }
+            match dialed {
+                Result.Ok(c) -> { TcpSocket.close(c) }
+                Result.Err(_) -> {}
+            }
+            HttpServer.close(server)
+            return HttpStandIns(listening, accepted, accepted.is_ok())
+        }
+        Result.Err(e) -> { println("LEAKSKIP no listener: {why(e)}") }
+    }
+    return HttpStandIns(listening, Result.Err(HttpError.Closed), false)
+}
+
+val STAND_INS = stand_ins()
+
+func no_server() -> HttpServer {
+    return STAND_INS.server.expect("the stand-in for a server")
+}
+
+func no_connection() -> HttpConnection {
+    return STAND_INS.connection.expect("the stand-in for a connection")
+}
+
 -- The server of a listen and 0, or a server that names nothing and the
 -- error.
 func server_of(r: Result[HttpServer, HttpError]) -> (HttpServer, Int) {
     match r {
         Result.Ok(s) -> { return (s, 0) }
-        Result.Err(e) -> { return (HttpServer(-1), http_err(e)) }
+        Result.Err(e) -> { return (no_server(), http_err(e)) }
     }
-    return (HttpServer(-1), 0)
+    return (no_server(), 0)
 }
 
 func conn_of(r: Result[HttpConnection, HttpError]) -> (HttpConnection, Int) {
     match r {
         Result.Ok(c) -> { return (c, 0) }
-        Result.Err(e) -> { return (HttpConnection(-1), http_err(e)) }
+        Result.Err(e) -> { return (no_connection(), http_err(e)) }
     }
-    return (HttpConnection(-1), 0)
+    return (no_connection(), 0)
 }
 
 -- The request and 0, or an empty request and the error.
@@ -2525,10 +2576,13 @@ func client_close(opened: Result[HttpClient, HttpError]) {
 # scenario runs as its bound task: one accepted connection, answered until
 # the client closes it or asks for no keep-alive.
 HTTP_SERVER_DECLS = TMP_DECLS + NEVER_CAME + NET_DECLS + HTTP_ERR_DECLS + r'''
+-- The environment keeps what the listen returned; `ok` says whether it
+-- is a listener, and the scenarios do nothing when it is not.
 object HttpEnv {
-    val server: HttpServer
+    val listening: Result[HttpServer, HttpError]
     val port: Int
     val base: String
+    val ok: Bool
 }
 
 -- The listener of every scenario: opened once, here, on a port the system
@@ -2544,17 +2598,21 @@ func http_open() -> HttpEnv {
     match listening {
         Result.Ok(server) -> {
             val port = port_of(HttpServer.port(server))
-            return HttpEnv(server, port, "http://127.0.0.1:{port}")
+            return HttpEnv(listening, port, "http://127.0.0.1:{port}", STAND_INS.ok)
         }
         Result.Err(e) -> {
             println("LEAKSKIP no listener: {why(e)}")
-            return HttpEnv(HttpServer(-1), 0, "")
         }
     }
-    return HttpEnv(HttpServer(-1), 0, "")
+    return HttpEnv(listening, 0, "", false)
 }
 
 val HTTP = http_open()
+
+-- The listener; the scenarios ask for it only when HTTP.ok.
+func http_server() -> HttpServer {
+    return HTTP.listening.expect("the listener")
+}
 
 -- What the server answers: a response, or why it could not make one (the
 -- file of /no-file is not there).
@@ -2593,7 +2651,7 @@ func route(request: HttpRequest) -> Result[HttpResponse, HttpError] {
 -- Answers the requests of one connection; the number answered, or the
 -- accept error negated.
 func serve_connection(limit: Int) -> Int {
-    val (connection, ae) = conn_of(HttpServer.accept(HTTP.server, 5000))
+    val (connection, ae) = conn_of(HttpServer.accept(http_server(), 5000))
     if ae != 0 {
         never_came("accept")
         return 0 - ae
@@ -2653,6 +2711,10 @@ func raw_answer(answer: String) -> Int {
 
 http = module('http', ['http', 'net', 'os'], HTTP_SERVER_DECLS + RAW_SERVER_DECLS,
               needs=['net', 'tmpdir'])
+http.guard = '''    if not HTTP.ok {
+        return 0
+    }
+'''
 
 for name, path in (('text', '/text?q={i}'), ('json', '/json'), ('html', '/html?page={i}'),
                    ('not_found', '/nothing/{i}'), ('big_body', '/big'), ('empty_body', '/empty')):
@@ -2711,7 +2773,7 @@ http.add('response_over_body_limit', '''
 ''')
 http.add('request_body_over_server_limit', '''
     val server = spawn("server") {
-        val (connection, ae) = conn_of(HttpServer.accept(HTTP.server, 5000))
+        val (connection, ae) = conn_of(HttpServer.accept(http_server(), 5000))
         if ae != 0 {
             return 0 - ae
         }
@@ -2782,7 +2844,7 @@ http.add('request_rejected_headers', r'''
 ''')
 http.add('client_times_out', '''
     val server = spawn("server") {
-        val (connection, ae) = conn_of(HttpServer.accept(HTTP.server, 5000))
+        val (connection, ae) = conn_of(HttpServer.accept(http_server(), 5000))
         if ae != 0 {
             return 0 - ae
         }
@@ -2796,7 +2858,7 @@ http.add('client_times_out', '''
     return resp(r) + served
 ''', slow=True)
 http.add('server_accept_times_out', '''
-    val (connection, ae) = conn_of(HttpServer.accept(HTTP.server, 1))
+    val (connection, ae) = conn_of(HttpServer.accept(http_server(), 1))
     if ae == 0 {
         HttpConnection.close(connection)
     }
@@ -2804,7 +2866,7 @@ http.add('server_accept_times_out', '''
 ''', slow=True)
 http.add('server_read_times_out', '''
     val (c, de) = tcp_of(Net.tcp_dial("127.0.0.1", HTTP.port, 5000))
-    val (connection, ae) = conn_of(HttpServer.accept(HTTP.server, 5000))
+    val (connection, ae) = conn_of(HttpServer.accept(http_server(), 5000))
     val we = done(TcpSocket.write(c, "GET /partial HTTP/1.1\\r\\nHost: x", 1000))
     val (request, re) = request_of(HttpConnection.read_request(connection, 16384, 1024, 2))
     HttpConnection.close(connection)
@@ -2824,7 +2886,7 @@ for name, raw in (
 ):
     http.add('server_reads_%s' % name, '''
     val (c, de) = tcp_of(Net.tcp_dial("127.0.0.1", HTTP.port, 5000))
-    val (connection, ae) = conn_of(HttpServer.accept(HTTP.server, 5000))
+    val (connection, ae) = conn_of(HttpServer.accept(http_server(), 5000))
     val we = done(TcpSocket.write(c, "%s", 1000))
     TcpSocket.close(c)
     val (request, re) = request_of(HttpConnection.read_request(connection, 16384, 1024, 1000))
@@ -2833,7 +2895,7 @@ for name, raw in (
 ''' % raw)
 http.add('server_reads_chunked_request', '''
     val (c, de) = tcp_of(Net.tcp_dial("127.0.0.1", HTTP.port, 5000))
-    val (connection, ae) = conn_of(HttpServer.accept(HTTP.server, 5000))
+    val (connection, ae) = conn_of(HttpServer.accept(http_server(), 5000))
     val we = done(TcpSocket.write(c, "POST /echo?k={i} HTTP/1.1\\r\\nHost: x\\r\\nTransfer-Encoding: chunked\\r\\n\\r\\n5\\r\\nhello\\r\\n6\\r\\n world\\r\\n0\\r\\nX-Trailer: {i}\\r\\n\\r\\n", 1000))
     val (request, qe) = request_of(HttpConnection.read_request(connection, 16384, 1024, 1000))
     val se = respond(connection, route(request), false, 1000)
@@ -2844,7 +2906,7 @@ http.add('server_reads_chunked_request', '''
 ''', slow=True)
 http.add('server_sends_to_closed_client', '''
     val (c, de) = tcp_of(Net.tcp_dial("127.0.0.1", HTTP.port, 5000))
-    val (connection, ae) = conn_of(HttpServer.accept(HTTP.server, 5000))
+    val (connection, ae) = conn_of(HttpServer.accept(http_server(), 5000))
     val we = done(TcpSocket.write(c, "GET /big HTTP/1.1\\r\\nHost: x\\r\\n\\r\\n", 1000))
     val (request, qe) = request_of(HttpConnection.read_request(connection, 16384, 1024, 1000))
     TcpSocket.close(c)
@@ -2887,7 +2949,7 @@ http.add('listen_error', '''
 ''')
 http.add('accept_then_close_unread', '''
     val (c, de) = tcp_of(Net.tcp_dial("127.0.0.1", HTTP.port, 5000))
-    val (connection, ae) = conn_of(HttpServer.accept(HTTP.server, 5000))
+    val (connection, ae) = conn_of(HttpServer.accept(http_server(), 5000))
     TcpSocket.close(c)
     HttpConnection.close(connection)
     return de + ae
@@ -2898,6 +2960,7 @@ http.add('accept_then_close_unread', '''
 # --------------------------------------------------------- http_keepalive
 
 keep = module('http_keepalive', ['http', 'net', 'os'], HTTP_SERVER_DECLS, needs=['net', 'tmpdir'])
+keep.guard = http.guard
 keep.add('client_five_requests_one_connection', r'''
     val server = spawn("server") {
         return serve_connection(100)
@@ -2972,7 +3035,7 @@ keep.add('client_retries_stale_connection', '''
     val server = spawn("server") {
         var served = 0
         for k in range(2) {
-            val (connection, ae) = conn_of(HttpServer.accept(HTTP.server, 5000))
+            val (connection, ae) = conn_of(HttpServer.accept(http_server(), 5000))
             if ae == 0 {
                 val (request, re) = request_of(HttpConnection.read_request(connection, 16384, 1024, 5000))
                 if re == 0 and respond(connection, route(request), true, 5000) == 0 {
@@ -3027,7 +3090,7 @@ keep.add('client_response_over_limit', '''
 ''')
 keep.add('server_keep_alive_by_hand', '''
     val (c, de) = tcp_of(Net.tcp_dial("127.0.0.1", HTTP.port, 5000))
-    val (connection, ae) = conn_of(HttpServer.accept(HTTP.server, 5000))
+    val (connection, ae) = conn_of(HttpServer.accept(http_server(), 5000))
     var n = de + ae
     for k in range(4) {
         val we = done(TcpSocket.write(c, "GET /text?k={k} HTTP/1.1\\r\\nHost: x\\r\\n\\r\\n", 1000))
@@ -3064,7 +3127,7 @@ object PollEnv {
     val base: String
 }
 
-func poll_listen() -> HttpServer {
+func poll_listen() -> Result[HttpServer, HttpError] {
     var listening = Http.listen("127.0.0.1", 0)
     var tries = 0
     while listening.is_err() and tries < 90 {
@@ -3073,22 +3136,27 @@ func poll_listen() -> HttpServer {
         tries += 1
     }
     match listening {
-        Result.Ok(server) -> { return server }
+        Result.Ok(_) -> {}
         Result.Err(e) -> { println("LEAKSKIP no listener: {why(e)}") }
     }
-    return HttpServer(-1)
+    return listening
 }
 
-val LISTENER = poll_listen()
+val LISTENED = poll_listen()
 
 -- Without a listener there is no poller, and no value to stand in for
 -- one: the scenarios do nothing (the LEAKSKIP line says why).
-val LISTENING = HttpServer.port(LISTENER).is_ok()
+val LISTENING = LISTENED.is_ok() and STAND_INS.ok
+
+-- The listener; the scenarios ask for it only when LISTENING.
+func listener() -> HttpServer {
+    return LISTENED.expect("the listener")
+}
 
 func poll_open(idle_timeout: Int) -> PollEnv {
-    val poller = Http.poller(LISTENER, idle_timeout).expect("a poller on the open listener")
-    val port = port_of(HttpServer.port(LISTENER))
-    return PollEnv(LISTENER, poller, port, "http://127.0.0.1:{port}")
+    val poller = Http.poller(listener(), idle_timeout).expect("a poller on the open listener")
+    val port = port_of(HttpServer.port(listener()))
+    return PollEnv(listener(), poller, port, "http://127.0.0.1:{port}")
 }
 
 func poll_close(env: PollEnv) {
@@ -3385,9 +3453,10 @@ func msg(r: Result[WebSocketMessage, WebSocketError]) -> Int {
 
 WS_DECLS = NEVER_CAME + NET_DECLS + HTTP_ERR_DECLS + WS_RESULTS + r'''
 object WsEnv {
-    val server: HttpServer
+    val listening: Result[HttpServer, HttpError]
     val port: Int
     val url: String
+    val ok: Bool
 }
 
 -- The listener of every scenario: opened once, here.
@@ -3402,17 +3471,21 @@ func ws_open() -> WsEnv {
     match listening {
         Result.Ok(server) -> {
             val port = port_of(HttpServer.port(server))
-            return WsEnv(server, port, "ws://127.0.0.1:{port}/stream")
+            return WsEnv(listening, port, "ws://127.0.0.1:{port}/stream", STAND_INS.ok)
         }
         Result.Err(e) -> {
             println("LEAKSKIP no listener: {why(e)}")
-            return WsEnv(HttpServer(-1), 0, "")
         }
     }
-    return WsEnv(HttpServer(-1), 0, "")
+    return WsEnv(listening, 0, "", false)
 }
 
 val WS = ws_open()
+
+-- The listener; the scenarios ask for it only when WS.ok.
+func ws_server() -> HttpServer {
+    return WS.listening.expect("the listener")
+}
 
 func ws_upgrade(connection: HttpConnection, request: HttpRequest, mode: Int) -> Result[WebSocket, WebSocketError] {
     if mode == 2 {
@@ -3464,7 +3537,7 @@ func ws_session(socket: WebSocket, mode: Int) -> Int {
 --   5  send 8000 bytes, then echo
 --   6  abort straight after the upgrade
 func ws_serve(mode: Int) -> Int {
-    val (connection, ae) = conn_of(HttpServer.accept(WS.server, 5000))
+    val (connection, ae) = conn_of(HttpServer.accept(ws_server(), 5000))
     if ae != 0 {
         never_came("accept")
         return 0 - ae
@@ -3500,6 +3573,10 @@ func ws_serve(mode: Int) -> Int {
 # (5000, 27 minutes). Take rounds_divisor out with the fix of #1948.
 ws = module('websocket', ['http', 'websocket', 'net', 'os'], WS_DECLS, needs=['net'], fast_per_slow=16,
             rounds_divisor=4)
+ws.guard = '''    if not WS.ok {
+        return 0
+    }
+'''
 ws.add('ws_echo_text', '''
     val server = spawn("server") {
         return ws_serve(0)
@@ -3761,9 +3838,9 @@ ws.add('ws_receive_times_out', '''
 ''', slow=True)
 ws.add('ws_connect_times_out', '''
     val (raw, de) = tcp_of(Net.tcp_dial("127.0.0.1", WS.port, 5000))
-    val (accepted, ae) = conn_of(HttpServer.accept(WS.server, 5000))
+    val (accepted, ae) = conn_of(HttpServer.accept(ws_server(), 5000))
     val server = spawn("silent") {
-        val (late, le) = conn_of(HttpServer.accept(WS.server, 5000))
+        val (late, le) = conn_of(HttpServer.accept(ws_server(), 5000))
         Time.sleep(20)
         HttpConnection.close(late)
         return le
@@ -4020,7 +4097,7 @@ func wss_echo(connection: HttpsConnection) -> Int {
 # of the slow ones keeps a long run within minutes.
 tls = module('tls', ['http', 'websocket', 'net', 'os'], TLS_DECLS, needs=['net', 'tmpdir', 'tls'],
              fast_per_slow=16)
-TLS_GUARD = '''    if not TLS.ok {
+TLS_GUARD = '''    if not TLS.ok or not STAND_INS.ok {
         return 0
     }
 '''
@@ -5230,6 +5307,10 @@ func ws_echo(server: HttpServer) -> Int {
 
 closed = module('closed_handles', ['http', 'websocket', 'net', 'os'], CLOSED_DECLS,
                 needs=['net', 'tmpdir', 'tls'])
+closed.guard = '''    if not STAND_INS.ok {
+        return 0
+    }
+'''
 closed.add('tcp_socket_closed_twice_then_used', '''
     val (l, le) = listener_of(Net.tcp_listen("127.0.0.1", 20000 + (OS.pid() + i) % 20000))
     TcpListener.close(l)

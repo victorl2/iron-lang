@@ -1,5 +1,6 @@
 #include "runtime/iron_runtime.h"
 #include "stdlib/iron_http.h"
+#include "stdlib/iron_net.h"
 #include "picohttpparser.h"
 
 #include <errno.h>
@@ -91,7 +92,7 @@ static void parse_iron(const uint8_t *message, size_t len) {
         return;
     }
     (void)shutdown(pair[0], SHUT_WR);
-    Iron_HttpConnection connection = {pair[1]};
+    Iron_HttpConnection connection = {pair[1], iron_net_adopt(pair[1], true)};
     Iron_HttpRequest request = Iron_httpconnection__read_request(
         connection, 16384, 16384, 1000);
     if (iron_http_last_code() != 0) {

@@ -79,14 +79,26 @@ enum HttpError {
     OutOfMemory,
 }
 
+-- A listening socket and an accepted connection. `fd` is the descriptor.
+-- `stamp` says which socket the value owns: the library sets it, and an
+-- operation acts on the descriptor only while the socket is still open
+-- under that stamp. So once a server or a connection is closed, a second
+-- close through any copy of the value does nothing, and every other call
+-- through one fails with HttpError.Closed; neither reaches a file or
+-- socket that got the descriptor number later. A connection upgraded to a
+-- WebSocket is closed in this sense: the WebSocket owns the socket.
+-- Values of the two types come from Http.listen, HttpServer.accept and
+-- HttpPoller.next only: `stamp` is private to the library.
 //iron:caps net
 object HttpServer {
     val fd: Int
+    val stamp: Int
 }
 
 //iron:caps net
 object HttpConnection {
     val fd: Int
+    val stamp: Int
 }
 
 -- TLS server/connection handles. The context and tls fields are opaque native
@@ -539,10 +551,10 @@ object HttpPoller {
 //iron:caps net
 object HttpPollerNative {}
 patch object HttpPollerNative {
-    static func open(listen_fd: Int, idle_timeout: Int) -> Int {}
-    static func next(h: Int, timeout: Int) -> Int {}
-    static func park(h: Int, fd: Int) -> Int {}
-    static func discard(h: Int, fd: Int) {}
+    static func open(server: HttpServer, idle_timeout: Int) -> Int {}
+    static func next(h: Int, timeout: Int) -> HttpConnection {}
+    static func park(h: Int, connection: HttpConnection) -> Int {}
+    static func discard(h: Int, connection: HttpConnection) {}
     static func close(h: Int) {}
     static func free(h: Int) {}
     static func count(h: Int, what: Int) -> Int {}
@@ -554,7 +566,7 @@ patch object Http {
     -- gives no descriptor for it (HttpError.Connect with the error number
     -- and the port of the server) or the server was closed.
     static func poller(server: HttpServer, idle_timeout: Int) -> Result[HttpPoller, HttpError] {
-        val h = HttpPollerNative.open(server.fd, idle_timeout)
+        val h = HttpPollerNative.open(server, idle_timeout)
         if Http._error_kind() != 0 { return Result.Err(Http._failure("")) }
         return Result.Ok(HttpPoller(shared HttpPollerCore(h)))
     }
@@ -567,26 +579,28 @@ patch object HttpPoller {
     -- HttpError.Connect with its error number and the server's port,
     -- returned at once and not as a timeout.
     readonly func next(timeout: Int) -> Result[HttpConnection, HttpError] {
-        val fd = HttpPollerNative.next(self.core.handle, timeout)
+        val connection = HttpPollerNative.next(self.core.handle, timeout)
         if Http._error_kind() != 0 { return Result.Err(Http._failure("")) }
-        return Result.Ok(HttpConnection(fd))
+        return Result.Ok(connection)
     }
 
     -- Hand a connection back after a keep-alive response; next() returns it
     -- again when its next request arrives. A connection the poller cannot
     -- watch is closed, and the error says why: HttpError.Closed for a
     -- poller that was closed, HttpError.Connect with the system's error
-    -- otherwise.
+    -- otherwise. A connection that was closed already is HttpError.Closed
+    -- and nothing is watched.
     readonly func park(connection: HttpConnection) -> Result[Void, HttpError] {
-        if HttpPollerNative.park(self.core.handle, connection.fd) != 0 { return Result.Err(Http._failure("")) }
+        if HttpPollerNative.park(self.core.handle, connection) != 0 { return Result.Err(Http._failure("")) }
         return Result.Ok()
     }
 
     -- Close a connection taken from next(). When the client is still sending
     -- (a request rejected unread), the answer already written is protected
     -- from a connection reset: input is drained for up to a second first.
+    -- A connection that was closed already is left alone.
     readonly func discard(connection: HttpConnection) {
-        HttpPollerNative.discard(self.core.handle, connection.fd)
+        HttpPollerNative.discard(self.core.handle, connection)
     }
 
     -- Close every held connection and make next() fail with

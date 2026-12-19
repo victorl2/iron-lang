@@ -1853,12 +1853,14 @@ Iron_WebSocket Iron_websocket__connect(
 }
 
 /* Answers an upgrade request on `transport`. On a failure the connection
- * stays the caller's. */
+ * stays the caller's. `owned`: the socket is registered in iron_net.c
+ * under the stamp of the transport (a plain HttpConnection); once the
+ * answer is out the session takes it under a new stamp. */
 static Iron_WebSocket upgrade_server(WsTransport transport,
                                      Iron_HttpRequest request,
                                      Iron_String protocol,
                                      int64_t max_message_bytes,
-                                     int64_t timeout) {
+                                     int64_t timeout, bool owned) {
     ws_last_clear();
     if (max_message_bytes <= 0 || max_message_bytes > UINT32_MAX) {
         ws_fail_argument("max_message_bytes");
@@ -1962,6 +1964,20 @@ static Iron_WebSocket upgrade_server(WsTransport transport,
         session_free(taken);
         return ws_none();
     }
+    if (owned) {
+        /* The handle has not left this function, so the session is still
+         * this call's alone. The new stamp cannot fail for want of memory;
+         * it is refused only when another task closed the connection
+         * during the upgrade, and that close stands. */
+        int64_t stamp = iron_net_restamp(transport.socket.fd, transport.socket.stamp);
+        if (stamp == 0) {
+            WsSession *taken = ws_begin_close(socket.handle);
+            session_free(taken);
+            ws_fail(IRON_WS_ERROR_CLOSED);
+            return ws_none();
+        }
+        session->transport.socket.stamp = stamp;
+    }
     return socket;
 }
 
@@ -1982,18 +1998,39 @@ Iron_WebSocket Iron_httpsconnection__upgrade_websocket(
     }
     WsTransport transport = { { fd, 0 }, tls };
     Iron_WebSocket socket = upgrade_server(
-        transport, request, protocol, max_message_bytes, timeout);
+        transport, request, protocol, max_message_bytes, timeout, false);
     if (socket.handle != 0) iron_http_tls_connection_taken(connection);
     else iron_http_tls_connection_give_back(connection);
     return socket;
 }
 
+/* An HttpConnection owns its socket through a registration of iron_net.c
+ * (iron_http.c, "HttpServer and HttpConnection own their socket"). The
+ * connection is held for the upgrade, so its descriptor stays its own
+ * while the answer is written, and a close in another task during the
+ * upgrade is not lost: the upgrade then fails as closed and the socket is
+ * closed when the hold is released. Once the answer is out the session
+ * takes the socket under a new stamp, which its transport keeps: from
+ * then on every copy of the HttpConnection names a closed connection, so
+ * a later HttpConnection.close, read or send through one does nothing to
+ * the session's socket, and the session's close ends the one
+ * registration. A failed upgrade leaves the connection as it was; a
+ * connection already closed fails as closed. */
 Iron_WebSocket Iron_httpconnection__upgrade_websocket(
     Iron_HttpConnection connection, Iron_HttpRequest request,
     Iron_String protocol, int64_t max_message_bytes, int64_t timeout) {
-    WsTransport transport = { { connection.fd, 0 }, NULL };
-    return upgrade_server(transport, request, protocol,
-                          max_message_bytes, timeout);
+    ws_last_clear();
+    void *hold = NULL;
+    if (iron_net_hold(connection.fd, connection.stamp, &hold) != 0) {
+        ws_fail(IRON_WS_ERROR_CLOSED);
+        return ws_none();
+    }
+    WsTransport transport = { { connection.fd, connection.stamp }, NULL };
+    Iron_WebSocket socket = upgrade_server(transport, request, protocol,
+                                           max_message_bytes, timeout, true);
+    if (socket.handle != 0) iron_http_connection_taken(connection);
+    iron_net_release(hold);
+    return socket;
 }
 
 int64_t Iron_websocket__send_text(Iron_WebSocket socket, Iron_String data,
