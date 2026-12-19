@@ -3266,12 +3266,11 @@ own element (`cell.parts[q].bump()`) is not. `Inner.bump(cell.inner)` is
 the same call. Built by main, the loop is a ThreadSanitizer report in
 each of 3 runs. `parallel_for_task_part_method`, `parallel_for_task_part_static`.
 
-**A task a wrapper leaves running (#2353, open).** `--wrapped --parallel`
-also found a race the checked modes accept, on main too: a task a turn
-starts and does not await, in a loop written in a lambda, is followed to
-the end of the lambda and not after its call. The generator reports a
-race that is not between two turns as `gap` under `--wrapped`; the same
-seed without the flag tests the rest.
+**A task a wrapper leaves running (#2353).** `--wrapped --parallel`
+also found a race the checked modes accepted: a task a turn starts and
+does not await, in a loop written in a lambda, was followed to the end of
+the lambda and not after its call. See "A task a lambda leaves running"
+below; the generator no longer excuses it.
 
 **What a default build still does not find.** The other checks of the
 thread rule stay those of a borrow-checked function, and three of them
@@ -3295,6 +3294,90 @@ checked modes finds. `--made` makes each new cell by a function
 parallel `for` in a lambda called at once or a task awaited at once.
 None of the three changes the tree of a seed. The counts are in the pull
 request.
+
+
+### A task a lambda leaves running (#2353)
+
+`run_window` rooted the window of a task at the innermost thread scope
+around its spawn, and a lambda is one. A lambda that starts a task and
+returns without awaiting it leaves the task running, so everything after
+the call of the lambda ran beside the task unchecked: the capture rule,
+the captured `var` rule and the objects with no identity all go through
+`run_window(w, NULL)`. A named function that does this is `detaches` and
+its caller is told at the call; a lambda has no summary.
+
+The window is now found in two steps. First it is run in the innermost
+lambda alone, as before. When that finds a use, or the task is over on
+every way out of the lambda (`outstanding` is false: awaited, not lost,
+not `unended`), that is the answer, so a lambda that awaits its task
+costs and behaves as it did. Otherwise the window is run again in the
+first body around the spawn that is not a lambda (the function, or the
+task the lambda is written in; a parallel `for` is a loop of the body it
+stands in, as before), with the lambdas that may run the spawn in `via`
+(`via_build`): those the spawn is written in, and, to a fixed point,
+every lambda under that body that names the `val` of one of them.
+
+- A lambda of `via` that is the value of a local `val` used only as a
+  callee (`lambda_only_called`) runs at its calls: `window_node` hands
+  its body to `iron_flow_call_lambda_once` after the call node, so the
+  spawn, an `await` inside the lambda and the uses in it are followed
+  from the state at the call, and what the body leaves is the state after
+  the call. A lambda never called starts nothing.
+- Any other lambda of `via` (an argument, a `var`, a list element, a
+  returned value, a `val` that is also named otherwise) is run where it
+  is written, zero or more times (`IRON_FLOW_CLOSURE_INLINE`): from there
+  on its task may be running, and since the spawn is reached again in
+  that loop, two of its tasks overlap, which is `E0379` when the task
+  writes what it captures. This is why a writer task in a lambda handed
+  to `apply(f)` is rejected although `apply` calls it once: nothing in
+  the summary of `apply` says how often.
+- A task that names the `val` of a lambda of `via` may start the task at
+  a time of its own: at that spawn the window becomes active and lost
+  (no `await` ends it).
+- The call of a `via` lambda is not itself an access of what the lambda
+  captured (`window_call_accesses`): the body is followed, and counting
+  the call as a use of every captured object rejected a reader task
+  started in a loop.
+
+**A parameter of the lambda.** A task that captures a parameter of a
+lambda had the identity of that binding, which nothing outside the lambda
+names, so `f(cell)` followed by a write of `cell` was accepted, and so
+was a write of `cell` inside the lambda before the `await`. `holder_record`
+now records such a capture (`lambda_param`: the parameter, a `val`
+declared with it by name, a `var` declared with it or assigned it) as an object with no identity, "a parameter of
+the lambda around it": any access to an object of its type by the code
+around the task while it may run is `E0379`, the rule of "Objects
+reached another way". Not closed, and filed: a lambda made by another
+function and called with the handle, and a named function that hands its
+parameter to a lambda's parameter (its summary has no task fact).
+
+Nothing else changed: `task_unended`, the `renews` and private-object
+tests and the summaries are as they were. `once_per` already refused a
+lambda between a declaration and the spawn, so a private holder declared
+outside the lambda is not private to the lambda's task; before the fix
+that only mattered inside the lambda.
+
+**Still rejected though correct (#2561).** A lock given to the lambda as
+a parameter and taken by the task under that name, and by the code after
+the call under its own. And a task a lambda leaves running that
+reaches a new object of each loop turn through a private holder
+(`val h = shared Holder(fresh)` in the turn, `h.c.bump()` in the task)
+is `E0379` when the next turn makes its holder, where the spawn written
+as a statement is accepted: showing that the lambda is called at most
+once for each declaration needs a count of its calls (`start(); start()`
+in one turn is a race).
+
+**The model.** `thread_fuzz.py --started` writes every task with no
+handle in a lambda, in four ways by its number in the program: called at
+once, handed by name to `run_it`, written as the argument of `run_it`,
+called by a second lambda. The run is unchanged. `started_view` gives the
+documented verdict its two differences: a handed lambda's spawn is a
+spawn in a loop, and a local named by such a task from outside is not
+private. The counts over 6,000 seeds, main's included, are in the pull
+request. Fixtures:
+`thread_lambda_leaves_task*.iron` (19) and
+`thread_lambda_parameter_task_inside.iron`, each accepted before, and
+`borrow_accept/thread_lambda_task_near_misses.iron`.
 
 
 ### What the turns of a parallel `for` do to globals, in every build (#2325)

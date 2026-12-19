@@ -1,0 +1,26 @@
+-- B7: the task uses a `var` that was assigned a parameter of the lambda
+-- (#2353).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+    func bump() {
+        self.v += 1
+    }
+}
+
+//iron:borrow
+func main() {
+    val cell = shared Cell(0)
+    val f = func(c: shared Cell) {
+        var d = shared Cell(9)
+        d = c
+        spawn("t") {
+            println("{d.v}")
+            return 0
+        }
+    }
+    f(cell)
+    cell.bump()
+}

@@ -6818,7 +6818,7 @@ the program has ("Values that hide state" below).
   that object can be written (it has a `var` field, or it is a list, a map
   or a set), the code that started the task may not use the same binding
   while the task may run: between the `spawn` and its sure `await`, or
-  anywhere after a spawn that has none. A spawn in a loop reached again
+  anywhere after a spawn that has none.<!-- unreleased --> A lambda that starts a task and does not `await` it on every way out has left the task running when it returns: the code after a call of the lambda is code after the spawn. A lambda held by a local `val` that is only called runs where it is called. Any other lambda (one given to a function, stored, returned, put in a list, named by another closure) may run at any time from where it is written on, and more than once, so its task counts as started there, in a loop; a lambda or a task that names the `val` of such a lambda may start the task too. A local that the task names from outside the lambda is not private in the sense below: the lambda may run more than once for each time the local is declared. A parameter of a lambda holds what each call gives it, so an object a task reaches through one (or through a `val` or a `var` that copies it by name) has no identity, as under "Objects reached another way".<!-- /unreleased --> A spawn in a loop reached again
   while the task of an earlier turn may still run (its `await` was
   skipped) leaves that task with no handle, and no later `await` ends it.
   The same holds for a captured `var` below. The task of an earlier turn

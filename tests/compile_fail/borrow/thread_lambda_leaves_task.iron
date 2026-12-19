@@ -1,0 +1,25 @@
+-- B7: a lambda that starts a task and does not await it leaves the task
+-- running when it returns. The task is followed after the call of the
+-- lambda: the write races with its read (#2353).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+    func bump() {
+        self.v += 1
+    }
+}
+
+//iron:borrow
+func main() {
+    val cell = shared Cell(0)
+    val f = func() {
+        spawn("t") {
+            println("{cell.v}")
+            return 0
+        }
+    }
+    f()
+    cell.bump()
+}
