@@ -954,6 +954,38 @@ void iron_panic_exit_code(const char *site_file, int site_line, int64_t code) {
     abort();
 }
 
+/* A `String` argument of an `extern func` that holds a zero byte. The C
+ * function takes a `const char *` and reads up to the first zero, so it
+ * would be given a shorter, different text without any sign of it: an
+ * order field or a symbol built from data with a zero byte in it would
+ * reach a library cut short (#2448, #2489).
+ * JSON channel:  {"panic":"extern_string_zero_byte","site":{...},"offset":N,"length":M}
+ * Text channel:  iron: a String that holds a zero byte was passed to an extern func
+ *                  site: <file>:<line>
+ *                  zero byte at: <N> length: <M> */
+void iron_panic_extern_string_zero(const char *site_file, int site_line,
+                                   int64_t offset, int64_t length) {
+    fflush(stdout);  /* the program's earlier output comes first */
+    if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
+    if (iron_in_destructor) {
+        iron_destructor_panic("a String that holds a zero byte was passed to an extern func",
+                              site_file, site_line);
+    }
+    const char *sf = site_file ? site_file : "<unknown>";
+    if (s_iron_panic_format == 1) {
+        fputs("{\"panic\":\"extern_string_zero_byte\",\"site\":", stderr);
+        write_json_site(sf, site_line);
+        fprintf(stderr, ",\"offset\":%lld,\"length\":%lld}\n", (long long)offset, (long long)length);
+    } else {
+        fputs("iron: a String that holds a zero byte was passed to an extern func\n", stderr);
+        fprintf(stderr, "  site: %s:%d\n  zero byte at: %lld length: %lld\n", sf, site_line,
+                (long long)offset, (long long)length);
+    }
+    fflush(stdout);
+    fflush(stderr);
+    abort();
+}
+
 /* OS.trap_shutdown_signals() when the system refuses the handler: the
  * program would otherwise run on believing that it handles the signal
  * (#1876). The text of the system's error is ASCII from strerror or

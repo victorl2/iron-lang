@@ -1,0 +1,51 @@
+-- A String passed to an `extern func` is a `const char *` in C, which ends
+-- at its first zero byte. A string that holds one would arrive as another,
+-- shorter text, so the call stops the program instead (#2448, #2489).
+-- tests/integration/extern_string_zero.py runs each case by name.
+extern func cLen(s: String) -> Int
+extern func cLenBoth(a: String, between: Int, b: String) -> Int
+
+object Order {
+    val account: String
+}
+
+func grown(head: String, n: Int) -> String {
+    var s = head
+    for i in range(n) { s = s + "abcdefgh" }
+    return s
+}
+
+//iron:noborrow: cLen keeps nothing.
+func length(s: String) -> Int { return cLen(s) }
+
+//iron:noborrow: cLen and cLenBoth keep nothing.
+func main(args: [String]) {
+    val which = args[0]
+    if which == "plain" {
+        -- No zero byte: short, long, empty, and text that is not ASCII.
+        println("{cLen("abc")} {cLen(grown("x", 12))} {cLen("")} {cLen("é📈")} {cLenBoth("ab", 0, "c")}")
+        val f = cLen
+        println("{f("four")} {length(Order("AC-1").account)}")
+    } elif which == "literal" {
+        println("{cLen("a\0b")}")
+    } elif which == "first" {
+        println("{cLen("\0ab")}")
+    } elif which == "last" {
+        println("{cLen("ab\0")}")
+    } elif which == "heap" {
+        -- A string too long to be held inline, the zero byte far in.
+        println("{cLen(grown("x", 12) + "\0tail")}")
+    } elif which == "built" {
+        println("{cLen("ab" + String.from_byte(0) + "cd")}")
+    } elif which == "second" {
+        println("{cLenBoth("ab", 0, "c\0d")}")
+    } elif which == "param" {
+        println("{length("p\0q")}")
+    } elif which == "field" {
+        val o = Order("AC\0-1")
+        println("{cLen(o.account)}")
+    } elif which == "value" {
+        val f = cLen
+        println("{f("v\0w")}")
+    }
+}

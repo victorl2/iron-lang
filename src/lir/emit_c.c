@@ -10031,7 +10031,9 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 }
             }
             if (is_string_arg) {
-                iron_strbuf_appendf(sb, "iron_string_cstr(&");
+                /* (It stops the program for a string that holds a zero
+                 * byte: C would read a shorter text, #2448.) */
+                iron_strbuf_appendf(sb, "iron_string_extern_arg(&");
                 emit_expr_to_buf(sb, arg_id, fn, ctx, ctx->current_block_id, 0);
                 iron_strbuf_appendf(sb, ")");
             } else if (needs_int_cast) {

@@ -3187,7 +3187,7 @@ width. The compiler does not check the declaration against the C one, and
 a wrong width passes or reads the wrong number of bits: declaring
 `strcmp` with a result of `Int` reads a negative result as a large
 positive number. Arguments follow the usual rules for a parameter type, so
-an `Int` value is passed to an `Int32` parameter as `Int32(x)`. On return, Iron copies the bytes before the first zero
+an `Int` value is passed to an `Int32` parameter as `Int32(x)`. <!-- unreleased -->A `String` argument that holds a zero byte stops the program at the call, with a panic that gives the line, the position of the zero byte and the length of the string: the C function would read the text only up to that byte. <!-- /unreleased -->On return, Iron copies the bytes before the first zero
 terminator into an owned string. The copy leaves ownership of the original buffer with its C owner. A null pointer yields an empty `String` or a null
 `String?`. Use a raw pointer result when the caller must free the C buffer.
 

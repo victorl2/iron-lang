@@ -91,6 +91,11 @@ void iron_panic_exit_code(const char *site_file, int site_line, int64_t code);
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((noreturn))
 #endif
+void iron_panic_extern_string_zero(const char *site_file, int site_line,
+                                   int64_t offset, int64_t length);
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noreturn))
+#endif
 void iron_panic_trap_signal(const char *signal_name, long error_code, const char *error_text);
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((noreturn))

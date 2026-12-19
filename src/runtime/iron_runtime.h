@@ -1329,6 +1329,11 @@ void iron_panic_exit_code(const char *site_file, int site_line, int64_t code);
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((noreturn))
 #endif
+void iron_panic_extern_string_zero(const char *site_file, int site_line,
+                                   int64_t offset, int64_t length);
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noreturn))
+#endif
 void iron_panic_trap_signal(const char *signal_name, long error_code, const char *error_text);
 #ifndef _WIN32
 void iron_os_trap_signal(int signo, const char *name);
@@ -1928,6 +1933,12 @@ Iron_String  iron_string_format(const char *fmt, ...);
 Iron_String  iron_string_interp(const char *fmt, ...);
 Iron_String  iron_string_from_literal(const char *lit, size_t byte_len);
 const char  *iron_string_cstr(const Iron_String *s);
+/* The bytes of a `String` argument of an `extern func` (manual 5.8). C
+ * reads them up to the first zero byte, so a string that holds one would
+ * arrive as another, shorter text: that stops the program at the call
+ * (#2448, #2489). Generated code calls it at each such argument. */
+const char  *(iron_string_extern_arg)(const Iron_String *s, const char *site_file, int site_line);
+#define iron_string_extern_arg(s) (iron_string_extern_arg)((s), IRON_SITE)
 size_t       iron_string_byte_len(const Iron_String *s);
 /* Reads the string only (the count of a string whose count is not cached
  * is computed, never stored), so clang may hoist it out of a loop. */

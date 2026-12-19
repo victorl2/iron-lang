@@ -207,6 +207,15 @@ const char *iron_string_cstr(const Iron_String *s) {
     return s->sso.data;
 }
 
+const char *(iron_string_extern_arg)(const Iron_String *s, const char *site_file, int site_line) {
+    const char *data = iron_string_cstr(s);
+    size_t len = iron_string_byte_len(s);
+    const char *zero = len ? (const char *)memchr(data, 0, len) : NULL;
+    if (zero)
+        iron_panic_extern_string_zero(site_file, site_line, (int64_t)(zero - data), (int64_t)len);
+    return data;
+}
+
 size_t iron_string_byte_len(const Iron_String *s) {
     if (s->heap.flags & 0x01) {
         return (size_t)s->heap.byte_length;
