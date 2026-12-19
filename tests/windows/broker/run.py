@@ -192,6 +192,10 @@ def cases(fx, args):
         proc.kill()
         raise Failure(f"kill: the run did not start: {first}")
     time.sleep(1)
+    if proc.poll() is not None:
+        proc.communicate()
+        raise Failure(f"kill: the run ended by itself (exit {proc.returncode}) before it was killed; "
+                      "its first line reached the pipe only at exit")
     proc.kill()
     proc.communicate(timeout=HANG_SECONDS)
     expected = 1 if WINDOWS else -signal.SIGKILL

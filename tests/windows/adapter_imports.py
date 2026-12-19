@@ -8,6 +8,10 @@ and docs/foreign-libraries.md names exactly them,
 links the probe against an import library made from the list alone, and runs
 it natively on Windows or under Wine on Linux, which catches a name the
 Windows build host exports and Wine does not.
+
+Exits 77 (skipped) when the static checks passed but there is neither
+Windows nor Wine to run the probe; with IRON_WINDOWS_TESTS_REQUIRED=1 that
+is a failure.
 """
 import argparse
 import os
@@ -120,7 +124,9 @@ def main():
         if sys.platform == "darwin" or missing:
             if os.environ.get("IRON_WINDOWS_TESTS_REQUIRED") == "1":
                 fail(f"IRON_WINDOWS_TESTS_REQUIRED=1 and there is no Wine to run the probe under ({missing} is not on PATH)")
-            print("probe not run: no Windows and no Wine on this host")
+            print("skipped: the probe was not run (no Windows and no Wine on this host); "
+                  "the list comparison and the link passed")
+            sys.exit(winrt.SKIP)
         else:
             code = run_probe(exe, work)
             if code != 0:
