@@ -1,0 +1,38 @@
+-- Panic: remove() of an element that is in use
+-- Default build only
+-- #2398: the element of the list the array lies in is removed under the
+-- loop: whoever takes it drops the objects the loop has not read yet.
+func name(i: Int) -> String { return "tok {i} long enough for the heap" }
+nocopy object Res {
+    var label: String
+    init(i: Int) { self.label = name(i) }
+    drop { println("drop {self.label}") }
+}
+nocopy object Arr {
+    var rs: [Res; 2]
+    init(i: Int) { self.rs = [Res(i), Res(i + 100)] }
+}
+func discard(a: Arr) {
+    println("removed")
+}
+var xs: [Arr] = [Arr(0), Arr(1), Arr(2)]
+var armed = false
+func change(i: Int) {
+    if i == 0 {
+        if armed { discard(xs.remove(0)) } else { discard(xs.remove(2)) }
+    }
+}
+func run() {
+    var i = 0
+    for r in xs[0].rs {
+        change(i)
+        println("read {r.label}")
+        i = i + 1
+    }
+}
+func main() {
+    run()
+    println("before")
+    armed = true
+    run()
+}

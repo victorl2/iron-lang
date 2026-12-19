@@ -91,6 +91,13 @@
 #       panic the fixture names in a `-- Panic:` line (take(), pop()),
 #       with no invalid read and before any `drop` block runs: the program
 #       prints `before` and no line of a `drop` block after it.
+#       The fixtures named loop_* are loops over an array of fixed size
+#       or a bounded vector (#2398), which read a copy of the array and
+#       guard every element they have not finished reading: a later
+#       round's element counts as well.
+#   borrow_accept/for_loop_guard_near_misses.iron   what such a loop goes
+#       on doing: an element whose round is over replaced, the list the
+#       array lies in grown, a bounded vector that gains elements.
 #   borrow_accept/for_round_drop_parts.iron   what such a round goes on
 #       doing: another element replaced, the element replaced after the
 #       last read of the variable, a part without a `drop` block changed,
@@ -190,7 +197,7 @@ done
 for near in for_element_near_misses for_view_near_misses for_route_near_misses \
             for_route_callee_near_misses for_fixed_callee_loop_near_misses \
             for_unpinned_near_misses for_round_keep function_value_field_list \
-            for_round_ends_early for_round_drop_parts; do
+            for_round_ends_early for_round_drop_parts for_loop_guard_near_misses; do
     f="${TESTS}/integration/borrow_accept/${near}.iron"
     [ -f "${f}" ] || fail "missing fixture: ${f}"
     for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
@@ -258,7 +265,7 @@ for f in "${TESTS}"/integration/borrow_for_element_drops/*.iron; do
     done
     drops=$((drops + 1))
 done
-[ "${drops}" -ge 11 ] || fail "only ${drops} fixtures in borrow_for_element_drops"
+[ "${drops}" -ge 19 ] || fail "only ${drops} fixtures in borrow_for_element_drops"
 
 # The gaps of the checker whose program the round's keep makes run clean.
 kept_gaps=" view_var "

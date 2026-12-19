@@ -13,6 +13,10 @@
 #   needs-summaries        correct, and accepted once summaries cover the call
 tests/integration/borrow_for_element_drops/element_by_var_parameter.iron | E0377 | correct-rejection
 tests/integration/borrow_for_element_drops/element_of_view.iron | E0377 | correct-rejection
+tests/integration/borrow_for_element_drops/loop_bounded_interface_part.iron | E0377 | correct-rejection
+tests/integration/borrow_for_element_drops/loop_fixed_enclosing_removed.iron | E0377 | correct-rejection
+tests/integration/borrow_for_element_drops/loop_fixed_in_grown_list.iron | E0377 | correct-rejection
+tests/integration/borrow_for_element_drops/loop_fixed_interface_part.iron | E0377 | correct-rejection
 tests/integration/borrow_for_element_stops/pointer_behind_handle.iron | E0378 | correct-rejection
 tests/integration/debug/panic_null.iron | E0374 | raw-memory
 tests/integration/for_round_iface/assign_then_inplace.iron | E0377 | correct-rejection
