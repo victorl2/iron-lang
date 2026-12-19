@@ -452,6 +452,85 @@ void test_round_whose_element_was_replaced_keeps_its_copy(void) {
     iron_match_parked_free(p, _Alignof(Val));
 }
 
+/* The copy an operation was lent (#2391): what it owns is let go before
+ * the element is copied again and kept after, with the key of its hold,
+ * and the glue may itself take and end holds. */
+static Val *s_lent_copy;
+static int s_lent_log[8], s_lent_n;
+static int s_lent_inner_key;
+static void lent_unkeep(void *key) {
+    (void)key;
+    if (s_lent_n < 8) s_lent_log[s_lent_n++] = -(int)s_lent_copy->payload;
+    TEST_ASSERT_NULL(iron_match_unhold(&s_lent_inner_key));
+}
+static void lent_keep(void *key) {
+    (void)key;
+    if (s_lent_n < 8) s_lent_log[s_lent_n++] = (int)s_lent_copy->payload;
+    iron_match_hold(s_lent_copy, &s_lent_inner_key);
+}
+
+void test_lent_copy_is_refreshed_between_unkeep_and_keep(void) {
+    Val order[1] = { { 0, 0 } };
+    Val column[1] = { { 7, 10 } };
+    Val copy = column[0], round = column[0];
+    int key = 0, rkey = 0;
+    s_lent_copy = &copy;
+    s_lent_n = 0;
+    iron_match_hold(&copy, &s_lent_inner_key);          /* what the keep took at the hold */
+    iron_round_hold(&order[0], &rkey, &round, sizeof(round));
+    iron_lent_copy_hold(&order[0], &key, &copy, sizeof(copy), lent_unkeep, lent_keep);
+    column[0].payload = 11;
+    IRON_ROUND_REFRESH(&order[0], &column[0]);
+    TEST_ASSERT_EQUAL_INT64(11, copy.payload);
+    TEST_ASSERT_EQUAL_INT64(11, round.payload);
+    TEST_ASSERT_EQUAL_INT(2, s_lent_n);
+    TEST_ASSERT_EQUAL_INT(-10, s_lent_log[0]);          /* let go as it was */
+    TEST_ASSERT_EQUAL_INT(11, s_lent_log[1]);           /* kept as it is */
+    column[0].payload = 12;
+    IRON_ROUND_REFRESH(&order[0], &column[0]);
+    TEST_ASSERT_EQUAL_INT64(12, copy.payload);
+    TEST_ASSERT_EQUAL_INT(4, s_lent_n);
+    TEST_ASSERT_NULL(iron_match_unhold(&key));
+    TEST_ASSERT_NULL(iron_match_unhold(&rkey));
+    TEST_ASSERT_NULL(iron_match_unhold(&s_lent_inner_key));
+    column[0].payload = 13;
+    IRON_ROUND_REFRESH(&order[0], &column[0]);
+    TEST_ASSERT_EQUAL_INT64(12, copy.payload);
+    TEST_ASSERT_EQUAL_INT(4, s_lent_n);
+}
+
+void test_lent_copy_of_a_replaced_element_is_left_alone(void) {
+    Val order[1] = { { 0, 0 } };
+    Val column[1] = { { 7, 10 } };
+    Val copy = column[0];
+    int key = 0;
+    s_lent_copy = &copy;
+    s_lent_n = 0;
+    iron_lent_copy_hold(&order[0], &key, &copy, sizeof(copy), lent_unkeep, lent_keep);
+    Val old = column[0];
+    TEST_ASSERT_TRUE(iron_match_park_value_slow(&order[0], &old, sizeof(old), _Alignof(Val)));
+    column[0] = (Val){ 7, 30 };
+    column[0].payload = 31;
+    IRON_ROUND_REFRESH(&order[0], &column[0]);
+    TEST_ASSERT_EQUAL_INT64(10, copy.payload);
+    TEST_ASSERT_EQUAL_INT(0, s_lent_n);
+    void *p = iron_match_unhold(&key);
+    TEST_ASSERT_NOT_NULL(p);
+    iron_match_parked_free(p, _Alignof(Val));
+}
+
+void test_lent_copy_without_a_copy_is_a_plain_hold(void) {
+    Val order[1] = { { 0, 0 } };
+    Val column[1] = { { 7, 10 } };
+    int key = 0;
+    s_lent_n = 0;
+    iron_lent_copy_hold(&order[0], &key, NULL, 0, lent_unkeep, lent_keep);
+    column[0].payload = 11;
+    IRON_ROUND_REFRESH(&order[0], &column[0]);
+    TEST_ASSERT_EQUAL_INT(0, s_lent_n);
+    TEST_ASSERT_NULL(iron_match_unhold(&key));
+}
+
 void test_many_holds(void) {
     enum { N = 200 };
     static Val places[N], copies[N];
@@ -738,6 +817,9 @@ int main(void) {
     RUN_TEST(test_view_of_a_copy_stays_when_its_element_is_reversed);
     RUN_TEST(test_round_copy_is_refreshed_after_a_change_in_place);
     RUN_TEST(test_round_whose_element_was_replaced_keeps_its_copy);
+    RUN_TEST(test_lent_copy_is_refreshed_between_unkeep_and_keep);
+    RUN_TEST(test_lent_copy_of_a_replaced_element_is_left_alone);
+    RUN_TEST(test_lent_copy_without_a_copy_is_a_plain_hold);
     RUN_TEST(test_guard_answers_for_its_bytes_while_the_hold_is_armed);
     RUN_TEST(test_guard_of_an_object_answers_for_all_of_it);
     RUN_TEST(test_guard_of_a_parked_value_is_not_in_force);
