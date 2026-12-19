@@ -1,0 +1,30 @@
+-- #2390: the part is replaced by a later operand of the same call, and by
+-- the callee itself (a global).
+object Res {
+    var n: Int
+    init(i: Int) { self.n = i }
+    drop { println("drop {self.n}") }
+}
+object Holder {
+    var r: Res
+    var k: Int
+    init(i: Int) {
+        self.r = Res(i)
+        self.k = i
+    }
+}
+func read(h: Holder, f: func() -> Void) -> Int {
+    f()
+    return h.r.n
+}
+var gh: Holder = Holder(5)
+func swap() -> Int {
+    gh.r = Res(9)
+    return 1
+}
+func two(a: Holder, b: Int) -> Int { return a.r.n + b }
+func main() {
+    println("before")
+    println("{two(gh, swap())}")
+    println("not reached")
+}

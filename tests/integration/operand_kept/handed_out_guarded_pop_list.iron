@@ -1,0 +1,29 @@
+-- #2390: the lent value is the last element of a list, and `pop()` hands
+-- it to a new owner, which would drop it where no guard looks: the
+-- program stops with the panic of a pop() of an element in use.
+object Res {
+    var n: Int
+    init(i: Int) { self.n = i }
+    drop { println("drop {self.n}") }
+}
+object Holder {
+    var r: Res
+    var k: Int
+    init(i: Int) {
+        self.r = Res(i)
+        self.k = i
+    }
+}
+func read(h: Holder, f: func() -> Void) -> Int {
+    f()
+    return h.r.n
+}
+var hs: [Holder] = []
+func change() { hs.pop() }
+func main() {
+    hs.push(Holder(1))
+    hs.push(Holder(2))
+    println("before")
+    println("{read(hs[1], change)}")
+    println("not reached")
+}

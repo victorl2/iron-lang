@@ -1,0 +1,26 @@
+-- #2390: the value is an element of a bounded vector.
+object Res {
+    var n: Int
+    init(i: Int) { self.n = i }
+    drop { println("drop {self.n}") }
+}
+object Holder {
+    var r: Res
+    var k: Int
+    init(i: Int) {
+        self.r = Res(i)
+        self.k = i
+    }
+}
+func read(h: Holder, f: func() -> Void) -> Int {
+    f()
+    return h.r.n
+}
+var bv: [Holder; <=4] = []
+func main() {
+    bv.push(Holder(1))
+    bv.push(Holder(2))
+    println("before")
+    println("{read(bv[0], func() { bv[0].r = Res(9) })}")
+    println("not reached")
+}

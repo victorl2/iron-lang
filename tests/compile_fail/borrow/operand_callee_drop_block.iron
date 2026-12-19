@@ -1,7 +1,8 @@
 -- #2027: an object with a `drop` block is not copied for a call: the
 -- drop of the copy would run the block on every call. The callee
 -- replaces the global it was lent. With the checker off what the object
--- owns is kept for the call and the program runs.
+-- owns is kept for the call, and the program stops where the object the
+-- callee reads would be dropped, before its `drop` block runs (#2390).
 func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 object Res {
     var a: String

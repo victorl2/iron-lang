@@ -1,0 +1,20 @@
+-- #2390: the part is an element of an array of fixed size in the object.
+object Res {
+    var n: Int
+    init(i: Int) { self.n = i }
+    drop { println("drop {self.n}") }
+}
+object FA {
+    var rs: [Res; 2]
+    init(i: Int) { self.rs = [Res(i), Res(i + 1)] }
+}
+func rf(h: FA, f: func() -> Void) -> Int {
+    f()
+    return h.rs[0].n
+}
+func main() {
+    var h = FA(1)
+    println("before")
+    println("{rf(h, func() { h.rs[0] = Res(9) })}")
+    println("not reached")
+}

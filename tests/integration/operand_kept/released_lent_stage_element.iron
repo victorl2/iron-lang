@@ -1,0 +1,24 @@
+-- #2390 (the shape #2266 let run): the element a list stage hands to its
+-- function is an object with a `drop` block that owns a String, and the
+-- function replaces that element in the list. What the element owns is
+-- kept for the call, and the `drop` block would run under the function
+-- that reads the element: the program stops before it does.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Res {
+    var a: String
+    init(i: Int) { self.a = name(i) }
+    drop { println("dropped {self.a}") }
+}
+var held: [Res] = []
+var round = 0
+func main() {
+    held.push(Res(1))
+    held.push(Res(2))
+    println("before")
+    held.forEach(func(r: Res) {
+        if round == 0 { held[0] = Res(7) }
+        round += 1
+        println("res {r.a.upper().len()}")
+    })
+    println("not reached")
+}

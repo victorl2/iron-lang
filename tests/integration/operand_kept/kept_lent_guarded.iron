@@ -1,0 +1,151 @@
+-- #2390: what goes on running while a value with a part that nothing
+-- keeps (an object with a `drop` block) is lent by value. The bytes the
+-- value lies in are guarded for the call, and each program here releases
+-- no such part there while the call runs: another value or another
+-- element is changed, the list the element is in grows or loses another
+-- element, the result of the call is assigned to the place afterwards, a
+-- method changes its own receiver, the callee is called in a loop and
+-- calls itself, the element of a bounded vector is shifted. The output is
+-- what it was before the guard.
+object Res {
+    var n: Int
+    init(i: Int) { self.n = i }
+    drop { println("drop {self.n}") }
+}
+object Holder {
+    var r: Res
+    var k: Int
+    init(i: Int) {
+        self.r = Res(i)
+        self.k = i
+    }
+    func renew(i: Int) { self.r = Res(i) }
+    readonly func peek() -> Int { return self.r.n }
+    func renew_with(f: func() -> Int) { self.r = Res(f()) }
+}
+var gh: Holder = Holder(5)
+var hs: [Holder] = []
+func noop() { }
+func read(h: Holder) -> Int {
+    noop()
+    return h.r.n
+}
+func read_f(h: Holder, f: func() -> Void) -> Int {
+    f()
+    return h.r.n
+}
+
+-- The result of the call is assigned to the place the argument was read
+-- from: the guard has ended when the old value is dropped.
+func update(h: Holder) -> Holder {
+    noop()
+    return Holder(h.r.n + 1)
+}
+func make(h: Holder) -> Res {
+    noop()
+    return Res(h.k + 10)
+}
+func assigned_after() {
+    gh = update(gh)
+    println("a {gh.r.n}")
+    gh.r = make(gh)
+    println("b {gh.r.n}")
+    var l = Holder(1)
+    val f = func() { l.k = 3 }
+    l = update(l)
+    f()
+    println("c {l.r.n} {l.k}")
+}
+
+-- A method that changes its receiver is given the place, not lent the
+-- value.
+func receivers() {
+    gh.renew(6)
+    println("d {gh.peek()}")
+    var l = Holder(1)
+    val f = func() -> Int { return l.k + 1 }
+    l.renew(f())
+    l.renew_with(f)
+    l.renew_with(func() -> Int { return l.peek() + 1 })
+    println("e {l.peek()}")
+    hs[0].renew(9)
+    println("f {hs[0].peek()}")
+}
+
+-- Another element, another value; the list grows and loses another
+-- element while one of its elements is lent.
+func grow() {
+    hs.push(Holder(3))
+    hs.push(Holder(4))
+    hs.push(Holder(5))
+    hs.push(Holder(6))
+}
+func others() {
+    println("g {read_f(hs[0], func() { hs[1].r = Res(7) })}")
+    println("h {read_f(hs[0], grow)}")
+    hs[0].r = Res(8)
+    println("i {read_f(gh, func() { hs[0].r = Res(9) })}")
+    println("j {read_f(hs[0], func() { gh.r = Res(10) })}")
+    println("k {read_f(hs[2], func() { hs.remove(4) })}")
+}
+
+-- In a loop and in a function that calls itself.
+func walk(h: Holder, d: Int) -> Int {
+    if d > 0 { return walk(h, d - 1) + walk(gh, d - 1) }
+    noop()
+    return h.r.n
+}
+func repeated() {
+    var t = 0
+    for i in range(3) { t += read(gh) }
+    println("l {t} {walk(gh, 3)}")
+    gh.r = Res(11)
+    for i in range(2) { t += read_f(gh, func() { t += 1 }) }
+    gh.r = Res(12)
+    println("m {t}")
+}
+
+-- Beside operands that run code which changes other places.
+func bump() -> Int {
+    hs.push(Holder(13))
+    return 1
+}
+func beside() {
+    println("n {hs[0].peek()} {bump()} {read(hs[0])} {bump()}")
+    val x = read(hs[0]) + bump() + read(gh)
+    println("o {x}")
+    if read(gh) > 0 and bump() > 0 { gh.r = Res(14) }
+    println("p {gh.r.n}")
+}
+
+-- The lent element of a bounded vector is shifted by a remove and by an
+-- insert, and the element that came to lie where it was is changed.
+var bv: [Holder; <=4] = []
+func shift_down() {
+    bv.remove(0)
+    bv[1].r = Res(21)
+}
+func shift_up() {
+    bv.insert(0, Holder(22))
+    bv[2].r = Res(23)
+}
+func shifted() {
+    bv.push(Holder(15))
+    bv.push(Holder(16))
+    bv.push(Holder(17))
+    println("q {read_f(bv[1], shift_down)}")
+    println("r {read_f(bv[0], shift_up)}")
+    println("s {bv.len()}")
+}
+
+func main() {
+    hs.push(Holder(1))
+    hs.push(Holder(2))
+    assigned_after()
+    receivers()
+    others()
+    repeated()
+    beside()
+    shifted()
+    println("end {hs.len()}")
+}

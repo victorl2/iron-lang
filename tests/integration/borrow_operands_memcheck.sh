@@ -71,6 +71,23 @@
 #       what goes on running (the whole value assigned, another value or
 #       element changed, an element without such a part replaced or taken
 #       out, the object the value is a field of replaced).
+#   operand_kept/released_lent_*.iron   the same for a value that is not
+#       of an interface type (#2390): an object, a tuple, an enum or an
+#       optional that holds such a part, or is one, lent by value as an
+#       argument, to a function value, to a method reached through an
+#       interface, or as the receiver of a method that does not change it.
+#       No hold parks such a value, so assigning the whole of it stops
+#       the program as well. The bytes the value was read from are
+#       guarded for the operation (`$lent_guard`), in a variable, a field,
+#       through a handle, in an element of a list (also after the list
+#       grew), of a bounded vector, in the variable of a `for` loop.
+#       released_lent_get_*: the operand is what `get` or `get_unchecked`
+#       lends. handed_out_guarded_*: the lent element of a list is taken
+#       out with pop() or remove(). released_lent_bounded_shifted: the
+#       element was shifted inside a bounded vector first.
+#       kept_lent_guarded: what goes on running, with the output it had
+#       before the guard. operand_kept_cost.iron, *_guard_*: no guard
+#       where nothing can release the part.
 #   operand_kept_cost.iron              where nothing can free the operand
 #       the generated C has no retain and no pin (functions quiet_*), and
 #       where something can it has one (functions kept_*).
@@ -133,6 +150,11 @@ stopped_by_pin() {
 # The stop of a list one of whose elements is lent by value (#2310): the
 # list may grow, so the text is not the one of a pointer into it.
 LENT_MESSAGE='^iron: list changed while one of its elements is lent by value'
+# The stop of a part with a `drop` block that would be released where a
+# lent value lies (#2320, #2390), and the rejected fixtures that end so
+# with the checker off.
+GUARD_MESSAGE='^iron: a part of a value that is in use was released'
+GUARDED='operand_callee_drop_block'
 stopped_by_message() {
     [ "${rc}" -eq 134 ] && grep -q "$2" "${work}/$1.vg" && no_memory_error "$1"
 }
@@ -140,6 +162,7 @@ stopped_by_message() {
 rejected=0
 kept=0
 pinned=0
+guarded=0
 unkept=0
 for f in "${TESTS}"/compile_fail/borrow/operand_*.iron; do
     name="$(basename "${f}" .iron)"
@@ -158,6 +181,13 @@ for f in "${TESTS}"/compile_fail/borrow/operand_*.iron; do
         unkept=$((unkept + 1))
     elif stopped_by_pin "${name}"; then
         pinned=$((pinned + 1))
+    elif stopped_by_message "${name}" "${GUARD_MESSAGE}"; then
+        # A part with a `drop` block would be released under the reader
+        # (#2390): only the fixtures named here may stop that way.
+        case " ${GUARDED} " in *" ${name} "*) ;; *)
+            cat "${work}/${name}.vg"; fail "stopped by the guard of a lent value, and not expected to: ${f}" ;;
+        esac
+        guarded=$((guarded + 1))
     else
         { [ "${rc}" -eq 0 ] && no_memory_error "${name}"; } ||
             { cat "${work}/${name}.vg"; fail "memory error or failure with the checker off (exit ${rc}): ${f}"; }
@@ -166,6 +196,8 @@ for f in "${TESTS}"/compile_fail/borrow/operand_*.iron; do
     rejected=$((rejected + 1))
 done
 [ "${rejected}" -ge 30 ] || fail "only ${rejected} rejected fixtures found"
+[ "${guarded}" -eq "$(wc -w <<< "${GUARDED}")" ] ||
+    fail "${guarded} fixtures stopped by the guard of a lent value, expected: ${GUARDED}"
 listed="$(grep -c '^operand_' "${UNKEPT}")"
 [ "${listed}" -eq "${unkept}" ] || fail "borrow_operands_unkept.txt lists ${listed} fixtures, ${unkept} of them exist"
 
@@ -298,8 +330,8 @@ body() {   # the C function Iron_$1 of the program
     awk -v f="Iron_$1" '$0 ~ ("^[A-Za-z_][A-Za-z0-9_ *]* " f "\\(.*\\) \\{$") { on = 1 } on { print } on && /^}/ { exit }' \
         "${work}/.iron-build/cost.c"
 }
-KEEPS='iron_string_retain|iron_rc_retain|iron_closure_retain|iron_list_iter_pin|iron_list_grow_pin|_pin\(&|iron_match_hold|_copied\(&'
-PLACE_KEEPS='iron_list_iter_pin|iron_list_grow_pin|_pin\(&|iron_match_hold'
+KEEPS='iron_string_retain|iron_rc_retain|iron_closure_retain|iron_list_iter_pin|iron_list_grow_pin|_pin\(&|iron_match_hold|_copied\(&|iron_lent_guard'
+PLACE_KEEPS='iron_list_iter_pin|iron_list_grow_pin|_pin\(&|iron_match_hold|iron_lent_guard'
 FOR_KEEPS='iron_match_hold|_copied\(&'
 # A list stage (#2266) has the pin of its list, as before, and the pin of
 # the loop it is lowered to: what the `stage` fixtures measure is the keep
@@ -334,7 +366,7 @@ for fn in $(grep -oE '^func kept_[a-z0-9_]+' "${cost}" | cut -d' ' -f2); do
     grep -qE "${pat}" <<< "${b}" || { echo "${b}"; fail "${fn} does not keep its operand"; }
     costly=$((costly + 1))
 done
-{ [ "${quiet}" -ge 41 ] && [ "${costly}" -ge 35 ]; } || fail "cost fixture: ${quiet} quiet and ${costly} kept functions found"
+{ [ "${quiet}" -ge 45 ] && [ "${costly}" -ge 37 ]; } || fail "cost fixture: ${quiet} quiet and ${costly} kept functions found"
 
 # shared_change.c takes the natives of json and time to run no function
 # value of the program: none of them is given one or keeps one.

@@ -6667,10 +6667,49 @@ released (an element of an array of fixed size that is assigned);
 `iron_match_held_in`, so `take()`, `pop()` and `remove()` stop with their
 own panic. A variant kept behind a pointer is not copied when the
 interface can hold such a part (`emit_iface_lent_takes`), is read where
-it is and lies outside the guarded bytes. Not covered: a value kept with
-`$lent_pin` (an object or a tuple lent by value that holds such a part),
-which has no place operand. Fixtures:
-`tests/integration/operand_kept/released_*.iron`.
+it is and lies outside the guarded bytes. Fixtures:
+`tests/integration/operand_kept/released_interface_*.iron`.
+
+**The same for a value that is not an interface value (#2390).** An
+object, a tuple, an optional, an enum or a fixed array lent by value is
+read as the bytes the operation was given: kept with `$lent_pin` when it
+owns something to retain or pin (#2027), not kept at all when it owns
+nothing of the kind or holds a `nocopy` part (`hold_kind`). Neither keeps
+a part whose release runs code, and no hold parks such a value. So
+`note_operand` (hir_to_lir.c) lowers a guard of its own beside the keep,
+or alone: `$lent_guard(place, key)` before the operation and
+`$lent_unguard(key)` after it (`note_lent_guard`; a temporary of the
+operation with `TempOwned.guard`). `place` is the read of the place the
+operand names (the optional binding for a narrowed one, the element for
+the variable of a `for` loop, each read again), `key` the slot of the
+`$lent_pin` of the same operand or a `Bool` slot of its own. The emitter
+writes `iron_lent_guard_object(&key, &place, sizeof(T))` and
+`iron_lent_unguard(&key)`: a guard of the `whole` kind, in which any byte
+counts, since the part may be all of the value (`read_res(h.r, f)`) and
+replacing the whole value releases the part as well. The guard has no
+hold, so it counts until it is taken back.
+
+| Question | Answer |
+|---|---|
+| Which operands | Those `operand_needs_hold_for` keeps: `operand_lent_guarded` makes a value of kind `HOLD_NONE` go through the same questions (private place, later operands that run code, a function value beside it, what the callee changes) instead of leaving at once. Not the round of a `for` loop and not the subject of a match (`HIR_to_LIR_Ctx.no_lent_guard`), which are no operations. Not a value that is copied for the operation (`HOLD_COPY` that stays a copy): the operation reads the copy |
+| Which types | `type_lent_unkept`: 2 when the bytes hold an object with a `drop` block (`IronLIR_Module.user_glue`), a `nocopy` object, a `Mutex`, `RWLock`, `Channel` or `FileHandle`; 1 when only an interface value in them may. The emitter decides the second kind with the implementors in hand (`emit_type_lent_unkept`): `settle_lent_guards` (`emit_settle_lent_holds`) takes out a guard with nothing to guard, with its ends, so the C of such a call is what it was. Parts behind a list, a table, a handle or a `Box` are not in the bytes |
+| Which places | `lent_guard_place`: a place with one address (`operand_place_has_address`); what `get` lends from a list, as the element `xs[i]` read again where that only reads (`match_hold_place`); what `get_unchecked` lends, which is lowered to the element where it is. Not guarded: a `heap` or arena binding (`fat_handle_value_source`), `get` at a computed index, and a place in an element of a list that may be kept in columns (`settle_place_in_columns`: the address of such an element is a copy of the row) |
+| Handed out | `pop()` and `remove(i)` of a growable list ask `IRON_LENT_HANDOUT_CHECK` as those of a bounded vector do (`Iron_List_<T>_pop`, `_remove` in iron_runtime.h and emit_structs.c): the new owner would drop the element where no guard looks. `remove`, `insert` and `reverse` of a bounded vector take the guards along (`IRON_MATCH_SHIFTED`, `IRON_MATCH_REVERSED`) when the element holds such a part, not only when it holds a held place |
+| When it is removed | `prune_iter_pins`, with the fact that removes `$hold_pin`: nothing between the guard and its end changes a place that is not the function's own (shared_change.h). A release of such a part is the drop of a value that is not a local's, a `drop` block, a `take()` or a list changed by the runtime, each of which that table counts |
+| Other passes | `iter_pin_glue` names both calls, so the regions of other pins and holds read them as quiet; `func_summary.c` and `shared_change.c` count them as freeing and changing nothing; `lir_collect_receiver_loads` roots the place so that the load is not forwarded to a stored copy |
+| Follows the value | As the guards of #2320: `iron_match_shifted_slow` (a list that grows, an element that shifts), `_moved_slow`, `_reversed_slow` |
+
+Stops that are new for programs that ran: the two shapes #2027 and #2266
+recorded as running (an object with a `drop` block and a String replaced
+by the callee it was lent to, and by the function a list stage handed it
+to) read the object after its `drop` block; they are now
+`released_lent_drop_block_replaced` and `released_lent_stage_element`.
+A value read where the caller keeps it (one that owns a list or holds a
+`nocopy` part is passed by address) stops as well when such a part is
+replaced: the callee would read the new part, and whatever it had read
+out of the old one before. Fixtures:
+`tests/integration/operand_kept/released_lent_*.iron`,
+`kept_lent_guarded.iron`, and `*_guard_*` in `operand_kept_cost.iron`.
 
 **The gate** (`tests/integration/take_place`, `test_take_place_gate`):
 each case is one program written three ways, `P.take()`, `P = null` and

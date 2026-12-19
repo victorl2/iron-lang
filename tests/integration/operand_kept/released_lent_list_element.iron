@@ -1,0 +1,27 @@
+-- #2390: the value is an element of a list, which is cleared under the
+-- callee: the element is dropped where the list keeps it.
+object Res {
+    var n: Int
+    init(i: Int) { self.n = i }
+    drop { println("drop {self.n}") }
+}
+object Holder {
+    var r: Res
+    var k: Int
+    init(i: Int) {
+        self.r = Res(i)
+        self.k = i
+    }
+}
+func read(h: Holder, f: func() -> Void) -> Int {
+    f()
+    return h.r.n
+}
+func main() {
+    var hs: [Holder] = []
+    hs.push(Holder(1))
+    hs.push(Holder(2))
+    println("before")
+    println("{read(hs[0], func() { hs.clear() })}")
+    println("not reached")
+}
