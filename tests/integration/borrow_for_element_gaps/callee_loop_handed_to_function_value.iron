@@ -1,0 +1,25 @@
+-- B3 (#2372), not followed: the loop hands the function it was given to a function value
+-- it was given too, which calls it: what a function value does with its
+-- argument its type does not say. Accepted, and the loop
+-- reads an element the function took off the list.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object P {
+    var name: String
+    init(i: Int) { self.name = name(i) }
+}
+var g: [P] = [P(1), P(2)]
+func pop() { g.pop() }
+func each(v: View[P], f: func() -> Void) {
+    for s in v {
+        f()
+        println(s.name.upper())
+    }
+}
+func eachf(xs: View[P], f: func() -> Void, ap: func(func() -> Void) -> Void) {
+    for s in xs {
+        ap(f)
+        println(s.name.upper())
+    }
+}
+func relay(xs: View[P], f: func() -> Void) { eachf(xs, f, func(k: func() -> Void) { k() }) }
+func main() { relay(g.view(), pop) }

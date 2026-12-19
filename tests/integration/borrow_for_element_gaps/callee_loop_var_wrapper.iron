@@ -1,0 +1,22 @@
+-- B3 (#2372), not followed: a lambda bound to a `var` that calls the function its function was
+-- given, handed to the function that loops over a view: only a `val` is
+-- bound once. Accepted, and the loop
+-- reads an element the function took off the list.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object P {
+    var name: String
+    init(i: Int) { self.name = name(i) }
+}
+var g: [P] = [P(1), P(2)]
+func pop() { g.pop() }
+func each(v: View[P], f: func() -> Void) {
+    for s in v {
+        f()
+        println(s.name.upper())
+    }
+}
+func relay(v: View[P], f: func() -> Void) {
+    var k = func() { f() }
+    each(v, k)
+}
+func main() { relay(g.view(), pop) }

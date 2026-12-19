@@ -101,7 +101,9 @@
 #   borrow_for_element_gaps/*.iron   what the rule does not follow (a
 #       view kept in a `var`, a view bound to a `val` or a slice, an
 #       element that holds an interface value or is an enum whose
-#       payload has a `drop` block, #2326):
+#       payload has a `drop` block, #2326; callee_loop_*: a function
+#       value that reaches the loop of a callee through a `var`, a call, a
+#       field, a global or a function value that is called with it, #2372):
 #       accepted with strict. Those named in `kept_gaps` run clean,
 #       because the round keeps the element; the others read freed
 #       memory. When one comes to be rejected this fails: move the
