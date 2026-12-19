@@ -3,6 +3,7 @@
 #include "unity.h"
 
 #include "analyzer/borrow_builtins.h"
+#include "analyzer/intrinsics.h"
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -99,10 +100,56 @@ static void test_table_is_well_formed(void) {
     }
 }
 
+/* Every built-in list method is a read or a change of the list, and never
+ * both (#2323: `view_mut`, `spare`, `commit` and `free` were in no list, so
+ * a parallel `for` and a task wrote an outer list through them). The names
+ * are those of the summaries above, of the list intrinsics, and of
+ * resolve_array_builtin_method (typecheck.c): a method added to any of the
+ * three is classified here, or this fails. */
+static void classified(const char *m) {
+    TEST_ASSERT_TRUE_MESSAGE(iron_list_method_changes(m) != iron_list_method_reads(m), m);
+}
+
+static void test_list_methods_read_or_change(void) {
+    int count = 0, lists = 0;
+    const Iron_BorrowBuiltin *all = iron_borrow_builtins(&count);
+    for (int i = 0; i < count; i++) {
+        if (all[i].recv != IRON_BORROW_BUILTIN_LIST) continue;
+        lists++;
+        classified(all[i].method);
+        /* What moves or removes elements, or stores into the list, changes it. */
+        if (strstr(all[i].summary, "restructures(self)") || strstr(all[i].summary, ">self"))
+            TEST_ASSERT_TRUE_MESSAGE(iron_list_method_changes(all[i].method), all[i].method);
+    }
+    TEST_ASSERT_EQUAL_INT(14, lists);
+    int intrinsics = 0;
+    for (size_t i = 0; i < sizeof(iron_intrinsic_table) / sizeof(iron_intrinsic_table[0]); i++) {
+        if (!(iron_intrinsic_table[i].recv & IRON_INTR_RECV_LIST)) continue;
+        intrinsics++;
+        classified(iron_intrinsic_table[i].name);
+    }
+    TEST_ASSERT_EQUAL_INT(4, intrinsics);
+    static const char *const typed[] = { "len", "push", "set", "free", "sort", "reverse",
+                                         "insert", "clear", "get", "pop", "remove", "contains",
+                                         "copy", "take", "get_unchecked", "set_unchecked" };
+    for (size_t i = 0; i < sizeof(typed) / sizeof(typed[0]); i++) classified(typed[i]);
+    static const char *const changes[] = { "push", "pop", "set", "set_unchecked", "insert",
+                                           "remove", "clear", "reverse", "sort", "take",
+                                           "view_mut", "spare", "commit", "free" };
+    for (size_t i = 0; i < sizeof(changes) / sizeof(changes[0]); i++)
+        TEST_ASSERT_TRUE_MESSAGE(iron_list_method_changes(changes[i]), changes[i]);
+    static const char *const reads[] = { "len", "get", "get_unchecked", "contains", "copy", "view" };
+    for (size_t i = 0; i < sizeof(reads) / sizeof(reads[0]); i++)
+        TEST_ASSERT_FALSE_MESSAGE(iron_list_method_changes(reads[i]), reads[i]);
+    TEST_ASSERT_FALSE(iron_list_method_changes(NULL));
+    TEST_ASSERT_FALSE(iron_list_method_changes("map"));
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_list_methods);
     RUN_TEST(test_map_set_and_views);
     RUN_TEST(test_table_is_well_formed);
+    RUN_TEST(test_list_methods_read_or_change);
     return UNITY_END();
 }

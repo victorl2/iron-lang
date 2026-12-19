@@ -58,6 +58,10 @@ WRITINGS = [
     # #2215 in a default build: another turn's element of a list in a
     # `shared` object, reached through a second binding.
     ['--default', '--parallel', '--elements'],
+    # #2323: a writable view of a list of `--elements`, room made in it,
+    # and a read-only view.
+    ['--views'], ['--parallel', '--views'], ['--handles', '--parallel', '--views'],
+    ['--default', '--parallel', '--views'],
     # #2301: the loop in a lambda or in a task.
     ['--wrapped', '--parallel'], ['--default', '--wrapped', '--parallel'],
     # #2305: the loop in a function given one list under two names.

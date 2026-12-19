@@ -1,0 +1,20 @@
+-- `spare(n)` grows the storage of a global list and `commit(n)` changes
+-- its length: the function writes the global, whatever it does with the
+-- view (#2323).
+var slots: [Int] = [1, 2, 3]
+func grow(k: Int) {
+    val room = slots.spare(2)
+    room[0] = k
+    slots.commit(1)
+}
+
+//iron:borrow
+func main() {
+    val t = spawn("grower") {
+        for k in range(1000) { grow(k) }
+        return 0
+    }
+    for k in range(1000) { grow(k) }
+    await t
+    println("{slots.len()}")
+}

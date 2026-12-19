@@ -1,0 +1,1 @@
+error[E0380]: task `grower` calls `grow`, which reads the global `slots`, which is written without a lock

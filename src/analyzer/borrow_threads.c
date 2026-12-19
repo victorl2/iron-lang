@@ -64,6 +64,7 @@
 #include "analyzer/thread_safety.h"
 #include "hir/stdlib_origin.h"
 #include "lexer/lexer.h"
+#include "analyzer/borrow_builtins.h"
 #include "vendor/stb_ds.h"
 
 #include <stdio.h>
@@ -291,14 +292,6 @@ static const Iron_Node *global_key(const Iron_Node *g, const char *name) {
     return i < 0 ? g : (const Iron_Node *)(const void *)&((const Iron_ValDecl *)g)->binding_names[i];
 }
 
-static bool list_method_mutates(const char *m) {
-    static const char *const k[] = { "push", "pop", "set", "insert", "remove", "clear",
-                                     "reverse", "sort", "take", "set_unchecked", NULL };
-    for (int i = 0; k[i]; i++)
-        if (m && strcmp(m, k[i]) == 0) return true;
-    return false;
-}
-
 /* A place given to a `var` parameter: the callee writes it back, and a
  * `take()` of an optional place is such a call (#1473, #2168). */
 static bool is_var_argument(const Iron_Node *n) {
@@ -318,7 +311,7 @@ static const Iron_Node *written_place(const Iron_Node *node) {
     const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)node;
     const Iron_Type *t = mc->object ? ((const Iron_ExprNode *)mc->object)->resolved_type : NULL;
     if (!t || !mc->method) return NULL;
-    if (t->kind == IRON_TYPE_ARRAY) return list_method_mutates(mc->method) ? mc->object : NULL;
+    if (t->kind == IRON_TYPE_ARRAY) return iron_list_method_changes(mc->method) ? mc->object : NULL;
     if (is_named_object(t, "Map"))
         return strcmp(mc->method, "put") == 0 || strcmp(mc->method, "remove") == 0 ||
                strcmp(mc->method, "clear") == 0 || strcmp(mc->method, "take") == 0 ? mc->object : NULL;
@@ -492,8 +485,20 @@ static Writes writes_of(Ctx *c, const Iron_BorrowSummaries *table, const Iron_No
      * local, such as a `var` a task captures, when the method may (#1829). */
     const Iron_Node *recv = call_receiver(n, w.call.decl);
     if (!recv) return w;
-    w.receiver = global_of(place_root(recv)) ? written_receiver(table, n, w.call.decl)
-                                             : mutated_receiver(c, n, w.call.decl);
+    if (!global_of(place_root(recv))) {
+        w.receiver = mutated_receiver(c, n, w.call.decl);
+        return w;
+    }
+    w.receiver = written_receiver(table, n, w.call.decl);
+    /* A `StringBuilder` operation has no summary to ask: all but `len()`
+     * and `bytes()` change the builder (#2323). */
+    const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)n;
+    const Iron_IntrinsicInfo *info =
+        mc->intrinsic ? iron_intrinsic_info((Iron_Intrinsic)mc->intrinsic) : NULL;
+    if (!w.receiver && info && (info->recv & IRON_INTR_RECV_SB) &&
+        !(info->recv & IRON_INTR_RECV_STATIC) && info->id != IRON_INTR_SB_LEN &&
+        info->id != IRON_INTR_SB_BYTES)
+        w.receiver = recv;
     return w;
 }
 

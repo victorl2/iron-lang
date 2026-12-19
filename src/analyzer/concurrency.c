@@ -16,6 +16,7 @@
 #include "analyzer/list_ownership.h"
 #include "analyzer/method_index.h"
 #include "analyzer/types.h"
+#include "analyzer/borrow_builtins.h"
 #include "vendor/stb_ds.h"
 #include "lexer/lexer.h"
 #include "util/strbuf.h"
@@ -384,14 +385,6 @@ static bool writes_own_element(ConcurrencyCtx *ctx, Iron_Node *n) {
     return true;
 }
 
-static bool list_method_mutates(const char *m) {
-    static const char *const k[] = { "push", "pop", "set", "insert", "remove",
-                                     "clear", "reverse", "sort", "take",
-                                     "set_unchecked", NULL };
-    for (int i = 0; k[i]; i++) if (m && strcmp(m, k[i]) == 0) return true;
-    return false;
-}
-
 /* Whether a method call can mutate its receiver, from the receiver type.
  * With `through_handle` a `shared` handle (or an optional one) is the
  * object it shares: a method that changes it changes the one object every
@@ -402,7 +395,14 @@ static bool method_call_mutates(ConcurrencyCtx *ctx, Iron_MethodCallExpr *mc, bo
     if (through_handle && t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
     if (through_handle && t && t->kind == IRON_TYPE_RC) t = t->rc.inner;
     if (!t || !mc->method) return false;
-    if (t->kind == IRON_TYPE_ARRAY) return list_method_mutates(mc->method);
+    if (t->kind == IRON_TYPE_ARRAY) return iron_list_method_changes(mc->method);
+    /* A `StringBuilder` operation, as the thread rule and the purity tiers
+     * have it: all but `len()` and `bytes()` change the builder (#2323). */
+    if (mc->intrinsic) {
+        const Iron_IntrinsicInfo *info = iron_intrinsic_info((Iron_Intrinsic)mc->intrinsic);
+        if (info && (info->recv & IRON_INTR_RECV_SB) && !(info->recv & IRON_INTR_RECV_STATIC))
+            return info->id != IRON_INTR_SB_LEN && info->id != IRON_INTR_SB_BYTES;
+    }
     if (t->kind == IRON_TYPE_INTERFACE && t->interface.decl && through_handle) {
         /* As E0235 and the thread rule have it: the tier of the signature
          * decides, and for a signature with none, whether some
@@ -434,10 +434,10 @@ static bool method_call_mutates(ConcurrencyCtx *ctx, Iron_MethodCallExpr *mc, bo
         return false;
     if (tn && strcmp(tn, "Map") == 0)
         return strcmp(mc->method, "put") == 0 || strcmp(mc->method, "remove") == 0 ||
-               strcmp(mc->method, "clear") == 0;
+               strcmp(mc->method, "clear") == 0 || strcmp(mc->method, "take") == 0;
     if (tn && strcmp(tn, "Set") == 0)
         return strcmp(mc->method, "add") == 0 || strcmp(mc->method, "remove") == 0 ||
-               strcmp(mc->method, "clear") == 0;
+               strcmp(mc->method, "clear") == 0 || strcmp(mc->method, "take") == 0;
     if (!ctx->program) return false;
     if (!ctx->methods)
         ctx->methods = iron_method_index_new(ctx->program->decls, ctx->program->decl_count);
@@ -557,10 +557,20 @@ static bool par_expr_visit(Iron_Visitor *v, Iron_Node *n) {
             if (root && !name_is_local(ctx, root) && method_call_mutates(ctx, mc, true) &&
                 !writes_own_element(ctx, mc->object)) {
                 char msg[256];
-                snprintf(msg, sizeof(msg),
-                         "cannot call mutating method '%s' on outer variable '%s' "
-                         "in parallel for body; use mutex for shared state (E0208)",
-                         mc->method ? mc->method : "?", root);
+                bool list = mc->object && ((Iron_ExprNode *)mc->object)->resolved_type &&
+                            ((Iron_ExprNode *)mc->object)->resolved_type->kind == IRON_TYPE_ARRAY;
+                if (list && mc->method && strcmp(mc->method, "view_mut") == 0)
+                    /* (the view is the means to write any element) */
+                    snprintf(msg, sizeof(msg),
+                             "cannot take a writable view of outer variable '%s' in parallel "
+                             "for body: every iteration could write any element through it; "
+                             "read through view(), or use mutex for shared state (E0208)",
+                             root);
+                else
+                    snprintf(msg, sizeof(msg),
+                             "cannot call mutating method '%s' on outer variable '%s' "
+                             "in parallel for body; use mutex for shared state (E0208)",
+                             mc->method ? mc->method : "?", root);
                 emit_err(ctx, IRON_ERR_PARALLEL_MUTATION, mc->span, msg);
             }
             break;
@@ -631,9 +641,13 @@ static void check_stmt_for_mutation(ConcurrencyCtx *ctx, Iron_Node *node) {
              * Handles bare identifiers, field access chains (obj.field),
              * and index expressions (arr[i]). */
             const char *name = expr_ident_name(as->target);
-            if (!name) break;  /* Non-identifier-rooted target; skip */
-
+            /* What the target itself runs is part of the body: the call
+             * that gives the place (`xs.view_mut()[0] = v`, whose root is
+             * the view, not `xs`) and a call in an index (#2323). */
+            check_expr_for_mutation(ctx, as->target);
             check_expr_for_mutation(ctx, as->value);
+            if (!name) break;  /* not rooted at a binding */
+
             /* If the target root is NOT in our local set, it's an outer variable.
              * `outer[i] = v` with i the parallel loop variable writes this
              * iteration's own element and is allowed. */

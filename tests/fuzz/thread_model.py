@@ -228,6 +228,10 @@ HELPERS = {
     return total
 }
 """,
+    'poke': """func poke(v: ViewMut[Int], k: Int, n: Int) {
+    v[k] = n
+}
+""",
     'board': """object Board {
     var xs: [Int]
     init() {
@@ -546,6 +550,16 @@ func tally_look(t: Tally) -> Int {
 #                                         (`eat(name[1 - q])`) | call (the
 #                                         list given to a function that
 #                                         reads it) | iter (a loop over it)
+#                                         | with `--views` (#2323): vconst
+#                                         (`name.view_mut()[0] = q`) | vbind
+#                                         (the view bound to a `val` of the
+#                                         turn, then `v[0] = q`) | vcall
+#                                         (`poke(name.view_mut(), 0, q)`) |
+#                                         vown (`name.view_mut()[q] = q`) |
+#                                         vread (`eat(name.view_mut()[q])`)
+#                                         | spare (`name.spare(1)[0] = q`
+#                                         and `name.commit(1)`) | rview
+#                                         (`eat(name.view()[q])`)
 #   ('sendk', chan, counter, <w>)        the value is made in the send
 #   ('spawnr', handle, body, name)        a task whose result is `name`
 #   ('awaitr', handle, name)              `val name = await handle`
@@ -1236,6 +1250,8 @@ def render(prog):
                 yield 'slots'
             elif s[0] == 'elem' and s[2] == 'call':
                 yield 'sum_ints'
+            elif s[0] == 'elem' and s[2] == 'vcall':
+                yield 'poke'
             if s[0] in ('spawn', 'spawnr'):
                 yield from helpers(s[2])
             elif s[0] in ('loop', 'if0', 'pfor'):
@@ -1290,6 +1306,14 @@ def render(prog):
             'calc': [f'eat({xs}[1 - q])'],
             'call': [f'eat(sum_ints({xs}))'],
             'iter': [f'for x{uid[0]} in {xs} {{', f'    eat(x{uid[0]})', '}'],
+            # `--views` (#2323)
+            'vconst': [f'{xs}.view_mut()[0] = q'],
+            'vbind': [f'val v{uid[0]} = {xs}.view_mut()', f'v{uid[0]}[0] = q'],
+            'vcall': [f'poke({xs}.view_mut(), 0, q)'],
+            'vown': [f'{xs}.view_mut()[q] = q'],
+            'vread': [f'eat({xs}.view_mut()[q])'],
+            'spare': [f'{xs}.spare(1)[0] = q', f'{xs}.commit(1)'],
+            'rview': [f'eat({xs}.view()[q])'],
         }[form]
 
     def twin_fits(s):
@@ -1652,9 +1676,12 @@ class Run:
                 # the element of each index is a place of its own
                 q = env['?q']
                 at = {'own': [q], 'ownr': [q], 'len': [], 'const': [0], 'calc': [1 - q],
-                      'call': [0, 1], 'iter': [0, 1]}[s[2]]
+                      'call': [0, 1], 'iter': [0, 1],
+                      # (spare and commit change the list as a whole)
+                      'vconst': [0], 'vbind': [0], 'vcall': [0], 'vown': [q], 'vread': [q],
+                      'spare': [0, 1], 'rview': [q]}[s[2]]
                 for i in at:
-                    w = s[2] == 'own'
+                    w = s[2] in ('own', 'vconst', 'vbind', 'vcall', 'vown', 'spare')
                     self._event(task, s, ('cell', env[s[1]][i].id), w,
                                 'write' if w else 'read').form = 'elem:' + s[2]
             elif k == 'pfor':
@@ -2135,6 +2162,26 @@ def _hidden_verdict(prog, lines):
 
 
 ELEM_OTHER = ('const', 'calc', 'call', 'iter')
+# `--views` (#2323). A writable view of an outer list, and room made in it,
+# are a write of the list whatever the turn does with the view; a read-only
+# view is a use of the whole list.
+ELEM_VIEW_WRITES = ('vconst', 'vbind', 'vcall', 'vown', 'vread', 'spare')
+ELEM_VIEW_READS = ('rview',)
+
+
+def _view_verdict(prog, lines):
+    """Why a program is rejected for a writable view a turn takes of a list
+    declared outside its parallel `for` (manual 7.4, #2323), or None:
+    `view_mut()` hands out the means to write any element, `spare(n)`
+    grows the storage and `commit(n)` changes the length, so each is a
+    write of the list, as an assignment to an element that is not the
+    turn's own is. Turns that run one at a time are held to it too, as
+    they are for the assignment."""
+    for s in _walk(prog.body):
+        if s[0] == 'elem' and s[2] in ELEM_VIEW_WRITES:
+            return (f'a turn takes a writable view of {s[1]}, or room in it: '
+                    f'line {lines.get(id(s), 0)}')
+    return None
 
 
 def _element_verdict(prog, lines):
@@ -2190,7 +2237,7 @@ def _element_verdict(prog, lines):
                         if o is e:
                             continue
                         if o[1] == e[1]:
-                            if o[2] in ELEM_OTHER:
+                            if o[2] in ELEM_OTHER + ELEM_VIEW_READS:
                                 return (f'a turn writes its own element of {e[1]} and reaches '
                                         f'another: line {lines.get(id(o), 0)}')
                         elif e[1] in holds and o[1] in holds and not sole(e[1]) and \
@@ -2210,6 +2257,9 @@ def _element_verdict(prog, lines):
 def verdict(prog, lines=None):
     """('accept', '') or ('reject', why) as manual 6.9.8 states the rule."""
     lines = lines or {}
+    view = _view_verdict(prog, lines)
+    if view:
+        return 'reject', view
     element = _element_verdict(prog, lines)
     if element:
         return 'reject', element

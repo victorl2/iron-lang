@@ -82,6 +82,27 @@ static const Iron_BorrowBuiltin BUILTINS[] = {
     { SB, "finish",     "",  "restructures(self)" },
 };
 
+/* One list for E0208 (concurrency.c), the thread rule (borrow_threads.c)
+ * and the purity tiers (effects.c). Each kept its own and all three lacked
+ * the last four (#2323). */
+static const char *const LIST_READS[] = { "len", "get", "get_unchecked", "contains",
+                                          "copy", "view", NULL };
+static const char *const LIST_CHANGES[] = { "push", "pop", "set", "set_unchecked", "insert",
+                                            "remove", "clear", "reverse", "sort", "take",
+                                            "view_mut", "spare", "commit", "free", NULL };
+
+bool iron_list_method_changes(const char *method) {
+    for (int i = 0; method && LIST_CHANGES[i]; i++)
+        if (strcmp(method, LIST_CHANGES[i]) == 0) return true;
+    return false;
+}
+
+bool iron_list_method_reads(const char *method) {
+    for (int i = 0; method && LIST_READS[i]; i++)
+        if (strcmp(method, LIST_READS[i]) == 0) return true;
+    return false;
+}
+
 const Iron_BorrowBuiltin *iron_borrow_builtins(int *count) {
     if (count) *count = (int)(sizeof(BUILTINS) / sizeof(BUILTINS[0]));
     return BUILTINS;

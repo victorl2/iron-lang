@@ -1,0 +1,127 @@
+// A writable view of a list is the means to write any of its elements, so
+// taking one of an outer list in the body of a parallel `for` is a write
+// of the list (manual 7.4, #2323): the place written afterwards has the
+// view as its root, a call result or a binding of the turn, and names the
+// list nowhere. `spare(n)` grows the storage, `commit(n)` changes the
+// length and `free()` gives the storage back: writes of the list too. The
+// same holds for a list in a field, in an object behind a `shared` handle,
+// for an array of fixed size, for a `var` parameter, for every operation
+// of a `StringBuilder` but `len()` and `bytes()`, and for `take()` of a
+// map or a set. A call in the target of an assignment is part of the body.
+//
+// The unmarked lines are what stays accepted: a read-only view, a writable
+// view of the turn's own element and of a list of the turn, `len()` and
+// `bytes()` of an outer builder, and a builder of the turn.
+object Board {
+    var xs: [Int]
+    init() { self.xs = [0, 0, 0, 0] }
+    func wipe() {
+        for i in range(4) parallel {
+            self.xs.view_mut()[0] = i // E0208
+        }
+    }
+}
+func poke(v: ViewMut[Int], k: Int, n: Int) { v[k] = n }
+func peek(v: View[Int], k: Int) -> Int { return v[k] }
+func through(var xs: [Int]) {
+    for i in range(4) parallel {
+        xs.view_mut()[0] = i // E0208
+    }
+}
+
+func main() {
+    var xs = [1, 2, 3, 4]
+    var ys = [4, 3, 2, 1]
+    var rows = [[1, 2], [3, 4], [5, 6], [7, 8]]
+    var fixed: [Int; 4] = [1, 2, 3, 4]
+    val total = 0
+
+    // the three writings of the issue
+    for i in range(4) parallel {
+        xs.view_mut()[0] = i // E0208
+    }
+    for i in range(4) parallel {
+        val v = xs.view_mut() // E0208
+        v[0] = i
+    }
+    for i in range(4) parallel {
+        poke(xs.view_mut(), 0, i) // E0208
+    }
+    // a view whose only write is at the loop variable is a view of the
+    // whole list all the same
+    for i in range(4) parallel {
+        val v = xs.view_mut() // E0208
+        v[i] = i
+    }
+    // in a condition, an argument, a `defer`, a nested block
+    for i in range(4) parallel {
+        if xs.view_mut().len() > i { // E0208
+            val n = peek(xs.view_mut().as_view(), 0) // E0208
+        }
+        defer xs.view_mut().fill(i) // E0208
+        for k in range(2) {
+            xs.view_mut().slice(0, 2)[k] = i // E0208
+        }
+    }
+    // a call in an index of the target
+    for i in range(4) parallel {
+        var mine = [0, 0, 0, 0, 0, 0, 0, 0, 0]
+        mine[ys.pop()] = i // E0208
+    }
+    // another row, a field, a fixed array
+    for i in range(4) parallel {
+        rows[0].view_mut()[0] = i // E0208
+        fixed.view_mut()[0] = i // E0208
+    }
+    // spare, commit, free
+    for i in range(4) parallel {
+        val room = ys.spare(2) // E0208
+        room[0] = i
+        ys.commit(1) // E0208
+    }
+    for i in range(4) parallel {
+        ys.free() // E0208
+    }
+    // through a handle
+    val board = shared Board()
+    for i in range(4) parallel {
+        board.xs.view_mut()[0] = i // E0208
+        board.xs.spare(1)[0] = i // E0208
+        board.xs.commit(1) // E0208
+    }
+    // a builder, a map, a set
+    var sb = StringBuilder()
+    var m: Map[Int, Int] = Map()
+    var s: Set[Int] = Set()
+    for i in range(4) parallel {
+        sb.push_str("a") // E0208
+        sb.push_byte(65) // E0208
+        val room = sb.spare(2) // E0208
+        sb.commit(0) // E0208
+        sb.clear() // E0208
+        val gone = m.take() // E0208
+        val out = s.take() // E0208
+        val n = sb.len() + sb.bytes().len()
+        var own = StringBuilder()
+        own.push_str("b")
+        val text = own.finish()
+    }
+
+    // accepted: the turn's own element, a list of the turn, a read-only view
+    for i in range(4) parallel {
+        val row = rows[i].view_mut()
+        row[0] = i
+        row[1] = row[0] + 1
+        poke(rows[i].view_mut(), 1, i)
+        var mine = [0, 0]
+        mine.view_mut()[1] = i
+        val room = mine.spare(1)
+        room[0] = i
+        mine.commit(1)
+        val n = peek(xs.view(), i) + xs.view()[0] + fixed.view()[i]
+    }
+    var plain = Board()
+    plain.wipe()
+    through(xs)
+    println("{total} {xs[0]} {ys.len()} {rows[0][0]} {fixed[0]} {sb.len()}")
+}

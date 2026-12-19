@@ -1,0 +1,12 @@
+-- `free()` gives the storage of a global list back: a write of the
+-- global (#2323).
+var slots: [Int] = [1, 2, 3]
+func release(k: Int) { slots.free() }
+
+//iron:borrow
+func main() {
+    for i in range(1000) parallel {
+        release(i)
+    }
+    println("{slots.len()}")
+}
