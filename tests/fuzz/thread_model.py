@@ -641,6 +641,40 @@ func tally_look(t: Tally) -> Int {
 #   ('gstore', global, name)              `g.lock().set(name)`: the lock global
 #                                         holds the object `name` from here on
 
+#
+# Globals the turns of a parallel `for` use through functions (#2325); the
+# global's kind is in `Prog.turn_globals`, `tvar` (`var tv1 = 0`), `tcell`
+# (`val tc1 = shared Cell(0)`), `tlist` (`var tx1: [Int] = [0, 0]`), `tbook`
+# (`var tb1 = TBook()`, an object that holds a `Map`) or `tlock`
+# (`val tm1 = Mutex(0)`, which holds nothing: functions take it around
+# their use of the `tvar` of `Prog.turn_lock`):
+#   ('tg', 'fn', global, rw)              a function does it: `tv1_bump()`,
+#                                         `eat(tv1_read())`
+#   ('tg', 'fn2', global, rw)             a function that calls that one
+#   ('tg', 'val', global, rw)             the function, held by a `val` of
+#                                         the turn and called by that name
+#   ('tg', 'arg', global, rw)             the function, given by name to one
+#                                         that calls what it is given
+#   ('tg', 'drop', global, rw)            a value whose `drop` block does it
+#                                         ends there
+#   ('tg', 'name', global, rw)            by name: `tv1 = tv1 + 1`, `eat(tv1)`
+#   ('tg', 'locked', global, 'w')         a function writes it under the lock
+#   ('tg', 'lockhere', global, rw)        the statement takes the lock and
+#                                         calls the function that does it
+#   ('tg', 'cfn', global, rw)             a cell global: `tc1_set()`,
+#                                         `eat(tc1_get())`
+#   ('tg', 'own', global, 'w')            a list global: `tx1[q] = tx1[q] + 1`,
+#                                         the turn's own element
+#   ('tg', 'ownfn', global, 'w')          the same in a function given `q`
+#   ('tg', 'first', global, 'r')          a function reads element 0
+#   ('tg', 'len', global, 'r')            a function reads the length
+#   ('tg', 'put', global, 'w')            a function writes element 0
+#   ('tg', 'sort', global, 'w')           a function sorts the list in place
+#   ('tg', 'bput', global, 'w')           a book global: a function calls the
+#                                         method that puts an entry in its
+#                                         map (#2435)
+#   ('tg', 'bsize', global, 'r')          a function reads the map's length
+
 WRITE_ONLY = {'hmethod', 'touch', 'locked', 'slip', 'detach'}
 
 # how a Counter is held: the type, the value made from the counter `{c}`,
@@ -686,11 +720,17 @@ class Prog:
         # one destructuring declaration; without, each has its own.
         self.globals = globals or []
         self.split = split
+        # `--turns` (#2325): [(name, kind)], and lock -> the `tvar` whose
+        # functions take it.
+        self.turn_globals = []
+        self.turn_lock = {}
 
     def like(self, body=None, **changes):
         """This program with another body, or other settings."""
         p = Prog(self.body if body is None else body, self.note, self.handles, self.globals,
                  self.split, self.deep)
+        p.turn_globals = self.turn_globals
+        p.turn_lock = self.turn_lock
         for k, v in changes.items():
             setattr(p, k, v)
         if hasattr(self, 'tags'):
@@ -1118,6 +1158,8 @@ def model_view(prog, lines=None, documented=False):
     cell and `Int` globals are left out: `_global_verdict` judges those.
     Returns the program and the lines of its statements."""
     lines = lines or {}
+    if prog.turn_globals:
+        prog, lines = turn_view(prog, lines)
     if not prog.globals:
         return prog, lines
     kinds = prog.global_kinds()
@@ -1158,6 +1200,265 @@ def model_view(prog, lines=None, documented=False):
         elif kind == 'lock' and name not in stored:
             head.append(('decl', 'mutex', name, None))
     return Prog(head + go(prog.body), prog.note, prog.handles, deep=prog.deep), out_lines
+
+
+# ---- globals used by the turns of a parallel `for` through functions (#2325)
+
+TURN_WRITES_BY_FUNCTION = ('fn', 'fn2', 'val', 'arg', 'drop', 'cfn', 'put', 'ownfn', 'locked',
+                           'lockhere', 'sort', 'bput')
+TURN_READS_BY_FUNCTION = ('fn', 'fn2', 'val', 'arg', 'drop', 'cfn', 'first', 'len', 'lockhere',
+                          'bsize')
+# The declarations whose value is, or may hold, a lock, a channel or an
+# atomic, or hides what it holds.
+TURN_LOCKISH = ('mutex', 'mutexof', 'mutexh', 'rwlock', 'flag', 'chan', 'hchan', 'wchan', 'work',
+                'viface', 'global', 'parcel')
+
+
+def turn_view(prog, lines):
+    """A program with `tg` statements as a run reads it: a `tvar` or a
+    `tcell` is a cell of the first thread declared before everything else,
+    a `tlist` a list of two elements, and the lock a lock that holds the
+    cell of its `tvar`. Returns the program and the lines."""
+    out_lines = dict(lines)
+    lock_of = {v: k for k, v in prog.turn_lock.items()}
+
+    def same(new, old):
+        out_lines[id(new)] = lines.get(id(old), 0)
+        return new
+
+    def go(stmts):
+        res = []
+        for s in stmts:
+            if s[0] == 'tg':
+                how, name, rw = s[1], s[2], s[3]
+                if how in ('locked', 'lockhere'):
+                    res.append(same(('acc', 'guard', lock_of[name], rw), s))
+                elif how in ('own', 'ownfn', 'first', 'len', 'put', 'sort'):
+                    res.append(same(('elem', name, {'ownfn': 'own', 'first': 'const'}.get(how, how)),
+                                    s))
+                else:
+                    res.append(same(('acc', 'direct', name, rw), s))
+            elif s[0] in ('spawn', 'spawnr'):
+                res.append(same((s[0], s[1], go(s[2])) + tuple(s[3:]), s))
+            elif s[0] in ('loop', 'if0', 'pfor'):
+                res.append(same((s[0], go(s[1])) + tuple(s[2:]), s))
+            else:
+                res.append(s)
+        return res
+
+    head = []
+    for name, kind in prog.turn_globals:
+        if kind in ('tvar', 'tcell', 'tbook'):
+            head.append(('decl', 'new', name, None))
+        elif kind == 'tlist':
+            head.append(('slots', name, 'list'))
+    for lock, var in sorted(prog.turn_lock.items()):
+        head.append(('decl', 'mutexof', lock, var))
+    out = prog.like(head + go(prog.body), turn_globals=[], turn_lock={})
+    return out, out_lines
+
+
+def turn_strip(prog):
+    """The program without its `tg` statements."""
+    def go(stmts):
+        res = []
+        for s in stmts:
+            if s[0] == 'tg':
+                continue
+            if s[0] in ('spawn', 'spawnr'):
+                s = (s[0], s[1], go(s[2])) + tuple(s[3:])
+            elif s[0] in ('loop', 'if0', 'pfor'):
+                s = (s[0], go(s[1])) + tuple(s[2:])
+            res.append(s)
+        return res
+    return prog.like(go(prog.body), turn_globals=[], turn_lock={})
+
+
+def _turn_checked_verdict(prog, lines):
+    """Why a marked program is rejected for a `tg` global (`E0380`), or
+    None: a task may not write one, and may not read one that some function
+    writes, whatever lock is held (a global is guarded only when it is
+    itself a lock)."""
+    written = {s[2] for s in _walk(prog.body) if s[0] == 'tg' and s[3] == 'w'}
+
+    def judge(stmts, in_task):
+        for s in stmts:
+            r = None
+            if s[0] == 'tg' and in_task:
+                line = lines.get(id(s), 0)
+                if s[3] == 'w':
+                    return f'a task writes the global {s[2]}: line {line}'
+                if s[2] in written:
+                    return f'a task reads the global {s[2]}, which is written: line {line}'
+            elif s[0] in ('spawn', 'spawnr'):
+                r = judge(s[2], True)
+            elif s[0] == 'pfor':
+                r = judge(s[1], True)
+            elif s[0] in ('loop', 'if0'):
+                r = judge(s[1], in_task)
+            if r:
+                return r
+        return None
+    return judge(prog.body, False)
+
+
+def turn_ordered(prog, loop):
+    """Could a lock order the turns of LOOP, as a default build asks
+    (manual 6.9.8)? Its body, or a function it runs, names a global that is
+    or may hold a lock; or it names a value from outside the loop that may
+    hold one. A lock the turn makes orders nothing."""
+    kinds = {}
+    for s in _walk(prog.body):
+        if s[0] == 'decl':
+            kinds[s[2]] = s[1]
+        elif s[0] == 'pfor' and len(s) > 2:
+            kinds[s[3]] = 'alias'       # the loop variable: a handle of the list
+    inside = {s[2] for s in _walk(loop[1]) if s[0] == 'decl'}
+    inside |= {s[1] for s in _walk(loop[1]) if s[0] in ('spawn', 'spawnr') and s[1]}
+    inside |= {s[2] for s in _walk(loop[1]) if s[0] in ('awaitr', 'turnlock')}
+
+    def lockish(name):
+        if name is None or name in inside:
+            return False
+        kind = kinds.get(name)
+        return kind is None or kind in TURN_LOCKISH or hides(kind)
+
+    for s in _walk(loop[1]):
+        k = s[0]
+        if k == 'tg' and s[1] in ('locked', 'lockhere'):
+            return True
+        if k == 'acc' and (s[1].startswith('g:') or hides(s[1]) or lockish(s[2])):
+            return True
+        if k == 'decl' and (hides(s[1]) or lockish(s[3])):
+            return True
+        if k in ('turnlock', 'set', 'wait', 'send', 'sendh', 'sendn', 'sendk', 'recv', 'drain'):
+            return True
+        if k in ('await', 'awaitr') and s[1] not in inside:
+            return True
+    return False
+
+
+def turn_default_verdict(prog, lines):
+    """Why a build with no marker rejects a program for what the turns of
+    a parallel `for` do to a `tg` global, or None (#2325): a turn writes
+    one by name (`E0208`); or, unless a lock could order the turns, a
+    function a turn runs writes one, or reads a list whose own element the
+    turn writes (`E0380`)."""
+    for loop in _walk(prog.body):
+        if loop[0] != 'pfor':
+            continue
+        uses = [s for s in _walk(loop[1]) if s[0] == 'tg']
+        for s in uses:
+            if s[1] == 'name' and s[3] == 'w':
+                return f'a turn writes the global {s[2]}: line {lines.get(id(s), 0)}'
+        if turn_ordered(prog, loop):
+            continue
+        for s in uses:
+            if s[3] == 'w' and s[1] in TURN_WRITES_BY_FUNCTION:
+                return (f'a function a turn runs writes the global {s[2]}: '
+                        f'line {lines.get(id(s), 0)}')
+        own = {s[2] for s in loop[1] if s[0] == 'tg' and s[1] == 'own'}
+        for s in uses:
+            if s[3] == 'r' and s[1] in TURN_READS_BY_FUNCTION and s[2] in own:
+                return (f'a function a turn runs reads the global {s[2]}, whose own element '
+                        f'the turn writes: line {lines.get(id(s), 0)}')
+    return None
+
+
+def turn_gap(prog, lines, racy):
+    """Is every race of RACY (those of a default build) one between `tg`
+    uses in a parallel `for` whose turns a lock could order? Such a loop
+    stays with the checked modes."""
+    at = {}
+    for loop in _walk(prog.body):
+        if loop[0] == 'pfor' and turn_ordered(prog, loop):
+            for s in _walk(loop[1]):
+                if s[0] == 'tg':
+                    at[lines.get(id(s), 0)] = True
+    return all(a in at and b in at for a, b, _ in racy)
+
+
+def _turn_lines(prog):
+    """The declarations of the `tg` globals and the functions that use
+    them (those the program calls)."""
+    out = []
+    init = {'tvar': 'var {n} = 0', 'tcell': 'val {n} = shared Cell(0)',
+            'tlist': 'var {n}: [Int] = [0, 0]', 'tlock': 'val {n} = Mutex(0)',
+            'tbook': 'var {n} = TBook()'}
+    if any(kind == 'tbook' for _, kind in prog.turn_globals):
+        out += ['object TBook {', '    var m: Map[Int, Int]', '    init() {',
+                '        self.m = Map()', '    }', '    func putm(x: Int) {',
+                '        self.m.put(x, x)', '    }', '    readonly func size() -> Int {',
+                '        return self.m.len()', '    }', '}']
+    for name, kind in prog.turn_globals:
+        out.append(init[kind].format(n=name))
+    lock_of = {v: k for k, v in prog.turn_lock.items()}
+    used = {(s[1], s[2], s[3]) for s in _walk(prog.body) if s[0] == 'tg'}
+    used |= {('fn', n, rw) for how, n, rw in used if how in ('fn2', 'lockhere')}
+    used |= {('look', n, rw) for how, n, rw in used if how in ('val', 'arg') and rw == 'r'}
+    used |= {('fn', n, rw) for how, n, rw in used if how in ('val', 'arg') and rw == 'w'}
+    for how, n, rw in sorted(used):
+        w = rw == 'w'
+        if how == 'fn':
+            out += ([f'func {n}_bump() {{', f'    {n} = {n} + 1', '}'] if w else
+                    [f'func {n}_read() -> Int {{', f'    return {n}', '}'])
+        elif how == 'look':
+            out += [f'func {n}_look() {{', f'    eat({n})', '}']
+        elif how == 'drop':
+            out += [f'object TDrop{rw.upper()}{n} {{', '    val k: Int', '    drop {',
+                    f'        {n} = {n} + 1' if w else f'        eat({n})', '    }', '}']
+        elif how == 'locked':
+            out += [f'func {n}_locked() {{', f'    val guard = {lock_of[n]}.lock()',
+                    f'    {n} = {n} + 1', '}']
+        elif how == 'cfn':
+            out += ([f'func {n}_set() {{', f'    {n}.v = {n}.v + 1', '}'] if w else
+                    [f'func {n}_get() -> Int {{', f'    return {n}.v', '}'])
+        elif how == 'ownfn':
+            out += [f'func {n}_set(i: Int) {{', f'    {n}[i] = {n}[i] + 1', '}']
+        elif how == 'first':
+            out += [f'func {n}_first() -> Int {{', f'    return {n}[0]', '}']
+        elif how == 'len':
+            out += [f'func {n}_len() -> Int {{', f'    return {n}.len()', '}']
+        elif how == 'put':
+            out += [f'func {n}_put() {{', f'    {n}[0] = {n}[0] + 1', '}']
+        elif how == 'sort':
+            out += [f'func {n}_sort() {{', f'    {n}.sort()', '}']
+        elif how == 'bput':
+            out += [f'func {n}_put() {{', f'    {n}.putm(1)', '}']
+        elif how == 'bsize':
+            out += [f'func {n}_size() -> Int {{', f'    return {n}.size()', '}']
+    for how, n, rw in sorted(used):
+        if how == 'fn2':
+            out += ([f'func {n}_bump2() {{', f'    {n}_bump()', '}'] if rw == 'w' else
+                    [f'func {n}_read2() -> Int {{', f'    return {n}_read()', '}'])
+    return out
+
+
+def _turn_acc_lines(prog, how, n, rw, uid):
+    w = rw == 'w'
+    lock_of = {v: k for k, v in prog.turn_lock.items()}
+    if how in ('fn', 'fn2'):
+        tail = '2' if how == 'fn2' else ''
+        return [f'{n}_bump{tail}()'] if w else [f'eat({n}_read{tail}())']
+    if how == 'name':
+        return [f'{n} = {n} + 1'] if w else [f'eat({n})']
+    fn = f'{n}_bump' if w else f'{n}_look'
+    if how == 'val':
+        return ['{', f'    val held{uid} = {fn}', f'    held{uid}()', '}']
+    if how == 'arg':
+        return [f'run_fn({fn})']
+    if how == 'drop':
+        return ['{', f'    val made{uid} = TDrop{rw.upper()}{n}(1)', f'    eat(made{uid}.k)', '}']
+    if how == 'locked':
+        return [f'{n}_locked()']
+    if how == 'lockhere':
+        return ['{', f'    val guard{uid} = {lock_of[n]}.lock()',
+                f'    {n}_bump()' if w else f'    eat({n}_read())', '}']
+    if how == 'cfn':
+        return [f'{n}_set()'] if w else [f'eat({n}_get())']
+    return {'own': [f'{n}[q] = {n}[q] + 1'], 'ownfn': [f'{n}_set(q)'],
+            'first': [f'eat({n}_first())'], 'len': [f'eat({n}_len())'], 'put': [f'{n}_put()'],
+            'sort': [f'{n}_sort()'], 'bput': [f'{n}_put()'], 'bsize': [f'eat({n}_size())']}[how]
 
 
 def _global_verdict(prog, lines):
@@ -1232,6 +1533,8 @@ def render(prog):
                 yield 'safe_hold'
             elif s[0] == 'acc' and s[1] in ('g:tsarg', 'g:tslam', 'g:tsplain'):
                 yield 'run_safe'
+            elif s[0] == 'tg' and s[1] == 'arg':
+                yield 'run_fn'
             elif s[0] == 'acc' and s[1] == 'g:uresult':
                 yield 'give_fn'
             elif s[0] == 'acc' and s[1] == 'g:arg':
@@ -1266,6 +1569,7 @@ def render(prog):
     if made():
         out += MADE_HELPERS.split('\n')
     out += _global_lines(prog)
+    out += _turn_lines(prog)
     main_at = len(out)
     twin_funcs, twin_methods = [], []
     out += ['//iron:borrow', 'func main() {']
@@ -1371,6 +1675,9 @@ def render(prog):
                 uid[0] += 1
                 out.extend(pad + ln for ln in _acc_lines(s[1], s[2], s[3], uid[0], prog.deep,
                                                          getattr(prog, 'takes', False), place_of(s)))
+            elif k == 'tg':
+                uid[0] += 1
+                out.extend(pad + ln for ln in _turn_acc_lines(prog, s[1], s[2], s[3], uid[0]))
             elif k == 'spawn':
                 uid[0] += 1
                 head = f'val {s[1]} = ' if s[1] else ''
@@ -1674,14 +1981,14 @@ class Run:
                 env[s[1]] = env[s[3]] if s[2] == 'again' else (_Cell(), _Cell())
             elif k == 'elem':
                 # the element of each index is a place of its own
-                q = env['?q']
+                q = env.get('?q', 0)
                 at = {'own': [q], 'ownr': [q], 'len': [], 'const': [0], 'calc': [1 - q],
-                      'call': [0, 1], 'iter': [0, 1],
+                      'call': [0, 1], 'iter': [0, 1], 'put': [0], 'sort': [0, 1],
                       # (spare and commit change the list as a whole)
                       'vconst': [0], 'vbind': [0], 'vcall': [0], 'vown': [q], 'vread': [q],
                       'spare': [0, 1], 'rview': [q]}[s[2]]
                 for i in at:
-                    w = s[2] in ('own', 'vconst', 'vbind', 'vcall', 'vown', 'spare')
+                    w = s[2] in ('own', 'put', 'sort', 'vconst', 'vbind', 'vcall', 'vown', 'spare')
                     self._event(task, s, ('cell', env[s[1]][i].id), w,
                                 'write' if w else 'read').form = 'elem:' + s[2]
             elif k == 'pfor':
@@ -2257,6 +2564,11 @@ def _element_verdict(prog, lines):
 def verdict(prog, lines=None):
     """('accept', '') or ('reject', why) as manual 6.9.8 states the rule."""
     lines = lines or {}
+    if prog.turn_globals:
+        named = _turn_checked_verdict(prog, lines)
+        if named:
+            return 'reject', named
+        prog = turn_strip(prog)
     view = _view_verdict(prog, lines)
     if view:
         return 'reject', view

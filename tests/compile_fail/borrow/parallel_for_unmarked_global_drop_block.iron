@@ -1,0 +1,19 @@
+-- #2325: no marker here and no `--borrow-check`. No call names the code
+-- that writes the global: it is the `drop` block of a value each turn
+-- makes and ends.
+var ENDED = 0
+
+object Ticket {
+    val k: Int
+    drop {
+        ENDED = ENDED + 1
+    }
+}
+
+func main() {
+    for i in range(100000) parallel {
+        val t = Ticket(i)
+        println("{t.k}")
+    }
+    println("{ENDED}")
+}

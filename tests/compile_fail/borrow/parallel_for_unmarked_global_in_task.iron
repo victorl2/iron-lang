@@ -1,0 +1,19 @@
+-- #2325: no marker here and no `--borrow-check`. A task the turn starts
+-- and awaits is in the turn: the tasks of two turns run `bump` at the
+-- same time.
+var N = 0
+
+func bump() {
+    N = N + 1
+}
+
+func main() {
+    for i in range(1000) parallel {
+        val h = spawn("worker") {
+            bump()
+            return 0
+        }
+        await h
+    }
+    println("{N}")
+}

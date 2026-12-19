@@ -1,0 +1,31 @@
+-- #2435: a list sorted where it is, and a `Set` added to, are changes of
+-- the object that holds them, as a `push` is.
+object Board {
+    var xs: [Int]
+    var seen: Set[Int]
+    init() {
+        self.xs = [3, 1, 2]
+        self.seen = Set()
+    }
+    func tidy(x: Int) {
+        self.seen.add(x)
+        self.xs.sort()
+    }
+}
+
+var B = Board()
+
+func tidy(x: Int) {
+    B.tidy(x)
+}
+
+//iron:borrow
+func main() {
+    val t = spawn("w") {
+        tidy(1)
+        return 0
+    }
+    tidy(2)
+    await t
+    println("{B.xs[0]}")
+}

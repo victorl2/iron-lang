@@ -1,0 +1,25 @@
+-- #2325: no marker here and no `--borrow-check`. The global is a `val`:
+-- what is written is the object it shares, by a method that a function
+-- the turns call runs on it.
+object Ledger {
+    var entries: [Int]
+    init() {
+        self.entries = []
+    }
+    func add(x: Int) {
+        self.entries.push(x)
+    }
+}
+
+val BOOK = shared Ledger()
+
+func record(x: Int) {
+    BOOK.add(x)
+}
+
+func main() {
+    for i in range(100000) parallel {
+        record(i)
+    }
+    println("{BOOK.entries.len()}")
+}

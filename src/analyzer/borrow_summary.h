@@ -73,6 +73,11 @@ typedef struct Iron_BorrowParamSummary {
      * `writes(a)`. Only B7 reads it: called on a global, the global is
      * written. */
     bool        writes;
+    /* A list, a map or a set reached from it may be changed where it is
+     * (`self.seen.add(x)`, `p.rows.sort()`): the thread rule's alone
+     * (#2435). The rules about pointers have their own lists of such
+     * changes, which say what each one moves. Inferred only. */
+    bool        changes;
     /* The result stands for it: what is later stored in the result is
      * stored in the parameter too (a lock guard and its lock). In the hint
      * syntax `result>a`. */
@@ -150,6 +155,11 @@ typedef struct Iron_BorrowSummary {
     int                      read_global_count;
     const Iron_BorrowGlobal *written_globals;
     int                      written_global_count;
+    /* Globals in which a list, a map or a set may be changed where it is,
+     * by the function or what it calls (#2435): writes for the thread
+     * rule, which is the only reader. Inferred only. */
+    const Iron_BorrowGlobal *changed_globals;
+    int                      changed_global_count;
     /* It may read, or write, mutable globals the summary cannot name: what
      * `globals(r)`, `globals(w)` and `globals(rw)` declare, handed up to
      * every caller. */
@@ -172,6 +182,13 @@ typedef struct Iron_BorrowSummary {
      * global that holds a handle reads it: the function run may be one
      * that uses such a lock (#1318, #1763). */
     bool                     runs_unknown;
+    /* It calls, itself or through what it calls or names as a value, code
+     * that is not in view and may take a lock: an `extern func`, a
+     * function of a library's stub, an atomic operation on a bare handle
+     * (iron_borrow_callee_foreign). Inferred only; B7's rule for the turns
+     * of a parallel `for` in a default build reads it: such a function
+     * may take a lock that orders the turns (#2325). */
+    bool                     calls_foreign;
     /* It must run on the main thread, itself or through what it calls
      * outside a closure or a task of its own: the label of the function
      * that says so (`Window.init`), NULL when it runs anywhere. A library
@@ -298,6 +315,10 @@ bool iron_borrow_summary_add_shared(Iron_BorrowSummary *s, const char *type, Iro
 bool iron_borrow_summary_add_global(Iron_BorrowSummary *s, const Iron_Node *global_decl,
                                     const char *name, bool write, const Iron_Node *toucher,
                                     Iron_Arena *arena);
+/* A list, a map or a set in the global is changed where it is. */
+bool iron_borrow_summary_add_changed_global(Iron_BorrowSummary *s, const Iron_Node *global_decl,
+                                            const char *name, const Iron_Node *toucher,
+                                            Iron_Arena *arena);
 /* The function assigns the global as a whole (`g = v`): a write that is
  * marked `assigned`. */
 bool iron_borrow_summary_assign_global(Iron_BorrowSummary *s, const Iron_Node *global_decl,
@@ -418,6 +439,16 @@ const Iron_Node *iron_borrow_bound_lambda(const Iron_Node *e);
  * call that names its function itself. */
 const Iron_Node *iron_borrow_bound_callee(const Iron_Node *call);
 const Iron_Node *iron_borrow_call_target(const Iron_BorrowSummaries *table, const Iron_Node *n);
+/* Does the method change the list, the map or the set it is called on:
+ * its elements or entries, in place or by adding and removing them? One
+ * list for the thread rule's writes and for what a summary records as a
+ * write of the receiver (#2325). */
+bool iron_borrow_collection_method_changes(const struct Iron_Type *t, const char *method);
+/* Is the declaration code that is not in view and may take a lock: code
+ * that is not Iron and not the standard library's runtime (an `extern
+ * func`, a function or method of a library's `.iron-stub`), or one of the
+ * standard library's atomic operations on a bare handle (#2325)? */
+bool iron_borrow_callee_foreign(const Iron_Node *decl);
 
 /* The method `type_name.method_name`, or the signature of that name in the
  * interface `type_name`; NULL when there is none. */

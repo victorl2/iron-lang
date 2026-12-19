@@ -1,0 +1,19 @@
+-- #2325 (from #2215): no marker here and no `--borrow-check`. Each turn
+-- writes its own element of the global list, which is allowed (7.4), and
+-- calls a function that reads the list: the element it reads is the one
+-- another turn is writing.
+var G: [Int] = []
+
+func peek() -> Int {
+    return G[0]
+}
+
+func main() {
+    for i in range(1000) {
+        G.push(i)
+    }
+    for i in range(1000) parallel {
+        G[i] = peek() + 1
+    }
+    println("{G[0]}")
+}

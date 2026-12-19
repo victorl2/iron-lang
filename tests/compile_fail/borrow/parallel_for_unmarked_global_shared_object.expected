@@ -1,0 +1,1 @@
+error[E0380]: the parallel `for` calls `record`, which writes the global `BOOK` without a lock

@@ -1,0 +1,1 @@
+error[E0380]: task `w` calls `add`, which writes the global `A` without a lock

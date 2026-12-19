@@ -218,4 +218,74 @@ for edit in written global lambda parameter field; do
     "${IRON}" check > again.txt 2>&1 || { cat again.txt; fail "threadsafe func (${edit}): the first program is rejected after the edit was undone"; }
 done
 
+# ── What the turns of a parallel `for` do to globals (#2325) ───────────────
+# A build with no marker and no `borrow_check`: `main` runs `bump` in the
+# turns of a parallel `for`, and `bump` writes a global. The loop is an
+# error (E0380) unless a lock could order the turns, and whether one could
+# is read from outside `main` and `bump`: the type of a global that `bump`
+# names, and what a function two calls down does.
+printf '[package]\nname = "stale"\nversion = "0.1.0"\n' > iron.toml
+turns_with() {   # $1: the type of Desk.gate  $2: its value  $3: the body of `side`
+    cat > src/main.iron <<IRON
+func eat(n: Int) {
+}
+
+extern func outside_lock()
+
+var hits = 0
+
+object Desk {
+    val gate: $1
+    val k: Int
+}
+
+val DESK = shared Desk($2, 1)
+val GATE = Mutex(0)
+
+func side() {
+    $3
+}
+
+func middle() {
+    side()
+}
+
+func bump() {
+    eat(DESK.k)
+    middle()
+    hits = hits + 1
+}
+
+func main() {
+    for i in range(8) parallel {
+        bump()
+    }
+    println("{hits}")
+}
+IRON
+}
+turns_with "Mutex[Int]" "Mutex(0)" "eat(1)"
+"${IRON}" check > cold.txt 2>&1 || { cat cold.txt; fail "turns and globals: the first program was rejected"; }
+for start in field guarded foreign; do
+    # each start is accepted for one reason, and the edit takes it away
+    case "${start}" in
+        field)   turns_with "Mutex[Int]" "Mutex(0)" "eat(1)" ;;
+        guarded) turns_with "Int" "0" "val g = GATE.lock()" ;;
+        foreign) turns_with "Int" "0" "outside_lock()" ;;
+    esac
+    "${IRON}" check > first.txt 2>&1 || { cat first.txt; fail "turns and globals (${start}): the first program was rejected"; }
+    turns_with "Int" "0" "eat(1)"
+    "${IRON}" check --no-borrow-cache > plain.txt 2>&1 && fail "turns and globals (${start}): uncached, accepted"
+    grep -q 'E0380' plain.txt || { cat plain.txt; fail "turns and globals (${start}): uncached, no E0380"; }
+    "${IRON}" check > warm.txt 2>&1 && fail "turns and globals (${start}): a warm cache accepted the edit"
+    cmp -s plain.txt warm.txt || { diff plain.txt warm.txt | head -20; fail "turns and globals (${start}): warm and uncached differ"; }
+    # and back: a warm cache must not keep the rejection
+    case "${start}" in
+        field)   turns_with "Mutex[Int]" "Mutex(0)" "eat(1)" ;;
+        guarded) turns_with "Int" "0" "val g = GATE.lock()" ;;
+        foreign) turns_with "Int" "0" "outside_lock()" ;;
+    esac
+    "${IRON}" check > again.txt 2>&1 || { cat again.txt; fail "turns and globals (${start}): rejected after the edit was undone"; }
+done
+
 echo "borrow_cache_stale OK"

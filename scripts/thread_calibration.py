@@ -17,13 +17,16 @@ FIRST and COUNT default to 1 and 6000. For each writing and compiler:
 The `--default` writings are built as conventional code is: no marker and
 no `--borrow-check`. There a race counts when it is between two turns of
 one parallel `for`, and `gap` is such a race that only a check of the
-checked modes finds (docs/dev/BORROW-CHECK.md, #2216).
+checked modes finds (docs/dev/BORROW-CHECK.md, #2216). With `--turns` such
+a build may also reject a program its rule accepts and whose turns do not
+race (the generator's NARROW, #2325), which must be 0 as well.
 
 The `--takes` writing (take() of an optional field as the write) is run with
 the new compiler only, plain and with three other writings: a compiler from
 before #1473 rejects those programs for another reason.
 
-Exit status 1 when the new compiler accepts a program with a race.
+Exit status 1 when the new compiler accepts a program with a race, or
+answers NARROW.
 """
 import collections
 import json
@@ -66,6 +69,10 @@ WRITINGS = [
     ['--wrapped', '--parallel'], ['--default', '--wrapped', '--parallel'],
     # #2305: the loop in a function given one list under two names.
     ['--twins'], ['--twins', '--parallel'], ['--default', '--twins', '--parallel'],
+    # #2325: globals the turns of a parallel `for` use through functions.
+    ['--turns', '--parallel'], ['--default', '--turns', '--parallel'],
+    ['--default', '--turns', '--handles', '--parallel'],
+    ['--default', '--turns', '--wrapped', '--parallel'],
 ]
 TAKES = [[], ['--closures'], ['--objects'], ['--globals', '--blocks']]
 
@@ -96,6 +103,7 @@ def counts(res):
         if checker == 'reject' and not racy:
             c['rejected without a race'] += 1
     c.setdefault('accepted with a race', 0)
+    c.setdefault('NARROW', 0)
     return dict(sorted(c.items()))
 
 
@@ -120,7 +128,7 @@ def main(argv):
         b = run(new, flags, os.path.join(outdir, 'new'), first, count, jobs)
         ca, cb = counts(a), counts(b)
         print(f'== {" ".join(flags) or "plain"}\n  old: {ca}\n  new: {cb}', flush=True)
-        bad += cb['accepted with a race']
+        bad += cb['accepted with a race'] + cb['NARROW']
         moved = collections.Counter()
         for seed in sorted(a):
             if a[seed][:2] != b.get(seed, (None, None))[:2]:
@@ -140,7 +148,7 @@ def main(argv):
             if v[1] != 'ok':
                 print(f'  seed {seed}: {v}', flush=True)
     print(f'thread_calibration: {changed} seed(s) answered differently, '
-          f'{bad} accepted with a race by the new compiler')
+          f'{bad} accepted with a race or NARROW by the new compiler')
     return 1 if bad else 0
 
 

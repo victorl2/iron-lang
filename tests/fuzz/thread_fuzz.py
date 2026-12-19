@@ -2,13 +2,13 @@
 """The thread rule (B7) against its reference model (#1211,
 tests/fuzz/thread_model.py).
 
-    thread_fuzz.py run IRONC OUTDIR FIRST COUNT [-jN] [--reduce] [--handles] [--closures] [--globals] [--blocks] [--values] [--unfollowed] [--promised] [--deep] [--objects] [--takes] [--places] [--parallel] [--elements] [--twins] [--views]
+    thread_fuzz.py run IRONC OUTDIR FIRST COUNT [-jN] [--reduce] [--handles] [--closures] [--globals] [--blocks] [--values] [--unfollowed] [--promised] [--deep] [--objects] [--takes] [--places] [--parallel] [--elements] [--twins] [--views] [--turns]
     thread_fuzz.py suite IRONC OUTDIR [--part K/N]
                                              fixed seeds and the stored cases; with --part,
                                              part K of them (0 the stored cases, 1 to N the
                                              seeds of SUITE, at most PART_SEEDS each)
     thread_fuzz.py parts [N]                 list the parts; fails unless there are N
-    thread_fuzz.py show SEED [--handles] [--closures] [--globals] [--blocks] [--values] [--unfollowed] [--promised] [--deep] [--objects] [--takes] [--places] [--parallel] [--elements] [--twins] [--views] [--single]
+    thread_fuzz.py show SEED [--handles] [--closures] [--globals] [--blocks] [--values] [--unfollowed] [--promised] [--deep] [--objects] [--takes] [--places] [--parallel] [--elements] [--twins] [--views] [--turns] [--turns] [--single]
                                              print the program of a seed
     thread_fuzz.py cases IRONC OUTDIR        the stored cases only
 
@@ -160,6 +160,23 @@ the documented verdict are those of the same seed without the flag.
 `suite` runs `--made` plain and with `--parallel`, and `--wrapped` with
 `--parallel`.
 
+With `--turns` (#2325) the program declares globals that the turns of its
+parallel `for` loops use through functions: a `var` that holds an `Int`,
+a `shared Cell`, a list of `Int`, an object that holds a `Map` and a lock. A turn writes or reads one by
+a function, a function that calls it, a function value it binds or hands
+on, a `drop` block, or by name; under the lock, taken by the function or
+by the turn; and it writes its own element of the list, or another one,
+beside a function that reads the list. One more loop is added that uses
+nothing else, a task of a turn may make the use, and so may the first
+thread and the other tasks. Drawn from a stream of its own; the trees
+without it are the ones of the same seed. It goes with `--parallel`, and
+`suite` runs it marked, with `--default` and with `--default --wrapped`;
+with `--default` the result is one more:
+
+  NARROW    a build with no marker rejects (`E0380`) a program whose turns
+            do not race and that the rule of such a build (manual 6.9.8)
+            accepts. Always a failure.
+
 With `--default` the program is built as conventional code is: `main` has
 no `//iron:borrow` and the check is `ironc check` with no `--borrow-check`
 (#2216). Such a build compares the turns of a parallel `for` and reports
@@ -167,7 +184,8 @@ no `//iron:borrow` and the check is `ironc check` with no `--borrow-check`
 a race between two turns of one loop counts (a task a turn starts is in
 the turn): accepted with one is `MISSED`, except where only a check of
 the checked modes finds it (`gap`: a function given a lock that keeps the
-handle past the guard, a captured value whose type hides what it holds),
+handle past the guard, a captured value whose type hides what it holds,
+and with `--turns` a loop whose turns a lock could order),
 and a rejection is `ok` when the turns race or the documented rule
 rejects the marked program. `suite` runs it with `--parallel`, plain,
 with `--handles` and with `--wrapped`.
@@ -1314,6 +1332,142 @@ def view_turns(prog, seed):
     return tags
 
 
+TURN_FORMS = {
+    'tvar': {'w': ['fn', 'fn', 'fn2', 'val', 'arg', 'drop'],
+             'r': ['fn', 'fn2', 'val', 'arg', 'drop', 'name', 'name']},
+    'tcell': {'w': ['cfn'], 'r': ['cfn']},
+    'tbook': {'w': ['bput'], 'r': ['bsize']},
+}
+
+
+def turn_globals(prog, seed):
+    """The writing `--turns` (#2325): globals that the turns of the
+    parallel `for` loops use through functions. Each loop may get one of:
+    a write by a function; reads only; writes under the lock; a write
+    under the lock and one without; the turn's own element of the list,
+    alone, beside a function that reads the list, or made by a function;
+    a function that writes another element; a write by name. One more
+    loop is added that holds nothing else. Drawn from a stream of its own.
+    Returns the tags of what was added."""
+    r = random.Random(seed * 32452843 + 2325)
+    tags = {'turns'}
+    globs = [('tv1', 'tvar')]
+    if r.random() < 0.4:
+        globs.append(('tv2', 'tvar'))
+    if r.random() < 0.5:
+        globs.append(('tc1', 'tcell'))
+    if r.random() < 0.7:
+        globs.append(('tx1', 'tlist'))
+    if r.random() < 0.4:
+        globs.append(('tb1', 'tbook'))
+    lock = {}
+    if r.random() < 0.5:
+        globs.append(('tm1', 'tlock'))
+        lock = {'tm1': 'tv1'}
+    plain = [(n, k) for n, k in globs if k in ('tvar', 'tcell', 'tbook')]
+    lists = [n for n, k in globs if k == 'tlist']
+    n = [0]
+
+    def use(rw, names=None):
+        name, kind = r.choice(names or plain)
+        return ('tg', r.choice(TURN_FORMS[kind][rw]), name, rw)
+
+    def turn(ranged):
+        hows = ['writer', 'writer', 'readers', 'readers', 'mixed', 'by_name']
+        if lock:
+            hows += ['locked', 'locked', 'locked_and_not', 'lock_here']
+        if lists:
+            hows += ['put', 'first']
+            if ranged:
+                hows += ['own', 'own_first', 'own_first', 'own_len', 'own_fn', 'own_reader']
+        how = r.choice(hows)
+        tags.add('tturn_' + how)
+        guarded = [('tv1', 'tvar')]
+        if how == 'writer':
+            out = [use('w')] + [use(r.choice('rw')) for _ in range(r.randint(0, 1))]
+        elif how == 'readers':
+            out = [use('r') for _ in range(r.randint(1, 3))]
+        elif how == 'mixed':
+            out = [use('r'), use('w')]
+        elif how == 'by_name':
+            out = [('tg', 'name', r.choice([x for x, k in plain if k == 'tvar']), 'w')]
+        elif how == 'locked':
+            out = [('tg', 'locked', 'tv1', 'w') for _ in range(r.randint(1, 2))]
+            if r.random() < 0.4:
+                out.append(('tg', 'lockhere', 'tv1', r.choice('rw')))
+        elif how == 'locked_and_not':
+            out = [('tg', 'locked', 'tv1', 'w'), use(r.choice('rww'), guarded)]
+        elif how == 'lock_here':
+            out = [('tg', 'lockhere', 'tv1', r.choice('rww')) for _ in range(r.randint(1, 2))]
+        elif how == 'put':
+            out = [('tg', r.choice(['put', 'sort']), lists[0], 'w')]
+        elif how == 'first':
+            out = [('tg', r.choice(['first', 'len']), lists[0], 'r')]
+        elif how == 'own':
+            out = [('tg', 'own', lists[0], 'w')] + \
+                  [use('r', [x for x in plain if x[1] == 'tvar']) for _ in range(r.randint(0, 1))]
+        elif how == 'own_first':
+            out = [('tg', 'own', lists[0], 'w'), ('tg', 'first', lists[0], 'r')]
+        elif how == 'own_len':
+            out = [('tg', 'own', lists[0], 'w'), ('tg', 'len', lists[0], 'r')]
+        elif how == 'own_fn':
+            out = [('tg', 'ownfn', lists[0], 'w')]
+        else:
+            # the function reads another global than the list
+            out = [('tg', 'own', lists[0], 'w'), use('r')]
+        r.shuffle(out)
+        return out, how
+
+    def add(inner, ranged):
+        uses, how = turn(ranged)
+        new = list(inner)
+        first = 1 if new and new[0][0] == 'turnlock' else 0
+        for u in uses:
+            # a task of the turn makes the use: it is in the turn
+            if u[1] not in ('own', 'ownfn', 'name') and r.random() < 0.15:
+                n[0] += 1
+                h = f'tchild{n[0]}'
+                tags.add('tturn_task')
+                at = r.randint(first, len(new))
+                new[at:at] = [('spawn', h, [u]), ('await', h)]
+            else:
+                new.insert(r.randint(first, len(new)), u)
+        return new
+
+    def go(stmts, in_loop):
+        out = []
+        for s in stmts:
+            if s[0] == 'pfor':
+                inner = go(s[1], True)
+                if r.random() < 0.6:
+                    inner = add(inner, len(s) == 2 and not in_loop)
+                out.append(('pfor', inner) + tuple(s[2:]))
+            elif s[0] in ('spawn', 'spawnr'):
+                inner = go(s[2], in_loop)
+                if not in_loop and r.random() < 0.15:
+                    tags.add('tturn_other_task')
+                    inner.insert(r.randint(0, len(inner)), use(r.choice('rw')))
+                out.append((s[0], s[1], inner) + tuple(s[3:]))
+            elif s[0] in ('loop', 'if0'):
+                out.append((s[0], go(s[1], in_loop)) + tuple(s[2:]))
+            else:
+                out.append(s)
+        return out
+
+    body = go(prog.body, False)
+    first = max([i for i, s in enumerate(body) if s[0] in ('decl', 'slots', 'gstore')] + [-1]) + 1
+    if r.random() < 0.7 or not any(s[0] == 'tg' for s in tm._walk(body)):
+        tags.add('tturn_alone')
+        body.insert(r.randint(first, len(body)), ('pfor', add([], True)))
+    if r.random() < 0.5:
+        tags.add('tturn_first_thread')
+        body.insert(r.randint(first, len(body)), use(r.choice('rw')))
+    prog.body = body
+    prog.turn_globals = globs
+    prog.turn_lock = lock
+    return tags
+
+
 def generate(seed, handles=False, closures=False, globals_=False, blocks=False, values=False,
              deep=False, objects=False, unfollowed=False, places=False, parallel=False):
     blocks = blocks or deep
@@ -1347,6 +1501,10 @@ def generate(seed, handles=False, closures=False, globals_=False, blocks=False, 
         g.tags |= unfollowed_forms(p, seed)
     if promised:
         g.tags |= promised_forms(p, seed)
+    # `--turns` (#2325): a setting of the whole run, as `--takes` is. Last:
+    # no other writing rewrites its statements.
+    if os.environ.get('THREAD_FUZZ_TURNS') == '1':
+        g.tags |= turn_globals(p, seed)
     if deep:
         g.tags.add('deep')
     p.tags = sorted(g.tags)
@@ -2046,6 +2204,15 @@ def classify(ironc, outdir, name, prog):
     racy = tm.races(prog, lines, turns=DEFAULT_BUILD())
     got, why = check(ironc, path)
     said, said_why = tm.verdict(prog, lines)
+    narrow = None
+    if DEFAULT_BUILD() and prog.turn_globals:
+        # The rule of a marked program for a global is not the one of this
+        # build (#2325): what is left of the program is judged as before,
+        # and its globals by the rule for the turns.
+        said, said_why = tm.verdict(tm.turn_strip(prog), lines)
+        narrow = tm.turn_default_verdict(prog, lines)
+        if narrow:
+            said, said_why = 'reject', narrow
     res = {'path': path, 'checker': got, 'why': why, 'races': racy, 'model': said,
            'model_why': said_why}
     if DEFAULT_BUILD():
@@ -2059,7 +2226,13 @@ def classify(ironc, outdir, name, prog):
             # a captured value whose type hides what it holds.
             known = [r for r in racy if any(f == 'slip' or f.startswith('k:')
                                             for f in r[2].split(' ')[0].split('/'))]
-            res['status'] = 'ok' if not racy else 'gap' if len(known) == len(racy) else 'MISSED'
+            # ... and a loop whose turns a lock could order.
+            rest = [r for r in racy if r not in known]
+            if prog.turn_globals and not narrow and tm.turn_gap(prog, lines, rest):
+                rest = []
+            res['status'] = 'ok' if not racy else 'gap' if not rest else 'MISSED'
+        elif prog.turn_globals and not racy and said != 'reject' and 'E0380' in why:
+            res['status'] = 'NARROW'
         else:
             res['status'] = 'ok' if racy or said == 'reject' else 'strict'
         return res
@@ -2127,7 +2300,8 @@ def shrink(ironc, outdir, name, prog, want):
 
 def _stem(handles, closures, globals_=False, blocks=False, values=False, deep=False,
           objects=False, unfollowed=False, places=False, parallel=False):
-    return ('n' if DEFAULT_BUILD() else '') + ('m' if tm.made() else '') + ('w' if tm.wrapped() else '') + \
+    return ('n' if DEFAULT_BUILD() else '') + \
+        ('q' if os.environ.get('THREAD_FUZZ_TURNS') == '1' else '') + ('m' if tm.made() else '') + ('w' if tm.wrapped() else '') + \
         ('x' if os.environ.get('THREAD_FUZZ_TAKES') == '1' else '') + \
         ('s' if os.environ.get('THREAD_FUZZ_PROMISED') == '1' else '') + \
         ('f' if parallel else '') + ('p' if places else '') + ('u' if unfollowed else '') + ('o' if objects else '') + ('d' if deep else '') + ('v' if values else '') + ('b' if blocks else '') + ('g' if globals_ else '') + ('k' if closures else '') + \
@@ -2168,13 +2342,13 @@ def run(ironc, outdir, seeds, jobs=1, reduce=False, quiet=False, handles=False, 
     groups = {}
     for r in results:
         tot[r['status']] = tot.get(r['status'], 0) + 1
-        if r['status'] in ('MISSED', 'ELIDE', 'SPLIT', 'strict', 'loose', 'other', 'gap'):
+        if r['status'] in ('MISSED', 'ELIDE', 'SPLIT', 'NARROW', 'strict', 'loose', 'other', 'gap'):
             import re
             sig = (r['status'], ', '.join(sorted({h for _, _, h in r.get('races', [])}))
                    or re.sub(r' at line \d+', '', r.get('model_why', ''))
                    or re.sub(r'`[^`]*`', '`_`', r.get('why', ''))[:150])
             groups.setdefault(sig, []).append(r['seed'])
-        if r['status'] not in ('MISSED', 'ELIDE', 'SPLIT', 'other'):
+        if r['status'] not in ('MISSED', 'ELIDE', 'SPLIT', 'NARROW', 'other'):
             if r.get('path') and os.path.exists(r['path']):
                 os.remove(r['path'])
         elif r['status'] in ('MISSED', 'SPLIT') and reduce:
@@ -2184,7 +2358,7 @@ def run(ironc, outdir, seeds, jobs=1, reduce=False, quiet=False, handles=False, 
                             unfollowed, places, parallel),
                    r['status'])
     for (status, sig), seeds in sorted(groups.items(), key=lambda kv: (kv[0][0], -len(kv[1]))):
-        if status not in ('MISSED', 'ELIDE', 'SPLIT') and quiet:
+        if status not in ('MISSED', 'ELIDE', 'SPLIT', 'NARROW') and quiet:
             continue
         print(f'{status} x{len(seeds)} (seeds {", ".join(map(str, seeds[:4]))}): {sig}',
               flush=True)
@@ -2199,6 +2373,8 @@ def run(ironc, outdir, seeds, jobs=1, reduce=False, quiet=False, handles=False, 
           (', places in an object' if places else '') +
           (', a parallel `for`' if parallel else '') +
           (' in a lambda or a task' if parallel and tm.wrapped() else '') +
+          (', globals the turns use through functions'
+           if os.environ.get('THREAD_FUZZ_TURNS') == '1' else '') +
           (', cells made by a function' if tm.made() else '') +
           (', no marker and no --borrow-check' if DEFAULT_BUILD() else '') +
           (' (shared handles): ' if handles else ': ') + ', '.join(f'{k} {v}' for k, v in sorted(tot.items())), flush=True)
@@ -2256,7 +2432,8 @@ def cases(ironc, outdir, handles=False):
 # build is allowed. A new group goes at the end of this list; when
 # `thread_fuzz.py parts` then reports more parts, the count in
 # CMakeLists.txt (IRON_THREAD_FUZZ_PARTS) is raised with it (#2452).
-SUITE_ENV = ('TAKES', 'PROMISED', 'ELEMENTS', 'TWINS', 'VIEWS', 'DEFAULT', 'MADE', 'WRAPPED')
+SUITE_ENV = ('TAKES', 'PROMISED', 'ELEMENTS', 'TWINS', 'VIEWS', 'DEFAULT', 'MADE', 'WRAPPED',
+             'TURNS')
 SUITE = [
     ((), {}, 400, 'plain'),
     ((), {'handles': True}, 400, 'plain'),
@@ -2303,6 +2480,10 @@ SUITE = [
     # #2301: the loop in a lambda or in a task, marked and not.
     (('WRAPPED',), {'parallel': True}, 300, 'plain'),
     (('DEFAULT', 'WRAPPED'), {'parallel': True}, 300, 'unmarked'),
+    # #2325: globals the turns of a parallel `for` use through functions.
+    (('TURNS',), {'parallel': True}, 300, 'plain'),
+    (('TURNS', 'DEFAULT'), {'parallel': True}, 300, 'unmarked'),
+    (('TURNS', 'DEFAULT', 'WRAPPED'), {'parallel': True}, 300, 'unmarked'),
 ]
 # A part of `suite` holds at most this many seeds: about 30 s on an
 # unsanitized Linux build and an estimated 400 s on the sanitized macOS job,
@@ -2316,7 +2497,7 @@ def group_name(group):
 
 
 def group_failed(pred, tot):
-    if tot.get('MISSED') or tot.get('ELIDE') or tot.get('other', 0) > 20:
+    if tot.get('MISSED') or tot.get('ELIDE') or tot.get('NARROW') or tot.get('other', 0) > 20:
         return True
     if pred != 'unmarked' and tot.get('loose'):
         return True
@@ -2416,6 +2597,8 @@ def main(argv):
         os.environ['THREAD_FUZZ_VIEWS'] = '1'
     if '--default' in argv:
         os.environ['THREAD_FUZZ_DEFAULT'] = '1'
+    if '--turns' in argv:
+        os.environ['THREAD_FUZZ_TURNS'] = '1'
     if '--made' in argv:
         os.environ['THREAD_FUZZ_MADE'] = '1'
     if '--wrapped' in argv:
@@ -2462,7 +2645,8 @@ def main(argv):
                      handles=handles, closures=closures, globals_=globals_, blocks=blocks,
                      values=values, deep=deep, objects=objects, unfollowed=unfollowed,
                      places=places, parallel=parallel)
-        return 1 if tot.get('MISSED') or tot.get('ELIDE') or tot.get('SPLIT') else 0
+        return 1 if (tot.get('MISSED') or tot.get('ELIDE') or tot.get('SPLIT') or
+                     tot.get('NARROW')) else 0
     print(__doc__)
     return 2
 

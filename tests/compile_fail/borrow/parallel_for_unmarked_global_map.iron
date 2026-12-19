@@ -1,0 +1,15 @@
+-- #2325, #2435: no marker here and no `--borrow-check`. The function the
+-- turns call puts an entry in a global `Map`: a write of the global, as a
+-- `push` on a global list is.
+var SEEN: Map[Int, Int] = Map()
+
+func note(x: Int) {
+    SEEN.put(x, x)
+}
+
+func main() {
+    for i in range(100000) parallel {
+        note(i)
+    }
+    println("{SEEN.len()}")
+}
