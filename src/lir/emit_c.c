@@ -2519,7 +2519,7 @@ static void emit_note_round_keys(EmitCtx *ctx, IronLIR_Func *fn) {
         IronLIR_Block *blk = fn->blocks[bi];
         for (int ii = 0; ii < blk->instr_count; ii++) {
             IronLIR_Instr *in = blk->instrs[ii];
-            if (in->kind != IRON_LIR_CALL || in->call.func_decl || in->call.arg_count != 3) continue;
+            if (in->kind != IRON_LIR_CALL || in->call.func_decl || (in->call.arg_count != 3 && in->call.arg_count != 2)) continue;
             IronLIR_Instr *ref = emit_def_instr(fn, in->call.func_ptr);
             if (!ref || ref->kind != IRON_LIR_FUNC_REF || !ref->func_ref.func_name ||
                 strcmp(ref->func_ref.func_name, "$round_hold") != 0)
@@ -7263,7 +7263,12 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                  * slot names the round. An interface none of whose
                  * implementors owns anything needs no hold. */
                 bool hold = gname[7] == 'h';
-                if (instr->call.arg_count != (hold ? 3 : 1)) break;
+                /* (A hold of two operands was not told of its variable: no
+                 * code lends an element of such a list by address,
+                 * iron_lir_prune_round_holds.) */
+                if (hold ? (instr->call.arg_count != 3 && instr->call.arg_count != 2)
+                         : instr->call.arg_count != 1)
+                    break;
                 IronLIR_ValueId ka = instr->call.args[hold ? 1 : 0];
                 IronLIR_Instr *kin = emit_def_instr(fn, ka);
                 Iron_Type *kt = (kin && kin->kind == IRON_LIR_ALLOCA) ? kin->alloca.alloc_type : NULL;
@@ -7292,7 +7297,14 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     /* An implementor that lies in the interface value is
                      * read from the variable itself: the hold is told of
                      * its bytes there (#2327). */
-                    if (slot) {
+                    if (slot && instr->call.arg_count == 2 &&
+                        shgeti(ctx->iface_elem_lent, kc) >= 0) {
+                        /* A method could give this round its element
+                         * again and the round would not see it. */
+                        iron_strbuf_appendf(sb, "\n#error \"round hold without its variable\"\n");
+                        emit_indent(sb, ind);
+                    }
+                    if (slot && instr->call.arg_count == 3) {
                         iron_strbuf_appendf(sb, "if (!_fcp%u && _fcn%u) _fcp%u = (void *)&((%s *)",
                                             (unsigned)el->id, (unsigned)el->id, (unsigned)el->id, kc);
                         emit_receiver_addr(sb, fn, ctx, instr->call.args[2], ctx->current_block_id);

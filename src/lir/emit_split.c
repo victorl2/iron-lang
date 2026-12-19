@@ -97,7 +97,7 @@ static void note_held_element(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_Instr *cal
  * the element's entry in the order of the list, where an assignment of
  * the element parks the value it replaces (Iron_SplitList_<I>_set). */
 static void note_round_element(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_Instr *call) {
-    if (call->kind != IRON_LIR_CALL || call->call.func_decl || call->call.arg_count != 3 ||
+    if (call->kind != IRON_LIR_CALL || call->call.func_decl || (call->call.arg_count != 3 && call->call.arg_count != 2) ||
         (size_t)call->call.func_ptr >= (size_t)arrlen(fn->value_table))
         return;
     IronLIR_Instr *ref = fn->value_table[call->call.func_ptr];
