@@ -2399,6 +2399,104 @@ static bool round_part_held_by_place(HIR_to_LIR_Ctx *ctx, const Iron_Type *t, in
     }
 }
 
+/* Whether a value of type `t` may hold, in its own bytes (a field, an
+ * element of a tuple, of an array of fixed size or of a bounded vector,
+ * the value of an optional, the payload of an enum that is not in a cell;
+ * not behind a list, a table, a box or a handle), an object with a `drop`
+ * block. An interface value does when an object declared to implement it
+ * does; the implementors that are built are known where the code is
+ * written, and nothing is written there when none of those has one
+ * (emit_type_drop_part). Such a part of the element of a `for` loop is
+ * guarded for the round (keep_for_round, #2382). */
+static bool round_drop_part(HIR_to_LIR_Ctx *ctx, const Iron_Type *t, int depth) {
+    if (!t || depth > 24) return false;
+    switch ((int)t->kind) {
+        case IRON_TYPE_INTERFACE: {
+            /* One of the objects declared to implement it has such a part
+             * (a generic one is not looked into: it may). */
+            const Iron_Program *p = ctx->program;
+            const Iron_InterfaceDecl *id = t->interface.decl;
+            if (!p || !id || !id->name) return true;
+            int n = p->decl_count + p->prelude_decl_count;
+            for (int i = 0; i < n; i++) {
+                const Iron_Node *d = p->decls[i];
+                if (!d || d->kind != IRON_NODE_OBJECT_DECL) continue;
+                const Iron_ObjectDecl *od = (const Iron_ObjectDecl *)d;
+                bool names = false;
+                for (int j = 0; j < od->implements_count && !names; j++)
+                    names = od->implements_names[j] && strcmp(od->implements_names[j], id->name) == 0;
+                if (!names) continue;
+                if (od->generic_param_count > 0) return true;
+                const char *on = od->is_patch && od->target_type_name ? od->target_type_name : od->name;
+                const Iron_ObjectDecl *whole = NULL;
+                for (int k = 0; on && k < n && !whole; k++) {
+                    const Iron_Node *e = p->decls[k];
+                    if (!e || e->kind != IRON_NODE_OBJECT_DECL) continue;
+                    const Iron_ObjectDecl *eo = (const Iron_ObjectDecl *)e;
+                    if (!eo->is_patch && eo->name && strcmp(eo->name, on) == 0) whole = eo;
+                }
+                if (!whole) return true;
+                Iron_Type probe;
+                memset(&probe, 0, sizeof(probe));
+                probe.kind = IRON_TYPE_OBJECT;
+                probe.object.decl = (Iron_ObjectDecl *)whole;
+                if (round_drop_part(ctx, &probe, depth + 1)) return true;
+            }
+            return false;
+        }
+        case IRON_TYPE_NULLABLE:
+            return round_drop_part(ctx, t->nullable.inner, depth + 1);
+        case IRON_TYPE_ARRAY:
+            if (t->array.size < 0 && !t->array.is_bounded) return false;
+            return round_drop_part(ctx, t->array.elem, depth + 1);
+        case IRON_TYPE_TUPLE:
+            for (int i = 0; i < t->tuple.elem_count; i++)
+                if (t->tuple.elem_types && round_drop_part(ctx, t->tuple.elem_types[i], depth + 1))
+                    return true;
+            return false;
+        case IRON_TYPE_ENUM: {
+            const Iron_EnumDecl *ed = t->enu.decl;
+            if (!ed || !ed->has_payloads || !t->enu.variant_payload_types) return false;
+            for (int j = 0; j < ed->variant_count; j++) {
+                const Iron_EnumVariant *ev = (const Iron_EnumVariant *)ed->variants[j];
+                if (!ev || !t->enu.variant_payload_types[j]) continue;
+                for (int k = 0; k < ev->payload_count; k++) {
+                    if (t->enu.payload_is_boxed && t->enu.payload_is_boxed[j] &&
+                        t->enu.payload_is_boxed[j][k])
+                        continue;
+                    if (round_drop_part(ctx, t->enu.variant_payload_types[j][k], depth + 1))
+                        return true;
+                }
+            }
+            return false;
+        }
+        case IRON_TYPE_OBJECT: {
+            Iron_ObjectDecl *od = t->object.decl;
+            if (!od || !od->name) return false;
+            if (t->object.elem &&
+                (strcmp(od->name, "Map") == 0 || strcmp(od->name, "Set") == 0 ||
+                 strcmp(od->name, "Box") == 0))
+                return false;
+            /* A lock, a channel and a file are released by the runtime,
+             * and the round keeps them by what they own (#2381). */
+            if ((t->object.elem && (strcmp(od->name, "Mutex") == 0 || strcmp(od->name, "RWLock") == 0 ||
+                                    strcmp(od->name, "Channel") == 0)) ||
+                strcmp(od->name, "FileHandle") == 0)
+                return false;
+            ptrdiff_t gi = ctx->lir_module ? shgeti(ctx->lir_module->user_glue, od->name) : -1;
+            if (gi >= 0 && (ctx->lir_module->user_glue[gi].value & 1)) return true;
+            for (int i = 0; i < od->field_count; i++) {
+                Iron_Field *f = (Iron_Field *)od->fields[i];
+                Iron_Type *ft = f ? (f->resolved_type ? f->resolved_type : f->field_type_cached) : NULL;
+                if (round_drop_part(ctx, ft, depth + 1)) return true;
+            }
+            return false;
+        }
+        default:
+            return false;
+    }
+}
+
 /* ── The variable of a `for` loop, kept for the round (#2136, #2287) ─────
  * The variable of `for s in xs` is the bytes of the element, copied without
  * a retain. Code the round runs may replace the element where it sits: a
@@ -2450,6 +2548,21 @@ static bool round_part_held_by_place(HIR_to_LIR_Ctx *ctx, const Iron_Type *t, in
  * again where nothing between its start and its ends may change a place
  * that is not a local of the function (shared_change.h): the question a
  * function asks about what it was lent, asked of the round.
+ *
+ * An object with a `drop` block that lies in the bytes of the element
+ * (the element itself, a field, the value of an optional, an element of
+ * an array of fixed size) has one owner, and nothing above keeps it: when
+ * the round replaces it, its `drop` block runs and the variable would go
+ * on reading an object that was dropped (#2382). So the element is
+ * guarded where it lies for as long as the keep lasts
+ * (`$round_guard(element, slot)`, iron_lent_guard_round): releasing such
+ * an object there, or moving it out, stops the program before the block
+ * runs, the rule a part of a lent interface value follows (#2320). The
+ * guard is a part of the keep: it is taken out with it, ends where it
+ * ends, and an element with such a part that has no other keep (a
+ * `nocopy` object) has this one. Not guarded: an element that is held by
+ * its place (what is released there is parked until the round ends, and
+ * the hold guards an interface value itself).
  *
  * Not kept: the variable of a loop over a temporary, which the loop owns;
  * over an array of fixed size or a bounded vector, which the loop reads
@@ -2509,7 +2622,12 @@ static void keep_for_round(HIR_to_LIR_Ctx *ctx, IronHIR_VarId vid, IronLIR_Value
         kind = t->kind != IRON_TYPE_ENUM ? HOLD_NONE
              : type_is_lent_kind(t) ? HOLD_LENT
              : type_needs_copy_fixup(t, ctx->program) ? HOLD_COPY : HOLD_NONE;
-    if (kind == HOLD_NONE) return;
+    /* An object with a `drop` block in the bytes of the element is
+     * guarded where the element lies, whatever else keeps the element
+     * (#2382). The element is named by the read of it: a view has one
+     * too. */
+    bool guard = round_drop_part(ctx, t, 0);
+    if (kind == HOLD_NONE && !guard) return;
     /* A copy that would run a `copy` block, or whose drop would run a
      * `drop` block, is not made: what the value owns is kept (#2027). */
     if (kind == HOLD_COPY && (iron_type_held_interface(t) || iron_type_lent_part(t) ||
@@ -2524,8 +2642,10 @@ static void keep_for_round(HIR_to_LIR_Ctx *ctx, IronHIR_VarId vid, IronLIR_Value
      * for (round_part_held_by_place): its variable still reads freed memory
      * when the element is replaced (#2326;
      * borrow_for_element_gaps/function_value_holds_interface.iron). */
-    if (kind == HOLD_LENT && (iron_type_held_interface(t) || round_part_held_by_place(ctx, t, 0)))
-        return;
+    if (kind == HOLD_LENT && (iron_type_held_interface(t) || round_part_held_by_place(ctx, t, 0))) {
+        if (!guard) return;
+        kind = HOLD_NONE;
+    }
     if (place != var && kind == HOLD_PLACE) {
         TempOwned *temps = NULL;
         (void)note_operand(ctx, &temps, var, elem_val, HOLD_YES, NULL, span);
@@ -2548,7 +2668,9 @@ static void keep_for_round(HIR_to_LIR_Ctx *ctx, IronHIR_VarId vid, IronLIR_Value
             if (!ctx->current_block || block_is_terminated(ctx->current_block)) return;
         }
     }
-    if (end_count == 0) {
+    /* Held by its place: what is released there is parked for the round. */
+    if (end_count > 0) guard = false;
+    if (end_count == 0 && kind != HOLD_NONE) {
         IronLIR_ValueId slot = emit_alloca_in_entry(ctx, t, "__round", span);
         iron_lir_store(fn, ctx->current_block, slot, elem_val, span);
         if (kind == HOLD_COPY) {
@@ -2568,6 +2690,21 @@ static void keep_for_round(HIR_to_LIR_Ctx *ctx, IronHIR_VarId vid, IronLIR_Value
         }
         ends[end_count++].on = slot;
     }
+    if (guard) {
+        IronLIR_Instr *gref = iron_lir_func_ref(fn, ctx->current_block, "$round_guard", NULL, span);
+        if (gref) {
+            /* The guard is named by a slot of its own: the slot of a keep
+             * is the key of nothing else, and an element without another
+             * keep has none. */
+            IronLIR_ValueId gkey = emit_alloca_in_entry(ctx, iron_type_make_primitive(IRON_TYPE_BOOL),
+                                                        "__round_guard", span);
+            IronLIR_ValueId gargs[2] = { elem_val, gkey };
+            iron_lir_call(fn, ctx->current_block, NULL, gref->id, gargs, 2, NULL, span);
+            ends[end_count].glue = "$round_unguard";
+            ends[end_count++].on = gkey;
+        }
+    }
+    if (end_count == 0) return;
     /* Marked only when the keep is straight-line code of the round's first
      * block: a keep that is not marked is never taken out. */
     int id = 0;
@@ -9919,6 +10056,11 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                     ctx->current_func->value_table[named[k]]->round_at = round;
             struct RoundOpen open = { round, for_base_depth - 1, (int)arrlen(ctx->loops) };
             arrput(ctx->rounds_open, open);
+            /* Before the first statement as well: a round that never reads
+             * its variable keeps nothing, and the code it runs may replace
+             * the element (#2382: the guard of an element with a `drop`
+             * block would stop a round that reads nothing of it). */
+            if (round_body->stmt_count > 0) round_offer_end(ctx, round_body->stmts[0]->span);
             for (int i = 0; i < round_body->stmt_count; i++) {
                 if (!ctx->current_block) break; /* dead code after return */
                 lower_stmt(ctx, round_body->stmts[i]);

@@ -712,6 +712,61 @@ void test_guards_of_two_keys_end_separately(void) {
     TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
 }
 
+/* The guard a round of a `for` loop has on its element (#2382): it counts
+ * where a `drop` block would run (iron_lent_guarded_in), for the element
+ * as a whole and for any part of it, and not for the release of a lock or
+ * of an object without one (iron_lent_guarded_part). */
+void test_round_guard_counts_only_where_a_drop_block_runs(void) {
+    Val buf[3] = { { 1, 1 }, { 2, 2 }, { 3, 3 } };
+    int key = 0;
+    iron_lent_guard_round(&key, &buf[1], sizeof(Val));
+    TEST_ASSERT_EQUAL_UINT64(1, atomic_load(&iron_lent_guard_count));
+    /* the element itself, a part of it, and bytes that hold all of it */
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[1], sizeof(Val)));
+    TEST_ASSERT_TRUE(iron_lent_guard_hit_round());
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[1].payload, sizeof(int64_t)));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(buf, sizeof(buf)));
+    /* its neighbours are not guarded */
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&buf[0], sizeof(Val)));
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&buf[2], sizeof(Val)));
+    /* a release that runs no `drop` block goes on */
+    TEST_ASSERT_FALSE(iron_lent_guarded_part(&buf[1], sizeof(Val)));
+    TEST_ASSERT_FALSE(iron_lent_guarded_part(&buf[1].payload, sizeof(int64_t)));
+    /* the guard of a lent value counts for both, and says so */
+    int other = 0;
+    iron_lent_guard_object(&other, &buf[0], sizeof(Val));
+    TEST_ASSERT_TRUE(iron_lent_guarded_part(&buf[0].payload, sizeof(int64_t)));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[0].payload, sizeof(int64_t)));
+    TEST_ASSERT_FALSE(iron_lent_guard_hit_round());
+    iron_lent_unguard(&other);
+    IRON_LENT_UNGUARD(&key);
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&buf[1], sizeof(Val)));
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_match_hold_count));
+}
+
+/* The guard of a round follows its element: reversed where it is, and to
+ * the copy an assignment releases it from, where the `drop` block would
+ * run. Two rounds on one element end one by one. */
+void test_round_guard_follows_its_element(void) {
+    Val buf[3] = { { 1, 1 }, { 2, 2 }, { 3, 3 } };
+    int outer = 0, inner = 0;
+    iron_lent_guard_round(&outer, &buf[0], sizeof(Val));
+    iron_lent_guard_round(&inner, &buf[0], sizeof(Val));
+    IRON_MATCH_REVERSED(buf, 3, sizeof(Val));
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&buf[0], sizeof(Val)));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[2], sizeof(Val)));
+    IRON_LENT_UNGUARD(&inner);
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[2], sizeof(Val)));
+    Val out = buf[2];
+    IRON_MATCH_MOVED(&buf[2], &out, sizeof(Val));
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&buf[2], sizeof(Val)));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&out, sizeof(Val)));
+    IRON_LENT_UNGUARD(&outer);
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&out, sizeof(Val)));
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_unheld_place_is_released_at_once);
@@ -744,6 +799,8 @@ int main(void) {
     RUN_TEST(test_guard_without_a_hold_ends_when_it_is_taken_back);
     RUN_TEST(test_guard_follows_shift_reverse_and_move);
     RUN_TEST(test_guards_of_two_keys_end_separately);
+    RUN_TEST(test_round_guard_counts_only_where_a_drop_block_runs);
+    RUN_TEST(test_round_guard_follows_its_element);
     RUN_TEST(test_many_holds);
     return UNITY_END();
 }

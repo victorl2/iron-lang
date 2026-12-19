@@ -41,7 +41,13 @@ builds each in the default mode and runs it under valgrind. A program
   - is stopped by the pin ("list changed while a pointer to one of its
     elements is in use") where the change frees or moves a buffer the
     variable may read: the element of the round under way is, or owns, a
-    list, a map or a set and is replaced, or its map is grown.
+    list, a map or a set and is replaced, or its map is grown., or
+  - is stopped by the guard of the round ("an element that a for loop is
+    reading was released", #2382) where the change would run the `drop`
+    block of an object the variable is reading: the element of the round
+    under way is, or holds in its own bytes, an object with a `drop`
+    block, and it or that part is replaced. No `drop` block has run when
+    the program stops.
 
   matrix.py IRONC WORKDIR [-j N] [--list] [--only SUBSTRING] [--stride N]
             [--expect-unkept]
@@ -56,6 +62,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 
 PIN = 'list changed while a pointer to one of its elements is in use'
+GUARD = 'an element that a for loop is reading was released'
 
 
 def name_len(i):
@@ -69,7 +76,11 @@ def name_len(i):
 # A change is modelled as: 'new' the element becomes id v; 'part' the read
 # of that element becomes that of id v; 'behind' the same, and the variable
 # of the round under way sees it (it reads through a buffer it shares with
-# the element); 'stop' the pin stops the program.
+# the element); 'stop' the pin stops the program; 'guard' the guard of the
+# round stops it when the element is that of the round under way, and the
+# element becomes id v (and one `drop` block runs) when it is another;
+# 'tok' the same for a part: the read of another element becomes that of
+# its new token and its old number.
 KINDS = {
     'str': ('', 'String', 'name({i})', 'x.len()', name_len,
             {'elem': ('{at} = name({v})', 'new')}),
@@ -129,7 +140,7 @@ object Tagged {
 }
 ''', 'Tagged', 'Tagged({i})', 'x.label.len() * 1000 + klen(x.kind) + x.n',
                lambda i: name_len(i) * 1000 + name_len(i * 100) + i,
-               {'elem': ('{at} = Tagged({v})', 'new')}),
+               {'elem': ('{at} = Tagged({v})', 'guard')}),
     'order': ('''object Order {
     var sym: String
     var fills: [Int]
@@ -169,7 +180,60 @@ func grow(var m: Map[Int, Int]) {
     'listel': ('', '[String]', '[name({i}), name({i})]', 'x[0].len()', name_len,
                {'elem': ('{at} = [name({v}), name({v})]', 'stop'),
                 'cell': ('{at}[0] = name({v})', 'behind')}),
+    # #2382, added after the others so that the programs --stride picked
+    # before are the same. A `nocopy` object with a `drop` block; an
+    # object that holds one with a `drop` block in a field, replaced as a
+    # whole and by the field; the same in an optional field, set to null.
+    'res': ('''nocopy object Res {
+    var label: String
+    var n: Int
+    init(i: Int) {
+        self.label = name(i)
+        self.n = i
+    }
+    drop { drops = drops + 1 }
 }
+''', 'Res', 'Res({i})', 'x.label.upper().len() * 1000 + x.n', lambda i: name_len(i) * 1000 + i,
+            {'elem': ('{at} = Res({v})', 'guard')}),
+    'holds': ('''object Tok {
+    var label: String
+    init(i: Int) { self.label = name(i) }
+    drop { drops = drops + 1 }
+}
+object Holds {
+    var tok: Tok
+    var n: Int
+    init(i: Int) {
+        self.tok = Tok(i)
+        self.n = i
+    }
+}
+''', 'Holds', 'Holds({i})', 'x.tok.label.len() * 1000 + x.n', lambda i: name_len(i) * 1000 + i,
+              {'elem': ('{at} = Holds({v})', 'guard'),
+               'tok': ('{at}.tok = Tok({v})', 'tok')}),
+    'optres': ('''object Tok {
+    var label: String
+    init(i: Int) { self.label = name(i) }
+    drop { drops = drops + 1 }
+}
+object Slot {
+    var tok: Tok?
+    var n: Int
+    init(i: Int) {
+        self.tok = Tok(i)
+        self.n = i
+    }
+}
+func toklen(t: Tok?) -> Int {
+    if t != null { return t.label.len() }
+    return 0
+}
+''', 'Slot', 'Slot({i})', 'toklen(x.tok) * 1000 + x.n', lambda i: name_len(i) * 1000 + i,
+               {'elem': ('{at} = Slot({v})', 'guard'),
+                'null': ('{at}.tok = null', 'tok')}),
+}
+# The kinds whose `drop` blocks count in `drops`.
+COUNTED = ('tagged', 'res', 'holds', 'optres')
 
 PLACES = ('self', 'handle', 'param', 'byvalue', 'local', 'localview')
 ROUTES = ('fnvalue', 'iface', 'callee')
@@ -255,9 +319,15 @@ func main() {{
 
 
 def expected(kind, change, target, exit_, place='self'):
-    """The lines the program prints, or None when the pin stops it."""
+    """The lines the program prints, None when the pin stops it, GUARD
+    when the guard of the round does."""
     _, _, _, _, model, changes = KINDS[kind]
     _, effect = changes[change]
+    if effect in ('guard', 'tok'):
+        # the guard is on what the variable of the round under way reads
+        if target == 'own':
+            return GUARD
+        effect = 'new' if effect == 'guard' else 'tok'
     if effect == 'stop':
         # the pin is on what the variable of the round under way reads
         if target == 'own':
@@ -274,6 +344,8 @@ def expected(kind, change, target, exit_, place='self'):
             return name_len(i)
         if variant == 'sym':     # Order.sym replaced: fills[0] is the old one
             return name_len(i[0]) * 1000 + i[1]
+        if variant == 'tok':     # the token replaced (or null): the number is the old one
+            return (0 if change == 'null' else name_len(i[0])) * 1000 + i[1]
         if variant == 'behind':  # the part behind the buffer is the new id
             if kind in ('order', 'book'):
                 return name_len(i[0]) * 1000 + i[1]
@@ -290,12 +362,17 @@ def expected(kind, change, target, exit_, place='self'):
         t = r if target == 'own' else (r + 1) % N
         v = 10 + r
         old = state[t]
-        base = old[0] if old[1] in ('whole', 'leaf', 'null') else old[0][0]
+        base = old[0] if old[1] in ('whole', 'leaf', 'null') else old[0][1] if old[1] == 'tok' else old[0][0]
         if effect in ('new', 'leaf', 'null'):
             state[t] = (v, {'new': 'whole'}.get(effect, effect))
             drops += 1
         elif effect == 'sym':
             state[t] = ((v, base), 'sym')
+        elif effect == 'tok':
+            # (a token that is already null has no block to run)
+            if not (change == 'null' and old[1] == 'tok'):
+                drops += 1
+            state[t] = ((v, base), 'tok')
         elif effect == 'behind':
             state[t] = ((base, v), 'behind')
         # the variable reads the element as it was when the round started,
@@ -312,9 +389,10 @@ def expected(kind, change, target, exit_, place='self'):
         lines.append(str(value(seen)))
     lines.append(str(1 if done is None else done))
     # a list that is a local of the function is dropped when it returns
+    # (an element whose token was set to null has no block left to run)
     if place in ('local', 'localview'):
-        drops += N
-    lines.append(f'drops {drops if kind == "tagged" else 0}')
+        drops += N - (sum(1 for e in state if e[1] == 'tok') if change == 'null' else 0)
+    lines.append(f'drops {drops if kind in COUNTED else 0}')
     return lines
 
 
@@ -363,12 +441,16 @@ def run_one(ironc, work, case, expect_unkept):
     elif want is None:
         if not (p.returncode in (134, -6) and PIN in p.stderr):
             bad = f'expected the pin to stop it (exit {p.returncode}):\n{p.stdout[-300:]}{p.stderr[:600]}'
+    elif want == GUARD:
+        # stopped before the `drop` block ran: nothing was printed after it
+        if not (p.returncode in (134, -6) and GUARD in p.stderr and 'drops' not in p.stdout):
+            bad = f'expected the guard of the round to stop it (exit {p.returncode}):\n{p.stdout[-300:]}{p.stderr[:600]}'
     elif p.returncode != 0:
         bad = f'exit {p.returncode}:\n{p.stderr[:900]}'
     elif p.stdout.split('\n')[:-1] != want:
         bad = f'printed {p.stdout.splitlines()} expected {want}'
     if bad is None:
-        return tag, 'stop' if want is None else 'ok', ''
+        return tag, 'stop' if want is None else 'guard' if want == GUARD else 'ok', ''
     return (tag, 'unkept', bad) if expect_unkept else (tag, 'fail', bad)
 
 
@@ -405,7 +487,7 @@ def main():
         print('for_round_matrix SKIPPED (no valgrind)')
         return 0
     os.makedirs(work, exist_ok=True)
-    counts = {'ok': 0, 'stop': 0, 'unkept': 0, 'fail': 0}
+    counts = {'ok': 0, 'stop': 0, 'guard': 0, 'unkept': 0, 'fail': 0}
     failed = []
     with ThreadPoolExecutor(max_workers=jobs) as ex:
         for tag, status, detail in ex.map(lambda c: run_one(ironc, work, c, expect_unkept), todo):
@@ -416,7 +498,8 @@ def main():
         if status == 'fail' or expect_unkept:
             print(f'{status.upper()} {tag}: {detail}')
     summary = (f'{len(todo)} programs: {counts["ok"]} read what the model says, '
-               f'{counts["stop"]} stopped at the pin')
+               f'{counts["stop"]} stopped at the pin, '
+               f'{counts["guard"]} stopped by the guard of the round')
     if expect_unkept:
         print(f'for_round_matrix with a compiler from before the keep: {summary}, '
               f'{counts["unkept"]} with a memory error or another value')

@@ -1,0 +1,38 @@
+-- #2382: the list is kept in columns (`layout: soa`), where an element has
+-- no one address: it is guarded member by member.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Token {
+    var label: String
+    var n: Int
+    init(i: Int) {
+        self.label = name(i)
+        self.n = i
+    }
+    drop { println("drop {self.label}") }
+}
+object Store {
+    var xs: [Token, layout: soa]
+    var hook: func(Int) -> Void
+    init() {
+        self.xs = [Token(0), Token(1)]
+        self.hook = func(i: Int) {}
+    }
+    func run() {
+        var i = 0
+        for x in self.xs {
+            self.hook(i)
+            println("{x.label.upper()} {x.n}")
+            i = i + 1
+        }
+    }
+}
+var store = Store()
+func change(i: Int) {
+    store.xs[i] = Token(i + 10)
+}
+func main() {
+    store.run()
+    println("before")
+    store.hook = change
+    store.run()
+}

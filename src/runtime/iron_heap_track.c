@@ -621,7 +621,7 @@ static size_t s_nholds, s_holdcap;
  * of another value. An entry whose key has no hold (the element of a list
  * with no order) counts until it is taken back. Under the pin lock. */
 _Atomic uint64_t iron_lent_guard_count;
-static struct { const void *key; uintptr_t at; size_t size; bool whole; } *s_guards;
+static struct { const void *key; uintptr_t at; size_t size; bool whole; bool round; } *s_guards;
 static size_t s_nguards, s_guardcap;
 
 /* Is the guard at `g` in force? Called with the pin lock held. */
@@ -639,18 +639,30 @@ static bool guard_armed(size_t g) {
  * keeps (`whole`): they share a byte with them. The object can be all of
  * its only field, and nothing releases it as a whole while its hold is
  * armed (an assignment of the element parks it, the pin of the list stops
- * the rest). Called with the pin lock held. */
-static bool guards_hit(uintptr_t lo, size_t size) {
+ * the rest). The guard of a round (`round`, #2382) is on the element a
+ * `for` variable is the bytes of, and counts only for a release that runs
+ * a `drop` block (`drops`): the round keeps the locks and the objects
+ * without one in the element by what they own. Called with the pin lock
+ * held. */
+static _Thread_local bool s_guard_hit_round;
+static bool guards_hit(uintptr_t lo, size_t size, bool drops) {
     for (size_t g = 0; g < s_nguards; g++) {
         uintptr_t at = s_guards[g].at;
+        if (s_guards[g].round && !drops) continue;
         if (at - lo >= size && lo - at >= s_guards[g].size) continue;
         if (!s_guards[g].whole && at >= lo && s_guards[g].size <= size - (at - lo)) continue;
-        if (guard_armed(g)) return true;
+        if (guard_armed(g)) {
+            /* for the panic of the check that asked (this thread) */
+            s_guard_hit_round = s_guards[g].round;
+            return true;
+        }
     }
     return false;
 }
 
-static void guard_add(const void *key, const void *addr, size_t size, bool whole) {
+bool iron_lent_guard_hit_round(void) { return s_guard_hit_round; }
+
+static void guard_add(const void *key, const void *addr, size_t size, bool whole, bool round) {
     if (!addr || size == 0) return;
     pin_lock();
     if (s_nguards == s_guardcap) {
@@ -664,6 +676,7 @@ static void guard_add(const void *key, const void *addr, size_t size, bool whole
     s_guards[s_nguards].at = (uintptr_t)addr;
     s_guards[s_nguards].size = size;
     s_guards[s_nguards].whole = whole;
+    s_guards[s_nguards].round = round;
     s_nguards++;
     atomic_fetch_add_explicit(&iron_lent_guard_count, 1, memory_order_relaxed);
     /* The moves the holds follow are followed by the guards as well. */
@@ -672,11 +685,15 @@ static void guard_add(const void *key, const void *addr, size_t size, bool whole
 }
 
 void iron_lent_guard(const void *key, const void *addr, size_t size) {
-    guard_add(key, addr, size, false);
+    guard_add(key, addr, size, false, false);
 }
 
 void iron_lent_guard_object(const void *key, const void *addr, size_t size) {
-    guard_add(key, addr, size, true);
+    guard_add(key, addr, size, true, false);
+}
+
+void iron_lent_guard_round(const void *key, const void *addr, size_t size) {
+    guard_add(key, addr, size, true, true);
 }
 
 /* The guards of `key` end with its hold. Called with the pin lock held. */
@@ -698,7 +715,15 @@ void iron_lent_unguard(const void *key) {
 bool iron_lent_guarded_in(const void *place, size_t size) {
     if (!place || size == 0) return false;
     pin_lock();
-    bool hit = guards_hit((uintptr_t)place, size);
+    bool hit = guards_hit((uintptr_t)place, size, true);
+    pin_unlock();
+    return hit;
+}
+
+bool iron_lent_guarded_part(const void *place, size_t size) {
+    if (!place || size == 0) return false;
+    pin_lock();
+    bool hit = guards_hit((uintptr_t)place, size, false);
     pin_unlock();
     return hit;
 }
