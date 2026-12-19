@@ -449,7 +449,9 @@ endif()
 
 # MySQL client against a live server: tests/mysql/run.sh skips (exit 77)
 # unless IRON_MYSQL_URL names one. scripts/ci/local_ci.sh and ci.yml start a
-# MySQL container and set it for the Linux legs.
+# server for the Linux legs (a container, or scripts/ci/mysql_server.sh on the
+# self-hosted runners: a server of the job's own without disk syncs, #1726).
+# The tests use fixed table and user names, so one run per server at a time.
 if(NOT WIN32)
     add_test(NAME test_mysql_integration
         COMMAND ${CMAKE_SOURCE_DIR}/tests/mysql/run.sh ${CMAKE_BINARY_DIR}/ironc

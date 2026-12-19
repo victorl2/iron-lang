@@ -18,6 +18,7 @@ import json
 import os
 import random
 import re
+import secrets
 import shlex
 import signal
 import socket
@@ -68,6 +69,13 @@ def wait_for(pred, timeout, what, interval=0.05):
 
 def rand_suffix(n=8):
     return "".join(random.choice(string.ascii_lowercase + string.digits) for _ in range(n))
+
+
+def db_suffix(n=10):
+    """A database name's suffix. Not from the seeded `random`: two runs in two
+    containers have the same pid, so the seed, and would meet on one server
+    (#1726)."""
+    return "".join(secrets.choice(string.ascii_lowercase + string.digits) for _ in range(n))
 
 
 class Client:
@@ -747,7 +755,7 @@ def t_upstream_faults():
 def t_no_rates_at_all():
     """A fresh database (no stored snapshot) and a dead upstream: rate
     lookups fail with 503, item reads still work, with the price left out."""
-    name = "inventory_it_norates_" + rand_suffix(6)
+    name = "inventory_it_norates_" + db_suffix()
     dbtool("create", ARGS.mysql_url, name)
     stub = Stub()
     stub.control(mode="error", status=500, count=-1)
@@ -951,7 +959,12 @@ def t_concurrent_mixed_load():
         t.start()
     for t in threads:
         t.join()
-    eq(errors[:5], [], "errors under mixed load")
+    what = "errors under mixed load"
+    if errors and all(st == 503 for st, _ in errors):
+        what += (" (every error is a 503: a database statement took over "
+                 "INVENTORY_DB_TIMEOUT_MS; a slow disk does this, see "
+                 "scripts/ci/mysql_server.sh, #1726)")
+    eq(errors[:5], [], what)
     check(counts["ok"] > 100, f"made progress ({counts['ok']} requests)")
     # Quantities stayed consistent with the movement log.
     for i in ids:
@@ -964,7 +977,7 @@ def t_concurrent_mixed_load():
 def t_startup_without_database():
     """The service starts while MySQL is unreachable, reports not ready, and
     becomes ready once the database appears."""
-    name = "inventory_it_late_" + rand_suffix(6)
+    name = "inventory_it_late_" + db_suffix()
     dbtool("create", ARGS.mysql_url, name)
     proxy = FaultProxy(*E.mysql_hostport)
     proxy.cut()
@@ -994,7 +1007,7 @@ def t_startup_without_database():
 def t_graceful_shutdown():
     """SIGTERM while requests are in flight: they complete, new connections
     are refused, the process exits 0 and logs that it stopped."""
-    name = "inventory_it_stop_" + rand_suffix(6)
+    name = "inventory_it_stop_" + db_suffix()
     dbtool("create", ARGS.mysql_url, name)
     stub = Stub()
     try:
@@ -1105,7 +1118,7 @@ def main():
 
     p = urllib.parse.urlsplit(ARGS.mysql_url)
     E.mysql_hostport = (p.hostname, p.port or 3306)
-    E.db_name = "inventory_it_" + rand_suffix(6)
+    E.db_name = "inventory_it_" + db_suffix()
     dbtool("create", ARGS.mysql_url, E.db_name)
     E.proxy = FaultProxy(*E.mysql_hostport)
     E.stub = Stub()

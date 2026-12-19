@@ -150,8 +150,10 @@ expiry, 300 concurrent connections, and configuration errors.
 
 In CI it is the ctest `test_inventory_service` (skipped without
 `IRON_MYSQL_URL`): the hosted Linux job and `scripts/ci/local_ci.sh` start a
-MySQL server for it; the sanitizer build runs it with ASan and the leaks
-leg under valgrind.
+MySQL server for it (on the self-hosted runners `scripts/ci/mysql_server.sh`,
+a server of the job's own without disk syncs: on a slow disk the commits hold
+row locks past the 2 s statement limit and the service answers 503, #1726);
+the sanitizer build runs it with ASan and the leaks leg under valgrind.
 
 ## Benchmarking
 
