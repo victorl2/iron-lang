@@ -1,6 +1,6 @@
 # The quick subset (#1730): the tests that carry the CTest label `quick`.
 # scripts/ci/quick.sh runs them on every pull request before it merges, and
-# the run must finish within five minutes (docs/dev/quick-tests.md).
+# the run is held to five minutes by its record (docs/dev/quick-tests.md).
 #
 # One test name per line; `#` starts a comment. A test belongs here when it
 # covers much for its time: no fuzzer, no sanitizer or valgrind run, no soak,

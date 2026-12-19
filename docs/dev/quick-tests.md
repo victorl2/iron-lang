@@ -3,7 +3,7 @@
 The full suite takes most of an hour, and pull requests merge without
 running it: the full CI runs by hand and before every release
 ([ci-gates.md](ci-gates.md)). In exchange one thing always runs: a subset
-of the suite that finishes within five minutes (#1730). It is the CTest label `quick`, and one script runs it:
+of the suite held to five minutes by its record (#1730). It is the CTest label `quick`, and one script runs it:
 
 ```sh
 scripts/ci/quick.sh
@@ -11,8 +11,10 @@ scripts/ci/quick.sh
 
 The script configures `build-quick` (or `--build-dir DIR`), builds only the
 programs the subset runs, runs it with eight workers, prints the time and
-the slowest tests, and fails when a test fails or when the run took longer
-than five minutes. `--list` prints the tests; `ctest --test-dir <build> -L
+the slowest tests and how the run compares with its record, and fails
+when a test fails or when the tests that ran took more than twice their
+recorded time (#2104). A run over five minutes is warned about and does
+not fail. `--list` prints the tests; `ctest --test-dir <build> -L
 quick` runs them in a build directory that is already built.
 
 ## The rule
@@ -32,9 +34,9 @@ own machine; a test workflow can also be started by hand on the branch
 
 When `quick` fails, the pull request does not merge. A test that fails on
 unchanged main as well is a bug of main: file it and fix it first, do not
-merge around it. Exit status 3 means every test passed and the run was over
-the limit; that is a failure of the subset, handled as below, not of the
-change.
+merge around it. Exit status 3 means every test passed and the tests that
+ran took more than twice their record; that is a failure of the subset or
+of the machine, handled as below, not of the change.
 
 ## What is in it
 
@@ -260,13 +262,13 @@ subset) holds the check to this on repositories it builds.
 
 The limit is five minutes for the run of the subset with eight workers on
 the development machine, and on a GitHub-hosted Linux runner. It is the
-owner's decision; nothing in the repository raises it.
+owner's decision; nothing in the repository raises it. The record holds
+it, not the clock of the run being checked: the speed of a hosted runner
+is not a property of the change (#2104, operator's decision of
+2026-12-16).
 
-Three things hold it:
+What holds it:
 
-- `scripts/ci/quick.sh` measures every run and fails (exit status 3) when
-  the tests took longer than 300 seconds, locally and in the pull request
-  check.
 - `tests/quick/times.txt` is the recorded run of the subset: the wall time
   with eight workers and the seconds of every test. `test_quick_budget`,
   itself in the subset and in the full suite, fails when the recorded wall
@@ -274,9 +276,39 @@ Three things hold it:
   1200 seconds (what the four processors of a hosted runner get through in
   five minutes), or when the record is not a record of the subset as it
   is: a test in the list with no recorded time, a recorded test that is no
-  longer in the list, numbers that are not one run's.
+  longer in the list, numbers that are not one run's. It reads no clock.
 - So a test cannot be added to the subset without recording it again, and
   the record cannot be over the limit.
+- `scripts/ci/quick.sh` reports every run against the record:
+
+  ```
+  quick: the 687 tests that ran took 914.6 s; the record has 794.7 s for them (1.15 times; the run fails over 2 times)
+  ```
+
+  It fails (exit status 3) only when every test passed and the tests that
+  ran took more than twice what the record has for those same tests.
+  Both sides are sums of per-test seconds from the JUnit files, so the
+  number of workers does not enter. A test that was skipped, that needed a
+  second pass (its time then holds two runs, often a timeout), or that has
+  no recorded time is left out of both sides and counted in a line of the
+  report. A run faster than its record, as when the record of passes
+  leaves fixtures out, always passes. The factor 2 is the operator's; do
+  not raise it to make a run pass. A recording run (`--record`) is not
+  compared with the record it replaces.
+- A run whose tests took longer than 300 seconds (`QUICK_LIMIT_SECONDS`)
+  is reported and warned about, and does not fail.
+- The ten-minute job limit of `.github/workflows/quick.yml` is the guard
+  against a hang.
+- On GitHub Actions the report also writes annotations to the pull
+  request: a warning for a run over five minutes, a warning naming the
+  tests that needed a second pass, and an error for a run over twice the
+  record. `scripts/ci/ctest_with_retry.sh` writes the same second-pass
+  warning in the jobs that call it directly. None of the warnings fails
+  the job.
+
+What the decision accepted: a test that became slower without failing is
+seen at the next `--record`, or in the check when the run as a whole
+doubles; the check does not see it before.
 
 Record after any change of the list, on a machine that is otherwise idle,
 with every fixture run:
@@ -288,7 +320,9 @@ IRON_TEST_NO_RESULT_CACHE=1 scripts/ci/quick.sh --jobs 8 --record
 When the subset is over the limit, or close to it, take tests out of
 `tests/quick/tests.txt` or raise `IRON_QUICK_SAMPLE`; do not raise the limit.
 The corpus grows by hundreds of fixtures a month, and the sample grows
-with it: that is the first place to look.
+with it: that is the first place to look. When a run fails at twice its
+record and neither the subset nor the corpus grew, the machine was that
+slow: run it again.
 
 ## Unchanged tests are skipped
 
@@ -403,6 +437,18 @@ took 36 to 39 s each in the run that failed, 55 to 58 s in the one before
 it and 70 to 86 s in the three after it; with no count printed then, that
 run cannot be told from a faster machine. A run that fails saves no
 record.
+
+Between 2026-12-18 14:03 and 2026-12-19 09:02 UTC, the 110 newest runs of
+the check: 95 attempts in which every test passed (687 tests each, none
+skipped or retried, 0 fixtures left out by the record of passes). Their
+tests ran 215.3 to 403.3 s (median 291.3) and added up to 655.7 to 1233.2
+test-seconds (median 914.6). 45 of the 95 failed on the 300 s rule of the
+time, with every test passing; that is what #2104 removed. Against the
+record of 794.7 test-seconds the same runs are 0.83 to 1.55 times the
+record (median 1.15, nine over 1.5), so none fails the rule that replaced
+it. A run of the subset on a busy development container (load average
+about 60 on 24 threads) took 1497.0 test-seconds, 1.88 times the record.
+How far the record itself moves with the machine that takes it is #2509.
 
 ## The pull request check
 

@@ -89,7 +89,12 @@ selection of their own.
 
 Every pull request runs the quick subset: the check `quick` of the workflow
 `Quick` (`.github/workflows/quick.yml`, since #1791), on a GitHub-hosted
-Linux runner, within five minutes of tests and a job limit of ten minutes.
+Linux runner, with a job limit of ten minutes. The subset is held to five
+minutes by its record (`test_quick_budget`); the run being checked fails
+only when its tests took more than twice their recorded time (#2104).
+That ratio is the one comparison with a time left in what a pull request
+runs, by the operator's decision on #2104; a run over five minutes is
+warned about and passes.
 It is not selected by the diff: it runs for every change. It is the only
 CI a pull request runs.
 
@@ -163,9 +168,11 @@ quick subset and every test a workflow runs:
    out keeps its own short value.
 4. **A retry is not a fix.** `scripts/ci/ctest_with_retry.sh` runs the
    tests that failed a second time with fewer workers and names them
-   ("second pass required by"). A test on that list that passes the second
-   time depends on the load: file it and fix it by this rule. The load
-   check below does not retry.
+   ("second pass required by"); on GitHub Actions it also writes a warning
+   annotation naming them, and the quick check's report does the same, so
+   the second pass shows on the pull request without failing it (#2104).
+   A test on that list that passes the second time depends on the load:
+   file it and fix it by this rule. The load check below does not retry.
 
 What holds it:
 

@@ -8,11 +8,14 @@ the test_quick_budget test.
       Print the build targets the quick tests need: every file under the
       build directory that a test names in its command or environment and
       that the build knows how to make.
-  report  TESTS_JSON RESULT_PREFIX WALL_MS LIMIT_SECONDS JOBS
+  report  TESTS_JSON RESULT_PREFIX WALL_MS LIMIT_SECONDS JOBS TIMES_FILE
       Summarise a run from its JUnit files: the time, the slowest tests,
       how many fixtures the record of passes left out, the tests that
-      were skipped and why, the tests that failed. Exit 3
-      when it went over the limit.
+      were skipped and why, the tests that failed, the tests that needed
+      a second pass, and the time of the tests that ran against what
+      TIMES_FILE records for them. A run over LIMIT_SECONDS is warned
+      about and does not fail (#2104). Exit 3 when every test passed but
+      the tests that ran took more than RATIO_LIMIT times their record.
   record  TESTS_JSON RESULT_PREFIX WALL_MS JOBS TIMES_FILE
       Write the measured times of a passing run to TIMES_FILE.
   check   TIMES_FILE CTEST BUILD_DIR
@@ -39,6 +42,12 @@ RECORD_JOBS = 8
 # four workers for five minutes.
 HOSTED_WORKERS = 4
 TEST_SECONDS_LIMIT = LIMIT_SECONDS * HOSTED_WORKERS
+# The one comparison of a live run with a time (operator's decision on
+# #2104): a run fails when the tests that ran took more than this many
+# times what the record has for those same tests. The live wall time only
+# warns: the speed of a hosted runner is not a property of the change.
+# The number is the operator's; do not raise it to make a run pass.
+RATIO_LIMIT = 2
 
 
 def fail(message):
@@ -231,10 +240,62 @@ def fixture_counts(result_prefix):
             sum(same for _, same in counts.values()))
 
 
+def annotation(kind, title, message):
+    """A GitHub Actions workflow command (`::warning` or `::error`), on a
+    line of its own. The title must hold no `:` or `,`; the message is
+    escaped so that it stays one line."""
+    assert kind in ("warning", "error") and not set(title) & set(":,\r\n"), title
+    message = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+    return f"::{kind} title={title}::{message}"
+
+
+def annotate(kind, title, message):
+    """Print the annotation when the run is a GitHub Actions job."""
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        print(annotation(kind, title, message), flush=True)
+
+
+def compared_with_record(names, times, skipped, retried, recorded):
+    """(measured, recorded_total, compared, left_out): the seconds of the
+    tests that ran and passed in the first pass, what the record has for
+    those same tests, the names compared, and the names left out of both
+    sides as a dict of {"skipped", "retried", "unrecorded"} to sorted
+    lists. A test is compared only when it is in `names` and in `times`,
+    was not skipped, did not need a second pass (its time then holds two
+    runs and often a timeout), and has a recorded time."""
+    left_out = {"skipped": [], "retried": [], "unrecorded": []}
+    compared = []
+    for name in sorted(set(names)):
+        if name not in times:
+            continue
+        if name in skipped:
+            left_out["skipped"].append(name)
+        elif name in retried:
+            left_out["retried"].append(name)
+        elif name not in recorded:
+            left_out["unrecorded"].append(name)
+        else:
+            compared.append(name)
+    measured = sum(times[name] for name in compared)
+    recorded_total = sum(recorded[name] for name in compared)
+    return measured, recorded_total, compared, left_out
+
+
+def read_retried(result_prefix):
+    """The tests ctest_with_retry.sh ran a second time; none when the file
+    is missing."""
+    path = Path(result_prefix + "-retried.txt")
+    if not path.is_file():
+        return set()
+    return {line.strip() for line in path.read_text(encoding="utf-8").splitlines()
+            if line.strip()}
+
+
 def cmd_report(argv):
-    tests_json, result_prefix, wall_ms, limit, jobs = argv
+    tests_json, result_prefix, wall_ms, limit, jobs, times_file = argv
     names = test_names(load_tests(tests_json))
     times, failed, skipped = junit_times(result_prefix)
+    retried = read_retried(result_prefix)
     wall = int(wall_ms) / 1000.0
     limit = int(limit)
     total = sum(times.get(name, 0.0) for name in names)
@@ -254,10 +315,50 @@ def cmd_report(argv):
             print(f"quick:   {name}: {skipped[name]}")
     if failed:
         print("quick: failed: " + ", ".join(sorted(failed)), file=sys.stderr)
+    second = sorted(retried - failed)
+    if second:
+        message = ("needed a second pass and passed it: " + ", ".join(second) +
+                   ". A test that passes only the second time depends on the "
+                   "load: file it (docs/dev/ci-gates.md).")
+        print("quick: " + message)
+        annotate("warning", "quick second pass", message)
+    if wall > limit:
+        message = f"over the time limit: the test run took {wall:.1f} s (limit {limit} s)."
+        if not failed:
+            message += " Every test passed; this does not fail the run (#2104)."
+        print("quick: " + message)
+        annotate("warning", "quick over the time limit", message)
     if not_run:
         print("quick: not run: " + ", ".join(not_run), file=sys.stderr)
         sys.exit(2)
-    if wall > limit:
+    if os.environ.get("QUICK_RECORDING") == "1":
+        print("quick: recording; this run is not compared with the record it replaces")
+        return
+    try:
+        recorded = read_record(times_file)["tests"]
+    except (OSError, SystemExit) as error:
+        fail(f"cannot read the record {times_file}: {error}")
+    measured, recorded_total, compared, left_out = compared_with_record(
+        names, times, skipped, retried, recorded)
+    ratio = measured / recorded_total if recorded_total > 0 else 0.0
+    print(f"quick: the {len(compared)} tests that ran took {measured:.1f} s; the "
+          f"record has {recorded_total:.1f} s for them ({ratio:.2f} times; the run "
+          f"fails over {RATIO_LIMIT} times)")
+    if any(left_out.values()):
+        print("quick: not compared with the record: "
+              f"{len(left_out['skipped'])} skipped, "
+              f"{len(left_out['retried'])} with a second pass, "
+              f"{len(left_out['unrecorded'])} with no recorded time" +
+              ("" if not left_out["unrecorded"] else
+               " (" + ", ".join(left_out["unrecorded"]) + ")"))
+    if failed:
+        return
+    if recorded_total > 0 and measured > RATIO_LIMIT * recorded_total:
+        message = (f"every test passed, but the {len(compared)} tests that ran "
+                   f"took {measured:.1f} s, {ratio:.2f} times the {recorded_total:.1f} s "
+                   f"of their record (limit {RATIO_LIMIT} times).")
+        print("quick: " + message, file=sys.stderr)
+        annotate("error", "quick over twice the record", message)
         sys.exit(3)
 
 
@@ -403,7 +504,7 @@ def cmd_check(argv):
 COMMANDS = {
     "names": (cmd_names, 1),
     "targets": (cmd_targets, 2),
-    "report": (cmd_report, 5),
+    "report": (cmd_report, 6),
     "record": (cmd_record, 5),
     "check": (cmd_check, 3),
 }
@@ -414,6 +515,9 @@ def main(argv):
         print(__doc__, file=sys.stderr)
         return 2
     function, count = COMMANDS[argv[1]]
+    # The report writes to both streams; line by line, they reach a shared
+    # log in the order they were written.
+    sys.stdout.reconfigure(line_buffering=True)
     if len(argv) - 2 != count:
         print(__doc__, file=sys.stderr)
         return 2
