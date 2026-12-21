@@ -6955,7 +6955,9 @@ the function that nothing else reaches, and over an array in the bytes of
 a parameter taken by value that is not lent by address (`value_params`,
 `loop_guard_wanted`): those bytes are the function's own copy for the
 call, nothing assigns to them, and what the caller's place owns during
-the call is the call's to keep (`shape_fuzz` seeds 13 and 36 wrote this
+the call is the call's to keep (where the call keeps nothing, an argument
+that holds an interface value with a `nocopy` implementor, the parameter
+reads what was released with or without a loop: #2431; `shape_fuzz` seeds 13 and 36 wrote this
 loop with a function value in its body;
 `borrow_accept/for_loop_guard_value_parameter.iron`). A build fails
 (`#error`) rather than write a guard without the address of its array:

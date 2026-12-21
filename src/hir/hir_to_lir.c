@@ -2809,7 +2809,8 @@ static bool loop_guard_wanted(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *source) {
      * The array must lie in those bytes: an element of a growable list
      * on the way is in the buffer of the caller's list, and is guarded
      * there. (What the caller's place owns while the call runs is the
-     * call's to keep, not the loop's.) */
+     * call's to keep, not the loop's: where the call keeps nothing the
+     * parameter reads what was released without any loop, #2431.) */
     {
         const IronHIR_Expr *e = source;
         bool own_bytes = true;
