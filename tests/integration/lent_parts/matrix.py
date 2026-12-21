@@ -28,6 +28,9 @@ builds each in the default mode and runs it under valgrind. A program
   - never makes a memory error;
   - ends normally, or is stopped by the pin of a list ("list changed
     while a pointer to one of its elements is in use");
+  - is stopped ("a part of a value that is in use was released") when an
+    object with a `drop` block is replaced while it is lent, and in no
+    other combination (#2390);
   - when it ends normally after a replacement, printed what the callee
     read from the value it was lent, which is what the place held then;
   - runs no `copy` block because of what the callee does, and no `drop`
@@ -51,6 +54,15 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 
 PIN = 'list changed while a pointer to one of its elements is in use'
+RELEASED = 'a part of a value that is in use was released'
+
+
+def released_allowed(name):
+    """An object with a `drop` block that is replaced while it is lent
+    (itself, or the list it is an element of) stops the program (#2390):
+    its drop block would run under the reader."""
+    return name.startswith('object_drop_block') and (
+        name.endswith('-replace') or name.endswith('-list_replace'))
 
 PRELUDE = '''func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 interface Shape {
@@ -370,6 +382,8 @@ def run_one(ironc, work, name, text, valgrind):
         return name, 'memory', r.stderr[-3000:]
     if r.returncode in (134, -6) and PIN in r.stderr:
         return name, 'near-miss-stopped' if near else 'stopped', r.stderr[-500:]
+    if r.returncode in (134, -6) and RELEASED in r.stderr:
+        return name, 'released' if released_allowed(name) else 'released-wrongly', r.stderr[-500:]
     if r.returncode != 0:
         return name, 'failed', f'exit {r.returncode}\n{r.stdout[-500:]}{r.stderr[-1500:]}'
     last = r.stdout.strip().splitlines()[-1:] or ['']
@@ -418,7 +432,7 @@ def main():
     bad = 0
     for name, verdict, detail in results:
         counts[verdict] = counts.get(verdict, 0) + 1
-        ok = verdict in ('clean', 'stopped') or (expect_unkept and verdict == 'memory')
+        ok = verdict in ('clean', 'stopped', 'released') or (expect_unkept and verdict == 'memory')
         if not ok:
             bad += 1
             print(f'FAIL {name}: {verdict}\n{detail}')

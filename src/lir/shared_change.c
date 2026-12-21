@@ -452,6 +452,10 @@ static bool instr_changes(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Inst
             if (strcmp(name, "$lent_pin") == 0 || strcmp(name, "$lent_unpin") == 0 ||
                 strcmp(name, "$lent_pin_round") == 0 || strcmp(name, "$lent_unpin_round") == 0)
                 return false;
+            /* The guard on the bytes a lent value lies in, and its end
+             * (#2390): nothing is taken, released or written. */
+            if (strcmp(name, "$lent_guard") == 0 || strcmp(name, "$lent_unguard") == 0)
+                return false;
             /* A handed-over value's lists are trimmed to their elements
              * (#2315): no count moves and nothing the program wrote runs. */
             if (strcmp(name, "$adopt") == 0) return false;

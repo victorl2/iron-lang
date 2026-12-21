@@ -1,0 +1,21 @@
+-- #2390 (the shape #2027 let run): an object with a `drop` block that
+-- owns a String is lent to a function that replaces the global it was
+-- read from. What the object owns is kept for the call, and the `drop`
+-- block would run under the callee that reads the object: the program
+-- stops before it does.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Res {
+    var a: String
+    init(i: Int) { self.a = name(i) }
+    drop { println("dropped {self.a}") }
+}
+var gr = Res(2)
+func res(p: Res) -> String {
+    gr = Res(20)
+    return p.a.upper()
+}
+func main() {
+    println("before")
+    println(res(gr))
+    println("not reached")
+}

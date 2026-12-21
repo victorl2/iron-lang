@@ -288,6 +288,8 @@ IronLIR_FuncSummaryEntry *iron_lir_compute_func_summaries(IronLIR_Module *module
                      * where it happens. */
                     if (callee && (strcmp(callee, "$lent_pin") == 0 ||
                                    strcmp(callee, "$lent_unpin") == 0 ||
+                                   strcmp(callee, "$lent_guard") == 0 ||
+                                   strcmp(callee, "$lent_unguard") == 0 ||
                                    strcmp(callee, "$lent_pin_round") == 0 ||
                                    strcmp(callee, "$lent_unpin_round") == 0))
                         continue;

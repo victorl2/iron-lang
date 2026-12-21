@@ -1,0 +1,28 @@
+-- #2390: the value lies in an object reached through a shared handle.
+object Res {
+    var n: Int
+    init(i: Int) { self.n = i }
+    drop { println("drop {self.n}") }
+}
+object Holder {
+    var r: Res
+    var k: Int
+    init(i: Int) {
+        self.r = Res(i)
+        self.k = i
+    }
+}
+func read(h: Holder, f: func() -> Void) -> Int {
+    f()
+    return h.r.n
+}
+object Node {
+    var h: Holder
+    init(i: Int) { self.h = Holder(i) }
+}
+func main() {
+    val n = shared Node(1)
+    println("before")
+    println("{read(n.h, func() { n.h.r = Res(2) })}")
+    println("not reached")
+}

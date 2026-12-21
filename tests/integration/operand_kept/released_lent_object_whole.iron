@@ -1,0 +1,27 @@
+-- #2390: the object with the `drop` block is itself what is lent, read out
+-- of a field, and the field is replaced under the callee. No hold parks a
+-- value that is not of an interface type, so any release of it stops the
+-- program.
+object Res {
+    var n: Int
+    init(i: Int) { self.n = i }
+    drop { println("drop {self.n}") }
+}
+object Holder {
+    var r: Res
+    var k: Int
+    init(i: Int) {
+        self.r = Res(i)
+        self.k = i
+    }
+}
+func read_res(r: Res, f: func() -> Void) -> Int {
+    f()
+    return r.n
+}
+func main() {
+    var h = Holder(1)
+    println("before")
+    println("{read_res(h.r, func() { h.r = Res(3) })}")
+    println("not reached")
+}

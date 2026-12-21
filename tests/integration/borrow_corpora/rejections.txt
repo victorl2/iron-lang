@@ -194,6 +194,7 @@ tests/integration/operand_kept/kept_interface_values.iron | E0377 | correct-reje
 tests/integration/operand_kept/kept_interface_variant_size.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_lent_box_value.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_lent_parts.iron | E0377 | correct-rejection
+tests/integration/operand_kept/kept_lent_type_method.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_map_lookup.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_operators.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_parts_values.iron | E0377 | correct-rejection
@@ -209,6 +210,11 @@ tests/integration/operand_kept/released_interface_lock_in_object.iron | E0377 | 
 tests/integration/operand_kept/released_interface_nested_object.iron | E0377 | correct-rejection
 tests/integration/operand_kept/released_interface_nocopy_part.iron | E0377 | correct-rejection
 tests/integration/operand_kept/released_interface_take.iron | E0377 | correct-rejection
+tests/integration/operand_kept/released_lent_drop_block_replaced.iron | E0377 | correct-rejection
+tests/integration/operand_kept/released_lent_enum_payload.iron | E0377 | correct-rejection
+tests/integration/operand_kept/released_lent_interface_in_object.iron | E0377 | correct-rejection
+tests/integration/operand_kept/released_lent_lock_in_object.iron | E0377 | correct-rejection
+tests/integration/operand_kept/released_lent_stage_element.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_address_lent_element.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_address_list_method.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_address_receiver_element.iron | E0377 | correct-rejection
@@ -250,6 +256,7 @@ tests/integration/operand_kept/stopped_lent_optional_list.iron | E0377 | correct
 tests/integration/operand_kept/stopped_lent_optional_map.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_lent_readonly_receiver.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_lent_set.iron | E0377 | correct-rejection
+tests/integration/operand_kept/stopped_lent_type_method.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_list_argument.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_list_function_value.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_list_subscript.iron | E0377 | correct-rejection

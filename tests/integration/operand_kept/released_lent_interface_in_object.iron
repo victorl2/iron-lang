@@ -1,0 +1,37 @@
+-- #2390: an object that holds an interface value whose implementor holds
+-- a `nocopy` object is lent by value, and a method reached through the
+-- interface replaces the `nocopy` object where the caller keeps it.
+nocopy object Token {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func read() -> Int { return self.n }
+    drop { println("drop {self.n}") }
+}
+interface Shape {
+    readonly func area() -> Int
+    func renew(i: Int)
+}
+object Small impl Shape {
+    var tok: Token
+    init(i: Int) { self.tok = Token(i) }
+    readonly func area() -> Int { return self.tok.read() }
+    func renew(i: Int) { self.tok = Token(i) }
+}
+object W {
+    var s: Shape
+    var k: Int
+    init(i: Int) {
+        self.s = Small(i)
+        self.k = i
+    }
+}
+func read(w: W, f: func() -> Void) -> Int {
+    f()
+    return w.s.area()
+}
+func main() {
+    var w = W(1)
+    println("before")
+    println("{read(w, func() { w.s.renew(2) })}")
+    println("not reached")
+}

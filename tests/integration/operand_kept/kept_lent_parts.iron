@@ -36,20 +36,16 @@ func tok(p: Tok) -> String {
     return p.a.upper()
 }
 
--- A `drop` block: it runs when the place is replaced, as it does for any
--- assignment, and the callee still reads the string it was lent.
+-- A `drop` block, lent to a function that changes another place: nothing
+-- of the object is copied or dropped for the call. (Replacing the object
+-- under the callee would run its `drop` block while the callee reads it:
+-- the program stops there, #2390, released_lent_drop_block_replaced.)
 object Res {
     var a: String
     init(i: Int) { self.a = name(i) }
     drop { println("dropped {self.a}") }
 }
 var gr = Res(2)
-func res(p: Res) -> String {
-    gr = Res(20)
-    return p.a.upper()
-}
--- Lent to a function that changes another place: nothing of the object is
--- copied or dropped for the call.
 var note = name(0)
 func res_noted(p: Res) -> String {
     note = name(21)
@@ -128,7 +124,6 @@ func main() {
     println(gt.first())
     println("copies {copies}")
     println(res_noted(gr))
-    println(res(gr))
     println(crate_tag(gc))
     println(crate_element(gc))
     crates.push(Crate(5))

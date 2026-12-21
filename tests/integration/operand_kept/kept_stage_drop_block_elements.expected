@@ -1,0 +1,23 @@
+each 6
+drop 30
+drop 41
+drop 42
+other 12 43
+lambda 18
+map 3 6
+drop 2
+drop 3
+filter 2
+reduce 6
+own 41
+drop 21
+drop 22
+temporary 84
+loop 21
+end
+drop 11
+drop 12
+drop 43
+drop 1
+drop 2
+drop 3

@@ -1,0 +1,29 @@
+-- #2390: the callee itself replaces the part in the global it was lent.
+object Res {
+    var n: Int
+    init(i: Int) { self.n = i }
+    drop { println("drop {self.n}") }
+}
+object Holder {
+    var r: Res
+    var k: Int
+    init(i: Int) {
+        self.r = Res(i)
+        self.k = i
+    }
+}
+func read(h: Holder, f: func() -> Void) -> Int {
+    f()
+    return h.r.n
+}
+var gh: Holder = Holder(5)
+func replace() { gh.r = Res(6) }
+func show(h: Holder) -> Int {
+    replace()
+    return h.r.n
+}
+func main() {
+    println("before")
+    println("{show(gh)}")
+    println("not reached")
+}

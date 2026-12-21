@@ -1,0 +1,26 @@
+-- #2390: the operand is what `get_unchecked` lends from an array of
+-- fixed size.
+object Res {
+    var n: Int
+    init(i: Int) { self.n = i }
+    drop { println("drop {self.n}") }
+}
+object Holder {
+    var r: Res
+    var k: Int
+    init(i: Int) {
+        self.r = Res(i)
+        self.k = i
+    }
+}
+func read(h: Holder, f: func() -> Void) -> Int {
+    f()
+    return h.r.n
+}
+var hs: [Holder; 2] = [Holder(1), Holder(2)]
+func change() { hs[1].r = Res(7) }
+func main() {
+    println("before")
+    println("{read(hs.get_unchecked(1), change)}")
+    println("not reached")
+}

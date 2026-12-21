@@ -1,0 +1,24 @@
+-- #2390: the method is written `Crate.first(g)`. The receiver is given
+-- the value, like an argument, and owns a list, which is pinned for the
+-- call as it is for `g.first()` (#2027): the method replaces the global it
+-- was called on, and freeing the list stops the program. Before, nothing
+-- was kept for this form and the method read freed memory.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Crate {
+    var items: [String]
+    var tag: String
+    init(i: Int) {
+        self.items = [name(i), name(i + 1)]
+        self.tag = name(i + 2)
+    }
+    readonly func first() -> Int {
+        g = Crate(5)
+        return self.items[0].upper().len()
+    }
+}
+var g = Crate(1)
+func main() {
+    println("before")
+    println("{Crate.first(g)}")
+    println("not reached")
+}

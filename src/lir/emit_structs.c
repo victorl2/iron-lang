@@ -824,12 +824,14 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
         "  if (self->count <= 0) iron_panic_index_oob(\"Iron_List_$_pop\", 0, -1, self->count);\n"
         "  if (self->soa) IRON_LIST_PIN_CHECK(self->items);\n"
         "  else IRON_LIST_HANDOUT_CHECK(self->items, &self->items[self->count - 1], sizeof($), \"pop\");\n"
+        "  if (!self->soa) IRON_LENT_HANDOUT_CHECK(&self->items[self->count - 1], sizeof($), \"pop\");\n"
         "  return @_read(*self, --self->count);\n}\n"
         "$ @_remove(@ *self, int64_t i) {\n"
         "  if ((uint64_t)i >= (uint64_t)self->count)\n"
         "    iron_panic_index_oob(\"Iron_List_$_remove\", 0, i, self->count);\n"
         "  if (self->soa) IRON_LIST_PIN_CHECK(self->items);\n"
         "  else IRON_LIST_HANDOUT_CHECK(self->items, &self->items[i], sizeof($), \"remove\");\n"
+        "  if (!self->soa) IRON_LENT_HANDOUT_CHECK(&self->items[i], sizeof($), \"remove\");\n"
         "  $ out = @_read(*self, i);\n"
         "  if (!self->soa) IRON_MATCH_SHIFTED(&self->items[i + 1], &self->items[i], (size_t)(self->count - i - 1) * sizeof($));\n"
         "  @_move(self, i, i + 1, self->count - i - 1);\n"
@@ -2504,11 +2506,84 @@ static void emit_iface_union(EmitCtx *ctx, Iron_IfaceEntry *entry) {
  * such cell in reach goes back to handing over the value read from the
  * place, and the C of its call is what it was. Run after emit_type_decls,
  * before anything looks at the functions. */
+/* The name of the glue a call names, NULL for any other instruction. */
+static const char *settle_glue_name(const IronLIR_Func *fn, const IronLIR_Instr *in) {
+    if (!in || in->kind != IRON_LIR_CALL || in->call.func_decl) return NULL;
+    IronLIR_ValueId f = in->call.func_ptr;
+    if (f == IRON_LIR_VALUE_INVALID || f >= (IronLIR_ValueId)arrlen(fn->value_table) ||
+        !fn->value_table[f] || fn->value_table[f]->kind != IRON_LIR_FUNC_REF)
+        return NULL;
+    return fn->value_table[f]->func_ref.func_name;
+}
+
+/* Whether the place `v` reads lies in an element of a list that may be
+ * kept in columns (a list of an object some list of the program lays out
+ * as `soa`): such an element has no one address, and taking it would
+ * lend a copy of the row. */
+static bool settle_place_in_columns(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_ValueId v) {
+    for (int depth = 0; depth < 64; depth++) {
+        IronLIR_Instr *d = v != IRON_LIR_VALUE_INVALID && v < (IronLIR_ValueId)arrlen(fn->value_table)
+                           ? fn->value_table[v] : NULL;
+        if (!d) return false;
+        if (d->kind == IRON_LIR_LOAD) v = d->load.ptr;
+        else if (d->kind == IRON_LIR_GET_FIELD) v = d->field.object;
+        else if (d->kind == IRON_LIR_GET_INDEX) {
+            Iron_Type *lt = emit_get_value_type(fn, d->index.array);
+            if (lt && lt->kind == IRON_TYPE_PTR) lt = lt->ptr.pointee;
+            if (emit_list_has_columns(ctx, lt)) return true;
+            v = d->index.array;
+        } else return false;
+    }
+    return true;
+}
+
+/* The guards on the bytes a lent value lies in (`$lent_guard(place, key)`,
+ * #2390) that have nothing to guard: hir_to_lir lowers one for a value
+ * that holds an interface value, whose implementors are known here. Such
+ * a guard is taken out with its ends, so the C of the operation is what
+ * it was. So is the guard of a place in a list that may be kept in
+ * columns, which has no address to guard. */
+static void settle_lent_guards(EmitCtx *ctx, IronLIR_Func *fn) {
+    struct { IronLIR_ValueId key; bool value; } *idle = NULL;
+    for (int bi = 0; bi < fn->block_count; bi++) {
+        IronLIR_Block *blk = fn->blocks[bi];
+        for (int ii = 0; ii < blk->instr_count; ii++) {
+            IronLIR_Instr *in = blk->instrs[ii];
+            const char *n = settle_glue_name(fn, in);
+            if (!n || strcmp(n, "$lent_guard") != 0 || in->call.arg_count != 2) continue;
+            Iron_Type *gt = emit_get_value_type(fn, in->call.args[0]);
+            if ((gt && !emit_type_lent_unkept(ctx, gt)) ||
+                settle_place_in_columns(ctx, fn, in->call.args[0]))
+                hmput(idle, in->call.args[1], true);
+        }
+    }
+    if (hmlen(idle) == 0) return;
+    for (int bi = 0; bi < fn->block_count; bi++) {
+        IronLIR_Block *blk = fn->blocks[bi];
+        int kept = 0;
+        for (int ii = 0; ii < blk->instr_count; ii++) {
+            IronLIR_Instr *in = blk->instrs[ii];
+            const char *n = settle_glue_name(fn, in);
+            bool gone = n && ((strcmp(n, "$lent_guard") == 0 && in->call.arg_count == 2 &&
+                               hmgeti(idle, in->call.args[1]) >= 0) ||
+                              (strcmp(n, "$lent_unguard") == 0 && in->call.arg_count == 1 &&
+                               hmgeti(idle, in->call.args[0]) >= 0));
+            if (!gone) blk->instrs[kept++] = in;
+        }
+        if (kept != blk->instr_count) {
+            arrsetlen(blk->instrs, kept);
+            blk->instr_count = kept;
+        }
+    }
+    hmfree(idle);
+}
+
 void emit_settle_lent_holds(EmitCtx *ctx) {
     if (!ctx || !ctx->module) return;
     for (int fi = 0; fi < ctx->module->func_count; fi++) {
         IronLIR_Func *fn = ctx->module->funcs[fi];
         if (!fn || fn->is_extern) continue;
+        settle_lent_guards(ctx, fn);
         for (int bi = 0; bi < fn->block_count; bi++) {
             IronLIR_Block *blk = fn->blocks[bi];
             for (int ii = 0; ii < blk->instr_count; ii++) {

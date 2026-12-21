@@ -3261,7 +3261,9 @@ iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK_IN(&_bv->data[_bv->len - 1], sizeof
         iron_strbuf_appendf(sb,
             "iron_mem_move(&_bv->data[_bi], &_bv->data[_bi + 1], "
             "(size_t)(_bv->len - _bi - 1) * sizeof(%s));\n", elem_c);
-        if (held_places) {
+        /* (The guard on an element that holds a part nothing keeps
+         * follows it as a hold does, #2390.) */
+        if (held_places || lent_part) {
             emit_indent(sb, ind + 1);
             iron_strbuf_appendf(sb,
                 "IRON_MATCH_SHIFTED(&_bv->data[_bi + 1], &_bv->data[_bi], "
@@ -3297,7 +3299,7 @@ iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK_IN(&_bv->data[_bv->len - 1], sizeof
         iron_strbuf_appendf(sb,
             "iron_mem_move(&_bv->data[_bi + 1], &_bv->data[_bi], "
             "(size_t)(_bv->len - _bi) * sizeof(%s));\n", elem_c);
-        if (held_places) {
+        if (held_places || lent_part) {
             emit_indent(sb, ind + 1);
             iron_strbuf_appendf(sb,
                 "IRON_MATCH_SHIFTED(&_bv->data[_bi], &_bv->data[_bi + 1], "
@@ -3313,7 +3315,7 @@ iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK_IN(&_bv->data[_bv->len - 1], sizeof
         /* The elements change places inside the vector: what is held in
          * one follows it (#2020). Only an element kept inline can be, or
          * hold, a held place. */
-        if (elem_holds_place(bt->array.elem)) {
+        if (elem_holds_place(bt->array.elem) || lent_part) {
             iron_strbuf_appendf(sb, "IRON_MATCH_REVERSED(_bv->data, (size_t)_bv->len, sizeof(%s));\n", elem_c);
             emit_indent(sb, ind + 1);
         }
@@ -7600,6 +7602,40 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     iron_strbuf_appendf(sb, "}\n");
                 }
                 iron_strbuf_free(&walk);
+                break;
+            }
+            if (gname && strcmp(gname, "$lent_guard") == 0 && instr->call.arg_count == 2) {
+                /* The bytes a lent value was read from are guarded for the
+                 * operation (#2390): a part of it that nothing keeps (an
+                 * object with a `drop` block, a `nocopy` object, a lock, a
+                 * channel) is not released there, or moved out, while the
+                 * operation reads the value. Any byte of the value counts:
+                 * the part may be all of it, and nothing parks a value
+                 * that is replaced as a whole. The second operand is the
+                 * slot whose address names the guard. */
+                Iron_Type *gt = emit_get_value_type(fn, instr->call.args[0]);
+                IronLIR_Instr *gk = emit_def_instr(fn, instr->call.args[1]);
+                if (!gt || !gk || gk->kind != IRON_LIR_ALLOCA) {
+                    /* A guard that silently does nothing is a read of a
+                     * dropped value: the build fails here. */
+                    emit_indent(sb, ind);
+                    iron_strbuf_appendf(sb, "#error \"lent guard without its place or its key\"\n");
+                    break;
+                }
+                if (!emit_type_lent_unkept(ctx, gt)) break;
+                emit_indent(sb, ind);
+                iron_strbuf_appendf(sb, "iron_lent_guard_object((const void *)");
+                emit_receiver_addr(sb, fn, ctx, instr->call.args[1], ctx->current_block_id);
+                iron_strbuf_appendf(sb, ", (const void *)");
+                emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
+                iron_strbuf_appendf(sb, ", sizeof(%s));\n", emit_type_to_c(gt, ctx));
+                break;
+            }
+            if (gname && strcmp(gname, "$lent_unguard") == 0 && instr->call.arg_count == 1) {
+                emit_indent(sb, ind);
+                iron_strbuf_appendf(sb, "iron_lent_unguard((const void *)");
+                emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
+                iron_strbuf_appendf(sb, ");\n");
                 break;
             }
             if (gname && strcmp(gname, "$adopt") == 0 && instr->call.arg_count == 1) {

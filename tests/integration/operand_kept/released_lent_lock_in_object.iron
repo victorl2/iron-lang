@@ -1,0 +1,19 @@
+-- #2390: the part is a lock, destroyed when the object is assigned.
+object LH {
+    var m: Mutex[Int]
+    var k: Int
+    init(i: Int) {
+        self.m = Mutex[Int](i)
+        self.k = i
+    }
+}
+func rl(h: LH, f: func() -> Void) -> Int {
+    f()
+    return h.k
+}
+func main() {
+    var h = LH(1)
+    println("before")
+    println("{rl(h, func() { h = LH(2) })}")
+    println("not reached")
+}
