@@ -1,0 +1,23 @@
+-- B3 (#2372): a method (not static) loops over a view it is given and
+-- calls the function it is given. The function replaces a part of an element
+-- of the list the view is a view of.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object P {
+    var name: String
+    init(i: Int) { self.name = name(i) }
+}
+var g: [P] = [P(1), P(2)]
+func change() { g[1].name = name(8) }
+object M {
+    var n: Int
+    init() { self.n = 0 }
+    func walk(v: View[P], f: func() -> Void) {
+        for s in v {
+            f()
+            println(s.name.upper())
+        }
+    }
+}
+var m = M()
+//iron:borrow
+func main() { m.walk(g.view(), change) }

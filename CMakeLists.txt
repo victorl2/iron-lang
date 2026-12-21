@@ -3279,6 +3279,18 @@ if(UNIX)
             PASS_REGULAR_EXPRESSION "check_field_scaling OK")
     endif()
 
+    # The loops a method runs while it calls a function it is given are
+    # found once each, however many paths from its receiver they are under
+    # (#2372): a ratio of instruction counts, not a time.
+    if(NOT IRON_ENABLE_SANITIZERS AND UNIX)
+        add_test(NAME test_borrow_loop_paths_scaling
+            COMMAND sh ${CMAKE_SOURCE_DIR}/tests/integration/borrow_loop_paths_scaling.sh
+                       $<TARGET_FILE:ironc>)
+        set_tests_properties(test_borrow_loop_paths_scaling PROPERTIES
+            LABELS "integration;borrow" SKIP_RETURN_CODE 77 TIMEOUT 600
+            PASS_REGULAR_EXPRESSION "borrow_loop_paths_scaling OK")
+    endif()
+
     # `ironc check` on programs that import every module and only `ml`,
     # and on 2000 objects with three methods each (#1165, #1182): each
     # check succeeds and the functions are counted. The time is not part of
