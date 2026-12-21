@@ -512,6 +512,35 @@ wine broker.exe
 - A killed program (`kill -9`, or the machine going down) leaves nothing
   behind in the prefix. The library gets no finalise call.
 
+<!-- unreleased -->
+## Running on Windows itself
+
+The same program runs on Windows, and the test runs there too: with the
+library built by MinGW-w64, by MSVC and by clang-cl, and with the program
+built both ways a Windows host has (against the runtime bundle, and from
+an x64 Developer prompt without it). Every case passes in each of the six
+combinations, and a one-hour run loses nothing
+([measurements](../tests/windows/broker/README.md#measured)). What differs
+from Wine:
+
+- A library built by MSVC with `/MD`, which is the usual build, imports
+  `VCRUNTIME140.dll`. Windows has it once the Visual C++ redistributable
+  is installed; Wine brings its own. The Iron program needs neither.
+- Windows counts a `Sleep` and a wait with a limit in ticks of the system
+  timer, 15.6 ms unless a program asked for less; Wine counts in
+  milliseconds. A library that paces itself with `Sleep(1)`, as the
+  stand-in does, fires its callbacks in bursts on Windows (about 390 at a
+  time at 25,000 a second) and evenly under Wine, so the delay from a
+  callback to the consumer is higher on Windows at the same rate.
+- The numbers a process reports about itself differ: the working set of
+  the test program is about 10 MB on Windows and 25 MB under Wine, and it
+  holds 89 handles on Windows where Wine's handle table shows 29. Neither
+  grows. Private bytes and `GetProcessHandleCount` work on Windows.
+- A killed program exits with the status the killer names
+  (`TerminateProcess(h, 1)` gives 1); under Wine `kill -9` ends it by the
+  signal.
+
+<!-- /unreleased -->
 ## What is checked and what is not
 
 | | Checked by the compiler | On you |

@@ -29,6 +29,9 @@ HANG_SECONDS = 600
 # The callback rate is checked only when asked for (perf_windows_broker_rate,
 # scripts/perf_manual.sh): how fast the machine is must not fail a test.
 PERF_ASSERT = os.environ.get("IRON_PERF_ASSERT") == "1"
+# The compilers of --dll-compiler other than MinGW-w64, by the name each
+# has on PATH in an x64 Developer prompt.
+DLL_COMPILERS = {"msvc": "cl", "clang-cl": "clang-cl"}
 
 
 class Failure(Exception):
@@ -68,20 +71,35 @@ class Fixture:
         tc = Path(subprocess.check_output([ironc, "toolchain", "path"], text=True).strip()) / "bin"
         suffix = ".exe" if WINDOWS else ""
         clang, ar, dlltool = (str(tc / (tool + suffix)) for tool in ("clang", "llvm-ar", "llvm-dlltool"))
-        machine = subprocess.check_output([args.mingw, "-dumpmachine"], text=True).strip()
-        if not machine.startswith("x86_64-w64-mingw32"):
-            raise Failure(f"expected x64 MinGW-w64, got {machine}")
 
         def run(command, **kwargs):
             subprocess.run(command, cwd=work, check=True, **kwargs)
 
-        # 1. The library, with the Windows cross compiler. A second build
-        #    leaves one export out, a third two.
-        dll = [args.mingw, "-std=c17", "-O2", "-Wall", "-Wextra", "-Werror", "-shared",
-               "-static-libgcc", str(HERE / "standin.c")]
-        run([*dll, "-o", "standin.dll"])
-        run([*dll, "-DSB_OMIT_CANCEL", "-o", "standin_nocancel.dll"])
-        run([*dll, "-DSB_OMIT_CANCEL", "-DSB_OMIT_STATS", "-o", "standin_notwo.dll"])
+        # 1. The library. A second build leaves one export out, a third
+        #    two. By default the Windows cross compiler builds it; on a
+        #    Windows host it can be MSVC or clang-cl, against the MSVC
+        #    runtime library as a DLL (/MD), which is how a vendor's
+        #    library is usually built; or the three DLLs come from
+        #    --dll-dir, built elsewhere (an MSVC build run under Wine).
+        variants = [("standin.dll", []), ("standin_nocancel.dll", ["SB_OMIT_CANCEL"]),
+                    ("standin_notwo.dll", ["SB_OMIT_CANCEL", "SB_OMIT_STATS"])]
+        if args.dll_dir:
+            for name, _ in variants:
+                shutil.copy(args.dll_dir / name, work / name)
+        elif args.dll_compiler == "mingw":
+            machine = subprocess.check_output([args.mingw, "-dumpmachine"], text=True).strip()
+            if not machine.startswith("x86_64-w64-mingw32"):
+                raise Failure(f"expected x64 MinGW-w64, got {machine}")
+            dll = [args.mingw, "-std=c17", "-O2", "-Wall", "-Wextra", "-Werror", "-shared",
+                   "-static-libgcc", str(HERE / "standin.c")]
+            for name, omit in variants:
+                run([*dll, *(f"-D{macro}" for macro in omit), "-o", name])
+        else:
+            dll = [DLL_COMPILERS[args.dll_compiler], "/nologo", "/std:c17", "/O2", "/W4", "/WX", "/MD", "/LD",
+                   str(HERE / "standin.c")]
+            for name, omit in variants:
+                run([*dll, *(f"/D{macro}" for macro in omit), f"/Fe:{name}"],
+                    stdout=subprocess.DEVNULL)
         # 2. The header of the binding's extern funcs, written from the
         #    Iron package (#2448). The adapter includes it, so a function
         #    or a record that differs from the binding does not compile.
@@ -133,9 +151,29 @@ class Fixture:
         # 4. The Iron package: checked in every borrow mode, built strict.
         for options in ([], ["--borrow-check=on"], ["--borrow-check=strict"]):
             subprocess.run([iron, "check", *options], cwd=client, check=True)
-        subprocess.run([iron, "build", "--release", "--borrow-check=strict", "--target=windows-x86_64",
-                        f"-L{work}", "-ladapter", "-lsbntapi",
-                        "-o", str(work / "broker.exe")], cwd=client, check=True)
+        #    With the runtime bundle the pinned clang and lld-link build
+        #    the program, and it needs neither the Windows SDK nor MSVC.
+        #    --no-bundle is the other build a Windows host has: from a
+        #    Developer prompt the runtime is compiled from source against
+        #    the SDK and MSVC's linker links the program against MSVC's
+        #    runtime library.
+        build_env = dict(os.environ)
+        route = ["--target=windows-x86_64"]
+        if args.no_bundle:
+            # --verbose says which runtime is linked (and much else, which
+            # is shown only when the build fails).
+            build_env = {k: v for k, v in build_env.items() if k.upper() != "IRON_RT_DIR"}
+            route = ["--verbose"]
+        built = subprocess.run([iron, "build", "--release", "--borrow-check=strict", *route,
+                                f"-L{work}", "-ladapter", "-lsbntapi",
+                                "-o", str(work / "broker.exe")], cwd=client, env=build_env,
+                               stdout=subprocess.PIPE if args.no_bundle else None,
+                               stderr=subprocess.STDOUT if args.no_bundle else None,
+                               text=True, encoding="utf-8", errors="replace")
+        if built.returncode != 0:
+            raise Failure(f"the program does not build (exit {built.returncode})\n{(built.stdout or '')[-4000:]}")
+        if args.no_bundle and "linking against the precompiled runtime" in built.stdout:
+            raise Failure("--no-bundle: ironc found a runtime bundle and linked the program against it")
         self.exe = [*self.runner, str(work / "broker.exe")]
 
     def start(self, *program_args):
@@ -307,7 +345,8 @@ def soak(fx, args):
     ws_early, ws_late = (median([x["working_set"] for x in part]) for part in (early, late))
     handles_early, handles_late = (min(x["handles"] for x in part) for part in (early, late))
     rss = [x["host_rss_kb"] for x in steady]
-    print(f"soak: {seconds} s, {summary['sent']} callbacks, {summary['per_second']} per second; "
+    print(f"soak: {summary['run_ms'] / 1000:.0f} s ({seconds} s of sleeps), {summary['sent']} callbacks, "
+          f"{summary['per_second']} per second; "
           f"working set median {ws_early} -> {ws_late} (lowest {min(x['working_set'] for x in steady)}, "
           f"highest {max(x['working_set'] for x in steady)}), handles {handles_early} -> {handles_late}, "
           f"host resident {rss[0]} -> {rss[-1]} kB, from second {steady[0]['sec']} to second {steady[-1]['sec']}")
@@ -328,6 +367,16 @@ def main():
     parser.add_argument("--soak-threads", default=4, type=int)
     parser.add_argument("--soak-rate", default=0, type=int,
                         help="quotes per second and thread in the soak; 0 is unthrottled")
+    parser.add_argument("--dll-compiler", default="mingw", choices=["mingw", *DLL_COMPILERS],
+                        help="what builds the stand-in DLL; msvc and clang-cl need a Windows host and an "
+                             "x64 Developer prompt (default: mingw)")
+    parser.add_argument("--dll-dir", type=Path, metavar="DIR",
+                        help="take standin.dll, standin_nocancel.dll and standin_notwo.dll from DIR instead "
+                             "of building them")
+    parser.add_argument("--no-bundle", action="store_true",
+                        help="on a Windows host, build the program without the runtime bundle: the runtime "
+                             "is compiled from source and MSVC's linker links the program (an x64 "
+                             "Developer prompt)")
     parser.add_argument("--keep", type=Path, help="build in this directory and leave it")
     parser.add_argument("--runtime-cache", type=Path, metavar="CACHE",
                         help="without IRON_RT_DIR on Linux, keep in CACHE the Windows runtime built from "
@@ -336,8 +385,27 @@ def main():
     args = parser.parse_args()
     if WINDOWS and not shutil.which(args.mingw) and shutil.which("gcc"):
         args.mingw = "gcc"
-    status = winrt.tools(args.mingw)
-    if status is None:
+    if args.dll_dir:
+        args.dll_dir = args.dll_dir.resolve()
+    native = [option for option, chosen in (("--dll-compiler " + args.dll_compiler, args.dll_compiler != "mingw"),
+                                            ("--no-bundle", args.no_bundle)) if chosen]
+    if native and not WINDOWS:
+        parser.error(f"{native[0]} needs a Windows host")
+    if native and not os.environ.get("INCLUDE"):
+        # MSVC's headers and libraries are not where a plain shell looks.
+        status = winrt.cannot_run(f"{native[0]} needs an x64 Developer prompt (INCLUDE is not set)")
+    elif args.dll_dir or args.dll_compiler != "mingw":
+        compiler = None if args.dll_dir else DLL_COMPILERS[args.dll_compiler]
+        missing = None if WINDOWS else winrt.missing_wine()
+        if missing:
+            status = winrt.cannot_run(f"{missing} is not on PATH")
+        elif compiler and not shutil.which(compiler):
+            status = winrt.cannot_run(f"{compiler} is not on PATH")
+        else:
+            status = None
+    else:
+        status = winrt.tools(args.mingw)
+    if status is None and not args.no_bundle:
         status = winrt.runtime(args.ironc, args.runtime_cache)
     if status is not None:
         return status
