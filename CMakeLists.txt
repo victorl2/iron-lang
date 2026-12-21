@@ -4402,6 +4402,24 @@ if(Python3_EXECUTABLE)
         set_tests_properties(prog_fuzz_lockfield_memcheck PROPERTIES
             LABELS "codegen;memcheck" PROCESSORS 4 TIMEOUT 3600)
     endif()
+    # The same over values that keep a lock or a nocopy object in a list or
+    # a map they own (#2400): an awaited spawn and a lambda that is only
+    # called borrow them, and the second entry runs the programs under
+    # valgrind, which sees a lock destroyed by the copy a closure or a task
+    # once made.
+    add_test(NAME prog_fuzz_keeper
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+            --suite $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_keeper keeper)
+    set_tests_properties(prog_fuzz_keeper PROPERTIES
+        LABELS "codegen" PROCESSORS 4 TIMEOUT 1800)
+    if(IRON_VALGRIND_PROGRAM)
+        add_test(NAME prog_fuzz_keeper_memcheck
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+                keeper $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_keeper_memcheck
+                1 96 -j4 --valgrind)
+        set_tests_properties(prog_fuzz_keeper_memcheck PROPERTIES
+            LABELS "codegen;memcheck" PROCESSORS 4 TIMEOUT 3600)
+    endif()
     # `x is T` and what it narrows (#2022): a field of T on a global `var`,
     # a `var` a closure captures or a `var` parameter must not build
     # (E0348); every other program prints what the model computes, with the

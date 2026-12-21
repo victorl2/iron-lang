@@ -56,6 +56,10 @@ Areas:
     lockfield the same over values holding a Mutex, RWLock or Channel in a
               field, an optional or an enum payload (#1828); run it with
               --valgrind, nothing prints when a lock is destroyed
+    keeper    the same over values that keep a lock or a nocopy object in a
+              list or a map they own (#2400): borrowed by an awaited spawn or
+              a lambda that is only called, E0328 / E0286 elsewhere, when a
+              spawn returns one, and when the await may join another task
     typetest  `x is T` and what it narrows (#2022): a field of T on a global
               `var`, a `var` a closure captures or a `var` parameter is E0348;
               elsewhere the block, an interface method after the variable is
@@ -124,7 +128,7 @@ from pf_lang import Bail, Expected  # noqa: E402
 AREAS = ('stmt', 'coll', 'obj', 'closure', 'conc', 'arena', 'num', 'generic', 'ptr', 'comptime',
          'numedge', 'genedge', 'ptredge', 'ctedge', 'strcoll', 'dropord',
          'sync', 'arenax', 'jsonp', 'crypto', 'http', 'reflect', 'nocopy', 'soa', 'fusible', 'ptrlife',
-         'lockfield', 'typetest', 'borrow', 'ifaceptr', 'resmove')
+         'lockfield', 'typetest', 'borrow', 'ifaceptr', 'resmove', 'keeper')
 
 
 def generator(area):
@@ -942,6 +946,7 @@ SUITE = {'stmt': range(1, 9), 'coll': range(1, 9), 'obj': range(1, 9), 'closure'
          'ptredge': range(1, 49), 'ctedge': range(1, 25), 'dropord': range(1, 25),
          'sync': range(1, 9), 'arenax': range(1, 9), 'jsonp': range(1, 7), 'crypto': range(1, 7),
          'http': range(1, 5), 'reflect': range(1, 9), 'nocopy': range(1, 33), 'lockfield': range(1, 49),
+         'keeper': range(1, 97),
          'typetest': range(1, 49),
          'soa': range(1, 25),
          'fusible': range(1, 13),

@@ -152,6 +152,10 @@ class NocopyGen(SegProgram):
     SHARED_KINDS = ('var', 'rc')
     PARAM_KIND = 'res'
     PARAM_TYPE = 'Res'
+    # (pf_keeper leaves `parallel` out: the turns read a keeper in place)
+    NEG_FORMS = ('bound', 'returned', 'field', 'field_assign', 'list', 'push', 'keeper',
+                 'keeper_relay', 'nested_stored', 'spawn_stmt', 'spawn_unawaited',
+                 'spawn_if', 'spawn_return', 'parallel')
 
     def __init__(self, rng):
         super().__init__(rng)
@@ -248,9 +252,7 @@ class NocopyGen(SegProgram):
         r = self.r
         kind = r.choice(list(self.NEG_KINDS))
         v = self.VAL(self, self.PARAM_KIND if kind == 'param' else kind)
-        form = r.choice(['bound', 'returned', 'field', 'field_assign', 'list', 'push', 'keeper',
-                         'keeper_relay', 'nested_stored', 'spawn_stmt', 'spawn_unawaited',
-                         'spawn_if', 'spawn_return', 'parallel'])
+        form = r.choice(list(self.NEG_FORMS))
         if kind == 'param' and form == 'returned':
             form = 'bound'
         if form == 'parallel' and v.kind not in self.EXPR_KINDS:
