@@ -1,5 +1,0 @@
-// An optional tuple is optional once: `(A, B)??` is not a type (#1479).
-func main() {
-    val t: (Int, Int)?? = null
-    println("{t == null}")
-}

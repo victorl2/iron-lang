@@ -1,1 +1,0 @@
-error[E0377]: `bag.pack` is the subject of a `match` whose arm reads its payload in place

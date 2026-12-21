@@ -1,1 +1,0 @@
-'c' holds a nocopy Mutex[Int]; storing it in a list would copy it

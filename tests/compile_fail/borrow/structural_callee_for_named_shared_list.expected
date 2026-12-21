@@ -1,1 +1,0 @@
-error[E0377]: cannot call `clear_g`, which changes list `gxs`, while a `for` loop over it is running

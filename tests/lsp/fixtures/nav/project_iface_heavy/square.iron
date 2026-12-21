@@ -1,6 +1,0 @@
-import shapes
-
-object Square impl Shape {
-    side: Float
-    func area() -> Float { return side * side }
-}

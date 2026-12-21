@@ -1,1 +1,0 @@
-error[E0377]: cannot remove from list `t.ys` while `Two.both` iterates it

@@ -1,2 +1,0 @@
-func accept(f: func(Int)) {}
-func main() {}

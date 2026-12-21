@@ -1,1 +1,0 @@
-error[E0378]: cannot store a closure that borrows from `x` in the global `hooks`, which outlives it

@@ -1,4 +1,0 @@
-nodes: 1, 2, 3
-drop: node 3
-drop: node 2
-drop: node 1

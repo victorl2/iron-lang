@@ -1,8 +1,0 @@
-interface Cmp {
-    readonly func cmp(other: Int) -> Int
-}
-
-patch object Int impl Cmp {
-}
-
-func main() {}

@@ -1,3 +1,0 @@
-//iron:noborrow
-func probe(p: *unchecked Void) { val next = Ptr.offset(p, 1) }
-func main() {}

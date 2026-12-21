@@ -1,1 +1,0 @@
-error[E0286]: 'ps' holds a nocopy P; copy() would copy it

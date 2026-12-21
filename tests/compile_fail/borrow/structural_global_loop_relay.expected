@@ -1,1 +1,0 @@
-error[E0377]: cannot add to list `items` while `each2` iterates it

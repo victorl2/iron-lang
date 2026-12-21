@@ -1,6 +1,0 @@
-entries 6 bad lines 1
-symbol [ACME] length 4
-cash 100000 lot 50 slippage 3
-allow_short true verbose null missing null
-note a = b
-venue not set

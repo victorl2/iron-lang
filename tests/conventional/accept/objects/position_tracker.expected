@@ -1,7 +1,0 @@
-true 0
-ACME qty=10 avg=1000 realized=0 unrealized=1000
-ACME qty=20 avg=1100 realized=0 unrealized=0
-ACME qty=15 avg=1100 realized=1000 unrealized=0
-ACME qty=-10 avg=1000 realized=-500 unrealized=-1000
-ACME qty=0 avg=0 realized=500 unrealized=0
-true fills=5

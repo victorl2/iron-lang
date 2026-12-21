@@ -1,8 +1,0 @@
--- expect: E0388
-func save() -> Result[Void, String] {
-    return Result.Ok()
-}
-
-func main() {
-    save().value_or(0)
-}

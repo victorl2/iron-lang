@@ -1,6 +1,0 @@
-warning[W0620]: the 'Result[Loud, String]' this call returns is not used
-warning[W0620]: the 'Result[Void, Loud]' this call returns is not used
-warning[W0620]: the 'Result[Void, IOError]' this call returns is not used
-warning[W0620]: this 'Result[Loud, String]' value is not used
-warning[W0620]: this 'Result[Int, Loud]' value is not used
-an Err is dropped here without a trace: handle it with `match`, `try` or `.expect(message)`, or write `val _ = ...` to discard it on purpose

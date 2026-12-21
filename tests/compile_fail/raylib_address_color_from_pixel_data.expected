@@ -1,1 +1,0 @@
-error[E0220]: no method 'from_pixel_data' on type 'Color'

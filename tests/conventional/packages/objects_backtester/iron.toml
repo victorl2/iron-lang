@@ -1,4 +1,0 @@
-[package]
-name = "objects_backtester"
-version = "0.1.0"
-type = "bin"

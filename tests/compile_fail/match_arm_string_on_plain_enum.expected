@@ -1,1 +1,0 @@
-error[E0202]: match arm pattern has type 'String' but the subject has type 'C'

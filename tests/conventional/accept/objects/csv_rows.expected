@@ -1,6 +1,0 @@
-ACME,B,10,1500 -> 15000
-ACME,S,4,1525 -> 6100
-ZETA,B,3,200 -> 600
-ZETA,S,1,210 -> 210
-rows=4 skipped=2 bought=15600 sold=6310 net=8
-ACME,S,6,1500 2

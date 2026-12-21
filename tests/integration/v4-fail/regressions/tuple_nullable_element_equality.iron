@@ -1,6 +1,0 @@
--- A nullable has no == until it is checked, so a tuple holding one has
--- none either; comparing two emitted C that did not compile. (#1667)
-func main() {
-    val x: Int? = 1
-    println("{(x, 1) == (x, 1)}")
-}

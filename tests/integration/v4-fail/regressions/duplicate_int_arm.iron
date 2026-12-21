@@ -1,8 +1,0 @@
-func main() {
-    val n = 1
-    match n {
-        1 -> println("a")
-        1 -> println("b")
-        else -> println("c")
-    }
-}

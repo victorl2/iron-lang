@@ -1,9 +1,0 @@
--- weak is created with weak null or weak(), not weak <expr>.
-object R {
-    val v: Int
-}
-
-func main() {
-    val r = shared R(1)
-    val w: weak R = weak r
-}

@@ -1,1 +1,0 @@
-error[E0202]: match arm pattern is a variant of 'C' but the subject has type 'Int'

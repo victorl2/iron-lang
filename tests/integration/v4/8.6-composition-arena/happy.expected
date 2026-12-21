@@ -1,7 +1,0 @@
-renderer init
-audio init
-frame submitted: 2 commands
-frame submitted: 2 commands
-renderer 1920 audio 44100
-audio freed
-renderer freed

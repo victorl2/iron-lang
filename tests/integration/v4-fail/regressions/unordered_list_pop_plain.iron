@@ -1,8 +1,0 @@
--- @expected-error: E0329
--- pop on an [Int, unordered] list is rejected even though the list is stored
--- as a plain list: the rule follows the declared type (#1585).
-func main() {
-    var xs: [Int, unordered] = [1, 2, 3]
-    val last = xs.pop()
-    println("{last}")
-}

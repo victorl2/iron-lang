@@ -1,8 +1,0 @@
-func main() {
-    var n = 0
-    val f: threadsafe func() -> Int = func() -> Int {
-        n += 1
-        return n
-     }
-    println("{f()}")
-}

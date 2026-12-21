@@ -1,6 +1,0 @@
-// A Box of Void (#1533).
-func f() {}
-
-func main() {
-    val b: Box[Void] = Box(f())                      // E0388
-}

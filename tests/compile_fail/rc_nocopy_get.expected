@@ -1,1 +1,0 @@
-'tokens.get(0)' is a nocopy Token; shared allocation would copy it

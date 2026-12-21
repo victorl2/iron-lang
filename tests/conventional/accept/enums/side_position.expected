@@ -1,9 +1,0 @@
-B 100@50 -> qty 100 cash -5000
-B 50@52 -> qty 150 cash -7600
-S 120@55 -> qty 30 cash -1000
-S 80@51 -> qty -50 cash 3080
-B 10@49 -> qty -40 cash 2590
-buys 3 sells 2
-value at 50: 590
-flat true pnl 590
-Buy Sell true

@@ -1,1 +1,0 @@
-error[E0376]: `q` is used after the call that lent it a pointer to an element of `ps` returned

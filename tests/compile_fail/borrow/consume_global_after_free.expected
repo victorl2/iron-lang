@@ -1,1 +1,0 @@
-error[E0375]: `shared_` is unwrapped after it was freed

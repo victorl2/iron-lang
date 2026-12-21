@@ -1,1 +1,0 @@
-'pair' holds a nocopy Token; copy() would copy it

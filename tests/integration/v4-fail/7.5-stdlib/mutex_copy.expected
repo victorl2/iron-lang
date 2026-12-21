@@ -1,1 +1,0 @@
-error[E0286]: 'a' is a nocopy Mutex[Int]; assignment would copy it

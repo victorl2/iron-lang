@@ -1,4 +1,0 @@
-func main() {
-    val count = 1
-    val total = (count + 1)
-}

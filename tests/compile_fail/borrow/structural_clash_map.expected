@@ -1,1 +1,0 @@
-error[E0377]: cannot call `Book.walk` here: it changes the map or set `book.m` while its own `for` loop over it is running

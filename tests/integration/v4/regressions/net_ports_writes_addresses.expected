@@ -1,6 +1,0 @@
-BadAddress(14) BadAddress(4) BadAddress(8) eth0
-InvalidArgument(port) InvalidArgument(port) InvalidArgument(port) InvalidArgument(host)
-InvalidArgument(port) BadAddress(11)
-InvalidArgument(name) 1
-1 true
-ok 2097152

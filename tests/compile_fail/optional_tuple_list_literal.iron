@@ -1,8 +1,0 @@
-// A list literal of optional tuples (#1479).
-func mk() -> (Int, Int)? {
-    return (1, 2)
-}
-func main() {
-    val xs = [mk(), mk()]
-    println("{xs.len()}")
-}

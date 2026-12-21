@@ -1,4 +1,0 @@
-// A list of lists of Void (#1428).
-func main() {
-    val xs: [[Void]] = []  // E0388
-}

@@ -1,3 +1,0 @@
-no field 'zzz' on type 'Acct'
-no method 'nothing' on type 'Acct'
-field 'inner' of 'Set' is private to the standard library

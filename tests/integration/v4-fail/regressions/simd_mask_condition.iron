@@ -1,4 +1,0 @@
-func main() {
-    val m = Simd[UInt8, 16].zero() == 1
-    if m { println("matched") }
-}

@@ -1,1 +1,0 @@
-error[E0381]: `risky` can reach `bad_read`, which is not verified

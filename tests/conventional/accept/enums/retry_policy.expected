@@ -1,7 +1,0 @@
-request 0: got 11, waited 0
-request 1: got 22, waited 140
-request 2: failed (timed out 3 times), waited 300
-request 3: failed (maintenance), waited 5
-request 4: got 33, waited 0
-request 5: failed (link closed), waited 0
-attempts used 10, clock 445

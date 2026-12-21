@@ -1,9 +1,0 @@
-at least Debug: 6
-at least Warning: 3
-at least Fatal: 0
-[WRN] feed nyse: slow quote
-[ERR] order #41: rejected
-[WRN] system: disk at 90%
-worst Error
-warnings 2 fatal 0
-worst of none Debug

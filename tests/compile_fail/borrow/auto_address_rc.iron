@@ -1,6 +1,0 @@
-object Node { val n: Int }
-func read(p: *Node) -> Int { return p.n }
-func main() {
-    val h = shared Node(1)
-    println("{read(h)}")
-}

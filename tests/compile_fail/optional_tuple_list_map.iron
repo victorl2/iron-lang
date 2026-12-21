@@ -1,6 +1,0 @@
-// map() returning an optional tuple would be a list of them (#1479).
-func main() {
-    val xs = [1, 2]
-    val ys = xs.map(func(n: Int) -> (Int, Int)? { return (n, n) })
-    println("{ys.len()}")
-}

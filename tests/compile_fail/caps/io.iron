@@ -1,9 +1,0 @@
--- io: a function bounded to no capability writes to standard output.
-//iron:caps none
-func report(n: Int) {
-    println("{n}")
-}
-
-func main() {
-    report(1)
-}

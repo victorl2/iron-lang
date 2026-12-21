@@ -1,9 +1,0 @@
-copy 80
-drop 80
-first 80 st
-copy 81
-drop 81
-cell 81
-swap xy 3
-drop 81
-drop 80

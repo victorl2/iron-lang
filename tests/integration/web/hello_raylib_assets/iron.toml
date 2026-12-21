@@ -1,8 +1,0 @@
-[package]
-name = "hello_raylib_assets"
-version = "0.1.0"
-type = "bin"
-
-[web]
-title = "Hello Raylib Assets"
-assets = "assets/"

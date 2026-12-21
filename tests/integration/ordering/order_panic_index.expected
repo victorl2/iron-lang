@@ -1,5 +1,0 @@
-start
-iron: index out of bounds
-  site: order_panic_index.iron:10
-  index: 7 bound: 3
-exit: 134

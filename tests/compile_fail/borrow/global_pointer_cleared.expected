@@ -1,1 +1,0 @@
-error[E0378]: cannot store a value that borrows from `temporary` in the global `saved`

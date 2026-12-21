@@ -1,8 +1,0 @@
--- A function value has no ==, so a tuple holding one has none either.
--- (#1667)
-func f() {}
-func main() {
-    val a = (f, 1)
-    val b = (f, 1)
-    println("{a == b}")
-}

@@ -1,9 +1,0 @@
-debug = []
-limit = [25]
-note = [buy the dip!]
-page = [x7]
-pct = [100%]
-symbol = [acme/usd]
-limit 25 page null offset null
-start 0, debug true, trace false
-AB%zz%4|a b

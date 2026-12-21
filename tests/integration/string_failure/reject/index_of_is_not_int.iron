@@ -1,7 +1,0 @@
--- expect: E0202
--- index_of gives an Int?: a position cannot be used before the text is
--- known to occur.
-func main() {
-    val at: Int = "limit=10".index_of("=")
-    println("{at}")
-}

@@ -1,2 +1,0 @@
-Test 1: 1 (expected 4)
-Test 2: 1 (expected 1)

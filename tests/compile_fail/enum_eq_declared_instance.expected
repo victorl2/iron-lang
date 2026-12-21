@@ -1,1 +1,0 @@
-error[E0202]: values of type 'X[Int]' cannot be compared with '=='

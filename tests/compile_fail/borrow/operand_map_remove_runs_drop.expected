@@ -1,3 +1,0 @@
-error[E0377]: `gm` holds values whose `drop` or `copy` block changes it: an operation that ends or copies them would use it after the change
-error[E0377]: `gm` holds values whose `drop` or `copy` block changes it: an operation that ends or copies them would use it after the change
-error[E0377]: `gm` holds values whose `drop` or `copy` block changes it: an operation that ends or copies them would use it after the change

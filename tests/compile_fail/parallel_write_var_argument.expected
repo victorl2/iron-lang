@@ -1,1 +1,0 @@
-error[E0208]: cannot pass outer variable 'q' to a 'var' parameter in parallel for body; use mutex for shared state (E0208)

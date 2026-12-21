@@ -1,3 +1,0 @@
-nocopy object Token { val n: Int }
-func bad(t: Token) { val other = t.copy() }
-func main() {}

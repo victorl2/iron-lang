@@ -1,3 +1,0 @@
-func do_work(n: Int) -> Int {
-    return n * 2
-}

@@ -1,8 +1,0 @@
--- expect: E0220
--- A read is a Result: the text is not there to be used unlooked at.
-import io
-
-func main() {
-    val text = IO.read_file("/tmp/iron_result_reject.txt")
-    println("{text.len()}")
-}

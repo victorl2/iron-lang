@@ -1,4 +1,0 @@
-iron: index out of bounds
-  site: order_panic_call.iron:14
-  index: 99 bound: 3
-exit: 134

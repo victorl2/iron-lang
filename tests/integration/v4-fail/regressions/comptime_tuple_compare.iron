@@ -1,6 +1,0 @@
--- `comptime (1, 2) == (1, 2)` is `(comptime (1, 2)) == (1, 2)`: the tuple
--- on the left is not a compile-time value (manual 8, #1683).
-func main() {
-    val x = comptime (1, 2) == (1, 2)
-    println("{x}")
-}

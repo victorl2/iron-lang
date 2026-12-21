@@ -1,4 +1,0 @@
-/// A 2D shape contract.
-pub interface Shape {
-    func area() -> Float
-}

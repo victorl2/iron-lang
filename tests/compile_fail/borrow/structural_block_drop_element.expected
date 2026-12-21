@@ -1,1 +1,0 @@
-error[E0377]: cannot call `take`, which changes list `items`, while a pointer to one of its elements is in use

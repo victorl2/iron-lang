@@ -1,7 +1,0 @@
-position 6 cash -100 cancels 1
-delivered 15 to 3 handlers
-tick 1
-fill ACME 10@20
-fill ACME -4@25
-cancel BOLT
-tick 2

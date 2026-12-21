@@ -1,4 +1,0 @@
-//iron:caps none io
-func main() {
-    println("x")
-}

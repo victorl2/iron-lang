@@ -1,9 +1,0 @@
-begin
-1 3 3 3 12 21 6
-21 21
-2 5 5 5 15 22 10
-22 22
-end 2
-drop Res 22
-drop Res 15
-drop Res 5

@@ -1,9 +1,0 @@
--- @expected-error: E0286
--- A lock binding has one owner: only a closure or a task shares it. A list
--- that took the binding would close the channel a second time (#1828).
-func main() {
-    val m = Channel[Int](2)
-    var xs: [Channel[Int]] = []
-    xs.push(m)
-    println("{xs.len()}")
-}

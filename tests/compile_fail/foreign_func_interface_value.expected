@@ -1,1 +1,0 @@
-error[E0841]: parameter 'listener' of extern func 'feedRegisterListener' takes an interface value that is not `threadsafe`: `Listener`

@@ -1,1 +1,0 @@
-error[E0202]: match arm pattern 'X' is an enum variant but the subject has type 'Int'

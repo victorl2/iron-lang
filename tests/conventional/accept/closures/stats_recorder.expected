@@ -1,6 +1,0 @@
-latency: n=5 mean=18 spread=31
-sizes: n=2 mean=200 spread=200
-latency: n=6 mean=15 spread=40
-latency: n=0 mean=0 spread=0
-latency: n=1 mean=7 spread=0
-1 2 0

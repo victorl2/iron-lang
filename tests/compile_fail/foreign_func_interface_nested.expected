@@ -1,1 +1,0 @@
-error[E0841]: parameter 'event' of extern func 'inPayload' takes an interface value that is not `threadsafe`: `Listener`, in the payload of `Event.Attach`

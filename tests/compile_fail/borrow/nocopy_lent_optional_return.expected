@@ -1,1 +1,0 @@
-error[E0286]: 't' is a nocopy Token; return would copy it

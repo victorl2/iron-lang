@@ -1,8 +1,0 @@
-object P { val n: Int }
-func g(n: Int) -> Result[Int, String] { return Result.Ok(n) }
-func keep(p: P, n: Int) -> Int { return p.n + n }
-func f() -> Result[Int, String] {
-    val v = keep(heap P(2), try g(1))
-    return Result.Ok(v)
-}
-func main() { f() }

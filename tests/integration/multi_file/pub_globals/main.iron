@@ -1,5 +1,0 @@
-func main() {
-    counter += LIMIT
-    bump_by_hidden()
-    println("{GREETING} {LIMIT} {counter}")
-}

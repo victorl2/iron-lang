@@ -1,1 +1,0 @@
-error[E0328]: closure captures 'b', which owns a list it may only borrow

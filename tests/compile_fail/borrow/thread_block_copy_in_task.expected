@@ -1,1 +1,0 @@
-error[E0380]: task `w` runs the `copy` block of `C`, which writes the global `counter` without a lock

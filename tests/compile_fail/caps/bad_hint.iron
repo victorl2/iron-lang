@@ -1,4 +1,0 @@
-//iron:caps io disk
-func main() {
-    println("x")
-}

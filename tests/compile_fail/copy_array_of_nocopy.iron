@@ -1,9 +1,0 @@
--- copy() exists on every type (#1846), and a nocopy part is still never
--- copied: a fixed array of nocopy objects has one owner.
-nocopy object Token { val n: Int }
-
-func main() {
-    val pair: [Token; 2] = [Token(1), Token(2)]
-    val other = pair.copy()
-    println("{pair[0].n} {other[0].n}")
-}

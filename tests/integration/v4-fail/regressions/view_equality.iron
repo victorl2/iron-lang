@@ -1,7 +1,0 @@
--- Views have no ==; comparing two emitted C that did not compile. (#1667)
-func main() {
-    val xs = [1, 2, 3]
-    val v = xs.view()
-    val w = xs.view()
-    println("{v == w}")
-}

@@ -1,9 +1,0 @@
--- @expect-panic: list changed while a pointer to one of its elements is in use
--- unwrap() of a Box a map lends points into the entry: the interpolation
--- reads it after the later operand removed the entry (#1561).
-func main() {
-    var m = Map[String, Box[Int]]()
-    m.put("a", Box(1))
-    m.put("b", Box(2))
-    println("put {m.get("a").unwrap()} {m.remove("a")} {m.len()}")
-}

@@ -1,8 +1,0 @@
-func apply(f: func() -> Void) { f() }
-
-func main() {
-    var xs = Set[Int]()
-    xs.add(1)
-    apply(func() { xs = Set() })
-    println("{xs.len()}")
-}

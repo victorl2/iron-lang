@@ -1,6 +1,0 @@
-bar 4: enter at 12
-bar 8: exit at 9, trade -3
-bar 12: enter at 14
-bar 15: exit at 6, trade -8
-trades 2 holds 12 pnl -11 open false
-last trend Down

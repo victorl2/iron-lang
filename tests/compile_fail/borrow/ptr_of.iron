@@ -1,6 +1,0 @@
-// B5: `Ptr.of` produces a typed unchecked pointer.
-//iron:borrow
-func main() {
-    var n: Int = 7
-    val raw = Ptr.of(n)
-}

@@ -1,9 +1,0 @@
-#1 ACME Filled paid $1250.50
-#2 ZED Working paid null
-#3 QQ Cancelled paid null
-balance ($42.05), fee $0.07, text length 8
-newest filled: #1 ACME Filled paid $1250.50
-newest working: #2 ZED Working paid null
-newest working: null
-last cancelled is QQ, true
-FCC

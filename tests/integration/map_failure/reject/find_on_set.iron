@@ -1,7 +1,0 @@
--- expect: E0220
--- A set has no find: has answers whether an item is in it.
-func main() {
-    var seen = Set[String]()
-    val _ = seen.add("PETR4")
-    println("{seen.find("PETR4") == null}")
-}

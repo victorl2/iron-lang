@@ -1,7 +1,0 @@
-11 80000 false undo depth 4
-250 80000 false
-250 80000 true
-250 50000 true
-left 1
-100 50000 true
-qty 100->250; notional 50000->80000; enabled true->false; qty 250->10

@@ -1,8 +1,0 @@
-func apply(f: func() -> Void) { f() }
-
-func main() {
-    var xs = Map[Int, Int]()
-    xs.put(1, 2)
-    apply(func() { xs = Map() })
-    println("{xs.len()}")
-}

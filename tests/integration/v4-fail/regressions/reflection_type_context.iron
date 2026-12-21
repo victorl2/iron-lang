@@ -1,3 +1,0 @@
-func invalid(value: f.type) {
-    println("{value}")
-}

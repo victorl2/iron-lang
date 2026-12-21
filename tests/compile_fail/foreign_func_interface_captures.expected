@@ -1,1 +1,0 @@
-error[E0840]: `Hooks` implements `threadsafe interface Listener`, but its field `onQuote` has type `func(Int) -> Void` without a thread-safety guarantee

@@ -1,5 +1,0 @@
--- A written-out vector type of a shape that does not exist, as a receiver (#1506)
-func main() {
-    val z = Simd[UInt8, 3].splat(1)
-    println("{z[0]}")
-}

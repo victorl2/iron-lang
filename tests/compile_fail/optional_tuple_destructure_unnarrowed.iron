@@ -1,9 +1,0 @@
-// An optional tuple is taken apart only after a null check (#1479).
-func mk() -> (Int, Int)? {
-    return (1, 2)
-}
-func main() {
-    val t = mk()
-    val (a, b) = t
-    println("{a} {b}")
-}

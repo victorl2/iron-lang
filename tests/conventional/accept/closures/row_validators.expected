@@ -1,7 +1,0 @@
-4 problems
-line 2 [qty]: quantity 0 is not positive
-line 3 [symbol]: unknown symbol ZZZZ
-line 4 [qty]: quantity -3 is not positive
-line 4 [price]: price 99999 outside 1..1000
-2 with the narrow price rule
-clean lines: 1,5

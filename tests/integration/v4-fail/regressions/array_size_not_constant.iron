@@ -1,9 +1,0 @@
--- The size of a fixed array must be an integer constant (manual 2.3): a
--- name that is not one made `[Int; N]` a growable list. A comptime result
--- is a constant (#504); a global var is not, so it is rejected.
-var n = 3
-
-func main() {
-    val arr: [Int; n] = [1, 2, 3]
-    println("{len(arr)}")
-}

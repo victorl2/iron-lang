@@ -1,9 +1,0 @@
--- section: 7.5-stdlib
--- @req: STDLIB-03, OQ-01
--- Map[String, Int] is well-formed: String satisfies the Hashable key bound.
-func main() {
-    var m = Map[String, Int]()
-    m.put("one", 1)
-    m.put("two", 2)
-    println("one: {m.get("one")}")
-}

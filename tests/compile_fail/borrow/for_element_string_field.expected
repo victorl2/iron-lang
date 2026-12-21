@@ -1,1 +1,0 @@
-error[E0377]: cannot replace a part of an element of list `gs` while a `for` loop over it is running

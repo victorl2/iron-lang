@@ -1,7 +1,0 @@
-func main() {
-  for i in range(3) {
-    defer println("defer {i}")
-    println("start {i}")
-  }
-  println("done")
-}

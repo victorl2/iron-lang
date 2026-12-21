@@ -1,1 +1,0 @@
-error[E0380]: task `w` runs the `drop` block of `Res`, which writes the global `counter` without a lock

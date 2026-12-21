@@ -1,1 +1,0 @@
-error[E0377]: cannot call `Book.trim`, which changes list `b.f49`, while a `for` loop over it is running

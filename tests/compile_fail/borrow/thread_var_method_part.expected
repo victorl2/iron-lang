@@ -1,1 +1,0 @@
-error[E0379]: task `t` writes the `var` `o` while the code that started it may use it

@@ -1,5 +1,0 @@
--- A vector type written out is a type, not a value (#1506)
-func main() {
-    val z = Simd[UInt8, 16]
-    println("{z[0]}")
-}

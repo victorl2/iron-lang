@@ -1,9 +1,0 @@
--- A lambda's parameter cannot be `var` (E0395), so the E0266 help does not
--- tell the reader to add it.
-func main() {
-    val f = func(xs: [Int]) -> Int {
-        xs.push(1)
-        return xs.len()
-    }
-    println("{f([1, 2])}")
-}

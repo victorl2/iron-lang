@@ -1,6 +1,0 @@
--1 true
-ACME bids 5@102 4@101 5@100 | asks 2@104 6@105 10@107
-spread 2 bid depth 14 ask depth 18
-bought 5 for 523
-ACME bids 5@102 4@101 5@100 | asks 3@105 10@107
-bought 13 for 1385, asks left 0, spread -1

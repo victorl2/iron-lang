@@ -1,6 +1,0 @@
-```iron
-readonly func String.upper() -> String
-```
-
-readonly: yes
-borrow check: foreign

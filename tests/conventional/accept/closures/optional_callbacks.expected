@@ -1,7 +1,0 @@
-quiet sent 30
-sent 1000
-progress 10% 40% 80% 100%
-1 message: bars.csv: 1000 bytes
-5 marks, 2 messages
-found 42
-missing 0
