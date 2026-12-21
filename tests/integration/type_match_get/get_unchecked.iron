@@ -1,0 +1,28 @@
+// match xs.get(i) on a list of interface values that can be copied (#2409).
+// The subject is read with get_unchecked and the arm assigns the element.
+interface Shape {
+    readonly func area() -> Int
+}
+object Big impl Shape {
+    var xs: [Int]
+    init(i: Int) { self.xs = [i, i + 1, i + 2] }
+    readonly func area() -> Int { return self.xs[0] }
+}
+object Dot impl Shape {
+    var n: Int
+    init(i: Int) { self.n = i }
+    readonly func area() -> Int { return self.n }
+}
+func main() {
+    var xs: [Shape] = []
+    xs.push(Big(10))
+    xs.push(Dot(1))
+    match xs.get_unchecked(0) {
+        Big(b) -> {
+            xs[0] = Dot(5)
+            println("big {b.xs[0] + b.xs[2]}")
+        }
+        Dot(d) -> { println("dot {d.n}") }
+    }
+    println("after {xs[0].area()}")
+}

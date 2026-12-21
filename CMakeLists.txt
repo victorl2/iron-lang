@@ -2265,6 +2265,21 @@ if(NOT WIN32)
             LABELS "integration;borrow" TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "type_match_lent_memcheck (OK|SKIPPED)")
     endif()
+    # A type match on `xs.get(i)` of a list of interface values that can be
+    # copied (#2409): the subject is copied for the match as `match xs[i]`
+    # is, so an arm that replaces the element or empties the list goes on
+    # reading the value it matched. Every mode accepts the programs of
+    # tests/integration/type_match_get; each prints its expected output and
+    # runs clean and leaks nothing, in four builds.
+    if(NOT WIN32)
+        add_test(
+            NAME test_type_match_get_memcheck
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/type_match_get_memcheck.sh $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
+        )
+        set_tests_properties(test_type_match_get_memcheck PROPERTIES
+            LABELS "integration;borrow" TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "type_match_get_memcheck (OK|SKIPPED)")
+    endif()
     # A `for` loop over a list of interface values whose round runs code
     # that assigns an element of the list (#2218): the variable is a copy of
     # the element, so the round reads a large implementor out of a slot of

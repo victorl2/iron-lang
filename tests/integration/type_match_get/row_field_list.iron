@@ -1,0 +1,30 @@
+// match xs.get(i) on a list of interface values that can be copied (#2409).
+// The list is a field of an element of another list, which the arm clears.
+interface Shape {
+    readonly func area() -> Int
+}
+object Big impl Shape {
+    var xs: [Int]
+    init(i: Int) { self.xs = [i, i + 1, i + 2] }
+    readonly func area() -> Int { return self.xs[0] }
+}
+object Dot impl Shape {
+    var n: Int
+    init(i: Int) { self.n = i }
+    readonly func area() -> Int { return self.n }
+}
+object Row { var ss: [Shape]
+  init() { self.ss = [] } }
+func main() {
+    var rows: [Row] = []
+    rows.push(Row())
+    rows[0].ss.push(Big(10))
+    match rows.get(0).ss.get(0) {
+        Big(b) -> {
+            rows.clear()
+            println("big {b.xs[0] + b.xs[2]}")
+        }
+        Dot(d) -> { println("dot {d.n}") }
+    }
+    println("after {rows.len()}")
+}
