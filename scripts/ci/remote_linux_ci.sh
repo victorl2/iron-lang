@@ -101,12 +101,18 @@ start)
     trap 'rc=$?; [ "$failed" -eq 0 ] || cleanup; exit "$rc"' EXIT
     podman network create "$network" >/dev/null
 
+    # The durability flags spare the commits most of their syncs; they do
+    # not remove those of initialisation and DDL, which only a preloaded
+    # libeatmydata does (scripts/ci/mysql_server.sh, #1726). The official
+    # image has no such library; on a slow disk use mysql_server.sh.
     for leg in "${legs[@]}"; do
         podman run -d --name "$prefix-mysql-$leg" --network "$network" \
             --memory="$mysql_memory" \
             -e MYSQL_ROOT_PASSWORD=ironci -e MYSQL_DATABASE=iron_test \
             "$mysql_image" --max-allowed-packet=67108864 \
-            --mysql-native-password=ON >/dev/null
+            --mysql-native-password=ON \
+            --innodb-flush-log-at-trx-commit=0 --sync-binlog=0 --skip-log-bin \
+            --innodb-doublewrite=OFF >/dev/null
     done
 
     # A successful ping can still precede usable TLS and table operations.

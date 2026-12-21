@@ -18,6 +18,7 @@ import json
 import os
 import random
 import re
+import secrets
 import shlex
 import signal
 import socket
@@ -33,6 +34,9 @@ import urllib.parse
 ARGS = None
 FAILURES = []
 MEMORY_REPORTS = []
+# Every Service started, in order: a failed scenario prints the log of each
+# one it started, not only of the shared one (#1726).
+SERVICES = []
 SANITIZER_PATTERN = r"ERROR: (AddressSanitizer|LeakSanitizer)|runtime error:|definitely lost: [1-9]|indirectly lost: [1-9]|Invalid (read|write)|uninitialised|panic"
 
 
@@ -68,6 +72,13 @@ def wait_for(pred, timeout, what, interval=0.05):
 
 def rand_suffix(n=8):
     return "".join(random.choice(string.ascii_lowercase + string.digits) for _ in range(n))
+
+
+def db_suffix(n=10):
+    """A database name's suffix. Not from the seeded `random`: two runs in two
+    containers have the same pid, so the seed, and would meet on one server
+    (#1726)."""
+    return "".join(secrets.choice(string.ascii_lowercase + string.digits) for _ in range(n))
 
 
 class Client:
@@ -319,7 +330,9 @@ class Service:
         self.lock = threading.Lock()
         self.port_event = threading.Event()
         self.port = None
-        threading.Thread(target=self._read, daemon=True).start()
+        SERVICES.append(self)
+        self.reader = threading.Thread(target=self._read, daemon=True)
+        self.reader.start()
         if not self.port_event.wait(60 if ARGS.wrap else 30):
             self.stop(force=True)
             raise Fail(f"service did not report its port; output: {self.output()[-2000:]}")
@@ -330,6 +343,8 @@ class Service:
             try:
                 wait_for(lambda: self.client.get("/readyz").status == 200, 120 if ARGS.wrap else 60, "service readiness")
             except Fail as e:
+                # Not left running when the scenario gives up on it.
+                self.stop(force=True)
                 raise Fail(f"{e}; service output:\n{self.output()[-3000:]}\n{self.stderr()[-2000:]}")
 
     def _read(self):
@@ -364,9 +379,17 @@ class Service:
         self.stderr_file.seek(0)
         return self.stderr_file.read().decode(errors="replace")
 
+    def _join_reader(self):
+        # The process has ended, so its stdout reaches end of file: wait for
+        # the reader to take the last lines (#1726: "stopped" was read
+        # before the reader had seen it).
+        self.reader.join(10)
+
     def wait_exit(self, timeout=None):
         try:
-            return self.proc.wait(timeout or (120 if ARGS.wrap else 20))
+            rc = self.proc.wait(timeout or (120 if ARGS.wrap else 20))
+            self._join_reader()
+            return rc
         except subprocess.TimeoutExpired:
             raise Fail("service did not exit")
         finally:
@@ -393,7 +416,9 @@ class Service:
         except subprocess.TimeoutExpired:
             self.proc.kill()
             self.proc.wait()
+            self._join_reader()
             raise Fail("service did not stop after SIGTERM")
+        self._join_reader()
         return self.proc.returncode
 
 
@@ -747,7 +772,7 @@ def t_upstream_faults():
 def t_no_rates_at_all():
     """A fresh database (no stored snapshot) and a dead upstream: rate
     lookups fail with 503, item reads still work, with the price left out."""
-    name = "inventory_it_norates_" + rand_suffix(6)
+    name = "inventory_it_norates_" + db_suffix()
     dbtool("create", ARGS.mysql_url, name)
     stub = Stub()
     stub.control(mode="error", status=500, count=-1)
@@ -775,6 +800,52 @@ def t_no_rates_at_all():
         r = expect(svc.client.get("/v1/rates/EUR"), 200, "rate from the stored snapshot")
         check(abs(r.json["rate"] - 0.92) < 0.01, "stored rate")
     finally:
+        if svc:
+            svc.stop()
+        stub.stop()
+        if not ARGS.keep_db:
+            dbtool("drop", ARGS.mysql_url, name)
+
+
+def t_stored_rates_before_ready():
+    """The stored snapshot is loaded before the service reports ready, so
+    the first rate lookup after ready is answered from it with the upstream
+    down (#1726: ready came first, and a lookup in between got 503). A
+    session of the test holds a write lock on fx_rates across the restart:
+    while the service's load of the snapshot waits on it, it is not ready."""
+    name = "inventory_it_seed_" + db_suffix()
+    dbtool("create", ARGS.mysql_url, name)
+    stub = Stub()
+    holder = None
+    svc = None
+    try:
+        svc = Service(with_database(ARGS.mysql_url, name), f"http://127.0.0.1:{stub.port}")
+        expect(svc.client.get("/v1/rates/EUR"), 200, "rate from a working upstream")
+        wait_for(lambda: int(dbtool("scalar", ARGS.mysql_url, f"SELECT COUNT(*) FROM `{name}`.fx_rates") or 0) > 0,
+                 20, "the snapshot stored")
+        eq(svc.stop(), 0, "exit status")
+        svc = None
+        stub.control(mode="error", status=500, count=-1)
+        holder = subprocess.Popen([ARGS.dbtool, "hold", ARGS.mysql_url, f"LOCK TABLES `{name}`.fx_rates WRITE"],
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        eq(holder.stdout.readline().strip(), "held", "fx_rates locked")
+        svc = Service(with_database(ARGS.mysql_url, name), f"http://127.0.0.1:{stub.port}", wait_ready=False)
+        waiting = ("SELECT COUNT(*) FROM information_schema.processlist WHERE db = '%s' "
+                   "AND state = 'Waiting for table metadata lock' AND info LIKE '%%fx_rates%%'" % name)
+        wait_for(lambda: int(dbtool("scalar", ARGS.mysql_url, waiting) or 0) > 0,
+                 120 if ARGS.wrap else 30, "the load of the snapshot waiting on the lock")
+        r = svc.client.get("/readyz")
+        holder.stdin.close()
+        holder.wait(10)
+        holder = None
+        eq(r.status, 503, "not ready while the stored snapshot is being loaded")
+        wait_for(lambda: svc.client.get("/readyz").status == 200, 120 if ARGS.wrap else 30, "ready after the load")
+        r = expect(svc.client.get("/v1/rates/EUR"), 200, "first rate lookup after ready")
+        check(abs(r.json["rate"] - 0.92) < 0.01, "stored rate")
+    finally:
+        if holder:
+            holder.stdin.close()
+            holder.wait(10)
         if svc:
             svc.stop()
         stub.stop()
@@ -951,7 +1022,12 @@ def t_concurrent_mixed_load():
         t.start()
     for t in threads:
         t.join()
-    eq(errors[:5], [], "errors under mixed load")
+    what = "errors under mixed load"
+    if errors and all(st == 503 for st, _ in errors):
+        what += (" (every error is a 503: a database statement took over "
+                 "INVENTORY_DB_TIMEOUT_MS; a server with disk syncs on a slow disk "
+                 "does this: scripts/ci/mysql_server.sh preloads libeatmydata, #1726)")
+    eq(errors[:5], [], what)
     check(counts["ok"] > 100, f"made progress ({counts['ok']} requests)")
     # Quantities stayed consistent with the movement log.
     for i in ids:
@@ -964,7 +1040,7 @@ def t_concurrent_mixed_load():
 def t_startup_without_database():
     """The service starts while MySQL is unreachable, reports not ready, and
     becomes ready once the database appears."""
-    name = "inventory_it_late_" + rand_suffix(6)
+    name = "inventory_it_late_" + db_suffix()
     dbtool("create", ARGS.mysql_url, name)
     proxy = FaultProxy(*E.mysql_hostport)
     proxy.cut()
@@ -994,9 +1070,10 @@ def t_startup_without_database():
 def t_graceful_shutdown():
     """SIGTERM while requests are in flight: they complete, new connections
     are refused, the process exits 0 and logs that it stopped."""
-    name = "inventory_it_stop_" + rand_suffix(6)
+    name = "inventory_it_stop_" + db_suffix()
     dbtool("create", ARGS.mysql_url, name)
     stub = Stub()
+    svc = None
     try:
         svc = Service(with_database(ARGS.mysql_url, name), f"http://127.0.0.1:{stub.port}")
         # A request whose body is still arriving when SIGTERM comes: it is
@@ -1028,6 +1105,8 @@ def t_graceful_shutdown():
         except OSError:
             pass
     finally:
+        if svc and svc.proc.poll() is None:
+            svc.stop(force=True)
         stub.stop()
         if not ARGS.keep_db:
             dbtool("drop", ARGS.mysql_url, name)
@@ -1082,6 +1161,7 @@ TESTS = [
     t_upstream_faults,
     t_mysql_outage,
     t_no_rates_at_all,
+    t_stored_rates_before_ready,
     t_startup_without_database,
     t_graceful_shutdown,
     t_config,
@@ -1105,7 +1185,7 @@ def main():
 
     p = urllib.parse.urlsplit(ARGS.mysql_url)
     E.mysql_hostport = (p.hostname, p.port or 3306)
-    E.db_name = "inventory_it_" + rand_suffix(6)
+    E.db_name = "inventory_it_" + db_suffix()
     dbtool("create", ARGS.mysql_url, E.db_name)
     E.proxy = FaultProxy(*E.mysql_hostport)
     E.stub = Stub()
@@ -1115,6 +1195,7 @@ def main():
         E.svc = Service(via_proxy(with_database(ARGS.mysql_url, E.db_name), E.proxy.port), f"http://127.0.0.1:{E.stub.port}")
         for t in tests:
             start = time.time()
+            started = len(SERVICES)
             try:
                 t()
                 print(f"[PASS] {t.__name__[2:]} ({time.time() - start:.1f}s)", flush=True)
@@ -1126,6 +1207,10 @@ def main():
                 # of the database and upstream errors).
                 tail = E.svc.output().splitlines()[-40:]
                 print("    service log (last %d lines):\n%s" % (len(tail), "\n".join("    " + l for l in tail)), flush=True)
+                for i, svc in enumerate(SERVICES[started:], 1):
+                    tail = svc.output().splitlines()[-40:]
+                    print("    log of service %d the scenario started (last %d lines):\n%s"
+                          % (i, len(tail), "\n".join("    " + l for l in tail)), flush=True)
             if E.svc.proc.poll() is not None:
                 print(f"[FAIL] service exited with {E.svc.proc.returncode}; stderr:\n{E.svc.stderr()[-4000:]}", flush=True)
                 status = 1

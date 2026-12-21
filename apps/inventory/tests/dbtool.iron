@@ -3,6 +3,8 @@
 --   dbtool create URL NAME      CREATE DATABASE IF NOT EXISTS NAME
 --   dbtool drop URL NAME        DROP DATABASE IF EXISTS NAME
 --   dbtool scalar URL SQL       print the first column of the first row
+--   dbtool hold URL SQL         run SQL, print "held", keep the session until
+--                               standard input ends (a lock held by a test)
 --
 -- URL is a mysql:// URL for an account allowed to do it.
 import io
@@ -36,6 +38,12 @@ func run(what: String, url: String, arg: String) -> Result[Void, MysqlError] {
         }
         return Result.Ok()
     }
+    if what == "hold" {
+        try conn.run(arg)
+        IO.write_stdout("held\n").expect("standard output is writable")
+        while IO.read_line() != null {}
+        return Result.Ok()
+    }
     if what == "drop" {
         return conn.run("DROP DATABASE IF EXISTS " + Mysql.quote_identifier(arg))
     }
@@ -45,11 +53,11 @@ func run(what: String, url: String, arg: String) -> Result[Void, MysqlError] {
 func main(args: [String]) {
     if args.len() != 3 {
         -- The exit status reports the failure; if standard error is closed there is nowhere left to say so.
-        val _ = IO.write_stderr("usage: dbtool create|drop|scalar URL ARG\n")
+        val _ = IO.write_stderr("usage: dbtool create|drop|scalar|hold URL ARG\n")
         OS.exit(2)
     }
     val what = args[0]
-    if what != "create" and what != "drop" and what != "scalar" {
+    if what != "create" and what != "drop" and what != "scalar" and what != "hold" {
         -- The exit status reports the failure; if standard error is closed there is nowhere left to say so.
         val _ = IO.write_stderr("dbtool: unknown command {what}\n")
         OS.exit(2)
