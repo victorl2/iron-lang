@@ -1,0 +1,43 @@
+// expect: E0380 every build
+// The order book is a global list. Each level keeps a journal that is
+// never copied, so the list lends a level where it keeps it. Every turn of
+// the parallel loop calls a function that fills the best level.
+nocopy object Journal {
+    var fills: [Int]
+
+    init() {
+        self.fills = []
+    }
+}
+
+object Level {
+    var qty: Int
+    var journal: Journal
+
+    init() {
+        self.qty = 0
+        self.journal = Journal()
+    }
+
+    func fill(n: Int) {
+        self.qty += n
+        self.journal.fills.push(n)
+    }
+
+    readonly func filled() -> Int {
+        return self.journal.fills.len()
+    }
+}
+
+var book: [Level] = [Level()]
+
+func fill_best(n: Int) {
+    book.get_unchecked(0).fill(n)
+}
+
+func main() {
+    for i in range(1000) parallel {
+        fill_best(i)
+    }
+    println("{book.get_unchecked(0).filled()}")
+}

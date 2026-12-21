@@ -65,4 +65,14 @@ void iron_list_ownership_check(Iron_Program *program, Iron_Arena *arena,
                                Iron_DiagList *diags,
                                const _Atomic bool *cancel_flag);
 
+/* Is `node` a `get` or a `get_unchecked` of a list, or a `get` of a map,
+ * that lends its result where the collection keeps it (a value with an
+ * interface value or a `nocopy` part in it)? A method that changes its
+ * receiver, called on it, changes the collection (#1832). */
+bool iron_ast_get_lends(const Iron_Node *node);
+
+/* The index `k` of `xs.get(k)` or `xs.get_unchecked(k)` on a list that
+ * lends the element (it is `xs[k]` in place), NULL for any other node. */
+Iron_Node *iron_ast_lent_item_index(const Iron_Node *node);
+
 #endif /* IRON_LIST_OWNERSHIP_H */

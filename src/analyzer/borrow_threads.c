@@ -60,6 +60,7 @@
 #include "analyzer/borrow_summary.h"
 #include "analyzer/concurrency.h"
 #include "analyzer/intrinsics.h"
+#include "analyzer/list_ownership.h"
 #include "analyzer/method_index.h"
 #include "analyzer/scope.h"
 #include "analyzer/thread_safety.h"
@@ -269,13 +270,24 @@ static bool in_promise(const Ctx *c) {
 
 /* ── Globals ─────────────────────────────────────────────────────────────── */
 
-/* The root identifier of a place expression: `g`, `g.f`, `g[i].f`. */
+/* The collection of a `get` or a `get_unchecked` that lends its result
+ * where the collection keeps it (iron_ast_get_lends), NULL for any other
+ * node. What such a call lends is a part of the collection, as `xs[i]`
+ * is: a method that changes it writes the collection (#2410). A lookup
+ * that hands out a copy is a call like any other. */
+static const Iron_Node *lent_lookup_object(const Iron_Node *n) {
+    return iron_ast_get_lends(n) ? ((const Iron_MethodCallExpr *)n)->object : NULL;
+}
+
+/* The root identifier of a place expression: `g`, `g.f`, `g[i].f`, and
+ * what a `get` lends of one, `g.get(k).f`. */
 static const Iron_Ident *place_root(const Iron_Node *n) {
     while (n) {
         switch ((int)n->kind) {
             case IRON_NODE_IDENT:        return (const Iron_Ident *)n;
             case IRON_NODE_FIELD_ACCESS: n = ((const Iron_FieldAccess *)n)->object; break;
             case IRON_NODE_INDEX:        n = ((const Iron_IndexExpr *)n)->object; break;
+            case IRON_NODE_METHOD_CALL:  n = lent_lookup_object(n); break;
             default:                     return NULL;
         }
     }
@@ -510,6 +522,7 @@ static const Iron_Node *mutated_receiver(Ctx *c, const Iron_Node *n, const Iron_
             return NULL;
         if (x->kind == IRON_NODE_FIELD_ACCESS) x = ((const Iron_FieldAccess *)x)->object;
         else if (x->kind == IRON_NODE_INDEX) x = ((const Iron_IndexExpr *)x)->object;
+        else if (lent_lookup_object(x)) x = lent_lookup_object(x);
         else if (x->kind != IRON_NODE_IDENT) return NULL;
         else break;
     }
@@ -572,6 +585,7 @@ static const Iron_Node *written_handle(const Iron_Node *place) {
     for (const Iron_Node *x = place; x;) {
         if (x->kind == IRON_NODE_FIELD_ACCESS) x = ((const Iron_FieldAccess *)x)->object;
         else if (x->kind == IRON_NODE_INDEX) x = ((const Iron_IndexExpr *)x)->object;
+        else if (lent_lookup_object(x)) x = lent_lookup_object(x);
         else return NULL;
         const Iron_Type *t = x ? ((const Iron_ExprNode *)x)->resolved_type : NULL;
         while (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
@@ -4370,12 +4384,15 @@ static bool turn_counts(const Iron_ForStmt *fs) {
 }
 
 /* `xs[i]` with `i` the variable of a loop over a range: the turn's own
- * element (manual 7.4), which no other turn's `xs[i]` is. */
+ * element (manual 7.4), which no other turn's `xs[i]` is. `xs.get(i)` of
+ * a list that lends its elements is that element (#2410). */
 static bool turn_own_element(const TurnWrites *t, const Iron_Node *place) {
-    if (!place || place->kind != IRON_NODE_INDEX || !turn_counts(t->loop)) return false;
-    const Iron_IndexExpr *ix = (const Iron_IndexExpr *)place;
-    return ix->index && ix->index->kind == IRON_NODE_IDENT &&
-           iron_flow_ident_binding(ix->index).decl == (const Iron_Node *)t->loop;
+    if (!place || !turn_counts(t->loop)) return false;
+    const Iron_Node *index = place->kind == IRON_NODE_INDEX
+                                 ? ((const Iron_IndexExpr *)place)->index
+                                 : iron_ast_lent_item_index(place);
+    return index && index->kind == IRON_NODE_IDENT &&
+           iron_flow_ident_binding(index).decl == (const Iron_Node *)t->loop;
 }
 
 static bool turn_writes_visit(Iron_Visitor *v, Iron_Node *n) {

@@ -2,13 +2,13 @@
 """The thread rule (B7) against its reference model (#1211,
 tests/fuzz/thread_model.py).
 
-    thread_fuzz.py run IRONC OUTDIR FIRST COUNT [-jN] [--reduce] [--handles] [--closures] [--globals] [--blocks] [--values] [--unfollowed] [--promised] [--deep] [--objects] [--takes] [--places] [--parallel] [--elements] [--twins] [--views] [--turns] [--pointers]
+    thread_fuzz.py run IRONC OUTDIR FIRST COUNT [-jN] [--reduce] [--handles] [--closures] [--globals] [--blocks] [--values] [--unfollowed] [--promised] [--deep] [--objects] [--lent] [--takes] [--places] [--parallel] [--elements] [--twins] [--views] [--turns] [--pointers]
     thread_fuzz.py suite IRONC OUTDIR [--part K/N]
                                              fixed seeds and the stored cases; with --part,
                                              part K of them (0 the stored cases, 1 to N the
                                              seeds of SUITE, at most PART_SEEDS each)
     thread_fuzz.py parts [N]                 list the parts; fails unless there are N
-    thread_fuzz.py show SEED [--handles] [--closures] [--globals] [--blocks] [--values] [--unfollowed] [--promised] [--deep] [--objects] [--takes] [--places] [--parallel] [--elements] [--twins] [--views] [--turns] [--pointers] [--single]
+    thread_fuzz.py show SEED [--handles] [--closures] [--globals] [--blocks] [--values] [--unfollowed] [--promised] [--deep] [--objects] [--lent] [--takes] [--places] [--parallel] [--elements] [--twins] [--views] [--turns] [--pointers] [--single]
                                              print the program of a seed
     thread_fuzz.py cases IRONC OUTDIR        the stored cases only
 
@@ -95,6 +95,22 @@ documented verdict as the writing without it; goes with any other flag.
 `strict` that are `ok` without it: a task that writes and then sets a flag
 the starter waits for is followed only when the write stores an integer
 literal, and the checker answers the take as it answers `= null` there.
+
+With `--lent` (#2410, with `--objects`) the object a `var` holds is kept
+in a list or a map of one entry and reached as what `get` lends of it:
+`v.get(0)` of a map or a list, `v.get_unchecked(0)` of a list. The object
+holds a part that is never copied, so the collection lends it where it is
+kept, and a method that changes it changes the collection: the checker
+must answer each access as the access of the `var` it was. The same
+trees, the same races and the same documented verdict as `--objects`;
+a setting of the whole run, as `--takes` is. With `--turns` the `var`
+globals the turns use through functions hold a list of one such object,
+and the book global a map of one, changed the same way. `suite` runs it
+plain, with `--closures`, with `--parallel`, with `--turns` and in a
+default build.
+With `--elements` as well, the lists whose elements the turns of a
+parallel `for` use hold such objects, and each element is reached through
+`get`: the turn's own is `xs.get(q)`.
 
 With `--objects` every `var` of a program holds an object, or an
 interface value, instead of an `Int` (#1829), and is written and read the
@@ -2374,6 +2390,7 @@ def _stem(handles, closures, globals_=False, blocks=False, values=False, deep=Fa
     return ('n' if DEFAULT_BUILD() else '') + \
         ('q' if os.environ.get('THREAD_FUZZ_TURNS') == '1' else '') + ('m' if tm.made() else '') + ('w' if tm.wrapped() else '') + ('l' if tm.started() else '') + \
         ('x' if os.environ.get('THREAD_FUZZ_TAKES') == '1' else '') + \
+        ('e' if tm.lent() else '') + \
         ('s' if os.environ.get('THREAD_FUZZ_PROMISED') == '1' else '') + \
         ('f' if parallel else '') + ('p' if places else '') + ('u' if unfollowed else '') + ('o' if objects else '') + ('d' if deep else '') + ('v' if values else '') + ('b' if blocks else '') + ('g' if globals_ else '') + ('k' if closures else '') + \
         ('h' if handles else 't')
@@ -2505,7 +2522,7 @@ def cases(ironc, outdir, handles=False):
 # `thread_fuzz.py parts` then reports more parts, the count in
 # CMakeLists.txt (IRON_THREAD_FUZZ_PARTS) is raised with it (#2452).
 SUITE_ENV = ('TAKES', 'PROMISED', 'ELEMENTS', 'TWINS', 'VIEWS', 'DEFAULT', 'MADE', 'WRAPPED',
-             'TURNS', 'POINTERS', 'STARTED')
+             'TURNS', 'POINTERS', 'STARTED', 'LENT')
 SUITE = [
     ((), {}, 400, 'plain'),
     ((), {'handles': True}, 400, 'plain'),
@@ -2567,6 +2584,18 @@ SUITE = [
     (('STARTED',), {'objects': True}, 300, 'plain'),
     (('STARTED',), {'parallel': True}, 300, 'plain'),
     (('STARTED', 'WRAPPED'), {'parallel': True}, 300, 'plain'),
+    # #2410: a `var` object held in a list or a map and reached as what
+    # `get` lends of it.
+    (('LENT',), {'objects': True}, 200, 'plain'),
+    (('LENT',), {'closures': True, 'objects': True}, 100, 'plain'),
+    (('LENT',), {'objects': True, 'parallel': True}, 200, 'plain'),
+    (('LENT', 'DEFAULT'), {'objects': True, 'parallel': True}, 300, 'unmarked'),
+    # and a global a turn changes the same way, through functions (#2325)
+    (('LENT', 'TURNS'), {'parallel': True}, 300, 'plain'),
+    (('LENT', 'TURNS', 'DEFAULT'), {'parallel': True}, 300, 'unmarked'),
+    # and the turn's own element of a list that lends its elements
+    (('LENT', 'ELEMENTS'), {'parallel': True}, 300, 'plain'),
+    (('LENT', 'ELEMENTS', 'DEFAULT'), {'parallel': True}, 300, 'unmarked'),
 ]
 # A part of `suite` holds at most this many seeds: about 30 s on an
 # unsanitized Linux build and an estimated 400 s on the sanitized macOS job,
@@ -2669,6 +2698,8 @@ def suite(ironc, outdir, jobs, which):
 def main(argv):
     if '--takes' in argv:
         os.environ['THREAD_FUZZ_TAKES'] = '1'
+    if '--lent' in argv:
+        os.environ['THREAD_FUZZ_LENT'] = '1'
     if '--promised' in argv:
         os.environ['THREAD_FUZZ_PROMISED'] = '1'
     if '--elements' in argv:

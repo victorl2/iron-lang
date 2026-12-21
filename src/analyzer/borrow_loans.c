@@ -70,6 +70,7 @@
 #include "analyzer/borrow_rc.h"
 #include "analyzer/borrow_places.h"
 #include "analyzer/borrow_why.h"
+#include "analyzer/list_ownership.h"
 #include "analyzer/scope.h"
 #include "analyzer/types.h"
 #include "hir/stdlib_origin.h"
@@ -4143,15 +4144,18 @@ static void own_changed_global(Loans *c, const Iron_Node *ident) {
 /* The slot of the parameter whose caller-side storage `e` reaches into:
  * `self.items`, `p.x` for a pointer or `var` parameter. -1 when it is not
  * one; `shared` when the way goes through an `rc` handle or a global. */
-static int root_slot(const Loans *c, const Iron_Node *e, bool *shared) {
+static int root_slot_via(const Loans *c, const Iron_Node *e, bool *shared, bool lent) {
     *shared = false;
     if (e && e->kind == IRON_NODE_UNARY &&
         ((const Iron_UnaryExpr *)e)->op == (Iron_OpKind)IRON_OP_IMPLICIT_ADDRESS)
         e = ((const Iron_UnaryExpr *)e)->operand;
-    while (e && (e->kind == IRON_NODE_FIELD_ACCESS || e->kind == IRON_NODE_INDEX)) {
+    while (e && (e->kind == IRON_NODE_FIELD_ACCESS || e->kind == IRON_NODE_INDEX ||
+                 (lent && iron_ast_get_lends(e)))) {
         const Iron_Node *obj = e->kind == IRON_NODE_FIELD_ACCESS
                                    ? ((const Iron_FieldAccess *)e)->object
-                                   : ((const Iron_IndexExpr *)e)->object;
+                                   : e->kind == IRON_NODE_INDEX
+                                         ? ((const Iron_IndexExpr *)e)->object
+                                         : ((const Iron_MethodCallExpr *)e)->object;
         const Iron_Type *t = obj ? strip(expr_type(obj)) : NULL;
         if (t && (t->kind == IRON_TYPE_RC || t->kind == IRON_TYPE_WEAK_RC)) *shared = true;
         e = obj;
@@ -4164,6 +4168,30 @@ static int root_slot(const Loans *c, const Iron_Node *e, bool *shared) {
     if (c->slot_of_row[row] >= 0) return c->slot_of_row[row];
     if (c->pointee[row] >= 0) return c->param_slot[row];
     return -1;
+}
+
+static int root_slot(const Loans *c, const Iron_Node *e, bool *shared) {
+    return root_slot_via(c, e, shared, false);
+}
+
+/* What `get` lends is a part of its collection (iron_ast_get_lends): a
+ * callee that assigns or changes what it is given through one assigns or
+ * changes the collection, as it does through `xs[i]` (#2410). Only what
+ * the thread rule reads of a summary (`writes`, `changes`, the globals
+ * written) is asked this way; the facts about pointers keep root_slot and
+ * root_of. */
+static int lent_root_slot(const Loans *c, const Iron_Node *e, bool *shared) {
+    return root_slot_via(c, e, shared, true);
+}
+
+static const Iron_Node *lent_root_of(const Iron_Node *e) {
+    while (e) {
+        if (e->kind == IRON_NODE_FIELD_ACCESS) e = ((const Iron_FieldAccess *)e)->object;
+        else if (e->kind == IRON_NODE_INDEX) e = ((const Iron_IndexExpr *)e)->object;
+        else if (iron_ast_get_lends(e)) e = ((const Iron_MethodCallExpr *)e)->object;
+        else break;
+    }
+    return e;
 }
 
 /* A place of interface type handed by reference to a callee whose result,
@@ -4664,13 +4692,13 @@ static void scan_call(Loans *c, Iron_Node *n) {
                 c->own_changed = true;
         /* A method that changes or stores into its receiver, called on a
          * global: the global is written. */
-        if (recv && k.decl->kind == IRON_NODE_METHOD_DECL && is_global_var(c, root_of(recv)) &&
+        if (recv && k.decl->kind == IRON_NODE_METHOD_DECL && is_global_var(c, lent_root_of(recv)) &&
             iron_borrow_summary_writes_slot(k.s, iron_borrow_summary_self_slot(k.s)))
-            own_global(c, root_of(recv), true);
-        if (recv && k.decl->kind == IRON_NODE_METHOD_DECL && is_global_var(c, root_of(recv)) &&
+            own_global(c, lent_root_of(recv), true);
+        if (recv && k.decl->kind == IRON_NODE_METHOD_DECL && is_global_var(c, lent_root_of(recv)) &&
             iron_borrow_summary_self_slot(k.s) >= 0 &&
             iron_borrow_summary_param(k.s, iron_borrow_summary_self_slot(k.s))->changes)
-            own_changed_global(c, root_of(recv));
+            own_changed_global(c, lent_root_of(recv));
     }
     for (int a = IRON_LOAN_RECEIVER; a < argc; a++) {
         const Iron_Node *x = a < 0 ? recv : args[a];
@@ -4708,14 +4736,14 @@ static void scan_call(Loans *c, Iron_Node *n) {
         if (c->infer && p->changes) {
             /* As for `writes` below. */
             bool shared;
-            int to = root_slot(c, x, &shared);
+            int to = lent_root_slot(c, x, &shared);
             if (to >= 0) own_changes(c, to);
             const Iron_Node *g = x;
             if (g->kind == IRON_NODE_UNARY &&
                 ((const Iron_UnaryExpr *)g)->op == (Iron_OpKind)IRON_OP_IMPLICIT_ADDRESS)
                 g = ((const Iron_UnaryExpr *)g)->operand;
-            if (a >= 0 && g != x && g && is_global_var(c, root_of(g)))
-                own_changed_global(c, root_of(g));
+            if (a >= 0 && g != x && g && is_global_var(c, lent_root_of(g)))
+                own_changed_global(c, lent_root_of(g));
         }
         bool flows = p->to_result || p->to_param || p->escapes;
         if (!flows && !p->restructures && !p->resets && !p->writes) continue;
@@ -4740,13 +4768,13 @@ static void scan_call(Loans *c, Iron_Node *n) {
             /* What the callee assigns in its argument, this function
              * assigns in what it was given, or in the global it names. */
             bool shared;
-            int to = root_slot(c, x, &shared);
+            int to = lent_root_slot(c, x, &shared);
             if (to >= 0) own_writes(c, to);
             const Iron_Node *g = x;
             if (g->kind == IRON_NODE_UNARY &&
                 ((const Iron_UnaryExpr *)g)->op == (Iron_OpKind)IRON_OP_IMPLICIT_ADDRESS)
                 g = ((const Iron_UnaryExpr *)g)->operand;
-            if (a >= 0 && g != x && g && is_global_var(c, root_of(g))) own_global(c, root_of(g), true);
+            if (a >= 0 && g != x && g && is_global_var(c, lent_root_of(g))) own_global(c, lent_root_of(g), true);
         }
         if (!c->infer) continue;
         if (p->escapes || p->to_param) c->calls_escaping = true;

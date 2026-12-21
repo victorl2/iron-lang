@@ -1,0 +1,45 @@
+// expect: E0379
+// A worker task and the code that started it both feed bars to the same
+// strategy, looked up by name in a map. The map lends the strategy where
+// it keeps it, so both threads change one value at the same time.
+interface Strategy {
+    func on_bar(close: Int)
+    readonly func signal() -> Int
+}
+
+object Momentum impl Strategy {
+    var last: Int
+    var score: Int
+
+    init() {
+        self.last = 0
+        self.score = 0
+    }
+
+    func on_bar(close: Int) {
+        if close > self.last {
+            self.score += 1
+        }
+        self.last = close
+    }
+
+    readonly func signal() -> Int {
+        return self.score
+    }
+}
+
+func main() {
+    var book = Map[String, Strategy]()
+    book.put("momentum", Momentum())
+    val feed = spawn("feed") {
+        for close in range(100000) {
+            book.get("momentum").on_bar(close)
+        }
+        return 0
+    }
+    for close in range(100000) {
+        book.get("momentum").on_bar(close)
+    }
+    await feed
+    println("signal {book.get("momentum").signal()}")
+}

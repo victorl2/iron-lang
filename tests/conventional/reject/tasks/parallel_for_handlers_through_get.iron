@@ -1,0 +1,29 @@
+// expect: E0208 every build
+// Every turn of a parallel loop runs the same handler, looked up by name
+// in a map. The handler keeps a count, so the turns change one value at
+// the same time.
+interface Handler {
+    func run(n: Int) -> Int
+}
+
+object Counter impl Handler {
+    var total: Int
+
+    init() {
+        self.total = 0
+    }
+
+    func run(n: Int) -> Int {
+        self.total += n
+        return self.total
+    }
+}
+
+func main() {
+    var handlers = Map[String, Handler]()
+    handlers.put("count", Counter())
+    for i in range(1000) parallel {
+        val seen = handlers.get("count").run(i)
+    }
+    println("{handlers.len()}")
+}

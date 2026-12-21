@@ -1,0 +1,51 @@
+// expect: E0380
+// The registry is a global. Its method runs a handler that the map lends
+// where it keeps it, and the handler counts its runs. A task and the code
+// that started it both call the method.
+interface Handler {
+    func run() -> Int
+}
+
+object Counter impl Handler {
+    var runs: Int
+
+    init() {
+        self.runs = 0
+    }
+
+    func run() -> Int {
+        self.runs += 1
+        return self.runs
+    }
+}
+
+object Registry {
+    var handlers: Map[String, Handler]
+
+    init() {
+        self.handlers = Map()
+        self.handlers.put("count", Counter())
+    }
+
+    func dispatch(name: String) -> Int {
+        return self.handlers.get(name).run()
+    }
+}
+
+var registry: Registry = Registry()
+
+func main() {
+    val worker = spawn("worker") {
+        var last = 0
+        for i in range(100000) {
+            last = registry.dispatch("count")
+        }
+        return last
+    }
+    var last = 0
+    for i in range(100000) {
+        last = registry.dispatch("count")
+    }
+    val theirs = await worker
+    println("{last} {theirs}")
+}
