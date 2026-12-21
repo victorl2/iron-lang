@@ -245,6 +245,11 @@ pf_borrow.BorrowGen) that returns the body of `scenario()`:
            written through a writable view of it by a function, under the
            loop over the list the element is in (#2749). See
            area_fixedview.
+  vieworigin a view of a list in an object behind a `shared` handle, read
+           after the list was changed behind a second handle to the object
+           that is the result of a call, a `var` that was assigned, a name
+           bound by a tuple pattern or the parameter of a lambda (#2665).
+           See area_vieworigin.
   viewhandle a view of a list in an object behind a `shared` handle, read
            after the list was changed behind a handle that has no name: one
            read out of a field, an element or the result of a call (#2646).
@@ -6610,6 +6615,124 @@ def area_lentresult(g):
     return b
 
 
+def area_vieworigin(g):
+    """A view of a list in an object behind a `shared` handle, read after
+    the list was changed behind a second handle to the object whose origin
+    is not a `val` copy of the first (#2665).
+
+    One `VOBook` is behind `base`: a `val` of the function (`local`) or a
+    global (`global`). The second handle comes from it by `origin`: the
+    result of a call given where it is used (`result`), a `val` bound to
+    such a result (`bound`), the result of a generic function (`generic`),
+    of a method of another book (`method`), a `var` that was assigned
+    (`var`), a name bound by a tuple pattern (`tuple`), or the parameter of
+    a lambda that is called by name (`lparam`). `side` is where the second
+    handle is used: it is the one the view is held behind (`view`) or the
+    one the change is made through (`chg`). `holder` is what holds the
+    view while the lambda runs: a function that is given the handle
+    (`func`), one that hands it on to that function (`deep`), or the method
+    itself (`method`). `what` is the change: the list is added to (`push`)
+    or replaced (`assign`).
+
+    Every break is accepted by a default build and reads the buffer the
+    list left (the test runs under valgrind, PF_BORROW_MEMCHECK), and is
+    E0377 with the checker. Near misses (`g.safe`), which are exact and
+    accepted in every mode: the change is of another list of the object
+    (`other_field`), behind a handle of another type that comes by the same
+    origin (`other_type`), an element given another value where it sits
+    (`in_place`), or the lambda changes nothing (`reads`)."""
+    g.family = 'elemwrite'
+    origin = g.pick('result', 'bound', 'generic', 'method', 'var', 'tuple', 'lparam')
+    side = g.pick('view', 'chg')
+    holder = g.pick('func', 'func', 'deep', 'method')
+    what = g.pick('push', 'push', 'assign')
+    base = g.pick('local', 'local', 'global')
+    near = g.pick(None, None, None, None, None, 'other_field', 'other_type', 'in_place', 'reads')
+    g.tag('vieworigin', origin, side, holder, what, base, near or 'breaks')
+
+    g.tops.append('func voname(i: Int) -> String {\n'
+                  '    return "name number {i} long enough for the heap"\n}')
+    grow = {'push': 'for k in range(64) {\n            self.items.push(voname(k))\n        }',
+            'assign': 'self.items = [voname(7)]'}[what]
+    g.tops.append(
+        'object VOBook {\n    var items: [String]\n    var notes: [String]\n'
+        '    init() {\n        self.items = [voname(30), voname(31)]\n'
+        '        self.notes = [voname(40)]\n    }\n'
+        '    func flush(f: func() -> Void) {\n        val v = self.items.view()\n        f()\n'
+        '        println(v[0].upper())\n    }\n'
+        f'    func more() {{\n        {grow}\n    }}\n'
+        '    func note() {\n        for k in range(64) {\n            self.notes.push(voname(k))\n'
+        '        }\n    }\n'
+        '    func set_first() {\n        self.items[0] = voname(9)\n    }\n'
+        '    func me(b: shared VOBook) -> shared VOBook {\n        return b\n    }\n'
+        '    func mes(s: shared VOShelf) -> shared VOShelf {\n        return s\n    }\n}')
+    g.tops.append('object VOShelf {\n    var items: [String]\n'
+                  '    init() {\n        self.items = [voname(50)]\n    }\n'
+                  '    func more() {\n        for k in range(64) {\n'
+                  '            self.items.push(voname(k))\n        }\n    }\n}')
+    g.tops.append('func vohold(b: shared VOBook, f: func() -> Void) {\n    b.flush(f)\n}')
+    g.tops.append('func vodeep(b: shared VOBook, f: func() -> Void) {\n    vohold(b, f)\n}')
+    g.tops.append('func vosame(b: shared VOBook) -> shared VOBook {\n    return b\n}')
+    g.tops.append('func vosames(s: shared VOShelf) -> shared VOShelf {\n    return s\n}')
+    g.tops.append('func vopass[T](x: T) -> T {\n    return x\n}')
+    g.tops.append('val vogb: shared VOBook = shared VOBook()')
+
+    b = Body()
+    if base == 'local':
+        b.line('val vob = shared VOBook()')
+        first = 'vob'
+    else:
+        first = 'vogb'
+    b.line('val vos = shared VOShelf()')
+    # the handle of another type takes the place of the second handle when
+    # the near miss is `other_type` and the second handle makes the change
+    shelf = near == 'other_type' and side == 'chg'
+    src, ty, same, me = ('vos', 'VOShelf', 'vosames', 'mes') if shelf else \
+        (first, 'VOBook', 'vosame', 'me')
+    if origin == 'result':
+        second = f'{same}({src})'
+    elif origin == 'bound':
+        b.line(f'val voc = {same}({src})')
+        second = 'voc'
+    elif origin == 'generic':
+        second = f'vopass({src})'
+    elif origin == 'method':
+        b.line('val voo = shared VOBook()')
+        second = f'voo.{me}({src})'
+    elif origin == 'var':
+        b.line(f'var voc = shared {ty}()')
+        b.line(f'voc = {src}')
+        second = 'voc'
+    elif origin == 'tuple':
+        b.line(f'val (voc, von) = ({src}, 1)')
+        b.line('println("{von}")')
+        second = 'voc'
+    else:
+        second = 'vox'
+    recv, target = (second, first) if side == 'view' else (first, second)
+    if near == 'other_type' and side == 'view':
+        target = 'vos'
+    method = {'other_field': 'note', 'in_place': 'set_first'}.get(near, 'more')
+    change = 'println("nothing")' if near == 'reads' else f'{target}.{method}()'
+    lam = f'func() {{\n    {change}\n}}'
+    call = {'func': f'vohold({recv}, {lam})', 'deep': f'vodeep({recv}, {lam})',
+            'method': f'{recv}.flush({lam})'}[holder]
+    if origin == 'lparam':
+        inner = '\n'.join('    ' + x for x in call.split('\n'))
+        b.line(f'val vog = func(vox: shared {ty}) {{\n{inner}\n}}')
+        b.line(f'vog({src})')
+    else:
+        b.line(call)
+    b.line(f'println("{{{first}.items.len()}} {{{first}.notes.len()}} {{vos.items.len()}}")')
+    g.safe = near is not None
+    g.must = False
+    g.expect = 'safe' if g.safe else 'checker'
+    g.view_loop = False
+    g.loop_stops = False
+    g.stale_only = False
+    return b
+
+
 def area_viewwrite(g):
     """A write through a view (#2403, #2404, #2405).
 
@@ -12211,6 +12334,7 @@ OWN['viewcall'] = area_viewcall
 OWN['viewparam'] = area_viewparam
 OWN['fixedview'] = area_fixedview
 OWN['viewnames'] = area_viewnames
+OWN['vieworigin'] = area_vieworigin
 
 
 def choose(g):
