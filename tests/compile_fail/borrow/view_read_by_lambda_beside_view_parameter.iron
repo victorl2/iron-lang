@@ -1,0 +1,14 @@
+-- B3 (#2376): a view read after a change the rule of #2228 did not follow:
+-- a view parameter is given to a function the function was given, beside a lambda.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xs: [String] = [name(1), name(2)]
+func grow() {
+    for i in range(100) { xs.push(name(i)) }
+}
+func show(v: View[String], h: func() -> Void) { h()
+    println(v[0].upper()) }
+func call_it(g: func(View[String], func() -> Void) -> Void, v: View[String]) {
+    g(v, func() { grow() })
+}
+//iron:borrow
+func main() { call_it(show, xs.view()) }

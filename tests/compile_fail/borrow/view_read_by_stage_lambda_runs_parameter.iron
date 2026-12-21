@@ -1,0 +1,21 @@
+-- B3 (#2376): a view read after a change the rule of #2228 did not follow:
+-- the lambda given to a stage of a list runs a function the function around
+-- it was given, while that function holds the view.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xs: [String] = [name(1), name(2)]
+func grow() {
+    for i in range(100) { xs.push(name(i)) }
+}
+//iron:borrow
+func top(f: func() -> Void) {
+    val ns: [Int] = [1, 2]
+    val v = xs.view()
+    val out = ns.map(func(x: Int) -> Int {
+        f()
+        return x
+    })
+    println(v[0].upper())
+    println("{out.len()}")
+}
+//iron:borrow
+func main() { top(grow) }

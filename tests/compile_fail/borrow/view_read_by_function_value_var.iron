@@ -1,0 +1,15 @@
+-- B3 (#2376): a view read after a change the rule of #2228 did not follow:
+-- a function value read out of a `var`.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xs: [String] = [name(1), name(2)]
+func grow() {
+    for i in range(100) { xs.push(name(i)) }
+}
+//iron:borrow
+func go() {
+    var f = grow
+    val v = xs.view()
+    f()
+    println(v[0].upper())
+}
+func main() { go() }

@@ -69,7 +69,8 @@
 #     the list was lent to under another name. A builder is three
 #     numbers: the round keeps nothing of it, and the variable goes on
 #     with the address of the buffer the builder left.
-#     Built without the rule, all twenty read freed memory.
+#     Built without the rule, all twenty-one read freed memory (one of
+#     them over a view made in the header of the loop, #2376).
 #   borrow_accept/for_element_near_misses.iron, for_view_near_misses.iron,
 #   for_route_near_misses.iron, for_route_callee_near_misses.iron,
 #   for_fixed_callee_loop_near_misses.iron, for_unpinned_near_misses.iron,
@@ -195,7 +196,7 @@ done
 [ "${called}" -ge 76 ] || fail "only ${called} fixtures of a change made by a callee"
 [ "${kept}" -ge 58 ] || fail "only ${kept} fixtures whose element the round keeps"
 [ "${stopped}" -eq 10 ] || fail "${stopped} fixtures stopped at the pin, expected 10"
-[ "${unkept}" -eq 41 ] || fail "${unkept} fixtures not kept, expected 41"
+[ "${unkept}" -eq 42 ] || fail "${unkept} fixtures not kept, expected 42"
 
 for near in for_element_near_misses for_view_near_misses for_route_near_misses \
             for_route_callee_near_misses for_fixed_callee_loop_near_misses \

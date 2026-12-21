@@ -1,0 +1,22 @@
+-- B3 (#2376): a view read after a change the rule of #2228 did not follow:
+-- the callee reads the bytes it was given after it ran a function value, and
+-- they are the bytes of a local String that a lambda of the caller captured.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xs: [String] = [name(1), name(2)]
+func grow() {
+    for i in range(100) { xs.push(name(i)) }
+}
+object Hooks {
+    var after: func() -> Void
+    init(f: func() -> Void) { self.after = f }
+}
+func go(b: View[UInt8], h: Hooks) {
+    h.after()
+    println("{b[0]}")
+}
+//iron:borrow
+func main() {
+    var s = name(1)
+    val h = Hooks(func() { s = name(2) })
+    go(s.bytes(), h)
+}

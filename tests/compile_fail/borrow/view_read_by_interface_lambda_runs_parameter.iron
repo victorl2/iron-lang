@@ -1,0 +1,27 @@
+-- B3 (#2376): a view read after a change the rule of #2228 did not follow:
+-- the lambda given to a method called through an interface runs a function
+-- the function around it was given, while that function holds the view.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xs: [String] = [name(1), name(2)]
+func grow() {
+    for i in range(100) { xs.push(name(i)) }
+}
+interface Runner {
+    func go(g: func() -> Void)
+}
+object Rn impl Runner {
+    var n: Int
+    init() { self.n = 0 }
+    func go(g: func() -> Void) { g() }
+}
+//iron:borrow
+func top(var e: Runner, f: func() -> Void) {
+    val v = xs.view()
+    e.go(func() { f() })
+    println(v[0].upper())
+}
+//iron:borrow
+func main() {
+    var r = Rn()
+    top(r, grow)
+}

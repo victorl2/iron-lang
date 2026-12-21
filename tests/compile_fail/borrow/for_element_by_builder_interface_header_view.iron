@@ -1,8 +1,8 @@
--- B3 (#2344), not followed: the loop is over a view of the list, which the
--- rule for what a loop cannot read (#2135) does not hold, and a method
--- called through an interface adds to the builder of an element. The
--- round keeps nothing of a builder, which is three numbers (#2360): the
--- variable goes on with the buffer the builder left.
+-- B3 (#2344, #2376): the loop is over a view of the list made in its
+-- header, which is the loop over the list, and a method called through an
+-- interface adds to the builder of an element. The round keeps nothing of
+-- a builder, which is three numbers (#2360): the variable would go on with
+-- the buffer the builder left. (A known gap of #2344.)
 object Row {
     var sb: StringBuilder
     var n: Int

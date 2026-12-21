@@ -64,6 +64,7 @@
 #include "analyzer/borrow_flow.h"
 #include "analyzer/borrow_stub.h"
 #include "analyzer/generics.h"
+#include "analyzer/intrinsics.h"
 #include "hir/stdlib_origin.h"
 #include "util/strbuf.h"
 #include "analyzer/scope.h"
@@ -857,6 +858,11 @@ typedef struct {
      * this call, whose changes are listed apart. */
     const Iron_Node      *fn_decl;
     bool                  arg_known;
+    /* IRON_OPW_UNKNOWN: a function given by name runs one of its own
+     * parameters, which whoever calls it fills. Every reader takes that
+     * for a function value it knows nothing of; the view rule reads what
+     * is given at the call that fills it (unknown_sink, #2376). */
+    bool                  filled_by_caller;
     /* PARAM: the place is given to a function value, which may replace it
      * whatever the parameter it is given from. */
     bool                  given;
@@ -1015,6 +1021,11 @@ static _Thread_local bool g_view_walk;
  * is followed, or a task has such a variable: only then are the
  * implementations behind an interface signature read one by one. */
 static _Thread_local bool g_loop_walk;
+/* Set while a node is asked whether it runs a function value of an origin
+ * the code does not show (iron_borrow_operand_runs_unknown): the blocks
+ * that may run where the node is written are asked apart, by a reader that
+ * knows which expressions only look into a value. */
+static _Thread_local bool g_no_blocks;
 
 /* The changes of `callee`, as the call `call` makes them here. `only_far`:
  * the callee's parameters are not this call's arguments (a function given
@@ -1077,6 +1088,16 @@ static void callee_changes(const Operands *c, const Iron_BorrowSummaries *table,
                      * a function its body was read where it is written. */
                     const Iron_Node *kept = fn ? held_lambda(fn) : NULL;
                     if (kept && (c || g_lend_walk) && !g_view_walk) lambda_changes(c, table, kept, sink, ctx);
+                } else if (only_far && w->index >= recv && w->index < count) {
+                    Change ch;
+                    memset(&ch, 0, sizeof(ch));
+                    ch.kind = IRON_OPW_UNKNOWN;
+                    ch.at = call;
+                    ch.callee = callee;
+                    ch.cause = w->cause;
+                    ch.impl = g_impl_walk;
+                    ch.filled_by_caller = true;
+                    sink(ctx, &ch);
                 } else
                     emit_unknown(sink, ctx, call, callee, w->cause, NULL);
                 continue;
@@ -1431,7 +1452,7 @@ static void node_changes(const Operands *c, const Iron_BorrowSummaries *table, I
     /* A value that is copied, replaced or dropped runs the `copy` and
      * `drop` blocks of its type and of what it holds: what they change
      * elsewhere is a change made here. */
-    if (is_expression(n) && !function_named(n)) {
+    if (is_expression(n) && !function_named(n) && !g_no_blocks) {
         const Iron_Node **blocks = blocks_of(((const Iron_ExprNode *)n)->resolved_type);
         for (int i = 0; i < (int)arrlen(blocks); i++)
             callee_changes(c, table, n, blocks[i], true, sink, ctx);
@@ -1695,6 +1716,60 @@ bool iron_borrow_operand_may_assign_global(const Iron_BorrowSummaries *table, Ir
     return s.found;
 }
 
+/* ── Does a node run a function value of an origin the code does not show? ─ */
+
+typedef struct {
+    const Iron_Node *decl;
+    bool             found;
+} UnknownSink;
+
+/* Is the function a name stands for shown where it is used: a `val` bound
+ * to a lambda or to a named function, or a parameter of `decl` (the call
+ * that gives it knows what it changes), through `val`s bound to those? */
+static bool function_shown(const Iron_Node *decl, const Iron_Node *d) {
+    for (int guard = 0; d && d->kind == IRON_NODE_VAL_DECL && guard < 64; guard++) {
+        const Iron_ValDecl *vd = (const Iron_ValDecl *)d;
+        if (vd->is_global || vd->binding_count > 0 || !vd->init) return false;
+        if (vd->init->kind == IRON_NODE_LAMBDA) return true;
+        if (vd->init->kind != IRON_NODE_IDENT) return false;
+        const Iron_Symbol *sym = ((const Iron_Ident *)vd->init)->resolved_sym;
+        d = sym ? sym->decl_node : NULL;
+        if (d && d->kind == IRON_NODE_FUNC_DECL) return sym->sym_kind == IRON_SYM_FUNCTION;
+    }
+    if (!d || d->kind != IRON_NODE_PARAM || !decl) return false;
+    Iron_Node **params;
+    int count, recv;
+    decl_params(decl, &params, &count, &recv);
+    for (int i = 0; i < count; i++)
+        if (params[i] == d) return true;
+    return false;
+}
+
+static void unknown_sink(void *ctx, const Change *ch) {
+    UnknownSink *s = ctx;
+    if (ch->kind != IRON_OPW_UNKNOWN || ch->arg_known || ch->filled_by_caller) return;
+    if (ch->fn_decl && function_shown(s->decl, ch->fn_decl)) return;
+    s->found = true;
+}
+
+bool iron_borrow_operand_runs_unknown(const Iron_BorrowSummaries *table, const Iron_Node *decl,
+                                      Iron_Node *n) {
+    if (!n || (n->kind != IRON_NODE_ASSIGN && !is_expression(n))) return false;
+    UnknownSink s = { decl, false };
+    g_no_blocks = true;
+    node_changes(NULL, table, n, unknown_sink, &s);
+    g_no_blocks = false;
+    return s.found;
+}
+
+bool iron_borrow_operand_function_runs_unknown(const Iron_BorrowSummaries *table,
+                                               const Iron_Node *fn) {
+    if (!fn) return false;
+    UnknownSink s = { NULL, false };
+    callee_changes(NULL, table, fn, fn, true, unknown_sink, &s);
+    return s.found;
+}
+
 static void param_blocks(const Iron_Node *decl, const Iron_Node ***out) {
     Iron_Node **params;
     int count, recv;
@@ -1777,6 +1852,14 @@ static const Iron_InterfaceDecl *signature_interface(const Iron_Node *sig) {
 
 static void implementations_find(const Iron_BorrowSummaries *table, const Iron_Node *sig,
                                  const Iron_Node ***out);
+const char *iron_borrow_operand_signature_interface(const Iron_Node *decl) {
+    if (!iron_borrow_operand_is_signature(decl)) return NULL;
+    ptrdiff_t at = hmgeti(g_signatures, decl);
+    if (at < 0) return NULL;
+    const Iron_InterfaceDecl *id = g_signatures[at].value;
+    return id ? id->name : NULL;
+}
+
 void iron_borrow_operand_implementations(const Iron_BorrowSummaries *table, const Iron_Node *sig,
                                          const Iron_Node ***out) {
     if (!iron_borrow_structural_program() || !iron_borrow_operand_is_signature(sig)) return;
@@ -4605,12 +4688,41 @@ static bool in_map_copy(const Iron_Node *e) {
     return false;
 }
 
+/* The list a loop reads when its iterable is a view of a growable list
+ * made in the loop header (`xs.view()`, `xs.view_mut()`,
+ * `xs.view_mut().as_view()`): such a loop is compiled as the loop over the
+ * list (#2357, for_view_list in hir_to_lir.c), so its variable is the
+ * element as the variable of that loop is. NULL for any other iterable. */
+static const Iron_Node *header_view_list(const Iron_Node *e) {
+    const Iron_Type *vt = is_expression(e) ? ((const Iron_ExprNode *)e)->resolved_type : NULL;
+    if (!vt || vt->kind != IRON_TYPE_VIEW) return NULL;
+    for (int depth = 0; depth < 8 && e && e->kind == IRON_NODE_METHOD_CALL &&
+                        ((const Iron_MethodCallExpr *)e)->intrinsic == IRON_INTR_VIEW_AS_READ &&
+                        ((const Iron_MethodCallExpr *)e)->arg_count == 0; depth++)
+        e = ((const Iron_MethodCallExpr *)e)->object;
+    if (!e || e->kind != IRON_NODE_METHOD_CALL) return NULL;
+    const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)e;
+    if (mc->arg_count != 0 || !is_expression(mc->object) ||
+        (mc->intrinsic != IRON_INTR_LIST_VIEW && mc->intrinsic != IRON_INTR_LIST_VIEW_MUT))
+        return NULL;
+    const Iron_Type *lt = ((const Iron_ExprNode *)mc->object)->resolved_type;
+    if (!lt || lt->kind != IRON_TYPE_ARRAY || lt->array.size >= 0 || lt->array.is_bounded ||
+        !lt->array.elem || lt->array.elem->kind == IRON_TYPE_INTERFACE ||
+        !iron_type_equals(vt->view.elem, lt->array.elem))
+        return NULL;
+    return mc->object;
+}
+
 static void note_loop(Operands *c, const Iron_Node *n) {
-    const Iron_ForStmt *fs = (const Iron_ForStmt *)n;
-    if (!fs->var_name || fs->var_name2 || !fs->body || fs->is_parallel ||
-        !is_expression(fs->iterable))
+    const Iron_ForStmt *loop = (const Iron_ForStmt *)n;
+    if (!loop->var_name || loop->var_name2 || !loop->body || loop->is_parallel ||
+        !is_expression(loop->iterable))
         return;
-    const Iron_Type *t = strip_null(((const Iron_ExprNode *)fs->iterable)->resolved_type);
+    /* The loop over a view of a list made in its header is the loop over
+     * the list. */
+    const Iron_Node *of_view = header_view_list(loop->iterable);
+    const Iron_Node *iterable = of_view ? of_view : loop->iterable;
+    const Iron_Type *t = strip_null(((const Iron_ExprNode *)iterable)->resolved_type);
     const Iron_Type *items = shared_list_items(t);
     const Iron_Type *lt = items ? strip_null(items) : t;
     if (!lt || lt->kind != IRON_TYPE_ARRAY ||
@@ -4620,7 +4732,7 @@ static void note_loop(Operands *c, const Iron_Node *n) {
     memset(&m, 0, sizeof(m));
     scan(c);
     Path *p = &m.hold.path;
-    if (!path_of(c, c->summaries, fs->iterable, p) || (!p->root && !p->self && p->depth == 0))
+    if (!path_of(c, c->summaries, iterable, p) || (!p->root && !p->self && p->depth == 0))
         return;
     /* A list of the variable of a loop that is held here (`for s in
      * g.names` in `for g in gs`): the list is in the element `g` is, and
@@ -4642,19 +4754,19 @@ static void note_loop(Operands *c, const Iron_Node *n) {
     extend(p, NULL, true, lt->array.elem);
     if (p->cut) return;
     m.match = n;
-    m.hold.expr = fs->iterable;
+    m.hold.expr = iterable;
     m.hold.how = HELD_VALUE;
     /* An array of fixed size and a bounded vector have no pin: a change
      * that names one, or a place around it, ends every element unless it
      * only adds to a list (steps_meet). */
     m.hold.round_min = outer ? outer->hold.round_min : p->depth;
-    bool own_copy = in_map_copy(fs->iterable);
+    bool own_copy = in_map_copy(iterable);
     m.hold.round_unpinned = outer ? outer->hold.round_unpinned : lt->array.size >= 0 && !own_copy;
     m.hold.round_copied = lt->array.size >= 0 && !own_copy;
     m.hold.round = true;
     m.list_steps = -1;
     m.loop = true;
-    add_view(c, n, fs->var_name, (int)arrlen(c->matches), true, false);
+    add_view(c, n, loop->var_name, (int)arrlen(c->matches), true, false);
     arrput(c->matches, m);
 }
 

@@ -1,0 +1,15 @@
+-- B3 (#2376): a view read after a change the rule of #2228 did not follow:
+-- the view is live across a call of a function the function was given, which is given a function by name.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xs: [String] = [name(1), name(2)]
+func grow() {
+    for i in range(100) { xs.push(name(i)) }
+}
+func run(f: func() -> Void) { f() }
+//iron:borrow
+func call_it(g: func(func() -> Void) -> Void) {
+    val v = xs.view()
+    g(grow)
+    println(v[0].upper())
+}
+func main() { call_it(run) }

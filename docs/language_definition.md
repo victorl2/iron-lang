@@ -5911,7 +5911,47 @@ parameter or its receiver, after it changed a global, another `var`
 parameter or its receiver is accepted by itself: the call that makes the
 two one place is `E0377`. So is the call that gives a function or a
 closure that changes the source to a function that runs it and reads the
-view afterwards.
+view afterwards<!-- unreleased -->, or that gives it beside the view to a function value<!-- /unreleased -->.
+
+<!-- unreleased -->
+A method called through an interface counts for what any type that
+implements it changes.
+
+A function value whose function the code cannot see where it runs (one
+read from a field, a list element, a `var` or a global, the result of a
+call, a parameter of a lambda, or a parameter that a closure kept for
+later hands on) may change whatever such a function can reach: a global,
+what is behind a `shared` handle, and a local that a closure captured. A
+view of one of those that is read after such a value ran is `E0377`. A
+function that holds a view of a list behind its receiver or a `var`
+parameter while it runs one is accepted by itself, and the call that
+gives it one of those places is `E0377`. A view of a local that nothing
+else refers to is not affected, and neither is a function that is named
+where it is given or a lambda written there: those are read for what they
+change. A loop over a view made in the loop header is the loop over the
+list (above) and follows the rule for loops: the list's run-time check
+stops it.
+
+<!-- doctest-expect-error: E0377 -->
+```iron
+var quotes: [String] = ["bid 101.25 for 300 shares", "ask 101.50 for 200 shares"]
+
+object Feed {
+    var on_quote: func() -> Void
+    init() {
+        self.on_quote = func() {}
+    }
+}
+
+//iron:borrow
+func main() {
+    val feed = Feed()
+    val seen = quotes.view()
+    feed.on_quote()
+    println(seen[0])
+}
+```
+<!-- /unreleased -->
 
 <!-- doctest-expect-error: E0377 -->
 ```iron
@@ -8068,6 +8108,14 @@ body. It is not a proof about the program, for these reasons:
     the program is accepted, and the compiled code keeps the loop
     variable for the round (6.9.7, "The loop variable kept in compiled
     code"): it reads no freed memory.
+    <!-- unreleased -->
+    A view that is read after such a value ran is `E0377` when it is a
+    view of a global, of something behind a `shared` handle or of a local
+    that a closure captured (6.9.7); not followed for a view: a `shared`
+    handle that a callee reads out of a field of what it was given, and a
+    function value whose function holds a view while it runs a function
+    it is given.
+    <!-- /unreleased -->
     A task may call one only when its type
     is `threadsafe func`, which is checked where the value is made for
     what the function does (6.9.8).

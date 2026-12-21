@@ -1,8 +1,9 @@
--- B3 (#2228), not followed: `call_it` gives the view to the function it was
--- given, together with a function it names itself. What `show` does with the
--- view depends on that second function, which the caller of `call_it` does
--- not see and `call_it` does not compare. Accepted, and the view is read in
--- the buffer the list left.
+-- B3 (#2376): a view read after a change the rule of #2228 did not follow:
+-- `call_it` gives the view to the function it was given, together with a
+-- function it names itself. A function value has no body to read where it
+-- is called, so the view is taken to be read after the function given
+-- beside it ran, and `call_it` answers for that to the call that gives it a
+-- view of the list.
 func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 var xs: [String] = [name(1), name(2)]
 var ys: [String] = [name(3), name(4)]

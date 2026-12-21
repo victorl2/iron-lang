@@ -1,0 +1,1 @@
+error[E0377]: cannot call `Step.each` here: it runs a function value, which may change `xs`, while a view of `xs` that it holds is in use

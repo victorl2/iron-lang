@@ -1,0 +1,16 @@
+-- B3 (#2376): a view read after a change the rule of #2228 did not follow:
+-- the view is given to a function value read out of a field.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xs: [String] = [name(1), name(2)]
+func grow() {
+    for i in range(100) { xs.push(name(i)) }
+}
+object Hooks {
+    var cb: func(View[String]) -> Void
+    init(f: func(View[String]) -> Void) { self.cb = f }
+}
+func show(v: View[String]) { grow()
+    println(v[0].upper()) }
+//iron:borrow
+func go(h: Hooks) { h.cb(xs.view()) }
+func main() { go(Hooks(show)) }

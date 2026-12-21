@@ -94,6 +94,25 @@ void iron_borrow_operand_write_visit(const Iron_BorrowSummaries *table, const Ir
 bool iron_borrow_operand_may_assign_global(const Iron_BorrowSummaries *table, Iron_Node *n,
                                            const Iron_Node *global);
 
+/* Does the node `n` of the body of `decl` (itself, not the nodes under it)
+ * run a function value of an origin the code does not show: one read out
+ * of a field, an element, a `var` or a global, by the node or by what it
+ * calls? (A `drop` or `copy` block that may run there is asked with
+ * iron_borrow_operand_function_runs_unknown.) Not a lambda
+ * written at the call or bound to a `val`, a function named there, or a
+ * function `decl` was given (the call that gives it knows what it
+ * changes). What such a function changes is not known where it runs
+ * (IRON_OPW_UNKNOWN). */
+bool iron_borrow_operand_runs_unknown(const Iron_BorrowSummaries *table, const Iron_Node *decl,
+                                      Iron_Node *n);
+
+/* The same for a function that is run by code which is not read (a
+ * function given by name to a function value): does it run such a function
+ * value, by itself, through what it calls, or as one of its own
+ * parameters, which that code fills? */
+bool iron_borrow_operand_function_runs_unknown(const Iron_BorrowSummaries *table,
+                                               const Iron_Node *fn);
+
 /* What a declaration without an Iron body changes, from its summary; for
  * the signature of an interface method, what its implementations change. */
 void iron_borrow_operand_write_summary(const Iron_BorrowSummaries *table, const Iron_Node *decl,
@@ -147,6 +166,9 @@ bool iron_borrow_operand_some_block(bool (*is_one)(const Iron_Node *block, void 
 void iron_borrow_operand_forget(void);
 /* A method signature of an interface, with or without a default body. */
 bool iron_borrow_operand_is_signature(const Iron_Node *decl);
+/* The name of the interface `decl` is a method signature of; NULL for any
+ * other declaration. */
+const char *iron_borrow_operand_signature_interface(const Iron_Node *decl);
 void iron_borrow_operand_implementations(const Iron_BorrowSummaries *table, const Iron_Node *sig,
                                          const Iron_Node ***out);
 
