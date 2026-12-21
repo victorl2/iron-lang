@@ -1,0 +1,29 @@
+// expect: E0369 every build
+// A report picks the window to print with a function value that is given
+// the windows of two lists and returns one of them. The caller cannot
+// know which list the result borrows, so nothing held the pending list
+// while more lines were read into it, and the print read its old storage
+// (#2640). A named function with this signature was already the error; a
+// lambda is held to the same rule.
+func line(i: Int) -> String {
+    return "line number {i} of the input, long enough for the heap"
+}
+
+var done: [String] = [line(1), line(2)]
+var pending: [String] = [line(3), line(4)]
+
+func read_more() {
+    for i in range(100) {
+        pending.push(line(i))
+    }
+}
+
+func main() {
+    val latest = func(a: View[String], b: View[String]) -> View[String] {
+        if b.len() > 0 { return b }
+        return a
+    }
+    val window = latest(done.view(), pending.view())
+    read_more()
+    println(window[0].upper())
+}

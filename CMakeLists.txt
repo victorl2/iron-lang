@@ -4214,6 +4214,23 @@ if(Python3_EXECUTABLE)
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             ENVIRONMENT "PF_BORROW_AREAS=viewenum;PF_BORROW_MEMCHECK=1")
     endif()
+    # A lambda is held to the view rules of a signature (#2640): a view in
+    # its parameter or result type, a returned view with two sources, of a
+    # local, or borrowed from the function around it (alone or joined
+    # with the parameter) are E0369 on every build, wherever the lambda is
+    # written, and the near misses (a slice of the one parameter, two
+    # views read, the bytes of a literal, a borrowed view only read, a
+    # `var` that holds the parameter where it is returned) are accepted in
+    # every mode and run clean under valgrind. Seeds of their own.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME prog_fuzz_borrow_viewlambda
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+                borrow $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_viewlambda 1 300 -j4
+                --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_viewlambda_runtime)
+        set_tests_properties(prog_fuzz_borrow_viewlambda PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            ENVIRONMENT "PF_BORROW_AREAS=viewlambda;PF_BORROW_MEMCHECK=1")
+    endif()
     # An interface value lent by value to an operation that runs code which
     # replaces the place it was read from (#2023): an argument, a receiver,
     # an optional, from a local a closure shares, a global, a field behind

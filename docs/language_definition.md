@@ -919,7 +919,9 @@ the declaration of an enum with such a payload is the error, as a field
 of that type is, and so is a value of a generic enum whose type argument
 is a view.<!-- /unreleased --> A function may return a view only when
 it has exactly one view, String or list parameter, and the result comes from
-that parameter. While a view is live, its source cannot be reassigned,
+that parameter.<!-- unreleased --> A lambda is held to these rules as a named function is,
+wherever it is written, the initializer of a global included: a call
+through a function value gives its result the same source.<!-- /unreleased --> While a view is live, its source cannot be reassigned,
 resized, taken, passed to a `var` parameter or mutated directly (`E0370`);
 writes go through `ViewMut`. A view borrows its source until its last use
 in execution order. A change is allowed on a branch that never reaches a

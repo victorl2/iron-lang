@@ -1,0 +1,80 @@
+// A lambda that returns a view returns one that comes from its one view,
+// String or list parameter (#2640), as a named function does: a view of a
+// local of the lambda, of a global or of nothing at all is E0369 on every
+// build, and so is a view the lambda borrows from the function around it
+// (a lambda written as an argument may): the caller holds the result as a
+// view of the argument.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var ys: [String] = [name(1), name(2)]
+
+func whole(p: View[String]) -> View[String] { return p }
+
+func show(f: func(View[String]) -> View[String]) {
+    val v = f(ys.view())
+    println(v[0].upper())
+}
+
+func borrowed() {
+    val zs = [name(5), name(6)]
+    val pv = zs.view()
+    show(func(q) { return pv }) // E0369
+    show(func(q) {
+        val r = pv.slice(0, 1)
+        return r // E0369
+    })
+    show(func(q) {
+        if q.len() > 5 { return pv.slice(0, 1) } // E0369
+        return q
+    })
+    show(func(q) {
+        var r = q
+        if q.len() > 1 { r = pv }
+        return r // E0369
+    })
+    show(func(q) {
+        var r = pv
+        for i in range(q.len()) { r = q }
+        return r // E0369
+    })
+    show(func(q) {
+        var r = q
+        r = pv
+        r = q.slice(0, 1)
+        return r
+    })
+}
+
+func main() {
+    borrowed()
+    val local = func(p: View[String]) -> View[String] {
+        val zs = [name(5), name(6)]
+        return zs.view() // E0369
+    }
+    println(local(ys.view())[0].upper())
+
+    val helper = func(p: View[String]) -> View[String] {
+        val zs = [name(5), name(6)]
+        return whole(zs.view()) // E0369
+    }
+    println(helper(ys.view())[0].upper())
+
+    val text = func(s: String) -> Bytes {
+        val t = name(7)
+        return t.bytes() // E0369
+    }
+    val a = name(8)
+    println("{text(a)[0]}")
+
+    val either = func(p: View[String], other: Bool) -> View[String] {
+        val zs = [name(5), name(6)]
+        if other { return zs.view().slice(0, 1) } // E0369
+        return p.slice(0, 1)
+    }
+    println(either(ys.view(), true)[0].upper())
+
+    val none = func(n: Int) -> View[String] { // E0369
+        val zs = [name(n), name(6)]
+        return zs.view()
+    }
+    println(none(1)[0].upper())
+}
