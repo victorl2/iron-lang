@@ -1,0 +1,42 @@
+-- #2360: the element owns a box, and a function value run in the round
+-- replaces the element. The checker does not follow the function value,
+-- so the program is accepted in every mode. A box is never copied: the
+-- round keeps what the element owns, the String by a count and the cell
+-- of the box by a pin, so the replacement stops the program with the
+-- pin's panic instead of leaving the loop variable naming a freed cell.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Sample { val a: Int }
+//iron:noborrow
+func peek(b: Box[Sample]) -> Int { return b.unwrap().a }
+object Crate {
+    var b: Box[Sample]
+    var note: String
+    init(i: Int) {
+        self.b = Box(Sample(i))
+        self.note = name(i)
+    }
+}
+object Store {
+    var xs: [Crate]
+    var hook: func() -> Void
+    init() {
+        self.xs = [Crate(1), Crate(2)]
+        self.hook = func() {}
+    }
+    func show() {
+        for x in self.xs {
+            println("{x.note.upper()}")
+            self.hook()
+            println("{peek(x.b)}")
+        }
+    }
+}
+var store = Store()
+func redo() {
+    store.xs[0] = Crate(5)
+}
+func main() {
+    store.show()
+    store.hook = redo
+    store.show()
+}

@@ -1,0 +1,41 @@
+-- #2360, its first program: the element holds a box and owns a list, and
+-- a function value run in the round replaces the element. Accepted in
+-- every mode. The round keeps what the element owns, so the replacement
+-- stops the program with the pin's panic; before, the element was given
+-- no keep because of the box and the loop variable read the freed buffer
+-- of the list.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Holder {
+    var b: Box[Int]
+    var tags: [String]
+    var note: String
+    init(i: Int) {
+        self.b = Box(i)
+        self.tags = [name(i), name(i + 1)]
+        self.note = name(i + 1)
+    }
+}
+object Store {
+    var xs: [Holder]
+    var hook: func(Int) -> Void
+    init() {
+        self.xs = [Holder(0), Holder(1)]
+        self.hook = func(i: Int) {}
+    }
+    func run() {
+        var i = 0
+        for x in self.xs {
+            self.hook(i)
+            println("{x.tags[0]} {x.note}")
+            i = i + 1
+        }
+    }
+}
+var store = Store()
+func change(i: Int) {
+    store.xs[i] = Holder(i + 10)
+}
+func main() {
+    store.hook = change
+    store.run()
+}

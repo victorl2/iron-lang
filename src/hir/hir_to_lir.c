@@ -1306,8 +1306,11 @@ static void release_owned_temps(HIR_to_LIR_Ctx *ctx, TempOwned **temps,
  *     no block of the program runs. A change that only releases counted
  *     parts goes on; one that frees or moves a buffer the operation may
  *     read stops the program with the pin's panic, as for a list.
- * A value that holds a lock, a channel or a file (iron_type_nocopy_part,
- * iron_type_lent_part) is not kept.
+ * A value with a part that is never copied (iron_type_nocopy_part,
+ * iron_type_lent_part: a `Box`, a `nocopy` object, a lock, a channel, a
+ * file) is not kept: it is lent where it lies. The variable of a `for`
+ * loop is the bytes of such a value and is kept for the round all the
+ * same (round_keeps_nocopy).
  *
  * When it is not needed, each a fact of the source alone:
  *   - no later operand runs code (operand_scan: no call, no construction,
@@ -2477,6 +2480,9 @@ static int round_parts_held_by_place(HIR_to_LIR_Ctx *ctx, const Iron_Type *t, in
  *     (borrow_accept/for_element_near_misses.iron reads through such a
  *     buffer), and what it prints would depend on whether the round
  *     happens to run other code that keeps it.
+ *     A value with a part that is never copied (a `Box`, a `nocopy`
+ *     object, an interface value with such an implementor) is kept the
+ *     same way, the cell of a box pinned like a buffer (#2360).
  * The keep is the same in a build with the borrow checker and in one
  * without: the checker does not follow a function value read out of
  * storage, so it proves nothing about such a round.
@@ -2492,11 +2498,10 @@ static int round_parts_held_by_place(HIR_to_LIR_Ctx *ctx, const Iron_Type *t, in
  * Not kept: the variable of a loop over a temporary, which the loop owns;
  * over an array of fixed size or a bounded vector, which the loop reads
  * out of a copy of its own that does not yet own what it copied (#2136);
- * a value that owns nothing; and what an operand lent by value is not kept
- * for either (operand_hold_kind): a value that holds a lock, a channel or
- * a file, and an interface value kept in the column of its implementor,
- * which has no one address to hold (#2033; the loop holds it itself,
- * #2218).
+ * a value that owns nothing; a value that holds a lock, a channel or a
+ * file in its own bytes (round_keeps_nocopy, #2381); and an interface
+ * value kept in the column of its implementor, which has no one address
+ * to hold (#2033; the loop holds it itself, #2218).
  *
  * A value kept by what it owns that holds, in its own bytes, an interface
  * value or an enum whose copy makes another value has the places of those
@@ -2504,6 +2509,18 @@ static int round_parts_held_by_place(HIR_to_LIR_Ctx *ctx, const Iron_Type *t, in
  * is parked until the round ends. Without that, a call or an arm in the
  * round that holds such a place would free the parked value when it ends,
  * under the round's pins on the buffers and cells of that same value. */
+/* A value hold_kind gives no keep because a part of it is never copied (a
+ * `Box`, a `nocopy` object, an interface value with such an implementor),
+ * that owns something, and all of whose parts the keep by what a value
+ * owns reaches: it holds no lock, channel or file in its own bytes. */
+static bool round_keeps_nocopy(HIR_to_LIR_Ctx *ctx, Iron_Type *t) {
+    const Iron_Type *v = t && t->kind == IRON_TYPE_NULLABLE ? t->nullable.inner : t;
+    if (!v || v->kind == IRON_TYPE_INTERFACE || v->kind == IRON_TYPE_PTR || v->kind == IRON_TYPE_VIEW)
+        return false;
+    if (!iron_type_lent_part(t) && !iron_type_nocopy_part(t)) return false;
+    return !iron_type_resource_part(t) && type_needs_drop(t, ctx->program);
+}
+
 static void keep_for_round(HIR_to_LIR_Ctx *ctx, IronHIR_VarId vid, IronLIR_ValueId var_alloca,
                            IronLIR_ValueId elem_val, Iron_Type *t, IronLIR_ValueId list_val,
                            const Iron_Type *lt, IronLIR_ValueId index_val, bool list_pinned,
@@ -2554,6 +2571,14 @@ static void keep_for_round(HIR_to_LIR_Ctx *ctx, IronHIR_VarId vid, IronLIR_Value
         kind = t->kind != IRON_TYPE_ENUM ? HOLD_NONE
              : type_is_lent_kind(t) ? HOLD_LENT
              : type_needs_copy_fixup(t, ctx->program) ? HOLD_COPY : HOLD_NONE;
+    /* An operand with a part that is never copied is lent where it lies
+     * and has no keep (hold_kind). The variable of a loop is the bytes of
+     * such an element all the same, so the round keeps what it owns: the
+     * cell of a `Box` is pinned, and a `nocopy` object is walked like any
+     * other, as is every implementor of an interface value. Only a lock,
+     * a channel or a file is neither retained nor pinned by that walk,
+     * and a value that holds one in its own bytes stays unkept (#2360). */
+    if (kind == HOLD_NONE && round_keeps_nocopy(ctx, t)) kind = HOLD_LENT;
     if (kind == HOLD_NONE) return;
     /* A copy that would run a `copy` block, or whose drop would run a
      * `drop` block, is not made: what the value owns is kept (#2027). */

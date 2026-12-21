@@ -92,17 +92,24 @@
 #       or an enum whose copy makes another value, and for an element that
 #       is such an enum (#2326): replaced as a whole, part by part, in a
 #       call that was lent the part and in an arm that matched it.
+#   borrow_accept/for_round_nocopy_parts.iron   the same for an element
+#       with a part that is never copied (#2360): a `nocopy` object, also
+#       one with a `drop` block, a box beside the part that is replaced,
+#       an interface value one of whose implementors holds a box, an enum
+#       with a `nocopy` payload.
 #   borrow_for_element_stops/*.iron   the same where the element is or owns a
 #       list and the variable, a view bound from it or a pointer into it
-#       is read after the change: accepted in the three modes (in the
-#       default mode only where the fixture says so), and stopped by the
-#       pin's panic with no invalid read.
+#       is read after the change, or the element is or owns a box
+#       (#2360): accepted in the three modes (in the default mode only
+#       where the fixture says so), and stopped by the pin's panic with
+#       no invalid read.
 #   borrow_for_element_gaps/*.iron   what the rule does not follow (a
 #       view kept in a `var`, a view bound to a `val` or a slice, an
 #       element that holds an interface value or is an enum whose
 #       payload has a `drop` block, #2326; an element that holds a
 #       StringBuilder changed by a function value read out of a field,
-#       #2344):
+#       #2344; an element that holds a lock, which the keep leaves out,
+#       #2381):
 #       accepted with strict. Those named in `kept_gaps` run clean,
 #       because the round keeps the element; the others read freed
 #       memory. When one comes to be rejected this fails: move the
@@ -195,7 +202,7 @@ for near in for_element_near_misses for_view_near_misses for_route_near_misses \
             for_route_callee_near_misses for_fixed_callee_loop_near_misses \
             for_unpinned_near_misses for_round_keep function_value_field_list \
             for_round_ends_early builder_near_misses builder_lent_near_misses \
-            for_round_held_parts; do
+            for_round_held_parts for_round_nocopy_parts; do
     f="${TESTS}/integration/borrow_accept/${near}.iron"
     [ -f "${f}" ] || fail "missing fixture: ${f}"
     for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
