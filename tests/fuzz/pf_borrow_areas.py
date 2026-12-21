@@ -4171,10 +4171,12 @@ def area_builder(g):
     # the element is guarded (#2382): a builder in it that is given another
     # value, and an element that is replaced, stop the program before the
     # buffer is given back. The break is rejected with the checker all the
-    # same. An array of fixed size and a bounded vector have no such guard
-    # (#2398), and a builder that is added to or finished releases nothing
-    # the guard sees.
-    g.guard_stops = (shape == 'loop' and place in ('list', 'nested', 'builders') and
+    # same. A loop over an array of fixed size or a bounded vector guards
+    # every element it has not finished reading in the same way (#2398).
+    # A builder that is added to or finished releases nothing the guard
+    # sees.
+    g.guard_stops = (shape == 'loop' and
+                     place in ('list', 'nested', 'builders', 'fixed', 'bounded') and
                      change in ('assign', 'elem') and via != 'stmt' and not g.safe)
     return b
 
