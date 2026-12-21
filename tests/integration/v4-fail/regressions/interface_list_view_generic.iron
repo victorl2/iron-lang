@@ -1,0 +1,26 @@
+-- @expected-error: E0220
+-- As interface_list_view (#2203): the view is taken in a generic function
+-- and the list of interface values reaches it as the type argument. The
+-- rule is applied to each instantiation, so this call is rejected too.
+interface Shape {
+    readonly func area() -> Int
+}
+object Circle impl Shape {
+    val r: Int
+    readonly func area() -> Int { return self.r }
+}
+object Square impl Shape {
+    val s: Int
+    readonly func area() -> Int { return self.s }
+}
+func total[T](xs: [T]) -> Int {
+    var n = 0
+    for x in xs.view() {
+        n = n + 1
+    }
+    return n
+}
+func main() {
+    val xs: [Shape] = [Circle(3), Square(4)]
+    println("{total(xs)}")
+}

@@ -1,0 +1,52 @@
+-- A growable list of interface values has no view (#2203, E0220), but a
+-- fixed array, a bounded vector and a list of optional interface values
+-- hold whole values and keep their views: iterated, and the first two lent
+-- to a View parameter. This pins that the rule stays on growable lists.
+interface Shape {
+    readonly func area() -> Int
+}
+object Circle impl Shape {
+    val r: Int
+    readonly func area() -> Int { return self.r }
+}
+object Square impl Shape {
+    val s: Int
+    readonly func area() -> Int { return self.s }
+}
+func total(v: View[Shape]) -> Int {
+    var n = 0
+    for x in v {
+        n = n + x.area()
+    }
+    return n
+}
+func main() {
+    val fa: [Shape; 2] = [Circle(3), Square(4)]
+    var line = ""
+    var sep = ""
+    for x in fa.view() {
+        line = line + sep + "{x.area()}"
+        sep = " "
+    }
+    println(line)
+    val bv: [Shape; <=4] = [Circle(3), Square(4)]
+    line = ""
+    sep = ""
+    for x in bv.view() {
+        line = line + sep + "{x.area()}"
+        sep = " "
+    }
+    println(line)
+    val os: [Shape?] = [Circle(3), Square(4)]
+    line = ""
+    sep = ""
+    for x in os.view() {
+        if x != null {
+            line = line + sep + "{x.area()}"
+            sep = " "
+        }
+    }
+    println(line)
+    val one: [Shape; <=4] = [Circle(5)]
+    println("{total(fa)} {total(one)}")
+}
