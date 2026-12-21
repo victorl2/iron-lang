@@ -1,0 +1,69 @@
+// Function values over views (#2640): a lambda that returns a view returns
+// a part of its one view, String or list parameter, as a named function
+// does, so the caller knows what the result borrows. Lambdas that only
+// read the views they are given have no such limit.
+func line(i: Int) -> String {
+    return "line number {i} of the input, long enough for the heap"
+}
+
+func head_of(v: View[String]) -> View[String] {
+    return v.slice(0, 1)
+}
+
+val tail = func(v: View[String]) -> View[String] {
+    return v.slice(v.len() - 1, v.len())
+}
+
+val total_len = func(a: View[String], b: View[String]) -> Int {
+    var n = 0
+    for s in a { n += s.len() }
+    for s in b { n += s.len() }
+    return n
+}
+
+func apply(f: func(View[String]) -> View[String], xs: [String]) -> String {
+    val v = f(xs.view())
+    return v[0]
+}
+
+func main() {
+    var lines: [String] = [line(1), line(2), line(3)]
+    val other: [String] = [line(7)]
+
+    val middle = func(v: View[String]) -> View[String] {
+        if v.len() < 3 { return v }
+        return v.slice(1, v.len() - 1)
+    }
+    val prefix = func(s: String, n: Int) -> Bytes {
+        return s.bytes().slice(0, n)
+    }
+    val first_of = func(xs: [String], skip: Int) -> View[String] {
+        return xs.view().slice(skip, skip + 1)
+    }
+    val fixed = func(s: String) -> Bytes {
+        if s.len() == 0 { return "empty".bytes() }
+        return s.bytes()
+    }
+    val longest = func(a: View[String], b: View[String]) -> String {
+        if a[0].len() >= b[0].len() { return a[0] }
+        return b[0]
+    }
+
+    println(middle(lines.view())[0])
+    println(tail(lines.view())[0])
+    println(apply(head_of, lines))
+    println(apply(tail, lines))
+    println(apply(middle, lines))
+    println(apply(func(v: View[String]) -> View[String] { return v.slice(2, 3) }, lines))
+    println(first_of(lines, 1)[0])
+    val name = line(9)
+    println(prefix(name, 4).to_string())
+    println(fixed("").to_string())
+    println("{total_len(lines.view(), other.view())}")
+    println(longest(lines.view(), other.view()))
+
+    // The result is done with before the list grows.
+    val n = middle(lines.view()).len()
+    for i in range(100) { lines.push(line(i)) }
+    println("{n} {lines.len()} {tail(lines.view())[0]}")
+}

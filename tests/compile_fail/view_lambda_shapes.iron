@@ -1,0 +1,59 @@
+// A lambda is held to the view rules of a signature as a named function
+// is (#2640): no view inside a parameter or a result type, and a returned
+// view has exactly one view, String or list parameter. E0369 on every
+// build, wherever the lambda is written: bound to a `val`, given as an
+// argument, called where it is written, inside another lambda, in a
+// method.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xs: [String] = [name(1), name(2)]
+var ys: [String] = [name(1), name(2)]
+func grow() { for i in range(100) { xs.push(name(i)) } }
+
+func use(f: func(View[String], View[String]) -> View[String]) -> String {
+    return f(ys.view(), xs.view())[0].upper()
+}
+
+object Reader {
+    val id: Int
+
+    func first() -> String {
+        val f = func(p: View[String], q: View[String]) -> View[String] { return q } // E0369
+        val v = f(ys.view(), xs.view())
+        return v[0].upper()
+    }
+}
+
+func main() {
+    val wrap = func(p: View[String]) -> View[String]? { return p } // E0369
+    val read = func(p: View[String]?) -> String { // E0369
+        grow()
+        if p != null { return p[0].upper() }
+        return ""
+    }
+    println(read(wrap(xs.view())))
+
+    val pick = func(p: View[String], q: View[String]) -> View[String] { return q } // E0369
+    val v = pick(ys.view(), xs.view())
+    println(v[0].upper())
+
+    val text = func(s: String, t: String) -> Bytes { return t.bytes() } // E0369
+    val a = name(3)
+    val b = name(4)
+    println("{text(a, b)[0]}")
+
+    val mixed = func(p: [String], q: View[String]) -> View[String] { return q } // E0369
+    println(mixed(ys, xs.view())[0].upper())
+
+    println(use(func(p: View[String], q: View[String]) -> View[String] { return q })) // E0369
+
+    val w = (func(p: View[String], q: View[String]) -> View[String] { return q })(ys.view(), xs.view()) // E0369
+    println(w[0].upper())
+
+    val outer = func(a: View[String], b: View[String]) -> String {
+        val inner = func(p: View[String], q: View[String]) -> View[String] { return q } // E0369
+        return inner(a, b)[0].upper()
+    }
+    println(outer(ys.view(), xs.view()))
+
+    println(Reader(1).first())
+}

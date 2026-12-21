@@ -246,6 +246,13 @@ pf_borrow.BorrowGen) that returns the body of `scenario()`:
            the near misses (positions, a copy, a function that takes a
            view, a list of the enum's own) are exact. See area_viewenum.
 
+  viewlambda a lambda held to the view rules of a signature (#2640): a view
+           inside its parameter or result type, a returned view with two
+           sources or that does not come from its one source (a local, a
+           view borrowed from the function around it, alone or joined with
+           the parameter) are E0369 on every build, wherever the lambda is
+           written, and the near misses are exact. See area_viewlambda.
+
   elemwrite an element changed under the `for` loop that reads it (#1538).
            The loop variable is the element as it sits in the list, so the
            string, the list or the handle in it is the one the list owns.
@@ -9064,6 +9071,148 @@ def area_viewenum(g):
     return b
 
 
+def area_viewlambda(g):
+    """A lambda is held to the view rules of a signature (#2640).
+
+    A call through a function value gives its result the one view, String
+    or list argument as its source, so a lambda keeps to what a named
+    function is held to. Every break is E0369 on every build
+    (`g.expect == 'always'`).
+
+    `rule` is what the lambda breaks: it returns a view and has `two`
+    sources; its result type holds a view (`result`, an optional); its
+    parameter type does (`param`); it returns a view of a `local` of its
+    own; written as an argument, it returns a view it borrows from the
+    function around it (`borrowed`), or a `var` that holds that view on
+    one path and the parameter on another (`joined`). `kind` is the view:
+    a `view` of a list of strings or the `bytes` of a string. `where` is
+    where the lambda is written: bound to a `val`, given as an argument
+    (`arg`), in the initializer of a `global`, `called` where it is
+    written, in a `method`.
+
+    Near misses, accepted in every mode and clean under valgrind: the
+    lambda returns a `slice` of its one parameter; it `reads` two views
+    and returns a number; it returns the bytes of a `literal` on one path;
+    written as an argument it reads a borrowed view and returns its
+    parameter (`borrowed`); a `var` held the borrowed view and holds the
+    parameter where it is returned (`rebound`)."""
+    g.family = 'viewlambda'
+    top(g, 'func vlname(i: Int) -> String {\n    return "name number {i} long enough for the heap"\n}')
+    top(g, 'var vlxs: [String] = [vlname(1), vlname(2)]')
+    top(g, 'var vltext: String = vlname(3)')
+    top(g, 'func vlgrow() {\n    for i in range(100) {\n        vlxs.push(vlname(i))\n    }\n'
+           '    vltext = vlname(4)\n}')
+    kind = g.pick('view', 'view', 'bytes')
+    bytes_ = kind == 'bytes'
+    PT = 'String' if bytes_ else 'View[String]'
+    RT = 'Bytes' if bytes_ else 'View[String]'
+    CONV = '.bytes()' if bytes_ else ''
+    OWN_DECL = 'val own: String = vlname(8)' if bytes_ else 'val own: [String] = [vlname(8), vlname(9)]'
+    OWN = 'own' if bytes_ else 'own.view()'            # a source of the caller's own
+    GLOB = 'vltext' if bytes_ else 'vlxs.view()'       # the source the change frees
+    GLOBV = 'vltext.bytes()' if bytes_ else 'vlxs.view()'
+    READ = 'println("{v[0]}")' if bytes_ else 'println(v[0].upper())'
+    b = Body()
+
+    def place(where, lam, ftype, use):
+        """Write the lambda `lam` (of type `ftype`) at `where` and the
+        lines of `use(F)` where it is called as F."""
+        if where == 'val':
+            b.line(f'val f = {lam}')
+            for l in use('f'):
+                b.line(l)
+        elif where == 'arg':
+            top(g, f'func vluse(f: {ftype}) {{\n    ' + ind('\n'.join(use('f'))) + '\n}')
+            b.line(f'vluse({lam})')
+        elif where == 'global':
+            top(g, f'val vlheld = {lam}')
+            for l in use('vlheld'):
+                b.line(l)
+        elif where == 'called':
+            for l in use(f'({lam})'):
+                b.line(l)
+        else:
+            top(g, 'object VLReader {\n    val id: Int\n\n    func first() {\n        val f = ' + ind(lam, 2) +
+                   '\n        ' + ind('\n'.join(use('f')), 2) + '\n    }\n}')
+            b.line('VLReader(1).first()')
+
+    near = g.pick(None, None, None, 'slice', 'reads', 'literal', 'borrowed', 'rebound')
+    if near:
+        if near == 'literal':
+            bytes_ = True
+            PT, RT, CONV = 'String', 'Bytes', '.bytes()'
+            OWN_DECL, OWN = 'val own: String = vlname(8)', 'own'
+        where = g.pick('val', 'arg', 'global', 'called', 'method')
+        if near in ('borrowed', 'rebound'):
+            where = 'arg'
+        g.tag('viewlambda', near, 'bytes' if bytes_ else 'view', where)
+        part = 'p.bytes().slice(0, 4)' if bytes_ else 'p.slice(0, 1)'
+        if near == 'slice':
+            place(where, f'func(p: {PT}) -> {RT} {{\n    return {part}\n}}', f'func({PT}) -> {RT}',
+                  lambda F: [OWN_DECL, f'val n = {F}({OWN}).len()', 'vlgrow()', 'println("{n}")'])
+        elif near == 'reads':
+            place(where, f'func(p: {PT}, q: {PT}) -> Int {{\n    return p.len() + q.len()\n}}',
+                  f'func({PT}, {PT}) -> Int',
+                  lambda F: [OWN_DECL, f'val n = {F}({OWN}, {OWN})', 'vlgrow()', 'println("{n}")'])
+        elif near == 'literal':
+            place(where, 'func(p: String) -> Bytes {\n    if p.len() == 0 {\n        return "empty".bytes()\n    }\n'
+                         '    return p.bytes()\n}', 'func(String) -> Bytes',
+                  lambda F: [OWN_DECL, f'val n = {F}({OWN}).len()', 'vlgrow()', 'println("{n}")'])
+        else:
+            top(g, f'func vlshow(f: func({PT}) -> {RT}) {{\n    {OWN_DECL}\n    val n = f({OWN}).len()\n'
+                   '    vlgrow()\n    println("{n}")\n}')
+            b.line('val mine: String = vlname(5)' if bytes_ else 'val mine: [String] = [vlname(5), vlname(6)]')
+            b.line('val cap = mine.bytes()' if bytes_ else 'val cap = mine.view()')
+            if near == 'borrowed':
+                b.line(f'vlshow(func(q) {{\n    if cap.len() > 100 {{\n        return {part.replace("p.", "q.")}\n    }}\n'
+                       f'    return q{CONV}\n}})')
+            else:
+                b.line(f'vlshow(func(q) {{\n    var r = cap\n    r = q{CONV}\n    return r\n}})')
+            b.line('println("{cap.len()}")')
+        b.line('println("{vlxs.len()} {vltext.len()}")')
+        g.safe = True
+        g.must = False
+        g.expect = 'safe'
+        g.code = 'E0369'
+        return b
+
+    rule = g.pick('two', 'two', 'result', 'param', 'local', 'borrowed', 'joined')
+    where = g.pick('val', 'arg', 'global', 'called', 'method')
+    if rule in ('borrowed', 'joined'):
+        where = 'arg'
+    g.tag('viewlambda', rule, kind, where, 'breaks')
+    if rule == 'two':
+        place(where, f'func(p: {PT}, q: {PT}) -> {RT} {{\n    return q{CONV}\n}}', f'func({PT}, {PT}) -> {RT}',
+              lambda F: [OWN_DECL, f'val v = {F}({OWN}, {GLOB})', 'vlgrow()', READ])
+    elif rule == 'result':
+        place(where, f'func(p: {PT}) -> {RT}? {{\n    return p{CONV}\n}}', f'func({PT}) -> {RT}?',
+              lambda F: [f'val v = {F}({GLOB})', 'vlgrow()', 'println("{v != null}")'])
+    elif rule == 'param':
+        place(where, f'func(p: {RT}?) -> Int {{\n    vlgrow()\n    if p != null {{\n        return p.len()\n    }}\n'
+                     '    return 0\n}', f'func({RT}?) -> Int',
+              lambda F: [f'val n = {F}({GLOBV})', 'println("{n}")'])
+    elif rule == 'local':
+        made = 'val t = vlname(7)\n    return t.bytes()' if bytes_ else \
+               'val t = [vlname(6), vlname(7)]\n    return t.view()'
+        place(where, f'func(p: {PT}) -> {RT} {{\n    {made}\n}}', f'func({PT}) -> {RT}',
+              lambda F: [OWN_DECL, f'val v = {F}({OWN})', READ])
+    else:
+        top(g, f'func vlshow(f: func({PT}) -> {RT}) {{\n    {OWN_DECL}\n    val v = f({OWN})\n'
+               f'    vlgrow()\n    {READ}\n}}')
+        b.line(f'val cap = {GLOBV}')
+        if rule == 'borrowed':
+            b.line('vlshow(func(q) {\n    return cap\n})')
+        else:
+            b.line(f'vlshow(func(q) {{\n    var r = q{CONV}\n    if q.len() > 1 {{\n        r = cap\n    }}\n'
+                   '    return r\n})')
+    b.line('println("{vlxs.len()} {vltext.len()}")')
+    g.safe = False
+    g.must = False
+    g.expect = 'always'
+    g.code = 'E0369'
+    return b
+
+
 AREAS = {'lang': area_lang, 'iter2': area_iter, 'conc': area_conc, 'shapes': area_shapes,
          'views': area_views, 'comptime': area_comptime, 'stdlib': area_stdlib}
 # against the 11 of pf_borrow's own families (life 5, iter 3, consume 2,
@@ -9093,6 +9242,7 @@ OWN['viewlater'] = area_viewlater
 OWN['viewwrite'] = area_viewwrite
 OWN['undermethod'] = area_undermethod
 OWN['viewenum'] = area_viewenum
+OWN['viewlambda'] = area_viewlambda
 
 
 def choose(g):
@@ -9214,8 +9364,9 @@ def settle(g, res):
             st = res['status'] = 'over_reject'
         else:
             st = res['status'] = 'agree'
-    if g.family in ('viewwrite', 'viewenum'):
-        # the breaks and the near misses are exact (area_viewwrite, area_viewenum): a break
+    if g.family in ('viewwrite', 'viewenum', 'viewlambda'):
+        # the breaks and the near misses are exact (area_viewwrite, area_viewenum,
+        # area_viewlambda): a break
         # is an error of every build, a near miss is accepted in every mode
         # and runs clean
         if g.expect == 'safe':
@@ -9226,7 +9377,10 @@ def settle(g, res):
                 res['detail'] = f'a near miss that does not run clean ({",".join(g.tags)}): {st} {res.get("detail", "")}'
                 st = res['status'] = 'missed'
         elif st != 'rejected' or res.get('code') != g.code:
-            res['detail'] = f'{"a view kept in an enum" if g.family == "viewenum" else "a write through a view"} that is not {g.code} without a flag ({",".join(g.tags)}): {st} {res.get("code")} {str(res.get("detail", ""))[:80]}'
+            what = {'viewenum': 'a view kept in an enum',
+                    'viewlambda': 'a lambda that breaks the view rules of a signature'}.get(
+                        g.family, 'a write through a view')
+            res['detail'] = f'{what} that is not {g.code} without a flag ({",".join(g.tags)}): {st} {res.get("code")} {str(res.get("detail", ""))[:80]}'
             st = res['status'] = 'missed'
     if g.family == 'matchview':
         # the breaks and the near misses are exact (area_matchview)

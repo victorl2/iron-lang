@@ -44,6 +44,17 @@ if(NOT WIN32)
     )
     set_tests_properties(test_view_enum_positions PROPERTIES
         LABELS "integration;compile-fail")
+    # A lambda is held to the view rules of a signature and of a function
+    # body (#2640): the marked error on each marked line of the
+    # view_lambda_shapes* fixtures and nothing else, in every mode.
+    add_test(
+        NAME test_view_lambda_positions
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/compile_fail/view_lambda_positions.sh
+                ${CMAKE_BINARY_DIR}/ironc
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+    )
+    set_tests_properties(test_view_lambda_positions PROPERTIES
+        LABELS "integration;compile-fail")
     # What a spawn body returns (#1545): the marked error on each marked
     # line of the spawn_return_* fixtures and nothing else.
     add_test(

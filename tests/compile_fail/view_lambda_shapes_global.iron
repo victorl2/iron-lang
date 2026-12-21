@@ -1,0 +1,33 @@
+// A lambda in the initializer of a global is checked as a function body is
+// (#2640): its signature (E0369), the views it takes inside (E0370 at the
+// change of a list a live view borrows) and the types it writes. Before,
+// nothing looked into it.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xs: [String] = [name(1), name(2)]
+var ys: [String] = [name(1), name(2)]
+
+val pick = func(p: View[String], q: View[String]) -> View[String] { return q } // E0369
+
+val picks = [func(p: View[String], q: View[String]) -> View[String] { return q }] // E0369
+
+val wrap = func(p: View[String]) -> View[String]? { return p } // E0369
+
+val stale = func() -> String {
+    val v = xs.view()
+    xs.push(name(3)) // E0370
+    return v[0].upper()
+}
+
+val made = func(p: View[String]) -> View[String] {
+    val zs = [name(5), name(6)]
+    return zs.view() // E0369
+}
+
+val kept = func() -> Int {
+    return [xs.view(), ys.view()].len() // E0369
+}
+
+func main() {
+    println(stale())
+    println("{kept()}")
+}

@@ -7,7 +7,9 @@
  *     of an enum), wherever it is written: declarations, parameters,
  *     results, literals;
  *   - a function returning a view without exactly one view, String or list
- *     parameter, or returning a view not derived from that parameter.
+ *     parameter, or returning a view not derived from that parameter. A
+ *     lambda is a function here (#2640), in a body or in the initializer
+ *     of a global.
  *   (Closures and spawns capturing a view are reported by capture.c.)
  *
  * E0370, the source of a live view:
@@ -236,8 +238,16 @@ typedef struct {
     struct { const Iron_Node *key; Fact value; } *slots;
     struct { Iron_Node *key; Change *value; } *changes;
     Iron_Node **closures;
+    /* The parameter a lambda's returned view must come from, for each
+     * lambda that returns a view and has exactly one source (#2640). */
+    struct { Iron_Node *key; Iron_Param *value; } *lambda_sources;
     struct { Iron_Node *key; Iron_Node **value; } *invocations;
     Iron_Param *result_source;
+    /* In the run of a lambda that returns a view: for each view binding
+     * declared outside the lambda (one it borrows from the function
+     * around it), the value that stands for it, by slot; NULL elsewhere
+     * and in every other run. */
+    Fact **outside;
     bool in_callback;
     const char *fname;
     struct { Iron_Node *key; bool value; } *bad_returns;
@@ -438,6 +448,61 @@ static bool collect_projection(FnCtx *f, Iron_Node *n) {
     return true;
 }
 
+/* The rules of E0369 on a signature, of a named function, a method or a
+ * lambda (#2640): no view inside a parameter or a result type, and a
+ * returned view has exactly one view, String or list parameter to come
+ * from. `fname` is NULL for a lambda; `types` (may be NULL) gives the
+ * parameter types where a lambda leaves them to be inferred. Returns the
+ * parameter the result comes from, NULL when no view is returned or the
+ * signature is an error. */
+static Iron_Param *check_signature(ViewCtx *ctx, const char *fname, Iron_Node **params, int pcount,
+                                   int first_param, Iron_Type **types, Iron_Type *ret_t,
+                                   Iron_Node *ret_ann, Iron_Span span) {
+    for (int i = 0; i < pcount; i++) {
+        if (!params[i] || params[i]->kind != IRON_NODE_PARAM) continue;
+        Iron_Param *p = (Iron_Param *)params[i];
+        check_type_pos(ctx, types ? types[i] : p->resolved_type, p->span, "a parameter type");
+    }
+    check_type_pos(ctx, ret_t, ret_ann ? ret_ann->span : span, "a result type");
+    if (!is_view(ret_t)) return NULL;
+    int n = 0; Iron_Param *src = NULL;
+    for (int i = first_param; i < pcount; i++) {
+        if (!params[i] || params[i]->kind != IRON_NODE_PARAM) continue;
+        Iron_Param *p = (Iron_Param *)params[i];
+        Iron_Type *pt = types ? types[i] : p->resolved_type;
+        if (pt && (pt->kind == IRON_TYPE_VIEW || pt->kind == IRON_TYPE_STRING ||
+                   pt->kind == IRON_TYPE_ARRAY)) { n++; src = p; }
+    }
+    if (n == 1) return src;
+    char msg[320];
+    if (fname)
+        snprintf(msg, sizeof(msg),
+                 "'%s' returns a view but has %d view, String or list parameters (it needs exactly one)",
+                 fname, n);
+    else
+        snprintf(msg, sizeof(msg),
+                 "a lambda returns a view but has %d view, String or list parameters "
+                 "(it needs exactly one)", n);
+    report(ctx, IRON_ERR_VIEW_ESCAPE, ret_ann ? ret_ann->span : span, msg,
+           "the result can only borrow from a single source; return positions "
+           "or a copy instead");
+    return NULL;
+}
+
+/* A lambda is held to the signature rules as a named function is. A call
+ * through a function value gives its result the one view, String or list
+ * argument as its source (view_source), whatever function is behind the
+ * value, so every function that can be behind one keeps to that. */
+static void check_lambda_signature(FnCtx *f, Iron_Node *n) {
+    Iron_LambdaExpr *le = (Iron_LambdaExpr *)n;
+    Iron_Type *ft = le->resolved_type;
+    if (!ft || ft->kind != IRON_TYPE_FUNC) return;
+    Iron_Type **types = ft->func.param_count == le->param_count ? ft->func.param_types : NULL;
+    Iron_Param *src = check_signature(f->ctx, NULL, le->params, le->param_count, 0, types,
+                                      ft->func.return_type, le->return_type, le->span);
+    if (src) hmput(f->lambda_sources, n, src);
+}
+
 static bool collect_views(Iron_Visitor *v, Iron_Node *n) {
     FnCtx *f = v->ctx;
     if (view_slot(n)) {
@@ -461,6 +526,7 @@ static bool collect_views(Iron_Visitor *v, Iron_Node *n) {
         check_borrowable(f->ctx, ((Iron_ForStmt *)n)->iterable);
     if (n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_SPAWN)
         arrput(f->closures, n);
+    if (n->kind == IRON_NODE_LAMBDA) check_lambda_signature(f, n);
     return true;
 }
 
@@ -515,6 +581,8 @@ static size_t slot_count(Iron_Flow *flow) {
 
 static void view_init(Iron_Flow *flow, void *s) {
     memset(s, 0, slot_count(flow) * sizeof(Fact *));
+    FnCtx *f = iron_flow_ctx(flow);
+    if (f->outside) memcpy(s, f->outside, hmlenu(f->slots) * sizeof(Fact *));
 }
 
 static void view_copy(Iron_Flow *flow, void *dst, const void *src) {
@@ -773,15 +841,34 @@ static void view_stmt(Iron_Flow *flow, void *s, Iron_Node *n) {
         Iron_Node *expr = ((Iron_ReturnStmt *)n)->value;
         Fact **value = slot(f, s, expr);
         ((Fact **)s)[hmlenu(f->slots)] = value ? *value : NULL;
+        /* A view this lambda did not make and was not given: one it
+         * borrows from the function around it (a lambda written as an
+         * argument may), whose binding has no value in this body. */
+        if (f->result_source && !f->fname && value && !*value && iron_flow_final(flow) &&
+            !hmget(f->bad_returns, n)) {
+            char msg[320];
+            snprintf(msg, sizeof(msg),
+                     "a lambda returns a view that does not come from its parameter '%s'",
+                     f->result_source->name);
+            report(f->ctx, IRON_ERR_VIEW_ESCAPE, expr->span, msg,
+                   "a returned view must be (a slice of) a view of the one view, String or list "
+                   "parameter; return positions or a copy (to_list(), to_string()) otherwise");
+            hmput(f->bad_returns, n, true);
+        }
         if (f->result_source && value && iron_flow_final(flow)) {
             for (Fact *p = *value; p; p = p->next) {
                 if (p->source.root.decl == (Iron_Node *)f->result_source ||
                     root_of_view(p->origin) == ROOT_STATIC) continue;
                 if (hmget(f->bad_returns, n)) break;
                 char msg[320];
-                snprintf(msg, sizeof(msg),
-                         "'%s' returns a view that does not come from its parameter '%s'",
-                         f->fname, f->result_source->name);
+                if (f->fname)
+                    snprintf(msg, sizeof(msg),
+                             "'%s' returns a view that does not come from its parameter '%s'",
+                             f->fname, f->result_source->name);
+                else
+                    snprintf(msg, sizeof(msg),
+                             "a lambda returns a view that does not come from its parameter '%s'",
+                             f->result_source->name);
                 report(f->ctx, IRON_ERR_VIEW_ESCAPE, expr->span, msg,
                        "a returned view must be (a slice of) a view of the one view, String or list "
                        "parameter; return positions or a copy (to_list(), to_string()) otherwise");
@@ -812,6 +899,51 @@ static void view_exit(Iron_Flow *flow, const void *s) {
     read_view(flow, &result);
 }
 
+typedef struct { struct { const Iron_Node *key; bool value; } *own; } OwnBindings;
+static bool own_bindings_visit(Iron_Visitor *v, Iron_Node *n) {
+    OwnBindings *o = v->ctx;
+    if (n->kind == IRON_NODE_VAL_DECL || n->kind == IRON_NODE_VAR_DECL || n->kind == IRON_NODE_PARAM)
+        hmput(o->own, n, true);
+    return true;
+}
+
+/* A lambda written as an argument may borrow a view of the function
+ * around it. In the lambda's own run such a binding is declared nowhere,
+ * so it would hold no value and a `var` that joins it with the parameter
+ * would pass for the parameter alone (#2640). Each view binding declared
+ * outside the lambda starts the run with a value of its own, whose source
+ * is rooted at the lambda, so a return of it does not come from the
+ * parameter. The value carries a change that counts as reported: no
+ * change marks it and no read reports it, so E0370 sees what it saw when
+ * the binding held nothing (what a lambda does to the source of a view
+ * of the function around it is checked at the call, in that function). */
+static Change outside_change = { .reported = true };
+
+static void seed_outside(FnCtx *f, Iron_Node *lambda, Iron_Arena *scratch) {
+    OwnBindings own = { 0 };
+    Iron_Visitor v = { .ctx = &own, .visit_node = own_bindings_visit, .post_visit = NULL };
+    iron_ast_walk(lambda, &v);
+    size_t n = hmlenu(f->slots);
+    f->outside = iron_arena_alloc(scratch, n * sizeof(Fact *), _Alignof(Fact *));
+    if (!f->outside) iron_oom_abort("view flow");
+    memset(f->outside, 0, n * sizeof(Fact *));
+    for (size_t i = 0; i < n; i++) {
+        const Iron_Node *k = f->slots[i].key;
+        if (k->kind != IRON_NODE_VAL_DECL && k->kind != IRON_NODE_VAR_DECL &&
+            k->kind != IRON_NODE_PARAM)
+            continue;
+        if (hmgeti(own.own, k) >= 0) continue;
+        Fact *fact = ARENA_ALLOC(scratch, Fact);
+        if (!fact) iron_oom_abort("view flow");
+        memset(fact, 0, sizeof(*fact));
+        fact->origin = (Iron_Node *)k;
+        fact->source.root = (Iron_FlowBinding){ lambda, "" };
+        fact->change = &outside_change;
+        f->outside[i] = fact;
+    }
+    hmfree(own.own);
+}
+
 static void check_flow(FnCtx *f, Iron_Node *root) {
     Iron_Visitor views = { f, collect_views, NULL };
     iron_ast_walk(root, &views);
@@ -819,7 +951,8 @@ static void check_flow(FnCtx *f, Iron_Node *root) {
         Iron_Visitor mutations = { f, changes_visit, NULL };
         iron_ast_walk(root, &mutations);
     }
-    if (hmlen(f->changes) || f->result_source || (f->ctx->live && hmlen(f->slots))) {
+    if (hmlen(f->changes) || f->result_source || hmlen(f->lambda_sources) ||
+        (f->ctx->live && hmlen(f->slots))) {
         Iron_Arena scratch = iron_arena_create(4096);
         Iron_FlowClient client = {
             .ctx = f, .state_size = (hmlenu(f->slots) + 1) * sizeof(Fact *),
@@ -830,17 +963,25 @@ static void check_flow(FnCtx *f, Iron_Node *root) {
          * loop-carried copies can need more passes than an optional rule. */
         for (ptrdiff_t i = -1; i < arrlen(f->closures); i++) {
             Iron_Node *fn = i < 0 ? root : f->closures[i];
-            if (i >= 0) f->result_source = NULL;
+            if (i >= 0) {
+                /* A lambda answers for its own returned view. */
+                f->result_source = hmget(f->lambda_sources, fn);
+                f->fname = NULL;
+                f->outside = NULL;
+                if (f->result_source && !f->ctx->live) seed_outside(f, fn, &scratch);
+            }
             if (!iron_flow_run_bounded(&client, fn, &scratch, f->ctx->cancel, SIZE_MAX)) {
                 if (!f->ctx->cancel || !atomic_load(f->ctx->cancel)) iron_oom_abort("view flow");
                 break;
             }
         }
+        f->outside = NULL;
         iron_arena_free(&scratch);
     }
     for (ptrdiff_t i = 0; i < hmlen(f->changes); i++) arrfree(f->changes[i].value);
     for (ptrdiff_t i = 0; i < hmlen(f->invocations); i++) arrfree(f->invocations[i].value);
     hmfree(f->invocations);
+    hmfree(f->lambda_sources);
     hmfree(f->bad_returns);
     hmfree(f->changes);
     hmfree(f->slots);
@@ -850,39 +991,20 @@ static void check_flow(FnCtx *f, Iron_Node *root) {
 static void check_function(ViewCtx *ctx, Iron_Node *root, const char *fname, Iron_Node **params, int pcount,
                            int first_param, Iron_Type *ret_t, Iron_Node *ret_ann,
                            Iron_Node *body, Iron_Span span) {
-    for (int i = 0; i < pcount; i++) {
-        if (!params[i] || params[i]->kind != IRON_NODE_PARAM) continue;
-        Iron_Param *p = (Iron_Param *)params[i];
-        check_type_pos(ctx, p->resolved_type, p->span, "a parameter type");
-    }
-    check_type_pos(ctx, ret_t, ret_ann ? ret_ann->span : span, "a result type");
-    if (!body) return;
-
-    FnCtx f = { 0 };
-    f.ctx = ctx;
-    f.fname = fname;
-
-    if (is_view(ret_t)) {
-        int n = 0; Iron_Param *src = NULL;
-        for (int i = first_param; i < pcount; i++) {
+    if (!body) {
+        for (int i = 0; i < pcount; i++) {
             if (!params[i] || params[i]->kind != IRON_NODE_PARAM) continue;
             Iron_Param *p = (Iron_Param *)params[i];
-            Iron_Type *pt = p->resolved_type;
-            if (pt && (pt->kind == IRON_TYPE_VIEW || pt->kind == IRON_TYPE_STRING ||
-                       pt->kind == IRON_TYPE_ARRAY)) { n++; src = p; }
+            check_type_pos(ctx, p->resolved_type, p->span, "a parameter type");
         }
-        if (n != 1) {
-            char msg[320];
-            snprintf(msg, sizeof(msg),
-                     "'%s' returns a view but has %d view, String or list parameters (it needs exactly one)",
-                     fname ? fname : "?", n);
-            report(ctx, IRON_ERR_VIEW_ESCAPE, ret_ann ? ret_ann->span : span, msg,
-                   "the result can only borrow from a single source; return positions "
-                   "or a copy instead");
-        } else {
-            f.result_source = src;
-        }
+        check_type_pos(ctx, ret_t, ret_ann ? ret_ann->span : span, "a result type");
+        return;
     }
+    FnCtx f = { 0 };
+    f.ctx = ctx;
+    f.fname = fname ? fname : "?";
+    f.result_source = check_signature(ctx, f.fname, params, pcount, first_param, NULL, ret_t,
+                                      ret_ann, span);
     check_flow(&f, root);
 }
 
@@ -911,6 +1033,20 @@ static bool typepos_visit(Iron_Visitor *v, Iron_Node *n) {
             break;
     }
     return true;
+}
+
+static bool has_lambda_visit(Iron_Visitor *v, Iron_Node *n) {
+    bool *hit = v->ctx;
+    if (n->kind == IRON_NODE_LAMBDA) *hit = true;
+    return !*hit;
+}
+
+/* The type positions inside the lambdas of a global's initializer. */
+static bool global_lambda_visit(Iron_Visitor *v, Iron_Node *n) {
+    if (n->kind != IRON_NODE_LAMBDA) return true;
+    Iron_Visitor tv = { .ctx = v->ctx, .visit_node = typepos_visit, .post_visit = NULL };
+    if (((Iron_LambdaExpr *)n)->body) iron_ast_walk(((Iron_LambdaExpr *)n)->body, &tv);
+    return false;
 }
 
 /* Does the annotation of an enum payload write a view type, at the top or
@@ -1033,6 +1169,20 @@ void iron_view_check(Iron_Program *program, Iron_Scope *global_scope, Iron_Arena
                            "a global cannot hold a view",
                            "a view only borrows its source for the block it lives in");
                 }
+                /* A lambda in the initializer of a global is a function body
+                 * no function or method holds: it is checked here (#2640). */
+                Iron_Node *init = d->kind == IRON_NODE_VAL_DECL ? ((Iron_ValDecl *)d)->init
+                                                                : ((Iron_VarDecl *)d)->init;
+                bool lambda = false;
+                TypePosCtx tp = { &ctx };
+                Iron_Visitor lv = { .ctx = &lambda, .visit_node = has_lambda_visit, .post_visit = NULL };
+                if (init) iron_ast_walk(init, &lv);
+                if (!lambda) break;
+                FnCtx f = { 0 };
+                f.ctx = &ctx;
+                check_flow(&f, d);
+                Iron_Visitor gv = { .ctx = &tp, .visit_node = global_lambda_visit, .post_visit = NULL };
+                iron_ast_walk(init, &gv);
                 break;
             }
             case IRON_NODE_FUNC_DECL: {
