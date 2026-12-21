@@ -1,0 +1,77 @@
+-- The guard a loop over an array of fixed size or a bounded vector has on
+-- the elements it has not finished reading (#2398) is kept in the table
+-- of the runtime that every thread adds to, asks and takes back from, as
+-- one entry for the elements to come and one for the element of each
+-- round. Two threads run such loops at once, each over an array and a
+-- vector of its own, and each round replaces the element of the round
+-- before it: the guards of one thread stop nothing in the other, and the
+-- sanitizer sees no race in the table.
+object Tok {
+    var n: Int
+    init(n: Int) {
+        self.n = n
+    }
+    drop {
+        self.n = 0
+    }
+}
+
+func idle(rack: shared Rack, i: Int) {}
+func renew(rack: shared Rack, i: Int) {
+    if i > 0 {
+        rack.toks[i - 1] = Tok(i)
+        rack.more[i - 1] = Tok(i)
+    }
+}
+
+object Rack {
+    var toks: [Tok; 4]
+    var more: [Tok; <=6]
+    var hook: threadsafe func(shared Rack, Int) -> Void
+    var sum: Int
+    init() {
+        self.toks = [Tok(1), Tok(2), Tok(3), Tok(4)]
+        self.more = []
+        self.hook = idle
+        self.sum = 0
+    }
+}
+
+func scan(turns: Int) -> Int {
+    val rack = shared Rack()
+    rack.more.push(Tok(1))
+    rack.more.push(Tok(2))
+    rack.more.push(Tok(3))
+    rack.more.push(Tok(4))
+    rack.hook = renew
+    var t = 0
+    while t < turns {
+        var i = 0
+        for x in rack.toks {
+            rack.hook(rack, i)
+            rack.sum = rack.sum + x.n
+            i = i + 1
+        }
+        i = 0
+        for y in rack.more {
+            rack.hook(rack, i)
+            rack.sum = rack.sum + y.n
+            i = i + 1
+        }
+        t += 1
+    }
+    return rack.sum
+}
+
+//iron:borrow
+func main() {
+    val one = spawn("one") {
+        return scan(1500)
+    }
+    val two = spawn("two") {
+        return scan(1500)
+    }
+    val a = await one
+    val b = await two
+    println("{a} {b}")
+}
