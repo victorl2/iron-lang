@@ -1,0 +1,24 @@
+-- @expected-error: E0220
+-- A list of interface values is not lent to a view parameter (#2203): the
+-- parameter is declared as the list, or the caller holds a fixed array or
+-- a bounded vector.
+interface Shape {
+    readonly func area() -> Int
+}
+object Circle impl Shape {
+    val r: Int
+    readonly func area() -> Int { return self.r }
+}
+object Square impl Shape {
+    val s: Int
+    readonly func area() -> Int { return self.s }
+}
+func total(v: View[Shape]) -> Int {
+    var t = 0
+    for x in v { t = t + x.area() }
+    return t
+}
+func main() {
+    val xs: [Shape] = [Circle(3), Square(4)]
+    println("{total(xs)}")
+}
