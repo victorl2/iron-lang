@@ -293,13 +293,21 @@ func run(url: String) -> Result[Void, MysqlError] {
     Time.sleep(200)
     var recovered = 0
     var r = 0
+    var why = ""
     while r < 8 {
-        if first_int(killp.query("SELECT CONNECTION_ID()")) > 0 {
-            recovered += 1
+        match killp.query("SELECT CONNECTION_ID()") {
+            Result.Ok(res) -> {
+                if res.int_or(0, 0, -1) > 0 {
+                    recovered += 1
+                }
+            }
+            -- Which query failed and how: a CI run saw 7/8 that no run
+            -- here reproduces (#1726).
+            Result.Err(e) -> why = why + " query {r + 1}: {kind(e)} {message_of(e)};"
         }
         r += 1
     }
-    check(recovered == 8, "every query succeeds after the server killed all pooled connections ({recovered}/8)")
+    check(recovered == 8, "every query succeeds after the server killed all pooled connections ({recovered}/8){why}")
 
     -- A session the server timed out while idle (wait_timeout).
     try on_one(killp, "SET SESSION wait_timeout = 1")

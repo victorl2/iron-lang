@@ -14,6 +14,8 @@
 #                     (macOS) and fail on a leak or memory error
 #
 # A test passes when it exits 0 and its last line starts with PASS (or SKIP).
+# The tests use fixed table and server-wide user names: one run per server at
+# a time. scripts/ci/mysql_server.sh starts a private server for a run.
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 if [ $# -lt 1 ]; then sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 2; fi

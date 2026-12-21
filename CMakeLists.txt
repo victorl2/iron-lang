@@ -3386,6 +3386,18 @@ if(UNIX)
     set_tests_properties(test_ci_coverage_run PROPERTIES
         LABELS "unit;ci" TIMEOUT 120 PASS_REGULAR_EXPRESSION "coverage_run OK")
 
+    # The MySQL server of a CI job's own (#1726): no disk syncs, no fixed
+    # port, two at once do not meet. The server part needs a mysqld
+    # (IRON_MYSQLD, PATH or /usr/sbin/mysqld) and is skipped (77) without.
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_test(NAME test_ci_mysql_server
+            COMMAND ${Python3_EXECUTABLE}
+                ${CMAKE_SOURCE_DIR}/tests/ci/test_mysql_server.py
+                ${CMAKE_SOURCE_DIR})
+        set_tests_properties(test_ci_mysql_server PROPERTIES
+            LABELS "unit;ci;mysql" TIMEOUT 900 SKIP_RETURN_CODE 77)
+    endif()
+
     add_test(NAME test_timeout_policy
         COMMAND ${Python3_EXECUTABLE}
             ${CMAKE_SOURCE_DIR}/tests/ci/test_timeout_policy.py

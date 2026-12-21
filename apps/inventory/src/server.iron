@@ -166,9 +166,10 @@ pub func init_database(app: shared App) -> Int {
         attempt += 1
         match migrate(app.db) {
             Result.Ok(m) -> {
-                app.state.set_db_ready(true)
                 -- The stored rates only spare the first requests a call
                 -- upstream: without them the service is ready all the same.
+                -- They are loaded before it reports ready, so the first
+                -- request after ready sees them (#1726).
                 val seeded = match load_rates(app.db, app.cfg.rates_base) {
                     Result.Ok(stored) -> seed_rates(app.rates, stored)
                     Result.Err(e) -> {
@@ -176,6 +177,7 @@ pub func init_database(app: shared App) -> Int {
                         0
                     }
                 }
+                app.state.set_db_ready(true)
                 logger_info("database ready").int("schema_version", m.version).int("migrations_applied", m.applied)
                     .int("stored_rates", seeded).int("attempts", attempt).emit()
                 return 0
