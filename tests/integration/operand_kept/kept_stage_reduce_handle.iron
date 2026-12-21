@@ -1,0 +1,102 @@
+-- #2623: the start value of a `reduce` that is a `shared` handle read
+-- from a binding. The loop a stage is lowered to (#2266) keeps the
+-- accumulator as a value of its own and releases it when a result
+-- replaces it, but it took no count for a handle read from a binding:
+-- the first round released the binding's reference and the end of the
+-- binding released it again. Over a list of objects that hold an
+-- interface value, a fixed array of elements with a lock, with a local
+-- and a global binding, a lambda and a function given by name, and a
+-- start value that is a new handle, which the accumulator owns as before.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Gate { readonly func size() -> Int }
+object Open impl Gate {
+    var t: String
+    init(s: String) { self.t = s }
+    readonly func size() -> Int { return self.t.upper().len() }
+}
+object Latched impl Gate {
+    var t: String
+    var m: Mutex[Int]
+    init(s: String) {
+        self.t = s
+        self.m = Mutex(7)
+    }
+    readonly func size() -> Int { return self.t.upper().len() + 200 }
+}
+object Keeper {
+    var gate: Gate
+    var n: Int
+    init(i: Int) {
+        self.gate = Latched(name(i))
+        self.n = i
+    }
+}
+object Locked {
+    var t: String
+    var m: Mutex[Int]
+    init(i: Int) {
+        self.t = name(i)
+        self.m = Mutex(i)
+    }
+}
+interface Shape { readonly func area() -> Int }
+object Dot impl Shape {
+    var t: String
+    init(s: String) { self.t = s }
+    readonly func area() -> Int { return self.t.upper().len() }
+}
+object Frame {
+    var shape: Shape
+    init(i: Int) { self.shape = Dot(name(i)) }
+}
+object Tally {
+    var sum: Int
+    init() { self.sum = 0 }
+}
+object Holder {
+    var v: [Keeper]
+    init() { self.v = [Keeper(1), Keeper(2)] }
+}
+var total = shared Tally()
+var locked: [Locked; 2] = [Locked(1), Locked(2)]
+var frames: [Frame] = [Frame(1), Frame(2)]
+func add(a: shared Tally, p: Locked) -> shared Tally {
+    a.sum += p.t.upper().len()
+    return a
+}
+func main() {
+    val k = shared Holder()
+    val z = k.v.reduce(k, func(a: shared Holder, p: Keeper) -> shared Holder {
+        println("round {p.gate.size() + p.n}")
+        return a
+    })
+    println("holder {z.v.len()} {k.v.len()}")
+    val local = shared Tally()
+    val t = locked.reduce(local, func(a: shared Tally, p: Locked) -> shared Tally {
+        a.sum += p.t.upper().len()
+        return a
+    })
+    println("local {t.sum} {local.sum}")
+    val g = locked.reduce(total, add)
+    println("global {g.sum} {total.sum}")
+    val fresh = k.v.reduce(shared Tally(), func(a: shared Tally, p: Keeper) -> shared Tally {
+        a.sum += p.n
+        return a
+    })
+    println("fresh {fresh.sum}")
+    -- Elements every implementor of which can be copied: this stage was
+    -- the loop before, and released the binding twice.
+    val f = frames.reduce(local, func(a: shared Tally, p: Frame) -> shared Tally {
+        a.sum += p.shape.area()
+        return a
+    })
+    println("frames {f.sum} {local.sum}")
+    -- The function returns another handle: the one the stage started
+    -- with is released once, by the stage.
+    val other = k.v.reduce(local, func(a: shared Tally, p: Keeper) -> shared Tally {
+        val next = shared Tally()
+        next.sum = a.sum + p.n
+        return next
+    })
+    println("other {other.sum} {local.sum}")
+}

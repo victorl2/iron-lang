@@ -121,6 +121,286 @@ func tree_len(t: Tree) -> Int {
 ''', 'Pair', 'return Pair(name(i), name(i + 1))', 'p.a.upper().len() + p.b.upper().len()', []),
 })
 
+# An element that holds an interface value one of whose declared
+# implementors holds a part that is never copied (a `Box`, a lock, a
+# `nocopy` object): no operand keep answers for it, the function is handed
+# its bytes, and the stage is lowered as the loop whose round keeps the
+# variable by what it owns (#2623). A filter of such a list is rejected
+# (E0286: the element cannot be copied), so these kinds have no filter.
+GATES = '''interface Gate {
+    readonly func size() -> Int
+}
+object Open impl Gate {
+    var t: String
+    init(s: String) { self.t = s }
+    readonly func size() -> Int { return self.t.upper().len() }
+}
+'''
+SEALED = GATES + '''object Wax {
+    val a: Int
+}
+//iron:noborrow
+func wax(b: Box[Wax]) -> Int { return b.unwrap().a }
+object Sealed impl Gate {
+    var t: String
+    var b: Box[Wax]
+    init(s: String) {
+        self.t = s
+        self.b = Box(Wax(7))
+    }
+    readonly func size() -> Int { return self.t.upper().len() + wax(self.b) - 7 }
+}
+'''
+KEEPER = '''object Keeper {
+    var gate: Gate
+    var n: Int
+    init(i: Int) {
+        self.gate = @IMPL@(name(i))
+        self.n = i
+    }
+}
+'''
+KEEPER_KIND = ('Keeper', 'return Keeper(i)', 'p.gate.size() * 1000 + p.n')
+NO_FILTER = set()
+
+
+def gate_kind(name, decls, typ, mk, read, inplace):
+    KINDS[name] = (decls, typ, mk, read, inplace)
+    NO_FILTER.add(name)
+
+
+# The implementor that holds the box is the value of the element.
+gate_kind('gate_box', SEALED + KEEPER.replace('@IMPL@', 'Sealed'), *KEEPER_KIND,
+          ['@P@.gate = Open(name(9))', '@P@.gate = Sealed(name(9))'])
+# It is declared and never constructed: the type of the interface decides.
+gate_kind('gate_unbuilt', SEALED + KEEPER.replace('@IMPL@', 'Open'), *KEEPER_KIND,
+          ['@P@.gate = Open(name(9))'])
+# A lock in the implementor.
+gate_kind('gate_lock', GATES + '''object Latched impl Gate {
+    var t: String
+    var m: Mutex[Int]
+    init(s: String) {
+        self.t = s
+        self.m = Mutex(7)
+    }
+    readonly func size() -> Int { return self.t.upper().len() }
+}
+''' + KEEPER.replace('@IMPL@', 'Latched'), *KEEPER_KIND,
+          ['@P@.gate = Open(name(9))', '@P@.gate = Latched(name(9))'])
+# An implementor that is a `nocopy` object.
+gate_kind('gate_nocopy', GATES + '''nocopy object Single impl Gate {
+    var t: String
+    init(s: String) { self.t = s }
+    readonly func size() -> Int { return self.t.upper().len() }
+}
+''' + KEEPER.replace('@IMPL@', 'Single'), *KEEPER_KIND,
+          ['@P@.gate = Open(name(9))', '@P@.gate = Single(name(9))'])
+# A large implementor beside a small one that is constructed: the value is
+# kept behind a pointer in the interface value.
+gate_kind('gate_wide', GATES + '''object Vault impl Gate {
+    var t: String
+    var b: Box[Int]
+    var c: Int
+    var d: Int
+    var e: Int
+    var f: Int
+    var g: Int
+    var h: Int
+    init(s: String) {
+        self.t = s
+        self.b = Box(7)
+        self.c = 1
+        self.d = 2
+        self.e = 3
+        self.f = 4
+        self.g = 5
+        self.h = 6
+    }
+    readonly func size() -> Int { return self.t.upper().len() + self.h - 6 }
+}
+var small: Gate = Open(name(0))
+''' + KEEPER.replace('@IMPL@', 'Vault'), *KEEPER_KIND,
+          ['@P@.gate = Open(name(9))', '@P@.gate = Vault(name(9))'])
+# The element also owns a list: replacing it under the function stops at
+# the pin, as for any element that owns one.
+gate_kind('gate_list', SEALED + '''object Keeper {
+    var gate: Gate
+    var marks: [String]
+    var n: Int
+    init(i: Int) {
+        self.gate = Sealed(name(i))
+        self.marks = [name(i + 1)]
+        self.n = i
+    }
+}
+''', 'Keeper', 'return Keeper(i)',
+          'p.gate.size() * 1000 + p.marks[0].upper().len() + p.n',
+          ['@P@.gate = Open(name(9))', '@P@.marks[0] = name(9)',
+           'for i in range(40) { @P@.marks.push(name(i)) }'])
+# The element has a `drop` block: it runs for the value that is replaced.
+gate_kind('gate_drop', SEALED + '''object Keeper {
+    var gate: Gate
+    var n: Int
+    init(i: Int) {
+        self.gate = Sealed(name(i))
+        self.n = i
+    }
+    drop { drops = drops + 1 }
+}
+''', *KEEPER_KIND, ['@P@.gate = Open(name(9))'])
+# The interface value deeper in the element: in an object in a field, in
+# an optional, in a fixed array, in the payload of an enum (a list cannot
+# hold tuples, E0202).
+gate_kind('gate_nested', SEALED + KEEPER.replace('@IMPL@', 'Sealed') + '''object Yard {
+    var k: Keeper
+    var tag: String
+    init(i: Int) {
+        self.k = Keeper(i)
+        self.tag = name(i + 1)
+    }
+}
+''', 'Yard', 'return Yard(i)', 'p.k.gate.size() * 1000 + p.tag.upper().len() + p.k.n',
+          ['@P@.k.gate = Open(name(9))', '@P@.k = Keeper(9)', '@P@.tag = name(9)'])
+gate_kind('gate_optional', SEALED + KEEPER.replace('@IMPL@', 'Sealed') + '''func keeper_len(k: Keeper?) -> Int {
+    if k != null { return k.gate.size() * 1000 + k.n }
+    return 0
+}
+''', 'Keeper?', 'return Keeper(i)', 'keeper_len(p)', ['@P@ = null'])
+gate_kind('gate_array', SEALED + '''object Keeper {
+    var gates: [Gate; 2]
+    var n: Int
+    init(i: Int) {
+        self.gates = [Sealed(name(i)), Open(name(i + 1))]
+        self.n = i
+    }
+}
+''', 'Keeper', 'return Keeper(i)',
+          'p.gates[0].size() * 1000 + p.gates[1].size() + p.n',
+          ['@P@.gates[0] = Open(name(9))', '@P@.gates[1] = Sealed(name(9))'])
+gate_kind('gate_enum', SEALED + '''enum Post { Shut, Held(Gate, Int) }
+func post_len(p: Post) -> Int {
+    match p {
+        Post.Held(g, n) -> { return g.size() * 1000 + n }
+        Post.Shut -> { return 0 }
+    }
+    return 0
+}
+''', 'Post', 'return Post.Held(Sealed(name(i)), i)', 'post_len(p)', ['@P@ = Post.Shut'])
+
+# An element with a part that is never copied in its own bytes (a `Box`,
+# a lock, a channel, a `nocopy` object), alone or beside an interface
+# value with such an implementor, and an element that is that interface
+# value. In a list the function is lent such an element where it lies and
+# reads the element as it is (LENT: the sum is not compared after the
+# element was replaced). A fixed array or a bounded vector is its
+# elements: nothing is lent where it lies, the stage keeps the bytes it
+# read by what they own and loops over those, so the function reads what
+# the stage was given or is stopped, as for every other array (#2623).
+LENT = set()
+# Kinds with a part whose release runs code or gives a resource back (a
+# lock, a channel, a `nocopy` object, an element with a `drop` block), in
+# the element or in an implementor: replacing such a part while the
+# element is lent stops the program (#2390).
+RELEASES = {'gate_lock', 'gate_nocopy', 'gate_drop'}
+
+
+def released_allowed(name):
+    kind, place, change = name.split('-')[0], name.split('-')[-2], name.split('-')[-1]
+    # An array is in use element by element for the whole stage: an
+    # element with a `drop` block that the stage has not handed out yet
+    # is guarded as the one it handed out.
+    if kind.startswith('object_drop_block') and place in ('fixed', 'bounded') and change == 'next':
+        return True
+    return lent.released_allowed(name) or (kind in RELEASES and change not in ('other', 'none'))
+
+TAGGED = ('Keeper', 'return Keeper(i)', 'p.t.upper().len() * 1000 + p.n')
+
+
+def part_kind(name, decls, typ, mk, read, inplace, lent=True, releases=True):
+    gate_kind(name, decls, typ, mk, read, inplace)
+    if lent:
+        LENT.add(name)
+    if releases:
+        RELEASES.add(name)
+
+
+def tagged(field, value, more=''):
+    return f'''object Keeper {{
+    var t: String
+    var n: Int
+    var {field}{more}
+    init(i: Int) {{
+        self.t = name(i)
+        self.n = i
+        self.{field.split(':')[0]} = {value}
+    }}
+}}
+'''
+
+
+part_kind('part_box', tagged('b: Box[Int]', 'Box(3)'), *TAGGED, ['@P@.t = name(9)'], lent=False,
+          releases=False)
+part_kind('part_lock', tagged('m: Mutex[Int]', 'Mutex(3)'), *TAGGED, ['@P@.t = name(9)'])
+part_kind('part_channel', tagged('c: Channel[Int]', 'Channel(2)'), *TAGGED, ['@P@.t = name(9)'])
+part_kind('part_nocopy', '''nocopy object Keeper {
+    var t: String
+    var n: Int
+    init(i: Int) {
+        self.t = name(i)
+        self.n = i
+    }
+}
+''', *TAGGED, ['@P@.t = name(9)'])
+part_kind('part_nocopy_drop', '''nocopy object Keeper {
+    var t: String
+    var n: Int
+    init(i: Int) {
+        self.t = name(i)
+        self.n = i
+    }
+    drop { drops = drops + 1 }
+}
+''', *TAGGED, ['@P@.t = name(9)'])
+part_kind('part_nocopy_field', '''nocopy object Core {
+    var t: String
+    init(i: Int) { self.t = name(i) }
+}
+object Keeper {
+    var c: Core
+    var n: Int
+    init(i: Int) {
+        self.c = Core(i)
+        self.n = i
+    }
+}
+''', 'Keeper', 'return Keeper(i)', 'p.c.t.upper().len() * 1000 + p.n', ['@P@.c.t = name(9)'])
+part_kind('part_gate_box', SEALED + '''object Keeper {
+    var gate: Gate
+    var n: Int
+    var b: Box[Int]
+    init(i: Int) {
+        self.gate = Sealed(name(i))
+        self.n = i
+        self.b = Box(3)
+    }
+}
+''', *KEEPER_KIND, ['@P@.gate = Open(name(9))', '@P@.gate = Sealed(name(9))'],
+          releases=False)
+part_kind('part_gate_lock', SEALED + '''object Keeper {
+    var gate: Gate
+    var n: Int
+    var m: Mutex[Int]
+    init(i: Int) {
+        self.gate = Sealed(name(i))
+        self.n = i
+        self.m = Mutex(3)
+    }
+}
+''', *KEEPER_KIND, ['@P@.gate = Open(name(9))', '@P@.gate = Sealed(name(9))'])
+# The element is the interface value itself.
+part_kind('gate_itself', SEALED, 'Gate', 'return Sealed(name(i))', 'p.size()',
+          ['@P@ = Open(name(9))'], lent=False, releases=False)
+
 STAGES = ['forEach', 'map', 'filter', 'reduce']
 FORMS = ['lambda', 'named', 'value']
 PLACES = ['global', 'field', 'handle', 'param', 'for', 'shared_local', 'fixed', 'bounded']
@@ -133,6 +413,8 @@ def program(kind, stage, form, place, change):
     # Every form over a global list; elsewhere the lambda, which is what
     # the stage is given in practice.
     if place != 'global' and form != 'lambda':
+        return None
+    if kind in NO_FILTER and stage == 'filter':
         return None
     # A fixed array has forEach, map and reduce; its elements are in the
     # array, which neither grows nor is replaced as a list is.
@@ -225,6 +507,9 @@ def program(kind, stage, form, place, change):
                   '    if drops > dropped + 1 { println("a drop block ran for the stage") }\n')
     run = before + run
     compared = change in ('replace', 'other', 'none')
+    # Lent where it lies in a list: the function reads the new element.
+    if kind in LENT and change == 'replace' and place not in ('fixed', 'bounded'):
+        compared = False
     check = ('    if got == want { println("ok") } else { println("WRONG {got} {want}") }\n'
              if compared else '    println("done")\n')
     main = ['func main() {\n', '    val want = rd(mk(1)) + rd(mk(2))\n']
@@ -253,7 +538,7 @@ def program(kind, stage, form, place, change):
 def held_program(kind, stage, place):
     """The function is read from a global binding and replaces it (#2377)."""
     decls, typ, mk, read, _ = KINDS[kind]
-    if place == 'fixed' and stage == 'filter':
+    if (place == 'fixed' or kind in NO_FILTER) and stage == 'filter':
         return None
     used = {'global': 'xs', 'field': 'h.v', 'handle': 'k.v', 'param': 'ps', 'for': 'row',
             'shared_local': 'ys', 'fixed': 'fx', 'bounded': 'bv'}[place]
@@ -374,7 +659,7 @@ def run_one(ironc, work, name, text):
     if r.returncode in (134, -6) and PIN in r.stderr:
         return name, 'quiet-stopped' if quiet else 'stopped', r.stderr[-500:]
     if r.returncode in (134, -6) and lent.RELEASED in r.stderr:
-        return name, 'released' if lent.released_allowed(name) else 'released-wrongly', r.stderr[-500:]
+        return name, 'released' if released_allowed(name) else 'released-wrongly', r.stderr[-500:]
     if r.returncode != 0:
         return name, 'failed', f'exit {r.returncode}\n{r.stdout[-500:]}{r.stderr[-1500:]}'
     last = r.stdout.strip().splitlines()[-1:] or ['']

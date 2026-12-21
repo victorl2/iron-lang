@@ -4980,11 +4980,45 @@ static IronLIR_ValueId lower_var_argument(HIR_to_LIR_Ctx *ctx, bool is_var, Iron
  * taken out again where the function changes nothing. Nothing is done
  * here for a list only this function can reach or for a temporary: no
  * function value can name their elements. */
+/* An element no operand keep answers for because a part of it is never
+ * copied (hold_kind), and that the function is all the same handed as
+ * its bytes, not lent where it lies: the part is an interface value one
+ * of whose declared implementors is or holds a `Box`, a lock or a
+ * `nocopy` object (iron_type_nocopy_part counts the interface;
+ * iron_type_lent_part, which decides that a parameter is a pointer,
+ * leaves interfaces out). The stage is lowered as its loop for it too,
+ * and the variable of that loop is kept for the round by what the
+ * element owns, as the variable of any `for` loop over such a list is
+ * (keep_for_round, round_keeps_nocopy): the call itself has no keep to
+ * take (#2623). An element with a `Box`, a lock or a `nocopy` object in
+ * its own bytes stays with the emitter's loop, which lends it by
+ * address: its function reads the element as it is. */
+static bool stage_element_kept_for_round(HIR_to_LIR_Ctx *ctx, Iron_Type *et) {
+    return et && hold_kind(ctx, et) == HOLD_NONE && !iron_type_lent_part(et) &&
+           round_keeps_nocopy(ctx, et);
+}
+
+/* A fixed array or a bounded vector that no operand keep answers for
+ * because a part of an element is never copied, in the element's own
+ * bytes (a `Box`, a lock, a channel, a `nocopy` object) or behind an
+ * interface value with such an implementor, also where the element is
+ * that interface value: the array is its elements, so nothing is lent
+ * where it lies, the loop of the emitter and the loop of the stage both
+ * read a copy of the bytes, and a function that replaced an element left
+ * that copy naming freed memory. The stage keeps the bytes it read by
+ * what they own, for as long as it runs, and loops over them (#2623). */
+static bool stage_array_kept_whole(HIR_to_LIR_Ctx *ctx, Iron_Type *lt) {
+    return lt && lt->kind == IRON_TYPE_ARRAY && (lt->array.size >= 0 || lt->array.is_bounded) &&
+           hold_kind(ctx, lt) == HOLD_NONE && round_keeps_nocopy(ctx, lt);
+}
+
 static bool stage_element_is_kept_by_caller(HIR_to_LIR_Ctx *ctx, Iron_Type *et) {
     HoldKind k = hold_kind(ctx, et);
     /* An element nothing is kept of that holds a part whose release runs
-     * code is guarded for each call where it lies (#2390). */
-    if (k == HOLD_NONE) return type_lent_unkept(ctx, et, 0) == 2;
+     * code is guarded for each call where it lies (#2390); one whose only
+     * such part is an interface value is kept for the round (#2623). */
+    if (k == HOLD_NONE)
+        return type_lent_unkept(ctx, et, 0) == 2 || stage_element_kept_for_round(ctx, et);
     if (k == HOLD_RC) return false;
     if (k == HOLD_COPY) return !iron_lir_copy_is_retain(ctx->lir_module, et);
     return true;
@@ -5009,7 +5043,9 @@ static bool list_stage_needs_loop(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *expr)
         return false;
     IronHIR_Expr *fe = expr->method_call.args[fa - 1];
     if (!fe || !type_gives_function(fe->type) || fe->type->kind != IRON_TYPE_FUNC) return false;
-    if (!stage_element_is_kept_by_caller(ctx, ro->type->array.elem)) return false;
+    if (!stage_element_is_kept_by_caller(ctx, ro->type->array.elem) &&
+        !stage_array_kept_whole(ctx, ro->type))
+        return false;
     IronHIR_VarId root = IRON_HIR_VAR_INVALID;
     return iron_hir_expr_is_place(ro) && !place_is_private(ctx, ro, &root);
 }
@@ -5058,14 +5094,48 @@ static IronLIR_ValueId lower_list_stage_loop(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *
             block_is_terminated(ctx->current_block))
             return IRON_LIR_VALUE_INVALID;
         int hold = operand_needs_hold(ctx, ops, op_count, 0, false, NULL, false);
+        IronLIR_ValueId bytes_slot = IRON_LIR_VALUE_INVALID;
         if (!grows && hold != HOLD_NO) {
             hold = HOLD_PARTS;
             own_bytes = true;
         }
-        lv = note_operand(ctx, &temps, ro, lv, hold, NULL, span);
+        if (stage_array_kept_whole(ctx, lt)) {
+            /* The guard of the place against the release of a part
+             * whose release runs code, where the operand has one (#2390:
+             * nothing else is kept of such an array there). */
+            if (hold != HOLD_NO) lv = note_operand(ctx, &temps, ro, lv, hold, NULL, span);
+            /* Elements no operand keep answers for, because a part of
+             * them is never copied (#2623): the bytes are kept by what
+             * they own all the same, by the walk that keeps the variable
+             * of a round (keep_for_round), for the whole stage. */
+            IronLIR_ValueId key = emit_alloca_in_entry(ctx, lt, "__lent", span);
+            iron_lir_store(ctx->current_func, ctx->current_block, key, lv, span);
+            IronLIR_Instr *kept = emit_lifecycle_glue_call(ctx, "$lent_pin", key, span);
+            if (kept) {
+                TempOwned to = { key, lt, false, false, false, false, NULL, true, false, false };
+                arrput(temps, to);
+                own_bytes = true;
+                /* The stage reads the kept bytes in their slot, which
+                 * no other code can name: an element lent by its address
+                 * is lent an address in the slot, not in the place, which
+                 * a function value may have written or freed. Where an
+                 * interface value in them can lie behind a pointer the
+                 * keep is the one that copies that cell for the slot
+                 * (note_operand, #2088). */
+                if (iron_type_held_interface(lt)) {
+                    arrput(kept->call.args, lv);
+                    kept->call.arg_count = 2;
+                    kept->type = lt;
+                }
+                bytes_slot = key;
+            }
+        } else {
+            lv = note_operand(ctx, &temps, ro, lv, hold, NULL, span);
+        }
         IronHIR_VarId lvar = iron_hir_alloc_var(hir, own_bytes ? "__stage_bytes" : "__stage_list",
                                                 lt, false);
-        hmput(ctx->val_binding_map, lvar, lv);
+        if (bytes_slot != IRON_LIR_VALUE_INVALID) hmput(ctx->var_alloca_map, lvar, bytes_slot);
+        else hmput(ctx->val_binding_map, lvar, lv);
         if (own_bytes) hmput(ctx->owned_vars, lvar, 1);
         iter = iron_hir_expr_ident(hir, lvar, iron_hir_var_name(hir, lvar), lt, span);
     }
@@ -5085,7 +5155,17 @@ static IronLIR_ValueId lower_list_stage_loop(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *
             if (iron_hir_expr_is_place(init_e) && type_is_owned_list(init_e->type))
                 start = iron_hir_expr_method_call(hir, init_e, "copy", NULL, 0, init_e->type, span);
             first = lower_expr_as(ctx, start, rt);
-            first = copy_for_new_owner(ctx, start, first, rt, span);
+            /* A handle read from a binding is another reference to what
+             * the binding names: the accumulator takes a count of its own,
+             * as a `var` does (the first result releases it). Without it
+             * the binding's reference was released in the first round and
+             * again where the binding ends (#2623). */
+            if (type_is_rc_like(rt)) {
+                if (!rc_expr_transfers_ownership(start))
+                    emit_rc_retain_for_type(ctx, rt, first, span);
+            } else {
+                first = copy_for_new_owner(ctx, start, first, rt, span);
+            }
         } else {
             IronHIR_Expr *empty = iron_hir_expr_array_lit(hir, rt && rt->kind == IRON_TYPE_ARRAY
                                                                ? rt->array.elem : et,
@@ -10453,9 +10533,11 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
          * of interface values is held above (#2218). */
         /* Not the loop a list stage is lowered to (#2266): its variable is
          * read once, as the operand of the call of the stage's function,
-         * and is kept there for that call. */
+         * and is kept there for that call. An element that call has no
+         * keep for is kept here, for the round (#2623). */
         bool stage_loop = ctx->stage_operand && ctx->stage_operand->kind == IRON_HIR_EXPR_IDENT &&
                           ctx->stage_operand->ident.var_id == stmt->for_loop.var_id;
+        if (stage_loop && stage_element_kept_for_round(ctx, elem_type)) stage_loop = false;
         if (!blocks && !keep_round && !stage_loop && iter_scope_depth == 0 && arrlen(iter_temps) == 0 &&
             source && source->type &&
             (iter_is_view || (source->type->kind == IRON_TYPE_ARRAY && source->type->array.size < 0 &&

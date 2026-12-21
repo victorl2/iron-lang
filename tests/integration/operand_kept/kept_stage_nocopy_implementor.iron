@@ -1,0 +1,147 @@
+-- #2623: the element a list stage hands to its function, when the element
+-- holds an interface value one of whose declared implementors holds a
+-- part that is never copied (a `Box`, a `nocopy` object). No operand keep
+-- answers for such a value and it is not lent where it lies: the stage is
+-- lowered as the loop it stands for, and the round keeps the element by
+-- what it owns. Each function below replaces, in its first round, the
+-- element it was handed or the interface value in it, and then reads its
+-- parameter: it reads the value it was handed, and what was replaced is
+-- released when the round is over.
+--   - a field, with the implementor that holds the box as the value;
+--   - a field of an object in a field, an optional element, the payload
+--     of an enum;
+--   - a large implementor beside a small one that is constructed (the
+--     value lies behind a pointer);
+--   - an implementor that is a `nocopy` object, declared and not the
+--     value of any element: the declaration decides the type.
+-- A stage whose function replaces nothing reads the same. (An element
+-- whose value is an implementor with a lock or a `nocopy` object, or that
+-- has a `drop` block, is guarded while it is lent, and replacing it stops
+-- the program: #2390, the `gate_lock`, `gate_nocopy` and `gate_drop`
+-- kinds of stage_keep/matrix.py.)
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Gate { readonly func size() -> Int }
+object Open impl Gate {
+    var t: String
+    init(s: String) { self.t = s }
+    readonly func size() -> Int { return self.t.upper().len() }
+}
+object Wax {
+    val a: Int
+}
+//iron:noborrow
+func wax(b: Box[Wax]) -> Int { return b.unwrap().a }
+object Sealed impl Gate {
+    var t: String
+    var b: Box[Wax]
+    init(s: String) {
+        self.t = s
+        self.b = Box(Wax(7))
+    }
+    readonly func size() -> Int { return self.t.upper().len() + wax(self.b) - 7 }
+}
+nocopy object Single impl Gate {
+    var t: String
+    init(s: String) { self.t = s }
+    readonly func size() -> Int { return self.t.upper().len() + 1 }
+}
+object Vault impl Gate {
+    var t: String
+    var b: Box[Wax]
+    var c: Int
+    var d: Int
+    var e: Int
+    var f: Int
+    var g: Int
+    var h: Int
+    init(s: String) {
+        self.t = s
+        self.b = Box(Wax(7))
+        self.c = 1
+        self.d = 2
+        self.e = 3
+        self.f = 4
+        self.g = 5
+        self.h = 6
+    }
+    readonly func size() -> Int { return self.t.upper().len() + self.h }
+}
+object Keeper {
+    var gate: Gate
+    var n: Int
+    init(i: Int) {
+        if i % 3 == 0 { self.gate = Sealed(name(i)) }
+        elif i % 3 == 1 { self.gate = Open(name(i)) }
+        else { self.gate = Vault(name(i)) }
+        self.n = i
+    }
+}
+object Yard {
+    var k: Keeper
+    var tag: String
+    init(i: Int) {
+        self.k = Keeper(i)
+        self.tag = name(i + 1)
+    }
+}
+enum Slot { Empty, Held(Gate, Int) }
+func slot_size(s: Slot) -> Int {
+    match s {
+        Slot.Held(g, n) -> { return g.size() * 1000 + n }
+        Slot.Empty -> { return 0 }
+    }
+    return 0
+}
+func keeper_size(k: Keeper?) -> Int {
+    if k != null { return k.gate.size() * 1000 + k.n }
+    return 0
+}
+var ks: [Keeper] = []
+var ys: [Yard] = []
+var os: [Keeper?] = []
+var ss: [Slot] = []
+var round = 0
+func replace_keeper() { ks[0] = Keeper(7) }
+func replace_gate() { ks[1].gate = Open(name(8)) }
+func replace_yard() { ys[0].k = Keeper(9) }
+func replace_optional() { os[0] = null }
+func replace_slot() { ss[0] = Slot.Empty }
+func main() {
+    for i in range(3) {
+        ks.push(Keeper(i))
+        ys.push(Yard(i))
+        os.push(Keeper(i))
+        ss.push(Slot.Held(Sealed(name(i)), i))
+    }
+    val small: Gate = Open(name(0))
+    println("{small.size()}")
+    ks.forEach(func(k: Keeper) {
+        if round == 0 { replace_keeper() }
+        if round == 1 { replace_gate() }
+        round += 1
+        println("each {k.gate.size() * 1000 + k.n}")
+    })
+    round = 0
+    val sizes = ys.map(func(y: Yard) -> Int {
+        if round == 0 { replace_yard() }
+        round += 1
+        return y.k.gate.size() * 1000 + y.tag.upper().len() + y.k.n
+    })
+    for s in sizes { println("map {s}") }
+    round = 0
+    val sum = os.reduce(0, func(acc: Int, k: Keeper?) -> Int {
+        if round == 0 { replace_optional() }
+        round += 1
+        return acc + keeper_size(k)
+    })
+    println("reduce {sum}")
+    round = 0
+    ss.forEach(func(s: Slot) {
+        if round == 0 { replace_slot() }
+        round += 1
+        println("slot {slot_size(s)}")
+    })
+    -- Nothing is replaced: the same stage reads the list as it is now.
+    ks.forEach(func(k: Keeper) { println("now {k.gate.size() * 1000 + k.n}") })
+    println("{keeper_size(os[0])} {slot_size(ss[0])}")
+}

@@ -209,8 +209,10 @@ tests/integration/operand_kept/kept_lent_type_method.iron | E0377 | correct-reje
 tests/integration/operand_kept/kept_map_lookup.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_operators.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_parts_values.iron | E0377 | correct-rejection
+tests/integration/operand_kept/kept_stage_array_nocopy_parts.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_stage_elements.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_stage_function.iron | E0377 | correct-rejection
+tests/integration/operand_kept/kept_stage_nocopy_implementor.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_string_argument.iron | E0377 | correct-rejection
 tests/integration/operand_kept/released_interface_drop_part.iron | E0377 | correct-rejection
 tests/integration/operand_kept/released_interface_field.iron | E0377 | correct-rejection
@@ -278,8 +280,11 @@ tests/integration/operand_kept/stopped_parts_optional_list.iron | E0377 | correc
 tests/integration/operand_kept/stopped_parts_receiver_interface.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_parts_receiver_take.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_parts_set.iron | E0377 | correct-rejection
+tests/integration/operand_kept/stopped_stage_array_interface_beside_box.iron | E0377 | correct-rejection
+tests/integration/operand_kept/stopped_stage_array_of_interface.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_stage_list_of_lists.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_stage_object_list.iron | E0377 | correct-rejection
+tests/integration/operand_kept/stopped_stage_nocopy_implementor_array.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_stage_reduce_map.iron | E0377 | correct-rejection
 tests/integration/operand_kept_cost.iron | E0377 | correct-rejection
 tests/integration/optional_pin/stopped_element_replaced.iron | E0377 | correct-rejection

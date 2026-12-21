@@ -1,0 +1,134 @@
+-- #2623: a list stage hands its function the bytes of each element. An
+-- element that holds an interface value one of whose declared
+-- implementors holds a part that is never copied (a `Box`, a lock, a
+-- `nocopy` object) has no keep as an operand, and is not lent where it
+-- lies either: the stage is lowered as the loop it stands for and the
+-- round keeps the element by what it owns. The function of each stage
+-- below runs a function value read out of a `shared` object, which
+-- replaces the element the function was handed, or the interface value
+-- in it, where it is: the function reads what it was handed. The checker
+-- does not follow the function value, so the program is accepted in
+-- every mode.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape { readonly func size() -> Int }
+object Circle impl Shape {
+    var tag: String
+    init(s: String) { self.tag = s }
+    readonly func size() -> Int { return self.tag.upper().len() }
+}
+object Boxed impl Shape {
+    var tag: String
+    var b: Box[Int]
+    init(s: String) {
+        self.tag = s
+        self.b = Box(7)
+    }
+    readonly func size() -> Int { return self.tag.upper().len() }
+}
+object Holder {
+    var shape: Shape
+    var n: Int
+    init(i: Int) {
+        self.shape = Boxed(name(i))
+        self.n = i
+    }
+}
+-- The implementor that holds the lock is declared and never constructed:
+-- the declaration decides.
+interface Gate { readonly func width() -> Int }
+object Open impl Gate {
+    var tag: String
+    init(s: String) { self.tag = s }
+    readonly func width() -> Int { return self.tag.upper().len() }
+}
+object Latched impl Gate {
+    var tag: String
+    var m: Mutex[Int]
+    init(s: String) {
+        self.tag = s
+        self.m = Mutex(7)
+    }
+    readonly func width() -> Int { return self.tag.upper().len() }
+}
+object Post {
+    var gate: Gate
+    var n: Int
+    init(i: Int) {
+        self.gate = Open(name(i))
+        self.n = i
+    }
+}
+object Hooks {
+    var run: func(Int) -> Void
+    init() { self.run = func(i: Int) {} }
+}
+var hooks: shared Hooks = shared Hooks()
+var gi: Int = 0
+object Store {
+    var xs: [Holder]
+    var ps: [Post]
+    var fixed: [Post; 3]
+    init() {
+        self.xs = [Holder(1), Holder(2), Holder(3)]
+        self.ps = [Post(1), Post(2), Post(3)]
+        self.fixed = [Post(1), Post(2), Post(3)]
+    }
+    func each() {
+        gi = 0
+        self.xs.forEach(func(x: Holder) {
+            hooks.run(gi)
+            gi = gi + 1
+            println("each {x.shape.size() * 1000 + x.n}")
+        })
+    }
+    func mapped() {
+        gi = 0
+        val out = self.xs.map(func(x: Holder) -> Int {
+            hooks.run(gi)
+            gi = gi + 1
+            return x.shape.size() * 1000 + x.n
+        })
+        for o in out { println("map {o}") }
+    }
+    func reduced() {
+        gi = 0
+        val sum = self.ps.reduce(0, func(acc: Int, p: Post) -> Int {
+            hooks.run(gi)
+            gi = gi + 1
+            return acc + p.gate.width() * 1000 + p.n
+        })
+        println("reduce {sum}")
+    }
+    func each_fixed() {
+        gi = 0
+        self.fixed.forEach(func(p: Post) {
+            hooks.run(gi)
+            gi = gi + 1
+            println("fixed {p.gate.width() * 1000 + p.n}")
+        })
+    }
+}
+var store = Store()
+func change_whole(i: Int) { store.xs[i] = Holder(10 + i) }
+func change_part(i: Int) { store.xs[i].shape = Circle(name(20 + i)) }
+func change_post(i: Int) { store.ps[i] = Post(30 + i) }
+-- Every element of the array, the ones not handed out yet as well.
+func change_fixed(i: Int) {
+    if i == 0 {
+        store.fixed[0] = Post(40)
+        store.fixed[1] = Post(41)
+        store.fixed[2].gate = Open(name(42))
+    }
+}
+func main() {
+    hooks.run = change_whole
+    store.each()
+    hooks.run = change_part
+    store.mapped()
+    hooks.run = change_post
+    store.reduced()
+    hooks.run = change_fixed
+    store.each_fixed()
+    -- What the stages left behind.
+    println("{store.xs[0].shape.size() * 1000 + store.xs[0].n} {store.ps[2].n} {store.fixed[1].n}")
+}

@@ -8700,6 +8700,25 @@ void iron_lir_settle_round_ends(IronLIR_Module *module) {
     }
 }
 
+/* A call of a function value that this function made right here (the
+ * call a list stage is lowered to, #2266, given a lambda written at the
+ * stage; `val f = func(...) { ... }` and `f(x)`) runs the body of that
+ * lambda and nothing else: it changes what that body changes, as a call
+ * of the lambda by name would (prune_iter_pins asks the same). What the
+ * body does to a variable it shares with this function counts in its own
+ * entry, as a store to a place that is not its own. */
+static bool round_made_function_changes_nothing(IronLIR_Module *module, IronLIR_Func *fn,
+                                                IronLIR_Instr *in, IronLIR_SharedChangeEntry *shared) {
+    if (in->kind != IRON_LIR_CALL || in->call.func_decl) return false;
+    IronLIR_ValueId fp = in->call.func_ptr;
+    IronLIR_Instr *fd = fp != IRON_LIR_VALUE_INVALID && fp < (IronLIR_ValueId)arrlen(fn->value_table)
+                        ? fn->value_table[fp] : NULL;
+    if (!fd || fd->kind != IRON_LIR_MAKE_CLOSURE || !fd->make_closure.lifted_func_name) return false;
+    IronLIR_Func *cf = gencheck_find_func(module, fd->make_closure.lifted_func_name);
+    if (!cf || cf->is_extern || cf->block_count == 0) return false;
+    return !iron_lir_shared_change_lookup(shared, fd->make_closure.lifted_func_name);
+}
+
 void iron_lir_prune_round_keeps(IronLIR_Module *module) {
     if (!module) return;
     IronLIR_SharedChangeEntry *shared = NULL;
@@ -8751,6 +8770,7 @@ void iron_lir_prune_round_keeps(IronLIR_Module *module) {
                     if (in->round_keep == id && in->round_aux) continue;
                     if (in->round_keep == id ||
                         (!round_quiet_call(fn, in) &&
+                         !round_made_function_changes_nothing(module, fn, in, shared) &&
                          iron_lir_instr_changes_shared(module, fn, in, shared, true))) {
                         may = true;
                         break;

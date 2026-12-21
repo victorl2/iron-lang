@@ -143,6 +143,24 @@
 #       default and the release build. kept_stage_operands.iron: the
 #       list a `filter` goes over and a list given to `reduce` as the
 #       start value are read once, and stay whole.
+#       kept_stage_nocopy_implementor.iron,
+#       stopped_stage_nocopy_implementor_array.iron (#2623): an element
+#       that holds an interface value one of whose declared implementors
+#       holds a part that is never copied has no keep as an operand; the
+#       round of the loop the stage is lowered to keeps it by what it
+#       owns, and a fixed array is kept whole for the stage.
+#       borrow_accept/operand_stage_nocopy_implementor.iron is the
+#       program of the issue, which the checker accepts in every mode.
+#       kept_stage_array_nocopy_parts.iron,
+#       stopped_stage_array_of_interface.iron,
+#       stopped_stage_array_interface_beside_box.iron (#2623): a fixed
+#       array or a bounded vector whose elements hold a lock, a channel
+#       or a `nocopy` object, are such interface values, or hold one
+#       beside a `Box` of their own, is kept whole for the stage too,
+#       and the stage reads the kept bytes.
+#       kept_stage_reduce_handle.iron (#2623): the accumulator of a
+#       `reduce` takes a count of a handle it is started with from a
+#       binding.
 #   operand_kept/kept_lent_box_*.iron, stopped_lent_box_*.iron   a value
 #       that owns a Box, which a parameter borrows through a pointer
 #       (#2319): where the variable may be written while the operation
@@ -286,7 +304,7 @@ for f in "${TESTS}"/integration/operand_kept/kept_*.iron; do
     esac
     shapes=$((shapes + 1))
 done
-[ "${shapes}" -ge 15 ] || fail "only ${shapes} kept fixtures found"
+[ "${shapes}" -ge 17 ] || fail "only ${shapes} kept fixtures found"
 stopped=0
 lent_stops=0
 for f in "${TESTS}"/integration/operand_kept/stopped_*.iron; do
@@ -312,7 +330,7 @@ for f in "${TESTS}"/integration/operand_kept/stopped_*.iron; do
         { cat "${work}/${name}.out"; fail "stopped somewhere else: ${f}"; }
     stopped=$((stopped + 1))
 done
-[ "${stopped}" -ge 36 ] || fail "only ${stopped} stopped fixtures found"
+[ "${stopped}" -ge 38 ] || fail "only ${stopped} stopped fixtures found"
 [ "${lent_stops}" -eq 7 ] || fail "${lent_stops} stops of a lent element found, 7 expected"
 handed=0
 for f in "${TESTS}"/integration/operand_kept/handed_out_*.iron; do
@@ -416,7 +434,7 @@ for fn in $(grep -oE '^func kept_[a-z0-9_]+' "${cost}" | cut -d' ' -f2); do
     grep -qE "${pat}" <<< "${b}" || { echo "${b}"; fail "${fn} does not keep its operand"; }
     costly=$((costly + 1))
 done
-{ [ "${quiet}" -ge 45 ] && [ "${costly}" -ge 37 ]; } || fail "cost fixture: ${quiet} quiet and ${costly} kept functions found"
+{ [ "${quiet}" -ge 49 ] && [ "${costly}" -ge 41 ]; } || fail "cost fixture: ${quiet} quiet and ${costly} kept functions found"
 
 # shared_change.c takes the natives of json and time to run no function
 # value of the program: none of them is given one or keeps one.

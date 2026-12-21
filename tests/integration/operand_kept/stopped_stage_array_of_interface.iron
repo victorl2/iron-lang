@@ -1,0 +1,33 @@
+-- #2623: a stage over a fixed array of interface values one of whose
+-- implementors holds a `Box`. Each round held the place of the element
+-- it was handed and nothing kept the others: a function that replaced an
+-- element the stage had not handed out yet left a later round reading a
+-- freed string. The stage now keeps everything the bytes it read own for
+-- as long as it runs, as for any other array (#2266): the cell of the box
+-- is pinned, and freeing it stops the program.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Gate { readonly func size() -> Int }
+object Open impl Gate {
+    var t: String
+    init(s: String) { self.t = s }
+    readonly func size() -> Int { return self.t.upper().len() }
+}
+object Sealed impl Gate {
+    var t: String
+    var b: Box[Int]
+    init(s: String) {
+        self.t = s
+        self.b = Box(7)
+    }
+    readonly func size() -> Int { return self.t.upper().len() }
+}
+var fx: [Gate; 3] = [Sealed(name(1)), Sealed(name(2)), Sealed(name(3))]
+func chg() { fx[1] = Open(name(9)) }
+func main() {
+    println("before")
+    fx.forEach(func(p: Gate) {
+        chg()
+        println("{p.size()}")
+    })
+    println("not reached")
+}

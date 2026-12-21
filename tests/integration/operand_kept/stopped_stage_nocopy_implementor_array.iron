@@ -1,0 +1,47 @@
+-- #2623: a stage over a fixed array whose elements hold an interface
+-- value with an implementor that holds a `Box`. The array is its
+-- elements, so the stage keeps everything the bytes it read own for as
+-- long as it runs, as it does for an array of any element the caller
+-- keeps (#2266): the cell of the box is pinned. The lambda replaces,
+-- through a function it calls, an element the stage has not handed out
+-- yet: freeing the box stops the program instead of leaving a later
+-- round a freed cell.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Gate { readonly func size() -> Int }
+object Open impl Gate {
+    var t: String
+    init(s: String) { self.t = s }
+    readonly func size() -> Int { return self.t.upper().len() }
+}
+object Wax {
+    val a: Int
+}
+//iron:noborrow
+func wax(b: Box[Wax]) -> Int { return b.unwrap().a }
+object Sealed impl Gate {
+    var t: String
+    var b: Box[Wax]
+    init(s: String) {
+        self.t = s
+        self.b = Box(Wax(7))
+    }
+    readonly func size() -> Int { return self.t.upper().len() + wax(self.b) }
+}
+object Keeper {
+    var gate: Gate
+    var n: Int
+    init(i: Int) {
+        self.gate = Sealed(name(i))
+        self.n = i
+    }
+}
+var fx: [Keeper; 2] = [Keeper(1), Keeper(2)]
+func chg() { fx[1] = Keeper(5) }
+func main() {
+    println("before")
+    fx.forEach(func(k: Keeper) {
+        chg()
+        println("{k.gate.size() + k.n}")
+    })
+    println("not reached")
+}
