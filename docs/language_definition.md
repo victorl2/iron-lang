@@ -8768,7 +8768,9 @@ without copying or dropping it (`E0286`, 6.7). For a `nocopy` value the
 await must be sure: a later statement of the same block that always runs,
 with no `return`, `break` or `continue` before it that could leave the
 block<!-- unreleased -->, and one that names the binding of the spawn (an `await` of another
-task bound to the same name in a nested block does not count)<!-- /unreleased -->; to hand one to a thread that may outlive the block, make it `shared`
+task bound to the same name in a nested block does not count, and a `var`
+handle counts only when the rest of the block does nothing with it but
+`await` it, since an assignment could give it another task)<!-- /unreleased -->; to hand one to a thread that may outlive the block, make it `shared`
 (and guard it with a `Mutex` when both threads use it). A thread that
 writes a captured `var`, or an object through a captured binding, races
 with the code that started it unless that code reads it only after the

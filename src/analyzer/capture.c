@@ -626,11 +626,41 @@ static bool try_exits_before_await(Iron_Node *st, const char *name) {
     return w.exits_first;
 }
 
+/* A `var` handle can be given another task before its await (`t = u.take()`,
+ * an assignment in a lambda, a `var` parameter of a callee), and the await
+ * then joins that one while the spawn keeps running. Such a handle counts
+ * only when the rest of the block does nothing with it but await it:
+ * every mention of the variable is the operand of an `await`. */
+typedef struct { const Iron_Node *decl; const char *name; int uses; int awaits; } HandleUseWalk;
+static bool handle_use_visit(Iron_Visitor *v, Iron_Node *n) {
+    HandleUseWalk *w = (HandleUseWalk *)v->ctx;
+    if (n->kind == IRON_NODE_AWAIT) {
+        const Iron_Node *h = ((Iron_AwaitExpr *)n)->handle;
+        if (h && h->kind == IRON_NODE_IDENT && ((const Iron_Ident *)h)->resolved_sym &&
+            ((const Iron_Ident *)h)->resolved_sym->decl_node == w->decl)
+            w->awaits++;
+    } else if (n->kind == IRON_NODE_IDENT) {
+        const Iron_Ident *id = (const Iron_Ident *)n;
+        if (id->resolved_sym ? id->resolved_sym->decl_node == w->decl
+                             : (id->name && strcmp(id->name, w->name) == 0))
+            w->uses++;
+    }
+    return true;
+}
+static bool var_handle_only_awaited(Iron_Block *blk, int i, const char *name) {
+    HandleUseWalk w = { blk->stmts[i], name, 0, 0 };
+    Iron_Visitor v = { &w, handle_use_visit, NULL };
+    for (int j = i + 1; j < blk->stmt_count; j++) iron_ast_walk(blk->stmts[j], &v);
+    return w.uses == w.awaits;
+}
+
 /* The spawn bound by stmts[i] (`val h = spawn ...`) is awaited by a later
  * statement of the same block that always runs once the spawn has. */
 static bool spawn_surely_awaited(Iron_Block *blk, int i, const char *name) {
     const Iron_Node *outer = t_awaited_decl;
     bool sure = false;
+    if (blk->stmts[i]->kind == IRON_NODE_VAR_DECL && !var_handle_only_awaited(blk, i, name))
+        return false;
     t_awaited_decl = blk->stmts[i];
     for (int j = i + 1; j < blk->stmt_count; j++) {
         if (stmt_surely_awaits(blk->stmts[j], name) &&

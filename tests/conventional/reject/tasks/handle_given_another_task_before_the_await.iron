@@ -1,0 +1,34 @@
+// expect: E0328 every build
+// The handle is a `var` and is given another task before the await, so the
+// await joins the second task. The first one, which reads the desk, may
+// still run when `work` has returned and the desk is gone.
+import time
+
+object Account {
+    val balance: Mutex[Int]
+    val owner: String
+}
+
+object Desk {
+    val accounts: [Account]
+}
+
+func open(n: Int) -> Desk {
+    return Desk([Account(Mutex(n), "first owner of the book, long enough")])
+}
+
+func work() -> Int {
+    val d = open(100)
+    var t = spawn("slow") {
+        Time.sleep(20)
+        return d.accounts[0].balance.lock().get()
+    }
+    val u = spawn("fast") { return 1 }
+    t = u.take()
+    return await t
+}
+
+func main() {
+    println("{work()}")
+    Time.sleep(60)
+}

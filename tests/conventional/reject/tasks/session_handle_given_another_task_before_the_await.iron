@@ -1,0 +1,27 @@
+// expect: E0286 every build
+// The same with a nocopy value: the thread borrows the session only when
+// the await surely joins it, and a `var` handle that is assigned between
+// the spawn and the await may name another task by then.
+import time
+
+nocopy object Session {
+    val id: Int
+    val peer: String
+    drop { println("closed {self.id}") }
+}
+
+func work() -> Int {
+    val s = Session(7, "session host number seven, long enough")
+    var t = spawn("slow") {
+        Time.sleep(20)
+        return s.id
+    }
+    val u = spawn("fast") { return 1 }
+    t = u.take()
+    return await t
+}
+
+func main() {
+    println("{work()}")
+    Time.sleep(60)
+}

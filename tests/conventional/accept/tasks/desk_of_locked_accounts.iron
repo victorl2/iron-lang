@@ -87,4 +87,9 @@ func main() {
     val t = spawn("floor") { return floor.desks[0][0].balance.lock().get() }
     val low = await t
     println("{low} {floor.desks[1][0].balance.lock().get()} {floor.desks[0][0].owner}")
+
+    // A `var` handle that is only awaited names the same task at the await.
+    var last = spawn("last") { return d.accounts[0].balance.lock().get() }
+    val end = await last
+    println("{end} {d.accounts[0].owner}")
 }
