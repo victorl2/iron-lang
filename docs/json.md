@@ -27,11 +27,11 @@ func main() {
     match Json.parse("""\{"user": \{"id": 42, "name": "Ann"}, "tags": ["a", "b"]}""") {
         Result.Err(e) -> println("bad JSON: {Json.describe(e)}")
         Result.Ok(doc) -> {
-            val user = doc.get("user")
+            val user = doc.find("user")
             if user != null {
                 println("{user.get_string("name")} {user.get_int("id")}")
             }
-            val tags = doc.get("tags")
+            val tags = doc.find("tags")
             if tags != null {
                 tags.push(Json.str("c"))
             }
@@ -158,7 +158,7 @@ SSE2, Arm with NEON and WebAssembly with SIMD128 for inputs of at least
 64 bytes. Shorter documents and `--simd=off` builds use the scalar scanner.
 
 `JsonDoc.parse(text)` returns a `Result[JsonDoc, JsonError]`; a `JsonDoc`
-keeps the scanner's tape. Its `get(key)` and `at(index)`
+keeps the scanner's tape. Its <!-- unreleased -->`find(key)`<!-- /unreleased --><!-- released: `get(key)` --> and `at(index)`
 methods scan the current container and return an optional child that shares
 ownership of the tape. An object lookup returns the last matching member.
 Use `kind()`, `int()`, `float()`, `bool()` and `string()` to read the
@@ -185,7 +185,27 @@ with `--target=web --simd=off` to use scalar operations with the same API.
 constructors return the `JsonError` that `Json.parse_with` returns for the
 same text: a `JsonDoc` that exists is a parsed document.
 
+<!-- unreleased -->
 ```iron
+import json
+
+func main() {
+    match JsonDoc.vector("""\{"name":"Ada","notes":["first","last"]}""") {
+        Result.Err(e) -> println(Json.describe(e))
+        Result.Ok(doc) -> {
+            val name = doc.find("name")
+            if name != null { println("{name.string()}") }
+        }
+    }
+}
+```
+
+```output
+Ada
+```
+<!-- /unreleased -->
+<!-- released:
+```text
 import json
 
 func main() {
@@ -199,9 +219,10 @@ func main() {
 }
 ```
 
-```output
+```text
 Ada
 ```
+-->
 
 ## Values
 
@@ -260,7 +281,7 @@ null
 | `as_bool()`, `as_int()`, `as_string()` | the value, or `null` when it has another type |
 | `as_float()` | a Float, or an Int converted to Float, or `null` |
 | `bool_or(d)`, `int_or(d)`, `float_or(d)`, `string_or(d)` | the value, or `d` |
-| `get(key)`, `find(key)` | member `key` of an object, or `null` (`Json?`) when there is none or this is not an object |
+| <!-- unreleased -->`find(key)`<!-- /unreleased --><!-- released: `get(key)`, `find(key)` --> | member `key` of an object, or `null` (`Json?`) when there is none or this is not an object |
 | `has(key)` | whether this is an object with member `key` |
 | `at(i)` | element `i` of an array (negative counts from the end), or `null` when out of range or not an array |
 | `get_string(k)`, `get_int(k)`, `get_float(k)`, `get_bool(k)` | member `k` as that type, or `null` when it is absent or has another type |
@@ -281,10 +302,10 @@ func main() {
     }
     val bo = doc.path("users.1")
     if bo != null {
-        val age = bo.get("age")
-        println("{bo.get_string("name")} {bo.get_int("age")} {age != null and age.is_null()} {bo.get("email") == null}")
+        val age = bo.find("age")
+        println("{bo.get_string("name")} {bo.get_int("age")} {age != null and age.is_null()} {bo.find("email") == null}")
     }
-    val users = doc.get("users")
+    val users = doc.find("users")
     if users != null {
         println("{users.at(-1) != null} {users.at(2) == null} {doc.path("users.5") == null}")
     }
@@ -319,7 +340,7 @@ func main() {
     val order = Json.obj()
     order.set("id", Json.int(7))
     order.set("items", Json.strings(["tea", "jam"]))
-    val items = order.get("items")
+    val items = order.find("items")
     if items != null {
         items.push(Json.str("bread"))
     }
@@ -345,7 +366,15 @@ otherwise members keep their order, so output is deterministic either way.
 Floats are written in their shortest round-trip form (the digits Python's
 `repr` and JavaScript print, from the Ryu algorithm), with a `.0` on whole
 values so they read back as floats and an exponent outside `1e-7 .. 1e21`.
-JSON has no NaN or infinity: those are written as `null`. Strings are
+JSON has no NaN or infinity<!-- unreleased -->, and nothing writes one as something else:
+`Json.float(f)`, `JsonWriter.float(f)` and `JsonWriter.field_float(k, f)`
+stop the program for a value that is not finite, with a message naming
+the call (`JsonWriter.field_float: NaN is not a finite number and JSON
+cannot write it`), and so does writing a tree that holds one because it
+was built from `JsonNode.Float` directly. A program that may compute a NaN
+or an infinity, a division by a quantity that can be zero for instance,
+tests `f.is_finite()` before the call and decides what to send instead.
+<!-- /unreleased --><!-- released: : those are written as `null`. --> Strings are
 escaped as JSON requires (`"`, `\`, control characters); bytes that are not
 well-formed UTF-8 (an Iron string can hold any bytes) become U+FFFD so the
 output is always valid JSON.

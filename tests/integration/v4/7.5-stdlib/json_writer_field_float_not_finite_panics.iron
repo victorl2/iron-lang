@@ -1,0 +1,14 @@
+-- @expect-panic: JsonWriter.field_float: -inf is not a finite number and JSON cannot write it
+-- JsonWriter.field_float stops the program for an infinity instead of
+-- writing the member as null (#1884); the message names the call.
+import json
+
+func main() {
+    val zero = 0.0
+    val w = JsonWriter.compact()
+    w.begin_object()
+    w.field_float("bid", 2.5)
+    println("{w.len()} bytes")
+    w.field_float("ask", -1.0 / zero)
+    println("not reached {w.len()}")
+}

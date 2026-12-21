@@ -1,0 +1,15 @@
+-- @expect-panic: JsonWriter.float: inf is not a finite number and JSON cannot write it
+-- JsonWriter.float stops the program for an infinity instead of writing
+-- null (#1884); the message names the call.
+import json
+
+func main() {
+    val zero = 0.0
+    val w = JsonWriter.compact()
+    w.begin_array()
+    w.float(0.5)
+    w.float(-2.0)
+    println("{w.len()} bytes")
+    w.float(1.0 / zero)
+    println("not reached {w.len()}")
+}

@@ -1,0 +1,12 @@
+-- Json has one lookup that may find nothing, find(key) -> Json? (#1884,
+-- as Map on #1874); get is removed and no other spelling is kept.
+import json
+
+func main() {
+    val doc = Json.obj()
+    doc.set("a", Json.int(1))
+    val a = doc.get("a")
+    if a != null {
+        println("{a}")
+    }
+}

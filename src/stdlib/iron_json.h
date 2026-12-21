@@ -153,6 +153,7 @@ void        Iron_jsonnative_w_key(int64_t h, Iron_String key);
 void        Iron_jsonnative_w_string(int64_t h, Iron_String s);
 void        Iron_jsonnative_w_int(int64_t h, int64_t v);
 void        Iron_jsonnative_w_float(int64_t h, double v);
+void        Iron_jsonnative_w_node_float(int64_t h, double v);
 void        Iron_jsonnative_w_bool(int64_t h, bool v);
 void        Iron_jsonnative_w_null(int64_t h);
 void        Iron_jsonnative_w_raw(int64_t h, Iron_String json);

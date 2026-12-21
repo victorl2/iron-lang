@@ -588,7 +588,7 @@ func walk(v: Json) -> Int {
         }
         JsonNode.Obj(o) -> {
             for key in v.keys() {
-                val member = v.get(key)
+                val member = v.find(key)
                 if member != null {
                     n += key.len() + walk(member)
                 }
@@ -714,11 +714,11 @@ JSON_OPS = [
             if first != null {
                 n += first.value().len() + 1
             }
-            val user = d.get("user")
+            val user = d.find("user")
             if user != null {
                 n += 2
             }
-            val name = d.get("name")
+            val name = d.find("name")
             if name != null {
                 val s = name.string()
                 if s != null {
@@ -858,24 +858,24 @@ jsonm.add('parse_too_large', '''
 jsonm.add('read_accessors', '''
     val v = tree(doc_nested(i))
     var n = 0
-    val user = v.get("user")
+    val user = v.find("user")
     if user != null {
         n += user.int_or(0)
     }
-    val rows = v.get("rows")
+    val rows = v.find("rows")
     if rows != null {
         val last = rows.at(-1)
         if last != null {
-            val k = last.get("k")
+            val k = last.find("k")
             if k != null {
                 n += k.int_or(0)
             }
         }
-        if rows.at(9) == null and rows.get("k") == null and rows.key_at(0) == null {
+        if rows.at(9) == null and rows.find("k") == null and rows.key_at(0) == null {
             n += 1
         }
     }
-    if v.get("missing") == null and v.at(0) == null and v.key_at(9) == null and v.value_at(9) == null {
+    if v.find("missing") == null and v.at(0) == null and v.key_at(9) == null and v.value_at(9) == null {
         n += 1
     }
     val found = v.find("rows")
@@ -926,8 +926,8 @@ jsonm.add('read_typed_getters', '''
     if ok != null {
         n += 1
     }
-    val name_value = v.get("name")
-    val id_value = v.get("id")
+    val name_value = v.find("name")
+    val id_value = v.find("id")
     if name_value != null and id_value != null {
         n += name_value.string_or("none").len() + id_value.string_or("none").len()
         val wrong = id_value.as_string()
@@ -978,7 +978,7 @@ jsonm.add('build_nested_shared', '''
         rows.push(row)
         row.set("late", Json.bool(true))
     }
-    val alias = root.get("rows")
+    val alias = root.find("rows")
     if alias != null {
         alias.push(Json.array_of([Json.int(1), Json.str("x"), Json.null()]))
     }

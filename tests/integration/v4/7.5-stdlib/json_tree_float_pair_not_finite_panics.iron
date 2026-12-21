@@ -1,0 +1,15 @@
+-- @expect-panic: Json: a Float that is not finite (NaN or an infinity) cannot be written as JSON
+-- The same through the serialiser's path for an array of number pairs
+-- (#1884): the pair [inf, 4294967295] used to be written as [null,4294967295].
+import json
+
+func main() {
+    val zero = 0.0
+    val pairs = Json.parse("[[0,-0.5],[100000000.0,4294967295],[999,1000]]").expect("a constant document")
+    val held = pairs.at(1)
+    if held != null {
+        held.set_at(0, Json(JsonNode.Float(1.0 / zero)))
+    }
+    println("built {pairs.len()}")
+    println("not reached {pairs.to_string()}")
+}

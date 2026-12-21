@@ -1,0 +1,15 @@
+-- JsonDoc.get is JsonDoc.find (#1884): the lookup that may find nothing
+-- has one name across the library.
+import json
+
+func main() {
+    match JsonDoc.parse("\{\"a\": 1}") {
+        Result.Ok(doc) -> {
+            val a = doc.get("a")
+            if a != null {
+                println("{a.int()}")
+            }
+        }
+        Result.Err(e) -> println(Json.describe(e))
+    }
+}

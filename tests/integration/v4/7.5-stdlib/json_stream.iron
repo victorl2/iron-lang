@@ -97,8 +97,6 @@ func main() {
     w.begin_array()
     w.end_array()
     w.end_array()
-    w.key("nan")
-    w.float(Math.sqrt(-1.0))
     w.field_value("tree", Json.parse("\{\"k\": [true]}").expect("a constant document"))
     w.end_object()
     println("{w.len()} bytes")

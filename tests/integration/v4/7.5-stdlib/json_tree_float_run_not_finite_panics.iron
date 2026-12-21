@@ -1,0 +1,19 @@
+-- @expect-panic: Json: a Float that is not finite (NaN or an infinity) cannot be written as JSON
+-- The same through the serialiser's path for a run of floats in an object
+-- and through JsonWriter.value (#1884).
+import json
+
+func main() {
+    val zero = 0.0
+    val o = Json.obj()
+    o.set("a", Json.float(1.5))
+    o.set("b", Json.float(2.5))
+    o.set("c", Json.float(3.5))
+    o.set("d", Json(JsonNode.Float(1.0 / zero)))
+    val rows = Json.array()
+    rows.push(o)
+    println("built {rows.len()} {o.len()}")
+    val w = JsonWriter.compact()
+    w.value(rows)
+    println("not reached {w.len()}")
+}

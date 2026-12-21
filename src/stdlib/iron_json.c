@@ -1984,14 +1984,17 @@ static size_t json_write_significand(char *out, uint64_t sig, int decimal, bool 
 
 /* JSON text for a float into out (>= 40 bytes); returns the length.
  * A whole value keeps a ".0" so it reads back as a float, exponents
- * outside -7..20 use scientific notation, and NaN/Infinity, which JSON
- * cannot represent, are written as null. */
+ * outside -7..20 use scientific notation. A NaN or an infinity, which JSON
+ * cannot represent, stops the program: Json.float and the float calls of
+ * JsonWriter refuse one by name, so only a tree built from JsonNode.Float
+ * directly reaches this. */
 static size_t json_fmt_float(double v, char *out) {
     uint64_t bits;
     memcpy(&bits, &v, sizeof bits);
     /* A hardware comparison can treat a stored subnormal as zero. */
     uint64_t magnitude = bits & UINT64_C(0x7fffffffffffffff);
-    if (magnitude >= UINT64_C(0x7ff0000000000000)) { memcpy(out, "null", 4); return 4; }
+    if (magnitude >= UINT64_C(0x7ff0000000000000))
+        Iron_assert(false, json_cstr("Json: a Float that is not finite (NaN or an infinity) cannot be written as JSON"));
     if (!magnitude) {
         if (bits >> 63) { memcpy(out, "-0.0", 4); return 4; }
         memcpy(out, "0.0", 3);
@@ -3044,7 +3047,25 @@ void Iron_jsonnative_w_int(int64_t h, int64_t v) {
     jw_after_value(w);
 }
 
-void Iron_jsonnative_w_float(int64_t h, double v) {
+/* JsonWriter.float and field_float stop the program for a NaN or an
+ * infinity, with a message naming the call (#1884). The test is here and
+ * not in json.iron because a method that calls an Iron function first
+ * keeps its receiver for the call, which costs a count up and down on the
+ * writer for every float written. */
+static inline bool jw_not_finite(double v) {
+    uint64_t bits;
+    memcpy(&bits, &v, sizeof bits);
+    return (bits & UINT64_C(0x7fffffffffffffff)) >= UINT64_C(0x7ff0000000000000);
+}
+
+static __attribute__((noinline, cold)) void jw_refuse_not_finite(const char *call, double v) {
+    char msg[160];
+    snprintf(msg, sizeof msg, "%s: %s is not a finite number and JSON cannot write it (test is_finite() before the call)",
+             call, v != v ? "NaN" : v > 0.0 ? "inf" : "-inf");
+    Iron_assert(false, json_cstr(msg));
+}
+
+static inline void jw_float(int64_t h, double v) {
     JsonWriter *w = jw(h);
     jw_before_value(w);
     if (w->output.capacity - w->output.length >= 40) {
@@ -3055,6 +3076,19 @@ void Iron_jsonnative_w_float(int64_t h, double v) {
         jw_put(w, buf, json_fmt_float(v, buf));
     }
     jw_after_value(w);
+}
+
+void Iron_jsonnative_w_float(int64_t h, double v) {
+    if (jw_not_finite(v)) jw_refuse_not_finite("JsonWriter.float", v);
+    jw_float(h, v);
+}
+
+/* A Float of a tree (JsonWriter.value, field_value and the serialiser's
+ * general path). Json.float refuses a value that is not finite, so a tree
+ * holds one only when it was built from JsonNode.Float directly;
+ * json_fmt_float stops the program for it. */
+void Iron_jsonnative_w_node_float(int64_t h, double v) {
+    jw_float(h, v);
 }
 
 void Iron_jsonnative_w_bool(int64_t h, bool v) {
@@ -3090,8 +3124,9 @@ void Iron_jsonnative_w_field_int(int64_t h, Iron_String key, int64_t v) {
 }
 
 void Iron_jsonnative_w_field_float(int64_t h, Iron_String key, double v) {
+    if (jw_not_finite(v)) jw_refuse_not_finite("JsonWriter.field_float", v);
     Iron_jsonnative_w_key(h, key);
-    Iron_jsonnative_w_float(h, v);
+    jw_float(h, v);
 }
 
 void Iron_jsonnative_w_field_bool(int64_t h, Iron_String key, bool v) {

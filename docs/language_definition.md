@@ -11540,7 +11540,7 @@ when it reports an argument it cannot use.
 The `json` module is documented in [docs/json.md](json.md). `Json` is a
 JSON value: match on `v.node` (`JsonNode.Null`, `Bool`, `Int`, `Float`,
 `Str`, `Arr`, `Obj`) or use the typed accessors (`as_int() -> Int?`,
-`get(key) -> Json?`, `at(i) -> Json?`, `get_string(key)`,
+`find(key) -> Json?`, `at(i) -> Json?`, `get_string(key)`,
 `pointer("/a/0")`, `path("a.0")`), which return `null` where nothing is
 there. Arrays and objects are shared between copies of a `Json` (`clone()`
 makes a deep copy) and keep their insertion order; integers that fit in 64
@@ -11552,7 +11552,10 @@ is wrong and a `JsonPosition` (`offset`, `line`, `column`), and
 `Json.describe(error)` is the error as one line of text.
 `Json.parse_with(text, JsonLimits(max_depth, max_bytes))` bounds untrusted
 input. `to_string()`, `pretty()` and `format(indent, sort_keys)` serialize
-with shortest round-trip floats. `JsonWriter` streams JSON into a native
+with shortest round-trip floats.<!-- unreleased --> JSON cannot write a NaN or an infinity:
+`Json.float`, `JsonWriter.float` and `JsonWriter.field_float` stop the
+program for one, with a message naming the call, so test `is_finite()`
+first where one can arise.<!-- /unreleased --> `JsonWriter` streams JSON into a native
 buffer, and `JsonDoc.parse(text)` and `JsonReader.parse(text)` (both a
 `Result` with the same `JsonError`) read a document without building a
 tree.
@@ -11563,11 +11566,11 @@ import json
 func main() {
     match Json.parse("\{\"id\": 7, \"tags\": [\"a\"], \"price\": 9.5}") {
         Result.Ok(doc) -> {
-            val tags = doc.get("tags")
+            val tags = doc.find("tags")
             if tags != null {
                 tags.push(Json.str("b"))
             }
-            println("{doc.get_int("id")} {doc.get_float("price")} {doc.get("missing") == null} {doc}")
+            println("{doc.get_int("id")} {doc.get_float("price")} {doc.find("missing") == null} {doc}")
         }
         Result.Err(e) -> println(Json.describe(e))
     }

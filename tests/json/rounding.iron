@@ -80,8 +80,8 @@ func check_modes() {
         }
         val text = "[" + "\{\"v\":0.1,\"flag\":true},".repeat(200) + "\{\"v\":-0.1,\"flag\":true}]"
         match Json.parse(text) {
-            Result.Ok(records) -> assert(must(must(records.at(120)).get("v")).float_or(0.0).to_bits() == 0x3fb999999999999a and
-                                         must(must(records.at(200)).get("v")).float_or(0.0).to_bits() == 0xbfb999999999999a, "record decimals, mode {mode}")
+            Result.Ok(records) -> assert(must(must(records.at(120)).find("v")).float_or(0.0).to_bits() == 0x3fb999999999999a and
+                                         must(must(records.at(200)).find("v")).float_or(0.0).to_bits() == 0xbfb999999999999a, "record decimals, mode {mode}")
             Result.Err(e) -> assert(false, "record decimals, mode {mode}: {Json.describe(e)}")
         }
         assert(test_environment_matches(mode), "record reader changed the floating-point environment")

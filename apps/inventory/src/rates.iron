@@ -145,7 +145,7 @@ func parse_rates(body: String, base: String) -> Fetched {
 -- is an error, "base" defaults to the base asked for and "date" to "".
 func read_rates(doc: Json, base: String) -> Fetched {
     var rates = Map[String, Float]()
-    val table = doc.get("rates")
+    val table = doc.find("rates")
     if table == null or not table.is_object() or table.len() == 0 {
         return Fetched(false, rates.take(), "", 3, "response has no rates object")
     }

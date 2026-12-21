@@ -1,0 +1,14 @@
+-- @expect-panic: Json.float: NaN is not a finite number and JSON cannot write it
+-- JSON has no spelling for a NaN or an infinity. Json.float used to take
+-- one and the serialiser wrote it as null, so a price computed as NaN went
+-- out as null without notice; it stops the program now (#1884). A program
+-- that may compute one tests is_finite() first.
+import json
+
+func main() {
+    val zero = 0.0
+    val nan = zero / zero
+    println("{Json.float(1.5)} {Json.float(-0.0)} {Json.float(5.0).as_float()} {nan.is_finite()}")
+    val v = Json.float(nan)
+    println("not reached {v}")
+}

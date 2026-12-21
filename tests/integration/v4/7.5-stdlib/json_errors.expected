@@ -39,7 +39,7 @@ a limit below one is one: TooDeep(1) @1 1:2 | nesting is deeper than the depth l
 size over the limit: TooLarge(9, 8) | input of 9 bytes is larger than the size limit of 8 bytes
 size at the limit: accepted [1,2,3]
 size is checked before the text: TooLarge(9, 8) | input of 9 bytes is larger than the size limit of 8 bytes
-get: 1 null none none none
+find: 1 null none none none
 at: 10 30 none 30 10 none none none
 key_at: 'a' 'list' none none none none
 value_at: null none none 20 none none none

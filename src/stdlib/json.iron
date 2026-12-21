@@ -218,6 +218,7 @@ patch object JsonNative {
     static func w_string(h: Int, s: String) {}
     static func w_int(h: Int, v: Int) {}
     static func w_float(h: Int, v: Float) {}
+    static func w_node_float(h: Int, v: Float) {}
     static func w_bool(h: Int, v: Bool) {}
     static func w_null(h: Int) {}
     static func w_raw(h: Int, json: String) {}
@@ -247,7 +248,10 @@ patch object Json {
         return Json(JsonNode.Int(i))
     }
 
+    /// A JSON number from a Float. Panics for a NaN or an infinity, which
+    /// JSON cannot write: test `f.is_finite()` first.
     static func float(f: Float) -> Json {
+        if not f.is_finite() { Json.not_finite("Json.float", f) }
         return Json(JsonNode.Float(f))
     }
 
@@ -3182,7 +3186,9 @@ patch object Json {
     }
 
     /// The member `key` of an object, or null when this is not an object
-    /// or has no such member.
+    /// or has no such member (a member whose value is a JSON null is a
+    /// Json, not null). `path("user.name")` and `pointer("/user/name")`
+    /// follow several steps at once.
     readonly func find(key: String) -> Json? {
         match self.node {
             JsonNode.Obj(o) -> {
@@ -3194,14 +3200,6 @@ patch object Json {
             else -> return null
         }
         return null
-    }
-
-    /// The member `key` of an object, or null when this is not an object
-    /// or has no such member (a member whose value is a JSON null is a
-    /// Json, not null). `path("user.name")` and `pointer("/user/name")`
-    /// follow several steps at once.
-    readonly func get(key: String) -> Json? {
-        return self.find(key)
     }
 
     /// Element `index` of an array (negative counts from the end), or
@@ -3720,6 +3718,11 @@ patch object Json {
         assert(false, "Json.{method}() on a JSON {type_name}")
     }
 
+    /// Stops the program: `call` was given a NaN or an infinity.
+    static func not_finite(call: String, f: Float) {
+        assert(false, "{call}: {f} is not a finite number and JSON cannot write it (test is_finite() before the call)")
+    }
+
     /// An empty array or object of the same kind as `v`.
     static func empty_like(v: Json) -> Json {
         if v.is_object() {
@@ -3783,7 +3786,7 @@ patch object Json {
             JsonNode.Null -> JsonNative.w_null(h)
             JsonNode.Bool(b) -> JsonNative.w_bool(h, b)
             JsonNode.Int(i) -> JsonNative.w_int(h, i)
-            JsonNode.Float(f) -> JsonNative.w_float(h, f)
+            JsonNode.Float(f) -> JsonNative.w_node_float(h, f)
             JsonNode.Str(s) -> JsonNative.w_string(h, s)
             JsonNode.Arr(xs) -> {
                 JsonNative.w_begin_array(h)
@@ -3815,7 +3818,7 @@ patch object Json {
                     JsonNode.Null -> JsonNative.w_null(h)
                     JsonNode.Bool(b) -> JsonNative.w_bool(h, b)
                     JsonNode.Int(i) -> JsonNative.w_int(h, i)
-                    JsonNode.Float(f) -> JsonNative.w_float(h, f)
+                    JsonNode.Float(f) -> JsonNative.w_node_float(h, f)
                     JsonNode.Str(s) -> JsonNative.w_string(h, s)
                     JsonNode.Arr(_) -> {
                         JsonNative.w_begin_array(h)
@@ -3912,8 +3915,8 @@ patch object JsonWriter {
         JsonNative.w_int(self.buf.handle, v)
     }
 
-    /// A float in its shortest round-trip form; NaN and infinities, which
-    /// JSON cannot represent, are written as null.
+    /// A float in its shortest round-trip form. Panics for a NaN or an
+    /// infinity, which JSON cannot write: test `v.is_finite()` first.
     readonly func float(v: Float) {
         JsonNative.w_float(self.buf.handle, v)
     }
@@ -3944,6 +3947,8 @@ patch object JsonWriter {
         JsonNative.w_field_int(self.buf.handle, k, v)
     }
 
+    /// A member whose value is a float. Panics like `float` for a NaN or
+    /// an infinity, before anything is written.
     readonly func field_float(k: String, v: Float) {
         JsonNative.w_field_float(self.buf.handle, k, v)
     }
@@ -4113,8 +4118,9 @@ object JsonDoc {
         return v
     }
 
-    /// Object member lookup, using the last value for a repeated key.
-    readonly func get(key: String) -> JsonDoc? {
+    /// The member `key` of an object, using the last value for a repeated
+    /// key; null when this is not an object or has no such member.
+    readonly func find(key: String) -> JsonDoc? {
         if self.kind() != JsonKind.Object { return null }
         var result: JsonDoc? = null
         var p = self.pos + 1
